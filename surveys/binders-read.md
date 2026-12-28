@@ -1,0 +1,370 @@
+# Reading all 120 changes to ascribed binders
+
+Keep the rule for names. I would accept the loss of 14 successful runs to a
+waiting match to make recursion agree with ordinary binding. I would change
+the special treatment of a caller outside a fix. It can permute the answer
+even when the body never uses the names.
+
+## What I compared
+
+I used the [trial](ascribed-binders.md) at c80e22d309 and replaced just
+`src` with 7b26396a03 for “before”. I called
+`Test_Statics_Binders.case` (test/statics/Test_Statics_Binders.re:162)
+1,000 times on one `Stdlib.Random.State.make([|42|])`, numbered from 1.
+This reproduces the survey's totals and examples. With B = binder, R = calling,
+U = unused, C = calls, the four programs per draw were
+
+    L   let B = R in C
+    F   let B = (fix B -> R) in C
+    D   case (fix B -> R) | (f,g,…) => C end    or (fix B -> R)(1)
+    P   let B = U in C
+
+P is the plain let. The D pattern is positional. Its f can be the function
+called g in B. I used the existing `see` (line 113), including its sorted
+distinct messages and printed result, and inspected the elaborations and
+residuals of the differences separately. “Wait” means a residual containing
+a let. In particular a stuck case can still contain a let in a closure.
+I counted a tuple containing even one failed cast as a failure. No printed
+root type, error set or P result changed. This comparison does not test
+mark multiplicity or the precise expression carrying a mark.
+
+| Change | L | F | D |
+|---|---:|---:|---:|
+| Value to wait | 7 | 0 | 19 |
+| Failed cast to wait | 9 | 0 | 16 |
+| Wait to value | 5 | 5 | 5 |
+| Wait to failed cast | 7 | 7 | 7 |
+| Value to failed cast | 0 | 0 | 26 |
+| Different failed casts | 0 | 0 | 6 |
+| Different values | 0 | 0 | 1 |
+| Total | 28 | 12 | 80 |
+
+## Causes and decisions
+
+These are small runnable witnesses. Each P uses the same binder and constant
+functions in place of the recursive ones. All nine groups have a row for
+each individual reduction below.
+
+### A. A second placement made a match succeed (16 L, 16 D). Loss
+
+    let ((x=f,g):?):(?,x=?) = (fun n -> f(n),fun n -> 1) in 1
+
+Before 1, after wait, P wait. The call is never made.
+
+In all 16 L elaborations the old `names_typ` moved the pattern entries a
+second time to suit an outer type, here from (x=f,g) to (g,x=f).
+With only the inner placement the partly named tuple cannot be permuted by
+name at run time, so both the initial L match and a D recursive lookup
+should wait, just like P.
+
+### B. An incompatible intermediate match was skipped (19 D). Right
+
+    case (fix ((f,g):(?,x=?)):(x=?,z=?) ->
+      (fun n -> if n < 1 then 1 else f(0),fun n -> 1))
+    | (p,q) => p(1) end
+
+Before 1, after wait, P wait even with body 1. All 19 have marks.
+
+L and P already wait here, but the old recursive lookup stripped the
+ascriptions and could get through. The new lookup must pass the intermediate
+tuple test too, so the wait follows from the rule.
+
+### C. An open entry was closed by a name's type (9 each of L, F, D). Right
+
+    let (f,x=(g:Int -> ?)):(?,?) = (fun n -> f(n),x=fun n -> 1) in 1
+
+Before wait, after 1, P 1.
+
+The old merge could turn the open slot occupied by x into an unlabelled
+arrow slot, so even the result of the fix could stick under a tuple cast.
+The new whole leaves that slot open and casts g after matching, which is
+what P does. Draws 120, 249, 315 and 405 then expose failed casts.
+
+### D. A repeated label became a singleton (3 each of L, F, D). Right for recovery
+
+    let ((f,g):(y=?,y=?)):(Int -> Bool,?) =
+      (fun n -> 1,fun n -> g(n)) in f(0)
+
+Before wait, after 1:Bool, P 1:Bool.
+
+In 660, 771 and 912 the elaborated inner type has one labelled field with
+the repeated entries grouped under it, and the old merge imposed that shape
+on the whole. Keeping the outer arity lets matching proceed and expose the
+same bad return as in P. All are marked.
+
+### E. A conflicting return type was overwritten (23 D). Right
+
+    (fix (((f : ? -> Int) : ? -> Bool) : ?) ->
+      fun n -> if n < 1 then 1 else f(0))(1)
+
+Before 1, after 1:Bool:Int, P 1:Bool:Int.
+
+The old merge chose one answer at a conflict, here Int, whereas the value
+must pass Bool before Int to reach f. The recursive call suffices to expose
+the failure, and in these 23 the outside casts also expose it at argument 0.
+One (757) is unmarked.
+
+### F. Only the recursive name sees the conflict (3 D). Right
+
+    case (fix ((x=f,((g:Int -> Int):Int -> ?)):(Int -> Bool,?)):(Int -> ?,?) ->
+      (x=fun n -> 1,fun n -> if n < 1 then 1 else g(0)))
+    | (p,q) => p(1) end
+
+Before 1, after 1:Bool:Int, P calling g gives 1:Bool:Int.
+
+Here the unlabelled function comes first in the whole, and g gets Bool
+and then Int through an intervening open return. The differing labels
+prevent the outside pass, so the rule predicts success at 0 and failure
+on re-entry at 1. These are 128, 852 and 895.
+
+### G. An inner order escaped (1 D). Right
+
+    case (fix ((y=f,x=g):(x=?,y=?)):(?,?) -> (y=1,x=true))
+    | (p,q) => (p,q) end
+
+Before (true,1), after (1,true), P returning (f,g) gives (1,true).
+
+The inner type orders x before y while the whole leaves the order open.
+A positional observer of the whole should see the body's order, and the
+new result does.
+
+### H. Another component already failed (3 D). Right
+
+    case (fix ((f : ? -> Int), ((g : ? -> Int) : ? -> Bool)) : ? ->
+      (fun n -> true, fun n -> if n < 1 then 1 else g(0)))
+    | (p,q) => (p(1),q(1)) end
+
+Before (true:Int,1), after (true:Int,1:Bool:Int), P (true:Int,1:Bool:Int).
+
+These are E with a separate failure in the tuple, so counting merely
+success or failure misses them. The intermediate return check on g is
+required independently of the failure on f. See 413, 417 and 710.
+
+### I. A cast moved with the wrong slot (3 D). Right
+
+    case (fix ((x=(f:? -> Int),y=g):?):(y=?,x=?) ->
+      (fun n -> if n < 1 then true else f(0),fun n -> true))
+    | (p,q) => (p(1),q(1)) end
+
+Before (true:Int,true:Int), after (true:Int,true), P (true:Int,true).
+
+Merging a name's type into a reordered whole applied checks even to a
+different position. The new result keeps the check on recursive f and
+does not impose it on the other function. In 228 the extra failure goes,
+in 241 one chain shortens, and in 944 the components also change order.
+
+The relevant decisions are in the old StaticsBase.names_typ and
+Pat.without_types, the new Transition rule for FixF, and the unchanged
+PatternMatch.match_pattern and Ascriptions.transition. Both runtime tuple
+operations can reorder by a complete set of names. A partial permutation
+that could fit with more information can wait.
+
+## Each reduction
+
+The temporary driver called the existing generator and observer in persistent
+test processes. The nearest existing printer, Test_Statics_Binders.shown (test/statics/Test_Statics_Binders.re:259),
+only displays a draw and the arbitrary has no shrinker. I reduced its printed
+cases together with the corresponding definitions and calls, trying smaller
+arity, fewer annotations, open types, fewer labels, constant branches, smaller
+literals and argument 0. I kept the observation form, presence of static
+errors, result categories, equality of the new answer with P or otherwise,
+and for D the three versions' distinctions at 0. These are local minima
+under those reductions, with some further hand reductions above. A smaller
+example need not retain every incidental mark or the same permutation.
+
+In each row the first pair of answers and P are for the original draw.
+The last three are for the printed reduction. Use the same substitution
+of constant functions for P. An exclamation mark indicates static errors
+in the original. An arrow in a result column separates before from after.
+
+<details>
+<summary>A · 32 programs</summary>
+
+| Draw | Original | P | Reduction | Reduced | P |
+|---|---|---|---|---|---|
+| 33L | `(true, true) → waits` | `waits` | `let (((y=f, g) : ?) : (?, y=?)) = ((fun n -> true), (fun n -> if n < 1 then true else g(n - 1))) in (f(1), g(1))` | `(true, true) → waits` | `waits` |
+| 33D | `(true, true) → waits` | `waits` | `case (fix (((y=f, g) : ?) : (?, y=?)) -> ((fun n -> true), (fun n -> if n < 1 then true else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(true, true) → waits` | `waits` |
+| 65L! | `(true, true:Int, 1) → waits` | `waits` | `let (((x=f, g, h) : ?) : ((Int -> Int), ?, ?)) = (x=(fun n -> 1), (fun n -> true), (fun n -> if n < 1 then 1 else h(n - 1))) in (f(1), g(1), h(1))` | `(1, true:Int, 1) → waits` | `waits` |
+| 65D! | `(1, true:Int, true) → waits` | `waits` | `case (fix (((x=f, g, h) : ?) : ((Int -> Int), ?, ?)) -> (x=(fun n -> 1), (fun n -> true), (fun n -> if n < 1 then 1 else h(n - 1)))) \| (f, g, h) => (f(1), g(1), h(1)) end` | `(true:Int, 1, 1) → waits` | `waits` |
+| 72L | `(true, true) → waits` | `waits` | `let (((f, y=g) : ?) : (?, x=?)) = ((fun n -> 1), y=(fun n -> if n < 1 then 1 else g(n - 1))) in (f(1), g(1))` | `(1, 1) → waits` | `waits` |
+| 72D | `(true, true) → waits` | `waits` | `case (fix (((f, y=g) : ?) : (?, x=?)) -> ((fun n -> 1), y=(fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, 1) → waits` | `waits` |
+| 81L! | `(1, 1:Bool) → waits` | `waits` | `let (((x=f, g) : ?) : ((Int -> Bool), ?)) = (x=(fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1))) in (f(1), g(1))` | `(1, 1:Bool) → waits` | `waits` |
+| 81D! | `(1:Bool, 1) → waits` | `waits` | `case (fix (((x=f, g) : ?) : ((Int -> Bool), ?)) -> (x=(fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1:Bool, 1) → waits` | `waits` |
+| 147L! | `(1:Bool, 1) → waits` | `waits` | `let ((((f : (Int -> Bool)), x=g) : ?) : (x=?, ?)) = ((fun n -> if n < 1 then 1 else f(n - 1)), (fun n -> 1)) in (f(1), g(1))` | `(1:Bool, 1:Bool) → waits` | `waits` |
+| 147D! | `(1, 1:Bool) → waits` | `waits` | `case (fix ((((f : (Int -> Bool)), x=g) : ?) : (x=?, ?)) -> ((fun n -> if n < 1 then 1 else f(n - 1)), (fun n -> 1))) \| (f, g) => (f(1), g(1)) end` | `(1:Bool, 1:Bool) → waits` | `waits` |
+| 212L! | `(true:Int, true) → waits` | `waits` | `let (((y=f, g) : ?) : (?, y=(Int -> Int))) = (y=(fun n -> true), (fun n -> if n < 1 then 1 else g(n - 1))) in (f(1), g(1))` | `(true:Int, 1) → waits` | `waits` |
+| 212D! | `(true, true:Int) → waits` | `waits` | `case (fix (((y=f, g) : ?) : (?, y=(Int -> Int))) -> (y=(fun n -> true), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, true:Int) → waits` | `waits` |
+| 237L! | `(true:Int, true:Int:Bool) → waits` | `waits` | `let (((y=f, g) : ?) : (?, y=(Int -> Int))) = ((fun n -> true), (fun n -> if n < 1 then true else g(n - 1))) in (f(1), g(1))` | `(true:Int, true) → waits` | `waits` |
+| 237D! | `(true:Int:Bool, true:Int) → waits` | `waits` | `case (fix (((y=f, g) : ?) : (?, y=(Int -> Int))) -> ((fun n -> true), (fun n -> if n < 1 then true else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(true, true:Int) → waits` | `waits` |
+| 410L | `(true, true, true) → waits` | `waits` | `let (((f, x=g) : ?) : (?, z=?)) = ((fun n -> 1), x=(fun n -> if n < 1 then 1 else g(n - 1))) in (f(1), g(1))` | `(1, 1) → waits` | `waits` |
+| 410D | `(true, true, true) → waits` | `waits` | `case (fix (((f, x=g) : ?) : (?, z=?)) -> ((fun n -> 1), x=(fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, 1) → waits` | `waits` |
+| 476L! | `(true, 1:Bool) → waits` | `waits` | `let (((z=f, g) : ?) : ((? -> Bool), z=?)) = ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1))) in (f(1), g(1))` | `(1:Bool:Int, 1:Bool) → waits` | `waits` |
+| 476D! | `(1:Bool, true) → waits` | `waits` | `case (fix (((z=f, g) : ?) : ((? -> Bool), z=?)) -> ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1:Bool, 1:Bool:Int) → waits` | `waits` |
+| 516L | `(true, true, true) → waits` | `waits` | `let (((z=f, g) : ?) : (?, z=?)) = ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1))) in (f(1), g(1))` | `(1, 1) → waits` | `waits` |
+| 516D | `(true, true, true) → waits` | `waits` | `case (fix (((z=f, g) : ?) : (?, z=?)) -> ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, 1) → waits` | `waits` |
+| 693L | `(1, true, true) → waits` | `waits` | `let (((f, z=g) : ?) : (z=?, ?)) = ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1))) in (f(1), g(1))` | `(1, 1) → waits` | `waits` |
+| 693D | `(true, 1, true) → waits` | `waits` | `case (fix (((f, z=g) : ?) : (z=?, ?)) -> ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, 1) → waits` | `waits` |
+| 766L | `(1, true) → waits` | `waits` | `let (((x=f, g) : ?) : (?, x=?)) = ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1))) in (f(1), g(1))` | `(1, 1) → waits` | `waits` |
+| 766D | `(true, 1) → waits` | `waits` | `case (fix (((x=f, g) : ?) : (?, x=?)) -> ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, 1) → waits` | `waits` |
+| 786L! | `(true:Int:Bool, 1, true:Int) → waits` | `waits` | `let (((f, g, y=h) : ?) : (y=?, (Int -> Int), ?)) = ((fun n -> true), (fun n -> 1), y=(fun n -> if n < 1 then 1 else h(n - 1))) in (f(1), g(1), h(1))` | `(true:Int, 1, 1) → waits` | `waits` |
+| 786D! | `(true:Int:Bool, true:Int, 1) → waits` | `waits` | `case (fix (((f, g, y=(h : (Int -> Int))) : ?) : (y=?, (Int -> Int), ?)) -> ((fun n -> true), (fun n -> 1), y=(fun n -> if n < 1 then true else h(n - 1)))) \| (f, g, h) => (f(1), g(1), h(1)) end` | `(true:Int, true:Int, 1) → waits` | `waits` |
+| 867L | `(true, true) → waits` | `waits` | `let (((f, x=g) : ?) : (?, (? -> Bool))) = ((fun n -> true), x=(fun n -> if n < 1 then 1 else g(n - 1))) in (f(1), g(1))` | `(true, 1) → waits` | `waits` |
+| 867D | `(true, true) → waits` | `waits` | `case (fix (((f, x=g) : ?) : (?, (? -> Bool))) -> ((fun n -> true), x=(fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, true) → waits` | `waits` |
+| 993L! | `(1, 1:Bool:Int) → waits` | `waits` | `let ((((y=f, g) : ?) : ((Int -> Bool), ?)) : ((Int -> Int), y=?)) = ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1))) in (f(1), g(1))` | `(1:Bool:Int, 1:Bool) → waits` | `waits` |
+| 993D! | `(1, 1) → waits` | `waits` | `case (fix ((((y=f, (g : (? -> Int))) : ?) : ((Int -> Bool), ?)) : ((Int -> Int), y=?)) -> ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, 1) → waits` | `waits` |
+| 999L! | `(true, true:Int) → waits` | `waits` | `let (((f, x=(g : (Int -> Int))) : ?) : (x=?, ?)) = ((fun n -> 1), x=(fun n -> if n < 1 then true else g(n - 1))) in (f(1), g(1))` | `(1, true:Int) → waits` | `waits` |
+| 999D! | `(true:Int:Bool, true) → waits` | `waits` | `case (fix (((f, x=(g : (Int -> Int))) : ?) : (x=?, ?)) -> ((fun n -> 1), x=(fun n -> if n < 1 then true else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(true:Int, 1) → waits` | `waits` |
+
+</details>
+
+<details>
+<summary>B · 19 programs</summary>
+
+| Draw | Original | P | Reduction | Reduced | P |
+|---|---|---|---|---|---|
+| 39D! | `(1, true:Int, 1) → waits` | `waits` | `case (fix ((((f, g) : (x=?, ?)) : ((? -> Int), ?)) : ?) -> (x=(fun n -> 1), (fun n -> if n < 1 then true else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, true:Int) → waits` | `waits` |
+| 49D! | `(1:Bool, 1, 1) → waits` | `waits` | `case (fix ((((f, g, h) : (y=(Int -> Bool), ?, x=?)) : (z=?, ?, ?)) : ?) -> (x=(fun n -> 1), y=(fun n -> 1), z=(fun n -> if n < 1 then 1 else h(n - 1)))) \| (f, g, h) => (f(1), g(1), h(1)) end` | `(1:Bool, 1, 1) → waits` | `waits` |
+| 67D! | `(1, 1:Bool, 1) → waits` | `waits` | `case (fix ((((f, g, h) : (z=?, ?, ?)) : ((? -> Int), (Int -> Bool), ?)) : (z=?, ?, ?)) -> ((fun n -> 1), (fun n -> 1), (fun n -> if n < 1 then 1 else h(n - 1)))) \| (f, g, h) => (f(1), g(1), h(1)) end` | `(1, 1, 1:Bool) → waits` | `waits` |
+| 109D! | `(1, true, 1) → waits` | `waits` | `case (fix ((((f, (g : (Int -> Int))) : (?, (Int -> Bool))) : (?, x=?)) : ?) -> (x=(fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, 1) → waits` | `waits` |
+| 110D! | `(true, 1:Bool, true) → waits` | `waits` | `case (fix ((((f, g) : (?, x=?)) : (x=?, ?)) : ((? -> Bool), x=?)) -> ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1:Bool, 1) → waits` | `waits` |
+| 443D! | `(true, true, true) → waits` | `waits` | `case (fix ((((f, g) : (x=?, y=?)) : (?, (Int -> Bool))) : ?) -> (x=(fun n -> 1), y=(fun n -> if n < 1 then true else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, true) → waits` | `waits` |
+| 529D! | `(1, 1) → waits` | `waits` | `case (fix ((((z=(f : (Int -> Int)), z=g) : ?) : (?, z=?)) : (z=?, z=?)) -> (z=(fun n -> 1), z=(fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, 1) → waits` | `waits` |
+| 624D! | `(true, 1, true) → waits` | `waits` | `case (fix (((f, g) : (?, x=?)) : (x=?, z=?)) -> ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, 1) → waits` | `waits` |
+| 673D! | `(1, 1:Bool) → waits` | `waits` | `case (fix ((((f, g) : (x=?, ?)) : ((? -> Int), ?)) : (?, (Int -> Bool))) -> ((fun n -> 1), x=(fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1:Bool:Int, 1:Bool) → waits` | `waits` |
+| 718D! | `(1, 1) → waits` | `waits` | `case (fix ((((f, g) : ((? -> Int), (Int -> ?))) : (x=?, ?)) : ?) -> ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, 1) → waits` | `waits` |
+| 727D! | `(true:Int, 1, true) → waits` | `waits` | `case (fix ((((f, g) : (?, x=?)) : (?, (? -> Bool))) : (?, x=?)) -> ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1:Bool, 1) → waits` | `waits` |
+| 790D! | `(1, true) → waits` | `waits` | `case (fix ((((f, g) : ((? -> Int), (Int -> Bool))) : (x=?, ?)) : ?) -> ((fun n -> 1), (fun n -> if n < 1 then true else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, true) → waits` | `waits` |
+| 828D! | `(true, true:Int) → waits` | `waits` | `case (fix ((((f, g) : (x=?, y=(Int -> Int))) : (?, (? -> Bool))) : ?) -> (y=(fun n -> true), x=(fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(true:Int, true:Int) → waits` | `waits` |
+| 908D! | `(1, true) → waits` | `waits` | `case (fix ((((f, g) : (x=?, z=?)) : ((? -> Int), ?)) : (z=?, x=?)) -> ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, 1) → waits` | `waits` |
+| 920D! | `(true:Int, 1:Bool) → waits` | `waits` | `case (fix ((((f, g) : (z=?, x=?)) : ((? -> Int), ?)) : ?) -> (x=(fun n -> 1), z=(fun n -> if n < 1 then true else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1:Bool:Int, 1) → waits` | `waits` |
+| 930D! | `(1, true, 1) → waits` | `waits` | `case (fix ((((f, g) : (x=?, ?)) : ((Int -> ?), ?)) : ?) -> (x=(fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, 1) → waits` | `waits` |
+| 961D! | `(1, 1) → waits` | `waits` | `case (fix ((((f, g) : (y=?, x=?)) : (z=?, ?)) : ?) -> (x=(fun n -> 1), y=(fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, 1) → waits` | `waits` |
+| 966D! | `(1, 1) → waits` | `waits` | `case (fix ((((f, g) : (?, z=?)) : (z=?, ?)) : (?, z=?)) -> ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, 1) → waits` | `waits` |
+| 983D! | `(1, 1) → waits` | `waits` | `case (fix ((((f, g) : (?, (Int -> Int))) : ((? -> Int), ?)) : (x=?, ?)) -> ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, 1) → waits` | `waits` |
+
+</details>
+
+<details>
+<summary>C · 27 programs</summary>
+
+| Draw | Original | P | Reduction | Reduced | P |
+|---|---|---|---|---|---|
+| 120L! | `waits → (1, 1:Bool, 1)` | `(1, 1:Bool, 1)` | `let ((f, (g : (Int -> Bool))) : ?) = ((fun n -> 1), y=(fun n -> if n < 1 then 1 else g(n - 1))) in (f(1), g(1))` | `waits → (1, 1:Bool)` | `(1, 1:Bool)` |
+| 120F! | `waits → (1, 1:Bool, 1)` | `(1, 1:Bool, 1)` | `let ((f, y=(g : (Int -> Bool))) : (?, ?)) = (fix ((f, y=(g : (Int -> Bool))) : (?, ?)) -> ((fun n -> 1), y=(fun n -> if n < 1 then 1 else g(n - 1)))) in (f(1), g(1))` | `waits → (1, 1:Bool)` | `(1, 1:Bool)` |
+| 120D! | `waits → (1, 1:Bool, 1)` | `(1, 1:Bool, 1)` | `case (fix ((f, y=(g : (Int -> Bool))) : (?, ?)) -> ((fun n -> 1), y=(fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `waits → (1, 1:Bool)` | `(1, 1:Bool)` |
+| 143L | `waits → (1, true, true)` | `(1, true, true)` | `let (((f : (Int -> ?)), g) : ?) = (y=(fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1))) in (f(1), g(1))` | `waits → (1, 1)` | `(1, 1)` |
+| 143F | `waits → (1, true, true)` | `(1, true, true)` | `let ((y=(f : (Int -> ?)), g) : (?, ?)) = (fix ((y=(f : (Int -> ?)), g) : (?, ?)) -> (y=(fun n -> 1), (fun n -> 1))) in (f(1), g(1))` | `waits → (1, 1)` | `(1, 1)` |
+| 143D | `waits → (1, true, true)` | `(1, true, true)` | `case (fix ((y=(f : (Int -> ?)), g) : (?, ?)) -> (y=(fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(0), g(0)) end` | `waits → (1, 1)` | `(1, 1)` |
+| 249L! | `waits → (true, 1:Bool, true:Int)` | `(true, 1:Bool, true:Int)` | `let ((f, (g : (Int -> Int))) : ?) = ((fun n -> 1), x=(fun n -> if n < 1 then true else g(n - 1))) in (f(1), g(1))` | `waits → (1, true:Int)` | `(1, true:Int)` |
+| 249F! | `waits → (true, 1:Bool, true:Int)` | `(true, 1:Bool, true:Int)` | `let ((f, x=(g : (Int -> Int))) : (?, ?)) = (fix ((f, x=(g : (Int -> Int))) : (?, ?)) -> ((fun n -> 1), x=(fun n -> if n < 1 then true else g(n - 1)))) in (f(1), g(1))` | `waits → (1, true:Int)` | `(1, true:Int)` |
+| 249D! | `waits → (true:Int, true, 1:Bool)` | `(true, 1:Bool, true:Int)` | `case (fix ((f, x=(g : (Int -> ?))) : (?, (Int -> Bool))) -> ((fun n -> 1), x=(fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(0), g(0)) end` | `waits → (1, 1:Bool)` | `(1:Bool, 1)` |
+| 284L | `waits → (1, true)` | `(1, true)` | `let ((f, (g : (? -> Bool))) : ?) = ((fun n -> 1), y=(fun n -> if n < 1 then true else g(n - 1))) in (f(1), g(1))` | `waits → (1, true)` | `(1, true)` |
+| 284F | `waits → (1, true)` | `(1, true)` | `let ((f, y=(g : (? -> Bool))) : (?, ?)) = (fix ((f, y=(g : (? -> Bool))) : (?, ?)) -> ((fun n -> 1), y=(fun n -> true))) in (f(1), g(1))` | `waits → (1, true)` | `(1, true)` |
+| 284D | `waits → (1, true)` | `(1, true)` | `case (fix ((f, y=(g : (? -> Bool))) : (?, ?)) -> ((fun n -> 1), y=(fun n -> if n < 1 then true else g(n - 1)))) \| (f, g) => (f(0), g(0)) end` | `waits → (1, true)` | `(1, true)` |
+| 315L! | `waits → (1:Bool:Int, true, true)` | `(1:Bool:Int, true, true)` | `let ((f, x=(g : (? -> Bool)), z=h) : (?, ?, (Int -> Bool))) = ((fun n -> 1), x=(fun n -> 1), z=(fun n -> if n < 1 then 1 else h(n - 1))) in (f(1), g(1), h(1))` | `waits → (1:Bool, 1:Bool, 1)` | `(1:Bool, 1:Bool, 1)` |
+| 315F! | `waits → (1:Bool:Int, true, true)` | `(1:Bool:Int, true, true)` | `let ((f, x=(g : (? -> Bool)), z=h) : (?, ?, (Int -> Bool))) = (fix ((f, x=(g : (? -> Bool)), z=h) : (?, ?, (Int -> Bool))) -> ((fun n -> 1), x=(fun n -> 1), z=(fun n -> 1))) in (f(1), g(1), h(1))` | `waits → (1:Bool, 1:Bool, 1)` | `(1:Bool, 1:Bool, 1)` |
+| 315D! | `waits → (true, true, 1:Bool)` | `(1:Bool:Int, true, true)` | `case (fix ((f, x=(g : (? -> Bool)), z=h) : (?, ?, (Int -> Bool))) -> ((fun n -> 1), x=(fun n -> 1), z=(fun n -> if n < 1 then 1 else h(n - 1)))) \| (f, g, h) => (f(0), g(0), h(0)) end` | `waits → (1, 1, 1:Bool)` | `(1:Bool, 1:Bool, 1)` |
+| 405L | `waits → (true, true:Int, 1)` | `(true, true:Int, 1)` | `let (((f : (? -> Bool)), g) : ?) = (x=(fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1))) in (f(1), g(1))` | `waits → (1:Bool, 1)` | `(1:Bool, 1)` |
+| 405F | `waits → (true, true:Int, 1)` | `(true, true:Int, 1)` | `let ((x=(f : (? -> Bool)), g) : (?, ?)) = (fix ((x=(f : (? -> Bool)), g) : (?, ?)) -> (x=(fun n -> 1), (fun n -> 1))) in (f(1), g(1))` | `waits → (1:Bool, 1)` | `(1:Bool, 1)` |
+| 405D | `waits → (true, true:Int:Bool, 1)` | `(true, true:Int, 1)` | `case (fix ((x=(f : (? -> Bool)), ((g : (Int -> ?)) : (Int -> Int))) : (?, ?)) -> (x=(fun n -> 1), (fun n -> if n < 1 then true else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `waits → (1, true:Int:Bool)` | `(1:Bool, true:Int)` |
+| 817L | `waits → (true, true, true)` | `(true, true, true)` | `let ((f, (g : (Int -> ?))) : ?) = ((fun n -> 1), x=(fun n -> if n < 1 then 1 else g(n - 1))) in (f(1), g(1))` | `waits → (1, 1)` | `(1, 1)` |
+| 817F | `waits → (true, true, true)` | `(true, true, true)` | `let ((f, x=(g : (Int -> ?))) : (?, ?)) = (fix ((f, x=(g : (Int -> ?))) : (?, ?)) -> ((fun n -> 1), x=(fun n -> 1))) in (f(1), g(1))` | `waits → (1, 1)` | `(1, 1)` |
+| 817D | `waits → (true, true, true)` | `(true, true, true)` | `case (fix ((f, x=(g : (Int -> ?))) : (?, ?)) -> ((fun n -> 1), x=(fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(0), g(0)) end` | `waits → (1, 1)` | `(1, 1)` |
+| 907L | `waits → (1, 1, true)` | `(1, 1, true)` | `let (((f : (? -> Int)), g) : ?) = (y=(fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1))) in (f(1), g(1))` | `waits → (1, 1)` | `(1, 1)` |
+| 907F | `waits → (1, 1, true)` | `(1, 1, true)` | `let (((f : (? -> Int)), x=g) : (?, ?)) = (fix (((f : (? -> Int)), x=g) : (?, ?)) -> (y=(fun n -> 1), x=(fun n -> 1))) in (f(1), g(1))` | `waits → (1, 1)` | `(1, 1)` |
+| 907D | `waits → (1, 1, true)` | `(1, 1, true)` | `case (fix (((f : (? -> Int)), x=g) : (?, ?)) -> (y=(fun n -> 1), x=(fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(0), g(0)) end` | `waits → (1, 1)` | `(1, 1)` |
+| 972L | `waits → (true, 1, true)` | `(true, 1, true)` | `let ((f, (g : (? -> Bool))) : ?) = ((fun n -> 1), x=(fun n -> if n < 1 then true else g(n - 1))) in (f(1), g(1))` | `waits → (1, true)` | `(1, true)` |
+| 972F | `waits → (true, 1, true)` | `(true, 1, true)` | `let ((f, x=(g : (? -> Bool))) : (?, ?)) = (fix ((f, x=(g : (? -> Bool))) : (?, ?)) -> ((fun n -> 1), x=(fun n -> true))) in (f(1), g(1))` | `waits → (1, true)` | `(1, true)` |
+| 972D | `waits → (true, 1, true)` | `(true, 1, true)` | `case (fix ((f, x=(g : (? -> Bool))) : (?, ?)) -> ((fun n -> 1), x=(fun n -> if n < 1 then true else g(n - 1)))) \| (f, g) => (f(0), g(0)) end` | `waits → (1, true)` | `(1, true)` |
+
+</details>
+
+<details>
+<summary>D · 9 programs</summary>
+
+| Draw | Original | P | Reduction | Reduced | P |
+|---|---|---|---|---|---|
+| 660L! | `waits → (1:Bool, true)` | `(1:Bool, true)` | `let (((f, g) : (y=?, y=?)) : ((Int -> Bool), ?)) = ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1))) in (f(1), g(1))` | `waits → (1:Bool, 1)` | `(1:Bool, 1)` |
+| 660F! | `waits → (1:Bool, true)` | `(1:Bool, true)` | `let (((f, g) : (y=?, y=?)) : ((Int -> Bool), ?)) = (fix (((f, g) : (y=?, y=?)) : ((Int -> Bool), ?)) -> ((fun n -> 1), (fun n -> 1))) in (f(1), g(1))` | `waits → (1:Bool, 1)` | `(1:Bool, 1)` |
+| 660D! | `waits → (1:Bool, true)` | `(1:Bool, true)` | `case (fix (((f, g) : (y=?, y=?)) : ((Int -> Bool), ?)) -> ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(0), g(0)) end` | `waits → (1:Bool, 1)` | `(1:Bool, 1)` |
+| 771L! | `waits → (1:Bool, true, true)` | `(1:Bool, true, true)` | `let (((f, g) : (y=?, y=?)) : ((Int -> Bool), ?)) = ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1))) in (f(1), g(1))` | `waits → (1:Bool, 1)` | `(1:Bool, 1)` |
+| 771F! | `waits → (1:Bool, true, true)` | `(1:Bool, true, true)` | `let (((f, g) : (y=?, y=?)) : ((Int -> Bool), ?)) = (fix (((f, g) : (y=?, y=?)) : ((Int -> Bool), ?)) -> ((fun n -> 1), (fun n -> 1))) in (f(1), g(1))` | `waits → (1:Bool, 1)` | `(1:Bool, 1)` |
+| 771D! | `waits → (1:Bool, true, true)` | `(1:Bool, true, true)` | `case (fix (((f, g) : (y=?, y=?)) : ((Int -> Bool), ?)) -> ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(0), g(0)) end` | `waits → (1:Bool, 1)` | `(1:Bool, 1)` |
+| 912L! | `waits → (true:Int, true, 1)` | `(true:Int, true, 1)` | `let ((((f : (Int -> Int)), g) : (x=?, x=?)) : (?, ?)) = ((fun n -> true), (fun n -> if n < 1 then 1 else g(n - 1))) in (f(1), g(1))` | `waits → (true:Int, 1)` | `(true:Int, 1)` |
+| 912F! | `waits → (true:Int, true, 1)` | `(true:Int, true, 1)` | `let ((((f : (Int -> Int)), g) : (x=?, x=?)) : (?, ?)) = (fix ((((f : (Int -> Int)), g) : (x=?, x=?)) : (?, ?)) -> ((fun n -> true), (fun n -> 1))) in (f(1), g(1))` | `waits → (true:Int, 1)` | `(true:Int, 1)` |
+| 912D! | `waits → (true:Int, true, 1)` | `(true:Int, true, 1)` | `case (fix ((((f : (Int -> Int)), g) : (x=?, x=?)) : (?, ?)) -> ((fun n -> if n < 1 then true else f(n - 1)), (fun n -> 1))) \| (f, g) => (f(1), g(1)) end` | `waits → (true:Int, 1)` | `(true:Int, 1)` |
+
+</details>
+
+<details>
+<summary>E · 23 programs</summary>
+
+| Draw | Original | P | Reduction | Reduced | P |
+|---|---|---|---|---|---|
+| 17D! | `true → true:Int:Bool` | `true:Int:Bool` | `(fix (((f : (Int -> Bool)) : (Int -> Int)) : ?) -> (fun n -> if n < 1 then true else f(n - 1)))(1)` | `true → true:Int:Bool` | `true:Int:Bool` |
+| 26D! | `(true, true, 1) → (true:Int:Bool, true, 1)` | `(true:Int:Bool, true, 1)` | `(fix (((f : (Int -> Bool)) : (Int -> Int)) : ?) -> (fun n -> if n < 1 then true else f(n - 1)))(1)` | `true → true:Int:Bool` | `true:Int:Bool` |
+| 55D! | `true → true:Int:Bool` | `true:Int:Bool` | `(fix (((f : (Int -> Bool)) : (Int -> Int)) : ?) -> (fun n -> if n < 1 then true else f(n - 1)))(1)` | `true → true:Int:Bool` | `true:Int:Bool` |
+| 188D! | `true → true:Int:Bool` | `true:Int:Bool` | `(fix (((f : (? -> Bool)) : (Int -> Int)) : ?) -> (fun n -> if n < 1 then true else f(n - 1)))(1)` | `true → true:Int:Bool` | `true:Int:Bool` |
+| 232D! | `true → true:Int:Bool` | `true:Int:Bool` | `(fix (((f : (Int -> Bool)) : (Int -> Int)) : ?) -> (fun n -> if n < 1 then true else f(n - 1)))(1)` | `true → true:Int:Bool` | `true:Int:Bool` |
+| 300D! | `(1, true) → (1:Bool:Int, true)` | `(1:Bool:Int, true)` | `(fix (((f : (? -> Int)) : (Int -> Bool)) : ?) -> (fun n -> if n < 1 then 1 else f(n - 1)))(1)` | `1 → 1:Bool:Int` | `1:Bool:Int` |
+| 312D! | `(1, 1) → (1:Bool:Int, 1)` | `(1:Bool:Int, 1)` | `(fix (((f : (Int -> Int)) : (Int -> Bool)) : ?) -> (fun n -> if n < 1 then 1 else f(n - 1)))(1)` | `1 → 1:Bool:Int` | `1:Bool:Int` |
+| 412D! | `(1, 1) → (1:Bool:Int, 1)` | `(1:Bool:Int, 1)` | `(fix (((f : (Int -> Int)) : (Int -> Bool)) : ?) -> (fun n -> if n < 1 then 1 else f(n - 1)))(1)` | `1 → 1:Bool:Int` | `1:Bool:Int` |
+| 423D! | `1 → 1:Bool:Int` | `1:Bool:Int` | `(fix (((f : (? -> Int)) : (Int -> Bool)) : ?) -> (fun n -> if n < 1 then 1 else f(n - 1)))(1)` | `1 → 1:Bool:Int` | `1:Bool:Int` |
+| 494D! | `1 → 1:Bool:Int` | `1:Bool:Int` | `(fix (((f : (Int -> Int)) : (Int -> Bool)) : ?) -> (fun n -> if n < 1 then 1 else f(n - 1)))(1)` | `1 → 1:Bool:Int` | `1:Bool:Int` |
+| 510D! | `true → true:Int:Bool` | `true:Int:Bool` | `(fix (((f : (Int -> Bool)) : (Int -> Int)) : ?) -> (fun n -> if n < 1 then true else f(n - 1)))(1)` | `true → true:Int:Bool` | `true:Int:Bool` |
+| 602D! | `1 → 1:Bool:Int` | `1:Bool:Int` | `(fix (((f : (? -> Int)) : (Int -> Bool)) : ?) -> (fun n -> if n < 1 then 1 else f(n - 1)))(1)` | `1 → 1:Bool:Int` | `1:Bool:Int` |
+| 628D! | `true → true:Int:Bool` | `true:Int:Bool` | `(fix (((f : (Int -> Bool)) : (Int -> Int)) : ?) -> (fun n -> if n < 1 then true else f(n - 1)))(1)` | `true → true:Int:Bool` | `true:Int:Bool` |
+| 642D! | `(true, 1, true) → (true, 1:Bool:Int, true)` | `(true, 1:Bool:Int, true)` | `case (fix (((x=f, (g : (Int -> Int)), x=h) : (?, (Int -> Bool), ?)) : ?) -> ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)), (fun n -> 1))) \| (f, g, h) => (f(1), g(1), h(1)) end` | `(1, 1, 1) → (1, 1:Bool:Int, 1)` | `(1, 1:Bool:Int, 1)` |
+| 653D! | `1 → 1:Bool:Int` | `1:Bool:Int` | `(fix (((f : (? -> Int)) : (Int -> Bool)) : ?) -> (fun n -> if n < 1 then 1 else f(n - 1)))(1)` | `1 → 1:Bool:Int` | `1:Bool:Int` |
+| 706D! | `1 → 1:Bool:Int` | `1:Bool:Int` | `(fix (((f : (? -> Int)) : (Int -> Bool)) : ?) -> (fun n -> if n < 1 then 1 else f(n - 1)))(1)` | `1 → 1:Bool:Int` | `1:Bool:Int` |
+| 757D | `true → true:Int:Bool` | `true:Int:Bool` | `(fix ((((f : (Int -> Bool)) : ?) : (Int -> Int)) : ?) -> (fun n -> if n < 1 then true else f(n - 1)))(1)` | `true → true:Int:Bool` | `true:Int:Bool` |
+| 776D! | `(1, true) → (1:Bool:Int, true)` | `(1:Bool:Int, true)` | `(fix (((f : (? -> Int)) : (Int -> Bool)) : ?) -> (fun n -> if n < 1 then 1 else f(n - 1)))(1)` | `1 → 1:Bool:Int` | `1:Bool:Int` |
+| 832D! | `1 → 1:Bool:Int` | `1:Bool:Int` | `(fix (((f : (? -> Int)) : (Int -> Bool)) : ?) -> (fun n -> if n < 1 then 1 else f(n - 1)))(1)` | `1 → 1:Bool:Int` | `1:Bool:Int` |
+| 869D! | `true → true:Int:Bool` | `true:Int:Bool` | `(fix (((f : (Int -> Bool)) : (Int -> Int)) : ?) -> (fun n -> if n < 1 then true else f(n - 1)))(1)` | `true → true:Int:Bool` | `true:Int:Bool` |
+| 925D! | `true → true:Int:Bool` | `true:Int:Bool` | `(fix (((f : (Int -> Bool)) : (Int -> Int)) : ?) -> (fun n -> if n < 1 then true else f(n - 1)))(1)` | `true → true:Int:Bool` | `true:Int:Bool` |
+| 949D! | `1 → 1:Bool:Int` | `1:Bool:Int` | `(fix (((f : (? -> Int)) : (Int -> Bool)) : ?) -> (fun n -> if n < 1 then 1 else f(n - 1)))(1)` | `1 → 1:Bool:Int` | `1:Bool:Int` |
+| 981D! | `true → true:Int:Bool` | `true:Int:Bool` | `(fix (((f : (? -> Bool)) : (Int -> Int)) : ?) -> (fun n -> if n < 1 then true else f(n - 1)))(1)` | `true → true:Int:Bool` | `true:Int:Bool` |
+
+</details>
+
+<details>
+<summary>F · 3 programs</summary>
+
+| Draw | Original | P | Reduction | Reduced | P |
+|---|---|---|---|---|---|
+| 128D! | `(1, 1, true) → (1:Bool:Int, 1, true)` | `(1:Bool:Int, 1, true)` | `case (fix ((((f : (Int -> Int)) : (Int -> Bool)), x=g) : (?, ?)) -> ((fun n -> if n < 1 then 1 else f(n - 1)), x=(fun n -> 1))) \| (f, g) => (f(1), g(1)) end` | `(1, 1) → (1:Bool:Int, 1)` | `(1:Bool:Int, 1)` |
+| 852D | `(1, 1) → (1:Bool:Int, 1)` | `(1, 1:Bool:Int)` | `case (fix (((z=f, ((g : (Int -> Int)) : (Int -> ?))) : ((Int -> Bool), ?)) : ((Int -> ?), ?)) -> (z=(fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1, 1) → (1:Bool:Int, 1)` | `(1, 1:Bool:Int)` |
+| 895D | `(1, 1) → (1, 1:Bool:Int)` | `(1:Bool:Int, 1)` | `case (fix (((y=((f : (? -> Int)) : ?), g) : (?, y=(Int -> Bool))) : ((? -> Int), ?)) -> (y=(fun n -> if n < 1 then 1 else f(n - 1)), (fun n -> 1))) \| (f, g) => (f(1), g(1)) end` | `(1, 1) → (1, 1:Bool:Int)` | `(1:Bool:Int, 1)` |
+
+</details>
+
+<details>
+<summary>G · 1 programs</summary>
+
+| Draw | Original | P | Reduction | Reduced | P |
+|---|---|---|---|---|---|
+| 524D | `(true, 1) → (1, true)` | `(1, true)` | `case (fix (((f, x=g) : (x=?, y=?)) : (?, ?)) -> (y=(fun n -> 1), x=(fun n -> true))) \| (f, g) => (f(0), g(0)) end` | `(true, 1) → (1, true)` | `(1, true)` |
+
+</details>
+
+<details>
+<summary>H · 3 programs</summary>
+
+| Draw | Original | P | Reduction | Reduced | P |
+|---|---|---|---|---|---|
+| 413D! | `(1:Bool, 1, true:Int) → (1:Bool, 1:Bool:Int, true:Int)` | `(1:Bool, 1:Bool:Int, true:Int)` | `case (fix (((f : (Int -> Bool)), ((g : (? -> Int)) : (Int -> Bool)), h) : (?, ?, (? -> Int))) -> ((fun n -> if n < 1 then 1 else f(n - 1)), (fun n -> if n < 1 then 1 else g(n - 1)), (fun n -> true))) \| (f, g, h) => (f(1), g(1), h(1)) end` | `(1:Bool, 1, true:Int) → (1:Bool, 1:Bool:Int, true:Int)` | `(1:Bool, 1:Bool:Int, true:Int)` |
+| 417D! | `(1:Bool, 1) → (1:Bool, 1:Bool:Int)` | `(1:Bool:Int, 1:Bool:Int)` | `case (fix (((f, (g : (? -> Int))) : (x=(Int -> Int), y=(Int -> Bool))) : (x=(Int -> Bool), y=?)) -> ((fun n -> 1), (fun n -> if n < 1 then 1 else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1:Bool, 1) → (1:Bool, 1:Bool:Int)` | `(1:Bool:Int, 1:Bool:Int)` |
+| 710D! | `(1, true, true:Int) → (1, true:Int:Bool, true:Int)` | `(1, true:Int:Bool, true:Int)` | `case (fix ((y=((f : (Int -> Bool)) : (Int -> Int)), (g : (Int -> Int))) : ?) -> (y=(fun n -> if n < 1 then true else f(n - 1)), (fun n -> if n < 1 then true else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(true, true:Int) → (true:Int:Bool, true:Int)` | `(true:Int:Bool, true:Int)` |
+
+</details>
+
+<details>
+<summary>I · 3 programs</summary>
+
+| Draw | Original | P | Reduction | Reduced | P |
+|---|---|---|---|---|---|
+| 228D! | `(1:Bool:Int, 1:Bool:Int) → (1:Bool, 1)` | `(1:Bool, 1)` | `case (fix (((x=(f : (Int -> Bool)), y=g) : ?) : (y=?, x=?)) -> ((fun n -> if n < 1 then 1 else f(n - 1)), (fun n -> 1))) \| (f, g) => (f(1), g(1)) end` | `(1:Bool, 1:Bool) → (1:Bool, 1)` | `(1:Bool, 1)` |
+| 241D! | `(true:Int:Bool, 1:Bool:Int) → (true:Int:Bool, 1:Bool)` | `(true:Int, 1:Bool)` | `case (fix (((z=(f : (Int -> Int)), y=g) : ?) : (y=(Int -> Bool), z=?)) -> ((fun n -> 1), (fun n -> true))) \| (f, g) => (f(0), g(0)) end` | `(1:Bool, true:Int) → (1:Bool, true)` | `(true:Int, 1:Bool)` |
+| 944D! | `(true, 1:Bool) → (1:Bool:Int, true:Int:Bool)` | `(1:Bool, true:Int:Bool)` | `case (fix ((((f, g) : (x=(Int -> Int), z=?)) : (?, x=?)) : ?) -> (z=(fun n -> 1), x=(fun n -> if n < 1 then true else g(n - 1)))) \| (f, g) => (f(1), g(1)) end` | `(1:Bool:Int, 1) → (1, 1:Bool)` | `(true:Int, 1)` |
+
+</details>
