@@ -5608,6 +5608,32 @@ let tests = [
           )
         )
       )
+    @ [
+      Alcotest.test_case(
+        "a late token needing recovery keeps a probe in an earlier piece",
+        `Quick,
+        () => {
+          let text =
+            "let first = ^^probe(4) in "
+            ++ EditorWork.let_chain(20)
+            ++ " + 1.2.3";
+          let z =
+            PersistentZipper.parse_text(~source="test", ~root=Exp, text)
+            |> Option.value_exn;
+          Alcotest.(check(int))(
+            "probe count",
+            1,
+            List.length(z.refractors.manuals),
+          );
+          Alcotest.(check(string))("file", text, MarkerParse.to_text(z));
+          Alcotest.(check(bool))(
+            "tokens and term",
+            true,
+            reads_as_typed(text),
+          );
+        },
+      ),
+    ]
     @ [every_operator_after_a_type]
     @ in_any_order
     @ compact_code
