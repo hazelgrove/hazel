@@ -218,7 +218,7 @@ let custom_builtin = name =>
     )
   );
 
-let custom_output = (kind: Ctx.custom_statics, input, output) => {
+let custom_output = (~arg, kind: Ctx.custom_statics, input, output) => {
   LabelOperations.(
     switch (kind, head(input)) {
     | (OmitAllLabels, Prod(es)) => type_(omit_all(es))
@@ -244,11 +244,31 @@ let custom_output = (kind: Ctx.custom_statics, input, output) => {
       | ProjectLabels => type_(project(~field, labels))
       | SelectLabels => type_(select(~field, labels))
       | OmitLabels =>
+        /* A label hole can remove any field. A malformed label is
+           already stuck and cannot acquire a name. Both have type ?. */
+        let undecided =
+          switch (Exp.strip_wrappers(arg).term) {
+          | Tuple([_, ...requests]) =>
+            List.exists(requests, ~f=r =>
+              switch (TupleEntry.value(r).term) {
+              | EmptyHole => true
+              | _ => false
+              }
+            )
+          | _ => List.exists(labels, ~f=Option.is_none)
+          };
+        let names = List.filter_opt(labels);
+        /* An open entry can still be a requested name unless another
+           entry has that name already. */
+        let may_drop =
+          List.exists(fields, ~f=Typ.is_open_entry)
+          && List.exists(names, ~f=n =>
+               Option.is_none(TupleEntry.find(n, fields))
+             );
         switch (head(TupleEntry.value(row))) {
-        | Prod(_) => type_(omit(List.filter_opt(labels), fields))
-        /* Without a known tuple keep the declared result. */
-        | _ => output
-        }
+        | Prod(_) when !undecided && !may_drop => type_(omit(names, fields))
+        | _ => unknown
+        };
       | OmitAllLabels
       | GroupByLabel
       | ToLvs => output
@@ -602,7 +622,8 @@ let rec type_of =
       | Arrow(ty_in, out) =>
         Option.iter(arg_ty, ~f=ty => check_arg(fn, ty, ty_in));
         switch (custom(fn), arg_ty) {
-        | (Some((kind, _)), Some(ty)) => Some(custom_output(kind, ty, out))
+        | (Some((kind, _)), Some(ty)) =>
+          Some(custom_output(~arg, kind, ty, out))
         /* The ordinary arrow result needs no specialization. */
         | _ => Some(out)
         };

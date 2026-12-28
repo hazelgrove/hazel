@@ -1361,6 +1361,29 @@ let observations = () => {
   );
 };
 
+/* The outside cast would conceal an incorrect answer for the bare
+   call. Check both the type we recover and what statics recorded. */
+let omission = () => {
+  let check = (args, expected) => {
+    let src = "omit_labels(" ++ args ++ ")";
+    let exp = Test_Evaluator_Prelude.parse_exp(src);
+    let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+    let shown = Test_Evaluator_Prelude.elaborated_type(info, exp);
+    Alcotest.(check(string))(src, expected, Typ.pretty_print(shown));
+    switch (read(~source=info, elab).typ) {
+    | Some(ty) =>
+      Alcotest.(check(string))(src, expected, Typ.pretty_print(ty))
+    | None => Alcotest.fail(src)
+    };
+  };
+  check("(a=1,b=true), ?", "?");
+  check("(a=1,b=true), `b`", "(a=Int)");
+  check("(a=1,b=true), `b`, ?", "?");
+  check("(a=1,b=true), 1", "(a=Int, b=Bool)");
+  check("(a=1,?=true), `b`", "?");
+  check("(a=1,?=true), `a`", "(?=Bool)");
+};
+
 /* Check the actual glyph the editor marks, including a value that
    appears only as a fold or under other hidden casts. */
 let cast_mark = (~expected, ~actual, src) => {
@@ -1722,6 +1745,9 @@ let tests = (
       `Quick,
       quotations,
     ),
+    Alcotest.test_case("what omit_labels leaves", `Quick, omission),
+    holds_of(~speed=`Quick, "omit_labels((a=1,b=true), ?) : (a=Int)"),
+    holds_of(~speed=`Quick, "omit_labels((a=1,b=true), `b`) : (a=Int)"),
     holds_of("omit_labels(((a=1,?=true):?),`b`)"),
     holds_of("omit_labels((a=1,?=true),`a`)"),
     holds_of("group_by_label(?,`a`)"),
