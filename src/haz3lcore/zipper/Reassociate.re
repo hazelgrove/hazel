@@ -154,18 +154,6 @@ let rec any_generation_consumes_request =
 
 /* Candidate Construction */
 
-let shard_pieces = (tile: Tile.t): list(Piece.t) =>
-  List.map(
-    ~f=
-      shard =>
-        Piece.Tile({
-          ...tile,
-          shards: [shard],
-          children: [],
-        }),
-    tile.shards,
-  );
-
 let has_incomplete_multi_deep: Segment.t => bool =
   Segment.exists_deep(
     ~f=
@@ -177,62 +165,33 @@ let has_incomplete_multi_deep: Segment.t => bool =
       | Projector(_) => false,
   );
 
-let rec flatten_tiles_with_incomplete = (seg: Segment.t): Segment.t =>
-  List.concat_map(
-    ~f=
-      fun
-      | Piece.Tile(tile)
-          when
-            Tile.is_complete(tile)
-            && Tile.is_multidelimiter(tile)
-            && List.exists(~f=has_incomplete_multi_deep, tile.children) =>
-        Aba.mk(
-          shard_pieces(tile),
-          List.map(~f=flatten_tiles_with_incomplete, tile.children),
-        )
-        |> Aba.join(piece => [piece], Fn.id)
-        |> List.concat
-      | Piece.Tile(tile) as p => {
-          let made = Tile.map_children(flatten_tiles_with_incomplete, tile);
-          [phys_equal(tile, made) ? p : Piece.Tile(made)];
-        }
-      | piece => [piece],
-    seg,
-  )
-  |> Segment.shared(seg);
-
-let crack_siblings = ((pre, suf): Siblings.t): Siblings.t =>
-  Tuple2.map((pre, suf), ~f=flatten_tiles_with_incomplete);
-
-/* Repair-scope crack: also explode incomplete multi-delimiter tiles
-   into shard singletons (children interleaved) — rescan only matches
-   singletons, so a two-shard remnant can never pair otherwise. Gated
-   fallback only: exploding on the fast path would make every
-   mid-entry state pay a rescan. */
-let rec explode_incomplete = (seg: Segment.t): Segment.t =>
-  List.concat_map(
-    ~f=
-      fun
-      | Piece.Tile(tile)
-          when
-            !Tile.is_complete(tile)
-            && Tile.is_multidelimiter(tile)
-            && List.length(tile.shards) > 1 =>
-        Aba.mk(
-          shard_pieces(tile),
-          List.map(~f=explode_incomplete, tile.children),
-        )
-        |> Aba.join(piece => [piece], Fn.id)
-        |> List.concat
-      | Piece.Tile(tile) => [
-          Piece.Tile({
-            ...tile,
-            children: List.map(~f=explode_incomplete, tile.children),
-          }),
-        ]
-      | piece => [piece],
-    seg,
-  );
+/* A wrapper can hide a form that still needs a delimiter. The fallback
+   also exposes each shard of an incomplete form, since rescan can only
+   match single shards. Decide on the original children in both cases. */
+let crack_siblings = (~explode=false, siblings: Siblings.t): Siblings.t => {
+  let rec crack = (seg: Segment.t) =>
+    List.concat_map(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile(t) as p => {
+            let split =
+              Tile.is_multidelimiter(t)
+              && (
+                Tile.is_complete(t)
+                  ? List.exists(t.children, ~f=has_incomplete_multi_deep)
+                  : explode && List.length(t.shards) > 1
+              );
+            let tile = Tile.map_children(crack, t);
+            split
+              ? Tile.disassemble(tile)
+              : [phys_equal(tile, t) ? p : Piece.Tile(tile)];
+          }
+        | (Grout(_) | Secondary(_) | Projector(_)) as p => [p],
+    )
+    |> Segment.shared(seg);
+  Tuple2.map(siblings, ~f=crack);
+};
 
 /* Give fresh IDs to ancestor shard pieces on the right side.
    This prevents duplicate (id, shard_index) after rescan converts
@@ -411,9 +370,7 @@ let repair_fresh_ids =
 let crack_rescan_repair =
     (~explode=false, ~fresh_map=Id.Map.empty, siblings: Siblings.t)
     : option(Siblings.t) => {
-  let cracked = crack_siblings(siblings);
-  let cracked =
-    explode ? Tuple2.map(cracked, ~f=explode_incomplete) : cracked;
+  let cracked = crack_siblings(~explode, siblings);
   Siblings.rescan(cracked)
   |> Option.value(~default=cracked)
   |> repair_fresh_ids(fresh_map);

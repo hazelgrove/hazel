@@ -2396,6 +2396,15 @@ let tokens_as_typed =
     tokens_read_as_typed,
   );
 
+/* A cut through two literals leaves each closed. The resulting text
+   need not be the keys that produce it: typing a quote just after a
+   string leaves the caret there. Only compare readings of the same text. */
+let finished_reading = text => {
+  let read = read_whole(text);
+  let r = reading(read);
+  String.equal(text, r.text) && Reading.is_finished(r) ? Some(read) : None;
+};
+
 /* In a module, a definition with an `in` is an expression. However it is entered, and
    after any edit that leaves it finished, such a module is the one of its text. */
 let members_with_in = {
@@ -2437,15 +2446,11 @@ let members_with_in = {
       ]);
     (text, edit);
   };
-  let is_its_text = (what, text, z) => {
-    let read = read_whole(text);
+  let is_its_text = (what, text, read, z) =>
     switch (difference(text, read, z)) {
-    | Some(d) when Reading.is_finished(reading(read)) =>
-      QCheck.Test.fail_reportf("%s: %s in %S", what, d, text)
-    | Some(_)
+    | Some(d) => QCheck.Test.fail_reportf("%s: %s in %S", what, d, text)
     | None => true
     };
-  };
   let cases = size => QCheck.make(gen(size), ~print=show_edit);
   let finished = QuickAndSlow.aim("finished after the edit");
   QuickAndSlow.law(
@@ -2456,14 +2461,24 @@ let members_with_in = {
     "a definition with an `in` is an expression in a module",
     cases(5),
     ((text, edit)) => {
-      let (after, z) = List.last_exn(steps(text, edit));
-      if (Reading.is_finished(reading(read_whole(after)))) {
-        QuickAndSlow.reach(finished);
-      };
-      Reading.is_finished(reading(read_whole(text)))
-      && is_its_text("typed", text, enter(Typed, Zipper.init(), text))
-      && is_its_text("pasted", text, enter(Pasted, Zipper.init(), text))
-      && is_its_text("edited", after, z);
+      let read = Option.value_exn(finished_reading(text));
+      let (_, z) = List.last_exn(steps(text, edit));
+      let after = print(Zipper.unselect_and_zip(~erase_buffer=true, z));
+      is_its_text("typed", text, read, enter(Typed, Zipper.init(), text))
+      && is_its_text(
+           "pasted",
+           text,
+           read,
+           enter(Pasted, Zipper.init(), text),
+         )
+      && Option.value_map(
+           finished_reading(after),
+           ~default=true,
+           ~f=read => {
+             QuickAndSlow.reach(finished);
+             is_its_text("edited", after, read, z);
+           },
+         );
     },
   );
 };
@@ -5230,6 +5245,31 @@ let tests = [
             ignore(tokens_read_as_typed(text));
           },
         )
+      ),
+      Alcotest.test_case(
+        "deleting between strings keeps both literals closed in a module",
+        `Quick,
+        () => {
+          let text = {|{type t = (); use ?? in ("b", "b")}|};
+          let (_, z) = List.last_exn(steps(text, Cut(26, 32)));
+          let seg = Zipper.unselect_and_zip(z);
+          let after = print(seg);
+          Alcotest.(check(string))(
+            "two empty strings",
+            {|{type t = (); use ?? in ("""")}|},
+            after,
+          );
+          Alcotest.(check(bool))(
+            "two operands lack an operator",
+            false,
+            Reading.is_finished(reading(seg)),
+          );
+          Alcotest.(check(bool))(
+            "typing just one string cannot finish this text",
+            true,
+            Option.is_none(finished_reading(after)),
+          );
+        },
       ),
       Alcotest.test_case(
         "a bare module item reads as an expression from its first token",

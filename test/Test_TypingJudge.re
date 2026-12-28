@@ -60,11 +60,8 @@ let may_be_finished = (text: string): bool => {
   );
 };
 
-/* Typed from left to right, no delimiter of the text is loose or missing. */
-let has_all_delimiters = (typed: Segment.t): bool =>
-  !List.exists(Order.reading(typed).tokens, ~f=Reading.is_loose);
-
-/* Nor is anything empty, broken or no form of its place. */
+/* A finished reading also needs an operator between operands. Asking
+   the term alone misses a word in that place inside a derivation. */
 let is_finished = (typed: Segment.t, term: Exp.t): bool => {
   let is_broken = (term: Exp.term) =>
     switch (term) {
@@ -73,8 +70,9 @@ let is_finished = (typed: Segment.t, term: Exp.t): bool => {
     /* only what is wrong with the text itself is asked for */
     | _ => false
     };
-  has_all_delimiters(typed)
-  && List.is_empty(Order.reading(typed).holes)
+  let read = Order.reading(typed);
+  Reading.is_finished(read)
+  && List.is_empty(read.holes)
   && !Programs.has(is_broken, term);
 };
 
@@ -1306,6 +1304,32 @@ let wrong_offers = [
     example: (All_at_once, typed_in_order(["let x = ("])),
   },
   {
+    /* The guess uses a prefix that is already there. An earlier Tab
+       can put a closing bracket after it, leaving it as a token of
+       its own when the rest of the offer is accepted. */
+    name: "a delimiter prefix separated from its completion",
+    covers: (before, after) => {
+      let guess =
+        CanonicalCompletion.for_editor(
+          Zipper.unselect_and_zip(~erase_buffer=true, before),
+        );
+      List.exists(guess.insertions, ~f=(ins: CanonicalCompletion.insertion) =>
+        List.exists(
+          List.drop(ins.delimiters, 1),
+          ~f=(d: CanonicalCompletion.delimiter_info) =>
+          Option.exists(d.typed_len, ~f=n =>
+            is_offered(
+              [fst(Token.split_nth(d.text, n))],
+              Zipper.unzip(guess.completed_seg),
+              after,
+            )
+          )
+        )
+      );
+    },
+    example: (Tab, typed_in_order(["case|(="])),
+  },
+  {
     name: "a definition whose first word is gone",
     covers: is_offered(["let", "module", "theorem", "type", "use"]),
     example: {
@@ -1623,6 +1647,30 @@ let tab_after_arrow =
     },
   );
 
+/* Deleting the suffix lands on the far side of the operand hole.
+   With no spaces in it the words on either side still touch. */
+let tab_after_gap =
+  Alcotest.test_case(
+    "Tab separates the closing word even across an empty hole", `Quick, () =>
+    List.iter(
+      ["test", "case", "of_jdmt", "proof_object"],
+      ~f=word => {
+        let typed = typed_in_order([word, "end "]);
+        let history = {
+          ...typed,
+          edits: typed.edits @ [Remove(Delete, [1])],
+        };
+        let { z, _ } = List.last_exn(List.last_exn(stages(history)).steps);
+        Alcotest.(check(string))("after Delete", word, text_in(z));
+        Alcotest.(check(string))(
+          "after Tab",
+          word ++ " end",
+          text_in(accept(Tab, z)),
+        );
+      },
+    )
+  );
+
 /* After a wrap what was wrapped stays selected, and Tab types what is offered
    over it: `if a` in brackets becomes `(then )`. To be repaired; then this
    fails, and `accept` need not unselect. */
@@ -1700,6 +1748,27 @@ let typed_or_pasted = text =>
         },
       );
     },
+  );
+
+let derivation_operator =
+  Alcotest.test_case(
+    "a word between operands leaves a derivation unfinished", `Quick, () =>
+    List.iter(
+      [
+        ("of_jdmt ? t x end", false),
+        ("of_alfa_exp ? t x end", false),
+        ("of_jdmt matched_arrow ? t matched_arrow with 1 end", false),
+        ("of_jdmt matched_arrow ? with 1 end", true),
+      ],
+      ~f=((text, finished)) => {
+        let read = Order.read_whole(text);
+        Alcotest.(check(bool))(
+          text,
+          finished,
+          is_finished(read, term_of(read)),
+        );
+      },
+    )
   );
 
 let move_across_a_delimiter =
@@ -1810,10 +1879,12 @@ let tests = [
     @ List.map(~f=still_wrong, wrong_offers)
     @ [tab_after_arrow, typed_or_pasted("1.2...1.2")]
     @ [
+      tab_after_gap,
       tab_over_a_selection,
       id_in_use_twice,
       paste_inside_a_form,
       move_across_a_delimiter,
+      derivation_operator,
     ]
     @ finished_texts
     @ same_ids
