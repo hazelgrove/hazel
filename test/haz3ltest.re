@@ -42,6 +42,7 @@ let suites =
       Test_FormId.tests,
       Test_MakeTerm.invalid_text_tests,
       Test_Abbreviate.tests,
+      Test_AbbreviateCuts.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
       Test_CardSyntax.tests,

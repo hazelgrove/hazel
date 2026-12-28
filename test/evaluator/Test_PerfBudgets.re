@@ -14,6 +14,9 @@ open Test_Evaluator_Prelude;
    to run, too much to fail a build on. What a count cannot see is a step
    that got slower; timings are left to reports.
 
+   Probe budgets count every piece the printer builds, including failed
+   trials. This catches both too many trials and a single enormous one.
+
    One budget is the editor's: the tiles it remolds for a key typed
    (Segment.tiles_remolded).
 
@@ -50,6 +53,7 @@ type work_kind =
   | Steps
   | Nodes
   | Tiles
+  | Printed
   | Searched;
 
 let within_budget =
@@ -59,6 +63,7 @@ let within_budget =
     | Steps => "steps"
     | Nodes => "nodes"
     | Tiles => "tiles remolded"
+    | Printed => "pieces printed"
     | Searched => "pieces searched"
     };
   /* in the test's log, so a run shows where each count stands */
@@ -1004,6 +1009,55 @@ let pasted_tests = {
   ];
 };
 
+let probe_test = () => {
+  open Haz3lcore;
+  module E = IdTagged.FreshGrammar.Exp;
+  let display = (name, ~budget, ~nodes=?, width, value) => {
+    let pieces = ref(0);
+    let utility = ProjectorInfo.utility_shown;
+    let meter = {
+      ...utility,
+      exp_to_seg: (~inline, x) => {
+        let seg = utility.exp_to_seg(~inline, x);
+        pieces := pieces^ + List.length(Segment.ids(seg));
+        seg;
+      },
+    };
+    let built = IdTagged.built^;
+    ignore(ProbeUtil.abbreviated_seg_of(meter, width, value));
+    within_budget(name, ~what=Printed, ~budget, pieces^);
+    Option.iter(nodes, ~f=budget =>
+      within_budget(name, ~what=Nodes, ~budget, IdTagged.built^ - built)
+    );
+  };
+  let list = xs => E.list_lit(~ty=Typ.unsettled, xs);
+  let rows =
+    List.init(3, ~f=i =>
+      E.tuple_entries([
+        E.labeled("id", E.int(i)),
+        E.labeled("name", E.string("Alexandria")),
+      ])
+    );
+  display("three records", ~budget=29, 12, list(rows));
+  /* A short list of options costs what a long one does. */
+  let some = x => E.ap(Forward, E.constructor("Some", None), x);
+  let none = E.constructor("None", None);
+  let options = list([some(E.int(1)), none, some(E.int(3)), none]);
+  display("four options in 12 columns", ~budget=49, 12, options);
+  display("four options in 20 columns", ~budget=32, 20, options);
+  /* The outer list is short enough to try whole. Neither inner list
+     should reach the printer whole, even in a rejected candidate, or be
+     walked: the nodes count the walk (`guard` in Abbreviate.re). */
+  let big = () => list(List.init(20000, ~f=E.int));
+  display(
+    "two large lists",
+    ~budget=29,
+    ~nodes=220,
+    20,
+    list([big(), big()]),
+  );
+};
+
 /* What the page walks to find which code still waits, while an evaluation of a
    chain of n definitions runs: over all batches of results, each part of the
    program once, when it is finished. Walking the rest of the chain again for
@@ -1047,6 +1101,7 @@ let waiting_code_test = () =>
 let tests = (
   "PerfBudgets",
   [
+    test_case("Probe candidates stay small", `Quick, probe_test),
     test_case(
       "Typing in an unfinished form: tiles remolded within budget",
       `Quick,
