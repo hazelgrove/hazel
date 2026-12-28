@@ -134,6 +134,43 @@ let tests = (
         shows("fun 0(x) -> 1", ~use_literal_lexemes=false);
       },
     ),
+    test_case(
+      "A callee printed by its value needs no parentheses for its spelling",
+      `Quick,
+      () => {
+        let zero = {
+          ...IdTagged.IdTag.fresh(),
+          lexeme: Some("-0"),
+        };
+        let call =
+          IdTagged.FreshGrammar.Exp.(
+            ap(Forward, int(~ann=zero, 0), int(1))
+          );
+        let shows = (expected, ~inline, ~use_literal_lexemes) =>
+          check(
+            string,
+            "call",
+            expected,
+            print_seg(
+              ExpToSegment.exp_to_segment(
+                ~ctx=ExpToSegment.in_scope_everywhere,
+                ~settings={
+                  ...ExpToSegment.Settings.editable(~inline),
+                  use_literal_lexemes,
+                },
+                call,
+              ),
+            ),
+          );
+        List.iter(
+          [true, false],
+          ~f=inline => {
+            shows("(-0)(1)", ~inline, ~use_literal_lexemes=true);
+            shows("0(1)", ~inline, ~use_literal_lexemes=false);
+          },
+        );
+      },
+    ),
     a_sole_piece_in_a_hole,
     test_case(
       "A negative zero pattern stays grouped before application",
@@ -195,11 +232,10 @@ let tests = (
           Typ.temp(Prod(fields));
         };
         let (seg, changed) =
-          TypToSegment.typ_to_segment_with_diff_ids(
-            ~ctx=ExpToSegment.in_scope_everywhere,
+          Test_TypToSegment.shown_diff(
             ~settings=exp_to_segment_settings,
             ~against=mk(["a", "b"]),
-            Typ.replace_temp(mk(["a", "c"])),
+            mk(["a", "c"]),
           );
         let rec marked = seg =>
           List.concat_map(

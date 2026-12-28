@@ -744,6 +744,34 @@ let insertion_tests = [
       },
     )
   ),
+  test_case(
+    "Materialize.all separates child-ending keywords across trailing holes",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        ("if let x = 1 in¦", "if let x = 1 in then else"),
+        ("let x = if true then 1 else¦", "let x = if true then 1 else in"),
+        ("test let x = 1 in¦", "test let x = 1 in end"),
+      ],
+      ~f=((input, expected_raw)) => {
+        let z = perform(mk_zipper(input), [ApplyCompletion(All)]);
+        let raw = Printer.of_zipper(~holes="", z);
+        check(string, input ++ " raw", expected_raw, raw);
+        let seg = Zipper.unselect_and_zip(z);
+        let reread = Option.value_exn(Parser.to_segment(~root=Exp, raw));
+        check(
+          bool,
+          input ++ " re-reads identically",
+          true,
+          EditingPrelude.equal_segment(
+            EditingPrelude.holes_first(reread),
+            EditingPrelude.holes_first(seg),
+          ),
+        );
+      },
+    )
+  ),
   /* The next three tests cover issue #1907. They are slightly awkwardly
      written; the details don't matter so much here. The important thing
      is in this situation we are likely wanting to wrap the existing form,
@@ -5158,6 +5186,77 @@ let sel_l = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Select(Resize(Local(Left, ByChar))));
 
 let char_selection_tests = [
+  test_case(
+    "a new point range starts afresh, even from inside another token",
+    `Quick,
+    () => {
+      let range = (a, b) =>
+        Action.Select(
+          PointToPoint((
+            Point.mk(~row=0, ~col=a),
+            Point.mk(~row=0, ~col=b),
+          )),
+        );
+      let z = mk_zipper("alpha + bravo¦");
+      List.iter([range(8, 12), range(12, 8), range(10, 11)], ~f=first =>
+        List.iter(
+          [range(1, 3), range(3, 1)],
+          ~f=second => {
+            let selected = perform(z, [first, second]);
+            check(
+              testable(Fmt.string, String.equal),
+              "copied",
+              "lp",
+              Printer.copied(~shown=false, selected).text,
+            );
+            check(
+              testable(Fmt.string, String.equal),
+              "cut",
+              "a¦ha + bravo",
+              printer(perform(selected, [Cut])),
+            );
+          },
+        )
+      );
+      ignore(
+        perform(
+          mk_zipper("if true then else ¦"),
+          [range(13, 17), range(10, 7), Insert("{")],
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Reversing a line selection keeps its anchor inside then",
+    `Quick,
+    () => {
+      let line = d => Action.Select(Resize(Line(d)));
+      let expect = (z, text) => check(string, text, text, printer(z));
+      let reverse = (start, left, right) => {
+        let z = perform(start, sel_l(1) @ [line(Left)]);
+        expect(z, "¦" ++ left ++ "§" ++ right);
+        List.iter(
+          [z, perform(z, [Format(Spacing)])],
+          ~f=z => {
+            let z = perform(z, [line(Right)]);
+            expect(z, left ++ "§" ++ right ++ "¦");
+            expect(
+              perform(z, [Destruct(Local(Left, ByChar))]),
+              left ++ "¦?",
+            );
+          },
+        );
+      };
+      let typed = mk_zipper("if true then else 1¦");
+      reverse(
+        perform(typed, [move_point(~col=10, ())]),
+        "if true th",
+        "en? else 1",
+      );
+      let tab = perform(mk_zipper("if true¦ else 1"), [Put_down]);
+      reverse(perform(tab, mv_l_char(1)), "if true the", "n? else 1");
+    },
+  ),
   /* A. Intra-token selections */
   test(
     ~name="Select 1 char right from start of identifier",
@@ -7858,6 +7957,33 @@ let glued_sign_test = {
 };
 
 let token_splitting_tests = [
+  test_case(
+    "After a closing quote or probe a pasted word joins its right neighbor",
+    `Quick,
+    () => {
+      let was = parse_with_caret("¦x");
+      List.iter(
+        [
+          ({|"a"y|}, [{|"a"|}, "yx"]),
+          ({|"a"let|}, [{|"a"|}, "letx"]),
+          ("`a`y", ["`a`", "yx"]),
+          ("^^probe(1)y", ["1", "yx"]),
+        ],
+        ~f=((text, expected)) => {
+          let z =
+            Parser.to_zipper(~root=Exp, ~zipper_init=was, text)
+            |> Option.value_exn;
+          check(list(string), text, expected, tokens_of(z));
+          check(
+            list(string),
+            "settled " ++ text,
+            expected,
+            tokens_of(Settle.go(~was, z, ~root=Exp)),
+          );
+        },
+      );
+    },
+  ),
   glued_sign_test,
   /* annotating `f` in `map(f, xs)` */
   test_tokens(

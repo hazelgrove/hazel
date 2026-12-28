@@ -242,13 +242,14 @@ let step_over_hole = (char: string, z: t): t =>
   | (Outer | Inner(_), _) => z
   };
 
-/* Decide which if any sibling we can append `char` to.
- * We bias towards the left sibling */
-let sibling_appendability = (char: string, z: t): appendability =>
+/* Prefer the left sibling unless a quote or trigger just ended it.
+   The next character can still join the token on the right. */
+let sibling_appendability = (~apart, char: string, z: t): appendability =>
   switch (neighbor_tokens(z)) {
   | (Some(t), _)
       when
-        Form.is_potential_token(Token.append(t, char))
+        !apart
+        && Form.is_potential_token(Token.append(t, char))
         && !parens_edge_case(char, z)
         && !symbolic_edge(Left, t, z) =>
     Some((Left, Token.append(t, char)))
@@ -263,10 +264,10 @@ let sibling_appendability = (char: string, z: t): appendability =>
 
 /* Fill the adjacent hole and put back any spaces it stood for.
    Typing reuses the id. A pasted operand already has an id of its own. */
-let take_grout = (~accept, z: t) => {
+let take_grout = (~apart=false, ~accept, z: t) => {
   let owed = g => List.map(Grout.owed_spaces(g), ~f=Piece.secondary);
   switch (Siblings.neighbors(z.relatives.siblings)) {
-  | (Some(Grout(g)), _) when accept(g.id) =>
+  | (Some(Grout(g)), _) when !apart && accept(g.id) =>
     Some((
       g.id,
       update_siblings(
@@ -283,7 +284,7 @@ let take_grout = (~accept, z: t) => {
   };
 };
 
-let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
+let preserve_grout_id = (~apart, char: string, z: t): (Id.t, t) => {
   /* An operator or a delimiter taken by an open form leaves a probed
      operand empty. insert_shard uses the form's id for the delimiter. */
   let accept = id =>
@@ -295,7 +296,7 @@ let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
   if (Token.is_comment_delim(char) || Token.is_secondary(char)) {
     (Id.mk(), z);
   } else {
-    take_grout(~accept, z)
+    take_grout(~apart, ~accept, z)
     |> Option.value_or_thunk(~default=() => (Id.mk(), z));
   };
 };
@@ -304,9 +305,13 @@ let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
    a newline or comment splits one word into two. Restore any typed space
    before the separator and leave a new comment next to the caret. */
 let insert_at_caret = (~auto_indent, ~id, char, z: t, ~root) => {
-  let put = insert_shard(~auto_indent, ~id, ~d=Left, char, _, ~root);
+  /* Only typing # opens a comment. A lone # left by splitting an existing
+     comment has no partner to insert or to unwrap on deletion. */
+  let opens_comment = Token.is_comment_delim(char);
+  let token = opens_comment ? "##" : char;
+  let put = insert_shard(~auto_indent, ~id, ~d=Left, token, _, ~root);
   let gap =
-    char == Token.linebreak || Token.is_comment_delim(char)
+    char == Token.linebreak || opens_comment
       ? Siblings.neighbor(Left, z.relatives.siblings) : None;
   switch (gap) {
   | Some(Grout({ shape: Concave, _ })) =>
@@ -557,7 +562,7 @@ let merge_or_noop = (z: t, ~root): t =>
 let insert_or_append =
     (~auto_indent: bool, ~apart, char: string, z: t, ~root): option(t) => {
   let z = apart ? z : step_over_hole(char, z);
-  switch (apart ? None : sibling_appendability(char, z)) {
+  switch (sibling_appendability(~apart, char, z)) {
   | Some((Right, t))
       when
         Option.is_some(Zipper.adjacent_monotile_id(Right, z))
@@ -579,7 +584,7 @@ let insert_or_append =
     let+ z =
       switch (appendability) {
       | None =>
-        let (id, z') = apart ? (Id.mk(), z) : preserve_grout_id(char, z);
+        let (id, z') = preserve_grout_id(~apart, char, z);
         let z' = insert_at_caret(~auto_indent, ~id, char, z', ~root);
         /* What the bracket is to hold keeps it apart from the one there */
         let hole = [Piece.mk_grout(Convex)];

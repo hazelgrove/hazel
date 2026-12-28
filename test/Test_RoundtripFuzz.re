@@ -110,7 +110,7 @@ let deletions = (d: Util.Direction.t): list(Action.t) =>
   );
 /* action_of's edits, and selecting, unselecting, deleting both ways and by
    word, projecting and probing: for laws whose domain includes projectors. */
-let wide_action_of = (n: int): Action.t => {
+let wide_action_of = (~other_paste="^^probe()", n: int): Action.t => {
   let k = n / 10;
   switch (n mod 10) {
   | 5 => select_of(k)
@@ -131,7 +131,7 @@ let wide_action_of = (n: int): Action.t => {
         Action.Put_down,
         ApplyCompletion(Next),
         Paste("1"),
-        Paste("^^probe()"),
+        Paste(other_paste),
         Probe(ToggleManual),
         Probe(RemoveAll),
       ],
@@ -1328,9 +1328,7 @@ module Excused = {
     QuickAndSlow.aim(
       "printed only with their own parentheses, for what is no type in a type",
     );
-  let rec_of_call =
-    QuickAndSlow.aim("left out: a call before an operator, below a `rec`");
-  let aims = [called, labeled, spaced, ungrouped, rec_of_call];
+  let aims = [called, labeled, spaced, ungrouped];
   let unfinished =
     QuickAndSlow.aim(~minimum=200, "with something unfinished");
   let open_binder =
@@ -1376,41 +1374,6 @@ let has_no_type_in_type = (e: Language.Exp.t): bool => {
           | Invalid(_) => ()
           };
           continue(item);
-        },
-      e,
-    );
-  found^;
-};
-
-/* Whether a `rec` has a call before an operator that no type has, the `A(Int) -`
-   of `: rec t -> A(Int) -`. The print puts parentheses around the call. */
-let has_rec_of_call = (e: Language.Exp.t): bool => {
-  open Language;
-  let found = ref(false);
-  let _: Exp.t =
-    Exp.map_term(
-      ~f_typ=
-        (continue, t) => {
-          switch (t.term) {
-          | Rec(
-              _,
-              {
-                term:
-                  Unknown(
-                    Hole(
-                      MultiHole([
-                        Exp({ term: MultiHole([Typ(_), Typ(_)]), _ }),
-                        ..._,
-                      ]),
-                    ),
-                  ),
-                _,
-              },
-            ) =>
-            found := true
-          | _ => ()
-          };
-          continue(t);
         },
       e,
     );
@@ -1489,9 +1452,7 @@ let broken_promise = (~excusing=true, seg: Segment.t): option(string) => {
         );
   };
   let programs =
-    if (excused(Excused.rec_of_call, has_rec_of_call(e))) {
-      [];
-    } else if (excused(Excused.ungrouped, has_no_type_in_type(e))) {
+    if (excused(Excused.ungrouped, has_no_type_in_type(e))) {
       [e];
     } else {
       [e, without_parens(seg, e)];
@@ -1809,6 +1770,10 @@ let kept_promises =
       "fun (if 1 then 2 else use x in 3) -> 1",
       /* A list read in a type has one type in it, no tuple. */
       ": ? [ a = , b = ] **",
+      /* The operand that a `-` lacks in a type is a type. */
+      ": rec t -> A(Int) -",
+      ": rec t -> A(Int) - x",
+      ": poly t -> A(Int) -",
       /* A type that takes in what follows its `;` */
       "{ let x = ( 1 ; type u = a ; y }",
       "{ let x = ( 1 ; type u = ( a ; b ) ; y }",
@@ -1845,8 +1810,6 @@ let known_to_fail =
         "x == y !: fun z -> z : A = 1",
       ),
       ("a space in a sum's entry", "1 : (+ A (Int))"),
-      /* What has_rec_of_call leaves out */
-      ("a call before an operator, below a `rec`", ": rec t -> A(Int) -"),
       /* What has_no_type_in_type leaves out */
       ("no type in a type, a sign", "{ type t = (a && - b) ; x }"),
       ("no type in a type, items", "{ type t = a == b = (c ; d) ; x }"),

@@ -163,7 +163,7 @@ let places: list((string, (family, int) => string)) = [
     (family, n) => {
       let { ana, ctx, _ }: Info.exp = hole(family, n);
       let (segment, ids) =
-        TypToSegment.typ_to_segment_with_diff_ids(
+        Test_TypToSegment.shown_diff(
           ~settings=inline,
           ~ctx,
           ~against=ana,
@@ -502,12 +502,7 @@ let cuts = [
     () => {
       let differing = (~ctx=ExpToSegment.in_scope_everywhere, against, ty) => {
         let (segment, ids) =
-          TypToSegment.typ_to_segment_with_diff_ids(
-            ~settings=inline,
-            ~ctx,
-            ~against,
-            ty,
-          );
+          Test_TypToSegment.shown_diff(~settings=inline, ~ctx, ~against, ty);
         Test_TypToSegment.segment_fragments(
           id => Id.Set.mem(ids, id) ? ["differs"] : [],
           segment,
@@ -760,8 +755,7 @@ let cut_law =
         held || QCheck.Test.fail_report("not " ++ what);
       /* Only of what is known to be short. */
       let differing = () =>
-        TypToSegment.typ_to_segment_with_diff_ids(
-          ~ctx=ExpToSegment.in_scope_everywhere,
+        Test_TypToSegment.shown_diff(
           ~settings=inline,
           ~against=QCheck_Util.shared_typ(steps),
           ty,

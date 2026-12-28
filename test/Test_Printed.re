@@ -785,18 +785,6 @@ module Law = {
     found^;
   };
 
-  /* An operator with nothing after it, as the `===` of `1 : Int === - 2`: it
-     prints as `1:Int === ? - 2`, where the `?` is a type. */
-  let lacks_an_operand = e =>
-    some_hole(e, (operator, pieces) =>
-      switch (operator, List.last(pieces)) {
-      | (Some(_), Some(Exp({ term: EmptyHole, annotation }))) =>
-        Option.equal(String.equal, annotation.lexeme, Some(" "))
-      /* Any other last piece is an operand that the text has. */
-      | _ => false
-      }
-    );
-
   /* What ends in an ascription, or a hole, with another piece after it, as in
      `1 : ? 1x ?a`: it prints in parentheses, `(1:?) 1x ?a`, or its type would
      take in the next piece, and those are a type's. */
@@ -899,10 +887,7 @@ module Law = {
   let known_to_lose_text = e => groups_a_call(e) || has_a_body_in_a_type(e);
 
   let known_open = e =>
-    lacks_an_operand(e)
-    || has_a_body_in_a_type(e)
-    || groups_before_a_piece(e)
-    || groups_a_call(e);
+    has_a_body_in_a_type(e) || groups_before_a_piece(e) || groups_a_call(e);
 
   let shrink = (case, yield) => {
     let (s1, s2) = case.seeds;
@@ -1056,14 +1041,6 @@ let law_tells_sums_apart =
 let known_open_tests =
   List.map(
     [
-      /* The missing operand of `===` is an expression, the `?` a type. The
-         printer would have to write a hole with its sort. */
-      (
-        "1 : Int === - 2",
-        "1:Int === ? - 2",
-        "1:Int === ? - 2",
-        Law.lacks_an_operand,
-      ),
       /* The reader would have to take an expression out of a type's
          parentheses, and no label may come from that. */
       (
@@ -1135,11 +1112,30 @@ let first_print_tests =
       ("1 : Int === 1x %% A", "1:Int === 1x %% A"),
       /* The operator of a hole has the sort of the operand before it. */
       ("1 + a : () el 1 : Int", "1 + a:() el 1:Int"),
+      /* A missing operand is read as the `?` that prints for it: at the sort
+         around, but for a type that has ended. */
+      ("1 : Int === - 2", "1:Int === ? - 2"),
+      ("1 : 2 === ", "1:2 === ?"),
+      ("fun x === -> 1", "fun x === ? -> 1"),
+      ("fun === x -> 1", "fun ? === x -> 1"),
+      ("type t === = Int in 1", "type t === ? = Int in 1"),
+      /* There the `-` is a minus too, and not the start of `->`. */
+      ("2 - 1 : ? el x", "2 - 1:? el x"),
+      ("2 - 1 : ? el () : A", "2 - 1:? el():A"),
       ("1 : (1 + 1 : Int)", "1:(1 + 1:Int)"),
       ("fun x : a el a : A :: 1 -> 1", "fun x:a el a:A:: 1 -> 1"),
       ("fun x : + a : Int -> 1", "fun x: + a:Int -> 1"),
       /* A piece on its own has the parentheses of its hole, not two pairs. */
       ("fun (`a`=1) + [1] -> 1", "fun (`a`=1) + [1] -> 1"),
+      /* A tuple is none without its parentheses, also as an expression that is
+         a piece of a pattern or a type. */
+      ("fun x === (a=1) -> 1", "fun x === (a=1) -> 1"),
+      ("fun x === (a=1).a -> 1", "fun x === (a=1).a -> 1"),
+      ("fun x + (a=1) : Int -> 1", "fun x + (a=1):Int -> 1"),
+      ("fun x + (1, 2) : Int -> 1", "fun x + (1, 2):Int -> 1"),
+      ("fun a a === (a=1) -> 1", "fun a ⧖a === (a=1) -> 1"),
+      ("fun 1x ?? %% (?=_) -> 1", "fun 1x ⧖?? %% (?=_) -> 1"),
+      ("type t === (_=a) = Int in 1", "type t === (_ = a) = Int in 1"),
       /* A hole ends as its last piece does: that takes the next entry or piece. */
       ("(1 let x = 1 in 1), 2", "((1 ⧖let x = 1 in 1), 2)"),
       ("fun (y + x : A) y -> 1", "fun (y + x:A) ⧖y -> 1"),
@@ -1160,6 +1156,45 @@ let first_print_tests =
             check(bool, which ++ ", reads back", true, Law.reads_back(e));
           },
         );
+      },
+    )
+  );
+
+/* Evaluation leaves `(_=a)` as a tuple of one entry without a label, which only
+   the `_ =` tells from `(a)`. */
+let entries_in_a_binder =
+  List.map(
+    [
+      "type [(_=a)] = Int in 1",
+      "type [(_=a)] (?) = Int in 1",
+      "type t([(_=a)], b) = Int in 1",
+      "type t(([(_=a)])) = Int in 1",
+      "1:(poly [(_=a)], b -> a)",
+    ],
+    ~f=text =>
+    test_case(
+      "an entry without a label in the binder of " ++ text,
+      `Quick,
+      () => {
+        let found = ref(false);
+        let e =
+          Language.Exp.map_term(
+            ~f_exp=
+              (continue, e) =>
+                switch (e.term) {
+                | Tuple([Labeled(_, { term: ExplicitNonlabel, _ }, v)]) =>
+                  found := true;
+                  {
+                    ...e,
+                    term: Tuple([Unlabeled(v)]),
+                  };
+                | _ => continue(e)
+                },
+            Law.program(text),
+          );
+        check(bool, "has such an entry", true, found^);
+        check(string, "print", text, Law.show(e));
+        check(bool, "reads back", true, Law.reads_back(e));
       },
     )
   );
@@ -1333,6 +1368,36 @@ let tests = (
             check(bool, msg, false, Law.same_read_back(applied, apart));
             printing_keeps(msg, eq => eq.exp(applied, apart));
           },
+        );
+      },
+    ),
+    test_case(
+      "a postfix among a module's or a signature's items stays attached",
+      `Quick,
+      () => {
+        let ann = IdTagged.IdTag.hole_parens(Id.mk());
+        let arg = Grammar.Exp(Exp.parens(~ann, Exp.int(1)));
+        List.iter(
+          [
+            Exp.module_([Mod.multi_hole([Mod(Mod.invalid("x")), arg])]),
+            Exp.asc(
+              Exp.int(1),
+              Language.Typ.fresh(
+                Sig(Open([Sig.multi_hole([Sig(Sig.invalid("x")), arg])])),
+              ),
+            ),
+          ],
+          ~f=applied => {
+            let apart = Law.side_by_side(applied);
+            let msg = Law.show(applied) ++ " vs " ++ Law.show(apart);
+            check(bool, msg, false, Law.same_read_back(applied, apart));
+            printing_keeps(msg, eq => eq.exp(applied, apart));
+          },
+        );
+        let rules = arg => Rul.rul_hole([Rul(Rul.rul_invalid("x")), arg]);
+        let apart = Grammar.Exp(Exp.parens(Exp.int(1)));
+        printing_keeps("the same in a rule", eq =>
+          eq.rul(rules(arg), rules(apart))
         );
       },
     ),
@@ -2112,6 +2177,7 @@ let tests = (
     ...print_reads_back_test
        @ known_open_tests
        @ first_print_tests
+       @ entries_in_a_binder
        @ Law.tests
        @ normal_form_tests,
   ],

@@ -743,6 +743,36 @@ let invalid_input_tests = (
         );
       },
     ),
+    /* The stray `w` leaves `SInt` outside the ascription's type; the hole
+       joining the item and `SInt` is split so that `x` still binds, and `SInt`,
+       a type, is an item of its own. The print writes no `;` between two items
+       of one line, so it is split alike when it is read. */
+    test_case(
+      "A type split out of a module item reads back as that type",
+      `Slow,
+      () => {
+        let split = (text: string): bool =>
+          switch (Option.value_exn(Typed.read(text)).term) {
+          | Module([
+              { term: ModLet(_), _ },
+              { term: ModExp({ term: MultiHole([Typ(_)]), _ }), _ },
+            ]) =>
+            true
+          | _ => false
+          };
+        let typed = "{ let x = 9 : w SInt }";
+        let printed = Option.value_exn(reprint(typed));
+        check(bool, "the type is an item of its own", true, split(typed));
+        check(string, "its print", "{ let x = 9:w  SInt }", printed);
+        check(bool, "the print reads back alike", true, split(printed));
+        check(
+          option(string),
+          "the print prints itself",
+          Some(printed),
+          reprint(printed),
+        );
+      },
+    ),
     /* An operator the grammar doesn't know stays in the text whatever the
        sorts of its operands (an expression hole before it and a type after
        it, in `use === rec …`). */
@@ -763,8 +793,8 @@ let invalid_input_tests = (
     ),
     /* Among a module's or a signature's items too, and in a module's name:
        a hole made of an operator is one item, where one of juxtaposed
-       pieces is split into items (`{ let w x }` in a signature), which
-       read back as the pieces. */
+       pieces is split into items (`{ let w x }` in a signature). They print
+       with no `;` that nobody typed, and are split alike when read. */
     test_case(
       "An unknown operator among signature items keeps its token", `Slow, () =>
       List.iter(
@@ -786,6 +816,13 @@ let invalid_input_tests = (
       "Incomplete and split module items print stably",
       `Quick,
       () => {
+        let theorem = "{ let x = 1; theorem p }";
+        check_reprint((theorem, theorem));
+        check_reprint(("{ let x = 1\ntheorem p }", theorem));
+        check_reprint((
+          "type S = { let x : Int\ntheorem p } in 1",
+          "type S = { let x:Int; theorem p } in 1",
+        ));
         let binding = "{ type t = Int === let b = 2 }";
         check_reprint((binding, binding));
         check_reprint((
@@ -913,22 +950,33 @@ let invalid_input_tests = (
         );
       },
     ),
-    /* Here [1, 2] has a single item, a pair in a type hole. The
-       brackets already group the pair. Keep any parentheses the
-       programmer supplied and check that the pair still reads back. */
-    test_case(
-      "A list in a type hole keeps the grouping of its tuple", `Slow, () =>
+    test_case("A list in a type hole reprints as it was written", `Slow, () =>
       List.iter(
         ["x:(b || [1, 2])", "x:(b || [(1, 2)])"],
         ~f=text => {
-          check_reprint((text, text));
+          check(option(string), "reprint", Some(text), reprint(text));
           check(
             bool,
-            text,
+            "reads back",
             true,
-            print_reads_back(Option.value_exn(Typed.read(text))),
+            same_print(prints(Option.value_exn(Typed.read(text)))),
           );
         },
+      )
+    ),
+    /* `Void` is a sum with no `+`, so it gets no parentheses, which would be
+       the arguments of the type before it. */
+    test_case("Void stays a piece of its own", `Quick, () =>
+      List.iter(["x:a  Void", "x:a  Void  b"], ~f=text =>
+        check_kept((text, text))
+      )
+    ),
+    /* Parentheses after a type's name are its parameters. */
+    test_case("A type without its = gets no parentheses", `Quick, () =>
+      List.iter(
+        ["{ type t  x:Bool", "{ type t  1:Bool", "1:{ type t  x:Bool"],
+        ~f=text =>
+        check(option(string), "reprint", Some(text), reprint(text))
       )
     ),
     test_case(
@@ -1263,6 +1311,8 @@ let invalid_input_tests = (
     test_case("A missing equals before a module body", `Quick, () =>
       List.iter(
         [
+          "module : a { let =",
+          "module : a { let = 1",
           "module x:() {let x=1} in x",
           "module x:() {module x=?} in x",
           "module x:() {let `x` === = ()} in x",

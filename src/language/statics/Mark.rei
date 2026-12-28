@@ -142,6 +142,7 @@ type t =
       name: Var.t,
       typ: Typ.t,
     })
+  | TypEntryDependsOnItself(Typ.t)
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure

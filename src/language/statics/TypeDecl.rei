@@ -20,6 +20,8 @@ type t = {
   needs_entries_of_itself: Lazy.t(list((Typ.t, Typ.t))),
   /* [meaning] as a type, with every unbound name in it unknown. */
   typ: Typ.t,
+  /* What the name stands for while checking its own definition. */
+  inside: Typ.t,
 };
 
 /* The declaration `type tpat = def` where [ctx] is in scope. None when
@@ -32,6 +34,11 @@ let needs_entries_of_itself: (Ctx.t, TyVar.t, Typ.t) => list((Typ.t, Typ.t));
 /* [ctx] extended with the alias, standing for [typ] or, by default, for its
    own meaning. */
 let bind: (~kind: Ctx.kind=?, Ctx.t, t) => Ctx.t;
+
+/* [ctx] extended with what the declaration's own definition may mention:
+   the alias, abstract unless the written definition refers to it, and
+   the parameters. */
+let bind_in_def: (Ctx.t, t) => Ctx.t;
 
 /* [ctx], where the alias is bound, extended with the constructors the
    declaration brings into scope: those of the sum its definition leads to

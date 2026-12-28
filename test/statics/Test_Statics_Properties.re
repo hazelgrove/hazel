@@ -86,12 +86,15 @@ let elab_type_of =
    compare. */
 let check_elaboration_preserves_type =
     (~exactly=false, exp: Language.Exp.t): bool => {
-  let mk = Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)));
-  let (m_user, elab) = mk(exp);
+  /* An elaboration is read as evaluation reads it, with no kind of number
+     around it: that would decide the kind of each operator anew, and the
+     operand of `use Float in - ?` does not say Float. */
+  let mk = kind => Statics.mk(CoreSettings.on, Builtins.ctx_init(kind));
+  let (m_user, elab) = mk(Some(Int), exp);
   switch (elab_type_of(m_user, exp)) {
   | None => false
   | Some(user_ty) =>
-    let (m_elab, _) = mk(elab);
+    let (m_elab, _) = mk(None, elab);
     switch (elab_type_of(m_elab, elab)) {
     | None => false
     | Some(elab_ty) =>
@@ -879,6 +882,24 @@ let tests = (
     analytic_expectation_regressions,
     recursive_member_recheck,
     recursive_equality_checks,
+    Alcotest.test_case(
+      "A negation keeps the kind that `use` gave it when elaborated",
+      `Quick,
+      () =>
+      List.iter(["use Float in - ^y", "use Float in - ?"], ~f=program =>
+        Alcotest.(
+          check(
+            bool,
+            program,
+            true,
+            check_elaboration_preserves_type(
+              ~exactly=true,
+              parse_exp(program),
+            ),
+          )
+        )
+      )
+    ),
     /* `fix` types itself from its binder, so the fixpoint a recursive
        `let` elaborates to must carry the function's type there. */
     Alcotest.test_case(

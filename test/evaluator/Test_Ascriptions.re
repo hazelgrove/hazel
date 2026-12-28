@@ -428,9 +428,11 @@ let h2 : ? -> (S -> ?) = h1 in
 let f : ? = h2(0) in
 f(fun (r : R) -> 1)|},
   ),
+  /* The let casts the hole to R. The constructor takes its unrolling,
+     which is the same type, so it adds no second cast. */
   cast_case(
-    "a constructor's argument is cast to a type that says as much, unrolled",
-    ~expect="C(?:(a=(rec R -> (a=R -> Int)) -> Int))",
+    "a constructor taking the unrolling keeps the argument's cast to R",
+    ~expect="C(?:(rec R -> (a=R -> Int)))",
     {|type R = (a = R -> Int) in type S = + C((a = R -> Int)) in
 let r : R = ? in C(r)|},
   ),

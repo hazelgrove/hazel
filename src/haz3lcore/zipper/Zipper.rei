@@ -10,11 +10,12 @@ let hole_markers:
   (~protect: Util.Id.t => bool, ~added: Util.Id.t => bool=?, unit) =>
   (Piece.t => Piece.t, t => t);
 let has_manual: (t, Util.Id.t) => bool;
-let regrout: (Util.Direction.t, t) => t;
+let regrout: (~grout_id: Util.Id.t=?, Util.Direction.t, t) => t;
 let remold: (t, ~root: Sort.t) => t;
 let remold_regrout: (Util.Direction.t, t, ~root: Sort.t) => t;
 let settle:
   (
+    ~grout_id: Util.Id.t=?,
     ~was: Segment.t,
     ~settled: Segment.t=?,
     ~root: Sort.t,

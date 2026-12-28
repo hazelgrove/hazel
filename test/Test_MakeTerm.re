@@ -1848,11 +1848,9 @@ x",
             "let s : { let x : Int 1abc } = ? in s",
             [SigLet, MultiHole],
           );
-          /* Where a type can go on, a `let` is a type's name: also typed
-             between the braces. */
           check_sig(
             "let s : { let x : Int let y : Int } = ? in s",
-            [SigLet, MultiHole, MultiHole],
+            [SigLet, MultiHole],
           );
           /* An operator keeps both operands in one broken item. */
           switch (sig_items("let s : { let x : Int; x + 1 } = ? in s")) {
@@ -2562,10 +2560,9 @@ module InvalidText = {
           },
         )
       ),
-      /* An unknown operator after a declaration's name joins the name to
-         what follows it, so the declaration is of a hole and `a` is not
-         declared, where a space leaves `let a` an item of its own. The
-         second `let` is a name here, and its `b` an item of its own. */
+      /* Inside the first declaration, the second `let` opens an expression.
+         The operator joins `a` and that unfinished expression in one broken
+         pattern. A space leaves `let a` an item of its own. */
       test_case(
         "An unknown operator after a declaration's name",
         `Quick,
@@ -2576,12 +2573,23 @@ module InvalidText = {
               List.map(Sig.items(items), ~f=(item: Sig.t) => item.term)
             | _ => []
             };
+          let unfinished_let_b = (e: Exp.t) =>
+            switch (e.term) {
+            | Let({ term: Var("b"), _ }, _, _) => is_incomplete(e)
+            | _ => false
+            };
           check(
             bool,
             "joined by an operator",
             true,
             switch (items("1 : { let a === let b }")) {
-            | [SigLet({ term: MultiHole(_), _ }), MultiHole(_)] => true
+            | [
+                SigLet({
+                  term: MultiHole([Pat({ term: Var("a"), _ }), Exp(e)]),
+                  _,
+                }),
+              ] =>
+              unfinished_let_b(e)
             | _ => false
             },
           );
@@ -2590,7 +2598,8 @@ module InvalidText = {
             "joined by a space",
             true,
             switch (items("1 : { let a let b }")) {
-            | [SigLet({ term: Var("a"), _ }), ..._] => true
+            | [SigLet({ term: Var("a"), _ }), MultiHole([Exp(e)])] =>
+              unfinished_let_b(e)
             | _ => false
             },
           );

@@ -1037,9 +1037,9 @@ let arb_program = (~closed) =>
    value's annotation is read again in the value's scope, under it, and
    with an applied module analyzed as the constructor its name spells. */
 let qcheck_renaming_keeps_errors =
-  QCheck.Test.make(
-    ~name="Renaming binders through their uses keeps static errors",
+  QuickAndSlow.law(
     ~count=8000,
+    "Renaming binders through their uses keeps static errors",
     arb_program(~closed=false),
     e =>
     List.equal(
@@ -1098,9 +1098,7 @@ let signature_root_renaming =
 
 let tests = (
   "Statics.AlphaRenaming",
-  [
-    signature_root_renaming,
-    QCheck_alcotest.to_alcotest(qcheck_renaming_keeps_errors),
-    ...qcheck_renaming_keeps_equality,
-  ],
+  [signature_root_renaming]
+  @ qcheck_renaming_keeps_errors
+  @ qcheck_renaming_keeps_equality,
 );

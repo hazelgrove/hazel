@@ -136,6 +136,10 @@ let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
       )
     /* What is left is of a recursive family, or of a type variable. */
     | TypParamAp(fn, arg) => go(fn) || go(arg)
+    /* An entry that is a recursive type. All of the type that it is of is looked
+       at, as the entry can lead to any other. */
+    | ProdProjection(_) as entry =>
+      go(fst(Typ.operand_and_path(Typ.temp(entry))))
     | TypTuple(args) => List.exists(args, ~f=go)
     | Unknown(_)
     | Atom(_)
@@ -146,7 +150,6 @@ let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
     | Projector(_)
     | Deferral
     | ProofOf(_)
-    | ProdProjection(_)
     | ProdExtension(_)
     | TypeMember(_)
     | Sig(_) => false

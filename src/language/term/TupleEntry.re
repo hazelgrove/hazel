@@ -212,8 +212,17 @@ type some_labels = {
 /* Whether one of the names is the given one, asked of many: they are put in a
    set once the first is asked for */
 let is_one_of = (names: unit => list(LabeledTuple.label)) => {
-  let set = lazy(String.Set.of_list(names()));
-  (name: LabeledTuple.label) => Set.mem(Lazy.force(set), name);
+  let contains =
+    lazy(
+      switch (names()) {
+      | [] => (_ => false)
+      | [name] => String.equal(name)
+      | names =>
+        let set = Hash_set.of_list((module String), names);
+        (name => Hash_set.mem(set, name));
+      }
+    );
+  name => Lazy.force(contains, name);
 };
 
 /* Whether a name is on several of the entries that have these names */

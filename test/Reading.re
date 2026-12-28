@@ -22,6 +22,8 @@ type token = {
 
 type hole = {
   at: int,
+  /* End of the preceding tile or projector, or start of this child. */
+  gap: int,
   shape: Grout.shape,
 };
 
@@ -40,8 +42,8 @@ let of_segment = (~root: Sort.t=Exp, ~print, seg: Segment.t): t => {
     let (_, found) =
       List.fold_map(
         seg,
-        ~init=at,
-        ~f=(at, p: Piece.t) => {
+        ~init=(at, at),
+        ~f=((at, gap), p: Piece.t) => {
           let found =
             switch (p) {
             | Tile(t) =>
@@ -91,6 +93,7 @@ let of_segment = (~root: Sort.t=Exp, ~print, seg: Segment.t): t => {
                 [
                   {
                     at,
+                    gap,
                     shape,
                   },
                 ],
@@ -98,7 +101,8 @@ let of_segment = (~root: Sort.t=Exp, ~print, seg: Segment.t): t => {
             | Secondary(_)
             | Projector(_) => ([], [])
             };
-          (at + width([p]), found);
+          let next = at + width([p]);
+          ((next, Segment.skip_secondary_and_grout(p) ? gap : next), found);
         },
       );
     (List.concat_map(found, ~f=fst), List.concat_map(found, ~f=snd));
@@ -273,9 +277,16 @@ let difference_outside =
   let places =
     List.map(disputes, ~f=extent)
     @ List.map(differ, ~f=((t, _)) => (t.at, stop(t)));
+  /* In unfinished text a kept form can change where holes are needed.
+     Elsewhere the same shape must fill the same gap between code pieces,
+     on either side of a line break or comment. With no dispute compare
+     the positions themselves. */
+  let same_hole = (a: hole, b: hole) =>
+    Grout.equal_shape(a.shape, b.shape)
+    && (List.is_empty(disputes) ? a.at == b.at : a.gap == b.gap);
   let hole = (which, a, b) =>
     List.find(a.holes, ~f=h =>
-      !List.mem(b.holes, h, ~equal=Poly.equal)
+      !List.mem(b.holes, h, ~equal=same_hole)
       && !
            List.exists(places, ~f=((from, until)) =>
              skip_left(from) <= h.at && h.at <= skip_right(until)

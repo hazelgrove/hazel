@@ -46,9 +46,7 @@ let comment_regexp = regexp("^#[^#]*#$");
 /* JS regex `$` also matches before a final newline. Do not absorb the
    newline typed AFTER a closed comment into that comment. */
 let is_comment = t =>
-  String.is_suffix(~suffix="#", t)
-  && match(comment_regexp, t)
-  || String.equal(t, "#");
+  String.is_suffix(~suffix="#", t) && match(comment_regexp, t);
 let is_comment_delim = t => String.equal(t, "#");
 let is_secondary = t =>
   List.mem([space, linebreak], t, ~equal) || is_comment(t);
@@ -117,8 +115,19 @@ let closing_stringlit_or_comment = (char, t: t): bool =>
   || is_quoted_label(t)
   && is_quoted_label_delim(char);
 
+/* Asked of every token when code is read again, and nearly none is one: the
+   first character settles it. */
 let is_string_or_comment = t =>
-  is_string(t) || is_comment(t) || is_quoted_label(t);
+  !String.is_empty(t)
+  && (
+    switch (t.[0]) {
+    | '"' => is_string(t)
+    | '#' => is_comment(t)
+    | '`' => is_quoted_label(t)
+    /* Each of the three begins with its delimiter. */
+    | _ => false
+    }
+  );
 let is_string_or_comment_delim = t =>
   is_string_delim(t) || is_comment_delim(t) || is_quoted_label_delim(t);
 

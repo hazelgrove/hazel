@@ -6,12 +6,13 @@ open Language;
 open Test_Statics_Prelude;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
-/* Each info statics gives [term], once. */
-let term_infos = term =>
-  Id.Map.fold(statics(term), ~init=[], ~f=(~key as id, ~data as info, infos) =>
+/* Each info in the statics map, once. */
+let infos_in = map =>
+  Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info, infos) =>
     Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos
   );
 
+let term_infos = term => infos_in(statics(term));
 let infos = code => term_infos(parse_exp(code));
 
 /* The one info in [infos] that [f] holds of. Ids are minted at parsing, so
@@ -102,17 +103,65 @@ let statuses = (~inject_global, ~display_warnings=?, info: Info.t) =>
 let view_of = (~inject_global, info) =>
   List.hd_exn(statuses(~inject_global, info));
 
-/* The tokens of the inspector's view of [info], in order. A link's target
-   is read by clicking it, and the click must go no further than the link:
-   the view is also shown inside things that are themselves clicked. */
-let inspect =
-    (~select=List.hd_exn, ~sidebar=false, ~text_out=ref(""), info: Info.t)
-    : list(token) => {
+/* A link in a type can also be inside a clickable projector or a
+   Problems row. Follow it to its target and check that the click stops. */
+let binding_links = (~check_pointer=false, ()) => {
   let injected = ref([]);
-  let inject_global = action => {
+  let inject_global = (action: Web.Globals.Action.t) => {
     injected := [action, ...injected^];
     Ui_effect.Ignore;
   };
+  let jumps_to = (link: H.t): Id.t => {
+    injected := [];
+    let stopped = ref(false);
+    let extra_fields = [
+      (
+        "stopPropagation",
+        Js_of_ocaml.Js.Unsafe.inject(
+          Js_of_ocaml.Js.wrap_callback(() => stopped := true),
+        ),
+      ),
+    ];
+    let stops = (event_name, button, expected) => {
+      stopped := false;
+      H.trigger(
+        link,
+        ~event_name,
+        ~extra_fields=[
+          ("button", Js_of_ocaml.Js.Unsafe.inject(button)),
+          ...extra_fields,
+        ],
+      );
+      check(
+        bool,
+        Printf.sprintf("%s button %d stops at the link", event_name, button),
+        expected,
+        stopped^,
+      );
+    };
+    if (check_pointer) {
+      stops("onpointerdown", 0, true);
+      stops("ondblclick", 0, true);
+      /* The editor opens its context menu on right pointerdown. */
+      stops("onpointerdown", 2, false);
+    };
+    stopped := false;
+    H.User_actions.click_on(link, ~extra_event_fields=extra_fields);
+    switch (injected^) {
+    | [JumpToTileInActiveEditor(site)] when stopped^ => site
+    | [JumpToTileInActiveEditor(_)] =>
+      fail("a click on a binding link stops at the link")
+    | _ => fail("a binding link jumps to one binding")
+    };
+  };
+  (inject_global, jumps_to);
+};
+
+/* The tokens of the inspector's view of [info], in order. */
+let inspect =
+    (~render=view_of, ~sidebar=false, ~text_out=ref(""), info: Info.t)
+    : list(token) => {
+  let (inject_global, jumps_to) = binding_links(~check_pointer=true, ());
   let view =
     if (sidebar) {
       let globals =
@@ -124,29 +173,8 @@ let inspect =
         Web.ProblemSidebar.problem_status_view(~globals, info),
       );
     } else {
-      select(statuses(~inject_global, info));
+      render(~inject_global, info);
     };
-  let jumps_to = (link: H.t): Id.t => {
-    injected := [];
-    let stopped = ref(false);
-    H.User_actions.click_on(
-      link,
-      ~extra_event_fields=[
-        (
-          "stopPropagation",
-          Js_of_ocaml.Js.Unsafe.inject(
-            Js_of_ocaml.Js.wrap_callback(() => stopped := true),
-          ),
-        ),
-      ],
-    );
-    switch (injected^) {
-    | [JumpToTileInActiveEditor(site)] when stopped^ => site
-    | [JumpToTileInActiveEditor(_)] =>
-      fail("a click on a binding link stops at the link")
-    | _ => fail("a binding link jumps to one binding")
-    };
-  };
   let text = node => String.strip(H.inner_text(node));
   let rec go = (~jumps_to as link: option(Id.t), node: H.t): list(token) =>
     switch (node) {
@@ -1439,7 +1467,9 @@ let tests = (
           | _ => false
           }
         )
-        |> inspect(~select=List.last_exn)
+        |> inspect(~render=(~inject_global, info) =>
+             List.last_exn(statuses(~inject_global, info))
+           )
         |> List.hd_exn,
       )
     ),
@@ -1481,11 +1511,10 @@ let tests = (
               }
             );
           switch (info) {
-          | InfoExp({ cls, message, _ } as exp_info) =>
+          | InfoExp(exp_info) =>
             let globals =
               Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
-            let view =
-              Web.CursorInspector.exp_view(~globals, cls, message, exp_info);
+            let view = Web.CursorInspector.exp_view(~globals, exp_info);
             let rendered = H.inner_text(H.unsafe_convert_exn(view));
             check(
               bool,
@@ -1736,8 +1765,8 @@ let tests = (
           );
         let typap_arity_text =
           switch (typap_arity) {
-          | InfoExp({ cls, message, _ } as ie) =>
-            Web.CursorInspector.exp_view(~globals, cls, message, ie)
+          | InfoExp(ie) =>
+            Web.CursorInspector.exp_view(~globals, ie)
             |> H.unsafe_convert_exn
             |> H.inner_text
           /* `f@<Int>` is an expression, so any other info is a failure. */
@@ -1815,10 +1844,7 @@ let tests = (
         let exp = MakeTerm.go(syntax.segment).term;
         let (info_map, elab) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-        let all_infos =
-          Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
-            Id.equal(id, Info.id_of(info)) ? [info, ...acc] : acc
-          );
+        let all_infos = infos_in(info_map);
         let l_binding_id =
           find(all_infos, ~f=info =>
             switch (info) {

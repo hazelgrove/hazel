@@ -101,6 +101,11 @@ the `./run_tests` command printed after it, which includes any `QCHECK_SEED`,
 `--show-skips`, the `[SKIP]` lines of passing shards are printed too, with each
 shard's own numbering.
 
+`QuickAndSlow.law` divides a slow law's draws among numbered test cases.
+Each part has a seed derived from `QCHECK_SEED`, independent of the number
+of processes. Aims are summed and checked once per law. The rerun command
+selects one part for a counterexample or all parts for a missed aim.
+
 A shard that crashes before its JUnit report is complete fails the run. The
 merged report then has a failing entry for it, `every shard leaves a complete
 report`, with its exit code and where its log is. The printed totals count only
@@ -129,9 +134,12 @@ only `@test-perf`. A kept result restores the JUnit report (`junit_tests.xml`
 from `runtest`, `junit_tests_quick.xml` from `test-quick`, both in
 `_build/default/test/`) but writes no coverage.
 
-In CI, Fast checks' quick tests take a kept result on the self-hosted runners,
-which keep dune's cache between runs; GitHub's machines keep none. Coverage,
-Full tests with coverage and the nightly run set `HAZEL_TEST_RERUN`.
+In CI, Fast checks can reuse Dune's cache on the self-hosted runners.
+Coverage and the nightly run set `HAZEL_TEST_RERUN`. For Full tests, four
+machines run the built suite directly. With `HAZEL_TEST_SHARDS=16`,
+`bash test/run_node.sh --ci-part 1/4 full-reports` runs shards 1, 5, 9 and
+13. The Full tests job gathers all 16 reports, checks each law's aims once
+and combines coverage when enabled. A failed or missing part fails the job.
 
 State that outlives a test, such as a global cache, is only shared with the
 other tests in the same shard, so a test must neither rely on an earlier one
@@ -352,7 +360,7 @@ HAZEL_TEST_SOURCE_MAP=--source-map dune build test/haz3ltest.bc.js --profile dev
 
 - Tests are automatically run on each pull request via GitHub Actions.
 - CI status can be viewed on the repository main page.
-- The test suite uses [junit_alcotest](https://github.com/Khady/ocaml-junit) to generate a `junit.xml` report, which is picked up by CI for test result reporting.
+- The [junit_alcotest](https://github.com/Khady/ocaml-junit) reports appear in the Fast checks job summary (quick tests) and together in the Full tests job summary.
 - Coverage information is uploaded to [Codecov](https://about.codecov.io/) to provide coverage metrics on pull requests.
 - The line-by-line report is also kept for 30 days as a run artifact, `coverage-quick` (the `Coverage` job: the quick tests, on pushes to `dev` and to branches with an open PR into `dev`, and when a PR into `dev` is opened, reopened or retargeted to it, unless its head commit has a `Coverage` run already) or `coverage-full` (Full tests: merge queue and `dev` only), except on fork PRs and pre-land runs. It is one Coveralls JSON file, `<artifact>.json`: `git.head.id` is the commit measured (a PR's head commit on a branch push, but the queue's merge commit in the merge queue), and each of `source_files` has a repo path `name` and a `coverage` entry per line (`null`: nothing instrumented; `0`: some code on the line never ran), though the lexer and parser are listed as their generated `Lexer.ml` and `Parser.ml`, whose lines don't match `Lexer.mll` and `Parser.mly`, and the build-generated `src/web/util/CoverageHook.re` isn't in the repo.
   Fetch it with `gh run download <run-id> -n coverage-quick`, finding the run with `gh run list --commit <full-sha>` (workflow `CI`, or `PR coverage` for a PR opened after its last push). If that lists several runs, only one that ran the job, with its quick (or full) tests passing, has the artifact; a run that reused an earlier pass skipped the job. For a commit on `dev`, look for `coverage-quick` in the push's run and `coverage-full` in the merge queue's first.

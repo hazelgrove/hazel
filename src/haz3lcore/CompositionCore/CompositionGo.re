@@ -1001,7 +1001,8 @@ module Local = {
       | Some(z') =>
         switch (Destruct.go(Local(Left, ByChar), z', ~root=Exp)) {
         | None => Error(Action.Failure.Cant_destruct)
-        | Some(z'') => Ok(Settle.go(~was=z, z'', ~root=Exp))
+        | Some((z'', grout_id)) =>
+          Ok(Settle.go(~grout_id?, ~was=z, z'', ~root=Exp))
         }
       | None => Error(Action.Failure.Cant_select)
       };

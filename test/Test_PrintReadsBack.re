@@ -1,0 +1,453 @@
+/* What a print promises:
+
+   If every piece of a finished program stands where it belongs, its print
+   reads back as the same program, and prints the same again.
+
+   It has no exceptions: a program that refutes it shows a fault. What the other
+   tests say of a program with a piece in the wrong place, or of an unfinished
+   one, is not promised here. */
+
+open Haz3lcore;
+open Language;
+module Written = Test_RoundtripFuzz.Written;
+
+/* Whether a program is finished and every piece of it stands where it belongs:
+   no delimiter is missing, no hole holds pieces and no operand is missing. An
+   operator that Hazel lacks makes a hole that holds its operands. A `?` that
+   somebody wrote is an operand like any other, and a type error is no matter of
+   place. */
+let is_in_place = (e: Exp.t): bool => {
+  let holds_pieces = ref(false);
+  /* The holes that one writes in a derivation are `_` and a type's `?`, which
+     are terms of their own. A `Hole` there is something that has no place. */
+  let in_derivation = (continue, x: IdTagged.t(_), ~is_hole) => {
+    if (is_hole(x.term)) {
+      holds_pieces := true;
+    };
+    continue(x);
+  };
+  let derivation = (d: Drv.Any.t) => {
+    let _: Drv.Any.t =
+      Drv.Any.map_term(
+        ~f_exp=
+          in_derivation(
+            ~is_hole=
+              fun
+              | (Hole(_): DrvTermBase.exp_term) => true
+              | _ => false,
+          ),
+        ~f_pat=
+          in_derivation(
+            ~is_hole=
+              fun
+              | (Hole(_): DrvTermBase.pat_term) => true
+              | _ => false,
+          ),
+        ~f_typ=
+          in_derivation(
+            ~is_hole=
+              fun
+              | (Hole(_): DrvTermBase.typ_term) => true
+              | _ => false,
+          ),
+        ~f_tpat=
+          in_derivation(
+            ~is_hole=
+              fun
+              | (Hole(_): DrvTermBase.tpat_term) => true
+              | _ => false,
+          ),
+        d,
+      );
+    ();
+  };
+  let _: Exp.t =
+    Exp.map_term(
+      /* Of all terms only a hole has parts of any sort, its pieces. */
+      ~f_any=
+        (_, piece) => {
+          holds_pieces := true;
+          piece;
+        },
+      ~f_exp=
+        (continue, e) => {
+          switch (e.term) {
+          | DrvQuote(d, _) => derivation(d)
+          /* The others have no derivation in them. */
+          | _ => ()
+          };
+          continue(e);
+        },
+      e,
+    );
+  /* The token of a hole that nobody wrote: the space where an operand is
+     missing, or a mark for it */
+  let is_missing = token =>
+    String.equal(token, " ")
+    || Token.is_implicit_hole_marker(token)
+    || Token.is_concave_hole_marker(token);
+  ! holds_pieces^
+  && !
+       ReadBack.some_annotation(e, ~f=ann =>
+         !List.is_empty(ann.incomplete)
+         || Option.exists(ann.lexeme, ~f=is_missing)
+       );
+};
+
+/* Where the print of a program, on one line or on several, is not the same
+   program, or does not print the same again */
+let refuted = (e: Exp.t): option(string) => {
+  let print = (~inline, e) =>
+    ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      ~settings=ExpToSegment.Settings.editable(~inline),
+      e,
+    )
+    |> EditingPrelude.print_seg;
+  List.find_map(
+    [true, false],
+    ~f=inline => {
+      let printed = print(~inline, e);
+      switch (ReadBack.Typed.read(printed)) {
+      | None => Some("cannot be read: " ++ printed)
+      | Some(read) when !Printed.equal.exp(e, read) =>
+        Some("reads back as another program: " ++ printed)
+      | Some(read) =>
+        let again = print(~inline, read);
+        String.equal(printed, again)
+          ? None : Some(printed ++ "\nprints again as\n" ++ again);
+      };
+    },
+  );
+};
+
+/* Programs made from the table of forms (Form.forms): any form of a sort, with a
+   program of the sort that the table names in each of its places. A form that is
+   added to the table is drawn, too. */
+module OfForms = {
+  open QCheck.Gen;
+  let token = s => [Written.Token(s)];
+  let atoms = (sort: Sort.t): array(string) =>
+    switch (sort) {
+    | Exp
+    | Pat
+    | Typ
+    | TPat => Written.atoms(sort)
+    | MPat => [|"M", "m", "?"|]
+    | Label => [|"a", "`a b`", "_", "?"|]
+    | Drv(Typ) => [|"Num", "Bool", "Unit", "a", "$t", "?"|]
+    | Drv(Pat) => [|"x", "y", "$p"|]
+    | Drv(TPat) => [|"a", "$a"|]
+    | Drv(Exp | Prop | Jdmt | Ctx) => [|
+        "x",
+        "1",
+        "True",
+        "Truth",
+        "()",
+        "[]",
+        "$e",
+        "_",
+      |]
+    /* Made of forms only: see `run` */
+    | Rul
+    | Mod
+    | Sig
+    | Any => [||]
+    };
+  let forms = (sort: Sort.t): array(Form.def) =>
+    List.filter_map(
+      Form.forms,
+      ~f=((family, def)) => {
+        /* `entries` and `run` write the labels and the items. */
+        let is_written_there =
+          switch (family) {
+          | TupleLabeled => true
+          | CellJoin => !Sort.equal(sort, Exp)
+          | _ => false
+          };
+        Sort.equal(def.mold.out, sort) && !is_written_there
+          ? Some(def) : None;
+      },
+    )
+    |> Array.of_list;
+  let max_depth = 4;
+  let separated = (~by, items) =>
+    List.concat(List.intersperse(items, ~sep=token(by)));
+  let rec run = (sort: Sort.t, depth): t(list(Written.node)) =>
+    switch (sort) {
+    | Rul =>
+      let* scrutinee = operand(Exp, depth + 1);
+      let rule = {
+        let* pattern = run(Pat, depth + 1);
+        let+ body = operand(Exp, depth + 1);
+        [Written.Form(["|", "=>"], [pattern]), ...body];
+      };
+      let+ rules = list_size(int_range(1, 2), rule);
+      scrutinee @ List.concat(rules);
+    | Mod
+    | Sig =>
+      let undefined: Sort.t = Sort.equal(sort, Mod) ? Exp : Pat;
+      let item = oneof([form(sort, depth), run(undefined, depth + 1)]);
+      map(separated(~by=";"), list_size(int_range(1, 3), item));
+    /* The others have words of their own. */
+    | _ =>
+      depth >= max_depth || Array.is_empty(forms(sort))
+        ? atom(sort)
+        : oneof_weighted([(1, atom(sort)), (2, form(sort, depth))])
+    }
+  and atom = sort => map(token, oneof_array(atoms(sort)))
+  and form = (sort, depth) => {
+    let* ({ label, mold, _ }: Form.def) = oneof_array(forms(sort));
+    let (left, right) = mold.nibs;
+    let side = (nib: Nib.t) =>
+      switch (nib.shape) {
+      | Convex => return([])
+      | Concave(_) => operand(nib.sort, depth + 1)
+      };
+    let* left = side(left);
+    let* children =
+      flatten_list(List.map(mold.in_, ~f=sort => run(sort, depth + 1)));
+    let+ right = side(right);
+    left @ [Written.Form(label, children), ...right];
+  }
+  /* What stands beside an operator: a form there would take a part of it, so it
+     has parentheses. */
+  and operand = (sort: Sort.t, depth) => {
+    let in_parens = g =>
+      map(inner => [Written.Form(["(", ")"], [inner])], g);
+    let grouped = in_parens(run(sort, depth + 1));
+    switch (sort) {
+    /* These have no parentheses. */
+    | Label
+    | MPat
+    | Drv(TPat) => atom(sort)
+    | Exp
+    | Pat
+    | Typ =>
+      oneof_weighted([
+        (3, atom(sort)),
+        (2, grouped),
+        (1, in_parens(entries(sort, depth + 1))),
+      ])
+    | _ => oneof([atom(sort), grouped])
+    };
+  }
+  and entries = (sort, depth) => {
+    let entry = {
+      let* label = atom(Label);
+      let+ value = operand(sort, depth);
+      label @ token("=") @ value;
+    };
+    map(separated(~by=","), list_size(int_range(1, 3), entry));
+  };
+  let gen = run(Exp, 0);
+};
+
+/* A program as it was drawn: a term, or the text that somebody writes. */
+type drawn =
+  | Term(Exp.t)
+  | Text(list(Written.node))
+  /* The print of a term with a few tokens changed, left out or put in */
+  | Mistyped(Exp.t, int);
+
+let text =
+  fun
+  | Term(e) => ReadBack.defensive_print(e)
+  | Text(nodes) => Written.text(nodes)
+  | Mistyped(e, seed) => Mistyped.text(seed, e);
+
+let program = (drawn: drawn): option(Exp.t) =>
+  switch (drawn) {
+  | Term(e) => Some(e)
+  | Text(_)
+  | Mistyped(_) => ReadBack.Typed.read(text(drawn))
+  };
+
+/* From the table of forms, from the grammar of terms, and, for what stands where
+   it belongs by chance, with any token anywhere */
+let drawn = (~size=?, ~fuel=?, ()) => {
+  let terms = QCheck_Util.arb_exp_full(~size?, ~fuel?, ());
+  let term = QCheck.gen(terms);
+  let gen =
+    QCheck.Gen.(
+      oneof_weighted([
+        (4, map(nodes => Text(nodes), OfForms.gen)),
+        (2, map(e => Term(e), term)),
+        (1, map(nodes => Text(nodes), Written.gen)),
+        (3, map2((e, seed) => Mistyped(e, seed), term, nat_small)),
+      ])
+    );
+  let shrink = drawn => {
+    let terms = e =>
+      switch (terms.shrink) {
+      | None => QCheck.Iter.empty
+      | Some(shrink) => shrink(e)
+      };
+    switch (drawn) {
+    | Term(e) => QCheck.Iter.map(e => Term(e), terms(e))
+    | Text(nodes) =>
+      QCheck.Iter.map(nodes => Text(nodes), Written.shrink(nodes))
+    | Mistyped(e, seed) =>
+      QCheck.Iter.map(e => Mistyped(e, seed), terms(e))
+    };
+  };
+  QCheck.make(~print=text, ~shrink, gen);
+};
+
+let law = {
+  let in_place =
+    QuickAndSlow.aim(
+      ~minimum=1400,
+      "finished with every piece where it belongs",
+    );
+  QuickAndSlow.law(
+    ~quick=60,
+    ~count=2500,
+    ~slow_cases=drawn(~size=20, ()),
+    ~aims=[in_place],
+    "if every piece of a finished program stands where it belongs, its print reads back as the same program, and prints the same again",
+    drawn(~size=5, ~fuel=2, ()),
+    drawn =>
+    switch (program(drawn)) {
+    | None => QCheck.Test.fail_reportf("Cannot be read: %s", text(drawn))
+    | Some(e) =>
+      !is_in_place(e)
+      || {
+        QuickAndSlow.reach(in_place);
+        switch (refuted(e)) {
+        | None => true
+        | Some(how) => QCheck.Test.fail_report(how)
+        };
+      }
+    }
+  );
+};
+
+let read_exn = text => Option.value_exn(ReadBack.Typed.read(text));
+
+/* What the sentence is about, and what it is not */
+let place_tests = {
+  let test = (is_expected, what, texts) =>
+    Alcotest.test_case(what, `Quick, () =>
+      List.iter(texts, ~f=text =>
+        Alcotest.(check(bool))(
+          text,
+          is_expected,
+          is_in_place(read_exn(text)),
+        )
+      )
+    );
+  [
+    test(
+      true,
+      "every piece is where it belongs",
+      [
+        "?",
+        "fun ? -> (? : ?)",
+        "(? = 1, _ = 2)",
+        "{ let ? = ?; module ? = 1 }",
+        "of_alfa_exp fun x -> _ end",
+        "of_alfa_typ ? end",
+        /* Type errors, and a word that is no name */
+        "1 + true",
+        "x(1x)",
+        "1 : (Int + Bool)",
+        /* Items on lines of their own need no `;`. */
+        "{ let a = 1\nlet b = 2 }",
+        "{}",
+        "f()",
+      ],
+    ),
+    test(
+      false,
+      "a delimiter is missing",
+      ["(1", "let x = 1", "{ let a = 1 let b = 2 }", "1)"],
+    ),
+    test(
+      false,
+      "an operand is missing",
+      [
+        "1 +",
+        "( )",
+        "(a = )",
+        "(= 1)",
+        "let = 1 in 2",
+        "1 : (Int -> )",
+        "type = Int in 1",
+        "{ }",
+        "1 : { }",
+        "{ module = 1 }",
+        "{ x; }",
+        "x.",
+        "of_prop 1 + end",
+      ],
+    ),
+    test(
+      false,
+      "a piece is where nothing takes it",
+      [
+        "1 2",
+        "1 === 2",
+        "fun 1 + 2 -> 3",
+        "1 : (Int == Bool)",
+        "1 : (Int, let y = 1 in 1)",
+        "type Int Int = Int in 1",
+        "module M N = 1 in 1",
+        "{ let a = 1 2 }",
+        "1 : { let x : Int Int }",
+        "x.(1 + 2)",
+        "| x => 1",
+        "of_prop 1 2 end",
+        "of_prop 2.5 end",
+      ],
+    ),
+  ];
+};
+
+/* The check itself finds what is not so. */
+let refuted_test =
+  Alcotest.test_case("a print that changes the program is found", `Quick, () =>
+    List.iter(["1 : (Int, let y = 1 in 1)"], ~f=text =>
+      Alcotest.(check(bool))(
+        text,
+        true,
+        Option.is_some(refuted(read_exn(text))),
+      )
+    )
+  );
+
+/* Programs that refuted the sentence once */
+let repaired =
+  Alcotest.test_case(
+    "a comma in a derivation prints as it is, with no parentheses added",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        ("of_alfa_pat (x, y) end", "of_alfa_pat(x, y) end"),
+        ("of_alfa_pat ((x, y)) end", "of_alfa_pat((x, y)) end"),
+        ("of_alfa_pat x, y end", "of_alfa_pat(x, y) end"),
+        (
+          "of_alfa_exp fun (x, (y, $p)) -> x end",
+          "of_alfa_exp fun (x, (y, $p)) -> x end",
+        ),
+        ("of_alfa_exp 1, 2 end", "of_alfa_exp 1,2 end"),
+        ("of_ctx x, y, z end", "of_ctx x,y,z end"),
+        ("of_ctx [x, y, z] end", "of_ctx [x,y,z] end"),
+      ],
+      ~f=((text, printed)) => {
+        let e = read_exn(text);
+        Alcotest.(check(string))(
+          text,
+          printed,
+          ReadBack.defensive_print(e),
+        );
+        Alcotest.(check(option(string)))(text, None, refuted(e));
+      },
+    )
+  );
+
+let tests = (
+  "A finished program reads back from its print",
+  law @ place_tests @ [refuted_test, repaired],
+);

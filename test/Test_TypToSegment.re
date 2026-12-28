@@ -14,8 +14,18 @@ open Language;
 
 /* The settings the projector prints with. Testing any other configuration
    would test something the projector never runs. */
-let settings =
-  ProjectorInfo.seg_settings(~inline=true, ~show_implicit_quantifiers=true);
+let settings = Web.CodeViewable.code_view_settings;
+
+let shown_diff = (~settings, ~ctx=Ctx.empty, ~against, typ) => {
+  let (segment, _, ids) =
+    TypToSegment.shown_with_diff_ids(
+      ~settings,
+      ~show=Typ.show_vars_in(~ctx, [typ]),
+      ~against=Some((ctx, against)),
+      typ,
+    );
+  (segment, ids);
+};
 
 let typ = (src: string): Typ.t =>
   switch (
@@ -193,12 +203,7 @@ let classify_regions =
     )
     : list((string, list(string))) => {
   let (segment, dynamic_ids) =
-    TypToSegment.typ_to_segment_with_diff_ids(
-      ~settings,
-      ~ctx,
-      ~against=static_typ,
-      dynamic_typ,
-    );
+    shown_diff(~settings, ~ctx, ~against=static_typ, dynamic_typ);
   let classes = id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : [];
   segment_fragments(classes, segment) |> group_regions;
 };
@@ -489,12 +494,7 @@ type printed = {
 let dynamic_ids_and_printed =
     (~static_typ: Typ.t, ~dynamic_typ: Typ.t): printed => {
   let (seg, dynamic_ids) =
-    TypToSegment.typ_to_segment_with_diff_ids(
-      ~ctx=ExpToSegment.in_scope_everywhere,
-      ~settings,
-      ~against=static_typ,
-      dynamic_typ,
-    );
+    shown_diff(~settings, ~against=static_typ, dynamic_typ);
   {
     dynamic_ids,
     emitted: Segment.ids(seg) |> Id.Set.of_list,
@@ -1206,6 +1206,42 @@ let labeled_singleton_sum_entry_ids_emitted =
     },
   );
 
+let repeated_written_parens_kept =
+  test_case(
+    "repeated written parens keep their parentheses when an incomplete tile is present",
+    `Quick,
+    () => {
+      let parse_ty = src =>
+        switch (Test_Statics_Prelude.parse_exp("? : " ++ src).term) {
+        | Asc(_, t) => t
+        /* the program is an ascription; any other parse is a failure */
+        | _ => failf("not an ascription: %s", src)
+        };
+      let p1 = parse_ty("(Int)");
+      let p2 = parse_ty("(Int)");
+      let incomplete = parse_ty("[Int");
+      let mk = (a, b) =>
+        IdTagged.FreshGrammar.Typ.unknown(
+          Hole(MultiHole([Typ(a), Typ(b), Typ(incomplete)])),
+        );
+      let print = ty =>
+        Printer.of_segment(
+          ~holes="?",
+          TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings,
+            ty,
+          ),
+        );
+      check(
+        string,
+        "shared id prints like distinct ids",
+        print(mk(p1, p2)),
+        print(mk(p1, p1)),
+      );
+    },
+  );
+
 let tests = [
   ("TypToSegment.Signatures", signature_tests),
   ("TypToSegment.Regions", region_tests),
@@ -1219,6 +1255,7 @@ let tests = [
       labeled_singleton_ids_emitted,
       malformed_label_test,
       labeled_singleton_sum_entry_ids_emitted,
+      repeated_written_parens_kept,
     ]
     @ qcheck_dynamic_ids_are_emitted
     @ qcheck_fully_dynamic_colours_everything

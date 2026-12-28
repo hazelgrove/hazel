@@ -51,22 +51,10 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
       ~in_sidebar=true,
       Language.Info.warnings_of(ci),
     )
-  | InfoExp({ cls, message, _ } as ie) =>
-    CursorInspector.exp_view(
-      ~globals,
-      ~show_type_colon=false,
-      cls,
-      message,
-      ie,
-    )
-  | InfoPat({ cls, message, _ } as ip) =>
-    CursorInspector.pat_view(
-      ~globals,
-      ~show_type_colon=false,
-      cls,
-      message,
-      ip,
-    )
+  | InfoExp(ie) =>
+    CursorInspector.exp_view(~globals, ~show_type_colon=false, ie)
+  | InfoPat(ip) =>
+    CursorInspector.pat_view(~globals, ~show_type_colon=false, ip)
   | InfoTyp(info) => CursorInspector.typ_view(~globals, info)
   | InfoTPat({ cls, marks, message, ctx, _ }) =>
     CursorInspector.tpat_view(~globals, ~ctx, cls, ~marks, ~message)

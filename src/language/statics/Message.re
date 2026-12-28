@@ -53,6 +53,7 @@ type pat =
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type underdetermined_typ =
+  | EntryDependsOnItself(Typ.t)
   | ProdExtensionUnderdetermined(list(Typ.t))
   | ProdProjectionMissingLabel(LabeledTuple.label, list(LabeledTuple.label))
   /* What a projection's right is when it is not a name. */

@@ -154,16 +154,19 @@ module Map = {
           declared(~as_module=false),
         );
       | None =>
-        let* entries = Typ.path_prod(ctx, carrier);
-        List.find_map(entries, ~f=(entry: TupleEntry.t(Typ.t)) =>
-          switch (entry) {
-          | Labeled(_, { term: Label(l), _ } as label, _)
-              when String.equal(l, name) =>
-            Some(Label.rep_id(label))
-          | Labeled(_)
-          | Unlabeled(_) => None
+        let head =
+          MatchedTyp.head(ctx, Kinding.erase_kind_errors(ctx, carrier));
+        switch (Typ.tuple_type(head)) {
+        | Entries(ts) =>
+          switch (Typ.project_entry(ts, name)) {
+          | Some(Labeled(_, { annotation: { ids: [id, ..._], _ }, _ }, _)) =>
+            Some(id)
+          | Some(_)
+          | None => None
           }
-        );
+        | MayBeTuple
+        | NoTuple => None
+        };
       };
     Id.equal(id, Id.invalid) ? None : Some(id);
   };
@@ -312,15 +315,17 @@ module Map = {
     | _ => None
     };
 
-  /* Of a type as written, or as closed */
-  let kind_of = (m: t, ty: Typ.t): option(TypKind.t) =>
-    switch (lookup_typ(Typ.rep_id(ty), m)) {
+  let kind_found =
+      (lookup: Id.t => option(Info.typ), ty: Typ.t): option(TypKind.t) =>
+    switch (lookup(Typ.rep_id(ty))) {
     | Some({ user_term, ty: closed, typ_kind, _ })
         when phys_equal(user_term, ty) || phys_equal(closed, ty) =>
       Some(typ_kind)
     | Some(_)
     | None => None
     };
+
+  let kind_of = (m: t, ty) => kind_found(id => lookup_typ(id, m), ty);
 
   let ty_of = (id: Id.t, m: t): option(Typ.t) =>
     switch (lookup(id, m)) {
@@ -725,9 +730,11 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
         );
       };
       let is_recursive = ty => Option.is_some(Typ.recursive_head(ty));
-      let is_application = (ty: Typ.t) =>
+      let rec is_application = (ty: Typ.t) =>
         switch (ty.term) {
         | TypParamAp(_) => true
+        /* An entry of one that is recursive. */
+        | ProdProjection(ty, _) => is_application(ty)
         /* Every other form is none. */
         | _ => false
         };
@@ -805,8 +812,8 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
             )
           /* A recursive type is its unrolling, whatever form the other type
              has. */
-          | (Rec(_) | TypParamAp(_), _)
-          | (_, Rec(_) | TypParamAp(_))
+          | (Rec(_) | TypParamAp(_) | ProdProjection(_), _)
+          | (_, Rec(_) | TypParamAp(_) | ProdProjection(_))
               when
                 (is_recursive(ana_head) || is_recursive(syn_head))
                 && !is_seen(ana_head, syn_head)
@@ -839,8 +846,8 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
                one once normalized have no parts. ProofOf holds an expression,
                which either is the one expected or is not.
              - Unknown meets every type, so it does not get here.
-             - Parens, Projector, ProdProjection and ProdExtension are normalized
-               away.
+             - Parens, Projector and ProdExtension are normalized away, and so is
+               a ProdProjection, unless the entry is a recursive type.
              - Two signatures are kept apart whole: each is a module's type as it
                was written.
              - TypTuple is only ever the arguments of an application.
@@ -1258,26 +1265,8 @@ let prepend_pat_mark =
    Every cast and every list holds its whole type, so a type embedded many
    times, a large sum say, is one object at all of them. What goes through an
    elaboration then takes it once (TypWalk). */
-let embedded_typ: (Ctx.t, Typ.t) => Typ.t = {
-  /* VALID by the type names in scope, which the normal forms depend on. */
-  let of_scope = ObjectTable.create();
-  let of_empty_scope = Typ.new_normal_forms();
-  (ctx, ty) => {
-    let forms =
-      switch (Ctx.type_scope(ctx)) {
-      | [] => of_empty_scope
-      | [_, ..._] as scope =>
-        ObjectTable.find_or_add(of_scope, scope, Typ.new_normal_forms)
-      };
-    Typ.normal_form(~forms, ctx, ty);
-  };
-};
-
-/* Whether a value of the one type needs no cast to the other. Settles the common
-   case before resolving anything: comparing normalized forms expands every alias
-   on both sides first. */
-let is_same_typ = (ctx: Ctx.t, t1: Typ.t, t2: Typ.t): bool =>
-  Typ.fast_equal(t1, t2) || Typ.equal_up_to_aliases(ctx, t1, t2);
+let embedded_typ = (ctx, ty) =>
+  Typ.normal_form(~forms=Typ.normal_forms_in(ctx), ctx, ty);
 
 /* Whether [holds] is true of [ty], or of what a name in it stands for. */
 let holds_of_definitions =
@@ -1537,7 +1526,7 @@ let at_unknown =
 let cast_unless_equal = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
   let expanded = lazy(embedded_typ(ctx, ty) |> Typ.all_ids_temp);
   (d, t) =>
-    if (is_same_typ(ctx, ty, t)) {
+    if (Typ.equal_up_to_aliases(ctx, ty, t)) {
       d;
     } else {
       /* A failed meet (of list elements or branches) introduces `?`
@@ -1652,7 +1641,7 @@ let ascribe_argument = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
    only what is of that very type fits, as a list says of its elements what they
    are, and a constructor of its argument. */
 let ascribe_element = (ctx: Ctx.t): ((Typ.t, Exp.t, Typ.t) => Exp.t) =>
-  ascribe_parts(~fits=is_same_typ(ctx), ctx);
+  ascribe_parts(~fits=Typ.equal_up_to_aliases(ctx), ctx);
 
 /* For the argument of the elaborated `fn`, which takes a `ty`. A constructor
    keeps it, and is taken at its word for what it is of (Grammar's Constructor);
@@ -1692,7 +1681,7 @@ let ascribe_pat = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
 let rec casts_to = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): bool =>
   switch (p.term, Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
   | (_, Unknown(_)) => true
-  | (Asc(_, t), _) => is_same_typ(ctx, t, ty)
+  | (Asc(_, t), _) => Typ.equal_up_to_aliases(ctx, t, ty)
   | (Parens(p) | Projector(_, p), _) => casts_to(ctx, p, ty)
   | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
     List.for_all2_exn(ps, tys, ~f=(p, ty) =>
@@ -1723,7 +1712,8 @@ let rec without_idle_types = (ctx: Ctx.t, ty: Typ.t, p: Pat.t): Pat.t => {
   switch (term, MatchedTyp.head(ctx, ty).term) {
   | (Asc(p, written), _) =>
     let p = go(written, p);
-    is_same_typ(ctx, written, ty) ? p : Asc(p, written) |> rewrap;
+    Typ.equal_up_to_aliases(ctx, written, ty)
+      ? p : Asc(p, written) |> rewrap;
   | (Parens(p), _) => Parens(go(ty, p)) |> rewrap
   | (Projector(data, p), _) => Projector(data, go(ty, p)) |> rewrap
   | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
@@ -1794,7 +1784,8 @@ let fixpoint =
     : Exp.term => {
   let p =
     switch (Pat.unwrap(p)) {
-    | (Asc(inner, written), rewrap) when is_same_typ(ctx, written, whole) =>
+    | (Asc(inner, written), rewrap)
+        when Typ.equal_up_to_aliases(ctx, written, whole) =>
       Asc(without_idle_types(ctx, written, inner), written) |> rewrap
     /* Whatever else the pattern is, `whole` is not on it, so it is put there.
        Only where there is no type at all is none needed. */

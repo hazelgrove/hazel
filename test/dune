@@ -25,7 +25,7 @@
   str
   virtual_dom.vdom_test_helpers)
  (preprocess
-  (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv)))
+  (pps ppx_fuse_fun ppx_deriving.show ppx_sexp_conv ppx_yojson_conv)))
 
 ; perf_budgets runs only Test_PerfBudgets, which haz3ltest does not
 ; (docs/performance.md). runner_standin is for test_run_node.js.
@@ -193,11 +193,6 @@
  (deps
   (alias ../scripts/test_check_test_linkage)))
 
-(alias
- (name runtest)
- (deps
-  (alias test-linkage)))
-
 (cram
  (applies_to test_slow_parse)
  (deps
@@ -206,13 +201,20 @@
   %{bin:node}
   (env_var NODE_OPTIONS)))
 
-; The script tests that test-quick runs; runtest finds them by itself.
+; The checks beside haz3ltest. The full CI matrix runs these on just one
+; machine. The script tests under scripts/ also run with @scripts/runtest.
+
+(alias
+ (name test-support)
+ (deps
+  (alias test-linkage)
+  (alias test-run-node)
+  (alias test_slow_parse)))
 
 (alias
  (name test-quick)
  (deps
-  (alias test-linkage)
-  (alias test_slow_parse)
+  (alias test-support)
   (alias ../scripts/test_gen_bisect_exclude)))
 
 ; run_node.sh and merge_junit.js, on a stand-in for haz3ltest.bc.js.
@@ -245,9 +247,4 @@
 (alias
  (name runtest)
  (deps
-  (alias test-run-node)))
-
-(alias
- (name test-quick)
- (deps
-  (alias test-run-node)))
+  (alias test-support)))

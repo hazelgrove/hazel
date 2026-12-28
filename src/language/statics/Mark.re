@@ -159,6 +159,7 @@ type t =
       name: Var.t,
       typ: Typ.t,
     })
+  | TypEntryDependsOnItself(Typ.t)
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -250,6 +251,7 @@ let syntax_mark: t => option(syntax_mark) =
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
+  | TypEntryDependsOnItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | IsDeferral(_)

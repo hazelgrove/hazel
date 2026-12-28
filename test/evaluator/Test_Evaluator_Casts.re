@@ -683,34 +683,21 @@ let program = (rs): option(program) => {
      );
 };
 
-let casts = (~speed_level, ~count, name) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level,
-    QCheck.Test.make(
-      ~name,
-      ~count,
-      ~max_gen=count * 10,
-      QCheck.make(
-        program,
-        ~print=
-          fun
-          | None => "no program"
-          | Some(p) => print_program(p),
-      ),
-      fun
-      | None => QCheck.assume_fail()
-      | Some(p) => holds(p),
-    ),
-  );
-
 let tests = (
   "Evaluator.Casts",
-  [
-    casts(~speed_level=`Quick, ~count=8, "a value cast from type to type"),
-    casts(
-      ~speed_level=`Slow,
-      ~count=3000,
-      "a value cast from type to type, more",
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=3000,
+    "a value cast from type to type",
+    QCheck.make(
+      program,
+      ~print=
+        fun
+        | None => "no program"
+        | Some(p) => print_program(p),
     ),
-  ],
+    fun
+    | None => QCheck.assume_fail()
+    | Some(p) => holds(p),
+  ),
 );

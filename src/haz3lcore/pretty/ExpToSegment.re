@@ -22,7 +22,8 @@ module Settings = {
      See plans/secondary-in-terms-v2.md for detailed analysis. */
   type parenthesization =
     | Defensive /* Add parens based on precedence to ensure correct re-parsing (original behavior) */
-    | Structural; /* Only emit parens that exist in term structure (for round-tripping) */
+    | Structural /* Only emit parens that exist in term structure (for round-tripping) */
+    | Tuples; /* As Structural, and those that a tuple lacks: without them it is none */
 
   /* How to format labels (backtick quoting).
      Note: Neither option gives perfect round-tripping because the original
@@ -270,14 +271,22 @@ let operator_sort = (sort: Sort.t, pieces: list(Any.t)): Sort.t =>
   };
 
 /* Only shared infix forms need disambiguation by their operands. A
-   stranded delimiter (`1:a -> 1(z)`) keeps the printed fallback mold. */
+   stranded delimiter (`1:a -> 1(z)`) keeps the printed fallback mold. The start
+   of a keyword has a form at every sort, so where the operands have an
+   operator of that name, it is that one: the `-` of `2 - 1:? el x` is a minus
+   in a type's hole, and not the start of `->`. */
 let hole_infix = (sort, pieces, op) => {
   let host = infix_op_form(sort, op);
+  let inferred = operator_sort(sort, pieces);
   switch (host) {
-  | (TokInfix(_) | Tok(_), _) => host
-  | _ =>
-    let inferred = operator_sort(sort, pieces);
-    Sort.equal(inferred, sort) ? host : infix_op_form(inferred, op);
+  | (Tok(_), _) => host
+  | _ when Sort.equal(inferred, sort) => host
+  | (TokInfix(_), _) =>
+    switch (infix_op_form(inferred, op)) {
+    | (TokInfix(_) | Tok(_), _) => host
+    | operator => operator
+    }
+  | _ => infix_op_form(inferred, op)
   };
 };
 
@@ -747,7 +756,7 @@ let external_precedence_typ = (typ: Typ.t): Precedence.t =>
 
 /* Conditional parenthesization helpers.
    With Defensive: add parens based on precedence comparison (original behavior).
-   With Structural: never add parens here; only explicit Parens nodes in the term are emitted. */
+   With Structural or Tuples: never add parens here; only explicit Parens nodes in the term are emitted. */
 let paren_at =
     (
       ~parenthesization: Settings.parenthesization,
@@ -756,7 +765,8 @@ let paren_at =
     )
     : Exp.t =>
   switch (parenthesization) {
-  | Structural => exp
+  | Structural
+  | Tuples => exp
   | Defensive =>
     external_precedence(Exp(exp)) >= internal_precedence
       ? Exp.fresh(Parens(exp)) : exp
@@ -770,7 +780,8 @@ let paren_assoc_at =
     )
     : Exp.t =>
   switch (parenthesization) {
-  | Structural => exp
+  | Structural
+  | Tuples => exp
   | Defensive =>
     external_precedence(Exp(exp)) > internal_precedence
       ? Exp.fresh(Parens(exp)) : exp
@@ -784,7 +795,8 @@ let paren_pat_at =
     )
     : Pat.t =>
   switch (parenthesization) {
-  | Structural => pat
+  | Structural
+  | Tuples => pat
   | Defensive =>
     if (external_precedence(Pat(pat)) < internal_precedence) {
       pat;
@@ -810,7 +822,8 @@ let paren_pat_assoc_at =
     )
     : Pat.t =>
   switch (parenthesization) {
-  | Structural => pat
+  | Structural
+  | Tuples => pat
   | Defensive =>
     external_precedence(Pat(pat)) > internal_precedence
       ? Pat.fresh(Parens(pat)) : pat
@@ -825,7 +838,8 @@ let paren_param =
   | Defensive when external_precedence(Pat(pat)) >= Precedence.fun_ =>
     Pat.fresh(Parens(pat))
   | Defensive
-  | Structural => pat
+  | Structural
+  | Tuples => pat
   };
 
 let paren_typ_at =
@@ -836,7 +850,8 @@ let paren_typ_at =
     )
     : Typ.t =>
   switch (parenthesization) {
-  | Structural => typ
+  | Structural
+  | Tuples => typ
   | Defensive =>
     external_precedence_typ(typ) >= internal_precedence
       ? Typ.fresh(Parens(typ)) : typ
@@ -951,15 +966,26 @@ let rec is_cut_short = (typ: Typ.t): bool =>
   | _ => false
   };
 
+/* Whether the `=` of a `type` item, its only other delimiter, is missing */
+let lacks_equals = (item: IdTagged.t(_)): bool =>
+  !List.is_empty(item.annotation.incomplete);
+
 /* The type of a `type` item. No delimiter ends it, so `{ type t = (a  b) }`
-   and `{ type t = (:: a.b) }` keep their parens. */
+   and `{ type t = (:: a.b) }` keep their parens. [lacks_equals]: the `=` of a
+   `type` item is still to be typed. After the binder alone, as in
+   `{ type t x:Bool`, parens would read as its parameters. */
 let paren_item_typ =
-    (~parenthesization: Settings.parenthesization, typ: Typ.t) =>
+    (
+      ~parenthesization: Settings.parenthesization,
+      ~lacks_equals: bool,
+      typ: Typ.t,
+    ) =>
   switch (parenthesization) {
-  | Defensive when ends_in_items(typ) || is_cut_short(typ) =>
+  | Defensive when ends_in_items(typ) || !lacks_equals && is_cut_short(typ) =>
     Typ.fresh(Parens(typ))
   | Defensive => paren_last_piece(typ)
-  | Structural => typ
+  | Structural
+  | Tuples => typ
   };
 
 /* The type that a form of an expression closes with `closer`. Pieces are safe at
@@ -989,7 +1015,8 @@ let paren_typ_assoc_at =
     )
     : Typ.t =>
   switch (parenthesization) {
-  | Structural => typ
+  | Structural
+  | Tuples => typ
   | Defensive =>
     external_precedence_typ(typ) > internal_precedence
       ? Typ.fresh(Parens(typ)) : typ
@@ -1037,7 +1064,8 @@ let paren_typ_beside =
     )
       ? Typ.fresh(Parens(typ)) : typ;
   | Defensive
-  | Structural => parens(typ)
+  | Structural
+  | Tuples => parens(typ)
   };
 
 /* Whether a piece reads the same bare after one that ends in a type.
@@ -1182,7 +1210,8 @@ let paren_juxtaposed =
      `x:u t(A + a)` and of `x:u t(A + a) Int`. */
   let rec ends_at_plus = (piece: Any.t) =>
     switch (piece) {
-    | Typ({ term: Sum(_), _ }) => true
+    /* `Void`, the sum of nothing, has no `+`. */
+    | Typ({ term: Sum(variants), _ }) => !List.is_empty(variants)
     | Typ({ term: Unknown(Hole(MultiHole(pieces))), _ }) =>
       List.exists(pieces, ~f=ends_at_plus)
     | Typ({ term: Rec(_, t) | Poly(_, t) | TypAbs(_, t), _ }) =>
@@ -1229,7 +1258,8 @@ let paren_juxtaposed =
     | [] => []
     };
   switch (parenthesization) {
-  | Structural => pieces
+  | Structural
+  | Tuples => pieces
   | Defensive =>
     let operands = List.mapi(pieces, ~f=operand);
     /* In a type binder a `:` is no ascription, and no type goes on after it. */
@@ -1343,7 +1373,7 @@ let rec parenthesize =
   let paren_pat_at = paren_pat_at(~parenthesization);
   let paren_typ_at = paren_typ_at(~parenthesization);
   /* For tuples: with Structural, don't auto-wrap in parens */
-  let should_auto_wrap_tuple = parenthesization == Defensive;
+  let should_auto_wrap_tuple = parenthesization != Structural;
   /* Menhir reads a tuple, also one of a single labeled entry (`a=1`), only
      inside parens, so one takes its own unless a parent (parens, an
      application's argument) already encloses it. */
@@ -1759,7 +1789,14 @@ and parenthesize_mod_item =
           ~show_ascriptions,
           t,
         )
-        |> (in_hole ? Fn.id : paren_item_typ(~parenthesization)),
+        |> (
+          in_hole
+            ? Fn.id
+            : paren_item_typ(
+                ~parenthesization,
+                ~lacks_equals=lacks_equals(item),
+              )
+        ),
       )
     | MultiHole(xs) =>
       MultiHole(
@@ -1807,7 +1844,7 @@ and parenthesize_pat =
   let paren_pat_at = paren_pat_at(~parenthesization);
   let paren_pat_assoc_at = paren_pat_assoc_at(~parenthesization);
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
-  let should_auto_wrap_tuple = parenthesization == Defensive;
+  let should_auto_wrap_tuple = parenthesization != Structural;
   /* As for expressions. */
   let enclosed = inner =>
     already_paren || !should_auto_wrap_tuple
@@ -1920,7 +1957,10 @@ and parenthesize_pat =
         Precedence.asc,
         t,
       )
-      |> (in_signature ? paren_item_typ(~parenthesization) : Fn.id),
+      |> (
+        in_signature
+          ? paren_item_typ(~parenthesization, ~lacks_equals=false) : Fn.id
+      ),
     )
     |> rewrap;
   | Asc(p, _) => parenthesize_pat(~already_paren, p) // skip ascription if not showing
@@ -1953,7 +1993,7 @@ and parenthesize_typ =
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
   let paren_typ_beside = paren_typ_beside(~parenthesization);
   let paren_at = paren_at(~parenthesization);
-  let should_auto_wrap_tuple = parenthesization == Defensive;
+  let should_auto_wrap_tuple = parenthesization != Structural;
   /* A product item can hold an expression or pattern on the
      right of its label. Adding type parentheses to `a = 1 + 2` then
      changes the addition into a sum type. */
@@ -2286,7 +2326,7 @@ and parenthesize_sig_item =
   | SigType(tp, t) =>
     let t =
       parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions, t)
-      |> paren_item_typ(~parenthesization);
+      |> paren_item_typ(~parenthesization, ~lacks_equals=lacks_equals(item));
     {
       ...item,
       term: (
@@ -2410,17 +2450,21 @@ and parenthesize_tpat =
       tpat: TPat.t,
     )
     : TPat.t => {
+  let parenthesize_tpat =
+    parenthesize_tpat(~parenthesization, ~show_filters, ~show_ascriptions);
   let (term, rewrap: TPat.term => TPat.t) = IdTagged.unwrap(tpat);
   switch (term) {
   // Indivisible forms dont' change
   | Var(_)
-  | Param(_)
-  | Tuple(_)
-  | Parens(_)
   | Invalid(_)
   | EmptyHole => tpat
 
   // Other forms
+  | Param(head, params) =>
+    Param(parenthesize_tpat(head), List.map(~f=parenthesize_tpat, params))
+    |> rewrap
+  | Tuple(tps) => Tuple(List.map(~f=parenthesize_tpat, tps)) |> rewrap
+  | Parens(tp) => Parens(parenthesize_tpat(tp)) |> rewrap
   | MultiHole(xs) =>
     MultiHole(
       List.map(
@@ -2495,7 +2539,8 @@ and parenthesize_rul =
 
 /* The pieces of a hole of [host]'s sort. Parentheses around part of an
    expression there would be read at that sort (`1 : (if a then b else (fun x ->
-   c))`), so the expression prints only those it was read with. */
+   c))`), so the expression prints only those it was read with and those of its
+   tuples, which group nothing: the `a=1` of `fun x === (a=1).a -> 1`. */
 and parenthesize_pieces =
     (
       ~parenthesization: Settings.parenthesization,
@@ -2509,7 +2554,7 @@ and parenthesize_pieces =
     parenthesize_any(
       ~parenthesization=
         !Sort.equal(host, Exp) && Option.is_some(Any.is_exp(piece))
-          ? Structural : parenthesization,
+          ? Tuples : parenthesization,
       ~show_filters,
       ~show_ascriptions,
       piece,
@@ -2682,7 +2727,7 @@ and parenthesize_label =
               Option.exists(facing, ~f=p => p >= beside)
                 ? [enclose(kid)] : kids;
             };
-          | (Defensive | Structural, _) => kids
+          | (Defensive | Structural | Tuples, _) => kids
           },
         ),
     };
@@ -3103,6 +3148,11 @@ let rec drv_exp_to_pretty =
   let try_newline = () =>
     settings.inline ? [] : [Secondary(mk_newline(Id.mk()))];
   let id = syntax |> Drv.Exp.rep_id;
+  let with_commas = (ids, es) => {
+    let ids = PadIds.pad_ids(~base=id, List.length(es) - 1, ids);
+    let commas = List.map(ids, ~f=id => [mk_form(Comma, id, [])]);
+    List.concat(ListUtil.interleave(es, commas));
+  };
   let content =
     switch (syntax |> Drv.Exp.term_of) {
     | Hole(h) => drv_type_hole_to_pretty(~settings, h)
@@ -3110,10 +3160,11 @@ let rec drv_exp_to_pretty =
     | Parens(e) =>
       let+ e = go(e, ~sort);
       [mk_form(Parens, id, [e])];
-    /* [Tuple] is an intermediate form produced during parsing; it should be
-       collapsed into a parenthesised [Pair] before reaching the pretty printer,
-       so hitting it here indicates a bug somewhere upstream. */
-    | Tuple(_) => text_to_pretty(id, Sort.Drv(sort), "[Tuple]")
+    /* Commas that no parentheses or brackets enclose, as somebody wrote them:
+       no form has them, but they are to print as they are. */
+    | Tuple(es) =>
+      let+ es = es |> List.map(~f=go(~sort)) |> all;
+      with_commas(IdTagged.ids(syntax), es);
     | Cons(e1, e2) =>
       let+ e1 = go(e1, ~sort=Prop)
       and+ e2 = go(e2, ~sort=Ctx);
@@ -3141,30 +3192,13 @@ let rec drv_exp_to_pretty =
     | Falsity => text_to_pretty(id, Sort.Drv(Prop), "Falsity")
     | Ctx([]) => text_to_pretty(id, Sort.Drv(Ctx), Token.empty_list)
     | Ctx([x, ...xs]) =>
-      let* x = go(x, ~sort=Prop)
-      and* xs = xs |> List.map(~f=go(~sort=Prop)) |> all;
-      let ids =
-        syntax
-        |> IdTagged.ids
-        |> List.tl_exn
-        |> PadIds.pad_ids(~base=id, List.length(xs));
-      let map2_safe = (f, l1, l2) =>
-        List.length(l1) == List.length(l2)
-          ? List.map2_exn(l1, l2, ~f) : raise(Invalid_argument("map2_safe"));
+      let+ x = go(x, ~sort=Prop)
+      and+ xs = xs |> List.map(~f=go(~sort=Prop)) |> all;
       [
         mk_form(
           ListLit,
           id,
-          [
-            x
-            @ List.concat(
-                map2_safe(
-                  (id, x) => [mk_form(Comma, id, [])] @ x,
-                  ids,
-                  xs,
-                ),
-              ),
-          ],
+          [with_commas(List.tl_exn(IdTagged.ids(syntax)), [x, ...xs])],
         ),
       ];
     | Val(v) =>
@@ -6476,16 +6510,22 @@ let any_without_idle_casts = (~settings: Settings.t, any: Any.t): Any.t =>
         any,
       )
     : any;
+/* Whether a literal has a spelling of its own that does not print: its value is
+   printed instead. */
+let hides_spelling = (~settings: Settings.t, ann: IdTagged.IdTag.t) =>
+  !settings.use_literal_lexemes && Option.is_some(ann.lexeme);
 
 /* A probe may try several short prefixes. Complete data has no binders to
    rename, types to cut, wrappers to hide, missing shards or grout to repair.
    Inspect it once instead of rebuilding the tree in each of those passes.
    Always let the regular printer parenthesize it and assign distinct ids. */
-let rec complete_data = (e: Exp.t) =>
+let rec complete_data = (~settings: Settings.t, e: Exp.t) => {
+  let complete_data = complete_data(~settings);
   List.is_empty(e.annotation.incomplete)
   && (
     switch (e.term) {
-    | Atom(_)
+    /* A spelling that does not print has to be taken off first. */
+    | Atom(_) => !hides_spelling(~settings, e.annotation)
     | Var(_) => true
     | Constructor(c, None) => Token.is_ctr(c)
     | Ap(Forward, f, x) => complete_data(f) && complete_data(x)
@@ -6510,6 +6550,7 @@ let rec complete_data = (e: Exp.t) =>
     | _ => false
     }
   );
+};
 
 let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
   /* Remove transparent wrappers before deciding precedence, so the
@@ -6534,8 +6575,6 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
     ...ann,
     lexeme: None,
   };
-  let hidden_spelling = (ann: IdTagged.IdTag.t) =>
-    !settings.use_literal_lexemes && Option.is_some(ann.lexeme);
   let f_exp = (continue: Exp.t => Exp.t, e: Exp.t) => {
     let e = continue(e);
     switch (e.term) {
@@ -6544,7 +6583,7 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
     | Filter(Residue(_), x) => x
     | Filter(Filter(_), x) when !settings.show_filters => x
     | Asc(x, t) when hidden_asc || Ascriptions.says_nothing_new(x, t) => x
-    | Atom(_) when hidden_spelling(e.annotation) => {
+    | Atom(_) when hides_spelling(~settings, e.annotation) => {
         ...e,
         annotation: without_spelling(e.annotation),
       }
@@ -6613,7 +6652,7 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
     let p = continue(p);
     switch (p.term) {
     | Asc(x, _) when hidden_asc => x
-    | Atom(_) when hidden_spelling(p.annotation) => {
+    | Atom(_) when hides_spelling(~settings, p.annotation) => {
         ...p,
         annotation: without_spelling(p.annotation),
       }
@@ -6684,7 +6723,7 @@ let segment_of_any =
           settings.inline
           && (settings.secondary == AutoFormat || Option.is_none(ctx))
           && !settings.project_tables =>
-      complete_data(x)
+      complete_data(~settings, x)
     /* Only closed data expressions get the shortcut. */
     | _ => false
     };

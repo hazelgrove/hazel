@@ -8,6 +8,7 @@ type t = {
   meaning: Typ.alias_def,
   needs_entries_of_itself: Lazy.t(list((Typ.t, Typ.t))),
   typ: Typ.t,
+  inside: Typ.t,
 };
 
 let bind = (~kind as binding=?, ctx: Ctx.t, decl: t): Ctx.t =>
@@ -22,6 +23,20 @@ let bind = (~kind as binding=?, ctx: Ctx.t, decl: t): Ctx.t =>
 let bind_params = (ctx, params) =>
   Typ.bind_binders(~skip_base=true, ctx, params);
 
+let bind_in_def = (ctx: Ctx.t, decl: t): Ctx.t =>
+  bind_params(
+    switch (decl.meaning) {
+    /* Erasing a bad application can remove the only reference to self.
+       The written callee still needs the alias to explain that error. */
+    | Plain
+        when
+          !List.mem(Typ.free_vars(decl.def), decl.name, ~equal=TyVar.equal) =>
+      bind(~kind=Abstract, ctx, decl)
+    | Plain
+    | Recursive(_) => bind(~kind=Singleton(decl.inside), ctx, decl)
+    },
+    decl.params,
+  );
 type sig_item_closed =
   | Item(Sig.t)
   | Duplicate(Sig.member)
@@ -35,14 +50,10 @@ type sig_item_closed =
    `type A(q) = A(q).b`. */
 let needs_entries_of_itself = (ctx, name, body) => {
   let operands = ref([]);
-  /* None means some field may depend on a variable. It tells us neither
-     which variable nor whether that field was selected. */
-  let on_variable = operand =>
-    Option.iter(operand, ~f=((x, ty, written)) =>
-      if (TyVar.equal(name, x)) {
-        operands := [(ty, written), ...operands^];
-      }
-    );
+  let on_variable = ((x, ty, written)) =>
+    if (TyVar.equal(name, x)) {
+      operands := [(ty, written), ...operands^];
+    };
   let rec go = (ctx, ty) => {
     let ty = Typ.weak_head_normalize(~on_variable, ctx, ty);
     switch (Typ.term_of(ty)) {
@@ -141,13 +152,8 @@ let rec resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            Typ.bind_named(ctx, ~name, ~typ_kind=kind, binder, Abstract),
            params,
          );
-       let body =
-         Kinding.erase_kind_errors(
-           ~any_kind=true,
-           ~own=[name],
-           ctx_def,
-           closed,
-         );
+       let (inside, body) =
+         Kinding.recursive_body(ctx_def, binder, params, kind, closed);
        let typ_fun = Typ.type_function(params, body);
        let meaning = Typ.recursive_def(binder, typ_fun);
        let (typ, needs_entries_of_itself) =
@@ -158,6 +164,7 @@ let rec resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
              lazy(needs_entries_of_itself(ctx_def, name, body)),
            )
          };
+       let typ = Typ.unbound_to_unknown(ctx, typ);
        {
          written,
          name,
@@ -167,7 +174,14 @@ let rec resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
          kind,
          meaning,
          needs_entries_of_itself,
-         typ: Typ.unbound_to_unknown(ctx, typ),
+         typ,
+         inside:
+           phys_equal(inside, body)
+             ? typ
+             : Typ.unbound_to_unknown(
+                 ctx,
+                 Typ.temp(Rec(binder, Typ.type_function(params, inside))),
+               ),
        };
      })
 and close = (~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>

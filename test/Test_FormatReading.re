@@ -591,24 +591,49 @@ let example = (~auto_indent=true, ~format=pretty, ~expected, name, input) =>
     },
   );
 
+/* The same program with the hole for each missing operator before the spaces and
+   comments beside it, where an edit can leave it, rather than after them */
+let holes_first = z =>
+  Zipper.unselect_and_zip(z)
+  |> Segment.map_deep(seg =>
+       List.fold(seg, ~init=[], ~f=(before, p: Piece.t) =>
+         switch (p) {
+         | Grout({ shape: Concave, _ }) =>
+           let (gap, before) =
+             List.split_while(before, ~f=Piece.is_secondary);
+           gap @ [p, ...before];
+         | Grout(_)
+         | Tile(_)
+         | Secondary(_)
+         | Projector(_) => [p, ...before]
+         }
+       )
+       |> List.rev
+     )
+  |> Zipper.unzip;
+
 /* A line break at a missing `;` starts an item, and no other hole in a module or
    a signature may get one. */
 let items_without_semicolons =
   List.map(
     ~f=
       text =>
-        test_case("items keep their lines, " ++ text, `Quick, () =>
-          List.iter([10, 17, 60], ~f=width =>
-            check(
-              bool,
-              Int.to_string(width),
-              true,
-              formatting_keeps(
-                or_same(at_width(width)),
-                Option.value_exn(Parser.to_zipper(~root=Exp, text)),
-              ),
-            )
-          )
+        test_case(
+          "items keep their lines, " ++ text,
+          `Quick,
+          () => {
+            let z = Option.value_exn(Parser.to_zipper(~root=Exp, text));
+            List.iter([10, 17, 20, 60], ~f=width =>
+              List.iter([z, holes_first(z)], ~f=z =>
+                check(
+                  bool,
+                  Int.to_string(width),
+                  true,
+                  formatting_keeps(or_same(at_width(width)), z),
+                )
+              )
+            );
+          },
         ),
     [
       "{ let a = 1\nlet b = 2 }",
@@ -626,6 +651,11 @@ let items_without_semicolons =
       "{ let a = 12345678 let b = 2",
       "{ let a = 1\nlet b = 2",
       "type t = { let a : Int\nlet b : Int",
+      "{ aaaaaaaaaaaaaa # c # bbbbbbbbbbbbbbbbbbbb }",
+      "{ aaaaaaaaaaaaaa # c # # d # bbbbbbbbbbbbbbbbbbbb }",
+      "{ aaaaaaaaaaaaaa\n# c # bbbbbbbbbbbbbbbbbbbb }",
+      "{ aaaaaaaaaaaaaa # c #\nbbbbbbbbbbbbbbbbbbbb }",
+      "type t = { let aaaaaaaaaaaa # c # bbbbbbbbbbbb } in 1",
     ],
   );
 
@@ -633,6 +663,27 @@ let tests = [
   (
     "Format reading",
     [
+      test_case(
+        "a comment after a hole in an item keeps the item on its line",
+        `Quick,
+        () => {
+          let z =
+            Parser.to_zipper(
+              ~root=Exp,
+              "{ aaaaaaaaaaaaaa # c # bbbbbbbbbbbbbbbbbbbb }",
+            )
+            |> Option.value_exn
+            |> holes_first;
+          let out = Option.value_exn(at_width(20, z));
+          check(
+            string,
+            "text",
+            "{\n  aaaaaaaaaaaaaa   # c # bbbbbbbbbbbbbbbbbbbb\n}",
+            text(out),
+          );
+          check(bool, "read the same", true, same_reading(z, out));
+        },
+      ),
       example(
         ~auto_indent=false,
         ~format=or_same(command(Indent)),

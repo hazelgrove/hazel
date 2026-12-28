@@ -1321,8 +1321,8 @@ module Trim = {
     };
   };
 
-  let add_grout = (shape: Nib.Shape.t, (wss, gs): t): t =>
-    cons_g(Grout.mk_fits_shape(shape), (wss, gs));
+  let add_grout = (~id=?, shape: Nib.Shape.t, (wss, gs): t): t =>
+    cons_g(Grout.mk_fits_shape(~id?, shape), (wss, gs));
 
   // grout in trim usually fits r but may not fit l; when one edit turned the
   // shapes on both its sides it fits neither (see below)
@@ -1980,7 +1980,7 @@ let reopen_forms =
    remolded too. `settled` are pieces in `seg` that are new, but whose children
    have the molds of their place already, as those of pasted code. Where
    `keep_tokens` holds for `seg`, no token in it is read again: only the molds
-   change. A child whose sort changes is asked anew. */
+   change. A new child or one whose sort changes is asked anew. */
 let settle_reading =
     (
       ~was: t,
@@ -2135,8 +2135,14 @@ let settle_reading =
         s,
       )
     | None =>
+      /* An implied opener can enclose complete forms: the missing
+         parenthesis in `{let=1)` must not turn the item into a let-in.
+         An unfinished opener, as in `module:a{let=`, can give the
+         following words a new sort. */
       settle_from(
-        ~keep,
+        ~keep=
+          keep
+          && (List.for_all(seg, ~f=Piece.is_complete) || keep_tokens(seg)),
         ~keep_forms=Tile.is_complete,
         ~in_case,
         [],

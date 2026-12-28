@@ -410,10 +410,7 @@ let coverage = (arms: list(string), arg: string, ty: string): verdict => {
     Printf.sprintf(
       "let f = fun (x : %s) -> case x %s end in f(%s : ?)",
       ty,
-      String.concat(
-        ~sep=" ",
-        List.mapi(arms, ~f=(i, arm) => Printf.sprintf("| %s => %d", arm, i)),
-      ),
+      Test_Statics_Prelude.numbered_arms(arms),
       arg,
     );
   let exp = parse_exp(src);
@@ -454,10 +451,7 @@ let taken_by_label = ({ arms, value, ty, taken }): verdict => {
       "let t : %s = %s in case t %s end",
       ty,
       value,
-      String.concat(
-        ~sep=" ",
-        List.mapi(arms, ~f=(i, arm) => Printf.sprintf("| %s => %d", arm, i)),
-      ),
+      Test_Statics_Prelude.numbered_arms(arms),
     );
   let v = evaluate(snd(statics(parse_exp(src))));
   if (String.equal(show(v), Int.to_string(taken))) {

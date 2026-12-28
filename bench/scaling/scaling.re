@@ -161,16 +161,42 @@ let known: list(exception_) = {
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
+    /* The source has n² dots. The labels offered at them, and the shape
+       of the product, are shared by all the uses of its name. */
+    hold(
+      2.,
+      Statics,
+      ["mutual entries", "mutual entries at arguments", "nested entries"],
+    ),
+    /* Each dot offers all n fields. The kinds at those dots used to
+       open the recursive type again for every field. */
+    hold(
+      2.,
+      Statics,
+      ["circle of entries", "circle with growing arguments"],
+    ),
+    /* Statics judges the type at each level (Kinding.recursive_body), and there
+       the head of `T.x` goes through every level around it. */
+    hold(3., Statics, ["nested mistakes"]),
   ]);
 };
 
 /* Families of which only the statics is measured. The fast parser reads no
    type hole with an expression in it, so each program is typed in a character at a time,
    which takes far longer than what is measured; and it is statics alone that
-   goes into a type hole. The last is there for statics; nesting is measured at
-   the other stages by the other nested families. */
+   goes into a type hole. And those that are one type, and a use of it. */
 let statics_only = [
   "nested type holes",
+  "nested proof types with types",
+  "doubled entries",
+  "doubled entries, of a hole",
+  "doubled entries, of a variable",
+  "mutual entries",
+  "mutual entries at arguments",
+  "nested entries",
+  "circle of entries",
+  "circle with growing arguments",
+  "nested mistakes",
   "nested mismatched members",
 ];
 

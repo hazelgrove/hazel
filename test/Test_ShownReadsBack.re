@@ -484,6 +484,16 @@ let examples = [
       ),
     )
   ),
+  test_case("A type's hole is shown with no space after it", `Quick, () =>
+    ignore(
+      reads_back(
+        shown_with(~casts=true, ()),
+        elaborated(
+          "fun x -> if x then (if false then Some(true) else None) else x",
+        ),
+      ),
+    )
+  ),
   test_case(
     "Hiding consecutive casts keeps the written pattern",
     `Quick,

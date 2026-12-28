@@ -451,6 +451,7 @@ let core_mark_string =
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
+  | TypEntryDependsOnItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -565,6 +566,7 @@ let exp_mark_to_string =
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
+  | TypEntryDependsOnItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -650,6 +652,8 @@ let typ_mark_string =
   | TypDuplicateConstructor(name) =>
     prn("Constructor %s already used in this sum", name)
   | TypParseFailure => "Parse failure"
+  | TypEntryDependsOnItself(ty) =>
+    prn("The type of entry %s depends on itself", Print.typ_in(ctx, ty))
   | TypWantProduct(ty) =>
     string_of_parts(ctx, want_product_parts(~projection, ty))
   | ModuleTypeMemberNotFound(member, not_found) =>
@@ -773,6 +777,7 @@ let sig_mark_string: Mark.t => string =
   | TypDuplicateConstructor(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
+  | TypEntryDependsOnItself(_)
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
   | TypWantConstructorFoundType(_)
@@ -835,6 +840,7 @@ let tpat_mark_string: Mark.t => string =
   | TypDuplicateConstructor(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
+  | TypEntryDependsOnItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure

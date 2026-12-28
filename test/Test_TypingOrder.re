@@ -1461,9 +1461,14 @@ let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
     |> List.sort_and_group(~compare=(a: Reading.token, b) =>
          Id.compare(a.tile, b.tile)
        );
+  /* Replacing a letter inside a delimiter can recreate the same
+     spelling with a new tile. Every character must have survived. */
   let places = (~moved, form: list(Reading.token)) =>
     List.map(form, ~f=t =>
-      Option.map(moved(t.at), ~f=at => (at, t.word, t.shard))
+      List.range(t.at, Reading.stop(t))
+      |> List.map(~f=moved)
+      |> Option.all
+      |> Option.map(~f=ats => (ats, t.word, t.shard))
     )
     |> Option.all;
   /* Wrapping only part of a form separates the ids of its delimiters
@@ -1953,7 +1958,13 @@ let gen_actions = (~size) => {
   (
     root,
     text,
-    first @ List.map(edits, ~f=Test_RoundtripFuzz.wide_action_of),
+    /* A written probe is a command whose text disappears when it fires.
+       Paste ordinary text here and keep the probe keys in the sequence. */
+    first
+    @ List.map(
+        edits,
+        ~f=Test_RoundtripFuzz.wide_action_of(~other_paste="()"),
+      ),
   );
 };
 
@@ -2053,8 +2064,17 @@ let observe = (~root, before: Zipper.t, a: Action.t, z: Zipper.t) => {
    change with that reading before the next action can repair it. */
 let action_sequence = ((root, text, actions)) => {
   let step = (z, a) =>
-    perform_at(~root, ~syntax=CachedSyntax.init(z), z, a)
-    |> observe(~root, z, a);
+    switch (perform_at(~root, ~syntax=CachedSyntax.init(z), z, a)) {
+    | after => observe(~root, z, a, after)
+    | exception e =>
+      QCheck.Test.fail_reportf(
+        "CRASH %s during %s\n%s\n%s",
+        Test_EditSequence.location(e),
+        Action.show(a),
+        Exn.to_string(e),
+        Test_EditSequence.stack(e),
+      )
+    };
   let z =
     String.fold(text, ~init=Zipper.init(), ~f=(z, c) =>
       step(z, Insert(String.of_char(c)))
@@ -2985,6 +3005,10 @@ let kept_partners_case = ((example, (word, at))) => {
 /* Edits of a finished program, one after another, of which the last leaves a
    finished program too: it is the program of its text. */
 let finished_by = [
+  /* In the type or pattern of a signature member, a misplaced expression
+     still owns its delimiters, even when the braces were closed first. */
+  ("1:{let x : ?}", [Over(Pasted, 10, 10, " let y=1 in")]),
+  ("1:{let : Int}", [Type(7, "module N={} in")]),
   (
     annotated ++ "module M = {x let y = 1} in M.y",
     [Key(String.length(annotated) + 12, Right)],
@@ -3270,6 +3294,9 @@ let edits_of_delimiters = [
 
 /* A decimal after a word is a decimal once it is no longer the word's. */
 let edits_beside_decimals = [
+  /* Only the first part of 2^x or 2$y belongs to the decimal. */
+  ("a )", Over(Pasted, 1, 1, ") => 1.2^x | A(_")),
+  ("a )", Over(Pasted, 1, 1, ") => 1.2$y | A(_")),
   ("a1.2", Type(1, " + ")),
   ("f(a1.2)", Type(3, ", ")),
   ("a1.2", Over(Pasted, 1, 1, "\"b\"")),
@@ -3285,6 +3312,7 @@ let edits_beside_decimals = [
 /* A bracket or an `if` typed into a member of a module or of a signature, whose
    sort is not the body's (#2575). */
 let edits_of_members = [
+  ("(?? = let ()=? in ()):{module M : ?}", Copied(3, 17, 33)),
   ("module M = { type T = Int } in 1", Type(22, "+A(")),
   ("module M = { type T = +A(Int } in 1", Type(28, ")")),
   ("let M = { type T = Int } in 1", Type(19, "+A(")),
@@ -5666,6 +5694,33 @@ let tests = [
         "of_jdmt matched_sum with end",
         Copied(19, 24, 19),
       ),
+      no_fault_case(
+        ~speed=`Quick,
+        "case ! _ ) (b) => 1.2^x | A(_| => ! () end",
+        Copied(13, 29, 8),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "let 1.2::^x = proof_object () end in  ?? -> c",
+        Copied(3, 33, 9),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "^x *. 1.2 }. {let x = 1<=",
+        Copied(2, 23, 0),
+      ),
+      no_fault_case(~speed=`Quick, "$y) }", Over(Pasted, 0, 0, "4.56 + (")),
+      no_fault_case(
+        ~speed=`Quick,
+        "of_alfa_exp  end",
+        Over(Typed, 9, 10, "x"),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "of_alfa_exp x end",
+        Over(Typed, 12, 13, "x"),
+      ),
+      no_fault_case(~speed=`Quick, "let a = 1 in a", Over(Typed, 1, 2, "e")),
       keyword_deleted,
       subtracts_in_a_derivation("of_alfa_exp 1 : Int - 2 end"),
       subtracts_in_a_derivation("of_alfa_exp 1 : a - 2 end"),
@@ -5682,7 +5737,118 @@ let tests = [
     @ put_down_text
     @ action_sequences
     @ rules_outlive_their_case
-    @ [wrapped_blank]
+    @ [
+      Alcotest.test_case(
+        "a kept `in` leaves the same operand gap across a line break or comment",
+        `Quick,
+        () => {
+          /* The form keeps its `in` in `iny`. Both readings still need
+             an operand between + and =, wherever the layout falls. */
+          let edit = (root, before, after, layout) => {
+            let at = Util.Point.mk(~row=0, ~col=String.length(before));
+            ignore(
+              action_sequence((
+                root,
+                before ++ after,
+                [
+                  Move(Point(at, None)),
+                  Insert("="),
+                  Move(Local(Left, ByChar)),
+                  Insert("y"),
+                  Insert("+"),
+                  layout,
+                ],
+              )),
+            );
+          };
+          edit(
+            Mod,
+            "!module M : _ = {let x = 1} in",
+            {| [] >= ["b",_]|},
+            Insert("\n"),
+          );
+          edit(Exp, "let x = 1 in", " 1", Paste("#c#"));
+        },
+      ),
+      Alcotest.test_case(
+        "a comment cut apart by a selection closes again around the caret",
+        `Quick,
+        () => {
+          let back = Action.Destruct(Local(Left, ByChar));
+          let check = (root, text, edits, left, right) => {
+            /* Quoting the last # leaves two loose hashes around the code. */
+            let actions =
+              Test_Editing.string_to_ltr_actions(text)
+              @ [
+                Action.ToggleLineComment,
+                Select(Resize(Local(Left, ByChar))),
+                Insert("\""),
+              ]
+              @ edits;
+            let z =
+              List.fold(actions, ~init=Zipper.init(), ~f=(z, a) =>
+                perform_at(~root, ~syntax=CachedSyntax.init(z), z, a)
+              );
+            Alcotest.(check(string))(
+              text,
+              left ++ right,
+              print(Zipper.zip(z)),
+            );
+            Alcotest.(check(int))("caret", String.length(left), offset(z));
+            Alcotest.(check(bool))(
+              "only comments and layout remain",
+              true,
+              List.is_empty(Segment.tiles(Zipper.zip(z))),
+            );
+          };
+          check(
+            Exp,
+            "f()",
+            [
+              Select(Resize(Line(Left))),
+              Select(Resize(Local(Right, ByToken))),
+              Insert("["),
+              back,
+            ],
+            "#[",
+            "]#",
+          );
+          check(
+            Mod,
+            "(??=of_alfa_typ (? -> 1) end)",
+            [Move(Local(Left, ByChar)), back, Insert("\n")],
+            "#(??=of_alfa_typ (? -> 1) end)#\n",
+            "##",
+          );
+        },
+      ),
+      Alcotest.test_case(
+        "an item takes its equals sign from the start of a longer operator",
+        `Quick,
+        () => {
+          let edit = (text, col, actions) => {
+            let at = Action.Move(Point(Util.Point.mk(~row=0, ~col), None));
+            ignore(action_sequence((Mod, text, [at, ...actions])));
+          };
+          edit(
+            {|let ^x::"b" = {} / []|},
+            6,
+            [Select(Resize(Local(Right, ByChar))), Insert("=")],
+          );
+          edit(
+            "module M : ((a = {}, `a-b` = _)).a = {f()}",
+            32,
+            [Insert("|"), Move(Local(Left, ByChar)), Insert("=")],
+          );
+          edit(
+            "module M={module M={let ?::[]=1<=.true}}",
+            25,
+            [Insert("x"), Insert("=")],
+          );
+        },
+      ),
+      wrapped_blank,
+    ]
     @ digit_edits,
   ),
   (

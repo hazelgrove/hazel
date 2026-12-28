@@ -14,6 +14,7 @@ let suites =
       Test_ExportAll.tests,
       Test_DerivationSelection.tests,
       Test_Undo.tests,
+      Test_EditSequence.tests,
       Test_LivePage.tests,
       Test_SaveLeft.tests,
       Test_ResetExercise.tests,
@@ -85,6 +86,7 @@ let suites =
     @ [Test_ModulePrinting.tests]
     @ [Test_Parentheses.tests]
     @ [Test_TyVar.tests]
+    @ [Test_PrintReadsBack.tests]
     @ Test_ReadBack.tests
     @ Test_ShownReadsBack.tests
     @ Test_Typ.tests
