@@ -439,6 +439,7 @@ let core_mark_err_view =
     | TypDuplicateConstructor(_)
     | TypWantTypeFoundAp
     | TypWantProduct(_)
+    | TypEntryDependsOnItself(_)
     | TypWantConstructorFoundType(_)
     | TypWantConstructorFoundAp
     | TypParseFailure
@@ -577,10 +578,18 @@ let common_ok_view =
   @ for_label_view(inferred_label);
 };
 
+let entry_depends_on_itself = (view_type, ty) => [
+  text("The type of entry"),
+  view_type(ty),
+  text("depends on itself"),
+];
+
 let underdetermined_typ_view =
     (~globals, ~ctx: Ctx.t, underdetermined: Message.underdetermined_typ) => {
   let view_type = view_type(~globals, ~ctx);
   switch (underdetermined) {
+  | EntryDependsOnItself(ty) =>
+    entry_depends_on_itself(t => view_type(t), ty)
   | ProdExtensionUnderdetermined(tys) => [
       text("Cannot determine type of product extension with argument types:"),
       ...List.intersperse(
@@ -765,6 +774,8 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       text("already used in this sum"),
     ]
   | TypParseFailure => [text("Parse failure")]
+  | TypEntryDependsOnItself(ty) =>
+    entry_depends_on_itself(t => view_type(t), ty)
   | TypWantProduct(ty) => [
       text("Expected a tuple type, found type"),
       view_type(ty),
@@ -910,6 +921,7 @@ let exp_mark_err_view =
           TypDuplicateConstructor(_) |
           TypWantTypeFoundAp |
           TypWantProduct(_) |
+          TypEntryDependsOnItself(_) |
           TypWantConstructorFoundType(_) |
           TypWantConstructorFoundAp |
           TypParseFailure |
@@ -1045,6 +1057,7 @@ let exp_mark_err_view =
   | TypDuplicateConstructor(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
+  | TypEntryDependsOnItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -1305,6 +1318,7 @@ let tpat_view =
       | TypDuplicateConstructor(_)
       | TypWantTypeFoundAp
       | TypWantProduct(_)
+      | TypEntryDependsOnItself(_)
       | TypWantConstructorFoundType(_)
       | TypWantConstructorFoundAp
       | TypParseFailure
@@ -1379,6 +1393,7 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
       TypDuplicateConstructor(_) |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
+      TypEntryDependsOnItself(_) |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
       TypParseFailure |

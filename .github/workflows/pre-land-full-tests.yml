@@ -6,10 +6,10 @@ name: Pre-land full tests
 on:
   workflow_dispatch:
 
-# ci.yml's first job on a branch push cancels the whole dispatched run,
-# including queued parts. A dispatch itself must never cancel that job.
+# A second dispatch for the same commit waits for the first. Runs of older
+# commits are stopped by ci.yml on the next push.
 concurrency:
-  group: pre-land-${{ github.ref }}
+  group: pre-land-${{ github.sha }}
   cancel-in-progress: false
 
 jobs:

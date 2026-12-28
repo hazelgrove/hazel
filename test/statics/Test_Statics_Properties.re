@@ -98,16 +98,16 @@ let elaboration_law = (~quick, ~count, name, programs) => {
     "Elaboration preserves type: " ++ name,
     programs,
     exp => {
-      if (check_elaboration_preserves_type(exp)) {
-        let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
-        if (Test_ImplicitQuantificationLaws.inserts(elab)) {
-          QuickAndSlow.reach(left_out);
-        };
-      } else {
-        Alcotest.fail(
-          "missing root information for the program or its elaboration",
-        );
-      };
+      check_elaboration_preserves_type(exp)
+        ? {
+          let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
+          if (Test_ImplicitQuantificationLaws.inserts(elab)) {
+            QuickAndSlow.reach(left_out);
+          };
+        }
+        : Alcotest.fail(
+            "missing root information for the program or its elaboration",
+          );
       true;
     },
   );
@@ -539,6 +539,17 @@ f|},
           ),
         );
       },
+    ),
+    /* Fails once the exception is not needed. */
+    Alcotest.test_case(
+      "Elaboration preserves type: a label written twice", `Quick, () =>
+      Alcotest.(check(bool))(
+        "holds",
+        true,
+        check_elaboration_preserves_type(
+          parse_exp("fix (y=false, y=_, 0, ?) -> ()"),
+        ),
+      )
     ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),

@@ -35,6 +35,7 @@ module Map: {
   /* The kind recorded of this very type, not of another with its id: a type
      made from a written one, by reducing it or renaming in it, can keep its
      ids. */
+  let kind_found: (Id.t => option(Info.typ), Typ.t) => option(TypKind.t);
   let kind_of: (t, Typ.t) => option(TypKind.t);
   let ty_of: (Id.t, t) => option(Typ.t);
   let ctx_of: (Id.t, t) => option(Ctx.t);

@@ -267,8 +267,11 @@ let padding =
             ? "" : " "
         )
       : "";
+  /* A spaced delimiter needs padding beside a hole too. Otherwise
+     look across empty holes: they cannot keep two tokens apart. */
+  let beside = ps => word ? ps : List.drop_while(ps, ~f=Piece.is_gap);
   let before =
-    switch (List.rev(l)) {
+    switch (beside(List.rev(l))) {
     | [Piece.Secondary(_), ..._]
     | [] => ""
     | [p, ..._] =>
@@ -281,7 +284,7 @@ let padding =
       }
     };
   let after =
-    switch (r) {
+    switch (beside(r)) {
     | [Piece.Secondary(_), ..._] =>
       Option.is_some(d.trailing_hole) && word ? " " : ""
     | [p, ..._] =>
