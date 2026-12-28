@@ -82,7 +82,7 @@ type copied = {
   is_whole: bool,
 };
 
-let copied = (~holes=?, ~shown, z: Zipper.t): copied => {
+let copied = (~holes=?, ~concave_holes=?, ~shown, z: Zipper.t): copied => {
   let content = z.selection.content;
   let content = shown ? CutTypes.to_copy(content) : content;
   let segment =
@@ -92,7 +92,13 @@ let copied = (~holes=?, ~shown, z: Zipper.t): copied => {
           ~before=Indentation.comment_columns(Zipper.unselect_and_zip(z)),
           content,
         );
-  let full = of_segment(~holes?, ~refractors=z.refractors.manuals, segment);
+  let full =
+    of_segment(
+      ~holes?,
+      ~concave_holes?,
+      ~refractors=z.refractors.manuals,
+      segment,
+    );
   let text = Zipper.trim_selected_text(~printed=segment, z, full);
   {
     segment,

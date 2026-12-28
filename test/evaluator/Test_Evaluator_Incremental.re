@@ -1284,6 +1284,30 @@ r + knob|};
   );
 };
 
+/* The `a` of the typfun is known by its place, so a type `a` declared above it
+ * leaves the elaborated term as it was. */
+let test_alias_above_reuses_type_function = () => {
+  let exp1 =
+    parse_exp("let id = typfun a -> fun (x : a) -> x in id@<Int>(3)");
+  let exp2 =
+    Exp.fresh(
+      TyAlias(
+        Var(TyVar.of_written("a")) |> TPat.fresh,
+        Atom(Bool) |> Typ.fresh,
+        exp1,
+      ),
+    );
+  let (_, _, incr1) = eval_incr(exp1);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
+  check(dhexp_typ, "result after the edit", parse_exp("3"), r2);
+  check(
+    bool,
+    "the whole program below is reused",
+    true,
+    directly_reused(Exp.rep_id(exp1), incr2),
+  );
+};
+
 let test_function_with_inner_recursive_let_reuses_after_unrelated_edit = () => {
   let src = {|let total = fun n ->
   let go : Int -> Int = fun i -> if i == 0 then 0 else i + go(i - 1) in
@@ -3224,7 +3248,7 @@ let check_samples = (~probes_before, ~probes_after, exp: Exp.t, edited: Exp.t) =
   let prev = run(probes_before, exp).incr_eval;
   check_same_samples(
     "samples",
-    edited,
+    written_ids(edited),
     EvaluatorState.get_probes(run(probes_after, edited)),
     EvaluatorState.get_probes(run(~prev, probes_after, edited)),
   );
@@ -3250,7 +3274,7 @@ let test_same_samples_of_functions = () => {
     switch (
       check_same_samples(
         "samples",
-        edited,
+        written_ids(edited),
         samples(edited_elab, edited_info_map),
         before,
       )
@@ -3286,6 +3310,88 @@ let test_same_samples_of_functions = () => {
       "let x = 1 in let y = 2 in let g = fun n -> x in let h = ^^probe(g) in 5",
     ),
   );
+};
+
+/* `fun n -> x`, and the same under a closure in which `x` is 1 */
+let bare_function =
+  IdTagged.FreshGrammar.(Exp.fn(Pat.var("n"), Exp.var("x"), None, None));
+let closed = (value, body) =>
+  IdTagged.FreshGrammar.(
+    Exp.closure(Environment.of_list([("x", Exp.int(value))]), body)
+  );
+
+/* The comparison itself, of values that the evaluator makes in different ways */
+let same_value = (e1, e2) => value_comparison().equal(e1, e2);
+let test_same_value = () => {
+  let expect = (msg, same, e1, e2) => {
+    check(bool, msg, same, same_value(e1, e2));
+    check(bool, msg ++ ", the other way round", same, same_value(e2, e1));
+  };
+  let with_own = closed(1, bare_function);
+  let pair = (e1, e2) => IdTagged.FreshGrammar.Exp.tuple([e1, e2]);
+  expect("without a closure", false, bare_function, with_own);
+  expect(
+    "under a closure, with and without its own",
+    true,
+    with_own,
+    closed(1, with_own),
+  );
+  expect(
+    "under a closure, with another value in its own",
+    false,
+    with_own,
+    closed(1, closed(2, bare_function)),
+  );
+  expect(
+    "one of two, with another value in its own",
+    false,
+    closed(1, pair(bare_function, bare_function)),
+    closed(1, pair(closed(2, bare_function), bare_function)),
+  );
+  expect(
+    "both in a closure, or each in its own",
+    true,
+    closed(1, pair(bare_function, bare_function)),
+    pair(with_own, with_own),
+  );
+  /* A derivation term reads the names that it quotes. */
+  let quoting =
+    IdTagged.FreshGrammar.Exp.(
+      fn(
+        IdTagged.FreshGrammar.Pat.var("n"),
+        Exp.fresh(DrvQuote(Exp(Drv.Exp.fresh(Quote("x"))), Exp)),
+        None,
+        None,
+      )
+    );
+  expect(
+    "a quoted name with the same value",
+    true,
+    closed(1, quoting),
+    closed(1, quoting),
+  );
+  expect(
+    "a quoted name with another value",
+    false,
+    closed(1, quoting),
+    closed(2, quoting),
+  );
+  /* Each function reads the one before it twice, so there are 2^60 ways down. */
+  let rec nested = depth =>
+    depth == 0
+      ? with_own
+      : IdTagged.FreshGrammar.(
+          Exp.closure(
+            Environment.of_list([("x", nested(depth - 1))]),
+            Exp.fn(
+              Pat.var("n"),
+              Exp.tuple([Exp.var("x"), Exp.var("x")]),
+              None,
+              None,
+            ),
+          )
+        );
+  expect("closures within closures", true, nested(60), nested(60));
 };
 
 /* A module's id is on the tuple of its members, whose names are bound inside
@@ -3915,6 +4021,11 @@ let tests = (
       test_same_samples_of_functions,
     ),
     test_case(
+      "Functions are the same if they read the same values",
+      `Quick,
+      test_same_value,
+    ),
+    test_case(
       "With all probes on, a probe of its own gets its bindings",
       `Quick,
       test_own_probe_gets_bindings_with_all_probes,
@@ -4232,6 +4343,11 @@ let tests = (
       "RECURSION INSIDE: editing a shadowed outer binding does not redo the let around the inner recursive one",
       `Quick,
       test_inner_recursive_let_does_not_depend_on_shadowed_outer,
+    ),
+    test_case(
+      "TYPE VARIABLES: a type declared above does not redo a type function of a variable of its name",
+      `Quick,
+      test_alias_above_reuses_type_function,
     ),
     test_case(
       "THREE-RUN: leftmost `1+2` reuses on run 3 (1+2+3+4 -> 1+2+3+5 -> 1+2+4+5)",

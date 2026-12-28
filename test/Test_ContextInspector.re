@@ -129,6 +129,9 @@ let types_at =
   );
 };
 
+/* Each row with its tags without the start of an id, which differs by the run. */
+let kinds_of_tag = List.map(~f=text_without_tag_ids);
+
 let tests = (
   "ContextInspector",
   [
@@ -230,6 +233,7 @@ let tests = (
             name: TyVar.of_written("a"),
             in_term: TyVar.of_written("a"),
             id: Util.Id.mk(),
+            written_at: IdTagged.place_of_id(Util.Id.mk()),
             kind: Called("b"),
             typ_kind: Unknown,
           }),
@@ -297,12 +301,13 @@ let tests = (
         check(
           list(string),
           "one that an implicit poly binds",
-          ["x:a", "y:b'", "z:b"],
+          ["x:a", "y:b~", "z:b"],
           types_at(
             "let f : a -> b -> a = fun x -> fun y -> " ++ inner,
             ~at="z",
             ["x:", "y:", "z:"],
-          ),
+          )
+          |> kinds_of_tag,
         );
         check(
           list(string),
@@ -316,7 +321,64 @@ let tests = (
             "type Res(err, ok) = + Bad(err) + Good(ok) in type Opt(a) = + Nope + Has(a) in type a = Int in let z = 1 in z",
             ~at="z",
             ["Bad:", "Good:", "Nope:"],
-          ),
+          )
+          |> kinds_of_tag,
+        );
+        check(
+          list(string),
+          "and one that nothing binds",
+          ["f:a' -> b' -> a'", "y:b~"],
+          types_at(
+            "let f : a -> b -> a = fun x -> fun y -> " ++ inner,
+            ~at="z",
+            ["f:", "y:"],
+          )
+          |> kinds_of_tag,
+        );
+        let two =
+          types_at(
+            "let f : a -> Int = fun x -> let g : poly a -> (a, a -> Int) -> Int = fun (y, h) -> type a = Bool in let z = 1 in z in 1 in f",
+            ~at="z",
+            ["x:", "y:"],
+          );
+        check(
+          list(string),
+          "two of one name",
+          ["x:a~", "y:a~"],
+          kinds_of_tag(two),
+        );
+        check(
+          bool,
+          "with a tag each",
+          false,
+          two
+          |> List.map(~f=String.drop_prefix(_, 2))
+          |> List.contains_dup(~compare=String.compare),
+        );
+        List.iter(
+          [
+            "let f : a -> Int = fun x -> let g : poly a -> a -> Int = fun y -> type a = Bool in let z = 1 in z in 1 in f",
+            /* One place for both, so each row by itself has the same tag. */
+            "type P = poly a -> a -> Int in let f : P = fun x -> let g : P = fun y -> type a = Bool in let z = 1 in z in 1 in f",
+          ],
+          ~f=code => {
+            let rows = types_at(code, ~at="z", ["x:", "y:"]);
+            let types = List.map(rows, ~f=String.drop_prefix(_, 2));
+            check(
+              list(bool),
+              "each has a tag: " ++ String.concat(~sep=", ", rows),
+              [true, true],
+              List.map2_exn(["x:a~", "y:a~"], rows, ~f=(prefix, row) =>
+                String.is_prefix(row, ~prefix)
+              ),
+            );
+            check(
+              list(string),
+              "no row looks like another: " ++ String.concat(~sep=", ", rows),
+              [],
+              List.find_all_dups(types, ~compare=String.compare),
+            );
+          },
         );
         check(
           bool,
@@ -333,13 +395,14 @@ let tests = (
         check(
           list(string),
           "but not an alias's parameter",
-          ["type R(b)=+ C(b)", "y:b'"],
+          ["type R(b)=+ C(b)", "y:b~"],
           types_at(
             "type R(b) = + C(b) in let f : a -> b -> a = fun x -> fun y -> "
             ++ inner,
             ~at="z",
             ["type R", "y:"],
-          ),
+          )
+          |> kinds_of_tag,
         );
       },
     ),

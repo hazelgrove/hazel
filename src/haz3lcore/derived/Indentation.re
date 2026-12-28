@@ -205,7 +205,9 @@ let is_incrementor = (p: Piece.t): bool =>
   | Tile(t) =>
     switch (Tile.shapes(t)) {
     | _ when Tile.ends_with_in(t) => false
-    | (_, Concave(_)) when Tile.is_multidelimiter(t) => true
+    /* A leftover delimiter such as `->` after deleting `fun` opens no block. */
+    | (_, Concave(_)) when Tile.is_multidelimiter(t) =>
+      Tile.has_end(Left, t)
     | _ => false
     }
   | _ => false

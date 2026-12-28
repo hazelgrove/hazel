@@ -58,14 +58,13 @@ let zipper_of = (text: string): Zipper.t =>
    pipeline is keyed on syntax that includes ids, so this is a program
    none of them has seen, without clearing anything. */
 let fresh_copy =
-    (~mk_id=Util.Id.mk, ~renaming=ref(Util.Id.Map.empty), z: Zipper.t)
+    (~make=Util.Id.mk, ~renaming=ref(Util.Id.Map.empty), z: Zipper.t)
     : Zipper.t =>
   ZipperBase.map_segments(
-    ~ancestor_id=Segment.IDs.fresh(~mk_id, ~renaming),
-    seg => fst(Segment.IDs.replace(~mk_id, ~renaming, seg)),
+    ~ancestor_id=Segment.IDs.fresh(~make, ~renaming),
+    seg => fst(Segment.IDs.replace(~make, ~renaming, seg)),
     z,
   );
-
 /* --- The pipeline --- */
 
 let statics =
@@ -87,74 +86,7 @@ let syntax = (z: Zipper.t, st: CachedStatics.t): CachedSyntax.t =>
     z,
   );
 
-let prime = (z: Zipper.t): unit => ignore(syntax(z, statics(z)));
-
-let perform = (z: Zipper.t, actions: list(Action.t)): Zipper.t =>
-  List.fold_left(
-    (z, a) =>
-      switch (
-        Perform.go(
-          ~settings,
-          ~statics=CachedStatics.empty,
-          ~syntax=CachedSyntax.init(z),
-          ~root=Exp,
-          a,
-          {
-            zipper: z,
-            col_target: None,
-          },
-        )
-      ) {
-      | Ok(z) => z
-      | Error(_) => failwith("editorWork: an editor action failed")
-      },
-    z,
-    actions,
-  );
-
-let move: list(Action.t) = [Move(Local(Left, ByChar))];
-/* the trailing `+ 0` becomes `+ 1` */
-let edit: list(Action.t) = [Destruct(Local(Left, ByChar)), Insert("1")];
-
-/* --- Counting --- */
-
-/* How many function calls RUN makes in this bundle, leaving out Node and its
-   GC. js_of_ocaml stubs Gc.counters, but V8 precise coverage counts calls even
-   for hot functions. Local Inspector commands complete synchronously. */
-let function_calls = (run: unit => unit): int => {
-  open Js_of_ocaml;
-  let count =
-    Js.Unsafe.pure_js_expr(
-      {|(function(run) {
-    const session = new (require("node:inspector").Session)();
-    session.connect();
-    function post(method, params) {
-      let response;
-      session.post("Profiler." + method, params || {}, function(error, data) {
-        response = {error, data};
-      });
-      if (!response || response.error) throw new Error("Inspector failed: " + method);
-      return response.data;
-    }
-    try {
-      post("enable");
-      post("startPreciseCoverage", {callCount:true, detailed:false});
-      run();
-      const scripts = post("takePreciseCoverage").result;
-      post("stopPreciseCoverage");
-      const file = require("node:fs").realpathSync(__filename);
-      const url = require("node:url").pathToFileURL(file).href;
-      const bundle = scripts.find(s => s.url === url);
-      return bundle.functions.reduce((sum, f) => sum + f.ranges[0].count, 0);
-    } finally {
-      session.disconnect();
-    }
-  })|},
-    );
-  let calls: int =
-    Js.Unsafe.fun_call(count, [|Js.Unsafe.inject(Js.wrap_callback(run))|]);
-  if (calls <= 0) {
-    failwith("editorWork: missing function call counts");
-  };
-  calls;
-};
+/* Preload scaling/count_work.js before the bundle. Use a JS number here
+   so a long evaluation cannot wrap at the OCaml integer limit. */
+let take_work = (): float =>
+  Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));

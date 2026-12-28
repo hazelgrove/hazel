@@ -293,13 +293,19 @@ let nested_in_type = (binding: string => string, n: int): string => {
 let nested_proof_types =
   nested_in_type(Printf.sprintf("p : proof_of (%s) == 1 end = ?"));
 
+/* As nested proof types, but each expression declares a type of its own, so
+   what is in it is read in another scope at every level, and resolved again
+   (Typ.resolve_vars_in_exp). */
+let nested_proof_types_with_types =
+  nested_in_type(
+    Printf.sprintf("p : proof_of (type T = Int in ((%s) : T) == 1) end = ?"),
+  );
+
 /* The type is a hole that holds the expression. Only a form that no type has
    can stand there: the `(...)` of `Int (...)` are a type application's. */
 let nested_type_holes =
   nested_in_type(Printf.sprintf("p = (? : test (%s) == 1 end)"));
 
-/* The slowest first: run.js starts them in this order, and a slow one started
-   last would finish alone. */
 /* A value of a sum type that is given on from call to call, one constructor
    bigger each time: a list of n, or a tree of depth n whose halves are one
    object. A call that goes through its argument makes the evaluation of the one
@@ -321,6 +327,89 @@ let _ = mk(%d, Leaf) in 0|},
     n,
   );
 
+/* type T = (x0=FIRST, x1=(T.x0, T.x0), x2=(T.x1, T.x1), ...): each entry takes the
+   one before it twice. */
+let doubled_entries = (first: string, n: int): string =>
+  Printf.sprintf(
+    "type T = (x0=%s%s) in let v : T.x%d = ? in 1",
+    first,
+    repeat(n, i => Printf.sprintf(", x%d=(T.x%d, T.x%d)", i + 1, i, i)),
+    n,
+  );
+
+/* type T = (x0=([T.x0], [T.x1], ...), x1=([T.x0], [T.x1], ...), ...): a syntax tree
+   written as one record, with an entry for each class of terms. */
+let mutual_entries = (~family, n: int): string => {
+  let (def, next, use, last) =
+    family ? ("T(a)", "T([a])", "T(Int)", "a") : ("T", "T", "T", "Int");
+  let all =
+    String.concat(", ", List.init(n, Printf.sprintf("[%s.x%d]", next)));
+  Printf.sprintf(
+    "type %s = (%s, last=%s) in let v : %s.x0 = ? in 1",
+    def,
+    String.concat(
+      ", ",
+      List.init(n, i => Printf.sprintf("x%d=(%s)", i, all)),
+    ),
+    last,
+    use,
+  );
+};
+
+/* A sibling reached through its own recursive record. The binder of U
+   cannot change which entry T.xj is. */
+let nested_entries = (n: int): string => {
+  let all =
+    List.init(n, Printf.sprintf("[(rec U -> (data=T.x%d, tail=[U])).data]"))
+    |> String.concat(", ");
+  let fields = List.init(n, i => Printf.sprintf("x%d=(%s)", i, all));
+  Printf.sprintf(
+    "type T = (%s) in let v : T.x0 = ? in 1",
+    String.concat(", ", fields),
+  );
+};
+
+/* A dot at each definition and each use. Finding a head goes around
+   the circle or stops at the list, with a growing argument. */
+let entry_circle = (~family, n: int): string => {
+  let def = family ? "A(t)" : "A";
+  let next = family ? "A([t])" : "A";
+  let use = family ? "A(Int)" : "A";
+  let field = i =>
+    Printf.sprintf(
+      "x%d=%s",
+      i,
+      family && i == n - 1
+        ? "[A(t).x0]" : Printf.sprintf("%s.x%d", next, (i + 1) mod n),
+    );
+  "type "
+  ++ def
+  ++ " = ("
+  ++ String.concat(", ", List.init(n, field))
+  ++ ") in "
+  ++ repeat(n, i => Printf.sprintf("let x : %s.x%d = ? in ", use, i))
+  ++ "1";
+};
+
+/* rec T0 -> (x=Int, bad=T0.x(Int), next=rec T1 -> (x=T0.x, bad=T1.x(Int), ...)):
+   the entry `bad` applies what is no type function, which shows only once the
+   type around it is known. */
+let nested_mistakes = (n: int): string => {
+  let rec go = i =>
+    i == n
+      ? "Int"
+      : Printf.sprintf(
+          "rec T%d -> (x=%s, bad=T%d.x(Int), next=%s)",
+          i,
+          i == 0 ? "Int" : Printf.sprintf("T%d.x", i - 1),
+          i,
+          go(i + 1),
+        );
+  Printf.sprintf("let v : %s = ? in 1", go(0));
+};
+
+/* The slowest first: run.js starts them in this order, and a slow one started
+   last would finish alone. */
 let all: list(t) = [
   {
     name: "nested derivations",
@@ -474,6 +563,14 @@ let all: list(t) = [
     probed: false,
   },
   {
+    name: "nested proof types with types",
+    text: nested_proof_types_with_types,
+    edit_after: middle_lit,
+    /* Its slow parse (see `statics_only`) leaves no time for more. */
+    largest: 4,
+    probed: false,
+  },
+  {
     name: "nested type holes",
     text: nested_type_holes,
     edit_after: middle_lit,
@@ -528,6 +625,69 @@ let all: list(t) = [
     text: nested_signatures,
     edit_after: middle_lit,
     largest: 16,
+    probed: false,
+  },
+  {
+    name: "doubled entries",
+    text: doubled_entries("Int"),
+    edit_after: _ => "in 1",
+    largest: 64,
+    probed: false,
+  },
+  {
+    name: "doubled entries, of a hole",
+    text: doubled_entries("?"),
+    edit_after: _ => "in 1",
+    largest: 64,
+    probed: false,
+  },
+  {
+    name: "doubled entries, of a variable",
+    text: n => "typfun q -> " ++ doubled_entries("q", n),
+    edit_after: _ => "in 1",
+    largest: 64,
+    probed: false,
+  },
+  {
+    name: "mutual entries",
+    text: mutual_entries(~family=false),
+    edit_after: _ => "in 1",
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "mutual entries at arguments",
+    text: mutual_entries(~family=true),
+    edit_after: _ => "in 1",
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "nested entries",
+    text: nested_entries,
+    edit_after: _ => "in 1",
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "circle of entries",
+    text: entry_circle(~family=false),
+    edit_after: _ => "in 1",
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "circle with growing arguments",
+    text: entry_circle(~family=true),
+    edit_after: _ => "in 1",
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "nested mistakes",
+    text: nested_mistakes,
+    edit_after: _ => "in 1",
+    largest: 32,
     probed: false,
   },
 ];

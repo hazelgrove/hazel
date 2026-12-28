@@ -3,13 +3,15 @@ open Language;
 
 let exp = testable(Fmt.using(Exp.show, Fmt.string), Equality.semantic.exp);
 
-/* Binder names compared exactly, everything else as in `exp`. */
+/* Binder names and list element types compared exactly, everything else as in
+   `exp`. */
 let named =
   testable(
     Fmt.using(Test_Menhir.print_exp, Fmt.string),
     Equality.equality({
       ...Equality.semantic_settings,
       exp_alpha: false,
+      ignore_list_types: false,
     }).
       exp,
   );
@@ -67,6 +69,12 @@ let tests = (
         let expected = Exp.fn(Pat.var("x'"), Exp.var("x"), None, None);
         check(exp, "x -> x in fn x. x", expected, result);
       },
+    ),
+    named_case(
+      "a name quoted in a derivation term is not captured",
+      [("$x", "of_alfa_exp $y end")],
+      "fun $y -> of_alfa_exp $x + $y end",
+      "fun $y' -> of_alfa_exp $y + $y' end",
     ),
     // Shadowing
     test_case(

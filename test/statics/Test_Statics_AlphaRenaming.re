@@ -17,7 +17,11 @@ open Test_Statics_Prelude;
    when it defines a function, as statics reads it.
 
    Not generated: modules, which modules-ii rewrites, sums and
-   constructors, and patterns other than names. */
+   constructors, and patterns other than names.
+
+   Not drawn from `Programs`, which has no two names for a binder and no
+   unbound type name: it does not show one that a later binding captures
+   (#2478). */
 
 type side =
   | Left
@@ -548,13 +552,12 @@ let arb_program = (~closed) =>
     ++ QCheck_Util.show_core_exp(term(Right, e))
   );
 
-/* About 0.75ms a program, so 8000 take about 6s. It fails on every seed
-   tried with either half of the #2478 fix undone: a shadowing type binder
-   not renamed, or an unbound name left for a later binding to capture. */
+/* Both halves of #2478 can change the errors. A shadowing type binder
+   may go unrenamed, or a later binding may capture an unbound name. */
 let qcheck_renaming_keeps_errors =
-  QCheck.Test.make(
-    ~name="Renaming binders through their uses keeps static errors",
+  QuickAndSlow.law(
     ~count=8000,
+    "Renaming binders through their uses keeps static errors",
     arb_program(~closed=false),
     e =>
     List.equal(
@@ -581,8 +584,5 @@ let qcheck_renaming_keeps_equality =
 
 let tests = (
   "Statics.AlphaRenaming",
-  [
-    QCheck_alcotest.to_alcotest(qcheck_renaming_keeps_errors),
-    ...qcheck_renaming_keeps_equality,
-  ],
+  qcheck_renaming_keeps_errors @ qcheck_renaming_keeps_equality,
 );

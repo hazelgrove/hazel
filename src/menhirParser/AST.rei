@@ -210,7 +210,8 @@ and mpat =
 [@deriving (show({ with_path: false }), sexp, eq)]
 and sig_item =
   | SigItemLet(pat)
-  | SigItemType(tpat, typ);
+  | SigItemType(tpat, typ)
+  | SigItemModule(mpat);
 let nonascii_name_chars: list(string);
 let nonascii_name_suffix: QCheck.Gen.t(string);
 let gen_constructor_ident: (~minimal_idents: bool) => QCheck.Gen.t(string);
@@ -247,5 +248,7 @@ let ppx_size_budget: ref(int);
    a second. */
 let gen_typ_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(typ);
 let gen_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
+let gen_item_exp_full:
+  (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
 let arb_typ_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.arbitrary(typ);
 let arb_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.arbitrary(exp);

@@ -28,7 +28,7 @@ let tydi_accept = (code: string): option(string) => {
   open Util.OptUtil.Syntax;
   let (z, ci) = typed_with_ci(code);
   let* z = TyDi.set_buffer(~ci, z);
-  let+ z = Buffer.buffer_accept(~ci, z);
+  let+ z = Buffer.buffer_accept(~ci, z, ~root=Exp);
   Test_Editing.printer(z);
 };
 
@@ -1142,9 +1142,8 @@ let recursive_call_tests = (
   ],
 );
 
-/* A type binder that reuses a name in scope is renamed with its scope
-   (Typ.unshadow); completion offers the name as written, never the
-   renamed one, which would not parse. */
+/* Statics names a type binder by its site (Typ.bind_tvar); completion offers
+   the name as written, never with the site, which would not parse. */
 let renamed_type_name_tests = (
   "TyDi.RenamedTypeName",
   [

@@ -319,7 +319,8 @@ module rec Exp: {
       livelit_name(String.sub(l, ~pos=1, ~len=String.length(l) - 1))
     | Constructor(x, ty) =>
       constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
-    | Deferral => deferral(InAp)
+    /* An application places its own (see ApExp) */
+    | Deferral => deferral(OutsideAp)
     | ListExp(l) =>
       list_lit(
         ~ty=IndicatedG.Typ.unknown(SynSwitch),
@@ -1363,6 +1364,7 @@ and SigItem: {
     | SigItemLet(p) => sig_let(Pat.of_menhir_ast(p))
     | SigItemType(tp, t) =>
       sig_type(TPat.of_menhir_ast(tp), Typ.of_menhir_ast(t))
+    | SigItemModule(mp) => sig_module(MPat.of_menhir_ast(mp))
     };
   };
 
@@ -1370,6 +1372,7 @@ and SigItem: {
     switch (sig_.term) {
     | SigLet(p) => SigItemLet(Pat.of_core(p))
     | SigType(tp, t) => SigItemType(TPat.of_core(tp), Typ.of_core(t))
+    | SigModule(mp) => SigItemModule(MPat.of_core(mp))
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => SigItemLet(EmptyHolePat)
