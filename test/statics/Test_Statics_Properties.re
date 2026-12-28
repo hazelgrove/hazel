@@ -2,9 +2,9 @@ open Language;
 open Test_Statics_Prelude;
 
 let qcheck_statics_does_not_crash =
-  QCheck.Test.make(
-    ~name="Statics does not crash",
+  QuickAndSlow.law(
     ~count=10000,
+    "Statics does not crash",
     QCheck_Util.arb_exp(~minimal_idents=true, 50),
     exp => {
     switch (statics(exp)) {
@@ -319,10 +319,11 @@ let qcheck_elab_term_ids_in_user_term_disabled =
 
 /* Each program under two type aliases of the names it uses, an expression also
    in a `proof_of` type, checked against a type from outside. */
-let qcheck_types_resolved = (~name, ~count) =>
-  QCheck.Test.make(
-    ~name,
-    ~count,
+let qcheck_types_resolved =
+  QuickAndSlow.law(
+    ~quick=15,
+    ~count=3000,
+    "Statics resolves every type to the bindings it names",
     QCheck.pair(
       QCheck_Util.arb_exp(~minimal_idents=true, 40),
       QCheck_Util.arb_exp(~minimal_idents=true, 10),
@@ -423,9 +424,9 @@ let unmarked_undeclared =
 };
 
 let qcheck_undeclared_constructors_are_marked =
-  QCheck.Test.make(
-    ~name="Every constructor that nothing declares is marked where it stands",
+  QuickAndSlow.law(
     ~count=1000,
+    "Every constructor that nothing declares is marked where it stands",
     QCheck_Util.arb_exp(~minimal_idents=true, 50),
     exp => {
       check_no_violations(
@@ -448,21 +449,8 @@ let check_elaboration_has_type = (exp: Language.Exp.t): unit =>
 
 let tests = (
   "Statics.Properties",
-  [
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_types_resolved(
-        ~name="Statics resolves every type to the bindings it names",
-        ~count=15,
-      ),
-    ),
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Slow,
-      qcheck_types_resolved(
-        ~name="Statics resolves every type to the bindings it names, more",
-        ~count=3000,
-      ),
-    ),
+  qcheck_types_resolved
+  @ [
     /* `fix` types itself from its binder, so the fixpoint a recursive
        `let` elaborates to must carry the function's type there. */
     Alcotest.test_case(
@@ -544,8 +532,10 @@ f|},
         );
       },
     ),
-    QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
-    QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
+  ]
+  @ qcheck_statics_does_not_crash
+  @ qcheck_undeclared_constructors_are_marked
+  @ [
     qcheck_subexp_synthesis_agrees_disabled,
     qcheck_elab_term_ids_in_user_term_disabled,
     ...elaboration_laws,

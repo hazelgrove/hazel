@@ -671,6 +671,7 @@ let law = {
   QuickAndSlow.law(
     ~quick=1,
     ~count=80,
+    ~parts=40,
     ~aims=[
       compared,
       stepped,

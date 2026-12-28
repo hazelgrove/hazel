@@ -393,7 +393,7 @@ let program = (~fuel, random): string => {
 
 /* Takes the first step on offer until there is none, checking each term on
    the way as the stepper panel does. */
-let no_step_is_marked = (src: string): bool => {
+let no_step_is_marked = elab => {
   let settings = CoreSettings.on;
   let env = Builtins.env_init;
   let rec go = (n, exp) =>
@@ -412,39 +412,30 @@ let no_step_is_marked = (src: string): bool => {
         }
       };
     };
-  go(0, Test_Evaluator_Prelude.elaborate(AtOnce.exp(src)));
+  go(0, elab);
 };
 
-let generated = (~fuel, ~count, name) =>
-  QCheck.Test.make(
-    ~name, ~count, QCheck.make(~print=Fn.id, program(~fuel)), src =>
-    switch (Test_Statics_FamilyMeet.errors(src)) {
-    | [] => no_step_is_marked(src)
-    | [error, ..._] =>
-      QCheck.Test.fail_reportf("not a well-typed program: %s", error)
-    }
-  );
+let cases = fuel => QCheck.make(~print=Fn.id, program(~fuel));
 
-/* A program takes up to a third of a second, so the quick tests try only a few,
-   and smaller ones. */
 let tests = (
   "Evaluator.StepperTypeNames",
-  [
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      generated(
-        ~fuel=3,
-        ~count=4,
-        "No step of a well-typed program is marked",
-      ),
-    ),
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Slow,
-      generated(
-        ~fuel=5,
-        ~count=200,
-        "No step of a well-typed program is marked, more",
-      ),
-    ),
-  ],
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=200,
+    ~parts=16,
+    ~slow_cases=cases(5),
+    "No step of a well-typed program is marked",
+    cases(3),
+    src => {
+      let exp = AtOnce.exp(src);
+      let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+      switch (Haz3lcore.ErrorPrint.all(info_map)) {
+      | [] =>
+        ProgramEntries.check_in_full_run(exp);
+        no_step_is_marked(elab);
+      | [error, ..._] =>
+        QCheck.Test.fail_reportf("not a well-typed program: %s", error)
+      };
+    },
+  ),
 );

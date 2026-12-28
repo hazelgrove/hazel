@@ -142,9 +142,9 @@ let menhir_maketerm_equivalent_test =
  * serialize it, parse it with MakeTerm, and parse it with Menhir.
  */
 let qcheck_menhir_maketerm_equivalent_test =
-  QCheck.Test.make(
-    ~name="Menhir and maketerm are equivalent",
+  QuickAndSlow.law(
     ~count=1000,
+    "Menhir and maketerm are equivalent",
     QCheck_Util.arb_exp(~minimal_idents=false, 7),
     core_exp =>
     QCheck_Util.outside_menhir_grammar(core_exp)
@@ -206,9 +206,9 @@ let qcheck_menhir_maketerm_equivalent_test =
  * https://github.com/hazelgrove/hazel/issues/1445
  */
 let qcheck_menhir_serialized_equivalent_test =
-  QCheck.Test.make(
-    ~name="Menhir through ExpToSegment and back",
+  QuickAndSlow.law(
     ~count=1000,
+    "Menhir through ExpToSegment and back",
     AST.arb_exp(7),
     exp => {
       let unit_exp = Conversion.Exp.of_menhir_ast(exp);
@@ -1951,8 +1951,8 @@ let ex5 = list_of_mylist(x) in
           );
         },
       ),
-      QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
-      QCheck_alcotest.to_alcotest(qcheck_menhir_serialized_equivalent_test),
+      ...qcheck_menhir_maketerm_equivalent_test
+         @ qcheck_menhir_serialized_equivalent_test,
     ],
   );
 
