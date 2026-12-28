@@ -4972,6 +4972,9 @@ and upat_to_info_map =
          written far from it. A pattern of a `let`, a `case` or a module's item
          stands at its value, which a variable is a name for, whatever name. */
       ~is_param: bool=false,
+      /* A label inserted around a pattern gives the entry a generated id
+         for matching and samples. The binding stays at the written name. */
+      ~lifted_from: option(Id.t)=?,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~warn_unused: bool=true,
       /* Whether a list's elements are analyzed again at what they all say of
@@ -4983,7 +4986,9 @@ and upat_to_info_map =
     )
     : (Info.pat, Pat.t, Map.t) => {
   let (term, rewrap) = Pat.unwrap(upat);
-  let ancestors_inclusive = [Pat.rep_id(upat)] @ ancestors;
+  let id = Pat.rep_id(upat);
+  let written_id = Option.value(lifted_from, ~default=id);
+  let ancestors_inclusive = [id] @ ancestors;
   let duplicate_bindings =
     switch (duplicate_bindings) {
     | Some(names) => names
@@ -4991,8 +4996,7 @@ and upat_to_info_map =
     };
   let add =
       (
-        ~user_term: Pat.t=upat,
-        ~elab_term: Pat.t=user_term,
+        ~elab_term: Pat.t=upat,
         ~ctx=ctx,
         ~co_ctx=co_ctx,
         ~ana=ana,
@@ -5044,16 +5048,8 @@ and upat_to_info_map =
             );
           }
       );
-    let cls = Cls.Pat(Pat.cls_of_term(user_term.term));
+    let cls = Cls.Pat(Pat.cls_of_term(term));
     let ty = settled_typ(~met, ana, rule_ty);
-    let warning_acc =
-      warnings
-      @ (
-        switch (user_term.term) {
-        | Var(name) when warn_unused => Warning.var_is_unused(co_ctx, name)
-        | _ => []
-        }
-      );
     /* A pattern that does not fit what is expected matches as a hole,
        whether the mismatch is marked on it or what explains it is. */
     let ill_fitting = !List.is_empty(marks) || Option.is_some(mismatch);
@@ -5063,13 +5059,12 @@ and upat_to_info_map =
       | (_, true) => Hole(Some(constraint_))
       | (_, false) => constraint_
       };
-    let self_id = Pat.rep_id(user_term);
     let probe_targets =
       SubexpProbeTargets.add_self(
-        ~is_probed=Id.Map.mem(probe_ids, self_id),
+        ~is_probed=Id.Map.mem(probe_ids, id),
         /* its own variables, which its elaboration shows */
         ~captures=() => [],
-        self_id,
+        id,
         probe_targets,
       );
     let info: Info.pat = {
@@ -5079,19 +5074,19 @@ and upat_to_info_map =
       ana,
       ty,
       message,
-      warnings: warning_acc,
+      warnings,
       ctx,
       co_ctx,
       typ_co_ctx,
       probe_targets,
       ancestors,
-      user_term,
+      user_term: upat,
       elab_term,
       constraint_: constraint_',
       label_inference,
       inferred_label,
     };
-    (info, elab_term, add_info(Pat.info_ids(user_term), InfoPat(info), m));
+    (info, elab_term, add_info(Pat.info_ids(upat), InfoPat(info), m));
   };
   let leaf = add(~typ_co_ctx=CoCtx.empty);
   let ancestors = (); // Deliberately shadowed so there's no risk of using it by mistake
@@ -5104,6 +5099,7 @@ and upat_to_info_map =
         ~co_ctx=co_ctx,
         ~duplicate_bindings=duplicate_bindings,
         ~ana=ana,
+        ~lifted_from=?,
         ~under_ascription=false,
         ~is_ap_head=false,
         ~cast_variables=cast_variables,
@@ -5119,6 +5115,7 @@ and upat_to_info_map =
       ~ancestors=ancestors_inclusive,
       ~duplicate_bindings,
       ~ana,
+      ~lifted_from?,
       ~under_ascription,
       ~is_ap_head,
       ~cast_variables,
@@ -5160,8 +5157,7 @@ and upat_to_info_map =
      [inner_labels] go between [l] and the pattern, outermost first. The info of
      the entry comes with it. */
   let lift_into_singleton = (~inner_labels=[], l, entry_ty, m) => {
-    let original =
-      IdTagged.derived(~salt="lifted-entry", Pat.rep_id(upat), term);
+    let original = IdTagged.derived(~salt="lifted-entry", id, term);
     /* In a tuple of each inner label */
     let within = (~f, x) => List.fold_right(inner_labels, ~init=x, ~f);
     let singleton = p =>
@@ -5181,26 +5177,33 @@ and upat_to_info_map =
       of_label(l, within(entry_ty, ~f=of_label));
     };
     let (entry, entry_elab, m) =
-      go(~ana=entry_ty, ~duplicate_bindings, original, m);
-    /* The cursor is on the pattern as written, whose marks are those of the
-       entry. They are recorded there, below, and not also on the entry. */
+      go(
+        ~ana=entry_ty,
+        ~duplicate_bindings,
+        ~lifted_from=written_id,
+        original,
+        m,
+      );
+    /* The tuple belongs to the elaboration. The cursor still sees
+       the written pattern. Report its marks and warnings there once. */
     let m =
       add_info(
         Pat.info_ids(original),
         InfoPat({
           ...entry,
           marks: [],
+          warnings: [],
         }),
         m,
       );
     let lifted =
       add(
-        ~user_term=singleton(original),
         ~elab_term=singleton(entry_elab),
         ~ctx=entry.ctx,
         ~rule_ty=singleton_type(entry.ty),
         ~syn_ty=singleton_type(entry.syn_ty),
         ~marks=entry.marks,
+        ~warnings=entry.warnings,
         ~message=entry.message,
         ~typ_co_ctx=entry.typ_co_ctx,
         ~probe_targets=entry.probe_targets,
@@ -5582,7 +5585,7 @@ and upat_to_info_map =
          Unknown(Internal) is used in this case */
       let ctx_typ = fixed_typ(ctx, ana, Unknown(Internal) |> Typ.temp);
       let (ctx_bound, _) =
-        Typ.bind_var(ctx, ~name, ~id=Pat.rep_id(upat), ~typ=ctx_typ, ());
+        Typ.bind_var(ctx, ~name, ~id=written_id, ~typ=ctx_typ, ());
 
       leaf(
         ~elab_term=
@@ -5593,6 +5596,7 @@ and upat_to_info_map =
           List.mem(duplicate_bindings, name, ~equal=String.equal)
             ? [Mark.DuplicateVar(name, unknown)] : [],
         ~ctx=ctx_bound,
+        ~warnings=warn_unused ? Warning.var_is_unused(co_ctx, name) : [],
         ~constraint_=Coverage.Constraint.Truth,
         m,
       );
@@ -7902,6 +7906,7 @@ let upat_to_info_map =
     ~is_ap_head=false,
     ~cast_variables=false,
     ~is_param=false,
+    ~lifted_from=?None,
     ~probe_ids=Id.Map.empty,
     ~warn_unused=true,
     ~refine_lists=true,

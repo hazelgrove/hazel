@@ -624,6 +624,76 @@ let last_use = (before: CachedStatics.t, after) => {
 };
 
 /* Editing a use below an unchanged type declaration keeps its analysis. */
+/* The written parameter owns its uses, highlights and unused warning,
+   including when the checker supplies a label around it. */
+let parameter_sites = (binder, use, st: CachedStatics.t) => {
+  let id = testable(Id.pp, Id.equal);
+  let m = st.info_map;
+  check(list(id), "no errors", [], st.error_ids);
+  let site = (at, others) => {
+    let info = Id.Map.find_exn(m, at);
+    check(
+      option(id),
+      "the written x binds this name",
+      Some(binder),
+      Statics.Map.symbol_id(m, info),
+    );
+    check(
+      list(id),
+      "highlight the other end only",
+      others,
+      Statics.Map.var_highlight_ids(m, info),
+    );
+  };
+  site(binder, Option.to_list(use));
+  Option.iter(use, ~f=id => site(id, [binder]));
+  check(
+    list(id),
+    "bound at the written x",
+    [binder],
+    List.map(Statics.Map.bound_in(m, binder), ~f=(b: Binding.t) => b.id),
+  );
+  check(
+    list(id),
+    "warn exactly on the unused x",
+    Option.is_some(use) ? [] : [binder],
+    st.warning_ids,
+  );
+};
+
+/* Erase the last use and bring it back. Each step checks the full
+   answer against a fresh run as well as the sites read from the tiles. */
+let parameter = text =>
+  test_case(
+    text,
+    `Quick,
+    () => {
+      let seg = CorpusUtil.seg_of(text);
+      let (use, binder) =
+        switch (List.rev(Test_Editing.find_tiles_by_label(["x"], seg))) {
+        | [use, binder, ..._] => (use.id, binder.id)
+        | _ => fail("missing parameter or use")
+        };
+      let (unused, changed) =
+        CorpusUtil.edit_token(
+          ~at=`Last,
+          ~keep_id=true,
+          ~needle="x",
+          ~repl="1",
+          seg,
+        );
+      check(bool, "removed use", true, changed);
+      let run = (previous, seg, use) => {
+        let st = step(~root=Exp, previous, Zipper.unzip(seg));
+        parameter_sites(binder, use, st);
+        st;
+      };
+      let first = run(CachedStatics.empty, seg, Some(use));
+      let next = run(first, unused, None);
+      ignore(run(next, seg, Some(use)));
+    },
+  );
+
 let kept_declaration = (before: CachedStatics.t, after: CachedStatics.t) => {
   let id =
     switch (before.term.term) {
@@ -1746,6 +1816,11 @@ let tests = (
       `Quick,
       example("type T = Int in\nlet y = ¿ in\ny", "T", "U", renamed),
     ),
+    parameter("let f : (x=Int) -> Int = fun x -> x in f"),
+    parameter("let f : (x=(x=Int)) -> Int = fun x -> x in f"),
+    parameter("let f : (x=Int) -> Int = fun (x) -> x in f"),
+    parameter("let f : (x=Int) -> Int = fun (x=x) -> x in f"),
+    parameter("let f : Int -> Int = fun x -> x in f"),
     test_case("same type keeps f and y", `Quick, changing_x(true)),
     test_case(
       "only the use of y is removed",
