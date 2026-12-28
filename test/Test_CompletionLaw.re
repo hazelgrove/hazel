@@ -81,7 +81,46 @@ let insert_at = (key, before: Field.t, offered, after) => {
   };
 };
 
-let check_accept = (z, key, after) => {
+/* Finishing an invocation can replace the call with a projector or pin
+   a probe to its argument. Ask what typing the offer at the focus does.
+   Count only written invocations, never the source of an open projector. */
+let typed_call = (model, seg, offered) => {
+  let invocations = seg =>
+    List.count(Test_CompletionScoreboard.tokens(seg), ~f=t =>
+      Token.is_projector_invoke(t) || Triggers.is_refractor_trigger(t)
+    );
+  let pending = String.contains(offered, ')') ? invocations(seg) : 0;
+  if (pending == 0) {
+    None;
+  } else {
+    let press = step(ref(""));
+    let from =
+      Selection.is_empty(zipper(model).selection)
+        ? model : press(model, Edit(Unselect));
+    let typed =
+      List.fold(type_keys(offered), ~init=from, ~f=press) |> zipper;
+    invocations(segment(typed)) < pending ? Some(typed) : None;
+  };
+};
+
+/* Compare the actual syntax, including holes inside projectors. The two
+   edits allocate fresh ids, so identify probe targets by position. */
+let call_result = z => {
+  let seg = segment(z);
+  let ids = Segment.IDs.all(seg);
+  let pins =
+    List.map(z.refractors.manuals, ~f=((id, entry)) =>
+      (
+        List.findi(ids, ~f=(_, target) => Util.Id.equal(id, target))
+        |> Option.map(~f=fst),
+        entry,
+      )
+    );
+  (Test_TypingOrder.canonical_ids(seg), pins, read(z));
+};
+
+let check_accept = (model, key, after) => {
+  let z = zipper(model);
   let seg = segment(z);
   let plan = CanonicalCompletion.for_editor(seg);
   let actual = segment(after);
@@ -114,26 +153,46 @@ let check_accept = (z, key, after) => {
   | Tab =>
     let before = read(z);
     let insert = (name, offered) =>
-      insert_at(name, before, offered, code(actual));
+      switch (typed_call(model, seg, offered)) {
+      | Some(typed) =>
+        if (call_result(typed) != call_result(after)) {
+          wrong(
+            "offer",
+            name,
+            Printf.sprintf(
+              "%s, typing %S gives %s\n     got %s",
+              display(before),
+              offered,
+              Test_Editing.printer(typed),
+              Test_Editing.printer(after),
+            ),
+          );
+        }
+      | None =>
+        if (z.selection.mode == Normal) {
+          preserve();
+        };
+        insert_at(name, before, offered, code(actual));
+      };
     switch (z.selection.mode) {
     | Buffer(Unparsed) =>
       Option.iter(TyDi.get_unparsed_buffer(z), ~f=insert("suggestion"))
     | Buffer(Parsed) => insert("suggestion", code(z.selection.content))
     | Normal =>
-      preserve();
       switch (CompletionQuery.chip_at_caret(z)) {
       | Some({
           delimiters:
             [{ of_shard: Some((id, 0)), typed_len: None, _ }, ..._],
           _,
         }) =>
+        preserve();
         /* This form's other missing shards can arrive with its opener. */
         Option.iter(
           CanonicalCompletion.materialize_one(~sort=Exp, seg, id), ~f=one =>
           if (words(one) != observed) {
             fail("opener plan", words(one));
           }
-        )
+        );
       | Some({ delimiters: [d, ..._], _ }) =>
         insert(
           "chip",
@@ -148,7 +207,7 @@ let check_accept = (z, key, after) => {
           /* Moving to the next problem is not an edit. */
           insert("move", "");
         }
-      };
+      }
     };
   | _ => ()
   };
@@ -157,8 +216,7 @@ let check_accept = (z, key, after) => {
 let start = ((), before, key, _clipboard, after) =>
   switch (key) {
   | Tab
-  | Edit(ApplyCompletion(All)) =>
-    check_accept(zipper(before), key, zipper(after))
+  | Edit(ApplyCompletion(All)) => check_accept(before, key, zipper(after))
   | _ => ()
   };
 
@@ -202,41 +260,40 @@ let scenarios = {
 
 let cases = QCheck.Gen.oneof_weighted([(2, scenarios), (1, histories)]);
 
+let close_call = (keys, check) =>
+  run(
+    ~attempt=_ => (),
+    ~observe=
+      (before, key, clipboard, after) => {
+        start((), before, key, clipboard, after);
+        if (key == Tab) {
+          check(zipper(before), zipper(after));
+        };
+      },
+    keys @ [Tab],
+  );
+
 let projector =
   Alcotest.test_case(
     "A fold opened by Tab has the same code and holes as a typed close",
     `Quick,
-    () => {
-      let close = (keys, key) => {
-        let result = ref(None);
-        run(
-          ~attempt=_ => (),
-          ~observe=(_, _, _, m) => result := Some(zipper(m)),
-          keys @ [key],
-        );
-        let z = Option.value_exn(result^);
+    () =>
+    List.iter(
+      [
+        type_keys("^^fold(1 + 2"),
+        type_keys("^^fold(+"),
+        [Edit(Paste("^^fold(1 +"))],
+        type_keys("^^fold(¿+"),
+      ],
+      ~f=keys =>
+      close_call(keys, (_, z) =>
         Alcotest.(check(bool))(
           "folded",
           true,
           Option.is_some(Test_TypingOrder.fold_of(z)),
-        );
-        segment(z);
-      };
-      List.iter(
-        [
-          type_keys("^^fold(1 + 2"),
-          type_keys("^^fold(+"),
-          [Edit(Paste("^^fold(1 +"))],
-          type_keys("^^fold(¿+"),
-        ],
-        ~f=keys =>
-        Alcotest.(check(EditingPrelude.segment))(
-          show(keys),
-          close(keys, Edit(Insert(")"))),
-          close(keys, Tab),
         )
-      );
-    },
+      )
+    )
   );
 
 let repeated_prefix =
@@ -262,11 +319,43 @@ let repeated_prefix =
     },
   );
 
+let probe =
+  Alcotest.test_case(
+    "Tab finishes a probe on the same operand as typing",
+    `Quick,
+    () => {
+      let close = keys =>
+        close_call(keys, (before, after) =>
+          Alcotest.(check(int))(
+            "one more manual probe",
+            List.length(before.refractors.manuals) + 1,
+            List.length(after.refractors.manuals),
+          )
+        );
+      close(type_keys("^^probe(1 + 2"));
+      close([Edit(Paste("^^probe_table(dx"))]);
+      /* Cutting a probed fragment puts its invocation on the clipboard. */
+      let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
+      close([
+        Edit(Paste("^^fold")),
+        Edit(Insert("x")),
+        select(5, 4),
+        Edit(Paste("=>")),
+        Edit(Probe(ToggleManual)),
+        select(7, 3),
+        Edit(Cut),
+        Edit(Move(Vertical(Down, ByChar))),
+        PasteClipboard,
+      ]);
+    },
+  );
+
 let tests = (
   "Completion Law",
   [
     projector,
     repeated_prefix,
+    probe,
     ...law(
          ~cases,
          ~start,
