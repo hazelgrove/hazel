@@ -1058,8 +1058,19 @@ and uexp_to_info_map_core =
         | _ => false
         };
       };
-    let p_syn = binder_info(~is_synswitch=true, ~ana=syn, p);
-    let p_syn_ty = Typ.leave_scope(~inner=p_syn.ctx, ~outer=ctx, p_syn.ty);
+    /* A variable has no type to impose on its definition. Only a
+       function-shaped definition can need it in scope for a probe.
+       Check the pattern at the definition's type below in either case. */
+    let (p_syn_ty, probe_ctx) =
+      switch (p.term) {
+      | Var(_) when !fn_shaped => (syn, ctx)
+      | _ =>
+        let pattern = binder_info(~is_synswitch=true, ~ana=syn, p);
+        (
+          Typ.leave_scope(~inner=pattern.ctx, ~outer=ctx, pattern.ty),
+          pattern.ctx,
+        );
+      };
     /* A module in one that is written out may itself be ascribed a signature with
        more members than the one around expects of it. It has them in the body
        around it, which leaves them out. */
@@ -1182,7 +1193,7 @@ and uexp_to_info_map_core =
     let probe =
       lazy(
         go_def(
-          ~ctx=p_syn.ctx,
+          ~ctx=probe_ctx,
           ~ana=def_ana,
           ~only_type=only_type || !Lazy.force(may_be_final),
           def,
@@ -1200,7 +1211,7 @@ and uexp_to_info_map_core =
               let (_, ty, _) =
                 utyp_to_ty_and_info_map(
                   ~only_type=true,
-                  ~ctx=p_syn.ctx,
+                  ~ctx=probe_ctx,
                   ~ancestors,
                   ty,
                   Map.empty,
@@ -1217,7 +1228,7 @@ and uexp_to_info_map_core =
         is_recursive(rec_check_ty);
       };
     /* The probe's analysis as if run in ONTO, the ctx of the final pass:
-       every ctx it recorded has its tail p_syn.ctx swapped for ONTO,
+       every ctx it recorded has its tail probe_ctx swapped for ONTO,
        in time proportional to the definition's size. None if the
        final pass could differ, or an info cannot be repaired that way. */
     let reuse_probe = (onto: Ctx.t): option((Info.exp, Exp.t, Map.t)) => {
@@ -1236,12 +1247,12 @@ and uexp_to_info_map_core =
           | (_, []) => false
           }
         );
-      let same_binders = lazy(same(onto.entries, p_syn.ctx.entries));
+      let same_binders = lazy(same(onto.entries, probe_ctx.entries));
       let mentions_binders =
         CoCtx.has_any(def_info.co_ctx, Pat.bound_vars(p))
         || Lazy.force(names_binders);
       let* () = !mentions_binders || Lazy.force(same_binders) ? Some() : None;
-      let retail = Ctx.retail(~from=p_syn.ctx, ~onto);
+      let retail = Ctx.retail(~from=probe_ctx, ~onto);
       let* m =
         Id.Map.fold(
           m_def,
