@@ -97,6 +97,49 @@ let programs = ({ graph, index, extra: (ds, extra), outer, bad } as sample) => {
       [relay, E.definition(~via=pass("Relay", 0), graph)];
     };
   };
+  /* Relaying an edge through a nested recursive type that captures an outer
+     family parameter must still preserve cycles and types. */
+  let through_nested_argument = {
+    let pass = (name, i, t) =>
+      Entry(Ap(Var(name), [Some(t)]), E.label(i));
+    let nested = u =>
+      Entry(
+        Rec(
+          "Inner",
+          Record([
+            ("item", Rec("U", Var(u))),
+            ("tail", List(Var("Inner"))),
+          ]),
+        ),
+        "item",
+      );
+    if (graph.family) {
+      let idx = List.length(graph.entries);
+      let via = pass("A", idx);
+      let base = E.body(~via, graph, Var("A"), Var("t"));
+      [
+        Alias({
+          name: "A",
+          params: ["t"],
+          def: Extend(base, Record([(E.label(idx), nested("t"))])),
+          kind: TypKind.arrows([Type], Type),
+        }),
+      ];
+    } else {
+      let relay =
+        Alias({
+          name: "Relay",
+          params: ["u"],
+          def:
+            Record([
+              (E.label(0), nested("u")),
+              ("tail", List(Ap(Var("Relay"), [Some(Var("u"))]))),
+            ]),
+          kind: TypKind.arrows([Type], Type),
+        });
+      [relay, E.definition(~via=pass("Relay", 0), graph)];
+    };
+  };
   let alias =
     Alias({
       name: "Alias",
@@ -137,6 +180,7 @@ let programs = ({ graph, index, extra: (ds, extra), outer, bad } as sample) => {
     ),
     use([E.definition(~via=through, graph)], "B", field(folded)),
     use(through_argument, "Box", field(folded)),
+    use(through_nested_argument, "B", field(folded)),
   ];
 };
 
@@ -360,8 +404,9 @@ let uses_argument = ((graph: E.t, index) as case) => {
 };
 
 /* The anonymous field of an extension has no label to project. A mismatch
-   there should print just what it would after writing the tuple out. */
-let extended = ((graph: E.t, index, first)) => {
+   there, or after meeting the extension with another tuple, should print
+   just what it would after writing the tuple out. */
+let extended = ((graph: E.t, index, first, meet)) => {
   let at = E.at(graph, Var("A"));
   let body = arg =>
     Extend(
@@ -376,18 +421,41 @@ let extended = ((graph: E.t, index, first)) => {
       kind: graph.family ? TypKind.arrows([Type], Type) : Type,
     });
   let markers = List.map(graph.entries, ~f=_ => "?");
+  let holes = List.mapi(graph.entries, ~f=(i, _) => E.label(i) ++ " = ?");
   let program = t => {
     let extra = Record([("extra", Int)]);
-    let (typ, values) =
-      first
-        ? (Extend(t, extra), ["true", "1", ...markers] @ ["0"])
-        : (Extend(extra, t), ["0", "true", "1", ...markers]);
-    decl
-    ++ " in let x : "
-    ++ Print.typ(typ)
-    ++ " = ("
-    ++ Print.commas(values)
-    ++ ") in x";
+    let typ = first ? Extend(t, extra) : Extend(extra, t);
+    if (meet) {
+      let q_entries =
+        first
+          ? ["?", "?", ...holes] @ ["extra = ?"]
+          : ["extra = ?", "?", "?", ...holes];
+      let pat_fields =
+        List.mapi(graph.entries, ~f=(i, _) => E.label(i) ++ " = _");
+      let pat =
+        first
+          ? ["u", "_", ...pat_fields] @ ["extra = _"]
+          : ["extra = _", "u", "_", ...pat_fields];
+      decl
+      ++ " in let p : "
+      ++ Print.typ(typ)
+      ++ " = ? in let q : ("
+      ++ Print.commas(q_entries)
+      ++ ") = ? in let ("
+      ++ Print.commas(pat)
+      ++ ") = if true then p else q in let _ : Bool = u in 0";
+    } else {
+      let values =
+        first
+          ? ["true", "1", ...markers] @ ["0"]
+          : ["0", "true", "1", ...markers];
+      decl
+      ++ " in let x : "
+      ++ Print.typ(typ)
+      ++ " = ("
+      ++ Print.commas(values)
+      ++ ") in x";
+    };
   };
   (program(at(Int)), program(body(Int)));
 };
@@ -399,6 +467,7 @@ let extensions = most => {
       graph,
       QCheck.Gen.int_bound(List.length(graph.entries) - 1, rs),
       QCheck.Gen.bool(rs),
+      QCheck.Gen.bool(rs),
     );
   };
   QCheck.make(
@@ -409,21 +478,25 @@ let extensions = most => {
         one ++ "\n" ++ other;
       },
     ~shrink=
-      ((graph, i, first)) =>
-        QCheck.Iter.map(g => (g, i, first), E.shrink(graph)),
+      ((graph, i, first, meet)) =>
+        QCheck.Iter.map(g => (g, i, first, meet), E.shrink(graph)),
   );
 };
 
-let same_message = sample => {
+let same_message = ((_, _, _, meet) as sample) => {
+  let expected_mark =
+    meet
+      ? "Variable reference: ExpectationMismatch"
+      : "Boolean literal: ExpectationMismatch";
   let message = src => {
     let m =
       Test_Statics_Prelude.statics(
         Test_Statics_ParameterizedTypes.parse_menhir_exp(src),
       );
     switch (marks(m), Haz3lcore.ErrorPrint.all(m)) {
-    | (["Boolean literal: ExpectationMismatch"], [message]) => message
-    /* Only the Boolean in the anonymous field is wrong. */
-    | _ => QCheck.Test.fail_reportf("expected one wrong Boolean in %s", src)
+    | ([mark], [message]) when String.equal(mark, expected_mark) => message
+    /* Only the single expected mismatch should be reported. */
+    | _ => QCheck.Test.fail_reportf("expected one mismatch in %s", src)
     };
   };
   let (one, other) = extended(sample);
