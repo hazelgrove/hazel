@@ -1419,7 +1419,16 @@ and drv_pat_term: unsorted => (Drv.Pat.term, list(Id.t)) = {
     | _ => ret(hole(tm))
     }
   | Op(([(_id, (F(Compound(Parens)), [Drv(Pat(body))]))], [])) =>
-    ret(Parens(body))
+    switch (body) {
+    /* As in an expression: the parentheses are the pair's own, which prints
+       with them. Its one id is the comma's; a pair that has parentheses of its
+       own has theirs, too, and these are around it. */
+    | { term: Pair(l, r), annotation: { ids: [_], _ } } => (
+        Pair(l, r),
+        IdTagged.ids(body),
+      )
+    | _ => ret(Parens(body))
+    }
   | Post(Drv(Pat(l)), ([(_id, (F(Compound(Ap)), [Drv(Pat(r))]))], [])) as tm =>
     switch (l.term) {
     | Var("L") => (InjL(r), IdTagged.ids(l))

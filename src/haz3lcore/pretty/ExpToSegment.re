@@ -3062,6 +3062,11 @@ let rec drv_exp_to_pretty =
   let try_newline = () =>
     settings.inline ? [] : [Secondary(mk_newline(Id.mk()))];
   let id = syntax |> Drv.Exp.rep_id;
+  let with_commas = (ids, es) => {
+    let ids = PadIds.pad_ids(~base=id, List.length(es) - 1, ids);
+    let commas = List.map(ids, ~f=id => [mk_form(Comma, id, [])]);
+    List.concat(ListUtil.interleave(es, commas));
+  };
   let content =
     switch (syntax |> Drv.Exp.term_of) {
     | Hole(h) => drv_type_hole_to_pretty(~settings, h)
@@ -3069,10 +3074,11 @@ let rec drv_exp_to_pretty =
     | Parens(e) =>
       let+ e = go(e, ~sort);
       [mk_form(Parens, id, [e])];
-    /* [Tuple] is an intermediate form produced during parsing; it should be
-       collapsed into a parenthesised [Pair] before reaching the pretty printer,
-       so hitting it here indicates a bug somewhere upstream. */
-    | Tuple(_) => text_to_pretty(id, Sort.Drv(sort), "[Tuple]")
+    /* Commas that no parentheses or brackets enclose, as somebody wrote them:
+       no form has them, but they are to print as they are. */
+    | Tuple(es) =>
+      let+ es = es |> List.map(~f=go(~sort)) |> all;
+      with_commas(IdTagged.ids(syntax), es);
     | Cons(e1, e2) =>
       let+ e1 = go(e1, ~sort=Prop)
       and+ e2 = go(e2, ~sort=Ctx);
@@ -3100,30 +3106,13 @@ let rec drv_exp_to_pretty =
     | Falsity => text_to_pretty(id, Sort.Drv(Prop), "Falsity")
     | Ctx([]) => text_to_pretty(id, Sort.Drv(Ctx), Token.empty_list)
     | Ctx([x, ...xs]) =>
-      let* x = go(x, ~sort=Prop)
-      and* xs = xs |> List.map(~f=go(~sort=Prop)) |> all;
-      let ids =
-        syntax
-        |> IdTagged.ids
-        |> List.tl_exn
-        |> PadIds.pad_ids(~base=id, List.length(xs));
-      let map2_safe = (f, l1, l2) =>
-        List.length(l1) == List.length(l2)
-          ? List.map2_exn(l1, l2, ~f) : raise(Invalid_argument("map2_safe"));
+      let+ x = go(x, ~sort=Prop)
+      and+ xs = xs |> List.map(~f=go(~sort=Prop)) |> all;
       [
         mk_form(
           ListLit,
           id,
-          [
-            x
-            @ List.concat(
-                map2_safe(
-                  (id, x) => [mk_form(Comma, id, [])] @ x,
-                  ids,
-                  xs,
-                ),
-              ),
-          ],
+          [with_commas(List.tl_exn(IdTagged.ids(syntax)), [x, ...xs])],
         ),
       ];
     | Val(v) =>
