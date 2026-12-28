@@ -1091,8 +1091,8 @@ let pair_of = (src: string): (Ctx.t, Typ.t, Typ.t) => {
    can be told apart. [exactly]: the two are one type, which statics is to know. */
 let agrees =
     (
-      ~speed_level=`Quick,
-      ~count=8,
+      ~quick=8,
+      ~count=1000,
       ~always=false,
       ~at_least=false,
       ~exactly=false,
@@ -1100,67 +1100,70 @@ let agrees =
       gen,
     ) => {
   /* A wrong meet mostly shows near its top. The slow run looks further. */
-  let limit = Poly.equal(speed_level, `Slow) ? 300 : 60;
-  let is_meet = is_meet(~limit);
-  QCheck_alcotest.to_alcotest(
-    ~speed_level,
-    QCheck.Test.make(
-      ~name,
-      ~count,
-      QCheck.make(gen, ~print=show_case),
-      case => {
-        let (ctx, left, right) = pair_of(source(case));
-        let there = Typ.meet(ctx, left, right);
-        let back = Typ.meet(ctx, right, left);
-        if (!Bool.equal(Option.is_some(there), Option.is_some(back))) {
-          QCheck.Test.fail_report("the answer depends on the order");
+  let cases = limit =>
+    QCheck.make(
+      rs => (limit, gen(rs)),
+      ~print=((_, case)) => show_case(case),
+    );
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~slow_cases=cases(300),
+    name,
+    cases(60),
+    ((limit, case)) => {
+      let is_meet = is_meet(~limit);
+      let (ctx, left, right) = pair_of(source(case));
+      let there = Typ.meet(ctx, left, right);
+      let back = Typ.meet(ctx, right, left);
+      if (!Bool.equal(Option.is_some(there), Option.is_some(back))) {
+        QCheck.Test.fail_report("the answer depends on the order");
+      };
+      let same = reference(case);
+      /* The first says as much as the second if it is their meet. Statics can
+         miss that where the two are so at these arguments only. */
+      let precise = (l, r) => {
+        let written = Typ.is_more_precise(ctx, l, r);
+        if (Poly.equal(same, Same)
+            && !at_least
+            && (written || exactly)
+            && !Bool.equal(written, is_meet(ctx, l, r, l))) {
+          QCheck.Test.fail_reportf(
+            "%s is%s taken to be more precise than %s",
+            Typ.pretty_print(l),
+            written ? "" : " not",
+            Typ.pretty_print(r),
+          );
         };
-        let same = reference(case);
-        /* The first says as much as the second if it is their meet. Statics can
-           miss that where the two are so at these arguments only. */
-        let precise = (l, r) => {
-          let written = Typ.is_more_precise(ctx, l, r);
-          if (Poly.equal(same, Same)
-              && !at_least
-              && (written || exactly)
-              && !Bool.equal(written, is_meet(ctx, l, r, l))) {
-            QCheck.Test.fail_reportf(
-              "%s is%s taken to be more precise than %s",
-              Typ.pretty_print(l),
-              written ? "" : " not",
-              Typ.pretty_print(r),
-            );
-          };
-        };
-        precise(left, right);
-        precise(right, left);
-        switch (same, there, back) {
-        | (Differ, Some(_), _) =>
-          QCheck.Test.fail_report("different types are taken for the same")
-        | (Same, None, _) when !at_least =>
-          QCheck.Test.fail_report("the same type is taken for two")
-        | (Not_found, None, _) when always =>
-          QCheck.Test.fail_report("one family is taken for two types")
-        | (_, Some(there), Some(back)) =>
-          is_meet(ctx, left, right, there)
-          && is_meet(ctx, left, right, back)
-          || QCheck.Test.fail_reportf(
-               "the meet is not that of the two: %s, and in the other order %s",
-               Typ.pretty_print(there),
-               Typ.pretty_print(back),
-             )
-        | (_, None, _)
-        | (_, _, None) => true
-        };
-      },
-    ),
+      };
+      precise(left, right);
+      precise(right, left);
+      switch (same, there, back) {
+      | (Differ, Some(_), _) =>
+        QCheck.Test.fail_report("different types are taken for the same")
+      | (Same, None, _) when !at_least =>
+        QCheck.Test.fail_report("the same type is taken for two")
+      | (Not_found, None, _) when always =>
+        QCheck.Test.fail_report("one family is taken for two types")
+      | (_, Some(there), Some(back)) =>
+        is_meet(ctx, left, right, there)
+        && is_meet(ctx, left, right, back)
+        || QCheck.Test.fail_reportf(
+             "the meet is not that of the two: %s, and in the other order %s",
+             Typ.pretty_print(there),
+             Typ.pretty_print(back),
+           )
+      | (_, None, _)
+      | (_, _, None) => true
+      };
+    },
   );
 };
 
 /* Two types that are equal as written are equal up to aliases, and two that are
    so have a meet. Of the two types of a case, and one of them written once more
    by other names, each is compared with each, and with what they reduce to. */
-let ordered = (~speed_level=`Quick, ~count=20, name) => {
+let ordered = name => {
   let gen = rs => {
     let gen =
       pick(
@@ -1185,46 +1188,44 @@ let ordered = (~speed_level=`Quick, ~count=20, name) => {
       );
     (case, again);
   };
-  QCheck_alcotest.to_alcotest(
-    ~speed_level,
-    QCheck.Test.make(
-      ~name,
-      ~count,
-      QCheck.make(gen, ~print=((case, again)) =>
-        show_case(case) ++ "\nand\n" ++ show_case(again)
-      ),
-      ((case, again)) => {
-        let compare = case => {
-          let (ctx, left, right) = pair_of(source(case));
-          let types =
-            List.concat_map([left, right], ~f=ty =>
-              [ty, Typ.weak_head_normalize(ctx, ty), Typ.normalize(ctx, ty)]
-            );
-          List.iter(
-            List.cartesian_product(types, types),
-            ~f=((l, r)) => {
-              let up_to_aliases = Typ.equal_up_to_aliases(ctx, l, r);
-              let differ = what =>
-                QCheck.Test.fail_reportf(
-                  "%s and %s are equal %s",
-                  Typ.pretty_print(l),
-                  Typ.pretty_print(r),
-                  what,
-                );
-              if (Typ.fast_equal(l, r) && !up_to_aliases) {
-                differ("as written, and not up to aliases");
-              };
-              if (up_to_aliases && !Typ.is_consistent(ctx, l, r)) {
-                differ("up to aliases, and have no meet");
-              };
-            },
-          );
-        };
-        compare(case);
-        compare(again);
-        true;
-      },
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=1000,
+    name,
+    QCheck.make(gen, ~print=((case, again)) =>
+      show_case(case) ++ "\nand\n" ++ show_case(again)
     ),
+    ((case, again)) => {
+      let compare = case => {
+        let (ctx, left, right) = pair_of(source(case));
+        let types =
+          List.concat_map([left, right], ~f=ty =>
+            [ty, Typ.weak_head_normalize(ctx, ty), Typ.normalize(ctx, ty)]
+          );
+        List.iter(
+          List.cartesian_product(types, types),
+          ~f=((l, r)) => {
+            let up_to_aliases = Typ.equal_up_to_aliases(ctx, l, r);
+            let differ = what =>
+              QCheck.Test.fail_reportf(
+                "%s and %s are equal %s",
+                Typ.pretty_print(l),
+                Typ.pretty_print(r),
+                what,
+              );
+            if (Typ.fast_equal(l, r) && !up_to_aliases) {
+              differ("as written, and not up to aliases");
+            };
+            if (up_to_aliases && !Typ.is_consistent(ctx, l, r)) {
+              differ("up to aliases, and have no meet");
+            };
+          },
+        );
+      };
+      compare(case);
+      compare(again);
+      true;
+    },
   );
 };
 
@@ -1280,31 +1281,29 @@ let two_and_one_hole = (rs): (case, case) => {
 /* To know less of a type never makes it another: with `?` for a part, two types
    that met still do. Not where the limit is met, with arguments that grow:
    there the reference gives up as well. */
-let still_meets = (~speed_level=`Quick, ~count=12, name) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level,
-    QCheck.Test.make(
-      ~name,
-      ~count,
-      QCheck.make(two_and_one_hole, ~print=((case, less)) =>
-        show_case(case) ++ "\nwith less known:\n" ++ show_case(less)
-      ),
-      ((case, less)) => {
-        let meets = case => {
-          let (ctx, left, right) = pair_of(source(case));
-          Typ.is_consistent(ctx, left, right);
-        };
-        !meets(case)
-        || meets(less)
-        || (
-          switch (reference(less)) {
-          | Not_found => true
-          | Same
-          | Differ => false
-          }
-        );
-      },
+let still_meets = name =>
+  QuickAndSlow.law(
+    ~quick=12,
+    ~count=2000,
+    name,
+    QCheck.make(two_and_one_hole, ~print=((case, less)) =>
+      show_case(case) ++ "\nwith less known:\n" ++ show_case(less)
     ),
+    ((case, less)) => {
+      let meets = case => {
+        let (ctx, left, right) = pair_of(source(case));
+        Typ.is_consistent(ctx, left, right);
+      };
+      !meets(case)
+      || meets(less)
+      || (
+        switch (reference(less)) {
+        | Not_found => true
+        | Same
+        | Differ => false
+        }
+      );
+    },
   );
 
 let compared = (name, defs, left, right, expected) =>
@@ -1616,12 +1615,6 @@ let tests = (
       "F(Int)(Int)",
       "F(Int)(Bool)",
       true,
-    ),
-    agrees(
-      ~always=true,
-      ~count=15,
-      "one type function, two arguments",
-      one_family,
     ),
     /* 2254/F225. */
     compared(
@@ -2001,27 +1994,6 @@ let tests = (
         check(bool, "swapped", false, meet(h2, h1));
       },
     ),
-    agrees(
-      ~exactly=true,
-      "one type written twice",
-      two_definitions(~changes=false),
-    ),
-    agrees(
-      "one type written twice, and changed",
-      two_definitions(~changes=true),
-    ),
-    agrees("two definitions with holes", two_with_holes),
-    agrees(
-      ~count=15,
-      "two tuples that say more or less of labels",
-      two_with_labels,
-    ),
-    agrees(
-      ~speed_level=`Slow,
-      ~count=5000,
-      "two tuples that say more or less of labels, more",
-      two_with_labels,
-    ),
     compared(
       "two recursive functions, a type and a tuple of one label with it",
       "type S(t) = (h=(t, [S(t)])) in type T(t) = (h=(t, [T(t)])) in",
@@ -2092,94 +2064,6 @@ let tests = (
       "C(Int)",
       false,
     ),
-    agrees(
-      ~at_least=true,
-      ~count=21,
-      "two definitions with entries",
-      two_with_entries,
-    ),
-    agrees(
-      ~speed_level=`Slow,
-      ~at_least=true,
-      ~count=2000,
-      "two definitions with entries, more",
-      two_with_entries,
-    ),
-    still_meets("a part that is not known"),
-    still_meets(
-      ~speed_level=`Slow,
-      ~count=2000,
-      "a part that is not known, more",
-    ),
-    agrees(
-      ~always=true,
-      ~exactly=true,
-      "a type written through others",
-      one_written_through,
-    ),
-    agrees(
-      ~count=4,
-      ~always=true,
-      "two definitions with holes in closed parts",
-      two_with_closed_holes,
-    ),
-    agrees("two definitions with holes, written through others", rs =>
-      case_written_through(two_with_holes(rs), rs)
-    ),
-    agrees(
-      ~speed_level=`Slow,
-      ~count=2000,
-      "two definitions with holes, more",
-      two_with_holes,
-    ),
-    agrees(
-      ~speed_level=`Slow,
-      ~count=1000,
-      ~always=true,
-      ~exactly=true,
-      "a type written through others, more",
-      one_written_through,
-    ),
-    agrees(
-      ~speed_level=`Slow,
-      ~count=1000,
-      ~always=true,
-      "two definitions with holes in closed parts, more",
-      two_with_closed_holes,
-    ),
-    agrees(
-      ~speed_level=`Slow,
-      ~count=1000,
-      "two definitions with holes, written through others, more",
-      rs =>
-      case_written_through(two_with_holes(rs), rs)
-    ),
-    ordered("equal as written, equal up to aliases, and with a meet"),
-    ordered(
-      ~speed_level=`Slow,
-      ~count=1000,
-      "equal as written, equal up to aliases, and with a meet, more",
-    ),
-    agrees(
-      ~speed_level=`Slow,
-      ~count=1000,
-      ~always=true,
-      "one type function, two arguments, more",
-      one_family,
-    ),
-    agrees(
-      ~speed_level=`Slow,
-      ~count=1000,
-      ~exactly=true,
-      "one type written twice, more",
-      two_definitions(~changes=false),
-    ),
-    agrees(
-      ~speed_level=`Slow,
-      ~count=1000,
-      "one type written twice, and changed, more",
-      two_definitions(~changes=true),
-    ),
     /* Records of eight fields, each of the type one level down, seven levels
        deep: written in 56 fields, they stand for 2,097,152. */
     ...List.concat_map(
@@ -2215,5 +2099,51 @@ let tests = (
            ),
          ]
        ),
-  ],
+  ]
+  @ agrees(
+      ~always=true,
+      ~quick=15,
+      "one type function, two arguments",
+      one_family,
+    )
+  @ agrees(
+      ~exactly=true,
+      "one type written twice",
+      two_definitions(~changes=false),
+    )
+  @ agrees(
+      "one type written twice, and changed",
+      two_definitions(~changes=true),
+    )
+  @ agrees(~count=2000, "two definitions with holes", two_with_holes)
+  @ agrees(
+      ~quick=15,
+      ~count=5000,
+      "two tuples that say more or less of labels",
+      two_with_labels,
+    )
+  @ agrees(
+      ~at_least=true,
+      ~quick=21,
+      ~count=2000,
+      "two definitions with entries",
+      two_with_entries,
+    )
+  @ still_meets("a part that is not known")
+  @ agrees(
+      ~always=true,
+      ~exactly=true,
+      "a type written through others",
+      one_written_through,
+    )
+  @ agrees(
+      ~quick=4,
+      ~always=true,
+      "two definitions with holes in closed parts",
+      two_with_closed_holes,
+    )
+  @ agrees("two definitions with holes, written through others", rs =>
+      case_written_through(two_with_holes(rs), rs)
+    )
+  @ ordered("equal as written, equal up to aliases, and with a meet"),
 );
