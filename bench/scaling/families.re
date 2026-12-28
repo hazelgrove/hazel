@@ -356,6 +356,19 @@ let mutual_entries = (~family, n: int): string => {
   );
 };
 
+/* A sibling reached through its own recursive record. The binder of U
+   cannot change which entry T.xj is. */
+let nested_entries = (n: int): string => {
+  let all =
+    List.init(n, Printf.sprintf("[(rec U -> (data=T.x%d, tail=[U])).data]"))
+    |> String.concat(", ");
+  let fields = List.init(n, i => Printf.sprintf("x%d=(%s)", i, all));
+  Printf.sprintf(
+    "type T = (%s) in let v : T.x0 = ? in 1",
+    String.concat(", ", fields),
+  );
+};
+
 /* A dot at each definition and each use. Finding a head goes around
    the circle or stops at the list, with a growing argument. */
 let entry_circle = (~family, n: int): string => {
@@ -645,6 +658,13 @@ let all: list(t) = [
   {
     name: "mutual entries at arguments",
     text: mutual_entries(~family=true),
+    edit_after: _ => "in 1",
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "nested entries",
+    text: nested_entries,
     edit_after: _ => "in 1",
     largest: 32,
     probed: false,

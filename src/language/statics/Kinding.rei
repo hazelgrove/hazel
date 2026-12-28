@@ -6,21 +6,37 @@
    Who has the infos reads the kind there, or gives them as [known]: the kinds
    recorded of written types (StaticsBase.Map.kind_of), which are then not
    worked out again. A type that is not written in the program, or is judged
-   before it has an info, needs none. */
+   before it has an info, needs none. [forms] shares reductions on
+   one traversal, under the same names as the types being judged. */
 
 /* The kind of [ty] in [ctx]. A free type variable has the unknown kind. */
 let kind_of_typ:
-  (~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) => TypKind.t;
+  (
+    ~known: Typ.t => option(TypKind.t)=?,
+    ~forms: Typ.normal_forms=?,
+    Ctx.t,
+    Typ.t
+  ) =>
+  TypKind.t;
 
 /* Project from a judged operand. Its kind, the entry and the projections
    that make the entry depend on itself, if any. */
 let projection:
-  (~at: IdTagged.IdTag.t, Ctx.t, Typ.t, Label.t) =>
+  (~at: IdTagged.IdTag.t, ~forms: Typ.normal_forms, Ctx.t, Typ.t, Label.t) =>
   (TypKind.t, Typ.t, list(Id.t));
 
 /* The judged definition of an alias or rec type. Its binder is
    abstract in ctx, and its parameters are in scope there. */
-let recursive_body: (Ctx.t, TPat.t, list(TPat.t), TypKind.t, Typ.t) => Typ.t;
+let recursive_body:
+  (
+    ~forms: Typ.normal_forms=?,
+    Ctx.t,
+    TPat.t,
+    list(TPat.t),
+    TypKind.t,
+    Typ.t
+  ) =>
+  Typ.t;
 
 /* [ty] with every ill-kinded type application replaced by `?`, so a kind
    error marked where it is written does not cascade into a type mismatch
@@ -32,5 +48,11 @@ let recursive_body: (Ctx.t, TPat.t, list(TPat.t), TypKind.t, Typ.t) => Typ.t;
    A written type is reduced or normalized only once it has been through here:
    an ill-kinded one may have no normal form. */
 let erase_kind_errors:
-  (~any_kind: bool=?, ~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) =>
+  (
+    ~any_kind: bool=?,
+    ~known: Typ.t => option(TypKind.t)=?,
+    ~forms: Typ.normal_forms=?,
+    Ctx.t,
+    Typ.t
+  ) =>
   Typ.t;

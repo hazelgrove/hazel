@@ -11,7 +11,24 @@ open Util;
 /* The infos of the types gone through in one written type: of each object, by
    whether a type is expected (or one of any kind). See
    resolved_utyp_to_info_map. */
-type typ_infos = TypWalk.visits(list((bool, Info.typ)));
+type typ_infos = {
+  infos: TypWalk.visits(list((bool, Info.typ))),
+  forms: Typ.normal_forms,
+};
+let new_typ_infos = ctx => {
+  infos: TypWalk.visits(),
+  forms: Typ.normal_forms_in(ctx),
+};
+
+/* A binder changes only the entries that depend on it. An outer record T
+   read under a fresh rec U can still use all the results for T's fields. */
+let under_type_binder = (tp, seen: typ_infos) => {
+  let names = TPat.tyvars_of(tp);
+  {
+    infos: TypWalk.under(names, seen.infos),
+    forms: Typ.under_names(names, seen.forms),
+  };
+};
 include StaticsBase;
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
@@ -56,7 +73,10 @@ let product: (typ_infos, Ctx.t, Typ.t) => product = {
     | None => read(ctx, ty)
     | Some(key) =>
       let table =
-        ObjectTable.find_or_add(scopes, seen, () => Hashtbl.Poly.create());
+        ObjectTable.find_or_add(
+          scopes, TypWalk.table_for([ty], seen.infos), () =>
+          Hashtbl.Poly.create()
+        );
       Hashtbl.find_or_add(table, key, ~default=() =>
         read(ctx, Typ.all_ids_temp(ty))
       );
@@ -5094,7 +5114,7 @@ and resolved_utyp_to_info_map =
       ~only_type,
       ~ctx,
       ~expects=TypExpectation.TypeExpected,
-      ~seen: typ_infos=TypWalk.visits(),
+      ~seen: typ_infos=new_typ_infos(ctx),
       ~ancestors,
       utyp: Typ.t,
       m: Map.t,
@@ -5111,8 +5131,8 @@ and resolved_utyp_to_info_map =
     );
   switch (expects) {
   | TypeExpected
-  | AnyKindExpected when TypWalk.is_long(seen) =>
-    let table = TypWalk.table_for([utyp], seen);
+  | AnyKindExpected when TypWalk.is_long(seen.infos) =>
+    let table = TypWalk.table_for([utyp], seen.infos);
     let place = TypExpectation.equal(expects, TypeExpected);
     let found = Option.value(ObjectTable.find(table, utyp), ~default=[]);
     switch (List.Assoc.find(found, place, ~equal=Bool.equal)) {
@@ -5164,10 +5184,16 @@ and resolved_utyp_to_info_map_once =
   };
   /* What a part of the type as written is, for a message about it. */
   let judged = (m, ty) =>
-    Kinding.erase_kind_errors(~known=Map.kind_of(m), ctx, ty);
+    Kinding.erase_kind_errors(
+      ~known=Map.kind_of(m),
+      ~forms=seen.forms,
+      ctx,
+      ty,
+    );
   let shape = (m, ty) => product(seen, ctx, judged(m, ty)).head;
   /* The kind of this type, from those recorded in [m] of its parts. */
-  let kind = m => Kinding.kind_of_typ(~known=Map.kind_of(m), ctx, utyp);
+  let kind = m =>
+    Kinding.kind_of_typ(~known=Map.kind_of(m), ~forms=seen.forms, ctx, utyp);
   let ids = Typ.info_ids(utyp);
   let term = IdTagged.term_of(utyp);
   let status_for_node =
@@ -5485,7 +5511,13 @@ and resolved_utyp_to_info_map_once =
     let operand = judged(m, t);
     let product = product(seen, ctx, operand);
     let (typ_kind, whnormalized, sites) =
-      Kinding.projection(~at=utyp.annotation, ctx, operand, label);
+      Kinding.projection(
+        ~at=utyp.annotation,
+        ~forms=seen.forms,
+        ctx,
+        operand,
+        label,
+      );
     let undetermined = reason => (
       [],
       Some(Message.TypeUnderdetermined(reason)),
@@ -5739,7 +5771,7 @@ and resolved_utyp_to_info_map_once =
         ~ctx=body_ctx,
         ~ancestors=ancestors_inclusive,
         ~expects=TypeExpected,
-        ~seen=TypWalk.under(TPat.tyvars_of(utpat), seen),
+        ~seen=under_type_binder(utpat, seen),
         m,
       )
       |> snd;
@@ -5766,7 +5798,7 @@ and resolved_utyp_to_info_map_once =
            outer `TypAbs` already accounts for that extra arrow in
            its own kind, so don't re-flag it here. */
         ~expects=AnyKindExpected,
-        ~seen=TypWalk.under(TPat.tyvars_of(utpat), seen),
+        ~seen=under_type_binder(utpat, seen),
         m,
       )
       |> snd;
@@ -5802,7 +5834,15 @@ and resolved_utyp_to_info_map_once =
       /* As for an alias (TypeDecl.resolve), a sibling's type can be
          demanded inside the definition. Only expose the judged body. */
       let abstract = Typ.bind_apart(~typ_kind, ctx, utpat);
-      let body = Kinding.recursive_body(abstract, utpat, [], typ_kind, tbody);
+      let body =
+        Kinding.recursive_body(
+          ~forms=seen.forms,
+          abstract,
+          utpat,
+          [],
+          typ_kind,
+          tbody,
+        );
       let body_ctx =
         Typ.bind_named(
           ctx,
@@ -5821,7 +5861,7 @@ and resolved_utyp_to_info_map_once =
           ~ctx=body_ctx,
           ~ancestors=ancestors_inclusive,
           ~expects=AnyKindExpected,
-          ~seen=TypWalk.under(TPat.tyvars_of(utpat), seen),
+          ~seen=under_type_binder(utpat, seen),
           m,
         )
         |> snd;

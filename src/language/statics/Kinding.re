@@ -36,9 +36,10 @@ type scope = {
   judged: bool,
 };
 
-let new_scope = (~known=_ => None, ~forms=Typ.new_normal_forms(), ()): scope => {
+let new_scope = (~known=_ => None, ~forms=?, ctx): scope => {
   found: TypWalk.visits(),
-  forms,
+  forms:
+    Option.value_or_thunk(forms, ~default=() => Typ.normal_forms_in(ctx)),
   own: [],
   recursion: None,
   known,
@@ -115,7 +116,7 @@ and judge_form = (scope, ctx, ty) => {
      Those of a recursive type inside itself can. */
   let taking_entries = (tys, term: Typ.term): Typ.term => {
     let is_unknown = ty =>
-      switch (Typ.weak_head_normalize(ctx, ty).term) {
+      switch (Typ.weak_head_normalize(~forms=scope.forms, ctx, ty).term) {
       | Var(x) =>
         Ctx.is_abstract(ctx, x)
         && !List.mem(scope.own, x, ~equal=TyVar.equal)
@@ -427,15 +428,12 @@ and at_unknown_args = (scope, ctx: Ctx.t, ty: Typ.t): Typ.t => {
   };
 };
 
-let kind_of_typ = (~known=?, ctx: Ctx.t, ty: Typ.t): TypKind.t =>
-  Lazy.force(
-    judge(new_scope(~known?, ~forms=Typ.normal_forms_in(ctx), ()), ctx, ty).
-      kind,
-  );
+let kind_of_typ = (~known=?, ~forms=?, ctx: Ctx.t, ty: Typ.t): TypKind.t =>
+  Lazy.force(judge(new_scope(~known?, ~forms?, ctx), ctx, ty).kind);
 
-let projection = (~at, ctx, operand, label) =>
+let projection = (~at, ~forms, ctx, operand, label) =>
   project(
-    new_scope(~forms=Typ.normal_forms_in(ctx), ()),
+    new_scope(~forms, ctx),
     ctx,
     {
       annotation: at,
@@ -443,12 +441,19 @@ let projection = (~at, ctx, operand, label) =>
     },
   );
 
-let recursive_body = (ctx, tp, params, typ_kind, body) =>
-  recursive_body_in(new_scope(), ctx, tp, params, typ_kind, body);
+let recursive_body = (~forms=?, ctx, tp, params, typ_kind, body) =>
+  recursive_body_in(
+    new_scope(~forms?, ctx),
+    ctx,
+    tp,
+    params,
+    typ_kind,
+    body,
+  );
 
 let erase_kind_errors =
-    (~any_kind=false, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t => {
-  let scope = new_scope(~known?, ());
+    (~any_kind=false, ~known=?, ~forms=?, ctx: Ctx.t, ty: Typ.t): Typ.t => {
+  let scope = new_scope(~known?, ~forms?, ctx);
   let judged = judge(scope, ctx, ty);
   any_kind ? Lazy.force(judged.typ) : as_proper(scope, ctx, judged);
 };

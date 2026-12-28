@@ -189,7 +189,11 @@ let known: list(exception_) = {
     ),
     /* The source has n² dots. The labels offered at them, and the shape
        of the product, are shared by all the uses of its name. */
-    hold(2., Statics, ["mutual entries", "mutual entries at arguments"]),
+    hold(
+      2.,
+      Statics,
+      ["mutual entries", "mutual entries at arguments", "nested entries"],
+    ),
     /* Each dot offers all n fields. The kinds at those dots used to
        open the recursive type again for every field. */
     hold(
@@ -215,6 +219,7 @@ let statics_only = [
   "doubled entries, of a variable",
   "mutual entries",
   "mutual entries at arguments",
+  "nested entries",
   "circle of entries",
   "circle with growing arguments",
   "nested mistakes",
