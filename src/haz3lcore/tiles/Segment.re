@@ -1973,6 +1973,9 @@ let settle_reading =
     )
     : (t, bool) => {
   let read_again = ref(false);
+  /* The current run can be read again even during completion. That
+     does not make an already finished form inside it half of an edit. */
+  let completing = keep_tokens(seg);
   let children = (t: Tile.t): list(((Id.t, int), (t, Sort.t))) =>
     List.map2_exn(
       List.drop_last_exn(t.shards), t.children, ~f=(shard, child) =>
@@ -2104,7 +2107,7 @@ let settle_reading =
         /* Completion reads no half of an edit: a finished form that opens
            nothing here is one all the same, as the `rec` of
            `1 : (a > (rec u -> a)`. */
-        ~keep_forms=t => keep && Tile.is_complete(t),
+        ~keep_forms=t => completing && Tile.is_complete(t),
         ~in_case,
         [],
         [],
@@ -2326,7 +2329,7 @@ let settle_reading =
   };
   let seg =
     settle_from(
-      ~keep=keep_tokens(seg),
+      ~keep=completing,
       ~keep_forms=_ => true,
       ~in_case=lazy(false),
       [],

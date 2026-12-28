@@ -1661,6 +1661,12 @@ let kept_promises =
       "test typfun ( t -> module M = ? in 2.5 end",
       "typfun : ( ) ->",
       "typfun : (A) -> 1",
+      /* Closing the first parenthesis can move the second out of a type.
+         The binder still has its own arrow, at any depth. */
+      "1 : ( A * ( + B( poly u -> () )",
+      "1 : ( A * ( + B( rec u -> () )",
+      "1 : ( A * ( + B( abs u -> () )",
+      "{ type t = ( SInt * ( + A( poly u -> () )",
       "type : ( ) = in",
       "f @< rec (t -> poly t -> a >",
       /* A `+` would end the type. */
