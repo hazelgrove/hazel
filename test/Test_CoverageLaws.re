@@ -862,6 +862,8 @@ let literal_examples = (ty, arms) => {
       p,
       TupleEntry.value(first),
     ]
+  /* The generated literals leave a gap in both matches. The second
+     example must expose the first field for the same freshness check. */
   | _ => failwith("expected a literal and a pair")
   };
 };
