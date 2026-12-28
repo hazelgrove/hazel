@@ -272,9 +272,8 @@ let holes_as_text = (e: Exp.t): Exp.t => {
   );
 };
 
-/* Whether two terms are the same reading, a hole compared as its text: a
-   missing operand in one is read at another sort than the `?` that print_seg
-   writes for it (`fun (a === = _) -> 1`). */
+/* Whether two terms are the same reading, a hole compared as its text, at
+   whatever sort its pieces are read. */
 let same_reading = (a: Exp.t, b: Exp.t): bool =>
   Printed.equal.exp(holes_as_text(a), holes_as_text(b));
 

@@ -784,18 +784,6 @@ module Law = {
     found^;
   };
 
-  /* An operator with nothing after it, as the `===` of `1 : Int === - 2`: it
-     prints as `1:Int === ? - 2`, where the `?` is a type. */
-  let lacks_an_operand = e =>
-    some_hole(e, (operator, pieces) =>
-      switch (operator, List.last(pieces)) {
-      | (Some(_), Some(Exp({ term: EmptyHole, annotation }))) =>
-        Option.equal(String.equal, annotation.lexeme, Some(" "))
-      /* Any other last piece is an operand that the text has. */
-      | _ => false
-      }
-    );
-
   /* What ends in an ascription, or a hole, with another piece after it, as in
      `1 : ? 1x ?a`: it prints in parentheses, `(1:?) 1x ?a`, or its type would
      take in the next piece, and those are a type's. */
@@ -898,10 +886,7 @@ module Law = {
   let known_to_lose_text = e => groups_a_call(e) || has_a_body_in_a_type(e);
 
   let known_open = e =>
-    lacks_an_operand(e)
-    || has_a_body_in_a_type(e)
-    || groups_before_a_piece(e)
-    || groups_a_call(e);
+    has_a_body_in_a_type(e) || groups_before_a_piece(e) || groups_a_call(e);
 
   let shrink = (case, yield) => {
     let (s1, s2) = case.seeds;
@@ -1057,12 +1042,6 @@ let known_open_tests =
     [
       /* The missing operand of `===` is an expression, the `?` a type. The
          printer would have to write a hole with its sort. */
-      (
-        "1 : Int === - 2",
-        "1:Int === ? - 2",
-        "1:Int === ? - 2",
-        Law.lacks_an_operand,
-      ),
       /* The reader would have to take an expression out of a type's
          parentheses, and no label may come from that. */
       (
@@ -1134,6 +1113,13 @@ let first_print_tests =
       ("1 : Int === 1x %% A", "1:Int === 1x %% A"),
       /* The operator of a hole has the sort of the operand before it. */
       ("1 + a : () el 1 : Int", "1 + a:() el 1:Int"),
+      /* A missing operand is read as the `?` that prints for it: at the sort
+         around, but for a type that has ended. */
+      ("1 : Int === - 2", "1:Int === ? - 2"),
+      ("1 : 2 === ", "1:2 === ?"),
+      ("fun x === -> 1", "fun x === ? -> 1"),
+      ("fun === x -> 1", "fun ? === x -> 1"),
+      ("type t === = Int in 1", "type t === ? = Int in 1"),
       /* There the `-` is a minus too, and not the start of `->`. */
       ("2 - 1 : ? el x", "2 - 1:? el x"),
       ("2 - 1 : ? el () : A", "2 - 1:? el():A"),

@@ -1213,7 +1213,49 @@ let module_definition: unsorted => option(TermBase.Mod.term) =
   /* No other form binds a name in a module. */
   | _ => None;
 
-let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
+/* The sort that remolding gives a `?` put in the place of each missing operand
+   of a level. Only that knows it: a type after a `:` ends at the first token
+   that is no type's (`1 : a === ` and `1 : 2 === `). */
+let sorts_of_holes = (sort: Sort.t, seg: Segment.t): Id.Map.t(Sort.t) => {
+  let (form, hole_sort) = Form.classify_label(sort, [Token.explicit_hole]);
+  let written = (p: Piece.t): Piece.t =>
+    switch (p) {
+    | Grout({ shape: Convex, id, _ }) =>
+      Tile({
+        id,
+        form,
+        sort: hole_sort,
+        shards: [0],
+        children: [],
+      })
+    | Grout({ shape: Concave, _ })
+    | Tile(_)
+    | Secondary(_)
+    | Projector(_) => p
+    };
+  Segment.remold(List.map(~f=written, seg), sort)
+  |> List.fold_left(~init=Id.Map.empty, ~f=(sorts, p: Piece.t) =>
+       switch (p) {
+       | Tile(t) when Tile.is_explicit_hole(t) =>
+         Id.Map.set(sorts, ~key=t.id, ~data=t.sort)
+       | Tile(_)
+       | Grout(_)
+       | Secondary(_)
+       | Projector(_) => sorts
+       }
+     );
+};
+
+/* [holes]: sorts_of_holes of the level */
+let rec go_s =
+        (
+          ~holes: Lazy.t(Id.Map.t(Sort.t)),
+          s: Sort.t,
+          skel: Skel.t,
+          level: level,
+        )
+        : Any.t => {
+  let unsorted = unsorted(~holes);
   switch (s) {
   | Drv(drv) =>
     Drv(
@@ -1246,13 +1288,23 @@ let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
       };
     Label(label(root, unsorted(root, skel, level)));
   | Any =>
-    let sort = sort_of(skel, level);
-    if (sort == Any) {
-      Exp(exp(unsorted(Exp, skel, level)));
-    } else {
-      go_s(sort, skel, level);
-    };
-  }
+    switch (
+      sort_of(skel, level),
+      level.pieces[Aba.first_a(Skel.root(skel))],
+    ) {
+    /* Beside an operator of no sort (`===`) a missing operand is read as the
+       `?` is that prints for it. */
+    | (Any, Grout({ shape: Convex, id, _ })) =>
+      switch (Id.Map.find(Lazy.force(holes), id)) {
+      | Some(sort) when sort != Any => go_s(~holes, sort, skel, level)
+      | Some(_)
+      | None => Exp(exp(unsorted(Exp, skel, level)))
+      }
+    | (Any, _) => Exp(exp(unsorted(Exp, skel, level)))
+    | (sort, _) => go_s(~holes, sort, skel, level)
+    }
+  };
+}
 and drv_exp = unsorted => {
   let (term, inner_ids) = drv_exp_term(unsorted);
   let ids = ids(unsorted) @ inner_ids;
@@ -2576,7 +2628,7 @@ and rul = (unsorted): Rul.t => {
   };
 }
 
-and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
+and unsorted = (~holes, sort: Sort.t, skel: Skel.t, level: level): unsorted => {
   /* Remove projectors. We do this here as opposed to removing
    * them in an external call to save a whole-syntax pass. */
   let tile_kids = (p: Piece.t): list(Any.t) =>
@@ -2588,7 +2640,8 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
       let sort = Piece.sort(syntax) |> fst;
       let seg = Piece.unparenthesize(syntax);
       let level = level_of(seg);
-      let inner = go_s(sort, skel_of(~sort=Exp, level), level);
+      let holes = lazy(sorts_of_holes(sort, seg));
+      let inner = go_s(~holes, sort, skel_of(~sort=Exp, level), level);
       /* Construct Projector term with proper annotation, preserving
        * projector metadata (kind, model) in the term for round-tripping */
       let projector_data: Grammar.projector_data = {
@@ -2639,7 +2692,8 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
       |> List.map(~f=((l, kid, r)) => {
            let s = l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
            let level = level_of(kid);
-           go_s(s, skel_of(~sort=s, level), level);
+           let holes = lazy(sorts_of_holes(s == Any ? Exp : s, kid));
+           go_s(~holes, s, skel_of(~sort=s, level), level);
          })
     };
 
@@ -2681,7 +2735,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
          let (_, s_l) = Piece.nib_sorts(p_l);
          let (s_r, _) = Piece.nib_sorts(p_r);
          let s = s_l == s_r ? s_l : Sort.Any;
-         go_s(operand_sort(s, kid), kid, level);
+         go_s(~holes, operand_sort(s, kid), kid, level);
        })
     |> Aba.map_a(p
          // TODO throw proper exception
@@ -2697,19 +2751,24 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
   };
   switch (skel) {
   | Op(_) => Op(tiles)
-  | Pre(_, r) => Pre(tiles, go_s(r_sort, r, level))
-  | Post(l, _) => Post(go_s(l_sort, l, level), tiles)
+  | Pre(_, r) => Pre(tiles, go_s(~holes, r_sort, r, level))
+  | Post(l, _) => Post(go_s(~holes, l_sort, l, level), tiles)
   | Bin(l, _, r) =>
     Bin(
-      go_s(operand_sort(l_sort, l), l, level),
+      go_s(~holes, operand_sort(l_sort, l), l, level),
       tiles,
-      go_s(operand_sort(r_sort, r), r, level),
+      go_s(~holes, operand_sort(r_sort, r), r, level),
     )
   };
 };
 
 let unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted =>
-  unsorted(sort, skel, level_of(seg));
+  unsorted(
+    ~holes=lazy(sorts_of_holes(sort, seg)),
+    sort,
+    skel,
+    level_of(seg),
+  );
 
 /* Consolidate term_data for adopted IDs (see adopted_ids comment above).
  * Updates each adopted ID's term_data entry to match the rep_id's entry,
