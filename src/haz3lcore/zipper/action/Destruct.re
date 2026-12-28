@@ -214,7 +214,7 @@ let go_local = (d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
           Indentation.level_of(~target_id=lb_id, Zipper.unselect_and_zip(z));
         delete_spaces(n > level ? 1 : min(2, n), z)
         |> Option.map(~f=without_id);
-      | _ => destruct(d, z, ~root)
+      | (Left | Right, None | Some(_)) => destruct(d, z, ~root)
       }
     | Action.ByToken =>
       switch (z.caret) {
