@@ -2024,6 +2024,19 @@ let reclaimed_equal = () =>
     )
   );
 
+/* A loose infix in must keep both operands together, even when
+   the next member has lost an opener on the same line. */
+let member_wall = () =>
+  exact_preview(
+    ~root=Mod,
+    ~edit=(
+      (0, 9),
+      List.init(2, ~f=_ => Action.Destruct(Local(Right, ByChar))),
+    ),
+    "a in b=1;let=",
+    "a in b=1;lett=?",
+  );
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
@@ -2101,5 +2114,6 @@ let tests = (
       `Quick,
       reclaimed_equal,
     ),
+    test_case("a semicolon stops the following opener", `Quick, member_wall),
   ],
 );
