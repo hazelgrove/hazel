@@ -1156,78 +1156,153 @@ let lost_check = () =>
     })
   );
 
-/* Never acknowledge the edit. A deadline must release everything after
-   the command, even when it still cannot answer that command. */
-let no_answer = () => {
-  let message = ref("");
+/* Losing only Result ends in a visible timeout, with the check intact
+   and without silently evaluating the program a second time. */
+let lost_result = () => {
+  let sends = ref(0);
+  let dropped = ref(0);
+  let transmit = (send, request) => {
+    incr(sends);
+    send(request);
+  };
+  let order = messages =>
+    List.filter(messages, ~f=(msg: WorkerServer.ServerMessage.t) =>
+      switch (msg) {
+      | Result(_) =>
+        incr(dropped);
+        false;
+      | _ => true
+      }
+    );
+  with_slide_worker(() =>
+    Test_WorkerServer.Loop.with_timers(advance =>
+      with_page(
+        ~transmit,
+        ~order,
+        (page, ~run as _, ~finish) => {
+          act(page, insert("1"));
+          finish_all(finish);
+          check(int, "one lost result", 1, dropped^);
+          let statics = cell(page).editor.statics;
+          check(
+            bool,
+            "current check",
+            false,
+            Haz3lcore.CachedStatics.outdated(statics),
+          );
+          advance(float_of_int(WorkerClient.eval_timeout_ms) +. 1.);
+          settle(page);
+          finish_all(finish);
+          check(int, "no repeated evaluation", 1, sends^);
+          check(
+            int,
+            "retained revision",
+            statics.revision,
+            cell(page).editor.statics.revision,
+          );
+          check(
+            bool,
+            "still current",
+            false,
+            Haz3lcore.CachedStatics.outdated(cell(page).editor.statics),
+          );
+          switch (Util.Calc.get_value(cell(page).result.result)) {
+          | ResultFail(Timeout) => ()
+          | _ => fail("the missing evaluation did not time out")
+          };
+        },
+      )
+    )
+  );
+};
+
+let with_notices = f => {
+  let messages = ref([]);
+  let visible = ref(None);
   let saved = SlideCommands.notice^;
   SlideCommands.notice :=
     (
       text => {
-        message := text;
-        () => message := "";
+        messages := [text, ...messages^];
+        visible := Some(text);
+        () => visible := None;
       }
     );
-  WorkerClient.slide_mode := Slides;
   Exn.protect(
-    ~finally=
-      () => {
-        WorkerClient.slide_mode := Local;
-
-        SlideCommands.notice := saved;
-        SlideCheck.reset();
-      },
-    ~f=
-      () =>
-        Test_WorkerServer.Loop.with_timers(advance =>
-          with_page(
-            ~transmit=(_, _) => (),
-            (page, ~run as _, ~finish as _) => {
-              let printed = () =>
-                Haz3lcore.Printer.of_zipper(
-                  ~holes="?",
-                  ~caret="|",
-                  cell(page).editor.editor.state.zipper,
-                );
-              act(
-                page,
-                Globals(
-                  ActiveEditor(Paste("let m = (length=1,x=2) in m.l")),
-                ),
-              );
-              act(page, insert("e"));
-              let before = printed();
-              act(page, Editors(Scratch(CellAction(MainEditor(TAB)))));
-              act(page, insert("+"));
-              /* This key is already in the browser queue when the deadline fires. */
-              Queue.enqueue(page.scheduled, insert("2"));
-              advance(300.);
-              check(
-                bool,
-                "show the wait",
-                true,
-                String.is_substring(message^, ~substring="queued"),
-              );
-              check(string, "keys held", before, printed());
-              advance(1700.);
-              settle(page);
-              check(
-                bool,
-                "show the skipped command",
-                true,
-                String.is_substring(message^, ~substring="Skipped"),
-              );
-              check(
-                bool,
-                "release following keys in order",
-                true,
-                String.is_substring(printed(), ~substring="m.le+2|"),
-              );
-            },
-          )
-        ),
+    ~finally=() => SlideCommands.notice := saved,
+    ~f=() => f(~messages, ~visible),
   );
 };
+
+/* These two keys straddle the command deadline in the browser queue. */
+let waiting_tab = page => {
+  act(page, Globals(ActiveEditor(Paste("let m = (length=1,x=2) in m.l"))));
+  act(page, insert("e"));
+  let before = text_of(history(page));
+  act(page, Editors(Scratch(CellAction(MainEditor(TAB)))));
+  act(page, insert("+"));
+  Queue.enqueue(page.scheduled, insert("2"));
+  before;
+};
+
+/* A check by 1999 ms must run Tab once. At 2000 ms without an answer
+   skip exactly Tab and explain why. Neither outcome may lose the queue. */
+let tab_deadline = (~silent=false, ~answered, ()) =>
+  with_slide_worker(() =>
+    with_notices((~messages, ~visible) =>
+      Test_WorkerServer.Loop.with_timers(advance =>
+        with_page(
+          ~transmit=
+            (send, request) =>
+              if (!silent) {
+                send(request);
+              },
+          (page, ~run as _, ~finish) => {
+            let before = waiting_tab(page);
+            advance(299.);
+            check(list(string), "no early notice", [], messages^);
+            advance(1.);
+            let queued = "Checking types. Your keys are queued.";
+            check(option(string), "show the wait", Some(queued), visible^);
+            advance(1699.);
+            check(
+              string,
+              "keys still held",
+              before,
+              text_of(history(page)),
+            );
+            if (answered) {
+              finish_all(finish);
+            };
+            advance(1.);
+            settle(page);
+            finish_all(finish);
+            let skipped = "Still checking types. Skipped one command.";
+            check(
+              list(string),
+              "one notice per event",
+              answered ? [queued] : [skipped, queued],
+              messages^,
+            );
+            check(
+              option(string),
+              "dismiss the wait",
+              answered ? None : Some(skipped),
+              visible^,
+            );
+            check(
+              string,
+              "following keys in order",
+              "let m = (length=1,x=2) in m."
+              ++ (answered ? "length" : "le")
+              ++ "+2",
+              text_of(history(page)),
+            );
+          },
+        )
+      )
+    )
+  );
 
 /* The page keeps the entire undo stack while a real worker loop owns
    the checked walk. Count live caches, including anything reachable
@@ -2068,7 +2143,7 @@ let tests = (
     test_case(
       "Skip only the waiting command when the worker is silent",
       `Quick,
-      no_answer,
+      tab_deadline(~silent=true, ~answered=false),
     ),
     test_case(
       "A setting changed while Tab waits does not skip it",
@@ -2588,6 +2663,19 @@ let tests = (
       "duplicate an accepted edit of a capture",
       `Quick,
       duplicate_edit,
+    ),
+  ]
+  @ [
+    test_case("lose only the evaluation", `Quick, lost_result),
+    test_case(
+      "receive the answer after skipping Tab",
+      `Quick,
+      tab_deadline(~answered=false),
+    ),
+    test_case(
+      "answer just before the command deadline",
+      `Quick,
+      tab_deadline(~answered=true),
     ),
   ]
   @ history_posts

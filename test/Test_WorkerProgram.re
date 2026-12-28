@@ -36,16 +36,24 @@ let wire = (w: posted) => {
 };
 
 /* Constructor schemas can mint fresh ids inside type annotations.
-   Compare the elaborated syntax including those types, and all ids
-   that locate samples, module members and inferred labels on the page. */
-let sites = expr => {
+   Keep every written type id in its position. Also compare every rule,
+   signature, expression, pattern, module and label, including inferred ones. */
+let sites = (~written, expr) => {
   let ids = ref([]);
   let note = (next, node) => {
-    ids := [IdTagged.ids(node), ...ids^];
+    ids := [List.map(IdTagged.ids(node), ~f=Option.some), ...ids^];
+    next(node);
+  };
+  let written_type = (next, node) => {
+    let positions =
+      List.map(IdTagged.ids(node), ~f=id =>
+        Id.Set.mem(written, id) ? Some(id) : None
+      );
+    ids := [positions, ...ids^];
     next(node);
   };
   let eq = (tag: IdTagged.IdTag.t) => {
-    ids := [tag.ids, ...ids^];
+    ids := [List.map(tag.ids, ~f=Option.some), ...ids^];
     tag;
   };
   ignore(
@@ -56,7 +64,10 @@ let sites = expr => {
       ~f_mpat=note,
       ~f_label=note,
       ~f_eq=eq,
-      ~f_typ=(_, t) => t,
+      ~f_typ=written_type,
+      ~f_tpat=written_type,
+      ~f_sig=note,
+      ~f_rul=note,
       expr,
     ),
   );
@@ -131,9 +142,13 @@ let replay = (~root, programs, (start, left, actions)) => {
       "elaboration",
       Equality.syntactic_with_annotations.exp(prepared.expr, page.elaborated),
     );
+    let written = Id.Set.of_list(Segment.IDs.all(source));
     same(
-      "expression, pattern, module and label ids",
-      Poly.equal(sites(prepared.expr), sites(page.elaborated)),
+      "written type ids and all expression, pattern, rule, signature, module and label ids",
+      Poly.equal(
+        sites(~written, prepared.expr),
+        sites(~written, page.elaborated),
+      ),
     );
   };
   ignore(
