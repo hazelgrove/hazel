@@ -2,9 +2,32 @@
 
 Read against `origin/try/2888-with-2695` at `8f0af62508`. The reference here is the same characters entered one at a time from an empty expression editor. A hole added by the editor is shown as □. Syntax errors and type errors need not mean a delimiter is missing.
 
+## Reproduced failures
+
+Each row starts from an empty editor. Type the first column, then make the edit. I compared the actual token owners, not just the spelling printed with holes hidden. Several examples come from `HITS.md` on `finish/2888-judge` (a4ec38afea). The tests here additionally inspect the decision inside the reader.
+
+| Start | Edit and resulting text | Held | Fresh keys or intended edit |
+|---|---|---|---|
+| `{x let y=1}` | Delete or Backspace the `x`, giving `{ let y=1}` | Expression Let still waiting for `in` | ModLet, complete at `=`. A direct `finish` on the held zipper repairs it. |
+| `let x = 1 i)n x` | Backspace the `)` to get `let x = 1 in x` | Separate `i` and `n`, Let still waiting | One `in` belonging to Let |
+| `use 1 in 2` | Paste `pa` at the start, giving `pause 1 in 2` | `pa`, a missing operator, then Use | Pause owns `in` |
+| `()` | Select only `)`, type `(`, giving `(())` | Two groups, inner one around □ | One group around the unit token `()` |
+| Empty | Paste `{let a = 1 in 2}` | Let with `in` in braces | ModLet and an orphan `in`. The pasted expression is the useful reading here. Keys themselves disagree with it. |
+
+The first failure distinguishes two questions. The spelling list did not change, but the sort at the start of the member did. `changes_delimiters` was false in both directions of deletion. The incremental `only_an_operand` shortcut in Segment.re:1770ff can finish remolding without reopening the following form. In the second case the window returned true. `read_finished` returned None because the newly adjacent letters were still separate tiles. For `pa` both held and fresh passed `is_finished`. In the brace paste the raw and settled candidate have ModLet and a singleton `in`, so the candidate fails `is_finished` and the complete pasted expression survives.
+
+For the empty pair `go_request` put both pairs together and `finish` left them alone. The selection branch in Settle.go returns directly from around_selection, bypassing close_empty_pairs. Unselecting and calling finish again kept □. Calling close_empty_pairs then gave unit. A finished and stable structure can therefore still be wrong. Explicit hole syntax and a hole carrying a probe must not be erased by such a repair.
+
+### Completion and identity
+
+* Type `((a))`, put a manual probe on the outer group, select just `(a` at offsets [1,3), paste `(`. Both readings give `(())` and both outer delimiters survive. The original manual id was in Segment.ids through selection and absent after paste. The probe had no live target. No accepted repair or whole substitution was needed for this loss. A guarantee about ids in taken_apart alone cannot prevent it.
+* Type `(abc`, put the caret between `a` and `b`, ApplyCompletion(All). The text is `(abc)`, but the caret is after `)` instead of between the same letters. Materialize.rezip uses a representative neighbor and a side, resets to Outer and jumps by id. It discards the inner offset. This is earlier than finish.
+* Select all of `if a`, type `(` and press Tab via CompletionQuery.tab_action. The selection survives the wrap. The insertion replaces `if a`, leaving `(then )` instead of extending `(if a)` with `then`. The missing characters are already gone when the reader gets control.
+* Type `case x |` and apply All. One `|=>` token at Any replaces the intended rule `| □ => □`. It passes both predicates because that combined token is not an owned delimiter. Applying All to `(` gives `()` instead of the virtual group around a hole. In both cases typing the resulting characters agrees with the editor. Comparing final text with fresh keys alone misses a change from the offered program.
+
 ## Where an edit escapes the whole reading
 
-**Backspace can be a paste.** At the end of `"let x = 1 in x"`, Backspace removes both quotes and puts the code `let x = 1 in x` in their place. The old window sees one string. The new one sees just the last `x`. Neither sees a delimiter. This is a missed *trigger* even if local assembly succeeds.
+**Backspace can be a paste.** At the end of `"let x = 1 in x"`, Backspace removes both quotes and puts the code `let x = 1 in x` in their place. The old window sees one string. The new one sees just the last `x`. Neither sees a delimiter. I measured false from changes_delimiters here and for `"() a"`. Both locally assembled results agreed with fresh typing. This is a missed *trigger*.
 
 * `Destruct.outer → unwrap_quote` calls `Settle.type_text`. This repeatedly inserts, settles and runs triggers. Its calls of `Settle.go` default to identity for reassociation. There is local remolding, sometimes including a rescan, but no `Reassociate.finish`.
 * `Perform.settle` supplies `Some(was)` for Insert or local ByChar/BySmart deletion with no real selection. It tests the action constructor, not how much code the action changed. `go_with` first tries the old repairs. It decides whether to call `finish` from the input **before** those repairs.
