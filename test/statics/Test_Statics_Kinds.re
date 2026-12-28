@@ -1391,23 +1391,35 @@ let deferred_entry =
     "Deferred calls distinguish a loop from an unknown after an error",
     `Quick,
     () => {
-      let check = (mark, src) => {
+      let check = (marks, src) => {
         let m =
           statics(Test_Statics_ParameterizedTypes.parse_menhir_exp(src));
         Alcotest.(check(list(string)))(
           src,
-          [mark],
+          marks,
           Test_Statics_AlphaRenaming.errors_in(m),
         );
         List.iter(types_in(m), ~f=info => ignore(check_recorded(m, info)));
       };
+      /* On a loop each row consumes the slots left by the previous
+         one. Once filled, the loop can defer another row. */
+      List.iter(
+        [
+          "module M1 = { type N2(a) = (rec S -> S(_, Int)(Int)(Int, Int, _)(_, _)); type N3(c, a) = c } in 0",
+          "type A = rec S -> S(_)(_, _) in 0",
+          "type A = A(_, _)(_) in 0",
+          "let x : (rec S -> S(_, _)(Int, _)(Int, Int)) = ? in 0",
+        ],
+        ~f=check(["Type parameter application: TypParamApplyArityMismatch"]),
+      );
+      check([], "type A = rec S -> S(_, _)(Int, _)(Int)(_) in 0");
       List.iter(
         [
           "let x : (rec Self -> (x=(rec R2 -> R2)(_, _), y=Self.x)).y = ? in 0",
           "type D = rec R -> R in let x : (rec S -> (y=[S.x], x=D(_))).y = ? in 0",
           "let x : (rec S -> (x=(rec R -> R)(_), y=S.x, z=S.y)).z = ? in 0",
         ],
-        ~f=check("Type parameter application: TypKindMismatch"),
+        ~f=check(["Type parameter application: TypKindMismatch"]),
       );
       List.iter(
         [
@@ -1416,7 +1428,7 @@ let deferred_entry =
           "type A = (a=A.a) in type D = rec R -> A.a in let x : (rec S -> (a=D(_, _), b=S.a, c=[S.b])).c = [1] in 0",
           "type A(t) = (a=A(t).b(_), b=A(t).a) in 0",
         ],
-        ~f=check("Tuple projection: TypEntryDependsOnItself"),
+        ~f=check(["Tuple projection: TypEntryDependsOnItself"]),
       );
     },
   );

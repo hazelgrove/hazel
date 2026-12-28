@@ -21,6 +21,8 @@ type t = {
   needs_entries_of_itself: Lazy.t(list((Typ.t, Typ.t))),
   /* [meaning] as a type, with every unbound name in it unknown. */
   typ: Typ.t,
+  /* What the name stands for while checking its own definition. */
+  inside: Typ.t,
 };
 
 /* The declaration `type tpat = def` where [ctx] is in scope. None when

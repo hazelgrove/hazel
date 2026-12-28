@@ -8,6 +8,7 @@ type t = {
   meaning: Typ.alias_def,
   needs_entries_of_itself: Lazy.t(list((Typ.t, Typ.t))),
   typ: Typ.t,
+  inside: Typ.t,
 };
 
 let bind = (~kind as binding=?, ctx: Ctx.t, decl: t): Ctx.t =>
@@ -31,7 +32,7 @@ let bind_in_def = (ctx: Ctx.t, decl: t): Ctx.t =>
           !List.mem(Typ.free_vars(decl.def), decl.name, ~equal=TyVar.equal) =>
       bind(~kind=Abstract, ctx, decl)
     | Plain
-    | Recursive(_) => bind(ctx, decl)
+    | Recursive(_) => bind(~kind=Singleton(decl.inside), ctx, decl)
     },
     decl.params,
   );
@@ -119,7 +120,8 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            Typ.bind_named(ctx, ~name, ~typ_kind=kind, binder, Abstract),
            params,
          );
-       let body = Kinding.recursive_body(ctx_def, binder, params, kind, def);
+       let (inside, body) =
+         Kinding.recursive_body(ctx_def, binder, params, kind, def);
        let typ_fun = Typ.type_function(params, body);
        let meaning = Typ.recursive_def(binder, typ_fun);
        let (typ, needs_entries_of_itself) =
@@ -130,6 +132,7 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
              lazy(needs_entries_of_itself(ctx_def, name, body)),
            )
          };
+       let typ = Typ.unbound_to_unknown(ctx, typ);
        {
          written,
          name,
@@ -139,7 +142,11 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
          kind,
          meaning,
          needs_entries_of_itself,
-         typ: Typ.unbound_to_unknown(ctx, typ),
+         typ,
+         inside:
+           phys_equal(inside, body)
+             ? typ
+             : Typ.temp(Rec(binder, Typ.type_function(params, inside))),
        };
      });
 
