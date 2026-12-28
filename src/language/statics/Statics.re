@@ -1184,19 +1184,43 @@ and uexp_to_info_map_core =
     /* A module in one that is written out may itself be ascribed a signature with
        more members than the one around expects of it. It has them in the body
        around it, which leaves them out. */
-    let ana_pat =
-      Option.filter(ana_pat, ~f=expected =>
-        !is_ascribed
-        || Typ.is_consistent(ctx, expected, p_syn_ty)
-        || Option.is_none(
-             ModuleHelpers.at_written_signature(
-               ~is_inside=true,
-               ctx,
-               ~ana=expected,
-               p_syn_ty,
-             ),
-           )
-      );
+    let rec for_binding = (p: Pat.t, own: Typ.t, expected: Typ.t) =>
+      switch (Pat.strip_wrappers(p).term, own.term, expected.term) {
+      /* The tuple groups several members. Only an ascription on the
+         member itself can give it a wider signature here. */
+      | (Tuple(ps), Prod(tys), Prod(es))
+          when
+            List.length(ps) == List.length(tys)
+            && List.length(ps) == List.length(es) =>
+        let entries =
+          List.map3_exn(ps, tys, es, ~f=(p, ty, e) =>
+            TupleEntry.map(
+              expected =>
+                for_binding(
+                  TupleEntry.value(p),
+                  TupleEntry.value(ty),
+                  expected,
+                )
+                |> Option.value(~default=syn),
+              e,
+            )
+          );
+        Some(Prod(entries) |> Typ.temp);
+      | (Asc(_), _, _)
+          when
+            !Typ.is_consistent(ctx, expected, own)
+            && Option.is_some(
+                 ModuleHelpers.at_written_signature(
+                   ~is_inside=true,
+                   ctx,
+                   ~ana=expected,
+                   own,
+                 ),
+               ) =>
+        None
+      | _ => Some(expected)
+      };
+    let ana_pat = Option.bind(ana_pat, ~f=for_binding(p, p_syn_ty));
     let def_ana =
       switch (ana_pat) {
       | None => p_syn_ty
