@@ -1602,9 +1602,19 @@ let tests = (
             "let x : (a=Int, b=Bool) = (b=1,¦ a=2) in x",
             "( a = Int , b = Int ) inconsistent with expected type ( a = Int , b = Bool ) after reordering by labels",
           ),
+          /* At the function the label has yet to be added, also inside
+             an implicit type function. */
+          (
+            "let g : (l=Int -> ?) = fun¦ x -> x in g",
+            "Int -> Int consistent with expected type Int -> ? lifted to ( l = Int -> Int ) by automatically adding label l",
+          ),
           (
             "let g : (l=a -> ?) = fun¦ x -> x in g",
-            "( l = a -> a ) consistent with expected type ( l = a -> ? ) lifted to ( l = a -> a ) by automatically adding label l",
+            "a -> a consistent with expected type a -> ? lifted to ( l = a -> a ) by automatically adding label l",
+          ),
+          (
+            "let v : (poly p -> (x=Int)) = 1¦ in v",
+            "Int equals expected type lifted to ( x = Int ) by automatically adding label x",
           ),
           /* An expression says it. */
           ("let x : Int = 5¦ in x", "Int equals expected type"),
