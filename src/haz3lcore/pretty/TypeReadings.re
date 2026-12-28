@@ -221,9 +221,11 @@ let pat = (info: Info.pat) => {
     | marks => Mark.highest(marks)
     };
   let types =
-    switch (mark, info.message) {
-    | (Some(m), _) => marked(m, info.syn_ty, info.ana)
-    | (None, Pat(msg)) =>
+    switch (mark, info.marks, info.message) {
+    | (Some(m), _, _) => marked(m, info.syn_ty, info.ana)
+    | (None, [Redundant, ..._], _) =>
+      marked(Redundant, info.syn_ty, info.ana)
+    | (None, _, Pat(msg)) =>
       let ok =
         switch (msg) {
         | Default => Message.Syn(info.syn_ty)
@@ -235,7 +237,7 @@ let pat = (info: Info.pat) => {
         ~changed_labels,
         ok,
       );
-    | (None, Exp(_) | TypOk(_) | TPatOk(_)) =>
+    | (None, _, Exp(_) | TypOk(_) | TPatOk(_)) =>
       failwith("expected Message.Pat")
     };
   {
