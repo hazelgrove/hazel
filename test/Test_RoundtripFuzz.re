@@ -186,6 +186,8 @@ let wide_edit = n =>
   switch (n mod 32) {
   | 16 => start_member("let b =")
   | 17 => start_member("type T =")
+  /* Open a comment against the next item's edge, then type inside it. */
+  | 19 => [Insert(";"), Insert("#"), Insert("l")]
   /* Clicking back across a definition reassembles its pieces before
      the next key, unlike moving within the current token. */
   | 18 => [
@@ -358,6 +360,11 @@ let item_programs = (~root): array(string) => {
     Array.append(
       [|
         "let a = 1" ++ sep ++ "\nlet b = 2" ++ sep ++ "\na + b",
+        "#before#\nlet a = 1"
+        ++ sep
+        ++ "\n\n#between#\nlet b = a"
+        ++ sep
+        ++ "\n\nb\n#after#",
         "let a = (1,2)" ++ sep ++ "\n#hello#\n\nlet b = ",
         "let a = ^^slider(42)"
         ++ sep

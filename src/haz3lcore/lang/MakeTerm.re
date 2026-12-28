@@ -3024,15 +3024,13 @@ module Incr = {
      without it first would throw once per definition on a paste.
      As with an affix at the caret, trailing trivia has no shape. */
   let read_item = (~masks, ~hooks, ~parsed_operand=?, pieces: Segment.t, read) => {
+    if (List.is_empty(pieces)) {
+      raise(Unparseable_item("empty item"));
+    };
     let (ps, hole) =
-      switch (Segment.shape_affix(Left, pieces, Nib.Shape.concave())) {
-      | Convex => (pieces, None)
-      | Concave(_) =>
-        if (List.is_empty(pieces)) {
-          raise(Unparseable_item("empty item"));
-        };
-        let id = body_grout;
-        (pieces @ [Piece.Grout(Grout.mk(~id, Convex))], Some(id));
+      switch (Segment.end_hole(~id=() => body_grout, pieces)) {
+      | None => (pieces, None)
+      | Some(hole) => (pieces @ [hole], Some(Piece.id(hole)))
       };
     incr(full_analyzed);
     switch (Segment.skel(ps)) {
