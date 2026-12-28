@@ -181,16 +181,61 @@ let rec hungry_delete = (z: t, seen_linebreak: bool): option(t) =>
   | _ => Some(z)
   };
 
-/* ByToken delete: escape any Inner caret, then delete the whole
-   neighboring token/piece. */
-let delete_token = (d: Direction.t, z: t): option(t) => {
-  let z =
-    switch (z.caret) {
-    | Inner(_) => Caret.set(Outer, z)
-    | Outer => z
-    };
-  delete(d, z);
+/* In quoted text words are runs of letters, marks, digits and underscores.
+   Classify a grapheme by its first code point, so the variation selector
+   of a symbol cannot turn it into a letter. Leave both delimiters in place. */
+let word_char =
+  StringUtil.(unicode_match(unicode_regexp({|^[\p{L}\p{M}\p{N}_]|})));
+
+let text_word_edge = (d: Direction.t, token, pos) => {
+  let chars = Unicode.to_array(token);
+  let step = d == Left ? (-1) : 1;
+  let rec skip = (words, i) => {
+    let j = d == Left ? i - 1 : i;
+    j > 0 && j < Array.length(chars) - 1 && word_char(chars[j]) == words
+      ? skip(words, i + step) : i;
+  };
+  skip(true, skip(false, pos));
 };
+
+/* An Inner caret belongs to the token on the right. Replace it from
+   the side where the caret should end up, so re-lexing can leave more
+   than one token. Inside quotes both delimiters stay in the token. */
+let delete_token = (d: Direction.t, z: t, ~root): option(t) =>
+  switch (z.caret) {
+  | Outer => delete(d, z)
+  | Inner(idx) =>
+    let* token = Zipper.caret_token(z);
+    let pos = idx + 1;
+    if (Token.is_string_or_comment(token)) {
+      let edge = text_word_edge(d, token, pos);
+      let lo = min(pos, edge);
+      let (before, _) = Token.split_nth(token, lo);
+      let (_, after) = Token.split_nth(token, max(pos, edge));
+      Insert.replace_shard_inplace(Right, before ++ after, z, ~root)
+      |> Option.map(~f=Caret.set(Inner(lo - 1)));
+    } else {
+      let (before, after) = Token.split_nth(token, pos);
+      let z = Caret.set(Outer, z);
+      switch (d) {
+      | Left
+          when
+            Token.is_potential_token(token)
+            && !Token.is_potential_token(after) =>
+        /* A suffix like >> or .23 needs more than one piece. Read only
+           that suffix so partially typed pieces cannot absorb a neighbor. */
+        let* z = Zipper.delete(Right, z);
+        let+ typed = type_chars(Token.to_list(after), Zipper.init(), ~root);
+        let pieces =
+          Zipper.zip(typed) |> List.filter(~f=p => !Piece.is_grout(p));
+        put_down_no_reassemble(pieces, z);
+      | Left => replace_token(Right, ~caret_at=0, after, z, ~root)
+      | Right =>
+        let* z = move(Right, z);
+        replace_token(Left, ~caret_at=pos, before, z, ~root);
+      };
+    };
+  };
 
 /* Destruct plus cleanup: merge, remold_regrout, merge again (grout
  * removed by remold_regrout can expose a second merge), then
@@ -277,15 +322,7 @@ let go_local =
     (d: Direction.t, chunk: Action.chunkiness, z: t, ~root): option(t) => {
   /* a projector is taken away by backspace right after it, not by deleting
      what comes next */
-  let right_after_left_neighbor =
-    switch (chunk) {
-    | ByChar
-    | BySmart => z.caret == Outer
-    /* leaves the token the caret is in first, see delete_token */
-    | ByToken => true
-    };
-  let stripped =
-    d == Left && right_after_left_neighbor ? Triggers.destruct(z) : None;
+  let stripped = d == Left && z.caret == Outer ? Triggers.destruct(z) : None;
   switch (stripped) {
   | Some(z) => Some(z)
   | None =>
@@ -311,7 +348,7 @@ let go_local =
       | _ => destruct_with_cleanup(d, z, ~root)
       }
     | Action.ByToken =>
-      if (d == Left && left_neighbor_is_whitespace(z)) {
+      if (z.caret == Outer && d == Left && left_neighbor_is_whitespace(z)) {
         let+ z = hungry_delete(z, false);
         let z =
           z
@@ -320,7 +357,7 @@ let go_local =
           |> Insert.merge_or_noop(~root);
         Zipper.rescan_reassemble(d, z, ~root);
       } else {
-        let+ z = delete_token(d, z);
+        let+ z = delete_token(d, z, ~root);
         let z =
           z
           |> Insert.merge_or_noop(~root)

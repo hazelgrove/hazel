@@ -9,8 +9,6 @@ open Haz3lcore;
    Known faults that this leaves out:
    - Deleting the middle of `end`, `then` or `else` leaves the caret in a token
      that is gone: no program here has `case` or `if`.
-   - Backspace by word inside the token after a projector takes the projector:
-     see keeps_projector.
    - Formatting with a part of a word selected moves the caret: no edit here
      formats. */
 
@@ -78,17 +76,13 @@ let faults = (z: Zipper.t): list(string) => {
     } else {
       [];
     };
-  /* What is no backspace right after the projector. Backspace by word inside a
-     token is left out, see above. */
+  /* None of these keys is backspace right after the projector. */
   let keeps_projector: list(Action.t) =
     if (selected) {
       selection_deletions;
     } else {
       Option.is_some(inner_caret(z))
-        ? [
-          Destruct(Local(Left, ByChar)),
-          ...Test_RoundtripFuzz.deletions(Right),
-        ]
+        ? Test_RoundtripFuzz.(deletions(Left) @ deletions(Right))
         : Test_RoundtripFuzz.deletions(Right);
     };
   let projector_faults =
