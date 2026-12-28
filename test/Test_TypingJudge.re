@@ -154,9 +154,27 @@ type step = {
   z: Zipper.t,
 };
 
+/* One edit: the words after it, and the states after each of its keys */
+type stage = {
+  edit,
+  after: list(word),
+  steps: list(step),
+};
+
+let single = (edit, after, z): stage => {
+  edit,
+  after,
+  steps: [
+    {
+      now: text_of(after),
+      z,
+    },
+  ],
+};
+
 /* Select, copy as CodeEditable does, delete, and paste at the offset of what is
    left. */
-let cut_and_paste = (z, from, until, place): Zipper.t => {
+let cut_and_paste = (z, from, until, place) => {
   open Order;
   let z = z |> move_to(from) |> select_until(from, until);
   let copied = Printer.copied(~shown=false, ~holes="", ~concave_holes="", z);
@@ -166,19 +184,24 @@ let cut_and_paste = (z, from, until, place): Zipper.t => {
   };
   Exn.protect(
     ~f=
-      () =>
-        z
-        |> perform(_, Destruct(Local(Left, ByChar)))
-        |> move_to(place)
-        |> perform(_, Paste(copied.text)),
+      () => {
+        let cut = perform(z, Destruct(Local(Left, ByChar)));
+        (cut, cut |> move_to(place) |> perform(_, Paste(copied.text)));
+      },
     ~finally=() => Parser.segment_cache := cache,
   );
 };
 
 /* The states after each key of the edit, of which each leaves the words that
    are then there. */
-let steps_of =
-    (words, there: list(word), z, edit): (list(word), list(step)) => {
+let steps_of = (words, there: list(word), z, edit): list(stage) => {
+  let one = (after, steps) => [
+    {
+      edit,
+      after,
+      steps,
+    },
+  ];
   let is_there = id => List.exists(there, ~f=w => w.id == id);
   let among = (ids, w) => List.mem(ids, w.id, ~equal=Int.equal);
   let with_ = ids =>
@@ -218,11 +241,11 @@ let steps_of =
     let run = run(ids, after);
     let after = with_(List.map(run, ~f=w => w.id));
     switch (run) {
-    | [] => (there, [])
+    | [] => []
     | [first, ..._] =>
       let at = offset_of(after, first.id);
       let s = text_of(run);
-      (
+      one(
         after,
         apply(
           there,
@@ -238,12 +261,12 @@ let steps_of =
   | Remove(how, ids) =>
     let run = run(ids, there);
     switch (run) {
-    | [] => (there, [])
+    | [] => []
     | [first, ..._] =>
       let from = offset_of(there, first.id);
       let n = length(run);
       let keys = f => List.init(n, ~f);
-      (
+      one(
         without(List.map(run, ~f=w => w.id)),
         apply(
           there,
@@ -279,18 +302,18 @@ let steps_of =
       let from = offset_of(there, first.id);
       let until = from + length(run);
       let at = offset_of(after, new_first);
-      (
-        after,
-        List.is_empty(removed)
-          ? apply(there, [Order.Copied(from, until, at)])
-          : [
-            {
-              now: text_of(after),
-              z: cut_and_paste(z, from, until, at),
-            },
-          ],
-      );
-    | _ => (there, [])
+      if (List.is_empty(removed)) {
+        one(after, apply(there, [Order.Copied(from, until, at)]));
+      } else {
+        /* A cut can remove a delimiter without touching any of its letters.
+           In `let _=in` it makes `let_`. Check each action on its own. */
+        let (cut, pasted) = cut_and_paste(z, from, until, at);
+        [
+          single(Remove(Cut, removed), without(removed), cut),
+          single(Add(Pasted, new_), after, pasted),
+        ];
+      };
+    | _ => []
     };
   | Over(entry, old, ids) =>
     let old = run(old, there);
@@ -307,14 +330,14 @@ let steps_of =
         when offset_of(there, first.id) == offset_of(after, new_first.id) =>
       let from = offset_of(there, first.id);
       let until = from + length(old);
-      (
+      one(
         after,
         apply(there, [Order.Over(entry, from, until, text_of(new_))]),
       );
-    | _ => (there, [])
+    | _ => []
     };
-  /* `states_of` knows what was there. */
-  | Undo(_) => (there, [])
+  /* `stages` knows what was there. */
+  | Undo(_) => []
   | Wrap(first, last) =>
     let after = with_([first, last]);
     let from = offset_of(after, first);
@@ -327,36 +350,26 @@ let steps_of =
           && offset_of(after, last) > from
           + 1 =>
       let until = offset_of(after, last) - 1;
-      (
-        after,
-        [
-          {
-            now: text_of(after),
-            z:
-              Order.(
-                z
-                |> move_to(from)
-                |> select_until(from, until)
-                |> perform(_, Insert(opening))
-              ),
-          },
-        ],
-      );
+      [
+        single(
+          edit,
+          after,
+          Order.(
+            z
+            |> move_to(from)
+            |> select_until(from, until)
+            |> perform(_, Insert(opening))
+          ),
+        ),
+      ];
     | Some(_)
-    | None => (there, [])
+    | None => []
     };
   };
 };
 
 let text_in = (z: Zipper.t): string =>
   Order.print(Zipper.unselect_and_zip(~erase_buffer=true, z));
-
-/* One edit: the words after it, and the states after each of its keys */
-type stage = {
-  edit,
-  after: list(word),
-  steps: list(step),
-};
 
 /* What the editor makes of the text by itself, as a space beside pasted code, is
    not a fault here: the history ends before it. */
@@ -366,23 +379,15 @@ let stages = ({ words, edits }: history): list(stage) => {
     switch (edits) {
     | [] => []
     | [edit, ...edits] =>
-      let (after, steps) =
+      let actions =
         switch (edit) {
         | Undo(n) =>
           switch (List.nth(past, n - 1)) {
           | Some((there, z)) =>
             /* `id_in_use_twice` is the fault that this leaves out. */
             Grout.cache_id(None);
-            (
-              there,
-              [
-                {
-                  now: text_of(there),
-                  z,
-                },
-              ],
-            );
-          | None => (there, [])
+            [single(edit, there, z)];
+          | None => []
           }
         | Add(_)
         | Remove(_)
@@ -391,26 +396,29 @@ let stages = ({ words, edits }: history): list(stage) => {
         | Wrap(_)
         | Over(_) => steps_of(words, there, z, edit)
         };
-      let as_expected =
-        List.take_while(steps, ~f=({ now, z }) =>
-          String.equal(text_in(z), now)
-        );
-      let stage = steps => {
-        edit,
-        after,
-        steps,
-      };
-      List.length(as_expected) < List.length(steps)
-        ? [stage(as_expected)]
-        : [
-          stage(steps),
-          ...go(
-               [(there, z), ...past],
-               after,
-               Option.value_map(List.last(steps), ~default=z, ~f=s => s.z),
-               edits,
-             ),
-        ];
+      /* Undo counts the generator's edits even when one takes two actions. */
+      let rec record = (before, last, actions) =>
+        switch (actions) {
+        | [] => go([(there, z), ...past], before, last, edits)
+        | [{ after, steps, _ } as action, ...rest] =>
+          let expected =
+            List.take_while(steps, ~f=({ now, z }) =>
+              String.equal(text_in(z), now)
+            );
+          if (List.length(expected) < List.length(steps)) {
+            [
+              {
+                ...action,
+                steps: expected,
+              },
+            ];
+          } else {
+            let last =
+              Option.value_map(List.last(steps), ~default=last, ~f=s => s.z);
+            [action, ...record(after, last, rest)];
+          };
+        };
+      record(there, z, actions);
     };
   go([], [], Zipper.init(), edits);
 };
@@ -1693,6 +1701,31 @@ let typed_or_pasted = text =>
     },
   );
 
+let move_across_a_delimiter =
+  Alcotest.test_case(
+    "cut and paste check the forms on each side of the cut", `Quick, () =>
+    List.iter(
+      [("let", "_=in"), ("fun", "x->x"), ("type", "t=Int in 1")],
+      ~f=((keyword, body)) => {
+        let history = {
+          ...typed_in_order([keyword, " ", " ", body]),
+          edits: [Add(Typed, [0, 1, 3]), Move([(1, 2)])],
+        };
+        let text = keyword ++ " " ++ body;
+        Alcotest.(check(list(string)))(
+          "states observed",
+          [text, keyword ++ body, text],
+          List.map(stages(history), ~f=stage => text_of(stage.after)),
+        );
+        Alcotest.(check(option(pair(string, string))))(
+          "the first form with another id",
+          None,
+          first_lost_id(history),
+        );
+      },
+    )
+  );
+
 let paste_inside_a_form =
   Alcotest.test_case(
     "pasting over half of a form keeps the id of the brackets around it",
@@ -1775,7 +1808,12 @@ let tests = [
     @ accepted_examples
     @ List.map(~f=still_wrong, wrong_offers)
     @ [tab_after_arrow, typed_or_pasted("1.2...1.2")]
-    @ [tab_over_a_selection, id_in_use_twice, paste_inside_a_form]
+    @ [
+      tab_over_a_selection,
+      id_in_use_twice,
+      paste_inside_a_form,
+      move_across_a_delimiter,
+    ]
     @ finished_texts
     @ same_ids
     @ values_after_edits
