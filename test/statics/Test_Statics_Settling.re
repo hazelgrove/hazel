@@ -366,6 +366,7 @@ let other_marks_on_a_typ =
           NoMeet(List, []),
           Redundant,
           ExpectedConstructor,
+          ExpectedSignatureName,
           IsMulti,
           DuplicateVar("x", ty),
         ],

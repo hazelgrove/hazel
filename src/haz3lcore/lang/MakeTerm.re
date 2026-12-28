@@ -1951,8 +1951,8 @@ and mod_term: unsorted => TermBase.Mod.term = {
         let e = exp(Op(tiles));
         switch (e.term) {
         | EmptyHole
-        | MultiHole(_)
-        | Invalid(_) => ret(hole(tm))
+        | MultiHole(_) => ret(hole(tm))
+        | Invalid(token) => ret(Invalid(token))
         | _ => ret(ModExp(e))
         };
       }

@@ -424,6 +424,9 @@ let core_mark_err_view =
         | _ => expectation_view(~written_size=None, ~ana, ~syn)
         }
       };
+    | ExpectedSignatureName => [
+        text("Expected a variable name in a signature"),
+      ]
     | Free(_)
     | InexhaustiveMatch(_)
     | IsDeferral(_)
@@ -875,6 +878,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | ExpectedSignatureName
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateVar(_) => [text("Type error")]
@@ -1024,6 +1028,7 @@ let exp_mark_err_view =
           CompareFun(_) |
           Redundant |
           ExpectedConstructor |
+          ExpectedSignatureName |
           ExpectedStringLiteral |
           IsMulti |
           DuplicateLabel(_) |
@@ -1176,6 +1181,7 @@ let exp_mark_err_view =
     ])
   | Redundant
   | ExpectedConstructor
+  | ExpectedSignatureName
   | CtrPatMissingArg(_) =>
     div_err([text("(internal) pattern-only mark on expression")])
   | FreeConstructor(_)
@@ -1554,6 +1560,7 @@ let tpat_view =
       | NoMeet(_)
       | Redundant
       | ExpectedConstructor
+      | ExpectedSignatureName
       | ExpectedStringLiteral
       | IsMulti
       | DuplicateLabel(_) => div_err([text("Type pattern error")])
@@ -1627,59 +1634,24 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
+      ExpectedSignatureName |
       ExpectedStringLiteral |
       DuplicateVar(_),
     ) =>
     div_err([text("Invalid label")])
   };
 
-let mpat_view = (cls: Cls.t, marks: list(Mark.t)) =>
-  switch (Mark.highest(marks)) {
-  | None => div_ok([text(Cls.show(cls))])
+let item_view = (ci: Info.t) =>
+  switch (Mark.highest(Info.marks_of(ci))) {
+  | None => div_ok([text(Cls.show(Info.cls_of(ci)))])
   | Some(DuplicateLabel(name, _)) => div_err(duplicate_label_view(name))
-  | Some(BadToken(_) | IsMulti) => div_err([text("Invalid module name")])
-  /* Not marks statics puts on a module's name. */
-  | Some(
-      InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) | BuiltinError(_) |
-      Free(_) |
-      IsBadPartialAp(_) |
-      InexhaustiveMatch(_) |
-      InvalidUseMode(_) |
-      BadTrivAp(_) |
-      DotOperatorRequiresTuple |
-      TupleExtensionRequiresTuples |
-      BadOperator(_) |
-      BadLivelitModel(_) |
-      BadTheorem(_) |
-      IsLivelitName(_) |
-      ExpectationMismatch(_) |
-      UnexpectedLabelSort(_) |
-      TPatShadowsType(_) |
-      TPatNotAVar(_) |
-      TPatParamNotAtAliasHead(_) |
-      TypFreeTypeVariable(_) |
-      TypVariableCalled(_) |
-      TypKindMismatch(_) |
-      TypParamApplyNonArrowKind(_) |
-      TypParamApplyArityMismatch(_) |
-      TypFunApplyArityMismatch(_) |
-      TypDuplicateConstructor(_) |
-      TypWantTypeFoundAp |
-      TypWantProduct(_) |
-      TypWantConstructorFoundType(_) |
-      TypWantConstructorFoundAp |
-      TypParseFailure |
-      IsDeferral(_) |
-      FreeConstructor(_) |
-      CtrPatMissingArg(_) |
-      CompareFun(_) |
-      NoMeet(_) |
-      Redundant |
-      ExpectedConstructor |
-      ExpectedStringLiteral |
-      DuplicateVar(_),
-    ) =>
-    div_err([text("Invalid module name")])
+  | Some(mark) =>
+    switch (ci) {
+    | InfoMPat(_) => div_err([text("Invalid module name")])
+    /* The command line's messages cover every mark on every other kind of info. */
+    | _ =>
+      div_err([text(Haz3lcore.ErrorPrint.string_of_marks(ci, [mark]))])
+    }
   };
 
 /* A well-formed label of a tuple's entry, with its value's type: `b : Int` */
@@ -1725,9 +1697,9 @@ let view_of_info =
     );
   switch (ci) {
   | Secondary(_) => wrapper(div([]))
-  | InfoMod({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoSig({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoMPat({ cls, marks, _ }) => wrapper(mpat_view(cls, marks))
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_) => wrapper(item_view(ci))
   | InfoLabel(info) =>
     wrapper(
       Option.bind(entry_value, ~f=entry_view(~globals, info))

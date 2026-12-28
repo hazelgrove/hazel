@@ -3277,6 +3277,22 @@ let type_function_tests = {
       ),
       /* `parse` keeps the parentheses as nodes, which `pretty_print` drops:
          it prints the ones the type needs. */
+      test_case("a parenthesized name in a signature", `Quick, () =>
+        check(
+          string,
+          "name",
+          "{ let x : Int }",
+          Typ.pretty_print(parse("{ let (x) : Int }")),
+        )
+      ),
+      test_case("a missing signature name keeps its annotation", `Quick, () =>
+        check(
+          string,
+          "field",
+          "{ let ? : Int }",
+          Typ.pretty_print(parse("{ let _ : Int }")),
+        )
+      ),
       test_case("a printed type reads back as itself", `Quick, () =>
         List.iter(
           ~f=src => check(string, src, src, Typ.pretty_print(parse(src))),
@@ -3299,6 +3315,8 @@ let type_function_tests = {
             "{ module M }",
             "{ type T = Int; module M : { let x : T } }",
             "{ module M : (+A) : Int }",
+            "{ let x : Bool : Int }",
+            "{ let x : (+A) : Int }",
           ],
         )
       ),
@@ -3440,17 +3458,27 @@ let type_function_tests = {
           Typ.is_consistent(ctx, nu_at("Bool"), nu_at("Int")),
         )
       ),
-      test_case("a family meets its own unfolding", `Quick, () =>
-        check(
-          bool,
-          "consistent",
-          true,
-          switch (Typ.unfold_once(ctx, nu_at("Bool"))) {
-          | Some(unfolded) =>
-            Typ.is_consistent(ctx, nu_at("Bool"), unfolded)
-          | None => false
-          },
-        )
+      test_case(
+        "a family meets its own unfolding",
+        `Quick,
+        () => {
+          /* The projection cannot reduce until q is known. */
+          let ctx =
+            Typ.bind_apart(ctx, TPat.fresh(Var(TyVar.of_written("q"))));
+          List.iter(
+            ["Bool", "q.x"],
+            ~f=arg => {
+              let family = nu_at(arg);
+              let unfolded = Option.value_exn(Typ.unfold_once(ctx, family));
+              check(
+                bool,
+                arg,
+                true,
+                Typ.is_consistent(ctx, family, unfolded),
+              );
+            },
+          );
+        },
       ),
       test_case("a non-contractive family does not unfold", `Quick, () =>
         check(
