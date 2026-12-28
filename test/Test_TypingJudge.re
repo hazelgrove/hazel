@@ -1536,6 +1536,28 @@ let accepted_examples =
     ],
   );
 
+/* With just the middle delimiter left, completing the opener gives
+   two pieces the same id. The closer belongs after the second. */
+let offer_around_middle =
+  Alcotest.test_case(
+    "the offered else follows then when if is also missing",
+    `Quick,
+    () => {
+      let check = (at, expected) => {
+        let (_, z) =
+          List.last_exn(Order.steps("if true then 1", Key(at, Left)));
+        let guess = Option.value_exn(offer(z));
+        Alcotest.(check(list(string)))(
+          "offered tokens",
+          expected,
+          Order.tokens_in(guess),
+        );
+      };
+      check(1, ["if", "f", "true", "then", "1", "else"]);
+      check(2, ["if", "true", "then", "1", "else"]);
+    },
+  );
+
 /* The `in` makes the definition an expression even while the
    middle delimiter is only offered, also when the braces came last. */
 let member_with_in =
@@ -1900,6 +1922,12 @@ let tests = [
         "accepting with Tab leaves the program that ran",
         Tab,
       )
-    @ [member_with_in, paste_before_form, successive_offers, incomplete_offer],
+    @ [
+      member_with_in,
+      paste_before_form,
+      successive_offers,
+      incomplete_offer,
+      offer_around_middle,
+    ],
   ),
 ];

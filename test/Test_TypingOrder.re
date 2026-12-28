@@ -5099,6 +5099,25 @@ let tests = [
           );
         },
       ),
+      /* The second closer is already outside the first pair. The
+         outermost bracket stays open, so reading the text cannot
+         finish it on this key. */
+      Alcotest.test_case(
+        "a bracket typed inside a pair finds the closer outside it",
+        `Quick,
+        () => {
+          let check = (text, opener, missing) => {
+            let (_, z) = List.last_exn(steps(text, Type(2, opener)));
+            let remaining =
+              Zipper.zip(z)
+              |> Segment.global_missing_shards
+              |> List.concat_map(~f=Tile.effective_label);
+            Alcotest.(check(list(string)))(text, [missing], remaining);
+          };
+          check("[(x))", "(", "]");
+          check("([x]]", "[", ")");
+        },
+      ),
       Alcotest.test_case(
         "parentheses added around a prefix operand keep its sort",
         `Quick,
