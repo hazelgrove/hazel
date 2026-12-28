@@ -1473,20 +1473,65 @@ let is_open_case = (p: Piece.t): bool =>
   };
 
 /* Whether a token typed at `place` opens the form that `t` is of, whose first
-   delimiter it is. */
-let opens = (place: Form.Expansion.place, t: Tile.t): bool => {
+   delimiter it is. A complete expression is also a module member: with its `in`,
+   a let does not open a ModLet. */
+let opens_as_typed = (place: Form.Expansion.place, t: Tile.t): bool => {
   let (_, label, _) = Form.Expansion.typed(place, Tile.token(t, 0));
-  List.equal(String.equal, label, Tile.label(t));
-};
-
-/* A complete expression is also a module member. With its `in` already present,
-   as in code that is loaded, a let need not open a ModLet. */
-let opens_as_typed = (place: Form.Expansion.place, t: Tile.t): bool =>
-  opens(place, t)
+  List.equal(String.equal, label, Tile.label(t))
   || Sort.equal(place.local, Mod)
   && Sort.equal(t.sort, Exp)
   && Tile.is_complete(t)
   && Form.is_compound(Tile.label(t), place.local);
+};
+
+/* In a module an `in` that no form waits for makes the definition before it an
+   expression: `let a = 1 in 2`. Of the pieces before it, the last one first, with
+   their forms put together or not: that `in`, and the pieces with the expression.
+   None if a `;` ended the definition, or a form in it is open. */
+let take_in = (before: t): option((Tile.t, t)) => {
+  let as_expression = (t: Tile.t): Tile.t => {
+    let (form, sort) = Form.classify_label(Exp, Tile.label(t) @ ["in"]);
+    {
+      ...t,
+      form,
+      sort,
+    };
+  };
+  let rec convert = (id, passed, before) =>
+    switch (before) {
+    | [Piece.Tile(t), ...before] when Id.equal(t.id, id) =>
+      let passed = [Piece.Tile(as_expression(t)), ...passed];
+      Tile.has_end(Left, t)
+        ? List.rev_append(passed, before) : convert(id, passed, before);
+    | [p, ...before] => convert(id, [p, ...passed], before)
+    | [] => List.rev(passed)
+    };
+  /* `inside` is the form that is passed, from its last delimiter to its first. */
+  let rec go = (~inside=None, passed, before) =>
+    switch (before, inside) {
+    | ([Piece.Tile(t) as p, ...before], Some(id)) =>
+      let is_first = Id.equal(t.id, id) && Tile.has_end(Left, t);
+      go(~inside=is_first ? None : inside, [p, ...passed], before);
+    | ([Tile(t), ..._], None)
+        when !Tile.has_end(Right, t) || Tile.label(t) == [";"] =>
+      None
+    | ([Tile(t), ..._], None)
+        when Sort.equal(t.sort, Mod) && Tile.is_multidelimiter(t) =>
+      let in_: Tile.t = {
+        ...as_expression(t),
+        shards: [2],
+        children: [],
+      };
+      Some((in_, List.rev_append(passed, convert(t.id, [], before))));
+    | ([Tile(t) as p, ...before], None) =>
+      let inside = Tile.has_end(Left, t) ? None : Some(t.id);
+      go(~inside, [p, ...passed], before);
+    | ([(Grout(_) | Secondary(_) | Projector(_)) as p, ...before], _) =>
+      go(~inside, [p, ...passed], before)
+    | ([], _) => None
+    };
+  go([], before);
+};
 
 /* How many tokens there are, with those inside of others, and gaps. */
 let rec count_tokens = (seg: t): int =>
@@ -1579,7 +1624,6 @@ let can_continue_or_open: Token.t => bool = {
 let read_tokens =
     (
       ~keep_forms: bool,
-      ~is_loaded: bool,
       ~from: Lazy.t(int),
       ~place: Form.Expansion.place,
       ~waiting: Lazy.t(list((Id.t, list(Tile.t)))),
@@ -1634,7 +1678,7 @@ let read_tokens =
           Tile.has_end(Left, t)
             ? !is_waited_for(waiting, t)
               && (
-                (keep_forms || is_loaded ? opens_as_typed : opens)(place, t)
+                opens_as_typed(place, t)
                 || keep_forms
                 && Tile.is_multidelimiter(t)
                 && !opens_one(place, t)
@@ -1710,7 +1754,6 @@ let read_tokens =
    have the molds of their place already, as those of pasted code. */
 let settle_reading = (~was: t, ~settled: t=[], seg: t, s: Sort.t): (t, bool) => {
   let read_again = ref(false);
-  let is_loaded = List.is_empty(was);
   let children = (t: Tile.t): list(((Id.t, int), (t, Sort.t))) =>
     List.map2_exn(
       List.drop_last_exn(t.shards), t.children, ~f=(shard, child) =>
@@ -1967,7 +2010,6 @@ let settle_reading = (~was: t, ~settled: t=[], seg: t, s: Sort.t): (t, bool) => 
         switch (
           read_tokens(
             ~keep_forms,
-            ~is_loaded,
             ~from,
             ~place,
             ~waiting,

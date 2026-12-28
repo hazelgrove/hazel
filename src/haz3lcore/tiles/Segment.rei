@@ -57,6 +57,7 @@ let is_open_case: Piece.t => bool;
 let place_inside:
   (~in_case: Lazy.t(bool), Tile.t, int) => Form.Expansion.place;
 let opens_as_typed: (Form.Expansion.place, Tile.t) => bool;
+let take_in: t => option((Tile.t, t));
 let count_tokens: t => int;
 let split_tokens: (int, t) => (t, t);
 let settle: (~was: t, ~settled: t=?, t, Sort.t) => t;

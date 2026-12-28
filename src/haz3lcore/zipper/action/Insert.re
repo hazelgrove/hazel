@@ -46,7 +46,13 @@ let insert_shard =
       z: t,
       ~root,
     )
-    : t =>
+    : t => {
+  let (l, r) = z.relatives.siblings;
+  let z =
+    switch (t == "in" ? Segment.take_in(List.rev(l)) : None) {
+    | Some((_, before)) => update_siblings(_ => (List.rev(before), r), z)
+    | None => z
+    };
   if (Option.is_some(Zipper.find_missing_shard(t, z))) {
     let z = destroy_selection(z);
     let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;
@@ -66,6 +72,7 @@ let insert_shard =
       ~root,
     );
   };
+};
 
 /* Replace `d`-neighbor shard with a new one based on token `t`.
  * `~id` overrides the default id choice (adjacent monotile or fresh);

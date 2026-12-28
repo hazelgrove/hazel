@@ -2332,6 +2332,77 @@ let tokens_as_typed =
     tokens_read_as_typed,
   );
 
+/* In a module, a definition with an `in` is an expression. However it is entered, and
+   after any edit that leaves it finished, such a module is the one of its text. */
+let members_with_in = {
+  open QCheck.Gen;
+  let forms =
+    fun
+    | E => ["{%m}", "let x = %e in %e", "(%e, %e)"]
+    | M => [
+        "%m; %m",
+        "%m; %m",
+        "let x = %e",
+        "type t = %t",
+        "module M = {%m}",
+        "let x = %e in %e",
+        "type t = %t in %e",
+        "module M = {%m} in %e",
+        "use %t in %e",
+      ]
+    | P
+    | T
+    | TP
+    | S
+    | DE
+    | DT
+    | DP => [];
+  let gen = size => {
+    let* tree = gen_tree(~forms, M, size) >|= text_of;
+    let* text =
+      oneof_list(["{" ++ tree ++ "}", "module M = {" ++ tree ++ "} in 1"]);
+    let n = String.length(text);
+    let* i = int_bound(n - 1);
+    let+ edit =
+      oneof([
+        oneof_list(Util.Direction.[Left, Right]) >|= (d => Key(i, d)),
+        oneof_list([";", " in ", "let y = ", " ", "1", "}"])
+        >|= (s => Type(i, s)),
+        int_range(1, 8) >|= (k => Cut(i, Int.min(n, i + k))),
+      ]);
+    (text, edit);
+  };
+  let is_its_text = (what, text, z) => {
+    let read = read_whole(text);
+    switch (difference(text, read, z)) {
+    | Some(d) when Reading.is_finished(reading(read)) =>
+      QCheck.Test.fail_reportf("%s: %s in %S", what, d, text)
+    | Some(_)
+    | None => true
+    };
+  };
+  let cases = size => QCheck.make(gen(size), ~print=show_edit);
+  let finished = QuickAndSlow.aim("finished after the edit");
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=3000,
+    ~aims=[finished],
+    ~slow_cases=cases(9),
+    "a definition with an `in` is an expression in a module",
+    cases(5),
+    ((text, edit)) => {
+      let (after, z) = List.last_exn(steps(text, edit));
+      if (Reading.is_finished(reading(read_whole(after)))) {
+        QuickAndSlow.reach(finished);
+      };
+      Reading.is_finished(reading(read_whole(text)))
+      && is_its_text("typed", text, enter(Typed, Zipper.init(), text))
+      && is_its_text("pasted", text, enter(Pasted, Zipper.init(), text))
+      && is_its_text("edited", after, z);
+    },
+  );
+};
+
 let word_for_an_operator =
   Alcotest.test_case(
     "a word between two operands leaves a text unfinished", `Quick, () =>
@@ -2752,6 +2823,15 @@ let finished_by = [
   ("let (x=y)=1 in ()", [Wrap(16, 17, "("), Cut(8, 9), Cut(4, 5)]),
   ("module M={let a=1}in 1", [Cut(0, 6), Type(0, "module")]),
   ("fun 1.2->[]", [Key(4, Left)]),
+  ("{let a = 1 2}", [Type(11, "in ")]),
+  ("{let a = 1; let b = 2 b}", [Type(22, "in ")]),
+  ("{type t = Int 1}", [Type(14, "in ")]),
+  (
+    "module M = {let a = {let b = 1 b} a} in M",
+    [Type(31, "in "), Type(37, "in ")],
+  ),
+  ("{let a = 1 in 2}", [Key(13, Left), Type(12, "n")]),
+  ("{let a = 1 in 2}", [Cut(11, 14), Type(11, "+ ")]),
 ];
 
 let finished_by_case = (~is_finished=true, (text, edits)) =>
@@ -5838,6 +5918,7 @@ let tests = [
     @ single_edits
     @ tokens_as_typed
     @ [word_for_an_operator]
+    @ members_with_in
     @ other_layouts
     @ action_sequences
     @ rules_outlive_their_case

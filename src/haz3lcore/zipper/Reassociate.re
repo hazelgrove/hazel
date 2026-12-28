@@ -975,6 +975,12 @@ let read_tokens = (~root, tokens: Segment.t): option(Segment.t) => {
       | (local, _, _) => local
       },
   };
+  /* How often each delimiter is in `waiting`, which can be as long as the text */
+  let awaited = Hashtbl.create((module String));
+  let count = (change, missing: list(Tile.t)) =>
+    List.iter(missing, ~f=t =>
+      change(awaited, Tile.token(t, Tile.l_shard(t)))
+    );
   /* `waiting` are the missing delimiters of the forms before, the innermost
      form first, each with its place. */
   let rec go =
@@ -993,19 +999,22 @@ let read_tokens = (~root, tokens: Segment.t): option(Segment.t) => {
       let token = Tile.token(t, Tile.l_shard(t));
       let is_it = shard =>
         String.equal(Tile.token(shard, Tile.l_shard(shard)), token);
-      /* The delimiter, the place of its form, and what is waiting around that */
+      let in_ =
+        lazy(String.equal(token, "in") ? Segment.take_in(acc) : None);
+      /* The delimiter, the place of its form, what is waiting around that, and what
+         is before it */
       let taken =
         switch (waiting) {
-        | [([first, ..._], outside), ...around] when is_it(first) =>
-          Some((first, outside, around))
+        | [([first, ..._] as missing, outside), ...around]
+            when is_it(first) =>
+          count(Hashtbl.decr(~remove_if_zero=true), missing);
+          Some((first, outside, around, acc));
+        | _ when Option.is_some(Lazy.force(in_)) =>
+          Option.map(Lazy.force(in_), ~f=((t, acc)) =>
+            (t, place, waiting, acc)
+          )
         /* Typed, it goes to that form, and leaves out what is waiting before. */
-        | _
-            when
-              !can_start(token)
-              && List.exists(waiting, ~f=((missing, _)) =>
-                   List.exists(missing, ~f=is_it)
-                 ) =>
-          None
+        | _ when Hashtbl.mem(awaited, token) && !can_start(token) => None
         | _ =>
           let place = past_a_type(place, token);
           let (sort, label) =
@@ -1035,25 +1044,29 @@ let read_tokens = (~root, tokens: Segment.t): option(Segment.t) => {
                 shards: [0],
               };
             };
-          Some((t, place, waiting));
+          Some((t, place, waiting, acc));
         };
       /* Not a function that calls `go`: that would take a frame for each token. */
       switch (taken) {
       | None => None
-      | Some((shard, place, around)) =>
+      | Some((shard, place, around, acc)) =>
         let acc = [Piece.Tile(shard), ...acc];
-        Tile.has_end(Right, shard)
-          ? go(around, after(place, shard), acc, tl)
-          : go(
-              [(Tile.right_missing_shards(shard), place), ...around],
-              Segment.place_inside(
-                ~in_case=place.in_case,
-                shard,
-                Tile.l_shard(shard),
-              ),
-              acc,
-              tl,
-            );
+        if (Tile.has_end(Right, shard)) {
+          go(around, after(place, shard), acc, tl);
+        } else {
+          let missing = Tile.right_missing_shards(shard);
+          count(Hashtbl.incr, missing);
+          go(
+            [(missing, place), ...around],
+            Segment.place_inside(
+              ~in_case=place.in_case,
+              shard,
+              Tile.l_shard(shard),
+            ),
+            acc,
+            tl,
+          );
+        };
       };
     };
   let place: Form.Expansion.place = {
