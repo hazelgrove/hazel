@@ -2239,7 +2239,25 @@ let settle_reading =
             inside(q)
           }
         );
-      if (keep || only_an_operand(~was=before, old)) {
+      /* Completion can move signature items into a module body. A
+         single-token `let` or `module` then opens a definition, even
+         if another item already has a supplied delimiter. */
+      let changed_items = () =>
+        s == Mod
+        && List.exists(
+             old,
+             ~f=
+               fun
+               | Piece.Tile(t) =>
+                 switch (Tile.label(t)) {
+                 | [token] =>
+                   Form.Expansion.is_leading(token)
+                   && Form.is_compound([token], Sig)
+                 | _ => false
+                 }
+               | _ => false,
+           );
+      if (keep && !changed_items() || only_an_operand(~was=before, old)) {
         pre @ seg;
       } else {
         /* From where the item with the change begins, to where it ends */

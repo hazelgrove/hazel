@@ -5408,6 +5408,12 @@ let incomplete_layout_tests = (
       "let y = 1\n\n+ 2",
       /* A module's item where a type belongs */
       "f @< a\n{ let (x) = 1",
+      /* Closing the preceding type moves the brace and its declarations
+         to expression position, even with another delimiter missing. */
+      "use Int\n{ let (x) = (1); type t",
+      "f @< Int\n{ let (x) = (1); type t = (Int); module M = (2",
+      "use Int\n{ module M = {}; type t",
+      "use Int\n{ let (x) = 1; let (y) = 2; type t = (",
       "if 1 then 2\n\n+ 3",
       "let y = 1\n\n(2)",
       "let y = 1\n\n-2",
