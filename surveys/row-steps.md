@@ -135,3 +135,11 @@ Quick coverage falls in several places. The cut law keeps #3585’s 3 quick, 30 
 Every round repair and example is accounted for. ExpToSegment.re:5243–5264 keeps the juxtaposition check for `(x zz@<Int>\n==. x`. It drops crossing parentheses before inserting line breaks. Test_ReadBack.re:105–121 rejects non-layout regrouping even though the lower counter alone allowed 2%. At 1308–1363 the line after unfinished `type`, adjacent units after `rec` and application before equality must now succeed. Missing semicolons remain exposed. Test_Menhir.re:2753,3437–3444 tests member conversion alongside singleton conversion. The earlier display exceptions survive in Test_ShownReadsBack.re. No duplicate repair or revived rule found.
 
 All 263 selected tests passed at 42. The conversion suite passed at 13649 including 200 signature cases.
+
+## #3634 on #3605 · row-upper 3c08fda6f5
+
+The editor fuzz drops from 40 to 5 quick edit sequences (test/Test_MakeTerm.re:188–190), still 800 full. It checks completion as well as repeated parsing. Explicit keystrokes such as `[f ^^probe(1 + 2), ` at 549–592 cover nested holes. Against the round branch, the separate caret call comparison on lists of 50 and 500 items (feb41a8202 test/evaluator/Test_PerfBudgets.re:1205) is absent. This predates the round diff. The lower scaling test at bench/scaling/scaling.re:564,755–764 enforces the same doubling limit on allocated blocks. Extra calls without allocation could escape it.
+
+All changes of the round are in. CompositionGo.re:606–636,760–776 shares the pending-binder rule between text and tile scans. It names `eval` in `let (eval, x) = (1, 2) in`, and lets `let π = test true end in` through by using operand and bracket predicates. Test_AgentTools.re:4639–4689 keeps the three original completed patterns alongside Unicode and spaced brackets. Test_ExpToSegment.re:58–82 compares all four lone pieces and Test_MakeTerm.re:593 checks nested tiles. The cold MakeTerm cap is 800,000 calls on 100 lets, now measured first to avoid unrelated evictions (Test_PerfBudgets.re:1081–1089,1154–1160). No restored scan or competing rule found.
+
+At 42 all 209 selected quick tests and the three cold editor budgets passed. At 13634 all 113 MakeTerm tests passed including 800 edit sequences.
