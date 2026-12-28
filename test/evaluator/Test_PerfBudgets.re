@@ -962,11 +962,11 @@ let beside = (d, word: string, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t => {
   Option.value_exn(Move.jump_to_side_of_id(d, z, id));
 };
 
-/* A key in the middle of 900 definitions, a line each. A letter or a digit is no
-   delimiter that a form could own, so nothing is looked for; a delimiter is
-   looked for in the definition around it, and beside it, once over the 900
-   definitions but not into them, only while that is unfinished. It costs the same with an unfinished form far away, as there usually
-   is while one works. */
+/* A key in the middle of 900 definitions, a line each. Inside a name or a number
+   nothing is looked for. After any other key the whole text is read, for what is
+   finished to be exactly its program (Reassociate.go): three looks at each of its
+   10,000 tokens, or one if it is unfinished. That is about a tenth of what such a
+   key takes anyway, for the terms and the statics. */
 let middle_key_test = () => {
   let lines = n =>
     parts(~sep="\n", n, i => "let x" ++ i ++ " = f(1, (2 + 3)) in") ++ "\n";
@@ -984,17 +984,17 @@ let middle_key_test = () => {
     [
       ("a letter", 0, Util.Direction.Right, "abc", [], typed("d")),
       ("a digit", 0, Right, "6", [], typed("5")),
-      ("an operator", 4, Right, "6", [], typed("+")),
-      ("a delimiter deleted", 929, Right, "8", [], [delete]),
+      ("an operator", 30610, Right, "6", [], typed("+")),
+      ("a delimiter deleted", 11000, Right, "8", [], [delete]),
       (
         "a delimiter typed, that finishes the item",
-        16,
+        30610,
         Right,
         "8",
         [delete],
         typed(")"),
       ),
-      ("a delimiter typed, that does not", 926, Left, "6", [], typed("(")),
+      ("a delimiter typed, that does not", 11000, Left, "6", [], typed("(")),
     ],
     ~f=((name, budget, d, word, before, keys)) => {
       let count = z =>
@@ -1006,7 +1006,6 @@ let middle_key_test = () => {
       let there = count(finished);
       let far = count(unfinished);
       within_budget(name, ~what=Searched, ~budget, there);
-      /* It is itself one of the pieces around the item. */
       check(
         bool,
         name ++ ", with an unfinished form far away: as much",
@@ -1077,10 +1076,10 @@ let pasted_tests = {
       ~budget=n => 5 * n,
       n => "let s = \"hello (\\nworld\" in " ++ lets(n) ++ " s",
     ),
-    /* A real one breaks the string, so it is as with the escaped quote. */
+    /* So it does with a real one, and the string stays one (2cf2fc1f97). */
     pasted(
-      "a string broken by a linebreak",
-      ~budget=_ => 56,
+      "a string over two lines",
+      ~budget=n => 5 * n,
       n => "let s = \"hello (\nworld\" in " ++ lets(n) ++ " s",
     ),
   ];

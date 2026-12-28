@@ -972,8 +972,53 @@ let read_tokens = (~root, tokens: Segment.t): option(Segment.t) => {
       let token = Tile.token(t, Tile.l_shard(t));
       let is_it = shard =>
         String.equal(Tile.token(shard, Tile.l_shard(shard)), token);
-      /* A delimiter of a form that stands at `place` */
-      let next = (shard: Tile.t, place, around) => {
+      /* The delimiter, the place of its form, and what is waiting around that */
+      let taken =
+        switch (waiting) {
+        | [([first, ..._], outside), ...around] when is_it(first) =>
+          Some((first, outside, around))
+        /* Typed, it goes to that form, and leaves out what is waiting before. */
+        | _
+            when
+              !can_start(token)
+              && List.exists(waiting, ~f=((missing, _)) =>
+                   List.exists(missing, ~f=is_it)
+                 ) =>
+          None
+        | _ =>
+          let (sort, label) =
+            switch (Form.Expansion.typed(place, token)) {
+            | (sort, label, Left) => (sort, label)
+            /* Between members a `;` is not the one of an expression, though a
+               definition's body is right before it (Expansion.effective_sort). */
+            | (sort, _, Right) when String.equal(token, ";") => (
+                sort,
+                [token],
+              )
+            | (_, _, Right) => (place.local, [token])
+            };
+          /* A label can have several forms of one sort: then what was there is the
+             better guess. In another place it is another form, as a module's `{`
+             in a type. */
+          let t =
+            if (Sort.equal(sort, t.sort)
+                && List.equal(String.equal, label, Tile.label(t))) {
+              t;
+            } else {
+              let (form, sort) = Form.classify_label(sort, label);
+              {
+                ...t,
+                form,
+                sort,
+                shards: [0],
+              };
+            };
+          Some((t, place, waiting));
+        };
+      /* Not a function that calls `go`: that would take a frame for each token. */
+      switch (taken) {
+      | None => None
+      | Some((shard, place, around)) =>
         let acc = [Piece.Tile(shard), ...acc];
         Tile.has_end(Right, shard)
           ? go(around, after(place, shard), acc, tl)
@@ -987,47 +1032,6 @@ let read_tokens = (~root, tokens: Segment.t): option(Segment.t) => {
               acc,
               tl,
             );
-      };
-      switch (waiting) {
-      | [([first, ..._], outside), ...around] when is_it(first) =>
-        next(first, outside, around)
-      /* Typed, it goes to that form, and leaves out what is waiting before. */
-      | _
-          when
-            !can_start(token)
-            && List.exists(waiting, ~f=((missing, _)) =>
-                 List.exists(missing, ~f=is_it)
-               ) =>
-        None
-      | _ =>
-        let (sort, label) =
-          switch (Form.Expansion.typed(place, token)) {
-          | (sort, label, Left) => (sort, label)
-          /* Between members a `;` is not the one of an expression, though a
-             definition's body is right before it (Expansion.effective_sort). */
-          | (sort, _, Right) when String.equal(token, ";") => (
-              sort,
-              [token],
-            )
-          | (_, _, Right) => (place.local, [token])
-          };
-        /* A label can have several forms of one sort: then what was there is the
-           better guess. In another place it is another form, as a module's `{`
-           in a type. */
-        let t =
-          if (Sort.equal(sort, t.sort)
-              && List.equal(String.equal, label, Tile.label(t))) {
-            t;
-          } else {
-            let (form, sort) = Form.classify_label(sort, label);
-            {
-              ...t,
-              form,
-              sort,
-              shards: [0],
-            };
-          };
-        next(t, place, waiting);
       };
     };
   let place: Form.Expansion.place = {
@@ -1168,20 +1172,20 @@ let differences = (a: Segment.t, b: Segment.t) => {
       |> List.concat;
     Direction.equal(d, Left) ? items : List.rev(items);
   };
-  /* From the `d` side, where the items of both start */
-  let rec skip_common = (~last=None, d, a, b) => {
-    let skip = (item, a, b) => skip_common(~last=Some(item), d, a, b);
+  /* From the `d` side, where the items of both start. No helper calls this, which
+     would take a frame for each item. */
+  let rec skip_common = (~last=None, d, a, b) =>
     switch (a, b) {
     | ([Whole(Grout(_)), ...a], b)
     | (a, [Whole(Grout(_)), ...b]) => skip_common(~last, d, a, b)
     | ([Whole(p) as item, ...a], [Whole(p'), ...b]) when phys_equal(p, p') =>
-      skip(item, a, b)
+      skip_common(~last=Some(item), d, a, b)
     | ([Whole(Secondary(s)) as item, ...a], [Whole(Secondary(s')), ...b])
         when s.content == s'.content =>
-      skip(item, a, b)
+      skip_common(~last=Some(item), d, a, b)
     | ([Token(t) as item, ...a], [Token(t'), ...b])
         when String.equal(t, t') =>
-      skip(item, a, b)
+      skip_common(~last=Some(item), d, a, b)
     | ([Whole(Tile(t)), ...a], [Whole(Tile(t')), ...b]) =>
       skip_common(~last, d, opened(d, t) @ a, opened(d, t') @ b)
     | ([Whole(Tile(t)), ...a], [_, ..._]) =>
@@ -1190,7 +1194,6 @@ let differences = (a: Segment.t, b: Segment.t) => {
       skip_common(~last, d, a, opened(d, t) @ b)
     | _ => (last, a, b)
     };
-  };
   let items = List.map(~f=p => Whole(p));
   let (before, a, b) = skip_common(Left, items(a), items(b));
   let (after, a, b) = skip_common(Right, List.rev(a), List.rev(b));
