@@ -3,6 +3,7 @@
 // the report steps in .github/workflows/ expect.
 //
 //   node merge_junit.js OUT DIR EXIT_CODE...
+//   node merge_junit.js OUT DIR --ci SHARD_COUNT
 //   node merge_junit.js OUT DIR --stopped
 //
 // Shard i ended with the i-th exit code and left DIR/i.log, DIR/i.xml and
@@ -11,6 +12,9 @@
 // Prints the totals and the name of each failed test. If no shard crashed but
 // no test ran, the exit code is 1 too and there is no OUT: one left by an
 // earlier run is removed.
+//
+// --ci expects every shard of the matrix, including its exit code in DIR/i.exit.
+// A missing machine must fail the check even if all surviving shards passed.
 //
 // --stopped is for a run that was killed before it could merge: the shards are
 // those with a log in DIR, and one failing entry stands for all that had not
@@ -159,7 +163,17 @@ function reportLaws(parts) {
 }
 
 function main([out, dir, ...codes]) {
-  const stopped = codes[0] === '--stopped';
+  const ci = codes[0] === '--ci';
+  if (ci) {
+    if (codes.length !== 2 || !/^[1-9][0-9]*$/.test(codes[1])) {
+      throw new Error('--ci needs the total number of shards');
+    }
+    codes = Array.from({ length: Number(codes[1]) }, (_, i) => {
+      const file = path.join(dir, `${i}.exit`);
+      return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : 'missing';
+    });
+  }
+  const stopped = !ci && codes[0] === '--stopped';
   if (stopped) {
     codes = fs.readdirSync(dir).filter((file) => /^\d+\.log$/.test(file));
   }
@@ -170,6 +184,7 @@ function main([out, dir, ...codes]) {
   codes.forEach((code, i) => {
     const input = path.join(dir, `${i}.xml`);
     try {
+      if (ci && !/^\d+$/.test(code)) throw new Error('missing or invalid exit status');
       const report = parse(fs.readFileSync(input, 'utf8'));
       const laws = path.join(dir, `${i}.laws`);
       parts.push(...JSON.parse(fs.readFileSync(laws, 'utf8')));
@@ -189,7 +204,9 @@ function main([out, dir, ...codes]) {
   const failures = reportLaws(parts);
   reports.push(...failures);
   fs.writeFileSync(out, merge([...reports, ...entries]).xml);
-  return summarize(reports, missing, codes) || Number(failures.length > 0);
+  const failed = ci && (codes.some(code => code !== '0') ||
+    reports.some(({ counts }) => counts.failures || counts.errors));
+  return summarize(reports, missing, codes) || Number(failed || failures.length > 0);
 }
 
 function summarize(reports, missing, codes) {
