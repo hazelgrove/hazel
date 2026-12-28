@@ -1308,6 +1308,36 @@ let only_value_probes_select_law =
     },
   );
 
+/* There are n + 1 calls to f and one to g. Looking for one pin
+   halfway down f must not compare its entire stack at each call. */
+let check_pin_work = (n, ()) => {
+  let code =
+    Printf.sprintf(
+      "let f(n) =\nif n <= 0 then 0 else f(n - 1)\nin\nlet g(y) =\nlet b = y + 10 in\nb * 3\nin\nlet r = f(%d) in\nlet s = g(1) in\nr + s",
+      n,
+    );
+  let t = At_caret.in_f(~row=1, code);
+  let samples =
+    samples_of(Live.editor(t), probe_on_row(Live.editor(t), 1));
+  let deep = enclosing_call(List.nth_exn(samples, n / 2));
+  let in_g = t |> At_caret.pin(deep) |> At_caret.move(4, 5);
+  let before = EvaluatorState.pin_comparisons^;
+  let in_g = At_caret.finish(in_g);
+  let comparisons = EvaluatorState.pin_comparisons^ - before;
+  At_caret.has_pin("deep recursion pinned in g", Some(deep), in_g);
+  check(
+    bool,
+    Printf.sprintf(
+      "%d comparisons for %d frames in %d calls",
+      comparisons,
+      List.length(deep),
+      n + 2,
+    ),
+    true,
+    comparisons >= List.length(deep) && comparisons <= n + 2,
+  );
+};
+
 let tests = (
   "Evaluator.ProbeFocus",
   [
@@ -3763,47 +3793,7 @@ classify(5)|},
     test_case(
       "Pin checking does not grow quadratically with recursion depth",
       `Slow,
-      () => {
-        let code = "let f(n) =\nif n <= 0 then 0 else f(n - 1)\nin\nlet g(y) =\nlet b = y + 10 in\nb * 3\nin\nlet r = f(2000) in\nlet s = g(1) in\nr + s";
-        let t = At_caret.in_f(~row=1, code);
-        let samples =
-          samples_of(Live.editor(t), probe_on_row(Live.editor(t), 1));
-        let deep = enclosing_call(List.nth_exn(samples, 1000));
-        let in_g = t |> At_caret.pin(deep) |> At_caret.move(4, 5);
-        let req = last_request(~queued=in_g.queued);
-        let no_pin_info = {
-          ...req.eval_info_map,
-          pinned: None,
-        };
-        let time_eval = eval_info => {
-          let t0 = Stdlib.Sys.time();
-          ignore(
-            Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, req.expr),
-          );
-          Stdlib.Sys.time() -. t0;
-        };
-        /* In turn, and the fastest of each: in a process that has run many
-         * tests, one garbage collection takes longer than an evaluation. */
-        let times =
-          List.init(7, ~f=_ =>
-            (time_eval(no_pin_info), time_eval(req.eval_info_map))
-          );
-        let fastest = ts => List.fold(ts, ~init=Float.infinity, ~f=Float.min);
-        let t_nopin = fastest(List.map(times, ~f=fst));
-        let t_pinned = fastest(List.map(times, ~f=snd));
-        let in_g = At_caret.finish(in_g);
-        At_caret.has_pin("deep recursion pinned in g", Some(deep), in_g);
-        check(
-          bool,
-          Printf.sprintf(
-            "pinned eval (%.4fs) has minimal overhead over unpinned (%.4fs)",
-            t_pinned,
-            t_nopin,
-          ),
-          true,
-          Float.(t_pinned < 1.3 *. max(t_nopin, 0.01)),
-        );
-      },
+      check_pin_work(2000),
     ),
     test_case(
       "An arrow goes from ⊖ where a click does, and else along the line",
@@ -5372,5 +5362,6 @@ run(early, [30, 40, 50])|},
       )
     ),
   ]
-  @ only_value_probes_select_law,
+  @ only_value_probes_select_law
+  @ [test_case("pin in a short recursion", `Quick, check_pin_work(4))],
 );

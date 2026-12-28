@@ -626,7 +626,7 @@ let hosted_exp = (e: Exp.t): Any.t =>
 /* The items of a signature's body. A stray form was in a hole with its ids
  * (hosted_exp), as an item; flatten_sig puts it into one with an id of its
  * own, so the ids are the form's again. */
-let split_sig = (body: Sig.t): list(Sig.t) => {
+let split_sig = (body: Sig.t) => {
   let items = flatten_sig(body);
   List.iter(items, ~f=item =>
     switch (item.term) {
@@ -647,7 +647,11 @@ let split_sig = (body: Sig.t): list(Sig.t) => {
     | Invalid(_) => ()
     }
   );
-  items;
+  /* The braces adopt exactly the separators that flatten_sig removes.
+     A sequence can include a stray expression beside a declaration,
+     as in `:{x\nlet y}`. The missing separator then belongs to the
+     braces too, so its mask survives. */
+  (items, sig_sequence(body) ? body.annotation.ids : []);
 };
 
 /* Track IDs that are "adopted" from inner terms into outer multi-tile forms.
@@ -1624,11 +1628,9 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         /* A signature's braces where an expression goes (`1 : w { x } + 2`):
            each item is one of the module, as a hole; see the cross-sort parens
            case, and the module's above for the ids of the `;`s. */
-        let items =
-          List.map(split_sig(body), ~f=s => cross_sort_item(Sig(s)));
-        let ids = sig_sequence(body) ? body.annotation.ids : [];
+        let (items, ids) = split_sig(body);
         adopted_ids := ids @ adopted_ids^;
-        (Module(items), ids);
+        (Module(List.map(items, ~f=s => cross_sort_item(Sig(s)))), ids);
       | (F(Compound(Parens)), [Exp(body)]) => ret(Parens(body))
       | (F(Compound(Parens)), [kid]) =>
         /* A cross-sort kid (orphan-closer completion) parses at the
@@ -2105,25 +2107,9 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, (F(Compound(ModBody)), [Sig(body)]))], []) =>
-      /* SigBody: parse signature body, similar to ModBody in exp_term */
-      switch (body.term) {
-      /* A sequence's ids are its `;`s, which the signature prints. A
-         body that is one hole (an operator's, or a stranded
-         expression's) keeps its ids for itself. */
-      | MultiHole(kids)
-          when
-            Option.is_none(body.annotation.lexeme)
-            && List.for_all(kids, ~f=kid => Option.is_some(Any.is_sig(kid))) =>
-        let ids = body.annotation.ids;
-        adopted_ids := ids @ adopted_ids^;
-        (Sig(Open(split_sig(body))), ids);
-      | MultiHole(_) => ret(Sig(Open(split_sig(body))))
-      | SigLet(_)
-      | SigType(_)
-      | SigModule(_)
-      | Invalid(_)
-      | EmptyHole => ret(Sig(Open([body])))
-      }
+      let (items, ids) = split_sig(body);
+      adopted_ids := ids @ adopted_ids^;
+      (Sig(Open(items)), ids);
     | ([(_id, tile)], []) =>
       /* Atomic type spellings (base atoms, Void, Drv quote types):
        * table-driven via BaseAtom (see Language.BaseAtom.table) */

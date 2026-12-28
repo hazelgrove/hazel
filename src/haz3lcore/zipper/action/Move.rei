@@ -14,6 +14,8 @@ let jump_to_side_of_id:
 type inner_locator =
   | Shard(Util.Id.t, int)
   | SecondaryId(Util.Id.t);
+/* Just before the named delimiter, including one enclosing the caret. */
+let jump_to_shard: (Zipper.t, Util.Id.t, int) => option(Zipper.t);
 let inner_locator_of_piece: option(Piece.t) => option(inner_locator);
 let canonicalize_inner_unselect:
   (~locator: option(inner_locator), ~target_caret: CaretBase.t, Zipper.t) =>
