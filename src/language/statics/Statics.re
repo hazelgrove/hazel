@@ -3767,7 +3767,6 @@ and uexp_to_info_map_core =
       let (module_elab, path) =
         ModuleHelpers.module_elab(
           ~module_exp_id=Exp.rep_id(uexp),
-          m,
           expanded_elab,
         );
       let add = (~mark_mismatch) =>
@@ -3869,7 +3868,7 @@ and uexp_to_info_map_core =
         | _ => m
         };
       add(
-        ~elab_term=ModuleHelpers.moduleexp_elab(m, expanded_elab),
+        ~elab_term=ModuleHelpers.moduleexp_elab(expanded_elab),
         ~elab_syn_ty=expanded_info.elab_syn_ty,
         ~syn_ty=expanded_info.syn_ty,
         ~marks=[],
