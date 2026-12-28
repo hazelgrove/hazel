@@ -4,7 +4,8 @@ module Map = StaticsBase.Map;
 module Info = StaticsBase.Info;
 
 /* The first label a tuple has of each name. A later one of the name repeats it.
-   The first has the label's place in the tuple, so the later ones are marked. */
+   Which of them is first only says which are marked: none has the label's place
+   in the tuple (TupleEntry.take_repeated_labels). */
 type first_labels = String.Map.t(Label.t);
 let no_labels: first_labels = String.Map.empty;
 let first_of_labels = (labels: list(Label.t)): first_labels =>
@@ -667,8 +668,7 @@ let named_labels_parts =
    own label. None when either is not a tuple, or is the empty one, or their
    sizes agree and no label is missing: the types say more. No label is
    missing when either has a label hole, as it could be any of them. The
-   tuple's size is `written_size` if it is given, as syn leaves out repeated
-   labels. */
+   tuple's size is `written_size` if it is given. */
 let shape_mismatch_message =
     (~written_size=?, ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t)
     : option(list(Message.part)) => {
@@ -836,9 +836,8 @@ let hidden_label_message =
 /* Whether the labels a tuple repeats say all there is to say about why it
    does not fit `ana`: ana is a tuple type of a size the tuple has, counting
    all of its entries, as many as are `written`, or only some or none of those
-   that repeat a label, which leaves out all but the `distinct` ones its type
-   has. A tuple of any other size is the wrong size whatever its labels
-   are. */
+   that repeat a label, which leaves out all but the `distinct` ones. A tuple of
+   any other size is the wrong size whatever its labels are. */
 let repeats_explain_misfit =
     (ctx: Ctx.t, ~ana: Typ.t, ~written: int, ~distinct: int): bool =>
   distinct < written
@@ -994,14 +993,14 @@ let ascribe_partial_application =
 
 /* Match a tuple's entries with the tuple type `ana` it is expected to be:
    each entry in the order it was matched in, with the label it is inferred to
-   have, if any, and the entries' expected types in that order.
+   have, if any, and the entries' expected types in that order. The entries are
+   to be without repeated labels (TupleEntry.take_repeated_labels).
 
-   An entry whose label ana does not have (it is not among expected_labels),
-   or that repeats an earlier entry's where ana is a tuple type, is marked on
-   its label (check_label) and expects nothing. If the tuple fits ana once
-   those entries are left out, the rest are matched without them, so each is
-   still checked against its own type, though the tuple is still too long. If
-   they fit by position with their labels set aside, where no label is
+   An entry whose label ana does not have (it is not among expected_labels) is
+   marked on its label (check_label) and expects nothing. If the tuple fits ana
+   once those entries are left out, the rest are matched without them, so each
+   is still checked against its own type, though the tuple is still too long.
+   If they fit by position with their labels set aside, where no label is
    expected, their labels are all that is wrong with the tuple, and the third
    result says so. A single entry's label, unexpected or malformed, is always
    all that is wrong: its mark says which label is expected, if any. */
@@ -1017,30 +1016,21 @@ let match_entries =
         list(TupleEntry.t(Typ.t)),
         bool,
       ) => {
-  let first_labels =
-    Option.is_some(product_labels(ctx, ana))
-      ? first_labels(entries) : no_labels;
   let unexpected = (entry: TupleEntry.t('e)) =>
     switch (entry) {
     | Labeled(_, l, _) =>
-      !List.is_empty(check_label(~expected_labels, ~first_labels, l))
+      !
+        List.is_empty(
+          check_label(~expected_labels, ~first_labels=no_labels, l),
+        )
     | Unlabeled(_) => false
-    };
-  /* What an entry is matched by. A repeated label is matched like one that
-     ana does not have, so that it takes no other entry's place: as a name no
-     label has. */
-  let claim = (entry: TupleEntry.t('e)): TupleEntry.claim =>
-    switch (entry) {
-    | Labeled(eq, l, _) when is_repeated(first_labels, l) =>
-      Written(eq, Label.temp(Label("")))
-    | Labeled(_)
-    | Unlabeled(_) => TupleEntry.term_claim(entry)
     };
   let nothing_expected = Grammar.Unlabeled(Unknown(Internal) |> Typ.temp);
   /* An unlabeled entry matched to a labeled field records the label it is
      inferred to have. */
   let match_with_ana = entries => {
-    let (entries, tys) = MatchedTyp.prod_strict(ctx, entries, claim, ana);
+    let (entries, tys) =
+      MatchedTyp.prod_strict(ctx, entries, TupleEntry.term_claim, ana);
     let unnamed = List.map(~f=entry => (None: option(string), entry));
     switch (tys) {
     | None => (unnamed(entries), None)

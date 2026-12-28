@@ -217,7 +217,7 @@ let rec misfits =
           ctx,
           ~expected_labels,
           ana,
-          entries,
+          TupleEntry.take_repeated_labels(entries),
         );
       let repeats_only =
         LabeledTupleStaticsHelpers.(
@@ -230,7 +230,7 @@ let rec misfits =
         );
       let parts =
         List.map2_exn(matched, tys, ~f=((_, entry), ty) =>
-          go(TupleEntry.value(entry), TupleEntry.value(ty))
+          go(snd(TupleEntry.value(entry)), TupleEntry.value(ty))
         );
       if (labels_only || repeats_only) {
         Some(all(~labels=unexpected, parts));
