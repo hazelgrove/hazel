@@ -4,11 +4,7 @@ open Haz3lcore;
    - a caret inside a token lies inside one that is there;
    - deleting a selection gives the same text by every key, as it deletes
      exactly the selection;
-   - only backspace right after a projector takes it away.
-
-   Known faults that this leaves out:
-   - Backspace by word inside the token after a projector takes the projector:
-     see keeps_projector. */
+   - only backspace right after a projector takes it away. */
 
 let programs = [|
   "let abx = 1 in 22 + abx",
@@ -80,18 +76,14 @@ let faults = (z: Zipper.t): list(string) => {
     } else {
       [];
     };
-  /* What is no backspace right after the projector. Backspace by word inside a
-     token is left out, see above. */
+  /* Only a caret at the left edge can be immediately after a projector. */
   let keeps_projector: list(Action.t) =
     if (selected) {
       selection_deletions;
+    } else if (Option.is_some(inner_caret(z))) {
+      Test_RoundtripFuzz.(deletions(Left) @ deletions(Right));
     } else {
-      Option.is_some(inner_caret(z))
-        ? [
-          Destruct(Local(Left, ByChar)),
-          ...Test_RoundtripFuzz.deletions(Right),
-        ]
-        : Test_RoundtripFuzz.deletions(Right);
+      Test_RoundtripFuzz.deletions(Right);
     };
   let projector_faults =
     switch (List.last(fst(z.relatives.siblings))) {
@@ -368,6 +360,18 @@ let delete_in_keyword = () =>
     },
   );
 
+/* Backspace by word inside an operator must leave the preceding fold intact. */
+let word_after_fold = () => {
+  let z = Test_Editing.parse_with_caret("^^fold(t)&¦&");
+  let projectors = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).projectors;
+  let id = List.hd_exn(Id.Map.keys(projectors(z)));
+  Alcotest.(check(option(int), "inside &&", Some(0), inner_caret(z)));
+  let after = Test_Editing.perform(z, [Destruct(Local(Left, ByToken))]);
+  Alcotest.(
+    check(bool, "keep the fold", true, Id.Map.mem(projectors(after), id))
+  );
+};
+
 let tests = (
   "Editing.Selections",
   [
@@ -400,6 +404,11 @@ let tests = (
     ...law
        @ select_all_law
        @ [
+         Alcotest.test_case(
+           "word Backspace inside the token after a fold",
+           `Quick,
+           word_after_fold,
+         ),
          Alcotest.test_case(
            "delete a selected letter of a keyword",
            `Quick,
