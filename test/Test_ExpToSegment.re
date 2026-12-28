@@ -458,7 +458,7 @@ let tests = (
       check(
         string,
         "no `type T`, no `: T`, no braces",
-        "fun y:(?) -> (let x = y in (x=x))",
+        "fun y:? -> (let x = y in (x=x))",
         shown_result("fun y -> { type T = Int; let x : T = y }"),
       )
     ),
