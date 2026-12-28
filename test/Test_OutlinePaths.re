@@ -392,6 +392,48 @@ let unfinished = () => {
   );
 };
 
+/* Erase both delimiters. The result row must jump to a written piece
+   even when the parser supplies an entire surrounding case. */
+let bare_rule = () => {
+  let seg = without_case("case 0 | _ => 0 end¦");
+  check(
+    string,
+    "only the rule remains",
+    "0 | _ => 0",
+    String.strip(Printer.of_segment(~holes="", seg)),
+  );
+  let rows = build(create(), seg);
+  check(string, "still a result", "result", show(rows));
+  let i = List.find_exn(seg, ~f=p => !Segment.skip_secondary_and_grout(p));
+  check(
+    bool,
+    "jump to the written scrutinee",
+    true,
+    Id.equal(Piece.id(i), List.hd_exn(rows).id),
+  );
+  check(bool, "the jump marks the row", true, check_locations(seg));
+};
+
+/* Every parsed item is still reachable, whether the missing delimiters
+   were left out when typing or erased afterwards. */
+let broken_locations =
+  Test_CompletionLaw.holds(
+    ~quick=1,
+    ~count=200,
+    ~differs=
+      (~root, seed) => {
+        module B = Test_CompletionLaw.Broken;
+        let (tokens, gone) = B.source(~root, seed);
+        let text = B.text(~without=gone, tokens);
+        let typed = Test_CompletionLaw.typed(~root, text);
+        let deleted = B.deleted(~root, tokens, gone);
+        check(bool, "typed", true, check_locations(~root, typed));
+        check(bool, "deleted", true, check_locations(~root, deleted));
+        None;
+      },
+    "written jumps with delimiters missing",
+  );
+
 let tests = (
   "Outline",
   [
@@ -411,5 +453,7 @@ let tests = (
   @ kept(~root=Exp)
   @ kept(~root=Mod)
   @ [test_case("the last member and a change of root", `Quick, at_members)]
-  @ [test_case("unfinished member", `Quick, unfinished)],
+  @ [test_case("unfinished member", `Quick, unfinished)]
+  @ [test_case("reach a result without case or end", `Quick, bare_rule)]
+  @ broken_locations,
 );
