@@ -519,6 +519,14 @@ let settled_cases = {
       typed("t"),
       "module M : { module N : { type T=?; let x : T  let? } }=?in?",
     ),
+    case(
+      "a semicolon ends a member name but leaves its if open",
+      Mod,
+      "let if;1\n",
+      (1, 0),
+      typed("t"),
+      "let?= if?;1 \ntthen?else?",
+    ),
   ];
 };
 

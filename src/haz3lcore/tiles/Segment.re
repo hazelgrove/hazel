@@ -1378,8 +1378,9 @@ let remold_after = (~owed, pre: t, seg: t, s: Sort.t): t => {
       | Projector(_) => expected
       }
     );
+  let member = last_ended_name(pre, seg);
   let (pre, shape, s, owed) =
-    switch (last_ended_name(pre, seg)) {
+    switch (member) {
     /* Keep the head in the walk, which finds the end of its name. */
     | Some((outside, head, after)) => (
         [Piece.Tile(head), ...after],
@@ -1425,8 +1426,9 @@ let remold_after = (~owed, pre: t, seg: t, s: Sort.t): t => {
     };
   let (before, from) = List.split_n(pre, restart(0, 0, pre));
   let shape = shape_affix(Left, before, shape);
-  /* Before the restart every tile in this run is closed. Only the
-     indentation at its end still matters to a fresh-line prefix. */
+  /* Only an ended name keeps open tiles in the skipped prefix. In
+     [let if;1] the next line still owes the [if] its [then] and [else]. */
+  let owed = Option.is_some(member) ? owed_after(~owed, before) : owed;
   let rec line_start = ps =>
     switch (ps) {
     | [] => false
