@@ -753,6 +753,88 @@ let bound_number = "case option_bind(Some(3), fun (x : Int) -> Some(x + 1)) | No
    use the string as a number, a Bool or a function without a static error. */
 let bound_string = {|case option_bind((Some(1) : Option(Int)), fun (x : Int) -> (Some("s") : Option(String))) | None => |};
 
+/* Present proposed stopping places to the judge without running them.
+   A hole elsewhere cannot explain a reducible sibling or an invented error. */
+let expect_stop = (msg, expected, e) =>
+  Alcotest.(check(bool))(
+    msg,
+    expected,
+    switch (Final.classify(Statics.Map.empty, e)) {
+    | Value
+    | Indeterminate(_) => true
+    | Unexplained(_) => false
+    },
+  );
+
+let operations = () => {
+  let n = i => Exp.temp(Atom(Int(Bigint.of_int(i))));
+  let div = b => Exp.temp(BinOp(Int(Divide), n(8), n(b)));
+  let error = (e, err) => Exp.temp(DynamicErrorHole(e, err));
+  let parse = s =>
+    Exp.temp(
+      Ap(
+        Forward,
+        Exp.temp(BuiltinFun("int_of_string")),
+        Exp.temp(Atom(String(s))),
+      ),
+    );
+  expect_stop("a partial conversion", true, parse("not a number"));
+  expect_stop("a defined conversion", false, parse("34"));
+  expect_stop("an operation still to perform", false, div(0));
+  expect_stop("the right error", true, error(div(0), DivideByZero));
+  expect_stop("the wrong error", false, error(div(0), NegativeExponent));
+  expect_stop("no error", false, error(div(2), DivideByZero));
+  expect_stop(
+    "numbers compare",
+    false,
+    Exp.temp(BinOp(Poly(Equals), n(1), n(2))),
+  );
+  expect_stop(
+    "a strict sibling",
+    false,
+    Exp.temp(Tuple([Unlabeled(Exp.temp(EmptyHole)), Unlabeled(div(2))])),
+  );
+};
+
+let observations = () => {
+  let one = Exp.temp(Atom(Int(Bigint.one)));
+  let hole = Exp.temp(EmptyHole);
+  let wild = Pat.fresh(Wild);
+  let lit = Pat.fresh(Atom(Int(Bigint.one)));
+  let pair = (x, y) => Exp.temp(Tuple([Unlabeled(x), Unlabeled(y)]));
+  let bind = (p, v) => Exp.temp(Let(p, v, one));
+  let cast = (v, t) => Exp.temp(Asc(v, Typ.temp(t)));
+  let labeled = (n, x) => TupleEntry.labeled(n, x);
+  let ab = Exp.temp(Tuple([labeled("a", one), labeled("b", hole)]));
+  let ba = Pat.fresh(Tuple([labeled("b", wild), labeled("a", lit)]));
+  expect_stop("a wildcard needs no observation", false, bind(wild, hole));
+  expect_stop("a literal needs an atom", true, bind(lit, hole));
+  expect_stop(
+    "a literal mismatch needs a coverage error",
+    false,
+    bind(lit, Exp.temp(Atom(Int(Bigint.zero)))),
+  );
+  expect_stop("a tuple can be matched by name", false, bind(ba, ab));
+  expect_stop("a successful cast", false, cast(one, Atom(Int)));
+  expect_stop("a failed cast", true, cast(one, Atom(Bool)));
+  expect_stop(
+    "casts should reach both fields",
+    false,
+    cast(
+      pair(hole, one),
+      Prod([Unlabeled(Types.unknown), Unlabeled(Types.unknown)]),
+    ),
+  );
+  expect_stop(
+    "a missing label needs a cast or a mark",
+    false,
+    bind(
+      Pat.fresh(Tuple([labeled("a", wild), Unlabeled(wild)])),
+      pair(one, one),
+    ),
+  );
+};
+
 let tests = (
   "TypeSafety",
   [
@@ -940,6 +1022,16 @@ let tests = (
     holds_of("let (a=x,y):? = (1,2) in 0"),
     holds_of("let ((a=x,y):?) = (a=1,2) in x"),
     holds_of("let (a=x,y):(?,?) = (_=1,2) in 0"),
+    Alcotest.test_case(
+      "evidence for a partial operation",
+      `Quick,
+      operations,
+    ),
+    Alcotest.test_case(
+      "observations through patterns and casts",
+      `Quick,
+      observations,
+    ),
     ...List.append(law(~original=true), law(~original=false)),
   ],
 );

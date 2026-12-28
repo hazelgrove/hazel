@@ -30,95 +30,6 @@ let both = (left, right) =>
   };
 let failed = Some(Failed_cast);
 
-let typ = v =>
-  Types.type_of(
-    ~stage=Residual,
-    ~at=(_, _) => (),
-    Lazy.force(Types.builtins),
-    v,
-  );
-let incompatible = (d, target) =>
-  Option.exists(typ(d), ~f=t => !Typ.is_consistent(Ctx.empty, t, target));
-
-/* A conversion such as int_of_string("a") has no value exactly where
-   the primitive's domain excludes its argument. */
-let outside_domain = (name, arg: Exp.t) =>
-  switch (
-    List.Assoc.find(
-      Atom.converter_builtins @ Operators.builtins,
-      name,
-      ~equal=String.equal,
-    ),
-    arg.term,
-  ) {
-  | (Some(OneFun(k, _, f)), Atom(x)) =>
-    Option.exists(Atom.unbox(k, x), ~f=x => Result.is_error(f(x)))
-  | (
-      Some(TwoFun(k, l, _, f)),
-      Tuple([
-        Unlabeled({ term: Atom(x), _ }),
-        Unlabeled({ term: Atom(y), _ }),
-      ]),
-    ) =>
-    Option.exists(Atom.unbox(k, x), ~f=x =>
-      Option.exists(Atom.unbox(l, y), ~f=y => Result.is_error(f(x, y)))
-    )
-  /* Only the unary and binary atom primitives above can report
-     a domain error on these arguments. */
-  | _ => false
-  };
-
-/* The arrow of a tuple builtin can ask for ? and still require a
-   tuple or particular labels at run time. Check the unboxing demand. */
-let missing_field = (name, v: Exp.t) =>
-  Option.exists(Types.custom_builtin(name), ~f=((kind, _)) =>
-    switch (kind, v.term) {
-    | (ToLvs, Tuple(es)) =>
-      List.exists(es, ~f=e => Option.is_none(TupleEntry.known_label_name(e)))
-    | (OmitAllLabels, Tuple(_)) => false
-    | (
-        GroupByLabel,
-        Tuple([
-          Unlabeled({ term: ListLit((rows, _)), _ }),
-          Unlabeled({ term: LabelLit(label), _ }),
-        ]),
-      ) =>
-      List.exists(rows, ~f=row =>
-        switch (Unboxing.unbox(TupleElementPivot(label), row)) {
-        | Matches(_) => false
-        | DoesNotMatch
-        | IndetMatch => true
-        }
-      )
-    | (
-        SelectLabels | ProjectLabels | OmitLabels,
-        Tuple([Unlabeled(t), lab, ...labs]),
-      ) =>
-      Poly.equal(kind, OmitLabels)
-      && (
-        switch (t.term) {
-        | Tuple(_) => false
-        /* omit_labels requires a tuple. */
-        | _ => true
-        }
-      )
-      || List.exists(
-           [lab, ...labs],
-           ~f=
-             fun
-             | Unlabeled({ term: LabelLit(_), _ }) => false
-             /* Every requested label must be a bare label literal. */
-             | _ => true,
-         )
-    | (
-        ToLvs | OmitAllLabels | GroupByLabel | SelectLabels | ProjectLabels |
-        OmitLabels,
-        _,
-      ) =>
-      true
-    }
-  );
-
 let has_mark = (info, f) =>
   List.exists(Statics.Map.error_ids(info), ~f=id =>
     List.exists(Info.marks_of(Id.Map.find_exn(info, id)), ~f)
@@ -143,14 +54,16 @@ let marked = (info: Statics.Map.t, ps) =>
         );
       switch (Statics.Map.lookup_exp(id, info)) {
       | Some({ elab_term, _ }) =>
-        switch (elab_term.term) {
-        | Let(p, _, _)
-        | Fun(p, _, _, _)
-        | Theorem(p, _, _) => same([p])
-        | Match(_, rs) => same(List.map(rs, ~f=fst))
-        /* No other expression binds a pattern checked here. */
-        | _ => false
-        }
+        List.exists(Info.marks_of(item), ~f=mark =>
+          switch (mark, elab_term.term) {
+          | (InexhaustiveMatch(_), Let(p, _, _) | Fun(p, _, _, _))
+          | (BadTheorem(_), Theorem(p, _, _)) => same([p])
+          | (InexhaustiveMatch(_), Match(_, rs)) =>
+            same(List.map(rs, ~f=fst))
+          /* An unrelated error on the same expression cannot explain a stop. */
+          | _ => false
+          }
+        )
       | None => List.exists([id, ...Info.ancestors_of(item)], ~f=on_pattern)
       };
     },
@@ -174,93 +87,171 @@ let marked_projection = (info, name) =>
     }
   );
 
-let rec callable = (d: Exp.t) =>
-  switch (d.term) {
+let arrow = t =>
+  switch (Types.head(t)) {
+  | Arrow(_) => true
+  /* Only an arrow takes a value argument. */
+  | _ => false
+  };
+
+let rec callable = (v: Exp.t) =>
+  switch (v.term) {
   | Fun(_)
   | BuiltinFun(_)
   | DeferredAp(_) => true
-  | Constructor(_) =>
-    Option.exists(DHExp.constructor_type(d), ~f=t => Typ.is_arrow(t))
-  | Asc(v, t) => Typ.is_arrow(t) && callable(v)
+  | Constructor(_, Some(Some(t))) => arrow(t)
+  | Asc(v, t) => arrow(t) && callable(v)
   /* No other value can take an argument. */
   | _ => false
   };
 
-/* A cast on a primitive, a partial application or a constructor can
-   wait for the argument. A lambda's cast goes into its body. */
-let cast = (e, v: Exp.t, t, reason) =>
-  switch (v.term, Types.head(t)) {
-  | (_, Unknown(_)) => raise(Not_final(e))
-  | (BuiltinFun(_) | DeferredAp(_) | Constructor(_) | Asc(_), Arrow(_))
-      when callable(v) => reason
-  | (Constructor(_) | Asc(_), Poly(_))
-      when Option.is_some(Ascriptions.cast_constructor(e)) => reason
-  | (ListLit(_) | Cons(_), List(_)) => raise(Not_final(e))
-  /* Even with a hole inside, a tuple cast must reach the fields
-     whenever the labels settle their positions. */
-  | (Tuple(es), Prod(ts)) =>
-    switch (
-      TupleEntry.line_up_all(
-        List.map(es, ~f=TupleEntry.value_claim),
-        List.map(ts, ~f=Typ.label_claim),
-      )
-    ) {
-    | Fit(_) => raise(Not_final(e))
-    | MayFit(_) => Some(Hole)
-    | Misfit =>
-      Option.is_some(
-        TupleEntry.in_order_of_names(
-          ~place=Typ.label_claim,
-          ~entry=TupleEntry.value_claim,
-          ts,
-          es,
-        ),
-      )
-        ? raise(Not_final(e)) : failed
+let accepts_binders = (p, q) =>
+  TPat.binds_any_number(p)
+  || TPat.binds_any_number(q)
+  || List.length(TPat.binders_of(p)) == List.length(TPat.binders_of(q));
+
+let rec parameters = (v: Exp.t) =>
+  switch (v.term) {
+  | TypFun(p, _, _)
+  | Constructor(_, Some(Some({ term: Poly(p, _), _ }))) => Some(p)
+  | Asc(v, t) =>
+    switch (Types.head(t), parameters(v)) {
+    | (Poly(q, _), Some(p)) when accepts_binders(p, q) =>
+      Some(TPat.binds_any_number(p) ? q : p)
+    /* A cast with incompatible arity stays stuck. */
+    | _ => None
     }
-  /* Every other cast must either propagate an indeterminacy,
-     fail on incompatible types or step. */
-  | _ when Option.is_some(reason) => reason
-  | _ when incompatible(v, t) => failed
-  | _ => raise(Not_final(e))
+  /* No other value takes types. */
+  | _ => None
   };
 
-/* Check the operation recorded inside an error hole. It was run
-   already, so its arguments must witness this very domain error. */
-let domain_error = (op: Exp.t, err) => {
-  let gives =
-    fun
-    | Error(why) => InvalidOperationError.equal(why, err)
-    | Ok(_) => false;
-  switch (op.term) {
-  | BinOp(op, { term: Atom(x), _ }, { term: Atom(y), _ }) =>
-    switch (Operators.semantics_of_bin_op(op)) {
-    | Defined(k, l, _, f) =>
-      Option.exists(Atom.unbox(k, x), ~f=x =>
-        Option.exists(Atom.unbox(l, y), ~f=y => gives(f(x, y)))
-      )
-    | DefinedPoly(_)
-    | Undefined(_) => false
-    }
-  | UnOp(op, { term: Atom(x), _ }) =>
-    switch (Operators.semantics_of_un_op(op)) {
-    | Defined(k, _, f) =>
-      Option.exists(Atom.unbox(k, x), ~f=x => gives(f(x)))
-    | Undefined(_) => false
-    }
-  | Ap(_, { term: BuiltinFun(name), _ }, v) =>
-    Option.exists(Util.VarMap.lookup(Builtins.forms_init, name), ~f=f =>
-      switch (f(v)) {
-      | Some({ term: DynamicErrorHole(_, why), _ }) =>
-        InvalidOperationError.equal(why, err)
-      /* Only an error hole with the same error is evidence. */
+/* A cast can put a value into one named field. An existing singleton
+   with the wrong label can only be the field when that field may itself
+   be a tuple. A recursive chain of labels with no end cannot be built. */
+let lifts = (v: Exp.t, inner) => {
+  let rec finite = (seen, t) =>
+    switch (Types.head(t)) {
+    | Prod([Labeled(_, { term: Label(_), _ }, child)]) =>
+      switch (Typ.recursive_head(t)) {
+      | Some(h) =>
+        !List.mem(seen, h, ~equal=Typ.fast_equal)
+        && finite([h, ...seen], child)
+      | None => finite(seen, child)
+      }
+    /* Only one named field continues the chain. */
+    | _ => true
+    };
+  let possible =
+    switch (v.term) {
+    | Tuple([_]) =>
+      switch (Types.head(inner)) {
+      | Prod(_)
+      | Unknown(_) => true
+      /* A tuple cannot provide this field. */
       | _ => false
       }
+    | Atom(_)
+    | DrvQuote(_)
+    | LabelLit(_)
+    | ProofObject(_)
+    | Fun(_)
+    | BuiltinFun(_)
+    | DeferredAp(_)
+    | TypFun(_)
+    | Tuple(_)
+    | ListLit(_)
+    | Cons(_)
+    | Constructor(_, Some(Some(_))) => true
+    | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, _) => arrow(t)
+    | Asc(_) => callable(v) || Option.is_some(parameters(v))
+    /* An indeterminate term may still turn out to have the label. */
+    | _ => false
+    };
+  possible && finite([], inner);
+};
+
+/* A cast on a primitive, a partial application or a constructor can
+   wait for the argument. On data of the requested shape it must step,
+   including when it has work to do inside the fields of a tuple. */
+let cast = (e, v: Exp.t, t, reason) => {
+  let steps = () => raise(Not_final(e));
+  let blocked = Option.first_some(reason, failed);
+  switch (v.term, Types.head(t)) {
+  | (_, Unknown(_)) => steps()
+  | (Fun(_), Arrow(_)) => steps()
+  | (BuiltinFun(_) | DeferredAp(_), Arrow(a, b))
+      when Typ.is_unknown(a) && Typ.is_unknown(b) =>
+    steps()
+  | (_, Arrow(_)) when callable(v) => reason
+  | (TypFun(p, _, _), Poly(q, _)) when accepts_binders(p, q) => steps()
+  | (_, Poly(_)) when Option.is_some(parameters(e)) => reason
+  | (ListLit(_) | Cons(_) | ListConcat(_), List(_)) => steps()
+  | (Tuple(es), Prod(ts)) =>
+    switch (FinalPattern.type_order(ts, es), ts) {
+    | (Ordered(_), _) => steps()
+    | (Undecided, _) => Some(Hole)
+    | (Different, [Labeled(_, { term: Label(_), _ }, inner)])
+        when lifts(v, inner) =>
+      steps()
+    | (Different, _) => blocked
+    }
+  | (_, Prod([Labeled(_, { term: Label(_), _ }, inner)]))
+      when lifts(v, inner) =>
+    steps()
+  | (Atom(a), Atom(cls)) when Atom.equal_cls(cls, Atom.cls_of_t(a)) =>
+    steps()
+  | (LabelLit(a), Label(b)) when String.equal(a, b) => steps()
+  | (DrvQuote(_, a), DrvQuoteTy(b)) when DrvSort.equal(a, b) => steps()
+  | (ProofObject(a), ProofOf(b))
+      when Exp.fast_equal_ignoring_list_types(a, b) =>
+    steps()
+  | (Constructor(_, Some(Some(s))), Sum(_))
+  | (
+      Ap(
+        _,
+        { term: Constructor(_, Some(Some({ term: Arrow(_, s), _ }))), _ },
+        _,
+      ),
+      Sum(_),
     )
-  /* Only primitive operations create dynamic error holes. */
+      when Typ.is_consistent(Ctx.empty, s, t) =>
+    steps()
+  | (If(_) | Match(_) | Let(_), _) => steps()
+  /* The outer shapes disagree, or the operand itself is indeterminate. */
+  | _ => blocked
+  };
+};
+
+/* One bare slot takes an argument on its own. Otherwise the argument
+   must supply one field per slot, including the named ones. */
+let supplies_slots = (es, arg: Exp.t) => {
+  let vacant = List.filter(es, ~f=e => Exp.is_deferral(TupleEntry.value(e)));
+  switch (vacant, arg.term) {
+  | ([Unlabeled(_)], _) => true
+  | (_, Tuple(vs)) => List.length(vacant) == List.length(vs)
+  /* A tuple was required. */
   | _ => false
   };
 };
+
+/* A label hole on this side could change the extension only by
+   acquiring a label on the other side that this side lacks. */
+let may_hide = (here, there) =>
+  List.exists(here, ~f=TupleEntry.label_unknown)
+  && List.exists(there, ~f=e =>
+       switch (TupleEntry.label_status(e)) {
+       | UnknownLabel => true
+       | Named(n) =>
+         !
+           List.exists(here, ~f=x =>
+             Option.exists(
+               TupleEntry.known_label_name(x),
+               ~f=String.equal(n),
+             )
+           )
+       | NoLabel => false
+       }
+     );
 
 let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
   let go = check(~probe=false, info);
@@ -281,18 +272,25 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
   let patterns = (ps, v, why) =>
     switch (
       List.find_map(ps, ~f=p =>
-        switch (PatternMatch.matches(Sample.no_targets, p, v).matches) {
-        | Matches(_) => Some(true)
-        | IndetMatch => Some(false)
-        | DoesNotMatch => None
+        switch (FinalPattern.observe(p, v)) {
+        | Select => Some(true)
+        | Blocked => Some(false)
+        | Next => None
         }
       )
     ) {
     | Some(true) => stuck()
-    /* A pattern tests the shape of the scrutinee. IndetMatch on
-       a value is a failed unboxing, including a cast on the pattern. */
+    /* An observation the scrutinee cannot supply, including through a
+       cast demanded by the pattern. */
     | Some(false) => Option.first_some(why, failed)
     | None => marked(info, ps) ? Some(Marked) : needs(why)
+    };
+  let operation = (why, demand: FinalOps.demand) =>
+    switch (why, demand) {
+    | (Some(_), _) => why
+    | (None, Ready) => stuck()
+    | (None, Wrong_shape) => failed
+    | (None, Undefined) => Some(Undefined_operation)
     };
   let bool = (v: Exp.t) =>
     switch (go(v), v.term) {
@@ -325,7 +323,7 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
     )
       ? Some(Unbound) : stuck()
   | DynamicErrorHole(op, err) =>
-    if (domain_error(op, err)) {
+    if (FinalOps.domain_error(op, err)) {
       Some(Undefined_operation);
     } else {
       stuck();
@@ -365,33 +363,9 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
   | BinOp(Bool(And | Or), v, _) => bool(v)
   /* Other operators need all operands. On values they must step
      unless unboxing fails or the operation is undefined. */
-  | UnOp(op, v) =>
-    switch (go(v), Operators.semantics_of_un_op(op), v.term) {
-    | (Some(_) as why, _, _) => why
-    | (None, Defined(k, _, _), Atom(x))
-        when Option.is_some(Atom.unbox(k, x)) =>
-      stuck()
-    | (None, Defined(_), _) => failed
-    | (None, Undefined(_), _) => Some(Undefined_operation)
-    }
+  | UnOp(op, v) => operation(go(v), FinalOps.unary(op, v))
   | BinOp(op, a, b) =>
-    switch (
-      both(go(a), go(b)),
-      Operators.semantics_of_bin_op(op),
-      a.term,
-      b.term,
-    ) {
-    | (Some(_) as why, _, _, _) => why
-    | (None, Defined(k, l, _, _), Atom(x), Atom(y))
-        when
-          Option.is_some(Atom.unbox(k, x))
-          && Option.is_some(Atom.unbox(l, y)) =>
-      stuck()
-    | (None, Defined(_), _, _) => failed
-    | (None, DefinedPoly(_), _, _) =>
-      DHExp.ty_comparable(a, b) ? stuck() : Some(Undefined_operation)
-    | (None, Undefined(_), _, _) => Some(Undefined_operation)
-    }
+    operation(both(go(a), go(b)), FinalOps.binary(op, a, b))
   /* Only the scrutinee is strict. A matching pattern steps.
      Otherwise [patterns] checks unboxing, coverage and marks. */
   | Let(p, v, _) => patterns([p], v, go(v))
@@ -403,28 +377,31 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
     switch (f.term) {
     | Constructor(_) => callable(f) ? why : Option.first_some(why, failed)
     | Fun(p, _, _, _) => patterns([p], v, why)
-    | BuiltinFun(name) when missing_field(name, v) =>
-      Option.first_some(why, failed)
-    | BuiltinFun(name) when outside_domain(name, v) =>
-      Some(Undefined_operation)
-    | BuiltinFun(_)
-    | DeferredAp(_)
-    | Asc(_) when callable(f) =>
-      switch (Option.map(typ(f), ~f=Types.head)) {
-      | Some(Arrow(input, _)) when incompatible(v, input) => failed
-      /* Without a known arrow mismatch only a child can block. */
-      | _ => needs(why)
+    | BuiltinFun(name) =>
+      if (!FinalOps.builtin(name, v)) {
+        Option.first_some(why, failed);
+      } else if (FinalOps.outside_domain(name, v)) {
+        Some(Undefined_operation);
+      } else {
+        stuck();
       }
+    | DeferredAp(_, es) =>
+      if (List.exists(es, ~f=TupleEntry.label_unknown)) {
+        Some(Hole);
+      } else if (supplies_slots(es, v)) {
+        stuck();
+      } else {
+        Option.first_some(why, failed);
+      }
+    | Asc(_) when callable(f) => stuck()
     /* All remaining values fail the function demand. */
     | _ => Option.first_some(why, failed)
     };
   /* Only a polymorphic value takes a type. It must then step. */
   | TypAp(f, _) =>
     let why = go(f);
-    switch (Option.map(typ(f), ~f=Types.head)) {
-    | Some(Poly(_)) => needs(why)
-    | _ => Option.first_some(why, failed)
-    };
+    Option.is_some(parameters(f))
+      ? stuck() : Option.first_some(why, failed);
   /* Check the receiver. A unique field or a list projection must
      step. Otherwise look for this label's hole, its specific mark
      or failure of the receiver to provide the field. */
@@ -479,12 +456,7 @@ let rec check = (~probe=false, info, e: Exp.t): option(reason) => {
     switch (e.term, a.term, b.term) {
     | (ListConcat(_), ListLit(_), ListLit(_)) => stuck()
     | (TupleExtension(_), Tuple(left), Tuple(right)) =>
-      TupleEntry.extension_may_collide(
-        ~label_unknown=TupleEntry.label_unknown,
-        left,
-        right,
-      )
-        ? Some(Hole) : stuck()
+      may_hide(left, right) || may_hide(right, left) ? Some(Hole) : stuck()
     | _ => Option.first_some(why, failed)
     };
   /* A theorem can be blocked by a marked binder. Every remaining
