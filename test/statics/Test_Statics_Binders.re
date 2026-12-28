@@ -26,6 +26,9 @@ type case = {
   /* the names stand in it, where evaluation does not look at them */
   idle: string,
   calls: string,
+  /* Each function's call both on its own and in the group. */
+  functions: list((string, string, string)),
+  plain: option(int),
 };
 
 let let_ = (binder, def, body) =>
@@ -89,11 +92,13 @@ let unused_fix_is_its_body = (see, { binder, unused, calls, _ }: case): bool => 
 
 /* What a function, or each of a tuple of them, gives, taken by position and by
    label */
-let looks_at = (labels: list(string), value: string): list(string) =>
+let looks_at = (plain, labels: list(string), value: string): list(string) =>
   switch (labels) {
   | []
   | [_] => [value ++ "(1)"]
   | _ =>
+    let call = (i, name) =>
+      Poly.equal(plain, Some(i)) ? name : name ++ "(1)";
     let names = List.mapi(labels, ~f=(i, _) => Printf.sprintf("p%d", i));
     let tuple = parts => "(" ++ String.concat(~sep=", ", parts) ++ ")";
     [
@@ -101,10 +106,12 @@ let looks_at = (labels: list(string), value: string): list(string) =>
         "case %s | %s => %s end",
         value,
         tuple(names),
-        tuple(List.map(names, ~f=name => name ++ "(1)")),
+        tuple(List.mapi(names, ~f=call)),
       ),
-      ...List.filter(labels, ~f=label => !String.is_empty(label))
-         |> List.map(~f=label => value ++ "." ++ label ++ "(1)"),
+      ...List.filter_mapi(labels, ~f=(i, label) =>
+           String.is_empty(label)
+             ? None : Some(call(i, value ++ "." ++ label))
+         ),
     ];
   };
 
@@ -112,10 +119,10 @@ let looks_at = (labels: list(string), value: string): list(string) =>
    its names gives what its body of that type does, by position and by label. Where
    neither gives a value, the casts on its functions may differ. */
 let whole_is_of_the_outer_type =
-    (see, { binder, whole, labels, unused, _ }: case): bool =>
+    (see, { binder, whole, labels, plain, unused, _ }: case): bool =>
   List.for_all2_exn(
-    looks_at(labels, fix(binder, unused)),
-    looks_at(labels, Printf.sprintf("(%s : %s)", unused, whole)),
+    looks_at(plain, labels, fix(binder, unused)),
+    looks_at(plain, labels, Printf.sprintf("(%s : %s)", unused, whole)),
     ~f=(of_fix, of_body) => {
       let (fixed, plain) = (see(of_fix), see(of_body));
       same_result(fixed, plain)
@@ -153,6 +160,27 @@ let unrolls = (see, { binder, calling, calls, _ }: case): bool => {
   && same_errors(recursive, unrolled)
   && same_result(recursive, unrolled);
 };
+
+/* Each independent function in a recursive tuple gives what it gives alone. */
+let same_as_alone = (see, { binder, calling, functions, _ }: case) =>
+  List.for_all(
+    functions,
+    ~f=((name, def, call)) => {
+      let alone = see(let_(name, def, call));
+      let together = see(let_(binder, calling, call));
+      List.is_empty(alone.errors)
+      && List.is_empty(together.errors)
+      && Option.is_some(Int.of_string_opt(alone.result))
+      && same_result(alone, together)
+      || QCheck.Test.fail_reportf(
+           "%s alone gives %s, in the group %s. Errors: %s",
+           call,
+           alone.result,
+           together.result,
+           String.concat(~sep=", ", alone.errors @ together.errors),
+         );
+    },
+  );
 
 /* What is seen of a program. An error counts once, as a `fix` repeats the binder
    of its `let`, and is known by the part of the binder it is on. That of an
@@ -216,16 +244,33 @@ let see = (src: string): seen => {
   };
 };
 
-/* One to three names, each with a label or without, which may be another's too.
+/* In a mixed group a closed entry stands anywhere among the functions.
+   Give the functions distinct labels or none and leave off the types so
+   each can be called without a label conflict or a failing cast.
+   Otherwise one to three names, each with a label or without, which may be another's too.
    One to three types on the whole, and up to two on each name. A type can be `?`,
    say more or less than the others or conflict with them, and have the labels
    of the binder, others, in another order, or none. */
-let case = (rs): case => {
+let case = (~mixed, rs): case => {
   let names = List.take(["f", "g", "h"], 1 + below(3, rs));
+  let plain = mixed ? Some(below(List.length(names) + 1, rs)) : None;
+  let names =
+    switch (plain) {
+    | None => names
+    | Some(i) =>
+      let (left, right) = List.split_n(names, i);
+      left @ ["v", ...right];
+    };
   let label = () =>
     pick([Unwritten, Unwritten, Name("x"), Name("y"), Name("z")], rs);
-  let labels = List.map(names, ~f=_ => label());
-  let results = List.map(names, ~f=_ => pick([Int, Bool], rs));
+  let labels =
+    List.map(names, ~f=name =>
+      mixed ? pick([Unwritten, Name(name)], rs) : label()
+    );
+  let results =
+    List.map(names, ~f=name =>
+      mixed && !String.equal(name, "v") ? Int : pick([Int, Bool], rs)
+    );
   let fn = result =>
     switch (below(6, rs)) {
     | 0
@@ -272,21 +317,28 @@ let case = (rs): case => {
   /* A single name with a label would be a tuple of one. */
   let labels = List.length(names) == 1 ? [Unwritten] : labels;
   let binder =
-    typed(
-      ~least=1,
-      ~most=3,
-      List.map3_exn(names, labels, results, ~f=(name, label, result) =>
-        labeled(label, typed(~least=0, ~most=2, name, () => fn(result)))
-      )
-      |> tuple,
-      whole,
-    );
-  let whole = outermost^;
+    mixed
+      ? tuple(
+          List.map2_exn(names, labels, ~f=(name, label) =>
+            labeled(label, name)
+          ),
+        )
+      : typed(
+          ~least=1,
+          ~most=3,
+          List.map3_exn(names, labels, results, ~f=(name, label, result) =>
+            labeled(label, typed(~least=0, ~most=2, name, () => fn(result)))
+          )
+          |> tuple,
+          whole,
+        );
+  let whole = mixed ? "?" : outermost^;
   let has_labels = below(2, rs) == 0;
+  let value = Test_Statics_Let.closed_leaf(rs);
   let define = (body: (string, string) => string) =>
     List.mapi(
-      List.zip_exn(names, List.zip_exn(labels, results)),
-      ~f=(i, (name, (label, result))) => {
+      List.zip_exn(names, results),
+      ~f=(i, (name, result)) => {
         /* Which function is which shows in what it gives. */
         let base =
           switch (result) {
@@ -294,15 +346,33 @@ let case = (rs): case => {
           /* Int: `results` are drawn from these two alone. */
           | _ => Int.to_string(i + 1)
           };
-        labeled(
-          has_labels ? label : Unwritten,
-          Printf.sprintf("(fun n -> %s)", body(name, base)),
-        );
+        String.equal(name, "v")
+          ? value : Printf.sprintf("(fun n -> %s)", body(name, base));
       },
+    );
+
+  let together = defs =>
+    List.map2_exn(labels, defs, ~f=(label, def) =>
+      labeled(has_labels ? label : Unwritten, def)
     )
     |> tuple;
+  let calling =
+    define((name, base) =>
+      Printf.sprintf(
+        "if n < 1 then %s else %s%s(n - 1)",
+        base,
+        mixed ? "1 + " : "",
+        name,
+      )
+    );
+  let functions =
+    List.filter_map(List.zip_exn(names, calling), ~f=((name, def)) =>
+      String.equal(name, "v") ? None : Some((name, def, name ++ "(1)"))
+    );
   {
     binder,
+    plain,
+    functions,
     whole,
     labels:
       List.map(
@@ -314,11 +384,8 @@ let case = (rs): case => {
           | Explicit_none
           | Label_hole => "",
       ),
-    calling:
-      define((name, base) =>
-        Printf.sprintf("if n < 1 then %s else %s(n - 1)", base, name)
-      ),
-    unused: define((_, base) => base),
+    calling: together(calling),
+    unused: together(define((_, base) => base)),
     idle:
       define((_, base) =>
         Printf.sprintf(
@@ -326,8 +393,9 @@ let case = (rs): case => {
           String.concat(~sep=", ", names),
           base,
         )
-      ),
-    calls: tuple(List.map(names, ~f=name => name ++ "(1)")),
+      )
+      |> together,
+    calls: tuple(List.map(functions, ~f=((_, _, call)) => call)),
   };
 };
 
@@ -345,7 +413,7 @@ let law = (~aims=[], name, holds) =>
     ~quick=10,
     ~count=1000,
     name,
-    QCheck.make(case, ~print=shown),
+    QCheck.make(rs => case(~mixed=below(6, rs) == 0, rs), ~print=shown),
     holds,
   );
 
@@ -370,5 +438,12 @@ let tests = (
       idle_recursion_is_a_let(see),
     ),
     law("a binder's types: a recursive let unrolls", unrolls(see)),
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=200,
+      "each recursive function beside a value gives what it gives alone",
+      QCheck.make(case(~mixed=true), ~print=shown),
+      same_as_alone(see),
+    ),
   ]),
 );

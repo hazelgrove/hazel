@@ -271,6 +271,9 @@ let type_only_agrees = (what, code) =>
     )
   );
 
+let closed_leaf =
+  QCheck.Gen.oneof_list(["1", "true", "?", "(a=1)", "(b=true, a=1)"]);
+
 /* Programs of the forms a type-only pass leaves parts out of, and of those
    beside them that it must not: lets whose variables are ascribed, in all, in
    part or not at all, also with types that are partly unknown; labeled tuples
@@ -300,11 +303,7 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
       "A -> (a=A)",
       "poly A -> A -> (a=A)",
     ]);
-  let leaf =
-    oneof_weighted([
-      (4, name),
-      (3, oneof_list(["1", "true", "?", "(a=1)", "(b=true, a=1)"])),
-    ]);
+  let leaf = oneof_weighted([(4, name), (3, closed_leaf)]);
   let rec go = size => size <= 0 ? leaf : compound(size)
   and compound = size => {
     let e = go(size - 1);
