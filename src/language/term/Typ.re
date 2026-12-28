@@ -3491,8 +3491,10 @@ and opened = {
   found: Hashtbl.t(list(string), entry),
   /* The entries whose heads are being looked for, the latest first, each with
      the id of the projection that asks for it. The type itself (the
-     empty path) has no projection. */
-  mutable asked: list((list(string), option(Id.t))),
+     empty path) has no projection. A loop such as rec X -> X(Int)
+     adds an application at every step, so outstanding demands belong
+     to the definition across all arities. */
+  asked: ref(list((list(string), option(Id.t)))),
   /* Whether the other entries named in the normal form lead back here. */
   recursive: Hashtbl.t(list(string), bool),
   /* Each as a function of the parameters, with a type for [own]. */
@@ -4209,6 +4211,11 @@ and open_type =
         subst(Var(own) |> temp, binder, body),
         args,
       );
+    let asked =
+      switch (known) {
+      | [] => ref([])
+      | [opened, ..._] => opened.asked
+      };
     let rec opened = {
       arities,
       at_arguments: args =>
@@ -4225,7 +4232,7 @@ and open_type =
         applied: ObjectTable.create(),
       },
       found: Hashtbl.Poly.create(),
-      asked: [],
+      asked,
       recursive: Hashtbl.Poly.create(),
       closed: closed_entries(),
     };
@@ -4312,14 +4319,14 @@ and resolve_entry = (of_: opened, path: list(step)): entry => {
            IdTagged.IdTag.rep_id(annotation)
          );
     let is_this = ((asked, _)) => List.equal(String.equal, asked, key);
-    if (List.exists(of_.asked, ~f=is_this)) {
-      let since = List.take_while(of_.asked, ~f=asked => !is_this(asked));
+    let before = of_.asked^;
+    if (List.exists(before, ~f=is_this)) {
+      let since = List.take_while(before, ~f=asked => !is_this(asked));
       Circle(List.filter_opt([site, ...List.map(since, ~f=snd)]));
     } else {
-      let before = of_.asked;
-      of_.asked = [(key, site), ...before];
+      of_.asked := [(key, site), ...before];
       let entry = work_out_entry(of_, path);
-      of_.asked = before;
+      of_.asked := before;
       Hashtbl.set(of_.found, ~key, ~data=entry);
       entry;
     };

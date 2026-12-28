@@ -1699,6 +1699,23 @@ let tests = (
     recursive_entries,
     recursive_applications,
     check_type_errors(
+      "A loop through more or fewer arguments still has no entries",
+      [
+        (
+          "type X = X(Int) in let x : X ... (a=Int) = ? in x",
+          ["Type variable: TypWantProduct"],
+        ),
+        (
+          "type X(t) = X(t)(Int) in let x : X(Int).a = ? in x",
+          ["Type parameter application: TypWantProduct"],
+        ),
+        (
+          "type X = abs a -> X in let x : X(Int).a = ? in x",
+          ["Type parameter application: TypWantProduct"],
+        ),
+      ],
+    ),
+    check_type_errors(
       "Finding the result kind does not demand a supplied argument",
       [
         (
