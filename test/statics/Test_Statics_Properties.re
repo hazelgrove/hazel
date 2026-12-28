@@ -359,7 +359,8 @@ let qcheck_types_resolved = (~name, ~count) =>
   );
 
 /* Property: a constructor that nothing declares is marked where it stands,
-   whatever is expected there. Declared are the constructors of the sums written
+   whatever is expected there. Its one mark is another in `{ let A }`, a
+   signature that needs a name there. Declared are the constructors of the sums written
    anywhere in the program, and what the context has at the place itself: the
    builtins' constructors, and variables such as modules. Returns the names of
    the constructors that are neither declared nor marked. */
@@ -395,8 +396,12 @@ let unmarked_undeclared =
         || Option.is_some(Ctx.lookup_ctr(ctx, name))
         || may_be_variable
         && Option.is_some(Ctx.lookup_var(ctx, name));
-      if (!is_declared
-          && !List.mem(marks, Mark.FreeConstructor(name), ~equal=equal_mark)) {
+      let is_marked =
+        List.exists(
+          [Mark.FreeConstructor(name), ExpectedSignatureName], ~f=mark =>
+          List.mem(marks, mark, ~equal=equal_mark)
+        );
+      if (!is_declared && !is_marked) {
         unmarked := [name, ...unmarked^];
       };
     };
