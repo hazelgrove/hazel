@@ -143,3 +143,13 @@ The editor fuzz drops from 40 to 5 quick edit sequences (test/Test_MakeTerm.re:1
 All changes of the round are in. CompositionGo.re:606–636,760–776 shares the pending-binder rule between text and tile scans. It names `eval` in `let (eval, x) = (1, 2) in`, and lets `let π = test true end in` through by using operand and bracket predicates. Test_AgentTools.re:4639–4689 keeps the three original completed patterns alongside Unicode and spaced brackets. Test_ExpToSegment.re:58–82 compares all four lone pieces and Test_MakeTerm.re:593 checks nested tiles. The cold MakeTerm cap is 800,000 calls on 100 lets, now measured first to avoid unrelated evictions (Test_PerfBudgets.re:1081–1089,1154–1160). No restored scan or competing rule found.
 
 At 42 all 209 selected quick tests and the three cold editor budgets passed. At 13634 all 113 MakeTerm tests passed including 800 edit sequences.
+
+## #2900 on #2899 · row-middle bddcde12c8
+
+One generated skeleton changes. Test_RoundtripFuzz.re:768–778 inserts a nested module into every draw of the former `{ let (x) = (1) ; type T = (Int) ; x }` template. That exact shorter draw is gone from this choice. Other operands and prefixes expand.
+
+All of 4b416d3f5b is present. PrettySegment.re:350–368,1213–1249,1439–1476 shares the dot and sign decisions before measuring and during layout. It keeps `1 .x` apart and `- -0` distinct. ExpToSegment.re:2374–2390 adds the negative field case alongside #2898’s closed fields. Test_ExpToSegment.re:374–378 keeps the special floats with `t. (1.5)`. No bare literal exemption returns. The skipped negative integer now runs.
+
+The new laws retain 12/600 and 10/1,000. Test_PrettyPrint.re:190–228 only excuses a second format for whitespace changes with an internal line break and requires 700 comparisons. The two earlier formatting faults are pinned, including `[      1 ] + 2` at width 20.
+
+At 42 all 91 selected tests passed including 600 negative placements. At 42 and 12900 all 1,000 sign cases compared the second format without an exception.
