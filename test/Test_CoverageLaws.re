@@ -718,6 +718,8 @@ let inspect = (src, arms) => {
       map,
       fun
       | Match(_) => true
+      /* Only the generated case owns the coverage verdict, even
+         under declarations and a function. */
       | _ => false,
     );
   let missing =
