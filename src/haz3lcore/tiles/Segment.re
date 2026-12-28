@@ -1378,8 +1378,9 @@ let remold_after = (~owed, pre: t, seg: t, s: Sort.t): t => {
       | Projector(_) => expected
       }
     );
+  let ended = last_ended_name(pre, seg);
   let (pre, shape, s, owed) =
-    switch (last_ended_name(pre, seg)) {
+    switch (ended) {
     /* Keep the head in the walk, which finds the end of its name. */
     | Some((outside, head, after)) => (
         [Piece.Tile(head), ...after],
@@ -1425,8 +1426,10 @@ let remold_after = (~owed, pre: t, seg: t, s: Sort.t): t => {
     };
   let (before, from) = List.split_n(pre, restart(0, 0, pre));
   let shape = shape_affix(Left, before, shape);
-  /* Before the restart every tile in this run is closed. Only the
-     indentation at its end still matters to a fresh-line prefix. */
+  /* Only the run kept for a member name can still contain open
+     tiles. A restart past them keeps their missing keywords, as
+     when the if in `let if; 1` still expects then. */
+  let owed = Option.is_some(ended) ? owed_after(~owed, before) : owed;
   let rec line_start = ps =>
     switch (ps) {
     | [] => false

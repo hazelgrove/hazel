@@ -519,6 +519,26 @@ let settled_cases = {
       typed("t"),
       "module M : { module N : { type T=?; let x : T  let? } }=?in?",
     ),
+    /* A restart past an unfinished name still sees the keywords
+       missing before the semicolon. */
+    Alcotest.test_case("prefix after an open name", `Quick, () =>
+      List.iter(
+        ["let", "type", "module"],
+        ~f=head => {
+          let root = Sort.Mod;
+          let source = head ++ " if;1\n";
+          let z = Zipper.unzip(Test_CompletionLaw.typed(~root, source));
+          let send =
+            Test_Editing.act_exn(~root, ~statics=CachedStatics.empty);
+          let z =
+            send(z, Move(Point(Util.Point.mk(~row=1, ~col=0), None)));
+          require_settled(~root, z);
+          List.iter(["t", "e", "x"], ~f=c =>
+            require_settled(~root, send(z, Insert(c)))
+          );
+        },
+      )
+    ),
   ];
 };
 
