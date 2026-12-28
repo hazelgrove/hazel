@@ -190,6 +190,19 @@ let weave =
     | (None, None)
     | (Some(_), Some(_)) => String.equal(src, printed)
     };
+  /* Check the source boundary before the weave hides it inside a projection
+     or removes a probe. A trigger itself separates its argument from its
+     neighbours, even in `in^^probe(x)`. A fused spelling like [] goes through
+     expect just once, so there is no boundary inside it. */
+  let check_boundary = (t: tok) =>
+    if (loading
+        && idx^ > 0
+        && String.is_empty(t.gap)
+        && SpaceNormalize.joins(toks[idx^ - 1].text, t.text)
+        && Option.is_none(Token.of_projector_invoke(t.text))) {
+      note("typed, it has other tokens");
+      raise(Mismatch);
+    };
   /* Returns (gap before the token, the SOURCE spelling that matched).
      The source spelling is what must land in the zipped piece: it equals
      the segment's token except through the float-equivalence accept. */
@@ -201,6 +214,7 @@ let weave =
       raise(Mismatch);
     };
     let t = toks[idx^];
+    check_boundary(t);
     if (String.equal(t.text, text)
         || float_equal_toks(t.text, text)
         || label_equal_toks(t.text, text)) {
@@ -237,6 +251,7 @@ let weave =
       raise(Mismatch);
     };
     let t = toks[idx^];
+    check_boundary(t);
     if (String.equal(t.text, "?")
         || String.equal(t.text, implicit_hole)
         || String.equal(t.text, concave_hole)) {
