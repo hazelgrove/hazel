@@ -560,6 +560,109 @@ function runLaw(shards, mode = '0', args = [], env = {}) {
   }, args);
 }
 
+// Copy the artifacts in reverse order, as four different machines would
+// leave them. No worker may decide a minimum from its own cases.
+function matrix(start, shards = 16) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'matrix-'));
+  const out = path.join(dir, 'junit_tests.xml');
+  const parts = [];
+  for (let i = 3; i >= 0; --i) {
+    const part = path.join(dir, 'part-' + i);
+    const result = start(shards, ['--ci-part', i + '/4', part]);
+    assert.equal(result.xml, null);
+    assert.doesNotMatch(result.stdout, /^Law: /m);
+    parts[i] = result.status;
+    for (const file of fs.readdirSync(part)) {
+      const dest = path.join(dir, file);
+      assert.ok(!fs.existsSync(dest), 'duplicate shard file ' + file);
+      fs.copyFileSync(path.join(part, file), dest);
+    }
+  }
+  return {
+    dir, parts,
+    gather() {
+      const result = spawnSync(process.execPath, [
+        path.join(__dirname, 'merge_junit.js'), out, dir, '--ci', String(shards),
+      ], { encoding: 'utf8' });
+      return { ...result, xml: fs.existsSync(out) ? fs.readFileSync(out, 'utf8') : null };
+    },
+  };
+}
+
+test('four machines cover exactly the same cases as one, including failures', () => {
+  for (const FAIL of ['', '1']) {
+    const { parts, gather } = matrix((n, args) =>
+      run({ FAIL, HAZEL_TEST_SHARDS: String(n) }, args));
+    assert.deepEqual(parts, FAIL ? [1, 0, 0, 1] : [0, 0, 0, 0]);
+    const many = gather();
+    const one = run({ FAIL, HAZEL_TEST_SHARDS: '1' });
+    assert.equal(many.status, one.status);
+    assert.deepEqual(testcases(many.xml), testcases(one.xml));
+    assert.deepEqual(parse(many.xml).counts, parse(one.xml).counts);
+  }
+});
+
+test('gathering requires every machine, its exit codes and both reports', () => {
+  const { dir, gather } = matrix((n, args) => run({ HAZEL_TEST_SHARDS: String(n) }, args));
+  fs.writeFileSync(path.join(dir, '1.exit'), '7');
+  const badExit = gather();
+  assert.equal(badExit.status, 1); // a process failed after writing a green report
+  assert.equal(parse(badExit.xml).counts.failures, 1);
+  assert.match(badExit.stderr, /shard 1\/16 exited with code 7/);
+  fs.writeFileSync(path.join(dir, '1.exit'), '0');
+  for (const name of ['0.exit', '1.xml', '2.laws']) {
+    const file = path.join(dir, name);
+    fs.renameSync(file, file + '.aside');
+    const { status, xml } = gather();
+    assert.equal(status, 1);
+    assert.equal(missingEntries(xml).length, 1);
+    fs.renameSync(file + '.aside', file);
+  }
+  for (const file of fs.readdirSync(path.join(dir, 'part-3'))) {
+    fs.renameSync(path.join(dir, file), path.join(dir, file + '.aside'));
+  }
+  const { status, xml } = gather();
+  assert.equal(status, 1);
+  assert.equal(missingEntries(xml).length, 4);
+});
+
+test('a matrix needs a valid index and an equal share on each worker', () => {
+  for (const part of ['1', '0/0', '0/1', '4/4', '0/3', '-1/4', '1/8']) {
+    const result = run({ HAZEL_TEST_SHARDS: '4' }, ['--ci-part', part, 'parts']);
+    assert.equal(result.status, 2, part);
+  }
+});
+
+test('a law meets or misses its minimum over all four machines together', runner, () => {
+  for (const minimum of ['4', '5']) {
+    const { parts, gather } = matrix((n, args) => runLaw(n, minimum, args), 4);
+    assert.deepEqual(parts, [0, 0, 0, 0]);
+    const { status, stdout, stderr, xml } = gather();
+    const missed = minimum === '5';
+    assert.equal(status, Number(missed), stdout + stderr);
+    assert.deepEqual(stdout.match(/^Law: .+$/gm), ['Law: a law: 15 tried, 10 accepted, 7 even']);
+    assert.equal(parse(xml).counts.failures, Number(missed));
+    if (missed) assert.match(stderr, /run_tests test '\^Laws\$' 1-3/);
+  }
+});
+
+test('valid files with missing or duplicate subtotals cannot hide a missed aim', runner, () => {
+  const { dir, gather } = matrix((n, args) => runLaw(n, '5', args), 4);
+  // Baseline is 7/15 even (1.laws: 2/4, 2.laws: 2/6, 3.laws: 3/5). Dropping
+  // 2.laws leaves 5/9 and duplicating 3.laws gives 10/20, both meeting 5/10.
+  for (const [name, mutate] of [['2.laws', () => []], ['3.laws', (entry) => [entry, entry]]]) {
+    const file = path.join(dir, name);
+    const saved = fs.readFileSync(file, 'utf8');
+    fs.writeFileSync(file, JSON.stringify(mutate(JSON.parse(saved)[0])));
+    const { status, xml, stderr } = gather();
+    assert.equal(status, 1);
+    assert.equal(parse(xml).counts.failures, 1);
+    assert.match(stderr, /received totals for [24] of 3 parts/);
+    assert.match(stderr, /run_tests test '\^Laws\$' 1-3/);
+    fs.writeFileSync(file, saved);
+  }
+});
+
 test('a shard without its law counts leaves an incomplete report', () => {
   const { status, stderr, xml } = run({ MISS_LAWS: '1', HAZEL_TEST_SHARDS: '2' });
   assert.equal(status, 1);
