@@ -3693,6 +3693,38 @@ let annotated_child = {
   (term, l ++ child ++ r);
 };
 
+/* FastParse.weave names the operators that Menhir gives to the type where typing
+   ends it, so each of the grammar is tried. */
+let every_operator_after_a_type =
+  Alcotest.test_case(
+    "every operator after a type in brackets",
+    `Quick,
+    () => {
+      let operators =
+        List.filter_map(Form.forms, ~f=((_, { label, mold, _ }: Form.def)) =>
+          switch (label, mold.nibs) {
+          | (
+              [token],
+              ({ shape: Concave(_), _ }, { shape: Concave(_), _ }),
+            ) =>
+            Some(token)
+          | _ => None
+          }
+        )
+        |> List.dedup_and_sort(~compare=String.compare);
+      List.iter(operators, ~f=operator =>
+        List.iter(
+          ["(1 : A ", "[a : Int "],
+          ~f=start => {
+            let closing = String.is_prefix(start, ~prefix="(") ? ")" : "]";
+            let text = start ++ operator ++ " b" ++ closing;
+            Alcotest.(check(bool))(text, true, reads_as_typed(text));
+          },
+        )
+      );
+    },
+  );
+
 /* The fast reader must handle annotated atoms even inside a projector. */
 let fast_reader_accepts = text =>
   Result.is_ok(
@@ -6018,6 +6050,7 @@ let tests = [
           },
         )
       )
+    @ [every_operator_after_a_type]
     @ in_any_order
     @ compact_code
     @ pasted_strings

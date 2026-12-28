@@ -65,9 +65,8 @@ let settle: (~was: t, ~settled: t=?, t, Sort.t) => t;
    some form are others. */
 let settle_reading: (~was: t, ~settled: t=?, t, Sort.t) => (t, bool);
 let presplit_orphans: t => t;
-let after_tile: (~skip_labels: bool, Tile.t) => option(Sort.t);
-let after_unmolded: Sort.t => Sort.t;
 let next_sort: (Sort.t, Tile.t) => Sort.t;
+let sort_after: (~skip_labels: bool, Sort.t, t) => Sort.t;
 let rescan: t => t;
 let set_free: (~opened: list(Util.Id.t), t, Sort.t) => t;
 let take_back: t => t;
