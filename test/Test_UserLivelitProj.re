@@ -614,10 +614,141 @@ let cache_tests = {
   ];
 };
 
+/* A refusal is an action on the box. Redraw the same use after the click
+   to check both the editor messages and what the student sees. */
+let write_tests = {
+  let page = (binding, handler) =>
+    {|let ^page = { type Model = HTML; type Action = HTML -> HTML; type Expansion = HTML; let init = Pure(Text("hi")); let update = fun m -> fun f -> Pure(f(m)); let view = fun m -> Pure(m); let expand = fun m -> m } in |}
+    ++ binding
+    ++ {| ^^livelit(^page(Div([], [Text("0"), Button([OnClick(|}
+    ++ handler
+    ++ {|)], [Text("+")])])))|};
+  let refused = (~broken=false, src, reason) => {
+    let (p, info) = Test_LivelitProj.info_of_first_projector(src);
+    let state =
+      ref(
+        LivelitProj.M.init(Exp(Test_LivelitProj.exp_info(info).user_term))
+        |> Option.value_exn,
+      );
+    let sent = ref(0);
+    let draw = info =>
+      Test_LivelitProj.projector_view(
+        ~state,
+        ~on_syntax=_ => incr(sent),
+        info,
+        p,
+      );
+    let click_button = (v: ProjectorBase.View.t) =>
+      H.User_actions.click_on(
+        H.select_first_exn(
+          H.unsafe_convert_exn(v.inline),
+          ~selector="button",
+        ),
+      );
+    let info' =
+      broken
+        ? {
+          ...info,
+          utility: {
+            ...info.utility,
+            lift_syntax: (~inline as _, _, _) => None,
+          },
+        }
+        : info;
+    click_button(draw(info'));
+    check(int, "no SetSyntax", 0, sent^);
+    let view = draw(info);
+    check(bool, "error on redraw", true, view.error);
+    let message =
+      H.select_first_exn(
+        H.unsafe_convert_exn(view.inline),
+        ~selector=".livelit-error",
+      )
+      |> Test_HazelDOM.shape;
+    check(
+      bool,
+      message,
+      true,
+      String.is_substring(message, ~substring=reason),
+    );
+    if (broken) {
+      click_button(view);
+      check(int, "retry writes once", 1, sent^);
+      check(bool, "retry clears message", false, draw(info).error);
+    };
+  };
+  let closed = shadow => {
+    let source = use =>
+      "let helper = fun n -> n + 10 in "
+      ++ def(
+           ~name="page",
+           ~model="Int -> Int",
+           ~init="Pure(fun n -> n)",
+           ~update="fun m -> fun a -> Pure(fun n -> helper(n))",
+           ~view=
+             {|fun m -> Pure(Button([OnClick(1)], [Text(string_of_int(m(1)))]))|},
+           ~expand="fun m -> m(1)",
+           shadow ++ " ^^livelit(" ++ use ++ ")",
+         );
+    let after = List.hd_exn(click(source("^page(fun n -> n)")));
+    check(
+      bool,
+      "capture written in",
+      false,
+      String.is_substring(after, ~substring="helper"),
+    );
+    check(
+      string,
+      "redraw runs the closed function",
+      "button('11')",
+      Test_HazelDOM.shape(drawn(source(after))),
+    );
+  };
+  [
+    test_case("model with free x", `Quick, () =>
+      refused(
+        page({|let x = "hello" in|}, "fun h -> Text(x)"),
+        "refers to x",
+      )
+    ),
+    test_case("model with free greet", `Quick, () =>
+      refused(
+        page({|let greet = fun h -> Text("hello") in|}, "greet"),
+        "refers to greet",
+      )
+    ),
+    test_case("closed helper", `Quick, () => closed("")),
+    test_case("shadowed helper", `Quick, () =>
+      closed("let helper = fun n -> n + 100 in")
+    ),
+    test_case("failed conversion and retry", `Quick, () =>
+      refused(
+        ~broken=true,
+        counter("^^livelit(^ctr(3))"),
+        "converted to code",
+      )
+    ),
+    test_case("failed update", `Quick, () =>
+      refused(
+        loop
+        ++ " "
+        ++ def(
+             ~name="bad",
+             ~update="fun m -> fun a -> Pure(loop(a))",
+             ~view={|fun m -> Pure(Button([OnClick(1)], [Text("go")]))|},
+             "^^livelit(^bad(0))",
+           ),
+        "too long",
+      )
+    ),
+  ];
+};
+
 let tests = (
   "UserLivelitProj",
   draw_tests
   @ event_tests
+  @ write_tests
   @ error_tests
   @ shape_tests
   @ key_tests

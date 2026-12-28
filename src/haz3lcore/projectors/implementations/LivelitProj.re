@@ -116,9 +116,10 @@ module Shape = {
 module M: Projector = {
   open Shape;
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type model = unit;
+  /* The last failed write belongs to this box, not the program. */
+  type model = option(string);
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type action = unit;
+  type action = option(string);
 
   /* The statics at the projector, if they are an expression's. */
   let exp_info = (info: info): option(Info.exp) =>
@@ -140,7 +141,7 @@ module M: Projector = {
     switch (any) {
     | Exp(e) =>
       switch (livelit_app(e)) {
-      | Some(_) => Some()
+      | Some(_) => Some(None)
       | None => None
       }
     | Pat(_)
@@ -229,7 +230,7 @@ module M: Projector = {
     };
   };
 
-  let placeholder = (_model, info): ProjectorCore.Shape.t => {
+  let placeholder = (failure, info): ProjectorCore.Shape.t => {
     /* Default size */
     let default = ProjectorCore.Shape.inline(32);
     switch (exp_info(info)) {
@@ -243,7 +244,22 @@ module M: Projector = {
         | Some({ impl: LivelitCtx.Builtin(_), size, _ }) => size
         | Some({ impl: LivelitCtx.Defined(def), id: binder, size, _ }) =>
           switch (defined_drawing(info, ~binder, ~elab_term, def, model)) {
-          | Ok(_) => size
+          | Ok(_) =>
+            switch (failure) {
+            | None => size
+            | Some(reason) =>
+              let message = error_shape(reason);
+              let rows = (s: ProjectorCore.Shape.t) =>
+                switch (s.vertical) {
+                | Inline => 1
+                | Tab(n)
+                | Block(n) => n + 1
+                };
+              ProjectorCore.Shape.{
+                horizontal: max(size.horizontal, message.horizontal),
+                vertical: Block(rows(size) + rows(message) - 1),
+              };
+            }
           | Error(err) => error_shape(err)
           }
         }
@@ -251,9 +267,23 @@ module M: Projector = {
     };
   };
 
-  let update = (_model, _info, action) =>
-    switch (action) {
-    | _ => print_endline("Warning - LivelitProj.update: No action")
+  let update = (_, _, failure: action): model => failure;
+
+  /* Evaluation substitutes captured values into returned functions. Check
+     what would actually be written, including names inside those functions. */
+  let writable = (value: Exp.t) =>
+    switch (
+      List.find(Exp.free_vars(value), ~f=name =>
+        Option.is_none(Environment.lookup(Builtins.env_init, name))
+      )
+    ) {
+    | Some(name) =>
+      Error(
+        "The model still refers to " ++ name ++ ". It needs a closed value.",
+      )
+    | None when !ValueChecker.is_value(value) =>
+      Error("The update did not return a value.")
+    | None => Ok(value)
     };
 
   let focusable =
@@ -271,7 +301,9 @@ module M: Projector = {
       [Node.text(err)],
     );
 
-  let view = ({ info, parent, _ }: View.args(model, action)): View.t =>
+  let view =
+      ({ model: failure, info, parent, local, _ }: View.args(model, action))
+      : View.t =>
     switch (exp_info(info)) {
     | None => View.mk(Node.text("No livelit found"))
     | Some({ ctx, user_term, elab_term, _ }) =>
@@ -279,19 +311,28 @@ module M: Projector = {
       | None => View.mk(Node.text("No livelit found"))
       | Some((ll_name, model)) =>
         /* Writes a new model into the program in place of the use's. */
-        let write = (new_model: Exp.t) =>
-          switch (
-            info.utility.lift_syntax(
-              ~inline=true,
-              replace_model_term(new_model),
-              info.syntax,
-            )
-          ) {
-          | Some(s) => parent(SetSyntax(s))
-          | None =>
-            print_endline("Warning - LivelitProj.view: lift_syntax failed");
-            Ui_effect.Ignore;
+        let refuse = reason => local(Some("Model unchanged. " ++ reason));
+        let write = (new_model: Exp.t) => {
+          let syntax =
+            try(
+              info.utility.lift_syntax(
+                ~inline=true,
+                replace_model_term(new_model),
+                info.syntax,
+              )
+            ) {
+            | _ => None
+            };
+          switch (syntax) {
+          | Some(s) =>
+            let send = parent(SetSyntax(s));
+            switch (failure) {
+            | None => send
+            | Some(_) => Effect.Many([local(None), send])
+            };
+          | None => refuse("The new model could not be converted to code.")
           };
+        };
         /* What the box draws, and its class: a built-in's name, which its
            CSS styles, but never a defined livelit's, as a name chosen in a
            program could be any class of the page. */
@@ -310,7 +351,7 @@ module M: Projector = {
                   {
                     HazelDOM.inject: send,
                     /* on_payload has logged why. */
-                    no_msg: (_, _) => Effect.Ignore,
+                    no_msg: (_, err) => refuse(err),
                   },
                   html,
                 ),
@@ -320,19 +361,21 @@ module M: Projector = {
             defined_drawing(info, ~binder, ~elab_term, def, model)
             |> Result.map(~f=((value, model_elab, html)) => {
                  let inject = action =>
-                   switch (UserLivelitEval.update(value, model_elab, action)) {
+                   switch (
+                     Result.bind(
+                       UserLivelitEval.update(value, model_elab, action),
+                       ~f=writable,
+                     )
+                   ) {
                    | Ok(new_model) => write(new_model)
-                   | Error(err) =>
-                     prerr_endline("LivelitProj: " ++ err);
-                     Ui_effect.Ignore;
+                   | Error(err) => refuse(err)
                    };
                  (
                    "defined-livelit",
                    HazelDOM.render(
                      {
                        HazelDOM.inject,
-                       /* on_payload has logged why. */
-                       no_msg: (_, _) => Effect.Ignore,
+                       no_msg: (_, err) => refuse(err),
                      },
                      html,
                    ),
@@ -341,7 +384,7 @@ module M: Projector = {
           };
         switch (drawn) {
         | Ok((cls, node)) =>
-          View.mk(
+          let drawing =
             Node.div(
               ~attrs=[
                 Attr.class_(cls),
@@ -349,8 +392,18 @@ module M: Projector = {
                 HazelDOM.keep_keys,
               ],
               [node],
-            ),
-          )
+            );
+          switch (failure) {
+          | None => View.mk(drawing)
+          | Some(reason) =>
+            View.mk(
+              ~error=true,
+              Node.div(
+                ~attrs=[Attr.class_("livelit-refused")],
+                [error_view(reason), drawing],
+              ),
+            )
+          };
         | Error(err) => View.mk(~error=true, error_view(err))
         };
       }
