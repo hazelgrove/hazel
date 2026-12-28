@@ -7,17 +7,20 @@ open Haz3lcore;
    - only backspace right after a projector takes it away.
 
    Known faults that this leaves out:
-   - Deleting the middle of `end`, `then` or `else` leaves the caret in a token
-     that is gone: no program here has `case` or `if`.
    - Backspace by word inside the token after a projector takes the projector:
      see keeps_projector. */
 
 let programs = [|
   "let abx = 1 in 22 + abx",
   "1 + 23 + 4",
+  "case x end",
+  "if x then y else z",
   "^^fold(tu) + 25",
   "^^fold(t)&&uv",
   "f(abc, \"st\")",
+  "let a =",
+  "f(α, # β # é)",
+  "^^fold(t)",
   "let y = ^^fold(ab) in\n(y, 12)",
   "fun xy -> [xy, 10]",
   "module M = {let x = 1; let y = 2} in M.y",
@@ -169,28 +172,29 @@ let delete_suffix =
     },
   );
 
+/* Printing a hole as nothing restores exactly the spaces the user typed. */
+let source_text = seg =>
+  Printer.of_segment(~holes="", ~concave_holes="", seg);
+
 /* Select All must reach the same end with the same pieces as a selection
    extended from the start, also from a selection across delimiters.
-   Reassembly can mint fresh grout. */
+   Selection must preserve the holes, their spaces and projector contents. */
 let all_is_walked = (z: Zipper.t): bool => {
   let all = Select.all(z);
   let walked = z |> Zipper.unselect |> Move.to_start |> Select.to_end;
-  let without_content = (z: Zipper.t) => {
-    ...z,
-    selection: {
-      ...z.selection,
-      content: [],
-    },
-  };
-  Segment.equiv_mod_grout(all.selection.content, walked.selection.content)
-  && Zipper.equal(without_content(all), without_content(walked));
+  List.equal(Piece.identical, all.selection.content, walked.selection.content)
+  && Zipper.equal(all, walked)
+  && String.equal(
+       source_text(all.selection.content),
+       source_text(Zipper.zip(z)),
+     );
 };
 
 let select_all_law =
   QuickAndSlow.law(
     ~quick=4,
     ~count=1000,
-    "Select All gives what extending from the start does",
+    "Select All covers the source and keeps every piece of a walked selection",
     Test_RoundtripFuzz.edits_of(programs),
     ((start, _, _) as case) => {
       let (actions, z) =
@@ -213,9 +217,9 @@ let select_all_crossing = () => {
   let wrap = (keyword, rest, left, right) => {
     let z =
       Test_Editing.perform(
-        Zipper.init(),
-        Test_Editing.mk(keyword ++ " ¦" ++ rest)
-        @ [
+        CorpusUtil.typed_zipper(keyword ++ " " ++ rest),
+        [
+          Test_Editing.move_point(~col=String.length(keyword) + 1, ()),
           Action.Select(Resize(Local(Left, ByToken))),
           Select(Resize(Local(Left, ByToken))),
           Insert(left),
@@ -339,6 +343,44 @@ let format_word = () =>
     },
   );
 
+/* Breaking a keyword keeps the caret between the surviving letters. */
+let delete_in_keyword = () =>
+  List.iter(
+    [
+      ("case x e¦nd", "ed"),
+      ("if x t¦hen y else z", "ten"),
+      ("if x then y e¦lse z", "ese"),
+    ],
+    ~f=((src, rest)) => {
+      let before = Test_Editing.parse_with_caret(src);
+      let z =
+        Test_Editing.perform(
+          before,
+          [Select(Resize(Local(Right, ByChar)))],
+        );
+      Alcotest.(check(bool, src, true, !Selection.is_empty(z.selection)));
+      List.iter(
+        [
+          Action.Destruct(Local(Left, ByChar)),
+          Destruct(Local(Right, ByChar)),
+        ],
+        ~f=action => {
+          let after = Test_Editing.perform(z, [action]);
+          let name = src ++ " " ++ Action.show(action);
+          Alcotest.(
+            check(
+              option(string),
+              name,
+              Some(rest),
+              Zipper.caret_token(after),
+            )
+          );
+          Alcotest.(check(option(int), name, Some(0), inner_caret(after)));
+        },
+      );
+    },
+  );
+
 let tests = (
   "Editing.Selections",
   [
@@ -372,6 +414,11 @@ let tests = (
   @ law
   @ select_all_law
   @ [
+    Alcotest.test_case(
+      "delete a selected letter of a keyword",
+      `Quick,
+      delete_in_keyword,
+    ),
     Alcotest.test_case(
       "format before an inner caret in a delimiter", `Quick, () =>
       List.iter(

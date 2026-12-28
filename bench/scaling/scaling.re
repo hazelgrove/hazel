@@ -318,6 +318,19 @@ let with_caret_at =
   };
 };
 
+/* Each size must select the whole program, including every binding
+   or element. A list with one number per line exercises line breaks. */
+let count_selection = (n, z) => {
+  skip_uncounted();
+  let (ids, work) =
+    count(() => Selection.selection_ids(Select.all(z).selection));
+  if (List.length(ids) < n
+      || !List.equal(Id.equal, ids, Segment.ids(Zipper.zip(z)))) {
+    failwith("scaling: Select All missed part of the program");
+  };
+  work;
+};
+
 /* The work of each stage on the family's program of size n, or of statics
    alone (`statics_only`). */
 let measure =
@@ -444,12 +457,8 @@ let measure =
          The let chain grows both in depth and in number of lines. */
       let page =
         if (family.name == "let chain") {
-          let (_, select_all) =
-            count(() =>
-              Selection.selection_ids(
-                Select.all(model.state.zipper).selection,
-              )
-            );
+          let select_all = count_selection(n, model.state.zipper);
+          skip_uncounted();
           let (ids, pending) =
             count(() => EvalWorklist.pending_ids(cached.info_map));
           /* Enough lines for the work at line breaks to stand out from
@@ -476,9 +485,10 @@ let measure =
                 );
               }
             });
-          let (_, stream) =
+          let (left, stream) =
             count(() =>
               EvalWorklist.remove_streamed_ids(
+                ~finished=IncrEval.empty_outbox,
                 {
                   ...IncrEval.empty_outbox,
                   completed: state.incr_eval,
@@ -486,6 +496,12 @@ let measure =
                 ids,
               )
             );
+          /* At least one leaf per binding must wait, then none. */
+          if (Id.Map.length(ids) < n || !Id.Map.is_empty(left)) {
+            failwith(
+              "scaling: the let chain must go from pending to complete",
+            );
+          };
           [
             (SelectAll, select_all),
             (Pending, pending),
@@ -521,7 +537,15 @@ let measure =
                 ignore(Zipper.Caret.nhbr_max_idx(Right, model.state.zipper));
               }
             });
-          [(Format, format), (Parent, parent_work), (NextToken, next)];
+          let lines =
+            EditorWork.definition(Elements, 16 * n) |> EditorWork.zipper_of;
+          let select_all = count_selection(16 * n, lines);
+          [
+            (Format, format),
+            (Parent, parent_work),
+            (NextToken, next),
+            (SelectAll, select_all),
+          ];
         } else {
           [];
         };
