@@ -76,7 +76,7 @@ let parts = (ty: typ): list(typ) =>
   | Sum(entries)
   | Open(entries) => List.filter_map(entries, ~f=snd)
   };
-let map_parts = (f: typ => typ, ty: typ): typ =>
+let map_parts = (~keep_open=false, f: typ => typ, ty: typ): typ =>
   switch (ty) {
   | Int
   | Bool
@@ -91,7 +91,17 @@ let map_parts = (f: typ => typ, ty: typ): typ =>
   | Dropped(ty) => Dropped(f(ty))
   | Arrow(t1, t2) => Arrow(f(t1), f(t2))
   | Tuple(entries) =>
-    Tuple(List.map(entries, ~f=((label, ty)) => (label, f(ty))))
+    /* A bare ? can take a label. Even a type that reduces to ?,
+       like Id(?) or (x=?, y=Bool).x, would say it has none. */
+    Tuple(
+      List.map(
+        entries,
+        ~f=
+          fun
+          | (Unwritten, Hole) as entry when keep_open => entry
+          | (label, ty) => (label, f(ty)),
+      ),
+    )
   | Use(i, tys) => Use(i, List.map(tys, ~f))
   | Sum(entries) =>
     Sum(List.map(entries, ~f=((c, ty)) => (c, Option.map(ty, ~f))))
@@ -710,7 +720,7 @@ let rec respell = (~fuel=2, ~defs, ~params, ~name, ~changes, ty, rs): typ => {
       | ty => ty
       }
     | Use(i, args) => Use(name(i), List.map(args, ~f=go))
-    | _ => map_parts(go, ty)
+    | _ => map_parts(~keep_open=!changes, go, ty)
     };
   switch (ty, below(14, rs)) {
   /* One step written out. */
@@ -810,21 +820,7 @@ let rec with_holes = (ty: typ, rs): typ =>
 /* [ty] with some of its parts written as what reduces to them, `?` too, but not
    where that would say that an entry has no label. */
 let rec written_through = (ty: typ, rs): typ => {
-  let ty =
-    switch (ty) {
-    | Tuple(entries) =>
-      Tuple(
-        List.map(
-          entries,
-          ~f=
-            fun
-            | (Unwritten, Hole) as entry => entry
-            | (label, ty) => (label, written_through(ty, rs)),
-        ),
-      )
-    /* Only entries say something of labels. */
-    | _ => map_parts(written_through(_, rs), ty)
-    };
+  let ty = map_parts(~keep_open=true, written_through(_, rs), ty);
   below(4, rs) == 0
     ? Written(pick([Applied, Applied_to_two, Entry]: list(way), rs), ty)
     : ty;
@@ -858,7 +854,7 @@ let case_written_through = ({ defs, left, right }, rs): case => {
       List.map(defs, ~f=d =>
         {
           ...d,
-          body: within_body(go, d.body),
+          body: map_parts(~keep_open=true, go, d.body),
         }
       ),
     left: go(left),
@@ -1689,6 +1685,41 @@ let tests = (
           Option.exists(met, ~f=is_meet(ctx, left, right));
         check(bool, "A(Int)", true, is_left(Typ.meet(ctx, left, right)));
         check(bool, "swapped", true, is_left(Typ.meet(ctx, right, left)));
+      },
+    ),
+    test_case(
+      "a different spelling preserves which tuple entries can take labels",
+      `Quick,
+      () => {
+        let open_entry = (Unwritten, Hole);
+        let ty =
+          Tuple([
+            open_entry,
+            (Unwritten, List(Tuple([open_entry, (Unwritten, Held)]))),
+          ]);
+        let def = {
+          arity: 0,
+          body: ty,
+        };
+        let rs = Stdlib.Random.State.make([|42|]);
+        let same = other =>
+          check(string, "reduced", print(ty), print(plain(other)));
+        for (_ in 1 to 100) {
+          same(
+            respell(~defs=[], ~params=0, ~name=Fn.id, ~changes=false, ty, rs),
+          );
+          let { defs, left, _ } =
+            case_written_through(
+              {
+                defs: [def],
+                left: ty,
+                right: ty,
+              },
+              rs,
+            );
+          same(left);
+          same(List.hd_exn(defs).body);
+        };
       },
     ),
     test_case(
