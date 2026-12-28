@@ -7,17 +7,9 @@ module Fuzz = Test_RoundtripFuzz;
    the IDs (including those in nested term maps) are normalized away. */
 let check =
     (~root, ~settings=?, ~info_map=?, z: Zipper.t, syntax: CachedSyntax.t) => {
-  /* The next delete in either direction must have a character there. */
-  switch (z.caret, z.selection.content) {
-  | (Inner(i), []) =>
-    require(
-      "caret is inside its token",
-      Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
-        i >= 0 && i + 1 < Token.length(t)
-      ),
-    )
-  | _ => ()
-  };
+  Option.iter(Test_SelectionEdits.caret_fault(z), ~f=why =>
+    Alcotest.fail(why)
+  );
   let segment = Zipper.unselect_and_zip(z);
   require("segment", same(segment, syntax.segment));
   require(
