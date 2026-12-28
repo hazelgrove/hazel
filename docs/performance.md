@@ -493,13 +493,20 @@ A stage fails when `k` is more than `tolerance` above the expected exponent.
 The editor stages expect linear growth except for the fixed-width redraw above. Editing still visits the chain and
 assembles the infos and syntax for the program.
 
-For the two let chains, module members and the typed module, the edit also
-counts **binding analyses per key**. This has exponent zero. V8 counts
-entries to `let_binding` in the same sample. After warmup the count must be
-one for a chain and two for a module (the member and its enclosing binding).
-A zero also fails, so renaming the function cannot silently disable the check.
-The live names family measures just statics, to isolate co-context unions
-from the evaluator's separate projection onto all live names.
+For edits of a literal, V8 counts calls to both halves of a binding,
+`let_binding` and `let_finish`. The let chains and the type chain require one
+of each per edit. Module members and the typed and loaded modules require
+two, for the member and its enclosing binding. Loading must use the fast
+parser without falling back to typing. At each size the two type chains must
+check all `n` type declarations on first load and none after the edit.
+The chain of modules still assembles the modules themselves.
+
+In `live names`, changing `let y0 = x0` to `let y0 = x01` makes just `x0`
+newly unused. Only `y0` needs its definition checked. Its own pattern and
+the `n` preceding patterns need finishing because each pattern records the
+uses in its scope. The family measures the cold check and the edit, leaving
+out evaluation because the evaluator separately projects its reuse map
+onto all the live names.
 
 A stage that is far past its limit stops its family early, so that an
 exponential bug fails in seconds rather than hanging.
