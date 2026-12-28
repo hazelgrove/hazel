@@ -1,0 +1,3 @@
+patch('let writes=0,pos=0;', 'let writes=0,pos=0;const selected=[];')
+patch('const old=aU0[1];\n        try{\n          const checked=c_B','selected.push(item);const old=aU0[1];\n        try{\n          const checked=c_B')
+patch('state.version=version;',Path('../graph37/root.js').read_text()+'\nstate.version=version;')

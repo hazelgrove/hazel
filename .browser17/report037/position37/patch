@@ -1,0 +1,32 @@
+patch('const currentVersion37=null;', '''const state=globalThis.__positions37??={version:null,prior:null};
+    let version=state.version||{size:count,seed:live37[1][1][3],top:null};
+    let writes=0,pos=0;
+    for(let it=live37[1];it;it=it[2],pos++){
+      const item=it[1],head=item[3][2];
+      if(pos)ranks37.set(head,pos);
+      if(!item[7])continue;
+      if(item[7][2]||item[7][1][0]!==0)throw Error("unexpected export");
+      if(!state.version||pos===1){
+        const entry=item[7][1][1];
+        version=bind37(version,pos,pos===1?state.name:null,entry);
+        if(pos===1)state.name=entry[1];
+        writes++
+      }
+    }
+    state.version=version;
+    const currentVersion37=version;
+    scopeCounts.writes=writes;
+    scopeCounts.bound=!!predecessor37(named37(version.top,'a'),0,count,198);''')
+patch('if(currentVersion37)try{','try{')
+patch('if(pos)ranks37.set(head,pos);','''if(pos)ranks37.set(head,pos);
+      if(pos===198||pos===6){
+        const found=predecessor37(named37(version.top,'a'),0,count,pos);
+        const ctx=found?aji(version.seed,[0,found]):version.seed;
+        const old=aU0[1];
+        try{
+          const checked=c_B(a,[0,live37[3]],ctx,item[2]);
+          const fields=[1,5,6,7,8,9];
+          scopeCounts["reader"+pos]={bound:!!found,fields:fields.filter(i=>!XD(item[i],checked[i])),checks:aU0[1]-old,
+            freeA:!!gs(checked[8],k=>k==='a'?[0,k]:0)};
+        }finally{aU0[1]=old}
+      }''')

@@ -1,0 +1,8 @@
+patch('if(!frame)return list37(a,b);','''if(!frame&&globalThis.__directRead37&&b==='a'){
+    const f=globalThis.__directRead37;
+    if(a[2]!==f.seed[2]&&(!a[2]||a[2][2]!==f.seed[2]||a[2][1][0]!==0||a[2][1][1][1]===b))throw Error("unsupported shadow");
+    f.stats.lookups[f.index]++;
+    const value=a$f(f.cell,aRc);
+    return value?[0,value]:list37(f.seed,b)
+  }
+  if(!frame)return list37(a,b);''')

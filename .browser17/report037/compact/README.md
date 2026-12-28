@@ -5,7 +5,7 @@ These are correctness and work-count experiments on the pinned browser bundle. I
 For saved evidence, follow the parent README through archive extraction. From the overlay directory run
 
 ```sh
-cp -r first breadth next demand compact ordered wire scope readers reverse indexed itemline experiments-037/
+cp -r first breadth next demand compact ordered wire scope readers reverse indexed itemline position37 graph37 discover37 experiments-037/
 cd experiments-037
 tar xzf compact/samples.tar.gz
 bash compact/check.sh
@@ -28,3 +28,5 @@ The itemline driver captures the item chain at c_P. For each edit it clears the 
 In renameMany an outer a = 7 and inner a0 = 1 both have integer type. Deleting the zero shadows a for 50 definitions containing a + a. On the changed spellings all 401 item inputs agree for these queries. Stored contexts disagree at 1,095 of 1,299 expressions. The sparse mixed-type rename99 shows 1,193 of 1,201. Undo to the original spelling restores agreement. Ordered diagnostics and elaboration agree throughout. The check asserts the discrepancy to reproduce this snapshot. This does not establish a wrong displayed answer or an incorrect binding at every use.
 
 For a shared item checker, test ordinary reuse and graph reuse against independent recomputation. Include failed lookups and binder identity. Measure discovery, body checks, joins and materialization separately. A current context for an arbitrary editor query needs its own test.
+
+See the [two-item graph](../graph37/README.md) for the shared-checker follow-up.
