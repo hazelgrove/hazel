@@ -699,6 +699,8 @@ let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
   | Rec(_, t)
   | Poly(_, t)
   | TypAbs(_, t) => holds_other_sort(~in_binder=true, t)
+  | Prod(entries) =>
+    List.exists(entries, ~f=entry => holds(TupleEntry.value(entry)))
   | ProdProjection(t, _)
   | TypParamAp(t, _) => holds(t)
   | Arrow(t1, t2)
@@ -722,7 +724,6 @@ let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
   | Projector(_)
   | ProofOf(_)
   | List(_)
-  | Prod(_)
   | TypTuple(_)
   | TypeMember(_)
   | Sig(_) => false
@@ -1937,9 +1938,11 @@ and parenthesize_typ =
   let paren_typ_beside = paren_typ_beside(~parenthesization);
   let paren_at = paren_at(~parenthesization);
   let should_auto_wrap_tuple = parenthesization == Defensive;
-  /* As for expressions. */
-  let enclosed = inner =>
-    already_paren || !should_auto_wrap_tuple
+  /* A product item can hold an expression or pattern on the
+     right of its label. Adding type parentheses to `a = 1 + 2` then
+     changes the addition into a sum type. */
+  let enclosed = (inner: Typ.t) =>
+    already_paren || !should_auto_wrap_tuple || holds_other_sort(inner)
       ? inner : Parens(inner) |> Typ.fresh;
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {

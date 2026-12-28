@@ -1748,6 +1748,13 @@ let kept_promises =
       "{ let x = 1 y }",
       "{ let ( x = test 1 end x.a",
       "{ let x : (  ) ; type t = (  ) ; x }",
+      /* Parentheses around a labeled type would turn the value
+         after its equals sign from an expression into a type. */
+      "{ type t = a = 1 + 2 }",
+      "{ type t = a = b = 1 + 2 }",
+      "1 : { type t = a = 1 + 2 }",
+      "{ type == ** = () }",
+      "1 : { type == == = () }",
       /* A hole belongs to an operator on either side of it. */
       "{ -> ? }",
       "{ ? -> ? }",
