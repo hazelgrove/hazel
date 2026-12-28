@@ -29,8 +29,6 @@ type found = option(Typ.t);
 type said =
   | Type(Typ.t)
   | Types(list(Typ.t))
-  /* A fixpoint gives a name more than the types written over it. */
-  | More(Typ.t, Typ.t)
   /* The type of what is cast, and the one it is cast to. */
   | Cast(Typ.t, Typ.t);
 
@@ -81,8 +79,13 @@ let rec bound =
     let tys =
       switch (Option.map(ty, ~f=head)) {
       | Some(Prod(tys)) when List.length(tys) == List.length(ps) =>
-        List.map(in_pattern_order(entries, tys), ~f=entry =>
-          Some(TupleEntry.value(entry))
+        /* An entry with another label than the value's never gets one. */
+        List.map2_exn(entries, in_pattern_order(entries, tys), ~f=(p, ty) =>
+          TupleEntry.may_line_up(
+            TupleEntry.term_claim(p),
+            Typ.label_claim(ty),
+          )
+            ? Some(TupleEntry.value(ty)) : None
         )
       | Some(Unknown(_)) => List.map(ps, ~f=_ => Some(unknown))
       | _ => List.map(ps, ~f=_ => None)
@@ -114,28 +117,6 @@ and element = (ty: found): found =>
   | Some(Unknown(_)) => Some(unknown)
   | _ => None
   };
-
-/* What the types written over each name that [p] binds say together, those on
-   the name and those on what it is a part of. None for a name without any, and
-   for the whole binder where two of them conflict. */
-let written_over = (p: Pat.t): option(list((Var.t, found))) => {
-  let conflict = ref(false);
-  let names =
-    bound(
-      ~written=
-        (around, ty) =>
-          switch (around) {
-          | None => Some(ty)
-          | Some(around) =>
-            let both = Typ.meet(Ctx.empty, around, ty);
-            conflict := conflict^ || Option.is_none(both);
-            both;
-          },
-      StaticsBase.without_inserted_casts(p),
-      None,
-    );
-  conflict^ ? None : Some(names);
-};
 
 /* The type that the pattern of a function that takes a [ty] casts what it binds
    to. What binds nothing needs no cast. */
@@ -371,41 +352,17 @@ let rec type_of =
       let def = go(def);
       type_of(~at, bound(p, def) @ env, body);
     | FixF(p, def, _) =>
-      /* It is bound to itself, so it is of the type written on its binder, or of
-         `?`, and its body is cast to that. */
-      let written = Some(cast_by(p, unknown));
-      let names = bound(p, written);
-      /* All that is written over a name is the name's in the type of the whole
-         too, and no more, though the definition says more. */
-      let in_whole = bound(Pat.without_types(p), written);
-      Option.iter(
-        written_over(p),
-        ~f=
-          List.iter2_exn(in_whole, ~f=((_, whole), (_, over)) =>
-            switch (over, whole) {
-            | (Some(over), Some(whole)) when !agree(over, whole) =>
-              at(
-                e,
-                at_least(whole, over)
-                  ? More(over, whole) : Types([over, whole]),
-              )
-            | (Some(_), _)
-            | (None, _) => ()
-            }
-          ),
-      );
-      /* Where they conflict, the type closest to the name still counts. */
-      List.iter2_exn(
-        bound(StaticsBase.without_inserted_casts(p), None),
-        in_whole,
-        ~f=((_, own), (_, whole)) =>
-        switch (own, whole) {
-        | (Some(own), Some(whole)) when !at_least(whole, own) =>
-          at(e, Types([own, whole]))
-        | (Some(_), _)
-        | (None, _) => ()
-        }
-      );
+      /* `fix (p : T) -> def` is bound to itself, so it is of type T, or of `?`
+         where its binder says none. Its names are what the pattern p makes of
+         that, and its body is cast to it. */
+      let (unpack, whole) =
+        switch (p.term) {
+        | Asc(p, ty) => (p, ty)
+        /* Any other pattern has no type for the whole on it. */
+        | _ => (p, unknown)
+        };
+      let written = Some(whole);
+      let names = bound(unpack, written);
       let def = type_of(~at, names @ env, def);
       /* Where it gives no name to itself, only its body says what it is. */
       List.is_empty(names) ? def : one([written, def]);
@@ -440,7 +397,6 @@ let rec type_of =
           at(e, Type(Poly(tp, ty) |> temp))
         | Type(_)
         | Types(_)
-        | More(_)
         | Cast(_) => at(e, said)
         };
       let+ ty = type_of(~at, env, body);
@@ -615,24 +571,37 @@ let text = (e: Exp.t): string =>
   )
   |> EditingPrelude.print_seg;
 
+/* A known fault (lifted_value_under_poly): of a value that is put into a tuple
+   of one under a `poly` that the program does not write, statics records the type
+   of the whole. */
+let is_lifted_under_poly = (ty: Typ.t, recorded: Typ.t): bool =>
+  switch (recorded.term) {
+  | Poly(_, body) =>
+    switch (head(body)) {
+    | Prod([Labeled(_, _, value)]) => agree(ty, value)
+    /* no tuple of one */
+    | _ => false
+    }
+  /* no `poly` */
+  | _ => false
+  };
+
 /* The expressions of a program whose elaboration does not have the type that
    statics recorded, as text; without [exactly], or more. */
 let differing =
-    (~exactly=true, info_map: Statics.Map.t, elab: Exp.t): list(string) => {
+    (
+      ~exactly=true,
+      ~is_known_fault=is_lifted_under_poly,
+      info_map: Statics.Map.t,
+      elab: Exp.t,
+    )
+    : list(string) => {
   let said = Hashtbl.create((module Id));
   let differences = ref([]);
   /* Parts that should be of one type and are not are wrong whatever statics
      recorded, also in a node that it made, which it recorded nothing of. */
-  let rec at = (e, says) =>
+  let at = (e, says) =>
     switch (says) {
-    /* What a `fix` is expected to be counts for its names too. The fixpoint of
-       a recursive let has the id of its definition, which is no `fix`. */
-    | More(written, whole) =>
-      switch (Statics.Map.lookup_exp(Exp.rep_id(e), info_map)) {
-      | Some({ user_term: { term: FixF(_), _ }, _ }) => ()
-      | Some(_)
-      | None => at(e, Types([written, whole]))
-      }
     /* A program with a mark can have a cast that only fails. */
     | Cast(_) => ()
     | Types(types) =>
@@ -668,7 +637,8 @@ let differing =
         | Some((e, ty)) =>
           let recorded = Typ.normalize(ctx, elab_syn_ty);
           if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))
-              && Exp.fast_equal(e, elab_term)) {
+              && Exp.fast_equal(e, elab_term)
+              && !is_known_fault(ty, recorded)) {
             differences :=
               [
                 Printf.sprintf(
@@ -984,13 +954,6 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
       let outer = reversed ? " : " ++ print(pair_ty(Hole, Hole)) : "";
       let (tf, tg) = (of_(t1, result), of_(t2, ty));
       let any_pair_ty = () => pair_ty(maybe(tf), maybe(tg));
-      /* Types that place a label they lack differently are a known fault
-         (label_placed_twice). So where there is one, the types written on the
-         whole binder and expected of the fix are all the same. */
-      let one_ty = any_pair_ty();
-      let whole_ty =
-        doubled && !String.is_empty(label_beside)
-          ? (() => one_ty) : any_pair_ty;
       let (binder, def, vars) =
         if (single) {
           let ty = tf;
@@ -1010,7 +973,7 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
             switch (below(6, rs)) {
             | _ when reversed =>
               sp("((y=%s, x=(%s : %s)) : ?)", g, f, print(tf))
-            | 0 => sp("%s : %s", pair(f, g), print(whole_ty()))
+            | 0 => sp("%s : %s", pair(f, g), print(any_pair_ty()))
             | 1 => pair(typed(f, tf), g)
             | 2 => sp("%s : ?", pair(f, g))
             | _ =>
@@ -1023,7 +986,7 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
                 if (below(3, rs) == 0) {
                   Hole;
                 } else {
-                  whole_ty();
+                  any_pair_ty();
                 }
               )
             },
@@ -1079,7 +1042,7 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
           | _ when reversed => outer
           | _ when below(2, rs) == 0 => ""
           | [v] => " : " ++ print(maybe(v.ty))
-          | [_, _] => " : " ++ print(whole_ty())
+          | [_, _] => " : " ++ print(any_pair_ty())
           | _ => assert(false)
           };
         sp(
@@ -1741,19 +1704,37 @@ let label_twice_in_fix =
   );
 
 /* No label is on two entries here, nor does any type have x. The two types put
-   it in different places, that of the `?`, so the names get types that the
-   fixpoint does not have. The same goes for a type written on the binder and
-   another expected of the fix. */
+   it in different places, that of the `?`. The names get their types and their
+   places from the inner one, and the fixpoint is of the outer one. */
 let label_placed_twice =
+  Alcotest.(
+    test_case(
+      "two types on the binder of a fix place a label that they lack differently",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "(fix (((a, b, x=c) : ((Int -> Bool), ?, Int)) : (?, (Int -> Bool), Int)) -> (fun n -> if n < 1 then false else b(n - 1), fun n -> if n < 1 then true else a(n - 1), x=0)) : (?, ?, x=?)",
+          "let ((a, b, x=c) : ((Int -> Bool), ?, (Int -> Bool))) : (?, (Int -> Bool), (Int -> Bool)) = (fun n -> if n < 1 then false else b(n - 1), fun n -> if n < 1 then true else a(n - 1), fun n -> c(n)) in a(3)",
+        ],
+        ~f=src =>
+        check(bool, src, true, holds(src))
+      )
+    )
+  );
+
+let lifted_value_under_poly =
   Test_Evaluator_Prelude.known_fault(
-    "two types on the binder of a fix place a label that they lack differently",
+    "a value put into a tuple of one under a poly has the type of the whole",
     () => {
       let exp =
         Test_Statics_ParameterizedTypes.parse_menhir_exp(
-          "(fix (((a, b, x=c) : ((Int -> Bool), ?, Int)) : (?, (Int -> Bool), Int)) -> (fun n -> if n < 1 then false else b(n - 1), fun n -> if n < 1 then true else a(n - 1), x=0)) : (?, ?, x=?)",
+          "let v : (poly p -> (x=Int)) = 1 in v",
         );
       let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
-      List.is_empty(differing(info_map, elab));
+      List.is_empty(
+        differing(~is_known_fault=(_, _) => false, info_map, elab),
+      );
     },
   );
 
@@ -1920,6 +1901,7 @@ let tests = (
     parameter_binding_nothing,
     label_twice_in_fix,
     label_placed_twice,
+    lifted_value_under_poly,
     missing_cast_in_fixpoint,
     label_from_the_type,
     label_not_known_yet,

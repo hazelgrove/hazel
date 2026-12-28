@@ -59,7 +59,8 @@ let introduced = (before: string): (option(string), option(bool)) => {
       let* (zip, statics, _) = at_hole;
       let+ introduced =
         Introduce.introduce(Indicated.ci_of(zip, statics), zip);
-      let zip = Settle.go(~was=zip, introduced, ~root=Exp);
+      let zip =
+        Settle.go(~was=zip, ~merge_tokens=false, introduced, ~root=Exp);
       Printer.of_zipper(~holes="?", zip);
     },
     {
