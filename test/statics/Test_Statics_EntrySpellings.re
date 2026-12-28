@@ -363,8 +363,9 @@ let uses_argument = ((graph: E.t, index) as case) => {
 };
 
 /* The anonymous field of an extension has no label to project. A mismatch
-   there should print just what it would after writing the tuple out. */
-let extended = ((graph: E.t, index, first)) => {
+   there, or after meeting the extension with another tuple, should print
+   just what it would after writing the tuple out. */
+let extended = ((graph: E.t, index, first, meet)) => {
   let at = E.at(graph, Var("A"));
   let body = arg =>
     Extend(
@@ -378,19 +379,34 @@ let extended = ((graph: E.t, index, first)) => {
       def: body(graph.family ? Var("t") : Int),
       kind: graph.family ? TypKind.arrows([Type], Type) : Type,
     });
-  let markers = List.map(graph.entries, ~f=_ => "?");
+  let beside = (fields, extra) =>
+    Print.commas(first ? fields @ [extra] : [extra, ...fields]);
+  let blank = (value, hole) => {
+    let named = label => label ++ " = " ++ hole;
+    let fields = List.mapi(graph.entries, ~f=(i, _) => named(E.label(i)));
+    beside([value, hole, ...fields], named("extra"));
+  };
   let program = t => {
     let extra = Record([("extra", Int)]);
-    let (typ, values) =
-      first
-        ? (Extend(t, extra), ["true", "1", ...markers] @ ["0"])
-        : (Extend(extra, t), ["0", "true", "1", ...markers]);
-    decl
-    ++ " in let x : "
-    ++ Print.typ(typ)
-    ++ " = ("
-    ++ Print.commas(values)
-    ++ ") in x";
+    let typ = Print.typ(first ? Extend(t, extra) : Extend(extra, t));
+    if (meet) {
+      decl
+      ++ " in let p : "
+      ++ typ
+      ++ " = ? in let q : ("
+      ++ blank("?", "?")
+      ++ ") = ? in let ("
+      ++ blank("u", "_")
+      ++ ") = if true then p else q in let _ : Bool = u in 0";
+    } else {
+      let markers = List.map(graph.entries, ~f=_ => "?");
+      decl
+      ++ " in let x : "
+      ++ typ
+      ++ " = ("
+      ++ beside(["true", "1", ...markers], "0")
+      ++ ") in x";
+    };
   };
   (program(at(Int)), program(body(Int)));
 };
@@ -402,6 +418,7 @@ let extensions = most => {
       graph,
       QCheck.Gen.int_bound(List.length(graph.entries) - 1, rs),
       QCheck.Gen.bool(rs),
+      QCheck.Gen.bool(rs),
     );
   };
   QCheck.make(
@@ -412,21 +429,25 @@ let extensions = most => {
         one ++ "\n" ++ other;
       },
     ~shrink=
-      ((graph, i, first)) =>
-        QCheck.Iter.map(g => (g, i, first), E.shrink(graph)),
+      ((graph, i, first, meet)) =>
+        QCheck.Iter.map(g => (g, i, first, meet), E.shrink(graph)),
   );
 };
 
-let same_message = sample => {
+let same_message = ((_, _, _, meet) as sample) => {
+  let expected_mark =
+    meet
+      ? "Variable reference: ExpectationMismatch"
+      : "Boolean literal: ExpectationMismatch";
   let message = src => {
     let m =
       Test_Statics_Prelude.statics(
         Test_Statics_ParameterizedTypes.parse_menhir_exp(src),
       );
     switch (marks(m), Haz3lcore.ErrorPrint.all(m)) {
-    | (["Boolean literal: ExpectationMismatch"], [message]) => message
-    /* Only the Boolean in the anonymous field is wrong. */
-    | _ => QCheck.Test.fail_reportf("expected one wrong Boolean in %s", src)
+    | ([mark], [message]) when String.equal(mark, expected_mark) => message
+    /* Only the single expected mismatch should be reported. */
+    | _ => QCheck.Test.fail_reportf("expected one mismatch in %s", src)
     };
   };
   let (one, other) = extended(sample);
