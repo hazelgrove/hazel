@@ -396,7 +396,9 @@ let sealed =
     | Some(Val(x, ty)) when List.exists(~f=String.equal(x), checked) =>
       switch (Sig.find_value(expected, x)) {
       | Some(expected) =>
-        let fixed = StaticsBase.fixed_typ(ctx, expected, ty);
+        /* An outer module may still need the parts that agree to decide
+           whether this member fits either definition of an outer type. */
+        let fixed = StaticsBase.refined_where_consistent(ctx, ty, expected);
         Typ.fast_equal(fixed, ty) ? item : Sig.map_typ(_ => fixed, item);
       | None => item
       }
