@@ -491,7 +491,9 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
             );
           /* One complete delivery must clear a nonempty worklist. */
           if (Id.Map.is_empty(ids) || !Id.Map.is_empty(left)) {
-            failwith("scaling: the let chain must go from pending to complete");
+            failwith(
+              "scaling: the let chain must go from pending to complete",
+            );
           };
           [
             (SelectAll, select_all),
