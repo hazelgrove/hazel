@@ -642,19 +642,30 @@ let at_signatures = [
     ],
   },
   {
-    /* A name twice: the errors are in the signature (both_are_marked). */
+    /* A name twice: the errors are in the signature (both_are_marked), and
+       its type has neither. */
 
     signature: "{ let x : Int; let x : Bool }",
     shown: "(x=Int, x=Bool)",
     takes: ".x",
     modules: [
-      (None, "a module", "{ let x = true }", Errors(["x: Duplicate label"])),
+      (
+        None,
+        "a module",
+        "{ let x = true }",
+        Errors([
+          "x: Duplicate label",
+          "x: Label not found",
+          "x: Unexpected label x; no labels were expected",
+        ]),
+      ),
       (
         None,
         "nothing",
         "{}",
         Errors([
           "x: Duplicate label",
+          "x: Label not found",
           "{}: Expecting type S but got inconsistent type ()",
         ]),
       ),
@@ -665,13 +676,23 @@ let at_signatures = [
     shown: "(x=Int, x=(a=Bool))",
     takes: ".x",
     modules: [
-      (None, "a module", "{ let x = true }", Errors(["x: Duplicate label"])),
+      (
+        None,
+        "a module",
+        "{ let x = true }",
+        Errors([
+          "x: Duplicate label",
+          "x: Label not found",
+          "x: Unexpected label x; no labels were expected",
+        ]),
+      ),
       (
         None,
         "nothing",
         "{}",
         Errors([
           "x: Duplicate label",
+          "x: Label not found",
           "{}: Expecting type S but got inconsistent type ()",
         ]),
       ),
@@ -686,7 +707,10 @@ let at_signatures = [
         None,
         "a module",
         "{ let y = 1; let x = true }",
-        Errors(["x: Duplicate label"]),
+        Errors([
+          "x: Duplicate label",
+          "x: Unexpected label x; expecting label y",
+        ]),
       ),
       (
         None,
@@ -708,7 +732,11 @@ let at_signatures = [
         None,
         "a module",
         "{ module x = { let a = true } }",
-        Errors(["x: Duplicate label"]),
+        Errors([
+          "x: Duplicate label",
+          "x: Label not found",
+          "x: Unexpected label x; no labels were expected",
+        ]),
       ),
       (
         None,
@@ -716,6 +744,7 @@ let at_signatures = [
         "{}",
         Errors([
           "x: Duplicate label",
+          "x: Label not found",
           "{}: Expecting type S but got inconsistent type ()",
         ]),
       ),

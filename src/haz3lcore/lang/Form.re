@@ -725,8 +725,9 @@ module Expansion = {
      Exception: Rul context is permissive - falls back to any expansion.
      This is because Rul (case rules) contains Exp/Pat operands but has no
      direct forms for things like parens. Other sorts remain strict. */
-  let get = (sort: Sort.t, t: Token.t): (FormLabel.t, Direction.t) => {
-    let expansions = expansions_of(t);
+  let choose =
+      (expansions: sorted_expansions, sort: Sort.t, t: Token.t)
+      : (FormLabel.t, Direction.t) =>
     switch (in_sort(sort, expansions)) {
     | Some(expansion) => expansion
     | None =>
@@ -741,7 +742,7 @@ module Expansion = {
       | _ => ([t], Right)
       }
     };
-  };
+  let get = (sort, t) => choose(expansions_of(t), sort, t);
 
   /* Where a token is typed. */
   type place = {
@@ -760,11 +761,12 @@ module Expansion = {
      of a type too, closed already or not.
      Special case: a semicolon with a Mod or Sig parent prefers that (for ModSeq
      or SigSeq over CellJoin). */
-  let effective_sort = ({ local, parent, _ }: place, t: Token.t): Sort.t =>
+  let effective_sort =
+      (~expansions, { local, parent, _ }: place, t: Token.t): Sort.t =>
     if (String.equal(t, ";") && (parent == Sort.Mod || parent == Sort.Sig)) {
       parent;
     } else {
-      switch (expansions_of(t)) {
+      switch (expansions) {
       | [] => parent
       /* A derivation type variable already has a reading here. Closing
          the surrounding quotation must not promote it to a derivation
@@ -787,7 +789,8 @@ module Expansion = {
      leftwards for trailing ones. Typing asks it (Insert), and so does paste of
      what was parsed otherwise (FastParse.as_typed). */
   let typed = (place: place, t: Token.t): (Sort.t, FormLabel.t, Direction.t) => {
-    let sort = effective_sort(place, t);
+    let expansions = expansions_of(t);
+    let sort = effective_sort(~expansions, place, t);
     let (label, d) =
       switch (t) {
       | _ when Token.is_string_delim(t) || Token.is_quoted_label_delim(t) =>
@@ -810,7 +813,7 @@ module Expansion = {
       | "|" =>
         /* Outside case: | has no meaning, don't expand */
         ([t], Left)
-      | _ => get(sort, t)
+      | _ => choose(expansions, sort, t)
       };
     (sort, label, d);
   };
@@ -830,6 +833,9 @@ module Expansion = {
       |> Hash_set.of_list((module String));
     t => Hash_set.mem(tbl, t);
   };
+
+  let is_taken = (~is_next: bool, t: Token.t): bool =>
+    is_next || !is_ambiguous_polymorph(t) && !is_leading(t);
 };
 
 /* FormId lookup/classification layer (property-tested in

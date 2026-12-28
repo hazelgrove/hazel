@@ -70,6 +70,45 @@ let remold_tests =
     [Sort.Exp, Pat, Typ, TPat, Rul, Mod, Sig, MPat, Label, Drv(Exp)],
   );
 
+let read_after_an_edit = n => {
+  let repeat = (n, mk) => List.concat(List.init(n, ~f=_ => mk()));
+  let a_let = () => [
+    Piece.mk_tile(
+      Form.classify_label(Exp, ["let", "=", "in"]),
+      [
+        [space(), tile(~sort=Pat, ["a"]), space()],
+        [space(), tile(["1"]), space()],
+      ],
+    ),
+    space(),
+  ];
+  let an_open_let = () => [
+    opening(["let", "=", "in"]),
+    space(),
+    tile(["a"]),
+    linebreak(),
+  ];
+  List.iter(
+    [
+      repeat(n / 2, () => [tile(["a"]), space()]),
+      [tile(["-"]), ...repeat(n / 2, () => [tile([","]), tile(["-"])])],
+      repeat(n / 2, a_let) @ [tile(["a"])],
+      repeat(n, an_open_let),
+    ],
+    ~f=seg => {
+      ignore(Reassociate.read(~root=Exp, seg));
+      ignore(
+        Reassociate.go(
+          ~was=seg @ [tile(["+"])],
+          ~join=true,
+          ~root=Exp,
+          Zipper.unzip(seg),
+        ),
+      );
+    },
+  );
+};
+
 let concave = Nib.Shape.(concave(), concave());
 
 let tests = (
@@ -244,41 +283,11 @@ let tests = (
         Alcotest.(check(bool))("read again", true, read_again);
       },
     ),
-    safe(
-      "read a whole text after an edit",
-      on_each(
-        [
-          words,
-          lazy(
-            repeat(() => [tile([","]), tile(["-"])]) |> List.drop(_, 1)
-          ),
-          lazy(
-            repeat(() =>
-              [
-                Piece.mk_tile(
-                  Form.classify_label(Exp, ["let", "=", "in"]),
-                  [
-                    [space(), tile(~sort=Pat, ["a"]), space()],
-                    [space(), tile(["1"]), space()],
-                  ],
-                ),
-                space(),
-              ]
-            )
-            @ [tile(["a"])]
-          ),
-          unfinished,
-        ],
-        seg => {
-          ignore(Reassociate.read(~root=Exp, seg));
-          Reassociate.go(
-            ~was=seg @ [tile(["+"])],
-            ~join=true,
-            ~root=Exp,
-            Zipper.unzip(seg),
-          );
-        },
-      ),
+    /* The short ones show that they are read, the long ones that a stack is
+       enough. That the work is linear, bench/scaling checks. */
+    safe("read a whole text after an edit", () => read_after_an_edit(200)),
+    safe(~speed=`Slow, "read a long text after an edit", () =>
+      read_after_an_edit(n)
     ),
     safe("triples of a long chain", () =>
       ignore(
