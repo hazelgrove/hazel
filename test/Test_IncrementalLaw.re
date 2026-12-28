@@ -1679,6 +1679,42 @@ let inline_collections = () =>
     },
   );
 
+/* Changing the first member of a saved literal preserves the entries
+   of the others, even if the editor rebuilt the list of pieces. */
+let saved_members = () => {
+  let read = ((root, src)) => {
+    let z = Test_Editing.caret_at(~root, src);
+    let before = MakeTerm.semantic_source(z);
+    let z =
+      Test_Editing.act_exn(
+        ~root,
+        ~statics=CachedStatics.empty,
+        z,
+        Insert("x"),
+      );
+    let source = MakeTerm.semantic_source(z);
+    require(
+      "inserted x before 1",
+      String.is_substring(CorpusUtil.text_of(source), ~substring="x1;"),
+    );
+    let (program, masks) = MakeTerm.semantic_segment(~root, source);
+    let (initial, cache) = MakeTerm.Incr.go_incr(~root, before);
+    records_agree("before " ++ src, whole(~root, before), initial);
+    let previous = Option.value_exn(cache);
+    let (warm, _) = MakeTerm.Incr.go_incr(~root, ~previous, ~masks, program);
+    records_agree("after " ++ src, whole(~root, ~masks, program), warm);
+  };
+  List.iter(
+    [
+      (Sort.Mod, "let a={¦1;2}"),
+      (Mod, "module A={¦1;2}"),
+      (Exp, "let a={¦1;2} in 0"),
+      (Exp, "module A={¦1;let y=2} in 0"),
+    ],
+    ~f=read,
+  );
+};
+
 let tests = (
   "IncrementalLaw",
   [Alcotest.test_case("deleted module equals", `Quick, deleted_equals)]
@@ -1715,7 +1751,10 @@ let tests = (
   @ [
     Alcotest.test_case("adopted ids in a member", `Quick, inline_collections),
   ]
-  @ [Alcotest.test_case("new root, same pieces", `Quick, change_root)]
+  @ [
+    Alcotest.test_case("new root, same pieces", `Quick, change_root),
+    Alcotest.test_case("reloaded member list", `Quick, saved_members),
+  ]
   @ [
     Alcotest.test_case("a late height after switching calls", `Quick, () =>
       require(

@@ -419,6 +419,8 @@ let item_programs = (~root): array(string) => {
         "theorem ok = 1 == 1 in\nlet n = 1 in\nn",
         outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
         outer("  let a = 1;\n  let b = ", "M.a"),
+        "let a={1;2}" ++ sep ++ " a",
+        "module A={1;let y=2}" ++ sep ++ " A.y",
         outer(
           "module N = {\nlet f = fun x ->\nlet a = ^^slider(4) in\nlet b = in\nlet c = 3 in\n(a, b, c)\n}",
           "M.N.f",
