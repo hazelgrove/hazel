@@ -2328,12 +2328,13 @@ let rec complete_segment =
                subseg,
                chosen,
              );
-           /* a member ending here gets its `;`, only where this pass
-              placed material (materialize_one leaves other members as
-              typed) */
+           /* Supply the member separator with the last delimiter.
+              An inner closer can still be in the right side of a
+              missing `in` or `=`. Sealing it now would put the same
+              separator inside the member and again after it. */
            let (subseg, semis) =
-             switch (chosen, List.nth_exn(ends, pi)) {
-             | ([_, ..._], (Some(next), Some(member))) =>
+             switch (chosen, incomplete, List.nth_exn(ends, pi)) {
+             | ([_], [_], (Some(next), Some(member))) =>
                switch (seal(~sort, ~member, ~next, subseg)) {
                | Some(sealed) => (
                    sealed,
@@ -3208,18 +3209,21 @@ let ends_open = (seg: Segment.t): bool =>
   | None => false
   };
 
-/* a member that is a let chain is cut after each `in`, unless one of its parts
-   has an unfinished form of its own. Without the parts before, that one would be
-   read as starting a member, at its own line's level; and where its missing
-   delimiter goes depends on the parts after, as a gap counts only if it is the
-   member's one gap */
+/* An unfinished member is read from the beginning of its let chain.
+   Earlier parts decide where its delimiter goes and which binder owns
+   the separator at a missing operand. Only complete chains can split. */
 let joined = (items: list(Segment.t)): list(Segment.t) =>
   List.group(items, ~break=(part, _) => !ends_open(part))
-  |> List.concat_map(~f=parts =>
-       List.exists(parts, ~f=part =>
-         !List.is_empty(Segment.incomplete_tiles(part))
-       )
-         ? [List.concat(parts)] : parts
+  |> List.concat_map(
+       ~f=
+         fun
+         | [_, _, ..._] as parts => {
+             let chain = List.concat(parts);
+             !List.is_empty(Segment.incomplete_tiles(chain))
+             || !List.is_empty(open_slots(chain))
+               ? [chain] : parts;
+           }
+         | parts => parts,
      );
 
 /* does [seg] start with the grout that parts it from what is before? */
@@ -3350,12 +3354,15 @@ let units_of =
     let damaged = (seg: Segment.t) =>
       has_bare_rule(~sort, seg)
       || !List.is_empty(Segment.incomplete_tiles(seg));
-    /* has unit j content before [hi], or no more than a hole, as what follows a
-       level's last `;`? */
+    /* A blank line can end a part between its two breaks. The first
+       belongs to the open form, even if both are in the following unit.
+       A unit with only a hole also goes with what came before. */
     let reached = (hi, j) => {
       let start = ends[j] - List.length(us[j]);
       !has_content(us[j])
-      || List.existsi(us[j], ~f=(k, p) => start + k < hi && is_content(p));
+      || List.existsi(us[j], ~f=(k, p) =>
+           start + k < hi && (is_content(p) || Piece.is_linebreak(p))
+         );
     };
     /* can [seg], here after an open form, go on with what is before it once
        that is closed, as `(x)` does as an argument, and a hole, which is then
