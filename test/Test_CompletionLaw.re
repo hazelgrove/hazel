@@ -267,16 +267,16 @@ module Broken = {
     )
     |> List.concat;
 
-  /* [loads]: of the programs that the fast parser reads, so no `;` after the
-     last member, and always with a module; laid out in more ways */
-  let program = (~loads=false, r, ~root: Sort.t): list(token) => {
+  /* [loads] always includes a module, varies layout and omits the
+     final separator. Either parser may handle a text. */
+  let program = (~loads=false, ~short=false, r, ~root: Sort.t): list(token) => {
     let members = (~indent) => {
       let members =
         members(
           ~breaks=loads,
           r,
           ~indent,
-          Sort.equal(root, Mod) && !loads ? 3 : 2,
+          short ? 0 : Sort.equal(root, Mod) && !loads ? 3 : 2,
         );
       loads ? List.drop_last_exn(members) : members;
     };
@@ -298,26 +298,34 @@ module Broken = {
       @ delim("in")
       @ word("\n")
       @ expression(r, ~indent=0, 1);
-    | _ => expression(r, ~indent=0, 4)
+    | _ => expression(r, ~indent=0, short ? 2 : 4)
     };
   };
 
   let opens = token =>
     List.mem(
-      ["(", "[", "let", "if", "fun", "case", "test", "module"],
+      ["(", "[", "{", "let", "if", "fun", "case", "test", "module"],
       token,
       ~equal=String.equal,
     );
   /* a form that ends with a delimiter of its own */
   let closes = token =>
-    List.mem([")", "]", "end"], token, ~equal=String.equal);
+    List.mem([")", "]", "}", "end"], token, ~equal=String.equal);
 
   /* a program, and which of its tokens to delete: an opener, two openers next
      to each other or anywhere, any two delimiters, or a form's opener and
      closer, alone or with an opener more */
-  let source = (~root, seed: int): (list(token), list(int)) => {
+  let source = (~short=false, ~root, seed: int): (list(token), list(int)) => {
     let r = Stdlib.Random.State.make([|seed|]);
-    let tokens = program(r, ~root);
+    let tokens = program(~short, r, ~root);
+    /* Even a bare name can lose an opener if we put it in a pair. */
+    let tokens =
+      if (List.exists(tokens, ~f=t => Option.is_some(t.form))) {
+        tokens;
+      } else {
+        let pair = form();
+        pair("(") @ tokens @ pair(")");
+      };
     let at = is =>
       List.filter_mapi(tokens, ~f=(i, t) =>
         Option.is_some(t.form) && is(t.text) ? Some(i) : None
@@ -351,6 +359,9 @@ module Broken = {
       | 6 => both_ends()
       | _ => both_ends() @ some(1, openers)
       };
+    /* Some programs lack the requested kind of delimiter. They still
+       undergo a real deletion and both readings. */
+    let gone = List.is_empty(gone) ? some(1, at(_ => true)) : gone;
     (tokens, List.dedup_and_sort(gone, ~compare=Int.compare));
   };
 
@@ -405,20 +416,17 @@ let typed = (~root, src): Segment.t =>
   | None => fail("untypeable: " ++ src)
   };
 
-/* completing item by item (complete_items) reads a segment as completing it
-   whole (complete_segment_deep) does. completion leaves open what
-   the design does. On forms that lost their opening word or bracket, whose
-   place is found by reading back over the items before; what is left of them
-   typed, and deleted from the finished program */
-let deleted_differs = (~root: Sort.t, seed: int): option(string) => {
-  let (tokens, gone) = Broken.source(~root, seed);
+/* Compare both entering the text left after a deletion and actually
+   deleting those delimiters from the original program. */
+let deleted_differs = (~short, ~root: Sort.t, seed: int): option(string) => {
+  let (tokens, gone) = Broken.source(~short, ~root, seed);
   let src = Broken.text(~without=gone, tokens);
+  let changed = Broken.deleted(~root, tokens, gone);
+  let printed = Printer.of_segment(~holes="", ~concave_holes="", changed);
+  check(bool, "a real deletion", false, List.is_empty(gone));
+  check(string, "the chosen delimiters were deleted", src, printed);
   List.find_map(
-    [
-      ("typed", typed(~root, src)),
-      ("deleted", Broken.deleted(~root, tokens, gone)),
-    ],
-    ~f=((how, seg)) =>
+    [("typed", typed(~root, src)), ("deleted", changed)], ~f=((how, seg)) =>
     switch (completion(~root, seg)) {
     | [] => None
     | diffs =>
@@ -427,23 +435,39 @@ let deleted_differs = (~root: Sort.t, seed: int): option(string) => {
   );
 };
 
-/* [differs] finds nothing at a random root and seed */
-let holds = (~aims=[], ~quick, ~count, ~differs, name) =>
+/* The same law at either size. Only the quick programs have
+   shallower expressions. */
+let sized = (~aims=[], ~quick, ~count, ~differs, name) => {
+  let cases = small =>
+    QCheck.(
+      triple(bool, int_bound(0xffffff), always(~print=Print.bool, small))
+    );
   QuickAndSlow.law(
+    ~slow_cases=cases(false),
     ~aims,
     ~quick,
     ~count,
     name,
-    QCheck.(pair(bool, int_bound(0xffffff))),
-    ((mod_root, seed)) =>
-    switch (differs(~root=mod_root ? Sort.Mod : Exp, seed)) {
+    cases(true),
+    ((mod_root, seed, small)) => {
+    switch (differs(~short=small, ~root=mod_root ? Sort.Mod : Exp, seed)) {
     | None => true
     | Some(why) => QCheck.Test.fail_report(why)
     }
+  });
+};
+
+let holds = (~aims=[], ~quick, ~count, ~differs, name) =>
+  sized(
+    ~aims,
+    ~quick,
+    ~count,
+    ~differs=(~short as _, ~root, seed) => differs(~root, seed),
+    name,
   );
 
 let law =
-  holds(
+  sized(
     ~quick=2,
     ~count=2000,
     ~differs=deleted_differs,
