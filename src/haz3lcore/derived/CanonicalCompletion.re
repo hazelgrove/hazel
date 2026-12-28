@@ -370,8 +370,15 @@ let clippable_sort = (s: Sort.t): bool =>
   switch (s) {
   | Pat
   | TPat
+  | MPat
   | Typ => true
-  | _ => false
+  | Exp
+  | Rul
+  | Mod
+  | Sig
+  | Label
+  | Drv(_)
+  | Any => false
   };
 
 /* === Junction drop (middle shards) ===
@@ -1973,11 +1980,15 @@ let item_lines = (~only_tile, sort, seg: Segment.t) => {
    weak ties innermost-first — then recurse on the result. The
    suggestion set is the trace, so joint application reproduces the
    computed result by construction. Each pass strictly reduces the
-   incomplete-tile count; recursion continues exactly while it does. */
+   incomplete-tile count, or finds a form that opens only at the new sort of
+   its place, as the `let` of `type t = ? { let x : a }`, and that once for
+   each: recursion continues exactly while it does.
+   `completed` are the tiles in `seg` that have added delimiters already. */
 let rec complete_segment =
         (
           ~use_indent_heuristic=true,
           ~only_tile: option(Id.t)=None,
+          ~completed: Id.Set.t,
           sort: Sort.t,
           seg: Segment.t,
         )
@@ -2285,12 +2296,27 @@ let rec complete_segment =
       seg_with_shards
       |> Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()), _);
 
+    let completed =
+      List.fold(shard_records, ~init=completed, ~f=(ids, r: shard_record) =>
+        Id.Set.add(ids, r.tile_id)
+      );
+    let has_completed =
+      Segment.exists_deep(
+        ~f=
+          fun
+          | Piece.Tile(t) => Id.Set.mem(completed, t.id)
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => false,
+      );
+
     /* Reassemble to combine same-ID shards; settle to get correct
-       molds. The tokens stay as they are: read again where a sort is new,
-       the delimiters that the code lacks would become words of it, as the
-       `->` of `1 : (a > (rec`. Must recurse: an opener splice can capture
-       still-unmerged shard pairs inside a fresh tile's child, which a
-       top-level pass never revisits. */
+       molds. Around an added delimiter the tokens stay as they are: read
+       again where a sort is new, it would become a word, as the `->` of
+       `1 : (a > (rec`. Code without one is read again where its sort is new:
+       the braces of `module:a{let=}` now hold definitions. Must recurse: an
+       opener splice can capture still-unmerged shard pairs inside a fresh
+       tile's child, which a top-level pass never revisits. */
     let rec deep_reassemble = (seg: Segment.t): Segment.t =>
       seg
       |> Segment.reassemble
@@ -2307,7 +2333,7 @@ let rec complete_segment =
     let reassembled =
       Segment.settle(
         ~was=seg,
-        ~keep_tokens=true,
+        ~keep_tokens=has_completed,
         deep_reassemble(regrouted),
         sort,
       );
@@ -2332,12 +2358,29 @@ let rec complete_segment =
       } else {
         /* Keep the original tiles for projecting later-pass anchors. */
         let before = Segment.incomplete_tiles_deep(seg);
-        List.length(remaining) < List.length(before) ? Some(before) : None;
+        let reopened =
+          List.filter_map(remaining, ~f=(t: Tile.t) =>
+            Id.Set.mem(completed, t.id)
+            || List.exists(before, ~f=(b: Tile.t) => Id.equal(b.id, t.id))
+              ? None : Some(t.id)
+          );
+        List.length(remaining) < List.length(before)
+        || !List.is_empty(reopened)
+          ? Some((
+              before,
+              List.fold(reopened, ~init=completed, ~f=Id.Set.add),
+            ))
+          : None;
       };
     switch (retry) {
-    | Some(was_incomplete) =>
+    | Some((was_incomplete, completed)) =>
       let rest =
-        complete_segment_deep(~use_indent_heuristic, ~sort, completed_seg);
+        complete_segment_deep(
+          ~use_indent_heuristic,
+          ~completed,
+          ~sort,
+          completed_seg,
+        );
       /* later-pass anchors reference intermediate material the buffer
          can't measure: project onto the nearest measurable piece
          (post-order backward for Right, pre-order forward for Left) */
@@ -2467,6 +2510,7 @@ and complete_segment_deep =
     (
       ~use_indent_heuristic=true,
       ~only_tile: option(Id.t)=None,
+      ~completed: Id.Set.t,
       ~sort,
       seg: Segment.t,
     )
@@ -2481,6 +2525,7 @@ and complete_segment_deep =
          complete_segment_deep(
            ~use_indent_heuristic,
            ~only_tile,
+           ~completed,
            ~sort,
            child,
          )
@@ -2507,11 +2552,17 @@ and complete_segment_deep =
        )
     |> List.unzip;
   let child_results = List.concat(child_results);
+  let completed =
+    List.concat_map(child_results, ~f=r => r.shard_records)
+    |> List.fold(~init=completed, ~f=(ids, r: shard_record) =>
+         Id.Set.add(ids, r.tile_id)
+       );
 
   let top_result =
     complete_segment(
       ~use_indent_heuristic,
       ~only_tile,
+      ~completed,
       sort,
       seg_with_completed_children,
     );
@@ -2526,6 +2577,9 @@ and complete_segment_deep =
       @ top_result.shard_records,
   };
 };
+
+/* In code as it was written, no delimiter has been added yet. */
+let complete_segment_deep = complete_segment_deep(~completed=Id.Set.empty);
 
 /* Materialization: the virtual reading, committed. ALL = the joint
    result verbatim; ONE = a single pass pinned to the given tile.

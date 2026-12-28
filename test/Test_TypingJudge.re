@@ -1619,20 +1619,20 @@ let successive_offers =
     },
   );
 
-/* Offering the outer = turns a signature into a module. Its member
-   still needs an = until accepting lets it take the first half of ==. */
-let incomplete_offer =
+/* Offering the outer = turns a signature into a module. Its member needs
+   an = there, also before the == that stood behind it in the signature. */
+let member_offered =
   Alcotest.test_case(
-    "acceptance can finish a definition still open in the guess", `Quick, () =>
+    "the guess finishes a definition that a new module opens", `Quick, () =>
     List.iter(
       ["let", "module"],
       ~f=member => {
-        let check = (op, complete) => {
+        let check = op => {
           let text = "module:a{" ++ member ++ op ++ "}";
           let z = Order.enter(Typed, Zipper.init(), text);
           Alcotest.(check(bool))(
             text,
-            complete,
+            true,
             Segment.deep_tile_complete(Option.value_exn(offer(z))),
           );
           Alcotest.(check(bool))(
@@ -1641,13 +1641,13 @@ let incomplete_offer =
             Reading.is_finished(Order.reading(Zipper.zip(accept_all(z)))),
           );
           switch (accepted_is_running(~accept=accept_all, z)) {
-          | Same => Alcotest.(check(bool))(text, true, complete)
-          | Not_finished => Alcotest.(check(bool))(text, false, complete)
+          | Same => ()
+          | Not_finished => Alcotest.fail("unfinished: " ++ text)
           | Another(what) => Alcotest.fail(what)
           };
         };
-        check("==", false);
-        check("=", true);
+        check("==");
+        check("=");
       },
     )
   );
@@ -1927,7 +1927,7 @@ let tests = [
       member_with_in,
       paste_before_form,
       successive_offers,
-      incomplete_offer,
+      member_offered,
       offer_around_middle,
     ],
   ),

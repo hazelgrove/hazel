@@ -1925,10 +1925,17 @@ let reopen_forms =
    depends on what comes after it, up to the next tile: a tuple's label is one by
    its `=` (remold_operand). So what can be a label just before that place is
    remolded too. `settled` are pieces in `seg` that are new, but whose children
-   have the molds of their place already, as those of pasted code. With
-   `keep_tokens` no token is read again: only the molds change. */
+   have the molds of their place already, as those of pasted code. Where
+   `keep_tokens` holds for `seg`, no token in it is read again: only the molds
+   change. A child whose sort changes is asked anew. */
 let settle_reading =
-    (~was: t, ~settled: t=[], ~keep_tokens=false, seg: t, s: Sort.t)
+    (
+      ~was: t,
+      ~settled: t=[],
+      ~keep_tokens: t => bool=_ => false,
+      seg: t,
+      s: Sort.t,
+    )
     : (t, bool) => {
   let read_again = ref(false);
   let children = (t: Tile.t): list(((Id.t, int), (t, Sort.t))) =>
@@ -2033,6 +2040,7 @@ let settle_reading =
   let rec go =
           (
             ~was: option((t, Sort.t)),
+            ~keep: bool,
             ~in_case: Lazy.t(bool),
             seg: t,
             s: Sort.t,
@@ -2043,6 +2051,7 @@ let settle_reading =
         when phys_equal(before, seg) && Sort.equal(sort, s) => seg
     | Some((before, sort)) when Sort.equal(sort, s) =>
       settle_from(
+        ~keep,
         ~keep_forms=_ => true,
         ~in_case,
         [],
@@ -2054,9 +2063,29 @@ let settle_reading =
        the same words open. A new parent can be temporary: pasting
        `rec a->` before `rec->->` first puts the old rec in the new
        one's binder. Keep its partners until the whole edit is read. */
-    | Some(_) => settle_from(~in_case, [], [], seg, s)
+    | Some(_) =>
+      settle_from(
+        ~keep=keep && keep_tokens(seg),
+        /* Completion reads no half of an edit: a finished form that opens
+           nothing here is one all the same, as the `rec` of
+           `1 : (a > (rec u -> a)`. */
+        ~keep_forms=t => keep && Tile.is_complete(t),
+        ~in_case,
+        [],
+        [],
+        seg,
+        s,
+      )
     | None =>
-      settle_from(~keep_forms=Tile.is_complete, ~in_case, [], [], seg, s)
+      settle_from(
+        ~keep,
+        ~keep_forms=Tile.is_complete,
+        ~in_case,
+        [],
+        [],
+        seg,
+        s,
+      )
     }
   /* `pre` is what stands before, reversed, molded as it was. What a token opens
      depends on the sort where it stands, so on what is around it and on what is
@@ -2065,6 +2094,7 @@ let settle_reading =
   and settle_from =
       (
         ~from=0,
+        ~keep,
         ~keep_forms=_ => false,
         ~in_case,
         pre: t,
@@ -2094,7 +2124,7 @@ let settle_reading =
         pre @ remold_after(pre, label, s);
       }
     | ([p, ...tl], _) when is_gap(p) =>
-      settle_from(~keep_forms, ~in_case, [p, ...pre], before, tl, s)
+      settle_from(~keep, ~keep_forms, ~in_case, [p, ...pre], before, tl, s)
     | ([p, ...tl], [q, ...before]) when molds_alike(p, q) =>
       let p =
         switch (p, q) {
@@ -2107,6 +2137,7 @@ let settle_reading =
               List.map2_exn(children(t), was, ~f=((_, (child, s)), was) =>
                 go(
                   ~was=Some(was),
+                  ~keep,
                   ~in_case=in_case_inside(~level, t),
                   child,
                   s,
@@ -2115,7 +2146,7 @@ let settle_reading =
           });
         | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => p
         };
-      settle_from(~keep_forms, ~in_case, [p, ...pre], before, tl, s);
+      settle_from(~keep, ~keep_forms, ~in_case, [p, ...pre], before, tl, s);
     | ([_, ..._], _) =>
       let level = lazy(List.rev_append(pre, seg));
       let inside = (p: Piece.t) =>
@@ -2131,6 +2162,7 @@ let settle_reading =
                   let child =
                     go(
                       ~was=Hashtbl.find(known, key),
+                      ~keep,
                       ~in_case=in_case_inside(~level, t),
                       child,
                       s,
@@ -2172,7 +2204,7 @@ let settle_reading =
             inside(q)
           }
         );
-      if (keep_tokens || only_an_operand(~was=before, old)) {
+      if (keep || only_an_operand(~was=before, old)) {
         pre @ seg;
       } else {
         /* From where the item with the change begins, to where it ends */
@@ -2234,13 +2266,14 @@ let settle_reading =
             |> rescan
             |> reassemble;
           let from = Lazy.force(n_before) + n;
-          settle_from(~from, ~keep_forms, ~in_case, [], [], seg, s);
+          settle_from(~from, ~keep, ~keep_forms, ~in_case, [], [], seg, s);
         };
       };
     };
   };
   let seg =
     settle_from(
+      ~keep=keep_tokens(seg),
       ~keep_forms=_ => true,
       ~in_case=lazy(false),
       [],
