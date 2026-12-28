@@ -3704,6 +3704,9 @@ let parameter_of = (of_: opened, x) =>
     List.mem(TPat.tyvars_of(tp), x, ~equal=TyVar.equal)
   );
 
+let in_parameters = (within: list(opened), x) =>
+  List.exists(within, ~f=opened => parameter_of(opened, x));
+
 /* Whether [ty], reduced with its entries [Kept], shows what type it is at
    every argument. In A(t) = (a=A(A(t).a).b, b=t), the head of b depends on
    the argument. Follow it while the demand for a is still active. */
@@ -3715,7 +3718,7 @@ let shows_head = (of_: opened, ty: t): bool =>
   | Own({ own: x, _ })
   | Variable(x) =>
     let (operand, path) = operand_and_path(ty);
-    !parameter_of(of_, x)
+    !in_parameters(of_.forms.within, x)
     && List.is_empty(path)
     && (
       switch (term_of(operand)) {
@@ -4397,10 +4400,9 @@ and work_out_entry =
         when
           !is_type
           || List.exists(free_vars(ty), ~f=x =>
-               parameter_of(of_, x)
-               || List.exists(forms.within, ~f=opened =>
-                    TyVar.equal(x, opened.own)
-                  )
+               List.exists(forms.within, ~f=opened =>
+                 TyVar.equal(x, opened.own) || parameter_of(opened, x)
+               )
              ) =>
       switch (find(ty)) {
       /* A loop within this type needs no entry. It remains the type
