@@ -364,6 +364,25 @@ let measure =
         ? Parser.to_zipper(~root=Exp, text)
         : PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
     );
+  /* PersistentZipper can recover a failed load by typing. Then the
+     two module benchmarks would measure the same path again. */
+  if (family.name == "loaded module" || family.name == "typed module") {
+    let loads: int = Js_of_ocaml.Js.Unsafe.js_expr("globalThis.loadCalls");
+    let fallbacks: int =
+      Js_of_ocaml.Js.Unsafe.js_expr("globalThis.loadFallbacks");
+    let expected = family.name == "loaded module" ? 1 : 0;
+    if (loads != expected || fallbacks != 0) {
+      failwith(
+        Printf.sprintf(
+          "%s expected %d load calls without fallback, saw %d calls and %d fallbacks",
+          family.name,
+          expected,
+          loads,
+          fallbacks,
+        ),
+      );
+    };
+  };
   let zipper = Option.get(zipper);
   let (_, make_term) =
     count(() => MakeTerm.from_zip_for_sem(zipper, ~root=Exp));
