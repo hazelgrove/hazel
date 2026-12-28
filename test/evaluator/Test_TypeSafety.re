@@ -1201,6 +1201,15 @@ let tests = (
       ++ bound_number
       ++ " } in M.x",
     ),
+    /* A displayed step must not infer a second pattern for the
+       member when its pairing with the source id has gone. */
+    holds_of(~speed=`Quick, ~require_complete=true, "({ let a=(a=1) }).a.a"),
+    holds_of(~require_complete=true, "(fun () -> { let a=(a=1) })().a.a"),
+    holds_of(
+      ~require_complete=true,
+      "let (a=x,b=y) : (a=(a=Int),b=Bool) = (fun () -> { let a=(a=1); let b=false })() in x.a",
+    ),
+    holds_of(~require_complete=true, "let a=(a=1) in a+1"),
     holds_of("module M : { let x : Int } = { let x : ? = true } in M.x"),
     holds_of(
       "module M : { let f : ? } = { let f = fun x:Int -> x } in M.f(true)",

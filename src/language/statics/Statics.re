@@ -4929,8 +4929,11 @@ and upat_to_info_map =
       );
     };
 
-  // This is to allow lifting single values into a singleton labeled tuple when the label is not present
-  if (under_ascription) {
+  /* Lifting a pattern is a source rule. It has already put the tuple
+     around the pattern by the time we check a step. Repeating it can
+     change what a variable binds. For example, the member a of
+     { let a = (a=1) } still binds the tuple after the ids change. */
+  if (under_ascription || Option.is_none(ctx.use_mode)) {
     default_case();
   } else {
     switch (LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ana)) {
