@@ -1090,19 +1090,10 @@ let pair_of = (src: string): (Ctx.t, Typ.t, Typ.t) => {
 };
 
 /* [always]: the types are of one family, where statics needs no limit, so that
-   it finds what the reference does even where that gave up. [at_least]: an entry
-   of a parameter counts as all of it (Typ.usage), so two types that are the same
-   can be told apart. [exactly]: the two are one type, which statics is to know. */
+   it finds what the reference does even where that gave up. [exactly]: the
+   two are one type, which statics is to know. */
 let agrees =
-    (
-      ~speed_level=`Quick,
-      ~count=8,
-      ~always=false,
-      ~at_least=false,
-      ~exactly=false,
-      name,
-      gen,
-    ) => {
+    (~speed_level=`Quick, ~count=8, ~always=false, ~exactly=false, name, gen) => {
   /* A wrong meet mostly shows near its top. The slow run looks further. */
   let limit = Poly.equal(speed_level, `Slow) ? 300 : 60;
   let is_meet = is_meet(~limit);
@@ -1125,7 +1116,6 @@ let agrees =
         let precise = (l, r) => {
           let written = Typ.is_more_precise(ctx, l, r);
           if (Poly.equal(same, Same)
-              && !at_least
               && (written || exactly)
               && !Bool.equal(written, is_meet(ctx, l, r, l))) {
             QCheck.Test.fail_reportf(
@@ -1141,7 +1131,7 @@ let agrees =
         switch (same, there, back) {
         | (Differ, Some(_), _) =>
           QCheck.Test.fail_report("different types are taken for the same")
-        | (Same, None, _) when !at_least =>
+        | (Same, None, _) =>
           QCheck.Test.fail_report("the same type is taken for two")
         | (Not_found, None, _) when always =>
           QCheck.Test.fail_report("one family is taken for two types")
@@ -2103,15 +2093,9 @@ let tests = (
       "C(Int)",
       false,
     ),
-    agrees(
-      ~at_least=true,
-      ~count=21,
-      "two definitions with entries",
-      two_with_entries,
-    ),
+    agrees(~count=21, "two definitions with entries", two_with_entries),
     agrees(
       ~speed_level=`Slow,
-      ~at_least=true,
       ~count=2000,
       "two definitions with entries, more",
       two_with_entries,

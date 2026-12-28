@@ -31,12 +31,11 @@
    - Maps of a term's types, by [once_in_term]: Exp.replace_all_ids,
      DHExp.ty_subst and embedded_ty_vars, ExpToSegment.collect_shard_masks.
      A walk by it: Exp.each_tag.
-   - Recursions, by [visits]: Typ.subst, normalize, usage,
+   - Recursions, by [visits]: Typ.subst, normalize, usage, reduce_within,
      has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors,
      Equality and Typ.match_synswitch (what each pair became),
-     the types of a program in Statics
-     (resolved_utyp_to_info_map), and by a table of
-     theirs Typ.reduce_within and size_up_to.
+     the types of a program in Statics (resolved_utyp_to_info_map), and
+     by a table of its own size_up_to.
    - Two types side by side, by the hash of each (TypHash): Typ.meet. And one,
      by its hash: LabeledTupleStaticsHelpers.asks_for_labels.
    - Typ.desugar_sig goes only into parts that have what it changes, by [visits].

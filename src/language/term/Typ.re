@@ -4825,56 +4825,77 @@ let max_family_unfoldings = 64;
    and a recursive call that writes its parameter as `Id(a)` hands on another
    text at each step but no other type.
 
-   Left as they are: what a type variable blocks, the function of a recursive
-   call, and what is under a binder, which would have to be renamed. */
+   A type variable can block a reduction. Leave it then, and keep the
+   function of a recursive call. Reduce under binders in their own scope:
+   `poly p -> Drop(a)` need not grow when `a` does. */
 let reduce_within = (ctx: Ctx.t, ty: t): t => {
-  /* VALID for this ctx, which stays the same: no binder is gone under. */
-  let table = ObjectTable.create();
-  let rec go = ty =>
+  let rec reduce = (visits, ctx, ty) =>
     !may_project(ty)
       ? ty
-      : ObjectTable.find_or_add(table, ty, () =>
-          switch (term_of(ty)) {
-          | TypParamAp(_)
-          | ProdProjection(_)
-          | ProdExtension(_) =>
-            let blocked = ref(false);
-            let ty' =
-              weak_head_normalize(
-                ~recursive_names=true,
-                ~on_variable=_ => blocked := true,
-                ctx,
-                ty,
-              );
-            switch (term_of(ty')) {
-            | _ when blocked^ => TypWalk.map_parts(go, ty)
+      : TypWalk.visit(
+          visits,
+          ty,
+          () => {
+            let go = reduce(visits, ctx);
+            let under = (tp, body, form) => {
+              let (ctx, tp', body') = under_binder(ctx, tp, body);
+              let body' =
+                reduce(
+                  TypWalk.under(TPat.tyvars_of(tp'), visits),
+                  ctx,
+                  body',
+                );
+              phys_equal(tp, tp') && phys_equal(body, body')
+                ? ty
+                : {
+                  ...ty,
+                  term: form(tp', body'),
+                };
+            };
+            switch (term_of(ty)) {
             | TypParamAp(_)
             | ProdProjection(_)
-            | ProdExtension(_) => TypWalk.map_parts(go, ty')
-            /* Reduced to another form, whose parts are not yet. */
-            | _ => go(ty')
+            | ProdExtension(_) =>
+              let blocked = ref(false);
+              let ty' =
+                weak_head_normalize(
+                  ~recursive_names=true,
+                  ~on_variable=_ => blocked := true,
+                  ctx,
+                  ty,
+                );
+              switch (term_of(ty')) {
+              | _ when blocked^ => TypWalk.map_parts(go, ty)
+              | TypParamAp(_)
+              | ProdProjection(_)
+              | ProdExtension(_) => TypWalk.map_parts(go, ty')
+              /* Reduced to another form, whose parts are not yet. */
+              | _ => go(ty')
+              };
+            | Rec(tp, body) => under(tp, body, (tp, body) => Rec(tp, body))
+            | Poly(tp, body) =>
+              under(tp, body, (tp, body) => Poly(tp, body))
+            | TypAbs(tp, body) =>
+              under(tp, body, (tp, body) => TypAbs(tp, body))
+            | Unknown(_)
+            | Atom(_)
+            | DrvQuoteTy(_)
+            | Var(_)
+            | List(_)
+            | Arrow(_)
+            | Sum(_)
+            | Prod(_)
+            | Deferral
+            | Label(_)
+            | Parens(_)
+            | Projector(_)
+            | TypTuple(_)
+            | ProofOf(_)
+            | Sig(_) => TypWalk.map_parts(go, ty)
             };
-          | Rec(_)
-          | Poly(_)
-          | TypAbs(_) => ty
-          | Unknown(_)
-          | Atom(_)
-          | DrvQuoteTy(_)
-          | Var(_)
-          | List(_)
-          | Arrow(_)
-          | Sum(_)
-          | Prod(_)
-          | Deferral
-          | Label(_)
-          | Parens(_)
-          | Projector(_)
-          | TypTuple(_)
-          | ProofOf(_)
-          | Sig(_) => TypWalk.map_parts(go, ty)
-          }
+          },
         );
-  go(ty);
+  reduce(TypWalk.visits(), ctx, ty);
 };
 
 /* A recursive type, or a recursive family at arguments, as it is defined: its
