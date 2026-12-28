@@ -138,8 +138,7 @@ let menu =
     : list(Util.Menu.item(ContextMenu.command)) =>
   ContextMenu.get_all_items(
     ~takes=CellEditor.Update.takes(mode),
-    ~info_map=cell.editor.statics.info_map,
-    ~elaborated=cell.editor.statics.elaborated,
+    ~info_map=PageStatics.of_cache(cell.editor.statics),
     cell.editor.editor.state.zipper,
   );
 
@@ -313,8 +312,7 @@ let enter_after = (model: CodeExerciseMode.Model.t, downs) => {
     ignore(
       ContextMenu.WithContext.handle_listener_key(
         ~takes=CellEditor.Update.takes(student_prelude_mode),
-        ~info_map=model.cells.prelude.editor.statics.info_map,
-        ~elaborated=model.cells.prelude.editor.statics.elaborated,
+        ~info_map=PageStatics.of_cache(model.cells.prelude.editor.statics),
         ~zipper=model.cells.prelude.editor.editor.state.zipper,
         ~dispatch_menu=
           a => {
@@ -1912,7 +1910,10 @@ let submit_rename = (cell: CellEditor.Model.t): CellEditor.Update.t => {
   let current = cell.editor;
   let impl = current.editor;
   let target =
-    Rename.target(current.statics.info_map, impl.state.zipper)
+    Rename.target(
+      Haz3lcore.PageStatics.of_cache(current.statics),
+      impl.state.zipper,
+    )
     |> Result.ok_or_failwith;
   let draft = RenameField.start(Some(target.site), impl, current.statics);
   MainEditor(RenameField(Submit(draft, "b")));

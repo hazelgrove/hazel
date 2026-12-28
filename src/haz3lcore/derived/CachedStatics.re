@@ -1,6 +1,80 @@
 open Util;
 open Language;
 
+/* A deferred key usually changes one definition, which may contain
+   tens of thousands of ids. Keep the small collection of checked slices
+   persistent. Build a membership index only for a display that asks,
+   once per snapshot, without modifying the previous editor's answers. */
+module Touched = {
+  module IdTbl = Stdlib.Hashtbl.Make(Id);
+  type lookup =
+    | Scan(list(Id.t), int, int)
+    | Indexed(IdTbl.t(unit));
+  type t = {
+    slices: Id.Map.t(list(Segment.t)),
+    hidden: Lazy.t(ref(lookup)),
+  };
+  /* Often only a few bindings near the start are marked. Spend at
+     most two passes on direct comparisons across all questions for
+     this snapshot, then switch to constant-time lookups. */
+  let mem = (t, id) => {
+    let lookup = Lazy.force(t.hidden);
+    switch (lookup^) {
+    | Indexed(ids) => IdTbl.mem(ids, id)
+    | Scan(all, size, left) =>
+      let rec search = (xs, remaining) =>
+        switch (xs) {
+        | [] =>
+          lookup := Scan(all, size, remaining);
+          false;
+        | _ when Int.equal(remaining, 0) =>
+          let ids = IdTbl.create(size);
+          List.iter(all, ~f=id => IdTbl.replace(ids, id, ()));
+          lookup := Indexed(ids);
+          IdTbl.mem(ids, id);
+        | [x, ..._] when Id.equal(x, id) =>
+          lookup := Scan(all, size, remaining - 1);
+          true;
+        | [_, ...xs] => search(xs, remaining - 1)
+        };
+      search(all, left);
+    };
+  };
+  let of_slices = slices => {
+    slices,
+    hidden:
+      lazy({
+        let all =
+          Id.Map.fold(slices, ~init=[], ~f=(~key, ~data, acc) =>
+            switch (data) {
+            | [] => [key, ...acc]
+            | _ =>
+              List.fold(data, ~init=acc, ~f=(acc, seg) =>
+                List.append(Segment.IDs.all(seg), acc)
+              )
+            }
+          );
+        /* Keep the length used for the scan budget. If we need the table
+           later, sizing it should not take another pass over the ids. */
+        let size = List.length(all);
+        ref(Scan(all, size, 2 * size));
+      }),
+  };
+  let empty = of_slices(Id.Map.empty);
+  let add = (t, id, seg) => {
+    let old = Id.Map.find(t.slices, id);
+    let slices = Option.value(old, ~default=[]);
+    /* A module header and its entire body can begin at the same
+       piece. Keep both contributions if both have been invalidated. */
+    switch (seg) {
+    | [] when Option.is_some(old) => t
+    | [] => of_slices(Id.Map.set(t.slices, ~key=id, ~data=[]))
+    | _ when List.exists(slices, ~f=Segment.ptr_eq(seg)) => t
+    | _ => of_slices(Id.Map.set(t.slices, ~key=id, ~data=[seg, ...slices]))
+    };
+  };
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   /* The previous walk belongs to this editor only. */
@@ -24,9 +98,19 @@ type t = {
      Only the editor's owner can, which knows what surrounds its program. */
   [@opaque] [@sexp.opaque] [@yojson.opaque]
   catch_up: option((t, Zipper.t) => t),
-  outdated: bool /* See CachedStatics.rei */
+  revision: int,
+  requested: int,
+  touched: option([@opaque] [@sexp.opaque] [@yojson.opaque] Touched.t),
 };
 
+let fresh_revision = {
+  let serial = ref(0);
+  () => {
+    incr(serial);
+    serial^;
+  };
+};
+let outdated = (s: t) => !Int.equal(s.requested, s.revision);
 let empty: t = {
   definitions: None,
   term: {
@@ -46,13 +130,27 @@ let empty: t = {
   probe_ids: Id.Map.empty,
   probe_all: false,
   catch_up: None,
-  outdated: false,
+  touched: None,
+  revision: 0,
+  requested: 0,
+};
+
+/* Both paths out of the debounce (the timer and an action that cannot
+   wait for it) check the requested program synchronously. Never use this
+   to attach the current revision to a reply from another request. */
+let finish = (pending: t, check) => {
+  let checked: t = check();
+  {
+    ...checked,
+    revision: pending.requested,
+    requested: pending.requested,
+  };
 };
 
 /* Statics for the text of [z]: [s] itself unless an edit has outrun it */
 let up_to_date = (z: Zipper.t, s: t): t =>
   switch (s.catch_up) {
-  | Some(catch_up) => catch_up(s, z)
+  | Some(catch_up) => finish(s, () => catch_up(s, z))
   | None => s
   };
 
@@ -204,6 +302,7 @@ let init_from_term =
     is_dynamic_term
       ? Sample.no_targets
       : compute_targets(~settings, ~term, ~info_map, ~probe_ids);
+  let revision = fresh_revision();
   {
     definitions,
     term,
@@ -217,7 +316,9 @@ let init_from_term =
     probe_ids,
     probe_all: settings.probe_all,
     catch_up: None,
-    outdated: false,
+    touched: None,
+    revision,
+    requested: revision,
   };
 };
 

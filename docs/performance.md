@@ -490,7 +490,7 @@ growth rates hardly do.
 **The growth rate** is the `k` for which `a + b * n^k` passes through the last
 three sizes. Including the fixed cost `a` lets small programs show their growth.
 A stage fails when `k` is more than `tolerance` above the expected exponent.
-The eight stages expect linear growth. Editing still visits the chain and
+The editor stages expect linear growth except for the fixed-width redraw above. Editing still visits the chain and
 assembles the infos and syntax for the program.
 
 For the two let chains, module members and the typed module, the edit also
@@ -572,10 +572,17 @@ Keep the first keys when computing the median and report the range of
 the five turn medians. Compare the first key with keys six through ten
 to see whether warming up matters.
 
-The scaling harness also checks two smaller comparisons on startup.
+The scaling harness also compares block counts on startup.
 Replacing a list must stay within 88% of reading it once, and restoring
 unchanged siblings must take at most twice the work of scanning them.
-Both use the block counter.
+For a digit in a local table, updating the outline must take at most
+half the work of building it from scratch. Updating the paths to its
+entries must take at most a quarter of indexing them from scratch.
+Hiding old decorations and answering a lookup per row must take at
+most a third of that full index. A single lookup must take at most
+half the work of the batch. Repeating the batch on a second key in the
+same definition before the next type check must take at most a quarter
+of the first key's work.
 
 ### When it fails
 

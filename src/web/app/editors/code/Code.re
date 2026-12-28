@@ -399,15 +399,32 @@ module ChunkViews = {
   /* A move with the same maps skips the sort checks. Retain a single pair
      of maps here, never a whole program per entry. */
   let revision = {
-    let last = ref((Id.Map.empty, TermData.empty));
+    let last = ref((PageStatics.empty, TermData.empty));
     let rev = ref(0);
-    (info: Id.Map.t(Language.Info.t), data: TermData.t) => {
+    /* A changed literal can leave every parsed sort alone. Compare
+       the same persistent trees that MakeTerm patched, skipping their
+       shared branches. Remember when a sort last changed so a view
+       skipped during that edit still checks its own delimiters. */
+    let parsed_since = ref(0);
+    let same_sorts = (a: TermData.t, b: TermData.t) =>
+      phys_equal(a, b)
+      || Id.Map.length(a) == Id.Map.length(b)
+      && Sequence.is_empty(
+           Id.Map.symmetric_diff(a, b, ~data_equal=(x, y) =>
+             x.sort == y.sort
+           ),
+         );
+    (info: PageStatics.t, data: TermData.t) => {
       let (i, d) = last^;
-      if (!phys_equal(i, info) || !phys_equal(d, data)) {
-        last := (info, data);
+      let parsed = same_sorts(d, data);
+      if (!parsed || !PageStatics.same(i, info)) {
         incr(rev);
+        if (!parsed) {
+          parsed_since := rev^;
+        };
       };
-      rev^;
+      last := (info, data);
+      (rev^, parsed_since^);
     };
   };
 };
@@ -435,7 +452,7 @@ let view_chunked =
       ~refractor_rows: Id.Map.t(_),
       ~font_metrics: FontMetrics.t,
       ~term_data: TermData.t,
-      ~info_map: Id.Map.t(Language.Info.t),
+      ~info_map: PageStatics.t,
       ~buffer_ids: list(Id.t),
     )
     : list(Node.t) => {
@@ -449,7 +466,7 @@ let view_chunked =
       },
     );
   let refine_sort = (id, mold_out) =>
-    Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out);
+    PageStatics.refine_sort(~info_map, ~id, mold_out);
   let n = Array.length(measured.chunks);
   let buffer = lazy(buffer_chunks(measured, buffer_ids));
   let bare_folds = Id.Map.is_empty(shape_map);
@@ -485,7 +502,7 @@ let view_chunked =
       let final = i == n - 1;
       switch (active) {
       | None => render(ch, final)
-      | Some((owner, revision)) =>
+      | Some((owner, (revision, parsed_since))) =>
         let key = (owner, ch.c_anchor);
         let valid = (e: ChunkViews.entry) =>
           phys_equal(e.flat, ch.c_flat)
@@ -499,7 +516,10 @@ let view_chunked =
           && (
             e.checked == revision
             || List.for_all(e.sorts, ~f=((id, mold, s, d)) =>
-                 refine_sort(id, mold) == s && data_sort(term_data, id) == d
+                 refine_sort(id, mold) == s
+                 && (
+                   e.checked >= parsed_since || data_sort(term_data, id) == d
+                 )
                )
           );
         switch (Swept.find_opt(cache, key)) {

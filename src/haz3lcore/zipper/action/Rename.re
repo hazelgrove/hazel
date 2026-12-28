@@ -31,9 +31,13 @@ type target = {
 /* An outline row points at the entire declaration. Resolve its pattern
    without moving the zipper, and leave the choice of a tuple member to
    the user in the code. */
-let row_site = (map: Sites.t, info: Language.Info.t) => {
+let row_site = (map: PageStatics.t, info: Language.Info.t) => {
   let (pat, _, _) = GeneralTreeUtils.declaration_parts(info);
-  switch (Option.bind(pat, ~f=id => Sites.lookup(id, map))) {
+  switch (
+    Option.bind(pat, ~f=id =>
+      PageStatics.optional(PageStatics.lookup(id, map))
+    )
+  ) {
   | Some((InfoPat(_) | InfoTPat(_)) as p) =>
     switch (GeneralTreeUtils.binders_of(~params=false, p)) {
     | [b] => Some(b.id)
@@ -51,24 +55,30 @@ let row_site = (map: Sites.t, info: Language.Info.t) => {
   };
 };
 
-let target = (~id=?, map: Sites.t, z: Zipper.t) => {
+let target = (~id=?, source: PageStatics.t, z: Zipper.t) => {
+  let symbol = info =>
+    PageStatics.optional(PageStatics.symbol(source, info));
   let site =
     switch (id) {
-    | None =>
-      Indicated.ci_of(z, map) |> Option.bind(~f=Sites.symbol_id(map))
+    | None => Indicated.ci_of(z, source) |> Option.bind(~f=symbol)
     | Some(id) =>
-      Sites.lookup(id, map)
+      PageStatics.optional(PageStatics.lookup(id, source))
       |> Option.bind(~f=info =>
-           switch (Sites.symbol_id(map, info)) {
+           switch (symbol(info)) {
            | Some(_) as found => found
-           | None => row_site(map, info)
+           | None => row_site(source, info)
            }
          )
     };
   switch (site) {
   | None => Error("Choose a name defined in this editor.")
   | Some(site) =>
-    let ids = Sites.ids_referencing_binding(map, site);
+    open Result.Let_syntax;
+    let%bind ids =
+      switch (PageStatics.occurrences(source, site)) {
+      | Current(_, ids) => Ok(ids)
+      | Pending(_) => Error("Still checking this program.")
+      };
     let name = ref(None);
     let _ =
       GeneralTreeUtils.map_tiles(
@@ -210,7 +220,12 @@ let go =
     | Some(s) => s.info_map
     | None => CompositionGo.Public.mk_statics_with(~root, settings, z)
     };
-  let%bind { site, ids, name: old_name } as target = target(~id?, before, z);
+  let source =
+    switch (initial) {
+    | Some(s) => PageStatics.of_cache(s)
+    | None => PageStatics.local(before)
+    };
+  let%bind { site, ids, name: old_name } as target = target(~id?, source, z);
   if (String.equal(name, old_name)) {
     Ok(z);
   } else {

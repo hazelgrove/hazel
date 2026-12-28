@@ -196,13 +196,13 @@ let deferred_queries = () =>
       bool,
       "statics deferred on whole",
       true,
-      whole.editor.statics.outdated,
+      CachedStatics.outdated(whole.editor.statics),
     );
     check(
       bool,
       "statics deferred on pane",
       true,
-      pane_of(s).statics.outdated,
+      PageStatics.pending(PageStatics.of_cache(pane_of(s).statics)),
     );
     /* 0. Ordinary navigation and closing a menu leave statics deferred. */
     let (_, whole_move) =
@@ -217,7 +217,7 @@ let deferred_queries = () =>
       bool,
       "move leaves statics deferred",
       true,
-      whole_move.editor.statics.outdated,
+      CachedStatics.outdated(whole_move.editor.statics),
     );
     /* 1. Context menu catches up statics so statics-driven items appear. */
     let (s_menu, whole_menu) =
@@ -227,19 +227,18 @@ let deferred_queries = () =>
       bool,
       "whole caught up for menu",
       false,
-      whole_menu.editor.statics.outdated,
+      CachedStatics.outdated(whole_menu.editor.statics),
     );
     check(
       bool,
       "pane caught up for menu",
       false,
-      local_menu.statics.outdated,
+      PageStatics.pending(PageStatics.of_cache(local_menu.statics)),
     );
     let items =
       ContextMenu.get_all_items(
         ~takes=CellEditor.Update.takes(Editable),
-        ~info_map=local_menu.statics.info_map,
-        ~elaborated=local_menu.statics.elaborated,
+        ~info_map=PageStatics.of_cache(local_menu.statics),
         local_menu.editor.state.zipper,
       );
     let has_probe =
@@ -274,7 +273,7 @@ let deferred_queries = () =>
       bool,
       "whole caught up for expand selection",
       false,
-      whole2.editor.statics.outdated,
+      CachedStatics.outdated(whole2.editor.statics),
     );
     check(
       string,

@@ -238,8 +238,9 @@ module Model = {
       Finished(Calc.get_saved(Sample.no_targets, model.cached_targets))
     };
 
-  let pending_eval_ids = (model: t): EvalWorklist.t =>
-    eval_is_pending(model) ? model.pending_eval_ids : Id.Map.empty;
+  let pending_eval_ids = (~statics, model: t): EvalWorklist.t =>
+    eval_is_pending(model) && !Haz3lcore.PageStatics.pending(statics)
+      ? model.pending_eval_ids : Id.Map.empty;
 
   /* An answer can come to a state that did not ask for it: the page has gone
      back to an earlier state meanwhile (undo), or on to a later one. */

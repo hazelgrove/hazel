@@ -19,6 +19,8 @@ module Model = {
   type t = {
     root: Sort.t,
     state,
+    /* The last edit still owns the caret and awaits a checked offer. */
+    awaiting_offer: bool,
     [@opaque]
     syntax: CachedSyntax.t /* Calculated */
   };
@@ -29,6 +31,7 @@ module Model = {
       zipper,
       col_target: None,
     },
+    awaiting_offer: false,
     syntax: CachedSyntax.init(~root, zipper),
   };
 
@@ -137,9 +140,8 @@ module Update = {
             ~root,
             ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
             state.zipper,
-            old_statics.info_map,
+            PageStatics.of_cache(old_statics),
             old_dynamics,
-            ~elaborated=Some(old_statics.elaborated),
             syntax,
           );
         } else {
@@ -163,7 +165,7 @@ module Update = {
         a: Action.t,
         old_statics: CachedStatics.t,
         old_dynamics: Dynamics.Map.t,
-        { state, syntax, root }: Model.t,
+        { state, syntax, root, _ }: Model.t,
       )
       : Action.Result.t(Model.t) => {
     open Result.Syntax;
@@ -211,6 +213,7 @@ module Update = {
 
     Model.{
       root,
+      awaiting_offer: false,
       state: {
         ...state,
         zipper:
@@ -236,7 +239,7 @@ module Update = {
         ~run: Dynamics.run,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,
-        { syntax, state, root }: Model.t,
+        { syntax, state, root, awaiting_offer }: Model.t,
       )
       : Model.t => {
     /* 1. Recalculate the autocomplete buffer if necessary.
@@ -245,7 +248,14 @@ module Update = {
      * recompute is consistent with Perform.go's explicit
      * Buffer(Set(TyDi)) path. TyDi reads the zip the syntax then takes,
      * when it sets no buffer, so their completions share the memo. */
-    let tydi = settings.assist && settings.statics && is_edited;
+    let source = PageStatics.of_cache(statics);
+    /* ProbeFocus consumes line_edited before the check arrives. Keep
+       the offer independently until a key moves or dismisses it. */
+    let waiting = PageStatics.pending(source);
+    let tydi =
+      settings.assist
+      && settings.statics
+      && (is_edited || awaiting_offer && !waiting);
     let segment =
       tydi && state.zipper.selection.mode != Buffer(Unparsed)
         ? Some(Zipper.unselect_and_zip(state.zipper)) : None;
@@ -254,7 +264,7 @@ module Update = {
         ? Buffer.set_tydi_buffer(
             ~root,
             ~seg=?segment,
-            Indicated.ci_for_completion(state.zipper, statics.info_map),
+            Indicated.ci_for_completion(~preview=true, state.zipper, source),
             state.zipper,
           )
         : state.zipper;
@@ -264,16 +274,19 @@ module Update = {
      * input changes (its `sources`) and chooses
      * between full `mk`, shape-only refresh, or cheap selection-only
      * update — so callers don't need to plumb "statics changed" signals. */
-    let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
+    /* The displayed segment includes the suggestion. A delayed answer
+       can change it without another edit. */
+    let syntax =
+      is_edited || !phys_equal(zipper, state.zipper)
+        ? CachedSyntax.mark_old(syntax) : syntax;
     let syntax =
       CachedSyntax.calculate(
         ~root,
         ~segment?,
         ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
         zipper,
-        statics.info_map,
+        source,
         new_dynamics,
-        ~elaborated=Some(statics.elaborated),
         syntax,
       );
 
@@ -285,7 +298,7 @@ module Update = {
         ~autoprobe_mode,
         ~run,
         ~syntax,
-        ~info_map=statics.info_map,
+        ~info_map=source,
         ~dynamics=new_dynamics,
         zipper,
       );
@@ -294,7 +307,7 @@ module Update = {
       AutoProbePerform.update_tail(
         ~on=tail_probe && settings.dynamics,
         ~syntax,
-        ~info_map=statics.info_map,
+        ~info_map=source,
         zipper,
       );
 
@@ -321,14 +334,14 @@ module Update = {
         ~root,
         ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
         zipper,
-        statics.info_map,
+        source,
         new_dynamics,
-        ~elaborated=Some(statics.elaborated),
         syntax,
       );
 
     Model.{
       root,
+      awaiting_offer: waiting && (tydi || awaiting_offer),
       state: {
         ...state,
         zipper,

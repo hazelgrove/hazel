@@ -6,6 +6,6 @@ let view:
   (
     ~globals: Globals.t,
     ~shown: Language.Shown.t,
-    ~info_map: Language.Statics.Map.t
+    ~info_map: Haz3lcore.PageStatics.t
   ) =>
   Virtual_dom.Vdom.Node.t;

@@ -257,7 +257,8 @@ module Update = {
           | None =>
             let before =
               local ? initial : CachedStatics.up_to_date(z, c.editor.statics);
-            if (before.outdated || Util.Id.Map.is_empty(before.info_map)) {
+            if (CachedStatics.outdated(before)
+                || Util.Id.Map.is_empty(before.info_map)) {
               raise(Refused("Wait for the exercise to finish checking."));
             } else if (!Util.Id.Map.mem(before.info_map, target.site)) {
               before;
@@ -332,7 +333,8 @@ module Update = {
   };
 
   let run = ({ editor, result }: Model.t): Language.Dynamics.run =>
-    editor.statics.outdated ? Unsettled : EvalResult.Model.run(result);
+    Haz3lcore.CachedStatics.outdated(editor.statics)
+      ? Unsettled : EvalResult.Model.run(result);
 
   let calculate =
       (
@@ -351,7 +353,7 @@ module Update = {
     /* First pass: calculate editor with current dynamics. These may be from
        before an edit, or lack a probe that this very pass adds, and only the
        result's calculation below can tell: this pass settles nothing. */
-    let was_outdated = editor.statics.outdated;
+    let was_outdated = Haz3lcore.CachedStatics.outdated(editor.statics);
     let editor =
       CodeEditable.Update.calculate(
         ~settings,
@@ -406,7 +408,8 @@ module Update = {
       });
     /* While statics are left behind by an edit no run counts, and catching up
        may start none: the last one is then of this program after all. */
-    let statics_caught_up = was_outdated && !editor.statics.outdated;
+    let statics_caught_up =
+      was_outdated && !Haz3lcore.CachedStatics.outdated(editor.statics);
     /* Second pass: if there is something that this run settles, dynamics changed
        since the first pass, a result has just arrived, or it counts only now */
     let needs_second_pass =
@@ -419,7 +422,7 @@ module Update = {
             result,
           ),
         ~syntax=editor.editor.syntax,
-        ~info_map=editor.statics.info_map,
+        ~info_map=PageStatics.of_cache(editor.statics),
         editor.editor.state.zipper,
       )
       || dynamics_changed
@@ -694,7 +697,11 @@ module View = {
         ~cull,
         ~dynamics=EvalResult.Model.dynamics(~tail, model.result),
         ~incr_eval=EvalResult.Model.latest_incr_eval(model.result),
-        ~pending_eval_ids=EvalResult.Model.pending_eval_ids(model.result),
+        ~pending_eval_ids=
+          EvalResult.Model.pending_eval_ids(
+            ~statics=PageStatics.of_cache(model.editor.statics),
+            model.result,
+          ),
         ~show_active_eval=EvalResult.Model.eval_is_pending(model.result),
         model.editor,
       );

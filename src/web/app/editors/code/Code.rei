@@ -32,7 +32,7 @@ let view_chunked:
     ~refractor_rows: Util.Id.Map.t(int),
     ~font_metrics: FontMetrics.t,
     ~term_data: Haz3lcore.TermData.t,
-    ~info_map: Util.Id.Map.t(Language.Info.t),
+    ~info_map: Haz3lcore.PageStatics.t,
     ~buffer_ids: list(Util.Id.t)
   ) =>
   list(Util.WebUtil.Node.t);

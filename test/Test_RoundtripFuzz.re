@@ -484,6 +484,8 @@ let item_programs = (~root): array(string) => {
         ++ sep
         ++ " M.a",
         option_program(~root),
+        "let m = (length=1, x=2)" ++ sep ++ "\nm.le",
+        outer("  type T = Int", "let x : M.T = 1" ++ sep ++ "\nx + x"),
       |],
       programs_with_tests(~root),
     );

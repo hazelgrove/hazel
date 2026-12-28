@@ -182,9 +182,8 @@ let refresh = (previous, whole: CellEditor.Model.t) => {
                 ~show_implicit_quantifiers=
                   w.editor.syntax.shape_show_implicit_quantifiers,
                 zipper,
-                w.statics.info_map,
+                PageStatics.of_cache(w.statics),
                 w.dynamics,
-                ~elaborated=Some(w.statics.elaborated),
                 same ? old.syntax : CachedSyntax.mark_old(old.syntax),
               );
             /* The whole edit owns the live drawers and receives their
@@ -453,7 +452,7 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
            the whole program when a local query (e.g. menu or smart
            selection) needs current statics. */
         let (s, local, whole) =
-          if (whole.editor.statics.outdated
+          if (CachedStatics.outdated(whole.editor.statics)
               && CodeEditable.Update.reads_statics(a, local)) {
             let statics =
               CachedStatics.up_to_date(

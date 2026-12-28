@@ -86,14 +86,16 @@ let request =
   let settings = Calc.get_saved(CoreSettings.on, evaluation.cached_settings);
   /* A delayed answer can have the same ids as a changed source. Use
      the parser's equality on pieces, including ids and contents. */
+  let source = PageStatics.of_cache(statics);
   let checked =
     settings.statics
-    && !statics.outdated
-    && Option.exists(statics.completion, ~f=c =>
+    && Option.exists(
+         PageStatics.optional(PageStatics.completion(source)), ~f=c =>
          Segment.same_pieces(c.source, syntax.segment)
        );
   let error_ids =
-    !settings.statics ? Some([]) : checked ? Some(statics.error_ids) : None;
+    !settings.statics
+      ? Some([]) : checked ? Some(PageStatics.marks(source).errors) : None;
   /* EvalResult keeps the previous dynamics until the first batch arrives.
      A partial run replaces just the tests it has reached. A failed run is
      final: EvalResult keeps only what that run itself had sent. */

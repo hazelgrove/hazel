@@ -5,12 +5,11 @@ open Language;
 
 /* A labeled entry of a tuple is no term, so it is never evaluated: at its `=`
  * or its label, a probe is on its value. Any other id is itself. */
-let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t => {
+let rec entry_to_value = (id: Id.t, info_map: PageStatics.t): Id.t => {
   let value =
-    switch (Statics.Map.lookup(id, info_map)) {
+    switch (PageStatics.optional(PageStatics.lookup(id, info_map))) {
     | Some(InfoLabel(_)) =>
-      Statics.Map.parent_term_of(info_map, id)
-      |> Option.bind(~f=Any.value_at_label(id))
+      PageStatics.optional(PageStatics.entry_value(info_map, id))
     | info =>
       info
       |> Option.bind(~f=Info.any_of)
@@ -23,13 +22,13 @@ let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t => {
 };
 
 /* The term at the caret, as probes see it */
-let indicated = (~info_map: Statics.Map.t, z: Zipper.t): option(Id.t) =>
+let indicated = (~info_map: PageStatics.t, z: Zipper.t): option(Id.t) =>
   Indicated.index(z) |> Option.map(~f=id => entry_to_value(id, info_map));
 
 let rec target_subterm_ids =
-        (~drill_let=true, id: Id.t, info_map: Statics.Map.t) => {
+        (~drill_let=true, id: Id.t, info_map: PageStatics.t) => {
   let id = entry_to_value(id, info_map);
-  switch (Statics.Map.lookup(id, info_map)) {
+  switch (PageStatics.optional(PageStatics.lookup(id, info_map))) {
   | Some(InfoExp({ user_term: { term: Fun(pat, body, _, _), _ }, _ })) => [
       IdTagged.rep_id(body),
       IdTagged.rep_id(pat),
@@ -41,7 +40,9 @@ let rec target_subterm_ids =
     /* Probe the def (drill_let=false: a nested let chain anchors whole); a test-body let probes itself to show the test result. */
     let is_test_body =
       switch (
-        Statics.Map.parent_term_of(info_map, IdTagged.rep_id(let_term))
+        PageStatics.optional(
+          PageStatics.parent_term_of(info_map, IdTagged.rep_id(let_term)),
+        )
       ) {
       | Some(Exp({ term: Test(_) | HintedTest(_, _), _ })) => true
       | _ => false
@@ -95,14 +96,22 @@ let rec target_subterm_ids =
     }
 
   | Some(InfoExp({ user_term: { term: Var(_), _ } as v, _ })) =>
-    switch (Statics.Map.parent_term_of(info_map, IdTagged.rep_id(v))) {
+    switch (
+      PageStatics.optional(
+        PageStatics.parent_term_of(info_map, IdTagged.rep_id(v)),
+      )
+    ) {
     | Some(Exp({ term: Ap(_, f_expr, _), _ } as ap))
         when Poly.equal(f_expr, v) => [
         IdTagged.rep_id(ap),
       ]
     | Some(Exp({ term: DeferredAp(f_expr, _), _ } as dap))
         when Poly.equal(f_expr, v) =>
-      switch (Statics.Map.parent_term_of(info_map, IdTagged.rep_id(dap))) {
+      switch (
+        PageStatics.optional(
+          PageStatics.parent_term_of(info_map, IdTagged.rep_id(dap)),
+        )
+      ) {
       | Some(Exp({ term: Ap(_, f_expr, _), _ } as ap))
           when Poly.equal(f_expr, dap) => [
           IdTagged.rep_id(ap),
@@ -112,7 +121,11 @@ let rec target_subterm_ids =
     | _ => [id]
     }
   | Some(InfoExp({ user_term: { term: DeferredAp(_), _ } as v, _ })) =>
-    switch (Statics.Map.parent_term_of(info_map, IdTagged.rep_id(v))) {
+    switch (
+      PageStatics.optional(
+        PageStatics.parent_term_of(info_map, IdTagged.rep_id(v)),
+      )
+    ) {
     | Some(Exp({ term: Ap(_, f_expr, _), _ } as ap))
         when Poly.equal(f_expr, v) => [
         IdTagged.rep_id(ap),
@@ -136,7 +149,7 @@ type probe_status =
   | Non;
 
 let probe_status =
-    (id: Id.t, info_map: Statics.Map.t, refractors: Zipper.Refractor.t)
+    (id: Id.t, info_map: PageStatics.t, refractors: Zipper.Refractor.t)
     : probe_status => {
   let target_ids = target_subterm_ids(id, info_map);
   /* ANY (not ALL) target id: else a cleaned-up sibling target (remove_colliding_probes dropping a single-line fun's pat probe) makes the toggle re-add forever instead of removing. */
@@ -199,7 +212,7 @@ let probe_status =
  * stable-syntax run (pure caret moves) serves every anchor from cache. Single
  * global entry, so multiple editors invalidate each other (correct). */
 let expansion_inputs:
-  ref(option((TermData.t, TermMap.t, Measured.t, Statics.Map.t))) =
+  ref(option((TermData.t, TermMap.t, Measured.t, PageStatics.t))) =
   ref(None);
 let expansion_results: ref(list((Id.t, list(Id.t)))) = ref([]);
 
@@ -211,7 +224,7 @@ let ids_from_term =
       phys_equal(term_data, syntax.term_data)
       && phys_equal(terms, syntax.terms)
       && phys_equal(measured, syntax.measured)
-      && phys_equal(prev_info_map, info_map)
+      && PageStatics.same(prev_info_map, info_map)
     );
   if (!inputs_stable) {
     expansion_inputs :=

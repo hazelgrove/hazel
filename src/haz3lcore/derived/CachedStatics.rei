@@ -1,3 +1,12 @@
+/* A persistent snapshot of the checked slices hidden while waiting
+   for statics. An empty slice marks just its chain anchor. */
+module Touched: {
+  type t;
+  let empty: t;
+  let add: (t, Util.Id.t, Segment.t) => t;
+  let mem: (t, Util.Id.t) => bool;
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   definitions: option(Language.Statics.cache),
@@ -12,12 +21,19 @@ type t = {
   probe_ids: Util.Id.Map.t(unit),
   probe_all: bool,
   catch_up: option((t, Zipper.t) => t),
-  /* The program has been edited since, and the recompute deferred: a run of
-     these statics is not one of the program as it now is. */
-  outdated: bool,
+  /* The checked program and the program now in the editor. They differ
+     only while an edit is waiting for statics. Ids can survive edits. */
+  revision: int,
+  requested: int,
+  touched: option(Touched.t),
 };
+let fresh_revision: unit => int;
+let outdated: t => bool;
 let empty: t;
 let is_placeholder: Language.Exp.t => bool;
+/* Run the deferred check now for the very program that requested it.
+   The callback must compute it synchronously in the current context. */
+let finish: (t, unit => t) => t;
 let up_to_date: (Zipper.t, t) => t;
 let compute_targets:
   (

@@ -24,6 +24,7 @@ module Map: {
   let binding_site_of: (t, Info.t) => option(Id.t);
   let ids_referencing_binding: (t, Id.t) => Id.Set.t;
   let symbol_id: (t, Info.t) => option(Id.t);
+  /* The other names, excluding the indicated reference or binding. */
   let var_highlight_ids: (t, Info.t) => list(Id.t);
   let parent_ci_of: (t, Id.t) => option(Info.t);
   let parent_term_of: (t, Id.t) => option(Any.t);

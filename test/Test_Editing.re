@@ -7727,7 +7727,7 @@ let shown_probes = (z: Zipper.t): string => {
       ~root=Exp,
       z,
       ~show_implicit_quantifiers=false,
-      ~info_map,
+      ~info_map=PageStatics.local(info_map),
       ~dyn_map=Id.Map.empty,
     );
   let z =
@@ -7735,7 +7735,7 @@ let shown_probes = (z: Zipper.t): string => {
       ~autoprobe_mode=Off,
       ~run=Unsettled,
       ~syntax,
-      ~info_map,
+      ~info_map=PageStatics.local(info_map),
       ~dynamics=Id.Map.empty,
       z,
     );

@@ -28,7 +28,7 @@ type problem = {
 /* ---------- Problem context ---------- */
 
 type problem_context = {
-  info_map: Statics.Map.t,
+  info_map: PageStatics.t,
   syntax_error_ids: list((Id.t, Info.t)),
   hole_ids: list(Grout.t),
   concave_holes: list(Grout.t),
@@ -59,11 +59,15 @@ let make_problem_context =
   let measured = syntax.measured;
   /* Build row→display-line mapping: skip empty rows added by projectors */
   let row_to_line = {
-    let mapping = Array.of_list(Measured.line_numbers(measured));
-    let num_rows = Array.length(mapping);
-    row => row >= 0 && row < num_rows ? mapping[row] : None;
+    /* The closed tab asks only for counts. */
+    let lines = lazy(Array.of_list(Measured.line_numbers(measured)));
+    row => {
+      let mapping = Lazy.force(lines);
+      row >= 0 && row < Array.length(mapping) ? mapping[row] : None;
+    };
   };
-  let info_map = statics.info_map;
+  let info_map = PageStatics.of_cache(statics);
+  let marks = PageStatics.display_marks(info_map);
   let resolve_nearest = id => nearest_measured_id(~info_map, ~measured, id);
   let pos = id =>
     switch (
@@ -89,7 +93,10 @@ let make_problem_context =
           /* Each problem keeps its own id: several can be folded into one
              projector. Whether it is in this editor is judged where it is
              shown, as syntax a projector folds away has no piece here. */
-          switch (Statics.Map.lookup(id, info_map), resolve_nearest(id)) {
+          switch (
+            PageStatics.display_info(Decoration, id, info_map),
+            resolve_nearest(id),
+          ) {
           | (Some(ci), Some(shown))
               when Info.is_error(ci) && id_in_this_editor(shown) =>
             if (Info.is_syntax_error(ci)) {
@@ -100,7 +107,7 @@ let make_problem_context =
           | _ => (syn, stat)
           },
       ~init=([], []),
-      statics.error_ids,
+      marks.errors,
     );
   /* Collect warning ids with their info */
   let warning_ids =
@@ -108,13 +115,16 @@ let make_problem_context =
       List.filter_map(
         ~f=
           id =>
-            switch (Statics.Map.lookup(id, info_map), resolve_nearest(id)) {
+            switch (
+              PageStatics.display_info(Decoration, id, info_map),
+              resolve_nearest(id),
+            ) {
             | (Some(ci), Some(shown))
                 when Info.is_warning(ci) && id_in_this_editor(shown) =>
               Some((id, ci))
             | _ => None
             },
-        statics.warning_ids,
+        marks.warnings,
       );
     } else {
       [];
@@ -167,7 +177,7 @@ let collect_category =
            }
          );
     let incomplete_seq =
-      Segment.incomplete_tiles_deep(ctx.segment)
+      Segment.incomplete_tiles_incr(ctx.segment)
       |> Sequence.of_list
       |> Sequence.map(~f=(t: Tile.t) => {
            let all_indices = List.init(Tile.arity(t), ~f=Fn.id);

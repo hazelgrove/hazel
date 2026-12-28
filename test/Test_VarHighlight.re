@@ -162,21 +162,29 @@ let test_quoted_use =
         );
       let info_map =
         Test_ProblemCollection.statics_of_editor(editor).info_map;
-      let highlighted = column =>
-        Test_Indication.(
-          perform(
-            editor.state.zipper,
-            [Haz3lcore.Action.Move(Start)] @ mv_r(column),
-          )
-        )
-        |> Haz3lcore.Indicated.ci_of(_, info_map)
-        |> Option.value_map(~default=[], ~f=highlight_ids(info_map))
-        |> List.length;
+      let source = Haz3lcore.PageStatics.local(info_map);
+      let counts = column => {
+        let z =
+          Test_Indication.(
+            perform(
+              editor.state.zipper,
+              [Haz3lcore.Action.Move(Start)] @ mv_r(column),
+            )
+          );
+        let info = Haz3lcore.Indicated.ci_of(z, source) |> Option.value_exn;
+        let site = Statics.Map.symbol_id(info_map, info) |> Option.value_exn;
+        (
+          List.length(highlight_ids(info_map, info)),
+          Statics.Map.ids_referencing_binding(info_map, site)
+          |> Id.Set.to_list
+          |> List.length,
+        );
+      };
       check(
-        list(int),
-        "number highlighted",
-        [3, 3, 3],
-        List.map([5, 27, 36], ~f=highlighted),
+        list(pair(int, int)),
+        "two other highlights, three names for rename",
+        [(2, 3), (2, 3), (2, 3)],
+        List.map([5, 27, 36], ~f=counts),
       );
     },
   );
@@ -1170,7 +1178,12 @@ let test_sig_module_binder_highlights_projection_label =
         )
         |> Option.value_exn;
       let ids = highlight_ids(info_map, mpat_info);
-      check(bool, "highlights module M binder", true, has_id(ids, mpat_id));
+      check(
+        bool,
+        "omits module M binder at caret",
+        false,
+        has_id(ids, mpat_id),
+      );
       check(bool, "highlights S.M.T label M", true, has_id(ids, label_id));
     },
   );
@@ -1272,13 +1285,12 @@ let test_sig_module_highlight =
           | _ => false
           }
         );
-      let both = [Info.id_of(binder), Info.id_of(root)];
-      List.iter([binder, root], ~f=at =>
+      List.iter([(binder, root), (root, binder)], ~f=((at, other)) =>
         check(
-          bool,
-          "each highlights both",
-          true,
-          List.for_all(both, ~f=has_id(highlight_ids(info_map, at))),
+          list(testable(Id.pp, Id.equal)),
+          "each highlights the other",
+          [Info.id_of(other)],
+          highlight_ids(info_map, at),
         )
       );
     },
@@ -1357,7 +1369,7 @@ let tests = (
             Web.VarHighlight.view(
               ~measured=syntax.measured,
               ~font_metrics=Web.FontMetrics.init,
-              ~info_map,
+              ~info_map=Haz3lcore.PageStatics.local(info_map),
               z_on_l,
             )
             |> H.unsafe_convert_exn

@@ -10,13 +10,16 @@ let print =
     : unit => {
   let { editor: { state: { zipper, _ }, _ }, statics, _ }: CodeWithStatics.Model.t = editor;
   let term = statics.term;
-  let map = statics.info_map;
   let print = print_endline;
   switch (key) {
   | "F1" => zipper |> Zipper.show |> print
   | "F2" => zipper |> Zipper.unselect_and_zip |> Segment.show |> print
   | "F3" => term |> Language.Exp.show |> print
-  | "F4" => map |> Language.Statics.Map.show |> print
+  | "F4" =>
+    switch (PageStatics.debug_info_map(PageStatics.of_cache(statics))) {
+    | Current(_, dump) => print(dump)
+    | Pending(_) => print("Waiting for statics")
+    }
   | "F5" when settings.core.dynamics =>
     let env_init = Language.Builtins.env_init;
     let (result, _) =
@@ -28,7 +31,11 @@ let print =
     switch (index) {
     | Some(index) =>
       print("id:" ++ Id.to_string(index));
-      switch (Id.Map.find(map, index)) {
+      switch (
+        PageStatics.optional(
+          PageStatics.lookup(index, PageStatics.of_cache(statics)),
+        )
+      ) {
       | Some(ci) => print(Language.Info.show(ci))
       | None => print("DEBUG: No CI found for index")
       };

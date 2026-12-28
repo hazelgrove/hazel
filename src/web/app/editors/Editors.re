@@ -217,7 +217,13 @@ module Model = {
           settings.autoprobe_mode,
           Haz3lcore.AutoProbe.Off,
         )
-      || !Id.Map.is_empty(EvalResult.Model.pending_eval_ids(cell.result));
+      || !
+           Id.Map.is_empty(
+             EvalResult.Model.pending_eval_ids(
+               ~statics=Haz3lcore.PageStatics.of_cache(cell.editor.statics),
+               cell.result,
+             ),
+           );
     switch (model) {
     | Scratch(m)
     | Documentation(m) =>

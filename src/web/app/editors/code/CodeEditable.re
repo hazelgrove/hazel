@@ -108,16 +108,54 @@ module Update = {
   /* The actions that ask statics what the term at the caret, or a probed one,
    * is. Typing asks too, and makes do with what it has: it is what statics
    * waits for. */
-  let reads_term_info = (action: Action.t): bool =>
+  let reads_term_info = (action: Action.t, z: Zipper.t): bool =>
     switch (action) {
     | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
     | Rename(_)
     | Introduce
     | Select(Term(Current) | Smart(_))
-    | Move(Goal(BindingSiteOfIndicatedVar))
+    | Move(Goal(BindingSiteOfIndicatedVar | NextProblem(_)))
+    | Project(SetIndicated(_))
     | Buffer(Set(TyDi)) => true
-    /* All other edits can proceed with deferred statics. */
-    | _ => false
+    | Buffer(Accept) => z.selection.mode == Buffer(Unparsed)
+    | Insert(" ") =>
+      Option.exists(TyDi.token_to_left(z), ~f=Language.Token.is_livelit)
+    /* Each by name: one that asks and is not above acts on no answer. */
+    | Probe(RemoveAll | ShowSteps(_) | HideSteps)
+    | Select(
+        All | PointToPoint(_) | Resize(_) | Tile(_) | Term(Id(_)) |
+        ToggleFocus |
+        SetFocus(_),
+      )
+    | Move(
+        Start | End | Line(_) | Local(_) | Vertical(_) | Point(_) |
+        Goal(Hole(_) | TileId(_)),
+      )
+    | Project(
+        SampleFocus(_) | RemoveIndicated | NewlineInString | JoinTextLines(_) |
+        SetSyntax(_) |
+        SetModel(_) |
+        ResetModel(_) |
+        Focus(_) |
+        Escape(_) |
+        EscapeToLineEnd(_),
+      )
+    | Buffer(Set(LLM(_)) | Clear)
+    | Insert(_)
+    | Reparse
+    | Paste(_)
+    | Copy
+    | Cut
+    | Unselect
+    | Destruct(_)
+    | Put_down
+    | ApplyCompletion(_)
+    | Format(_)
+    | AdjustIndent(_)
+    | ToggleLineComment
+    | EditEntries(_)
+    /* it looks for statics of this very program itself */
+    | Structural(_) => false
     };
 
   let opens_context_menu =
@@ -161,12 +199,12 @@ module Update = {
 
   let reads_statics = (action: t, model: Model.t): bool =>
     switch (action) {
-    | Perform(action) => reads_term_info(action)
+    | Perform(action) => reads_term_info(action, model.editor.state.zipper)
     | RenameField(Open(_)) => true
     | RenameField(Submit(field, name)) =>
       Option.is_some(field.site) && !String.equal(field.name, name)
     | ContextMenu(action) => opens_context_menu(action, model)
-    | TAB => reads_term_info(tab_action(model))
+    | TAB => reads_term_info(tab_action(model), model.editor.state.zipper)
     | RenameField(Cancel)
     | CopySelection(_)
     | DebugConsole(_) => false
@@ -199,7 +237,9 @@ module Update = {
       };
     let perform = (action: Action.t, model: Model.t) => {
       let model =
-        reads_term_info(action) ? with_current_statics(model) : model;
+        CachedStatics.outdated(model.statics)
+        && reads_term_info(action, model.editor.state.zipper)
+          ? with_current_statics(model) : model;
       let edited =
         PerfMetrics.time_perform(~action, () =>
           Editor.Update.update(
@@ -345,8 +385,7 @@ module Update = {
           ? with_current_statics(model) : model;
       let new_state =
         ContextMenu.WithContext.update(
-          ~info_map=model.statics.info_map,
-          ~elaborated=model.statics.elaborated,
+          ~info_map=PageStatics.of_cache(model.statics),
           ~zipper=model.editor.state.zipper,
           action,
           model.context_menu,
@@ -474,7 +513,7 @@ module Selection = {
     let z = model.editor.state.zipper;
     let refractors =
       z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
-    ProbeTargets.indicated(~info_map=model.statics.info_map, z)
+    ProbeTargets.indicated(~info_map=PageStatics.of_cache(model.statics), z)
     |> Option.bind(~f=id =>
          List.findi(refractors, ~f=(_, (rid, _)) => rid == id)
        )
@@ -649,7 +688,7 @@ module View = {
         ~expand_selection=false,
         ~root: Sort.t,
         ~syntax: CachedSyntax.t,
-        ~info_map: Language.Statics.Map.t,
+        ~info_map: PageStatics.t,
         ~globals: Globals.t,
         ~on_apply: option(Id.t => Ui_effect.t(unit))=None,
         z: Zipper.t,
@@ -672,7 +711,7 @@ module View = {
       Arms.Indicated.term(
         ~refine_sort=
           (id, mold_out) =>
-            Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out),
+            PageStatics.refine_sort(~info_map, ~id, mold_out),
         ~simple_indication=globals.settings.simple_indication,
         ~font_metrics=globals.live.font_metrics,
         ~syntax,
@@ -975,8 +1014,7 @@ module View = {
           key_str =>
             ContextMenu.WithContext.handle_listener_key(
               ~takes,
-              ~info_map=model.statics.info_map,
-              ~elaborated=model.statics.elaborated,
+              ~info_map=PageStatics.of_cache(model.statics),
               ~zipper=model.editor.state.zipper,
               ~dispatch_menu=a => inject(ContextMenu(a)),
               ~dispatch_action=perform_from_menu,
@@ -993,7 +1031,7 @@ module View = {
             ~expand_selection?,
             ~root=model.editor.root,
             ~syntax=model.editor.syntax,
-            ~info_map=model.statics.info_map,
+            ~info_map=PageStatics.of_cache(model.statics),
             ~globals,
             ~on_apply=
               Some(id => inject(Perform(ApplyCompletion(One(id))))),
@@ -1021,8 +1059,7 @@ module View = {
                   ~inject=perform_from_menu,
                   ~inject_menu=a => inject(ContextMenu(a)),
                   ~syntax=model.editor.syntax,
-                  ~info_map=model.statics.info_map,
-                  ~elaborated=model.statics.elaborated,
+                  ~info_map=PageStatics.of_cache(model.statics),
                   ~font_metrics=globals.live.font_metrics,
                   ~model=model.context_menu,
                   model.editor.state.zipper,
@@ -1043,7 +1080,7 @@ module View = {
         ~tail=zipper.refractors.tail_target,
         ~syntax=model.editor.syntax,
         ~indicated=Indicated.for_decoration(zipper),
-        ~statics=model.statics.info_map,
+        ~statics=PageStatics.of_cache(model.statics),
         ~dynamics,
         ~sample_focus=zipper.refractors.sample_focus,
         ~editor_active=selected,
@@ -1079,14 +1116,11 @@ module View = {
           ~owner=model.view_id,
           ~syntax=model.editor.syntax,
           ~indicated=Indicated.for_decoration(zipper),
-          ~statics=model.statics.info_map,
+          ~statics=PageStatics.of_cache(model.statics),
           ~dynamics,
           ~sample_focus=zipper.refractors.sample_focus,
           ~editor_active=selected,
           ~read_only,
-          ~elaborated=Some(model.statics.elaborated),
-          ~error_ids=model.statics.error_ids,
-          ~warning_ids=model.statics.warning_ids,
         ),
         model.editor.syntax.projector_list,
       );

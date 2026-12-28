@@ -74,7 +74,10 @@ module Model: {
   let eval_is_pending: t => bool;
   /* The run that `dynamics` come from. */
   let run: t => Language.Dynamics.run;
-  let pending_eval_ids: t => Language.EvalWorklist.t;
+  /* The worklist belongs to the checked program. While statics is
+     deferred, the worker can still be running the preceding revision. */
+  let pending_eval_ids:
+    (~statics: Haz3lcore.PageStatics.t, t) => Language.EvalWorklist.t;
   /* Whether this is the request that the model waits for or was last answered. */
   let takes_answer: (int, t) => bool;
   let get_elaboration: t => option(Language.Exp.t);

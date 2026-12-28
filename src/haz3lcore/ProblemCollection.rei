@@ -15,7 +15,7 @@ type problem = {
   source: problem_source,
 };
 type problem_context = {
-  info_map: Language.Statics.Map.t,
+  info_map: PageStatics.t,
   syntax_error_ids: list((Language.Id.t, Language.Info.t)),
   hole_ids: list(Grout.t),
   concave_holes: list(Grout.t),
@@ -30,7 +30,7 @@ type problem_context = {
   nearest_measured_id: Language.Id.t => option(Language.Id.t),
 };
 let nearest_measured_id:
-  (~info_map: Language.Statics.Map.t, ~measured: Measured.t, Language.Id.t) =>
+  (~info_map: PageStatics.t, ~measured: Measured.t, Language.Id.t) =>
   option(Language.Id.t);
 let make_problem_context:
   (

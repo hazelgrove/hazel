@@ -144,6 +144,8 @@ let chain: (level, int) => option(level);
 let children: (level, int) => option(level);
 /* The item without edge whitespace or its separator. */
 let core: (level, int) => Segment.t;
+/* A definition's slice without its module literal's members, if any. */
+let without_members: (level, int) => Segment.t;
 /* the level's partition, each slice keyed by its span's anchor */
 let keyed: level => list((Util.Id.t, Segment.t));
 /* a lone module literal item: its member slices, the item with a new

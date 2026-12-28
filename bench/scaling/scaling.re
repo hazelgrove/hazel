@@ -70,9 +70,6 @@ let stage_name = (stage: stage): string =>
   | Edit => "edit"
   | Bindings => "binding analyses per key"
   | Reeval => "re-eval"
-  | ProbeValue => "parts at width 20"
-  | ProbeWidth(kind) => "columns for " ++ kind
-  | ProbeSamples => "samples at width 20"
   | SelectAll => "select all"
   | Pending => "pending"
   | Indent => "indent"
@@ -82,6 +79,9 @@ let stage_name = (stage: stage): string =>
   | Caret => "local moves"
   | Stream => "stream"
   | Unfinished => "unfinished"
+  | ProbeValue => "parts at width 20"
+  | ProbeWidth(kind) => "columns for " ++ kind
+  | ProbeSamples => "samples at width 20"
   };
 
 /* The exponent k a stage should have, work growing like n^k. */
@@ -384,6 +384,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
 
       let caret = point_after(~sub=family.edit_after(n), text);
       let model: Editor.Model.t = {
+        awaiting_offer: false,
         root: Exp,
         state: {
           zipper: with_caret_at(caret, syntax_cache.measured, zipper),
@@ -895,9 +896,9 @@ let definition_counts = (n, name) => {
     name: "warmup",
     text: EditorWork.definition(Elements),
     edit_after: n => EditorWork.literal(n / 2),
+    by_typing: false,
     probed: false,
     largest: 4,
-    by_typing: false,
   };
   ignore(measure(warmup, 4));
   let text = EditorWork.definition(shape, n);
@@ -919,6 +920,7 @@ let definition_counts = (n, name) => {
       let point = point_after(~sub=EditorWork.literal(i), text);
       let model: Editor.Model.t = {
         root: Exp,
+        awaiting_offer: false,
         syntax,
         state: {
           zipper: with_caret_at(point, syntax.measured, z),
@@ -990,7 +992,7 @@ let large_item_budget = () => {
 
 /* Editing a literal can replace the row for a whole table. Updating
    its paths must cost a fraction of reindexing all the pieces. */
-let paths_budget = () => {
+let table_budget = () => {
   let n = 128;
   let text = EditorWork.definition(LocalRows, n);
   let z = EditorWork.zipper_of(text);
@@ -1003,7 +1005,8 @@ let paths_budget = () => {
     cache => Outline.build(~terms, cache, seg);
   };
   let old = EntryPath.update(EntryPath.empty, rows(z, cache));
-  let outline = rows(EditorWork.perform(z, [Insert("1")]));
+  let edited = EditorWork.perform(z, [Insert("1")]);
+  let outline = rows(edited);
   skip_uncounted();
   let (_, rebuild) = count(() => outline(Outline.create()));
   let (changed, update) = count(() => outline(cache));
@@ -1022,6 +1025,56 @@ let paths_budget = () => {
       "scaling: updating paths for one digit takes %d blocks, over a quarter of indexing the table (%d)\n",
       warm,
       cold,
+    );
+    exit(1);
+  };
+  /* A second key before statics catches up invalidates exactly the same
+     checked item. It should not rebuild the set of hidden decorations. */
+  let st = EditorWork.statics(~is_dynamic_term=false, z);
+  let again = EditorWork.perform(edited, [Insert("2")]);
+  skip_uncounted();
+  /* Many misses in the same definition must still cost one index. */
+  let hide = (questions, z, st) => {
+    let touched = PageStatics.touched(~root=Exp, z, st);
+    for (_ in 1 to questions) {
+      ignore(CachedStatics.Touched.mem(Option.get(touched), Id.invalid));
+    };
+    touched;
+  };
+  let (_, sparse) = count(() => hide(1, edited, st));
+  let (touched, first) = count(() => hide(n, edited, st));
+  let (_, repeat) =
+    count(() =>
+      hide(
+        n,
+        again,
+        {
+          ...st,
+          touched,
+        },
+      )
+    );
+  if (2 * sparse > first) {
+    Printf.eprintf(
+      "scaling: one decoration lookup takes %d blocks, over half the work of indexing the definition (%d)\n",
+      sparse,
+      first,
+    );
+    exit(1);
+  };
+  if (3 * first > cold) {
+    Printf.eprintf(
+      "scaling: hiding one definition takes %d blocks, over a third of indexing the table (%d)\n",
+      first,
+      cold,
+    );
+    exit(1);
+  };
+  if (4 * repeat > first) {
+    Printf.eprintf(
+      "scaling: invalidating the same definition twice takes %d blocks on the second key, over a quarter of the first (%d)\n",
+      repeat,
+      first,
     );
     exit(1);
   };
@@ -1060,7 +1113,7 @@ let () =
     self_test();
     large_item_budget();
     siblings_budget();
-    paths_budget();
+    table_budget();
     print_endline(probe);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
