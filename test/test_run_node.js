@@ -643,6 +643,20 @@ test('a law meets or misses its minimum over all four machines together', runner
   }
 });
 
+test('valid files with missing or duplicate subtotals cannot hide a missed aim', runner, () => {
+  const { dir, gather } = matrix((n, args) => runLaw(n, '5', args), 4);
+  const file = path.join(dir, '1.laws');
+  const entry = JSON.parse(fs.readFileSync(file, 'utf8'))[0];
+  for (const entries of [[], [entry, entry]]) {
+    fs.writeFileSync(file, JSON.stringify(entries));
+    const { status, xml, stderr } = gather();
+    assert.equal(status, 1);
+    assert.equal(parse(xml).counts.failures, 1);
+    assert.match(stderr, /received totals for [24] of 3 parts/);
+    assert.match(stderr, /run_tests test '\^Laws\$' 1-3/);
+  }
+});
+
 test('a shard without its law counts leaves an incomplete report', () => {
   const { status, stderr, xml } = run({ MISS_LAWS: '1', HAZEL_TEST_SHARDS: '2' });
   assert.equal(status, 1);

@@ -131,7 +131,7 @@ function failingEntry(message, details, name = 'every shard leaves a complete re
 
 // QuickAndSlow writes one subtotal per law per shard. Its rerun command
 // identifies the whole range, even when two suites use the same law name.
-function reportLaws(parts) {
+function reportLaws(parts, expectComplete) {
   const laws = new Map();
   for (const part of parts) {
     const sum = laws.get(part.rerun);
@@ -150,14 +150,18 @@ function reportLaws(parts) {
     const { name, title, rerun, aims, tried, count } = law;
     console.log([`Law: ${name}: ${tried} tried`,
       ...aims.map(({ reached, what }) => `${reached} ${what}`)].join(', '));
-    // A counterexample takes precedence. A partial run has no minimum.
-    if (law.failed || law.ran !== law.parts) continue;
+    // A counterexample takes precedence. A filtered run can legitimately
+    // have only part of a law. A complete CI matrix must account for it all.
+    const incomplete = law.ran !== law.parts;
+    if (law.failed || (incomplete && !expectComplete)) continue;
     const missed = aims.find(a => a.reached * count < a.minimum * tried);
-    if (!missed) continue;
-    const message = `${missed.reached} of ${tried} ${missed.what}, ` +
-      `expected at least ${missed.minimum} in ${count}`;
+    if (!incomplete && !missed) continue;
+    const message = incomplete
+      ? `received totals for ${law.ran} of ${law.parts} parts`
+      : `${missed.reached} of ${tried} ${missed.what}, expected at least ${missed.minimum} in ${count}`;
     console.error(`FAILED ${title}: ${name}: ${message}\n  ${rerun}`);
-    failures.push(failingEntry(message, rerun, name, 'HazelTests.' + title, 'missed aim'));
+    failures.push(failingEntry(message, rerun, name, 'HazelTests.' + title,
+      incomplete ? 'incomplete law' : 'missed aim'));
   }
   return failures;
 }
@@ -201,7 +205,7 @@ function main([out, dir, ...codes]) {
     console.error(`merge_junit: no tests ran, so ${out} is not written`);
     return 1;
   }
-  const failures = reportLaws(parts);
+  const failures = reportLaws(parts, ci && missing.length === 0);
   reports.push(...failures);
   fs.writeFileSync(out, merge([...reports, ...entries]).xml);
   const failed = ci && (codes.some(code => code !== '0') ||
