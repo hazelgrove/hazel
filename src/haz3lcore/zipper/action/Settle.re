@@ -269,12 +269,14 @@ let around_selection =
     }
     |> around_caret(~was, ~settled=[], ~d=Left, ~root)
     |> reassociate;
-  /* Wrapping the end of one rule and the start of another can turn
-     `=>` and `|` into one operator. Count symbols individually. Other
-     tokens, including an empty pair formed at the boundary, stay whole. */
+  /* Wrapping can change token boundaries, as when the selected `2.`
+     of `x2.` becomes a decimal. Count words and symbols by character.
+     An empty pair formed at the boundary stays one piece. */
   let width = p =>
     switch (Piece.token_of(p)) {
-    | Some(t) when Token.is_potential_operator(t) => Token.length(t)
+    | Some(t)
+        when Token.is_potential_operator(t) || Token.is_potential_operand(t) =>
+      Token.length(t)
     | Some(_)
     | None => Piece.is_grout(p) ? 0 : 1
     };

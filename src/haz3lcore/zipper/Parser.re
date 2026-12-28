@@ -114,12 +114,11 @@ let try_segment_paste =
   };
 };
 
-/* The next characters to type at once, and those after them: one, but inside a
-   string, a comment or a quoted label all that only make it longer. The rest of
-   a program after an odd quote is such a token, and typed key by key, each key
-   would go over the whole of it. */
+/* Read a run of characters together when it can only lengthen a token.
+   In a string, comment or quoted label this also avoids walking the
+   whole rest of the program for each key after an odd quote. */
 let next_keys = (z: Zipper.t, cs: list(string)) => {
-  let is_text =
+  let continues =
     switch (z.caret, z.selection.content, Zipper.neighbor_token(Right, z)) {
     | (Inner(_), [], Some(t)) when Token.is_string_or_comment(t) =>
       /* A grapheme cluster can hold the closing delimiter with combining marks
@@ -135,9 +134,26 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
       (
         c => !String.contains(c, delim) && !String.is_prefix(c, ~prefix="\r")
       );
-    | _ => (_ => false)
+    /* Before existing code, a prefix of a pasted name must not claim a
+       delimiter to its right (`forall2` before `->`). Where a character
+       can join the right token, insertion must still place the caret
+       inside it one character at a time. */
+    | (Outer, [], Some(right))
+        when
+          !Token.is_potential_operand(right)
+          && !String.is_prefix(right, ~prefix=".") => Token.is_potential_operand
+    | (Outer | Inner(_), _, _) => (_ => false)
     };
-  switch (List.split_while(cs, ~f=is_text), cs) {
+  switch (List.split_while(cs, ~f=continues), cs) {
+  /* A delimiter the surrounding form awaits has to fill the hole at
+     the caret on its first key, before the form closes. */
+  | (([_, _, ..._] as keys, _), [c, ...rest])
+      when
+        z.caret == Outer
+        && Option.is_some(Zipper.find_missing_shard(String.concat(keys), z)) => (
+      [c],
+      rest,
+    )
   | (([_, ..._], _) as run, _) => run
   | (([], _), [c, ...cs]) => ([c], cs)
   | (([], _), []) => ([], [])

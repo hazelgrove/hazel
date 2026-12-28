@@ -1069,16 +1069,31 @@ let steps_from = (z, text, edit): list((string, Zipper.t)) => {
     after(selected(from, until) |> perform(_, Paste(s)))
   | Copied(from, until, i) =>
     let copied = selected(from, until);
-    let s =
-      Printer.copied(~shown=false, ~holes="", ~concave_holes="", copied).text;
-    /* As CodeEditable does: not for a part of a token. */
-    let content = copied.selection.content;
+    let Printer.{ segment, text: s, is_whole } =
+      Printer.copied(~shown=false, ~holes="", ~concave_holes="", copied);
+    /* A whole copy can be cached. It must paste just as its text does,
+       even in an unfinished program. */
     let cache = Parser.segment_cache^;
-    if (String.equal(print(content), s)) {
-      Parser.set_segment_cache(Some(content), s);
-    };
+    let target = move_to(i, z);
     Exn.protect(
-      ~f=() => after(perform(move_to(i, z), Paste(s))),
+      ~f=
+        () => {
+          Parser.segment_cache := None;
+          if (is_whole) {
+            Parser.set_segment_cache(Some(segment), s);
+          };
+          let pasted = perform(target, Paste(s));
+          if (Option.is_some(Parser.segment_cache^)) {
+            Parser.segment_cache := None;
+            let plain = Zipper.unselect_and_zip(perform(target, Paste(s)));
+            Option.iter(difference(print(plain), plain, pasted), ~f=why =>
+              failwith(
+                "pasting a copy differs from pasting its text: " ++ why,
+              )
+            );
+          };
+          after(pasted);
+        },
       ~finally=() => Parser.segment_cache := cache,
     );
   | Folded(from, until, then_) => [
@@ -1260,12 +1275,18 @@ let unfinished_has_its_tokens = (text, z): option(string) => {
      `1.2` while its `in` is a form's, not `in1`, `.` and `2`. */
   let rec is_cut_after_a_kept_word = (t: Reading.token) =>
     Reading.has_a_kept_word(there, t)
-    /* In the other direction, typing from the left can have completed
-       a form at the start of a longer operator, as at the = of =>. */
+    /* Ask at the point where the operator was read. A later `in` can
+       turn the module definition that ended at the `=` of `=>` into a
+       let expression, in which that same `=` is a middle delimiter. */
     || List.exists(there, ~f=whole =>
          whole.at <= t.at
          && t.at < Reading.stop(whole)
-         && Reading.closes_inside(read, whole)
+         && Token.is_potential_operator(whole.word)
+         && Reading.closes_inside(
+              reading(read_whole(String.prefix(text, Reading.stop(whole)))).
+                tokens,
+              whole,
+            )
        )
     || List.exists(read, ~f=before =>
          Reading.stop(before) == t.at && is_cut_after_a_kept_word(before)
@@ -1481,8 +1502,8 @@ let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
       Option.map(moved(t.at), ~f=at => (at, t.word, t.shard))
     )
     |> Option.all;
-  /* A known fault (Test_TypingJudge.id_lost_by_splitting): the form is made anew if
-     a bracket is typed around one half of it. */
+  /* Wrapping only part of a form separates the ids of its delimiters
+     (Insert.wrap_balanced). */
   let is_split = (form: list(Reading.token)) =>
     switch (edit) {
     | Wrap(from, until, _) =>
@@ -5942,7 +5963,56 @@ let tests = [
   (
     "Typing Order: Edits",
     [
-      no_fault_case(~speed=`Quick, "case ??|??=>?|[]=>[] end", Key(13, Left)),
+      no_fault_case(~speed=`Quick, ". 1forall2 -> b", Copied(3, 11, 11)),
+      no_fault_case(
+        ~speed=`Quick,
+        "(fix A()) -> (a = {}, b = ()))",
+        Type(6, "-"),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "(?? = fix AA) -> A ; 1)",
+        Copied(18, 20, 12),
+      ),
+      no_fault_case(~speed=`Quick, "1^2.>x", Wrap(2, 6, "[")),
+      no_fault_case(~speed=`Quick, "of_alfa_pat (x) end", Wrap(14, 16, "(")),
+      no_fault_case(
+        ~speed=`Quick,
+        "}module M:c={let x = 1- in 1.2",
+        Type(20, ">"),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "module M : + ? = {module M : {} = {let x = 1}} in 1.2 *. true",
+        Copied(11, 42, 9),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "_b + f(a = case ^x | 1.2 => c end)",
+        Copied(11, 29, 16),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "A>.?of_jdmt ** ? 1 end",
+        Copied(0, 4, 4),
+      ),
+      no_fault_case(~speed=`Quick, "f(a={type t=)})", Copied(6, 11, 12)),
+      no_fault_case(~speed=`Quick, "_ ==. 1.2??...^x", Cut(5, 9)),
+      no_fault_case(
+        ~speed=`Quick,
+        "hint a test 1.2 end",
+        Over(Pasted, 4, 5, "/"),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "test (_proof_object undefined end,eval {} in {}) end",
+        Folded(9, 25, Unfold),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "case ??|??=>?|[]=>[] end",
+        Key(13, Left),
+      ),
       no_fault_case(
         ~speed=`Quick,
         "of_prop case []|L(x)(true|R(y)=>=>) end<=rec a->a end",

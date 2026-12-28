@@ -522,12 +522,11 @@ let lost_id =
   );
 };
 
-/* What is selected and typed over, or around, has some of a form's delimiters and
-   not all. */
+/* Wrapping part of a form separates the ids of the delimiters inside
+   and outside the new brackets (Insert.wrap_balanced). */
 let splits_a_form = ((there, z): (list(word), Zipper.t), after, edit): bool => {
   let selected =
     switch (edit) {
-    | Over(_, old, _) => old
     | Wrap(first, last) =>
       List.drop_while(after, ~f=w => w.id != first)
       |> List.take_while(~f=w => w.id != last)
@@ -536,6 +535,7 @@ let splits_a_form = ((there, z): (list(word), Zipper.t), after, edit): bool => {
     | Remove(_)
     | Move(_)
     | Copy(_)
+    | Over(_)
     | Undo(_) => []
     };
   let is_selected = id => List.mem(selected, id, ~equal=Int.equal);
@@ -1129,7 +1129,7 @@ let finished_texts = {
 };
 
 /* A finished form that has the same words before and after an edit keeps its
-   id. `id_lost_by_splitting` is why some edits are left out. */
+   id, except when wrapped in part. */
 let forms_keep_their_ids = (~observe, history): bool =>
   switch (first_lost_id(~observe, ~known=splits_a_form, history)) {
   | None => true
@@ -1595,12 +1595,9 @@ let typed_or_pasted = text =>
     },
   );
 
-/* In `((a))` a `(` is pasted over `(a`: the brackets around it stay as they are,
-   but get another id. To be repaired; then this fails, and `splits_a_form` can
-   go. */
-let id_lost_by_splitting =
+let paste_inside_a_form =
   Alcotest.test_case(
-    "a paste over one half of a form renames the form around it",
+    "pasting over half of a form keeps the id of the brackets around it",
     `Quick,
     () => {
       let typed = typed_in_order(["(", "(", "a", ")", ")"]);
@@ -1621,7 +1618,7 @@ let id_lost_by_splitting =
       };
       Alcotest.(check(option(pair(string, string))))(
         "the first form with another id",
-        Some(("( )", "(())")),
+        None,
         first_lost_id(history),
       );
     },
@@ -1634,7 +1631,7 @@ let tests = [
     @ accepted_examples
     @ List.map(~f=still_wrong, wrong_offers)
     @ [tab_after_arrow, typed_or_pasted("1.2...1.2")]
-    @ [tab_over_a_selection, id_in_use_twice, id_lost_by_splitting]
+    @ [tab_over_a_selection, id_in_use_twice, paste_inside_a_form]
     @ finished_texts
     @ same_ids
     @ values_after_edits

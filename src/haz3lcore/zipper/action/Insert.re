@@ -382,20 +382,16 @@ let read_on = (z: t, ~root): t => {
       | (Some(_) | None, _) => seg
       };
     };
-  let is_word = t => String.equal(t, ".") || Token.is_potential_operand(t);
   let apart = (seg: Segment.t): Segment.t =>
     switch (seg) {
     | [] => []
     | [first, ...rest] =>
       switch (token_alone(first)) {
       | Some((t, token)) when !Form.is_potential_token(token) =>
-        let tokens = Form.tokens_of_run(token);
-        List.for_all(tokens, ~f=is_word)
-          ? List.mapi(tokens, ~f=(i, token) =>
-              typed(i == 0 ? t.id : Id.mk(), token)
-            )
-            @ rest
-          : seg;
+        List.mapi(Form.tokens_of_run(token), ~f=(i, token) =>
+          typed(i == 0 ? t.id : Id.mk(), token)
+        )
+        @ rest
       | Some(_)
       | None => seg
       }
