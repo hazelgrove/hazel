@@ -202,8 +202,10 @@ let layout =
 
 /* Layout may bring two tokens together even across a hole with no
    text. Keep a space where typing would make them one token, as
-   in a call with a missing argument or a number before a dot. */
-let output_to_segment = (outputs: list(output)): Segment.t => {
+   in a call with a missing argument or a number before a dot.
+   Only keep a space that was there. A displayed hole in `Some(?)`
+   has no text of its own, but the brackets were never spaced apart. */
+let output_to_segment = (~was_apart, outputs: list(output)): Segment.t => {
   let rec go = (prev, acc, outputs) =>
     switch (outputs) {
     | [] => List.rev(acc)
@@ -220,7 +222,8 @@ let output_to_segment = (outputs: list(output)): Segment.t => {
       let acc =
         switch (prev, SpaceNormalize.first_token(p)) {
         | (Some(a), Some(b)) =>
-          SpaceNormalize.joins(a, b) ? [SpaceNormalize.space(), ...acc] : acc
+          SpaceNormalize.joins(a, b) && was_apart(p)
+            ? [SpaceNormalize.space(), ...acc] : acc
         | (None, _)
         | (Some(_), None) => acc
         };
@@ -245,6 +248,49 @@ let is_linebreak = (p: Piece.t): bool =>
 
 let strip_whitespace = (seg: Segment.t): list(Piece.t) =>
   List.filter(~f=p => !is_whitespace(p), seg);
+
+let shard_index = (p: Piece.t) =>
+  switch (p) {
+  | Tile(t) => Tile.l_shard(t)
+  | Secondary(_)
+  | Grout(_)
+  | Projector(_) => 0
+  };
+
+/* The shards with whitespace between them and the token before, also across a
+   hole with no text */
+let shards_apart = (seg: Segment.t): Id.Map.t(list(int)) => {
+  let rec go = (apart, seg: Segment.t) =>
+    List.fold(seg, ~init=(apart, false), ~f=((apart, is_apart), p) =>
+      if (Piece.is_whitespace(p)) {
+        (apart, true);
+      } else if (Piece.is_gap(p)) {
+        (apart, is_apart);
+      } else {
+        let add = (apart, is_apart, shard) =>
+          is_apart
+            ? Id.Map.add_multi(apart, ~key=Piece.id(p), ~data=shard) : apart;
+        let apart = add(apart, is_apart, shard_index(p));
+        let apart =
+          switch (p) {
+          | Tile(t) =>
+            List.foldi(
+              t.children,
+              ~init=apart,
+              ~f=(i, apart, child) => {
+                let (apart, is_apart) = go(apart, child);
+                add(apart, is_apart, List.nth_exn(t.shards, i + 1));
+              },
+            )
+          | Secondary(_)
+          | Grout(_)
+          | Projector(_) => apart
+          };
+        (apart, false);
+      }
+    );
+  fst(go(Id.Map.empty, seg));
+};
 
 /* Detect blank lines in original segment.
    Returns a set of piece IDs that had a blank line (2+ newlines) before them.
@@ -1450,7 +1496,14 @@ let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
     /* Step 4: Post-process (tight application) */
     let outputs = tighten_applications(outputs);
     /* Step 5: Convert to segment */
-    let seg = output_to_segment(outputs);
+    let apart = lazy(shards_apart(seg));
+    let was_apart = p =>
+      List.mem(
+        Id.Map.find_multi(Lazy.force(apart), Piece.id(p)),
+        shard_index(p),
+        ~equal=Int.equal,
+      );
+    let seg = output_to_segment(~was_apart, outputs);
     /* Step 6: Re-insert blank lines from original */
     let seg = reinsert_blank_lines(blank_lines, seg);
     /* Step 7: Reassemble tiles from single-shard pieces */
