@@ -2173,8 +2173,8 @@ and uexp_to_info_map_core =
         m,
       );
     | Constructor(ctr, ty) =>
-      let (syn_res, marks_res) =
-        ConstructorStaticsHelpers.syn_marks_ctr(ctx, ctr, ana, ty);
+      let ({ annotation, type_args, typ: syn_ty, marks }: ConstructorStaticsHelpers.resolved) =
+        ConstructorStaticsHelpers.resolve(ctx, ctr, ana, ty);
       /* Where elaboration has recorded a type, the constructor is known. */
       let stands_for =
         switch (ty) {
@@ -2182,7 +2182,7 @@ and uexp_to_info_map_core =
         | Some(None)
         | None => Ctx.lookup_value(ctx, ctr)
         };
-      switch (marks_res, stands_for) {
+      switch (marks, stands_for) {
       /* A module, whose name is written as a constructor's is */
       | (_, Some(Variable({ name, typ, _ }))) =>
         let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
@@ -2206,57 +2206,15 @@ and uexp_to_info_map_core =
         (info, elab_term, m);
       | ([FreeConstructor(_)], Some(Constructor(_)) | None) =>
         let elab_term = Constructor(ctr, Some(None)) |> rewrap;
-        add(
-          ~elab_term,
-          ~elab_syn_ty=syn_res,
-          ~marks=marks_res,
-          ~co_ctx=CoCtx.empty,
-          m,
-        );
+        add(~elab_term, ~elab_syn_ty=syn_ty, ~marks, ~co_ctx=CoCtx.empty, m);
       | _ =>
-        let ctor_ty_for_ann = embedded_typ(ctx, syn_res) |> Typ.all_ids_temp;
-        /* The annotation the elaborated `Constructor` carries:
-           - Polymorphic ctx-schema constructors carry the schema
-             *normalized* — a `Poly` whose body exposes the
-             underlying `Rec`/`Sum` for every parameterized alias
-             reference. Lets re-statics meet constructor
-             annotations and ascriptions structurally even after
-             `get_sum_constructors`/`unroll` produces
-             `TypParamAp(Rec(…), Int)` residues from both sides.
-           - Monomorphic constructors use `ctor_ty_for_ann`, which
-             exposes their underlying `Sum` (and any hidden arrows
-             inside variants) for `DHExp.ty_comparable`.
-           - Prior explicit ascriptions (`ty = Some(Some(_))`) are
-             preserved as-is. */
-        let poly_schema =
-          switch (ConstructorStaticsHelpers.lookup_ctr_for_ana(ctx, ctr, ana)) {
-          | Some({ typ: { term: Poly(_), _ } as schema, _ }) =>
-            Some(embedded_typ(ctx, schema) |> Typ.all_ids_temp)
-          /* An alias without parameters: its constructors' types are not
-             quantified (Ctx.quantify_params). */
-          | Some(_)
-          | None => None
-          };
-        let type_args =
-          Option.is_none(ty)
-            ? ConstructorStaticsHelpers.instantiation_args_for(ctx, ctr, ana)
-            : [];
+        /* Embed the selected schema once, even when this use supplies
+           its arguments implicitly. */
+        let annotation = embedded_typ(ctx, annotation) |> Typ.all_ids_temp;
         let elab_term =
           switch (type_args) {
-          | [] =>
-            let annotation =
-              switch (ty, poly_schema) {
-              | (Some(Some(_)), _) => ctor_ty_for_ann
-              | (_, Some(schema)) => schema
-              | (_, None) => ctor_ty_for_ann
-              };
-            Constructor(ctr, Some(Some(annotation))) |> rewrap;
+          | [] => Constructor(ctr, Some(Some(annotation))) |> rewrap
           | [_, ..._] =>
-            let schema =
-              switch (poly_schema) {
-              | Some(schema) => schema
-              | None => ctor_ty_for_ann
-              };
             let elab_type_args =
               List.map(type_args, ~f=arg =>
                 Kinding.erase_kind_errors(ctx, arg)
@@ -2267,7 +2225,7 @@ and uexp_to_info_map_core =
               ~rewrap,
               IdTagged.mk_internal(
                 [Id.derive_implicit(~salt="elab-ctor", Exp.rep_id(uexp))],
-                Constructor(ctr, Some(Some(schema))): Exp.term,
+                Constructor(ctr, Some(Some(annotation))): Exp.term,
               ),
               elab_type_args,
             );
@@ -2275,20 +2233,12 @@ and uexp_to_info_map_core =
         /* The type the annotation gives it, at the type arguments. add refines it
            by ana, which keeps names written there, `List(Int)`, for messages and
            for the surrounding `Ap` to pass on to nested constructors. */
-        let syn_ty =
-          ConstructorStaticsHelpers.exp_typ_of_syn(
-            ctx,
-            ctr,
-            ana,
-            ty,
-            ~syn=syn_res,
-          );
         add(
           ~elab_term,
           ~casts=d => is_ap_head ? [] : add_cast(ascribe_constructor, d, []),
           ~elab_syn_ty=syn_ty,
           ~refined_by_ana=true,
-          ~marks=marks_res,
+          ~marks,
           ~co_ctx=CoCtx.empty,
           m,
         );

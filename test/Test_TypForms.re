@@ -580,11 +580,13 @@ let constructor_tests = [
     () => {
       let ctx = ctx_in(aliases);
       let args = (ctr, ana) =>
-        ConstructorStaticsHelpers.instantiation_args_for(
+        ConstructorStaticsHelpers.resolve(
           ctx,
           ctr,
           Typ.resolve_vars(ctx, ana),
-        );
+          None,
+        ).
+          type_args;
       let check_args = (what, ctr, ana, expected) => {
         let got = args(ctr, ana);
         check(
@@ -641,12 +643,14 @@ let constructor_tests = [
           n ++ " in a pattern",
           1,
           List.length(
-            ConstructorStaticsHelpers.instantiation_args_for(
+            ConstructorStaticsHelpers.resolve(
               ~allow_poly=false,
               ctx,
               "Some",
               ana,
-            ),
+              None,
+            ).
+              type_args,
           ),
         );
         ignore(args("Some", arrow(int_(), ana)): list(Typ.t));
@@ -669,17 +673,7 @@ let constructor_tests = [
                                                                     Typ.t,
                                                                     ),
         );
-        ignore(
-          ConstructorStaticsHelpers.lookup_ctr_for_ana(ctx, "Some", ana),
-        );
-        ignore(
-          ConstructorStaticsHelpers.syn_marks_ctr(ctx, "Some", ana, None): (
-                                                                    Typ.t,
-                                                                    list(
-                                                                    Mark.t,
-                                                                    ),
-                                                                    ),
-        );
+        ignore(ConstructorStaticsHelpers.exp_typ(ctx, "Some", ana, None));
         ignore(MatchedTyp.ana_ctr_decl(ctx, "Some", ana));
       });
     },
