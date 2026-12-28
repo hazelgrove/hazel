@@ -405,18 +405,37 @@ let tests = (
         shown_result("let x = 2 in (a=1).(x)"),
       )
     ),
-    /* Faults that dev has too. Each shows what is printed now, which is wrong:
-       a repair changes the text here. */
+    /* Run and stepping show the same labels, even across shadowing. */
     test_case(
-      "Known failing: a computed entry label shows its name, not the value",
+      "A computed label keeps the environment where it was written",
       `Quick,
-      () =>
-      check(
-        string,
-        "shows (x), where x is 2",
-        "((x)=1, 3)",
-        shown_result("let x = 2 in ((x)=1, 3)"),
-      )
+      () => {
+        let shown = e => print_seg(exp_to_segment(e));
+        let as_shown =
+          testable(Fmt.of_to_string(shown), (a, b) =>
+            String.equal(shown(a), shown(b))
+          );
+        List.iter(["", "let x = 1 in "], ~f=outer =>
+          List.iter([".(x)", ".a"], ~f=field =>
+            Test_Evaluator_Prelude.stepper_agrees(
+              ~testable=as_shown,
+              outer ++ "let t = ((x)=1, 3) in let x = 2 in t" ++ field,
+            )
+          )
+        );
+        check(
+          string,
+          "a known field of the same tuple can still be projected",
+          "3",
+          shown_result("let x = 2 in ((x)=1, b=3).b"),
+        );
+        check(
+          string,
+          "an entry in the absence of a projection",
+          "((2)=1, 3)",
+          shown_result("let x = 2 in ((x)=1, 3)"),
+        );
+      },
     ),
     test_case(
       "Known failing: an unfinished module shows lets, without types",
