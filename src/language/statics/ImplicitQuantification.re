@@ -543,22 +543,35 @@ and names_from_module = (mp: MPat.t, def, after) => {
 and names_in = (part: Any.t): Names.t =>
   switch (part) {
   | Exp(e) =>
-    ObjectTable.find_or_add(names_in_parts, e, () => compute_names_in(part))
-  /* Any other is as small as a line. */
+    /* A definition can itself contain a whole program. Cache each suffix
+       and pass its answer directly to the enclosing line, also on backends
+       where ObjectTable remembers nothing. */
+    Grammar.fold_program(
+      ~body_of=Grammar.program_body,
+      ~find=ObjectTable.find(names_in_parts),
+      ~enter=Fn.id,
+      ~finish=
+        (e, visit) => {
+          let names = compute_names_in(~names_of=visit, Exp(e));
+          ObjectTable.set(names_in_parts, e, names);
+          names;
+        },
+      e,
+    )
   | _ => compute_names_in(part)
   }
-and compute_names_in = (part: Any.t): Names.t => {
+and compute_names_in =
+    (~names_of=e => names_in(Exp(e)), part: Any.t): Names.t => {
   let found = ref(Names.empty);
   let add = names => found := Names.union(found^, names);
-  let f_exp = (continue, e: Exp.t) => {
+  let inspect = (continue, e: Exp.t) =>
     switch (e.term) {
     | TypFun(tp, body, _) => add(names_under(tp, Exp(body)))
     | TyAlias(tp, def, body) =>
-      add(names_from_type(tp, def, names_in(Exp(body))))
-    | Let(p, def, body) =>
-      add(names_from_let(p, def, names_in(Exp(body))))
+      add(names_from_type(tp, def, names_of(body)))
+    | Let(p, def, body) => add(names_from_let(p, def, names_of(body)))
     | ModuleExp(mp, def, body) =>
-      add(names_from_module(mp, def, names_in(Exp(body))))
+      add(names_from_module(mp, def, names_of(body)))
     | Asc(def, t) => add(names_from_def(Typ(t), [], t, def, Names.empty))
     | Module(items) =>
       List.fold_right(items, ~init=Names.empty, ~f=(item: Mod.t, after) =>
@@ -614,6 +627,11 @@ and compute_names_in = (part: Any.t): Names.t => {
     | TupleExtension(_)
     | Parens(_)
     | Projector(_) => ignore(continue(e): Exp.t)
+    };
+  let f_exp = (continue, e: Exp.t) => {
+    switch (part) {
+    | Exp(root) when phys_equal(root, e) => inspect(continue, e)
+    | _ => add(names_of(e))
     };
     e;
   };
