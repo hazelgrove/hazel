@@ -1421,9 +1421,14 @@ let forms_lost_their_ids = (~start, text, edit, after, z): option(fault) => {
     |> List.sort_and_group(~compare=(a: Reading.token, b) =>
          Id.compare(a.tile, b.tile)
        );
+  /* Replacing a letter inside a delimiter can recreate the same
+     spelling with a new tile. Every character must have survived. */
   let places = (~moved, form: list(Reading.token)) =>
     List.map(form, ~f=t =>
-      Option.map(moved(t.at), ~f=at => (at, t.word, t.shard))
+      List.range(t.at, Reading.stop(t))
+      |> List.map(~f=moved)
+      |> Option.all
+      |> Option.map(~f=ats => (ats, t.word, t.shard))
     )
     |> Option.all;
   /* Wrapping only part of a form separates the ids of its delimiters
@@ -5638,6 +5643,17 @@ let tests = [
         Copied(2, 23, 0),
       ),
       no_fault_case(~speed=`Quick, "$y) }", Over(Pasted, 0, 0, "4.56 + (")),
+      no_fault_case(
+        ~speed=`Quick,
+        "of_alfa_exp  end",
+        Over(Typed, 9, 10, "x"),
+      ),
+      no_fault_case(
+        ~speed=`Quick,
+        "of_alfa_exp x end",
+        Over(Typed, 12, 13, "x"),
+      ),
+      no_fault_case(~speed=`Quick, "let a = 1 in a", Over(Typed, 1, 2, "e")),
       keyword_deleted,
       subtracts_in_a_derivation("of_alfa_exp 1 : Int - 2 end"),
       subtracts_in_a_derivation("of_alfa_exp 1 : a - 2 end"),
