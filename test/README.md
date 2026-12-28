@@ -38,6 +38,26 @@ The specialized generators keep inputs or relationships that these laws need.
 - `Test_Statics_ElabTypes` reads the type from the elaborated term for an
   exact comparison. The general elaboration law checks consistency.
 
+## Progress and preservation
+
+Every step preserves the program's type. When evaluation stops, the result
+must be a value or have a reason to stop. In a complete program the only
+such reason is an undefined operation, as in `1 / 0`.
+
+Start with **The properties** in [Test_TypeSafety.re](evaluator/Test_TypeSafety.re).
+The laws check the elaboration, the stepper, the evaluator's result and its
+probe samples, including discarded results and individual `test` calls.
+After each edit they check the evaluator again with the original cache.
+[Final.re](evaluator/Final.re) looks for a hole, a failed cast or unboxing,
+a static error at the operation, an unbound name or an undefined operation.
+It checks all strict operands without asking the stepper for another step.
+
+Both random draws include incomplete programs. Modules and builtins are
+checked too. In a full run the stepper checks up to 40 steps per original
+program while the term fits in 3,000 nodes. Evaluation has a 100,000-step
+limit. An original program exceeding it fails the test. An edit can introduce
+divergence, so the law counts those edits separately.
+
 ## How to Run Tests
 
 ### 1. Using Make
