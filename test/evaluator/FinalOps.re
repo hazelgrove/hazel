@@ -59,10 +59,10 @@ let outside_domain = (name, arg: Exp.t) =>
       Tuple([
         Unlabeled({ term: Atom(String(re)), _ }),
         _,
-        Unlabeled({ term: Atom(Int(i)), _ }),
+        Unlabeled({ term: Atom(Int(_)), _ }),
       ]),
     ) =>
-    Option.is_some(Bigint.to_int(i)) && bad_pattern(re)
+    bad_pattern(re)
   | ("int_of_string" | "nat_of_string", Atom(String(s))) =>
     switch (Bigint.of_string_opt(s)) {
     | None => true

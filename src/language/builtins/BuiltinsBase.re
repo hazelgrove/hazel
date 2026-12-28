@@ -539,7 +539,11 @@ let string_fns: list(BuiltinsUtil.fn) = [
         let-unbox idx = (Atom(Int), d3);
         let+ found =
           switch (Bigint.to_int(idx)) {
-          | None => Some(-1)
+          | None when Bigint.(idx < zero) =>
+            HazelString.search(regexp, str, 0)
+          | None =>
+            let+ _ = HazelString.matches(regexp, "");
+            (-1);
           | Some(idx) => HazelString.search(regexp, str, idx)
           };
         Exp.int(found);

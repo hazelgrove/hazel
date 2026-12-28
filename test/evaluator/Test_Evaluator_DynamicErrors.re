@@ -50,6 +50,10 @@ let partial_primitives = {
       tuple([string("("), string("x"), string("y")]),
     ),
     stopped("string_search", tuple([string("["), string("x"), int(0)])),
+    stopped(
+      "string_search",
+      tuple([string("["), string("x"), big_int(large)]),
+    ),
     evaluates_to({|string_match("{", "{")|}, bool(true)),
     evaluates_to({|string_unescaped("\123")|}, string("{")),
     stopped("int_power", tuple([int(1), big_int(large)])),
