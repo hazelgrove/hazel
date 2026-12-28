@@ -1448,16 +1448,29 @@ let drawn = (html: DHExp.t): H.t =>
 
 /* Each generated action is 1 and every generated callback returns 1.
    Exercise the installed handler, including its conversion of the payload. */
+let trigger_generated = (node, event_name, extra) =>
+  switch (event_name) {
+  | "oninput"
+  | "onchange" =>
+    /* A listener on a container receives a bubbled form event. Use the
+       form control as target even when the listener belongs to a div. */
+    let target =
+      Js.Unsafe.obj([|
+        ("tagName", Js.Unsafe.inject(Js.string("INPUT"))),
+        ("value", Js.Unsafe.inject(Js.string("x"))),
+      |]);
+    H.trigger(
+      node,
+      ~event_name,
+      ~extra_fields=[("target", Js.Unsafe.inject(target)), ...extra],
+    );
+  | _ => H.trigger(node, ~event_name, ~extra_fields=extra @ event_fields)
+  };
+
 let check_generated_handler = (element, event_name) => {
   let (sent, _) =
     fire(element, (node, extra) =>
-      switch (event_name) {
-      | "oninput" =>
-        H.User_actions.input_text(node, ~text="x", ~extra_event_fields=extra)
-      | "onchange" =>
-        H.User_actions.change(node, ~value="y", ~extra_event_fields=extra)
-      | _ => H.trigger(node, ~event_name, ~extra_fields=extra @ event_fields)
-      }
+      trigger_generated(node, event_name, extra)
     );
   check(
     list(Test_Evaluator_Prelude.dhexp_typ),
@@ -1465,6 +1478,58 @@ let check_generated_handler = (element, event_name) => {
     [int_exp(1)],
     sent,
   );
+};
+
+/* Exercise the installed callbacks throughout the actual generated tree.
+   Several handlers on the same event can send several messages. */
+let check_tree = html => {
+  let sent = ref([]);
+  let root =
+    HazelDOM.render(
+      {
+        HazelDOM.inject: msg => {
+          sent := [msg, ...sent^];
+          Virtual_dom.Vdom.Effect.Ignore;
+        },
+      },
+      html,
+    )
+    |> H.unsafe_convert_exn;
+  let extra = [
+    ("stopPropagation", Js.Unsafe.inject(Js.wrap_callback(() => ()))),
+  ];
+  let rec visit = (node: H.t) =>
+    switch (node) {
+    | Text(_)
+    | Widget => ()
+    | Element({ tag_name, children, handlers, _ }) =>
+      List.iter(
+        handlers,
+        ~f=((event_name, _)) => {
+          sent := [];
+          trigger_generated(node, event_name, extra);
+          /* Every form has an extra submit listener that only prevents
+             navigation. The attribute law checks OnSubmit by itself. */
+          if (!(
+                String.Caseless.equal(tag_name, "form")
+                && String.equal(event_name, "onsubmit")
+              )) {
+            check(bool, event_name, false, List.is_empty(sent^));
+          };
+          List.iter(sent^, ~f=msg =>
+            check(
+              Test_Evaluator_Prelude.dhexp_typ,
+              event_name,
+              int_exp(1),
+              msg,
+            )
+          );
+        },
+      );
+      List.iter(children, ~f=visit);
+    };
+  visit(root);
+  List.is_empty(H.select(root, ~selector=".hazel-dom-error"));
 };
 
 /* Whether an attribute put anything on a span: one that is not read is left
@@ -1535,8 +1600,7 @@ let type_laws =
     "every value of type Html(m) is drawn without a marked hole",
     arb_value(~shortest=0, BuiltinsADT.HTML.t),
     html =>
-    well_typed("Html", html)
-    && List.is_empty(H.select(drawn(html), ~selector=".hazel-dom-error"))
+    well_typed("Html", html) && check_tree(html)
   )
   @ QuickAndSlow.law(
       ~quick=100,

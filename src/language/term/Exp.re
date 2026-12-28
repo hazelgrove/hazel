@@ -112,9 +112,9 @@ let strip_projectors =
    that inspects the head or shape of an expression must look through them.
    Asc is NOT stripped here; whether an ascription is transparent depends on
    the call site. */
-let rec split_layers = (~value, e: t): (t, t => t) => {
+let rec split_layers = (~value, ~casts, e: t): (t, t => t) => {
   let under = (inner: t, layer: t => term) => {
-    let (core, rewrap) = split_layers(~value, inner);
+    let (core, rewrap) = split_layers(~value, ~casts, inner);
     (
       core,
       replacement => {
@@ -128,7 +128,7 @@ let rec split_layers = (~value, e: t): (t, t => t) => {
   | Projector(data, inner) => under(inner, x => Projector(data, x))
   | Closure(env, inner) when value => under(inner, x => Closure(env, x))
   | Filter(filter, inner) when value => under(inner, x => Filter(filter, x))
-  | Asc(inner, ty) when value => under(inner, x => Asc(x, ty))
+  | Asc(inner, ty) when casts => under(inner, x => Asc(x, ty))
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -175,8 +175,10 @@ let rec split_layers = (~value, e: t): (t, t => t) => {
   };
 };
 
-let split_wrappers = e => split_layers(~value=false, e);
-let strip_value_wrappers = e => fst(split_layers(~value=true, e));
+let split_wrappers = e => split_layers(~value=false, ~casts=false, e);
+let strip_value_layers = (~casts, e) =>
+  fst(split_layers(~value=true, ~casts, e));
+let strip_value_wrappers = e => strip_value_layers(~casts=true, e);
 let strip_wrappers = (e: t): t => fst(split_wrappers(e));
 
 let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
