@@ -16,6 +16,7 @@ type kind =
   | P
   | T
   | TP
+  | MP
   | M
   | S
   | DE
@@ -57,6 +58,7 @@ let leaves = {
   | P => ["x", "_", "1"] @ literals @ ["A"]
   | T => ["Int", "a", "?", "??", "_", "`a-b`", "()", "{}"]
   | TP => ["t", "?", "??"]
+  | MP => ["M", "?", "??", "_"]
   | M => ["1", "let x = 1"]
   | S => ["let x : Int", "type t = Int"]
   | DE => ["a", "1", "true", "_", "[]", "()"]
@@ -70,6 +72,7 @@ let kinds: list((kind, Sort.t, string)) = [
   (P, Pat, "%p"),
   (T, Typ, "%t"),
   (TP, TPat, "%q"),
+  (MP, MPat, "%n"),
   (M, Mod, "%m"),
   (S, Sig, "%s"),
   (DE, Drv(Exp), "%d"),
@@ -86,7 +89,6 @@ let hole = (sort: Sort.t) =>
   switch (sort) {
   | Label
   | Drv(TPat) => "a"
-  | MPat => "M"
   | Rul => "%e | %p => %e"
   | _ =>
     let (_, _, s) =
@@ -122,9 +124,14 @@ let template = ((family: Form.family, { label, mold, _ }: Form.def)) => {
     [head ++ String.concat(body())];
   | (Case, Drv(Exp)) => ["case %d | L(x) => %d | R(y) => %d end"]
   | (HintedTest, _) => ["hint a test %e end"]
-  | (ModuleExp, _) => ["module M = {%m} in %e", "module M : %t = {%m} in %e"]
-  | (ModuleMod, _) => ["module M = {%m}", "module M : %t = {%m}"]
-  | (SigModule, _) => ["module M : %t"]
+  /* Module templates below already supply the optional ascription. */
+  | (TypeAsc, MPat) => []
+  | (ModuleExp, _) => [
+      "module %n = {%m} in %e",
+      "module %n : %t = {%m} in %e",
+    ]
+  | (ModuleMod, _) => ["module %n = {%m}", "module %n : %t = {%m}"]
+  | (SigModule, _) => ["module %n : %t"]
   | (SigLet, _) => ["let %p : %t"]
   | (UnaryMinus, Pat) => ["-1"]
   | (Dot, Exp | Typ) => ["(" ++ hole(out) ++ ") . a"]

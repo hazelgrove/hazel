@@ -101,6 +101,26 @@ let unfinished_reads_back = (typed, term): unfinished_read => {
   };
 };
 
+/* Text typed with mistakes prints as text that reads as the same program. */
+let typed_mistakes_read_back =
+    (~on_excused=ignore, ~on_read=ignore, text, term) => {
+  let read =
+    is_incomplete(term) ? Some(unfinished_reads_back(text, term)) : None;
+  on_read(read);
+  print_reads_back(~on_excused, ~typed=text, term)
+  && (
+    switch (read) {
+    | Some(Grouped_otherwise) =>
+      QCheck.Test.fail_reportf(
+        "Unfinished %S changed grouping when printed",
+        text,
+      )
+    | Some(Same_program | Grouped_by_layout)
+    | None => true
+    }
+  );
+};
+
 let typed_invalid_forms = {
   let reasons = [
     "a missing delimiter",
@@ -124,8 +144,21 @@ let typed_invalid_forms = {
     QuickAndSlow.reach(
       List.Assoc.find_exn(excused, why, ~equal=String.equal),
     );
+  let on_read = read => {
+    if (Option.is_some(read)) {
+      QuickAndSlow.reach(unfinished);
+    };
+    switch (read) {
+    | None
+    | Some(Same_program) => QuickAndSlow.reach(grouped)
+    | Some(Grouped_by_layout) =>
+      QuickAndSlow.reach(grouped);
+      QuickAndSlow.reach(layout);
+    | Some(Grouped_otherwise) => ()
+    };
+  };
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=6,
     ~slow_cases=
       QCheck.pair(QCheck_Util.arb_exp_full(~size=20, ()), QCheck.nat_small),
     ~count,
@@ -145,21 +178,7 @@ let typed_invalid_forms = {
         ignore(
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term),
         );
-        let read =
-          if (is_incomplete(term)) {
-            QuickAndSlow.reach(unfinished);
-            unfinished_reads_back(text, term);
-          } else {
-            Same_program;
-          };
-        switch (read) {
-        | Same_program => QuickAndSlow.reach(grouped)
-        | Grouped_by_layout =>
-          QuickAndSlow.reach(grouped);
-          QuickAndSlow.reach(layout);
-        | Grouped_otherwise => ()
-        };
-        print_reads_back(~on_excused, ~typed=text, term);
+        typed_mistakes_read_back(~on_excused, ~on_read, text, term);
       };
     },
   );
@@ -341,6 +360,34 @@ let check_reprint = ((text, printed)) => {
   check(option(string), text, Some(printed), reprint(text));
   check(option(string), printed, Some(printed), reprint(printed));
 };
+
+/* Whether the law above now holds of [text], a program that reads. */
+let now_reads_back = (text: string): bool => {
+  let term = Option.value_exn(Typed.read(text));
+  try(typed_mistakes_read_back(text, term)) {
+  /* The law fails by raising as well as by being false. */
+  | _ => false
+  };
+};
+
+/* What the law still finds. It can draw these, so a run at another seed may
+   fail on one. */
+let known_faults =
+  List.map(
+    [
+      (
+        "a `;` missing in a signature changes what follows",
+        "y : {let (_ = _) let",
+      ),
+      ("a string left open across a line break", "x \"a\nb\""),
+      (
+        "a module's let without `=` takes the next item into parentheses",
+        "(type A = { let _ !!!; type o = Void; let _ } in 1",
+      ),
+    ],
+    ~f=((name, text)) =>
+    Test_Evaluator_Prelude.known_fault(name, () => now_reads_back(text))
+  );
 
 let invalid_input_tests = (
   "ReadBack: invalid input",
@@ -1233,41 +1280,150 @@ let invalid_input_tests = (
         reprint("type T { let x; let y } in 1"),
       )
     ),
-    /* The print puts a piece of a hole in parentheses, and beside another
-       piece they read as a call. In the last it leaves out a space. */
     test_case(
-      "Known to fail: grouped otherwise without a delimiter", `Quick, () =>
+      "Known to fail: grouped otherwise without a delimiter",
+      `Quick,
+      () => {
+        let typed = "theorem x ) = 1 in 2";
+        let term = Option.value_exn(Typed.read(typed));
+        check(
+          string,
+          "the print of " ++ typed,
+          "theoremx) = 1 in\n2",
+          ExpToSegment.exp_to_segment(
+            ~settings=ExpToSegment.Settings.editable(~inline=false),
+            term,
+          )
+          |> EditingPrelude.print_seg,
+        );
+        check(
+          bool,
+          "grouped otherwise: " ++ typed,
+          true,
+          Poly.equal(unfinished_reads_back(typed, term), Grouped_otherwise),
+        );
+      },
+    ),
+    test_case(
+      "The line after an unfinished type stays separate",
+      `Quick,
+      () => {
+        let text = "x : w {type\n(?) Void";
+        let term = Option.value_exn(Typed.read(text));
+        check(bool, text, true, typed_mistakes_read_back(text, term));
+        check(
+          bool,
+          text,
+          true,
+          Poly.equal(unfinished_reads_back(text, term), Same_program),
+        );
+      },
+    ),
+    test_case(
+      "The line after an unclosed signature stays outside it",
+      `Quick,
+      () => {
+        let text = "() w : {module\nx : ()";
+        check(
+          bool,
+          text,
+          true,
+          Poly.equal(
+            unfinished_reads_back(text, Option.value_exn(Typed.read(text))),
+            Same_program,
+          ),
+        );
+      },
+    ),
+    test_case("Grouping beside a missing delimiter", `Quick, () => {
       List.iter(
         [
-          ("type y = (rec a () () in 1", "type y = (rec a  (()  ()) in\n1"),
-          ("(() zz@<()>\n==. ()", "(()  (zz @< () >) ==. ()"),
-          ("theorem x ) = 1 in 2", "theoremx) = 1 in\n2"),
+          "1 * let x = 2 ) in 3",
+          "1 * let ) = 2",
+          "1 * if x ) then 1 else 2",
+          "1 * fun ) -> 1",
+          "1 * let x = 2 )\nz",
+          "1 * module M = 2 )\nz",
+          "1 * type T = Int )\nz",
+          "!let x = true )\nz",
+          "{ let q = let f = | x => 1 ) }",
+          "(module ? = x y, x",
+          "module x y,",
+          "(type t = x y, x",
+          "(use Int x, y",
+          "(debug x y, x",
+          "if f\n1, 2\nelse 3",
+          "hint f\n1, 2\nend",
+          "type T\nInt, Bool\nin 1",
+          "let f\n1, 2\nin 3",
+          "(theorem x = x y, x",
+          "{module ? \"a\" \"b\"",
+          "{module x \"a\" \"b\"",
+          "(x zz@<Int>\n==. x",
+          "(() zz@<()>\n==. ()",
+          "type y = (rec a () () in 1",
         ],
-        ~f=((typed, printed)) => {
-          let term = Option.value_exn(Typed.read(typed));
-          check(
-            string,
-            "the print of " ++ typed,
-            printed,
-            ExpToSegment.exp_to_segment(
-              ~settings=ExpToSegment.Settings.editable(~inline=false),
-              term,
-            )
-            |> EditingPrelude.print_seg,
-          );
+        ~f=text =>
+        check(
+          bool,
+          text,
+          true,
+          Poly.equal(
+            unfinished_reads_back(text, Option.value_exn(Typed.read(text))),
+            Same_program,
+          ),
+        )
+      )
+    }),
+    test_case("Signature items keep their pieces", `Quick, () => {
+      List.iter(
+        [
+          {|x:{module x:"s"(x)}|},
+          "x:{type t; let x : Int}",
+          "x:{module M y x : Int}",
+          "x:{module !!! x : ?}",
+          "x:{proof_of 1 end; let y : Int}",
+          "x:{rec a -> {let a = 1}}",
+          "x:{let x poly; let y : Int}",
+          "x:{module _ : Int ()}",
+          "x:{module $_$ : Int () ()}",
+          "x:{module M : Int () ()}",
+          "x:{module x $_$ : (x=Int)}",
+          "x:{module M rec a -> b}",
+          "x:{module x !}",
+          "x:{let x !}",
+          "x:{type t=x !}",
+        ],
+        ~f=text => {
+          let term = Option.value_exn(Typed.read(text));
           check(
             bool,
-            "grouped otherwise: " ++ typed,
+            text,
             true,
-            Poly.equal(
-              unfinished_reads_back(typed, term),
-              Grouped_otherwise,
-            ),
+            print_reads_back(~typed=text, term)
+            && Poly.equal(unfinished_reads_back(text, term), Same_program),
           );
         },
       )
+    }),
+    test_case(
+      "Binary expression following a signature item",
+      `Quick,
+      () => {
+        let text = {|let x : { let a : Int  1 * "a" } = {} in x|};
+        let term = Option.value_exn(Typed.read(text));
+        check(
+          bool,
+          text,
+          true,
+          Exp.fast_equal(
+            term,
+            Option.value_exn(Typed.read(defensive_print(term))),
+          ),
+        );
+      },
     ),
-    ...typed_invalid_forms,
+    ...known_faults @ typed_invalid_forms,
   ],
 );
 

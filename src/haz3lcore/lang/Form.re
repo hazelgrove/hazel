@@ -513,11 +513,27 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
     )
   | ExplicitHole => (
       Token.is_explicit_hole,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ)), op(Label)],
+      [
+        op(Exp),
+        op(Pat),
+        op(Typ),
+        op(TPat),
+        op(Drv(Typ)),
+        op(Label),
+        op(MPat),
+      ],
     )
   | ImplicitHoleMarker => (
       Token.is_implicit_hole_marker,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ)), op(Label)],
+      [
+        op(Exp),
+        op(Pat),
+        op(Typ),
+        op(TPat),
+        op(Drv(Typ)),
+        op(Label),
+        op(MPat),
+      ],
     )
   /* the concave-grout marker is an OPERATOR hole: it molds as a bin
      at grout precedence, so the typing parse of `1 ⧖ 2` needs no
@@ -531,9 +547,12 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
     )
   | LLMHole => (
       Token.is_llm_hole,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Label)],
+      [op(Exp), op(Pat), op(Typ), op(TPat), op(Label), op(MPat)],
     )
-  | Wild => (Token.is_wild, [op(Pat), op(Typ), op(Drv(Exp)), op(Label)])
+  | Wild => (
+      Token.is_wild,
+      [op(Pat), op(Typ), op(Drv(Exp)), op(Label), op(MPat)],
+    )
   | String => (Token.is_string, [op(Exp), op(Pat)])
   | QuotedLabel => (
       Token.is_quoted_label,

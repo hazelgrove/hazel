@@ -925,18 +925,38 @@ let is_stranded_head = (~sort: Sort.t, ~host: Sort.t, h: head): bool =>
   switch (h) {
   | F(f) =>
     let label = Form.label_of(f);
-    List.length(label) >= 2
-    && (
-      switch (Form.base_candidates(label)) {
-      | [] => false
-      | cands =>
-        List.exists(~f=((_, m): (Form.t, Mold.t)) => m.out == sort, cands)
-        && List.for_all(
-             ~f=((_, m): (Form.t, Mold.t)) => m.out != host,
-             cands,
-           )
-      }
-    );
+    let multiple = List.length(label) >= 2;
+    let in_signature = sort == Sort.Exp && host == Sort.Sig;
+    (multiple || in_signature)
+    && {
+      let candidates = Form.base_candidates(label);
+      /* When flatten_sig separates items, keep a stray expression operator
+         intact. An infix shared with other syntax (a comma or a type sum's
+         plus) must stay in the signature hole. */
+      let expression_operator = (form, m: Mold.t) =>
+        form == f
+        && (
+          switch (form) {
+          | Compound(_) =>
+            Mold.is_prefix_op(m)
+            || Mold.is_infix_op(m)
+            && List.for_all(
+                 candidates, ~f=((other, mold): (Form.t, Mold.t)) =>
+                 other != form
+                 || mold.out == Sort.Exp
+                 || Sort.is_drv(mold.out)
+               )
+          | Tok(_)
+          | TokInfix(_) => false
+          }
+        );
+      List.exists(candidates, ~f=((form, m): (Form.t, Mold.t)) =>
+        m.out == sort && (multiple || expression_operator(form, m))
+      )
+      && List.for_all(candidates, ~f=((_, m): (Form.t, Mold.t)) =>
+           m.out != host
+         );
+    };
   | ProjWrap
   | Sec => false
   };
@@ -2373,6 +2393,14 @@ and sig_term: unsorted => TermBase.Sig.term = {
     Sig.hole(kids_of_unsorted(tm));
   };
   fun
+  /* A stray unit or nullary call after a declaration is an expression
+     both before and after the printer inserts a signature separator. */
+  | (
+      Op(([(_, (F(f), []))], [])) |
+      Post(Exp(_), ([(_, (F(f), []))], []))
+    ) as tm
+      when is_empty_tuple_form(f) =>
+    ret(MultiHole([Exp(exp(tm))]))
   | tm when all_exp_only(~host=Sort.Sig, tm) =>
     /* see typ_term: an expression's form stranded among signature items
        (`{ let x; w let y }` reads the second `let` as an expression's)

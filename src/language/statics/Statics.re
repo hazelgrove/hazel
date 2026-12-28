@@ -2037,13 +2037,15 @@ and uexp_to_info_map_core =
                  List.is_empty(info.marks)
                );
           let (hint_elab, m) =
+            /* Discard any inserted casts along with the rejected hint.
+               Its own id is the one with the program entry. */
             in_program(
-              hint_elab =>
+              e =>
                 {
-                  ...hint_elab,
+                  ...e,
                   term: EmptyHole,
                 },
-              hint_elab,
+              hint.user_term,
               m,
             );
           (
@@ -3810,11 +3812,16 @@ and uexp_to_info_map_core =
           )
         | _ => m
         };
+      /* The expanded let can already have casts. The binding's id
+         belongs to the let inside them, as in the program itself. */
+      let path = Exp.value_path(ModuleHelpers.moduleexp_elab(expanded_elab));
       add(
-        ~elab_term=ModuleHelpers.moduleexp_elab(expanded_elab),
+        ~elab_term=List.last_exn(path),
+        ~casts=_ => List.drop_last_exn(path),
         ~elab_syn_ty=expanded_info.elab_syn_ty,
         ~syn_ty=expanded_info.syn_ty,
-        ~marks=[],
+        ~marks=expanded_info.marks,
+        ~mark_mismatch=false,
         ~co_ctx=expanded_info.co_ctx,
         ~probe_targets=expanded_info.probe_targets,
         m,

@@ -58,14 +58,14 @@ let is_normal_form = (any: Any.t): bool => {
 /* [e] with each type variable, at a binder or a use, one of
    Test_Typ.shadowing_pool, which has renamings that clash. Terms are
    generated with written names only. */
-let with_shadowing = (e: Language.Exp.t, seed: int): Language.Exp.t => {
+let with_shadowing = (e: Any.t, seed: int): Any.t => {
   let rand = Stdlib.Random.State.make([|seed|]);
   let draw = () =>
     QCheck.Gen.generate1(
       ~rand,
       QCheck.Gen.oneof_list(Test_Typ.shadowing_pool),
     );
-  Language.Exp.map_term(
+  Language.Any.map_term(
     ~f_typ=
       (continue, t) =>
         Option.is_some(Language.Typ.var_of(t))
@@ -82,20 +82,53 @@ let with_shadowing = (e: Language.Exp.t, seed: int): Language.Exp.t => {
   );
 };
 
-/* The first is the one test meant to take every form of term through `form`.
-   Its 300 deep terms, in the full run, reach nearly all; the 300 shallow ones of
-   the quick run miss some more, mostly arithmetic operators, and which ones
-   depends on the seed. */
+/* Keep expression trees shallow in the quick sample. The full run
+   still takes 300 deep terms. */
+/* Test_Grammar replays these samples before conversion. */
+let normal_form_count = 200;
+let quick_exp = convert =>
+  QCheck.pair(
+    convert(MenhirParser.AST.arb_exp_full(~fuel=2, ~size=8, ())),
+    QCheck.int,
+  );
+let quick_pat_typ = convert =>
+  QCheck.triple(
+    MenhirParser.AST.(
+      QCheck.make(
+        ~print=show_pat,
+        ~shrink=shrink_pat,
+        gen_pat_full(~fuel=2, ~size=3, ()),
+      )
+    ),
+    convert(MenhirParser.AST.arb_typ_full(~fuel=2, ~size=3, ())),
+    QCheck.int,
+  );
+
 let normal_form_tests =
   QuickAndSlow.law(
-    ~quick=300,
+    ~quick=normal_form_count,
     ~count=300,
     ~slow_cases=QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
     "the form of a term is a normal form",
-    QCheck.pair(QCheck_Util.arb_exp_full(~fuel=2, ()), QCheck.int),
+    quick_exp(QCheck_Util.core_exps),
     ((e, seed)) =>
-    is_normal_form(Exp(e)) && is_normal_form(Exp(with_shadowing(e, seed)))
+    is_normal_form(Exp(e)) && is_normal_form(with_shadowing(Exp(e), seed))
   )
+  /* Shallow expressions seldom contain a compound pattern or type. */
+  @ QuickAndSlow.law(
+      ~quick=normal_form_count,
+      ~count=500,
+      "the forms of patterns and types are normal",
+      quick_pat_typ(QCheck_Util.core_typs),
+      ((p, t, seed)) => {
+        let p =
+          MenhirParser.Conversion.Pat.of_menhir_ast(p)
+          |> Grammar.map_pat_annotation(_ => IdTagged.IdTag.fresh());
+        List.for_all([Grammar.Pat(p), Grammar.Typ(t)], ~f=term =>
+          is_normal_form(term) && is_normal_form(with_shadowing(term, seed))
+        );
+      },
+    )
   @ QuickAndSlow.law(
       ~quick=300,
       ~count=1000,
@@ -119,17 +152,15 @@ let read = text =>
 /* Renamed type variables print by names that tell them apart, so a term with
    them equals its print read back. */
 let print_reads_back_test =
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="a type with shadowing equals its print read back",
-      ~count=300,
-      QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
-      ty => {
-        let e = Exp.asc(Exp.int(1), Language.Typ.replace_temp(ty));
-        Printed.equal.exp(e, read(QCheck_Util.show_core_exp(e)));
-      },
-    ),
+  QuickAndSlow.law(
+    ~quick=140,
+    ~count=300,
+    "a type with shadowing equals its print read back",
+    QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
+    ty => {
+      let e = Exp.asc(Exp.int(1), Language.Typ.replace_temp(ty));
+      Printed.equal.exp(e, read(QCheck_Util.show_core_exp(e)));
+    },
   );
 
 /* The law of `Printed.equal`: two programs are equal exactly when their prints
@@ -794,6 +825,25 @@ let postfix_unit_test =
 let tests = (
   "Printed",
   [
+    test_case(
+      "Bad sum entries and a singleton tuple have normal forms",
+      `Quick,
+      () => {
+        let fresh = Language.Typ.fresh;
+        let a = Typ.var("A");
+        let parens = t => fresh(Parens(t));
+        let bad = t => Typ.sum([BadEntry(t)]);
+        List.iter(
+          [
+            bad(parens(a)),
+            bad(fresh(TypParamAp(a, parens(parens(Typ.int()))))),
+            fresh(Prod([Unlabeled(parens(Typ.int()))])),
+          ],
+          ~f=t =>
+          check(bool, Language.Typ.show(t), true, is_normal_form(Typ(t)))
+        );
+      },
+    ),
     test_case(
       "A changed type hole keeps adjacent missing operators", `Quick, () =>
       List.iter(
@@ -1632,7 +1682,6 @@ let tests = (
         },
       )
     ),
-    print_reads_back_test,
-    ...Law.tests @ normal_form_tests,
+    ...print_reads_back_test @ Law.tests @ normal_form_tests,
   ],
 );

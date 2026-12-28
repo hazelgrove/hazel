@@ -408,7 +408,7 @@ let keeps_program = ((input, width)) => {
 
 let keeps_law =
   QuickAndSlow.law(
-    ~quick=4,
+    ~quick=6,
     ~count=400,
     ~slow_cases=programs(~size=3, ~fuel=3),
     ~aims=[accepted, unfinished_drawn, changed],
