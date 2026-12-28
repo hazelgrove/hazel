@@ -181,29 +181,43 @@ let rec hungry_delete = (z: t, seen_linebreak: bool): option(t) =>
   | _ => Some(z)
   };
 
-/* ByToken delete: escape any Inner caret, then delete the whole
-   neighboring token/piece. */
-let delete_token = (d: Direction.t, z: t): option(t) => {
-  let z =
-    switch (z.caret) {
-    | Inner(_) => Caret.set(Outer, z)
-    | Outer => z
+/* An Inner caret belongs to the token on the right. Replace it from
+   the side where the caret should end up, so re-lexing can leave more
+   than one token. Inside quotes both delimiters stay in the token. */
+let delete_token = (d: Direction.t, z: t, ~root): option(t) =>
+  switch (z.caret) {
+  | Outer when d == Left && left_neighbor_is_whitespace(z) =>
+    hungry_delete(z, false)
+  | Outer => delete(d, z)
+  | Inner(idx) =>
+    let* token = Zipper.caret_token(z);
+    let pos = idx + 1;
+    if (Token.is_string_or_comment(token)) {
+      let edge = Move.text_word_edge(d, token, pos);
+      let lo = min(pos, edge);
+      let (before, _) = Token.split_nth(token, lo);
+      let (_, after) = Token.split_nth(token, max(pos, edge));
+      Insert.replace_shard_inplace(Right, before ++ after, z, ~root)
+      |> Option.map(~f=Caret.set(Inner(lo - 1)));
+    } else {
+      let (before, after) = Token.split_nth(token, pos);
+      let z = Caret.set(Outer, z);
+      switch (d) {
+      | Left => replace_token(Right, ~caret_at=0, after, z, ~root)
+      | Right =>
+        let* z = move(Right, z);
+        replace_token(Left, ~caret_at=pos, before, z, ~root);
+      };
     };
-  delete(d, z);
-};
+  };
 
-/* Destruct plus cleanup: merge, remold_regrout, merge again (grout
- * removed by remold_regrout can expose a second merge), then
- * rescan_reassemble. */
-let destruct_with_cleanup = (d: Direction.t, z: t, ~root): option(t) => {
-  let+ z = destruct(d, z, ~root);
-  let z =
-    z
-    |> Insert.merge_or_noop(~root)
-    |> remold_regrout(d, ~root)
-    |> Insert.merge_or_noop(~root);
-  Zipper.rescan_reassemble(d, z, ~root);
-};
+/* Regrouting can expose a second merge. */
+let cleanup = (d: Direction.t, z: t, ~root): t =>
+  z
+  |> Insert.merge_or_noop(~root)
+  |> remold_regrout(d, ~root)
+  |> Insert.merge_or_noop(~root)
+  |> Zipper.rescan_reassemble(d, ~root);
 
 let is_multiline_comment: option(Piece.t) => bool =
   fun
@@ -219,15 +233,11 @@ let destroy_line_selection = (z: t, ~root): t =>
   if (Selection.is_empty(z.selection)) {
     z;
   } else {
-    let z = Zipper.normalize_char_selection(z);
-    let z = capture(z);
-    let z = destroy_selection(z);
-    let z =
-      z
-      |> Insert.merge_or_noop(~root)
-      |> remold_regrout(Left, ~root)
-      |> Insert.merge_or_noop(~root);
-    Zipper.rescan_reassemble(Left, z, ~root);
+    z
+    |> Zipper.normalize_char_selection
+    |> capture
+    |> destroy_selection
+    |> cleanup(Left, ~root);
   };
 
 /* Delete from caret to start of line (Cmd+Backspace). Inside a multiline
@@ -277,68 +287,42 @@ let go_local =
     (d: Direction.t, chunk: Action.chunkiness, z: t, ~root): option(t) => {
   /* a projector is taken away by backspace right after it, not by deleting
      what comes next */
-  let right_after_left_neighbor =
-    switch (chunk) {
-    | ByChar
-    | BySmart => z.caret == Outer
-    /* leaves the token the caret is in first, see delete_token */
-    | ByToken => true
-    };
-  let stripped =
-    d == Left && right_after_left_neighbor ? Triggers.destruct(z) : None;
+  let stripped = d == Left && z.caret == Outer ? Triggers.destruct(z) : None;
   switch (stripped) {
   | Some(z) => Some(z)
   | None =>
-    switch (chunk) {
-    /* BySmart is only meaningful for selection; destruct treats it as ByChar */
-    | Action.ByChar
-    | Action.BySmart =>
-      /* Indent-level backspace: within the line's AUTO-INDENT width,
-         delete an indent unit (2 spaces) per press; spaces the user
-         typed beyond the indent are real material, one per press */
-      switch (d, leading_whitespace_context(z)) {
-      | (Left, Some((n, lb_id))) when n > 0 =>
-        let level =
-          Indentation.level_of(~target_id=lb_id, Zipper.unselect_and_zip(z));
-        let to_delete = n > level ? 1 : min(2, n);
-        let+ z = delete_spaces(to_delete, z);
-        let z =
-          z
-          |> Insert.merge_or_noop(~root)
-          |> remold_regrout(d, ~root)
-          |> Insert.merge_or_noop(~root);
-        Zipper.rescan_reassemble(d, z, ~root);
-      | _ => destruct_with_cleanup(d, z, ~root)
-      }
-    | Action.ByToken =>
-      if (d == Left && left_neighbor_is_whitespace(z)) {
-        let+ z = hungry_delete(z, false);
-        let z =
-          z
-          |> Insert.merge_or_noop(~root)
-          |> remold_regrout(d, ~root)
-          |> Insert.merge_or_noop(~root);
-        Zipper.rescan_reassemble(d, z, ~root);
-      } else {
-        let+ z = delete_token(d, z);
-        let z =
-          z
-          |> Insert.merge_or_noop(~root)
-          |> remold_regrout(d, ~root)
-          |> Insert.merge_or_noop(~root);
-        Zipper.rescan_reassemble(d, z, ~root);
-      }
-    }
+    let+ z =
+      switch (chunk) {
+      | Action.ByToken => delete_token(d, z, ~root)
+      /* BySmart is only meaningful for selection; destruct treats it as ByChar */
+      | Action.ByChar
+      | Action.BySmart =>
+        /* Indent-level backspace: within the line's AUTO-INDENT width,
+           delete an indent unit (2 spaces) per press; spaces the user
+           typed beyond the indent are real material, one per press */
+        switch (d, leading_whitespace_context(z)) {
+        | (Left, Some((n, lb_id))) when n > 0 =>
+          let level =
+            Indentation.level_of(
+              ~target_id=lb_id,
+              Zipper.unselect_and_zip(z),
+            );
+          let to_delete = n > level ? 1 : min(2, n);
+          delete_spaces(to_delete, z);
+        | _ => destruct(d, z, ~root)
+        }
+      };
+    cleanup(d, z, ~root);
   };
 };
 
-let go = (destruct: Action.destruct, z: t, ~root): option(t) => {
+let go = (action: Action.destruct, z: t, ~root): option(t) => {
   Grout.suppressed_space := None;
-  switch (destruct) {
+  switch (action) {
   /* a selection is what gets deleted, by every key */
   | Local(d, _)
   | Line(d) when !Selection.is_empty(z.selection) =>
-    destruct_with_cleanup(d, z, ~root)
+    destruct(d, z, ~root) |> Option.map(~f=cleanup(d, ~root))
   | Local(d, chunk) => go_local(d, chunk, z, ~root)
   | Line(Left) => delete_to_line_start(z, ~root)
   | Line(Right) => None /* Not yet implemented */

@@ -39,6 +39,22 @@ let by_char = (d: Direction.t, z: t): option(t) =>
   | Right => by_char_right(z)
   };
 
+/* In quoted text words are runs of letters, marks, digits and underscores.
+   Look past separators, but leave the delimiters themselves in place. */
+let word_char =
+  StringUtil.(unicode_match(unicode_regexp({|[\p{L}\p{M}\p{N}_]|})));
+
+let text_word_edge = (d: Direction.t, token, pos) => {
+  let chars = Unicode.to_array(token);
+  let step = d == Left ? (-1) : 1;
+  let rec skip = (words, i) => {
+    let j = d == Left ? i - 1 : i;
+    j > 0 && j < Array.length(chars) - 1 && word_char(chars[j]) == words
+      ? skip(words, i + step) : i;
+  };
+  skip(true, skip(false, pos));
+};
+
 let by_token = (d: Direction.t, z: t): option(t) =>
   switch (z.caret) {
   | Outer => move(d, z)

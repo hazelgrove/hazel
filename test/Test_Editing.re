@@ -7617,6 +7617,72 @@ let has_fold = (z: Zipper.t): bool =>
     Zipper.unselect_and_zip(z),
   );
 
+/* Text with a caret, ignoring grout. A projector's spelling can be
+   wider than it is on screen, so mark the gap before printing. */
+let text_at_caret = (z: Zipper.t) => {
+  if (!Selection.is_empty(z.selection)) {
+    fail("unexpected selection");
+  };
+  let sel = [Piece.mk_secondary(Id.mk(), caret_char)];
+  let marked =
+    Relatives.zip(~sel, z.relatives)
+    |> Printer.of_segment(~holes="", ~concave_holes="");
+  switch (z.caret, StringUtil.plain_split(marked, caret_char)) {
+  | (Inner(i), [left, right]) =>
+    let (pre, post) = Token.split_nth(right, i + 1);
+    left ++ pre ++ caret_char ++ post;
+  | _ => marked
+  };
+};
+
+let word_deletion_tests = {
+  let word = (d, init, goal) =>
+    test_case(
+      init ++ " to " ++ goal,
+      `Quick,
+      () => {
+        let z = parse_with_caret(init);
+        check(string, "before", init, text_at_caret(z));
+        check(
+          string,
+          "after",
+          goal,
+          text_at_caret(perform(z, [Destruct(Local(d, ByToken))])),
+        );
+      },
+    );
+  let reads_as = (d, init, goal) =>
+    test_case(
+      init ++ " reads as " ++ goal,
+      `Quick,
+      () => {
+        let z =
+          perform(parse_with_caret(init), [Destruct(Local(d, ByToken))]);
+        let typed = perform(Zipper.init(), string_to_ltr_actions(goal));
+        check(
+          EditingPrelude.segment,
+          "same tokens and forms",
+          Zipper.zip(typed),
+          Zipper.zip(z),
+        );
+      },
+    );
+  [
+    word(Left, "x+a¦bc", "x+¦bc"),
+    word(Left, "x a¦bc", "x ¦bc"),
+    word(Right, "x+a¦bc", "x+a¦"),
+    word(Left, {|"one tw¦o!"|}, {|"one ¦o!"|}),
+    word(Right, "x #two wo¦rds here# + 1", "x #two wo¦ here# + 1"),
+    word(Left, {|"hé él¦an!"|}, {|"hé ¦an!"|}),
+    reads_as(Left, "test 1 e¦nd", "test 1 nd"),
+    reads_as(Right, "test 1 en¦d", "test 1 en"),
+    reads_as(Left, "test 1 x¦end", "test 1 end"),
+    reads_as(Right, "test 1 end¦x", "test 1 end"),
+    reads_as(Left, "1 =¦>> 2", "1 >> 2"),
+    reads_as(Right, "1 >=¦. 2", "1 >= 2"),
+  ];
+};
+
 let fold_tests = [
   /* A projector stands for a whole term, and a header has no body for
      the `in` to take. */
@@ -7715,16 +7781,14 @@ let fold_tests = [
           ),
         ),
       );
-      /* By word it opens the fold: it goes to the front of the token first, and
-         would otherwise delete the fold with what is in it. */
+      /* The caret is inside &&. Backspace by word must stop before the
+         fold, just as backspace by character does here. */
       check(
         string,
-        "by word, the fold's content stays",
-        "t&&u",
-        Printer.of_segment(
-          Zipper.unselect_and_zip(
-            perform(folded, mv_l(2) @ [Destruct(Local(Left, ByToken))]),
-          ),
+        "by word, the fold stays closed and the first & is gone",
+        "^^fold(t)¦&u",
+        text_at_caret(
+          perform(folded, mv_l(2) @ [Destruct(Local(Left, ByToken))]),
         ),
       );
     },
@@ -7772,6 +7836,7 @@ let fold_tests = [
 ];
 let tests = [
   ("Editing.Fold", fold_tests),
+  ("Editing.WordDeletion", word_deletion_tests),
   ("Editing.PendingDelim", pending_delim_tests),
   ("Editing.DelimPrefixClass", delim_prefix_class_tests),
   ("Editing.DragToZeroWidth", drag_to_zero_width_tests),

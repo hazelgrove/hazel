@@ -1,4 +1,5 @@
 let by_char: (Util.Direction.t, Zipper.t) => option(Zipper.t);
+let text_word_edge: (Util.Direction.t, Token.t, int) => int;
 let by_token: (Util.Direction.t, Zipper.t) => option(Zipper.t);
 let local:
   (Action.chunkiness, Util.Direction.t, Zipper.t) => option(Zipper.t);
