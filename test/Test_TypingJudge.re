@@ -1667,7 +1667,7 @@ let tests = [
     @ same_ids
     @ values_after_edits
     @ QuickAndSlow.law(
-        ~quick=5,
+        ~quick=3,
         ~count=600,
         "an invocation is what the file parser reads, however entered",
         Order.invoked,

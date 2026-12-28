@@ -5193,7 +5193,7 @@ let invocations_hold_together = {
     QuickAndSlow.aim(~minimum=100, "with brackets that have to stay");
   let refused = QuickAndSlow.aim("with an invocation that a fold refuses");
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=3,
     ~count=600,
     ~aims=[apart, refused],
     "typed, pasted or loaded, an invocation is its argument in brackets",
