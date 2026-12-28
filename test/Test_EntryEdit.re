@@ -1224,10 +1224,73 @@ let separator_space = last => {
   check(string, "back via " ++ text(out), text(seg), text(returned));
 };
 
+/* A test that is only one operand of a statement is not the statement
+   itself: the statement row owns the item, and deleting the inner test
+   must not silently drop the rest of the expression. */
+let test_as_operand = () => {
+  let seg = read("test true end + 1; 2");
+  let entries = rows(seg);
+  let stmt = List.nth_exn(entries, 0);
+  let inner_test = List.nth_exn(stmt.children, 0);
+  check(
+    bool,
+    "deleting operand test is refused",
+    true,
+    Poly.equal(
+      E.apply(~root=Exp, seg, [inner_test.id], Delete),
+      Error(Incomplete),
+    ),
+  );
+  let { program, _ } = edit(seg, [stmt.id], Delete);
+  check(
+    string,
+    "deleting statement drops whole statement",
+    "2",
+    text(program),
+  );
+  let juxt =
+    Test_CompletionLaw.typed(~root=Exp, "test true end test false end; 2");
+  let first_test = List.nth_exn(rows(juxt), 0);
+  check(
+    bool,
+    "deleting first of two juxtaposed tests is refused",
+    true,
+    Poly.equal(
+      E.apply(~root=Exp, juxt, [first_test.id], Delete),
+      Error(Incomplete),
+    ),
+  );
+};
+
+/* Duplicating a statement with a leading hole focuses the copy's row id,
+   not the leading grout. */
+let copy_leading_hole = () => {
+  let seg = Test_CompletionLaw.typed(~root=Exp, "+ 1; 2");
+  let stmt = id(seg, 0);
+  let { program, focus } = edit(seg, [stmt], Duplicate);
+  let copied = id(program, 1);
+  check(
+    option(string),
+    "focus matches duplicated row",
+    Some(Id.to_string(copied)),
+    Option.map(focus, ~f=Id.to_string),
+  );
+};
+
 let tests = (
   "EntryEdit",
   [
     test_case("one preview per program", `Quick, preview),
+    test_case(
+      "test operand does not own its statement",
+      `Quick,
+      test_as_operand,
+    ),
+    test_case(
+      "duplicating a leading-hole statement focuses its row",
+      `Quick,
+      copy_leading_hole,
+    ),
     test_case("move and delete", `Quick, examples),
     test_case("comment before the end", `Quick, comment_before_end),
     test_case("comment in an empty module", `Quick, comment_in_empty),

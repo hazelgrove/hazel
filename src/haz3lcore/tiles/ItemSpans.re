@@ -1276,7 +1276,9 @@ let without_members = (lv: level, k) => {
 
 /* A separator is a good join key for the parser, but the separator
    stays at the slot when a statement moves. Key editors and outline
-   edits by a piece of the item itself. */
+   edits by a piece of the item itself. A test operand has its own
+   outline row, so prefer another piece of the statement and fall back
+   to a lone test. */
 let item_id = (lv: level, sp: span) =>
   switch (sp.kind) {
   | Def
@@ -1284,12 +1286,32 @@ let item_id = (lv: level, sp: span) =>
   | Stmt
   | Tail =>
     let (a, b) = sp.core;
-    let rec first = i =>
-      i >= b
-        ? sp.anchor
-        : Segment.skip_secondary_and_grout(lv.pieces[i])
-            ? first(i + 1) : Piece.id(lv.pieces[i]);
-    first(a);
+    let is_test = (p: Piece.t) =>
+      switch (p) {
+      | Tile({ form: Compound(Test | HintedTest), _ }) => true
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
+      };
+    let rec scan = (tests, i) =>
+      if (i >= b) {
+        switch (tests) {
+        | [only] => only
+        | []
+        | [_, _, ..._] => sp.anchor
+        };
+      } else {
+        let p = lv.pieces[i];
+        if (Segment.skip_secondary_and_grout(p)) {
+          scan(tests, i + 1);
+        } else if (is_test(p)) {
+          scan([Piece.id(p), ...tests], i + 1);
+        } else {
+          Piece.id(p);
+        };
+      };
+    scan([], a);
   };
 
 /* the level's partition, each slice keyed by default by its span's anchor; a level

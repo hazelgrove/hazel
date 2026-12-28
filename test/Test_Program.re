@@ -596,6 +596,19 @@ let leave_offer = () => {
   );
 };
 
+let test_as_operand = () => {
+  let seg = CorpusUtil.seg_of(~root=Exp, "test true end + 1; 2");
+  let rows = Outline.build(Outline.create(), seg);
+  let stmt = List.hd_exn(rows);
+  let p = Program.divide(~root=Exp, Program.whole(Zipper.unzip(seg)));
+  let first = List.hd_exn(Program.cells(p));
+  Alcotest.(check(string))(
+    "statement cell id matches outline row",
+    Id.to_string(stmt.id),
+    Id.to_string(first.id),
+  );
+};
+
 let tests = (
   "Program cells",
   partition
@@ -608,6 +621,11 @@ let tests = (
       "a suggestion stays out of the other cell",
       `Quick,
       leave_offer,
+    ),
+    Alcotest.test_case(
+      "statement starting with a test shares its outline id",
+      `Quick,
+      test_as_operand,
     ),
     Alcotest.test_case("newline in a literal", `Quick, multiline),
     Alcotest.test_case("type in a comment at a cut", `Quick, comment_at_cut),

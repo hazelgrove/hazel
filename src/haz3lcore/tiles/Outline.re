@@ -551,7 +551,11 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
                without a scrutinee their written rule bar belongs to it. */
             let id =
               Id.Set.mem(inserted, row.id)
-                ? List.find_exn(row.owned, ~f=written) : row.id;
+                ? Option.value(
+                    List.find(row.owned, ~f=written),
+                    ~default=row.id,
+                  )
+                : row.id;
             phys_equal(children, row.children)
             && Option.equal(Id.equal, body, row.body)
             && Id.equal(id, row.id)
