@@ -388,10 +388,14 @@ let without_blanks_after_closers = text => {
   String.of_char_list(go(String.to_list(text)));
 };
 
+type comes_back =
+  | Whole
+  | But_for(list(string))
+  | Otherwise(string);
 /* The text and pieces of a walk come back from its term, but for the losses
    named above: each other token is there, in its order, as the same delimiter,
    and with the same blanks around it. */
-let walk_comes_back = (seg: Segment.t): Reading.verdict => {
+let walk_comes_back = (seg: Segment.t): comes_back => {
   let (masks, completed) = complete(seg);
   let back =
     MakeTerm.go_impl(~masks, completed).term
@@ -448,8 +452,8 @@ let walk_comes_back = (seg: Segment.t): Reading.verdict => {
     switch (List.dedup_and_sort(names, ~compare=String.compare)) {
     | [] =>
       Segment.equiv_mod_grout(~mold_sorts=false, seg, back)
-        ? Alike : Otherwise(what("other pieces"))
-    | names => Excused(names)
+        ? Whole : Otherwise(what("other pieces"))
+    | names => But_for(names)
     };
   };
 };
@@ -480,10 +484,10 @@ let fuzz_roundtrip = {
       switch (
         walk_comes_back(Zipper.unselect_and_zip(~erase_buffer=true, z))
       ) {
-      | Alike =>
+      | Whole =>
         QuickAndSlow.reach(alike);
         true;
-      | Excused(names) =>
+      | But_for(names) =>
         List.iter(names, ~f=name =>
           QuickAndSlow.reach(
             List.Assoc.find_exn(losses, name, ~equal=String.equal),
@@ -592,7 +596,7 @@ let known_loss_case = ({ lost, actions, there, back, on_dev }) =>
       Alcotest.(check(bool))(
         "excused under its name alone",
         true,
-        Poly.equal(walk_comes_back(seg), Reading.Excused([lost])),
+        Poly.equal(walk_comes_back(seg), But_for([lost])),
       );
     },
   );

@@ -406,7 +406,9 @@ let rec type_of =
         | (None, _) => ()
         }
       );
-      one([written, type_of(~at, names @ env, def)]);
+      let def = type_of(~at, names @ env, def);
+      /* Where it gives no name to itself, only its body says what it is. */
+      List.is_empty(names) ? def : one([written, def]);
     /* It says what its parameter is, and has to cast its argument to that if
        it takes something of it. */
     | Fun(p, _, Some(ty), _)
@@ -957,20 +959,41 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
         | _ => like(ty, rs)
         };
       let labels = below(2, rs) == 0;
-      let pair = (a, b) =>
-        labels ? sp("(x=%s, y=%s)", a, b) : sp("(%s, %s)", a, b);
-      let pair_ty = (a, b) =>
-        labels
-          ? Tuple([(Name("x"), a), (Name("y"), b)])
-          : Tuple([(Unwritten, a), (Unwritten, b)]);
       let single = below(2, rs) == 0;
+      /* One label on both functions, an error that no type has. Beside them
+         stands an entry without a label, which their order can be lost to. */
+      let doubled = !single && labels && below(3, rs) == 0;
+      /* It can have a label of its own, which the type lacks too. */
+      let label_beside = pick(["", "x="], rs);
+      let ty_beside = pick([Hole, Int], rs);
+      let pair = (~beside=f ++ "z", a, b) =>
+        doubled
+          ? sp("(y=%s, y=%s, %s%s)", a, b, label_beside, beside)
+          : labels ? sp("(x=%s, y=%s)", a, b) : sp("(%s, %s)", a, b);
+      let pair_ty = (a, b) =>
+        if (doubled) {
+          Tuple([(Unwritten, a), (Unwritten, b), (Unwritten, ty_beside)]);
+        } else if (labels) {
+          Tuple([(Name("x"), a), (Name("y"), b)]);
+        } else {
+          Tuple([(Unwritten, a), (Unwritten, b)]);
+        };
       /* Behind a ?, the written order survives even when the outer type
          (on the let or expected of the fix) has the opposite order. */
-      let reversed = !single && labels && below(2, rs) == 0;
+      let reversed = !single && labels && !doubled && below(2, rs) == 0;
       let outer = reversed ? " : " ++ print(pair_ty(Hole, Hole)) : "";
+      let (tf, tg) = (of_(t1, result), of_(t2, ty));
+      let any_pair_ty = () => pair_ty(maybe(tf), maybe(tg));
+      /* Types that place a label they lack differently are a known fault
+         (label_placed_twice). So where there is one, the types written on the
+         whole binder and expected of the fix are all the same. */
+      let one_ty = any_pair_ty();
+      let whole_ty =
+        doubled && !String.is_empty(label_beside)
+          ? (() => one_ty) : any_pair_ty;
       let (binder, def, vars) =
         if (single) {
-          let ty = of_(t1, result);
+          let ty = tf;
           (
             below(4, rs) == 0
               ? typed(f, ty) : typed_often(f, () => maybe(ty)),
@@ -983,12 +1006,11 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
             ],
           );
         } else {
-          let (tf, tg) = (of_(t1, result), of_(t2, ty));
           (
             switch (below(6, rs)) {
             | _ when reversed =>
               sp("((y=%s, x=(%s : %s)) : ?)", g, f, print(tf))
-            | 0 => sp("%s : %s", pair(f, g), print(pair_ty(tf, tg)))
+            | 0 => sp("%s : %s", pair(f, g), print(whole_ty()))
             | 1 => pair(typed(f, tf), g)
             | 2 => sp("%s : ?", pair(f, g))
             | _ =>
@@ -998,10 +1020,15 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
                   typed_often(g, () => maybe(tg)),
                 ),
                 () =>
-                below(3, rs) == 0 ? Hole : pair_ty(maybe(tf), maybe(tg))
+                if (below(3, rs) == 0) {
+                  Hole;
+                } else {
+                  whole_ty();
+                }
               )
             },
             pair(
+              ~beside="0",
               fn(t1, result, ~calls=(g, t2, ty)),
               fn(t2, ty, ~calls=(f, t1, result)),
             ),
@@ -1043,7 +1070,8 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
               ),
             );
       let names = List.length(vars) == 1 ? f : pair(f, g);
-      switch (below(3, rs)) {
+      /* A let whose definition does not fit its binder binds no name in it. */
+      switch (doubled ? 0 : below(3, rs)) {
       /* The same by a `fix`, of which something may be expected */
       | 0 =>
         let expected =
@@ -1051,7 +1079,7 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
           | _ when reversed => outer
           | _ when below(2, rs) == 0 => ""
           | [v] => " : " ++ print(maybe(v.ty))
-          | [a, b] => " : " ++ print(pair_ty(maybe(a.ty), maybe(b.ty)))
+          | [_, _] => " : " ++ print(whole_ty())
           | _ => assert(false)
           };
         sp(
@@ -1692,6 +1720,43 @@ let recursive_functions =
     holds(~closed=true),
   );
 
+/* Shrunk from a random expression. The type of the binder has no label y, so
+   its entries were taken for others than those they were refined by. */
+let label_twice_in_fix =
+  Alcotest.(
+    test_case("a label twice on the binder of a fix", `Quick, () =>
+      List.iter(
+        [
+          "fix (y=false, y=_, 0, ?) -> ()",
+          "fix (y=(a : Int), y=b, c) -> ?",
+          "fix (c, y=(a : Int), y=b, d) -> (0, 1, 2, 3)",
+          "fix (y=a, y=(b : Int), y=(c : Bool), d) -> ?",
+          "(fix (x=a, y=b, y=c) -> (1, 2, 3)) : (Int, ?, Int)",
+          "(fix (x=_, x=(a : Bool), y=b) -> ?) : (?, ?, Bool)",
+        ],
+        ~f=src =>
+        check(bool, src, true, holds(src))
+      )
+    )
+  );
+
+/* No label is on two entries here, nor does any type have x. The two types put
+   it in different places, that of the `?`, so the names get types that the
+   fixpoint does not have. The same goes for a type written on the binder and
+   another expected of the fix. */
+let label_placed_twice =
+  Test_Evaluator_Prelude.known_fault(
+    "two types on the binder of a fix place a label that they lack differently",
+    () => {
+      let exp =
+        Test_Statics_ParameterizedTypes.parse_menhir_exp(
+          "(fix (((a, b, x=c) : ((Int -> Bool), ?, Int)) : (?, (Int -> Bool), Int)) -> (fun n -> if n < 1 then false else b(n - 1), fun n -> if n < 1 then true else a(n - 1), x=0)) : (?, ?, x=?)",
+        );
+      let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+      List.is_empty(differing(info_map, elab));
+    },
+  );
+
 /* The programs of the documentation have far more forms than those above. A
    member of a module with a type of its own can be recorded with less. */
 let slides = (~speed_level, name, of_slides) =>
@@ -1853,6 +1918,8 @@ let tests = (
   "Statics.ElabTypes",
   [
     parameter_binding_nothing,
+    label_twice_in_fix,
+    label_placed_twice,
     missing_cast_in_fixpoint,
     label_from_the_type,
     label_not_known_yet,

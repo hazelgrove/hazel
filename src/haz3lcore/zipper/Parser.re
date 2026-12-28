@@ -219,7 +219,7 @@ let to_zipper =
   go(
     ~last="",
     Option.value_map(was, ~default=zipper_init, ~f=was =>
-      Settle.go(~was, zipper_init, ~root)
+      Settle.step(~was, zipper_init, ~root)
     ),
     keys_of(str),
   );
