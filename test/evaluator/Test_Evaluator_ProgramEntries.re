@@ -25,7 +25,7 @@ let prepare = exp => {
   StandaloneProgram.eval_info(map);
 };
 
-/* At each source site the evaluator sees the same program id on both runs. */
+/* At each source site the evaluator sees the same valid program id on both runs. */
 let stable_ids = exp => {
   open Language;
   let first = prepare(exp);
@@ -36,9 +36,13 @@ let stable_ids = exp => {
       |> Option.map(~f=(entry: EvalInfo.entry) =>
            Exp.rep_id(entry.program_term)
          );
-    if (!Option.equal(Id.equal, id(first), id(second))) {
+    let first_id = id(first);
+    if (!Option.equal(Id.equal, first_id, id(second))
+        || Option.exists(first_id, ~f=id =>
+             Option.is_none(EvalInfo.find_opt(id, first))
+           )) {
       QCheck.Test.fail_reportf(
-        "Unstable id for %s",
+        "Unstable or missing id for %s",
         QCheck_Util.show_core_exp(e),
       );
     };
