@@ -1273,6 +1273,28 @@ let projection_answers = (~z, ~request_id, now: Code.Model.t, local, remote) => 
   );
 };
 
+/* Even a field the current view does not display must survive a
+   difference. Compare one and the same full answer to avoid fresh ids. */
+let exact_difference = (base, question, checked) =>
+  Option.iter(
+    base,
+    ~f=((_, previous) as before) => {
+      let full = PageReply.answer(~base=previous, question, checked);
+      let patch = PageReply.difference(before, full) |> Test_EditReplay.copy;
+      let expanded =
+        Option.value_exn(PageReply.expand(Some(before), patch));
+      /* Map trees can have different shapes for the same bindings.
+         Compare the public data of both complete answers. */
+      require(
+        "every field survives a difference",
+        Poly.equal(
+          PageReply.sexp_of_t(full),
+          PageReply.sexp_of_t(expanded),
+        ),
+      );
+    },
+  );
+
 let delivered =
     (
       ~purpose,
@@ -1353,6 +1375,7 @@ let delivered =
   });
   ignore(Test_WorkerServer.Loop.drain());
   let reply = check_replies(~purpose, ~request_id, take_posted());
+  exact_difference(base^, question, now.statics);
   if (Option.is_some(base^)) {
     require("missing base", Option.is_none(PageReply.expand(None, reply)));
     require(
