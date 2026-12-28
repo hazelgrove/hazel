@@ -173,10 +173,9 @@ let rec is_tuple_of_vars = (pat: t) =>
     | Projector(_, pat)
     | Asc(pat, _) => is_tuple_of_vars(pat)
     | Tuple(pats) =>
-      pats
-      |> List.for_all(~f=entry =>
-           entry |> TupleEntry.value |> is_var |> Option.is_some
-         )
+      List.for_all(pats, ~f=entry =>
+        is_tuple_of_vars(TupleEntry.value(entry))
+      )
     | LabelLit(_)
     | Invalid(_)
     | EmptyHole

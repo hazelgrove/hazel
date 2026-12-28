@@ -385,17 +385,31 @@ let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
   | ModuleExp(_) => None
   };
 
-// Typfun should be treated as a function here as this is only used to
-// determine when to allow for recursive definitions in a let binding.
-let rec is_fun = (e: t) => {
+/* Which definition a let sees. A projection takes its shape from the
+   selected entry, even though evaluation visits every entry. */
+let rec definition_head = (e: t) =>
   switch (e.term) {
-  | Parens(e)
-  | Projector(_, e) => is_fun(e)
-  | Asc(e, _) => is_fun(e)
+  | Parens(inner)
+  | Projector(_, inner)
+  | Asc(inner, _) => definition_head(inner)
+  | Dot(tuple, l) =>
+    switch (dot_entry(tuple, l)) {
+    | Some(entry) => definition_head(entry)
+    | None => e
+    }
+  /* No other form selects a definition. */
+  | _ => e
+  };
+
+let is_fun = (e: t) => {
+  switch (definition_head(e).term) {
   | TypFun(_)
   | Fun(_)
   | BuiltinFun(_) => true
-  | Dot(e, l) => Option.exists(dot_entry(e, l), ~f=is_fun)
+  | Dot(_)
+  | Parens(_)
+  | Projector(_)
+  | Asc(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -487,59 +501,6 @@ let is_module = (e: t): bool =>
   | ModuleExp(_) => false
   };
 
-let rec is_tuple_of_functions = (e: t) =>
-  is_fun(e)
-  || (
-    switch (e.term) {
-    | Asc(e, _)
-    | Parens(e)
-    | Projector(_, e) => is_tuple_of_functions(e)
-    | Tuple(es) =>
-      es |> List.for_all(~f=entry => is_fun(TupleEntry.value(entry)))
-    | Dot(e, l) => Option.exists(dot_entry(e, l), ~f=is_tuple_of_functions)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | LabelLit(_)
-    | ListLit(_)
-    | TupleExtension(_)
-    | Fun(_)
-    | TypFun(_)
-    | Closure(_)
-    | BuiltinFun(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | Match(_)
-    | LivelitName(_)
-    | Constructor(_)
-    | Module(_)
-    | ModuleExp(_) => false
-    }
-  );
-
 let rec ctr_name = (e: t): option(Constructor.t) =>
   switch (e.term) {
   | Constructor(name, _) => Some(name)
@@ -623,65 +584,6 @@ let number_deferrals =
     | _ => (n, arg)
     }
   );
-
-let rec get_num_of_functions = (e: t) =>
-  if (is_fun(e)) {
-    Some(1);
-  } else {
-    switch (e.term) {
-    | Parens(e)
-    | Projector(_, e) => get_num_of_functions(e)
-    /* the functions of the projected entry, as is_tuple_of_functions
-       looks through it */
-    | Dot(e, l) =>
-      switch (dot_entry(e, l)) {
-      | Some(exp) => get_num_of_functions(exp)
-      | None => None
-      }
-    | Tuple(es) => is_tuple_of_functions(e) ? Some(List.length(es)) : None
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | FixF(_)
-    | Closure(_)
-    | BuiltinFun(_)
-    | Asc(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | LabelLit(_)
-    | ListLit(_)
-    | TupleExtension(_)
-    | Fun(_)
-    | TypFun(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
-    | Forall(_)
-    | Filter(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | Match(_)
-    | LivelitName(_)
-    | Constructor(_)
-    | Module(_)
-    | ModuleExp(_)
-    | DrvQuote(_) => None
-    };
-  };
 
 let (replace_all_ids, replace_all_ids_typ) = {
   /* fresh ids, implicit nodes staying implicit (Id.derive_implicit);

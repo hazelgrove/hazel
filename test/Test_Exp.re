@@ -159,7 +159,16 @@ let tests = (
           option(int),
           "functions",
           Some(2),
-          Exp.get_num_of_functions(e),
+          switch (Exp.definition_head(e).term) {
+          | Tuple(es) =>
+            Some(
+              List.count(es, ~f=entry =>
+                Exp.is_fun(TupleEntry.value(entry))
+              ),
+            )
+          /* No other expression is a tuple. */
+          | _ => None
+          },
         );
       },
     ),

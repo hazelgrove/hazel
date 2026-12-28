@@ -456,6 +456,11 @@ let recursive_use_is_checked = (what, use) =>
     },
   );
 
+let has_free_f = code =>
+  List.exists(errors(statics(parse_exp(code))), ~f=((_, marks)) =>
+    List.mem(marks, Language.Mark.Free("f"), ~equal=Poly.equal)
+  );
+
 /* An ascribed definition's own type says whether its let is recursive: only
    then is F in scope in it. The definition is `fun x -> f(x)`, ascribed TY,
    and WRITE puts wrappers around that. */
@@ -469,10 +474,6 @@ let ascription_decides = (~write=Fn.id, ty, ~recursive) => {
     ),
     `Quick,
     () => {
-      let has_free_f = code =>
-        List.exists(errors(statics(parse_exp(code))), ~f=((_, marks)) =>
-          List.mem(marks, Language.Mark.Free("f"), ~equal=Poly.equal)
-        );
       let code =
         Printf.sprintf(
           "type F = Int -> Int in type N = Int in let f = %s in 1",
@@ -698,6 +699,22 @@ let tests = (
       "a let-bound function",
       {|let f = fun x -> x + 1 in f(2)|},
       Some(int()),
+    ),
+    Alcotest.test_case(
+      "a strict entry cannot force its own group, even under a projection",
+      `Quick,
+      () =>
+      List.iter(
+        ["f(2)", "(a=1, b=f(2)).a"],
+        ~f=entry => {
+          let code =
+            Printf.sprintf(
+              "let (f, x) = (fun n -> if n < 1 then 0 else 1 + f(n - 1), %s) in x",
+              entry,
+            );
+          Alcotest.check(Alcotest.bool, code, true, has_free_f(code));
+        },
+      )
     ),
     Alcotest.test_case(
       "a let-bound function that calls itself is still recursive",

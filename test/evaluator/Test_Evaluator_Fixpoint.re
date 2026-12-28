@@ -342,6 +342,23 @@ let tests = (
   "Evaluator.Fixpoints",
   runs_where_open
   @ [
+    test_case("Recursion across a nested tuple uses its value", `Quick, () =>
+      parse_and_evaluate_test(
+        "5",
+        {|let ((f, x), g) =
+            ((fun n -> if n < 1 then x else 1 + g(n - 1), 3),
+             fun n -> f(n))
+          in g(2)|},
+      )
+    ),
+    test_case("The arrow follows its label past a plain value", `Quick, () =>
+      parse_and_evaluate_test(
+        "2",
+        {|let (a=f, b=x) : (a=Int -> Int, b=Int) =
+            (b=1, a=fun n -> if n < 1 then 0 else x + f(n - 1))
+          in f(2)|},
+      )
+    ),
     test_case(
       "A recursive let gives each label its own type behind a ?", `Quick, () =>
       parse_and_evaluate_test(

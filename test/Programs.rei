@@ -9,7 +9,7 @@ open Language;
      expression without them; a label can be written `_` or be a hole,
    - `let`, `type`, `use`, `test` and `module` at the top, inside expressions,
      functions and modules; patterns of several names; one or two recursive
-     functions, a call always on a smaller argument; functions with their
+     functions, sometimes beside an integer, a call always on a smaller argument; functions with their
      parameter on the left,
    - modules with a signature or without, in modules and in signatures, read by
      `M.x` or by their labels, and with a type that has parameters, `M.T(Int)`;

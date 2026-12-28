@@ -2869,33 +2869,6 @@ and uexp_to_info_map_core =
         );
       let def_written = def;
       let p_syn = binder_info(~is_synswitch=true, ~ana=syn, p);
-      /* Some(n) when the definition is function-shaped: n functions for
-         the n variables the pattern binds. Only then can it be recursive. */
-      let fn_vars =
-        switch (Pat.get_num_of_vars(p), Exp.get_num_of_functions(def)) {
-        | (Some(num_vars), Some(num_fns))
-            when num_vars != 0 && num_vars == num_fns =>
-          Some(num_vars)
-        | _ => None
-        };
-      let fn_shaped = Option.is_some(fn_vars);
-      let is_recursive = (ctx, syn: Typ.t) =>
-        switch (fn_vars) {
-        | None => false
-        | Some(num_vars) =>
-          let norm = MatchedTyp.head(ctx, syn);
-          let arrow_like = t => Typ.is_arrow_like(MatchedTyp.head(ctx, t));
-          switch (norm |> Typ.term_of) {
-          | Prod(syns) when List.length(syns) == num_vars =>
-            syns
-            |> List.for_all(~f=entry => arrow_like(TupleEntry.value(entry)))
-          /* As a tuple of as many: `(f, g) : ?` is `(f, g) : (?, ?)`. */
-          | Unknown(_) => true
-          | _ when arrow_like(norm) => num_vars == 1
-          /* Only functions are recursive, whatever other types there are. */
-          | _ => false
-          };
-        };
       /* Passes MULTIPLY with let nesting, since each re-analyzes the whole
          definition. A definition that is not function-shaped cannot be
          recursive, nor can one that the pattern's annotation or its own
@@ -2936,52 +2909,98 @@ and uexp_to_info_map_core =
 
          The probe starts from an empty info map, so that its map holds
          exactly the infos it added. */
-      let names_binders =
-        lazy({
-          let bound = Pat.bound_vars(p);
-          let is_bound = x => List.mem(bound, x, ~equal=String.equal);
-          /* Most definitions do not have the names at all, which this one walk
-             settles. It also finds what free_vars does not count, a module's
-             name, which is written as a constructor. Any derivation counts,
-             whatever names it quotes. */
-          let has_name = ref(false);
-          let has_other_use = ref(false);
-          let f_exp = (continue, e: Exp.t) => {
-            switch (e.term) {
-            | Var(x) when is_bound(x) => has_name := true
-            | Constructor(x, _) when is_bound(x) => has_other_use := true
-            | DrvQuote(_) => has_other_use := true
-            /* Every other form has a name in an expression inside, whatever
-               forms there are. */
-            | _ => ()
-            };
-            has_other_use^ ? e : continue(e);
+      let bound = lazy(Pat.bound_vars(p));
+      let mentions = def => {
+        let bound = Lazy.force(bound);
+        let is_bound = x => List.mem(bound, x, ~equal=String.equal);
+        /* Most definitions do not have the names at all, which this one walk
+           settles. It also finds what free_vars does not count, a module's
+           name, which is written as a constructor. Any derivation counts,
+           whatever names it quotes. */
+        let has_name = ref(false);
+        let has_other_use = ref(false);
+        let f_exp = (continue, e: Exp.t) => {
+          switch (e.term) {
+          | Var(x) when is_bound(x) => has_name := true
+          | Constructor(x, _) when is_bound(x) => has_other_use := true
+          | DrvQuote(_) => has_other_use := true
+          /* Every other form has a name in an expression inside, whatever
+             forms there are. */
+          | _ => ()
           };
-          let f_any = (continue, any: Any.t) => {
-            switch (any) {
-            | Drv(_) => has_other_use := true
-            | Exp(_)
-            | Pat(_)
-            | TPat(_)
-            | Typ(_)
-            | Rul(_)
-            | Mod(_)
-            | Sig(_)
-            | MPat(_)
-            | Label(_)
-            | Any(_) => ()
-            };
-            continue(any);
+          has_other_use^ ? e : continue(e);
+        };
+        let f_any = (continue, any: Any.t) => {
+          switch (any) {
+          | Drv(_) => has_other_use := true
+          | Exp(_)
+          | Pat(_)
+          | TPat(_)
+          | Typ(_)
+          | Rul(_)
+          | Mod(_)
+          | Sig(_)
+          | MPat(_)
+          | Label(_)
+          | Any(_) => ()
           };
-          ignore(Exp.map_term(~f_exp, ~f_any, def));
-          has_other_use^
-          || has_name^
-          && List.exists(Exp.free_vars(def), ~f=is_bound);
-        });
+          continue(any);
+        };
+        ignore(Exp.map_term(~f_exp, ~f_any, def));
+        has_other_use^
+        || has_name^
+        && List.exists(Exp.free_vars(def), ~f=is_bound);
+      };
+      let names_binders = lazy(mentions(def));
+      let rec has_function = e =>
+        switch (Exp.definition_head(e).term) {
+        | Tuple(es) =>
+          List.exists(es, ~f=e => has_function(TupleEntry.value(e)))
+        /* A single definition. */
+        | _ => Exp.is_fun(e)
+        };
+      /* An eager use would force the same tuple again before it finishes.
+         Even the entries a projection discards must finish. */
+      let rec guarded = e =>
+        switch (Exp.strip_wrappers(e).term) {
+        | Asc(inner, _)
+        | Dot(inner, _) => guarded(inner)
+        | Tuple(es) => List.for_all(es, ~f=e => guarded(TupleEntry.value(e)))
+        /* Only a function delays evaluation of its body. */
+        | _ => Exp.is_fun(e) || !mentions(e)
+        };
+      let fn_shaped =
+        switch (Pat.get_num_of_vars(p), Exp.definition_head(def).term) {
+        | (Some(n), Tuple(es)) =>
+          n == List.length(es) && has_function(def) && guarded(def)
+        | (Some(1), _) => Exp.is_fun(def) && guarded(def)
+        | _ => false
+        };
+      /* Check the arrow requirement only at the functions, following the
+         same label arrangement as the tuple rule. */
+      let rec fits = (e, ty) => {
+        let ty = MatchedTyp.head(ctx, ty);
+        switch (Exp.definition_head(e).term, ty.term) {
+        | (_, Unknown(_)) => true
+        | (Tuple(es), _) =>
+          let (es, tys) =
+            MatchedTyp.prod_strict(ctx, es, TupleEntry.term_claim, ty);
+          Option.exists(tys, ~f=tys =>
+            List.for_all2_exn(es, tys, ~f=(e, t) =>
+              fits(TupleEntry.value(e), TupleEntry.value(t))
+            )
+          );
+        /* A single function can acquire a label from its expected type. */
+        | (_, Prod([t])) when Exp.is_fun(e) =>
+          Typ.is_arrow_like(MatchedTyp.head(ctx, TupleEntry.value(t)))
+        | (_, _) => !Exp.is_fun(e) || Typ.is_arrow_like(ty)
+        };
+      };
+      let is_recursive = fits(def);
       let may_be_final =
         lazy(
           !Typ.has_unknown(p_syn.ty)
-          && is_recursive(ctx, p_syn.ty)
+          && is_recursive(p_syn.ty)
           || !Lazy.force(names_binders)
         );
       let probe =
@@ -3019,7 +3038,7 @@ and uexp_to_info_map_core =
             } else {
               p_syn.ty;
             };
-          is_recursive(ctx, rec_check_ty);
+          is_recursive(rec_check_ty);
         };
       /* The probe's analysis as if run in ONTO, the ctx of the final pass:
          every ctx it recorded has its tail p_syn.ctx swapped for ONTO,

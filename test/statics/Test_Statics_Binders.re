@@ -163,24 +163,25 @@ let unrolls = (see, { binder, calling, calls, _ }: case): bool => {
 
 /* Each independent function in a recursive tuple gives what it gives alone. */
 let same_as_alone = (see, { binder, calling, functions, _ }: case) =>
-  List.for_all(
-    functions,
-    ~f=((name, def, call)) => {
-      let alone = see(let_(name, def, call));
-      let together = see(let_(binder, calling, call));
-      List.is_empty(alone.errors)
-      && List.is_empty(together.errors)
-      && Option.is_some(Int.of_string_opt(alone.result))
-      && same_result(alone, together)
-      || QCheck.Test.fail_reportf(
-           "%s alone gives %s, in the group %s. Errors: %s",
-           call,
-           alone.result,
-           together.result,
-           String.concat(~sep=", ", alone.errors @ together.errors),
-         );
-    },
-  );
+  !List.is_empty(functions)
+  && List.for_all(
+       functions,
+       ~f=((name, def, call)) => {
+         let alone = see(let_(name, def, call));
+         let together = see(let_(binder, calling, call));
+         List.is_empty(alone.errors)
+         && List.is_empty(together.errors)
+         && Option.is_some(Int.of_string_opt(alone.result))
+         && same_result(alone, together)
+         || QCheck.Test.fail_reportf(
+              "%s alone gives %s, in the group %s. Errors: %s",
+              call,
+              alone.result,
+              together.result,
+              String.concat(~sep=", ", alone.errors @ together.errors),
+            );
+       },
+     );
 
 /* What is seen of a program. An error counts once, as a `fix` repeats the binder
    of its `let`, and is known by the part of the binder it is on. That of an
@@ -245,13 +246,13 @@ let see = (src: string): seen => {
 };
 
 /* In a mixed group a closed entry stands anywhere among the functions.
-   Give the functions distinct labels or none and leave off the types so
-   each can be called without a label conflict or a failing cast.
+   The comparison with single functions leaves off annotations. The laws
+   about annotations need a written outer type, so they put `?` on it.
    Otherwise one to three names, each with a label or without, which may be another's too.
    One to three types on the whole, and up to two on each name. A type can be `?`,
    say more or less than the others or conflict with them, and have the labels
    of the binder, others, in another order, or none. */
-let case = (~mixed, rs): case => {
+let case = (~mixed, ~annotate=true, rs): case => {
   let names = List.take(["f", "g", "h"], 1 + below(3, rs));
   let plain = mixed ? Some(below(List.length(names) + 1, rs)) : None;
   let names =
@@ -318,11 +319,15 @@ let case = (~mixed, rs): case => {
   let labels = List.length(names) == 1 ? [Unwritten] : labels;
   let binder =
     mixed
-      ? tuple(
-          List.map2_exn(names, labels, ~f=(name, label) =>
-            labeled(label, name)
-          ),
-        )
+      ? {
+        let group =
+          tuple(
+            List.map2_exn(names, labels, ~f=(name, label) =>
+              labeled(label, name)
+            ),
+          );
+        annotate ? "(" ++ group ++ " : ?)" : group;
+      }
       : typed(
           ~least=1,
           ~most=3,
@@ -442,7 +447,7 @@ let tests = (
       ~quick=4,
       ~count=200,
       "each recursive function beside a value gives what it gives alone",
-      QCheck.make(case(~mixed=true), ~print=shown),
+      QCheck.make(case(~mixed=true, ~annotate=false), ~print=shown),
       same_as_alone(see),
     ),
   ]),
