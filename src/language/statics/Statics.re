@@ -5205,10 +5205,16 @@ and resolved_utyp_to_info_map_once =
     let err = (m: Mark.t): (list(Mark.t), option(Message.ok_typ)) => {
       ([m], None);
     };
-    /* [o], unless the type has a kind that is not expected here. */
-    let ok_of_kind = o =>
+    /* Report an application by its result kind, even if the callee's
+       kind is unknown. Deferring a slot can produce an arrow. */
+    let by_kind = () =>
       switch (kind_marks_for_expected_type(~expects, typ_kind)) {
-      | [] => ok(o)
+      | [] =>
+        switch (typ_kind) {
+        | Arrow(_) => ok(Message.TypeFunction(utyp, typ_kind))
+        | Type
+        | Unknown => ok(Message.Type(utyp))
+        }
       | [mark, ..._] => err(mark)
       };
     switch (expects, utyp.term) {
@@ -5323,14 +5329,10 @@ and resolved_utyp_to_info_map_once =
         };
       switch (fn_kind) {
       | TypKind.Unknown =>
-        /* No second mark for an unbound callee. A deferred application
-           can still have an arrow kind when the callee is a loop. */
-        ok_of_kind(Message.Type(utyp))
+        /* An unbound callee already has its own mark. */
+        by_kind()
       | TypKind.Type => err(Mark.TypParamApplyNonArrowKind(fn_kind))
       | TypKind.Arrow(expected, _) =>
-        /* The callee's result, abstracted over any deferred slots,
-           whatever kinds the supplied arguments have (marked there). */
-        let applied = typ_kind;
         let n_expected = List.length(expected);
         let n_actual = List.length(slot_kinds);
         if (n_expected != n_actual) {
@@ -5370,32 +5372,12 @@ and resolved_utyp_to_info_map_once =
                 },
             }),
           );
-        } else if (!TypExpectation.equal(expects, AnyKindExpected)
-                   && !TypKind.consistent(applied, TypKind.Type)) {
-          err(
-            Mark.TypKindMismatch({
-              expected: TypKind.Type,
-              actual: applied,
-            }),
-          );
         } else {
-          switch (applied) {
-          | Arrow(_) => ok(Message.TypeFunction(utyp, applied))
-          | Type
-          | Unknown => ok(Message.Type(utyp))
-          };
+          by_kind();
         };
       };
-    /* Where a type is expected, a form with no rule of its own above is judged
-       by its kind alone. */
-    | (TypeExpected | AnyKindExpected | ProductExpected, _) =>
-      ok_of_kind(
-        switch (typ_kind) {
-        | Arrow(_) => Message.TypeFunction(utyp, typ_kind)
-        | Type
-        | Unknown => Message.Type(utyp)
-        },
-      )
+    /* No further check for these forms. */
+    | (TypeExpected | AnyKindExpected | ProductExpected, _) => by_kind()
     };
   };
   /* The status of a type that entries are taken from, given the one it has as
