@@ -57,3 +57,45 @@ directly there, keeping the same wrapper cases. This removes exactly 44
 blocks with all the renderer, livelit and JSON changes still present.
 So the declarations account for 10869 of 10913 extra statics blocks at
 fixed IDs. The ID shift offsets 1759 of those 10913 in the raw comparison.
+
+## Where statics spends the blocks
+
+BuiltinsADT.constructor_entries and Builtins.builtins_ctx are built once.
+Ctx.names_of memoizes the persistent maps by list identity. Ctx.lookup_ctrs
+finds a name in terms. It does not scan the 89 extra constructors.
+
+* At fixed IDs the compiled Map.find loop still has 686 calls. Its body
+  and branches add 3054 blocks. TyVar.compare rises from 853 calls to
+  1387. Even omitting all new constructors leaves those 1387 calls.
+  For a separate diagnostic I mirrored the search in the generated
+  Map.find, counting nodes visited per key (excluding these probes from
+  the block measurements). The site's Choice has 244 finds on both sides,
+  visiting 733 versus 1219 nodes. A has 20 visiting 62 versus 98.
+  Full has 61 visiting 548 on both. The alias insertions reshaped the
+  balanced type-variable tree. The extra work depends on the program's
+  hot names and their paths. There is no flat tax per lookup per global.
+* Statics.by_key does call FloatLitBits.of_key on a miss, once here.
+  A signed-zero hit also needs the walk. FloatLitBits.ctx folds all
+  entries, including constructor schemas, even though TermBase.holds_other_terms
+  already remembers which types can contain expressions. There are 93
+  extra visits. V8 attributes 1954 extra blocks to this walk and its
+  callees, including 1869 for the 89 constructors. The other 8915
+  are in map operations, comparisons and their call machinery.
+
+## Skip repeated empty walks
+
+I extended the existing fold in FloatLitBits.re. An ObjectTable, the
+same weak identity table used by the type walker, records a nonempty
+entry list only when the fold returns its input accumulator unchanged.
+This works across expected types and expressions because even revisiting
+an already seen type or environment records a sharing marker. Every
+float changes the accumulator too. Any new list, including a changed
+binding with the same ID, takes the original path. An unused key can be
+collected. Native builds without weak object tables keep the old walk.
+
+The harness warmup pays for the first visit. On dev with the original
+IDs this takes rich statics from 180005 to 175642, saving 4363 blocks.
+With IDs aligned, dev goes from 178246 to 173883 and names from 189115
+to 182798 (6317 saved). The gap falls by 1954, to 8915. I left the
+maps alone. Their paths vary with the workload and a second index would
+have to preserve the same shadowing and both type name keys.
