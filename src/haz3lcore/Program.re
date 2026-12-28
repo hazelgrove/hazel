@@ -78,7 +78,11 @@ let divide = (~root, ~prefer=?, program) => {
   let start = shared(left, source);
   let after = shared(List.rev(right), List.rev(source));
   let stop = List.length(source) - after;
-  let slices = ItemSpans.keyed(ItemSpans.top(~ends=Read, ~root, source));
+  let slices =
+    ItemSpans.keyed(
+      ~key=ItemSpans.item_id,
+      ItemSpans.top(~ends=Read, ~root, source),
+    );
   let copy = ((id, seg)) => {
     root,
     id,

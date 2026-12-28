@@ -1264,14 +1264,34 @@ let without_members = (lv: level, k) => {
   };
 };
 
-/* the level's partition, each slice keyed by its span's anchor; a level
+/* A separator is a good join key for the parser, but the separator
+   stays at the slot when a statement moves. Key editors and outline
+   edits by a piece of the item itself. */
+let item_id = (lv: level, sp: span) =>
+  switch (sp.kind) {
+  | Def
+  | Use => sp.anchor
+  | Stmt
+  | Tail =>
+    let (a, b) = sp.core;
+    let rec first = i =>
+      i >= b
+        ? sp.anchor
+        : Segment.skip_secondary_and_grout(lv.pieces[i])
+            ? first(i + 1) : Piece.id(lv.pieces[i]);
+    first(a);
+  };
+
+/* the level's partition, each slice keyed by default by its span's anchor; a level
    with no item (only trivia) is one slice, keyed by its first piece */
-let keyed = (lv: level): list((Id.t, Segment.t)) =>
+let keyed = (~key=(_, sp) => sp.anchor, lv: level): list((Id.t, Segment.t)) =>
   switch (lv.spans, lv.seg) {
   | ([||], []) => []
   | ([||], [p, ..._] as seg) => [(Piece.id(p), seg)]
   | (spans, _) =>
-    List.init(Array.length(spans), ~f=k => (spans[k].anchor, slice(lv, k)))
+    List.init(Array.length(spans), ~f=k =>
+      (key(lv, spans[k]), slice(lv, k))
+    )
   };
 
 let slices = (lv: level): list(Segment.t) => List.map(~f=snd, keyed(lv));

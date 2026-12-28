@@ -146,8 +146,12 @@ let children: (level, int) => option(level);
 let core: (level, int) => Segment.t;
 /* A definition's slice without its module literal's members, if any. */
 let without_members: (level, int) => Segment.t;
-/* the level's partition, each slice keyed by its span's anchor */
-let keyed: level => list((Util.Id.t, Segment.t));
+/* Identity for editing: a statement keeps its own first piece when
+   a move gives it a different separator. */
+let item_id: (level, span) => Id.t;
+/* The partition, keyed by the join anchor unless given another key. */
+let keyed:
+  (~key: (level, span) => Id.t=?, level) => list((Util.Id.t, Segment.t));
 /* a lone module literal item: its member slices, the item with a new
    member list in their place, and the level of the members' first line,
    the item starting at [line] */

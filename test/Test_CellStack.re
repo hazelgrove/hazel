@@ -1679,6 +1679,18 @@ let hidden = (~undo, m, changed) => {
   );
 };
 
+let duplicate_last = () =>
+  with_slide("module M = {x} in 0", (step, m, rows) => {
+    let md = List.hd_exn(rows);
+    let x = List.hd_exn(md.children).id;
+    let opened =
+      step(step(m, act(Zoom(Option.value_exn(md.body)))), act(Open(x)));
+    let both = step(opened, edit_rows([x], Duplicate));
+    check(int, "original and copy", 2, List.length(ids(both)));
+    check(bool, "original in view", true, Id.Set.mem(visible(both), x));
+    assert_ids("after undo", [x], ids(step(both, Globals(Undo))));
+  });
+
 let undo_out = () =>
   with_slide("let a = 1 in module M = {x} in 0", (step, m, rows) => {
     let a = List.hd_exn(rows).id;
@@ -2169,7 +2181,14 @@ let tests = (
   ]
   @ one_frame
   @ mixed
-  @ [test_case("undo moves a member out of the zoom", `Quick, undo_out)]
+  @ [
+    test_case("undo moves a member out of the zoom", `Quick, undo_out),
+    test_case(
+      "duplicate the last statement in a zoom",
+      `Quick,
+      duplicate_last,
+    ),
+  ]
   @ within_law
   @ zoom_law
   @ reversal

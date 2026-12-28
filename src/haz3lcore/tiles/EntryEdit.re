@@ -157,17 +157,8 @@ let block = (lv: S.level, finish) => {
         let end_ = Option.is_some(sp.sep) ? b : trim(b);
         let stop = Option.value_map(sp.sep, ~default=end_, ~f=i => i + 1);
         let (next, last) = sp.attached;
-        let id =
-          switch (sp.kind) {
-          | Def
-          | Use => sp.anchor
-          | Stmt
-          | Tail =>
-            let j = skip(Segment.skip_secondary_and_grout, h, end_);
-            j < end_ ? Piece.id(arr[j]) : sp.anchor;
-          };
         let item = {
-          id,
+          id: S.item_id(lv, sp),
           sort: lv.sort,
           kind: sp.kind,
           col: sp.base_col,
