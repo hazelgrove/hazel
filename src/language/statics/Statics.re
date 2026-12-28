@@ -1729,7 +1729,7 @@ and uexp_to_info_map_core =
                 )
               | None =>
                 let type_of_unlabeled =
-                  LabeledTupleStaticsHelpers.type_of_unlabeled(value);
+                  LabeledTupleStaticsHelpers.type_of_unlabeled(ctx, value);
                 (
                   type_of_unlabeled(value_info.elab_syn_ty),
                   type_of_unlabeled(value_info.syn_ty),

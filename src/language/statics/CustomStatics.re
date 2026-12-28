@@ -319,10 +319,10 @@ let keep_malformed_labels_in =
 
 /* The type of an argument tuple, given its entries' values and their types. They
    are written without labels, so they have none, as in any tuple. */
-let type_of_arguments = (arguments: list((Exp.t, Typ.t))): Typ.t =>
+let type_of_arguments = (ctx, arguments: list((Exp.t, Typ.t))): Typ.t =>
   Prod(
     List.map(arguments, ~f=((e, ty)) =>
-      LabeledTupleStaticsHelpers.type_of_unlabeled(e, ty)
+      LabeledTupleStaticsHelpers.type_of_unlabeled(ctx, e, ty)
     ),
   )
   |> Typ.temp;
@@ -431,10 +431,13 @@ let handle_tuple_operation =
       let m = mark_labels(labs, labels, m);
 
       let args_typ =
-        type_of_arguments([
-          (tup, tup_info.elab_syn_ty),
-          ...List.map(labs, ~f=lab => (lab, unknown)),
-        ]);
+        type_of_arguments(
+          ctx,
+          [
+            (tup, tup_info.elab_syn_ty),
+            ...List.map(labs, ~f=lab => (lab, unknown)),
+          ],
+        );
 
       let m =
         retype_argument(arg_info, ~elab_syn_ty=args_typ, ~syn_ty=args_typ, m);
@@ -620,15 +623,15 @@ let group_by_label_statics =
         retype_argument(
           arg_info,
           ~elab_syn_ty=
-            type_of_arguments([
-              (table, table_info.elab_syn_ty),
-              (pivot_label, unknown),
-            ]),
+            type_of_arguments(
+              ctx,
+              [(table, table_info.elab_syn_ty), (pivot_label, unknown)],
+            ),
           ~syn_ty=
-            type_of_arguments([
-              (table, table_info.syn_ty),
-              (pivot_label, unknown),
-            ]),
+            type_of_arguments(
+              ctx,
+              [(table, table_info.syn_ty), (pivot_label, unknown)],
+            ),
           m,
         );
 
@@ -822,7 +825,7 @@ let custom_statics_deferred_ap =
     List.map(entries, ~f=entry =>
       switch (entry) {
       | Unlabeled(e) =>
-        LabeledTupleStaticsHelpers.type_of_unlabeled(e, unknown)
+        LabeledTupleStaticsHelpers.type_of_unlabeled(ctx, e, unknown)
       | Labeled(_) => TupleEntry.map(_ => unknown, entry)
       }
     );

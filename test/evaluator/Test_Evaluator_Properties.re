@@ -334,32 +334,36 @@ let stepper_laws = {
   @ any_step_law(~quick=40, ~count=10000, "any expressions", expressions);
 };
 
-let known_faults = {
-  let keeps_type = src =>
-    switch (types_over_a_step(parse_exp(src))) {
-    | Some((before, after)) => Typ.is_more_precise(Ctx.empty, after, before)
-    | None => true
-    };
-  [
-    /* These recheck a step with statics. Test_TypeSafety reads the
-       cast calculus directly, including the types on lists and tuples. */
-    known_fault("a step drops the explicit nonlabel of a hole", () =>
-      keeps_type("_=?, ()")
-    ),
-    test_case("a step keeps the list type in a column projection", `Quick, () =>
-      List.iter(
-        [
-          "[(), []].x",
-          "[(), [1]].x",
-          "[(), 1].x",
-          "[true, []].x",
-          "[(x=1), []].x",
-        ],
-        ~f=one_step_preserves,
-      )
-    ),
-  ];
-};
+/* Besides the type on the term itself, recheck what the editor
+   shows after a step on these incomplete programs. */
+let recheck_steps = [
+  test_case("a hole in a tuple keeps its explicit nonlabel", `Quick, () =>
+    List.iter(
+      [
+        "_=?, ()",
+        "_=?, _=1",
+        "_=?, _=?",
+        "_=?, a=1",
+        "_=1, ?",
+        "(_=?) ... (_=1)",
+        "(a=1) ... (_=?)",
+      ],
+      ~f=one_step_preserves,
+    )
+  ),
+  test_case("a step keeps the list type in a column projection", `Quick, () =>
+    List.iter(
+      [
+        "[(), []].x",
+        "[(), [1]].x",
+        "[(), 1].x",
+        "[true, []].x",
+        "[(x=1), []].x",
+      ],
+      ~f=one_step_preserves,
+    )
+  ),
+];
 
 type pattern_equivalence = {
   ascription: Exp.t,
@@ -1370,7 +1374,7 @@ let tests = (
   @ numbers_are_decided_once_tests
   @ cast_to_alias_law
   @ stepper_laws
-  @ known_faults
+  @ recheck_steps
   @ literal_edit_tests
   @ incremental_recursive_lets_tests,
 );
