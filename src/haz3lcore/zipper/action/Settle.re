@@ -270,16 +270,18 @@ let around_selection =
     }
     |> around_caret(~was, ~settled=[], ~d=Left, ~root)
     |> reassociate;
-  /* Wrapping can change token boundaries, as when the selected `2.`
-     of `x2.` becomes a decimal. Count words and symbols by character.
-     An empty pair formed at the boundary stays one piece. */
-  let width = p =>
-    switch (Piece.token_of(p)) {
-    | Some(t)
-        when Token.is_potential_operator(t) || Token.is_potential_operand(t) =>
-      Token.length(t)
-    | Some(_)
-    | None => Piece.is_grout(p) ? 0 : 1
+  /* Words and symbols can split or join, and a space can become a
+     hole or come back out of one. An empty pair formed at the edge
+     still stands for one selected bracket. */
+  let width = (p: Piece.t) =>
+    switch (p) {
+    | Grout(g) => g.spaces
+    | Tile(t) =>
+      let token = Tile.token(t, Tile.l_shard(t));
+      Token.is_potential_operator(token) || Token.is_potential_operand(token)
+        ? Token.length(token) : 1;
+    | Secondary(_)
+    | Projector(_) => 1
     };
   let rec length = (n, old) =>
     switch (Siblings.pop(Right, old)) {
@@ -289,7 +291,7 @@ let around_selection =
   let rec take = (n, rs, acc) =>
     switch (n > 0 ? Relatives.pop(Right, rs) : None) {
     | None => (rs, Segment.reassemble(List.rev(acc)))
-    | Some((p, rest)) when Piece.is_grout(p) && List.is_empty(acc) =>
+    | Some((p, rest)) when Piece.is_gap(p) && List.is_empty(acc) =>
       take(n, Relatives.push(Left, p, rest), acc)
     | Some((p, rest)) => take(n - width(p), rest, [p, ...acc])
     };

@@ -969,10 +969,10 @@ let fold_and = (text, z, then_): option((string, Zipper.t)) => {
   (text, perform(z, action));
 };
 
-/* The zipper keeps the whole boundary tokens of a partial selection.
-   Compare what would actually be copied, including both inner offsets. */
-let selected = z =>
-  Printer.copied(~shown=false, ~holes="", ~concave_holes="", z).text;
+/* The range in the editor includes both inner offsets. Copying it to
+   column zero would also reindent multiline comments. */
+let selected = (z: Zipper.t) =>
+  Zipper.trim_selected_text(z, print(z.selection.content));
 
 let check_ids = seg => {
   let ids =
@@ -983,35 +983,7 @@ let check_ids = seg => {
   };
 };
 
-/* A known fault, with an example of the same name: the blank between two
-   operands, selected alone, is not selected any more once a bracket is typed
-   around it. */
-let blank_is_deselected =
-  QuickAndSlow.aim("known fault: a wrapped blank is deselected");
-let deselects_a_blank = (before: Zipper.t, after: Zipper.t) => {
-  let blank =
-    fun
-    | Piece.Grout(_)
-    | Secondary(_) => true
-    | Tile(_)
-    | Projector(_) => false;
-  let is_grout =
-    fun
-    | Piece.Grout(_) => true
-    | _ => false;
-  List.for_all(before.selection.content, ~f=blank)
-  && List.exists(before.selection.content, ~f=is_grout)
-  && String.is_empty(selected(after));
-};
-
 let check_selection = (before: Zipper.t, a: Action.t, after) => {
-  /* The syntax of a manual probe is not in the selected text. A
-     probed hole can move from its edge to its interior on wrapping. */
-  let selected = (z: Zipper.t) =>
-    selected({
-      ...z,
-      refractors: Refractors.init,
-    });
   let words = String.filter(~f=c => !Char.is_whitespace(c));
   let check = (f, expected) => {
     let got = selected(after);
@@ -1027,12 +999,6 @@ let check_selection = (before: Zipper.t, a: Action.t, after) => {
     };
   };
   switch (a) {
-  | Insert(c)
-      when
-        Token.is_opening_bracket(c)
-        && !String.is_empty(selected(before))
-        && deselects_a_blank(before, after) =>
-    QuickAndSlow.reach(blank_is_deselected)
   | Insert(c) when Token.is_opening_bracket(c) =>
     /* A boundary inside a literal or an empty pair can round out to keep it
        closed. */
@@ -2156,7 +2122,7 @@ let single_edits = {
   QuickAndSlow.law(
     ~quick=3,
     ~count=5000,
-    ~aims=aims(tally) @ [blank_is_deselected],
+    ~aims=aims(tally),
     ~slow_cases=cases(6),
     "one edit leaves the expected text and settled code that reads whole",
     cases(3),
@@ -2226,7 +2192,6 @@ let action_sequences = {
   QuickAndSlow.law(
     ~quick=1,
     ~count=1000,
-    ~aims=[blank_is_deselected],
     ~slow_cases=cases(6),
     "action sequences preserve settled code, printed keys, ranges and live probes",
     cases(3),
@@ -2285,11 +2250,9 @@ let rules_outlive_their_case = {
   );
 };
 
-/* From action sequences at seed 8. Once this fails, the fault is repaired:
-   strike it and deselects_a_blank. */
 let wrapped_blank =
   Alcotest.test_case(
-    "known fault: a wrapped blank is deselected",
+    "a wrapped blank stays selected",
     `Quick,
     () => {
       let before =
@@ -2298,7 +2261,7 @@ let wrapped_blank =
       let after = perform(before, Insert("("));
       Alcotest.(check(pair(string, string)))(
         "selected before and after",
-        (" ", ""),
+        (" ", " "),
         (selected(before), selected(after)),
       );
       Alcotest.(check(string))(
@@ -4727,6 +4690,29 @@ let range_tests = {
       },
     ),
     check("iz§n¦", [AdjustIndent(Left, Always), Format(Spacing)], "n"),
+    Alcotest.test_case(
+      "the selection ends inside the closing word of a whole form",
+      `Quick,
+      () => {
+        let z =
+          Test_Editing.parse_zipper("let x = 1 i¦n x")
+          |> Test_Editing.perform(
+               _,
+               [
+                 Select(Resize(Local(Right, ByChar))),
+                 Select(Resize(Line(Left))),
+               ],
+             );
+        let text = a => print(Zipper.unselect_and_zip(perform(z, a)));
+        let check = Alcotest.(check(string));
+        check("selected", "let x = 1 i", selected(z));
+        check("wrapped", "(let x = 1 i)n x", text(Insert("(")));
+        check("cut", "n x", text(Cut));
+        check("replaced", "an x", text(Paste("a")));
+      },
+    ),
+    check("i§f x then y els¦e z", [Insert("{")], "f x then y els"),
+    check("§#a\n #¦", [Insert("{")], "#a\n #"),
     check("let x §=¦ 1 in x", [Insert("(")], "="),
     check(
       "let§ x =\n  1 in¦\nx",
