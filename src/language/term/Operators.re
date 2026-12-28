@@ -150,11 +150,14 @@ let replace_literal =
 let replace_un_op = (op: op_un, use_mode: option(mode)): op_un => {
   switch (op, use_mode) {
   | (op, None) => op
-  | (Int(op) | Nat(op) | Float(op) | SInt(op), Some(Int)) => Int(op)
-  | (Int(op) | Nat(op) | Float(op) | SInt(op), Some(SInt)) => SInt(op)
-  | (Int(op) | Nat(op) | Float(op) | SInt(op), Some(Nat)) => Nat(op)
-  | (Int(op) | Nat(op) | Float(op) | SInt(op), Some(Float)) => Float(op)
-  | (Bool(op), _) => Bool(op)
+  | (Int(op), Some(Int)) => Int(op)
+  | (Int(op), Some(SInt)) => SInt(op)
+  | (Int(op), Some(Nat)) => Nat(op)
+  | (Int(op), Some(Float)) => Float(op)
+  | (SInt(op), Some(_)) => SInt(op)
+  | (Nat(op), Some(_)) => Nat(op)
+  | (Float(op), Some(_)) => Float(op)
+  | (Bool(op), Some(_)) => Bool(op)
   };
 };
 

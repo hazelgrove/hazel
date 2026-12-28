@@ -1557,16 +1557,17 @@ and uexp_to_info_map_core =
         ~probe_targets=e.probe_targets,
         m,
       );
-    | UnOp(op, e) =>
-      let op = Operators.replace_un_op(op, ctx.use_mode); // Replace op if necessary due to `use`
+    | UnOp(raw_op, e) =>
+      let op = Operators.replace_un_op(raw_op, ctx.use_mode); // Replace op if necessary due to `use`
       /* A numeric negation takes its kind from ana, else from its operand, so
-         `-1.5` is float negation. Only under an ambient mode: use_mode None
-         means the term is already elaborated, and its kind decided. */
+         `-1.5` is float negation. Only an unelaborated `-` (parsed as Int)
+         under an ambient mode: use_mode None or a non-Int op means the term
+         is already elaborated, and its kind decided. */
       let (op, peek) =
-        switch (ctx.use_mode, op) {
-        | (None, _)
-        | (_, Bool(_)) => (op, None)
-        | (Some(_), Int(_) | Nat(_) | Float(_) | SInt(_)) =>
+        switch (ctx.use_mode, raw_op) {
+        | (None, Int(_) | Nat(_) | Float(_) | SInt(_) | Bool(_))
+        | (Some(_), Bool(_) | Nat(_) | Float(_) | SInt(_)) => (op, None)
+        | (Some(_), Int(_)) =>
           switch (MatchedTyp.atom(ctx, ana)) {
           | Some(Int | Nat | Float | SInt) as ana_cls => (
               Operators.replace_un_op_cls(op, ana_cls, None),

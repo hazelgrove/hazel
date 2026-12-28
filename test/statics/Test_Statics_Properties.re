@@ -657,6 +657,26 @@ f|},
         check_subexp_synthesis_agrees(parse_exp(src))
       )
     ),
+    Alcotest.test_case(
+      "An already-elaborated numeric negation keeps its kind when re-checked",
+      `Quick,
+      () => {
+        List.iter(
+          ["use Float in - B", "use SInt in - B", "use Nat in - 82"], ~f=src =>
+          check_elaboration_has_type(parse_exp(src))
+        );
+        List.iter(
+          [
+            "(- B) : Float",
+            "(- (3 : Int)) : Float",
+            "() <= - 0.000002",
+            "use Float in (1 : Int)",
+          ],
+          ~f=src =>
+          check_subexp_synthesis_agrees(parse_exp(src))
+        );
+      },
+    ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     qcheck_elab_term_ids_in_user_term_disabled,
