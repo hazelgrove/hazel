@@ -142,3 +142,27 @@ The counts measure branch visits. They cannot say how many bugs those branches h
 ### What I would require before treating the laws as the promise
 
 A source and id law with actual history and fresh id ownership, a separate fresh semantic oracle on the worker's evolving copy, complete reader agreement on real questions, preservation of the precise allowed display during a wait, an ordered input log compared after every release, progress under finite loss, and a budget on the sum of messages must all hold. None implies the next. For the two known seed failures of PageStatics 1 I did no diagnosis, as requested. One more seed is not enough where the generator assigns probability zero.
+
+## Verification and pickup
+
+No production edits remain. I reviewed the final test diff against 198fbce968. I used the four available cores for builds and split the quick run between two processes under the 6 GB ceiling. `make fmt` (after promotion) and `make ci-check` passed. The single whole quick run passed 6,299 + 6,298 cases at seed 42. No whole full run. For unrelated groups using wide_action_of, the long draws remain unverified.
+
+There are three deliberately failing checks on this tests-only survey branch. The missing check is in the full suite, Undo during a run 36. The other two are in `make ci-test-perf`, which passed 64/66. Worker answers 3 and 4 failed only on bytes (1,422 and 138,344 in that run). They assert the new first element, unchanged length and agreement with fresh samples before the size test. The active response encoder counts the whole reply. With the budget in force a case stops on its first oversize key.
+
+The new quick reachability example used 0.003 CPU seconds. The other new examples are Slow. Menu, projection and membership checks extend existing laws so there is no isolated total for the added assertions. The whole quick run exposed an existing input-size problem in the direct and delayed laws. I counted 1, 1 and 9 actual actions for their three seed-42 draws despite `steps=1`. The third action list alone reran the observer twenty times including setup at both roots. I used wide_action_of for one action per draw in quick PageStatics only, following Test_IncrementalLaw.re:195. This keeps the number of starts and both roots. All multi-key edits remain in the full generator.
+
+After that quick-only change I ran formatting, ci-check and just the four affected PageStatics cases in quick mode at seeds 42, 1 and 7. All twelve passed. At 42 the complete cases used 0.28, 0.09, 0.49 and 0.40 CPU seconds for delivered, accumulated, direct and delayed respectively. The isolated delivered case at 7 still took 0.67 CPU seconds on one action (start 12, the nested unfinished module). I left that shape in quick. I did not repeat the entire quick suite. I also reran Undo during a run 10–12, 17 and 36. Only 36 failed.
+
+The tests are separate commits. Apply in order for the shared helpers.
+
+| PR | Commit | What it exercises |
+|---|---|---|
+| #3611 | f2ad9cf1e8 | Highlight and rename membership |
+| #3627 | b3072c3c1e, 8ead241458 | Selected elaboration and the editable context menu |
+| #3591, #3592 | 9a592bea3c | All deletion actions and the corrected example encoding |
+| Shared | 89147169d4 | Format the preceding assertions |
+| #3628 | 60d294b283 | Lost check after result, including the shared slide fixture |
+| #3628 | 0ae661fd20 | Shared fresh local check |
+| #3628 | a3ab34b77b | Split replies, input bursts and settled results |
+| #3628, #3627 | 3d28364072 | Changed captures and their byte budget |
+| #3611, #3627 | 6bfb738fb0 | Single actions in quick PageStatics draws |
