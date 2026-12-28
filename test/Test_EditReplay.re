@@ -215,10 +215,19 @@ let separated = () => {
   );
 };
 
+/* Every deletion direction and granularity occurs in the edit alphabet. */
+let deletion_coverage = () => {
+  let actions = List.concat_map(List.range(0, 160), ~f=wide_edit);
+  List.iter(deletions(Left) @ deletions(Right), ~f=a =>
+    check(bool, Action.show(a), true, List.mem(actions, a, ~equal=Poly.equal))
+  );
+};
+
 let tests = (
   "Edit replay",
   law
   @ [
+    test_case("all deletion keys are reachable", `Quick, deletion_coverage),
     test_case("a rename across 40 lines", `Slow, far_rename),
     test_case("separated insertions and deletions", `Quick, separated),
     test_case(
