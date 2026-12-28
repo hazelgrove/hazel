@@ -749,6 +749,22 @@ let laws = (root: Sort.t) => {
     )
     @ [
       test_case(
+        name("a missing operator stays beside the same space"),
+        `Quick,
+        () => {
+          let z = CorpusUtil.typed_zipper(~root, "type T = + A + B");
+          let perform = (z, a) =>
+            Test_Editing.perform_one(~root, ~settings=F.settings, a, z)
+            |> Result.ok
+            |> Option.value_exn;
+          let at =
+            perform(z, Move(Point(Util.Point.mk(~row=0, ~col=14), None)));
+          let after = perform(at, Insert("7"));
+          let seg = MakeTerm.semantic_source(after);
+          check_tail(seg);
+        },
+      ),
+      test_case(
         name("a stray closer must not wrap the moved rows"), `Quick, () =>
         check_tail(Test_CompletionLaw.typed(~root, "0}"))
       ),
