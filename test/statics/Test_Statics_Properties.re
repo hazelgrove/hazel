@@ -677,6 +677,23 @@ f|},
         );
       },
     ),
+    Alcotest.test_case(
+      "Module item and binding pattern ascriptions stay when the definition has another type",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "{ let y : Nat = ? }",
+          "{ module A : SInt = ? }",
+          "{ module o : ? = true }",
+          "module y : Void = y in y",
+          "{ let x = 48 } : (x=?)",
+          "{ let x = ? } : (x=Bool)",
+        ],
+        ~f=src =>
+        check_subexp_synthesis_agrees(parse_exp(src))
+      )
+    ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     qcheck_elab_term_ids_in_user_term_disabled,

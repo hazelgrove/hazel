@@ -602,12 +602,37 @@ let signature_label = (item: Sig.t): option((Label.t, Any.t)) => {
   };
 };
 
-let rec strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
+/* Strip a pattern's ascription only when the definition already has that type:
+   otherwise the pattern ascription is what gives the binding its type and
+   casts the value at run time (both for user annotations like
+   `{ let y : Nat = ? }` and `module y : Void = y in y`, and for signature
+   lines like `{ let x = 48 } : (x=?)`). */
+let rec strip_module_sig_pats_in_pat =
+        (m: StaticsBase.Map.t, pat: Pat.t): Pat.t => {
   let (term, rewrap) = Pat.unwrap(pat);
   switch (term) {
-  | Asc(inner, _) => strip_module_sig_pats_in_pat(inner)
-  | Parens(inner) => Parens(strip_module_sig_pats_in_pat(inner)) |> rewrap
-  | _ => pat
+  | Asc(inner, asc_ty) =>
+    switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
+    | Some({ ctx, ana, _ }) when Typ.equal_up_to_aliases(ctx, ana, asc_ty) =>
+      strip_module_sig_pats_in_pat(m, inner)
+    | Some(_)
+    | None => pat
+    }
+  | Parens(inner) =>
+    Parens(strip_module_sig_pats_in_pat(m, inner)) |> rewrap
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Var(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Ap(_)
+  | Projector(_) => pat
   };
 };
 
@@ -673,22 +698,24 @@ let module_actual_type =
   Prod(fields) |> Typ.temp;
 };
 
-/* The elaboration of a module, made from that of its expansion. The patterns
-   of the items lose their ascriptions, while the definitions keep theirs:
-   those are the user's. And the tuple that closes the module gets the
-   module's id, which elaborating the tuple has lost. Also the path to that
-   tuple: the items, each inside the one before, and the tuple. */
+/* The elaboration of a module, made from that of its expansion. Redundant
+   pattern ascriptions are stripped (strip_module_sig_pats_in_pat), while
+   non-redundant ones stay so bindings keep their types and runtime casts.
+   The tuple that closes the module gets the module's id, which elaborating
+   the tuple has lost. Also the path to that tuple: the items, each inside
+   the one before, and the tuple. */
 let rec module_elab =
-        (~module_exp_id: Id.t, expanded_elab: Exp.t): (Exp.t, list(Exp.t)) => {
+        (~module_exp_id: Id.t, m: StaticsBase.Map.t, expanded_elab: Exp.t)
+        : (Exp.t, list(Exp.t)) => {
   let (term, rewrap) = Exp.unwrap(expanded_elab);
   let around = (body, item_of) => {
-    let (body, path) = module_elab(~module_exp_id, body);
+    let (body, path) = module_elab(~module_exp_id, m, body);
     let item = item_of(body) |> rewrap;
     (item, [item, ...path]);
   };
   switch (term) {
   | Let(p, def, body) =>
-    around(body, body => Let(strip_module_sig_pats_in_pat(p), def, body))
+    around(body, body => Let(strip_module_sig_pats_in_pat(m, p), def, body))
   | TyAlias(tpat, typ, body) =>
     around(body, body => TyAlias(tpat, typ, body))
   | Parens(body) => around(body, body => Parens(body))
@@ -700,20 +727,20 @@ let rec module_elab =
   };
 };
 
-/* Strip the module pattern's signature, keeping the definition checked
-   by Let. Its expected type may include an implicit quantifier.
+/* Strip a redundant signature from the module pattern, keeping the definition
+   checked by Let. Its expected type may include an implicit quantifier.
    Statics expands a module binding to a `Let` whose pattern is a name, `_`
    or either annotated (MPat.to_pat), so it elaborates to a `Let`, or to one
    that Statics' `add` ascribed because its body's type is not the expected
    one: in `module B = … in true` against an outer `B.T`, the body was
    checked where `B` is the inner module. */
-let rec moduleexp_elab = (expanded_elab: Exp.t): Exp.t => {
+let rec moduleexp_elab = (m: StaticsBase.Map.t, expanded_elab: Exp.t): Exp.t => {
   let (expanded_term, expanded_rewrap) = Exp.unwrap(expanded_elab);
   switch (expanded_term) {
   | Let(p_elab, def_elab, body_elab) =>
-    Let(strip_module_sig_pats_in_pat(p_elab), def_elab, body_elab)
+    Let(strip_module_sig_pats_in_pat(m, p_elab), def_elab, body_elab)
     |> expanded_rewrap
-  | Asc(elab, typ) => Asc(moduleexp_elab(elab), typ) |> expanded_rewrap
+  | Asc(elab, typ) => Asc(moduleexp_elab(m, elab), typ) |> expanded_rewrap
   /* No module binding elaborates to these. */
   | Invalid(_)
   | EmptyHole
