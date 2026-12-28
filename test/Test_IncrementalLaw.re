@@ -909,10 +909,11 @@ module Drawn = {
   module C = Web.CellEditor;
   module H = Virtual_dom_test_helpers.Node_helpers;
   let settings = Web.Settings.Model.init;
-  let calc = (~mode=AutoProbe.Off, ~edited=true, ce) =>
+  let calc = (~mode=AutoProbe.Off, ~edited=true, ~tail_probe=false, ce) =>
     C.Update.calculate(
       ~settings=Language.CoreSettings.on,
       ~drawers=true,
+      ~tail_probe,
       ~autoprobe_mode=mode,
       ~is_edited=edited,
       ~statics_mode=Force,
@@ -1040,6 +1041,32 @@ module Drawn = {
     |> Option.map(~f=Language.Sample.ref_of_sample);
   let show = (~mode=?, span, ce) =>
     act(~mode?, Probe(ShowSteps(span)), ce);
+  /* The value mounted below the program is what a separate unprobed run returns. */
+  let displayed_value = src => {
+    let z = Test_TailProbe.zipper(src);
+    let (expected, _) = Test_TailProbe.evaluate(z);
+    let expected =
+      switch (Language.Exp.term_of(expected)) {
+      | Atom(Int(n)) => Util.Bigint.to_string(n)
+      | _ => Alcotest.fail("expected an integer result")
+      };
+    let node =
+      C.Model.mk(Editor.Model.mk(z, ~root=Exp))
+      |> calc(~tail_probe=true)
+      |> view;
+    let drawn =
+      H.select(node, ~selector=".below-wrapper.program-value .value");
+    Alcotest.(
+      check(
+        list(string),
+        "program value",
+        [expected],
+        List.map(drawn, ~f=H.inner_text),
+      )
+    );
+    true;
+  };
+
   let repeated_sample = z => {
     let sites = Fuzz.drawer_sites(z);
     let (_, probes) = Test_TailProbe.evaluate(Fuzz.probes(z, sites));
@@ -1611,5 +1638,12 @@ let tests = (
       "steps ignore a delayed height from a different call of the same probe",
       QCheck.make(~print=Fn.id, Fuzz.drawer_calls),
       Drawn.delayed_resize,
+    )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=25,
+      "the value drawn under the program agrees with an unprobed evaluation",
+      QCheck.make(~print=Fn.id, Fuzz.drawer_calls),
+      Drawn.displayed_value,
     ),
 );
