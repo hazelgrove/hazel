@@ -44,6 +44,10 @@ let utyp_to_info_map:
 let utpat_to_info_map:
   (~ctx: Ctx.t, ~ancestors: Info.ancestors, TPat.t, Map.t) =>
   (Info.tpat, Map.t);
+/* A whole walk without the whole-program memo or a definition cache. */
+let mk_uncached:
+  (~ana: Typ.t, ~probe_ids: Util.Id.Map.t(unit), Ctx.t, Exp.t) =>
+  (Map.t, Exp.t);
 let mk:
   (
     ~ana: Typ.t=?,
