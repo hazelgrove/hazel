@@ -143,7 +143,11 @@ let fresh_samples = page => {
   };
 };
 
-let budget = (~at=1, name, kind, n) => {
+/* What was entered, the text appended to the edited number, and how
+   much the list's length changes. Check every intermediate reply. */
+let digits =
+  List.init(3, ~f=i => (Test_Undo.insert("1"), String.make(i + 1, '1'), 0));
+let budget = (~at=1, ~edits=digits, name, kind, n) => {
   Test_UndoDuringRun.(
     with_slide_worker(() => {
       let sizes = ref([]);
@@ -223,64 +227,66 @@ let budget = (~at=1, name, kind, n) => {
                 )) {
             fail("no captured binding");
           };
-          for (key in 1 to 3) {
-            sizes := [];
-            act(page, Test_Undo.insert("1"));
-            finish_all(finish);
-            let bytes = List.sum((module Int), sizes^, ~f=snd);
-            let (text, value) = shown(page);
-            let term = Int.of_string("423" ++ String.make(key, '1'));
-            let expected =
-              switch (kind) {
-              | `Changed => n
-              | `Chain => term + 1
-              | `Signature => term + 2
-              | `SignatureMember => 2
-              | `Bound
-              | `Direct => term + n
+          List.iteri(
+            edits,
+            ~f=(i, (action, suffix, added)) => {
+              let key = i + 1;
+              sizes := [];
+              act(page, action);
+              finish_all(finish);
+              let bytes = List.sum((module Int), sizes^, ~f=snd);
+              let (text, value) = shown(page);
+              let term = () => Int.of_string("423" ++ suffix);
+              let expected =
+                switch (kind) {
+                | `Changed => n + added
+                | `Chain => term() + 1
+                | `Signature => term() + 2
+                | `SignatureMember => 2
+                | `Bound
+                | `Direct => term() + n
+                };
+              check(string, "value", Int.to_string(expected), value);
+              if (Poly.equal(kind, `Changed)) {
+                let line = List.nth_exn(String.split_lines(text), at);
+                check(
+                  string,
+                  "edited the selected list element",
+                  Int.to_string(at) ++ suffix ++ (at == n ? "" : ","),
+                  String.strip(line),
+                );
+                fresh_samples(page);
+              } else {
+                check(
+                  bool,
+                  "same captures",
+                  true,
+                  Id.Map.equal(
+                    List.equal(List.equal(same_capture)),
+                    before,
+                    captures(),
+                  ),
+                );
               };
-            check(string, "value", Int.to_string(expected), value);
-            if (Poly.equal(kind, `Changed)) {
-              let line = List.nth_exn(String.split_lines(text), at);
-              check(
-                string,
-                "edited the selected list element",
-                Int.to_string(at)
-                ++ String.make(key, '1')
-                ++ (at == n ? "" : ","),
-                String.strip(line),
-              );
-              fresh_samples(page);
-            } else {
+              let saw = tag => List.Assoc.mem(sizes^, tag, ~equal=Poly.equal);
               check(
                 bool,
-                "same captures",
+                "worker checked and evaluated",
                 true,
-                Id.Map.equal(
-                  List.equal(List.equal(same_capture)),
-                  before,
-                  captures(),
-                ),
+                saw(`Checked) && saw(`Result),
               );
-            };
-            let saw = tag => List.Assoc.mem(sizes^, tag, ~equal=Poly.equal);
-            check(
-              bool,
-              "worker checked and evaluated",
-              true,
-              saw(`Checked) && saw(`Result),
-            );
-            Printf.printf("%s %d key %d: %d bytes\n", name, n, key, bytes);
-            if (bytes > 1200) {
-              failf(
-                "%s %d key %d sent %d bytes (budget 1200)",
-                name,
-                n,
-                key,
-                bytes,
-              );
-            };
-          };
+              Printf.printf("%s %d key %d: %d bytes\n", name, n, key, bytes);
+              if (bytes > 1200) {
+                failf(
+                  "%s %d key %d sent %d bytes (budget 1200)",
+                  name,
+                  n,
+                  key,
+                  bytes,
+                );
+              };
+            },
+          );
         },
       );
     })
@@ -436,11 +442,20 @@ let smallest =
   test_case("edit a two-element capture", `Quick, () =>
     budget("changed", `Changed, 2)
   );
-let quick = ("Worker reply", [smallest]);
+let undo_change = (n, speed) =>
+  test_case("undo a digit among " ++ Int.to_string(n), speed, () =>
+    budget(
+      ~edits=[(Test_Undo.insert("1"), "1", 0), (Test_Undo.undo, "", 0)],
+      "undo",
+      `Changed,
+      n,
+    )
+  );
+let quick = ("Worker reply", [smallest, undo_change(2, `Quick)]);
 let tests = (
   "Worker answers",
   punctuation
-  @ [smallest]
+  @ [smallest, undo_change(2, `Quick), undo_change(512, `Slow)]
   @ List.map([1, 257, 512], ~f=at =>
       test_case(
         "change element " ++ Int.to_string(at) ++ " of 512", `Slow, () =>
