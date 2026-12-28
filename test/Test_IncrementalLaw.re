@@ -909,10 +909,11 @@ module Drawn = {
   module C = Web.CellEditor;
   module H = Virtual_dom_test_helpers.Node_helpers;
   let settings = Web.Settings.Model.init;
-  let calc = (~mode=AutoProbe.Off, ~edited=true, ce) =>
+  let calc = (~mode=AutoProbe.Off, ~edited=true, ~tail_probe=false, ce) =>
     C.Update.calculate(
       ~settings=Language.CoreSettings.on,
       ~drawers=true,
+      ~tail_probe,
       ~autoprobe_mode=mode,
       ~is_edited=edited,
       ~statics_mode=Force,
@@ -953,54 +954,73 @@ module Drawn = {
     | Element({ children, _ }) => List.sum((module Int), children, ~f=breaks)
     | Widget => 0
     };
+  let projector_row = p => {
+    let top =
+      Stdlib.Scanf.sscanf(
+        style(p), "position: absolute; left: %fpx; top: %fpx;", (_, y) =>
+        y
+      );
+    let height = Web.FontMetrics.init.row_height;
+    let row = Float.iround_nearest_exn(top /. height);
+    require(
+      "projector is on its row",
+      Float.(abs(top -. of_int(row) *. height) < 0.001),
+    );
+    row;
+  };
+
+  /* A drawer starts one row below its source line, including any
+     intervening space that the preceding drawers already occupy. */
+  let mounted = (node, selector) =>
+    H.select(node, ~selector=".refractors .projector")
+    |> List.concat_map(~f=p =>
+         H.select(p, ~selector)
+         |> List.map(~f=d => {
+              let offset =
+                Stdlib.Scanf.sscanf(
+                  style(d),
+                  "position: absolute; top: %fpx;",
+                  Fn.id,
+                );
+              require(
+                "immediately below its owner",
+                Float.(
+                  abs(offset -. Web.FontMetrics.init.row_height) < 0.001
+                ),
+              );
+              (projector_row(p), d);
+            })
+       );
+
   let inspect = (~step=0, ~proof=0, ce: C.Model.t) => {
     let node = view(ce);
     let m = ce.editor.editor.syntax.measured;
     let numbers = Measured.line_numbers(m);
     let expected = Array.create(~len=List.length(numbers), 0);
-    H.select(node, ~selector=".refractors .projector")
-    |> List.iter(~f=p => {
-         H.select(p, ~selector=".below-wrapper:not(.program-value)")
-         |> List.iter(~f=drawer => {
-              let top =
-                Stdlib.Scanf.sscanf(
-                  style(p),
-                  "position: absolute; left: %fpx; top: %fpx;",
-                  (_, y) =>
-                  y
-                );
-              let r =
-                Float.iround_nearest_exn(
-                  top /. Web.FontMetrics.init.row_height,
-                );
-              let titles =
-                H.select(drawer, ~selector=".steps-bar") |> List.length;
-              let n =
-                if (titles == 0) {
-                  let (_, suffix) =
-                    String.lsplit2_exn(style(drawer), ~on='(');
-                  Stdlib.Scanf.sscanf(suffix, "%d", Fn.id);
-                } else {
-                  /* Ignore code in hover cards, which has no chunks. */
-                  let trace =
-                    List.length(H.select(drawer, ~selector=".step-display"))
-                    + List.sum(
-                        (module Int),
-                        H.select(
-                          drawer,
-                          ~selector=".step-display .code-chunk",
-                        ),
-                        ~f=breaks,
-                      );
-                  let measured =
-                    Option.is_some(
-                      H.select_first(drawer, ~selector=".steps-drawer"),
-                    )
-                      ? step : proof;
-                  max(measured, titles + trace);
-                };
-              expected[r] = max(expected[r], n);
-            })
+    mounted(node, ".below-wrapper:not(.program-value)")
+    |> List.iter(~f=((r, drawer)) => {
+         let titles = H.select(drawer, ~selector=".steps-bar") |> List.length;
+         let n =
+           if (titles == 0) {
+             let (_, suffix) = String.lsplit2_exn(style(drawer), ~on='(');
+             Stdlib.Scanf.sscanf(suffix, "%d", Fn.id);
+           } else {
+             /* Ignore code in hover cards, which has no chunks. */
+             let trace =
+               List.length(H.select(drawer, ~selector=".step-display"))
+               + List.sum(
+                   (module Int),
+                   H.select(drawer, ~selector=".step-display .code-chunk"),
+                   ~f=breaks,
+                 );
+             let measured =
+               Option.is_some(
+                 H.select_first(drawer, ~selector=".steps-drawer"),
+               )
+                 ? step : proof;
+             max(measured, titles + trace);
+           };
+         expected[r] = max(expected[r], n);
        });
     /* Empty rows have no line number. A later line or the end of the
        document closes the gap; no drawable here means a gap of zero. */
@@ -1040,6 +1060,47 @@ module Drawn = {
     |> Option.map(~f=Language.Sample.ref_of_sample);
   let show = (~mode=?, span, ce) =>
     act(~mode?, Probe(ShowSteps(span)), ce);
+  /* The drawer and editable syntax space braces differently. The lexer
+     keeps the spelling and order of every token, including string contents. */
+  let tokens = text => {
+    let buffer = Lexing.from_string(text);
+    MenhirParser.Lexer.reset();
+    let rec read = acc =>
+      switch (MenhirParser.Lexer.token(buffer)) {
+      | MenhirParser.Parser.EOF => List.rev(acc)
+      | _ => read([Lexing.lexeme(buffer), ...acc])
+      };
+    read([]);
+  };
+
+  /* The last line has exactly one value, equal to an unprobed evaluation. */
+  let displayed_value = src => {
+    let z = Test_TailProbe.zipper(src);
+    let (expected, _) = Test_TailProbe.evaluate(z);
+    let ce =
+      C.Model.mk(Editor.Model.mk(z, ~root=Exp)) |> calc(~tail_probe=true);
+    let drawn = mounted(view(ce), ".below-wrapper.program-value");
+    let numbers = Measured.line_numbers(ce.editor.editor.syntax.measured);
+    let values =
+      List.concat_map(drawn, ~f=((row, wrapper)) =>
+        H.select(wrapper, ~selector=".value")
+        |> List.map(~f=v =>
+             (List.nth_exn(numbers, row), tokens(H.inner_text(v)))
+           )
+      );
+    let last = 1 + String.count(src, ~f=Char.equal('\n'));
+    Alcotest.(
+      check(int, "one program drawer", 1, List.length(drawn));
+      check(
+        list(pair(option(int), list(string))),
+        "value and last line",
+        [(Some(last), tokens(QCheck_Util.show_core_exp(expected)))],
+        values,
+      )
+    );
+    true;
+  };
+
   let repeated_sample = z => {
     let sites = Fuzz.drawer_sites(z);
     let (_, probes) = Test_TailProbe.evaluate(Fuzz.probes(z, sites));
@@ -1674,5 +1735,12 @@ let tests = (
       "steps ignore a delayed height from a different call of the same probe",
       QCheck.make(~print=Fn.id, Fuzz.drawer_calls),
       Drawn.delayed_resize,
+    )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=35,
+      "the value drawn under the last line agrees with an unprobed evaluation",
+      Fuzz.drawer_programs,
+      Drawn.displayed_value,
     ),
 );

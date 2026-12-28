@@ -450,38 +450,48 @@ let a_drag_keeps_what_it_drags = {
     };
     /* the second sample is the first in One mode, which shows it alone */
     let owner: ProbeProj.DrawerWidth.owner = many ? Sample(1) : Probe;
-    let widths = () => (
-      ProbeProj.DrawerWidth.width(read(model^), Probe),
-      List.Assoc.find(read(model^).sample_widths, 1, ~equal=Int.equal),
-    );
+    let widths = () => {
+      let { drawer_width, sample_widths, _ }: ProbeProj.probe_model =
+        read(model^);
+      (
+        Option.value(
+          drawer_width,
+          ~default=ProbeProj.Settings.s^.drawer.width,
+        ),
+        sample_widths,
+      );
+    };
+    let apply = step => {
+      let (probes, own) = widths();
+      let expected =
+        switch (step) {
+        | Move(n) =>
+          fire("onmousemove", n);
+          switch (owner) {
+          | Probe => (n, own)
+          | Sample(id) => (probes, n == probes ? [] : [(id, n)])
+          };
+        | OtherMode =>
+          ProbeProj.Settings.go(ToggleWindow);
+          (probes, own);
+        | PinOrUnpin =>
+          pinned := ! pinned^;
+          (probes, own);
+        | WidenProbe(n) =>
+          model := update(info(), SetDrawerWidth(n), model^);
+          (n, own);
+        };
+      Poly.equal(widths(), expected);
+    };
     in_window(
       many ? Many : Single,
       () => {
         fire("onpointerdown", 80);
-        List.for_all(
-          steps,
-          ~f=step => {
-            let (probes, own) = widths();
-            switch (step) {
-            | Move(n) =>
-              fire("onmousemove", n);
-              switch (owner) {
-              | Probe => Poly.equal(widths(), (n, own))
-              | Sample(_) =>
-                Poly.equal(widths(), (probes, n == probes ? None : Some(n)))
-              };
-            | OtherMode =>
-              ProbeProj.Settings.go(ToggleWindow);
-              true;
-            | PinOrUnpin =>
-              pinned := ! pinned^;
-              true;
-            | WidenProbe(n) =>
-              model := update(info(), SetDrawerWidth(n), model^);
-              true;
-            };
-          },
-        );
+        let ok = List.for_all(steps, ~f=apply);
+        fire("onpointerup", 80);
+        let final = widths();
+        fire("onmousemove", 91);
+        ok && Poly.equal(widths(), final);
       },
     );
   };
@@ -496,7 +506,17 @@ let a_drag_keeps_what_it_drags = {
             ~sep=", ",
             [many ? "Many" : "One", ...List.map(steps, ~f=show)],
           ),
-      QCheck.Gen.(pair(bool, list_size(1 -- 8, gen))),
+      /* Two distinct final moves exercise the original owner even if
+         the last change put it at the first requested width already. */
+      QCheck.Gen.(
+        pair(
+          bool,
+          map(
+            ((steps, last)) => steps @ [Move(last), Move(last + 1)],
+            pair(list_size(0 -- 6, gen), 20 -- 89),
+          ),
+        )
+      ),
     ),
     input => {
       let ok = ref(false);
