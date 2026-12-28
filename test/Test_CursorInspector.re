@@ -210,17 +210,20 @@ let subject = (info: Info.t): token => List.hd_exn(inspect(info));
 let shadowed_foo = "type Foo = Int in type Foo = Foo(Int) + Bar in let v : Foo = Foo(3) in v";
 
 /* The inspector's view for the one label in [code] that [f] holds of. */
+let label_info_views = (code: string, ~f: Info.label => bool): list(H.t) =>
+  List.filter_map(infos(code), ~f=info =>
+    switch (info) {
+    | InfoLabel(label) when f(label) =>
+      Some(
+        Web.CursorInspector.label_info_view(label) |> H.unsafe_convert_exn,
+      )
+    | _ => None
+    }
+  );
+
 let label_info_view_of = (code: string, ~f: Info.label => bool): H.t =>
-  switch (
-    List.filter_map(infos(code), ~f=info =>
-      switch (info) {
-      | InfoLabel(label) when f(label) => Some(label)
-      | _ => None
-      }
-    )
-  ) {
-  | [label] =>
-    Web.CursorInspector.label_info_view(label) |> H.unsafe_convert_exn
+  switch (label_info_views(code, ~f)) {
+  | [view] => view
   | found =>
     failf("expected one matching label, found %d", List.length(found))
   };
@@ -1272,11 +1275,6 @@ let tests = (
               "Member x not found in the module's members: y",
             ),
             (
-              "(x=1, x=2)",
-              l => named("x", l) && !List.is_empty(l.marks),
-              "Duplicate label: x",
-            ),
-            (
               "let x : (a=Int, b=Int) = (a=1, c=2) in x",
               named("c"),
               "Invalid label: c is not part of the expected labels: a, b",
@@ -1295,6 +1293,25 @@ let tests = (
           ],
           ~f=((code, f, expected)) =>
           check(string, code, expected, label_message(code, ~f))
+        );
+      },
+    ),
+    test_case(
+      "each entry with a repeated label says so, the first too",
+      `Quick,
+      () => {
+        let views = label_info_views("(x=1, x=2)", ~f=named("x"));
+        check(
+          list(string),
+          "messages",
+          ["Duplicate label: x", "Duplicate label: x"],
+          List.map(views, ~f=view => String.strip(text_content(view))),
+        );
+        check(
+          list(list(string)),
+          "the names in them",
+          [["x"], ["x"]],
+          List.map(views, ~f=inline_names_with_class(~cls="Label")),
         );
       },
     ),
@@ -1330,12 +1347,6 @@ let tests = (
               named("a"),
               "Label",
               ["a"],
-            ),
-            (
-              "(x=1, x=2)",
-              l => named("x", l) && !List.is_empty(l.marks),
-              "Label",
-              ["x"],
             ),
             (
               "module M = { let y = 1 } in M.x",
@@ -2080,9 +2091,8 @@ let tests = (
       `Quick,
       () =>
       switch (
-        find(
-          infos("type S = { let x : Int; module x : Int } in 1"),
-          ~f=Info.is_error,
+        find(infos("type S = { let x : Int; module x : Int } in 1"), ~f=info =>
+          Info.is_error(info) && Sort.equal(Info.sort_of(info), MPat)
         )
       ) {
       | InfoMPat(_) as info =>
