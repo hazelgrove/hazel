@@ -25,20 +25,19 @@ let holds = (program: Exp.t, z: Zipper.t): bool => {
      );
 };
 
+/* Who says what the program is. The file parser and typing from left to right
+   agree on nearly every text. Where they do not, or the file parser refuses a
+   text that can be typed, as `let x = y = 1 in 2`, that is a matter of the text
+   and not of the edits: the judge is then the text typed from left to right. */
+type judge =
+  | File
+  | Typed_other_than_file
+  | Typed_refused_by_file;
+
 type verdict =
   | Unfinished
-  | Held
-  /* The same text typed from left to right is not the program either, and is
-     what the editor holds: a matter of the text and not of the edits. */
-  | Parsers_disagree
-  /* It is not the program, but typed from left to right it would be. */
-  | Other_program
-  /* It is neither the program nor what is typed from left to right. */
-  | Unlike_both
-  /* The file parser refuses the text, and typed from left to right it is a
-     finished program, which the editor holds or not. */
-  | Held_as_typed
-  | Other_than_typed;
+  | Held(judge)
+  | Other_program(judge);
 
 let term_of = (seg: Segment.t): Exp.t =>
   MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
@@ -55,10 +54,12 @@ let may_be_finished = (text: string): bool => {
   );
 };
 
-/* Typed from left to right, no delimiter of the text is loose or missing, and
-   nothing is empty, broken or no form of its place. */
+/* Typed from left to right, no delimiter of the text is loose or missing. */
+let has_all_delimiters = (typed: Segment.t): bool =>
+  !List.exists(Order.reading(typed).tokens, ~f=Reading.is_loose);
+
+/* Nor is anything empty, broken or no form of its place. */
 let is_finished = (typed: Segment.t, term: Exp.t): bool => {
-  let { tokens, holes, _ }: Reading.t = Order.reading(typed);
   let is_broken = (term: Exp.term) =>
     switch (term) {
     | MultiHole(_)
@@ -66,8 +67,8 @@ let is_finished = (typed: Segment.t, term: Exp.t): bool => {
     /* only what is wrong with the text itself is asked for */
     | _ => false
     };
-  List.is_empty(holes)
-  && !List.exists(tokens, ~f=Reading.is_loose)
+  has_all_delimiters(typed)
+  && List.is_empty(Order.reading(typed).holes)
   && !Programs.has(is_broken, term);
 };
 
@@ -79,30 +80,23 @@ let is_program = (text): bool =>
     is_finished(typed, term_of(typed));
   };
 
-/* If the text reads as a finished program, the editor holds exactly that. The
-   file parser refuses some programs that can be typed, as `let x = y = 1 in 2`.
-   For these the judge is the same text typed from left to right. */
+/* If the text reads as a finished program, the editor holds exactly that. */
 let judge = (z: Zipper.t): verdict => {
   let text = Order.print(Zipper.unselect_and_zip(~erase_buffer=true, z));
-  let typed = lazy(Order.read_whole(text));
-  let term = lazy(term_of(Lazy.force(typed)));
-  let as_typed = () =>
-    Option.is_none(Order.difference(text, Lazy.force(typed), z));
+  let by_typing = judge => {
+    let typed = Order.read_whole(text);
+    let program = term_of(typed);
+    !is_finished(typed, program)
+      ? Unfinished
+      : holds(program, z) ? Held(judge) : Other_program(judge);
+  };
   switch (program_of(text)) {
-  | None =>
-    may_be_finished(text)
-    && is_finished(Lazy.force(typed), Lazy.force(term))
-      ? holds(Lazy.force(term), z) ? Held_as_typed : Other_than_typed
-      : Unfinished
-  | Some(program) when holds(program, z) => Held
+  | Some(program) when holds(program, z) => Held(File)
   | Some(program) =>
-    if (holds(program, Zipper.unzip(Lazy.force(typed)))) {
-      Other_program;
-    } else if (as_typed()) {
-      Parsers_disagree;
-    } else {
-      Unlike_both;
-    }
+    holds(program, Zipper.unzip(Order.read_whole(text)))
+      ? Other_program(File) : by_typing(Typed_other_than_file)
+  | None =>
+    may_be_finished(text) ? by_typing(Typed_refused_by_file) : Unfinished
   };
 };
 
@@ -443,7 +437,7 @@ let show_history = ({ words, _ } as history: history): string => {
 
 /* --- Ids --- */
 
-/* The forms, a lone word among them, by the words that they are made of */
+/* The forms with several delimiters, by the words that these are */
 let forms = (there: list(word), z: Zipper.t): list((list(int), Tile.t)) => {
   let words =
     List.folding_map(
@@ -459,7 +453,7 @@ let forms = (there: list(word), z: Zipper.t): list((list(int), Tile.t)) => {
       from < stop && at < until ? Some(id) : None
     );
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  let tiles = EditingPrelude.find_tiles(_ => true, seg);
+  let tiles = EditingPrelude.find_tiles(Tile.is_multidelimiter, seg);
   let tokens = Order.reading(seg).tokens;
   List.map(
     tiles,
@@ -510,13 +504,9 @@ let first_other =
        let verdict = judge(z);
        observe(verdict);
        switch (verdict) {
-       | Other_program
-       | Other_than_typed
-       | Unlike_both => !known(z)
+       | Other_program(_) => !known(z)
        | Unfinished
-       | Held
-       | Held_as_typed
-       | Parsers_disagree => false
+       | Held(_) => false
        };
      });
 };
@@ -558,42 +548,61 @@ let is_unfinished = (z: Zipper.t): bool =>
 
 /* Tab at the caret, as long as it accepts something */
 let rec accept_by_tab = (~tries=30, z: Zipper.t): Zipper.t =>
-  switch (Test_CanonicalCompletion.tab_once(z)) {
-  | Some(z) when tries > 0 => accept_by_tab(~tries=tries - 1, z)
+  switch (CompletionQuery.tab_action(z)) {
+  | Some(a) when tries > 0 =>
+    accept_by_tab(~tries=tries - 1, Order.perform(z, a))
   | Some(_)
   | None => z
   };
 
+/* As it is saved, a hole is a space. */
+let saved_text = (z: Zipper.t): string =>
+  Printer.of_segment(
+    ~holes=" ",
+    ~concave_holes=" ",
+    Zipper.unselect_and_zip(~erase_buffer=true, z),
+  );
+
+type acceptance =
+  /* Nothing is missing, or a loose delimiter is left over all the same. */
+  | Not_finished
+  | Same
+  | Another(string);
+
 /* Accepting all that is offered leaves the program that was running: it is the
    term of what is there then, and the one that its text says. */
-let accepted_is_running = (~accept, z: Zipper.t): result(unit, string) => {
-  let same = Test_MenhirCorpus.equal_terms(running(z));
-  let accepted = accept(z);
-  let text = text_in(accepted);
-  let show = Test_MenhirFuzz.print_core;
-  if (!same(running(accepted))) {
-    Error(
-      Printf.sprintf(
-        "%S ran %s, accepted it is %S and runs %s",
-        text_in(z),
-        show(running(z)),
-        text,
-        show(running(accepted)),
-      ),
-    );
+let accepted_is_running = (~accept, z: Zipper.t): acceptance => {
+  let accepted = is_unfinished(z) ? accept(z) : z;
+  let text = saved_text(accepted);
+  let typed = lazy(Order.read_whole(text));
+  if (!is_unfinished(z)
+      || is_unfinished(accepted)
+      || !has_all_delimiters(Lazy.force(typed))) {
+    Not_finished;
   } else {
-    let typed = term_of(Order.read_whole(text));
-    same(typed)
-      ? Ok()
-      : Error(
-          Printf.sprintf(
-            "%S ran %s, the text of what is accepted, %S, is %s",
-            text_in(z),
-            show(running(z)),
-            text,
-            show(typed),
-          ),
-        );
+    let ran = running(z);
+    let differs = (what, term) =>
+      Test_MenhirCorpus.equal_terms(ran, term)
+        ? None
+        : Some(
+            Printf.sprintf(
+              "%S ran %s; accepted, %S, %s %s",
+              text_in(z),
+              Test_MenhirFuzz.print_core(ran),
+              text,
+              what,
+              Test_MenhirFuzz.print_core(term),
+            ),
+          );
+    switch (
+      Option.first_some(
+        differs("runs", running(accepted)),
+        differs("reads as", term_of(Lazy.force(typed))),
+      )
+    ) {
+    | None => Same
+    | Some(what) => Another(what)
+    };
   };
 };
 

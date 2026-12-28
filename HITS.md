@@ -1,10 +1,65 @@
 # Finished texts whose program is another one
 
-From the search of `finish/2888-judge` on `origin/try/2888-with-2695` (14be59b671). "Program" is what Menhir's
-parser reads, "editor" the term that the editor holds. In all of these the same text typed from left to right
-is the program. In progress: more follow.
+From `finish/2888-judge`, on `origin/try/2888-with-2695` at **8f0af62508** (the whole text read after each edit
+of a delimiter). "Program" is what Menhir's parser reads, "editor" the term that the editor holds. `[ ]` marks
+what is typed, pasted or deleted last. 11,700 random histories: 20,958 finished states held, 115 hold another
+program (91 of them kind 2). In progress.
 
-## B. Wrong partners: yes, reached, with every form complete
+All that was found on 14be59b671 (sections "Old state" below) is repaired, and so are 2,493 cases of a delimiter
+deleted and typed again, or a wrap put on and taken off, on 47 programs.
+
+## 1. A word is typed or pasted directly before a keyword, and they become one word (not on dev's list: see below)
+
+| Then | Before it | Text | Editor |
+|---|---|---|---|
+| `fun t -> 1` | `[typ]` | `typfun t -> 1` | `typ` beside `fun t -> 1`, unfinished |
+| `use 1 in 2` | `[pa]` | `pause 1 in 2` | `pa` beside `use 1 in 2`, unfinished |
+
+Typed or pasted, the same. The same with a blank cut (`a module={}in 1` to `amodule={}in 1`). dev: not known, my
+replay stops there because dev's text differs.
+
+## 2. `()` keeps a hole
+
+`(fix x->)` with the `)` wrapped and unwrapped, and other ways to `(())`: editor `((?))`, program `(())`. The
+most frequent one. The smallest case is still to be found; dev has the hole in some of them too.
+
+## 3. Between braces, a definition whose word gets free by a deletion waits for an `in`
+
+| Text | Edit | Program | Editor |
+|---|---|---|---|
+| `{[x] let y=1}` | Backspace over `x` | `{ let y = 1 }` | `{ let y = 1  ? }`, unfinished |
+| `{[x] type t=Int}` | Backspace over `x` | `{ type t = Int }` | `{ type t = Int  ? }`, unfinished |
+| `module M = {[x] let y=1} in M.y` | Backspace over `x` | the same without `x` | the `let` is unfinished |
+
+Held if the `x` is cut instead, and if it stands directly before the word (`{xlet y=1}`). dev: not known (its
+replay stops earlier).
+
+## 4. The two halves of `in` are not joined when a `)` between them is deleted
+
+`let x = (1) i[)]n x`, Delete or Backspace over the `)`: program `let x = (1) in x`, editor `let x = (1) i (n x)`,
+unfinished. Held for `(`, `[` and for a wrap around the `i`. The same with `end` and `then`. dev: not known.
+
+## 5. Accepting what completion offers gives another program than the one that ran
+
+| Text | Ran | Accepted | Runs then | dev |
+|---|---|---|---|---|
+| `(` | `(?)` | `()` | `()`, the unit | the same with Tab; accepting all: held |
+| `let x = ( in x` | `let x = (?) in x` | `let x = () in x` | `let x = () in x` | held |
+| `case x \|` | `case x \| ? => ? end` | `case x \|=> end` | `case (x \|=> ?) end`: one operator `\|=>` | held |
+| `of_prop (a` | the derivation of `(a)` | `of_prop (a)end` | another term, printed alike | the same |
+| `of_alfa_exp fun x` | likewise | `of_alfa_exp fun x-> end` | likewise | the same |
+
+The examples you gave are held, by accepting all and by Tab, or nothing is offered: `(` before `1` in
+`let a = 1 in a + 2`, `(` before `(a, c)`, `)` and `(` deleted in `let x : (a = b) = 1 in x`, and the three lines.
+
+## 6. A crash, on dev too
+
+`Assert_failure Tile.re:230` (`Tile.reassemble`, the shards of a tile out of order), in one random history of
+eight edits with undo. Being reduced.
+
+# Old state (14be59b671), repaired by 8f0af62508
+
+### B. Wrong partners: yes, reached, with every form complete
 
 No form lacks a delimiter and none is left over, so nothing is read anew, and one text has two programs, which
 depend on the order of two deletions. Menhir refuses these texts (it wants the brackets), so the other reading
@@ -24,7 +79,7 @@ The two are the delimiter of a form and the same symbol as an operator (`=` of a
 first word of another form (`test`). The rule cannot see it from what is missing: it has to compare with the
 reading from left to right whenever such a symbol becomes free.
 
-## 1. A definition between braces stays the one of an expression (not on dev)
+### 1. A definition between braces stays the one of an expression (not on dev)
 
     type                          module M={let x=1}in 1
     select `module M={`, delete   let x=1}in 1
@@ -41,7 +96,7 @@ typed again elsewhere. `let x=1}in 1` typed first and `module M={` before it: th
 Why it is not read anew: `can_be_finished` counts what the forms lack by the label they have now. The `let` was
 opened as an expression's and lacks `in`, which nothing can supply, though between braces it needs none.
 
-## 2. A word that was read inside a derivation stays its keyword (dev too)
+### 2. A word that was read inside a derivation stays its keyword (dev too)
 
     type                          of_alfa_exp val
     select `of_alfa_exp `, delete val
