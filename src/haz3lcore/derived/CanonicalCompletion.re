@@ -484,9 +484,15 @@ let complete_middle_shards = (t: Tile.t): Tile.t => {
           let slot_lo = lo + j;
           switch (plan) {
           | Some((m, left, _, _)) when slot_lo == m - 1 => left
-          /* It was molded for the slot that it is taken out of. */
+          /* Read a moved expression in its new slot, as inserting the missing
+             delimiter does. In `let:B {let=}in` the braces now hold module
+             definitions, so even what the inner `let` opens changes. In a
+             type, keep the signature items of `type T { let x; let y } in 1`. */
           | Some((m, _, right, _)) when slot_lo == m =>
-            Segment.remold(right, Mold.child_sort(Tile.mold(t), m))
+            let sort = Mold.child_sort(Tile.mold(t), m);
+            Sort.equal(sort, Exp)
+              ? Segment.settle(~was=[], right, sort)
+              : Segment.remold(right, sort);
           | _ =>
             switch (index_in_shards(slot_lo)) {
             | Some(k) when k < List.length(t.children) =>
@@ -2219,8 +2225,7 @@ let rec complete_segment =
       |> Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()), _);
 
     /* Reassemble to combine same-ID shards; settle to get correct
-       molds. Outside new module bodies the tokens stay as they are:
-       read again where a sort is new,
+       molds. The tokens stay as they are: read again where a sort is new,
        the delimiters that the code lacks would become words of it, as the
        `->` of `1 : (a > (rec`. Must recurse: an opener splice can capture
        still-unmerged shard pairs inside a fresh tile's child, which a
