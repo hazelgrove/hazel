@@ -3836,6 +3836,7 @@ let rec weak_head_normalize =
           ~apply=true,
           ~recursive_names=false,
           ~entries=Reduced,
+          ~positions=false,
           ~on_variable=ignore,
           ~on_cycle=ignore,
           /* The normal forms found so far, in ctx, for those that taking an
@@ -3851,6 +3852,7 @@ let rec weak_head_normalize =
       ~apply,
       ~recursive_names,
       ~entries,
+      ~positions,
       ~on_variable,
       ~on_cycle,
       ~forms?,
@@ -3874,6 +3876,7 @@ let rec weak_head_normalize =
     let head =
       weak_head_normalize(
         ~entries,
+        ~positions,
         ~on_variable,
         ~on_cycle,
         ~forms?,
@@ -3959,7 +3962,7 @@ let rec weak_head_normalize =
     let operand =
       reduce(~recursive_names=true, ~entries=Kept, ~forms=Some(forms));
     let operand_of = operand_of(forms.within, ctx);
-    let entries_of = entries_of(~on_cycle, forms, ctx);
+    let entries_of = entries_of(~positions, ~on_cycle, forms, ctx);
     /* A variable stands for the tuple [written], or for one that it needs. */
     let report = written => {
       let rec go = ty => {
@@ -4125,12 +4128,13 @@ let rec weak_head_normalize =
   | ProofOf(_) => ty
   };
 }
-/* The entries of [ty], reduced with its entries [Kept], for an extension of it: a
-   [Tuple], if it is one; and the definition that has them. The heads of a recursive type's entries are not needed
-   for that, so each that refers to the type is given as a reference to it. Its
-   definition instead would repeat `A ... B` inside itself in
-   `type A = (a=A ... B)`. */
-and entries_of = (~on_cycle, forms, ctx: Ctx.t, ty: t): (operand, t) =>
+/* The entries of [ty] for an extension, and the definition that has them.
+   Traversals that go on into the fields need references even to unnamed
+   fields, or `A ... B` repeats inside itself in `type A = (A ... B, Int)`.
+   At a use only a labeled field can be named. Keep the others as written,
+   with the arguments substituted. */
+and entries_of =
+    (~positions, ~on_cycle, forms, ctx: Ctx.t, ty: t): (operand, t) =>
   switch (operand_of(forms.within, ctx, ty)) {
   | (Tuple(_) | Variable(_) | NoEntries) as operand => (operand, ty)
   | Recursive
@@ -4157,13 +4161,13 @@ and entries_of = (~on_cycle, forms, ctx: Ctx.t, ty: t): (operand, t) =>
           && List.mem(free_vars(ty), own, ~equal=TyVar.equal);
         };
         let reference = (i, entry: TupleEntry.t(t)) => {
-          let label =
-            switch (entry) {
-            | Labeled(_, { term: Label(_), _ } as label, _) => label
-            | Labeled(_)
-            | Unlabeled(_) => position_label(i)
-            };
-          TupleEntry.map(_ => ProdProjection(tuple, label) |> temp, entry);
+          let at = label =>
+            TupleEntry.map(_ => ProdProjection(tuple, label) |> temp, entry);
+          switch (entry) {
+          | Labeled(_, { term: Label(_), _ } as label, _) => at(label)
+          | Labeled(_)
+          | Unlabeled(_) => positions ? at(position_label(i)) : entry
+          };
         };
         let entries =
           List.mapi(List.zip_exn(written, tys), ~f=(i, (written, entry)) =>
@@ -4171,7 +4175,7 @@ and entries_of = (~on_cycle, forms, ctx: Ctx.t, ty: t): (operand, t) =>
           );
         (Tuple(entries), definition);
       /* The tuple of another recursive type, or of an argument. */
-      | _ => entries_of(~on_cycle, forms, ctx, definition)
+      | _ => entries_of(~positions, ~on_cycle, forms, ctx, definition)
       };
     }
   }
@@ -4346,14 +4350,19 @@ and resolve_entry = (of_: opened, path: list(step)): entry => {
       Circle(List.filter_opt([site, ...List.map(since, ~f=snd)]));
     } else {
       of_.asked := [(key, site), ...before];
-      let entry = work_out_entry(of_, path);
+      /* Only a traversal can have asked for a position. Keep its
+         references when following it through further extensions. */
+      let positions =
+        List.exists(key, ~f=String.is_prefix(~prefix=position_mark));
+      let entry = work_out_entry(~positions, of_, path);
       of_.asked := before;
       Hashtbl.set(of_.found, ~key, ~data=entry);
       entry;
     };
   };
 }
-and work_out_entry = ({ own, params, body, scope, forms, _ } as of_, path) => {
+and work_out_entry =
+    (~positions, { own, params, body, scope, forms, _ } as of_, path) => {
   let circle = ref(None);
   let find = find_entry(forms, scope);
   let rec settle = (ty: t): entry => {
@@ -4361,6 +4370,7 @@ and work_out_entry = ({ own, params, body, scope, forms, _ } as of_, path) => {
       weak_head_normalize(
         ~recursive_names=true,
         ~entries=Kept,
+        ~positions,
         ~on_cycle=sites => circle := Some(sites),
         ~forms,
         scope,
@@ -4805,6 +4815,7 @@ and normalize_term =
         ~apply,
         ~recursive_names=true,
         ~entries,
+        ~positions=true,
         ~forms=?shared,
         ~on_variable=_ => blocked := true,
         ~on_cycle=_ => blocked := true,
@@ -4849,8 +4860,9 @@ and normalize_term =
 let with_entries_kept = (ctx, ty) =>
   weak_head_normalize(~entries=Kept, ctx, ty);
 
-let weak_head_normalize =
+let weak_head =
     (
+      ~positions,
       ~rec_counter=?,
       ~apply=?,
       ~recursive_names=?,
@@ -4862,6 +4874,7 @@ let weak_head_normalize =
     )
     : t =>
   weak_head_normalize(
+    ~positions,
     ~rec_counter?,
     ~apply?,
     ~recursive_names?,
@@ -4871,6 +4884,9 @@ let weak_head_normalize =
     ctx,
     ty,
   );
+
+let weak_head_normalize = weak_head(~positions=false);
+let head_for_traversal = weak_head(~positions=true);
 
 let normal_form = (~forms: normal_forms, ctx: Ctx.t, ty: t): t =>
   normalize_kept(
@@ -4934,7 +4950,7 @@ let reduce_within = (ctx: Ctx.t, ty: t): t => {
             | ProdExtension(_) =>
               let blocked = ref(false);
               let ty' =
-                weak_head_normalize(
+                head_for_traversal(
                   ~recursive_names=true,
                   ~on_variable=_ => blocked := true,
                   ctx,
@@ -5251,7 +5267,7 @@ let has_fun_up_to_aliases = (~on_visit=ignore, ctx: Ctx.t, ty: t): bool => {
     | TypParamAp(_)
     | ProdProjection(_)
     | ProdExtension(_) =>
-      let app = weak_head_normalize(ctx, ty);
+      let app = head_for_traversal(ctx, ty);
       switch (term_of(app)) {
       | TypParamAp(_)
       | ProdProjection(_) =>
@@ -5349,7 +5365,7 @@ let has_fun = has_fun_up_to_aliases(Ctx.empty_post_elaboration);
 let reduce_head = (~forms=?, ctx: Ctx.t, ty: t): (t, bool) => {
   let blocked = ref(false);
   let ty =
-    weak_head_normalize(~forms?, ~on_variable=_ => blocked := true, ctx, ty);
+    head_for_traversal(~forms?, ~on_variable=_ => blocked := true, ctx, ty);
   (ty, blocked^);
 };
 

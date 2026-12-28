@@ -1935,6 +1935,10 @@ let tests = (
           ["Boolean literal: ExpectationMismatch"],
         ),
         (
+          "type A(t) = (A([t]) ... (c=Bool), x=t) in let v : A(Int) ... (d=Bool) = (true, 1, true) in v",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
           "type A = (a=(A ... (b=Int)).a) in true : A.a",
           ["Tuple projection: TypEntryDependsOnItself"],
         ),
