@@ -55,6 +55,14 @@ let programs = ({ graph, index, extra: (ds, extra), outer, bad } as sample) => {
     E.at(graph, Rec("R", graph.family ? Abs(["u"], body) : body), Int);
   let field = t => Entry(t, E.label(index));
   let def = E.definition(graph);
+  /* Write every edge of the graph under a binder, or select it from
+     another recursive type. This changes the way into the next entry
+     even when the graph is circular and no witness can be supplied. */
+  let through = t =>
+    Entry(
+      Rec("Via", Record([("item", t), ("tail", List(Var("Via")))])),
+      "item",
+    );
   let alias =
     Alias({
       name: "Alias",
@@ -88,6 +96,12 @@ let programs = ({ graph, index, extra: (ds, extra), outer, bad } as sample) => {
     use([def, alias], "Box", field(Var("Alias"))),
     use([def], "B", field(outer)),
     use([def, ...ds], "Box", extra),
+    use(
+      [E.definition(~via=t => Rec("U", t), graph)],
+      "Box",
+      field(folded),
+    ),
+    use([E.definition(~via=through, graph)], "B", field(folded)),
   ];
 };
 

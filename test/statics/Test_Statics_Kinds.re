@@ -746,7 +746,8 @@ module Entries = {
 
   /* Give the definition a name and parameter, or their replacements for
      writing out an unrolling. */
-  let body = (~grow=false, { entries, extends, _ } as t, self, arg) => {
+  let body =
+      (~via=Fn.id, ~grow=false, { entries, extends, _ } as t, self, arg) => {
     let next = at(t, self, grow ? List(arg) : arg);
     /* Adding an unrelated field leaves all the chosen entries intact. */
     let next =
@@ -754,9 +755,9 @@ module Entries = {
     let ty =
       fun
       | Given => arg
-      | Same(j) => Entry(at(t, self, List(arg)), label(j))
+      | Same(j) => via(Entry(at(t, self, List(arg)), label(j)))
       | Lists(js) =>
-        List.map(js, ~f=j => List(Entry(next, label(j))))
+        List.map(js, ~f=j => List(via(Entry(next, label(j)))))
         |> List.reduce_exn(~f=(t1, t2) => Tuple(t1, t2));
     let fields =
       List.mapi(entries, ~f=(i, entry) => (label(i), ty(entry)));
@@ -768,11 +769,11 @@ module Entries = {
     };
   };
 
-  let definition = (~grow=?, { family, _ } as t) =>
+  let definition = (~via=?, ~grow=?, { family, _ } as t) =>
     Alias({
       name: "A",
       params: family ? ["t"] : [],
-      def: body(~grow?, t, Var("A"), family ? Var("t") : Int),
+      def: body(~via?, ~grow?, t, Var("A"), family ? Var("t") : Int),
       kind: family ? TypKind.arrows([Type], Type) : Type,
     });
 
@@ -1062,18 +1063,14 @@ let alias_needs_itself = {
 let marked_entries = (entries: Entries.t, m): list(int) => {
   /* A use can name the same label. Count only a dot defining a field,
      and count the field it defines, not the one it selects. */
-  let field = (info: Info.typ) => {
+  let field = (child, parent) => {
     open Util.OptUtil.Syntax;
-    let* parent = List.hd(info.ancestors);
     let* product = Statics.Map.lookup_typ(parent, m);
     switch (product.user_term.term) {
     | Prod(fields) =>
       let* (name, _) =
         List.find_map(fields, ~f=entry =>
-          Id.equal(
-            Typ.rep_id(TupleEntry.value(entry)),
-            Typ.rep_id(info.user_term),
-          )
+          Id.equal(Typ.rep_id(TupleEntry.value(entry)), child)
             ? Typ.match_tup_label(entry) : None
         );
       List.findi(entries.entries, ~f=(i, _) =>
@@ -1084,10 +1081,21 @@ let marked_entries = (entries: Entries.t, m): list(int) => {
     | _ => None
     };
   };
+  /* The dot can be under another binder or in an entry of its own. */
+  let rec defining = (child, ancestors) =>
+    switch (ancestors) {
+    | [] => None
+    | [parent, ...rest] =>
+      switch (field(child, parent)) {
+      | Some(_) as entry => entry
+      | None => defining(parent, rest)
+      }
+    };
   let marked =
     List.filter_map(types_in(m), ~f=info =>
       switch (info.user_term.term, info.marks) {
-      | (ProdProjection(_), [TypEntryDependsOnItself(_)]) => field(info)
+      | (ProdProjection(_), [TypEntryDependsOnItself(_)]) =>
+        defining(Typ.rep_id(info.user_term), info.ancestors)
       /* Any other mark is counted below. */
       | _ => None
       }

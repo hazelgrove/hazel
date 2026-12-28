@@ -3237,13 +3237,12 @@ type alias_def =
   | Plain
   | Recursive(t);
 
+let recurs = (tp, body) =>
+  Option.exists(TPat.tyvar_of_utpat(tp), ~f=name =>
+    List.mem(free_vars(body), name, ~equal=TyVar.equal)
+  );
 let recursive_def = (tpat: TPat.t, def: t): alias_def =>
-  switch (TPat.tyvar_of_utpat(tpat)) {
-  | Some(name) when List.exists(free_vars(def), ~f=TyVar.equal(name)) =>
-    Recursive(Rec(tpat, def) |> temp)
-  | Some(_)
-  | None => Plain
-  };
+  recurs(tpat, def) ? Recursive(Rec(tpat, def) |> temp) : Plain;
 
 let type_function = (params: list(TPat.t), body: t): t =>
   switch (params) {
@@ -6832,6 +6831,10 @@ and meet_terms =
      a projection from a type variable (reduce_head). */
   let side = (ty: t): (t, bool) =>
     switch (term_of(ty)) {
+    /* As for an alias, a binder whose name is unused introduces no
+       recursion. See the call under it before comparing two families
+       at parameters, even as their arguments grow. */
+    | Rec(tp, body) when !recurs(tp, body) => (body, false)
     | TypParamAp(_) when is_call(ty) => (ty, false)
     | ProdProjection(_)
     | TypParamAp(_) =>
