@@ -142,6 +142,7 @@ module OfForms = {
         "1",
         "True",
         "Truth",
+        "Falsity",
         "()",
         "[]",
         "$e",
@@ -239,6 +240,40 @@ module OfForms = {
     };
     map(separated(~by=","), list_size(int_range(1, 3), entry));
   };
+  /* A derivation of a few operators and no parentheses: which operand belongs to
+     which of them is all that it says. */
+  let ungrouped = {
+    let sort: Sort.t = Drv(Exp);
+    let is_after_operand = (def: Form.def) =>
+      switch (fst(def.mold.nibs).shape) {
+      | Convex => false
+      | Concave(_) => true
+      };
+    let (infix, prefix) =
+      Array.to_list(forms(sort))
+      |> List.filter(~f=(def: Form.def) =>
+           List.is_empty(def.mold.in_)
+           && !Nib.Shape.equal(snd(def.mold.nibs).shape, Convex)
+         )
+      |> List.partition_tf(~f=is_after_operand);
+    let written = (def: Form.def) => Written.Form(def.label, []);
+    let first = {
+      let* signs = list_size(int_bound(1), oneof_list(prefix));
+      let+ x = atom(sort);
+      List.map(signs, ~f=written) @ x;
+    };
+    let next = {
+      let* def = oneof_list(infix);
+      let+ x = {
+        let beside = snd(def.mold.nibs).sort;
+        Sort.equal(beside, sort) ? first : atom(beside);
+      };
+      [written(def), ...x];
+    };
+    let+ start = first
+    and+ rest = list_size(int_range(1, 3), next);
+    [Written.Form(["of_prop", "end"], [start @ List.concat(rest)])];
+  };
   let gen = run(Exp, 0);
 };
 
@@ -271,6 +306,7 @@ let drawn = (~size=?, ~fuel=?, ()) => {
     QCheck.Gen.(
       oneof_weighted([
         (4, map(nodes => Text(nodes), OfForms.gen)),
+        (2, map(nodes => Text(nodes), OfForms.ungrouped)),
         (2, map(e => Term(e), term)),
         (1, map(nodes => Text(nodes), Written.gen)),
         (3, map2((e, seed) => Mistyped(e, seed), term, nat_small)),
@@ -446,7 +482,38 @@ let repaired =
     )
   );
 
+let keep = (what, texts) =>
+  Alcotest.test_case(what, `Quick, () =>
+    List.iter(
+      texts,
+      ~f=text => {
+        let e = read_exn(text);
+        Alcotest.(check(bool))(
+          text ++ " is in place",
+          true,
+          is_in_place(e),
+        );
+        Alcotest.(check(option(string)))(text, None, refuted(e));
+      },
+    )
+  );
+
+let kept = [
+  keep(
+    "a `!` stands only for an implication whose left side it takes whole",
+    [
+      "of_ctx a + b ==> Falsity end",
+      "of_prop A /\\ B ==> Falsity end",
+      "of_prop A \\/ B ==> Falsity end",
+      "of_prop A /\\ !B ==> Falsity end",
+      "of_prop !A /\\ B end",
+      "of_prop !(A /\\ B) end",
+      "of_jdmt [A /\\ B ==> Falsity] |- !A end",
+    ],
+  ),
+];
+
 let tests = (
   "A finished program reads back from its print",
-  law @ place_tests @ [refuted_test, repaired],
+  law @ place_tests @ [refuted_test, repaired, ...kept],
 );

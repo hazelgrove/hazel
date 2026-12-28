@@ -3147,9 +3147,17 @@ let rec drv_exp_to_pretty =
       let+ l = go(l, ~sort=Prop)
       and+ r = go(r, ~sort=Prop);
       l @ [mk_form(LogicalOrLegacy, id, [])] @ r;
-    | Impl(l, { term: Falsity, _ }) =>
-      let+ l = go(l, ~sort=Prop);
-      [mk_form(Not, id, [])] @ l;
+    | Impl(l, { term: Falsity, _ } as falsity) =>
+      let+ l = go(l, ~sort=Prop)
+      and+ falsity = go(falsity, ~sort=Prop);
+      /* `!l` is another way to write it, where the `!` takes all of `l`. */
+      let negated = [mk_form(Not, id, [])] @ l;
+      switch (Segment.skel(negated)) {
+      | Pre(_) => negated
+      | Op(_)
+      | Post(_)
+      | Bin(_) => l @ [mk_form(Impl, id, [])] @ falsity
+      };
     | Impl(l, r) =>
       let+ l = go(l, ~sort=Prop)
       and+ r = go(r, ~sort=Prop);

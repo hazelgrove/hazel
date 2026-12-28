@@ -455,6 +455,37 @@ let examples = [
       ),
     )
   ),
+  test_case(
+    "Only its grouping is excused in a quotation, not what a `!` takes",
+    `Quick,
+    () => {
+      let is_excused = (shown, read) =>
+        Printed.equal.exp(
+          ReadBack.quotations_as_text(shown),
+          ReadBack.quotations_as_text(AtOnce.exp(read)),
+        );
+      check(
+        bool,
+        "another grouping",
+        true,
+        is_excused(
+          result_of(
+            "let $a = of_alfa_exp 6 + 4 end in of_alfa_exp $a * 2 end",
+          ),
+          "of_alfa_exp 6 + 4 * 2 end",
+        ),
+      );
+      check(
+        bool,
+        "a `!` that takes less",
+        false,
+        is_excused(
+          AtOnce.exp("of_prop A /\\ B ==> Falsity end"),
+          "of_prop !A /\\ B end",
+        ),
+      );
+    },
+  ),
   /* TODO: after `^^fold(` the `()` is taken for an empty argument list, and is
      no term when the last `)` comes (Triggers.expand_projector). A text that
      is read at once, as a file or a paste, is read right. */

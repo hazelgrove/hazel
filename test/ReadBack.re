@@ -392,18 +392,45 @@ let module_bindings =
     _,
   );
 
+/* A derivation with `!A` and `|- A` written out, as `A ==> Falsity` and
+   `[] |- A`: in a short form it does not show how much of the text it takes. */
+let without_short_forms =
+  Drv.Any.map_term(
+    ~f_exp=
+      (continue, e: Drv.Exp.t) =>
+        switch (e.term) {
+        | Falsity => {
+            ...e,
+            term: Var("Falsity"),
+          }
+        | Ctx([]) => {
+            ...e,
+            term: Var(Token.empty_list),
+          }
+        /* No other form is left out of a print. */
+        | _ => continue(e)
+        },
+    _,
+  );
+
 /* TODO: a quotation in which evaluation has put another prints without the
    parentheses that it needs (see "A quotation put in another loses its
-   grouping"). With each quotation as its text, two terms differ in nothing
-   else. */
+   grouping"). With each quotation as its words in their order, two terms differ
+   in nothing else. */
 let quotations_as_text =
   Exp.map_term(
     ~f_exp=
       (continue, e) =>
         switch (e.term) {
-        | DrvQuote(_) => {
+        | DrvQuote(d, sort) => {
             ...e,
-            term: Invalid(defensive_print(e)),
+            term:
+              Invalid(
+                defensive_print({
+                  ...e,
+                  term: DrvQuote(without_short_forms(d), sort),
+                }),
+              ),
           }
         /* No other form holds a derivation term. */
         | _ => continue(e)
