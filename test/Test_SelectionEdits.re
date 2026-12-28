@@ -213,9 +213,9 @@ let select_all_crossing = () => {
   let wrap = (keyword, rest, left, right) => {
     let z =
       Test_Editing.perform(
-        Zipper.init(),
-        Test_Editing.mk(keyword ++ " ¦" ++ rest)
-        @ [
+        CorpusUtil.typed_zipper(keyword ++ " " ++ rest),
+        [
+          Test_Editing.move_point(~col=String.length(keyword) + 1, ()),
           Action.Select(Resize(Local(Left, ByToken))),
           Select(Resize(Local(Left, ByToken))),
           Insert(left),
