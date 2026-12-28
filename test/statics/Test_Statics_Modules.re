@@ -648,6 +648,36 @@ let path_root_binding_site = (program: string, root: string): option(string) => 
   };
 };
 
+/* Inserting tuple labels must preserve which N this occurrence names,
+   including when the expected field type does not fit. */
+let lifted_name = (name, program) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      open Language;
+      open Haz3lcore;
+      let seg = CorpusUtil.seg_of(program);
+      let infos = statics_unchecked(MakeTerm.go(seg).term);
+      let tiles =
+        EditingPrelude.find_tiles(t => Tile.has_label(t, ["N"]), seg);
+      switch (tiles) {
+      | [_, binder, use] =>
+        let info = Option.value_exn(Id.Map.find(infos, use.id));
+        Alcotest.(check(bool))(
+          "the most recent binding of N",
+          true,
+          Option.equal(
+            Id.equal,
+            Some(binder.id),
+            Info.get_binding_site(info),
+          ),
+        );
+      | _ => Alcotest.fail("expected two binders and the use of N")
+      };
+    },
+  );
+
 let test_path_root_goes_to_its_module =
   Alcotest.test_case(
     "Go to definition on a path's root finds its module", `Quick, () =>
@@ -5655,5 +5685,23 @@ let tests = (
   @ test_wrapped_path_roots
   @ test_paths_in_a_function_at_its_own_name
   @ test_paths_in_a_proof_type
-  @ test_paths_in_a_function_at_an_outer_module,
+  @ test_paths_in_a_function_at_an_outer_module
+  @ [
+    lifted_name(
+      "an inferred label preserves the module",
+      "type T = +N in module N = {} in let (y=z) = N in z",
+    ),
+    lifted_name(
+      "a label with a wrong field type preserves the module",
+      "type T = +N in module N = {} in (N : (a=Int))",
+    ),
+    lifted_name(
+      "two labels preserve the module",
+      "type T = +N in module N = {} in (N : (a=(b={})))",
+    ),
+    lifted_name(
+      "a label preserves a shadowing constructor",
+      "module N = {} in type T = +N in (N : (a=T))",
+    ),
+  ],
 );
