@@ -1511,6 +1511,7 @@ let accepted_examples =
       ("let x : |(|a = b|)| = 1 in x", [Remove(Backspace, [3])]),
       ("let a = (1 + 2\nlet b = 3 in\na + b", []),
       ("case x |", []),
+      ("let:B| |{let=}in", [Remove(Cut, [1])]),
     ],
   );
 
