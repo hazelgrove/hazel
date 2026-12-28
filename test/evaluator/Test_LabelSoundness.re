@@ -2412,9 +2412,9 @@ let program_reordered: Gen.t((string, string)) = {
   Gen.return((program(entries), program(reordered)));
 };
 
-/* A program with a repeated label on a tuple, the pattern of a let or a case, or
-   the binder of a fix or a recursive let. Beside it there may be other labels,
-   and types that lack them. */
+/* A program with a repeated label on a tuple, the pattern of a let or a case, the
+   binder of a fix or a recursive let, or the arguments of a partial application.
+   Beside it there may be other labels, and types that lack them. */
 let program_with_repeated: Gen.t(string) = {
   let* n = weighted([(3, 3), (1, 4)]);
   let tuple = (labels, parts) => written(List.zip_exn(labels, parts));
@@ -2457,19 +2457,26 @@ let program_with_repeated: Gen.t(string) = {
   let calls = written(List.map(names, ~f=name => ("", name ++ "(2)")));
   let results = written(List.map(names, ~f=name => ("", name)));
   let* labels = Gen.oneof([labels_once(n), Gen.return(repeated)]);
-  let typed = known => {
+  let type_of = known => {
     let* labels = labels_once(n);
     let* parts =
       Gen.list_size(
         Gen.return(n),
         weighted([(2, known), (2, "?"), (1, "Bool")]),
       );
-    let ty = tuple(labels, parts);
+    Gen.return(tuple(labels, parts));
+  };
+  let typed = known => {
+    let* ty = type_of(known);
     /* The type may have the whole tuple under a label. */
     pick(["", "", " : " ++ ty, " : " ++ ty, " : (w=" ++ ty ++ ")"]);
   };
   let* of_ints = typed("Int");
   let* of_functions = typed("(Int -> Int)");
+  let* parameters = type_of("Int");
+  /* The argument that is given last */
+  let* left_out = Gen.int_bound(n - 1);
+  let first = List.mapi(ints, ~f=(i, v) => i == left_out ? "_" : v);
   let value = tuple(labels, ints);
   pick([
     Printf.sprintf("%s%s", tuple(repeated, ints), of_ints),
@@ -2497,6 +2504,14 @@ let program_with_repeated: Gen.t(string) = {
       of_functions,
       tuple(labels, functions),
       calls,
+    ),
+    Printf.sprintf(
+      "let f : %s -> ? = fun %s -> %s in f%s(%d)",
+      parameters,
+      results,
+      results,
+      tuple(repeated, first),
+      left_out + 1,
     ),
   ]);
 };
