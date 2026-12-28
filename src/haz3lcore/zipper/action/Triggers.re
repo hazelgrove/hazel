@@ -270,7 +270,9 @@ let expand_livelit = (~ctx, z: t): option(t) =>
           || (
             switch (space) {
             | Grout(g) => g.spaces > 0
-            | _ => false
+            | Tile(_)
+            | Secondary(_)
+            | Projector(_) => false
             }
           )
         ) =>

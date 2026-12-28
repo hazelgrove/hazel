@@ -446,7 +446,9 @@ let weave =
           annotation := `Seen
         | (Compound(Plus | SumSingle), Typ)
         | (Compound(TupleExtension), _) => operator()
-        /* Only these operators can disagree with Menhir about the end of the type. */
+        /* Only these operators can disagree with Menhir about the end of the
+           type. One added to the grammar that does too fails the test "every
+           operator after a type in brackets" (Test_TypingOrder). */
         | _ => ()
         };
       };
