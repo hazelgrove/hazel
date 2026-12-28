@@ -544,6 +544,7 @@ let mk_view =
                   ~globals,
                   ~ctx,
                   ~of_constructor,
+                  ~before_jump=make_active,
                   ~together=?TypeReadings.together(readings),
                 );
               switch (suggestion) {
@@ -553,7 +554,13 @@ let mk_view =
               };
             }
           | Runtime({ ctx, typ, against }) => [
-              CodeViewable.view_linked_typ(~globals, ~ctx, ~against?, typ),
+              CodeViewable.view_linked_typ(
+                ~globals,
+                ~ctx,
+                ~against?,
+                ~before_jump=make_active,
+                typ,
+              ),
             ],
         view_seg:
           (~background=?, ~classes=?, ~text_only=?, ~bare=?, sort, segment) =>

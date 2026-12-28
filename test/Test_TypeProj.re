@@ -1017,6 +1017,137 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "clicking a binding link in Implementation Validation targets that cell",
+      `Quick,
+      () => {
+        open Web;
+        let base_spec =
+          CodeExercise.blank_spec(
+            ~title="t",
+            ~module_name="t",
+            ~point_distribution={
+              test_validation: 10,
+              mutation_testing: 40,
+              impl_grading: 50,
+            },
+            ~required_tests=0,
+            ~provided_tests=0,
+            ~num_wrong_impls=0,
+          );
+        let your_tests_zip =
+          Parser.to_zipper(
+            ~root=Sort.Exp,
+            "type A = Int in let x : A = 1 in ^^statics(x)",
+          )
+          |> Option.value_exn;
+        let spec: CodeExercise.spec = {
+          ...base_spec,
+          your_tests: {
+            ...base_spec.your_tests,
+            tests: your_tests_zip,
+          },
+        };
+        let globals_model = Globals.Model.init();
+        let core = {
+          ...globals_model.settings.core,
+          dynamics: false,
+        };
+        let ex =
+          CodeExerciseMode.Model.of_spec(
+            ~settings=core,
+            ~instructor_mode=false,
+            spec,
+          )
+          |> CodeExerciseMode.Update.calculate(
+               ~settings=core,
+               ~autoprobe_mode=globals_model.settings.autoprobe_mode,
+               ~is_edited=true,
+               ~schedule_action=_ =>
+               ()
+             );
+        let editors: Editors.Model.t =
+          Exercises({
+            current: 0,
+            exercises: [Code(ex)],
+          });
+        let page: Page.Model.t = {
+          globals: globals_model,
+          editors,
+          explain_this: ExplainThisModel.init,
+          selection: Exercises(Code(Cell(YourTestsValidation, MainEditor))),
+        };
+        let actions: ref(list(Page.Update.t)) = ref([]);
+        let record = (a: Page.Update.t) =>
+          Ui_effect.of_sync_fun(() => actions := actions^ @ [a], ());
+        let globals_obs: Globals.t = {
+          ...globals,
+          settings: globals_model.settings,
+          inject_global: a => record(Globals(a)),
+        };
+        let view_nodes =
+          CodeExerciseMode.View.view(
+            ~globals=globals_obs,
+            ~signal=
+              fun
+              | MakeActive(s) => record(MakeActive(Exercises(Code(s)))),
+            ~inject=a => record(Editors(Exercises(Exercise(a)))),
+            ~inject_explainthis=_ => Ui_effect.Ignore,
+            ~selection=Some(Cell(YourTestsValidation, MainEditor)),
+            ex,
+          );
+        let root =
+          Virtual_dom.Vdom.Node.div(view_nodes) |> H.unsafe_convert_exn;
+        let links = H.select(root, ~selector=".binding-link");
+        let impl_val_link =
+          switch (links) {
+          | [_, impl_val_link] => impl_val_link
+          /* Both Test Validation and Implementation Validation render one link for A. */
+          | _ => fail("expected two binding links across validation cells")
+          };
+        let stopped = ref(false);
+        let stop = [
+          (
+            "stopPropagation",
+            Js_of_ocaml.Js.Unsafe.inject(
+              Js_of_ocaml.Js.wrap_callback(() => stopped := true),
+            ),
+          ),
+        ];
+        H.trigger(
+          impl_val_link,
+          ~event_name="onpointerdown",
+          ~extra_fields=[
+            ("button", Js_of_ocaml.Js.Unsafe.inject(0)),
+            ...stop,
+          ],
+        );
+        check(bool, "pointerdown stops propagation", true, stopped^);
+        stopped := false;
+        H.trigger(impl_val_link, ~event_name="onclick", ~extra_fields=stop);
+        check(bool, "click stops propagation", true, stopped^);
+        let after =
+          List.fold_left(actions^, ~init=page, ~f=(m, a) =>
+            Page.Update.update(
+              ~import_log=_ => (),
+              ~get_log_and=_ => (),
+              ~schedule_action=_ => (),
+              a,
+              m,
+            ).
+              model
+          );
+        check(
+          string,
+          "selection switches to Implementation Validation",
+          Editors.Selection.show(
+            Exercises(Code(Cell(YourTestsTesting, MainEditor))),
+          ),
+          Editors.Selection.show(after.selection),
+        );
+        ProjectorView.ViewCache.clear();
+      },
+    ),
   ]
   @ compared_readings
   @ sampled_readings
