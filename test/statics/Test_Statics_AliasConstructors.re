@@ -275,6 +275,33 @@ let same_errors = (name, ~apply, ~direct) =>
 let tests = (
   "Statics.AliasConstructors",
   List.map(rows, ~f=row)
+  @ [
+    test_case(
+      "A module member naming another module's sum keeps its constructors",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          (true, [Module, Module]),
+          (true, [InnerModule, LowercaseModule]),
+          (false, [Field, Module]),
+        ],
+        ~f=((family, steps)) => {
+          let declaration = {
+            family,
+            steps,
+          };
+          let direct = family ? "abs a -> + A + B(a)" : "+ A + B(Int)";
+          check(
+            list(string),
+            program(declaration),
+            messages(program(~direct, declaration)),
+            messages(program(declaration)),
+          );
+        },
+      )
+    ),
+  ]
   @ same_errors(
       "a sum named through a chain gives the errors of naming it directly",
       ~apply=false,

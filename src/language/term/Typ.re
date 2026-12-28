@@ -5645,22 +5645,27 @@ and normalize_term =
         };
       | _ => None
       };
-    let reduct = Option.value_or_thunk(member, ~default=() => head(Defined));
-    /* Preserve the blocked path, including all of its labels, but
-       do not bring back fields discarded on the way to it. In
-       (x=A.b, y=A.a).x, A.b might be circular while A.a is the
-       very definition being normalized. */
-    let reduct = blocked^ ? head(Kept) : reduct;
-    switch (term_of(reduct)) {
-    | ProdProjection(_) =>
-      let (operand, path) = operand_and_path(reduct);
-      take_path(normalize(ctx, operand), path);
-    /* An application in it is left as it is. */
-    | ProdExtension(_) => TypWalk.map_parts(normalize(ctx), reduct)
-    /* Reduced to another form, so normalizing it does not re-enter here. */
-    | _ =>
-      let normal = normalize(ctx, reduct);
-      Option.is_some(member) ? named(~by=by_itself(), normal) : normal;
+    switch (member) {
+    /* The member itself can be a path, e.g. N.T = M.I.T. Follow it
+       as a type. Its root is a value, not a type to normalize alone. */
+    | Some(definition) =>
+      normalize(ctx, definition) |> named(~by=by_itself())
+    | None =>
+      let reduct = head(Defined);
+      /* Preserve the blocked path, including all of its labels, but
+         do not bring back fields discarded on the way to it. In
+         (x=A.b, y=A.a).x, A.b might be circular while A.a is the
+         very definition being normalized. */
+      let reduct = blocked^ ? head(Kept) : reduct;
+      switch (term_of(reduct)) {
+      | ProdProjection(_) =>
+        let (operand, path) = operand_and_path(reduct);
+        take_path(normalize(ctx, operand), path);
+      /* An application in it is left as it is. */
+      | ProdExtension(_) => TypWalk.map_parts(normalize(ctx), reduct)
+      /* Reduced to another form, so normalizing it does not re-enter here. */
+      | _ => normalize(ctx, reduct)
+      };
     };
   | Sum(ts) =>
     Sum(ConstructorMap.map_preserving(normalize(ctx), ts)) |> rewrap
