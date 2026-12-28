@@ -288,7 +288,47 @@ let shows_hidden = (name, source, expected) =>
     },
   );
 
+let error_says = (source, phrase) => {
+  let (infos, _) =
+    Statics.mk(
+      CoreSettings.on,
+      Builtins.ctx_init(Some(Int)),
+      parse_exp(source),
+    );
+  let msgs = Haz3lcore.ErrorPrint.all(infos) |> List.map(~f=one_line);
+  if (!List.exists(msgs, ~f=String.is_substring(_, ~substring=phrase))) {
+    Alcotest.failf(
+      "%s\nexpected %s in %s",
+      source,
+      phrase,
+      String.concat(~sep="\n", msgs),
+    );
+  };
+};
+
 let shown_tests = [
+  test(
+    "an error chooses names where it occurred, even when a builtin is shadowed",
+    () => {
+    error_says(
+      "let x = if true then (Ctrl : KeyMod) else (Ctrl : (+ Meta + Ctrl + Shift + Alt)) in type KeyMod = Int in let y : KeyMod = x in y",
+      "Expecting type KeyMod but got inconsistent type + Meta + Ctrl + Shift + Alt",
+    );
+    error_says(
+      "let x = if true then (Some(1) : Option(Int)) else (None : (+ None + Some(Int))) in type Option(a) = Int in let y : Option(Int) = x in y",
+      "Expecting type Option(Int) but got inconsistent type + None + Some(Int)",
+    );
+  }),
+  test("an error showing a join can refer to a sibling module", () => {
+    error_says(
+      "({ module I = { type T = Int; let x : T = 1 }; let y = if true then I.x else 1 } : Int)",
+      "Expecting type Int but got inconsistent type { module I:",
+    );
+    error_says(
+      "({ module I = { type T = Int; let x : T = 1 }; module J = I; let y = if true then I.x else J.x } : String)",
+      "Expecting type String but got inconsistent type { module I:",
+    );
+  }),
   shows(
     "Expanding a family before or after reading its argument as a sibling",
     "type G(a) = (a, a) in type U = { type T = ?; let v : G(T) } in let it : U = ? in it",

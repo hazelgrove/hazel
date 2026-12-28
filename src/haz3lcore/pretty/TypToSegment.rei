@@ -27,7 +27,7 @@ let typ_to_segment_for_view:
   (~settings: ExpToSegment.Settings.t, ~ctx: Ctx.t, Typ.t) => Base.segment;
 
 /* Print [typ], with how each type variable token it printed shows, by
-   the token's id, as [show] (see Typ.show_vars_in) says: [show] gives
+   the token's id, as [show] (see Naming.show) says: [show] chooses names and gives
    each node ids of its own, which the tokens printing it keep. */
 let typ_to_segment_shown:
   (
