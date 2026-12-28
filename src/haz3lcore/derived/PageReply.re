@@ -682,22 +682,27 @@ let answer =
       );
   /* A space after the last element moves the inspector off the
      element but stays inside the same list. Keep asking for that
-     list while inside it, or undo has to send every element again.
-     The previous answer chooses the address, never its contents. */
+     list while inside it, or undo has to send every element again. */
   let ids =
-    switch (base, q.ancestor) {
-    | (Some(old), Some(id))
-        when
-          !List.mem(ids, id, ~equal=Id.equal)
-          && List.exists(old.details, ~f=((key, _, _)) => Id.equal(id, key)) =>
+    switch (q.ancestor) {
+    | Some(id) when !List.mem(ids, id, ~equal=Id.equal) =>
       switch (Q.optional(Q.lookup(id, source))) {
       | Some(InfoExp({ user_term: { term: ListLit(_), _ }, _ })) => [
           id,
           ...ids,
         ]
-      | _ => ids
+      | Some(
+          InfoExp(_) | InfoTyp(_) | InfoPat(_) | InfoTPat(_) | InfoDrv(_) |
+          InfoMod(_) |
+          InfoSig(_) |
+          InfoMPat(_) |
+          InfoLabel(_) |
+          Secondary(_),
+        )
+      | None => ids
       }
-    | _ => ids
+    | Some(_)
+    | None => ids
     };
   let infos =
     select(CachedStatics.Detail, ids, id =>

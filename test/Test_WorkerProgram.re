@@ -1358,10 +1358,103 @@ let same_deadline = () => {
     })
   );
 };
+/* A worker crash after Checked is delivered causes WorkerClient to retry the
+   request on a fresh worker (which has no previous answers) while discarding
+   the fresh worker's Checked. Both workers must still agree on the full
+   answer recorded under that request_id, or the next diff expands against
+   the wrong base. */
+let restart_after_checked_in_list = () => {
+  module Client = Web.WorkerClient;
+  let key = Test_Editing.act_exn(~root=Exp, ~statics=CachedStatics.empty);
+  let z1 = Test_Editing.parse_zipper("let a = 1 in [\n1,\n2¦\n]");
+  let z2 = key(z1, Insert(" "));
+  let z3 = key(z2, Test_Editing.move_point(~col=0, ()));
+  Loop.with_client((~receive) => {
+    let base = ref(None);
+    let last_statics = ref(CachedStatics.empty);
+    let ask = (~restart_mid=false, z) => {
+      let ed = Editor.Model.mk(~root=Exp, z);
+      let request_id = Client.new_request_id();
+      let q = {
+        ...PageReply.question(ed),
+        previous: Option.map(base^, ~f=fst),
+      };
+      let v = {
+        ...raw(MakeTerm.semantic_source(z)),
+        input: {
+          ...raw(MakeTerm.semantic_source(z)).input,
+          question: Some(q),
+        },
+      };
+      Client.request(
+        ~request_id,
+        ~on_checked=
+          (_, reply) => {
+            let reply = Option.value_exn(reply);
+            let full = Option.value_exn(PageReply.expand(base^, reply));
+            base := Some((request_id, full));
+            last_statics :=
+              PageReply.receive(
+                ~request_id,
+                full,
+                {
+                  ...CachedStatics.empty,
+                  requested: request_id,
+                },
+              );
+          },
+        ~on_result=(~value_answer as _, _) => (),
+        ~on_ack=_ => (),
+        ~on_stream=(_, _) => (),
+        ~on_timeout=_ => fail("timeout"),
+        [("", v)],
+      );
+      receive();
+      Loop.run_slice();
+      receive();
+      if (restart_mid) {
+        Loop.restart();
+      };
+      ignore(Loop.drain());
+      receive();
+    };
+    ask(z1);
+    ask(~restart_mid=true, z2);
+    ask(z3);
+    let expected =
+      CachedStatics.init(
+        ~settings=CoreSettings.on,
+        ~root=Exp,
+        ~stitch=Fn.id,
+        ~is_dynamic_term=false,
+        z3,
+      );
+    let id = Option.value_exn(Indicated.site(z3));
+    check(
+      bool,
+      "indicated info matches local check after restart",
+      true,
+      Option.equal(
+        (a, b) => Poly.compare(Info.cls_of(a), Info.cls_of(b)) == 0,
+        PageStatics.optional(
+          PageStatics.lookup(id, PageStatics.of_cache(expected)),
+        ),
+        PageStatics.optional(
+          PageStatics.lookup(id, PageStatics.of_cache(last_statics^)),
+        ),
+      ),
+    );
+  });
+};
 let tests = (
   "WorkerProgram",
   edit_law
   @ [
+    test_case(
+      "worker restart after Checked in a list keeps the diff base in sync",
+      `Quick,
+      restart_after_checked_in_list,
+    ),
     test_case(
       "a caret question keeps the evaluation deadline",
       `Quick,
