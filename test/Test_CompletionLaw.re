@@ -1841,18 +1841,6 @@ let unfinished_beside = () => {
   check_member("[[\n(\nlet=", "[[?]];\n(?);\nlet?=?");
 };
 
-/* A type still open on the second pass can change where the list
-   on the next line closes. Both readings must use that same context. */
-let molded_below = () =>
-  List.iter(["x=type T=(\nlet=[(1", "let a=type T=(\nlet b=[1,(2"], ~f=src =>
-    check(
-      list(string),
-      src,
-      [],
-      completion(~root=Mod, typed(~root=Mod, src)),
-    )
-  );
-
 /* A single unfinished line can need two separators. Their IDs
    must be distinct whichever boundary is discovered first. */
 let two_boundaries = () =>
@@ -1907,6 +1895,37 @@ let exact_preview = (~root, ~edit=?, text, expected) => {
     text,
     expected,
     Printer.of_segment(~holes="?", ~concave_holes="~", items.completed_seg),
+  );
+};
+
+/* A type left open above a list cannot give the list a type
+   slot. A whole read used to agree on the same misplaced closer. */
+let molded_below = () => {
+  let src = "x=type T=(\nlet=[(1";
+  check(
+    list(string),
+    src,
+    [],
+    completion(~root=Mod, typed(~root=Mod, src)),
+  );
+  exact_preview(
+    ~root=Mod,
+    "let a=type T=(\nlet b=[1,(2",
+    "let a=type T=(?)in?;\nlet b=[1,(2)]",
+  );
+};
+
+/* A continuing opener to the left of its member cannot swallow
+   the next member or a separator on the following line. */
+let continuing_opener = () => {
+  let preview = exact_preview(~root=Mod);
+  preview(
+    "module M={\n  let b=if x then 1 2\n(\n  let c=1\n}",
+    "module M={\n  let b=if x then 1 else2\n(?);\n  let c=1\n}",
+  );
+  preview(
+    "  let b=[1\n(\n  let c=1\n  let d=1",
+    "  let b=[1\n(?)];\n  let c=1~\n  let d=1",
   );
 };
 
@@ -2086,7 +2105,11 @@ let tests = (
     test_case("end between line breaks", `Quick, end_between_lines),
     test_case("end a member once", `Quick, unfinished_beside),
     test_case("several missing separators", `Quick, two_boundaries),
-    test_case("a type molds the member below", `Quick, molded_below),
+    test_case(
+      "a list below an open type still holds values",
+      `Quick,
+      molded_below,
+    ),
     test_case("a blank line ends a member", `Quick, blank_member_line),
     test_case(
       "a multiline closer after trailing comments",
@@ -2114,6 +2137,11 @@ let tests = (
       `Quick,
       reclaimed_equal,
     ),
-    test_case("a semicolon stops the following opener", `Quick, member_wall),
+    test_case("a loose in keeps both operands together", `Quick, member_wall),
+    test_case(
+      "a continuing opener stays inside its member",
+      `Quick,
+      continuing_opener,
+    ),
   ],
 );

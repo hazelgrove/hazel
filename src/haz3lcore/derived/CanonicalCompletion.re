@@ -2647,6 +2647,85 @@ and complete_segment_deep =
   let seg =
     phys_equal(taken, seg) ? seg : Segment.settle(~was=seg, taken, sort);
   let seg = recover_heads(~sort, seg);
+  /* A member boundary belongs to the original layout. Keep it
+     while its left side finishes, even if the next pass sees a
+     less indented opener. The next member starts in its own sort. */
+  let parts =
+    at_members(sort) && use_indent_heuristic && Option.is_none(only_tile)
+      ? MemberLines.member_parts(~line, ~sort, seg) : [];
+  let parts =
+    List.group(parts, ~break=((sg, next), _) =>
+      Option.exists(next, ~f=next =>
+        !takes_in_body(~next, sg, Segment.incomplete_tiles(sg))
+      )
+    );
+  switch (parts) {
+  | []
+  | [_] =>
+    complete_group(
+      ~closed,
+      ~use_indent_heuristic,
+      ~only_tile,
+      ~follows,
+      ~line,
+      ~cut,
+      ~sort,
+      seg,
+    )
+  | _ =>
+    let (_, results) =
+      List.fold_map(
+        parts,
+        ~init=(line, false),
+        ~f=((line, opened), group) => {
+          let sub = List.concat_map(group, ~f=fst);
+          let next = snd(List.last_exn(group));
+          let follows = Option.first_some(next, follows);
+          let local =
+            opened
+              ? Segment.regrout(
+                  bounds(~follows),
+                  Segment.remold(sub, sort),
+                )
+              : sub;
+          let r =
+            complete_segment_deep(
+              ~closed,
+              ~use_indent_heuristic,
+              ~only_tile,
+              ~follows,
+              ~line,
+              ~cut=true,
+              ~sort,
+              local,
+            );
+          ((MemberLines.line_after(~line, sub), true), r);
+        },
+      );
+    {
+      completed_seg:
+        Segment.regrout_top(
+          bounds(~follows),
+          List.concat_map(results, ~f=r => r.completed_seg),
+        ),
+      shard_records: List.concat_map(results, ~f=r => r.shard_records),
+      insertions: List.concat_map(results, ~f=r => r.insertions),
+    };
+  };
+}
+
+and complete_group =
+    (
+      ~closed,
+      ~use_indent_heuristic,
+      ~only_tile,
+      ~follows,
+      ~line,
+      ~cut,
+      ~sort,
+      seg: Segment.t,
+    )
+    : completion_result => {
   /* each child on the line of its tile, at [level]; a member list at its
      module's member level */
   let complete_children = (~level, t: Tile.t): list(completion_result) =>
@@ -3469,13 +3548,7 @@ let units_of =
             && (
               switch (next) {
               | Some(next) =>
-                let open_tiles = Segment.incomplete_tiles(seg);
-                /* Only one tile closes in each part on a pass. While
-                   another stays open it can still mold a bracket in
-                   the next unfinished member, even across the new ;. */
-                List.length(open_tiles) > 1
-                && damaged(us[j + 1])
-                || takes_in_body(~next, seg, open_tiles);
+                takes_in_body(~next, seg, Segment.incomplete_tiles(seg))
               | None => goes_on(us[j + 1])
               }
             )) {
@@ -3587,37 +3660,24 @@ and complete_members =
   | None => None
   }
 
-/* [item] after an unfinished form, which molded it into its slot. Completion
-   of the whole re-molds the level once its tiles are complete, and only then
-   ends the members whose slots are left open: an operator before a member may
-   first be read as one there */
+/* An earlier unfinished form may have molded this item in its
+   slot. Restore the sort before deciding where any closer goes.
+   The chips describe the change from the original pieces. */
 and complete_opened =
-    (~line, ~sort, ~follows, item: Segment.t): completion_result =>
-  if (List.is_empty(Segment.incomplete_tiles_deep(item))) {
-    remolded_item(~sort, ~follows, item)
-    |> Option.value(~default=item)
-    |> complete_item(~line, ~sort, ~follows);
-  } else {
-    let r = complete_item(~line, ~sort, ~follows, item);
-    switch (remolded(~sort, ~follows, r.completed_seg)) {
-    | None => r
-    | Some(seg) =>
-      let ended = complete_item_uncached(~line, ~sort, ~follows, seg);
-      let shard_records = r.shard_records @ ended.shard_records;
-      {
-        completed_seg: ended.completed_seg,
-        shard_records,
-        insertions:
-          List.is_empty(ended.shard_records)
-            ? r.insertions
-            : derive_insertions(
-                ~original=item,
-                ~records=shard_records,
-                ended.completed_seg,
-              ),
-      };
+    (~line, ~sort, ~follows, item: Segment.t): completion_result => {
+  switch (remolded_item(~sort, ~follows, item)) {
+  | None => complete_item(~line, ~sort, ~follows, item)
+  | Some(local) =>
+    let r = complete_item(~line, ~sort, ~follows, local);
+    let orig_ids = originals(item);
+    {
+      ...r,
+      completed_seg: restore_pieces(orig_ids, r.completed_seg),
+      insertions:
+        insertions_from(~orig_ids, ~records=r.shard_records, r.completed_seg),
     };
-  }
+  };
+}
 
 /* a level's slices completed one by one, each with what follows it. New grout
    at a slice's end is one too many where the next slice starts with its own.
@@ -3637,15 +3697,19 @@ and complete_slices =
         opened
           ? complete_opened(~line, ~sort, ~follows, seg)
           : complete_item(~line, ~sort, ~follows, seg);
+      let opened = opened || !List.is_empty(Segment.incomplete_tiles(seg));
+      /* After an open form the next unit will be remolded at a
+         fresh left edge. It cannot keep a leading separator. */
       let completed_seg =
         strip_edge_grout(
           ~previous=acc,
-          ~trailing=List.exists(List.take(rest, 1), ~f=starts_apart),
+          ~trailing=
+            !opened && List.exists(List.take(rest, 1), ~f=starts_apart),
           ~original=seg,
           r.completed_seg,
         );
       go(
-        ~opened=opened || !List.is_empty(Segment.incomplete_tiles(seg)),
+        ~opened,
         ~line=MemberLines.line_after(~line, seg),
         [
           {
