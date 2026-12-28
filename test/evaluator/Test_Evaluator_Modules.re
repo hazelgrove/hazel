@@ -713,6 +713,35 @@ let test_casts_through_unknown =
           "{ type T = { let x:Int; ? } }:{ type T = { let x:Int; let y:Bool } }",
           {|let m : ? = { type T = { let x : Int; ? } } in (m : { type T = { let x : Int; let y : Bool } })|},
         ),
+        /* A sibling blocks applications and extensions until the signature is read. */
+        (
+          "true:(abs a -> (x=a))(Int).x",
+          {|(({type F(a) = (x=a); let y = true} : ?) : {type F(a) = (x=a); let y : F(Int).x}).y|},
+        ),
+        (
+          "true:(abs a -> { type T = a })(Int).T",
+          {|(({type F(a) = {type T = a}; let y = true} : ?) : {type F(a) = {type T = a}; let y : F(Int).T}).y|},
+        ),
+        (
+          "true:((x=Int) ... ()).x",
+          {|(({type T = (x=Int); let y = true} : ?) : {type T = (x=Int); let y : (T ... ()).x}).y|},
+        ),
+        (
+          "true:(() ... (x=Int)).x",
+          {|(({type T = (x=Int); let y = true} : ?) : {type T = (x=Int); let y : (() ... T).x}).y|},
+        ),
+        (
+          "1",
+          {|(({type F(a) = (x=a); let y = 1} : ?) : {type F(a) = (x=a); let y : F(Int).x}).y|},
+        ),
+        (
+          "({ type F = abs a -> { type T = a }; type A = Bool; let y = 1 }:{ type F = abs a -> { type T = a }; type A = F(Int).T; let y:Int }).y",
+          {|(({type F(a) = {type T = a}; type A = Bool;let y=1} : ?) : {type F(a) = {type T = a}; type A = F(Int).T;let y:Int}).y|},
+        ),
+        (
+          "(true:(abs a -> (x=a))(Int).x, 1)",
+          {|(({type F(a) = (x=a); let y = (true, 1)} : ?) : {type F(a) = (x=a); let y : (F(Int).x, Int)}).y|},
+        ),
         /* A member keeps its cast, as an entry does. */
         ("true:Int", {|module M = { let x : Int = (true : ?) } in M.x|}),
       ],
@@ -837,6 +866,72 @@ let test_hole_items_through_unknown =
       ~f=((expected, program)) =>
       check_results(~expected, program)
     )
+  );
+
+/* An unknown part can be introduced by checking a program or by the
+   cast that follows it. The module in that part must wait either way. */
+let test_nested_modules_through_unknown =
+  test_case(
+    "A module in the unknown part of a type keeps its guard",
+    `Quick,
+    () => {
+      let waits = (~x, ~casts="", program) => {
+        check_results(
+          ~expected=
+            "({ let x = " ++ x ++ "; ? }:{ ? }" ++ casts ++ ":{ let x:Int }).x",
+          program,
+        );
+        let next = Int.to_string(Int.of_string(x) + 1);
+        check_results(
+          ~expected=next,
+          String.substr_replace_all(
+            program,
+            ~pattern="let x = " ++ x ++ "; ?",
+            ~with_="let x = " ++ x ++ "; let x = " ++ next,
+          ),
+        );
+      };
+      waits(
+        ~x="2",
+        ~casts=":{ let x:Int; ? }",
+        {|type Box = + B({ let x : Int; ? }) in let b : { let x : Int; ? } -> ? = B in case (b({ let x = 2; ? }) : Box) | B(p) => (p : { let x : Int }).x end|},
+      );
+      waits(
+        ~x="2",
+        ~casts=":{ let x:Int; ? }",
+        {|type Box = + B({ let x : Int; ? }) in let b : { let x : Int; ? } -> ? = fun m -> B(m) in case (b({ let x = 2; ? }) : Box) | B(p) => (p : { let x : Int }).x end|},
+      );
+      waits(
+        ~x="2",
+        {|let m : { let a : Int; ? } = { let a = 1; module P = { let x = 2; ? } } in (m.P : { let x : Int }).x|},
+      );
+      waits(
+        ~x="1",
+        {|let xs = [{ module Inner = { let x = 1; ? } }] in let ys = [1] in case xs @ ys | m :: _ => (m.Inner : { let x : Int }).x | [] => 0 end|},
+      );
+      waits(
+        ~x="1",
+        {|let t = (1, { module Inner = { let x = 1; ? } }) in let (_, m) : (String, ?) = t in (m.Inner : { let x : Int }).x|},
+      );
+      waits(
+        ~x="1",
+        {|let t : (a = Int, b = { module Inner : { let x : Int; ? } }) = (a = 1, b = { module Inner = { let x = 1; ? } }) in let u : (b = ?, a = Int) = t in (u.b.Inner : { let x : Int }).x|},
+      );
+      waits(
+        ~x="1",
+        {|type R = { module A : { module Inner : { let x : Int; ? } }; let self : () -> R } in let mk : () -> R = fun () -> { module A = { module Inner = { let x = 1; ? } }; let self = mk } in let f = fun (n : { module A : ?; let self : ? }) -> (n.A.Inner : { let x : Int }).x in f(mk())|},
+      );
+      /* A guard on p leaves the surrounding hole in place. */
+      check_results(
+        ~expected=
+          "(({ let p = { let x = 2 }; ?; let a = 1 }:{ ? }).p:{ let x:Int }).x",
+        {|let m : { let a : Int; ? } = { let a = 1; let p = { let x = 2 }; ? } in (m.p : { let x : Int }).x|},
+      );
+      check_results(
+        ~expected="2",
+        {|let m : { let a : Int; ? } = { let a = 1; let p = { ?; let x = 2 } } in (m.p : { let x : Int }).x|},
+      );
+    },
   );
 
 /* As the argument of a constructor a module goes through what it goes through
@@ -1334,6 +1429,7 @@ let tests = (
     test_hole_item_stays,
     test_casts_through_unknown,
     test_hole_items_through_unknown,
+    test_nested_modules_through_unknown,
     test_modules_in_sums,
     test_unknown_beside_modules_in_sums,
     test_functions_of_modules_through_unknown,

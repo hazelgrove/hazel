@@ -1317,6 +1317,11 @@ let module_depth: Typ.t => int = {
   go;
 };
 
+/* A cast guarding a member must not drop a hole in the surrounding
+   module. Its own signature need not mention that hole. */
+let keeping_items = items =>
+  Sig.has_hole_item(items) ? items : items @ [Sig.temp(EmptyHole)];
+
 /* [ty] with `{ ? }` for each module that is in [level] others, or in fewer if none
    is in it. Those around it are signatures of their members, of which nothing else
    is said, with a hole item, so that a cast to this type leaves their items. */
@@ -1341,14 +1346,7 @@ let without_modules = (): ((~level: int, Typ.t) => Typ.t) => {
                   item,
                 )
               );
-            Sig(
-              Closed(
-                ClosedSig.of_items(
-                  Sig.has_hole_item(items)
-                    ? items : items @ [Sig.temp(EmptyHole)],
-                ),
-              ),
-            )
+            Sig(Closed(ClosedSig.of_items(keeping_items(items))))
             |> Typ.temp;
           }
       /* Any other form has one only in its parts. */
@@ -1399,21 +1397,26 @@ let at_unknown =
         go(~ana, ty) |> Option.map(~f=ty => Arrow(ty_in, ty) |> Typ.temp)
       | (List(ty), List(ana)) =>
         go(~ana, ty) |> Option.map(~f=ty => List(ty) |> Typ.temp)
-      | (Prod(tys), Prod(anas))
-          when
-            List.length(tys) == List.length(anas)
-            && (
-              switch (
-                TupleEntry.line_up_all(
-                  List.map(tys, ~f=Typ.label_claim),
-                  List.map(anas, ~f=Typ.label_claim),
-                )
-              ) {
-              | Fit(_) => true
-              | MayFit(_)
-              | Misfit => false
-              }
-            ) =>
+      | (Prod(tys), Prod(anas)) when List.length(tys) == List.length(anas) =>
+        /* A cast can put named entries in another order. Pair them as it
+           does, keeping the guard in the order of the operand. */
+        let* anas =
+          switch (
+            TupleEntry.line_up_all(
+              List.map(tys, ~f=Typ.label_claim),
+              List.map(anas, ~f=Typ.label_claim),
+            )
+          ) {
+          | Fit(_) => Some(anas)
+          | MayFit(_) => None
+          | Misfit =>
+            TupleEntry.in_order_of_names(
+              ~place=Typ.label_claim,
+              ~entry=Typ.label_claim,
+              tys,
+              anas,
+            )
+          };
         let changed =
           List.map2_exn(tys, anas, ~f=(entry, ana) =>
             go(~ana=TupleEntry.value(ana), TupleEntry.value(entry))
@@ -1435,14 +1438,36 @@ let at_unknown =
           : None;
       | (Sig(s), Sig(ana)) =>
         let anas = Typ.sig_members(ana);
+        let has_hole = Sig.has_hole_item(Sig.items(ana));
         let items = Typ.resolved_items(s);
         let changed =
           Sig.map_values(items, ~f=(x, ty) =>
-            Option.bind(Sig.find_value(anas, x), ~f=ana => go(~ana, ty))
+            switch (Sig.find_value(anas, x)) {
+            | Some(ana) => go(~ana, ty)
+            | None => has_hole ? go(~ana=unknown, ty) : None
+            }
           );
         List.equal(phys_equal, items, changed)
           ? None
-          : Some(Sig(Closed(ClosedSig.of_items(changed))) |> Typ.temp);
+          : {
+            let items = has_hole ? keeping_items(changed) : changed;
+            Some(Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp);
+          };
+      /* Look into the definition once. A recursive occurrence stays a
+         variable, so even two recursive types cannot start a cycle. */
+      | (Rec(tp, body), _) =>
+        go_with(
+          ~visits=TypWalk.under(TPat.tyvars_of(tp), visits),
+          ~ana,
+          body,
+        )
+        |> Option.map(~f=body => Rec(tp, body) |> Typ.temp)
+      | (_, Rec(tp, body)) =>
+        go_with(
+          ~visits=TypWalk.under(TPat.tyvars_of(tp), visits),
+          ~ana=body,
+          ty,
+        )
       | (Poly(tp, ty), Poly(tp', ana)) =>
         switch (Typ.shared_binders(ctx, tp, ty, tp', ana)) {
         | Some((tp, ty, ana)) =>
@@ -1488,7 +1513,7 @@ let at_unknown =
         List.exists(changed, ~f=fst)
           ? Some(Sum(List.map(changed, ~f=snd)) |> Typ.temp) : None;
       /* Two types of any other forms do not show that a module goes where [ana] has
-         a `?`, and a module that does not must not wait: recursive types, and
+         a `?`, and a module that does not must not wait. This includes
          tuples whose entries are not lined up yet. */
       | _ => None
       };
@@ -1530,16 +1555,11 @@ let cast_unless_equal = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
     if (Typ.equal_up_to_aliases(ctx, ty, t)) {
       d;
     } else {
-      /* A failed meet (of list elements or branches) introduces `?`
-         only after the parts have been checked. Mark modules crossing it
-         here too, before substitution can expose one to the cast. */
+      /* A failed meet can introduce `?` after the parts have been
+         checked, also inside the type of a list or a tuple. */
       let operand =
-        switch (ty.term) {
-        | Unknown(Internal) =>
-          at_unknown(ctx, ~ana=ty, d, t)
-          |> Option.value_map(~default=d, ~f=snd)
-        | _ => d
-        };
+        at_unknown(ctx, ~ana=ty, d, t)
+        |> Option.value_map(~default=d, ~f=snd);
       IdTagged.elab_ascription(
         d,
         Asc(operand, Lazy.force(expanded)): Exp.term,

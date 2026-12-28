@@ -1763,6 +1763,11 @@ let kept_promises =
       "{ type u = a |> rec u -> a }",
       "{ let x = 1 let y = 2 }",
       ": { type t = 1 b ; let x : Int let y : Int }",
+      /* The `in` that is missing leaves the braces an expression's, and `rec`
+         takes them for a type. */
+      "type t = Int ; rec {",
+      "type t = Int ; poly x -> { a b",
+      "type = ; rec x -> { a ; b",
       /* An expression in a type or a pattern, where parentheses around a part
          of it would hold a type or a pattern */
       ": (a = if 1 then 2 else use x in 3)",
@@ -1774,6 +1779,11 @@ let kept_promises =
          typed. */
       ": rec  -> - [ a =  , b =  ]",
       ": debug  in ,",
+      /* A call in a type, or a sum's entry, whose `)` is still to be typed */
+      ": t(a, b",
+      ": t(u(a)",
+      ": (+ A)(b",
+      "type t = + A(b, c",
       /* The operand that a `-` lacks in a type is a type. */
       ": rec t -> A(Int) -",
       ": rec t -> A(Int) - x",

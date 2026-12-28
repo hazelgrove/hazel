@@ -218,15 +218,18 @@ type let_binding = {
   own_ty: Typ.t,
 };
 
-/* Of the members, by their items, that may be of the module's own type or of
-   the signature's where the two define a type differently: whether each is of
-   either. What is found on the first pass over a module goes for the modules in
-   it too, so that a second pass, for its errors, is the only other one over any
-   part, however deep (see binding_item). */
+/* The first pass finds each checked member's own type, including those
+   nested in it. A second pass to report errors may have a more precise
+   signature from outside, so compare the type again there, without running
+   another first pass at every level (see binding_item). */
+type trial = {
+  checked_ty: option(Typ.t),
+  fits: bool,
+};
 type settling =
   | Unsettled
-  | Trying(ref(Id.Map.t(bool)))
-  | Settled(Id.Map.t(bool));
+  | Trying(ref(Id.Map.t(trial)))
+  | Settled(Id.Map.t(trial));
 
 /* A binding completed once its scope is analyzed: see `let_finish`. */
 type let_finished = {
@@ -949,16 +952,19 @@ and uexp_to_info_map_core =
             casts,
           ),
         )
-      | None =>
-        switch (
-          at_unknown(ctx, ~ana, with_casts(program_term, casts), elab_syn_ty)
-        ) {
-        | Some((ty, casted)) => (
-            ty,
-            add_cast(_ => casted, program_term, casts),
-          )
-        | None => (elab_syn_ty, casts)
-        }
+      | None => (elab_syn_ty, casts)
+      };
+    /* Even a constructor refined by ana can say more than ana about
+       modules in its result. */
+    let (elab_syn_ty, casts) =
+      switch (
+        at_unknown(ctx, ~ana, with_casts(program_term, casts), elab_syn_ty)
+      ) {
+      | Some((ty, casted)) => (
+          ty,
+          add_cast(_ => casted, program_term, casts),
+        )
+      | None => (elab_syn_ty, casts)
       };
     let elab_term = with_casts(program_term, casts);
     let self_id = Exp.rep_id(user_term);
@@ -1451,7 +1457,16 @@ and uexp_to_info_map_core =
       | None => def_ty
       /* A disagreement on one name must still let the definition fill
          the parts the signature leaves open for the others. */
-      | Some(expected) => refined_where_consistent(ctx, def_ty, expected)
+      | Some(expected) =>
+        /* During a trial the cast to the incomplete outer signature can
+           forget what a nested module synthesized in its open parts. */
+        let inferred =
+          switch (settling) {
+          | Trying(_) => def.syn_ty
+          | Unsettled
+          | Settled(_) => def_ty
+          };
+        refined_where_consistent(ctx, inferred, expected);
       };
     let ctx_scope_at = ty => {
       let (p_scope, m_scope) = binder_infos(~ctx, ~ancestors, ~ana=ty, p);
@@ -4198,19 +4213,31 @@ and uexp_to_info_map_core =
             let as_ = as_ => expectation_of(expected_with(~as_, redefined));
             let of_either = as_(_ => Unknown(Internal) |> Typ.temp);
             let id = Mod.rep_id(item);
+            let fits_either =
+              Option.for_all(~f=own_ty => {
+                let fits =
+                  Option.for_all(~f=(e: ModuleHelpers.pat_expectation) =>
+                    Typ.is_consistent(ctx, e.ty, own_ty)
+                  );
+                fits(expectation) || fits(as_(Fn.id));
+              });
             let try_ = found => {
               let (b, m) = bind(~settling=Trying(found), of_either);
-              let fits =
-                Option.for_all(~f=(e: ModuleHelpers.pat_expectation) =>
-                  Typ.is_consistent(ctx, e.ty, b.own_ty)
+              let checked_ty = Option.some_if(b.is_checked, b.own_ty);
+              let fits = fits_either(checked_ty);
+              found :=
+                Id.Map.set(
+                  found^,
+                  ~key=id,
+                  ~data={
+                    checked_ty,
+                    fits,
+                  },
                 );
-              let is_of_either =
-                !b.is_checked || fits(expectation) || fits(as_(Fn.id));
-              found := Id.Map.set(found^, ~key=id, ~data=is_of_either);
               /* One of neither is for the others what it was declared as. */
               let ctx_scope =
                 switch (expectation) {
-                | Some({ ty, _ }) when !is_of_either => b.ctx_scope_at(ty)
+                | Some({ ty, _ }) when !fits => b.ctx_scope_at(ty)
                 | Some(_)
                 | None => b.ctx_scope
                 };
@@ -4225,7 +4252,8 @@ and uexp_to_info_map_core =
             let settle = found =>
               bind(
                 ~settling=Settled(found),
-                Id.Map.find_exn(found, id) ? of_either : expectation,
+                fits_either(Id.Map.find_exn(found, id).checked_ty)
+                  ? of_either : expectation,
               );
             switch (settling) {
             | Trying(found) => try_(found)
@@ -4234,7 +4262,7 @@ and uexp_to_info_map_core =
             | Unsettled =>
               let found = ref(Id.Map.empty);
               let tried = try_(found);
-              only_type || Id.Map.for_all(found^, ~f=Fn.id)
+              only_type || Id.Map.for_all(found^, ~f=t => t.fits)
                 ? tried : settle(found^);
             };
           };

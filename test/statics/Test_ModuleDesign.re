@@ -915,6 +915,17 @@ let type_members_that_differ = {
       ]),
     ),
     (
+      "a nested pair that fits neither once the outer type is known",
+      {|let m : { type T = Int; module M : { type U = Bool; let y : (T, U); let z : Bool } } =
+  { type T = String; module M = { type U = Float; let y = (true, 1.5); let (_, z) = y } } in m|},
+      Errors([
+        "1.5: Expecting type Bool but got inconsistent type Float",
+        differs(~at="Float", ~name="U", "Bool"),
+        differs(~at="String", "Int"),
+        "true: Expecting type Int but got inconsistent type Bool",
+      ]),
+    ),
+    (
       "another type by its name",
       m(~signature="type U = [T]; let y : U", "type U = [T]; let y = [true]"),
       Errors([differs("Int")]),
