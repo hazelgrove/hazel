@@ -1878,12 +1878,12 @@ let tests = (
         let duplicate_a: option(issue) =
           Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
         annotated_tree_test(
-          "(a=?) : (a=Int, a=String)",
+          "(?, ?) : (a=Int, a=String)",
           Typ.prod_entries([labeled("a", int()), labeled("a", string())]),
           FIError.(
             Exp.(
               asc(
-                tuple_entries([labeled("a", empty_hole())]),
+                tuple([empty_hole(), empty_hole()]),
                 Typ.(
                   prod_entries([
                     labeled(~label_ann=duplicate_a, "a", int()),
