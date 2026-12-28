@@ -2,6 +2,16 @@
 
 Read against `origin/try/2888-with-2695` at `8f0af62508`. The reference here is the same characters entered one at a time from an empty expression editor. A hole added by the editor is shown as □. Syntax errors and type errors need not mean a delimiter is missing.
 
+## A name vetoes a repair anywhere
+
+Type `let (x = y) = 1 in with`. Delete the closing parenthesis first, then the opening one. The text is now `let x = y = 1 in with`.
+
+* **Held** — `let (x = y) = 1 in with`. The second equals sign belongs to Let.
+* **Fresh keys** — `let x = (y = 1) in with`. The first belongs to Let.
+* **Inside finish** — read_finished takes the first one, and the settled candidate has the same molds as fresh typing. has_misplaced is false. **is_finished rejects the candidate**. Changing the last word to `2` in the initial program and doing the same deletions gets the fresh reading.
+
+Even `with` alone is Tok at Exp, with no outstanding shards, and fails is_finished. It is a name here. It occurs later in `matched_arrow`, `matched_prod` and `matched_sum` (language/grammar/FormId.re:248–250), and opens no form. So is_alone rejects it in every sort. The exemption for words that open somewhere covers `val` and `poly`, but misses words that only *continue* somewhere else. The test of whether a token is a stray must account for its legal uses at this place. A global spelling set cannot decide it.
+
 ## Reproduced failures
 
 Each row starts from an empty editor. Type the first column, then make the edit. I compared the actual token owners, not just the spelling printed with holes hidden. Several examples come from `HITS.md` on `finish/2888-judge` (a4ec38afea). The tests here additionally inspect the decision inside the reader.
@@ -62,3 +72,13 @@ There are three separate comparisons. `Settle.merging` can change the tokens. `R
 4. Matching labels reuse the old tile **including its sort**. `place_inside` and `next_sort` use that mold before anything is remolded. A projector is passed without advancing the place. `same_forms` compares recursively only tile ids, labels, shard indices and children. It ignores sort, family for equal labels, gaps, comments and projectors. Equality skips the candidate entirely. It is an optimization assuming the preceding local pass was enough. It does not establish equality of terms.
 5. A different candidate passes through `Segment.settle(~was=[])`. Here empty history means loaded code. `opens_as_typed` can retain a complete expression as a module member. `read_tokens` knows about enclosing cases, item boundaries and what the earlier pieces are waiting for. On a change it splits orphan shards, rescans, reassembles and continues past the first token reconsidered. During incremental settling there are additional shortcuts for known children, unchanged prefixes, an operand alone and previously settled pasted children.
 6. `is_finished` requires every tile to have as many shards as its label, recursively, and rejects Tok/TokInfix words owned by a multi-token form unless leading somewhere. It ignores holes and projectors. `has_misplaced` looks for an owned singleton of sort Any, even a compound operator. That veto applies **only if the old code fails is_finished**. The gate is asymmetric. It does not reject every Any operator and does not ask whether a program runs.
+
+## The proposed bound fails, even with nothing waiting
+
+1. Type `let (x=y)=1 in (b)`. Insert `[` immediately before `b`.
+2. Delete the `)` after `y`, then the `(` before `x`. At `let x=y=1 in ([b)` the unfinished bracket prevents a whole reading. The second `=` still belongs to Let.
+3. Backspace over `[`. The smallest enclosing pair is now `(b)`. Read it alone at Exp. It is complete and ends at the same `)`. There is no pending delimiter of Let after `in`.
+
+Replacing only the pair leaves **`let (x=y)=1 in (b)`**. The actual whole pass and fresh typing give **`let x=(y=1) in (b)`**. I observed the second `=` still on Let at entry to finish on this last key, the first on return, and the caret at offset 14 in both. The same happens on completing an `else` inside `(if a then b)` after the two earlier deletions.
+
+A local stopping rule would additionally need to know that no unresolved earlier edit is being held elsewhere. Even for the local read, a waiting stack matters. Paste `test c end ` just before the `test` in `hint a test b end`. Alone it is Test. In the whole, the same `test` and `end` complete HintedTest, and the original `test b end` becomes a separate Test. Matching the last delimiter alone does not certify ownership.
