@@ -162,8 +162,19 @@ let check_level =
       ),
       ...t.diffs,
     ];
+  /* A blank module may have only a cursor hole and trivia. Every
+     written token and projector belongs to an item. */
+  if (n == 0
+      && List.exists(lv.seg, ~f=p => !Segment.skip_secondary_and_grout(p))) {
+    diff("no item for the written program");
+  };
+  let items = S.keyed(lv);
+  if (!Segment.ptr_eq(lv.seg, Array.to_list(lv.pieces))
+      || !Segment.ptr_eq(lv.seg, List.concat_map(items, ~f=snd))) {
+    diff("joining the pieces did not recover the level");
+  };
   /* A new item cannot need a left operand from the previous item. */
-  List.iteri(S.keyed(lv), ~f=(k, (_, seg)) =>
+  List.iteri(items, ~f=(k, (_, seg)) =>
     if (k > 0
         && Segment.shape_affix(Right, seg, Nib.Shape.concave()) != Convex) {
       diff(Printf.sprintf("span %d needs a left operand", k));
@@ -228,6 +239,10 @@ let check_program =
     );
   };
   let top = S.top(~ends, ~root, seg);
+  if (!Segment.ptr_eq(top.seg, seg)
+      || !Segment.ptr_eq(List.concat(S.completion_slices(seg)), seg)) {
+    t.diffs = [name ++ ": missing or remade pieces", ...t.diffs];
+  };
   walk(top);
   /* an expression level cuts no worse than top_items: at its cuts only */
   if (!Sort.equal(root, Sort.Mod)) {
