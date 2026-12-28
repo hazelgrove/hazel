@@ -333,6 +333,12 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   | ListLit((vs, _)) => all(vs)
   /* A vacant slot is sampled on its own and in the argument tuple. */
   | Deferral(_) when probe => None
+  | Tuple([_, _, ..._] as es)
+      when
+        !List.exists(es, ~f=TupleEntry.label_unknown)
+        && List.exists(es, ~f=TupleEntry.is_explicit_nonlabel) =>
+    /* Only a singleton needs the explicit _ to remain a tuple. */
+    stuck()
   | Tuple(es) => fields(~vacancies=probe, es)
   /* Check the function and every supplied field. Only a callable
      value can wait for the remaining arguments. */

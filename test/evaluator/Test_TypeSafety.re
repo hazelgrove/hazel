@@ -1058,6 +1058,22 @@ let observations = () => {
     );
   expect_stop("the hole could supply b", true, omit("b"));
   expect_stop("the hole cannot supply another a", false, omit("a"));
+  let plain =
+    Grammar.Labeled(
+      IdTagged.IdTag.temp(),
+      Label.temp(ExplicitNonlabel),
+      hole,
+    );
+  expect_stop(
+    "the _ keeps a singleton a tuple",
+    true,
+    Exp.temp(Tuple([plain])),
+  );
+  expect_stop(
+    "a leftover explicit nonlabel",
+    false,
+    Exp.temp(Tuple([plain, Unlabeled(one)])),
+  );
   expect_stop("a wildcard needs no observation", false, bind(wild, hole));
   expect_stop("a literal needs an atom", true, bind(lit, hole));
   expect_stop(
