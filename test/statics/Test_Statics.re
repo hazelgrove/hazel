@@ -34,6 +34,7 @@ let tests =
     Test_Statics_TypeEquality.tests,
     Test_Statics_TypReference.tests,
     Test_Statics_ElabTypes.tests,
+    Test_Statics_Binders.tests,
     Test_Statics_EmbeddedTypes.tests,
     Test_Statics_FamilyMeet.tests,
     Test_Statics_RecursiveLabels.tests,

@@ -54,7 +54,6 @@ let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
 let inner_regrout: list(t) => list(t);
 let reassemble: t => t;
 let is_open_case: Piece.t => bool;
-let ends_item: Piece.t => bool;
 let place_inside:
   (~in_case: Lazy.t(bool), Tile.t, int) => Form.Expansion.place;
 let opens_as_typed: (Form.Expansion.place, Tile.t) => bool;
