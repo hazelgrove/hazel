@@ -1464,6 +1464,74 @@ let padding_token_right_and_bad_zoom = () => {
   });
 };
 
+/* RenameField closes on Enter when readonly, clears across CellStack
+   navigation, and hides when its editor is not selected. */
+let rename_lifecycle = () =>
+  with_slide("module M = { let x = 1 } in 2", (step, m, rows) => {
+    let body = Option.value_exn(List.hd_exn(rows).body);
+    let opened =
+      step(
+        m,
+        Page.Update.Editors(
+          Scratch(CellAction(MainEditor(RenameField(Open(None))))),
+        ),
+      );
+    let field = Option.value_exn(editor(opened).rename);
+    check(
+      bool,
+      "readonly rename popup opened",
+      true,
+      Option.is_none(field.site),
+    );
+    let submitted =
+      step(
+        opened,
+        Page.Update.Editors(
+          Scratch(
+            CellAction(MainEditor(RenameField(Submit(field, field.name)))),
+          ),
+        ),
+      );
+    check(
+      bool,
+      "Enter on readonly rename popup closes it",
+      true,
+      Option.is_none(editor(submitted).rename),
+    );
+    let zoomed = step(opened, act(Zoom(body)));
+    check(
+      bool,
+      "Zoom clears open rename field",
+      true,
+      Option.is_none(editor(zoomed).rename),
+    );
+    let unselected_html =
+      Web.CodeEditable.View.view(
+        ~globals=opened.current.globals,
+        ~signal=_ => Ui_effect.Ignore,
+        ~edit_mode=
+          Web.EditMode.Editable({
+            inject: _ => Ui_effect.Ignore,
+            escape: _ => Ui_effect.Ignore,
+            take_focus: _ => Ui_effect.Ignore,
+            focus: None,
+          }),
+        ~takes=_ => true,
+        ~lines=true,
+        ~shown=true,
+        ~dynamics=Language.Dynamics.Map.empty,
+        editor(opened),
+      )
+      |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+      |> Virtual_dom_test_helpers.Node_helpers.to_string_html;
+    check(
+      bool,
+      "unselected editor hides RenameField",
+      false,
+      String.is_substring(unselected_html, ~substring="rename-field"),
+    );
+  });
+
 /* Dismissing an assistant offer does not select a hidden brace. */
 let edge_offer = action =>
   with_slide("module M = {1} in 0", (step, m, rows) => {
@@ -3232,6 +3300,11 @@ let tests = (
       "Option+Right at padding, bad zoom, and OutlineControl buffer",
       `Quick,
       padding_token_right_and_bad_zoom,
+    ),
+    test_case(
+      "RenameField closes on readonly Enter, zoom, and unselected view",
+      `Quick,
+      rename_lifecycle,
     ),
     test_case(
       "clear and refill, including a one-member cell",

@@ -364,7 +364,11 @@ module Update = {
       })
     | RenameField(Submit(field, name)) =>
       switch (field.site) {
-      | None => Updated.return_quiet(model)
+      | None =>
+        Updated.return_quiet({
+          ...model,
+          rename: None,
+        })
       | Some(_) when String.equal(field.name, name) =>
         Updated.return_quiet({
           ...model,
@@ -1163,16 +1167,20 @@ module View = {
       @ [Node.div(~attrs=[Attr.classes(["overlays"])], overlays)]
       @ projectors
       @ refractors_model
-      @ Option.value_map(model.rename, ~default=[], ~f=field =>
-          [
-            RenameField.view(
-              ~inject=a => inject(RenameField(a)),
-              ~font_metrics=globals.live.font_metrics,
-              model.editor,
-              field,
-            ),
-          ]
-        );
+      @ (
+        selected
+          ? Option.value_map(model.rename, ~default=[], ~f=field =>
+              [
+                RenameField.view(
+                  ~inject=a => inject(RenameField(a)),
+                  ~font_metrics=globals.live.font_metrics,
+                  model.editor,
+                  field,
+                ),
+              ]
+            )
+          : []
+      );
     let code_view =
       CodeWithStatics.View.view(
         ~globals,

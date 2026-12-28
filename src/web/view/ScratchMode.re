@@ -1113,12 +1113,37 @@ module Update = {
       model |> Updated.return_quiet(~recalculate=true);
     | SwitchSlide(i) =>
       WorkerClient.cancel();
+      let scratchpads =
+        switch (List.nth(model.scratchpads, model.current)) {
+        | Some({ kind: Code(code), _ } as sp)
+            when Option.is_some(code.editor.editor.rename) =>
+          ListUtil.put_nth(
+            model.current,
+            {
+              ...sp,
+              kind:
+                Code({
+                  ...code,
+                  editor: {
+                    ...code.editor,
+                    editor: {
+                      ...code.editor.editor,
+                      rename: None,
+                    },
+                  },
+                }),
+            },
+            model.scratchpads,
+          )
+        | Some(_)
+        | None => model.scratchpads
+        };
       let* current = i |> Updated.return(~historic=false);
       Persist.hydrate_current(
         ~settings=settings.core,
         key_prefix(~is_documentation),
         {
-          ...model,
+          scratchpads,
           current,
         },
       );

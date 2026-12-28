@@ -182,10 +182,23 @@ module Update = {
     | ResetEditor(pos) =>
       let spec = Tutorial.main_editor_of_state(~selection=pos, model.spec);
       let new_editor = Editor.Model.mk(spec, ~root=Exp);
+      let cell = Tutorial.get_stitched(pos, model.cells);
       {
         ...model,
         editors:
           Tutorial.put_main_editor(~selection=pos, model.editors, new_editor),
+        cells:
+          Tutorial.put_stitched(
+            pos,
+            model.cells,
+            {
+              ...cell,
+              editor: {
+                ...cell.editor,
+                rename: None,
+              },
+            },
+          ),
       }
       |> Updated.return;
     | ResetTutorial =>
@@ -198,6 +211,18 @@ module Update = {
       {
         ...model,
         editors: new_editors,
+        cells:
+          Tutorial.map_stitched(
+            (_, c: CellEditor.Model.t) =>
+              {
+                ...c,
+                editor: {
+                  ...c.editor,
+                  rename: None,
+                },
+              },
+            model.cells,
+          ),
       }
       |> Updated.return;
     | Change_report_view =>

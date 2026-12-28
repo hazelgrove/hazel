@@ -138,15 +138,26 @@ module Mount =
       );
     let update = (~old_input as _, ~new_input as _, _, _) =>
       FloatingElement.update_all();
-    let destroy = (row, restore, _) => {
+    let destroy = (row, restore, box) => {
       restore^();
-      switch (
-        Option.bind(row, ~f=id =>
-          JsUtil.get_elem_by_id_opt(OutlineFollow.row_id(id))
-        )
-      ) {
-      | Some(el) => FocusEffect.focus_no_scroll(el)
-      | None => FocusEffect.schedule_cell()
+      /* Only restore focus when focus stayed in the rename popup (e.g.
+         Escape/Enter). Clicking elsewhere already moved focus via blur. */
+      let still_here =
+        switch (Js.Opt.to_option(Dom_html.document##.activeElement)) {
+        | None => true
+        | Some(el) =>
+          Js.to_bool(box##contains((el :> Js.t(Dom.node))))
+          || String.Caseless.equal(Js.to_string(el##.tagName), "BODY")
+        };
+      if (still_here) {
+        switch (
+          Option.bind(row, ~f=id =>
+            JsUtil.get_elem_by_id_opt(OutlineFollow.row_id(id))
+          )
+        ) {
+        | Some(el) => FocusEffect.focus_no_scroll(el)
+        | None => FocusEffect.schedule_cell()
+        };
       };
     };
   });
@@ -181,8 +192,13 @@ let view = (~inject, ~font_metrics, editor: Editor.t, field) => {
     | _ => Effect.Ignore
     };
   };
+  let anchor_key =
+    "rename-"
+    ++ Option.value_map(field.site, ~default="none", ~f=Id.to_string)
+    ++ "-"
+    ++ Option.value_map(field.row, ~default="code", ~f=Id.to_string);
   Node.div(
-    ~key="rename-anchor",
+    ~key=anchor_key,
     ~attrs=[
       Attr.class_("rename-anchor"),
       DecUtil.abs_style(~font_metrics, location),

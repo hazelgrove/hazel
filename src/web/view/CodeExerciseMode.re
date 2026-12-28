@@ -413,6 +413,7 @@ module Update = {
       let spec =
         CodeExercise.main_editor_of_state(~selection=pos, model.spec);
       let new_editor = Editor.Model.mk(spec, ~root=Exp);
+      let cell = CodeExercise.get_stitched(pos, model.cells);
       {
         ...model,
         editors:
@@ -420,6 +421,18 @@ module Update = {
             ~selection=pos,
             model.editors,
             new_editor,
+          ),
+        cells:
+          CodeExercise.put_stitched(
+            pos,
+            model.cells,
+            {
+              ...cell,
+              editor: {
+                ...cell.editor,
+                rename: None,
+              },
+            },
           ),
       }
       |> Updated.return;

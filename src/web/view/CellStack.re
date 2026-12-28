@@ -316,14 +316,39 @@ let on_pane: CodeEditable.Update.t => bool =
 let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
   open Updated;
   let stay = () => return_quiet((s, whole));
+  let clear_rename = (c: CellEditor.Model.t) =>
+    Option.is_none(c.editor.rename)
+      ? c
+      : {
+        ...c,
+        editor: {
+          ...c.editor,
+          rename: None,
+        },
+      };
   let focus = (s, whole) => {
+    let s = {
+      ...s,
+      panes:
+        List.map(s.panes, ~f=((i, p: CodeEditable.Model.t)) =>
+          (
+            i,
+            Option.is_none(p.rename)
+              ? p
+              : {
+                ...p,
+                rename: None,
+              },
+          )
+        ),
+    };
     FocusEffect.schedule_cell();
     /* Logged, or a replay would have no editor for the edits in it. */
     return_quiet(
       ~recalculate=true,
       ~scroll=Always,
       ~logged=true,
-      (s, whole),
+      (s, clear_rename(whole)),
     );
   };
   let move = id => {
