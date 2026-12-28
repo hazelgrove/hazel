@@ -4278,7 +4278,9 @@ and uexp_to_info_map_core =
                  member(
                    ~label,
                    entry,
-                   export(~siblings, b.ctx_scope, entry.typ),
+                   /* A later part of one pattern can use an earlier module
+                      of that same pattern, just as a later item can. */
+                   export(~siblings=with_these, b.ctx_scope, entry.typ),
                  )
                )
           );
