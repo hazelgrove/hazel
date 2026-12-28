@@ -309,7 +309,7 @@ let outcome = (text: string): outcome => {
 
 /* Texts: a term over the whole grammar, printed with only the parentheses it
    has, so that forms meet at every precedence, then changed at a few tokens,
-   and with gaps left out or added. Each token carries the gap after it. */
+   and with gaps left out or added. Each token carries the gap before it. */
 let print_loose = (e: AST.exp): string =>
   Conversion.Exp.of_menhir_ast(e)
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
@@ -325,39 +325,13 @@ let print_loose = (e: AST.exp): string =>
 let text_of = (tokens: list((string, string))): string =>
   String.concat(List.map(~f=((token, gap)) => token ++ gap, tokens));
 
-let strays =
-  List.concat_map(
-    ~f=String.split(~on=' '),
-    [
-      "( ) () [ ] [] { } {} , ; : :: -> . ... + - * / ** ! = | => @ @< > |>",
-      "< == +. -. && ++ ? ? ¿ ¿ ⧖ ⧖ ⧖ _ ^o^ $_$ ?_? x a' x1 A Ab1 Int Void",
-      "Unknown Internal 1 007 1_0 1. 1.5 1e3 true \"s\" \"a\nb\" \"a\\\" `l` `a-b` ^x ^^fold(",
-      "é Ćtr ^é ^Ć x\xc2\xa0y",
-      "let in type module theorem use fun fix forall poly abs rec typfun if then",
-      "else case end test hint eval proof_of proof_object undefined",
-    ],
-  );
-
 /* A full term, changed at up to two tokens. */
 let gen_changed_term = (~fuel=?, ()): QCheck.Gen.t(list(string)) => {
   open QCheck.Gen;
-  let change = tokens => {
-    let* at = int_bound(List.length(tokens));
-    let (before, after) = List.split_n(tokens, at);
-    let* stray = oneof_list(strays);
-    let+ kind = int_bound(3);
-    let rest = List.drop(after, 1);
-    switch (kind) {
-    | 0 => before @ rest
-    | 1 => before @ [stray, ...rest]
-    | _ => before @ [stray, ...after]
-    };
-  };
-  let rec changes = (n, tokens) =>
-    n == 0 ? pure(tokens) : change(tokens) >>= changes(n - 1);
   let* term = AST.gen_exp_full(~size=4, ~fuel?, ());
-  let* n = oneof_weighted([(2, pure(0)), (3, pure(1)), (1, pure(2))]);
-  changes(n, tokens_of(print_loose(term)));
+  let+ seed = int_bound(1000);
+  Mistyped.change(~loose=true, seed, _ => print_loose(term))
+  |> List.map(~f=(t: FastParse.tok) => t.text);
 };
 
 /* A chain of operands and operators of one sort, with no parentheses around
@@ -652,13 +626,18 @@ let found = [
     ["type A ( ) = ? in 9", "typfun A ( ) -> x", "type A() = ? in 9"],
   ),
   (
-    "an applied variant after a leading plus",
+    "an applied variant in a sum after a leading plus",
     [
       "type t = + A(Int) + B -> C in 1",
       "type t = + A(Int) + B ... C in 1",
       "type t = + A(Int) + B.c in 1",
       "type t = + A(Int, Bool) + B -> C in 1",
       "type t = + A(_=Int) + B -> C in 1",
+    ],
+  ),
+  (
+    "a single variant after a leading plus",
+    [
       "type t = + A(Int) -> B in 1",
       "type t = + A(Int) ... B in 1",
       "type t = + A(Int).b in 1",

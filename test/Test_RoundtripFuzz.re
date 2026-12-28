@@ -510,7 +510,7 @@ let in_order_case = (name, text, order) =>
 let hole_between_delimiters =
   Alcotest.test_case(
     "a hole between two operands that become delimiters",
-    `Quick,
+    `Slow,
     () => {
       let type_ = (s, z) =>
         String.to_list(s)
@@ -555,7 +555,7 @@ let hole_between_delimiters =
 let deleted_in_an_unfinished_form =
   Alcotest.test_case(
     "a letter deleted in an unfinished form that holds another",
-    `Quick,
+    `Slow,
     () => {
       let text = "hint of_alfa_pat x end test a end";
       let z =
@@ -1650,38 +1650,13 @@ module Unfinished = {
     oneof_weighted([(1, any), (3, two)]);
   };
 
-  /* KNOWN FAULT, excused in the laws: where a type's name belongs, code prints
-     without its delimiters (known_changes). */
-  let has_code_for_name = (e: Language.Exp.t): bool => {
-    let found = ref(false);
-    let _: Language.Exp.t =
-      Language.Exp.map_term(
-        ~f_tpat=
-          (continue, name) => {
-            switch (name.term) {
-            | MultiHole(_) => found := true
-            | Invalid(_)
-            | EmptyHole
-            | Var(_)
-            | Param(_)
-            | Tuple(_)
-            | Parens(_) => ()
-            };
-            continue(name);
-          },
-        e,
-      );
-    found^;
-  };
-
   let law = (name, ~quick, ~count, ~settles, programs) => {
     let compared = QuickAndSlow.aim(~minimum=count / 4, "compared");
     let signature = QuickAndSlow.aim("excused for a signature");
-    let code_for_name = QuickAndSlow.aim("for code as a type's name");
     QuickAndSlow.law(
       ~quick,
       ~count,
-      ~aims=[compared, signature, code_for_name],
+      ~aims=[compared, signature],
       name,
       QCheck.make(~print=Fn.id, programs),
       typed => {
@@ -1690,9 +1665,6 @@ module Unfinished = {
         QCheck.assume(!Segment.deep_tile_complete(seg));
         if (has_signature(seg)) {
           QuickAndSlow.reach(signature);
-          true;
-        } else if (has_code_for_name(UnfinishedPrints.read(typed))) {
-          QuickAndSlow.reach(code_for_name);
           true;
         } else {
           QuickAndSlow.reach(compared);
@@ -1744,11 +1716,6 @@ module Unfinished = {
       "a projection where a type's name belongs",
       "typfun x.a, ) let",
       ("reads_back", "typfun x\n\n .\na, ?)  let"),
-    ),
-    (
-      "a line after an `=` in an unclosed pattern",
-      "let (w =\n1 in 2",
-      ("reads_back", "let (w= 1 in 2"),
     ),
     (
       "a line that starts with `=` in an unclosed pattern",

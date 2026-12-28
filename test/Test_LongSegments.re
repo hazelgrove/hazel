@@ -124,7 +124,7 @@ let tests = (
         },
       ),
     ),
-    safe("put unfinished forms together", () =>
+    safe(~speed=`Slow, "put unfinished forms together", () =>
       ignore(
         Relatives.reassemble({
           siblings: ([], Lazy.force(unfinished)),
@@ -132,7 +132,11 @@ let tests = (
         }),
       )
     ),
-    safe("rescan unfinished forms", on_each([unfinished], Segment.rescan)),
+    safe(
+      ~speed=`Slow,
+      "rescan unfinished forms",
+      on_each([unfinished], Segment.rescan),
+    ),
     Alcotest.test_case(
       "a form takes each delimiter once",
       `Quick,

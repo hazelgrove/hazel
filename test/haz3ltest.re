@@ -82,6 +82,7 @@ let suites =
     @ [Test_ModulePrinting.tests]
     @ [Test_Parentheses.tests]
     @ [Test_TyVar.tests]
+    @ Test_ReadBack.tests
     @ Test_Typ.tests
     @ Test_TypForms.tests
     @ Test_Statics.tests

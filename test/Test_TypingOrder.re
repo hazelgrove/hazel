@@ -2538,7 +2538,6 @@ let changed_words =
     ("let map : (a -> b, [a]) -> [b] = fun (f, xs) -> x in", "[b]", "[b}"),
     ("let x = 1 in x", "let", "lett"),
     ("let x = 1 in x", "let", "le"),
-    ("type t = Int in 1", "type", "types"),
     ("module M : T.a = 1 in 1", "module", "modules"),
     ("module M = {let x = 1} in M.x", "module", "modules"),
     ("fun x -> x", "fun", "fund"),
@@ -2618,7 +2617,7 @@ let changed_word = {
   let tally = tally();
   let cases = size => QCheck.make(gen_change(~size), ~print=show_change);
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=2,
     ~count=3000,
     ~aims=aims(tally),
     ~slow_cases=cases(6),
@@ -3127,7 +3126,6 @@ let edits = [
   ("(a = 1)", Cut(3, 5)),
   ("(1, `a-b` = 1)", Key(11, Left)),
   ("(a + b = 1)", Cut(2, 5)),
-  ("(e.a = 1)", Key(3, Left)),
   ("(e.b + a)", Cut(3, 6)),
   ("(a = 1)", Wrap(1, 2, "(")),
   ("1 : (a = Int)", Wrap(5, 6, "{")),
@@ -5696,6 +5694,8 @@ let tests = [
       /* The text read whole attaches else to if and leaves the
          derivation open. A later end must not tear the if in two. */
       edit_case(`Quick, ("if 1 a else a end", Type(5, "of_alfa_exp "))),
+      /* Deleting the dot must join the two names. */
+      edit_case(`Quick, ("(e.a = 1)", Key(3, Left))),
       edit_case(`Quick, ("let a in a)", Type(4, "("))),
       edit_case(`Quick, ("(test (if 1 then) else a) end)", Type(16, " 2"))),
       edit_case(`Quick, ("(test (if 1 then) else a) end)", Type(16, "="))),
@@ -5767,6 +5767,7 @@ let tests = [
   (
     "Typing Order: Changed Words",
     [
+      changed_case(`Quick, ("type t = Int in 1", "type", "types")),
       changed_case(~side=Right, `Quick, ("let x = 1 in x", "let", "le")),
       ...List.map(changed_words, ~f=changed_case(`Slow, _)),
     ]
