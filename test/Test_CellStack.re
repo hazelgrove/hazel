@@ -3238,6 +3238,66 @@ let activate = () =>
     click("Zoom into M", true);
   });
 
+/* Read the same mounted outline before, during and after the offer. */
+let outline_names = (control, m: History.Model.t) => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let globals = m.current.globals;
+  Web.OutlineControl.view(
+    ~globals={
+      ...globals,
+      settings: {
+        ...globals.settings,
+        outline_visible: Some(true),
+      },
+    },
+    ~problems=
+      Haz3lcore.ProblemCollection.{
+        checking: None,
+        groups: [],
+        counts: [],
+      },
+    ~zoom=_ => Ui_effect.Ignore,
+    ~open_cell=_ => Ui_effect.Ignore,
+    ~edit=_ => Ui_effect.Ignore,
+    ~toggle=_ => Ui_effect.Ignore,
+    U.scratchpad_of(m).editor,
+    control,
+  )
+  |> H.unsafe_convert_exn
+  |> H.select(~selector=".outline-name")
+  |> List.map(~f=n => String.strip(H.inner_text(n)));
+};
+
+/* An offered binding becomes a row only on acceptance. */
+let offered_rows = () =>
+  with_slide("let x = 1 in 0", (step, m, _) => {
+    let panel = lazy(Web.OutlineControl.create(~folded=[], ()));
+    let key = (m, a) => step(m, Page.Update.Globals(ActiveEditor(a)));
+    let at = key(m, Move(Start));
+    let original = outline_names(panel, at);
+    check(list(string), "original rows", ["x", "result"], original);
+    let offered = key(at, Buffer(Set(LLM("let y = 2 in "))));
+    check(
+      bool,
+      "live suggestion",
+      true,
+      Selection.non_empty_parsed_buffer(zipper(offered).selection),
+    );
+    check(list(string), "pending", original, outline_names(panel, offered));
+    let accepted = key(offered, Buffer(Accept));
+    let names = outline_names(panel, accepted);
+    check(list(string), "accepted", ["y", "x", "result"], names);
+    check(
+      list(string),
+      "cold",
+      names,
+      outline_names(
+        lazy(Web.OutlineControl.create(~folded=[], ())),
+        accepted,
+      ),
+    );
+  });
+
 let tests = (
   "Cell stack",
   [
@@ -3258,6 +3318,7 @@ let tests = (
       `Quick,
       comment_range,
     ),
+    test_case("a pending offer is not an outline edit", `Quick, offered_rows),
     test_case("the assistant's edits keep the zoom", `Quick, assistant),
     test_case("an edit outside the zoom", `Quick, edit_outside),
     test_case(

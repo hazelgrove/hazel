@@ -596,6 +596,38 @@ let leave_offer = () => {
   );
 };
 
+/* A proposed binding at a cell cut changes no cell id. Joining keeps
+   the offer selected and leaving the active cell dismisses it. */
+let offer_no_split = () => {
+  let src = "let x = 1 in 0";
+  let divide = z => Program.divide(~root=Exp, Program.whole(z));
+  let initial = Zipper.unzip(CorpusUtil.seg_of(src));
+  let first = List.hd_exn(Program.cells(divide(initial)));
+  let at =
+    Option.value_exn(Move.jump_to_side_of_id(Right, initial, first.id));
+  let ids = p => List.map(Program.cells(p), ~f=c => Id.to_string(c.id));
+  let shown = perform(~root=Exp, at, Buffer(Set(LLM("let y = 2 in "))));
+  let p = divide(shown);
+  Alcotest.(check(bool))(
+    "parsed offer",
+    true,
+    Selection.non_empty_parsed_buffer(shown.selection),
+  );
+  Alcotest.(check(list(string)))("same ids", ids(divide(at)), ids(p));
+  Alcotest.(check(bool))(
+    "same offer after joining",
+    true,
+    Poly.equal(shown, Program.join(p)),
+  );
+  let other = List.last_exn(Program.cells(p));
+  let away = Option.value_exn(Program.place(other, p));
+  Alcotest.(check(string))(
+    "no acceptance on leaving",
+    src,
+    Printer.of_segment(Zipper.zip(away)),
+  );
+};
+
 /* The cell and the outline must agree on which row edits a whole item. */
 let test_as_operand = () =>
   List.iter([Sort.Exp, Mod], ~f=root =>
@@ -631,6 +663,11 @@ let tests = (
       "a suggestion stays out of the other cell",
       `Quick,
       leave_offer,
+    ),
+    Alcotest.test_case(
+      "a suggested binding leaves the cell ids alone",
+      `Quick,
+      offer_no_split,
     ),
     Alcotest.test_case(
       "statement starting with a test shares its outline id",
