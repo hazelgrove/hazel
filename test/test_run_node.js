@@ -41,6 +41,8 @@ const STAND_IN = `
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     }
   }
+  if (env.HAZEL_LAW_REPORT && env.MISS_LAWS !== String(i))
+    fs.writeFileSync(env.HAZEL_LAW_REPORT, '[]');
   const skipAll = env.SKIP_ALL
     ? Object.fromEntries([...Array(23).keys()].map((c) => [c, '<skipped></skipped>']))
     : null;
@@ -141,7 +143,9 @@ test('a crashed shard fails the run and the others are still reported', () => {
   assert.equal(status, 1);
   assert.match(stderr, /leaving out .*1\.xml/);
   assert.equal(testcases(xml).filter((c) => c.includes('classname="S"')).length, 17);
-  assert.deepEqual(shardFiles(cwd), ['0.log', '0.xml', '1.log', '2.log', '2.xml', '3.log', '3.xml']);
+  assert.deepEqual(shardFiles(cwd), [
+    '0.laws', '0.log', '0.xml', '1.log', '2.laws', '2.log', '2.xml', '3.laws', '3.log', '3.xml',
+  ]);
 });
 
 // The entries for shards without a complete report. extended-tests.yml files an
@@ -195,7 +199,7 @@ test('a shard that a signal ends under perf fails and prints its log', () => {
     PATH: `${bin}:${process.env.PATH}`,
   });
   assert.equal(status, 1);
-  assert.deepEqual(shardFiles(cwd), ['0.log', '0.perf', '0.xml', '1.log', '1.perf']);
+  assert.deepEqual(shardFiles(cwd), ['0.laws', '0.log', '0.perf', '0.xml', '1.log', '1.perf']);
   assert.match(stdout, /^===== shard 1\/2 =====\nargs .* shard 1 2$/m);
   assert.match(stdout, /^1 of 2 shards failed: 1$/m);
   assert.equal(missingEntries(xml).length, 1);
@@ -239,6 +243,7 @@ test('a report that is cut short gets an entry', () => {
   // characters replaced.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-&\x01\x1b'));
   const { xml } = run({ HAZEL_TEST_SHARDS: '1' });
+  fs.writeFileSync(path.join(dir, '0.laws'), '[]');
   fs.writeFileSync(path.join(dir, '0.xml'), xml);
   fs.writeFileSync(path.join(dir, '1.xml'), xml.slice(0, -30));
   const out = path.join(dir, 'junit.xml');
@@ -330,7 +335,7 @@ test('under dune, logs are kept outside the build context', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-'));
   const INSIDE_DUNE = path.join(root, '_build/default');
   assert.equal(run({ INSIDE_DUNE, HAZEL_TEST_SHARDS: '2' }).status, 0);
-  assert.deepEqual(shardFiles(root), ['0.log', '0.xml', '1.log', '1.xml']);
+  assert.deepEqual(shardFiles(root), ['0.laws', '0.log', '0.xml', '1.laws', '1.log', '1.xml']);
 });
 
 // Dune reuses a rule's last success unless a dependency changed, and it takes
@@ -516,6 +521,7 @@ test('the merger removes an earlier report when no test ran', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'run-node-test-'));
   const out = path.join(dir, 'junit.xml');
   fs.writeFileSync(out, 'stale');
+  fs.writeFileSync(path.join(dir, '0.laws'), '[]');
   fs.writeFileSync(path.join(dir, '0.xml'),
     run({ SKIP_ALL: '1', HAZEL_TEST_SHARDS: '1' }).xml);
   const { status } = spawnSync(process.execPath,
@@ -539,6 +545,89 @@ const built = (js) =>
   ({ skip: !(js && REAL_IDB_STUB) && 'run through dune for this' });
 const real = built(REAL_TEST_JS);
 const runner = built(RUNNER_STANDIN_JS);
+// Uneven parts and rejected draws. The same law runs in one process, on
+// fewer shards than parts, or with a part to itself.
+function runLaw(shards, mode = '0', args = [], env = {}) {
+  return run({
+    TEST_JS: path.resolve(RUNNER_STANDIN_JS),
+    IDB_STUB: path.resolve(REAL_IDB_STUB),
+    STANDIN_LAW: mode,
+    HAZEL_TEST_SHARDS: String(shards),
+    QCHECK_SEED: '2468',
+    QCHECK_LONG: '0',
+    QCHECK_LONG_FACTOR: '1',
+    ...env,
+  }, args);
+}
+
+test('a shard without its law counts leaves an incomplete report', () => {
+  const { status, stderr, xml } = run({ MISS_LAWS: '1', HAZEL_TEST_SHARDS: '2' });
+  assert.equal(status, 1);
+  assert.match(stderr, /1\.laws/);
+  assert.equal(missingEntries(xml).length, 1);
+});
+
+test('a law counts attempts and hits once across all its parts', runner, () => {
+  // At this seed one part has only 2 even in 6 tries. The full 7 of
+  // 15 meets the minimum of 4 in 10.
+  for (const [env, minimum, accepted] of [
+    [{}, '4', 10],
+    [{ QCHECK_LONG: '1', QCHECK_LONG_FACTOR: '3' }, '2', 30],
+  ]) {
+    const one = runLaw(1, minimum, [], env);
+    assert.equal(one.status, 0, one.stdout);
+    const lines = one.stdout.match(/^Law: .+$/gm);
+    assert.equal(lines.length, 1);
+    assert.ok(lines[0].includes(`, ${accepted} accepted, `));
+    for (const shards of [2, 3]) {
+      const { stdout, status, xml } = runLaw(shards, minimum, [], env);
+      assert.equal(status, 0, stdout);
+      assert.deepEqual(stdout.match(/^Law: .+$/gm), lines);
+      assert.equal(parse(xml).counts.tests, 4);
+    }
+  }
+});
+
+test('two slow laws sharing a name and counter keep separate totals', runner, () => {
+  for (const shards of [1, 2, 5]) {
+    const { status, stdout, xml } = runLaw(shards, 'twice');
+    assert.equal(status, 0, stdout);
+    assert.equal(parse(xml).counts.tests, 7);
+    assert.deepEqual(stdout.match(/^Law: .+$/gm).sort(), [
+      'Law: another law: 11 tried, 11 hit',
+      'Law: another law: 13 tried, 13 hit',
+    ]);
+  }
+});
+
+test('a missed minimum fails the whole law and names its range', runner, () => {
+  for (const shards of [1, 2]) {
+    const { status, stdout, stderr, xml } = runLaw(shards, '5');
+    assert.equal(status, 1);
+    assert.match(stdout + stderr, /7 of 15 even, expected at least 5 in 10/);
+    assert.match(stdout + stderr, /run_tests test '\^Laws\$' 1-3/);
+    const { failures, errors } = parse(xml).counts;
+    assert.equal(failures + errors, 1);
+  }
+  const replay = runLaw(1, '5', ['test', '^Laws$', '1-3']);
+  assert.equal(replay.status, 1);
+  assert.match(replay.stdout, /7 of 15 even, expected at least 5 in 10/);
+  assert.equal(runLaw(1, '5', ['test', '^Laws$', '3']).status, 0);
+});
+
+test('a failed part runs again alone at the original suite index', runner, () => {
+  const failed = runLaw(1, 'break', [], { HAZEL_TEST_SHARD: '3/4' });
+  assert.equal(failed.status, 1);
+  assert.match(failed.stdout, /QCHECK_SEED='2468'.*run_tests test '\^Laws\$' 3/);
+  const replay = runLaw(1, 'break', ['test', '^Laws$', '3']);
+  assert.equal(replay.status, 1);
+  const counterexample = result => result.xml.match(/cases: (\d+)/)[1];
+  assert.equal(counterexample(failed), counterexample(replay));
+  const anotherPart = runLaw(1, 'break', ['test', '^Laws$', '2']);
+  assert.notEqual(counterexample(failed), counterexample(anotherPart));
+  const anotherSeed = runLaw(1, 'break', ['test', '^Laws$', '3'], { QCHECK_SEED: '2469' });
+  assert.notEqual(counterexample(failed), counterexample(anotherSeed));
+});
 
 function runProgram(js, args, env = {}) {
   // Four directories down, so no test finds the repository's files from here.
@@ -665,7 +754,6 @@ test('a failing test fails haz3ltest, run as a shard', real, () => {
   const { stdout, xml } = expectStatus(
     1, ['test', '^BrowserCheck$'], { HAZEL_TEST_SHARD: '0/2' }, REAL_TEST_JS);
   assert.equal(stdout.match(/\btests? run\./g).length, 1, stdout);
-  // Only a shard says how to rerun its failures.
   assert.match(stdout, /run_tests test '\^BrowserCheck\$'/);
   const { failures, errors } = parse(xml).counts;
   assert.ok(failures + errors > 0, 'no BrowserCheck test failed');
