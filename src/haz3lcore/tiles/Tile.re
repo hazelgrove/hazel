@@ -80,9 +80,10 @@ let is_multidelimiter = (t: t): bool => arity(t) > 1;
 
 /* let/type/module/theorem/filter forms */
 let ends_with_in = (t: t): bool =>
-  switch (label(t) |> List.rev) {
-  | ["in", ..._] => true
-  | _ => false
+  switch (t.form) {
+  | Compound(fam) => Form.ends_with_in_family(fam)
+  | Tok(tok)
+  | TokInfix(tok) => String.equal(tok, "in")
   };
 
 /* case/test/hint-test/proof/of_* operand forms */
@@ -148,9 +149,16 @@ let open_member_name = (t: t) =>
   && Form.is_member_label(label(t));
 
 let nibs = (t: t) => {
-  let (l, _) = Mold.nibs(~index=l_shard(t), mold(t));
-  let (_, r) = Mold.nibs(~index=r_shard(t), mold(t));
-  (l, r);
+  let m = mold(t);
+  let l_idx = l_shard(t);
+  let r_idx = r_shard(t);
+  if (l_idx == 0 && r_idx == List.length(m.in_)) {
+    m.nibs;
+  } else {
+    let (l, _) = Mold.nibs(~index=l_idx, m);
+    let (_, r) = Mold.nibs(~index=r_idx, m);
+    (l, r);
+  };
 };
 
 let shapes = (t: t) => {

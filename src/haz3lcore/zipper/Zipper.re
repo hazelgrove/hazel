@@ -139,13 +139,19 @@ let window_bound =
    affix, bounded by the level-edge concave as in the global pass */
 let split_window =
     (~dirty: Id.Set.t, ps: list(Piece.t)): (list(Piece.t), list(Piece.t)) => {
-  let in_dirty = p => Id.Set.mem(dirty, Piece.id(p));
-  let (_, last_dirty) =
-    List.fold_left(
-      ~f=((i, last), p) => (i + 1, in_dirty(p) ? i : last),
-      ~init=(0, (-1)),
-      ps,
-    );
+  let last_dirty =
+    if (Id.Set.is_empty(dirty)) {
+      (-1);
+    } else {
+      let in_dirty = p => Id.Set.mem(dirty, Piece.id(p));
+      snd(
+        List.fold_left(
+          ~f=((i, last), p) => (i + 1, in_dirty(p) ? i : last),
+          ~init=(0, (-1)),
+          ps,
+        ),
+      );
+    };
   let rec take = (i, mini, rest) =>
     switch (rest) {
     | [] => (List.rev(mini), [])
@@ -388,10 +394,17 @@ let mk_remainder_piece = (tok: Token.t): Piece.t =>
   };
 
 let destroy_selection = (z: t): t =>
-  unselect({
-    ...z,
-    selection: Selection.empty,
-  });
+  if (Selection.is_empty(z.selection)) {
+    {
+      ...z,
+      selection: Selection.empty,
+    };
+  } else {
+    unselect({
+      ...z,
+      selection: Selection.empty,
+    });
+  };
 
 /* A copy of z with a fresh id for every piece, for content that will live
    alongside the original (ids must be unique across a slide's editors).

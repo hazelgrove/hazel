@@ -59,6 +59,7 @@ let is_member_label: FormLabel.t => bool;
 let remembered_tokens: unit => int;
 let base_molds: FormLabel.t => list(Mold.t);
 let arity_of_family: family => int;
+let ends_with_in_family: family => bool;
 let defs_of: family => list(def);
 let mold_of: (t, Sort.t) => Mold.t;
 let is_compound: (FormLabel.t, Sort.t) => bool;

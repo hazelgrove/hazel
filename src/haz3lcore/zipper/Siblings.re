@@ -77,12 +77,26 @@ let reassemble = Tuple2.map(~f=Segment.reassemble);
  * first so each shard can be matched independently. None if nothing was
  * converted: reassembling would only undo the split. */
 let rescan = ((pre, suf): t): option(t) => {
-  let pre = Segment.presplit_orphans(pre);
-  let suf = Segment.presplit_orphans(suf);
-  let split = pre @ suf;
-  let combined = Segment.rescan(split);
-  phys_equal(combined, split)
-    ? None : Some(ListUtil.split_n(List.length(pre), combined));
+  let has_incomplete = seg =>
+    List.exists(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile(t) => !Tile.is_complete(t)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => false,
+    );
+  if (!has_incomplete(pre) && !has_incomplete(suf)) {
+    None;
+  } else {
+    let pre = Segment.presplit_orphans(pre);
+    let suf = Segment.presplit_orphans(suf);
+    let split = pre @ suf;
+    let combined = Segment.rescan(split);
+    phys_equal(combined, split)
+      ? None : Some(ListUtil.split_n(List.length(pre), combined));
+  };
 };
 
 let regrout =

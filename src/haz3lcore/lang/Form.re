@@ -1082,6 +1082,18 @@ let arity_of_family = (fam: family): int => family_arity_tbl[family_index(
                                                                 fam,
                                                               )];
 
+let family_ends_with_in_tbl: array(bool) = {
+  let arr = Array.create(~len=family_count, false);
+  List.iter(all_of_family, ~f=f =>
+    arr[family_index(f)] =
+      Option.equal(String.equal, List.last(label_of_family(f)), Some("in"))
+  );
+  arr;
+};
+let ends_with_in_family = (fam: family): bool => family_ends_with_in_tbl[family_index(
+                                                                    fam,
+                                                                    )];
+
 let defs_tbl: array(list(def)) = {
   let arr = Array.create(~len=family_count, []);
   List.iter(all_of_family, ~f=f => arr[family_index(f)] = defs_of_rows(f));

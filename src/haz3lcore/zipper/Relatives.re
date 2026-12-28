@@ -257,26 +257,42 @@ let set_free = (~root: Sort.t, { siblings, ancestors }: t): option(t) => {
     List.filter_map(ancestors, ~f=((a: Ancestor.t, _)) =>
       List.mem(fst(a.shards), 0, ~equal=Int.equal) ? Some(a.id) : None
     );
-  let beside = ((pre, suf): Siblings.t, ancestors): Siblings.t => {
-    let was_opened =
-      List.filter_map(Segment.incomplete_tiles(pre), ~f=(t: Tile.t) =>
-        Tile.has_end(Left, t) ? Some(t.id) : None
-      );
-    (
-      set_free(~opened, pre, Ancestors.sort(root, ancestors)),
-      set_free(
-        ~before=pre,
-        ~opened=was_opened @ opened,
-        suf,
-        sort(
-          ~root,
-          {
-            siblings: (pre, suf),
-            ancestors,
-          },
-        ),
-      ),
+  let has_headless = (seg: Segment.t): bool =>
+    List.exists(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile(t) => !Tile.has_end(Left, t)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => false,
     );
+  let beside = ((pre, suf): Siblings.t, ancestors): Siblings.t => {
+    let pre' =
+      has_headless(pre)
+        ? set_free(~opened, pre, Ancestors.sort(root, ancestors)) : pre;
+    let suf' =
+      if (has_headless(suf)) {
+        let was_opened =
+          List.filter_map(Segment.incomplete_tiles(pre), ~f=(t: Tile.t) =>
+            Tile.has_end(Left, t) ? Some(t.id) : None
+          );
+        set_free(
+          ~before=pre,
+          ~opened=was_opened @ opened,
+          suf,
+          sort(
+            ~root,
+            {
+              siblings: (pre, suf),
+              ancestors,
+            },
+          ),
+        );
+      } else {
+        suf;
+      };
+    (pre', suf');
   };
   let rec around = (ancestors: Ancestors.t): Ancestors.t =>
     switch (ancestors) {

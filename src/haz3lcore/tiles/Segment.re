@@ -139,14 +139,6 @@ let incomplete_tiles_to_missing_shards = seg =>
 let global_missing_shards = (seg: t) =>
   seg |> incomplete_tiles_deep |> incomplete_tiles_to_missing_shards;
 
-let tiles =
-  List.filter_map(
-    ~f=
-      fun
-      | Piece.Tile(t) => Some(t)
-      | _ => None,
-  );
-
 /* [incomplete_tiles_deep] with a memo per top-level piece: a piece's own is
    context-free, and an edit leaves most pieces as they were */
 let incomplete_tiles_memo: Swept.t(Id.t, (Piece.t, list(Tile.t))) =
@@ -1949,40 +1941,55 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
  * the main rescan to handle each shard independently for matching.
  * E.g. T([let,=,in],[1,2]) with child [1] becomes:
  *   T([let,=,in],[1]) ++ [1] ++ T([let,=,in],[2]) */
-let presplit_orphans = (seg: t): t =>
-  seg
-  |> List.concat_map(
-       ~f=
-         fun
-         | Piece.Tile(t)
-             when !Tile.is_complete(t) && List.length(t.shards) > 1 => {
-             let rec interleave = (shards, children) =>
-               switch (shards) {
-               | [] => []
-               | [s] => [
-                   Piece.Tile({
-                     ...t,
-                     shards: [s],
-                     children: [],
-                   }),
-                 ]
-               | [s, ...rest_s] =>
-                 let singleton =
-                   Piece.Tile({
-                     ...t,
-                     shards: [s],
-                     children: [],
-                   });
-                 switch (children) {
-                 | [c, ...rest_c] =>
-                   [singleton, ...c] @ interleave(rest_s, rest_c)
-                 | [] => [singleton, ...interleave(rest_s, [])]
+let presplit_orphans = (seg: t): t => {
+  let has_multishard_orphan =
+    List.exists(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile(t) => !Tile.is_complete(t) && List.length(t.shards) > 1
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => false,
+    );
+  if (!has_multishard_orphan) {
+    seg;
+  } else {
+    seg
+    |> List.concat_map(
+         ~f=
+           fun
+           | Piece.Tile(t)
+               when !Tile.is_complete(t) && List.length(t.shards) > 1 => {
+               let rec interleave = (shards, children) =>
+                 switch (shards) {
+                 | [] => []
+                 | [s] => [
+                     Piece.Tile({
+                       ...t,
+                       shards: [s],
+                       children: [],
+                     }),
+                   ]
+                 | [s, ...rest_s] =>
+                   let singleton =
+                     Piece.Tile({
+                       ...t,
+                       shards: [s],
+                       children: [],
+                     });
+                   switch (children) {
+                   | [c, ...rest_c] =>
+                     [singleton, ...c] @ interleave(rest_s, rest_c)
+                   | [] => [singleton, ...interleave(rest_s, [])]
+                   };
                  };
-               };
-             interleave(t.shards, t.children);
-           }
-         | p => [p],
-     );
+               interleave(t.shards, t.children);
+             }
+           | p => [p],
+       );
+  };
+};
 
 /* A delimiter whose form has lost its first token, and which is a form by
  * itself where it stands (the `=` of a label, the `->` in a type, `>`), is that
@@ -2062,7 +2069,17 @@ let set_free = (~before: t=[], ~opened: list(Id.t), seg: t, sort: Sort.t): t => 
     | [(Secondary(_) | Grout(_) | Projector(_)) as p, ...tl] =>
       go(opened, sort, [p, ...acc], tl)
     };
-  if (List.exists(tiles(seg), ~f=is_lost(opened))) {
+  let has_lost =
+    List.exists(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile(t) => is_lost(opened, t)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => false,
+    );
+  if (has_lost) {
     let seg' = go(opened, sort, [], seg);
     freed^ ? seg' : seg;
   } else {
@@ -2586,7 +2603,12 @@ let is_in_tile = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) =>
     Tile.ends_with_in(t)
-    && List.mem(t.shards, List.length(Tile.label(t)) - 1, ~equal=Int.equal)
+    && (
+      switch (t.shards) {
+      | [] => false
+      | [_, ..._] => Tile.has_end(Right, t)
+      }
+    )
     && (
       switch (Tile.shapes(t)) {
       | (_, Concave(_)) => true
@@ -2609,25 +2631,51 @@ let same_pieces = (a: t, b: t) =>
    O(program). also returns the unrestored (new or changed) ids: the
    dirty set for sparse regrout */
 let restore_identity_dirty = (old: t, neu: t): (t, Id.Set.t) =>
-  if (same_pieces(old, neu)) {
+  if (phys_equal(old, neu)) {
     (old, Id.Set.empty);
   } else {
-    let tbl = Hashtbl.create(~size=List.length(old) + 1, (module Id.Key));
-    List.iter(~f=p => Hashtbl.set(tbl, ~key=Piece.id(p), ~data=p), old);
-    let dirty = ref(Id.Set.empty);
-    let restored =
-      List.map(
-        ~f=
-          p =>
-            switch (Hashtbl.find(tbl, Piece.id(p))) {
-            | Some(o) when Piece.identical(o, p) => o
-            | _ =>
-              dirty := Id.Set.add(dirty^, Piece.id(p));
-              p;
-            },
-        neu,
-      );
-    (restored, dirty^);
+    /* Fast path when old and neu carry the same piece ids in order
+       (every settle and remold pass): restore identical pieces in one
+       lockstep scan without hashing the segment. Fall back to the id
+       table if pieces were added, removed, or reordered. */
+    let fallback = () => {
+      let tbl = Hashtbl.create(~size=List.length(old) + 1, (module Id.Key));
+      List.iter(~f=p => Hashtbl.set(tbl, ~key=Piece.id(p), ~data=p), old);
+      let dirty = ref(Id.Set.empty);
+      let restored =
+        List.map(
+          ~f=
+            p =>
+              switch (Hashtbl.find(tbl, Piece.id(p))) {
+              | Some(o) when Piece.identical(o, p) => o
+              | _ =>
+                dirty := Id.Set.add(dirty^, Piece.id(p));
+                p;
+              },
+          neu,
+        );
+      (restored, dirty^);
+    };
+    let rec lockstep = (acc, dirty, os, ns) =>
+      if (phys_equal(os, ns)) {
+        Id.Set.is_empty(dirty)
+          ? (old, Id.Set.empty) : (List.rev_append(acc, os), dirty);
+      } else {
+        switch (os, ns) {
+        | ([], []) =>
+          Id.Set.is_empty(dirty)
+            ? (old, Id.Set.empty) : (List.rev(acc), dirty)
+        | ([o, ...os], [n, ...ns]) when Piece.identical(o, n) =>
+          lockstep([o, ...acc], dirty, os, ns)
+        | ([o, ...os], [n, ...ns])
+            when Id.equal(Piece.id(o), Piece.id(n)) =>
+          lockstep([n, ...acc], Id.Set.add(dirty, Piece.id(n)), os, ns)
+        | ([_, ..._], [_, ..._])
+        | ([], [_, ..._])
+        | ([_, ..._], []) => fallback()
+        };
+      };
+    lockstep([], Id.Set.empty, old, neu);
   };
 
 /* Secondary collection for outer secondary model.
