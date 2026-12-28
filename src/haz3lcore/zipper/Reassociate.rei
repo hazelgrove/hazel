@@ -1,3 +1,5 @@
+/* Touching runs examined, for the editing budgets. */
+let runs_cut: ref(int);
 type t = ZipperBase.t;
 
 let join_run: (~is_probed: Util.Id.t => bool, Segment.t) => Segment.t;

@@ -1514,7 +1514,8 @@ let opens_as_typed = (place: Form.Expansion.place, t: Tile.t): bool => {
   List.equal(String.equal, label, Tile.label(t))
   || Sort.equal(place.local, Mod)
   && Sort.equal(t.sort, Exp)
-  && Tile.is_complete(t)
+  /* The final `in` decides this even when the `=` is missing. */
+  && Tile.has_end(Right, t)
   && Form.is_compound(Tile.label(t), place.local);
 };
 
@@ -1553,14 +1554,14 @@ let take_in = (before: t): option((Tile.t, t)) => {
     | ([Piece.Tile(t) as p, ...before], Some(id)) =>
       let is_first = Id.equal(t.id, id) && Tile.has_end(Left, t);
       go(~inside=is_first ? None : inside, [p, ...passed], before);
-    | ([Tile(t), ..._], None)
-        when !Tile.has_end(Right, t) || Tile.label(t) == [";"] =>
-      None
     | ([Tile(t), ..._], None) when can_take_in(t) =>
       Some((
         member_in(t),
         List.rev_append(passed, convert(t.id, [], before)),
       ))
+    | ([Tile(t), ..._], None)
+        when !Tile.has_end(Right, t) || Tile.label(t) == [";"] =>
+      None
     | ([Tile(t) as p, ...before], None) =>
       let inside = Tile.has_end(Left, t) ? None : Some(t.id);
       go(~inside, [p, ...passed], before);

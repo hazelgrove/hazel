@@ -50,7 +50,8 @@ type work_kind =
   | Steps
   | Nodes
   | Tiles
-  | Searched;
+  | Searched
+  | Runs;
 
 let within_budget =
     (name: string, ~what=Steps, ~budget: int, count: int): unit => {
@@ -60,6 +61,7 @@ let within_budget =
     | Nodes => "nodes"
     | Tiles => "tiles remolded"
     | Searched => "pieces searched"
+    | Runs => "touching runs"
     };
   /* in the test's log, so a run shows where each count stands */
   Printf.printf("PERF %s: %d %s (budget %d)\n", name, count, what, budget);
@@ -988,6 +990,18 @@ let middle_key_test = () => {
   let unfinished =
     List.fold(typed("("), ~init=beside(Left, "zz", finished), ~f=perform);
   let delete: Haz3lcore.Action.t = Destruct(Local(Right, ByChar));
+  /* Three runs per line: f(1, and (2 and 3)). An edit that completes
+     a form visits each of them once, including unchanged ones. */
+  within_budget(
+    "closing a delimiter in 900 definitions",
+    ~what=Runs,
+    ~budget=2970,
+    counted_in(
+      Haz3lcore.Reassociate.runs_cut,
+      perform(beside(Right, "8", finished), delete),
+      typed(")"),
+    ),
+  );
   List.iter(
     [
       ("a letter", (0, 0), Util.Direction.Right, "abc", [], typed("d")),
