@@ -328,57 +328,57 @@ let weave =
     (child, rest);
   };
   let rec weave_seg = (seg: Segment.t): Segment.t => {
-    switch (weave_trigger(seg)) {
-    | Some((head, rest)) =>
-      /* bind before recursing: token consumption must follow order */
-      let tail = weave_seg(rest);
-      head @ tail;
-    | None =>
-      switch (seg) {
-      | [] => []
-      | [Tile(pt), ...rest]
-          when
-            Tile.has_label(pt, ["+"])
-            && Tile.mold(pt).out == Sort.Typ
-            && peek(0) != Some("+") =>
-        /* the printer emits a leading + on sums; the source may not have
-           one (both spellings read as the same Sum) — skip the piece */
-        weave_seg(rest)
-      | [Tile(t), ..._] as seg
-          when
-            Tile.mold(t).out == Sort.Typ
-            && !Tile.has_label(t, ["+"])
-            && peek(0) == Some("+") =>
-        /* the mirror case: the source spells the optional leading + on a
-           sum the printer omitted (menhir terms lose the leading-plus id
-           evidence this branch's printer reads) — land the prefix tile
-           the typing parser would make */
-        let (gap, _) = expect("+");
-        operator();
-        let tail = weave_seg(seg);
-        gap_pieces(gap)
-        @ [
-          Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []),
-          ...tail,
-        ];
-      | [Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile), ...rest]
-          when
-            Tile.is_paren_shaped(ap_tile)
-            && Tile.is_empty_tuple_shaped(unit_tile)
-            && peek(0) == Some("()") =>
-        /* nullary ap: the term prints f(()) (the nullary flag id is lost
-           to fresh annotations); the source spells f() — land the POSTFIX
-           empty-ap tile (operand-molded unit would read as juxtaposition) */
-        let (gap, _) = expect("()");
-        let sort = Tile.mold(unit_tile).out == Sort.Pat ? Sort.Pat : Sort.Exp;
-        let tail = weave_seg(rest);
-        gap_pieces(gap)
-        @ [Piece.mk_tile((Form.Compound(ApEmpty), sort), []), ...tail];
-      | [p, ...rest] =>
-        let head = weave_piece(p);
-        head @ weave_seg(rest);
-      }
-    };
+    /* A flat segment, such as a long list in a module member, can have
+       many more pieces than fit on the JS stack. Consume tokens in order,
+       recursing on the stack only to enter a child. */
+    let rec loop = (acc, seg) =>
+      switch (weave_trigger(seg)) {
+      | Some((head, rest)) => loop(List.rev_append(head, acc), rest)
+      | None =>
+        switch (seg) {
+        | [] => List.rev(acc)
+        | [Tile(pt), ...rest]
+            when
+              Tile.has_label(pt, ["+"])
+              && Tile.mold(pt).out == Sort.Typ
+              && peek(0) != Some("+") =>
+          /* the printer emits a leading + on sums; the source may not have
+             one (both spellings read as the same Sum) — skip the piece */
+          loop(acc, rest)
+        | [Tile(t), ..._] as seg
+            when
+              Tile.mold(t).out == Sort.Typ
+              && !Tile.has_label(t, ["+"])
+              && peek(0) == Some("+") =>
+          /* the mirror case: the source spells the optional leading + on a
+             sum the printer omitted (menhir terms lose the leading-plus id
+             evidence this branch's printer reads) — land the prefix tile
+             the typing parser would make */
+          let (gap, _) = expect("+");
+          operator();
+          let plus =
+            Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []);
+          loop([plus, ...List.rev_append(gap_pieces(gap), acc)], seg);
+        | [
+            Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile),
+            ...rest,
+          ]
+            when
+              Tile.is_paren_shaped(ap_tile)
+              && Tile.is_empty_tuple_shaped(unit_tile)
+              && peek(0) == Some("()") =>
+          /* nullary ap: the term prints f(()) (the nullary flag id is lost
+             to fresh annotations); the source spells f() — land the POSTFIX
+             empty-ap tile (operand-molded unit would read as juxtaposition) */
+          let (gap, _) = expect("()");
+          let sort =
+            Tile.mold(unit_tile).out == Sort.Pat ? Sort.Pat : Sort.Exp;
+          let ap = Piece.mk_tile((Form.Compound(ApEmpty), sort), []);
+          loop([ap, ...List.rev_append(gap_pieces(gap), acc)], rest);
+        | [p, ...rest] => loop(List.rev_append(weave_piece(p), acc), rest)
+        }
+      };
+    loop([], seg);
   }
   /* Trigger at the head of a segment, shared by weave_seg and by the
      grab inside consume_trigger — so triggers nest (^^probe(^^slider(1))).
