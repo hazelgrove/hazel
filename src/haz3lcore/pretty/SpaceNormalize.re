@@ -85,13 +85,20 @@ let is_infix_op = (p: Piece.t): bool =>
   | _ => false
   };
 
+/* Typing the first character of the next token can already join it to
+   the previous one, as the dot in `1 . x` joins the number. */
+let joins = (prev, next) =>
+  Form.is_potential_token(
+    Token.append(prev, fst(Token.split_nth(next, 1))),
+  );
+
 /* Canonical spacing for a token junction, where the policy is
  * confident; None = preserve what the user authored (collapse runs
  * to one). */
 let canonical_sep =
     (p1: Piece.t, a: Token.t, p2: Piece.t, b: Token.t): option(bool) =>
   if (tight_junction(a, b)) {
-    Some(false);
+    Some(joins(a, b));
   } else if (is_ap_open(p2)) {
     Some(false);
   } else if (is_list_separator(p1)) {
@@ -104,13 +111,6 @@ let canonical_sep =
   } else {
     None;
   };
-
-/* Typing the first character of the next token can already join it to
-   the previous one, even for punctuation such as the comma in [1,-2]. */
-let joins = (prev, next) =>
-  Form.is_potential_token(
-    Token.append(prev, fst(Token.split_nth(next, 1))),
-  );
 
 let needs_space =
     (
