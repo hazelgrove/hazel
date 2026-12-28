@@ -265,7 +265,27 @@ let readings_match = (~globals, read, info) => {
           ErrorPrint.term_string_of(info),
         )
       };
-      let ctx = Info.typ_ctx_of(info);
+      let (ctx, syn_ty, ana) =
+        switch (info) {
+        | InfoExp(e) =>
+          switch (Mark.highest(e.marks)) {
+          | Some(ExpectationMismatch({ syn, ana, _ }) as m) => (
+              Info.ctx_of_mark(e, m),
+              syn,
+              ana,
+            )
+          | Some(m) => (Info.ctx_of_mark(e, m), syn_ty, ana)
+          | None => (Info.typ_ctx_of(info), syn_ty, ana)
+          }
+        | InfoPat(p) =>
+          switch (Mark.highest(p.marks)) {
+          | Some(ExpectationMismatch({ syn, ana, _ })) => (p.ctx, syn, ana)
+          | Some(_)
+          | None => (p.ctx, syn_ty, ana)
+          }
+        /* Handled only inside the InfoExp | InfoPat arm above. */
+        | _ => (Info.typ_ctx_of(info), syn_ty, ana)
+        };
       let inspect = (~together=?, ty) =>
         Web.CursorInspector.view_type(~globals, ~ctx, ~together?, ty)
         |> H.unsafe_convert_exn
@@ -407,7 +427,7 @@ let projector_shows_what_the_inspector_shows = ((reveal, program)) => {
   List.for_all(infos, ~f=readings_match(~globals, read));
 };
 
-let debug_fields = (~inject_global, info) => {
+let debug_fields = (~expanded=["InfoExp"], ~inject_global, info) => {
   let settings = globals.settings;
   let globals = {
     ...globals,
@@ -416,7 +436,7 @@ let debug_fields = (~inject_global, info) => {
       ...settings,
       sidebar: {
         ...settings.sidebar,
-        debug_expanded: ["InfoExp"],
+        debug_expanded: expanded,
       },
     },
   };
@@ -822,6 +842,160 @@ let tests = (
     ),
     linked(~hidden=true, "let f = fun (x : a) -> type a = Bool in x in f"),
     linked(~hidden=false, "let f = fun (x : a) -> x in f"),
+    test_case(
+      "redundant patterns keep their expected type",
+      `Quick,
+      () => {
+        let var_info =
+          Test_CursorInspector.(
+            find(
+              infos("case 1 | _ => 1 | x => 2 end"),
+              ~f=
+                fun
+                | InfoPat({ user_term: { term: Var("x"), _ }, _ }) => true
+                /* Only the redundant variable binding matches `x`. */
+                | _ => false,
+            )
+          );
+        let (glyph, ty) = reading(var_info, "Expected");
+        check(string, "redundant var glyph", "⇐", glyph);
+        check(
+          string,
+          "redundant var expected",
+          "Int",
+          Test_CursorInspector.squeeze(ty),
+        );
+        let lit_info =
+          Test_CursorInspector.(
+            find(
+              infos("case 1 | _ => 1 | 2 => 3 end"),
+              ~f=
+                fun
+                | InfoPat({ user_term: { term: Atom(Int(_)), _ }, _ }) =>
+                  true
+                /* Only the redundant integer literal pattern matches `2`. */
+                | _ => false,
+            )
+          );
+        let (glyph, ty) = reading(lit_info, "Expected");
+        check(string, "redundant literal glyph", "↔", glyph);
+        check(
+          string,
+          "redundant literal type",
+          "Int",
+          Test_CursorInspector.squeeze(ty),
+        );
+        check(
+          bool,
+          "redundant pattern law",
+          true,
+          projector_shows_what_the_inspector_shows((
+            false,
+            Programs.parse("case 1 | _ => 1 | x => 2 end"),
+          )),
+        );
+      },
+    ),
+    test_case(
+      "shape mismatch under implicit typfun matches in the fallback oracle",
+      `Quick,
+      () =>
+      List.iter([false, true], ~f=reveal =>
+        check(
+          bool,
+          Printf.sprintf("reveal=%b", reveal),
+          true,
+          projector_shows_what_the_inspector_shows((
+            reveal,
+            Programs.parse("let f : (x=a, y=a) = (1, 2, 3) in f"),
+          )),
+        )
+      )
+    ),
+    test_case(
+      "dynamic diff strips dimmed implicit poly from static comparison",
+      `Quick,
+      () => {
+        let code = "let f : a -> Int = fun x -> 1 in let y = ^^statics(f) in y@<Int>(2)";
+        let (probes, statics) = Test_DynamicTypInfer.evaluate_probes(code);
+        let (id, samples) =
+          switch (Id.Map.to_alist(probes)) {
+          | [(id, [_] as samples)] => (id, samples)
+          /* This program has one probe evaluated once. */
+          | _ => fail("expected one probe with one sample")
+          };
+        let info = Statics.Map.lookup(id, statics) |> Option.value_exn;
+        let (g, _) = observe(settings(true));
+        let view =
+          offside(
+            ~globals=g,
+            ~model="Dynamic",
+            ~dynamics={
+              samples,
+              sample_focus: Sample.Focus.init,
+              pinned_interval: None,
+            },
+            info,
+          );
+        let dyn_tokens =
+          H.select(view, ~selector=".dynamic > .token")
+          |> List.map(~f=H.inner_text);
+        check(
+          bool,
+          "arrow stays static",
+          false,
+          List.mem(dyn_tokens, "->", ~equal=String.equal),
+        );
+        check(
+          bool,
+          "Int stays static",
+          false,
+          List.mem(dyn_tokens, "Int", ~equal=String.equal),
+        );
+      },
+    ),
+    test_case(
+      "debug sidebar groups InfoPat fields together",
+      `Quick,
+      () => {
+        let code = "let f = (type Flip(a, b) = (b, a) in let g : Flip(a, b) -> (a, b) = ? in g) in case f | (h : (b, a) -> (a, b)) => 1 end";
+        let pat_info =
+          Test_CursorInspector.(
+            find(
+              infos(code),
+              ~f=
+                fun
+                | InfoPat({
+                    user_term: { term: Asc({ term: Var("h"), _ }, _), _ },
+                    _,
+                  }) =>
+                  true
+                /* Only the ascribed `h` pattern matches. */
+                | _ => false,
+            )
+          );
+        let fields =
+          debug_fields(
+            ~expanded=["InfoPat"],
+            ~inject_global=globals.inject_global,
+            pat_info,
+          );
+        let shown = name =>
+          H.select_first_exn(
+            debug_field(fields, name),
+            ~selector=".debug-field-value",
+          )
+          |> Test_CursorInspector.text_content;
+        let syn_text = shown("syn_ty");
+        let ana_text = shown("ana");
+        check(
+          bool,
+          "InfoPat syn_ty and ana stay distinct",
+          false,
+          String.equal(syn_text, ana_text),
+        );
+      },
+    ),
   ]
   @ compared_readings
   @ sampled_readings
