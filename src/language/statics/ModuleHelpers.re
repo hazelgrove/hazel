@@ -189,6 +189,10 @@ let rec expected_pat_type =
                   switch (p) {
                   | Labeled(_, l, _) =>
                     Labeled(IdTagged.IdTag.temp(), Label.for_type(l), ty)
+                  /* The signature fixes the member's type, but a variable
+                     without a label can still take the definition's. */
+                  | Unlabeled(p) when Option.is_some(Pat.is_var(p)) =>
+                    Labeled(IdTagged.IdTag.temp(), Label.temp(EmptyHole), ty)
                   | Unlabeled(_) => Unlabeled(ty)
                   };
                 },
@@ -396,7 +400,9 @@ let sealed =
     | Some(Val(x, ty)) when List.exists(~f=String.equal(x), checked) =>
       switch (Sig.find_value(expected, x)) {
       | Some(expected) =>
-        let fixed = StaticsBase.fixed_typ(ctx, expected, ty);
+        /* An outer module may still need the parts that agree to decide
+           whether this member fits either definition of an outer type. */
+        let fixed = StaticsBase.refined_where_consistent(ctx, ty, expected);
         Typ.fast_equal(fixed, ty) ? item : Sig.map_typ(_ => fixed, item);
       | None => item
       }

@@ -5710,6 +5710,15 @@ let tests = (
     test_tuple_binder_mismatch_localized,
     test_tuple_binder_ok,
     test_labeled_tuple_binder_ok,
+    no_marks_test(
+      "A signature gives tuple binders types without fixing their labels",
+      {|let m : { let x : Int; let y : String } = { let (x, y) = (a=1, b="hi") } in m|},
+    ),
+    single_mark_test(
+      "An inferred label still checks its value against the member type",
+      {|let m : { let x : Int; let y : String } = { let (x, y) = (a=true, b="hi") } in m|},
+      is_int_vs(Bool),
+    ),
     test_nested_tuple_binder_mismatch_localized,
     test_cons_binder_mismatch_localized,
     test_list_binder_every_component_checked,
