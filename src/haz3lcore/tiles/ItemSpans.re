@@ -696,19 +696,29 @@ let read_raws =
         | [_] => [(lo, hi)]
         | parts =>
           cut := true;
-          List.rev(
-            snd(
-              List.fold_left(
-                ~f=
-                  ((at, acc), (part, _)) => {
-                    let next = at + List.length(part);
-                    (next, [(at, next), ...acc]);
-                  },
-                ~init=(lo, []),
-                parts,
-              ),
-            ),
-          );
+          /* Completion skips a missing separator at the start of a
+             member line (MemberLines.lead). Here every piece must belong
+             to a slice. End the preceding member at that same separator,
+             or its grout would form an item all by itself. */
+          let (_, _, ranges) =
+            List.fold_right(
+              parts,
+              ~init=(hi, hi, []),
+              ~f=((part, _), (at, stop, acc)) => {
+                let prev = at - List.length(part);
+                let start =
+                  switch (
+                    Segment.next_content(~skip=Piece.is_secondary, part, 0)
+                  ) {
+                  | Some((i, p))
+                      when prev > lo && MemberLines.is_member_sep(p) =>
+                    prev + i + 1
+                  | _ => prev
+                  };
+                (prev, start, [(start, stop), ...acc]);
+              },
+            );
+          ranges;
         };
       },
     )

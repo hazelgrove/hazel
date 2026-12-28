@@ -162,6 +162,13 @@ let check_level =
       ),
       ...t.diffs,
     ];
+  /* A new item cannot need a left operand from the previous item. */
+  List.iteri(S.keyed(lv), ~f=(k, (_, seg)) =>
+    if (k > 0
+        && Segment.shape_affix(Right, seg, Nib.Shape.concave()) != Convex) {
+      diff(Printf.sprintf("span %d needs a left operand", k));
+    }
+  );
   let line_end = ref(0);
   Array.iteri(
     ~f=
@@ -709,6 +716,18 @@ let tests = (
     test_case("replace a right-hand side", `Quick, replacement),
     test_case("corpus", `Slow, corpus),
     test_case("Read: a finished program as written", `Slow, read_finished),
+    test_case("one boundary after an unfinished member", `Quick, () =>
+      List.iter(
+        ["(x\ny", "case x\n1", "(x\nlet y ="],
+        ~f=src => {
+          let seg = Test_CompletionLaw.typed(~root=Mod, src);
+          let lv = S.top(~ends=Read, ~root=Mod, seg);
+          check(int, src, 2, Array.length(lv.spans));
+          let (_, last) = List.last_exn(S.keyed(lv));
+          ignore(Segment.skel(~sort=Mod, last));
+        },
+      )
+    ),
   ]
   @ any_program,
 );
