@@ -19,19 +19,73 @@ let records_sorted = (rs: list(CanonicalCompletion.shard_record)) =>
     rs,
   );
 
+/* Preview does not spend the spaces that the zipper keeps in reserve
+   until the completion is committed. Tab reads chips in their order
+   projected from the whole completed segment. */
+let whole_preview = (~follows=None, ~sort, source) => {
+  let whole =
+    CanonicalCompletion.complete_segment_deep(
+      ~sort,
+      ~follows,
+      Segment.without_owed_spaces(source),
+    );
+  {
+    ...whole,
+    insertions:
+      CanonicalCompletion.derive_insertions(
+        ~original=source,
+        ~records=whole.shard_records,
+        whole.completed_seg,
+      ),
+  };
+};
+
+/* Only new holes get independent IDs. Preserve their sharing pattern.
+   An unchanged source hole can still carry its original reserve. */
+let same_preview = (source, whole, items) => {
+  let old =
+    List.fold(Segment.ids(source), ~init=Id.Set.empty, ~f=Id.Set.add);
+  let normalize = seg => {
+    let fresh = Test_TypingOrder.canonical_id();
+    Zipper.MapPiece.of_segment(
+      fun
+      | Grout(g) when !Id.Set.mem(old, g.id) => [
+          Grout({
+            ...g,
+            id: fresh(g.id),
+          }),
+        ]
+      | Grout(g) as p when g.spaces > 0 =>
+        switch (Segment.find_ctx(source, g.id)) {
+        | Some((_, _, before)) when Piece.identical(before, p) => [
+            Grout({
+              ...g,
+              spaces: 0,
+            }),
+          ]
+        | _ => [p]
+        }
+      | p => [p],
+      seg,
+    );
+  };
+  Segment.same_pieces(whole, items)
+  || Segment.same_pieces(normalize(whole), normalize(items));
+};
+
 /* nothing to complete */
 let complete = (~sort: Sort.t, item: Segment.t): bool =>
   List.is_empty(Segment.incomplete_tiles_deep(item))
   && !CanonicalCompletion.has_open_end(~sort, item);
 
 let check_parity = (~sort=Sort.Exp, name: string, seg: Segment.t): unit => {
-  let whole = CanonicalCompletion.complete_segment_deep(~sort, seg);
+  let whole = whole_preview(~sort, seg);
   let items = CanonicalCompletion.complete_items(~sort, seg);
   check(
     bool,
     name ++ ": completed segments equivalent",
     true,
-    Segment.equiv_mod_grout(whole.completed_seg, items.completed_seg),
+    same_preview(seg, whole.completed_seg, items.completed_seg),
   );
   if (complete(~sort, seg)) {
     check(
@@ -41,24 +95,6 @@ let check_parity = (~sort=Sort.Exp, name: string, seg: Segment.t): unit => {
       Segment.ptr_eq(seg, items.completed_seg),
     );
   };
-  let grout_count = sg =>
-    List.length(
-      List.filter(
-        ~f=
-          (p: Piece.t) =>
-            switch (p) {
-            | Grout(_) => true
-            | _ => false
-            },
-        sg,
-      ),
-    );
-  check(
-    int,
-    name ++ ": same top-level grout count",
-    grout_count(whole.completed_seg),
-    grout_count(items.completed_seg),
-  );
   check(
     bool,
     name ++ ": same shard records",
@@ -66,20 +102,11 @@ let check_parity = (~sort=Sort.Exp, name: string, seg: Segment.t): unit => {
     records_sorted(whole.shard_records)
     == records_sorted(items.shard_records),
   );
-  /* the chips and Tab read insertions, derived per item here; the whole
-     reading derives them as the editor used to */
-  let whole_insertions =
-    CanonicalCompletion.derive_insertions(
-      ~original=seg,
-      ~records=whole.shard_records,
-      whole.completed_seg,
-    );
   check(
     bool,
-    name ++ ": same insertions",
+    name ++ ": same ordered insertions",
     true,
-    List.sort(~compare, whole_insertions)
-    == List.sort(~compare, items.insertions),
+    Poly.equal(whole.insertions, items.insertions),
   );
   /* Where the whole pass leaves an item unchanged, the item
      pass must retain the caller's pieces, including spaces. */
@@ -245,34 +272,31 @@ let open_slot_case = ((tag, src), keys, ()) =>
 
 /* ---- per member: a module literal item completes member by member ---- */
 
-let insertions_sorted = (is: list(CanonicalCompletion.insertion)) =>
-  List.sort(~compare, is);
-
 /* an incomplete item that may read per member: a module literal */
 let per_member = (~sort: Sort.t, item: Segment.t): bool =>
   !complete(~sort, item)
   && Option.is_some(ItemSpans.module_item(~root=sort, item));
 
-/* an item read per member as it reads whole: the same segment up to grout,
+/* At a cut the next item can supply an operand, e.g. the body
+   after a module's `in`. Give the whole reader that same boundary. */
+let follows_item = (slices, k) =>
+  List.find_map(List.drop(slices, k + 1), ~f=MemberLines.lead);
+
+/* an item read per member as it reads whole: the same preview,
    shard records and insertions; its complete parts keep their
    pieces, and its incomplete ones that read per member in turn are checked
    so. How many items were read per member, it and its parts */
-let rec check_item = (name: string, ~sort: Sort.t, item: Segment.t): int => {
-  let whole = CanonicalCompletion.complete_segment_deep(~sort, item);
-  let whole_insertions =
-    CanonicalCompletion.derive_insertions(
-      ~original=item,
-      ~records=whole.shard_records,
-      whole.completed_seg,
-    );
+let rec check_item =
+        (name: string, ~sort: Sort.t, ~follows, item: Segment.t): int => {
+  let whole = whole_preview(~sort, ~follows, item);
   let read = CanonicalCompletion.items_by_member^;
-  let per = CanonicalCompletion.complete_item_uncached(~sort, item);
+  let per = CanonicalCompletion.complete_item_uncached(~sort, ~follows, item);
   let by_member = CanonicalCompletion.items_by_member^ > read;
   check(
     bool,
     name ++ ": completed alike",
     true,
-    Segment.equiv_mod_grout(whole.completed_seg, per.completed_seg),
+    same_preview(item, whole.completed_seg, per.completed_seg),
   );
   check(
     bool,
@@ -284,7 +308,7 @@ let rec check_item = (name: string, ~sort: Sort.t, item: Segment.t): int => {
     bool,
     name ++ ": same insertions",
     true,
-    insertions_sorted(whole_insertions) == insertions_sorted(per.insertions),
+    Poly.equal(whole.insertions, per.insertions),
   );
   let members = (before, after) => {
     let kept = List.concat(after);
@@ -313,6 +337,7 @@ let rec check_item = (name: string, ~sort: Sort.t, item: Segment.t): int => {
               check_item(
                 Stdlib.Printf.sprintf("%s member %d", name, k),
                 ~sort=Mod,
+                ~follows=follows_item(before, k),
                 part,
               );
             } else {
@@ -340,6 +365,7 @@ let rec check_item = (name: string, ~sort: Sort.t, item: Segment.t): int => {
    read per member */
 let check_members = (name: string, ~sort: Sort.t, seg: Segment.t): int => {
   let n = ref(0);
+  let slices = ItemSpans.completion_slices(seg);
   List.iteri(
     ~f=
       (k, item) =>
@@ -349,10 +375,11 @@ let check_members = (name: string, ~sort: Sort.t, seg: Segment.t): int => {
             + check_item(
                 Stdlib.Printf.sprintf("%s item %d", name, k),
                 ~sort,
+                ~follows=follows_item(slices, k),
                 item,
               );
         },
-    ItemSpans.completion_slices(seg),
+    slices,
   );
   check_parity(~sort, name, seg);
   n^;
