@@ -886,6 +886,65 @@ let bare_rule = () => {
   );
 };
 
+/* Only the copy needs space. An empty gap after a semicolon or
+   after a missing operator at the start of a line is already a choice. */
+let gap_missing = () => {
+  let duplicate = (root, src) => {
+    let seg = Test_CompletionLaw.typed(~root, src);
+    let target =
+      List.nth_exn(
+        flatten(Outline.build(~root, Outline.create(), seg)),
+        Sort.equal(root, Mod) ? 1 : 2,
+      );
+    let out = edit(~root, seg, [target.id], Duplicate);
+    let returned =
+      edit(~root, out.program, [Option.value_exn(out.focus)], Delete);
+    check(string, src, text(seg), text(returned.program));
+  };
+  List.iter(
+    [
+      "let x = 0;let y = 1",
+      "let x = 0\nlet y = 1",
+      "let x = 0 # c #\n  let y = 1",
+    ],
+    ~f=src => {
+      duplicate(Mod, src);
+      duplicate(Exp, "module M = {\n" ++ src ++ "\n} in 0");
+    },
+  );
+};
+
+/* At a missing separator the following member keeps its own line,
+   even when the previous member moves into another block. */
+let gap_move = () => {
+  let seg =
+    Test_CompletionLaw.typed(
+      ~root=Exp,
+      "module M = {\n  let b = 1\n      let c = 2\n} in 0",
+    );
+  check(
+    string,
+    "two sibling definitions",
+    "module M [let b, let c], result",
+    show(rows(seg)),
+  );
+  let (b, c) = (id(seg, 1), id(seg, 2));
+  let out = edit(seg, [b], Move(After(id(seg, 0)))).program;
+  let line = program =>
+    String.split_lines(
+      Printer.of_segment(~holes="", ~concave_holes="", program),
+    )
+    |> List.find_exn(~f=s => String.is_substring(s, ~substring="let c"));
+  check(string, "the row below keeps its line", line(seg), line(out));
+  let returned = edit(out, [b], Move(Before(c))).program;
+  check(
+    string,
+    "b follows c's indentation",
+    "module M = {\n      let b = 1;\n      let c = 2\n} in 0",
+    text(returned),
+  );
+};
+
 let tests = (
   "EntryEdit",
   [
@@ -900,5 +959,17 @@ let tests = (
   ]
   @ laws(Exp)
   @ laws(Mod)
-  @ [test_case("bare rule", `Quick, bare_rule)],
+  @ [
+    test_case("bare rule", `Quick, bare_rule),
+    test_case(
+      "copy and delete keep a written empty gap",
+      `Quick,
+      gap_missing,
+    ),
+    test_case(
+      "missing separator keeps the following indentation",
+      `Quick,
+      gap_move,
+    ),
+  ],
 );
