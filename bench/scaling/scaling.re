@@ -176,17 +176,6 @@ let known: list(exception_) = {
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
-    /* What an entry is found to be holds all the entries it leads to, and each
-       of the n is gone through. One path at a time was 2^n and more. */
-    hold(
-      2.,
-      Statics,
-      [
-        "doubled entries",
-        "doubled entries, of a hole",
-        "doubled entries, of a variable",
-      ],
-    ),
     /* The source has n² dots. The labels offered at them, and the shape
        of the product, are shared by all the uses of its name. */
     hold(
