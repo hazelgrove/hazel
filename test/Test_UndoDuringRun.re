@@ -67,16 +67,25 @@ let refresh_statics = (page): Page.Update.t =>
   };
 let refresh = page => act(page, refresh_statics(page));
 
+/* Applying an answer can start another run, e.g. to find a call
+   pinned while the first request was in flight. */
+let rec finish_all = finish => {
+  finish();
+  if (Test_WorkerServer.Loop.queued^ > 0) {
+    finish_all(finish);
+  };
+};
+
 /* f gets the page, a way to run some slices and hand the page what they post,
  * and one to run all that are left. */
-let with_page = f =>
+let with_page = (~tail_probe=true, f) =>
   Test_SaveLeft.with_clean_store(
     () =>
       Test_WorkerServer.Loop.with_client((~receive) => {
         let page = {
           model: {
             model: {
-              current: mk_model(),
+              current: mk_model(~tail_probe, ()),
               future_log: [],
               past_log: [],
               replay_messages: [],
@@ -323,16 +332,9 @@ let ends_with_its_own_result = ((program, steps)) => {
     let seen = ref([]);
     let apply_next = () =>
       Option.iter(Queue.dequeue(page.scheduled), ~f=apply_one(page));
-    /* An answer can have a cell ask again: see that all is said. */
-    let rec finish_all = () => {
-      finish();
-      if (Test_WorkerServer.Loop.queued^ > 0) {
-        finish_all();
-      };
-    };
     let settle_all = () => {
       refresh(page);
-      finish_all();
+      finish_all(finish);
       check_cells(page, ~seen, ~settled=true);
     };
     let take =
@@ -531,7 +533,7 @@ let tests = (
         refresh(page);
         run(1);
         act(page, pin);
-        finish();
+        finish_all(finish);
         check_shown("with the pin", ("1", "1"), page);
         act(page, undo);
         finish();
@@ -541,59 +543,62 @@ let tests = (
     /* A drawer's fold is an undo step, but no edit: the run goes on under it,
        and undoing the fold drops the run, as undoing an edit does. */
     test_case("A fold during a run, undone and redone", `Quick, () =>
-      with_page((page, ~run, ~finish) => {
-        let local = a => act(page, probe_local(history(page), a));
-        let (open_, folds) = (
-          () => probe(history(page)).drawer_mode,
-          () => List.length(probe(history(page)).folds),
-        );
-        type_(page, "1");
-        refresh(page);
-        act(page, Globals(ActiveEditor(Probe(ToggleManual))));
-        finish();
-        type_(page, "2");
-        refresh(page);
-        run(1);
-        check_shown("the edit runs", ("12", "pending"), page);
-        let asked = () =>
-          Option.map(WorkerClient.latest_request^, ~f=latest =>
-            latest.request.request_id
+      with_page(
+        ~tail_probe=false,
+        (page, ~run, ~finish) => {
+          let local = a => act(page, probe_local(history(page), a));
+          let (open_, folds) = (
+            () => probe(history(page)).drawer_mode,
+            () => List.length(probe(history(page)).folds),
           );
-        let before = asked();
-        local(SetDrawerMode(true));
-        local(
-          SetFold(
-            {
-              up: [],
-              part: Some(List),
-            },
-            true,
-          ),
-        );
-        check(pair(bool, int), "opened", (true, 1), (open_(), folds()));
-        check(option(int), "no run for it", before, asked());
-        finish();
-        check_shown("the same run's result", ("12", "12"), page);
-        act(page, undo);
-        check(pair(bool, int), "undone", (true, 0), (open_(), folds()));
-        finish();
-        check_shown("after undo", ("12", "12"), page);
-        act(page, undo);
-        check(pair(bool, int), "closed", (false, 0), (open_(), folds()));
-        finish();
-        check_shown("after both", ("12", "12"), page);
-        act(page, undo);
-        refresh(page);
-        finish();
-        check_shown("after the edit's", ("1", "1"), page);
-        for (_ in 1 to 3) {
-          act(page, redo);
-        };
-        refresh(page);
-        finish();
-        check(pair(bool, int), "redone", (true, 1), (open_(), folds()));
-        check_shown("after redo", ("12", "12"), page);
-      })
+          type_(page, "1");
+          refresh(page);
+          act(page, Globals(ActiveEditor(Probe(ToggleManual))));
+          finish();
+          type_(page, "2");
+          refresh(page);
+          run(1);
+          check_shown("the edit runs", ("12", "pending"), page);
+          let asked = () =>
+            Option.map(WorkerClient.latest_request^, ~f=latest =>
+              latest.request.request_id
+            );
+          let before = asked();
+          local(SetDrawerMode(true));
+          local(
+            SetFold(
+              {
+                up: [],
+                part: Some(List),
+              },
+              true,
+            ),
+          );
+          check(pair(bool, int), "opened", (true, 1), (open_(), folds()));
+          check(option(int), "no run for it", before, asked());
+          finish();
+          check_shown("the same run's result", ("12", "12"), page);
+          act(page, undo);
+          check(pair(bool, int), "undone", (true, 0), (open_(), folds()));
+          finish();
+          check_shown("after undo", ("12", "12"), page);
+          act(page, undo);
+          check(pair(bool, int), "closed", (false, 0), (open_(), folds()));
+          finish();
+          check_shown("after both", ("12", "12"), page);
+          act(page, undo);
+          refresh(page);
+          finish();
+          check_shown("after the edit's", ("1", "1"), page);
+          for (_ in 1 to 3) {
+            act(page, redo);
+          };
+          refresh(page);
+          finish();
+          check(pair(bool, int), "redone", (true, 1), (open_(), folds()));
+          check_shown("after redo", ("12", "12"), page);
+        },
+      )
     ),
     /* Not undo, but the page drops the run in the same way. */
     test_case(
@@ -734,10 +739,21 @@ let tests = (
         Test_WorkerServer.Loop.now := 0.;
         let results = () => {
           let result = cell(page).result;
+          /* The manual argument probe can stream before the call
+             returns. Its result drawer keeps the previous answer. */
+          let tail =
+            cell(page).editor.editor.state.zipper.refractors.tail_target;
+          let displayed = EvalResult.Model.dynamics(~tail, result);
+          let id = Option.value_exn(tail);
+          let ordinary =
+            Util.Id.Map.remove(displayed, id)
+            |> Util.Id.Map.data
+            |> List.concat;
+          let drawer =
+            Util.Id.Map.find(displayed, id) |> Option.value(~default=[]);
           let samples =
-            EvalResult.Model.probe_results(result)
-            |> Option.value_map(~default=[], ~f=Util.Id.Map.data)
-            |> List.concat
+            ordinary
+            @ drawer
             |> List.map(~f=({ value, _ }: Language.Sample.t) =>
                  switch (value.term) {
                  | Atom(Int(n)) => Bigint.to_string(n)
@@ -771,29 +787,32 @@ let tests = (
         };
         refresh(page);
         finish();
-        check_results("the first run", ("0", ["0", "passing"]));
+        check_results("the first run", ("0", ["0", "0", "passing"]));
 
         /* a run that has the worker's Ack, and has begun */
         let edit = () => {
           type_(page, "1");
           refresh(page);
-          check_results("asked", ("pending", ["0", "passing"]));
+          check_results("asked", ("pending", ["0", "0", "passing"]));
           run(0);
-          check_results("taken", ("pending", ["0", "passing"]));
+          check_results("taken", ("pending", ["0", "0", "passing"]));
           run(2);
-          check_results("begun", ("pending", ["0", "passing"]));
+          check_results("begun", ("pending", ["0", "0", "passing"]));
         };
         edit();
         Test_WorkerServer.Loop.now := first_stream_ms;
         run(1);
-        check_results("the first stream", ("pending", ["10", "failing"]));
+        check_results(
+          "the first stream",
+          ("pending", ["10", "0", "failing"]),
+        );
         finish();
-        check_results("the result", ("55", ["10", "failing"]));
+        check_results("the result", ("55", ["10", "55", "failing"]));
 
         act(page, undo);
         refresh(page);
         finish();
-        check_results("undone", ("0", ["0", "passing"]));
+        check_results("undone", ("0", ["0", "0", "passing"]));
         edit();
         switch (WorkerClient.latest_request^) {
         | None => fail("expected in-flight request")

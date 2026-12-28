@@ -8,6 +8,7 @@ type probing = {
   all: bool,
   own: SubexpProbeTargets.t,
   pin: option(pin_witness),
+  full: option(Id.t),
 };
 let equal_probing: (probing, probing) => bool;
 [@deriving (show({ with_path: false }), sexp, yojson)]

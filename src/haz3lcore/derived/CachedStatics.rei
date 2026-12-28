@@ -15,6 +15,7 @@ type t = {
   outdated: bool,
 };
 let empty: t;
+let is_placeholder: Language.Exp.t => bool;
 let up_to_date: (Zipper.t, t) => t;
 let compute_targets:
   (

@@ -145,6 +145,7 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t,
+      ~tail_probe: bool=?,
       ~schedule_action: t => unit,
       ~is_edited: bool,
       Model.t

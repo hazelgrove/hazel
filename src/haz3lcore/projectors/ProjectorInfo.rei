@@ -10,6 +10,7 @@ let utility_shown: ProjectorBase.utility;
 let utility_hidden: ProjectorBase.utility;
 let mk_info:
   (
+    ~tail: option(Id.t)=?,
     ~show_implicit_quantifiers: bool,
     Piece.projector,
     ~sample_focus: Language.Sample.Focus.t,
@@ -43,3 +44,5 @@ module ShapeMapSemantics: {
       Language.Id.Map.t(ProjectorBase.error),
     );
 };
+let is_program_value:
+  (~tail: option(Id.t), Id.t, ProjectorCore.Kind.t, string) => bool;

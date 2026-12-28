@@ -104,7 +104,9 @@ type probe =
   /* the call of this frame, made in that call */
   | StepInto(list(Util.Id.t), Language.CallStack.frame)
   | Pin(list(Util.Id.t))
-  | RemoveAll;
+  | RemoveAll
+  | ShowSteps(Language.Sample.span_ref)
+  | HideSteps;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type destruct =
   | Local(Util.Direction.t, chunkiness)

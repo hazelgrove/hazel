@@ -367,10 +367,10 @@ module Update = {
         cells: CodeExercise.put_stitched(pos, model.cells, new_cell),
       };
     /* the answer for a mutant that has been deleted */
-    | Editor(HiddenBugs(i), ResultAction(_))
+    | Editor(HiddenBugs(i), ResultAction(_) | DrawerRows(_))
         when i >= List.length(model.cells.hidden_bugs) =>
       Updated.return_quiet(model)
-    | Editor(pos, ResultAction(_) as action) =>
+    | Editor(pos, (ResultAction(_) | DrawerRows(_)) as action) =>
       let cell = CodeExercise.get_stitched(pos, model.cells);
       let* new_cell =
         CellEditor.Update.update(

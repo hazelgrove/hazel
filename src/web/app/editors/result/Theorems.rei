@@ -21,12 +21,13 @@ module Model: {
   let init: t;
   let persist: t => persistent;
   let unpersist: persistent => t;
+  /* (proven, all) */
   let get_score: t => option((float, float));
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
-    | TheoremUpdate(int, StepperView.Update.t);
+    | TheoremUpdate(Language.Id.t, StepperView.Update.t);
   let update: (~settings: Settings.Model.t, t, Model.t) => Updated.t(Model.t);
   let calculate:
     (
@@ -39,12 +40,30 @@ module Update: {
 };
 module Focus: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type t = (int, StepperView.Focus.t);
+  type t = (Language.Id.t, StepperView.Focus.t);
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~focus: t, Model.t) =>
     Cursor.cursor(Update.t);
 };
+let drawers:
+  (
+    ~measured: Haz3lcore.Measured.t,
+    ~settings: Language.CoreSettings.t,
+    Model.t
+  ) =>
+  list((Haz3lcore.CachedSyntax.content, int));
 module View: {
+  /* One theorem's proof, for its drawer. */
+  let view_one:
+    (
+      ~globals: Globals.t,
+      ~inject: Update.t => Ui_effect.t(unit),
+      Model.t,
+      ~take_focus: Focus.t => Ui_effect.t(unit),
+      ~selected: option(Focus.t),
+      Language.Id.t
+    ) =>
+    option(Virtual_dom.Vdom.Node.t);
   let view:
     (
       ~globals: Globals.t,

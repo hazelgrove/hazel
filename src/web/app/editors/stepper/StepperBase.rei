@@ -155,5 +155,7 @@ and Stepper: {
       model
     ) =>
     list(Util.WebUtil.Node.t);
+  let this_step_shown:
+    (~settings: Language.CoreSettings.t, step_model) => bool;
   let get_validity: step_model => option(bool);
 };

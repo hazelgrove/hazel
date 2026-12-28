@@ -313,6 +313,7 @@ let many_samples_tests = {
          );
     },
     elaborated: None,
+    program_value: false,
     utility: Haz3lcore.ProjectorInfo.utility_shown,
   };
   let many = {
