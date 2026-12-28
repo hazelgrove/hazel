@@ -1,3 +1,5 @@
+open Ppx_yojson_conv_lib.Yojson_conv.Primitives;
+
 /* Whether this run leaves out the slow tests, as `make` and CI ask for that. Flags
    in one (`-vq`) are not seen: such a run only takes longer. Nor are tags, which
    can bring slow tests back into a quick run. */
@@ -18,6 +20,7 @@ let is_quick_run =
   );
 /* How many of a law's cases reached what the law is about: a law may well hold
    because nearly none did. */
+[@deriving yojson_of]
 type aim = {
   what: string,
   minimum: int,
@@ -32,17 +35,139 @@ let aim = (~minimum=0, what) => {
 };
 let reach = aim => aim.reached = aim.reached + 1;
 
+/* Two laws can count the same aim. Each keeps its own totals. */
+[@deriving yojson_of]
+type totals = {
+  title: string,
+  name: string,
+  rerun: string,
+  count: int,
+  parts: int,
+  aims: list(aim),
+  mutable ran: int,
+  mutable tried: int,
+  mutable failed: bool,
+};
+
+/* SuiteRunner sets this to the suite and the case number before sharding.
+   A counterexample belongs to one case. A missed aim belongs to them all. */
+let here = ref(("", 0));
+exception Missed_aim(string, string);
+
+let start = (~name, ~count, ~parts, ~aims, i) => {
+  let (title, index) = here^;
+  let first = index - i;
+  let command =
+    SuiteShard.rerun_command(
+      ~getenv=Stdlib.Sys.getenv_opt,
+      ~title,
+      ~index=first,
+    );
+  {
+    title,
+    name,
+    rerun:
+      parts == 1
+        ? command : command ++ "-" ++ Int.to_string(first + parts - 1),
+    count,
+    parts,
+    aims:
+      List.map(aims, ~f=a =>
+        {
+          ...a,
+          reached: 0,
+        }
+      ),
+    ran: 0,
+    tried: 0,
+    failed: false,
+  };
+};
+
+let report_file = Stdlib.Sys.getenv_opt("HAZEL_LAW_REPORT");
+
+let check = ({ count, parts, ran, tried, failed, aims, rerun, _ }) =>
+  if (ran == parts && !failed) {
+    List.iter(aims, ~f=({ what, reached, minimum })
+      /* The products of two counts can exceed a js_of_ocaml int. */
+      =>
+        if (Float.(
+              of_int(reached)
+              *. of_int(count) < of_int(minimum)
+              *. of_int(tried)
+            )) {
+          raise(
+            Missed_aim(
+              rerun,
+              Printf.sprintf(
+                "%d of %d %s, expected at least %d in %d",
+                reached,
+                tried,
+                what,
+                minimum,
+                count,
+              ),
+            ),
+          );
+        }
+      );
+  };
+
+let line = ({ name, tried, aims, _ }) =>
+  String.concat(
+    ~sep=", ",
+    [
+      Printf.sprintf("Law: %s: %d tried", name, tried),
+      ...List.map(aims, ~f=({ what, reached, _ }) =>
+           Printf.sprintf("%d %s", reached, what)
+         ),
+    ],
+  );
+
+let print_reports = reports =>
+  switch (report_file) {
+  | Some(path) =>
+    Stdlib.Out_channel.with_open_text(path, out =>
+      Yojson.Safe.to_channel(
+        out,
+        `List(List.map(reports, ~f=yojson_of_totals)),
+      )
+    )
+  | None =>
+    if (!List.is_empty(reports)) {
+      Stdlib.print_newline();
+      List.iter(List.rev(reports), ~f=r => Stdlib.print_endline(line(r)));
+    }
+  };
+
+/* Each further part gets a stream of its own, independent of the shard or
+   what else is run. Part zero uses QCheck_alcotest's usual stream. */
+let seed =
+  Option.bind(Stdlib.Sys.getenv_opt("QCHECK_SEED"), ~f=Int.of_string_opt)
+  |> Option.value(~default=42);
+
 /* A line for each slow law that was run, latest first, which SuiteRunner prints
    at the end: Alcotest keeps what a test prints to itself. */
-let reports: ref(list(string)) = ref([]);
+let reports: ref(list(totals)) = ref([]);
 
 /* A law that a quick run tries on [quick] random cases and the slow one on
    [count], of [slow_cases] if some cases are too slow for the quick one. Of the
    cases that a law assumes away it lets nine in ten go by. The slow one says how
    many it tried, and how many reached each of [aims]. */
-let law = (~quick, ~count, ~slow_cases=?, ~aims=[], name, cases, holds) => {
-  let on = (speed_level, name, count, cases, holds) =>
+let law =
+    (~quick=0, ~count, ~parts=?, ~slow_cases=?, ~aims=[], name, cases, holds) => {
+  /* The quick count estimates how many fit in half a second. A law with
+     much larger slow cases can give its number of parts instead. */
+  let per_part = quick == 0 ? 100 : quick * 10;
+  let parts =
+    Option.value(parts, ~default=min(48, 1 + (count - 1) / per_part));
+  if (parts < 1 || parts > count) {
+    invalid_arg("QuickAndSlow.law: each part needs at least one case");
+  };
+  let total = ref(None);
+  let on = (~rand=?, speed_level, name, count, cases, holds) =>
     QCheck_alcotest.to_alcotest(
+      ~rand?,
       ~speed_level,
       QCheck.Test.make(~name, ~count, ~max_gen=count * 10, cases, holds),
     );
@@ -52,40 +177,50 @@ let law = (~quick, ~count, ~slow_cases=?, ~aims=[], name, cases, holds) => {
     holds(case);
   };
   let slow_cases = Option.value(slow_cases, ~default=cases);
-  let (slow_name, speed, run) =
-    on(`Slow, name ++ ", more", count, slow_cases, counted);
-  let reported = () => {
+  let full = quick == 0 ? name : name ++ ", more";
+  let reported = (i, slow_name, share, ()) => {
     tried := 0;
     List.iter(aims, ~f=aim => aim.reached = 0);
-    Exn.protect(~f=run, ~finally=() =>
-      reports :=
-        [
-          String.concat(
-            ~sep=", ",
-            [
-              Printf.sprintf("Law: %s: %d tried", name, tried^),
-              ...List.map(aims, ~f=({ what, reached, _ }) =>
-                   Printf.sprintf("%d %s", reached, what)
-                 ),
-            ],
-          ),
-          ...reports^,
-        ]
+    let sum =
+      switch (total^) {
+      | Some(r) => r
+      | None =>
+        let r = start(~name, ~count, ~parts, ~aims, i);
+        total := Some(r);
+        reports := [r, ...reports^];
+        r;
+      };
+    let rand = i == 0 ? None : Some(Stdlib.Random.State.make([|seed, i|]));
+    let (_, _, run) =
+      on(~rand?, `Slow, slow_name, share, slow_cases, counted);
+    let passed = ref(false);
+    Exn.protect(
+      ~f=
+        () => {
+          run();
+          passed := true;
+        },
+      ~finally=
+        () => {
+          sum.ran = sum.ran + 1;
+          sum.tried = sum.tried + tried^;
+          sum.failed = sum.failed || ! passed^;
+          List.iter2_exn(sum.aims, aims, ~f=(total, aim) =>
+            total.reached = total.reached + aim.reached
+          );
+        },
     );
-    /* Keep the same proportion in a long run. Check after [run] so a
-       counterexample always takes precedence. */
-    List.iter(aims, ~f=({ what, reached, minimum }) =>
-      if (reached * count < minimum * tried^) {
-        Alcotest.failf(
-          "%d of %d %s, expected at least %d in %d",
-          reached,
-          tried^,
-          what,
-          minimum,
-          count,
-        );
-      }
-    );
+    /* In parallel, merge_junit checks the minima over all shards. */
+    if (Option.is_none(report_file)) {
+      check(sum);
+    };
   };
-  [on(`Quick, name, quick, cases, holds), (slow_name, speed, reported)];
+  let part = i => {
+    let share = count / parts + (i < count mod parts ? 1 : 0);
+    let slow_name =
+      parts == 1 ? full : Printf.sprintf("%s (%d/%d)", full, i + 1, parts);
+    (slow_name, `Slow, reported(i, slow_name, share));
+  };
+  let slow = List.init(parts, ~f=part);
+  quick == 0 ? slow : [on(`Quick, name, quick, cases, holds), ...slow];
 };
