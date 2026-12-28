@@ -56,16 +56,14 @@ module Mentions = {
   module Gen = QCheck.Gen;
   open Gen;
 
-  /* The modules in scope, each name with the number of its binding, the newest
-     first; and a piece of a program, with the numbers of those it mentions, a
-     number for each mention. A module that a signature declares is mentioned
-     once, after it, and has the number [declared]. */
-  type scope = list((string, int));
-  type piece = (string, list(int));
+  /* A fresh key for each binding, also on each use of it. In a
+     piece the keys follow the names in source order. The first
+     occurrence of a key is the binder. */
+  type scope = list((string, Id.t));
+  type piece = (string, list(Id.t));
 
   /* Only `m` can also be bound by a `let`. */
   let names = ["A", "B", "m"];
-  let declared = (-1);
 
   /* Pieces put together. */
   let around = (pieces: list(piece), text: list(string) => string): piece => (
@@ -125,15 +123,17 @@ module Mentions = {
         /* two types where one is wanted: a hole that holds both */
         two(Printf.sprintf("(%s %s)")),
         map2(
-          ((a, used_a), (b, used_b)) =>
+          ((a, used_a), (b, used_b)) => {
+            let declared = Id.mk();
             (
               Printf.sprintf(
                 "{ let z : %s; module B : { type T = %s }; let y : B.T }",
                 a,
                 b,
               ),
-              [declared, ...used_a @ used_b],
-            ),
+              used_a @ [declared, ...used_b] @ [declared],
+            );
+          },
           part,
           part,
         ),
@@ -222,94 +222,138 @@ module Mentions = {
 
   type program = {
     text: string,
-    /* Each binding of a module, by its name, with how often it is mentioned. */
-    mentions: list((string, int)),
+    keys: list(Id.t),
   };
-  let sorted = List.sort(~compare=Poly.compare);
-  let show = mentions =>
-    List.map(mentions, ~f=((name, n)) =>
-      Printf.sprintf("%s %d times", name, n)
-    )
-    |> String.concat(~sep=", ");
 
   let program: t(program) = {
-    let rec go = (n, scope: scope, text, used) =>
+    let rec go = (n, scope: scope, text, keys) =>
       if (n == 4) {
-        let+ (body, used_there) = exp(3, scope);
-        let used = used_there @ used;
+        let+ (body, used) = exp(3, scope);
         {
           text: text ++ body,
-          mentions: {
-            let times = n => List.count(used, ~f=Int.equal(n));
-            sorted(
-              List.map(scope, ~f=((name, n)) => (name, times(n)))
-              @ List.init(times(declared), ~f=_ => ("B", 1)),
-            );
-          },
+          keys: keys @ used,
         };
       } else {
         let* name = oneof_list(names);
-        let* (def, used_there) = binding(scope, name);
-        go(n + 1, [(name, n), ...scope], text ++ def, used_there @ used);
+        let* (def, used) = binding(scope, name);
+        let key = Id.mk();
+        go(
+          n + 1,
+          [(name, key), ...scope],
+          text ++ def,
+          keys @ [key, ...used],
+        );
       };
     go(0, [], "", []);
   };
 
+  /* Pair the generator's keys with the written names before checking.
+     This distinguishes even two uses of different bindings named B. */
+  let expected = (keys, seg) => {
+    open Haz3lcore;
+    let tiles =
+      EditingPrelude.find_tiles(
+        t => List.exists(names, ~f=name => Tile.has_label(t, [name])),
+        seg,
+      );
+    let rec collect = (bindings, rest) =>
+      switch (rest) {
+      | [] => bindings
+      | [(key, binder: Tile.t), ...rest] =>
+        let (uses, others) =
+          List.partition_tf(rest, ~f=((k, _)) => Id.equal(k, key));
+        let references =
+          List.fold(
+            uses,
+            ~init=Id.Set.singleton(binder.id),
+            ~f=(ids, (_, t: Tile.t)) =>
+            Id.Set.add(ids, t.id)
+          );
+        let name = List.hd_exn(Tile.label(binder));
+        collect(
+          Id.Map.set(bindings, ~key=binder.id, ~data=(name, references)),
+          others,
+        );
+      };
+    collect(Id.Map.empty, List.zip_exn(keys, tiles));
+  };
+
   /* The same of a program that statics has read: what names each module's
      binding, for the cursor. */
-  let found = (m: Statics.Map.t): list((string, int)) =>
-    Id.Map.fold(m, ~init=[], ~f=(~key as id, ~data as info: Info.t, found) =>
+  let found = (m: Statics.Map.t) =>
+    Id.Map.fold(
+      m, ~init=Id.Map.empty, ~f=(~key as id, ~data as info: Info.t, found) =>
       switch (info) {
       | InfoPat({ user_term: { term: Var(name), _ }, _ })
       | InfoMPat({ user_term: { term: Var(name), _ }, _ })
           when
             Id.equal(id, Info.id_of(info))
             && List.mem(names, name, ~equal=String.equal) =>
-        let referring =
-          Statics.Map.ids_referencing_binding(m, id)
-          |> Id.Set.to_list
-          |> List.count(~f=id' =>
-               !Id.equal(id, id')
-               && Option.exists(Id.Map.find(m, id'), ~f=info =>
-                    Id.equal(id', Info.id_of(info))
-                  )
-             );
-        [(name, referring), ...found];
+        let references = Statics.Map.ids_referencing_binding(m, id);
+        Id.Map.set(found, ~key=id, ~data=(name, references));
       /* Only a module has one of these names. */
       | _ => found
       }
-    )
-    |> sorted;
+    );
 
+  /* Every highlighted name belongs to this particular binder. */
+  let references_agree = (expected, m) =>
+    Id.Map.equal(
+      ((name, a), (other, b)) =>
+        String.equal(name, other) && Id.Set.equal(a, b),
+      expected,
+      found(m),
+    )
+    || QCheck.Test.fail_reportf("module references differ by binding site");
+
+  /* A binder with no other occurrence is the one that gets the warning. */
+  let warnings_agree = (expected, m) => {
+    let wanted =
+      Id.Map.filter_mapi(
+        expected,
+        ~f=(~key, ~data) => {
+          let (name, ids) = data;
+          Id.Set.equal(ids, Id.Set.singleton(key)) ? Some([name]) : None;
+        },
+      );
+    let actual =
+      Id.Map.filter_map(m, ~f=info =>
+        switch (
+          List.filter_map(Info.warnings_of(info), ~f=warning =>
+            switch ((warning: Warning.list_item)) {
+            | Pat(UnusedVar(name))
+                when List.mem(names, name, ~equal=String.equal) =>
+              Some(name)
+            | _ => None
+            }
+          )
+        ) {
+        | [] => None
+        | warnings => Some(warnings)
+        }
+      );
+    Id.Map.equal(List.equal(String.equal), wanted, actual)
+    || QCheck.Test.fail_reportf(
+         "unused module warnings differ by binding site",
+       );
+  };
+
+  let agrees = ({ text, keys }) => {
+    let seg = CorpusUtil.seg_of(text);
+    let wanted = expected(keys, seg);
+    let m = statics_unchecked(Haz3lcore.MakeTerm.go(seg).term);
+    references_agree(wanted, m) && warnings_agree(wanted, m);
+  };
+
+  /* Four definitions and three names force shadowing even in one
+     draw. The full run covers the different positions of uses. */
   let law =
     QuickAndSlow.law(
-      ~quick=4,
+      ~quick=1,
       ~count=500,
-      "what mentions a module refers to its name, and it is unused if nothing does",
-      QCheck.make(
-        ~print=({ text, mentions }) => text ++ "\n" ++ show(mentions),
-        program,
-      ),
-      ({ text, mentions }) => {
-        let m = statics_unchecked(parse_exp(text));
-        let unused =
-          List.filter(
-            unused_warnings(m),
-            ~f=List.mem(names, ~equal=String.equal),
-          );
-        let unmentioned =
-          List.filter_map(mentions, ~f=((name, n)) =>
-            n == 0 ? Some(name) : None
-          );
-        if (!List.equal(String.equal, unused, unmentioned)) {
-          QCheck.Test.fail_reportf(
-            "called unused: %s",
-            String.concat(~sep=", ", unused),
-          );
-        };
-        Poly.equal(found(m), mentions)
-        || QCheck.Test.fail_reportf("referred to: %s", show(found(m)));
-      },
+      "each module use names its own binder and only unused binders get warnings",
+      QCheck.make(~print=p => p.text, program),
+      agrees,
     );
 };
 
