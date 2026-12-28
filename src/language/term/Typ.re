@@ -3699,21 +3699,28 @@ let rec operand_of = (within: list(opened), ctx: Ctx.t, ty: t): operand => {
   };
 };
 
-/* Whether [ty], reduced with its entries [Kept], shows what type it is. An entry
-   of a variable, or of a type inside its own definition, does not yet. */
-let shows_head = (within: list(opened), ctx: Ctx.t, ty: t): bool =>
-  switch (operand_of(within, ctx, ty)) {
+let parameter_of = (of_: opened, x) =>
+  List.exists(of_.params, ~f=tp =>
+    List.mem(TPat.tyvars_of(tp), x, ~equal=TyVar.equal)
+  );
+
+/* Whether [ty], reduced with its entries [Kept], shows what type it is at
+   every argument. In A(t) = (a=A(A(t).a).b, b=t), the head of b depends on
+   the argument. Follow it while the demand for a is still active. */
+let shows_head = (of_: opened, ty: t): bool =>
+  switch (operand_of(of_.forms.within, of_.scope, ty)) {
   | Tuple(_)
   | Recursive
   | NoEntries => true
-  | Own(_)
-  | Variable(_) =>
+  | Own({ own: x, _ })
+  | Variable(x) =>
     let (operand, path) = operand_and_path(ty);
-    List.is_empty(path)
+    !parameter_of(of_, x)
+    && List.is_empty(path)
     && (
       switch (term_of(operand)) {
       | ProdExtension(_) => false
-      /* A variable, by itself or at arguments. */
+      /* A name, by itself or at arguments. */
       | _ => true
       }
     );
@@ -4068,13 +4075,7 @@ let rec weak_head_normalize =
               | Reduced => go_in(defined(found))
               }
             /* What its head is, it is at any arguments. */
-            | Some(entry)
-                when
-                  shows_head(
-                    found.of_.forms.within,
-                    found.of_.scope,
-                    found.head,
-                  ) => entry
+            | Some(entry) when shows_head(found.of_, found.head) => entry
             /* An argument has its head, which a variable can block. */
             | Some(entry) =>
               let blocked = ref(false);
@@ -4374,7 +4375,7 @@ and work_out_entry = ({ own, params, body, scope, forms, _ } as of_, path) => {
         when phys_equal(opened, of_) && (!is_type || List.is_empty(path)) =>
       switch (find(ty)) {
       | Error(sites) => Circle(sites)
-      | Ok({ head, ty, _ }) when shows_head(forms.within, scope, head) =>
+      | Ok({ of_: target, head, ty, _ }) when shows_head(target, head) =>
         SameAs(ty)
       /* What an argument is taken from can be known here. */
       | Ok(found) => settle(defined(found))
@@ -4385,16 +4386,18 @@ and work_out_entry = ({ own, params, body, scope, forms, _ } as of_, path) => {
     | (None, Recursive)
         when
           !is_type
-          || List.exists(forms.within, ~f=opened =>
-               List.mem(free_vars(ty), opened.own, ~equal=TyVar.equal)
+          || List.exists(free_vars(ty), ~f=x =>
+               parameter_of(of_, x)
+               || List.exists(forms.within, ~f=opened =>
+                    TyVar.equal(x, opened.own)
+                  )
              ) =>
       switch (find(ty)) {
       /* A loop within this type needs no entry. It remains the type
          of the field, just as `rec S -> S` does when written alone. */
       | Error([]) when is_type => Head(ty)
       | Error(sites) => Circle(sites)
-      | Ok({ of_, head, ty, _ })
-          when !is_type && shows_head(of_.forms.within, of_.scope, head) =>
+      | Ok({ of_, head, ty, _ }) when !is_type && shows_head(of_, head) =>
         Head(ty)
       | Ok(found) =>
         switch (settle(defined(found))) {
@@ -4403,10 +4406,7 @@ and work_out_entry = ({ own, params, body, scope, forms, _ } as of_, path) => {
            still present when the field is closed. Its references must
            include them here too, even if one unfolding discards them. */
         | Head(head)
-            when
-              is_type
-              && !List.is_empty(path)
-              && shows_head(forms.within, scope, head) =>
+            when is_type && !List.is_empty(path) && shows_head(of_, head) =>
           Head(ty)
         | (Head(_) | SameAs(_) | Circle(_)) as entry => entry
         }
