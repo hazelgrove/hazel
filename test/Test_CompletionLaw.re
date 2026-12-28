@@ -425,65 +425,30 @@ let law =
     "completion by items is completion, openers deleted",
   );
 
-/* what is kept from the keys before against what is computed from nothing:
-   the same program under ids of its own SALT, which no cache has seen */
-let rec under_fresh_ids = (~salt: string, seg: Segment.t): Segment.t => {
-  let fresh = Util.Id.derive(~salt);
-  List.map(seg, ~f=(p: Piece.t) =>
-    switch (p) {
-    | Tile(t) =>
-      Piece.Tile({
-        ...t,
-        id: fresh(t.id),
-        children: List.map(~f=under_fresh_ids(~salt), t.children),
-      })
-    | Grout(g) =>
-      Grout({
-        ...g,
-        id: fresh(g.id),
-      })
-    | Secondary(w) =>
-      Secondary({
-        ...w,
-        id: fresh(w.id),
-      })
-    | Projector(_) => fail("a program with a projector")
-    }
-  );
-};
-let cold_reads = ref(0);
-let kept = (~root: Sort.t, source: Segment.t): list(string) => {
-  let read = seg => {
-    let r = CanonicalCompletion.complete_items(~sort=root, seg);
-    (
-      Printer.of_segment(~holes="?", ~concave_holes="~", r.completed_seg),
-      List.map(r.shard_records, ~f=r =>
-        (r.original_shards, List.length(r.prefixes))
-      ),
-      List.map(r.insertions, ~f=i =>
-        (i.side, List.map(i.delimiters, ~f=d => d.text))
-      ),
-    );
-  };
-  let warm = read(source);
-  /* another salt each time: under the one of the key before, what was kept
-     then would answer here too */
-  incr(cold_reads);
-  let (cold_text, _, _) as cold =
-    read(
-      under_fresh_ids(~salt="cold" ++ string_of_int(cold_reads^), source),
-    );
-  warm == cold
-    ? []
-    : [
-      {
-        let (warm_text, _, _) = warm;
-        "kept, not from nothing:\n"
-        ++ warm_text
-        ++ "\nfrom nothing:\n"
-        ++ cold_text;
-      },
+/* A cold read of the same saved pieces must reproduce every ID,
+   shard mask, prefix and ordered insertion, holes and anchors included. */
+let cold_difference =
+    (~root, source, warm: CanonicalCompletion.completion_result) => {
+  CanonicalCompletion.clear_items();
+  let cold = CanonicalCompletion.complete_items(~sort=root, source);
+  if (Poly.equal(warm, cold)) {
+    [];
+  } else {
+    let show = Printer.of_segment(~holes="?", ~concave_holes="~");
+    let field =
+      !Poly.equal(warm.completed_seg, cold.completed_seg)
+        ? "pieces or IDs"
+        : !Poly.equal(warm.shard_records, cold.shard_records)
+            ? "shard records" : "insertions";
+    [
+      "warm and cold "
+      ++ field
+      ++ " differ\nwarm:\n"
+      ++ show(warm.completed_seg)
+      ++ "\ncold:\n"
+      ++ show(cold.completed_seg),
     ];
+  };
 };
 
 /* ---- the law, after each key of an editing session ---- */
@@ -669,10 +634,17 @@ module Session = {
       Broken.deleted(~root, tokens, gone);
     };
 
-  /* the first difference [differs] finds after a key, with how it came about */
+  /* Keep the whole sequence warm. Only clear the table after its last
+     key so that coming back to an earlier version can hit the cache. */
+  let cached = (~root, source) => {
+    let warm = CanonicalCompletion.complete_items(~sort=root, source);
+    () => cold_difference(~root, source, warm);
+  };
+
+  /* The first difference after any key, with the edit that led to it. */
   let run =
       (
-        ~differs: (~root: Sort.t, Segment.t) => list(string),
+        ~observe: (~root: Sort.t, Segment.t, unit) => list(string),
         ~program: (Stdlib.Random.State.t, ~root: Sort.t) => Segment.t,
         ~root: Sort.t,
         ~steps: int,
@@ -681,9 +653,16 @@ module Session = {
       : option(string) => {
     let r = Stdlib.Random.State.make([|seed|]);
     let z = Zipper.unzip(program(r, ~root));
+    let checks = ref([]);
+    ignore(
+      CanonicalCompletion.complete_items(
+        ~sort=root,
+        MakeTerm.semantic_source(z),
+      ),
+    );
     let rec go = (n, z) =>
       if (n == 0) {
-        None;
+        List.find_map(List.rev(checks^), ~f=check => check());
       } else {
         let step = step(r, z);
         let rec keys = (z', ks) =>
@@ -711,21 +690,25 @@ module Session = {
                 QuickAndSlow.reach(deletes)
               | _ => ()
               };
-              switch (differs(~root, MakeTerm.semantic_source(z'))) {
-              | [] => keys(z', ks)
-              | diffs =>
-                Some(
-                  Printf.sprintf(
-                    "%s at %d:%d of\n%s\ngives\n%s\n%s",
-                    step.what,
-                    step.at.row,
-                    step.at.col,
-                    show(z),
-                    show(z'),
-                    String.concat(~sep="\n", diffs),
-                  ),
-                )
-              };
+              let differs = observe(~root, MakeTerm.semantic_source(z'));
+              let check = () =>
+                switch (differs()) {
+                | [] => None
+                | diffs =>
+                  Some(
+                    Printf.sprintf(
+                      "%s at %d:%d of\n%s\ngives\n%s\n%s",
+                      step.what,
+                      step.at.row,
+                      step.at.col,
+                      show(z),
+                      show(z'),
+                      String.concat(~sep="\n", diffs),
+                    ),
+                  )
+                };
+              checks := [check, ...checks^];
+              keys(z', ks);
             }
           };
         keys(act(~root, z, Move(Point(step.at, None))), step.keys);
@@ -741,7 +724,14 @@ let one_edit_law =
     ~aims=Session.aims,
     ~quick=2,
     ~count=3000,
-    ~differs=Session.(run(~differs=completion, ~program=finished, ~steps=1)),
+    ~differs=
+      Session.(
+        run(
+          ~observe=(~root, source, ()) => completion(~root, source),
+          ~program=finished,
+          ~steps=1,
+        )
+      ),
     "completion by items is completion, after each key of an edit",
   );
 let kept_law =
@@ -749,7 +739,7 @@ let kept_law =
     ~aims=Session.aims,
     ~quick=1,
     ~count=1500,
-    ~differs=Session.(run(~differs=kept, ~program=any, ~steps=5)),
+    ~differs=Session.(run(~observe=cached, ~program=any, ~steps=5)),
     "what completion keeps is what it computes from nothing",
   );
 
@@ -1491,6 +1481,32 @@ let split_let =
     },
   );
 
+/* Reusing the same pieces in a different context must give a cold completion. */
+let changed_context = (~root, before, after) => {
+  ignore(CanonicalCompletion.complete_items(~sort=root, before));
+  check(
+    list(string),
+    "completion after changing context",
+    [],
+    Session.cached(~root, after, ()),
+  );
+};
+
+let changed_indent = () => {
+  let root = Sort.Exp;
+  let seg = typed(~root, "1; (1\n  1");
+  let spaces =
+    List.init(3, ~f=_ => Piece.Secondary(Secondary.mk_space(Id.mk())));
+  changed_context(~root, seg, spaces @ seg);
+};
+
+let changed_neighbor = () => {
+  let root = Sort.Mod;
+  let seg = typed(~root, "(1\n1");
+  let first = List.take_while(seg, ~f=p => !Piece.is_linebreak(p));
+  changed_context(~root, first, seg);
+};
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
@@ -1525,5 +1541,9 @@ let tests = (
   @ kept_law
   @ members_law
   @ loaded_law
-  @ format_law,
+  @ format_law
+  @ [
+    test_case("indentation changes before the item", `Quick, changed_indent),
+    test_case("another member follows the item", `Quick, changed_neighbor),
+  ],
 );
