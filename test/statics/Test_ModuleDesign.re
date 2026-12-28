@@ -3352,9 +3352,48 @@ let nested_definitions =
     work_at_levels(name, ~innermost="{ let x = 1 }", level)
   );
 
+let paired_entries = {
+  let decl = "type T = (a = + X + Y(T.b), b = + Z(T.a))";
+  let def = "let v : T.a = Y(Z(X))";
+  List.concat_map(
+    [
+      (decl ++ " in " ++ def ++ " in ", "v"),
+      ("module M = { " ++ decl ++ "; " ++ def ++ " } in ", "M.v"),
+    ],
+    ~f=((before, v)) => {
+      let match_ = "case " ++ v ++ " | X => 0";
+      [
+        line(
+          "mutually recursive entries in " ++ v,
+          before ++ match_ ++ " | Y(Z(_)) => 1 end",
+          Runs("1"),
+        ),
+        line(
+          "coverage of both constructors of " ++ v,
+          before ++ match_ ++ " end",
+          Errors([match_ ++ " end: Match is not exhaustive"]),
+        ),
+      ];
+    },
+  );
+};
+let explicit_recursion = [
+  line(
+    "one module bound by fix",
+    "type S = { let f : Int -> Int } in let m : S = fix (m : S) -> { let f = fun n -> if n < 1 then 0 else m.f(n - 1) } in m.f(3)",
+    Runs("0"),
+  ),
+  line(
+    "two modules bound by fix",
+    "type A = { let f : Int -> Int } in type B = { let g : Int -> Int } in let (a : A, b : B) = fix (a : A, b : B) -> ({ let f = fun n -> if n < 1 then 0 else b.g(n - 1) }, { let g = fun n -> if n < 1 then 1 else a.f(n - 1) }) in (a.f(3), b.g(3))",
+    Runs("(1, 0)"),
+  ),
+];
 let tests = (
   "Statics.ModuleDesign",
   design
+  @ paired_entries
+  @ explicit_recursion
   @ paths
   @ names_for_showing
   @ second_names_shown

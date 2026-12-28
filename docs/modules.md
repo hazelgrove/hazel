@@ -186,6 +186,9 @@ change the result.
 
 ## Not yet supported
 
+- **Implicit recursion for modules.** Only functions recur automatically, so
+  use an explicit `fix (m : S) -> ...` for a recursive module or
+  `fix (a : A, b : B) -> (..., ...)` for a pair that call each other.
 - **Hidden types.** `type T;` in a signature is an item that is not finished: `T` is
   unknown, not hidden.
 - `open` and `include` (issues #2260, #2261).
