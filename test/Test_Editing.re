@@ -4886,6 +4886,32 @@ let sel_l = (n: int): list(Action.t) =>
 
 let char_selection_tests = [
   test_case(
+    "Word, line and document selection start inside a token",
+    `Quick,
+    () => {
+      let z = mk_zipper("a¦bc");
+      let check_range = (m, expected) =>
+        check(
+          string,
+          expected,
+          expected,
+          printer(perform(z, [Select(Resize(m))])),
+        );
+      List.iter(Action.[Start, Line(Left), Local(Left, ByToken)], ~f=m =>
+        check_range(m, "¦a§bc")
+      );
+      List.iter(Action.[End, Line(Right), Local(Right, ByToken)], ~f=m =>
+        check_range(m, "a§bc¦")
+      );
+      check(
+        string,
+        "select all",
+        "§abc¦",
+        printer(perform(z, [Select(Resize(Start)), Select(All)])),
+      );
+    },
+  ),
+  test_case(
     "a new point range starts afresh, even from inside another token",
     `Quick,
     () => {
@@ -7055,8 +7081,9 @@ let inner_destruct_tests = [
   test(
     ~name="Wrap whole-token selection in parens beside an operand",
     ~acts=
-      mk({|¦ab cd|})
-      @ [Select(Resize(Local(Right, ByToken)))]
+      /* Move past the extra caret stop between ab and cd. */
+      mk({|ab cd¦|})
+      @ [Move(Start), Select(Resize(Local(Right, ByToken)))]
       @ [Insert("(")],
     ~goal={|(§ab¦) ~cd|},
   ),

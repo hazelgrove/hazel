@@ -3,6 +3,23 @@ open OptUtil.Syntax;
 open Zipper;
 open Poly;
 
+/* Starting inside a token, the first step always takes that token into
+   the selection and keeps the starting offset. The unit of movement
+   determines how far the focus goes, never where the anchor was. */
+let start_inside = (d, z: t) => {
+  let anchor_caret = z.caret;
+  let z = Zipper.Caret.set(Outer, z);
+  let* z = d == Direction.Left ? Zipper.move(Right, z) : Some(z);
+  Zipper.grow_selection({
+    ...z,
+    selection: {
+      ...z.selection,
+      focus: d,
+      anchor_caret,
+    },
+  });
+};
+
 let local = (d: Direction.t, z: t): option(t) => {
   /* An inner anchor belongs to one token. Keep it separate when growing.
      After formatting, even a single piece can contain several delimiters. */
@@ -23,13 +40,8 @@ let local = (d: Direction.t, z: t): option(t) => {
        Moving first would collapse the range onto its anchor. */
     let z = Zipper.Caret.set(Outer, z);
     growing ? Some(z) : Zipper.select(d, z);
-  } else if (d == Left) {
-    z
-    |> Zipper.Caret.set(Outer)
-    |> Zipper.move(Right)
-    |> Option.bind(~f=Zipper.select(d));
   } else {
-    z |> Zipper.Caret.set(Outer) |> Zipper.select(d);
+    start_inside(d, z);
   };
 };
 
@@ -128,50 +140,14 @@ and grow_by_char = (d: Direction.t, z: Zipper.t): option(Zipper.t) => {
 
   switch (z.caret) {
   | Inner(n) when is_empty =>
-    /* Starting from inside a token: pop it into selection and set
-     * anchor_caret. max_idx must be read post-grow via focus_max_idx;
-     * Siblings.neighbor pre-grow returns the whole multi-shard tile
-     * (token_of=None, defaults to 0), which would force Outer here
-     * and over-select. */
+    let+ z = start_inside(d, z);
+    /* Read the length after the grow, which exposes the actual shard. */
     switch (d) {
-    | Right =>
-      let+ z =
-        Zipper.grow_selection({
-          ...z,
-          caret: Outer,
-        });
-      let z = {
-        ...z,
-        selection: {
-          ...z.selection,
-          anchor_caret: CaretBase.Inner(n),
-        },
-      };
-      let max_idx = focus_max_idx(z);
-      n < max_idx
-        ? Zipper.Caret.set(Inner(n + 1), z) : Zipper.Caret.set(Outer, z);
-    | Left =>
-      let+ z =
-        {
-          ...z,
-          caret: Outer,
-          selection: {
-            ...z.selection,
-            focus: Left,
-          },
-        }
-        |> Zipper.move(Right)
-        |> Option.bind(~f=z => Zipper.grow_selection(z));
-      let z = {
-        ...z,
-        selection: {
-          ...z.selection,
-          anchor_caret: CaretBase.Inner(n),
-        },
-      };
-      n > 0
-        ? Zipper.Caret.set(Inner(n - 1), z) : Zipper.Caret.set(Outer, z);
-    }
+    | Right when n < focus_max_idx(z) => Zipper.Caret.set(Inner(n + 1), z)
+    | Left when n > 0 => Zipper.Caret.set(Inner(n - 1), z)
+    | Left
+    | Right => z
+    };
 
   | Inner(n) =>
     /* Already have a selection; caret is inside the focus-side
@@ -1007,7 +983,7 @@ let to_start: t => t = Zipper.do_to_extreme(local(Left));
 
 let to_end: t => t = Zipper.do_to_extreme(local(Right));
 
-let all = (z: t): t => z |> Move.to_start |> to_end;
+let all = (z: t): t => z |> Move.unselect_at_focus |> Move.to_start |> to_end;
 
 let to_linebreak = (d: Direction.t, z: t): option(t) =>
   Zipper.do_until_text_linebreak(
