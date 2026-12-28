@@ -1817,7 +1817,7 @@ let reopen_forms =
    its `=` (remold_operand). So what can be a label just before that place is
    remolded too. `settled` are pieces in `seg` that are new, but whose children
    have the molds of their place already, as those of pasted code. With
-   `keep_tokens` no token is read again: only the molds change. */
+   `keep_tokens` only the molds change, except in a new module body. */
 let settle_reading =
     (~was: t, ~settled: t=[], ~keep_tokens=false, seg: t, s: Sort.t)
     : (t, bool) => {
@@ -2058,7 +2058,10 @@ let settle_reading =
             inside(q)
           }
         );
-      if (keep_tokens || only_an_operand(~was=before, old)) {
+      /* In `let:B {let=}in` the missing = turns a signature into a module.
+         Its let and module now open definitions, as when Tab inserts the =. */
+      let new_body = !keep_forms && Sort.equal(s, Mod);
+      if (keep_tokens && !new_body || only_an_operand(~was=before, old)) {
         pre @ seg;
       } else {
         /* From where the item with the change begins, to where it ends */
