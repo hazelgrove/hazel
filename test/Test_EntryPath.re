@@ -201,25 +201,26 @@ let extent = ((e, continuation)) => {
   );
   ids^;
 };
-/* A statement or result has no declaration. Its first written
-   piece names the outermost expression starting there, stopping
-   before the next operand of a sequence. */
+/* A statement is the left operand of a sequence. That boundary
+   wins over an enclosing expression with the very same first piece,
+   as in (1; 2, bad). For a result keep the outermost expression. */
 let error_regions = (term_data, term) => {
   let expressions = ref(Id.Map.empty);
+  let remember = (~statement, e: Exp.t) =>
+    TermData.segment(Exp.rep_id(e), term_data)
+    |> Option.bind(
+         ~f=List.find(~f=p => !Segment.skip_secondary_and_grout(p)),
+       )
+    |> Option.iter(~f=p => {
+         let key = Piece.id(p);
+         if (statement || !Id.Map.mem(expressions^, key)) {
+           expressions := Id.Map.set(expressions^, ~key, ~data=(e, None));
+         };
+       });
   let at_expression = (e: Exp.t) =>
     switch (e.term) {
-    | Seq(_) => ()
-    | _ =>
-      TermData.segment(Exp.rep_id(e), term_data)
-      |> Option.bind(
-           ~f=List.find(~f=p => !Segment.skip_secondary_and_grout(p)),
-         )
-      |> Option.iter(~f=p => {
-           let key = Piece.id(p);
-           if (!Id.Map.mem(expressions^, key)) {
-             expressions := Id.Map.set(expressions^, ~key, ~data=(e, None));
-           };
-         })
+    | Seq(first, _) => remember(~statement=true, first)
+    | _ => remember(~statement=false, e)
     };
   let definitions = parsed_items(~term_data, ~at_expression, term);
   id =>
@@ -1643,10 +1644,31 @@ let alias_drop_target = () => {
   );
 };
 
+let check_error_text = (~root, src) => {
+  let seg = CorpusUtil.seg_of(src);
+  let (parsed, _) = MakeTerm.from_segment_for_sem(~root=Exp, seg);
+  check(bool, src, true, check_errors(~root, parsed.term));
+};
+
+/* The last tuple entry does not belong to the statement before ;. */
+let seq_in_tuple = () =>
+  List.iter(
+    [Sort.Exp, Mod],
+    ~f=root => {
+      check_error_text(~root, "(1; 2, bad)");
+      check_error_text(~root, "(bad; 2, 3)");
+    },
+  );
+
 let tests = (
   "EntryPath",
   [
     test_case("closing brace changes the cached buttons", `Quick, zoom_button),
+    test_case(
+      "sequence inside a tuple attributes later tuple errors to parent",
+      `Quick,
+      seq_in_tuple,
+    ),
     test_case(
       "module alias is not a drop-into container",
       `Quick,
