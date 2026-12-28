@@ -188,6 +188,21 @@ and filter('a) = {
   pat: exp_t('a),
   act: FilterAction.t,
 };
+/* A definition, filter or sequence has the rest of the program as its
+   body. Menhir has the same structure in a different representation. */
+let program_body: exp_t('a) => option(exp_t('a));
+/* Enter through the last expression, then finish each line in reverse
+   order. The visitor passed to [finish] has the answer for the body and
+   visits other children on demand. Stop before any known suffix. */
+let fold_program:
+  (
+    ~body_of: 'a => option('a),
+    ~find: 'a => option('b)=?,
+    ~enter: 'a => 'frame,
+    ~finish: ('frame, 'a => 'b) => 'b,
+    'a
+  ) =>
+  'b;
 let map_exp_annotation: ('a => 'b, exp_t('a)) => exp_t('b);
 let map_any_annotation: ('a => 'b, any_t('a)) => any_t('b);
 let map_pat_annotation: ('a => 'b, pat_t('a)) => pat_t('b);
