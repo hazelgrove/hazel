@@ -455,6 +455,17 @@ let tokens_of_run = (run: string): list(Token.t) =>
   Token.to_list(run)
   |> List.fold(~init=[], ~f=(tokens, char) =>
        switch (tokens) {
+       /* The opening bracket of a type application stays whole even
+          when its first character had joined the preceding operator. */
+       | [last, ...before]
+           when
+             String.equal(char, "<")
+             && String.length(last) > 1
+             && String.is_suffix(last, ~suffix="@") => [
+           "@<",
+           String.drop_suffix(last, 1),
+           ...before,
+         ]
        | [last, ...before] when is_potential_token(Token.append(last, char)) => [
            Token.append(last, char),
            ...before,
@@ -754,6 +765,12 @@ module Expansion = {
     in_case: Lazy.t(bool),
   };
 
+  let at_root = sort => {
+    local: sort,
+    parent: sort,
+    in_case: lazy(false),
+  };
+
   /* The sort that decides: the first that expands the token of the local one,
      the parent's, and Exp. As in remolding, what has no form in its place is
      the expression it would be on its own: bare expressions are module items,
@@ -928,6 +945,34 @@ let is_compound = (label: FormLabel.t, sort: Sort.t): bool =>
     || Sort.equal(mold.out, Exp)
     && (Sort.equal(sort, Mod) || Sort.equal(sort, Rul))
   );
+
+/* An operator with no meaning here can be hiding a leading delimiter.
+   In a derivation's case, `+|` can still give its bar to a rule, even
+   though the following `=>` can also stand on its own. */
+let hides_opener = {
+  let openers =
+    List.filter_map(forms, ~f=((_, { label, _ }: def)) =>
+      switch (label) {
+      | [first, _, ..._] when Token.is_potential_operator(first) =>
+        Some(first)
+      | []
+      | [_, ..._] => None
+      }
+    )
+    |> Token.sort_uniq;
+  (place: Expansion.place, token) =>
+    String.length(token) > 1
+    && Token.is_potential_operator(token)
+    && List.exists(openers, ~f=first =>
+         String.length(first) < String.length(token)
+         && String.is_suffix(token, ~suffix=first)
+         && {
+           let (_, label, side) = Expansion.typed(place, first);
+           side == Left && List.length(label) > 1;
+         }
+       )
+    && !is_compound([token], place.parent);
+};
 
 /* Candidate order breaks ties among junction-fitting molds during
  * remolding and picks the classified form, so the InfixDelimiterPrefix
