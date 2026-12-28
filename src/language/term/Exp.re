@@ -1007,6 +1007,10 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
       go_pat(bound, p);
       go(bound, def);
       under(Pat.bound_vars(p) @ bound, [body]);
+    | ModuleExp(mp, def, body) =>
+      ignore(TermBase.MPat.map_term(~f_exp=f_exp(bound), mp));
+      go(bound, def);
+      under(Option.to_list(MPat.name(mp)) @ bound, [body]);
     | Theorem(p, stmt, body) =>
       go_pat(bound, p);
       go(bound, stmt);
@@ -1078,8 +1082,7 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
     | UnOp(_)
     | BinOp(_)
     | TupleExtension(_)
-    | Asc(_)
-    | ModuleExp(_) => ignore(cont(e))
+    | Asc(_) => ignore(cont(e))
     };
     e;
   }

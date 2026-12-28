@@ -31,6 +31,36 @@
  * lists: the ones free in the expression. */
 type avoid = list(Var.t);
 
+/* A module binder is visible by name. Rename it only to avoid capture. */
+let captured_by = (env: Environment.t(Exp.t), exp: Exp.t) =>
+  Exp.free_vars(exp)
+  |> List.concat_map(~f=y =>
+       switch (Environment.lookup(env, y)) {
+       | Some({ term: Var(x), _ }) when String.equal(x, y) => []
+       | Some(v) => Exp.free_vars(v)
+       | None => []
+       }
+     )
+  |> Set.of_list((module String));
+
+let bind_name = (~renames=?, avoid, env_acc, x) => {
+  let listed = x => Option.is_some(Environment.lookup(env_acc, x));
+  if (!Option.value(renames, ~default=listed, x)) {
+    (env_acc |> Environment.extend(_, (x, Exp.fresh(Var(x)))), x);
+  } else {
+    let rec fresh = x =>
+      listed(x) || List.mem(avoid, x, ~equal=String.equal)
+        ? fresh(Var.next_name(x)) : x;
+    let x' = fresh(Var.next_name(x));
+    (
+      env_acc
+      |> Environment.extend(_, (x, Exp.fresh(Var(x'))))
+      |> Environment.extend(_, (x', Exp.fresh(Var(x')))),
+      x',
+    );
+  };
+};
+
 let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
   let free = Exp.free_vars(exp);
   go(free, prepare(env, free), exp);
@@ -114,6 +144,49 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
           let (p, e1) = SugaredLet.desugar(p, e1);
           let (env', p') = in_pat(avoid, env, env, p);
           Let(p', go(avoid, env, e1), go(avoid, env', e2)) |> rewrap;
+        /* A proof can still contain an unelaborated module binding.
+           Its pattern and definition are outside the name's scope. */
+        | ModuleExp(mp, def, body) =>
+          let rec bind = (mp: MPat.t): (Environment.t(Exp.t), MPat.t) =>
+            switch (mp.term) {
+            | Var(x) =>
+              let (inner, name) =
+                bind_name(
+                  ~renames=Set.mem(captured_by(env, body)),
+                  avoid,
+                  env,
+                  x,
+                );
+              (
+                inner,
+                {
+                  ...mp,
+                  term: Var(name),
+                },
+              );
+            | Asc(p, t) =>
+              let (inner, p) = bind(p);
+              (
+                inner,
+                {
+                  ...mp,
+                  term: Asc(p, in_typ(avoid, env, t)),
+                },
+              );
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => (
+                env,
+                TermBase.MPat.map_term(
+                  ~f_exp=_ => go(avoid, env),
+                  ~f_typ=_ => in_typ(avoid, env),
+                  mp,
+                ),
+              )
+            };
+          let (inner, mp) = bind(mp);
+          ModuleExp(mp, go(avoid, env, def), go(avoid, inner, body))
+          |> rewrap;
         | Match(e, cases) =>
           Match(
             go(avoid, env, e),
@@ -169,8 +242,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Asc(_)
         | LivelitName(_)
         | ProofObject(_)
-        | Undefined
-        | ModuleExp(_) => cont(e)
+        | Undefined => cont(e)
         };
       },
     exp,
@@ -188,18 +260,7 @@ and go_mod_items =
      forces an unrelated later item to rename. */
   let avoid = List.concat_map(items, ~f=Mod.bound_names) @ avoid;
   /* The names free in the values put into the items. */
-  let captured =
-    ref(
-      Exp.free_vars(Module(items) |> Exp.fresh)
-      |> List.concat_map(~f=y =>
-           switch (Environment.lookup(env, y)) {
-           | Some({ term: Var(x), _ }) when String.equal(x, y) => []
-           | Some(v) => Exp.free_vars(v)
-           | None => []
-           }
-         )
-      |> Set.of_list((module String)),
-    );
+  let captured = ref(captured_by(env, Module(items) |> Exp.fresh));
   let binding =
       (env, item: Mod.t, p, e, unrenamed: (Pat.t, Exp.t) => Mod.term) => {
     let e = go(avoid, env, e);
@@ -335,21 +396,8 @@ and in_pat =
   switch (p |> Pat.term_of) {
   // Variables: special case
   | Var(x) =>
-    let listed = x => Option.is_some(Environment.lookup(env_acc, x));
-    if (!Option.value(renames, ~default=listed, x)) {
-      (env_acc |> Environment.extend(_, (x, Exp.fresh(Var(x)))), p);
-    } else {
-      let rec fresh = x =>
-        listed(x) || List.mem(avoid, x, ~equal=String.equal)
-          ? fresh(Var.next_name(x)) : x;
-      let x' = fresh(Var.next_name(x));
-      (
-        env_acc
-        |> Environment.extend(_, (x, Exp.fresh(Var(x'))))
-        |> Environment.extend(_, (x', Exp.fresh(Var(x')))),
-        Pat.fresh(Var(x')),
-      );
-    };
+    let (env, name) = bind_name(~renames?, avoid, env_acc, x);
+    (env, String.equal(name, x) ? p : Pat.fresh(Var(name)));
 
   // Atomic forms
   | Atom(_) => (env_acc, p)
