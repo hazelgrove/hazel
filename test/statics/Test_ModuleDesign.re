@@ -861,6 +861,18 @@ let type_members_that_differ = {
     ++ " } in\nM";
   [
     (
+      "an annotation in a later item naming the disputed type",
+      "module M : { type T = Int } = { type T = Bool; let y : T = 1 } in M",
+      Errors([differs("Int")]),
+    ),
+    (
+      "an annotation at a use of the type function",
+      "module M : { type T(a) = Int } = { type T(a) = Bool; let y : T(Int) = 1 } in M",
+      Errors([
+        "Bool: Type member T is defined as abs a -> Bool but its signature declares abs a -> Int",
+      ]),
+    ),
+    (
       "a value of the module's type",
       m("let y = true"),
       Errors([differs("Int")]),
@@ -1208,6 +1220,17 @@ let wide_modules = {
       Runs("({ let ? = 2 }:{ let x:Int }).x"),
     ),
     (
+      "a module bound in a tuple, beside an independent error",
+      {|module A : { let i : { let x : Int }; let y : Int } = { let (i : { let h : Int; let x : Int }, y) = ({ let h = 1; let x = 2 }, 3); let bad : Bool = y } in A|},
+      Errors(["y: Expecting type Bool but got inconsistent type Int"]),
+    ),
+    (
+      "a tuple binder keeps its wider signature until the surrounding module is sealed",
+      {|module A : { let i : { let x : Int }; let y : Int } =
+{ let (i : { let h : Int; let x : Int }, n) = ({ let h = 1; let x = 2 }, 3); let y = i.h + n } in A|},
+      Runs("{ let i = { let x = 2 }; let y = 4 }"),
+    ),
+    (
       "a module inside with a wider signature, in an argument",
       "let f = fun (a : { module I : { let x : Int }; let y : Int }) -> a in f({ module I : { let h : Int; let x : Int } = { let g = 1; let h = g; let x = 2 }; let y = I.h })",
       Runs("{ module I = { let x = 2 }; let y = 1 }"),
@@ -1222,6 +1245,14 @@ let wide_modules = {
       w
       ++ "let f = fun (m : { module I : { let x : Int } }) -> m.I in f({ module I : { let h : Int; let x : Int } = w })",
       Runs("{ let x = 2 }"),
+    ),
+    (
+      "a wider signature on the definition of a module inside an argument",
+      {|type Wider = { let h : Int; let x : Int } in
+let m = { let h = 1; let x = 2 } in
+let f = fun (a : { module I : { let x : Int }; let y : Int }) -> a in
+f({ module I = (m : Wider); let y = I.h })|},
+      Runs("{ module I = { let x = 2 }; let y = 1 }"),
     ),
     (
       "a recursive signature inside, with a wider one written",
