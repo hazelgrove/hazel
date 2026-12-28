@@ -74,10 +74,12 @@ let reads_current_source = (~root, z, st: CachedStatics.t) => {
 };
 
 /* The editor must keep the requested probes and capture what a whole check sees. */
-let probes_agree = (~probe_ids, whole, st: CachedStatics.t) => {
+let probes_agree =
+    (~settings: CoreSettings.t, ~probe_ids, whole, st: CachedStatics.t) => {
   IncrementalCheck.require(
     "all requested probes and no others",
-    Id.Map.equal(Unit.equal, probe_ids, st.probe_ids),
+    Bool.equal(settings.probe_all, st.probe_all)
+    && Id.Map.equal(Unit.equal, probe_ids, st.probe_ids),
   );
   let targets =
     CachedStatics.compute_targets(
@@ -254,7 +256,8 @@ let compare_contents =
 /* Check all fields. A normal form can choose a different bound name
    when an alias is first expanded in a different scope. Only that
    name may change, never the tag on a binder or any of its uses. */
-let compare_walk = (~previous, ~probe_ids, current: CachedStatics.t) => {
+let compare_walk =
+    (~settings=settings, ~previous, ~probe_ids, current: CachedStatics.t) => {
   let (whole, elab) = whole_check(~probe_ids, current.term);
   IncrementalCheck.require(
     "a completed check with an info at the root",
@@ -262,7 +265,7 @@ let compare_walk = (~previous, ~probe_ids, current: CachedStatics.t) => {
     && !CachedStatics.outdated(current)
     && Id.Map.mem(current.info_map, Exp.rep_id(current.term)),
   );
-  probes_agree(~probe_ids, whole, current);
+  probes_agree(~settings, ~probe_ids, whole, current);
   IncrementalCheck.require(
     "same error ids",
     List.equal(Id.equal, Statics.Map.error_ids(whole), current.error_ids),
@@ -289,6 +292,17 @@ let compare_walk = (~previous, ~probe_ids, current: CachedStatics.t) => {
   };
 };
 
+/* A live or restored answer is judged from the editor's input. */
+let check_editor = (~settings, ~root, ~previous, z, st) => {
+  reads_current_source(~root, z, st);
+  compare_walk(
+    ~settings,
+    ~previous,
+    ~probe_ids=CachedStatics.probe_ids_of_zipper(z),
+    st,
+  );
+};
+
 let step = (~root, previous, z) => {
   let st =
     CachedStatics.init(
@@ -303,12 +317,7 @@ let step = (~root, previous, z) => {
     "the editor kept a walk",
     Option.is_some(st.definitions),
   );
-  reads_current_source(~root, z, st);
-  compare_walk(
-    ~previous,
-    ~probe_ids=CachedStatics.probe_ids_of_zipper(z),
-    st,
-  );
+  check_editor(~settings, ~root, ~previous, z, st);
   st;
 };
 
@@ -349,6 +358,53 @@ let shared = (before: CachedStatics.t, after: CachedStatics.t) => {
     phys_equal(second(before.elaborated), second(after.elaborated)),
   );
 };
+
+/* A definition's program record is built by statics. It stays the
+   same object even if the info around it needs a new context. */
+let analysis = (id, m) =>
+  Option.value_exn(Statics.Map.lookup_exp(id, m)).program;
+
+let reused = (before: CachedStatics.t, after: CachedStatics.t, id) =>
+  phys_equal(analysis(id, before.info_map), analysis(id, after.info_map));
+
+/* The changed x is checked. Only a type change invalidates f. Neither
+   edit invalidates y, whose new context still has to mention both. */
+let dependency = (same_type, before: CachedStatics.t, after: CachedStatics.t) => {
+  let (x, f, y) =
+    switch (after.term.term) {
+    | Let(_, x, { term: Let(_, f, { term: Let(_, y, _), _ }), _ }) => (
+        Exp.rep_id(x),
+        Exp.rep_id(f),
+        Exp.rep_id(y),
+      )
+    | _ => fail("expected x, f and y")
+    };
+  let kept = reused(before, after);
+  let (fresh, _) = whole_check(~probe_ids=Id.Map.empty, after.term);
+  check(
+    bool,
+    "an independent check builds its own y",
+    false,
+    phys_equal(analysis(y, before.info_map), analysis(y, fresh)),
+  );
+  check(bool, "recheck x", false, kept(x));
+  check(bool, "keep f exactly when x keeps its type", same_type, kept(f));
+  check(bool, "keep y in either case", true, kept(y));
+  check(
+    bool,
+    "only changing x's type gives an error",
+    same_type,
+    List.is_empty(after.error_ids),
+  );
+};
+
+let changing_x = same_type =>
+  example(
+    "let x = 1 in let f = fun n -> n + x in let y = 3 in f(y)",
+    "1",
+    same_type ? "2" : "true",
+    dependency(same_type),
+  );
 
 /* Editing a use below an unchanged type declaration keeps its analysis. */
 let kept_declaration = (before: CachedStatics.t, after: CachedStatics.t) => {
@@ -694,6 +750,93 @@ let law =
     agrees_after_edits,
   );
 
+/* Draw a suffix and a name that can already occur in it. The type
+   scopes generator can share a type at several sites. These are
+   different source occurrences, so give each its own annotation. */
+let suffix = {
+  open QCheck.Gen;
+  module Alpha = Test_Statics_AlphaRenaming;
+  module Mentions = Test_UnusedWarnings.Mentions;
+  module Labels = Test_LabeledLiteral;
+  module Modules = Test_Evaluator_ModuleLaws;
+  oneof([
+    map(e => ("free", Alpha.term(Left, e)), Alpha.program(~closed=false)),
+    map(
+      e =>
+        (
+          TypeScopes.free,
+          Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh(), e),
+        ),
+      TypeScopes.gen_program(~copies=false),
+    ),
+    map(
+      (p: Mentions.program) => ("A", AtOnce.exp(p.text)),
+      Mentions.program,
+    ),
+    map(l => ("y", AtOnce.exp(Labels.print(l))), Labels.literal),
+    map(m => ("x", AtOnce.exp(Modules.program_of(m))), Modules.gen_drawn),
+  ]);
+};
+
+let scopes = (~short) => {
+  let body =
+    short
+      ? QCheck.Gen.map(
+          b => ("x", IdTagged.FreshGrammar.Exp.bool(b)),
+          QCheck.Gen.bool,
+        )
+      : suffix;
+  QCheck.make(
+    ~print=
+      ((is_type, (name, e))) =>
+        (is_type ? "type " : "let ")
+        ++ name
+        ++ " above "
+        ++ QCheck_Util.show_core_exp(e),
+    QCheck.Gen.pair(QCheck.Gen.bool, body),
+  );
+};
+
+/* Inserting or deleting a binder changes the paths and contexts below.
+   The untouched independent definition must still keep its analysis. */
+let keeps_independent = ((is_type, (name, body))) => {
+  module G = IdTagged.FreshGrammar;
+  let d = G.Exp.int(0);
+  let base = G.Exp.let_(G.Pat.var("spare"), d, body);
+  let inserted =
+    is_type
+      ? G.Exp.ty_alias(G.TPat.var(name), G.Typ.int(), base)
+      : G.Exp.let_(G.Pat.var(name), G.Exp.bool(true), base);
+  let run = (previous, term) => {
+    let st =
+      CachedStatics.init_from_term(
+        ~previous,
+        ~settings,
+        ~is_dynamic_term=false,
+        term,
+      );
+    compare_walk(~previous, ~probe_ids=Id.Map.empty, st);
+    st;
+  };
+  let a = run(CachedStatics.empty, base);
+  let b = run(a, inserted);
+  let c = run(b, base);
+  let id = Exp.rep_id(d);
+  IncrementalCheck.require("insert keeps spare", reused(a, b, id));
+  IncrementalCheck.require("delete keeps spare", reused(b, c, id));
+  true;
+};
+
+let context_law =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=300,
+    ~slow_cases=scopes(~short=false),
+    "an independent definition survives changing scope with the whole answer intact",
+    scopes(~short=true),
+    keeps_independent,
+  );
+
 /* Which of two declarations a path starts at is a matter of their order,
    and neither changes. */
 let reordered = (program, ()) => {
@@ -825,6 +968,85 @@ let probe = () => {
   |> ignore;
 };
 
+let expect_a = (~binder, ~probe_all, ids, targets, id) => {
+  let explicit = List.mem(ids, id, ~equal=Id.equal);
+  let refs: Binding.s =
+    explicit
+      ? [
+        {
+          id: binder,
+          name: "a",
+        },
+      ]
+      : [];
+  let expected: option(Sample.capture_spec) =
+    probe_all || explicit
+      ? Some({
+          refs,
+          full: false,
+        })
+      : None;
+  check(
+    bool,
+    "capture the exact binder only at explicit sites",
+    true,
+    Option.equal(
+      Sample.equal_capture_spec,
+      expected,
+      Id.Map.find(targets, id),
+    ),
+  );
+};
+
+/* Probe both an occurrence and the pattern that binds it. Only an
+   explicit probe asks for the binding, even when all sites are active. */
+let probe_references = () => {
+  let before =
+    step(
+      ~root=Exp,
+      CachedStatics.empty,
+      Zipper.unzip(CorpusUtil.seg_of("let a = 1 in let b = a in b")),
+    );
+  let (binder, use) =
+    switch (before.term.term) {
+    | Let(p, _, { term: Let(_, a, _), _ }) => (
+        Pat.rep_id(p),
+        Exp.rep_id(a),
+      )
+    | _ => fail("expected a and its use")
+    };
+  let both = [binder, use];
+  List.fold(
+    [
+      (false, both),
+      (true, [use]),
+      (true, []),
+      (false, []),
+      (false, [binder]),
+    ],
+    ~init=before,
+    ~f=(previous, (probe_all, ids)) => {
+      let settings = {
+        ...settings,
+        probe_all,
+      };
+      let probe_ids = Id.Map.of_list(List.map(ids, ~f=id => (id, ())));
+      let after =
+        CachedStatics.init_from_term(
+          ~settings,
+          ~previous,
+          ~probe_ids,
+          ~is_dynamic_term=false,
+          before.term,
+        );
+      compare_walk(~settings, ~previous, ~probe_ids, after);
+      List.iter(both, ~f=expect_a(~binder, ~probe_all, ids, after.targets));
+      after;
+    },
+  )
+  |> ignore;
+};
+
 /* A lazy input once closed over the pass which held the previous walk.
    Counting fields by walking JS objects would miss that edge. Give each
    walk a private marker and let V8 count the survivors after a full GC.
@@ -846,32 +1068,82 @@ let walk_counter = () => {
     Js.Unsafe.fun_call(mark, [|Js.Unsafe.inject(walk)|]);
   (walk => ignore(count(walk)), () => count(0));
 };
-let retained = () => {
-  let (mark, living) = walk_counter();
-  let seg = CorpusUtil.seg_of("let a = 1 in let b = a in b");
-  let (changed, _) =
+/* Keep changing a's type, then optionally remove it with b left in
+   place. An independent b must actually survive the removal. */
+let change_type = (~remove, record) => {
+  let seg =
+    CorpusUtil.seg_of(
+      remove ? "let a = 1 in let b = 2 in b" : "let a = 1 in let b = a in b",
+    );
+  let (changed, did_change) =
     CorpusUtil.edit_token(~keep_id=true, ~needle="1", ~repl="true", seg);
+  check(bool, "both versions made", true, did_change);
   let versions = [|Zipper.unzip(seg), Zipper.unzip(changed)|];
+  let run = (previous, z) => {
+    let st =
+      CachedStatics.init(
+        ~previous,
+        ~settings,
+        ~root=Exp,
+        ~is_dynamic_term=false,
+        ~stitch=Fn.id,
+        z,
+      );
+    record(st);
+    st;
+  };
   let rec edit = (n, previous) =>
-    if (n == 0) {
-      previous;
-    } else {
-      let st =
-        CachedStatics.init(
-          ~previous,
-          ~settings,
-          ~root=Exp,
-          ~is_dynamic_term=false,
-          ~stitch=Fn.id,
-          versions[n mod 2],
-        );
-      mark(Option.value_exn(st.definitions));
-      edit(n - 1, st);
-    };
+    n == 0 ? previous : edit(n - 1, run(previous, versions[n mod 2]));
   let last = edit(100, CachedStatics.empty);
-  let alive = living();
-  check(bool, "last walk exists", true, Option.is_some(last.definitions));
-  check(int, "only the current walk survives", 1, alive);
+  if (remove) {
+    let rest = items(~root=Exp, seg) |> List.tl_exn |> List.concat;
+    let next = run(last, Zipper.unzip(rest));
+    switch (next.term.term) {
+    | Let(_, d, _) =>
+      check(
+        bool,
+        "kept b after deleting a",
+        true,
+        reused(last, next, Exp.rep_id(d)),
+      )
+    | _ => fail("expected the surviving binding")
+    };
+    next;
+  } else {
+    last;
+  };
+};
+
+/* Retaining a map or a single obsolete definition without its walk
+   must be visible as well. Both current documents stay live. */
+let retained = () => {
+  let (mark_walk, walks) = walk_counter();
+  let (mark_map, maps) = walk_counter();
+  let (mark_program, programs) = walk_counter();
+  let record = (st: CachedStatics.t) => {
+    mark_walk(Option.value_exn(st.definitions));
+    mark_map(st.info_map);
+    switch (st.term.term) {
+    | Let(_, d, _) => mark_program(analysis(Exp.rep_id(d), st.info_map))
+    | _ => fail("expected a binding")
+    };
+  };
+  let dependent = change_type(~remove=false, record);
+  let deleted = change_type(~remove=true, record);
+  let alive = (walks(), maps(), programs());
+  check(
+    bool,
+    "both walks exist",
+    true,
+    Option.is_some(dependent.definitions)
+    && Option.is_some(deleted.definitions),
+  );
+  check(
+    triple(int, int, int),
+    "only the current walks, maps and first definitions",
+    (2, 2, 2),
+    alive,
+  );
 };
 
 /* Isolate inputs which usually change together. In particular, swapping
@@ -968,15 +1240,11 @@ let tests = (
         ()
       ),
     ),
+    test_case("same type keeps f and y", `Quick, changing_x(true)),
     test_case(
-      "a kept function",
+      "new type invalidates f but keeps y",
       `Quick,
-      example(
-        "let x = 1 in let f = fun n -> n + x in f(3)",
-        "1",
-        "2",
-        shared,
-      ),
+      changing_x(false),
     ),
     test_case(
       "a type and a module of one name change places",
@@ -998,6 +1266,11 @@ let tests = (
       ),
     ),
     test_case("a statement at Mod", `Quick, statement),
+    test_case(
+      "probes capture the named binder while probe_all changes",
+      `Quick,
+      probe_references,
+    ),
     test_case("a probe moves from binder to definition", `Quick, probe),
     test_case(
       "type function beside implicit quantification",
@@ -1055,5 +1328,6 @@ let tests = (
         replacement(r),
       )
     )
-  @ law,
+  @ law
+  @ context_law,
 );

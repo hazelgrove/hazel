@@ -265,7 +265,8 @@ let brace_line = (name, (root, src, lines), ()) => {
       List.length(lines),
     ),
   );
-  /* the member's slice in the syntax parse: its own lines */
+  /* Count the member's own lines. The slice can also own the
+     separator at the start of the following line. */
   let top = ItemSpans.top(~ends=Read, ~root, seg);
   let members = Option.value_exn(CorpusUtil.children(top, 0));
   check(
@@ -275,9 +276,7 @@ let brace_line = (name, (root, src, lines), ()) => {
     List.length(
       Stdlib.String.split_on_char(
         '\n',
-        String.strip(
-          CorpusUtil.text_of(List.hd_exn(CorpusUtil.slices(members))),
-        ),
+        CorpusUtil.text_of(ItemSpans.core(members, 0)),
       ),
     ),
   );

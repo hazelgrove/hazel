@@ -179,6 +179,21 @@ let check_level =
         if (!lo_ok || !hi_ok || !(sp.lo <= c0 && c0 <= c1 && c1 <= sp.hi)) {
           diff(Stdlib.Printf.sprintf("span %d breaks the partition", k));
         };
+        /* A cut can put the gap at the beginning of the next line.
+           The separator belongs to the slice, outside its core. */
+        if (k
+            + 1 < n
+            && c1 > c0
+            && Poly.equal(lv.ends, Read)
+            && Sort.equal(lv.sort, Mod)
+            && MemberLines.is_member_sep(lv.pieces[c1 - 1])) {
+          diff(
+            Stdlib.Printf.sprintf(
+              "span %d takes its separator into its core",
+              k,
+            ),
+          );
+        };
         Option.iter(
           sp.lines,
           ~f=((a, b)) => {
@@ -723,6 +738,17 @@ let tests = (
           let seg = Test_CompletionLaw.typed(~root=Mod, src);
           let lv = S.top(~ends=Read, ~root=Mod, seg);
           check(int, src, 2, Array.length(lv.spans));
+          let (first, _) = String.lsplit2_exn(src, ~on='\n');
+          check(
+            string,
+            "the first core stops before its separator",
+            first,
+            Printer.of_segment(
+              ~holes="?",
+              ~concave_holes="~",
+              S.core(lv, 0),
+            ),
+          );
           let (_, last) = List.last_exn(S.keyed(lv));
           ignore(Segment.skel(~sort=Mod, last));
         },

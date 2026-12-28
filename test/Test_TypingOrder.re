@@ -1707,31 +1707,13 @@ type fault =
   | Stale_holes
   | Read_otherwise;
 
-/* A second pass on the same pieces must preserve even the sorts, the
-   placement of holes among spaces and the spaces owed. Only the IDs of
-   newly made holes can differ. */
+/* On an already settled segment even a hole keeps its ID. A second pass
+   that has to make a new hole has found a fault. */
 let unsettled = (~root, seg) => {
-  let without_grout_ids =
-    Zipper.MapPiece.of_segment(
-      fun
-      | Grout(g) => [
-          Grout({
-            ...g,
-            id: Id.invalid,
-          }),
-        ]
-      | p => [p],
-    );
   let outside = Nib.Shape.concave();
   if (!Poly.equal(seg, Segment.remold_deep(seg, root))) {
     Some(Stale_molds);
-  } else if (!
-               Poly.equal(
-                 without_grout_ids(seg),
-                 without_grout_ids(
-                   Segment.regrout((outside, outside), seg),
-                 ),
-               )) {
+  } else if (!Poly.equal(seg, Segment.regrout((outside, outside), seg))) {
     Some(Stale_holes);
   } else {
     None;

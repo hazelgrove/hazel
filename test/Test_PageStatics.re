@@ -326,8 +326,16 @@ let delayed = (~root, previous, z) => {
 let cases =
   Fuzz.edits(
     ~steps=QuickAndSlow.is_quick_run ? 1 : 5,
-    QCheck.int_bound(Array.length(Fuzz.item_programs(~root=Exp)) - 1),
+    QCheck.int_bound(
+      QuickAndSlow.is_quick_run
+        ? 6 : Array.length(Fuzz.item_programs(~root=Exp)) - 1,
+    ),
   );
+/* A wide edit can type a whole definition. Exercise one key per draw
+   in the quick run and preserve whole sequences in the full laws. */
+let page_edit = n =>
+  QuickAndSlow.is_quick_run ? [Fuzz.wide_action_of(n)] : Fuzz.wide_edit(n);
+
 let through_edits = (check, (start, left, actions)) => {
   List.iter(
     [Sort.Exp, Mod],
@@ -340,7 +348,7 @@ let through_edits = (check, (start, left, actions)) => {
           ~load=Test_IncrementalLaw.load,
           ~observe=(_, z) => observe(z),
           programs,
-          ~edit=Fuzz.wide_edit,
+          ~edit=page_edit,
           (start mod Array.length(programs), left, actions),
         ),
       );
@@ -1141,17 +1149,32 @@ let delivered =
         ),
       )
     );
+    /* A worker answer enables exactly the same menu commands as a local check. */
+    let menu = info_map =>
+      Web.ContextMenu.get_all_items(
+        ~takes=Web.CellEditor.Update.takes(Editable),
+        ~info_map,
+        z,
+      );
+    require("context menu", Poly.equal(menu(local), menu(remote)));
+    /* Both the selection menu and existing projectors read projections. */
+    let same_projection = id =>
+      require(
+        "projected expression for selection or projector",
+        Option.equal(
+          Exp.fast_equal_with_annotations,
+          current(now.statics.revision, Q.projection(local, id)),
+          current(request_id, Q.projection(remote, id)),
+        ),
+      );
+    if (!Selection.is_empty(z.selection) && !Selection.is_buffer(z.selection)) {
+      Option.iter(
+        Segment.root_id_opt(z.selection.content),
+        ~f=same_projection,
+      );
+    };
     Id.Map.iter(now.editor.syntax.projectors, ~f=p =>
-      Option.iter(ProjectorInfo.projection_id(p), ~f=id =>
-        require(
-          "projected expression",
-          Option.equal(
-            Exp.fast_equal,
-            Q.optional(Q.projection(local, id)),
-            current(request_id, Q.projection(remote, id)),
-          ),
-        )
-      )
+      Option.iter(ProjectorInfo.projection_id(p), ~f=same_projection)
     );
   | _ => QCheck.Test.fail_report("lost reply")
   };
@@ -1323,9 +1346,7 @@ let tests = (
     ~count=100,
     "late and duplicate replies agree with a local check",
     /* One change exercises a full answer and a patch at both roots. */
-    QuickAndSlow.is_quick_run
-      ? Fuzz.edits(~steps=1, QCheck.oneof_list([3, 4, 6, 8, 9, 12, 14]))
-      : cases,
+    cases,
     inputs => {
       Test_WorkerServer.Loop.with_worker((~send, ~take_posted) =>
         ignore(
