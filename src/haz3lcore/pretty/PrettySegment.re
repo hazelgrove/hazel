@@ -502,6 +502,19 @@ let is_right_convex = (p: Piece.t): bool =>
   | _ => false
   };
 
+/* A numeric sign hugs its digits in both layouts. Two signs must
+   stay apart, since together they can form a single operator. */
+let signed_number = (left: Piece.t, right: Piece.t) =>
+  switch (left, right) {
+  | (
+      Tile({ form: Form.Compound(UnaryMinus), _ }),
+      Tile({ form: Form.Tok(n), _ }),
+    ) =>
+    !Token.begins_with_potential_operator(n)
+    && (Token.is_int(n) || Token.is_float(n))
+  | _ => false
+  };
+
 /* Split pieces at the next case rule tile */
 let split_at_next_rule =
     (pieces: list(Piece.t)): (list(Piece.t), list(Piece.t)) => {
@@ -1258,16 +1271,7 @@ and seg_loop =
   | [Tile(t), ...rest] when !List.is_empty(t.children) =>
     seg_finish(acc_rev, build_tile_doc(s, t, rest))
 
-  /* The sign hugs the digits in a number. Keep the usual spacing before
-     another sign, since two adjacent minuses form a single operator. */
-  | [
-      Tile({ form: Form.Compound(UnaryMinus), _ }) as minus,
-      Tile({ form: Form.Tok(n), _ }) as number,
-      ...rest,
-    ]
-      when
-        !Token.begins_with_potential_operator(n)
-        && (Token.is_int(n) || Token.is_float(n)) =>
+  | [minus, number, ...rest] when signed_number(minus, number) =>
     seg_loop(s, [piece_doc(minus), ...acc_rev], [number, ...rest])
 
   /* Single-token prefix (leading +): keep attached via Space */
@@ -1585,6 +1589,7 @@ let spaced = (prev: Piece.t, next: Piece.t): bool =>
     || Piece.is_semi(next)
     || Piece.is_dot(next)
     || Piece.is_dot(prev)
+    || signed_number(prev, next)
     /* applied to what is in the brackets */
     || is_right_convex(prev)
     && is_paren_or_bracket(next)
