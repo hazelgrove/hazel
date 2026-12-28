@@ -496,7 +496,15 @@ let a_drag_keeps_what_it_drags = {
             ~sep=", ",
             [many ? "Many" : "One", ...List.map(steps, ~f=show)],
           ),
-      QCheck.Gen.(pair(bool, list_size(1 -- 8, gen))),
+      QCheck.Gen.(
+        pair(
+          bool,
+          map(
+            ((steps, last)) => steps @ [Move(last)],
+            pair(list_size(0 -- 7, gen), 20 -- 90),
+          ),
+        )
+      ),
     ),
     input => {
       let ok = ref(false);
