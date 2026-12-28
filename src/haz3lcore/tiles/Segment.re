@@ -958,6 +958,15 @@ and remold_exp = (acc: t, shape, seg: t): t =>
    As for a label, only the next tile matters. */
 and remold_item = (sort, shape: Nib.Shape.t, t: Tile.t, tl: t) =>
   switch (t.form) {
+  /* On the way out of a module, an unfinished definition in a
+     signature is a whole declaration again. */
+  | Compound(ModLet | ModuleMod) when sort == Sort.Sig && t.shards == [0] =>
+    let (form, sort) = Form.classify_label(Sig, [Tile.token(t, 0)]);
+    Some({
+      ...t,
+      form,
+      sort,
+    });
   | Tok(token)
       when
         Token.is_explicit_hole(token) || Token.is_implicit_hole_marker(token) =>
@@ -1573,7 +1582,7 @@ let waiting_after =
     ? waiting : [(t.id, Tile.right_missing_shards(t)), ...waiting];
 };
 
-let rescan = (seg: t): t => {
+let rescan_recording = (~joined, seg: t): t => {
   let has_incomplete =
     List.exists(
       ~f=
@@ -1639,7 +1648,8 @@ let rescan = (seg: t): t => {
       | [Tile(t) as p, ...tl] =>
         switch (match_(waiting, t, tl)) {
         | Some(u) when !Poly.equal(t, u) =>
-          go(waiting_after(u, waiting), [Tile(u), ...acc], tl, true)
+          joined(t, u);
+          go(waiting_after(u, waiting), [Tile(u), ...acc], tl, true);
         | Some(_)
         | None => go(waiting_after(t, waiting), [p, ...acc], tl, changed)
         }
@@ -1647,6 +1657,8 @@ let rescan = (seg: t): t => {
     go([], [], seg, false);
   };
 };
+
+let rescan = (seg: t) => rescan_recording(~joined=(_, _) => (), seg);
 
 /* Where the code after the delimiter `i` of `t` is typed. `in_case` is whether
    `t` itself stands in a `case`. */
@@ -1968,6 +1980,7 @@ let settle_reading =
       ~was: t,
       ~settled: t=[],
       ~keep_tokens: t => bool=_ => false,
+      ~joined=(_, _) => (),
       seg: t,
       s: Sort.t,
     )
@@ -2319,7 +2332,7 @@ let settle_reading =
           let seg =
             List.rev_append(before_rev, item)
             |> presplit_orphans
-            |> rescan
+            |> rescan_recording(~joined)
             |> reassemble;
           let from = Lazy.force(n_before) + n;
           settle_from(~from, ~keep, ~keep_forms, ~in_case, [], [], seg, s);
@@ -2339,8 +2352,8 @@ let settle_reading =
     );
   (seg, read_again^);
 };
-let settle = (~was, ~settled=?, ~keep_tokens=?, seg, s) =>
-  fst(settle_reading(~was, ~settled?, ~keep_tokens?, seg, s));
+let settle = (~was, ~settled=?, ~keep_tokens=?, ~joined=?, seg, s) =>
+  fst(settle_reading(~was, ~settled?, ~keep_tokens?, ~joined?, seg, s));
 
 /* Completion can recognize the former owner of a freed delimiter
    without adding a field to every tile. Its index distinguishes two

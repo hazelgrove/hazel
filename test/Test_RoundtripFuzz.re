@@ -1680,6 +1680,12 @@ let kept_promises =
       "1:{type T;module N:S}",
       "1:{x,(y;let z}",
       "1:{x,(y;module N}",
+      /* Moving an item out of a signature can join its equals sign
+         to it. Both pieces keep their ids, even after a missing one. */
+      "use Int\n{ let x = 1",
+      "use Int\n{ module N = {}",
+      "use Int\n{ let x = 1; let y; let z =",
+      "f @< T\n{ let (x) = (1); type t",
       /* A brace belonging to a term inside a type keeps its items. */
       "1 : ({ let x = 1; x } && x)",
       "f @< A && rec t -> { let x",

@@ -70,12 +70,30 @@ let member_in: Tile.t => Tile.t;
 let take_in: t => option((Tile.t, t));
 let count_tokens: t => int;
 let split_tokens: (int, t) => (t, t);
+/* [joined] sees each token that becomes a shard of a different tile
+   when a change of sort makes the enclosing forms read differently. */
 let settle:
-  (~was: t, ~settled: t=?, ~keep_tokens: t => bool=?, t, Sort.t) => t;
+  (
+    ~was: t,
+    ~settled: t=?,
+    ~keep_tokens: t => bool=?,
+    ~joined: (Tile.t, Tile.t) => unit=?,
+    t,
+    Sort.t
+  ) =>
+  t;
 /* Also whether tokens open other forms than before, so that the pieces inside of
    some form are others. */
 let settle_reading:
-  (~was: t, ~settled: t=?, ~keep_tokens: t => bool=?, t, Sort.t) => (t, bool);
+  (
+    ~was: t,
+    ~settled: t=?,
+    ~keep_tokens: t => bool=?,
+    ~joined: (Tile.t, Tile.t) => unit=?,
+    t,
+    Sort.t
+  ) =>
+  (t, bool);
 let presplit_orphans: t => t;
 let ends_a_type: (~in_exp: bool, Tile.t) => bool;
 let in_item: Sort.t => Sort.t;

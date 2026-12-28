@@ -1560,6 +1560,37 @@ let ins_case = (~name, ~acts, ~expected) =>
     check(string_testable, name, expected, probe_ins(acts))
   );
 let ordering_tests = [
+  test_case(
+    "a declaration moved out of a signature keeps its equals sign",
+    `Quick,
+    () => {
+      let check_insertions = (text, expected) => {
+        let source = must_parse(text);
+        let r = CanonicalCompletion.for_editor(source);
+        let inserted =
+          List.concat_map(r.insertions, ~f=(i: CanonicalCompletion.insertion) =>
+            List.map(i.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
+              d.text
+            )
+          );
+        check(list(string), text, expected, inserted);
+        switch (List.last(Segment.tiles(source)), List.last(r.insertions)) {
+        | (Some(t), Some(i)) when Tile.label(t) == ["="] =>
+          check(
+            bool,
+            "the brace follows the written =",
+            true,
+            Util.Id.equal(t.id, i.adjacent_id),
+          )
+        | _ => ()
+        };
+      };
+      check_insertions("use Int\n{ let x = 1; module N = {}", ["in", "}"]);
+      check_insertions("use Int\n{ let x; module N =", ["in", "=", "}"]);
+      check_insertions("use Int\n{ let x =", ["in", "}"]);
+      check_insertions("use Int\n{ module N", ["in", "=", "}"]);
+    },
+  ),
   ins_case(
     ~name="end witness + in coalesce in nesting order",
     /* backspace the in, then the d of end: the en witness completes
