@@ -2044,9 +2044,23 @@ let settle_reading = (~was: t, ~settled: t=[], seg: t, s: Sort.t): (t, bool) => 
         /* From where the item with the change begins, to where it ends */
         let (item_rev, before_rev) =
           List.split_while(pre_rev, ~f=p => !ends_item(p));
+        /* A form that is open around the item is its place, as it is where
+           reopen_forms goes on past an opener: `@< ; - let` in a module. */
+        let parent =
+          List.find_map(before_rev, ~f=p =>
+            switch (p) {
+            | Tile(t) when !Tile.has_end(Right, t) =>
+              Some(place_inside(~in_case, t, Tile.r_shard(t)).parent)
+            | Tile(_)
+            | Grout(_)
+            | Secondary(_)
+            | Projector(_) => None
+            }
+          )
+          |> Option.value(~default=s);
         let place: Form.Expansion.place = {
           local: sort_after(~skip_labels=true, s, before_rev),
-          parent: s,
+          parent,
           in_case:
             lazy(
               Lazy.force(in_case) || List.exists(before_rev, ~f=is_open_case)
