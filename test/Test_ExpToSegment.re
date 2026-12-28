@@ -970,7 +970,7 @@ let tests = (
           },
         [
           "type a === b = Int in 1",
-          "{ module M === N = 1 }",
+          "{ module M !=== N = 1 }",
           "1 : { a === b; let x }",
         ],
       )
@@ -4534,6 +4534,7 @@ let incomplete_layout_tests = (
         "type = ] [ 1",
         "@< 1 ) module",
         "( x )\n\nlet t = 1 in\nx )",
+        "forall\ntrue\n\ntype u = String",
       ],
       ~f=typed =>
       test_case(typed, `Quick, () =>
