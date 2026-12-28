@@ -2615,14 +2615,32 @@ let restore_identity_dirty = (old: t, neu: t): (t, Id.Set.t) =>
   if (same_pieces(old, neu)) {
     (old, Id.Set.empty);
   } else {
-    let tbl = Hashtbl.create(~size=List.length(old) + 1, (module Id.Key));
-    List.iter(~f=p => Hashtbl.set(tbl, ~key=Piece.id(p), ~data=p), old);
+    /* A changed mold can keep every ID in place. Only build the
+       index when an ID moved. Keep the entire old segment there:
+       shards on opposite sides of the caret can share an ID. */
+    let index =
+      lazy({
+        let tbl =
+          Hashtbl.create(~size=List.length(old) + 1, (module Id.Key));
+        List.iter(~f=p => Hashtbl.set(tbl, ~key=Piece.id(p), ~data=p), old);
+        tbl;
+      });
+    let rest = ref(old);
+    let previous = id =>
+      switch (rest^) {
+      | [p, ...tail] when Id.equal(Piece.id(p), id) =>
+        rest := tail;
+        Some(p);
+      | _ =>
+        rest := [];
+        Hashtbl.find(Lazy.force(index), id);
+      };
     let dirty = ref(Id.Set.empty);
     let restored =
       List.map(
         ~f=
           p =>
-            switch (Hashtbl.find(tbl, Piece.id(p))) {
+            switch (previous(Piece.id(p))) {
             | Some(o) when Piece.identical(o, p) => o
             | _ =>
               dirty := Id.Set.add(dirty^, Piece.id(p));
