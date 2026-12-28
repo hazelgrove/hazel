@@ -518,37 +518,50 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
         }
       };
     let rows = level(~tail=result, S.top(~ends=Read, ~root, program)).rows;
-    /* Completion can supply a closing brace the editor cannot enter.
-       Keep this check outside the completed-item cache: a real and
-       an inferred brace can give it the very same pieces. */
+    /* Equal completed pieces can have different written delimiters.
+       Check destinations after cache lookup. An inferred brace has no
+       zoom, and a case inferred around bare rules has no tile to jump
+       to, so jump to the first written piece of its own. */
     let rows =
       if (phys_equal(program, source)) {
         rows;
       } else {
-        switch (Segment.incomplete_tiles_incr(source)) {
-        | [] => rows
-        | incomplete =>
+        let missing = Segment.incomplete_tiles_incr(source);
+        let inserted =
+          CanonicalCompletion.for_editor(~root, source).shard_records
+          |> List.filter_map(~f=(r: CanonicalCompletion.shard_record) =>
+               List.is_empty(r.original_shards) ? Some(r.tile_id) : None
+             )
+          |> Id.Set.of_list;
+        if (List.is_empty(missing) && Id.Set.is_empty(inserted)) {
+          rows;
+        } else {
           let missing =
-            List.fold(incomplete, ~init=Id.Set.empty, ~f=(ids, t) =>
-              Id.Set.add(ids, t.id)
+            Id.Set.of_list(List.map(missing, ~f=(t: Tile.t) => t.id));
+          let original = lazy(EditIdentity.index(source));
+          let written = id =>
+            Option.exists(Id.Map.find(Lazy.force(original), id), ~f=p =>
+              !Segment.skip_secondary_and_grout(p)
             );
           let rec available = (row: entry) => {
             let children = ListUtil.map_keep(available, row.children);
-            switch (row.body) {
-            | Some(id) when Id.Set.mem(missing, id) => {
+            let body =
+              Option.filter(row.body, ~f=id => !Id.Set.mem(missing, id));
+            /* Only bare rules introduce a whole inferred head. Even
+               without a scrutinee their written rule bar belongs to it. */
+            let id =
+              Id.Set.mem(inserted, row.id)
+                ? List.find_exn(row.owned, ~f=written) : row.id;
+            phys_equal(children, row.children)
+            && Option.equal(Id.equal, body, row.body)
+            && Id.equal(id, row.id)
+              ? row
+              : {
                 ...row,
+                id,
                 children,
-                body: None,
-              }
-            | Some(_)
-            | None =>
-              phys_equal(children, row.children)
-                ? row
-                : {
-                  ...row,
-                  children,
-                }
-            };
+                body,
+              };
           };
           ListUtil.map_keep(available, rows);
         };
