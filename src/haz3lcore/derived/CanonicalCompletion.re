@@ -2218,8 +2218,11 @@ let rec complete_segment =
       seg_with_shards
       |> Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()), _);
 
-    /* Reassemble to combine same-ID shards; settle to get correct
-       molds. Must recurse: an opener splice can capture
+    /* Reassemble to combine same-ID shards; remold to get correct
+       molds. Segment.settle would also read the tokens again where a sort
+       is new, and take apart a form that has its delimiters by now, as
+       the `rec` of `1 : (a > (rec`: they are what the code lacks, and
+       would become words of it. Must recurse: an opener splice can capture
        still-unmerged shard pairs inside a fresh tile's child, which a
        top-level pass never revisits. */
     let rec deep_reassemble = (seg: Segment.t): Segment.t =>
@@ -2235,8 +2238,7 @@ let rec complete_segment =
            | p => p
            }
          );
-    let reassembled =
-      Segment.settle(~was=seg, deep_reassemble(regrouted), sort);
+    let reassembled = Segment.remold(deep_reassemble(regrouted), sort);
 
     /* Regrout again: remold may have changed shapes */
     let completed_seg =

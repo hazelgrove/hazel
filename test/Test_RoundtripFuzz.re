@@ -467,8 +467,12 @@ let typed_regressions = (
     /* From fuzz seed 4: it was printed with a second `(` */
     typed_case("unclosed argument in a sum", "type t = + A(b"),
     typed_case("line-initial prefix minus", "(\n\n-?"),
-    /* From fuzz seeds 108 and 116: a hole's pieces after a `:` */
+    /* From fuzz seeds 108, 110 and 116: a hole's pieces after a `:` */
     typed_case("stranded paren and operator at typ", ":? ?(>"),
+    typed_case("stranded bar in a list at typ", ":[|l["),
+    /* From fuzz seed 331. In an expression the arrow has no form. */
+    typed_case("arrow between types beside an operator", ":(>->"),
+    typed_case("arrow between expressions", "1 -> 2"),
     typed_case("unit applied at typ", ":1()l"),
     /* From fuzz seeds 1 and 110 */
     typed_case("operator before a hole at typ", "?:l e?|?+?"),
@@ -488,6 +492,14 @@ let typed_regressions = (
     typed_case("if at typ", "1 : if a then b else c"),
     typed_case("case at typ", "1 : case x | y => z end"),
     typed_case("if at pat", "fun if a then b else c -> 1"),
+    typed_case(
+      "a list of three type parameters that is a hole",
+      "typfun (B w(x, ?, y)) -> z",
+    ),
+    typed_case(
+      "rules in the pattern of a rule",
+      "case 1 | _ | _ => m => 1 end",
+    ),
   ],
 );
 
@@ -507,6 +519,30 @@ let actions_case = (name, actions: list(Action.t)) =>
 /* The same, from the int list the fuzzer reports. */
 let replay_case = (name, ns) =>
   actions_case(name, List.map(~f=action_of, ns));
+
+/* A text whose characters are typed in the order given by their places in it,
+   for what depends on the order. */
+let in_order_case = (name, text, order) =>
+  actions_case(
+    name,
+    List.folding_map(
+      order,
+      ~init=([], 0),
+      ~f=((typed, caret), i) => {
+        let place = List.count(typed, ~f=j => j < i);
+        let d: Util.Direction.t = place < caret ? Left : Right;
+        let moves =
+          List.init(Int.abs(place - caret), ~f=_ =>
+            Action.Move(Local(d, ByChar))
+          );
+        (
+          ([i, ...typed], place + 1),
+          moves @ [Action.Insert(String.make(1, text.[i]))],
+        );
+      },
+    )
+    |> List.concat,
+  );
 
 /* Deleting the parens makes both `in`s delimiters at once, with a hole between
    them, and what follows is typed without raising. */
@@ -597,6 +633,20 @@ let hole_turned =
 let replay_regressions = (
   "Round-Trip: Edit-Derived Replays",
   [
+    /* From fuzz seeds 1, 19 and 7, and one of CI's: operators beside the holes
+       of a type were lost */
+    typed_case("| between the pieces of a type", "type t = l e?|? in 1"),
+    in_order_case("| after a type's hole", ": |ll=]", [2, 0, 1, 6, 5, 3, 4]),
+    in_order_case(
+      "two operators in a type's parentheses",
+      ":(+*l [",
+      [2, 0, 1, 6, 5, 3, 4],
+    ),
+    in_order_case(
+      ", and + after a : in a type's parentheses",
+      ":(| :+,l",
+      [4, 5, 7, 6, 0, 2, 1, 3],
+    ),
     replay_case("glom () over stray grout", [637940, 260237, 440440, 0]),
     replay_case("nested orphan closers", [637940, 260237, 440490, 242670]),
     replay_case(
@@ -688,10 +738,821 @@ let replay_regressions = (
   ],
 );
 
+/* A program written with its delimiters complete, where any operator may stand
+   between any two operands and an operand may follow another with nothing
+   between: what the reader makes holes of. */
+module Written = {
+  type node =
+    | Token(string)
+    /* the delimiters, with a run of nodes after each but the last */
+    | Form(list(string), list(list(node)));
+
+  let rec text = (nodes: list(node)): string =>
+    nodes
+    |> List.map(~f=node =>
+         switch (node) {
+         | Token(s) => s
+         | Form(delims, children) =>
+           let rec go = (delims, children) =>
+             switch (delims, children) {
+             | ([d, ...delims], [c, ...children]) => [
+                 d,
+                 text(c),
+                 ...go(delims, children),
+               ]
+             | (delims, []) => delims
+             | ([], [_, ..._]) => []
+             };
+           String.concat(~sep=" ", go(delims, children));
+         }
+       )
+    |> String.concat(~sep=" ");
+
+  /* Left out: `.` and `...`, whose left operand Menhir needs parentheses
+     around, which after a hole read as a call. */
+  let operators = [|
+    "-",
+    "+",
+    "*",
+    "**",
+    "::",
+    "@",
+    "->",
+    "=",
+    ">",
+    "==",
+    "&&",
+    ",",
+    ";",
+    ":",
+    "|>",
+    "|",
+    "!:",
+    "===",
+  |];
+
+  let atoms = (sort: Sort.t) =>
+    switch (sort) {
+    | Pat => [|"x", "_", "1", "?", "A"|]
+    | Typ => [|"Int", "a", "?", "a.b"|]
+    | TPat => [|"t", "u"|]
+    /* the generator asks for these four sorts only */
+    | _ => [|"x", "1", "2.5", "?", "A", "x.a", "x.`a b`"|]
+    };
+
+  /* Forms that end with a delimiter, and those that go on with an operand. */
+  let closed = (sort: Sort.t): array((list(string), list(Sort.t))) =>
+    switch (sort) {
+    | Pat => [|(["(", ")"], [Pat]), (["A (", ")"], [Pat])|]
+    | Typ => [|
+        (["(", ")"], [Typ]),
+        (["[", "]"], [Typ]),
+        (["A(", ")"], [Typ]),
+        (["( + A(", ") + a )"], [Typ]),
+        /* Two terms side by side are two items here, too. */
+        (["{ let x : (", ") ; type t = (", ") ; x }"], [Typ, Typ]),
+        (["{ x , (", ") , y ; let y }"], [Typ]),
+      |]
+    | TPat => [|(["(", ")"], [TPat])|]
+    /* as above */
+    | _ => [|
+        (["(", ")"], [Exp]),
+        (["[", "]"], [Exp]),
+        (["f (", ")"], [Exp]),
+        (["f @<", ">"], [Typ]),
+        (["test", "end"], [Exp]),
+        (["case", "|", "=>", "end"], [Exp, Pat, Exp]),
+        /* Two terms side by side are two items here, and print with a `;`. */
+        (
+          ["{ let (", ") = (", ") ; type", "= (", ") ; x }"],
+          [Pat, Exp, TPat, Typ],
+        ),
+      |]
+    };
+  /* A tuple or an argument with labels: a name, one in quotes, none, and one
+     still to be written. */
+  let labeled = (sort: Sort.t): array((list(string), list(Sort.t))) => {
+    let after = opened => [|
+      ([opened ++ " a =", ")"], [sort]),
+      ([opened ++ " `a b` =", ", b =", ")"], [sort, sort]),
+      ([opened, ", _ =", ", ? =", ")"], [sort, sort, sort]),
+    |];
+    switch (sort) {
+    | Pat => Array.append(after("("), after("A ("))
+    | Typ =>
+      Array.append(after("("), [|(["( + A( a =", ") + a )"], [Typ])|])
+    /* the others with labels are expressions */
+    | _ =>
+      Array.concat([
+        after("("),
+        after("f ("),
+        [|(["[ a =", ", b =", "]"], [Exp, Exp])|],
+      ])
+    };
+  };
+  let prefix = (sort: Sort.t): array((list(string), list(Sort.t))) =>
+    switch (sort) {
+    /* a rule outside of a `case` */
+    | Pat => [|(["-"], []), (["_ |", "=>"], [Pat])|]
+    | Typ => [|(["poly", "->"], [TPat]), (["rec", "->"], [TPat])|]
+    /* as above */
+    | _ => [|
+        (["-"], []),
+        (["!"], []),
+        (["fun", "->"], [Pat]),
+        (["typfun", "->"], [TPat]),
+        (["let", "=", "in"], [Pat, Exp]),
+        (["type", "=", "in"], [TPat, Typ]),
+        (["module M =", "in"], [Exp]),
+        (["if", "then", "else"], [Exp, Exp]),
+      |]
+    };
+
+  /* Draw the boundary as well as the operands: arbitrary combinations
+     seldom put a stray piece at the end of a type or module item. */
+  let boundary = {
+    open QCheck.Gen;
+    let* name = oneof_list(["x", "y", "z"]);
+    let* op = oneof_list(["===", "!:", "@@@"]);
+    let+ words =
+      oneof_list([
+        ["1", op, "-2"],
+        [name ++ ".a", op, "-1"],
+        ["fun", name, ":", "a", "==", "x", "->", name],
+        [name, ":a", "b(c)", op, "1"],
+        [name, ":a", "()", "+", "1"],
+        ["1:a", "->", "1(" ++ name ++ ")"],
+        [
+          "1",
+          ":",
+          "{",
+          "let",
+          name,
+          ":",
+          "fun",
+          "y",
+          "->",
+          "y",
+          ":",
+          "z",
+          "}",
+        ],
+        ["1", ":", "rec", "t", "->", name, op, "y", "+", "z"],
+        ["fun", name, ":", "1", "+", "z", "->", "1"],
+        ["fun", name, op, "-2", "->", name],
+        ["{", "type", "t", "=", "(a", name ++ ")", "}"],
+        ["{", "let", name, "=", "(x", "y)", ";", "1", "}"],
+        ["1", ":", "(a", ">", name, "->", "c)"],
+        ["type", "t", "=", "?", "**", "Int", "+", "a", "in", name],
+        /* a number ends the type that it stands in */
+        ["1", ":", "rec", "t", "->", "Int", "->", "2.5", "=", name],
+        ["1", ":", "poly", "t", "->", "Int", ":", "2.5", name],
+        ["fun", name, ":", "2.5", "=", "x", "->", "1"],
+        /* a type's binder, in an expression once the first `(` is closed */
+        ["1", ":", "(", "a", ">", "(", "rec t ->", "a", ")", ",", name, ")"],
+      ]);
+    List.map(words, ~f=t => Token(t));
+  };
+  let gen: QCheck.Gen.t(list(node)) = {
+    open QCheck.Gen;
+    let rec run = (sort: Sort.t, depth) => {
+      let* n = int_range(1, max(1, 5 - 2 * depth));
+      let* first = operand(sort, depth);
+      let+ rest = rest(sort, depth, n - 1);
+      first @ rest;
+    }
+    and rest = (sort, depth, n) =>
+      if (n <= 0) {
+        return([]);
+      } else {
+        let operators =
+          switch (sort) {
+          /* An `=` ends a binder. */
+          | TPat => Array.filter(operators, ~f=op => !String.equal(op, "="))
+          | _ => operators
+          };
+        let* operator =
+          oneof_weighted([
+            (3, map(Option.some, oneof_array(operators))),
+            (2, return(None)),
+          ]);
+        let* next =
+          switch (operator, sort) {
+          | (Some(":"), Exp | Pat) => operand(Typ, depth)
+          /* any other operator, or none, has another operand of the sort */
+          | _ => operand(sort, depth)
+          };
+        let+ rest = rest(sort, depth, n - 1);
+        List.map(Option.to_list(operator), ~f=o => Token(o)) @ next @ rest;
+      }
+    and operand = (sort, depth) => {
+      let atom = map(s => [Token(s)], oneof_array(atoms(sort)));
+      let form = ((delims, sorts)) =>
+        map(
+          children => Form(delims, children),
+          flatten_list(List.map(sorts, ~f=sort => run(sort, depth + 1))),
+        );
+      let closed = map(f => [f], oneof_array(closed(sort)) >>= form);
+      let labeled = map(f => [f], oneof_array(labeled(sort)) >>= form);
+      let prefixed = {
+        let* f = oneof_array(prefix(sort)) >>= form;
+        let+ operand = run(sort, depth + 1);
+        [f, ...operand];
+      };
+      switch (sort) {
+      | _ when depth >= 3 => atom
+      | TPat => oneof_weighted([(3, atom), (1, closed)])
+      /* the others have prefix forms */
+      | _ =>
+        oneof_weighted([
+          (3, atom),
+          (1, closed),
+          (1, labeled),
+          (1, prefixed),
+        ])
+      };
+    };
+    oneof_weighted([(3, run(Exp, 0)), (2, boundary)]);
+  };
+
+  /* Without one node, with a form's children in its place, or with a smaller
+     child. */
+  let rec shrink = (nodes: list(node)): QCheck.Iter.t(list(node)) => {
+    open QCheck.Iter;
+    let at = (i, by) =>
+      List.concat_mapi(nodes, ~f=(j, node) => i == j ? by : [node]);
+    let shrink_node = (i, node) =>
+      switch (node) {
+      | Token(_) => empty
+      | Form(delims, children) =>
+        append(
+          map(at(i), of_list(children)),
+          of_list(List.mapi(children, ~f=(k, child) => (k, child)))
+          >>= (
+            ((k, child)) =>
+              map(
+                child =>
+                  at(
+                    i,
+                    [
+                      Form(
+                        delims,
+                        List.mapi(children, ~f=(l, c) => l == k ? child : c),
+                      ),
+                    ],
+                  ),
+                shrink(child),
+              )
+          ),
+        )
+      };
+    of_list(List.mapi(nodes, ~f=(i, node) => (i, node)))
+    >>= (((i, node)) => append(return(at(i, [])), shrink_node(i, node)));
+  };
+
+  let arb = QCheck.make(~print=text, ~shrink, gen);
+  let small = QCheck.make(~print=text, ~shrink, boundary);
+};
+
+/* The same program without the parentheses that only group expressions or types: not
+   those that are open or that end something unfinished, nor those that apply a
+   hole (IdTag.hole_parens), nor those of a label, which is a name without them,
+   nor those around code of another sort, which are what is read at that sort,
+   nor those around a tuple with a `_`, which without them makes a call a partial
+   one (`f((_, 1))`). Patterns keep theirs: without them some have no spelling
+   (`-(1)`). */
+let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
+  open Language;
+  let grouping = ref(Id.Set.empty);
+  let _: Segment.t =
+    Segment.map_deep(
+      List.map(~f=(p: Piece.t) => {
+        if (Segment.deep_tile_complete([p])) {
+          grouping := Id.Set.add(grouping^, Piece.id(p));
+        };
+        p;
+      }),
+      seg,
+    );
+  let kept = ref(Id.Set.empty);
+  let keep = id => kept := Id.Set.add(kept^, id);
+  let groups = id => Id.Set.mem(grouping^, id) && !Id.Set.mem(kept^, id);
+  Exp.map_term(
+    /* what stands where a label should be shares its ids */
+    ~f_label=
+      (continue, l) => {
+        keep(Label.rep_id(l));
+        continue(l);
+      },
+    ~f_exp=
+      (continue, e) =>
+        switch (continue(e)) {
+        | { term: Parens({ term: MultiHole([_]), _ }), _ } as e => e
+        | { term: Parens({ term: Tuple(es), _ }), _ } as e
+            when
+              List.exists(es, ~f=entry =>
+                Exp.is_deferral(TupleEntry.value(entry))
+              ) => e
+        | { term: Parens(inner), _ } as e when groups(Exp.rep_id(e)) => inner
+        | e => e
+        },
+    ~f_typ=
+      (continue, t) =>
+        switch (continue(t)) {
+        | { term: Parens(inner), _ } as t when groups(Typ.rep_id(t)) => inner
+        | t => t
+        },
+    e,
+  );
+};
+
+/* An entry of a sum with a space before its argument, `A (Int)`. The term does
+   not say that the space was there, so an exact print lacks it. */
+let rec has_spaced_entry = (seg: Segment.t): bool => {
+  let rec has_spaced_argument = (seg: Segment.t) =>
+    switch (seg) {
+    | [Secondary(_), Tile({ form: Compound(Ap), sort: Typ, _ }), ..._] =>
+      true
+    | [_, ...rest] => has_spaced_argument(rest)
+    | [] => false
+    };
+  has_spaced_argument(seg)
+  || List.exists(seg, ~f=(p: Piece.t) =>
+       switch (p) {
+       | Tile(t) => List.exists(t.children, ~f=has_spaced_entry)
+       | Grout(_)
+       | Secondary(_)
+       | Projector(_) => false
+       }
+     );
+};
+
+/* An `=` after an ascription that is not in parentheses takes all before it for
+   a type's label, as in `x == y !: fun z -> z : A = 1`. In parentheses, which
+   `==` gives its operand, the ascription ends before the `=`. So this matters
+   only where the print adds parentheses. */
+let rec has_label_after_ascription = (seg: Segment.t): bool => {
+  let has = (family, sort) =>
+    List.exists(seg, ~f=(p: Piece.t) =>
+      switch (p) {
+      | Tile({ form: Compound(f), sort: s, _ }) =>
+        Poly.equal(f, family) && Sort.equal(s, sort)
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
+      }
+    );
+  has(TypeAsc, Exp)
+  && has(TupleLabeled, Typ)
+  || List.exists(seg, ~f=(p: Piece.t) =>
+       switch (p) {
+       | Tile(t) => List.exists(t.children, ~f=has_label_after_ascription)
+       | Grout(_)
+       | Secondary(_)
+       | Projector(_) => false
+       }
+     );
+};
+
+/* Whether one of a hole's pieces opens with a parenthesis, which after a space
+   would read as a call. The unit token () must still survive ordinary text readback. */
+let rec has_marked_hole = (seg: Segment.t): bool =>
+  switch (seg) {
+  | [Grout({ shape: Concave, _ }), ...rest]
+      when String.equal(Segment.first_string(rest), "(") =>
+    true
+  | [Tile(t), ...rest] =>
+    List.exists(t.children, ~f=has_marked_hole) || has_marked_hole(rest)
+  | [Grout(_) | Secondary(_) | Projector(_), ...rest] =>
+    has_marked_hole(rest)
+  | [] => false
+  };
+
+/* The text of a print. An operand that is still to be written is left out, as
+   the editor shows a hole there and no character. */
+let printed_text = (seg: Segment.t): string =>
+  Printer.of_segment(~holes=" ", ~concave_holes=" ", ~refractors=[], seg);
+
+/* The pieces that a text is, typed from its start to its end. Not
+   Parser.to_segment, which starts anew within a long text, also before a `-`: a
+   subtraction there reads as a negation. */
+let typed = (text: string): Segment.t =>
+  Zipper.unselect_and_zip(
+    ~erase_buffer=true,
+    Option.value_exn(Parser.to_zipper(text, ~root=Exp)),
+  );
+
+/* The program that some pieces are, with what is unfinished in them completed
+   as in the editor. */
+let program_of = (seg: Segment.t): Language.Exp.t =>
+  MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+
+/* What a print promises, one definition for each property. `printed` is what the
+   printer makes for editing of the program `e`, which is written `seg`. */
+module Promise = {
+  let same = Test_Printed.Law.same_reading;
+
+  /* The print has the words of the program, in their order: all but its
+     parentheses, spaces and line breaks. */
+  let keeps_the_words = (seg: Segment.t, printed: Segment.t): bool => {
+    let words = seg =>
+      String.filter(print_g(seg), ~f=c => !String.contains(" ()\n", c));
+    String.equal(words(seg), words(printed));
+  };
+
+  /* As many parentheses are open in the print as in the program: the print
+     adds them only in pairs, and closes none that the user left open. */
+  let keeps_open_parens_open = (seg: Segment.t, printed: Segment.t): bool => {
+    let still_open = seg => {
+      let count = c => String.count(print_g(seg), ~f=Char.equal(c));
+      count('(') - count(')');
+    };
+    still_open(seg) == still_open(printed);
+  };
+
+  /* The printed pieces are the program. */
+  let pieces_are_the_program = (e: Language.Exp.t, printed: Segment.t): bool =>
+    same(e, program_of(printed));
+
+  /* The printed text, typed again, is the program. */
+  let text_is_the_program = (e: Language.Exp.t, printed: Segment.t): bool =>
+    same(e, program_of(typed(printed_text(printed))));
+
+  /* A second print, of the program that the first one is, changes nothing. */
+  let second_print_changes_nothing =
+      (~print: Language.Exp.t => Segment.t, printed: Segment.t): bool =>
+    String.equal(print_g(printed), print_g(print(program_of(printed))));
+
+  /* An exact print is the text itself, and has the pieces that it had. */
+  let exact_print_is_the_text = (seg: Segment.t, exact: Segment.t): bool =>
+    String.equal(print_g(seg), print_g(exact))
+    && Segment.equiv_mod_grout(~mold_sorts=false, seg, exact);
+};
+
+/* What the laws below do not ask, and how often. Each is known to fail: see
+   `known_to_fail`. */
+module Excused = {
+  let called =
+    QuickAndSlow.aim(
+      "prints excused for a ( after a missing operator reads as a call",
+    );
+  let labeled =
+    QuickAndSlow.aim(
+      "prints excused for added parentheses before a label's =",
+    );
+  let spaced =
+    QuickAndSlow.aim("exact prints excused for lacking a sum entry's space");
+  let aims = [called, labeled, spaced];
+  let unfinished =
+    QuickAndSlow.aim(~minimum=200, "with something unfinished");
+  let open_binder =
+    QuickAndSlow.aim("left out: a bracket open in a pattern or a binder");
+  let open_definition =
+    QuickAndSlow.aim("left out: a comma after a definition without its in");
+  let uprooted_signature =
+    QuickAndSlow.aim("left out: a signature that completion takes out");
+};
+/* Counts a case that is one, and says so. */
+let counted = (aim: QuickAndSlow.aim, is_one: bool): bool => {
+  if (is_one) {
+    QuickAndSlow.reach(aim);
+  };
+  is_one;
+};
+
+/* The first promise that a print of the program breaks, with that print. It is
+   printed for editing, also when the printer has to put back the parentheses
+   that group. A finished program is printed on one line and on several. An
+   unfinished one is printed on one: its line breaks say where what it lacks goes
+   (CanonicalCompletion). */
+let broken_promise = (~excusing=true, seg: Segment.t): option(string) => {
+  let excused = (aim, is_excused) => excusing && counted(aim, is_excused);
+  let e = program_of(seg);
+  let is_finished = Segment.deep_tile_complete(seg);
+  let first_broken = (printed, promises) =>
+    List.find_map(promises, ~f=((promise, kept)) =>
+      kept() ? None : Some(promise ++ ", in the print " ++ print_g(printed))
+    );
+  let for_editing = (~inline, e) => {
+    let print =
+      ExpToSegment.exp_to_segment(
+        ~settings=ExpToSegment.Settings.editable(~inline),
+      );
+    let printed = print(e);
+    let parens = seg => String.count(print_g(seg), ~f=Char.equal('('));
+    let labeled =
+      excused(
+        Excused.labeled,
+        has_label_after_ascription(seg)
+        && parens(printed)
+        > parens(Test_ExpToSegment.exp_to_segment_roundtrip(e)),
+      );
+    let called = excused(Excused.called, has_marked_hole(printed));
+    let text = [
+      (
+        "the text is the program",
+        () => Promise.text_is_the_program(e, printed),
+      ),
+    ];
+    let pieces = [
+      (
+        "the pieces are the program",
+        () => Promise.pieces_are_the_program(e, printed),
+      ),
+      (
+        "a second print changes nothing",
+        () => Promise.second_print_changes_nothing(~print, printed),
+      ),
+    ];
+    [
+      ("it keeps the words", () => Promise.keeps_the_words(seg, printed)),
+      (
+        "it keeps open parentheses open",
+        () => Promise.keeps_open_parens_open(seg, printed),
+      ),
+    ]
+    @ (labeled || called ? [] : text)
+    /* What completes an unfinished program reads a call there, too. */
+    @ (labeled || called && !is_finished ? [] : pieces)
+    |> first_broken(printed);
+  };
+  let exactly = () => {
+    let exact = Test_ExpToSegment.exp_to_segment_roundtrip(e);
+    excused(Excused.spaced, has_spaced_entry(seg))
+      ? None
+      : first_broken(
+          exact,
+          [
+            (
+              "an exact print is the text",
+              () => Promise.exact_print_is_the_text(seg, exact),
+            ),
+          ],
+        );
+  };
+  switch (
+    List.find_map(is_finished ? [true, false] : [true], ~f=inline =>
+      List.find_map([e, without_parens(seg, e)], ~f=for_editing(~inline))
+    )
+  ) {
+  | Some(_) as broken => broken
+  | None => exactly()
+  };
+};
+
+let keeps_promises = (seg: Segment.t): bool =>
+  switch (broken_promise(seg)) {
+  | None => true
+  | Some(promise) => QCheck.Test.fail_reportf("not so: %s", promise)
+  };
+
+let printed_programs =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=150,
+    ~slow_cases=Written.arb,
+    ~aims=Excused.aims,
+    "a finished program keeps its words and its meaning when printed",
+    Written.small,
+    program =>
+    keeps_promises(typed(Written.text(program)))
+  );
+
+/* What the law of unfinished programs leaves out. Each has a named example
+   below that is known to fail. */
+
+/* A bracket is open in a pattern or in a type's binder: `let ( x = ( x.a , b`. */
+let rec is_open_in_binder = (seg: Segment.t): bool =>
+  List.exists(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      !Tile.is_complete(t)
+      && (Sort.equal(t.sort, Pat) || Sort.equal(t.sort, TPat))
+      || List.exists(t.children, ~f=is_open_in_binder)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    }
+  );
+
+/* A comma follows a definition that lacks its `in`: `let x = 1 x , 2`. */
+let rec has_comma_after_open_definition = (seg: Segment.t): bool =>
+  switch (seg) {
+  | [] => false
+  | [Tile(t), ...rest] =>
+    Tile.is_definition_form(t)
+    && !Tile.has_end(Right, t)
+    && List.exists(rest, ~f=(p: Piece.t) =>
+         switch (p) {
+         | Tile(t) => Tile.has_label_of(t, Comma)
+         | Grout(_)
+         | Secondary(_)
+         | Projector(_) => false
+         }
+       )
+    || List.exists(t.children, ~f=has_comma_after_open_definition)
+    || has_comma_after_open_definition(rest)
+  | [Grout(_) | Secondary(_) | Projector(_), ...rest] =>
+    has_comma_after_open_definition(rest)
+  };
+
+/* What completes the program takes a signature out of its type, and its `let`
+   is no signature's there: `type t = ? { let x : a }`. */
+let has_uprooted_signature = (seg: Segment.t): bool => {
+  let rec go = (seg: Segment.t) =>
+    List.exists(seg, ~f=(p: Piece.t) =>
+      switch (p) {
+      | Tile(t) =>
+        List.equal(String.equal, Tile.label(t), ["let"])
+        && !Sort.equal(t.sort, Sig)
+        || List.exists(t.children, ~f=go)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
+      }
+    );
+  go(snd(complete(seg)));
+};
+
+/* A program of [Written] as it is while it is typed: up to one of its words, or
+   without one of its closing brackets. */
+let unfinished_text: QCheck.arbitrary(string) = {
+  open QCheck.Gen;
+  /* A label cut off within its quotes gets the closing one, which is a word
+     more: it is left out. */
+  let without_cut_label = words =>
+    List.count(words, ~f=String.is_substring(~substring="`")) % 2 == 0
+      ? words : List.drop_last_exn(words);
+  let gen = {
+    let* program = Written.gen;
+    let words = String.split(Written.text(program), ~on=' ');
+    let words = List.take(words, 30);
+    let closers =
+      List.filter_mapi(words, ~f=(i, w) =>
+        List.mem([")", "]"], w, ~equal=String.equal) ? Some(i) : None
+      );
+    let cut =
+      map(n => List.take(words, n), int_range(1, List.length(words)));
+    let+ words =
+      switch (closers) {
+      | [] => cut
+      | [_, ..._] =>
+        let without_closer =
+          map(
+            i => List.filteri(words, ~f=(j, _) => i != j),
+            oneof_list(closers),
+          );
+        oneof([cut, without_closer]);
+      };
+    String.concat(~sep=" ", without_cut_label(words));
+  };
+  QCheck.make(~print=Fn.id, gen);
+};
+
+let unfinished_programs =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=400,
+    ~aims=
+      [Excused.unfinished, ...Excused.aims]
+      @ Excused.[open_binder, open_definition, uprooted_signature],
+    "an unfinished program keeps its words and its meaning when printed",
+    unfinished_text,
+    text => {
+      let seg = typed(text);
+      let _: bool =
+        counted(Excused.unfinished, !Segment.deep_tile_complete(seg));
+      QCheck.assume(
+        !counted(Excused.open_binder, is_open_in_binder(seg))
+        && !
+             counted(
+               Excused.open_definition,
+               has_comma_after_open_definition(seg),
+             )
+        && !counted(Excused.uprooted_signature, has_uprooted_signature(seg)),
+      );
+      keeps_promises(seg);
+    },
+  );
+
+/* A type whose parentheses the term lacks gets them back where the text needs
+   them. */
+let needed_parentheses =
+  List.map(
+    ~f=
+      text =>
+        Alcotest.test_case(
+          "parentheses that a type needs, " ++ text, `Quick, () =>
+          Alcotest.(check(option(string)))(
+            "the broken promise",
+            None,
+            broken_promise(typed(text)),
+          )
+        ),
+    [
+      /* A `;` would start another item. */
+      "{ type t = (poly t -> a ; b) ; x }",
+      "{ let x = 1 : (a -> poly t -> b ; c) ; x }",
+      "1 : { let x : (poly t -> a ; b) ; type u = a }",
+      /* The `in` or the `>` would come before the operator. */
+      "( type t = ( a : a ) ; x",
+      "f @< ( rec t -> a > b )",
+      "f @< ( a > b ) >",
+    ],
+  );
+
+/* Faults that are left, each with its text. Dev has them too, but for the space
+   in a sum's entry, which only an exact print is asked for. Such a test passes while a print
+   of the program breaks a promise: once none does, take it out, and with it what
+   the laws excuse or leave out for it. */
+let known_to_fail =
+  List.map(
+    ~f=
+      ((name, text)) =>
+        Alcotest.test_case(
+          "known to fail: " ++ name ++ ", " ++ text, `Quick, () =>
+          Alcotest.(check(bool))(
+            "a promise is broken",
+            true,
+            Option.is_some(broken_promise(~excusing=false, typed(text))),
+          )
+        ),
+    [
+      /* `1` leaves a hole and becomes a label's value. */
+      (
+        "added parentheses before a label's =",
+        "x == y !: fun z -> z : A = 1",
+      ),
+      /* The text of a missing operator is a space. */
+      ("a ( after a missing operator", "? ? : ? f @< Int"),
+      ("a space in a sum's entry", "1 : (+ A (Int))"),
+      /* The body gets parentheses, which after the definition read as a call. */
+      ("a comma after a definition without its `in`", "let x = 1 x , 2"),
+      (
+        "a bracket open in a binder",
+        "test typfun ( t -> module M = ? in 2.5 end",
+      ),
+      ("a signature taken out of its type", "type t = ? { let x : a }"),
+      /* The print writes a `;` between them, which another test asks for. */
+      ("two items side by side", "{ let x = 1 y }"),
+      ("two words side by side in an item", "{ type u = a |> rec u -> a }"),
+    ],
+  );
+
+/* An operator no form has a place for is printed as the tile the reader makes
+   of it, so what binds tighter is the same for both. */
+let stray_operators =
+  Alcotest.test_case(
+    "a stray operator prints as the tile it was read as",
+    `Quick,
+    () => {
+      let rec find = (op, seg: Segment.t): option(Tile.t) =>
+        List.find_map(seg, ~f=(p: Piece.t) =>
+          switch (p) {
+          | Tile({ children: [], _ } as t)
+              when String.equal(Tile.token(t, 0), op) =>
+            Some(t)
+          | Tile(t) => List.find_map(t.children, ~f=find(op))
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => None
+          }
+        );
+      List.iter(
+        ["+", "*", "**", "::", "@", "->", ">", "&&", "|>", "|", "==="], ~f=op =>
+        List.iter(
+          [("(a ", " b)"), ("fun (a ", " b) -> 1"), ("1 : (a ", " b)")],
+          ~f=((before, after)) => {
+            let text = before ++ op ++ after;
+            let seg = Option.value_exn(Parser.to_segment(text, ~root=Exp));
+            let printed =
+              Test_ExpToSegment.exp_to_segment(MakeTerm.go(seg).term);
+            let nibs = seg =>
+              Option.map(find(op, seg), ~f=t => Tile.mold(t).nibs);
+            Alcotest.(check(bool))(
+              text,
+              true,
+              Option.is_some(nibs(seg))
+              && Option.equal(Poly.equal, nibs(seg), nibs(printed)),
+            );
+          },
+        )
+      );
+    },
+  );
+
 let tests = [
   ("Round-Trip: Known Losses", [known_blank]),
   typed_regressions,
   replay_regressions,
+  (
+    "Round-Trip: Printed Programs",
+    [stray_operators, ...needed_parentheses]
+    @ known_to_fail
+    @ printed_programs
+    @ unfinished_programs,
+  ),
   (
     "Round-Trip: Fuzz",
     [

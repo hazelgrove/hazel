@@ -730,6 +730,15 @@ module Law = {
             };
             continue(t);
           },
+        ~f_tpat=
+          (continue, tp) => {
+            switch (tp.term) {
+            | MultiHole(pieces) => hole(tp.annotation, pieces)
+            /* As in an expression. */
+            | _ => ()
+            };
+            continue(tp);
+          },
         e,
       );
     found^;
@@ -748,8 +757,7 @@ module Law = {
     );
 
   /* What ends in an ascription, or a hole, with another piece after it, as in
-     `1 : poly a -> 1 : A 2`: it prints in parentheses, `1:poly a -> (1:A) 2`, or
-     its type would take in the next piece, and those are a type's. */
+     `1 : ? 1x ?a`: it prints in parentheses, `(1:?) 1x ?a`, or its type would take in the next piece, and those are a type's. */
   let rec ends_in_ascription = (e: Language.Exp.t): bool =>
     switch (e.term) {
     | Asc(_)
@@ -820,7 +828,7 @@ module Law = {
     );
 
   /* A call in a type, in a piece that prints in parentheses, as in
-     `1 : ? el 1 : 2 () 3`, which prints as `1:? el(1:2()) 3`: there `()` is
+     `1 : ? el 1 : 2 () x`, which prints as `1:? el(1:2()) x`: there `()` is
      no call, nor is the minus of `2(- 1)` a sign. */
   let groups_a_call = e => {
     let has_call =
@@ -1015,16 +1023,16 @@ let known_open_tests =
       ),
       /* The same. */
       (
-        "1 : poly a -> 1 : A 2",
-        "1:poly a -> (1:A) ⧖2",
-        "1:poly a -> (1:A) ⧖2",
+        "1 : ? 1x ?a",
+        "(1:?) ⧖1x ⧖?a",
+        "(1:?) ⧖1x ⧖?a",
         Some(Law.groups_before_a_piece),
       ),
       /* A type would need a form for an empty call (Form.ApEmpty). */
       (
-        "1 : ? el 1 : 2 () 3",
-        "1:? el(1:2()) ⧖3",
-        "1:? el(1:2 ⧖()) ⧖3",
+        "1 : ? el 1 : 2 () x",
+        "1:? el(1:2⧖()) ⧖x",
+        "1:? el(1:2 ⧖()) ⧖x",
         Some(Law.groups_a_call),
       ),
       /* The second `!` takes an expression, whose own `!` prints in
@@ -1070,8 +1078,10 @@ let first_print_tests =
       ("(1 : poly a -> 1()) + 2", "(1:poly a -> 1()) + 2"),
       ("fun x : 1().a -> 1", "fun x:1().a -> 1"),
       ("1 : 2().a(1)", "1:2().a(1)"),
+      /* A literal is no type, so it needs no parentheses before it. */
+      ("1 : poly a -> 1 : A 2", "1:poly a -> 1:A ⧖2"),
       /* A type with no piece of another sort has the parentheses as before. */
-      ("1 : poly a -> 1", "1:(poly a -> 1)"),
+      ("1 : poly a -> a", "1:(poly a -> a)"),
       /* A type binder keeps its brackets. */
       ("type [Int] = Int in 1", "type [Int] = Int in 1"),
       ("type t([a, b]) = Int in 1", "type t([a, b]) = Int in 1"),
@@ -1975,6 +1985,52 @@ let tests = (
         check(bool, "equal", false, Printed.equal.exp(one, other));
         check(bool, "itself", true, Law.same_read_back(one, one));
       },
+    ),
+    test_case(
+      "A hole applied to parentheses is not a piece beside them", `Quick, () =>
+      List.iter(
+        [
+          ("x:a ⧖b(()) + 1", "x:a ⧖b (()) + 1"),
+          ("x:a ⧖b(Int) + 1", "x:a ⧖b (Int) + 1"),
+          ("x:a ⧖b(c) + 1", "x:a ⧖b (c) + 1"),
+        ],
+        ~f=((applied, beside)) => {
+          let applied = read(applied);
+          /* the same pieces, without what tells that the last is a postfix */
+          let beside_it =
+            Language.Exp.map_term(
+              ~f_typ=
+                (continue, t) =>
+                  switch (t.term) {
+                  | Parens(_) => {
+                      ...continue(t),
+                      annotation: IdTagged.IdTag.fresh(),
+                    }
+                  /* only the parentheses are changed */
+                  | _ => continue(t)
+                  },
+              applied,
+            );
+          check(
+            bool,
+            "another print",
+            false,
+            String.equal(Law.show(applied), Law.show(beside_it)),
+          );
+          check(
+            bool,
+            beside,
+            Law.same_read_back(applied, beside_it),
+            Printed.equal.exp(applied, beside_it),
+          );
+          check(
+            bool,
+            "itself",
+            true,
+            Printed.equal.exp(applied, Law.read_back(applied)),
+          );
+        },
+      )
     ),
     print_reads_back_test,
     ...known_open_tests @ first_print_tests @ Law.tests @ normal_form_tests,
