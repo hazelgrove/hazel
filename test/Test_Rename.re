@@ -574,6 +574,79 @@ let tests = (
       `Quick,
       selection_ends,
     ),
+    renames(
+      ~name="the signature still hides the earlier member",
+      "module M : { let x : Int } = { let ¦x = 1; let x = 2 } in M.x",
+      "z",
+      "module M : { let x : Int } = { let ¦z = 1; let x = 2 } in M.x",
+    ),
+    renames(
+      ~name="a local use of a hidden member under a named signature",
+      "type S = { let x : Int } in module M : S = { let x = 1; let y = ¦x; let x = 2 } in M.x",
+      "z",
+      "type S = { let x : Int } in module M : S = { let z = 1; let y = ¦z; let x = 2 } in M.x",
+    ),
+    refuses(
+      ~name="a shadowed member would become an export",
+      ~reason={|Not renaming "x" to "z": the module would gain a member "z".|},
+      "module M = { let ¦x = 1; let x = 2 } in M",
+      "z",
+    ),
+    refuses(
+      ~name="renaming the last x exposes its predecessor",
+      ~reason={|Not renaming "x" to "z": the module has another member "x".|},
+      "module M = { let x = 1; let x = 2 } in M.¦x",
+      "z",
+    ),
+    refuses(
+      ~name="a private rename cannot capture a use",
+      ~reason=
+        {|Not renaming "x" to "z": a use of "z" would refer to this definition instead.|},
+      "let z = 0 in module M : { let x : Int } = { let ¦x = 1; let x = z } in M.x",
+      "z",
+    ),
+    renames(
+      ~name="the signature still hides the earlier type",
+      "module M : { type T = Int } = { type ¦T = Bool; type T = Int } in M",
+      "U",
+      "module M : { type T = Int } = { type ¦U = Bool; type T = Int } in M",
+    ),
+    renames(
+      ~name="the signature still hides the earlier module",
+      "module M : { module N : {} } = { module ¦N = {}; module N = {} } in M.N",
+      "P",
+      "module M : { module N : {} } = { module ¦P = {}; module N = {} } in M.N",
+    ),
+    renames(
+      ~name="rename the private member back before the last declaration",
+      "module M : { let x : Int } = { let ¦z = 1; let x = 2 } in M.x",
+      "x",
+      "module M : { let x : Int } = { let ¦x = 1; let x = 2 } in M.x",
+    ),
+    refuses(
+      ~name="a hole in the signature can expose the extra member",
+      ~reason={|Not renaming "x" to "z": the module would gain a member "z".|},
+      "module M : { let x : Int; ? } = { let ¦x = 1; let x = 2 } in M",
+      "z",
+    ),
+    refuses(
+      ~name="a private rename must not replace the public x",
+      ~reason={|Not renaming "z" to "x": the module has another member "x".|},
+      "module M : { let x : Int } = { let x = 1; let ¦z = 2 } in M.x",
+      "x",
+    ),
+    renames(
+      ~name="a lifted module shadows the constructor in a pattern binding",
+      "type T = +N in module ¦N = {} in let (y=z) = N in z",
+      "M",
+      "type T = +N in module ¦M = {} in let (y=z) = M in z",
+    ),
+    renames(
+      ~name="a module use under a singleton annotation names its module",
+      "type T = +N in module N = {} in (¦N : (a=Int))",
+      "M",
+      "type T = +N in module M = {} in (¦M : (a=Int))",
+    ),
   ]
   @ scoped_rename,
 );

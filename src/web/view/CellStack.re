@@ -35,33 +35,49 @@ let scope = (s, e: Editor.t) => {
     }
   };
 };
-let enter = (~prefer=?, body, whole: CellEditor.Model.t) => {
+/* A move made on a copy bypasses Editor.Update.update on the whole.
+   It cancels a pending offer there too. The displayed layout includes
+   the old suggestion until the next calculation. */
+let moved = (whole: CellEditor.Model.t, state: Editor.Model.state) => {
   let w = whole.editor.editor;
+  let syntax =
+    Selection.is_buffer(w.state.zipper.selection)
+      ? CachedSyntax.mark_old(w.syntax) : w.syntax;
+  CellEditor.Model.with_editor(
+    {
+      ...w,
+      state,
+      awaiting_offer: false,
+      syntax,
+    },
+    whole,
+  );
+};
+
+let enter = (~prefer=?, body, whole: CellEditor.Model.t) => {
+  let z = Buffer.buffer_clear(whole.editor.editor.state.zipper);
   /* Returning to a zoom after an unrelated edit should not open
      the first member when another one was active. */
   let member =
     prefer
     |> Option.filter(~f=id => !Id.equal(body, id))
-    |> Option.bind(~f=Move.jump_to_tile(w.state.zipper, _))
+    |> Option.bind(~f=Move.jump_to_tile(z, _))
     |> Option.filter(~f=z => Option.is_some(Program.within(body, z)));
   (
     switch (member) {
     | Some(_) => member
     | None =>
-      Move.jump_to_side_of_id(Left, w.state.zipper, body)
+      Move.jump_to_side_of_id(Left, z, body)
       |> Option.bind(~f=Move.by_char(Right))
     }
   )
   |> Option.map(~f=zipper =>
-       CellEditor.Model.with_editor(
-         {
-           ...w,
-           state: {
-             zipper,
-             col_target: None,
-           },
-         },
+       moved(
          whole,
+         {
+           zipper,
+           col_target: None,
+         },
        )
      );
 };
@@ -329,15 +345,12 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
     let zipper = local.editor.state.zipper;
     /* The program as it is, if the item is gone from it. */
     Option.value_map(place(id, zipper), ~default=whole, ~f=zipper =>
-      CellEditor.Model.with_editor(
-        {
-          ...w,
-          state: {
-            ...local.editor.state,
-            zipper: put_back(zipper),
-          },
-        },
+      moved(
         whole,
+        {
+          ...local.editor.state,
+          zipper: put_back(zipper),
+        },
       )
     );
   };
@@ -482,21 +495,41 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
         let* local = CodeEditable.Update.update(~settings, a, local);
         (with_pane(~s, local), put(~whole, id, local));
       };
-      /* The hidden braces are outside the editable range. Check on
-         the module, since a member edge can be well inside it. */
+      /* A suggestion is cleared before deletion and therefore does
+         not protect a hidden brace. Check the actual module, since a
+         member edge may be well inside it. */
       let at_brace = d =>
-        Option.exists(
+        Option.bind(
           s.zoom,
           ~f=body => {
             let w = was_active ? whole : put(id, local);
-            Option.exists(
-              Program.within(body, w.editor.editor.state.zipper),
-              ~f=((z, _)) =>
-              Selection.is_empty(z.selection)
-              && Option.is_none(Move.by_char(d, z))
-            );
+            let state = w.editor.editor.state;
+            let zipper = Buffer.buffer_clear(state.zipper);
+            let blocked =
+              Option.exists(Program.within(body, zipper), ~f=((z, _)) =>
+                Selection.is_empty(z.selection)
+                && Option.is_none(Move.by_char(d, z))
+              );
+            blocked
+              ? Some(
+                  moved(
+                    w,
+                    {
+                      ...state,
+                      zipper,
+                    },
+                  ),
+                )
+              : None;
           },
         );
+      let protected =
+        switch (a) {
+        | Perform(Destruct(Local(d, _))) => at_brace(d)
+        /* Cut with an empty selection is also Backspace. */
+        | Perform(Cut) => at_brace(Left)
+        | _ => None
+        };
       /* Here has resolved the active pane, including any previous keys
          since the last draw. */
       let handoff =
@@ -511,16 +544,13 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
            The exhaustive match below handles every other action directly. */
         | _ => None
         };
-      switch (handoff) {
-      | Some(`Escape(d)) => leave(id, d, None, stay)
-      | Some(`Action(action)) =>
+      switch (protected, handoff) {
+      | (Some(w), _) => return_quiet((s, w))
+      | (None, Some(`Escape(d))) => leave(id, d, None, stay)
+      | (None, Some(`Action(action))) =>
         dispatch(~settings, In(id, action), s, whole)
-      | None =>
+      | (None, None) =>
         switch (a) {
-        | Perform(Destruct(Local(d, _))) when at_brace(d) => stay()
-        /* Cut with an empty selection is also Backspace. */
-        | Perform(Cut) when at_brace(Left) => stay()
-
         | Perform(Move(Vertical(v, ByChar)))
             when Selection.is_empty(local.editor.state.zipper.selection) =>
           let measured = local.editor.syntax.measured;
@@ -602,13 +632,19 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
    surviving pieces of the open panes and anything the edit added.
    History follows survivors only: ids of temporarily absent items
    already stay in s.ids, and a restored row may have been closed. */
-let follow = (~before=?, s, after: Editor.t) =>
+let follow = (~before=?, ~rows=false, s, after: Editor.t) =>
   if (List.is_empty(s.panes)) {
     s;
   } else {
     let shown =
-      List.concat_map(s.panes, ~f=((_, p)) =>
-        Segment.ids(p.editor.syntax.segment)
+      List.concat_map(
+        s.panes,
+        ~f=((_, p)) => {
+          /* A move reuses the gap at a place, even when its first
+             space is now in front of a closed row. */
+          let seg = p.editor.syntax.segment;
+          Segment.ids(rows ? List.drop_while(seg, ~f=Piece.is_space) : seg);
+        },
       )
       |> Id.Set.of_list;
     let old = Option.map(before, ~f=seg => Id.Set.of_list(Segment.ids(seg)));
@@ -629,6 +665,14 @@ let follow = (~before=?, s, after: Editor.t) =>
       ids: s.ids @ added,
     };
   };
+
+/* Undo, an outline command and an assistant edit can all separate a
+   continuation from an unfinished binding. Keep the old view of the
+   surviving pieces. Only typing in a pane also opens inserted pieces. */
+let keep_view = (~rows=false, s, whole) => {
+  let whole = keep_zoom(s, whole);
+  (follow(~rows, s, whole.editor.editor), whole);
+};
 
 let update = (~settings, action, s, whole: CellEditor.Model.t) => {
   let result = dispatch(~settings, action, s, whole);

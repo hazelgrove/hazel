@@ -83,6 +83,21 @@ let local_toplevel_def_body_id =
         let anc_id = ancestors[idx];
         let child_id = idx == 0 ? starting_id : ancestors[idx - 1];
         let at = e => Id.equal(child_id, IdTagged.rep_id(e));
+        /* Enter a literal only when it contains the cursor. On the
+           enclosing binder or an annotation, keep the whole definition. */
+        let definition = def => {
+          let body = Exp.definition_body(def);
+          let target = Some(Exp.rep_id(def));
+          let rec enter = i =>
+            if (i < 0) {
+              target;
+            } else if (Id.equal(ancestors[i], Exp.rep_id(body))) {
+              walk(i - 1);
+            } else {
+              enter(i - 1);
+            };
+          Exp.is_module(body) ? enter(idx) : target;
+        };
         switch (PageStatics.optional(PageStatics.lookup(anc_id, statics))) {
         | Some(InfoExp({ user_term, _ })) =>
           let rest = Exp.item_rest(user_term);
@@ -91,10 +106,11 @@ let local_toplevel_def_body_id =
           } else {
             switch (user_term.term) {
             | Module(_) => walk(idx - 1)
+            | Asc(_)
+            | Parens(_)
+            | Projector(_) => definition(user_term)
             | Let(_, def, _)
-            | ModuleExp(_, def, _) =>
-              at(def) && Exp.is_module(def)
-                ? walk(idx - 1) : Some(IdTagged.rep_id(def))
+            | ModuleExp(_, def, _) => definition(def)
             | Seq(e, _) =>
               at(e) ? walk(idx - 1) : Some(IdTagged.rep_id(e))
             | Theorem(_, def, _) => Some(IdTagged.rep_id(def))
@@ -113,8 +129,7 @@ let local_toplevel_def_body_id =
               _,
             }),
           ) =>
-          at(def) && Exp.is_module(def)
-            ? walk(idx - 1) : Some(IdTagged.rep_id(def))
+          definition(def)
         | Some(InfoMod({ user_term: { term: ModType(_), _ }, _ })) => None
         | Some(
             InfoMod({

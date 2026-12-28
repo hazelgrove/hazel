@@ -2594,10 +2594,26 @@ let qcheck_equality_with_annotations_agrees = {
           : t.annotation.ids @ List.init(50, ~f=_ => Id.mk()),
     },
   };
+  /* map_term also makes a temporary Var for each sum constructor so
+     that ids can be renamed. Only a node in the grammar stores a change
+     to its lexeme or mask. Choose among those actual annotations. */
+  let written_annotations = e => {
+    let found = ref([]);
+    let _ =
+      Grammar.map_exp_annotation(
+        ann => {
+          found := [ann, ...found^];
+          ann;
+        },
+        e,
+      );
+    found^;
+  };
   /* The n-th term of the kind changed, modulo how many there are, or None if
      there is none. */
   let change_nth = (n, mark, kind, e: Exp.t): option(Exp.t) => {
     let count = ref(0);
+    let written = Poly.equal(kind, `Typ) ? written_annotations(e) : [];
     let visit = (at: option(int)) => {
       count := 0;
       let change = (here, changed, continue, t) =>
@@ -2612,7 +2628,17 @@ let qcheck_equality_with_annotations_agrees = {
         change(Poly.equal(kind, kind'), marked(mark), continue, t);
       let f_exp = (continue, e: Exp.t) =>
         switch (kind) {
-        | `Hole => change(true, _ => Exp.fresh(EmptyHole), continue, e)
+        | `Hole =>
+          /* Make a real edit also when the chosen expression is a hole. */
+          let changed = (e: Exp.t) =>
+            switch (e.term) {
+            | EmptyHole => IdTagged.FreshGrammar.Exp.int(~ann=e.annotation, 0)
+            | _ => {
+                ...e,
+                term: EmptyHole,
+              }
+            };
+          change(true, changed, continue, e);
         | `Paren => change(true, e => Exp.fresh(Parens(e)), continue, e)
         | _ => of_kind(`Exp, continue, e)
         };
@@ -2621,6 +2647,8 @@ let qcheck_equality_with_annotations_agrees = {
         /* One entry alone always has the plus. */
         | (`Plus, Sum([_, _, ..._] as variants)) =>
           change(true, with_other_plus(variants), continue, t)
+        | (`Typ, _) when !List.mem(written, t.annotation, ~equal=phys_equal) =>
+          continue(t)
         | _ => of_kind(`Typ, continue, t)
         };
       Exp.map_term(
@@ -2637,10 +2665,24 @@ let qcheck_equality_with_annotations_agrees = {
       );
     };
     ignore(visit(None));
-    count^ > 0 ? Some(visit(Some(n mod count^))) : None;
+    if (count^ > 0) {
+      Some(visit(Some(n mod count^)));
+    } else {
+      switch (kind) {
+      | `Hole
+      | `Paren
+      | `Exp
+      | `Typ =>
+        QCheck.Test.fail_report(
+          "the ascribed expression did not supply a required edit",
+        )
+      | _ => None
+      };
+    };
   };
+  /* Each draw checks at least four real edits, in both directions. */
   QuickAndSlow.law(
-    ~quick=25,
+    ~quick=12,
     ~count=2000,
     "Comparing annotations at each term, or remembering, does not change an answer",
     /* Small, so that there can be many: the rarer sorts of term need that, and
@@ -2692,15 +2734,14 @@ let qcheck_equality_with_annotations_agrees = {
         versions,
         ~f=((kind, version)) => {
           let (exps', typs') = terms(version);
-          Bool.equal(plain.exp(e, version), listing.exp(e, version))
+          let expected = listing.exp(e, version);
+          Bool.equal(plain.exp(e, version), expected)
+          && Bool.equal(same.exp(e, version), expected)
+          && Bool.equal(same.exp(version, e), expected)
           /* What was changed is seen: neither overlooks it. */
           && (
             switch (kind) {
             | `Copy => plain.exp(e, version)
-            /* It may have been a hole before, or a sum's constructor, whose
-               annotation is not kept. */
-            | `Hole
-            | `Typ => true
             | _ => !plain.exp(e, version)
             }
           )

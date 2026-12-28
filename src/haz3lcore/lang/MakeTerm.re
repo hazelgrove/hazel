@@ -572,9 +572,11 @@ type hook = {
 };
 let body_hooks: ref(Id.Map.t(hook)) = ref(Id.Map.empty);
 let hook_for = (id, seg) =>
-  Option.filter(Id.Map.find(body_hooks^, id), ~f=h =>
-    phys_equal(h.source, seg)
-  );
+  Option.filter(Id.Map.find(body_hooks^, id), ~f=h
+    /* ItemSpans.memo can retain this child across a rebuilt list.
+       Reading it again would also give its entries to the parent, whose
+       next replacement could erase the bindings of unchanged members. */
+    => Segment.ptr_eq(h.source, seg));
 
 /* Surface spelling of the token a *_term branch just parsed, when its
  * canonical print differs (int/float spellings, hole tokens), or the

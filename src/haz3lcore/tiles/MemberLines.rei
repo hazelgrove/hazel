@@ -62,8 +62,7 @@ let ends_at_line:
    index, and the level of the line that content is on */
 let member_at:
   (~line: option(int)=?, ~floor: int=?, array(Piece.t), int) => (int, int);
-/* per partition: what follows it, and, where it ends a member, the id of
-   the member's first content */
+/* For each partition that ends a member, the next member's lead. */
 let member_ends:
   (
     ~line: option(int)=?,
@@ -72,7 +71,7 @@ let member_ends:
     Segment.t,
     list((Segment.t, list(Tile.t)))
   ) =>
-  list((option(follows), option(Util.Id.t)));
+  list(option(follows));
 /* a level's unit: an item, or a part of one cut where a member ends, with
    what follows it */
 type unit_ = (Segment.t, option(follows));

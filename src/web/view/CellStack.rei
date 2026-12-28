@@ -8,7 +8,10 @@ type t = {
 let restore: (~zoom: Id.t=?, list(Id.t)) => t;
 let active: (t, Id.t) => bool;
 let keep_zoom: (t, CellEditor.Model.t) => CellEditor.Model.t;
-let follow: (~before: Haz3lcore.Segment.t=?, t, Haz3lcore.Editor.t) => t;
+/* Restore a live zoom and follow the surviving pieces of open editors
+   after a change elsewhere in the program. */
+let keep_view:
+  (~rows: bool=?, t, CellEditor.Model.t) => (t, CellEditor.Model.t);
 let refresh: (t, CellEditor.Model.t) => t;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
