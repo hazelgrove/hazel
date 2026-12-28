@@ -146,7 +146,10 @@ let resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
          inside:
            phys_equal(inside, body)
              ? typ
-             : Typ.temp(Rec(binder, Typ.type_function(params, inside))),
+             : Typ.unbound_to_unknown(
+                 ctx,
+                 Typ.temp(Rec(binder, Typ.type_function(params, inside))),
+               ),
        };
      });
 

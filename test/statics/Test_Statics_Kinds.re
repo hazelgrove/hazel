@@ -1420,6 +1420,21 @@ let deferred_entry =
         ~f=check(["Type parameter application: TypParamApplyArityMismatch"]),
       );
       check([], "type A = rec S -> S(_, _)(Int, _)(Int)(_) in 0");
+      /* The first definition is bound while the errors are recorded. Its
+         unbound u is not the binder of the same name further in. */
+      let errors = binder =>
+        Printf.sprintf(
+          "type A = (x=u, y=A.x(Int), z=poly %s -> A.x.a) in 0",
+          binder,
+        )
+        |> Test_Statics_ParameterizedTypes.parse_menhir_exp
+        |> statics
+        |> Test_Statics_AlphaRenaming.errors_in;
+      Alcotest.(check(list(string)))(
+        "an unbound name is not caught by a binder",
+        errors("v"),
+        errors("u"),
+      );
       List.iter(
         [
           "let x : (rec Self -> (x=(rec R2 -> R2)(_, _), y=Self.x)).y = ? in 0",
