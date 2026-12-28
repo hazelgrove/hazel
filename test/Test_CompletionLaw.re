@@ -1483,13 +1483,19 @@ let split_let =
 /* Reusing the same pieces in a different context must give a cold completion. */
 let changed_context = (~root, before, after) => {
   ignore(CanonicalCompletion.complete_items(~sort=root, before));
-  check(list(string), "completion after changing context", [], kept(~root, after));
+  check(
+    list(string),
+    "completion after changing context",
+    [],
+    kept(~root, after),
+  );
 };
 
 let changed_indent = () => {
   let root = Sort.Exp;
   let seg = typed(~root, "1; (1\n  1");
-  let spaces = List.init(3, ~f=_ => Piece.Secondary(Secondary.mk_space(Id.mk())));
+  let spaces =
+    List.init(3, ~f=_ => Piece.Secondary(Secondary.mk_space(Id.mk())));
   changed_context(~root, seg, spaces @ seg);
 };
 
