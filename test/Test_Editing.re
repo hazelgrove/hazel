@@ -744,6 +744,34 @@ let insertion_tests = [
       },
     )
   ),
+  test_case(
+    "Materialize.all separates child-ending keywords across trailing holes",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        ("if let x = 1 in¦", "if let x = 1 in then else"),
+        ("let x = if true then 1 else¦", "let x = if true then 1 else in"),
+        ("test let x = 1 in¦", "test let x = 1 in end"),
+      ],
+      ~f=((input, expected_raw)) => {
+        let z = perform(mk_zipper(input), [ApplyCompletion(All)]);
+        let raw = Printer.of_zipper(~holes="", z);
+        check(string, input ++ " raw", expected_raw, raw);
+        let seg = Zipper.unselect_and_zip(z);
+        let reread = Option.value_exn(Parser.to_segment(~root=Exp, raw));
+        check(
+          bool,
+          input ++ " re-reads identically",
+          true,
+          EditingPrelude.equal_segment(
+            EditingPrelude.holes_first(reread),
+            EditingPrelude.holes_first(seg),
+          ),
+        );
+      },
+    )
+  ),
   /* The next three tests cover issue #1907. They are slightly awkwardly
      written; the details don't matter so much here. The important thing
      is in this situation we are likely wanting to wrap the existing form,
