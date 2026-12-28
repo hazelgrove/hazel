@@ -4396,7 +4396,20 @@ and work_out_entry = ({ own, params, body, scope, forms, _ } as of_, path) => {
       | Ok({ of_, head, ty, _ })
           when !is_type && shows_head(of_.forms.within, of_.scope, head) =>
         Head(ty)
-      | Ok(found) => settle(defined(found))
+      | Ok(found) =>
+        switch (settle(defined(found))) {
+        /* Checking that a field has a head does not unroll its type.
+           In particular the arguments of a recursive application are
+           still present when the field is closed. Its references must
+           include them here too, even if one unfolding discards them. */
+        | Head(head)
+            when
+              is_type
+              && !List.is_empty(path)
+              && shows_head(forms.within, scope, head) =>
+          Head(ty)
+        | (Head(_) | SameAs(_) | Circle(_)) as entry => entry
+        }
       }
     | (None, Tuple(_) | Recursive | Own(_) | Variable(_) | NoEntries) =>
       Head(ty)

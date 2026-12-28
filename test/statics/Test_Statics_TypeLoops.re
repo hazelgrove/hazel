@@ -321,6 +321,21 @@ let tests = (
         },
       )
     ),
+    Alcotest.test_case(
+      "A reference through an argument to a bad callee stays finite",
+      `Quick,
+      () => {
+        let src = "type A = (f=rec R -> Int(Int)(R), x=(rec S -> (y=A.f(A.x))).y) in let x : A.x = ? in 0";
+        let (ctx, typ) = annotation(src);
+        let normal = Typ.normalize(ctx, typ);
+        Alcotest.check(
+          Alcotest.bool,
+          src,
+          true,
+          Typ.fast_equal(normal, Typ.normalize(ctx, normal)),
+        );
+      },
+    ),
     /* Deciding each family twice would double the work at every one. */
     Test_TypWalk.at_once(
       ~count=TypWalk.work,
