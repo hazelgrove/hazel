@@ -566,6 +566,8 @@ let rec render = (~note, ~wrap, rs, top, ty: ty): (K.ty, K.ty) => {
         note(unfolded);
       };
       (chain(a), unroll ? Sum([b, chain(b)]) : chain(b));
+    /* Only types with both a plain and a written rendering can
+       participate. Fail if the generator strays outside that fragment. */
     | _ => failwith(show_ty(ty))
     };
   (plain, wrap(top, written));
