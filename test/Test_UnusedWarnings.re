@@ -313,53 +313,62 @@ module Mentions = {
     );
 };
 
-/* The order of different names does not matter. Demands on one name
-   must still reach CoCtx.meet in their original order, even when the
-   two maps being combined have very different sizes. */
-let ordered_uses = {
-  let gen =
-    QCheck.Gen.(
-      list_size(int_bound(8), list_size(int_bound(10), int_bound(4)))
-    );
-  QuickAndSlow.law(
-    ~quick=8,
-    ~count=500,
-    "leaving a binding keeps all other uses in order",
-    QCheck.make(~print=QCheck.Print.(list(list(int))), gen),
-    groups => {
-      let typ = Typ.temp(Atom(Int));
-      let (inner, _) =
-        Typ.bind_var(Ctx.empty, ~name="0", ~id=Id.mk(), ~typ, ());
-      let (inner, _) =
-        Typ.bind_path_root(inner, ~name="1", ~id=Id.mk(), ~typ);
-      let groups =
-        List.map(groups, ~f=List.map(~f=i => (Int.to_string(i), Id.mk())));
-      let actual =
-        List.map(groups, ~f=xs =>
-          List.map(xs, ~f=((x, id)) => CoCtx.singleton(x, id, typ))
-          |> CoCtx.union
-        )
-        |> CoCtx.union
-        |> CoCtx.mk(Ctx.empty, inner);
-      List.for_all(
-        ["0", "1", "2", "3", "4"],
-        ~f=name => {
-          let expected =
-            List.concat(groups)
-            |> List.filter_map(~f=((s, id)) =>
-                 String.equal(s, name) && !String.equal(name, "0")
-                   ? Some(id) : None
-               );
-          List.equal(
-            Id.equal,
-            expected,
-            List.map(CoCtx.uses(actual, name), ~f=(u: CoCtx.entry) => u.id),
-          );
-        },
-      );
+/* Even two demands of the same type have different annotations, so an
+   exchange of their types is observable. */
+let demand = n => {
+  let expected_ty =
+    switch (n / 5) {
+    | 0 => Typ.fresh(Atom(Int))
+    | 1 => Typ.fresh(Atom(Bool))
+    | _ => Typ.fresh(Unknown(Internal))
+    };
+  (
+    Int.to_string(n mod 5),
+    {
+      CoCtx.id: Id.mk(),
+      expected_ty,
     },
   );
 };
+
+/* Leaving the binding of 0 removes its uses. A path root for 1 binds
+   no value. Each surviving use keeps its demand and its order. */
+let leaves_in_order = codes => {
+  let groups = List.map(codes, ~f=List.map(~f=demand));
+  let typ = Typ.temp(Atom(Int));
+  let (inner, _) = Typ.bind_var(Ctx.empty, ~name="0", ~id=Id.mk(), ~typ, ());
+  let (inner, _) = Typ.bind_path_root(inner, ~name="1", ~id=Id.mk(), ~typ);
+  let actual =
+    List.map(groups, ~f=xs =>
+      List.map(xs, ~f=((x, u: CoCtx.entry)) =>
+        CoCtx.singleton(x, u.id, u.expected_ty)
+      )
+      |> CoCtx.union
+    )
+    |> CoCtx.union
+    |> CoCtx.mk(Ctx.empty, inner)
+    |> CoCtx.to_list
+    |> List.concat_map(~f=((x, us)) => List.map(us, ~f=u => (x, u)));
+  let expected =
+    List.concat(groups)
+    |> List.filter(~f=((x, _)) => !String.equal(x, "0"))
+    |> List.stable_sort(~compare=((x, _), (y, _)) => String.compare(x, y));
+  Poly.equal(expected, actual);
+};
+
+let ordered_uses =
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=500,
+    "leaving a binding keeps all other uses and their demands in order",
+    QCheck.(
+      list_size(
+        Gen.int_bound(8),
+        list_size(Gen.int_bound(10), int_bound(14)),
+      )
+    ),
+    leaves_in_order,
+  );
 
 let tests = (
   "Unused Variable Warnings",

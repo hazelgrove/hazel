@@ -47,26 +47,57 @@ let long = members => {
   );
 };
 
-/* Check every field, including contexts, rather than projecting marks to
-   their names. Elaboration can mint new ids on each run. Pair these by
-   first occurrence, keeping source ids and the temporary id except
-   on bound type variables. Only serialize when plain equality does
-   not settle the question. */
-let compare_walk = (current: CachedStatics.t) => {
-  let (whole, elab) =
-    Statics.mk(~probe_ids=current.probe_ids, settings, ctx, current.term);
+/* The last semantic parse must still read the pieces under this selection. */
+let reads_current_source = (~root, z, st: CachedStatics.t) => {
+  let source = MakeTerm.semantic_source(z);
+  let (completed, masks) = MakeTerm.semantic_segment(~root, source);
+  let whole = IncrementalCheck.whole(~root, ~masks, completed);
+  IncrementalCheck.require(
+    "the term agrees with a whole read of this zipper",
+    IncrementalCheck.same(whole.term, st.term),
+  );
+};
+
+/* The editor must keep the requested probes and capture what a whole check sees. */
+let probes_agree = (~probe_ids, whole, st: CachedStatics.t) => {
+  IncrementalCheck.require(
+    "all requested probes and no others",
+    Id.Map.equal(Unit.equal, probe_ids, st.probe_ids),
+  );
+  let targets =
+    CachedStatics.compute_targets(
+      ~settings,
+      ~term=st.term,
+      ~info_map=whole,
+      ~probe_ids,
+    );
+  IncrementalCheck.require(
+    "capture targets agree with a whole check",
+    Id.Map.equal(Sample.equal_capture_spec, targets, st.targets),
+  );
+};
+
+/* Check all fields. A normal form can choose a different bound name
+   when an alias is first expanded in a different scope. Only that
+   name may change, never the tag on a binder or any of its uses. */
+let compare_walk = (~probe_ids, current: CachedStatics.t) => {
+  let (whole, elab) = Statics.mk(~probe_ids, settings, ctx, current.term);
+  probes_agree(~probe_ids, whole, current);
   let source = ref(Id.Set.add(Id.Set.empty, Id.invalid));
   Exp.each_tag(
     tag => List.iter(tag.ids, ~f=id => source := Id.Set.add(source^, id)),
     current.term,
   );
+  /* A key in the whole map is an observable address, even when it
+     belongs to an implicit binder. Never rename a reference to it. */
+  let fixed = id => Id.Set.mem(source^, id) || Id.Map.mem(whole, id);
   let normalize = () => {
     let names = ref(Id.Map.empty);
     let rec go = (bound, s: Sexplib.Sexp.t): Sexplib.Sexp.t =>
       switch (s) {
       | Atom(a) when String.length(a) == 36 =>
         switch (Id.of_string(a)) {
-        | Some(id) when !Id.Set.mem(source^, id) =>
+        | Some(id) when !fixed(id) =>
           let n =
             Option.value_or_thunk(
               Id.Map.find(names^, id),
@@ -90,11 +121,13 @@ let compare_walk = (current: CachedStatics.t) => {
           body,
           ...args,
         ]) =>
-        let vars = TPat.tyvars_of(TPat.t_of_sexp(tp));
+        let pattern = TPat.t_of_sexp(tp);
+        let vars = TPat.tyvars_of(pattern);
         let inside = List.map(vars, ~f=TyVar.sexp_of_t) @ bound;
         List([
           form,
-          go(inside, tp),
+          /* Renaming preserves the binder's own annotation. */
+          go([], TPat.sexp_of_t(TPat.to_written(pattern))),
           go(inside, body),
           ...List.map(args, ~f=go(bound)),
         ]);
@@ -103,7 +136,7 @@ let compare_walk = (current: CachedStatics.t) => {
             List([Atom("term"), List([Atom("Var"), x])]),
             List([
               Atom("annotation"),
-              List([List([Atom("ids"), _]), ...tags]),
+              List([List([Atom("ids"), ids]), ...tags]),
             ]),
           ] as xs,
         ) =>
@@ -112,6 +145,7 @@ let compare_walk = (current: CachedStatics.t) => {
           List([
             Atom("bound"),
             Atom(Int.to_string(i)),
+            go(bound, ids),
             go(bound, List(tags)),
           ])
         | None => List(List.map(xs, ~f=go(bound)))
@@ -155,20 +189,13 @@ let compare_walk = (current: CachedStatics.t) => {
   if (Id.Map.length(whole) != Id.Map.length(current.info_map)) {
     fail("different numbers of infos");
   };
-  /* Synthetic ids can be minted in a different order on each walk. */
-  let generated = m =>
-    Id.Map.fold(m, ~init=[], ~f=(~key, ~data, acc) =>
-      Id.Set.mem(source^, key) ? acc : [normalize((), sexp(data)), ...acc]
-    )
-    |> List.sort(~compare=Poly.compare);
-  if (generated(whole) != generated(current.info_map)) {
-    failwith("different synthetic infos");
-  };
-  List.iter(Id.Set.to_list(source^), ~f=id =>
-    switch (Id.Map.find(whole, id), Id.Map.find(current.info_map, id)) {
-    | (None, None) => ()
-    | (Some(a), Some(b)) => same(Info.class_of(a), sexp, a, b)
-    | _ => fail("missing or extra info")
+  Id.Map.iteri(whole, ~f=(~key, ~data) =>
+    switch (Id.Map.find(current.info_map, key)) {
+    | Some(actual) => same(Info.class_of(data), sexp, data, actual)
+    | None =>
+      fail(
+        "missing " ++ Info.class_of(data) ++ " info at " ++ Id.to_string(key),
+      )
     }
   );
 };
@@ -183,7 +210,8 @@ let step = (~root, previous, z) => {
       ~stitch=Fn.id,
       z,
     );
-  compare_walk(st);
+  reads_current_source(~root, z, st);
+  compare_walk(~probe_ids=CachedStatics.probe_ids_of_zipper(z), st);
   st;
 };
 
@@ -222,6 +250,23 @@ let shared = (before: CachedStatics.t, after: CachedStatics.t) => {
     "unchanged elaboration",
     true,
     phys_equal(second(before.elaborated), second(after.elaborated)),
+  );
+};
+
+/* Editing a use below an unchanged type declaration keeps its analysis. */
+let kept_declaration = (before: CachedStatics.t, after: CachedStatics.t) => {
+  let id =
+    switch (before.term.term) {
+    | TyAlias(_, ty, _) => Typ.rep_id(ty)
+    | _ => fail("expected a type declaration")
+    };
+  let info = (st: CachedStatics.t) =>
+    Option.value_exn(Statics.Map.lookup_typ(id, st.info_map));
+  check(
+    bool,
+    "unchanged type declaration keeps its analysis",
+    true,
+    phys_equal(info(before), info(after)),
   );
 };
 
@@ -503,14 +548,8 @@ let reordered = (program, ()) => {
 };
 
 /* Checking h first changes which fresh name the normal form of T gets. */
-let quantified = () => {
-  let items =
-    items(
-      ~root=Exp,
-      CorpusUtil.seg_of(
-        "type T(a) = Either(a, _)(T(a)) in let h : a -> T = fun y -> 1 in let x : T(Int) = ? in x",
-      ),
-    );
+let quantified = (program, ()) => {
+  let items = items(~root=Exp, CorpusUtil.seg_of(program));
   let without =
     switch (items) {
     | [a, _, ...rest] => [a, ...rest]
@@ -521,6 +560,47 @@ let quantified = () => {
     step(~root=Exp, previous, Zipper.unzip(List.concat(items)))
   )
   |> ignore;
+};
+
+/* Substituting a free a for b must rename the binder of a, keeping
+   each occurrence's id. Only b is replaced by the argument's id. */
+let capture = () => {
+  module F = IdTagged.FreshGrammar;
+  let arg = F.Typ.var("a");
+  let b = F.Typ.var("b");
+  List.iter(
+    [F.Typ.poly, F.Typ.rec_, F.Typ.typ_abs],
+    ~f=bind => {
+      let binder = F.TPat.var("a");
+      let use = F.Typ.var("a");
+      let ty = bind(binder, F.Typ.arrow(use, b));
+      let actual = Typ.subst(arg, F.TPat.var("b"), ty);
+      let ids = (p, x, y) => [
+        TPat.rep_id(p),
+        Typ.rep_id(x),
+        Typ.rep_id(y),
+      ];
+      let found =
+        switch (actual.term) {
+        | Poly(p, { term: Arrow(x, y), _ })
+        | TypAbs(p, { term: Arrow(x, y), _ })
+        | Rec(p, { term: Arrow(x, y), _ }) => ids(p, x, y)
+        | _ => fail("expected the same binder over an arrow")
+        };
+      check(
+        bool,
+        "binder, renamed use and substituted argument keep their ids",
+        true,
+        List.equal(Id.equal, ids(binder, use, arg), found),
+      );
+      check(
+        list(string),
+        "argument stays free",
+        ["a"],
+        List.map(Typ.free_vars(actual), ~f=TyVar.written),
+      );
+    },
+  );
 };
 
 let statement = () => {
@@ -573,7 +653,7 @@ let probe = () => {
           ~probe_ids,
           before.term,
         );
-      compare_walk(after);
+      compare_walk(~probe_ids, after);
       shared(before, after);
       after;
     },
@@ -758,11 +838,38 @@ let tests = (
     test_case(
       "type function beside implicit quantification",
       `Quick,
-      quantified,
+      quantified(
+        "type T(a) = Either(a, _)(T(a)) in let h : a -> T = fun y -> 1 in let x : T(Int) = ? in x",
+      ),
     ),
     test_case("walks retained after type changes", `Slow, retained),
     test_case("4000 lets", `Slow, () => long(false)),
     test_case("4000 members", `Slow, () => long(true)),
+    test_case(
+      "a kept type declaration",
+      `Quick,
+      example(
+        "type T = Int in let x : T = 1 in x",
+        "1",
+        "true",
+        kept_declaration,
+      ),
+    ),
+    test_case(
+      "freshening a recursive type keeps the source id of a",
+      `Quick,
+      quantified(
+        "type T(a) = T(a) in let h : a -> T = ? in let x : T = ? in x",
+      ),
+    ),
+    test_case(
+      "freshening in a sum keeps the ids of both uses",
+      `Quick,
+      quantified(
+        "type T(a) = + A(a) + B(T(a)) in let h : a -> T = ? in let x : T = ? in x",
+      ),
+    ),
+    test_case("renaming never erases occurrence ids", `Quick, capture),
   ]
   @ List.map(replacements, ~f=((name, _, _, _, _) as r) =>
       test_case(

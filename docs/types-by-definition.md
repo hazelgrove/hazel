@@ -2,7 +2,7 @@
 
 Change `let x = 1` to `let x = 2` and `let y = x + 1` keeps its analysis. Change `1` to `true` and it must be checked again.
 
-[DefinitionInputs](../src/language/statics/DefinitionInputs.re) tracks the names a definition uses and what they mean. [DefinitionWalk](../src/language/statics/DefinitionWalk.rei) lets [Statics](../src/language/statics/Statics.re) reuse work across edits, including inside modules, with the same answers as a whole check up to the names and ids of bound type variables.
+[DefinitionInputs](../src/language/statics/DefinitionInputs.re) tracks the names a definition uses and what they mean. [DefinitionWalk](../src/language/statics/DefinitionWalk.rei) lets [Statics](../src/language/statics/Statics.re) reuse work across edits, including inside modules, with the same answers as a whole check up to the names of bound type variables. When an expanded type must rename a binder to avoid capture, the binder and its uses keep their source ids.
 
 A module still decides which bindings it exports, how later bindings shadow earlier ones, and how a written signature narrows the result. For example, in `module M : { module N : { let x : Int } } = { module N = { let x = 1; let y = 2 } } in M.N.y`, the outer signature hides `y`.
 

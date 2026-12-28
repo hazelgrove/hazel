@@ -320,7 +320,8 @@ let with_caret_at =
 
 /* The work of each stage on the family's program of size n, or of statics
    alone (`statics_only`). */
-let measure = (family: Families.t, n: int): list((stage, int)) => {
+let measure =
+    (~warmup=false, family: Families.t, n: int): list((stage, int)) => {
   let settings = {
     ...EditorWork.settings,
     probe_all: family.probed,
@@ -409,18 +410,21 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       /* The changed binding, and for a module its enclosing binding.
          Ignore the size-two warmup, which types completion templates.
          A zero means the coverage hook no longer sees the rule. */
-      let bindings =
+      let expected =
         switch (family.name) {
         | "let chain"
+        | "probed let chain" => Some(1)
         | "typed module"
-        | "probed let chain"
-        | "module members" =>
+        | "loaded module"
+        | "module members" => Some(2)
+        | _ => None
+        };
+      let bindings =
+        switch (expected) {
+        | Some(expected) =>
           let calls: int =
             Js_of_ocaml.Js.Unsafe.js_expr("globalThis.bindingCalls");
-          let expected =
-            family.name == "module members" || family.name == "typed module"
-              ? 2 : 1;
-          if (n > 2 && calls != expected) {
+          if (!warmup && calls != expected) {
             failwith(
               Printf.sprintf(
                 "expected %d let_binding calls per key, saw %d",
@@ -430,7 +434,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
             );
           };
           [(Bindings, calls)];
-        | _ => []
+        | None => []
         };
       let edited_info = eval_info(edited);
       skip_uncounted();
@@ -855,7 +859,7 @@ let check = (~verbose: bool, name: string) => {
         };
       /* What the pipeline sets up on first use (the builtins' context, say)
          should not count towards the smallest size. */
-      ignore(measure(family, 2));
+      ignore(measure(~warmup=true, family, 2));
       climb(family, smallest(family), []);
     };
   if (verbose) {
@@ -900,7 +904,7 @@ let definition_counts = (n, name) => {
     probed: false,
     largest: 4,
   };
-  ignore(measure(warmup, 4));
+  ignore(measure(~warmup=true, warmup, 4));
   let text = EditorWork.definition(shape, n);
   let settings = EditorWork.settings;
   let z =
@@ -1114,8 +1118,16 @@ let () =
     large_item_budget();
     siblings_budget();
     table_budget();
-    print_endline(probe);
-    List.iter((f: Families.t) => print_endline(f.name), Families.all);
+    /* The runner selects by name. A duplicate would silently skip a family. */
+    let names = [
+      probe,
+      ...List.map((f: Families.t) => f.name, Families.all),
+    ];
+    if (List.length(List.sort_uniq(String.compare, names))
+        != List.length(names)) {
+      failwith("scaling: duplicate family name");
+    };
+    List.iter(print_endline, names);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)
   | []
