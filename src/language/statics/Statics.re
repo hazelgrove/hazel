@@ -155,7 +155,12 @@ let cast_for_let_labels = (ctx, p, pat_ty, d, def_ty, m) => {
     let d =
       phys_equal(source, def_ty)
         ? d : cast_unless_equal(ctx, source, d, def_ty);
-    cast_in_program(ascribe_argument(ctx, target), d, source, m);
+    /* Only a refinement can be put on the definition. A second annotation
+       can put the same labels in a different order. Matching reads it
+       after the outer one, so leave the change of order to the pattern. */
+    Typ.is_consistent(ctx, source, target)
+      ? cast_in_program(ascribe_argument(ctx, target), d, source, m)
+      : (d, m);
   } else {
     (d, m);
   };

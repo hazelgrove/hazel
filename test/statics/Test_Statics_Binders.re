@@ -330,6 +330,22 @@ let law = (name, holds) =>
     holds,
   );
 
+/* The outer annotation puts x second. Matching the pattern inside
+   the ? may take x by name, but it must still check for z. */
+let order_at_each_annotation = () =>
+  List.iter(
+    [
+      ("(x=1,z=2)", "(1, 2)"),
+      ("(z=2,x=1)", "(1, 2)"),
+      ("(2,x=1)", "waits"),
+    ],
+    ~f=((value, result)) => {
+      let src = let_("((x=f,z=g):?):(?,x=?)", value, "(f,g)");
+      Alcotest.(check(bool))(src, true, Test_Statics_ElabTypes.holds(src));
+      Alcotest.(check(string))(src, result, see(src).result);
+    },
+  );
+
 let tests = (
   "Statics.Binders",
   List.concat([
@@ -350,5 +366,12 @@ let tests = (
       idle_recursion_is_a_let(see),
     ),
     law("a binder's types: a recursive let unrolls", unrolls(see)),
+    [
+      Alcotest.test_case(
+        "each annotation reads labels in its own order",
+        `Quick,
+        order_at_each_annotation,
+      ),
+    ],
   ]),
 );
