@@ -130,7 +130,7 @@ type block = {
   terminated: bool,
 };
 
-let block = (lv: S.level, finish) => {
+let block = (~top=false, lv: S.level, finish) => {
   let arr = lv.pieces;
   let n = Array.length(arr);
   let start = ref(0);
@@ -139,6 +139,7 @@ let block = (lv: S.level, finish) => {
     go(i);
   };
   let prefix = ref([]);
+  let indent = ref([]);
   let items =
     Array.mapi(
       lv.spans,
@@ -156,28 +157,56 @@ let block = (lv: S.level, finish) => {
           j > h && Piece.is_secondary(arr[j - 1]) ? trim(j - 1) : j;
         /* A comment before the separator is the item's own: the separator
            may be dropped or stay behind when the item moves. */
-        let end_ = Option.is_some(sp.sep) ? b : trim(b);
+        /* The hole standing in for a semicolon can be on the next
+           line. Leave the heading of that line for the next item. */
+        let end_ =
+          switch (sp.sep) {
+          | Some(j)
+              when Piece.is_grout(arr[j]) && k + 1 < Array.length(lv.spans) =>
+            let line = skip(p => !Piece.is_linebreak(p), trim(b), j);
+            line < j ? line : b;
+          | Some(_) => b
+          | None => trim(b)
+          };
         let stop = Option.value_map(sp.sep, ~default=end_, ~f=i => i + 1);
         let (next, last) = sp.attached;
-        /* A missing separator may follow the newline and indent of
-           the next member. Keep the whole gap together. */
-        let (stop, last) =
-          if (k
-              + 1 < Array.length(lv.spans)
-              && Option.exists(sp.sep, ~f=j => Piece.is_grout(arr[j]))) {
-            (end_, end_);
-          } else {
-            (stop, last);
+        /* A bare member root has no opening brace. Its first newline
+           is an attached blank line, not a boundary after the brace. */
+        let next =
+          k == 0 && top && Sort.equal(lv.sort, Mod)
+            ? skip(Piece.is_space, start^, h) : next;
+        /* Horizontal space belongs to a gap on one line. Before a
+           line break it belongs to the preceding line. */
+        let eol = skip(Piece.is_space, last, n);
+        let last = eol < n && Piece.is_linebreak(arr[eol]) ? eol : last;
+        /* The missing operator can follow the next line's indent.
+           The separator belongs to this slot, the indent to the next. */
+        let (gap, above) =
+          switch (indent^) {
+          | [lb, ...rest] when Piece.is_linebreak(lb) =>
+            let (spaces, more) = Segment.split_space_run(rest);
+            ([lb, ...spaces], more @ slice(lv, start^, h));
+          | _ => (indent^ @ slice(lv, start^, next), slice(lv, next, h))
+          };
+        let sep =
+          switch (sp.sep) {
+          | Some(j)
+              when Piece.is_grout(arr[j]) && k + 1 < Array.length(lv.spans) =>
+            indent := slice(lv, end_, j);
+            [arr[j]];
+          | _ =>
+            indent := [];
+            slice(lv, end_, stop);
           };
         let item = {
           id: S.item_id(lv, sp),
           sort: lv.sort,
           kind: sp.kind,
           col: sp.base_col,
-          gap: Some(slice(lv, start^, next)),
-          above: slice(lv, next, h),
+          gap: Some(gap),
+          above,
           body: slice(lv, h, end_),
-          sep: slice(lv, end_, stop),
+          sep,
           trail: slice(lv, stop, last),
         };
         start := last;
@@ -213,7 +242,7 @@ let comments = (ps: Segment.t): Segment.t =>
 let render = (~permutation=false, b, items) => {
   /* For a permutation keep every boundary in place, including a
      missing member separator. No detour through an empty block. */
-  let slots = Array.of_list(permutation ? b.items : items);
+  let slots = Array.of_list(b.items);
 
   let count = List.length(items);
   let first = List.hd(b.items);
@@ -232,6 +261,7 @@ let render = (~permutation=false, b, items) => {
     | Some(_)
     | None => [space()]
     };
+  let pending = ref([]);
   let pieces =
     List.concat_mapi(
       items,
@@ -257,11 +287,6 @@ let render = (~permutation=false, b, items) => {
                   | None => fresh_gap(i.col)
                   }
                 );
-        /* A gap's implicit separator is unnecessary at the beginning
-           of the block or after a written semicolon. */
-        let gap =
-          k == 0 || !List.is_empty(slots[k - 1].sep)
-            ? List.filter(gap, ~f=p => !Piece.is_grout(p)) : gap;
         /* The first newline is a boundary. If the item starts with
            another newline, its indentation comes after that one. */
         let (gap, above) =
@@ -287,19 +312,22 @@ let render = (~permutation=false, b, items) => {
           Sort.equal(b.sort, Mod)
             ? k + 1 < count || b.terminated : Poly.equal(i.kind, Stmt);
         let sep =
-          if (permutation && Sort.equal(b.sort, Mod)) {
-            slots[k].sep;
-          } else if (!term) {
+          permutation && Sort.equal(b.sort, Mod)
+            ? slots[k].sep
+            : term ? List.is_empty(i.sep) ? [semi(b.sort)] : i.sep : [];
+        /* At a missing semicolon the operator hole sits before the
+           trailing comment, or just before the next member. Otherwise
+           a trailing comment is read back as part of the definition. */
+        let before = pending^;
+        pending := [];
+        let sep =
+          switch (sep) {
+          | [Grout(_)] when List.is_empty(i.trail) && k + 1 < count =>
+            pending := sep;
             [];
-          } else if (!List.is_empty(i.sep)
-                     || k
-                     + 1 < count
-                     && List.exists(written(slots[k + 1]), ~f=Piece.is_grout)) {
-            i.sep;
-          } else {
-            [semi(b.sort)];
+          | _ => sep
           };
-        gap @ above @ i.body @ sep @ i.trail;
+        gap @ above @ before @ i.body @ sep @ i.trail;
       },
     );
   let ps = b.prefix @ pieces @ b.suffix;
@@ -320,7 +348,7 @@ let render = (~permutation=false, b, items) => {
 /* Only build a level for the containing segment. Segment.find_ctx gives
    the segment, but not its parent sort or a way to put the edits back. */
 let locate = (~root, program, id) => {
-  let rec search = (sort, seg: Segment.t, finish) =>
+  let rec search = (~top=false, sort, seg: Segment.t, finish) =>
     List.find_mapi(seg, ~f=(i, p) =>
       if (Id.equal(Piece.id(p), id)) {
         let rec part = (left, i, parts) =>
@@ -368,7 +396,8 @@ let locate = (~root, program, id) => {
         | (None, Some(Run(_, a, b)))
             when Sort.equal(sort, Mod) && i >= a && i < b =>
           inside(a, b, S.top(~root=Exp, ~ends=Read, slice(lv, a, b)))
-        | (None, Some(Kid(_) | Run(_)) | None) => Some(block(lv, finish)) /* the head or an ordinary item */
+        | (None, Some(Kid(_) | Run(_)) | None) =>
+          Some(block(~top, lv, finish)) /* the head or an ordinary item */
         };
       } else {
         switch (p) {
@@ -395,7 +424,7 @@ let locate = (~root, program, id) => {
         };
       }
     );
-  need(Missing, search(root, program, Fn.id));
+  need(Missing, search(~top=true, root, program, Fn.id));
 };
 
 let arrive = (sort, col, i: item) => {
