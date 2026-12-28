@@ -207,7 +207,7 @@ let rec misfits =
               LabeledTupleStaticsHelpers.check_label(
                 ~expected_labels,
                 /* marked by the type's own statics */
-                ~first_labels=LabeledTupleStaticsHelpers.no_labels,
+                ~is_repeated=false,
                 l,
               )
               |> List.map(~f=mark => (l, mark)),
