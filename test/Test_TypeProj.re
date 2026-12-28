@@ -10,8 +10,11 @@ open Test_Statics_Prelude;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
 /* Render a type projector on one term without editing the program to put it there. */
-let offside = (~globals: Web.Globals.t, ~model, statics) => {
-  let info = Test_TypeProjToggle.probe_info(statics);
+let offside = (~globals: Web.Globals.t, ~model, ~dynamics=?, statics) => {
+  let info = {
+    ...Test_TypeProjToggle.probe_info(statics),
+    dynamics,
+  };
   let id = info.id;
   let data: Web.ProjectorView.Model.projector_data = {
     p: {
@@ -118,12 +121,14 @@ let reading = (info, model) =>
       H.inner_text(mode),
       Test_CursorInspector.text_content(cell),
     )
+  /* Only the mode followed by its type cell is a reading. Any other
+     node or layout means this test did not get one. */
   | _ => fail("expected a reading and its type cell")
   };
 
-let same_text = (info, ctx, projected, typ) => {
+let same_text = (~together=?, info, ctx, projected, typ) => {
   let inspected =
-    Web.CursorInspector.view_type(~globals, ~ctx, typ)
+    Web.CursorInspector.view_type(~globals, ~ctx, ~together?, typ)
     |> H.unsafe_convert_exn
     |> Test_CursorInspector.text_content;
   String.equal(projected, inspected)
@@ -142,8 +147,8 @@ let readings_match = (info: Info.t) =>
     let (glyph, text) = reading(info, "Expected");
     switch (glyph) {
     | "⇐" =>
-      same_text(info, ctx, text, ana)
-      && same_text(info, ctx, snd(reading(info, "Self")), syn_ty)
+      let compare = same_text(~together=[syn_ty, ana], info, ctx);
+      compare(text, ana) && compare(snd(reading(info, "Self")), syn_ty);
     /* The ↔ reading displays the self type, which can differ in spelling. */
     | "⇒"
     | "↔" => same_text(info, ctx, text, syn_ty)
@@ -161,6 +166,60 @@ let projector_shows_what_the_inspector_shows =
   |> Test_CursorInspector.infos_in
   |> List.for_all(~f=readings_match);
 
+/* Compare against the message itself. After applying Flip the bodies
+   read alike, so the order of the binders is the only visible difference. */
+let compared_readings =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=30,
+    "the two readings keep the inspector's binder order",
+    QCheck.make(
+      ~print=Fn.id,
+      QCheck.Gen.map(
+        n => {
+          let vars = List.init(n + 2, ~f=i => "t" ++ Int.to_string(i));
+          let tuple = names => "(" ++ String.concat(names, ~sep=", ") ++ ")";
+          let args = tuple(vars);
+          let flipped = tuple(List.rev(vars));
+          Printf.sprintf(
+            "let f = (type Flip%s = %s in let g : Flip%s -> %s = ? in g) in let h : %s -> %s = f in h",
+            args,
+            flipped,
+            args,
+            args,
+            flipped,
+            args,
+          );
+        },
+        QCheck.Gen.int_bound(5),
+      ),
+    ),
+    code => {
+      let exp =
+        Test_ImplicitQuantificationDisplay.(
+          find_exp_info(code, ~f=is_var("f"))
+        );
+      let inspector =
+        Test_ImplicitQuantificationDisplay.inspect_exp(
+          ~show_implicit_quantifiers=false,
+          exp,
+        );
+      let inspected =
+        H.select(inspector, ~selector=".implicit-poly")
+        |> List.map(~f=Test_CursorInspector.text_content);
+      let projected =
+        List.map(["Self", "Expected"], ~f=model =>
+          snd(reading(InfoExp(exp), model))
+        );
+      List.equal(String.equal, inspected, projected)
+      || QCheck.Test.fail_reportf(
+           "inspector: %s, projector: %s",
+           String.concat(inspected, ~sep=" vs "),
+           String.concat(projected, ~sep=" vs "),
+         );
+    },
+  );
+
 let linked = (~hidden, code) =>
   test_case(
     code,
@@ -168,12 +227,10 @@ let linked = (~hidden, code) =>
     () => {
       open Test_CursorInspector;
       let info =
-        find(
-          infos(code),
-          ~f=
-            fun
-            | InfoExp({ user_term: { term: Var("x"), _ }, _ }) => true
-            | _ => false,
+        Info.InfoExp(
+          Test_ImplicitQuantificationDisplay.(
+            find_exp_info(code, ~f=is_var("x"))
+          ),
         );
       let project = (~inject_global, info) =>
         offside(
@@ -184,13 +241,50 @@ let linked = (~hidden, code) =>
           ~model="Self",
           info,
         );
+      let debug = (~inject_global, info) => {
+        let settings = globals.settings;
+        let globals = {
+          ...globals,
+          inject_global,
+          settings: {
+            ...settings,
+            sidebar: {
+              ...settings.sidebar,
+              debug_expanded: ["InfoExp"],
+            },
+          },
+        };
+        let sidebar =
+          Web.DebugSidebar.view(
+            ~globals,
+            ~cursor={
+              ...Web.Cursor.empty,
+              info: Some(info),
+            },
+          )
+          |> H.unsafe_convert_exn;
+        H.select(sidebar, ~selector=".debug-field")
+        |> List.find_exn(~f=field =>
+             H.select_first_exn(field, ~selector=".debug-field-name")
+             |> H.inner_text
+             |> String.equal("syn_ty")
+           );
+      };
       let expected =
         inspect(info) |> List.filter(~f=t => String.equal(t.text, "a"));
       switch (expected) {
       | [{ jumps_to: Some(_), tag, _ }] =>
         check(bool, "tagged", hidden, Option.is_some(tag))
+      /* Each example has just one occurrence of a in the type of x.
+         Any other count or an absent target invalidates the oracle. */
       | _ => fail("expected one linked a in the inspector")
       };
+      check(
+        list(token),
+        "debug sidebar link and tag",
+        expected,
+        inspect(~render=debug, info),
+      );
       check(
         list(token),
         "projector link and tag",
@@ -255,9 +349,59 @@ let tests = (
       "module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let q = M.f in q",
       "⇒Int -> Int",
     ),
+    test_case(
+      "switching readings preserves the inspector's primes",
+      `Quick,
+      () => {
+        let info =
+          Info.InfoExp(
+            Test_ImplicitQuantificationDisplay.(
+              find_exp_info(
+                "let f : (a, Int) = ? in typfun a -> let g : (a', ?) = f in g",
+                ~f=is_var("f"),
+              )
+            ),
+          );
+        let text = model =>
+          snd(reading(info, model)) |> Test_CursorInspector.squeeze;
+        check(string, "expected", "(a',?)", text("Expected"));
+        check(string, "self", "(a'',Int)", text("Self"));
+      },
+    ),
+    test_case(
+      "only the second tuple component comes from runtime",
+      `Quick,
+      () => {
+        let (probes, statics) =
+          Test_DynamicTypInfer.evaluate_probes(
+            "let f = fun x -> ^^probe((1, x)) in f(true)",
+          );
+        let (id, samples) = Id.Map.to_alist(probes) |> List.hd_exn;
+        let info = Statics.Map.lookup(id, statics) |> Option.value_exn;
+        let view =
+          offside(
+            ~globals,
+            ~model="Dynamic",
+            ~dynamics={
+              samples,
+              sample_focus: Sample.Focus.init,
+              pinned_interval: None,
+            },
+            info,
+          );
+        check(
+          list(string),
+          "runtime tokens",
+          ["Bool"],
+          H.select(view, ~selector=".dynamic > .token")
+          |> List.map(~f=H.inner_text),
+        );
+      },
+    ),
     linked(~hidden=true, "let f = fun (x : a) -> type a = Bool in x in f"),
     linked(~hidden=false, "let f = fun (x : a) -> x in f"),
   ]
+  @ compared_readings
   @ Test_ImplicitQuantificationLaws.law(
       ~quick=1,
       "projector_shows_what_the_inspector_shows",
