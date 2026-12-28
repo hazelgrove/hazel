@@ -3231,6 +3231,7 @@ and uexp_to_info_map_core =
                   )
                   && !Typ.has_unknown(ty)
                   && Typ.fast_equal(ty, embedded_typ(ctx, def.elab_syn_ty)) => inner
+            /* Only an outer signature ascription can be elided here. */
             | _ => p_elab
             };
           let (def_elab, m) =
@@ -4980,6 +4981,7 @@ and upat_to_info_map =
           switch (bare.term) {
           | Var(name) when String.equal(name, l1) && !MPat.binds_whole(bare) =>
             lift_into_singleton(l1, ana_ty, m) |> snd
+          /* Only an ordinary variable matching the label destructures it. */
           | _ => default_case()
           };
         | Entries(_)

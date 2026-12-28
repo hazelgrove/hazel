@@ -509,6 +509,7 @@ let type_of_unlabeled =
     (ctx: Ctx.t, e: Exp.t, ty: Typ.t): TupleEntry.t(Typ.t) =>
   switch (ctx.use_mode, Exp.strip_wrappers(e).term) {
   | (Some(_), EmptyHole) => Unlabeled(ty)
+  /* Only an editable empty hole before elaboration can acquire a label. */
   | _ => Typ.closed_if(true, Unlabeled(ty))
   };
 

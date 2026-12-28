@@ -1001,7 +1001,16 @@ let exp_mark_err_view =
     let message =
       switch (example) {
       | Exp(_) => "No pattern matches the value "
-      | _ =>
+      | Pat(_)
+      | Typ(_)
+      | TPat(_)
+      | Rul(_)
+      | Drv(_)
+      | Mod(_)
+      | Sig(_)
+      | MPat(_)
+      | Label(_)
+      | Any(_) =>
         Cls.show(cls)
         ++ " is inexhaustive. An example of a missing pattern is "
       };

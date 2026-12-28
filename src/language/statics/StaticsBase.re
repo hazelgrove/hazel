@@ -342,6 +342,7 @@ let rec record_paths =
             [],
             List.fold(es, ~init=m, ~f=field([])),
           )
+        /* Only a written tuple has multiple field paths for ascribe_parts. */
         | _ => ([], m)
         };
       | (Asc(_) | FixF(_), None) => ([e, ...around], m)
