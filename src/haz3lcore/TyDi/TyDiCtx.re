@@ -198,30 +198,30 @@ let could_start = (~prefix: option(string), head: string): bool =>
 
 let could_qualify = (~prefix, name) => could_start(~prefix, name ++ ".");
 
-/* Even lookahead only appends to the written head. Skip incompatible
-   entries before testing their types. Keep shadowing in the full scope:
-   a livelit and an ordinary variable may shadow one another even though
-   their suggestions begin differently. */
-let candidates = (~prefix, scope) => {
-  let visible = Ctx.filter_shadowed(scope);
+/* Discard whole names before resolving shadowing. A livelit and a
+   variable can hide each other, so retain both if either spelling fits.
+   All type checks still use the complete scope. */
+let candidates = (~prefix, scope: Ctx.t) =>
   switch (prefix) {
-  | None => visible
-  | Some(_) =>
-    Ctx.of_entries(
-      ~use_mode=visible.use_mode,
+  | None => Ctx.filter_shadowed(scope)
+  | Some(tok) =>
+    let livelit = String.is_prefix(tok, ~prefix="^");
+    let possible = name =>
+      could_start(~prefix, name)
+      || livelit
+      && could_start(~prefix, "^" ++ name);
+    let entries =
       List.filter(
-        visible.entries,
+        scope.entries,
         ~f=
           fun
           | VarEntry({ name, _ })
           | ConstructorEntry({ name, _ })
-          | TVarEntry({ name, _ }) =>
-            could_start(~prefix, TyVar.written(name))
-          | LivelitEntry({ name, _ }) => could_start(~prefix, "^" ++ name),
-      ),
-    )
+          | TVarEntry({ name, _ }) => possible(TyVar.written(name))
+          | LivelitEntry({ name, _ }) => possible(name),
+      );
+    Ctx.of_entries(~use_mode=scope.use_mode, entries) |> Ctx.filter_shadowed;
   };
-};
 
 /* The named fields of a labeled tuple type or the value members of a
  * signature type, with their types (a signature's own manifest type members
@@ -363,10 +363,7 @@ let bound_types =
   );
 };
 
-let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
-  let ctx = Info.ctx_of(ci);
-  let scope = ctx;
-  let ctx = candidates(~prefix, scope);
+let direct = (~prefix, ~scope, ~ctx, ci: Info.t): list(TyDiSuggestion.t) => {
   switch (ci) {
   | InfoExp({ ana, _ }) =>
     /* A constructor, applied or not, is checked under the implicit typfuns
@@ -418,19 +415,15 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
  *
  */
 
-let suggest_lookahead_variable =
-    (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
+let lookahead = (~prefix, ~scope, ~ctx, ci: Info.t): list(TyDiSuggestion.t) => {
   let restrategize = (suffix, { content, strategy }) => {
     content: content ++ suffix,
     strategy,
   };
-  let ctx = Info.ctx_of(ci);
-  let scope = ctx;
-  let ctx = candidates(~prefix, scope);
   switch (ci) {
   | InfoExp({ ana, _ }) =>
     /* A list or a tuple literal is checked under implicit typfuns, as in
-       suggest_variable; a comparison is not. */
+       direct suggestions. A comparison is not. */
     let (scope_intro, ana_intro) =
       ImplicitQuantification.under_typfuns(scope, ana);
     let intro = (
@@ -537,3 +530,19 @@ let suggest_lookahead_variable =
   | Secondary(_) => []
   };
 };
+
+/* Filter just once per query. A different implicit type scope in
+   lookahead still needs its own candidates. */
+let with_candidates = (~prefix, ci, f) => {
+  let scope = Info.ctx_of(ci);
+  f(~prefix, ~scope, ~ctx=candidates(~prefix, scope), ci);
+};
+
+let suggest_variable = (~prefix=?, ci) =>
+  with_candidates(~prefix, ci, direct);
+let suggest_lookahead_variable = (~prefix=?, ci) =>
+  with_candidates(~prefix, ci, lookahead);
+let suggest = (~prefix=?, ci) =>
+  with_candidates(~prefix, ci, (~prefix, ~scope, ~ctx, ci) =>
+    direct(~prefix, ~scope, ~ctx, ci) @ lookahead(~prefix, ~scope, ~ctx, ci)
+  );

@@ -1099,6 +1099,14 @@ let prefix_pruning_is_exact = code => {
            String.is_prefix(content, ~prefix=tok)
          )
       |> List.map(~f=({ content, _ }: TyDiSuggestion.t) => content);
+    check(
+      list(string),
+      "direct and lookahead in order at " ++ code,
+      kept(
+        TyDiCtx.suggest_variable(ci) @ TyDiCtx.suggest_lookahead_variable(ci),
+      ),
+      kept(TyDiCtx.suggest(~prefix=tok, ci)),
+    );
     let all = kept(TyDi.suggest(~root=Exp, ci, z));
     check(
       list(string),
@@ -1137,10 +1145,34 @@ let prefix_pruning_tests = (
       "let x : Int = Str¦",
       "let x : Bool = Li¦",
       "let x : [Int] = Li¦",
+      "let ^pct = { type T = Int; let init = 50 } in let pct = 1 in pc¦",
+      "let pct = 1 in let ^pct = { type T = Int; let init = 50 } in pc¦",
+      "let 価格 = 1 in 価¦",
+      "let x = \"text\"¦",
+      "let y = 3 in let z : (Int, Int) = y¦",
       "let x : Int = 12¦",
     ],
   )
   @ [
+    test_case(
+      "a variable can hide a livelit",
+      `Quick,
+      () => {
+        let offered = code =>
+          List.mem(
+            prefix_pruning_is_exact(code),
+            "^slider",
+            ~equal=String.equal,
+          );
+        check(bool, "visible by default", true, offered("^sl¦"));
+        check(
+          bool,
+          "hidden by slider",
+          false,
+          offered("let slider = 1 in ^sl¦"),
+        );
+      },
+    ),
     /* The control: a qualified suggestion is still offered, so the
        comparison above covers entries the pruning keeps. */
     test_case("a module-typed variable still completes", `Quick, () =>

@@ -17,6 +17,36 @@ let reformat_source = (z, syntax, segment) => {
   );
 };
 
+/* Without statics, the ghost finishes the delimiter that whole completion
+   anchors at the left token. A selection suppresses the ghost. */
+let delimiter_offer = (~root, z: Zipper.t, source, insertions) => {
+  let expected =
+    switch (z.caret, List.last(fst(z.relatives.siblings)), z.selection.mode) {
+    | (_, _, Normal) when !Selection.is_empty(z.selection) => None
+    | (Outer, Some(Tile(t)), _) =>
+      List.find_map(insertions, ~f=(i: CanonicalCompletion.insertion) =>
+        switch (i.side, i.delimiters, Tile.single_token(t)) {
+        | (Right, [{ typed_len: Some(_), text, _ }, ..._], Some(prefix))
+            when Id.equal(t.id, i.adjacent_id) =>
+          String.chop_prefix(text, ~prefix)
+        | _ => None
+        }
+      )
+    | _ => None
+    };
+  let offered =
+    TyDi.set_buffer(~root, ~seg=source, ~ci=None, z)
+    |> Option.bind(~f=TyDi.get_unparsed_buffer);
+  Alcotest.(
+    check(
+      option(string),
+      "delimiter offered from the whole read",
+      expected,
+      offered,
+    )
+  );
+};
+
 /* From a warm editor, compare every read used in a patch to a whole
    read on the pieces the zipper now contains. In particular, none of
    the IDs (including those in nested term maps) are normalized away. */
@@ -81,6 +111,7 @@ let check_and_draw =
     if (!List.is_empty(differences)) {
       Alcotest.fail(String.concat(~sep="\n", differences));
     };
+    delimiter_offer(~root, z, source, preview.insertions);
     let masks = CanonicalCompletion.masks_of_records(preview.shard_records);
     records_agree(
       "completed",

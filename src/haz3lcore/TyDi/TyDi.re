@@ -7,15 +7,41 @@ open Poly;
  * Adjust this value to control when suggestions first appear. */
 let min_prefix_len = 2;
 
+/* Only a delimiter of a compound form can be missing. The prefix
+   supplied by the caller must be able to start one, including a leading
+   delimiter. Without pruning, ask completion on every token. */
+let can_start_delimiter = {
+  let prefixes =
+    Form.forms
+    |> List.concat_map(~f=((_, form: Form.def)) =>
+         List.length(form.label) > 1 ? form.label : []
+       )
+    |> Token.sort_uniq
+    |> List.concat_map(~f=Token.prefixes);
+  let known = Hash_set.of_list((module String), ["", ...prefixes]);
+  tok => Hash_set.mem(known, tok);
+};
+
+/* The token immediately before an outer caret, if it stands alone. */
+let tile_to_left = (z: Zipper.t) =>
+  switch (z.caret, Siblings.neighbor(Left, z.relatives.siblings)) {
+  | (Outer, Some(Tile(t))) when Tile.arity(t) == 1 => Some(t)
+  | _ => None
+  };
+
+let token_to_left = z =>
+  Option.map(tile_to_left(z), ~f=t => Tile.token(t, 0));
+
 /* Delimiter suggestions come from the completion engine: a witness
    insertion anchored at the token left of the caret is the engine
    recognizing that token, so ghost and quiver share one recognition
    source. Syntax-derived; needs no statics. [seg]: [z]'s zip, when the
    caller has the frame's (CompletionQuery.engine_seg). */
 let suggest_witnesses =
-    (~root: Sort.t, ~seg: option(Segment.t)=?, z: Zipper.t): list(t) =>
-  switch (z.caret, z.relatives.siblings |> fst |> List.rev) {
-  | (Outer, [Tile({ id, _ } as t), ..._]) when Tile.arity(t) == 1 =>
+    (~root: Sort.t, ~seg: option(Segment.t)=?, ~prefix=?, z: Zipper.t)
+    : list(t) =>
+  switch (tile_to_left(z)) {
+  | Some({ id, _ } as t) when Option.for_all(prefix, ~f=can_start_delimiter) =>
     let tok = Tile.token(t, 0);
     let seg = Zipper.completion_source(~seg?, z);
     let result = CanonicalCompletion.for_editor(~root, seg);
@@ -47,19 +73,6 @@ let has_unknown_expectation = (ci: Info.t): bool =>
     }
   /* Whether nothing is known: any type but ? says something. */
   | _ => false
-  };
-
-/* If there is a monotile to the left of the caret, return it. We
- * currently only make suggestions in such situations */
-let token_to_left = (z: Zipper.t): option(string) =>
-  switch (
-    z.caret,
-    z.relatives.siblings |> fst |> List.rev,
-    z.relatives.siblings |> snd,
-  ) {
-  | (Outer, [Tile(t), ..._], _) when Tile.arity(t) == 1 =>
-    Some(Tile.token(t, 0))
-  | _ => None
   };
 
 /* `label=` for a tuple entry being typed where a label is expected: the
@@ -152,8 +165,7 @@ let suggest =
       @ TyDiForms.suggest_operand(~prefix?, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let ctx_suggestions =
-      TyDiCtx.suggest_variable(~prefix?, ci)
-      @ TyDiCtx.suggest_lookahead_variable(~prefix?, ci)
+      TyDiCtx.suggest(~prefix?, ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let operators =
       TyDiForms.suggest_operator(~prefix?, ci)
@@ -164,14 +176,14 @@ let suggest =
       |> List.sort(~compare=TyDiSuggestion.compare);
     if (has_unknown_expectation(ci)) {
       /* Unknown type: keywords first, then context, then operators */
-      suggest_witnesses(~root, ~seg?, z)
+      suggest_witnesses(~root, ~seg?, ~prefix?, z)
       @ entry_labels
       @ forms
       @ ctx_suggestions
       @ operators;
     } else {
       /* Known type: context variables first (type-directed), then forms */
-      suggest_witnesses(~root, ~seg?, z)
+      suggest_witnesses(~root, ~seg?, ~prefix?, z)
       @ entry_labels
       @ ctx_suggestions
       @ forms
@@ -261,7 +273,7 @@ let set_buffer =
   let suggestions =
     switch (ci) {
     | Some(ci) => suggest(~root, ~seg?, ~prefix=tok_to_left, ci, z)
-    | None => suggest_witnesses(~root, ~seg?, z)
+    | None => suggest_witnesses(~root, ~seg?, ~prefix=tok_to_left, z)
     };
   let suggestions =
     suggestions
