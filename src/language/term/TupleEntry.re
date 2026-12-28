@@ -222,11 +222,11 @@ let is_repeated_name = (names: unit => list(LabeledTuple.label)) =>
 let has_repeated_label = (entries: list(t('e))): (t('e) => bool) =>
   switch (entries) {
   | []
-  | [_] => _ => false
+  | [_] => (_ => false)
   | [_, _, ..._] =>
     let is_repeated =
       is_repeated_name(() => List.filter_map(entries, ~f=known_label_name));
-    entry => Option.exists(known_label_name(entry), ~f=is_repeated);
+    (entry => Option.exists(known_label_name(entry), ~f=is_repeated));
   };
 
 let take_repeated_labels = (entries: list(t('e))): list(t((slot, 'e))) => {
