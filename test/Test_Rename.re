@@ -736,6 +736,39 @@ let tests = (
       "M",
       "type T = +M in case (a=M) | ¦M => 1 end",
     ),
+    refuses(
+      ~name="inferred-label parameter refuses rename at binder",
+      ~reason=
+        {|Not renaming "x" to "y": a parameter would match a different label.|},
+      "let f : (x=Int) -> Int = fun ¦x -> x in f(1)",
+      "y",
+    ),
+    refuses(
+      ~name="inferred-label parameter refuses rename at use",
+      ~reason=
+        {|Not renaming "x" to "y": a parameter would match a different label.|},
+      "let f : (x=Int) -> Int = fun x -> ¦x in f(1)",
+      "y",
+    ),
+    refuses(
+      ~name="parameter gaining an inferred label refuses rename",
+      ~reason=
+        {|Not renaming "x" to "y": a parameter would match a different label.|},
+      "let f : (y=Int) -> (y=Int) = fun ¦x -> x in f((y=1))",
+      "y",
+    ),
+    renames(
+      ~name="parameter with unrelated label can be renamed",
+      "let f : (z=Int) -> (z=Int) = fun ¦x -> x in f((z=1))",
+      "y",
+      "let f : (z=Int) -> (z=Int) = fun ¦y -> y in f((z=1))",
+    ),
+    renames(
+      ~name="explicitly labeled parameter can be renamed",
+      "let f : (x=Int) -> Int = fun (x=¦x) -> x in f(1)",
+      "y",
+      "let f : (x=Int) -> Int = fun (x=¦y) -> y in f(1)",
+    ),
   ]
   @ scoped_rename,
 );

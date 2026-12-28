@@ -4978,6 +4978,9 @@ and upat_to_info_map =
          their type. False for an elaborated pattern (constraint_of_elab), which
          has the labels that gave: at each depth it would double the work. */
       ~refine_lists: bool=true,
+      /* The written pattern's id when lifting a bare variable into an
+         inferred singleton tuple, so ctx binds the editor's tile id. */
+      ~binding_id: option(Id.t)=None,
       upat: Pat.t,
       m: Map.t,
     )
@@ -5108,6 +5111,7 @@ and upat_to_info_map =
         ~is_ap_head=false,
         ~cast_variables=cast_variables,
         ~refine_lists=refine_lists,
+        ~binding_id=None,
         upat: Pat.t,
         m: Map.t,
       ) => {
@@ -5126,6 +5130,7 @@ and upat_to_info_map =
       ~probe_ids,
       ~warn_unused,
       ~refine_lists,
+      ~binding_id,
       upat,
       m: Map.t,
     );
@@ -5181,7 +5186,14 @@ and upat_to_info_map =
       of_label(l, within(entry_ty, ~f=of_label));
     };
     let (entry, entry_elab, m) =
-      go(~ana=entry_ty, ~duplicate_bindings, original, m);
+      go(
+        ~ana=entry_ty,
+        ~duplicate_bindings,
+        ~binding_id=
+          Some(Option.value(binding_id, ~default=Pat.rep_id(upat))),
+        original,
+        m,
+      );
     /* The cursor is on the pattern as written, whose marks are those of the
        entry. They are recorded there, below, and not also on the entry. */
     let m =
@@ -5582,7 +5594,13 @@ and upat_to_info_map =
          Unknown(Internal) is used in this case */
       let ctx_typ = fixed_typ(ctx, ana, Unknown(Internal) |> Typ.temp);
       let (ctx_bound, _) =
-        Typ.bind_var(ctx, ~name, ~id=Pat.rep_id(upat), ~typ=ctx_typ, ());
+        Typ.bind_var(
+          ctx,
+          ~name,
+          ~id=Option.value(binding_id, ~default=Pat.rep_id(upat)),
+          ~typ=ctx_typ,
+          (),
+        );
 
       leaf(
         ~elab_term=
@@ -7905,6 +7923,7 @@ let upat_to_info_map =
     ~probe_ids=Id.Map.empty,
     ~warn_unused=true,
     ~refine_lists=true,
+    ~binding_id=None,
   );
 let utyp_to_info_map = utyp_to_info_map(~only_type=false);
 let utpat_to_info_map =
