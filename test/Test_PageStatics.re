@@ -996,7 +996,9 @@ let check_replies = (~purpose, ~request_id, messages) => {
         switch (purpose, r.response, r.value_answer) {
         | (Probing, [], None)
         | (Ordinary, [("", Ok(_))], Some(_))
-        | (Ordinary, [("", Error(_))], None) => true
+        | (Ordinary, [("", Error(Timeout))], None) => true
+        | (Ordinary, [("", Error(e))], _) =>
+          QCheck.Test.fail_report(ProgramResult.show_error(e))
         | _ => false
         },
       );
@@ -1014,6 +1016,261 @@ let check_replies = (~purpose, ~request_id, messages) => {
   | [reply] => reply
   | _ => QCheck.Test.fail_report("expected one type answer")
   };
+};
+
+/* Ctx.entries is already in the reader's scope order. Only the
+   allocator's identities in freshly instantiated types may differ. */
+let same_entry = (a: Ctx.entry, b: Ctx.entry) =>
+  phys_equal(a, b)
+  || (
+    switch (a, b) {
+    | (VarEntry(x), VarEntry(y))
+    | (ConstructorEntry(x), ConstructorEntry(y)) =>
+      Typ.equal_with_annotations(x.typ, y.typ)
+      && Option.equal(Typ.equal_with_annotations, x.stands_for, y.stands_for)
+      && Poly.equal(
+           {
+             ...x,
+             typ: y.typ,
+             stands_for: y.stands_for,
+           },
+           y,
+         )
+    | (
+        TVarEntry({ kind: Singleton(t), _ } as x),
+        TVarEntry({ kind: Singleton(u), _ } as y),
+      ) =>
+      Typ.equal_with_annotations(t, u)
+      && Poly.equal(
+           {
+             ...x,
+             kind: y.kind,
+           },
+           y,
+         )
+    | _ => Poly.equal(a, b)
+    }
+  );
+
+let same_scope = (x, y) => {
+  let (a, b) = (Info.ctx_of(x), Info.ctx_of(y));
+  Poly.equal(Info.cls_of(x), Info.cls_of(y))
+  && Id.equal(Info.id_of(x), Info.id_of(y))
+  && Sort.equal(Info.sort_of(x), Info.sort_of(y))
+  && Poly.equal(a.use_mode, b.use_mode)
+  && a.size == b.size
+  && List.equal(same_entry, a.entries, b.entries);
+};
+
+/* Ask by the caret's site, including negative answers, independently
+   of which details the worker happened to send. */
+let indicated_answers = (~z, ~request_id, local, remote) =>
+  Option.iter(
+    Indicated.site(z),
+    ~f=id => {
+      require(
+        "highlight group at the caret",
+        List.equal(
+          Id.equal,
+          Q.display_sites(local, id),
+          current(request_id, Q.sites(remote, id)),
+        ),
+      );
+      require(
+        "definition at the caret",
+        Option.equal(
+          Id.equal,
+          Q.optional(Q.binding(local, id)),
+          current(request_id, Q.binding(remote, id)),
+        ),
+      );
+      require(
+        "scope at the caret",
+        Option.equal(
+          same_scope,
+          Q.optional(Q.lookup(id, local)),
+          current(request_id, Q.lookup(id, remote)),
+        ),
+      );
+    },
+  );
+
+/* Ask the live probe placement code about both maps. */
+let probe_answers = (~purpose, ~z, now: Code.Model.t, statics) => {
+  let probes = st => {
+    let info_map = Q.of_cache(st);
+    let current = AutoProbePerform.current_toplevel_def(info_map, z);
+    let rows =
+      Option.map(current, ~f=id =>
+        (
+          ProbePerform.function_sugar_param_anchors(info_map, id),
+          ProbeTargets.ids_from_term(
+            ~syntax=now.editor.syntax,
+            ~info_map,
+            id,
+          ),
+        )
+      );
+    let indicated =
+      Option.map(Indicated.index(z), ~f=id =>
+        ProbeTargets.target_subterm_ids(id, info_map)
+      );
+    (current, rows, indicated);
+  };
+  switch (purpose) {
+  | Probing =>
+    require(
+      "probe and parameter anchors and lines",
+      Poly.equal(probes(statics), probes(now.statics)),
+    )
+  | Ordinary => ()
+  };
+  require(
+    "exact leaves waiting for evaluation",
+    Id.Map.equal(
+      Unit.equal,
+      Q.pending_eval_ids(Q.of_cache(statics)),
+      switch (purpose) {
+      | Ordinary => EvalWorklist.pending_ids(now.statics.info_map)
+      | Probing => Id.Map.empty
+      },
+    ),
+  );
+};
+/* Compare what the open editor, its cells, outline and rename field read. */
+let reader_answers = (now, arrived) => {
+  let (counts, cells, caret, row) = readers(now);
+  let (counts2, cells2, caret2, row2) = readers(arrived);
+  require("outline error counts", Poly.equal(counts, counts2));
+  require("cell marks", Poly.equal(cells, cells2));
+  require("F2 at caret", Poly.equal(caret, caret2));
+  require("F2 on row", Poly.equal(row, row2));
+};
+
+/* A borrowed space has a context, never a term of its own. */
+let selected_details = (now: Code.Model.t, statics: CachedStatics.t, remote) => {
+  let cursor = Code.Model.get_cursor_info(now);
+  Id.Map.iteri(statics.info_map, ~f=(~key, ~data) =>
+    switch (data) {
+    | Info.Secondary(_) =>
+      require(
+        "borrowed context is not a term",
+        switch (Q.lookup(key, remote)) {
+        | Not_asked => true
+        | _ => false
+        },
+      );
+      require(
+        "virtual cursor scope",
+        Option.equal(same_scope, cursor.info, Some(data)),
+      );
+    | _ =>
+      require(
+        "ancestors of a selected detail",
+        Option.exists(Statics.Map.lookup(key, now.statics.info_map), ~f=info =>
+          List.equal(
+            Id.equal,
+            Info.all_ancestors_of(info),
+            Info.all_ancestors_of(data),
+          )
+        ),
+      )
+    }
+  );
+};
+
+/* Each inspected or displayed term keeps its type and its typed scope. */
+let cursor_answers = (~request_id, ~z, now: Code.Model.t, local, remote) => {
+  let cursor = Code.Model.get_cursor_info(now);
+  List.iter(
+    List.filter_opt([cursor.info, cursor.inspected, cursor.entry_value]),
+    ~f=info => {
+      let id = Info.id_of(info);
+      switch (info) {
+      | Secondary(_) =>
+        /* A space displays the borrowed context. Its neighbor's type
+           is not the type of the space. */
+        require(
+          "secondary inspector",
+          Option.equal(same_scope, Some(info), Indicated.ci_of(z, remote)),
+        )
+      | _ =>
+        require(
+          "typed scope of an inspected term",
+          Option.equal(
+            same_scope,
+            Some(info),
+            current(request_id, Q.lookup(id, remote)),
+          ),
+        );
+        require(
+          "type shown at the cursor",
+          Option.equal(
+            Typ.equal,
+            Q.optional(Q.ty_of(id, local)),
+            current(request_id, Q.ty_of(id, remote)),
+          ),
+        );
+      };
+    },
+  );
+};
+
+/* Check token colours, including every highlighted name. */
+let colours = (~z, ~source, ~request_id, local, remote) => {
+  let refined = info_map =>
+    List.map(Segment.IDs.all(source), ~f=id =>
+      Q.refine_sort(~info_map, ~id, Drv(Exp))
+    );
+  require(
+    "derivation token colours",
+    Poly.equal(refined(local), refined(remote)),
+  );
+  List.iter(
+    Option.value_map(Indicated.site(z), ~default=[], ~f=id =>
+      Q.display_sites(local, id)
+    ),
+    ~f=id =>
+    require(
+      "highlight sort",
+      Option.equal(
+        Sort.equal,
+        Q.optional(Q.sort(local, id)),
+        current(request_id, Q.sort(remote, id)),
+      ),
+    )
+  );
+};
+
+/* Selections and projectors are independent sources of requests. */
+let projection_answers = (~z, ~request_id, now: Code.Model.t, local, remote) => {
+  /* A worker answer enables exactly the same menu commands as a local check. */
+  let menu = info_map =>
+    Web.ContextMenu.get_all_items(
+      ~takes=Web.CellEditor.Update.takes(Editable),
+      ~info_map,
+      z,
+    );
+  require("context menu", Poly.equal(menu(local), menu(remote)));
+  /* Both the selection menu and existing projectors read projections. */
+  let same_projection = id =>
+    require(
+      "projected expression for selection or projector",
+      Option.equal(
+        Exp.fast_equal_with_annotations,
+        current(now.statics.revision, Q.projection(local, id)),
+        current(request_id, Q.projection(remote, id)),
+      ),
+    );
+  if (!Selection.is_empty(z.selection) && !Selection.is_buffer(z.selection)) {
+    Option.iter(
+      Segment.root_id_opt(z.selection.content),
+      ~f=same_projection,
+    );
+  };
+  Id.Map.iter(now.editor.syntax.projectors, ~f=p =>
+    Option.iter(ProjectorInfo.projection_id(p), ~f=same_projection)
+  );
 };
 
 let delivered =
@@ -1114,45 +1371,7 @@ let delivered =
   let statics = receive(waiting.statics);
   require("duplicate", phys_equal(receive(statics), statics));
   previous := Some((source, now.statics, statics));
-  let probes = st => {
-    let info_map = Q.of_cache(st);
-    let current = AutoProbePerform.current_toplevel_def(info_map, z);
-    let rows =
-      Option.map(current, ~f=id =>
-        (
-          ProbePerform.function_sugar_param_anchors(info_map, id),
-          ProbeTargets.ids_from_term(
-            ~syntax=now.editor.syntax,
-            ~info_map,
-            id,
-          ),
-        )
-      );
-    let indicated =
-      Option.map(Indicated.index(z), ~f=id =>
-        ProbeTargets.target_subterm_ids(id, info_map)
-      );
-    (current, rows, indicated);
-  };
-  switch (purpose) {
-  | Probing =>
-    require(
-      "probe and parameter anchors and lines",
-      Poly.equal(probes(statics), probes(now.statics)),
-    )
-  | Ordinary => ()
-  };
-  require(
-    "exact leaves waiting for evaluation",
-    Id.Map.equal(
-      Unit.equal,
-      Q.pending_eval_ids(Q.of_cache(statics)),
-      switch (purpose) {
-      | Ordinary => EvalWorklist.pending_ids(now.statics.info_map)
-      | Probing => Id.Map.empty
-      },
-    ),
-  );
+  probe_answers(~purpose, ~z, now, statics);
   let arrived =
     calculate(
       ~is_edited=false,
@@ -1163,136 +1382,14 @@ let delivered =
       },
     );
   require("worker display", Poly.equal(shown(now), shown(arrived)));
-  let (counts, cells, caret, row) = readers(now);
-  let (counts2, cells2, caret2, row2) = readers(arrived);
-  require("outline error counts", Poly.equal(counts, counts2));
-  require("cell marks", Poly.equal(cells, cells2));
-  require("F2 at caret", Poly.equal(caret, caret2));
-  require("F2 on row", Poly.equal(row, row2));
+  reader_answers(now, arrived);
   let local = Q.of_cache(now.statics);
   let remote = Q.of_cache(arrived.statics);
-  /* A changed leaf can have an unchanged path. Check the whole path
-     after both the initial answer and each expanded difference. */
-  let cursor = Code.Model.get_cursor_info(now);
-  /* Separate checks may freshen type annotations. Compare the sites
-     that determine the scope, as well as the class, sort and mode. */
-  let same_secondary = (a, b) => {
-    let view = info => {
-      let ctx = Info.ctx_of(info);
-      (
-        Info.id_of(info),
-        Info.cls_of(info),
-        Info.sort_of(info),
-        ctx.use_mode,
-        List.map(ctx.entries, ~f=Ctx.get_id),
-      );
-    };
-    Poly.equal(view(a), view(b));
-  };
-  Id.Map.iteri(statics.info_map, ~f=(~key, ~data) =>
-    switch (data) {
-    | Info.Secondary(_) =>
-      require(
-        "borrowed context is not a term",
-        switch (Q.lookup(key, remote)) {
-        | Not_asked => true
-        | _ => false
-        },
-      );
-      require(
-        "virtual cursor scope",
-        Option.equal(same_secondary, cursor.info, Some(data)),
-      );
-    | _ =>
-      require(
-        "ancestors of a selected detail",
-        Option.exists(Statics.Map.lookup(key, now.statics.info_map), ~f=info =>
-          List.equal(
-            Id.equal,
-            Info.all_ancestors_of(info),
-            Info.all_ancestors_of(data),
-          )
-        ),
-      )
-    }
-  );
-  let refined = info_map =>
-    List.map(Segment.IDs.all(source), ~f=id =>
-      Q.refine_sort(~info_map, ~id, Drv(Exp))
-    );
-  require(
-    "derivation token colours",
-    Poly.equal(refined(local), refined(remote)),
-  );
-  List.iter(
-    List.filter_opt([cursor.info, cursor.inspected, cursor.entry_value]),
-    ~f=info => {
-      let id = Info.id_of(info);
-      switch (info) {
-      | Secondary(_) =>
-        /* A space displays the borrowed context. Its neighbor's type
-           is not the type of the space. */
-        require(
-          "secondary inspector",
-          Option.equal(
-            same_secondary,
-            Some(info),
-            Indicated.ci_of(z, remote),
-          ),
-        )
-      | _ =>
-        require(
-          "type shown at the cursor",
-          Option.equal(
-            Typ.equal,
-            Q.optional(Q.ty_of(id, local)),
-            current(request_id, Q.ty_of(id, remote)),
-          ),
-        )
-      };
-    },
-  );
-  List.iter(
-    Option.value_map(Indicated.site(z), ~default=[], ~f=id =>
-      Q.display_sites(local, id)
-    ),
-    ~f=id =>
-    require(
-      "highlight sort",
-      Option.equal(
-        Sort.equal,
-        Q.optional(Q.sort(local, id)),
-        current(request_id, Q.sort(remote, id)),
-      ),
-    )
-  );
-  /* A worker answer enables exactly the same menu commands as a local check. */
-  let menu = info_map =>
-    Web.ContextMenu.get_all_items(
-      ~takes=Web.CellEditor.Update.takes(Editable),
-      ~info_map,
-      z,
-    );
-  require("context menu", Poly.equal(menu(local), menu(remote)));
-  /* Both the selection menu and existing projectors read projections. */
-  let same_projection = id =>
-    require(
-      "projected expression for selection or projector",
-      Option.equal(
-        Exp.fast_equal_with_annotations,
-        current(now.statics.revision, Q.projection(local, id)),
-        current(request_id, Q.projection(remote, id)),
-      ),
-    );
-  if (!Selection.is_empty(z.selection) && !Selection.is_buffer(z.selection)) {
-    Option.iter(
-      Segment.root_id_opt(z.selection.content),
-      ~f=same_projection,
-    );
-  };
-  Id.Map.iter(now.editor.syntax.projectors, ~f=p =>
-    Option.iter(ProjectorInfo.projection_id(p), ~f=same_projection)
-  );
+  indicated_answers(~z, ~request_id, local, remote);
+  selected_details(now, statics, remote);
+  cursor_answers(~request_id, ~z, now, local, remote);
+  colours(~z, ~source, ~request_id, local, remote);
+  projection_answers(~z, ~request_id, now, local, remote);
 };
 
 /* Send real source changes after the first question. Both sender and
