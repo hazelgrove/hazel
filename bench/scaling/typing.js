@@ -57,7 +57,16 @@ async function turn(url, target, program) {
     await page.keyboard.press("Control+v");
     const token = page.getByText(target, {exact: true}).first();
     await token.waitFor({timeout: 90000});
-    await page.waitForFunction(() => document.querySelector(".result")?.innerText.includes("0"));
+    await page.waitForFunction(() => {
+      // Every definition in EditorWork ends in 0. During a new run the
+      // status and the value can both still show the previous result.
+      const bar = document.querySelector("#dynamics");
+      if (bar) {
+        return bar.matches(".ok:not(.running)") &&
+          document.querySelector(".program-value .value")?.innerText.trim() === "0";
+      }
+      return document.querySelector(".result:not(.pending)")?.innerText.includes("0");
+    });
     await token.scrollIntoViewIfNeeded();
     const r = await token.boundingBox();
     await page.mouse.click(r.x + r.width - 1, r.y + r.height / 2);
