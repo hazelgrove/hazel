@@ -1166,7 +1166,16 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
     ~f_typ=
       (continue, t) =>
         switch (continue(t)) {
-        | { term: Parens({ term: Unknown(Hole(EmptyHole)), _ }), _ } as t => t
+        /* In `typfun : (A) -> 1`, the parentheses make A a type
+           pattern inside the type's hole. Bare, it would be a type. */
+        | {
+            term:
+              Parens({
+                term: Unknown(Hole(EmptyHole | MultiHole([_]))),
+                _,
+              }),
+            _,
+          } as t => t
         | { term: Parens(inner), _ } as t when groups(Typ.rep_id(t)) => inner
         | t => t
         },
@@ -1601,6 +1610,9 @@ let kept_promises =
       "let ( x = ( x.a , b",
       "let x = 1 x , 2",
       "test typfun ( t -> module M = ? in 2.5 end",
+      "typfun : ( ) ->",
+      "typfun : (A) -> 1",
+      "type : ( ) = in",
       "f @< rec (t -> poly t -> a >",
       /* A `+` would end the type. */
       ": u t(A+a)",
