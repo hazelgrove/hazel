@@ -2944,6 +2944,10 @@ let kept_partners_case = ((example, (word, at))) => {
 /* Edits of a finished program, one after another, of which the last leaves a
    finished program too: it is the program of its text. */
 let finished_by = [
+  /* In the type or pattern of a signature member, a misplaced expression
+     still owns its delimiters, even when the braces were closed first. */
+  ("1:{let x : ?}", [Over(Pasted, 10, 10, " let y=1 in")]),
+  ("1:{let : Int}", [Type(7, "module N={} in")]),
   (
     annotated ++ "module M = {x let y = 1} in M.y",
     [Key(String.length(annotated) + 12, Right)],
@@ -3244,6 +3248,7 @@ let edits_beside_decimals = [
 /* A bracket or an `if` typed into a member of a module or of a signature, whose
    sort is not the body's (#2575). */
 let edits_of_members = [
+  ("(?? = let ()=? in ()):{module M : ?}", Copied(3, 17, 33)),
   ("module M = { type T = Int } in 1", Type(22, "+A(")),
   ("module M = { type T = +A(Int } in 1", Type(28, ")")),
   ("let M = { type T = Int } in 1", Type(19, "+A(")),
