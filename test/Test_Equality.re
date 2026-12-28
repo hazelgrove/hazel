@@ -1154,6 +1154,8 @@ let tests = (
             Language.Exp.fresh(
               TyAlias(Grammar.map_tpat_annotation(mark, tp), t, body),
             );
+          /* This fixture edits the head of a type alias. No other expression
+             supplies the alias head the test needs to annotate. */
           | _ => fail("expected a type definition")
           };
         let param = "type T(a) = Int in 0";
