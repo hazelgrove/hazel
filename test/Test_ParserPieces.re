@@ -777,6 +777,28 @@ let stops_at_the_first_step_past_the_limit = text => {
 };
 
 /* What is inside a string, a comment or a quoted label is read in one step. */
+/* The `)` of an invocation has the whole program read again, also what was put
+   aside: the `if` does not join the `f`. */
+let after_a_cut =
+  List.map(
+    [
+      "if ,\nf ^^fold(a) ",
+      "[\nif , ,\n:\n^^probe(f(x)) ^^fold()  ",
+      "fun=\nrec ;\n^w^ ^^fold(a) ",
+    ],
+    ~f=text =>
+    Alcotest.test_case(
+      "an invocation closes after a cut, " ++ text, `Quick, () =>
+      Alcotest.(check(bool))(
+        text,
+        true,
+        List.for_all([Sort.Exp, Drv(Exp)], ~f=root =>
+          reads_as_typed(text, ~root)
+        ),
+      )
+    )
+  );
+
 let has_text_token =
   String.exists(~f=c => Token.is_string_or_comment_delim(String.of_char(c)));
 
@@ -882,7 +904,8 @@ let long = c => String.make(100, c);
 
 let tests = (
   "Parser: pieces read as the whole",
-  [
+  after_a_cut
+  @ [
     same(
       "a later probe can reach across multiplication",
       ~min_segment_size=1,

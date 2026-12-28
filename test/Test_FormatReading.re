@@ -745,7 +745,7 @@ let tests = [
       example(
         ~auto_indent=false,
         ~expected=
-          "let f = fun x -> x + 1 in\nlet m =\n  { let b = 1;\n    let c = 2 in\nf(m)",
+          "let f = fun x -> x + 1 in\nlet m = { let b = 1;\n  let c = 2 in\n  f(m)",
         "an unfinished module does not stop the rest",
         "let f = fun x -> x+1 in\nlet m = { let b = 1; let c = 2\nin f(m)",
       ),
