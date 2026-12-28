@@ -735,6 +735,7 @@ let inspect = (src, arms) => {
         List.zip_exn(rules, arms), ~f=(i, ((p, _), expected)) => {
         is_redundant(map, p, expected) ? Some(i) : None
       })
+    /* The predicate passed to info_where selects only Match. */
     | _ => failwith(src)
     };
   {
