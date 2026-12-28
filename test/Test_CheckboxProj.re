@@ -42,6 +42,7 @@ let checkbox_view = (~parent=_ => Ui_effect.Ignore, b: bool): Node.t => {
     info: info(b),
     local: _ => Ui_effect.Ignore,
     parent,
+    view_typ: ProjectorStubs.view_typ,
     view_seg:
       (
         ~background as _=?,
@@ -93,8 +94,14 @@ let editor_view = (): (unit => Node.t) => {
       Web.ProjectorView.split_views(
         _ => Ui_effect.Ignore,
         Ui_effect.Ignore,
-        Web.FontMetrics.init,
-        ~core_settings=CoreSettings.off,
+        ~globals=
+          Web.Globals.Model.init(
+            ~settings={
+              ...Web.Settings.Model.init,
+              core: CoreSettings.off,
+            },
+            (),
+          ),
         ~skip_inline=false,
         data,
         [data.p.id],

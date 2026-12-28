@@ -1808,19 +1808,17 @@ let holds = (~closed=false, src: string): bool => {
   };
 };
 
-let elaborations = (~speed_level, ~count, name) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level,
-    QCheck.Test.make(
-      ~name,
-      ~count,
-      QCheck.make(
-        program(~fuel=Poly.equal(speed_level, `Quick) ? 2 : 4),
-        ~print=Fn.id,
-      ),
-      holds,
-    ),
+let elaborations = {
+  let cases = fuel => QCheck.make(program(~fuel), ~print=Fn.id);
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=3000,
+    ~slow_cases=cases(4),
+    "an elaboration has its type",
+    cases(2),
+    holds,
   );
+};
 
 /* Of the random programs, few have a recursive function, and fewer one with
    types written at several depths of its binder. */
@@ -2163,16 +2161,7 @@ let tests = (
       _ =>
       true
     ),
-    elaborations(
-      ~speed_level=`Quick,
-      ~count=1,
-      "an elaboration has its type",
-    ),
-    elaborations(
-      ~speed_level=`Slow,
-      ~count=3000,
-      "an elaboration has its type, more",
-    ),
-    ...recursive_functions,
-  ],
+  ]
+  @ elaborations
+  @ recursive_functions,
 );

@@ -41,6 +41,18 @@ jobs:
   # .github/scripts/plan-checks.js, tested by Static checks.
   plan:
     name: Plan checks
+    # A push to a PR branch supersedes its entire pre-land matrix. Share
+    # only this first job with the dispatch, so a new dispatch never
+    # cancels CI or has to wait for tests. Re-running an old CI workflow
+    # must not stop tests of the new head. Dev and queue runs stay separate.
+    concurrency:
+      group: >-
+        ${{
+        github.event_name == 'push' && github.ref != 'refs/heads/dev' && github.run_attempt == 1
+        && format('pre-land-{0}', github.ref)
+        || format('plan-{0}', github.run_id)
+        }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

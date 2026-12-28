@@ -6,9 +6,9 @@ open Poly;
 let replace_int_lit = Test_Evaluator_Incremental.replace_int_lit;
 
 let qcheck_evaluator_does_not_crash_test =
-  QCheck.Test.make(
-    ~name="Evaluator does not crash",
+  QuickAndSlow.law(
     ~count=10000,
+    "Evaluator does not crash",
     QCheck_Util.arb_exp(~minimal_idents=true, 50),
     exp => {
     switch (
@@ -488,9 +488,9 @@ let is_quantified_by_let = (typ: Typ.t): bool =>
   };
 
 let qcheck_pattern_equivalence_test =
-  QCheck.Test.make(
-    ~name="Pattern equivalence",
+  QuickAndSlow.law(
     ~count=1000,
+    "Pattern equivalence",
     QCheck.pair(
       QCheck_Util.arb_exp(~minimal_idents=true, 40),
       QCheck_Util.arb_typ(~minimal_idents=true, 10),
@@ -1363,8 +1363,10 @@ let tests = (
     yielding_streaming_outbox_test,
     yielding_streaming_current_state_test,
     yielding_streaming_current_id_invalid_race_test,
-    QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
-    QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
+  ]
+  @ qcheck_evaluator_does_not_crash_test
+  @ qcheck_pattern_equivalence_test
+  @ [
     pattern_equivalence_free_variable_test,
     pattern_equivalence_ill_kinded_test,
     pattern_equivalence_projection_test,
