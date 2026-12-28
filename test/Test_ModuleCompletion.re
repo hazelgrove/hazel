@@ -1483,6 +1483,36 @@ let prefix_cases = [
   ("a stray `then`", Exp, "let a = 1 then 2 in\nth"),
 ];
 
+/* A new rule bar can need a left operand just after an item cut.
+   The completed member must keep that hole and still parse. */
+let cut_rule = (source, key, ()) => {
+  let root = Sort.Mod;
+  let start = Test_Editing.caret_at(~root, source);
+  let act = Test_Editing.act_exn(~root, ~statics=CachedStatics.empty);
+  let selected = act(start, Select(Resize(Line(Left))));
+  check(
+    bool,
+    "pattern selected",
+    false,
+    Selection.is_empty(selected.selection),
+  );
+  let z = act(selected, key);
+  let seg = MakeTerm.semantic_source(z);
+  check(
+    bool,
+    "replacement",
+    true,
+    String.is_substring(Printer.of_segment(seg), ~substring="1=>"),
+  );
+  ignore(MakeTerm.from_zip_for_sem(z, ~root));
+  check(
+    list(string),
+    "rule at member cut",
+    [],
+    Test_CompletionLaw.completion(~root, seg),
+  );
+};
+
 let tests = (
   "ModuleCompletion",
   List.map(
@@ -1724,5 +1754,15 @@ let tests = (
     )
   @ [
     test_case("corpus sweep (HAZEL_COMPLETION_SWEEP=1)", `Slow, corpus_sweep),
+    test_case(
+      "a rule after a member cut",
+      `Quick,
+      cut_rule("1;\ncase 1 | A¦=>\nx end", Insert("1")),
+    ),
+    test_case(
+      "a rule without a body after a member cut",
+      `Quick,
+      cut_rule(";\ncase 1 | A ¦=>\n", Paste("1")),
+    ),
   ],
 );

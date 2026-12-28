@@ -2966,13 +2966,12 @@ let item_cache:
 let items_completed: ref(int) = ref(0); /* observability for tests */
 let items_by_member: ref(int) = ref(0); /* observability for tests */
 
-/* completing an item alone grouts an edge whose operand a neighbour
-   supplies (the body after a trailing `in`). that grout is cut debris
-   (the incremental parse adds its own hole), so drop edge grout the
-   item didn't already have */
+/* Drop new edge grout only when the adjacent item supplies that
+   operand. Completing a missing opener (e.g. the bar of a rule)
+   can expose a left operand which a preceding `;` cannot supply. */
 let strip_edge_grout =
     (
-      ~leading: bool,
+      ~previous: list(completion_result),
       ~trailing: bool,
       ~original: Segment.t,
       completed: Segment.t,
@@ -2985,6 +2984,16 @@ let strip_edge_grout =
     | [Piece.Grout(_) as p, ...tl] when !had(p) => drop(tl)
     | [Grout(_) | Tile(_) | Secondary(_) | Projector(_), ..._]
     | [] => sg
+    };
+  let leading =
+    switch (completed, previous) {
+    | ([Grout(g), ..._], [prev, ..._]) =>
+      !
+        Grout.fits_shape(
+          g,
+          Segment.shape_affix(Left, prev.completed_seg, Nib.Shape.concave()),
+        )
+    | _ => false
     };
   let completed = leading ? drop(completed) : completed;
   trailing ? completed |> List.rev |> drop |> List.rev : completed;
@@ -3550,13 +3559,7 @@ and complete_opened =
 and complete_slices =
     (~line=None, ~sort, items: list(Segment.t)): list(completion_result) => {
   let rec go =
-          (
-            ~first: bool,
-            ~opened: bool,
-            ~line: option(int),
-            acc,
-            units: list(Segment.t),
-          )
+          (~opened: bool, ~line: option(int), acc, units: list(Segment.t))
           : list(completion_result) =>
     switch (units) {
     | [] => List.rev(acc)
@@ -3568,13 +3571,12 @@ and complete_slices =
           : complete_item(~line, ~sort, ~follows, seg);
       let completed_seg =
         strip_edge_grout(
-          ~leading=!first,
+          ~previous=acc,
           ~trailing=List.exists(List.take(rest, 1), ~f=starts_apart),
           ~original=seg,
           r.completed_seg,
         );
       go(
-        ~first=false,
         ~opened=opened || !List.is_empty(Segment.incomplete_tiles(seg)),
         ~line=MemberLines.line_after(~line, seg),
         [
@@ -3587,7 +3589,7 @@ and complete_slices =
         rest,
       );
     };
-  go(~first=true, ~opened=false, ~line, [], units_of(~line, ~sort, items));
+  go(~opened=false, ~line, [], units_of(~line, ~sort, items));
 };
 
 let complete_items = (~sort, seg: Segment.t): completion_result => {
