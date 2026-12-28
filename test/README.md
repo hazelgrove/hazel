@@ -260,13 +260,6 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 - Full tests use one fixed seed. `extended-tests.yml` runs the suite every night
   on four new seeds, which it prints. Turn a failure it finds into an example.
 
-Known limits of probe and delimiter editing include these cases.
-
-- A file containing `-^^probe(1 + 2)` reads as `-1 + 2`. Saving the grouped sum writes `-^^probe((1 + 2))`.
-- Typing `let x = ^^probe(a)in x` extends the word to `ain`. Incomplete files such as `let x = ^^probe(1 + 2)in (x, )` can likewise join `2in` in the typing parser. Removing a probe before saving can expose the same boundary.
-- Assistant updates reuse unchanged pieces with their existing probes. Updating `a` to `^^probe(a)` can therefore leave it unprobed.
-- Deleting `)` in `^^probe(1 + 2) * 3` can leave an invocation that reloads as plain code.
-
 ## Performance Budgets
 
 `evaluator/Test_PerfBudgets.re` (run by `make test-perf`) fails CI when the
