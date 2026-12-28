@@ -48,23 +48,12 @@ let build = (text: string): Zipper.t =>
   | None => fail("corpus does not parse: " ++ text)
   };
 
-/* Token stream, whitespace/grout-insensitive, shards in place. */
-let rec tokens =
-        (~include_comments_and_projectors=false, seg: Segment.t)
-        : list(string) =>
+/* Token stream, whitespace/grout-insensitive, shards in place */
+let rec tokens = (seg: Segment.t): list(string) =>
   List.concat_map(
     ~f=
       (p: Piece.t) =>
         switch (p) {
-        | Secondary(w)
-            when include_comments_and_projectors && Secondary.is_comment(w) => [
-            Secondary.get_string(w.content),
-          ]
-        | Projector(pr) when include_comments_and_projectors =>
-          tokens(
-            ~include_comments_and_projectors,
-            Triggers.projector_to_invoke(pr),
-          )
         | Secondary(_)
         | Grout(_)
         | Projector(_) => []
@@ -74,8 +63,7 @@ let rec tokens =
             | ([], _) => []
             | ([l, ...ls], []) => [l, ...interleave(ls, [])]
             | ([l, ...ls], [c, ...chs]) =>
-              [l, ...tokens(~include_comments_and_projectors, c)]
-              @ interleave(ls, chs)
+              [l, ...tokens(c)] @ interleave(ls, chs)
             };
           interleave(Tile.effective_label(t), t.children);
         },

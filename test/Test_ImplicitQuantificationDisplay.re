@@ -1003,6 +1003,18 @@ let g : b -> a -> ? = f in g|},
           ~f=((src, f, expected)) => {
             let node = message(src, f);
             check(string, src, expected, words(node));
+            let note = H.select_first_exn(node, ~selector=".ci-note");
+            switch (note) {
+            | Element({ attributes, _ }) =>
+              check(
+                option(string),
+                "the full suggestion on hover",
+                Some(words(note)),
+                List.Assoc.find(attributes, "title", ~equal=String.equal),
+              )
+            | Text(_)
+            | Widget => fail("expected a suggestion")
+            };
             check(
               int,
               "blocks in the line: " ++ src,
@@ -1308,10 +1320,7 @@ let g : b -> a -> ? = f in g|},
             rich_off: false,
           })
           |> Sexplib.Sexp.to_string;
-        let entry: Refractors.entry = {
-          kind: Probe,
-          model: drawer_model,
-        };
+        let entry = Refractors.mk_entry(~model=drawer_model, Probe);
         let z: Zipper.t = {
           ...z0,
           refractors: {

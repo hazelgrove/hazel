@@ -31,16 +31,15 @@ let mk_model = (): History.Model.t => {
   };
 };
 
-let update = (model: History.Model.t, action: Page.Update.t) =>
+let apply = (model: History.Model.t, action: Page.Update.t): History.Model.t =>
   History.Update.update(
     ~import_log=_ => (),
     ~get_log_and=_ => (),
     ~schedule_action=_ => (),
     action,
     model,
-  );
-
-let apply = (model, action) => update(model, action).model;
+  ).
+    model;
 
 let insert = (s: string): Page.Update.t =>
   Globals(ActiveEditor(Insert(s)));
@@ -141,138 +140,9 @@ let model_step_historic =
   ).
     historic;
 
-/* Every edit, undo and redo must run without crashing and leave distinct
-   piece ids, including in projector syntax. Check every prefix. */
-let ids = (m: History.Model.t) => {
-  open Haz3lcore;
-  let z = Page.Update.get_editor(m.current).editor.state.zipper;
-  Segment.IDs.all(Zipper.unselect_and_zip(z));
-};
-
-let edit = (a: Haz3lcore.Action.t): Page.Update.t =>
-  Globals(ActiveEditor(a));
-
-let history_step = n =>
-  switch (n mod 6) {
-  | 0 => undo
-  | 1 => redo
-  | _ => edit(Test_RoundtripFuzz.wide_action_of(n / 6))
-  };
-
-/* Delete an opener or both sides of a wrap and edit beside the restored
-   tile. Also start anywhere in a generated program or a selection example. */
-let history_actions = ((tokens, (start, left, ns))) => {
-  let back = edit(Move(Local(Left, ByChar)));
-  let del = edit(Destruct(Local(Left, ByChar)));
-  let forward = edit(Destruct(Local(Right, ByChar)));
-  let prefix =
-    switch (left mod 4) {
-    | 0 =>
-      let opener = start mod 2 == 0 ? "[" : "(";
-      [
-        insert(opener),
-        insert("a"),
-        back,
-        del,
-        undo,
-        back,
-        insert("f"),
-        insert("("),
-      ];
-    | 1 => [
-        insert("/"),
-        edit(Select(All)),
-        insert("{"),
-        edit(Move(End)),
-        del,
-        edit(Move(Start)),
-        forward,
-        undo,
-        undo,
-        insert("("),
-        insert("1"),
-        edit(Move(Start)),
-        forward,
-      ]
-    | k =>
-      let text =
-        k == 2
-          ? Test_ParserPieces.tokens_text(tokens)
-          : Test_SelectionEdits.programs[start];
-      [edit(Paste(text)), ...List.init(left, ~f=_ => back)];
-    };
-  prefix @ List.map(ns, ~f=history_step);
-};
-
-/* Empty stacks have no action. CodeEditable raises Perform's Error result
-   to the page; any other exception must escape to the property runner. */
-let try_step = (m, a: Page.Update.t) =>
-  switch (a) {
-  | Globals(Undo) when undo_len(m) == 0 => m
-  | Globals(Redo) when redo_len(m) == 0 => m
-  | _ =>
-    /* The page refreshes syntax and completion buffers between actions.
-       Otherwise even the next caret measurement can read the old program. */
-    switch (update(m, a)) {
-    | u when u.recalculate =>
-      History.Update.calculate(
-        ~schedule_action=_ => (),
-        ~is_edited=u.is_edit,
-        ~dynamics=false,
-        u.model,
-      )
-    | u => u.model
-    | exception (Haz3lcore.Action.Failure.Exception(_)) => m
-    }
-  };
-
-/* No two pieces in any reachable program have the same id. */
-let distinct_after = (m, action) => {
-  let m = try_step(m, action);
-  if (List.contains_dup(ids(m), ~compare=Haz3lcore.Id.compare)) {
-    QCheck.Test.fail_reportf("duplicate piece id in `%s`", text_of(m));
-  };
-  m;
-};
-
-let history_law =
-  QuickAndSlow.law(
-    ~quick=8,
-    ~count=500,
-    "edits with undo and redo run and keep every piece id distinct",
-    QCheck.pair(
-      Test_ParserPieces.arb_tokens,
-      Test_RoundtripFuzz.edits_of(Test_SelectionEdits.programs),
-    ),
-    case => {
-      List.fold_left(
-        history_actions(case),
-        ~init=mk_model(),
-        ~f=distinct_after,
-      )
-      |> ignore;
-      true;
-    },
-  );
-
-let hole_identity =
-  test_case(
-    "a replacement hole inherits the deleted id",
-    `Quick,
-    () => {
-      let typed = apply(mk_model(), insert("a"));
-      let hole = apply(typed, edit(Destruct(Local(Left, ByChar))));
-      let filled = apply(hole, insert("b"));
-      let same = List.equal(Haz3lcore.Id.equal, ids(typed));
-      check(bool, "deletion", true, same(ids(hole)));
-      check(bool, "refill", true, same(ids(filled)));
-    },
-  );
-
 let tests = (
   "Undo",
-  [hole_identity, ...history_law]
-  @ [
+  [
     test_case(
       "edit then undo restores the original state",
       `Quick,

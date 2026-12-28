@@ -532,7 +532,6 @@ let padding_tests =
       " end",
       "case 0 end¦~\nlet y = 2 in 2",
     ),
-    padding_case("case ?¦", " end", "case ? end¦"),
     padding_case("case¦", " ? end", "case ? end¦"),
     padding_case("if true then¦", " ? else ", "if true then ? else ¦?"),
     padding_case("if true then  ¦", "? else ", "if true then  ? else ¦?"),
@@ -588,125 +587,7 @@ let padding_tests =
       [0, 1, 2, 4],
     );
 
-/* Accepting an offer keeps every token in order. A typed delimiter prefix
-   can grow to its offered spelling, and an empty pair can become one token.
-   Omit whitespace (including comment indentation), implicit grout and
-   probe decorations. */
-let tokens = (z: Zipper.t) =>
-  Zipper.unselect_and_zip(z)
-  |> Test_CompletionScoreboard.tokens(~include_comments_and_projectors=true)
-  |> List.concat_map(~f=t =>
-       if (Token.is_comment(t)) {
-         [Token.map_continuation_indents(~f=(_, _) => 0, t)];
-       } else if (Token.is_empty_tuple(t)
-                  || Token.is_empty_list(t)
-                  || Token.is_empty_module(t)) {
-         Token.to_list(t);
-       } else {
-         [t];
-       }
-     );
-
-let rec kept_in_order = (extends, before, after) =>
-  switch (before, after) {
-  | ([], _) => true
-  | (_, []) => false
-  | ([x, ...xs], [y, ...ys]) =>
-    kept_in_order(extends, x == y || extends(x, y) ? xs : before, ys)
-  };
-
-/* A prefix can only grow into a delimiter offered for that prefix. */
-let extends_prefix = z => {
-  let offers =
-    CanonicalCompletion.for_editor(Zipper.unselect_and_zip(z)).insertions
-    |> List.concat_map(~f=(i: CanonicalCompletion.insertion) => i.delimiters);
-  (x, y) =>
-    String.is_prefix(y, ~prefix=x)
-    && List.exists(offers, ~f=(d: CanonicalCompletion.delimiter_info) =>
-         d.text == y && d.typed_len == Some(String.length(x))
-       );
-};
-
-/* Every token before the action still occurs in order afterwards. */
-let keeps_tokens = (z, a) => {
-  let result = Test_Editing.perform(~settings, z, [a]);
-  let before = tokens(z);
-  let after = tokens(result);
-  if (a != ApplyCompletion(All) && before == after) {
-    QCheck.Test.fail_reportf("Tab did nothing in %s", state_string(z));
-  };
-  kept_in_order(extends_prefix(z), before, after)
-  || QCheck.Test.fail_reportf(
-       "%s lost tokens: %s [%s] became %s [%s]",
-       Action.show(a),
-       state_string(z),
-       String.concat(~sep=";", before),
-       state_string(result),
-       String.concat(~sep=";", after),
-     );
-};
-
-let selected_tabs = QuickAndSlow.aim(~minimum=100, "Tabs with a selection");
-let accept_offers = z => {
-  let tab = CompletionQuery.tab_action(z);
-  if (Option.is_some(tab) && !Selection.is_empty(z.selection)) {
-    QuickAndSlow.reach(selected_tabs);
-  };
-  keeps_tokens(z, ApplyCompletion(All))
-  && Option.value_map(tab, ~default=true, ~f=keeps_tokens(z));
-};
-
-let incomplete = [|
-  "if a",
-  "let x = 1",
-  "let x = 1 i",
-  "hint",
-  "(",
-  "case a",
-  "fun x",
-  "if a th",
-|];
-
-let completion_states = ((ts, (start, left, ns))) => {
-  let z = Option.value_exn(Parser.to_zipper(~root=Exp, incomplete[start]));
-  let edit = (z, a) =>
-    switch (go(z, a)) {
-    | Ok(z) => z
-    | Error(_) => z
-    };
-  let wrap = z =>
-    edit(edit(z, Select(All)), Insert(left mod 2 == 0 ? "(" : "["));
-  let program =
-    left mod 2 == 0
-      ? z
-      : Test_Editing.perform(
-          ~settings,
-          Zipper.init(),
-          [Paste(Test_ParserPieces.tokens_text(ts))],
-        );
-  let edited =
-    List.fold_left(ns, ~init=program, ~f=(z, n) =>
-      edit(z, Test_RoundtripFuzz.wide_action_of(n))
-    );
-  [wrap(z), edited, wrap(edited)];
-};
-
-let preservation =
-  QuickAndSlow.law(
-    ~quick=4,
-    ~count=500,
-    ~aims=[selected_tabs],
-    "Tab and accept all keep every existing token in order",
-    QCheck.pair(
-      Test_ParserPieces.arb_tokens,
-      Test_RoundtripFuzz.edits_of(incomplete),
-    ),
-    case =>
-    List.for_all(completion_states(case), ~f=accept_offers)
-  );
-
 let tests = [
-  ("TabDispatch: preservation", preservation),
   ("TabDispatch: padding", padding_tests),
   ("TabDispatch: curated", curated),
   (

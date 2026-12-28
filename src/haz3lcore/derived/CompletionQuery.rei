@@ -7,15 +7,3 @@ let padding:
   (Zipper.t, CanonicalCompletion.delimiter_info) => (string, string);
 let tab_text: (Zipper.t, CanonicalCompletion.insertion) => option(string);
 let tab_action: (~seg: Segment.t=?, Zipper.t) => option(Action.t);
-let next_input:
-  Zipper.t =>
-  option(
-    (
-      Zipper.t,
-      [
-        | `Extend(string)
-        | `ProtectHoles(string)
-        | `Plain(string)
-      ],
-    ),
-  );
