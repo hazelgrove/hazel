@@ -93,6 +93,18 @@ let idle_recursion_is_a_let =
   && same_result(recursive, plain);
 };
 
+/* A recursive `let` is the `let` of its definition with the names bound once more:
+   what a recursive call finds is what the `let` gives its body. */
+let unrolls = (see, { binder, calling, calls, _ }: case): bool => {
+  let recursive = see(let_(binder, calling, calls));
+  let unrolled =
+    see(let_(binder, "(" ++ let_(binder, calling, calling) ++ ")", calls));
+  QCheck.assume(binds_its_names(recursive));
+  same_type(recursive, unrolled)
+  && same_errors(recursive, unrolled)
+  && same_result(recursive, unrolled);
+};
+
 /* What is seen of a program. An error counts once, as a `fix` repeats the binder
    of its `let`, and is known by the part of the binder it is on. That of an
    expression would show the definition. Of a result that waits for a match, only
@@ -278,5 +290,6 @@ let tests = (
       "a binder's types: a let whose recursion is idle is one without",
       idle_recursion_is_a_let(see),
     ),
+    law("a binder's types: a recursive let unrolls", unrolls(see)),
   ]),
 );

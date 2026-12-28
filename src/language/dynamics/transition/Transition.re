@@ -758,37 +758,23 @@ module Transition = (EV: EV_MODE) => {
       });
     | FixF(dp, d1, fix_env) =>
       let. _ = otherwise(env, d);
-      /* `fix (p : T) -> d1` is of type T, so its names are what a `let` of `p`
-         gives them: each is `let p = d in` that name, and `let (p : T1) = d` is
-         `let p = (d : T1)`. */
-      let rec names_in = (p: Pat.t, d: DHExp.t) =>
-        switch (p.term) {
-        | Var(v) => [(v, d)]
-        | Parens(p)
-        | Projector(_, p) => names_in(p, d)
-        | Asc(p, ty) => names_in(p, generated(Asc(d, ty)))
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_)
-        | Wild
-        | Atom(_)
-        | ListLit(_)
-        | Constructor(_)
-        | Cons(_)
-        | Tuple(_)
-        | LabelLit(_)
-        | Ap(_) =>
-          List.map(Pat.bindings(p), ~f=(Binding.{ name: v, id: _ }) =>
-            (v, let_(p, d, var(v)))
-          )
+      /* `fix (p : T) -> d1` is of type T, so its names are what a `let` of p
+         gives them: each is `let p = d in` that name. */
+      let unpack =
+        switch (dp.term) {
+        | Asc(p, _) => p
+        /* Any other binder has no type for the whole on it. */
+        | _ => dp
         };
-      let bind_self = env =>
+      let bind_self =
         Environment.add_bindings(
-          env,
-          switch (dp.term) {
-          | Asc(p, _) => names_in(p, d)
-          /* Any other binder has no type for the whole on it. */
-          | _ => names_in(dp, d)
+          _,
+          switch (Pat.strip_wrappers(unpack).term) {
+          | Var(v) => [(v, d)]
+          | _ =>
+            List.map(Pat.bindings(unpack), ~f=(Binding.{ name: v, id: _ }) =>
+              (v, let_(unpack, d, var(v)))
+            )
           },
         );
       /* The body runs where the fixpoint was closed, not where it was looked
