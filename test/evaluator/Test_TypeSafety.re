@@ -155,8 +155,16 @@ let has_static_error = (info_map: Statics.Map.t): bool =>
   !List.is_empty(Statics.Map.error_ids(info_map));
 
 let has_no_static_error = (e: Exp.t): verdict => {
-  let (info_map, _) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(None), e);
+  /* Each step is checked once. Keeping the previous thousand info
+     maps in the editor's cache can exhaust the heap on a long trace.
+     We need the marks, without copies at the equivalent cursor ids. */
+  let (_, _, info_map) =
+    Statics.uexp_to_info_map(
+      ~ctx=Builtins.ctx_init(None),
+      ~ancestors=[],
+      e,
+      Statics.Map.empty,
+    );
   has_static_error(info_map) ? fails(e, "it has a static error") : Holds;
 };
 
