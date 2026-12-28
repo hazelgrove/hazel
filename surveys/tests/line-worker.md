@@ -71,6 +71,21 @@ Worker answers tried 39/39 keys after setup, 802–1,006 encoded bytes total per
 
 **Tried separately on unmodified production code.** I filtered out just the first Checked on `1`, verified a Result, advanced the fake clock past the check limit and drained. CachedStatics.outdated remained true. WorkerClient's Result clears all deadlines and retires latest_request while pending_check can still be waiting. The independent check callback allows a late reply, but there is no remaining deadline for a lost one. On origin/dev at 1914ec3d7c (read), CodeWithStatics runs do_init locally after debounce. No separate slide check can be lost. This is an injected transport fault, not a claim of observed browser packet loss.
 
-## Experiments still to do
+## Turning off repairs and planting mistakes
 
-The ten switches were chosen before the counts. This first reading precedes turning any of them on.
+I chose ten before the first run and compiled them together after pushing the counts. PLANT selected one change in each fresh process. These are the first detectors. The numbers are Alcotest indices, not counts of independent laws. Seed 42 throughout unless stated.
+
+| PR | Change tried | What noticed |
+|---|---|---|
+|#3591|1 Leave deletion's id in Grout after the action|Undo 53, repeated id after the y fork. This safeguard also exists in the incoming merge base.|
+|#3591, described again in #3611|2 Ignore a projector-only item when remolding after an unfinished member|WorkerProgram 11, fold x after `let b = (1` on the preceding line, Nonconvex_segment.|
+|#3592|3 Accept a patch on the wrong revision|WorkerProgram 15, ack 3 instead of resync after 1 then 3.|
+|#3592|4 Give completion grout fresh ids|WorkerProgram 1, completed ids differ at revision 7 after starting a type after `let a = 1 in let b = 2 in a + b`.|
+|#3592|5 Use fresh labels and equals signs for inferred entries|WorkerProgram 9, different sites in `let x : (a=b=Int) = 1 in x`.|
+|#3611|6 Return no local highlight sites|All five random PageStatics laws passed. Case 15 failed “module originally highlighted”.|
+|#3627|7 Reuse marks whenever errors match, ignoring changed warnings|PageStatics 1, worker display differed on (7, 4, [470992]).|
+|#3627|8 Omit projection answers|PageStatics 0 and 1 passed. Seeds 7 and 1 stopped at the known Nonconvex_segment, so neither is a detection. A whole quick run with bail caught this at PageStatics 10, on an explicitly negative query.|
+|#3628|9 Bypass the hold for Tab|Undo during a run 1, (0, [14,1,20], 4) produced m.le+12 instead of m.length+12.|
+|#3628|10 Clear the following queue on timeout|Undo during a run 17, missing keys. The generated order law has no clock advance.|
+
+I used group and case filters with `-e`. Here that flag shows errors, so the selected cases after the first failure also ran for 1, 4, 6 and 9. I used `--bail` thereafter. Only 8 survived its initial filter. No repeat seeds for the other nine. I did not revert five entire merges. The switches exercise the stated deletion, folding, derived-id, implicit-label, resync, mark, answer and command safeguards. They do not separately reverse every internal change, such as the assistant bracket, quoted label, type-id derivations, parser stack, pinned stepper, cache and drawing optimizations.
