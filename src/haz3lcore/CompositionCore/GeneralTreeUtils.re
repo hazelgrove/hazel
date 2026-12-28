@@ -310,37 +310,57 @@ let get_var_names_from_pat = (curr: Info.t): list(string) => {
   };
 };
 
-/** True iff [name] occurs as an expression variable or a pattern binder
-    within the subtree rooted at the term with [root_id] (per statics ancestor
-    lists). Conservative capture check for renames: any occurrence in scope —
-    even one already shadowed locally — counts. */
+/* Check the whole scope conservatively, even under local shadowing. A module
+   item's scope is the rest of the literal, including bare expression items.
+   An earlier member of the same name would also lose its exported label, but
+   locals in earlier definitions are out of scope. */
 let name_occurs_within =
     (~root_id: Id.t, ~info_map: Id.Map.t(Info.t), name: string): bool => {
-  Id.Map.exists(info_map, ~f=(info: Info.t) =>
-    List.mem(Info.ancestors_of(info), root_id, ~equal=Poly.equal)
-    && (
-      switch (info) {
-      | InfoExp({ user_term, _ }) =>
-        switch (Exp.term_of(user_term)) {
-        | Var(n) => String.equal(n, name)
-        | _ => false
-        }
-      | InfoPat({ user_term, _ }) =>
-        switch (Pat.term_of(user_term)) {
-        | Var(n) => String.equal(n, name)
-        | _ => false
-        }
-      | InfoDrv(_)
-      | InfoTyp(_)
-      | InfoTPat(_)
-      | InfoMod(_)
-      | InfoSig(_)
-      | InfoMPat(_)
-      | InfoLabel(_)
-      | Secondary(_) => false
-      }
-    )
-  );
+  let (earlier, scope) =
+    switch (
+      Statics.Map.lookup(root_id, info_map),
+      Statics.Map.parent_term_of(info_map, root_id),
+    ) {
+    | (Some(InfoMod(_)), Some(Exp({ term: Module(items), _ }))) =>
+      let (earlier, scope) =
+        List.split_while(items, ~f=item =>
+          !Id.equal(Mod.rep_id(item), root_id)
+        );
+      (earlier, Id.Set.of_list(List.map(scope, ~f=Mod.rep_id)));
+    | _ => ([], Id.Set.singleton(root_id))
+    };
+  let occurs = (info: Info.t) =>
+    switch (info) {
+    | InfoExp({ user_term: { term: Var(n) | Constructor(n, _), _ }, _ })
+    | InfoPat({ user_term: { term: Var(n), _ }, _ }) =>
+      String.equal(n, name)
+    | InfoTyp({
+        user_term: { term: Var(n), _ },
+        expects: ProjectionExpected,
+        _,
+      }) =>
+      String.equal(TyVar.written(n), name)
+    | InfoExp(_)
+    | InfoPat(_)
+    | InfoDrv(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | Secondary(_) => false
+    };
+  List.exists(earlier, ~f=item =>
+    List.mem(Mod.labels(item), name, ~equal=String.equal)
+  )
+  || Id.Map.exists(info_map, ~f=info =>
+       occurs(info)
+       && (
+         Id.Set.mem(scope, Info.id_of(info))
+         || List.exists(Info.ancestors_of(info), ~f=Id.Set.mem(scope))
+       )
+     );
 };
 
 let update_use_sites_of_var =
