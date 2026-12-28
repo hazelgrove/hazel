@@ -1985,6 +1985,55 @@ let tests = (
         ),
       ],
     ),
+    check_type_errors(
+      "A recursive definition with entries roots its own paths beside a module of its name",
+      [
+        (
+          "type R = { module Self : R; type Self = Bool; type T = Int; let x : Self.Self.T } in fun (r : R) -> (r.x : Bool)",
+          ["Module projection: ExpectationMismatch"],
+        ),
+        (
+          "module T = {} in type T = (a = Int) ... (b = T.a) in (true : T.b)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "module T = { type a = Bool } in type T = (a=Int, b=T.a) in (true : T.b)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "module T = { type a = Bool } in type T = (a=Int, b=T.a) in (1 : T.b)",
+          [],
+        ),
+        (
+          "module T = { type a = Bool } in (true : (rec T -> (a=Int, b=T.a)).b)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "module T = {} in type T = (a = + X + Y(T.b), b = + Z(T.a)) in 0",
+          [],
+        ),
+        (
+          "module T = { type a = Bool } in module N = { type T = (a=Int, b=T.a) } in (true : N.T.b)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "module M = {type T=Int} in type M = M.T in (true : M)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "module T = { type a = Bool } in type S = { type T = (a=Int, b=T.a) } in (true : S.T.b)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "module T = { type a = Bool } in type S = { type T = (a=Int, b=T.a) } in (1 : S.T.b)",
+          [],
+        ),
+        (
+          "module M = {type T = Bool} in type M = {type T = Int; let x : M.T} in fun (m:M) -> (m.x : Bool)",
+          ["Module projection: ExpectationMismatch"],
+        ),
+      ],
+    ),
     through_a_fold,
     through_a_type_function,
     from_an_unknown_type,

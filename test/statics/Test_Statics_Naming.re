@@ -307,6 +307,13 @@ let error_says = (source, phrase) => {
 };
 
 let shown_tests = [
+  Alcotest.test_case(
+    "A recursive entry can be read at its binder beside a module", `Quick, () =>
+    error_says(
+      "module T = { type a = Bool } in (true : (rec T -> (a=Int, b=T.a)).b)",
+      "rec T -> (a=Int, b=T.a)",
+    )
+  ),
   test(
     "the closed signature carries only the declared type of an annotated member",
     () => {
