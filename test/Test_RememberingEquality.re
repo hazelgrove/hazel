@@ -37,49 +37,9 @@ let program = "let f = fun x -> x + 1 in\nlet g = fun (y : Int) -> f(y) * 2 in\n
    hazel-programs elaborated, and every subterm of it with a copy (new
    objects, same ids), a copy under new ids, and a copy with its first
    integer literal changed. */
-let rec hz_files = dir =>
-  Stdlib.Sys.readdir(dir)
-  |> Array.to_list
-  |> List.sort(~compare=String.compare)
-  |> List.concat_map(~f=f => {
-       let path = Filename.concat(dir, f);
-       Stdlib.Sys.is_directory(path)
-         ? hz_files(path) : Filename.check_suffix(f, ".hz") ? [path] : [];
-     });
 let corpus =
   lazy(
-    switch (
-      List.find(
-        ~f=Stdlib.Sys.file_exists,
-        ["hazel-programs", "../../../hazel-programs"],
-      )
-    ) {
-    | None => []
-    | Some(root) =>
-      hz_files(root)
-      |> List.filter_map(~f=file => {
-           let ic = Stdlib.open_in_bin(file);
-           let text =
-             Stdlib.really_input_string(ic, Stdlib.in_channel_length(ic));
-           Stdlib.close_in(ic);
-           switch (PersistentZipper.parse_text(~source="t", ~root=Exp, text)) {
-           | None => None
-           | Some(z) =>
-             let MakeTerm.{ term, _ } =
-               MakeTerm.from_zip_for_sem(z, ~root=Exp);
-             Some((
-               Filename.basename(file),
-               snd(
-                 Statics.mk(
-                   CoreSettings.on,
-                   Builtins.ctx_init(Some(Int)),
-                   term,
-                 ),
-               ),
-             ));
-           };
-         })
-    }
+    ParsedCorpus.concat_map_elaborated(~f=(name, _, exp) => [(name, exp)])
   );
 let subterms = (e: Exp.t): list(Exp.t) => {
   let acc = ref([]);
