@@ -5,8 +5,8 @@
 //   node merge_junit.js OUT DIR EXIT_CODE...
 //   node merge_junit.js OUT DIR --stopped
 //
-// Shard i ended with the i-th exit code and left DIR/i.log and DIR/i.xml. If
-// that report is missing or cut short (the shard crashed), OUT gets a failing
+// Shard i ended with the i-th exit code and left DIR/i.log, DIR/i.xml and
+// DIR/i.laws. If a report is missing or cut short, OUT gets a failing
 // entry in its place, even if no other shard left one, and the exit code is 1.
 // Prints the totals and the name of each failed test. If no shard crashed but
 // no test ran, the exit code is 1 too and there is no OUT: one left by an
@@ -109,7 +109,8 @@ function stoppedReport(shards, count) {
     `Not finished: ${shards.join(', ')}`);
 }
 
-function failingEntry(message, details) {
+function failingEntry(message, details, name = 'every shard leaves a complete report',
+                      title = 'run_node.sh', type = 'missing tests') {
   return {
     attributes:
       ' package="HazelTests" id="0" name="HazelTests"' +
@@ -117,12 +118,44 @@ function failingEntry(message, details) {
       ' hostname="localhost" tests="1" failures="1" errors="0" skipped="0" time="0"',
     counts: { tests: 1, failures: 1, errors: 0, skipped: 0, time: 0 },
     cases:
-      '<testcase name="every shard leaves a complete report"' +
-      ' classname="run_node.sh" time="0">' +
-      `<failure message="${escape(message)}" type="missing tests">` +
+      `<testcase name="${escape(name)}" classname="${escape(title)}" time="0">` +
+      `<failure message="${escape(message)}" type="${type}">` +
       escape(`${message}.\n${details}`) +
       '</failure></testcase>',
   };
+}
+
+// QuickAndSlow writes one subtotal per law per shard. Its rerun command
+// identifies the whole range, even when two suites use the same law name.
+function reportLaws(parts) {
+  const laws = new Map();
+  for (const part of parts) {
+    const sum = laws.get(part.rerun);
+    if (!sum) {
+      laws.set(part.rerun, part);
+      continue;
+    }
+    sum.tried += part.tried;
+    sum.ran += part.ran;
+    sum.failed = sum.failed || part.failed;
+    part.aims.forEach((aim, j) => { sum.aims[j].reached += aim.reached; });
+  }
+  const failures = [];
+  const byName = (a, b) => a.name.localeCompare(b.name);
+  for (const law of [...laws.values()].sort(byName)) {
+    const { name, case_name, title, rerun, aims, tried, count } = law;
+    console.log([`Law: ${name}: ${tried} tried`,
+      ...aims.map(({ reached, what }) => `${reached} ${what}`)].join(', '));
+    // A counterexample takes precedence. A partial run has no minimum.
+    if (law.failed || law.ran !== law.parts) continue;
+    const missed = aims.find(a => a.reached * count < a.minimum * tried);
+    if (!missed) continue;
+    const message = `${missed.reached} of ${tried} ${missed.what}, ` +
+      `expected at least ${missed.minimum} in ${count}`;
+    console.error(`FAILED ${title}: ${case_name}: ${message}\n  ${rerun}`);
+    failures.push(failingEntry(message, rerun, case_name, 'HazelTests.' + title, 'missed aim'));
+  }
+  return failures;
 }
 
 function main([out, dir, ...codes]) {
@@ -132,11 +165,15 @@ function main([out, dir, ...codes]) {
   }
   fs.rmSync(out, { force: true });
   const reports = [];
+  const parts = [];
   const missing = [];
   codes.forEach((code, i) => {
     const input = path.join(dir, `${i}.xml`);
     try {
-      reports.push(parse(fs.readFileSync(input, 'utf8')));
+      const report = parse(fs.readFileSync(input, 'utf8'));
+      const laws = path.join(dir, `${i}.laws`);
+      parts.push(...JSON.parse(fs.readFileSync(laws, 'utf8')));
+      reports.push(report);
     } catch (error) {
       console.error(`merge_junit: leaving out ${input}: ${error.message}`);
       missing.push(stopped ? i : missingReport(
@@ -145,13 +182,19 @@ function main([out, dir, ...codes]) {
   });
   const entries = stopped && missing.length > 0
     ? [stoppedReport(missing, codes.length)] : missing;
-  const total = (key) =>
-    reports.reduce((sum, report) => sum + report.counts[key], 0);
-  if (missing.length === 0 && total('tests') === total('skipped')) {
+  if (!missing.length && reports.every(({ counts }) => counts.tests === counts.skipped)) {
     console.error(`merge_junit: no tests ran, so ${out} is not written`);
     return 1;
   }
+  const failures = reportLaws(parts);
+  reports.push(...failures);
   fs.writeFileSync(out, merge([...reports, ...entries]).xml);
+  return summarize(reports, missing, codes) || Number(failures.length > 0);
+}
+
+function summarize(reports, missing, codes) {
+  const total = (key) =>
+    reports.reduce((sum, report) => sum + report.counts[key], 0);
   // The entries for missing reports are not tests, so these leave them out.
   console.log(
     `${total('tests')} tests: ${total('failures') + total('errors')} failed, ` +
