@@ -370,8 +370,8 @@ type cut = {
   opener,
   offset: int,
   piece: Segment.t,
-  /* Whether an `in` after the piece would be that of a definition in a module,
-     which it makes an expression with all that is after its `=`. */
+  /* Whether an `in` could turn a module member into an expression on
+     either reading, with or without the piece. */
   in_member: bool,
 };
 
@@ -395,10 +395,13 @@ let inside = (~root, ancestors, l) => {
     };
   let cut = (prefix, (piece, rest)) => {
     let offset = List.length(prefix);
-    let in_member =
-      Option.is_some(
-        Segment.take_in(List.rev_append(piece, List.rev(prefix))),
-      );
+    let in_member = {
+      /* In `{let=,)= in` the stray `)` hides the member from take_in.
+         Putting it aside exposes the member to an `in` across the cut. */
+      let before = List.rev(prefix);
+      Option.is_some(Segment.take_in(before))
+      || Option.is_some(Segment.take_in(List.rev_append(piece, before)));
+    };
     (
       {
         opener,

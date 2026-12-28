@@ -809,6 +809,7 @@ let after_a_cut =
       "{ let = = = 1 in x + $A } ",
       "{ let a = b = c = 1 in x; 2 in",
       "{ let a = 1 + 2 + 3 in x }",
+      "{let=,)= in",
     ],
     ~f=text =>
     Alcotest.test_case("a cut is taken back, " ++ text, `Quick, () =>
