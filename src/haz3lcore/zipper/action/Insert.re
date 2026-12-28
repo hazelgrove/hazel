@@ -572,10 +572,12 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
       ...z,
       caret: Outer,
       selection: Selection.empty,
-      relatives: {
-        ...z.relatives,
-        siblings: (left_sibs @ [wrapped], right_sibs),
-      },
+      /* A form that lost a selected delimiter lies here in single shards. */
+      relatives:
+        Relatives.reassemble({
+          ...z.relatives,
+          siblings: (left_sibs @ [wrapped], right_sibs),
+        }),
     }
     |> remold_regrout(Right, ~root);
   /* Open the tile: its content, as it was, as right siblings inside a new

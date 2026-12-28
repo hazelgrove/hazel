@@ -269,9 +269,43 @@ let hole_identity =
     },
   );
 
+/* Wrapping a part of a delimiter takes it from its form, whose other
+   delimiters stay behind. */
+let wrap_part_of_delimiter = {
+  let left = edit(Move(Local(Left, ByChar)));
+  let select_right = edit(Select(Resize(Local(Right, ByChar))));
+  let case = (program, ~before, ~selected) =>
+    test_case(
+      Printf.sprintf(
+        "wrap %d characters of `%s`, then edit",
+        selected,
+        program,
+      ),
+      `Quick,
+      () => {
+        let start = [
+          edit(Paste(program)),
+          ...List.init(String.length(program) - before, ~f=_ => left),
+        ];
+        start
+        @ List.init(selected, ~f=_ => select_right)
+        @ [insert("["), edit(Unselect), insert("a"), undo, undo]
+        |> List.fold_left(~init=mk_model(), ~f=distinct_after)
+        |> ignore;
+      },
+    );
+  [
+    case("let x = 1 in 2", ~before=2, ~selected=1),
+    case("let x = 1 in 2", ~before=0, ~selected=3),
+    case("if a then b else c", ~before=6, ~selected=2),
+    case("let x = 1 in 2", ~before=10, ~selected=1),
+  ];
+};
+
 let tests = (
   "Undo",
   [hole_identity, ...history_law]
+  @ wrap_part_of_delimiter
   @ [
     test_case(
       "edit then undo restores the original state",
