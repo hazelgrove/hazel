@@ -585,4 +585,33 @@ let across_forms =
     },
   );
 
-let tests = ("Edit Sequence", [no_rules, across_forms, ...law]);
+let multiline =
+  Alcotest.test_case(
+    "a probe can read every row of a pasted multiline token", `Quick, () =>
+    List.iter(
+      ["\"\n", "\"a\nb\"", "#abc\ndef#", "\"a\n\nb\""],
+      ~f=text => {
+        let pasted = Edit(Paste(text));
+        let rows = String.split(text, ~on='\n') |> List.length;
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (_, key, _, m) =>
+              switch (key) {
+              | Edit(Paste(_)) =>
+                let measured =
+                  Page.Update.get_editor(m.current).editor.syntax.measured;
+                Alcotest.(check(int))(
+                  text,
+                  rows,
+                  Measured.total_rows(measured),
+                );
+              | _ => ()
+              },
+          [pasted, Edit(Probe(ToggleAuto)), Undo, Redo],
+        );
+      },
+    )
+  );
+
+let tests = ("Edit Sequence", [no_rules, across_forms, multiline, ...law]);
