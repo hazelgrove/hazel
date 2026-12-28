@@ -3777,7 +3777,7 @@ let rec weak_head_normalize =
           ty: t,
         )
         : t => {
-  let reduce = (~recursive_names, ~entries, ~forms) =>
+  let reduce = (~recursive_names, ~entries, ~forms, ty) =>
     weak_head_normalize(
       ~rec_counter=rec_counter + 1,
       ~apply,
@@ -3787,15 +3787,10 @@ let rec weak_head_normalize =
       ~on_cycle,
       ~forms?,
       ctx,
+      ty,
     );
-  let go = reduce(~recursive_names, ~entries, ~forms);
-  let is_kept =
-    switch (entries) {
-    | Kept => true
-    | Reduced
-    | Defined => false
-    };
-  switch (term_of(ty)) {
+  let go = ty => reduce(~recursive_names, ~entries, ~forms, ty);
+  switch (ty.term) {
   /* Out of fuel the type comes back unreduced. Statics binds aliases so
      they form no cycles: an alias's definition is resolved where it is
      written, so it names only older bindings or its own rec type
@@ -3817,19 +3812,12 @@ let rec weak_head_normalize =
         ctx,
         ty,
       );
-    let is_recursive =
-      switch (recursive_spine(head)) {
-      | Some({ args: [], path: [], _ }) => true
-      /* With entries [Kept] this may be an entry that is not recursive. */
-      | Some({ args: [], path: [_, ..._], _ }) => !is_kept
-      | Some({ args: [_, ..._], _ })
-      | None => false
-      };
-    if (is_recursive) {
-      ty;
-    } else if (apply && Option.is_none(recursive_spine(head))) {
-      head;
-    } else {
+    switch (recursive_spine(head), entries) {
+    | (Some({ args: [], path: [], _ }), _) => ty
+    /* With entries [Kept] this may be an entry that is not recursive. */
+    | (Some({ args: [], _ }), Reduced | Defined) => ty
+    | (None, _) when apply => head
+    | (Some(_) | None, _) =>
       let definition = without_names(ctx, ty);
       Option.is_some(var_of(definition)) ? definition : go(definition);
     };
@@ -3885,6 +3873,12 @@ let rec weak_head_normalize =
       Option.value_or_thunk(forms, ~default=() => new_normal_forms());
     /* What entries are taken from, by its name if it is recursive, which then
        stands for it in them. */
+    let is_kept =
+      switch (entries) {
+      | Kept => true
+      | Reduced
+      | Defined => false
+      };
     let operand =
       reduce(~recursive_names=true, ~entries=Kept, ~forms=Some(forms));
     let operand_of = operand_of(forms.within, ctx);
@@ -4959,20 +4953,31 @@ type unfolding =
 
 let unfold = (ctx: Ctx.t, ty: t): unfolding => {
   let named = weak_head_normalize(~recursive_names=true, ctx, ty);
-  let (operand, path) = operand_and_path(named);
-  let name = callee(operand);
-  /* Only a name is left to follow. */
-  let ty =
-    Option.is_some(var_of(name)) ? weak_head_normalize(ctx, named) : named;
-  switch (recursive_spine(ty)) {
-  | None => NotRecursive(ty)
-  | Some({ head, _ }) when Option.is_some(non_contractive(ctx, head)) =>
-    Loop(ty)
-  | Some(spine) =>
-    /* The name can be that of an entry, and not of what it is of. */
-    let self =
-      List.length(path) == List.length(spine.path) ? name : spine.head;
-    Unfolded(by_definition(~self, ctx, spine) |> weak_head_normalize(ctx));
+  switch (named.term) {
+  | Var(_)
+  | TypParamAp(_)
+  | ProdProjection(_)
+  | Rec(_) =>
+    let (operand, path) = operand_and_path(named);
+    let name = callee(operand);
+    /* Only a name is left to follow. */
+    let ty =
+      Option.is_some(var_of(name))
+        ? weak_head_normalize(ctx, named) : named;
+    switch (recursive_spine(ty)) {
+    | None => NotRecursive(ty)
+    | Some({ head, _ }) when Option.is_some(non_contractive(ctx, head)) =>
+      Loop(ty)
+    | Some(spine) =>
+      /* The name can be that of an entry, and not of what it is of. */
+      let self =
+        List.length(path) == List.length(spine.path) ? name : spine.head;
+      Unfolded(
+        by_definition(~self, ctx, spine) |> weak_head_normalize(ctx),
+      );
+    };
+  /* No other reduced head can be a recursive type or name one. */
+  | _ => NotRecursive(named)
   };
 };
 
@@ -7223,16 +7228,13 @@ let unfold_recursive = (ctx: Ctx.t, ty: t): option(t) => {
    `M`'s constructors are found by the expected type alone. Only once, as
    `type T(a) = T(a, a)` holds itself. */
 let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
-  let held = (ty: t): t =>
-    switch (term_of(ty)) {
-    | Unknown(Hole(MultiHole([Typ(ty)]))) => ty
-    /* Every other form is the type itself. */
-    | _ => ty
-    };
   let unfolded =
-    Option.bind(unfold_recursive(ctx, ty), ~f=ty =>
-      unfold_recursive(ctx, held(ty))
-    );
+    switch (unfold_recursive(ctx, ty)) {
+    | Some({ term: Unknown(Hole(MultiHole([Typ(held)]))), _ }) =>
+      unfold_recursive(ctx, held)
+    /* Only an ill-kinded application holds another type. */
+    | other => other
+    };
   Option.bind(unfolded, ~f=ty =>
     switch (term_of(ty)) {
     | Sum(sm) => Some(sm)
