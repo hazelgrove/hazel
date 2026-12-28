@@ -41,18 +41,30 @@ let head = (ty: Typ.t): Typ.term =>
   |> Option.value(~default=ty)
   |> Typ.term_of;
 
-/* Whether [a] says all that [b] does, and whether they say the same. Where
-   statics says so it is so; where it does not see it, the check of
-   Test_Statics_TypeEquality can, which looks at the types as far as they go.
-   `(?)`, `_ = ?` and `? = ?` are `?` here. An entry of a tuple's type that is
-   one of the first two takes no label, which statics knows of `(e : A, 1)` where
-   `A` is an alias of `?`, and of `(e, 1)` at `(_ = ?, Int)`. The elaboration does
-   not: a cast to `(?)` gives a value nothing (TupleEntry.close_type_if), and a
-   tuple gets no `_` that the program does not write. What label `? = ?` has is
-   not known either, so it says no more than `?`. */
+/* A cast to a bare unknown does not write a label on a tuple. A
+   closed or unknown label on a field of type ? may be present only in
+   its type. Compare those entries as bare ? if needed, retaining every
+   known name and every actual field type. */
+let as_written = t => {
+  let field = entry => {
+    let ty = Typ.strip_wrappers(TupleEntry.value(entry));
+    Typ.is_unknown(ty) && Option.is_none(TupleEntry.known_label_name(entry))
+      ? Grammar.Unlabeled(ty) : entry;
+  };
+  let f_typ = (continue, t: Typ.t) =>
+    switch (t.term) {
+    | Prod(es) => continue(Typ.temp(Prod(List.map(es, ~f=field))))
+    | _ => continue(t)
+    };
+  Typ.map_term(~f_typ, t);
+};
+
+/* Whether [a] says everything [b] says. Use the full precision test on
+   both attempts. A bounded sample of a type can miss a disagreement. */
 let at_least = (a: Typ.t, b: Typ.t): bool =>
   Typ.is_more_precise(Ctx.empty, a, b)
-  || is_meet(~held=false, Ctx.empty, a, b, a);
+  || Typ.is_consistent(Ctx.empty, a, b)
+  && Typ.is_more_precise(Ctx.empty, as_written(a), as_written(b));
 let agree = (a: Typ.t, b: Typ.t): bool => at_least(a, b) && at_least(b, a);
 
 /* A ? can leave the pattern in a different order from the value's type. */
@@ -2061,9 +2073,66 @@ let missing_cast_in_fixpoint =
     )
   );
 
+let large_types =
+  Alcotest.(
+    test_case(
+      "compare every field, even in a large type",
+      `Quick,
+      () => {
+        let int = temp(Atom(Int));
+        let bool_ty = temp(Atom(Bool));
+        let wide = t =>
+          temp(
+            Prod(
+              List.init(100, ~f=i => Grammar.Unlabeled(i == 99 ? t : int)),
+            ),
+          );
+        let pair = entry => temp(Prod([entry, Grammar.Unlabeled(int)]));
+        let closed = pair(Grammar.Unlabeled(temp(Parens(unknown))));
+        check(
+          bool,
+          "a label cannot appear at a closed field",
+          false,
+          at_least(pair(TupleEntry.labeled("a", int)), closed),
+        );
+        check(
+          bool,
+          "a missing name cannot satisfy a known one",
+          false,
+          at_least(closed, pair(TupleEntry.labeled("a", unknown))),
+        );
+        check(
+          bool,
+          "a different shape",
+          false,
+          at_least(wide(int), bool_ty),
+        );
+        check(
+          bool,
+          "the last field",
+          false,
+          at_least(wide(int), wide(bool_ty)),
+        );
+        check(
+          bool,
+          "a hole can become known",
+          true,
+          at_least(wide(int), wide(unknown)),
+        );
+        check(
+          bool,
+          "a field cannot disappear into a hole",
+          false,
+          at_least(wide(unknown), wide(int)),
+        );
+      },
+    )
+  );
+
 let tests = (
   "Statics.ElabTypes",
   [
+    large_types,
     parameter_binding_nothing,
     label_twice_in_fix,
     label_placed_twice,
