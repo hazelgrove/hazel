@@ -3399,10 +3399,14 @@ let tests = (
   @ history_posts
   @ cells_that_go
   @ QuickAndSlow.law(
+      /* Keep both quick sessions on the short integer program. Opening
+         exercise pages and running longer prefixes belongs in the 500
+         full sessions, which include all modes and up to 20 steps. */
       ~quick=2,
       ~count=500,
+      ~slow_cases=sessions(),
       "However runs are overtaken and undone, a cell gets its own result",
-      sessions(),
+      sessions(~short=true, ()),
       ends_with_its_own_result,
     )
   @ [
