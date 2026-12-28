@@ -7,6 +7,7 @@ I checked the fetched PR heads by reading the rules and assertions. Test referen
 | Finding | Program and result on head, base and dev | Scope and recommendation |
 |---|---|---|
 | 2896/F7 | Structural PreserveExact loses the interior comment in `type T = + A #hi# (Int) in 1` on A6.3 `25ebc2ab93`, A6.2 `80cc566527` and dev. All three emit the variant as `A(Int)`. | MakeTerm.parse_sum_term retains only inner_before and outer_after. ConstructorMap.variant_ann has one pair of runs. Track a separate shared representation change to carry the interior run through parsing, traversals, serialization and printing. |
+| 2900/F6 | On A6.7 `d52fe7b353`, A6.6 `79a8ad224f` and dev, editable printing retains the numeric spellings in `-1.0e3` and `-1_000`. Menhir rejects both, including their unsigned forms. | Token.re accepts exponents and integer underscores. Lexer.mll uses digits for ints and digits with a dot for floats. Align the two numeric rules separately from minus spacing and test signed and unsigned pairs. This is a lexer change with cross-parser tests. |
 
 ## Superseded measurement
 
@@ -65,3 +66,19 @@ Commit `6457ca77b7` addressed all six. The rows describe the rules on the joined
 | Finding | What changed | Evidence |
 |---|---|---|
 | 2898/F4 | module_binder recognizes MPat.names_module on a Var. The module mark survives fresh IDs (`97b30650b8`, `9c1c49de43`). | Test_ExpToSegment elaborates `module m = fun (x:a) -> x in m` and requires ModuleExp with binder m after printing and reading. The assertion checks binding form directly. |
+
+### #2899 · A6.6 `79a8ad224f` on A6.5 `9a7d527e22`
+
+The two list findings depend on line boundaries. Here `\n` denotes a newline. Ordinary spaces do not specify those partitions. UnfinishedPrints.broken checks both inline settings and reads text with blanks and with question marks for holes.
+
+| Finding | What changed | Evidence |
+|---|---|---|
+| 2899/F8 | The keep_type condition preserves the type slot of an unfinished nested alias with a body when the outer definition is flattened. The 2 in `let z = type T e 2` stays with the alias. | Test_ExpToSegment.IncompleteLayout checks `let z = type T e 1` through UnfinishedPrints.broken. |
+| 2899/F9 | after_missing_end restores a blank line before an infix tile that could continue the last child, keeping plus outside `[1\n\n+ 2`. | Test_RoundtripFuzz.Unfinished.operator_below draws lists with plus, multiplication and equality after a blank line. |
+| 2899/F10 | The missing opener rule uses Token.is_opening_bracket, so it restarts the line for square brackets too, as in `x]\ny]`. | Test_RoundtripFuzz.Unfinished.lacks_start can draw two successive orphan list closers. |
+
+### #2900 · A6.7 `d52fe7b353` on A6.6 `79a8ad224f`
+
+| Finding | What changed | Evidence |
+|---|---|---|
+| 2900/F7 | PrettySegment uses joins_dot both when spacing a projection and when tightening applications (`f86c732f1b`). | Test_PrettyPrint’s “A projection dot stays separate from the digits” checks term equality and two stable passes from `- 1 .x` to `-1 .x`. |
