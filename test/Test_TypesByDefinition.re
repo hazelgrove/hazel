@@ -132,7 +132,14 @@ let normalize = fixed => {
       let inside = List.map(vars, ~f=TyVar.sexp_of_t) @ bound;
       List([
         form,
-        /* Renaming preserves the binder's own annotation. */
+        /* Numbered fresh names can vary. A name qualified by
+           a source site must still name the same binding. */
+        List(
+          List.map(vars, ~f=x =>
+            Option.is_some(TyVar.site(x))
+              ? TyVar.sexp_of_t(x) : Atom("local")
+          ),
+        ),
         go([], TPat.sexp_of_t(TPat.to_written(pattern))),
         go(inside, body),
         ...List.map(args, ~f=go(bound)),
@@ -193,6 +200,59 @@ let different_literals = (a, b, ()) => {
   );
 };
 
+/* The occurrence and the binder can agree with each other about
+   a wrong site. Its source address is still observable. */
+let binder_site = () => {
+  let binder = TPat.fresh(Var(TyVar.of_written("a")));
+  let use = Typ.fresh(Var(TyVar.of_written("a")));
+  let original = Typ.fresh(Poly(binder, use));
+  let at = site => {
+    let name = TyVar.at("a", Binder(site));
+    let body: Typ.t = {
+      ...use,
+      term: Var(name),
+    };
+    let poly: Typ.t = {
+      ...original,
+      term: Poly(TPat.rename(name, binder), body),
+    };
+    normalize(_ => true, Typ.sexp_of_t(poly));
+  };
+  check(
+    bool,
+    "the site of a bound name",
+    false,
+    at(TPat.rep_id(binder)) == at(Id.mk()),
+  );
+};
+
+/* Two fresh checks can mint different ids, but sharing between
+   occurrences is evidence. Neither a split nor a merge may be hidden. */
+let fresh_links = () => {
+  let (a, b, c) = (Id.mk(), Id.mk(), Id.mk());
+  let node = id => IdTagged.mk_internal([id], Atom(Bool(true)): Exp.term);
+  let linked = (first, second, ~fixed) => {
+    let left = normalize(fixed);
+    let right = normalize(fixed);
+    List.for_all([first, second], ~f=((x, y)) =>
+      Option.is_none(
+        difference(left, right, Exp.sexp_of_t, node(x), node(y)),
+      )
+    );
+  };
+  let fresh = linked(~fixed=_ => false);
+  check(bool, "pair a generated id", true, fresh((a, b), (a, b)));
+  check(bool, "no split", false, fresh((a, b), (a, c)));
+  check(bool, "no merge", false, fresh((a, b), (c, b)));
+  check(bool, "register equal records", false, fresh((a, a), (a, c)));
+  check(
+    bool,
+    "no pairing with an old address",
+    false,
+    linked(~fixed=Id.equal(b), (a, b), (a, b)),
+  );
+};
+
 /* Protect the addresses of removed nodes as well. An old address
    cannot legitimately be paired with a new synthetic one. */
 let source_ids = terms => {
@@ -224,7 +284,16 @@ let compare_contents =
       failwith(what ++ " differs: " ++ reason)
     );
   same("elaboration", Exp.sexp_of_t, elab, current.elaborated);
-  let trim = Ctx.retail(~from=ctx, ~onto=Ctx.empty);
+  /* Only the shared builtin tail is cut off. Since contexts are
+     serialized without their stored size, check that separately. */
+  let without_builtins = Ctx.retail(~from=ctx, ~onto=Ctx.empty);
+  let trim = (c: Ctx.t) => {
+    IncrementalCheck.require(
+      "context length",
+      Int.equal(c.size, List.length(c.entries)),
+    );
+    without_builtins(c);
+  };
   let sexp = i =>
     Info.sexp_of_t(Option.value(Info.map_ctx(trim, i), ~default=i));
   Id.Map.iteri(whole, ~f=(~key, ~data) =>
@@ -306,6 +375,74 @@ let step = (~root, previous, z) => {
   );
   check_editor(~settings, ~root, ~previous, z, st);
   st;
+};
+
+/* A supplied context, an expected type and a displayed result
+   each need a check outside the default editor walk. */
+let custom_check = (~ctx=?, ~ana=?, ~dynamic=false, previous, z) => {
+  let settings = {
+    ...settings,
+    probe_all: true,
+  };
+  let st =
+    CachedStatics.init(
+      ~ctx?,
+      ~ana?,
+      ~previous,
+      ~settings,
+      ~root=Exp,
+      ~is_dynamic_term=dynamic,
+      ~stitch=Fn.id,
+      z,
+    );
+  check(
+    bool,
+    "no walk outside the editor",
+    true,
+    Option.is_none(st.definitions),
+  );
+  st;
+};
+
+/* A check in another scope should neither read nor leave the
+   unbound x of an ordinary editor. */
+let provided_context = () => {
+  let z = Zipper.unzip(CorpusUtil.seg_of("let y = 1 in x + y"));
+  let base = step(~root=Exp, CachedStatics.empty, z);
+  let (extended, _) =
+    Typ.bind_var(ctx, ~name="x", ~id=Id.mk(), ~typ=Typ.temp(Atom(Int)), ());
+  let provided = custom_check(~ctx=extended, base, z);
+  check(bool, "unknown x", false, List.is_empty(base.error_ids));
+  check(bool, "provided x", true, List.is_empty(provided.error_ids));
+  let restored = step(~root=Exp, provided, z);
+  check(
+    bool,
+    "back to the editor",
+    true,
+    List.equal(Id.equal, base.error_ids, restored.error_ids),
+  );
+};
+
+/* Each mode by itself changes what must be returned. */
+let other_modes = () => {
+  let z = Zipper.unzip(CorpusUtil.seg_of("let y = 1 in y"));
+  let base = step(~root=Exp, CachedStatics.empty, z);
+  let expected = custom_check(~ana=Typ.temp(Atom(Bool)), base, z);
+  let dynamic = custom_check(~dynamic=true, base, z);
+  check(bool, "valid as an integer", true, List.is_empty(base.error_ids));
+  check(bool, "invalid at Bool", false, List.is_empty(expected.error_ids));
+  check(
+    bool,
+    "there are targets to sample",
+    false,
+    Id.Map.is_empty(expected.targets),
+  );
+  check(
+    bool,
+    "a displayed result has no targets",
+    true,
+    Id.Map.is_empty(dynamic.targets),
+  );
 };
 
 let example = (text, needle, repl, assertion, ()) => {
@@ -1564,6 +1701,18 @@ let tests = (
       ),
     ),
     test_case("renaming never erases occurrence ids", `Quick, capture),
+    test_case("a named binder keeps its site", `Quick, binder_site),
+    test_case("a single pairing of generated ids", `Quick, fresh_links),
+    test_case(
+      "a supplied context gets its own answer",
+      `Quick,
+      provided_context,
+    ),
+    test_case(
+      "an expectation or result gets its own answer",
+      `Quick,
+      other_modes,
+    ),
     test_case(
       "signed zero is observable in an elaboration",
       `Quick,
