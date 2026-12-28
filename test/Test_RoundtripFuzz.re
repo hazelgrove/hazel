@@ -1671,6 +1671,11 @@ let kept_promises =
       "{ type u = a |> rec u -> a }",
       "{ let x = 1 let y = 2 }",
       ": { type t = 1 b ; let x : Int let y : Int }",
+      /* The `in` that is missing leaves the braces an expression's, and `rec`
+         takes them for a type. */
+      "type t = Int ; rec {",
+      "type t = Int ; poly x -> { a b",
+      "type = ; rec x -> { a ; b",
       /* An expression in a type or a pattern, where parentheses around a part
          of it would hold a type or a pattern */
       ": (a = if 1 then 2 else use x in 3)",

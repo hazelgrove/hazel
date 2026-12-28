@@ -2162,6 +2162,16 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
       | Invalid(_)
       | EmptyHole => ret(Sig([body]))
       }
+    | ([(_id, (F(Compound(ModBody)), [Mod(body)]))], []) =>
+      /* A module's braces where a type goes (`type t = Int ; rec {`): each item
+         is one of the signature, as a hole, as exp_term has it for a
+         signature's braces where an expression goes. */
+      let (items, ids) = split_items(flatten_mod, body);
+      adopted_ids := ids @ adopted_ids^;
+      (
+        Sig(List.map(items, ~f=m => cross_sort_hole(Sig.hole, Mod(m)))),
+        ids,
+      );
     | ([(_id, tile)], []) =>
       /* Atomic type spellings (base atoms, Void, Drv quote types):
        * table-driven via BaseAtom (see Language.BaseAtom.table) */
