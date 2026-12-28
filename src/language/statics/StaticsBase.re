@@ -92,10 +92,9 @@ module Map = {
         Some(carrier)
       | _ => None
       };
-    let product =
-      Kinding.product(ctx, Kinding.erase_kind_errors(ctx, carrier));
+    let head = MatchedTyp.head(ctx, Kinding.erase_kind_errors(ctx, carrier));
     let* label =
-      switch (Typ.tuple_type(product.head)) {
+      switch (Typ.tuple_type(head)) {
       | Entries(ts) =>
         switch (Typ.project_entry(ts, label_name)) {
         | Some(Labeled(_, label, _)) => Some(label)

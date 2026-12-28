@@ -16,6 +16,53 @@ include StaticsBase;
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
 
+/* A dot asks for all the labels that can follow it. Judge their kinds
+   only if a type function would need to be applied at that dot. */
+type product = {
+  head: Typ.t,
+  labels: list(string),
+  to_apply: Lazy.t(list(string)),
+};
+let product: (typ_infos, Ctx.t, Typ.t) => product = {
+  let read = (ctx, ty) => {
+    let head = MatchedTyp.head(ctx, ty);
+    let fields =
+      switch (Typ.tuple_type(head)) {
+      | Entries(ts) => List.filter_map(ts, ~f=Typ.match_tup_label)
+      | NoTuple
+      | MayBeTuple => []
+      };
+    {
+      head,
+      labels: List.map(fields, ~f=fst),
+      to_apply:
+        lazy(
+          List.filter_map(fields, ~f=((name, ty)) =>
+            switch (Kinding.kind_of_typ(ctx, ty)) {
+            | Arrow(_) => Some(name)
+            | Unknown
+            | Type => None
+            }
+          )
+        ),
+    };
+  };
+  /* VALID while checking one written type in one scope. Each use of
+     A(t) has ids of its own. They have no part in the labels or the
+     shape shown in the inspector. The actual projection keeps them. */
+  let scopes = ObjectTable.create();
+  (seen, ctx, ty) =>
+    switch (TypHash.hash(ty)) {
+    | None => read(ctx, ty)
+    | Some(key) =>
+      let table =
+        ObjectTable.find_or_add(scopes, seen, () => Hashtbl.Poly.create());
+      Hashtbl.find_or_add(table, key, ~default=() =>
+        read(ctx, Typ.all_ids_temp(ty))
+      );
+    };
+};
+
 /* The custom statics of a call's head: a builtin named by a variable, or
    the builtin value itself, which a stuck call keeps as its head after
    evaluation (#3289) */
@@ -5118,7 +5165,7 @@ and resolved_utyp_to_info_map_once =
   /* What a part of the type as written is, for a message about it. */
   let judged = (m, ty) =>
     Kinding.erase_kind_errors(~known=Map.kind_of(m), ctx, ty);
-  let shape = (m, ty) => Kinding.product(ctx, judged(m, ty)).head;
+  let shape = (m, ty) => product(seen, ctx, judged(m, ty)).head;
   /* The kind of this type, from those recorded in [m] of its parts. */
   let kind = m => Kinding.kind_of_typ(~known=Map.kind_of(m), ctx, utyp);
   let ids = Typ.info_ids(utyp);
@@ -5436,7 +5483,7 @@ and resolved_utyp_to_info_map_once =
   | ProdProjection(t, label) =>
     let m = only_type ? m : go(~expects=ProductExpected, t, m) |> snd;
     let operand = judged(m, t);
-    let product = Kinding.product(ctx, operand);
+    let product = product(seen, ctx, operand);
     let (typ_kind, whnormalized, sites) =
       Kinding.projection(~at=utyp.annotation, ctx, operand, label);
     let undetermined = reason => (

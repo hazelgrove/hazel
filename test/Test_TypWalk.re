@@ -589,7 +589,7 @@ let programs = [
     "let f = typfun q -> (" ++ entry_chain(n, "q") ++ ") in 1"
   ),
   /* Twice as many entries is four times the text. */
-  program(~growth=8, ~n=2, "each entry takes all of them, in lists", n =>
+  program(~growth=4, ~n=4, "each entry takes all of them, in lists", n =>
     mutual_entries(n)
   ),
   /* Each entry is found at the parameter, once, and not at each of the larger

@@ -963,40 +963,51 @@ let recursive_label =
     "A projection points to the same field through a recursive type and an alias",
     `Quick,
     () => {
-      let m =
-        statics(
-          parse_exp(
-            "type T(a) = (item=a, more=[T(a)]) in type A = T(Int) in let u : T(Int).item = 1 in let v : A.item = u in v",
-          ),
-        );
-      let uses =
-        Id.Map.fold(
-          nodes(m), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
-          switch (info) {
-          | InfoTyp({
-              user_term:
-                { term: ProdProjection(_, { term: Label("item"), _ }), _ },
-              _,
-            }) => [
-              Statics.Map.binding_site_of(m, info),
-              ...acc,
-            ]
-          /* Only the two uses of item, not the declaring label. */
-          | _ => acc
-          }
-        );
-      switch (uses) {
-      | [Some(a), Some(b)] =>
-        check(bool, "one declaration", true, Id.equal(a, b));
-        switch (Id.Map.find(m, a)) {
-        | Some(InfoLabel({ user_term: { term: Label("item"), _ }, _ })) =>
-          ()
-        /* Only the label item in the record declares the field. */
-        | _ => fail("missing declaring label")
+      let use_sites = (same, program) => {
+        let m = statics(parse_exp(program));
+        let uses =
+          Id.Map.fold(
+            nodes(m), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+            switch (info) {
+            | InfoTyp({
+                user_term:
+                  {
+                    term: ProdProjection(_, { term: Label("item"), _ }),
+                    _,
+                  },
+                _,
+              }) => [
+                Statics.Map.binding_site_of(m, info),
+                ...acc,
+              ]
+            /* Only the two uses of item, not the declaring label. */
+            | _ => acc
+            }
+          );
+        switch (uses) {
+        | [Some(a), Some(b)] =>
+          check(bool, program, same, Id.equal(a, b));
+          List.iter([a, b], ~f=id =>
+            switch (Id.Map.find(m, id)) {
+            | Some(InfoLabel({ user_term: { term: Label("item"), _ }, _ })) =>
+              ()
+            /* Only the label item in the record declares the field. */
+            | _ => fail("missing declaring label")
+            }
+          );
+        /* Both uses must have a binding site. */
+        | _ => fail("missing field")
         };
-      /* Both uses must have a binding site. */
-      | _ => fail("missing field")
       };
+      use_sites(
+        true,
+        "type T(a) = (item=a, more=[T(a)]) in type A = T(Int) in let u : T(Int).item = 1 in let v : A.item = u in v",
+      );
+      /* These applications offer the same labels, each declared at its own site. */
+      use_sites(
+        false,
+        "type Id(a) = a in let v : (Id((item=Int)).item, Id((item=Int)).item) = (1,2) in v",
+      );
     },
   );
 

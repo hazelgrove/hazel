@@ -12,15 +12,6 @@
 let kind_of_typ:
   (~known: Typ.t => option(TypKind.t)=?, Ctx.t, Typ.t) => TypKind.t;
 
-/* A judged operand, as a product. The labels that follow the dot, and
-   those whose type needs arguments, are shared by uses of one name. */
-type product = {
-  head: Typ.t,
-  labels: list(string),
-  to_apply: Lazy.t(list(string)),
-};
-let product: (Ctx.t, Typ.t) => product;
-
 /* Project from a judged operand. Its kind, the entry and the projections
    that make the entry depend on itself, if any. */
 let projection:

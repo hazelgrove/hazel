@@ -339,14 +339,20 @@ let doubled_entries = (first: string, n: int): string =>
 
 /* type T = (x0=([T.x0], [T.x1], ...), x1=([T.x0], [T.x1], ...), ...): a syntax tree
    written as one record, with an entry for each class of terms. */
-let mutual_entries = (n: int): string => {
-  let all = String.concat(", ", List.init(n, Printf.sprintf("[T.x%d]")));
+let mutual_entries = (~family, n: int): string => {
+  let (def, next, use, last) =
+    family ? ("T(a)", "T([a])", "T(Int)", "a") : ("T", "T", "T", "Int");
+  let all =
+    String.concat(", ", List.init(n, Printf.sprintf("[%s.x%d]", next)));
   Printf.sprintf(
-    "type T = (%s, last=Int) in let v : T.x0 = ? in 1",
+    "type %s = (%s, last=%s) in let v : %s.x0 = ? in 1",
+    def,
     String.concat(
       ", ",
       List.init(n, i => Printf.sprintf("x%d=(%s)", i, all)),
     ),
+    last,
+    use,
   );
 };
 
@@ -631,7 +637,14 @@ let all: list(t) = [
   },
   {
     name: "mutual entries",
-    text: mutual_entries,
+    text: mutual_entries(~family=false),
+    edit_after: _ => "in 1",
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "mutual entries at arguments",
+    text: mutual_entries(~family=true),
     edit_after: _ => "in 1",
     largest: 32,
     probed: false,

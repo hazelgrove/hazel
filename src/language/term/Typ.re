@@ -3518,6 +3518,23 @@ let for_one_call = (forms: normal_forms): normal_forms => {
   cut_kept: TypWalk.visits(),
 };
 
+/* Finding the kinds of all the labels offered at a dot, and embedding
+   types in elaborated terms, can ask for the same entries many times.
+   VALID by the type names in scope. Both the scope and the recursive
+   types in it are weak keys. */
+let normal_forms_in: Ctx.t => normal_forms = {
+  let of_scope = ObjectTable.create();
+  let create = () => new_normal_forms();
+  let of_empty_scope = create();
+  ctx =>
+    switch (Ctx.type_scope(ctx)) {
+    | [] => of_empty_scope
+    | [_, ..._] as scope => ObjectTable.find_or_add(of_scope, scope, create)
+    };
+};
+
+let in_scope = ctx => for_one_call(normal_forms_in(ctx));
+
 /* In the scope of a binder of these names. */
 let under_names = (names: list(TyVar.t), forms: normal_forms): normal_forms => {
   ...forms,
@@ -3890,8 +3907,7 @@ let rec weak_head_normalize =
     };
   | ProdProjection(_)
   | ProdExtension(_) =>
-    let forms =
-      Option.value_or_thunk(forms, ~default=() => new_normal_forms());
+    let forms = Option.value_or_thunk(forms, ~default=() => in_scope(ctx));
     /* What entries are taken from, by its name if it is recursive, which then
        stands for it in them. */
     let is_kept =
@@ -4764,21 +4780,6 @@ let normalize = (~expand=?, ~apply=?, ctx: Ctx.t, ty: t): t =>
   );
 let new_normal_forms = () => new_normal_forms();
 
-/* Finding the kinds of all the labels offered at a dot, and embedding
-   types in elaborated terms, can ask for the same entries many times.
-   VALID by the type names in scope. Both the scope and the recursive
-   types in it are weak keys. */
-let normal_forms_in: Ctx.t => normal_forms = {
-  let of_scope = ObjectTable.create();
-  let of_empty_scope = new_normal_forms();
-  ctx =>
-    switch (Ctx.type_scope(ctx)) {
-    | [] => of_empty_scope
-    | [_, ..._] as scope =>
-      ObjectTable.find_or_add(of_scope, scope, new_normal_forms)
-    };
-};
-
 /* Bound on nested unfoldings of recursive families, whose arguments may
    grow without end, so that no two unfoldings need be equal. */
 let max_family_unfoldings = 64;
@@ -4947,7 +4948,7 @@ let by_definition =
     at_args(subst(self, binder, body), args);
   } else {
     let entry = take_path(at_args(self, args), path);
-    find_entry(new_normal_forms(), ctx, entry)
+    find_entry(in_scope(ctx), ctx, entry)
     /* One that depends on itself is no type. */
     |> Result.map(~f=defined)
     |> Result.ok
