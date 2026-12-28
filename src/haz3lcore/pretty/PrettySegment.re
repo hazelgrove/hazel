@@ -345,6 +345,27 @@ let is_infix = (p: Piece.t): bool =>
   | _ => false
   };
 
+/* Keep the projection separate when typing its dot would extend the
+   preceding token (e.g. 1.x). Layout and tightening must agree. */
+let joins_dot = p =>
+  switch (SpaceNormalize.last_token(p)) {
+  | Some(token) => SpaceNormalize.joins(token, ".")
+  | None => false
+  };
+
+/* The minus of a number: the two print as `-5`. Before another sign the
+   space stays, since two adjacent minuses form a single operator. */
+let is_sign_of = (minus: Piece.t, number: Piece.t): bool =>
+  switch (minus, number) {
+  | (
+      Tile({ form: Form.Compound(UnaryMinus), _ }),
+      Tile({ form: Form.Tok(n), _ }),
+    ) =>
+    !Token.begins_with_potential_operator(n)
+    && (Token.is_int(n) || Token.is_float(n))
+  | _ => false
+  };
+
 /* Label binding = in records/labeled tuples (not ==) */
 let is_label_eq = (p: Piece.t): bool =>
   switch (p) {
@@ -1187,9 +1208,14 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
     | _ => seg_loop(s, [Cat(rule_doc, HardBreak), ...acc_rev], remaining)
     };
 
-  /* Dot accessor: keep tight, no space or break */
+  /* Keep a projection on one line. */
   | [p, op, ...rest] when is_infix(op) && Piece.is_dot(op) =>
-    seg_loop(s, [Cat(piece_doc(p), piece_doc(op)), ...acc_rev], rest)
+    let sep = joins_dot(p) ? Space : Empty;
+    seg_loop(
+      s,
+      [cats([piece_doc(p), sep, piece_doc(op)]), ...acc_rev],
+      rest,
+    );
 
   /* Infix operator: precedence-aware chain splitting.
      Find the loosest operator, split the whole expression there,
@@ -1217,6 +1243,10 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
   /* Tile with children: decompose on-demand */
   | [Tile(t), ...rest] when !List.is_empty(t.children) =>
     seg_finish(acc_rev, build_tile_doc(s, t, rest))
+
+  /* The sign hugs the digits in a number. */
+  | [minus, number, ...rest] when is_sign_of(minus, number) =>
+    seg_loop(s, [piece_doc(minus), ...acc_rev], [number, ...rest])
 
   /* Single-token prefix (leading +): keep attached via Space */
   | [p, ...rest] when is_single_prefix(p) =>
@@ -1405,7 +1435,8 @@ let tighten_applications = (outputs: list(output)): list(output) => {
         when is_right_convex(prev) && is_paren_or_bracket(next) =>
       go([OPiece(prev), ...acc], [OPiece(next), ...rest])
     /* Remove space before dot */
-    | [OPiece(prev), OSpace, OPiece(dot), ...rest] when Piece.is_dot(dot) =>
+    | [OPiece(prev), OSpace, OPiece(dot), ...rest]
+        when Piece.is_dot(dot) && !joins_dot(prev) =>
       go([OPiece(prev), ...acc], [OPiece(dot), ...rest])
     /* Remove space after dot */
     | [OPiece(dot), OSpace, OPiece(next), ...rest] when Piece.is_dot(dot) =>
@@ -1418,13 +1449,31 @@ let tighten_applications = (outputs: list(output)): list(output) => {
 
 /* === Main formatting === */
 
+/* Take out the whitespace between each minus and its number before layout.
+   Widths count the whitespace inside a tile, so left in, it would make the
+   next Format measure less than this one and break lines elsewhere. */
+let hug_signs: Segment.t => Segment.t =
+  Segment.map_deep(seg =>
+    List.fold_right(
+      seg,
+      ~init=[],
+      ~f=(p, after) => {
+        let next = List.drop_while(after, ~f=is_whitespace);
+        switch (next) {
+        | [n, ..._] when is_sign_of(p, n) => [p, ...next]
+        | _ => [p, ...after]
+        };
+      },
+    )
+  );
+
 let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
   /* Step 1: Detect blank lines in original segment before stripping */
   let blank_lines = classify_blank_lines(seg);
   absorbable_comments := classify_trailing_comments(seg);
 
   /* Step 2: Strip whitespace, build doc */
-  let content = strip_whitespace(seg);
+  let content = strip_whitespace(hug_signs(seg));
   switch (content) {
   | [] => []
   | _ =>
