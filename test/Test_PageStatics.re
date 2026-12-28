@@ -1532,6 +1532,78 @@ let member_probe = () => {
   offered_at(Test_Editing.caret_at(~root, "let x =¦ 1"));
 };
 
+/* A projector that needs elaborated syntax (Table) must be offered and
+   applicable at the caret without a selection, including when switching
+   from another projector on the same term. */
+let indicated_table_projector = () => {
+  let check_table = (name, z) => {
+    let (local, remote) = answered(z);
+    let menu = info_map =>
+      Web.ContextMenu.get_all_items(
+        ~takes=Web.CellEditor.Update.takes(Editable),
+        ~info_map,
+        z,
+      );
+    let rec has_table = items =>
+      List.exists(items, ~f=(item: Util.Menu.item(Web.ContextMenu.command)) =>
+        switch (item) {
+        | Action({
+            action: Perform(Project(SetIndicated(Specific(Table)))),
+            _,
+          }) =>
+          true
+        | Action(_)
+        | Divider => false
+        | Submenu({ children, _ }) => has_table(children)
+        }
+      );
+    Alcotest.(check(bool))(
+      name ++ " local menu offers Table",
+      true,
+      has_table(menu(local)),
+    );
+    Alcotest.(check(bool))(
+      name ++ " worker menu offers Table",
+      true,
+      has_table(menu(remote)),
+    );
+    let project = info_map => {
+      let editor = Editor.Model.mk(~root=Exp, z);
+      ProjectorPerform.go(
+        editor.syntax.term_data,
+        SetIndicated(Specific(Table)),
+        z,
+        editor.syntax.projector_list,
+        ProjectorPerform.refractor_list(z),
+        ~elaborated=info_map,
+        ~root=Exp,
+      )
+      |> Result.is_ok;
+    };
+    Alcotest.(check(bool))(
+      name ++ " local projects Table",
+      true,
+      project(local),
+    );
+    Alcotest.(check(bool))(
+      name ++ " worker projects Table",
+      true,
+      project(remote),
+    );
+  };
+  check_table(
+    "bare list",
+    Test_Editing.parse_zipper("let r : [(a=Int, b=Int)] = ¦[(1, 2)] in r"),
+  );
+  let key = Test_Editing.act_exn(~root=Exp, ~statics=CachedStatics.empty);
+  let folded =
+    key(
+      Test_Editing.caret_at(~root=Exp, "let r : [(a=Int, b=Int)] = ¦ in r"),
+      Paste("^^fold([(1, 2)])"),
+    );
+  check_table("folded list", folded);
+};
+
 let coverage = () => {
   let z = Test_Editing.parse_zipper("let x = 1 in x¦");
   let id = Id.mk();
@@ -1775,5 +1847,10 @@ let tests = (
       unfinished_binder,
     ),
     Alcotest.test_case("type probe on a module member", `Quick, member_probe),
+    Alcotest.test_case(
+      "table projector at the caret without a selection",
+      `Quick,
+      indicated_table_projector,
+    ),
   ],
 );

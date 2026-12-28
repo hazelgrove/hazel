@@ -229,6 +229,14 @@ let map_members =
 };
 
 let builtins = Builtins.ctx_init(Some(Int));
+let elaborated_projectors =
+  List.filter(
+    ProjectorCore.Kind.all,
+    ~f=kind => {
+      let (module P) = ProjectorInit.to_module(kind);
+      P.elaborate_syntax;
+    },
+  );
 /* Share physical tails before interning equal extensions. A rename in
    the outermost scope changes one entry, even for thousands of errors.
    Info.map_ctx visits nested label inferences in the same order both ways. */
@@ -442,10 +450,51 @@ let answer =
       | Label => sorts
       }
     );
-  let projections =
-    select(CachedStatics.Projection, q.projections, id =>
-      Q.optional(Q.projection(source, id))
+  /* Without a selection, the context menu and SetIndicated can still
+     project the indicated term (or switch an existing projector on it)
+     using elaborated syntax. Send it only when an elaborate_syntax
+     projector accepts it, so large terms at the caret do not bloat replies. */
+  let indicated_projection =
+    Option.bind(q.indicated, ~f=id =>
+      switch (Q.optional(Q.lookup(id, source))) {
+      | Some(InfoExp({ user_term: { term: Projector(_, inner), _ }, _ })) =>
+        Some(Exp.rep_id(inner))
+      | Some(InfoExp({ user_term, _ })) => Some(Exp.rep_id(user_term))
+      | Some(
+          InfoTyp(_) | InfoPat(_) | InfoTPat(_) | InfoDrv(_) | InfoMod(_) |
+          InfoSig(_) |
+          InfoMPat(_) |
+          InfoLabel(_) |
+          Secondary(_),
+        )
+      | None => None
+      }
+    )
+    |> Option.bind(~f=id =>
+         if (List.mem(q.projections, id, ~equal=Id.equal)) {
+           None;
+         } else {
+           Option.bind(Q.optional(Q.projection(source, id)), ~f=elab =>
+             List.exists(
+               elaborated_projectors,
+               ~f=kind => {
+                 let (module P) = ProjectorInit.to_module(kind);
+                 Option.is_some(P.init(Exp(elab)));
+               },
+             )
+               ? Some((id, elab)) : None
+           );
+         }
+       );
+  let projections = {
+    let base =
+      select(CachedStatics.Projection, q.projections, id =>
+        Q.optional(Q.projection(source, id))
+      );
+    Option.value_map(indicated_projection, ~default=base, ~f=((id, elab)) =>
+      Id.Map.set(base, ~key=id, ~data=elab)
     );
+  };
   let implied = {
     open OptUtil.Syntax;
     let* gap = q.gap;
