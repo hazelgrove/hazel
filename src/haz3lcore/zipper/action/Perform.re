@@ -383,7 +383,24 @@ let resolve =
          )
         ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
     (Paste(clipboard), z);
-  | _ => (a, z)
+  | Reparse
+  | Buffer(_)
+  | Copy
+  | Cut
+  | Project(_)
+  | Move(_)
+  | Select(_)
+  | Unselect
+  | Destruct(_)
+  | Insert(_)
+  | Put_down
+  | ApplyCompletion(_)
+  | Introduce
+  | Probe(_)
+  | Format(_)
+  | AdjustIndent(_)
+  | ToggleLineComment
+  | Structural(_) => (a, z)
   };
 
 /* What `a` does to the code. An edit is not settled yet (Settle). */
@@ -885,7 +902,19 @@ let settle =
     /* What is pasted stands before the caret now, and is settled in itself,
        whichever way it was read. */
     Settle.go(~was, ~settled=fst(z.relatives.siblings), z, ~root) |> trigger
-  | _ =>
+  | Reparse
+  | Buffer(_)
+  | Copy
+  | Cut
+  | Project(_)
+  | Move(_)
+  | Select(_)
+  | Unselect
+  | Destruct(_)
+  | Insert(_)
+  | ApplyCompletion(_)
+  | Introduce
+  | Probe(_) =>
     /* New holes go where text will come next. That is after the caret, but
        not where the edit works from left to right through what is there:
        deletes forward, or splits or encloses it. */
@@ -910,7 +939,23 @@ let settle =
           switch (a) {
           | Destruct(_)
           | Cut => true
-          | _ => false
+          | Reparse
+          | Buffer(_)
+          | Paste(_)
+          | Copy
+          | Project(_)
+          | Move(_)
+          | Select(_)
+          | Unselect
+          | Insert(_)
+          | Put_down
+          | ApplyCompletion(_)
+          | Introduce
+          | Probe(_)
+          | Format(_)
+          | AdjustIndent(_)
+          | ToggleLineComment
+          | Structural(_) => false
           },
         /* The hole that is introduced, as in `B(?)`, is to be filled. */
         ~merge_tokens=a != Introduce,
@@ -922,7 +967,21 @@ let settle =
     | Destruct(_)
     | Cut
     | ApplyCompletion(_) => trigger(z)
-    | _ => z
+    | Reparse
+    | Buffer(_)
+    | Paste(_)
+    | Copy
+    | Project(_)
+    | Move(_)
+    | Select(_)
+    | Unselect
+    | Put_down
+    | Introduce
+    | Probe(_)
+    | Format(_)
+    | AdjustIndent(_)
+    | ToggleLineComment
+    | Structural(_) => z
     };
   };
 };
