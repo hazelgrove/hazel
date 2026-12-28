@@ -1276,13 +1276,25 @@ let values_after_edits = {
 
 /* --- Completion, the law --- */
 
+type gesture =
+  | All_at_once
+  | Tab;
+
+let accept = (gesture, z) =>
+  switch (gesture) {
+  | All_at_once => accept_all(z)
+  /* `tab_over_a_selection` is why nothing is selected. */
+  | Tab => accept_by_tab(Zipper.unselect(z))
+  };
+
 /* Where accepting still gives another program: whether an offer is of the kind,
-   by what is there before it and after, and an example, typed or as a history. Each is
-   to be repaired; then its example fails, and it leaves the list. */
+   by what is there before it and after, and an example, with the gesture that
+   shows it. Each is to be repaired; then its example fails, and it leaves the
+   list. */
 type wrong_offer = {
   name: string,
   covers: (Zipper.t, Zipper.t) => bool,
-  example: history,
+  example: (gesture, history),
 };
 
 let typed_in_order = (texts: list(string)): history => {
@@ -1296,35 +1308,40 @@ let typed_in_order = (texts: list(string)): history => {
   edits: [Add(Typed, List.mapi(texts, ~f=(id, _) => id))],
 };
 
-let is_offered = (words: list(string), before, after): bool => {
+/* How many more of the words there are after it */
+let offered = (words: list(string), before, after): int => {
   let count = z =>
     List.count(
       Order.tokens_in(Zipper.unselect_and_zip(~erase_buffer=true, z)),
       ~f=Reading.is_member(words),
     );
-  count(after) > count(before);
+  count(after) - count(before);
 };
+let is_offered = (words, before, after) => offered(words, before, after) > 0;
 
 let wrong_offers = [
   {
     name: "a hole in brackets that are closed around nothing",
     covers: is_offered(Reading.empty_pairs),
-    example: typed_in_order(["let x = ("]),
+    example: (All_at_once, typed_in_order(["let x = ("])),
   },
   {
     name: "a rule without its pattern, where the bar and the arrow meet",
     covers: is_offered(["|=>"]),
-    example: typed_in_order(["case x |"]),
+    example: (All_at_once, typed_in_order(["case x |"])),
   },
   {
     name: "a definition whose first word is gone",
     covers: is_offered(["let", "module", "theorem", "type", "use"]),
     example: {
       let typed = typed_in_order(["type", " t = Int = 1 in 1"]);
-      {
-        ...typed,
-        edits: typed.edits @ [Remove(Cut, [0])],
-      };
+      (
+        All_at_once,
+        {
+          ...typed,
+          edits: typed.edits @ [Remove(Cut, [0])],
+        },
+      );
     },
   },
   {
@@ -1336,20 +1353,45 @@ let wrong_offers = [
         String.is_prefix(word, ~prefix="of_")
         || String.equal(word, "proof_object")
       ),
-    example: typed_in_order(["of_prop (a"]),
+    example: (All_at_once, typed_in_order(["of_prop (a"])),
+  },
+  {
+    name: "two things side by side, once the bracket has its partner a call",
+    covers: (before, after) => {
+      let rec has_call = tokens =>
+        switch (tokens) {
+        | [left, "(", ..._] when !Misreadings.is_symbol(left) => true
+        | [")" | "]" | "}" | "()" | "[]" | "{}", "(", ..._] => true
+        | [_, ...tokens] => has_call(tokens)
+        | [] => false
+        };
+      is_offered(["(", ")"], before, after)
+      && has_call(Order.tokens_of(text_in(after)));
+    },
+    example: (All_at_once, typed_in_order(["use t)(a"])),
+  },
+  {
+    name: "a delimiter of which Tab types the rest",
+    covers: (before, after) =>
+      List.exists(Order.tokens_in(Zipper.unselect_and_zip(before)), ~f=part =>
+        offered([part], before, after) < 0
+        && List.exists(Reading.later_delimiters, ~f=whole =>
+             String.is_prefix(whole, ~prefix=part)
+             && is_offered([whole], before, after)
+           )
+      ),
+    example: {
+      let typed = typed_in_order(["(case 1 e", ")", " B)"]);
+      (
+        Tab,
+        {
+          ...typed,
+          edits: typed.edits @ [Remove(Delete, [1])],
+        },
+      );
+    },
   },
 ];
-
-type gesture =
-  | All_at_once
-  | Tab;
-
-let accept = (gesture, z) =>
-  switch (gesture) {
-  | All_at_once => accept_all(z)
-  /* `tab_over_a_selection` is why nothing is selected. */
-  | Tab => accept_by_tab(Zipper.unselect(z))
-  };
 
 /* While a text is unfinished, what runs is the text with all filled in that
    completion offers. Accepting that leaves the program that was running. */
@@ -1394,22 +1436,29 @@ let accepted_offers = (~quick, ~count, name, gesture) => {
   );
 };
 
-let still_wrong = ({ name, example, _ }) =>
-  Alcotest.test_case("accepted otherwise than it ran: " ++ name, `Quick, () =>
-    switch (List.last_exn(List.last_exn(stages(example)).steps)) {
-    | { z, _ } =>
-      switch (accepted_is_running(~accept=accept(All_at_once), z)) {
-      | Another(_) => ()
+let still_wrong = ({ name, covers, example: (gesture, history) }) =>
+  Alcotest.test_case(
+    "accepted otherwise than it ran: " ++ name,
+    `Quick,
+    () => {
+      let { z, _ } = List.last_exn(List.last_exn(stages(history)).steps);
+      switch (accepted_is_running(~accept=accept(gesture), z)) {
+      | Another(_) =>
+        Alcotest.(check(bool))(
+          "is of its kind",
+          true,
+          covers(z, accept(gesture, z)),
+        )
       | Same
       | Not_finished =>
         Alcotest.fail("it is repaired: strike it from wrong_offers")
-      }
-    }
+      };
+    },
   );
 
 /* --- Examples --- */
 
-/* `type_("a ( b")` is a history of the words between the bars. */
+/* The words between the bars */
 let of_bars = (text): list(string) => String.split(text, ~on='|');
 
 /* The brackets, words 1 and 3, are deleted in either order. Before the whole
@@ -1568,6 +1617,23 @@ let words_left_apart =
     },
   );
 
+/* One text is two programs, by whether it is pasted or typed: to be repaired; then
+   this fails and goes. */
+let typed_or_pasted = text =>
+  Alcotest.test_case(
+    "typed, not what is pasted: " ++ text,
+    `Quick,
+    () => {
+      let program = Option.value_exn(program_of(text));
+      let entered = entry => Order.enter(entry, Zipper.init(), text);
+      Alcotest.(check(pair(bool, bool)))(
+        "pasted and typed are what the file parser reads",
+        (true, false),
+        (holds(program, entered(Pasted)), holds(program, entered(Typed))),
+      );
+    },
+  );
+
 /* In `((a))` a `(` is pasted over `(a`: the brackets around it stay as they are,
    but get another id. To be repaired; then this fails, and `splits_a_form` can
    go. */
@@ -1606,6 +1672,7 @@ let tests = [
     brackets_that_were_there
     @ accepted_examples
     @ List.map(~f=still_wrong, wrong_offers)
+    @ List.map(~f=typed_or_pasted, ["1.2...1.2", "{let a = 1 in 2}"])
     @ [
       tab_over_a_selection,
       id_in_use_twice,

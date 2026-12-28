@@ -1,8 +1,9 @@
 # Finished texts whose program is another one
 
 From `finish/2888-judge`, on `origin/try/2888-with-2695` at **8f0af62508** (the whole text read after each edit
-of a delimiter). "Program" is what Menhir's parser reads, "editor" the term that the editor holds. 11,700 random
-histories: 20,958 finished states held, 115 hold another program (91 of them kind 1). In progress.
+of a delimiter). "Program" is what Menhir's parser reads, "editor" the term that the editor holds. The first
+search: 11,700 random histories, 20,958 finished states held, 115 another program (91 of them kind 1). Since
+then 6,100 histories of the law, in seeds 1 to 12, 28 to 37 and 42: nothing but these kinds.
 
 All that was found on 14be59b671 ("Old state" below) is repaired, and so are 2,493 cases of a delimiter deleted
 and typed again, or a wrap put on and taken off, on 47 programs.
@@ -22,6 +23,10 @@ and typed again, or a wrap put on and taken off, on 47 programs.
 - 4: held if the `x` is cut, was typed after the rest, or stands directly before the word. The text after the edit is finished, so the
   whole should be read; either the `x` does not count as an edit of a delimiter, or the `let` keeps its form.
 
+- **Pasted, `1.2...1.2` is the extension of two numbers and `{let a = 1 in 2}` has a `let` expression; typed key by
+  key, the first is another term and the second a module's item with an `in` left over.** On dev too. One text,
+  two programs, by how it was entered.
+
 ## 5. Completion: another program after accepting than the one that ran
 
 | Text | Accept | Ran | Runs then | dev |
@@ -34,6 +39,9 @@ and typed again, or a wrap put on and taken off, on 47 programs.
 | `of_prop (a`, `of_alfa_exp fun x`, `of_jdmt val` | all, Tab | the derivation lacks its `end` | it has it | the same |
 | `type t=Int=1 in 1`, `type` deleted | all, Tab | `t = (Int = 1) in 1`, the number | `type t = (Int=1) in 1`, a label | not known |
 | `module M:Int={1} in 1`, `module` deleted | all, Tab | the number 1 in brackets | the module `{1}` | not known |
+
+Rarer: `type{}(a`, `use Intin)(a` (with a `(` offered) ran two things side by side and is an application after
+accepting; `type=Int ipause in`: the `n` that is accepted lands directly before `pause`, so the text has `inpause`.
 
 After the wrap the selection stays, and what Tab types (`CompletionQuery.tab_action`) goes over it.
 
@@ -48,6 +56,24 @@ Type `/`, wrap it in `{}`, delete both, undo twice, type `(1` after it, delete t
 Cause: `Destruct.capture` stores the id of the deleted tile in `Grout.grout_cache`, for the next hole that is made.
 Undo brings the tile back and leaves the id stored, so the next hole gets an id that is in use, and the two are
 then taken for shards of one tile. Clearing the stored id at an undo (or at the end of each action) repairs it.
+
+## 7. Ids
+
+In `((a))`, select `(a` and paste or type `(`: `(())`, and the outer brackets, the same before and after, have
+another id. So when what is replaced or wrapped has one half of a form (3 in 7,000 edited programs). Other forms
+that are the same before and after an edit kept their id in all.
+
+## 8. What the parsers disagree on by themselves
+
+21,000 texts of random programs, not edited: 11,539 the same, 106 not, 8,097 refused by the file parser though typed
+they are finished, 1,258 finished for neither.
+
+- 95: a comma after `in`. `(let x=a in a, b)` is a pair for the file parser and `let x=a in (a, b)` if typed, or
+  pasted. The same with `use`, `type`, `hide`, `eval` and `debug`.
+- 7: `...` beside an annotation (`-a:Int ... 1`, the file parser takes `-a:Int` first), a number or `_`.
+- 3: a sum that begins with `+` after a `:` in an expression, `a : + A(Int) + B`. 1: `{let a = 1 in 2}`.
+- Refused: derivations (half of them), `hint`, `theorem`, `forall`, a quoted label or `_` as a type or a variable,
+  `?? =` as a label.
 
 # Old state (14be59b671), repaired by 8f0af62508
 
