@@ -2074,7 +2074,13 @@ let rec complete_segment =
         && !has_bare_rule(~sort, seg)) {
       ([], []);
     } else {
-      let parts = partition_segment(~use_indent_heuristic, ~line, seg);
+      let parts =
+        partition_segment(
+          ~use_indent_heuristic,
+          ~keep_trailing_linebreak=Option.is_some(follows),
+          ~line,
+          seg,
+        );
       (parts, member_ends(~line, ~sort, ~follows, seg, parts));
     };
   let bounds = bounds(~follows);

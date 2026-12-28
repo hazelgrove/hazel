@@ -29,11 +29,14 @@ let continuation_line: (list(Tile.t), Segment.t) => bool;
 /* pairs of a subsegment and its incomplete tiles, split by layout after an
    incomplete tile: at a blank line, unless a rule of an unclosed `case`
    follows, and with [use_indent_heuristic] at a
-   line indented at-or-left of it */
+   line indented at-or-left of it. With [keep_trailing_linebreak], a
+   trailing linebreak with nothing after it stays in the partition (used
+   when the segment was already cut before another unit at a blank line). */
 let partition_segment:
   (
     ~use_indent_heuristic: bool=?,
     ~absorb_empty_lines: bool=?,
+    ~keep_trailing_linebreak: bool=?,
     ~line: option(int)=?,
     Segment.t
   ) =>

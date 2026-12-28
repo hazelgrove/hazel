@@ -1885,6 +1885,31 @@ let end_between_lines = () =>
     },
   );
 
+/* The two line breaks of a blank line straddle the closer, even
+   when the member cut has already separated them. */
+let blank_member_line = () => {
+  let root = Sort.Mod;
+  let check_break = (text, expected) => {
+    let source = typed(~root, text);
+    check(list(string), text, [], completion(~root, source));
+    let items = CanonicalCompletion.complete_items(~sort=root, source);
+    check(
+      string,
+      text,
+      expected,
+      Printer.of_segment(~holes="?", items.completed_seg),
+    );
+  };
+  let open_case = "case 1\n| _ => 1";
+  check_break(open_case ++ "\n\nx", open_case ++ "\nend;\nx");
+  check_break(open_case ++ "\nx", open_case ++ "end;\nx");
+  check_break(open_case ++ "\n", open_case ++ "end\n");
+  check_break(
+    "module M = {\n  type T = Int \n\nlet x = 1",
+    "module M = {\n  type T = Int \n};\nlet x = 1",
+  );
+};
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
@@ -1935,5 +1960,6 @@ let tests = (
     test_case("end a member once", `Quick, unfinished_beside),
     test_case("several missing separators", `Quick, two_boundaries),
     test_case("a type molds the member below", `Quick, molded_below),
+    test_case("a blank line ends a member", `Quick, blank_member_line),
   ],
 );

@@ -33,11 +33,14 @@ type opener_action =
   | Splice
   | ReplaceJunction
   | ReplaceWitness(Language.IdTagged.IdTag.shard_prefix);
-/* [line]: the level of the segment's first line, when it starts mid-line */
+/* [line] gives the first line's indentation when starting mid-line.
+   [keep_trailing_linebreak] preserves the first half of a blank line
+   when the next member already holds its second half. */
 let partition_segment:
   (
     ~use_indent_heuristic: bool=?,
     ~absorb_empty_lines: bool=?,
+    ~keep_trailing_linebreak: bool=?,
     ~line: option(int)=?,
     Segment.t
   ) =>

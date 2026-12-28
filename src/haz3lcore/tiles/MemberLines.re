@@ -241,6 +241,7 @@ let partition_segment =
     (
       ~use_indent_heuristic=true,
       ~absorb_empty_lines=false,
+      ~keep_trailing_linebreak=false,
       ~line: option(int)=None,
       seg: Segment.t,
     )
@@ -317,7 +318,10 @@ let partition_segment =
 
     /* Heuristic 2: relative indent */
     | [Secondary(w), ...rest]
-        when use_indent_heuristic && Secondary.is_linebreak(w) =>
+        when
+          use_indent_heuristic
+          && Secondary.is_linebreak(w)
+          && !(keep_trailing_linebreak && List.is_empty(rest)) =>
       let spaces_after = count_leading_spaces(rest);
       switch (incomplete_indent) {
       | Some(inc_ind)
