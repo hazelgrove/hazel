@@ -3473,19 +3473,40 @@ let units_of =
             && needs_completion
             && (
               switch (next) {
-              /* an `in` added at a member's end takes the next line as its
-                 body, unless that starts a member (seal) */
+              /* an `in` at a member's end (written or added by completion)
+                 takes the next line as its body unless that starts a member,
+                 so seal inserts no `;` and both lines stay one unit */
               | Some(next) =>
                 let open_tiles = Segment.incomplete_tiles(seg);
+                let ends_with_in_tile =
+                  switch (
+                    Segment.prev_content(
+                      ~skip=
+                        fun
+                        | Piece.Secondary(_)
+                        | Grout({ shape: Concave, _ }) => true
+                        | Grout({ shape: Convex, _ })
+                        | Tile(_)
+                        | Projector(_) => false,
+                      seg,
+                      List.length(seg),
+                    )
+                  ) {
+                  | Some((_, p)) => Segment.is_in_tile(p)
+                  | None => false
+                  };
                 /* Only one tile closes in each part on a pass. While
                    another stays open it can still mold a bracket in
                    the next unfinished member, even across the new ;. */
                 List.length(open_tiles) > 1
                 && damaged(us[j + 1])
                 || !is_member_head(next.head)
-                && List.exists(open_tiles, ~f=t =>
-                     Tile.ends_with_in(t) && !Tile.has_end(Right, t)
-                   );
+                && (
+                  ends_with_in_tile
+                  || List.exists(open_tiles, ~f=t =>
+                       Tile.ends_with_in(t) && !Tile.has_end(Right, t)
+                     )
+                );
               | None => goes_on(us[j + 1])
               }
             )) {

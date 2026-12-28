@@ -1958,6 +1958,31 @@ let remold_exposes_incomplete = () => {
     [],
     completion(~root=Exp, MakeTerm.semantic_source(z2)),
   );
+  let z3 =
+    Test_RoundtripFuzz.load(
+      ~root=Mod,
+      "type T(a) = Either(a, _)(T(a)); let h : a -> T = fun y -> 1; let x : T(Int) = R(L(true)); x",
+    )
+    |> (z => Test_RoundtripFuzz.position(z, 12))
+    |> (
+      z =>
+        List.fold(
+          [
+            Action.Destruct(Local(Left, ByChar)),
+            Select(Resize(Local(Left, ByChar))),
+            Paste("let y = 2 in\ny"),
+          ],
+          ~init=z,
+          ~f=Test_RoundtripFuzz.apply_at(~root=Mod),
+        )
+    );
+  let s3 = MakeTerm.semantic_source(z3);
+  check(
+    list(string),
+    "unsealed trailing in glues next line into same unit",
+    [],
+    completion(~root=Mod, s3),
+  );
 };
 
 let tests = (
