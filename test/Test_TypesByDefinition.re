@@ -995,6 +995,15 @@ let reordered = (~root=Sort.Exp, ~after=(_, _) => (), program, ()) => {
   |> ignore;
 };
 
+/* No answer at a deleted binding may survive in the next map. */
+let remove_binding = () => {
+  let seg = CorpusUtil.seg_of("let a = 1 in 2");
+  let before = step(~root=Exp, CachedStatics.empty, Zipper.unzip(seg));
+  let tail = items(~root=Exp, seg) |> List.tl_exn |> List.concat;
+  let after = step(~root=Exp, before, Zipper.unzip(tail));
+  check(int, "only the literal remains", 1, Id.Map.length(after.info_map));
+};
+
 /* Checking h first changes which fresh name the normal form of T gets. */
 let quantified = (program, ()) => {
   let items = items(~root=Exp, CorpusUtil.seg_of(program));
@@ -1434,6 +1443,7 @@ let tests = (
         "let a = 1; let b = 2; a + b",
       ),
     ),
+    test_case("deleting a binding drops its answers", `Quick, remove_binding),
     test_case("walks retained after type changes", `Slow, retained),
     test_case(
       "every item program changes at Exp",
