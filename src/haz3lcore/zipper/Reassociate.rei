@@ -1,5 +1,6 @@
 type t = ZipperBase.t;
 
+let join_run: (~is_probed: Util.Id.t => bool, Segment.t) => Segment.t;
 /* The code that typing its tokens from left to right makes, still to be settled,
    or None if that leaves something unfinished */
 let read: (~root: Sort.t, Segment.t) => option(Segment.t);

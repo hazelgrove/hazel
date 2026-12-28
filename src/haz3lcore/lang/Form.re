@@ -455,6 +455,17 @@ let tokens_of_run = (run: string): list(Token.t) =>
   Token.to_list(run)
   |> List.fold(~init=[], ~f=(tokens, char) =>
        switch (tokens) {
+       /* The opening bracket of a type application stays whole even
+          when its first character had joined the preceding operator. */
+       | [last, ...before]
+           when
+             String.equal(char, "<")
+             && String.length(last) > 1
+             && String.is_suffix(last, ~suffix="@") => [
+           "@<",
+           String.drop_suffix(last, 1),
+           ...before,
+         ]
        | [last, ...before] when is_potential_token(Token.append(last, char)) => [
            Token.append(last, char),
            ...before,

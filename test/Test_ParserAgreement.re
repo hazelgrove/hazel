@@ -798,6 +798,15 @@ let found = [
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
   (
+    "a saved trigger separates its argument from the preceding keyword",
+    [
+      "let x=1 in^^probe((x))",
+      "type t = Int in^^fold(1)",
+      "eval^^probe(x) in x",
+      "if true then^^probe_table((1))else^^statics((2))",
+    ],
+  ),
+  (
     "an invalid token before an argument or `-`",
     [
       "case 1 | y => ^o^(1) end",

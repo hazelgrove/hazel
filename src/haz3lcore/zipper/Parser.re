@@ -163,6 +163,21 @@ let ended = (~last: string, z: Zipper.t): bool =>
          )
   );
 
+/* On disk a trigger also separates its argument on the left (Lexer.gap_matters).
+   Look ahead before the first caret can join a name, as in `in^^probe((x))`. */
+let starts_trigger = cs =>
+  switch (cs) {
+  | ["^", "^", ...rest] =>
+    switch (List.split_while(rest, ~f=Token.is_wordish)) {
+    | (body, ["(", ..._]) =>
+      let token = "^^" ++ String.concat(body);
+      Token.is_projector_invoke(token)
+      || Triggers.is_refractor_trigger(token);
+    | _ => false
+    }
+  | _ => false
+  };
+
 /* Type the first of `cs`, after `last`, without auto_indent, so that the input
    is reproduced faithfully, with no spaces added. Also what was typed and what is
    left. */
@@ -181,7 +196,11 @@ let type_keys =
       Settle.type_text(
         ~loading,
         ~auto_indent=false,
-        ~apart=ended(~last, z),
+        ~apart=
+          ended(~last, z)
+          || loading
+          && z.caret == Outer
+          && starts_trigger(cs),
         [String.concat(keys)],
         z,
         ~root,
