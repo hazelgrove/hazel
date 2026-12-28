@@ -50,8 +50,14 @@ let same_state = (typed, read) =>
 let reads_as_typed =
     (~loading=false, ~was=?, ~zipper_init=Zipper.init(), ~root, text) => {
   let typed = typed_zipper(~loading, ~was?, ~zipper_init, text, ~root);
+  /* Who asks for the text to be read in a program settles the edit then. */
   let read =
-    Haz3lcore.Parser.to_zipper(~loading, ~was?, ~zipper_init, text, ~root);
+    Haz3lcore.Parser.to_zipper(~loading, ~was?, ~zipper_init, text, ~root)
+    |> Option.map(~f=z =>
+         Option.value_map(was, ~default=z, ~f=was =>
+           Settle.go(~was, z, ~root)
+         )
+       );
   let show =
     Option.value_map(~default="nothing", ~f=z =>
       Sexp.to_string_hum(canonical(z))
@@ -799,10 +805,13 @@ let after_a_cut =
       "if ,\nf ^^fold(a) ",
       "[\nif , ,\n:\n^^probe(f(x)) ^^fold()  ",
       "fun=\nrec ;\n^w^ ^^fold(a) ",
+      /* So does the `in` that makes a member an expression. */
+      "{ let = = = 1 in x + $A } ",
+      "{ let a = b = c = 1 in x; 2 in",
+      "{ let a = 1 + 2 + 3 in x }",
     ],
     ~f=text =>
-    Alcotest.test_case(
-      "an invocation closes after a cut, " ++ text, `Quick, () =>
+    Alcotest.test_case("a cut is taken back, " ++ text, `Quick, () =>
       Alcotest.(check(bool))(
         text,
         true,
