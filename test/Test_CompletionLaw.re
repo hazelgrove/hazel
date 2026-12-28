@@ -10,32 +10,46 @@ let segment = z => Zipper.clear_buffer(z) |> Zipper.unselect_and_zip;
 
 /* Keep comments, strings and the source of folded code. Empty brackets
    can become a single token when the second bracket arrives. */
-let words = seg =>
-  Test_CompletionScoreboard.tokens(~include_comments_and_projectors=true, seg)
-  |> List.concat_map(~f=t =>
+let source_words = seg =>
+  Test_CompletionScoreboard.tokens_with_ids(
+    ~include_comments_and_projectors=true,
+    seg,
+  )
+  |> List.concat_map(~f=((id, t) as source) =>
        Token.is_empty_tuple(t)
        || Token.is_empty_list(t)
        || Token.is_empty_module(t)
-         ? Token.to_list(t) : [t]
+         ? List.map(Token.to_list(t), ~f=c => (id, c)) : [source]
      );
 
-/* Inserting a suffix may extend a token only into a delimiter the
-   preview actually offers for that prefix. */
-let keeps = (offers, before, after) => {
-  let extends = (x, y) =>
+let words = seg => List.map(source_words(seg), ~f=snd);
+
+/* Several delimiters can share an insertion point. Each typed prefix
+   names its own source token, even if another word has the same text. */
+let keeps = (plan: CanonicalCompletion.completion_result, before, after) => {
+  let names = (id, (tile, shard)) =>
+    List.exists(plan.shard_records, ~f=(r: CanonicalCompletion.shard_record) =>
+      Util.Id.equal(r.tile_id, tile)
+      && List.exists(r.prefixes, ~f=(p: Language.IdTagged.IdTag.shard_prefix) =>
+           p.shard == shard && Util.Id.equal(p.token_id, id)
+         )
+    );
+  let extends = (id, x, y) =>
     String.is_prefix(y, ~prefix=x)
-    && List.exists(offers, ~f=(ins: CanonicalCompletion.insertion) =>
+    && List.exists(plan.insertions, ~f=(ins: CanonicalCompletion.insertion) =>
          List.exists(
            ins.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
-           d.text == y && d.typed_len == Some(String.length(x))
+           d.text == y
+           && d.typed_len == Some(String.length(x))
+           && Option.exists(d.of_shard, ~f=names(id))
          )
        );
   let rec go = (before, after) =>
     switch (before, after) {
     | ([], _) => true
     | ([_, ..._], []) => false
-    | ([x, ...xs], [y, ...ys]) =>
-      go(x == y || extends(x, y) ? xs : before, ys)
+    | ([(id, x), ...xs], [y, ...ys]) =>
+      go(x == y || extends(id, x, y) ? xs : before, ys)
     };
   go(before, after);
 };
@@ -85,9 +99,9 @@ let check_accept = (z, key, after) => {
       ),
     );
   let preserve = () => {
-    let original = words(seg);
-    if (!keeps(plan.insertions, original, observed)) {
-      fail(show_key(key), original);
+    let original = source_words(seg);
+    if (!keeps(plan, original, observed)) {
+      fail(show_key(key), List.map(original, ~f=snd));
     };
   };
   switch (key) {
@@ -216,10 +230,34 @@ let projector =
     },
   );
 
+let repeated_prefix =
+  Alcotest.test_case(
+    "Only the i named by the offer may become in",
+    `Quick,
+    () => {
+      let seg = segment(Test_CompletionScoreboard.build("let i = 1 i 2"));
+      let plan = CanonicalCompletion.for_editor(seg);
+      let check = (binder, delimiter, expected) =>
+        Alcotest.(check(bool))(
+          "let " ++ binder ++ " = 1 " ++ delimiter ++ " 2",
+          expected,
+          keeps(
+            plan,
+            source_words(seg),
+            ["let", binder, "=", "1", delimiter, "2"],
+          ),
+        );
+      check("i", "in", true);
+      check("in", "i", false);
+      check("in", "in", false);
+    },
+  );
+
 let tests = (
   "Completion Law",
   [
     projector,
+    repeated_prefix,
     ...law(
          ~cases,
          ~start,

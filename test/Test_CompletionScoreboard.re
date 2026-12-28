@@ -49,19 +49,19 @@ let build = (text: string): Zipper.t =>
   };
 
 /* Token stream, whitespace/grout-insensitive, shards in place. */
-let rec tokens =
+let rec tokens_with_ids =
         (~include_comments_and_projectors=false, seg: Segment.t)
-        : list(string) =>
+        : list((Id.t, string)) =>
   List.concat_map(
     ~f=
       (p: Piece.t) =>
         switch (p) {
         | Secondary(w)
             when include_comments_and_projectors && Secondary.is_comment(w) => [
-            Secondary.get_string(w.content),
+            (w.id, Secondary.get_string(w.content)),
           ]
         | Projector(pr) when include_comments_and_projectors =>
-          tokens(
+          tokens_with_ids(
             ~include_comments_and_projectors,
             Triggers.projector_to_invoke(pr),
           )
@@ -72,15 +72,20 @@ let rec tokens =
           let rec interleave = (ls, chs) =>
             switch (ls, chs) {
             | ([], _) => []
-            | ([l, ...ls], []) => [l, ...interleave(ls, [])]
+            | ([l, ...ls], []) => [(t.id, l), ...interleave(ls, [])]
             | ([l, ...ls], [c, ...chs]) =>
-              [l, ...tokens(~include_comments_and_projectors, c)]
+              [
+                (t.id, l),
+                ...tokens_with_ids(~include_comments_and_projectors, c),
+              ]
               @ interleave(ls, chs)
             };
           interleave(Tile.effective_label(t), t.children);
         },
     seg,
   );
+
+let tokens = seg => List.map(tokens_with_ids(seg), ~f=snd);
 
 /* Delimiter-shard targets: every shard of every multi-token tile,
    with the caret point just after its last char */
