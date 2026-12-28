@@ -57,7 +57,11 @@ let type_ = (parts: list(part(Typ.t))): Typ.t => {
   | [_]
   | [_, _, ..._] =>
     Prod(
-      TupleEntry.without_repeated_labels(entries)
+      TupleEntry.take_repeated_labels(entries)
+      |> List.map(~f=entry => {
+           let (taken, _) = TupleEntry.value(entry);
+           Typ.closed_if(Option.is_some(taken), TupleEntry.map(snd, entry));
+         })
       |> Typ.drop_explicit_nonlabel,
     )
     |> Typ.temp

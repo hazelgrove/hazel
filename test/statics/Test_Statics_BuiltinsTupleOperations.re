@@ -462,6 +462,28 @@ module SelectLabels = {
         ),
       )
     ),
+    test_case(
+      "select_labels gives no label where a repeated one is of an unknown type",
+      `Quick,
+      () =>
+      annotated_tree_test(
+        {|select_labels(?, `a`, `a`)|},
+        prod([no_label(unknown(Internal)), no_label(unknown(Internal))]),
+        FIError.Exp.(
+          let repeated =
+            Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
+          ap(
+            Forward,
+            var("select_labels"),
+            tuple([
+              empty_hole(),
+              label_lit(~ann=repeated, "a"),
+              label_lit(~ann=repeated, "a"),
+            ]),
+          )
+        ),
+      )
+    ),
     test_case("select_labels with non-label", `Quick, () =>
       annotated_tree_test(
         {|select_labels((a=1, b=true, c=3), `a`, 3, `c`)|},
