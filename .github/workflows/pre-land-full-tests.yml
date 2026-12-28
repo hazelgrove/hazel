@@ -19,4 +19,4 @@ jobs:
       run-static: false
       run-fast: false
       run-full: true
-      upload-coverage: false
+      upload-coverage: true
