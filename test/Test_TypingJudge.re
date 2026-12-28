@@ -587,12 +587,12 @@ let running = (z: Zipper.t): Exp.t =>
 let accept_all = (z: Zipper.t): Zipper.t =>
   Order.perform(z, ApplyCompletion(All));
 
-/* A guess is final only if accepting it leaves no further offer.
-   Even whole tiles can be missing an enclosing form. */
-let is_unfinished = (z: Zipper.t): bool => {
+/* Even whole tiles can be missing an enclosing form. */
+let offer = (z: Zipper.t): option(Segment.t) => {
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  !Segment.deep_tile_complete(seg)
-  || !List.is_empty(CanonicalCompletion.for_editor(seg).insertions);
+  let guess = CanonicalCompletion.for_editor(seg);
+  Segment.deep_tile_complete(seg) && List.is_empty(guess.insertions)
+    ? None : Some(guess.completed_seg);
 };
 
 /* Tab at the caret, as long as it accepts something */
@@ -621,12 +621,14 @@ type acceptance =
 /* Accepting all that is offered leaves the program that was running: it is the
    term of what is there then, and the one that its text says. */
 let accepted_is_running = (~accept, z: Zipper.t): acceptance => {
-  let unfinished = is_unfinished(z);
-  let accepted = unfinished ? accept(z) : z;
+  let guess = offer(z);
+  let accepted = Option.is_some(guess) ? accept(z) : z;
   let text = saved_text(accepted);
   let typed = lazy(Order.read_whole(text));
-  if (!unfinished
-      || is_unfinished(accepted)
+  /* Both the guess and its acceptance must be complete. Accepting can
+     supply a delimiter that the guess still lacks, or make another offer. */
+  if (!Option.exists(guess, ~f=Segment.deep_tile_complete)
+      || Option.is_some(offer(accepted))
       || !Reading.is_finished(Order.reading(Lazy.force(typed)))) {
     Not_finished;
   } else {
@@ -1562,6 +1564,39 @@ let successive_offers =
     },
   );
 
+/* Offering the outer = turns a signature into a module. Its member
+   still needs an = until accepting lets it take the first half of ==. */
+let incomplete_offer =
+  Alcotest.test_case(
+    "acceptance can finish a definition still open in the guess", `Quick, () =>
+    List.iter(
+      ["let", "module"],
+      ~f=member => {
+        let check = (op, complete) => {
+          let text = "module:a{" ++ member ++ op ++ "}";
+          let z = Order.enter(Typed, Zipper.init(), text);
+          Alcotest.(check(bool))(
+            text,
+            complete,
+            Segment.deep_tile_complete(Option.value_exn(offer(z))),
+          );
+          Alcotest.(check(bool))(
+            "accepted",
+            true,
+            Reading.is_finished(Order.reading(Zipper.zip(accept_all(z)))),
+          );
+          switch (accepted_is_running(~accept=accept_all, z)) {
+          | Same => Alcotest.(check(bool))(text, true, complete)
+          | Not_finished => Alcotest.(check(bool))(text, false, complete)
+          | Another(what) => Alcotest.fail(what)
+          };
+        };
+        check("==", false);
+        check("=", true);
+      },
+    )
+  );
+
 /* The closing bracket offered after the arrow belongs to the type
    application. It cannot extend the arrow of the recursive type. */
 let tab_after_arrow =
@@ -1756,6 +1791,6 @@ let tests = [
         "accepting with Tab leaves the program that ran",
         Tab,
       )
-    @ [member_with_in, paste_before_form, successive_offers],
+    @ [member_with_in, paste_before_form, successive_offers, incomplete_offer],
   ),
 ];
