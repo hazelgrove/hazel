@@ -160,7 +160,7 @@ let gen_chain: QCheck.Gen.t(list(string)) = {
       [first, ...List.map(rest, ~f=((op, e)) => op ++ " " ++ e)],
     );
   };
-  let typ_operands = "A | A | Int | a | ? | ^o^ | A ( Int ) | A ( a = Int ) | + A | + A ( Int ) | + Int | rec t -> t | poly t -> A | abs t , u -> t | poly ( t , u ) -> t ( Int ) | a ( Int , _ ) | ( A ) ( _ ) | A . A ( Int ) | [ Int ] | ( A ) | Void | _ | `a-b` | ( a = Int ) | ( _ = A , ? = B ) | A ( ? = Int ) | [ `a-b` = Int ]";
+  let typ_operands = "A | A | Int | a | ? | ^o^ | A () | + A () | A ( Int ) | A ( a = Int ) | + A | + A ( Int ) | + Int | rec t -> t | poly t -> A | abs t , u -> t | poly ( t , u ) -> t ( Int ) | a ( Int , _ ) | ( A ) ( _ ) | A . A ( Int ) | [ Int ] | ( A ) | Void | _ | `a-b` | ( a = Int ) | ( _ = A , ? = B ) | A ( ? = Int ) | [ `a-b` = Int ]";
   let typ =
     chain(~operands=typ_operands, ~operators="-> | ... | . | + | + | ⧖");
   /* What parentheses hold: entries, labeled or not. */
@@ -519,6 +519,10 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  (
+    "unit arguments and payloads",
+    ["1 : T()", "type S = + A() + B(()) in 1", "1 : M.T()()"],
+  ),
   (
     "a string with a backslash, which is a character like any other",
     [{|"a\nb"|}, {|"a\"|}, {|"\\"|}, {|let s = "a\nb" in s ++ "\"|}],

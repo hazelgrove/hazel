@@ -2083,10 +2083,15 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     | ([(_, (F(f), []))], []) when is_empty_tuple_form(f) =>
       switch (l) {
       | Typ(t) =>
-        ret(TypParamAp(t, {
-          annotation: IdTagged.IdTag.mk_internal([Id.nullary_ap_flag]),
-          term: Prod([]),
-        }))
+        ret(
+          TypParamAp(
+            t,
+            {
+              annotation: IdTagged.IdTag.mk_internal([Id.nullary_ap_flag]),
+              term: Prod([]),
+            },
+          ),
+        )
       | _ => ret(hole(tm))
       }
     /* `T(a)` / `T(a, b)`: type-level application. In a sum,
