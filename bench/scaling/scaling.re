@@ -176,14 +176,43 @@ let known: list(exception_) = {
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
+    /* The source has n² dots. The labels offered at them, and the shape
+       of the product, are shared by all the uses of its name. */
+    hold(
+      2.,
+      Statics,
+      ["mutual entries", "mutual entries at arguments", "nested entries"],
+    ),
+    /* Each dot offers all n fields. The kinds at those dots used to
+       open the recursive type again for every field. */
+    hold(
+      2.,
+      Statics,
+      ["circle of entries", "circle with growing arguments"],
+    ),
+    /* Statics judges the type at each level (Kinding.recursive_body), and there
+       the head of `T.x` goes through every level around it. */
+    hold(3., Statics, ["nested mistakes"]),
   ]);
 };
 
 /* Families of which only the statics is measured. The fast parser reads no
    expression in a type, so each program is typed in a character at a time,
    which takes far longer than what is measured; and it is statics alone that
-   goes into a type hole. */
-let statics_only = ["nested type holes", "nested proof types with types"];
+   goes into a type hole. And those that are one type, and a use of it. */
+let statics_only = [
+  "nested type holes",
+  "nested proof types with types",
+  "doubled entries",
+  "doubled entries, of a hole",
+  "doubled entries, of a variable",
+  "mutual entries",
+  "mutual entries at arguments",
+  "nested entries",
+  "circle of entries",
+  "circle with growing arguments",
+  "nested mistakes",
+];
 
 /* Families of which only the evaluation is measured: their text is as long at
    every size, and grows nothing but a value. */
@@ -556,6 +585,82 @@ let caret_work = n => {
   snd(count(() => make(moved, seg)));
 };
 
+let tile = (sort, label, children) =>
+  Piece.mk_tile(Form.classify_label(sort, label), children);
+let token = (sort, token) => tile(sort, [token], []);
+let space = () =>
+  Piece.Secondary(Haz3lcore.Secondary.mk_space(Util.Id.mk()));
+
+let read_work = text => {
+  skip_uncounted();
+  let (result, work) = count(() => Reassociate.read(~root=Exp, text));
+  if (Option.is_some(result)) {
+    failwith("Expected unfinished code");
+  };
+  work;
+};
+
+/* The families all run, so none is unfinished. Here every form waiting for
+   its `=` or `in` used to be inspected for each subsequent token. */
+let open_definitions = n => {
+  let (form, sort) = Form.classify_label(Exp, ["let", "=", "in"]);
+  let definition = _ => [
+    Piece.Tile({
+      id: Util.Id.mk(),
+      form,
+      sort,
+      shards: [0],
+      children: [],
+    }),
+    space(),
+    token(Pat, "a"),
+    space(),
+  ];
+  List.concat(List.init(n, definition));
+};
+
+/* A trailing open bracket measures the read without reassembly. Looking
+   backwards for the definition at every `in` would revisit each inner module. */
+let nested_members = n => {
+  let rec nest = (n, body) =>
+    if (n == 0) {
+      body;
+    } else {
+      let binding =
+        tile(
+          Exp,
+          ["let", "=", "in"],
+          [[space(), token(Pat, "x"), space()], [space(), body, space()]],
+        );
+      nest(
+        n - 1,
+        tile(Exp, ["{", "}"], [[binding, space(), token(Exp, "x")]]),
+      );
+    };
+  let (form, sort) = Form.classify_label(Exp, ["(", ")"]);
+  let bracket =
+    Piece.Tile({
+      id: Util.Id.mk(),
+      form,
+      sort,
+      shards: [0],
+      children: [],
+    });
+  [nest(n, token(Exp, "1")), space(), token(Exp, "+"), space(), bracket];
+};
+
+let check_read = (name, make, sizes) => {
+  let read = exponent(List.map(n => read_work(make(n)), sizes));
+  if (Option.fold(~none=true, ~some=k => k > 1. +. tolerance, read)) {
+    Printf.eprintf(
+      "Reading %s: work grows like %s\n",
+      name,
+      show_exponent(read),
+    );
+    exit(1);
+  };
+};
+
 /* Checks the check: if V8 stopped counting loops, say, every stage would
    look cheap and nothing would ever fail; and a stale entry would go unseen if
    its rule were wrong. */
@@ -671,6 +776,12 @@ let () =
       );
       exit(1);
     };
+    check_read(
+      "unfinished definitions",
+      open_definitions,
+      [512, 1024, 2048],
+    );
+    check_read("nested module expressions", nested_members, [128, 256, 512]);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)
