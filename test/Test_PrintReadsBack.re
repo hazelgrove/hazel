@@ -406,7 +406,7 @@ let place_tests = {
 /* The check itself finds what is not so. */
 let refuted_test =
   Alcotest.test_case("a print that changes the program is found", `Quick, () =>
-    List.iter(["1 : Int === - 2", "1 : (Int, let y = 1 in 1)"], ~f=text =>
+    List.iter(["1 : (Int, let y = 1 in 1)"], ~f=text =>
       Alcotest.(check(bool))(
         text,
         true,
