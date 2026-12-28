@@ -12,7 +12,8 @@ let next_input:
       Zipper.t,
       [
         | `Plain(string)
-        | `ProtectHoles(string)
+        /* Text through the delimiter, then the preview's trailing space. */
+        | `ProtectHoles(string, string)
       ],
     ),
   );

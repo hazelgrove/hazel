@@ -730,7 +730,7 @@ let act =
     | Some((z, `Plain(text))) =>
       Settle.type_text(Token.to_list(text), z, ~root)
       |> return(Cant_put_down)
-    | Some((z, `ProtectHoles(text))) =>
+    | Some((z, `ProtectHoles(text, after))) =>
       /* Parse the short completion with its leading hole as a marker TILE:
          ordinary regrouting would move an implicit hole ahead of the user's
          spaces. Restore protected holes and the new marker after all shards
@@ -767,16 +767,24 @@ let act =
           siblings: (protect(l), protect_right ? protect(r) : r),
         },
       };
-      /* A projector takes its syntax when it opens. Let Perform.settle
-         open it only after the markers are holes again. */
-      Settle.type_text(
-        ~auto_indent=false,
-        ~defer_triggers=true,
-        Token.to_list(text),
-        Settle.step(~was=z, protected_z, ~root),
-        ~root,
-      )
-      |> Option.map(~f=restore)
+      let type_part = (text, z) =>
+        Settle.type_text(
+          ~auto_indent=false,
+          ~defer_triggers=true,
+          Token.to_list(text),
+          z,
+          ~root,
+        );
+      /* A trigger reads the syntax immediately left of the caret.
+         Restore the holes before it runs, and let it see the delimiter
+         before typing any padding that would hide it. Without padding
+         Perform.settle already runs the trigger at the delimiter. */
+      type_part(text, Settle.step(~was=z, protected_z, ~root))
+      |> Option.bind(~f=z => {
+           let z = restore(z);
+           after == ""
+             ? Some(z) : type_part(after, Settle.trigger(z, ~root));
+         })
       |> return(Cant_put_down);
     }
   | ApplyCompletion(All) => ok(Materialize.all(z, ~root))

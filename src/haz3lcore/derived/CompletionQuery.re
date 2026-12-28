@@ -321,9 +321,9 @@ let next_input = z => {
     | Some(n) => `Plain(String.drop_prefix(d.text, n))
     | None =>
       let (before, after) = padding(z, d);
-      let text = before ++ d.text ++ after;
+      let text = before ++ d.text;
       fuses_empty(fst(z.relatives.siblings), d.text)
-        ? `Plain(text) : `ProtectHoles(text);
+        ? `Plain(text ++ after) : `ProtectHoles((text, after));
     };
   (z, input);
 };

@@ -81,14 +81,23 @@ let insert_at = (key, before: Field.t, offered, after) => {
   };
 };
 
+let invocations = seg =>
+  List.count(Test_CompletionScoreboard.tokens(seg), ~f=t =>
+    Token.is_projector_invoke(t) || Triggers.is_refractor_trigger(t)
+  );
+
+let describe_call = z =>
+  Printf.sprintf(
+    "%s (%d written calls, %d manual probes)",
+    display(read(z)),
+    invocations(segment(z)),
+    List.length(z.refractors.manuals),
+  );
+
 /* Finishing an invocation can replace the call with a projector or pin
    a probe to its argument. Ask what typing the offer at the focus does.
    Count only written invocations, never the source of an open projector. */
-let typed_call = (model, seg, offered) => {
-  let invocations = seg =>
-    List.count(Test_CompletionScoreboard.tokens(seg), ~f=t =>
-      Token.is_projector_invoke(t) || Triggers.is_refractor_trigger(t)
-    );
+let typed_call = (~put_down, model, seg, offered) => {
   let pending = String.contains(offered, ')') ? invocations(seg) : 0;
   if (pending == 0) {
     None;
@@ -97,8 +106,24 @@ let typed_call = (model, seg, offered) => {
     let from =
       Selection.is_empty(zipper(model).selection)
         ? model : press(model, Edit(Unselect));
-    let typed =
-      List.fold(type_keys(offered), ~init=from, ~f=press) |> zipper;
+    /* Without a chip, putting down a missing delimiter leaves the
+       caret before any separator required by the next token. */
+    let rec separates = rs =>
+      switch (Relatives.pop(Right, rs)) {
+      | Some((p, rest)) when Piece.is_gap(p) => separates(rest)
+      | Some((Tile(t), _)) =>
+        SpaceNormalize.needs_space(
+          ~sort_next=t.sort,
+          offered,
+          Tile.token(t, Tile.l_shard(t)),
+        )
+      | _ => false
+      };
+    let keys = type_keys(offered);
+    let keys =
+      put_down && separates(zipper(from).relatives)
+        ? keys @ [Edit(Insert(" ")), left] : keys;
+    let typed = List.fold(keys, ~init=from, ~f=press) |> zipper;
     invocations(segment(typed)) < pending ? Some(typed) : None;
   };
 };
@@ -152,8 +177,8 @@ let check_accept = (model, key, after) => {
     };
   | Tab =>
     let before = read(z);
-    let insert = (name, offered) =>
-      switch (typed_call(model, seg, offered)) {
+    let insert = (~put_down=false, name, offered) =>
+      switch (typed_call(~put_down, model, seg, offered)) {
       | Some(typed) =>
         if (call_result(typed) != call_result(after)) {
           wrong(
@@ -163,8 +188,8 @@ let check_accept = (model, key, after) => {
               "%s, typing %S gives %s\n     got %s",
               display(before),
               offered,
-              Test_Editing.printer(typed),
-              Test_Editing.printer(after),
+              describe_call(typed),
+              describe_call(after),
             ),
           );
         }
@@ -194,15 +219,23 @@ let check_accept = (model, key, after) => {
           }
         );
       | Some({ delimiters: [d, ..._], _ }) =>
-        insert(
-          "chip",
-          String.drop_prefix(d.text, Option.value(d.typed_len, ~default=0)),
-        )
+        /* Type the preview's trailing space too. A leading hole is a
+           placeholder, never a character to type into the call. */
+        let offered =
+          switch (d.typed_len) {
+          | Some(n) => String.drop_prefix(d.text, n)
+          | None => d.text ++ snd(CompletionQuery.padding(z, d))
+          };
+        insert("chip", offered);
       | None
       | Some({ delimiters: [], _ }) =>
         if (Zipper.can_put_down(z)) {
           let t = Option.value_exn(Zipper.missing_shards_hd(z));
-          insert("put down", Tile.token(t, Tile.l_shard(t)));
+          insert(
+            ~put_down=true,
+            "put down",
+            Tile.token(t, Tile.l_shard(t)),
+          );
         } else {
           /* Moving to the next problem is not an edit. */
           insert("move", "");
@@ -258,7 +291,33 @@ let scenarios = {
   @ (first ? [Tab, Undo, all, Undo, Redo] : [all, Undo, Tab, Undo, Redo]);
 };
 
-let cases = QCheck.Gen.oneof_weighted([(2, scenarios), (1, histories)]);
+let call_before = (~paste, prefix, call, suffix) => {
+  let left = prefix ++ call;
+  let text = left ++ suffix;
+  let enter = paste ? [Edit(Paste(text))] : type_keys(text);
+  enter @ [click(at(String.length(left)))];
+};
+
+let calls = {
+  open QCheck.Gen;
+  let* name = oneof_list(["^^fold(", "^^probe(", "^^probe_table("]);
+  let* arg = oneof_list(["1", "x", "1 + 2", "(1)"]);
+  let* (prefix, suffix) =
+    oneof_list([
+      ("if ", " then 2 else 3"),
+      ("case ", "| _ => 3 end"),
+      ("case x | ", "=> 1 end"),
+      ("", "+ 2"),
+      ("[", "]"),
+    ]);
+  let* space = oneof_list(["", " "]);
+  let+ paste = bool;
+  call_before(~paste, prefix, name ++ arg, space ++ suffix)
+  @ [Tab, Undo, Redo];
+};
+
+let cases =
+  QCheck.Gen.oneof_weighted([(4, scenarios), (2, histories), (1, calls)]);
 
 let close_call = (keys, check) =>
   run(
@@ -277,23 +336,28 @@ let projector =
   Alcotest.test_case(
     "A fold opened by Tab has the same code and holes as a typed close",
     `Quick,
-    () =>
-    List.iter(
-      [
-        type_keys("^^fold(1 + 2"),
-        type_keys("^^fold(+"),
-        [Edit(Paste("^^fold(1 +"))],
-        type_keys("^^fold(¿+"),
-      ],
-      ~f=keys =>
-      close_call(keys, (_, z) =>
-        Alcotest.(check(bool))(
-          "folded",
-          true,
-          Option.is_some(Test_TypingOrder.fold_of(z)),
-        )
-      )
-    )
+    () => {
+      let close = (~folded=true, keys) =>
+        close_call(keys, (_, z) =>
+          Alcotest.(check(bool))(
+            "folded",
+            folded,
+            Option.is_some(Test_TypingOrder.fold_of(z)),
+          )
+        );
+      close(type_keys("^^fold(1 + 2"));
+      close(type_keys("^^fold(+"));
+      close([Edit(Paste("^^fold(1 +"))]);
+      close(type_keys("^^fold(¿+"));
+      close(call_before(~paste=true, "case ", "^^fold(1", "| _ => 3 end"));
+      /* An existing space stays on its own side of the close. As when
+         typing, a fold declines an argument with trailing whitespace. */
+      close(call_before(~paste=false, "if ", "^^fold(1", " then 2 else 3"));
+      close(
+        ~folded=false,
+        call_before(~paste=true, "if ", "^^fold(1 ", "then 2 else 3"),
+      );
+    },
   );
 
 let repeated_prefix =
@@ -333,6 +397,9 @@ let probe =
           )
         );
       close(type_keys("^^probe(1 + 2"));
+      close(call_before(~paste=false, "case x | ", "^^probe(1", "=> 1 end"));
+      close(call_before(~paste=true, "", "^^probe(1", "=> 2"));
+      close(call_before(~paste=true, "if ", "^^probe(1 ", "then 2 else 3"));
       close([Edit(Paste("^^probe_table(dx"))]);
       /* Cutting a probed fragment puts its invocation on the clipboard. */
       let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
