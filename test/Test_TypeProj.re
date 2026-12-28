@@ -75,6 +75,7 @@ let shown_on = (~show_implicit_quantifiers, ~on_binder=false, x, code) => {
             !on_binder && String.equal(x, y)
           | InfoPat({ user_term: { term: Var(y), _ }, _ }) =>
             on_binder && String.equal(x, y)
+          /* Only a variable occurrence in the requested role matches. */
           | _ => false,
       )
     );
@@ -207,15 +208,19 @@ let at_cursor = (~globals, read, info) => {
           ) => [
             read(self),
           ]
+        /* Every other layout shows all type boxes as rendered. */
         | _ => List.map(boxes, ~f=read)
         }
+      /* Statuses without a type colon, hole, or deferral carry no term type. */
       | _ => []
       };
+    /* A status bar entry must be an Element node. */
     | _ => fail("missing inspector status")
     };
   switch (bar) {
   | Element({ children: [Element({ children: [_, first, ..._], _ })], _ }) =>
     status(first)
+  /* Any other outer DOM shape means the inspector did not render. */
   | _ => fail("missing inspector")
   };
 };
@@ -228,6 +233,7 @@ let readings_match = (~globals, read, info) => {
         H.inner_text(mode),
         read(cell),
       )
+    /* Only the mode followed by its type cell is a valid projector reading. */
     | _ => fail("missing projector type")
     };
   let check_reading = (model, inspected) => {
@@ -298,7 +304,15 @@ let readings_match = (~globals, read, info) => {
         pair(inspect(~together, syn_ty), inspect(~together, ana));
       };
     }
-  | _ => true
+  /* Type projectors only render types for expressions and patterns. */
+  | InfoDrv(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => true
   };
 };
 
@@ -413,12 +427,14 @@ let projector_shows_what_the_inspector_shows = ((reveal, program)) => {
     fun
     | InfoExp({ cls: Exp(EmptyHole), _ })
     | InfoPat({ cls: Pat(EmptyHole), _ }) => true
+    /* Only expression and pattern empty holes satisfy the holes aim. */
     | _ => false,
   );
   count(
     aliases,
     fun
     | InfoExp({ cls: Exp(TyAlias), _ }) => true
+    /* Only type-alias expressions satisfy the aliases aim. */
     | _ => false,
   );
   if (Test_ImplicitQuantificationLaws.inserts(elab)) {
@@ -518,6 +534,7 @@ let compared_readings_match = code => {
   (
     switch (inspected) {
     | [a, b] => !String.equal(a, b) && equal(projected) && equal(sidebar)
+    /* Any count other than the two compared types fails the law. */
     | _ => false
     }
   )
@@ -614,6 +631,7 @@ let sampled_readings =
       let (id, samples) =
         switch (Id.Map.to_alist(probes)) {
         | [(id, [_] as samples)] => (id, samples)
+        /* Each generated program has one probe evaluated once. */
         | _ => fail("expected a single probe with one sample")
         };
       let info = Statics.Map.lookup(id, statics) |> Option.value_exn;
@@ -723,6 +741,7 @@ let tests = (
               ~f=
                 fun
                 | InfoPat({ cls: Pat(Asc), _ }) => true
+                /* Only the ascribed pattern matches. */
                 | _ => false,
             )
           );
@@ -745,6 +764,7 @@ let tests = (
               ~f=
                 fun
                 | InfoExp({ cls: Exp(Constructor), _ }) => true
+                /* Only the constructor expression matches. */
                 | _ => false,
             )
           );
@@ -825,6 +845,7 @@ let tests = (
                   fun
                   | InfoExp({ cls: Exp(Constructor), _ })
                   | InfoPat({ cls: Pat(Constructor), _ }) => true
+                  /* Only constructor expressions and patterns match. */
                   | _ => false,
               )
             );
