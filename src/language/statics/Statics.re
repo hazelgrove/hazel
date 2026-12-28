@@ -210,9 +210,8 @@ type let_binding = {
   /* The scope as it is where the pattern is bound at another type. */
   ctx_scope_at: Typ.t => Ctx.t,
   is_rec: bool,
-  /* Whether the definition was checked against what a signature around it
-     expects. */
-  is_checked: bool,
+  /* What the enclosing signature checked on this binding. */
+  checked_at: option(Typ.t),
   /* The type the pattern is ascribed, its open parts the definition's as it is
      written: one with an error has the type expected of it otherwise. */
   own_ty: Typ.t,
@@ -1110,6 +1109,7 @@ and uexp_to_info_map_core =
         ~ctx,
         ~ancestors=ancestors_inclusive,
         ~expectation: option(ModuleHelpers.pat_expectation)=None,
+        ~signature=expectation,
         ~settling=settling,
         p: Pat.t,
         def: Exp.t,
@@ -1260,8 +1260,13 @@ and uexp_to_info_map_core =
       | _ => Some(expected)
       };
     };
-    let ana_pat =
-      Option.bind(ana_pat, ~f=for_binding(p, Some(def), p_syn_ty));
+    let check_at = for_binding(p, Some(def), p_syn_ty);
+    let ana_pat = Option.bind(ana_pat, ~f=check_at);
+    /* A trial can leave a disputed type open in the expectation. The
+       signature still tells us which values differ for the next items. */
+    let checked_at =
+      phys_equal(signature, expectation)
+        ? ana_pat : Option.bind(signature, ~f=e => check_at(e.ty));
     let def_ana =
       switch (ana_pat) {
       | None => p_syn_ty
@@ -1536,7 +1541,7 @@ and uexp_to_info_map_core =
         ctx_scope: ctx_scope_at(ty_p),
         ctx_scope_at,
         is_rec,
-        is_checked: Option.is_some(ana_pat),
+        checked_at,
         own_ty: Typ.match_synswitch(p_syn_ty, def.syn_ty),
       },
       m,
@@ -4245,20 +4250,25 @@ and uexp_to_info_map_core =
           )
           |> ModuleHelpers.expected_pat_type(~ctx, _, p);
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
-        let bind =
-            (
-              ~settling=settling,
-              expectation: option(ModuleHelpers.pat_expectation),
-            ) =>
-          let_binding(~ctx, ~ancestors, ~settling, ~expectation, p, def, m);
         let expectation = expectation_of(expected);
+        let bind = (~settling=settling, against) =>
+          let_binding(
+            ~ctx,
+            ~ancestors,
+            ~settling,
+            ~expectation=against,
+            ~signature=expectation,
+            p,
+            def,
+            m,
+          );
         let (b, m) =
           switch (redefined) {
           | [] => bind(expectation)
           | [_, ..._] =>
-            /* Such a type is marked at its definition, and a member may be meant
-               to be of either. So it is unknown to the member, which is bound
-               at the declared type only if it fits neither. */
+            /* A disputed type is marked at its definition. A value may
+               be meant to be of either type, so check it against the
+               declared one only if it fits neither. */
             let as_ = as_ => expectation_of(expected_with(~as_, redefined));
             let of_either = as_(_ => Unknown(Internal) |> Typ.temp);
             let id = Mod.rep_id(item);
@@ -4272,7 +4282,7 @@ and uexp_to_info_map_core =
               });
             let try_ = found => {
               let (b, m) = bind(~settling=Trying(found), of_either);
-              let checked_ty = Option.some_if(b.is_checked, b.own_ty);
+              let checked_ty = Option.map(b.checked_at, ~f=_ => b.own_ty);
               let fits = fits_either(checked_ty);
               found :=
                 Id.Map.set(
@@ -4283,7 +4293,7 @@ and uexp_to_info_map_core =
                     fits,
                   },
                 );
-              /* One of neither is for the others what it was declared as. */
+              /* A value of neither type exports the declared one. */
               let ctx_scope =
                 switch (expectation) {
                 | Some({ ty, _ }) when !fits => b.ctx_scope_at(ty)
@@ -4317,7 +4327,7 @@ and uexp_to_info_map_core =
           };
         let checked =
           expectation
-          |> Option.filter(~f=_ => b.is_checked)
+          |> Option.filter(~f=_ => Option.is_some(b.checked_at))
           |> Option.value_map(
                ~default=[], ~f=(e: ModuleHelpers.pat_expectation) =>
                List.map(~f=Mod.label(item), e.names)
@@ -4333,7 +4343,56 @@ and uexp_to_info_map_core =
                  )
                )
           );
-        let (c, m) = go_rest(~ctx=b.ctx_scope, ~siblings=with_these, m);
+        /* Only the items after this one see a disputed value as unknown.
+           Compare the member types before the definition settled on its
+           expectation. A tuple's other bindings keep their own types. */
+        let ctx_rest =
+          switch (b.checked_at) {
+          | Some(ty)
+              when
+                !Typ.is_consistent(ctx, ty, b.own_ty)
+                || !Typ.is_consistent(ctx, ty, b.def.syn_ty) =>
+            /* Use the same pattern to pick out each component, without
+               letting its annotations replace the types being compared. */
+            let bare =
+              Pat.map_term(~f_pat=(go, p) => go(Pat.unannotated(p)), b.p);
+            let at = ana => binder_info(~ctx, ~ancestors, ~ana, bare).ctx;
+            let want = at(ty);
+            let own = at(b.own_ty);
+            let value =
+              phys_equal(b.own_ty, b.def.syn_ty) ? own : at(b.def.syn_ty);
+            let differs = name =>
+              switch (Ctx.lookup_var_named(want, name)) {
+              | None => false
+              | Some({ typ, _ }) =>
+                let disagrees = scope =>
+                  Ctx.lookup_var_named(scope, name)
+                  |> Option.exists(~f=(v: Ctx.var_entry) =>
+                       !Typ.is_consistent(ctx, typ, v.typ)
+                     );
+                disagrees(own) || disagrees(value);
+              };
+            List.fold_right(
+              Ctx.added_bindings(b.ctx_scope, ctx).entries,
+              ~init=ctx,
+              ~f=(entry, ctx) =>
+              switch (entry) {
+              | Ctx.VarEntry(v) when differs(v.name) =>
+                Ctx.extend(
+                  ctx,
+                  VarEntry({
+                    ...v,
+                    typ: Unknown(Internal) |> Typ.temp,
+                    stands_for: None,
+                  }),
+                )
+              | _ => Ctx.extend(ctx, entry)
+              }
+            );
+          | Some(_)
+          | None => b.ctx_scope
+          };
+        let (c, m) = go_rest(~ctx=ctx_rest, ~siblings=with_these, m);
         let export_uses =
           exported
           |> List.map(~f=((name, _)) =>

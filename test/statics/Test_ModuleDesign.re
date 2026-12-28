@@ -841,6 +841,32 @@ let second_names_left_out = {
      );
 };
 
+/* A value whose type disagrees with the signature is unknown inside
+   the rest of the module. The signature still determines its type outside. */
+let values_that_differ = [
+  line(
+    "a value mismatch is not repeated at a later item",
+    "module M : { let x : Int } = { let x = true; let y : Bool = x } in M",
+    Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+  ),
+  line(
+    "an incorrect annotation is unknown to later members and sealed outside",
+    "module M : { let x : Int; let y : Int } = { let x : Bool = true; let y = x } in (M.x : Bool)",
+    Errors([
+      "Bool: Expecting type Int but got inconsistent type Bool",
+      "M.x: Expecting type Bool but got inconsistent type Int",
+    ]),
+  ),
+  line(
+    "a disputed member leaves its tuple sibling known",
+    "module M : { let x : Int; let z : Int } = { let (x, z) = (true, 42); let y : Bool = x; let w : Bool = z } in M",
+    Errors([
+      "true: Expecting type Int but got inconsistent type Bool",
+      "z: Expecting type Bool but got inconsistent type Int",
+    ]),
+  ),
+];
+
 /* A type that the module defines otherwise than its signature is marked once, at
    its definition. The members after it may be of either type, and only one that
    is of neither is marked too. */
@@ -875,6 +901,11 @@ let type_members_that_differ = {
     (
       "a value of the module's type",
       m("let y = true"),
+      Errors([differs("Int")]),
+    ),
+    (
+      "a value of the module's type used at the signature's type",
+      m("let y = true; let z : Int = y"),
       Errors([differs("Int")]),
     ),
     (
@@ -3498,6 +3529,7 @@ let tests = (
   @ second_names_shown
   @ names_left_out
   @ second_names_left_out
+  @ values_that_differ
   @ type_members_that_differ
   @ wide_literals
   @ wide_modules
