@@ -750,9 +750,21 @@ let gen_shadowing = (~quick): Gen.t(string) => {
    out a part (`if`, `case`, `&&`). With `stuck` also what never gets a value:
    holes, unbound names, divisions by zero and a cast that fails. Every
    expression is an Int. */
-let gen_program = (~stuck: bool): Gen.t(string) => {
+let gen_program =
+    (
+      ~stuck: bool,
+      ~max_fuel,
+      ~needs: [
+         | `Any
+         | `Function
+         | `Literal
+       ],
+    )
+    : Gen.t(string) => {
   let sp = Printf.sprintf;
   rs => {
+    let body_present = ref(false);
+    let literal_present = ref(false);
     let names = ref(0);
     let fresh = prefix => {
       incr(names);
@@ -762,7 +774,13 @@ let gen_program = (~stuck: bool): Gen.t(string) => {
     let rec exp = (scope, fuel) => {
       let part = () => exp(scope, fuel / 2);
       let rest = scope => exp(scope, fuel - 1);
-      let leaf = () => Gen.oneof_list(["1", "2", ...scope @ scope], rs);
+      let leaf = () => {
+        let x = Gen.oneof_list(["1", "2", ...scope @ scope], rs);
+        if (String.equal(x, "2") || String.is_suffix(x, ~suffix="(2)")) {
+          literal_present := true;
+        };
+        x;
+      };
       let never = () => Gen.oneof_list(["?", "nope", "(1 / 0)"], rs);
       let case = () => {
         let x = fresh("x");
@@ -810,6 +828,9 @@ let gen_program = (~stuck: bool): Gen.t(string) => {
       let function_ = () => {
         let (f, x) = (fresh("f"), fresh("x"));
         let body = exp([x, ...scope], fuel / 2);
+        if (!String.equal(body, "?")) {
+          body_present := true;
+        };
         (sp("let %s = fun %s -> %s", f, x, body), [f ++ "(2)"]);
       };
       let module_ = () => {
@@ -830,6 +851,16 @@ let gen_program = (~stuck: bool): Gen.t(string) => {
             (2, module_),
           ]);
     };
-    exp([], Gen.int_range(4, 12, rs));
+    /* Keep the draw. Supply only the missing edit target. Fresh names
+       start at 1, so the new binder cannot change what the text reads. */
+    let text = exp([], Gen.int_range(4, max_fuel, rs));
+    switch (needs) {
+    | `Function when ! body_present^ =>
+      sp("let f0 = fun x0 -> x0 + (%s) in\nf0(2)", text)
+    | `Literal when ! literal_present^ => sp("let v0 = 2 in\n%s", text)
+    | `Any
+    | `Function
+    | `Literal => text
+    };
   };
 };

@@ -32,28 +32,37 @@ let waiting = (program, info_map): EvalWorklist.t =>
 let ids = Id.Map.keys;
 let id = testable(Fmt.of_to_string(Id.to_string), Id.equal);
 
-/* Functions, and code over several rows, are not in every program, and three
-   programs can be without any. */
-let law = (~quick=20, ~stuck=true, name, prop) =>
-  QuickAndSlow.law(
-    ~quick,
-    ~count=1500,
-    name,
+let law = (~quick=6, ~stuck=true, ~needs=`Any, ~aims=[], name, prop) => {
+  /* Quick runs reach a real edit on every draw. Keep those small for the
+     half-second budget. The full laws still try 1,500 up to fuel 12. */
+  let cases = max_fuel =>
     QCheck.make(
       ~print=((text, seed)) => Printf.sprintf("%s\n(seed %d)", text, seed),
       QCheck.Gen.(
-        pair(QCheck_Util.gen_program(~stuck), int_bound(1_000_000))
+        pair(
+          QCheck_Util.gen_program(~stuck, ~max_fuel, ~needs),
+          int_bound(1_000_000),
+        )
       ),
-    ),
+    );
+  QuickAndSlow.law(
+    ~quick,
+    ~count=1500,
+    ~aims,
+    ~slow_cases=cases(12),
+    name,
+    cases(4),
     ((text, seed)) => {
       prop(load(text), Random.State.make([|seed|]));
       true;
     },
   );
-
+};
 let eval_in_batches = (~prev=IncrEval.empty, rand, term) =>
   Test_Evaluator_Incremental.eval_in_batches(
-    ~step_budget=20 + Random.State.int(rand, 400),
+    ~step_budget=
+      Random.State.int(rand, 4) == 0
+        ? 1 + Random.State.int(rand, 3) : 20 + Random.State.int(rand, 400),
     ~prev,
     term,
   );
@@ -71,48 +80,76 @@ let held = (batch: EvaluatorState.incr_eval): Id.Set.t => {
   held^;
 };
 
+/* An empty evaluator yield is no evidence of an intermediate display. */
+let check_delivery = (program, rand, ~prev, term) => {
+  let (info_map, batches, finished) = eval_in_batches(~prev, rand, term);
+  let all = waiting(program, info_map);
+  let (_, _, _, cleared) =
+    List.fold(
+      batches,
+      ~init=(IncrEval.empty_outbox, all, all, 0),
+      ~f=((seen, left, expected, cleared), batch) => {
+        let gone = held(batch.completed);
+        let expected =
+          Id.Map.filter_keys(expected, ~f=id => !Id.Set.mem(gone, id));
+        let before = Id.Map.length(left);
+        let left =
+          EvalWorklist.remove_streamed_ids(~finished=seen, batch, left);
+        check(list(id), "what waits", ids(expected), ids(left));
+        (
+          IncrEval.merge_outbox(batch, seen),
+          left,
+          expected,
+          Id.Map.length(left) < before ? cleared + 1 : cleared,
+        );
+      },
+    );
+
+  check(bool, "at least one delivery cleared marks", true, cleared > 0);
+  (finished, cleared);
+};
+
 /* In an evaluation, and in the next one after an edit, each batch leaves the
    ids that waited, less all that its entries hold. This definition costs the
    whole program at each batch. */
-let batches_law =
+let batches_law = {
+  let split =
+    QuickAndSlow.aim(
+      ~minimum=100,
+      "edits with multiple deliveries clearing marks",
+    );
   law(
-    ~quick=3,
+    ~quick=2,
+    ~needs=`Literal,
+    ~aims=[split],
     "each batch leaves what is not finished",
     (program, rand) => {
-      let run = (~prev, term) => {
-        let (info_map, batches, finished) =
-          eval_in_batches(~prev, rand, term);
-        let all = waiting(program, info_map);
-        let _ =
-          List.fold(
-            batches,
-            ~init=(IncrEval.empty_outbox, all, all),
-            ~f=((seen, left, expected), batch) => {
-              let gone = held(batch.completed);
-              let expected =
-                Id.Map.filter_keys(expected, ~f=id => !Id.Set.mem(gone, id));
-              let left =
-                EvalWorklist.remove_streamed_ids(~finished=seen, batch, left);
-              check(list(id), "what waits", ids(expected), ids(left));
-              (IncrEval.merge_outbox(batch, seen), left, expected);
-            },
-          );
-        finished;
+      let (prev, _) =
+        check_delivery(program, rand, ~prev=IncrEval.empty, program.term);
+      let edited =
+        Test_Evaluator_Incremental.replace_int_lit(
+          ~from=2,
+          ~to_=7,
+          program.term,
+        );
+      check(
+        bool,
+        "the literal changed",
+        false,
+        Poly.equal(edited, program.term),
+      );
+
+      let (_, cleared) = check_delivery(program, rand, ~prev, edited);
+      if (cleared > 1) {
+        QuickAndSlow.reach(split);
       };
-      let prev = run(~prev=IncrEval.empty, program.term);
-      Test_Evaluator_Incremental.replace_int_lit(
-        ~from=2,
-        ~to_=7,
-        program.term,
-      )
-      |> run(~prev)
-      |> ignore;
     },
   );
+};
 
 let all_finish_law =
   law(
-    ~quick=13,
+    ~quick=6,
     ~stuck=false,
     "nothing waits when all is finished",
     (program, rand) => {
@@ -135,83 +172,143 @@ let all_finish_law =
 
 /* What is in a function is evaluated where it is called. */
 let function_law =
-  law("what is in a function does not wait by itself", (program, _) => {
-    let f_exp = (continue, e: Exp.t): Exp.t =>
-      switch (e.term) {
-      | Fun(p, body, typ, name) =>
-        let body =
-          IdTagged.fast_copy(Exp.rep_id(body), Exp.fresh(EmptyHole));
-        {
-          ...e,
-          term: Fun(p, body, typ, name),
+  law(
+    ~needs=`Function,
+    "what is in a function does not wait by itself",
+    (program, _) => {
+      let f_exp = (continue, e: Exp.t): Exp.t =>
+        switch (e.term) {
+        | Fun(p, body, typ, name) =>
+          let body =
+            IdTagged.fast_copy(Exp.rep_id(body), Exp.fresh(EmptyHole));
+          {
+            ...e,
+            term: Fun(p, body, typ, name),
+          };
+        /* every other form is kept, and what is in it changed */
+        | _ => continue(e)
         };
-      /* every other form is kept, and what is in it changed */
-      | _ => continue(e)
-      };
-    let waiting = term =>
-      ids(waiting(program, fst(StandaloneProgram.statics_and_elab(term))));
-    check(
-      list(id),
-      "waits as with empty functions",
-      waiting(TermBase.Exp.map_term(~f_exp, program.term)),
-      waiting(program.term),
-    );
-  });
+      let waiting = term =>
+        ids(
+          waiting(program, fst(StandaloneProgram.statics_and_elab(term))),
+        );
+      let erased = TermBase.Exp.map_term(~f_exp, program.term);
+      let before = waiting(program.term);
+      check(
+        bool,
+        "a function body changed",
+        false,
+        Poly.equal(erased, program.term),
+      );
+      check(bool, "something waits", false, List.is_empty(before));
+      check(
+        list(id),
+        "waits as with empty functions",
+        waiting(erased),
+        before,
+      );
+    },
+  );
 
+/* Compare places in source order and check the ids within them too. The
+   order of two ids with exactly the same span is immaterial. */
+let check_inactive = (range, expected, actual) => {
+  let sorted = List.sort(~compare=Id.compare);
+  check(
+    list(id),
+    "inactive ids, including multiplicity",
+    sorted(expected),
+    sorted(actual),
+  );
+  check(
+    list(list(int)),
+    "inactive marks in source order",
+    List.map(expected, ~f=range)
+    |> List.sort(~compare=List.compare(Int.compare)),
+    List.map(actual, ~f=range),
+  );
+};
+
+/* The earliest place is active. All its ids share that one highlight. */
+let check_active = (range, marked, all: Web.Highlight.pending) => {
+  let first =
+    List.map(marked, ~f=range)
+    |> List.min_elt(~compare=List.compare(Int.compare));
+  check(
+    option(list(int)),
+    "first place waits actively",
+    first,
+    Option.map(all.active, ~f=range),
+  );
+  Option.iter(all.active, ~f=active =>
+    check(
+      bool,
+      "active id belongs to waiting code",
+      true,
+      List.mem(marked, active, ~equal=Id.equal),
+    )
+  );
+  let elsewhere = id =>
+    !Option.exists(first, ~f=List.equal(Int.equal, range(id)));
+  check_inactive(range, List.filter(marked, ~f=elsewhere), all.inactive);
+};
+
+/* Restrict both ways of displaying pending code to the visible rows.
+   Scrolling away from the active expression must not activate another. */
+let check_rows = (program, left, first, last) => {
+  let draw = Web.Highlight.pending(~syntax=program.syntax);
+  let visible =
+    Some(
+      Web.Globals.VisibleRows.{
+        first,
+        last,
+      },
+    );
+  let range = id => {
+    let (o, l) = Option.value_exn(place(program, id));
+    [o.row, o.col, l.row, l.col];
+  };
+  let shown = id =>
+    switch (range(id)) {
+    | [from, _, to_, _] =>
+      List.range(first, last, ~stop=`inclusive)
+      |> List.exists(~f=row => from <= row && row <= to_)
+    | _ => fail("missing text range")
+    };
+  let marked =
+    ids(left) |> List.filter(~f=id => Option.is_some(place(program, id)));
+  let all = draw(~visible=None, ~show_active=true, left);
+  check_active(range, marked, all);
+  let on_screen = draw(~visible, ~show_active=true, left);
+  check(
+    pair(option(id), list(id)),
+    Printf.sprintf("rows %d to %d", first, last),
+    (
+      Option.filter(all.active, ~f=shown),
+      List.filter(all.inactive, ~f=shown),
+    ),
+    (on_screen.active, on_screen.inactive),
+  );
+  let plain = draw(~visible, ~show_active=false, left);
+  check(option(id), "no active id when disabled", None, plain.active);
+  check_inactive(range, List.filter(marked, ~f=shown), plain.inactive);
+};
+
+/* Keep arbitrary views, including an empty screen, and also try one row
+   touching the start or the end of an actual mark. */
 let drawn_law =
   law("what is drawn is the waiting code on the rows shown", (program, rand) => {
-    let left =
-      EvalWorklist.pending_ids(program.info_map)
-      |> Id.Map.filter(~f=_ => Random.State.bool(rand));
-    let draw = visible =>
-      Web.Highlight.pending(
-        ~syntax=program.syntax,
-        ~visible,
-        ~show_active=true,
-        left,
-      );
-    let all = draw(None);
-    let range = id => {
-      let (o, l) = Option.value_exn(place(program, id));
-      [o.row, o.col, l.row, l.col];
-    };
-    let ranges = List.map(~f=range);
-    let compare = List.compare(Int.compare);
-    check(
-      list(list(int)),
-      "every place where code waits, in the order of the text",
-      ids(left)
-      |> List.filter(~f=id => Option.is_some(place(program, id)))
-      |> ranges
-      |> List.dedup_and_sort(~compare),
-      ranges(Option.to_list(all.active) @ all.inactive)
-      |> List.remove_consecutive_duplicates(~equal=List.equal(Int.equal)),
-    );
+    let all = EvalWorklist.pending_ids(program.info_map);
+    let left = Id.Map.filter(all, ~f=_ => Random.State.bool(rand));
     let first = Random.State.int(rand, 20);
-    let last = first + Random.State.int(rand, 6);
-    let shown = id =>
-      switch (range(id)) {
-      | [from, _, to_, _] =>
-        List.range(first, last, ~stop=`inclusive)
-        |> List.exists(~f=row => from <= row && row <= to_)
-      | _ => false
-      };
-    let on_screen =
-      draw(
-        Some({
-          first,
-          last,
-        }),
-      );
-    check(
-      pair(option(id), list(id)),
-      Printf.sprintf("rows %d to %d", first, last),
-      (
-        Option.filter(all.active, ~f=shown),
-        List.filter(all.inactive, ~f=shown),
-      ),
-      (on_screen.active, on_screen.inactive),
-    );
+    check_rows(program, left, first, first + Random.State.int(rand, 6));
+    let marks = ids(waiting(program, program.info_map));
+    check(bool, "a mark has a place", false, List.is_empty(marks));
+    let mark =
+      List.nth_exn(marks, Random.State.int(rand, List.length(marks)));
+    let (o, l) = Option.value_exn(place(program, mark));
+    let row = Random.State.bool(rand) ? o.row : l.row;
+    check_rows(program, all, row, row);
   });
 
 /* A form that only stands before the rest of the program does not make all of it

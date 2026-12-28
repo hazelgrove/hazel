@@ -375,6 +375,47 @@ let all_is_walked = (offered: Zipper.t): bool => {
      );
 };
 
+/* Changing leading spaces preserves the selected character of a delimiter,
+   including its end in the middle of an unfinished form. */
+let indent_delimiter = () => {
+  let apply = (z, a) => Option.value_exn(run(~required=true, z, a)) |> snd;
+  let check = (source, keys, d) => {
+    let z = List.fold(keys, ~init=CorpusUtil.typed_zipper(source), ~f=apply);
+    let print = Test_Editing.printer;
+    Alcotest.(check(bool))(
+      "a partial selection",
+      true,
+      Zipper.has_char_selection(z),
+    );
+    let next = apply(z, Action.AdjustIndent(d, Always));
+    Alcotest.(check(option(string)))(
+      "both ends still have their token",
+      None,
+      caret_fault(next),
+    );
+    Alcotest.(check(string))(
+      "same selected character",
+      (Util.Direction.equal(d, Right) ? "  " : "") ++ print(z),
+      print(next),
+    );
+    Alcotest.(check(bool))(
+      "Select All starts afresh",
+      true,
+      all_is_walked(next),
+    );
+  };
+  let start = [Action.Move(Start), Select(Resize(Local(Right, ByChar)))];
+  let last = [
+    Action.Select(Resize(Line(Right))),
+    ApplyCompletion(All),
+    Move(Local(Right, ByChar)),
+    Select(Resize(Local(Left, ByChar))),
+  ];
+  check("let a =", last, Right);
+  check("let a =", start, Left);
+  check("if x then y else z", start, Right);
+};
+
 let select_all_law =
   QuickAndSlow.law(
     /* Computing statics for the real command adds a read. Keep the
@@ -795,6 +836,11 @@ let tests = (
     ),
   ]
   @ [
+    Alcotest.test_case(
+      "indent a selection inside a delimiter",
+      `Quick,
+      indent_delimiter,
+    ),
     Alcotest.test_case("select with a completion", `Quick, select_over_hint),
     Alcotest.test_case("dismiss a TyDi hint on ab", `Quick, () =>
       dismissal(TyDi, "ab")
