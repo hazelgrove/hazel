@@ -1401,16 +1401,11 @@ let leading_witness_tests = [
   ),
 ];
 
-/* Provenance: leading-prefix masks REPRINT the typed prefix token +
-   its junction debris — but with a KNOWN one-space layout gap: the
-   buffer has [tok][grout][sp] while the reprint produces
-   [tok][sp][grout][sp] (the shard-boundary secondary run lands
-   before the re-emitted debris). Strict roundtrip is therefore OPEN
-   for leading-witness states (plans/completion-heuristics.md); these
-   pins surface any movement in either direction. */
+/* Provenance: leading-prefix masks reprint the typed prefix token and
+   its junction debris just as the buffer has them. */
 let leading_witness_roundtrip_tests = [
   Alcotest.test_case(
-    "broken type head: reprint text (KNOWN one-space gap)",
+    "broken type head: reprint text",
     `Quick,
     () => {
       let z =
@@ -1427,8 +1422,8 @@ let leading_witness_roundtrip_tests = [
       check(string_testable, "buffer", "typ~ T = Int in 2", print_seg(seg));
       check(
         string_testable,
-        "reprint (one extra space: OPEN)",
-        "typ ~ T = Int in 2",
+        "reprint",
+        "typ~ T = Int in 2",
         print_seg(seg2),
       );
     },

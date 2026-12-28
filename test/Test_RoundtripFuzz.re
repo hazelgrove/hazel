@@ -431,6 +431,19 @@ let actions_case = (name, actions: list(Action.t)) =>
 let replay_case = (name, ns) =>
   actions_case(name, List.map(~f=action_of, ns));
 
+/* A missing delimiter implies a hole, which is not printed; the whitespace
+   and comments the user typed beside it are. The caret first steps past the
+   empty program's hole, so the text lands between that hole and the closer. */
+let beside_implied_hole = (name, text) =>
+  actions_case(
+    name,
+    [
+      Move(Local(Right, ByChar)),
+      ...String.to_list(text)
+         |> List.map(~f=c => Action.Insert(String.make(1, c))),
+    ],
+  );
+
 /* A text whose characters are typed in the order given by their places in it,
    for what depends on the order. */
 let in_order_case = (name, text, order) =>
@@ -571,6 +584,13 @@ let replay_regressions = (
     replay_case(
       "crossed synthesized delimiters",
       [991440, 65530, 6, 750450, 84640],
+    ),
+    beside_implied_hole("space before an orphan closer", " )"),
+    beside_implied_hole("line before an orphan closer", "\n]"),
+    beside_implied_hole("comment before an orphan closer", "# c #\n)"),
+    replay_case(
+      "prefix witness right after an orphan closer",
+      [20610, 432277, 412340, 177, 0, 34830, 91097, 15, 245648, 17160],
     ),
     /* From fuzz seeds 123 and 208 */
     replay_case(
@@ -955,10 +975,22 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
   );
 };
 
-/* Programs whose term does not say all of their text, or whose print takes
-   parentheses that make it another program:
-   - a signature's items beside other code, `1 : ({ let x = 1; x } && x)`, are a
-     hole that does not print the `{` and the `;`;
+/* Whether there are braces where a type belongs. A module's items in them,
+   `1 : ({ let x = 1; x } && x)`, are a hole that does not print the `{` and the
+   `;`, or that prints parentheses around an item. */
+let rec has_signature = (seg: Segment.t): bool =>
+  List.exists(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile({ form: Compound(ModBody), sort: Typ, _ }) => true
+    | Tile(t) => List.exists(t.children, ~f=has_signature)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    }
+  );
+
+/* Other programs whose term does not say all of their text, or whose print
+   takes parentheses that make it another program:
    - the space in a sum's `A (Int)`;
    - an `=` after an ascription that is not in parentheses takes all before it
      for a type's label, as in `x == y !: fun z -> z : A = 1`. In parentheses,
@@ -982,8 +1014,7 @@ let rec is_exception = (seg: Segment.t): bool => {
     | [_, ...rest] => has_spaced_argument(rest)
     | [] => false
     };
-  has(ModBody, Typ)
-  || has(TypeAsc, Exp)
+  has(TypeAsc, Exp)
   && has(TupleLabeled, Typ)
   || has_spaced_argument(seg)
   || List.exists(seg, ~f=(p: Piece.t) =>
@@ -1073,10 +1104,12 @@ let printed_programs =
       let text = (~concave_holes, seg) =>
         Printer.of_segment(~holes="?", ~concave_holes, ~refractors=[], seg);
       let seg = read(Written.text(program));
-      /* A dropped operand leaves a hole that prints as an explicit one. */
+      /* A dropped operand leaves a hole that prints as an explicit one.
+         Unfinished programs have the laws of Unfinished. */
       QCheck.assume(
         Segment.deep_tile_complete(seg)
         && !has_implied_operand(seg)
+        && !has_signature(seg)
         && !is_exception(seg),
       );
       let e = term(seg);
@@ -1130,6 +1163,319 @@ let printed_programs =
          );
     },
   );
+
+/* The laws of UnfinishedPrints: the properties are there, the programs here. */
+module Unfinished = {
+  /* Those of [Written], but no projection: where code is read as a name, its `.`
+     goes to what stands before (known_changes). */
+  let atoms = (sort: Sort.t): array(string) =>
+    Array.filter(Written.atoms(sort), ~f=atom =>
+      !(Sort.equal(sort, Exp) && String.is_prefix(atom, ~prefix="x."))
+    );
+
+  /* One of the forms of [Written] up to some delimiter and perhaps without one
+     in the middle, with its operands: names and numbers, two of them with an
+     operator, or, [depth] deep, such forms again.
+     A module has names and numbers only. Neither it nor a `case` is drawn
+     without one in the middle: IncompleteLayout has some, and known_changes
+     what goes wrong there. */
+  let rec form = (depth: int): QCheck.Gen.t(string) => {
+    open QCheck.Gen;
+    let* (delims, sorts) =
+      oneof_array(Array.append(Written.closed(Exp), Written.prefix(Exp)));
+    let starts = prefix => String.is_prefix(List.hd_exn(delims), ~prefix);
+    let depth = starts("{") ? 0 : depth;
+    let* last = int_bound(List.length(delims) - 1);
+    let* missing =
+      starts("{") || starts("case") || last < 2
+        ? return(None)
+        : oneof_weighted([
+            (2, return(None)),
+            (1, map(Option.some, int_range(1, last - 1))),
+          ]);
+    let closes = last > 0 && last >= List.length(sorts);
+    let* ends = oneof_weighted([(3, return(closes)), (1, bool)]);
+    let+ words =
+      flatten_list(
+        List.map(
+          List.range(0, last + 1),
+          ~f=i => {
+            let delim =
+              Option.exists(missing, ~f=Int.equal(i))
+                ? [] : [List.nth_exn(delims, i)];
+            /* after the last delimiter, an expression */
+            let sort = Option.value(List.nth(sorts, i), ~default=Sort.Exp);
+            i == last && ends
+              ? return(delim) : map(x => delim @ [x], operand(sort, depth));
+          },
+        ),
+      );
+    String.concat(~sep=" ", List.concat(words));
+  }
+  and operand = (sort: Sort.t, depth: int): QCheck.Gen.t(string) => {
+    open QCheck.Gen;
+    let atom = oneof_array(atoms(sort));
+    switch (sort) {
+    | Exp when depth > 0 =>
+      let infix = oneof_list([" + ", " * ", ", "]);
+      oneof_weighted([
+        (3, atom),
+        (1, map3((l, op, r) => l ++ op ++ r, atom, infix, atom)),
+        (2, form(depth - 1)),
+      ]);
+    /* patterns and types are names here */
+    | _ => atom
+    };
+  };
+
+  let line_break = QCheck.Gen.oneof_list(["\n", "\n\n"]);
+
+  /* An unfinished form, and below it up to two more, or expressions. */
+  let lacks_end = {
+    open QCheck.Gen;
+    let line = oneof_weighted([(3, form(1)), (1, operand(Exp, 1))]);
+    let+ first = form(1)
+    and+ below = list_size(int_bound(2), map2((++), line_break, line));
+    first ++ String.concat(below);
+  };
+
+  /* An operator below an unclosed list, which it takes for its operand. */
+  let operator_below = {
+    open QCheck.Gen;
+    let atom = oneof_array(atoms(Exp));
+    let+ inside = atom
+    and+ operator = oneof_list(["+", "*", "=="])
+    and+ operand = atom;
+    String.concat(["[", inside, "\n\n", operator, " ", operand]);
+  };
+
+  /* A bracket that lacks its opening one, alone or below another unfinished
+     form, and perhaps with an operator after it. Other forms cannot lack their
+     start: an `else` alone is a word like any other. No `}` stands below a
+     module, which it would close (known_changes has what goes wrong there). */
+  let lacks_start = {
+    open QCheck.Gen;
+    let closer = brackets =>
+      map3(
+        (inside, bracket, after) => inside ++ bracket ++ after,
+        oneof([return(""), operand(Exp, 0)]),
+        oneof_list(brackets),
+        oneof_weighted([(3, return("")), (1, return(" + 1"))]),
+      );
+    let any = closer([" )", " ]", " }"]);
+    let two = {
+      let* above = oneof([form(0), any]);
+      let* n = line_break;
+      let+ below = String.contains(above, '{') ? closer([" )", " ]"]) : any;
+      above ++ n ++ below;
+    };
+    oneof_weighted([(1, any), (3, two)]);
+  };
+
+  /* KNOWN FAULT, excused in the laws: where a type's name belongs, code prints
+     without its delimiters (known_changes). */
+  let has_code_for_name = (e: Language.Exp.t): bool => {
+    let found = ref(false);
+    let _: Language.Exp.t =
+      Language.Exp.map_term(
+        ~f_tpat=
+          (continue, name) => {
+            switch (name.term) {
+            | MultiHole(_) => found := true
+            | Invalid(_)
+            | EmptyHole
+            | Var(_)
+            | Param(_)
+            | Tuple(_)
+            | Parens(_) => ()
+            };
+            continue(name);
+          },
+        e,
+      );
+    found^;
+  };
+
+  let law = (name, ~quick, ~count, ~settles, programs) => {
+    let compared = QuickAndSlow.aim(~minimum=count / 4, "compared");
+    let signature = QuickAndSlow.aim("excused for a signature");
+    let code_for_name = QuickAndSlow.aim("for code as a type's name");
+    QuickAndSlow.law(
+      ~quick,
+      ~count,
+      ~aims=[compared, signature, code_for_name],
+      name,
+      QCheck.make(~print=Fn.id, programs),
+      typed => {
+        let seg = UnfinishedPrints.pieces(typed);
+        /* a cut may take nothing */
+        QCheck.assume(!Segment.deep_tile_complete(seg));
+        if (has_signature(seg)) {
+          QuickAndSlow.reach(signature);
+          true;
+        } else if (has_code_for_name(UnfinishedPrints.read(typed))) {
+          QuickAndSlow.reach(code_for_name);
+          true;
+        } else {
+          QuickAndSlow.reach(compared);
+          switch (UnfinishedPrints.broken(~settles, typed)) {
+          | None => true
+          | Some((property, printed)) =>
+            QCheck.Test.fail_reportf(
+              "%s: %S printed as %S",
+              property,
+              typed,
+              printed,
+            )
+          };
+        };
+      },
+    );
+  };
+
+  /* KNOWN TO CHANGE: programs whose print still breaks a property, and that
+     print. Once one is repaired its test fails: then it belongs in
+     IncompleteLayout. */
+  let known_changes = [
+    (
+      "a module's item where a type belongs, below another type",
+      "f @< a\n{ let (x) = 1",
+      ("reads_back", "f @< a \n{ (let (x)=1)"),
+    ),
+    (
+      "a line that starts with `-` in an unclosed bracket of a type's definition",
+      "{ type t = (\n- 1, 2",
+      ("reads_back", "{ type t = (\n- 1, 2"),
+    ),
+    (
+      "an item below an unclosed bracket in a type's definition",
+      "{ type u = ( a\nx }",
+      ("reads_back", "{ type u = (a\n\n; x }"),
+    ),
+    (
+      "a projection where a pattern belongs",
+      "{ let ( _\n( x.a , x",
+      ("reads_back", "{ let (_(x (? .a, x)"),
+    ),
+    (
+      "parentheses below the last operand of an unfinished definition",
+      "{ let x = ( fun ? ->\n( 1\n\n2",
+      ("reads_back", "{ let x = (fun ? -> ? (1 \n2"),
+    ),
+    (
+      "code where a type's name belongs",
+      "typfun t (let A = 1 in 2)",
+      ("reads_back", "typfun t(A  1  2)"),
+    ),
+    (
+      "a stray brace in a type's name",
+      "type ( } )",
+      ("reads_back", "type ())"),
+    ),
+    (
+      "a projection where a type's name belongs",
+      "typfun x.a, ) let",
+      ("reads_back", "typfun x\n\n? .\na, ?)  let"),
+    ),
+    (
+      "a line after an `=` in an unclosed pattern",
+      "let (w =\n1 in 2",
+      ("reads_back", "let (w=? 1 in 2"),
+    ),
+    (
+      "a line that starts with `=` in an unclosed pattern",
+      "let (\n= 1",
+      ("reads_back", "let ( =1"),
+    ),
+    (
+      "parentheses on the line after an operator, in a case",
+      "case x | A => f ( 1\n-\n( 1 * A )",
+      ("reads_back", "case x | A => f(1 - ? (1 * A)"),
+    ),
+    (
+      "an operand on the line after an operator, in a list",
+      "module M = [ 2\n- x\n\nx )",
+      ("reads_back", "module M = [2 - x x)"),
+    ),
+    (
+      "a projection in a list after a rule that lacks its arrow",
+      "case | A [ x.a end",
+      ("reads_back", "case ? | A\n[x.a end"),
+    ),
+    (
+      "a closer below an unclosed list, in a test",
+      "test [\n\n)",
+      ("reads_back", "test [\n\n)"),
+    ),
+    (
+      "a closer after an operator without operand",
+      "type ! ) (",
+      ("reads_back", "type\n!\n)("),
+    ),
+    (
+      "a list right after a stray bracket",
+      "type = ] [ 1",
+      ("reads_back", "type ? =]\n[1"),
+    ),
+    (
+      "an `=` on the line between two closers",
+      ")\n\n= )",
+      ("reads_back", ")\n?=?)"),
+    ),
+    (
+      "a keyword after a stray closer",
+      "+ type ) in",
+      ("reads_back", "? + (type) in ?)"),
+    ),
+    (
+      "an unclosed type argument that a closer follows",
+      "@< 1 ) module",
+      ("reads_back", "? @< \n1\n)  module"),
+    ),
+    (
+      "a definition on a line below a finished form",
+      "( x )\n\nlet t = 1 in\nx )",
+      ("stays", "(x)  let t = 1 in\nx)"),
+    ),
+  ];
+
+  let tests =
+    law(
+      "an unfinished program prints as itself",
+      ~quick=4,
+      ~count=400,
+      ~settles=true,
+      lacks_end,
+    )
+    @ law(
+        "so does one with an operator below it",
+        ~quick=2,
+        ~count=24,
+        ~settles=true,
+        operator_below,
+      )
+    /* It may not settle at once: a line that starts with a definition is
+       printed after the one above, and a closer below then takes both. */
+    @ law(
+        "so does one with a closing bracket that lacks its opening one",
+        ~quick=4,
+        ~count=400,
+        ~settles=false,
+        lacks_start,
+      )
+    @ List.map(known_changes, ~f=((name, typed, broken)) =>
+        Alcotest.test_case("known to change: " ++ name, `Quick, () =>
+          Alcotest.(
+            check(
+              option(pair(string, string)),
+              typed,
+              Some(broken),
+              UnfinishedPrints.broken(typed),
+            )
+          )
+        )
+      );
+};
 
 /* A missing closer must not borrow a parenthesis added by the printer.
    Remove grouping from the input term, so printing has to put back the
@@ -1222,7 +1568,7 @@ let tests = [
   replay_regressions,
   (
     "Round-Trip: Printed Programs",
-    [stray_operators, ...unfinished] @ printed_programs,
+    [stray_operators, ...unfinished] @ Unfinished.tests @ printed_programs,
   ),
   (
     "Round-Trip: Fuzz",

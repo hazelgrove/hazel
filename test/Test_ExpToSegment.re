@@ -4107,6 +4107,19 @@ let strip_open_parens = (~depth: int, pieces: Segment.t) => {
 let hole_operator_tests = (
   "ExpToSegment.HoleOperators",
   [
+    reads_back_test("debug (x in 1", "debug (x in 1"),
+    test_case(
+      "A missing type operand prints stably",
+      `Quick,
+      () => {
+        let reprint = text =>
+          Option.value_exn(Parser.to_term(text, ~root=Exp))
+          |> exp_to_segment
+          |> Printer.of_segment(~holes="?");
+        let once = reprint("let x : !!! () = 1 in 1");
+        check(string, "second print", once, reprint(once));
+      },
+    ),
     test_case(
       "A type hole stays one module member",
       `Quick,
@@ -4266,6 +4279,292 @@ let hole_operator_tests = (
               List.length(printed^),
             );
           },
+        );
+      },
+    ),
+  ],
+);
+
+/* A form that has its delimiters, with one missing inside it, is an operand like
+   any other: the parentheses that the terms around it need are printed, and read
+   back. The terms are built here: one that was read has the parentheses that
+   were typed, and needs no others. */
+module Enclosed = {
+  type t =
+    | Number(int)
+    /* The text of a form that lacks something inside */
+    | Form(string)
+    | BinOp(Operators.op_bin_num, t, t);
+
+  let form = {
+    open QCheck.Gen;
+    let unclosed = opener =>
+      map2(
+        Printf.sprintf("%s%d + %d", opener),
+        int_bound(9),
+        int_bound(9),
+      );
+    let inside = (before, after, opener) =>
+      map(inner => before ++ inner ++ after, unclosed(opener));
+    oneof([
+      inside("[2 + ", "]", "("),
+      inside("[[", "]]", "("),
+      inside("[1, ", "]", "("),
+      inside("{ let y = ", " }", "("),
+      inside("test ", " end", "("),
+      inside("case ", " | _ => 2 end", "("),
+      inside("case 1 | _ => ", " end", "("),
+      inside("f(", ")", "["),
+      inside("let y = ", " in 1", "("),
+      inside("let y = ", " in 1", "["),
+      inside("if ", " then 2 else 3", "("),
+    ]);
+  };
+
+  let rec gen = depth => {
+    open QCheck.Gen;
+    let leaf =
+      oneof([
+        map(n => Number(n), int_bound(9)),
+        map(t => Form(t), form),
+      ]);
+    depth == 0
+      ? leaf
+      : oneof_weighted([
+          (1, leaf),
+          (
+            4,
+            map3(
+              (op, l, r) => BinOp(op, l, r),
+              oneof_list([(Plus: Operators.op_bin_num), Minus, Times]),
+              gen(depth - 1),
+              gen(depth - 1),
+            ),
+          ),
+        ]);
+  };
+
+  let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+
+  let rec term = (t: t): Language.Exp.t =>
+    switch (t) {
+    | Number(n) => IdTagged.FreshGrammar.Exp.int(n)
+    | Form(text) => read(text)
+    | BinOp(op, l, r) =>
+      IdTagged.FreshGrammar.Exp.bin_op(Int(op), term(l), term(r))
+    };
+
+  let print = (~inline=true, term) =>
+    print_seg(
+      ExpToSegment.exp_to_segment(
+        ~settings=ExpToSegment.Settings.editable(~inline),
+        term,
+      ),
+    );
+
+  let reads_back = t => {
+    let term = term(t);
+    List.for_all([true, false], ~f=inline =>
+      Printed.equal.exp(term, read(print(~inline, term)))
+    );
+  };
+
+  let prints_as = (t, text) => {
+    check(string, "printed", text, print(term(t)));
+    check(bool, "reads back: " ++ text, true, reads_back(t));
+  };
+
+  let tests = (
+    "ExpToSegment.Enclosed",
+    [
+      test_case(
+        "The parentheses around one are printed",
+        `Quick,
+        () => {
+          prints_as(
+            BinOp(
+              Times,
+              BinOp(Plus, Number(1), Form("[2 + (3]")),
+              Number(4),
+            ),
+            "(1 + [2 + (3]) * 4",
+          );
+          prints_as(
+            BinOp(Plus, Number(1), Form("let y = (b in 1")),
+            "1 + (let y = (b in 1)",
+          );
+        },
+      ),
+      test_case(
+        "Parentheses do not part the braces of a module",
+        `Quick,
+        () => {
+          let text = "module M = { let x = 1 in x; 2 } in 2";
+          check(string, "printed", text, print(read(text)));
+        },
+      ),
+      ...QuickAndSlow.law(
+           ~quick=10,
+           ~count=400,
+           "An operand that lacks a delimiter inside reads back",
+           QCheck.make(~print=t => print(term(t)), gen(3)),
+           reads_back,
+         ),
+    ],
+  );
+};
+
+/* An unfinished program prints on one line as it was typed, and on one or
+   several as UnfinishedPrints says: line breaks tell which operand a missing
+   delimiter comes before. */
+let incomplete_layout_tests = (
+  "ExpToSegment.IncompleteLayout",
+  List.map(
+    [
+      "let y",
+      "let y = 1",
+      "let y = 1\n2",
+      "let x in 2",
+      "(let y)",
+      "f(let y = 1)",
+      "if 1",
+      "if 1 then 2",
+      "if 1 else 2",
+      "if true\n1",
+      "if 1 then 2\n3",
+      "if 1 then let x = 2 in x",
+      "let y = if 1 then 2",
+      "fun x",
+      "fun x -> if 1 then 2",
+      "type T",
+      "type t = Int",
+      "type T = Int\n1",
+      "1, 2)",
+      "x)\ny)",
+      "[1 + (2, 3",
+      "(1\n2",
+      "case 1 | x => 2\n3",
+      "test 1\n2",
+      "1:(a > b, c",
+      "let x = 1 i 2",
+      "let y = 1\n\n+ 2",
+      "if 1 then 2\n\n+ 3",
+      "let y = 1\n\n(2)",
+      "let y = 1\n\ni",
+      "if true then 1\n\ne",
+      "{ let _; let y }",
+      "{ let x = (1\n\n; x }",
+      "let y ?",
+      "if ? 1",
+      "let x 1, 2 in x",
+      "if x 1, 2 else 3",
+      "let y = 1\n\n}",
+      "(1\n\n]",
+      "let x = 1; 2\n\n}",
+      "case\n\n)",
+      "case\n\n)(",
+      "test 1\n\n)",
+      "case 1 | let x =",
+      "case x | A [1",
+      "x then 1 else 2",
+      "{ let ( module M = 1",
+      "x(\n\n+ 1",
+      "{ let x = (\n(1",
+      "fun A x)",
+      "if x else 1 \nx]",
+    ],
+    ~f=typed =>
+    test_case(
+      typed,
+      `Quick,
+      () => {
+        let printed = UnfinishedPrints.(print(~inline=true, read(typed)));
+        check(
+          string,
+          "on one line",
+          typed,
+          Printer.of_segment(
+            ~holes="",
+            ~concave_holes="",
+            ~refractors=[],
+            printed,
+          ),
+        );
+        check(
+          option(pair(string, string)),
+          "no property broken",
+          None,
+          UnfinishedPrints.broken(typed),
+        );
+      },
+    )
+  )
+  /* A type hole or parentheses can be added to the text. */
+  @ List.map(["let z = type T e 1", "f @< a\nx.a | x => x.a"], ~f=typed =>
+      test_case(typed, `Quick, () =>
+        check(
+          option(pair(string, string)),
+          "no property broken",
+          None,
+          UnfinishedPrints.broken(typed),
+        )
+      )
+    )
+  @ [
+    /* ProjectorInfo prints unknown types as `?` tiles. */
+    test_case(
+      "A `?` is printed where it was typed only",
+      `Quick,
+      () => {
+        let settings = {
+          ...ExpToSegment.Settings.editable(~inline=true),
+          show_unknown_as_hole: false,
+        };
+        List.iter(
+          ["type T", "type T in 2", "type T = ?", "type T = ? in 2"], ~f=text =>
+          check(
+            string,
+            text,
+            text,
+            print_seg(
+              ExpToSegment.exp_to_segment(
+                ~settings,
+                Option.value_exn(Parser.to_term(text, ~root=Exp)),
+              ),
+            ),
+          )
+        );
+      },
+    ),
+    test_case(
+      "A long program after an incomplete form",
+      `Quick,
+      () => {
+        let seg =
+          Option.value_exn(Parser.to_segment("let y = 1", ~root=Exp));
+        let term =
+          MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+        let (before, after) = term.annotation.secondary;
+        let spaces =
+          List.init(50_000, ~f=_ =>
+            Language.Secondary.{
+              id: Id.mk(),
+              content: Whitespace(" "),
+            }
+          );
+        let term = {
+          ...term,
+          annotation: {
+            ...term.annotation,
+            secondary: (before, after @ spaces),
+          },
+        };
+        let printed = exp_to_segment_roundtrip(term);
+        check(
+          int,
+          "every space is printed, after the one tile",
+          List.length(seg) + 50_000,
+          List.length(printed),
         );
       },
     ),
@@ -5410,6 +5709,8 @@ let shown_binding_tests = (
 let all = [
   shown_binding_tests,
   hole_operator_tests,
+  incomplete_layout_tests,
+  Enclosed.tests,
   (
     "ExpToSegment: Defensive printing",
     QuickAndSlow.law(
