@@ -73,9 +73,10 @@ let eq_ids = (info: Info.t): list(Id.t) =>
   };
 
 /* Where jumping from problem to problem stops, going round once from the start
-   of the program: the id at the caret each time */
+   of the program: the id of what the inspector shows each time */
 let stops = (editor: Haz3lcore.Editor.Model.t): list(Id.t) => {
   let next = Haz3lcore.Action.Move(Goal(NextProblem(Right)));
+  let info_map = Test_ProblemCollection.statics_of_editor(editor).info_map;
   let start =
     Test_Editing.perform(
       editor.state.zipper,
@@ -83,7 +84,8 @@ let stops = (editor: Haz3lcore.Editor.Model.t): list(Id.t) => {
     );
   let rec go = (z, seen) => {
     let z = Test_Editing.perform(z, [next]);
-    switch (Haz3lcore.Indicated.index(z)) {
+    let ci = Haz3lcore.Indicated.presented_ci(z, info_map);
+    switch (Option.map(ci, ~f=Info.id_of)) {
     | Some(id) when !List.mem(seen, id, ~equal=Id.equal) =>
       go(z, [id, ...seen])
     | Some(_)
@@ -93,7 +95,7 @@ let stops = (editor: Haz3lcore.Editor.Model.t): list(Id.t) => {
   go(start, []);
 };
 
-/* [written] has one error, marked where it says, with this message. */
+/* [written] has an error at each place that it says, all with this message. */
 let marked = (name: string, written: string, expected: string) =>
   test_case(
     name,
@@ -110,7 +112,7 @@ let marked = (name: string, written: string, expected: string) =>
       check(
         list(string),
         "messages",
-        [expected],
+        List.map(places, ~f=_ => expected),
         List.map(errors, ~f=message),
       );
       check(
@@ -123,7 +125,7 @@ let marked = (name: string, written: string, expected: string) =>
       check(
         int,
         "errors the problems panel lists",
-        1,
+        List.length(places),
         List.count(problems, ~f=(p: Haz3lcore.ProblemCollection.problem) =>
           switch (p.category) {
           | Syntax
@@ -145,8 +147,8 @@ let marked = (name: string, written: string, expected: string) =>
         );
       check(
         int,
-        "stops at the error when jumping to the next problem",
-        1,
+        "stops at the errors when jumping to the next problem",
+        List.length(places),
         List.count(stops(editor), ~f=stop =>
           List.mem(shown_at, stop, ~equal=Id.equal)
         ),
@@ -271,8 +273,8 @@ let tests = [
         none_expected,
       ),
       marked(
-        "a repeated label, where it is repeated",
-        "(a=1, b=2, ⟦a⟧=3)",
+        "a repeated label, at each of its entries",
+        "(⟦a⟧=1, b=2, ⟦a⟧=3)",
         "Duplicate label",
       ),
       marked(
@@ -318,7 +320,7 @@ let tests = [
       ),
       marked(
         "a label select_labels repeats",
-        "select_labels((a=1, b=2), `a`, ⟦`a`⟧)",
+        "select_labels((a=1, b=2), ⟦`a`⟧, ⟦`a`⟧)",
         "Duplicate label",
       ),
       marked(
@@ -397,8 +399,8 @@ let tests = [
         none_expected,
       ),
       marked(
-        "a repeated label, where it is repeated",
-        "fun (a=x, ⟦a⟧=y) -> 1",
+        "a repeated label, at each of its entries",
+        "fun (⟦a⟧=x, ⟦a⟧=y) -> 1",
         "Duplicate label",
       ),
       marked(
@@ -452,13 +454,13 @@ let tests = [
         none_expected,
       ),
       marked(
-        "a repeated label, where it is repeated",
-        "let p : (a=Int, ⟦a⟧=Int) = ? in p",
+        "a repeated label, at each of its entries",
+        "let p : (⟦a⟧=Int, ⟦a⟧=Int) = ? in p",
         "Duplicate label",
       ),
       marked(
         "a repeated label where another is expected",
-        "let p : (a=Int, b=Int) = (? : (a=Int, ⟦a⟧=Int)) in p",
+        "let p : (a=Int, b=Int) = (? : (⟦a⟧=Int, ⟦a⟧=Int)) in p",
         "Duplicate label",
       ),
       marked(
@@ -516,6 +518,21 @@ let tests = [
         "a variable whose tuple has another label",
         "let t = (a=1) in let p : (b=Int) = ⟦t⟧ in p",
         "Missing label b; expecting label b",
+      ),
+      marked(
+        "an inconsistent expression lifted into a singleton label",
+        "let x : (a=Int) = ⟦true⟧ in x",
+        "Expecting type Int but got inconsistent type Bool",
+      ),
+      marked(
+        "an undefined constructor lifted into a singleton label",
+        "let x : (a=Int) = ⟦Foo⟧ in x",
+        "Constructor is not defined",
+      ),
+      marked(
+        "an inconsistent argument lifted into a parameterized singleton label",
+        "let x : Option(a=Int) = Some(⟦true⟧) in x",
+        "Expecting type Int but got inconsistent type Bool",
       ),
       /* A label left out is the one its place has, so is never wrong. */
       unmarked(

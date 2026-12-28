@@ -187,6 +187,8 @@ let rows_of: family => list(row) =
       mk_infix(Exp, P.comma),
       mk_infix(Pat, P.comma),
       mk_infix(Typ, P.comma),
+      /* multi-binder tpats: `poly a, b -> …`, `type T(a, b) = …` */
+      mk_infix(TPat, P.comma),
       mk_infix(Drv(Exp), P.comma),
       mk_infix(Drv(Pat), P.comma),
     ]
@@ -215,6 +217,8 @@ let rows_of: family => list(row) =
       mk_post_c(LT, P.ap, Exp, [Exp]),
       mk_post_c(LT, P.ap, Pat, [Pat]),
       mk_post_c(LT, P.type_sum_ap, Typ, [Typ]),
+      /* parameterized alias head: `type T(a, b) = …` */
+      mk_post_c(LT, P.ap, TPat, [TPat]),
       mk_post_c(LT, P.ap, Drv(Exp), [Drv(Exp)]),
       mk_post_c(LT, P.ap, Drv(Pat), [Drv(Pat)]),
     ]
@@ -232,7 +236,11 @@ let rows_of: family => list(row) =
       mk_pre_c(L, P.fun_, Exp, [Pat]),
       mk_pre_c(L, P.fun_, Drv(Exp), [Drv(Pat)]),
     ]
+  /* `typfun a -> e`: value-level type abstraction (System F's big-Lambda).
+     `abs a -> t`: type-level type function, e.g. the alias body in
+     `type Option = abs a -> + None + Some(a)`. */
   | TypFun => [mk_pre_c(L, P.fun_, Exp, [TPat])]
+  | TypAbs => [mk_pre_c(L, P.fun_, Typ, [TPat])]
   | Poly => [mk_pre_c(L, P.fun_, Typ, [TPat])]
   | Forall => [mk_pre_c(L, P.fun_, Exp, [Pat])]
   | Rec => [
@@ -308,7 +316,8 @@ let rows_of: family => list(row) =
     ]
   | ModuleExp => [mk_pre_c'(L, P.let_, Exp, [MPat, Exp], Exp)]
   | ModuleMod => [mk_pre_c'(L, P.let_, Mod, [MPat], Exp)]
-  | SigLet => [mk_pre_c'(L, P.let_, Sig, [], Pat)];
+  | SigLet => [mk_pre_c'(L, P.let_, Sig, [], Pat)]
+  | SigModule => [mk_pre_c'(L, P.let_, Sig, [], MPat)];
 
 /* Join a family's rows with its label (FormId.label_of_family, the
  * label's single home). Failfast: a mold whose child count disagrees
@@ -371,6 +380,77 @@ let forms: list((family, def)) =
     ~f=fam => defs_of_rows(fam) |> List.map(~f=def => (fam, def)),
     all_of_family,
   );
+
+/* Prefixes of the grammar's operator delimiters, the operators included */
+let is_operator_prefix: Token.t => bool = {
+  let tbl =
+    delims
+    |> List.filter(~f=Token.is_potential_operator)
+    |> List.concat_map(~f=Token.prefixes)
+    |> Hash_set.of_list((module String));
+  t => Hash_set.mem(tbl, t);
+};
+
+/* The symbols that can begin an operand: `-` of a negative number, `!`, and
+ * `+` of a sum type. */
+let prefix_operators: list(Token.t) =
+  forms
+  |> List.filter_map(~f=((_, { label, mold, _ }: def)) =>
+       switch (label) {
+       | [t] when Mold.is_prefix_op(mold) && Token.is_potential_operator(t) =>
+         Some(t)
+       | _ => None
+       }
+     )
+  |> Token.sort_uniq;
+
+/* Could this string be one token? Character classes decide, except for a
+ * run of two or more operator characters, which is one token iff:
+ * - it contains no separator (`,` `;` join nothing), and
+ * - it spells an operator or the start of one (so `-` grows into `->`),
+ *   or else none of the prefix_operators is in it after its first character:
+ *   those can start the next operand, so `+-1`, `!!b` and `=+A` split, while
+ *   an unknown run like `===` or `@@@` stays one token rather than splitting
+ *   into operators with holes between them (except around type application
+ *   brackets).
+ * Splits at `,`/`;` and before `-`/`!` come out the same whichever order
+ * a run is typed in. Others need not: the accepted set is closed under
+ * prefixes but not suffixes, so runs with `>`, `@<`, `|-` or `++` can differ
+ * (`=>>` typed left to right is one token, right to left `=>` `>`; `+++` is
+ * `++` `+` or `+` `++`).
+ * Insertion, deletion, paste, and the fallback typing parser ask this;
+ * FastParse's Menhir lexer has its own rules. */
+let is_potential_token = (t: Token.t): bool =>
+  if (Token.is_potential_operator(t)) {
+    let operand_may_start_after_first = () => {
+      let (_, rest) = Token.split_nth(t, 1);
+      List.exists(prefix_operators, ~f=op =>
+        String.is_substring(rest, ~substring=op)
+      );
+    };
+    /* Type application's `@<` and `>` act as brackets (`>` closes one),
+       so a run around them never clumps: `f@<A>@<B>` keeps `>` `@<`. */
+    let bracket_like = () =>
+      Char.equal(t.[0], '>') || String.is_substring(t, ~substring="@<");
+    Token.length(t) == 1
+    || !String.contains(t, ',')
+    && !String.contains(t, ';')
+    && (
+      is_operator_prefix(t)
+      || !bracket_like()
+      && !operand_may_start_after_first()
+    );
+  } else {
+    Token.is_empty_tuple(t)
+    || Token.is_empty_list(t)
+    || Token.is_empty_module(t)
+    || Token.is_implicit_hole_marker(t)
+    || Token.is_concave_hole_marker(t)
+    || Token.is_potential_operand(t)
+    || Token.is_string(t)
+    || Token.is_comment(t)
+    || Token.is_quoted_label(t);
+  };
 
 /* These are tokens that have proven annoying as TyDi suggestions.
  * This category is doubly nominative in that it has proven hard
@@ -681,8 +761,13 @@ let atomic_candidates_uncached = (t: Token.t): list((t, Mold.t)) =>
   );
 
 /* Memoized per token: accessors derive Tok molds on every read, and
- * the predicate scan above is the expensive part. Token sets are
- * session-bounded. */
+ * the predicate scan above is the expensive part. Cleared when full:
+ * typing a token makes each of its prefixes a token too, so the tokens
+ * seen in a session grow without bound, far beyond those in the program.
+ * Plain Hashtbl rather than Core.Memo.general(~cache_size_bound):
+ * bounded Core.Memo updates a Hash_queue LRU list on every hit, which
+ * is measurably slower here because mold_of calls this on every Tok read. */
+let atomic_candidates_bound = 10_000;
 let atomic_candidates_tbl: Hashtbl.t(Token.t, list((t, Mold.t))) =
   Hashtbl.create(~size=1024, (module String));
 let atomic_candidates = (t: Token.t): list((t, Mold.t)) =>
@@ -690,9 +775,14 @@ let atomic_candidates = (t: Token.t): list((t, Mold.t)) =>
   | Some(c) => c
   | None =>
     let c = atomic_candidates_uncached(t);
+    if (Hashtbl.length(atomic_candidates_tbl) >= atomic_candidates_bound) {
+      Hashtbl.clear(atomic_candidates_tbl);
+    };
     Hashtbl.set(atomic_candidates_tbl, ~key=t, ~data=c);
     c;
   };
+
+let remembered_tokens = () => Hashtbl.length(atomic_candidates_tbl);
 
 /* label => (family, mold) pairs in candidate order: same_label_rank
  * first (stable, so ties keep declaration order), memoized. */

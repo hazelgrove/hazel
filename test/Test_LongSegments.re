@@ -3,10 +3,24 @@ open Haz3lcore;
 /* A paste can make a segment of tens of thousands of pieces, and a browser's
    stack has room for a few thousand frames. So no function that a paste goes
    through may recurse along a segment. The tests run with eight times that
-   stack (run_node.sh), and the segments here are longer accordingly: on them
-   a frame for each piece overflows, which may also end the process, where the
-   system's own limit is no higher. */
-let n = 100_000;
+   stack (run_node.sh), so each case first fills it but for what a browser has:
+   there a frame for each of the [n] pieces overflows. That may also end the
+   process, where the system's own limit is no higher. */
+let n = 12_500;
+
+/* A call of 65,000 arguments takes half a megabyte of stack, however the
+   function is compiled. Fourteen leave one megabyte of the eight. */
+let on_a_browser_s_stack: (unit => unit) => unit =
+  Js_of_ocaml.Js.Unsafe.js_expr(
+    {|(function (f) {
+        const args = new Array(65000).fill(0);
+        const go = (calls) =>
+          calls === 0
+            ? f(0)
+            : (function () { return go(calls - 1); }).apply(null, args);
+        return go(14);
+      })|},
+  );
 
 let tile = (~sort=Sort.Exp, label) =>
   Piece.mk_tile(Form.classify_label(sort, label), []);
@@ -37,7 +51,7 @@ let unfinished =
 
 let safe = (name, f) =>
   Alcotest.test_case(name, `Quick, () =>
-    switch (f()) {
+    switch (on_a_browser_s_stack(f)) {
     | () => ()
     | exception Stack_overflow => Alcotest.fail("stack overflow")
     }
@@ -81,6 +95,7 @@ let tests = (
             repeat(() =>
               [tile(["a"]), tile(["="]), tile(["b"]), tile([","])]
             )
+            |> List.take(_, n)
           ),
           lazy([
             Piece.mk_tile(

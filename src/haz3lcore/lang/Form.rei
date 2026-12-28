@@ -19,6 +19,9 @@ type def = {
 type row = (expansion, Mold.t);
 let same_label_rank: (family, Sort.t) => int;
 let forms: list((family, def));
+/* Whether typing, deletion and paste make one token of this string: the one
+ * place that says where a run of symbols comes apart. */
+let is_potential_token: Token.t => bool;
 let is_annoying_delim: string => bool;
 /* Returns a list of all strings which are proper prefixes of
  * a non-leading alphanumeric concave delimiter of a compount form.
@@ -43,6 +46,8 @@ module Expansion: {
 };
 let compound_defs: FormLabel.t => list((family, Mold.t));
 let base_candidates: FormLabel.t => list((t, Mold.t));
+/* How many tokens' candidates are kept, which has a bound. */
+let remembered_tokens: unit => int;
 let base_molds: FormLabel.t => list(Mold.t);
 let defs_of: family => list(def);
 let mold_of: (t, Sort.t) => Mold.t;
