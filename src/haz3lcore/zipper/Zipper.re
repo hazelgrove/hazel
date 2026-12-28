@@ -871,18 +871,13 @@ let do_until =
   result^;
 };
 
-let do_to_extreme = (action: t => option(t), z: t): t =>
-  do_until(
-    action,
-    (neighbors: neighbors) =>
-      switch (neighbors) {
-      | (None, _) => true
-      | (_, None) => true
-      | _ => false
-      },
-    z,
-  )
-  |> Option.value(~default=z);
+/* Only the step knows which end we want. A missing neighbor on the
+   other side (or before an Inner caret's token) doesn't stop it. */
+let rec do_to_extreme = (step, z: t): t =>
+  switch (step(z)) {
+  | None => z
+  | Some(next) => do_to_extreme(step, next)
+  };
 
 let linebreak_on = (d: Direction.t, neighbors: neighbors): bool =>
   switch (neighbors) {
@@ -1175,7 +1170,10 @@ let text_linebreak_on = (d: Direction.t, z: t): bool =>
     | Left => String.is_suffix(before, ~suffix="\n")
     | Right => String.is_prefix(after, ~prefix="\n")
     };
-  | _ => linebreak_on(d, generalized_neighbors(z))
+  /* The neighbor to the left of an Inner caret is before the entire
+     token. Even the first word on a line has text before the caret. */
+  | (Inner(_), _) => false
+  | (Outer, _) => linebreak_on(d, generalized_neighbors(z))
   };
 
 /* Token-wise Home/End remains cheap on code; within multiline comments

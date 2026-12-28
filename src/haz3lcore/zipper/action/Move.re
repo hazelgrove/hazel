@@ -433,17 +433,16 @@ let to_linebreak_raw = (d: Direction.t, z: t): option(t) =>
     z,
   );
 
-/* Move to the line boundary, then skip back past leading/trailing
- * spaces to the first/last content on the line. A line of only spaces
- * has no content, so stay at the boundary. */
+/* Home skips indentation on a nonblank line. End includes trailing spaces. */
 let to_linebreak = (d: Direction.t, z: t): option(t) => {
   let+ z = to_linebreak_raw(d, z);
-  let skipped = skip_spaces(Direction.toggle(d), z);
-  Zipper.linebreak_on(
-    Direction.toggle(d),
-    Zipper.generalized_neighbors(skipped),
-  )
-    ? z : skipped;
+  if (d == Right) {
+    z;
+  } else {
+    let skipped = skip_spaces(Right, z);
+    Zipper.linebreak_on(Right, Zipper.generalized_neighbors(skipped))
+      ? z : skipped;
+  };
 };
 
 let to_next_problem =
