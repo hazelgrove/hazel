@@ -804,7 +804,10 @@ let drawer_test = () => {
       );
     nodes := nodes^ + IdTagged.built^ - before;
   };
-  within_budget("drawer, 200 runs", ~what=Nodes, ~budget=123, nodes^);
+  /* On dev, ExpToSegment.printed_term also runs ImplicitQuantification.strip_any
+     and Any.with_types_cut once on the first layout (~170 nodes); the next 199
+     runs hit the memo and build 0 nodes. */
+  within_budget("drawer, 200 runs", ~what=Nodes, ~budget=190, nodes^);
 };
 
 let perform = {
