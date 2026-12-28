@@ -1688,10 +1688,35 @@ let visible = m => {
   |> Id.Set.of_list;
 };
 
+/* A row command must make the same decision in both views, including
+   the reason when neither editor can apply it. */
+let row_decision = (before, whole, (left, right)) =>
+  switch (left, right) {
+  | (Ok(changed), Ok(control)) => (changed, control)
+  | (Error(a), Error(b)) when EntryEdit.equal_refusal(a, b) => (
+      before,
+      whole,
+    )
+  | _ =>
+    let answer = (
+      fun
+      | Ok(_) => "edited"
+      | Error(why) => EntryEdit.describe(why)
+    );
+    QCheck.Test.fail_reportf(
+      "row decision: cells %s, slide %s",
+      answer(left),
+      answer(right),
+    );
+  };
+
 let mixed = {
   let programs = F.item_programs(~root=Exp);
   let draw = F.edits_of(programs);
+  let accepted = QuickAndSlow.aim(~minimum=1, "row edits accepted");
+  let refused = QuickAndSlow.aim("row edits refused");
   QuickAndSlow.law(
+    ~aims=[accepted, refused],
     ~quick=1,
     ~count=120,
     "mixed edits agree with the slide and every visible cell is live",
@@ -1850,28 +1875,36 @@ let mixed = {
                   | (tag, _) =>
                     let target = pick(paired, choice);
                     let dest = pick(paired, choice / List.length(paired));
-                    each((m, get) => {
-                      let d = get(dest).id;
-                      let op: EntryEdit.op =
-                        switch (tag) {
-                        | 11 => Delete
-                        | 12 => Duplicate
-                        | 13 => Move(Into(d))
-                        | 14 => Move(After(d))
-                        | _ => Move(Before(d))
+                    let answers =
+                      each((m, get) => {
+                        let d = get(dest).id;
+                        let op: EntryEdit.op =
+                          switch (tag) {
+                          | 11 => Delete
+                          | 12 => Duplicate
+                          | 13 => Move(Into(d))
+                          | 14 => Move(After(d))
+                          | _ => Move(Before(d))
+                          };
+                        let ids =
+                          if (choice mod 3 == 1 && List.length(paired) > 1) {
+                            [
+                              /* Adjacent choices, including refused cuts across levels. */
+                              get(target).id,
+                              get(pick(paired, choice + 1)).id,
+                            ];
+                          } else {
+                            [get(target).id];
+                          };
+                        try(Ok(step(m, edit_rows(ids, op)))) {
+                        | Action.Failure.Exception(Entry_edit_failure(why)) =>
+                          Error(why)
                         };
-                      let ids =
-                        if (choice mod 3 == 1 && List.length(paired) > 1) {
-                          [
-                            /* Adjacent choices, including refused cuts across levels. */
-                            get(target).id,
-                            get(pick(paired, choice + 1)).id,
-                          ];
-                        } else {
-                          [get(target).id];
-                        };
-                      attempt(m, edit_rows(ids, op));
-                    });
+                      });
+                    QuickAndSlow.reach(
+                      Result.is_ok(fst(answers)) ? accepted : refused,
+                    );
+                    row_decision(m, w, answers);
                   }
                 ) {
                 | exn => fail(Exn.to_string(exn))
