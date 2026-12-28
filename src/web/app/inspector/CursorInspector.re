@@ -1043,13 +1043,13 @@ let exp_view = (~globals, ~show_type_colon=true, info: Info.exp) => {
   | Some(m) =>
     exp_mark_err_view(~globals, ~show_type_colon, cls, m, info, readings)
   | None =>
-    switch (info.message, readings.types) {
-    | (Exp(AnaDeferralConsistent(_)), Expected(ana)) =>
+    switch (info.message) {
+    | Exp(AnaDeferralConsistent(ana)) =>
       div_ok([
         text("Expecting type"),
         view_type(~globals, ~ctx=readings.ctx, ana),
       ])
-    | _ =>
+    | Exp(Default | Common(_)) =>
       div_ok_or_neutral(
         readings.types,
         common_ok_view(
@@ -1060,6 +1060,10 @@ let exp_view = (~globals, ~show_type_colon=true, info: Info.exp) => {
           readings,
         ),
       )
+    | Pat(_)
+    | TypOk(_)
+    | TPatOk(_) =>
+      failwith("CursorInspector.exp_view: expected Message.Exp(...)")
     }
   };
 };
