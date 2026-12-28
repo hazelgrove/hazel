@@ -59,8 +59,8 @@ let supplied_semis_marked =
   let completed = semis(result.completed_seg);
   !List.contains_dup(List.map(completed, ~f=t => t.id), ~compare=Id.compare)
   && List.for_all(completed, ~f=t =>
-    Id.Set.mem(written, t.id) != Id.Set.mem(marked, t.id)
-  );
+       Id.Set.mem(written, t.id) != Id.Set.mem(marked, t.id)
+     );
 };
 
 /* A second completion must add no delimiter and change no piece,
@@ -1658,15 +1658,24 @@ let chain_separator = () =>
 /* A second unfinished member must end after its missing equals,
    even when the member before it takes two passes to finish. */
 let unfinished_beside = () => {
-  let source = typed(~root=Mod, "[(\nmodule[\nlet=");
-  let items = CanonicalCompletion.complete_items(~sort=Mod, source);
-  check(list(string), "whole and items", [], completion(~root=Mod, source));
-  check(
-    string,
-    "two members before the last",
-    "[(?)];\nmodule[?]=?;\nlet?=?",
-    Printer.of_segment(~holes="?", items.completed_seg),
-  );
+  let check_member = (src, expected) => {
+    let source = typed(~root=Mod, src);
+    let items = CanonicalCompletion.complete_items(~sort=Mod, source);
+    check(
+      list(string),
+      "whole and items",
+      [],
+      completion(~root=Mod, source),
+    );
+    check(
+      string,
+      "two members before the last",
+      expected,
+      Printer.of_segment(~holes="?", items.completed_seg),
+    );
+  };
+  check_member("[(\nmodule[\nlet=", "[(?)];\nmodule[?]=?;\nlet?=?");
+  check_member("([\nmodule[;\nlet=", "([?]);\nmodule[?]=?;\nlet?=?");
 };
 
 /* A bare blank line closes the case between the two line breaks,
