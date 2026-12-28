@@ -1096,6 +1096,15 @@ let first_print_tests =
       ("1 : poly a -> rec b -> 1()", "1:poly a -> rec b -> 1()"),
       ("(1 : poly a -> 1()) + 2", "(1:poly a -> 1()) + 2"),
       ("fun x : 1().a -> 1", "fun x:1().a -> 1"),
+      /* A call whose `)` is still to be typed is the call that it will be, in a
+         type as in an expression. */
+      ("x ( a", "x(a)"),
+      ("A : t ( a", "A:t(a)"),
+      ("A : t ( a, b", "A:t(a, b)"),
+      ("A : 1x ( ?", "A:1x(?)"),
+      ("A : ( + A ) ( ( a )", "A:(+ A)((a))"),
+      ("type t = t ( Int in 1", "type t = t(Int) in 1"),
+      ("type t = + A ( Int in 1", "type t = + A(Int) in 1"),
       ("1 : 2().a(1)", "1:2().a(1)"),
       /* A `+` would end the type. */
       ("1 : u t(A + a)", "1:u t(A + a)"),

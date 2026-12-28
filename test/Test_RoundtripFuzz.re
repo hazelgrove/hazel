@@ -1682,6 +1682,11 @@ let kept_promises =
          typed. */
       ": rec  -> - [ a =  , b =  ]",
       ": debug  in ,",
+      /* A call in a type, or a sum's entry, whose `)` is still to be typed */
+      ": t(a, b",
+      ": t(u(a)",
+      ": (+ A)(b",
+      "type t = + A(b, c",
       /* The operand that a `-` lacks in a type is a type. */
       ": rec t -> A(Int) -",
       ": rec t -> A(Int) - x",
