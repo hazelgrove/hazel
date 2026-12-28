@@ -209,9 +209,18 @@ module Constructor = {
     );
 };
 
-/* The same names as variables, so labels pun with them (`(x=x)`). */
+/* Names that only backticks make a label: with a space, a keyword, a number, an
+   operator, a constructor's, a quotation mark, and none at all. */
+let quoted_names = ["a b", "let", "1", "a-b", "A", "a\"b", ""];
+
+/* Mostly the same names as variables, so labels pun with them (`(x=x)`). */
+let gen_label_name = (gen_name: QCheck.Gen.t(string)): QCheck.Gen.t(string) =>
+  QCheck.Gen.(
+    oneof_weighted([(9, gen_name), (1, oneof_list(quoted_names))])
+  );
+
 module Label = {
-  let gen = Var.gen;
+  let gen = gen_label_name(Var.gen);
 };
 
 /* LivelitName stores the lexeme including its leading caret. The lexer's
@@ -320,37 +329,43 @@ let with_ppx_size = (size: int, gen: QCheck.Gen.t('a)): QCheck.Gen.t('a) =>
     };
   };
 
-/* Tuple fields: mostly plain, sometimes `lab=e` or `_=e`. */
+/* Tuple fields: mostly plain, sometimes `lab=e`, `_=e` or `?=e`. */
 let gen_tuple_fields =
     (
       ~labeled: (string, 'a) => 'a,
       ~unlabeled: 'a => 'a,
+      ~unnamed: 'a => 'a,
       gen: QCheck.Gen.t('a),
     )
     : QCheck.Gen.t(list('a)) =>
   QCheck.Gen.(
     gen_ppx_list(
       oneof_weighted([
-        (3, gen),
+        (6, gen),
         (
-          1,
+          3,
           {
             let* l = Label.gen
             and* x = gen;
             return(labeled(l, x));
           },
         ),
-        (1, map(unlabeled, gen)),
+        (2, map(unlabeled, gen)),
+        (1, map(unnamed, gen)),
       ]),
     )
   );
 
-/* A TupLabel's left side must be a Label or ExplicitNonlabel — the only forms
- * that print and parse as `lab=…` / `_=…`. */
+/* A TupLabel's left side must be a Label, ExplicitNonlabel or a hole — the only
+ * forms that print and parse as `lab=…` / `_=…` / `?=…`. */
 let gen_tup_label_lhs =
-    (~label: string => 'a, ~nonlabel: 'a): QCheck.Gen.t('a) =>
+    (~label: string => 'a, ~nonlabel: 'a, ~hole: 'a): QCheck.Gen.t('a) =>
   QCheck.Gen.(
-    oneof_weighted([(3, map(label, Label.gen)), (1, pure(nonlabel))])
+    oneof_weighted([
+      (6, map(label, Label.gen)),
+      (2, pure(nonlabel)),
+      (1, pure(hole)),
+    ])
   );
 
 /* The argument of `T(…)` or `e@<…>`: one type, or several in a [group], the
@@ -429,6 +444,7 @@ type typ =
         gen_tuple_fields(
           ~labeled=(l, t) => TupLabelType(LabelType(l), t),
           ~unlabeled=t => TupLabelType(ExplicitNonlabelType, t),
+          ~unnamed=t => TupLabelType(UnknownType(EmptyHole), t),
           gen_typ_sized(n / 2),
         )
       ]
@@ -473,6 +489,7 @@ type typ =
         gen_tup_label_lhs(
           ~label=l => LabelType(l),
           ~nonlabel=ExplicitNonlabelType,
+          ~hole=UnknownType(EmptyHole),
         )
       ] typ,
       typ,
@@ -508,6 +525,7 @@ and pat =
         gen_tuple_fields(
           ~labeled=(l, p) => TupLabelPat(LabelPat(l), p),
           ~unlabeled=p => TupLabelPat(ExplicitNonlabelPat, p),
+          ~unnamed=p => TupLabelPat(EmptyHolePat, p),
           gen_pat_sized(n / 2),
         )
       ]
@@ -523,6 +541,7 @@ and pat =
         gen_tup_label_lhs(
           ~label=l => LabelPat(l),
           ~nonlabel=ExplicitNonlabelPat,
+          ~hole=EmptyHolePat,
         )
       ] pat,
       pat,
@@ -548,6 +567,7 @@ and exp =
         gen_tuple_fields(
           ~labeled=(l, e) => TupLabel(Label(l), e),
           ~unlabeled=e => TupLabel(ExplicitNonlabel, e),
+          ~unnamed=e => TupLabel(EmptyHole, e),
           gen_exp_sized(n / 2),
         )
       ]
@@ -579,7 +599,11 @@ and exp =
   /* Also injected as tuple fields via TupleExp above. */
   | TupLabel(
       [@gen
-        gen_tup_label_lhs(~label=l => Label(l), ~nonlabel=ExplicitNonlabel)
+        gen_tup_label_lhs(
+          ~label=l => Label(l),
+          ~nonlabel=ExplicitNonlabel,
+          ~hole=EmptyHole,
+        )
       ] exp,
       exp,
     )
@@ -708,6 +732,38 @@ let gen_item_exp_full =
         ),
       ])
     )
+  );
+
+/* Forms that the whole grammar has too rarely for a law to meet them: a
+   constructor's name as a label, an ascribed module member, `+ Void`, and a
+   field that is no name with something after it. */
+let rare_forms = (exp, typ) => {
+  open QCheck.Gen;
+  let* e = exp;
+  let* t = typ;
+  let* c = Constructor.gen;
+  oneof_list([
+    TupleExp([TupLabel(Label(c), e)]),
+    Dot(Var("x"), Label(c)),
+    Asc(e, TupleType([TupLabelType(LabelType(c), t)])),
+    Fun(TuplePat([TupLabelPat(LabelPat(c), VarPat("x"))]), e, None),
+    Module([ModItemExp(Asc(e, t))]),
+    Module([ModItemExp(Asc(Var("x"), t)), ModItemExp(e)]),
+    Asc(e, SumTyp([BadEntry(VoidType)])),
+    Use(SumTyp([BadEntry(VoidType)]), e),
+    Seq(Dot(Var("x"), Fun(VarPat("y"), e, None)), Var("z")),
+    ApExp(Dot(Var("x"), e), Var("z")),
+    TyAlias(
+      VarTPat("a"),
+      ProdProjection(TypVar("x"), RecType(VarTPat("b"), t)),
+      e,
+    ),
+  ]);
+};
+let gen_exp_rare_forms =
+  rare_forms(
+    gen_full(gen_exp_sized, ~size=2, ~fuel=2, ()),
+    gen_typ_full(~size=2, ~fuel=2, ()),
   );
 
 /* The ppx also derives gen_<t> and arb_<t>, which take their fuel from
@@ -847,7 +903,8 @@ let gen_tpat_alias: (~minimal_idents: bool) => QCheck.Gen.t(tpat) =
 
 /* The same names as variables, so that labels pun with them, repeat, and are
    the ones a dot asks for. */
-let gen_label = gen_ident;
+let gen_label = (~minimal_idents: bool): QCheck.Gen.t(string) =>
+  gen_label_name(gen_ident(~minimal_idents));
 
 /* What is written where an entry's label goes, if anything is */
 type entry_label =
@@ -879,6 +936,13 @@ let gen_curated_entries =
       ? with_label(n) : oneof([with_label(n), gen(n)]);
   map(Array.to_list, flatten_array(Array.map(~f=gen_entry, sizes)));
 };
+
+let labeled_exp = (label: entry_label, e: exp): exp =>
+  switch (label) {
+  | EntryName(l) => TupLabel(Label(l), e)
+  | EntryNonLabel => TupLabel(ExplicitNonlabel, e)
+  | EntryLabelHole => TupLabel(EmptyHole, e)
+  };
 
 /* The builtins that take a tuple and labels */
 let label_builtins = ["select_labels", "omit_labels", "project_labels"];
@@ -962,13 +1026,7 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             let+ entries =
               gen_curated_entries(
                 ~minimal_idents,
-                ~entry=
-                  (label, e) =>
-                    switch (label) {
-                    | EntryName(l) => TupLabel(Label(l), e)
-                    | EntryNonLabel => TupLabel(ExplicitNonlabel, e)
-                    | EntryLabelHole => TupLabel(EmptyHole, e)
-                    },
+                ~entry=labeled_exp,
                 self,
                 sizes,
               );
@@ -978,8 +1036,28 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             /* A label is an expression where a builtin takes it. */
             let* name = oneof_list(label_builtins);
             let* e = self(n - 1);
+            let+ ls = list_size(int_range(1, 2), gen_label);
+            ApExp(
+              Var(name),
+              TupleExp([e, ...List.map(ls, ~f=l => Label(l))]),
+            );
+          },
+          {
             let+ l = gen_label;
-            ApExp(Var(name), TupleExp([e, Label(l)]));
+            Label(l);
+          },
+          {
+            /* A partial application, `f(_, a=1, b=_)` */
+            let* f = self((n - 1) / 2);
+            let* sizes = gen_tuple_array((n - 1) / 2);
+            let+ args =
+              gen_curated_entries(
+                ~minimal_idents,
+                ~entry=labeled_exp,
+                n => oneof([pure(Deferral), self(n)]),
+                sizes,
+              );
+            ApExp(f, TupleExp(args));
           },
           {
             let+ inner = self(n - 1);
@@ -1273,6 +1351,10 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
               TypVar(ident);
             },
             {
+              let+ l = gen_label;
+              LabelType(l);
+            },
+            {
               let* tp = gen_tpat_binder;
               let+ t = self(n - 1);
               PolyType(tp, t);
@@ -1406,6 +1488,10 @@ and gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat) =
         | _ =>
           oneof([
             leaf_nodes,
+            {
+              let+ l = gen_label(~minimal_idents);
+              LabelPat(l);
+            },
             {
               let* p1 = self((n - 1) / 2);
               let+ p2 = self((n - 1) / 2);
@@ -2336,3 +2422,5 @@ let arb_exp_full = (~size=?, ~fuel=?, ()) =>
     ~shrink=shrink_exp,
     gen_exp_full(~size?, ~fuel?, ()),
   );
+let arb_exp_rare_forms =
+  QCheck.make(~print=show_exp, ~shrink=shrink_exp, gen_exp_rare_forms);

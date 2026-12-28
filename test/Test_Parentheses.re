@@ -663,8 +663,8 @@ let tests = (
             list(pair(string, int)),
             "counts",
             [
-              ("prints compared", 6838),
-              ("prints that Menhir gives up on", 283),
+              ("prints compared", 6839),
+              ("prints that Menhir gives up on", 282),
               ("pairs needed", 2244),
               ("a tuple or a labeled entry", 50),
               ("a looser form in a tighter one", 558),
