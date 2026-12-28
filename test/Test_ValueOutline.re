@@ -913,7 +913,25 @@ let check_chain = (n, ()) => {
 };
 
 /* Code as someone wrote it can have blank lines and comments. */
-let test_one_line_of_source = () =>
+let test_one_line_of_source = () => {
+  List.iter(
+    [
+      "^^fold({ let x = 1 })",
+      "^^fold(1+2)",
+      "^^fold(1  +  2)",
+      "^^fold(\"two  words\")",
+      "^^fold(^^fold({ let x = 1 }))",
+    ],
+    ~f=invocation => {
+      let seg = Parser.to_segment(invocation, ~root=Exp) |> Option.value_exn;
+      check(
+        string,
+        "preserve spaces in a projector",
+        invocation,
+        PrettySegment.on_one_line(seg) |> u.seg_to_string,
+      );
+    },
+  );
   List.iter(
     [
       (
@@ -935,6 +953,7 @@ let test_one_line_of_source = () =>
       );
     },
   );
+};
 
 /* A constructor at a type, or cast to one, folds and opens like any other. */
 let test_type_arguments = () => {
