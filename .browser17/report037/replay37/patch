@@ -1,0 +1,9 @@
+patch('}else val=b0e(o,By(d),n)','''}else {
+    if(globalThis.__lane37===1)globalThis.__latest37=[o,By(d),n,d];
+    val=b0e(o,By(d),n)
+  }''')
+patch('function saveAudit37(a,g,l,m,lane37){',Path('../replay37/replay.js').read_text()+'\nfunction saveAudit37(a,g,l,m,lane37){')
+patch('c_P(a,b,c,d,e){var','c_P(a,b,c,d,e){lastItems37=e;var')
+patch('I=b?b[1]:bD;aU0[1]++;var','I=b?b[1]:bD;aU0[1]++;if(sites37)sites37.push(X(d));var')
+patch('at=a[1];c_w[1]++;if(i)var','at=a[1];c_w[1]++;if(sums37)sums37.push(d[1]);if(i)var')
+patch('if(!B){var\nbq=ah(o,I,','if(B&&sites37)visits37++;if(!B){var\nbq=ah(o,I,')

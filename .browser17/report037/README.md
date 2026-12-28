@@ -1,5 +1,6 @@
 # Report 37 review snapshot
 
+See [the shared DefStatics checker study](replay37/README.md) for the current Report 37 comparison. The remaining sections document earlier controls.
 This experimental overlay runs against the pinned browser bundle in the [Report 37 kit](https://raw.githubusercontent.com/Adapton/adapton-reports/da55f794ec356870736c22d7f6790f60d63dedf1/reports/037/experiments-037.tar.gz). The default editor remains unchanged. See [discussion #88](https://github.com/Adapton/adapton-reports/issues/88).
 
 ## Review the dependency boundary
