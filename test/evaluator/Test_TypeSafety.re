@@ -278,11 +278,37 @@ let rec probes = (state, e: Exp.t) =>
   | (None, _) => []
   };
 
-/* Ask the result editor for the evidence only after the independent
-   judge has determined which matches, if any, must have a mark. */
+/* Measure the result as in EvalResult, with the ordinary display settings. */
+let result_editor = e => {
+  let settings = Web.Settings.Model.init.core;
+  let editor = Web.CodeSelectable.Model.mk_from_exp(~settings, ~root=Exp, e);
+  Web.CodeSelectable.Update.calculate(
+    ~settings,
+    ~is_dynamic_term=true,
+    ~stitch=_ => e,
+    ~dynamics=Dynamics.Map.empty,
+    ~is_edited=true,
+    editor,
+  );
+};
+
+/* Keep only errors with a place on the page, keyed by the term at fault. */
+let displayed_errors = (editor: Web.CodeSelectable.Model.t) => {
+  let measured = editor.editor.syntax.measured;
+  let info_map = editor.statics.info_map;
+  List.fold(editor.statics.error_ids, ~init=Statics.Map.empty, ~f=(shown, id) =>
+    switch (Haz3lcore.ErrorSites.located(~info_map, ~measured, id)) {
+    | None => shown
+    | Some(_) =>
+      Id.Map.set(shown, ~key=id, ~data=Id.Map.find_exn(info_map, id))
+    }
+  );
+};
+
+/* Ask for the marks only after deciding what failed independently. */
 let classify = (~probe=false, info, e) => {
   let observed = Final.observe(~probe, info, e);
-  switch (observed.unmatched) {
+  switch (observed.required) {
   | [] => observed.status
   | [_, ..._] =>
     /* A probe, unlike a displayed result, can share a function between
@@ -294,13 +320,7 @@ let classify = (~probe=false, info, e) => {
       } else {
         (e, observed);
       };
-    let display =
-      Haz3lcore.CachedStatics.init_from_term(
-        ~settings=CoreSettings.on,
-        ~is_dynamic_term=true,
-        e,
-      );
-    Final.classify(~shown=display.info_map, observed);
+    Final.classify(~shown=displayed_errors(result_editor(e)), observed);
   };
 };
 
@@ -1257,7 +1277,7 @@ let observations = () => {
   through("case (1 : ?) | (((a=x) : (a=Int)) : Int) => x end", one, Select);
   through("case (1 : ?) | (((a=x) : (a=Int)) : Bool) => x end", one, Blocked);
   expect_stop("a successful cast", false, cast(one, Atom(Int)));
-  expect_stop("a failed cast", true, cast(one, Atom(Bool)));
+  expect_stop("a failed cast needs a mark", false, cast(one, Atom(Bool)));
   expect_stop(
     "casts should reach both fields",
     false,
@@ -1276,6 +1296,54 @@ let observations = () => {
   );
 };
 
+/* Source statics can infer a label on a written tuple. The value
+   substituted for t has no such label and its cast is hidden. */
+let tuple_cast_mark = () => {
+  let exp =
+    Test_Evaluator_Prelude.parse_exp(
+      "let t : (?, ?) = (1, 2) in let (a=_, _) = t in 1",
+    );
+  let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+  ignore(check_example(info, exp, elab));
+  let result = Test_Evaluator_Prelude.evaluate(elab);
+  let tuple =
+    switch (result.term) {
+    | Let(_, { term: Asc(v, _), _ }, _) => v
+    | _ => Alcotest.fail("expected a let waiting on a cast")
+    };
+  let id = Exp.rep_id(tuple);
+  let editor = result_editor(result);
+  let drawn =
+    Haz3lcore.ErrorSites.drawn(
+      ~info_map=editor.statics.info_map,
+      ~measured=editor.editor.syntax.measured,
+      editor.statics.error_ids,
+    );
+  Alcotest.(check(bool))(
+    "the tuple itself is marked",
+    true,
+    List.mem(drawn, id, ~equal=Id.equal),
+  );
+  switch (Statics.Map.lookup_exp(id, displayed_errors(editor))) {
+  | Some({ marks: [ExpectationMismatch({ ana, syn, _ })], _ }) =>
+    Alcotest.(check(string))(
+      "the demanded label",
+      "(a=?, ?)",
+      Typ.pretty_print(ana),
+    );
+    Alcotest.(check(string))(
+      "the fields it has",
+      "(Int, Int)",
+      Typ.pretty_print(syn),
+    );
+  | _ => Alcotest.fail("expected the tuple's type mismatch")
+  };
+  switch (Final.classify(Final.observe(info, result))) {
+  | Unexplained(v) when Id.equal(id, Exp.rep_id(v)) => ()
+  | _ => Alcotest.fail("the hidden cast alone explained the stop")
+  };
+};
+
 let tests = (
   "TypeSafety",
   [
@@ -1284,6 +1352,13 @@ let tests = (
       ~require_complete=true,
       "let f : Int -> () = fun n -> test if n / 0 == 0 then n == 0 else n == 1 end in f(1)",
     ),
+    Alcotest.test_case(
+      "a failed label cast marks the displayed tuple",
+      `Quick,
+      tuple_cast_mark,
+    ),
+    holds_of(~speed=`Quick, "let t : ? = (1,a=2) in (t : (a=Int,Int))"),
+    holds_of(~speed=`Quick, "let t : ? = (b=1,2) in (t : (Int,Int))"),
     holds_of(~speed=`Quick, "let (a=x,b=y):(a=Int)=(1,2) in x"),
     /* In an ordinary let the matching label binds the field. Unlike a
        module member, the dot itself is marked. */

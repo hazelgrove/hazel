@@ -17,6 +17,10 @@ type reason =
   | Unbound
   | Undefined_operation;
 
+type evidence =
+  | Rejected(Exp.t)
+  | Failed_ascription;
+
 exception Not_final(Exp.t);
 
 /* The arguments are evaluated eagerly. Either explanation suffices for
@@ -200,9 +204,18 @@ let pattern = {
 /* A cast on a primitive, a partial application or a constructor can
    wait for the argument. On data of the requested shape it must step,
    including when it has work to do inside the fields of a tuple. */
-let cast = (e, v: Exp.t, t, reason) => {
+let cast = (~require_mark, e, v: Exp.t, t, reason) => {
   let steps = () => raise(Not_final(e));
-  let blocked = Option.first_some(reason, failed);
+  let blocked = () => {
+    /* An indeterminate operand can keep a cast waiting. A tuple already
+       has its shape, even when a field has stopped for another reason. */
+    switch (reason, v.term) {
+    | (None, _)
+    | (_, Tuple(_)) => require_mark(v, Failed_ascription)
+    | (Some(_), _) => ()
+    };
+    Option.first_some(reason, failed);
+  };
   switch (v.term, Types.head(t)) {
   | (If(_) | Match(_) | Let(_), _) => steps()
   | (_, Prod(ts)) =>
@@ -211,12 +224,12 @@ let cast = (e, v: Exp.t, t, reason) => {
     ) {
     | Ordered(_) => steps()
     | Undecided => Some(Hole)
-    | Different => blocked
+    | Different => blocked()
     }
   | (_, ty) when reveals(v, t, ty) => steps()
   | (_, ty) when waits(v, ty) => reason
   /* The outer shapes disagree, or the operand itself is indeterminate. */
-  | _ => blocked
+  | _ => blocked()
   };
 };
 
@@ -275,7 +288,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
       | None =>
         /* Every alternative was positively ruled out on a value.
            The displayed result must identify this very failure. */
-        require_mark(site, v);
+        require_mark(site, Rejected(v));
         Some(Marked);
       }
     };
@@ -360,7 +373,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     let why = both(go(f), fields(~vacancies=true, es));
     callable(f) ? why : Option.first_some(why, failed);
   /* Check the operand first, then the cast rules above. */
-  | Asc(v, t) => cast(e, v, t, go(v))
+  | Asc(v, t) => cast(~require_mark, e, v, t, go(v))
   /* Only the guard or left operand is strict. A Bool selects
      the next step. Any other value fails the Boolean demand. */
   | If(v, _, _)
@@ -487,16 +500,17 @@ type status =
   | Indeterminate(reason)
   | Unexplained(Exp.t);
 
-/* First decide from the term alone which matches definitely failed.
+/* First decide from the term alone which matches and casts failed.
    Even a mark on the exact node cannot justify a missed step. */
 type observation = {
   status,
-  unmatched: list((Exp.t, Exp.t)),
+  required: list((Exp.t, evidence)),
 };
 
 let observe = (~probe=false, info, e): observation => {
-  let unmatched = ref([]);
-  let require_mark = (site, v) => unmatched := [(site, v), ...unmatched^];
+  let required = ref([]);
+  let require_mark = (site, evidence) =>
+    required := [(site, evidence), ...required^];
   let status =
     try(
       switch (check(~probe, ~require_mark, info, e)) {
@@ -508,25 +522,56 @@ let observe = (~probe=false, info, e): observation => {
     };
   {
     status,
-    unmatched: unmatched^,
+    required: required^,
   };
 };
 
-/* Next look at the actual marks. A static missing-pattern example
-   and a dynamic report of the rejected value are both evidence. */
-let classify = (~shown=Statics.Map.empty, { status, unmatched }) => {
-  let covered = ((site, v)) =>
-    Option.exists(Statics.Map.lookup_exp(Exp.rep_id(site), shown), ~f=info =>
+/* A failed cast marks the operand or the offending label itself. A
+   missing case marks the match, with a pattern or the rejected value.
+   A mark on another field or a different failure cannot explain either. */
+let classify = (~shown=Statics.Map.empty, { status, required }) => {
+  let at = (id, f) =>
+    Option.exists(Statics.Map.lookup(id, shown), ~f=i =>
+      List.exists(Info.marks_of(i), ~f)
+    );
+  let wrong_label = (v: Exp.t) =>
+    switch (v.term) {
+    | Tuple(es) =>
       List.exists(
-        info.marks,
+        es,
         ~f=
           fun
-          | InexhaustiveMatch(_, _, Exp(w)) => Exp.fast_equal(v, w)
-          | InexhaustiveMatch(_, _, Pat(_)) => true
+          | Labeled(_, { term: Label(name), _ } as l, _) =>
+            at(
+              Label.rep_id(l),
+              fun
+              | InvalidLabel(n, _) => String.equal(n, name)
+              | _ => false,
+            )
           | _ => false,
       )
-    );
-  switch (List.find(unmatched, ~f=x => !covered(x))) {
+    | _ => false
+    };
+  let covered = ((site, evidence)) => {
+    let here = at(Exp.rep_id(site));
+    switch (evidence) {
+    | Rejected(v) =>
+      here(
+        fun
+        | InexhaustiveMatch(_, _, Exp(w)) => Exp.fast_equal(v, w)
+        | InexhaustiveMatch(_, _, Pat(_)) => true
+        | _ => false,
+      )
+    | Failed_ascription =>
+      here(
+        fun
+        | ExpectationMismatch(_) => true
+        | _ => false,
+      )
+      || wrong_label(site)
+    };
+  };
+  switch (List.find(required, ~f=x => !covered(x))) {
   | Some((site, _)) => Unexplained(site)
   | None => status
   };

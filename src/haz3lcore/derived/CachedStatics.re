@@ -137,17 +137,66 @@ let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
     ()
   );
 
-/* A case that coverage could not refute can miss the value actually
-   shown. For instance C(2) still has type + C(?) in the result of
-   matching it against C(1). Report the same missing-case error here,
-   with the value that failed. This does not change the source program
-   or its coverage. Only inspect strict positions of the displayed term. */
-let mark_unmatched_values = (term, info_map) => {
+/* A tuple written in the source may acquire labels from the expected
+   type. A tuple in a running program already has its labels. Where
+   inferring or rearranging them hid a failed cast, mark the visible
+   tuple with its actual fields, in their actual order. */
+let mark_tuple_cast = (m, tuple, es) =>
+  switch (Statics.Map.lookup_exp(Exp.rep_id(tuple), m)) {
+  | Some({
+      marks: [],
+      ctx,
+      ana,
+      label_inference:
+        Some(MultiLabelInference({ reordered, introduced_labels })),
+      _,
+    })
+      when reordered || !List.is_empty(introduced_labels) =>
+    let type_of = e =>
+      Option.value_map(
+        Statics.Map.lookup_exp(Exp.rep_id(e), m), ~default=Statics.syn, ~f=i =>
+        i.syn_ty
+      );
+    let actual =
+      List.map(es, ~f=e => Typ.closed_if(true, TupleEntry.map(type_of, e)));
+    switch (Typ.tuple_type(MatchedTyp.head(ctx, ana))) {
+    | Entries(expected)
+        when
+          !Typ.may_line_up_all(actual, expected)
+          && Option.is_none(
+               TupleEntry.in_order_of_names(
+                 ~place=Typ.label_claim,
+                 ~entry=TupleEntry.value_claim,
+                 expected,
+                 es,
+               ),
+             ) =>
+      let syn = Typ.temp(Prod(actual));
+      Statics.set_marks_exp(
+        m,
+        tuple,
+        [
+          ExpectationMismatch({
+            ana,
+            syn,
+            written_size: Some(List.length(es)),
+          }),
+        ],
+      );
+    | _ => m
+    };
+  | _ => m
+  };
+
+/* Only inspect strict positions of the displayed term. */
+let mark_dynamic_errors = (term, info_map) => {
   let rec visit = (m, e: Exp.t) => {
     switch (e.term) {
     | Match(v, rules) => check(m, e, List.map(rules, ~f=fst), v)
     | Let(p, v, _) => check(m, e, [p], v)
     | Ap(_, { term: Fun(p, _, _, _), _ } as fn, v) => check(m, fn, [p], v)
+    | Asc({ term: Tuple(es), _ } as v, _) =>
+      mark_tuple_cast(fields(m, es), v, es)
     | If(v, _, _)
     | Seq(v, _)
     | Test(v)
@@ -197,6 +246,10 @@ let mark_unmatched_values = (term, info_map) => {
   }
   and fields = (m, es) =>
     List.fold(es, ~init=m, ~f=(m, e) => visit(m, TupleEntry.value(e)))
+  /* A case that coverage could not refute can miss the value actually
+     shown. For instance C(2) still has type + C(?) in the result of
+     matching it against C(1). Report the existing missing-case error
+     with the value that failed, leaving source coverage alone. */
   and check = (m, site: Exp.t, patterns, value) => {
     /* A partial application can be a value and have a supplied argument
        that needs a mark of its own. */
@@ -247,7 +300,7 @@ let init_from_term =
     Statics.mk(~ana?, ~probe_ids, settings, ctx_init, term);
   let info_map =
     is_dynamic_term && settings.statics
-      ? mark_unmatched_values(term, info_map) : info_map;
+      ? mark_dynamic_errors(term, info_map) : info_map;
   let error_ids = Statics.Map.error_ids(info_map);
   let warning_ids = Statics.Map.warning_ids(info_map);
   let elaborated =
