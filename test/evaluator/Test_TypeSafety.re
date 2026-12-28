@@ -315,22 +315,42 @@ let test_results = (~complete, info, state) => {
       }
     };
   };
-  EvaluatorState.get_tests(state)
-  |> TestMap.to_list
-  |> List.find_map(~f=((_, instances): TestMap.report) =>
-       switch (instances) {
-       | [] => None
-       | [{ exp: { term: Test(body) | HintedTest(body, _), _ }, _ }, ..._] =>
-         let returns = probes(state, body);
-         List.length(returns) == List.length(instances)
-         && List.for_all2_exn(returns, instances, ~f=agrees)
-           ? None : Some(body);
-       | [r, ..._] => Some(r.exp)
-       }
-     )
-  |> Option.value_map(~default=Holds, ~f=body =>
-       fails(body, "a test did not give the reported Bool or a reason")
-     );
+  /* A test can run several times or not at all. The samples of
+     executed source sites and the reports must agree in both directions.
+     The bodies of the reports include the casts the evaluator saw. */
+  let calls =
+    Id.Map.filter_mapi(
+      EvaluatorState.get_probes(state), ~f=(~key as id, ~data as samples) =>
+      switch (Statics.Map.lookup_exp(id, info)) {
+      | Some({ user_term: { term: Test(_) | HintedTest(_), _ } as site, _ }) =>
+        Some((site, List.length(samples)))
+      | _ => None
+      }
+    );
+  let reports = TestMap.to_list(EvaluatorState.get_tests(state));
+  let mismatch = ((id, instances): TestMap.report) =>
+    switch (Id.Map.find(calls, id), instances) {
+    | (
+        Some((_, n)),
+        [{ exp: { term: Test(body) | HintedTest(body, _), _ }, _ }, ..._],
+      ) =>
+      let returns = probes(state, body);
+      n == List.length(instances)
+      && n == List.length(returns)
+      && List.for_all2_exn(returns, instances, ~f=agrees)
+        ? None : Some(body);
+    | (_, [r, ..._]) => Some(r.exp)
+    | (_, []) => None
+    };
+  switch (List.find_map(reports, ~f=mismatch)) {
+  | Some(body) =>
+    fails(body, "a test did not give the reported Bool or a reason")
+  | None =>
+    Id.Map.fold(calls, ~init=Holds, ~f=(~key as id, ~data as (site, _), ok) =>
+      Option.is_some(TestMap.lookup(id, reports))
+        ? ok : fails(site, "a test has no report")
+    )
+  };
 };
 
 /* The evaluator records each return, including separate calls at the same
@@ -1223,6 +1243,11 @@ let tests = (
       ~require_complete=true,
       "module M = { type T = Int; let (x=x,z) = (x=(x=(2:T)),true) } in M.x+1",
     ),
+    holds_of(~speed=`Quick, "test true end : (a=())"),
+    holds_of(
+      "let f = fun n : Int -> (test n==1 end : (a=(b=()))) in (f(1),f(2))",
+    ),
+    holds_of("if false then test true end else ()"),
     holds_of("module M : { let x : Int } = { let x : ? = true } in M.x"),
     holds_of(
       "module M : { let f : ? } = { let f = fun x:Int -> x } in M.f(true)",

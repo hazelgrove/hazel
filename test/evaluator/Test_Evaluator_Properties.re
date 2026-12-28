@@ -845,15 +845,16 @@ let no_comparison = (~require_comparison: bool, reason: string): unit =>
     );
   };
 
-/* A written test keeps its id. As in perf_incr, a site absent from the
-   source has no stable key across runs (see written_ids). */
+/* Every report belongs to the written test, including after reuse. */
 let run_of = (ids, (result, state: EvaluatorState.t)): SameResults.run => {
   result,
   tests:
     List.map(TestMap.to_list(state.tests), ~f=((id, reports)) =>
       (
         {
-          SameResults.key: Id.Set.mem(ids, id) ? Id.show(id) : "none",
+          SameResults.key:
+            Id.Set.mem(ids, id)
+              ? Id.show(id) : fail("a test report has no source site"),
           name: () => "the test " ++ Id.show(id),
         },
         reports,

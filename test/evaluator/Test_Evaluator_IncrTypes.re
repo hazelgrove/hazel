@@ -409,19 +409,40 @@ let test_ascribed_fixpoint = () => {
   );
 };
 
-/* A test that a type gives a label, with no parentheses around it, is put into the
-   tuple, which takes its id: its report is at another one, new at each
-   elaboration, where nothing that looks for the test finds it. */
-let labeled_test_has_its_id = () => {
-  let exp = Test_Evaluator_Prelude.parse_exp("test true end : (a=())");
-  let (_, elab) = StandaloneProgram.statics_and_elab(exp);
-  let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
-  let ids = Test_Evaluator_Prelude.written_ids(exp);
-  List.for_all(
-    TestMap.to_list(EvaluatorState.get_tests(state)), ~f=((id, _)) =>
-    Id.Set.mem(ids, id)
+/* Even the test itself can be the value of a field. The report
+   still belongs to the written test, also through several lifts. */
+let test_lifted_sites = () =>
+  List.iter(
+    [
+      "test true end : (a=())",
+      "test false end : (a=(b=()))",
+      "hint \"h\" test true end : (a=())",
+      "let t : (a=()) = test true end in t",
+      "(fun x : (a=()) -> x)(test true end)",
+      "[test true end] : [(a=())]",
+      "let t : (a=(),b=Bool) = (test true end, false) in t",
+      "let t : (a=(b=()),c=Int) = (test true end, 2) in t",
+    ],
+    ~f=src => {
+      let exp = Test_Evaluator_Prelude.parse_exp(src);
+      let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+      let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+      let ids = Test_Evaluator_Prelude.written_ids(exp);
+      let reports = TestMap.to_list(EvaluatorState.get_tests(state));
+      Alcotest.check(Alcotest.int, src, 1, List.length(reports));
+      List.iter(
+        reports,
+        ~f=((id, _)) => {
+          Alcotest.check(Alcotest.bool, src, true, Id.Set.mem(ids, id));
+          switch (Statics.Map.lookup_exp(id, info)) {
+          | Some({ user_term: { term: Test(_) | HintedTest(_), _ }, _ }) =>
+            ()
+          | _ => Alcotest.fail(src)
+          };
+        },
+      );
+    },
   );
-};
 
 /* The second run takes the report of the first call from the run before, at the id
    that the test had there. */
@@ -536,9 +557,10 @@ let tests = (
       `Quick,
       test_labeled_test,
     ),
-    Test_Evaluator_Prelude.known_fault(
-      "a test that a type gives a label is reported at another id",
-      labeled_test_has_its_id,
+    Alcotest.test_case(
+      "Tests lifted into fields keep their reports at the written test",
+      `Quick,
+      test_lifted_sites,
     ),
     Alcotest.test_case(
       "A probed module that gets a label",

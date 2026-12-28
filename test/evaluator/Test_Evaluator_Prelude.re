@@ -128,9 +128,8 @@ let eval_info_with_probes =
   EvalInfo.of_info_map(~probe_all=probes.all, ~targets, info_map);
 };
 
-/* The ids that `term` has, of its expressions and patterns. Elaboration gives a
-   new one, at each run, to what it puts into the tuple of one labeled entry, and
-   a reused result has the one of the run before. */
+/* The ids of the expressions and patterns in `term`. Inserted terms
+   have ids of their own, which may differ between runs. */
 let written_ids = (term: Exp.t): Id.Set.t => {
   let ids = ref(Id.Set.empty);
   let _ =

@@ -766,10 +766,6 @@ and uexp_to_info_map_core =
     (info, elab_term, add_info(Exp.info_ids(user_term), InfoExp(info), m));
   };
   let ancestors_inclusive = [Exp.rep_id(uexp)] @ ancestors;
-  // Deliberately shadowed so there's no risk of using it by mistake. Nothing
-  // reads it, which is the point, so it is exempt from the unused warning.
-  [@warning "-26"]
-  let ancestors = ();
   let ignored =
     only_type ? parts_type_ignores(~reads_binders, ctx, uexp) : [];
   let go =
@@ -852,25 +848,9 @@ and uexp_to_info_map_core =
      [inner_labels] are those of further such tuples within it, outermost
      first. */
   let lift_into_singleton = (~inner_labels=[], l, entry_ty, m) => {
-    /* The tuple takes the ids of [e], so [e] in it needs ids of its own. */
-    let original = Exp.fresh(Exp.term_of(uexp));
-    let (entry, entry_elab, m) = go(~ana=entry_ty, original, m);
-    /* The cursor is on [e] as written, whose marks are those of the entry.
-       They are recorded on [ids] below, and not also on the synthetic copy. */
-    let m =
-      Map.replace_exp(
-        Exp.rep_id(original),
-        {
-          ...entry,
-          marks: [],
-          warnings: [],
-        },
-        m,
-      );
-    let entry = {
-      ...entry,
-      user_term: uexp,
-    };
+    /* The label belongs to the inserted tuple. The written value keeps
+       its ids, so its probes and test reports stay at the source site. */
+    let (entry, entry_elab, m) = go(~ana=entry_ty, ~ancestors, uexp, m);
     let value =
       List.fold_right(inner_labels, ~init=entry_elab, ~f=(l, value) =>
         Tuple([TupleEntry.labeled(l, value)]) |> Exp.fresh
@@ -879,9 +859,9 @@ and uexp_to_info_map_core =
       List.fold_right([l, ...inner_labels], ~init=value_ty, ~f=(l, ty) =>
         Prod([Typ.labeled_entry(l, ty)]) |> Typ.temp
       );
-    let (info, elab, m) =
+    let (info, elab, _) =
       add(
-        ~elab_term=Tuple([TupleEntry.labeled(l, value)]) |> rewrap,
+        ~elab_term=Tuple([TupleEntry.labeled(l, value)]) |> Exp.fresh,
         ~elab_syn_ty=singleton_type(entry.elab_syn_ty),
         ~syn_ty=singleton_type(entry.syn_ty),
         ~message=entry.message,
@@ -899,21 +879,20 @@ and uexp_to_info_map_core =
           ),
         m,
       );
-    /* The cursor is on [e] as written: the info there is that of the innermost
-       entry, with the lift that the inspector tells of. */
-    let rec innermost = (entry: Info.exp): Info.exp =>
-      switch (entry.label_inference) {
-      | Some(SingletonLabelInference({ pre_labeled_info, _ })) =>
-        innermost(pre_labeled_info)
-      | Some(MultiLabelInference(_))
-      | None => entry
-      };
-    let written = {
-      ...innermost(entry),
-      user_term: uexp,
-      label_inference: info.label_inference,
-    };
-    (info, elab, Map.replace_exp(Exp.rep_id(uexp), written, m));
+    /* The cursor is on the original value. Keep its program entry,
+       marks and type, adding only what the inspector needs for the lift. */
+    let m =
+      Map.update_exp(
+        ~default=entry,
+        Exp.rep_id(uexp),
+        written =>
+          {
+            ...written,
+            label_inference: info.label_inference,
+          },
+        m,
+      );
+    (info, elab, m);
   };
 
   /* A tuple literal with labels of its own where one other label, `l`, is
