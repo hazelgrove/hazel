@@ -273,7 +273,12 @@ module LetPatternLabels = {
     marks(
       "A label twice in a pattern and its value is only that",
       "let (a=x, a=y) = (a=1, a=2) in x",
-      ["Duplicate label", "Duplicate label"],
+      [
+        "Duplicate label",
+        "Duplicate label",
+        "Duplicate label",
+        "Duplicate label",
+      ],
     ),
     /* 2782/F133: this stopped as it ran */
     marks(
@@ -1550,7 +1555,7 @@ let tests = (
             Exp.(
               parens(
                 tuple_entries([
-                  labeled("a", string("hello")),
+                  labeled(~label_ann=label_error, "a", string("hello")),
                   labeled(~label_ann=label_error, "a", int(3)),
                 ]),
               )
@@ -1804,7 +1809,11 @@ let tests = (
               tuple([
                 parens(
                   tuple_entries([
-                    labeled("a", int(1)),
+                    labeled(
+                      ~label_ann=duplicate_a_label_exp_ann,
+                      "a",
+                      int(1),
+                    ),
                     labeled(
                       ~label_ann=duplicate_a_label_exp_ann,
                       "a",
@@ -1835,6 +1844,7 @@ let tests = (
                   parens(
                     tuple_entries([
                       labeled(
+                        ~label_ann=duplicate_a_label_pat_ann,
                         "a",
                         var(
                           ~ann=Some(Warnings([Pat(UnusedVar("a"))])),
@@ -1876,7 +1886,7 @@ let tests = (
                 tuple_entries([labeled("a", empty_hole())]),
                 Typ.(
                   prod_entries([
-                    labeled("a", int()),
+                    labeled(~label_ann=duplicate_a, "a", int()),
                     labeled(~label_ann=duplicate_a, "a", string()),
                   ])
                 ),
@@ -1905,7 +1915,7 @@ let tests = (
                 empty_hole(),
                 Typ.(
                   prod_entries([
-                    labeled("a", int()),
+                    labeled(~label_ann=duplicate_a, "a", int()),
                     labeled(~label_ann=duplicate_a, "a", string()),
                     Unlabeled(float()),
                   ])

@@ -130,6 +130,13 @@ let with_slot: (slot, 'e) => t('e);
 /* For name lookup only: None does not imply that the entry is unlabeled. */
 let known_label_name: t('e) => option(LabeledTuple.label);
 let get_label: t('e) => option((LabeledTuple.label, t('e)));
+/* Whether a name is one that a tuple with these names has more than once. The
+   names are asked for only once a name is looked up. */
+let is_repeated_name:
+  (unit => list(LabeledTuple.label), LabeledTuple.label) => bool;
+/* Whether an entry has a label that several of these have. None of them comes
+   first: this is the one question asked of a repeated label. */
+let has_repeated_label: (list(t('e)), t('e)) => bool;
 /* The entries without the labels that several of them have, each beside the one
    it had. A repeated label tells its entries apart no better than no label, so a
    tuple with one is arranged, typed and elaborated exactly as the same tuple

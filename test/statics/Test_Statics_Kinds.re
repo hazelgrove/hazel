@@ -1162,7 +1162,10 @@ let recursive_applications =
         ["Type variable: TypWantProduct"],
       ),
       ("type A = A.b(Int) in 1", ["Type variable: TypWantProduct"]),
-      ("type A = (a=A.b, a=Int).a in 1", ["Label: DuplicateLabel"]),
+      (
+        "type A = (a=A.b, a=Int).a in 1",
+        ["Label: DuplicateLabel", "Label: DuplicateLabel"],
+      ),
       ("type A = (a=A.b) in 1", ["Label: InvalidLabel"]),
       ("type Drop(q) = (b=Int) in type A = Drop(A.b) in 1", []),
     ],
