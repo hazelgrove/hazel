@@ -358,6 +358,22 @@ let without_warnings = (info: Info.t): Info.t =>
   | Secondary(_) => fail("unexpected warning")
   };
 
+/* The tooltip preserves the whole note when the bar clips it. */
+let tooltip_matches_note = (note: H.t) =>
+  switch (note) {
+  | Element({ attributes, _ }) =>
+    List.Assoc.find(attributes, "title", ~equal=String.equal)
+    |> Option.exists(~f=title =>
+         String.equal(
+           title,
+           H.inner_text(note)
+           |> String.substr_replace_all(~pattern=" \u{200B}", ~with_=""),
+         )
+       )
+  | Text(_)
+  | Widget => false
+  };
+
 /* A warning leaves the same type or kind, including its tags and link targets, before the note. */
 let a_warning_hides_no_type = info => {
   let bare = without_warnings(info);
@@ -368,6 +384,7 @@ let a_warning_hides_no_type = info => {
     H.has_class(note, ~cls="warning")
     && !String.is_empty(text_content(expected))
     && !String.is_empty(text_content(note))
+    && tooltip_matches_note(note)
     && String.equal(text_content(expected), text_content(actual))
     && List.equal(Alcotest.equal(token), inspect(bare), inspect(info))
   | _ => false
