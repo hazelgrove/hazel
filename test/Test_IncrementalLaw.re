@@ -2,6 +2,21 @@ open Haz3lcore;
 open IncrementalCheck;
 module Fuzz = Test_RoundtripFuzz;
 
+/* Local indentation must see exactly the unfinished tiles in a whole walk. */
+let reformat_source = (z, syntax, segment) => {
+  let incomplete =
+    Segment.incomplete_tiles_deep(segment)
+    |> List.map(~f=(t: Tile.t) => t.id)
+    |> Id.Set.of_list;
+  let snapshot = LocalReformat.snapshot(~enabled=true, ~syntax, z);
+  require(
+    "unfinished tiles before local indentation",
+    Option.exists(snapshot, ~f=ids =>
+      Id.Set.equal(incomplete, Id.Set.of_list(Id.Map.keys(ids)))
+    ),
+  );
+};
+
 /* From a warm editor, compare every read used in a patch to a whole
    read on the pieces the zipper now contains. In particular, none of
    the IDs (including those in nested term maps) are normalized away. */
@@ -21,6 +36,7 @@ let check_and_draw =
     "missing shards",
     same(Segment.global_missing_shards(segment), syntax.missing_shards),
   );
+  reformat_source(z, syntax, segment);
   let expected = whole(~root, segment);
   let parsed = MakeTerm.program(~root, segment);
   records_agree("program", expected, parsed);

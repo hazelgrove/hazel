@@ -19,7 +19,40 @@ let text_of = (z: Zipper.t): string =>
 let run = (actions: list(Action.t)): string =>
   Test_Editing.perform(~settings, Zipper.init(), actions) |> text_of;
 
+/* A shape refresh alone cannot make another program's syntax current.
+   Closing a form must still shift its child as in a fresh editor. */
+let stale_syntax = () => {
+  let z = Test_Editing.perform(Zipper.init(), type_all("(\n1\n+ 2"));
+  let root = Sort.Exp;
+  let state: Perform.state = {
+    zipper: z,
+    col_target: None,
+  };
+  let statics = Test_Editing.statics_of(~root, ~settings, z);
+  let close = syntax =>
+    Perform.go(~root, ~settings, ~statics, ~syntax, Insert(")"), state)
+    |> Result.ok
+    |> Option.value_exn
+    |> text_of;
+  let expected = close(CachedSyntax.init(~root, z));
+  let old = CachedSyntax.init(~root, CorpusUtil.typed_zipper("1"));
+  let refreshed =
+    CachedSyntax.calculate(
+      ~root,
+      ~show_implicit_quantifiers=old.shape_show_implicit_quantifiers,
+      z,
+      PageStatics.empty,
+      Id.Map.empty,
+      old,
+    );
+  check(string, "current", "(\n  1\n  + 2)", expected);
+  check(string, "pending", expected, close(CachedSyntax.mark_old(old)));
+  check(string, "another zipper", expected, close(old));
+  check(string, "shape refresh", expected, close(refreshed));
+};
+
 let reformat_tests = [
+  test_case("indent a new form with stale syntax", `Quick, stale_syntax),
   test_case(
     "closing paren re-indents multiline contents",
     `Quick,
