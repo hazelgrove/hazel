@@ -1175,7 +1175,9 @@ let read_finished =
                 sort,
                 [token],
               )
-            | (_, _, Right) => (place.local, [token])
+            /* Without a member opener the item starts an expression, as in
+               remold_mod. Thus the colon of `{x : {let y}}` opens a type. */
+            | (_, _, Right) => (Segment.in_item(place.local), [token])
             };
           /* A label can have several forms of one sort: then what was there is the
              better guess. In another place it is another form, as a module's `{`

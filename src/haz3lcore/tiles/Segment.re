@@ -1318,7 +1318,7 @@ let rec reassemble = (seg: t): t => {
  * expression, as it is with the missing operand written: the
  * `type` of `{ !!! type t = Int }` and of `{ ? !!! type t = Int }`.
  * None: the sort where the tile stands holds after it too, but for
- * `after_unmolded`. */
+ * `in_item`. */
 let after_tile = (~skip_labels, t: Tile.t): option(Sort.t) =>
   if (is_unmolded(t)) {
     None;
@@ -1328,7 +1328,7 @@ let after_tile = (~skip_labels, t: Tile.t): option(Sort.t) =>
     let right = snd(Tile.nibs(t)).sort;
     skip_labels && Sort.equal(right, Label) ? None : Some(right);
   };
-let after_unmolded = (sort: Sort.t): Sort.t =>
+let in_item = (sort: Sort.t): Sort.t =>
   switch (sort) {
   | Mod
   | Sig => Exp
@@ -1346,7 +1346,7 @@ let after_unmolded = (sort: Sort.t): Sort.t =>
 let next_sort = (sort, t) =>
   switch (after_tile(~skip_labels=true, t)) {
   | Some(sort) => sort
-  | None => is_unmolded(t) ? after_unmolded(sort) : sort
+  | None => is_unmolded(t) ? in_item(sort) : sort
   };
 
 /* Label-based rescan: walk a segment left-to-right, and for each
@@ -1634,7 +1634,7 @@ let sort_after = (~skip_labels, sort: Sort.t, before: t): Sort.t => {
   /* `crossed`: over a tile that no sort has a form for. No frame for each, as
      there can be thousands. */
   let rec go = (~crossed, before: t): Sort.t => {
-    let found = sort => crossed ? after_unmolded(sort) : sort;
+    let found = sort => crossed ? in_item(sort) : sort;
     switch (before) {
     | [] => found(sort)
     | [Tile(t), ...before] =>

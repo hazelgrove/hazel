@@ -5173,6 +5173,28 @@ let tests = [
         )
       ),
       Alcotest.test_case(
+        "a bare module item reads as an expression from its first token",
+        `Quick,
+        () =>
+        List.iter(
+          [
+            ("{x : {let y}}", true),
+            ("{module M = {moduleM : {let x : Int} = {let A=1.2}}}", true),
+            ("{!module M:_=={1} in `a-b`}", false),
+            ("{!let x==1 in x}", false),
+            ("{module M:_==1 in x}", true),
+          ],
+          ~f=((text, finished)) => {
+            Alcotest.(check(bool))(
+              text,
+              finished,
+              Reading.is_finished(reading(read_whole(text))),
+            );
+            ignore(tokens_read_as_typed(text));
+          },
+        )
+      ),
+      Alcotest.test_case(
         "a synthesis arrow is a standalone operator only in a derivation",
         `Quick,
         () =>
