@@ -963,40 +963,50 @@ and parenthesize_mod_item =
     : Mod.t => {
   let parenthesize =
     parenthesize(~parenthesization, ~show_filters, ~show_ascriptions);
-  /* An item ends at a `;`, and among items `let`, `type` and `module`
-     open an item, not an expression's `… in` form. So an item that is an
-     expression takes parens when it opens with one of those, and any
-     expression takes them when its last part is a sequence that nothing
-     closes (`fun x -> a; b`). The `in` after a definition does not close a
-     sequence in it for the file parser, which ends the item at the `;`
-     (`let y = let x = 1; 2 in x`). Any other reads the same without them
-     (`let f = fun x -> x`, `let y = let z = 1 in z`). */
-  let rec needs_parens = (~at_start, e: Exp.t): bool =>
+  /* Lexer.semi_token splits items at every semicolon whose nearest open
+     delimiter is the module's brace. Words like `in` and `end` do not
+     shield a sequence. Look after parenthesizing, so brackets already
+     supplied by precedence or by the form itself stop the search. */
+  let rec exposed = (e: Exp.t): bool =>
     switch (e.term) {
     | Seq(_) => true
-    | Let(_, def, body)
-    | ModuleExp(_, def, body) =>
-      at_start
-      || needs_parens(~at_start=false, def)
-      || needs_parens(~at_start=false, body)
-    | TyAlias(_, _, body) => at_start || needs_parens(~at_start=false, body)
-    | Theorem(_, def, body) =>
-      needs_parens(~at_start=false, def)
-      || needs_parens(~at_start=false, body)
-    | Fun(_, body, _, _)
-    | FixF(_, body, _)
+    | MultiHole(xs) => List.exists(xs, ~f=exposed_operand)
+    | If(cond, yes, no) => exposed(cond) || exposed(yes) || exposed(no)
+    | Match(scrutinee, rules) =>
+      exposed(scrutinee)
+      || List.exists(rules, ~f=((p, rhs)) =>
+           exposed_pat(p) || exposed(rhs)
+         )
+    | Filter(Filter({ pat, _ }), body) => exposed(pat) || exposed(body)
+    | Let(p, l, r)
+    | Theorem(p, l, r) => exposed_pat(p) || exposed(l) || exposed(r)
+    | ModuleExp(mp, l, r) => exposed_mpat(mp) || exposed(l) || exposed(r)
+    | HintedTest(l, r)
+    | Ap(Reverse, l, r)
+    | Cons(l, r, _)
+    | ListConcat(l, r, _)
+    | BinOp(_, l, r)
+    | TupleExtension(l, r) => exposed(l) || exposed(r)
+    | Asc(body, t) => exposed(body) || exposed_type(t)
+    | Use(t, body)
+    | TyAlias(_, t, body) => exposed_type(t) || exposed(body)
+    | Fun(p, body, _, _)
+    | FixF(p, body, _)
+    | Forall(p, body) => exposed_pat(p) || exposed(body)
     | TypFun(_, body, _)
-    | Forall(_, body)
-    | Use(_, body)
-    | Filter(_, body)
-    | If(_, _, body)
-    | DynamicErrorHole(body, _) => needs_parens(~at_start=false, body)
-    /* Atomic or delimited forms and operators whose trailing operand
-       has already been parenthesized at a tighter precedence. */
+    | Filter(Residue(_), body)
+    | DynamicErrorHole(body, _)
+    | Closure(_, body)
+    | ProofObject(body)
+    | Test(body)
+    | Dot(body, _)
+    | Ap(Forward, body, _)
+    | DeferredAp(body, _)
+    | UnOp(_, body) => exposed(body)
+    | TypAp(f, t) => exposed(f) || exposed_type(t)
     | Projector(_)
     | Invalid(_)
     | EmptyHole
-    | MultiHole(_)
     | Deferral(_)
     | Undefined
     | Atom(_)
@@ -1005,26 +1015,60 @@ and parenthesize_mod_item =
     | Constructor(_)
     | Tuple(_)
     | LabelLit(_)
-    | Dot(_)
     | LivelitName(_)
     | Var(_)
-    | ProofObject(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | Test(_)
-    | HintedTest(_)
-    | Closure(_)
     | Parens(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
     | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Asc(_)
     | Module(_) => false
+    }
+  /* An annotation can contain a sequence inside `proof_of ... end`. */
+  and exposed_pat = (p: Pat.t) =>
+    switch (p.term) {
+    | MultiHole(xs) => List.exists(xs, ~f=exposed_operand)
+    | Asc(p, t) => exposed_pat(p) || exposed_type(t)
+    | Cons(l, r) => exposed_pat(l) || exposed_pat(r)
+    | Ap(f, _) => exposed_pat(f)
+    | _ => false
+    }
+  and exposed_mpat = (mp: MPat.t) =>
+    switch (mp.term) {
+    | Asc(mp, t) => exposed_mpat(mp) || exposed_type(t)
+    | _ => false
+    }
+  and exposed_type = (t: Typ.t) =>
+    switch (t.term) {
+    | Unknown(Hole(MultiHole(xs))) => List.exists(xs, ~f=exposed_operand)
+    | ProofOf(e) => exposed(e)
+    | TypParamAp(f, _) => exposed_type(f)
+    | Sum(entries) =>
+      List.exists(
+        entries,
+        ~f=
+          fun
+          | ConstructorMap.Variant(_) => false
+          | BadEntry(t) => exposed_type(t),
+      )
+    | Parens(_)
+    | Projector(_)
+    | List(_)
+    | Sig(_) => false
+    | _ => List.exists(TermBase.typ_parts(t), ~f=exposed_type)
+    }
+  and exposed_operand = (operand: Any.t) =>
+    switch (operand) {
+    | Exp(e) => exposed(e)
+    | Pat(p) => exposed_pat(p)
+    | Typ(t) => exposed_type(t)
+    | _ => false
+    };
+  /* Parser.mod_exp also rejects definitions and ascriptions as bare items. */
+  let needs_parens = (~at_start, e: Exp.t) =>
+    switch (e.term) {
+    | Let(_)
+    | ModuleExp(_)
+    | TyAlias(_)
+    | Asc(_) when at_start => true
+    | _ => exposed(e)
     };
   let payload = (~at_start=false, e: Exp.t): Exp.t => {
     let e = parenthesize(e);
