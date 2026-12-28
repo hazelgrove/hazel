@@ -46,6 +46,30 @@ let invalid_name = (~name, init, new_name) =>
     )
   );
 
+/* Both ends of a selection must still be valid caret positions after
+   shortening the name, whichever end was the anchor. */
+let selection_ends = () => {
+  let check_end = (label, z) =>
+    Option.iter(Test_SelectionEdits.caret_fault(z), ~f=why =>
+      failf("%s: %s", label, why)
+    );
+  let input = "fun a§b¦ -> 0";
+  let z = Test_Editing.parse_zipper(input);
+  check(string, "partial selection", input, Test_Editing.printer(z));
+  switch (Test_Editing.perform_one(Rename(None, "x"), z)) {
+  | Ok(after) =>
+    check(
+      string,
+      "shortened name",
+      "fun x -> 0",
+      Printer.of_segment(Zipper.unselect_and_zip(after)),
+    );
+    check_end("focus", after);
+    check_end("anchor", Zipper.toggle_focus(after));
+  | Error(e) => fail(Action.Failure.show(e))
+  };
+};
+
 let tests = (
   "Rename",
   [
@@ -460,6 +484,11 @@ let tests = (
           |> Result.map(~f=Test_Editing.printer),
         );
       },
+    ),
+    test_case(
+      "shortening a selected name preserves valid endpoints",
+      `Quick,
+      selection_ends,
     ),
   ],
 );
