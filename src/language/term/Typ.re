@@ -3801,7 +3801,15 @@ let rec weak_head_normalize =
             | None =>
               switch (entries) {
               | Defined
-              | Kept => defined(found)
+              | Kept =>
+                let definition = defined(found);
+                /* A definition can itself select an entry of another
+                   recursive type. Only leave a projection for normalize
+                   when it really is a recursive entry. */
+                switch (term_of(definition)) {
+                | ProdProjection(_) => go_in(definition)
+                | _ => definition
+                }
               | Reduced => go_in(defined(found))
               }
             /* What its head is, it is at any arguments. */
@@ -5060,8 +5068,15 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
       | (TypAbs(tp1, x), TypAbs(tp2, y)) =>
         let ns1 = TPat.tyvars_of(tp1);
         let ns2 = TPat.tyvars_of(tp2);
-        if (List.length(ns1) == List.length(ns2)
-            && List.equal(TyVar.equal, ns1, ns2)) {
+        /* Normalizing under a binder may have named it apart. Compare
+           under a shared name when every slot names a distinct variable. */
+        let named = (tp, names) => {
+          let bs = TPat.binders_of(tp);
+          List.length(names) == List.length(bs)
+          && List.is_empty(TPat.duplicate_binders(bs));
+        };
+        if (List.equal(TyVar.equal, ns1, ns2)
+            || named(tp1, ns1) && named(tp2, ns2)) {
           switch (shared_binders(ctx, tp1, x, tp2, y)) {
           | Some((tp, x, y)) =>
             go_under(TPat.tyvars_of(tp), bind_apart(ctx, tp), x, y)
@@ -6432,8 +6447,9 @@ and meet_terms =
   /* Two uses of one entry of one recursive type, whose arguments meet. */
   let of_entries = (call1: recursive_spine, call2: recursive_spine) => {
     let is_one =
-      same(call1.head, call2.head)
-      && List.equal(String.equal, key_of(call1.path), key_of(call2.path));
+      List.equal(String.equal, key_of(call1.path), key_of(call2.path))
+      && (same(call1.head, call2.head)
+          || equal_up_to_aliases(ctx, call1.head, call2.head));
     switch (
       is_one
         ? part_of_args(call1.head, call2.head, call1.args, call2.args) : None

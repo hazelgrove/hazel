@@ -591,8 +591,9 @@ let has_fun_up_to_aliases: (~on_visit: t => unit=?, Ctx.t, t) => bool;
    Two conservative divergences from the normalize-then-compare original,
    both returning false where it might have said true (callers use the
    result to decide ascription-wrapping/marks, where a false negative is
-   safe): alpha-differing binders are not renamed, and comparisons deeper
-   than the recursion cap report unequal rather than failing. */
+   safe): differently named binders with missing or repeated names are
+   not renamed, and comparisons deeper than the recursion cap report
+   unequal rather than failing. */
 let equal_up_to_aliases: (Ctx.t, t, t) => bool;
 
 /* The type function `abs a, b -> body` that the head parameters of a type

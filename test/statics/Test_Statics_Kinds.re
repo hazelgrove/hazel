@@ -3,7 +3,8 @@ open Test_Statics_Prelude;
 
 /* An entry agrees with the same entry after one unrolling. No type in an
    error-free program of hole-free types reduces to a hole. An alias needs its
-   own entries exactly when finding its head demands them.
+   own entries exactly when finding its head demands them. Normalizing
+   preserves the type and a second pass leaves it unchanged.
 
    The kinds that statics records of the types in a program (Info.typ_kind).
 
@@ -868,13 +869,22 @@ let no_silent_unknown = (info: Info.typ) => {
   || says(info, "reduced to a type containing ?");
 };
 
-/* A normal form is the type it is of, and is its own normal form. */
+/* A normal form is its own normal form. */
 let normal_form_is_final = (info: Info.typ) => {
   let t = judged(info);
   let normal = Typ.normalize(info.ctx, t);
-  Typ.equal_up_to_aliases(info.ctx, t, normal)
-  && Typ.fast_equal(Typ.normalize(info.ctx, normal), normal)
+  Typ.fast_equal(Typ.normalize(info.ctx, normal), normal)
   || says(info, "has a normal form that is not final");
+};
+
+/* Normalization preserves the type, including under renamed binders. */
+let normalization_preserves_type = (info: Info.typ) => {
+  let t = judged(info);
+  let normal = Typ.normalize(info.ctx, t);
+  Typ.equal_up_to_aliases(info.ctx, t, normal)
+  && Typ.is_more_precise(info.ctx, t, normal)
+  && Typ.is_more_precise(info.ctx, normal, t)
+  || says(info, "changes type under normalization");
 };
 
 /* Taking an entry commutes with unrolling its recursive operand once. */
@@ -934,6 +944,7 @@ let entries = {
       [
         ("no_silent_unknown", no_silent_unknown),
         ("normal_form_is_final", normal_form_is_final),
+        ("normalization_preserves_type", normalization_preserves_type),
       ],
       ~f=((name, holds)) =>
       QuickAndSlow.law(
