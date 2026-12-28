@@ -34,21 +34,24 @@ let text = z => print(Zipper.zip(z));
 let without_selection = (z: Zipper.t) => {
   let (left, right) = Zipper.char_selection_offsets(z);
   let content = z.selection.content;
-  let outside = (edge, offset, keep, close) =>
-    switch (Option.bind(edge(content), ~f=Piece.token_of), offset) {
+  let outside = (edge, shard, offset, keep, close) => {
+    let token =
+      Option.bind(edge(content), ~f=p => Piece.token_of(shard(p)));
+    switch (token, offset) {
     | (Some(tok), Some(i)) =>
       let chars = keep(Token.split_nth(tok, i + 1));
       Token.is_string_or_comment(tok)
         ? close(chars, Token.delims(tok)) : chars;
     | _ => ""
     };
+  };
   let shared = List.length(content) == 1;
   let head =
-    outside(List.hd, left, fst, (s, (_, end_)) =>
+    outside(List.hd, Piece.l_shard_of, left, fst, (s, (_, end_)) =>
       shared && Option.is_some(right) ? s : s ++ end_
     );
   let tail =
-    outside(List.last, right, snd, (s, (start, _)) =>
+    outside(List.last, Piece.r_shard_of, right, snd, (s, (start, _)) =>
       shared && Option.is_some(left) ? s : start ++ s
     );
   let sel = [Piece.mk_tile((Tok(head ++ tail), Exp), [])];

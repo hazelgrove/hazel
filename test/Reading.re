@@ -145,50 +145,6 @@ let same_owner = (a: token, b: token) =>
     || !is_member(later_delimiters, a.word)
   );
 
-/* Whether the change of the one text into the other leaves every delimiter its
-   form: neither reading has a delimiter in the part that changed, and in a
-   fresh one no token outside of it changes its owner. */
-let leaves_owners = (~at, ~before: t, ~fresh as after: t, ~got: t): bool => {
-  let shorter =
-    Int.min(String.length(before.text), String.length(after.text));
-  /* A paste can repeat the rest of a keyword, as when inserting
-     `ase 1` after the c of `case 1`. The keyword was edited. */
-  let left =
-    Int.min(
-      at,
-      String.length(String.common_prefix2(before.text, after.text)),
-    );
-  let right =
-    Int.min(
-      shorter - left,
-      String.length(String.common_suffix2(before.text, after.text)),
-    );
-  let kept = ({ text, tokens, _ }) => {
-    let length = String.length(text);
-    List.partition_map(tokens, ~f=t =>
-      if (stop(t) <= left) {
-        First(t);
-      } else if (t.at >= length - right) {
-        /* By its distance from the end */
-        First({
-          ...t,
-          at: t.at - length,
-        });
-      } else {
-        Second(t);
-      }
-    );
-  };
-  let (before, removed) = kept(before);
-  let (after, added) = kept(after);
-  let (_, there) = kept(got);
-  !
-    List.exists(removed @ added @ there, ~f=t =>
-      is_member(delimiters @ empty_pairs, t.word)
-    )
-  && List.equal(same_owner, before, after);
-};
-
 /* --- Disputes --- */
 
 /* Tokens that the two readings divide or own differently, with the other
