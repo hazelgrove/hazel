@@ -789,6 +789,31 @@ let probe_all_tests = [
    top-level one is */
 let module_tests = [
   auto(
+    ~name="a signature is outside the literal it describes",
+    ~input="let m = ({let a = 1} : {let a : ¦Int}) in m.a",
+    ~probed="({let a = 1} : {let a : Int})",
+  ),
+  auto(
+    ~name="a module returned by a function belongs to the function",
+    ~input="let f = fun x -> ({let a = ¦1}) in f",
+    ~probed="fun x -> ({let a = 1})",
+  ),
+  auto(
+    ~name="parentheses leave the caret inside the member",
+    ~input="({let a = ¦1})",
+    ~probed="1",
+  ),
+  auto(
+    ~name="a type annotation leaves the caret inside the member",
+    ~input="{let a = ¦1} : {let a : Int}",
+    ~probed="1",
+  ),
+  auto(
+    ~name="a caret on the enclosing binder still probes the definition",
+    ~input="let ¦m = ({let a = 1}) in m.a",
+    ~probed="({let a = 1})",
+  ),
+  auto(
     ~name="a nested member",
     ~input="module M = { module N = { let x = ¦1 + 2 } } in M.N.x",
     ~probed="1 + 2",

@@ -1211,6 +1211,14 @@ let module_items_as_written = (items: list(Mod.t)): list(Mod.t) => {
   out;
 };
 
+/* Where the items of a definition live. An ascription still checks
+   the whole definition, but does not introduce a new item. */
+let rec definition_body = (e: t): t =>
+  switch (strip_wrappers(e)) {
+  | { term: Asc(inner, _), _ } => definition_body(inner)
+  | body => body
+  };
+
 let item_rest = (e: t) =>
   switch (e.term) {
   | Let(_, _, body)

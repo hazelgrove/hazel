@@ -116,6 +116,8 @@ let free_vars: t => list(Var.t);
    running program shows the label it keeps, `let (y=y') = e`, and so does an
    evaluated binding whose name a later item uses for something else. */
 let module_items_as_written: list(Mod.t) => list(Mod.t);
+/* Look for items inside parentheses, projectors and ascriptions. */
+let definition_body: t => t;
 /* The following expression in a chain of items, if any. */
 let item_rest: t => option(t);
 

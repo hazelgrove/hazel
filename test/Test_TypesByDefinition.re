@@ -573,6 +573,13 @@ let replacements = [
     false,
   ),
   (
+    "a changed expectation under parentheses",
+    "let m = ({let a = 1; let b = a} : {let b : Int}) in m.b",
+    "Int",
+    "Bool",
+    false,
+  ),
+  (
     "a constructor's name",
     "type S = Aa + Bb in let h : S = Aa in case h | Aa => 1 | Bb => 2 end",
     "Bb",
@@ -846,6 +853,22 @@ let scopes = (~short) => {
   );
 };
 
+let checked_term = (previous, term) => {
+  let st =
+    CachedStatics.init_from_term(
+      ~previous,
+      ~settings,
+      ~is_dynamic_term=false,
+      term,
+    );
+  IncrementalCheck.require(
+    "kept a walk for the next edit",
+    Option.is_some(st.definitions),
+  );
+  compare_walk(~previous, ~probe_ids=Id.Map.empty, st);
+  st;
+};
+
 /* Inserting or deleting a binder changes the paths and contexts below.
    The untouched independent definition must still keep its analysis. */
 let keeps_independent = ((is_type, (name, body))) => {
@@ -856,20 +879,9 @@ let keeps_independent = ((is_type, (name, body))) => {
     is_type
       ? G.Exp.ty_alias(G.TPat.var(name), G.Typ.int(), base)
       : G.Exp.let_(G.Pat.var(name), G.Exp.bool(true), base);
-  let run = (previous, term) => {
-    let st =
-      CachedStatics.init_from_term(
-        ~previous,
-        ~settings,
-        ~is_dynamic_term=false,
-        term,
-      );
-    compare_walk(~previous, ~probe_ids=Id.Map.empty, st);
-    st;
-  };
-  let a = run(CachedStatics.empty, base);
-  let b = run(a, inserted);
-  let c = run(b, base);
+  let a = checked_term(CachedStatics.empty, base);
+  let b = checked_term(a, inserted);
+  let c = checked_term(b, base);
   let id = Exp.rep_id(d);
   IncrementalCheck.require("insert keeps spare", reused(a, b, id));
   IncrementalCheck.require("delete keeps spare", reused(b, c, id));
@@ -949,19 +961,23 @@ let every_item = (~root, ()) => {
   );
 };
 
+let literals = (st: CachedStatics.t) =>
+  Id.Map.fold(st.info_map, ~init=[], ~f=(~key, ~data, acc) =>
+    switch ((data: Info.t)) {
+    | InfoExp({ user_term: { term: Atom(Int(n)), _ }, _ }) => [
+        (key, n),
+        ...acc,
+      ]
+    | _ => acc
+    }
+  );
+
 /* Moving independent definitions should keep both analyses, even
    though each is now checked under a different set of parents. */
 let independent_move = (before, after: CachedStatics.t) => {
   check(int, "no errors after move", 0, List.length(after.error_ids));
   let kept =
-    Id.Map.fold(after.info_map, ~init=0, ~f=(~key, ~data, count) =>
-      switch ((data: Info.t)) {
-      | InfoExp({ user_term: { term: Atom(Int(_)), _ }, _ })
-          when reused(before, after, key) =>
-        count + 1
-      | _ => count
-      }
-    );
+    List.count(literals(after), ~f=((id, _)) => reused(before, after, id));
   check(int, "both definitions kept", 2, kept);
 };
 
@@ -1079,6 +1095,72 @@ let statement = () => {
     phys_equal(expression(before), expression(after)),
   );
 };
+
+/* An id under a fold can be hidden from the zipper. Use the
+   expression itself to pick this member, even if both read 1. */
+let member_targets = (~root, program, ()) => {
+  let z = Zipper.unzip(CorpusUtil.seg_of(~root, program));
+  let before = step(~root, CachedStatics.empty, z);
+  check(int, "well typed", 0, List.length(before.error_ids));
+  let members = literals(before);
+  check(int, "two identical literals", 2, List.length(members));
+  let statics = PageStatics.local(before.info_map);
+  List.iter(
+    members,
+    ~f=((id, _)) => {
+      let probe = AutoProbePerform.toplevel_def_body_id(~statics, ~id);
+      check(
+        bool,
+        "probe this literal",
+        true,
+        Option.equal(Id.equal, Some(id), probe),
+      );
+    },
+  );
+};
+
+/* Changing one member must leave its independent neighbour available. */
+let keep_member = (~root, program, ()) => {
+  let z = Zipper.unzip(CorpusUtil.seg_of(~root, program));
+  let before = step(~root, CachedStatics.empty, z);
+  let changed = ProgramEdits.apply(Number(0, false), before.term);
+  let after = checked_term(before, changed);
+  check(int, "well typed after edit", 0, List.length(after.error_ids));
+  let remaining =
+    List.filter(literals(after), ~f=((_, n)) =>
+      Util.Bigint.equal(n, Util.Bigint.one)
+    );
+  switch (remaining) {
+  | [(id, _)] =>
+    check(bool, "unchanged member kept", true, reused(before, after, id))
+  | _ => fail("expected one remaining literal")
+  };
+};
+
+let module_paths: list((string, Sort.t, string)) = [
+  ("at the module root", Mod, "let a = 1; let b = 1"),
+  ("in a bare module", Exp, "{let a = 1; let b = 1}"),
+  ("below a let", Exp, "let m = {let a = 1; let b = 1} in m.b"),
+  ("under parentheses", Exp, "let m = ({let a = 1; let b = 1}) in m.b"),
+  ("under a projector", Exp, "let m = ^^fold({let a = 1; let b = 1}) in m.b"),
+  (
+    "under an ascription",
+    Exp,
+    "let m = ({let a = 1; let b = 1} : {let b : Int}) in m.b",
+  ),
+  (
+    "under both wrappers",
+    Exp,
+    "let m = (^^fold(({let a = 1; let b = 1}) : {let b : Int})) in m.b",
+  ),
+  ("nested in a member", Mod, "let m = ({let a = 1; let b = 1})"),
+  ("as a wrapped statement", Exp, "({let a = 1; let b = 1})"),
+  (
+    "inside a written signature",
+    Exp,
+    "module M : {let b : Int} = {let a = 1; let b = 1} in M.b",
+  ),
+];
 
 let probe = () => {
   let before =
@@ -1503,6 +1585,27 @@ let tests = (
         replacement(r),
       )
     )
+  @ List.concat_map(module_paths, ~f=((path, root, program)) =>
+      [
+        test_case("probe " ++ path, `Quick, member_targets(~root, program)),
+        test_case("reuse " ++ path, `Quick, keep_member(~root, program)),
+      ]
+    )
+  @ [
+    test_case(
+      "reuse inside a parenthesized chain",
+      `Quick,
+      keep_member(~root=Exp, "(let a = 1 in let b = 1 in b)"),
+    ),
+    test_case(
+      "reuse inside an annotated chain",
+      `Quick,
+      keep_member(
+        ~root=Exp,
+        "let m = (let a = 1 in let b = 1 in b) : Int in m",
+      ),
+    ),
+  ]
   @ law
   @ context_law,
 );
