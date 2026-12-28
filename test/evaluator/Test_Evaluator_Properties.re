@@ -1374,6 +1374,41 @@ let yielding_streaming_current_id_invalid_race_test =
     },
   );
 
+let list_label_hole_cast_test =
+  test_case(
+    "A list carrying a label hole keeps its cast in both evaluator and stepper",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        (
+          "let f1 : (a -> (a -> a)) = fun js -> fun x3 : (a) -> x3 in f1@<[(a=ALFAExp, ?=String)]>([])([(a=of_alfa_exp 2 + 1 end, ?=\"s\")])",
+          "[(a=of_alfa_exp 2 + 1 end, ?=\"s\"):(a=ALFAExp, ?=String)]",
+        ),
+        ("let x : [(?=Int)] = ([(?=1)] : ?) in x", "[(?=1):(?=Int)]"),
+        (
+          "let x : [(a=?, ?=Int)] = ([(a=1, ?=2)] : ?) in x",
+          "[(a=1, ?=2):(a=?, ?=Int)]",
+        ),
+      ],
+      ~f=((src, expected)) => {
+        let { evaluated, stepped, _ } =
+          evaluated_and_stepped(~max_steps=300, parse_exp(src));
+        switch (evaluated, stepped) {
+        | (Some(evaluated), Some(stepped)) =>
+          check_same_result(stepped, evaluated);
+          check(
+            testable_core_exp,
+            "the stuck cast stays: " ++ src,
+            parse_exp(expected),
+            evaluated,
+          );
+        | _ => fail("did not finish: " ++ src)
+        };
+      },
+    )
+  );
+
 let tests = (
   "Evaluator.Properties",
   [
@@ -1381,6 +1416,7 @@ let tests = (
     yielding_streaming_outbox_test,
     yielding_streaming_current_state_test,
     yielding_streaming_current_id_invalid_race_test,
+    list_label_hole_cast_test,
   ]
   @ qcheck_evaluator_does_not_crash_test
   @ qcheck_pattern_equivalence_test
