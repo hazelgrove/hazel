@@ -817,28 +817,29 @@ let typ_param_args = (arg: Typ.t): Typ.t => {
   typ_args(arg) |> TypDeferral.map_slots(~f=defer_slot);
 };
 
-let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
+/* The operands of a skeleton live on the same segment. A let is a
+   prefix with all following lines as its right operand. Build those
+   operands on the trampoline, reserving recursion for child segments. */
+open Trampoline.Syntax;
+let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Trampoline.t(Any.t) => {
+  let read = (sort, make: unsorted => Any.t) => {
+    let.trampoline node = unsorted(sort, skel, level);
+    Trampoline.return(make(node));
+  };
   switch (s) {
-  | Drv(drv) =>
-    Drv(
-      switch (drv) {
-      | Jdmt
-      | Ctx
-      | Prop
-      | Exp => Exp(drv_exp(unsorted(Drv(Exp), skel, level)))
-      | Pat => Pat(drv_pat(unsorted(Drv(Pat), skel, level)))
-      | Typ => Typ(drv_typ(unsorted(Drv(Typ), skel, level)))
-      | TPat => TPat(drv_tpat(unsorted(Drv(TPat), skel, level)))
-      },
-    )
-  | Pat => Pat(pat(unsorted(Pat, skel, level)))
-  | TPat => TPat(tpat(unsorted(TPat, skel, level)))
-  | Typ => Typ(typ(unsorted(Typ, skel, level)))
-  | Exp => Exp(exp(unsorted(Exp, skel, level)))
-  | Rul => Rul(rul(unsorted(Rul, skel, level)))
-  | Mod => Mod(mod_(unsorted(Mod, skel, level))) /* Phase 1.2: proper module parsing */
-  | Sig => Sig(sig_(unsorted(Sig, skel, level)))
-  | MPat => MPat(mpat(unsorted(MPat, skel, level)))
+  | Drv(Jdmt | Ctx | Prop | Exp) =>
+    read(Drv(Exp), x => Drv(Exp(drv_exp(x))))
+  | Drv(Pat) => read(Drv(Pat), x => Drv(Pat(drv_pat(x))))
+  | Drv(Typ) => read(Drv(Typ), x => Drv(Typ(drv_typ(x))))
+  | Drv(TPat) => read(Drv(TPat), x => Drv(TPat(drv_tpat(x))))
+  | Pat => read(Pat, x => Pat(pat(x)))
+  | TPat => read(TPat, x => TPat(tpat(x)))
+  | Typ => read(Typ, x => Typ(typ(x)))
+  | Exp => read(Exp, x => Exp(exp(x)))
+  | Rul => read(Rul, x => Rul(rul(x)))
+  | Mod => read(Mod, x => Mod(mod_(x)))
+  | Sig => read(Sig, x => Sig(sig_(x)))
+  | MPat => read(MPat, x => MPat(mpat(x)))
   | Label =>
     /* Parse at the root tile's own sort, which is Label only for a real
        label: `x + y` left of a lone `=` stays an Exp and is not shown as
@@ -848,15 +849,12 @@ let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
       | Any => Sort.Exp
       | sort => sort
       };
-    Label(label(root, unsorted(root, skel, level)));
+    read(root, x => Label(label(root, x)));
   | Any =>
     let sort = sort_of(skel, level);
-    if (sort == Any) {
-      Exp(exp(unsorted(Exp, skel, level)));
-    } else {
-      go_s(sort, skel, level);
-    };
-  }
+    go_s(sort == Any ? Exp : sort, skel, level);
+  };
+}
 and drv_exp = unsorted => {
   let (term, inner_ids) = drv_exp_term(unsorted);
   let ids = ids(unsorted) @ inner_ids;
@@ -2158,7 +2156,8 @@ and rul = (unsorted): Rul.t => {
   };
 }
 
-and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
+and unsorted =
+    (sort: Sort.t, skel: Skel.t, level: level): Trampoline.t(unsorted) => {
   /* Remove projectors. We do this here as opposed to removing
    * them in an external call to save a whole-syntax pass. */
   let tile_kids = (p: Piece.t): list(Any.t) =>
@@ -2170,7 +2169,8 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
       let sort = Piece.sort(syntax) |> fst;
       let seg = Piece.unparenthesize(syntax);
       let level = level_of(seg);
-      let inner = go_s(sort, skel_of(~sort=Exp, level), level);
+      let inner =
+        Trampoline.run(go_s(sort, skel_of(~sort=Exp, level), level));
       /* Construct Projector term with proper annotation, preserving
        * projector metadata (kind, model) in the term for round-tripping */
       let projector_data: Grammar.projector_data = {
@@ -2221,7 +2221,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
       |> List.map(~f=((l, kid, r)) => {
            let s = l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
            let level = level_of(kid);
-           go_s(s, skel_of(~sort=s, level), level);
+           Trampoline.run(go_s(s, skel_of(~sort=s, level), level));
          })
     };
 
@@ -2239,7 +2239,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
          let (_, s_l) = Piece.nib_sorts(p_l);
          let (s_r, _) = Piece.nib_sorts(p_r);
          let s = s_l == s_r ? s_l : Sort.Any;
-         go_s(s, kid, level);
+         Trampoline.run(go_s(s, kid, level));
        })
     |> Aba.map_a(p
          // TODO throw proper exception
@@ -2267,21 +2267,26 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
     | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => s
     };
 
+  let operand = (sort, child) =>
+    Trampoline.Next(() => go_s(sort, child, level));
   switch (skel) {
-  | Op(_) => Op(tiles)
-  | Pre(_, r) => Pre(tiles, go_s(r_sort, r, level))
-  | Post(l, _) => Post(go_s(l_sort, l, level), tiles)
+  | Op(_) => Trampoline.return(Op(tiles))
+  | Pre(_, r) =>
+    let.trampoline right = operand(r_sort, r);
+    Trampoline.return(Pre(tiles, right));
+  | Post(l, _) =>
+    let.trampoline left = operand(l_sort, l);
+    Trampoline.return(Post(left, tiles));
   | Bin(l, _, r) =>
-    Bin(
-      go_s(operand_sort(l_sort, l), l, level),
-      tiles,
-      go_s(operand_sort(r_sort, r), r, level),
-    )
+    /* Keep the order of the original constructor arguments. */
+    let.trampoline right = operand(operand_sort(r_sort, r), r);
+    let.trampoline left = operand(operand_sort(l_sort, l), l);
+    Trampoline.return(Bin(left, tiles, right));
   };
 };
 
 let unsorted = (sort: Sort.t, skel: Skel.t, seg: Segment.t): unsorted =>
-  unsorted(sort, skel, level_of(seg));
+  Trampoline.run(unsorted(sort, skel, level_of(seg)));
 
 /* Consolidate term_data for adopted IDs (see adopted_ids comment above).
  * Updates each adopted ID's term_data entry to match the rep_id's entry,
