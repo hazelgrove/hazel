@@ -1095,11 +1095,10 @@ let tests = (
           false,
           Equality.syntactic.exp(parse(b), parse(c)),
         );
-        /* the incremental cache's comparison, with the hash shortcut
-           (2673/F25) */
+        /* Exercise the incremental cache comparison (2673/F25). */
         check(
           bool,
-          "type A B vs type A C (hashed, annotations)",
+          "type A B vs type A C (remembering, annotations)",
           false,
           Language.Equality.syntactic_with_annotations_remembering().exp(
             parse(b),
