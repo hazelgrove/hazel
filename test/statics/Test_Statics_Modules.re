@@ -5960,6 +5960,51 @@ let tests = (
     test_meet_refining_submodule_does_not_tighten_sibling_path,
     test_misfit_ascription_with_open_signature_does_not_crash,
     test_dependent_tuple_pattern_path_does_not_escape,
+    Alcotest.test_case(
+      "expanding a module binding does not add an ancestor", `Quick, () => {
+      Language.(
+        List.iter(
+          [
+            "module M = { let x = 1 } in M.x",
+            "let y = 1 in module M = { let x = y } in module N = M in N.x",
+          ],
+          ~f=src => {
+            let exp = parse_exp(src);
+            let infos = statics(exp);
+            let root = Id.Map.find_exn(infos, Exp.rep_id(exp));
+            Alcotest.(check(bool))(
+              src,
+              true,
+              Option.is_none(Info.parent_id_of(root)),
+            );
+            Id.Map.iteri(
+              infos,
+              ~f=(~key, ~data) => {
+                let ids =
+                  [key, ...Info.ancestors_of(data)]
+                  |> List.filter(~f=id =>
+                       switch (Id.Map.find(infos, id)) {
+                       | Some(
+                           InfoExp({
+                             user_term: { term: ModuleExp(_), _ },
+                             _,
+                           }),
+                         ) =>
+                         true
+                       | _ => false
+                       }
+                     );
+                Alcotest.(check(bool))(
+                  "a module binding appears once along a parent chain",
+                  false,
+                  List.contains_dup(ids, ~compare=Id.compare),
+                );
+              },
+            );
+          },
+        )
+      )
+    }),
     has_mark_test(
       "The type of a fixpoint leaves the scope of its tuple binder",
       {|let (_, y) = fix (m : { type T = Int }, x : m.T) -> ({ type T = Int }, 1) in let z : String = y in z|},

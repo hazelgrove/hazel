@@ -996,6 +996,8 @@ and uexp_to_info_map_core =
   let fits = (~leaves_out=leaves_out_at_ana, ty) =>
     Typ.is_consistent(ctx, ana, ty)
     || Option.is_some(without_others(~leaves_out, ~ctx, ~ana, ty));
+  /* Replacing the node itself keeps the ancestors of the original. */
+  let outer_ancestors = ancestors;
   let ancestors_inclusive = [Exp.rep_id(uexp)] @ ancestors;
   // Deliberately shadowed so there's no risk of using it by mistake. Nothing
   // reads it, which is the point, so it is exempt from the unused warning.
@@ -4734,7 +4736,7 @@ and uexp_to_info_map_core =
           ~ana,
           ~is_in_filter,
           ~only_type,
-          ~ancestors=ancestors_inclusive,
+          ~ancestors=outer_ancestors,
           ~probe_ids,
           ~scope,
           expanded,
