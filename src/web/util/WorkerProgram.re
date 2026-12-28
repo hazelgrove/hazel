@@ -221,7 +221,8 @@ let select = (caches, key, base) => {
   caches := Map.set(caches^, ~key, ~data=Option.to_list(found));
   switch (base, found) {
   | (Some(Resume(_)), Some((_, old))) => old.incr
-  | _ => IncrEval.empty
+  | (None | Some(Samples(_)), _)
+  | (Some(Resume(_)), None) => IncrEval.empty
   };
 };
 
@@ -346,7 +347,8 @@ let restore_capture = (was: CallStack.elided_value, value, change) =>
       annotation,
       term: ListLit((apply_splice(before, elements), t)),
     });
-  | (Elements(_), _) => invalid_arg("capture base is not a list")
+  | (Elements(_), Val(_) | Opaque) =>
+    invalid_arg("capture base is not a list")
   };
 
 /* Only compare like slots in the same sample. One traversal pairs
@@ -376,7 +378,8 @@ let with_previous = (prior, rows, f) => {
       let args =
         switch (arg, row.args) {
         | (Some(was), Some(value)) => Some(f(was, value))
-        | _ => row.args
+        | (None, _)
+        | (Some(_), None) => row.args
         };
       {
         ...row,
@@ -422,7 +425,10 @@ let shorten = (copies, key, probes) =>
       short,
       Id.Map.is_empty(reused^) ? None : Some((key, revision, reused^)),
     );
-  | _ => (probes, None)
+  /* select trims caches[key] to 0 or 1 entry; anything else has no single base. */
+  | Some([])
+  | Some([_, _, ..._])
+  | None => (probes, None)
   };
 
 let restore = (copies, reuse: reuse, key, probes) =>

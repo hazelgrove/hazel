@@ -95,7 +95,14 @@ let covered = (kind, id, map, r: CachedStatics.relations) =>
 let detail = (s, id, r) =>
   switch (Statics.Map.lookup(id, s.info_map)) {
   | Some(Secondary(_)) => false
-  | Some(_) => true
+  | Some(
+      InfoExp(_) | InfoTyp(_) | InfoPat(_) | InfoTPat(_) | InfoDrv(_) |
+      InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      InfoLabel(_),
+    ) =>
+    true
   | None => covered(CachedStatics.Detail, id, s.info_map, r)
   };
 let for_context = (id, s) =>
@@ -237,11 +244,24 @@ let related = (s, local, remote) =>
 
 let resolve = (s: t, ~local, ~remote) =>
   pending(s) ? local() : related(s, local, remote);
-let projected = (s, id) =>
-  related(
-    s,
-    () => Exp.find_by_id(id, s.elaborated),
-    r => Id.Map.find(r.projections, id),
+let relation = (kind, remote, local) => {
+  let read = (s, id) =>
+    related(s, () => local(s, id), r => Id.Map.find(remote(r), id));
+  (
+    read,
+    (s, id) =>
+      ask(
+        ~covers=r => covered(kind, id, remote(r), r),
+        s,
+        s => read(s, id),
+      ),
+  );
+};
+let (projected, projection) =
+  relation(
+    CachedStatics.Projection,
+    r => r.projections,
+    (s, id) => Exp.find_by_id(id, s.elaborated),
   );
 let display_projection = (s, id) =>
   display(Layout, s, id) ? projected(s, id) : None;
@@ -318,38 +338,31 @@ let refine_sort = (~info_map as s: t, ~id, mold_out) => {
   phys_equal(refined, mold_out) || display(Decoration, s, id)
     ? refined : mold_out;
 };
-let definition_body = (s, id) =>
-  ask(
-    ~covers=r => covered(CachedStatics.Body, id, r.definition_bodies, r),
-    s,
-    s =>
-      related(
-        s,
-        () =>
-          switch (Statics.Map.lookup_exp(id, s.info_map)) {
-          | Some({
-              user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ },
-              _,
-            }) =>
-            Some(Exp.rep_id(body))
-          | _ => None
-          },
-        r => Id.Map.find(r.definition_bodies, id),
-      ),
+let (_, definition_body) =
+  relation(
+    CachedStatics.Body,
+    r => r.definition_bodies,
+    (s, id) =>
+      switch (Statics.Map.lookup_exp(id, s.info_map)) {
+      | Some({
+          user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ },
+          _,
+        }) =>
+        Some(Exp.rep_id(body))
+      /* Only Let and TyAlias have a sequential body that Select treats as a
+         definition body; every other expression form returns None. */
+      | Some(_)
+      | None => None
+      },
   );
-let binding = (s, id) =>
-  ask(
-    ~covers=r => covered(CachedStatics.Binding, id, r.bindings, r),
-    s,
-    s =>
-      related(
-        s,
-        () =>
-          Option.bind(
-            Statics.Map.lookup(id, s.info_map),
-            ~f=Statics.Map.binding_site_of(s.info_map),
-          ),
-        r => Id.Map.find(r.bindings, id),
+let (_, binding) =
+  relation(
+    CachedStatics.Binding,
+    r => r.bindings,
+    (s, id) =>
+      Option.bind(
+        Statics.Map.lookup(id, s.info_map),
+        ~f=Statics.Map.binding_site_of(s.info_map),
       ),
   );
 let symbol = (s, info) =>
@@ -360,22 +373,15 @@ let occurrences = (s, site) =>
     s,
     s => Statics.Map.ids_referencing_binding(s.info_map, site),
   );
-let enclosing_let_of_binding = (~statics, ~binding_id) =>
-  ask(
-    ~covers=
-      r => covered(CachedStatics.Definition, binding_id, r.definitions_of, r),
-    statics,
-    s =>
-      related(
-        s,
-        () =>
-          Statics.Map.enclosing_let_of_binding(
-            ~statics=s.info_map,
-            ~binding_id,
-          ),
-        r => Id.Map.find(r.definitions_of, binding_id),
-      ),
+let (_, enclosing_let) =
+  relation(
+    CachedStatics.Definition,
+    r => r.definitions_of,
+    (s, binding_id) =>
+      Statics.Map.enclosing_let_of_binding(~statics=s.info_map, ~binding_id),
   );
+let enclosing_let_of_binding = (~statics, ~binding_id) =>
+  enclosing_let(statics, binding_id);
 let local_sites = (s, id) =>
   Option.value_map(
     Statics.Map.lookup(id, s.info_map),
@@ -389,17 +395,12 @@ let other_sites = (s, id) =>
     () => local_sites(s, id),
     r => Id.Map.find(r.sites, id) |> Option.value(~default=[]),
   );
-let sort_of = (s, id) =>
-  related(
-    s,
-    () => Option.map(Statics.Map.lookup(id, s.info_map), ~f=Info.sort_of),
-    r => Id.Map.find(r.sorts, id),
-  );
-let sort = (s, id) =>
-  ask(
-    ~covers=r => covered(CachedStatics.Sort, id, r.sorts, r),
-    s,
-    s => sort_of(s, id),
+let (sort_of, sort) =
+  relation(
+    CachedStatics.Sort,
+    r => r.sorts,
+    (s, id) =>
+      Option.map(Statics.Map.lookup(id, s.info_map), ~f=Info.sort_of),
   );
 let display_sort = (s, id) =>
   display(Decoration, s, id) ? sort_of(s, id) : None;
@@ -418,12 +419,6 @@ let marks = s =>
       warnings: [],
     }
   };
-let projection = (s, id) =>
-  ask(
-    ~covers=r => covered(CachedStatics.Projection, id, r.projections, r),
-    s,
-    s => projected(s, id),
-  );
 let same = (s, t) =>
   phys_equal(s.info_map, t.info_map)
   && phys_equal(s.elaborated, t.elaborated)

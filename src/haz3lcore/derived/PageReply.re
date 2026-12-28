@@ -174,6 +174,8 @@ let map_members =
         annotation,
         term: ListLit((elements(items), t)),
       };
+    /* Only Module and ListLit carry factored member lists; every other
+       expression form stays inline in its detail record. */
     | _ => e
     };
   let typ = (t: Typ.t): Typ.t =>
@@ -195,6 +197,8 @@ let map_members =
             ),
           ),
       };
+    /* Only Sig carries factored declaration lists; every other type form
+       stays inline in its detail record. */
     | _ => t
     };
   switch (info) {
@@ -217,7 +221,10 @@ let map_members =
     let message =
       switch (i.message) {
       | Some(TypOk(Type(t))) => Some(Message.TypOk(Type(typ(t))))
-      | message => message
+      /* Only TypOk(Type(t)) wraps a Typ.t that can be a Sig; other messages
+         carry no signature term to factor. */
+      | Some(_)
+      | None => i.message
       };
     InfoTyp({
       ...i,
@@ -225,7 +232,16 @@ let map_members =
       ty,
       message,
     });
-  | _ => info
+  | InfoExp(_)
+  | InfoTyp(_)
+  | InfoPat(_)
+  | InfoTPat(_)
+  | InfoDrv(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => info
   };
 };
 
@@ -246,6 +262,16 @@ let pack = infos => {
   let paths = PhysMemo.create();
   let numbers = Hashtbl.Poly.create();
   let links = ref(IntMap.empty);
+  let intern = (parent, binding) =>
+    Hashtbl.find_or_add(
+      numbers,
+      (parent, binding),
+      ~default=() => {
+        let n = Hashtbl.length(numbers) + 1;
+        links := IntMap.add(n, (parent, binding), links^);
+        n;
+      },
+    );
   /* A single question at the end of a long program can be the first
      to name any of its links. Walk to the shared tail without using
      a stack frame per binding, then number the parents first. */
@@ -268,17 +294,7 @@ let pack = infos => {
       missing,
       ~init=parent,
       ~f=(parent, entries) => {
-        let binding = wrap(List.hd_exn(entries));
-        let index =
-          Hashtbl.find_or_add(
-            numbers,
-            (parent, binding),
-            ~default=() => {
-              let n = Hashtbl.length(numbers) + 1;
-              links := IntMap.add(n, (parent, binding), links^);
-              n;
-            },
-          );
+        let index = intern(parent, wrap(List.hd_exn(entries)));
         PhysMemo.set(tails, entries, index);
         index;
       },
@@ -291,7 +307,6 @@ let pack = infos => {
       b => Binding(Ctx.extend(Ctx.empty, b)),
     );
   let path = index(paths, _ => false, id => Parent(id));
-  let notes = index(PhysMemo.create(), _ => false, run => Trivia(run));
   let elems = index(PhysMemo.create(), _ => false, item => Element(item));
   let defs = index(PhysMemo.create(), _ => false, item => Definition(item));
   let decls =
@@ -313,14 +328,23 @@ let pack = infos => {
         let short =
           switch (info) {
           | Info.InfoDrv(_) => info
-          | _ => Option.value_exn(Info.map_ctx(~parents, save, info))
+          | InfoExp(_)
+          | InfoTyp(_)
+          | InfoPat(_)
+          | InfoTPat(_)
+          | InfoMod(_)
+          | InfoSig(_)
+          | InfoMPat(_)
+          | InfoLabel(_)
+          | Secondary(_) =>
+            Option.value_exn(Info.map_ctx(~parents, save, info))
           };
         let save_list = (index, items) => {
           refs := [index(items), ...refs^];
           [];
         };
         let trivia = runs => {
-          refs := [notes([runs]), ...refs^];
+          refs := [intern(0, Trivia(runs)), ...refs^];
           IdTagged.IdTag.empty_secondary;
         };
         let short =
@@ -376,7 +400,15 @@ let unpack = reply => {
       let info =
         switch (short) {
         | Info.InfoDrv(_) => short
-        | _ =>
+        | InfoExp(_)
+        | InfoTyp(_)
+        | InfoPat(_)
+        | InfoTPat(_)
+        | InfoMod(_)
+        | InfoSig(_)
+        | InfoMPat(_)
+        | InfoLabel(_)
+        | Secondary(_) =>
           Option.value_exn(
             Info.map_ctx(~parents=_ => Some(paths[next()]), load, short),
           )
@@ -644,7 +676,14 @@ let answer =
     Id.Map.fold(targets_of, ~init=ids, ~f=(~key, ~data, ids) =>
       switch (Q.optional(Q.lookup(key, source))) {
       | Some(InfoMod(_)) => data @ ids
-      | _ => ids
+      | Some(
+          InfoExp(_) | InfoTyp(_) | InfoPat(_) | InfoTPat(_) | InfoDrv(_) |
+          InfoSig(_) |
+          InfoMPat(_) |
+          InfoLabel(_) |
+          Secondary(_),
+        )
+      | None => ids
       }
     );
   /* Row layout is local. MultiProbe asks just two type questions of
@@ -666,7 +705,8 @@ let answer =
           (functions, excluded);
         }
       );
-    | _ => (Id.Map.empty, Id.Map.empty)
+    | (None, _)
+    | (Some(_), None) => (Id.Map.empty, Id.Map.empty)
     };
   let problems = errors @ warnings;
   let ids =
@@ -717,7 +757,8 @@ let answer =
         Q.optional(Q.lookup(id, source)), ~default=infos, ~f=ci =>
         Id.Map.set(infos, ~key=id, ~data=Indicated.borrowed(proxy, ci))
       )
-    | _ => infos
+    | Some(_)
+    | None => infos
     };
   let (links, details) = pack(infos);
   {
@@ -779,7 +820,9 @@ let shifted = (before, changes) => {
     | (Some((_, a)), Some((parent, b)))
         when parent == dst + count - 1 && Poly.compare(a, b) == 0 =>
       extend(src, dst, count + 1)
-    | _ => count
+    | (Some(_), Some(_))
+    | (None, _)
+    | (Some(_), None) => count
     };
   let output = ref(changes);
   let next = ref(1);
@@ -815,7 +858,12 @@ let overlay = (before, changes, kept) =>
             IntMap.add(n + i, (i == 0 ? parent : n + i - 1, item), expanded^);
         };
         expanded^;
-      | _ => IntMap.add(n, link, acc)
+      | Binding(_)
+      | Parent(_)
+      | Definition(_)
+      | Declaration(_)
+      | Element(_)
+      | Trivia(_) => IntMap.add(n, link, acc)
       },
     changes,
     kept,
@@ -836,7 +884,8 @@ let difference = ((previous, before), after) => {
           relink := [(id, refs), ...relink^];
         };
         false;
-      | _ => true
+      | Some(_)
+      | None => true
       }
     );
   let kept =
@@ -938,7 +987,8 @@ let expand = (base, reply) =>
           (id, short, info)
         ),
     });
-  | _ => None
+  | (Some(_), None)
+  | (Some(_), Some(_)) => None
   };
 
 let receive = (~request_id, reply, pending: CachedStatics.t) =>
@@ -985,7 +1035,8 @@ let waiting = (~previous=?, ~root, ~source, ~request_id, old: CachedStatics.t) =
       requested: request_id,
       touched: Some(touched),
     };
-  | _ => {
+  | (None, _)
+  | (Some(_), None) => {
       ...CachedStatics.empty,
       requested: request_id,
     }

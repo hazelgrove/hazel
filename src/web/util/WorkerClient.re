@@ -603,7 +603,10 @@ let request =
       && Option.is_some(old.input.question)
       && String.equal(key, k)
       && Request.same_input(old.input, now.input)
-    | _ => false
+    /* Only a single-cell slide request with the same input continues the
+       in-flight evaluation's budget. */
+    | (None, _)
+    | (Some(_), _) => false
     };
   if (!continuing) {
     eval_remaining := eval_timeout_ms;
@@ -642,7 +645,9 @@ let request =
     (
       switch (batch) {
       | [(_, { input: { question: Some(_), _ }, _ })] => Both
-      | _ => ResultOnly
+      | []
+      | [(_, { input: { question: None, _ }, _ })]
+      | [_, _, ..._] => ResultOnly
       }
     );
   latest_request := Some(latest);

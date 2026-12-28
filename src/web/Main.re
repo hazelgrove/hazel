@@ -22,7 +22,10 @@ let latest_page: ref(option(Page.Model.t)) = ref(None);
 let tutorial_slide = (m: CrashHandling.Model.t): option(int) =>
   switch (m.model.current.current.editors) {
   | Editors.Model.Tutorial(tm) => Some(tm.current)
-  | _ => None
+  | Scratch(_)
+  | Documentation(_)
+  | Exercises(_)
+  | Config(_) => None
   };
 
 /* Give the browser a layout with the blink class removed. Adding
@@ -153,7 +156,9 @@ let apply =
         |> Option.value(~default=0.),
       );
     scroll_to_caret := false;
-  | _ => ()
+  | (Some(_), Some(_))
+  | (None, _)
+  | (Some(_), None) => ()
   };
   model';
 };
@@ -409,6 +414,7 @@ let boot = (): unit =>
             Slides;
           }
         ) {
+        /* Worker.create throws a JS error in restricted browser environments. */
         | _ => Unavailable
         }
       );

@@ -494,7 +494,8 @@ let rec evaluate_next_batch_item =
             ),
           )
         )
-      | _ => completed
+      | Some(_)
+      | None => completed
       };
     /* The read-only value used to run Statics.mk on the page at the end
        of every edit. It has the dynamic context and the value itself as
@@ -518,7 +519,10 @@ let rec evaluate_next_batch_item =
         Some(
           Haz3lcore.PageReply.answer(Haz3lcore.PageReply.display, checked),
         );
-      | _ => None
+      /* Only a single completed slide cell with a question gets a value
+         answer; errors, check-only runs and multi-cell batches return None. */
+      | (Some(_), _)
+      | (None, _) => None
       };
     post_batch_result(~value_answer, model.copies, request_id, visible);
     {
@@ -555,19 +559,33 @@ let rec evaluate_next_batch_item =
       try(Ok(prepare())) {
       | exn => Error(exn)
       };
-    let (model, reply) =
-      switch (prepared) {
-      | Ok((next, reply, _)) => (next, reply)
-      | Error(_) => (model, None)
-      };
-    post_message(
-      Checked({
-        key,
+    let finish = (model, response) =>
+      evaluate_next_batch_item(
+        model,
         request_id,
-        reply,
-      }),
-    );
-    if (Option.is_some(reply) && Request.checks_only(req_value.input)) {
+        unposted,
+        [(key, response), ...completed],
+        remaining,
+      );
+    switch (prepared) {
+    | Error(exn) =>
+      post_message(
+        Checked({
+          key,
+          request_id,
+          reply: None,
+        }),
+      );
+      /* A preparation failure belongs to this cell. Keep its siblings running. */
+      finish(model, error_response(exn));
+    | Ok((model, reply, None)) =>
+      post_message(
+        Checked({
+          key,
+          request_id,
+          reply,
+        }),
+      );
       evaluate_next_batch_item(
         model,
         request_id,
@@ -575,31 +593,16 @@ let rec evaluate_next_batch_item =
         completed,
         remaining,
       );
-    } else {
-      switch (
-        switch (prepared) {
-        | Error(exn) => raise(exn)
-        | Ok((_, _, Some(value))) => start_prepared(value)
-        | Ok((_, _, None)) => assert(false)
-        }
-      ) {
-      | exception exn =>
-        /* A preparation failure belongs to this cell. Keep its siblings running. */
-        evaluate_next_batch_item(
-          model,
+    | Ok((model, reply, Some(value))) =>
+      post_message(
+        Checked({
+          key,
           request_id,
-          unposted,
-          [(key, error_response(exn)), ...completed],
-          remaining,
-        )
-      | CompletedImmediately(response) =>
-        evaluate_next_batch_item(
-          model,
-          request_id,
-          unposted,
-          [(key, response), ...completed],
-          remaining,
-        )
+          reply,
+        }),
+      );
+      switch (start_prepared(value)) {
+      | CompletedImmediately(response) => finish(model, response)
       | Yielding(evaluation) =>
         /* Count from the first evaluation. A long type check before it
            must not cause another page render for a short evaluation. */
@@ -610,7 +613,7 @@ let rec evaluate_next_batch_item =
               due: JsUtil.precise_timestamp() +. first_stream_ms,
             }
             : unposted;
-        let model = {
+        {
           ...model,
           runtime:
             Running({
@@ -622,7 +625,6 @@ let rec evaluate_next_batch_item =
               unposted,
             }),
         };
-        model;
       };
     };
   }
@@ -732,7 +734,8 @@ let install_message_handler = (~step_limit=total_step_limit, ~on_walk=?, ()) => 
     if (!phys_equal(next_model.walk, model^.walk)) {
       switch (on_walk, next_model.walk) {
       | (Some(mark), Some((_, st))) => Option.iter(st.definitions, ~f=mark)
-      | _ => ()
+      | (None, _)
+      | (Some(_), None) => ()
       };
     };
     let should_schedule_slice =
@@ -863,7 +866,9 @@ let install_message_handler = (~step_limit=total_step_limit, ~on_walk=?, ()) => 
               runtime: Idle,
             });
           };
-        | _ =>
+        /* Any other runtime state, missing walk or changed input starts a
+           fresh evaluation rather than retargeting an in-flight one. */
+        | (Idle | WaitingForLoad | Starting(_) | Running(_), _, _) =>
           eval_total := Core.Time_ns.Span.zero;
           commit({
             ...current,
