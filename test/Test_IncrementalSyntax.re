@@ -76,10 +76,12 @@ let small_programs = () => {
   List.iter(CorpusUtil.edge_programs, ~f=((name, src)) =>
     ignore(check_program(~root=Exp, name, CorpusUtil.seg_of(src)))
   );
-  List.iter(CorpusUtil.incomplete_programs, ~f=((name, src)) =>
-    Option.iter(CorpusUtil.typed_seg(src), ~f=seg =>
-      ignore(check_program(~root=Exp, name, seg))
-    )
+  List.iter(
+    CorpusUtil.incomplete_programs,
+    ~f=((name, src)) => {
+      let seg = Option.value_exn(CorpusUtil.typed_seg(src), ~message=name);
+      ignore(check_program(~root=Exp, name, seg));
+    },
   );
 };
 
