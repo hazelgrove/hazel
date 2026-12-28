@@ -140,9 +140,80 @@ let model_step_historic =
   ).
     historic;
 
+let edit = (a: Haz3lcore.Action.t): Page.Update.t =>
+  Globals(ActiveEditor(a));
+
+let zipper = (m: History.Model.t) =>
+  Page.Update.get_editor(m.current).editor.state.zipper;
+
+let ids = m =>
+  Haz3lcore.(Segment.IDs.all(Zipper.unselect_and_zip(zipper(m))));
+
+let back = edit(Move(Local(Left, ByChar)));
+let backspace = edit(Destruct(Local(Left, ByChar)));
+
+let hole_identity =
+  test_case(
+    "only the replacement hole inherits the deleted id, until refill",
+    `Quick,
+    () => {
+      let typed = apply(mk_model(), insert("a"));
+      let hole = apply(typed, backspace);
+      let filled = apply(hole, insert("b"));
+      let same = List.equal(Haz3lcore.Id.equal, ids(typed));
+      check(bool, "deletion", true, same(ids(hole)));
+      check(bool, "refill", true, same(ids(filled)));
+    },
+  );
+
+/* Deleting the [ left its id for the next hole, but undo brought the [
+   back first. The new ( and the old [ looked like parts of one form. */
+let undone_deletion =
+  test_case(
+    "type beside a delimiter that undo brought back",
+    `Quick,
+    () => {
+      let m =
+        [
+          insert("["),
+          insert("a"),
+          back,
+          backspace,
+          undo,
+          back,
+          insert("f"),
+        ]
+        |> List.fold_left(~init=mk_model(), ~f=apply);
+      check(
+        bool,
+        "distinct pieces after f",
+        false,
+        List.contains_dup(ids(m), ~compare=Haz3lcore.Id.compare),
+      );
+      check(string, "program", "f([a", text_of(apply(m, insert("("))));
+    },
+  );
+
+let undo_space =
+  test_case(
+    "a hole restored by undo still stands for the typed space",
+    `Quick,
+    () => {
+      let m =
+        [insert("1"), insert("2"), back, insert(" "), insert("+")]
+        |> List.fold_left(~init=mk_model(), ~f=apply);
+      check(string, "first time", "1 +2", text_of(m));
+      let again = apply(apply(m, undo), insert("+"));
+      check(string, "after undo", text_of(m), text_of(again));
+    },
+  );
+
 let tests = (
   "Undo",
   [
+    hole_identity,
+    undone_deletion,
+    undo_space,
     test_case(
       "edit then undo restores the original state",
       `Quick,

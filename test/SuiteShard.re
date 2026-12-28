@@ -40,6 +40,9 @@ let of_env =
     | Some(shard) => Ok(Option.some_if(shard.count > 1, shard))
     };
 
+let has = (shard, i) =>
+  Option.for_all(shard, ~f=({ index, count }) => i % count == index);
+
 let select = ({ index, count }, suites) => {
   let (_total, kept) =
     List.fold_map(

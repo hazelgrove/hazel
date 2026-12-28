@@ -18,11 +18,20 @@ let zipper = (text: string): Zipper.t =>
   ) {
   | Ok({ segment, _ }) => Zipper.unzip(segment)
   | Error(_) =>
-    switch (Parser.to_segment(text, ~root=Exp)) {
-    | Some(segment) => Zipper.unzip(segment)
+    switch (Parser.to_zipper(text, ~root=Exp)) {
+    | Some(z) => z
     | None => Alcotest.fail("Failed to parse expression: " ++ text)
     }
   };
 
+let exp_and_segment = (text: string): (Language.Exp.t, Segment.t) => {
+  let z = zipper(text);
+  (
+    MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+    Zipper.unselect_and_zip(z),
+  );
+};
+
 /* The term of a program read so. */
-let exp = text => MakeTerm.from_zip_for_sem(zipper(text), ~root=Exp).term;
+let exp = (text: string): Language.Exp.t =>
+  MakeTerm.from_zip_for_sem(zipper(text), ~root=Exp).term;

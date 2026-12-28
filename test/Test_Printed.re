@@ -212,7 +212,7 @@ module Law = {
 
   /* Around some holes each print adds a pair of parentheses. Doubled ones are
      made one, or the text would grow each time it is read and printed. */
-  let read_back = (e: Language.Exp.t): Language.Exp.t =>
+  let print_and_read = (e: Language.Exp.t): Language.Exp.t =>
     Language.Exp.map_term(
       ~f_exp=
         (continue, e) =>
@@ -270,6 +270,8 @@ module Law = {
          hole_tokens(b),
        );
 
+  let same_read_back = (a, b) =>
+    same_reading(print_and_read(a), print_and_read(b));
   /* Programs as lists of tokens, in a few names, with much that is malformed:
      an operator no sort has, an operator or a keyword of another sort, two
      terms side by side, an entry of a sum that is no constructor. */
@@ -542,9 +544,9 @@ module Law = {
      delimiters are only in the annotations, `type (a) = Int in a` has a hole
      that says nothing of its brackets, and the sort of a stray piece comes from
      what is around it, which the print can change. */
-  let program = (text: string): Language.Exp.t => {
+  let settled_program = (text: string): Language.Exp.t => {
     let rec settled = (rounds, e) => {
-      let again = read_back(e);
+      let again = print_and_read(e);
       rounds == 0 || same_reading(e, again)
         ? again : settled(rounds - 1, again);
     };
@@ -560,7 +562,7 @@ module Law = {
 
   let programs = case => {
     let (a, b) = texts(case);
-    let disguised = (seed, text) => disguise(seed, program(text));
+    let disguised = (seed, text) => disguise(seed, settled_program(text));
     (disguised(fst(case.seeds), a), disguised(snd(case.seeds), b));
   };
 
@@ -575,10 +577,10 @@ module Law = {
       snd(case.seeds),
       show(a),
       show(b),
-      show(read_back(a)),
-      show(read_back(b)),
+      show(print_and_read(a)),
+      show(print_and_read(b)),
       Printed.equal.exp(a, b),
-      same_reading(read_back(a), read_back(b)),
+      same_read_back(a, b),
     );
   };
 
@@ -623,34 +625,38 @@ module Law = {
       pair(int_bound(1000), int_bound(1000)),
     );
 
+  /* Two programs compare equal as printed iff their prints have the same reading. */
+  let printed_equality = (~read_a=?, a, b) => {
+    let read_a =
+      Option.value_or_thunk(read_a, ~default=() => print_and_read(a));
+    Bool.equal(
+      Printed.equal.exp(a, b),
+      same_reading(read_a, print_and_read(b)),
+    )
+    || QCheck.Test.fail_report("printed_equality");
+  };
+
+  /* Check the generated pair and the first program paired with its own print. */
+  let equality_on_pairs = case => {
+    let (a, b) = programs(case);
+    let printed = print_and_read(a);
+    printed_equality(~read_a=printed, a, b)
+    && printed_equality(~read_a=printed, a, printed);
+  };
+
   /* Reading a malformed program takes long, and the more so the longer it is,
      so the quick tests have few and short ones. */
-  let test = (speed_level, ~sizes, count) =>
-    QCheck_alcotest.to_alcotest(
-      ~speed_level,
-      QCheck.Test.make(
-        ~name=
-          Printf.sprintf(
-            "equal exactly when the prints read back are (%d pairs)",
-            count,
-          ),
-        ~count,
-        QCheck.make(~print, ~shrink, gen(~sizes)),
-        case => {
-          let (a, b) = programs(case);
-          /* A program and its own print read back are such a pair too. */
-          let printed = read_back(a);
-          Bool.equal(
-            Printed.equal.exp(a, b),
-            same_reading(printed, read_back(b)),
-          )
-          && Bool.equal(
-               Printed.equal.exp(a, printed),
-               same_reading(printed, read_back(printed)),
-             );
-        },
-      ),
+  let tests = {
+    let cases = sizes => QCheck.make(~print, ~shrink, gen(~sizes));
+    QuickAndSlow.law(
+      ~quick=3,
+      ~count=500,
+      ~slow_cases=cases([1, 2, 3, 4, 4, 8]),
+      "equal exactly when the prints read back are",
+      cases([1, 2, 3]),
+      equality_on_pairs,
     );
+  };
 };
 
 /* A module whose single item is `let <p> = 1`. */
@@ -682,14 +688,14 @@ let law_disguises_no_malformed_type =
     "the law disguises nothing in a malformed type",
     `Quick,
     () => {
-      let program = Law.program(": rec + fun");
+      let program = Law.settled_program(": rec + fun");
       for (seed in 1 to 20) {
         let e = Law.disguise(seed, program);
         check(
           bool,
           Printf.sprintf("seed %d: %s", seed, Law.show(e)),
           true,
-          Printed.equal.exp(e, Law.read_back(e)),
+          Printed.equal.exp(e, Law.print_and_read(e)),
         );
       };
     },
@@ -1403,11 +1409,6 @@ let tests = (
         );
       },
     ),
-  ]
-  @ print_reads_back_test
-  @ [
-    Law.test(`Quick, ~sizes=[1, 2, 3], 6),
-    Law.test(`Slow, ~sizes=[1, 2, 3, 4, 4, 8], 500),
-    ...normal_form_tests,
+    ...print_reads_back_test @ Law.tests @ normal_form_tests,
   ],
 );
