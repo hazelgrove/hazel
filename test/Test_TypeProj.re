@@ -189,6 +189,8 @@ let linked = (~hidden, code) =>
       switch (expected) {
       | [{ jumps_to: Some(_), tag, _ }] =>
         check(bool, "tagged", hidden, Option.is_some(tag))
+      /* Each example has just one occurrence of a in the type of x.
+         Any other count or an absent target invalidates the oracle. */
       | _ => fail("expected one linked a in the inspector")
       };
       check(
