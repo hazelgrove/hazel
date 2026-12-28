@@ -1116,6 +1116,8 @@ and Typ: {
               ~f_mod,
               ~f_sig,
               ~f_mpat,
+              ~f_label,
+              ~f_eq,
               ~f_any,
             );
           Sig(
@@ -1257,6 +1259,8 @@ and TPat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let rec_call = ({ term, _ } as exp: t) => {

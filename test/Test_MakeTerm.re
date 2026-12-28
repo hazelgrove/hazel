@@ -1564,6 +1564,39 @@ x",
         },
       ),
       test_case(
+        "Tuple labels and equals signs are visited throughout a signature",
+        `Quick,
+        () => {
+          let tuple_type = () =>
+            Typ.prod_entries([Typ.labeled("a", Typ.int())]);
+          /* A misplaced type can also be under a nested type pattern. */
+          let binder = TPat.parens(TPat.multi_hole([Typ(tuple_type())]));
+          let item = Sig.sig_type(binder, tuple_type());
+          let labels = ref(0);
+          let equals = ref(0);
+          let _ =
+            Language.Typ.map_term(
+              ~f_label=
+                (go, l) => {
+                  incr(labels);
+                  go(l);
+                },
+              ~f_eq=
+                eq => {
+                  incr(equals);
+                  eq;
+                },
+              Typ.sig_([item]),
+            );
+          check(
+            Alcotest.(pair(int, int)),
+            "label and = of each entry",
+            (2, 2),
+            (labels^, equals^),
+          );
+        },
+      ),
+      test_case(
         "A parse repeats itself, and reuses the right skeletons",
         `Quick,
         programs_parse_right,
