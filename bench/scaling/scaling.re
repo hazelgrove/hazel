@@ -476,9 +476,10 @@ let measure =
                 );
               }
             });
-          let (_, stream) =
+          let (left, stream) =
             count(() =>
               EvalWorklist.remove_streamed_ids(
+                ~finished=IncrEval.empty_outbox,
                 {
                   ...IncrEval.empty_outbox,
                   completed: state.incr_eval,
@@ -486,6 +487,12 @@ let measure =
                 ids,
               )
             );
+          /* At least one leaf per binding must wait, then none. */
+          if (Id.Map.length(ids) < n || !Id.Map.is_empty(left)) {
+            failwith(
+              "scaling: the let chain must go from pending to complete",
+            );
+          };
           [
             (SelectAll, select_all),
             (Pending, pending),
