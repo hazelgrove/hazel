@@ -988,6 +988,45 @@ let large_item_budget = () => {
   };
 };
 
+/* Editing a literal can replace the row for a whole table. Updating
+   its paths must cost a fraction of reindexing all the pieces. */
+let paths_budget = () => {
+  let n = 128;
+  let text = EditorWork.definition(LocalRows, n);
+  let z = EditorWork.zipper_of(text);
+  let point = point_after(~sub=EditorWork.literal(n / 2), text);
+  let z = with_caret_at(point, CachedSyntax.init(~root=Exp, z).measured, z);
+  let cache = Outline.create();
+  let rows = z => {
+    let seg = MakeTerm.semantic_source(z);
+    let terms = MakeTerm.program(~root=Exp, seg).terms;
+    cache => Outline.build(~terms, cache, seg);
+  };
+  let old = EntryPath.update(EntryPath.empty, rows(z, cache));
+  let outline = rows(EditorWork.perform(z, [Insert("1")]));
+  skip_uncounted();
+  let (_, rebuild) = count(() => outline(Outline.create()));
+  let (changed, update) = count(() => outline(cache));
+  if (2 * update > rebuild) {
+    Printf.eprintf(
+      "scaling: updating the outline for one digit takes %d blocks, over half a full scan (%d)\n",
+      update,
+      rebuild,
+    );
+    exit(1);
+  };
+  let (_, cold) = count(() => EntryPath.update(EntryPath.empty, changed));
+  let (_, warm) = count(() => EntryPath.update(old, changed));
+  if (4 * warm > cold) {
+    Printf.eprintf(
+      "scaling: updating paths for one digit takes %d blocks, over a quarter of indexing the table (%d)\n",
+      warm,
+      cold,
+    );
+    exit(1);
+  };
+};
+
 /* A remold often returns the same pieces in a fresh list. Giving
    that sibling run back should take one comparison pass. */
 let siblings_budget = () => {
@@ -1021,6 +1060,7 @@ let () =
     self_test();
     large_item_budget();
     siblings_budget();
+    paths_budget();
     print_endline(probe);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)

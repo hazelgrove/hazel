@@ -387,6 +387,7 @@ let item_programs = (~root): array(string) => {
         ++ "\nlet g = 2",
         outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),
         outer("  let a = 1\n  let b = 2", "M.b"),
+        outer("  let a = 1 let b = 2\n  let c = 3; let d = 4", "M.c"),
         outer(
           "  module N = {\n    let x = 1;\n    let y = 2\n  };\n  3",
           "M.N.x",

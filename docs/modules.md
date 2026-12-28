@@ -203,14 +203,6 @@ Two rules hold across the code:
 - **A label is not a binder.** Substitution may rename what an item binds, and the
   member keeps its label (`ModRenamed` in `Grammar.re`).
 
-In a module, a missing operator binds more tightly than a semicolon
-(`mod_gap` in `Skel`). `MakeTerm.module_body` groups adjacent operands of the
-definition's sort back into its body. In `{ let x = 1 2; let y = 3 }` the gap
-belongs to the definition of `x`. In a signature a gap has the precedence of
-a semicolon (`mod_seq`). If the next operand starts a definition that
-would need an `in`, `CanonicalCompletion.module_items` first reads its opener
-as a module item. This keeps both definitions in `{ let x = 10 let y = 3 }`.
-
 Start with `Sig.re` for the members of a signature. `TypeDecl.close` reads a written
 one, and `Typ.path_sig` follows a path. The checker's cases are `Module`, `ModuleExp`
 and `Dot` in `Statics.re`, with `ModuleHelpers.re` for a module against a signature. A
@@ -219,3 +211,17 @@ module runs in the `Module` case of `Transition.re`, and is cast by `seal` in
 What a type is called where it is shown is `Naming.called_here`. Which module a
 variable is a second name for is noted by `ModuleNames.note` (`Ctx.var_entry`'s
 `stands_for`), and `Typ.canonical_path` reads a path through it.
+
+A gap in a signature has precedence `mod_seq` (47). In a module it has
+precedence `mod_gap` (46), so a written semicolon still ends a broken
+definition. In `{let x=1 2}`, both operands belong to the body of `x`.
+`ItemSpans.grouped_body` keeps them together for parsing, layout and the outline.
+
+In `{let x=10 let y=3}`, the second `let` can open as an expression awaiting
+`in`. At a gap, `MemberLines.recover_heads` reads a declaration as a member
+even on a more indented line. Completion and the spans for layout and
+the outline use that reading before cutting the level into items. The gap
+stays marked. After an operator such as `=` there is no gap, so a `let`
+there can still begin the value.
+Cells and outline moves use those boundaries on the original pieces, so
+joining the cells preserves the editor's exact spelling and caret.

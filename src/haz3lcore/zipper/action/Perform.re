@@ -827,6 +827,21 @@ let act =
   | Probe(a) => Ok(ProbePerform.go(~statics, ~syntax, a, z))
   | Format(Indent) => Ok(reindent_zipper(~root, z))
   | ToggleLineComment => Comment.go(z, ~root) |> return(Cant_destruct)
+  | EditEntries(ids, op) =>
+    switch (EntryEdit.apply(~root, Zipper.unselect_and_zip(z), ids, op)) {
+    | Error(why) => Error(Action.Failure.Entry_edit_failure(why))
+    | Ok({ program, focus }) =>
+      let next = {
+        ...Zipper.unzip(program),
+        refractors: z.refractors,
+      };
+      Ok(
+        Option.value(
+          Option.bind(focus, ~f=id => Move.jump_to_tile(next, id)),
+          ~default=next,
+        ),
+      );
+    }
   | Structural(a) =>
     /* the editor's statics stand in for the tool's initial pass when they
        describe this very program (CachedStatics.for_zipper); the new
@@ -896,6 +911,7 @@ let reformat =
   | Reparse
   | Copy
   | Rename(_)
+  | EditEntries(_)
   | Format(_)
   | AdjustIndent(_)
   | ApplyCompletion(All | One(_))

@@ -147,6 +147,7 @@ type t =
   | Format(format)
   | AdjustIndent(Util.Direction.t, indent_gate)
   | ToggleLineComment
+  | EditEntries(list(Util.Id.t), EntryEdit.op)
   | Structural(Structural.t);
 module Failure: {
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
@@ -163,6 +164,7 @@ module Failure: {
     | CantAccept
     | CantIntroduce
     | CantRename(string)
+    | Entry_edit_failure(EntryEdit.refusal)
     | Composition_action_failure(string)
     | Cant_derive_local_AST_information;
   let message: t => string;

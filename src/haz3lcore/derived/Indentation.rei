@@ -19,3 +19,5 @@ let follow_comments: (~before: Id.Map.t(int), Segment.t) => Segment.t;
 let fix_indentation_in_segment: (Id.Map.t(int), Segment.t) => Segment.t;
 let make_indent_spaces: int => Segment.t;
 let reindent_segment: (~root: Sort.t, Segment.t) => Segment.t;
+let resize_run: (int, Segment.t) => Segment.t;
+let shift: (~keep_blank: bool=?, int, Segment.t) => Segment.t;

@@ -99,6 +99,7 @@ module Update = {
     | Format(_)
     | AdjustIndent(_)
     | ToggleLineComment
+    | EditEntries(_)
     | Structural(_) => u
     };
   };
@@ -248,6 +249,7 @@ module Update = {
                  EscapeToLineEnd(_),
                )
              | Unselect
+             | EditEntries(_)
              | Structural(_)
              | Probe(_) => Never
              };

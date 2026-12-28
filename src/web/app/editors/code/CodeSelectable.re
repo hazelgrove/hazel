@@ -42,6 +42,7 @@ module Update = {
         Buffer(_) |
         Project(_) |
         Structural(_) |
+        EditEntries(_) |
         Probe(_) |
         Format(_) |
         AdjustIndent(_, _) |

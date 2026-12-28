@@ -27,23 +27,30 @@ and same_content_children = (a, b) =>
   List.length(a) == List.length(b)
   && List.for_all2_exn(a, b, ~f=same_content);
 
+/* Structural editing matches the text it just parsed against old pieces
+   to recover their ids. Replaying its result must match the ids too. */
+let split_change = (~equal, old, fresh) => {
+  let rec prefix = (old, fresh, acc) =>
+    switch (old, fresh) {
+    | ([a, ...aa], [b, ...bb]) when equal(a, b) =>
+      prefix(aa, bb, [a, ...acc])
+    /* Stop at a difference or the end of either segment. */
+    | _ => (List.rev(acc), old, fresh)
+    };
+  let (pre, old, fresh) = prefix(old, fresh, []);
+  let (suf, old, fresh) = prefix(List.rev(old), List.rev(fresh), []);
+  (pre, List.rev(old), List.rev(fresh), List.rev(suf));
+};
+
 let rec reuse = (old: Segment.t, fresh: Segment.t): Segment.t =>
   if (same_content(old, fresh)) {
     old;
   } else {
-    let rec prefix = (old, fresh, acc) =>
-      switch (old, fresh) {
-      | ([a, ...aa], [b, ...bb]) when same_piece(a, b) =>
-        prefix(aa, bb, [a, ...acc])
-      | _ => (List.rev(acc), old, fresh)
-      };
-    let (pre, old, fresh) = prefix(old, fresh, []);
-    let (suf, old, fresh) = prefix(List.rev(old), List.rev(fresh), []);
-    let (old, fresh) = (List.rev(old), List.rev(fresh));
+    let (pre, old, fresh, suf) = split_change(~equal=same_piece, old, fresh);
     let middle =
       List.length(old) == List.length(fresh)
         ? List.map2_exn(old, fresh, ~f=reuse_piece) : fresh;
-    pre @ middle @ List.rev(suf);
+    pre @ middle @ suf;
   }
 and reuse_piece = (old: Piece.t, fresh: Piece.t): Piece.t =>
   if (same_piece(old, fresh)) {
@@ -84,11 +91,24 @@ let index = (seg: Segment.t): Id.Map.t(Piece.t) => {
   add(Id.Map.empty, seg);
 };
 
-let restore = (before: Segment.t, after: Segment.t): Segment.t => {
+let restore =
+    (~keep_children=_ => false, before: Segment.t, after: Segment.t)
+    : Segment.t => {
   let originals = index(before);
   let rec seg = ps => Util.ListUtil.map_keep(piece, ps)
   and piece = p =>
     switch (Id.Map.find(originals, Piece.id(p))) {
+    | Some(Tile(a) as old)
+        when
+          keep_children(a)
+          && (
+            switch (p) {
+            | Tile(b) => Tile.same_shape(a, b)
+            | Grout(_)
+            | Projector(_)
+            | Secondary(_) => false
+            }
+          ) => old
     | Some(old) when Piece.identical(old, p) => old
     | _ =>
       switch (p) {

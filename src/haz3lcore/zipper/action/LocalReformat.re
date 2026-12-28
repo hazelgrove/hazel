@@ -50,24 +50,6 @@ let min_indent = (seg: Segment.t): option(int) =>
   |> List.map(~f=snd)
   |> List.min_elt(~compare=Int.compare);
 
-/* The run of [spaces] cut or extended to [n], reusing its pieces */
-let resize_run = (n: int, spaces: Segment.t): Segment.t => {
-  let len = List.length(spaces);
-  n <= len
-    ? List.take(spaces, n)
-    : spaces
-      @ List.init(n - len, ~f=_ =>
-          Piece.Secondary(Secondary.mk_space(Id.mk()))
-        );
-};
-
-/* Uniformly shift the indentation of every line in the segment,
- * reusing existing space pieces where possible */
-let shift = (delta: int, seg: Segment.t): Segment.t =>
-  Segment.map_indents(seg, ~f=(~blank as _, _, spaces) =>
-    resize_run(max(0, List.length(spaces) + delta), spaces)
-  );
-
 /* An inner caret in a comment whose rows moved stays on its character */
 let keep_inner_caret = (~before: Zipper.t, z: Zipper.t): Zipper.t => {
   let realign = (before_token, after_token, idx) =>
@@ -192,7 +174,7 @@ let apply_plans =
                          Lazy.force(indent_map),
                          ch,
                        )
-                     | Some(Shift(d)) => shift(d, ch)
+                     | Some(Shift(d)) => Indentation.shift(d, ch)
                      | Some(Leave)
                      | None => ch
                      },
@@ -228,7 +210,7 @@ let set_lb_indents = (targets: Id.Map.t(int), seg: Segment.t): Segment.t =>
   Segment.map_indents(seg, ~f=(~blank as _, w, spaces) =>
     switch (Id.Map.find(targets, w.id)) {
     | None => spaces
-    | Some(n) => resize_run(n, spaces)
+    | Some(n) => Indentation.resize_run(n, spaces)
     }
   );
 

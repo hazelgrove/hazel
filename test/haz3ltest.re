@@ -69,6 +69,7 @@ let suites =
       Test_OutlinePaths.tests,
       Test_EntryPath.tests,
       Test_TypesByDefinition.tests,
+      Test_EntryEdit.tests,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
       Test_SuiteShard.tests,

@@ -1,0 +1,838 @@
+open Alcotest;
+open Haz3lcore;
+open OutlineHarness;
+module E = EntryEdit;
+open E;
+open Outline;
+let read = CorpusUtil.seg_of;
+let text = CorpusUtil.text_of;
+let rows = seg => Outline.build(Outline.create(), seg);
+let id = (seg, n) => List.nth_exn(flatten(rows(seg)), n).id;
+let edit = (~root=Sort.Exp, seg, ids, op) =>
+  switch (E.apply(~root, seg, ids, op)) {
+  | Ok(change) => change
+  | Error(why) => failf("%s in %s", E.describe(why), text(seg))
+  };
+let expect = (src, ns, op, want) => {
+  let seg = read(src);
+  let { program, _ } = edit(seg, List.map(ns, ~f=id(seg)), op(id(seg)));
+  check(string, src, want, text(program));
+};
+let examples = () => {
+  expect(
+    "module M = {\n  let a = 1;\n      let b = 2\n} in\nM.a",
+    [1],
+    at => E.Move(After(at(0))),
+    "module M = {\n      let b = 2\n} in\nlet a = 1 in\nM.a",
+  );
+  expect(
+    "case 1 | 1 => let a = 1 in let b = 2 in b | _ => 0 end",
+    [1],
+    _ => E.Delete,
+    "case 1 | 1 => let b = 2 in b | _ => 0 end",
+  );
+  expect(
+    "case 1 | 1 => 3 | _ => let a = 1 in let b = 2 in b end",
+    [1],
+    at => E.Move(After(at(2))),
+    "case 1 | 1 => 3 | _ => let b = 2 in let a = 1 in b end",
+  );
+  expect(
+    "let a = 1 in # a #\n\n# b #\nlet b = 2 in\nlet c = 3 in\na",
+    [1],
+    at => E.Move(After(at(2))),
+    "let a = 1 in # a #\nlet c = 3 in\n\n# b #\nlet b = 2 in\na",
+  );
+  expect(
+    "module M = {\n  let x = 1;\n  let y = 2\n} in\nM.y",
+    [1],
+    at => E.Move(After(at(0))),
+    "module M = {\n  let y = 2\n} in\nlet x = 1 in\nM.y",
+  );
+  expect(
+    "let a = 1 in\n# b #\nlet b =\n  a in\nmodule M = {} in\n0",
+    [1, 0],
+    at => E.Move(Into(at(2))),
+    "module M = {\n  let a = 1;\n  # b #\n  let b =\n    a\n} in\n0",
+  );
+  expect(
+    "module M = { module N = { type T = Int; let x = 1 } } in 0",
+    [2],
+    at => E.Move(After(at(0))),
+    "module M = { module N = { let x = 1 } } in type T = Int in 0",
+  );
+  expect(
+    "let f = fun x -> let a = x in let b = a in b in f(1)",
+    [1],
+    at => E.Move(After(at(2))),
+    "let f = fun x -> let b = a in let a = x in b in f(1)",
+  );
+  expect(
+    "let x = 1 in\ntheorem t = true in\ntest x end;\nx;\n0",
+    [3, 1, 2],
+    at => E.Move(Before(at(0))),
+    "theorem t = true in\ntest x end;\nx;\nlet x = 1 in\n0",
+  );
+  expect(
+    "module M = { let a = 1; test true end } in 0",
+    [2],
+    at => E.Move(After(at(0))),
+    "module M = { let a = 1 } in test true end; 0",
+  );
+  expect(
+    "module M = {let a = 1} in 0",
+    [1],
+    _ => E.Delete,
+    "module M = {} in 0",
+  );
+  expect(
+    "let x = 1 in\nlet y =  in\nx",
+    [1],
+    at => E.Move(Before(at(0))),
+    {js|let y =¿  in
+let x = 1 in
+x|js},
+  );
+};
+/* A comment before a `;` goes where its item goes */
+let comment_before_end = () => {
+  let src = "module M = { let x = 1 # c #; let y = 2 } in 0";
+  expect(src, [2], _ => E.Delete, "module M = { let x = 1 # c # } in 0");
+  expect(
+    src,
+    [1],
+    at => E.Move(After(at(2))),
+    "module M = { let y = 2; let x = 1 # c # } in 0",
+  );
+  expect(
+    src,
+    [1],
+    at => E.Move(After(at(0))),
+    "module M = { let y = 2 } in let x = 1 # c # in 0",
+  );
+  expect(
+    "module M = { let y = 2 } in\ntest true end # c #;\n0",
+    [2],
+    at => E.Move(Into(at(0))),
+    "module M = { let y = 2; test true end # c # } in\n0",
+  );
+};
+/* An empty module keeps a comment that belongs to no member */
+let comment_in_empty = () => {
+  expect(
+    "let x = 1 in\nmodule M = {\n  # todo #\n} in\n0",
+    [0],
+    at => E.Move(Into(at(1))),
+    "module M = {\n  # todo #\n  let x = 1\n} in\n0",
+  );
+  let src = "module M = {\n  let x = 1\n  # todo #\n} in\n0";
+  let empty = "module M = {¿\n  # todo #\n} in\n";
+  expect(src, [1], _ => E.Delete, empty ++ "0");
+  expect(
+    src,
+    [1],
+    at => E.Move(After(at(0))),
+    empty ++ "let x = 1 in\n0",
+  );
+};
+let open_end = () => {
+  let seg = read("let x = 1 in\nlet y =");
+  let y = id(seg, 1);
+  let out = edit(seg, [y], Move(Before(id(seg, 0)))).program;
+  check(bool, text(out), true, Id.equal(y, id(out, 0)));
+  check(
+    bool,
+    "the next binding survives",
+    true,
+    Id.equal(id(seg, 0), id(out, 1)),
+  );
+  /* On one line nothing but the `in` ends the open binding. */
+  let seg = Option.value_exn(CorpusUtil.typed_seg("let x = 1 in let y = 2"));
+  let (x, y) = (id(seg, 0), id(seg, 1));
+  List.iter(
+    [
+      ([y], E.Duplicate, "let x, let y, let y"),
+      ([x], Move(After(y)), "let y, let x"),
+    ],
+    ~f=((ids, op, want)) =>
+    check(string, text(seg), want, show(rows(edit(seg, ids, op).program)))
+  );
+};
+/* The hole after the last `in` is owed in a nested block as well: without
+   it the parser rejects the program. */
+let nested_end = () =>
+  List.iter(
+    [
+      ("let f = (let a = 1 in let b = 2) in\n0", 2),
+      ("let f = (let b = 2) in\n0", 1),
+      ("let f = (fun x -> let b = 2) in\n0", 1),
+    ],
+    ~f=((src, n)) => {
+      let seg = Option.value_exn(CorpusUtil.typed_seg(src));
+      let at = id(seg);
+      List.iter(
+        [E.Delete, Move(After(at(0)))],
+        ~f=op => {
+          let out = edit(seg, [at(n)], op).program;
+          check(
+            string,
+            text(out),
+            show(rows(read(text(out)))),
+            show(rows(out)),
+          );
+        },
+      );
+    },
+  );
+let open_middle = () => {
+  let seg =
+    Test_CompletionLaw.typed(
+      ~root=Exp,
+      "let c = 3 in\nlet a = 1\nlet b = 2 in\nb + c",
+    );
+  let at = id(seg);
+  let verify = (k, op, want) => {
+    let out = edit(seg, [at(k)], op).program;
+    check(string, text(out), want, show(rows(out)));
+    check(string, "reload", want, show(rows(read(text(out)))));
+  };
+  verify(1, Delete, "let c, let b, result");
+  verify(2, Delete, "let c, let a, result");
+  verify(1, Duplicate, "let c, let a, let a, let b, result");
+  verify(2, Move(Before(at(1))), "let c, let b, let a, result");
+  verify(0, Move(Before(at(3))), "let a, let b, let c, result");
+  let seg =
+    Test_CompletionLaw.typed(
+      ~root=Exp,
+      "module M = {\n  let a = (1\n  let b = 2;\n  let c = 3\n} in 0",
+    );
+  let at = id(seg);
+  List.iter(
+    [E.Delete, Move(After(at(3))), Move(After(at(0)))],
+    ~f=op => {
+      let out = edit(seg, [at(1)], op).program;
+      check(
+        string,
+        text(out),
+        show(rows(out)),
+        show(rows(read(text(out)))),
+      );
+    },
+  );
+  let seg = read("module M = { let y = 2 } in let x = print(\"a\"); 2 in x");
+  let out = edit(seg, [id(seg, 2)], Move(Into(id(seg, 0)))).program;
+  check(
+    string,
+    "group sequence",
+    "module M = { let y = 2; let x = (print(\"a\"); 2) } in x",
+    text(out),
+  );
+  check(
+    string,
+    text(out),
+    show(rows(out)),
+    show(rows(read(text(out)))),
+  );
+};
+let refusals = () => {
+  let seg = read("module M = {let x = 1} in theorem t = true in 0");
+  let at = id(seg);
+  let no = (ns, op, reason) =>
+    switch (E.apply(~root=Exp, seg, List.map(ns, ~f=at), op)) {
+    | Ok(_) => fail("unexpected edit")
+    | Error(r) =>
+      check(string, "refusal", E.describe(reason), E.describe(r))
+    };
+  no([0], Move(Before(at(2))), AlreadyThere);
+  no([0], Move(After(at(1))), InsideSelection);
+  no([0, 1], Delete, NotSiblings);
+  no([3], Duplicate, Result);
+  no([2], Move(Into(at(0))), NoMemberForm);
+};
+
+let require = (why, seg, ok) =>
+  if (!ok) {
+    QCheck.Test.fail_reportf("%s\n%s", why, text(seg));
+  };
+/* Outline and the expression printer take expression roots. Put the
+   same raw member pieces under braces only for those observers. */
+let laws = (root: Sort.t) => {
+  let mod_root = Sort.equal(root, Mod);
+  let observe = seg =>
+    mod_root
+      ? [Piece.mk_tile((Form.Compound(ModBody), Exp), [seg])] : seg;
+  let rows = seg => Outline.build(~root, Outline.create(), seg);
+  let edit = edit(~root);
+  let id = (seg, k) => List.nth_exn(flatten(rows(seg)), k).id;
+  let read = src => read(~root, src);
+  let name = s => (mod_root ? "Mod: " : "Exp: ") ++ s;
+  let generated = (~uniform=false, seed) => {
+    let (_, tokens, gone) =
+      Test_CompletionLaw.unfinished_members(~uniform, ~root=Exp, seed);
+    let src =
+      Test_CompletionLaw.Broken.text(
+        ~without=seed mod 2 == 0 ? gone : [],
+        tokens,
+      );
+    /* Include a member without braces and members omitted from the
+       signature. As in unfinished_members, each occupies one line. */
+    let src =
+      seed mod 10 == 3 || seed mod 10 == 4
+        ? "module M : { type T"
+          ++ (seed mod 2 == 0 ? "" : " = Int")
+          ++ "; let x : T } = {\n  module N = A;\n  type T = Int;\n  let extra = 1;\n  let x = extra\n} in\nM.x"
+        : src;
+    mod_root
+      ? String.substr_replace_all(src, ~pattern="} in", ~with_="};") : src;
+  };
+  let same = (want, got) =>
+    require(
+      "expected " ++ text(want),
+      got,
+      String.equal(text(want), text(got))
+      && Test_RoundtripFuzz.roundtrips(observe(got)),
+    );
+  /* A provisional expression head after a gap can load as a member.
+     Compare the terms the editor checks, preserving parentheses. */
+  let term = ps => fst(MakeTerm.from_segment_for_sem(~root, ps)).term;
+  let reload = seg => {
+    let loaded = read(text(seg));
+    require(
+      "reload",
+      seg,
+      String.equal(show(rows(seg)), show(rows(loaded)))
+      && Language.Equality.(
+           equality({
+             ...syntactic_settings,
+             ignore_parens: false,
+           }).
+             exp
+         )(
+           term(seg),
+           term(loaded),
+         )
+      && Test_RoundtripFuzz.roundtrips(observe(seg)),
+    );
+    same(seg, loaded);
+  };
+
+  /* Count actual source pieces, including comments. A separator can change
+     sides, an unfinished head can gain shards and spacing can change. */
+  let rec content = (ps: Segment.t) =>
+    List.concat_map(ps, ~f=p =>
+      switch (p) {
+      | Grout(_) => []
+      | Secondary(s) when Secondary.is_comment(s) => [
+          (s.id, Secondary.get_string(s.content)),
+        ]
+      | Secondary(_) => []
+      | Projector(_) => [(Piece.id(p), "projector")]
+      | Tile(_) when Piece.is_semi(p) => []
+      | Tile(t) =>
+        let name = List.hd_exn(Tile.label(t));
+        [(t.id, name), ...List.concat_map(t.children, ~f=content)];
+      }
+    );
+  /* Exercise a final open head in a nested expression, an omitted
+     middle in, and an insertion after an open head. The visible rows
+     supply identities, the source order supplies the oracle. */
+  let bindings =
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=25,
+      name("edits do not take the continuation of an unfinished binding"),
+      QCheck.int_bound(9999),
+      n => {
+        let wrap = body => "let f = (" ++ body ++ (mod_root ? ")" : ") in f");
+        let a = "let a = " ++ Int.to_string(n);
+        let exercise = (body, k, op, want) => {
+          let seg = Test_CompletionLaw.typed(~root, wrap(body));
+          let f = List.hd_exn(rows(seg));
+          let at = j => List.nth_exn(f.children, j).id;
+          let out = edit(seg, [at(k)], op(at)).program;
+          let after = List.hd_exn(rows(out));
+          require(
+            "child order in " ++ text(seg),
+            out,
+            List.equal(
+              Id.equal,
+              List.map(want, ~f=at),
+              List.map(after.children, ~f=r => r.id),
+            ),
+          );
+          reload(out);
+        };
+        exercise(a ++ "\nlet b = 2 in b", 0, _ => Delete, [1]);
+        exercise(
+          a ++ " in let b = 2",
+          0,
+          at => Move(After(at(1))),
+          [1, 0],
+        );
+        exercise(a ++ " in let b = 2", 1, _ => Delete, [0]);
+        true;
+      },
+    );
+  let conservation =
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=90,
+      name(
+        "an unfinished member edit conserves every content piece and comment",
+      ),
+      QCheck.int_bound(0xffffff),
+      seed => {
+        module C = Test_CompletionLaw;
+        let (names, tokens, gone) =
+          C.unfinished_members(~editing=true, ~root, seed);
+        let src = C.Broken.text(~without=gone, tokens);
+        let seg = C.typed(~root, src);
+        let m = List.hd_exn(rows(seg));
+        let before = content(seg);
+        let verify = (id, op, expected, spelling) => {
+          let out = edit(seg, [id], op).program;
+          let old = Id.Set.of_list(List.map(before, ~f=fst));
+          let got = content(out);
+          let original =
+            List.filter(got, ~f=((i, _)) => Id.Set.mem(old, i));
+          let describe = ps =>
+            String.concat(
+              ~sep=" ",
+              List.map(ps, ~f=((i, t)) =>
+                String.prefix(Id.to_string(i), 5) ++ t
+              ),
+            );
+          require(
+            "lost, repeated or reordered content in "
+            ++ src
+            ++ "\nwant "
+            ++ describe(spelling)
+            ++ "\ngot "
+            ++ describe(got),
+            out,
+            List.equal(
+              (a, b) => Id.equal(fst(a), fst(b)),
+              expected,
+              original,
+            )
+            && List.equal(
+                 String.equal,
+                 List.map(spelling, ~f=snd),
+                 List.map(got, ~f=snd),
+               )
+            && !List.contains_dup(List.map(got, ~f=fst), ~compare=Id.compare),
+          );
+          reload(out);
+        };
+        /* The generator labels both edges of the member list, independently
+           of the parser's idea of where a definition ends. */
+        let split = (xs, marker) =>
+          List.split_while(xs, ~f=((_, s)) => !String.equal(s, marker));
+        let (inside, after) = split(before, "# footer #");
+        let after = List.tl_exn(after);
+        let (module_, tail) =
+          List.split_n(before, List.length(before) - List.length(after));
+        switch (names, m.children) {
+        | ([], []) =>
+          let x = List.nth_exn(rows(seg), 1);
+          verify(x.id, Move(Into(m.id)), before, before);
+        | ([_, ..._], [a, ...others]) =>
+          let (prefix, body) = split(inside, "# above #");
+          let (taken, rest) =
+            switch (others) {
+            | [] => (body, [])
+            | [b, ..._] =>
+              List.split_while(body, ~f=((i, _)) => !Id.equal(i, b.id))
+            };
+          let keep = prefix @ rest @ List.drop(before, List.length(inside));
+          let moved =
+            prefix @ rest @ [List.last_exn(module_)] @ taken @ tail;
+          verify(a.id, Delete, keep, keep);
+          verify(
+            a.id,
+            Duplicate,
+            before,
+            prefix
+            @ taken
+            @ taken
+            @ rest
+            @ List.drop(before, List.length(inside)),
+          );
+          verify(a.id, Move(After(m.id)), moved, moved);
+        | ([], [_, ..._])
+        | ([_, ..._], []) => QCheck.Test.fail_report(src)
+        };
+        true;
+      },
+    );
+  /* Missing delimiters can become written during the trip. In that
+     case compare the program read at the two ends, retaining the
+     stronger check on spelling for the finished drawings. */
+  let back = (~adopt_indent=?, seed, seg, out) =>
+    if (seed mod 2 == 1 && Option.is_none(adopt_indent)) {
+      same(seg, out);
+    } else {
+      Option.iter(
+        adopt_indent,
+        ~f=moved => {
+          /* Each generated member occupies one line. Use its original row
+             for both texts so even blank lines and unmoved neighbours must
+             keep their exact spelling. */
+          let measured = Measured.of_segment(seg, Id.Map.empty, Id.Map.empty);
+          let head = Option.value_exn(Measured.find_by_id(moved, measured));
+          let lines = ps =>
+            List.mapi(String.split(text(ps), ~on='\n'), ~f=(i, line) =>
+              i == head.origin.row
+                ? String.lstrip(line, ~drop=Char.equal(' ')) : line
+            );
+          require(
+            "spelling from " ++ text(seg),
+            out,
+            List.equal(String.equal, lines(seg), lines(out))
+            && Test_RoundtripFuzz.roundtrips(observe(out)),
+          );
+        },
+      );
+      require(
+        "round trip from " ++ text(seg),
+        out,
+        Language.Equality.syntactic.exp(term(seg), term(out))
+        && String.equal(show(rows(seg)), show(rows(out))),
+      );
+    };
+  let draw = (~uniform=false, seed) =>
+    Test_CompletionLaw.typed(~root, generated(~uniform, seed));
+  let members =
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=120,
+      name("reorder members, keep siblings and reload, then move back"),
+      QCheck.int_bound(0xffffff),
+      seed => {
+        let src = generated(seed);
+        let seg = draw(seed);
+        let m = List.hd_exn(rows(seg));
+        let rest = List.tl_exn(rows(seg));
+        switch (m.children) {
+        | [a, b, ...others] =>
+          let out = edit(seg, [a.id], Move(After(b.id))).program;
+          let expected = [
+            {
+              ...m,
+              children: [b, a, ...others],
+            },
+            ...rest,
+          ];
+          require(
+            "order " ++ show(expected),
+            out,
+            List.equal(
+              Id.equal,
+              List.map(flatten(expected), ~f=r => r.id),
+              List.map(flatten(rows(out)), ~f=r => r.id),
+            ),
+          );
+          let piece = (s, id) => {
+            let (_, _, p) = Option.value_exn(Segment.find_ctx(s, id));
+            p;
+          };
+          /* Completion can remold a head after an unclosed operand
+             from Any to Mod. An unchanged piece must still be shared.
+             A changed one must already have been read that way, ids included. */
+          let completed = lazy(fst(MakeTerm.semantic_segment(~root, seg)));
+          List.iter(
+            [a, b, ...others @ rest],
+            ~f=r => {
+              let old = piece(seg, r.id);
+              let moved = piece(out, r.id);
+              require(
+                "sharing",
+                out,
+                phys_equal(old, moved)
+                || !Piece.identical(old, moved)
+                && Piece.identical(
+                     piece(Lazy.force(completed), r.id),
+                     moved,
+                   ),
+              );
+            },
+          );
+          reload(out);
+          back(seed, seg, edit(out, [a.id], Move(Before(b.id))).program);
+          true;
+        | []
+        | [_] => QCheck.Test.fail_report(src)
+        };
+      },
+    );
+
+  let copies =
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=150,
+      name("fresh copy of a drawn body, deleting it restores the source"),
+      QCheck_Util.arb_program(),
+      e => {
+        open Language;
+        let pat = Pat.fresh(Var("a"));
+        let seg =
+          if (mod_root) {
+            switch (
+              of_exp(Exp.fresh(Module([Mod.fresh(ModLet(pat, e))])))
+            ) {
+            | [Tile({ children: [members], _ })] => members
+            | _ => fail("expected a literal module from the generator")
+            };
+          } else {
+            of_exp(Exp.fresh(Let(pat, e, Exp.fresh(Var("a")))));
+          };
+
+        let a = id(seg, 0);
+        let { program, focus } = edit(seg, [a], Duplicate);
+        let copy = Option.value_exn(focus);
+        let (_, _, p) = Option.value_exn(Segment.find_ctx(program, copy));
+        let old = Id.Set.of_list(Segment.IDs.all(seg));
+        require(
+          "fresh ids",
+          program,
+          !List.exists(Segment.IDs.all_piece(p), ~f=Id.Set.mem(old)),
+        );
+        let (x, y) = (
+          List.hd_exn(rows(seg)),
+          List.nth_exn(rows(program), 1),
+        );
+        require("copy", program, String.equal(show([x]), show([y])));
+        let back = edit(program, [copy], Delete).program;
+        require("delete copy", back, Segment.ptr_eq(seg, back));
+        true;
+      },
+    );
+
+  let history =
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=20,
+      name("one undo for a selection"),
+      QCheck.int_bound(9999),
+      n => {
+        module H = Test_Undo;
+        let act = (a: Action.t): Web.Page.Update.t =>
+          Globals(ActiveEditor(a));
+        let boundaries = Test_RoundtripFuzz.member_boundaries;
+        let count = Array.length(boundaries);
+        let sep = k => mod_root ? boundaries[k mod count] : " in ";
+        let code =
+          Test_CompletionLaw.typed(
+            ~root,
+            "let x = "
+            ++ Int.to_string(n)
+            ++ sep(n)
+            ++ "let y = x"
+            ++ sep(n / count)
+            ++ "let z = y"
+            ++ (mod_root ? "" : " in z"),
+          );
+        let editor =
+          Web.CellEditor.Model.mk(
+            Editor.Model.mk(~root, Zipper.unzip(code)),
+          );
+        let slide =
+          Web.ScratchMode.Scratchpad.mk_code(~name="test", ~editor, ());
+        let before =
+          H.with_editors(
+            H.mk_model(),
+            Scratch({
+              current: 0,
+              scratchpads: [slide],
+            }),
+          );
+        let source = (m: Web.History.Model.t) =>
+          Zipper.unselect_and_zip(
+            Web.Page.Update.get_editor(m.current).editor.state.zipper,
+          );
+        let seg = source(before);
+        require(
+          "completion",
+          seg,
+          List.is_empty(Test_CompletionLaw.completion(~root, seg)),
+        );
+        let at = id(seg);
+        List.iter(
+          [E.Move(After(at(2))), Duplicate, Delete],
+          ~f=op => {
+            let after =
+              H.apply(before, act(EditEntries([at(0), at(1)], op)));
+            require(
+              "edited",
+              seg,
+              !String.equal(H.text_of(before), H.text_of(after))
+              && H.undo_len(after) == H.undo_len(before)
+              + 1,
+            );
+            switch (op) {
+            | Move(_) =>
+              /* The ids follow the definitions, including across an
+                 omitted member separator, in both views of the edit. */
+              let out = source(after);
+              let want = [at(2), at(0), at(1)];
+              let program =
+                Program.divide(~root, Program.whole(Zipper.unzip(out)));
+              let check_order = (view, got) =>
+                require(
+                  view,
+                  out,
+                  List.equal(Id.equal, want, List.take(got, 3)),
+                );
+              check_order(
+                "outline order",
+                List.map(rows(out), ~f=e => e.id),
+              );
+              check_order(
+                "cell order",
+                List.map(Program.cells(program), ~f=c => c.id),
+              );
+            | Duplicate
+            | Delete => ()
+            };
+            require(
+              "undo",
+              seg,
+              Segment.equiv_mod_grout(seg, source(H.apply(after, H.undo))),
+            );
+          },
+        );
+        true;
+      },
+    );
+
+  /* Keep the entire state reached by the editor fuzzer after two movable
+     definitions. Even a broken, unprintable suffix must stay untouched. */
+  let locality = {
+    module F = Test_RoundtripFuzz;
+    let programs = F.item_programs(~root);
+    let check_tail = tail => {
+      let head =
+        List.drop_last_exn(
+          read(
+            mod_root
+              ? "let x = 1;\nlet y = 2;\n0" : "let x = 1 in\nlet y = 2 in\n0",
+          ),
+        );
+      let ids =
+        List.filter_map(head, ~f=p =>
+          (mod_root ? MemberLines.is_member_head(p) : Segment.is_in_tile(p))
+            ? Some(Piece.id(p)) : None
+        );
+      let out =
+        edit(
+          head @ tail,
+          [List.hd_exn(ids)],
+          Move(After(List.last_exn(ids))),
+        ).
+          program;
+      require(
+        "changed suffix",
+        out,
+        Segment.ptr_eq(tail, List.drop(out, List.length(head))),
+      );
+    };
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=60,
+      name("a reorder preserves an edited suffix by identity"),
+      F.edits_of(programs),
+      drawing => {
+        let (_, z) = F.edited(~root, programs, ~edit=F.wide_edit, drawing);
+        check_tail(MakeTerm.semantic_source(z));
+        true;
+      },
+    )
+    @ [
+      test_case(
+        name("a stray closer must not wrap the moved rows"), `Quick, () =>
+        check_tail(Test_CompletionLaw.typed(~root, "0}"))
+      ),
+    ];
+  };
+  /* Out past the module, then back to the original slot. Vary the
+     member, including the last, where the semicolon changes sides. */
+  let crossing =
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=90,
+      name("a member out and back keeps its row, spelling and parse"),
+      QCheck.int_bound(0xffffff),
+      seed => {
+        /* Crossing into another block adopts the destination's column.
+           The trip back can restore the exact spacing of a finished
+           program only when the old slot and its neighbour align. */
+        let trip = (~uniform) => {
+          let seg = draw(~uniform, seed);
+          let m = List.hd_exn(rows(seg));
+          let k = seed mod List.length(m.children);
+          let a = List.nth_exn(m.children, k);
+          let out = edit(seg, [a.id], Move(After(m.id))).program;
+          let expected = {
+            ...m,
+            children: List.filter(m.children, ~f=r => !Id.equal(a.id, r.id)),
+          };
+          require(
+            "member out",
+            out,
+            String.equal(
+              show([expected, a]),
+              show(List.take(rows(out), 2)),
+            )
+            && Id.equal(a.id, List.nth_exn(rows(out), 1).id),
+          );
+          reload(out);
+          let place =
+            switch (List.nth(m.children, k + 1)) {
+            | Some(next) => Before(next.id)
+            | None => Into(m.id)
+            };
+          let returned = edit(out, [a.id], Move(place)).program;
+          let adopt_indent = !uniform && seed mod 2 == 1 ? Some(a.id) : None;
+          back(~adopt_indent?, seed, seg, returned);
+          /* A move can add a row under its new parent before the old
+             parent loses it. The same id must lead to its new path. */
+          let paths = EntryPath.update(EntryPath.empty, rows(seg));
+          let follow = (paths, after) => {
+            let r = rows(after);
+            let next = EntryPath.update(paths, r);
+            let fresh = EntryPath.update(EntryPath.empty, r);
+            require(
+              "path of moved member",
+              after,
+              Poly.equal(
+                EntryPath.of_piece(next, a.id),
+                EntryPath.of_piece(fresh, a.id),
+              ),
+            );
+            next;
+          };
+          ignore(follow(follow(paths, out), returned));
+        };
+        if (seed mod 2 == 1) {
+          trip(~uniform=true);
+        };
+        trip(~uniform=false);
+        true;
+      },
+    );
+  bindings @ conservation @ members @ crossing @ copies @ locality @ history;
+};
+let tests = (
+  "EntryEdit",
+  [
+    test_case("move and delete", `Quick, examples),
+    test_case("comment before the end", `Quick, comment_before_end),
+    test_case("comment in an empty module", `Quick, comment_in_empty),
+    test_case("open end", `Quick, open_end),
+    test_case("nested end", `Quick, nested_end),
+    test_case("open middle", `Quick, open_middle),
+    test_case("atomic refusals", `Quick, refusals),
+  ]
+  @ laws(Exp)
+  @ laws(Mod),
+);
