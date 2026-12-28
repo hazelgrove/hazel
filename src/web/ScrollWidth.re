@@ -36,15 +36,15 @@ let stripe_width = (box: Js.t(Dom_html.element)): option(float) =>
   ) {
   | (Some(editor), Some(stripe)) =>
     Some(
-      Js.to_float(editor##getBoundingClientRect##.right)
-      -. Js.to_float(stripe##getBoundingClientRect##.left),
+      Js.to_float(Util.AfterLayout.bounds(editor)##.right)
+      -. Js.to_float(Util.AfterLayout.bounds(stripe)##.left),
     )
   | (None, _)
   | (_, None) => None
   };
 
 let right_and_bottom = (el: Js.t(Dom_html.element)): (float, float) => {
-  let rect = el##getBoundingClientRect;
+  let rect = Util.AfterLayout.bounds(el);
   (
     Js.to_float(rect##.right) +. ProbeStagger.pending_shift(el),
     Js.to_float(rect##.bottom),
@@ -75,7 +75,7 @@ let displays_size = (box: Js.t(Dom_html.element)): option((float, float)) =>
   Option.map(
     code_editor(box),
     ~f=editor => {
-      let rect = editor##getBoundingClientRect;
+      let rect = Util.AfterLayout.bounds(editor);
       let width_and_height = selector =>
         Option.value_map(
           extent(box, selector), ~default=(0., 0.), ~f=((right, bottom)) =>

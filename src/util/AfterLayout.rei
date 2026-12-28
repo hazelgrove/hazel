@@ -18,6 +18,10 @@ open Js_of_ocaml;
    invalidating layout. Register dependent reads before the pass,
    never from a write, which would leave them a frame behind. */
 
+/* One rectangle per element within a read batch. Writes and scrolls
+   can move it, so later batches and callers outside a batch read afresh. */
+let bounds: Js.t(Dom_html.element) => Js.t(Dom_html.clientRect);
+
 type write = unit => unit;
 type read = unit => write;
 type change =

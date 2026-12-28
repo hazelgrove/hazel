@@ -211,8 +211,8 @@ let edits = (~steps=8, starts) =>
     )
   );
 
-let edits_of = (programs: array(string)) =>
-  edits(QCheck.int_bound(Array.length(programs) - 1));
+let edits_of = (~steps=?, programs: array(string)) =>
+  edits(~steps?, QCheck.int_bound(Array.length(programs) - 1));
 
 /* Choose the starting caret with the same token move as Move.go.
    No selection or edit yet. Going through [apply] here would compute
