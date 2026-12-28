@@ -74,7 +74,7 @@ let partition =
    can give the edited definition a different set of neighbours. A deletion
    past the edge and edits of an indicated term (projection, completion)
    can intentionally reach outside this selection. */
-let outside = (p, cell: Program.cell, a: Action.t, result) => {
+let outside = (protected, p, cell: Program.cell, a: Action.t, result) => {
   let can_delete = d =>
     !Selection.is_empty(cell.zipper.selection)
     || Option.is_some(Move.by_char(d, cell.zipper));
@@ -89,6 +89,7 @@ let outside = (p, cell: Program.cell, a: Action.t, result) => {
     | _ => false
     };
   if (local) {
+    QuickAndSlow.reach(protected);
     let (before, rest) =
       List.split_while(Program.cells(p), ~f=c => !Id.equal(c.id, cell.id));
     let text = Printer.of_segment(~holes="", ~concave_holes="");
@@ -115,8 +116,44 @@ let outside = (p, cell: Program.cell, a: Action.t, result) => {
   };
 };
 
-let editing =
+/* The whole edit must be called exactly once at the original zipper.
+   An inapplicable action still has to rejoin to the same state. */
+let editing = {
+  let changed = QuickAndSlow.aim(~minimum=1, "different states");
+  let refused = QuickAndSlow.aim("inapplicable actions");
+  let calls = QuickAndSlow.aim("whole edit calls");
+  let protected = QuickAndSlow.aim(~minimum=1, "local ranges checked");
+  let apply = (~root, z, a) =>
+    switch (Test_Editing.perform_one(~root, ~settings=F.settings, a, z)) {
+    | Ok(after) =>
+      if (!Poly.equal(z, after)) {
+        QuickAndSlow.reach(changed);
+      };
+      after;
+    | Error(e) =>
+      /* Projecting without a target, moving past an edge, etc. are
+         possible in these histories. Only the key's own refusal fits. */
+      switch (a, e) {
+      | (Project(_), Cant_project)
+      | (Select(_), Cant_select)
+      | (Move(_), Cant_move)
+      | (Destruct(_) | Cut | ToggleLineComment, Cant_destruct)
+      | (Put_down | ApplyCompletion(_), Cant_put_down)
+      | (Format(Pretty), CantFormat)
+      | (Reparse, CantReparse)
+      | (Buffer(Accept), CantAccept) =>
+        QuickAndSlow.reach(refused);
+        z;
+      | _ =>
+        QCheck.Test.fail_reportf(
+          "%s: %s",
+          Action.show(a),
+          Action.Failure.show(e),
+        )
+      }
+    };
   QuickAndSlow.law(
+    ~aims=[calls, changed, refused, protected],
     ~quick=1,
     ~count=300,
     "cell edits commute with join",
@@ -145,14 +182,21 @@ let editing =
                 if (!Poly.equal(z, joined)) {
                   QCheck.Test.fail_report("different edit site");
                 };
-                let result = F.apply_at(~root, joined, a);
+                if (Option.is_some(expected^)) {
+                  QCheck.Test.fail_report("applied key twice");
+                };
+                QuickAndSlow.reach(calls);
+                let result = apply(~root, joined, a);
                 expected := Some(result);
                 result;
               },
               p,
             );
-          outside(p, cell, a, next);
-          steps(Option.value_exn(expected^), next, rest);
+          outside(protected, p, cell, a, next);
+          switch (expected^) {
+          | Some(z) => steps(z, next, rest)
+          | None => QCheck.Test.fail_report("did not apply key")
+          };
         };
       };
       steps(
@@ -163,63 +207,126 @@ let editing =
       true;
     },
   );
+};
 
-/* Edit a different copy from the active one, against a whole editor
-   positioned independently by line and column. */
-let elsewhere =
+/* The site includes both ends of the selection. New pieces get fresh
+   ids in each run, so compare just the ids present before the edit. */
+let observation = (root, original, z) => {
+  let syntax = CachedSyntax.init(~root, z);
+  (
+    Test_Editing.printer(z),
+    Zipper.Caret.point(syntax.measured, z),
+    Zipper.selection_anchor_point(syntax.measured, z),
+    List.filter(Segment.ids(Zipper.zip(z)), ~f=Id.Set.mem(original)),
+    z.refractors,
+  );
+};
+
+let perform = (~root, z, a) =>
+  switch (Test_Editing.perform_one(~root, ~settings=F.settings, a, z)) {
+  | Ok(out) => out
+  | Error(e) =>
+    QCheck.Test.fail_reportf(
+      "%s: %s",
+      Action.show(a),
+      Action.Failure.show(e),
+    )
+  };
+
+/* Anchor and focus are offsets in the four digits of the value. */
+let at_value = (anchor, focus, z) => {
+  let dir = anchor < focus ? Util.Direction.Right : Left;
+  let rec grow = (n, z) =>
+    n == 0
+      ? z : grow(n - 1, Option.value_exn(Select.local_by_char(dir, z)));
+  grow(abs(focus - anchor), z);
+};
+
+/* Locate the same range from the start of the cell and of the slide. */
+let value_sites = (c: Program.cell, initial, index, anchor, focus) => {
+  let at = at_value(anchor, focus);
+  let point = row => Util.Point.mk(~row, ~col=9 + anchor);
+  let local = Zipper.caret_to_start(Program.for_editor(~first=false, c));
+  let measured = CachedSyntax.init(~root=c.root, local).measured;
+  let local =
+    at(Option.value_exn(Move.to_point(~measured, ~goal=point(0), local)));
+  let whole =
+    at(perform(~root=c.root, initial, Move(Point(point(index), None))));
+  (Program.from_editor(~first=false, c, local), whole);
+};
+
+/* Edit an inactive copy. The independent whole edit starts on the
+   same line and column, with the same directed selection. */
+let elsewhere = {
+  let selected = QuickAndSlow.aim(~minimum=1, "selected ranges");
   QuickAndSlow.law(
     ~quick=3,
     ~count=100,
-    "typing in another cell changes that definition alone",
-    QCheck.(quad(bool, int_bound(8), int_bound(8), int_bound(9))),
-    ((mod_root, above, below, digit)) => {
+    ~aims=[selected],
+    "an edit in another cell has the whole editor's site and surviving ids",
+    QCheck.(
+      pair(
+        triple(bool, int_bound(8), int_bound(8)),
+        triple(int_bound(4), int_bound(4), int_bound(3)),
+      )
+    ),
+    (((mod_root, above, below), (anchor, focus, op))) => {
       let root = mod_root ? Sort.Mod : Exp;
       let sep = mod_root ? ";\n" : " in\n";
-      let line = i => "let x" ++ Int.to_string(i) ++ " = 1" ++ sep;
+      let line = i => "let x" ++ Int.to_string(i) ++ " = 1234" ++ sep;
       let index = above + 1;
       let source =
         String.concat(List.init(index + below + 1, ~f=line)) ++ "0";
-      let initial = Zipper.unzip(CorpusUtil.seg_of(~root, source));
+      let seg = CorpusUtil.seg_of(~root, source);
+      let initial = Zipper.unzip(seg);
+      let observe = observation(root, Id.Set.of_list(Segment.ids(seg)));
       let p = Program.divide(~root, Program.whole(initial));
+      check(initial, p);
       let c = List.nth_exn(Program.cells(p), index);
-      let point = row =>
-        Action.Move(
-          Point(
-            {
-              row,
-              col: 10,
-            },
-            None,
-          ),
-        );
-      let local = Zipper.caret_to_start(Program.for_editor(~first=false, c));
-      let measured = CachedSyntax.init(~root=c.root, local).measured;
-      let local =
-        Option.value_exn(
-          Move.to_point(
-            ~measured,
-            ~goal={
-              row: 0,
-              col: 10,
-            },
-            local,
-          ),
-        );
-      let action = Action.Insert(Int.to_string(digit));
+      if (Id.equal(c.id, Option.value_exn(Program.active(p)).id)) {
+        QCheck.Test.fail_report("trial starts in active cell");
+      };
+      let (here, whole) = value_sites(c, initial, index, anchor, focus);
+      if (anchor != focus) {
+        QuickAndSlow.reach(selected);
+        if (Selection.is_empty(whole.selection)) {
+          QCheck.Test.fail_report("no selection in value");
+        };
+      };
+      let action: Action.t =
+        switch (op) {
+        | 0 => Insert("8")
+        | 1 => Paste("56")
+        | 2 => Destruct(Local(focus == 0 ? Right : Left, ByChar))
+        | _ => Destruct(Local(focus == 4 ? Left : Right, ByChar))
+        };
       let next =
         Program.edit(
-          Program.from_editor(~first=false, c, local),
-          z => F.apply_at(~root, z, action),
+          here,
+          joined => {
+            if (!Poly.equal(observe(joined), observe(whole))) {
+              QCheck.Test.fail_reportf(
+                "cell at %s, whole at %s",
+                Test_Editing.printer(joined),
+                Test_Editing.printer(whole),
+              );
+            };
+            perform(~root, joined, action);
+          },
           p,
         );
-      let expected =
-        F.apply_at(~root, F.apply_at(~root, initial, point(index)), action);
-      let text = z => Printer.of_segment(Zipper.zip(z));
-      check(initial, p);
-      String.equal(text(Program.join(next)), text(expected))
-      && !String.equal(text(expected), text(initial));
+      let expected = perform(~root, whole, action);
+      let actual = Program.join(next);
+      check(actual, next);
+      Poly.equal(observe(actual), observe(expected))
+      && !
+           String.equal(
+             Printer.of_segment(Zipper.zip(expected)),
+             Printer.of_segment(seg),
+           );
     },
   );
+};
 
 /* The selection must join exactly the cells containing selected
    pieces. Read their ids before selecting, including nested pieces. */
@@ -369,7 +476,36 @@ let boundary = [
   ),
 ];
 
+/* A comment at a cut accepts the next letter in its own cell. */
+let comment_at_cut = () => {
+  let z = Test_Editing.parse_with_caret("a + b¦");
+  let p = Program.divide(~root=Exp, Program.whole(z));
+  let typed =
+    List.fold(
+      [";", "#", "l"],
+      ~init=p,
+      ~f=(p, key) => {
+        let c = Option.value_exn(Program.active(p));
+        let p = Program.edit(c, z => perform(~root=Exp, z, Insert(key)), p);
+        check(Program.join(p), p);
+        p;
+      },
+    );
+  Alcotest.(check(string))(
+    "typed in the comment",
+    "a + b;#l¦#?",
+    Test_Editing.printer(Program.join(typed)),
+  );
+};
+
 let tests = (
   "Program cells",
-  partition @ selecting @ boundary @ editing @ elsewhere,
+  partition
+  @ selecting
+  @ boundary
+  @ editing
+  @ elsewhere
+  @ [
+    Alcotest.test_case("type in a comment at a cut", `Quick, comment_at_cut),
+  ],
 );

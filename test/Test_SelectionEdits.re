@@ -2,22 +2,24 @@ open Haz3lcore;
 
 /* What holds after any edits, with projectors and selections among them:
    - a caret inside a token lies inside one that is there;
-   - deleting a selection gives the same text by every key, as it deletes
-     exactly the selection;
+   - deleting a selection leaves its two sides at the caret, by every key;
    - only backspace right after a projector takes it away.
 
    Known faults that this leaves out:
-   - Deleting the middle of `end`, `then` or `else` leaves the caret in a token
-     that is gone: no program here has `case` or `if`.
    - Backspace by word inside the token after a projector takes the projector:
      see keeps_projector. */
 
 let programs = [|
   "let abx = 1 in 22 + abx",
   "1 + 23 + 4",
+  "case x end",
+  "if x then y else z",
   "^^fold(tu) + 25",
   "^^fold(t)&&uv",
   "f(abc, \"st\")",
+  "let a =",
+  "f(α, # β # é)",
+  "^^fold(t)",
   "let y = ^^fold(ab) in\n(y, 12)",
   "fun xy -> [xy, 10]",
   "module M = {let x = 1; let y = 2} in M.y",
@@ -44,12 +46,99 @@ let caret_fault = (z: Zipper.t): option(string) =>
    direction. */
 let text = z => Test_RoundtripFuzz.print_g(Zipper.unselect_and_zip(z));
 
+/* Printing a hole as nothing restores exactly the spaces the user typed. */
+let source_text = seg =>
+  Printer.of_segment(~holes="", ~concave_holes="", seg);
+
+/* The visible source on the two sides of the selected pieces, including
+   outer delimiters. Mark the gap before printing to keep owed spaces. */
+let outside = (z: Zipper.t) => {
+  let mark = Test_Editing.caret_char;
+  let sel = [Piece.mk_secondary(Id.mk(), mark)];
+  let marked = source_text(Relatives.zip(~sel, z.relatives));
+  switch (Util.StringUtil.plain_split(marked, mark)) {
+  | [before, after] => (before, after)
+  | _ => QCheck.Test.fail_reportf("cannot locate the gap in %s", marked)
+  };
+};
+
+/* A surviving part of a quoted token must still have both delimiters. */
+let complete_quotes = ((left, right), (low, high), pieces) => {
+  let delims = p =>
+    Piece.token_of(p)
+    |> Option.filter(~f=Token.is_string_or_comment)
+    |> Option.map(~f=Token.delims);
+  switch (pieces) {
+  | [p] =>
+    switch (low, high, delims(p)) {
+    | (None, Some(_), Some((open_, _))) => (open_, right)
+    | (Some(_), None, Some((_, close))) => (left, close)
+    | _ => (left, right)
+    }
+  | [first, ...rest] => (
+      switch (low, delims(first)) {
+      | (Some(_), Some((_, close))) => left ++ close
+      | _ => left
+      },
+      switch (high, delims(List.last_exn(rest))) {
+      | (Some(_), Some((open_, _))) => open_ ++ right
+      | _ => right
+      },
+    )
+  | [] => QCheck.Test.fail_report("missing selection")
+  };
+};
+
+/* Remove the copied characters from the source. Nothing else can disappear. */
+let outside_selection = (z: Zipper.t) => {
+  let (prefix, suffix) = outside(z);
+  let pieces = z.selection.content;
+  let whole = source_text(pieces);
+  let offsets = Zipper.char_selection_offsets(z);
+  let len = Option.value_map(fst(offsets), ~default=0, ~f=succ);
+  let (left, rest) = Token.split_nth(whole, len);
+  let copied = Zipper.trim_selected_text(z, whole);
+  let (cut, right) = Token.split_nth(rest, Token.length(copied));
+  if (!String.equal(cut, copied)) {
+    QCheck.Test.fail_reportf("copied %s, range contains %s", copied, cut);
+  };
+  let (left, right) = complete_quotes((left, right), offsets, pieces);
+  (prefix ++ left, right ++ suffix);
+};
+
+/* After deletion the caret separates exactly the two surviving fragments. */
+let deletion_fault = ((left, right), z: Zipper.t) => {
+  let (prefix, suffix) = outside(z);
+  let n = Option.value_map(inner_caret(z), ~default=0, ~f=succ);
+  let (head, rest) = Token.split_nth(suffix, n);
+  let actual = prefix ++ head;
+  if (!Selection.is_empty(z.selection)) {
+    Some("selection remains");
+  } else if (String.equal(left, actual) && String.equal(right, rest)) {
+    None;
+  } else {
+    Some(
+      Printf.sprintf(
+        "expected `%s¦%s`, got `%s¦%s`",
+        left,
+        right,
+        actual,
+        rest,
+      ),
+    );
+  };
+};
+
 let deletions = [
   Action.Cut,
   ...Test_RoundtripFuzz.(deletions(Left) @ deletions(Right)),
 ];
 /* With something selected, Cut and every deletion delete just that. */
-let selection_deletions = [Action.Destruct(Line(Left)), ...deletions];
+let selection_deletions = [
+  Action.Destruct(Line(Left)),
+  Destruct(Line(Right)),
+  ...deletions,
+];
 let caret_edits: list(Action.t) = [
   Unselect,
   Format(Pretty),
@@ -58,28 +147,42 @@ let caret_edits: list(Action.t) = [
   Probe(ToggleManual),
 ];
 
-let faults = (z: Zipper.t): list(string) => {
-  let selected = !Selection.is_empty(z.selection);
-  let next = List.map(~f=a => (a, Test_RoundtripFuzz.apply(z, a)));
-  let after = (a, fault) => Action.show(a) ++ ": " ++ fault;
-  let caret_faults =
-    List.filter_map(
-      next(caret_edits @ (selected ? selection_deletions : deletions)),
+let after = (a, fault) => Action.show(a) ++ ": " ++ fault;
+
+/* A move past the end, a projection or a format can be unavailable.
+   Every deletion of a selection is required to finish. */
+let run = (~required, z, a) =>
+  switch (
+    Test_Editing.perform_one(~settings=Test_RoundtripFuzz.settings, a, z)
+  ) {
+  | Ok(next) => Some((a, next))
+  | Error(e) when required =>
+    QCheck.Test.fail_report(after(a, Action.Failure.show(e)))
+  | Error(_) => None
+  };
+
+/* Every successful action leaves a caret at an addressable position. */
+let caret_faults = (z, results) =>
+  Option.to_list(caret_fault(z))
+  @ List.filter_map(
+      results @ List.filter_map(caret_edits, ~f=run(~required=false, z)),
       ~f=((a, z)) =>
       Option.map(caret_fault(z), ~f=after(a))
     );
-  let selection_faults =
-    if (selected) {
-      let texts =
-        List.map(next(selection_deletions), ~f=((a, z)) => (a, text(z)));
-      let (_, expected) = List.hd_exn(texts);
-      List.filter(texts, ~f=((_, t)) => !String.equal(t, expected))
-      |> List.map(~f=((a, t)) =>
-           after(a, Printf.sprintf("`%s`, not `%s`", t, expected))
-         );
-    } else {
-      [];
-    };
+
+/* A selected range has the same complement for Cut and all eight deletions. */
+let selection_faults = (z: Zipper.t, results) =>
+  if (Selection.is_empty(z.selection)) {
+    [];
+  } else {
+    let expected = outside_selection(z);
+    List.filter_map(results, ~f=((a, z)) =>
+      Option.map(deletion_fault(expected, z), ~f=after(a))
+    );
+  };
+
+let projector_faults = (z: Zipper.t, results) => {
+  let selected = !Selection.is_empty(z.selection);
   /* What is no backspace right after the projector. Backspace by word inside a
      token is left out, see above. */
   let keeps_projector: list(Action.t) =
@@ -93,27 +196,54 @@ let faults = (z: Zipper.t): list(string) => {
         ]
         : Test_RoundtripFuzz.deletions(Right);
     };
-  let projector_faults =
-    switch (List.last(fst(z.relatives.siblings))) {
-    | Some(Projector({ id, _ })) =>
-      List.filter(next(keeps_projector), ~f=((_, z)) =>
-        !Id.Map.mem(MakeTerm.from_zip_for_sem(z, ~root=Exp).projectors, id)
-      )
-      |> List.map(~f=((a, _)) => after(a, "takes the projector before"))
-    | Some(Tile(_) | Grout(_) | Secondary(_))
-    | None => []
-    };
-  Option.to_list(caret_fault(z))
-  @ caret_faults
-  @ selection_faults
-  @ projector_faults;
+  switch (List.last(fst(z.relatives.siblings))) {
+  | Some(Projector({ id, _ })) =>
+    List.filter(results, ~f=((a, z)) =>
+      List.mem(keeps_projector, a, ~equal=Poly.equal)
+      && !Id.Map.mem(MakeTerm.from_zip_for_sem(z, ~root=Exp).projectors, id)
+    )
+    |> List.map(~f=((a, _)) => after(a, "takes the projector before"))
+  | Some(Tile(_) | Grout(_) | Secondary(_))
+  | None => []
+  };
+};
+
+/* Check each outcome once against the state before the key. */
+let faults = (z: Zipper.t): list(string) => {
+  let selected = !Selection.is_empty(z.selection);
+  let results =
+    List.filter_map(
+      selected ? selection_deletions : deletions,
+      ~f=run(~required=selected, z),
+    );
+  caret_faults(z, results)
+  @ selection_faults(z, results)
+  @ projector_faults(z, results);
+};
+
+/* A random selection can shrink to nothing. In that case also select one
+   character towards the interior, so every history tests a marked range. */
+let select_one = (z: Zipper.t) => {
+  let d =
+    Option.is_some(Zipper.generalized_neighbor(Right, z))
+      ? Util.Direction.Right : Left;
+  let key = Action.Select(Resize(Local(d, ByChar)));
+  let (_, next) = Option.value_exn(run(~required=true, z, key));
+  if (Selection.is_empty(next.selection)) {
+    QCheck.Test.fail_reportf(
+      "empty selection after %s in %s",
+      Action.show(key),
+      Test_Editing.printer(z),
+    );
+  };
+  (key, next);
 };
 
 let law =
   QuickAndSlow.law(
     ~quick=3,
     ~count=1000,
-    "edits keep the caret in a token, and delete what is selected or next",
+    "every deletion leaves the unselected text on each side of the caret",
     QCheck.pair(
       Test_RoundtripFuzz.edits_of(programs),
       QCheck.int_bound(1000),
@@ -124,22 +254,27 @@ let law =
           edited(programs, ~edit=n => [wide_action_of(n)], case)
         );
       let select = Test_RoundtripFuzz.select_of(last);
-      let fail = (actions, fault) =>
-        QCheck.Test.fail_reportf(
-          "%s, after %s: %s in `%s`",
-          programs[start],
-          String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
-          fault,
-          text(z),
-        );
-      switch (faults(z)) {
-      | [fault, ..._] => fail(actions, fault)
-      | [] =>
-        switch (faults(Test_RoundtripFuzz.apply(z, select))) {
-        | [fault, ..._] => fail(actions @ [select], fault)
-        | [] => true
-        }
+      let check = (actions, z) =>
+        switch (faults(z)) {
+        | [] => ()
+        | [fault, ..._] =>
+          QCheck.Test.fail_reportf(
+            "%s, after %s: %s in `%s`",
+            programs[start],
+            String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
+            fault,
+            Test_Editing.printer(z),
+          )
+        };
+      check(actions, z);
+      let next = Test_RoundtripFuzz.apply(z, select);
+      check(actions @ [select], next);
+      if (Selection.is_empty(next.selection)
+          && Selection.is_empty(z.selection)) {
+        let (one, marked) = select_one(next);
+        check(actions @ [select, one], marked);
       };
+      true;
     },
   );
 
@@ -171,26 +306,23 @@ let delete_suffix =
 
 /* Select All must reach the same end with the same pieces as a selection
    extended from the start, also from a selection across delimiters.
-   Reassembly can mint fresh grout. */
+   Selection must preserve the holes, their spaces and projector contents. */
 let all_is_walked = (z: Zipper.t): bool => {
   let all = Select.all(z);
   let walked = z |> Zipper.unselect |> Move.to_start |> Select.to_end;
-  let without_content = (z: Zipper.t) => {
-    ...z,
-    selection: {
-      ...z.selection,
-      content: [],
-    },
-  };
-  Segment.equiv_mod_grout(all.selection.content, walked.selection.content)
-  && Zipper.equal(without_content(all), without_content(walked));
+  List.equal(Piece.identical, all.selection.content, walked.selection.content)
+  && Zipper.equal(all, walked)
+  && String.equal(
+       source_text(all.selection.content),
+       source_text(Zipper.zip(z)),
+     );
 };
 
 let select_all_law =
   QuickAndSlow.law(
     ~quick=4,
     ~count=1000,
-    "Select All gives what extending from the start does",
+    "Select All covers the source and keeps every piece of a walked selection",
     Test_RoundtripFuzz.edits_of(programs),
     ((start, _, _) as case) => {
       let (actions, z) =
@@ -213,9 +345,9 @@ let select_all_crossing = () => {
   let wrap = (keyword, rest, left, right) => {
     let z =
       Test_Editing.perform(
-        Zipper.init(),
-        Test_Editing.mk(keyword ++ " ¦" ++ rest)
-        @ [
+        CorpusUtil.typed_zipper(keyword ++ " " ++ rest),
+        [
+          Test_Editing.move_point(~col=String.length(keyword) + 1, ()),
           Action.Select(Resize(Local(Left, ByToken))),
           Select(Resize(Local(Left, ByToken))),
           Insert(left),
@@ -339,6 +471,68 @@ let format_word = () =>
     },
   );
 
+/* Breaking a keyword keeps the caret between the surviving letters. */
+let delete_in_keyword = () =>
+  List.iter(
+    [
+      ("case x e¦nd", "ed"),
+      ("if x t¦hen y else z", "ten"),
+      ("if x then y e¦lse z", "ese"),
+    ],
+    ~f=((src, rest)) => {
+      let before = Test_Editing.parse_with_caret(src);
+      let z =
+        Test_Editing.perform(
+          before,
+          [Select(Resize(Local(Right, ByChar)))],
+        );
+      Alcotest.(check(bool, src, true, !Selection.is_empty(z.selection)));
+      List.iter(
+        [
+          Action.Destruct(Local(Left, ByChar)),
+          Destruct(Local(Right, ByChar)),
+        ],
+        ~f=action => {
+          let after = Test_Editing.perform(z, [action]);
+          let name = src ++ " " ++ Action.show(action);
+          Alcotest.(
+            check(
+              option(string),
+              name,
+              Some(rest),
+              Zipper.caret_token(after),
+            )
+          );
+          Alcotest.(check(option(int), name, Some(0), inner_caret(after)));
+        },
+      );
+    },
+  );
+
+/* Both directions select the 2. All deletions must leave 1 + |3. */
+let delete_marked_digit = () =>
+  List.iter(
+    ["1 + §2¦3", "1 + ¦2§3"],
+    ~f=src => {
+      let z = Test_Editing.parse_zipper(src);
+      Alcotest.(check(bool, src, true, !Selection.is_empty(z.selection)));
+      List.iter(
+        selection_deletions,
+        ~f=key => {
+          let edited = Test_Editing.perform(z, [key]);
+          Alcotest.(
+            check(
+              string,
+              Action.show(key),
+              "1 + ¦3",
+              Test_Editing.printer(edited),
+            )
+          );
+        },
+      );
+    },
+  );
+
 let tests = (
   "Editing.Selections",
   [
@@ -372,6 +566,16 @@ let tests = (
   @ law
   @ select_all_law
   @ [
+    Alcotest.test_case(
+      "delete a selected digit in either direction",
+      `Quick,
+      delete_marked_digit,
+    ),
+    Alcotest.test_case(
+      "delete a selected letter of a keyword",
+      `Quick,
+      delete_in_keyword,
+    ),
     Alcotest.test_case(
       "format before an inner caret in a delimiter", `Quick, () =>
       List.iter(

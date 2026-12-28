@@ -113,7 +113,9 @@ type item = {
   sort: Sort.t,
   kind: S.kind,
   col: int,
-  gap: Segment.t,
+  /* An arrival needs a new boundary. An existing boundary can be
+     empty, as in two items written against the same semicolon. */
+  gap: option(Segment.t),
   above: Segment.t,
   body: Segment.t,
   sep: Segment.t,
@@ -157,12 +159,22 @@ let block = (lv: S.level, finish) => {
         let end_ = Option.is_some(sp.sep) ? b : trim(b);
         let stop = Option.value_map(sp.sep, ~default=end_, ~f=i => i + 1);
         let (next, last) = sp.attached;
+        /* A missing separator may follow the newline and indent of
+           the next member. Keep the whole gap together. */
+        let (stop, last) =
+          if (k
+              + 1 < Array.length(lv.spans)
+              && Option.exists(sp.sep, ~f=j => Piece.is_grout(arr[j]))) {
+            (end_, end_);
+          } else {
+            (stop, last);
+          };
         let item = {
           id: S.item_id(lv, sp),
           sort: lv.sort,
           kind: sp.kind,
           col: sp.base_col,
-          gap: slice(lv, start^, next),
+          gap: Some(slice(lv, start^, next)),
           above: slice(lv, next, h),
           body: slice(lv, h, end_),
           sep: slice(lv, end_, stop),
@@ -201,14 +213,15 @@ let comments = (ps: Segment.t): Segment.t =>
 let render = (~permutation=false, b, items) => {
   /* For a permutation keep every boundary in place, including a
      missing member separator. No detour through an empty block. */
-  let slots = Array.of_list(b.items);
+  let slots = Array.of_list(permutation ? b.items : items);
 
   let count = List.length(items);
-  let first_gap =
-    Option.value_map(List.hd(b.items), ~default=[], ~f=i => i.gap);
+  let first = List.hd(b.items);
+  let written = i => Option.value(i.gap, ~default=[]);
+  let first_gap = Option.value_map(first, ~default=[], ~f=written);
   let between =
     List.find_map(b.items, ~f=i =>
-      List.is_empty(i.gap) ? None : Some(i.gap)
+      Option.filter(i.gap, ~f=g => !List.is_empty(g))
     );
   let fresh_gap = col =>
     switch (between) {
@@ -225,19 +238,30 @@ let render = (~permutation=false, b, items) => {
       ~f=(k, i: item) => {
         let gap =
           permutation
-            ? slots[k].gap
+            ? written(slots[k])
             : k == 0
-                ? switch (first_gap, i.gap) {
+                ? switch (first_gap, written(i)) {
                   /* When the first member leaves, the next line already
                      has its own indentation. Keep its pieces, including
                      the boundary before any attached blank lines. */
                   | ([a, ..._], [b, ..._])
                       when Piece.is_linebreak(a) && Piece.is_linebreak(b) =>
-                    i.gap
+                    written(i)
                   | _ => first_gap
                   }
-                : List.is_empty(i.gap) || phys_equal(i.gap, first_gap)
-                    ? fresh_gap(i.col) : i.gap;
+                : (
+                  switch (i.gap) {
+                  | Some(g)
+                      when !Option.exists(first, ~f=f => Id.equal(f.id, i.id)) => g
+                  | Some(_)
+                  | None => fresh_gap(i.col)
+                  }
+                );
+        /* A gap's implicit separator is unnecessary at the beginning
+           of the block or after a written semicolon. */
+        let gap =
+          k == 0 || !List.is_empty(slots[k - 1].sep)
+            ? List.filter(gap, ~f=p => !Piece.is_grout(p)) : gap;
         /* The first newline is a boundary. If the item starts with
            another newline, its indentation comes after that one. */
         let (gap, above) =
@@ -263,9 +287,18 @@ let render = (~permutation=false, b, items) => {
           Sort.equal(b.sort, Mod)
             ? k + 1 < count || b.terminated : Poly.equal(i.kind, Stmt);
         let sep =
-          permutation && Sort.equal(b.sort, Mod)
-            ? slots[k].sep
-            : term ? List.is_empty(i.sep) ? [semi(b.sort)] : i.sep : [];
+          if (permutation && Sort.equal(b.sort, Mod)) {
+            slots[k].sep;
+          } else if (!term) {
+            [];
+          } else if (!List.is_empty(i.sep)
+                     || k
+                     + 1 < count
+                     && List.exists(written(slots[k + 1]), ~f=Piece.is_grout)) {
+            i.sep;
+          } else {
+            [semi(b.sort)];
+          };
         gap @ above @ i.body @ sep @ i.trail;
       },
     );
@@ -373,7 +406,7 @@ let arrive = (sort, col, i: item) => {
     ...i,
     sort,
     col,
-    gap: [],
+    gap: None,
     above: shift(i.above),
     trail: shift(i.trail),
     body: shift(same ? i.body : convert(~sort, i.kind, i.body)),
@@ -387,7 +420,7 @@ let copy = (i: item) => {
   {
     ...i,
     id,
-    gap: [],
+    gap: None,
     above: fst(Segment.IDs.replace(i.above)),
     body,
     sep: fst(Segment.IDs.replace(i.sep)),
@@ -419,7 +452,7 @@ let into = (b, k, i: item, taken) => {
         List.mapi(taken, ~f=(j, x) =>
           {
             ...arrive(Mod, col, x),
-            gap: j == 0 ? gap : [newline(), ...spaces(col)],
+            gap: Some(j == 0 ? gap : [newline(), ...spaces(col)]),
           }
         );
       render(
