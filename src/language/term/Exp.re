@@ -63,11 +63,9 @@ let equal = fast_equal;
 let annotation_trace = (e: t): IdTagged.annotation_trace =>
   Equality.annotation_trace(Exp(e));
 
-/* fast_equal plus annotation_trace. Recompute/caching gates must use this
-   variant or Equality.syntactic_with_annotations, or lexeme-only and
-   completion-only edits serve stale results (cf. IncrEval.reuse_check). */
-let fast_equal_with_annotations =
-  Equality.with_annotations(fast_equal_eq).exp;
+/* The page must notice where a parenthesis or projector is, as well as
+   changes to lexemes and completion. A probe there can have a new value. */
+let fast_equal_with_annotations = Equality.syntactic_with_annotations.exp;
 
 /* Whether two terms are the same term, one of them perhaps reached at
    runtime: a list built along another path carries a different element
@@ -975,13 +973,17 @@ let tpat_binder = (exp: t): option(TPat.t) =>
  * free. */
 let free_vars = (e: t): list(Var.t) => {
   let found = ref([]);
+  let find = (bound, x) =>
+    if (!List.mem(bound, x, ~equal=String.equal)) {
+      found := [x, ...found^];
+    };
   let rec f_exp = (bound: list(Var.t), cont, e: t): t => {
     let under = (bound', es) => List.iter(~f=go(bound'), es);
     switch (e |> term_of) {
-    | Var(x) =>
-      if (!List.mem(bound, x, ~equal=String.equal)) {
-        found := [x, ...found^];
-      }
+    | Var(x) => find(bound, x)
+    /* A derivation term reads the names that it quotes. */
+    | DrvQuote(drv, _) =>
+      List.iter(DrvTermBase.Any.quoted_names(drv), ~f=find(bound))
     | Fun(p, body, t, _) =>
       Option.iter(~f=go_typ(bound), t);
       go_pat(bound, p);
@@ -1020,7 +1022,6 @@ let free_vars = (e: t): list(Var.t) => {
     | Deferral(_)
     | Undefined
     | Atom(_)
-    | DrvQuote(_)
     | Constructor(_)
     | ListLit(_)
     | TypFun(_)

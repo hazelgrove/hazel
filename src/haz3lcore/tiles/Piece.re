@@ -16,6 +16,14 @@ let get = (f_w, f_g, f_t: tile => _, f_p: projector => _, p: t) =>
 let id =
   get(Secondary.id, Grout.id, tile => tile.id, projector => projector.id);
 
+let is_gap = (p: t) =>
+  switch (p) {
+  | Grout(g) => g.spaces == 0
+  | Tile(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+
 let sort =
   get(
     _ => (Sort.Any, []),
@@ -166,10 +174,7 @@ let is_case_rule: t => bool =
 let mk_secondary = (id, content) => Secondary(Secondary.mk(id, content));
 
 let mk_grout = (~id=Id.mk(), shape: Grout.shape): t =>
-  grout({
-    id,
-    shape,
-  });
+  grout(Grout.mk(~id, shape));
 
 let mk_tile: ((Form.t, Sort.t), list(list(t))) => t =
     ((form, sort), children) =>

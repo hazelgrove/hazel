@@ -3,9 +3,26 @@ open OptUtil.Syntax;
 open Zipper;
 open Poly;
 
-let local = (d: Direction.t, z: t): option(t) =>
-  if (z.caret == Outer) {
-    Zipper.select(d, z);
+let local = (d: Direction.t, z: t): option(t) => {
+  /* An inner anchor belongs to one token. Keep it separate when growing.
+     After formatting, even a single piece can contain several delimiters. */
+  let inner = !z.selection.smart_rounded && z.selection.anchor_caret != Outer;
+  let growing = d == z.selection.focus;
+  let one_token =
+    fun
+    | [p] => Option.is_some(Piece.token_of(p))
+    | []
+    | [_, _, ..._] => false;
+  if (inner && !growing && one_token(z.selection.content)) {
+    Some(Zipper.set_focus(z, d) |> Zipper.Caret.set(Outer));
+  } else if (z.caret == Outer) {
+    inner && growing ? Zipper.grow_selection_raw(z) : Zipper.select(d, z);
+  } else if (!Selection.is_empty(z.selection)) {
+    /* The token under an inner focus already belongs to the range.
+       Finish selecting it or remove it, keeping the other end fixed.
+       Moving first would collapse the range onto its anchor. */
+    let z = Zipper.Caret.set(Outer, z);
+    growing ? Some(z) : Zipper.select(d, z);
   } else if (d == Left) {
     z
     |> Zipper.Caret.set(Outer)
@@ -14,6 +31,7 @@ let local = (d: Direction.t, z: t): option(t) =>
   } else {
     z |> Zipper.Caret.set(Outer) |> Zipper.select(d);
   };
+};
 
 /* Max inner index for a piece (Token.length - 2, or None for non-tokens / single-char) */
 let piece_max_idx = (p: Piece.t): option(int) => {

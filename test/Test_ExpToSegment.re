@@ -66,6 +66,20 @@ module TempGrammar =
 let tests = (
   "ExpToSegment",
   [
+    test_case("A test hint prints through a dynamic error", `Quick, () =>
+      TempGrammar.Exp.(
+        {
+          let show_hint = h =>
+            print_seg(exp_to_segment(hinted_test(bool(true), h)));
+          check(
+            Alcotest.string,
+            "hint",
+            show_hint(int(1)),
+            show_hint(dynamic_error_hole(int(1), DivideByZero)),
+          );
+        }
+      )
+    ),
     test_case(
       "TypToSegment highlights the changed temporary label",
       `Quick,
@@ -78,10 +92,10 @@ let tests = (
           Typ.temp(Prod(fields));
         };
         let (seg, changed) =
-          TypToSegment.typ_to_segment_with_diff_ids(
+          Test_TypToSegment.shown_diff(
             ~settings=exp_to_segment_settings,
             ~against=mk(["a", "b"]),
-            Typ.replace_temp(mk(["a", "c"])),
+            mk(["a", "c"]),
           );
         let rec marked = seg =>
           List.concat_map(
@@ -982,6 +996,87 @@ let tests = (
         check(string, "Float negation text", "- 3.14", serialized);
       },
     ),
+    test_case("Float negation in a module's members (#2554)", `Quick, () =>
+      List.iter(
+        [("1.0", "- 1.0"), ("y", "(-0.0 -. y)")],
+        ~f=((operand, negated)) => {
+          open IdTagged.FreshGrammar;
+          let operand =
+            String.equal(operand, "y") ? Exp.var("y") : Exp.float(1.0);
+          let e =
+            Exp.(
+              bin_op(Float(Plus), var("x"), un_op(Float(Minus), operand))
+            );
+          let text = "x +. " ++ negated;
+          let prints = (expected, e) =>
+            check(string, expected, expected, print_seg(exp_to_segment(e)));
+          prints(
+            "{ let f = " ++ text ++ "; " ++ text ++ " }",
+            Exp.module_([Mod.mod_let(Pat.var("f"), e), Mod.mod_exp(e)]),
+          );
+          prints(
+            "{ module N = " ++ text ++ " }",
+            Exp.module_([Mod.module_mod(MPat.var("N"), e)]),
+          );
+          prints(
+            "module M = " ++ text ++ " in " ++ text,
+            Exp.module_exp(MPat.var("M"), e, e),
+          );
+        },
+      )
+    ),
+    /* Once these fail, the fault is repaired: expect the second text. */
+    test_case(
+      "known fault: a member's definition loses its parentheses",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let printed = def =>
+          print_seg(
+            exp_to_segment(
+              Exp.module_([
+                Mod.mod_let(Pat.var("x"), def),
+                Mod.mod_exp(Exp.int(3)),
+              ]),
+            ),
+          );
+        let sequence = Exp.seq(Exp.int(1), Exp.int(2));
+        check(
+          string,
+          "three members, not two",
+          "{ let x = 1; 2; 3 }",
+          printed(sequence),
+        );
+        check(
+          string,
+          "right",
+          "{ let x = (1; 2); 3 }",
+          printed(Exp.parens(sequence)),
+        );
+      },
+    ),
+    test_case(
+      "known fault: a negated float beside another member stays unary",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let negated = Exp.un_op(Float(Minus), Exp.var("y"));
+        let printed = item =>
+          print_seg(exp_to_segment(Exp.module_([item])));
+        check(
+          string,
+          "reads as an integer's negation",
+          "{ - y }",
+          printed(Mod.multi_hole([Exp(negated)])),
+        );
+        check(
+          string,
+          "right, as a member of its own",
+          "{ -0.0 -. y }",
+          printed(Mod.mod_exp(negated)),
+        );
+      },
+    ),
     test_case("Dot operator on float", `Quick, () => {
       check(
         string,
@@ -1272,6 +1367,8 @@ let roundtrip_tests = (
     roundtrip_test({|Unknown op|}, {|1 @@@ 2|}),
     roundtrip_test({|Unknown op: chained|}, {|1 @@@ 2 @@@ 3|}),
     roundtrip_test({|Unknown op: spaced|}, {|1  @@@  2|}),
+    roundtrip_test({|Unknown op: one character|}, {|1 % 2|}),
+    roundtrip_test({|Unknown op: one character, chained|}, {|1 % 2 % 3|}),
     roundtrip_test({|Negative int|}, {|-42|}),
     roundtrip_test({|Variable|}, {|x|}),
     roundtrip_test({|String literal|}, {|"hello"|}),
@@ -1487,6 +1584,10 @@ in f(42)|},
        this, PreserveExact printed glommed unparseable text (of_propTruthend) */
     roundtrip_text_test({|Drv: of_prop|}, {|of_prop Truth end|}),
     roundtrip_text_test(
+      {|Drv: a quoted name|},
+      {|of_alfa_exp fun $p : $t -> $x end|},
+    ),
+    roundtrip_text_test(
       {|Drv: of_alfa_exp spaced|},
       {|of_alfa_exp 1  +  2 end|},
     ),
@@ -1622,6 +1723,22 @@ end|}),
     roundtrip_test(
       {|Sig: multiple lets|},
       {|let m : { let x : Int; let y : Bool } = { let x = 1; let y = true } in m|},
+    ),
+    roundtrip_test(
+      {|Sig: module|},
+      {|let m : { module Inner : { let x : Int }; let y : Int } = { module Inner = { let x = 1 }; let y = 2 } in m|},
+    ),
+    roundtrip_test(
+      {|Sig: module without a signature|},
+      {|type S = { module Inner; let y : Int } in 1|},
+    ),
+    roundtrip_test(
+      {|Sig: invalid number|},
+      {|type S = { let x : Int; 5 } in 1|},
+    ),
+    roundtrip_test(
+      {|Sig: invalid name|},
+      {|type S = { let x : Int; y } in 1|},
     ),
   ],
 );
@@ -2083,6 +2200,10 @@ let roundtrip_incomplete_tests = (
     roundtrip_incomplete_test(
       {|Sig: incomplete SigType|},
       {|1 : { type T }|},
+    ),
+    roundtrip_incomplete_test(
+      {|Sig: module, no signature after its colon|},
+      {|1 : { module M : ; let x : Int }|},
     ),
     /* Typed bare rules are standalone |, => token tiles (real rule
        tiles only form inside a case), so these roundtrip via the
@@ -2671,6 +2792,7 @@ let renamed_binder_tests = (
                           name: TyVar_Util.renamed("y", 1),
                           in_term: TyVar.of_written("y"),
                           id: TPat.rep_id(tp),
+                          written_at: IdTagged.place_of_id(TPat.rep_id(tp)),
                           kind: Abstract,
                           typ_kind: TypKind.Type,
                         },

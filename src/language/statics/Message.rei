@@ -1,3 +1,13 @@
+/* A piece of a message in which more than text is shown, for errors too, so that
+   the inspector and the messages as text say the same: ErrorPrint joins the
+   pieces, and CursorInspector shows each in its own way. */
+type part =
+  | Text(string)
+  | Label(LabeledTuple.label)
+  /* An expression, as `id@<Int>`. */
+  | Code(string)
+  /* A type, in the ctx of the message, shown as any other there. */
+  | Typ(Typ.t);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type ok_ana =
   | Consistent({
@@ -8,10 +18,6 @@ type ok_ana =
   | Inconsistent({
       ana: Typ.t,
       syn: Typ.t,
-    })
-  | InternallyInconsistent({
-      ana: Typ.t,
-      nomeet: list(Typ.t),
     });
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type ok_common =
@@ -28,6 +34,7 @@ type pat =
   | Common(ok_common);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type underdetermined_typ =
+  | EntryDependsOnItself(Typ.t)
   | ProdExtensionUnderdetermined(list(Typ.t))
   | ProdProjectionMissingLabel(LabeledTuple.label, list(LabeledTuple.label))
   | ProdProjectionBadArgs({

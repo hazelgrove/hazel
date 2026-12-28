@@ -485,7 +485,7 @@ th ?     # ? #|},
 ];
 
 /* MODULE SPECIAL CASES - module body items.
- * Module declarations (ModLet, ModType, ModuleMod) are not expressions
+ * Module definitions (ModLet, ModType, ModuleMod) are not expressions
  * and have no runtime value, so multi-probe skips them in favor of
  * their definition subexpressions. */
 let module_tests = [
@@ -495,7 +495,7 @@ let module_tests = [
 m.x # no probe #|},
   ),
   test_probe_placement(
-    ~name="Multi-line module - probe definition expressions, not declarations",
+    ~name="Multi-line module - probe definition expressions, not items",
     ~code=
       {|let m = { # m #
   let x = 1 + 2; # 1 + 2 #
@@ -512,7 +512,7 @@ m.x + m.y # no probe #|},
 m.x # no probe #|},
   ),
   test_probe_placement(
-    ~name="Module with type declaration - probe definition expression",
+    ~name="Module with type definition - probe definition expression",
     ~code=
       {|let m = { # m #
   type T = Int;

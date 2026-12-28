@@ -92,6 +92,26 @@ let continues_delegation =
     delegations,
   );
 
+/* Whether a value was left without its environment (see `omitted_closure`),
+ * and that value with it, once something has asked for it. */
+type omitted_closure =
+  | Not_omitted
+  | Omitted
+  | Put_back(DHExp.t);
+
+/* `value` with the closure that was left out, if one was: the same object for
+ * the probe sample and the cache entry of one expression. */
+let with_omitted_closure =
+    (omitted: ref(omitted_closure), env, value: DHExp.t): DHExp.t =>
+  switch (omitted^) {
+  | Not_omitted => value
+  | Put_back(closed) => closed
+  | Omitted =>
+    let closed = IdTagged.FreshGrammar.Exp.closure(env, value);
+    omitted := Put_back(closed);
+    closed;
+  };
+
 let rec evaluate =
         // Constants
         (
@@ -136,34 +156,33 @@ let rec evaluate =
   let expr_id = DHExp.rep_id(exp);
   /* Directly under a `Closure`, a value that needs an environment (a
    * function, a hole, ...) is left unwrapped, since the enclosing `Closure`
-   * supplies it. Note when that happens, so the cache entry recorded for
-   * this id can carry the environment itself: an entry is replayed wherever
-   * its id is reached again, where no enclosing `Closure` will supply it. */
-  let omitted_closure = ref(false);
+   * supplies it. Note when that happens, so the probe sample and the cache
+   * entry recorded for this id can carry the environment themselves: a sample
+   * is read, and an entry replayed wherever its id is reached again, where no
+   * enclosing `Closure` will supply it. */
+  let omitted_closure = ref(Not_omitted);
   let in_closure =
     Option.map(
       in_closure,
       ~f=(f, ()) => {
-        omitted_closure := true;
+        omitted_closure := Omitted;
         f();
       },
     );
   /* What the program has here, if this is one of its expressions, evaluated in
-   * its place (EvalInfo.find_opt). */
-  let program =
+   * its place (EvalInfo.find_opt). Keep the last projection through
+   * administrative steps; project checks the actual change of scope before
+   * extending it. */
+  let (program, parent) =
     if (in_place) {
-      Option.map(EvalInfo.find_opt(expr_id, eval_info), ~f=program =>
-        (program, IncrEval.project(~parent, reuse_map, program.co_ctx))
-      );
+      switch (EvalInfo.find_opt(expr_id, eval_info)) {
+      | Some(program) =>
+        let projected = IncrEval.project(~parent, reuse_map, program.co_ctx);
+        (Some((program, projected)), Some(projected));
+      | None => (None, parent)
+      };
     } else {
-      None;
-    };
-  /* Keep the last projection through administrative steps. project
-     checks the actual change of scope before extending it. */
-  let parent =
-    switch (program) {
-    | Some((_, projected)) => Some(projected)
-    | None => in_place ? parent : None
+      (None, None);
     };
   /* Outbox publication keys only on proper program nodes.
    * Administrative/stepped intermediates never publish: doing so either
@@ -321,6 +340,15 @@ let rec evaluate =
           ]
         | _ => delegations
         };
+      let ascribed =
+        switch (Option.bind(kind, ~f=kind => pushed_ascription(kind, exp))) {
+        | Some(_) as pushed => pushed
+        /* A step that keeps the id, as the one that closes a fixpoint, goes
+           on with the same expression: what was pushed into that still is. */
+        | None =>
+          Option.is_some(ascribed) && Id.equal(DHExp.rep_id(next), expr_id)
+            ? ascribed : None
+        };
       Trampoline.Next(
         () =>
           evaluate(
@@ -329,8 +357,7 @@ let rec evaluate =
             ~in_closure?,
             ~call_stack,
             ~in_place,
-            ~ascribed=
-              Option.bind(kind, ~f=kind => pushed_ascription(kind, exp)),
+            ~ascribed,
             ~delegations,
             ~parent_state=state,
             ~current_top_id,
@@ -397,7 +424,7 @@ let rec evaluate =
           state^,
           ObsTrace.SpanClose({
             syntax_id: expr_id,
-            value: final_value,
+            value: with_omitted_closure(omitted_closure, env, final_value),
             env,
             spec: probe,
             step: state^.step_count - 1,
@@ -505,10 +532,7 @@ let rec evaluate =
             prev_ascribed: ascribed,
             prev_reuse_map: IncrEval.bindings(projected),
             prev_probe_targets,
-            value:
-              omitted_closure^
-                ? IdTagged.FreshGrammar.Exp.closure(env, final_value)
-                : final_value,
+            value: with_omitted_closure(omitted_closure, env, final_value),
             state: EvaluatorState.clear_transient(state^),
           };
 

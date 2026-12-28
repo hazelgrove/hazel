@@ -2424,12 +2424,22 @@ let test_malformed_type_pattern_edit = () => {
   check_shown_edit(exp, edited);
 };
 
+/* A parent projection must agree with a fresh one in both dirty flag
+   and clean bindings, whether the scope is rebuilt or updated in place. */
+let same_projection = (fresh, from_parent) =>
+  Bool.equal(IncrEval.is_dirty(fresh), IncrEval.is_dirty(from_parent))
+  && Util.Maps.StringMap.equal(
+       Poly.equal,
+       IncrEval.bindings(fresh),
+       IncrEval.bindings(from_parent),
+     );
+
 let qcheck_dependencies = {
   open IncrEval;
   let vars =
     QCheck.(list_size(Gen.int_bound(6), pair(int_bound(3), bool)));
-  let scope = vars =>
-    List.fold(vars, ~init=empty_reuse_map, ~f=(map, (n, dirty)) =>
+  let apply = (init, vars) =>
+    List.fold(vars, ~init, ~f=(map, (n, dirty)) =>
       Util.Maps.StringMap.set(
         map,
         ~key=Int.to_string(n),
@@ -2446,27 +2456,31 @@ let qcheck_dependencies = {
     "A parent projection does not change the dependencies",
     QCheck.(triple(vars, vars, list_size(Gen.int_bound(6), int_bound(3)))),
     ((a, b, keys)) => {
-      let (before, now) = (scope(a), scope(b));
+      let before = apply(empty_reuse_map, a);
+      let next_scopes = [
+        apply(empty_reuse_map, b),
+        apply(before, b),
+        Util.Maps.StringMap.remove(before, "0"),
+      ];
       let names = List.map(keys, ~f=n => (Int.to_string(n), []));
       let original = project(~parent=None, before, names);
-      let fresh = project(~parent=None, now, names);
-      let agrees = (fresh, from_parent) =>
-        Bool.equal(is_dirty(fresh), is_dirty(from_parent))
-        && Util.Maps.StringMap.equal(
-             Poly.equal,
-             bindings(fresh),
-             bindings(from_parent),
-           );
-      let after = parent => project(~parent=Some(parent), now, names);
       /* A name missing through one extension may be bound at the next. */
       List.for_all(
         [0, 1, 2],
         ~f=n => {
           let tail = project(~parent=None, before, List.drop(names, n));
           let extended = project(~parent=Some(tail), before, names);
-          agrees(original, extended)
-          && agrees(fresh, after(tail))
-          && agrees(fresh, after(extended));
+          same_projection(original, extended)
+          && List.for_all(
+               next_scopes,
+               ~f=now => {
+                 let fresh = project(~parent=None, now, names);
+                 let after = parent =>
+                   project(~parent=Some(parent), now, names);
+                 same_projection(fresh, after(tail))
+                 && same_projection(fresh, after(extended));
+               },
+             );
         },
       );
     },
@@ -3297,7 +3311,7 @@ let check_samples = (~probes_before, ~probes_after, exp: Exp.t, edited: Exp.t) =
   let prev = run(probes_before, exp).incr_eval;
   check_same_samples(
     "samples",
-    edited,
+    written_ids(edited),
     EvaluatorState.get_probes(run(probes_after, edited)),
     EvaluatorState.get_probes(run(~prev, probes_after, edited)),
   );
@@ -3323,7 +3337,7 @@ let test_same_samples_of_functions = () => {
     switch (
       check_same_samples(
         "samples",
-        edited,
+        written_ids(edited),
         samples(edited_elab, edited_info_map),
         before,
       )
@@ -3359,6 +3373,88 @@ let test_same_samples_of_functions = () => {
       "let x = 1 in let y = 2 in let g = fun n -> x in let h = ^^probe(g) in 5",
     ),
   );
+};
+
+/* `fun n -> x`, and the same under a closure in which `x` is 1 */
+let bare_function =
+  IdTagged.FreshGrammar.(Exp.fn(Pat.var("n"), Exp.var("x"), None, None));
+let closed = (value, body) =>
+  IdTagged.FreshGrammar.(
+    Exp.closure(Environment.of_list([("x", Exp.int(value))]), body)
+  );
+
+/* The comparison itself, of values that the evaluator makes in different ways */
+let same_value = (e1, e2) => value_comparison().equal(e1, e2);
+let test_same_value = () => {
+  let expect = (msg, same, e1, e2) => {
+    check(bool, msg, same, same_value(e1, e2));
+    check(bool, msg ++ ", the other way round", same, same_value(e2, e1));
+  };
+  let with_own = closed(1, bare_function);
+  let pair = (e1, e2) => IdTagged.FreshGrammar.Exp.tuple([e1, e2]);
+  expect("without a closure", false, bare_function, with_own);
+  expect(
+    "under a closure, with and without its own",
+    true,
+    with_own,
+    closed(1, with_own),
+  );
+  expect(
+    "under a closure, with another value in its own",
+    false,
+    with_own,
+    closed(1, closed(2, bare_function)),
+  );
+  expect(
+    "one of two, with another value in its own",
+    false,
+    closed(1, pair(bare_function, bare_function)),
+    closed(1, pair(closed(2, bare_function), bare_function)),
+  );
+  expect(
+    "both in a closure, or each in its own",
+    true,
+    closed(1, pair(bare_function, bare_function)),
+    pair(with_own, with_own),
+  );
+  /* A derivation term reads the names that it quotes. */
+  let quoting =
+    IdTagged.FreshGrammar.Exp.(
+      fn(
+        IdTagged.FreshGrammar.Pat.var("n"),
+        Exp.fresh(DrvQuote(Exp(Drv.Exp.fresh(Quote("x"))), Exp)),
+        None,
+        None,
+      )
+    );
+  expect(
+    "a quoted name with the same value",
+    true,
+    closed(1, quoting),
+    closed(1, quoting),
+  );
+  expect(
+    "a quoted name with another value",
+    false,
+    closed(1, quoting),
+    closed(2, quoting),
+  );
+  /* Each function reads the one before it twice, so there are 2^60 ways down. */
+  let rec nested = depth =>
+    depth == 0
+      ? with_own
+      : IdTagged.FreshGrammar.(
+          Exp.closure(
+            Environment.of_list([("x", nested(depth - 1))]),
+            Exp.fn(
+              Pat.var("n"),
+              Exp.tuple([Exp.var("x"), Exp.var("x")]),
+              None,
+              None,
+            ),
+          )
+        );
+  expect("closures within closures", true, nested(60), nested(60));
 };
 
 /* A module's id is on the tuple of its members, whose names are bound inside
@@ -3986,6 +4082,11 @@ let tests = (
       "Samples of functions differ if the functions hold different values",
       `Quick,
       test_same_samples_of_functions,
+    ),
+    test_case(
+      "Functions are the same if they read the same values",
+      `Quick,
+      test_same_value,
     ),
     test_case(
       "With all probes on, a probe of its own gets its bindings",
