@@ -4885,6 +4885,37 @@ let sel_l = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Select(Resize(Local(Left, ByChar))));
 
 let char_selection_tests = [
+  test_case(
+    "Reversing a line selection keeps its anchor inside then",
+    `Quick,
+    () => {
+      let line = d => Action.Select(Resize(Line(d)));
+      let expect = (z, text) => check(string, text, text, printer(z));
+      let reverse = (start, left, right) => {
+        let z = perform(start, sel_l(1) @ [line(Left)]);
+        expect(z, "¦" ++ left ++ "§" ++ right);
+        List.iter(
+          [z, perform(z, [Format(Spacing)])],
+          ~f=z => {
+            let z = perform(z, [line(Right)]);
+            expect(z, left ++ "§" ++ right ++ "¦");
+            expect(
+              perform(z, [Destruct(Local(Left, ByChar))]),
+              left ++ "¦?",
+            );
+          },
+        );
+      };
+      let typed = mk_zipper("if true then else 1¦");
+      reverse(
+        perform(typed, [move_point(~col=10, ())]),
+        "if true th",
+        "en? else 1",
+      );
+      let tab = perform(mk_zipper("if true¦ else 1"), [Put_down]);
+      reverse(perform(tab, mv_l_char(1)), "if true the", "n? else 1");
+    },
+  ),
   /* A. Intra-token selections */
   test(
     ~name="Select 1 char right from start of identifier",
