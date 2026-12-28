@@ -10,6 +10,7 @@ open Test_Undo;
 type page = {
   mutable model: CrashHandling.Model.t,
   scheduled: Queue.t(Page.Update.t),
+  record: (History.Model.t, Page.Update.t) => unit,
   /* the page gets what the worker has posted, and applies nothing yet */
   receive: unit => unit,
 };
@@ -72,6 +73,17 @@ let apply_one = (page: page, action: Page.Update.t) => {
       action,
       page.model,
     );
+  /* Use the logger's decision, after the input gate but before replacing
+     the old model. A held action is logged only when it really runs. */
+  if (updated.logged) {
+    page.record(
+      history(page),
+      switch (action) {
+      | Released(key) => key
+      | key => key
+      },
+    );
+  };
   page.model =
     CrashHandling.Update.calculate(
       ~schedule_action,
@@ -121,7 +133,8 @@ let rec finish_all = finish => {
 
 /* f gets the page, a way to run some slices and hand the page what they post,
  * and one to run all that are left. */
-let with_page = (~tail_probe=true, ~transmit=?, ~order=?, f) =>
+let with_page =
+    (~tail_probe=true, ~transmit=?, ~order=?, ~record=(_, _) => (), f) =>
   Test_SaveLeft.with_clean_store(
     () =>
       Test_WorkerServer.Loop.with_client(
@@ -139,6 +152,7 @@ let with_page = (~tail_probe=true, ~transmit=?, ~order=?, f) =>
               },
             },
             scheduled: Queue.create(),
+            record,
             receive,
           };
           let run = n => {
@@ -701,6 +715,88 @@ let check_open = page => {
     fail("lost zoom or an open member");
   };
 };
+/* Ignore page-specific ids in a member action, but keep its meaning. */
+let input_key = (action: Page.Update.t) =>
+  switch (action) {
+  | Globals(ActiveEditor(a)) => Some(CodeEditable.Update.Perform(a))
+  | Editors(Scratch(CellAction(MainEditor(a)) | Stack(In(_, a)))) =>
+    Some(a)
+  | _ => None
+  };
+
+let key_name = (key: CodeEditable.Update.t) =>
+  switch (key) {
+  | RenameField(Open(_)) => "open rename"
+  | RenameField(Submit(field, name)) =>
+    "rename " ++ field.name ++ " to " ++ name
+  | Perform(Project(SampleFocus(_))) => "sample"
+  | _ => CodeEditable.Update.show(key)
+  };
+
+/* Compare each logged input with the immediate page, including its
+   program and caret before application. Settings can overtake a wait. */
+let record_input = (trace, h: History.Model.t, action) => {
+  open Haz3lcore;
+  let model = Page.Update.get_editor(h.current);
+  let z = model.editor.state.zipper;
+  /* A new projector has no earlier measured size. Compare the source
+     position until it settles, then the rendered endpoints as well. */
+  let remember = name => {
+    let z = Zipper.clear_unparsed_buffer(z);
+    let source = MakeTerm.semantic_source(z);
+    let measured = Measured.of_segment(source, Id.Map.empty, Id.Map.empty);
+    let point = Util.Point.show(Zipper.Caret.point(measured, z));
+    let anchor =
+      Option.value_map(
+        Zipper.selection_anchor_point(measured, z),
+        ~default="",
+        ~f=Util.Point.show,
+      );
+    trace :=
+      [
+        name
+        ++ point
+        ++ anchor
+        ++ " in "
+        ++ Printer.of_segment(~holes="?", source),
+        ...trace^,
+      ];
+  };
+  switch (input_key(action)) {
+  | Some(key) =>
+    if (Poly.equal(WorkerClient.slide_mode^, Slides)
+        && CodeEditable.Update.reads_statics(key, model)
+        && CachedStatics.outdated(model.statics)) {
+      fail("command before the matching check: " ++ key_name(key));
+    };
+    remember(key_name(key));
+  | None =>
+    switch (action) {
+    | Globals(Undo | Redo)
+    | Editors(Scratch(AddSlide | SwitchSlide(_))) =>
+      remember(Page.Update.show(action))
+    | _ => ()
+    }
+  };
+};
+
+/* Two equal counts do not put probes on the same pieces. Number them
+   by positions in the visible source, independent of the two sets of ids. */
+let probe_positions = (z, probes) => {
+  open Haz3lcore;
+  let source = Segment.IDs.all(MakeTerm.semantic_source(z));
+  Id.Map.keys(probes)
+  |> List.map(~f=id =>
+       switch (List.findi(source, ~f=(_, piece) => Id.equal(piece, id))) {
+       | Some((i, _)) => i
+       | None => fail("probe outside the program")
+       }
+     )
+  |> List.sort(~compare=Int.compare)
+  |> List.map(~f=Int.to_string)
+  |> String.concat(~sep=",");
+};
+
 let ordered = ((which, keys, deliveries)) => {
   let (source, first, command) =
     switch (which) {
@@ -774,6 +870,7 @@ let ordered = ((which, keys, deliveries)) => {
   };
   let run = remote => {
     let answer = ref("");
+    let trace = ref([]);
     WorkerClient.slide_mode := remote ? Slides : Local;
     Exn.protect(
       ~finally=
@@ -786,6 +883,7 @@ let ordered = ((which, keys, deliveries)) => {
         () =>
           with_page(
             ~order,
+            ~record=record_input(trace),
             (page, ~run as _, ~finish) => {
               let rec drain = budget => {
                 if (budget == 0) {
@@ -992,7 +1090,7 @@ let ordered = ((which, keys, deliveries)) => {
               let anchor =
                 Haz3lcore.Zipper.selection_anchor_point(measured, z);
               answer :=
-                Int.to_string(Util.Id.Map.length(probes))
+                probe_positions(z, probes)
                 ++ " probes, "
                 ++ Int.to_string(Util.Id.Map.length(shown.lines))
                 ++ " lines, "
@@ -1003,7 +1101,10 @@ let ordered = ((which, keys, deliveries)) => {
             },
           ),
     );
-    answer^;
+    if (List.length(trace^) < 2) {
+      fail("no logged edits");
+    };
+    String.concat(~sep="\n", List.rev([answer^, ...trace^]));
   };
   let expected = run(false);
   let actual = run(true);
@@ -1710,7 +1811,8 @@ let command_rows =
       /* Keep whole bursts behind a command as well as random gaps. */
       oneof_weighted([(1, always(0)), (2, int_bound(255))]),
     )
-  );
+  )
+  |> QCheck.set_print(QCheck.Print.(triple(int, list(int), int)));
 
 /* Compare the exact same evaluation with and without caret questions.
    Count calls to the worker's slice entry point, including preparation. */
