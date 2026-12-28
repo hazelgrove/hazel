@@ -171,7 +171,7 @@ let delete_suffix =
 
 /* Select All must reach the same end with the same pieces as a selection
    extended from the start, also from a selection across delimiters.
-   Reassembly can mint fresh grout. */
+   Selection must preserve the holes, their spaces and projector contents. */
 let all_is_walked = (z: Zipper.t): bool => {
   let all = Select.all(z);
   let walked = z |> Zipper.unselect |> Move.to_start |> Select.to_end;
@@ -182,7 +182,7 @@ let all_is_walked = (z: Zipper.t): bool => {
       content: [],
     },
   };
-  Segment.equiv_mod_grout(all.selection.content, walked.selection.content)
+  List.equal(Piece.identical, all.selection.content, walked.selection.content)
   && Zipper.equal(without_content(all), without_content(walked));
 };
 
