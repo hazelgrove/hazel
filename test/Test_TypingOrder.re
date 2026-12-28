@@ -5022,6 +5022,30 @@ let tests = [
   (
     "Typing Order: Edits",
     [
+      /* So what follows is read at the place in that form, not in the module. */
+      Alcotest.test_case(
+        "a semicolon in an open form ends no item of the module",
+        `Quick,
+        () => {
+          let sort_of_let = text =>
+            Parser.to_zipper(text, ~root=Mod)
+            |> Option.value_exn
+            |> Zipper.zip
+            |> Segment.tiles
+            |> List.last_exn
+            |> ((t: Tile.t) => Sort.show(t.sort));
+          Alcotest.(check(string))(
+            "without",
+            "Exp",
+            sort_of_let("@< - let "),
+          );
+          Alcotest.(check(string))(
+            "with",
+            "Exp",
+            sort_of_let("@< ; - let "),
+          );
+        },
+      ),
       no_fault_case(
         ~speed=`Quick,
         "of_alfa_exp matched_prodval ( rec a -> a with aa end) end",
