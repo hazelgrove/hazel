@@ -1437,18 +1437,30 @@ let test_sig_let_name =
     "A signature let declares one name",
     `Quick,
     () => {
+      /* Each with a type that fits it, or none does and it is Int */
+      let not_names = [
+        ("_", "Int"),
+        ("3", "Int"),
+        ("(3)", "Int"),
+        ("true", "Bool"),
+        ({|"s"|}, "String"),
+        ("()", "()"),
+        ("(even, odd)", "(Int, Int)"),
+        ("x=y", "(x=Int)"),
+        ("[a]", "[Int]"),
+        ("(x::y)", "[Int]"),
+        ("None", "Option(Int)"),
+        ("Some", "Option(Int)"),
+        ("Some(x)", "Option(Int)"),
+        ("Nope", "Int"),
+        ("f(x)", "Int"),
+        ("3(x)", "Int"),
+        ("(_ : Int)", "Int"),
+      ];
       List.iter(
-        [
-          "3 : Int",
-          "_ : Int",
-          "true : Bool",
-          "(x, y) : (Int, Int)",
-          "[x] : [Int]",
-          "x::y : [Int]",
-          "x=y : Int",
-          "(3) : Int",
-          "(_) : Int",
-        ],
+        List.concat_map(not_names, ~f=((p, fitting)) =>
+          [p, p ++ " : " ++ fitting, p ++ " : Float", p ++ " : Int -> Int"]
+        ),
         ~f=p => {
           let src = "type S = { let " ++ p ++ " } in 1";
           let m = statics(parse_exp(src));
@@ -1460,7 +1472,9 @@ let test_sig_let_name =
                   {
                     term:
                       Wild | Atom(_) | Tuple(_) | ListLit(_) | Cons(_) |
-                      LabelLit(_),
+                      LabelLit(_) |
+                      Constructor(_) |
+                      Ap(_),
                     _,
                   },
                 _,
@@ -1473,9 +1487,32 @@ let test_sig_let_name =
           };
         },
       );
-      check_marks(
-        "type S = { let f(x) : Int } in 1",
-        [Marks([ExpectedConstructor])],
+      /* The errors of its parts and of its annotation stay. */
+      let int = Language.Typ.temp(Atom(Int));
+      let bool = Language.Typ.temp(Atom(Bool));
+      let misfit =
+        Language.Mark.ExpectationMismatch({
+          ana: bool,
+          syn: int,
+          written_size: None,
+        });
+      List.iter(
+        [
+          ("(3 : Bool, x) : Int", misfit),
+          ("_ : Nope", TypFreeTypeVariable("Nope")),
+          ("Nope(x) : Int", FreeConstructor("Nope")),
+        ],
+        ~f=((p, other)) => {
+          let found = marks("type S = { let " ++ p ++ " } in 1");
+          Alcotest.(check(int))(p, 2, List.length(found));
+          List.iter([Language.Mark.ExpectedSignatureName, other], ~f=mark =>
+            Alcotest.(check(bool))(
+              p ++ ": " ++ Language.Mark.show(mark),
+              true,
+              List.mem(found, mark, ~equal=equal_mark),
+            )
+          );
+        },
       );
       check_marks(
         "type S = { let 1abc } in 1",
@@ -1483,7 +1520,14 @@ let test_sig_let_name =
       );
       check_marks("type S = { let (x y) : Int } in 1", [Marks([IsMulti])]);
       check_marks("type S = { let (x) : Int; let ? : Int } in 1", []);
+      /* An ordinary `let` is checked against its annotation. */
       check_marks("let (x, y) = (1, 2) in x", []);
+      check_marks("let _ : Int = 1 in 1", []);
+      check_marks("let 3 : Bool = true in 1", [Marks([misfit])]);
+      check_marks(
+        "let (f(x), y) = (1, 2) in 1",
+        [Marks([ExpectedConstructor])],
+      );
     },
   );
 

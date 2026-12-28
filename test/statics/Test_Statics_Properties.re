@@ -92,21 +92,23 @@ let check_elaboration_preserves_type =
 };
 
 let elaboration_law = (~quick, ~count, name, programs) => {
-  let compared = QuickAndSlow.aim(~minimum=10, "compared");
   let left_out = QuickAndSlow.aim("compared with a quantifier left out");
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~aims=[compared, left_out],
+    ~aims=[left_out],
     "Elaboration preserves type: " ++ name,
     programs,
     exp => {
       if (check_elaboration_preserves_type(exp)) {
-        QuickAndSlow.reach(compared);
         let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
         if (Test_ImplicitQuantificationLaws.inserts(elab)) {
           QuickAndSlow.reach(left_out);
         };
+      } else {
+        Alcotest.fail(
+          "missing root information for the program or its elaboration",
+        );
       };
       true;
     },
@@ -547,5 +549,24 @@ f|},
     qcheck_subexp_synthesis_agrees_disabled,
     qcheck_elab_term_ids_in_user_term_disabled,
     ...elaboration_laws,
+  ]
+  @ [
+    /* Found at seed 101 of qcheck_types_resolved: without the mark that y is
+       not bound, it looks like the inner alias. */
+    Alcotest.test_case(
+      "The product check keeps the unbound name in a proof type",
+      `Quick,
+      () => {
+        let exp = parse_exp("(type y = ? in ?) : proof_of ? : y.x end");
+        Alcotest.(
+          check(
+            list(string),
+            "unresolved",
+            [],
+            unresolved_types(statics_unchecked(exp)),
+          )
+        );
+      },
+    ),
   ],
 );
