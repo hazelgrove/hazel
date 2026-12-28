@@ -107,6 +107,9 @@ The merge was the cheaper one: it joined two casts into one, once. Now a call do
 the cast from the whole to the name, as the rule says. Types on the inside that
 say what the whole says already are dropped, so they cost nothing.
 
+The performance report, against dev, has no count that changed by more than 0.1%:
+its programs have no such binders.
+
 I tried a shortcut for a single name (bind it to `d : T1` directly, 5 steps and 13
 nodes less per call). It is wrong: the variable lookup takes such a cast as
 finished, and `(fix (f : ?) -> fun n -> if n < 1 then 1 else f(n - 1))(1)` got
