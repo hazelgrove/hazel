@@ -79,7 +79,7 @@ let unwrap_quote = (d: Direction.t, t: Token.t, z: t, ~root): option(t) => {
  * left of the caret. */
 let replace_token =
     (d: Direction.t, ~caret_at: int, t: Token.t, z: t, ~root): option(t) =>
-  if (Token.is_potential_operator(t) && !Token.is_potential_token(t)) {
+  if (Token.is_potential_operator(t) && !Form.is_potential_token(t)) {
     let left_len = (z: t) => List.length(fst(z.relatives.siblings));
     let chars = Token.to_list(t);
     let* z = delete(d, z);
