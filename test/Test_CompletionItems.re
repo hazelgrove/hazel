@@ -33,6 +33,14 @@ let check_parity = (~sort=Sort.Exp, name: string, seg: Segment.t): unit => {
     true,
     Segment.equiv_mod_grout(whole.completed_seg, items.completed_seg),
   );
+  if (complete(~sort, seg)) {
+    check(
+      bool,
+      name ++ ": a complete program keeps every piece",
+      true,
+      Segment.ptr_eq(seg, items.completed_seg),
+    );
+  };
   let grout_count = sg =>
     List.length(
       List.filter(
@@ -73,33 +81,27 @@ let check_parity = (~sort=Sort.Exp, name: string, seg: Segment.t): unit => {
     List.sort(~compare, whole_insertions)
     == List.sort(~compare, items.insertions),
   );
-  /* items needing no completion keep their pieces, except the ones that the
-     part of an unfinished form above reaches, or that it molded into its slot */
-  let unreached =
-    List.concat_map(
-      CanonicalCompletion.partition_segment(seg), ~f=((part, _)) =>
-      List.take_while(part, ~f=(p: Piece.t) =>
-        switch (p) {
-        | Tile(t) => Tile.is_complete(t)
-        | Grout(_)
-        | Secondary(_)
-        | Projector(_) => true
-        }
-      )
+  /* Where the whole pass leaves an item unchanged, the item
+     pass must retain the caller's pieces, including spaces. */
+  let pieces = seg => {
+    let by_id = Hashtbl.create((module Id.Key));
+    List.iter(seg, ~f=p =>
+      Hashtbl.add_multi(by_id, ~key=Piece.id(p), ~data=p)
     );
-  let all_in = (pieces, item) =>
-    List.for_all(item, ~f=p => List.mem(pieces, p, ~equal=phys_equal));
+    (~equal, item) =>
+      List.for_all(item, ~f=p =>
+        List.mem(Hashtbl.find_multi(by_id, Piece.id(p)), p, ~equal)
+      );
+  };
+  let survives = pieces(whole.completed_seg, ~equal=Piece.identical);
+  let kept = pieces(items.completed_seg, ~equal=phys_equal);
   List.iteri(ItemSpans.completion_slices(seg), ~f=(k, item) =>
-    if (complete(~sort, item)
-        && all_in(unreached, item)
-        && Option.is_none(
-             CanonicalCompletion.remolded(~sort, ~follows=None, item),
-           )) {
+    if (survives(item)) {
       check(
         bool,
         Stdlib.Printf.sprintf("%s: item %d physically kept", name, k),
         true,
-        all_in(items.completed_seg, item),
+        kept(item),
       );
     }
   );
@@ -714,6 +716,45 @@ let swept_stale = () => {
   check(bool, "live kept", true, Swept.find_opt(t, 0) == Some(0));
 };
 
+/* Closing an earlier opener must leave the last complete item in place,
+   even on a second read of the same saved IDs. */
+let keeps_tail = (text, ()) => {
+  let seg = Option.value_exn(CorpusUtil.typed_seg(text));
+  let kept = seg => {
+    let last = List.last_exn(seg);
+    let whole = CanonicalCompletion.complete_segment_deep(~sort=Exp, seg);
+    let result = CanonicalCompletion.complete_items(~sort=Exp, seg);
+    check(
+      bool,
+      "we closed an opener",
+      false,
+      List.is_empty(result.shard_records),
+    );
+    check(
+      bool,
+      "the last digit is a separate item",
+      true,
+      Piece.identical(last, List.last_exn(whole.completed_seg)),
+    );
+    check(
+      bool,
+      "the last digit stays put",
+      true,
+      phys_equal(last, List.last_exn(result.completed_seg)),
+    );
+  };
+  kept(seg);
+  kept(Segment.t_of_sexp(Segment.sexp_of_t(seg)));
+  let before = CanonicalCompletion.items_completed^;
+  kept(List.drop_last_exn(seg) @ CorpusUtil.seg_of("2"));
+  check(
+    int,
+    "changing the last digit leaves the opener cached",
+    before,
+    CanonicalCompletion.items_completed^,
+  );
+};
+
 let tests = (
   "CompletionItems",
   List.map(
@@ -763,5 +804,12 @@ let tests = (
         ((name, _, _, _) as p) =>
           test_case("per member: " ++ name, `Quick, member_case(p)),
       member_programs,
+    )
+  @ List.map(["(\n;1", "[1\n1;1", "let a = 1\n1;1"], ~f=text =>
+      test_case(
+        Printf.sprintf("unchanged tail in %S", text),
+        `Quick,
+        keeps_tail(text),
+      )
     ),
 );
