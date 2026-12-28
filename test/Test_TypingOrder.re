@@ -5022,6 +5022,48 @@ let tests = [
   (
     "Typing Order: Edits",
     [
+      Alcotest.test_case(
+        "parentheses added around a prefix operand keep its sort",
+        `Quick,
+        () => {
+          let term = text =>
+            enter(Typed, Zipper.init(), text)
+            |> MakeTerm.from_zip_for_sem(~root=Exp)
+            |> (parsed => parsed.term);
+          List.iter(
+            [
+              "1 : (f !!! 1) -> Bool",
+              "1 : (!! 1)",
+              "let f !!! 1 = 2 in x",
+              "let !!x = y in x",
+            ],
+            ~f=text => {
+              let before = term(text);
+              let printed = Test_MenhirFuzz.print_core(before);
+              Alcotest.(check(bool))(
+                printed,
+                true,
+                Test_MenhirFuzz.equal_terms(before, term(printed)),
+              );
+            },
+          );
+        },
+      ),
+      Alcotest.test_case(
+        "a stray prefix takes just its operand in a type", `Quick, () =>
+        List.iter(
+          ["!!x, Int", "!(!x), Int", "!, Int"],
+          ~f=text => {
+            let last =
+              Parser.to_zipper(text, ~root=Typ)
+              |> Option.value_exn
+              |> Zipper.zip
+              |> Segment.tiles
+              |> List.last_exn;
+            Alcotest.(check(string))(text, "Typ", Sort.show(last.sort));
+          },
+        )
+      ),
       /* So what follows is read at the place in that form, not in the module. */
       Alcotest.test_case(
         "a semicolon in an open form ends no item of the module",

@@ -256,7 +256,7 @@ and remold_onto = (acc: t, shape, seg: t, s: Sort.t): t =>
   | Sig => remold_sig(acc, shape, seg)
   | MPat => remold_mpat(acc, shape, seg)
   | Label =>
-    let (acc, _, rest) = remold_label_uni(acc, shape, seg);
+    let (acc, _, rest) = remold_one(Label, acc, shape, seg);
     List.rev_append(rest, acc);
   }
 /* Remolding runs left to right, but a tuple label is only known to be one
@@ -288,26 +288,32 @@ and remold_operand =
    shape after it. [acc] has [t] already. */
 and remold_label_after = (acc: t, t: Tile.t, tl: t): (t, Nib.Shape.t, t) =>
   switch (label_on_right(t)) {
-  | Some(shape) => remold_label_uni(acc, shape, tl)
+  | Some(shape) => remold_one(Label, acc, shape, tl)
   | None => (acc, snd(Tile.shapes(t)), tl)
   }
-/* A label is a single operand: mold the first piece as a Label and hand
-   back the rest. As everywhere, a hole has no say: what is typed for the
-   label of `e.` comes after the hole. */
-and remold_label_uni = (acc: t, shape, seg: t): (t, Nib.Shape.t, t) =>
+/* A label or the operand of a stray prefix belongs to its own sort.
+   After any further prefixes, take just one operand. A hole before it
+   can be left over from the edit, as in typing a label after a dot. */
+and remold_one = (sort: Sort.t, acc: t, shape, seg: t): (t, Nib.Shape.t, t) =>
   switch (seg) {
-  | [] => (acc, shape, [])
-  | [hd, ...tl] =>
-    switch (hd) {
-    | Secondary(_)
-    | Grout(_) => remold_label_uni([hd, ...acc], shape, tl)
-    | Projector(_) => (acc, shape, seg)
-    | Tile(t) =>
-      switch (remold_tile(Label, shape, t)) {
-      | Some(t) => ([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
-      | None => (acc, shape, seg)
-      }
+  | [(Secondary(_) | Grout(_)) as hd, ...tl] =>
+    remold_one(sort, [hd, ...acc], shape, tl)
+  | [Tile(t), ...tl] =>
+    switch (remold_tile(sort, shape, t)) {
+    | None => (acc, shape, seg)
+    | Some(t) when !Nib.Shape.fits(shape, fst(Tile.shapes(t))) => (
+        acc,
+        shape,
+        seg,
+      )
+    | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
+    | Some(t) when Mold.is_prefix_op(Tile.mold(t)) =>
+      let r = snd(Tile.nibs(t));
+      remold_one(r.sort, [Tile(t), ...acc], r.shape, tl);
+    | Some(t) => ([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
     }
+  | [Projector(_), ..._]
+  | [] => (acc, shape, seg)
   }
 /* After a tile with its right end missing, all the rest is its child. */
 and remold_unclosed = (acc: t, t: Tile.t, tl: t): (t, Nib.Shape.t, t) => {
@@ -413,18 +419,20 @@ and remold_stray = (~in_drv=false, shape, t: Tile.t): Tile.t =>
     let (form, sort) = Form.classify_label(Exp, Tile.label(t));
     with_form(t, form, sort);
   }
-/* What follows an unfinished form is its child, also after a stray one:
-   `x - 1` in `fun x if y then x - 1 else 2` subtracts, and still does once the
-   `->` is typed. Only a complete one leaves the rest to the sort around it. */
+/* An open form takes what follows as its child. A stray prefix still
+   expects its operand at the sort of its right nib: the parentheses
+   after `!` in a type enclose an expression. */
 and remold_after_tile = (s: Sort.t, acc: t, t: Tile.t, tl: t): t => {
-  let after: Nib.t =
-    Tile.has_end(Right, t)
-      ? {
-        shape: snd(Tile.shapes(t)),
-        sort: s,
-      }
-      : snd(Tile.nibs(t));
-  remold_onto([Tile(t), ...acc], after.shape, tl, after.sort);
+  let r = snd(Tile.nibs(t));
+  let acc = [Piece.Tile(t), ...acc];
+  if (!Tile.has_end(Right, t)) {
+    remold_onto(acc, r.shape, tl, r.sort);
+  } else {
+    let (acc, shape, rest) =
+      Mold.is_prefix_op(Tile.mold(t))
+        ? remold_one(r.sort, acc, r.shape, tl) : (acc, r.shape, tl);
+    remold_onto(acc, shape, rest, s);
+  };
 }
 and remold_template = (sort: Sort.t, acc: t, shape, seg: t): t => {
   let subsort = subsort_of(sort);
@@ -775,7 +783,7 @@ and remold_exp_uni =
           remold_exp_uni(acc, shape, rest, []);
         | (_, { shape: Concave(_) as shape, sort: Label }) =>
           let (acc, shape, rest) =
-            remold_label_uni([Tile(t), ...acc], shape, tl);
+            remold_one(Label, [Tile(t), ...acc], shape, tl);
           remold_exp_uni(acc, shape, rest, parent_sorts);
         | (_, { shape: Convex, sort: Label })
         | (_, { sort: Exp | TPat | Mod | Sig | MPat | Any, _ }) =>
@@ -860,7 +868,7 @@ and remold_exp = (acc: t, shape, seg: t): t =>
           remold_exp(acc, shape, rest);
         | (_, { shape: Concave(_) as shape, sort: Label }) =>
           let (acc, shape, rest) =
-            remold_label_uni([Tile(t), ...acc], shape, tl);
+            remold_one(Label, [Tile(t), ...acc], shape, tl);
           remold_exp(acc, shape, rest);
         | (_, { shape: Convex, sort: Label })
         | (_, { sort: Exp | TPat | Mod | Sig | MPat | Any, _ }) =>
