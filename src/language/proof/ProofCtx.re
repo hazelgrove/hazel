@@ -1,6 +1,6 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
   name: string,
   rule: ProofRule.t,
@@ -9,7 +9,7 @@ type entry = {
   is_captured: bool,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = list(entry);
 
 let add_exp = (name: string, exp: Exp.t, ctx: t) => {

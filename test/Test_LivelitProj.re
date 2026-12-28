@@ -25,6 +25,7 @@ let infos_of_projectors = (source: string) => {
       let p = Id.Map.find_exn(parsed.projectors, id);
       let info =
         ProjectorInfo.mk_info(
+          ~show_implicit_quantifiers=CoreSettings.on.show_implicit_quantifiers,
           p,
           ~sample_focus=Sample.Focus.init,
           ~statics=statics.info_map,
@@ -50,16 +51,28 @@ let width_of = ((p: Piece.projector, info)): int => {
 let placeholder_width = (source: string): int =>
   width_of(info_of_first_projector(source));
 
+/* The expression statics at a projector, which these tests all expect. */
+let exp_info = (info: ProjectorBase.info): Info.exp =>
+  switch (info.statics) {
+  | Some(InfoExp(exp)) => exp
+  | Some(InfoDrv(_))
+  | Some(InfoPat(_))
+  | Some(InfoTyp(_))
+  | Some(InfoTPat(_))
+  | Some(InfoMod(_))
+  | Some(InfoSig(_))
+  | Some(InfoMPat(_))
+  | Some(InfoLabel(_))
+  | Some(Secondary(_))
+  | None => failwith("no expression statics at the projector")
+  };
+
 /* The width a livelit declares for itself, so the tests below do not
    hard-code it. */
 let declared_width_at = (info: ProjectorBase.info, llname: string): int =>
-  switch (info.statics) {
-  | Some(InfoExp(exp)) =>
-    switch (Ctx.lookup_livelit(exp.ctx, llname)) {
-    | Some(ll) => ll.size.horizontal
-    | None => failwith("livelit not in ctx: " ++ llname)
-    }
-  | _ => failwith("no expression statics at the projector")
+  switch (Ctx.lookup_livelit(exp_info(info).ctx, llname)) {
+  | Some(ll) => ll.size.horizontal
+  | None => failwith("livelit not in ctx: " ++ llname)
   };
 
 let declared_width = (source: string, llname: string): int =>
@@ -74,12 +87,17 @@ let parens = (e: Exp.t): Exp.t => Exp.fresh(Parens(e));
 /* The model of the livelit application in an Any, or None if it is not one. */
 let model_of = (any: Any.t): option(Exp.t) =>
   switch (any) {
-  | Exp({term, _}) =>
-    switch (LivelitProj.Shape.livelit_app(term)) {
-    | Some((_, model)) => Some(model)
-    | None => None
-    }
-  | _ => None
+  | Exp(e) => Option.map(LivelitProj.Shape.livelit_app(e), ~f=snd)
+  | Pat(_)
+  | Typ(_)
+  | Rul(_)
+  | TPat(_)
+  | Mod(_)
+  | Sig(_)
+  | MPat(_)
+  | Drv(_)
+  | Label(_)
+  | Any () => None
   };
 
 let check_model = (msg: string, expected: Exp.t, any: Any.t) =>
@@ -87,6 +105,52 @@ let check_model = (msg: string, expected: Exp.t, any: Any.t) =>
   | Some(model) => check(bool, msg, true, phys_equal(model, expected))
   | None => fail(msg ++ ": no livelit application")
   };
+
+/* The projector's view at the first projector in [source], reporting each
+   segment it sends the editor to [on_syntax]. */
+let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
+  let model =
+    LivelitProj.M.init(Exp(exp_info(info).user_term)) |> Option.value_exn;
+  LivelitProj.M.view({
+    model,
+    info,
+    local: _ => Ui_effect.Ignore,
+    parent: action => {
+      switch (action) {
+      | SetSyntax(segment) => on_syntax(segment)
+      | SampleFocus(_)
+      | Probe(_)
+      | Remove
+      | Escape(_)
+      | EscapeToLineEnd(_)
+      | JoinTextLines(_)
+      | FocusById(_) => fail("unexpected action from the livelit")
+      };
+      Ui_effect.Ignore;
+    },
+    view_seg:
+      (
+        ~background as _=?,
+        ~classes as _=?,
+        ~text_only as _=?,
+        ~bare as _=?,
+        _,
+        _,
+      ) => Virtual_dom.Vdom.Node.none,
+    status: {
+      kind: p.kind,
+      sort: Exp,
+      editor_active: true,
+      indication: None,
+      selected: false,
+      error: false,
+      warning: false,
+    },
+    core_settings: CoreSettings.on,
+  }).
+    inline
+  |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn;
+};
 
 let tests = (
   "LivelitProj",
@@ -106,6 +170,25 @@ let tests = (
         declared_width("^^livelit(^slider(50))", "slider"),
         placeholder_width("^^livelit(^slider(50))"),
       )
+    ),
+    test_case(
+      "placeholder without expression statics takes the default width",
+      `Quick,
+      () => {
+        let (p, info) = info_of_first_projector("^^livelit(^slider(50))");
+        check(
+          int,
+          "default width",
+          ProjectorCore.Shape.inline(32).horizontal,
+          width_of((
+            p,
+            {
+              ...info,
+              statics: None,
+            },
+          )),
+        );
+      },
     ),
     test_case(
       "two livelits in one program both resolve",
@@ -138,16 +221,14 @@ let tests = (
       `Quick,
       () => {
         let (_, info) = info_of_first_projector("^^livelit(^slider(50))");
-        switch (info.statics) {
-        | Some(InfoExp({user_term, _})) =>
-          check(
-            bool,
-            "livelit_app finds it",
-            true,
-            Option.is_some(LivelitProj.Shape.livelit_app(user_term.term)),
-          )
-        | _ => fail("no expression statics at the projector")
-        };
+        check(
+          bool,
+          "livelit_app finds it",
+          true,
+          Option.is_some(
+            LivelitProj.Shape.livelit_app(exp_info(info).user_term),
+          ),
+        );
       },
     ),
     test_case(
@@ -165,7 +246,7 @@ let tests = (
         true,
         Option.is_none(
           LivelitProj.Shape.livelit_app(
-            Ap(Forward, Exp.fresh(Var("f")), int_lit(1)),
+            Exp.fresh(Ap(Forward, Exp.fresh(Var("f")), int_lit(1))),
           ),
         ),
       )
@@ -211,7 +292,8 @@ let tests = (
         let start: Any.t = Exp(ap(Reverse, "slider", int_lit(1)));
         let replaced = LivelitProj.Shape.replace_model_term(updated, start);
         switch (replaced) {
-        | Exp({term: Ap(Reverse, _, _), _}) => ()
+        | Exp({ term: Ap(Reverse, _, _), _ }) => ()
+        /* Every other shape, of any sort, fails the assertion. */
         | _ => fail("direction changed")
         };
         check_model("updated", updated, replaced);
@@ -226,7 +308,9 @@ let tests = (
           Exp(parens(parens(ap(Forward, "slider", int_lit(1)))));
         let replaced = LivelitProj.Shape.replace_model_term(updated, start);
         switch (replaced) {
-        | Exp({term: Parens({term: Parens({term: Ap(_), _}), _}), _}) => ()
+        | Exp({ term: Parens({ term: Parens({ term: Ap(_), _ }), _ }), _ }) =>
+          ()
+        /* Every other shape, of any sort, fails the assertion. */
         | _ => fail("Parens layers not kept")
         };
         check_model("updated", updated, replaced);
@@ -238,18 +322,47 @@ let tests = (
       () => {
         let (_, info) = info_of_first_projector("^^livelit(^slider(50))");
         let updated = int_lit(9);
-        switch (info.statics) {
-        | Some(InfoExp({user_term, _})) =>
-          let replaced =
-            LivelitProj.Shape.replace_model_term(updated, Exp(user_term));
-          switch (user_term.term, replaced) {
-          | (Projector(_), Exp({term: Projector(_), _})) => ()
-          | (Projector(_), _) => fail("Projector layer not kept")
-          | _ => fail("statics term is not a Projector")
-          };
-          check_model("updated", updated, replaced);
-        | _ => fail("no expression statics at the projector")
+        let user_term = exp_info(info).user_term;
+        let replaced =
+          LivelitProj.Shape.replace_model_term(updated, Exp(user_term));
+        switch (user_term.term, replaced) {
+        | (Projector(_), Exp({ term: Projector(_), _ })) => ()
+        /* Only the pair above passes, so any other form on either side,
+           including ones added later, fails the assertion. */
+        | (Projector(_), _) => fail("Projector layer not kept")
+        | _ => fail("statics term is not a Projector")
         };
+        check_model("updated", updated, replaced);
+      },
+    ),
+    test_case(
+      "replace_model_term: mixed Parens and Projector layers come back as they were",
+      `Quick,
+      () => {
+        let (_, info) = info_of_first_projector("^^livelit(^slider(50))");
+        let start: Any.t = Exp(parens(exp_info(info).user_term));
+        let original =
+          switch (model_of(start)) {
+          | Some(model) => model
+          | None => failwith("no livelit application under the layers")
+          };
+        /* Putting the model it already has back must change nothing: the
+           equality covers each layer's form, order and id. */
+        check(
+          bool,
+          "same layers",
+          true,
+          Stdlib.(==)(
+            LivelitProj.Shape.replace_model_term(original, start),
+            start,
+          ),
+        );
+        let updated = int_lit(9);
+        check_model(
+          "updated",
+          updated,
+          LivelitProj.Shape.replace_model_term(updated, start),
+        );
       },
     ),
     test_case(
@@ -284,6 +397,52 @@ let tests = (
           ),
         );
       },
+    ),
+    test_case(
+      "moving a slider under several layers keeps them",
+      `Quick,
+      () => {
+        let (p, info) =
+          info_of_first_projector("^^livelit((( ^slider(50) )))");
+        let sent = ref(None);
+        let view = view_of(~on_syntax=s => sent := Some(s), info, p);
+        Virtual_dom_test_helpers.Node_helpers.(
+          User_actions.input_text(
+            select_first_exn(view, ~selector="input"),
+            ~text="9",
+          )
+        );
+        check(
+          option(string),
+          "syntax sent to the editor",
+          Some("((^slider(9)))"),
+          Option.map(sent^, ~f=s => Printer.of_segment(s)),
+        );
+      },
+    ),
+    /* A negative number is typed as a minus sign applied to a literal. */
+    test_case("a livelit of a negative number shows its control", `Quick, () =>
+      List.iter(
+        ["slider", "emotion"],
+        ~f=name => {
+          let (p, info) =
+            info_of_first_projector("^^livelit(^" ++ name ++ "(-5))");
+          let sent = ref(None);
+          let view = view_of(~on_syntax=s => sent := Some(s), info, p);
+          Virtual_dom_test_helpers.Node_helpers.(
+            User_actions.input_text(
+              select_first_exn(view, ~selector="input"),
+              ~text="9",
+            )
+          );
+          check(
+            option(string),
+            name ++ ": syntax sent to the editor",
+            Some("^" ++ name ++ "(9)"),
+            Option.map(sent^, ~f=s => Printer.of_segment(s)),
+          );
+        },
+      )
     ),
   ],
 );

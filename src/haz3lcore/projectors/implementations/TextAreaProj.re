@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Util;
 open Virtual_dom.Vdom;
 open ProjectorBase;
@@ -5,7 +8,7 @@ open Poly;
 
 let string_of = (any: Language.Any.t): option(string) =>
   switch (any) {
-  | Exp({term: Atom(String(s)), _}) =>
+  | Exp({ term: Atom(String(s)), _ }) =>
     Some(StringUtil.unescape_linebreaks(s))
   | _ => None
   };
@@ -40,7 +43,10 @@ let put = (info, s: string): Base.segment =>
 
 let focus_parent_editor = (id): unit => {
   FocusEffect.expect_blur();
-  let el = JsUtil.get_elem_by_id(Id.cls(id));
+  let el = (
+    WebUtil.TextArea.get(Id.cls(id)) :>
+      Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)
+  );
   el##blur;
   /* After blur, give DOM focus to the parent code-editor so it
    * receives subsequent key events. Without this, focus goes to
@@ -152,7 +158,7 @@ let textarea =
       /* No pointerdown handler: the press must reach the projector wrapper
        * (ProjectorView.view_wrapper), which moves the editor caret to this
        * projector and makes its editor active. */
-      Attr.on_keydown(key_handler(info.id, ~parent)),
+      Attr.on_keydown_js_of_ocaml(key_handler(info.id, ~parent)),
       /* Capture the pre-edit native selection for undo, including IME,
        * paste and cut (which need not originate from a keydown). */
       Attr.property(
@@ -163,7 +169,7 @@ let textarea =
           ),
         ),
       ),
-      Attr.on_input((_, str) => {
+      Attr.on_input_js_of_ocaml((_, str) => {
         FocusEffect.after_textarea_input();
         FocusEffect.remember_textarea(info.id);
         Effect.(Many([parent(SetSyntax(str |> put(info)))]));
@@ -171,50 +177,41 @@ let textarea =
       /* Note: adding these handlers below because
        * currently these are handled on page level.
        * unnecesary maybe if we move handling down */
-      Attr.on_copy(_ => Effect.Stop_propagation),
-      Attr.on_cut(_ => Effect.Stop_propagation),
-      Attr.on_paste(_ => Effect.Stop_propagation),
+      Attr.on_copy_js_of_ocaml(_ => Effect.Stop_propagation),
+      Attr.on_cut_js_of_ocaml(_ => Effect.Stop_propagation),
+      Attr.on_paste_js_of_ocaml(_ => Effect.Stop_propagation),
       Attr.string_property("value", text),
     ],
     [],
   );
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
-  let init = (any: Language.Any.t) =>
-    switch (string_of(any)) {
-    | Some(_) => Some()
-    | None => None
-    };
+  let init = (any: Language.Any.t) => Option.map(string_of(any), ~f=ignore);
 
   let focus_keyboard = (id: Id.t, d: Direction.t) => {
-    JsUtil.get_elem_by_id(Id.cls(id))##focus;
+    let area = WebUtil.TextArea.get(Id.cls(id));
+    area##focus;
     switch (d) {
-    | Left =>
-      WebUtil.TextArea.set_caret_to_start(WebUtil.TextArea.get(Id.cls(id)))
-    | Right =>
-      WebUtil.TextArea.set_caret_to_end(WebUtil.TextArea.get(Id.cls(id)))
+    | Left => WebUtil.TextArea.set_caret_to_start(area)
+    | Right => WebUtil.TextArea.set_caret_to_end(area)
     };
-  };
-
-  let focus_pointer = (id: Id.t) => {
-    JsUtil.get_elem_by_id(Id.cls(id))##focus;
   };
 
   let focusable =
     Focusable.{
-      pointer: Some(focus_pointer),
+      pointer: Some(FocusEffect.schedule),
       keyboard: Some(focus_keyboard),
     };
   let elaborate_syntax = false;
   let placeholder = (_, info) => {
     let str = info |> get;
-    /* Rows and widest line in display columns (StringUtil.max_line_width
-     * counts grapheme clusters, which undercounts wide glyphs). */
+    /* Rows and widest line in display columns, so wide glyphs count
+     * twice. */
     let (rows, cols) = Unicode.Width.bounding_box_for(str);
     ProjectorCore.Shape.{
       vertical: Block(rows),
@@ -225,7 +222,7 @@ module M: Projector = {
   let update = (model, _, _) => model;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({info, parent, _}: View.args(model, action)) =>
+  let view = ({ info, parent, _ }: View.args(model, action)) =>
     View.mk(
       Node.div(
         ~attrs=[Attr.classes(["wrapper"])],

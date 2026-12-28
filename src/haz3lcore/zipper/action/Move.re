@@ -61,14 +61,14 @@ let by_token = (d: Direction.t, z: t): option(t) =>
    and movement is normal until the caret exits the run. */
 let in_skippable_indent = (z: t): bool =>
   z.caret == Outer
-  && z.selection.content == []
+  && List.is_empty(z.selection.content)
   && (
     switch (z.relatives.siblings) {
     | (l, [Piece.Secondary(w), ..._]) when Secondary.is_space(w) =>
       let rec all_white = (ps: list(Piece.t)) =>
         /* scanning right-to-left from the caret */
         switch (ps) {
-        | [] => z.relatives.ancestors == [] /* buffer start */
+        | [] => List.is_empty(z.relatives.ancestors) /* buffer start */
         | [Piece.Secondary(s), ...rest] =>
           Secondary.is_space(s)
             ? all_white(rest) : Secondary.is_linebreak(s)
@@ -302,23 +302,9 @@ let canonicalize_inner_unselect =
   | _ => z
   };
 
-/* Moves to the left side of the token with the given id,
- * then checks if it's indicated. If not, move one token
- * to the right. I believe but have not proved this
- * always results in the token being indicated  */
-/* first anchor that resolves wins; callers pass the preferred id
-   followed by fallbacks (e.g. its statics ancestors) so a vanished
-   id can never dump the caret at the document default */
-let rec jump_to_first_indicated = (z: t, ids: list(Id.t)): option(t) =>
-  switch (ids) {
-  | [] => None
-  | [id, ...rest] =>
-    switch (jump_to_id_indicated(z, id)) {
-    | Some(z') => Some(z')
-    | None => jump_to_first_indicated(z, rest)
-    }
-  }
-and jump_to_id_indicated = (z: t, id: Id.t): option(t) => {
+/* Moves to the side of the tile with the given id where it is indicated: the
+ * left, or else the right. None if it is indicated at neither. */
+let jump_to_id_indicated = (z: t, id: Id.t): option(t) => {
   let* z_l = jump_to_side_of_id(Left, z, id);
   let* indicated_id = Indicated.index(z_l);
   if (id == indicated_id) {
@@ -329,6 +315,18 @@ and jump_to_id_indicated = (z: t, id: Id.t): option(t) => {
     id == indicated_id ? Some(z_r) : None;
   };
 };
+
+/* Moves to the tile with the given id: where it is indicated, which may be
+ * inside its token. No position indicates a token of one character with a term
+ * right beside it on both sides, like `+` in n+m, nor the label of a
+ * projection; then one character into it, or past it if it has only one. */
+let jump_to_tile = (z: t, id: Id.t): option(t) =>
+  switch (jump_to_id_indicated(z, id)) {
+  | Some(z) => Some(z)
+  | None =>
+    let* z_l = jump_to_side_of_id(Left, z, id);
+    by_char(Right, z_l);
+  };
 
 let to_next_grout: (Direction.t, t) => option(t) =
   move_until_wrap(neighbors =>
@@ -351,7 +349,7 @@ let skip_refractor_dead_rows =
   Id.Map.fold(
     refractor_rows, ~init=candidate, ~f=(~key as id, ~data as height, acc) =>
     switch (Measured.find_by_id(id, measured)) {
-    | Some({last, _})
+    | Some({ last, _ })
         when height > 0 && acc >= last.row + 1 && acc <= last.row + height =>
       dir > 0 ? last.row + height + 1 : last.row
     | _ => acc
@@ -435,61 +433,72 @@ let to_linebreak = (d: Direction.t, z: t): option(t) => {
 let to_next_problem =
     (
       ~measured: Measured.t,
-      ~problem_ids: Stdlib.Seq.t(Id.t),
+      ~problem_ids: Sequence.t(Id.t),
       d: Direction.t,
       z: t,
     )
     : option(t) => {
   let cursor_pos = Zipper.Caret.point(measured, z);
-  /* Sort problem IDs by measured position */
-  let sorted =
-    problem_ids
-    |> Stdlib.Seq.filter_map(id =>
-         switch (Measured.find_by_id(id, measured)) {
-         | Some({origin, _}) => Some((id, origin))
-         | None => None
-         }
-       )
-    |> Stdlib.List.of_seq
-    |> List.sort(~compare=((_, p1), (_, p2)) => Point.compare(p1, p2));
-  switch (sorted) {
-  | [] => None
-  | _ =>
-    let target =
-      switch (d) {
-      | Right =>
-        switch (
-          List.find(
-            ~f=((_, pos)) => Point.compare(pos, cursor_pos) > 0,
-            sorted,
-          )
-        ) {
-        | Some((id, _)) => Some(id)
-        | None => Some(fst(List.hd_exn(sorted))) /* wrap to first */
-        }
-      | Left =>
-        let rev = List.rev(sorted);
-        switch (
-          List.find(
-            ~f=((_, pos)) => Point.compare(pos, cursor_pos) < 0,
-            rev,
-          )
-        ) {
-        | Some((id, _)) => Some(id)
-        | None => Some(fst(List.hd_exn(rev))) /* wrap to last */
-        };
-      };
-    switch (target) {
-    | Some(id) => jump_to_id_indicated(z, id)
-    | None => None
+  /* Orders points by how soon they come when going in direction d */
+  let compare = (p1: Point.t, p2: Point.t): int =>
+    switch (d) {
+    | Right => Point.compare(p1, p2)
+    | Left => Point.compare(p2, p1)
     };
+  /* Each problem's tile, from where it is met to where it is left */
+  let tiles =
+    problem_ids
+    |> Sequence.filter_map(~f=id => {
+         let+ { origin, last } = Measured.find_by_id(id, measured);
+         switch (d) {
+         | Right => (id, origin, last)
+         | Left => (id, last, origin)
+         };
+       })
+    |> Sequence.to_list
+    |> List.sort(~compare=((_, p1, _), (_, p2, _)) => compare(p1, p2));
+  /* The caret may land anywhere on a tile, so the next problem is the one with
+     the next landing, which is not always the next tile. Only the tiles met
+     before the landing found so far are tried. */
+  let next_after = (start: option(Point.t)): option(t) => {
+    let is_after = p => Option.for_all(start, ~f=s => compare(p, s) > 0);
+    List.fold_until(
+      tiles,
+      ~init=None,
+      ~f=
+        (best, (id, met, left)) =>
+          switch (best) {
+          | Some((p, _)) when compare(met, p) > 0 => Stop(best)
+          | Some(_)
+          | None when !is_after(left) => Continue(best)
+          | Some(_)
+          | None =>
+            let landing = {
+              let+ z = jump_to_tile(z, id);
+              (Zipper.Caret.point(measured, z), z);
+            };
+            switch (landing, best) {
+            | (Some((p, _)), None) when is_after(p) => Continue(landing)
+            | (Some((p, _)), Some((p_best, _)))
+                when is_after(p) && compare(p, p_best) < 0 =>
+              Continue(landing)
+            | (Some(_) | None, _) => Continue(best)
+            };
+          },
+      ~finish=Fun.id,
+    )
+    |> Option.map(~f=snd);
+  };
+  switch (next_after(Some(cursor_pos))) {
+  | Some(z) => Some(z)
+  | None => next_after(None) /* wrap around */
   };
 };
 
 let move_dispatch =
     (
       ~statics: Language.Statics.Map.t,
-      ~problem_ids: Stdlib.Seq.t(Id.t),
+      ~problem_ids: Sequence.t(Id.t),
       ~col_target: int,
       ~measured: Measured.t,
       ~refractor_rows: Id.Map.t(int),
@@ -506,11 +515,11 @@ let move_dispatch =
   | Point(goal, _) => to_point(~measured, ~goal, z)
   | Goal(Hole(d)) => to_next_grout(d, z)
   | Goal(NextProblem(d)) => to_next_problem(~measured, ~problem_ids, d, z)
-  | Goal(TileId(id)) => jump_to_id_indicated(z, id)
+  | Goal(TileId(id)) => jump_to_tile(z, id)
   | Goal(BindingSiteOfIndicatedVar) =>
     let* ci = Indicated.ci_of(z, statics);
-    let* binding_id = Language.Info.get_binding_site(ci);
-    jump_to_id_indicated(z, binding_id);
+    let* binding_id = Language.Statics.Map.binding_site_of(statics, ci);
+    jump_to_tile(z, binding_id);
   };
 
 let pre_unselect = (a: Action.move, z: t): t => {
@@ -537,6 +546,12 @@ let pre_unselect = (a: Action.move, z: t): t => {
   let z = Zipper.directional_unselect(d, z);
   canonicalize_inner_unselect(~locator, ~target_caret, z);
 };
+
+/* Drop the selection, caret at its focus, which may be inside a token. */
+let unselect_at_focus = (z: t): t =>
+  Selection.is_empty(z.selection)
+    ? z : pre_unselect(Local(z.selection.focus, ByChar), z);
+
 let rec skip_indent = (~fuel=10000, d: Direction.t, z: t): t =>
   if (fuel <= 0 || !in_skippable_indent(z)) {
     z;
@@ -550,7 +565,7 @@ let rec skip_indent = (~fuel=10000, d: Direction.t, z: t): t =>
 let go =
     (
       ~statics: Language.Statics.Map.t,
-      ~problem_ids: Stdlib.Seq.t(Id.t),
+      ~problem_ids: Sequence.t(Id.t),
       ~col_target: int,
       ~measured: Measured.t,
       ~refractor_rows: Id.Map.t(int),

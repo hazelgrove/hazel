@@ -9,7 +9,10 @@ module TestResults = Language.TestResults;
 let test_bar_segment = (~inject_jump, (id, reports)) => {
   let status = reports |> TestMap.joint_status |> TestStatus.to_string;
   div(
-    ~attrs=[clss(["segment", status]), Attr.on_click(_ => inject_jump(id))],
+    ~attrs=[
+      clss(["segment", status]),
+      Attr.on_click_js_of_ocaml(_ => inject_jump(id)),
+    ],
     [],
   );
 };
@@ -45,8 +48,8 @@ let test_text = (test_results: TestResults.t): Node.t =>
   );
 
 let test_summary = (~inject_jump, ~test_results: option(TestResults.t)) => {
-  div(
-    ~attrs=[clss(["test-summary"])],
+  div_c(
+    "test-summary",
     {
       switch (test_results) {
       | None => [Node.text("No test results available.")]

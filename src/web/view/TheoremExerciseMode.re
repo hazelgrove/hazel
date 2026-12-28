@@ -6,14 +6,14 @@ open Util;
 /* This file follows conventions in [docs/ui-architecture.md] */
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type cells = {
     prelude: CellEditor.Model.t,
     lemmas: CellEditor.Model.t,
     theorem: CellEditor.Model.t,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type editing_flags = {
     editing_title: bool,
     editing_module_name: bool,
@@ -26,7 +26,7 @@ module Model = {
     editing_prompt: false,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     id: Id.t,
     title: string,
@@ -37,7 +37,7 @@ module Model = {
     editing_flags,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
     lemmas: CellEditor.Model.persistent,
     theorem: EvalResult.Model.persistent,
@@ -122,7 +122,7 @@ module Model = {
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type instructor =
     | EditingTitle
     | EditingModuleName
@@ -131,7 +131,7 @@ module Update = {
     | UpdateModuleName(string)
     | UpdatePrompt(string);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Instructor(instructor)
     | Prelude(CellEditor.Update.t)
@@ -388,7 +388,7 @@ module Update = {
       };
     EvalRequest.request(
       worker_request^,
-      ~pos_of_key=key => key,
+      ~pos_of_key=Fn.id,
       ~dispatch,
       ~on_timeout=
         List.iter(~f=((key, _)) =>
@@ -405,7 +405,7 @@ module Update = {
 
 module Selection = {
   open Cursor;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | TextBox
     | Prelude(CellEditor.Selection.t)
@@ -547,6 +547,7 @@ module View = {
         ~inject=a => inject(Prelude(a)),
         ~result_kind=`NoResults,
         ~caption=CellCommon.caption("Prelude (Read-Only)"),
+        ~lines=true,
         model.cells.prelude,
       );
 
@@ -564,6 +565,7 @@ module View = {
         ~inject=a => inject(Lemmas(a)),
         ~result_kind=`NoTheorems,
         ~caption=CellCommon.caption("Lemmas / Scratch Space"),
+        ~lines=true,
         model.cells.lemmas,
       );
 
@@ -581,6 +583,7 @@ module View = {
         ~inject=a => inject(Theorem(a)),
         ~result_kind=`JustTheorems,
         ~caption=CellCommon.caption("Theorem (Prove-Only)"),
+        ~lines=true,
         model.cells.theorem,
       );
 

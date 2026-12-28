@@ -34,14 +34,16 @@
 
    */
 
-let sexp_of_t: Uuidm.t => Sexplib.Sexp.t =
-  t => Sexplib.Sexp.Atom(Uuidm.to_string(t));
+let sexp_of_t: Uuidm.t => Sexplib.Sexp.t = t =>
+  Sexplib.Sexp.Atom(Uuidm.to_string(t));
 
 let t_of_sexp: Sexplib.Sexp.t => Uuidm.t =
   fun
   | Sexplib.Sexp.Atom(s) =>
     Uuidm.of_string(s)
-    |> OptUtil.get(_ => failwith("Uuidm.t_of_sexp: not valid UUID (1)"))
+    |> Option.value_or_thunk(~default=_ =>
+         failwith("Uuidm.t_of_sexp: not valid UUID (1)")
+       )
   | _ => failwith("Uuidm.t_of_sexp: not valid UUID (2)");
 
 let yojson_of_t: Uuidm.t => Yojson.Safe.t = t => `String(Uuidm.to_string(t));
@@ -50,7 +52,9 @@ let t_of_yojson: Yojson.Safe.t => Uuidm.t =
   fun
   | `String(s) =>
     Uuidm.of_string(s)
-    |> OptUtil.get(_ => failwith("Uuidm.t_of_yojson: not valid UUID (1)"))
+    |> Option.value_or_thunk(~default=_ =>
+         failwith("Uuidm.t_of_yojson: not valid UUID (1)")
+       )
   | _ => failwith("Uuidm.t_of_yojson: not valid UUID (2)");
 
 type t = Uuidm.t;
@@ -64,19 +68,39 @@ type t = Uuidm.t;
  * variant bits. An id is Uuidm's 16-byte string, built here by
  * concatenating one-byte strings: under js_of_ocaml a string is a JS
  * string and `++` is JS `+`, where Uuidm.v4's byte buffer was copied and
- * converted on every call (~10% of evaluating a livelit's view). */
-let mk: unit => t = {
+ * converted on every call (~10% of evaluating a livelit's view).
+ *
+ * Mind the parentheses in the byte expressions: lsr binds tighter than
+ * land and lor (`h lsr 16 land 0x0f` is `(h lsr 16) land 0x0f`, and
+ * refmt drops those parentheses), but land and lor share a precedence and
+ * associate to the left, so `0x40 lor h lsr 16 land 0x0f` would mask the
+ * version away. with_bits keeps the version byte and the variant byte
+ * from being written that way.
+ *
+ * minter makes an independent id source; mk is the one everything uses,
+ * and tests use others to reach the counter's wrap. The counter is
+ * (hi, lo), lo below 2^30 and hi below 2^28 (else invalid_arg), and ~lo
+ * and ~hi give its value before the first id: the first id is lo+1. */
+let with_bits = (~mask: int, ~bits: int, x: int): int =>
+  bits lor (x land mask);
+let minter = (~lo as lo0=0, ~hi as hi0=0, ()): (unit => t) => {
+  if (lo0 < 0 || lo0 >= 1073741824) {
+    invalid_arg("Id.minter: ~lo must be in [0, 2^30)");
+  };
+  if (hi0 < 0 || hi0 >= 268435456) {
+    invalid_arg("Id.minter: ~hi must be in [0, 2^28)");
+  };
   let byte = Array.init(256, ~f=i => String.make(1, Char.of_int_exn(i)));
   let seed = Random.State.make_self_init();
   let rnd = () => Random.State.int(seed, 256);
   /* byte 8: the variant bits 10, then 6 random bits; bytes 9-15 random */
   let tail = {
-    let b8 = byte[0x80 lor rnd() land 0x3f];
+    let b8 = byte[with_bits(~mask=0x3f, ~bits=0x80, rnd())];
     let rest = String.concat(List.init(7, ~f=_ => byte[rnd()]));
     b8 ++ rest;
   };
-  let lo = ref(0);
-  let hi = ref(0);
+  let lo = ref(lo0);
+  let hi = ref(hi0);
   /* Bytes 1 to 15 are the same for 256 ids in a row, so they are made
    * once for each run of 256 (when the counter's bytes above its lowest
    * change), and each id is one concatenation, not eight. The same ids as
@@ -101,16 +125,17 @@ let mk: unit => t = {
         ++ byte[h land 0xff]
         ++ byte[h lsr 8 land 0xff]
         /* byte 6: the version, 4, then 4 bits of the counter */
-        ++ byte[0x40 lor h lsr 16 land 0x0f]
+        ++ byte[with_bits(~mask=0x0f, ~bits=0x40, h lsr 16)]
         ++ byte[h lsr 20 land 0xff]
         ++ tail;
     };
-    Uuidm.unsafe_of_bytes(byte[l land 0xff] ++ suffix^);
+    Uuidm.unsafe_of_binary_string(byte[l land 0xff] ++ suffix^);
   };
 };
+let mk: unit => t = minter();
 let namespace_uuid =
   Uuidm.of_string("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
-  |> OptUtil.get(_ => failwith("Invalid namespace UUID"));
+  |> Option.value_or_thunk(~default=_ => failwith("Invalid namespace UUID"));
 let next: t => t = x => Uuidm.v5(namespace_uuid, Uuidm.to_string(x));
 
 let mk_str: string => t = s => Uuidm.v5(namespace_uuid, s);
@@ -121,16 +146,48 @@ let mk_str: string => t = s => Uuidm.v5(namespace_uuid, s);
 let derive = (~salt: string, x: t): t =>
   Uuidm.v5(namespace_uuid, salt ++ ":" ++ Uuidm.to_string(x));
 
-/* An id is a 16-byte string (Uuidm.unsafe_to_bytes is the identity), so
-   compare it as one, in the same order as Uuidm.compare. (Uuidm.compare
-   already compiles to a string compare, so this is for clarity, not
-   speed.) */
-let compare: (t, t) => int =
-  (a, b) =>
-    String.compare(Uuidm.unsafe_to_bytes(a), Uuidm.unsafe_to_bytes(b));
-let equal: (t, t) => bool =
-  (a, b) =>
-    String.equal(Uuidm.unsafe_to_bytes(a), Uuidm.unsafe_to_bytes(b));
+/* Ids of nodes the statics adds that the program does not show (the
+   quantifiers and type abstractions of implicit quantification): derived
+   as above, with a fixed six-byte prefix so they can be told apart later
+   (2^-48 chance per id of a false match). */
+let implicit_prefix = "\x1a\xa1\x1a\xa1\x1a\xa1";
+let derive_implicit = (~salt: string, x: t): t => {
+  let b = Bytes.of_string(Uuidm.to_binary_string(derive(~salt, x)));
+  Stdlib.Bytes.blit_string(implicit_prefix, 0, b, 0, 6);
+  Uuidm.v4(b);
+};
+/* Allocation-free: re-iding a stepper frame asks this of every node. */
+let is_implicit = (x: t): bool => {
+  let s = Uuidm.to_binary_string(x);
+  let rec go = i =>
+    i == 6 || Char.equal(s.[i], implicit_prefix.[i]) && go(i + 1);
+  go(0);
+};
+/* A fresh implicit id, for re-iding an implicit node: mk's unique counter
+   bytes moved behind the prefix. */
+let mk_implicit = (): t => {
+  let src = Uuidm.to_binary_string(mk());
+  let b = Bytes.of_string(src);
+  Stdlib.Bytes.blit_string(implicit_prefix, 0, b, 0, 6);
+  Stdlib.Bytes.blit_string(src, 0, b, 9, 6);
+  Uuidm.v4(b);
+};
+
+/* An id is a 16-byte string (Uuidm.unsafe_to_binary_string is the
+   identity), so compare, equal, and hash operate on it as one, in the same
+   order as Uuidm.compare. (Uuidm.compare already compiles to a string
+   compare, so this is for clarity, not speed.) */
+let compare: (t, t) => int = (a, b) =>
+  String.compare(
+    Uuidm.unsafe_to_binary_string(a),
+    Uuidm.unsafe_to_binary_string(b),
+  );
+let equal: (t, t) => bool = (a, b) =>
+  String.equal(
+    Uuidm.unsafe_to_binary_string(a),
+    Uuidm.unsafe_to_binary_string(b),
+  );
+let hash: t => int = x => String.hash(Uuidm.unsafe_to_binary_string(x));
 let to_string: (~upper: bool=?, t) => string = Uuidm.to_string;
 let of_string: (~pos: int=?, string) => option(t) = Uuidm.of_string;
 
@@ -141,12 +198,13 @@ let cls = (id: t) => "id" ++ str8(id);
 /* OCaml-literal id constructor: pp/show render ids as
  * Haz3lcore.Id.v("<uuid>"), consumed as compilable OCaml in generated
  * exercise/derivation files (and as debug display). */
-let v: string => t =
-  s =>
-    Uuidm.of_string(s)
-    |> OptUtil.get(_ => failwith("Id.v: not a valid UUID: " ++ s));
-let pp: (Format.formatter, t) => unit =
-  (f, id) => Format.fprintf(f, "Haz3lcore.Id.v(\"%s\")", to_string(id));
+let v: string => t = s =>
+  Uuidm.of_string(s)
+  |> Option.value_or_thunk(~default=_ =>
+       failwith("Id.v: not a valid UUID: " ++ s)
+     );
+let pp: (Format.formatter, t) => unit = (f, id) =>
+  Format.fprintf(f, "Haz3lcore.Id.v(\"%s\")", to_string(id));
 let show = id => sprintf("Haz3lcore.Id.v(\"%s\")", to_string(id));
 
 module Key = {
@@ -158,6 +216,7 @@ module Key = {
   let yojson_of_t = yojson_of_t;
   let t_of_yojson = t_of_yojson;
   let compare = compare;
+  let hash = hash;
   include (val Comparator.make(~compare, ~sexp_of_t));
 };
 

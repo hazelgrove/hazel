@@ -4,7 +4,7 @@ let capped_undo_stack_size = 250;
 let default_history_label = "Change";
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = Page.Model.t;
 
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -34,8 +34,8 @@ module Model = {
     typing_group: 0,
   };
 
-  let reset = (~font_metrics=?, ()) => {
-    current: Page.Model.reset(~font_metrics?, ()),
+  let reset = () => {
+    current: Page.Model.reset(),
     undo_stack: [],
     redo_stack: [],
     typing_group: 0,
@@ -45,37 +45,13 @@ module Model = {
 module Update = {
   open Updated;
 
-  /* Undo/redo keep the live environment (font metrics, held modifiers,
-     viewport) rather than the snapshot's: a snapshot from before the first
-     font measurement, or before a zoom, holds stale metrics. The culling
-     range belongs to the live editor, so it is kept only when the restored
-     state shows the same editor; otherwise it is reset to None for
-     Main.seed_visible_rows to re-measure, as Page.update_model does on a
-     slide or mode switch. */
-  let keep_environment = (~from: Model.state, state: Model.state): Model.state => {
-    let (f, g) = (from.globals, state.globals);
-    let visible_rows =
-      String.equal(
-        Editors.Model.editor_key(from.editors),
-        Editors.Model.editor_key(state.editors),
-      )
-        ? f.visible_rows : None;
-    FontMetrics.equal(f.font_metrics, g.font_metrics)
-    && Bool.equal(f.meta_down, g.meta_down)
-    && Option.equal(Globals.VisibleRows.equal, visible_rows, g.visible_rows)
-      ? state
-      : {
-        ...state,
-        globals: {
-          ...g,
-          font_metrics: f.font_metrics,
-          meta_down: f.meta_down,
-          visible_rows,
-        },
-      };
+  /* Undo and redo replace the page without Editors.Update.update. */
+  let restore = (~from: Model.state, state: Model.state): Model.state => {
+    Editors.Store.save_left(~from=from.editors, state.editors);
+    Page.Model.keep_environment(~from, state);
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
 
   /* Move the same snapshots as repeated shortcuts, but log, calculate and
@@ -106,7 +82,7 @@ module Update = {
         ];
         let next = {
           ...entry,
-          model: keep_environment(~from=acc.model, entry.model.page),
+          model: restore(~from=acc.model, entry.model.page),
           is_edit: acc.is_edit || entry.is_edit,
           recalculate: acc.recalculate || entry.recalculate,
           scroll: merge_scroll(acc.scroll, entry.scroll),
@@ -169,6 +145,28 @@ module Update = {
     | Globals(Redo) => navigate(~undo=false, ~focus, 1, model)
     | Globals(UndoSteps(n)) => navigate(~undo=true, ~focus, n, model)
     | Globals(RedoSteps(n)) => navigate(~undo=false, ~focus, n, model)
+    /* An undo entry holds the page, not what the store has for the other
+       modes and the slides not opened, all of which an import replaces. So
+       what came before it cannot be brought back. */
+    | Globals(FinishImportAll(Some(_))) =>
+      let current =
+        Page.Update.update(
+          ~import_log,
+          ~get_log_and,
+          ~schedule_action,
+          action,
+          model.current,
+        );
+      print_endline("Import All cannot be undone: undo history cleared");
+      {
+        ...current,
+        model: {
+          current: current.model,
+          typing_group: model.typing_group + 1,
+          undo_stack: [],
+          redo_stack: [],
+        },
+      };
     | action =>
       let current =
         Page.Update.update(
@@ -389,7 +387,11 @@ module View = {
       );
     });
 
-  let keep_editor_focus = Attr.on_mousedown(_ => Effect.Prevent_default);
+  let keep_editor_focus =
+    Attr.on_mousedown(event => {
+      event##preventDefault;
+      Effect.Ignore;
+    });
 
   let row_action = (~undo, row): Page.Update.t =>
     undo ? Globals(UndoSteps(row.steps)) : Globals(RedoSteps(row.steps));

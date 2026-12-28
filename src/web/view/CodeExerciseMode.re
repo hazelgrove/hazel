@@ -9,7 +9,7 @@ open Poly;
 /* This file follows conventions in [docs/ui-architecture.md] */
 
 module Model = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type editing_flags = {
     editing_title: bool,
     editing_prompt: bool,
@@ -30,9 +30,9 @@ module Model = {
     editing_syntax_rep: false,
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
-    spec: CodeExercise.spec, // The spec that the model will be reset to on ResetExercise
+    spec: CodeExercise.spec, // The spec that individual editors are reset to on ResetEditor
     /* We keep a separate editors field below (even though each cell technically also has its own editor)
        for two reasons:
           1. There are two synced cells that have the same internal `editor` model
@@ -64,15 +64,14 @@ module Model = {
     };
   };
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = CodeExercise.persistent_state;
 
-  let persist = (exercise: t, ~instructor_mode: bool) =>
-    CodeExercise.persist({eds: exercise.editors}, ~instructor_mode);
+  let persist = (exercise: t) =>
+    CodeExercise.persist({ eds: exercise.editors }, ~spec=exercise.spec);
 
-  let unpersist = (~instructor_mode, spec, persistent) => {
-    let editors =
-      CodeExercise.unpersist(~spec, ~instructor_mode, persistent).eds;
+  let unpersist = (spec, persistent) => {
+    let editors = CodeExercise.unpersist(~spec, persistent).eds;
     let term_item_to_cell =
         (item: CodeExercise.TermItem.t): CellEditor.Model.t => {
       CellEditor.Model.mk(item.editor);
@@ -137,7 +136,7 @@ module Model = {
 module Update = {
   open Updated;
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type instructor =
     | EditingTitle
     | EditingPrompt
@@ -156,12 +155,11 @@ module Update = {
     | UpdateSyntaxRep(list(string))
     | UpdateModuleName(string);
 
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Editor(CodeExercise.pos, CellEditor.Update.t)
     | RefreshStatics
     | ResetEditor(CodeExercise.pos)
-    | ResetExercise
     | Instructor(instructor);
 
   let instructor_update =
@@ -229,7 +227,7 @@ module Update = {
         {
           ...model,
           editors:
-            CodeExercise.update_exercise_title({eds: model.editors}, title).
+            CodeExercise.update_exercise_title({ eds: model.editors }, title).
               eds,
         },
         ~is_edit=true,
@@ -237,7 +235,7 @@ module Update = {
     | AddBuggyImplementation =>
       {
         ...model,
-        editors: CodeExercise.add_buggy_impl({eds: model.editors}).eds,
+        editors: CodeExercise.add_buggy_impl({ eds: model.editors }).eds,
         cells: {
           ...model.cells,
           hidden_bugs:
@@ -251,7 +249,8 @@ module Update = {
     | DeleteBuggyImplementation(i) =>
       {
         ...model,
-        editors: CodeExercise.delete_buggy_impl({eds: model.editors}, i).eds,
+        editors:
+          CodeExercise.delete_buggy_impl({ eds: model.editors }, i).eds,
         cells: {
           ...model.cells,
           hidden_bugs:
@@ -263,7 +262,7 @@ module Update = {
       {
         ...model,
         editors:
-          CodeExercise.update_exercise_prompt({eds: model.editors}, prompt).
+          CodeExercise.update_exercise_prompt({ eds: model.editors }, prompt).
             eds,
       }
       |> Updated.return(~history_label="Edit exercise prompt")
@@ -272,7 +271,7 @@ module Update = {
         ...model,
         editors:
           CodeExercise.update_test_val_rep(
-            {eds: model.editors},
+            { eds: model.editors },
             test_num,
             dist,
           ).
@@ -284,7 +283,7 @@ module Update = {
         ...model,
         editors:
           CodeExercise.update_mut_test_rep(
-            {eds: model.editors},
+            { eds: model.editors },
             test_num,
             new_hints,
           ).
@@ -295,7 +294,7 @@ module Update = {
       {
         ...model,
         editors:
-          CodeExercise.update_syntax_rep({eds: model.editors}, new_hints).
+          CodeExercise.update_syntax_rep({ eds: model.editors }, new_hints).
             eds,
       }
       |> Updated.return(~history_label="Edit syntax hints")
@@ -304,7 +303,7 @@ module Update = {
         ...model,
         editors:
           CodeExercise.update_impl_grd_rep(
-            {eds: model.editors},
+            { eds: model.editors },
             test_num,
             new_hints,
           ).
@@ -315,7 +314,10 @@ module Update = {
       {
         ...model,
         editors:
-          CodeExercise.update_module_name({eds: model.editors}, module_name).
+          CodeExercise.update_module_name(
+            { eds: model.editors },
+            module_name,
+          ).
             eds,
       }
       |> Updated.return(~history_label="Rename exercise module")
@@ -419,18 +421,6 @@ module Update = {
           ),
       }
       |> Updated.return(~history_label="Reset exercise editor");
-    | ResetExercise =>
-      let new_editors =
-        CodeExercise.map(
-          model.spec,
-          Editor.Model.mk(~root=Exp),
-          Editor.Model.mk(~root=Exp),
-        );
-      {
-        ...model,
-        editors: new_editors,
-      }
-      |> Updated.return(~history_label="Reset exercise");
     | Instructor(action) => instructor_update(~settings, action, model)
     };
   };
@@ -459,7 +449,7 @@ module Update = {
       CodeExercise.map2_stitched(
         (
           pos,
-          {term, editor}: CodeExercise.TermItem.t,
+          { term, editor }: CodeExercise.TermItem.t,
           cell: CellEditor.Model.t,
         ) =>
           {
@@ -596,7 +586,7 @@ module Update = {
 
 module Selection = {
   open Cursor;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Cell(CodeExercise.pos, CellEditor.Selection.t)
     | TextBox;
@@ -735,6 +725,7 @@ module View = {
               },
             ~inject=a => inject(Editor(this_pos, a)),
             ~result_kind=result_kind(),
+            ~lines=true,
             ~caption=
               switch (this_pos) {
               | HiddenBugs(n) =>
@@ -746,7 +737,6 @@ module View = {
                 )
               | _ => CellCommon.caption(caption, ~rest=?subcaption)
               },
-            ~lines=true,
             cell,
           ),
         ]
@@ -818,16 +808,13 @@ module View = {
             Some(correct_impl_trailing_hole_ctx),
             Some(prelude_trailing_hole_ctx),
           ) =>
+          /* The implementation comes after the prelude. */
           let specific_ctx =
-            Language.Ctx.subtract_prefix(
+            Language.Ctx.added_bindings(
               correct_impl_trailing_hole_ctx,
               prelude_trailing_hole_ctx,
             );
-          switch (specific_ctx) {
-          | None => Node.div([text("No context available")]) // TODO show exercise configuration error
-          | Some(specific_ctx) =>
-            ContextInspector.ctx_view(~globals, specific_ctx)
-          };
+          ContextInspector.ctx_view(~globals, specific_ctx);
         };
       };
       CellCommon.simple_cell_view([

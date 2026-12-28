@@ -105,28 +105,12 @@ let targets = (z: Zipper.t): list((Token.t, Point.t)) => {
 /* Error-tolerant perform: a failed action makes the mutation
    inapplicable rather than failing the suite */
 let perform_soft = (z: Zipper.t, acts: list(Action.t)): option(Zipper.t) => {
-  let step = (z: Zipper.t, a: Action.t) => {
-    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-    let statics =
-      CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
-    switch (
-      Perform.go(
-        ~settings,
-        ~statics,
-        ~syntax=CachedSyntax.init(z),
-        a,
-        {
-          zipper: z,
-          col_target: None,
-        },
-        ~root=Sort.Exp,
-      )
-    ) {
+  let step = (z: Zipper.t, a: Action.t) =>
+    switch (Test_Editing.perform_one(~settings, a, z)) {
     | Ok(z) => Some(z)
     | Error(_) => None
     | exception _ => None
     };
-  };
   List.fold_left(
     ~f=(z, a) => Option.bind(z, ~f=z => step(z, a)),
     ~init=Some(z),
@@ -407,10 +391,9 @@ let entries_of =
   |> List.concat_map(~f=(i: CanonicalCompletion.insertion) =>
        i.delimiters
        |> List.filter_map(~f=(d: CanonicalCompletion.delimiter_info) =>
-            switch (d.of_shard) {
-            | Some((tid, _)) => Some((i.adjacent_id, i.side, d.text, tid))
-            | None => None
-            }
+            Option.map(d.of_shard, ~f=((tid, _)) =>
+              (i.adjacent_id, i.side, d.text, tid)
+            )
           )
      );
 
@@ -523,41 +506,25 @@ let run_accept = (name: string, text: string): accept_outcome => {
               let order =
                 entries
                 |> List.map(~f=((_, _, _, tid)) => tid)
-                |> List.fold_left(
-                     ~f=
-                       (seen, t) =>
-                         List.mem(seen, t, ~equal=Id.equal)
-                           ? seen : seen @ [t],
-                     ~init=[],
-                   )
+                |> ListUtil.dedup_f(Id.equal)
                 |> List.rev;
               let final =
                 List.fold_left(
                   ~f=
                     (zo, tid) =>
-                      switch (zo) {
-                      | None => None
-                      | Some(z) =>
-                        switch (
-                          perform_soft(
-                            z,
-                            [Action.ApplyCompletion(One(tid))],
-                          )
-                        ) {
-                        | Some(z2) => Some(z2)
-                        | None => Some(z) /* already discharged en route */
-                        }
-                      },
+                      Option.map(zo, ~f=z =>
+                        perform_soft(z, [Action.ApplyCompletion(One(tid))])
+                        /* already discharged en route */
+                        |> Option.value(~default=z)
+                      ),
                   ~init=Some(z'),
                   order,
                 );
               let converged =
-                switch (final) {
-                | Some(zf) =>
+                Option.exists(final, ~f=zf =>
                   tokens(Zipper.unselect_and_zip(~erase_buffer=true, zf))
                   == joint
-                | None => false
-                };
+                );
               if (!converged) {
                 print_endline(
                   Printf.sprintf(

@@ -311,10 +311,10 @@ let let_float_exp =
   expandable_id: Some((Piece.id(p), [pat("FloatLit")])),
   explanation:
     sprintf(
-      "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is `%f`. The [*definition*](%s) can't be referenced in the [*body*](%s).",
+      "The only value for the [*definition*](%s) that matches the [*pattern*](%s) is `%s`. The [*definition*](%s) can't be referenced in the [*body*](%s).",
       Id.to_string(def_id),
       Id.to_string(pat_id),
-      f,
+      Language.Atom.to_literal(Float(f)),
       Id.to_string(def_id),
       Id.to_string(body_id),
     ),
@@ -428,8 +428,7 @@ let let_listlit_exp = (~def_id: Id.t, ~pat_id: Id.t, ~n: int): form => {
   id: let_listlit_exp_id,
   syntactic_form: let_listlit_exp_form,
   colorings: let_listlit_exp_coloring_ids(~pat_id, ~def_id),
-  expandable_id:
-    Some((Piece.id(p), [pat("p1"), comma_pat(), pat("…")])),
+  expandable_id: Some((Piece.id(p), [pat("p1"), comma_pat(), pat("…")])),
   explanation:
     sprintf(
       "The only values for the [*definition*](%s) that match the [*pattern*](%s) are lists with %d-elements, where each element matches the corresponding element pattern.",

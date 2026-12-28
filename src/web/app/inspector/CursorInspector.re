@@ -1,7 +1,6 @@
 open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;
-open Util;
 open Language;
 open Poly;
 
@@ -10,29 +9,145 @@ let warnc = "warning";
 let okc = "ok";
 let div_err = div(~attrs=[clss(["status", errc])]);
 let div_ok = div(~attrs=[clss(["status", okc])]);
-let div_warn = div(~attrs=[clss(["status", warnc])]);
 /* Unmarked, but what is written does not fit what is expected: the error is
    marked further down. */
 let div_ok_or_neutral = (ok: Message.ok_common) =>
   switch (ok) {
   | Ana(Inconsistent(_)) => div(~attrs=[clss(["status", "neutral"])])
   | Syn(_)
-  | Ana(Consistent(_) | InternallyInconsistent(_)) => div_ok
+  | Ana(Consistent(_)) => div_ok
   };
-let code_box_container = x =>
-  div(~attrs=[clss(["code-box-container"])], [x]);
+let code_box_container = x => div_c("code-box-container", [x]);
 /* When true, prefixes type displays with ":" (e.g. ": Int").
    Appropriate in the cursor inspector but not in the error sidebar. */
 let colon_prefix = show_type_colon => show_type_colon ? [text(":")] : [];
 
-let code = (code: string): Node.t =>
-  div(~attrs=[clss(["code"])], [text(code)]);
+let code = (code: string): Node.t => div_c("code", [text(code)]);
+
+/* An inline code name wearing its sort's token color (editor.css's
+   `.code .token.<Sort>`), also inside error messages. */
+let token_view = (cls: string, name: string): Node.t =>
+  span(
+    ~attrs=[clss(["code", "code-name"])],
+    [span(~attrs=[clss(["token", cls])], [text(name)])],
+  );
 
 let label_view = (label: string): Node.t =>
-  div(
-    ~attrs=[clss(["code"])],
-    [text(Haz3lcore.Token.quote_label_when_necessary(label))],
-  );
+  token_view("Label", Haz3lcore.Token.quote_label_when_necessary(label));
+
+let member_view = (name: string): Node.t =>
+  token_view("Mod", Haz3lcore.Token.quote_label_when_necessary(name));
+
+let name_list_view = (view: string => Node.t, names: list(string)): Node.t =>
+  span(List.intersperse(List.map(~f=view, names), ~sep=text(", ")));
+
+let label_list_view = (labels: list(string)): Node.t =>
+  name_list_view(label_view, labels);
+
+/* A type is a piece of the line of its own, as in any message: its `div` would
+   break a `span` around it. */
+let parts_view =
+    (~note_ctx=?, ~view_type: Typ.t => Node.t, parts: list(Message.part))
+    : list(Node.t) => {
+  let is_type: Message.part => bool =
+    fun
+    | Typ(_) => true
+    | Text(_)
+    | Label(_)
+    | Code(_) => false;
+  let part_view: Message.part => Node.t =
+    fun
+    | Text(s) => text(s)
+    | Label(l) => label_view(l)
+    /* Within the line, which code's own `div` would break. */
+    | Code(s) => span_c("code", [text(s)])
+    | Typ(ty) => view_type(ty);
+  parts
+  |> List.group(~break=(a, b) => is_type(a) || is_type(b))
+  |> List.map(
+       ~f=
+         fun
+         | [Message.Typ(_) as part] => part_view(part)
+         | parts => {
+             let attrs =
+               switch (note_ctx) {
+               | None => []
+               | Some(ctx) => [
+                   clss(["ci-note"]),
+                   Attr.title(
+                     Haz3lcore.ErrorPrint.string_of_parts(ctx, parts),
+                   ),
+                 ]
+               };
+             span(~attrs, List.map(parts, ~f=part_view));
+           },
+     );
+};
+
+let invalid_label_view =
+    (name: string, expected: list(string)): list(Node.t) =>
+  switch (expected) {
+  | [] => [
+      span([
+        text("Invalid label: "),
+        label_view(name),
+        text(". No labels were expected."),
+      ]),
+    ]
+  | _ => [
+      span([
+        text("Invalid label: "),
+        label_view(name),
+        text(" is not part of the expected labels: "),
+        label_list_view(expected),
+      ]),
+    ]
+  };
+
+let duplicate_label_view = (name: string): list(Node.t) => [
+  span([text("Duplicate label: "), label_view(name)]),
+];
+
+let introduced_labels_parts =
+    (~prefix: string, labels: list(LabeledTuple.label)): list(Node.t) =>
+  switch (labels) {
+  | [] => []
+  | [a] => [text(prefix ++ " automatically adding label "), label_view(a)]
+  | _ => [
+      text(prefix ++ " automatically adding labels "),
+      label_list_view(labels),
+    ]
+  };
+
+/* Why a projection finds no field of this name, given the names there are */
+let label_not_found_view =
+    (holder: Mark.label_holder, name: string, labels: list(string)): Node.t => {
+  let (name_view, field, found_in, none) =
+    switch (holder) {
+    | Tuple => (
+        label_view,
+        "Label ",
+        " not found in tuple's labels: ",
+        " not found: this tuple has no labels",
+      )
+    | Module => (
+        member_view,
+        "Member ",
+        " not found in the module's members: ",
+        " not found: this module has no members",
+      )
+    };
+  div_err([
+    span([
+      text(field),
+      name_view(name),
+      ...switch (labels) {
+         | [] => [text(none)]
+         | [_, ..._] => [text(found_in), name_list_view(name_view, labels)]
+         },
+    ]),
+  ]);
+};
 
 let cls_view = (ci: Info.t): Node.t => {
   let cls = ci |> Info.cls_of;
@@ -48,13 +163,15 @@ let cls_view = (ci: Info.t): Node.t => {
       }
     };
 
-  div(~attrs=[clss(["syntax-class"])], [text(cls_text)]);
+  div_c("syntax-class", [text(cls_text)]);
 };
 
 let ctx_toggle = (~globals: Globals.t): Node.t =>
   div(
     ~attrs=[
-      Attr.on_click(_ => globals.inject_global(Set(ContextInspector))),
+      Attr.on_click_js_of_ocaml(_ =>
+        globals.inject_global(Set(ContextInspector))
+      ),
       clss(
         ["gamma"] @ (globals.settings.context_inspector ? ["visible"] : []),
       ),
@@ -92,8 +209,8 @@ let term_view = (~globals: Globals.t, ~force_error=false, ci) => {
     ],
     [
       ctx_toggle(~globals),
-      div(~attrs=[clss(["term-tag"])], [text(sort_text)]),
-      div(~attrs=[clss(["divider"])], [text("/")]),
+      div_c("term-tag", [text(sort_text)]),
+      div_c("divider", [text("/")]),
       cls_view(ci),
     ],
   );
@@ -112,6 +229,8 @@ let code_view_settings: Haz3lcore.ExpToSegment.Settings.t = {
   show_unknown_as_hole: true,
   use_literal_lexemes: false,
   hole_tiles: false,
+  show_implicit_quantifiers: true,
+  cut_types: true,
   project_tables: false,
 };
 
@@ -122,16 +241,18 @@ let view_any = (~globals, any: Any.t) =>
 
 /* A type as it reads at the cursor among the types shown with it,
    [together] (by default just itself; see Typ.show_vars_in). Each type
-   variable the program binds is a link to where it is bound. */
+   variable the program binds is a link to where it is bound.
+   [~of_constructor]: for a constructor's own type
+   (CodeViewable.own_typ). */
 let view_type =
-    (~globals: Globals.t, ~ctx: Ctx.t, ~together=?, typ: Typ.t): Node.t => {
-  let tys = Option.value(together, ~default=[typ]);
-  let (segment, vars) =
-    Haz3lcore.TypToSegment.typ_to_segment_shown(
-      ~settings=code_view_settings,
-      ~show=Typ.show_vars_in(~ctx, tys),
-      typ,
-    );
+    (
+      ~globals: Globals.t,
+      ~ctx: Ctx.t,
+      ~together=?,
+      ~of_constructor=false,
+      typ: Typ.t,
+    )
+    : Node.t => {
   /* The click is the link's alone: a type is also shown inside things that
      are themselves clicked, such as a row of the problems sidebar. */
   let link = site => [
@@ -143,18 +264,16 @@ let view_type =
       ])
     ),
   ];
-  let after_tag = tag => [span_c("binder-tag", [text(tag)])];
-  let extras = (tile: Id.t): option(Code.extras) =>
-    switch (Id.Map.find(vars, tile)) {
-    | Some({site: None, tag: None, _})
-    | None => None
-    | Some({site, tag, _}) =>
-      Some({
-        attrs: Option.value_map(site, ~default=[], ~f=link),
-        after: Option.value_map(tag, ~default=[], ~f=after_tag),
-      })
-    };
-  CodeViewable.view_segment(~extras, ~globals, segment) |> code_box_container;
+  CodeViewable.view_typ(
+    ~globals,
+    ~settings=code_view_settings,
+    ~ctx,
+    ~together?,
+    ~link,
+    ~of_constructor,
+    typ,
+  )
+  |> code_box_container;
 };
 
 /* A name shown as type syntax that refers to no type variable in scope: a
@@ -165,6 +284,52 @@ let view_typ_name = (~globals, name: string): Node.t =>
   |> Typ.fresh
   |> CodeViewable.view_typ(~globals, ~settings=code_view_settings)
   |> code_box_container;
+
+/* What follows the types of a message where a label is at fault that they do
+   not show */
+let hidden_label_view =
+    (~globals: Globals.t, ~ctx, ~ana=?, tys: list(Typ.t)): list(Node.t) =>
+  LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys)
+  |> Option.value_map(~default=[], ~f=parts =>
+       parts_view(
+         ~view_type=view_type(~globals, ~ctx),
+         [Message.Text("; "), ...parts],
+       )
+     );
+
+/* What follows a message on a value that labels were added to. */
+let lifted_view =
+    (
+      ~view_type: Typ.t => Node.t,
+      ~lifted_ty: option(Typ.t),
+      ~introduced_labels: list(LabeledTuple.label),
+    )
+    : list(Node.t) =>
+  (
+    switch (lifted_ty) {
+    | None => []
+    | Some(lifted) => [text(" lifted to"), view_type(lifted)]
+    }
+  )
+  @ (
+    switch (introduced_labels) {
+    | [] => []
+    | [a] => [
+        span([text("after automatically added label "), label_view(a)]),
+      ]
+    | _ => [
+        span([
+          text("after automatically added labels "),
+          label_list_view(introduced_labels),
+        ]),
+      ]
+    }
+  );
+let for_label_view = (label: option(LabeledTuple.label)): list(Node.t) =>
+  switch (label) {
+  | None => []
+  | Some(l) => [span([text(" for label "), label_view(l)])]
+  };
 
 let core_mark_err_view =
     (
@@ -180,17 +345,25 @@ let core_mark_err_view =
     ) => {
   let view_type = view_type(~globals, ~ctx);
   let view_any = view_any(~globals);
-  let ana = Statics.ana_skip_explicit_nonlabel(ana);
-  let shape_mismatch = (~ana, ~syn) =>
-    LabeledTupleStaticsHelpers.shape_mismatch_message(ctx, ~ana, ~syn)
-    |> Option.map(~f=message => [text(message)]);
-  let expectation_view = (~ana: Typ.t, ~syn: Typ.t) =>
-    switch (shape_mismatch(~ana, ~syn), syn.term, ana.term) {
-    | (Some(message), _, _) => message
+  let shape_mismatch = (~written_size, ~ana, ~syn) =>
+    LabeledTupleStaticsHelpers.shape_mismatch_message(
+      ~written_size?,
+      ctx,
+      ~ana,
+      ~syn,
+    )
+    |> Option.map(~f=parts_view(~view_type));
+  let expectation_view =
+      (~written_size: option(int), ~ana: Typ.t, ~syn: Typ.t) =>
+    switch (shape_mismatch(~written_size, ~ana, ~syn), syn.term, ana.term) {
+    | (Some(message), _, _) =>
+      message @ lifted_view(~view_type, ~lifted_ty, ~introduced_labels)
     | (None, Label(syn_l), Label(an_label)) => [
-        code(syn_l),
-        text("but expected label"),
-        code(an_label),
+        span([
+          label_view(syn_l),
+          text(" but expected label "),
+          label_view(an_label),
+        ]),
       ]
     | (None, _, _) =>
       let together = [syn, ana, ...Option.to_list(lifted_ty)];
@@ -200,28 +373,12 @@ let core_mark_err_view =
         text("inconsistent with expected type"),
         view_type(~together, ana) |> code_box_container,
       ]
-      @ (
-        switch (lifted_ty) {
-        | None => []
-        | Some(lifted) => [
-            text(" lifted to"),
-            view_type(~together, lifted),
-          ]
-        }
-      )
-      @ (
-        switch (introduced_labels) {
-        | [] => []
-        | [a] => [text("after automatically added label "), code(a)]
-        | _ => [
-            text("after automatically added labels "),
-            ...ListUtil.join(
-                 text(","),
-                 List.map(~f=code, introduced_labels),
-               ),
-          ]
-        }
-      );
+      @ lifted_view(
+          ~view_type=view_type(~together),
+          ~lifted_ty,
+          ~introduced_labels,
+        )
+      @ hidden_label_view(~globals, ~ctx, ~ana, [syn]);
     };
   (
     switch (m) {
@@ -230,97 +387,58 @@ let core_mark_err_view =
       | BadInt => [text("Integer is too large or too small")]
       | Other => [text(sprintf("\"%s\" isn't a valid token", token))]
       }
-    | BadLabel(label) => [text("Malformed Label: "), view_any(label)]
+    | BadLabel(label) => [text("Malformed label: "), view_any(label)]
     | FreeConstructor(name) => [code(name), text("not found")]
+    | CtrPatMissingArg(name) => [
+        code(name),
+        text("needs an argument in a pattern"),
+      ]
 
     | InvalidLabel(name, expected_labels) =>
-      switch (expected_labels) {
-      | [] => [
-          text("Invalid label: "),
-          label_view(name),
-          text(". No labels were expected."),
-        ]
-      | _ => [
-          text("Invalid label: "),
-          label_view(name),
-          text(" is not part of the expected labels: "),
-          ...List.map(~f=code, expected_labels),
-        ]
-      }
+      invalid_label_view(name, expected_labels)
     | UnexpectedLabelSort(name) => [
-        text("Label "),
-        label_view(name),
-        text(" is here, but another sort is expected."),
+        span([
+          text("Label "),
+          label_view(name),
+          text(" is here, but another sort is expected."),
+        ]),
       ]
     | IsMulti => [text("Broken expression")]
 
-    | TupleLabelError({
-        malformed_labels,
-        duplicate_labels,
-        invalid_labels,
-        typ,
-      }) =>
-      switch (
-        malformed_labels,
-        duplicate_labels,
-        shape_mismatch(~ana, ~syn=typ),
-      ) {
-      | ([], [], Some(message)) => message
-      | _ =>
-        (
-          List.is_empty(malformed_labels)
-            ? []
-            : [
-              text("Malformed labels: "),
-              ...List.map(~f=view_any, malformed_labels),
-            ]
-        )
-        @ (
-          List.is_empty(duplicate_labels)
-            ? []
-            : [
-              text("Duplicate labels: "),
-              ...List.map(~f=code, duplicate_labels),
-            ]
-        )
-        @ (
-          List.is_empty(invalid_labels)
-            ? []
-            : [
-              text("Invalid labels: "),
-              ...List.map(~f=code, invalid_labels),
-            ]
-        )
-      }
     | DuplicateVar(name, _) => [text("Duplicate Variable:"), code(name)]
-    | DuplicateLabel(name, _) => [
-        text("Duplicate Label:"),
-        label_view(name),
-      ]
+    | DuplicateLabel(name, _) => duplicate_label_view(name)
     | CompareFun(ty) => [text("values cannot be compared:"), view_type(ty)]
-    | ExpectationMismatch({ana, syn}) => expectation_view(~ana, ~syn)
+    | ExpectationMismatch({ ana, syn, written_size }) =>
+      expectation_view(~written_size, ~ana, ~syn)
     | NoMeet(PolyEq, tys)
-    | NoMeet(_, tys) when ana.term == Unknown(SynSwitch) => [
+    | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
+      let tys = Typ.of_source(tys);
+      [
         text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-        ...ListUtil.join(
-             text(","),
-             {
-               let tys = Typ.of_source(tys);
-               List.map(~f=ty => view_type(~together=tys, ty), tys);
-             },
+        ...List.intersperse(
+             List.map(~f=ty => view_type(~together=tys, ty), tys),
+             ~sep=text(","),
            ),
       ]
+      @ hidden_label_view(~globals, ~ctx, tys);
     | NoMeet(wrap, _) =>
       let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
       switch (Typ.meet(ctx, ana, syn)) {
       | Some(_) => [text("Type error")]
       | None =>
         switch (ana.term, syn.term) {
-        | (Label(_), _) => [text("Malformed Label: "), view_any(Typ(syn))]
-        | _ => expectation_view(~ana, ~syn)
+        | (Label(_), _) => [
+            text("Malformed label: "),
+            view_any(Typ(Typ.as_shown(syn))),
+          ]
+        /* Only a label has a message of its own. The general one shows the
+           two types, whatever their forms. */
+        | _ => expectation_view(~written_size=None, ~ana, ~syn)
         }
       };
-    | ExplicitNonlabel => [text("Type error")]
+    | ExpectedSignatureName => [
+        text("Expected a variable name in a signature"),
+      ]
     | Free(_)
     | InexhaustiveMatch(_)
     | IsDeferral(_)
@@ -337,60 +455,55 @@ let core_mark_err_view =
     | BadTheorem(_)
     | Redundant
     | ExpectedConstructor
+    | ExpectedStringLiteral
     | TypFreeTypeVariable(_)
+    | TypVariableCalled(_)
+    | TypKindMismatch(_)
+    | TypParamApplyNonArrowKind(_)
+    | TypParamApplyArityMismatch(_)
+    | TypFunApplyArityMismatch(_)
     | TypDuplicateConstructor(_)
-    | TypDuplicateLabels(_, _)
     | TypWantTypeFoundAp
-    | TypWantLabel
     | TypWantProduct(_)
     | TypWantConstructorFoundType(_)
     | TypWantConstructorFoundAp
     | TypParseFailure
     | TPatShadowsType(_)
-    | TPatNotAVar(_) => [text("Type error")]
+    | TPatNotAVar(_)
+    | TPatParamNotAtAliasHead(_) => [text("Type error")]
     }
   )
-  @ (
-    switch (inferred_label) {
-    | None => []
-    | Some(l) => [text(" for label "), label_view(l)]
-    }
-  );
+  @ for_label_view(inferred_label);
 };
 
-let common_warn_view = (~globals, warning: Warning.list_item): list(Node.t) =>
-  switch (warning) {
-  | Pat(UnusedVar(name)) => [
-      text("Warning: Variable"),
-      code(name),
-      text("is unused."),
-    ]
-  | TPat(NonContractive(name)) => [
-      text("Warning: Type"),
-      view_typ_name(~globals, name),
-      text("is defined as itself."),
-    ]
-  | Typ(NonContractive(name)) => [
-      text("Warning: Recursive type"),
-      code("rec " ++ name),
-      text("is defined as itself."),
-    ]
-  };
+let warning_view = (~globals, ~in_sidebar, warnings) => {
+  /* Keep the tooltip and the styled line in the same words. */
+  let words = s => (s, text(s));
+  let literal = s => (s, code(s));
+  /* The sidebar's notes are sentences; the inspector's end without a stop. */
+  let stop = in_sidebar ? "." : "";
+  let note = (warning: Warning.list_item) =>
+    switch (warning) {
+    | Pat(UnusedVar(name)) =>
+      (in_sidebar ? [words("Warning: Variable")] : [])
+      @ [literal(name), words("is unused" ++ stop)]
+    | TPat(NonContractive(name)) => [
+        words(in_sidebar ? "Warning: Type" : "Type"),
+        (name, view_typ_name(~globals, name)),
+        words("is defined as itself" ++ stop),
+      ]
+    | Typ(NonContractive(name)) => [
+        words(in_sidebar ? "Warning: Recursive type" : "Recursive type"),
+        literal("rec " ++ name),
+        words("is defined as itself" ++ stop),
+      ]
+    };
+  let (labels, nodes) = List.concat_map(warnings, ~f=note) |> List.unzip;
+  let tooltip =
+    in_sidebar ? [] : [Attr.title(String.concat(labels, ~sep=" "))];
+  div(~attrs=[clss(["status", warnc]), ...tooltip], nodes);
+};
 
-/* [warnings] when there are any and warnings are displayed, else [ok]. */
-let warn_or_ok_view =
-    (
-      ~globals: Globals.t,
-      ~ok_div=div_ok,
-      warnings: list(Warning.list_item),
-      ok: list(Node.t),
-    )
-    : Node.t =>
-  switch (warnings) {
-  | [_, ..._] when globals.settings.core.display_warnings =>
-    div_warn(List.concat_map(warnings, ~f=common_warn_view(~globals)))
-  | _ => ok_div(ok)
-  };
 let common_ok_view =
     (
       ~globals,
@@ -400,137 +513,147 @@ let common_ok_view =
       ~introduced_labels: list(LabeledTuple.label),
       ~lifted_ty: option(Typ.t),
       ~inferred_label: option(LabeledTuple.label),
-      ~label_sort: bool,
+      ~unsaid: option(Typ.t),
       cls: Cls.t,
       ok: Message.ok_common,
     ) => {
   let view_type = view_type(~globals, ~ctx);
+  /* A constructor whose type arguments nothing says reads as declared, and
+     not at the unknown ones it is used at. */
+  let view_syn = (~together=?, syn) =>
+    view_type(
+      ~together?,
+      ~of_constructor=Option.is_some(unsaid),
+      Option.value(unsaid, ~default=syn),
+    );
+  let is_unknown = ty => Typ.is_unknown(Typ.strip_wrappers(ty));
+  let is_label = (ty: Typ.t) =>
+    switch (ty.term) {
+    | Label(_) => true
+    /* No other form is a label. */
+    | _ => false
+    };
   (
     switch (cls, ok) {
-    | (Pat(EmptyHole), _) when label_sort => []
-    | (Exp(EmptyHole), _) when label_sort => []
-    | (Pat(ExplicitNonlabel), _) when label_sort => [
-        text("Explicitly unlabeled entry"),
-      ]
-    | (Exp(ExplicitNonlabel), _) when label_sort => [
-        text("Explicitly unlabeled entry"),
-      ]
     | (Exp(MultiHole) | Pat(MultiHole), _) => [
         text("Expecting operator or delimiter"),
       ]
     | (Exp(EmptyHole), Syn(_)) => [text("Fillable by any expression")]
     | (Pat(EmptyHole), Syn(_)) => [text("Fillable by any pattern")]
-    | (Exp(EmptyHole), Ana(Consistent({ana, _}))) => [
+    | (Exp(EmptyHole), Ana(Consistent({ ana, _ }))) => [
         text("Fillable by any expression of type"),
         view_type(ana),
       ]
-    | (Pat(EmptyHole), Ana(Consistent({ana, _}))) => [
+    | (Pat(EmptyHole), Ana(Consistent({ ana, _ }))) => [
         text("Fillable by any pattern of type"),
         view_type(ana),
       ]
     | (_, Syn(syn)) =>
       switch (syn.term) {
       | Label(l) => [label_view(l)]
-      | _ => colon_prefix(show_type_colon) @ [view_type(syn)]
+      | _ => colon_prefix(show_type_colon) @ [view_syn(syn)]
       }
-    | (Pat(Var) | Pat(Wild) | Pat(ApFunc), Ana(Consistent({ana, _}))) =>
+    | (Pat(Var) | Pat(Wild) | Pat(ApFunc), Ana(Consistent({ ana, _ }))) =>
       /* Pat(ApFunc) is only produced by the `let f(args) = ...` function
          sugar (see FunctionSugar.re), where it denotes the function binder
          as a whole. Render it the same way as a plain variable binder. */
       colon_prefix(show_type_colon) @ [view_type(ana)]
-    | (_, Ana(Consistent({ana, syn, _})))
+    /* A pattern mentions an expected type only where there is one, which `?` is
+       not, and it is another than what is written: a declaration, as `x : Int`,
+       has none but its own. A label that is added is a difference. */
+    | (Pat(_), Ana(Consistent({ ana, syn, _ })))
+        when
+          !is_label(syn)
+          && (
+            is_unknown(ana)
+            || Equality.semantic.typ(ana, syn)
+            && Option.is_none(lifted_ty)
+            && List.is_empty(introduced_labels)
+            && !reordered
+          ) =>
+      colon_prefix(show_type_colon) @ [view_syn(syn)]
+    /* That a function, or what takes types, is expected where one is applied
+       says nothing about one that fits. */
+    | (_, Ana(Consistent({ ana, syn, _ }))) when Typ.is_syn_plus(ana) =>
+      colon_prefix(show_type_colon) @ [view_syn(syn)]
+    | (_, Ana(Consistent({ ana, syn, _ })))
         when Equality.semantic.typ(ana, syn) =>
       switch (syn.term) {
-      | Label(l) => [label_view(l), text(" is a valid label")]
+      | Label(l) => [span([label_view(l), text(" is a valid label")])]
       | _ =>
+        let together = [syn, ...Option.to_list(lifted_ty)];
         colon_prefix(show_type_colon)
-        @ [view_type(syn)]
-        @ [text("equals expected type")]
+        @ [view_type(~together, syn)]
         @ (
           switch (lifted_ty) {
-          | None => []
-          | Some(lifted) => [text(" lifted to"), view_type(lifted)]
-          }
-        )
-        @ (
-          switch (introduced_labels) {
-          | [] => []
-          | [a] => [text("by automatically adding label "), label_view(a)]
-          | _ => [
-              text("by automatically adding labels "),
-              ...ListUtil.join(
-                   text(","),
-                   List.map(~f=label_view, introduced_labels),
-                 ),
+          | None => [
+              span(
+                [text("equals expected type")]
+                @ introduced_labels_parts(~prefix=" by", introduced_labels)
+                @ (reordered ? [text(" after reordering by labels")] : []),
+              ),
             ]
+          | Some(lifted) =>
+            let tail =
+              introduced_labels_parts(~prefix="by", introduced_labels)
+              @ (reordered ? [text(" after reordering by labels")] : []);
+            [
+              text("equals expected type lifted to"),
+              view_type(~together, lifted),
+            ]
+            @ (List.is_empty(tail) ? [] : [span(tail)]);
           }
-        )
-        @ (
-          switch (reordered) {
-          | false => []
-          | true => [text(" after reordering by labels ")]
-          }
-        )
+        );
       }
-    | (_, Ana(Consistent({ana, syn, _}))) =>
+    | (_, Ana(Consistent({ ana, syn, _ }))) =>
+      let together = [
+        Option.value(unsaid, ~default=syn),
+        ana,
+        ...Option.to_list(lifted_ty),
+      ];
+      let tail =
+        introduced_labels_parts(~prefix="by", introduced_labels)
+        @ (reordered ? [text(" after reordering by labels")] : []);
       (
         switch (syn.term) {
-        | Label(l) => [code(l), text(" is a valid label")]
+        | Label(l) => [span([label_view(l), text(" is a valid label")])]
         | _ =>
           colon_prefix(show_type_colon)
-          @ [view_type(syn), text("consistent with expected type")]
-        }
-      )
-      @ [view_type(ana)]
-      @ (
-        switch (lifted_ty) {
-        | None => []
-        | Some(lifted) => [text(" lifted to"), view_type(lifted)]
-        }
-      )
-      @ (
-        switch (introduced_labels) {
-        | [] => []
-        | [a] => [text("by automatically adding label "), label_view(a)]
-        | _ => [
-            text("by automatically adding labels "),
-            ...ListUtil.join(
-                 text(","),
-                 List.map(~f=label_view, introduced_labels),
-               ),
+          @ [
+            view_syn(~together, syn),
+            text("consistent with expected type"),
           ]
         }
       )
+      @ [view_type(~together, ana)]
       @ (
-        switch (reordered) {
-        | false => []
-        | true => [text(" after reordering by labels ")]
+        switch (lifted_ty) {
+        | None => []
+        | Some(lifted) => [
+            text(" lifted to"),
+            view_type(~together, lifted),
+          ]
         }
       )
-    | (_, Ana(Inconsistent({ana, syn}))) =>
+      @ (List.is_empty(tail) ? [] : [span(tail)]);
+    | (_, Ana(Inconsistent({ ana, syn }))) =>
+      let together = [syn, ana, ...Option.to_list(lifted_ty)];
       colon_prefix(show_type_colon)
       @ [
-        view_type(~together=[syn, ana], syn),
+        view_type(~together, syn),
         text("inconsistent with expected type"),
-        view_type(~together=[syn, ana], ana),
+        view_type(~together, ana),
       ]
-    | (_, Ana(InternallyInconsistent({ana, nomeet: tys}))) =>
-      [
-        text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-        ...ListUtil.join(
-             text(","),
-             List.map(~f=ty => view_type(~together=tys, ty), tys),
-           ),
-      ]
-      @ [text("but consistent with expected"), view_type(ana)]
+      @ lifted_view(
+          ~view_type=view_type(~together),
+          ~lifted_ty,
+          ~introduced_labels,
+        )
+      @ (reordered ? [text(" after reordering by labels")] : [])
+      @ hidden_label_view(~globals, ~ctx, ~ana, [syn]);
     }
   )
-  @ (
-    switch (inferred_label) {
-    | None => []
-    | Some(l) => [text(" for label "), label_view(l)]
-    }
-  );
+  @ for_label_view(inferred_label);
 };
 
 let underdetermined_typ_view =
@@ -539,15 +662,20 @@ let underdetermined_typ_view =
   switch (underdetermined) {
   | ProdExtensionUnderdetermined(tys) => [
       text("Cannot determine type of product extension with argument types:"),
-      ...ListUtil.join(text(","), List.map(~f=view_type, tys)),
+      ...List.intersperse(
+           List.map(~f=ty => view_type(~together=tys, ty), tys),
+           ~sep=text(","),
+         ),
     ]
   | ProdProjectionMissingLabel(label, labels) => [
-      text("Cannot project label "),
-      label_view(label),
-      text(". Valid labels are: "),
-      ...List.map(~f=code, labels),
+      span([
+        text("Cannot project label "),
+        label_view(label),
+        text(". Valid labels are: "),
+        label_list_view(labels),
+      ]),
     ]
-  | ProdProjectionBadArgs({product, label}) =>
+  | ProdProjectionBadArgs({ product, label }) =>
     let product_error =
       switch (product) {
       | Some(ty) => [
@@ -559,36 +687,48 @@ let underdetermined_typ_view =
       };
     let label_error =
       switch (label) {
-      | Some(ty) => [
-          text("label"),
-          view_type(ty),
-          text("is not a valid label: "),
+      | Some({ term: Invalid(token), _ }) => [
+          code(token),
+          text("is not a valid label"),
         ]
+      | Some({ term: EmptyHole, _ }) => [text("the label is missing")]
+      | Some({ term: MultiHole(_), _ }) => [
+          text("the label is not a single name"),
+        ]
+      | Some({ term: ExplicitNonlabel, _ }) => [
+          code("_"),
+          text("names no entry"),
+        ]
+      | Some({ term: Label(_), _ }) => []
       | None => []
       };
 
     [text("Cannot determine projected type because ")]
     @ (
-      ListUtil.join(
-        [text(" and ")],
+      List.intersperse(
         [product_error, label_error] |> List.filter(~f=x => x != []),
+        ~sep=[text(" and ")],
       )
       |> List.concat
     );
   };
 };
 
-let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
+let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
+  let { ctx, cls, _ }: Info.typ = info;
   let view_type = view_type(~globals, ~ctx);
   switch (ok) {
-  | EmptyLabel => []
+  | Default => []
   | Type(_) when cls == Typ(EmptyHole) => [text("Fillable by any type")]
   | Type(ty) =>
     [view_type(ty)]
     @ (
       switch (cls) {
       | Typ(Label) => []
-      | _ => [text("is a type")]
+      | _ =>
+        let is_variable =
+          Typ.var_of(ty) |> Option.exists(~f=Info.is_type_variable(info));
+        [text(is_variable ? "is a type variable" : "is a type")];
       }
     )
 
@@ -597,14 +737,20 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
       text("is equal to"),
       view_type(ty_lookup),
     ]
-  | WHNormalizedTo({unnormalized, whnormalized}) => [
+  | WHNormalizedTo({ unnormalized, whnormalized }) => [
       view_type(unnormalized),
       text("is equal to"),
       view_type(whnormalized),
     ]
+  | Kind(kind) => [text("has kind "), code(TypKind.to_string(kind))]
+  | TypeFunction(ty, kind) => [
+      view_type(ty),
+      text("is a type function of kind "),
+      code(TypKind.to_string(kind)),
+    ]
   | Variant(name, sum_ty) => [
       view_typ_name(~globals, name),
-      text("is a sum type constuctor of type"),
+      text("is a sum type constructor of type"),
       view_type(sum_ty),
     ]
   | TypeUnderdetermined(underdetermined) =>
@@ -615,37 +761,84 @@ let typ_ok_view = (~globals, ~ctx: Ctx.t, cls: Cls.t, ok: Message.ok_typ) => {
 let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   let view_type = view_type(~globals, ~ctx);
   switch (m) {
+  /* Here the name means no variable: view_type would prime it, to tell it from
+     the one that a `typfun` calls otherwise or leaves out. */
   | TypFreeTypeVariable(name) => [
-      view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
-      text("not found"),
+      view_typ_name(~globals, name),
+      ...ImplicitQuantification.is_left_out(ctx, name)
+           ? [
+             text("not found; write "),
+             code("typfun " ++ name ++ " -> ..."),
+             text(" to bind it"),
+           ]
+           : [text("not found")],
+    ]
+  /* [called] is the variable of the `typfun` that calls [name] so. Of those
+     bound since, that is the first: another can have its name further in. */
+  | TypVariableCalled({ name, called }) => [
+      view_typ_name(~globals, name),
+      text("is called"),
+      {
+        let written = TyVar.of_written(called);
+        let is_called = (entry: Ctx.entry) =>
+          switch (entry) {
+          | TVarEntry({ in_term, kind: Called(_), _ }) =>
+            TyVar.equal(in_term, TyVar.of_written(name))
+          | TVarEntry({ kind: Singleton(_) | Abstract, _ })
+          | VarEntry(_)
+          | ConstructorEntry(_)
+          | LivelitEntry(_) => false
+          };
+        let meant =
+          List.take_while(ctx.entries, ~f=entry => !is_called(entry))
+          |> List.rev
+          |> List.find_map(~f=(entry: Ctx.entry) =>
+               switch (entry) {
+               | TVarEntry({ name, in_term, kind: Abstract, _ })
+                   when TyVar.equal(in_term, written) =>
+                 Some(name)
+               | TVarEntry(_)
+               | VarEntry(_)
+               | ConstructorEntry(_)
+               | LivelitEntry(_) => None
+               }
+             );
+        view_type(Var(Option.value(meant, ~default=written)) |> Typ.fresh);
+      },
+      text("in this definition"),
     ]
   | BadToken(token) => [code(token), text("not a type or type operator")]
+  | TypKindMismatch({ expected: Type, actual: Arrow(_) as actual }) => [
+      text("Expected a type, found a type function of kind "),
+      code(TypKind.to_string(actual)),
+      text("; apply it to type arguments, e.g. "),
+      code(TypKind.example_application(~name="T", actual)),
+    ]
+  | TypKindMismatch({ expected, actual }) => [
+      text("Expected kind "),
+      code(TypKind.to_string(expected)),
+      text(", found "),
+      code(TypKind.to_string(actual)),
+    ]
+  | TypParamApplyNonArrowKind(_) => [
+      text("Only type functions take type arguments"),
+    ]
+  | TypParamApplyArityMismatch({ callee, expected, actual, _ }) => [
+      code(Typ.pretty_print(callee)),
+      text(" expects "),
+      code(string_of_int(expected)),
+      text(" argument" ++ (expected == 1 ? "" : "s") ++ ", got "),
+      code(string_of_int(actual)),
+    ]
+  | TypFunApplyArityMismatch({ expected, actual }) => [
+      text("The polymorphic value takes "),
+      code(string_of_int(expected)),
+      text(" type argument" ++ (expected == 1 ? "" : "s") ++ ", got "),
+      code(string_of_int(actual)),
+    ]
   | TypWantConstructorFoundAp
   | TypWantConstructorFoundType(_) => [text("Expected a constructor")]
   | TypWantTypeFoundAp => [text("Must be part of a sum type")]
-  | TypWantLabel => [text("Expect a valid label")]
-  | InvalidLabel(name, expected_labels) =>
-    switch (expected_labels) {
-    | [] => [
-        text("Member "),
-        label_view(name),
-        text(" not found — no members available"),
-      ]
-    | _ => [
-        text("Member "),
-        label_view(name),
-        text(" not found. Available: "),
-        text(String.concat(~sep=", ", expected_labels)),
-      ]
-    }
-  | TypDuplicateLabels(labels, _) => [
-      text("Duplicate labels within tuple: "),
-      ...List.map(~f=label_view, labels),
-    ]
-  | DuplicateLabel(name, _) => [
-      text("Duplicate Label: "),
-      label_view(name),
-    ]
   | TypDuplicateConstructor(name) => [
       view_typ_name(~globals, name),
       text("already used in this sum"),
@@ -655,24 +848,122 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
       text("Expected a tuple type, found type"),
       view_type(ty),
     ]
-  | _ => [text("Type error")]
+  | BadLabel(label) => [
+      text("Malformed label: "),
+      view_any(~globals, label),
+    ]
+  | ExpectationMismatch({ ana, syn, written_size }) =>
+    switch (
+      LabeledTupleStaticsHelpers.shape_mismatch_message(
+        ~written_size?,
+        ctx,
+        ~ana,
+        ~syn,
+      )
+    ) {
+    | Some(parts) => parts_view(~view_type, parts)
+    | None =>
+      [
+        view_type(~together=[syn, ana], syn),
+        text("inconsistent with expected type"),
+        view_type(~together=[syn, ana], ana),
+      ]
+      @ hidden_label_view(~globals, ~ctx, ~ana, [syn])
+    }
+  /* Not marks statics puts on a type. The marks on a label in it are on the
+     label's own node. */
+  | InvalidLabel(_)
+  | DuplicateLabel(_)
+  | BuiltinError(_)
+  | Free(_)
+  | IsBadPartialAp(_)
+  | InexhaustiveMatch(_)
+  | InvalidUseMode(_)
+  | BadTrivAp(_)
+  | DotOperatorRequiresTuple
+  | TupleExtensionRequiresTuples
+  | LabelNotFound(_)
+  | BadOperator(_)
+  | BadLivelitModel(_)
+  | BadTheorem(_)
+  | IsLivelitName(_)
+  | UnexpectedLabelSort(_)
+  | TPatShadowsType(_)
+  | TPatNotAVar(_)
+  | TPatParamNotAtAliasHead(_)
+  | IsDeferral(_)
+  | FreeConstructor(_)
+  | CtrPatMissingArg(_)
+  | CompareFun(_)
+  | NoMeet(_)
+  | Redundant
+  | ExpectedConstructor
+  | ExpectedSignatureName
+  | ExpectedStringLiteral
+  | IsMulti
+  | DuplicateVar(_) => [text("Type error")]
   };
 };
 
 let rec automatic_inserted_labels_exp =
         (info: option(Info.exp)): list(string) =>
   switch (Option.bind(info, ~f=i => i.label_inference)) {
-  | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
-  | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+  | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels
+  | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
     [label] @ automatic_inserted_labels_exp(Some(pre_labeled_info))
   | _ => []
   };
 
+/* The type of the tuple that a value is lifted into, given the info of the value
+   as written. [m]: for the message on this mark. */
+let lifted_ty_exp = (~m: option(Mark.t)=?, info: Info.exp): option(Typ.t) => {
+  let rec labels = (info: Info.exp) =>
+    switch (info.label_inference) {
+    | Some(SingletonLabelInference({ label, pre_labeled_info })) => [
+        label,
+        ...labels(pre_labeled_info),
+      ]
+    /* A tuple's own entries have these. */
+    | Some(MultiLabelInference(_))
+    | None => []
+    };
+  let rec has = (labels, ty: Typ.t) =>
+    switch (labels, Typ.term_of(Typ.strip_wrappers(ty))) {
+    | ([], _) => true
+    | ([label, ...labels], Prod([Labeled(_, { term: Label(l), _ }, ty)])) =>
+      String.equal(l, label) && has(labels, ty)
+    | ([_, ..._], _) => false
+    };
+  let lift = (labels, ty) =>
+    List.fold_right(labels, ~init=ty, ~f=(label, ty) =>
+      Prod([Typ.labeled_entry(label, ty)]) |> Typ.temp
+    );
+  /* An implicit `typfun` can be around the lifted value. Its type has the labels,
+     and a mark in it says what is expected there. */
+  switch (
+    labels(info),
+    ImplicitQuantification.split_implicit_poly(info.ana),
+  ) {
+  | ([], _) => None
+  | (labels, Some((_, body))) when has(labels, body) =>
+    Some(
+      switch (m) {
+      | Some(ExpectationMismatch({ ana, _ }) as m)
+          when !phys_equal(Info.ctx_of_mark(info, m), info.typ_ctx) =>
+        lift(labels, ana)
+      | Some(_) => info.ana
+      | None => Statics.refined_by_ana(info)
+      },
+    )
+  | (labels, _) => Some(lift(labels, Statics.refined_by_ana(info)))
+  };
+};
+
 let rec automatic_inserted_labels_pat =
         (info: option(Info.pat)): list(string) =>
   switch (Option.bind(info, ~f=i => i.label_inference)) {
-  | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
-  | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+  | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels
+  | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
     [label] @ automatic_inserted_labels_pat(Some(pre_labeled_info))
   | _ => []
   };
@@ -681,48 +972,89 @@ let exp_mark_err_view =
     (~globals, ~show_type_colon=true, cls: Cls.t, m: Mark.t, info: Info.exp) => {
   let introduced_labels =
     switch (info.label_inference) {
-    | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
-    | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+    | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels
+    | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
       [label] @ automatic_inserted_labels_exp(Some(pre_labeled_info))
     | _ => []
     };
-  let lifted_ty =
-    switch (info.label_inference) {
-    | Some(SingletonLabelInference(_)) => Some(Statics.refined_by_ana(info))
-    | _ => None
-    };
+  let ctx = Info.ctx_of_mark(info, m);
+  let lifted_ty = lifted_ty_exp(~m, info);
   let inferred_label = info.inferred_label;
-  let view_type = view_type(~globals, ~ctx=info.ctx);
+  let view_type = view_type(~globals, ~ctx);
   let view_any = view_any(~globals);
-  let ctx = info.ctx;
   let ana = info.ana;
-  let common_from_core = () =>
-    div_err(
-      core_mark_err_view(
-        ~globals,
-        ~show_type_colon,
-        ~introduced_labels,
-        ~lifted_ty,
-        ~inferred_label,
-        ~ctx,
-        ~ana,
-        cls,
-        m,
-      ),
+  let from_core = () =>
+    core_mark_err_view(
+      ~globals,
+      ~show_type_colon,
+      ~introduced_labels,
+      ~lifted_ty,
+      ~inferred_label,
+      ~ctx,
+      ~ana,
+      cls,
+      m,
     );
+  let common_from_core = () => div_err(from_core());
   switch (m) {
+  | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) =>
+    div_err([
+      code("abs"),
+      text("not found; for integer absolute value, use"),
+      code("abs_int"),
+    ])
   | Free(name) => div_err([code(name), text("not found")])
   | InexhaustiveMatch(_, inner_marks, example) =>
     let cls_str = Cls.show(cls);
     let additional =
-      switch (
-        Mark.highest(inner_marks),
-        Statics.ana_skip_explicit_nonlabel(ana).term,
-      ) {
-      | (Some(NoMeet(PolyEq, tys)), _) => Some(Typ.of_source(tys))
-      | (Some(NoMeet(_, tys)), Unknown(SynSwitch)) =>
-        Some(Typ.of_source(tys))
-      | _ => None
+      switch (Mark.highest(inner_marks)) {
+      | Some(NoMeet(PolyEq, tys)) => Some(Typ.of_source(tys))
+      | Some(NoMeet(Id | List, tys)) =>
+        Typ.is_syn_switch(ana) ? Some(Typ.of_source(tys)) : None
+      | Some(
+          BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+          InvalidUseMode(_) |
+          BadTrivAp(_) |
+          DotOperatorRequiresTuple |
+          TupleExtensionRequiresTuples |
+          LabelNotFound(_) |
+          BadOperator(_) |
+          BadLivelitModel(_) |
+          BadTheorem(_) |
+          IsLivelitName(_) |
+          ExpectationMismatch(_) |
+          BadToken(_) |
+          BadLabel(_) |
+          InvalidLabel(_) |
+          UnexpectedLabelSort(_) |
+          TPatShadowsType(_) |
+          TPatNotAVar(_) |
+          TPatParamNotAtAliasHead(_) |
+          TypFreeTypeVariable(_) |
+          TypVariableCalled(_) |
+          TypKindMismatch(_) |
+          TypParamApplyNonArrowKind(_) |
+          TypParamApplyArityMismatch(_) |
+          TypFunApplyArityMismatch(_) |
+          TypDuplicateConstructor(_) |
+          TypWantTypeFoundAp |
+          TypWantProduct(_) |
+          TypWantConstructorFoundType(_) |
+          TypWantConstructorFoundAp |
+          TypParseFailure |
+          IsDeferral(_) |
+          FreeConstructor(_) |
+          CtrPatMissingArg(_) |
+          CompareFun(_) |
+          Redundant |
+          ExpectedConstructor |
+          ExpectedSignatureName |
+          ExpectedStringLiteral |
+          IsMulti |
+          DuplicateLabel(_) |
+          DuplicateVar(_),
+        )
+      | None => None
       };
     switch (additional) {
     | None =>
@@ -737,10 +1069,11 @@ let exp_mark_err_view =
       div_err([
         div_err([
           text(Cls.elements_noun(cls) ++ " have inconsistent types:"),
-          ...ListUtil.join(
-               text(","),
+          ...List.intersperse(
                List.map(~f=ty => view_type(~together=tys, ty), tys),
-             ),
+               ~sep=text(","),
+             )
+             @ hidden_label_view(~globals, ~ctx, tys),
         ])
         |> code_box_container,
         text(
@@ -751,15 +1084,15 @@ let exp_mark_err_view =
         view_any(example),
       ]);
     };
-  | IsDeferral(InAp) =>
+  | IsDeferral(InAp | InApNth(_)) =>
     div_err([
       text("(internal) deferral in application is not an error mark"),
     ])
-  | IsDeferral(_) =>
+  | IsDeferral(OutsideAp) =>
     div_err([text("Deferral must appear as a function argument")])
   | IsBadPartialAp(NoDeferredArgs) =>
     div_err([text("Expected at least one non-deferred argument")])
-  | IsBadPartialAp(ArityMismatch({expected, actual})) =>
+  | IsBadPartialAp(ArityMismatch({ expected, actual })) =>
     div_err([
       text(
         "Arity mismatch: expected "
@@ -775,8 +1108,10 @@ let exp_mark_err_view =
     switch (e) {
     | MissingLabels(labels) =>
       div_err([
-        text("Labels not present in tuple: "),
-        ...List.map(~f=label_view, labels),
+        span([
+          text("Labels not present in tuple: "),
+          label_list_view(labels),
+        ]),
       ])
     | ToLvsMissingLabelsOnTuple(_) =>
       div_err([
@@ -786,8 +1121,10 @@ let exp_mark_err_view =
       ])
     | ProjectLabelsMissingLabels(labels) =>
       div_err([
-        text("Projected tuple does not have the following labels: "),
-        ...List.map(~f=label_view, labels),
+        span([
+          text("Projected tuple does not have the following labels: "),
+          label_list_view(labels),
+        ]),
       ])
     | ArgumentMustBeTuple => div_err([text("Argument must be a tuple")])
     | AtLeast2Arguments =>
@@ -802,7 +1139,7 @@ let exp_mark_err_view =
         view_type(ty),
       ])
     }
-  | InvalidUseMode({bad_typ, _}) =>
+  | InvalidUseMode({ bad_typ, _ }) =>
     div_err([
       text("Cannot use type "),
       view_type(bad_typ) |> code_box_container,
@@ -819,7 +1156,8 @@ let exp_mark_err_view =
     div_err([text("Tuple extension requires tuple")])
   | DotOperatorRequiresTuple =>
     div_err([text("Requires tuple for first argument")])
-  | IsLivelitName({name, _}) =>
+  | ExpectedStringLiteral => div_err([text("Expected a string literal")])
+  | IsLivelitName({ name, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
     | None =>
       div_err([
@@ -831,13 +1169,8 @@ let exp_mark_err_view =
       div_err([text("(internal) livelit should not surface as error")])
     }
   | BadOperator(msg) => div_err([text("Invalid operator: "), text(msg)])
-  | LabelNotFound(name, labels) =>
-    div_err([
-      text("Label "),
-      label_view(name),
-      text(" not found in tuple's labels: "),
-      ...List.map(~f=label_view, labels),
-    ])
+  | LabelNotFound(holder, name, labels) =>
+    label_not_found_view(holder, name, labels)
   | BadLivelitModel(_) => div_err([text("Bad internal livelit model")])
   | BadTheorem(typ) =>
     div_err([
@@ -845,33 +1178,68 @@ let exp_mark_err_view =
       view_type(typ),
     ])
   | TypFreeTypeVariable(_)
+  | TypVariableCalled(_)
+  | TypKindMismatch(_)
+  | TypParamApplyNonArrowKind(_)
+  | TypParamApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
-  | TypDuplicateLabels(_, _)
   | TypWantTypeFoundAp
-  | TypWantLabel
   | TypWantProduct(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
   | TPatShadowsType(_)
-  | TPatNotAVar(_) =>
+  | TPatNotAVar(_)
+  | TPatParamNotAtAliasHead(_) =>
     div_err([text("(internal) typ/tpat mark on expression")])
+  | TypFunApplyArityMismatch({ expected, actual }) =>
+    div_err([
+      text("The polymorphic value takes "),
+      code(string_of_int(expected)),
+      text(" type argument" ++ (expected == 1 ? "" : "s") ++ ", got "),
+      code(string_of_int(actual)),
+    ])
   | Redundant
-  | ExpectedConstructor =>
+  | ExpectedConstructor
+  | ExpectedSignatureName
+  | CtrPatMissingArg(_) =>
     div_err([text("(internal) pattern-only mark on expression")])
   | FreeConstructor(_)
   | BadToken(_)
   | BadLabel(_)
-  | ExplicitNonlabel
   | UnexpectedLabelSort(_)
   | InvalidLabel(_, _)
-  | TupleLabelError(_)
   | IsMulti
   | DuplicateLabel(_, _)
   | DuplicateVar(_, _)
-  | ExpectationMismatch(_)
   | NoMeet(_)
   | CompareFun(_) => common_from_core()
+  | ExpectationMismatch({ ana, syn, _ }) =>
+    switch (
+      ImplicitQuantification.type_arguments_message(
+        ctx,
+        info.user_term,
+        /* A row of the problems sidebar, which has no colon, stands alone. */
+        ~with_subject=!show_type_colon,
+        ~ana,
+        ~syn,
+      )
+    ) {
+    | Some(parts) =>
+      let view_type =
+        view_type(~together=[syn, ...Option.to_list(lifted_ty)]);
+      div_err(
+        colon_prefix(show_type_colon)
+        @ parts_view(
+            ~note_ctx=?show_type_colon ? Some(ctx) : None,
+            ~view_type,
+            parts,
+          )
+        @ lifted_view(~view_type, ~lifted_ty, ~introduced_labels)
+        @ for_label_view(inferred_label),
+      );
+    | None => common_from_core()
+    }
   };
 };
 
@@ -885,22 +1253,26 @@ let exp_view =
     ) => {
   let introduced_labels =
     switch (info.label_inference) {
-    | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
-    | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+    | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels
+    | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
       [label] @ automatic_inserted_labels_exp(Some(pre_labeled_info))
     | _ => []
     };
   let reordered =
     switch (info.label_inference) {
-    | Some(MultiLabelInference({reordered, _})) => reordered
+    | Some(MultiLabelInference({ reordered, _ })) => reordered
     | _ => false
     };
-  let lifted_ty =
-    switch (info.label_inference) {
-    | Some(SingletonLabelInference(_)) => Some(Statics.refined_by_ana(info))
+  let lifted_ty = lifted_ty_exp(info);
+  let inferred_label = info.inferred_label;
+  let unsaid =
+    switch (cls, info.user_term.term) {
+    | (Exp(Constructor), Constructor(name, _)) =>
+      ConstructorStaticsHelpers.typ_if_unsaid(info.ctx, name, info.ana)
+    /* Only a constructor is used at type arguments without being applied to
+       them. A name written like one can be a module's: its class says so. */
     | _ => None
     };
-  let inferred_label = info.inferred_label;
   let marks = info.marks;
   switch (marks != []) {
   | false =>
@@ -909,13 +1281,13 @@ let exp_view =
       div_ok(
         common_ok_view(
           ~globals,
-          ~ctx=info.ctx,
+          ~ctx=info.typ_ctx,
           ~show_type_colon,
           ~lifted_ty,
           ~reordered,
           ~introduced_labels,
           ~inferred_label,
-          ~label_sort=info.label_sort,
+          ~unsaid,
           cls,
           Message.Syn(info.syn_ty),
         ),
@@ -923,20 +1295,20 @@ let exp_view =
     | Exp(AnaDeferralConsistent(ana)) =>
       div_ok([
         text("Expecting type"),
-        view_type(~globals, ~ctx=info.ctx, ana),
+        view_type(~globals, ~ctx=info.typ_ctx, ana),
       ])
     | Exp(Common(ok)) =>
       div_ok_or_neutral(
         ok,
         common_ok_view(
           ~globals,
-          ~ctx=info.ctx,
+          ~ctx=info.typ_ctx,
           ~show_type_colon,
           ~lifted_ty,
           ~reordered,
           ~introduced_labels,
           ~inferred_label,
-          ~label_sort=info.label_sort,
+          ~unsaid,
           cls,
           ok,
         ),
@@ -975,8 +1347,8 @@ let pat_marks_err_view =
   let inferred_label = info.inferred_label;
   let introduced_labels =
     switch (info.label_inference) {
-    | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
-    | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+    | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels
+    | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
       [label] @ automatic_inserted_labels_pat(Some(pre_labeled_info))
     | _ => []
     };
@@ -1041,10 +1413,18 @@ let pat_view =
     | _ => None
     };
   let inferred_label = info.inferred_label;
+  let unsaid =
+    switch (cls, info.user_term.term) {
+    | (Pat(Constructor), Constructor(name, _)) =>
+      ConstructorStaticsHelpers.typ_if_unsaid(info.ctx, name, info.ana)
+    /* Only a constructor is used at type arguments without being applied to
+       them. A name written like one can be a module's: its class says so. */
+    | _ => None
+    };
   let introduced_labels =
     switch (info.label_inference) {
-    | Some(MultiLabelInference({introduced_labels, _})) => introduced_labels
-    | Some(SingletonLabelInference({label, pre_labeled_info})) =>
+    | Some(MultiLabelInference({ introduced_labels, _ })) => introduced_labels
+    | Some(SingletonLabelInference({ label, pre_labeled_info })) =>
       [label] @ automatic_inserted_labels_pat(Some(pre_labeled_info))
     | _ => []
     };
@@ -1070,43 +1450,25 @@ let pat_view =
           ~lifted_ty,
           ~reordered=
             switch (info.label_inference) {
-            | Some(MultiLabelInference({reordered, _})) => reordered
+            | Some(MultiLabelInference({ reordered, _ })) => reordered
             | _ => false
             },
           ~introduced_labels,
           ~inferred_label,
-          ~label_sort=info.label_sort,
+          ~unsaid,
           cls,
           ok,
         );
-      warn_or_ok_view(
-        ~globals,
-        ~ok_div=div_ok_or_neutral(ok),
-        info.warnings,
-        ok_view,
-      );
+      div_ok_or_neutral(ok, ok_view);
     };
 };
 
-let typ_view =
-    (
-      ~globals: Globals.t,
-      ~ctx: Ctx.t,
-      cls: Cls.t,
-      ~marks: list(Mark.t),
-      ~message: option(Message.t),
-      ~warnings: list(Warning.list_item),
-    )
-    : Node.t =>
+let typ_view = (~globals: Globals.t, info: Info.typ): Node.t => {
+  let { ctx, marks, message, _ }: Info.typ = info;
   switch (marks) {
   | [] =>
     switch (message) {
-    | Some(TypOk(o)) =>
-      warn_or_ok_view(
-        ~globals,
-        warnings,
-        typ_ok_view(~globals, ~ctx, cls, o),
-      )
+    | Some(TypOk(o)) => div_ok(typ_ok_view(~globals, info, o))
     | Some(Pat(_) | Exp(_) | TPatOk(_)) =>
       div_err([text("(internal) expected TypOk")])
     | None => div_err([text("(internal) missing type ok payload")])
@@ -1117,6 +1479,7 @@ let typ_view =
     | None => div_err([text("(internal) missing type mark")])
     }
   };
+};
 
 let tpat_view =
     (
@@ -1125,21 +1488,27 @@ let tpat_view =
       _: Cls.t,
       ~marks: list(Mark.t),
       ~message: option(Message.t),
-      ~warnings: list(Warning.list_item),
     )
     : Node.t => {
   let view_type = view_type(~globals, ~ctx);
+  let kind_view = kind => [
+    text("has kind "),
+    code(TypKind.to_string(kind)),
+  ];
   switch (marks) {
   | [] =>
     switch (message) {
     | Some(TPatOk(Message.Empty)) =>
       div_ok([text("Fillable with a new alias")])
-    | Some(TPatOk(Var(name))) =>
-      warn_or_ok_view(
-        ~globals,
-        warnings,
-        [ContextInspector.alias_view(name)],
-      )
+    | Some(TPatOk(Message.Default)) => div_ok([])
+    | Some(TPatOk(TypeAlias({ name, kind }))) =>
+      div_ok([ContextInspector.alias_view(name), ...kind_view(kind)])
+    | Some(TPatOk(TypeParameter({ name, kind }))) =>
+      div_ok([
+        ContextInspector.alias_view(name),
+        text("is a type parameter and "),
+        ...kind_view(kind),
+      ])
     | Some(Pat(_) | Exp(_) | TypOk(_)) =>
       div_err([text("(internal) expected TPatOk")])
     | None => div_err([text("(internal) missing tpat ok payload")])
@@ -1150,7 +1519,12 @@ let tpat_view =
     | Some(m) =>
       switch (m) {
       | TPatNotAVar(NotCapitalized) =>
-        div_err([text("Must begin with a capital letter")])
+        div_err([text("Not a valid type name")])
+      | TPatNotAVar(NotAParameter) =>
+        div_err([
+          text("Expected a type parameter, a name such as"),
+          code("a"),
+        ])
       | TPatNotAVar(Other) => div_err([text("Expected an alias")])
       | TPatShadowsType(name, BaseTyp) =>
         div_err([
@@ -1167,32 +1541,208 @@ let tpat_view =
           text("Can't shadow existing type variable"),
           view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
         ])
-      | _ => div_err([text("Type pattern error")])
+      | TPatParamNotAtAliasHead(_) =>
+        div_err([
+          text("This form is only allowed as the head of a type alias"),
+        ])
+      | DuplicateVar(name, _) =>
+        div_err([text("Duplicate type variable"), code(name)])
+      | BuiltinError(_)
+      | Free(_)
+      | IsBadPartialAp(_)
+      | InexhaustiveMatch(_)
+      | InvalidUseMode(_)
+      | BadTrivAp(_)
+      | DotOperatorRequiresTuple
+      | TupleExtensionRequiresTuples
+      | LabelNotFound(_)
+      | BadOperator(_)
+      | BadLivelitModel(_)
+      | BadTheorem(_)
+      | IsLivelitName(_)
+      | ExpectationMismatch(_)
+      | BadToken(_)
+      | BadLabel(_)
+      | InvalidLabel(_)
+      | UnexpectedLabelSort(_)
+      | TypFreeTypeVariable(_)
+      | TypVariableCalled(_)
+      | TypKindMismatch(_)
+      | TypParamApplyNonArrowKind(_)
+      | TypParamApplyArityMismatch(_)
+      | TypFunApplyArityMismatch(_)
+      | TypDuplicateConstructor(_)
+      | TypWantTypeFoundAp
+      | TypWantProduct(_)
+      | TypWantConstructorFoundType(_)
+      | TypWantConstructorFoundAp
+      | TypParseFailure
+      | IsDeferral(_)
+      | FreeConstructor(_)
+      | CtrPatMissingArg(_)
+      | CompareFun(_)
+      | NoMeet(_)
+      | Redundant
+      | ExpectedConstructor
+      | ExpectedSignatureName
+      | ExpectedStringLiteral
+      | IsMulti
+      | DuplicateLabel(_) => div_err([text("Type pattern error")])
       }
     }
   };
 };
 
-let view_of_info = (~globals, ci): list(Node.t) => {
-  let wrapper = status_view => [term_view(~globals, ci), status_view];
+let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
+  switch (Mark.highest(marks)) {
+  | None =>
+    switch (user_term.term, dot_labels) {
+    | (Label(name), []) =>
+      div_ok([span([text("Label "), label_view(name)])])
+    | (Label(name), _) =>
+      div_ok([
+        span([
+          text("Label "),
+          label_view(name),
+          text(" of a tuple with labels: "),
+          label_list_view(dot_labels),
+        ]),
+      ])
+    | (EmptyHole, _) => div_ok([text("Fillable by any label")])
+    | (ExplicitNonlabel, _) => div_ok([text("Explicitly unlabeled entry")])
+    | (Invalid(_) | MultiHole(_), _) => div_ok([text(Cls.show(cls))])
+    }
+  | Some(BadToken(token)) =>
+    div_err([code(token), text("is not a valid label")])
+  | Some(IsMulti) => div_err([text("Expected a single label")])
+  | Some(InvalidLabel(name, expected)) =>
+    div_err(invalid_label_view(name, expected))
+  | Some(DuplicateLabel(name, _)) => div_err(duplicate_label_view(name))
+  | Some(LabelNotFound(holder, name, labels)) =>
+    label_not_found_view(holder, name, labels)
+  /* `_` where a projection names a field. The terms a malformed label holds
+     have this mark on their own infos, which own its tiles. */
+  | Some(BadLabel(_)) => div_err([text("Invalid label")])
+  /* Not marks statics puts on a label. */
+  | Some(
+      BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
+      InvalidUseMode(_) |
+      BadTrivAp(_) |
+      DotOperatorRequiresTuple |
+      TupleExtensionRequiresTuples |
+      BadOperator(_) |
+      BadLivelitModel(_) |
+      BadTheorem(_) |
+      IsLivelitName(_) |
+      ExpectationMismatch(_) |
+      UnexpectedLabelSort(_) |
+      TPatShadowsType(_) |
+      TPatNotAVar(_) |
+      TPatParamNotAtAliasHead(_) |
+      TypFreeTypeVariable(_) |
+      TypVariableCalled(_) |
+      TypKindMismatch(_) |
+      TypParamApplyNonArrowKind(_) |
+      TypParamApplyArityMismatch(_) |
+      TypFunApplyArityMismatch(_) |
+      TypDuplicateConstructor(_) |
+      TypWantTypeFoundAp |
+      TypWantProduct(_) |
+      TypWantConstructorFoundType(_) |
+      TypWantConstructorFoundAp |
+      TypParseFailure |
+      IsDeferral(_) |
+      FreeConstructor(_) |
+      CtrPatMissingArg(_) |
+      CompareFun(_) |
+      NoMeet(_) |
+      Redundant |
+      ExpectedConstructor |
+      ExpectedSignatureName |
+      ExpectedStringLiteral |
+      DuplicateVar(_),
+    ) =>
+    div_err([text("Invalid label")])
+  };
+
+let item_view = (ci: Info.t) =>
+  switch (Mark.highest(Info.marks_of(ci))) {
+  | None => div_ok([text(Cls.show(Info.cls_of(ci)))])
+  | Some(DuplicateLabel(name, _)) => div_err(duplicate_label_view(name))
+  | Some(mark) =>
+    switch (ci) {
+    | InfoMPat(_) => div_err([text("Invalid module name")])
+    /* The command line's messages cover every mark on every other kind of info. */
+    | _ =>
+      div_err([text(Haz3lcore.ErrorPrint.string_of_marks(ci, [mark]))])
+    }
+  };
+
+/* A well-formed label of a tuple's entry, with its value's type: `b : Int` */
+let entry_view = (~globals, label: Info.label, value: Info.t): option(Node.t) => {
+  open Util.OptUtil.Syntax;
+  let+ (ctx, ty) =
+    switch (value) {
+    | _
+        when
+          !List.is_empty(label.marks)
+          || Option.is_none(Label.name(label.user_term)) =>
+      None
+    | InfoExp(info) => Some((info.ctx, Statics.refined_by_ana(info)))
+    | InfoPat({ ctx, ty, _ }) => Some((ctx, ty))
+    | InfoTyp({ ctx, user_term, _ }) => Some((ctx, user_term))
+    | InfoDrv(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | Secondary(_) => None
+    };
+  div_ok(
+    [view_any(~globals, Label(label.user_term))]
+    @ colon_prefix(true)
+    @ [view_type(~globals, ~ctx, ty)],
+  );
+};
+
+let view_of_info =
+    (~globals, ~entry_value: option(Info.t), ci): list(Node.t) => {
+  let wrapper = status_view =>
+    [term_view(~globals, ci), status_view]
+    @ (
+      switch (Info.warnings_of(ci)) {
+      | [_, ..._] as warnings
+          when globals.settings.core.display_warnings && !Info.is_error(ci) => [
+          warning_view(~globals, ~in_sidebar=false, warnings),
+        ]
+      | []
+      | [_, ..._] => []
+      }
+    );
   switch (ci) {
   | Secondary(_) => wrapper(div([]))
-  | InfoMod({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoSig({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoMPat({cls, _}) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoExp({cls, message, _} as ie) =>
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_) => wrapper(item_view(ci))
+  | InfoLabel(info) =>
+    wrapper(
+      Option.bind(entry_value, ~f=entry_view(~globals, info))
+      |> Option.value(~default=label_info_view(info)),
+    )
+  | InfoExp({ cls, message, _ } as ie) =>
     wrapper(exp_view(~globals, cls, message, ie))
-  | InfoPat({cls, message, _} as ip) =>
+  | InfoPat({ cls, message, _ } as ip) =>
     wrapper(pat_view(~globals, cls, message, ip))
-  | InfoTyp({cls, marks, message, ctx, warnings, _}) =>
-    wrapper(typ_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings))
-  | InfoTPat({cls, marks, message, ctx, warnings, _}) =>
-    wrapper(tpat_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings))
+  | InfoTyp(info) => wrapper(typ_view(~globals, info))
+  | InfoTPat({ cls, marks, message, ctx, _ }) =>
+    wrapper(tpat_view(~globals, ~ctx, cls, ~marks, ~message))
   | InfoDrv(ci) => wrapper(DrvCursorInspector.drv_view(~globals, ci))
   };
 };
 
-let inspector_view = (~globals: Globals.t, ci): Node.t =>
+let inspector_view =
+    (~globals: Globals.t, ~entry_value: option(Info.t), ci): Node.t =>
   div(
     ~attrs=[
       Attr.id("cursor-inspector"),
@@ -1203,7 +1753,7 @@ let inspector_view = (~globals: Globals.t, ci): Node.t =>
               ? warnc : okc,
       ]),
     ],
-    view_of_info(~globals, ci),
+    view_of_info(~globals, ~entry_value, ci),
   );
 
 let projector_error_inspector =
@@ -1235,17 +1785,15 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
     bar_view([
       div(
         ~attrs=[Attr.id("cursor-inspector"), clss(["no-info"])],
-        [div(~attrs=[clss(["icon"])], [Icons.magnify]), text(err)],
+        [div_c("icon", [Icons.magnify]), text(err)],
       ),
     ]);
   /* Look up projector error for the indicated piece */
   let projector_err =
     switch (cursor.indicated_piece, cursor.editor) {
-    | (Some(Projector({id, kind, _})), Some(editor)) =>
-      switch (Id.Map.find(editor.syntax.projector_errors, id)) {
-      | Some(err) => Some((kind, err))
-      | None => None
-      }
+    | (Some(Projector({ id, kind, _ })), Some(editor)) =>
+      Id.Map.find(editor.syntax.projector_errors, id)
+      |> Option.map(~f=err => (kind, err))
     | _ => None
     };
   switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
@@ -1257,7 +1805,11 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
     switch (projector_err) {
     | Some((_, err)) when !Info.is_error(ci) =>
       bar_view([projector_error_inspector(~globals, ci, err)])
-    | _ => bar_view([inspector_view(~globals, ci)])
+    | Some(_)
+    | None =>
+      bar_view([
+        inspector_view(~globals, ~entry_value=cursor.entry_value, ci),
+      ])
     }
   };
 };

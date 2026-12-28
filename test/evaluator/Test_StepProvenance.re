@@ -17,7 +17,7 @@ let is_proper = (k: step_kind): bool =>
 
 let may_delegate = (k: step_kind): bool =>
   switch (provenance_of_kind(k)) {
-  | Administrative({may_delegate}) => may_delegate
+  | Administrative({ may_delegate }) => may_delegate
   | Proper => false
   };
 
@@ -69,6 +69,7 @@ let tests = (
           CompleteFilter,
           BuiltinWrap,
           RemoveParens,
+          RemoveExplicitNonlabel,
         ],
       )
     }),
@@ -85,7 +86,7 @@ let tests = (
                 true,
                 may_delegate(k),
               ),
-          [Ascription, AscriptionAp, AscriptionTypAp],
+          [Ascription, AscriptionAp],
         );
         /* The delegating class is exactly the ascription family: any rule
          * that starts rebuilding redexes under preserved ids outside it

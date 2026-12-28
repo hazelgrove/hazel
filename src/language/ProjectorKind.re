@@ -5,7 +5,7 @@
 /* The different kinds of projector. New projector
  * types need to be registered here in order to be
  * able to create and update their instances */
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type t =
   | Fold
   | Probe
@@ -39,6 +39,27 @@ let livelit_projectors: list(t) = [
 let refractors: list(t) = [Probe, Statics];
 let is_refractor = (kind: t) => List.mem(refractors, kind, ~equal);
 
+/* Whether it shows samples call by call, so that the sample focus (the
+ * selected call) matters to it and it takes part in choosing that focus.
+ * A type probe does not: its static types depend on no call, and its dynamic
+ * type joins the samples of all of them. */
+let shows_samples_per_call = (kind: t): bool =>
+  switch (kind) {
+  | Probe => true
+  | Statics
+  | Fold
+  | Checkbox
+  | Slider
+  | SliderF
+  | Card
+  | Livelit
+  | TextArea
+  | Table
+  | Csv
+  | Keybinding
+  | Color => false
+  };
+
 /* A friendly name for each projector. This is used
  * both for identifying a projector in the CSS and for
  * selecting projectors in the projector panel menu */
@@ -69,9 +90,6 @@ let of_name_opt = (p: string): option(t) =>
 
 /* Partial: callers must already know the name is a kind. */
 let of_name = (p: string): t =>
-  switch (of_name_opt(p)) {
-  | Some(k) => k
-  | None => failwith("Unknown projector kind")
-  };
+  of_name_opt(p) |> Util.OptUtil.get_or_fail("Unknown projector kind");
 
 let is_name = str => Option.is_some(of_name_opt(str));

@@ -386,18 +386,18 @@ let deactivate = (): unit => {
 
 /* Extract point from mouse event */
 let point_of_mouse_event = (evt: Js.t(Dom_html.mouseEvent)): point => {
-  x: float_of_int(evt##.clientX),
-  y: float_of_int(evt##.clientY),
+  x: Js.to_float(evt##.clientX),
+  y: Js.to_float(evt##.clientY),
 };
 
 /* Extract rect from DOM element */
 let rect_of_element = (elem: Js.t(Dom_html.element)): rect => {
   let r = elem##getBoundingClientRect;
   {
-    top: r##.top,
-    left: r##.left,
-    bottom: r##.bottom,
-    right: r##.right,
+    top: Js.to_float(r##.top),
+    left: Js.to_float(r##.left),
+    bottom: Js.to_float(r##.bottom),
+    right: Js.to_float(r##.right),
   };
 };
 
@@ -520,7 +520,7 @@ module Handlers = {
               state.on_hide();
             }
           ),
-          2000.0 /* 2 second timeout as fallback */
+          Js.float(2000.0 /* 2 second timeout as fallback */),
         ),
       );
   };
@@ -543,7 +543,7 @@ module Handlers = {
       };
     };
     [
-      Attr.on_mouseenter(_ => {
+      Attr.on_mouseenter_js_of_ocaml(_ => {
         state.is_over_trigger = true;
         clear_timeout(state);
         clear_show_timeout(state);
@@ -558,13 +558,13 @@ module Handlers = {
                     do_show();
                   }
                 ),
-                state.show_delay,
+                Js.float(state.show_delay),
               ),
             );
         };
         Effect.Ignore;
       }),
-      Attr.on_mouseleave(evt => {
+      Attr.on_mouseleave_js_of_ocaml(evt => {
         state.is_over_trigger = false;
         clear_show_timeout(state);
         let exit_point = point_of_mouse_event(evt);
@@ -586,7 +586,7 @@ module Handlers = {
                     state.on_hide();
                   }
                 ),
-                100.0,
+                Js.float(100.0),
               ),
             )
         };
@@ -600,13 +600,13 @@ module Handlers = {
   let menu_attrs =
       (state: instance_state, ~menu_elem_id: string): list(Attr.t) => [
     Attr.id(menu_elem_id),
-    Attr.on_mouseenter(_ => {
+    Attr.on_mouseenter_js_of_ocaml(_ => {
       state.is_over_menu = true;
       clear_timeout(state);
       deactivate(); /* No longer need triangle tracking */
       Effect.Ignore;
     }),
-    Attr.on_mouseleave(_ => {
+    Attr.on_mouseleave_js_of_ocaml(_ => {
       state.is_over_menu = false;
       if (!state.is_over_trigger) {
         state.on_hide();
@@ -637,8 +637,8 @@ module CSSDropdown = {
   let active_id: ref(option(string)) = ref(None);
 
   /* Cached handler instances by menu ID */
-  let instances: Stdlib.Hashtbl.t(string, Handlers.instance_state) =
-    Stdlib.Hashtbl.create(50);
+  let instances: Hashtbl.t(string, Handlers.instance_state) =
+    Hashtbl.create(~size=50, (module String));
 
   /* Helper to add/remove CSS class on element by ID */
   let set_class = (elem_id: string, add: bool): unit =>
@@ -657,7 +657,7 @@ module CSSDropdown = {
 
   /* Get or create handler instance for a menu ID */
   let get_instance = (menu_id: string): Handlers.instance_state =>
-    switch (Stdlib.Hashtbl.find_opt(instances, menu_id)) {
+    switch (Hashtbl.find(instances, menu_id)) {
     | Some(inst) => inst
     | None =>
       let inst =
@@ -684,7 +684,7 @@ module CSSDropdown = {
           ~skip_delay=() => Option.is_some(active_id^),
           (),
         );
-      Stdlib.Hashtbl.add(instances, menu_id, inst);
+      Hashtbl.set(instances, ~key=menu_id, ~data=inst);
       inst;
     };
 

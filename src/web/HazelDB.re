@@ -106,7 +106,7 @@ let saves_suspended = ref(false);
    Entries are scoped to this build's database (db_name, then a space,
    which a git branch name can't contain), so builds of other branches
    sharing this origin's localStorage never replay each other's state.
-   Only saves made since the last autosave are journaled; a clear drops
+   Only saves the database may not hold yet are journaled; a clear drops
    every entry instead (kv_clear).
    Each entry records a digest of the key's last committed value (its
    base), and is replayed only if the database still holds that base:
@@ -230,10 +230,21 @@ let kv_save = (key: string, value: string): unit =>
     });
   };
 
-/* Runs `save` (which calls kv_save) with its writes going to the journal */
+/* Runs `save` (which calls kv_save) with its writes going to the journal.
+   Writes still on their way to the database go there first: the unload may
+   drop them, and `save` need not cover their keys (it saves what is on
+   screen, not a slide left just before). */
 let kv_journal = (save: unit => unit): unit => {
   journaling := true;
-  Fun.protect(save, ~finally=() => journaling := false);
+  Fun.protect(
+    () => {
+      Util.Maps.StringMap.iter_keys(pending^, ~f=key =>
+        Option.iter(Util.Maps.StringMap.find(cache^, key), ~f=kv_save(key))
+      );
+      save();
+    },
+    ~finally=() => journaling := false,
+  );
 };
 
 /* This build's journal entries, as localStorage keys. A snapshot: removing
@@ -302,12 +313,7 @@ let kv_load_all = (callback: list((string, string)) => unit): unit =>
       (key, value, acc) => [(key, value), ...acc],
       [],
       pairs => {
-        cache :=
-          List.fold_left(
-            ~f=(m, (k, v)) => Util.Maps.StringMap.set(m, ~key=k, ~data=v),
-            ~init=Util.Maps.StringMap.empty,
-            pairs,
-          );
+        cache := Util.Maps.StringMap.of_list(pairs);
         committed := cache^;
         recover_journal();
         /* Hand back the recovered view, not the pre-recovery `pairs`. */

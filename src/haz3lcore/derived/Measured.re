@@ -3,7 +3,7 @@ open Point;
 
 module Point = Point;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type measurement = {
   origin: Point.t,
   last: Point.t,
@@ -30,7 +30,7 @@ let point_in_token = (m: measurement, token: string, count: int): Point.t =>
     {
       row: m.origin.row + row + (row == 0 ? 0 : max(0, extra)),
       col:
-        (row == 0 ? m.origin.col : 0) + Token.columns(ListUtil.last(lines)),
+        (row == 0 ? m.origin.col : 0) + Token.columns(List.last_exn(lines)),
     };
   };
 
@@ -59,9 +59,9 @@ module Rows = {
 };
 
 module Shards = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type shard = (int, measurement);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = list(shard);
 
   // elements of returned list are nonempty
@@ -155,6 +155,14 @@ let rec add_n_empty_piece_rows = (n: int, map) =>
 
 let total_rows = (map: t): int => List.length(map.piece_rows);
 
+let line_numbers = (map: t): list(option(int)) =>
+  List.folding_map(List.rev(map.piece_rows), ~init=1, ~f=(line, pieces) =>
+    switch (pieces) {
+    | [] => (line, None)
+    | [_, ..._] => (line + 1, Some(line))
+    }
+  );
+
 let find_shards = (~msg="", t: Tile.t, map) =>
   try(Id.Map.find_exn(map.tiles, t.id)) {
   | _ => failwith("find_shards: " ++ msg)
@@ -202,6 +210,17 @@ let find_p = (~msg="", p: Piece.t, map): measurement =>
   | _ => failwith("find_p: " ++ msg ++ "id: " ++ Id.to_string(p |> Piece.id))
   };
 
+/* By the piece's own kind, as a projector and the syntax inside it can share
+   an id */
+let is_laid_out = (p: Piece.t, map: t): bool =>
+  Piece.get(
+    w => Id.Map.mem(map.secondary, w.id),
+    g => Id.Map.mem(map.grout, g.id),
+    t => Id.Map.mem(map.tiles, t.id),
+    p => Id.Map.mem(map.projectors, p.id),
+    p,
+  );
+
 let find_opt_by_id = (id: Id.t, map: t): option(measurement) => {
   switch (Id.Map.find(map.secondary, id)) {
   | Some(m) => Some(m)
@@ -219,7 +238,7 @@ let find_opt_by_id = (id: Id.t, map: t): option(measurement) => {
           );
         let last =
           ListUtil.assoc_err(
-            ListUtil.last(shards) |> fst,
+            List.last_exn(shards) |> fst,
             shards,
             "find_by_id",
           );
@@ -276,10 +295,7 @@ let update_row_content_ =
 
 let shape_of_row_content_ = (rc: row_content_, max_col: int): Rows.shape => {
   content_start:
-    switch (rc.start_opt) {
-    | Some(c) => c
-    | None => max_col /* all whitespace row */
-    },
+    Option.value(rc.start_opt, ~default=max_col /* all whitespace row */),
   content_end: rc.end_col,
   max_col,
 };
@@ -553,7 +569,9 @@ let small_cache_bound = 256;
 
 let of_segment_memo =
   Core.Memo.general(
-    ~cache_size_bound=small_cache_bound, ((seg, shape_map, refractor_rows)) =>
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=small_cache_bound,
+    ((seg, shape_map, refractor_rows)) =>
     of_segment_inner(seg, shape_map, refractor_rows)
   );
 
@@ -565,7 +583,9 @@ let program_cache_bound = 16;
 
 let of_program_memo =
   Core.Memo.general(
-    ~cache_size_bound=program_cache_bound, ((seg, shape_map, refractor_rows)) =>
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=program_cache_bound,
+    ((seg, shape_map, refractor_rows)) =>
     of_segment_inner(seg, shape_map, refractor_rows)
   );
 

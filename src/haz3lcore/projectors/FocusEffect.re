@@ -5,7 +5,7 @@ open Util;
 open Js_of_ocaml;
 
 /* UI history metadata, separate from the program and projector provenance. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type snapshot =
   | EditorFocus
   | TextAreaFocus(string, int, int, string);
@@ -63,7 +63,8 @@ type target =
   | Cell
   | Probe(Id.t)
   | TextArea(string, int, int, string)
-  | EditorIfMissing(Id.t);
+  | EditorIfMissing(Id.t)
+  | Stay(Js.t(Dom_html.element));
 
 let scheduled: ref(option(target)) = ref(None);
 
@@ -84,6 +85,27 @@ let schedule_textarea = (id: Id.t, offset: int): unit => {
   scheduled := Some(TextArea(Id.cls(id), offset, offset, "none"));
 };
 
+let is_on = (id: Id.t, el: Js.t(Dom_html.element)): bool =>
+  Js.Opt.to_option(Dom_html.document##.activeElement)
+  |> Option.exists(~f=active =>
+       String.equal(Js.to_string(active##.id), Id.cls(id))
+       || Js.Opt.to_option(el##closest(Js.string(".projector")))
+       |> Option.exists(~f=projector =>
+            Js.to_bool(
+              Js.Unsafe.meth_call(
+                projector,
+                "contains",
+                [|Js.Unsafe.inject(active)|],
+              ),
+            )
+          )
+     );
+
+let schedule_stay = (): unit =>
+  scheduled :=
+    Js.Opt.to_option(Dom_html.document##.activeElement)
+    |> Option.map(~f=el => Stay(el));
+
 let restore = (snapshot: option(snapshot)): unit =>
   switch (snapshot) {
   | Some(EditorFocus) => schedule_editor()
@@ -96,6 +118,17 @@ let restore = (snapshot: option(snapshot)): unit =>
 let schedule_editor_if_missing = (id: Id.t): unit => {
   scheduled := Some(EditorIfMissing(id));
 };
+
+let focus_no_scroll = (elem: Js.t(Dom_html.element)): unit =>
+  Js.Unsafe.meth_call(
+    elem,
+    "focus",
+    [|
+      Js.Unsafe.inject(
+        Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
+      ),
+    |],
+  );
 
 let execute = (): bool =>
   switch (scheduled^) {
@@ -111,7 +144,7 @@ let execute = (): bool =>
   | Some(Probe(probe_id)) =>
     scheduled := None;
     let elem_id = Id.cls(probe_id);
-    switch (JsUtil.get_elem_by_id_opt(elem_id)) {
+    switch (JsUtil.get_elem_in_selected_cell(elem_id)) {
     | Some(elem) =>
       elem##focus;
       true;
@@ -119,7 +152,7 @@ let execute = (): bool =>
     };
   | Some(EditorIfMissing(id)) =>
     scheduled := None;
-    if (Option.is_none(JsUtil.get_elem_by_id_opt(Id.cls(id)))) {
+    if (Option.is_none(JsUtil.get_elem_in_selected_cell(Id.cls(id)))) {
       JsUtil.focus_active_editor();
       true;
     } else {
@@ -127,7 +160,7 @@ let execute = (): bool =>
     };
   | Some(TextArea(id, start, finish, direction)) =>
     scheduled := None;
-    switch (JsUtil.get_elem_by_id_opt(id)) {
+    switch (JsUtil.get_elem_in_selected_cell(id)) {
     | Some(elem) =>
       switch (Js.Opt.to_option(Dom_html.CoerceTo.textarea(elem))) {
       | Some(textarea) =>
@@ -139,6 +172,16 @@ let execute = (): bool =>
       | None => false
       }
     | None => false
+    };
+  | Some(Stay(el)) =>
+    scheduled := None;
+    let active = Js.Opt.to_option(Dom_html.document##.activeElement);
+    if (Js.to_bool(Js.Unsafe.get(el, "isConnected"))
+        && !Option.exists(active, ~f=phys_equal(el))) {
+      focus_no_scroll(el);
+      true;
+    } else {
+      false;
     };
   | None => false
   };
@@ -163,7 +206,7 @@ let textarea_pressed_elsewhere: ref(bool) = ref(false);
 let expect_blur = (): unit => blur_expected := true;
 
 let pressed_outside = (id: string, target): bool =>
-  switch (JsUtil.get_elem_by_id_opt(id)) {
+  switch (JsUtil.get_elem_in_selected_cell(id)) {
   | Some(el) =>
     !
       Js.to_bool(
@@ -171,6 +214,18 @@ let pressed_outside = (id: string, target): bool =>
       )
   | None => true
   };
+
+/* A press that selected a table heading (a drag, a double-click) also takes
+   the keyboard from the editor around the table, or its Ctrl/Cmd+C would copy
+   its own selection in place of the heading. */
+let release_for_heading_copy = (target: Js.t(Dom_html.element)): unit => {
+  let selection = Js.Unsafe.meth_call(Dom_html.window, "getSelection", [||]);
+  if (Js.Opt.test(target##closest(Js.string(".table th")))
+      && !Js.to_bool(Js.Unsafe.get(selection, "isCollapsed"))) {
+    expect_blur();
+    Js.Opt.iter(Dom_html.document##.activeElement, el => el##blur);
+  };
+};
 
 /* Both a vdom drop and a press on plain text leave focus on #page; only the
    press is deliberate (it may be starting a text selection). Capture phase,
@@ -199,19 +254,18 @@ let install_press_tracking = (): unit => {
         Js._true;
       }),
     );
+  let _: Dom_html.event_listener_id =
+    Dom_html.addEventListenerWithOptions(
+      Dom_html.document,
+      Dom_html.Event.make("pointerup"),
+      ~capture=Js._true,
+      Dom_html.handler((evt: Js.t(Dom_html.event)) => {
+        Js.Opt.iter(evt##.target, release_for_heading_copy);
+        Js._true;
+      }),
+    );
   ();
 };
-
-let focus_no_scroll = (elem: Js.t(Dom_html.element)): unit =>
-  Js.Unsafe.meth_call(
-    elem,
-    "focus",
-    [|
-      Js.Unsafe.inject(
-        Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
-      ),
-    |],
-  );
 
 let remember_textarea = (id: Id.t): unit => {
   let area = WebUtil.TextArea.get(Id.cls(id));
@@ -247,7 +301,7 @@ let keep_textarea_focus = (): unit => {
         when
           fell_to_nothing && ! blur_expected^ && ! textarea_pressed_elsewhere^ =>
       switch (
-        JsUtil.get_elem_by_id_opt(id)
+        JsUtil.get_elem_in_selected_cell(id)
         |> Option.bind(~f=el =>
              Js.Opt.to_option(Dom_html.CoerceTo.textarea(el))
            )
@@ -285,16 +339,14 @@ let keep_focus = (): unit => {
       | None => ()
       | Some(id) =>
         let fell_to_nothing =
-          switch (active) {
-          | None => true
-          | Some(el) =>
+          Option.for_all(active, ~f=el =>
             String.equal(Js.to_string(el##.tagName), "BODY")
             || String.equal(Js.to_string(el##.id), "page")
-          };
+          );
         if (fell_to_nothing && pressed_elsewhere^) {
           kept := None;
         } else if (fell_to_nothing) {
-          switch (JsUtil.get_elem_by_id_opt(id)) {
+          switch (JsUtil.get_elem_in_selected_cell(id)) {
           | Some(elem) => focus_no_scroll(elem)
           | None => kept := None /* probe gone: culled out or deleted */
           };

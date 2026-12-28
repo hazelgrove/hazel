@@ -1,7 +1,7 @@
 open Util;
 open Language.Secondary;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = Language.Secondary.t;
 
 let mk_space = id => {
@@ -28,34 +28,30 @@ let mk = (id: Id.t, content: string): t => {
       ? construct_comment(content) : Whitespace(content),
 };
 
-let is_space: t => bool =
-  w =>
-    switch (w.content) {
-    | Whitespace(s) => String.equal(s, Token.space)
-    | _ => false
-    };
+let is_space: t => bool = w =>
+  switch (w.content) {
+  | Whitespace(s) => String.equal(s, Token.space)
+  | _ => false
+  };
 
-let is_linebreak: t => bool =
-  w =>
-    switch (w.content) {
-    | Whitespace(s) => String.equal(s, Token.linebreak)
-    | _ => false
-    };
+let is_linebreak: t => bool = w =>
+  switch (w.content) {
+  | Whitespace(s) => String.equal(s, Token.linebreak)
+  | _ => false
+  };
 
-let is_comment: t => bool =
-  w =>
-    switch (w.content) {
-    | Comment(_) => true
-    | _ => false
-    };
+let is_comment: t => bool = w =>
+  switch (w.content) {
+  | Comment(_) => true
+  | _ => false
+  };
 
 // Returns the string value of the Whitespace
-let get_string: secondary_content => string =
-  content =>
-    switch (content) {
-    | Comment(s)
-    | Whitespace(s) => s
-    };
+let get_string: secondary_content => string = content =>
+  switch (content) {
+  | Comment(s)
+  | Whitespace(s) => s
+  };
 
 /* Grapheme clusters. For layout use `columns`: a comment can contain wide
    characters, which occupy two columns each. */

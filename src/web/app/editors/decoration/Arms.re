@@ -45,10 +45,7 @@ let rep_tips = (tiles: tile_data) => {
 let min_col = (~first: Point.t, ~last: Point.t, ~rows: Rows.t): int =>
   min(
     first.col,
-    Rows.min_content_start(
-      ListUtil.range(~lo=first.row, last.row + 1),
-      rows,
-    ),
+    Rows.min_content_start(List.range(first.row, last.row + 1), rows),
   );
 
 /* Truncate a term extent's right edge at a completion clip point
@@ -85,35 +82,50 @@ let r_horizontal = (~hx: float, ~first: Point.t, ~last: Point.t): path => [
 
 /* This draws a C-shaped path with chamfered corners opening to the right.
  * The corners have radius `hx`, and the C is intended to be drawn starting
- * at the point `first`, with the initial (top) stroke of the the C going
- * towards the left, then down, then right. If the C would have no bottom
- * edge, that is, when the last point aligns with min_col, the C ends one
- * line early. */
+ * at the point `first` (at row offset `vf_delta`: 0 for the top edge of
+ * `first`'s row, 1 for the bottom), with the initial (top) stroke of the C
+ * going towards the left, then down, then right. If the C would have no
+ * bottom edge, that is, when the last point aligns with `min_col`, the C
+ * ends one line early. When that leaves no vertical drop (starting at row
+ * offset 1 with `last` on the next row at `min_col`), only the horizontal
+ * stroke is drawn—or nothing if `first` is already at `min_col`. */
 let base_path =
-    (~hx: float, ~min_col: int, ~first: Point.t, ~last: Point.t): path => {
+    (
+      ~vf_delta: int,
+      ~hx: float,
+      ~min_col: int,
+      ~first: Point.t,
+      ~last: Point.t,
+    )
+    : path => {
   let v_delta = last.col == min_col ? 0 : 1;
-  [
-    h(~x=min_col - first.col),
-    hook(hx, -1, 1),
-    v(~y=last.row - first.row + v_delta) |> cmdfudge(~y=-. hx /. 2.),
-    hook(hx, 1, 1),
-    h(~x=last.col - first.col),
-  ];
+  if (last.row - first.row + v_delta <= vf_delta) {
+    first.col == min_col ? [] : [h(~x=min_col - first.col)];
+  } else {
+    [
+      h(~x=min_col - first.col),
+      hook(hx, -1, 1),
+      v(~y=last.row - first.row + v_delta) |> cmdfudge(~y=-. hx /. 2.),
+      hook(hx, 1, 1),
+      h(~x=last.col - first.col),
+    ];
+  };
 };
 
 /* This draws a C-shaped path without edge hooks */
 let m_vertical =
-    (~hx: float, ~min_col: int, ~first: Point.t, ~last: Point.t): path => [
-  m(~x=0, ~y=1) |> cmdfudge(~x=hx),
-  ...base_path(~hx, ~min_col, ~first, ~last),
-];
+    (~hx: float, ~min_col: int, ~first: Point.t, ~last: Point.t): path =>
+  switch (base_path(~vf_delta=1, ~hx, ~min_col, ~first, ~last)) {
+  | [] => []
+  | path => [m(~x=0, ~y=1) |> cmdfudge(~x=hx), ...path]
+  };
 
 /* This draws a C-shaped path with a hook on the right */
 let r_vertical =
     (~hx: float, ~min_col: int, ~first: Point.t, ~last: Point.t): path =>
   [
     m(~x=0, ~y=1) |> cmdfudge(~x=hx),
-    ...base_path(~hx, ~min_col, ~first, ~last),
+    ...base_path(~vf_delta=1, ~hx, ~min_col, ~first, ~last),
   ]
   @ [hook(hx, 1, -1)];
 
@@ -122,26 +134,21 @@ let l_vertical =
     (~flip: bool, ~hx: float, ~min_col: int, ~first: Point.t, ~last: Point.t)
     : path => {
   let vf_delta = first.col == min_col ? 0 : 1;
-  let edge_case =
-    last.row - first.row == 1 && last.col == min_col && first.col != min_col;
   [
     m(~x=0, ~y=vf_delta)
     |> cmdfudge(~y=float_of_int(vf_delta) *. (-. hx) /. 2.),
-    hook(hx, flip ? vf_delta : - vf_delta, vf_delta) /* hacky; don't draw if vf_delta==0 */
-  ]
-  @ (
-    edge_case
-      ? [h(~x=min_col - first.col)]
-      : base_path(~hx, ~min_col, ~first, ~last)
-  );
+    hook(hx, flip ? vf_delta : - vf_delta, vf_delta), /* hacky; don't draw if vf_delta==0 */
+    ...base_path(~vf_delta, ~hx, ~min_col, ~first, ~last),
+  ];
 };
 
 /* This draws the inner lines between shards; that is, lines other than
  * those that have one end not touching a shard. These are drawn by considering
  * the shards divided into lists representing rows. Pairs of shards in the same list,
- * and hence onthe same row, get a horizontal line between them (`m_horizontal`).
- * Pairs of shards that span two lists, and hence rows, get C-shaped vertical paths
- * between them (`m_vertical`))  */
+ * and hence on the same row, get a horizontal line between them (`m_horizontal`).
+ * Pairs of shards that span two lists, and hence rows, get paths between them
+ * (`m_vertical`), omitting any empty path (touching shards on consecutive rows
+ * that both sit at `min_col`). */
 let inner_lines =
     (~shard_rows: list(Shards.t), ~hx: float, ~min_col: int)
     : list(positioned_path) => {
@@ -165,7 +172,10 @@ let inner_lines =
          let first = snd(List.hd_exn(l)).origin;
          let last = snd(List.hd_exn(r)).origin;
          if (last.row > first.row) {
-           Some((first, m_vertical(~first, ~last, ~min_col, ~hx)));
+           switch (m_vertical(~first, ~last, ~min_col, ~hx)) {
+           | [] => None
+           | path => Some((first, path))
+           };
          } else {
            None;
          };
@@ -216,12 +226,12 @@ let paths =
     : list(Node.t) =>
   switch (tiles) {
   | [] => []
-  | [(id, {out: mold_out, _}, _), ..._] =>
+  | [(id, { out: mold_out, _ }, _), ..._] =>
     let sort = refine_sort(id, mold_out);
     let shards = shards_of_tiles(tiles);
     assert(shards != []);
     let path_cls = ["child-line", Sort.class_of(sort)] @ line_clss;
-    let hx = Stdlib.abs_float(ShardDec.offset_of(fst(rep_tips(tiles))));
+    let hx = Float.abs(ShardDec.offset_of(fst(rep_tips(tiles))));
     let min_col = min_col(~first, ~last, ~rows);
     let shard_rows = Shards.split_by_row(shards);
     List.concat([
@@ -233,7 +243,7 @@ let paths =
         ~last=snd(List.hd_exn(shards)).origin,
       )
       |> Option.to_list,
-      r_path(~hx, ~min_col, ~first=snd(ListUtil.last(shards)).last, ~last)
+      r_path(~hx, ~min_col, ~first=snd(List.last_exn(shards)).last, ~last)
       |> Option.to_list,
       inner_lines(~hx, ~min_col, ~shard_rows),
     ])
@@ -307,7 +317,7 @@ let tiles_data =
     (id, Tile.mold(tile), Measured.find_shards(~msg, tile, measured));
   };
   Id.Map.find_exn(terms, id)
-  |> Language.Any.ids
+  |> Language.Any.form_ids
   |> List.filter_map(~f=of_tile);
 };
 
@@ -331,10 +341,9 @@ let term =
   let is_module_or_sig = Language.Any.is_module_or_sig(any_term);
   let is_semi = Tile.is_semi(tile);
   let is_not_semi_tile = ((tid, _, _)) =>
-    switch (TermData.root_tile(tid, term_data)) {
-    | Some(t) => !Tile.is_semi(t)
-    | None => true
-    };
+    Option.for_all(TermData.root_tile(tid, term_data), ~f=t =>
+      !Tile.is_semi(t)
+    );
 
   if (is_module_or_sig && is_semi) {
     let measured_root = {
@@ -420,7 +429,7 @@ let completion_clip =
   if (Tile.is_complete(t)) {
     None;
   } else {
-    switch (ListUtil.last_opt(Tile.right_missing_shards(t))) {
+    switch (List.last(Tile.right_missing_shards(t))) {
     | None => None
     | Some(sh) =>
       let i = Tile.r_shard(sh);
@@ -489,7 +498,7 @@ let simple_arm =
       (first, last): (Point.t, Point.t),
     )
     : list(Node.t) => {
-  let hx = Stdlib.abs_float(ShardDec.offset_of(Some(Left))); // always left-convex
+  let hx = Float.abs(ShardDec.offset_of(Some(Left))); // always left-convex
   let min_col = min_col(~first, ~last, ~rows);
   switch (l_path(~flip=true, ~hx, ~min_col, ~first, ~last)) {
   | Some((orig, path)) => [
@@ -662,10 +671,10 @@ module Indicated = {
       [];
     } else {
       switch (Indicated.for_decoration(z)) {
-      | Some({piece: Tile(t) as p, _}) =>
+      | Some({ piece: Tile(t) as p, _ }) =>
         let clip_right = completion_clip(~syntax, ~completion, t);
         of_piece(~refine_sort, ~font_metrics, ~syntax, ~clip_right, p);
-      | Some({piece: p, _}) =>
+      | Some({ piece: p, _ }) =>
         of_piece(~refine_sort, ~font_metrics, ~syntax, p)
       | None => []
       };
@@ -685,7 +694,7 @@ module Indicated = {
       [];
     } else {
       switch (Indicated.for_decoration(z)) {
-      | Some({piece: p, _}) when !Piece.is_infix_delimiter_op_prefix(p) =>
+      | Some({ piece: p, _ }) when !Piece.is_infix_delimiter_op_prefix(p) =>
         let rep_id =
           Language.Any.rep_id(Id.Map.find_exn(syntax.terms, Piece.id(p)));
         switch (
@@ -725,8 +734,7 @@ module Indicated = {
         ? "indication-refractored" : "indication";
     let kind_cls =
       refractor_kind
-      |> Option.map(~f=ProjectorCore.Kind.name)
-      |> Option.value(~default="");
+      |> Option.value_map(~default="", ~f=ProjectorCore.Kind.name);
     let cls =
       String.equal(kind_cls, "") ? base_cls : base_cls ++ " " ++ kind_cls;
     /* Simplified style suppresses the shard hexagons: regular terms get just

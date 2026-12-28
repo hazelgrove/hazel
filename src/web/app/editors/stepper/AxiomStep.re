@@ -7,7 +7,7 @@ open Calc.Syntax;
 /* Types are defined outside the functor to make it
    easier to use them in other files. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type model'('stepper) = {
   name: string,
   at_idx: int,
@@ -17,7 +17,7 @@ type model'('stepper) = {
   next_exp: Calc.saved(Exp.t),
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent'('stepper) = {
   name: string,
   at_idx: int,
@@ -26,11 +26,11 @@ type persistent'('stepper) = {
   equality: string,
 };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type action'('step) =
   |;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type focus'('step) =
   |;
 
@@ -49,13 +49,13 @@ module F =
              type action = action'(Stepper.action) and
              type focus = focus'(Stepper.focus)
        ) => {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = model'(Stepper.model);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = persistent'(Stepper.persistent);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = action'(Stepper.action);
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type focus = focus'(Stepper.focus);
 
   let persist = (model: model): persistent => {
@@ -95,7 +95,7 @@ module F =
         ~ana as _,
         model: model,
       ) => {
-    let {name, at_idx, at_exp, direction, equality, next_exp} = model;
+    let { name, at_idx, at_exp, direction, equality, next_exp } = model;
     let+ next_exp =
       next_exp
       |> Calc.map_saved(Option.some)

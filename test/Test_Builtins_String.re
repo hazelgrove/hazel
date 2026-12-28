@@ -51,21 +51,19 @@ let as_strings = (d: option(DHExp.t)): list(string) =>
   switch (d) {
   | Some(d) =>
     switch (DHExp.term_of(d)) {
-    | ListLit(ds) => List.map(~f=d => as_string(Some(d)), ds)
+    | ListLit((ds, _)) => List.map(~f=d => as_string(Some(d)), ds)
     | _ => failwith("expected a list result, got " ++ DHExp.show(d))
     }
   | None => failwith("builtin did not reduce")
   };
 
 let is_index_error = (d: option(DHExp.t)): bool =>
-  switch (d) {
-  | Some(d) =>
+  Option.exists(d, ~f=d =>
     switch (DHExp.term_of(d)) {
     | DynamicErrorHole(_, IndexOutOfBounds) => true
     | _ => false
     }
-  | None => false
-  };
+  );
 
 let grin = "\xF0\x9F\x98\x80"; /* U+1F600 */
 let family = "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7\xE2\x80\x8D\xF0\x9F\x91\xA6"; /* ZWJ family */

@@ -1,4 +1,3 @@
-open Util;
 open Language;
 
 let update = (z: Zipper.t, f: Sample.Focus.t => Sample.Focus.t) =>
@@ -55,10 +54,10 @@ let capture = (z: Zipper.t, data: Sample.Capture.t, id): Zipper.t => {
              sightline so below-focus frames aren't lost — symmetric
              with the None branch below. */
           let extended = CallStack.extend(ap_id, data.call_stack);
-          ListUtil.is_suffix_of(
-            ~eq=CallStack.equal_frame,
-            extended,
+          List.is_suffix(
             sample_focus.call_stack,
+            ~suffix=extended,
+            ~equal=CallStack.equal_frame,
           )
             ? sample_focus.call_stack : extended;
         | None =>
@@ -71,16 +70,15 @@ let capture = (z: Zipper.t, data: Sample.Capture.t, id): Zipper.t => {
              ensures consumers reading fn_def_id off sample_focus.call_stack
              see accurate values the moment the user walks into a sample
              that would overlap a previously-seeded synthetic frame. */
-          if (ListUtil.is_suffix_of(
-                ~eq=CallStack.equal_frame,
-                data.call_stack,
+          if (List.is_suffix(
                 sample_focus.call_stack,
+                ~suffix=data.call_stack,
+                ~equal=CallStack.equal_frame,
               )) {
             let prefix_len =
               List.length(sample_focus.call_stack)
               - List.length(data.call_stack);
-            ListUtil.take(prefix_len, sample_focus.call_stack)
-            @ data.call_stack;
+            List.take(sample_focus.call_stack, prefix_len) @ data.call_stack;
           } else {
             data.call_stack;
           }
@@ -91,8 +89,7 @@ let capture = (z: Zipper.t, data: Sample.Capture.t, id): Zipper.t => {
   );
 };
 
-let toggle_pin_call =
-    (z: Zipper.t, call_stack, capture: option(Sample.Capture.t)): Zipper.t =>
+let toggle_pin_call = (z: Zipper.t, call_stack): Zipper.t =>
   update(z, sample_focus => {
     switch (sample_focus.pinned_stack) {
     | Some(existing) when CallStack.equal(call_stack, existing) => {
@@ -101,28 +98,20 @@ let toggle_pin_call =
         pinned_span: None,
       }
     | _ =>
-      /* Prefer the pinned sample's own identity (carried on the action
-       * by sites that have it in hand); fall back to decomposing the
-       * pin stack [probed_ap_frame, ...sample_stack] — identity without
-       * `opened`, ambiguous across iterations of the same site. */
+      /* The pin stack [call_frame, ...sample_stack] names the call, whose
+       * span is the call site's sample at sample_stack (opened=None
+       * takes the first). If the call site is not probed, nothing
+       * resolves the span and the pin filters by stack instead
+       * (Selection.filter_by_pin). */
       let pinned_span: option(Sample.span_ref) =
-        switch (capture) {
-        | Some(c) =>
+        switch (call_stack) {
+        | [head, ...sample_stack] =>
           Some({
-            probe_id: c.probe_id,
-            stack: c.call_stack,
-            opened: Some(c.step_start),
+            probe_id: head.id,
+            stack: sample_stack,
+            opened: None,
           })
-        | None =>
-          switch (call_stack) {
-          | [head, ...sample_stack] =>
-            Some({
-              probe_id: head.id,
-              stack: sample_stack,
-              opened: None,
-            })
-          | [] => None
-          }
+        | [] => None
         };
       {
         ...sample_focus,
@@ -182,7 +171,7 @@ let set_index = (z: Zipper.t, i: int): Zipper.t =>
 let go = (z: Zipper.t, a: Action.sample_focus): Zipper.t =>
   switch (a) {
   | Capture(sample, id) => capture(z, sample, id)
-  | TogglePin(call_stack, capture) => toggle_pin_call(z, call_stack, capture)
+  | TogglePin(call_stack) => toggle_pin_call(z, call_stack)
   | SetIndex(i) => set_index(z, i)
   | Reset => reset(z)
   };
