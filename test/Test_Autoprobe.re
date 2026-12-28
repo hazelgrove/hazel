@@ -165,6 +165,21 @@ let bare_expression_tests = [
  * in AutoProbePerform.toplevel_def_body_id. */
 let function_sugar_tests = [
   auto(
+    ~name="a module member probes its definition",
+    ~input="module M = { let f(x) = ¦x + 1 } in M.f(2)",
+    ~probed="x + 1",
+  ),
+  auto(
+    ~name="the continuation probes the call",
+    ~input="module M = { let f(x) = x + 1 } in ¦M.f(2)",
+    ~probed="M.f(2)",
+  ),
+  auto(
+    ~name="a type member has no probe",
+    ~input="{ type T = ¦Int; let x = 1 }",
+    ~probed="<none>",
+  ),
+  auto(
     ~name="sugar: cursor in let body probes let body (not the function body)",
     ~input="let f(x: Int): Int = x + 1 in ¦f(5)",
     ~probed="f(5)",
@@ -207,6 +222,26 @@ let tyalias_tests = [
 /* fn-def sugar anchors the param pattern separately
  * (function_sugar_param_anchors) so params probe on the header line. */
 let param_anchor_tests = [
+  param(
+    ~name="a module function anchors its parameter",
+    ~input="module M = { let f(x) = ¦x + 1 } in M.f(2)",
+    ~param="x",
+  ),
+  param(
+    ~name="a parenthesized module bound with let anchors its parameter",
+    ~input="let m = ({ let f(x) = ¦x + 1 }) in m.f(2)",
+    ~param="x",
+  ),
+  param(
+    ~name="a nested module function anchors each argument group",
+    ~input="{ module M = { let f(x: Int)(y: Int): Int = ¦x + y } }",
+    ~param="x: Int | y: Int",
+  ),
+  param(
+    ~name="a call in the continuation of a module has no parameter anchor",
+    ~input="module M = { let f(x) = x + 1 } in ¦M.f(2)",
+    ~param="<none>",
+  ),
   param(
     ~name="sugar one-line: param anchor is the param tuple",
     ~input="let f(x: Int, y: Int): Int = ¦x + y in f(1, 2)",
@@ -310,6 +345,13 @@ let step_into = (~name, ~fn, ~program, ~body, ~param) =>
   );
 
 let step_into_tests = [
+  step_into(
+    ~name="a call in a module resolves the definition and parameter",
+    ~fn="f",
+    ~program="{ let f(x) = x + 1; let y = f(2) }",
+    ~body="x + 1",
+    ~param="x",
+  ),
   step_into(
     ~name="sugar: resolves body + params",
     ~fn="f",

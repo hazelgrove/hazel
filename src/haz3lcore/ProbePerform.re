@@ -503,7 +503,8 @@ let toggle_probe =
 /* For function-sugar (`let f(args) = body`, or curried `let f(x)(y) = body`),
    params live in the surface binder outside the body's rows, so return their
    pattern ids (one per argument group) to anchor separately.
-   Climb to the enclosing Let (not parent_term_of: desugaring inserts Fun parents). */
+   Desugaring inserts Fun parents. Climb past them to the enclosing let
+   expression or module item. */
 let function_sugar_param_anchors =
     (info_map: Statics.Map.t, def_id: Id.t): list(Id.t) => {
   let anchors = {
@@ -513,7 +514,14 @@ let function_sugar_param_anchors =
       | [] => None
       | [anc_id, ...rest] =>
         switch (Statics.Map.lookup(anc_id, info_map)) {
-        | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ })) =>
+        | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ }))
+        | Some(
+            InfoMod({
+              user_term:
+                { term: ModLet(pat, def) | ModRenamed(_, pat, def), _ },
+              _,
+            }),
+          ) =>
           /* Anchor params only when def_id is THIS let's def (the fn body); if it's the `in` body (a call site) the params are someone else's. Stop at the first let either way. */
           if (Id.equal(def_id, IdTagged.rep_id(def))) {
             SugaredLet.detect(pat)
