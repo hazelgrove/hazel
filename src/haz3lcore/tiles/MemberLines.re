@@ -87,10 +87,25 @@ let member_level = (level: int): int => level + indent_step;
 let child_level = (sort: Sort.t, level: int): int =>
   at_members(sort) ? member_level(level) : level;
 
+/* A missing operator can leave a concave grout before or among
+   the spaces of a line. It has no width and never ends indentation.
+   A convex hole is an operand. */
+let indent_width = (p: Piece.t): option(int) =>
+  switch (p) {
+  | Grout({ shape: Concave, _ }) => Some(0)
+  | Secondary(s) when Secondary.is_space(s) => Some(1)
+  | _ => None
+  };
+
 /* the spaces from [arr]'s piece [j] on */
 let spaces_from = (arr: array(Piece.t), j: int): int => {
   let rec go = (k, n) =>
-    k < Array.length(arr) && Piece.is_space(arr[k]) ? go(k + 1, n + 1) : n;
+    k < Array.length(arr)
+      ? switch (indent_width(arr[k])) {
+        | Some(w) => go(k + 1, n + w)
+        | None => n
+        }
+      : n;
   go(j, 0);
 };
 
@@ -121,7 +136,12 @@ let line_start = (line: option(int)): (int, bool) =>
 let line_step = ((level, run): (int, bool), p: Piece.t): (int, bool) =>
   Piece.is_linebreak(p)
     ? (0, true)
-    : run && Piece.is_space(p) ? (level + 1, true) : (level, false);
+    : run
+        ? switch (indent_width(p)) {
+          | Some(w) => (level + w, true)
+          | None => (level, false)
+          }
+        : (level, false);
 
 /* the level of the line [seg] ends on, where what follows it starts:
    [seg] is cut after a separator or before a linebreak, so what follows
@@ -129,8 +149,16 @@ let line_step = ((level, run): (int, bool), p: Piece.t): (int, bool) =>
 let line_after = (~line: option(int), seg: Segment.t): option(int) =>
   Some(fst(List.fold_left(~f=line_step, ~init=line_start(line), seg)));
 
-let count_leading_spaces = (seg: Segment.t): int =>
-  List.length(fst(Segment.split_space_run(seg)));
+/* The indentation and the first piece past it, in a single pass. */
+let rec line_head = (n, seg: Segment.t) =>
+  switch (seg) {
+  | [p, ...ps] =>
+    switch (indent_width(p)) {
+    | Some(width) => line_head(n + width, ps)
+    | None => (n, Some(p))
+    }
+  | [] => (n, None)
+  };
 
 /* A line opening with [head] continues the line above: (a) a NAKED rule
    tile (healthy rules live inside their case tile), or (c) a concave-LEFT
@@ -140,9 +168,8 @@ let count_leading_spaces = (seg: Segment.t): int =>
    its indent). A projector is convex. Grout and secondary never
    continue, for each caller its own reason: [lead] skips secondary and
    concave grout as boundary debris, so what reaches here is convex;
-   [continuation_line] skips only spaces, so a comment or a concave grout
-   (standing in for a missing operator, not one the user wrote) can open
-   its line, and neither is evidence that the line continues */
+   [continuation_line] skips indentation, so a comment or a convex
+   hole can open its line, and neither is evidence that it continues */
 let continues = (head: Piece.t): bool =>
   switch (head) {
   | Tile(t) =>
@@ -173,11 +200,8 @@ let continues = (head: Piece.t): bool =>
    proper-prefixing a delimiter some incomplete tile of this partition
    still expects (`en` under a case missing its end, `els` under an if
    missing its else) continues the partition. */
-let continuation_line = (incomplete_acc: list(Tile.t), rest: Segment.t): bool => {
-  /* skips spaces only: a linebreak IS the line's first content here */
-  let first_content = (sg: Segment.t) =>
-    Segment.next_content(~skip=Segment.skip_space, sg, 0)
-    |> Option.map(~f=snd);
+let continues_after =
+    (incomplete_acc: list(Tile.t), head: option(Piece.t)): bool => {
   /* (b) a bare token proper-prefixing a delimiter an incomplete tile
      still expects */
   let prefixes_missing = (t: Tile.t): bool =>
@@ -185,13 +209,16 @@ let continuation_line = (incomplete_acc: list(Tile.t), rest: Segment.t): bool =>
       Tile.missing_shard_indices(it)
       |> List.exists(~f=i => Tile.begins_token(t, Tile.token(it, i)))
     );
-  switch (first_content(rest)) {
+  switch (head) {
   | Some(head) when continues(head) => true
   | Some(Tile(t)) => prefixes_missing(t)
   | Some(Grout(_) | Secondary(_) | Projector(_))
   | None => false
   };
 };
+
+let continuation_line = (incomplete, rest) =>
+  continues_after(incomplete, snd(line_head(0, rest)));
 
 /* Does this line (the pieces up to its linebreak) carry any user
    content? Spaces and grout are not content; comments are. Used by
@@ -322,14 +349,14 @@ let partition_segment =
           use_indent_heuristic
           && Secondary.is_linebreak(w)
           && !(keep_trailing_linebreak && List.is_empty(rest)) =>
-      let spaces_after = count_leading_spaces(rest);
+      let (spaces_after, head) = line_head(0, rest);
       switch (incomplete_indent) {
       | Some(inc_ind)
           when
             incomplete_before
             && spaces_after <= inc_ind
             && (!absorb_empty_lines || line_has_content(rest))
-            && !continuation_line(incomplete_acc, rest) =>
+            && !continues_after(incomplete_acc, head) =>
         let current = List.rev(acc);
         let current_incomplete = List.rev(incomplete_acc);
         go(
@@ -355,19 +382,9 @@ let partition_segment =
         )
       };
 
-    | [Secondary(s) as p, ...rest] when Secondary.is_space(s) && !past_indent =>
-      go(
-        parts,
-        rest,
-        [p, ...acc],
-        incomplete_acc,
-        incomplete_before,
-        line_indent + 1,
-        false,
-        incomplete_indent,
-      )
-
-    | [Secondary(_) as p, ...rest] =>
+    | [(Secondary(_) | Grout({ shape: Concave, _ })) as p, ...rest] =>
+      let line_indent =
+        !past_indent && Piece.is_space(p) ? line_indent + 1 : line_indent;
       go(
         parts,
         rest,
@@ -377,7 +394,7 @@ let partition_segment =
         line_indent,
         past_indent,
         incomplete_indent,
-      )
+      );
 
     | [Piece.Tile(t) as p, ...rest] when !Tile.is_complete(t) =>
       let new_incomplete_indent =
@@ -446,21 +463,18 @@ let same_follows = (a: option(follows), b: option(follows)): bool => {
    indentation. Concave grout there is boundary debris (sanitation drops
    it) */
 let lead = (seg: Segment.t): option(follows) => {
-  let rec go = (indent, past, ps: Segment.t) =>
+  let rec go = (at, ps: Segment.t) =>
     switch (ps) {
     | [] => None
-    | [p, ...ps] when Piece.is_linebreak(p) => go(0, false, ps)
-    | [p, ...ps] when Piece.is_space(p) =>
-      go(past ? indent : indent + 1, past, ps)
-    | [Piece.Secondary(_) | Grout({ shape: Concave, _ }), ...ps] =>
-      go(indent, true, ps)
+    | [(Piece.Secondary(_) | Grout({ shape: Concave, _ })) as p, ...ps] =>
+      go(line_step(at, p), ps)
     | [head, ..._] =>
       Some({
-        indent,
+        indent: fst(at),
         head,
       })
     };
-  go(0, false, seg);
+  go(line_start(None), seg);
 };
 
 /* a member level's separators: a `;`, or a concave grout (a missing `;`) */

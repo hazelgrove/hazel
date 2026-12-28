@@ -1937,6 +1937,46 @@ let newly_open = () => {
   check("1:{let x:T\nlet y", "1:{let x:T}~\nlet y=?in?");
 };
 
+/* A missing operator before the spaces on a new line cannot
+   move that line out of its module. */
+let indent_after_gap = () => {
+  let root = Sort.Mod;
+  let text = "{\n let x= 1";
+  let send = Test_Editing.act_exn(~root, ~statics=CachedStatics.empty);
+  let edit = remove => {
+    let zipper_init =
+      List.fold(
+        [
+          Action.Move(Point(Util.Point.mk(~row=1, ~col=6), None)),
+          remove,
+          Insert("2"),
+        ],
+        ~init=Zipper.unzip(typed(~root, text)),
+        ~f=send,
+      );
+    /* Supply the indentation so the test observes the same source
+       even if Enter would have indented this line differently. */
+    let source =
+      Test_TypingOrder.typed_zipper(~zipper_init, "\n", ~root)
+      |> Option.value_exn
+      |> MakeTerm.semantic_source;
+    let items = CanonicalCompletion.complete_items(~sort=root, source);
+    check(list(string), text, [], agrees_with_whole(~root, source, items));
+    switch (items.completed_seg) {
+    | [Tile(t)] when Tile.has_label(t, ["{", "}"]) =>
+      let ones =
+        EditingPrelude.find_tiles(
+          t => Tile.has_label(t, ["1"]),
+          List.concat(t.children),
+        );
+      check(int, "the 1 stays inside the braces", 1, List.length(ones));
+    | _ => fail("content escaped the module")
+    };
+  };
+  edit(Select(Resize(Local(Right, ByChar))));
+  edit(Destruct(Local(Right, ByChar)));
+};
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
@@ -1994,5 +2034,10 @@ let tests = (
       trailing_comment,
     ),
     test_case("one pass finishes a newly exposed binder", `Quick, newly_open),
+    test_case(
+      "a missing operator has no indentation",
+      `Quick,
+      indent_after_gap,
+    ),
   ],
 );
