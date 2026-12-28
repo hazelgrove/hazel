@@ -5,14 +5,6 @@
  * Perform.go settles what an action left, whatever it did, and what types several
  * keys settles each of them (type_text), as the next reads the code before it. */
 
-/* At the caret, merge touching tokens as usual, keep an introduced
- * hole, or space a dropped delimiter after the holes are in place
- * and before the whole text is read. */
-type boundary =
-  | Merge
-  | Keep
-  | Space(Zipper.t => Zipper.t);
-
 /* `z`, that an edit made of the settled `was`, settled. New holes go to the `d`
  * side of the caret. Free if no code changed. `settled` are new pieces whose
  * children are settled already. If the text is finished now, the code is what
@@ -22,7 +14,8 @@ let go:
     ~was: Zipper.t,
     ~settled: Segment.t=?,
     ~d: Util.Direction.t=?,
-    ~boundary: boundary=?,
+    /* Keep the hole introduced for an argument, as in B(?). */
+    ~merge_tokens: bool=?,
     ~deleted: bool=?,
     Zipper.t,
     ~root: Sort.t

@@ -199,7 +199,7 @@ and rev_go = (~canonicalize, done_: Segment.t, seg: Segment.t) =>
       };
     rev_go(~canonicalize, List.rev_append(sep, [p1, ...done_]), rest);
   }
-and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
+and normalize_piece = (~canonicalize, p: Piece.t): Piece.t =>
   switch (p) {
   | Tile(t) =>
     let shards = Tile.effective_label(t);

@@ -2219,6 +2219,78 @@ let digit_edits =
     edit_digit_reads_whole,
   );
 
+/* Draw the caret on either side of a blank, or replace the blank.
+   The word being put down needs a boundary on both sides. Brackets
+   can meet and form one token. */
+let put_down_text = {
+  let gen = {
+    open QCheck.Gen;
+    let word = oneof_list(["x", "name", "true", "T", "1", "1.2", "_"]);
+    let* l = word;
+    let* r = word;
+    let* (left, delimiter, right) =
+      oneof_list([
+        ("if", "then", r),
+        ("if " ++ l, "then", "else " ++ r),
+        ("if " ++ l ++ " then " ++ r, "else", l),
+        ("let x = " ++ l, "in", r),
+        ("hint " ++ l, "test", "end"),
+      ]);
+    let text = left ++ " " ++ right;
+    let at = String.length(left);
+    let before = left ++ " " ++ delimiter;
+    let expected = before ++ " " ++ right;
+    let drop = (from, until) => (
+      text,
+      from,
+      until,
+      expected,
+      Some(String.length(before)),
+    );
+    oneof_list([
+      drop(at, at),
+      drop(at + 1, at + 1),
+      drop(at, at + 1),
+      (l ++ ")", String.length(l), String.length(l), l ++ "()", None),
+      ("(" ++ l, 1, 1 + String.length(l), "()", None),
+    ]);
+  };
+  let show = ((text, from, until, expected, _)) =>
+    Printf.sprintf(
+      "%S, put down at [%d,%d) to get %S",
+      text,
+      from,
+      until,
+      expected,
+    );
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=200,
+    "putting down separates words and types empty pairs",
+    QCheck.make(gen, ~print=show),
+    ((text, from, until, expected, caret)) => {
+      let z =
+        enter(Typed, Zipper.init(), text)
+        |> move_to(from)
+        |> select_until(from, until)
+        |> perform(_, Put_down);
+      Option.iter(difference(expected, read_whole(expected), z), ~f=why =>
+        QCheck.Test.fail_reportf("%s", why)
+      );
+      Option.iter(caret, ~f=at =>
+        if (offset(z) != at) {
+          QCheck.Test.fail_reportf(
+            "caret at %d instead of %d",
+            offset(z),
+            at,
+          );
+        }
+      );
+      true;
+    },
+  );
+};
+
 let action_sequences = {
   let show = ((root, text, actions)) =>
     Printf.sprintf(
@@ -5530,6 +5602,7 @@ let tests = [
     @ [word_for_an_operator]
     @ members_with_in
     @ other_layouts
+    @ put_down_text
     @ action_sequences
     @ rules_outlive_their_case
     @ [wrapped_blank]

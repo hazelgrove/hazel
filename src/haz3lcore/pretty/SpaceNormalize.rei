@@ -8,4 +8,3 @@ let space: unit => Piece.piece;
 let last_token: Piece.t => option(Token.t);
 let first_token: Piece.t => option(Token.t);
 let go: (~canonicalize: bool=?, Segment.t) => Segment.t;
-let normalize_piece: (~canonicalize: bool=?, Piece.t) => Piece.t;
