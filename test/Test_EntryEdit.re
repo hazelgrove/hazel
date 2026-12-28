@@ -836,6 +836,10 @@ let laws = (root: Sort.t) => {
   let locality = {
     module F = Test_RoundtripFuzz;
     let programs = F.item_programs(~root);
+    let states = QuickAndSlow.aim("suffix edit attempts");
+    let changed = QuickAndSlow.aim(~minimum=1, "suffix state changes");
+    let histories =
+      QuickAndSlow.aim(~minimum=1, "histories with a changed suffix");
     let check_tail = tail => {
       let head =
         List.drop_last_exn(
@@ -856,6 +860,16 @@ let laws = (root: Sort.t) => {
           Move(After(List.last_exn(ids))),
         ).
           program;
+      let leading = List.take(out, List.length(head));
+      let actual =
+        List.filter_map(leading, ~f=p =>
+          List.find(ids, ~f=Id.equal(Piece.id(p)))
+        );
+      require(
+        "first two rows did not exchange places",
+        out,
+        List.length(ids) == 2 && List.equal(Id.equal, List.rev(ids), actual),
+      );
       require(
         "changed suffix",
         out,
@@ -865,10 +879,30 @@ let laws = (root: Sort.t) => {
     QuickAndSlow.law(
       ~quick=1,
       ~count=60,
+      ~aims=[states, changed, histories],
       name("a reorder preserves an edited suffix by identity"),
       F.edits_of(programs),
       drawing => {
-        let (_, z) = F.edited(~root, programs, ~edit=F.wide_edit, drawing);
+        let previous = ref(None);
+        let differs = ref(false);
+        let observe = (_, z) => {
+          Option.iter(
+            previous^,
+            ~f=before => {
+              QuickAndSlow.reach(states);
+              if (!Poly.equal(before, z)) {
+                QuickAndSlow.reach(changed);
+                differs := true;
+              };
+            },
+          );
+          previous := Some(z);
+        };
+        let (_, z) =
+          F.edited(~root, ~observe, programs, ~edit=F.wide_edit, drawing);
+        if (differs^) {
+          QuickAndSlow.reach(histories);
+        };
         check_tail(MakeTerm.semantic_source(z));
         true;
       },
