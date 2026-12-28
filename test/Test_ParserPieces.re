@@ -637,7 +637,7 @@ let place_law = {
       triple(make(gen_place), arb_tokens, bool)
       |> set_print((((program, steps, selected), tokens, loading)) =>
            Printf.sprintf(
-             "%S read %d steps into %S, over %d pieces, loading: %b",
+             "%S read %d steps into %S, selecting up to %d pieces at an outer caret, loading: %b",
              tokens_text(tokens),
              steps,
              program,
@@ -1167,6 +1167,26 @@ let tests = (
   ]
   @ [
     Alcotest.test_case(
+      "a space splits in from inx and closes over a cut in a module",
+      `Quick,
+      () => {
+        let was = with_caret("typfun T(?) -> ^x * A", 16);
+        Alcotest.(check(bool))(
+          "between ^ and x",
+          true,
+          Poly.(
+            was.caret == Inner(0) && Zipper.caret_token(was) == Some("^x")
+          ),
+        );
+        let text = "{ let y = , let x = 1 in + in + a = ";
+        Alcotest.(check(bool))(
+          "same zipper",
+          true,
+          reads_as_typed(~was, ~zipper_init=was, text, ~root=Exp),
+        );
+      },
+    ),
+    Alcotest.test_case(
       "the missing = of a parent let takes in the cut pattern",
       `Quick,
       () => {
@@ -1336,7 +1356,8 @@ let tests = (
       ~count=300,
       ~min_segment_size=1,
       ~root=Drv(Exp),
-      arb_tokens,
+      /* Give the reader places to cut at the derivation sort. */
+      arb_tokens_with(~often=["|-", "==>", "/\\", "\\/", "+", ","]),
       tokens_text,
     )
   @ law(

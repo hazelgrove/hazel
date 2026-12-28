@@ -368,6 +368,9 @@ type opener =
 
 type cut = {
   opener,
+  /* A cut after an operator also depends on that operator staying
+     immediately before the cut. */
+  operator: option(Tile.t),
   offset: int,
   piece: Segment.t,
   /* Whether an `in` could turn a module definition into an expression
@@ -401,7 +404,7 @@ let inside = (~root, ancestors, cuts, l) => {
         l,
       )
     };
-  let cut = (prefix, (piece, rest)) => {
+  let cut = (~operator=?, prefix, (piece, rest)) => {
     let offset = List.length(prefix);
     let in_member =
       in_member(cuts)
@@ -411,6 +414,7 @@ let inside = (~root, ancestors, cuts, l) => {
     (
       {
         opener,
+        operator,
         offset,
         piece,
         in_member,
@@ -433,7 +437,7 @@ let inside = (~root, ancestors, cuts, l) => {
         when Tile.is_complete(t) && is_infix_or_prefix(t) =>
       cut_after(t, rest)
       |> Option.filter(~f=saves_work)
-      |> Option.map(~f=cut(prefix @ pre @ [p]))
+      |> Option.map(~f=cut(~operator=t, prefix @ pre @ [p]))
     | (_, [Tile(_) | Grout(_) | Secondary(_) | Projector(_), ..._] | []) =>
       None
     };
@@ -529,22 +533,28 @@ let split = (~root, settled, cuts, z) => {
    of a parent (the '=' of a 'let ... in'). */
 let still_open = (z: Zipper.t, cut) => {
   TypingWork.check_cut();
-  switch (cut.opener) {
-  | Parent(a) =>
-    Option.equal(
-      (a: Ancestor.t, b: Ancestor.t) =>
-        Util.Id.equal(a.id, b.id) && a.shards == b.shards,
-      a,
-      Ancestors.parent(z.relatives.ancestors),
-    )
-  | Sibling(index, opener) =>
+  let unchanged = (index, opener: Tile.t) =>
     switch (List.nth(fst(z.relatives.siblings), index)) {
     | Some(Tile(t)) =>
       Util.Id.equal(t.id, opener.id) && t.shards == opener.shards
     | Some(Grout(_) | Secondary(_) | Projector(_))
     | None => false
+    };
+  /* Splitting a word can put down an `in` and then a space in one key.
+     The module stays open, but the operator is now inside the definition. */
+  Option.for_all(cut.operator, ~f=unchanged(cut.offset - 1))
+  && (
+    switch (cut.opener) {
+    | Parent(a) =>
+      Option.equal(
+        (a: Ancestor.t, b: Ancestor.t) =>
+          Util.Id.equal(a.id, b.id) && a.shards == b.shards,
+        a,
+        Ancestors.parent(z.relatives.ancestors),
+      )
+    | Sibling(index, opener) => unchanged(index, opener)
     }
-  };
+  );
 };
 
 /* Whether the `)` just typed completed a `^^probe(...)` or a `^^fold(...)`. Its
