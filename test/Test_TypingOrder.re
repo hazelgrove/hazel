@@ -1847,6 +1847,7 @@ let before_caret: list((Sort.t, string, list(Action.t))) = {
     (Exp, "f(1", [select, Put_down]),
     (Exp, "if true else 1", [point(0, 7), Put_down]),
     (Exp, "if (1)else 1", [point(0, 6), Put_down]),
+    (Exp, "if let x = 1 in", [ApplyCompletion(All)]),
     /* DeepReassociate keeps the outer let complete as the inner
        one is typed. Both close when the i goes before the n. */
     (
@@ -2045,11 +2046,51 @@ let action_sequence = ((root, text, actions)) => {
             Action.show(a),
             text,
           );
-        /* The text can still be unfinished when a held form is complete,
-           as in `fun1.2->[]` after deleting the blank. In that case
-           check the second law about what the form can keep. */
+        /* Deleting a blank or typing against a keyword can leave a held
+           form complete in unfinished text, as in `fun1.2->[]`; the second
+           law checks what it can keep. Synthesizing a delimiter (Put_down,
+           ApplyCompletion) may not itself glue a finished form into a fused
+           token, unless a kept word was already present before the edit. */
+        let already_fused = () => {
+          let before_code = Zipper.clear_buffer(before);
+          let before_code =
+            Zipper.MapPiece.go(mark_probed_holes(before_code), before_code);
+          let (_, before_read, before_code) =
+            with_fold_as_operand(~root, printed(before_code), before_code);
+          let bf = reading(~root, before_read);
+          let bg = reading(~root, Zipper.unselect_and_zip(before_code));
+          List.exists(bf.tokens, ~f=Reading.has_a_kept_word(bg.tokens));
+        };
+        let is_completion =
+          switch (a) {
+          | Put_down
+          | ApplyCompletion(_) => true
+          | Reparse
+          | Buffer(_)
+          | Paste(_)
+          | Copy
+          | Cut
+          | Project(_)
+          | Move(_)
+          | Select(_)
+          | Unselect
+          | Destruct(_)
+          | Insert(_)
+          | Introduce
+          | Probe(_)
+          | Format(_)
+          | AdjustIndent(_)
+          | ToggleLineComment
+          | Structural(_) => false
+          };
         switch (against_whole(~root, ~pieces, text, read, code)) {
         | Otherwise(what) => fail(what)
+        | Hysteresis
+            when
+              is_completion
+              && !Reading.is_finished(read_r)
+              && !already_fused() =>
+          fail("completion glued finished code into broken text")
         | Alike
         | Hysteresis => ()
         };
