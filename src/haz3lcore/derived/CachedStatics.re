@@ -166,8 +166,33 @@ let mark_unmatched_values = (term, info_map) => {
     | DeferredAp(f, es) => fields(visit(m, f), es)
     | Tuple(es) => fields(m, es)
     | ListLit((vs, _)) => List.fold(vs, ~init=m, ~f=visit)
-    /* No match is attempted inside a function or other suspended term. */
-    | _ => m
+    /* No match is attempted inside a function, suspended term, or leaf value. */
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | LabelLit(_)
+    | LivelitName(_)
+    | Var(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Closure(_)
+    | BuiltinFun(_)
+    | Parens(_)
+    | Projector(_)
+    | Module(_)
+    | ModuleExp(_) => m
     };
   }
   and fields = (m, es) =>
