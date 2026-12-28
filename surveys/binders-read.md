@@ -1,9 +1,30 @@
 # Reading all 120 changes to ascribed binders
 
-Keep the rule for names. I would accept the loss of 14 successful runs to a
-waiting match to make recursion agree with ordinary binding. I would change
-the special treatment of a caller outside a fix. It can permute the answer
-even when the body never uses the names.
+## One fault to fix before landing
+
+**Draw 215, direct fix.** A positional caller sees the inner order
+even when the body never uses the names. For example,
+
+    case (fix ((y=f,x=g):(x=?,y=?)):? -> (y=1,x=true))
+    | (p,q) => p end
+
+gives true with the outside casts and 1 without. The rule assigns the
+order x,y to the binding of names only. The whole has type `?`, so the
+outside observer must see y,x and get 1. This is an unmarked fault of
+`casts_around_fix` that the before/after comparison **misses** because
+both versions give the same wrong answer. The trial also preserves nine
+stuck cases on repeated labels in already marked programs. See the
+[outside comparison](#what-the-outside-casts-do).
+
+**Of the 120 changed results, I found none that contradict the rule.**
+The 32 changes in A are a loss of behaviour, including 14 unmarked
+successes, but follow from using the plain pattern placement. I would
+accept those, keep the function check of #3625 and stop the outside step
+from reordering or regrouping tuples. I would keep the existing refinement
+of the body. The separate experiment in cede22b816 loses diagnostics.
+
+[Groups](#causes-and-decisions) · [120 reductions](#each-reduction) ·
+[Unmarked programs](#every-unmarked-change)
 
 ## What I compared
 

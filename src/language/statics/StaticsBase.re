@@ -791,8 +791,11 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
    functions of a tuple, as it is written, and `ty` where none is. `p` is the
    binder's elaboration, and `m` has its infos.
 
-   What is written stays, though the definition says more. The name in
-   `let f : Int -> ? = …` is of type `Int -> ?`, whatever it returns. */
+   Unlike refined_by_binder below, which goes through a binder too: here what is
+   written stays, though the definition says more. The names in
+   `let f : Int -> ? = …` are of type `Int -> ?`, whatever it returns. There, for
+   a `fix` as the user wrote it, what is written is made more precise by what the
+   place expects, as that is what the body is checked against. */
 let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
   switch (p.term, MatchedTyp.head(ctx, ty).term) {
   | (Parens(p) | Projector(_, p), _) => binder_typ(ctx, m, ty, p)
@@ -841,6 +844,201 @@ let has_written_type = (p: Pat.t): bool => {
       p,
     );
   found^;
+};
+
+/* What a fix's body is checked against and ascribed with: `ana`, refined by
+   the outermost types written on the binder, which win where they conflict with it, but
+   not where they only say less: that is binder_typ, above.
+   Nothing else marked on the binder -- a label that is unexpected, repeated or
+   malformed, or a tuple's size -- changes it.
+
+   It is defined by recursion on the binder. Where ana is open, the type has
+   the binder's own form, with its parts open in turn. The syn type of a tuple
+   or a list is not used for that: it is built from its labels as they are
+   written, errors and all.
+
+   `p` is the binder's elaboration, whose entries are in the order `ana` has
+   them in, and `m` has its infos. */
+let rec refined_by_binder =
+        (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
+  let go = refined_by_binder(ctx, m);
+  let unknown = Unknown(Internal) |> Typ.temp;
+  let info = p => Map.lookup_pat(Pat.rep_id(p), m);
+  /* Whether an entry's label is marked as one the tuple should not have. The
+     elaboration has no repeated ones (TupleEntry.take_repeated_labels). */
+  let label_is_marked = (entry: TupleEntry.t(Pat.t)) =>
+    switch (entry) {
+    | Labeled(_, { term: Label(_), _ } as l, _) =>
+      switch (Map.lookup(Label.rep_id(l), m)) {
+      | Some(InfoLabel({ marks, _ })) => !List.is_empty(marks)
+      | Some(
+          InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+          InfoMod(_) |
+          InfoSig(_) |
+          InfoMPat(_) |
+          Secondary(_),
+        )
+      | None => false
+      }
+    | Labeled(
+        _,
+        { term: Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _ },
+        _,
+      )
+    | Unlabeled(_) => false
+    };
+  /* `ty`, an entry of a tuple type, refined by the binder's entry there. Only
+     a name that is not marked says what the label is: any other label is left
+     out, though ty may be open and so would take it. Where it is only a guess
+     that this is the entry's place, its form says nothing, but a type written on
+     it does. */
+  let entry =
+      (~is_guess, ty: TupleEntry.t(Typ.t), p: TupleEntry.t(Pat.t))
+      : TupleEntry.t(Typ.t) =>
+    if (is_guess && !has_written_type(TupleEntry.value(p))) {
+      ty;
+    } else {
+      let refined = go(TupleEntry.value(ty), TupleEntry.value(p));
+      let claim: TupleEntry.claim =
+        switch (TupleEntry.known_label_name(p)) {
+        | Some(name) when !label_is_marked(p) =>
+          Written(IdTagged.IdTag.temp(), Label.temp(Label(name)))
+        | Some(_)
+        | None => Open
+        };
+      Typ.closed_if(
+        Typ.is_closed(ty),
+        switch (TupleEntry.line_up(Typ.label_claim(ty), claim)) {
+        | Agree(slot)
+        | NotKnownYet(slot) => TupleEntry.with_slot(slot, refined)
+        | Differ => TupleEntry.map(_ => refined, ty)
+        },
+      );
+    };
+  /* The elements of a list binder, and the binder of the rest of the list,
+     if it has one. */
+  let rec list_parts = (p: Pat.t): (list(Pat.t), option(Pat.t)) =>
+    switch (p.term) {
+    | Parens(p)
+    | Projector(_, p) => list_parts(p)
+    | ListLit(ps) => (ps, None)
+    | Cons(hd, tl) =>
+      let (ps, rest) = list_parts(tl);
+      ([hd, ...ps], rest);
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | Atom(_)
+    | Constructor(_)
+    | Var(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Ap(_)
+    | Asc(_) => ([], Some(p))
+    };
+  /* The type a list binder has on its own. The elements of a list share one
+     type: where those they are written with disagree, there is none. */
+  let own_list_ty = (ps, rest) =>
+    Typ.meet_all(
+      ~empty=List(unknown) |> Typ.temp,
+      ctx,
+      List.map(ps, ~f=p => List(go(unknown, p)) |> Typ.temp)
+      @ List.map(Option.to_list(rest), ~f=go(unknown)),
+    );
+  /* A rec type is its unrolling, as it is where the binder's parts are
+     matched with ana's. */
+  let ana_head = MatchedTyp.head(ctx, ana);
+  /* ana as it is written, where nothing refines it. */
+  let rebuilt = (term: Typ.term) => {
+    let ty = Typ.temp(term);
+    Typ.fast_equal(ty, ana_head) ? ana : ty;
+  };
+  switch (p.term, ana_head.term) {
+  | (Parens(p) | Projector(_, p), _) => go(ana, p)
+  | (Asc(_), _) =>
+    switch (info(p)) {
+    /* Where the written type fits what its place expects, it is not what
+       conflicts with ana. */
+    | Some({ ana: place, syn_ty: written, _ }) =>
+      Typ.is_consistent(ctx, place, written)
+        ? fixed_typ(ctx, ana, written)
+        : refined_where_consistent(ctx, ana, written)
+    | None => ana
+    }
+  | (Tuple(ps), Unknown(_)) =>
+    let open_entry = Grammar.Unlabeled(unknown);
+    Prod(List.map(ps, ~f=entry(~is_guess=false, open_entry))) |> Typ.temp;
+  | (Tuple(ps), Prod(tys)) =>
+    /* Which entry of a tuple of the wrong size stands where is a guess, and
+       so is the place of one whose label has no place there. */
+    let same_size = List.length(ps) == List.length(tys);
+    /* Whether the marked labels are all that is wrong with the tuple, each on
+       a place without one, as match_entries has it */
+    let fits =
+      same_size
+      && List.for_all2_exn(tys, ps, ~f=(ty, p) =>
+           Typ.entry_may_fit(~label_is_marked=label_is_marked(p), ty, p)
+         );
+    /* An entry whose label has no place in ana */
+    let is_extra = p => label_is_marked(p) && !fits;
+    let ps = same_size ? ps : List.filter(ps, ~f=p => !is_extra(p));
+    switch (
+      List.map2(tys, ps, ~f=(ty, p) =>
+        entry(~is_guess=!same_size || is_extra(p), ty, p)
+      )
+    ) {
+    | Ok(tys) => rebuilt(Prod(tys))
+    | Unequal_lengths => ana
+    };
+  | (ListLit(_) | Cons(_), Unknown(_)) =>
+    let (ps, rest) = list_parts(p);
+    own_list_ty(ps, rest)
+    |> Option.value(~default=List(unknown) |> Typ.temp);
+  | (ListLit(_) | Cons(_), List(ty)) =>
+    let (ps, rest) = list_parts(p);
+    switch (own_list_ty(ps, rest)) {
+    | Some(_) =>
+      let ana = rebuilt(List(List.fold(ps, ~init=ty, ~f=go)));
+      Option.fold(rest, ~init=ana, ~f=go);
+    | None => ana
+    };
+  /* Two forms that differ conflict as a whole. */
+  | (
+      Tuple(_) | ListLit(_) | Cons(_),
+      Prod(_) | List(_) | Arrow(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | Sum(_) |
+      Deferral |
+      Label(_) |
+      Parens(_) |
+      Projector(_) |
+      Rec(_) |
+      Poly(_) |
+      TypAbs(_) |
+      TypParamAp(_) |
+      TypTuple(_) |
+      ProofOf(_) |
+      ProdProjection(_) |
+      ProdExtension(_) |
+      Sig(_),
+    ) => ana
+  /* No other pattern has a part of its own to be compared with ana's,
+     whatever ana is: a constructor's argument is expected to have the
+     constructor's type. */
+  | (
+      Invalid(_) | EmptyHole | MultiHole(_) | Wild | Atom(_) | Constructor(_) |
+      Var(_) |
+      LabelLit(_) |
+      Ap(_),
+      _,
+    ) =>
+    switch (info(p)) {
+    | Some({ syn_ty, _ }) =>
+      /* Keep a written ? when an equal internal one would omit the cast. */
+      let ty = fixed_typ(ctx, ana, syn_ty);
+      Typ.fast_equal(ty, ana) ? ana : ty;
+    | None => ana
+    }
+  };
 };
 
 /* An expression's elab syn type refined by what its parent expects. */
