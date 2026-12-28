@@ -496,10 +496,10 @@ let theorem_context = () => {
   Alcotest.(check(bool, "after the check", true, has_a(t)));
 };
 
-let awaiting_edit = code => {
+let awaiting_edit = (~root=Sort.Exp, code) => {
   let start =
-    Test_Editing.parse_zipper(code)
-    |> Editor.Model.mk(~root=Exp)
+    Test_Editing.caret_at(~root, code)
+    |> Editor.Model.mk(~root)
     |> Code.Model.mk
     |> calculate(~is_edited=true, ~statics_mode=Force);
   let edit = (m: Code.Model.t) =>
@@ -514,6 +514,36 @@ let awaiting_edit = code => {
       model
     |> calculate(~is_edited=true, ~statics_mode=Defer);
   (start, edit(edit(start)));
+};
+/* Edit either of two unbound names. Exactly the other one stays marked. */
+let sibling_marks = (~root, edit, keep) => {
+  let source = Fuzz.programs_with_tests(~root)[1];
+  let (start, waiting) =
+    awaiting_edit(
+      ~root,
+      String.substr_replace_first(source, ~pattern=edit, ~with_=edit ++ "¦"),
+    );
+  let tile = name =>
+    Test_Editing.find_tiles_by_label(
+      [name],
+      Zipper.zip(start.editor.state.zipper),
+    )
+    |> List.hd_exn
+    |> Tile.to_piece
+    |> Piece.id;
+  let original = start.statics.error_ids;
+  require(
+    "both unbound names are errors",
+    List.length(original) == 2
+    && List.mem(original, tile(edit), ~equal=Id.equal)
+    && List.mem(original, tile(keep), ~equal=Id.equal),
+  );
+  let source = Q.of_cache(waiting.statics);
+  require(
+    "only the other error stays marked",
+    Q.pending(source)
+    && List.equal(Id.equal, Q.display_marks(source).errors, [tile(keep)]),
+  );
 };
 let calm_marks = () => {
   let (two, changed) = awaiting_edit("let x = (other, bad¦) in x");
@@ -758,6 +788,33 @@ let interleaved = {
   };
 };
 
+/* A vanished or re-spelled token cannot keep its old decoration.
+   Compare the two sources directly, independently of the item diff. */
+let removed_tokens_are_hidden = (before, after, touched) => {
+  let single =
+    EditingPrelude.find_tiles(tile =>
+      Option.is_some(Tile.single_token(tile))
+    );
+  let tokens = single(after);
+  List.iter(
+    single(before),
+    ~f=old => {
+      let kept =
+        List.exists(tokens, ~f=t =>
+          Id.equal(old.id, t.id) && Tile.has_label(t, Tile.label(old))
+        );
+      if (!kept) {
+        require(
+          "hide the old spelling " ++ String.concat(Tile.label(old)),
+          Option.exists(touched, ~f=set =>
+            CachedStatics.Touched.mem(set, old.id)
+          ),
+        );
+      };
+    },
+  );
+};
+
 /* While several edits await one check, the hidden ids must be the
    union of the ids each edit hides relative to that check. */
 let accumulated = (~root) => {
@@ -785,6 +842,11 @@ let accumulated = (~root) => {
         );
       let previous = keys(st.touched);
       let touched = Q.touched(~root, z, st);
+      removed_tokens_are_hidden(
+        Option.value_exn(st.completion).source,
+        MakeTerm.semantic_source(z),
+        touched,
+      );
       let alone =
         Q.touched(
           ~root,
@@ -1514,5 +1576,16 @@ let tests = (
       "ordinary questions and their edits supply every page reader",
       cases,
       answer_edits(Ordinary),
+    )
+  @ [
+    Alcotest.test_case("only the other member keeps its error", `Quick, () =>
+      List.iter(
+        [Sort.Exp, Mod],
+        ~f=root => {
+          sibling_marks(~root, "bad", "missing");
+          sibling_marks(~root, "missing", "bad");
+        },
+      )
     ),
+  ],
 );
