@@ -119,7 +119,10 @@ let at_caret = (~jumped=?, t, z: Zipper.t) => {
             Id.equal(Piece.id(p), id)
           ) =>
       Some(id)
-    | _ => Option.map(Indicated.at_caret(z), ~f=i => Piece.id(i.piece))
+    | _ =>
+      Option.bind(Indicated.at_caret(z), ~f=i =>
+        Piece.is_semi(i.piece) ? None : Some(Piece.id(i.piece))
+      )
     };
   switch (Option.bind(indicated, ~f=path)) {
   | Some(entries) => entries

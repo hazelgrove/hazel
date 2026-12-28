@@ -184,20 +184,30 @@ let projector = () => {
 
 /* Parsing puts the continuation of a let under the let. It isn't part of
    that definition. Subtract it to get each definition's own extent.
+   Statics checks function-sugar bindings after SugaredLet.desugar, which
+   introduces synthetic Fun/Asc/Tuple ids inside that definition's extent.
    A folded row must hold exactly the errors in that extent. Opening the
    row redistributes its count, whatever other rows are open. */
 let extent = ((e, continuation)) => {
   let ids = ref(Id.Map.empty);
-  Exp.each_tag(
-    t =>
-      List.iter(t.ids, ~f=id => ids := Id.Map.set(ids^, ~key=id, ~data=())),
-    e,
-  );
+  let each_id = (f, e) => {
+    let tags = e => Exp.each_tag(t => List.iter(t.ids, ~f), e);
+    tags(e);
+    ignore(
+      parsed_items(
+        ~at_binding=
+          p =>
+            if (Option.is_some(SugaredLet.detect(p))) {
+              let (_, def) = SugaredLet.desugar(p, Exp.temp(EmptyHole));
+              tags(def);
+            },
+        e,
+      ),
+    );
+  };
+  each_id(id => ids := Id.Map.set(ids^, ~key=id, ~data=()), e);
   Option.iter(continuation, ~f=body =>
-    Exp.each_tag(
-      t => List.iter(t.ids, ~f=id => ids := Id.Map.remove(ids^, id)),
-      body,
-    )
+    each_id(id => ids := Id.Map.remove(ids^, id), body)
   );
   ids^;
 };
@@ -1643,6 +1653,23 @@ let alias_drop_target = () => {
   );
 };
 
+/* An inexhaustive pattern in function sugar (`let f(1) = 2 in f`) attaches
+   its error to the synthetic Fun created by SugaredLet.desugar; the outline
+   still attributes it to `fn f` at both Exp and Mod roots. */
+let sugared_inexhaustive = () => {
+  let check_at = (~root, src) => {
+    let seg = CorpusUtil.seg_of(~root=Exp, src);
+    let e =
+      MakeTerm.from_segment_for_sem(seg, ~root=Exp) |> fst |> (r => r.term);
+    check(bool, src, true, check_errors(~root, e));
+  };
+  check_at(~root=Exp, "let f(1) = 2 in f");
+  check_at(~root=Exp, "let f(1)(2) = 3 in f");
+  check_at(~root=Mod, "{ let f(1) = 2 }");
+  check_at(~root=Exp, "(1; 2) @< Int >");
+  check_at(~root=Mod, "{ (1; 2) @< Int > }");
+};
+
 let tests = (
   "EntryPath",
   [
@@ -1687,5 +1714,10 @@ let tests = (
     test_case("an unmatched let in a pattern", `Quick, stranded),
     test_case("leading hole after an incomplete type", `Quick, leading_hole),
     test_case("syntax errors while a check is pending", `Quick, structural),
+    test_case(
+      "inexhaustive pattern in function sugar",
+      `Quick,
+      sugared_inexhaustive,
+    ),
   ],
 );

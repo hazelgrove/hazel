@@ -8,6 +8,7 @@ let parsed_items:
   (
     ~term_data: TermData.t=?,
     ~at_expression: Language.Exp.t => unit=?,
+    ~at_binding: Language.Pat.t => unit=?,
     Language.Exp.t
   ) =>
   Id.Map.t((Language.Exp.t, option(Language.Exp.t)));

@@ -332,7 +332,7 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
         Some(Sort.equal(sort, Sort.Mod) ? Cls.Mod(ModExp) : Cls.Exp(Seq)),
       ));
     let rec level = (~tail, lv: S.level) =>
-      collect((add, _) =>
+      collect((add, own) =>
         Array.iteri(
           lv.spans,
           ~f=(k, sp: S.span) => {
@@ -387,6 +387,9 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
                 block;
               };
             add(block);
+            /* A separator (`;` of a Seq, or a missing `;`'s grout) is
+               outside each item's core, so the enclosing item owns it. */
+            Option.iter(sp.sep, ~f=j => own(Piece.id(lv.pieces[j])));
           },
         )
       )
