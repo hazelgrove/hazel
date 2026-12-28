@@ -737,6 +737,71 @@ let test_casts_through_unknown =
     )
   );
 
+let test_signature_name_holes =
+  test_case(
+    "A hole for a signature name keeps just its kind of member", `Quick, () =>
+    List.iter(
+      [
+        (
+          "1",
+          {|type T = Int in let m : { let ? : T } = { let x = 1 } in m.x|},
+        ),
+        (
+          "1",
+          {|let m : { module ? : { let a : Int } } = { module X = { let a = 1 } } in m.X.a|},
+        ),
+        (
+          "{ let x = 1 }",
+          {|let m : { let ? : Int } = { let x = 1; type T = Int } in m|},
+        ),
+        (
+          "{ type T = Int }",
+          {|let m : { type ? = Int } = { let x = 1; type T = Int } in m|},
+        ),
+        (
+          "1",
+          {|let m : { let ? : Int } = { let x = 1; type ? = Int } in m.x|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|let m : { let ? : Int } = { let x = 1; ? } in m.x|},
+        ),
+        /* Dropping a type in an intermediate cast must still let a
+           value hole stand for a later x. */
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|let m : { let ? : Int } = { type T = Int; let x = 1; ? } in m.x|},
+        ),
+        (
+          "2",
+          {|let m : { let ? : Int } = { type T = Int; let x = 1; let x = 2 } in m.x|},
+        ),
+        (
+          "1",
+          {|let m : { let ? : Int } = { type T = Int; ?; let x = 1 } in m.x|},
+        ),
+        (
+          "{ type T = Int; type ? = Int }:{ ? }:{ type T = Int }",
+          {|let m : { type ? = Int } = { let x = 1; type T = Int; type ? = Int } in (m : { type T = Int })|},
+        ),
+        (
+          "{ type T = Int }",
+          {|let m : { type ? = Int } = { let x = 1; ?; type T = Int } in (m : { type T = Int })|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+          {|let m : { let ? : Int } = { let p = { let x = 1; ? } } in (m.p : { let x:Int }).x|},
+        ),
+        (
+          "2",
+          {|let m : { let ? : Int } = { let p = { let x = 1; let x = 2 } } in (m.p : { let x:Int }).x|},
+        ),
+      ],
+      ~f=((expected, program)) =>
+      check_results(~expected, program)
+    )
+  );
+
 /* A hole item can be an item of any name and type. A module that goes through `?`
    takes that with it: a cast to a signature, and a selection, wait as long as an
    item in a hole's place would give another result. */
@@ -1464,6 +1529,7 @@ let tests = (
     test_member_before_stuck_item,
     test_hole_item_stays,
     test_casts_through_unknown,
+    test_signature_name_holes,
     test_hole_items_through_unknown,
     test_nested_modules_through_unknown,
     test_modules_in_sums,

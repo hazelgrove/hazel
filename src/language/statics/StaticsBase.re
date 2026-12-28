@@ -1320,7 +1320,8 @@ let module_depth: Typ.t => int = {
 /* A cast guarding a member must not drop a hole in the surrounding
    module. Its own signature need not mention that hole. */
 let keeping_items = items =>
-  Sig.has_hole_item(items) ? items : items @ [Sig.temp(EmptyHole)];
+  List.exists(items, ~f=Sig.is_whole_hole)
+    ? items : items @ [Sig.temp(EmptyHole)];
 
 /* [ty] with `{ ? }` for each module that is in [level] others, or in fewer if none
    is in it. Those around it are signatures of their members, of which nothing else
@@ -1438,19 +1439,20 @@ let at_unknown =
           : None;
       | (Sig(s), Sig(ana)) =>
         let anas = Typ.sig_members(ana);
-        let has_hole = Sig.has_hole_item(Sig.items(ana));
+        let holes = Sig.holes(Sig.items(ana));
         let items = Typ.resolved_items(s);
         let changed =
           Sig.map_values(items, ~f=(x, ty) =>
             switch (Sig.find_value(anas, x)) {
             | Some(ana) => go(~ana, ty)
-            | None => has_hole ? go(~ana=unknown, ty) : None
+            | None => holes.values ? go(~ana=unknown, ty) : None
             }
           );
         List.equal(phys_equal, items, changed)
           ? None
           : {
-            let items = has_hole ? keeping_items(changed) : changed;
+            let items =
+              holes.values || holes.types ? keeping_items(changed) : changed;
             Some(Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp);
           };
       /* Look into the definition once. A recursive occurrence stays a

@@ -1847,12 +1847,63 @@ let test_width_narrower_sig =
     Some(sig_([val_("x", int()), val_("y", bool())])),
   );
 
-/* Known bug (#2544): a hole-named member should match `y`, which is left out. */
-let test_hole_named_member_matches_any =
-  fully_consistent_typecheck(
-    "A signature member named by a hole gives a module member no error",
-    {|let m : { let ? : ? } = { let y = 1 } in 0|},
-    Some(int()),
+let test_signature_name_holes =
+  Alcotest.test_case(
+    "A signature name hole can declare only members of its kind",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          {|let m : { let ? : ? } = { let y = 1 } in m.y|},
+          {|type T = Int in let m : { let ? : T } = { let x = 1 } in m.x|},
+          {|module M : { type ? = Int } = { type T = Int } in let z : M.T = 1 in z|},
+          {|fun (m : { let (?) : Bool }) -> m.x|},
+          {|fun (m : { type (?) = Bool }) -> (0 : m.T)|},
+          {|let m : { module ? : { let a : Int } } = { module X = { let a = 1 } } in m.X.a|},
+          {|let m : { let ? : Int } = { module X = { type T = Int } } in let x : m.X.T = 1 in x|},
+          {|let m : { let ? : Int; type ? = Int } = { type T = Int; let x = 1 } in (m.x : m.T)|},
+          {|fun (m : { let ? : Int }) -> (m : { let x : Int })|},
+          {|fun (m : { type ? = Int }) -> (m : { type T = Int })|},
+          {|fun (a : { let ? : Int }) -> fun (b : { let ? : Bool }) -> (if true then a else b).x|},
+          {|fun (a : { type ? = Int }) -> fun (b : { type ? = Bool }) -> let m = if true then a else b in (0 : m.T)|},
+          {|let f = fun (m : { let x : Int }) -> m.x in fun (n : { let ? : Int }) -> f(n)|},
+        ],
+        ~f=source =>
+        Alcotest.(check(int))(source, 0, List.length(marks_of(source)))
+      );
+      List.iter(
+        [
+          {|let m : { type ? = Int } = { let x = 1 } in m.x|},
+          {|let m : { let ? : Int } = { type T = Int } in let z : m.T = 1 in z|},
+          {|fun (m : { module ? : {} }) -> (0 : m.T)|},
+          {|fun (m : { let x : ? }) -> m.y|},
+          {|fun (m : { type T = ? }) -> (1 : m.U)|},
+          {|fun (a : { let ? : Int }) -> fun (b : { type ? = Int }) -> (if true then a else b).x|},
+          {|fun (a : { let ? : Int }) -> fun (b : { let ? : Bool }) -> let m = if true then a else b in (0 : m.T)|},
+          {|fun (a : { type ? = Int }) -> fun (b : { type ? = Bool }) -> (if true then a else b).x|},
+        ],
+        ~f=source =>
+        Alcotest.(check(bool))(
+          source,
+          true,
+          switch (marks_of(source)) {
+          | [ModuleMemberNotFound(_)]
+          | [ModuleTypeMemberNotFound(TypeMember, _)] => true
+          | _ => false
+          },
+        )
+      );
+      List.iter(
+        [
+          {|fun (m : { let ? : Int }) -> (m : { type T = Int })|},
+          {|fun (m : { type ? = Int }) -> (m : { let x : Int })|},
+          {|let f = fun (m : { let x : Int }) -> m.x in fun (n : { type ? = Int }) -> f(n)|},
+          {|let f = fun (m : { type T = Int }) -> m in fun (n : { let ? : Int }) -> f(n)|},
+        ],
+        ~f=source =>
+        Alcotest.(check(int))(source, 1, List.length(marks_of(source)))
+      );
+    },
   );
 
 /* A hole-typed member is still a required member */
@@ -5793,7 +5844,7 @@ let tests = (
     test_width_empty_sig,
     test_width_narrower_sig,
     test_label_mismatch_hole,
-    test_hole_named_member_matches_any,
+    test_signature_name_holes,
     /* Module keyword tests */
     test_module_keyword_lowercase,
     test_module_keyword_capitalized,

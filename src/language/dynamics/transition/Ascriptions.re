@@ -398,7 +398,7 @@ let rec is_finished = (d: DHExp.t): bool =>
    another cast to `?` forgets even those names. */
 let is_guard = (s: TermBase.signature) => {
   let items = Sig.items(s);
-  Sig.has_hole_item(items)
+  List.exists(items, ~f=Sig.is_whole_hole)
   && List.for_all(items, ~f=item =>
        Sig.is_hole(item)
        || Option.exists(Sig.typ_of_item(item), ~f=Typ.is_syn_switch)
@@ -473,7 +473,7 @@ let seal =
          }
        );
   let holes = Mod.holes(items);
-  let sig_has_hole = Sig.has_hole_item(Sig.items(s));
+  let keeps = Sig.holes(Sig.items(s));
   let last_hole = is_hole =>
     List.foldi(items, ~init=-1, ~f=(i, last, item) =>
       is_hole(item) ? i : last
@@ -511,9 +511,14 @@ let seal =
       );
   let is_declared = x =>
     List.exists(members, ~f=((y, _)) => String.equal(x, y));
-  let keeps_holes = sig_has_hole && (holes.values || holes.types);
+  let keep_hole = item =>
+    keeps.values
+    && Mod.is_value_hole(item)
+    || keeps.types
+    && Mod.is_type_hole(item);
+  let keeps_holes = List.exists(items, ~f=keep_hole);
   let kept_type = (i, name) =>
-    is_last_of_name(i, name) && (is_type_member(name) || sig_has_hole);
+    is_last_of_name(i, name) && (is_type_member(name) || keeps.types);
   let substituted = () =>
     List.foldi(
       items,
@@ -663,7 +668,7 @@ let seal =
                   Mod.fresh(ModVal(x, d));
                 });
            let undeclared =
-             sig_has_hole
+             keeps.values
                ? List.filter(bindings, ~f=((x, _)) => !is_declared(x))
                  |> List.map(~f=((x, v)) => Mod.fresh(ModVal(x, v)))
                : [];
@@ -705,7 +710,7 @@ let seal =
              let cast = type_members @ extra_types @ declared @ undeclared;
              let place = (i, item) =>
                if (Mod.is_hole_item(item)) {
-                 Some(item);
+                 keep_hole(item) ? Some(item) : None;
                } else if (List.exists(
                             List.drop(items, i + 1),
                             ~f=same(item),

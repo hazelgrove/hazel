@@ -2768,7 +2768,7 @@ and uexp_to_info_map_core =
           | Label(name) =>
             switch (Sig.find_value(members, name)) {
             | Some(ty) => (ty, [], None)
-            | None when Sig.has_hole_item(Sig.items(s)) => (
+            | None when Sig.holes(Sig.items(s)).values => (
                 unknown,
                 [],
                 None,
@@ -6966,12 +6966,14 @@ and resolved_utyp_to_info_map_once =
       | Some(items) =>
         let items = ClosedSig.items(items);
         let members = path_members(items);
+        /* A path can continue through a module or a type alias, but
+           its last name must be a type. */
+        let holes = Sig.holes(items);
+        let may_name = holes.types || path_is_module && holes.values;
         let marks =
           switch (label.term) {
           | Label(name)
-              when
-                !Sig.has_hole_item(items)
-                && !List.mem(members, name, ~equal=String.equal) => [
+              when !may_name && !List.mem(members, name, ~equal=String.equal) => [
               Mark.ModuleTypeMemberNotFound(
                 path_member,
                 {

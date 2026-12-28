@@ -254,25 +254,12 @@ let module_item_as_written = (item: t): t =>
   | MultiHole(_) => item
   };
 
-/* Whether a type pattern's head is a hole: what a type name could still fill,
-   following `TPat.head_name_of` through parentheses and parameters. */
-let rec has_hole_head = (tp: TermBase.TPat.t): bool =>
-  switch (tp.term) {
-  | EmptyHole
-  | MultiHole(_) => true
-  | Parens(inner) => has_hole_head(inner)
-  | Param(head, _) => has_hole_head(head)
-  | Var(_)
-  | Tuple(_)
-  | Invalid(_) => false
-  };
-
 /* Holes in definitions and annotations do not count. */
 let is_type_hole = (item: t): bool =>
   switch (item.term) {
   | EmptyHole
   | MultiHole(_) => true
-  | ModType(tp, _) => has_hole_head(tp)
+  | ModType(tp, _) => Sig.has_hole_head(tp)
   | _ => false
   };
 let is_value_hole = (item: t): bool =>

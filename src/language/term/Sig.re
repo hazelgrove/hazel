@@ -139,6 +139,7 @@ let members = (items: list(t)): list(member) =>
 
 /* Values (including modules) and types have separate names. A whole
    item hole can be either, a hole for a name can be just one. */
+[@deriving eq]
 type holes = {
   values: bool,
   types: bool,
@@ -147,28 +148,84 @@ let no_holes = {
   values: false,
   types: false,
 };
-let covers = (holes: holes, item: t) =>
-  switch (item.term) {
-  | SigType(_) => holes.types
-  | SigLet(_)
-  | SigModule(_) => holes.values
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => false
+let covers_member = (holes: holes, m: member) =>
+  switch (m) {
+  | Val(_) => holes.values
+  | TypeManifest(_) => holes.types
   };
+let covers = (holes, item) =>
+  Option.exists(member_of_item(item), ~f=covers_member(holes));
 
-let is_hole = (item: t): bool =>
-  switch (item.term) {
+/* Whether a type pattern's head is a hole: what a type name could still fill,
+   following `TPat.head_name_of` through parentheses and parameters. */
+let rec has_hole_head = (tp: TermBase.TPat.t): bool =>
+  switch (tp.term) {
   | EmptyHole
   | MultiHole(_) => true
-  | SigLet(_)
-  | SigType(_)
-  | SigModule(_)
+  | Parens(inner) => has_hole_head(inner)
+  | Param(head, _) => has_hole_head(head)
+  | Var(_)
+  | Tuple(_)
   | Invalid(_) => false
   };
 
-let has_hole_item = (items: list(t)): bool =>
-  List.exists(~f=is_hole, items);
+let rec has_hole_name = (p: TermBase.Pat.t) =>
+  switch (p.term) {
+  | Parens(p)
+  | Projector(_, p)
+  | Asc(p, _) => has_hole_name(p)
+  | EmptyHole
+  | MultiHole(_) => true
+  | _ => false
+  };
+let is_whole_hole = (item: t) =>
+  switch (item.term) {
+  | EmptyHole
+  | MultiHole(_) => true
+  | _ => false
+  };
+let is_hole = (item: t) =>
+  switch (item.term) {
+  | SigLet(p) => has_hole_name(p)
+  | SigModule(mp) => MPat.has_hole(mp)
+  | SigType(tp, _) => has_hole_head(tp)
+  | _ => is_whole_hole(item)
+  };
+let has_hole_item = (items: list(t)) => List.exists(~f=is_hole, items);
+
+let holes = (~init=no_holes, items: list(t)) =>
+  List.fold(items, ~init, ~f=(h, item) =>
+    switch (item.term) {
+    | EmptyHole
+    | MultiHole(_) => {
+        values: true,
+        types: true,
+      }
+    | SigType(_) when is_hole(item) => {
+        ...h,
+        types: true,
+      }
+    | SigLet(_)
+    | SigModule(_) when is_hole(item) => {
+        ...h,
+        values: true,
+      }
+    | _ => h
+    }
+  );
+
+let common_holes = (a: holes, b: holes) =>
+  switch (a.values && b.values, a.types && b.types) {
+  | (true, true) => [Build.Sig.empty_hole()]
+  | (true, false) => [Build.Sig.sig_let(Build.Pat.empty_hole())]
+  | (false, true) => [
+      Build.Sig.sig_type(
+        Build.TPat.empty_hole(),
+        Build.Typ.unknown(Internal),
+      ),
+    ]
+  | (false, false) => []
+  };
 
 /* An open signature reached an operation that reads its members' types.
    Those read closed signatures only; TypeDecl.close makes one where a type is
