@@ -34,7 +34,13 @@ test('a run that has just ended does not fail the job', async () => {
       getWorkflowRun: async () => ({ data: { created_at: at(10) } }),
       listWorkflowRuns: async ({ branch }) => {
         assert.equal(branch, 'a/b');
-        return { data: { workflow_runs: [preLand(1, 'old', 'in_progress', 1), preLand(2, 'old', 'queued', 2)] } };
+        return { data: { workflow_runs: [
+          preLand(1, 'old', 'in_progress', 1),
+          preLand(2, 'old', 'queued', 2),
+          // Spared only if run() passes on the pushed commit and the push's time.
+          preLand(3, 'pushed', 'queued', 9),
+          preLand(4, 'newer', 'queued', 30),
+        ] } };
       },
       cancelWorkflowRun: async ({ run_id }) => {
         if (run_id === 1) throw new Error('Cannot cancel a workflow run that is completed.');
