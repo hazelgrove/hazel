@@ -1666,16 +1666,20 @@ and uexp_to_info_map_core =
         Exp.term_of(uexp),
       );
     let (entry, entry_elab, m) = go(~ana=entry_ty, original, m);
-    /* The cursor is on [e] as written, whose marks are those of the entry.
-       They are recorded on [ids] below, and not also on the synthetic copy. */
+    /* Report the marks and warnings once, at the written occurrence
+       below. Keep the rest of the mapped info. With another label
+       inside, that info names the entry while the returned [entry]
+       describes the tuple around it. */
     let m =
-      Map.replace_exp(
+      Map.update_exp(
+        ~default=entry,
         Exp.rep_id(original),
-        {
-          ...entry,
-          marks: [],
-          warnings: [],
-        },
+        info =>
+          {
+            ...info,
+            marks: [],
+            warnings: [],
+          },
         m,
       );
     let entry = {

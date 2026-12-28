@@ -650,7 +650,7 @@ let path_root_binding_site = (program: string, root: string): option(string) => 
 
 /* Inserting tuple labels must preserve which N this occurrence names,
    including when the expected field type does not fit. */
-let lifted_name = (name, program) =>
+let lifted_name = (~older=false, name, program) =>
   Alcotest.test_case(
     name,
     `Quick,
@@ -662,16 +662,26 @@ let lifted_name = (name, program) =>
       let tiles =
         EditingPrelude.find_tiles(t => Tile.has_label(t, ["N"]), seg);
       switch (tiles) {
-      | [_, binder, use] =>
-        let info = Option.value_exn(Id.Map.find(infos, use.id));
-        Alcotest.(check(bool))(
-          "the most recent binding of N",
-          true,
-          Option.equal(
-            Id.equal,
-            Some(binder.id),
-            Info.get_binding_site(info),
-          ),
+      | [first, last, use] =>
+        let binder = older ? first : last;
+        let same_site = info =>
+          Alcotest.(check(bool))(
+            "every copy of the use points to the chosen N",
+            true,
+            Option.equal(
+              Id.equal,
+              Some(binder.id),
+              Info.get_binding_site(info),
+            ),
+          );
+        same_site(Option.value_exn(Id.Map.find(infos, use.id)));
+        Id.Map.iteri(infos, ~f=(~key, ~data as info) =>
+          switch ((info: Info.t)) {
+          | InfoExp({ user_term: { term: Constructor("N", _), _ }, _ })
+              when !Id.equal(key, use.id) =>
+            same_site(info)
+          | _ => ()
+          }
         );
       | _ => Alcotest.fail("expected two binders and the use of N")
       };
@@ -5702,6 +5712,23 @@ let tests = (
     lifted_name(
       "a label preserves a shadowing constructor",
       "module N = {} in type T = +N in (N : (a=T))",
+    ),
+    lifted_name(
+      "two inferred labels preserve all references to a module",
+      "type T = +N in module N = {} in let (a=(a=q)) = N in q",
+    ),
+    lifted_name(
+      "three inferred labels preserve all references to a module",
+      "type T = +N in module N = {} in (N : (a=(b=(c={}))))",
+    ),
+    lifted_name(
+      "two inferred labels preserve the shadowing constructor",
+      "module N = {} in type T = +N in (N : (a=(b=T)))",
+    ),
+    lifted_name(
+      ~older=true,
+      "two inferred labels preserve the constructor picked by the annotation",
+      "type T = +N in type S = +N in (N : (a=(b=T)))",
     ),
   ],
 );
