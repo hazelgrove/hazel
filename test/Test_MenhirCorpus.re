@@ -60,27 +60,6 @@ let equal_terms =
       exp
   );
 
-/* Compare with the invocation pair on both sides. Menhir erases it,
-   so use its typed weave to restore just that pair on compound probe
-   arguments. An explicit pair in ^^statics((?, 1)) still has to match. */
-let typed_as_file = (text, typed, file) =>
-  equal_terms(typed, file)
-  || (
-    switch (
-      FastParse.parsed_of_text(
-        ~materialize=Triggers.invoked_projector,
-        ~collect_refractors=true,
-        ~root=Exp,
-        text,
-      )
-    ) {
-    | Ok({ segment, refractors: [_, ..._] }) =>
-      equal_terms(typed, MakeTerm.go(segment).term)
-    | Ok({ refractors: [], _ })
-    | Error(_) => false
-    }
-  );
-
 let check_file = (path: string): unit => {
   /* Normalize as the load path does, rather than String.trim: that is the
      form the editor ever sees, and it lets ParsedCorpus share the parse with
@@ -119,7 +98,7 @@ let check_file = (path: string): unit => {
         bool,
         "menhir == maketerm: " ++ path,
         true,
-        typed_as_file(txt, MakeTerm.go(seg).term, mh),
+        equal_terms(MakeTerm.go(seg).term, mh),
       )
     };
   | (Error(err), None) =>

@@ -570,7 +570,9 @@ let first_lost_id =
         ),
         None,
       )
-    | (_, [{ z: z', _ }]) =>
+    /* A quote can cut a stage short. Only the full text has the word
+       positions in `after`. */
+    | (_, [{ z: z', now }]) when String.equal(now, text_of(after)) =>
       observe(List.length(forms(after, z')));
       (
         (after, z'),
