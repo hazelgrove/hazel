@@ -651,6 +651,20 @@ let break_fun_params_tests = [
 /* === Comments (segment-path tests, preserves comments) === */
 
 let comment_tests = [
+  test_format_seg(
+    ~name=
+      "A long continuation row does not push a short comment opener off the line",
+    ~width=20,
+    ~input="1 + #a\n    long continuation# 2",
+    ~expected="1 + #a\n    long continuation# 2",
+    (),
+  ),
+  test_format_seg(
+    ~name="A comment after an operator stays after it",
+    ~input="1 + #c# 2",
+    ~expected="1 + #c# 2",
+    (),
+  ),
   /* Trailing comments stay on same line after comma */
   test_format_seg(
     ~name="Record trailing comments break",
@@ -770,7 +784,16 @@ test 3 + 3 == 6 end;
 f|},
     (),
   ),
-  /* Hanging delimiter in fun body (paren stays on -> line) */
+  test_format_seg(
+    ~name="The tuple fits below the function header",
+    ~input=
+      "let day = fun crop -> (harvests = crop, totalValue = 2 * crop, bonus = 0, lastQuality = 3) in day(1)",
+    ~expected=
+      {|let day = fun crop ->
+  (harvests = crop, totalValue = 2 * crop, bonus = 0, lastQuality = 3) in
+day(1)|},
+    (),
+  ),
   test_format_seg(
     ~name="Fun hanging delimiter record body",
     ~width=40,
@@ -911,6 +934,31 @@ x|},
   + 4 + 5
 } in
 x|},
+    (),
+  ),
+  test_format_seg(
+    ~name="A blank line survives even in a group that fits",
+    ~input="1 +\n\n2",
+    ~expected="1 +\n\n2",
+    (),
+  ),
+  test_format_seg(
+    ~name="A wrapped item stays inside an unfinished list",
+    ~width=12,
+    ~input="let x = [(a, b), (c, d) in x",
+    ~expected="let x =\n  [ (a, b),\n    (c, d) in\nx",
+    (),
+  ),
+  test_format_seg(
+    ~name="A blank line survives inside parentheses",
+    ~input="let f = (\nlet a = 1 in\n\nlet b = 2 in\na) in f",
+    ~expected="let f = (\n  let a = 1 in\n\n  let b = 2 in\n  a\n) in\nf",
+    (),
+  ),
+  test_format_seg(
+    ~name="Blank lines before items and closing delimiters",
+    ~input="let x = [1,\n\n2\n\n]\n\nin x",
+    ~expected="let x = [1,\n\n  2\n\n]\n\nin\nx",
     (),
   ),
   /* Blank line preservation between let chains.

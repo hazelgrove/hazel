@@ -1256,10 +1256,12 @@ let entry_experience_tests = [
   ),
   edit_case(
     ~name="new let typed at start of fun body",
+    /* mk types the newline with auto-indent. The new binding and the
+       expression below it are siblings at that same body indent. */
     ~acts=
-      Test_Editing.mk("let f = fun q ->\n  ¦q * 2 in\nf(1)")
+      Test_Editing.mk("let f = fun q ->\n¦q * 2 in\nf(1)")
       @ Test_Editing.string_to_ltr_actions("let y = 1\n"),
-    ~expected="let f = fun q ->\n    let y = 1in\n    q * 2 in\nf(1)",
+    ~expected="let f = fun q ->\n  let y = 1in\n  q * 2 in\nf(1)",
   ),
 ];
 

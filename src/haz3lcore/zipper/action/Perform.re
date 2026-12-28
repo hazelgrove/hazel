@@ -471,25 +471,33 @@ let act =
     |> return(CantReparse)
   /* `resolve` leaves none */
   | Format(Preferred) => Ok(z)
-  | Format(Spacing) =>
-    /* Re-indent, then canonicalize within-line spacing. Linebreaks
-       and comments untouched; caret restored as in Format(Pretty). */
-    let z = reindent_zipper(z);
-    Some(
-      CaretPreserving.transform(z, SpaceNormalize.go(~canonicalize=true)),
-    )
-    |> return(CantReparse);
+  | Format((Indent | Spacing) as kind) =>
+    /* Spacing can move the first unfinished opener. Check the final
+       layout, including within-line spacing, against the original. */
+    let render = z => {
+      let indented = reindent_zipper(z);
+      if (kind == Indent) {
+        indented;
+      } else {
+        CaretPreserving.transform(
+          indented,
+          SpaceNormalize.go_with_comments(~canonicalize=true),
+        )
+        |> LocalReformat.keep_inner_caret(~before=indented);
+      };
+    };
+    PrettySegment.try_layout(~segment=MakeTerm.semantic_source, render, z)
+    |> return(CantFormat);
   | Format(Pretty) =>
     /* SpaceNormalize first: a no-op on parsed buffers (they can't
        contain bare glom junctions) but repairs the glom junctions in
        synthesized segments (agent/structural edits) so prettify is
        safe to run on them. */
-    let f = seg => seg |> SpaceNormalize.go |> PrettySegment.prettify;
-    Some(
-      CaretPreserving.transform(z, f)
-      |> LocalReformat.keep_inner_caret(~before=z),
+    CaretPreserving.try_transform(z, seg =>
+      seg |> SpaceNormalize.go_with_comments |> PrettySegment.try_prettify
     )
-    |> return(CantReparse);
+    |> Option.map(~f=LocalReformat.keep_inner_caret(~before=z))
+    |> return(CantFormat)
   | Buffer(a) =>
     Buffer.go(
       ~ci=Indicated.ci_for_completion(z, statics.info_map),
@@ -762,7 +770,6 @@ let act =
     |> Result.of_option(~error=Action.Failure.Cant_put_down)
   | Put_down => Zipper.put_down(z) |> return(Cant_put_down)
   | Probe(a) => Ok(ProbePerform.go(~statics, ~syntax, a, z))
-  | Format(Indent) => Ok(reindent_zipper(z))
   | ToggleLineComment => Comment.go(z, ~root) |> return(Cant_destruct)
   | Structural(a) =>
     /* the editor's statics stand in for the tool's initial pass when they
