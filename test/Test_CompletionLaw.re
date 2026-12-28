@@ -76,13 +76,16 @@ let settled = (~root, result: CanonicalCompletion.completion_result) => {
   && Segment.same_pieces(result.completed_seg, again.completed_seg);
 };
 
-/* the completion kept per item against the whole segment's: the terms read
-   after them, and which shards of which tiles were there. Left open, as the
-   term shows neither: the ids of the grout each run mints, and on which side
-   of a space or line break a restored word goes */
-let completion = (~root: Sort.t, source: Segment.t): list(string) => {
-  let items = CanonicalCompletion.complete_items(~sort=root, source);
-  let whole = CanonicalCompletion.complete_segment_deep(~sort=root, source);
+/* The item pass gives the whole preview, with the same term, ordered
+   insertions and records keyed by the tiles they describe. */
+let agrees_with_whole =
+    (
+      ~root: Sort.t,
+      source: Segment.t,
+      items: CanonicalCompletion.completion_result,
+    )
+    : list(string) => {
+  let whole = Test_CompletionItems.whole_preview(~sort=root, source);
   let text = Printer.of_segment(~holes="?", ~concave_holes="~");
   let differ = why => [
     why
@@ -97,6 +100,15 @@ let completion = (~root: Sort.t, source: Segment.t): list(string) => {
           term(~root, items),
         )) {
     differ("read otherwise");
+  } else if (!
+               Test_CompletionItems.same_preview(
+                 source,
+                 whole.completed_seg,
+                 items.completed_seg,
+               )) {
+    differ("different completed pieces or source IDs");
+  } else if (!Poly.equal(items.insertions, whole.insertions)) {
+    differ("different chips, anchors or holes");
   } else if (!settled(~root, items)) {
     differ("completion left a second pass work to do");
   } else if (!supplied_semis_marked(source, items)) {
@@ -114,6 +126,13 @@ let completion = (~root: Sort.t, source: Segment.t): list(string) => {
         );
   };
 };
+
+let completion = (~root, source) =>
+  agrees_with_whole(
+    ~root,
+    source,
+    CanonicalCompletion.complete_items(~sort=root, source),
+  );
 
 /* ---- the law, on programs with a delimiter or two deleted ---- */
 
@@ -267,16 +286,16 @@ module Broken = {
     )
     |> List.concat;
 
-  /* [loads]: of the programs that the fast parser reads, so no `;` after the
-     last member, and always with a module; laid out in more ways */
-  let program = (~loads=false, r, ~root: Sort.t): list(token) => {
+  /* [loads] always includes a module, varies layout and omits the
+     final separator. Either parser may handle a text. */
+  let program = (~loads=false, ~short=false, r, ~root: Sort.t): list(token) => {
     let members = (~indent) => {
       let members =
         members(
           ~breaks=loads,
           r,
           ~indent,
-          Sort.equal(root, Mod) && !loads ? 3 : 2,
+          short ? 0 : Sort.equal(root, Mod) && !loads ? 3 : 2,
         );
       loads ? List.drop_last_exn(members) : members;
     };
@@ -298,26 +317,34 @@ module Broken = {
       @ delim("in")
       @ word("\n")
       @ expression(r, ~indent=0, 1);
-    | _ => expression(r, ~indent=0, 4)
+    | _ => expression(r, ~indent=0, short ? 2 : 4)
     };
   };
 
   let opens = token =>
     List.mem(
-      ["(", "[", "let", "if", "fun", "case", "test", "module"],
+      ["(", "[", "{", "let", "if", "fun", "case", "test", "module"],
       token,
       ~equal=String.equal,
     );
   /* a form that ends with a delimiter of its own */
   let closes = token =>
-    List.mem([")", "]", "end"], token, ~equal=String.equal);
+    List.mem([")", "]", "}", "end"], token, ~equal=String.equal);
 
   /* a program, and which of its tokens to delete: an opener, two openers next
      to each other or anywhere, any two delimiters, or a form's opener and
      closer, alone or with an opener more */
-  let source = (~root, seed: int): (list(token), list(int)) => {
+  let source = (~short=false, ~root, seed: int): (list(token), list(int)) => {
     let r = Stdlib.Random.State.make([|seed|]);
-    let tokens = program(r, ~root);
+    let tokens = program(~short, r, ~root);
+    /* Even a bare name can lose an opener if we put it in a pair. */
+    let tokens =
+      if (List.exists(tokens, ~f=t => Option.is_some(t.form))) {
+        tokens;
+      } else {
+        let pair = form();
+        pair("(") @ tokens @ pair(")");
+      };
     let at = is =>
       List.filter_mapi(tokens, ~f=(i, t) =>
         Option.is_some(t.form) && is(t.text) ? Some(i) : None
@@ -351,6 +378,9 @@ module Broken = {
       | 6 => both_ends()
       | _ => both_ends() @ some(1, openers)
       };
+    /* Some programs lack the requested kind of delimiter. They still
+       undergo a real deletion and both readings. */
+    let gone = List.is_empty(gone) ? some(1, at(_ => true)) : gone;
     (tokens, List.dedup_and_sort(gone, ~compare=Int.compare));
   };
 
@@ -405,20 +435,17 @@ let typed = (~root, src): Segment.t =>
   | None => fail("untypeable: " ++ src)
   };
 
-/* completing item by item (complete_items) reads a segment as completing it
-   whole (complete_segment_deep) does. completion leaves open what
-   the design does. On forms that lost their opening word or bracket, whose
-   place is found by reading back over the items before; what is left of them
-   typed, and deleted from the finished program */
-let deleted_differs = (~root: Sort.t, seed: int): option(string) => {
-  let (tokens, gone) = Broken.source(~root, seed);
+/* Compare both entering the text left after a deletion and actually
+   deleting those delimiters from the original program. */
+let deleted_differs = (~short, ~root: Sort.t, seed: int): option(string) => {
+  let (tokens, gone) = Broken.source(~short, ~root, seed);
   let src = Broken.text(~without=gone, tokens);
+  let changed = Broken.deleted(~root, tokens, gone);
+  let printed = Printer.of_segment(~holes="", ~concave_holes="", changed);
+  check(bool, "a real deletion", false, List.is_empty(gone));
+  check(string, "the chosen delimiters were deleted", src, printed);
   List.find_map(
-    [
-      ("typed", typed(~root, src)),
-      ("deleted", Broken.deleted(~root, tokens, gone)),
-    ],
-    ~f=((how, seg)) =>
+    [("typed", typed(~root, src)), ("deleted", changed)], ~f=((how, seg)) =>
     switch (completion(~root, seg)) {
     | [] => None
     | diffs =>
@@ -427,23 +454,39 @@ let deleted_differs = (~root: Sort.t, seed: int): option(string) => {
   );
 };
 
-/* [differs] finds nothing at a random root and seed */
-let holds = (~aims=[], ~quick, ~count, ~differs, name) =>
+/* The same law at either size. Only the quick programs have
+   shallower expressions. */
+let sized = (~aims=[], ~quick, ~count, ~differs, name) => {
+  let cases = small =>
+    QCheck.(
+      triple(bool, int_bound(0xffffff), always(~print=Print.bool, small))
+    );
   QuickAndSlow.law(
+    ~slow_cases=cases(false),
     ~aims,
     ~quick,
     ~count,
     name,
-    QCheck.(pair(bool, int_bound(0xffffff))),
-    ((mod_root, seed)) =>
-    switch (differs(~root=mod_root ? Sort.Mod : Exp, seed)) {
+    cases(true),
+    ((mod_root, seed, small)) => {
+    switch (differs(~short=small, ~root=mod_root ? Sort.Mod : Exp, seed)) {
     | None => true
     | Some(why) => QCheck.Test.fail_report(why)
     }
+  });
+};
+
+let holds = (~aims=[], ~quick, ~count, ~differs, name) =>
+  sized(
+    ~aims,
+    ~quick,
+    ~count,
+    ~differs=(~short as _, ~root, seed) => differs(~root, seed),
+    name,
   );
 
 let law =
-  holds(
+  sized(
     ~quick=2,
     ~count=2000,
     ~differs=deleted_differs,
@@ -653,13 +696,13 @@ module Session = {
       MakeTerm.semantic_source(z),
     );
 
-  let finished = (r, ~root): Segment.t =>
-    CorpusUtil.seg_of(~root, Broken.text(Broken.program(r, ~root)));
+  let finished = (~short, r, ~root): Segment.t =>
+    CorpusUtil.seg_of(~root, Broken.text(Broken.program(~short, r, ~root)));
   /* or a module with unfinished members, whose completion reads what follows
      them */
-  let any = (r, ~root): Segment.t =>
+  let any = (~short, r, ~root): Segment.t =>
     if (Broken.int(r, 2) == 0) {
-      finished(r, ~root);
+      finished(~short, r, ~root);
     } else {
       let (_, tokens, gone) =
         unfinished_members(~root, Broken.int(r, 0xffffff));
@@ -670,21 +713,25 @@ module Session = {
      key so that coming back to an earlier version can hit the cache. */
   let cached = (~root, source) => {
     let warm = CanonicalCompletion.complete_items(~sort=root, source);
-    () => cold_difference(~root, source, warm);
+    () =>
+      cold_difference(~root, source, warm)
+      @ agrees_with_whole(~root, source, warm);
   };
 
   /* The first difference after any key, with the edit that led to it. */
   let run =
       (
         ~observe: (~root: Sort.t, Segment.t, unit) => list(string),
-        ~program: (Stdlib.Random.State.t, ~root: Sort.t) => Segment.t,
+        ~program:
+           (~short: bool, Stdlib.Random.State.t, ~root: Sort.t) => Segment.t,
+        ~short,
         ~root: Sort.t,
         ~steps: int,
         seed: int,
       )
       : option(string) => {
     let r = Stdlib.Random.State.make([|seed|]);
-    let z = Zipper.unzip(program(r, ~root));
+    let z = Zipper.unzip(program(~short, r, ~root));
     let checks = ref([]);
     ignore(
       CanonicalCompletion.complete_items(
@@ -749,10 +796,9 @@ module Session = {
   };
 };
 
-/* in a program with several broken places the whole reading of one depends on
-   the others, which are other items: so one edit of a finished program */
+/* One edit of a finished program must agree with a whole preview at each key. */
 let one_edit_law =
-  holds(
+  sized(
     ~aims=Session.aims,
     ~quick=2,
     ~count=3000,
@@ -766,13 +812,15 @@ let one_edit_law =
       ),
     "completion by items is completion, after each key of an edit",
   );
+/* Five edits, also starting unfinished, agree at every key with a
+   cold cache and with the whole preview. */
 let kept_law =
-  holds(
+  sized(
     ~aims=Session.aims,
     ~quick=1,
     ~count=1500,
     ~differs=Session.(run(~observe=cached, ~program=any, ~steps=5)),
-    "what completion keeps is what it computes from nothing",
+    "warm completion agrees with cold and whole completion after each key",
   );
 
 /* ---- the members of a module, some unfinished ---- */
@@ -1663,6 +1711,30 @@ let opener_line = () => {
   );
 };
 
+/* The zipper owes a space before 2. A preview cannot spend it. Accepting
+   completion removes the hole and gives back exactly that space. */
+let reserved_space = () => {
+  let root = Sort.Exp;
+  let z = Zipper.unzip(typed(~root, "2"));
+  let at = Action.Move(Point(Util.Point.mk(~row=0, ~col=0), None));
+  let keys = Test_Editing.string_to_ltr_actions("type T ");
+  let z =
+    List.fold([at, ...keys], ~init=z, ~f=(z, k) =>
+      Session.act(~root, z, k)
+    );
+  let source = MakeTerm.semantic_source(z);
+  let show = Printer.of_segment(~holes="?", ~concave_holes="~");
+  let preview = CanonicalCompletion.complete_items(~sort=root, source);
+  check(string, "preview", "type T=?in2", show(preview.completed_seg));
+  check(
+    string,
+    "accepted",
+    "type T=?in 2",
+    show(CanonicalCompletion.materialize_all(~sort=root, source)),
+  );
+  check(list(string), "the previews agree", [], completion(~root, source));
+};
+
 /* A chain with a missing operand gets one separator at its end.
    Its ID is the same on either side of a cut. */
 let chain_separator = () =>
@@ -1798,6 +1870,7 @@ let tests = (
       `Quick,
       opener_line,
     ),
+    test_case("only Tab redeems a reserved space", `Quick, reserved_space),
     test_case("separator belongs to the chain", `Quick, chain_separator),
     test_case("end between line breaks", `Quick, end_between_lines),
     test_case("end a member once", `Quick, unfinished_beside),
