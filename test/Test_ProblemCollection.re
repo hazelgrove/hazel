@@ -481,6 +481,54 @@ let each_error_style = f =>
 
 /* An empty attribute does not change an SVG. Attributes bypass the
    drawing memo, so compare with that path as each input changes. */
+let retained_arms = () => {
+  open Haz3lcore;
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let html =
+    List.map(~f=node => H.to_string_html(H.unsafe_convert_exn(node)));
+  let z = Test_Editing.parse_zipper("¦other + bad");
+  let after = Test_RoundtripFuzz.apply(z, Insert(" "));
+  let draw = (z, sort, width) => {
+    let syntax = Editor.Model.mk(~root=Exp, z).syntax;
+    let tile =
+      Id.Map.data(syntax.term_data)
+      |> List.find_map_exn(~f=(t: TermData.data) =>
+           switch (t.root_piece) {
+           | Tile(tile) when Tile.has_label(tile, ["+"]) => Some(tile)
+           | _ => None
+           }
+         );
+    let render = (~attr=?, ()) =>
+      Web.Arms.term(
+        ~attr?,
+        ~refine_sort=(_, _) => sort,
+        ~syntax,
+        ~font_metrics={
+          ...Web.FontMetrics.init,
+          col_width: width,
+        },
+        tile,
+      );
+    let kept = render();
+    check(bool, "a drawn mark", true, !List.is_empty(kept));
+    check(
+      list(string),
+      "same SVG as a fresh draw",
+      html(render(~attr=[], ())),
+      html(kept),
+    );
+    tile.id;
+  };
+  let id = draw(z, Exp, 8.);
+  check(
+    bool,
+    "the same token after editing",
+    true,
+    Id.equal(id, draw(after, Exp, 8.)),
+  );
+  ignore(draw(after, Pat, 8.));
+  ignore(draw(after, Pat, 14.));
+};
 let mark_svg = () => {
   module H = Virtual_dom_test_helpers.Node_helpers;
   let html = node => node |> H.unsafe_convert_exn |> H.to_string_html;
@@ -1142,6 +1190,7 @@ let nearest_measured_id_cases = [
     `Quick,
     mark_svg,
   ),
+  test_case("arms after editing, new colour and font", `Quick, retained_arms),
   test_case("a measured module semicolon draws", `Quick, semi_arm_measured),
   test_case(
     "a module semicolon inside a fold draws no arm",
@@ -1150,7 +1199,71 @@ let nearest_measured_id_cases = [
   ),
 ];
 
+let missing_check = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let src = source_from_string("1");
+  let show = (statics, expected, message) => {
+    let collection =
+      ProblemCollection.make(
+        ~display_warnings=true,
+        [
+          {
+            label: None,
+            sources: [
+              {
+                ...src,
+                statics,
+              },
+            ],
+          },
+        ],
+      );
+    check(
+      option(string),
+      "badge and outline status",
+      expected,
+      collection.checking,
+    );
+    let html =
+      Web.ProblemSidebar.view(
+        ~globals=
+          Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+        ~cursor=Web.Cursor.empty,
+        ~collection,
+      )
+      |> H.unsafe_convert_exn
+      |> H.to_string_html;
+    check(
+      bool,
+      "problem panel",
+      true,
+      String.is_substring(html, ~substring=message),
+    );
+    check(
+      bool,
+      "only a checked program is clean",
+      Option.is_none(expected),
+      String.is_substring(html, ~substring="No problems"),
+    );
+  };
+  let waiting = {
+    ...src.statics,
+    requested: src.statics.revision + 1,
+  };
+  show(waiting, Some("Checking…"), "Checking…");
+  let failed = "This program could not be checked.";
+  show(
+    {
+      ...waiting,
+      check_failed: true,
+    },
+    Some(failed),
+    failed,
+  );
+  show(src.statics, None, "No problems");
+};
 let make_cases = [
+  test_case("failed and pending checks are not clean", `Quick, missing_check),
   test_case("make: empty inputs", `Quick, make_empty_inputs),
   test_case(
     "make: counts each error inside one fold",

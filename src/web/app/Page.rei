@@ -38,6 +38,7 @@ module Update: {
     | Editors(Editors.Update.t)
     | ExplainThis(ExplainThisUpdate.update)
     | MakeActive(selection)
+    | Released(t) /* Unwrapped before logging or history. */
     | Benchmark(benchmark_action)
     | Refresh
     | Start

@@ -19,6 +19,8 @@ type t = {
   problems,
   completion: option(MakeTerm.completion_snapshot),
   touched: option(CachedStatics.Touched.t),
+  mark_grace: bool,
+  check_failed: bool,
 };
 let of_cache = (s: CachedStatics.t): t => {
   relations: s.relations,
@@ -32,13 +34,27 @@ let of_cache = (s: CachedStatics.t): t => {
     warnings: s.warning_ids,
   },
   touched: s.touched,
+  mark_grace: s.mark_grace,
+  check_failed: s.check_failed,
 };
 let pending = s => s.pending;
+let status = s => s.check_failed ? `Failed : pending(s) ? `Waiting : `Checked;
+
+/* Keep the complete list, including locations, independent of mark expiry.
+   With no previous answer the initial Checking… message is still appropriate. */
+let problem_display = (s, ~previous, ~current) =>
+  switch (status(s)) {
+  | `Waiting => Option.value_or_thunk(previous, ~default=current)
+  | `Failed
+  | `Checked => current()
+  };
+
 /* The current syntax, even when the previous check has the same id. */
 let checking = (~terms=Id.Map.empty, ~id=?, s) =>
-  if (!pending(s)) {
-    None;
-  } else {
+  switch (status(s)) {
+  | `Failed => Some("This program could not be checked.")
+  | `Checked => None
+  | `Waiting =>
     let cls = (term: Any.t) =>
       switch (term) {
       | Exp(e) => Some(Cls.Exp(Exp.cls_of_term(e.term)))
@@ -106,6 +122,7 @@ let touched_between = (~root, ~before, ~after, touched) => {
     | [] => ids
     | [first, ..._] => CachedStatics.Touched.add(ids, Piece.id(first), seg)
     };
+  let changed = CachedStatics.Touched.change;
   let child = (lv: ItemSpans.level, i) =>
     i >= Array.length(lv.spans) ? None : ItemSpans.children(lv, i);
   let rec compare_items = (ids, before, after) => {
@@ -129,14 +146,18 @@ let touched_between = (~root, ~before, ~after, touched) => {
         switch (found) {
         | None => add(ids, seg)
         | Some((_, now)) when Segment.same_pieces(seg, now) => ids
-        | Some((j, _)) =>
+        | Some((j, pieces)) =>
           switch (child(before, i), child(after, j)) {
           | (
               Some({ owner: Members(_), _ } as old),
               Some({ owner: Members(_), _ } as now),
             ) =>
             compare_items(
-              add(ids, ItemSpans.without_members(before, i)),
+              changed(
+                ids,
+                ItemSpans.without_members(before, i),
+                ItemSpans.without_members(after, j),
+              ),
               old,
               now,
             )
@@ -145,7 +166,13 @@ let touched_between = (~root, ~before, ~after, touched) => {
               Some({ owner: Chain(_), _ } as now),
             ) =>
             compare_items(CachedStatics.Touched.add(ids, id, []), old, now)
-          | _ => add(ids, seg)
+          | (None, _)
+          | (_, None)
+          | (
+              Some({ owner: Top | Members(_) | Chain(_), _ }),
+              Some({ owner: Top | Members(_) | Chain(_), _ }),
+            ) =>
+            changed(ids, seg, pieces)
           }
         };
       },
@@ -186,7 +213,14 @@ let display = (use, s, id) =>
     | Layout
     | Suggestion => true
     | Decoration =>
-      Option.exists(s.touched, ~f=ids => !CachedStatics.Touched.mem(ids, id))
+      Option.exists(s.touched, ~f=ids =>
+        !CachedStatics.Touched.mem(ids, id)
+        || s.mark_grace
+        && (
+          List.mem(s.problems.errors, id, ~equal=Id.equal)
+          || List.mem(s.problems.warnings, id, ~equal=Id.equal)
+        )
+      )
     }
   );
 let display_info = (use, id, s) =>
@@ -395,6 +429,8 @@ let same = (s, t) =>
   && phys_equal(s.elaborated, t.elaborated)
   && phys_equal(s.relations, t.relations)
   && phys_equal(s.touched, t.touched)
+  && Bool.equal(s.check_failed, t.check_failed)
+  && Bool.equal(s.mark_grace, t.mark_grace)
   && Bool.equal(pending(s), pending(t));
 let count = s => pending(s) ? 0 : Id.Map.length(s.info_map);
 

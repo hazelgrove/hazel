@@ -258,9 +258,17 @@ module Typ = {
 };
 
 let suggest_form =
-    (~is_operand, ty_map, delims_of_sort, ci: Info.t): list(TyDiSuggestion.t) => {
+    (~is_operand, ty_map, delims_of_sort, ~prefix=?, ci: Info.t)
+    : list(TyDiSuggestion.t) => {
   let sort = Info.sort_of(ci);
   let delims = delims_of_sort(sort);
+  /* Form suggestions use the delimiter verbatim. Apply set_buffer's
+     prefix filter before looking up the form's type or testing it. */
+  let delims =
+    switch (prefix) {
+    | None => delims
+    | Some(prefix) => List.filter(delims, ~f=String.is_prefix(~prefix))
+    };
   let filtered =
     Typ.filter_by(
       ~fits=Typ.fits(~is_operand, ci),
@@ -324,11 +332,11 @@ let suggest_form =
   };
 };
 
-let suggest_operator: Info.t => list(TyDiSuggestion.t) =
+let suggest_operator =
   suggest_form(~is_operand=false, Typ.of_infix_delim, Delims.infix);
 
-let suggest_operand: Info.t => list(TyDiSuggestion.t) =
+let suggest_operand =
   suggest_form(~is_operand=true, Typ.of_const_mono_delim, Delims.const_mono);
 
-let suggest_leading: Info.t => list(TyDiSuggestion.t) =
+let suggest_leading =
   suggest_form(~is_operand=true, Typ.of_leading_delim, Delims.leading);

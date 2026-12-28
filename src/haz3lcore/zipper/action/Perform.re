@@ -504,6 +504,9 @@ let act =
       ~root,
     )
   | AdjustIndent(d, _) => Ok(adjust_indent_with_comments(~syntax, d, z))
+  /* A partial list of syntax holes cannot determine the next problem. */
+  | Move(Goal(NextProblem(_))) when PageStatics.pending(source) =>
+    return(Cant_move, None)
   | Move(d) =>
     Move.go(
       ~statics=source,

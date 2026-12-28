@@ -1,3 +1,4 @@
+open Util;
 open Language;
 open Haz3lcore;
 
@@ -172,9 +173,13 @@ let prepare = value => from_check(value, check_program(value));
 /* A posted edit and a finished evaluation advance independently. Identify
    the latter by its Result number on both sides. A cancelled evaluation
    may have finished in the worker without the page ever hearing of it. */
+type saved = {
+  incr: EvaluatorState.incr_eval,
+  envs: Id.Map.t(list(Sample.Env.entry)),
+};
 type copies = {
   sources: String.Map.t((int, Segment.t)),
-  caches: String.Map.t(list((int, EvaluatorState.incr_eval))),
+  caches: String.Map.t(list((int, saved))),
 };
 let empty = {
   sources: String.Map.empty,
@@ -195,7 +200,20 @@ let finished = (copies, revision, response) => {
     List.fold(response, ~init=copies.caches, ~f=(map, (key, result)) =>
       switch (result) {
       | Ok((_, state: EvaluatorState.t)) =>
-        Map.add_multi(map, ~key, ~data=(revision, state.incr_eval))
+        Map.add_multi(
+          map,
+          ~key,
+          ~data=(
+            revision,
+            {
+              incr: state.incr_eval,
+              envs:
+                Id.Map.map(state.probes, ~f=rows =>
+                  List.concat_map(rows, ~f=(row: Sample.t) => row.env)
+                ),
+            },
+          ),
+        )
       | Error(_) => map
       }
     );
@@ -204,6 +222,124 @@ let finished = (copies, revision, response) => {
     caches,
   };
 };
+
+/* Within each probe, number captured bindings in sample and environment
+   order. Only their values are omitted. The binding itself and the sample
+   boundaries travel as usual, including genuinely opaque entries. */
+[@deriving (show, sexp, yojson)]
+type reuse = list((string, int, Id.Map.t(list(int))));
+
+let map_entries = (rows, f) => {
+  let index = ref(0);
+  List.map(
+    rows,
+    ~f=(row: Sample.t) => {
+      let env =
+        List.map(
+          row.env,
+          ~f=entry => {
+            let i = index^;
+            incr(index);
+            f(i, entry);
+          },
+        );
+      {
+        ...row,
+        env,
+      };
+    },
+  );
+};
+
+/* Re-evaluating a module or signature seal mints fresh ids on its ModVal and
+   ModType items, so structural equality alone misses unchanged captures. Keep
+   every semantic and display-significant detail (closure env ids, floats,
+   written type names, lexemes), ignoring only fresh node ids. */
+let same_entry = (a: Sample.Env.entry, b: Sample.Env.entry) =>
+  phys_equal(a, b)
+  || Poly.equal(a, b)
+  || Binding.equal(a.binding, b.binding)
+  && (
+    switch (a.value, b.value) {
+    | (Val(x), Val(y)) =>
+      phys_equal(x, y) || Equality.syntactic_with_annotations.exp(x, y)
+    | (Opaque, Opaque) => true
+    | (Val(_), Opaque)
+    | (Opaque, Val(_)) => false
+    }
+  );
+
+let shorten = (copies, key, probes) =>
+  switch (Map.find(copies.caches, key)) {
+  | Some([(revision, old)]) =>
+    let reused = ref(Id.Map.empty);
+    let short =
+      Id.Map.mapi(probes, ~f=(~key as id, ~data as rows) =>
+        switch (Id.Map.find(old.envs, id)) {
+        | None
+        | Some([]) => rows
+        | Some(entries) =>
+          let previous = ref(entries);
+          let refs = ref([]);
+          let rows =
+            map_entries(rows, (i, entry) =>
+              switch (previous^) {
+              | [] => entry
+              | [was, ...rest] =>
+                previous := rest;
+                if (same_entry(was, entry)) {
+                  refs := [i, ...refs^];
+                  {
+                    ...entry,
+                    value: Opaque,
+                  };
+                } else {
+                  entry;
+                };
+              }
+            );
+          if (!List.is_empty(refs^)) {
+            reused := Id.Map.set(reused^, ~key=id, ~data=List.rev(refs^));
+          };
+          rows;
+        }
+      );
+    (
+      short,
+      Id.Map.is_empty(reused^) ? None : Some((key, revision, reused^)),
+    );
+  | _ => (probes, None)
+  };
+
+let restore = (copies, reuse: reuse, key, probes) =>
+  switch (List.find(reuse, ~f=((k, _, _)) => String.equal(k, key))) {
+  | None => probes
+  | Some((_, revision, refs)) =>
+    let old =
+      List.Assoc.find_exn(
+        Map.find_exn(copies.caches, key),
+        revision,
+        ~equal=Int.equal,
+      );
+    Id.Map.fold(
+      refs,
+      ~init=probes,
+      ~f=(~key as id, ~data as indices, acc) => {
+        let entries = Array.of_list(Id.Map.find_exn(old.envs, id));
+        let pending = ref(indices);
+        let rows =
+          map_entries(Id.Map.find_exn(acc, id), (i, entry) =>
+            switch (pending^) {
+            | [j, ...rest] when i == j =>
+              pending := rest;
+              entries[i];
+            | _ => entry
+            }
+          );
+        Id.Map.set(acc, ~key=id, ~data=rows);
+      },
+    );
+  };
 
 let post = (copies, { request_id, batch }: t) => {
   if (List.length(batch) > 1
@@ -219,7 +355,7 @@ let post = (copies, { request_id, batch }: t) => {
       batch,
       ~f=((key, { input, prev, _ }: value)) => {
         let cache =
-          select(caches, key, ((_, old)) => phys_equal(old, prev))
+          select(caches, key, ((_, old)) => phys_equal(old.incr, prev))
           |> Option.map(~f=fst);
         let program =
           switch (input.program) {
@@ -274,7 +410,9 @@ let receive = (copies, { request_id, batch }: posted) => {
           select(caches, key, ((revision, _)) =>
             Option.equal(Int.equal, Some(revision), cache)
           )
-          |> Option.value_map(~default=IncrEval.empty, ~f=snd);
+          |> Option.value_map(~default=IncrEval.empty, ~f=((_, old)) =>
+               old.incr
+             );
         let%map program =
           switch (input.program) {
           | Stitched(term) =>
@@ -317,3 +455,40 @@ let receive = (copies, { request_id, batch }: posted) => {
     }: t,
   );
 };
+
+type response =
+  list(
+    (string, Util.Result.t((Exp.t, EvaluatorState.t), ProgramResult.error)),
+  );
+let no_reuse = [];
+let map_probes = (response: response, f) =>
+  List.map(response, ~f=((key, r)) =>
+    (
+      key,
+      Result.map(r, ~f=((exp, state)) =>
+        (
+          exp,
+          {
+            ...state,
+            probes: f(key, state.probes),
+          },
+        )
+      ),
+    )
+  );
+let difference = (copies, response) => {
+  let reuse = ref([]);
+  let short =
+    map_probes(
+      response,
+      (key, probes) => {
+        let (short, refs) = shorten(copies, key, probes);
+        Option.iter(refs, ~f=data => reuse := [data, ...reuse^]);
+        short;
+      },
+    );
+  (short, reuse^);
+};
+let expand = (copies, reuse, response) =>
+  List.is_empty(reuse)
+    ? response : map_probes(response, restore(copies, reuse));

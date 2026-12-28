@@ -451,7 +451,8 @@ let checking = () => {
 let same_evaluation = () => {
   let z =
     CorpusUtil.typed_zipper(
-      Test_WorkerServer.fib ++ "test 1 == 1 end; fib(^^probe(19)) + 1",
+      Test_WorkerServer.fib
+      ++ "test 1 == 1 end; let x = 19 in fib(^^probe(x)) + 1",
     );
   let z2 = Test_RoundtripFuzz.apply(z, Insert("2"));
   let sent = ref(empty);
@@ -480,7 +481,8 @@ let same_evaluation = () => {
           take_posted(),
           ~f=
             fun
-            | WorkerServer.ServerMessage.Result(r) => Some(r.response)
+            | WorkerServer.ServerMessage.Result(r) =>
+              Some(expand(copies, r.reuse, r.response))
             | Ack(_)
             | Stream(_)
             | Coverage(_)
@@ -618,6 +620,79 @@ let check_long_result = replies => {
   );
 };
 
+/* The modular fixture above has shallow scopes. With no warnings,
+   the first requested context can contain every preceding definition.
+   Exercise both ends after crossing the actual wire on a small stack. */
+let check_deep_context = run => {
+  List.iteri(
+    [3999, 1000],
+    ~f=(i, n) => {
+      let request_id = i + 1;
+      let last = "x" ++ Int.to_string(n - 1);
+      let lines =
+        List.init(n, ~f=i =>
+          "let x"
+          ++ Int.to_string(i)
+          ++ " = "
+          ++ (i == 0 ? "1" : "x" ++ Int.to_string(i - 1))
+          ++ " in"
+        );
+      let segment =
+        CorpusUtil.seg_of(
+          String.concat(
+            ~sep="\n",
+            lines @ List.init(3999 - n, ~f=_ => "1;") @ [last ++ " + 423"],
+          ),
+        );
+      let id = Piece.id(List.last_exn(segment));
+      let question = {
+        ...PageReply.display,
+        indicated: Some(id),
+        nearby: [id],
+      };
+      let value = raw(segment);
+      let (_, asked) =
+        change(
+          empty,
+          request_id,
+          {
+            ...value,
+            input: {
+              ...value.input,
+              question: Some(question),
+            },
+          },
+        );
+      let replies = run(asked);
+      let reply =
+        List.find_map(
+          replies,
+          ~f=
+            fun
+            | WorkerServer.ServerMessage.Checked({ request_id: id, reply, _ })
+                when id == request_id => reply
+            | _ => None,
+        );
+      switch (reply) {
+      | None => fail("worker could not check the last line")
+      | Some(answer) =>
+        let page =
+          PageReply.receive(
+            ~request_id,
+            answer,
+            {
+              ...CachedStatics.empty,
+              requested: request_id,
+            },
+          );
+        let ctx = Info.ctx_of(Id.Map.find_exn(page.info_map, id));
+        List.iter(["x0", last], ~f=name =>
+          check(bool, name, true, Option.is_some(Ctx.lookup_var(ctx, name)))
+        );
+      };
+    },
+  );
+};
 let long_program = () => {
   let requests = long_requests();
   Loop.with_wire((~send, ~take_posted) => {
@@ -625,7 +700,80 @@ let long_program = () => {
     ignore(Loop.drain());
     check_long_result(take_posted());
   });
+  Loop.with_wire((~send, ~take_posted) =>
+    check_deep_context(request => {
+      send(request);
+      ignore(Loop.drain());
+      take_posted();
+    })
+  );
 };
+
+/* A check can overtake evaluation, even for an edit that leaves the
+   expensive part of the expression intact. Don't drain the old run. */
+let interrupt_range = () =>
+  Loop.with_worker((~send, ~take_posted) => {
+    let ask = (request_id, z) => {
+      let value = raw(MakeTerm.semantic_source(z));
+      let question = {
+        ...PageReply.display,
+        check_only: request_id == 2,
+      };
+      send({
+        request_id,
+        batch: [
+          (
+            "",
+            {
+              ...value,
+              input: {
+                ...value.input,
+                question: Some(question),
+              },
+            },
+          ),
+        ],
+      });
+    };
+    let checked = id =>
+      List.exists(
+        take_posted(),
+        ~f=
+          fun
+          | WorkerServer.ServerMessage.Checked({
+              request_id,
+              reply: Some(_),
+              _,
+            }) =>
+            request_id == id
+          | Checked({ reply: None, _ })
+          | NeedFull(_)
+          | Ack(_)
+          | Checking(_)
+          | Stream(_)
+          | Result(_)
+          | Coverage(_) => false,
+      );
+    let text = "length(range(1, 5000000))";
+    let z = Test_Editing.parse_zipper(text ++ "¦");
+    ask(1, z);
+    Loop.run_slice();
+    check(bool, "first check", true, checked(1));
+    check(int, "evaluation is running", 1, Loop.queued^);
+    Loop.run_slice();
+    ask(
+      2,
+      Test_Editing.act_exn(
+        ~root=Exp,
+        ~statics=CachedStatics.empty,
+        z,
+        Insert("+"),
+      ),
+    );
+    Loop.run_slice();
+    check(bool, "next slice checks the edit", true, checked(2));
+    check(int, "old evaluation stopped", 0, Loop.queued^);
+  });
 
 /* Renaming the first unused binder changes every following context.
    None of the following warnings needs another copy of that context. */
@@ -894,10 +1042,63 @@ let failed_question = () => {
     },
   );
 };
+let same_deadline = () => {
+  module Client = Web.WorkerClient;
+  let v = program("length(range(1, 3000))");
+  let expired = ref(false);
+  Loop.with_timers(advance =>
+    Loop.with_client((~receive) => {
+      let ask = nearby => {
+        let q = {
+          ...PageReply.display,
+          check_only: false,
+          nearby,
+        };
+        Client.request(
+          ~request_id=Client.new_request_id(),
+          ~on_result=(~value_answer as _, _) => fail("early result"),
+          ~on_ack=_ => (),
+          ~on_stream=(_, _) => (),
+          ~on_timeout=_ => expired := true,
+          [
+            (
+              "",
+              {
+                ...v,
+                input: {
+                  ...v.input,
+                  question: Some(q),
+                },
+              },
+            ),
+          ],
+        );
+        receive();
+        Loop.run_slice();
+        receive();
+      };
+      ask([]);
+      advance(15000.);
+      ask([Id.mk()]);
+      advance(5001.);
+      check(bool, "same evaluation budget", true, expired^);
+    })
+  );
+};
 let tests = (
   "WorkerProgram",
   edit_law
   @ [
+    test_case(
+      "a caret question keeps the evaluation deadline",
+      `Quick,
+      same_deadline,
+    ),
+    test_case(
+      "Checking during a five-million-element range",
+      `Slow,
+      interrupt_range,
+    ),
     test_case("rename before 100 errors", `Slow, () =>
       many_problems(100, " : Int = true in")
     ),

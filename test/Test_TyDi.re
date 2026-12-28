@@ -1075,7 +1075,7 @@ let ci_sort_tests = (
   ],
 );
 
-/* TyDi.suggest(~prefix) skips qualified entries that cannot start with
+/* TyDi.suggest(~prefix) skips entries that cannot start with
    the typed token. It must not change what set_buffer keeps: the
    suggestions that start with the token, in order. */
 let prefix_pruning_is_exact = code => {
@@ -1125,6 +1125,11 @@ let prefix_pruning_tests = (
     [
       "let mm : (empty=String) = (empty=\"\") in let x : String = mm¦",
       "let mm : (double=Int -> Int) = (double=fun n -> n * 2) in let x : Int = mm¦",
+      "let f : Int -> Int = fu¦",
+      "let zero = 0 in let zero = true in ze¦",
+      "let adder(x) = x + 1 in let y : Int = ad¦",
+      "let list = 1 in let y : [Int] = li¦",
+      "let t : Bool = tr¦",
       math,
       "let mm : (count=Int) = (count=0) in let b : Bool = mm¦",
       "let m = { type T = Int; let value = 1 } in m.va¦",

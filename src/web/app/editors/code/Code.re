@@ -384,8 +384,10 @@ module ChunkViews = {
     flat: Measured.flat,
     /* The two sorts read by delimiters, including separators inside
        modules. Their context can change even when their text does not. */
-    sorts: list((Id.t, Sort.t, Sort.t, option(Sort.t))),
-    mutable checked: int,
+    sorts: list((Id.t, option(Sort.t))),
+    refinements: list((Id.t, Sort.t, Sort.t)),
+    mutable checked: ref(unit),
+    mutable parsed: ref(unit),
     buffered: bool,
     mutable buffer: list(Id.t),
     font_metrics: FontMetrics.t,
@@ -396,37 +398,39 @@ module ChunkViews = {
   };
 
   let cache: Swept.t((int, Id.t), entry) = Swept.mk();
-  /* A move with the same maps skips the sort checks. Retain a single pair
-     of maps here, never a whole program per entry. */
-  let revision = {
-    let last = ref((PageStatics.empty, TermData.empty));
-    let rev = ref(0);
-    /* A changed literal can leave every parsed sort alone. Compare
-       the same persistent trees that MakeTerm patched, skipping their
-       shared branches. Remember when a sort last changed so a view
-       skipped during that edit still checks its own delimiters. */
-    let parsed_since = ref(0);
-    let same_sorts = (a: TermData.t, b: TermData.t) =>
-      phys_equal(a, b)
-      || Id.Map.length(a) == Id.Map.length(b)
-      && Sequence.is_empty(
-           Id.Map.symmetric_diff(a, b, ~data_equal=(x, y) =>
-             x.sort == y.sort
-           ),
-         );
-    (info: PageStatics.t, data: TermData.t) => {
-      let (i, d) = last^;
-      let parsed = same_sorts(d, data);
-      if (!parsed || !PageStatics.same(i, info)) {
-        incr(rev);
-        if (!parsed) {
-          parsed_since := rev^;
-        };
+  /* A reply can change sort refinements without changing the syntax.
+     Remember the two inputs separately. Keep only one pair of maps,
+     never a whole program per chunk. */
+  let stamp = (~same, empty) => {
+    let last = ref(empty);
+    let token = ref(ref());
+    data => {
+      if (!same(last^, data)) {
+        token := ref();
       };
-      last := (info, data);
-      (rev^, parsed_since^);
+      last := data;
+      token^;
     };
   };
+  let revision = stamp(~same=PageStatics.same, PageStatics.empty);
+  /* Editing a token can change its term without changing any sort.
+     Compare the persistent maps once, skipping shared subtrees, instead
+     of searching the new map for every delimiter in every chunk. If a
+     sort changed, the per-chunk reads still decide which nodes to draw. */
+  let parsed =
+    stamp(
+      ~same=
+        (a, b) =>
+          phys_equal(a, b)
+          || Id.Map.length(a) == Id.Map.length(b)
+          && Sequence.is_empty(
+               Id.Map.symmetric_diff(
+                 a, b, ~data_equal=(x: TermData.data, y: TermData.data) =>
+                 Sort.equal(x.sort, y.sort)
+               ),
+             ),
+      TermData.empty,
+    );
 };
 
 /* Resolve buffered ids through Measured instead of walking the program a
@@ -462,7 +466,7 @@ let view_chunked =
       owner,
       ~f=id => {
         Swept.next_view(cache);
-        (id, ChunkViews.revision(info_map, term_data));
+        (id, ChunkViews.revision(info_map), ChunkViews.parsed(term_data));
       },
     );
   let refine_sort = (id, mold_out) =>
@@ -502,9 +506,10 @@ let view_chunked =
       let final = i == n - 1;
       switch (active) {
       | None => render(ch, final)
-      | Some((owner, (revision, parsed_since))) =>
+      | Some((owner, revision, parsed)) =>
         let key = (owner, ch.c_anchor);
-        let valid = (e: ChunkViews.entry) =>
+        let valid = (e: ChunkViews.entry) => {
+          let same_data = phys_equal(e.parsed, parsed);
           phys_equal(e.flat, ch.c_flat)
           && phys_equal(e.font_metrics, font_metrics)
           && e.icons == icons
@@ -514,24 +519,34 @@ let view_chunked =
             phys_equal(e.buffer, buffer_ids) || !e.buffered && !buffered(ch)
           )
           && (
-            e.checked == revision
-            || List.for_all(e.sorts, ~f=((id, mold, s, d)) =>
+            phys_equal(e.checked, revision)
+            || List.for_all(e.refinements, ~f=((id, mold, s)) =>
                  refine_sort(id, mold) == s
-                 && (
-                   e.checked >= parsed_since || data_sort(term_data, id) == d
-                 )
+               )
+          )
+          && (
+            same_data
+            || List.for_all(e.sorts, ~f=((id, d)) =>
+                 data_sort(term_data, id) == d
                )
           );
+        };
         switch (Swept.find_opt(cache, key)) {
         | Some(e) when valid(e) =>
           e.checked = revision;
+          e.parsed = parsed;
           e.buffer = buffer_ids;
           e.node;
         | None
         | Some(_) =>
           let sorts = ref([]);
-          let on_sort = (id, mold, sort, parsed) =>
-            sorts := [(id, mold, sort, parsed), ...sorts^];
+          let refinements = ref([]);
+          let on_sort = (id, mold, sort, parsed) => {
+            sorts := [(id, parsed), ...sorts^];
+            if (Language.Info.sort_needs_statics(mold)) {
+              refinements := [(id, mold, sort), ...refinements^];
+            };
+          };
           let node = render(~on_sort, ch, final);
           Swept.replace(
             cache,
@@ -539,7 +554,9 @@ let view_chunked =
             {
               flat: ch.c_flat,
               sorts: sorts^,
+              refinements: refinements^,
               checked: revision,
+              parsed,
               buffered: buffered(ch),
               buffer: buffer_ids,
               font_metrics,

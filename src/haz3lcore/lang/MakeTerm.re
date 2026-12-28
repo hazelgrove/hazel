@@ -1247,11 +1247,7 @@ let sides = root => {
 
 /* Visit a binary node's right operand first, making the order of
    projector actions explicit in both the parser and its outer frame. */
-let binary_operands = (visit, left, l, right, r) => {
-  let b = visit(right, r);
-  let a = visit(left, l);
-  (a, b);
-};
+let binary_operands = (left, l, right, r) => ((right, r), (left, l));
 
 let rec go_s = (~outer=?, s: Sort.t, skel: Skel.t, level: level): Any.t => {
   let unsorted = unsorted_in(~outer?);
@@ -2758,14 +2754,9 @@ and unsorted_in =
     )
   | Post(l, _) => Post(visit(l_sort, l), tiles)
   | Bin(l, _, r) =>
-    let (l, r) =
-      binary_operands(
-        visit,
-        operand_sort(l_sort, l),
-        l,
-        operand_sort(r_sort, r),
-        r,
-      );
+    let ((rs, r), (ls, l)) = binary_operands(l_sort, l, r_sort, r);
+    let r = visit(operand_sort(rs, r), r);
+    let l = visit(operand_sort(ls, l), l);
     Bin(l, tiles, r);
   };
 };
@@ -3398,7 +3389,9 @@ module Incr = {
     let ids = ref([]);
     let td = ref(td0);
     let level = frame_level(~skel, lv);
-    let rec visit = (s: Sort.t, skel: Skel.t): unit => {
+    /* The right operand of a semicolon can span the rest of the file.
+       Keep the postponed left operands off the worker's call stack. */
+    let rec visit = (s: Sort.t, skel: Skel.t, rest): unit => {
       let s =
         switch (s) {
         | Label
@@ -3414,7 +3407,7 @@ module Incr = {
       record_term_data(td, s, level, skel);
       let root = Skel.root(skel) |> Aba.map_a(i => lv.pieces[i]);
       Aba.aba_triples(root)
-      |> List.iter(~f=((l, kid, r)) => visit(between(l, r), kid));
+      |> List.iter(~f=((l, kid, r)) => visit(between(l, r), kid, []));
       if (!Id.Map.is_empty(groups)) {
         List.iter(Aba.get_as(root), ~f=p =>
           Option.iter(Id.Map.find(groups, Piece.id(p)), ~f=g =>
@@ -3424,13 +3417,19 @@ module Incr = {
       };
       let (left, right) = sides(root);
       switch (skel) {
-      | Op(_) => ()
-      | Pre(_, r) => visit(right, r)
-      | Post(l, _) => visit(left, l)
-      | Bin(l, _, r) => ignore(binary_operands(visit, left, l, right, r))
+      | Op(_) =>
+        switch (rest) {
+        | [] => ()
+        | [(sort, next), ...rest] => visit(sort, next, rest)
+        }
+      | Pre(_, r) => visit(right, r, rest)
+      | Post(l, _) => visit(left, l, rest)
+      | Bin(l, _, r) =>
+        let ((sort, first), second) = binary_operands(left, l, right, r);
+        visit(sort, first, [second, ...rest]);
       };
     };
-    visit(lv.sort, skel);
+    visit(lv.sort, skel, []);
     (td^, ids^);
   };
 
@@ -4297,19 +4296,12 @@ let program = {
   /* Compare the masks before the text. The source and its completion
      can share a long prefix but differ at the first missing shard. */
   let memo =
-    ProgramMemo.incremental(
-      ~is_large=((_, _, seg), _) => is_large_seg(seg),
-      (prior, (root, masks, seg)) =>
-        Incr.go_incr(
-          ~root,
-          ~masks,
-          ~previous=?Option.bind(prior, ~f=snd),
-          seg,
-        ),
+    ProgramMemo.incremental((prior, ((root, masks), seg)) =>
+      Incr.go_incr(~root, ~masks, ~previous=?Option.bind(prior, ~f=snd), seg)
     );
   (~root, ~masks=Id.Map.empty, ~previous=?, seg) => {
-    let previous = Option.map(previous, ~f=ps => (root, Id.Map.empty, ps));
-    fst(memo(~previous?, (root, masks, seg)));
+    let previous = Option.map(previous, ~f=ps => ((root, Id.Map.empty), ps));
+    fst(memo(~previous?, ((root, masks), seg)));
   };
 };
 

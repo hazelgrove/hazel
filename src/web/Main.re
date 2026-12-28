@@ -373,6 +373,25 @@ let boot = (): unit =>
   | Some("debug") => DebugMode.go()
   | None
   | Some(_) =>
+    SlideCheck.after_ms :=
+      (
+        (ms, f) =>
+          ignore(
+            Dom_html.window##setTimeout(
+              Js.wrap_callback(f),
+              Js.float(float_of_int(ms)),
+            ),
+          )
+      );
+    SlideCheck.after_frame :=
+      (
+        f =>
+          ignore(
+            Dom_html.window##requestAnimationFrame(
+              Js.wrap_callback(_ => f()),
+            ),
+          )
+      );
     /* Start the eval worker now, while the page is idle waiting on
        IndexedDB, not on first use. First use comes in the middle of a
        calculation, and a worker created while the main thread is busy does
@@ -382,7 +401,17 @@ let boot = (): unit =>
        thread for 20+ s, so the worker never acknowledged, the page reported
        "Evaluation timed out", and the slide never drew. Created here, it is
        loaded and listening before the first request. */
-    ignore(WorkerClient.get_worker());
+    WorkerClient.slide_mode :=
+      (
+        try(
+          {
+            ignore(WorkerClient.get_worker());
+            Slides;
+          }
+        ) {
+        | _ => Unavailable
+        }
+      );
     /* Load all IndexedDB data, then construct model and start Bonsai.
        The hazelnut loading spinner (in index.html) stays visible until
        Bonsai renders its first frame. The load's phases are listed under

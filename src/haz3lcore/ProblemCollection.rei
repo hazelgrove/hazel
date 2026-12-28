@@ -62,6 +62,8 @@ type problem_group = {
   counts: list((problem_category, int)),
 };
 type problem_collection = {
+  /* Counts are provisional while any contributing check is missing. */
+  checking: option(string),
   groups: list(problem_group),
   counts: list((problem_category, int)),
 };

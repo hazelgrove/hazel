@@ -459,19 +459,22 @@ module Update = {
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
     let elab =
       Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab)
-      |> (
-        Model.must_ask_again(model)
-        || remote
-        && !Model.takes_answer(statics.requested, model)
-          ? Calc.make_new : Fn.id
-      );
+      |> (Model.must_ask_again(model) ? Calc.make_new : Fn.id);
     let step_id = Option.map(stepping, ~f=s => s.probe_id);
+    /* For a worker check only the ids are needed here: ProbeFocus
+       asks which probes the finished run knew. SlideCheck has already
+       invalidated the run if its targets or focus changed. Learning the
+       final targets of that request must not discard its result. */
     let targets =
-      Calc.set(
-        ~eq=Id.Map.equal(Sample.equal_capture_spec),
-        WorkerProgram.targets(step_id, statics.targets),
-        cached_targets,
-      );
+      remote
+        ? Calc.OldValue(
+            Id.Map.map(statics.probe_ids, ~f=() => Sample.empty_capture_spec),
+          )
+        : Calc.set(
+            ~eq=Id.Map.equal(Sample.equal_capture_spec),
+            WorkerProgram.targets(step_id, statics.targets),
+            cached_targets,
+          );
     /* Every run looks for the call pinned as it starts. A pin starts none,
      * unless a run that did not look has finished without a sample of its call:
      * one that was under way when it was pinned. */
@@ -491,14 +494,16 @@ module Update = {
       | ProgramResult.ResultPending(_) => false
       };
     let pinned =
-      Option.equal(List.equal(Id.equal), pinned, cached_pinned)
-      || !(
-           Calc.is_new(settings)
-           || Calc.is_new(elab)
-           || Calc.is_new(targets)
-         )
-      && !is_unknown(pinned)
-        ? Calc.OldValue(cached_pinned) : NewValue(pinned);
+      remote
+        ? Calc.OldValue(pinned)
+        : Option.equal(List.equal(Id.equal), pinned, cached_pinned)
+          || !(
+               Calc.is_new(settings)
+               || Calc.is_new(elab)
+               || Calc.is_new(targets)
+             )
+          && !is_unknown(pinned)
+            ? Calc.OldValue(cached_pinned) : NewValue(pinned);
 
     /* Previous incremental map, if the last evaluation produced one. Pull
      * from the saved field so it survives intermediate pending states
@@ -517,7 +522,7 @@ module Update = {
         and.calc _ = pinned;
         switch (queue_worker) {
         | _ when remote =>
-          asked := Some(statics.requested);
+          asked := None;
           ProgramResult.awaiting_worker_ack;
         // Dynamics is off:
         | _ when !settings.dynamics =>
@@ -652,8 +657,12 @@ module Update = {
       dynamics
       |> {
         let.calc result = result
-        and.calc streaming_state = streaming_state;
+        and.calc streaming_state = streaming_state
+        and.calc settings = settings;
         switch (result, streaming_state) {
+        /* With evaluation off there is no next run to replace a saved
+           sample. Showing it would depend on how fast the last run was. */
+        | _ when !settings.dynamics => None
         | (ProgramResult.ResultPending(_), Some(state)) =>
           Some(dynamics_of_state(state))
         | (ProgramResult.ResultPending(_), None) =>
@@ -707,7 +716,10 @@ module Update = {
                       ~root=Exp,
                       exp,
                     );
-                  switch (value_answer, asked^) {
+                  switch (
+                    value_answer,
+                    remote ? Some(statics.requested) : asked^,
+                  ) {
                   | (Some(reply), Some(request_id)) =>
                     let pending = {
                       ...Haz3lcore.CachedStatics.empty,

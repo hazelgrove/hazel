@@ -44,6 +44,7 @@ let eval_time: Util.TimeUtil.span = Core.Time_ns.Span.of_ms(12.5);
 let response_of_exp = (e: Exp.t): WorkerServer.ServerMessage.t =>
   WorkerServer.ServerMessage.Result({
     value_answer: None,
+    reuse: WorkerProgram.no_reuse,
     request_id: 1,
     response: [("cell", Ok((e, EvaluatorState.empty)))],
     eval_time,
@@ -777,9 +778,9 @@ module Loop = {
     );
   };
 
-  let restart = () => {
+  let restart = (~on_walk=?, ()) => {
     queued := 0;
-    WorkerServer.install_message_handler();
+    WorkerServer.install_message_handler(~on_walk?, ());
     Js_of_ocaml.Js.Unsafe.meth_call(
       Web.WorkerClient.get_worker(),
       "onerror",

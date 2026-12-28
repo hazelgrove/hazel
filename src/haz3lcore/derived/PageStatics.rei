@@ -2,7 +2,8 @@
    Not_asked means a selected answer did not cover this read.
    Current with no value means the checked program has no information there.
    Only display queries can reuse earlier evidence for layout, provisional
-   suggestions and decoration in definitions untouched since that check. */
+   suggestions and marks. Unchanged pieces keep their marks. A changed
+   mark can stay briefly until its answer or the display deadline. */
 type t;
 let of_cache: CachedStatics.t => t;
 /* For standalone, synchronous analyses without a page or problem lists (tools and tests). */
@@ -10,6 +11,8 @@ let local: (~elaborated: Language.Exp.t=?, Language.Statics.Map.t) => t;
 let empty: t;
 /* A deferred check, distinct from a completed check with no entries. */
 let pending: t => bool;
+/* Display only. Navigation must always consult the current check. */
+let problem_display: (t, ~previous: option('a), ~current: unit => 'a) => 'a;
 /* Pending text for the inspector and type probe, naming only a class
    available from this revision's syntax. None after the check. */
 let checking:
@@ -65,11 +68,11 @@ let same: (t, t) => bool;
 /* Waiting has zero visible entries. */
 let count: t => int;
 
-/* Record the definitions touched by this and preceding deferred edits. */
+/* Record the pieces touched by this and preceding deferred edits. */
 let touched:
   (~root: Language.Sort.t, Zipper.t, CachedStatics.t) =>
   option(CachedStatics.Touched.t);
-/* Display only. Keep decoration in untouched definitions and preserve
+/* Display only. Keep decoration in untouched pieces and preserve
    dimensions and provisional offers throughout the wait. */
 type use =
   | Decoration

@@ -70,7 +70,7 @@ module Update = {
       )
     );
 
-  let update =
+  let apply =
       (
         ~import_log,
         ~get_log_and,
@@ -149,6 +149,69 @@ module Update = {
     | _ => model |> Updated.return_quiet
     };
 
+  /* The scheduler may already contain newer input when a reply or a
+     deadline releases a command. Only Released may pass that barrier.
+     Worker deliveries, frame refreshes and settings must still reach
+     the current slide while a command is waiting for its answer. */
+  let update =
+      (~import_log, ~get_log_and, ~schedule_action, action: t, model: Model.t) => {
+    let (released, action) =
+      switch (action) {
+      | Released(a) => (true, a)
+      | _ => (false, action)
+      };
+    let replay = () => schedule_action(Page.Update.Released(action));
+    let input =
+      switch (action) {
+      | Editors(
+          Scratch(RefreshStatics | CellAction(ResultAction(Answer(_)))),
+        ) =>
+        false
+      | Editors(_)
+      | Globals(
+          Undo | Redo | ActiveEditor(_) | JumpToTile(_) |
+          JumpToTileInActiveEditor(_) |
+          InitImportAll(_) |
+          FinishImportAll(_) |
+          Log(_) |
+          RestoreLastKnownGood,
+        )
+      | MakeActive(_) => true
+      | _ => false
+      };
+    if (!released && input && SlideCheck.behind(replay)) {
+      Updated.return_quiet(model);
+    } else {
+      let command =
+        switch (action) {
+        | Globals(ActiveEditor(key)) =>
+          Some(CodeEditable.Update.Perform(key))
+        | Editors(
+            Scratch(
+              CellAction(MainEditor(key)) | Stack(Here(key) | In(_, key)),
+            ),
+          ) =>
+          Some(key)
+        | _ => None
+        };
+      let result =
+        if (Option.exists(command, ~f=key =>
+              SlideCheck.hold(
+                ~replay,
+                key,
+                Page.Update.get_editor(model.model.current.current),
+              )
+            )) {
+          Updated.return_quiet(~recalculate=true, model);
+        } else {
+          apply(~import_log, ~get_log_and, ~schedule_action, action, model);
+        };
+      if (released) {
+        SlideCheck.advance();
+      };
+      result;
+    };
+  };
   let calculate =
       (
         ~schedule_action: t => unit,

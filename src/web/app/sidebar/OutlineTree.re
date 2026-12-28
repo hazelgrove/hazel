@@ -150,8 +150,19 @@ let request =
           );
     let retained =
       Option.is_none(error_ids) ? retain(old.checked_counts) : Id.Map.empty;
+    /* A pending slide displays its last complete Problems collection.
+       Its locations belong to the previous syntax. Keep the counts on
+       those rows until we can assign the next collection to its owners. */
     let (checked_counts, structural_counts) =
-      count(~checked, paths, problems, retained);
+      PageStatics.problem_display(
+        source,
+        ~previous=
+          Option.map(statics.relations, ~f=_ =>
+            (old.checked_counts, old.structural_counts)
+          ),
+        ~current=() =>
+        count(~checked, paths, problems, retained)
+      );
     let statuses = complete ? Id.Map.empty : retain(old.statuses);
     let statuses =
       switch (results) {

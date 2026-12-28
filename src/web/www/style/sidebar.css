@@ -83,6 +83,11 @@
   transition: background-color 0.2s ease;
 }
 
+.tab-status-indicator.unchecked span {
+  color: var(--text-default);
+  transition: none;
+}
+
 .tab-status-indicator.no-errors span {
   background-color: var(--surface-success);
   font-size: 12px;
@@ -414,6 +419,7 @@
   background-color: var(--surface-highlight-soft);
 }
 
+.checking-message,
 .no-problems-message {
   text-align: center;
   color: var(--text-accent);

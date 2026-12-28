@@ -1,3 +1,10 @@
+/* Browser boot selects Slides after creating a worker. A failed startup
+   selects Unavailable. Tests and tools start in Local. */
+type slide_mode =
+  | Local
+  | Slides
+  | Unavailable;
+let slide_mode = ref(Local);
 open Js_of_ocaml;
 open WorkerServer;
 
@@ -282,11 +289,12 @@ let rec setup_worker_message_handler = worker => {
             latest_request := None;
             /* Hand the result off first; benchmarking the other encodings
              * can take tens of ms and must not delay evaluation latency. */
-            copies :=
-              Request.finished(copies^, result.request_id, result.response);
+            let response =
+              Request.expand(copies^, result.reuse, result.response);
+            copies := Request.finished(copies^, result.request_id, response);
             latest.callbacks.on_result(
               ~value_answer=result.value_answer,
-              result.response,
+              response,
             );
             WorkerMetrics.record_response(result.request_id, msg);
             EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
@@ -360,6 +368,9 @@ and start_ack_timeout = (~cold_start, latest) => {
 }
 and retry = latest =>
   if (latest.ack_retries >= max_ack_retries) {
+    if (Option.is_some(ack_timeout_id^) && Poly.equal(slide_mode^, Slides)) {
+      slide_mode := Unavailable;
+    };
     retire_worker();
     fail_latest(latest);
   } else {
@@ -466,6 +477,27 @@ let request =
       ~on_stream: (key, ServerMessage.stream_update) => unit,
     )
     : unit => {
+  /* Only a change of the evaluation input gets a fresh budget. Account
+     for the live slice before replacing the callback and deadline. */
+  let continuing =
+    switch (latest_request^, batch) {
+    | (Some({ request: { batch: [(k, old)], _ }, _ }), [(key, now)]) =>
+      Option.is_some(now.input.question)
+      && Option.is_some(old.input.question)
+      && String.equal(key, k)
+      && Request.same_input(old.input, now.input)
+    | _ => false
+    };
+  if (!continuing) {
+    eval_remaining := eval_timeout_ms;
+  } else if (Option.is_some(eval_timeout_id^)) {
+    eval_remaining :=
+      Int.max(
+        0,
+        eval_remaining^
+        - Float.to_int(Util.JsUtil.precise_timestamp() -. eval_started^),
+      );
+  };
   clear_timeouts();
   let (batch, callbacks) =
     supersede(
@@ -499,7 +531,6 @@ let request =
     );
   latest_request := Some(latest);
   post_evaluate(get_worker(), latest.request);
-  eval_remaining := eval_timeout_ms;
   if (Option.is_none(check_timeout_id^)) {
     start_eval_timeout(latest);
     start_ack_timeout(~cold_start=false, latest);

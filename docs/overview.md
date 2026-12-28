@@ -186,8 +186,11 @@ flowchart TD
    while typing (`CodeWithStatics.StaticsDebounce`): an edit returns
    `StaticsMode.Defer` and keeps the previous statics and snapshot until
    a 225 ms timer forces a refresh. Commands need current types.
-   `PageStatics` lets views retain layout and marks in untouched definitions.
-   Projector commits and changes to the set of probed ids refresh at once.
+   `PageStatics` lets views retain layout, and marks on untouched pieces.
+   On a Scratch or Documentation slide the worker checks instead:
+   `SlideCheck` asks it once the key is drawn, and `SlideCommands` holds a
+   command that needs types, with the keys behind it, until the answer is
+   there. Projector commits and changes to the set of probed ids refresh at once.
    When the AI assistant's tool path has already computed statics for the
    same program, they are reused (`CachedStatics.offered_for`). Then
    `Editor.Update.calculate` refreshes the cached syntax (`CachedSyntax`,

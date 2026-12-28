@@ -50,6 +50,7 @@ module ServerMessage = {
     value_answer: option(Haz3lcore.PageReply.t),
     request_id: int,
     response: Response.t,
+    reuse: Request.reuse,
     /* Time the worker spent inside the evaluator for this batch, so the
      * Evaluation panel can separate evaluation from the queue + parsing and
      * type checking + result serialization + transfer that the client's round
@@ -358,12 +359,14 @@ let start_evaluation = value => start_prepared(Request.prepare(value));
 let post_message = (msg: ServerMessage.t): unit =>
   Js_of_ocaml.Worker.post_message(Active.encode_response(msg));
 
-let post_batch_result = (~value_answer, request_id, completed) => {
+let post_batch_result = (~value_answer, copies, request_id, completed) => {
+  let (response, reuse) = Request.difference(copies, List.rev(completed));
   post_message(
     ServerMessage.Result({
       value_answer,
       request_id,
-      response: List.rev(completed),
+      response,
+      reuse,
       eval_time: eval_total^,
     }),
   );
@@ -420,6 +423,43 @@ let stream_if_due = (running): running => {
 let post_ack = (request: Request.t) =>
   post_message(ServerMessage.Ack({ request_id: request.request_id }));
 
+/* The same walk answers an ordinary request and a change of site while
+   its value is still running. Neither path needs to reconstruct a context. */
+let answer =
+    (
+      model,
+      request_id,
+      value: Request.value,
+      question: Haz3lcore.PageReply.question,
+      walk,
+    ) => {
+  let base =
+    List.find(model.answers, ~f=((id, _)) =>
+      Option.equal(Int.equal, Some(id), question.previous)
+    );
+  let full =
+    Haz3lcore.PageReply.answer(
+      ~base=?Option.map(base, ~f=snd),
+      ~include_forms=Option.is_none(question.previous),
+      {
+        ...question,
+        check_only: Request.checks_only(value.Request.input),
+      },
+      walk,
+    );
+  let reply =
+    Option.value_map(base, ~default=full, ~f=b =>
+      Haz3lcore.PageReply.difference(b, full)
+    );
+  (
+    {
+      ...model,
+      walk: Some((value.input, walk)),
+      answers: [(request_id, full), ...Option.to_list(base)],
+    },
+    reply,
+  );
+};
 let rec evaluate_next_batch_item =
         (model, request_id, unposted, completed, remaining) =>
   switch (remaining) {
@@ -480,7 +520,7 @@ let rec evaluate_next_batch_item =
         );
       | _ => None
       };
-    post_batch_result(~value_answer, request_id, visible);
+    post_batch_result(~value_answer, model.copies, request_id, visible);
     {
       ...model,
       copies: Request.finished(model.copies, request_id, completed),
@@ -504,36 +544,12 @@ let rec evaluate_next_batch_item =
               req_value,
             )
           };
-        let base =
-          List.find(model.answers, ~f=((id, _)) =>
-            Option.equal(Int.equal, Some(id), question.previous)
-          );
-        let full =
-          Haz3lcore.PageReply.answer(
-            ~base=?Option.map(base, ~f=snd),
-            ~include_forms=Option.is_none(question.previous),
-            {
-              ...question,
-              check_only: Request.checks_only(req_value.input),
-            },
-            walk,
-          );
-        let reply =
-          Option.value_map(base, ~default=full, ~f=b =>
-            Haz3lcore.PageReply.difference(b, full)
-          );
+        let (next, reply) =
+          answer(model, request_id, req_value, question, walk);
         let input =
           Request.checks_only(req_value.input)
             ? None : Some(Request.from_check(req_value, walk));
-        (
-          {
-            ...model,
-            walk: Some((req_value.input, walk)),
-            answers: [(request_id, full), ...Option.to_list(base)],
-          },
-          Some(reply),
-          input,
-        );
+        (next, Some(reply), input);
       };
     let prepared =
       try(Ok(prepare())) {
@@ -697,7 +713,7 @@ and run_scheduled_slice = (~step_limit, model) => {
   };
 };
 
-let install_message_handler = (~step_limit=total_step_limit, ()) => {
+let install_message_handler = (~step_limit=total_step_limit, ~on_walk=?, ()) => {
   let model = ref(initial_model);
 
   /* A slice asks for the next one by a message to itself, and so lets requests
@@ -711,6 +727,14 @@ let install_message_handler = (~step_limit=total_step_limit, ()) => {
   let channel = Js.Unsafe.new_obj(Js.Unsafe.global##.MessageChannel, [||]);
 
   let commit = (next_model: model) => {
+    /* The retention test tags each installed cache without taking a
+       reference to the model or making it part of a message. */
+    if (!phys_equal(next_model.walk, model^.walk)) {
+      switch (on_walk, next_model.walk) {
+      | (Some(mark), Some((_, st))) => Option.iter(st.definitions, ~f=mark)
+      | _ => ()
+      };
+    };
     let should_schedule_slice =
       switch (next_model.runtime) {
       | Idle
@@ -775,15 +799,76 @@ let install_message_handler = (~step_limit=total_step_limit, ()) => {
           | Running(_) => false
           };
         if (request_id > model^.revision || repairing) {
-          eval_total := Core.Time_ns.Span.zero;
-          /* Only apply edits in the message handler. A single queued
-             slice checks the newest version, skipping superseded ones. */
-          commit({
+          let current = {
             ...model^,
             revision: request_id,
             copies,
-            runtime: Starting(request),
-          });
+          };
+          switch (current.runtime, current.walk, request.batch) {
+          | (
+              Running(run),
+              Some((input, walk)),
+              [
+                (
+                  key,
+                  { input: { question: Some(question), _ }, _ } as value,
+                ),
+              ],
+            )
+              when
+                String.equal(key, run.key)
+                && List.Assoc.mem(
+                     current.answers,
+                     run.request_id,
+                     ~equal=Int.equal,
+                   )
+                && Request.same_input(input, value.input) =>
+            /* The slice is already queued. Retarget the response, preserving
+               the trampoline, its step count, stream and evaluation clock. */
+            post_message(Checking({ request_id: request_id }));
+            switch (answer(current, request_id, value, question, walk)) {
+            | (next, reply) =>
+              post_message(
+                Checked({
+                  request_id,
+                  key,
+                  reply: Some(reply),
+                }),
+              );
+              commit({
+                ...next,
+                runtime:
+                  Running({
+                    ...run,
+                    request_id,
+                  }),
+              });
+            | exception exn =>
+              post_message(
+                Checked({
+                  request_id,
+                  key,
+                  reply: None,
+                }),
+              );
+              post_batch_result(
+                ~value_answer=None,
+                current.copies,
+                request_id,
+                [(key, error_response(exn))],
+              );
+              commit({
+                ...current,
+                runtime: Idle,
+              });
+            };
+          | _ =>
+            eval_total := Core.Time_ns.Span.zero;
+            commit({
+              ...current,
+              runtime: Starting(request),
+            });
+          };
         };
       };
     };

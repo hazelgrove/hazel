@@ -225,6 +225,7 @@ module Update = {
     | Editors(Editors.Update.t)
     | ExplainThis(ExplainThisUpdate.update)
     | MakeActive(selection)
+    | Released(t) /* Unwrapped before logging or history. */
     | Benchmark(benchmark_action)
     | Refresh
     | Start
@@ -526,6 +527,7 @@ module Update = {
       export_submission: Store.export_submission(~get_log_and, model),
     };
     switch (action) {
+    | Released(_) => model |> Updated.raise_invalid_action
     | Globals(action) =>
       update_global(~globals, ~import_log, ~schedule_action, action, model)
     | Editors(action) =>
@@ -648,6 +650,8 @@ module Update = {
     PerfMetrics.time_frame(() => {
       let editors =
         Editors.Update.calculate(
+          ~starting=!dynamics,
+          ~show_incremental_deco=model.globals.settings.show_incremental_deco,
           ~settings=
             dynamics
               ? model.globals.settings.core
@@ -1135,7 +1139,7 @@ module View = {
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
     };
     /* Both panels use the same collection for the current slide. */
-    let problem_collection =
+    let make = () =>
       Haz3lcore.ProblemCollection.make(
         ~display_warnings=globals.settings.core.display_warnings,
         List.map(
@@ -1156,6 +1160,12 @@ module View = {
               },
           Update.get_problem_editors(model),
         ),
+      );
+    let (problem_collection, inspected) =
+      SlideCheck.problems(
+        ~make,
+        ~inspected=cursor.inspected,
+        Update.get_editor(model),
       );
     let outline =
       switch (Model.outline_of(editors)) {
@@ -1214,6 +1224,7 @@ module View = {
         ~editors,
         ~selection=model.selection,
         ~editor=Update.get_editor(model),
+        ~inspected,
         ~problem_collection,
         ~signal=
           fun
@@ -1240,12 +1251,7 @@ module View = {
     let closure_cursor_bar =
       SampleFocusBar.view(
         ~globals,
-        ~shown=
-          Language.Shown.of_run(
-            current_editor.editor.state.zipper.refractors.sample_focus,
-            /* the samples that it was last drawn with */
-            current_editor.editor.syntax.sources.dynamics,
-          ),
+        ~shown=Haz3lcore.Editor.Model.shown(current_editor.editor),
         ~info_map=Haz3lcore.PageStatics.of_cache(current_editor.statics),
       );
 
@@ -1274,7 +1280,8 @@ module View = {
       sidebar,
       bottom_bar,
       ContextInspector.view(~globals, cursor.info),
-      HoverRuleSpec.view(~globals),
+      Editors.Model.shows_derivation(editors)
+        ? HoverRuleSpec.view(~globals) : Node.none,
     ];
   };
 

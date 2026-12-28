@@ -28,6 +28,7 @@ module Model: {
     option((Util.Id.t, CodeEditable.Model.t, list(CodeEditable.Model.t)));
   let tracks_visible_rows: (~settings: Settings.t, t) => bool;
   let editor_key: t => string;
+  let shows_derivation: t => bool;
   let extra_main_classes: t => list(string);
 };
 module StoreMode: {
@@ -75,6 +76,8 @@ module Update: {
     Updated.t(Model.t);
   let calculate:
     (
+      ~starting: bool,
+      ~show_incremental_deco: bool,
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t,
       ~tail_probe: bool=?,

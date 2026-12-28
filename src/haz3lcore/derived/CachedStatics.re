@@ -10,7 +10,7 @@ module Touched = {
   type lookup =
     | Scan(list(Id.t), int, int)
     | Indexed(IdTbl.t(unit));
-  type t = {
+  type index = {
     slices: Id.Map.t(list(Segment.t)),
     hidden: Lazy.t(ref(lookup)),
   };
@@ -60,7 +60,6 @@ module Touched = {
         ref(Scan(all, size, 2 * size));
       }),
   };
-  let empty = of_slices(Id.Map.empty);
   let add = (t, id, seg) => {
     let old = Id.Map.find(t.slices, id);
     let slices = Option.value(old, ~default=[]);
@@ -72,6 +71,108 @@ module Touched = {
     | _ when List.exists(slices, ~f=Segment.ptr_eq(seg)) => t
     | _ => of_slices(Id.Map.set(t.slices, ~key=id, ~data=[seg, ...slices]))
     };
+  };
+  /* Within a changed item a different spelling of one name doesn't
+     change its siblings. Inspect only changed slices, including nested
+     tiles. A projector and the syntax it folds share their id. */
+  let replaced = (ids, old, now) => {
+    let visit = (pieces, f) =>
+      ignore(
+        Segment.map_deep(
+          seg => {
+            List.iter(seg, ~f);
+            seg;
+          },
+          pieces,
+        ),
+      );
+    let present = Hashtbl.create((module Id.Key));
+    visit(now, p => Hashtbl.add_multi(present, ~key=Piece.id(p), ~data=p));
+    let result = ref(ids);
+    visit(
+      old,
+      p => {
+        let id = Piece.id(p);
+        if (!
+              List.exists(
+                Hashtbl.find_multi(present, id),
+                ~f=Piece.identical(p),
+              )) {
+          result := add(result^, id, []);
+        };
+      },
+    );
+    result^;
+  };
+  /* For a single changed piece, skip unchanged siblings without
+     allocating the two runs. A rearrangement can also preserve ids
+     across changed parents, so compare those by id. */
+  let rec changed = (ids, old, now) =>
+    if (phys_equal(old, now)) {
+      ids;
+    } else {
+      switch (old, now) {
+      | ([], _) => ids
+      | (_, []) => add(ids, Piece.id(List.hd_exn(old)), old)
+      | ([a, ...xs], [b, ...ys]) when Piece.identical(a, b) =>
+        changed(ids, xs, ys)
+      | ([p, ...xs], [q, ...ys]) when Segment.same_pieces(xs, ys) =>
+        let ids = add(ids, Piece.id(p), []);
+        switch (p, q) {
+        | (Tile(a), Tile(b))
+            when
+              Id.equal(a.id, b.id)
+              && Tile.same_shape(a, b)
+              && List.length(a.children) == List.length(b.children) =>
+          List.fold2_exn(a.children, b.children, ~init=ids, ~f=changed)
+        | (Tile({ children: [_, ..._], _ }), _) =>
+          replaced(ids, [p], [q])
+        | (Tile(_) | Secondary(_) | Grout(_) | Projector(_), _) => ids
+        };
+      | _ => replaced(ids, old, now)
+      };
+    };
+
+  /* A miss in the checked slices needs no piece-by-piece comparison.
+     On a hit refine the changed slices once, keeping the result in this
+     snapshot only. The flat work list avoids a chain of suspended walks
+     through previous editors when several edits beat the answer. */
+  type t = {
+    candidates: index,
+    mutable exact: index,
+    mutable pending: list((Segment.t, Segment.t)),
+  };
+  let empty = {
+    candidates: of_slices(Id.Map.empty),
+    exact: of_slices(Id.Map.empty),
+    pending: [],
+  };
+  let mem = (t, id) =>
+    if (mem(t.candidates, id)) {
+      if (!List.is_empty(t.pending)) {
+        t.exact =
+          List.fold(t.pending, ~init=t.exact, ~f=(ids, (old, now)) =>
+            changed(ids, old, now)
+          );
+        t.pending = [];
+      };
+      mem(t.exact, id);
+    } else {
+      false;
+    };
+  let change = (t, old, now) =>
+    switch (old) {
+    | [] => t
+    | [first, ..._] => {
+        ...t,
+        candidates: add(t.candidates, Piece.id(first), old),
+        pending: [(old, now), ...t.pending],
+      }
+    };
+  let add = (t, id, seg) => {
+    candidates: add(t.candidates, id, seg),
+    exact: add(t.exact, id, seg),
+    pending: t.pending,
   };
 };
 
@@ -132,6 +233,8 @@ type t = {
   revision: int,
   requested: int,
   touched: option([@opaque] [@sexp.opaque] [@yojson.opaque] Touched.t),
+  mark_grace: bool,
+  check_failed: bool,
 };
 
 let fresh_revision = {
@@ -163,6 +266,8 @@ let empty: t = {
   probe_all: false,
   catch_up: None,
   touched: None,
+  mark_grace: false,
+  check_failed: false,
   revision: 0,
   requested: 0,
 };
@@ -358,6 +463,8 @@ let init_from_term =
     probe_all: settings.probe_all,
     catch_up: None,
     touched: None,
+    mark_grace: false,
+    check_failed: false,
     revision,
     requested: revision,
   };
