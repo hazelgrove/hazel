@@ -51,6 +51,19 @@ let is_sig: t => option(TermBase.Sig.t) =
   | Sig(s) => Some(s)
   | _ => None;
 
+let is_mpat: t => option(TermBase.MPat.t) =
+  fun
+  | MPat(x) => Some(x)
+  | _ => None;
+let is_rul: t => option(TermBase.Rul.t) =
+  fun
+  | Rul(x) => Some(x)
+  | _ => None;
+let is_label: t => option(TermBase.Label.t) =
+  fun
+  | Label(x) => Some(x)
+  | _ => None;
+
 /* Whether the term is a module expression (Exp Module) or a signature type
    (Typ Sig), not looking through parens. Unlike is_mod and is_sig, which
    select the module-item and signature-item sorts, this asks about the

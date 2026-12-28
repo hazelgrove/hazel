@@ -275,6 +275,12 @@ the cold run. Families outside the fast parser can measure just statics
 (`statics_only`). Families that grow a value while keeping the text size
 fixed can measure just evaluation (`eval_only`).
 
+The `probe display` family starts with values. It varies the number of
+samples at width 20 and the width of lists of numbers, strings and records.
+It also varies list length at width 20. That last check expects constant
+work on redraw, after the first display has counted the linked list for its
+exact omission marker.
+
 The runner uses the [same V8 counter](#what-each-line-measures) as the
 report. It runs each family in its own process after checking that the
 counter sees loops. It also guards a cache hit on a caret move. When the
@@ -284,7 +290,7 @@ take at most twice as much work for a shared 500-item list as for 50 items.
 **The growth rate** is the `k` for which `a + b * n^k` passes through the last
 three sizes. Including the fixed cost `a` lets small programs show their growth.
 A stage fails when `k` exceeds its expected exponent by more than
-`tolerance`. The default exponent is 1 for linear growth. Even edits still
+`tolerance`. The default exponent is 1 for linear growth. The fixed-width probe redraw expects constant work. Even edits still
 redo statics and the syntax cache for the whole program. A stage far past
 its limit stops the family early to catch exponential growth quickly.
 
