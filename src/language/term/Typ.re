@@ -3437,6 +3437,9 @@ let names_beside = (ctx: Ctx.t, tys: list(t)): names =>
    normal form (TypWalk.under). Any other name was not bound before, and means
    the variable outside as inside. */
 type normal_forms = {
+  /* A family left abstract to read the arguments a constructor gets.
+     Opening its definition would consume them. */
+  name_of_family: t => t,
   /* The recursive types whose definitions are being read, innermost first, and
      those that were (opened). */
   within: list(opened),
@@ -3494,7 +3497,9 @@ and entry =
      that circle. */
   | Circle(list(Id.t));
 let steps_to_keep = 50;
-let new_normal_forms = (~all_names=true, ()): normal_forms => {
+let new_normal_forms =
+    (~all_names=true, ~name_of_family=Fn.id, ()): normal_forms => {
+  name_of_family,
   all_names,
   within: [],
   opened: TypWalk.visits(),
@@ -4062,6 +4067,12 @@ let rec weak_head_normalize =
     let (_, rewrap) = unwrap(ty);
     let kept = TupleEntry.without_repeated_labels(ts);
     phys_equal(kept, ts) ? ty : Prod(kept) |> rewrap;
+  | Rec(_)
+  | TypAbs(_) =>
+    switch (forms) {
+    | None => ty
+    | Some(forms) => forms.name_of_family(ty)
+    }
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -4070,9 +4081,7 @@ let rec weak_head_normalize =
   | Sum(_)
   | Deferral
   | Label(_)
-  | Rec(_)
   | Poly(_)
-  | TypAbs(_)
   | TypTuple(_)
   | ProofOf(_)
   | Sig(_) => ty
@@ -4778,6 +4787,7 @@ let normalize = (~expand=?, ~apply=?, ctx: Ctx.t, ty: t): t =>
     ctx,
     ty,
   );
+let for_family = f => new_normal_forms(~name_of_family=f, ());
 let new_normal_forms = () => new_normal_forms();
 
 /* Bound on nested unfoldings of recursive families, whose arguments may
@@ -4942,13 +4952,22 @@ let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
    unfolding in between, as `F(T(Int))(Bool)` does where `T = F(T(Int))`. An entry
    that is a recursive type is what its definition says of it. */
 let by_definition =
-    (~self: t, ctx: Ctx.t, { binder, body, args, path, _ }: recursive_spine)
+    (
+      ~forms=?,
+      ~self: t,
+      ctx: Ctx.t,
+      { binder, body, args, path, _ }: recursive_spine,
+    )
     : t =>
   if (List.is_empty(path)) {
     at_args(subst(self, binder, body), args);
   } else {
     let entry = take_path(at_args(self, args), path);
-    find_entry(in_scope(ctx), ctx, entry)
+    find_entry(
+      Option.value_or_thunk(forms, ~default=() => in_scope(ctx)),
+      ctx,
+      entry,
+    )
     /* One that depends on itself is no type. */
     |> Result.map(~f=defined)
     |> Result.ok
@@ -4973,8 +4992,8 @@ type unfolding =
   | Loop(t)
   | NotRecursive(t);
 
-let unfold = (ctx: Ctx.t, ty: t): unfolding => {
-  let named = weak_head_normalize(~recursive_names=true, ctx, ty);
+let unfold = (~forms=?, ctx: Ctx.t, ty: t): unfolding => {
+  let named = weak_head_normalize(~forms?, ~recursive_names=true, ctx, ty);
   switch (named.term) {
   | Var(_)
   | TypParamAp(_)
@@ -4985,7 +5004,7 @@ let unfold = (ctx: Ctx.t, ty: t): unfolding => {
     /* Only a name is left to follow. */
     let ty =
       Option.is_some(var_of(name))
-        ? weak_head_normalize(ctx, named) : named;
+        ? weak_head_normalize(~forms?, ctx, named) : named;
     switch (recursive_spine(ty)) {
     | None => NotRecursive(ty)
     | Some({ head, _ }) when Option.is_some(non_contractive(ctx, head)) =>
@@ -4995,7 +5014,8 @@ let unfold = (ctx: Ctx.t, ty: t): unfolding => {
       let self =
         List.length(path) == List.length(spine.path) ? name : spine.head;
       Unfolded(
-        by_definition(~self, ctx, spine) |> weak_head_normalize(ctx),
+        by_definition(~forms?, ~self, ctx, spine)
+        |> weak_head_normalize(~forms?, ctx),
       );
     };
   /* No other reduced head can be a recursive type or name one. */
@@ -7219,14 +7239,14 @@ let is_own_head = (ty: t): bool =>
   | Sig(_) => false
   };
 
-let unfold_recursive = (ctx: Ctx.t, ty: t): option(t) => {
+let unfold_recursive = (~forms=?, ctx: Ctx.t, ty: t): option(t) => {
   let rec go = (~unfoldings, ty: t) =>
     switch (var_of(ty)) {
     /* A type variable of the evaluated program, which no context binds. */
     | Some(x) when !is_bound(ctx, x) => Some(ty)
     | Some(_)
     | None =>
-      switch (unfold(ctx, ty)) {
+      switch (unfold(~forms?, ctx, ty)) {
       | NotRecursive(ty) => Some(ty)
       | Loop(_) => None
       | Unfolded(ty) =>
@@ -7236,6 +7256,21 @@ let unfold_recursive = (ctx: Ctx.t, ty: t): option(t) => {
     };
   go(~unfoldings=0, ty);
 };
+
+/* A constructor's arguments are those of the family that declares it.
+   Leave that family abstract, including where it has a different name
+   or has already been expanded (e.g. a payload of an unrolling). */
+let unfold_to_family = (ctx, ~owner, ty) => {
+  let name = Var(owner) |> temp;
+  let definition = lazy(weak_head_normalize(ctx, name));
+  let forms =
+    for_family(fn =>
+      equal_up_to_aliases(ctx, fn, Lazy.force(definition)) ? name : fn
+    );
+  let scope = bind_apart(ctx, TPat.temp(Var(owner)));
+  Option.value(unfold_recursive(~forms, scope, ty), ~default=ty);
+};
+let unfold_recursive = (ctx, ty) => unfold_recursive(ctx, ty);
 
 /* The constructors of the sum [ty] denotes. A recursive type is unrolled,
    and a higher-kinded recursive family at an argument unfolded, so that

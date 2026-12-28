@@ -2042,6 +2042,29 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           ["L(Rose(Int))"],
           "type L(a) = + Nil + Cons(a, L(a)) in type Rose(a) = + Rose(a, L(Rose(a))) in let r : Rose(Int) = Rose(1, Cons(Rose(2, Nil), Nil)) in r",
         );
+        /* Naming the family again also reintroduces Wrap. Both names
+           and a field that selects it give Wrap the same argument. */
+        let box = "type Box(t) = + Wrap(t) in type B = Box in ";
+        List.iter(
+          [
+            "B(Int)",
+            "Box(Int)",
+            "(rec R -> (a=Box(Int), b=R)).a",
+            "((rec R -> (a=Box(Int), b=R)) ... (c=Bool)).a",
+          ],
+          ~f=annotation =>
+          gets(
+            "Wrap",
+            ["Int -> B(Int)"],
+            box ++ "let x : " ++ annotation ++ " = Wrap(1) in x",
+          )
+        );
+        gets(
+          "Wrap",
+          ["Int -> B(Int)"],
+          box
+          ++ "type T(a) = (x=Box(a), y=T(a).x) in let v : T(Int).y = Wrap(1) in v",
+        );
         /* The type is named otherwise than by the constructors' owner. */
         gets(
           "Leaf",

@@ -652,6 +652,10 @@ let is_more_precise: (Ctx.t, t, t) => bool;
    to unfold. */
 let unfold_recursive: (Ctx.t, t) => option(t);
 
+/* Unfold until reaching the family [owner]. Its name stands for it,
+   including where a different name or its definition was written. */
+let unfold_to_family: (Ctx.t, ~owner: TyVar.t, t) => t;
+
 /* Whether [ty] is certain, by its form alone, to be its own weak head normal
    form and not recursive, so that there is nothing to unfold. False for a
    tuple, which can have repeated labels to take away. */
