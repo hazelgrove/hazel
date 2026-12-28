@@ -5896,8 +5896,17 @@ let finish =
     let printed = ref(Id.Set.empty);
     let _: Segment.t =
       Segment.map_deep(
-        List.map(~f=p => {
-          printed := Id.Set.add(printed^, Piece.id(p));
+        List.map(~f=(p: Piece.t) => {
+          switch (p) {
+          | Grout({ shape: Convex, id, _ }) =>
+            printed := Id.Set.add(printed^, id)
+          /* Regrouting can turn this into a hole for an operand, with the
+             same id. */
+          | Grout({ shape: Concave, _ })
+          | Tile(_)
+          | Secondary(_)
+          | Projector(_) => ()
+          };
           p;
         }),
         seg,

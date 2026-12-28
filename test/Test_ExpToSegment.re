@@ -4493,6 +4493,7 @@ let incomplete_layout_tests = (
       "{ let x = (\n(1",
       "fun A x)",
       "if x else 1 \nx]",
+      "hint\n\n] + 1",
     ],
     ~f=typed =>
     test_case(
