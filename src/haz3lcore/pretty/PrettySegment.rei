@@ -27,6 +27,7 @@ type output =
   | OSpace
   | ONewline;
 let layout: (int, int, list((int, mode, doc))) => list(output);
+let is_compound_prefix: Piece.t => bool;
 let prettify: (~width: int=?, ~settings: settings=?, Segment.t) => Segment.t;
 type pretty = Segment.t;
 let p_just: Segment.t => pretty;
