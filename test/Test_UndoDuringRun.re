@@ -134,11 +134,19 @@ let rec finish_all = finish => {
 /* f gets the page, a way to run some slices and hand the page what they post,
  * and one to run all that are left. */
 let with_page =
-    (~tail_probe=true, ~transmit=?, ~order=?, ~record=(_, _) => (), f) =>
+    (
+      ~tail_probe=true,
+      ~transmit=?,
+      ~dispatch=?,
+      ~order=?,
+      ~record=(_, _) => (),
+      f,
+    ) =>
   Test_SaveLeft.with_clean_store(
     () =>
       Test_WorkerServer.Loop.with_client(
         ~transmit?,
+        ~dispatch?,
         ~order?,
         (~receive) => {
           let page = {
@@ -354,70 +362,117 @@ let local_check = (page, editor: CodeWithStatics.Model.t) =>
     editor.editor.state.zipper,
   );
 
-/* A cell never shows the value of another program than its own, and once
- * everything has run it shows a value. `seen` has the programs and values that
- * were found right. */
+/* Check the marks and the inspector against a check of the actual zipper. */
+let check_slide = (page, editor: CodeWithStatics.Model.t, ~settled) => {
+  open Haz3lcore;
+  let fresh = local_check(page, editor);
+  if (CachedStatics.outdated(editor.statics)) {
+    if (settled) {
+      fail("a slide never received its check");
+    };
+  } else {
+    let z = editor.editor.state.zipper;
+    let display = statics => {
+      let source = PageStatics.of_cache(statics);
+      (
+        PageStatics.marks(source),
+        Option.map(Indicated.ci_of(z, source), ~f=Language.Info.cls_of),
+      );
+    };
+    if (!Poly.equal(display(fresh), display(editor.statics))) {
+      fail("marks or inspector from another program");
+    };
+  };
+  fresh;
+};
+
+/* While waiting for types, a cell cannot show progress on those types. */
+let check_progress = (statics, result: EvalResult.Model.t, ~evaluates) => {
+  open Haz3lcore;
+  if (CachedStatics.outdated(statics)) {
+    let progress =
+      EvalResult.Model.pending_eval_ids(
+        ~statics=PageStatics.of_cache(statics),
+        result,
+      );
+    if (!Util.Id.Map.is_empty(progress)) {
+      fail("progress for a check that has not arrived");
+    };
+  };
+  if (!evaluates) {
+    switch (
+      EvalResult.Model.shown(
+        ~dynamics=evaluates,
+        Util.Calc.get_value(result.result),
+      )
+    ) {
+    | Nothing => ()
+    | Message(_)
+    | Editor(_) => fail("evaluation is off but a result is shown")
+    };
+  };
+};
+
+/* A settled slide has the tests and samples of a cold local run. */
+let check_observations =
+    (term, state: Language.EvaluatorState.t, result: EvalResult.Model.t) =>
+  switch (Util.Calc.get_value(result.result)) {
+  | ResultOk({ state: actual, _ }) =>
+    Test_Evaluator_Prelude.check_same_samples(
+      "slide samples",
+      Test_Evaluator_Prelude.ids_in(term),
+      state.probes,
+      actual.probes,
+    );
+    check(
+      bool,
+      "slide tests",
+      true,
+      Poly.equal(
+        Language.TestMap.to_list(state.tests),
+        Language.TestMap.to_list(actual.tests),
+      ),
+    );
+  | _ => fail("no settled slide samples")
+  };
+
+/* During a local debounce a retained calculation must match the last
+   checked term. On a worker slide the reference is always the live source.
+   Only reuse a judgment on the identical immutable term and value. */
 let check_cells = (page, ~seen, ~settled) => {
   let evaluates = history(page).current.globals.settings.core.dynamics;
   List.iter(
     cells(page),
     ~f=((key, { editor, result, _ }: CellEditor.Model.t)) => {
-      let { elaborated, info_map, targets, _ }: Haz3lcore.CachedStatics.t =
-        if (Poly.equal(WorkerClient.slide_mode^, Slides)
-            && String.is_empty(key)) {
-          if (settled && Haz3lcore.CachedStatics.outdated(editor.statics)) {
-            fail("a slide never received its check");
-          };
-          let fresh = local_check(page, editor);
-          if (!Haz3lcore.CachedStatics.outdated(editor.statics)) {
-            open Haz3lcore;
-            let expected = PageStatics.of_cache(fresh);
-            let actual = PageStatics.of_cache(editor.statics);
-            let z = editor.editor.state.zipper;
-            let here = source =>
-              Option.map(
-                Indicated.ci_of(z, source),
-                ~f=Language.Info.cls_of,
-              );
-            if (!
-                  Poly.equal(
-                    (PageStatics.marks(expected), here(expected)),
-                    (PageStatics.marks(actual), here(actual)),
-                  )) {
-              fail("marks or inspector from another program");
-            };
-          };
-          fresh;
-        } else {
-          editor.statics;
-        };
+      let slide =
+        Poly.equal(WorkerClient.slide_mode^, Slides) && String.is_empty(key);
+      let current =
+        slide ? check_slide(page, editor, ~settled) : editor.statics;
+      check_progress(editor.statics, result, ~evaluates);
       switch (EvalResult.Model.get_value(result)) {
-      /* the statics' debounce holds back the run as well */
-      | Some(_) when Haz3lcore.CachedStatics.outdated(editor.statics) => ()
       | Some(_) when !evaluates =>
         fail(key ++ " has a value, but evaluation is off")
       | Some(value)
           when
-            List.exists(seen^, ~f=((e, v)) =>
-              phys_equal(e, elaborated) && phys_equal(v, value)
-            ) =>
+            !(slide && settled)
+            && List.exists(seen^, ~f=((e, v)) =>
+                 phys_equal(e, current.elaborated) && phys_equal(v, value)
+               ) =>
         ()
       | Some(value) =>
         let own =
-          WorkerServer.evaluate_sync({
-            expr: elaborated,
-            eval_info_map:
-              Language.EvalInfo.of_info_map(
-                ~probe_all=false,
-                ~targets,
-                ~pinned=None,
-                info_map,
-              ),
-            prev: Language.IncrEval.empty,
-          });
-        switch (own) {
-        | Ok((own, _)) when Language.Exp.fast_equal(value, own) =>
-          seen := [(elaborated, value), ...seen^]
+          WorkerProgram.of_statics(
+            ~prev=Language.IncrEval.empty,
+            ~targets=current.targets,
+            ~pinned=result.cached_pinned,
+            current,
+          );
+        switch (WorkerServer.evaluate_sync(own)) {
+        | Ok((own, state)) when Language.Exp.fast_equal(value, own) =>
+          if (slide && settled) {
+            check_observations(current.term, state, result);
+          };
+          seen := [(current.elaborated, value), ...seen^];
         | Ok(_)
         | Error(_) => fail(key ++ " has the value of another program")
         };
@@ -614,7 +669,9 @@ let history_posts =
       with_page(
         ~transmit,
         (page, ~run, ~finish) => {
+          let expected = ref("");
           let enter = digit => {
+            expected := expected^ ++ digit;
             type_(page, digit);
             refresh(page);
           };
@@ -622,7 +679,8 @@ let history_posts =
             page.receive();
             finish();
             let (text, value) = shown(page);
-            if (full^ || !String.equal(text, value)) {
+            check(string, "history preserved every digit", expected^, text);
+            if (full^ || !String.equal(expected^, value)) {
               QCheck.Test.fail_report(
                 "missing source or wrong result for " ++ text,
               );
@@ -638,6 +696,7 @@ let history_posts =
           List.iter(
             steps,
             ~f=((slice, again, fault)) => {
+              let before = expected^;
               enter("2");
               if (slice) {
                 run(1);
@@ -646,6 +705,8 @@ let history_posts =
               if (again) {
                 act(page, redo);
                 refresh(page);
+              } else {
+                expected := before;
               };
               /* Whichever way history went, fork from the restored state. */
               drop := fault == 0;
@@ -797,6 +858,20 @@ let probe_positions = (z, probes) => {
   |> String.concat(~sep=",");
 };
 
+/* A browser can run a slice before taking the next posted request,
+   or process another input between two replies from the same slice. */
+type cut =
+  | Together
+  | Before_check
+  | Before_result;
+
+let before_cut = (cut, m: WorkerServer.ServerMessage.t) =>
+  switch (cut, m) {
+  | (Before_check, Checked(_))
+  | (Before_result, Result(_)) => false
+  | _ => true
+  };
+
 let ordered = ((which, keys, deliveries)) => {
   let (source, first, command) =
     switch (which) {
@@ -833,27 +908,15 @@ let ordered = ((which, keys, deliveries)) => {
         Perform(Move(Goal(NextProblem(Right)))),
       )
     };
-  /* A browser can process another input between two posted replies. */
-  let split = ref(false);
+  let split = ref(Together);
   let later = ref([]);
   let order = messages => {
     let messages = later^ @ messages;
     later := [];
-    let messages =
-      if (split^) {
-        split := false;
-        let (early, rest) =
-          List.split_while(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
-            switch (m) {
-            | Result(_) => false
-            | _ => true
-            }
-          );
-        later := rest;
-        early;
-      } else {
-        messages;
-      };
+    let (messages, rest) =
+      List.split_while(messages, ~f=before_cut(split^));
+    later := rest;
+    split := Together;
     let (checks, others) =
       List.partition_tf(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
         switch (m) {
@@ -871,6 +934,21 @@ let ordered = ((which, keys, deliveries)) => {
   let run = remote => {
     let answer = ref("");
     let trace = ref([]);
+    let pending = Queue.create();
+    let dispatch = send =>
+      if (remote && Int.bit_and(deliveries, 256) != 0) {
+        Queue.enqueue(pending, send);
+      } else {
+        send();
+      };
+    let deliver_requests = () => {
+      while (!Queue.is_empty(pending)) {
+        if (Test_WorkerServer.Loop.queued^ > 0) {
+          Test_WorkerServer.Loop.run_slice();
+        };
+        Queue.dequeue_exn(pending, ());
+      };
+    };
     WorkerClient.slide_mode := remote ? Slides : Local;
     Exn.protect(
       ~finally=
@@ -883,14 +961,17 @@ let ordered = ((which, keys, deliveries)) => {
         () =>
           with_page(
             ~order,
+            ~dispatch,
             ~record=record_input(trace),
             (page, ~run as _, ~finish) => {
               let rec drain = budget => {
                 if (budget == 0) {
                   fail("worker requests never stopped");
                 };
+                deliver_requests();
                 finish();
-                if (Test_WorkerServer.Loop.queued^ > 0) {
+                if (Test_WorkerServer.Loop.queued^ > 0
+                    || !Queue.is_empty(pending)) {
                   drain(budget - 1);
                 };
               };
@@ -956,11 +1037,17 @@ let ordered = ((which, keys, deliveries)) => {
                     take(i + 3, Editors(Scratch(SwitchSlide(slide))));
                   | 19 => take(i + 3, Globals(Set(Dynamics)))
                   | 20
-                  | 22 =>
+                  | 22
+                  | 23 =>
                     /* Arrival schedules a refresh. Before the frame applies
                        it, another key is already behind it in Bonsai's FIFO. */
+                    deliver_requests();
                     ignore(Test_WorkerServer.Loop.drain());
-                    split := remote && n == 22;
+                    split :=
+                      !remote
+                        ? Together
+                        : n == 22
+                            ? Before_result : n == 23 ? Before_check : Together;
                     page.receive();
                     Queue.enqueue(page.scheduled, insert("2"));
                   | 21 => Queue.enqueue(page.scheduled, insert("3"))
@@ -982,6 +1069,8 @@ let ordered = ((which, keys, deliveries)) => {
                       | 15 => Globals(ActiveEditor(Select(Term(Current))))
                       | 16 => undo
                       | 17 => redo
+                      | 24 => delete(Left)
+                      | 25 => delete(Right)
                       | _ => insert(Int.to_string(n))
                       },
                     )
@@ -1064,6 +1153,11 @@ let ordered = ((which, keys, deliveries)) => {
                     fail("finished run forgot a requested probe");
                   }
                 )
+              | _
+                  when
+                    remote
+                    && history(page).current.globals.settings.core.dynamics =>
+                fail("no finished run for the settled command")
               | _ => ()
               };
               let shown = Haz3lcore.Editor.Model.shown(editor.editor);
@@ -1803,13 +1897,20 @@ let command_rows =
             (2, always(19)),
             (2, always(20)),
             (2, always(22)),
+            (2, always(23)),
+            (1, always(24)),
+            (1, always(25)),
             (1, always(21)),
           ]),
         ),
       )
       |> set_print(Print.(list(int))),
       /* Keep whole bursts behind a command as well as random gaps. */
-      oneof_weighted([(1, always(0)), (2, int_bound(255))]),
+      oneof_weighted([
+        (1, always(0)),
+        (1, always(256)),
+        (3, int_bound(511)),
+      ]),
     )
   )
   |> QCheck.set_print(QCheck.Print.(triple(int, list(int), int)));
@@ -1838,6 +1939,10 @@ let no_extra_slices = ((moves, interval)) => {
                 ),
               ),
             );
+            let position = () => {
+              let e = cell(page).editor.editor;
+              Haz3lcore.Zipper.Caret.point(e.syntax.measured, e.state.zipper);
+            };
             let progress = () =>
               EvalResult.Model.pending_eval_ids(
                 ~statics=
@@ -1859,17 +1964,44 @@ let no_extra_slices = ((moves, interval)) => {
               if (i == 1 && Util.Id.Map.is_empty(progress())) {
                 fail("missing progress after the check");
               };
+              let before = position();
+              let request = cell(page).editor.statics.requested;
               act(
                 page,
                 i mod 2 == 1
                   ? Globals(ActiveEditor(Move(Local(Left, ByChar))))
                   : move_right,
               );
+              let after = position();
+              check(
+                int,
+                "one character",
+                before.col + (i mod 2 == 1 ? (-1) : 1),
+                after.col,
+              );
+              check(
+                bool,
+                "a new question",
+                true,
+                cell(page).editor.statics.requested > request,
+              );
               hidden();
             };
             slices := slices^ + Loop.drain();
             page.receive();
             settle(page);
+            check(
+              bool,
+              "answered the last question",
+              false,
+              Haz3lcore.CachedStatics.outdated(cell(page).editor.statics),
+            );
+            check(
+              bool,
+              "completed the run",
+              true,
+              Option.is_some(EvalResult.Model.get_value(cell(page).result)),
+            );
           }),
     );
     slices^;
