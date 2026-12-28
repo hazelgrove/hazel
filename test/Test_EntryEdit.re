@@ -465,41 +465,52 @@ let laws = (root: Sort.t) => {
         true;
       },
     );
-  /* Missing delimiters can become written during the trip. In that
-     case compare the program read at the two ends, retaining the
-     stronger check on spelling for the finished drawings. */
-  let back = (~adopt_indent=?, seed, seg, out) =>
-    if (seed mod 2 == 1 && Option.is_none(adopt_indent)) {
-      same(seg, out);
-    } else {
-      Option.iter(
-        adopt_indent,
-        ~f=moved => {
-          /* Each generated member occupies one line. Use its original row
-             for both texts so even blank lines and unmoved neighbours must
-             keep their exact spelling. */
-          let measured = Measured.of_segment(seg, Id.Map.empty, Id.Map.empty);
-          let head = Option.value_exn(Measured.find_by_id(moved, measured));
-          let lines = ps =>
-            List.mapi(String.split(text(ps), ~on='\n'), ~f=(i, line) =>
-              i == head.origin.row
-                ? String.lstrip(line, ~drop=Char.equal(' ')) : line
-            );
-          require(
-            "spelling from " ++ text(seg),
-            out,
-            List.equal(String.equal, lines(seg), lines(out))
-            && Test_RoundtripFuzz.roundtrips(observe(out)),
-          );
-        },
-      );
+  /* A missing closer may be supplied on the trip. Every original
+     content piece and comment must still return in order, with its id. */
+  let same_content = (seg, out) =>
+    List.equal(
+      ((i, s), (j, t)) => Id.equal(i, j) && String.equal(s, t),
+      content(seg),
+      content(out),
+    );
+
+  /* When a slot disappears the returning line takes the column of
+     its next neighbour, or the previous one if appending. */
+  let returned_text = (seg, adopt_indent) =>
+    switch (adopt_indent) {
+    | None => text(seg)
+    | Some((moved, neighbour)) =>
+      let measured = Measured.of_segment(seg, Id.Map.empty, Id.Map.empty);
+      let at = id =>
+        Option.value_exn(Measured.find_by_id(id, measured)).origin;
+      let row = at(moved).row;
+      let indent = String.make(at(neighbour).col, ' ');
+      String.split(text(seg), ~on='\n')
+      |> List.mapi(~f=(i, line) =>
+           i == row
+             ? indent ++ String.lstrip(line, ~drop=Char.equal(' ')) : line
+         )
+      |> String.concat(~sep="\n");
+    };
+
+  let back = (~adopt_indent=?, seg, out) => {
+    require("content from " ++ text(seg), out, same_content(seg, out));
+    if (List.is_empty(Segment.global_missing_shards(seg))) {
+      let expected = returned_text(seg, adopt_indent);
       require(
-        "round trip from " ++ text(seg),
+        "expected " ++ expected,
         out,
-        Language.Equality.syntactic.exp(term(seg), term(out))
-        && String.equal(show(rows(seg)), show(rows(out))),
+        String.equal(expected, text(out))
+        && Test_RoundtripFuzz.roundtrips(observe(out)),
       );
     };
+    require(
+      "round trip from " ++ text(seg),
+      out,
+      Language.Equality.syntactic.exp(term(seg), term(out))
+      && String.equal(show(rows(seg)), show(rows(out))),
+    );
+  };
   let draw = (~uniform=false, seed) =>
     Test_CompletionLaw.typed(~root, generated(~uniform, seed));
   let members =
@@ -558,7 +569,7 @@ let laws = (root: Sort.t) => {
             },
           );
           reload(out);
-          back(seed, seg, edit(out, [a.id], Move(Before(b.id))).program);
+          back(seg, edit(out, [a.id], Move(Before(b.id))).program);
           true;
         | []
         | [_] => QCheck.Test.fail_report(src)
@@ -786,14 +797,14 @@ let laws = (root: Sort.t) => {
             && Id.equal(a.id, List.nth_exn(rows(out), 1).id),
           );
           reload(out);
-          let place =
+          let (place, neighbour) =
             switch (List.nth(m.children, k + 1)) {
-            | Some(next) => Before(next.id)
-            | None => Into(m.id)
+            | Some(next) => (E.Before(next.id), next.id)
+            | None => (Into(m.id), List.last_exn(expected.children).id)
             };
           let returned = edit(out, [a.id], Move(place)).program;
-          let adopt_indent = !uniform && seed mod 2 == 1 ? Some(a.id) : None;
-          back(~adopt_indent?, seed, seg, returned);
+          let adopt_indent = uniform ? None : Some((a.id, neighbour));
+          back(~adopt_indent?, seg, returned);
           /* A move can add a row under its new parent before the old
              parent loses it. The same id must lead to its new path. */
           let paths = EntryPath.update(EntryPath.empty, rows(seg));
