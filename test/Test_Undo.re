@@ -212,7 +212,8 @@ let try_step = (m, a: Page.Update.t) =>
   | Globals(Undo) when undo_len(m) == 0 => m
   | Globals(Redo) when redo_len(m) == 0 => m
   | _ =>
-    /* The page refreshes syntax and completion buffers between actions.
+    /* The law is about every action, so any other one just runs.
+       The page refreshes syntax and completion buffers between actions.
        Otherwise even the next caret measurement can read the old program. */
     switch (update(m, a)) {
     | u when u.recalculate =>

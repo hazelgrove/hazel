@@ -22,7 +22,9 @@ let remove_selection = (z: t) => {
        * reliant on the selection being length 1 */
       Some(t.id)
     | [Grout(g)] => Some(g.id)
-    | _ => None
+    | []
+    | [Tile(_) | Secondary(_) | Projector(_)]
+    | [_, _, ..._] => None
     };
   (destroy_selection(z), grout_id);
 };
