@@ -438,7 +438,6 @@ let act =
     |> return(Cant_insert)
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);
-    let was = z;
     switch (Parser.try_segment_paste(clipboard, z, ~root)) {
     | Some(z) => Ok(z)
     | None =>
@@ -454,13 +453,14 @@ let act =
           Parser.can_splice_paste(clipboard, z, ~root)
             ? Parser.splice_paste(clipboard, z, ~root)
             /* Typed over what is selected, a bracket or a quote would go
-               around it, which pasted text replaces. */
+               around it, which pasted text replaces. Read the first key
+               before joining the two sides. Otherwise replacing the space in
+               `hint a` starts by turning the keyword into `hinta`. */
             : Parser.to_zipper(
                 ~root,
-                ~was,
                 ~zipper_init=
                   Selection.is_empty(z.selection)
-                    ? z : Zipper.destroy_selection(z),
+                    ? z : Zipper.normalize_and_destroy_selection(z, ~root),
                 clipboard,
               )
         )

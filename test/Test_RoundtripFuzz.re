@@ -321,16 +321,29 @@ let fuzz_labels =
   );
 
 /* What of a walk does not come back from its term, if anything: each token is
-   there, in its order, as the same delimiter, and with the same blanks. */
+   there, in its order, as the same delimiter, and with the same blanks. Items
+   of a module on lines of their own come back with the `;` that they lacked, and
+   without it an item can stand there as another form's delimiters: the `let` of
+   an expression. */
 let lost_in_walk = (seg: Segment.t): option(string) => {
   let (masks, completed) = complete(seg);
   let back =
     MakeTerm.go_impl(~masks, completed).term
     |> Test_ExpToSegment.exp_to_segment_roundtrip;
   let (there, came) = (print_g(seg), print_g(back));
+  let count_semis = String.count(~f=Char.equal(';'));
+  let gained_semis =
+    String.exists(there, ~f=c => Char.equal(c, '{') || Char.equal(c, '}'))
+    && String.contains(there, '\n')
+    && count_semis(came) > count_semis(there);
+  let without_semis =
+    gained_semis ? String.filter(~f=c => !Char.equal(c, ';')) : Fn.id;
   let reading = seg =>
     Reading.of_segment(~print=print_g, Segment.without_owed_spaces(seg)).
-      tokens;
+      tokens
+    |> List.filter(~f=(t: Reading.token) =>
+         !(gained_semis && String.equal(t.word, ";"))
+       );
   let same_token = (t: Reading.token, t': Reading.token) =>
     String.equal(t.word, t'.word);
   let same_delimiter = (t: Reading.token, t': Reading.token) =>
@@ -341,8 +354,10 @@ let lost_in_walk = (seg: Segment.t): option(string) => {
     Some(what("not completed"));
   } else if (!List.equal(same_token, reading(seg), reading(back))) {
     Some(what("other tokens"));
-  } else if (!String.equal(there, came)) {
+  } else if (!String.equal(without_semis(there), without_semis(came))) {
     Some(what("other blanks"));
+  } else if (gained_semis) {
+    None;
   } else if (!List.equal(same_delimiter, reading(seg), reading(back))) {
     Some(what("another delimiter"));
   } else {
@@ -1036,6 +1051,32 @@ module Written = {
 
   let arb = QCheck.make(~print=text, ~shrink, gen);
   let small = QCheck.make(~print=text, ~shrink, boundary);
+  /* Adjacent signs can put expression operands inside a type's hole. */
+  let sign_runs = {
+    let signs =
+      Array.filter_map(
+        prefix(Exp),
+        ~f=
+          fun
+          | ([op], []) => Some(op)
+          | _ => None,
+      );
+    open QCheck.Gen;
+    let gen = {
+      let* signs = list_size(int_range(2, 5), oneof_array(signs));
+      let* (delims, _) =
+        oneof_array(
+          Array.filter(
+            Array.append(closed(Typ), labeled(Typ)), ~f=((_, sorts)) =>
+            List.length(sorts) == 1
+          ),
+        );
+      let+ rhs = oneof_array(atoms(Exp));
+      let run = [Token("f"), Token(String.concat(signs)), Token(rhs)];
+      [Token("1 :"), Form(delims, [run]), Token("-> Bool")];
+    };
+    QCheck.make(~print=text, gen);
+  };
 };
 
 /* The same program without the parentheses that only group expressions or types: not
@@ -1278,6 +1319,21 @@ let counted = (aim: QuickAndSlow.aim, is_one: bool): bool => {
   is_one;
 };
 
+let first_broken = (printed, promises) =>
+  List.find_map(promises, ~f=((promise, kept)) =>
+    kept() ? None : Some(promise ++ ", in the print " ++ print_g(printed))
+  );
+let piece_promises = (~print, e, printed) => [
+  (
+    "the pieces are the program",
+    () => Promise.pieces_are_the_program(e, printed),
+  ),
+  (
+    "a second print changes nothing",
+    () => Promise.second_print_changes_nothing(~print, printed),
+  ),
+];
+
 /* The first promise that a print of the program breaks, with that print. It is
    printed for editing, also when the printer has to put back the parentheses
    that group. A finished program is printed on one line and on several. An
@@ -1287,10 +1343,6 @@ let broken_promise = (~excusing=true, seg: Segment.t): option(string) => {
   let excused = (aim, is_excused) => excusing && counted(aim, is_excused);
   let e = program_of(seg);
   let is_finished = Segment.deep_tile_complete(seg);
-  let first_broken = (printed, promises) =>
-    List.find_map(promises, ~f=((promise, kept)) =>
-      kept() ? None : Some(promise ++ ", in the print " ++ print_g(printed))
-    );
   let for_editing = (~inline, e) => {
     let print =
       ExpToSegment.exp_to_segment(
@@ -1312,16 +1364,6 @@ let broken_promise = (~excusing=true, seg: Segment.t): option(string) => {
         () => Promise.text_is_the_program(e, printed),
       ),
     ];
-    let pieces = [
-      (
-        "the pieces are the program",
-        () => Promise.pieces_are_the_program(e, printed),
-      ),
-      (
-        "a second print changes nothing",
-        () => Promise.second_print_changes_nothing(~print, printed),
-      ),
-    ];
     [
       ("it keeps the words", () => Promise.keeps_the_words(seg, printed)),
       (
@@ -1330,7 +1372,7 @@ let broken_promise = (~excusing=true, seg: Segment.t): option(string) => {
       ),
     ]
     @ (labeled || called ? [] : text)
-    @ (labeled ? [] : pieces)
+    @ (labeled ? [] : piece_promises(~print, e, printed))
     |> first_broken(printed);
   };
   let exactly = () => {
@@ -1362,6 +1404,40 @@ let keeps_promises = (seg: Segment.t): bool =>
   | None => true
   | Some(promise) => QCheck.Test.fail_reportf("not so: %s", promise)
   };
+
+/* Reading the pieces preserves the second print even where retyping the
+   text already changes the program. */
+let broken_piece_promise = text => {
+  let print =
+    ExpToSegment.exp_to_segment(
+      ~settings=ExpToSegment.Settings.editable(~inline=true),
+    );
+  let e = program_of(typed(text));
+  let printed = print(e);
+  first_broken(printed, piece_promises(~print, e, printed));
+};
+
+let sign_runs =
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=100,
+    "adjacent signs in a type keep their reading and second print",
+    Written.sign_runs,
+    program =>
+    switch (broken_piece_promise(Written.text(program))) {
+    | None => true
+    | Some(promise) => QCheck.Test.fail_reportf("not so: %s", promise)
+    }
+  );
+
+let nested_signs =
+  Alcotest.test_case("three signs inside a type", `Quick, () =>
+    Alcotest.(check(option(string)))(
+      "the broken promise",
+      None,
+      broken_piece_promise("1 : (f !!! 1) -> Bool"),
+    )
+  );
 
 let printed_programs =
   QuickAndSlow.law(
@@ -1493,6 +1569,20 @@ let needed_parentheses =
     ],
   );
 
+let items_on_lines =
+  Alcotest.test_case(
+    "items on lines of their own come back with a `;` and nothing else",
+    `Quick,
+    () =>
+    List.iter(["a\ny}", "{ a\ny }", "{ let a = 1\nlet b = 2 }"], ~f=text =>
+      Alcotest.(check(pair(option(string), option(pair(string, string)))))(
+        text,
+        (None, None),
+        (lost_in_walk(typed(text)), UnfinishedPrints.broken(text)),
+      )
+    )
+  );
+
 let labels_in_a_signature =
   Alcotest.test_case(
     "a labeled entry among a signature's comes back from its term", `Quick, () =>
@@ -1531,6 +1621,8 @@ let kept_promises =
       "type t = ? { let x : a }",
       "{ let x = 1 y }",
       "{ let x : (  ) ; type t = (  ) ; x }",
+      /* The pieces of an item's hole group as those of any other. */
+      "{ type t = 1 = ( Int a.b ) ; x }",
       /* What completes it adds no word. */
       "1 : (a > (rec",
     ],
@@ -1581,8 +1673,8 @@ let rec has_signature = (seg: Segment.t): bool =>
 
 /* The laws of UnfinishedPrints: the properties are there, the programs here. */
 module Unfinished = {
-  /* Those of [Written], but no projection: where code is read as a name, its `.`
-     goes to what stands before (known_changes). */
+  /* Leave projections out of arbitrary name positions. Draw them in
+     expression bodies below (lacks_arrow). */
   let atoms = (sort: Sort.t): array(string) =>
     Array.filter(Written.atoms(sort), ~f=atom =>
       !(Sort.equal(sort, Exp) && String.is_prefix(atom, ~prefix="x."))
@@ -1654,6 +1746,33 @@ module Unfinished = {
     first ++ String.concat(below);
   };
 
+  /* Without an arrow, an unclosed form can still be the body. Draw its
+     first delimiter and its expression, including projections, on the
+     same line as the pattern or below it. */
+  let lacks_arrow = {
+    open QCheck.Gen;
+    let* pattern = oneof_array(Written.atoms(Pat));
+    let* inside = oneof_array(Written.atoms(Exp));
+    let* opener =
+      Written.closed(Exp)
+      |> Array.filter_map(
+           ~f=
+             fun
+             | ([first, _], [Sort.Exp]) => Some(first)
+             | _ => None,
+         )
+      |> oneof_array;
+    let* subject = oneof_array(Written.atoms(Exp));
+    let* (start, finish) =
+      oneof_list([
+        ("fun", ""),
+        ("case |", " end"),
+        ("case " ++ subject ++ " |", " end"),
+      ]);
+    let+ gap = oneof_weighted([(3, return(" ")), (1, line_break)]);
+    start ++ " " ++ pattern ++ gap ++ opener ++ " " ++ inside ++ finish;
+  };
+
   /* An operator below an unclosed list, which it takes for its operand. */
   let operator_below = {
     open QCheck.Gen;
@@ -1684,10 +1803,18 @@ module Unfinished = {
       let+ below = String.contains(above, '{') ? closer([" )", " ]"]) : any;
       above ++ n ++ below;
     };
-    oneof_weighted([(1, any), (3, two)]);
+    /* The opener can belong in a definition that follows another form. */
+    let definition = {
+      let* first = operand(Exp, 0);
+      let* n = line_break;
+      let* value = operand(Exp, 0);
+      let+ body = closer([" )", " ]"]);
+      "( " ++ first ++ " )" ++ n ++ "let t = " ++ value ++ " in\n" ++ body;
+    };
+    oneof_weighted([(1, any), (3, two), (1, definition)]);
   };
 
-  let law = (name, ~quick, ~count, ~settles, programs) => {
+  let law = (name, ~quick, ~count, programs) => {
     let compared = QuickAndSlow.aim(~minimum=count / 4, "compared");
     let signature = QuickAndSlow.aim("excused for a signature");
     QuickAndSlow.law(
@@ -1705,7 +1832,7 @@ module Unfinished = {
           true;
         } else {
           QuickAndSlow.reach(compared);
-          switch (UnfinishedPrints.broken(~settles, typed)) {
+          switch (UnfinishedPrints.broken(typed)) {
           | None => true
           | Some((property, printed)) =>
             QCheck.Test.fail_reportf(
@@ -1745,11 +1872,6 @@ module Unfinished = {
       ("reads_back", "{ let x = (fun ? -> ? (1 \n2"),
     ),
     (
-      "a projection where a type's name belongs",
-      "typfun x.a, ) let",
-      ("reads_back", "typfun x\n\n .\na, ?)  let"),
-    ),
-    (
       "a line that starts with `=` in an unclosed pattern",
       "let (\n= 1",
       ("reads_back", "let ( =1"),
@@ -1765,24 +1887,9 @@ module Unfinished = {
       ("reads_back", "module M = [2 - x  x)"),
     ),
     (
-      "a projection in a list after a rule that lacks its arrow",
-      "case | A [ x.a end",
-      ("reads_back", "case ? | A \n[x.a end"),
-    ),
-    (
       "a closer below an unclosed list, in a test",
       "test [\n\n)",
       ("reads_back", "test [\n\n)"),
-    ),
-    (
-      "a closer after an operator without operand",
-      "type ! ) (",
-      ("reads_back", "type\n!\n)("),
-    ),
-    (
-      "a list right after a stray bracket",
-      "type = ] [ 1",
-      ("reads_back", "type ? =] \n[1"),
     ),
     (
       "an `=` on the line between two closers",
@@ -1794,16 +1901,6 @@ module Unfinished = {
       "+ type ) in",
       ("reads_back", "? + (type) in ?)"),
     ),
-    (
-      "an unclosed type argument that a closer follows",
-      "@< 1 ) module",
-      ("reads_back", "? @<\n1\n)  module"),
-    ),
-    (
-      "a definition on a line below a finished form",
-      "( x )\n\nlet t = 1 in\nx )",
-      ("stays", "(x)  let t = 1 in\nx)"),
-    ),
   ];
 
   let tests =
@@ -1811,23 +1908,24 @@ module Unfinished = {
       "an unfinished program prints as itself",
       ~quick=4,
       ~count=400,
-      ~settles=true,
       lacks_end,
     )
+    @ law(
+        "so does a rule or function without its arrow",
+        ~quick=4,
+        ~count=80,
+        lacks_arrow,
+      )
     @ law(
         "so does one with an operator below it",
         ~quick=2,
         ~count=24,
-        ~settles=true,
         operator_below,
       )
-    /* It may not settle at once: a line that starts with a definition is
-       printed after the one above, and a closer below then takes both. */
     @ law(
         "so does one with a closing bracket that lacks its opening one",
         ~quick=4,
         ~count=400,
-        ~settles=false,
         lacks_start,
       )
     @ List.map(known_changes, ~f=((name, typed, broken)) =>
@@ -1891,8 +1989,9 @@ let tests = [
   (
     "Round-Trip: Printed Programs",
     [stray_operators, ...needed_parentheses @ kept_promises]
-    @ [labels_in_a_signature, ...known_to_fail]
+    @ [items_on_lines, labels_in_a_signature, ...known_to_fail]
     @ Unfinished.tests
+    @ [nested_signs, ...sign_runs]
     @ printed_programs
     @ unfinished_programs,
   ),

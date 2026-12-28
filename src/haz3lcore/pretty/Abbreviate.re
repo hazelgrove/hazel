@@ -343,12 +343,22 @@ let full_value = (~show_implicit_quantifiers=true, e) =>
 let whole = (~cleanup, limit, node) => {
   let check = guard(limit);
   let syntax = check_syntax(check);
+  /* Even the commas would fill the room. Reject on the bounded spine
+     before preparing any items, especially for a single omitted list. */
   try(
-    if (Poly.(cleanup != Syntax)) {
-      Some(prepare(~cleanup, ~check, ~syntax, node));
-    } else {
-      syntax(node);
-      Some(node);
+    {
+      switch ((node: Any.t)) {
+      | Exp({ term: ListLit((xs, _)), _ })
+          when Option.is_some(List.nth(xs, max(0, limit))) =>
+        raise(Large)
+      | _ => ()
+      };
+      if (Poly.(cleanup != Syntax)) {
+        Some(prepare(~cleanup, ~check, ~syntax, node));
+      } else {
+        syntax(node);
+        Some(node);
+      };
     }
   ) {
   | Large => None
@@ -529,16 +539,20 @@ let is_constructor = (cleanup, fn) =>
   | _ => false
   };
 
-let skeleton = (~cleanup, limit, node) => {
-  /* A sequence of empty slots says little about a list of strings, lists
-     or constructor applications. Reserve their smallest recognizable forms
-     before filling the earlier items. A small number or string no wider
-     than a count is more useful whole. Include these in the prefix trial
-     together so a row of numbers doesn't cost one print per number. */
+let skeleton = (~cleanup, ~reserve, limit, node) => {
+  /* Reserve recognizable forms before filling earlier items. Keep a
+     small value no wider than a count whole in the prefix trial. */
   let minimum = (x: Any.t): Any.t =>
     switch (x) {
-    | Exp({ term: Atom((Int(_) | Nat(_) | SInt(_) | String(_)) as a), _ })
+    | Exp({ term: Atom(a), _ })
         when columns(Atom.to_literal(a)) <= columns(count_note(1)) => x
+    | Exp({ term: Constructor(name, _) | Var(name), _ })
+        when columns(name) <= columns(count_note(1)) => x
+    | Exp({ term: LabelLit(l), _ })
+        when columns(Token.label_quote(l)) <= columns(count_note(1)) => x
+    | Exp({ term: Tuple([]) | ListLit(([], _)), _ }) => x
+    | Exp({ term: Parens(_), _ }) =>
+      Exp(Exp.fresh(Parens(as_exp(exp(flat_ellipses)))))
     | Exp({ term: Atom(String(_)), _ }) =>
       Exp(Exp.fresh(Atom(String(flat_ellipses))))
     | Exp({ term: ListLit(([_, ..._], _)), _ }) =>
@@ -568,13 +582,13 @@ let skeleton = (~cleanup, limit, node) => {
       original => {
         check();
         let shown =
-          switch (original, node) {
+          switch (original) {
           /* The tail marker already stands for everything omitted. */
-          | (Exp({ term: Var(n), _ }), _)
+          | Exp({ term: Var(n), _ })
               when String.is_prefix(n, ~prefix=flat_ellipses) => original
-          /* Only lists reserve more than a hole for a child. */
-          | (Exp(e), Exp({ term: ListLit(_), _ })) =>
-            minimum(Exp(value(cleanup, e)))
+          /* Positional arguments and list items reserve the same room.
+             Labels and their values share a field budget instead. */
+          | Exp(e) when reserve => minimum(Exp(value(cleanup, e)))
           | _ => hole(original)
           };
         pending :=
@@ -739,36 +753,75 @@ let batch = (~cleanup, room, budget, width, offer, count, build) => {
   };
 };
 
+/* When opening the first list item leaves exactly one more, its tail
+   mark is a slot too. Keep it outside the first record's field shares.
+   The same fill must see it on later retries of those fields. */
+let tail_slot = (node: Any.t, bare: Any.t, fill) =>
+  switch (node, bare) {
+  | (
+      Exp({ term: ListLit(([_, last], _)), _ }),
+      Exp({ term: ListLit(([_, mark], _)), _ }),
+    ) =>
+    let slot = {
+      original: Exp(last),
+      shown: Exp(mark),
+    };
+    let filled = () =>
+      switch ((fill(): Any.t)) {
+      | Exp({ term: ListLit(([x, _], ty)), _ } as list) =>
+        Exp({
+          ...list,
+          term: ListLit(([x, as_exp(slot.shown)], ty)),
+        })
+      | _ => assert(false)
+      };
+    (filled, Some(slot));
+  | _ => (fill, None)
+  };
+
 /* Choose the largest prefix whose placeholders fit. A count can be
    longer than the last item it replaces, so try the whole group before
    bisecting. A single unnamed field would add an explicit _=, and a
    singleton group of arguments would become a different application. */
-let group = (~cleanup, ~first, room, budget, width, node, offer) => {
-  let trial = (~wrap=x => x, ~complete=false, x) => {
+let group = (~cleanup, ~first, ~enclosed, room, budget, width, node, offer) => {
+  let trial = (~wrap=x => x, ~reserve=false, ~complete=false, x) => {
     switch (
-      try(Some(skeleton(~cleanup, room, x))) {
+      try(Some(skeleton(~cleanup, ~reserve, room, x))) {
       | Large => None
       }
     ) {
     | None => None
     | Some((bare, slots, fill)) =>
-      Option.map(offer(wrap(bare)), ~f=seg =>
-        (seg, slots, (() => wrap(fill())), complete)
-      )
+      let bare = wrap(bare);
+      Option.map(
+        offer(bare),
+        ~f=seg => {
+          let (fill, tail) = tail_slot(node, bare, () => wrap(fill()));
+          (seg, slots, fill, complete, tail);
+        },
+      );
     };
   };
-  let select = (~wrap=x => x, cap, { count, build, numbered, least, _ }) => {
+  let select =
+      (
+        ~wrap=x => x,
+        ~reserve=false,
+        cap,
+        { count, build, numbered, least, _ },
+      ) => {
     let rec search = (lo, hi, found) =>
       if (lo > hi) {
         found;
       } else {
         let mid = (lo + hi) / 2;
-        switch (trial(~wrap, build(mid, numbered))) {
+        switch (trial(~wrap, ~reserve, build(mid, numbered))) {
         | Some(_) as yes => search(mid + 1, hi, yes)
         | None => search(lo, mid - 1, found)
         };
       };
-    switch (trial(~wrap, ~complete=cap == count, build(cap, numbered))) {
+    switch (
+      trial(~wrap, ~reserve, ~complete=cap == count, build(cap, numbered))
+    ) {
     | Some(_) as yes => yes
     | None => search(least, cap - 1, None)
     };
@@ -776,10 +829,23 @@ let group = (~cleanup, ~first, room, budget, width, node, offer) => {
 
   switch (sequence(room, node), first) {
   | (None, _) => (false, trial(~complete=true, node))
-  | (Some({ count, build, even, numbered, least } as seq), None) =>
-    let found = select(min(count, room), seq);
+  | (Some({ count, even, numbered, _ } as seq), None) =>
+    let cap = min(count, room);
+    /* Like the list fallback, try bare marks if the reservations
+       themselves would displace the first item. */
+    let reserve = numbered && !even;
+    let found =
+      switch (select(~reserve, cap, seq)) {
+      | None when reserve => select(cap, seq)
+      | found => found
+      };
     switch (found) {
-    | None when numbered && least == 0 => (even, trial(build(0, false)))
+    /* A single mark can replace the tuple itself only if the enclosing
+       syntax keeps the parentheses. */
+    | None when numbered && enclosed && count > 1 => (
+        even,
+        trial(exp(count_note(count))),
+      )
     | _ => (even, found)
     };
   | (Some({ count, build, _ }), Some(first)) =>
@@ -816,10 +882,10 @@ let group = (~cleanup, ~first, room, budget, width, node, offer) => {
           false,
           /* Let the first item use the count's columns before dropping
              the item altogether, just as for the first record. */
-          switch (trial(one)) {
+          switch (trial(~reserve=true, one)) {
           | Some(_) as yes => yes
           | None =>
-            switch (count > 1 ? trial(build(1, false)) : None) {
+            switch (count > 1 ? trial(~reserve=true, build(1, false)) : None) {
             | Some(_) as yes => yes
             | None => count_only()
             }
@@ -875,7 +941,8 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
       None;
     };
   };
-  let rec grow = (~cleanup, ~missed, budget, put, original, credit) => {
+  let rec grow =
+          (~cleanup, ~missed, ~enclosed=false, budget, put, original, credit) => {
     /* As in [whole], nothing inside a type is cleaned up. */
     let (cleanup, node) =
       switch ((original: Any.t)) {
@@ -932,10 +999,19 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
         };
       | None =>
         let (even, parts) =
-          group(~cleanup, ~first, room, budget, measured, node, offer);
+          group(
+            ~cleanup,
+            ~first,
+            ~enclosed,
+            room,
+            budget,
+            measured,
+            node,
+            offer,
+          );
         Option.iter(
           parts,
-          ~f=((seg, slots, fill, complete)) => {
+          ~f=((seg, slots, fill, complete, tail)) => {
             /* Restoring the last slot of a complete group, with every
                earlier slot restored whole, would just reprint the failed
                candidate. This also covers a single child inside parens. */
@@ -944,40 +1020,71 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
                 complete && (missed || Option.is_some(tried))
                   ? List.length(slots) : 0,
               );
-            let rec visit = (budget, slot) => {
-              let put_child = (budget, x) => {
-                let prev = slot.shown;
-                slot.shown = x;
-                let next = put(budget, fill());
-                if (Option.is_none(next)) {
-                  slot.shown = prev;
-                };
-                next;
+            let put_child = (slot, budget, x) => {
+              let prev = slot.shown;
+              slot.shown = x;
+              let next = put(budget, fill());
+              if (Option.is_none(next)) {
+                slot.shown = prev;
               };
-              /* The room of what the slot shows now is free for its fill. */
-              let credit =
-                Option.value_map(
-                  token(slot.shown), ~default=ellipsis_cost, ~f=((text, _)) =>
-                  columns(text)
-                );
+              next;
+            };
+            /* The room of what the slot shows now is free for its fill. */
+            let credit = slot =>
+              Option.value_map(
+                token(slot.shown), ~default=ellipsis_cost, ~f=((text, _)) =>
+                columns(text)
+              );
+            let rec visit = (budget, slot, credit) => {
+              let enclosed =
+                switch (node, slot.original) {
+                | (Exp({ term: Parens(_), _ }), _) => true
+                | (Exp({ term: Ap(Forward, _, arg), _ }), Exp(e)) =>
+                  phys_equal(arg, e)
+                | _ => false
+                };
+              let before = used^;
+              let pending = cut_short^;
               decr(remaining);
               if (!
                     grow(
                       ~cleanup,
+                      ~enclosed,
                       ~missed=remaining^ == 0,
                       budget,
-                      put_child,
+                      put_child(slot),
                       slot.original,
                       credit,
                     )) {
                 remaining := 0;
-                /* Held to a share, and nothing in it is opened yet. */
-                if (budget < limit && Option.is_some(token(slot.shown))) {
-                  cut_short := [(() => visit(limit, slot)), ...cut_short^];
+                /* A list prefix, like a cut token, can spend unused room.
+                   Credit the columns it took in this very context. */
+                let retry =
+                  switch (slot.shown) {
+                  /* Leave an opened field to its own pending retries. */
+                  | Exp({ term: ListLit(_), _ }) =>
+                    phys_equal(pending, cut_short^)
+                  | x => Option.is_some(token(x))
+                  };
+                if (budget < limit && retry) {
+                  let credit = credit + used^ - before;
+                  cut_short :=
+                    [(() => visit(limit, slot, credit)), ...cut_short^];
                 };
               };
             };
-            in_order(budget, used, even, seg, slots, visit);
+            in_order(budget, used, even, seg, slots, (b, s) =>
+              visit(b, s, credit(s))
+            );
+            Option.iter(
+              tail,
+              ~f=slot => {
+                let room = budget - used^ + credit(slot);
+                Option.iter(whole(~cleanup, room, slot.original), ~f=x =>
+                  ignore(put_child(slot, budget, x))
+                );
+              },
+            );
           },
         );
       };

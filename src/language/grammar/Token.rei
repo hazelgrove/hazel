@@ -75,6 +75,7 @@ let is_symbolic: t => bool;
 let operator_chars: string;
 let is_potential_operand: string => bool;
 let is_potential_operator: string => bool;
+let operator_extends: (~delimiter: t, t) => bool;
 let begins_with_potential_operator: string => bool;
 let is_int: string => bool;
 let is_float: string => bool;
