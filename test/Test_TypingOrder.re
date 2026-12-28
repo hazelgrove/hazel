@@ -1730,6 +1730,7 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
       },
     );
   let stop = oneof_list([0, ...stops]);
+  let operators = ["=", "+", "-", "/", ">", "/\\"];
   let openers = [
     "let ",
     "if ",
@@ -1758,7 +1759,7 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
   );
   let typed =
     oneof_list(
-      List.map(openers, ~f=s => (text, Type(i, s)))
+      List.map(openers @ operators, ~f=s => (text, Type(i, s)))
       @ [
         edge("(id", "+", "@<Int>"),
         edge("(id@<Int>", "=", ""),
@@ -1836,6 +1837,9 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
                 (Typed, ["x", "1", "=", "\""]),
                 (Pasted, ["", "x", "1", "="]),
               ]);
+            let over =
+              Token.is_potential_operator(String.slice(text, from, until))
+                ? over @ operators : over;
             oneof_list(over) >|= (s => Over(entry, from, until, s));
           },
         ),
@@ -5995,6 +5999,13 @@ let tests = [
         "?..undefined1 >. . }/ {\\",
         Folded(3, 12, Key_beside(Left, Left)),
       ),
+      {
+        /* The operator changes the place of the following `let`. */
+
+        let text = "1 : {type t = Int; let x : Int} -> A";
+        let i = String.index_exn(text, ';');
+        edit_case(`Quick, (text, Over(Pasted, i, i + 1, "/\\")));
+      },
       edit_case(`Slow, ("1 + llet x = f(1) in x", Key(5, Left))),
       /* The text read whole attaches else to if and leaves the
          derivation open. A later end must not tear the if in two. */
