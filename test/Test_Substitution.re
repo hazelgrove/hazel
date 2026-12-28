@@ -41,6 +41,31 @@ let named_case = (name, bindings, into, expected) => {
 let tests = (
   "Substitution",
   [
+    named_case(
+      "a module binder avoids capturing an inserted name",
+      [("y", "a")],
+      "module a = { let x = 1 } in a.x + y",
+      "module a' = { let x = 1 } in a'.x + a",
+    ),
+    test_case(
+      "a module binding scopes only over the body",
+      `Quick,
+      () => {
+        let free = s => Language.Exp.free_vars(AtOnce.exp(s));
+        check(
+          list(string),
+          "local",
+          [],
+          free("module a = { let x = 1 } in a.x"),
+        );
+        check(
+          list(string),
+          "definition",
+          ["a"],
+          free("module a = { let x = a } in a.x"),
+        );
+      },
+    ),
     // Basic variable substitution
     test_case(
       "substitute variable with integer",
