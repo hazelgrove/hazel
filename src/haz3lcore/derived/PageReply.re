@@ -62,12 +62,12 @@ let question = (editor: Editor.t) => {
         Indicated.index(z),
         piece_id(Siblings.neighbor(Left, z.relatives.siblings)),
         selection,
-        Option.bind(selection, ~f=_ =>
-          TermData.get_root_id_using_ranges(
-            z.selection.content,
-            syntax.term_data,
-            syntax.measured,
-          )
+        /* ProbePerform.toggle_target uses ranges even when the selection
+           has no single syntax root. Empty ranges have no target. */
+        TermData.get_root_id_using_ranges(
+          z.selection.content,
+          syntax.term_data,
+          syntax.measured,
         ),
       ])
       @ syntax.projector_list

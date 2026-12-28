@@ -1106,6 +1106,23 @@ let indicated_answers = (~z, ~request_id, local, remote) =>
     },
   );
 
+/* Both probe commands must leave the same targets, focus and selection
+   as a full check, including when the selection has no syntax root. */
+let same_toggles = (~syntax, z, local, remote) => {
+  let compare = (name, action) => {
+    let toggle = statics => ProbePerform.go(~statics, ~syntax, action, z);
+    let expected = toggle(local);
+    let actual = toggle(remote);
+    require(
+      name,
+      Refractors.equal(expected.refractors, actual.refractors)
+      && Selection.equal(expected.selection, actual.selection),
+    );
+  };
+  compare("type probe toggle", ToggleStatics);
+  compare("value probe toggle", ToggleManual);
+};
+
 /* Ask the live probe placement code about both maps. */
 let probe_answers = (~purpose, ~z, now: Code.Model.t, statics) => {
   let probes = st => {
@@ -1133,7 +1150,13 @@ let probe_answers = (~purpose, ~z, now: Code.Model.t, statics) => {
     require(
       "probe and parameter anchors and lines",
       Poly.equal(probes(statics), probes(now.statics)),
-    )
+    );
+    same_toggles(
+      ~syntax=now.editor.syntax,
+      z,
+      Q.of_cache(now.statics),
+      Q.of_cache(statics),
+    );
   | Ordinary => ()
   };
   require(
@@ -1525,7 +1548,7 @@ let unfinished_binder = () => {
 };
 
 /* What the page reads of the worker's answer to its own question */
-let answered = (~root=Sort.Exp, z) => {
+let answered = (~root=Sort.Exp, ~purpose=Ordinary, z) => {
   let st =
     CachedStatics.init(
       ~settings,
@@ -1535,7 +1558,7 @@ let answered = (~root=Sort.Exp, z) => {
       z,
     );
   let reply =
-    PageReply.answer(PageReply.question(Editor.Model.mk(~root, z)), st);
+    PageReply.answer(ask(purpose, None, Editor.Model.mk(~root, z)), st);
   let remote =
     PageReply.receive(
       ~request_id=st.revision,
@@ -1654,6 +1677,36 @@ let table_reply = () => {
   require(
     Printf.sprintf("unchanged table sent %d bytes", bytes),
     bytes <= 1200,
+  );
+};
+
+/* Extend twice over let headers. Both directions of the same
+   selection must put the probe on the same term as a fresh check. */
+let probe_nonconvex_selection = () => {
+  let key = Test_Editing.act_exn(~root=Exp, ~statics=CachedStatics.empty);
+  let extend = z => key(z, Select(Resize(Local(Right, ByToken))));
+  let z =
+    Test_Editing.parse_zipper("¦let x = 1 in let y = 2 in y")
+    |> extend
+    |> extend;
+  require(
+    "nonempty selection without a syntax root",
+    !Selection.is_empty(z.selection)
+    && Option.is_none(Segment.root_id_opt(z.selection.content)),
+  );
+  List.iter(
+    [z, Zipper.toggle_focus(z)],
+    ~f=z => {
+      let syntax = Editor.Model.mk(~root=Exp, z).syntax;
+      let (local, remote) = answered(~purpose=Probing, z);
+      let expected =
+        ProbePerform.go(~statics=local, ~syntax, ToggleStatics, z);
+      require(
+        "one type probe",
+        List.length(expected.refractors.manuals) == 1,
+      );
+      same_toggles(~syntax, z, local, remote);
+    },
   );
 };
 
@@ -1906,5 +1959,10 @@ let tests = (
       indicated_table_projector,
     ),
     Alcotest.test_case("unchanged table rows", `Quick, table_reply),
+    Alcotest.test_case(
+      "probe a non-convex selection",
+      `Quick,
+      probe_nonconvex_selection,
+    ),
   ],
 );
