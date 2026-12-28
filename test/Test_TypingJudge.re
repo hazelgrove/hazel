@@ -381,10 +381,7 @@ let stages = ({ words, edits }: history): list(stage) => {
         switch (edit) {
         | Undo(n) =>
           switch (List.nth(past, n - 1)) {
-          | Some((there, z)) =>
-            /* `id_in_use_twice` is the fault that this leaves out. */
-            Grout.cache_id(None);
-            [single(edit, there, z)];
+          | Some((there, z)) => [single(edit, there, z)]
           | None => []
           }
         | Add(_)
@@ -1722,36 +1719,6 @@ let tab_over_a_selection =
     },
   );
 
-/* `[` is deleted, which stores its id for the next hole, and the undo brings it
-   back: so the hole after `f` has the id of the `[`, and the `(` that is typed
-   there is taken for another delimiter of one form. To be repaired; then this
-   fails, and `stages` need not clear the stored id. */
-let id_in_use_twice =
-  Alcotest.test_case(
-    "an undo leaves the id of what was deleted for the next hole",
-    `Quick,
-    () => {
-      let before = Order.enter(Typed, Zipper.init(), "[a");
-      ignore(
-        Order.perform(
-          Order.move_to(0, before),
-          Destruct(Local(Right, ByChar)),
-        ),
-      );
-      let raises =
-        try(
-          {
-            ignore(Order.enter(Typed, Order.move_to(0, before), "f("));
-            false;
-          }
-        ) {
-        | Invalid_argument(_) => true
-        };
-      Grout.cache_id(None);
-      Alcotest.(check(bool))("typing `f(` raises", true, raises);
-    },
-  );
-
 /* A text is one program, pasted or typed. */
 let typed_or_pasted = text =>
   Alcotest.test_case(
@@ -1904,7 +1871,6 @@ let tests = [
     @ [
       tab_after_gap,
       tab_over_a_selection,
-      id_in_use_twice,
       paste_inside_a_form,
       move_across_a_delimiter,
       derivation_operator,

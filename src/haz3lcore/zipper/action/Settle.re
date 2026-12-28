@@ -33,6 +33,7 @@ let program = (z: Zipper.t): Segment.t =>
  * caret. New holes go to the `d` side of it. */
 let around_caret =
     (
+      ~grout_id=?,
       ~deleted=false,
       ~was: Segment.t,
       ~settled,
@@ -51,7 +52,7 @@ let around_caret =
     | Inner(_) => deleted || at_form_delimiter(z) ? Zipper.rescan(z) : z
     | Outer => Zipper.rescan(z)
     };
-  Zipper.settle(~was, ~settled, ~root, ~d, z);
+  Zipper.settle(~grout_id?, ~was, ~settled, ~root, ~d, z);
 };
 
 /* A deletion may have removed one side of a hole. Test
@@ -234,7 +235,8 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
 
 /* Merge adjacent tokens, if possible, before settling the edit. */
 let merging =
-    (~deleted, ~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root): Zipper.t => {
+    (~grout_id=?, ~deleted, ~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root)
+    : Zipper.t => {
   let seam = deleted ? without_gap(~was, z) : z;
   (
     switch (Insert.will_merge(seam)) {
@@ -245,6 +247,7 @@ let merging =
       |> around_caret(~deleted, ~was, ~settled, ~d=Left, ~root)
     | None =>
       around_caret(
+        ~grout_id?,
         ~deleted,
         ~was,
         ~settled,
@@ -343,6 +346,7 @@ let settle =
       ~settled: Segment.t=[],
       ~d: Direction.t=Right,
       ~merge_tokens=true,
+      ~grout_id=?,
       ~deleted=false,
       z: Zipper.t,
       ~root: Sort.t,
@@ -378,7 +382,10 @@ let settle =
     | [_, ..._] => around_selection(~was, z, ~reassociate, ~root)
     | [] =>
       let selection = z.selection;
-      let local = merge_tokens ? merging(~deleted) : around_caret(~deleted);
+      let local =
+        merge_tokens
+          ? merging(~grout_id?, ~deleted)
+          : around_caret(~grout_id?, ~deleted);
       let z =
         {
           ...z,

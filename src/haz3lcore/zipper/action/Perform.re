@@ -7,8 +7,14 @@ type state = {
   col_target: option(int),
 };
 
+/* Only a deletion can pass an identity to the new hole at the caret. */
+let edited = z => (z, None);
+let ok = z => Ok(edited(z));
 let return = (error: Action.Failure.t, z: option(Zipper.t)) =>
-  Result.of_option(~error, z);
+  switch (z) {
+  | Some(z) => ok(z)
+  | None => Error(error)
+  };
 
 /* Put down the missing delimiter as text. Find what touches it before
    typing can make a neighbor part of the same word or form. */
@@ -399,7 +405,10 @@ let act =
       a: Action.t,
       { zipper: z, col_target }: state,
     )
-    : Action.Result.t(Zipper.t) => {
+    : Action.Result.t((Zipper.t, option(Id.t))) => {
+  let destruct = d =>
+    Destruct.go(d, z, ~root)
+    |> Result.of_option(~error=Action.Failure.Cant_destruct);
   switch (a) {
   | Introduce =>
     Select.current_term(
@@ -426,14 +435,14 @@ let act =
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);
     switch (Parser.try_segment_paste(clipboard, z, ~root)) {
-    | Some(z) => Ok(z)
+    | Some(z) => ok(z)
     | None =>
       /* console-visible paste telemetry (dev): which parser ran and why */
       let n = string_of_int(String.length(clipboard)) ++ " chars";
       switch (Parser.fast_paste(clipboard, z, ~root)) {
       | Ok(z) =>
         print_endline("FastParse paste (" ++ n ++ "): linear path");
-        Ok(z);
+        ok(z);
       | Error(why) =>
         print_endline("FastParse paste fallback (" ++ n ++ "): " ++ why);
         (
@@ -456,11 +465,11 @@ let act =
     };
   | Cut =>
     /* System clipboard handling is done in Page.view handlers. */
-    Destruct.go(Local(Left, ByChar), z, ~root) |> return(Cant_destruct)
+    destruct(Local(Left, ByChar))
   | Copy =>
     /* System clipboard handling itself is done in Page.view handlers.
      * This doesn't change state but is included here for logging purposes */
-    Ok(z)
+    ok(z)
   | Reparse =>
     /* This serializes the current editor to text, resets the current
        editor, and then deserializes. It is intended as a (tactical)
@@ -473,7 +482,7 @@ let act =
     )
     |> return(CantReparse)
   /* `resolve` leaves none */
-  | Format(Preferred) => Ok(z)
+  | Format(Preferred) => ok(z)
   | Format(Spacing) =>
     /* Re-indent, then canonicalize within-line spacing. Linebreaks
        and comments untouched; caret restored as in Format(Pretty). */
@@ -500,6 +509,7 @@ let act =
       z,
       ~root,
     )
+    |> Result.map(~f=edited)
   | Project(a) =>
     ProjectorPerform.go(
       syntax.term_data,
@@ -510,7 +520,8 @@ let act =
       ~elaborated=statics.elaborated,
       ~root,
     )
-  | AdjustIndent(d, _) => Ok(adjust_indent_with_comments(~syntax, d, z))
+    |> Result.map(~f=edited)
+  | AdjustIndent(d, _) => ok(adjust_indent_with_comments(~syntax, d, z))
   | Move(d) =>
     Move.go(
       ~statics=statics.info_map,
@@ -550,11 +561,11 @@ let act =
            )
        )
     |> return(Cant_move)
-  | Unselect => Ok(Move.unselect_at_focus(z))
+  | Unselect => ok(Move.unselect_at_focus(z))
   /* A suggestion can shrink as it is accepted, but growing it would
      put the user's own code in the part that Clear discards. */
   | Select(Resize(Local(Left, _))) when z.selection.mode == Buffer(Parsed) =>
-    Ok(z)
+    ok(z)
   | Select(Resize(Local(d, ByToken))) =>
     Select.local(d, z) |> return(Cant_select)
   | Select(Resize(Local(d, ByChar))) =>
@@ -571,8 +582,8 @@ let act =
       z,
     )
     |> return(Cant_select)
-  | Select(Resize(Start)) => Ok(Select.to_start(z))
-  | Select(Resize(End)) => Ok(Select.to_end(z))
+  | Select(Resize(Start)) => ok(Select.to_start(z))
+  | Select(Resize(End)) => ok(Select.to_end(z))
   | Select(Resize(Line(d))) =>
     Select.to_linebreak(d, z) |> return(Cant_select)
   | Select(Resize(Point(goal, override))) =>
@@ -588,7 +599,7 @@ let act =
     Select.to_point(~chunkiness, ~measured=syntax.measured, ~goal, z)
     |> return(Cant_select);
   | Select(Resize(Goal(_))) => failwith("Select not implemented for goals")
-  | Select(All) => Ok(Select.all(z))
+  | Select(All) => ok(Select.all(z))
   | Select(PointToPoint((p1, p2))) =>
     /* Precise range selection from two exact points — always char-level
      * regardless of the smart-selection setting. Smart rounding would
@@ -625,17 +636,17 @@ let act =
         z,
       )
     ) {
-    | Some(z) => Ok(d == Right ? z : Zipper.toggle_focus(z))
+    | Some(z) => ok(d == Right ? z : Zipper.toggle_focus(z))
     | None => Error(Cant_select)
     }
   | Select(Tile(Current)) => Select.current_tile(z) |> return(Cant_select)
   | Select(Tile(Id(id, d))) =>
     switch (Select.tile(id, z)) {
-    | Some(z) => Ok(d == Right ? z : Zipper.toggle_focus(z))
+    | Some(z) => ok(d == Right ? z : Zipper.toggle_focus(z))
     | None => Error(Cant_select)
     }
-  | Select(ToggleFocus) => Ok(Zipper.toggle_focus(z))
-  | Select(SetFocus(d)) => Ok(Zipper.set_focus(z, d))
+  | Select(ToggleFocus) => ok(Zipper.toggle_focus(z))
+  | Select(SetFocus(d)) => ok(Zipper.set_focus(z, d))
   | Destruct(d) =>
     let join =
       switch (d) {
@@ -666,17 +677,15 @@ let act =
             ? `Space : Secondary.is_linebreak(w) ? `Linebreak : `Other
         | _ => `Other
         };
+      let delete_space = z => Destruct.go(d, z, ~root) |> Option.map(~f=fst);
       let rec del_run = (~fuel=10000, z) =>
         fuel <= 0
           ? Some(z)
           : (
             switch (left_neighbor(z)) {
             | `Space =>
-              Option.bind(
-                Destruct.go(d, z, ~root),
-                ~f=del_run(~fuel=fuel - 1),
-              )
-            | `Linebreak => Destruct.go(d, z, ~root)
+              Option.bind(delete_space(z), ~f=del_run(~fuel=fuel - 1))
+            | `Linebreak => delete_space(z)
             | `Other => Some(z)
             }
           );
@@ -707,8 +716,8 @@ let act =
         | _ => None
         };
       switch (comment_join) {
-      | Some(z) => Ok(z)
-      | None => Destruct.go(d, z, ~root) |> return(Cant_destruct)
+      | Some(z) => ok(z)
+      | None => destruct(d)
       };
     };
   | Insert(char) => z |> Insert.go(char, ~root) |> return(Cant_insert)
@@ -759,13 +768,12 @@ let act =
       |> Option.map(~f=restore)
       |> return(Cant_put_down);
     }
-  | ApplyCompletion(All) => Ok(Materialize.all(z, ~root))
+  | ApplyCompletion(All) => ok(Materialize.all(z, ~root))
   | ApplyCompletion(One(id)) =>
-    Materialize.one(z, ~root, id)
-    |> Result.of_option(~error=Action.Failure.Cant_put_down)
+    Materialize.one(z, ~root, id) |> return(Cant_put_down)
   | Put_down => put_down(z, ~root) |> return(Cant_put_down)
-  | Probe(a) => Ok(ProbePerform.go(~statics, ~syntax, a, z))
-  | Format(Indent) => Ok(reindent_zipper(z))
+  | Probe(a) => ok(ProbePerform.go(~statics, ~syntax, a, z))
+  | Format(Indent) => ok(reindent_zipper(z))
   | ToggleLineComment => Comment.go(z, ~root) |> return(Cant_destruct)
   | Structural(a) =>
     /* the editor's statics stand in for the tool's initial pass when they
@@ -777,7 +785,7 @@ let act =
         CompositionGo.Public.go_with_editor_statics(~settings, ~initial)
       | _ => CompositionGo.Public.go
       };
-    run(~syntax, ~z, ~a);
+    run(~syntax, ~z, ~a) |> Result.map(~f=edited);
   };
 };
 
@@ -847,6 +855,7 @@ let reformat =
 /* What `a` made of the settled `was`, settled */
 let settle =
     (
+      ~grout_id,
       ~statics: CachedStatics.t,
       ~was: Zipper.t,
       ~root,
@@ -907,6 +916,7 @@ let settle =
       Settle.go(
         ~was,
         ~d,
+        ~grout_id?,
         ~deleted=
           switch (a) {
           | Destruct(_)
@@ -974,7 +984,8 @@ let go =
       zipper: z,
     },
   )
-  |> Result.map(~f=z' =>
-       settle(~statics, ~was=state.zipper, ~root, a, z') |> reformat
+  |> Result.map(~f=((z', grout_id)) =>
+       settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
+       |> reformat
      );
 };
