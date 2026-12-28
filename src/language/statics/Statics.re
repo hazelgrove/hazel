@@ -28,6 +28,7 @@ module Written = {
   let lookup_typ = (pending, m, id) =>
     switch (Option.bind(pending^, ~f=table => Hashtbl.find(table, id))) {
     | Some(Info.InfoTyp(info)) => Some(info)
+    /* An entry of another sort still shadows an older type at this id. */
     | Some(_) => None
     | None => StaticsBase.Map.lookup_typ(id, m)
     };
