@@ -34,13 +34,18 @@ The specialized generators keep inputs or relationships that these laws need.
   renamings and free type names at risk of capture.
 - `Test_Statics_Let` draws recursive groups and partly annotated labeled
   programs, including ill-typed ones, to compare passes of the checker.
+  It checks that an eager call in a sibling sees only the outer bindings,
+  even in a field that a projection discards. Looking up a recursive name
+  there would start evaluating the same unfinished tuple again.
   `Test_Statics_FunctionSugar` pairs each definition with its desugaring.
 - `Test_Statics_ElabTypes` reads the type from the elaborated term for an
   exact comparison. The general elaboration law checks consistency.
-- `Test_Statics_Binders` checks that each recursive function beside a closed
-  value or hole gives what it gives alone. This comparison leaves out conflicting
-  labels and casts. The other laws also draw binders with several types and compare the
-  plain `let`, the recursive one and the `fix` that it makes.
+- `Test_Statics_Binders` checks that each independent recursive function
+  beside a closed value or hole gives what it gives alone. The call alone must
+  produce an integer and both programs must have no errors. This comparison
+  leaves out conflicting labels and casts. The other laws also draw binders
+  with several types and compare the plain `let`, the recursive one and the
+  `fix` that it makes.
 
 ## How to Run Tests
 
