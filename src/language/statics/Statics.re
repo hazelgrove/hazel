@@ -851,17 +851,27 @@ and uexp_to_info_map_core =
     /* The label belongs to the inserted tuple. The written value keeps
        its ids, so its probes and test reports stay at the source site. */
     let (entry, entry_elab, m) = go(~ana=entry_ty, ~ancestors, uexp, m);
-    let value =
-      List.fold_right(inner_labels, ~init=entry_elab, ~f=(l, value) =>
-        Tuple([TupleEntry.labeled(l, value)]) |> Exp.fresh
-      );
+    /* As for casts, each inserted tuple needs a stable id and a
+       program entry so that an edit can reuse the whole result. */
+    let wrap = (l, (value, inserted)) => {
+      let tuple =
+        IdTagged.derived(
+          ~salt="singleton-label",
+          Exp.rep_id(value),
+          Tuple([TupleEntry.labeled(l, value)]): Exp.term,
+        );
+      (tuple, [tuple, ...inserted]);
+    };
+    let labels = [l, ...inner_labels];
+    let (tuple, inserted) =
+      List.fold_right(labels, ~init=(entry_elab, []), ~f=wrap);
     let singleton_type = value_ty =>
-      List.fold_right([l, ...inner_labels], ~init=value_ty, ~f=(l, ty) =>
+      List.fold_right(labels, ~init=value_ty, ~f=(l, ty) =>
         Prod([Typ.labeled_entry(l, ty)]) |> Typ.temp
       );
     let (info, elab, _) =
       add(
-        ~elab_term=Tuple([TupleEntry.labeled(l, value)]) |> Exp.fresh,
+        ~elab_term=tuple,
         ~elab_syn_ty=singleton_type(entry.elab_syn_ty),
         ~syn_ty=singleton_type(entry.syn_ty),
         ~message=entry.message,
@@ -869,9 +879,7 @@ and uexp_to_info_map_core =
         ~probe_targets=entry.probe_targets,
         ~label_inference=
           Info.singleton_label_inferences(
-            [l, ...inner_labels],
-            ~within=entry.label_inference,
-            ~entry=label_inference =>
+            labels, ~within=entry.label_inference, ~entry=label_inference =>
             {
               ...entry,
               label_inference,
@@ -888,6 +896,11 @@ and uexp_to_info_map_core =
         written =>
           {
             ...written,
+            program: {
+              ...written.program,
+              inserted:
+                info.program.inserted @ inserted @ written.program.inserted,
+            },
             label_inference: info.label_inference,
           },
         m,
