@@ -118,6 +118,8 @@ let reading = (info, model) =>
       H.inner_text(mode),
       Test_CursorInspector.text_content(cell),
     )
+  /* Only the mode followed by its type cell is a reading. Any other
+     node or layout means this test did not get one. */
   | _ => fail("expected a reading and its type cell")
   };
 
