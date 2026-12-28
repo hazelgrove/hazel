@@ -68,8 +68,9 @@ type options = {
 let running: options;
 
 /* The text, over several lines. Parser.to_term does not know the derivation
-   terms, `parse` reads all, and at once where it can. */
-let gen: options => QCheck.Gen.t(string);
+   terms, `parse` reads all, and at once where it can. With `one_result`
+   it shows one of the results, chosen at random. */
+let gen: (~one_result: bool=?, options) => QCheck.Gen.t(string);
 let parse: string => Exp.t;
 
 /* Read, printed over several lines, and shrunk */

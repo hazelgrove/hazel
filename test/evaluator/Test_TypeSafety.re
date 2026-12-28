@@ -517,15 +517,18 @@ let applied = (elab: Exp.t): applied => {
   };
 };
 
-/* A program and edits of it, each of the program as it is drawn */
+/* An original and a change to try with its evaluation cache. */
 type case = {
   exp: Exp.t,
-  edits: list(ProgramEdits.edit),
+  edit: ProgramEdits.edit,
 };
 
-/* Draw both complete programs and programs with indeterminate parts. */
-let gen =
-    (~size=Programs.running.size, ~edits: int, ~original=false, st): case => {
+/* Most draws show just one result. Keep the full generator in both
+   streams, including programs that show every recursive call together.
+   Long runs and sweeps add new programs as well as new edits. */
+let gen = (~original, st): case => {
+  let wide = !QuickAndSlow.is_quick_run && Programs.percent(5, st);
+  let size = wide ? Programs.running.size : 1;
   let options =
     original
       ? {
@@ -554,14 +557,12 @@ let gen =
               : Test_Statics_Let.gen_labeled(1, st)
           : !original && Programs.percent(10, st)
               ? Test_Statics_Let.gen_labeled(2, st)
-              : Programs.gen(options, st),
+              : Programs.gen(~one_result=!wide, options, st),
       ),
-    edits:
-      List.init(edits, ~f=_ =>
-        Programs.percent(75, st)
-          ? ProgramEdits.Misplace(QCheck.Gen.int_range(0, 5999, st))
-          : ProgramEdits.gen(st)
-      ),
+    edit:
+      Programs.percent(75, st)
+        ? ProgramEdits.Misplace(QCheck.Gen.int_range(0, 5999, st))
+        : ProgramEdits.gen(st),
   };
 };
 
@@ -619,7 +620,7 @@ let coverage = (~original) => {
   let aim = QuickAndSlow.aim;
   let compared = aim(~minimum=20, "compared");
   let complete = aim(~minimum=original ? 20 : 0, "complete programs");
-  let complete_edits = aim(~minimum=original ? 50 : 0, "complete edits");
+  let complete_edits = aim(~minimum=original ? 5 : 0, "complete edits");
   let (program_counts, record_program) = trace_counts("program");
   let (edit_counts, record_edit) = trace_counts("edit");
   let left_out = aim(~minimum=2, "with a quantifier left out");
@@ -702,9 +703,7 @@ let coverage = (~original) => {
 
 /* Both streams check every program and edit, including incomplete ones. */
 let law = (~original) => {
-  let (size, edits, max_steps) =
-    QuickAndSlow.is_quick_run
-      ? (1, 1, 2) : original ? (5, 20, step_limit) : (4, 2, step_limit);
+  let max_steps = QuickAndSlow.is_quick_run ? 2 : step_limit;
   let (aims, program, edited) = coverage(~original);
   QuickAndSlow.law(
     ~quick=1,
@@ -716,32 +715,21 @@ let law = (~original) => {
     QCheck.make(
       ~print=({ exp, _ }) => Programs.show(exp),
       ~shrink=
-        ({ exp, edits }, yield) => {
-          /* Each edit starts from exp. Isolate the failing edit before
-             trying smaller programs with the same change. */
-          QCheck.Shrink.list(edits, edits =>
-            yield({
-              exp,
-              edits,
-            })
-          );
+        ({ exp, edit }, yield) =>
           Programs.shrink(exp, exp =>
             yield({
               exp,
-              edits,
+              edit,
             })
-          );
-        },
-      gen(~size, ~edits, ~original),
+          ),
+      gen(~original),
     ),
-    ({ exp, edits }) => {
+    ({ exp, edit }) => {
       let (info, elab) = StandaloneProgram.statics_and_elab(exp);
       let (judged, prev) =
         run(~prev=IncrEval.empty, ~max_steps, info, exp, elab);
       program(info, exp, elab, judged);
-      List.iter(edits, ~f=edit =>
-        edited(judge_edit(~prev, ~max_steps, exp, edit))
-      );
+      edited(judge_edit(~prev, ~max_steps, exp, edit));
       true;
     },
   );

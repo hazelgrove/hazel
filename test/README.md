@@ -51,6 +51,7 @@ The laws check the elaboration, the stepper, the evaluator's result and its
 probe samples, including discarded results and individual `test` calls.
 Each edit starts from the original program. The laws check its steps too,
 and run the evaluator with the original cache.
+
 The elaboration checks every argument. After a step a call checked at
 `?` may reveal incompatible types, as in
 `let x : ? = int_of_string in x(true)`. The call still has to keep its
@@ -65,13 +66,19 @@ checks which fields, tags and literals a pattern can observe.
 [FinalOps.re](evaluator/FinalOps.re) checks the data required by a primitive
 and the operands of an error. None calls the evaluator to decide finality.
 
-Both random draws include incomplete programs. Modules and builtins are
-checked too. In a full run the stepper follows the first offered step for
-up to 512 steps while the term fits in 3,000 expressions. The report counts
-steps checked, traces to the end and stops at each bound, separately for
-originals and edits. Evaluation has its own 100,000-step limit. An original
-program exceeding it fails the test. An edit can introduce divergence.
-The law still checks its step prefix and counts the missing evaluation.
+Both streams include incomplete programs, modules and builtins. Each
+draws 80 programs with one edit each. Most programs show one result.
+About one draw in twenty uses the full generator, showing all the
+results together. More seeds or `QCHECK_LONG=1 QCHECK_LONG_FACTOR=10`
+increase the number of independent programs and edits.
+
+In a full run the stepper follows the first offered step for up to 512
+steps while the term fits in 3,000 expressions. The report counts steps
+checked, traces to the end and stops at each bound, separately for
+originals and edits. Evaluation has its own 100,000-step limit. An
+original program exceeding it fails the test. An edit can introduce
+divergence. The law still checks its step prefix and counts the missing
+evaluation.
 
 ## How to Run Tests
 

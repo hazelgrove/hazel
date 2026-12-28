@@ -1709,7 +1709,7 @@ let gen_types = (options: options, st): (scope, list(string)) => {
 let written_out = definitions =>
   String.concat(List.map(definitions, ~f=d => d ++ " in\n"));
 
-let gen = (options: options, st): string => {
+let gen = (~one_result=false, options: options, st): string => {
   let (scope, types) = gen_types(options, st);
   let fuel = min(options.size, 3);
   let (scope, definitions) = gen_definitions(scope, options.size, fuel, st);
@@ -1734,12 +1734,10 @@ let gen = (options: options, st): string => {
       | _ => []
       }
     );
-  /* The result shows an expression, and all that was defined. */
-  let program =
-    written_out(types @ definitions)
-    ++ "("
-    ++ String.concat(~sep=", ", shown)
-    ++ ")";
+  /* Showing one result avoids unrolling every recursive call at once. */
+  let result =
+    one_result ? pick(shown, st) : String.concat(~sep=", ", shown);
+  let program = written_out(types @ definitions) ++ "(" ++ result ++ ")";
   let (prefix, aliases) = quantified_aliases(options);
   String.is_substring(program, ~substring=prefix)
     ? written_out(aliases) ++ program : program;
