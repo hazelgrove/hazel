@@ -147,29 +147,36 @@ let tiles =
       | _ => None,
   );
 
-/* [incomplete_tiles_deep] with a memo per top-level piece: a piece's own is
-   context-free, and an edit leaves most pieces as they were */
-let incomplete_tiles_memo: Swept.t(Id.t, (Piece.t, list(Tile.t))) =
-  Swept.mk();
+/* Closed subtrees have nothing to append, regardless of their
+   context. Remember that at every depth. An open subtree is walked
+   into the accumulator directly: keeping the same missing tiles in
+   a list at each enclosing parent would take quadratic space. */
+let closed_tiles: Swept.t(Id.t, Piece.t) = Swept.mk();
 
 let incomplete_tiles_incr = (seg: t): list(Tile.t) => {
-  Swept.next_pass(incomplete_tiles_memo);
-  List.concat_map(
-    seg,
-    ~f=
-      fun
-      | Piece.Tile({ id, _ }) as p =>
-        switch (Swept.find_opt(incomplete_tiles_memo, id)) {
-        | Some((p', tiles)) when phys_equal(p', p) => tiles
+  Swept.next_pass(closed_tiles);
+  let rec visit = (acc, seg: t) =>
+    List.fold_left(seg, ~init=acc, ~f=(acc, p) =>
+      switch (p) {
+      | Piece.Tile({ children: [], _ } as t) =>
+        Tile.is_complete(t) ? acc : [t, ...acc]
+      | Piece.Tile({ id, children, _ } as t) =>
+        switch (Swept.find_opt(closed_tiles, id)) {
+        | Some(old) when phys_equal(old, p) => acc
         | _ =>
-          let tiles = incomplete_tiles_deep([p]);
-          Swept.replace(incomplete_tiles_memo, id, (p, tiles));
-          tiles;
+          let init = Tile.is_complete(t) ? acc : [t, ...acc];
+          let found = List.fold_left(children, ~init, ~f=visit);
+          if (phys_equal(found, acc)) {
+            Swept.replace(closed_tiles, id, p);
+          };
+          found;
         }
       | Grout(_)
       | Secondary(_)
-      | Projector(_) => [],
-  );
+      | Projector(_) => acc
+      }
+    );
+  List.rev(visit([], seg));
 };
 
 let global_missing_shards_incr = (seg: t): list(Tile.t) =>
