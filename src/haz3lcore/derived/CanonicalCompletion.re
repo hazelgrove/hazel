@@ -2988,6 +2988,25 @@ let strip_edge_grout =
    ends, read those tiles again at the root sort and with the new
    boundaries. An unchanged tile can still need different grout
    (for example f(1 followed by a new member). */
+let deriving_grout = (phase, item, f) =>
+  switch (item) {
+  | [] => f()
+  | [piece, ..._] =>
+    /* Shards of an incomplete tile can start separate items. */
+    let shard =
+      switch ((piece: Piece.t)) {
+      | Tile(t) => Tile.l_shard(t)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => 0
+      };
+    Grout.with_derived_ids(
+      ~salt=phase ++ Int.to_string(shard) ++ "/",
+      Piece.id(piece),
+      f,
+    );
+  };
+
 let remolded =
     (~sort: Sort.t, ~follows: option(follows), item: Segment.t)
     : option(Segment.t) =>
@@ -2995,9 +3014,11 @@ let remolded =
      junction in front of a projector too. */
   if (has_content(item)) {
     Some(
-      Segment.regrout(
-        bounds(~follows),
-        Segment.without_owed_spaces(Segment.remold(item, sort)),
+      deriving_grout("remold", item, () =>
+        Segment.regrout(
+          bounds(~follows),
+          Segment.without_owed_spaces(Segment.remold(item, sort)),
+        )
       ),
     );
   } else {
@@ -3390,15 +3411,17 @@ let rec complete_item_uncached =
     | Some(r) => r
     | None =>
       incr(items_completed);
+      /* Only materializing a completion redeems spaces a hole owes.
+         Clear them on the open item alone, after the cache lookup. */
       let result =
-        /* Only materializing a completion redeems spaces a hole owes.
-           Clear them on the open item alone, after the cache lookup. */
-        complete_segment_deep(
-          ~line,
-          ~cut=true,
-          ~sort,
-          ~follows,
-          Segment.without_owed_spaces(item),
+        deriving_grout("complete", item, () =>
+          complete_segment_deep(
+            ~line,
+            ~cut=true,
+            ~sort,
+            ~follows,
+            Segment.without_owed_spaces(item),
+          )
         );
       {
         ...result,
@@ -3575,4 +3598,9 @@ let for_editor: (~root: Sort.t, Segment.t) => completion_result = {
       ((root, seg)) => complete_items(~sort=root, seg),
     );
   (~root, seg) => completed((Segment.root_sort(root), seg));
+};
+
+let clear_items = () => {
+  Swept.clear(item_cache);
+  Swept.clear(remold_cache);
 };

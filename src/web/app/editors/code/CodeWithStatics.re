@@ -229,8 +229,9 @@ module Update = {
       || probes_differ(editor.state.zipper, statics)
       || is_edited
       && statics_mode != StaticsMode.Defer;
-    /* A deferred edit can change external typing context even when this
-       editor's source is unchanged. Implied-hole info must wait for refresh. */
+    /* Keep the snapshot with the term it produced. History can request
+       that very term again before refresh. Outdated tells the inspector
+       that the current editor may have a different typing context. */
     let statics =
       checked_edit && !probes_differ(editor.state.zipper, statics)
         ? statics
@@ -239,7 +240,6 @@ module Update = {
             : is_edited
                 ? {
                   ...statics,
-                  completion: None,
                   catch_up:
                     Some(
                       (previous, zipper) =>

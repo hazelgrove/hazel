@@ -483,8 +483,8 @@ let run_worker = (checked, (fail, batch), ~observe) => {
     Eval.Update.update(~settings=Web.Settings.Model.init, action, model).model
     |> calculate;
   let pending = calculate(Eval.Model.init);
-  let { expr, eval_info_map, prev }: WorkerServer.Request.value =
-    Option.value_exn(job^);
+  let { expr, eval_info_map, prev }: WorkerProgram.prepared =
+    WorkerProgram.prepare(Option.value_exn(job^));
   let evaluation =
     Evaluator.start_yielding_evaluation(
       ~prev,

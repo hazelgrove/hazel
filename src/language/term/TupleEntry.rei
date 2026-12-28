@@ -137,7 +137,9 @@ let value: t('e) => 'e;
 let unlabeled_value: t('e) => option('e);
 let map: ('e1 => 'e2, t('e1)) => t('e2);
 let labeled: (LabeledTuple.label, 'e) => t('e);
-let with_inferred_label: (LabeledTuple.label, t('e)) => t('e);
+let inferred: (LabeledTuple.label, IdTagged.t('e)) => t(IdTagged.t('e));
+let with_inferred_label:
+  (LabeledTuple.label, t(IdTagged.t('e))) => t(IdTagged.t('e));
 let find: (LabeledTuple.label, list(t('e))) => option('e);
 let eq_ids: list(t('e)) => list(Id.t);
 let value_at_eq: (Id.t, list(t('e))) => option('e);

@@ -99,6 +99,7 @@ module Update: {
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
+      ~ana: Language.Typ.t=?,
       ~queue_worker: option(WorkerServer.Request.value => int),
       ~pinned: option(list(Language.Id.t)),
       ~result_row: bool=?,

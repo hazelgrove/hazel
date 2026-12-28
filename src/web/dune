@@ -14,16 +14,17 @@
  (name workerServer)
  (flags
   (:standard -open Core))
- (modules WorkerServer CoverageHook)
+ (modules WorkerServer WorkerProgram CoverageHook)
  (wrapped false)
  (instrumentation
   (backend bisect_ppx --exclusions scripts/bisect.exclude)
   (deps %{project_root}/scripts/bisect.exclude))
- (libraries core language)
+ (libraries core language haz3lcore)
  (js_of_ocaml)
  (preprocess
   (pps
    ppx_fuse_fun
+   ppx_let
    js_of_ocaml-ppx
    ppx_yojson_conv
    ppx_sexp_conv
@@ -49,6 +50,7 @@
   \
   Worker
   WorkerServer
+  WorkerProgram
   CoverageHook
   Migrate_exercises)
  (libraries
@@ -105,8 +107,24 @@
    ppx_deriving.show
    bonsai.ppx_bonsai)))
 
+; Chromium gives workers about half the page's stack. With --noinline,
+; checking mega-4k exhausts it. Use the CPS backend for those builds.
+; The optimized release worker fits and runs the same check faster.
+
+(rule
+ (target worker-flags.sexp)
+ (action
+  (with-stdout-to
+   %{target}
+   (bash
+    "if test %{profile} = dev; then echo '(--effects=cps)'; else echo '()'; fi"))))
+
 (executable
  (name worker)
+ (js_of_ocaml
+  (flags
+   (:standard
+    (:include worker-flags.sexp))))
  (flags
   (:standard -open Core))
  (modules Worker)

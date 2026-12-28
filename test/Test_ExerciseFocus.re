@@ -25,7 +25,7 @@ let answer = () =>
     WorkerClient.cancel();
     callbacks.on_result(
       List.map(batch, ~f=((key, request)) =>
-        (key, WorkerServer.evaluate_sync(request))
+        (key, WorkerServer.evaluate_sync(WorkerProgram.prepare(request)))
       ),
     );
   };

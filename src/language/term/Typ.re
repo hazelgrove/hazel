@@ -532,8 +532,11 @@ let entry_may_fit =
     : TupleEntry.may_line_up(label_claim(ty), TupleEntry.term_claim(entry));
 
 let align_entries =
-    (tys: list(TupleEntry.t(t)), entries: list(TupleEntry.t('e)))
-    : list(TupleEntry.t('e)) => {
+    (
+      tys: list(TupleEntry.t(t)),
+      entries: list(TupleEntry.t(IdTagged.t('e))),
+    )
+    : list(TupleEntry.t(IdTagged.t('e))) => {
   let labels_known = !List.exists(entries, ~f=TupleEntry.label_unknown);
   switch (
     TupleEntry.arrange(

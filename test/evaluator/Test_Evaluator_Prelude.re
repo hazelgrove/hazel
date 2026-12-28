@@ -88,7 +88,7 @@ let targets_of_zipper =
 };
 
 /* What is probed in a run: every expression and pattern, or none but those
-   with a probe of their own */
+   with a probe of their own; and the call that is pinned */
 type probes = {
   all: bool,
   own: list(Id.t),
@@ -188,6 +188,9 @@ let calls_made = (~step_limit: int, term: Exp.t): list(list(Id.t)) => {
     |> List.filter(~f=call => !List.exists(call, ~f=is_new_each_time));
   };
 };
+
+let both_unwritten = (ids, a, b) =>
+  !Id.Set.mem(ids, a) && !Id.Set.mem(ids, b);
 
 let rec shown = (e: Exp.t): Exp.t =>
   Exp.map_term(
@@ -362,14 +365,14 @@ let check_same_samples =
   let equal_binding = (b1: Binding.t, b2: Binding.t) =>
     Binding.equal(b1, b2)
     || String.equal(b1.name, b2.name)
-    && !Id.Set.mem(ids, b1.id)
-    && !Id.Set.mem(ids, b2.id);
+    && both_unwritten(ids, b1.id, b2.id);
   let equal_entry = (e1: Sample.Env.entry, e2: Sample.Env.entry) =>
     equal_binding(e1.binding, e2.binding) && equal_value(e1.value, e2.value);
   /* What of two samples is not the same */
   let differences = (s1: Sample.t, s2: Sample.t): list(string) =>
     List.filter_map(
       [
+        ("origin", Sample.equal_origin(s1.origin, s2.origin)),
         ("calls", List.equal(equal_call, s1.call_stack, s2.call_stack)),
         ("value", equal_exp(s1.value, s2.value)),
         ("argument", Option.equal(equal_value, s1.args, s2.args)),

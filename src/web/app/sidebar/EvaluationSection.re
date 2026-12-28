@@ -39,12 +39,12 @@ let columns: list(PerfFormat.column(EvalMetrics.record)) = [
   },
   {
     label: "eval",
-    tooltip: "The worker's own time inside the evaluator for this batch, as reported back in the result. The gap to round-trip is queue + result serialization + transfer.",
+    tooltip: "The worker's own time inside the evaluator for this batch, as reported back in the result. The gap to round-trip is queue + parsing and type checking in the worker + result serialization + transfer.",
     cell: r => PerfFormat.heat_cell(r.eval),
   },
   {
     label: "round-trip",
-    tooltip: "Wall-clock from posting the request to receiving its result: worker queue + evaluation + result serialization + transfer. This is the latency the user feels.",
+    tooltip: "Wall-clock from posting the request to receiving its result: worker queue + parsing and type checking + evaluation + result serialization + transfer. This is the latency the user feels.",
     cell: r => PerfFormat.total_cell(r.latency),
   },
   {

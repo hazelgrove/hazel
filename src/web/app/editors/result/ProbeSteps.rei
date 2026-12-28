@@ -11,9 +11,6 @@ type t = {
   stepper: StepperView.Model.t,
   dirty: bool,
 };
-let targets:
-  (option(Language.Sample.span_ref), Language.Sample.targets) =>
-  Language.Sample.targets;
 let closed_exp:
   (
     ~info_map: Language.Statics.Map.t,

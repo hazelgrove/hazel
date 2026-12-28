@@ -571,6 +571,21 @@ let labeled = (name: LabeledTuple.label, v: 'e): t('e) =>
     v,
   );
 
+/* An unwritten label and its equals sign belong to the entry. Two
+   elaborations of the same program must give them the same ids. */
+let inferred = (name, v) => {
+  let owner = IdTagged.rep_id(v);
+  Grammar.Labeled(
+    IdTagged.IdTag.mk_internal([Util.Id.derive(~salt="inferred-eq", owner)]),
+    IdTagged.derived(
+      ~salt="inferred-label",
+      owner,
+      Grammar.Label(name): TermBase.label_term,
+    ),
+    v,
+  );
+};
+
 let find = (name: LabeledTuple.label, entries: list(t('e))): option('e) =>
   LabeledTuple.find_label(get_label, entries, name) |> Option.map(~f=value);
 
@@ -620,9 +635,10 @@ let unlabeled_value = (entry: t('e)): option('e) =>
 
 /* Inference may label a plain entry, but never overwrites a written label,
    including a hole or an explicit non-label. */
-let with_inferred_label = (name, entry: t('e)): t('e) =>
+let with_inferred_label =
+    (name, entry: t(IdTagged.t('e))): t(IdTagged.t('e)) =>
   switch (entry) {
-  | Unlabeled(v) => labeled(name, v)
+  | Unlabeled(v) => inferred(name, v)
   | Labeled(_) => entry
   };
 
