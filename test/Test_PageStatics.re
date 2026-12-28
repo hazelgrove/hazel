@@ -215,6 +215,36 @@ let shown = (model: Code.Model.t) => {
   );
 };
 
+/* A deferred check keeps exactly the old rows still in this editor
+   outside the changed pieces. A late reply has no such permission. */
+let retained_rows = (~syntax, ~previous, st: CachedStatics.t) =>
+  switch (st.touched) {
+  | None => []
+  | Some(ids) =>
+    panel(~syntax, previous)
+    |> List.filter(~f=id => !CachedStatics.Touched.mem(ids, id))
+  };
+
+/* Compare an explicit negative lookup too when the caret has no term. */
+let same_after_refresh = (~id, arrived, now) => {
+  let answer = (query, st: CachedStatics.t) =>
+    current(st.requested, query(Q.of_cache(st)));
+  let projection = source => Q.projection(source, id);
+  let ty = source => Q.ty_of(id, source);
+  require(
+    "projection after refresh",
+    Option.equal(
+      Exp.fast_equal_with_annotations,
+      answer(projection, arrived),
+      answer(projection, now),
+    ),
+  );
+  require(
+    "type after refresh",
+    Option.equal(Typ.equal, answer(ty, arrived), answer(ty, now)),
+  );
+};
+
 /* A real deferred edit has the old evidence and the new zipper. Changes
    of probe ids can force an immediate check, so also deliver the old
    response explicitly against the new request. */
@@ -250,10 +280,11 @@ let delayed = (~root, previous, z) => {
       && Option.is_some(cursor.checking)
       && List.is_empty(Q.marks(source).errors)
       && List.is_empty(Q.marks(source).warnings)
-      && (
-        Option.is_some(st.touched)
-        || List.is_empty(panel(~syntax=waiting.editor.syntax, st))
-      )
+      && List.equal(
+           Id.equal,
+           retained_rows(~syntax=waiting.editor.syntax, ~previous, st),
+           panel(~syntax=waiting.editor.syntax, st),
+         )
       && Option.is_none(ImpliedHole.at_caret(~root, ~statics=st, z)),
     );
     require(
@@ -284,24 +315,10 @@ let delayed = (~root, previous, z) => {
       Printer.of_segment(now.editor.syntax.segment),
     );
   };
-  Option.iter(
-    Indicated.site(z),
-    ~f=id => {
-      let at = (model: Code.Model.t) => Q.of_cache(model.statics);
-      let projected = m => Q.optional(Q.projection(at(m), id));
-      require(
-        "projection after refresh",
-        Option.equal(Exp.fast_equal, projected(arrived), projected(now)),
-      );
-      require(
-        "type after refresh",
-        Option.equal(
-          Typ.equal,
-          Q.optional(Q.ty_of(id, at(arrived))),
-          Q.optional(Q.ty_of(id, at(now))),
-        ),
-      );
-    },
+  same_after_refresh(
+    ~id=Option.value_or_thunk(Indicated.site(z), ~default=Id.mk),
+    arrived.statics,
+    now.statics,
   );
   now.statics;
 };
