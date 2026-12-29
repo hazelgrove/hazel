@@ -681,6 +681,17 @@ let tests = (
       ["b", "a", "c"],
       [2, 1, 3],
     ),
+    /* #3057. The "reordered tuple" family in bench/scaling checks the cost. */
+    test_case(
+      "2,000 labels in reverse order followed by an unlabeled entry",
+      `Quick,
+      () => {
+        let names = List.init(2000, ~f=i => "l" ++ Int.to_string(i));
+        let places = List.rev(names) @ [""];
+        let entries = List.map(names @ [""], ~f=l => (l, l));
+        check(list(string), "order", places, arrange(places, entries));
+      },
+    ),
     test_arrange(
       "Partial labels get reordered",
       ["a", "b", "c"],
