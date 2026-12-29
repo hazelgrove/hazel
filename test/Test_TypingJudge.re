@@ -1714,6 +1714,15 @@ let forms_inside_brackets =
         [Order.Typed, Pasted],
         ~f=entry => {
           let enter = text => Order.enter(entry, Zipper.init(), text);
+          /* Splitting a name puts a space into the operator hole.
+             All must see the same split that was used for execution. */
+          check(
+            Order.perform(
+              Order.move_to(17, enter("module A:T {let xy} in 1")),
+              Insert(" "),
+            ),
+            "module A:T = {let x = y} in 1",
+          );
           check(enter("type{let"), "type {let = } = in");
           check(enter("type{module M"), "type {module M = } = in");
           check(

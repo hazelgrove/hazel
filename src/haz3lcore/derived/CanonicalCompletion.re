@@ -514,16 +514,17 @@ let clippable_sort = (s: Sort.t): bool =>
  * Multiple legal junctions mean the deletion site is ambiguous
  * (`let x y 1 in`) — fall back to the stable everything-left
  * completion rather than guess. */
-let middle_split_plan =
-    (~completed, t: Tile.t)
-    : option(
-        (
-          int,
-          Segment.t,
-          Segment.t,
-          option(Language.IdTagged.IdTag.shard_prefix),
-        ),
-      ) => {
+type middle_plan =
+  option(
+    (
+      int,
+      Segment.t,
+      Segment.t,
+      option(Language.IdTagged.IdTag.shard_prefix),
+    ),
+  );
+
+let middle_split_plan = (~completed, t: Tile.t): middle_plan => {
   let lo = Tile.l_shard(t);
   let hi = Tile.r_shard(t);
   /* lo/hi are always present, so interior = all missing within (lo, hi) */
@@ -593,7 +594,7 @@ let middle_split_plan =
  * original left shard; newly created slots get a convex grout (a hole),
  * so `let x in 2` completes to `let x = ? in 2`. Grout ids derive
  * deterministically from the tile id. */
-let complete_middle_shards = (~completed, t: Tile.t): Tile.t => {
+let complete_middle_shards = (~plan, t: Tile.t): Tile.t => {
   let lo = Tile.l_shard(t);
   let hi = Tile.r_shard(t);
   if (List.length(t.shards) == hi - lo + 1) {
@@ -608,7 +609,6 @@ let complete_middle_shards = (~completed, t: Tile.t): Tile.t => {
         };
       go(0, t.shards);
     };
-    let plan = middle_split_plan(~completed, t);
     let slot_id = ref(t.id);
     let children =
       List.init(
@@ -1178,12 +1178,11 @@ let leading_insertions =
  * last piece of the child content preceding the gap (`let x in` shows
  * the pending = after the x). */
 let middle_insertions =
-    (~completed, incomplete: list(Tile.t)): list(insertion) =>
+    (~plan: middle_plan, incomplete: list(Tile.t)): list(insertion) =>
   incomplete
   |> List.concat_map(~f=(t: Tile.t) => {
        let lo = Tile.l_shard(t);
        let hi = Tile.r_shard(t);
-       let plan = middle_split_plan(~completed, t);
        let interior =
          Tile.missing_shard_indices(t)
          |> List.filter(~f=i => lo < i && i < hi);
@@ -2256,7 +2255,7 @@ let rec complete_segment =
         };
       go(0, subseg);
     };
-    let evidence_rank = (subseg, incomplete, t: Tile.t): int => {
+    let evidence_rank = (subseg, incomplete, t: Tile.t, plan): int => {
       let trailing =
         switch (index_of(subseg, t), Tile.right_missing_shards(t)) {
         | (Some(pos), [sh, ..._]) =>
@@ -2279,22 +2278,26 @@ let rec complete_segment =
             }
           : 2;
       let middle =
-        switch (middle_split_plan(~completed, t)) {
+        switch (plan) {
         | Some((_, _, _, Some(_))) => 0
         | Some(_) => 1
         | None => 2
         };
       min(trailing, min(leading, middle));
     };
-    let choose = (subseg, incomplete): option(Tile.t) =>
+    /* Settle a proposed split once. Ranking, display, the completed
+       child and any absorbed prefix all use the same plan. */
+    let plan = t => (t, middle_split_plan(~completed, t));
+    let choose = (subseg, incomplete) =>
       incomplete
-      |> List.map(~f=(t: Tile.t) =>
+      |> List.map(~f=t => {
+           let (_, middle) as candidate = plan(t);
            (
-             evidence_rank(subseg, incomplete, t),
+             evidence_rank(subseg, incomplete, t, middle),
              index_of(subseg, t) |> Option.value(~default=0),
-             t,
-           )
-         )
+             candidate,
+           );
+         })
       /* Core's min_elt keeps the first element on a tie, matching the
          earlier fold; don't swap in something that doesn't. */
       |> List.min_elt(~compare=((r1, p1, _), (r2, p2, _)) =>
@@ -2320,19 +2323,18 @@ let rec complete_segment =
            let content_follows =
              List.filteri(~f=(qi, _) => qi > pi, partitioned)
              |> List.exists(~f=((sg, _, _)) => has_content(sg));
-           let chosen =
+           let choice =
              switch (only_tile) {
              | Some(id) =>
-               incomplete
-               |> List.filter(~f=(t: Tile.t) => Id.equal(t.id, id))
+               List.find(incomplete, ~f=(t: Tile.t) => Id.equal(t.id, id))
+               |> Option.map(~f=plan)
              | None =>
-               !List.is_empty(wraps)
-                 ? [] : choose(subseg, incomplete) |> Option.to_list
+               List.is_empty(wraps) ? choose(subseg, incomplete) : None
              };
-           let chosen_id =
-             switch (chosen) {
-             | [t] => Some(t.id)
-             | _ => None
+           let (chosen, chosen_id, middle) =
+             switch (choice) {
+             | Some((t, plan)) => ([t], Some(t.id), plan)
+             | None => ([], None, None)
              };
            let wrap_ins =
              wraps
@@ -2375,7 +2377,7 @@ let rec complete_segment =
                  ? []
                  : leading_insertions(subseg, ~only=chosen_id, incomplete)
              )
-             @ middle_insertions(~completed, chosen)
+             @ middle_insertions(~plan=middle, chosen)
              @ wrap_ins;
            /* aggregate-append viz anchor: the partition's last piece (the
               linebreak or its indentation for blank-line partitions) */
@@ -2396,7 +2398,7 @@ let rec complete_segment =
                       when
                         !Tile.is_complete(t)
                         && Option.equal(Id.equal, chosen_id, Some(t.id)) =>
-                    Piece.Tile(complete_middle_shards(~completed, t))
+                    Piece.Tile(complete_middle_shards(~plan=middle, t))
                   | pc => pc
                   }
                 );
@@ -2412,6 +2414,11 @@ let rec complete_segment =
                subseg,
                chosen,
              );
+           let abs =
+             switch (chosen_id, middle) {
+             | (Some(id), Some((_, _, _, Some(sp)))) => [(id, sp), ...abs]
+             | _ => abs
+             };
            (subseg, trail_ins @ static_ins, opener_abs @ abs, chosen);
          });
     let insertions =
@@ -2432,19 +2439,8 @@ let rec complete_segment =
         chosen_all,
       )
       @ wrap_records;
-    /* Prefix absorptions: trailing witnesses from placement, middle
-       witnesses re-derived from the (pure, deterministic) split plan */
     let absorbed =
-      List.concat_map(~f=((_, _, ab, _)) => ab, completed_parts)
-      @ List.filter_map(
-          ~f=
-            (t: Tile.t) =>
-              switch (middle_split_plan(~completed, t)) {
-              | Some((_, _, _, Some(sp))) => Some((t.id, sp))
-              | _ => None
-              },
-          chosen_all,
-        );
+      List.concat_map(~f=((_, _, ab, _)) => ab, completed_parts);
     let shard_records =
       shard_records
       |> List.map(~f=(r: shard_record) =>
@@ -2773,9 +2769,6 @@ let complete_segment_deep =
 /* Materialization: the virtual reading, committed. ALL = the joint
    result verbatim; ONE = a single pass pinned to the given tile.
    None when the obligation could not be discharged. */
-let materialize_all = (~sort: Sort.t, seg: Segment.t): Segment.t =>
-  complete_segment_deep(~sort, seg).completed_seg;
-
 let materialize_one =
     (~sort: Sort.t, seg: Segment.t, id: Id.t): option(Segment.t) => {
   let is_obligation =
@@ -3041,34 +3034,75 @@ let derive_insertions =
 
 /* === Integration Points === */
 
-/* The completion of a program that stays as it is. The spaces that its holes
-   owe (Grout.t) are not in it yet, so a hole that the completion does without
-   does not give them back here, as it does when the completion is committed
-   (materialize_all, materialize_one). */
-let complete_virtually = (seg: Segment.t): completion_result =>
-  complete_segment_deep(~sort=Sort.Exp, Segment.without_owed_spaces(seg));
-
-let for_make_term = complete_virtually;
-
-let for_editor = (seg: Segment.t): completion_result => {
-  let result = complete_virtually(seg);
-  {
-    ...result,
-    insertions:
-      derive_insertions(
-        ~original=seg,
-        ~records=result.shard_records,
-        result.completed_seg,
+/* Plan with the spaces the user typed. They can keep two words apart,
+   as when splitting `xy` with a space in `module A:T {let xy} in 1`.
+   A hole gives its spaces back when it disappears on commit. In the
+   virtual program they are still held by the hole, so leave those new
+   spaces out of the view, without planning a different completion. */
+let virtual_segment = (source, landed) =>
+  if (Segment.exists_deep(
+        source,
+        ~f=
+          fun
+          | Piece.Grout(g) => g.spaces > 0
+          | _ => false,
+      )) {
+    let original =
+      Hash_set.of_list((module Id.Key), Segment.IDs.all(source));
+    Segment.map_deep(
+      List.filter(
+        ~f=
+          fun
+          | Piece.Secondary(w) => Hash_set.mem(original, w.id)
+          | _ => true,
       ),
+      landed,
+    )
+    |> Segment.without_owed_spaces;
+  } else {
+    landed;
   };
-};
 
-/* Rendered per frame by every completion-aware decoration (quiver
-   chips, arm curtailing) and by tab dispatch — memoized on the
-   segment so one edit-state completes once. */
-let for_editor =
+/* The semantic reading, the decoration queries and All share one plan
+   per source. Only the view needs the positions of the chips. */
+let plan =
   Core.Memo.general(
     ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=64,
-    for_editor,
+    seg => {
+      let result = complete_segment_deep(~sort=Sort.Exp, seg);
+      let visible = {
+        ...result,
+        completed_seg: virtual_segment(seg, result.completed_seg),
+      };
+      let editor =
+        lazy({
+          ...visible,
+          insertions:
+            derive_insertions(
+              ~original=seg,
+              ~records=result.shard_records,
+              visible.completed_seg,
+            ),
+        });
+      (result.completed_seg, visible, editor);
+    },
   );
+
+let for_make_term = seg => {
+  let (_, visible, _) = plan(seg);
+  visible;
+};
+
+let for_editor = seg => {
+  let (_, _, editor) = plan(seg);
+  Lazy.force(editor);
+};
+
+let materialize_all = (~sort: Sort.t, seg: Segment.t): Segment.t =>
+  if (Sort.equal(sort, Exp)) {
+    let (landed, _, _) = plan(seg);
+    landed;
+  } else {
+    complete_segment_deep(~sort, seg).completed_seg;
+  };
