@@ -443,7 +443,7 @@ let fragments = [
    every projector on it takes. */
 let projector_fragments =
   fragments
-  @ ["::", "-.", "+.", "*.", "<."]
+  @ ["::", "-.", "+.", "*.", "<.", "^slider "]
   @ ["^^probe(1)", "^^statics(1)", "^^slider(3)", "^^fold(1)"];
 
 let slide_slice = (~max_lines) => {
@@ -1505,6 +1505,38 @@ let select_across_pastes =
     )
   );
 
+/* A result can hold a form that nobody finished, whose operand is missing. */
+let unfinished_result =
+  Alcotest.test_case("a result that ends in an unfinished form", `Quick, () =>
+    List.iter(
+      ["} in let [= {let]", "} let [s = {let]", "+} in let c[s = { let] x"],
+      ~f=text => {
+        let has_result = ref(false);
+        run(
+          ~evaluate=evaluate_scratch,
+          ~attempt=_ => (),
+          ~observe=
+            (_, _, _, m) => {
+              view_page(m);
+              has_result := Option.is_some(shown_result(m));
+            },
+          [Edit(Paste(text))],
+        );
+        Alcotest.(check(bool))(text, true, has_result^);
+      },
+    )
+  );
+
+/* Each use of a livelit starts from the same default model. */
+let two_livelits =
+  Alcotest.test_case("type one livelit twice", `Quick, () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=(_, _, _, m) => view_page(m),
+      type_keys("^slider + ^slider "),
+    )
+  );
+
 /* The paste both expands a livelit and opens a comment after it.
    The inner offset belongs to the comment. */
 let livelit_comment =
@@ -1569,6 +1601,8 @@ let tests = (
     shown_twice,
     recut_caret,
     livelit_comment,
+    two_livelits,
+    unfinished_result,
     ...law(
          ~quick=2,
          ~parts=20,

@@ -6395,6 +6395,11 @@ let finish =
   };
 };
 
+/* Printed as text, an unfinished term has no holes that nobody wrote (finish).
+   An editor needs one wherever an operand is missing: Skel.mk fails without. */
+let with_operand_holes: Segment.t => Segment.t =
+  heeding_grout(Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave())));
+
 /* No id may stand twice in a displayed segment. Segment.reassemble (run by
    PrettySegment.format during drawer layout, and by editor init on result
    views) groups tile pieces BY ID, and duplicated complete tiles make it die
