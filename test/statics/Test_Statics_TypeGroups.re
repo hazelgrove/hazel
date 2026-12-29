@@ -443,6 +443,28 @@ let examples = {
     ),
     loop("One mark for two aliases", "{ type A = B; type B = A }"),
     loop(
+      "A circle through a changing argument",
+      "{ type A(a) = B([a]); type B(b) = A(b) }",
+    ),
+    test("The diagnostic names the type being defined", () =>
+      error_says(
+        "type S = {type A = [B]; type nonrec B = (Int,A)} in 1",
+        "entry B depends on itself",
+      )
+    ),
+    test("Two independent circles each get a mark", () => {
+      let source = "{ type A = B; type C = D; type B = A; type D = C }";
+      let errors = Haz3lcore.ErrorPrint.all(statics(parse_exp(source)));
+      Alcotest.(check(int))(source, 2, List.length(errors));
+      List.iter(errors, ~f=message =>
+        Alcotest.(check(bool))(
+          message,
+          true,
+          String.is_substring(message, ~substring="depends on itself"),
+        )
+      );
+    }),
+    loop(
       "One mark in a signature",
       "type S = { type A = B; type B = C; type C = A } in ()",
     ),

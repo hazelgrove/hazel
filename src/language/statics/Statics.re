@@ -7989,7 +7989,11 @@ and type_decl_to_info_map =
       );
     let m =
       decl.circle
-        ? append_mark_typ(m, decl.def, [TypEntryDependsOnItself(decl.def)])
+        ? append_mark_typ(
+            m,
+            decl.def,
+            [TypEntryDependsOnItself(Typ.temp(Var(decl.written)))],
+          )
           |> Option.value(~default=m)
         : m;
     (
