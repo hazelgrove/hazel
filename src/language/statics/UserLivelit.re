@@ -68,20 +68,35 @@ module F = IdTagged.FreshGrammar;
 let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
   open OptUtil.Syntax;
   let+ items = Exp.module_items(Exp.strip_wrappers(def));
-  let type_items =
+  let rec type_items = items =>
     List.filter_map(items, ~f=(item: Mod.t) =>
       switch (item.term) {
       | ModType(tp, ty) => Some(F.Sig.sig_type(tp, ty))
+      /* A path such as N.T must resolve in the same module scope
+         as it does in the definition. Respect an explicit signature. */
+      | ModuleMod(mp, body) =>
+        switch (mp.term) {
+        | Asc(_) => Some(F.Sig.sig_module(mp))
+        | Var(_) =>
+          Option.map(Exp.module_items(Exp.strip_wrappers(body)), ~f=nested =>
+            F.Sig.sig_module(
+              F.MPat.asc(mp, F.Typ.sig_(type_items(nested))),
+            )
+          )
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) => None
+        }
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
       | ModLet(_)
       | ModExp(_)
-      | ModuleMod(_)
       | ModRenamed(_)
       | ModVal(_) => None
       }
     );
+  let type_items = type_items(items);
   let declared =
     Sig.declarations(type_items)
     |> List.filter_map(~f=((item, declares)) =>

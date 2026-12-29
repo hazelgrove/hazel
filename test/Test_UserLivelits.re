@@ -218,8 +218,8 @@ let evaluation_cases = [
 let all_statics_cases = statics_cases @ not_module @ misplaced_binders;
 
 /* The fixture is a single let with a use as its entire body. */
-let fixture = () => {
-  let term = AtOnce.exp(def("^dbl(3)"));
+let fixture = (~source=def("^dbl(3)"), ()) => {
+  let term = AtOnce.exp(source);
   switch (term.term) {
   | Let(_, definition, body) => (
       term,
@@ -228,6 +228,51 @@ let fixture = () => {
     )
   | _ => fail("expected the fixture to bind a livelit")
   };
+};
+
+let check_dependency = (id, map) => {
+  open Language;
+  let use = Statics.Map.lookup_exp(id, map) |> Option.value_exn;
+  check(
+    bool,
+    "stable use id",
+    true,
+    Util.Id.equal(id, Exp.rep_id(use.elab_term)),
+  );
+  check(
+    bool,
+    "reads the definition",
+    true,
+    CoCtx.has_any(use.co_ctx, ["^dbl"]),
+  );
+};
+
+let run_probe = (~prev=Language.IncrEval.empty, id, term) => {
+  open Language;
+  open Test_Evaluator_Prelude;
+  let probes: probes = {
+    all: false,
+    own: [id],
+  };
+
+  let (map, elab) = statics_with_probes(probes, term);
+  check_dependency(id, map);
+  let (answer, state) =
+    Evaluator.evaluate(
+      ~prev,
+      ~eval_info=eval_info_with_probes(probes, term, map),
+      ~env=Builtins.env_init,
+      elab,
+    );
+  let samples =
+    Sample.Map.lookup(id, state.probes) |> Option.value(~default=[]);
+  check(
+    list(dhexp_typ),
+    "sample at use",
+    [answer],
+    List.map(samples, ~f=(s: Sample.t) => s.value),
+  );
+  (answer, state.incr_eval);
 };
 
 /* Change only the definition. Disjoint ranges let replace_int_lit
@@ -253,38 +298,9 @@ let edit_laws = {
                 ),
               Printf.sprintf("^dbl(%d)", model),
             );
-          let term = AtOnce.exp(source);
-          let id =
-            switch (term.term) {
-            | Let(_, _, use) => Exp.rep_id(use)
-            | _ => fail(source)
-            };
-          let probes: probes = {
-            all: false,
-            own: [id],
-          };
+          let (term, _, id) = fixture(~source, ());
           let run = (~prev=IncrEval.empty, term, factor) => {
-            let (map, elab) = statics_with_probes(probes, term);
-            let use = Statics.Map.lookup_exp(id, map) |> Option.value_exn;
-            check(
-              bool,
-              "stable use id",
-              true,
-              Util.Id.equal(id, Exp.rep_id(use.elab_term)),
-            );
-            check(
-              bool,
-              "reads the definition",
-              true,
-              CoCtx.has_any(use.co_ctx, ["^dbl"]),
-            );
-            let (answer, state) =
-              Evaluator.evaluate(
-                ~prev,
-                ~eval_info=eval_info_with_probes(probes, term, map),
-                ~env=Builtins.env_init,
-                elab,
-              );
+            let (answer, cache) = run_probe(~prev, id, term);
             let expected = multiply ? model * factor : model + factor;
             check(
               dhexp_typ,
@@ -292,16 +308,7 @@ let edit_laws = {
               parse_exp(Int.to_string(expected)),
               answer,
             );
-            let samples =
-              Sample.Map.lookup(id, state.probes)
-              |> Option.value(~default=[]);
-            check(
-              list(dhexp_typ),
-              "sample at use",
-              [answer],
-              List.map(samples, ~f=(s: Sample.t) => s.value),
-            );
-            (answer, state.incr_eval);
+            (answer, cache);
           };
           let (_, initial) = run(term, 100 + before);
           check(bool, "nonempty cache", false, IncrEval.is_empty(initial));
@@ -456,29 +463,7 @@ let tests = (
         open Language;
         open Test_Evaluator_Prelude;
         let (term, _, id) = fixture();
-        let probes: probes = {
-          all: false,
-          own: [id],
-        };
-        let run = (~prev=IncrEval.empty, e) => {
-          let (map, elab) = statics_with_probes(probes, e);
-          let (result, state) =
-            Evaluator.evaluate(
-              ~prev,
-              ~eval_info=eval_info_with_probes(probes, e, map),
-              ~env=Builtins.env_init,
-              elab,
-            );
-          let samples =
-            Sample.Map.lookup(id, state.probes) |> Option.value(~default=[]);
-          check(
-            list(dhexp_typ),
-            "sample at use",
-            [result],
-            List.map(samples, ~f=(s: Sample.t) => s.value),
-          );
-          (result, state.incr_eval);
-        };
+        let run = (~prev=IncrEval.empty, term) => run_probe(~prev, id, term);
         let (first, prev) = run(term);
         check(dhexp_typ, "before", parse_exp("6"), first);
         let edited =
@@ -501,19 +486,7 @@ let tests = (
         let (term, _, id) = fixture();
         let (m, _) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-        let use = Statics.Map.lookup_exp(id, m) |> Option.value_exn;
-        check(
-          bool,
-          "id of use",
-          true,
-          Util.Id.equal(id, Exp.rep_id(use.elab_term)),
-        );
-        check(
-          bool,
-          "definition dependency",
-          true,
-          CoCtx.has_any(use.co_ctx, ["^dbl"]),
-        );
+        check_dependency(id, m);
       },
     ),
     test_case(
@@ -527,6 +500,28 @@ let tests = (
         let signature = UserLivelit.signature(ctx, definition);
         let entry = () => UserLivelit.entry(ctx, ~name="dbl", ~id, signature);
         check(int, "same binding", 0, Poly.compare(entry(), entry()));
+      },
+    ),
+  ]
+  @ [
+    test_case(
+      "Model refers to the definition's own module",
+      `Quick,
+      () => {
+        let types = "module N = { type T = Int }; type Model = N.T; type Action = Int; type Expansion = Int;";
+        let local = def(~types);
+        let bad =
+          def(~types, ~expand="let expand = fun m -> m ++ m", "^dbl(3)");
+        check(bool, bad, false, List.is_empty(errors(bad)));
+        List.iter(
+          ["", "module N = { type T = String } in "],
+          ~f=prefix => {
+            let valid = prefix ++ local("^dbl(3)");
+            check(list(string), valid, [], errors(valid));
+            let invalid = prefix ++ local({|^dbl("x")|});
+            check(bool, invalid, false, List.is_empty(errors(invalid)));
+          },
+        );
       },
     ),
   ]
