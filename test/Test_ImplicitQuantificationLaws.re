@@ -1804,8 +1804,8 @@ let leads_to_its_name =
   };
 };
 
-/* Two different variables never look alike in types that are shown together,
-   but for those that types bind themselves: each type is read by itself. */
+/* Two variables of the same sort never look alike in types shown
+   together, apart from those bound in the types themselves. */
 let look_apart = (a: shown_use, b: shown_use): bool =>
   switch (a.bound_by, b.bound_by) {
   | (Poly | Inside(_), _)
@@ -1904,12 +1904,21 @@ let shows_its_variables = (text: string): bool => {
   List.for_all(
     shown_by_scope(map),
     ~f=((ctx, tys)) => {
-      /* One of each look, to compare the others with. */
-      let looks = Hashtbl.create((module String));
-      let first_alike = use =>
+      /* A type a and the module at the start of a.T can both be read
+         as written. Compare names within their own namespace. */
+      let types = Hashtbl.create((module String));
+      let modules = Hashtbl.create((module String));
+      let first_alike = use => {
+        let looks =
+          switch (Ctx.newest_tvar_or_var(ctx, use.shown.var)) {
+          | Some(`Var(_)) => modules
+          | Some(`TVar(_))
+          | None => types
+          };
         Hashtbl.find_or_add(looks, text_of_var(use.shown), ~default=() =>
           use
         );
+      };
       List.for_all(
         uses_in(ctx, tys),
         ~f=use => {
@@ -2057,6 +2066,7 @@ let tests = (
             "type P = poly a -> a -> Int in let f : P = fun x -> let g : P = fun y -> type a = Bool in let z = (x, y) in 1 in 1 in f",
             /* One that the type binds itself, and that has a place. */
             "let x : rec t -> [t] = ? in x",
+            "let f : a -> a = module a = {type T=Int} in let y : a.T=1 in fun x -> x in f",
             "type T = + C(Int) in C(1)",
           ],
           ~f=text =>
