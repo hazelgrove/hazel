@@ -105,9 +105,11 @@ let show: Exp.t => string;
 /* Whether an expression anywhere in the program has this form. */
 let has: (Exp.term => bool, Exp.t) => bool;
 
-/* Whether a `case` without rules is in it, or a test, for the aims of laws */
+/* Forms relevant to the coverage of laws. */
+let has_quotation: Exp.t => bool;
 let has_empty_case: Exp.t => bool;
 let has_test: Exp.t => bool;
+let has_module: Exp.t => bool;
 
 /* For other generators */
 let pick: list('a) => QCheck.Gen.t('a);

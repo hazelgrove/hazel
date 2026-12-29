@@ -111,7 +111,7 @@ let show_action = (a: Action.t) =>
    the quiver is a forecast of a heuristic completion and Tab is an
    edit, so the rest of the forecast may re-derive. Left as a KNOWN
    HOLE (andrew, 2026-09-03). What a 60-state × every-caret sweep
-   found (17 strict violations), three separate causes:
+   found (17 strict violations), two separate causes:
    - stranded-closer pairing (9): with two or more stranded closers,
      completing one changes which span another closer's opener wraps
      (`?) x ⏎ a) ?` -> `(?) x ⏎ (a) ?`, but after the first opener
@@ -120,16 +120,8 @@ let show_action = (a: Action.t) =>
    - hole-only differences (8): the engine synthesizes a hole inside
      an empty pair (`[?]`) where typing the closer yields the empty
      literal (`[]`). Cosmetic.
-   - completion-time re-indent × child-relative indentation (the
-     `[ ( ⏎ i¦` pin): typing `]` closes the list, auto re-indent
-     moves `i` in two spaces, and inside the list's child the
-     partition heuristic counts the `(`'s indent from the child's
-     start (1), not its screen column (2), so the indented `i` now
-     reads as the paren's continuation: `[ (?) ⏎ i?]` becomes
-     `[ ( ⏎ i)]`. Holds with re-indent off. Candidate fix: compare
-     screen columns in nested partitions (untested).
-   The pins below keep the first and third visible; when either
-   changes, flip the pin. */
+   The first pin below tracks stranded closers. The re-indent pin
+   now requires the flush sibling to stay outside the unfinished paren. */
 let unfaithful = (~strict=false, z: Zipper.t): option(string) =>
   switch (CompletionQuery.tab_action(z)) {
   | None => None
@@ -389,8 +381,7 @@ let curated = [
       );
     },
   ),
-  /* KNOWN HOLE pins (see unfaithful): these assert the re-planning
-     is still present so a change surfaces here */
+  /* The stranded-closer example still changes the plan. */
   test_case("KNOWN HOLE: stranded-closer pairing re-plans", `Quick, () =>
     check(
       bool,
@@ -402,17 +393,19 @@ let curated = [
     )
   ),
   test_case(
-    "KNOWN HOLE: re-indent after closing the list re-plans the paren",
+    "closing the list keeps the flush sibling outside the paren",
     `Quick,
-    () =>
-    check(
-      bool,
-      "strict sweep still finds it",
-      true,
-      type_string(dedent(type_string(Zipper.init(), " [ (\n")), "i")
-      |> positions
-      |> List.exists(~f=z => unfaithful(~strict=true, z) != None),
-    )
+    () => {
+      let z =
+        type_string(dedent(type_string(Zipper.init(), " [ (\n")), "i");
+      check(option(string), "list closer", Some("]"), tab_head(z));
+      check(
+        list(string),
+        "same completion at every caret",
+        [],
+        positions(z) |> List.filter_map(~f=unfaithful(~strict=true)),
+      );
+    },
   ),
   /* coalescing geometry (fuzz-found): the merged bubble is drawn at
      the owned member's pin, not the group's leftmost — overlap must

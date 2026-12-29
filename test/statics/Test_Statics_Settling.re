@@ -1076,13 +1076,13 @@ let tests = (
       "When an outer ? binder cannot absorb the expected binder, a nested polymorphic type is marked whole",
       "let f : poly a -> poly b -> (a, Int) = (? : poly ? -> poly a -> (?, a)) in f",
       ~on="poly ? -> poly a -> (?, a)",
-      "Expecting type poly a -> (poly b -> (a, Int)) but got inconsistent type poly ? -> (poly a -> (?, a))",
+      "Expecting type poly a -> poly b -> (a, Int) but got inconsistent type poly ? -> poly a -> (?, a)",
     ),
     one_mark_on_typ(
       "Compound misfit under an outer ? binder with used expected binder stays in written scope",
       "let f : poly a -> poly b -> (a, Int) = (? : poly ? -> poly a -> (?, [a])) in f",
       ~on="poly ? -> poly a -> (?, [a])",
-      "Expecting type poly a -> (poly b -> (a, Int)) but got inconsistent type poly ? -> (poly a -> (?, [a]))",
+      "Expecting type poly a -> poly b -> (a, Int) but got inconsistent type poly ? -> poly a -> (?, [a])",
     ),
     one_mark_on_typ(
       "Compound misfit under an outer ? binder with unused expected binder keeps inner written binder name",
@@ -1094,32 +1094,32 @@ let tests = (
       "Compound misfit under a recursive ? binder with used expected binder stays in written scope",
       "let x : rec a -> rec b -> (a, Int) = (? : rec ? -> rec a -> (?, [a])) in x",
       ~on="rec ? -> rec a -> (?, [a])",
-      "Expecting type rec a -> (rec b -> (a, Int)) but got inconsistent type rec ? -> (rec a -> (?, [a]))",
+      "Expecting type rec a -> rec b -> (a, Int) but got inconsistent type rec ? -> rec a -> (?, [a])",
     ),
     one_mark_on_typ(
       "Nested polymorphic misfit inside a tuple marks the inner poly rather than the root tuple",
       "let f : (Int, poly a -> poly b -> (a, Int)) = (? : (Int, poly ? -> poly a -> (?, a))) in f",
       ~on="poly ? -> poly a -> (?, a)",
-      "Expecting type poly a -> (poly b -> (a, Int)) but got inconsistent type poly ? -> (poly a -> (?, a))",
+      "Expecting type poly a -> poly b -> (a, Int) but got inconsistent type poly ? -> poly a -> (?, a)",
     ),
     one_mark_on_typ(
       "An inner written binder does not capture an outer expected binder under a ? binder",
       "let f : poly a -> poly b -> (Int, a) = (? : poly ? -> poly a -> (Int, String)) in f",
       ~on="poly ? -> poly a -> (Int, String)",
-      "Expecting type poly a -> (poly b -> (Int, a)) but got inconsistent type poly ? -> (poly a -> (Int, String))",
+      "Expecting type poly a -> poly b -> (Int, a) but got inconsistent type poly ? -> poly a -> (Int, String)",
     ),
     one_mark_on_typ(
       "Compound misfit with an inner written binder matching an outer expected binder is marked whole",
       "let f : poly a -> poly b -> (Int, (a, Bool)) = (? : poly ? -> poly a -> (Int, (a, String))) in f",
       ~on="poly ? -> poly a -> (Int, (a, String))",
-      "Expecting type poly a -> (poly b -> (Int, (a, Bool))) but got inconsistent type poly ? -> (poly a -> (Int, (a, String)))",
+      "Expecting type poly a -> poly b -> (Int, (a, Bool)) but got inconsistent type poly ? -> poly a -> (Int, (a, String))",
     ),
     marks_by_sort(
       "An expected inner base-type binder under a ? binder does not rename the written binder to a base type",
       "let f : poly a -> poly Int -> (a, Int) = (? : poly ? -> poly a -> (?, [a])) in f",
       [
         "TPat: Can't shadow type Int",
-        "Typ: Expecting type poly a -> (poly Int -> (a, Int)) but got inconsistent type poly ? -> (poly a -> (?, [a]))",
+        "Typ: Expecting type poly a -> poly Int -> (a, Int) but got inconsistent type poly ? -> poly a -> (?, [a])",
       ],
     ),
     marks_by_sort(
@@ -1127,7 +1127,7 @@ let tests = (
       "let f : poly a -> poly Int -> (a, (Int, Bool)) = (? : poly ? -> poly a -> (?, (a, String))) in f",
       [
         "TPat: Can't shadow type Int",
-        "Typ: Expecting type poly a -> (poly Int -> (a, (Int, Bool))) but got inconsistent type poly ? -> (poly a -> (?, (a, String)))",
+        "Typ: Expecting type poly a -> poly Int -> (a, (Int, Bool)) but got inconsistent type poly ? -> poly a -> (?, (a, String))",
       ],
     ),
     marks_by_sort(
@@ -1135,7 +1135,7 @@ let tests = (
       "let x : (A + B(Int)) = (? : (A + A + B(String))) in x",
       [
         "Typ: Constructor A already used in this sum",
-        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + A+ B(String)",
+        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + A + B(String)",
       ],
     ),
     marks_by_sort(
@@ -1143,7 +1143,7 @@ let tests = (
       "let x : (A + B(Int)) = (? : (A + B(String) + Int)) in x",
       [
         "Typ: Expected a constructor, found type Int",
-        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + B(String)+ Int",
+        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + B(String) + Int",
       ],
     ),
     marks_by_sort(
@@ -2071,7 +2071,7 @@ let tests = (
              "(+ A + B(Int) + C(Int))",
              "(+ A(Int) + B(Int) + C(Int))",
              [
-               "Typ: Expecting type + A + B(Int)+ C(Int) but got inconsistent type + A(Int) + B(Int)+ C(Int)",
+               "Typ: Expecting type + A + B(Int) + C(Int) but got inconsistent type + A(Int) + B(Int) + C(Int)",
              ],
            ),
            (

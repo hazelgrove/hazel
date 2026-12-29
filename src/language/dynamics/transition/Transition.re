@@ -634,6 +634,18 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution => d |> Substitution.in_exp(env)
       };
 
+    /* Expressions inside a malformed label are not evaluated. Close just
+       those expressions where the label occurs. Closing the whole projection
+       could capture names in its receiver, and a closure around a tuple would
+       hide its known fields from Unboxing. */
+    let close_label = (l: Label.t) =>
+      switch (mode, l.term) {
+      | (`Environment, MultiHole(_)) =>
+        Label.map_term(~f_exp=(_, e) => subst_env(env, e), l)
+      /* Stepping already substitutes, and no other label carries code. */
+      | _ => l
+      };
+
     /* Only the stepper displays names. Avoid walking patterns again on
        every call in the live evaluator. */
     let step_vars =
@@ -1359,7 +1371,7 @@ module Transition = (EV: EV_MODE) => {
         });
       };
     | Dot(d1, l) =>
-      let. _ = otherwise(env, d1 => Dot(d1, l) |> rewrap)
+      let. _ = otherwise(env, d1 => Dot(d1, close_label(l)) |> rewrap)
       and. d1' = req_final(req(env), d1 => Dot(d1, l) |> wrap_ctx, d1);
       switch (l.term) {
       | Label(name) =>
@@ -1419,9 +1431,9 @@ module Transition = (EV: EV_MODE) => {
         | DoesNotMatch => Indet
         }
 
+      | MultiHole(_)
       | Invalid(_)
       | EmptyHole
-      | MultiHole(_)
       | ExplicitNonlabel => Indet
       };
     | Tuple(ds) =>
@@ -1431,7 +1443,23 @@ module Transition = (EV: EV_MODE) => {
         && List.length(ds) >= 2
         && List.exists(~f=TupleEntry.is_explicit_nonlabel, ds);
       let. _ =
-        otherwise(env, vs => Tuple(TupleEntry.with_values(ds, vs)) |> rewrap)
+        otherwise(
+          env,
+          vs => {
+            let entries =
+              unknown_label
+                ? List.map(
+                    ds,
+                    ~f=
+                      fun
+                      | Labeled(eq, l, v) =>
+                        Grammar.Labeled(eq, close_label(l), v)
+                      | Unlabeled(_) as entry => entry,
+                  )
+                : ds;
+            Tuple(TupleEntry.with_values(entries, vs)) |> rewrap;
+          },
+        )
       and. vs =
         req_all_final_entries(
           req(env),
