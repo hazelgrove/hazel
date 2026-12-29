@@ -736,7 +736,8 @@ let rec type_of =
                   Some(Sig.TypeManifest(TyVar.written(name), ty)),
                   ...members,
                 ]
-              | None => [None, ...members]
+              /* A hole in the name defines no named member yet. */
+              | None => members
               },
             )
           | ModVal(x, value) =>
@@ -763,10 +764,11 @@ let rec type_of =
           | ModExp(e) =>
             ignore(type_of(~at, env, e));
             (env, members);
-          /* A hole may be any member. */
+          /* A hole can supply a member required by a cast but contributes
+             no name to the module's own type. Keep all the known names. */
           | EmptyHole
           | Invalid(_)
-          | MultiHole(_) => (env, [None, ...members])
+          | MultiHole(_) => (env, members)
           }
         );
       let+ members = Option.all(members);

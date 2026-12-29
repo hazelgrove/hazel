@@ -73,6 +73,50 @@ let with_inferred_labels = (info, e: Exp.t, from: Typ.t) =>
   | _ => from
   };
 
+/* A cast can seal a module, leaving out members at any depth. Read
+   the members it demands, independently of what statics chose to hide.
+   A hole in a written module can supply only its own kind of member. */
+let cast_fits = (e: Exp.t, from, to_) => {
+  let ctx = Final.variables(from, to_);
+  let holes =
+    switch (e.term) {
+    | Asc(v, _) =>
+      switch (Exp.strip_wrappers(v).term) {
+      | Module(items) => Mod.holes(items)
+      | _ => Sig.no_holes
+      }
+    | _ => Sig.no_holes
+    };
+  let rec fits = (holes, from, to_) =>
+    Typ.is_consistent(ctx, from, to_)
+    || (
+      switch (
+        Typ.weak_head_normalize(ctx, from).term,
+        Typ.weak_head_normalize(ctx, to_).term,
+      ) {
+      | (Sig(s), Sig(t)) =>
+        let have = Typ.sig_members(s);
+        let holes = Sig.holes(~init=holes, Sig.items(s));
+        List.for_all(Typ.sig_members(t), ~f=(m: Sig.member) =>
+          switch (m) {
+          | Val(x, ty) =>
+            Option.value_map(
+              Sig.find_value(have, x), ~default=holes.values, ~f=own =>
+              fits(Sig.no_holes, own, ty)
+            )
+          | TypeManifest(x, ty) =>
+            Option.value_map(
+              Sig.find_type_def(have, x), ~default=holes.types, ~f=own =>
+              Typ.is_consistent(ctx, own, ty)
+            )
+          }
+        );
+      | _ => false
+      }
+    );
+  fits(holes, from, to_);
+};
+
 let read = (~source=?, ~complete=false, e: Exp.t): said => {
   let unmarked =
     Option.filter(source, ~f=info =>
@@ -96,15 +140,10 @@ let read = (~source=?, ~complete=false, e: Exp.t): said => {
         )
       )
     | Cast(from, to_) =>
-      /* Only recovery from an error can introduce an inconsistent
-         cast. Consistency already allows an unknown label. */
+      /* Only recovery from an error may demand a type the operand
+         cannot supply, even after sealing. */
       if (Option.exists(unmarked, ~f=info =>
-            !
-              Typ.is_consistent(
-                Final.variables(from, to_),
-                with_inferred_labels(info, e, from),
-                to_,
-              )
+            !cast_fits(e, with_inferred_labels(info, e, from), to_)
           )) {
         note(() =>
           Printf.sprintf(
@@ -758,6 +797,7 @@ let coverage = (~original) => {
   let at_two_types = aim("with a type function at two types");
   let at_labels = aim("with one at a type with labels");
   let no_rules = aim("with a case without rules");
+  let modules = aim("with a module");
   let tested = aim(~minimum=1, "with a test");
   let with_error = aim("with an error");
 
@@ -774,6 +814,7 @@ let coverage = (~original) => {
       at_two_types,
       at_labels,
       no_rules,
+      modules,
       tested,
       with_error,
       edited,
@@ -802,6 +843,7 @@ let coverage = (~original) => {
           (at_two_types, applied.at_two_types),
           (at_labels, applied.at_labels),
           (no_rules, Programs.has_empty_case(exp)),
+          (modules, Programs.has_module(exp)),
           (tested, Programs.has_test(exp)),
         ],
         ~f=((aim, is_reached)) =>
@@ -1213,6 +1255,74 @@ let check_cast = (~steps, e) => {
   );
 };
 
+/* Judge possible stops before the stepper has taken the available steps.
+   A seal checks names and manifest definitions, and can forget a member.
+   A hole for a type cannot supply a missing value, or conversely. */
+let module_casts = () => {
+  let one = Exp.fresh(Atom(Int(Bigint.one)));
+  let int = Typ.temp(Atom(Int));
+  let bool = Typ.temp(Atom(Bool));
+  let signature = items =>
+    Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
+  let x = Sig.val_item("x", int);
+  let t = ty => Sig.type_item(~id=Id.mk(), "T", ty);
+  let member = Mod.fresh(ModVal("x", one));
+  let value =
+    Exp.fresh(
+      Module([
+        member,
+        Mod.fresh(ModType(TPat.fresh(Var(TyVar.of_written("T"))), int)),
+      ]),
+    );
+  let cast = (v, items) => Exp.fresh(Asc(v, signature(items)));
+  check_cast(~steps=true, cast(value, [x]));
+  check_cast(~steps=true, cast(value, [t(int), x]));
+  check_cast(~steps=false, cast(value, [t(bool), x]));
+  check_cast(~steps=false, cast(value, [x, Sig.val_item("y", int)]));
+  let own = signature([x]);
+  let both = signature([x, t(int)]);
+  let fits = (msg, v, from, to_, expected) =>
+    Alcotest.(check(bool))(
+      msg,
+      expected,
+      cast_fits(Exp.fresh(Asc(v, to_)), from, to_),
+    );
+  fits("leaving out a type", value, both, own, true);
+  fits("an absent type", value, own, both, false);
+  fits(
+    "a different value type",
+    value,
+    both,
+    signature([Sig.val_item("x", bool)]),
+    false,
+  );
+  let type_hole = Mod.fresh(ModType(TPat.fresh(EmptyHole), int));
+  let module_hole = Exp.fresh(Module([type_hole]));
+  fits(
+    "a type name can be T",
+    module_hole,
+    signature([]),
+    signature([t(int)]),
+    true,
+  );
+  fits("a type name cannot be x", module_hole, signature([]), own, false);
+  let pending = Mod.fresh(ModLet(Pat.fresh(Var("x")), one));
+  let project = items =>
+    Exp.fresh(Dot(Exp.fresh(Module(items)), Label.temp(Label("x"))));
+  let stuck = Mod.fresh(ModLet(Pat.fresh(EmptyHole), one));
+  expect_stop(
+    "a pending shadow hides x",
+    true,
+    project([member, stuck, pending]),
+  );
+  expect_stop("a prior binding can step", false, project([member, stuck]));
+  expect_stop(
+    "a member can still bind",
+    false,
+    Exp.fresh(Module([pending])),
+  );
+};
+
 let recursive_labels = () => {
   let typ = Test_Statics_Prelude.parse_typ;
   let family = typ("rec R -> abs a -> (x=a)");
@@ -1566,6 +1676,28 @@ let tests = (
         );
       },
     ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "module A = { type T = (b=Int); let x : T = (b=1) } in module B=A in let y : B.T..b = B.x.b in y",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "module A : { module I : { let x : Int } } = { module I = { let h = 1; let x = 2 }; let y = 3 } in A",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      "module M : { let x : Int; let y : Int } = { let x = 1; ? } in (M.x, M.y)",
+    ),
+    holds_of("{ type ? = Int; let x = 1; ? }"),
+    holds_of("({ let x = 1 } : ?) : { type T = Int; let x : Int }"),
+    holds_of("({ let x = 1 } : ?) : { let x : Int; let y : Int }"),
+    holds_of(
+      "let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x",
+    ),
+    holds_of("({ let x = 1; ? } : ?).x"),
+    holds_of("({ ?; let x = 1 } : ?).x"),
     holds_of("{ let a = (a=false) }"),
     holds_of("{ let a = case ? | x => (a=x) end }"),
     /* 2955 */
@@ -1793,6 +1925,7 @@ let tests = (
       recursive_labels,
     ),
     Alcotest.test_case("adjacent casts", `Quick, nested_casts),
+    Alcotest.test_case("sealing and selecting members", `Quick, module_casts),
     Alcotest.test_case(
       "observations through patterns and casts",
       `Quick,
