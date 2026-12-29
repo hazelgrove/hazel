@@ -166,9 +166,14 @@ type checked = {
   errors: list(string),
 };
 
-let check = (~ctx=Builtins.ctx_init(Some(Int)), source) => {
+let check =
+    (
+      ~ctx=Builtins.ctx_init(Some(Int)),
+      ~reader=Test_ModuleDesign.read,
+      source,
+    ) => {
   let exp =
-    try(Test_ModuleDesign.read(source)) {
+    try(reader(source)) {
     | Failure(msg) => QCheck.Test.fail_report(source ++ "\n" ++ msg)
     };
   let (infos, elab) = Statics.mk(CoreSettings.on, ctx, exp);
@@ -182,8 +187,8 @@ let check = (~ctx=Builtins.ctx_init(Some(Int)), source) => {
 };
 
 let fail = (source, why) => QCheck.Test.fail_report(source ++ "\n" ++ why);
-let clean = source => {
-  let c = check(source);
+let clean = (~reader=?, source) => {
+  let c = check(~reader?, source);
   if (!List.is_empty(c.errors)) {
     fail(source, String.concat(~sep="\n", c.errors));
   };
@@ -1097,6 +1102,59 @@ let wider = d => {
   };
 };
 
+/* A hole site can be shared by two applications. A replacement for
+   the hole still sees the argument at each application. Check one
+   filling that observes the argument and one that ignores it. */
+let instantiated_hole = d => {
+  let test = (second, item) => {
+    let sig_ = subviews(d, "{" ++ item ++ "}");
+    let first = ground(d);
+    let body =
+      d.other_first
+        ? fmt("({type T=S(%s)}:?)==({type T=S(%s)}:?)", first, second)
+        : fmt(
+            "(({type T=S(%s);let x=1}:?):{type T=S(%s);let x:Int}).x",
+            first,
+            second,
+          );
+    let source = fmt("type S(a)=%s in %s", sig_, body);
+    let c = clean(~reader=Eval.parse_exp, source);
+    let result = Eval.evaluate(c.elab);
+    let answer = Eval.printed_with_ascriptions(result);
+    let waiting =
+      switch (result.term) {
+      | Dot(_) => !d.other_first
+      | BinOp(Poly(_), _, _) => d.other_first
+      | _ => false
+      };
+    (source, answer, waiting);
+  };
+  let finished = (second, item) => {
+    let (source, answer, _) = test(second, item);
+    expect(
+      source,
+      "the same information in both signatures",
+      d.other_first ? "true" : "1",
+      answer,
+    );
+  };
+  let dependency = d.shadow ? "type U=a" : "let y:a";
+  finished(ground(d), "?");
+  finished(ground(d), dependency);
+  finished(opposite(d), "let y:Bool");
+  let (after, y, stopped) = test(opposite(d), dependency);
+  if (!stopped) {
+    fail(after, "the differing members should prevent reduction, got " ++ y);
+  };
+  let (before, x, waiting) = test(opposite(d), "?");
+  if (!waiting) {
+    fail(
+      before,
+      fmt("gave %s but the filling\n%s\nwaits at %s", x, after, y),
+    );
+  };
+};
+
 /* A remaining hole makes the declared members observable as a guard
    after a step. Compare every result with the original declaration,
    not just with the type inferred for the previous intermediate term. */
@@ -1430,6 +1488,19 @@ let entries = [
     ~more=aliases_used,
     "the shared name survives a chain of signature definitions",
     chain,
+  ),
+  law(
+    ~quick=2,
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[
+      ("nested signatures", d => !List.is_empty(d.inside)),
+      ("equalities", d => d.other_first),
+      ("type definitions", d => d.shadow),
+    ],
+    "a shared signature hole remembers its type arguments at a cast",
+    instantiated_hole,
   ),
 ];
 
