@@ -156,7 +156,7 @@ let test_type_member_proof_of_substituted =
     List.iter(
       [
         (
-          "{ type P = proof_of ({ let f = fun x' -> x' + 1; let y = 99 }.y) == 99 end }",
+          "{ type P = proof_of ({ let f = fun x -> x + 1; let y = 99 }.y) == 99 end }",
           "let x = 99 in { type P = proof_of ({ let f(x) = x + 1; let y = x }.y) == 99 end }",
         ),
         (

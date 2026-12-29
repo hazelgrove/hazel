@@ -169,12 +169,18 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t =>
               add(in_mpat(~memo?, mp));
               add(exp(~memo?, def));
               add(
-                remove_vars(Option.to_list(MPat.name(mp)), exp(~memo?, body)),
+                remove_vars(
+                  Option.to_list(MPat.name(mp)),
+                  exp(~memo?, body),
+                ),
               );
               e;
             | Match(scrut, rules) =>
               add(exp(~memo?, scrut));
-              List.iter(~f=((p, body)) => add(under(~memo?, p, body)), rules);
+              List.iter(
+                ~f=((p, body)) => add(under(~memo?, p, body)),
+                rules,
+              );
               e;
             | Module(items) =>
               let (names, _) = mod_items_suffixes(~memo?, items);
@@ -354,7 +360,10 @@ and in_mpat = (~memo: option(Memo.t(t))=?, mp: MPat.t): t => {
 }
 
 and under = (~memo: option(Memo.t(t))=?, p: Pat.t, body: Exp.t): t =>
-  union(in_pat(~memo?, p), remove_vars(Pat.bound_vars(p), exp(~memo?, body)))
+  union(
+    in_pat(~memo?, p),
+    remove_vars(Pat.bound_vars(p), exp(~memo?, body)),
+  )
 
 and mod_items_suffixes =
     (~memo: option(Memo.t(t))=?, items: list(Mod.t)): (t, list(t)) => {
@@ -405,12 +414,16 @@ and mod_items_suffixes =
     };
   /* Single right-to-left pass: computes both the total free names of `items`
      and the free names of the suffix strictly after each item. */
-  List.fold_right(items, ~init=(empty, []), ~f=(item, (after, suffixes)) => {
-    let item = SugaredLet.desugar_item(item);
-    let here = item_exps(item);
-    let total = union(here, remove_vars(bound_by(item), after));
-    (total, [after, ...suffixes]);
-  });
+  List.fold_right(
+    items,
+    ~init=(empty, []),
+    ~f=(item, (after, suffixes)) => {
+      let item = SugaredLet.desugar_item(item);
+      let here = item_exps(item);
+      let total = union(here, remove_vars(bound_by(item), after));
+      (total, [after, ...suffixes]);
+    },
+  );
 }
 
 /* The names of a closure with environment `env` around a body with names

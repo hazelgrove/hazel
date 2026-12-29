@@ -521,7 +521,8 @@ module Rules = {
      expression so both capture-avoidance and non-capturing shadowing fire. */
   let env_for_exp =
       (e: Language.Exp.t): QCheck.Gen.t(list((Var.t, Language.Exp.t))) => {
-    let free = Names.elements(FreeVars.exp(e).vars);
+    let fv = FreeVars.exp(e);
+    let free = Names.elements(Names.union(fv.vars, fv.roots));
     let bound = bound_names_of(e);
     let targets = List.dedup_and_sort(free @ bound, ~compare=String.compare);
     let value_for = (x: Var.t): QCheck.Gen.t(Language.Exp.t) =>

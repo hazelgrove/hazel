@@ -318,12 +318,7 @@ let rec go =
           let bound = Option.to_list(MPat.name(mp));
           let ((env', mp'), danger') =
             with_renamer(
-              memo,
-              ~danger,
-              env,
-              bound,
-              FreeVars.exp(~memo, body),
-              rename =>
+              memo, ~danger, env, bound, FreeVars.exp(~memo, body), rename =>
               in_mpat(memo, normalized, ~danger, ~rename, env, mp)
             );
           ModuleExp(
@@ -419,11 +414,14 @@ and in_rul =
             term:
               Rules(
                 go(memo, normalized, ~danger, env, scrut),
-                List.map(cases, ~f=((p, body)) => {
-                  let (env', p', danger') =
-                    bind_pat(memo, normalized, ~danger, env, p, body);
-                  (p', go(memo, normalized, ~danger=danger', env', body));
-                }),
+                List.map(
+                  cases,
+                  ~f=((p, body)) => {
+                    let (env', p', danger') =
+                      bind_pat(memo, normalized, ~danger, env, p, body);
+                    (p', go(memo, normalized, ~danger=danger', env', body));
+                  },
+                ),
               ),
           }
         | Invalid(_) => r
@@ -574,14 +572,7 @@ and bind_pat =
       p: Pat.t,
       body: Exp.t,
     ) =>
-  bind_pat_with(
-    memo,
-    normalized,
-    ~danger,
-    env,
-    p,
-    FreeVars.exp(~memo, body),
-  )
+  bind_pat_with(memo, normalized, ~danger, env, p, FreeVars.exp(~memo, body))
 
 and in_mpat =
     (
@@ -712,10 +703,10 @@ and in_pat =
       | MultiHole(_) =>
         TermBase.Label.map_term(
           ~f_exp=(_cont, e) => go(memo, normalized, ~danger, env_outer, e),
-          ~f_typ=(_cont, t) =>
-            in_typ(memo, normalized, ~danger, env_outer, t),
-          ~f_rul=(_cont, r) =>
-            in_rul(memo, normalized, ~danger, env_outer, r),
+          ~f_typ=
+            (_cont, t) => in_typ(memo, normalized, ~danger, env_outer, t),
+          ~f_rul=
+            (_cont, r) => in_rul(memo, normalized, ~danger, env_outer, r),
           lbl,
         )
       | Invalid(_)
