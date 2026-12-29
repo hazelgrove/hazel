@@ -61,6 +61,9 @@ function audit() {
   };
 }
 
+// A line number or a sample can have the same text as a source token.
+const code = page => page.locator(".code-editor.selected > .code-container > .code").first();
+
 async function scratch(page, source, token) {
   await page.locator(".mode-name select").selectOption("Scratch");
   await page.locator("#page").focus();
@@ -74,17 +77,15 @@ async function scratch(page, source, token) {
   await frames(page);
   await page.evaluate(text => navigator.clipboard.writeText(text), source);
   await page.keyboard.press("Control+v");
-  await page.locator(".code-editor").first().getByText(token, {exact: true}).first().waitFor();
+  await code(page).getByText(token, {exact: true}).first().waitFor();
   await settle(page);
-  const pasted = await page.locator(".code-editor.selected > .code-container > .code")
-    .first().innerText();
+  const pasted = await code(page).innerText();
   const tokens = text => text.replaceAll(/\s|\u200b/g, "");
   assert.equal(tokens(pasted), tokens(source), "Scratch contains only the requested program");
 }
 
 async function focus(page, name, nth = 0) {
-  const term = page.locator(".code-editor").first()
-    .getByText(name, {exact: true}).nth(nth);
+  const term = code(page).getByText(name, {exact: true}).nth(nth);
   await term.scrollIntoViewIfNeeded();
   const r = await term.boundingBox();
   await page.mouse.click(r.x + r.width - 1, r.y + r.height / 2);
@@ -504,11 +505,14 @@ async function tinyPane({page, scrolls}) {
   for (const height of [Math.floor(row) - 3, Math.ceil(row)]) {
     await page.setViewportSize({width: 840, height: bar + height});
     await settle(page);
+    const top = () => page.locator("#caret").evaluate(el => el.style.top);
+    const sameRow = await top();
     const positions = [];
     for (const key of ["ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight"]) {
       await page.keyboard.press(key);
       await settle(page);
       const p = await position(page);
+      assert.equal(await top(), sameRow, "move along the same row");
       if (height >= row) assert(p.visible, "the whole caret fits without margins");
       positions.push(p.top);
     }
