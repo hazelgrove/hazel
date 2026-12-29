@@ -645,6 +645,76 @@ let check_results = (~expected: string, program: string) => {
   };
 };
 
+let test_manifest_holes =
+  test_case(
+    "A cast can rely on one signature hole shared by both types",
+    `Quick,
+    () => {
+      let project = (a, b) =>
+        "(({ type T="
+        ++ a
+        ++ "; let x=1 }:?):{ type T="
+        ++ b
+        ++ "; let x:Int }).x";
+      List.iter(
+        [
+          "{ ? }",
+          "{ let a:Int; ? }",
+          "[{ ? }]",
+          "{ let ?:Int }",
+          "{ type ? = Int }",
+          "{ module ?:{ let n:Int } }",
+        ],
+        ~f=ty => {
+          let a = "type A=" ++ ty ++ " in ";
+          let b = "type B=" ++ ty ++ " in ";
+          let waits =
+            "({ type T = "
+            ++ ty
+            ++ "; let x = 1 }:{ type T = "
+            ++ ty
+            ++ "; let x:Int }).x";
+          check_results(~expected=waits, project(ty, ty));
+          check_results(~expected="1", a ++ project("A", "A"));
+          check_results(~expected=waits, a ++ b ++ project("A", "B"));
+          check_results(
+            ~expected="1",
+            a ++ "type B=A in " ++ project("A", "B"),
+          );
+        },
+      );
+      List.iter(
+        ["let ?:a", "type ? = a", "module ?:{ let x:a }"],
+        ~f=item => {
+          let sig_ = ty =>
+            "{ "
+            ++ String.substr_replace_all(item, ~pattern="a", ~with_=ty)
+            ++ " }";
+          let bind = "type S(a)=" ++ sig_("a") ++ " in ";
+          check_results(~expected="1", bind ++ project("S(Int)", "S(Int)"));
+          check_results(
+            ~expected=
+              "({ type T = "
+              ++ sig_("Int")
+              ++ "; let x = 1 }:{ type T = "
+              ++ sig_("Bool")
+              ++ "; let x:Int }).x",
+            bind ++ project("S(Int)", "S(Bool)"),
+          );
+        },
+      );
+      check_results(
+        ~expected="1",
+        project("{ let a:Int }", "{ let a:Int }"),
+      );
+      check_results(
+        ~expected=
+          "({ type T = { let a:Int }; let x = 1 }:{ type T = { let b:Int }; let x:Int }).x",
+        project("{ let a:Int }", "{ let b:Int }"),
+      );
+    },
+  );
+
 /* A module cast through `?` to a signature that it does not have is stuck, as a
    labeled tuple is at a type of other labels. */
 let test_casts_through_unknown =
@@ -765,6 +835,40 @@ let test_casts_through_unknown =
         (
           "9",
           {|let x = true in {let m : {type T=proof_of x end;let a:Int} = {type T=proof_of x end;let a=9}}.m.a|},
+        ),
+        /* Each member already has the declared type where it is bound. */
+        (
+          "\"hi\":Int + 1",
+          {|let xs : [{ let a : Int }] = [{ let a = ("hi" : ?) }] in case xs | [m] => m.a + 1 | _ => 0 end|},
+        ),
+        (
+          "\"hi\":Int ++ \"!\"",
+          {|let m : { let a : Int; let b : String } = { let a = ("hi" : ?); let b = (a : ?) ++ "!" } in m.b|},
+        ),
+        (
+          "\"hi\":Int + 1",
+          {|type U = + K({let a:Int}) in case K({let a=("hi":?)}) | K(m)=>m.a + 1 end|},
+        ),
+        (
+          "\"hi\":Int ++ \"!\"",
+          {|module M:{let a:Int; let b:String}={let (a,c)=(("hi", 1):?); let b=(a:?)++"!"} in M.b|},
+        ),
+        (
+          "\"hi\":Int ++ \"!\"",
+          {|module M:{let f:Int -> Int; let b:String}={let f(x)=("hi":?); let b=(f(0):?)++"!"} in M.b|},
+        ),
+        (
+          "\"hi!\"",
+          {|module M:{let a:Int; let b:String}={let a:?=("hi":?); let b=(a:?)++"!"} in M.b|},
+        ),
+        /* The signature also casts a value taken from a constructor. */
+        (
+          "\"hi\":Int + 1",
+          {|type T = + A(?) in module M:{let x:Int; let y:Int}={let A(x) = A(("hi":?)); let y=x+1} in M.y|},
+        ),
+        (
+          "\"hi\":Int + 1",
+          {|type T = + A(?) in let xs:[{let x:Int}] = [{let A(x)=A(("hi":?))}] in case xs | [m]=>m.x+1 | _=>0 end|},
         ),
         /* A member keeps its cast, as an entry does. */
         ("true:Int", {|module M = { let x : Int = (true : ?) } in M.x|}),
@@ -1413,6 +1517,7 @@ let test_type_member_equality =
     () => {
       List.iter(
         [
+          {|({type T={?}}:?)==({type T={?}}:?)|},
           {|({type T=Int}:?) == ({}:?)|},
           {|({type T=Int}:?) == ({type T=Bool}:?)|},
           {|({type T=Int}:?) != ({type T=Bool}:?)|},
@@ -1436,6 +1541,7 @@ let test_type_member_equality =
           {|let m = {type U=Int;type T=U} in (m:?) == ({type U=Int;type T=Int}:?)|},
           {|({type T=Int;type T=Bool}:?) == ({type T=Bool}:?)|},
           {|({type T(a)=a}:?) == ({type T(b)=b}:?)|},
+          {|type S={?} in ({type T=S}:?)==({type T=S}:?)|},
           {|({type T=Int}:?) == ({type T=?}:?)|},
           {|let x = {type T=Int} in ((x : ?) : {type T=Int}) == x|},
           {|({type T=Int;let x=1}:?) == ({type T=Int;let x=1}:?)|},
@@ -1779,6 +1885,7 @@ let tests = (
     test_member_rebound_after_stuck_item,
     test_member_before_stuck_item,
     test_hole_item_stays,
+    test_manifest_holes,
     test_casts_through_unknown,
     test_signature_name_holes,
     test_hole_items_through_unknown,

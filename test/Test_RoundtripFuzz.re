@@ -407,8 +407,22 @@ let lost_in_walk = (seg: Segment.t): option(string) => {
   };
 };
 
+/* Leaves an unfinished program out of a law if more than one form of it lacks a
+   delimiter, and counts it. */
+let assume_one_lacking = (left_out: QuickAndSlow.aim, seg: Segment.t): unit => {
+  let is_asked = EditingPrelude.one_form_lacks_a_delimiter_at_most(seg);
+  if (!is_asked) {
+    QuickAndSlow.reach(left_out);
+  };
+  QCheck.assume(is_asked);
+};
+let two_forms_lacking = () =>
+  QuickAndSlow.aim("left out: two forms that lack a delimiter");
+
 let fuzz_roundtrip = {
+  let left_out = two_forms_lacking();
   QuickAndSlow.law(
+    ~aims=[left_out],
     ~quick=2,
     ~count=200,
     "a random walk comes back from its term",
@@ -424,7 +438,9 @@ let fuzz_roundtrip = {
           ~init=Zipper.init(),
           ns,
         );
-      switch (lost_in_walk(Zipper.unselect_and_zip(~erase_buffer=true, z))) {
+      let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+      assume_one_lacking(left_out, seg);
+      switch (lost_in_walk(seg)) {
       | None => true
       | Some(what) => QCheck.Test.fail_reportf("%s", what)
       };
@@ -847,6 +863,8 @@ module Written = {
     /* the generator asks for these four sorts only */
     | _ => [|
         "x",
+        "x…",
+        "_",
         "1",
         "2.5",
         "true",
@@ -1329,10 +1347,8 @@ module Excused = {
       "printed only with their own parentheses, for what is no type in a type",
     );
   let aims = [called, labeled, spaced, ungrouped];
-  let unfinished =
-    QuickAndSlow.aim(~minimum=200, "with something unfinished");
-  let open_binder =
-    QuickAndSlow.aim("left out: a bracket open in a pattern or a binder");
+  let unfinished = QuickAndSlow.aim(~minimum=80, "with something unfinished");
+  let two_lacking = two_forms_lacking();
 };
 /* Counts a case that is one, and says so. */
 let counted = (aim: QuickAndSlow.aim, is_one: bool): bool => {
@@ -1399,8 +1415,9 @@ let piece_promises = (~print, e, printed) => [
    printed for editing, also when the printer has to put back the parentheses
    that group. A finished program is printed on one line and on several. An
    unfinished one is printed on one: its line breaks say where what it lacks goes
-   (CanonicalCompletion). */
-let broken_promise = (~excusing=true, seg: Segment.t): option(string) => {
+   (CanonicalCompletion). [regrouped]: also without_parens. */
+let broken_promise =
+    (~excusing=true, ~regrouped=true, seg: Segment.t): option(string) => {
   let excused = (aim, is_excused) => excusing && counted(aim, is_excused);
   let e = program_of(seg);
   let is_finished = Segment.deep_tile_complete(seg);
@@ -1452,7 +1469,7 @@ let broken_promise = (~excusing=true, seg: Segment.t): option(string) => {
         );
   };
   let programs =
-    if (excused(Excused.ungrouped, has_no_type_in_type(e))) {
+    if (!regrouped || excused(Excused.ungrouped, has_no_type_in_type(e))) {
       [e];
     } else {
       [e, without_parens(seg, e)];
@@ -1467,8 +1484,8 @@ let broken_promise = (~excusing=true, seg: Segment.t): option(string) => {
   };
 };
 
-let keeps_promises = (seg: Segment.t): bool =>
-  switch (broken_promise(seg)) {
+let keeps_promises = (~regrouped=?, seg: Segment.t): bool =>
+  switch (broken_promise(~regrouped?, seg)) {
   | None => true
   | Some(promise) => QCheck.Test.fail_reportf("not so: %s", promise)
   };
@@ -1520,24 +1537,6 @@ let printed_programs =
     keeps_promises(typed(Written.text(program)))
   );
 
-/* What the law of unfinished programs leaves out. Each has a named example
-   below that is known to fail. */
-
-/* A bracket is open in a pattern or in a type's binder. In a module's item its
-   words can get a `;` between them: `{ let ( x = test 1 end x.a`. */
-let rec is_open_in_binder = (seg: Segment.t): bool =>
-  List.exists(seg, ~f=(p: Piece.t) =>
-    switch (p) {
-    | Tile(t) =>
-      !Tile.is_complete(t)
-      && (Sort.equal(t.sort, Pat) || Sort.equal(t.sort, TPat))
-      || List.exists(t.children, ~f=is_open_in_binder)
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => false
-    }
-  );
-
 /* A program of [Written] as it is while it is typed: up to one of its words, or
    without one of its closing brackets. */
 let unfinished_text: QCheck.arbitrary(string) = {
@@ -1577,15 +1576,18 @@ let unfinished_programs =
   QuickAndSlow.law(
     ~quick=5,
     ~count=400,
-    ~aims=[Excused.unfinished, ...Excused.aims] @ [Excused.open_binder],
+    ~aims=[Excused.unfinished, ...Excused.aims] @ [Excused.two_lacking],
     "an unfinished program keeps its words and its meaning when printed",
     unfinished_text,
     text => {
       let seg = typed(text);
-      let _: bool =
-        counted(Excused.unfinished, !Segment.deep_tile_complete(seg));
-      QCheck.assume(!counted(Excused.open_binder, is_open_in_binder(seg)));
-      keeps_promises(seg);
+      assume_one_lacking(Excused.two_lacking, seg);
+      let is_finished = Segment.deep_tile_complete(seg);
+      let _: bool = counted(Excused.unfinished, !is_finished);
+      /* An unfinished one as it is written only: where a delimiter is missing,
+         parentheses can be all that says what is in them. The `u` of
+         `type u + (u)` is a type, and that of `type u + u` is not. */
+      keeps_promises(~regrouped=is_finished, seg);
     },
   );
 
@@ -1788,6 +1790,8 @@ let kept_promises =
       ": rec t -> A(Int) -",
       ": rec t -> A(Int) - x",
       ": poly t -> A(Int) -",
+      /* No parentheses round the entry of a label after a missing `=>` */
+      "case x | 2 @ 1 = _",
       /* A type that takes in what follows its `;` */
       "{ let x = ( 1 ; type u = a ; y }",
       "{ let x = ( 1 ; type u = ( a ; b ) ; y }",
@@ -1913,19 +1917,19 @@ module Unfinished = {
     first ++ String.concat(below);
   };
 
-  /* Without an arrow, an unclosed form can still be the body. Draw its
-     first delimiter and its expression, including projections, on the
-     same line as the pattern or below it. */
+  /* Without an arrow, a form can still be the body. Draw it with its
+     expression, including projections, on the same line as the pattern or
+     below it. */
   let lacks_arrow = {
     open QCheck.Gen;
     let* pattern = oneof_array(Written.atoms(Pat));
     let* inside = oneof_array(Written.atoms(Exp));
-    let* opener =
+    let* (opener, closer) =
       Written.closed(Exp)
       |> Array.filter_map(
            ~f=
              fun
-             | ([first, _], [Sort.Exp]) => Some(first)
+             | ([first, last], [Sort.Exp]) => Some((first, last))
              | _ => None,
          )
       |> oneof_array;
@@ -1937,7 +1941,8 @@ module Unfinished = {
         ("case " ++ subject ++ " |", " end"),
       ]);
     let+ gap = oneof_weighted([(3, return(" ")), (1, line_break)]);
-    start ++ " " ++ pattern ++ gap ++ opener ++ " " ++ inside ++ finish;
+    let body = String.concat(~sep=" ", [opener, inside, closer]);
+    start ++ " " ++ pattern ++ gap ++ body ++ finish;
   };
 
   /* An operator below an unclosed list, which it takes for its operand. */
@@ -1983,16 +1988,18 @@ module Unfinished = {
 
   let law = (name, ~quick, ~count, programs) => {
     let compared = QuickAndSlow.aim(~minimum=count / 4, "compared");
+    let left_out = two_forms_lacking();
     QuickAndSlow.law(
       ~quick,
       ~count,
-      ~aims=[compared],
+      ~aims=[compared, left_out],
       name,
       QCheck.make(~print=Fn.id, programs),
       typed => {
         let seg = UnfinishedPrints.pieces(typed);
         /* a cut may take nothing */
         QCheck.assume(!Segment.deep_tile_complete(seg));
+        assume_one_lacking(left_out, seg);
         QuickAndSlow.reach(compared);
         switch (UnfinishedPrints.broken(typed)) {
         | None => true
@@ -2009,8 +2016,8 @@ module Unfinished = {
   };
 
   /* KNOWN TO CHANGE: programs whose print still breaks a property, and that
-     print. Once one is repaired its test fails: then it belongs in
-     IncompleteLayout. */
+     print. The laws ask nothing of them, as two forms in each lack a delimiter.
+     Once one is repaired its test fails: then it belongs in IncompleteLayout. */
   let known_changes = [
     (
       "a line that starts with `-` in an unclosed bracket of a type's definition",
@@ -2021,11 +2028,6 @@ module Unfinished = {
       "parentheses below the last operand of an unfinished definition",
       "{ let x = ( fun ? ->\n( 1\n\n2",
       ("reads_back", "{ let x = (fun ? -> ? (1 \n2"),
-    ),
-    (
-      "a line that starts with `-` below three unfinished forms",
-      "hint let y = 2 test fun () ->\n- x, true",
-      ("reads_back", "hint let y = 2  test fun () -> ? - x, true"),
     ),
     (
       "a line that starts with `=` in an unclosed pattern",

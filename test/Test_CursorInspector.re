@@ -951,12 +951,20 @@ let tests = (
           ~is_at=at_module,
           ["signature: y"],
         );
-        /* What a member of another type adds is joined to it by "; "
-           (#2493/F37). */
+        let both = "type T = + A(Int) in let m : { let x : Bool; let y : Int } = { let A(x) = A(1) } in m.x && true";
+        shows(both, ~is_at=at_module, ["signature: y"]);
         shows(
-          "type T = + A(Int) in let m : { let x : Bool; let y : Int } = { let A(x) = A(1) } in m.x && true",
-          ~is_at=at_module,
-          ["signature: y ;", "inconsistent with expected type"],
+          both,
+          ~is_at=
+            fun
+            | InfoPat({
+                user_term: { term: Var("x"), _ },
+                marks: [_, ..._],
+                _,
+              }) =>
+              true
+            | _ => false,
+          ["inconsistent with expected type", "Int", "Bool"],
         );
         shows(
           "let w = { let x = 1; let z = 2 } in let f = fun (m : { let x : Int }) -> m.x in f(w)",

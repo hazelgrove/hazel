@@ -282,6 +282,8 @@ type let_binding = {
   is_rec: bool,
   /* What the enclosing signature checked on this binding. */
   checked_at: option(Typ.t),
+  /* The signature's expectations that apply only at the binders. */
+  at_binder: list((string, Typ.t)),
   /* The type the pattern is ascribed, its open parts the definition's as it is
      written: one with an error has the type expected of it otherwise. */
   own_ty: Typ.t,
@@ -292,7 +294,7 @@ type let_binding = {
    signature from outside, so compare the type again there, without running
    another first pass at every level (see binding_item). */
 type trial = {
-  checked_ty: option(Typ.t),
+  bindings: list((string, Typ.t)),
   fits: bool,
 };
 type settling =
@@ -1145,6 +1147,7 @@ and uexp_to_info_map_core =
         ~ancestors=ancestors_inclusive,
         ~is_synswitch=false,
         ~is_param=false,
+        ~at_binder=[],
         ~ana=?,
         p,
       )
@@ -1157,6 +1160,7 @@ and uexp_to_info_map_core =
         ~probe_ids,
         ~is_synswitch,
         ~is_param,
+        ~at_binder,
         ~co_ctx=CoCtx.empty,
         ~ana?,
         p,
@@ -1181,6 +1185,7 @@ and uexp_to_info_map_core =
         ~ancestors=ancestors_inclusive,
         ~expectation: option(ModuleHelpers.pat_expectation)=None,
         ~signature=expectation,
+        ~at_binder=[],
         ~settling=settling,
         p: Pat.t,
         def: Exp.t,
@@ -1594,7 +1599,8 @@ and uexp_to_info_map_core =
         refined_where_consistent(ctx, inferred, expected);
       };
     let ctx_scope_at = ty => {
-      let (p_scope, m_scope) = binder_infos(~ctx, ~ancestors, ~ana=ty, p);
+      let (p_scope, m_scope) =
+        binder_infos(~ctx, ~ancestors, ~at_binder, ~ana=ty, p);
       ModuleNames.note(
         ~ctx,
         ~scope=p_scope.ctx,
@@ -1613,6 +1619,7 @@ and uexp_to_info_map_core =
         ctx_scope_at,
         is_rec,
         checked_at,
+        at_binder,
         own_ty: Typ.match_synswitch(p_syn_ty, def.syn_ty),
       },
       m,
@@ -1633,6 +1640,14 @@ and uexp_to_info_map_core =
         ~is_synswitch=false,
         ~is_of_value=true,
         ~co_ctx=scope_co_ctx,
+        /* A signature can give a member more than its definition says.
+           The value must have that type already where later items use
+           the binding. As in a list pattern, cast the variables there.
+           An annotation on the pattern still supplies its own cast. */
+        ~cast_variables=
+          Option.is_some(b.checked_at)
+          && !Typ.equal_up_to_aliases(ctx, b.ty_p, b.def.elab_syn_ty),
+        ~at_binder=b.at_binder,
         ~ana=b.ty_p,
         b.p,
         m,
@@ -4306,70 +4321,120 @@ and uexp_to_info_map_core =
           |> List.filter(~f=((_, label)) =>
                List.mem(exported_by(item).values, label, ~equal=String.equal)
              );
-        let expectation_of = expected =>
-          List.concat_map(
-            ~f=
-              (m: Sig.member) =>
-                switch (m) {
-                | Val(l, ty) =>
-                  List.filter_map(exported, ~f=((x, label)) =>
-                    String.equal(l, label) ? Some(Sig.Val(x, ty)) : None
-                  )
-                | TypeManifest(_) => [m]
-                },
-            expected,
-          )
-          |> ModuleHelpers.expected_pat_type(~ctx, _, p);
+        /* A pattern's names, with their declared types. Check them
+           together where that is a type on the whole pattern. Others
+           are checked at the name, as in A(x), where the constructor
+           determines the type of the payload. */
+        let by_name = expected =>
+          List.filter_map(exported, ~f=((name, label)) =>
+            Option.map(Sig.find_value(expected, label), ~f=ty => (name, ty))
+          );
+        let expectation_of = bindings =>
+          ModuleHelpers.expected_pat_type(
+            ~ctx,
+            List.map(bindings, ~f=((name, ty)) => Sig.Val(name, ty)),
+            p,
+          );
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
-        let expectation = expectation_of(expected);
-        let bind = (~settling=settling, against) =>
+        let declared = by_name(expected);
+        let expectation = expectation_of(declared);
+        let reached =
+          Option.value_map(expectation, ~default=[], ~f=e => e.names);
+        let bind = (~settling=settling, bindings) =>
           let_binding(
             ~ctx,
             ~ancestors,
             ~settling,
-            ~expectation=against,
+            ~expectation=
+              phys_equal(bindings, declared)
+                ? expectation : expectation_of(bindings),
             ~signature=expectation,
+            ~at_binder=
+              List.filter(bindings, ~f=((name, _)) =>
+                !List.mem(reached, name, ~equal=String.equal)
+              ),
             p,
             def,
             m,
           );
         let (b, m) =
           switch (redefined) {
-          | [] => bind(expectation)
+          | [] => bind(declared)
           | [_, ..._] =>
-            /* A disputed type is marked at its definition. A value may
-               be meant to be of either type, so check it against the
-               declared one only if it fits neither. */
-            let as_ = as_ => expectation_of(expected_with(~as_, redefined));
-            let of_either = as_(_ => Unknown(Internal) |> Typ.temp);
+            /* Each member can have the type given by either reading.
+               Two members of one pattern make that choice separately.
+               A single member that happens to be a tuple still has to
+               fit one reading as a whole. */
+            let either =
+              by_name(
+                expected_with(
+                  ~as_=_ => Unknown(Internal) |> Typ.temp,
+                  redefined,
+                ),
+              );
+            let actual = lazy(by_name(expected_with(~as_=Fn.id, redefined)));
             let id = Mod.rep_id(item);
-            let fits_either =
-              Option.for_all(~f=own_ty => {
-                let fits =
-                  Option.for_all(~f=(e: ModuleHelpers.pat_expectation) =>
-                    Typ.is_consistent(ctx, e.ty, own_ty)
-                  );
-                fits(expectation) || fits(as_(Fn.id));
-              });
+            let against = bindings => {
+              let neither =
+                List.filter(declared, ~f=((x, expected)) =>
+                  List.Assoc.find(bindings, x, ~equal=String.equal)
+                  |> Option.exists(~f=own =>
+                       !Typ.is_consistent(ctx, expected, own)
+                       && Option.exists(
+                            List.Assoc.find(
+                              Lazy.force(actual),
+                              x,
+                              ~equal=String.equal,
+                            ),
+                            ~f=ty =>
+                            !Typ.is_consistent(ctx, ty, own)
+                          )
+                     )
+                );
+              let select = ((x, _) as open_) =>
+                Option.value_map(
+                  List.Assoc.find(neither, x, ~equal=String.equal),
+                  ~default=open_,
+                  ~f=ty =>
+                  (x, ty)
+                );
+              List.is_empty(neither)
+                ? (true, either) : (false, List.map(either, ~f=select));
+            };
             let try_ = found => {
-              let (b, m) = bind(~settling=Trying(found), of_either);
-              let checked_ty = Option.map(b.checked_at, ~f=_ => b.own_ty);
-              let fits = fits_either(checked_ty);
+              let (b, m) = bind(~settling=Trying(found), either);
+              let bindings =
+                if (Option.is_none(b.checked_at)
+                    && List.is_empty(b.at_binder)) {
+                  [];
+                } else {
+                  let own =
+                    binder_info(~ctx, ~ancestors, ~ana=b.own_ty, b.p).ctx;
+                  List.filter_map(declared, ~f=((x, _)) =>
+                    Ctx.lookup_var(own, x)
+                    |> Option.map(~f=(v: Ctx.var_entry) => (x, v.typ))
+                  );
+                };
+              let (fits, selected) = against(bindings);
               found :=
                 Id.Map.set(
                   found^,
                   ~key=id,
                   ~data={
-                    checked_ty,
+                    bindings,
                     fits,
                   },
                 );
-              /* A value of neither type exports the declared one. */
+              /* A member of neither type exports the declared one. */
               let ctx_scope =
-                switch (expectation) {
-                | Some({ ty, _ }) when !fits => b.ctx_scope_at(ty)
-                | Some(_)
-                | None => b.ctx_scope
+                if (fits) {
+                  b.ctx_scope;
+                } else {
+                  switch (expectation_of(selected)) {
+                  | Some({ ty, _ }) =>
+                    b.ctx_scope_at(refined_where_consistent(ctx, b.ty_p, ty))
+                  | None => b.ctx_scope
+                  };
                 };
               (
                 {
@@ -4382,8 +4447,7 @@ and uexp_to_info_map_core =
             let settle = found =>
               bind(
                 ~settling=Settled(found),
-                fits_either(Id.Map.find_exn(found, id).checked_ty)
-                  ? of_either : expectation,
+                snd(against(Id.Map.find_exn(found, id).bindings)),
               );
             switch (settling) {
             | Trying(found) => try_(found)
@@ -4397,12 +4461,9 @@ and uexp_to_info_map_core =
             };
           };
         let checked =
-          expectation
-          |> Option.filter(~f=_ => Option.is_some(b.checked_at))
-          |> Option.value_map(
-               ~default=[], ~f=(e: ModuleHelpers.pat_expectation) =>
-               List.map(~f=Mod.label(item), e.names)
-             );
+          (Option.is_some(b.checked_at) ? reached : [])
+          @ List.map(b.at_binder, ~f=fst)
+          |> List.map(~f=Mod.label(item));
         let with_these =
           List.fold(exported, ~init=siblings, ~f=(siblings, (x, label)) =>
             Ctx.lookup_var(b.ctx_scope, x)
@@ -4418,31 +4479,36 @@ and uexp_to_info_map_core =
            Compare the member types before the definition settled on its
            expectation. A tuple's other bindings keep their own types. */
         let ctx_rest =
-          switch (b.checked_at) {
-          | Some(ty)
-              when
-                !Typ.is_consistent(ctx, ty, b.own_ty)
-                || !Typ.is_consistent(ctx, ty, b.def.syn_ty) =>
+          if (!List.is_empty(b.at_binder)
+              || Option.exists(b.checked_at, ~f=ty =>
+                   !Typ.is_consistent(ctx, ty, b.own_ty)
+                   || !Typ.is_consistent(ctx, ty, b.def.syn_ty)
+                 )) {
             /* Use the same pattern to pick out each component, without
                letting its annotations replace the types being compared. */
             let bare =
               Pat.map_term(~f_pat=(go, p) => go(Pat.unannotated(p)), b.p);
             let at = ana => binder_info(~ctx, ~ancestors, ~ana, bare).ctx;
-            let want = at(ty);
             let own = at(b.own_ty);
             let value =
               phys_equal(b.own_ty, b.def.syn_ty) ? own : at(b.def.syn_ty);
-            let differs = name =>
-              switch (Ctx.lookup_var_named(want, name)) {
-              | None => false
-              | Some({ typ, _ }) =>
-                let disagrees = scope =>
-                  Ctx.lookup_var_named(scope, name)
-                  |> Option.exists(~f=(v: Ctx.var_entry) =>
-                       !Typ.is_consistent(ctx, typ, v.typ)
-                     );
-                disagrees(own) || disagrees(value);
-              };
+            let differs = name => {
+              let label = Mod.label(item, TyVar.written(name));
+              List.mem(checked, label, ~equal=String.equal)
+              && Option.exists(
+                   Sig.find_value(expected, label),
+                   ~f=typ => {
+                     let disagrees = scope =>
+                       Ctx.lookup_var_named(scope, name)
+                       |> Option.exists(~f=(v: Ctx.var_entry) =>
+                            !Typ.is_consistent(ctx, typ, v.typ)
+                          );
+                     disagrees(own)
+                     || disagrees(value)
+                     || disagrees(b.ctx_scope);
+                   },
+                 );
+            };
             List.fold_right(
               Ctx.added_bindings(b.ctx_scope, ctx).entries,
               ~init=ctx,
@@ -4460,8 +4526,8 @@ and uexp_to_info_map_core =
               | _ => Ctx.extend(ctx, entry)
               }
             );
-          | Some(_)
-          | None => b.ctx_scope
+          } else {
+            b.ctx_scope;
           };
         let (c, m) = go_rest(~ctx=ctx_rest, ~siblings=with_these, m);
         let export_uses =
@@ -5093,6 +5159,7 @@ and upat_to_info_map =
          beside this pattern. Only a variable takes the value for what ana says,
          so it casts it, whatever stands around it. */
       ~cast_variables: bool=false,
+      ~at_binder: list((string, Typ.t))=[],
       /* Whether this is (part of) a function's parameter, whose type may be
          written far from it. A pattern of a `let`, a `case` or a module's item
          stands at its value, which a variable is a name for, whatever name. */
@@ -5254,6 +5321,7 @@ and upat_to_info_map =
       ~is_of_value,
       ~is_ap_head,
       ~cast_variables,
+      ~at_binder,
       ~is_param,
       ~not_a_name,
       ~probe_ids,
@@ -5758,6 +5826,23 @@ and upat_to_info_map =
          may be SynSwitch, but SynSwitch is never added to the context;
          Unknown(Internal) is used in this case */
       let ctx_typ = fixed_typ(ctx, ana, Unknown(Internal) |> Typ.temp);
+      let (ctx_typ, cast_variables, marks) =
+        switch (List.Assoc.find(at_binder, name, ~equal=String.equal)) {
+        | None => (ctx_typ, cast_variables, [])
+        | Some(expected) =>
+          let met = Typ.meet(ctx, expected, ctx_typ);
+          /* A name that already has an annotation keeps the type
+             it gives. On a mismatch leave the actual type on the
+             pattern. Only the following items see it as unknown. */
+          let ty =
+            under_ascription ? ctx_typ : Option.value(met, ~default=ctx_typ);
+          let mark = expectation_mismatch_mark(~met, expected, ctx_typ);
+          (
+            ty,
+            cast_variables || !Typ.equal_up_to_aliases(ctx, ty, ctx_typ),
+            Option.to_list(mark),
+          );
+        };
       let (ctx_bound, _) =
         Typ.bind_var(ctx, ~name, ~id=Pat.rep_id(upat), ~typ=ctx_typ, ());
 
@@ -5768,7 +5853,7 @@ and upat_to_info_map =
         ~rule_ty=unknown,
         ~marks=
           List.mem(duplicate_bindings, name, ~equal=String.equal)
-            ? [Mark.DuplicateVar(name, unknown)] : [],
+            ? [Mark.DuplicateVar(name, unknown), ...marks] : marks,
         ~ctx=ctx_bound,
         ~constraint_=Coverage.Constraint.Truth,
         m,
@@ -8061,7 +8146,7 @@ and sig_to_info_map =
     : (CoCtx.t, Any.t, Map.t) => {
   /* ctx is where the item is written: in a signature, the type members
      before it are in scope. [scope] is how the signature read it. */
-  let ids = IdTagged.ids(s_term);
+  let ids = IdTagged.(own_ids(ids(s_term)));
   let cls = Cls.Sig(Sig.cls_of_term(s_term.term));
   let own_marks: list(Mark.t) =
     switch (s_term.term) {
@@ -8363,6 +8448,7 @@ let upat_to_info_map =
     ~is_of_value=false,
     ~is_ap_head=false,
     ~cast_variables=false,
+    ~at_binder=[],
     ~is_param=false,
     ~not_a_name=false,
     ~probe_ids=Id.Map.empty,

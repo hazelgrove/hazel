@@ -1118,14 +1118,10 @@ let tests = [
           ),
         ],
       ),
-      test_case(
+      hint_case(
         "a mismatched member is reported, and one that is left out is not",
-        `Quick,
-        () =>
-        reports(
-          "type T = + A(Int) in let m : { let x : Bool } = { let A(x) = A(1); let z = 2 } in m.x && true",
-          "Nature of error: Expecting type { let x:Bool } but got inconsistent type { let x:Int }",
-        )
+        "type T = + A(Int) in let m : { let x : Bool } = { let A(x) = A(1); let z = 2 } in m.x && true",
+        [error_on("x", "Expecting type Bool but got inconsistent type Int")],
       ),
       test_case(
         "where writing the signature at a module helps, the error says so",
@@ -1144,14 +1140,18 @@ let tests = [
           );
         },
       ),
-      /* A member that doesn't fit is reported beside the missing ones, which
-         come first (2493/F17). */
-      test_case(
-        "a mismatched member is reported beside a missing one", `Quick, () =>
-        check_has(
-          "type T = + A(Int) in let m : { let x : Bool; let y : Int } = { let A(x) = A(1) } in m",
-          "Module is missing members required by its signature: y; Expecting type { let x:Bool; let y:Int }",
-        )
+      /* The missing member is reported on the module. The mismatch
+         belongs to the binder in the pattern. */
+      hint_case(
+        "a mismatched member is reported beside a missing one",
+        "type T = + A(Int) in let m : { let x : Bool; let y : Int } = { let A(x) = A(1) } in m",
+        [
+          error_on("x", "Expecting type Bool but got inconsistent type Int"),
+          error_on(
+            "{ let A(x) = A(1) }",
+            "Module is missing members required by its signature: y",
+          ),
+        ],
       ),
       test_case(
         "a path is shown only where its root is read as it was",

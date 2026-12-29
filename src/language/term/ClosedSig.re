@@ -1,21 +1,42 @@
 open Util;
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type cast =
+  | Check
+  | Keep(list(string))
+  | Sealed(list(string));
+
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t('a) = {
   items: list('a),
-  guard: option(list(string)),
+  cast,
 };
 
 let of_items = items => {
   items,
-  guard: None,
+  cast: Check,
 };
 let items = s => s.items;
+let keeping = (~unchanged, items) => {
+  items,
+  cast: Keep(unchanged),
+};
+let keeps = (s, name) =>
+  switch (s.cast) {
+  | Keep(names) => List.mem(names, name, ~equal=String.equal)
+  | Check
+  | Sealed(_) => false
+  };
 let sealed = (~assumed, s) => {
   ...s,
-  guard: Some(assumed),
+  cast: Sealed(assumed),
 };
-let guard = s => s.guard;
+let guard = s =>
+  switch (s.cast) {
+  | Sealed(assumed) => Some(assumed)
+  | Check
+  | Keep(_) => None
+  };
 
 let map = (f, s) => {
   ...s,

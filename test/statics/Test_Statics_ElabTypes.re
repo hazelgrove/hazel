@@ -117,30 +117,6 @@ and element = (ty: found): found =>
   | _ => None
   };
 
-/* What a value of type [from] is of after a cast to [ty]. A cast that only leaves
-   members out of a module says nothing of the others (ModuleHelpers.leave_out),
-   and they are of the types they were. */
-let rec after_cast = (~from: found, ty: Typ.t): Typ.t =>
-  switch (ty.term, Option.map(from, ~f=head)) {
-  | (Sig(s), Some(Sig(from))) =>
-    let from = Typ.sig_members(from);
-    let items =
-      List.map(Typ.resolved_items(s), ~f=item =>
-        switch (Sig.member_of_item(item)) {
-        | Some(Val(x, ty)) =>
-          let from = Sig.find_value(from, x);
-          let ty =
-            Typ.is_syn_switch(ty)
-              ? Option.value(from, ~default=ty) : after_cast(~from, ty);
-          Sig.map_typ(_ => ty, item);
-        | Some(TypeManifest(_))
-        | None => item
-        }
-      );
-    Sig(Closed(ClosedSig.of_items(items))) |> temp;
-  | _ => ty
-  };
-
 /* The type that the pattern of a function that takes a [ty] casts what it binds
    to. What binds nothing needs no cast. */
 let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
@@ -338,7 +314,7 @@ let rec type_of =
     | Asc(e, ty) =>
       let from = go(e);
       Option.iter(from, ~f=from => at(e, Cast(from, ty)));
-      Some(after_cast(~from, ty));
+      Some(ty);
     | Parens(e)
     | Projector(_, e) => go(e)
     | Tuple(entries) =>

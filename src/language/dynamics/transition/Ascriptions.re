@@ -90,13 +90,13 @@ let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
    their hashes (TypHash). Past 4096 pairs all of a question's answers are
    dropped.
 
-   VALID for good, for an answer that does not depend on ids or on how a `?` came
-   about: in the empty context a name means nothing but itself, and embedded
-   types have no aliases in them (StaticsBase.embedded_typ). */
+   VALID for good. Only the ids of signature holes matter to a cast,
+   and the hash includes them. An embedded type has no aliases in it
+   (StaticsBase.embedded_typ). */
 let by_hashes = (answer: (Typ.t, Typ.t) => 'a): ((Typ.t, Typ.t) => 'a) => {
   let answers = Hashtbl.Poly.create(~size=64, ());
   (ty1, ty2) =>
-    switch (TypHash.hash(ty1), TypHash.hash(ty2)) {
+    switch (Typ.hash_for_cast(ty1), Typ.hash_for_cast(ty2)) {
     | (Some(h1), Some(h2)) =>
       if (Hashtbl.length(answers) > 4096) {
         Hashtbl.clear(answers);
@@ -639,7 +639,7 @@ let seal =
                     ) {
                     /* A cast that only leaves out other members
                        (ModuleHelpers.leave_out). */
-                    | Some(v) when Typ.is_syn_switch(ty) => v
+                    | Some(v) when ClosedSig.keeps(Sig.closed(s), x) => v
                     | Some(v) => recur(Asc(v, ty) |> DHExp.fresh)
                     | None =>
                       recur(Asc(DHExp.fresh(EmptyHole), ty) |> DHExp.fresh)

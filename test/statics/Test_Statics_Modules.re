@@ -1054,9 +1054,8 @@ let test_cons_binder_mismatch_localized =
     String,
   );
 
-/* Expectations on one component that cannot be met together: the names
-   whose expectation is dropped are not sealed at the signature's type, so
-   the module reports the disagreement. */
+/* Expectations on one component that cannot be met together still
+   apply to its names separately. */
 let test_list_binder_every_component_checked =
   inconsistent_typecheck(
     "A list-destructured member the signature types differently is reported",

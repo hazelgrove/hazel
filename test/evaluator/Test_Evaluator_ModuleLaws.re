@@ -566,13 +566,19 @@ let cast_program = (~module_, c) => {
       ),
     );
   } else {
-    let entries = (sep, text, all) =>
-      tuple(List.map(all, ~f=((x, ty)) => x ++ sep ++ text(ty)) @ ["0"]);
-    (
-      entries("=", ty_value, c.members),
-      entries("=", ty_text, c.sig_members)
-      |> String.substr_replace_all(~pattern="0", ~with_="Int"),
-    );
+    /* Give even an empty module a tuple to compare with. The extra
+       entry must have a fresh label too. With any positional entries
+       the tuple need not allow a permutation of the named ones. */
+    let entries = (text, all) =>
+      "("
+      ++ String.concat(
+           ~sep=", ",
+           List.map(all @ [("pad", Int)], ~f=((x, ty)) =>
+             x ++ "=" ++ text(ty)
+           ),
+         )
+      ++ ")";
+    (entries(ty_value, c.members), entries(ty_text, c.sig_members));
   };
 };
 let show_cast = c => {
@@ -1877,7 +1883,22 @@ let shown_cases = (~short) => {
 let tests = (
   "Evaluator.ModuleLaws",
   List.concat([
-    [test_running_is_linear, same_definition, ...declarations_reported],
+    [
+      test_case("The cast may permute all the named entries", `Quick, () =>
+        ignore(
+          cast_is_as_modeled({
+            members: [("x", Bool), ("y", Int)],
+            sig_members: [("y", Int), ("x", Bool)],
+            types: [],
+            sig_types: [],
+            hole: None,
+          }),
+        )
+      ),
+      test_running_is_linear,
+      same_definition,
+      ...declarations_reported,
+    ],
     QuickAndSlow.law(
       ~quick=1,
       ~count=100,
