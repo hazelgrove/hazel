@@ -713,14 +713,13 @@ module Transition = (EV: EV_MODE) => {
         });
       };
 
-    | Theorem({ term: Var(n), _ } as name, e, d1) =>
+    | Theorem({ term: Var(n), _ }, e, d1) =>
       let. _ = otherwise(env, d);
       let e' = Substitution.in_exp(env, e);
-      /* A theorem is a judgment, not a value, so its name binds no variable.
-         Later goals cite the statement as it is here. */
-      let env' = Environment.extend_fact(env, (Hyp.rep_id(name), e'));
+      /* A theorem is a judgment, not a value, so its name binds nothing
+         in `env`. The statement is recorded as a side effect. */
       Step({
-        expr: subst_env(env', d1),
+        expr: subst_env(env, d1),
         side_effects: [RecordTheorem(DHExp.rep_id(d), n, env, e')],
         kind: TheoremBind([n]),
         is_value: false,
