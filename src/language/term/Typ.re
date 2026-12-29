@@ -4948,6 +4948,9 @@ let rec weak_head_normalize =
       | Reduced
       | Defined => (false, false)
       };
+    /* Keep the same normal forms down the whole projection, including
+       a chain of transparent members such as M2.T = M1.T = M0.T. */
+    let go = reduce(~recursive_names, ~entries, ~forms=Some(forms));
     let operand =
       reduce(~recursive_names=true, ~entries=Kept, ~forms=Some(forms));
     let operand_of = operand_of(forms.within, ctx);
@@ -5128,8 +5131,6 @@ let rec weak_head_normalize =
             on_cycle(sites);
             unknown();
           | Ok(found) =>
-            let go_in =
-              reduce(~recursive_names, ~entries, ~forms=Some(forms));
             /* While finding a head a callee needs its definition, even
                if that leads to a circle. Under a constructor the head
                is known. Keep a recursive callee folded there too. */
@@ -5147,11 +5148,11 @@ let rec weak_head_normalize =
                    when it really is a recursive entry. */
                 switch (term_of(definition)) {
                 | Path(Select(_))
-                | ProdProjection(_) => go_in(definition)
+                | ProdProjection(_) => go(definition)
                 | _ => definition
                 };
               | Callee
-              | Reduced => go_in(defined(found))
+              | Reduced => go(defined(found))
               }
             /* What its head is, it is at any arguments. */
             | Some(entry) when has_head(found.of_, found.head) => entry
