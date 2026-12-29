@@ -47,7 +47,8 @@ let any: (Ctx.t, TermBase.Any.t) => TermBase.Any.t;
 let defining: (Ctx.t, TyVar.t) => Ctx.t;
 
 /* Typ.show_vars_in, for the types as they are called where [ctx] is in scope:
-   how each of [tys], shown together there, shows. */
+   how each of [tys], shown together there, shows. [shown_type] selects
+   the part to display after the names have been chosen. */
 let show:
-  (~ctx: Ctx.t=?, list(Typ.t), Typ.t) =>
+  (~ctx: Ctx.t=?, ~shown_type: Typ.t => Typ.t=?, list(Typ.t), Typ.t) =>
   (Typ.t, Util.Id.Map.t(Typ.shown_var));

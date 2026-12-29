@@ -751,10 +751,12 @@ let disagreement = (ctx: Ctx.t, ty: Typ.t): option((Typ.t, Typ.t)) =>
   | Names(_) => None
   };
 
-let show = (~ctx=Ctx.empty, tys: list(Typ.t)) => {
-  let called_here = called_applied(ctx);
-  let shown = Typ.show_vars_in(~ctx, List.map(tys, ~f=called_here));
-  ty => shown(called_here(ty));
+let show = (~ctx=Ctx.empty, ~shown_type=Fn.id, tys: list(Typ.t)) => {
+  /* Choose names while the binders are in scope. Hiding poly t
+     first can turn an argument of M.Const(t, Bool) into ?. */
+  let display = ty => shown_type(called_applied(ctx, ty));
+  let shown = Typ.show_vars_in(~ctx, List.map(tys, ~f=display));
+  ty => shown(display(ty));
 };
 
 /* A substituted module inside a proposition has both a value and

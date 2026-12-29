@@ -59,13 +59,13 @@ module Print = {
   let typ_with =
       (~shown_type: Typ.t => Typ.t, ctx: Ctx.t, together: list(Typ.t))
       : (Typ.t => string) => {
-    let show = Naming.show(~ctx, List.map(together, ~f=shown_type));
+    let show = Naming.show(~ctx, ~shown_type, together);
     ty => {
       let (segment, shown) =
         TypToSegment.typ_to_segment_shown(
           ~settings=typ_settings,
           ~show,
-          shown_type(ty),
+          ty,
         );
       let tagged: ZipperBase.MapPiece.updater =
         fun

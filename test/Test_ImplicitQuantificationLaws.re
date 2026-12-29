@@ -2638,9 +2638,14 @@ let read_as = (ctx: Ctx.t, ~left_out: list(TyVar.t), body: Typ.t): Typ.t => {
    `Int -> Int` outside of M. None if a variable of the program has a tag, which
    is not in the text that is read. */
 let in_message = (ctx: Ctx.t, ty: Typ.t): option((string, Typ.t, Typ.t)) => {
+  /* A local name can retain a phantom variable or reorder the
+     parameters. Read the visible name with its arguments, just as
+     when a human copies it. If a name stands for the whole poly,
+     there is no binder to reconstruct from the text. */
+  let named = Naming.called_applied(ctx, ty);
   let (left_out, body) =
-    ImplicitQuantification.leave_out_poly(ctx, ty)
-    |> Option.value_exn(~message="an implicit poly is not left out");
+    ImplicitQuantification.leave_out_poly(ctx, named)
+    |> Option.value(~default=([], named));
   let is_left_out = List.mem(left_out, ~equal=TyVar.equal);
   let (_, shown) = Typ.show_vars_in(~ctx, [ty], body);
   Id.Map.for_all(shown, ~f=({ var, tag, _ }: Typ.shown_var) =>
