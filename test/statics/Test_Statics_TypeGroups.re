@@ -327,6 +327,30 @@ let examples = {
       "The tree and the forest",
       "module M = { type Tree = + Node(Int, Forest); type Forest = + Nil + Cons(Tree, Forest); let leaf : Tree = Node(0, Nil) } in (M.leaf : M.Tree)",
     ),
+    test("The two spellings of the tree and forest", () => {
+      let use = (prefix, tree) =>
+        prefix
+        ++ " in let witness : "
+        ++ tree
+        ++ " = Node(1, Nil) in case witness | Node(n, _) => n end";
+      Alcotest.(check(bool))(
+        "same type and result",
+        true,
+        same_observation(
+          [
+            use(
+              "type Both = (tree = + Node(Int, Both.forest), forest = + Nil + Cons(Both.tree, Both.forest))",
+              "Both.tree",
+            ),
+            use(
+              "module M = {type Tree = + Node(Int, Forest); type Forest = + Nil + Cons(Tree, Forest)}",
+              "M.Tree",
+            ),
+          ],
+          [],
+        ),
+      );
+    }),
     good(
       "A type can see a later family in a signature",
       "type S = { type T = P(Int); type P(a) = [a]; let x : T } in module M : S = {type P(a) = [a]; type T = [Int]; let x = [1]} in (M.x : [Int])",
@@ -373,6 +397,10 @@ let examples = {
     good(
       "Nonrec stays a name in values and labels",
       "let nonrec = 1 in ((nonrec=nonrec, other=0).nonrec : Int)",
+    ),
+    good(
+      "The same name in a type, a nonrec type and a value",
+      "type T = Int in module M = {type A = T; type nonrec B = T; let x : T = 1; type T = Bool} in ((true : M.A), (M.x : M.B))",
     ),
     good(
       "An explicit nonrec only sees preceding types",

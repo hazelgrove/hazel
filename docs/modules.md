@@ -33,14 +33,63 @@ An item is one of:
   binds a module in a program: `module M : { let x : Int } = { let x = 42 } in M.x`.
 - An expression, which is run and is no member.
 
-An item sees the items before it. Where several bind one name the last is the
+A value sees the items before it. Where several bind one name the last is the
 member, and the items between them see the earlier one.
+
+### Types that refer to each other
+
+The type definitions of a module or signature see each other, in either order.
+
+```
+module M = {
+  type Tree = + Node(Int, Forest);
+  type Forest = + Nil + Cons(Tree, Forest)
+} in
+let leaf : M.Tree = Node(1, Nil) in
+case leaf | Node(n, _) => n end
+```
+
+This returns `1`. The two types mean the same as the two entries in one
+recursive tuple.
+
+```
+type Both = (tree = + Node(Int, Both.forest),
+             forest = + Nil + Cons(Both.tree, Both.forest)) in ...
+```
+
+A cycle must reveal a type constructor. For example, `type A = B; type B = [A]`
+works because following the definitions reaches a list. `type A = B; type B = A`
+gets one error. A module inside a module has its own group. Values, including
+modules, and the constructors introduced by a sum are available only after
+their definitions.
+
+In a type definition the first local type of a given name hides an outer
+one, even before the local definition. Use `nonrec` to see just the preceding
+items and outer names. A nonrec definition cannot take part in a cycle.
+
+```
+type T = Int in
+module M = {
+  type A = T;
+  type nonrec B = T;
+  let x : T = 1;
+  type T = Bool
+} in
+((true : M.A), (M.x : M.B))
+```
+
+The re-export `type T = T` takes the preceding T automatically.
+So does `type T(a, b) = T(a, b)` with the same parameters in the same order.
+Without a preceding definition that T is unbound. This also applies to
+a single `type … in` binding. Other definitions such as `type T = [T]`
+are still recursive. The word `nonrec` is reserved in type patterns. It
+can still name a value, module or field.
 
 ## Signatures
 
 The items of a signature are `let x : typ`, `type T = typ` and
-`module M : signature`. An item may mention the types and modules before it. A
-member without a type has type `?`. A signature declares a name once; values and
+`module M : signature`. Items follow the same scope rules as in modules. A
+member without a type has type `?`. A signature declares a name once. Values and
 modules share their names, and types have names of their own.
 
 A module that is checked against a signature has the members that the signature
@@ -210,9 +259,9 @@ change the result.
 
 Two rules hold across the code:
 
-- **In a signature that has been read, an item names an earlier member by where it
-  is**, not by its name (`Grammar.member_ref`). So a signature can be copied, compared
-  and substituted into, and no name is captured. `Sig.t` is `Open` as written and
+- **A closed signature records references to siblings by address**
+  (`Grammar.member_ref`), including references to later types. Copying, comparing
+  and substituting into a signature avoid capturing names. It is `Open` as written and
   `Closed` once read; `ClosedSig.t` is abstract, and everything that needs a member's
   type goes through `Typ.sig_members` or `Typ.resolved_items`. An open signature there
   raises `Sig.OpenSignature`: it is a bug where the type was read, not a user's error.
@@ -226,6 +275,12 @@ belongs to the definition of `x`. In a signature a gap has the precedence of
 a semicolon (`mod_seq`). If the next operand starts a definition that
 would need an `in`, `CanonicalCompletion.module_items` first reads its opener
 as a module item. This keeps both definitions in `{ let x = 10 let y = 3 }`.
+
+`TypeItems` determines which type a name refers to. `TypeDecl.resolve_items_in`
+reads the definitions in dependency order. `Components.visit` finds the strongly
+connected components and `Typ.tie` builds one shared recursive tuple for each
+mutually recursive component. Plain aliases and self recursion use the ordinary
+type declaration rules.
 
 Start with `Sig.re` for the members of a signature. `TypeDecl.close` reads a written
 one, and `Typ.path_sig` follows a path. The checker's cases are `Module`, `ModuleExp`
