@@ -1624,6 +1624,32 @@ let check_incomparable = program => {
   };
 };
 
+let printed_captures =
+  test_case(
+    "A printed closure distinguishes aliases from identical modules",
+    `Quick,
+    () => {
+      let run = s => evaluate(elaborate(parse_exp(s)));
+      let opens = s =>
+        switch (run("(" ++ s ++ ")(1)").term) {
+        | Dot(_) => false
+        | _ => true
+        };
+      List.iter(
+        [true, false],
+        ~f=same => {
+          let source =
+            "module A={module I={let x=1}} in module B="
+            ++ (same ? "A.I" : "{let x=1}")
+            ++ " in fun (n:Int) -> (({type P=proof_of B.x==1 end;let y=n}:?):{type P=proof_of A.I.x==1 end;let y:Int}).y";
+          check(bool, source, same, opens(source));
+          let printed = printed_with_ascriptions(run(source));
+          check(bool, printed, same, opens(printed));
+        },
+      );
+    },
+  );
+
 let test_type_member_equality =
   test_case(
     "Module equality needs matching type members, also through ?",
@@ -1976,6 +2002,7 @@ let tests = (
     test_type_member_equality,
     test_payload_equality,
     test_equal_module_values,
+    printed_captures,
     test_module_equality_matches_members_by_name,
     test_differing_module_values,
     test_single_binding,
