@@ -37,13 +37,16 @@ type t = {
    spaces that it is among. */
 let of_segment = (~root: Sort.t=Exp, ~print, seg: Segment.t): t => {
   let width = seg => String.length(print(seg));
-  let rec go = (place, at, seg: Segment.t): (list(token), list(hole)) => {
+  let rec go =
+          (place: Form.Expansion.place, at, seg: Segment.t)
+          : (list(token), list(hole)) => {
     let upto = at + width(seg);
+    let pieces = lazy(Array.of_list(seg));
     let (_, found) =
-      List.fold_map(
+      List.fold_mapi(
         seg,
         ~init=(at, at),
-        ~f=((at, gap), p: Piece.t) => {
+        ~f=(index, (at, gap), p: Piece.t) => {
           let found =
             switch (p) {
             | Tile(t) =>
@@ -88,6 +91,17 @@ let of_segment = (~root: Sort.t=Exp, ~print, seg: Segment.t): t => {
                 List.concat_map(parts, ~f=fst),
                 List.concat_map(parts, ~f=snd),
               );
+            /* Items on separate lines need no written operator. */
+            | Grout({ shape: Concave, _ })
+                when
+                  (
+                    Sort.equal(place.parent, Mod)
+                    || Sort.equal(place.parent, Sig)
+                  )
+                  && Segment.is_item_gap(Lazy.force(pieces), index) => (
+                [],
+                [],
+              )
             | Grout({ shape, _ }) => (
                 [],
                 [
@@ -108,7 +122,11 @@ let of_segment = (~root: Sort.t=Exp, ~print, seg: Segment.t): t => {
     (List.concat_map(found, ~f=fst), List.concat_map(found, ~f=snd));
   };
   let (tokens, holes) =
-    go(Form.Expansion.at_root(root), 0, EditingPrelude.holes_first(seg));
+    go(
+      Form.Expansion.at_root(root),
+      0,
+      EditingPrelude.holes_first_at(root, seg),
+    );
   {
     text: print(seg),
     tokens,
