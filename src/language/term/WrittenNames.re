@@ -5,7 +5,7 @@ module Make = IdTagged.FreshGrammar;
 
 /* Names to take outside a signature or module that would capture them. */
 type saved = {
-  mutable types: list((string, string)),
+  mutable types: list((T.t, string)),
   mutable values: list((string, string)),
 };
 let empty = () => {
@@ -152,18 +152,21 @@ let apart =
         }
       };
     };
-    let save = (~value, saved: saved, x) => {
-      let names = value ? saved.values : saved.types;
-      switch (List.Assoc.find(names, x, ~equal=String.equal)) {
+    let save_value = (saved: saved, x) => {
+      switch (List.Assoc.find(saved.values, x, ~equal=String.equal)) {
       | Some(y) => y
       | None =>
-        let y = fresh(Var.next_name(x));
-        let names = [(x, y), ...names];
-        if (value) {
-          saved.values = names;
-        } else {
-          saved.types = names;
-        };
+        let y = fresh(Token.is_ctr(x) ? "m" : Var.next_name(x));
+        saved.values = [(x, y), ...saved.values];
+        y;
+      };
+    };
+    let save_type = (saved: saved, t, base) => {
+      switch (List.Assoc.find(saved.types, t, ~equal=Equality.semantic.typ)) {
+      | Some(y) => y
+      | None =>
+        let y = fresh(Var.next_name(base));
+        saved.types = [(t, y), ...saved.types];
         y;
       };
     };
@@ -180,7 +183,9 @@ let apart =
       let same = Map.find_multi(scope.types, name);
       let (above, rest) =
         List.split_while(same, ~f=b => !matches(sibling, x, b));
-      resolve(above, List.hd(rest), name, save(~value=false));
+      resolve(above, List.hd(rest), name, (saved, x) =>
+        save_type(saved, Make.Typ.var(x), x)
+      );
     };
     /* A pending item binds its internal name but the reader will
        bind its label. A finished item only binds a path root. */
@@ -221,7 +226,7 @@ let apart =
     let visible = (scope: scope, x) =>
       Map.find_multi(scope.values, x)
       |> List.filter(~f=b => String.equal(b.label, x));
-    let value = (~free=false, ~sibling=?, scope: scope, x) => {
+    let value = (~save=save_value, ~free=false, ~sibling=?, scope: scope, x) => {
       note(x);
       let written = TyVar.written(x);
       let target =
@@ -235,7 +240,7 @@ let apart =
       let above =
         visible(scope, label)
         |> List.take_while(~f=b => !Option.exists(target, ~f=phys_equal(b)));
-      resolve(above, target, label, save(~value=true));
+      resolve(above, target, label, save);
     };
     /* A tuple, even a single labeled entry, can be the function
        definition that makes a member recursive when read again. */
@@ -309,7 +314,7 @@ let apart =
     let outside = (member: saved, body) => {
       let body =
         List.fold(member.types, ~init=body, ~f=(body, (x, y)) =>
-          Make.Exp.ty_alias(Make.TPat.var(y), Make.Typ.var(x), body)
+          Make.Exp.ty_alias(Make.TPat.var(y), x, body)
         );
       List.fold(member.values, ~init=body, ~f=(body, (x, y)) =>
         Make.Exp.let_(Make.Pat.var(y), Make.Exp.var(x), body)
@@ -355,32 +360,46 @@ let apart =
         /* In F@<F>(M).T the function and argument are values. Only
            the second F can be renamed by a type binder. */
         | Path(_) =>
-          TypWalk.map_value_path(
-            ~written=true,
-            ~in_type=typ(scope),
-            (go, p) =>
-              switch (p.term) {
-              | Var(x) => {
-                  ...p,
-                  term: Var(TyVar.of_written(value(scope, x))),
-                }
-              | TypeMember({ root: ValueRoot(x), up }) => {
-                  ...p,
-                  term:
-                    Var(
-                      TyVar.of_written(
-                        value(
-                          ~sibling=scope.depth - up,
-                          scope,
-                          TyVar.of_written(x),
+          /* A signature can abstract a type, but cannot introduce a
+             value alias. Save the selection M.T, not the module M. */
+          let outside = ref(None);
+          let save = (member, x) => {
+            outside := Some(member);
+            x;
+          };
+          let path =
+            TypWalk.map_value_path(
+              ~written=true,
+              ~in_type=typ(scope),
+              (go, p) =>
+                switch (p.term) {
+                | Var(x) => {
+                    ...p,
+                    term: Var(TyVar.of_written(value(~save, scope, x))),
+                  }
+                | TypeMember({ root: ValueRoot(x), up }) => {
+                    ...p,
+                    term:
+                      Var(
+                        TyVar.of_written(
+                          value(
+                            ~save,
+                            ~sibling=scope.depth - up,
+                            scope,
+                            TyVar.of_written(x),
+                          ),
                         ),
                       ),
-                    ),
-                }
-              | _ => go(p)
-              },
-            t,
-          )
+                  }
+                | _ => go(p)
+                },
+              t,
+            );
+          switch (outside^) {
+          | None => path
+          | Some(member) =>
+            wrap(Var(TyVar.of_written(save_type(member, path, "t"))))
+          };
         | Sig(s) =>
           let member = empty();
           let result: TermBase.signature =
@@ -416,10 +435,7 @@ let apart =
               refers(t) ? Open(ClosedSig.items(items)) : Closed(items);
             };
           List.fold(member.types, ~init=wrap(Sig(result)), ~f=(t, (x, y)) =>
-            Make.Typ.typ_param_ap(
-              Make.Typ.typ_abs(Make.TPat.var(y), t),
-              Make.Typ.var(x),
-            )
+            Make.Typ.typ_param_ap(Make.Typ.typ_abs(Make.TPat.var(y), t), x)
           );
         | TypeMember({ root: TypeRoot(x), up }) =>
           wrap(

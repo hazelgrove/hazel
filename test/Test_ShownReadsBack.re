@@ -611,6 +611,27 @@ let examples = [
       )
     )
   ),
+  test_case(
+    "An outer module and its namesake both keep their names", `Quick, () =>
+    List.iter(
+      [
+        ("module M : {type T}", "M.T"),
+        ("module M : {type T = Int}", "M.T"),
+        ("module M : Int -> {type T}", "M(0).T"),
+        ("module M : poly a -> Int -> {type T}", "M@<Bool>(0).T"),
+      ],
+      ~f=((member, t)) =>
+      check_result(
+        "type F=abs a->{module M:{type T=Bool}; let x:a} in fun (m:{"
+        ++ member
+        ++ ";module N:F("
+        ++ t
+        ++ ");let check:"
+        ++ t
+        ++ "->Int})->m.check(m.N.x)",
+      )
+    )
+  ),
   test_case("A type cannot rename a module in a path", `Quick, () =>
     List.iter(
       [
