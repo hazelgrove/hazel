@@ -71,8 +71,13 @@ let show_delims = (ds: list(CanonicalCompletion.delimiter_info)) =>
 let tab_head = (z: Zipper.t): option(string) =>
   switch (CompletionQuery.next_input(z)) {
   | None => None
-  | Some((_, `Plain(text))) => Some(text)
-  | Some((_, `ProtectHoles(text, after))) => Some(text ++ after)
+  | Some((_, input, sep)) =>
+    let text =
+      switch (input) {
+      | `Plain(text) => text
+      | `ProtectHoles(text, after, _) => text ++ after
+      };
+    Some(text ++ Option.value(sep, ~default=""));
   };
 
 /* the completed program, whitespace and holes erased */

@@ -241,26 +241,47 @@ let chip_at_caret =
     : option(CanonicalCompletion.insertion) =>
   List.nth(chips_at_caret(~seg?, z), 0);
 
-/* Whether an existing operand hole can remain after this delimiter.
-   Closers with convex right nibs consume trailing grout instead. */
-let accepts_right_hole = (z: Zipper.t): bool =>
-  switch (chip_at_caret(z)) {
-  | Some({ delimiters: [{ of_shard: Some((id, shard)), _ }, ..._], _ }) =>
-    let result =
-      CanonicalCompletion.for_editor(
-        Zipper.unselect_and_zip(~erase_buffer=true, z),
-      );
-    switch (Segment.find_ctx(result.completed_seg, id)) {
-    | Some((_, _, Tile(t))) =>
-      let (_, rn) = Mold.nibs(~index=shard, Tile.mold(t));
+/* A closing shard can take away the gap on its right. Keep an
+   operand hole if the delimiter needs one. When writing a definition's
+   final shard would make the next member its body, commit the offered
+   separator too. Both answers are about the very same shard. */
+let after_delimiter =
+    (
+      seg,
+      d: CanonicalCompletion.delimiter_info,
+      rest: list(CanonicalCompletion.delimiter_info),
+    ) => {
+  let tile =
+    Option.bind(d.of_shard, ~f=((id, shard)) =>
+      switch (
+        Segment.find_ctx(
+          CanonicalCompletion.for_editor(seg).completed_seg,
+          id,
+        )
+      ) {
+      | Some((_, _, Tile(t))) => Some((t, shard))
+      | _ => None
+      }
+    );
+  switch (tile) {
+  | None => (false, None)
+  | Some((t, shard)) =>
+    let (_, rn) = Mold.nibs(~index=shard, Tile.mold(t));
+    let keep =
       switch (rn.shape) {
       | Concave(_) => true
       | Convex => false
       };
-    | _ => false
-    };
-  | _ => false
+    let boundary =
+      switch (List.last(rest)) {
+      | Some({ text: ";", of_shard: None, _ })
+          when Tile.is_definition_form(t) && shard == Tile.arity(t) - 1 =>
+        Some(";")
+      | _ => None
+      };
+    (keep, boundary);
   };
+};
 
 /* Padding is shared by Tab and the caret's preview. Existing whitespace
    belongs to the buffer; only missing padding belongs to the chip. The
@@ -318,14 +339,14 @@ let padding =
   (before ++ hole, after);
 };
 
-let next_delimiter = (~seg=?, z) =>
+let next_delimiters = (~seg=?, z) =>
   switch (chip_at_caret(~seg?, z)) {
   | None
   | Some({ delimiters: [], _ }) => None
   | Some({ delimiters: [{ typed_len: Some(n), text, _ }, ..._], _ })
       when n >= String.length(text) =>
     None
-  | Some({ delimiters: [d, ..._], _ }) => Some(d)
+  | Some({ delimiters: [d, ...rest], _ }) => Some((d, rest))
   };
 
 /* Type only the rest of a witnessed delimiter. For an empty pair, the
@@ -334,7 +355,9 @@ let next_delimiter = (~seg=?, z) =>
 let next_input = z => {
   open OptUtil.Syntax;
   let z = insertion_caret(z);
-  let+ d = next_delimiter(z);
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  let+ (d, rest) = next_delimiters(~seg, z);
+  let (protect_right, separator) = after_delimiter(seg, d, rest);
   let input =
     switch (d.typed_len) {
     | Some(n) => `Plain(String.drop_prefix(d.text, n))
@@ -342,17 +365,17 @@ let next_input = z => {
       let (before, after) = padding(z, d);
       let text = before ++ d.text;
       fuses_empty(fst(z.relatives.siblings), d.text)
-        ? `Plain(text ++ after) : `ProtectHoles((text, after));
+        ? `Plain(text ++ after) : `ProtectHoles((text, after, protect_right));
     };
-  (z, input);
+  (z, input, separator);
 };
 
 let tab_action = (~seg: option(Segment.t)=?, z: Zipper.t): option(Action.t) =>
-  switch (next_delimiter(~seg?, z)) {
+  switch (next_delimiters(~seg?, z)) {
   | None => None
   /* A missing opener follows the plan for the whole form. Typing it
      could pair it with a different closer from the one shown. */
-  | Some({ of_shard: Some((tid, 0)), typed_len: None, _ }) =>
+  | Some(({ of_shard: Some((tid, 0)), typed_len: None, _ }, _)) =>
     Some(Action.ApplyCompletion(One(tid)))
   | Some(_) => Some(Action.ApplyCompletion(Next))
   };
