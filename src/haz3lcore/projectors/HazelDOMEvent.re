@@ -44,20 +44,6 @@ let str = (obj, key) => {
 let input = target =>
   str(target, bool(target, "isContentEditable") ? "textContent" : "value");
 
-let field = (name, value) => Exp.labeled(name, value);
-let mods = evt => [
-  field("ctrl", Exp.bool(bool(evt, "ctrlKey"))),
-  field("shift", Exp.bool(bool(evt, "shiftKey"))),
-  field("alt", Exp.bool(bool(evt, "altKey"))),
-  field("meta", Exp.bool(bool(evt, "metaKey"))),
-];
-let coords = evt => [
-  field("x", float(evt, "clientX")),
-  field("y", float(evt, "clientY")),
-];
-let mouse = evt =>
-  coords(evt) @ [field("button", int(evt, "button")), ...mods(evt)];
-
 /* currentTarget is the element with the listener. offsetX/Y would
    jump when the pointer crosses a child. */
 let position = evt => {
@@ -79,30 +65,6 @@ let position = evt => {
   Exp.tuple([px(x), px(y)]);
 };
 
-let touches = (evt, name) => {
-  let points = get(evt, name);
-  /* A custom event may have an unrelated field called touches.
-     A TouchList is dense, so stop at a missing point. */
-  let count = int_of_float(num(points, "length"));
-  let rec read = (i, acc) =>
-    if (i >= count) {
-      List.rev(acc);
-    } else {
-      let p = get(points, Int.to_string(i));
-      if (String.equal(kind(p), "object") && Js.Opt.test(p)) {
-        let point =
-          Exp.tuple_entries([
-            field("id", int(p, "identifier")),
-            ...coords(p),
-          ]);
-        read(i + 1, [point, ...acc]);
-      } else {
-        List.rev(acc);
-      };
-    };
-  field(name, Exp.list_lit(~ty=Typ.unknown(Internal), read(0, [])));
-};
-
 /* Clipboard and drag data are available only while the event runs.
    In particular dragover may expose the types but withhold the text. */
 let text = (evt, name) => {
@@ -115,61 +77,49 @@ let text = (evt, name) => {
   };
 };
 
+let rec record = (evt, fields: list(BuiltinsADT.Event.field)) =>
+  Exp.tuple_entries(
+    List.map(fields, ~f=((label, source, name)) =>
+      Exp.labeled(
+        label,
+        switch (source) {
+        | Float => float(evt, name)
+        | OfTarget => float(get(evt, "target"), name)
+        | Int => int(evt, name)
+        | Bool => Exp.bool(bool(evt, name))
+        | String => Exp.string(str(evt, name))
+        | Points => touches(evt, name)
+        | Transfer => text(evt, name)
+        },
+      )
+    ),
+  )
+and touches = (evt, name) => {
+  let points = get(evt, name);
+  /* A custom event may have an unrelated field called touches.
+     A TouchList is dense, so stop at a missing point. */
+  let count = int_of_float(num(points, "length"));
+  let rec read = (i, acc) =>
+    if (i >= count) {
+      List.rev(acc);
+    } else {
+      let p = get(points, Int.to_string(i));
+      if (String.equal(kind(p), "object") && Js.Opt.test(p)) {
+        read(i + 1, [record(p, BuiltinsADT.Event.touch_point), ...acc]);
+      } else {
+        List.rev(acc);
+      };
+    };
+  Exp.list_lit(~ty=Typ.unknown(Internal), read(0, []));
+};
+
 let payload = (what: BuiltinsADT.Event.payload, evt): DHExp.t =>
   switch (what) {
-  | Mouse => Exp.tuple_entries(mouse(evt))
   | Position => position(evt)
-  | Key =>
-    Exp.tuple_entries([
-      field("key", Exp.string(str(evt, "key"))),
-      field("code", Exp.string(str(evt, "code"))),
-      ...mods(evt),
-    ])
   | Value => Exp.string(input(get(evt, "target")))
   | Check => Exp.bool(bool(get(evt, "target"), "checked"))
-  | Wheel =>
-    Exp.tuple_entries(
-      mouse(evt)
-      @ [
-        field("deltaX", float(evt, "deltaX")),
-        field("deltaY", float(evt, "deltaY")),
-        field("deltaZ", float(evt, "deltaZ")),
-        field("deltaMode", int(evt, "deltaMode")),
-      ],
-    )
-  | Pointer =>
-    Exp.tuple_entries(
-      mouse(evt)
-      @ [
-        field("pointerId", int(evt, "pointerId")),
-        field("pointerType", Exp.string(str(evt, "pointerType"))),
-        field("buttons", int(evt, "buttons")),
-        field("pressure", float(evt, "pressure")),
-        field("isPrimary", Exp.bool(bool(evt, "isPrimary"))),
-        field("width", float(evt, "width")),
-        field("height", float(evt, "height")),
-        field("tiltX", int(evt, "tiltX")),
-        field("tiltY", int(evt, "tiltY")),
-      ],
-    )
-  | Touch =>
-    Exp.tuple_entries([
-      touches(evt, "touches"),
-      touches(evt, "changedTouches"),
-      touches(evt, "targetTouches"),
-      ...mods(evt),
-    ])
-  | Drag =>
-    Exp.tuple_entries(
-      mouse(evt) @ [field("text", text(evt, "dataTransfer"))],
-    )
   | Paste => text(evt, "clipboardData")
-  | Scroll =>
-    let target = get(evt, "target");
-    Exp.tuple_entries([
-      field("left", float(target, "scrollLeft")),
-      field("top", float(target, "scrollTop")),
-    ]);
+  | Record(_, fields) => record(evt, fields)
   };
 
 /* Primitive enumerable fields, including inherited Web IDL attributes
@@ -212,9 +162,9 @@ let simple_fields = evt => {
 
 let general = (name, evt) =>
   Exp.tuple_entries([
-    field("name", Exp.string(name)),
-    field("fields", simple_fields(evt)),
-    ...List.map(BuiltinsADT.Event.fields, ~f=((kind, label, _)) =>
-         field(label, payload(kind, evt))
+    Exp.labeled("name", Exp.string(name)),
+    Exp.labeled("fields", simple_fields(evt)),
+    ...List.map(BuiltinsADT.Event.parts, ~f=((label, what)) =>
+         Exp.labeled(label, payload(what, evt))
        ),
   ]);
