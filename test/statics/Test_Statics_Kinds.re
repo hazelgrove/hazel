@@ -2247,6 +2247,35 @@ let tests = (
         ),
       ],
     ),
+    check_type_errors(
+      "A type member without entries exists even when completion omits it",
+      [
+        (
+          "type F(p)={type Q=p}.Q.a in 1",
+          ["Module projection: TypWantProduct"],
+        ),
+        (
+          "module A={type T(a)=a} in (1:A.T.a)",
+          ["Module projection: TypKindMismatch"],
+        ),
+        (
+          "module A={type T=Int} in (1:A.T.a)",
+          ["Module projection: TypWantProduct"],
+        ),
+        (
+          "module A={type T=Int} in (1:A.Z.a)",
+          ["Module reference: ModuleTypeMemberNotFound"],
+        ),
+        (
+          "type F(p) = {type Q=p}.Q.a in let x : F((a=Int)) = true in x",
+          ["Module projection: TypWantProduct"],
+        ),
+        (
+          "type Id(q) = q in let x : poly p -> [((a=Int) ... Id({ type Q = (c=Int, b=p).b }.Q.a))] = ? in x",
+          ["Module projection: TypWantProduct"],
+        ),
+      ],
+    ),
     through_a_fold,
     through_a_type_function,
     from_an_unknown_type,
