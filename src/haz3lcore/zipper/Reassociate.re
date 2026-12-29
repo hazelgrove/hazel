@@ -801,30 +801,43 @@ let cut = {
   };
 };
 
-/* The tile starting at the same character in the original run. A
-   waiting delimiter can cut a word again: in `=>|` the bar must
-   recover its id even though it was briefly part of the arrow. */
-let original_at = (tiles: list(Tile.t)) => {
-  let word = t => Tile.token(t, Tile.l_shard(t));
-  let rec skip = ((n, tiles)) =>
-    switch (tiles) {
-    | [t, ...tl] when n > 0 => skip((n - String.length(word(t)), tl))
+/* A hole contributes just the spaces it stands for. A projector has
+   no text that can join the surrounding tokens. */
+let run_text = (p: Piece.t) =>
+  switch (p) {
+  | Grout(g) => Some(String.make(g.spaces, ' '))
+  | Tile(_)
+  | Secondary(_)
+  | Projector(_) => Piece.token_of(p)
+  };
+
+/* A waiting delimiter can cut a word again: in `=>|` the bar must
+   recover its id even though it was briefly part of the arrow.
+   Count the same text on both sides of the cut. Spaces exposed by
+   splitting a quote were part of a tile and are now secondary pieces.
+   Skipping them would lend an earlier tile's id to a later one. */
+let byte_length = p =>
+  Option.value_map(run_text(p), ~default=0, ~f=String.length);
+let original_at = (source: Segment.t) => {
+  let rec skip = ((n, pieces)) =>
+    switch (pieces) {
+    | [Piece.Tile(t), ..._] when n == 0 => (Some(t), n, pieces)
+    | [p, ...tl] when n >= 0 => skip((n - byte_length(p), tl))
     | [_, ..._]
-    | [] => (n, tiles)
+    | [] => (None, n, pieces)
     };
-  let cursor = ref((0, tiles));
-  s => {
-    let (n, tiles) = skip(cursor^);
-    cursor := (n + String.length(s), tiles);
-    n == 0 ? List.hd(tiles) : None;
+  let cursor = ref((0, source));
+  length => {
+    let (tile, n, pieces) = skip(cursor^);
+    cursor := (n + length, pieces);
+    tile;
   };
 };
 
-let recut = (tiles: list(Tile.t), words) => {
-  let original = original_at(tiles);
-  let sort = List.hd_exn(tiles).sort;
+let recut = (sort, run, words) => {
+  let original = original_at(run);
   List.map(words, ~f=s =>
-    switch (original(s)) {
+    switch (original(String.length(s))) {
     | Some(t) when String.equal(Tile.token(t, Tile.l_shard(t)), s) =>
       Piece.Tile(t)
     | old =>
@@ -847,16 +860,6 @@ let recut = (tiles: list(Tile.t), words) => {
     }
   );
 };
-
-/* A hole contributes just the spaces it stands for. A projector has
-   no text that can join the surrounding tokens. */
-let run_text = (p: Piece.t) =>
-  switch (p) {
-  | Grout(g) => Some(String.make(g.spaces, ' '))
-  | Tile(_)
-  | Secondary(_)
-  | Projector(_) => Piece.token_of(p)
-  };
 
 /* Keep the caret on the same character when a run changes its cut. */
 let recut_caret = (caret: place, start, stop, run, news) =>
@@ -896,7 +899,7 @@ let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
         caret,
         is_changed: changed,
       }
-    | [Tile(_) as p, q, ..._] when free(p) && free(q) =>
+    | [Tile(t) as p, q, ..._] when free(p) && free(q) =>
       let (run, rest) = List.split_while(rest, ~f=free);
       let tiles = Segment.tiles(run);
       let olds = List.map(tiles, ~f=word);
@@ -907,7 +910,7 @@ let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
       } else {
         go(
           start + List.length(news),
-          List.rev_append(recut(tiles, news), before),
+          List.rev_append(recut(t.sort, run, news), before),
           recut_caret(caret, start, stop, run, news),
           true,
           rest,
@@ -1016,7 +1019,7 @@ let read_finished =
       tokens: Segment.t,
     )
     : option(Segment.t) => {
-  let original = original_at(Segment.tiles(source));
+  let original = original_at(source);
   let index = ref(-1);
   let after = (place: Form.Expansion.place, t: Tile.t) => {
     ...place,
@@ -1055,13 +1058,6 @@ let read_finished =
       | Some((news, n, rest)) =>
         let start = index^ + 1;
         caret := recut_caret(caret^, start, start + n, seg, news);
-        /* The original tiles swallowed by a comment cannot supply ids
-           for the code after it. */
-        if (!List.is_empty(source)) {
-          List.iter(Segment.tiles(List.take(seg, n)), ~f=t =>
-            ignore(original(Tile.token(t, Tile.l_shard(t))))
-          );
-        };
         List.map(news, ~f=s => Piece.mk_secondary(Id.mk(), s)) @ rest;
       }
     | []
@@ -1081,6 +1077,9 @@ let read_finished =
     | [] => List.is_empty(waiting) ? Some(finish(acc)) : None
     | [(Grout(_) | Secondary(_) | Projector(_)) as p, ...tl] =>
       incr(index);
+      if (!List.is_empty(source)) {
+        ignore(original(byte_length(p)));
+      };
       go(waiting, place, member, [p, ...acc], tl);
     | [Tile(t), ...tl] =>
       incr(index);
@@ -1147,7 +1146,7 @@ let read_finished =
         List.is_empty(source)
           ? t
           : (
-            switch (original(token)) {
+            switch (original(String.length(token))) {
             | Some(old)
                 when String.equal(Tile.token(old, Tile.l_shard(old)), token) => old
             | Some(_)
