@@ -251,6 +251,36 @@ keeps every type it declares visible can preserve an existing identity.
 Binding the result of a choice such as an `if`, a `case` or a list lookup
 gives that result a name.
 
+### Parameters on a definition
+
+Write the arguments on the name, in the order a caller supplies them.
+Both `let` and `module` take type parameters in `@<…>` and value
+parameters in parentheses, including on items of another module.
+
+```hazel
+type Source(a) = { let value : a } in
+module Twice@<a>(X : Source(a)) = { let pair = (X.value, X.value) } in
+module One = { let value = 1 } in
+Twice@<Int>(One).pair
+```
+
+The result is `(1, 1)`. Each group supplies one `typfun` or `fun`.
+A capitalized name such as `X` binds a parameter on a `module` header.
+In an ordinary `fun` pattern a capitalized name means a constructor,
+so use a lowercase name for the same binding when expanding the definition.
+
+```hazel
+type Source(a) = { let value : a } in
+module Twice = typfun a -> fun (x : Source(a)) -> { let pair = (x.value, x.value) } in
+module One = { let value = 1 } in
+Twice@<Int>(One).pair
+```
+
+A type after the last parameter describes the result. For example,
+`module Copy(X : S) : S = X` means
+`module Copy = fun (x : S) -> (x : S)`. In a signature, declare
+the whole type of the member, as in `{ module Copy : S -> S }`.
+
 ### Calls in paths
 
 A function can return a module. When the function and argument both have

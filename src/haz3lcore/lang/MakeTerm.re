@@ -950,26 +950,22 @@ let is_hole_label = (t: string) =>
 let is_head_of = (~guest: Sort.t, ~host: Sort.t, h: head): bool =>
   switch (h) {
   | F(Compound(family) as f) =>
-    let label = Form.label_of(f);
-    let candidates = Form.compound_defs(label);
+    let candidates = Form.defs_of(family);
+    /* The delimiters can also belong to another form. In a module
+       header, (M) is a misplaced expression even though F(M) fits. */
     let has_mold = sort =>
-      List.exists(candidates, ~f=((_, m: Mold.t)) => m.out == sort);
+      List.exists(candidates, ~f=(d: Form.def) => d.mold.out == sort);
     /* An operator of expressions only, such as `!`, is one among the items of
        a signature too: they are split, and it would lose its operand. One that
        other syntax shares (a comma, the plus of a sum) stays in the hole. */
     let is_operator =
       Sort.equal(guest, Exp)
       && Sort.equal(host, Sig)
-      && List.exists(candidates, ~f=((other, m: Mold.t)) =>
-           other == family
-           && m.out == guest
-           && (Mold.is_prefix_op(m) || Mold.is_infix_op(m))
+      && List.exists(candidates, ~f=({ mold: m, _ }: Form.def) =>
+           m.out == guest && (Mold.is_prefix_op(m) || Mold.is_infix_op(m))
          )
-      && List.for_all(candidates, ~f=((other, m: Mold.t)) =>
-           other != family
-           || Mold.is_prefix_op(m)
-           || m.out == Exp
-           || Sort.is_drv(m.out)
+      && List.for_all(candidates, ~f=({ mold: m, _ }: Form.def) =>
+           Mold.is_prefix_op(m) || m.out == Exp || Sort.is_drv(m.out)
          );
     (is_operator || Option.for_all(op_lexeme(f), ~f=Token.is_keyword))
     && has_mold(guest)
@@ -2053,6 +2049,8 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
             },
           )
         | (F(Compound(Ap)), [Pat(arg)]) => Ap(l, arg)
+        | (F(Compound(ApExpTyp)), [TPat(tp)]) =>
+          TypeParams(l, binder_of_tpat(tp))
         | _ => hole(tm)
         },
       )
@@ -2132,6 +2130,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
       | LabelLit(_)
       | Parens(_)
       | Projector(_)
+      | TypeParams(_)
       | Ap(_)
       | Asc(_) => ret(hole(tm))
       }
@@ -2609,6 +2608,17 @@ and mpat_term: unsorted => TermBase.MPat.term = {
     | ([(_id, (F(Tok(t)), []))], []) => ret(Invalid(t))
     | _ => ret(hole(tm))
     }
+  | Post(MPat(mp), ([(_, (F(Compound(ApExpTyp)), [TPat(tp)]))], [])) =>
+    ret(TypeParams(mp, binder_of_tpat(tp)))
+  | Post(MPat(mp), ([(_, (F(Compound(Ap)), [Pat(p)]))], [])) =>
+    ret(Arguments(mp, p))
+  | Post(MPat(mp), ([(_, (F(f), []))], [])) when is_empty_tuple_form(f) =>
+    ret(
+      Arguments(
+        mp,
+        IdTagged.mk_internal([Id.nullary_ap_flag], Tuple([]): Pat.term),
+      ),
+    )
   | Bin(MPat(mp), tiles, Typ(ty)) as tm =>
     switch (tiles) {
     | ([(_id, (F(Compound(TypeAsc)), []))], []) => ret(Asc(mp, ty))

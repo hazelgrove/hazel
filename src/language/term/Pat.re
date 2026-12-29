@@ -70,6 +70,7 @@ let rec strip_wrappers = (p: t): t =>
   | Var(_)
   | Tuple(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_)
   | Asc(_) => p
   };
@@ -90,6 +91,7 @@ let rec ctr_name = (p: Grammar.pat_t('a)): option(Constructor.t) =>
   | Var(_)
   | Tuple(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_) => None
   };
 
@@ -108,6 +110,7 @@ let cls_of_term: Grammar.pat_term('a) => cls =
   | Tuple(_) => Tuple
   | Parens(_) => Parens
   | Projector(_) => Projector
+  | TypeParams(_) => ApFunc
   | Ap(f, _) => Option.is_some(ctr_name(f)) ? ApCons : ApFunc
   | Asc(_) => Asc;
 
@@ -144,6 +147,7 @@ let rec has_hole_binder = (pat: t): bool =>
   | Parens(pat)
   | Projector(_, pat)
   | Asc(pat, _) => has_hole_binder(pat)
+  | TypeParams(p, _) => has_hole_binder(p)
   | Ap(p1, p2) => has_hole_binder(p1) || has_hole_binder(p2)
   | Tuple(entries) =>
     List.exists(entries, ~f=entry =>
@@ -176,6 +180,7 @@ let rec unannotated = (pat: t): t => {
   | Tuple(_)
   | LabelLit(_)
   | Constructor(_)
+  | TypeParams(_)
   | Ap(_)
   | Parens(_)
   | Projector(_) => p
@@ -195,6 +200,7 @@ let is_var = pat =>
   | Tuple(_)
   | LabelLit(_)
   | Constructor(_)
+  | TypeParams(_)
   | Ap(_)
   | Parens(_)
   | Projector(_)
@@ -223,6 +229,7 @@ let rec is_tuple_of_vars = (pat: t) =>
     | Cons(_, _)
     | Var(_)
     | Constructor(_)
+    | TypeParams(_)
     | Ap(_) => false
     }
   );
@@ -246,6 +253,7 @@ let rec get_num_of_vars = (pat: t) =>
     | Cons(_, _)
     | Var(_)
     | Constructor(_)
+    | TypeParams(_)
     | Ap(_) => None
     }
   };
@@ -269,6 +277,7 @@ let info_ids = (p: t): list(Id.t) =>
   | LabelLit(_)
   | Parens(_)
   | Projector(_)
+  | TypeParams(_)
   | Ap(_)
   | Asc(_) => IdTagged.ids(p)
   };
@@ -295,6 +304,7 @@ let rec bindings = (dp: t): Binding.s =>
     List.concat_map(~f=entry => bindings(TupleEntry.value(entry)), dps)
   | Cons(dp1, dp2) => bindings(dp1) @ bindings(dp2)
   | ListLit(dps) => List.concat_map(~f=bindings, dps)
+  | TypeParams(_) => []
   | Ap(_, dp1) => bindings(dp1)
   };
 

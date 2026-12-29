@@ -1204,6 +1204,16 @@ and remold_sig = (acc: t, shape, seg: t): t =>
       }
     }
   }
+/* Parentheses after a binder give it parameters. At the start
+   of a module name, or after an annotation that ended its run, they
+   are a new operand. Keep them intact even in an invalid header. */
+and remold_mpat_tile = (shape, t) =>
+  if (shape != Nib.Shape.Convex
+      && (Tile.is_paren_shaped(t) || Tile.is_empty_tuple_shaped(t))) {
+    None;
+  } else {
+    remold_tile(MPat, shape, t);
+  }
 and remold_mpat_uni =
     (acc: t, shape, seg: t, parent_sorts: list(Sort.t)): (t, Nib.Shape.t, t) =>
   switch (seg) {
@@ -1220,7 +1230,7 @@ and remold_mpat_uni =
         parent_sorts,
       )
     | Tile(t) =>
-      switch (remold_tile(MPat, shape, t)) {
+      switch (remold_mpat_tile(shape, t)) {
       | None
           when
             is_unmolded(t)
@@ -1273,9 +1283,9 @@ and remold_mpat = (acc: t, shape, seg: t): t =>
     | Projector(p) =>
       remold_mpat([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
-      switch (remold_tile(MPat, shape, t)) {
+      switch (remold_mpat_tile(shape, t)) {
       | None =>
-        /* Only a module's binder needs this: `module f(x) = 1 in 2`. */
+        /* Preserve a stray form in an unfinished module header. */
         remold_after_tile(MPat, acc, remold_stray(shape, t), tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         remold_after_tile(MPat, acc, t, tl)

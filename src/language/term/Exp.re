@@ -1064,15 +1064,10 @@ let free_vars_with =
       go(bound, def);
       under(Pat.bindings(p) @ bound, [body]);
     | ModuleExp(mp, def, body) =>
-      ignore(
-        TermBase.MPat.map_term(
-          ~f_exp=f_exp(bound),
-          ~f_typ=f_typ(bound),
-          mp,
-        ),
-      );
+      let (p, def) = SugaredLet.desugar(MPat.to_pat(mp), def);
+      go_pat(bound, p);
       go(bound, def);
-      under(Pat.bindings(MPat.to_pat(mp)) @ bound, [body]);
+      under(Pat.bindings(p) @ bound, [body]);
     | Theorem(p, stmt, body) =>
       go_pat(bound, p);
       go(bound, stmt);
@@ -1518,6 +1513,7 @@ let each_tag =
     | LabelLit(_)
     | Parens(_)
     | Projector(_)
+    | TypeParams(_)
     | Ap(_)
     | Asc(_) => ()
     };

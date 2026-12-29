@@ -546,6 +546,7 @@ let rec sides = (piece: Any.t): sides => {
     | Tuple([]) => closed
     | Tuple(ps) =>
       infix(List.length(ps) == 1 ? Precedence.lab : Precedence.comma)
+    | TypeParams(_)
     | Ap(_) => postfix(Precedence.ap)
     | Atom(_)
     | EmptyHole
@@ -1154,6 +1155,7 @@ let rec starts_in_type = (piece: Any.t): bool =>
     switch (p.term) {
     | Cons(l, _)
     | Asc(l, _)
+    | TypeParams(l, _)
     | Ap(l, _) => starts_in_type(Pat(l))
     | MultiHole([first, ..._]) => starts_in_type(first)
     | Tuple([]) => true
@@ -1932,6 +1934,12 @@ and parenthesize_pat =
       |> List.map(~f=paren_pat_at(Precedence.comma)),
     )
     |> rewrap
+  | TypeParams(fn, tp) =>
+    TypeParams(
+      parenthesize_pat(fn) |> paren_pat_assoc_at(Precedence.ap),
+      tp,
+    )
+    |> rewrap
   | Ap(p1, p2) =>
     Ap(
       parenthesize_pat(p1) |> paren_pat_assoc_at(Precedence.ap),
@@ -2424,23 +2432,46 @@ and parenthesize_mpat =
     )
     : MPat.t => {
   let (term, rewrap: MPat.term => MPat.t) = IdTagged.unwrap(mp);
+  let go =
+    parenthesize_mpat(~parenthesization, ~show_filters, ~show_ascriptions);
   switch (term) {
   | Var(_)
   | Invalid(_)
   | EmptyHole => mp
-  | MultiHole(xs) =>
-    MultiHole(
-      List.map(
-        ~f=
-          parenthesize_any(
-            ~parenthesization,
-            ~show_ascriptions,
-            ~show_filters,
-          ),
-        xs,
+  | Arguments(inner, p) =>
+    Arguments(
+      go(inner),
+      parenthesize_pat(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        ~already_paren=true,
+        p,
       ),
     )
     |> rewrap
+  | TypeParams(inner, tp) => TypeParams(go(inner), tp) |> rewrap
+  | MultiHole(xs) =>
+    let pieces =
+      parenthesize_pieces(
+        ~parenthesization,
+        ~show_ascriptions,
+        ~show_filters,
+        ~host=MPat,
+        xs,
+      );
+    /* An expression in place of a module name needs its own
+       parentheses. Bare, the (M) in module (M)(X) would bind M. */
+    let pieces =
+      switch (parenthesization, pieces) {
+      | (Defensive, [Exp({ term: Parens(_) | Tuple([]), _ })]) => pieces
+      | (Defensive, [Exp(_) as piece])
+          when Option.is_none(op_lexeme(mp.annotation)) => [
+          enclose(piece),
+        ]
+      | _ => pieces
+      };
+    MultiHole(pieces) |> rewrap;
   | Asc(inner, t) =>
     let t =
       parenthesize_typ(
@@ -2449,13 +2480,7 @@ and parenthesize_mpat =
         ~show_ascriptions,
         t,
       );
-    let inner =
-      parenthesize_mpat(
-        ~parenthesization,
-        ~show_filters,
-        ~show_ascriptions,
-        inner,
-      );
+    let inner = go(inner);
     Asc(
       switch (inner.term) {
       /* Bare, a type looser than `:` would take in the next one. */
@@ -2467,6 +2492,8 @@ and parenthesize_mpat =
       | Var(_)
       | Invalid(_)
       | EmptyHole
+      | Arguments(_)
+      | TypeParams(_)
       | MultiHole(_) => inner
       },
       paren_typ_beside(
@@ -2936,13 +2963,23 @@ let var_to_pretty = (id, sort, name): pretty =>
    A token that can't be a label is remolded with what is around the label
    (Segment.remold_label_uni), so it has its form at [around] first. */
 let invalid_to_pretty = (~around=?, id, sort, str): pretty => {
+  /* The offending operand can share its text with a postfix form:
+     () in place of a module name must not print as a call on a hole. */
   let candidates = Form.remold_candidates([str]);
   let (form, sort) =
     switch (
-      candidates(sort) @ Option.value_map(around, ~default=[], ~f=candidates)
+      List.find(
+        candidates(sort)
+        @ Option.value_map(around, ~default=[], ~f=candidates),
+        ~f=((form, sort)) =>
+        switch (Form.mold_of(form, sort).nibs) {
+        | ({ shape: Convex, _ }, { shape: Convex, _ }) => true
+        | _ => false
+        }
+      )
     ) {
-    | [fs, ..._] => fs
-    | [] =>
+    | Some(fs) => fs
+    | None =>
       switch (Form.base_candidates([str])) {
       | [(form, m), ..._] => (form, m.out)
       | [] => Form.classify_label(sort, [str])
@@ -4534,7 +4571,26 @@ and mpat_to_seg =
     (~settings: Settings.t, ~in_module=false, mp: MPat.t): Segment.t => {
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   let (@) = concat_segment(~secondary=settings.secondary);
+  let post = (inner, form, children) =>
+    wrap(
+      mp,
+      mpat_to_seg(~settings, inner)
+      @ [
+        mk_form(
+          ~secondary=settings.secondary,
+          ~sort=Sort.MPat,
+          form,
+          MPat.rep_id(mp),
+          children,
+        ),
+      ],
+    );
   switch (mp.term) {
+  | TypeParams(inner, tp) =>
+    post(inner, ApExpTyp, [tpat_to_pretty(~settings, tp)])
+  | Arguments(inner, p) when Id.is_nullary_ap_flag(IdTagged.ids(p)) =>
+    post(inner, ApEmpty, [])
+  | Arguments(inner, p) => post(inner, Ap, [pat_to_pretty(~settings, p)])
   | Var(name) =>
     wrap(mp, text_to_pretty(mp |> MPat.rep_id, Sort.MPat, name))
   | Asc(inner, typ) =>
@@ -4766,6 +4822,10 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
         segs,
       ),
     );
+  | TypeParams(fn, tp) =>
+    let+ fn = go(fn)
+    and+ tp = tpat_to_pretty(~settings, tp);
+    wrap(pat, fn @ [mk_form(ApExpTyp, Pat.rep_id(pat), [tp])]);
   | Ap(p1, { term: Tuple([]), _ } as arg)
       when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
     /* C() in patterns — see the exp Ap case */
@@ -5686,7 +5746,13 @@ let drop_crossed_parens =
    printed is where it belongs, so while `remold` runs a projector stands for a
    missing operand and an operator of no form for a missing operator. */
 let heeding_grout =
-    (~added=?, remold: Segment.t => Segment.t, seg: Segment.t): Segment.t => {
+    (
+      ~added=?,
+      ~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty,
+      remold: Segment.t => Segment.t,
+      seg: Segment.t,
+    )
+    : Segment.t => {
   let grout = ref(Id.Map.empty);
   let stand_in = (p: Piece.t, rest: Segment.t): Piece.t =>
     switch (p) {
@@ -5697,14 +5763,23 @@ let heeding_grout =
       grout := Id.Map.set(grout^, ~key=id, ~data=g);
       switch (g.shape) {
       | Convex => Projector(ProjectorCore.mk(~id, Fold, p, ""))
-      /* A declaration after a gap belongs to the signature. A
-         generic operator would make its keyword part of the
-         preceding type or pattern. */
+      /* A declaration, or an expression after a missing separator
+         (module M : Int ()), starts a new item. A type stranded
+         there still belongs to the preceding type's run (x : w SInt). */
       | Concave
           when
             Option.exists(
-              List.find(rest, ~f=p => !Piece.is_secondary(p)),
-              ~f=Segment.starts_declaration,
+              List.find(rest, ~f=p => !Piece.is_secondary(p)), ~f=next =>
+              Segment.starts_declaration(next)
+              || (
+                switch (next) {
+                | Tile({ sort: Exp, _ }) =>
+                  Option.exists(Id.Map.find(masks, g.id), ~f=mask =>
+                    List.is_empty(mask.present)
+                  )
+                | _ => false
+                }
+              )
             ) =>
         op_tile_of(id, (Form.Compound(CellJoin), Sort.Sig))
       | Concave => op_tile_of(id, (Form.Tok("==="), Sort.Any))
@@ -5732,7 +5807,10 @@ let heeding_grout =
           let p = restore(p);
           switch (p, operand) {
           | (Secondary(_), _) => (operand, p)
-          | (Tile(t), Some(sort)) when added(t) => (
+          /* A module name has no grouping form. The parentheses
+             around its guest expression keep that expression's sort. */
+          | (Tile(t), Some(sort))
+              when added(t) && snd(Form.parens_form(sort)) != Any => (
               None,
               Piece.Tile({
                 ...t,
@@ -6520,7 +6598,7 @@ let finish =
         seg,
       );
     seg
-    |> heeding_grout(remold_printed(sort))
+    |> heeding_grout(~masks, remold_printed(sort))
     |> regrout
     |> Segment.map_deep(
          List.filter(~f=(p: Piece.t) =>

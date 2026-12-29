@@ -544,6 +544,7 @@ let no_name_case = {
     | Cons(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_)
     | Parens(_)
     | Projector(_)

@@ -2933,6 +2933,10 @@ end|}),
     roundtrip_test({|Fix: with body|}, {|fix f -> f(1)|}),
     roundtrip_test({|Fix: spaced|}, {|fix f  ->  f|}),
     roundtrip_test({|Fix: compact|}, {|fix f->f|}),
+    roundtrip_test(
+      "parameterized module with spaces",
+      "module M  @< a , b >(X : S(a)) (x:b) : R = x in M",
+    ),
     /* TypFun expressions (typfun ... ->) */
     roundtrip_test({|TypFun: simple|}, {|typfun a -> 1|}),
     /* TypFun with typed body has defensive parens issue (type after :) - same as rec/poly */
@@ -2998,6 +3002,18 @@ end|}),
     roundtrip_text_test(
       {|Module: parenthesized binder|},
       {|{ module (M) = 1 }|},
+    ),
+    roundtrip_text_test(
+      {|Module expression: parenthesized binder|},
+      {|module (M) = 1 in M|},
+    ),
+    roundtrip_text_test(
+      {|Module: unit in place of a binder|},
+      {|{ module () = 1 }|},
+    ),
+    roundtrip_text_test(
+      {|Module: parenthesized parameter with an explicit hole for its name|},
+      {|{ module ?(M) = 1 }|},
     ),
     roundtrip_test(
       {|Module expression: LLM hole binder|},
@@ -3545,6 +3561,15 @@ let roundtrip_incomplete_tests = (
   "Round-Trip: Incomplete (completion provenance)",
   [
     result_display_test,
+    roundtrip_incomplete_test("type parameters missing closer", "let id@<"),
+    roundtrip_incomplete_test(
+      "module parameter missing closer",
+      "module M@<a>(",
+    ),
+    roundtrip_incomplete_test(
+      "broken parameter list",
+      "let f@<a b>(x) = x in f",
+    ),
     roundtrip_incomplete_test({|Let missing in|}, {|let x = 1 |}),
     roundtrip_incomplete_test({|If missing else|}, {|if true then 1 |}),
     roundtrip_incomplete_test({|Fun missing arrow|}, {|fun x |}),

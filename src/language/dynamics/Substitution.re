@@ -196,6 +196,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         /* A proof can still contain an unelaborated module binding.
            Its pattern and definition are outside the name's scope. */
         | ModuleExp(mp, def, body) =>
+          let (mp, def) = SugaredLet.desugar_module(mp, def);
           let rec bind = (mp: MPat.t): (Environment.t(Exp.t), MPat.t) =>
             switch (mp.term) {
             | Var(x) =>
@@ -222,6 +223,8 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
                   term: Asc(p, in_typ(avoid, env, t)),
                 },
               );
+            | Arguments(_)
+            | TypeParams(_)
             | Invalid(_)
             | EmptyHole
             | MultiHole(_) => (
@@ -496,6 +499,7 @@ and in_pat =
     let (env', p1') = in_pat(~renames?, avoid, env_outer, env_acc, p1);
     let (env'', p2') = in_pat(~renames?, avoid, env_outer, env', p2);
     (env'', Cons(p1', p2') |> Pat.fresh);
+  | TypeParams(_) => (env_acc, p)
   | Ap(p1, p2) =>
     let (env', p1') = in_pat(~renames?, avoid, env_outer, env_acc, p1);
     let (env'', p2') = in_pat(~renames?, avoid, env_outer, env', p2);

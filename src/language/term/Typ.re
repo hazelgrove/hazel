@@ -2315,6 +2315,9 @@ let map_types_in_exp =
         let (ctx, hd) = pat(ctx, hd);
         let (ctx, tl) = pat(ctx, tl);
         (ctx, Cons(hd, tl));
+      | TypeParams(fn, tp) =>
+        let (ctx, fn) = pat(ctx, fn);
+        (ctx, TypeParams(fn, tp));
       | Ap(fn, arg) =>
         let (ctx, fn) = pat(ctx, fn);
         let (ctx, arg) = pat(ctx, arg);
@@ -2352,6 +2355,15 @@ let map_types_in_exp =
         keep_values_written(ctx, Pat.bound_vars(SugaredLet.binder(p)));
       let rec spine = (p: TermBase.Pat.t): (Ctx.t, TermBase.Pat.t) =>
         switch (p.term) {
+        | TypeParams(fn, tp) =>
+          let (ctx, fn) = spine(fn);
+          (
+            f_binder(ctx, tp),
+            {
+              ...p,
+              term: TypeParams(fn, tp),
+            },
+          );
         | Ap(fn, arg) =>
           let (ctx, fn) = spine(fn);
           let (ctx, arg) = pat(ctx, arg);
@@ -2367,7 +2379,7 @@ let map_types_in_exp =
         };
       let (within, p) =
         switch (p.term) {
-        | Asc({ term: Ap(_), _ } as inner, ret) =>
+        | Asc({ term: Ap(_) | TypeParams(_), _ } as inner, ret) =>
           let (within, inner) = spine(inner);
           (
             within,
@@ -2387,12 +2399,20 @@ let map_types_in_exp =
   and module_binding =
       (ctx, mp: TermBase.MPat.t, def)
       : (Ctx.t, TermBase.MPat.t, TermBase.Exp.t) => {
-    let below = keep_values_written(ctx, Option.to_list(MPat.name(mp)));
-    (
-      below,
-      TermBase.MPat.map_term(~f_typ=(_, ty) => f_typ(ctx, ty), mp),
-      go(may_be_recursive(def) ? below : ctx, def),
-    );
+    /* This walk also runs before printing. Map a parameterized header
+       under exactly the scopes of a let, then put its module syntax back. */
+    let p = MPat.to_pat(mp);
+    if (Option.is_some(SugaredLet.detect(p))) {
+      let (below, p, def) = binding(ctx, p, def);
+      (below, Option.value_exn(MPat.of_pat(p)), def);
+    } else {
+      let below = keep_values_written(ctx, Option.to_list(MPat.name(mp)));
+      (
+        below,
+        TermBase.MPat.map_term(~f_typ=(_, ty) => f_typ(ctx, ty), mp),
+        go(may_be_recursive(def) ? below : ctx, def),
+      );
+    };
   };
   go(ctx, exp);
 };

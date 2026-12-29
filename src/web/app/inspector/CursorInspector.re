@@ -1839,6 +1839,8 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
     | EmptyHole => div_ok([text("Fillable by any module name")])
     | Invalid(_)
     | MultiHole(_)
+    | Arguments(_)
+    | TypeParams(_)
     | Asc(_) => div_ok([text(Cls.show(cls))])
     }
   | Some(BadToken(_) | IsMulti) => div_err([text("Invalid module name")])

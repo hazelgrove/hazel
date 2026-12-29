@@ -237,6 +237,8 @@ let label_programs = [|
   "(a=1, b=2)",
   "e.a",
   "f(a=x).b",
+  "let f@<a>(v=x:a) = x in f",
+  "module M@<a>(X:S) = X.v in M",
   "a=1",
   "let t : T..a = ? in t",
   "let (a=x, b=y) : (a=Int, b=T) = e in x",
@@ -1638,6 +1640,12 @@ let needed_parentheses =
           )
         ),
     [
+      /* A name would bind where an expression stood. */
+      "{ module (M) = 1 }",
+      "module (M)(X) = 1 in M",
+      "1 : { module (M) }",
+      "1 : { module M : Int () }",
+      "{ module (A : Int) = 1 }",
       /* A literal that would read as a term after the operator. */
       "1 : !: (^lit)",
       ": Bool === (\"s\")",

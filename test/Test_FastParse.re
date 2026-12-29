@@ -227,6 +227,10 @@ let tests = (
   [
     semantic("capitalized label", "x.A"),
     semantic("ascribed module item", "{ x : Int }"),
+    verbatim(
+      "interleaved parameters",
+      "module F@<a>(X : S(a)) = { let k(x:a)@<b>(y:b) = x } in F",
+    ),
     verbatim("simple binding", "let x = 1 in x + 1"),
     verbatim(
       "multiline with comment",

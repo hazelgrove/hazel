@@ -3617,24 +3617,15 @@ module Abstract = {
     );
 };
 
-/* Advance once at each language change. All generators are compiled
-   and typechecked even before their syntax is available. */
-type stage =
-  | Visible
-  | Hidden
-  | Calls
-  | Short;
-let stage = Calls;
 let tests = {
-  open Abstract;
-  let extra =
-    switch (stage) {
-    | Visible => []
-    | Hidden => hidden_laws
-    | Calls => hidden_laws @ [calls, nested_law, constant_law]
-    | Short =>
-      hidden_laws
-      @ [calls, nested_law, constant_law, short_visible_law, short_calls]
-    };
-  ("Module name laws", List.concat(visible @ [reynolds] @ entries @ extra));
+  Abstract.(
+    "Module name laws",
+    List.concat(
+      visible
+      @ [reynolds]
+      @ entries
+      @ hidden_laws
+      @ [calls, nested_law, constant_law, short_visible_law, short_calls],
+    ),
+  );
 };

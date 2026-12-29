@@ -152,7 +152,7 @@ let rec has_invalid = function
      build a hole directly, with an unchecked ascription and a literal. *)
   | BinHolePat ((AscPat _ as p), AtomPat _) -> has_invalid p
   | BinHolePat _ -> false
-  | ApPat (p, _) -> has_invalid p
+  | TypeParamsPat (p, _) | ApPat (p, _) -> has_invalid p
   | AscPat (p, t) -> (
       match typ_end t with
       | InvalidToken -> true
@@ -182,7 +182,7 @@ let hole_tpat t1 t2 =
    than those, the editor reads them inside the type: `x : rec t -> t :: y`. *)
 let left_pat = function
   | AscPat (_, t) as p -> if open_for_colon t then give_up () else p
-  | ( ConsPat (_, _) | ApPat (_, _) | BinHolePat (_, _) | InvalidPat _
+  | ( ConsPat (_, _) | TypeParamsPat (_, _) | ApPat (_, _) | BinHolePat (_, _) | InvalidPat _
     | ParenPat _ | EmptyHolePat | WildPat | AtomPat _ | VarPat _
     | ConstructorPat (_, _) | TuplePat _ | ListPat _ | TupLabelPat (_, _)
     | LabelPat _ | IndicationPat _ | ExplicitNonlabelPat ) as p -> p
@@ -750,13 +750,17 @@ nonAscriptingPat:
    the argument as more of the type, so there is no reading of `x : T(y)`. *)
 appliedPat:
     | p = nonAscriptingPat { p }
-    | f = appliedPat; OPEN_PAREN; a = pat; CLOSE_PAREN { ApPat(f, a) }
-    | f = appliedPat; UNIT { ApPat(f, TuplePat([])) }
+    | f = appliedPat; p = patArgs { ApPat(f, p) }
+    | f = appliedPat; TYP_AP_SYMBOL; tp = polyTpat; GREATER_THAN { TypeParamsPat(f, tp) }
+
+%inline patArgs:
+    | OPEN_PAREN; a = pat; CLOSE_PAREN { a }
+    | UNIT { TuplePat([]) }
     (* Several arguments, labels allowed: `Down(x, y)`, `Some(value=v, count=c)`,
        as for expressions. *)
-    | f = appliedPat; OPEN_PAREN; a = tupPatEntry; COMMA; tl = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { ApPat(f, TuplePat(a :: tl)) }
+    | OPEN_PAREN; a = tupPatEntry; COMMA; tl = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { TuplePat(a :: tl) }
     (* One labeled argument, as the printer writes it: `A(x=p)`, `A(_=p)`. *)
-    | f = appliedPat; OPEN_PAREN; l = expLabel; SINGLE_EQUAL; a = pat; CLOSE_PAREN { ApPat(f, TuplePat([TupLabelPat(pat_label(l), a)])) }
+    | OPEN_PAREN; l = expLabel; SINGLE_EQUAL; a = pat; CLOSE_PAREN { TuplePat([TupLabelPat(pat_label(l), a)]) }
 
 (* Patterns have no operators: a minus is part of the literal, as in the editor
    (MakeTerm.pat_term). No argument can follow: the editor reads `-5(x)` as a
@@ -978,19 +982,25 @@ exp:
 (* A module binder, MakeTerm's MPat sort: a name of either case (base-type
    keywords included), a hole, or an ascription. MakeTerm reads `_` there as
    an invalid token. *)
-mpat:
+appliedMPat:
     | i = expIdent { VarMPat(i) }
     | c = CONSTRUCTOR_IDENT { VarMPat(c) }
     | n = baseTypName { VarMPat(n) }
     | QUESTION { EmptyHoleMPat }
     | WILD { InvalidMPat("_") }
     | s = INVALID { InvalidMPat(s) }
+    | mp = appliedMPat; p = patArgs { ArgumentsMPat(mp, p) }
+    | mp = appliedMPat; TYP_AP_SYMBOL; tp = polyTpat; GREATER_THAN { TypeParamsMPat(mp, tp) }
+
+mpat:
+    | mp = appliedMPat { mp }
     /* Left-recursive on purpose: `M : A : B` is Asc(Asc(M, A), B), as in
        MakeTerm. Reject a second `:` after a type with an unparenthesized
        form looser than `:` in the editor. */
     | mp = mpat; COLON; t = typ {
         match mp with
         | AscMPat (_, t1) when open_for_colon t1 -> give_up ()
+        | ArgumentsMPat _ | TypeParamsMPat _
         | AscMPat _ | VarMPat _ | InvalidMPat _ | EmptyHoleMPat -> AscMPat(mp, t)
       }
 

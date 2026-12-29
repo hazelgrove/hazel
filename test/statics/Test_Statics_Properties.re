@@ -497,14 +497,22 @@ let qcheck_elab_term_ids_in_user_term_disabled =
 
 /* Each program under two type aliases of the names it uses, an expression also
    in a `proof_of` type, checked against a type from outside. */
-let qcheck_types_resolved = (~name, ~count) =>
+let qcheck_types_resolved = (~name, ~count) => {
+  /* Keep the quotation law's original language until expressions in
+     proofs have their own binding rules (#2753). Exercise applications
+     in type paths under binders separately, without a quotation. */
+  let program = size =>
+    QCheck_Util.core_exps(
+      MenhirParser.AST.arb_exp(
+        ~with_makers=false,
+        ~minimal_idents=true,
+        size,
+      ),
+    );
   QCheck.Test.make(
     ~name,
     ~count,
-    QCheck.pair(
-      QCheck_Util.arb_exp(~minimal_idents=true, 40),
-      QCheck_Util.arb_exp(~minimal_idents=true, 10),
-    ),
+    QCheck.pair(program(40), program(10)),
     ((exp, prop)) => {
       let alias = (name, body) =>
         Exp.fresh(
@@ -533,6 +541,33 @@ let qcheck_types_resolved = (~name, ~count) =>
           QCheck.Test.fail_report(String.concat(~sep="\n", unresolved))
         }
       };
+    },
+  );
+};
+
+/* The annotation is outside the expression's bindings. Neither an
+   unbound maker nor a path resolved to an outer maker can acquire a
+   new meaning at a binder with the same spelling. Exercise type calls,
+   value calls and aliases, including ill-typed calls. */
+let path_types_resolved =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=120,
+    "a type path keeps its outer bindings under a shadow",
+    QCheck_Util.core_typs(QCheck.make(MenhirParser.AST.gen_module_path)),
+    t => {
+      let source =
+        "(module M=() in module Make=() in let make=() in module A=() in ^y) : "
+        ++ QCheck_Util.show_core_typ(t);
+      let makers =
+        "type Ord={let n:Int} in module A={let n=1} in module N=A in "
+        ++ "module M@<a> = {type T=a; module Inner={type T=a}} in "
+        ++ "module Make(x:Int)={type T=Int} in "
+        ++ "let make@<a>(x:a)={type T=a} in ";
+      List.iter([source, makers ++ source], ~f=program =>
+        ignore(statics(parse_exp(program)))
+      );
+      true;
     },
   );
 
@@ -1109,6 +1144,7 @@ f|},
     qcheck_elab_term_ids_in_user_term_disabled,
   ]
   @ subexp_synthesis_laws
+  @ path_types_resolved
   @ QuickAndSlow.law(
       ~quick=3,
       ~count=120,

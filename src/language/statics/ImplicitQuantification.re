@@ -124,6 +124,7 @@ let is_implicit_typap = (e: Exp.t): bool =>
 /* The annotations of a pattern, left to right. */
 let rec pat_annotations = (p: Pat.t): list(Typ.t) =>
   switch (p.term) {
+  | TypeParams(p, _) => pat_annotations(p)
   | Asc(p, t) => pat_annotations(p) @ [t]
   | Parens(p)
   | Projector(_, p) => pat_annotations(p)
@@ -221,6 +222,7 @@ let rec annotated = (p: Pat.t): annotated =>
   | Cons(_)
   | Tuple(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_) => Never
   };
 
@@ -391,6 +393,7 @@ let rec quantify_annotation = (variables: list(variable), p: Pat.t): Pat.t =>
   | Var(_)
   | Tuple(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_) => p
   };
 
@@ -463,6 +466,7 @@ let rec written_type = (p: Pat.t): Typ.t =>
   | Cons(_)
   | Var(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_) => Unknown(Internal) |> Typ.temp
   };
 
@@ -525,19 +529,12 @@ and names_from_def =
     |> Names.union(names)
   );
 }
-and names_from_let = (p, def, after) =>
-  names_from_def(Pat(p), written_type(p), def, after)
-and names_from_module = (mp: MPat.t, def, after) => {
-  let ty =
-    switch (mp.term) {
-    | Asc(_, t) => t
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | Var(_) => Unknown(Internal) |> Typ.temp
-    };
-  names_from_def(MPat(mp), ty, def, after);
+and names_from_let = (p, def, after) => {
+  let (p, def) = SugaredLet.desugar(p, def);
+  names_from_def(Pat(p), written_type(p), def, after);
 }
+and names_from_module = (mp, def, after) =>
+  names_from_let(MPat.to_pat(mp), def, after)
 /* The type names in [part] that nothing in it binds, by rule 3. */
 and names_in = (part: Any.t): Names.t =>
   switch (part) {

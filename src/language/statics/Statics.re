@@ -550,6 +550,7 @@ let cast_for_let_labels = (ctx, p, pat_ty, d, def_ty, m) =>
 let rec ascribes_all_variables = (p: Pat.t): bool =>
   switch (p.term) {
   | Var(_) => false
+  | TypeParams(_)
   | Asc(_)
   | Invalid(_)
   | EmptyHole
@@ -1927,7 +1928,14 @@ and uexp_to_info_map_core =
      analyzed: the pattern as bound over it, and the definition as a fixpoint
      where it is recursive. */
   let let_finish =
-      (~ctx, ~ancestors=ancestors_inclusive, b: let_binding, ~scope_co_ctx, m)
+      (
+        ~ctx,
+        ~ancestors=ancestors_inclusive,
+        ~user_pat,
+        b: let_binding,
+        ~scope_co_ctx,
+        m,
+      )
       : (let_finished, Map.t) => {
     let (p_ana, p_elab, m) =
       upat_to_info_map(
@@ -2044,6 +2052,13 @@ and uexp_to_info_map_core =
       };
     let (def_elab, m) =
       cast_for_let_labels(ctx, p_elab, p_ana.ty, value, value_ty, m);
+    let (targets, m) =
+      FunctionSugar.add_binder_infos(
+        ~probe_ids,
+        ~user_pat,
+        p_ana.probe_targets,
+        m,
+      );
     (
       {
         p_ana,
@@ -2052,10 +2067,7 @@ and uexp_to_info_map_core =
         marks,
         co_ctx,
         probe_targets:
-          SubexpProbeTargets.union_all([
-            p_ana.probe_targets,
-            b.def.probe_targets,
-          ]),
+          SubexpProbeTargets.union_all([targets, b.def.probe_targets]),
       },
       m,
     );
@@ -4223,8 +4235,8 @@ and uexp_to_info_map_core =
       let (b, m) = let_binding(~ctx, binder, def, m);
       let (body, body_elab, m) =
         go(~result, ~ctx=b.ctx_scope, ~ana, body, m);
-      let (f, m) = let_finish(~ctx, b, ~scope_co_ctx=body.co_ctx, m);
-      let m = FunctionSugar.add_binder_infos(m, ~user_pat=p);
+      let (f, m) =
+        let_finish(~ctx, ~user_pat=p, b, ~scope_co_ctx=body.co_ctx, m);
       let leave = Typ.leave_scope(~inner=b.ctx_scope, ~outer=ctx);
       let (elab_syn_ty, m, _) =
         leaving(
@@ -4795,6 +4807,8 @@ and uexp_to_info_map_core =
             m,
           )
           : (let_finished, checked_items, Map.t) => {
+        let user_pat = p;
+        let (p, def) = SugaredLet.desugar(p, def);
         /* The names of the members it exports, each with its label. A pattern
            that binds a name twice has its error there. */
         let exported =
@@ -5094,6 +5108,7 @@ and uexp_to_info_map_core =
           let_finish(
             ~ctx,
             ~ancestors,
+            ~user_pat,
             b,
             ~scope_co_ctx=CoCtx.union([c.co_ctx, ...export_uses]),
             m,
@@ -5226,7 +5241,6 @@ and uexp_to_info_map_core =
           let item = Mod.token_as_exp(item);
           switch (item.term) {
           | ModLet(p, def) =>
-            let (binder, def) = SugaredLet.desugar(p, def);
             let (f, c, m) =
               binding_item(
                 ~view,
@@ -5238,11 +5252,10 @@ and uexp_to_info_map_core =
                     Sig.val_item(~id=entry.id, label, ty),
                 ~go_rest=go_rest(~view),
                 item,
-                binder,
+                p,
                 def,
                 m,
               );
-            let m = FunctionSugar.add_binder_infos(m, ~user_pat=p);
             (with_item(c, item, ModLet(f.p_elab, f.def_elab)), m);
           | ModRenamed(labels, p, def) =>
             let (f, c, m) =
@@ -6232,6 +6245,27 @@ and upat_to_info_map =
         ~constraint_=Coverage.Constraint.Hole(None),
         m,
       );
+    /* Outside a definition this header cannot match a value. In a
+       signature the enclosing declaration already marks the name. */
+    | TypeParams(p, tp) =>
+      let (p, p_elab, m) = go(~not_a_name, p, m);
+      let (tp, m) =
+        utpat_to_info_map(
+          ~only_type,
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          tp,
+          m,
+        );
+      add(
+        ~typ_co_ctx=CoCtx.union([p.typ_co_ctx, tp.co_ctx]),
+        ~elab_term=Pat.hole([Pat(p_elab)]) |> rewrap,
+        ~rule_ty=Unknown(Internal) |> Typ.temp,
+        ~marks=not_a_name ? [] : [IsMulti],
+        ~ctx,
+        ~constraint_=Coverage.Constraint.Hole(None),
+        m,
+      );
     | Invalid(token) =>
       leaf(
         ~rule_ty=SynTy.unknown_internal(),
@@ -6837,6 +6871,7 @@ and upat_to_info_map =
           ~duplicate_bindings=[],
           ~ana=fn_ana,
           ~ap_head=Direct(lookup),
+          ~not_a_name,
           fn,
           m,
         );
@@ -8982,49 +9017,17 @@ and sig_to_info_map =
       };
     (CoCtx.union(co_ctxs), Sig(s_term), add_sig_info(m));
   | SigLet(p) =>
-    let hole_co_ctx =
-      CoCtx.singleton(
-        "$hole",
-        IdTagged.rep_id(s_term),
-        Unknown(Internal) |> Typ.temp,
-      );
-    /* A signature needs a single name where a value binding could use any
-       pattern. What is no pattern yet has its own error, or is a hole. */
-    let name = Pat.unannotated(p);
-    let not_a_name =
-      switch (name.term) {
-      | Var(_)
-      | EmptyHole
-      | Invalid(_)
-      | MultiHole(_) => false
-      | Wild
-      | Atom(_)
-      | ListLit(_)
-      | Constructor(_)
-      | Cons(_)
-      | Tuple(_)
-      | LabelLit(_)
-      | Ap(_)
-      /* Not reached: unannotated has gone through them. */
-      | Parens(_)
-      | Projector(_)
-      | Asc(_) => true
-      };
-    let (p, _, m) =
-      upat_to_info_map(
+    let (co_ctx, m) =
+      signature_pattern(
         ~only_type,
-        ~is_synswitch=false,
-        ~not_a_name,
-        ~co_ctx=hole_co_ctx,
-        ~ancestors,
         ~ctx,
+        ~ancestors,
         ~probe_ids,
+        ~id=IdTagged.rep_id(s_term),
         p,
         m,
       );
-    /* This is its one error, beside those of its parts and its annotation. */
-    let m = not_a_name ? set_marks_pat(m, name, [ExpectedSignatureName]) : m;
-    (p.typ_co_ctx, Sig(s_term), add_sig_info(m));
+    (co_ctx, Sig(s_term), add_sig_info(m));
   | SigType(tp, None) =>
     let (head, m) =
       utpat_to_info_map(
@@ -9052,6 +9055,26 @@ and sig_to_info_map =
     (co_ctx, Sig(s_term), add_sig_info(m));
   };
 }
+/* A signature declares a single name, even when it declares a function.
+   Keep the one error at that name, alongside errors in its parts. */
+and signature_pattern = (~only_type, ~ctx, ~ancestors, ~probe_ids, ~id, p, m) => {
+  let name = Pat.unannotated(p);
+  let not_a_name = Sig.not_a_name(name);
+  let (info, _, m) =
+    upat_to_info_map(
+      ~only_type,
+      ~is_synswitch=false,
+      ~not_a_name,
+      ~co_ctx=CoCtx.singleton("$hole", id, Unknown(Internal) |> Typ.temp),
+      ~ancestors,
+      ~ctx,
+      ~probe_ids,
+      p,
+      m,
+    );
+  let m = not_a_name ? set_marks_pat(m, name, [ExpectedSignatureName]) : m;
+  (info.typ_co_ctx, m);
+}
 /* A module's name, with its type or without, is checked as the pattern it is
    (MPat.to_pat), and shown as a module's name, with that pattern's marks. */
 and mpat_to_info_map =
@@ -9064,25 +9087,21 @@ and mpat_to_info_map =
       m: Map.t,
     )
     : (CoCtx.t, Any.t, Map.t) => {
-  let (pat, _, m) =
-    upat_to_info_map(
+  let (co_ctx, m) =
+    signature_pattern(
       ~only_type,
-      ~is_synswitch=false,
-      ~co_ctx=
-        CoCtx.singleton(
-          "$hole",
-          IdTagged.rep_id(mp_term),
-          Unknown(Internal) |> Typ.temp,
-        ),
-      ~ancestors,
       ~ctx,
+      ~ancestors,
       ~probe_ids,
+      ~id=IdTagged.rep_id(mp_term),
       MPat.to_pat(mp_term),
       m,
     );
   let rec show_as_name = (~ancestors, mp: MPat.t, m) => {
     let m =
       switch (mp.term) {
+      | Arguments(inner, _)
+      | TypeParams(inner, _)
       | Asc(inner, _) =>
         show_as_name(
           ~ancestors=[IdTagged.rep_id(mp), ...ancestors],
@@ -9110,7 +9129,7 @@ and mpat_to_info_map =
       m,
     );
   };
-  (pat.typ_co_ctx, MPat(mp_term), show_as_name(~ancestors, mp_term, m));
+  (co_ctx, MPat(mp_term), show_as_name(~ancestors, mp_term, m));
 }
 /* The label of a tuple's entry, with the error that only its tuple can see
    (LabeledTupleStaticsHelpers.check_label) */

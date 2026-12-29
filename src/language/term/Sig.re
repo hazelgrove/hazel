@@ -74,7 +74,7 @@ type reading =
   | Member(member)
   /* A hole or invalid piece where the member would be named. */
   | Incomplete
-  /* A `let` whose pattern is not a name, `let (a, b) : (Int, Int)`. */
+  /* A declaration whose pattern is not a name, `let (a, b) : (Int, Int)`. */
   | NotAName;
 
 /* What a `let` item names: a variable, with its id and annotation. The name is
@@ -82,15 +82,16 @@ type reading =
 type named =
   | Name(Var.t, Id.t, option(TermBase.Typ.t))
   | Unnamed(reading);
+let annotated_name = (name, ty) =>
+  switch (name) {
+  | Name(x, id, _) => Name(x, id, Some(ty))
+  | Unnamed(_) as none => none
+  };
 let rec name_in_pat = (p: TermBase.Pat.t): named =>
   switch (p.term) {
   | Parens(p)
   | Projector(_, p) => name_in_pat(p)
-  | Asc(p, ty) =>
-    switch (name_in_pat(p)) {
-    | Name(x, id, _) => Name(x, id, Some(ty))
-    | Unnamed(_) as none => none
-    }
+  | Asc(p, ty) => annotated_name(name_in_pat(p), ty)
   | Var(x) => Name(x, IdTagged.rep_id(p), None)
   | EmptyHole
   | MultiHole(_)
@@ -102,32 +103,37 @@ let rec name_in_pat = (p: TermBase.Pat.t): named =>
   | Cons(_)
   | Tuple(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_) => Unnamed(NotAName)
   };
-let read_pat = (p: TermBase.Pat.t): reading =>
+/* Parameters belong on a definition. In a signature the type of a
+   function is the annotation of its name. */
+let rec name_in_mpat = (mp: TermBase.MPat.t): named =>
+  switch (mp.term) {
+  | Var(x) => Name(x, IdTagged.rep_id(mp), None)
+  | Asc(inner, ty) => annotated_name(name_in_mpat(inner), ty)
+  | Arguments(_)
+  | TypeParams(_) => Unnamed(NotAName)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => Unnamed(Incomplete)
+  };
+let not_a_name = p =>
   switch (name_in_pat(p)) {
+  | Unnamed(NotAName) => true
+  | _ => false
+  };
+let read_name = (name: named): reading =>
+  switch (name) {
   | Name(x, _, ty) =>
     Member(Val(x, Option.value(ty, ~default=Build.Typ.unknown(Internal))))
   | Unnamed(reading) => reading
   };
 
-let read_mpat = (mp: TermBase.MPat.t): reading =>
-  switch (mp.term) {
-  | Var(x) => Member(Val(x, Build.Typ.unknown(Internal)))
-  | Asc(inner, ty) =>
-    switch (MPat.name(inner)) {
-    | Some(x) => Member(Val(x, ty))
-    | None => Incomplete
-    }
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => Incomplete
-  };
-
 let read_item = (item: t): reading =>
   switch (item.term) {
-  | SigLet(p) => read_pat(p)
-  | SigModule(mp) => read_mpat(mp)
+  | SigLet(p) => read_name(name_in_pat(p))
+  | SigModule(mp) => read_name(name_in_mpat(mp))
   | SigType({ term: Var(name), _ }, Some(ty)) =>
     Member(TypeManifest(TyVar.written(name), ty))
   | SigType(tp, None) =>
@@ -305,20 +311,21 @@ let item_of_member = (m: member): t =>
 
 /* The value that an item declares, and the id of the pattern that names it: a
    program's module keeps that in its signature, and not the item's. */
-let declared_value = (item: t): option((Var.t, Id.t)) =>
-  switch (item.term) {
-  | SigLet(p) =>
-    switch (name_in_pat(p)) {
+let declared_value = (item: t): option((Var.t, Id.t)) => {
+  let value =
+    fun
     | Name(x, id, _) => Some((x, id))
-    | Unnamed(_) => None
-    }
-  | SigModule(mp) => Option.both(MPat.name(mp), MPat.name_id(mp))
+    | Unnamed(_) => None;
+  switch (item.term) {
+  | SigLet(p) => value(name_in_pat(p))
+  | SigModule(mp) => value(name_in_mpat(mp))
   | SigType(_)
   | SigHole(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => None
   };
+};
 
 let value_name_id = (items: list(t), name: Var.t): option(Id.t) =>
   List.filter_map(items, ~f=declared_value)
@@ -363,6 +370,7 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
     | Cons(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_) => p
     };
   let mpat_map = (mp: TermBase.MPat.t): TermBase.MPat.t =>
@@ -376,6 +384,8 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
       | Some(ty) => Build.MPat.asc(mp, ty)
       | None => mp
       }
+    | Arguments(_)
+    | TypeParams(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => mp

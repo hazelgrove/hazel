@@ -207,11 +207,13 @@ let rows_of: family => list(row) =
   | ApEmpty => [
       mk_post_c(LT, P.ap, Exp, []),
       mk_post_c(LT, P.ap, Pat, []),
+      mk_post_c(LT, P.ap, MPat, []),
       mk_post_c(LT, P.ap, Drv(Exp), []),
     ]
   | Ap => [
       mk_post_c(LT, P.ap, Exp, [Exp]),
       mk_post_c(LT, P.ap, Pat, [Pat]),
+      mk_post_c(LT, P.ap, MPat, [Pat]),
       mk_post_c(LT, P.type_sum_ap, Typ, [Typ]),
       /* parameterized alias head: `type T(a, b) = …` */
       mk_post_c(LT, P.ap, TPat, [TPat]),
@@ -221,6 +223,8 @@ let rows_of: family => list(row) =
   | ApExpTyp => [
       mk_post_c(L, P.ap, Exp, [Typ]),
       mk_post_c(L, P.type_sum_ap, Typ, [Typ]),
+      mk_post_c(L, P.ap, Pat, [TPat]),
+      mk_post_c(L, P.ap, MPat, [TPat]),
     ]
   | Case => [mk_op_c(L, Exp, [Rul]), mk_op_c(L, Drv(Exp), [Drv(Exp)])]
   | Test => [mk_op_c(L, Exp, [Exp])]
@@ -1224,9 +1228,8 @@ let classify_label = (sort: Sort.t, label: FormLabel.t): (t, Sort.t) => {
  * segment (Segment.parenthesize). classify_label can't be used for
  * this: parenthesization must always produce the Parens form, and at
  * Drv(Exp)/Drv(Pat) classify_label finds the Ap form first (see
- * same_label_rank). Sorts with no registered paren row (Rul, Mod,
- * Sig, MPat, Any, remaining Drv) do fall back to classify_label:
- * (Parens, Any) with the op fallback mold. */
+ * same_label_rank). At a sort with no grouping form the same
+ * fallback applies even if the sort has an application form. */
 let parens_form = (sort: Sort.t): (t, Sort.t) =>
   switch (sort) {
   | Exp
@@ -1237,7 +1240,7 @@ let parens_form = (sort: Sort.t): (t, Sort.t) =>
   | Drv(Exp)
   | Drv(Pat)
   | Drv(Typ) => (Compound(Parens), sort)
-  | _ => classify_label(sort, Token.tuple_lbl)
+  | _ => (Compound(Parens), Sort.Any)
   };
 
 let remold_candidates =

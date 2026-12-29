@@ -44,8 +44,8 @@ type Stepper(t) = { let next : t -> t } in
 module Read : Reader(A.T) = A in
 module Step : Stepper(A.T) = A in
 
-# Hiding is a static guarantee for programs without unknown types, #
-# including inferred ones. Results and probes show ordinary values. #
-# A cast through ? can reveal the representation. #
+# A client can tell representations apart through an unknown type #
+# (even an inferred one) or by comparing at a type variable. #
+# Results and probes show ordinary values. #
 
 (Read.read(Step.next(one)), chosen.read(n))

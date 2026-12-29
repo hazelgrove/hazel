@@ -1976,13 +1976,18 @@ let hidden = {
        Neither a repeated call nor a second name is a fresh seal. */
     let (decl, m) =
       if (percent(35, st)) {
-        let maker =
-          fmt(
-            "let make: poly k -> %s -> %s = typfun k -> fun arg -> %s in let f=make in ",
-            view,
-            view,
-            body,
-          );
+        let header =
+          switch (pick([`Long, `ShortLet, `ShortModule], st)) {
+          | `Long =>
+            fmt(
+              "let make: poly k -> %s -> %s = typfun k -> fun arg -> ",
+              view,
+              view,
+            )
+          | `ShortLet => fmt("let make@<k>(arg:%s):%s = ", view, view)
+          | `ShortModule => fmt("module make@<k>(Arg:%s):%s = ", view, view)
+          };
+        let maker = header ++ body ++ " in let f=make in ";
         let arg = percent(50, st) ? m : fmt("f@<Int>(%s)", m);
         (decl ++ maker, fmt("make@<Int>(%s)", arg));
       } else {

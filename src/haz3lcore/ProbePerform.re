@@ -518,6 +518,17 @@ let function_sugar_param_anchors =
     (info_map: Statics.Map.t, def_id: Id.t): list(Id.t) => {
   let anchors = {
     let* ci = Statics.Map.lookup(def_id, info_map);
+    /* A call in the continuation belongs to its caller. Only the
+       definition itself receives the written value parameters. */
+    let anchor = (pat, def: Exp.t) =>
+      if (Id.equal(def_id, Exp.rep_id(def))) {
+        SugaredLet.detect(pat)
+        |> Option.map(~f=((_, args, _)) =>
+             List.map(SugaredLet.value_params(args), ~f=Pat.rep_id)
+           );
+      } else {
+        None;
+      };
     let rec climb = (ancs: list(Id.t)): option(list(Id.t)) =>
       switch (ancs) {
       | [] => None
@@ -531,15 +542,12 @@ let function_sugar_param_anchors =
               _,
             }),
           ) =>
-          /* Anchor params only when def_id is THIS let's def (the fn body); if it's the `in` body (a call site) the params are someone else's. Stop at the first let either way. */
-          if (Id.equal(def_id, IdTagged.rep_id(def))) {
-            SugaredLet.detect(pat)
-            |> Option.map(~f=((_, args, _)) =>
-                 List.map(args, ~f=Pat.rep_id)
-               );
-          } else {
-            None;
-          }
+          anchor(pat, def)
+        | Some(
+            InfoExp({ user_term: { term: ModuleExp(mp, def, _), _ }, _ }),
+          )
+        | Some(InfoMod({ user_term: { term: ModuleMod(mp, def), _ }, _ })) =>
+          anchor(MPat.to_pat(mp), def)
         | _ => climb(rest)
         }
       };

@@ -94,6 +94,18 @@ in
 id@<Int>(3)
 ```
 
+You can put the same parameter groups on the name of a definition.
+
+```hazel
+let id@<a>(x : a) = x in id@<Int>(3)
+```
+
+The group `@<a>` binds `a` in every later parameter, the result
+annotation and the body. Groups can alternate. For example,
+`let first(x : Int)@<a>(y : a) : Int = x in first(3)@<Bool>(true)`
+gives `3`. Each group stands for one `fun` or `typfun`.
+The same shorthand works on [module definitions](modules.md#parameters-on-a-definition).
+
 The type of a `typfun` is a `poly` type, with the same binders. Several
 type variables can be bound at once, and one type application then
 supplies all of them:

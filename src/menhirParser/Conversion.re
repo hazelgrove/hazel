@@ -1256,6 +1256,14 @@ and MPat: {
     | InvalidMPat(s) => invalid(s)
     | EmptyHoleMPat => empty_hole()
     | VarMPat(x) => var(x)
+    | ArgumentsMPat(mp, p) => {
+        annotation: false,
+        term: Arguments(of_menhir_ast(mp), Pat.of_menhir_ast(p)),
+      }
+    | TypeParamsMPat(mp, tp) => {
+        annotation: false,
+        term: TypeParams(of_menhir_ast(mp), TPat.of_menhir_ast(tp)),
+      }
     | AscMPat(mp, t) => asc(of_menhir_ast(mp), Typ.of_menhir_ast(t))
     };
   };
@@ -1265,6 +1273,8 @@ and MPat: {
     | Invalid(s) => InvalidMPat(s)
     | EmptyHole => EmptyHoleMPat
     | Var(x) => VarMPat(x)
+    | Arguments(mp, p) => ArgumentsMPat(of_core(mp), Pat.of_core(p))
+    | TypeParams(mp, tp) => TypeParamsMPat(of_core(mp), TPat.of_core(tp))
     | Asc(mp, t) => AscMPat(of_core(mp), Typ.of_core(t))
     | MultiHole(_) => raise(Failure("MultiHole not supported"))
     };
@@ -1287,6 +1297,10 @@ and Pat: {
     | TuplePat(pats) =>
       tuple_entries(List.map(~f=entry_of_menhir_ast, pats))
     | ParenPat(p) => parens(of_menhir_ast(p))
+    | TypeParamsPat(p, tp) => {
+        annotation: false,
+        term: TypeParams(of_menhir_ast(p), TPat.of_menhir_ast(tp)),
+      }
     | ApPat(pat1, pat2) => ap(of_menhir_ast(pat1), of_menhir_ast(pat2))
     | ConsPat(p1, p2) => cons(of_menhir_ast(p1), of_menhir_ast(p2))
     | EmptyHolePat => empty_hole()
@@ -1328,6 +1342,7 @@ and Pat: {
     | TuplePat(_)
     | ConsPat(_)
     | ListPat(_)
+    | TypeParamsPat(_)
     | ApPat(_)
     | InvalidPat(_)
     | LabelPat(_)
@@ -1365,6 +1380,7 @@ and Pat: {
     | TuplePat(_)
     | ConsPat(_)
     | ListPat(_)
+    | TypeParamsPat(_)
     | ApPat(_)
     | TupLabelPat(_) =>
       IndicatedG.Label.multi_hole([Pat(of_menhir_ast(pat))])
@@ -1382,6 +1398,7 @@ and Pat: {
     | Tuple(l) => TuplePat(List.map(~f=entry_of_core, l))
     | Cons(p1, p2) => ConsPat(of_core(p1), of_core(p2))
     | ListLit(l) => ListPat(List.map(~f=of_core, l))
+    | TypeParams(p, tp) => TypeParamsPat(of_core(p), TPat.of_core(tp))
     | Ap(p1, p2) => ApPat(of_core(p1), of_core(p2))
     | EmptyHole => EmptyHolePat
     | Wild => WildPat
