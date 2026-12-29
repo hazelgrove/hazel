@@ -41,9 +41,12 @@ let unsorted: (Language.Sort.t, Skel.t, Segment.t) => unsorted;
 let go_impl:
   (
     ~masks: Language.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask)=?,
+    ~keep_secondary: bool=?,
     Segment.t
   ) =>
   t;
+/* The term keeps the source's whitespace and comments, for printing it back
+   as written. */
 let go: Core.Memo.fn(Segment.t, t);
 let for_projection:
   Core.Memo.fn(
@@ -56,6 +59,8 @@ type completion_snapshot = {
   completed: Segment.t,
 };
 let semantic_source: Zipper.t => Segment.t;
+/* The program's meaning, for statics and evaluation: the term has no
+   whitespace or comments. */
 let from_zip_for_sem_with_completion:
   (Zipper.t, ~root: Language.Sort.t) => (t, completion_snapshot);
 let from_zip_for_sem: (Zipper.t, ~root: Language.Sort.t) => t;

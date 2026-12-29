@@ -2,6 +2,7 @@ type visible_rows = Globals.VisibleRows.t;
 let offside_offset: int;
 module ViewCache: {
   type entry = {
+    syntax: Haz3lcore.Segment.t,
     statics_map: Language.Statics.Map.t,
     dynamics_map: Language.Dynamics.Map.t,
     sample_focus: Language.Sample.Focus.t,
@@ -16,6 +17,7 @@ module ViewCache: {
   let lookup:
     (
       Core.Hashtbl.key(Util.Id.t),
+      ~syntax: Haz3lcore.Segment.t,
       ~statics_map: Language.Statics.Map.t,
       ~dynamics_map: Language.Dynamics.Map.t,
       ~sample_focus: Language.Sample.Focus.t,
@@ -28,6 +30,7 @@ module ViewCache: {
   let store:
     (
       Core.Hashtbl.key(Util.Id.t),
+      ~syntax: Haz3lcore.Segment.t,
       ~statics_map: Language.Statics.Map.t,
       ~dynamics_map: Language.Dynamics.Map.t,
       ~sample_focus: Language.Sample.Focus.t,

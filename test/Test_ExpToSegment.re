@@ -624,13 +624,19 @@ let exp_to_segment_roundtrip_settings: ExpToSegment.Settings.t = {
 let exp_to_segment_roundtrip =
   ExpToSegment.exp_to_segment(~settings=exp_to_segment_roundtrip_settings);
 
+/* Parser.to_term parses for meaning, which keeps no whitespace or comments
+   to print back. */
+let to_term_with_secondary = (input: string): option(Exp.t) =>
+  Parser.to_segment(input, ~root=Exp)
+  |> Option.map(~f=seg => MakeTerm.go(seg).term);
+
 /* Text-only roundtrip: for forms with known segment-level infidelities
    (drv printers hardcode child sorts, e.g. Truth printed at Drv Prop where
    the parser molded it Drv Exp) where secondary preservation is still
    worth pinning. */
 let roundtrip_text_test = (name: string, input: string) =>
   test_case(name, `Quick, () => {
-    switch (Parser.to_term(input, ~root=Exp)) {
+    switch (to_term_with_secondary(input)) {
     | Some(term) =>
       let input2 = print_seg(exp_to_segment_roundtrip(term));
       check(string, {|Round-trip text|}, input, input2);
@@ -1346,7 +1352,7 @@ in process([1, -2, 3, -4, 5])|},
    prevents tokens from merging and allows the parser to recognize separate tiles. */
 let roundtrip_grout_text_test = (name: string, input: string) =>
   test_case(name, `Quick, () => {
-    switch (Parser.to_term(input, ~root=Exp)) {
+    switch (to_term_with_secondary(input)) {
     | Some(term) =>
       /* Print grout as empty string so it doesn't appear in output.
          This achieves true string round-tripping since grout is internally
