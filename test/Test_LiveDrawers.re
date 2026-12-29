@@ -1104,6 +1104,126 @@ module Replay = {
       };
     });
 
+  let expect_focus = (label, focus, m: History.Model.t) =>
+    require(
+      label,
+      Poly.equal(
+        m.current.selection,
+        Editors.Selection.Scratch(Cell(focus)),
+      ),
+    );
+
+  /* Closing or disabling steps gives focus back to the code in the
+     very calculation that takes the drawer away. */
+  let close_focused = (close, ()) =>
+    with_worker((calc, complete, _) => {
+      let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
+      let start = calc(~edited=false, two(bare("1 + 2"), bare("2")));
+      let ready = next(start, complete());
+      let ce = cell(ready);
+      let id =
+        Option.value_exn(
+          ce.editor.editor.state.zipper.refractors.tail_target,
+        );
+      let span = Option.value_exn(Drawn.sample(ce, id));
+      let opened = next(ready, Test_Undo.edit(Probe(ShowSteps(span))));
+      let focus = CellEditor.Selection.Result(ProbeSteps(span, Here()));
+      let active = next(opened, MakeActive(Scratch(Cell(focus))));
+      expect_focus("steps took focus", focus, active);
+      let closed = next(active, close);
+      require(
+        "no steps",
+        Option.is_none(cell(closed).editor.editor.syntax.drawers.steps),
+      );
+      expect_focus("focus after closing steps", MainEditor, closed);
+    });
+
+  let proof_focus = id =>
+    CellEditor.Selection.Result(Theorems((id, Here())));
+
+  /* One more key can leave the old proof mounted while the worker runs.
+     A timeout removes both that proof and its focus. */
+  let timeout_focus = () =>
+    with_worker((calc, complete, receive) => {
+      let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
+      let start =
+        calc(
+          ~edited=false,
+          two(bare("theorem a = true in\n1"), bare("2")),
+        );
+      let ready = next(start, complete());
+      let id =
+        List.hd_exn(
+          Id.Map.keys(cell(ready).editor.editor.syntax.drawers.proofs),
+        );
+      let at = next(ready, Test_Undo.edit(Move(End)));
+      let sent =
+        calc(~edited=true, Test_Undo.apply(at, Test_Undo.insert("2")));
+      let focus = proof_focus(id);
+      let active = next(sent, MakeActive(Scratch(Cell(focus))));
+      expect_focus("pending proof took focus", focus, active);
+      let failed = next(active, List.hd_exn(receive(~timeout=true, false)));
+      require(
+        "no proof",
+        Id.Map.is_empty(cell(failed).editor.editor.syntax.drawers.proofs),
+      );
+      expect_focus("focus after timeout", MainEditor, failed);
+    });
+
+  let proof_count = (label, expected, m) => {
+    let html =
+      CellEditor.View.dynamics(~tail=true, cell(m))
+      |> Drawn.H.unsafe_convert_exn
+      |> Drawn.H.inner_text;
+    require(
+      label,
+      Option.value_map(
+        expected,
+        ~default=!String.is_substring(html, ~substring="Proofs"),
+        ~f=n =>
+        String.is_substring(html, ~substring="Proofs")
+        && String.is_substring(html, ~substring=" of " ++ n)
+      ),
+    );
+  };
+
+  /* A proof hidden under a fold is neither a focus target nor a
+     visible proof. All proofs sharing a line are selectable. */
+  let folded_focus = (src, count, ()) =>
+    with_worker((calc, complete, _) => {
+      let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
+      let ready = calc(~edited=false, two(bare(src), bare("2")));
+      let shown = next(ready, complete());
+      let ids = Util.Calc.get_saved([], cell(shown).result.theorems.thms);
+      let active = (m, focus) =>
+        next(m, MakeActive(Scratch(Cell(focus))));
+      List.iter(
+        ids,
+        ~f=id => {
+          let focus = proof_focus(id);
+          expect_focus("proof takes focus", focus, active(shown, focus));
+        },
+      );
+      proof_count("visible proofs counted", Some(count), shown);
+      let all = next(shown, Test_Undo.edit(Select(All)));
+      let folded =
+        next(all, Test_Undo.edit(Project(SetIndicated(Specific(Fold)))));
+      require(
+        "proofs hidden",
+        Id.Map.is_empty(cell(folded).editor.editor.syntax.drawers.proofs),
+      );
+      let focus = proof_focus(List.last_exn(ids));
+      expect_focus(
+        "folded proof cannot take focus",
+        MainEditor,
+        active(folded, focus),
+      );
+      proof_count("no count for hidden proofs", None, folded);
+      let again = next(folded, Test_Undo.undo);
+      expect_focus("undo restores the proof", focus, active(again, focus));
+      proof_count("proofs counted again", Some(count), again);
+    });
+
   /* An acknowledgement after editing the body is no evidence that
      the unchanged theorem has gone away. Its measured gap must stay. */
   let pending_proof = () =>
@@ -1607,6 +1727,35 @@ let tests = (
       "a timeout replaces both the value and proof of the previous run",
       `Quick,
       Replay.failure,
+    ),
+    Alcotest.test_case(
+      "tail off while its steps have focus",
+      `Quick,
+      Replay.close_focused(Globals(Set(TailProbe))),
+    ),
+    Alcotest.test_case(
+      "hide steps while they have focus",
+      `Quick,
+      Replay.close_focused(
+        Editors(
+          Scratch(CellAction(MainEditor(Perform(Probe(HideSteps))))),
+        ),
+      ),
+    ),
+    Alcotest.test_case(
+      "timeout while a pending proof has focus",
+      `Quick,
+      Replay.timeout_focus,
+    ),
+    Alcotest.test_case(
+      "a folded proof cannot take focus",
+      `Quick,
+      Replay.folded_focus("theorem a = true in 1", "1"),
+    ),
+    Alcotest.test_case(
+      "both proofs sharing a line can take focus until folded",
+      `Quick,
+      Replay.folded_focus("theorem a = true in theorem b = true in 1", "2"),
     ),
     Alcotest.test_case(
       "a proof above 1 stays put while evaluating 12",

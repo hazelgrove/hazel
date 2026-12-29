@@ -149,7 +149,7 @@ let bar = (~running=false, msg, result: M.t) =>
     [true, false],
     ~f=tail => {
       let html =
-        Web.EvalResult.View.dynamics(~tail, result)
+        Web.EvalResult.View.dynamics(~proofs=[], ~tail, result)
         |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
         |> Virtual_dom_test_helpers.Node_helpers.to_string_html;
       check(

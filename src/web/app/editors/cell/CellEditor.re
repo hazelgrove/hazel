@@ -45,6 +45,12 @@ module Model = {
     result: EvalResult.Model.init |> EvalResult.Model.persist,
   };
 
+  /* One drawer holds every proof on its line. A folded line has none,
+     even though its proof steps are kept for when it opens again. */
+  let mounted_proofs = (model: t) =>
+    Id.Map.data(model.editor.editor.syntax.drawers.proofs)
+    |> List.concat_map(~f=(d: CachedSyntax.drawer(_)) => d.content);
+
   let to_string = (model: t) => model.editor |> CodeEditable.Model.to_string;
 };
 
@@ -286,6 +292,14 @@ module Selection = {
 module View = {
   type event =
     | MakeActive(Selection.t);
+
+  let dynamics = (~tail, ~toggle_tail=?, model: Model.t) =>
+    EvalResult.View.dynamics(
+      ~proofs=Model.mounted_proofs(model),
+      ~tail,
+      ~toggle_tail?,
+      model.result,
+    );
 
   let view =
       (

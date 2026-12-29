@@ -916,7 +916,8 @@ module View = {
      way keeps the last finished one, dimmed */
   let dynamics =
       /* the ⇓ toggle: the last expression's value in a drawer below it */
-      (~tail=false, ~toggle_tail=Effect.Ignore, model: Model.t): Node.t => {
+      (~proofs, ~tail=false, ~toggle_tail=Effect.Ignore, model: Model.t)
+      : Node.t => {
     let result = Calc.get_value(model.result);
     let (mark, msg, outcome) =
       switch (model.settled) {
@@ -942,7 +943,7 @@ module View = {
       | ResultFail(_) => []
       };
     let proofs =
-      switch (outcome, Theorems.Model.get_score(model.theorems)) {
+      switch (outcome, Theorems.Model.get_score(~ids=proofs, model.theorems)) {
       | ("fail", _)
       | (_, None)
       | (_, Some((_, 0.0))) => []
@@ -950,7 +951,7 @@ module View = {
           div(
             ~attrs=[
               Attr.classes(["dyn-chip"]),
-              Attr.title("Theorems proven, of all the program's theorems"),
+              Attr.title("Theorems proven, of the proofs shown"),
             ],
             [text(Printf.sprintf("Proofs %.0f of %.0f", proven, all))],
           ),

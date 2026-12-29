@@ -22,7 +22,7 @@ module Model: {
   let persist: t => persistent;
   let unpersist: persistent => t;
   /* (proven, all) */
-  let get_score: t => option((float, float));
+  let get_score: (~ids: list(Language.Id.t)=?, t) => option((float, float));
 };
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

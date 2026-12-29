@@ -134,7 +134,12 @@ module View: {
     ) =>
     Virtual_dom.Vdom.Node.t;
   let dynamics:
-    (~tail: bool=?, ~toggle_tail: Ui_effect.t(unit)=?, Model.t) =>
+    (
+      ~proofs: list(Language.Id.t),
+      ~tail: bool=?,
+      ~toggle_tail: Ui_effect.t(unit)=?,
+      Model.t
+    ) =>
     Virtual_dom.Vdom.Node.t;
   let stopped_view:
     (~globals: Globals.t, Model.stop) => Virtual_dom.Vdom.Node.t;

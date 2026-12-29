@@ -632,6 +632,14 @@ module Update = {
           ~is_edited,
           model.editors,
         );
+      /* Even after the action, a new calculation can remove the drawer
+         that had focus. Use the selection that can actually be drawn. */
+      let selection =
+        switch (model.selection) {
+        | Scratch(Cell(Result(_))) =>
+          Editors.Selection.clamp(~selection=model.selection, editors)
+        | selection => selection
+        };
       /* Compute cursor info against the POST-calculate editors: some modes
          (e.g. CodeExerciseMode, DerivationExerciseMode) only resync their
          stitched `cells` during calculate, not during update. Reading cursor
@@ -642,7 +650,7 @@ module Update = {
         PerfMetrics.time_cursor(() =>
           Editors.Selection.get_cursor_info(
             ~inject=_ => Ui_effect.Ignore,
-            ~selection=model.selection,
+            ~selection,
             editors,
           )
         );
@@ -657,10 +665,7 @@ module Update = {
          ExplainThis.decide, so computing the generic one unconditionally and then
          discarding it cost a full pass on every frame with a derivation focused. */
       let derivation_info =
-        Editors.Selection.get_derivation_info(
-          ~selection=model.selection,
-          editors,
-        );
+        Editors.Selection.get_derivation_info(~selection, editors);
       let tutorial_reference_available =
         Option.is_some(Model.tutorial_reference_of(editors));
       let color_highlights =
@@ -708,6 +713,7 @@ module Update = {
         };
       {
         ...model,
+        selection,
         globals: {
           ...globals,
           live: {
@@ -1114,10 +1120,10 @@ module View = {
             when globals.settings.core.dynamics =>
           let tail = globals.settings.tail_probe;
           Some(
-            EvalResult.View.dynamics(
+            CellEditor.View.dynamics(
               ~tail,
               ~toggle_tail=inject(Globals(Set(TailProbe))),
-              editor.result,
+              editor,
             ),
           );
         | Some({ kind: Code(_) | Drv(_), _ })

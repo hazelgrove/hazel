@@ -76,9 +76,9 @@ module Model = {
     List.mem(Calc.get_saved([], model.thms), id, ~equal=Id.equal)
       ? Id.Map.find(model.thm_map, id) : None;
 
-  let get_score = (model: t): option((float, float)) => {
+  let get_score = (~ids=?, model: t): option((float, float)) => {
     open OptUtil.Syntax;
-    let* thms = model.thms |> Calc.get_saved_opt;
+    let* thms = Option.first_some(ids, Calc.get_saved_opt(model.thms));
     let total = float_of_int(List.length(thms));
     let correct =
       List.fold_left(

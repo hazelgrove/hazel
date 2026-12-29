@@ -14,6 +14,7 @@ module Model: {
   let unpersist: (~settings: 'a=?, persistent) => t;
   let from_persistent_zipper:
     (~root: Language.Sort.t, Haz3lcore.PersistentZipper.t) => persistent;
+  let mounted_proofs: t => list(Util.Id.t);
   let to_string: t => string;
 };
 module Update: {
@@ -51,6 +52,9 @@ module Selection: {
 module View: {
   type event =
     | MakeActive(Selection.t);
+  let dynamics:
+    (~tail: bool, ~toggle_tail: Ui_effect.t(unit)=?, Model.t) =>
+    Virtual_dom.Vdom.Node.t;
   let view:
     (
       ~globals: Globals.t,
