@@ -4,6 +4,13 @@ let let_chain: int => string;
 let items: (string, string, int) => string;
 let nested_functions: (~name: int => string, int) => string;
 let zipper_of: string => Zipper.t;
+let fresh_copy:
+  (
+    ~make: unit => Util.Id.t=?,
+    ~renaming: ref(Util.Id.Map.t(Util.Id.t))=?,
+    Zipper.t
+  ) =>
+  Zipper.t;
 let statics:
   (~settings: Language.CoreSettings.t=?, ~is_dynamic_term: bool=?, Zipper.t) =>
   CachedStatics.t;
