@@ -248,7 +248,6 @@ let bound_qualified =
               })
             : None
         )
-      | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
       | LivelitEntry(_) => [],
@@ -285,7 +284,6 @@ let bound_qualified_aps =
                type. */
             | (_, _) => None,
         )
-      | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
       | LivelitEntry(_) => [],
