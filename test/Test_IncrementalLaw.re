@@ -99,6 +99,27 @@ let new_ids = text => {
   require("new contents", !Poly.equal(before.term, after.term));
 };
 
+/* A second pass over the same empty parentheses must supply its own hole.
+   A pass over the result must keep the hole it was given. */
+let grout_ids = () => {
+  let empty = [Piece.mk_tile(Form.parens_form(Exp), [[]])];
+  let fill = Segment.regrout(Nib.Shape.(concave(), concave()));
+  let id = seg =>
+    switch (Segment.holes(seg)) {
+    | [g] => Grout.id(g)
+    | _ => Alcotest.fail("one hole between the parentheses")
+    };
+  let first = fill(empty);
+  require(
+    "a new hole gets a new id",
+    !Id.equal(id(first), id(fill(empty))),
+  );
+  require(
+    "the old hole keeps its id",
+    Id.equal(id(first), id(fill(first))),
+  );
+};
+
 /* A saved row contributes its projectors in the order of a new parse. */
 let projectors = () => {
   let z = loaded(~root=Exp, "[(1,2),(^^check(true),^^fold(3))]");
@@ -298,6 +319,7 @@ let tests = (
         new_ids("1+(x=2,y=3)");
       },
     ),
+    Alcotest.test_case("only a new hole takes a new id", `Quick, grout_ids),
     Alcotest.test_case(
       "projectors in an unchanged row stay in order",
       `Quick,

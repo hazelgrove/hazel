@@ -1441,6 +1441,10 @@ let shared_piece = (p: Piece.t, q: Piece.t) =>
 let shared = (seg: t, made: t): t =>
   List.equal(shared_piece, seg, made) ? seg : made;
 
+/* The children of an immutable tile always meet the same two ends.
+   Remember only that a deep pass left them alone. A pass that made a
+   hole must make its own fresh id again next time. */
+let unchanged_inside: PhysMemo.t(Tile.t, ref(bool)) = PhysMemo.create();
 let rec regrout = (~deep=true, (l, r), seg) => {
   let (trim, r, tl) = regrout_affix(~deep, Direction.Right, seg, r);
   let trim = Trim.regrout((l, r), trim);
@@ -1462,12 +1466,27 @@ and regrout_affix =
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
         | Tile(t) =>
           let made =
-            deep
-              ? Tile.map_children(
-                  regrout(Nib.Shape.(concave(), concave())),
-                  t,
-                )
-              : t;
+            if (deep && !List.is_empty(t.children)) {
+              let known =
+                TypingWork.incremental()
+                  ? PhysMemo.find_or_add(unchanged_inside, t, ~compute=() =>
+                      ref(false)
+                    )
+                  : ref(false);
+              if (known^) {
+                t;
+              } else {
+                let made =
+                  Tile.map_children(
+                    regrout(Nib.Shape.(concave(), concave())),
+                    t,
+                  );
+                known := phys_equal(t, made);
+                made;
+              };
+            } else {
+              t;
+            };
           let p = phys_equal(t, made) ? p : Piece.Tile(made);
           let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
