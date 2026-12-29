@@ -1447,6 +1447,48 @@ let module_casts = () => {
   );
 };
 
+/* Hiding T forgets its definition, but a client still knows how many
+   arguments T takes. Exercise the cast directly, before a guard through
+   unknown could reject the demand for a different reason. */
+let module_arities = () => {
+  let typ = Test_Statics_Prelude.parse_typ;
+  let families =
+    List.map(
+      [
+        ("Int", "{type T}"),
+        ("abs a -> a", "{type T(a)}"),
+        ("abs (a,b) -> (a,b)", "{type T(a,b)}"),
+      ],
+      ~f=((def, decl)) =>
+      (typ(def), TypeDecl.close(Ctx.empty, typ(decl)))
+    );
+  let check = (~steps, def, target) => {
+    let t =
+      Mod.fresh(ModType(TPat.fresh(Var(TyVar.of_written("T"))), def));
+    check_cast(~steps, Exp.fresh(Asc(Exp.fresh(Module([t])), target)));
+  };
+  List.iteri(families, ~f=(i, (def, hidden)) =>
+    List.iteri(
+      families,
+      ~f=(j, (want, target)) => {
+        let steps = i == j;
+        check(~steps, def, target);
+        let erased = Typ.temp(Unknown(Erased(hidden)));
+        check(~steps, erased, target);
+        let manifest =
+          Typ.temp(
+            Sig(
+              Closed(
+                ClosedSig.of_items([Sig.type_item(~id=Id.mk(), "T", want)]),
+              ),
+            ),
+          );
+        check(~steps, erased, manifest);
+      },
+    )
+  );
+};
+
 let recursive_labels = () => {
   let typ = Test_Statics_Prelude.parse_typ;
   let family = typ("rec R -> abs a -> (x=a)");
@@ -2425,6 +2467,11 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     ),
     Alcotest.test_case("adjacent casts", `Quick, nested_casts),
     Alcotest.test_case("sealing and selecting members", `Quick, module_casts),
+    Alcotest.test_case(
+      "sealing preserves the arity of a member",
+      `Quick,
+      module_arities,
+    ),
     Alcotest.test_case(
       "observations through patterns and casts",
       `Quick,

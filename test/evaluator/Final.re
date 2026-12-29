@@ -344,6 +344,18 @@ let fits_signature = (~known=?, ~assumed=[], items, s) => {
         }
       )
     };
+  /* A seal erases the representation, but the signature retained on the
+     erased member still gives the kind a later seal must respect. */
+  let member_kind = (name, own: Typ.t) =>
+    switch (own.term) {
+    | Unknown(Erased({ term: Sig(view), _ })) =>
+      switch (Sig.lookup(Typ.sig_members(view), TypeRoot(name))) {
+      | Abstract(_, _, params) => Sig.hidden_kind(params)
+      | Missing
+      | Manifest(_) => TypKind.Unknown
+      }
+    | _ => Kinding.kind_of_typ(Ctx.empty, own)
+    };
   let instance = Types.instance(definition(items));
   List.is_empty(missing(items, s))
   && List.for_all(
@@ -357,7 +369,14 @@ let fits_signature = (~known=?, ~assumed=[], items, s) => {
            || after(Mod.is_value_hole, item =>
                 List.mem(Mod.labels(item), x, ~equal=String.equal)
               )
-         | TypeAbstract(x, _) => available_type(known, x)
+         | TypeAbstract(x, params) =>
+           available_type(known, x)
+           && Option.for_all(Map.find(types, x), ~f=((_, own)) =>
+                TypKind.consistent(
+                  member_kind(x, own),
+                  Sig.hidden_kind(params),
+                )
+              )
          | TypeManifest(x, ty) =>
            let ty = instance(ty);
            available_type(known, x)
@@ -365,7 +384,13 @@ let fits_signature = (~known=?, ~assumed=[], items, s) => {
                 Map.find(types, x),
                 ~f=((_, own)) => {
                   let ctx = variables(own, ty);
-                  Option.is_some(Typ.meet(~labels_known=true, ctx, own, ty))
+                  TypKind.consistent(
+                    member_kind(x, own),
+                    Kinding.kind_of_typ(ctx, ty),
+                  )
+                  && Option.is_some(
+                       Typ.meet(~labels_known=true, ctx, own, ty),
+                     )
                   && (
                     !List.mem(assumed, x, ~equal=String.equal)
                     || Typ.is_more_precise(ctx, own, ty)
