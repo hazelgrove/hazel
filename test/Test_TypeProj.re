@@ -1135,6 +1135,121 @@ let tests = (
         ProjectorView.ViewCache.clear();
       },
     ),
+    test_case(
+      "ViewCache hits across live editors and clears both tables",
+      `Quick,
+      () => {
+        let globals =
+          Test_ImplicitQuantificationDisplay.mk_globals(
+            ~show_implicit_quantifiers=false,
+            (),
+          );
+        let mk_data = (~statics_map, id, statics) => {
+          let info = Test_TypeProjToggle.probe_info(statics);
+          Web.ProjectorView.Model.{
+            p: {
+              id,
+              kind: Statics,
+              syntax: Piece.mk_secondary(id, " "),
+              model: "Expected",
+            },
+            info,
+            measurement: {
+              origin: Util.Point.zero,
+              last: Util.Point.zero,
+            },
+            offside_base: 0,
+            status: {
+              kind: Statics,
+              sort: Info.sort_of(statics),
+              indication: None,
+              selected: false,
+              editor_active: true,
+              error: false,
+              warning: false,
+            },
+            statics_map,
+            dynamics_map: Dynamics.Map.empty,
+            sample_focus: Sample.Focus.init,
+            elaborated: None,
+          };
+        };
+        let render = (data, id) =>
+          ignore(
+            Web.ProjectorView.mk_view(
+              _ => fail("unexpected projector action"),
+              Ui_effect.Ignore,
+              ~globals,
+              data,
+              [id],
+            ),
+          );
+        let (map_a, _) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            AtOnce.exp("1"),
+          );
+        let (map_b, _) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            AtOnce.exp("2"),
+          );
+        let (id_a, info_a) = Id.Map.to_alist(map_a) |> List.hd_exn;
+        let (id_b, info_b) = Id.Map.to_alist(map_b) |> List.hd_exn;
+        let data_a = mk_data(~statics_map=map_a, id_a, info_a);
+        let data_b = mk_data(~statics_map=map_b, id_b, info_b);
+        Web.ProjectorView.ViewCache.clear();
+        Web.ProjectorView.ViewCache.log_frame();
+        render(data_a, id_a);
+        render(data_b, id_b);
+        check(
+          int,
+          "two initial misses",
+          2,
+          Web.ProjectorView.ViewCache.misses^,
+        );
+        check(int, "zero initial hits", 0, Web.ProjectorView.ViewCache.hits^);
+        /* Interleaving two editors with distinct statics_maps hits both. */
+        render(data_a, id_a);
+        render(data_b, id_b);
+        check(
+          int,
+          "two hits across editors",
+          2,
+          Web.ProjectorView.ViewCache.hits^,
+        );
+        /* Empty statics_map fallback also caches and clears cleanly. */
+        let data_empty =
+          mk_data(~statics_map=Statics.Map.empty, id_a, info_a);
+        render(data_empty, id_a);
+        render(data_empty, id_a);
+        check(
+          int,
+          "empty statics_map hits",
+          3,
+          Web.ProjectorView.ViewCache.hits^,
+        );
+        Web.ProjectorView.ViewCache.clear();
+        Web.ProjectorView.ViewCache.log_frame();
+        render(data_a, id_a);
+        render(data_empty, id_a);
+        check(
+          int,
+          "misses after clear",
+          2,
+          Web.ProjectorView.ViewCache.misses^,
+        );
+        check(
+          int,
+          "zero hits after clear",
+          0,
+          Web.ProjectorView.ViewCache.hits^,
+        );
+        Web.ProjectorView.ViewCache.clear();
+      },
+    ),
   ]
   @ compared_readings
   @ sampled_readings
