@@ -239,7 +239,30 @@ let probed_type_binder = (text: string): bool => {
   go(false, tokens_of(text));
 };
 
-let exceptions = [
+/* Menhir erases an invocation as soon as it sees the parentheses.
+   The editor first asks the projector whether it can take that term.
+   A refusal (even a space at the edge of the argument suffices) leaves
+   the invocation itself in the program. In that case the fast
+   loader must give up. The grammar cannot predict the refusal. */
+let rec unexpanded = seg =>
+  Segment.exists_deep(
+    seg,
+    ~f=
+      fun
+      | Projector(p) => unexpanded(Piece.unparenthesize(p.syntax))
+      | Tile(_) as p =>
+        Option.is_some(
+          Option.bind(Piece.token_of(p), ~f=Token.of_projector_invoke),
+        )
+      | Grout(_)
+      | Secondary(_) => false,
+  );
+
+let exceptions = (~editor, ~fast) => [
+  (
+    "parses_the_program",
+    _ => Result.is_error(fast) && unexpanded(segment(editor)),
+  ),
   ("parses_the_program", hole_after_a_type_or_in_braces),
   ("parses_the_program", folded_entry_or_label),
   ("parses_the_program", probe_around_an_operator),
@@ -300,7 +323,7 @@ let outcome = (text: string): outcome => {
          holds ? None : Some(property)
        )
     |> List.partition_tf(~f=property =>
-         List.exists(exceptions, ~f=((excused, applies)) =>
+         List.exists(exceptions(~editor, ~fast), ~f=((excused, applies)) =>
            String.equal(excused, property) && applies(text)
          )
        );
@@ -565,6 +588,19 @@ let found = [
       "theorem ^^probe(^^fold(x)) = true in ()",
     ],
   ),
+  (
+    "the editor keeps an invocation the projector refuses",
+    ["^^fold( x)", "fun ^^fold(x ) -> ^©", "x:^^fold(#c#T)", "^^slider(x)"],
+  ),
+  (
+    "type binders as names in a case",
+    [
+      "case poly end",
+      "case let x = 1 in rec | abs => poly end",
+      "case abs@<Int> | _ => rec end",
+      "case x : poly a -> a | _ => abs end",
+    ],
+  ),
   ("A wildcard module binder", ["x : {module _ : Int}"]),
   (
     "An invalid module name agrees when accepted",
@@ -577,6 +613,12 @@ let found = [
       "let y = 1+-1 in let x = ^^probe(1)in x",
       "let y = 1+-1 in let x = ^^probe()in x",
       "^^probe(x)y",
+      "^^probe(1).",
+      "^^probe(1)... ",
+      "^^probe(1).x",
+      "^^statics(23)...2",
+      "^^probe(a+1)...",
+      "^^probe(a*2).x",
       "^^probe(1)^^probe(2)",
       "\"a\"\"b\"",
       "`a``b`",
@@ -677,6 +719,9 @@ let found = [
       "type t = + A(Int).b in 1",
       "type t = A -> + B(Int) -> C in 1",
       "type t = [+ Void] in 1",
+      "type t = + + A in 1",
+      "type t = + + A + B in 1",
+      "type t = [+ #c# + + A(Int)] in 1",
     ],
   ),
   (
@@ -814,6 +859,7 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  ("a livelit name outside ASCII", ["^©"]),
   (
     "fact names and ordinary identifiers",
     [

@@ -702,6 +702,7 @@ let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
   | TypParamAp(t, _) => holds(t)
   | Arrow(t1, t2)
   | ProdExtension(t1, t2) => holds(t1) || holds(t2)
+  | Prod(ts) => List.exists(ts, ~f=e => holds(TupleEntry.value(e)))
   | Sum(variants) =>
     List.exists(
       variants,
@@ -720,7 +721,6 @@ let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
   | Parens(_)
   | Projector(_)
   | List(_)
-  | Prod(_)
   | TypTuple(_)
   | Sig(_) => false
   };
@@ -1967,10 +1967,17 @@ and parenthesize_typ =
   let paren_typ_at = paren_typ_at(~parenthesization);
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
   let paren_typ_beside = paren_typ_beside(~parenthesization);
-  let should_auto_wrap_tuple = parenthesization != Structural;
-  /* As for expressions. */
+  let paren_at = paren_at(~parenthesization);
+  /* A bare product can hold pieces read as expressions or patterns.
+     In { type t = a = && = () } wrapping the product would read the
+     final = as introducing another labeled type. Check the fields
+     after giving them their own parentheses, as the next reading
+     will see them. */
   let enclosed = inner =>
-    already_paren || !should_auto_wrap_tuple
+    already_paren
+    || parenthesization == Structural
+    || parenthesization == Defensive
+    && holds_other_sort(inner)
       ? inner : Parens(inner) |> Typ.fresh;
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
