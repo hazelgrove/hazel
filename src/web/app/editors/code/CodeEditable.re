@@ -376,7 +376,7 @@ module Selection = {
     let refractors =
       z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
     List.findi(refractors, ~f=(_, (id, _)) =>
-      Measured.find_by_id(id, measured)
+      Measured.find_opt_by_id(id, measured)
       |> Option.exists(~f=(m: Measured.measurement) =>
            m.last.row == caret_row
          )

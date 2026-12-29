@@ -1095,5 +1095,42 @@ let tests = (
         check(int, "highlight count at M.L", 1, overlay_count);
       },
     ),
+    test_case(
+      "VarHighlight.view skips references hidden inside a Fold projector",
+      `Quick,
+      () => {
+        module H = Virtual_dom_test_helpers.Node_helpers;
+        let code = "let x = 1 in x + ^^fold(x)";
+        let z0 =
+          Option.value_exn(Haz3lcore.Parser.to_zipper(~root=Exp, code));
+        let syntax = Haz3lcore.CachedSyntax.init(z0);
+        let (info_map, _) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            Haz3lcore.MakeTerm.from_zip_for_sem(z0, ~root=Exp).term,
+          );
+        let (x_bind_id, _) =
+          Option.value_exn(find_var_binding(info_map, "x"));
+        let z_on_x =
+          Option.value_exn(Haz3lcore.Move.jump_to_tile(z0, x_bind_id));
+        let overlay_count =
+          switch (
+            Web.VarHighlight.view(
+              ~measured=syntax.measured,
+              ~font_metrics=Web.FontMetrics.init,
+              ~info_map,
+              z_on_x,
+            )
+            |> H.unsafe_convert_exn
+          ) {
+          | Element({ children, _ }) => List.length(children)
+          | Text(_)
+          | Widget => fail("expected var-highlights container div")
+          };
+        /* Only the visible reference to x (outside ^^fold) produces an overlay. */
+        check(int, "visible references highlighted", 1, overlay_count);
+      },
+    ),
   ],
 );

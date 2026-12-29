@@ -81,11 +81,11 @@ let line_num_view =
   /* Common case: id is in measured directly; only walk ancestors on miss
      (e.g. ids inside a fold projector). */
   let resolved =
-    switch (Haz3lcore.Measured.find_by_id(id, measured)) {
+    switch (Haz3lcore.Measured.find_opt_by_id(id, measured)) {
     | Some(_) as m => m
     | None =>
       Option.bind(nearest_measured_id(id), ~f=anc =>
-        Haz3lcore.Measured.find_by_id(anc, measured)
+        Haz3lcore.Measured.find_opt_by_id(anc, measured)
       )
     };
   switch (resolved) {

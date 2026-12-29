@@ -376,7 +376,7 @@ let collect_print_entries =
             )
          |> Printer.of_segment(~holes="");
        let line =
-         Measured.find_by_id(sample.syntax_id, measured)
+         Measured.find_opt_by_id(sample.syntax_id, measured)
          |> Option.map(~f=(m: Measured.measurement) => m.origin.row + 1);
        {
          seq: sample.seq + 1,

@@ -160,7 +160,7 @@ type insertion = {
 /* The point an insertion's viz anchors at: the end of its adjacent
    piece on the anchored side */
 let anchor_point = (measured: Measured.t, ins: insertion): option(Point.t) =>
-  Measured.find_by_id(ins.adjacent_id, measured)
+  Measured.find_opt_by_id(ins.adjacent_id, measured)
   |> Option.map(~f=(m: Measured.measurement) =>
        switch (ins.side) {
        | Right => m.last

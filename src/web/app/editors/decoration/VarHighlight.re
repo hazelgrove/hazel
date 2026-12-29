@@ -51,7 +51,7 @@ let highlight_of_id =
       id: Id.t,
     )
     : list(Node.t) => {
-  switch (Measured.find_by_id(id, measured)) {
+  switch (Measured.find_opt_by_id(id, measured)) {
   | Some(measurement) =>
     let sort_cls =
       switch (Language.Statics.Map.lookup(id, info_map)) {
