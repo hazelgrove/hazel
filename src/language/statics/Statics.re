@@ -1053,7 +1053,12 @@ and uexp_to_info_map_core =
       );
     let info: Info.exp = {
       cls,
-      disputed: disputed(elab_syn_ty),
+      disputed:
+        switch (disputed(elab_syn_ty)) {
+        | None when Option.is_some(mismatch) =>
+          ModuleHelpers.supplied(ctx, ~ana, found)
+        | other => other
+        },
       elab_syn_ty,
       syn_ty,
       marks,
@@ -2016,6 +2021,15 @@ and uexp_to_info_map_core =
       add(
         ~elab_term=Asc(e_elab, embedded_typ(ctx, t_ty)) |> rewrap,
         ~elab_syn_ty=t_ty,
+        /* Writing the same signature here or on the binding gives
+           the next item the same information. */
+        ~disputed=
+          _ =>
+            misfit
+              ? ModuleHelpers.supplied(~at_binding=true, ctx, ~ana, t_ty)
+              : Option.filter(e.disputed, ~f=_ =>
+                  Typ.equal_up_to_aliases(ctx, ana, t_ty)
+                ),
         ~marks=[],
         ~mark_mismatch=!marked_in_type,
         ~co_ctx=CoCtx.union([t.co_ctx, e.co_ctx]),
@@ -2810,22 +2824,10 @@ and uexp_to_info_map_core =
         ~syn_ty=Prod(syn_tys) |> Typ.temp,
         ~disputed=
           _ =>
-            if (List.exists(value_infos, ~f=(v: Info.exp) =>
-                  Option.is_some(v.disputed)
-                )) {
-              let at = side =>
-                Prod(
-                  List.map2_exn(elab_tys, value_infos, ~f=(t, v: Info.exp) =>
-                    Option.value_map(v.disputed, ~default=t, ~f=types =>
-                      TupleEntry.map(_ => side(types), t)
-                    )
-                  ),
-                )
-                |> Typ.temp;
-              Some((at(fst), at(snd)));
-            } else {
-              None;
-            },
+            ModuleHelpers.tuple_disputes(
+              elab_tys, value_infos, ~of_entry=(v: Info.exp) =>
+              v.disputed
+            ),
         /* The errors on its labels may already say why it does not fit. */
         ~mark_mismatch=
           !fits_without_unexpected
@@ -4601,15 +4603,30 @@ and uexp_to_info_map_core =
                 let* b = projected(later);
                 Option.some_if(!Typ.fast_equal(b, v.typ), (a, b));
               };
-              switch (parts) {
-              | Some(_) => parts
-              | None =>
-                Option.some_if(
-                  disagrees(own)
-                  || disagrees(value)
-                  || disagrees(b.ctx_scope),
-                  (v.typ, Unknown(Internal) |> Typ.temp),
-                )
+              /* A constructor payload or a written binder can supply a
+                 different type at the binding itself. Compare it before
+                 looking at disputes inside its definition. */
+              if (!Typ.is_consistent(ctx, typ, v.typ)) {
+                Some(
+                  ModuleHelpers.supplied(
+                    ~at_binding=true,
+                    ctx,
+                    ~ana=typ,
+                    v.typ,
+                  )
+                  |> Option.value(
+                       ~default=(v.typ, Unknown(Internal) |> Typ.temp),
+                     ),
+                );
+              } else {
+                switch (parts) {
+                | Some(_) => parts
+                | None =>
+                  Option.some_if(
+                    disagrees(own) || disagrees(value),
+                    (v.typ, Unknown(Internal) |> Typ.temp),
+                  )
+                };
               };
             };
             List.fold_right(
