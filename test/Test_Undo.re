@@ -208,9 +208,100 @@ let undo_space =
     },
   );
 
+/* Check the source after each real history step. The shards of a tile
+   may be apart. They agree on its form and never claim the same shard.
+   A projector and its wrapped syntax intentionally share an id. */
+let unique = (m: History.Model.t) => {
+  open Haz3lcore;
+  let seen = Hashtbl.create((module Id.Key));
+  let rec visit = (p: Piece.t) =>
+    switch (p) {
+    | Projector(pr) => visit(pr.syntax)
+    | Tile(t) =>
+      let earlier =
+        switch (Hashtbl.find(seen, t.id)) {
+        | None => []
+        | Some(Some((form, shards))) when Poly.equal(form, t.form) => shards
+        | Some(_) => QCheck.Test.fail_report("id shared with another piece")
+        };
+      let shards = earlier @ t.shards;
+      if (List.contains_dup(shards, ~compare=Int.compare)) {
+        QCheck.Test.fail_report("two copies of the same shard");
+      };
+      Hashtbl.set(seen, ~key=t.id, ~data=Some((t.form, shards)));
+      List.iter(t.children, ~f=List.iter(~f=visit));
+    | Secondary(_)
+    | Grout(_) =>
+      if (Hashtbl.mem(seen, Piece.id(p))) {
+        QCheck.Test.fail_reportf("repeated id in %s", text_of(m));
+      };
+      Hashtbl.set(seen, ~key=Piece.id(p), ~data=None);
+    };
+  let source = MakeTerm.semantic_source(zipper(m));
+  List.iter(source, ~f=visit);
+  source;
+};
+
+let unique_after_history = {
+  let delete_left: Page.Update.t =
+    Globals(ActiveEditor(Destruct(Local(Left, ByChar))));
+  let delete_right: Page.Update.t =
+    Globals(ActiveEditor(Destruct(Local(Right, ByChar))));
+  let actions = n =>
+    switch (n mod 11) {
+    | 0 => [undo]
+    | 1 => [redo]
+    | 2 => [delete_left]
+    | 3 => [delete_right]
+    | 4 => [delete_left, undo]
+    /* Delete an operand, undo, then fork history with a new hole. */
+    | 5 => [insert(" "), insert("y"), delete_left, undo, insert("+")]
+    | _ => [Globals(ActiveEditor(Test_RoundtripFuzz.action_of(n / 11)))]
+    };
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=400,
+    "only shards share a piece id and edits replay across undo and redo",
+    QCheck.(list_size(Gen.int_range(1, 20), int_bound(100000))),
+    ns => {
+      let keys = [insert("x"), ...List.concat_map(ns, ~f=actions)];
+      let init = mk_model();
+      let init_source = unique(init);
+      ignore(
+        List.fold(
+          keys,
+          ~init=(init, init_source, Test_EditReplay.copy(init_source)),
+          ~f=((m, before, other), a) => {
+            let m' =
+              try(apply(m, a)) {
+              | Updated.InvalidAction
+              | Haz3lcore.Action.Failure.Exception(
+                  Cant_move | Cant_destruct | Cant_insert,
+                ) => m
+              };
+            let after = unique(m');
+            let edit = Haz3lcore.EditIdentity.between(~before, ~after);
+            let received =
+              Haz3lcore.EditIdentity.apply(
+                Test_EditReplay.copy(edit),
+                other,
+              );
+            if (!Poly.equal(received, after)) {
+              QCheck.Test.fail_report("replay diverged during history");
+            };
+            (m', after, received);
+          },
+        ),
+      );
+      true;
+    },
+  );
+};
+
 let tests = (
   "Undo",
-  [
+  unique_after_history
+  @ [
     hole_identity,
     undone_deletion,
     undo_space,
