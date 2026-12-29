@@ -86,6 +86,7 @@ type t =
 /* Entries are newest first. The use mode is absent after elaboration. */
 let of_entries: (~use_mode: option(Operators.mode)=?, list(entry)) => t;
 let with_type_items: (t, list(string)) => t;
+let at_type_item: (t, string) => t;
 let empty: t;
 let empty_pre_elaboration: t;
 let empty_post_elaboration: t;

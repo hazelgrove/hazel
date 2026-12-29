@@ -1246,11 +1246,13 @@ in 1|},
     /* Normalization stops at its cap without raising, so a loop between
        aliases shows only in the type it leaves. */
     test_case(
-      "A type alias of itself elaborates to a recursive type", `Quick, () =>
+      "A literal re-export elaborates to the previous type", `Quick, () =>
       alco_check(
-        "(()) @< (rec x -> x) >",
-        parse_exp("(()) @< (rec x -> x) >"),
-        dhexp_of_uexp(parse_exp("type x = x in (()) @< x >")),
+        "(()) @< Int >",
+        parse_exp("(()) @< Int >"),
+        dhexp_of_uexp(
+          parse_exp("type x = Int in type x = x in (()) @< x >"),
+        ),
       )
     ),
     test_case("An alias of an alias of an unbound name", `Quick, () =>

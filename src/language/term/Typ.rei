@@ -426,7 +426,8 @@ let read_in: (~as_root: bool, Ctx.t, TyVar.t) => option(TyVar.t);
 
 /* The ctx of the definition [def] of the alias [tp], and that below the
    declaration, for reading the types there as they are. */
-let bind_alias: (Ctx.t, TPat.t, ~params: list(TPat.t), t) => (Ctx.t, Ctx.t);
+let bind_alias:
+  (~forward: TypeItems.scope, Ctx.t, TPat.t, t) => (Ctx.t, Ctx.t);
 
 /* What is done with the types in an expression, each where ctx has the names
    that the expression itself binds above it: [f_binder] gives ctx in the scope
@@ -435,7 +436,7 @@ let bind_alias: (Ctx.t, TPat.t, ~params: list(TPat.t), t) => (Ctx.t, Ctx.t);
 type in_exp = {
   f_typ: (Ctx.t, t) => t,
   f_binder: (Ctx.t, TPat.t) => Ctx.t,
-  f_decl: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
+  f_decl: (~forward: TypeItems.scope, Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
 };
 let map_types_in_exp: (in_exp, Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
 

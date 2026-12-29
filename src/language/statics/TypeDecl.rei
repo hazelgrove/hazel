@@ -28,6 +28,8 @@ type t = {
      the scope of its right hand side before binding the parameters. */
   at: Ctx.t,
   group: option(Ctx.t),
+  /* A literal re-export changes no constructor binding. */
+  reexport: bool,
   circle: bool,
 };
 

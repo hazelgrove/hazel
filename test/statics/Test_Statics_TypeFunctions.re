@@ -1063,7 +1063,7 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
             ),
           );
         };
-        loops("type F(a) = F(a)", "F(Int)");
+        loops("type F(a) = F([a])", "F(Int)");
         loops("type Id(t) = t in type F(a) = Id(F(a))", "F(Int)");
         loops("type Id(t) = t in type F = Id(F)", "F");
         loops("type Id(t) = t in type F(a) = Id(Id(F([a])))", "F(Int)");

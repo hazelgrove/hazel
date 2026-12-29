@@ -817,6 +817,12 @@ let with_type_items = (ctx, names) =>
     }
   };
 
+let at_type_item = (ctx, name) => {
+  ...ctx,
+  type_items:
+    List.filter(ctx.type_items, ~f=other => !String.equal(name, other)),
+};
+
 let empty_pre_elaboration =
   set_use_mode(empty, Some(Operators.default_mode));
 let empty_post_elaboration = empty;

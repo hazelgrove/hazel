@@ -196,6 +196,10 @@ and TPat: {
      binds it, and the parameters, for `T`, `T(a, b)` and either in parentheses.
      None when it names no alias. */
   let alias_head: t => option((TyVar.t, t, list(t)));
+
+  /* A literal re-export: T = T or T(a,b) = T(a,b). Its right hand side
+     sees the previous binding, as in an ordinary use of T here. */
+  let reexports: (t, typ_t) => bool;
 }
 
 and Rul: {

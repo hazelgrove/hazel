@@ -240,14 +240,14 @@ let free_vars_by =
           };
         let in_type =
           switch (item.term) {
-          | SigType(tp, _) =>
+          | SigType(tp, def) =>
             let params =
               switch (TPat.alias_head(tp)) {
               | Some((_, _, params)) =>
                 List.concat_map(params, ~f=TPat.tyvars_of)
               | None => []
               };
-            types @ params;
+            TPat.reexports(tp, def) ? params : types @ params;
           | SigLet(_)
           | SigModule(_)
           | Invalid(_)

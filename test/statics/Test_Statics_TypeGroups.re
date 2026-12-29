@@ -154,19 +154,11 @@ let spellings = ({ order, family, grow, start, use }) => {
   ];
 };
 
-let same = ({ use, _ } as sample) => {
-  let expected =
-    switch (use) {
-    | Fits => []
-    | Wrong => ["ExpectationMismatch"]
-    | Missing => ["InexhaustiveMatch"]
-    | Redundant => ["Redundant"]
-    };
-  let programs = spellings(sample);
+let same_observation = (programs, expected) => {
   let (first, marks, result) = check(List.hd_exn(programs), expected);
   if (List.is_empty(expected)
       && !Option.equal(String.equal, result, Some("1"))) {
-    QCheck.Test.fail_report("the second arm must run");
+    QCheck.Test.fail_report("the expected result is 1");
   };
   List.for_all(
     List.tl_exn(programs),
@@ -184,6 +176,63 @@ let same = ({ use, _ } as sample) => {
          );
     },
   );
+};
+
+let same = ({ use, _ } as sample) => {
+  let expected =
+    switch (use) {
+    | Fits => []
+    | Wrong => ["ExpectationMismatch"]
+    | Missing => ["InexhaustiveMatch"]
+    | Redundant => ["Redundant"]
+    };
+  let programs = spellings(sample);
+  same_observation(programs, expected);
+};
+
+/* A re-export under an existing name is transparent. A module must
+   keep the member for a client that selects it. There compare with a
+   second name bound outside and the same export. */
+let reexports = rs => {
+  open QCheck.Gen;
+  let family = bool(rs);
+  let parameters = family ? "(a)" : "";
+  let arguments = family ? "(Int)" : "";
+  let body = family ? "(a, [a])" : "(Int, [Int])";
+  let name = "T" ++ parameters;
+  let prefix = "type " ++ name ++ " = " ++ body ++ " in ";
+  let alias = "type " ++ name ++ " = ";
+  let same = alias ++ (bool(rs) ? "(" ++ name ++ ")" : name);
+  let at = "T" ++ arguments;
+  let use = (before, typ) =>
+    prefix
+    ++ before
+    ++ "let witness : "
+    ++ typ
+    ++ " = (0,[2]) in let _ = witness in 1";
+  let items = rhs => "{ type Entry = " ++ at ++ "; " ++ rhs ++ " }";
+  let export = line =>
+    use("module M = " ++ items(line) ++ " in ", "M.Entry");
+  let via = "type Outer = T in ";
+  let other = alias ++ "Outer" ++ parameters;
+  let signed = (line, def) =>
+    use(
+      via
+      ++ "type S = "
+      ++ items(line)
+      ++ " in module M : S = "
+      ++ items(def)
+      ++ " in ",
+      "M." ++ at,
+    );
+  [
+    use("", at),
+    use(same ++ " in ", at),
+    export(same),
+    use(via ++ "module M = " ++ items(other) ++ " in ", "M.Entry"),
+    signed(same, other),
+    signed(other, same),
+  ];
 };
 
 let rings = most =>
@@ -235,6 +284,52 @@ let examples = {
       "type T = + A in {type Skel = T; type T = [Skel]; let x : T = [A]}",
       fun
       | ExpectationMismatch(_) => true
+      | _ => false,
+    ),
+    good(
+      "Re-exporting a type does not rebind a constructor",
+      "type T = + X in type U = + X + Z in type T = T in let x = X in (x : U)",
+    ),
+    good(
+      "A type re-exported under its name",
+      "type T = Int in type T = ((T)) in module M = {type T = T} in (1 : M.T)",
+    ),
+    good(
+      "A signature can re-export a surrounding parameter",
+      "type S(T) = {type T = T; let x : T} in module M : S(Int) = {type T = Int; let x = 1} in (M.x : Int)",
+    ),
+    good(
+      "A re-export uses the binding immediately before it",
+      "type T = Bool in module M = {type A = B; type T = Int; type T = T; type B = T} in ((1 : M.A), (2 : M.T))",
+    ),
+    good(
+      "A re-export in the middle of a group",
+      "type T = Int in module M = {type A = (T, B); type T = T; type B = [A]} in ((1, []) : M.A)",
+    ),
+    good(
+      "Re-export of a family with the same arguments",
+      "type T(a,b) = (a,b) in type T(x,y) = (T(x,y)) in module M = {type T(a,b) = T(a,b)} in ((1,true) : M.T(Int,Bool))",
+    ),
+    good(
+      "A re-export inside a family signature",
+      "type T(a) = [a] in type S = {type T(b) = T(b)} in fun (m : S) -> ([1] : m.T(Int))",
+    ),
+    good(
+      "A list is still recursive under a surrounding alias",
+      "type T = Bool in type T = [T] in ([[]] : T)",
+    ),
+    single_mark_test(
+      "Without a preceding type an identity is unbound",
+      "{type T = T}",
+      fun
+      | TypFreeTypeVariable("T") => true
+      | _ => false,
+    ),
+    single_mark_test(
+      "Without a preceding family an identity is unbound",
+      "type T(a) = T(a) in 1",
+      fun
+      | TypFreeTypeVariable("T") => true
       | _ => false,
     ),
     good(
@@ -392,6 +487,19 @@ let examples = {
       "{ type A = { type Field = B }; type B = Int; let x : A = { type Field = Int } }",
     ),
     shows(
+      "The surrounding T is visible in a re-export",
+      "type T = Int in let it = {type T = T} in it",
+      "{ type T = T }",
+    ),
+    good(
+      "A re-export behind an intervening binder remains the same type",
+      "type T = Int in type S = {type T = T} in type T = Bool in module M : S = {type T = Int} in (1 : M.T)",
+    ),
+    good(
+      "A re-export in a module leaves an intervening constructor alone",
+      "type T = + X in type U = + X + Z in {type T = T; let x = X; let y : U = x}",
+    ),
+    shows(
       "The signature of a forward definition names its sibling",
       "let it = { type A = B; type B = Int } in it",
       "{ type A = B; type B = Int }",
@@ -460,6 +568,14 @@ let tests = (
   "Statics.TypeGroups",
   examples
   @ costs
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=20,
+      "Putting in a literal re-export preserves types, marks and values",
+      QCheck.make(reexports, ~print=String.concat(~sep="\n")),
+      programs =>
+      same_observation(programs, [])
+    )
   @ QuickAndSlow.law(
       ~quick=5,
       ~count=200,

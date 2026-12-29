@@ -1314,7 +1314,7 @@ let check_row_statuses = (~rows=".problem-row", code, expected) => {
 let test_warning_message = () => {
   check_row_statuses("let x = 1 in 2", ["Warning: Variable x is unused."]);
   check_row_statuses(
-    "type T = T in 1",
+    "type Id(a) = a in type T = Id(T) in 1",
     ["Warning: Type T is defined as itself."],
   );
   check_row_statuses(

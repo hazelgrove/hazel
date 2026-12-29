@@ -407,9 +407,8 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
             f_typ: called_in,
             f_binder: (ctx, tp) =>
               Typ.bind_binders(ctx, TPat.binders_of(tp)),
-            f_decl: (ctx, tp, def) => {
-              let (head, params) = Typ.head_and_params(tp);
-              let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);
+            f_decl: (~forward, ctx, tp, def) => {
+              let (inside, ctx) = Typ.bind_alias(~forward, ctx, tp, def);
               (ctx, tp, called_in(inside, def));
             },
           },
@@ -539,6 +538,22 @@ and closed_items =
     items,
     ~init=new_scope(~around=(scope, names), ctx),
     ~f=(inside, (item, declared)) => {
+      /* In a closed signature there is only one T. The right side
+         of T = T can therefore only mean a T outside the signature. */
+      let show = ty => {
+        let in_group = () => called(~fuel, ~definitions, inside, ty);
+        switch (item.term) {
+        | SigType(tp, def)
+            when
+              TPat.reexports(tp, def)
+              || List.exists(IdTagged.called(def), ~f=name =>
+                   TPat.reexports(tp, applied(name))
+                 ) =>
+          let outside = called(~fuel, ~definitions, scope, ty);
+          TPat.reexports(tp, outside) ? outside : in_group();
+        | _ => in_group()
+        };
+      };
       let item = Sig.map_typ(opened, item);
       let below =
         switch (declared, Sig.typ_of_item(item)) {
@@ -550,20 +565,15 @@ and closed_items =
         | (Some(_), None)
         | (None, _) => inside
         };
-      (
-        below,
-        Sig.map_typ(
-          ty => closed(called(~fuel, ~definitions, inside, ty)),
-          item,
-        ),
-      );
+      (below, Sig.map_typ(ty => closed(show(ty)), item));
     },
   )
   |> ClosedSig.of_items;
 }
-/* Of a signature in a type as written, each item is read below those before
-   it. */
-and written_items = (~fuel, ~definitions, scope, items: list(Sig.t)) =>
+/* Type definitions can name siblings on either side of them. */
+and written_items = (~fuel, ~definitions, scope, items: list(Sig.t)) => {
+  let (_, forward) =
+    TypeItems.heads(scope.ctx, TypeItems.of_signature(items));
   List.folding_map(
     items,
     ~init=scope.ctx,
@@ -571,8 +581,7 @@ and written_items = (~fuel, ~definitions, scope, items: list(Sig.t)) =>
       let shown = ctx => called(~fuel, ~definitions, new_scope(ctx));
       switch (item.term) {
       | SigType(tp, def) =>
-        let (head, params) = Typ.head_and_params(tp);
-        let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);
+        let (inside, ctx) = Typ.bind_alias(~forward, ctx, tp, def);
         (ctx, Sig.map_typ(shown(inside), item));
       | SigLet(_)
       | SigModule(_)
@@ -585,6 +594,7 @@ and written_items = (~fuel, ~definitions, scope, items: list(Sig.t)) =>
       };
     },
   );
+};
 
 /* The signatures in [ty], itself among them. */
 let signatures_in = (ty: Typ.t): list(Typ.t) => {
@@ -676,9 +686,8 @@ let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
     {
       f_typ,
       f_binder: (ctx, tp) => Typ.bind_binders(ctx, TPat.binders_of(tp)),
-      f_decl: (ctx, tp, def) => {
-        let (head, params) = Typ.head_and_params(tp);
-        let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);
+      f_decl: (~forward, ctx, tp, def) => {
+        let (inside, ctx) = Typ.bind_alias(~forward, ctx, tp, def);
         (ctx, tp, called_here(inside, def));
       },
     },

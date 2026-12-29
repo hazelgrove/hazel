@@ -15,6 +15,8 @@ type t = {
      the scope of its right hand side before binding the parameters. */
   at: Ctx.t,
   group: option(Ctx.t),
+  /* A literal re-export changes no constructor binding. */
+  reexport: bool,
   circle: bool,
 };
 
@@ -192,9 +194,10 @@ let rec resolve_in =
         : option(t) =>
   TPat.alias_head(tpat)
   |> Option.map(~f=((written, head, params)) => {
-       /* The definition may refer to the alias itself and to the head's
-          parameters. Both are bound before the definition is resolved, so
-          that it names them, and not outer types of their names. */
+       /* A literal T = T introduces the name only below the line. */
+       let previous = TPat.reexports(tpat, def);
+       let ctx =
+         previous ? Ctx.at_type_item(ctx, TyVar.written(written)) : ctx;
        let (ctx_self, name, binder) =
          Typ.bind_tvar(
            ctx,
@@ -203,6 +206,7 @@ let rec resolve_in =
            head,
            Abstract,
          );
+       let ctx_self = previous ? ctx : ctx_self;
        let (ctx_def, rev_params) =
          List.fold_left(
            params,
@@ -215,7 +219,9 @@ let rec resolve_in =
          );
        let params = List.rev(rev_params);
        let close = (ctx, ty) => close_in(~own, ctx, ty);
-       let ctx_read = Typ.recursive_root(~close, ~params, ctx_def, name, def);
+       let ctx_read =
+         previous
+           ? ctx_def : Typ.recursive_root(~close, ~params, ctx_def, name, def);
        let def =
          ImplicitQuantification.resolve_written(~close, ctx_read, def);
        /* What a line of a signature quantifies is that line's own binder by now,
@@ -233,7 +239,9 @@ let rec resolve_in =
           just found, not at the unknown one. */
        let ctx_def =
          bind_params(
-           Typ.bind_named(ctx, ~name, ~typ_kind=kind, binder, Abstract),
+           previous
+             ? ctx
+             : Typ.bind_named(ctx, ~name, ~typ_kind=kind, binder, Abstract),
            params,
          );
        /* A recursive reference in a signature item must be judged with
@@ -267,7 +275,8 @@ let rec resolve_in =
          needs_entries_of_itself,
          equation: typ,
          at: ctx,
-         group: None,
+         group: previous ? Some(ctx) : None,
+         reexport: previous,
          circle: false,
          typ,
          inside:
@@ -310,9 +319,10 @@ and resolve_items_in = (~own, outer, defs, earlier, seen) => {
   ignore(
     List.fold(
       items,
-      ~init=forward,
-      ~f=(scope, item) => {
+      ~init=(forward, Ctx.TyVarMap.empty),
+      ~f=((scope, previous), item) => {
         let scope = TypeItems.add(scope, item);
+        let visible = TPat.reexports(item.tp, item.def) ? previous : scope;
         /* An intervening module may itself use a sibling type. */
         let through =
           List.concat_map(values(item.name), ~f=(entry: Ctx.var_entry) =>
@@ -324,9 +334,9 @@ and resolve_items_in = (~own, outer, defs, earlier, seen) => {
         Hashtbl.set(
           definitions,
           ~key=item.name,
-          ~data=(item, TypeItems.dependencies(scope, item) @ through),
+          ~data=(item, TypeItems.dependencies(visible, item) @ through),
         );
-        scope;
+        (scope, TypeItems.add(previous, item));
       },
     ),
   );
@@ -388,7 +398,9 @@ and resolve_items_in = (~own, outer, defs, earlier, seen) => {
         {
           ...decl,
           at,
-          group: List.is_empty(peers) ? None : Some(bind(inside, decl)),
+          group:
+            List.is_empty(peers) || Option.is_some(decl.group)
+              ? decl.group : Some(bind(inside, decl)),
           equation:
             List.for_all(peers, ~f=(e: Ctx.tvar_entry) =>
               Ctx.TyVarMap.mem(siblings, e.name)
@@ -770,8 +782,12 @@ let constructors =
 };
 
 let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
-  switch (constructors(decl.at, decl)) {
-  | Some((param_groups, ctrs)) =>
-    Ctx.add_ctrs_with_params(ctx, decl.name, param_groups, ctrs)
-  | None => ctx
-  };
+  decl.reexport
+    ? ctx
+    : (
+      switch (constructors(decl.at, decl)) {
+      | Some((param_groups, ctrs)) =>
+        Ctx.add_ctrs_with_params(ctx, decl.name, param_groups, ctrs)
+      | None => ctx
+      }
+    );

@@ -2925,11 +2925,11 @@ f({ let x = 1; type x = { type U = Bool } })(true)|},
     Some(bool()),
   );
 
-/* `type T = T` is read as `rec T -> T`; unrolling it makes no progress. */
+/* Unrolling an explicit recursive loop makes no progress. */
 let test_self_looping_type_member_is_a_mismatch =
   has_mark_test(
     "A self-looping type member checked against a signature is a mismatch",
-    {|let g = fun (m : { type T = T; let v : T }) -> (m.v : { let q : Int }) in g|},
+    {|let g = fun (m : { type T = rec t -> t; let v : T }) -> (m.v : { let q : Int }) in g|},
     fun
     | Language.Mark.ExpectationMismatch(_) => true
     | _ => false,
@@ -5590,7 +5590,7 @@ let test_path_root_by_definition =
           [],
         ),
         (
-          {|module M = { type T = Int } in type S = { type M = M; let x : M.T } in fun (m : S) -> m.x + 1|},
+          {|module M = { type T = Int } in type S = { type M = rec t -> t; let x : M.T } in fun (m : S) -> m.x + 1|},
           [],
         ),
         (
@@ -5607,7 +5607,10 @@ let test_path_root_by_definition =
           [],
         ),
         /* No other M is there, and the path goes on from none. */
-        ({|type S = { type M = M; let x : M.T } in 1|}, ["TypWantProduct"]),
+        (
+          {|type S = { type M = rec t -> t; let x : M.T } in 1|},
+          ["TypWantProduct"],
+        ),
       ],
       ~f=((program, marks)) =>
       Alcotest.(check(list(string)))(

@@ -1315,15 +1315,13 @@ let is_reported_the_same = (checked, { outer, declared, _ } as ds) => {
   true;
 };
 
-let declarations_reported =
+let declarations_reported = {
+  let unbound = reported("type U = T in 1");
   List.map(
     [
-      ("type T = T in 1", ["T: (TPat (NonContractive \"T\"))"]),
-      ("{ type T = T; let x = 1 }", ["T: (TPat (NonContractive \"T\"))"]),
-      (
-        "fun (m : { type T = T; let x : Int }) -> m.x",
-        ["T: (TPat (NonContractive \"T\"))"],
-      ),
+      ("type T = T in 1", unbound),
+      ("{ type T = T; let x = 1 }", unbound),
+      ("fun (m : { type T = T; let x : Int }) -> m.x", unbound),
       (
         "type Int(a) = (a, a) in 1",
         ["Error in term:\n  Int\nNature of error: Can't shadow type Int"],
@@ -1334,6 +1332,7 @@ let declarations_reported =
       check(list(string), program, expected, reported(program))
     )
   );
+};
 
 /* Both Bs name the same M, so rechecking alone cannot tell whether
    the printer confused them. Naming writes out the hidden B.T. */

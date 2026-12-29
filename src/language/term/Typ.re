@@ -2202,7 +2202,7 @@ type in_exp = {
   /* The name of a `typfun`. */
   f_binder: (Ctx.t, TPat.t) => Ctx.t,
   /* The declaration `type tp = def`, and ctx below it. */
-  f_decl: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
+  f_decl: (~forward: TypeItems.scope, Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
 };
 /* The names are in scope where statics has them: a variable of a pattern in
    the parts of the pattern after it too, and a function's in the function. */
@@ -2222,7 +2222,7 @@ let map_types_in_exp =
       let ctx = f_binder(ctx, tp);
       (TypFun(tp, go(ctx, body), name): TermBase.Exp.term) |> rewrap;
     | TyAlias(tp, def, body) =>
-      let (ctx, tp, def) = f_decl(ctx, tp, def);
+      let (ctx, tp, def) = f_decl(~forward=Ctx.TyVarMap.empty, ctx, tp, def);
       (TyAlias(tp, def, go(ctx, body)): TermBase.Exp.term) |> rewrap;
     | Fun(p, body, typ, name) =>
       let (below, p) = pat(ctx, p);
@@ -2252,13 +2252,14 @@ let map_types_in_exp =
       let scrut = go(ctx, scrut);
       (Match(scrut, List.map(rules, ~f=rule)): TermBase.Exp.term) |> rewrap;
     | Module(items) =>
-      let (_, items) = List.fold_map(items, ~init=ctx, ~f=item);
+      let (_, forward) = TypeItems.heads(ctx, TypeItems.of_module(items));
+      let (_, items) = List.fold_map(items, ~init=ctx, ~f=item(~forward));
       (Module(items): TermBase.Exp.term) |> rewrap;
     /* The forms above are the ones that bind type variables or values. */
     | _ => continue(exp)
     };
   }
-  and item = (ctx, item: TermBase.Mod.t): (Ctx.t, TermBase.Mod.t) => {
+  and item = (~forward, ctx, item: TermBase.Mod.t): (Ctx.t, TermBase.Mod.t) => {
     let (term, rewrap) = IdTagged.unwrap(item);
     let map = () =>
       TermBase.Mod.map_term(
@@ -2268,7 +2269,7 @@ let map_types_in_exp =
       );
     switch (term) {
     | ModType(tp, def) =>
-      let (ctx, tp, def) = f_decl(ctx, tp, def);
+      let (ctx, tp, def) = f_decl(~forward, ctx, tp, def);
       (ctx, (ModType(tp, def): TermBase.Mod.term) |> rewrap);
     | ModLet(p, def) =>
       let (below, p, def) = binding(ctx, p, def);
@@ -2654,7 +2655,7 @@ and resolve_vars = (~reduce, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
 /* resolve_vars in `type tp = def`, and ctx with its name as written: a name to
    leave to what the declaration is part of. */
 and resolve_vars_in_decl =
-    (~reduce, ~on_line=(_, p) => p, ctx: Ctx.t, tp: TPat.t, def: t)
+    (~reduce, ~forward, ~on_line=(_, p) => p, ctx: Ctx.t, tp: TPat.t, def: t)
     : (Ctx.t, TPat.t, t) => {
   let (head, params) = head_and_params(tp);
   let bound_as = kind =>
@@ -2664,11 +2665,24 @@ and resolve_vars_in_decl =
       ctx,
       TPat.unwrap_parens(head),
     );
+  let previous = TPat.reexports(tp, def);
+  let inside =
+    previous
+      ? ctx
+      : TypeItems.in_def(
+          ~by_site=false,
+          bound_as(Abstract),
+          forward,
+          tp,
+          def,
+        );
   let (def_ctx, params) =
-    List.fold_map(params, ~init=bound_as(Abstract), ~f=(ctx, p) =>
+    List.fold_map(params, ~init=inside, ~f=(ctx, p) =>
       bind_tpat_abstract(~site=false, ctx, p)
     );
-  let ctx_read = with_recursive_root(~reduce, ~params, def_ctx, head, def);
+  let ctx_read =
+    previous
+      ? def_ctx : with_recursive_root(~reduce, ~params, def_ctx, head, def);
   let def = resolve_vars(~reduce, ~on_line, ctx_read, def);
   let rec with_params = (tp: TPat.t): TPat.t =>
     switch (tp.term) {
@@ -2707,20 +2721,25 @@ and resolve_vars_in_items =
            | Some((_, name)) => bind_named(ctx, ~name, tp, kind)
            | None => ctx
            };
+         let previous = TPat.reexports(tp, def);
          let ctx_def =
-           TypeItems.in_def(
-             ~by_site=true,
-             bound_as(Abstract),
-             forward,
-             tp,
-             def,
-           );
+           previous
+             ? ctx
+             : TypeItems.in_def(
+                 ~by_site=true,
+                 bound_as(Abstract),
+                 forward,
+                 tp,
+                 def,
+               );
          let (ctx_def, tp') = bind_member_params(ctx_def, tp);
          let (_, params) = head_and_params(tp');
          let ctx_read =
-           Option.value_map(declares, ~default=ctx_def, ~f=((_, name)) =>
-             recursive_root(~reduce, ~params, ctx_def, name, def)
-           );
+           previous
+             ? ctx_def
+             : Option.value_map(declares, ~default=ctx_def, ~f=((_, name)) =>
+                 recursive_root(~reduce, ~params, ctx_def, name, def)
+               );
          let def = resolve_vars(~reduce, ~on_line, ctx_read, def);
          let item: Sig.t = {
            ...item,
@@ -2780,8 +2799,8 @@ and resolve_vars_in_exp =
           {
             f_typ: (ctx, ty) => resolve_vars(~reduce, ctx, ty),
             f_binder: (ctx, tp) => keep_written(ctx, tp),
-            f_decl: (ctx, tp, def) =>
-              resolve_vars_in_decl(~reduce, ctx, tp, def),
+            f_decl: (~forward, ctx, tp, def) =>
+              resolve_vars_in_decl(~reduce, ~forward, ctx, tp, def),
           },
           ctx,
           exp,
@@ -2937,14 +2956,26 @@ let read_in =
     : Ctx.lookup_tvar_as_written(ctx, TyVar.written(x));
 
 let bind_alias =
-    (~reduce, ctx: Ctx.t, tp: TPat.t, ~params: list(TPat.t), def: t)
-    : (Ctx.t, Ctx.t) => {
-  let heads = TPat.binders_of(tp);
+    (~reduce, ~forward, ctx: Ctx.t, tp: TPat.t, def: t): (Ctx.t, Ctx.t) => {
+  let (head, params) = head_and_params(tp);
+  let previous = TPat.reexports(tp, def);
+  let heads = TPat.binders_of(head);
+  let inside =
+    previous
+      ? ctx
+      : TypeItems.in_def(
+          ~by_site=false,
+          bind_binders(ctx, heads),
+          forward,
+          tp,
+          def,
+        );
   let ctx_def =
-    bind_binders(ctx, heads @ List.concat_map(params, ~f=TPat.binders_of));
+    bind_binders(inside, List.concat_map(params, ~f=TPat.binders_of));
   let kind = root_binding(~reduce, ctx_def, ~params, def);
   (
-    with_recursive_root(~reduce, ~params, ctx_def, tp, def),
+    previous
+      ? ctx_def : with_recursive_root(~reduce, ~params, ctx_def, head, def),
     bind_binders(~kind, ctx, heads),
   );
 };
@@ -3120,8 +3151,7 @@ let occurrences_among =
   /* Those of `type tp = def`, and ctx below it. */
   and in_decl = (~unbound, ~forward=Ctx.TyVarMap.empty, ctx, tp, def) => {
     let (head, params) = head_and_params(tp);
-    let (ctx_def, ctx) = bind_alias(~reduce, ctx, head, ~params, def);
-    let ctx_def = TypeItems.in_def(~by_site=false, ctx_def, forward, tp, def);
+    let (ctx_def, ctx) = bind_alias(~reduce, ~forward, ctx, tp, def);
     (
       ctx,
       List.concat_map([head, ...params], ~f=binders)
@@ -3140,8 +3170,8 @@ let occurrences_among =
             note(binders(tp));
             bind(ctx, tp);
           },
-          f_decl: (ctx, tp, def) => {
-            let (ctx, found) = in_decl(~unbound, ctx, tp, def);
+          f_decl: (~forward, ctx, tp, def) => {
+            let (ctx, found) = in_decl(~unbound, ~forward, ctx, tp, def);
             note(found);
             (ctx, tp, def);
           },

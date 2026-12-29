@@ -997,7 +997,10 @@ let tests = (
           ("let (x, _) = (1, true) in 2", ": Int x is unused"),
           ("let (x) = 1 in 2", ": Int x is unused"),
           ("let x : [Int] = [] in 2", ": [Int] x is unused"),
-          ("type T = T in 1", "T has kind ? Type T is defined as itself"),
+          (
+            "type Id(a) = a in type T = Id(T) in 1",
+            "T has kind Type Type T is defined as itself",
+          ),
           (
             "let x : rec a -> a = ? in x",
             "rec a -> a is a type Recursive type rec a is defined as itself",
@@ -1454,24 +1457,27 @@ let tests = (
       )
     ),
     test_case(
-      "an alias defined as itself is not a link to the alias it shadows",
+      "a re-export links to the alias in scope before it",
       `Quick,
-      () =>
-      check(
-        token,
-        "alias defined as itself",
-        plain("T"),
-        find(infos("type T = Int in type T = T in 1"), ~f=info =>
-          switch (info) {
-          | InfoTPat({ warnings: [_, ..._], _ }) => true
-          | _ => false
-          }
-        )
-        |> inspect(~render=(~inject_global, info) =>
-             List.last_exn(statuses(~inject_global, info))
-           )
-        |> List.hd_exn,
-      )
+      () => {
+        let infos = infos("type T = Int in type T = T in 1");
+        check(
+          token,
+          "re-export",
+          {
+            text: "T",
+            jumps_to: Some(binder(infos, "T", ~shadows=false)),
+            tag: None,
+          },
+          find(infos, ~f=info =>
+            switch (info) {
+            | InfoTyp({ message: Some(TypOk(TypeAlias(_))), _ }) => true
+            | _ => false
+            }
+          )
+          |> subject,
+        );
+      },
     ),
     test_case(
       "a type variable links to the binding it refers to",

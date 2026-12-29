@@ -1214,6 +1214,10 @@ and TPat: {
      binds it, and the parameters, for `T`, `T(a, b)` and either in parentheses.
      None when it names no alias. */
   let alias_head: t => option((TyVar.t, t, list(t)));
+
+  /* A literal re-export: T = T or T(a,b) = T(a,b). Its right hand side
+     sees the previous binding, as in an ordinary use of T here. */
+  let reexports: (t, typ_t) => bool;
 } = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type term = tpat_term;
@@ -1339,6 +1343,40 @@ and TPat: {
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => None
+    };
+  };
+
+  let reexports = (tp, def) => {
+    let rec strip = (ty: typ_t): typ_t =>
+      switch (ty.term) {
+      | Parens(t)
+      | Projector(_, t) => strip(t)
+      | _ => ty
+      };
+    let names = (x, ty) =>
+      switch (strip(ty).term) {
+      | Var(y) => String.equal(TyVar.written(x), TyVar.written(y))
+      | _ => false
+      };
+    switch (alias_head(tp), strip(def).term) {
+    | (Some((x, _, [])), _) => names(x, def)
+    | (Some((x, _, params)), TypParamAp(fn, args)) =>
+      let args =
+        switch (args.term) {
+        | TypTuple(args) => args
+        | _ => [args]
+        };
+      names(x, fn)
+      && !
+           List.contains_dup(
+             List.filter_map(params, ~f=tyvar_of_utpat),
+             ~compare=TyVar.compare,
+           )
+      && List.length(params) == List.length(args)
+      && List.for_all2_exn(params, args, ~f=(p, arg) =>
+           Option.exists(tyvar_of_utpat(p), ~f=y => names(y, arg))
+         );
+    | _ => false
     };
   };
 }
