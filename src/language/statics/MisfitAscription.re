@@ -169,7 +169,9 @@ let rec misfits =
       };
     };
     /* Step into the callee and the arguments of an application, as only that
-       of one type function can fail to fit by them. */
+       of one type function can fail to fit by them. Skip any argument slot
+       whose written type does not affect consistency with `ana` (such as an
+       unused phantom parameter). */
     let in_application = (ann_fn, ann_arg) =>
       switch (Typ.weak_head_normalize(~apply=false, ctx, ana).term) {
       | TypParamAp(ana_fn, ana_arg)
@@ -179,11 +181,30 @@ let rec misfits =
             && !TypDeferral.has_deferral(ana_arg) =>
         let go = (ann, ana) =>
           misfits(~any_kind=true, ~known, ctx, ~ann, ~ana);
+        let ann_slots = TypDeferral.slots(ann_arg);
+        let ana_slots = TypDeferral.slots(ana_arg);
+        let slot_matters = (i, ann_slot) => {
+          let ann_slot_ty =
+            Kinding.erase_kind_errors(~any_kind=true, ~known, ctx, ann_slot)
+            |> Typ.unbound_to_unknown(ctx);
+          let replaced_slots =
+            List.mapi(ana_slots, ~f=(j, ana_slot) =>
+              j == i ? ann_slot_ty : ana_slot
+            );
+          let arg =
+            switch (replaced_slots) {
+            | [only] => only
+            | slots => TypTuple(slots) |> Typ.temp
+            };
+          let probe = TypParamAp(ana_fn, arg) |> Typ.temp;
+          Option.is_none(Typ.meet(ctx, probe, ana));
+        };
         switch (
           List.map2(
-            TypDeferral.slots(ann_arg),
-            TypDeferral.slots(ana_arg),
-            ~f=go,
+            List.mapi(ann_slots, ~f=(i, s) => (i, s)),
+            ana_slots,
+            ~f=((i, ann_slot), ana_slot) =>
+            slot_matters(i, ann_slot) ? go(ann_slot, ana_slot) : None
           )
         ) {
         | Ok(parts) => within_parts([go(ann_fn, ana_fn), ...parts])
