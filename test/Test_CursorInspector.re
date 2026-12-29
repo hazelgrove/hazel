@@ -1296,6 +1296,26 @@ let tests = (
           | _ => false
           };
         shows(
+          "let m : { type T(a) } = ? in m",
+          ~is_at=
+            at_sig(
+              fun
+              | SigType(_, None) => true
+              | _ => false,
+            ),
+          "Hidden type T(a)",
+        );
+        shows(
+          "let m : { type T(a, b) } = ? in m",
+          ~is_at=
+            at_sig(
+              fun
+              | SigType(_, None) => true
+              | _ => false,
+            ),
+          "Hidden type T(a, b)",
+        );
+        shows(
           "let m : { let x : Int; ? } = ? in m",
           ~is_at=
             at_sig(
@@ -2869,6 +2889,13 @@ let tests = (
             | _ => None
             }
           );
+        check(
+          list(pair(string, string)),
+          "An abstract type and its parameter",
+          [("T", "Type alias"), ("a", "Type parameter")],
+          names("let x : { type T(a) } = ? in x")
+          |> List.sort(~compare=Poly.compare),
+        );
         check(
           list(pair(string, string)),
           "T and its parameter",

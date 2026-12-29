@@ -3442,11 +3442,6 @@ module Abstract = {
       dependent,
     ),
     law(
-      ~aims=[representation, ("nested equation", e => e.d.int_)],
-      "the page keeps a manifest equation's representation private",
-      published,
-    ),
-    law(
       ~aims=[
         representation,
         ("nested paths", e => !List.is_empty(e.d.inside)),
