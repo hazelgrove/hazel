@@ -1826,7 +1826,7 @@ let member_in = t => Tile.shard_of(member_as_expression(t), 2);
    expression: `let a = 1 in 2`. Of the pieces before it, the last one first, with
    their forms put together or not: that `in`, and the pieces with the expression.
    None if a written or implied `;` ended the definition, or a form in it is open. */
-let take_in = (before: t): option((Tile.t, t)) => {
+let take_in_before = (~has_first, before: t): option((Tile.t, t)) => {
   let rec convert = (id, passed, before) =>
     switch (before) {
     | [Piece.Tile(t), ...before] when Id.equal(t.id, id) =>
@@ -1842,7 +1842,8 @@ let take_in = (before: t): option((Tile.t, t)) => {
     | _ => false
     };
   /* `inside` is the form that is passed, from its last delimiter to its first. */
-  let rec go = (~inside=None, passed, before) =>
+  let rec go = (~inside=None, passed, before) => {
+    incr(pieces_searched);
     switch (before, inside) {
     | ([Piece.Tile(t) as p, ...before], Some(id)) =>
       let is_first = Id.equal(t.id, id) && Tile.has_end(Left, t);
@@ -1856,8 +1857,13 @@ let take_in = (before: t): option((Tile.t, t)) => {
         when !Tile.has_end(Right, t) || Tile.label(t) == [";"] =>
       None
     | ([Tile(t) as p, ...before], None) =>
-      let inside = Tile.has_end(Left, t) ? None : Some(t.id);
-      go(~inside, [p, ...passed], before);
+      if (Tile.has_end(Left, t)) {
+        go([p, ...passed], before);
+      } else if (has_first(t.id)) {
+        go(~inside=Some(t.id), [p, ...passed], before);
+      } else {
+        None;
+      }
     | ([Grout({ shape: Concave, _ }), ...before], None)
         when line(passed) || line(before) =>
       None
@@ -1865,8 +1871,11 @@ let take_in = (before: t): option((Tile.t, t)) => {
       go(~inside, [p, ...passed], before)
     | ([], _) => None
     };
+  };
   go([], before);
 };
+
+let take_in = take_in_before(~has_first=_ => true);
 
 let rescan_recording = (~joined, seg: t): t => {
   let has_incomplete =
@@ -1924,6 +1933,27 @@ let rescan_recording = (~joined, seg: t): t => {
       | ([], _)
       | (_, [] | [_, _, ..._]) => None
       };
+    /* A spare `in` cannot pass a closer with no opener. Check that
+       once per segment, only if a backward search meets a closer. Joining
+       a later shard cannot introduce a first one. An id in the set still
+       needs the ordinary search back to its actual left end. */
+    let firsts =
+      lazy({
+        let ids = Hash_set.create((module Id.Key));
+        List.iter(
+          seg,
+          ~f=piece => {
+            incr(pieces_searched);
+            switch (piece) {
+            | Piece.Tile(t) when Tile.has_end(Left, t) =>
+              Hash_set.add(ids, t.id)
+            | _ => ()
+            };
+          },
+        );
+        ids;
+      });
+    let has_first = id => Hash_set.mem(Lazy.force(firsts), id);
     /* Only a match can change a piece. Comparing the two whole segments
        here would visit even the children of every complete tile. */
     let rec go = (waiting, acc: t, rest: t, changed) =>
@@ -1944,7 +1974,7 @@ let rescan_recording = (~joined, seg: t): t => {
                 !Tile.has_end(Left, t)
                 && Tile.effective_label(t) == ["in"]
                 && !List.Assoc.mem(waiting, t.id, ~equal=Id.equal) =>
-            take_in(acc)
+            take_in_before(~has_first, acc)
           | Some(_)
           | None => None
           };
