@@ -249,7 +249,10 @@ let delete_token = (d: Direction.t, z: t, ~root): option(t) =>
         let pieces =
           Zipper.zip(typed) |> List.filter(~f=p => !Piece.is_grout(p));
         put_down_no_reassemble(pieces, z);
-      | Left => Insert.replace_shard(Right, after, z, ~root)
+      | Left =>
+        /* Like inner_left, remold before merging with the neighbor. */
+        let+ z = Insert.replace_shard(Right, after, z, ~root);
+        remold_regrout(Right, z, ~root);
       | Right =>
         let* z = move(Right, z);
         replace_token(Left, ~caret_at=pos, before, z, ~root);
@@ -287,14 +290,7 @@ let destroy_line_selection = (z: t, ~root): t =>
     z;
   } else {
     let z = Zipper.normalize_char_selection(z);
-    let z = capture(z);
-    let z = destroy_selection(z);
-    let z =
-      z
-      |> Insert.merge_or_noop(~root)
-      |> remold_regrout(Left, ~root)
-      |> Insert.merge_or_noop(~root);
-    Zipper.rescan_reassemble(Left, z, ~root);
+    z |> capture |> destroy_selection |> cleanup(Left, ~root);
   };
 
 /* Delete from caret to start of line (Cmd+Backspace). Inside a multiline
