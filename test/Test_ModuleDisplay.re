@@ -87,22 +87,27 @@ let draws = {
       (
         Type,
         "type R = { module $M : R; type T = [$M.T] } in fun (v : R..T) -> v",
-        "$n",
+        "Q([])",
       ),
       (
         Type,
         "type F = abs a -> { type $M = Bool; let $x : a } in fun (m : rec $M -> F($M)) -> m.$x.$x",
-        "$n",
+        "type F = abs a -> { type $M = Bool; let $x : a } in type S = rec $M -> F($M) in let q : S -> S = Q in $n",
       ),
       (
         Type,
         "fun (m : { module $M : { type T = Int }; module N : { type $M = Bool; let v : $M.T; let w : $M } }) -> m",
-        "$n",
+        "let m = Q({ module $M = { type T = Int }; module N = { type $M = Bool; let v = $n; let w = true } }) in (m.N.v, m.N.w)",
+      ),
+      (
+        Type,
+        "type F=abs a->{module $M:{type T=Bool}; let $x:a} in fun (m:{module $M : {type T = Int}; module N:F($M.T); let check:$M.T -> Int}) -> m.check(m.N.$x)",
+        "Q({module $M={type T=Int}; module N={module $M={type T=Bool};let $x=$n};let check=fun (v:Int) -> v+1})",
       ),
       (
         Type,
         "fun (m : { module $M : poly a -> Int -> { type T = a }; module N : { type $M = Bool; let v : $M@<$M>($n).T } }) -> m",
-        "$n",
+        "let m = Q({ module $M = typfun a -> fun (_:Int) -> { type T = a }; module N = { type $M = Bool; let v = true } }) in m.N.v",
       ),
     ]);
   let fill = text =>
