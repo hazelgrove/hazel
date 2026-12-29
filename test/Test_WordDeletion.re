@@ -80,7 +80,8 @@ let interiors = z => {
 let pieces = z => {
   let rec walk = (at, z) =>
     switch (Zipper.generalized_neighbor(Right, z), Zipper.move(Right, z)) {
-    | (Some(p), Some(next)) when Piece.is_grout(p) => walk(at, next)
+    /* A hole has no spelling of its own but can hold typed spaces. */
+    | (Some(Grout(g)), Some(next)) => walk(at + g.spaces, next)
     | (Some(p), Some(next)) =>
       let text =
         Option.value_or_thunk(Piece.token_of(p), ~default=() =>
@@ -153,6 +154,16 @@ let check = ((z: Zipper.t, pos, lo, hi), d: Direction.t) => {
   let result = pieces(after);
   let cut =
     Piece.id(Option.value_exn(Zipper.generalized_neighbor(Right, z)));
+  /* Since #2888 the character path reads .23 as two tokens.
+     A word cut must additionally keep that operand and its probe. */
+  if (Token.is_potential_operand(token)
+      && !Token.is_potential_operand(remainder)
+      && !
+           List.exists(result, ~f=((_, id, text)) =>
+             id == cut && text == remainder
+           )) {
+    fail("lost the cut operand or its id");
+  };
   List.iter(
     pieces(by_char),
     ~f=((at, id, text) as piece) => {

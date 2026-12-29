@@ -8365,17 +8365,16 @@ let word_deletion_tests = {
         );
       },
     );
-  /* A cut operand stays whole like a character edit so typing 0 before
-     .23 can complete the float without disturbing its enclosing form. */
+  /* A word cut keeps .23 whole so the next digit can complete the float.
+     Character Backspace on dev instead reads . and 23 as separate tokens. */
   let operand = init =>
     test_case(
       init ++ " keeps its operand",
       `Quick,
       () => {
         let z = at(init);
-        let cut = chunk => perform(z, [Destruct(Local(Left, chunk))]);
         let token = Option.value_exn(Zipper.caret_token(z));
-        let word = cut(ByToken);
+        let word = perform(z, [Destruct(Local(Left, ByToken))]);
         check(
           option(string),
           "whole remainder",
@@ -8384,9 +8383,9 @@ let word_deletion_tests = {
         );
         check(
           EditingPrelude.segment,
-          "same as Backspace",
-          pieces(cut(ByChar)),
-          pieces(word),
+          "typing the digit back restores the enclosing form",
+          pieces(z),
+          pieces(perform(word, [Insert("1")])),
         );
       },
     );

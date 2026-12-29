@@ -907,11 +907,11 @@ let settle =
       switch (a, was.caret, was.selection.content) {
       /* A cut leaves the next hole on the deleted side. Keep an
          unfinished operand (.23 from 1.23) whole for the next key. */
-      | (Destruct(Local(d, _)), Inner(_), []) when z.caret == Outer =>
+      | (Destruct(Local(d, key)), Inner(_), []) when z.caret == Outer =>
         let operand = z =>
           Zipper.caret_token(z)
           |> Option.exists(~f=Token.is_potential_operand);
-        (d, d == Right || !operand(was) || operand(z));
+        (d, key != ByToken || d == Right || !operand(was) || operand(z));
       | (Destruct(Local(Right, _)), _, _)
       | (Insert(_), Inner(_), []) => (Left, true)
       | (Insert(c), _, [_, ..._]) when Token.is_string_or_comment_delim(c) => (
