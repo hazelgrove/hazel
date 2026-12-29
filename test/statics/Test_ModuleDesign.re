@@ -508,12 +508,16 @@ let names_for_showing =
     (
       "a recursive type that is hidden",
       "type Tree(a) = + L + N(a, Tree(a)) in\nlet t : Tree(Int) = L in\ntype Tree = Int in\n(t : Bool)",
-      Errors(["t: Expecting type Bool but got inconsistent type Tree~(Int)"]),
+      Errors([
+        "t: Expecting type Bool but got inconsistent type (rec Tree -> abs a -> (+ L + N(a, Tree(a))))(Int)",
+      ]),
     ),
     (
       "one without parameters, and a type of it",
       "type Expr = + Num(Int) + Neg(Expr) in\ntype Many = [Expr] in\nlet e : Many = [] in\ntype Many = Int in\ntype Expr = Int in\n(e : Bool)",
-      Errors(["e: Expecting type Bool but got inconsistent type [Expr~]"]),
+      Errors([
+        "e: Expecting type Bool but got inconsistent type [rec Expr -> (+ Num(Int) + Neg(Expr))]",
+      ]),
     ),
     (
       "a recursive type that is hidden and has another name",
