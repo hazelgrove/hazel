@@ -46,6 +46,7 @@ let type_text:
     ~auto_indent: bool=?,
     /* Leave expansion to Perform while holes are temporarily marked. */
     ~defer_triggers: bool=?,
+    ~partner: Util.Id.t=?,
     list(string),
     Zipper.t,
     ~root: Sort.t

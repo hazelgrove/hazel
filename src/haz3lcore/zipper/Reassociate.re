@@ -1489,6 +1489,15 @@ let edit_of = (~was: Segment.t, z: t): edit => {
        )
     && List.equal(Mold.equal, Form.base_molds([a]), Form.base_molds([b]));
   };
+  let is_space =
+    fun
+    | Whole(Secondary(w)) =>
+      switch (w.content) {
+      | Whitespace(_) => true
+      | Comment(_) => false
+      }
+    | Whole(Grout(_) | Tile(_) | Projector(_))
+    | Token(_) => false;
   switch (differences(was, Zipper.zip(z))) {
   | (before, ([Token(a)], [Token(b)]), after)
       when separate(before) && separate(after) && same_word(a, b) =>
@@ -1504,7 +1513,11 @@ let edit_of = (~was: Segment.t, z: t): edit => {
             | Whole(Tile(t)) => standalone(Tile.token(t, Tile.l_shard(t))),
         ) =>
     Of_no_delimiter
-  | (_, ([] | [_], [] | [_]), _) => Of_one_token
+  | (_, (a, b), _)
+      when
+        List.length(List.filter(a, ~f=x => !is_space(x))) <= 1
+        && List.length(List.filter(b, ~f=x => !is_space(x))) <= 1 =>
+    Of_one_token
   | _ => Of_several
   };
 };
