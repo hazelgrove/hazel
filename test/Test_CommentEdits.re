@@ -291,6 +291,10 @@ let open_toggle = () => {
       same(text, perform(z, [ToggleLineComment]));
     },
   );
+  let code = "1 #a\n+ ^^probe(2) +\n3";
+  let z = perform(at(code, 1, 0), [ToggleLineComment]);
+  same("1 #a#\n#+ ^^probe(2) +#\n3", z);
+  same(code, perform(z, [ToggleLineComment]));
   List.iter(
     ["#", "#  ", "#123", "#x\n1", " #abc\n1", "1\n#left"],
     ~f=text => {
@@ -392,6 +396,14 @@ let toggles = {
     ]);
   let* lines =
     list_size(int_range(1, 4), oneof_list(["+ 2", "+ 3", " + (4)", "+ x"]));
+  let* (head, closed, lines) =
+    oneof_weighted([
+      (4, pure((head, closed, lines))),
+      (1, pure(("let x = #a", "let x = #a#", ["  1 +", "  2 in x"]))),
+      (1, pure(("1 #a", "1 #a#", ["+ ^^probe(1)", "+ ^^fold(2)"]))),
+      (1, pure(("1 + #a", "1 + #a#", ["^^probe(2) +", "^^fold(3)"]))),
+      (1, pure(("1 #a", "1 #a#", ["+ ^^probe(2) +", "^^fold(3)"]))),
+    ]);
   let* first = int_range(0, List.length(lines) - 1);
   let* last = int_range(first, List.length(lines) - 1);
   let+ dir = int_range(0, 2);
@@ -404,12 +416,44 @@ let toggles = {
   (
     Printf.sprintf("rows %d to %d of %S", first, last, text),
     () => {
-      let a = (first + 1, 0);
-      let b = (last + 1, String.length(List.nth_exn(lines, last)));
+      /* A probe's written invocation has no corresponding screen
+         columns, and a fold has no width without a browser. Navigate
+         by logical lines and check the selected text before toggling. */
+      let rec down = (n, z) =>
+        n == 0
+          ? z
+          : down(
+              n - 1,
+              z
+              |> Move.to_linebreak_raw(Right)
+              |> Option.value_exn
+              |> Move.by_char(Right)
+              |> Option.value_exn,
+            );
+      let rec choose = (n, z) => {
+        let z = Select.to_linebreak(Right, z) |> Option.value_exn;
+        n == 0
+          ? z : choose(n - 1, Select.local(Right, z) |> Option.value_exn);
+      };
+      let z = down(first + 1, load(text));
       let z =
-        first == last && dir == 0
-          ? at(text, first + 1, 1)
-          : dir == 1 ? select(text, b, a) : select(text, a, b);
+        if (first == last && dir == 0) {
+          z;
+        } else {
+          let z = choose(last - first, z);
+          let z = dir == 1 ? Zipper.toggle_focus(z) : z;
+          check(
+            Alcotest.string,
+            "chosen rows",
+            String.concat(
+              List.sub(lines, ~pos=first, ~len=last - first + 1),
+              ~sep="\n",
+            ),
+            Printer.copied(~shown=false, ~holes="", ~concave_holes="", z).
+              text,
+          );
+          z;
+        };
       let toggled = perform(z, [ToggleLineComment]);
       same(expected, toggled);
       same(text, perform(toggled, [ToggleLineComment]));
