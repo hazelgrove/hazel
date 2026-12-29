@@ -4525,13 +4525,14 @@ let rec weak_head_normalize =
       if (!apply && rests_on_application(tuple)) {
         ty;
       } else {
-        /* Return to a recursive module's signature before asking for
-           its next entry. R..Self..T then has the demand of R..T. */
+        /* Even when keeping recursive entries folded, cross module
+           boundaries at the actual arguments. In R(a)..slot..J..T,
+           J's signature may be a itself. Asking for the whole path
+           in R's definition would lose T before a is supplied. */
         let source = (operand_of(tuple), Label.name(label));
         let submodule =
           switch (source, kind) {
-          | ((Recursive | Own(_), Some(name)), Some(ModuleStep) | None)
-              when !is_kept =>
+          | ((Recursive | Own(_), Some(name)), Some(ModuleStep) | None) =>
             let* head = module_head(~rec_counter, ~forms, ctx, tuple);
             through_module(
               ~rec_counter,

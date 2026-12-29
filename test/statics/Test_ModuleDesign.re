@@ -935,6 +935,28 @@ module Q : { module A : R..F(H) } = { module A = { module J = { type T = Int; le
     ]),
   ),
   line(
+    "a later declaration through a module supplied by a recursive tuple's argument",
+    {|type R(a) = (slot = { module J : a; let back : [R(a)..slot] }) in
+module B : { module M : R({type T=Int})..slot; let x : M.J.T; let f : M.J.T -> Int } = {
+  module M = { module J = { type T = Int }; let back = [] };
+  let x = "bad";
+  let f(n) = n + 1
+} in B.f(B.x)|},
+    Errors([
+      "\"bad\": Expecting type R({ type T = Int })..slot..J..T but got inconsistent type String",
+    ]),
+  ),
+  line(
+    "a module supplied by an argument between two signature projections",
+    {|type H = { type T = Int } in
+type R(a) = { type Slot = { module J : a; let back : [R(a)..Slot] } } in
+type Box(s) = { module I : R(s)..Slot } in
+let x : Box(H)..I..J..T = "a" in x|},
+    Errors([
+      "\"a\": Expecting type Box(H)..I..J..T but got inconsistent type String",
+    ]),
+  ),
+  line(
     "a later application of a recursive member still checks the argument",
     {|type R = { type F(a) = { type T = (a, Option(R..F([a])..T)) } } in
 let x : R..F(Int)..T = (1, Some([true], None)) in x|},
