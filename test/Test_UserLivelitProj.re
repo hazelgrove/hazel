@@ -765,10 +765,92 @@ let write_tests = {
   ];
 };
 
+/* Replay the actual SetSyntax output as the next input. Shadow k only
+   at the use, so a lookup in the wrong environment changes the result. */
+let event_laws = {
+  Test_Evaluator_Prelude.(
+    QuickAndSlow.law(
+      ~quick=3,
+      ~count=15,
+      "slider writes closed values and respects definition scope across events",
+      QCheck.(
+        quad(int_bound(8), int_bound(80), int_bound(80), int_bound(80))
+      ),
+      ((offset, start, a, b)) => {
+        let k = offset + 1;
+        let source = (shadow, body) =>
+          Printf.sprintf("let k = %d in ", k)
+          ++ def(
+               ~name="pct",
+               ~update="fun m -> fun a -> Pure(a + k)",
+               ~expand="fun m -> m + k",
+               ~view=
+                 {|fun m -> Pure(Div([], [Input([Type("range"), Min("0"), Max("100"), Value(string_of_int(m)), OnInput(fun s -> int_of_string(s))]), Text(string_of_int(m + k))]))|},
+               (shadow ? "let k = 99 in " : "") ++ body,
+             );
+        let inspect = (use, value) => {
+          let model =
+            Test_LivelitProj.model_of(Exp(AtOnce.exp(use)))
+            |> Option.value_exn;
+          check(bool, use, true, UserLivelit.model_value(model));
+          check(list(string), "closed", [], Exp.free_vars(model));
+          let result = shadow =>
+            evaluate(elaborate(AtOnce.exp(source(shadow, use))));
+          let view = shadow =>
+            Test_HazelDOM.shape(
+              drawn(source(shadow, "^^livelit(" ++ use ++ ")")),
+            );
+          check(
+            dhexp_typ,
+            use,
+            parse_exp(Int.to_string(value + k)),
+            result(false),
+          );
+          check(
+            dhexp_typ,
+            "shadowed expansion",
+            result(false),
+            result(true),
+          );
+          check(string, "shadowed view", view(false), view(true));
+        };
+        let initial = Printf.sprintf("^pct(%d)", start);
+        inspect(initial, start);
+        let _ =
+          List.fold(
+            [a, b],
+            ~init=initial,
+            ~f=(use, input) => {
+              let src = source(true, "^^livelit(" ++ use ++ ")");
+              switch (
+                fire(src, "input", node =>
+                  H.User_actions.input_text(node, ~text=Int.to_string(input))
+                )
+              ) {
+              | [written] =>
+                check(
+                  string,
+                  "writeback",
+                  Printf.sprintf("^pct(%d)", input + k),
+                  written,
+                );
+                inspect(written, input + k);
+                written;
+              | _ => fail(src)
+              };
+            },
+          );
+        true;
+      },
+    )
+  );
+};
+
 let tests = (
   "UserLivelitProj",
   draw_tests
   @ event_tests
+  @ event_laws
   @ write_tests
   @ error_tests
   @ shape_tests
