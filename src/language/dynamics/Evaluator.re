@@ -179,6 +179,7 @@ let rec evaluate =
     | (Asc(_, ty), Some({ program_term: { term: Asc(_, t_prog), _ }, _ }))
         when !phys_equal(ty, t_prog) =>
       Some(ty)
+    /* Only a composed Asc replaces the type at its own id without a step. */
     | _ => ascribed
     };
   /* Outbox publication keys only on proper program nodes.
