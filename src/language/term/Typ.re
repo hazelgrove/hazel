@@ -4110,6 +4110,21 @@ let recursive_spine = (ty: t): option(recursive_spine) => {
   };
 };
 
+/* A recursive entry can itself be a family. In R(a).F(b) the
+   argument a belongs to the owner and b to the selected definition.
+   Keep the latter folded until a consumer asks for one unfolding. */
+let recursive_instance = ty =>
+  switch (recursive_spine(ty)) {
+  | Some(spine) => Some((spine, []))
+  | None =>
+    switch (head_and_args(ty)) {
+    | ({ term: ProdProjection(_), _ } as fn, [_, ..._] as args)
+        when !List.exists(args, ~f=TypDeferral.has_deferral) =>
+      Option.map(recursive_spine(fn), ~f=spine => (spine, args))
+    | _ => None
+    }
+  };
+
 let recursive_head = ty =>
   Option.map(recursive_spine(ty), ~f=s => take_path(s.head, s.path));
 
@@ -6259,16 +6274,23 @@ let unfold = (~forms=?, ~on_variable=?, ctx: Ctx.t, ty: t): unfolding => {
     let (operand, path) = operand_and_path(named);
     let name = callee(operand);
     /* Only a name is left to follow. */
-    let ty = Option.is_some(var_of(name)) ? head(ctx, named) : named;
-    switch (recursive_spine(ty)) {
+    let ty =
+      switch (term_of(name)) {
+      | Var(_)
+      | ProdProjection(_) => head(ctx, named)
+      | _ => named
+      };
+    switch (recursive_instance(ty)) {
     | None => NotRecursive(ty)
-    | Some({ head, _ }) when Option.is_some(non_contractive(ctx, head)) =>
+    | Some(({ head, _ }, _))
+        when Option.is_some(non_contractive(ctx, head)) =>
       Loop(ty)
-    | Some(spine) =>
+    | Some((spine, after)) =>
       /* The name can be that of an entry, and not of what it is of. */
       let self =
         List.length(path) == List.length(spine.path) ? name : spine.head;
-      Unfolded(by_definition(~forms?, ~self, ctx, spine) |> head(ctx));
+      let body = by_definition(~forms?, ~self, ctx, spine);
+      Unfolded(head(ctx, at_args(body, after)));
     };
   /* No other reduced head can be a recursive type or name one. */
   | _ => NotRecursive(named)
@@ -7823,27 +7845,35 @@ and meet_terms =
 
   /* A pair with a recursive type in it. */
   let call_of = (ty: t): option(call) => {
-    let+ { head, args, path, _ } as call = recursive_spine(ty);
-    let used = lazy(usage_and_calls(call));
-    let fn = List.is_empty(args) ? head : snd(Lazy.force(used));
-    let (_, args) =
-      List.fold_map(
-        args,
-        ~init=0,
-        ~f=(i, arg) => {
-          let slots = TypDeferral.slots(arg);
-          let slots' =
-            List.mapi(slots, ~f=(j, slot) =>
-              parameter_matters(fst(Lazy.force(used)), i + j)
-                ? reduce_within(ctx, slot) : Unknown(Internal) |> temp
-            );
-          (i + List.length(slots), argument_group(slots'));
-        },
-      );
-    {
-      fn: take_path(fn, path),
-      at: take_path(at_args(fn, args), path),
-      with_args: !List.is_empty(args),
+    let+ ({ head, args, path, _ } as call, after) = recursive_instance(ty);
+    if (!List.is_empty(after)) {
+      {
+        fn: take_path(head, path),
+        at: ty,
+        with_args: true,
+      };
+    } else {
+      let used = lazy(usage_and_calls(call));
+      let fn = List.is_empty(args) ? head : snd(Lazy.force(used));
+      let (_, args) =
+        List.fold_map(
+          args,
+          ~init=0,
+          ~f=(i, arg) => {
+            let slots = TypDeferral.slots(arg);
+            let slots' =
+              List.mapi(slots, ~f=(j, slot) =>
+                parameter_matters(fst(Lazy.force(used)), i + j)
+                  ? reduce_within(ctx, slot) : Unknown(Internal) |> temp
+              );
+            (i + List.length(slots), argument_group(slots'));
+          },
+        );
+      {
+        fn: take_path(fn, path),
+        at: take_path(at_args(fn, args), path),
+        with_args: !List.is_empty(args),
+      };
     };
   };
   let at_variables = (fn, variables) =>
@@ -7919,7 +7949,15 @@ and meet_terms =
         /* As a [call], so that no argument grows for nothing. */
         let unfolded = (call, ty) =>
           switch (call) {
-          | Some({ at, _ }) => unfold_once(ctx, at)
+          | Some({ at, _ }) =>
+            /* An entry applied to arguments can itself have a cycle
+               before the first constructor, even though its enclosing
+               signature is contractive. Such a cycle is no evidence
+               for the coinductive hypothesis. */
+            switch (recursive_spine(at)) {
+            | Some(_) => unfold_once(ctx, at)
+            | None => unfold_recursive(ctx, at)
+            }
           | None => Some(ty)
           };
         let* ty1' = unfolded(fst(calls), ty1);
@@ -8354,7 +8392,7 @@ and meet_terms =
       }
     | None => through_recursion()
     };
-  let is_call = ty => Option.is_some(recursive_head(ty));
+  let is_call = ty => Option.is_some(recursive_instance(ty));
   /* A side as it is compared: the head it reduces to, and whether that rests on
      a projection from a type variable (reduce_head). */
   let side = (ty: t): (t, bool) =>
@@ -8586,9 +8624,10 @@ and meet_terms =
     /* A recursive application, including a recursive entry. */
     | (ProdProjection(_) | TypParamAp(_), ProdProjection(_) | TypParamAp(_))
         when is_call(ty1) && is_call(ty2) =>
-      let* call1 = recursive_spine(ty1);
-      let* call2 = recursive_spine(ty2);
-      of_calls(call1, call2);
+      switch (recursive_spine(ty1), recursive_spine(ty2)) {
+      | (Some(call1), Some(call2)) => of_calls(call1, call2)
+      | _ => through_recursion()
+      }
     | (ProdProjection(_), _) when is_call(ty1) => through_recursion()
     | (_, ProdProjection(_)) when is_call(ty2) => through_recursion()
     | (

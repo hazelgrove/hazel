@@ -34,6 +34,8 @@ type scope = {
   known: Typ.t => option(TypKind.t),
   /* Whether the type has been judged before, and so stays as it is. */
   judged: bool,
+  /* Recursive member definitions whose result kind is being read. */
+  unfolding: list(Id.t),
 };
 
 let new_scope = (~own=[], ~known=_ => None, ~forms=?, ctx): scope => {
@@ -44,6 +46,7 @@ let new_scope = (~own=[], ~known=_ => None, ~forms=?, ctx): scope => {
   recursion: None,
   known,
   judged: false,
+  unfolding: [],
 };
 
 /* The `?` for a written type of which nothing is known: a hole, as a `?` that
@@ -320,8 +323,26 @@ and project = (scope, ctx, ty) => {
     );
   let kind =
     switch (resolved.term) {
-    /* A folded recursive entry is a proper type. */
-    | ProdProjection(_) => TypKind.Type
+    /* Folding hides the parameters of a recursive type member too.
+       Its kind is the kind of one unfolding. Stop at a recursive
+       demand for the same definition's result kind, including at
+       different arguments of its enclosing family. */
+    | ProdProjection(_) =>
+      switch (Typ.unfold_once(ctx, resolved)) {
+      | Some({ term: TypAbs(tp, _), _ } as fn) =>
+        let binder = TPat.rep_id(tp);
+        List.mem(scope.unfolding, binder, ~equal=Id.equal)
+          ? TypKind.Unknown
+          : kind_of_judged(
+              {
+                ...scope,
+                unfolding: [binder, ...scope.unfolding],
+              },
+              ctx,
+              fn,
+            );
+      | _ => TypKind.Type
+      }
     /* Any other entry has the kind of its head. */
     | _ => kind_of_judged(scope, ctx, resolved)
     };
