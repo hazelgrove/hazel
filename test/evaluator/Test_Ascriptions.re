@@ -909,8 +909,8 @@ let non_function_arrow_cast_stays_on_callee = {
         ("", "(? : String)"),
         ("type S = + N + C(Int) in ", "N"),
         ("type S = + N + C(Int) in ", "C(1)"),
-        ("type S(a) = + N + C(a) in ", "N"),
-        ("type S(a) = + N + C(a) in ", "C"),
+        ("type S(a) = + N + C(a) in ", "(N : poly a -> S(a))"),
+        ("type S(a) = + N + C(a) in ", "(C : poly a -> a -> S(a))"),
       ])
     );
   let holds = ((prelude, callee)) => {
@@ -955,6 +955,16 @@ let tests = (
   @ operator_cast_preserves_failure
   @ non_function_arrow_cast_stays_on_callee
   @ [
+    cast_case(
+      "repeated casts to a non-contractive recursive type do not pile up",
+      ~expect={|1:(rec R -> R)|},
+      {|type R = R in let f = fun (x : ?) -> (x : R) in f(f(f(f(1 : R))))|},
+    ),
+    cast_case(
+      "casting back to a non-contractive recursive type restores the earlier cast",
+      ~expect={|1:(rec R -> R)|},
+      {|type R = R in (((1 : R) : ? : Int) : ? : R)|},
+    ),
     cast_case(
       "a partial application under an arrow cast casts its argument",
       ~expect={|1 + "hi":Int|},

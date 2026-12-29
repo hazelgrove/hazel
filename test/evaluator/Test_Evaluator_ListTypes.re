@@ -402,7 +402,8 @@ let rows = (value: Exp.t): list((Exp.t, list(Typ.t))) => {
   found^;
 };
 
-/* A value sent through any casts, each of its type or behind `?`. */
+/* A value sent through any casts, each of its type, behind `?`, or a
+   non-contractive recursive type `R`. */
 let cast_often = (rs): string => {
   let operand =
     switch (below(8, rs)) {
@@ -415,19 +416,25 @@ let cast_often = (rs): string => {
     | 6 => "(? @ [1])"
     | _ => exp(~size=1, random_ty(rs), rs)
     };
+  let with_loop = below(4, rs) == 0;
   /* Few types, so that they come back. */
-  let tys = List.init(1 + below(3, rs), ~f=_ => random_ty(rs));
+  let tys =
+    List.init(1 + below(3, rs), ~f=_ =>
+      with_loop && below(2, rs) == 0 ? "R" : print_ty(random_ty(rs))
+    );
   let often = List.init(1 + below(8, rs), ~f=_ => below(3, rs));
-  List.fold(
-    often,
-    ~init=operand,
-    ~f=(e, i) => {
-      let ty = print_ty(List.nth_exn(tys, i % List.length(tys)));
-      below(2, rs) == 0
-        ? Printf.sprintf("((%s : %s) : ?)", e, ty)
-        : Printf.sprintf("(fun (x : %s) -> (x : ?))(%s : ?)", ty, e);
-    },
-  );
+  let body =
+    List.fold(
+      often,
+      ~init=operand,
+      ~f=(e, i) => {
+        let ty = List.nth_exn(tys, i % List.length(tys));
+        below(2, rs) == 0
+          ? Printf.sprintf("((%s : %s) : ?)", e, ty)
+          : Printf.sprintf("(fun (x : %s) -> (x : ?))(%s : ?)", ty, e);
+      },
+    );
+  with_loop ? "type R = R in\n" ++ body : body;
 };
 
 /* Every list on the way to the value of `src` keeps the law too. */
