@@ -259,6 +259,14 @@ let left_in =
      );
 };
 
+/* Do not unroll recursive signatures when comparing their members. */
+let sig_inside = (ctx, ty) =>
+  switch (Typ.weak_head_normalize(ctx, ty).term) {
+  | Sig(s) => Some(s)
+  /* No other type is a signature. */
+  | _ => None
+  };
+
 let narrowed =
     (
       ~is_inside=false,
@@ -280,7 +288,9 @@ let narrowed =
           | Val(x, ty) =>
             Sig.find_value(expected, x)
             |> Option.filter(~f=ana => !Typ.is_consistent(ctx, ana, ty))
-            |> Option.map(~f=ana => (x, go(~sig_of=sig_inside, ana, ty)))
+            |> Option.map(~f=ana =>
+                 (x, go(~sig_of=sig_inside(ctx), ana, ty))
+               )
           | TypeManifest(_) => None
           }
         );
@@ -315,14 +325,13 @@ let narrowed =
       Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
     | (None, _)
     | (_, None) => ty
-    }
-  and sig_inside = ty =>
-    switch (Typ.weak_head_normalize(ctx, ty).term) {
-    | Sig(s) => Some(s)
-    /* No other type is a signature. */
-    | _ => None
     };
-  go(~holes, ~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx), ana, ty);
+  go(
+    ~holes,
+    ~sig_of=is_inside ? sig_inside(ctx) : Typ.head_sig(ctx),
+    ana,
+    ty,
+  );
 };
 let at_written_signature =
     (~is_inside=?, ~holes=?, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t)
@@ -410,6 +419,40 @@ let sealed =
    definition and its signature with that member left unknown must
    both make it to the enclosing binder. They pass through the same
    scopes and containers as the result of the expression. */
+let dispute_at_use = (ctx, ~ana, actual) => {
+  /* A disagreement marked on a whole expression, such as a name or a
+     call, has no item to carry it. Pair by name within each namespace
+     just as the signature comparison does. Keep the other members known. */
+  let rec later = (expected, found) => {
+    let others = Typ.sig_members(found);
+    let keep = item =>
+      switch (Sig.corresponding(others, item)) {
+      | Some((declared, Some(own)))
+          when !Typ.is_consistent(ctx, declared, own) =>
+        let ty =
+          switch (sig_inside(ctx, declared), sig_inside(ctx, own)) {
+          | (Some(a), Some(b)) => later(a, b)
+          | _ => Typ.temp(Unknown(Internal))
+          };
+        Sig.map_typ(_ => ty, item);
+      | _ => item
+      };
+    Typ.temp(
+      Sig(
+        Closed(
+          ClosedSig.of_items(
+            List.map(Typ.resolved_items(expected), ~f=keep),
+          ),
+        ),
+      ),
+    );
+  };
+  switch (Typ.head_sig(ctx, ana), Typ.head_sig(ctx, actual)) {
+  | (Some(a), Some(b)) => Some((actual, later(a, b)))
+  | _ => None
+  };
+};
+
 let map_dispute = (d, ~f) =>
   Option.map(d, ~f=((actual, later)) => (f(actual), f(later)));
 

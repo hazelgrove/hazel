@@ -1136,15 +1136,6 @@ let rec project =
     project(~last, step, more);
   };
 
-/* Equality and the join of names pair the same slots. The former
-   compares opened types, the latter keeps each relative spelling. */
-let corresponding = (others, item) =>
-  switch (Sig.member_of_item(item)) {
-  | Some(Val(x, ty)) => Some((ty, Sig.find_value(others, x)))
-  | Some(TypeManifest(x, ty)) => Some((ty, Sig.find_type_def(others, x)))
-  | None => None
-  };
-
 let selected = (kind: Grammar.selection, members, name) =>
   switch (kind) {
   | ModuleStep => Sig.find_value(members, name)
@@ -9015,7 +9006,7 @@ and meet_terms =
                note(met);
                (written, item, Some(met));
              });
-        switch (corresponding(members2, item)) {
+        switch (Sig.corresponding(members2, item)) {
         | None => Some((written, item, None))
         | Some((ty, other)) => compared(ty, other)
         };
@@ -10024,7 +10015,7 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
     | (Sig(Closed(xs)), Sig(Closed(ys))) =>
       let others = Sig.members(ClosedSig.items(ys));
       let join = item =>
-        switch (corresponding(others, item)) {
+        switch (Sig.corresponding(others, item)) {
         | Some((x, Some(y))) =>
           let ty = together(~visits, ~args, ctx, x, y);
           Sig.map_typ(_ => ty, item);

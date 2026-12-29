@@ -6280,6 +6280,21 @@ let tests = (
     test_annotated_member_checked_against_signature,
     test_annotated_member_checked_alongside_type_member,
     test_unannotated_component_keeps_definition_type,
+    reports_errors(
+      1,
+      "A disagreement marked on a local name reaches a later member through its signature",
+      {|module M:{module I:{type T=Int};let y:I.T}={module I=(module J={type T=Bool} in J);let y=true} in M.y+1|},
+    ),
+    reports_errors(
+      2,
+      "A later member agrees with neither the named definition nor its signature",
+      {|module J={type T=Bool} in module M:{module I:{type T=Int};let y:I.T}={module I=J;let y="s"} in M.y+1|},
+    ),
+    reports_errors(
+      2,
+      "A disputed member of a call leaves the other members known",
+      {|let f=fun n->{module K={let z=1;let x="s"}} in module M:{module I:{module K:{let x:Int;let z:Int}};let y:String}={module I=f(0);let y=I.K.x++I.K.z} in M.y|},
+    ),
     has_mark_test(
       "A sibling's conflicting annotation leaves an undeclared member at its inferred type",
       {|module M : { let x : Int } = { let (x : String, y) = ("a", 42); let z : Bool = y } in M|},

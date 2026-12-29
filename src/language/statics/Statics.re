@@ -1010,6 +1010,7 @@ and uexp_to_info_map_core =
       | (Some(_), _)
       | (None, _) => None
       };
+    let actual = elab_syn_ty;
     let (elab_syn_ty, casts) =
       switch (settled) {
       | Some(ty) => (
@@ -1045,7 +1046,12 @@ and uexp_to_info_map_core =
       );
     let info: Info.exp = {
       cls,
-      disputed: disputed(elab_syn_ty),
+      disputed:
+        switch (disputed(elab_syn_ty), mismatch) {
+        | (None, Some(_)) when mark_mismatch =>
+          ModuleHelpers.dispute_at_use(ctx, ~ana, actual)
+        | (d, _) => d
+        },
       elab_syn_ty,
       syn_ty,
       marks,

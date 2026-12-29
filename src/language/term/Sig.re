@@ -497,3 +497,12 @@ let find_type_def = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
       | TypeManifest(_) => None,
     ms,
   );
+
+/* Equality, recovery and the join of names pair the same slots.
+   Callers supply either opened types or relative spellings. */
+let corresponding = (others, item) =>
+  switch (member_of_item(item)) {
+  | Some(Val(x, ty)) => Some((ty, find_value(others, x)))
+  | Some(TypeManifest(x, ty)) => Some((ty, find_type_def(others, x)))
+  | None => None
+  };

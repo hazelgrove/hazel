@@ -234,9 +234,8 @@ let note_tests = [
           | Var("w") => true
           | _ => false,
         );
-      /* B disagrees with its signature. Later items see an unknown
-         module, so the mismatch is reported at B alone (docs/modules.md).
-         In particular they must not see an alias for A. */
+      /* A disputed module retains its signature. Later items see
+         each disputed member as unknown and no alias for A. */
       let b = Ctx.lookup_var(w_info.ctx, "B") |> Option.value_exn;
       check(
         bool,
@@ -244,11 +243,20 @@ let note_tests = [
         true,
         Option.is_none(b.stands_for),
       );
-      check(
-        bool,
-        "B is unknown inside the module",
-        true,
-        Typ.is_unknown(b.typ),
+      let members =
+        Typ.head_sig(w_info.ctx, b.typ) |> Option.value_exn |> Typ.sig_members;
+      List.iter(
+        [
+          ("B.T", Sig.find_type_def(members, "T")),
+          ("B.x", Sig.find_value(members, "x")),
+        ],
+        ~f=((name, ty)) =>
+        check(
+          bool,
+          name ++ " is unknown inside the module",
+          true,
+          Option.exists(ty, ~f=Typ.is_unknown),
+        )
       );
       check(
         bool,
