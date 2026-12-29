@@ -35,11 +35,52 @@ let with_variables = (tys: list(Typ.t)): Ctx.t =>
    meet yet, and a cast between them waits. The same hole on both sides is no
    difference. */
 let meet_for_good = (ty1: Typ.t, ty2: Typ.t): option(Typ.t) =>
-  Typ.meet(~labels_known=true, with_variables([ty1, ty2]), ty1, ty2);
+  switch (Typ.term_of(ty1), Typ.term_of(ty2)) {
+  | (Atom(c1), Atom(c2)) => Atom.equal_cls(c1, c2) ? Some(ty1) : None
+  | (Label(l1), Label(l2)) =>
+    LabeledTuple.equal_label(l1, l2) ? Some(ty1) : None
+  | (Var(x1), Var(x2)) when TyVar.equal(x1, x2) => Some(ty1)
+  | (
+      Unknown(_),
+      Atom(_) | Label(_) | Var(_) | List(_) | Arrow(_) | Prod(_) | Sum(_) |
+      TypParamAp(_) |
+      Rec(_) |
+      Poly(_) |
+      Sig(_),
+    ) =>
+    Some(ty2)
+  | (
+      Atom(_) | Label(_) | Var(_) | List(_) | Arrow(_) | Prod(_) | Sum(_) |
+      TypParamAp(_) |
+      Rec(_) |
+      Poly(_) |
+      Sig(_),
+      Unknown(_),
+    ) =>
+    Some(ty1)
+  /* Any other pair is resolved by Typ.meet with free variables bound apart. */
+  | _ => Typ.meet(~labels_known=true, with_variables([ty1, ty2]), ty1, ty2)
+  };
 
 /* Whether [ty1] says all that [ty2] does, whatever their variables stand for. */
 let says_all = (ty1: Typ.t, ty2: Typ.t): bool =>
-  Typ.is_more_precise(with_variables([ty1, ty2]), ty1, ty2);
+  phys_equal(ty1, ty2)
+  || (
+    switch (Typ.term_of(ty1), Typ.term_of(ty2)) {
+    | (Atom(c1), Atom(c2)) => Atom.equal_cls(c1, c2)
+    | (Label(l1), Label(l2)) => LabeledTuple.equal_label(l1, l2)
+    | (Var(x1), Var(x2)) when TyVar.equal(x1, x2) => true
+    | (_, Unknown(_)) => true
+    | (
+        Unknown(_),
+        Atom(_) | Label(_) | List(_) | Arrow(_) | Prod(_) | Sum(_) | Poly(_) |
+        Sig(_),
+      ) =>
+      false
+    /* Any other pair is checked by Typ.is_more_precise with free variables bound apart. */
+    | _ => Typ.is_more_precise(with_variables([ty1, ty2]), ty1, ty2)
+    }
+  );
 
 /* What a constructor's own type and the one it is ascribed say together. Two
    signatures of which one has a hole item never meet for good, as an item in its

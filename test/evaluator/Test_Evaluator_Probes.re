@@ -691,6 +691,78 @@ let value_styling_tests = [
   ),
 ];
 
+/* A probed binder of mutually recursive functions samples once on entry,
+   never again when recursive calls unpack the fixpoint tuple. */
+let mutually_recursive_tuple_binder_samples_once =
+    (~completed, ~step_limit, (depth, base_exp)) => {
+  open IdTagged.FreshGrammar;
+  let pat_f = Pat.var("f");
+  let pat_g = Pat.var("g");
+  let binder = Pat.tuple([pat_f, pat_g]);
+  let f_id = Language.Pat.rep_id(pat_f);
+  let binder_id = Language.Pat.rep_id(binder);
+  let body = (other: string) =>
+    Exp.fn(
+      Pat.var("k"),
+      Exp.if_(
+        Exp.bin_op(Poly(Equals), Exp.var("k"), Exp.int(0)),
+        base_exp,
+        Exp.ap(
+          Forward,
+          Exp.var(other),
+          Exp.bin_op(Int(Minus), Exp.var("k"), Exp.int(1)),
+        ),
+      ),
+      None,
+      None,
+    );
+  let prog =
+    Exp.let_(
+      binder,
+      Exp.tuple([body("g"), body("f")]),
+      Exp.ap(Forward, Exp.var("f"), Exp.int(depth)),
+    );
+  let probes: Test_Evaluator_Prelude.probes = {
+    all: false,
+    own: [binder_id, f_id],
+  };
+  let (info_map, elab) =
+    Test_Evaluator_Prelude.statics_with_probes(
+      ~check_entries=false,
+      probes,
+      prog,
+    );
+  let eval_info =
+    Test_Evaluator_Prelude.eval_info_with_probes(probes, prog, info_map);
+  switch (
+    Evaluator.evaluate_and_limit(
+      ~step_limit=2000,
+      ~eval_info,
+      ~env=Builtins.env_init,
+      elab,
+    )
+  ) {
+  | StepLimitExceeded =>
+    QuickAndSlow.reach(step_limit);
+    true;
+  | LimitedCompleted((_, state)) =>
+    QuickAndSlow.reach(completed);
+    let map = EvaluatorState.get_probes(state);
+    let count = id =>
+      Id.Map.find(map, id) |> Option.value_map(~default=0, ~f=List.length);
+    let c_binder = count(binder_id);
+    let c_f = count(f_id);
+    c_binder == 1
+    && c_f == 1
+    || QCheck.Test.fail_reportf(
+         "mutually_recursive_tuple_binder_samples_once: depth=%d, binder sampled %d times, f sampled %d times (expected 1 each)",
+         depth,
+         c_binder,
+         c_f,
+       );
+  };
+};
+
 let recursion_tests = [
   probe_line_test(
     "Factorial recursive probe",
@@ -841,6 +913,44 @@ a(3) + b(2)|},
 f(5)|},
     [(1, ["0", "5", "16"]), (2, ["1", "8"])],
   ),
+  /* A recursive reference takes the fixpoint's tuple apart again. That is
+   * not the program matching the binder again, wherever the probe sits. */
+  probe_count_test(
+    "Probed tuple binder of mutually recursive functions samples once",
+    {|let ^^probe((even, odd)) = (
+  fun n -> if n == 0 then true else odd(n - 1),
+  fun n -> if n == 0 then false else even(n - 1)
+) in
+even(4)|},
+    [(0, 1)],
+  ),
+  probe_count_test(
+    "Probed name in a recursive tuple binder samples once",
+    {|let (^^probe(even), odd) = (
+  fun n -> if n == 0 then true else odd(n - 1),
+  fun n -> if n == 0 then false else even(n - 1)
+) in
+even(4)|},
+    [(0, 1)],
+  ),
+  ...{
+       let completed = QuickAndSlow.aim(~minimum=150, "completed");
+       let step_limit = QuickAndSlow.aim("step limit");
+       QuickAndSlow.law(
+         ~quick=20,
+         ~count=200,
+         ~aims=[completed, step_limit],
+         "A probed mutually recursive tuple binder samples once",
+         QCheck.pair(
+           QCheck.int_range(1, 5),
+           QCheck_Util.arb_exp_full(~fuel=2, ~size=4, ()),
+         ),
+         mutually_recursive_tuple_binder_samples_once(
+           ~completed,
+           ~step_limit,
+         ),
+       );
+     },
 ];
 
 let ascription_tests = [

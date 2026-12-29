@@ -104,8 +104,11 @@ let equal = _ => id_equal;
 
 let empty = Empty;
 
-let add_bindings = (type a, env: t(a), bindings: list(binding(a))): t(a) =>
-  List.fold_left(~f=extend, ~init=env, bindings);
+let rec add_bindings = (env: t('a), bindings: list(binding('a))): t('a) =>
+  switch (bindings) {
+  | [] => env
+  | [b, ...rest] => add_bindings(extend(env, b), rest)
+  };
 
 let of_bindings = (type a, bindings: list(binding(a))): t(a) =>
   add_bindings(empty, bindings);

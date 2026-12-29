@@ -650,14 +650,41 @@ module Transition = (EV: EV_MODE) => {
       };
 
     /* Environment mode evaluates `expr` under `env` on the next step
-       (`SetEnv`). Substitution mode writes `env` into the term. */
+       (`SetEnv`). Substitution mode writes `env` into the term (skipping
+       the walk when `env` is empty). */
     let under_env = (env, expr, side_effects) =>
       switch (mode) {
       | `Environment => (
           expr,
           [EvaluatorState.SetEnv(env), ...side_effects],
         )
-      | `Substitution => (expr |> Substitution.in_exp(env), side_effects)
+      | `Substitution =>
+        switch (env) {
+        | Environment.Empty => (expr, side_effects)
+        | _ => (expr |> Substitution.in_exp(env), side_effects)
+        }
+      };
+
+    /* Runs `expr` with `bindings` added to scope: Environment mode extends
+       `env` via `SetEnv`; Substitution mode substitutes only `bindings`
+       (skipping the walk when there are none). */
+    let under_bindings = (bindings, expr, side_effects) =>
+      switch (mode) {
+      | `Environment => (
+          expr,
+          [
+            EvaluatorState.SetEnv(Environment.add_bindings(env, bindings)),
+            ...side_effects,
+          ],
+        )
+      | `Substitution =>
+        switch (bindings) {
+        | [] => (expr, side_effects)
+        | _ => (
+            expr |> Substitution.in_exp(Environment.of_bindings(bindings)),
+            side_effects,
+          )
+        }
       };
 
     /* A signature and the module it checks must agree on the values of
@@ -731,23 +758,19 @@ module Transition = (EV: EV_MODE) => {
         req_final(req(env), d1 => Let1(dp, d1, d2) |> wrap_ctx, d1);
       let.wrap_closure _ = (env, Let(dp, d1', d2) |> rewrap);
       let { matches, samples } = match_in(env, dp, d1');
-      let matches_str = {
-        switch (matches) {
-        | IndetMatch
-        | DoesNotMatch => ""
-        | Matches(env) =>
-          env |> List.rev_map(~f=fst) |> String.concat(~sep=", ")
-        };
-      };
-
       switch (matches) {
       | IndetMatch
       | DoesNotMatch => Indet
-      | Matches(env') =>
-        let env' = Environment.add_bindings(env, env');
+      | Matches(bindings) =>
+        let matches_str =
+          switch (mode) {
+          | `Environment => ""
+          | `Substitution =>
+            bindings |> List.rev_map(~f=fst) |> String.concat(~sep=", ")
+          };
         let (expr, side_effects) =
-          under_env(
-            env',
+          under_bindings(
+            bindings,
             d2,
             [
               RecordPatMatch({
@@ -769,10 +792,10 @@ module Transition = (EV: EV_MODE) => {
     | Theorem({ term: Var(n), _ } as dp, e, d1) =>
       let. _ = otherwise(env, d);
       let e' = Substitution.in_exp(env, e);
-      let env' = Environment.extend(env, (n, generated(ProofObject(e'))));
+      let proof = generated(ProofObject(e'));
       let (expr, side_effects) =
-        under_env(
-          env',
+        under_bindings(
+          [(n, proof)],
           d1,
           [
             RecordTheorem(DHExp.rep_id(d), n, env, e'),
@@ -846,9 +869,14 @@ module Transition = (EV: EV_MODE) => {
           /* Only a variable is the whole itself. Whatever else a pattern is, a
              `let` of it says what its names are, if it has any. */
           | _ =>
+            /* Taking the value apart is the evaluator's step, not a match the
+               program makes. Without the binder's ids, a probe on the binder
+               samples the binding itself, not every recursive reference. */
+            let parts =
+              Grammar.map_pat_annotation(_ => IdTagged.IdTag.temp(), unpack);
             List.map(Pat.bindings(unpack), ~f=(Binding.{ name: v, id: _ }) =>
-              (v, let_(unpack, d, var(v)))
-            )
+              (v, let_(parts, d, var(v)))
+            );
           },
         );
       /* The body runs where the fixpoint was closed, not where it was looked
@@ -860,7 +888,13 @@ module Transition = (EV: EV_MODE) => {
           PhysMemo.find_or_add(unwrapped_envs, term, ~compute=() =>
             bind_self(closed)
           )
-        | None => bind_self(env)
+        | None =>
+          bind_self(
+            switch (mode) {
+            | `Environment => env
+            | `Substitution => Environment.empty
+            },
+          )
         };
       let (expr, side_effects) =
         under_env(
@@ -1154,9 +1188,6 @@ module Transition = (EV: EV_MODE) => {
         };
       | Some((d1'', t1, t2)) => ascription_ap_step(d1'', t1, t2)
       | None =>
-        /* Extract function name and def ID before unboxing (unboxing discards them) */
-        let fn_name = get_fn_name_from_expr(d1');
-        let fn_def_id = get_fn_def_id_from_expr(d1');
         let-unbox unboxed_fun = (Fun, d1');
         switch (unboxed_fun) {
         /* One that takes no argument is no function. */
@@ -1171,6 +1202,8 @@ module Transition = (EV: EV_MODE) => {
           | IndetMatch
           | DoesNotMatch => Indet
           | Matches(added_env) =>
+            let fn_name = get_fn_name_from_expr(d1');
+            let fn_def_id = get_fn_def_id_from_expr(d1');
             let env'' =
               Environment.add_bindings(
                 Option.value(closure_env, ~default=Environment.empty),
@@ -1624,8 +1657,8 @@ module Transition = (EV: EV_MODE) => {
       switch (next_rule(rules)) {
       | Some((dp, env', d2, samples)) =>
         let (expr, side_effects) =
-          under_env(
-            Environment.add_bindings(env, env'),
+          under_bindings(
+            env',
             d2,
             /* Use the pre-req_final scrutinee `d1` (not `d1'`) so dirty
              * propagation walks its stable source ids, which carry cache
@@ -1893,7 +1926,6 @@ module Transition = (EV: EV_MODE) => {
                 ~init=prefix,
                 env',
               );
-            let env'' = Environment.add_bindings(env, env');
             let side_effects: list(EvaluatorState.effect) = [
               RecordPatMatch({
                 pat: dp,
@@ -1903,12 +1935,22 @@ module Transition = (EV: EV_MODE) => {
             ];
             let kind =
               ModuleBind(
-                env'
-                |> List.map(~f=((x, _)) => Mod.label(item, x))
-                |> String.concat(~sep=", "),
+                switch (mode) {
+                | `Environment => ""
+                | `Substitution =>
+                  env'
+                  |> List.map(~f=((x, _)) => Mod.label(item, x))
+                  |> String.concat(~sep=", ")
+                },
               );
             if (is_last) {
-              let suffix = close(env'', suffix);
+              let suffix =
+                List.exists(suffix, ~f=holds_expression)
+                  ? Substitution.in_mod_items(
+                      Environment.add_bindings(env, env'),
+                      suffix,
+                    )
+                  : suffix;
               Step({
                 expr: Module(prefix' @ suffix) |> rewrap,
                 side_effects,
@@ -1923,8 +1965,8 @@ module Transition = (EV: EV_MODE) => {
               switch (mode) {
               | `Environment =>
                 let (rest, side_effects) =
-                  under_env(
-                    env'',
+                  under_bindings(
+                    env',
                     Module(suffix) |> DHExp.fresh,
                     side_effects,
                   );
@@ -1935,6 +1977,7 @@ module Transition = (EV: EV_MODE) => {
                   kind,
                 });
               | `Substitution =>
+                let env'' = Environment.add_bindings(env, env');
                 Step({
                   expr:
                     Module(
@@ -1945,7 +1988,7 @@ module Transition = (EV: EV_MODE) => {
                   kind,
                   is_value: false,
                   at: Some(Mod.rep_id(item)),
-                })
+                });
               };
             };
           };
