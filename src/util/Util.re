@@ -21,6 +21,7 @@ module SampleAnchor = SampleAnchor;
 module Menu = Menu;
 module OpenMenu = OpenMenu;
 module PhysMemo = PhysMemo;
+module BoundedMemo = BoundedMemo;
 module MenuListener = MenuListener;
 module ContextMenuListener = ContextMenuListener;
 module ColumnMenuListener = ColumnMenuListener;
