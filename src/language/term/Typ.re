@@ -2763,6 +2763,7 @@ and resolve_vars_in_items =
          (bound_as(kind), item);
        | SigLet(_)
        | SigModule(_)
+       | SigHole(_)
        | Invalid(_)
        | EmptyHole
        | MultiHole(_) =>
@@ -2774,6 +2775,7 @@ and resolve_vars_in_items =
              }
            | SigModule(_)
            | SigType(_)
+           | SigHole(_)
            | Invalid(_)
            | EmptyHole
            | MultiHole(_) => item
@@ -2909,6 +2911,7 @@ let members_as_vars =
                                  TyVar.at(name, Binder(id)),
                                )
                              )
+                        | SigHole(_)
                         | Invalid(_)
                         | EmptyHole
                         | MultiHole(_) => None
@@ -3143,6 +3146,7 @@ let occurrences_among =
             )
           | Invalid(_)
           | EmptyHole
+          | SigHole(_)
           | MultiHole(_) => (
               ctx,
               List.concat_map(of_type, ~f=occurrences(ctx)),
@@ -3667,6 +3671,7 @@ let written_apart_by =
              TPat.alias_head(tp) |> Option.map(~f=((x, _, _)) => x)
            | SigLet(_)
            | SigModule(_)
+           | SigHole(_)
            | Invalid(_)
            | EmptyHole
            | MultiHole(_) => None
@@ -3687,6 +3692,7 @@ let written_apart_by =
         | SigType(tp, _) => flatten_tpat(tp)
         | SigLet(_)
         | SigModule(_)
+        | SigHole(_)
         | Invalid(_)
         | EmptyHole
         | MultiHole(_) => []
@@ -8972,9 +8978,9 @@ and meet_terms =
         && (!List.is_empty(only1) || !List.is_empty(only2))) {
       None;
     } else {
-      /* A cast can rely on one shared hole. Even then, the declaration
-         with a missing name can say different things at two arguments
-         of a type, as in S(a) = { let ?:a }. */
+      /* A cast can rely on a shared hole only at agreeing arguments.
+         These are explicit in `{let ?:a}`. A whole hole in `S(a)={?}`
+         carries the arguments that a filling can depend on. */
       let shared = (a, b) =>
         if (!Id.equal(hole_site(a), hole_site(b))) {
           None;
@@ -9035,7 +9041,8 @@ and meet_terms =
                 switch (item.term, met) {
                 | (SigType(_) | SigLet(_) | SigModule(_), Some({ left, _ })) => left
                 | (SigType(_) | SigLet(_) | SigModule(_), None)
-                | (Invalid(_) | EmptyHole | MultiHole(_), _) => true
+                | (Invalid(_) | SigHole(_) | EmptyHole | MultiHole(_), _) =>
+                  true
                 }
               );
             let out =
@@ -9839,6 +9846,7 @@ let rec print_written = (ty: t): string =>
   | Sig(s) =>
     let sig_item_str = (item: Sig.t) =>
       switch (item.term) {
+      | SigHole(_) => "?"
       | SigLet(p) => "let " ++ signature_pattern(p)
       | SigType(tp, t) =>
         "type " ++ pretty_print_tvar(tp) ++ " = " ++ print_written(t)

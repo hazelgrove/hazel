@@ -146,6 +146,7 @@ module Map = {
             | SigModule(_)
             | SigLet(_) when as_module && is_module_item(item) =>
               Sig.value_name_id([item], name)
+            | SigHole(_)
             | SigType(_)
             | SigModule(_)
             | SigLet(_)

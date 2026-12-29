@@ -282,6 +282,7 @@ let free_vars_by =
             names @ params;
           | SigLet(_)
           | SigModule(_)
+          | SigHole(_)
           | Invalid(_)
           | EmptyHole
           | MultiHole(_) => []

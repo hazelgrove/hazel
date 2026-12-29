@@ -149,6 +149,42 @@ let closed_of_scopes = (scopes: list(sig_item_scope)): ClosedSig.t(Sig.t) =>
      )
   |> ClosedSig.of_items;
 
+/* What a filling of a whole item hole may refer to changes when
+   a type is instantiated. Keep those variables in the signature
+   so the usual substitution and comparison of item types see
+   them. An alias being defined is not a parameter. */
+let close_hole = (~own, ctx: Ctx.t, item: Sig.t) => {
+  let hole = pieces => {
+    let args =
+      List.filter_map(
+        ctx.entries,
+        ~f=
+          fun
+          | TVarEntry({ name, kind: Abstract, _ })
+              when
+                !List.mem(own, name, ~equal=TyVar.equal)
+                && Option.exists(
+                     Ctx.lookup_tvar_as_written(ctx, TyVar.written(name)),
+                     ~f=TyVar.equal(name),
+                   ) =>
+            Some(Typ.temp(Var(name)))
+          | _ => None,
+      );
+    switch (args) {
+    | [] => item
+    | [_, ..._] => {
+        ...item,
+        term: SigHole(pieces, Typ.temp(TypTuple(args))),
+      }
+    };
+  };
+  switch (item.term) {
+  | EmptyHole => hole([])
+  | MultiHole(xs) => hole(xs)
+  | _ => item
+  };
+};
+
 /* While a recursive definition is being closed its name is abstract,
    like a parameter. Unlike a parameter it can have entries. Carry these
    names through a signature, including into each member's definition,
@@ -335,8 +371,9 @@ and sig_item_scopes_in =
           switch (Sig.read_item(read), declares) {
           | (Member(member), None) => Duplicate(member)
           | (NotAName, _) => NotAName
-          | (Member(_), Some(_))
-          | (Incomplete, _) => Item(Sig.map_typ(refer, read))
+          | (Member(_), Some(_)) => Item(Sig.map_typ(refer, read))
+          | (Incomplete, _) =>
+            Item(close_hole(~own, ctx, Sig.map_typ(refer, read)))
           };
         let ctx_after =
           Option.is_some(declares) ? Typ.bind_sig_value(ctx, read) : ctx;
@@ -410,6 +447,7 @@ and sig_item_scopes_in =
       | SigModule(_)
       | Invalid(_)
       | EmptyHole
+      | SigHole(_)
       | MultiHole(_) => value()
       };
     },

@@ -1246,6 +1246,12 @@ let equality_with =
     | (MultiHole(xs1), MultiHole(xs2)) =>
       binds_nothing(List.equal(any', xs1, xs2))
     | (MultiHole(_), _) => None
+    | (SigHole(xs, a), SigHole(ys, b)) =>
+      binds_nothing(
+        List.equal(any', xs, ys)
+        && annotation(equal_to, alphas_exp, alphas_typ, a, b),
+      )
+    | (SigHole(_), _) => None
     | (SigLet(p1), SigLet(p2)) =>
       pat_with(~exp_alpha=false, ~equal_to, alphas_exp, alphas_typ, p1, p2)
       |> Option.is_some

@@ -1462,6 +1462,7 @@ and SigItem: {
     | SigModule(mp) => SigItemModule(MPat.of_core(mp))
     | Invalid(_)
     | EmptyHole
+    | SigHole(_)
     | MultiHole(_) => SigItemHole
     };
   };

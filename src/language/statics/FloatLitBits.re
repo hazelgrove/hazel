@@ -251,6 +251,7 @@ and sig_ = (acc, s: TermBase.sig_t) =>
   | Invalid(_)
   | EmptyHole => acc
   | MultiHole(l) => list(any, acc, l)
+  | SigHole(xs, args) => typ(list(any, acc, xs), args)
   | SigLet(p) => pat(acc, p)
   | SigType(tp, t) => typ(tpat(acc, tp), t)
   | SigModule(mp) => mpat(acc, mp)

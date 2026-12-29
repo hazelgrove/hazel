@@ -251,6 +251,9 @@ and sig_term('a) =
   | Invalid(string)
   | EmptyHole
   | MultiHole(list(any_t('a)))
+  /* A whole item hole in a closed signature, and the type
+     arguments that a filling could mention. */
+  | SigHole(list(any_t('a)), typ_t('a))
   | SigLet(pat_t('a))
   | SigType(tpat_t('a), typ_t('a))
   /* `module M : S` declares a sub-module member (the MPat carries the
@@ -620,6 +623,11 @@ and map_sig_annotation: 'a 'b. ('a => 'b, sig_t('a)) => sig_t('b) = (f, e) => {
       | EmptyHole => EmptyHole
       | MultiHole(l) =>
         MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
+      | SigHole(xs, args) =>
+        SigHole(
+          List.map(xs, ~f=x => map_any_annotation(f, x)),
+          map_typ_annotation(f, args),
+        )
       | SigLet(p) => SigLet(map_pat_annotation(f, p))
       | SigType(tp, t) =>
         SigType(map_tpat_annotation(f, tp), map_typ_annotation(f, t))

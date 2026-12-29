@@ -8361,6 +8361,7 @@ and sig_to_info_map =
     | MultiHole([_]) when Option.is_none(s_term.annotation.lexeme) => []
     | MultiHole(_) => [IsMulti]
     | EmptyHole
+    | SigHole(_)
     | SigLet(_)
     | SigType(_, _)
     | SigModule(_) => []
@@ -8380,6 +8381,7 @@ and sig_to_info_map =
   let ancestors = [IdTagged.rep_id(s_term), ...ancestors];
   switch (s_term.term) {
   | Invalid(_) => (CoCtx.empty, Sig(s_term), add_sig_info(m))
+  | SigHole(_)
   | EmptyHole => (CoCtx.empty, Sig(s_term), add_sig_info(m))
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =

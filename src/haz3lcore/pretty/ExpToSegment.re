@@ -2334,6 +2334,16 @@ and parenthesize_sig_item =
       ...item,
       term: (SigModule(mp): Sig.term),
     };
+  | SigHole(xs, _) =>
+    parenthesize_sig_item(
+      ~parenthesization,
+      ~show_filters,
+      ~show_ascriptions,
+      {
+        ...item,
+        term: Sig.hole(xs),
+      },
+    )
   | SigType(tp, t) =>
     let t =
       parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions, t)
@@ -5230,6 +5240,14 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
         @ mpat_to_seg(~settings, mp),
       ),
     )
+  | SigHole(xs, _) =>
+    sig_to_pretty(
+      ~settings,
+      {
+        ...item,
+        term: Sig.hole(xs),
+      },
+    )
   | EmptyHole => item_hole_to_pretty(~settings, Sort.Sig, item)
   | Invalid(s) =>
     p_just(
@@ -6721,6 +6739,7 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
         ~f_typ=(_, t) => Typ.map_term(~f_exp, ~f_pat, ~f_mod, ~f_sig, t),
         item,
       )
+    | SigHole(_)
     | SigModule(_)
     | SigType(_)
     | Invalid(_)

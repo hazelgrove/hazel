@@ -692,7 +692,7 @@ let test_manifest_holes =
         },
       );
       List.iter(
-        ["let ?:a", "type ? = a", "module ?:{ let x:a }"],
+        ["?", "let ?:a", "type ? = a", "module ?:{ let x:a }"],
         ~f=item => {
           let sig_ = ty =>
             "{ "
@@ -708,6 +708,37 @@ let test_manifest_holes =
               ++ sig_("Bool")
               ++ "; let x:Int }).x",
             bind ++ project("S(Int)", "S(Bool)"),
+          );
+        },
+      );
+      /* A filling sees the arguments in scope at the hole itself.
+         Neither a later application nor a hidden parameter adds one. */
+      List.iter(
+        [
+          "type A={?} in type S(a)=A in ",
+          "type S(a)={type a=Bool; ?} in ",
+          "type S(a)={let ?:Int} in ",
+          "type F(a)={?} in type S(b)=F(Int) in ",
+        ],
+        ~f=scope =>
+        check_results(~expected="1", scope ++ project("S(Int)", "S(Bool)"))
+      );
+      let waits = "({ type T = { ? }; let x = 1 }:{ type T = { ? }; let x:Int }).x";
+      List.iter(
+        [
+          "type S=abs a -> {?} in ",
+          "type F(a)={?} in type S(b)=F([b]) in ",
+          "type F(a,b)={?} in type S(c)=F(Int,c) in ",
+          "module M={type F(a)={?}} in type S(b)=M.F(b) in ",
+        ],
+        ~f=scope => {
+          check_results(
+            ~expected=waits,
+            scope ++ project("S(Int)", "S(Bool)"),
+          );
+          check_results(
+            ~expected="1",
+            scope ++ "type I=Int in " ++ project("S(Int)", "S(I)"),
           );
         },
       );

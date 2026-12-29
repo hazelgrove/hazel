@@ -118,6 +118,7 @@ let typ_of_sig_item = (item: sig_t): option(typ_t) => {
     };
   switch (item.term) {
   | SigLet(p) => of_pat(p)
+  | SigHole(_, ty)
   | SigType(_, ty)
   | SigModule({ term: Asc(_, ty), _ }) => Some(ty)
   | SigModule({ term: Var(_) | Invalid(_) | EmptyHole | MultiHole(_), _ })
@@ -255,6 +256,7 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | MultiHole(_) => true
     | Invalid(_)
     | EmptyHole => false
+    | SigHole(xs, args) => !List.is_empty(xs) || go(args)
     | SigLet(p) => in_pat(p)
     | SigType(tp, ty) => in_tpat(tp) || go(ty)
     | SigModule(mp) => in_mpat(mp)
@@ -1731,6 +1733,8 @@ and Sig: {
         | EmptyHole
         | Invalid(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
+        | SigHole(xs, args) =>
+          SigHole(List.map(~f=any_map_term, xs), typ_map_term(args))
         | SigLet(p) => SigLet(pat_map_term(p))
         | SigType(tp, t) => SigType(tpat_map_term(tp), typ_map_term(t))
         | SigModule(mp) => SigModule(mpat_map_term(mp))

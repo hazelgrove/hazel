@@ -542,6 +542,7 @@ and closed_items =
     | SigModule(_) =>
       Sig.declared_value(item)
       |> Option.map(~f=((x, id)) => declared(ValueRoot(x), x, id))
+    | SigHole(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => None
@@ -627,6 +628,7 @@ and written_items = (~fuel, ~definitions, scope, items: list(Sig.t)) =>
         (ctx, Sig.map_typ(shown(inside), item));
       | SigLet(_)
       | SigModule(_)
+      | SigHole(_)
       | Invalid(_)
       | EmptyHole
       | MultiHole(_) => (

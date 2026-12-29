@@ -234,6 +234,10 @@ and sig_item = (item: TermBase.Sig.t): option(t) => {
     let* hp = tpat(p);
     let+ h = hash(ty);
     combine(36, [hp, h]);
+  | SigHole([], args) =>
+    let+ h = hash(args);
+    combine(37, [h]);
+  | SigHole(_, _) => None
   | EmptyHole => Some(tag(37))
   /* Rare, and nothing is lost by not remembering them. */
   | SigModule(_)
