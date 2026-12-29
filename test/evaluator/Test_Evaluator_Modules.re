@@ -2093,9 +2093,404 @@ let test_member_annotation_is_checked =
         {|module M = { let (x : Int, y) = ((true : ?), 1) } in M.x + 1|},
         {|module M = { let f (x : Int) : Int = (true : ?) } in M.f(1) + 1|},
         {|module M = { let x : Int = (true : ?); let y = x + 1 } in M.y|},
+        /* Written types on module bindings stay under wider signatures,
+           parentheses, shadowing, and recursion (#2912). */
+        {|module M : { let x : ? } = { let x : Int = (true : ?) } in M.x + 1|},
+        {|{ let x : Int = (true : ?); let y = x + 1; let x = 2 }.y|},
+        {|module M = { let (x : Int) = (true : ?) } in M.x + 1|},
+        {|module M : { let x : Int } = { let (x : Int) = (true : ?) } in M.x + 1|},
+        {|module M : { let f : ? } = { let f : Int -> Int = fun x -> if x == 0 then (true : ?) else f(x - 1) } in M.f(0) + 1|},
+        {|module M : { let f : ? } = { let f(x : Int) : Int = (true : ?) } in M.f(1) + 1|},
+        {|module M : { let f : ? -> ? } = { let f(x : Int) : Int = (true : ?) } in M.f(1) + 1|},
+        {|module M : { let f : ? } = { let f(x : Int) = x + 1 } in M.f(true : ?)|},
+        {|module M : { module N : ? } = { module N : { let x : Int } = ({ let x = true } : ?) } in M.N.x + 1|},
+        {|module M : { module N : { let x : ? } } = { module N : { let x : Int } = ({ let x = true } : ?) } in M.N.x + 1|},
+        {|module M = { let [x : Int] = [(true : ?)] } in M.x + 1|},
+        {|module M = { let (x : Int) :: _ = [(true : ?)] } in M.x + 1|},
+        {|module M = { let Some(x : Int) = Some(true : ?) } in M.x + 1|},
+        {|module M : { let e : ?; let o : ? } = { let (e : Int -> Int, o : Int -> Int) = (fun n -> if n == 0 then (true : ?) else o(n - 1), fun n -> if n == 0 then 0 else e(n - 1)) } in M.e(0) + 1|},
       ],
     )
   );
+
+/* Matt's #2912 cases: nested signature-ascribed module, junk in modules,
+   inner ascriptions, and module-binder signature casts. */
+let test_module_bindings_keep_written_types =
+  test_case(
+    "Module bindings keep their written types (#2912)",
+    `Quick,
+    () => {
+      parse_and_evaluate_test(
+        "{ let y = 2 }",
+        {|module M = { module N : { let y : Int } = { let y = 2 } } in M.N|},
+      );
+      check(
+        string,
+        "an ascription inside an item's definition stays",
+        "?:Int",
+        printed_with_ascriptions(
+          parse_and_evaluate(
+            {|let m = { let y = (let z : Int = ? in z) } in m.y|},
+          ),
+        ),
+      );
+      List.iter(
+        ~f=
+          ((label, src)) =>
+            check(
+              string,
+              label,
+              {|"s":Int|},
+              printed_with_ascriptions(parse_and_evaluate(src)),
+            ),
+        [
+          (
+            "module item signature casts the module",
+            {|let m : ? = { let f = fun x -> "s" } in module N = { module M : { let f : Int -> Int } = m } in N.M.f(1)|},
+          ),
+          (
+            "module ... in signature casts the module",
+            {|let m : ? = { let f = fun x -> "s" } in module M : { let f : Int -> Int } = m in M.f(1)|},
+          ),
+        ],
+      );
+      /* Junk items in a module do not discard valid bindings around them. */
+      parse_and_evaluate_test("2", {|{ let a = 1 x let b = 2 }.b|});
+      parse_and_evaluate_test("1", {|{ let a = 1; x; let b = 2 }.a|});
+      parse_and_evaluate_test("2", {|{ let a = 1; x; let b = 2 }.b|});
+      check(
+        bool,
+        "{ module x = ? x + x } evaluates without crashing",
+        true,
+        {
+          let _ = parse_and_evaluate({|{ module x = ? x + x }|});
+          true;
+        },
+      );
+    },
+  );
+
+/* #2912 property: every user-written pattern ascription on a module binding
+   survives elaboration across full syntax. */
+module ModuleBindingWrittenTypes = {
+  open Language;
+
+  /* Collect ids of every user-written `Pat.Asc` inside `ModLet`, `ModuleMod`,
+     or `ModuleExp` binders in elaborated positions (excluding non-elaborated
+     positions: `Typ`/`ProofOf`, `HintedTest`'s non-string hint, `MultiHole`'s
+     non-`Exp` pieces, and `SugaredLet` function shorthands whose annotations
+     desugar onto the synthesized `Fun` and body cast). */
+  let user_module_pat_asc_ids = (e: Exp.t): list(Id.t) => {
+    let found = ref([]);
+    let collect_pat = (p: Pat.t) => {
+      let _ =
+        Pat.map_term(
+          ~f_pat=
+            (cont, p) => {
+              switch (p.term) {
+              | Asc(_, _) => found := [Pat.rep_id(p), ...found^]
+              /* Any other pattern form is not an ascription. */
+              | _ => ()
+              };
+              cont(p);
+            },
+          p,
+        );
+      ();
+    };
+    let rec collect_mpat = (mp: MPat.t) =>
+      switch (mp.term) {
+      | Asc(inner, _) =>
+        found := [MPat.rep_id(mp), ...found^];
+        collect_mpat(inner);
+      | Var(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => ()
+      };
+    let rec walk = (e: Exp.t) => {
+      let _ =
+        Exp.map_term(
+          ~f_typ=(_, t) => t,
+          ~f_rul=(_, r) => r,
+          ~f_mod=
+            (cont, m) =>
+              switch (m.term) {
+              | MultiHole(tms) =>
+                List.iter(tms, ~f=tm =>
+                  switch (tm) {
+                  | Grammar.Exp(sub) => walk(sub)
+                  /* Only expression pieces of a MultiHole are elaborated. */
+                  | _ => ()
+                  }
+                );
+                m;
+              /* Every other module item is traversed normally. */
+              | _ => cont(m)
+              },
+          ~f_exp=
+            (cont, e) =>
+              switch (e.term) {
+              | HintedTest(body, _hint) =>
+                walk(body);
+                e;
+              | MultiHole(tms) =>
+                List.iter(tms, ~f=tm =>
+                  switch (tm) {
+                  | Grammar.Exp(sub) => walk(sub)
+                  /* Only expression pieces of a MultiHole are elaborated. */
+                  | _ => ()
+                  }
+                );
+                e;
+              | ModuleExp(mp, _, _) =>
+                collect_mpat(mp);
+                cont(e);
+              | Module(items) =>
+                List.iter(items, ~f=(item: Mod.t) =>
+                  switch (item.term) {
+                  | ModLet(p, def) =>
+                    let (p', _) = SugaredLet.desugar(p, def);
+                    if (phys_equal(p, p')) {
+                      collect_pat(p);
+                    };
+                  | ModRenamed(_, p, _) => collect_pat(p)
+                  | ModuleMod(mp, _) => collect_mpat(mp)
+                  | ModVal(_)
+                  | ModType(_)
+                  | ModExp(_)
+                  | Invalid(_)
+                  | EmptyHole
+                  | MultiHole(_) => ()
+                  }
+                );
+                cont(e);
+              /* Every other expression form is traversed normally. */
+              | _ => cont(e)
+              },
+          e,
+        );
+      ();
+    };
+    walk(e);
+    found^;
+  };
+
+  /* All `Pat.Asc` ids present anywhere in an elaborated expression. */
+  let elaborated_pat_asc_ids = (elab: Exp.t): list(Id.t) => {
+    let found = ref([]);
+    let _ =
+      Exp.map_term(
+        ~f_pat=
+          (cont, p) => {
+            switch (p.term) {
+            | Asc(_, _) => found := [Pat.rep_id(p), ...found^]
+            /* Any other pattern form is not an ascription. */
+            | _ => ()
+            };
+            cont(p);
+          },
+        elab,
+      );
+    found^;
+  };
+
+  /* Property: every user-written pattern ascription on a module binding
+     survives elaboration (none is stripped). */
+  let written_ascription_ids_survive = (e: Exp.t, elab: Exp.t): unit => {
+    let expected = user_module_pat_asc_ids(e);
+    if (!List.is_empty(expected)) {
+      let actual = elaborated_pat_asc_ids(elab);
+      let missing =
+        List.filter(expected, ~f=id =>
+          !List.mem(actual, id, ~equal=Id.equal)
+        );
+      if (!List.is_empty(missing)) {
+        QCheck.Test.fail_reportf(
+          "[written_ascription_ids_survive] stripped %d of %d user-written module pattern ascription(s) in:\n%s\nelab:\n%s",
+          List.length(missing),
+          List.length(expected),
+          QCheck_Util.show_core_exp(e),
+          QCheck_Util.show_core_exp(elab),
+        );
+      };
+    };
+  };
+
+  /* Property: re-checking the elaborated module yields a type consistent with
+     the original program's type. */
+  let elaboration_keeps_consistent_type =
+      (m_user: Statics.Map.t, e: Exp.t, elab: Exp.t): unit => {
+    let ty_of = (m, exp) =>
+      switch (Statics.Map.lookup(Exp.rep_id(exp), m)) {
+      | Some(Info.InfoExp({ ctx, ana, elab_syn_ty, _ })) =>
+        Some(
+          Typ.match_synswitch(ana, elab_syn_ty)
+          |> Typ.normalize(ctx)
+          |> Typ.all_ids_temp,
+        )
+      /* Non-expression or missing root info has no expression type to compare. */
+      | _ => None
+      };
+    switch (ty_of(m_user, e)) {
+    | None => ()
+    | Some(user_ty) =>
+      let (m_elab, _) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(None), elab);
+      switch (ty_of(m_elab, elab)) {
+      | None => ()
+      | Some(elab_ty) =>
+        if (!Typ.is_consistent(Ctx.empty, user_ty, elab_ty)) {
+          QCheck.Test.fail_reportf(
+            "[elaboration_keeps_consistent_type] program type %s disagrees with elaboration type %s in:\n%s",
+            QCheck_Util.show_core_typ(user_ty),
+            QCheck_Util.show_core_typ(elab_ty),
+            QCheck_Util.show_core_exp(e),
+          );
+        }
+      };
+    };
+  };
+
+  /* Inject a module binding with a written type annotation around an arbitrary
+     full-syntax expression so direct, signature-ascribed, shadowed, and
+     punned modules are all exercised. */
+  let wrap_with_annotated_module = (e: Exp.t, variant: int): Exp.t => {
+    open IdTagged.FreshGrammar;
+    let ty_int = Typ.int();
+    let ty_unknown = Typ.unknown(Internal);
+    let sig_open =
+      Language.Typ.fresh(
+        Sig(Open([Sig.sig_let(Pat.asc(Pat.var("x"), ty_unknown))])),
+      );
+    let sig_int =
+      Language.Typ.fresh(
+        Sig(Open([Sig.sig_let(Pat.asc(Pat.var("x"), ty_int))])),
+      );
+    switch (variant mod 6) {
+    | 0 =>
+      /* Bare module with user-written ascription on binding */
+      Exp.module_([
+        Mod.mod_let(Pat.asc(Pat.var("x"), ty_int), e),
+        Mod.mod_let(Pat.var("y"), Exp.var("x")),
+      ])
+    | 1 =>
+      /* Signature-ascribed module whose outer sig is wider (`?`) than inner */
+      Exp.module_exp(
+        MPat.asc(MPat.var("M"), sig_open),
+        Exp.module_([Mod.mod_let(Pat.asc(Pat.var("x"), ty_int), e)]),
+        Exp.dot(Exp.var("M"), Label.label("x")),
+      )
+    | 2 =>
+      /* Nested signature-ascribed module with matching outer sig */
+      Exp.module_exp(
+        MPat.var("Outer"),
+        Exp.module_([
+          Mod.module_mod(
+            MPat.asc(MPat.var("Inner"), sig_int),
+            Exp.module_([
+              Mod.mod_let(Pat.parens(Pat.asc(Pat.var("x"), ty_int)), e),
+            ]),
+          ),
+        ]),
+        Exp.dot(
+          Exp.dot(Exp.var("Outer"), Label.label("Inner")),
+          Label.label("x"),
+        ),
+      )
+    | 3 =>
+      /* Tuple pattern ascription inside a module */
+      Exp.module_([
+        Mod.mod_let(
+          Pat.tuple([Pat.asc(Pat.var("x"), ty_int), Pat.var("rest")]),
+          Exp.tuple([e, Exp.int(1)]),
+        ),
+      ])
+    | 4 =>
+      /* Shadowed binding with written ascription */
+      Exp.module_([
+        Mod.mod_let(Pat.asc(Pat.var("x"), ty_int), e),
+        Mod.mod_let(Pat.var("y"), Exp.var("x")),
+        Mod.mod_let(Pat.var("x"), Exp.int(2)),
+      ])
+    | _ =>
+      /* Punned member inside a module (`{ module y = (y = e) }`) */
+      Exp.module_([
+        Mod.module_mod(
+          MPat.asc(
+            MPat.var("y"),
+            Typ.prod_entries([TupleEntry.labeled("y", ty_int)]),
+          ),
+          Exp.tuple_entries([TupleEntry.labeled("y", e)]),
+        ),
+      ])
+    };
+  };
+
+  let slow_exp_arb = () => {
+    let full = QCheck_Util.arb_exp_full(~loose_rules=true, ());
+    let sized = QCheck_Util.arb_exp(~minimal_idents=true, 30);
+    let progs =
+      Programs.arb({
+        ...Programs.running,
+        shadows: true,
+        size: 2,
+      });
+    QCheck.make(
+      ~print=QCheck_Util.show_core_exp,
+      QCheck.Gen.oneof_weighted([
+        (2, full.gen),
+        (2, sized.gen),
+        (1, progs.gen),
+      ]),
+    );
+  };
+
+  let case_arb = (exp_arb: QCheck.arbitrary(Exp.t)) =>
+    QCheck.make(
+      ~print=QCheck_Util.show_core_exp,
+      QCheck.Gen.(
+        pair(exp_arb.gen, int_bound(6))
+        |> map(((e, v)) =>
+             v == 6 && !List.is_empty(user_module_pat_asc_ids(e))
+               ? e : wrap_with_annotated_module(e, v)
+           )
+      ),
+    );
+
+  let laws = {
+    let checked_asc =
+      QuickAndSlow.aim(~minimum=400, "checked a written module ascription");
+    let nested_sig =
+      QuickAndSlow.aim(~minimum=100, "checked under an enclosing signature");
+    let quick_cases =
+      case_arb(QCheck_Util.arb_exp(~minimal_idents=true, 20));
+    let slow_cases =
+      QuickAndSlow.is_quick_run ? quick_cases : case_arb(slow_exp_arb());
+    QuickAndSlow.law(
+      ~quick=25,
+      ~count=500,
+      ~slow_cases,
+      ~aims=[checked_asc, nested_sig],
+      "Module bindings keep their written pattern ascriptions across full syntax",
+      quick_cases,
+      e => {
+        let asc_ids = user_module_pat_asc_ids(e);
+        if (!List.is_empty(asc_ids)) {
+          QuickAndSlow.reach(checked_asc);
+        };
+        if (List.length(asc_ids) >= 2) {
+          QuickAndSlow.reach(nested_sig);
+        };
+        let (m_user, elab) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
+        written_ascription_ids_survive(e, elab);
+        elaboration_keeps_consistent_type(m_user, e, elab);
+        true;
+      },
+    );
+  };
+};
 
 /* #3695. A repeated declaration gets a mark, but it does not take an
    extra slot in the module or displace the name that follows it. */
@@ -2132,6 +2527,7 @@ let tests = (
     repeated_signature_member,
     test_hole_signature_sealed_at_branch_meet,
     test_member_annotation_is_checked,
+    test_module_bindings_keep_written_types,
     retained_type_stepper_regression,
     retained_type_visibility,
     test_empty_module,
@@ -2241,5 +2637,6 @@ let tests = (
     test_sealing_with_hole_item_keeps_only_last_type_of_a_name,
     test_sealed_value_reads_back_without_capture,
   ]
+  @ ModuleBindingWrittenTypes.laws
   @ retained_module_interfaces,
 );
