@@ -5246,6 +5246,37 @@ let tests = [
   (
     "Typing Order: Edits",
     [
+      Alcotest.test_case(
+        "a pattern dot settles its receiver on both insertion and deletion",
+        `Quick,
+        () => {
+          List.iter(
+            [
+              ("let (x)", ""),
+              ("let (a=undefined ", ""),
+              ("let m(x)", "C(v)=A in v"),
+              ("fun ((M)", "C(y)) -> y"),
+              ("case x | make(A)", "C(i) => i end"),
+              ("case x | M.A", "C(y) => y end"),
+              ("case x | m", "N.C(y) => y end"),
+            ],
+            ~f=((left, right)) => {
+              let i = String.length(left);
+              check_no_fault(left ++ right, Type(i, "."));
+              check_no_fault(left ++ "." ++ right, Key(i, Right));
+            },
+          );
+          check_no_fault("fun (() . a)->_ @ 1", Wrap(7, 9, "("));
+          check_no_fault(
+            "let (a = undefined=)(?) . a ? (a=?in,b=??)",
+            Over(Pasted, 15, 17, "1"),
+          );
+          check_no_fault(
+            "let -1  of_alfa_typ 1 end  (true).theorems",
+            Folded(28, 37, Key_beside(Right, Right)),
+          );
+        },
+      ),
       /* Inserting the first rec leaves an unfinished one in its binder.
          Pasting the arrow can temporarily end the enclosing type at `-`. */
       Alcotest.test_case(

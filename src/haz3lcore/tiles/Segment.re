@@ -328,6 +328,51 @@ let map_item_lines = (seg: t, ~f) =>
     f(false, seg);
   };
 
+/* A dot in a pattern changes the preceding application into an
+   expression. In make(A).N.C(x) this includes A and the earlier dot,
+   but not (x). Stop at the preceding dot, whose receiver is already an
+   expression. The same boundary applies when an edit takes a dot away. */
+let qualifier = (pre: t) => {
+  let gap = (p: Piece.t) =>
+    switch (p) {
+    | Secondary(_)
+    | Grout(_) => true
+    | _ => false
+    };
+  let rec take = (pre: t, tail: t) =>
+    switch (pre) {
+    | [(Secondary(_) | Grout(_)) as p, ...rest] => take(rest, [p, ...tail])
+    | [
+        Tile({ form: Compound(Ap | ApEmpty | ApExpTyp), sort: Pat | Exp, _ }) as p,
+        ...rest,
+      ] =>
+      take(rest, [p, ...tail])
+    | [Tile({ sort: Label, _ }) as p, ...rest] =>
+      switch (List.split_while(rest, ~f=gap)) {
+      | (
+          spaces,
+          [
+            Tile({ form: Compound(Dot), sort: Pat | Exp, _ }) as dot,
+            ...prev,
+          ],
+        ) => (
+          prev,
+          Nib.Shape.Convex,
+          [dot, ...List.rev_append(spaces, [p, ...tail])],
+        )
+      | _ => (rest, Nib.Shape.concave(), [p, ...tail])
+      }
+    | [Tile({ sort: Pat | Exp, _ } as t) as p, ...rest]
+        when Tile.has_end(Right, t) && fst(Tile.shapes(t)) == Convex => (
+        rest,
+        Nib.Shape.concave(),
+        [p, ...tail],
+      )
+    | _ => (pre, Nib.Shape.Convex, tail)
+    };
+  take(pre, []);
+};
+
 /* The [remold_*] functions go over a segment with [acc], what is already
    remolded, last piece first. Each recursion along the segment is a tail call:
    a segment can have tens of thousands of pieces, and a browser's stack does
@@ -786,39 +831,9 @@ and remold_typ_uni =
       }
     }
   }
-/* Seeing a dot settles the head of a constructor pattern. The receiver
-   is an expression. In make(A).N.C(x) that includes both the argument A
-   and the earlier dot, but not (x). Only go back to the preceding dot:
-   everything to its left was settled when we met it. */
 and remold_qualifier = (acc: t) => {
-  let rec take = (tail, acc: t) =>
-    switch (acc) {
-    | [Secondary(_) as p, ...rest] => take([p, ...tail], rest)
-    | [
-        Tile({ form: Compound(Ap | ApEmpty | ApExpTyp), sort: Pat, _ }) as p,
-        ...rest,
-      ] =>
-      take([p, ...tail], rest)
-    | [Tile({ sort: Label, _ }) as p, ...rest] =>
-      switch (List.split_while(rest, ~f=Piece.is_secondary)) {
-      | (
-          gaps,
-          [Tile({ form: Compound(Dot), sort: Pat, _ } as dot), ...rest],
-        ) =>
-        let before =
-          List.rev_append(
-            gaps,
-            [Tile(with_form(dot, dot.form, Exp)), ...rest],
-          );
-        remold_onto([p, ...before], Convex, tail, Exp);
-      | _ => remold_onto(acc, Convex, tail, Exp)
-      }
-    | [Tile({ sort: Pat, _ } as t) as p, ...rest]
-        when fst(Tile.shapes(t)) == Convex =>
-      remold_onto(rest, Nib.Shape.concave(), [p, ...tail], Exp)
-    | _ => remold_onto(acc, Convex, tail, Exp)
-    };
-  take([], acc);
+  let (before, shape, receiver) = qualifier(acc);
+  remold_onto(before, shape, receiver, Exp);
 }
 and remold_pat_uni =
     (acc: t, shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
@@ -2338,6 +2353,38 @@ let settle_reading =
     | (_, [Tile(_) | Projector(_) | Grout(_) | Secondary(_), ..._] | []) =>
       None
     };
+  /* A pattern dot changes the sort of an operand to its left. Revisit
+     the same receiver when the dot is introduced, removed, or separated
+     from it by an edit. Before a further dot the previous selection can
+     itself change sort. What precedes that selection stays an expression. */
+  let rec to_dot = (seg: t) =>
+    switch (seg) {
+    | [Tile({ form: Compound(Dot), _ }), ..._] => true
+    | [
+        Secondary(_) | Grout(_) |
+        Tile({
+          form: Compound(Ap | ApEmpty | ApExpTyp | Parens) | Tok("()"),
+          _,
+        }),
+        ...tl,
+      ] =>
+      to_dot(tl)
+    | _ => false
+    };
+  let split_operand = (pre: t, before: t, seg: t) =>
+    switch (List.split_while(pre, ~f=is_gap)) {
+    /* The token at the edit may itself be the preceding dot's label.
+       Splitting A into A.C changes which dot finishes M.A.C. */
+    | (
+        gaps,
+        [Tile({ form: Compound(Dot), sort: Pat | Exp, _ }) as dot, ...rest],
+      ) =>
+      Some((rest, [dot, ...List.rev(gaps)]))
+    | _ when to_dot(before) || to_dot(seg) =>
+      let (pre, _, receiver) = qualifier(pre);
+      List.is_empty(receiver) ? None : Some((pre, receiver));
+    | _ => split_label(pre)
+    };
   let rec go =
           (
             ~was: option((t, Sort.t)),
@@ -2424,7 +2471,7 @@ let settle_reading =
     | ([], []) => List.rev(pre)
     | ([], [_, ..._]) =>
       /* The `=` after a label can be what is gone. */
-      switch (split_label(pre)) {
+      switch (split_operand(pre, before, seg)) {
       | None => List.rev(pre)
       | Some((pre, label)) =>
         let pre = List.rev(pre);
@@ -2485,7 +2532,7 @@ let settle_reading =
         | Secondary(_) => p
         };
       let (pre_rev, label) =
-        split_label(pre) |> Option.value(~default=(pre, []));
+        split_operand(pre, before, seg) |> Option.value(~default=(pre, []));
       let pre = List.rev(pre_rev);
       let old = seg;
       /* What the code ends with as it did has nothing new inside. */
