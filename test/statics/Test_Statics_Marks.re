@@ -665,11 +665,23 @@ let misfit_case = {
         );
       | 6 =>
         let (ana, ann, _) = sub(rs);
-        (
-          Printf.sprintf("Box(%s)", ana),
-          Printf.sprintf("Box(%s)", ann),
-          "application",
-        );
+        switch (int_bound(3, rs)) {
+        | 0 => (
+            Printf.sprintf("Box(%s)", ana),
+            Printf.sprintf("Box(%s)", ann),
+            "application",
+          )
+        | 1 => (
+            Printf.sprintf("Ign(Int, %s)", ana),
+            Printf.sprintf("Ign(String, %s)", ann),
+            "application",
+          )
+        | _ => (
+            Printf.sprintf("Ign((Int, Int), %s)", ana),
+            Printf.sprintf("Ign((x=Int, Int), %s)", ann),
+            "application",
+          )
+        };
       | _ =>
         let (ana, ann, _) = sub(rs);
         ("(" ++ ana ++ ")", "(" ++ ann ++ ")", "parens");
@@ -691,12 +703,12 @@ let misfit_marks_the_changed_leaf = ((ana, ann, _kind, in_pat)) => {
   let src =
     in_pat
       ? Printf.sprintf(
-          "type Box(x) = (v=x) in let (p : %s) : %s = ? in p",
+          "type Box(x) = (v=x) in type Ign(a, b) = b in let (p : %s) : %s = ? in p",
           ann,
           ana,
         )
       : Printf.sprintf(
-          "type Box(x) = (v=x) in let p : %s = (? : %s) in p",
+          "type Box(x) = (v=x) in type Ign(a, b) = b in let p : %s = (? : %s) in p",
           ana,
           ann,
         );
@@ -731,12 +743,14 @@ let misfit_marks_the_changed_leaf = ((ana, ann, _kind, in_pat)) => {
               src,
             )
           : acc
+      | Info.InfoLabel({ marks: [_, ..._], _ }) =>
+        QCheck.Test.fail_reportf("unexpected label mark in: %s", src)
       | Info.InfoDrv(_)
       | Info.InfoTPat(_)
       | Info.InfoMod(_)
       | Info.InfoSig(_)
       | Info.InfoMPat(_)
-      | Info.InfoLabel(_)
+      | Info.InfoLabel({ marks: [], _ })
       | Info.Secondary(_) => acc
       }
     );
