@@ -665,11 +665,9 @@ let token = (node: Any.t): option((string, int => Any.t)) => {
       /* What fails is an operation, no such token of ours. */
       | _ => InvalidOperationError.short_msg(error)
       };
-    let cut = w => {
+    let cut = (w): Any.t => {
       let words = columns(words) <= w ? words : prefix(w, words);
-      Any.Exp(
-        Exp.fresh(DynamicErrorHole(Exp.fresh(Invalid(words)), error)),
-      );
+      Exp(Exp.fresh(DynamicErrorHole(Exp.fresh(Invalid(words)), error)));
     };
     Some((words, cut));
   | Exp({ term: Atom(a), _ }) =>
