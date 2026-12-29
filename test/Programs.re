@@ -790,7 +790,22 @@ and gen_stuck = (t: ty, st): string => {
     /* For other types use the failing cast or the parameter hole above. */
     | _ => miscast
     };
-  pick(["?", "nope", partial, miscast], st);
+  pick(
+    [
+      "?",
+      "nope",
+      partial,
+      miscast,
+      "(let t = (a=1, b=2) in t.c)",
+      "(module M = { let x = 1 } in M.y)",
+      "(let t = (a=(b=1)) in t.a.c)",
+      "(let n = 1 in n.b)",
+      "(type A = (a=Int, b=Int) in (? : A.c))",
+      "(type A = (a=A.b, b=A.a) in 0)",
+      "(a=1, a=2)",
+    ],
+    st,
+  );
 }
 /* An operator, which may leave out one of its parts. Division and powers have no
    value for some numbers on the right, so those are written here. Not Nat and
@@ -1510,17 +1525,41 @@ and gen_module_definition = (scope, fuel, st) => {
       ],
     );
   | `Thrown_away =>
-    let value = gen_exp(scope, t, 1, st);
-    let thrown_away = gen_thrown_away(scope, st);
+    /* With shadowing, a member can go out of use before being bound again,
+       and a name can be bound from itself (possibly unbound when stuck). */
+    let has_prefix = scope.options.shadows && percent(50, st);
+    let inner = has_prefix ? hide([member, "b"], scope) : scope;
+    let prefix =
+      has_prefix
+        ? Printf.sprintf(
+            "let (%s, b) = (1, 2); let _ = %s; ",
+            member,
+            member,
+          )
+        : "";
+    let value = gen_exp(inner, t, 1, st);
+    let thrown_away = gen_thrown_away(inner, st);
+    let rebind = "let r = r + 5; let c = r";
+    let (extra_vars, suffix) =
+      if (scope.options.shadows) {
+        let choices =
+          ["let c = 0", "let r = 1; " ++ rebind]
+          @ (scope.options.stuck ? [rebind] : []);
+        ([(m ++ ".c", Int)], "; " ++ pick(choices, st));
+      } else {
+        ([], "");
+      };
     (
-      add_vars(after(scope, []), [(m ++ "." ++ member, t)]),
+      add_vars(after(scope, []), [(m ++ "." ++ member, t), ...extra_vars]),
       [
         Printf.sprintf(
-          "module %s = { %s; let %s = %s }",
+          "module %s = { %s%s; let %s = %s%s }",
           m,
+          prefix,
           thrown_away,
           member,
           value,
+          suffix,
         ),
       ],
     );
@@ -1817,117 +1856,12 @@ and gen_two = (scope, part, types, st) => {
   };
 };
 
-/* The fast parser has no derivation terms and no names with $, and the other
-   parser is slow. So for the fast one a quotation is written as a call, which
-   here becomes the quotation, and $ is written d, which starts no other name. */
-let without_quotations = (src: string): string => {
-  /* Only encode operands understood by quoted_typ. Leave other
-     derivation types to the full parser. */
-  let atom = {|\(Num\|\$[a-zA-Z][a-zA-Z0-9_']*\)|};
-  src
-  |> Str.global_replace(
-       Str.regexp("of_alfa_typ " ++ atom ++ " -> " ++ atom ++ " end"),
-       {|of_alfa_typ(\1, \2)|},
-     )
-  |> Str.global_replace(
-       Str.regexp("of_alfa_typ " ++ atom ++ " end"),
-       {|of_alfa_typ(\1)|},
-     )
-  |> Str.global_replace(
-       Str.regexp({|of_alfa_exp \([^ ]+\) \+ \([^ ]+\) end|}),
-       {|of_alfa_exp(\1, \2)|},
-     )
-  |> String.tr(~target='$', ~replacement='d');
-};
-let with_quotations = (exp: Exp.t): Exp.t => {
-  let named = (x: Var.t): Var.t =>
-    switch (String.chop_prefix(x, ~prefix="d")) {
-    | Some(rest) => "$" ++ rest
-    | None => x
-    };
-  let operand = (e: Exp.t): Drv.Exp.t =>
-    switch (e.term) {
-    | Var(x) => IdTagged.fresh(Quote(named(x)): Drv.Exp.term)
-    | Atom(Int(n)) => IdTagged.fresh(NumLit(n): Drv.Exp.term)
-    /* gen_exp writes only these two, so any other form means that a
-       quotation was not read as meant. */
-    | _ => failwith("not an operand of a quotation: " ++ Exp.show(e))
-    };
-  let rec quoted_typ = (e: Exp.t): Drv.Typ.t => {
-    let term: Drv.Typ.term =
-      switch (e.term) {
-      | Constructor("Num", _) => Num
-      | Var(x) => Quote(named(x))
-      | Tuple([Unlabeled(a), Unlabeled(b)]) =>
-        Arrow(quoted_typ(a), quoted_typ(b))
-      /* These are all the type forms gen_thrown_away quotes. */
-      | _ => failwith("not a quoted type: " ++ Exp.show(e))
-      };
-    IdTagged.fresh(term);
-  };
-  Exp.map_term(
-    ~f_pat=
-      (continue, p) =>
-        switch (p.term) {
-        | Var(x) => {
-            ...p,
-            term: Var(named(x)),
-          }
-        /* No other form of a pattern is a name. */
-        | _ => continue(p)
-        },
-    ~f_typ=
-      (continue, t) =>
-        switch (t.term) {
-        | Var(x) when TyVar.equal(x, TyVar.of_written("ALFAExp")) => {
-            ...t,
-            term: DrvQuoteTy(Exp),
-          }
-        /* Only this name stands for something else, whatever forms there
-           are. */
-        | _ => continue(t)
-        },
-    ~f_exp=
-      (continue, e) =>
-        switch (e.term) {
-        | Ap(
-            _,
-            { term: Var("of_alfa_exp"), _ },
-            { term: Tuple([Unlabeled(a), Unlabeled(b)]), _ },
-          ) =>
-          let sum: Drv.Exp.term = BinOp(Plus, operand(a), operand(b));
-          {
-            ...e,
-            term: DrvQuote(Exp(IdTagged.fresh(sum)), Exp),
-          };
-        | Ap(_, { term: Var("of_alfa_typ"), _ }, arg) => {
-            ...e,
-            term: DrvQuote(Typ(quoted_typ(arg)), Typ),
-          }
-        | Var("of_alfa_typ")
-        | Var("of_alfa_exp") => failwith("a quotation not read as a call")
-        | Var(x) => {
-            ...e,
-            term: Var(named(x)),
-          }
-        /* Only these calls stand for something else, whatever forms there
-           are. */
-        | _ => continue(e)
-        },
-    exp,
-  );
-};
-
 let parse = (src: string): Exp.t =>
   switch (
-    FastParse.of_text(
-      ~materialize=Triggers.invoked_projector,
-      ~root=Exp,
-      without_quotations(src),
-    )
+    FastParse.of_text(~materialize=Triggers.invoked_projector, ~root=Exp, src)
   ) {
-  | Some(segment) => with_quotations(MakeTerm.go(segment).term)
-  /* It does not know every form, such as `fun x : (a=Int) -> x`. */
+  | Some(segment) => MakeTerm.go(segment).term
+  /* Derivation quotations still require the editor. */
   | None => Test_Evaluator_Prelude.parse_exp(src)
   };
 
@@ -1942,6 +1876,13 @@ let has = (is_one: Exp.term => bool, exp: Exp.t): bool => {
   ignore(Exp.map_term(~f_exp, exp));
   found^;
 };
+let has_quotation =
+  has(
+    fun
+    | DrvQuote(_) => true
+    /* Derivation types alone do not require quotation syntax. */
+    | _ => false,
+  );
 let has_empty_case =
   has(
     fun
@@ -1955,6 +1896,15 @@ let has_test =
     | Test(_)
     | HintedTest(_) => true
     /* No other form is a test. */
+    | _ => false,
+  );
+
+let has_module =
+  has(
+    fun
+    | Module(_)
+    | ModuleExp(_) => true
+    /* A module comes from no other form. */
     | _ => false,
   );
 

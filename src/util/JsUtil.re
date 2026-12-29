@@ -13,17 +13,6 @@ let get_elem_by_id_opt = id =>
   | e => Some(e)
   };
 
-let get_elem_by_selector = selector => {
-  let doc = Dom_html.document;
-  Js.Opt.get(
-    doc##querySelector(Js.string(selector)),
-    () => {
-      print_endline("Selector could not be found: " ++ selector);
-      assert(false);
-    },
-  );
-};
-
 /* Projectors take their DOM ids from the syntax, and Exercises draw the same
  * syntax in two cells. So the id of one is looked up in the selected cell,
  * which is the one the user works in. Not for use before the render that

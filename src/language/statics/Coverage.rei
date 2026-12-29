@@ -37,7 +37,10 @@ module type CheckMatrix = {
     exhaustiveness,
     redundant_rows,
   };
-  let check: (list(Constraint.t), Typ.t) => t;
+  let check: (~on_call: unit => unit=?, list(Constraint.t), Typ.t) => t;
 };
 module CheckMatrix: CheckMatrix;
-let check: (list(Constraint.t), Typ.t) => CheckMatrix.t;
+/* [on_call] counts recursive calls, including the initial matrix.
+   Used to compare work independently of machine speed. */
+let check:
+  (~on_call: unit => unit=?, list(Constraint.t), Typ.t) => CheckMatrix.t;

@@ -15,10 +15,10 @@ let tests = (
       let check = (which, parsed) =>
         Option.exists(parsed, ~f=equal_terms(expected))
         || QCheck.Test.fail_reportf(
-             "%s read %S as %s",
+             "%s %s %S",
              which,
+             Option.is_none(parsed) ? "did not read" : "changed the term of",
              text,
-             Option.value_map(parsed, ~default="no program", ~f=print_core),
            );
       let term = seg => MakeTerm.go(seg).term;
       check("editor", make_term_parse(text))

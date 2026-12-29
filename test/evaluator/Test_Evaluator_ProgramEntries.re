@@ -3,7 +3,7 @@
    run (Test_Statics_Prelude, Test_Evaluator_Prelude). If one of them fails there,
    its form belongs in `forms`. */
 
-let random_law = (~quick, ~count, name, programs) => {
+let random_law = (~quick, ~count, ~slow_cases=?, name, programs) => {
   let changed =
     QuickAndSlow.aim(~minimum=5, "elaborated to another expression");
   let left_out = QuickAndSlow.aim("with a quantifier left out");
@@ -11,6 +11,7 @@ let random_law = (~quick, ~count, name, programs) => {
   QuickAndSlow.law(
     ~quick,
     ~count,
+    ~slow_cases?,
     ~aims=[changed, left_out, no_rules],
     "An entry is of the program's expression: " ++ name,
     programs,
@@ -32,25 +33,27 @@ let random_law = (~quick, ~count, name, programs) => {
 };
 
 let random_laws =
+  /* A program with a type that the statics tests draw can take seconds to
+     elaborate: those are for the full run, and the quick one has many small
+     programs of the grammar, which have modules and signatures. */
   random_law(
-    ~quick=3,
+    ~quick=100,
+    ~slow_cases=
+      Programs.arb({
+        ...Programs.running,
+        shadows: true,
+      }),
     ~count=500,
     "random programs",
-    Programs.arb({
-      ...Programs.running,
-      shadows: true,
-      size: QuickAndSlow.is_quick_run ? 2 : Programs.running.size,
-    }),
+    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
   )
   /* Mostly ill typed */
   @ random_law(
       ~quick=60,
+      ~slow_cases=QCheck_Util.arb_exp(~minimal_idents=true, 30),
       ~count=1000,
       "random expressions",
-      QCheck_Util.arb_exp(
-        ~minimal_idents=true,
-        QuickAndSlow.is_quick_run ? 12 : 30,
-      ),
+      QCheck_Util.arb_exp(~minimal_idents=true, 8),
     );
 
 /* Forms that the others seldom or never have */
@@ -59,6 +62,7 @@ let forms = () =>
     [
       /* The tuple type crosses the module boundary inside an ascription. */
       "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
+      "(x=()):: (module x = () in _)",
       "1 2 3",
       "hint \"a\" ++ \"b\" test true end",
       "let y = 1 in proof_object y == 3 end",
@@ -68,6 +72,8 @@ let forms = () =>
       /* A cast that the ascription makes needless */
       "(\"s\", ?=1) : (a=String, ?=Int)",
       "let y : ? = 1 in module M = { let a = (let x : Int = y in x) } in M.a",
+      /* The second a must be a dependency again at c. */
+      "module M = { let a = 1; let _ = a; let a = 2; let c = 3 } in M.a",
       /* Labels that are inferred, or lifted around a value */
       "let p : (a=(y=Int), b=Int) = ({ let y = 1 }, 2) in p",
       "let p : (a=(y=Int)) = { let y = 1 } in p",
@@ -147,9 +153,24 @@ let corpus = () => {
   List.iter(files, ~f=check_file);
 };
 
+let check_hint = () => {
+  open Language.IdTagged.FreshGrammar;
+  let hint =
+    Exp.tuple_entries([
+      Unlabeled(Exp.label_lit("x")),
+      Exp.labeled'(Label.empty_hole(), Exp.label_lit("x")),
+    ]);
+  ProgramEntries.check(Exp.hinted_test(Exp.empty_hole(), hint));
+};
+
 let tests = (
   "Evaluator.ProgramEntries",
   [
+    Alcotest.test_case(
+      "A rejected hint with an inserted cast",
+      `Quick,
+      check_hint,
+    ),
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
     Alcotest.test_case("All programs in hazel-programs", `Slow, corpus),
   ]

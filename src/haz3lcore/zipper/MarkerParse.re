@@ -110,14 +110,14 @@ let replace_markers = (~implicit_hole: string, seg: Segment.t): Segment.t =>
     seg,
   );
 
-/* When one token rules out a fast load, keep the settled prefixes out of
-   subsequent keystrokes. The pieces share their ids with the probe targets. */
+let strip_implicit_holes = (~implicit_hole: string, z: Zipper.t): Zipper.t =>
+  Zipper.zip(z)
+  |> replace_markers(~implicit_hole)
+  |> Zipper.unzip
+  |> ZipperBase.update_refractors(_, _ => z.refractors);
+
 let of_text =
     (~implicit_hole=default_implicit_hole, ~root, text: string)
     : option(Zipper.t) =>
-  Parser.read_segment(~loading=true, ~root, text)
-  |> Option.map(~f=((seg, manuals)) =>
-       replace_markers(~implicit_hole, seg)
-       |> Zipper.unzip
-       |> ZipperBase.update_manuals(_ => manuals)
-     );
+  Parser.to_zipper(~loading=true, ~root, text)
+  |> Option.map(~f=strip_implicit_holes(~implicit_hole));

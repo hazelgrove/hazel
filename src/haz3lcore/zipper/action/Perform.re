@@ -227,8 +227,8 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
   let first = min(focus.row, anchor.row);
   let last = max(focus.row, anchor.row);
   let affected = row => row >= first && row <= last;
-  let rec contains_comment = seg =>
-    List.exists(
+  let has_comment =
+    Segment.exists_deep(
       ~f=
         (p: Piece.t) =>
           switch (p) {
@@ -237,14 +237,13 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
             m.last.row > m.origin.row
             && m.last.row >= first
             && m.origin.row <= last;
-          | Tile(t) => List.exists(t.children, ~f=contains_comment)
+          | Tile(_)
           | Secondary(_)
           | Grout(_)
           | Projector(_) => false
           },
-      seg,
+      syntax.segment,
     );
-  let has_comment = contains_comment(syntax.segment);
   if (!has_comment) {
     adjust_indent(d, z);
   } else {
@@ -485,25 +484,33 @@ let act =
     |> return(CantReparse)
   /* `resolve` leaves none */
   | Format(Preferred) => ok(z)
-  | Format(Spacing) =>
-    /* Re-indent, then canonicalize within-line spacing. Linebreaks
-       and comments untouched; caret restored as in Format(Pretty). */
-    let z = reindent_zipper(z);
-    Some(
-      CaretPreserving.transform(z, SpaceNormalize.go(~canonicalize=true)),
-    )
-    |> return(CantReparse);
+  | Format((Indent | Spacing) as kind) =>
+    /* Spacing can move the first unfinished opener. Check the final
+       layout, including within-line spacing, against the original. */
+    let render = z => {
+      let indented = reindent_zipper(z);
+      if (kind == Indent) {
+        indented;
+      } else {
+        CaretPreserving.transform(
+          indented,
+          SpaceNormalize.go_with_comments(~canonicalize=true),
+        )
+        |> LocalReformat.keep_inner_caret(~before=indented);
+      };
+    };
+    PrettySegment.try_layout(~segment=MakeTerm.semantic_source, render, z)
+    |> return(CantFormat);
   | Format(Pretty) =>
     /* SpaceNormalize first: a no-op on parsed buffers (they can't
        contain bare glom junctions) but repairs the glom junctions in
        synthesized segments (agent/structural edits) so prettify is
        safe to run on them. */
-    let f = seg => seg |> SpaceNormalize.go |> PrettySegment.prettify;
-    Some(
-      CaretPreserving.transform(z, f)
-      |> LocalReformat.keep_inner_caret(~before=z),
+    CaretPreserving.try_transform(z, seg =>
+      seg |> SpaceNormalize.go_with_comments |> PrettySegment.try_prettify
     )
-    |> return(CantReparse);
+    |> Option.map(~f=LocalReformat.keep_inner_caret(~before=z))
+    |> return(CantFormat)
   | Buffer(a) =>
     Buffer.go(
       ~ci=Indicated.ci_for_completion(z, statics.info_map),
@@ -797,7 +804,6 @@ let act =
     Materialize.one(z, ~root, id) |> return(Cant_put_down)
   | Put_down => put_down(z, ~root) |> return(Cant_put_down)
   | Probe(a) => ok(ProbePerform.go(~statics, ~syntax, a, z))
-  | Format(Indent) => ok(reindent_zipper(z))
   | ToggleLineComment =>
     Comment.go(~previous, z, ~root) |> return(Cant_destruct)
   | Structural(a) =>
@@ -933,7 +939,8 @@ let settle =
          behind the key. Put a new hole on the side just deleted. */
       | (Destruct(Local(d, ByChar | BySmart)), Inner(_), [])
           when z.caret == Outer => d
-      | (Destruct(Local(Right, _)), _, _)
+      /* Deleting a selection works like Cut in either direction. */
+      | (Destruct(Local(Right, _)), _, [])
       | (Insert(_), Inner(_), []) => Left
       | (Insert(c), _, [_, ..._]) when Token.is_string_or_comment_delim(c) =>
         Left
@@ -976,7 +983,10 @@ let settle =
     | Put_down
     | Destruct(_)
     | Cut
-    | ApplyCompletion(_) => trigger(z)
+    | ApplyCompletion(Next) => trigger(z)
+    /* A plan restores the caret beside an existing piece. Landing
+       after a call there does not mean its close was typed there. */
+    | ApplyCompletion(All | One(_))
     | Reparse
     | Buffer(_)
     | Paste(_)

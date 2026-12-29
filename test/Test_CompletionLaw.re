@@ -522,6 +522,111 @@ let open_comment =
     },
   );
 
+let exposed_spaces =
+  Alcotest.test_case(
+    "Spaces exposed by splitting a quoted token stay spaces through completion",
+    `Quick,
+    () => {
+      let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
+      let play = (q, accept) =>
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (before, key, clipboard, after) => {
+              start((), before, key, clipboard, after);
+              switch (key) {
+              | Edit(Insert(_)) =>
+                Alcotest.(check(bool))(
+                  "no space becomes a code token",
+                  false,
+                  List.mem(
+                    words(segment(zipper(after))),
+                    " ",
+                    ~equal=String.equal,
+                  ),
+                )
+              | _ => ()
+              };
+            },
+          [
+            Edit(Paste(q ++ "x + y>=]")),
+            select(8, 6),
+            Edit(Insert(q)),
+            select(5, 2),
+            Edit(Destruct(Line(Left))),
+            select(3, 2),
+            accept,
+          ],
+        );
+      List.iter(
+        quotes,
+        ~f=q => {
+          play(q, Tab);
+          play(q, Edit(ApplyCompletion(All)));
+        },
+      );
+    },
+  );
+
+/* Materialization can restore the caret just after the call, even
+   when no closing bracket was typed there. The plan keeps the call. */
+let materialized_calls =
+  Alcotest.test_case(
+    "Accept-all keeps written calls wherever it restores the caret",
+    `Quick,
+    () => {
+      let all = Edit(ApplyCompletion(All));
+      let written = z =>
+        Alcotest.(check(int))(
+          "still a written call",
+          1,
+          invocations(segment(z)),
+        );
+      let play = keys =>
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (before, key, clipboard, after) => {
+              start((), before, key, clipboard, after);
+              if (key == all) {
+                written(zipper(after));
+              };
+            },
+          keys,
+        );
+      List.iter(
+        ["^^probe(", "^^statics(", "^^fold(", "^^slider("],
+        ~f=prefix => {
+          let paste = Edit(Paste(prefix ++ "1"));
+          let inside = [paste, click(at(Token.length(prefix)))];
+          play(inside @ [all]);
+          play([paste, all, Edit(Move(Line(Right))), all]);
+          let z = Test_Editing.mk_zipper(prefix ++ "¦1");
+          let t = List.hd_exn(Segment.incomplete_tiles_deep(segment(z)));
+          let one = Test_Editing.perform(z, [ApplyCompletion(One(t.id))]);
+          written(one);
+          Alcotest.(check(string))(
+            "one",
+            prefix ++ "1)",
+            code(segment(one)),
+          );
+        },
+      );
+      /* The clipboard closes the probe inside the open string. */
+      play([
+        Edit(Paste("\"a.b12>=")),
+        Edit(Select(PointToPoint((at(6), at(8))))),
+        Edit(Insert("\"")),
+        click(at(15)),
+        Edit(Probe(ToggleManual)),
+        shift(Local(Left, ByToken)),
+        Edit(Cut),
+        PasteClipboard,
+        all,
+      ]);
+    },
+  );
+
 let tests = (
   "Completion Law",
   [
@@ -530,6 +635,8 @@ let tests = (
     probe,
     comment_indent,
     open_comment,
+    exposed_spaces,
+    materialized_calls,
     ...law(
          ~cases,
          ~start,

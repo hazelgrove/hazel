@@ -154,16 +154,15 @@ let rec any_generation_consumes_request =
 
 /* Candidate Construction */
 
-let rec has_incomplete_multi_deep = (seg: Segment.t): bool =>
-  List.exists(
+let has_incomplete_multi_deep: Segment.t => bool =
+  Segment.exists_deep(
     ~f=
       fun
       | Piece.Tile(tile) =>
-        !Tile.is_complete(tile)
-        && Tile.is_multidelimiter(tile)
-        || List.exists(~f=has_incomplete_multi_deep, tile.children)
-      | _ => false,
-    seg,
+        !Tile.is_complete(tile) && Tile.is_multidelimiter(tile)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false,
   );
 
 /* A wrapper can hide a form that still needs a delimiter. The fallback
@@ -493,17 +492,17 @@ let siblings_have_incomplete = ((pre, suf): Siblings.t): bool =>
    for an ordinary unclosed opener (e.g. `(` awaiting its `)`), whose missing
    shard is on the right — keeping the common mid-typing state off the
    spine-flattening path. */
-let rec has_orphaned_trailing_shard = (seg: Segment.t): bool =>
-  List.exists(
+let has_orphaned_trailing_shard: Segment.t => bool =
+  Segment.exists_deep(
     ~f=
       fun
       | Piece.Tile(tile) =>
         !Tile.is_complete(tile)
         && Tile.is_multidelimiter(tile)
         && !List.is_empty(Tile.left_missing_shards(tile))
-        || List.exists(~f=has_orphaned_trailing_shard, tile.children)
-      | _ => false,
-    seg,
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false,
   );
 
 let siblings_have_orphaned_trailing_shard = ((pre, suf): Siblings.t): bool =>
@@ -830,14 +829,20 @@ let recut = (tiles: list(Tile.t), words) => {
     | old =>
       let id =
         Option.value_or_thunk(Option.map(old, ~f=own_id), ~default=Id.mk);
-      let (form, sort) = Form.classify_label(sort, [s]);
-      Piece.Tile({
-        id,
-        form,
-        sort,
-        shards: [0],
-        children: [],
-      });
+      /* Splitting a quoted token can expose whitespace or a comment.
+         Give it the same representation as typing it outside the quotes. */
+      if (Token.is_secondary(s)) {
+        Piece.mk_secondary(id, s);
+      } else {
+        let (form, sort) = Form.classify_label(sort, [s]);
+        Piece.Tile({
+          id,
+          form,
+          sort,
+          shards: [0],
+          children: [],
+        });
+      };
     }
   );
 };

@@ -71,7 +71,153 @@ let check_caret = (z: Zipper.t) => {
   };
 };
 
-let step = (clipboard, m: History.Model.t, key) => {
+let empty_log_model: LogSidebar.Model.t = {
+  messages: [],
+  is_playing: false,
+  current_step: 0,
+  total_steps: 0,
+  show_details: false,
+};
+
+let with_fake_dom = f => {
+  module Js = Js_of_ocaml.Js;
+  FakePage.with_props(
+    FakePage.document(),
+    [
+      (
+        "getElementById",
+        Js.Unsafe.inject(
+          Js.wrap_callback(id =>
+            if (String.equal(Js.to_string(id), "ninja-keys")) {
+              Js.Unsafe.obj([||]);
+            } else {
+              Js.Unsafe.inject(Js.null);
+            }
+          ),
+        ),
+      ),
+    ],
+    f,
+  );
+};
+
+let view_page = (m: History.Model.t): unit =>
+  with_fake_dom(() =>
+    ignore(
+      Page.View.view(
+        ~log_model=empty_log_model,
+        ~get_log_and=_ => (),
+        ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+        m.current,
+      ),
+    )
+  );
+
+let scratch_cell = (m: History.Model.t): option(CellEditor.Model.t) =>
+  switch (m.current.editors) {
+  | Scratch(sm)
+  | Documentation(sm) =>
+    switch (List.nth(sm.scratchpads, sm.current)) {
+    | Some({ kind: Code({ editor: cell, _ }), _ }) => Some(cell)
+    | Some({ kind: Drv(_), _ })
+    | None => None
+    }
+  | Exercises(_)
+  | Config(_)
+  | Tutorial(_) => None
+  };
+
+/* The value that the cell holds and shows, not a new evaluation */
+let shown_value = (m: History.Model.t): option(Language.Exp.t) =>
+  Option.bind(scratch_cell(m), ~f=cell =>
+    EvalResult.Model.get_value(cell.result)
+  );
+
+let eval_result_of_scratch =
+    (m: History.Model.t)
+    : option(Language.ProgramResult.t(Language.ProgramResult.inner)) =>
+  Option.map(
+    scratch_cell(m),
+    ~f=(cell): Language.ProgramResult.t(Language.ProgramResult.inner) => {
+      let settings = m.current.globals.settings.core;
+      let statics = CodeEditable.Model.get_statics(cell.editor);
+      let prev =
+        cell.result.incr_eval |> Util.Calc.get_saved(Language.IncrEval.empty);
+      let eval_info_map =
+        Language.EvalInfo.of_info_map(
+          ~targets=statics.targets,
+          ~probe_all=settings.probe_all,
+          statics.info_map,
+        );
+      switch (
+        Language.Evaluator.evaluate_and_limit(
+          ~step_limit=20_000,
+          ~prev,
+          ~eval_info=eval_info_map,
+          ~env=Language.Builtins.env_init,
+          statics.elaborated,
+        )
+      ) {
+      | LimitedCompleted((result, state)) =>
+        ResultOk({
+          result,
+          state: Language.EvaluatorState.clear_transient(state),
+        })
+      | StepLimitExceeded => ResultFail(Timeout)
+      | exception (Language.EvaluatorError.Exception(reason)) =>
+        ResultFail(EvaulatorError(reason))
+      };
+    },
+  );
+
+let evaluate_scratch = (m: History.Model.t): History.Model.t =>
+  switch (eval_result_of_scratch(m)) {
+  | Some(res) =>
+    let action =
+      Page.Update.Editors(
+        Scratch(CellAction(ResultAction(UpdateResult(res)))),
+      );
+    let u =
+      History.Update.update(
+        ~import_log=_ => (),
+        ~get_log_and=_ => (),
+        ~schedule_action=_ => (),
+        action,
+        m,
+      );
+    History.Update.calculate(
+      ~schedule_action=_ => (),
+      ~is_edited=false,
+      ~dynamics=false,
+      u.model,
+    );
+  | None => m
+  };
+
+/* The player calculates without dynamics, so that nothing is sent to a worker.
+   Statics then elaborates a program only if it is asked to. */
+let elaborating = (m: History.Model.t): History.Model.t => {
+  let globals = m.current.globals;
+  let settings = globals.settings;
+  {
+    ...m,
+    current: {
+      ...m.current,
+      globals: {
+        ...globals,
+        settings: {
+          ...settings,
+          core: {
+            ...settings.core,
+            elaborate: true,
+          },
+        },
+      },
+    },
+  };
+};
+
+let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
   let paste = text =>
     Action.Paste(Parser.prepare_clipboard(zipper(m), text));
   let active = a => Page.Update.Globals(ActiveEditor(a));
@@ -106,14 +252,15 @@ let step = (clipboard, m: History.Model.t, key) => {
         ~is_edited=u.is_edit,
         ~dynamics=false,
         u.model,
-      );
+      )
+      |> Option.value(evaluate, ~default=Fn.id);
     | u => u.model
     };
   check_caret(zipper(after));
   after;
 };
 
-let run = (~observe, ~attempt, keys) => {
+let run = (~evaluate=?, ~observe, ~attempt, keys) => {
   let cache = Parser.segment_cache^;
   let force = CodeWithStatics.StaticsDebounce.force_on_next^;
   Exn.protect(
@@ -129,11 +276,13 @@ let run = (~observe, ~attempt, keys) => {
         let edit = (before, key) => {
           attempt(key);
           let text = clipboard^;
-          let after = step(clipboard, before, key);
+          let after = step(~evaluate?, clipboard, before, key);
           observe(before, key, text, after);
           after;
         };
-        ignore(List.fold(keys, ~init=Test_Undo.mk_model(), ~f=edit));
+        let start = Test_Undo.mk_model();
+        let init = Option.is_some(evaluate) ? elaborating(start) : start;
+        ignore(List.fold(keys, ~init, ~f=edit));
       },
   );
 };
@@ -173,6 +322,21 @@ let starts = [
   "",
 ];
 
+let projector_starts = [
+  "^^fold(1 + 2)",
+  "let f = fun x -> ^^statics(x + 1) in f(^^slider(3))",
+  "let p = (name=\"Ada\", age=36) in\n^^probe(p).name",
+  "let ^^probe(pow) = ^^slider(54) ** 2 in pow",
+  "let (a, b) = (^^check(true), ^^slider(28)) in (a, b)",
+  "^^text(\"hello\")",
+  /* A pattern inside a type (#3264) */
+  "fun (m : [{ let x : Int } 1]) -> m",
+];
+
+let slide_texts: list(string) =
+  Docslides.Slides.all_slides
+  |> List.map(~f=((_, pz: PersistentZipper.t)) => pz.backup_text);
+
 let fragments = [
   "x",
   "a",
@@ -211,8 +375,34 @@ let fragments = [
   "fun",
 ];
 
-let source = {
+let projector_fragments =
+  fragments @ ["::", "^^probe(1)", "^^statics(1)", "^^slider(3)", "^^fold(1)"];
+
+let slide_slice = (~max_lines) => {
   open QCheck.Gen;
+  let* text = oneof_list(slide_texts);
+  let lines = String.split(text, ~on='\n');
+  let n = List.length(lines);
+  let* start = int_bound(max(0, n - 1));
+  let* len = int_range(1, min(max_lines, max(1, n - start)));
+  return(lines |> List.sub(~pos=start, ~len) |> String.concat(~sep="\n"));
+};
+
+let slide_source =
+  QCheck.Gen.(
+    oneof_weighted([
+      (2, oneof_list(slide_texts)),
+      (3, slide_slice(~max_lines=25)),
+    ])
+  );
+
+let source = (~slide=?, ()) => {
+  open QCheck.Gen;
+  let (starts, fragments) =
+    switch (slide) {
+    | None => (starts, fragments)
+    | Some(_) => (starts @ projector_starts, projector_fragments)
+    };
   let intact = oneof_list(starts);
   let damaged = {
     let* s = intact;
@@ -224,12 +414,23 @@ let source = {
   let pieces =
     list_size(int_range(1, 10), oneof_list(fragments))
     >|= String.concat(~sep="");
-  oneof_weighted([
-    (5, intact),
-    (3, damaged),
-    (2, pieces),
-    (2, CommentExamples.fragments),
-  ]);
+  switch (slide) {
+  | None =>
+    oneof_weighted([
+      (5, intact),
+      (3, damaged),
+      (2, pieces),
+      (2, CommentExamples.fragments),
+    ])
+  | Some(slide) =>
+    oneof_weighted([
+      (4, intact),
+      (3, slide),
+      (2, damaged),
+      (2, pieces),
+      (2, CommentExamples.fragments),
+    ])
+  };
 };
 
 /* A point anywhere in a row, including inside a token. It can also
@@ -242,7 +443,8 @@ let point = s => {
   Util.Point.mk(~row, ~col);
 };
 
-let block = s => {
+let block = (~slides, s) => {
+  let fragments = slides ? projector_fragments : fragments;
   open QCheck.Gen;
   let move =
     oneof_list(
@@ -339,6 +541,16 @@ let block = s => {
       one([
         Edit(Project(SetIndicated(Specific(Fold)))),
         Edit(Project(RemoveIndicated)),
+        ...slides
+             ? [
+               Edit(Project(SetIndicated(Specific(Slider)))),
+               Edit(Project(SetIndicated(Specific(Checkbox)))),
+               Edit(Project(SetIndicated(Specific(TextArea)))),
+               Edit(Project(NewlineInString)),
+               Edit(Project(Focus(0, TextArea, Some(Left)))),
+               Edit(Project(Focus(0, TextArea, Some(Right)))),
+             ]
+             : [],
       ]),
     ),
     (
@@ -359,6 +571,15 @@ let block = s => {
         Edit(AdjustIndent(Left, Always)),
         Edit(AdjustIndent(Right, Always)),
         Edit(ToggleLineComment),
+        ...slides
+             ? [
+               Edit(AdjustIndent(Left, AtBoundary)),
+               Edit(Buffer(Set(TyDi))),
+               Edit(Move(Goal(NextProblem(Left)))),
+               Edit(Move(Goal(NextProblem(Right)))),
+               Edit(Introduce),
+             ]
+             : [],
       ]),
     ),
     (
@@ -421,7 +642,7 @@ let hashes = {
     ]);
   let* step =
     oneof_list([backspace, Edit(Destruct(Local(Right, ByChar))), Tab]);
-  let+ more = block(s);
+  let+ more = block(~slides=false, s);
   [Edit(Paste(s)), click(p), insert, step, ...more]
   @ [
     Edit(Move(at_end ? End : Start)),
@@ -472,21 +693,31 @@ let quoted_deletion = {
   start @ [select(lo, stop), delete, Edit(Destruct(Line(Left)))];
 };
 
-let histories = {
+let histories_of = (~max_blocks=21, ~slide=?, ()) => {
   open QCheck.Gen;
-  let* s = source;
+  let* s = source(~slide?, ());
   let* initial =
-    oneof_weighted([
-      (9, return(type_keys(s))),
-      (9, return([Edit(Paste(s))])),
-      (1, gestures),
-      (3, hashes),
-      (2, quoted_deletion),
-    ]);
+    if (String.length(s) > 100) {
+      return([Edit(Paste(s))]);
+    } else {
+      oneof_weighted([
+        (9, return(type_keys(s))),
+        (9, return([Edit(Paste(s))])),
+        (1, gestures),
+        (3, hashes),
+        (2, quoted_deletion),
+      ]);
+    };
   let* p = point(s);
-  let+ steps = list_size(int_range(6, 21), block(s));
+  let+ steps =
+    list_size(
+      int_range(6, max_blocks),
+      block(~slides=Option.is_some(slide), s),
+    );
   initial @ [click(p), ...List.concat(steps)];
 };
+
+let histories = histories_of();
 
 let stack = exn =>
   Js_of_ocaml.Js_error.of_exn(exn)
@@ -519,13 +750,13 @@ let location = exn => {
 
 /* Stop a history on its first exception. Keep drawing independent histories
    so a common failure does not hide a second one in the same seed. */
-let check = (~start, ~attempt, keys) => {
+let check = (~start, ~evaluate=?, ~attempt, keys) => {
   let prefix = ref([]);
   let record = key => {
     attempt();
     prefix := [key, ...prefix^];
   };
-  switch (run(~observe=start(), ~attempt=record, keys)) {
+  switch (run(~evaluate?, ~observe=start(), ~attempt=record, keys)) {
   | () => None
   | exception (Mismatch(kind, what, details)) =>
     Some(((kind, what), List.rev(prefix^), details))
@@ -560,27 +791,45 @@ let shrink = (keys, yield) => {
   let pasted = (key, give) =>
     switch (key) {
     | Edit(Paste(s)) =>
-      deletions(Token.to_list(s), cs =>
-        give(Edit(Paste(String.concat(cs))))
-      )
+      let lines = String.split(s, ~on='\n');
+      if (List.length(lines) > 1) {
+        deletions(lines, ls =>
+          give(Edit(Paste(String.concat(~sep="\n", ls))))
+        );
+      };
+      if (String.length(s) <= 200) {
+        deletions(Token.to_list(s), cs =>
+          give(Edit(Paste(String.concat(cs))))
+        );
+      };
     | _ => ()
     };
   QCheck.Shrink.list_elems(pasted, keys, yield);
 };
 
-let rec shorten = (~start, (where, keys, _) as fault) => {
-  let same = smaller =>
-    check(~start, ~attempt=() => (), smaller)
-    |> Option.filter(~f=((line, _, _)) => Poly.equal(where, line));
-  switch (
-    shrink(keys)
-    |> QCheck.Iter.map(same)
-    |> QCheck.Iter.find(Option.is_some)
-    |> Option.join
-  ) {
-  | None => fault
-  | Some(found) => shorten(~start, found)
+/* Replaying a whole slide can be expensive. Stop shrinking when the
+   replay budget runs out and keep the shortest prefix found so far. */
+let shorten = (~check, ~max_shrinks, fault) => {
+  let remaining = ref(max_shrinks);
+  let rec go = ((where, keys, _) as fault) => {
+    let same = smaller => {
+      decr(remaining);
+      check(~attempt=() => (), smaller)
+      |> Option.filter(~f=((line, _, _)) => Poly.equal(where, line));
+    };
+    switch (
+      shrink(keys)
+      |> QCheck.Iter.map(same)
+      |> QCheck.Iter.find(result =>
+           remaining^ == 0 || Option.is_some(result)
+         )
+      |> Option.join
+    ) {
+    | None => fault
+    | Some(found) => remaining^ == 0 ? found : go(found)
+    };
   };
+  go(fault);
 };
 
 let law =
@@ -588,10 +837,15 @@ let law =
       ~quick=5,
       ~count=500,
       ~cases=histories,
+      ~slow_cases=?,
+      ~parts=?,
+      ~max_shrinks=Int.max_value,
+      ~evaluate=?,
       ~kinds=[],
       ~start=((), _, _, _, _) => (),
       name,
     ) => {
+  let check = check(~start, ~evaluate?);
   let actions = QuickAndSlow.aim("actions tried");
   let counts =
     List.map(["crashes", "caret", ...kinds], ~f=k =>
@@ -600,7 +854,7 @@ let law =
   let aims = [actions, ...List.map(counts, ~f=snd)];
   let faults = ref([]);
   let trial = keys => {
-    switch (check(~start, ~attempt=() => QuickAndSlow.reach(actions), keys)) {
+    switch (check(~attempt=() => QuickAndSlow.reach(actions), keys)) {
     | None => ()
     | Some((where, prefix, _) as found) =>
       QuickAndSlow.reach(
@@ -624,6 +878,9 @@ let law =
     ~quick,
     ~count,
     ~aims,
+    ~parts?,
+    ~slow_cases=?
+      Option.map(slow_cases, ~f=cases => QCheck.make(~print=show, cases)),
     name,
     QCheck.make(~print=show, cases),
     trial,
@@ -634,7 +891,8 @@ let law =
          draw();
          if (!List.is_empty(faults^)) {
            let example = fault => {
-             let ((kind, what), keys, details) = shorten(~start, fault);
+             let ((kind, what), keys, details) =
+               shorten(~check, ~max_shrinks, fault);
              let label = String.equal(kind, "crashes") ? "CRASH" : kind;
              let summary =
                Printf.sprintf("%s %s\n%s", label, what, show(keys));
@@ -810,7 +1068,7 @@ let split_comment =
    needs another wrapper while the first case still owns its ID. */
 let wrap_again =
   Alcotest.test_case(
-    "format a rule separated from its accepted case",
+    "a rule separated from its accepted case",
     `Quick,
     () => {
       let check_wrap = z => {
@@ -837,13 +1095,14 @@ let wrap_again =
           Util.Id.equal(id, wrapper()),
         );
       };
+      let delete = Edit(Destruct(Local(Right, ByChar)));
       let play = (start, opener, closer) =>
         run(
           ~attempt=_ => (),
           ~observe=
             (_, key, _, m) =>
               switch (key) {
-              | Edit(Format(Pretty)) => check_wrap(zipper(m))
+              | Edit(Move(Line(Left))) => check_wrap(zipper(m))
               | _ => ()
               },
           start
@@ -853,7 +1112,14 @@ let wrap_again =
             Edit(ApplyCompletion(All)),
             Edit(Move(Line(Right))),
             closer,
-            Edit(Format(Pretty)),
+            /* A line break after the `case`, and no indentation */
+            click(at(4)),
+            Edit(Insert("\n")),
+            click(Util.Point.mk(~row=1, ~col=0)),
+            delete,
+            delete,
+            delete,
+            Edit(Move(Line(Left))),
             Edit(ApplyCompletion(All)),
             Undo,
             Redo,
@@ -923,6 +1189,111 @@ let recut_caret =
     },
   );
 
+let put_down_over_partial_string =
+  Alcotest.test_case(
+    "Tab putting down a delimiter after a partial string selection stays Outer",
+    `Quick,
+    () => {
+      let check_seq = (sel_dir: Util.Direction.t, next_dir: Util.Direction.t) =>
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (_, key, _, m) => {
+              view_page(m);
+              switch (key) {
+              | Tab =>
+                Alcotest.(check(bool))(
+                  "caret stays Outer after Put_down",
+                  true,
+                  Zipper.equal_caret(Outer, zipper(m).caret),
+                )
+              | _ => ()
+              };
+            },
+          [
+            Edit(Paste("type ")),
+            Edit(Paste("\"")),
+            Edit(Select(Resize(Local(sel_dir, ByChar)))),
+            Tab,
+            Edit(Select(Resize(Local(next_dir, ByChar)))),
+          ],
+        );
+      check_seq(Right, Left);
+      check_seq(Left, Right);
+    },
+  );
+
+let evaluates =
+  Alcotest.test_case(
+    "the player evaluates the program that it plays", `Quick, () =>
+    run(
+      ~evaluate=evaluate_scratch,
+      ~attempt=_ => (),
+      ~observe=
+        (_, _, _, m) =>
+          switch (shown_value(m)) {
+          | Some({ term: Atom(Int(n)), _ }) =>
+            Alcotest.(check(string))("1 + 2", "3", Util.Bigint.to_string(n))
+          | Some(_)
+          | None => Alcotest.fail("the cell does not show the value of 1 + 2")
+          },
+      [Edit(Paste("1 + 2"))],
+    )
+  );
+
+/* The function stands where the point's label should be, so the point's error
+   mark is drawn at both. The result shows the function as a fold, which has
+   the same id as the hidden `fun`: the mark must not look for the latter.
+   What is drawn at the end must be that result, else nothing is tested. */
+let point_before_function =
+  Alcotest.test_case("a point before a function, evaluated", `Quick, () =>
+    List.iter(
+      [
+        type_keys(".fun"),
+        type_keys("fun x -> x") @ [Edit(Move(Start)), Edit(Insert("."))],
+      ],
+      ~f=keys => {
+        let value = ref(None);
+        run(
+          ~evaluate=evaluate_scratch,
+          ~attempt=_ => (),
+          ~observe=
+            (_, _, _, m) => {
+              view_page(m);
+              value := shown_value(m);
+            },
+          keys,
+        );
+        switch (value^) {
+        | Some({
+            term:
+              Dot(_, { term: MultiHole([Exp({ term: Fun(_), _ })]), _ }),
+            _,
+          }) =>
+          ()
+        | Some(_)
+        | None => Alcotest.fail("the result is not a point before a function")
+        };
+      },
+    )
+  );
+
+let select_across_pastes =
+  Alcotest.test_case(
+    "select across two type declarations pasted one after the other",
+    `Quick,
+    () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=(_, _, _, m) => view_page(m),
+      [
+        Edit(Paste("type A(x, y) = (x, y) in ")),
+        Edit(Paste("type B(x, y) = (y, x) in 0")),
+        Edit(Select(All)),
+      ],
+    )
+  );
+
 let tests = (
   "Edit Sequence",
   [
@@ -931,7 +1302,25 @@ let tests = (
     multiline,
     split_comment,
     wrap_again,
+    put_down_over_partial_string,
+    select_across_pastes,
+    evaluates,
+    point_before_function,
     recut_caret,
-    ...law("No sequence of edits raises"),
+    ...law(
+         ~quick=2,
+         ~parts=20,
+         ~cases=
+           histories_of(
+             ~max_blocks=10,
+             ~slide=slide_slice(~max_lines=6),
+             (),
+           ),
+         ~slow_cases=histories_of(~slide=slide_source, ()),
+         ~max_shrinks=60,
+         ~evaluate=evaluate_scratch,
+         ~start=((), _, _, _, after) => view_page(after),
+         "No sequence of edits raises",
+       ),
   ],
 );

@@ -19,7 +19,7 @@ module Model = {
   type t = {
     root: Sort.t,
     state,
-    pending_suggestion: bool,
+    pending_edit: bool,
     [@opaque]
     syntax: CachedSyntax.t /* Calculated */
   };
@@ -30,7 +30,7 @@ module Model = {
       zipper,
       col_target: None,
     },
-    pending_suggestion: false,
+    pending_edit: false,
     syntax: CachedSyntax.init(zipper),
   };
 
@@ -192,7 +192,7 @@ module Update = {
         zipper,
       },
       syntax,
-      pending_suggestion: Action.is_edit(a),
+      pending_edit: Action.is_edit(a),
     };
   };
 
@@ -203,18 +203,15 @@ module Update = {
         ~is_edited,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,
-        { syntax, state, root, pending_suggestion }: Model.t,
+        { syntax, state, root, pending_edit }: Model.t,
       )
       : Model.t => {
-    /* 1. Ask for a suggestion once per edit in this editor. Undo and
-       redo recalculate the page with the saved buffer, including its
-       absence when dismissed. Use the same ci_for_completion as an
-       explicit Buffer(Set(TyDi)). */
+    /* Recalculating the page on undo or redo also sets is_edited.
+       Only a fresh edit in this editor should request a suggestion or
+       move the probe cursor to the indicated term. */
+    let edited_here = pending_edit && is_edited;
     let zipper =
-      if (pending_suggestion
-          && settings.assist
-          && settings.statics
-          && is_edited) {
+      if (edited_here && settings.assist && settings.statics) {
         Buffer.set_tydi_buffer(
           Indicated.ci_for_completion(state.zipper, statics.info_map),
           state.zipper,
@@ -243,7 +240,7 @@ module Update = {
      *    refractors (manuals/ephemerals). */
     let zipper =
       ProbeFocus.editor_effects(
-        ~is_edited,
+        ~is_edited=edited_here,
         ~syntax,
         ~info_map=statics.info_map,
         ~dynamics=new_dynamics,
@@ -285,7 +282,7 @@ module Update = {
         zipper,
       },
       syntax,
-      pending_suggestion: false,
+      pending_edit: false,
     };
   };
 };
