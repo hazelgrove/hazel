@@ -5477,6 +5477,7 @@ let shard_masks_and_pieces =
   (acc^, count^ > 1);
 };
 
+[@for_tests]
 let collect_shard_masks =
     (any: Any.t): Id.Map.t(IdTagged.IdTag.incomplete_mask) =>
   fst(shard_masks_and_pieces(any));

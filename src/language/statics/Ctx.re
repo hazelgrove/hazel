@@ -252,6 +252,7 @@ let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
    types' references to its name. Statics binds a written binder through
    Typ.bind_tvar, which names it by its site, and a module's name through
    Typ.extend_alias. */
+[@for_tests]
 let extend_alias =
     (
       ctx: t,

@@ -775,6 +775,7 @@ let evaluate_counting_work_limited =
   };
 };
 
+[@for_tests]
 let evaluate_counting_work =
     (
       ~prev: EvaluatorState.incr_eval=IncrEval.empty,
@@ -817,6 +818,7 @@ let run =
   (Trampoline.run(result), final_state);
 };
 
+[@for_tests]
 let value_with_closures = (~env, d) => fst(run(~env, d));
 
 let evaluate = (~prev=?, ~eval_info=?, ~env, d) => {

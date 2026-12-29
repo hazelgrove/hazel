@@ -66,6 +66,7 @@ let print =
     markers_outside_comments(segment),
   );
 
+[@for_tests]
 let seg_to_text = (~implicit_hole=?, ~refractors=?, segment) =>
   print(~implicit_hole?, ~refractors?, segment);
 

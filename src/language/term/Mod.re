@@ -12,10 +12,12 @@ include TermBase.Mod;
 
 let fast_equal = Equality.syntactic.mod_;
 let equal = fast_equal;
+[@for_tests]
 let fast_equal_with_annotations = Equality.syntactic_with_annotations.mod_;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
 
+[@for_tests]
 let fresh: term => t = IdTagged.fresh;
 
 let hole = (tms: list(TermBase.Any.t)): TermBase.Mod.term =>
@@ -43,8 +45,3 @@ let show_cls: cls => string =
   | ModType => "Type definition"
   | ModExp => "Module expression"
   | ModuleMod => "Module definition";
-
-let temp: term => t = term => {
-  term,
-  annotation: IdTagged.IdTag.temp(),
-};
