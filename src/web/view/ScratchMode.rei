@@ -3,6 +3,7 @@ module Scratchpad: {
   type code = {
     editor: CellEditor.Model.t,
     agent: Agent.Model.t,
+    stack: CellStack.t,
     outline:
       [@opaque] [@sexp.opaque] [@yojson.opaque] Lazy.t(OutlineControl.t),
   };
@@ -95,6 +96,7 @@ module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | CellAction(CellEditor.Update.t)
+    | Stack(CellStack.action)
     | RefreshStatics
     | AgentAction(Agent.Update.Action.t)
     | DrvAction(DerivationExerciseMode.Update.t)

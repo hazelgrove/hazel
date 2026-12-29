@@ -705,11 +705,11 @@ module View = {
    * navigation handoffs, clipboard shortcuts, then normal editor handling.
    * Extracted from the Vdom listener so arrow-key behavior is directly
    * testable. */
-  let dispatch_key = (model: Model.t, key: Key.t): key_dispatch =>
+  let dispatch = (~handoff, model: Model.t, key: Key.t): key_dispatch =>
     /* 1. Check bare-caret navigation handoffs FIRST.
      *    Keyboard.handle_key_event always returns Some for arrows and End,
      *    so handoffs must be checked before delegation. */
-    switch (bare_caret_handoff(model, key)) {
+    switch (handoff(model, key)) {
     | Some(result) => result
     | None =>
       /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers below. */
@@ -784,6 +784,7 @@ module View = {
       }
     };
 
+  let dispatch_key = dispatch(~handoff=bare_caret_handoff);
   let view =
       (
         ~globals: Globals.t,
@@ -795,6 +796,7 @@ module View = {
            An inline editor, e.g. a case pattern, has its own padding. */
         ~gutter: bool=false,
         ~cull: bool=false,
+        ~stack_key=?,
         /* for a caller whose `inject` drops edits. Not the class read-only, which
            turns on the browser's text selection beside Hazel's own */
         ~read_only: bool=false,
@@ -852,7 +854,7 @@ module View = {
           : Effect.Ignore;
       Effect.Many([cache_for_paste, JsUtil.write_clipboard(text)]);
     };
-    let paste_from_clipboard = () =>
+    let paste_from_clipboard = (inject: Update.t => Ui_effect.t(unit)) =>
       Effect.bind(JsUtil.read_clipboard(), ~f=text =>
         inject(
           Perform(
@@ -876,7 +878,7 @@ module View = {
         Effect.Many([copy_selection(), inject(Perform(Cut))])
       | PasteFromClipboard =>
         Effect.Many([
-          paste_from_clipboard(),
+          paste_from_clipboard(inject),
           inject(ContextMenu(ContextMenu.Model.Close)),
         ])
       | Perform(a) => inject(Perform(a))
@@ -1233,15 +1235,28 @@ module View = {
 
     let display_line_numbers: bool = lines && globals.settings.line_numbers;
 
-    let key_handler_attr =
-      if (!selected) {
-        /* not selected: ignore keys (they bubble to Page); focusable via the tabindex below */
+    let key_handler_attr = {
+      let in_stack = Option.is_some(stack_key);
+      /* An inactive sibling gets DOM focus as soon as it is clicked.
+         Its first key can arrive before its first selected frame. */
+      if (!selected && !in_stack) {
         Attr.empty;
       } else {
-        /* This div already has a tabindex. A second one makes vdom warn
-           on every render. */
+        /* A click belongs to the pane under the pointer. A key
+           belongs to the live caret, even after crossing a border
+           within the same frame. */
+        let inject = Option.value(stack_key, ~default=inject);
+        let handoff = (model, key) =>
+          !selected
+            ? None
+            : (
+              switch (bare_caret_handoff(model, key)) {
+              | Some(Escape(_)) when in_stack => None
+              | result => result
+              }
+            );
         Key.listener(~f=key =>
-          switch (dispatch_key(model, key)) {
+          switch (dispatch(~handoff, model, key)) {
           | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
           | Copy =>
             Effect.Many([
@@ -1258,7 +1273,7 @@ module View = {
             ])
           | Paste =>
             Effect.Many([
-              paste_from_clipboard(),
+              paste_from_clipboard(inject),
               Effect.Prevent_default,
               Effect.Stop_propagation,
             ])
@@ -1275,6 +1290,7 @@ module View = {
           }
         );
       };
+    };
     Node.div(
       ~attrs=[
         Attr.classes(

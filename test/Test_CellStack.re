@@ -1,0 +1,900 @@
+open Web;
+open Haz3lcore;
+open Alcotest;
+module U = Test_Undo;
+module Frames = Test_EditSequence;
+
+/* The public page route and its real undo stack. Recompute types
+   synchronously. Refusing a required action is a test failure. */
+let step = (m, a) => Frames.finish(Frames.update(m, a));
+let act = a => Page.Update.Editors(Scratch(Stack(a)));
+let key = (m, a) => step(m, Globals(ActiveEditor(a)));
+let point = (row, col): CodeEditable.Update.t =>
+  Perform(
+    Move(
+      Point(
+        {
+          row,
+          col,
+        },
+        None,
+      ),
+    ),
+  );
+let click = (m, id, row, col) => step(m, act(In(id, point(row, col))));
+let show = (m, id) => step(m, act(Open(id)));
+let code = (m: History.Model.t) =>
+  switch (m.current.editors) {
+  | Scratch({ scratchpads: [{ kind: Code(c), _ }], _ })
+  | Documentation({ scratchpads: [{ kind: Code(c), _ }], _ }) => c
+  | _ => fail("expected one program")
+  };
+let stack = m => code(m).stack;
+let ids = m => List.map(stack(m).panes, ~f=fst);
+let visible = (m, want) =>
+  check(
+    list(string),
+    "open in source order",
+    List.map(want, ~f=id => Id.to_string(id)),
+    List.map(ids(m), ~f=id => Id.to_string(id)),
+  );
+let pane = (m, id) =>
+  List.Assoc.find_exn(stack(m).panes, id, ~equal=Id.equal);
+let editor = m => code(m).editor.editor;
+let zipper = m => editor(m).editor.state.zipper;
+let site = m => {
+  let e = editor(m).editor;
+  (
+    Zipper.Caret.point(e.syntax.measured, e.state.zipper),
+    e.state.col_target,
+  );
+};
+
+let page = (~doc=false, ~assist=false, source) => {
+  let globals = Globals.Model.init();
+  let settings = {
+    ...globals.settings,
+    core: {
+      ...globals.settings.core,
+      assist,
+      statics: true,
+    },
+  };
+  let editor =
+    CellEditor.Model.mk(Editor.Model.mk(~root=Exp, Zipper.unzip(source)));
+  let slide = ScratchMode.Scratchpad.mk_code(~name="Cells", ~editor, ());
+  let deck: ScratchMode.Model.t = {
+    scratchpads: [slide],
+    current: 0,
+  };
+  let editors: Editors.Model.t = doc ? Documentation(deck) : Scratch(deck);
+  let m: History.Model.t = {
+    undo_stack: [],
+    redo_stack: [],
+    current: {
+      globals: {
+        ...globals,
+        settings,
+      },
+      editors,
+      explain_this: ExplainThisModel.init,
+      selection: Editors.Selection.default_selection(editors),
+    },
+  };
+  Frames.finish(Updated.return(m));
+};
+let with_slide = (~doc=false, ~assist=false, text, run) => {
+  let source = OutlineHarness.seg(text);
+  run(page(~doc, ~assist, source), Outline.build(Outline.create(), source));
+};
+
+let arrows = () =>
+  with_slide("let x = 1 in\nlet y = x + 1 in\ny", (m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let y = List.nth_exn(rows, 1).id;
+    let at = click(show(show(m, y), x), x, 0, 12);
+    List.iter(
+      [Action.ByChar, ByToken, BySmart],
+      ~f=by => {
+        let next = key(at, Move(Local(Right, by)));
+        check(bool, "across to y", true, CellStack.active(stack(next), y));
+        check(
+          int,
+          "leading break is outside the pane",
+          1,
+          fst(site(next)).row,
+        );
+        let back = key(next, Move(Local(Left, by)));
+        check(bool, "across to x", true, CellStack.active(stack(back), x));
+        check(
+          bool,
+          "the same column",
+          true,
+          Poly.equal(site(at), site(back)),
+        );
+      },
+    );
+    let down = key(at, Move(Vertical(Down, ByChar)));
+    check(int, "down retains column", 12, fst(site(down)).col);
+    check(bool, "down to y", true, CellStack.active(stack(down), y));
+  });
+let jump = () =>
+  List.iter([false, true], ~f=doc =>
+    with_slide(
+      ~doc,
+      "let x = true in\nlet y = x + 1 in\ny",
+      (m, rows) => {
+        let x = List.hd_exn(rows).id;
+        let y = List.nth_exn(rows, 1).id;
+        let opened = show(m, y);
+        visible(opened, [y]);
+        check(
+          bool,
+          "typing in the context of x",
+          false,
+          List.is_empty(pane(opened, y).statics.error_ids),
+        );
+        let jumped =
+          key(
+            click(opened, y, 0, 9),
+            Move(Goal(BindingSiteOfIndicatedVar)),
+          );
+        visible(jumped, [x, y]);
+        check(
+          bool,
+          "F12 activates x",
+          true,
+          CellStack.active(stack(jumped), x),
+        );
+        let selected =
+          key(
+            click(jumped, x, 0, 8),
+            Select(Resize(Local(Right, ByToken))),
+          );
+        let edited = key(selected, Insert("2"));
+        check(
+          string,
+          "only true changed",
+          "let x = 2 in\nlet y = x + 1 in\ny",
+          U.text_of(edited),
+        );
+        check(
+          int,
+          "error disappears",
+          0,
+          List.length(editor(edited).statics.error_ids),
+        );
+      },
+    )
+  );
+let undo = () =>
+  with_slide("let x = 1 in\nlet y = x in\ny", (m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let y = List.nth_exn(rows, 1).id;
+    let edited = key(click(show(m, x), x, 0, 9), Insert("2"));
+    let opened = show(edited, y);
+    let prior = step(opened, Globals(Undo));
+    check(string, "undo program", U.text_of(m), U.text_of(prior));
+    visible(prior, [x, y]);
+    let again = step(prior, Globals(Redo));
+    check(string, "redo program", U.text_of(edited), U.text_of(again));
+    visible(again, [x, y]);
+    visible(step(step(opened, act(Join)), Globals(Undo)), []);
+    let only = step(opened, act(Close(y)));
+    visible(only, [x]);
+    visible(step(only, act(Close(x))), []);
+  });
+
+/* Every open pane shows exactly its cut of the whole program, in
+   order. Only its first newline can be supplied by the border. */
+let pane_pieces =
+    (~borders, ~first, c: Program.cell, (id, local: CodeEditable.Model.t)) => {
+  let shown = local.editor.syntax.segment;
+  let raw = Zipper.unselect_and_zip(c.zipper);
+  let z = local.editor.state.zipper;
+  if (!Id.equal(c.id, id)
+      || !Poly.equal(Zipper.unselect_and_zip(z), shown)
+      || !Poly.equal(c.zipper.refractors, z.refractors)) {
+    QCheck.Test.fail_reportf(
+      "pane %s has stale syntax, probes or position",
+      Id.str8(id),
+    );
+  };
+  if (Poly.equal(raw, shown)) {
+    Segment.ids(shown);
+  } else {
+    switch (raw) {
+    | [br, ...rest]
+        when !first && Piece.is_linebreak(br) && Poly.equal(rest, shown) =>
+      Segment.ids(borders ? raw : shown)
+    | _ =>
+      QCheck.Test.fail_reportf(
+        "pane %s shows %s instead of %s",
+        Id.str8(id),
+        OutlineHarness.text(shown),
+        OutlineHarness.text(raw),
+      )
+    };
+  };
+};
+
+let displayed = (~borders, m) => {
+  let s = stack(m);
+  let raw =
+    Program.divide(~root=Exp, ~prefer=?List.hd(s.ids), zipper(m))
+    |> Program.cells
+    |> List.filter_mapi(~f=(i, c: Program.cell) =>
+         List.mem(s.ids, c.id, ~equal=Id.equal) ? Some((i, c)) : None
+       );
+  if (List.length(raw) != List.length(s.panes)) {
+    QCheck.Test.fail_report("the open ids and displayed panes disagree");
+  };
+  List.map2_exn(raw, s.panes, ~f=((i, c), pane) =>
+    pane_pieces(~borders, ~first=i == 0, c, pane)
+  )
+  |> List.concat
+  |> Id.Set.of_list;
+};
+
+/* Every piece still in the program from a visible pane, and every
+   new piece, remains on screen. No pane can retain deleted text. */
+let contents = (m: History.Model.t) =>
+  List.concat_map(stack(m).panes, ~f=((_, pane)) =>
+    MakeTerm.semantic_source(pane.editor.state.zipper)
+  );
+let retained = (before, after) => {
+  let program = m => MakeTerm.semantic_source(zipper(m));
+  /* Revealing a fold or undoing a comment also reveals pieces that
+     must be on screen. Include the text that just reappeared. */
+  let was = Id.Set.of_list(Segment.ids(program(before)));
+  let visible = displayed(~borders=false, before);
+  let now = displayed(~borders=true, after);
+  let whole = program(after);
+  let missing =
+    Segment.exists_deep(
+      whole,
+      ~f=p => {
+        let id = Piece.id(p);
+        (Id.Set.mem(visible, id) || !Id.Set.mem(was, id))
+        && !Id.Set.mem(now, id);
+      },
+    );
+  if (missing) {
+    QCheck.Test.fail_reportf(
+      "visible text before %s, now %s in %s",
+      OutlineHarness.text(contents(before)),
+      OutlineHarness.text(contents(after)),
+      OutlineHarness.text(whole),
+    );
+  };
+};
+
+let comment = () =>
+  with_slide("let x = 1 in 0", (m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let commented = key(show(m, x), ToggleLineComment);
+    check(
+      bool,
+      "the comment includes the result",
+      true,
+      String.is_substring(
+        OutlineHarness.text(contents(commented)),
+        ~substring="in 0#",
+      ),
+    );
+    let unwrapped = step(commented, Globals(Undo));
+    check(
+      string,
+      "undo the comment",
+      "let x = 1 in 0",
+      U.text_of(unwrapped),
+    );
+    retained(commented, unwrapped);
+    visible(unwrapped, [x, List.last_exn(rows).id]);
+  });
+
+let split = () =>
+  with_slide("let q = 7 in\n0", (m, rows) => {
+    let q = List.hd_exn(rows).id;
+    let typed = key(click(show(m, q), q, 0, 12), Insert("7"));
+    let at = key(m, Move(Point(Util.Point.mk(~row=0, ~col=12), None)));
+    let control = key(at, Insert("7"));
+    check(string, "new continuation", U.text_of(control), U.text_of(typed));
+    check(
+      bool,
+      "in7 on screen",
+      true,
+      String.is_substring(
+        OutlineHarness.text(contents(typed)),
+        ~substring="in7",
+      ),
+    );
+    retained(show(m, q), typed);
+    let again = key(typed, Destruct(Local(Left, ByChar)));
+    check(
+      string,
+      "restore the delimiter",
+      U.text_of(key(control, Destruct(Local(Left, ByChar)))),
+      U.text_of(again),
+    );
+  });
+
+let pending = () =>
+  with_slide("let x = 1 + 2 in x", (m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let opened = click(show(m, x), x, 0, 9);
+    let settings = opened.current.globals.settings;
+    let edit =
+      Frames.update(opened, Globals(ActiveEditor(Insert("0")))).model;
+    let whole =
+      CellEditor.Update.calculate(
+        ~settings=settings.core,
+        ~is_edited=true,
+        ~statics_mode=Defer,
+        ~queue_worker=None,
+        ~stitch=Fn.id,
+        code(edit).editor,
+      );
+    let panes = CellStack.refresh(stack(edit), whole);
+    check(
+      bool,
+      "types pending",
+      true,
+      Option.is_some(whole.editor.statics.catch_up),
+    );
+    let current = (s, w) =>
+      CellStack.update(
+        ~settings,
+        Here(Perform(Select(Term(Current)))),
+        s,
+        w,
+      ).
+        model;
+    let (s, w) = current(panes, whole);
+    let (s, w) = current(s, w);
+    check(
+      bool,
+      "caught up on the whole program",
+      true,
+      Option.is_none(w.editor.statics.catch_up),
+    );
+    let selection =
+      Option.value_exn(CellStack.current(s)).editor.state.zipper.selection;
+    check(
+      string,
+      "second expansion",
+      "10 + 2",
+      OutlineHarness.text(selection.content),
+    );
+    let (s, w) =
+      CellStack.update(~settings, Here(ContextMenu(Open)), panes, whole).
+        model;
+    check(
+      bool,
+      "menu caught up on the program",
+      true,
+      Option.is_none(w.editor.statics.catch_up),
+    );
+    check(
+      bool,
+      "menu on active pane",
+      true,
+      CodeEditable.Model.context_menu_is_open(
+        Option.value_exn(CellStack.current(s)),
+      ),
+    );
+  });
+let dismiss = () =>
+  with_slide(
+    ~assist=true,
+    "let x = 1 in\nlet y = 2 in 0",
+    (m, rows) => {
+      let x = List.hd_exn(rows).id;
+      let at = click(show(m, x), x, 0, 12);
+      let cut = key(at, Destruct(Local(Right, ByChar)));
+      let offered = key(cut, Destruct(Local(Left, ByChar)));
+      check(
+        string,
+        "suggested n",
+        "n",
+        OutlineHarness.text(zipper(offered).selection.content),
+      );
+      retained(cut, offered);
+      let whole = step(offered, act(Join));
+      let after = key(offered, Move(Local(Right, ByChar)));
+      let control = key(whole, Move(Local(Right, ByChar)));
+      check(
+        bool,
+        "same move",
+        true,
+        Poly.equal(site(control), site(after)),
+      );
+      check(
+        string,
+        "unaccepted",
+        "let x = 1 ilet y = 2 in 0",
+        U.text_of(after),
+      );
+      check(int, "right moves one column", 12, fst(site(after)).col);
+    },
+  );
+
+let reload = () =>
+  Test_SaveLeft.with_clean_store(
+    () =>
+      with_slide("let x = 1 in\nlet y = 2 in 0", (m, rows) => {
+        let x = List.hd_exn(rows).id;
+        let y = List.nth_exn(rows, 1).id;
+        let save = (m: History.Model.t) =>
+          Editors.Store.save(~autosave=false, m.current.editors);
+        let load = () => Frames.finish(Updated.return(History.Model.load()));
+        save(m);
+        let file =
+          ScratchMode.Persist.export_all(
+            "scratch",
+            ~default_names=["Cells"],
+            ~default_current=0,
+          );
+        let both = show(show(m, y), x);
+        save(both);
+        let again = load();
+        visible(again, [x, y]);
+        check(
+          bool,
+          "active after loading",
+          true,
+          CellStack.active(stack(again), x),
+        );
+        ScratchMode.Persist.import_all("scratch", file);
+        visible(load(), []);
+      }),
+    (),
+  );
+
+/* Keep the old key listeners through a click and the following keys. */
+let frame = m => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  open Js_of_ocaml;
+  let sent = ref([]);
+  let tree =
+    ScratchMode.View.view(
+      ~globals=m.History.Model.current.globals,
+      ~signal=_ => Ui_effect.Ignore,
+      ~inject=Ui_effect.of_sync_fun(a => sent := [a, ...sent^]),
+      ~inject_explainthis=_ => Ui_effect.Ignore,
+      ~selected=
+        switch (m.current.selection) {
+        | Scratch(s) => Some(s)
+        | _ => fail("no scratchpad")
+        },
+      switch (m.current.editors) {
+      | Scratch(s) => s
+      | _ => fail("no scratchpad")
+      },
+    )
+    |> Virtual_dom.Vdom.Node.div
+    |> H.unsafe_convert_exn;
+  let js = Js.Unsafe.inject;
+  let ignore = js(Js.wrap_callback(() => ()));
+  (~on=".current", ~ctrl=false, m, key) => {
+    sent := [];
+    H.trigger(
+      H.select_first_exn(
+        tree,
+        ~selector=".program-cell" ++ on ++ " .code-editor",
+      ),
+      ~event_name="onkeydown",
+      ~extra_fields=[
+        ("key", js(Js.string(key))),
+        ("code", js(Js.string(key))),
+        ("shiftKey", js(Js._false)),
+        ("ctrlKey", js(Js.bool(ctrl))),
+        ("altKey", js(Js._false)),
+        ("metaKey", js(Js._false)),
+        ("preventDefault", ignore),
+        ("stopPropagation", ignore),
+      ],
+    );
+    List.fold(List.rev(sent^), ~init=m, ~f=(m, a) =>
+      step(m, Page.Update.Editors(Scratch(a)))
+    );
+  };
+};
+
+let first_key = () =>
+  with_slide("let x = 1 in\n0", (m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let result = List.last_exn(rows).id;
+    let both = show(click(show(m, x), x, 0, 9), result);
+    let at = key(both, Select(All));
+    let send = frame(at);
+    let clicked = click(at, x, 0, 9);
+    let changed = send(~on=":not(.current)", clicked, "7");
+    check(
+      string,
+      "a key before the next draw",
+      "let x = 17 in\n0",
+      U.text_of(changed),
+    );
+    let two = send(send(at, "2"), "3");
+    check(
+      string,
+      "letters replace the result",
+      "let x = 1 in\n23",
+      U.text_of(two),
+    );
+    let again = send(send(two, "ArrowLeft"), "4");
+    check(
+      string,
+      "using the new caret",
+      "let x = 1 in\n243",
+      U.text_of(again),
+    );
+    let next = send(send(~ctrl=true, two, "a"), "9");
+    check(
+      string,
+      "only the result selected",
+      "let x = 1 in\n9",
+      U.text_of(next),
+    );
+  });
+
+let across = () =>
+  with_slide("let x = 1 in\n0", (m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let result = List.last_exn(rows).id;
+    let both = show(show(m, x), result);
+    let send = frame(both);
+    let at = click(both, x, 0, 12);
+    let next = send(~on=":not(.current)", at, "ArrowRight");
+    check(
+      bool,
+      "reached the result",
+      true,
+      CellStack.active(stack(next), result),
+    );
+    let typed = send(~on=":not(.current)", next, "7");
+    check(
+      string,
+      "the key follows the caret",
+      "let x = 1 in\n70",
+      U.text_of(typed),
+    );
+  });
+let mark = () =>
+  with_slide("let x = 1 + true in\nlet y = 2 in 0", (m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let y = List.nth_exn(rows, 1).id;
+    let at = click(show(m, x), x, 0, 11);
+    let folded = key(at, Project(SetIndicated(Specific(Fold))));
+    let both = show(folded, y);
+    let errors = id => List.length(pane(both, id).statics.error_ids);
+    check(
+      int,
+      "one error in the program",
+      1,
+      List.length(editor(both).statics.error_ids),
+    );
+    check(int, "one error inside the fold", 1, errors(x));
+    check(int, "no error in y", 0, errors(y));
+  });
+let probe = () =>
+  with_slide("let x = 1 in\nlet y = 2 in 0", (m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let y = List.nth_exn(rows, 1).id;
+    let at = click(show(m, x), x, 0, 9);
+    let menu = step(at, act(In(x, ContextMenu(Open))));
+    let on = step(menu, act(In(x, Perform(Probe(ToggleManual)))));
+    check(
+      bool,
+      "choice closes the menu",
+      false,
+      CodeEditable.Model.context_menu_is_open(pane(on, x)),
+    );
+    let manual = zipper(on).refractors.manuals;
+    check(int, "one probe", 1, List.length(manual));
+    let typed = key(click(show(on, y), y, 0, 9), Insert("7"));
+    retained(on, typed);
+    check(
+      bool,
+      "same manual probe",
+      true,
+      Poly.equal(manual, zipper(typed).refractors.manuals),
+    );
+  });
+
+/* Compare the pane with a direct click in the uncut program. Starting
+   either way the edit must succeed and change its one written operand. */
+let same_editor = (label, source, whole, cell) => {
+  let inspect =
+    Test_Program.observed(Id.Set.of_list(Segment.IDs.all(source)));
+  if (!Poly.equal(inspect(zipper(whole)), inspect(zipper(cell)))
+      || !Poly.equal(site(whole), site(cell))) {
+    QCheck.Test.fail_reportf(
+      "%s\nwhole %s\ncell %s",
+      label,
+      OutlineHarness.text(Zipper.zip(zipper(whole))),
+      OutlineHarness.text(Zipper.zip(zipper(cell))),
+    );
+  };
+};
+
+let targeted = ((members, above, below, (anchor, focus, op))) => {
+  let gap = "let a = 1 in\n";
+  let name =
+    members
+      ? "module B : { let y : Int } = { module C = { let y = " : "let y = ";
+  let row = 1 + above mod 4;
+  let end_ = members ? " } } in\n" : " in\n";
+  let tail = below mod 3 == 0 ? "module M = { let a = " : "0";
+  let src =
+    String.concat(List.init(row, ~f=_ => gap))
+    ++ name
+    ++ "1234"
+    ++ end_
+    ++ tail;
+  let source = OutlineHarness.seg(src);
+  let m = page(source);
+  let rows = Outline.build(Outline.create(), source);
+  let id = List.nth_exn(rows, row).id;
+  let col = String.length(name) + anchor;
+  let opened = show(m, id);
+  let drag = m =>
+    Fn.apply_n_times(
+      ~n=abs(focus - anchor),
+      m =>
+        key(
+          m,
+          Select(Resize(Local(anchor < focus ? Right : Left, ByChar))),
+        ),
+      m,
+    );
+  let here = drag(click(opened, id, 0, col));
+  let whole =
+    drag(
+      key(
+        m,
+        Move(
+          Point(
+            {
+              row,
+              col,
+            },
+            None,
+          ),
+        ),
+      ),
+    );
+  same_editor("start of edit", source, whole, here);
+  let a: Action.t =
+    switch (op) {
+    | 0 => Insert("8")
+    | 1 => Paste("56")
+    | 2 => Destruct(Local(focus == 0 ? Right : Left, ByChar))
+    | _ => Destruct(Local(focus == 4 ? Left : Right, ByChar))
+    };
+  let expected = key(whole, a);
+  let actual = key(here, a);
+  same_editor(Action.show(a), source, expected, actual);
+  retained(here, actual);
+  if (String.equal(U.text_of(actual), U.text_of(m))) {
+    QCheck.Test.fail_reportf("unchanged after %s", Action.show(a));
+  };
+  let undo = m => step(m, Globals(Undo));
+  let redo = m => step(m, Globals(Redo));
+  same_editor("undo", source, whole, undo(actual));
+  same_editor("redo", source, expected, redo(undo(actual)));
+  true;
+};
+
+let direct =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=100,
+    "an edit and its undo and redo match the whole program at the same written site",
+    QCheck.(
+      quad(
+        bool,
+        int_bound(8),
+        int_bound(8),
+        triple(int_bound(4), int_bound(4), int_bound(3)),
+      )
+    ),
+    targeted,
+  );
+
+/* Keep both refusals observable. In particular, a refused whole-program
+   key does not excuse a different refusal in a pane. */
+let attempt = (m, a) =>
+  switch (Frames.update(m, a)) {
+  | exception Updated.InvalidAction => Error("invalid action")
+  | exception (Action.Failure.Exception(e)) => Error(Action.Failure.show(e))
+  | update => Ok(Frames.finish(update))
+  };
+
+let compare = (accepted, refused, action, m) => {
+  let whole = step(m, act(Join));
+  switch (attempt(whole, action), attempt(m, action)) {
+  | (Ok(expected), Ok(actual)) =>
+    same_editor(
+      Page.Update.show(action),
+      MakeTerm.semantic_source(zipper(m)),
+      expected,
+      actual,
+    );
+    retained(m, actual);
+    QuickAndSlow.reach(accepted);
+    actual;
+  | (Error(a), Error(b)) when String.equal(a, b) =>
+    QuickAndSlow.reach(refused);
+    m;
+  | _ =>
+    QCheck.Test.fail_reportf(
+      "refusal of %s in %s",
+      Page.Update.show(action),
+      Test_Editing.printer(zipper(m)),
+    )
+  };
+};
+
+/* Moving and selecting have local coordinates. Start each edit at the
+   resulting whole-program site, also with all panes closed. */
+let history = {
+  let accepted = QuickAndSlow.aim(~minimum=50, "accepted keys");
+  let refused = QuickAndSlow.aim("paired refusals");
+  let moves = QuickAndSlow.aim("local moves or selections");
+  let undos = QuickAndSlow.aim(~minimum=1, "undo and redo");
+  let step = (m, a: Action.t) => {
+    let action = Page.Update.Globals(ActiveEditor(a));
+    switch (a) {
+    | Move(_)
+    | Select(_)
+    | Unselect =>
+      QuickAndSlow.reach(moves);
+      switch (attempt(m, action)) {
+      | Ok(next) => next
+      | Error(_) => m
+      };
+    | _ => compare(accepted, refused, action, m)
+    };
+  };
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=100,
+    ~aims=[accepted, refused, moves, undos],
+    "mixed keys in a pane keep the whole edit and all visible pieces",
+    EditorPrograms.edits(~root=Exp),
+    ((source, offset, actions)) => {
+      let initial = page(source);
+      let rows = Outline.build(Outline.create(), source);
+      let start =
+        switch (rows) {
+        | [] =>
+          show(
+            initial,
+            Program.active(Program.divide(~root=Exp, zipper(initial))).id,
+          )
+        | _ =>
+          show(initial, List.nth_exn(rows, offset mod List.length(rows)).id)
+        };
+      let after = List.fold(actions, ~init=start, ~f=step);
+      if (!List.is_empty(after.undo_stack)) {
+        let prior = compare(accepted, refused, Globals(Undo), after);
+        ignore(compare(accepted, refused, Globals(Redo), prior));
+        QuickAndSlow.reach(undos);
+      };
+      true;
+    },
+  );
+};
+
+let restore_lines = () =>
+  with_slide("let x = 1 in\nlet y = x + 1 in\ny", (m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let y = List.nth_exn(rows, 1).id;
+    let both = click(show(show(m, y), x), x, 0, 12);
+    let joined = key(both, Destruct(Local(Left, ByChar)));
+    check(
+      string,
+      "n was deleted",
+      "let x = 1 i\nlet y = x + 1 in\ny",
+      U.text_of(joined),
+    );
+    retained(both, joined);
+    let split = key(joined, Insert("n"));
+    check(string, "n restored", U.text_of(m), U.text_of(split));
+    retained(joined, split);
+    visible(split, [x, y]);
+  });
+
+/* A pane key goes through the whole editor once. Count the work of
+   reading and checking it in independently constructed programs. */
+let work = f => {
+  let counts = () => [
+    TypingWork.total^,
+    TypingWork.cut_checks^,
+    Segment.tiles_remolded^,
+    Segment.pieces_searched^,
+    Reassociate.runs_cut^,
+    Language.IdTagged.built^,
+    Language.TypWalk.work^,
+  ];
+  let before = counts();
+  let out = f();
+  (out, List.map2_exn(counts(), before, ~f=(a, b) => a - b));
+};
+let key_work = () => {
+  let definition = i => "let x" ++ Int.to_string(i) ++ " = 1 in\n";
+  let program = String.concat(List.init(41, ~f=definition)) ++ "x20";
+  let run = panes =>
+    with_slide(
+      program,
+      (m, rows) => {
+        let site = List.nth_exn(rows, 20).id;
+        let at =
+          panes
+            ? click(
+                show(show(m, List.hd_exn(rows).id), site),
+                site,
+                0,
+                11,
+              )
+            : key(m, Move(Point(Util.Point.mk(~row=20, ~col=11), None)));
+        let (after, cost) = work(() => key(at, Insert("2")));
+        check(
+          bool,
+          "edited the middle item",
+          true,
+          String.is_substring(U.text_of(after), ~substring="x20 = 12"),
+        );
+        cost;
+      },
+    );
+  let whole = run(false);
+  let cells = run(true);
+  Stdio.printf(
+    "cost %s\n",
+    String.concat(~sep=",", List.map(whole, ~f=Int.to_string)),
+  );
+  check(
+    list(int),
+    "visits, checks, remolded, searched, joined, nodes, types",
+    whole,
+    cells,
+  );
+};
+let tests = (
+  "Cell stack",
+  [
+    test_case(
+      "an open edit costs no extra typing visits or term construction",
+      `Slow,
+      key_work,
+    ),
+    test_case("arrows cross open definitions", `Quick, arrows),
+    test_case("F12 follows x in Scratch and Documentation", `Quick, jump),
+    test_case("views survive undo and redo", `Quick, undo),
+    test_case("keep the new continuation", `Quick, split),
+    test_case("delete and replace the n of in", `Quick, restore_lines),
+    test_case(
+      "selection and menu catch up on the whole program",
+      `Quick,
+      pending,
+    ),
+    test_case("dismiss a suggested n and move", `Quick, dismiss),
+    test_case(
+      "remember opened cells, clear on file replacement",
+      `Quick,
+      reload,
+    ),
+    test_case("keys before the next frame", `Quick, first_key),
+  ]
+  @ direct
+  @ history
+  @ [
+    test_case("cross a border before the next frame", `Quick, across),
+    test_case("a mark inside a fold", `Quick, mark),
+    test_case("keep a probe in a sibling pane", `Quick, probe),
+    test_case("undo a comment across a cell boundary", `Quick, comment),
+  ],
+);

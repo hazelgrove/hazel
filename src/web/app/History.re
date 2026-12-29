@@ -37,8 +37,72 @@ module Model = {
 module Update = {
   open Updated;
 
+  /* The slide's outline follows it through edits and renames. Keep
+     its current open cells on undo. A replacement or import has a new
+     outline and cannot inherit the old panes. */
+  let keep_cells = (from: Editors.Model.t, saved: Editors.Model.t) => {
+    let merge = (live: ScratchMode.Model.t, prior: ScratchMode.Model.t, pack) => {
+      let changed = ref(false);
+      let scratchpads =
+        List.map(prior.scratchpads, ~f=old =>
+          switch (old.kind) {
+          | Drv(_) => old
+          | Code(code) =>
+            let open_now =
+              List.find_map(live.scratchpads, ~f=slide =>
+                switch (slide.kind) {
+                | Code(now) when phys_equal(now.outline, code.outline) =>
+                  Some(now.stack)
+                | _ => None
+                }
+              );
+            switch (open_now) {
+            | Some(stack)
+                when
+                  !phys_equal(stack, code.stack)
+                  && !(
+                       List.is_empty(stack.ids)
+                       && List.is_empty(code.stack.ids)
+                     ) =>
+              changed := true;
+              {
+                ...old,
+                kind:
+                  Code({
+                    ...code,
+                    stack,
+                  }),
+              };
+            | _ => old
+            };
+          }
+        );
+      changed^
+        ? pack({
+            ...prior,
+            scratchpads,
+          })
+        : saved;
+    };
+    switch (from, saved) {
+    | (Scratch(live), Scratch(prior)) =>
+      merge(live, prior, m => Scratch(m))
+    | (Documentation(live), Documentation(prior)) =>
+      merge(live, prior, m => Documentation(m))
+    | _ => saved
+    };
+  };
+
   /* Undo and redo replace the page without Editors.Update.update. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
+    let editors = keep_cells(from.editors, state.editors);
+    let state =
+      phys_equal(editors, state.editors)
+        ? state
+        : {
+          ...state,
+          editors,
+        };
     Editors.Store.save_left(~from=from.editors, state.editors);
     /* Both panel widths and visibility are view preferences. Restoring
        an edit must leave them as the user set them. */

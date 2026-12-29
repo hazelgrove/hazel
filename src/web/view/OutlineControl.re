@@ -31,7 +31,15 @@ let folded = control => {
       );
 };
 
-let body = (~inject, ~toggle, ~problems, cell: CellEditor.Model.t, control) => {
+let body =
+    (
+      ~open_cell,
+      ~inject,
+      ~toggle,
+      ~problems,
+      cell: CellEditor.Model.t,
+      control,
+    ) => {
   let editor = cell.editor.editor;
   let source = MakeTerm.semantic_source(editor.state.zipper);
   let entries = Outline.build(~root=editor.root, control.outline, source);
@@ -52,6 +60,7 @@ let body = (~inject, ~toggle, ~problems, cell: CellEditor.Model.t, control) => {
       Option.exists(List.last(path), ~f=e => Id.equal(e.id, id))
     );
   OutlineSidebar.view(
+    ~open_cell,
     ~jump=
       id => {
         control.jumped = Some(id);
@@ -65,7 +74,8 @@ let body = (~inject, ~toggle, ~problems, cell: CellEditor.Model.t, control) => {
   );
 };
 
-let view = (~globals: Globals.t, ~problems, ~toggle, cell, control) => {
+let view =
+    (~globals: Globals.t, ~problems, ~open_cell, ~toggle, cell, control) => {
   let inject = globals.inject_global;
   let visible =
     switch (globals.settings.outline_visible) {
@@ -132,7 +142,14 @@ let view = (~globals: Globals.t, ~problems, ~toggle, cell, control) => {
     visible
       ? [
         button,
-        body(~inject, ~toggle, ~problems, cell, Lazy.force(control)),
+        body(
+          ~open_cell,
+          ~inject,
+          ~toggle,
+          ~problems,
+          cell,
+          Lazy.force(control),
+        ),
         PanelResize.view(
           ~side=Left,
           ~minimum=144,

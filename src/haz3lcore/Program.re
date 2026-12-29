@@ -8,9 +8,15 @@ type t = {
   right: list((Id.t, Segment.t)),
 };
 let active = t => t.active;
-let cells = (~keep=_ => true, t) => {
+
+/* A move or edit puts the pieces on either side of a bare caret
+   back together. Only a selection can still span disassembled tiles. */
+let pieces = (z: Zipper.t) =>
+  List.is_empty(z.selection.content)
+    ? Zipper.zip(z) : Zipper.unselect_and_zip(z);
+let cells = (~keep=(_, _) => true, t) => {
   let copy = ((id, seg)) =>
-    keep(id)
+    keep(id, seg)
       ? Some({
           id,
           zipper: {
@@ -21,7 +27,10 @@ let cells = (~keep=_ => true, t) => {
       : None;
   let right = List.filter_map(t.right, ~f=copy);
   List.filter_map(t.left, ~f=copy)
-  @ (keep(t.active.id) ? [t.active, ...right] : right);
+  @ (
+    keep(t.active.id, Zipper.zip(t.active.zipper))
+      ? [t.active, ...right] : right
+  );
 };
 
 /* A selection can reach inside a token. Leave everything down to both
@@ -89,8 +98,10 @@ let rec common = (n, ps, qs) =>
   | _ => n
   };
 
-let divide = (~root, ~prefer=?, z) => {
-  let source = MakeTerm.semantic_source(z);
+let divide = (~root, ~prefer=?, z: Zipper.t) => {
+  let source =
+    Selection.is_buffer(z.selection)
+      ? MakeTerm.semantic_source(z) : pieces(z);
   let ((l, r), put) = outer(z);
   let start = common(0, l, source);
   let suffix = common(0, List.rev(r), List.rev(source));
@@ -142,4 +153,37 @@ let divide = (~root, ~prefer=?, z) => {
       };
     };
   cut([], 0, Outline.items(~root, source));
+};
+/* The break between two cells is supplied by their borders. Only
+   remove it when the caret and the selection are both past it. */
+let editor = (p, c) => {
+  let first =
+    switch (p.left) {
+    | [] => p.active.id
+    | [(id, _), ..._] => id
+    };
+  let ((left, right), put) = outer(c.zipper);
+  switch (left) {
+  | [br, ...rest] when !Id.equal(c.id, first) && Piece.is_linebreak(br) => (
+      put((rest, right)),
+      (
+        z => {
+          let ((l, r), put) = outer(z);
+          {
+            ...c,
+            zipper: put(([br, ...l], r)),
+          };
+        }
+      ),
+    )
+  | _ => (
+      c.zipper,
+      (
+        zipper => {
+          ...c,
+          zipper,
+        }
+      ),
+    )
+  };
 };

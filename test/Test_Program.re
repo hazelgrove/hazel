@@ -6,6 +6,12 @@ module P = Program;
 /* No extra piece is necessary to recover a whole zipper, including its
    selections, probes and partial tokens. Every piece is owned once. */
 let roundtrip = (z: Zipper.t, p) => {
+  if (!Poly.equal(P.pieces(z), Zipper.unselect_and_zip(z))) {
+    QCheck.Test.fail_reportf(
+      "a bare caret left disassembled shards in %s",
+      text(Zipper.zip(z)),
+    );
+  };
   let cs = P.cells(p);
   let pieces = List.concat_map(cs, ~f=c => Zipper.zip(c.zipper));
   let copies =
@@ -43,7 +49,8 @@ let roundtrip = (z: Zipper.t, p) => {
   };
 };
 
-/* Projecting a probed term attaches its probe to the new projector.
+/* Automatic probes can move to fresh pieces during a check, just as a
+   manual probe on a projected term follows the new projector.
    Compare fresh targets by their position and existing targets by id. */
 let probes = (old, ids, z: Zipper.t) => {
   let target = id =>
@@ -51,16 +58,21 @@ let probes = (old, ids, z: Zipper.t) => {
     | Some((i, _)) when !Id.Set.mem(old, id) => `Fresh(i)
     | _ => `Existing(id)
     };
-  let manuals =
-    List.map(z.refractors.manuals, ~f=((id, entry)) =>
-      (target(id), entry)
-    );
+  let r = z.refractors;
+  let entries = List.map(~f=((id, entry)) => (target(id), entry));
+  let by_id = map =>
+    Id.Map.keys(map)
+    |> List.map(~f=target)
+    |> List.sort(~compare=Poly.compare);
   (
-    manuals,
-    {
-      ...z.refractors,
-      manuals: [],
-    },
+    entries(r.manuals),
+    by_id(r.multis.ids),
+    by_id(r.multis.suppressed),
+    entries(Id.Map.to_alist(r.multis.ephemerals))
+    |> List.sort(~compare=Poly.compare),
+    r.sample_focus,
+    List.map(r.autoprobe_target, ~f=target),
+    Option.map(r.pending_probe_cursor, ~f=List.map(~f=target)),
   );
 };
 
@@ -69,7 +81,7 @@ let probes = (old, ids, z: Zipper.t) => {
 let observed = (old, z: Zipper.t) => {
   /* Measure the caret before converting projectors to text for the comparison. */
   let syntax = CachedSyntax.init(z);
-  let ids = Segment.ids(Zipper.zip(z));
+  let ids = Segment.IDs.all(Zipper.zip(z));
   (
     Printer.of_segment(
       ~holes="?",
@@ -162,7 +174,7 @@ let other_cell = ((members, above, below, (anchor, focus, op))) => {
     | 2 => Destruct(Local(focus == 0 ? Right : Left, ByChar))
     | _ => Destruct(Local(focus == 4 ? Left : Right, ByChar))
     };
-  let observe = observed(Id.Set.of_list(Segment.ids(source)));
+  let observe = observed(Id.Set.of_list(Segment.IDs.all(source)));
   let edit = perform(~root, action);
   let expected = edit(control);
   let actual = edit(here);
@@ -218,7 +230,7 @@ let edits = (~root) => {
           switch (run(z), run(here)) {
           | (Ok(expected), Ok(actual)) =>
             let observe =
-              observed(Id.Set.of_list(Segment.ids(Zipper.zip(z))));
+              observed(Id.Set.of_list(Segment.IDs.all(Zipper.zip(z))));
             if (!Poly.equal(observe(expected), observe(actual))) {
               QCheck.Test.fail_reportf(
                 "%s in %s, whole %s, cell %s",
@@ -250,6 +262,12 @@ let edits = (~root) => {
 let boundary = () => {
   let z = Test_Editing.parse_with_caret("let x = 1 in¦\nlet y = 2 in y");
   let p = P.divide(~root=Exp, z);
+  if (!Poly.equal(P.pieces(z), Zipper.unselect_and_zip(z))) {
+    QCheck.Test.fail_reportf(
+      "a bare caret left disassembled shards in %s",
+      text(Zipper.zip(z)),
+    );
+  };
   let cs = P.cells(p);
   Alcotest.(check(int))("three cells", 3, List.length(cs));
   let second = List.nth_exn(cs, 1).id;
@@ -311,7 +329,7 @@ let folded_probe = () => {
   let fold = perform(~root=Exp, Project(SetIndicated(Specific(Fold))));
   let whole = fold(z);
   let cell = fold(Option.value_exn(P.place(p, P.active(p))));
-  let observe = observed(Id.Set.of_list(Segment.ids(Zipper.zip(z))));
+  let observe = observed(Id.Set.of_list(Segment.IDs.all(Zipper.zip(z))));
   Alcotest.(check(bool))(
     "probe at same site",
     true,

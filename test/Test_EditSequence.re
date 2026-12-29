@@ -71,6 +71,29 @@ let check_caret = (z: Zipper.t) => {
   };
 };
 
+/* A strict step leaves a refused action visible to its caller. */
+let update = (m: History.Model.t, action: Page.Update.t) =>
+  History.Update.update(
+    ~import_log=_ => (),
+    ~get_log_and=_ => (),
+    ~schedule_action=_ => (),
+    action,
+    m,
+  );
+
+let finish = (u: Updated.t(History.Model.t)) =>
+  if (u.recalculate) {
+    CodeWithStatics.StaticsDebounce.force_on_next := true;
+    History.Update.calculate(
+      ~schedule_action=_ => (),
+      ~is_edited=u.is_edit,
+      ~dynamics=false,
+      u.model,
+    );
+  } else {
+    u.model;
+  };
+
 let step = (clipboard, m: History.Model.t, key) => {
   let paste = text =>
     Action.Paste(Parser.prepare_clipboard(zipper(m), text));
@@ -88,26 +111,10 @@ let step = (clipboard, m: History.Model.t, key) => {
     | Edit(a) => active(a)
     };
   let after =
-    switch (
-      History.Update.update(
-        ~import_log=_ => (),
-        ~get_log_and=_ => (),
-        ~schedule_action=_ => (),
-        action,
-        m,
-      )
-    ) {
+    switch (update(m, action)) {
     /* The UI's two ways of declining an action (e.g. no undo left). */
     | exception (Action.Failure.Exception(_) | Updated.InvalidAction) => m
-    | u when u.recalculate =>
-      CodeWithStatics.StaticsDebounce.force_on_next := true;
-      History.Update.calculate(
-        ~schedule_action=_ => (),
-        ~is_edited=u.is_edit,
-        ~dynamics=false,
-        u.model,
-      );
-    | u => u.model
+    | u => finish(u)
     };
   check_caret(zipper(after));
   after;

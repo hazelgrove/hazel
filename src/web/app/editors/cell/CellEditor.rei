@@ -69,6 +69,7 @@ module View: {
       ~locked: bool=?,
       ~lines: bool,
       ~cull: bool=?,
+      ~stack_key: CodeEditable.Update.t => Ui_effect.t(unit)=?,
       ~scroll_code: bool=?,
       Model.t
     ) =>
