@@ -771,7 +771,8 @@ let setup_focus_bar_scroll_compensation = {
       switch (current^, height^) {
       | (Some(bar), None) => measure(bar)
       | (Some(_), Some(_))
-      | (None, _) => (() => ())
+      | (None, Some(_))
+      | (None, None) => (() => ())
       }
     );
   () => {
