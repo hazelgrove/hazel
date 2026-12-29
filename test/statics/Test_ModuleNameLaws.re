@@ -96,9 +96,9 @@ let ground = d => d.int_ ? "Int" : "Bool";
 let opposite = d => d.int_ ? "Bool" : "Int";
 let witness = d => d.int_ ? "1" : "true";
 
-/* Projection from a type (tuple or signature) changes to ".." when
-   the readers and printer switch. Value tuple projection always uses ".". */
-let type_dot = ".";
+/* Project from a tuple type or a signature with "..". A module
+   path in a type and a field selection on a value both use ".". */
+let type_dot = "..";
 let leaf = d => {
   let t = ground(d);
   let applied = "T(" ++ t ++ ")";
@@ -1033,11 +1033,9 @@ let tuple_receivers = d => {
   let ordinary =
     fmt("%slet p:Shape=(key=%s,extra=true) in p.key", prefix, witness(d));
   expect(ordinary, "value projection", witness(d), value(clean(ordinary)));
-  if (!String.equal(type_dot, ".")) {
-    marked(at("."), "suggest .. for the tuple", text =>
-      String.is_substring(text, ~substring=type_dot)
-    );
-  };
+  marked(at("."), "suggest .. for the tuple", text =>
+    String.is_substring(text, ~substring=type_dot)
+  );
 };
 
 /* A signature is a type. Each .. step opens its concrete prefix,
@@ -1897,18 +1895,14 @@ let visible =
       steps_at_view,
     ),
   ]
-  @ (
-    String.equal(type_dot, ".")
-      ? []
-      : [
-        law(
-          ~paths=false,
-          ~more=[("sibling namespaces", d => d.shadow)],
-          "each dot chooses its own namespace",
-          dots,
-        ),
-      ]
-  );
+  @ [
+    law(
+      ~paths=false,
+      ~more=[("sibling namespaces", d => d.shadow)],
+      "each dot chooses its own namespace",
+      dots,
+    ),
+  ];
 
 let entries = [
   law(
