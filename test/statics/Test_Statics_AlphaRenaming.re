@@ -149,6 +149,11 @@ module Print = {
       )
     | Signature(t) =>
       Sig([
+        SigItemType(VarTPat("Entry"), ArrayType(TypVar("More"))),
+        SigItemType(
+          VarTPat("More"),
+          ArrowType(TypVar("Element"), TypVar("Entry")),
+        ),
         SigItemType(VarTPat("Element"), typ(side, t)),
         SigItemLet(AscPat(VarPat("p"), TypVar("Element"))),
         SigItemModule(
@@ -652,11 +657,32 @@ and sum = (~closed, counter, scope, fuel, rs): typ => {
   );
 };
 
-/* An alias's definition in [scope], a sum one time in three. */
-let definition = (~closed, counter, scope, fuel, rs): typ =>
-  Gen.int_bound(2, rs) == 0
-    ? sum(~closed, counter, scope, fuel, rs)
-    : typ(~closed, counter, scope, fuel, rs);
+/* The alias itself is in [scope]. If a use of it alone would read
+   as a re-export on either side, put the use under a type former so
+   it remains a use of this binder. A re-export has to be drawn in
+   the outer scope instead. */
+let definition = (~head, ~params=[], ~closed, counter, scope, fuel, rs): typ => {
+  let t =
+    Gen.int_bound(2, rs) == 0
+      ? sum(~closed, counter, scope, fuel, rs)
+      : typ(~closed, counter, scope, fuel, rs);
+  let reexports = side => {
+    let matches = (name, ty: typ) =>
+      switch (ty) {
+      | Var(x) => String.equal(on(side, name), on(side, x))
+      | _ => false
+      };
+    switch (params, t) {
+    | ([], _) => matches(head, t)
+    | (_, TypParamAp(fn, args)) =>
+      matches(head, fn)
+      && List.length(params) == List.length(args)
+      && List.for_all2_exn(params, args, ~f=matches)
+    | _ => false
+    };
+  };
+  reexports(Left) || reexports(Right) ? Arrow(t, Int) : t;
+};
 
 /* An expression in [scope], a function only if [fn]. A binding's body
    continues it, so it is not shrunk as a part is: chains of bindings are
@@ -669,7 +695,7 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
   let body = (scope, rs) => exp(~closed, counter, scope, fuel - 1, rs);
   /* [scope] under [bs], newest first. */
   let under = (bs: list(bound)) => bs @ scope;
-  let reference = rs =>
+  let var = rs =>
     Option.map(reference(Value(None), scope, rs), ~f=x => Var(x));
   let path = rs =>
     Option.map(
@@ -694,7 +720,7 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
       | t => Asc(Ctr(c), t)
       }
     );
-  let vars = [reference, reference, path, ctr, ...closed ? [] : [free]];
+  let vars = [var, var, path, ctr, ...closed ? [] : [free]];
   let ascribe = some(rs => Asc(sub(~fn, rs), typ(rs)));
   let if_ = some(rs => If(sub(rs), sub(rs), sub(rs)));
   let ap = some(rs => Ap(sub(rs), sub(rs)));
@@ -721,7 +747,16 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
       let ps = binders(counter, Type([]), Gen.int_bound(2, rs), rs);
       let pns = List.map(ps, ~f=b => b.names);
       let scope_def = under(List.rev(ps) @ [a]);
-      let t = definition(~closed, counter, scope_def, fuel / 2, rs);
+      let t =
+        definition(
+          ~head=a.names,
+          ~params=pns,
+          ~closed,
+          counter,
+          scope_def,
+          fuel / 2,
+          rs,
+        );
       let cs = ctrs_of(scope_def, t);
       let a = {
         ...a,
@@ -729,6 +764,18 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
       };
       Alias(a.names, pns, t, body(under(ctr_binders(cs) @ [a]), rs));
     });
+  let reexport = rs =>
+    Option.map(
+      reference(Type([]), scope, rs),
+      ~f=names => {
+        let def: typ = Var(names);
+        let a = {
+          names,
+          sort: Type(ctrs_of(scope, def)),
+        };
+        Alias(names, [], def, body(under([a]), rs));
+      },
+    );
   let let_ =
     some(rs => {
       let (x, t) = (binder(counter, Value(None), rs), typ(rs));
@@ -780,7 +827,7 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
     fuel <= 1
       ? [some(leaf), ...vars]
       : [
-          reference,
+          var,
           path,
           ctr,
           tagged,
@@ -790,6 +837,7 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
           ap,
           typ_ap,
           alias,
+          reexport,
           alias,
           let_,
           let_,
@@ -799,20 +847,45 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
     ~leaf,
   );
 }
-/* A module's items, each in the scope of the ones before it, and the
-   labels they declare. */
+/* Pick the type labels before drawing definitions. A label cannot
+   capture an outer reference on just one side of the renaming. */
 and items = (~closed, counter, scope, fuel, rs): (list(item), members) => {
   let typ = scope => typ(~closed, counter, scope, fuel, rs);
-  let rec go = (n, scope, done_, ms) =>
-    if (n == 0) {
-      (List.rev(done_), ms);
-    } else {
+  let plan =
+    List.init(1 + Gen.int_bound(2, rs), ~f=_ =>
+      switch (Gen.int_bound(fuel > 2 ? 2 : 1, rs)) {
+      | 0 => `Type(Gen.oneof_list(types, rs))
+      | 1 => `Value
+      | _ => `Module
+      }
+    );
+  let forward =
+    List.filter_map(
+      plan,
+      ~f=
+        fun
+        | `Type(l) => Some(label(Type([]), l))
+        | `Value
+        | `Module => None,
+    );
+  let rec go = (plan, scope, done_, ms) =>
+    switch (plan) {
+    | [] => (List.rev(done_), ms)
+    | [kind, ...rest] =>
       let (item, bs, ms) =
-        switch (Gen.int_bound(fuel > 2 ? 2 : 1, rs)) {
-        | 0 =>
-          let l = Gen.oneof_list(types, rs);
-          let scope_def = [label(Type([]), l), ...scope];
-          let t = definition(~closed, counter, scope_def, fuel, rs);
+        switch (kind) {
+        | `Type(l) =>
+          let head = label(Type([]), l);
+          let scope_def = [head, ...forward @ scope];
+          let t =
+            definition(
+              ~head=head.names,
+              ~closed,
+              counter,
+              scope_def,
+              fuel,
+              rs,
+            );
           let cs = ctrs_of(scope_def, t);
           (
             TypeItem(l, t),
@@ -822,7 +895,7 @@ and items = (~closed, counter, scope, fuel, rs): (list(item), members) => {
               types: [(l, cs), ...ms.types],
             },
           );
-        | 1 =>
+        | `Value =>
           let l = Gen.oneof_list(value_labels, rs);
           let t = typ(scope);
           let d = exp(~closed, counter, scope, fuel, ~fn=false, rs);
@@ -834,7 +907,7 @@ and items = (~closed, counter, scope, fuel, rs): (list(item), members) => {
               values: [l, ...ms.values],
             },
           );
-        | _ =>
+        | `Module =>
           let l = Gen.oneof_list(module_labels, rs);
           let (inner, inner_ms) =
             items(~closed, counter, scope, fuel / 2, rs);
@@ -847,14 +920,32 @@ and items = (~closed, counter, scope, fuel, rs): (list(item), members) => {
             },
           );
         };
-      go(n - 1, bs @ scope, [item, ...done_], ms);
+      go(rest, bs @ scope, [item, ...done_], ms);
     };
+  /* Pair fresh labels so the drawn body can name either type. One
+     definition can use a binder renamed around this group. */
+  let group = Gen.int_bound(3, rs) == 0;
+  let pair = ["Entry", "More"];
+  let types = group ? List.map(pair, ~f=name => label(Type([]), name)) : [];
+  let items =
+    group
+      ? [
+        TypeItem(
+          "More",
+          Arrow(
+            typ(forward @ scope),
+            Var(label(Type([]), "Entry").names),
+          ),
+        ),
+        TypeItem("Entry", Arrow(Int, Var(label(Type([]), "More").names))),
+      ]
+      : [];
   go(
-    1 + Gen.int_bound(2, rs),
-    scope,
-    [],
+    plan,
+    types @ scope,
+    items,
     {
-      types: [],
+      types: group ? List.map(pair, ~f=name => (name, [])) : [],
       values: [],
       modules: [],
     },
