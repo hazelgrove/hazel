@@ -277,10 +277,15 @@ let tests = (
       "let x : (l = Option(Int, Int), m = Int)..l = Some(1) in case x | Some(n) => n | None => 0 end",
     ),
     /* Many labels, but an end to them. */
-    without_errors(
-      "a value of a chain of recursive types",
+    one_error(
+      "a value of a chain of recursive types has its own label",
       finite_chain(~depth=40)
       ++ "fun (v : R40) -> let w : (a = R40) = v in w.a",
+    ),
+    without_errors(
+      "a value of a chain of recursive types in an explicit field",
+      finite_chain(~depth=40)
+      ++ "fun (v : R40) -> let w : (a = R40) = (a=v) in w.a",
     ),
     evaluates_to(
       "a value lifted into each of a chain of recursive types",
