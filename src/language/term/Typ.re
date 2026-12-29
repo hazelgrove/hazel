@@ -4569,10 +4569,12 @@ and normalize =
   | Poly(_)
   | TypAbs(_) =>
     incr(forms.steps);
-    incr(TypWalk.work);
-    forms.steps^ < steps_to_keep
-      ? normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty)
-      : normalize_kept(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
+    if (forms.steps^ < steps_to_keep) {
+      incr(TypWalk.work);
+      normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
+    } else {
+      normalize_kept(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
+    };
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -4588,6 +4590,7 @@ and normalize =
 /* The normal form of [ty], or what the limit leaves of it, found once. */
 and normalize_kept =
     (~rec_counter, ~expand, ~apply, ~forms, ctx: Ctx.t, ty: t): t => {
+  incr(TypWalk.work);
   let table = TypWalk.table_for([ty], apply ? forms.reduced : forms.kept);
   let cut_table = () =>
     TypWalk.table_for([ty], apply ? forms.cut_reduced : forms.cut_kept);

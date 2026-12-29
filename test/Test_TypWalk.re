@@ -116,7 +116,7 @@ let at_once = (~count: ref(int), ~n: int, ~growth=5, name, f: int => unit) =>
           twice,
         ),
         true,
-        twice <= growth * max(once, 1),
+        once > 0 && twice <= growth * once,
       );
     },
   );
