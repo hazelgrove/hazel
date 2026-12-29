@@ -722,6 +722,15 @@ test('a missed minimum fails the whole law and names its range', runner, () => {
   assert.equal(runLaw(1, '5', ['test', '^Laws$', '3']).status, 0);
 });
 
+test('a maximum that is exceeded fails the whole law', runner, () => {
+  for (const shards of [1, 2]) {
+    const { status, stdout, stderr } = runLaw(shards, 'at most 4');
+    assert.equal(status, 1);
+    assert.match(stdout + stderr, /7 of 15 even, expected at most 4 in 10/);
+    assert.equal(runLaw(shards, 'at most 5').status, 0);
+  }
+});
+
 test('a failed part runs again alone at the original suite index', runner, () => {
   const failed = runLaw(1, 'break', [], { HAZEL_TEST_SHARD: '3/4' });
   assert.equal(failed.status, 1);

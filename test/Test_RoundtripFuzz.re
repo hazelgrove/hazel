@@ -1323,20 +1323,28 @@ module Promise = {
 };
 
 /* What the laws below do not ask, and how often. Each is known to fail: see
-   `known_to_fail`. */
+   `known_to_fail`. Each has a maximum, well above what is seen: of 150 programs
+   about 32 are printed only with their own parentheses, and up to 6 are excused
+   for one of the others. */
 module Excused = {
   let called =
     QuickAndSlow.aim(
+      ~maximum=15,
       "prints excused for a ( after a missing operator reads as a call",
     );
   let labeled =
     QuickAndSlow.aim(
+      ~maximum=15,
       "prints excused for added parentheses before a label's =",
     );
   let spaced =
-    QuickAndSlow.aim("exact prints excused for lacking a sum entry's space");
+    QuickAndSlow.aim(
+      ~maximum=15,
+      "exact prints excused for lacking a sum entry's space",
+    );
   let ungrouped =
     QuickAndSlow.aim(
+      ~maximum=60,
       "printed only with their own parentheses, for what is no type in a type",
     );
   let aims = [called, labeled, spaced, ungrouped];
@@ -1935,7 +1943,8 @@ module Unfinished = {
   let law = (name, ~quick, ~count, programs) => {
     let compared = QuickAndSlow.aim(~minimum=count / 4, "compared");
     let left_out = two_forms_lacking();
-    let signature = QuickAndSlow.aim("excused for a signature");
+    let signature =
+      QuickAndSlow.aim(~maximum=1 + count / 100, "excused for a signature");
     QuickAndSlow.law(
       ~fixed=true,
       ~quick,

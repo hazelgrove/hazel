@@ -294,9 +294,17 @@ let reads_back_law = (~quick, ~count, ~modules=true, name, moment) => {
       "read by all three",
     );
   let regrouped =
-    QuickAndSlow.aim("readings excused for a quotation's grouping");
-  let types = QuickAndSlow.aim("readings excused for an ill-typed type");
-  let units = QuickAndSlow.aim("not typed for a folded ()");
+    QuickAndSlow.aim(
+      ~maximum=count / 20,
+      "readings excused for a quotation's grouping",
+    );
+  let types =
+    QuickAndSlow.aim(
+      ~maximum=count * 3 / 20,
+      "readings excused for an ill-typed type",
+    );
+  let units =
+    QuickAndSlow.aim(~maximum=count / 20, "not typed for a folded ()");
   shown_law(
     ~quick,
     ~count,

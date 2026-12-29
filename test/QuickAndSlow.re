@@ -24,13 +24,16 @@ let is_quick_run =
 type aim = {
   what: string,
   minimum: int,
+  maximum: option(int),
   mutable reached: int,
 };
-/* A minimum is for [count] cases. Some counts, such as how often evaluation
-   ran out of steps, are only for information. */
-let aim = (~minimum=0, what) => {
+/* A minimum is for [count] cases, and so is a maximum, which keeps what a law
+   excuses from growing unnoticed. Some counts, such as how often evaluation ran
+   out of steps, are only for information. */
+let aim = (~minimum=0, ~maximum=?, what) => {
   what,
   minimum,
+  maximum,
   reached: 0,
 };
 let reach = aim => aim.reached = aim.reached + 1;
@@ -98,22 +101,35 @@ let check = ({ count, parts, ran, tried, failed, aims, rerun, _ }) =>
   if (ran == parts && !failed) {
     /* Products of two counts can exceed a js_of_ocaml int. */
     let product = (a, b) => Float.(of_int(a) *. of_int(b));
-    List.iter(aims, ~f=({ what, reached, minimum }) =>
-      if (Float.(product(reached, count) < product(minimum, tried))) {
-        raise(
-          Missed_aim(
-            rerun,
-            Printf.sprintf(
-              "%d of %d %s, expected at least %d in %d",
-              reached,
-              tried,
-              what,
-              minimum,
-              count,
-            ),
+    let missed = ({ what, reached, _ }, expected, bound) =>
+      raise(
+        Missed_aim(
+          rerun,
+          Printf.sprintf(
+            "%d of %d %s, expected at %s %d in %d",
+            reached,
+            tried,
+            what,
+            expected,
+            bound,
+            count,
           ),
-        );
-      }
+        ),
+      );
+    List.iter(
+      aims,
+      ~f=({ reached, minimum, maximum, _ } as aim) => {
+        if (Float.(product(reached, count) < product(minimum, tried))) {
+          missed(aim, "least", minimum);
+        };
+        switch (maximum) {
+        | Some(maximum)
+            when Float.(product(reached, count) > product(maximum, tried)) =>
+          missed(aim, "most", maximum)
+        | Some(_)
+        | None => ()
+        };
+      },
     );
   };
 

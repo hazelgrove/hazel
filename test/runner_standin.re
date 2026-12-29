@@ -14,10 +14,10 @@ let cases = [
   ),
 ];
 
-let law = mode => {
+let law = (~maximum=?, mode) => {
   let minimum = Option.value(Int.of_string_opt(mode), ~default=0);
   let accepted = QuickAndSlow.aim("accepted");
-  let even = QuickAndSlow.aim(~minimum, "even");
+  let even = QuickAndSlow.aim(~minimum, ~maximum?, "even");
   QuickAndSlow.law(
     ~quick=2,
     ~count=10,
@@ -79,6 +79,8 @@ let suites =
   switch (Stdlib.Sys.getenv_opt("STANDIN_LAW")) {
   | None => cases
   | Some("twice") => [("Laws", two_laws())]
+  | Some("at most 4") => [("Laws", law(~maximum=4, "0"))]
+  | Some("at most 5") => [("Laws", law(~maximum=5, "0"))]
   | Some("fixed") => [("Laws", fixed_law())]
   | Some(mode) => [("Laws", law(mode))]
   };

@@ -527,7 +527,7 @@ let random_texts = {
   let loads = QuickAndSlow.aim(~minimum=7000, "load fast");
   let not_landed = QuickAndSlow.aim("parse, and are left to the editor");
   let gives_up = QuickAndSlow.aim("are left to the editor by the grammar");
-  let excused = QuickAndSlow.aim("excused from a property");
+  let excused = QuickAndSlow.aim(~maximum=600, "excused from a property");
   QuickAndSlow.law(
     ~quick=10,
     ~count=20000,

@@ -1014,8 +1014,9 @@ module Law = {
   let kept_tests = (~in_place, name) => {
     let count = 1500;
     let compared = QuickAndSlow.aim(~minimum=count / 3, "compared");
-    let excused = QuickAndSlow.aim("excused, with the same text");
-    let lost = QuickAndSlow.aim("excused, with another text");
+    let excused =
+      QuickAndSlow.aim(~maximum=20, "excused, with the same text");
+    let lost = QuickAndSlow.aim(~maximum=10, "excused, with another text");
     let with_call = QuickAndSlow.aim(~minimum=150, "with a call in a hole");
     let left_out = lacks_two();
     QuickAndSlow.law(
