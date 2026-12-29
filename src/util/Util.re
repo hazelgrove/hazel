@@ -19,6 +19,7 @@ module TimeUtil = TimeUtil;
 module WebUtil = WebUtil;
 module JsUtil = JsUtil;
 module FloatingElement = FloatingElement;
+module AfterLayout = AfterLayout;
 module SampleAnchor = SampleAnchor;
 module Menu = Menu;
 module OpenMenu = OpenMenu;

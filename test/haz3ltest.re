@@ -106,6 +106,8 @@ let suites =
     @ Test_Indentation.tests
     /* Pending #3548: [Test_ModuleCompletion.tests] */
     /* Pending #3559: [Test_IncrementalSyntax.tests] */
+    @ [Test_AfterLayout.tests]
+    /* Pending #3560: AfterLayout client tests & Test_CaretReveal */
     @ Test_DynamicTypInfer.tests
     @ Test_CanonicalCompletion.tests
     @ Test_CompletionScoreboard.tests
