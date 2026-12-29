@@ -456,6 +456,24 @@ let check_result = (~use=Fn.id, src) => {
 
 let client = (what, text) => "module Q = (" ++ text ++ ") in " ++ what;
 let examples = [
+  test_case("An implicit parameter after a module keyword", `Quick, () =>
+    check_result(
+      ~use=client("Q.F@<Bool>(true)"),
+      "let g = fun (x : a) -> x in { module F = g }",
+    )
+  ),
+  test_case("An unfinished module name in an elaborated binding", `Quick, () =>
+    List.iter(
+      [
+        "{ module ^_^ = x; module y = `y`; module ? = ?; module ? = x; let 6 = undefined; _ }",
+        "{ module ? = ? }",
+        "{ module ^_^ = 1 }",
+        "module ? = ? in 0",
+      ],
+      ~f=src =>
+      ignore(reads_back(~well_typed=false, shown_with(), elaborated(src)))
+    )
+  ),
   test_case("A recursive signature projects a type with two dots", `Quick, () =>
     List.iter(["Self.T", "Self.Self.T"], ~f=path =>
       check_result(
