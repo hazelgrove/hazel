@@ -393,6 +393,8 @@ let glide = () => {
     (_, _, caret) => {
       let from = () => Js.to_string(Js.Unsafe.get(caret, "from"));
       Web.Animation.request([Web.Animation.Actions.move("caret")]);
+      /* Two requests for the same caret in a single update batch. */
+      Web.Animation.request([Web.Animation.Actions.move("caret")]);
       Js.Unsafe.set(
         Js.Unsafe.get(caret, "style"),
         "top",

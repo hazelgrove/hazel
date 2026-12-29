@@ -218,6 +218,7 @@ let make_box: Js.Unsafe.any =
       }});
       const editor=element("E",{left:20,top:10,right:500});
       const offside=element('O',{right,bottom});
+      const content=element("C",{right:650,bottom:65});
       const stripe=element('S',{left:30,right:500,bottom:80});
       box.style={
         getPropertyValue: k => box.props[k] || '',
@@ -227,6 +228,8 @@ let make_box: Js.Unsafe.any =
       box.querySelector = s => s.includes('code-editor')? editor : (box.present?stripe:null);
       box.querySelectorAll = s => {
         const el = s==='.offside-wrapper'?offside:s==='.below-wrapper'?stripe:null;
+        if (box.live && s.includes(".below-wrapper > .live-offside > *"))
+          return {length:1,item:()=>content};
         return {length:box.present && el?1:0, item:()=>el};
       };
       return box;
@@ -320,6 +323,16 @@ let box_size = () => {
       };
       once(a);
       once(b);
+      Js.Unsafe.set(a, "live", Js._true);
+      Web.ScrollWidth.fit_code_boxes();
+      layout();
+      check(
+        string,
+        "live drawer content extends past the stripe",
+        "630.00px",
+        prop(a, "displays-width"),
+      );
+      Js.Unsafe.set(a, "live", Js._false);
       Js.Unsafe.set(a, "present", Js._false);
       Js.Unsafe.set(b, "log", Js.string(""));
       Web.ScrollWidth.fit_code_boxes();
@@ -435,6 +448,15 @@ let probes = () => {
       layout(~resized, ());
       check(int, "scheduled and observed once", 1, reads());
       check(string, "one row", "70.0px", left());
+      Web.ProbeStagger.update(
+        ~font_metrics=
+          Web.FontMetrics.{
+            row_height: 25.,
+            col_width: 12.,
+          },
+      );
+      layout();
+      check(string, "same box, wider columns", "84.0px", left());
       update_probes();
       layout();
       check(int, "cached", 1, reads());
@@ -492,7 +514,7 @@ let overlapping = () => {
         getAttribute:k => k==='data-row'?String(row):'0',
         getBoundingClientRect() {return {width:40,height:this.height}}
       }));
-      return {displays, getAttribute:()=> '5,5,5',
+      return {displays, ends:'5,5,5', getAttribute(){return this.ends},
         getElementsByClassName:()=>({length:displays.length, item:i=>displays[i]})};
     })|},
     );
@@ -552,6 +574,17 @@ let overlapping = () => {
       boundary(44.01, three);
       boundary(24., ["90.0px", "90.0px", "90.0px"]);
       boundary(24.01, two);
+      /* The top display clears a long line. There is room on the
+         shorter second line to its left. */
+      Js.Unsafe.set(container, "ends", Js.string("30,5,5"));
+      update_probes();
+      layout();
+      check(
+        list(string),
+        "use the gap before the upper display",
+        ["90.0px", "90.0px", "340.0px"],
+        positions(),
+      );
       live := false;
       List.iter(els, ~f=el => Js.Unsafe.set(el, "isConnected", Js._false));
       update_probes();
@@ -1019,15 +1052,14 @@ let tests = (
     test_case("first reports are per element", `Quick, initial_reports),
     test_case("an exception stays with its client", `Quick, failures),
     test_case("code boxes own their measurements", `Quick, box_size),
-    test_case(
-      "follow the placed sample before painting its menu",
-      `Quick,
-      () => sample_step(),
+    test_case("follow the placed sample before painting its menu", `Quick, () =>
+      sample_step()
     ),
     test_case(
       "reserve the final width after removal and return before paint",
       `Quick,
-      () => sample_step(~remount=true, ()),
+      () =>
+      sample_step(~remount=true, ())
     ),
     test_case("overlapping probes", `Quick, overlapping),
     test_case(
