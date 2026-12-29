@@ -619,27 +619,47 @@ let shrink = (keys, yield) => {
   let pasted = (key, give) =>
     switch (key) {
     | Edit(Paste(s)) =>
-      deletions(Token.to_list(s), cs =>
-        give(Edit(Paste(String.concat(cs))))
-      )
+      let lines = String.split(s, ~on='\n');
+      if (List.length(lines) > 1) {
+        deletions(lines, ls =>
+          give(Edit(Paste(String.concat(~sep="\n", ls))))
+        );
+      };
+      if (String.length(s) <= 200) {
+        deletions(Token.to_list(s), cs =>
+          give(Edit(Paste(String.concat(cs))))
+        );
+      };
     | _ => ()
     };
   QCheck.Shrink.list_elems(pasted, keys, yield);
 };
 
-let rec shorten = ((where, keys, _) as fault) => {
-  let same = smaller =>
-    check(~attempt=() => (), smaller)
-    |> Option.filter(~f=((line, _, _)) => String.equal(where, line));
-  switch (
-    shrink(keys)
-    |> QCheck.Iter.map(same)
-    |> QCheck.Iter.find(Option.is_some)
-    |> Option.join
-  ) {
-  | None => fault
-  | Some(found) => shorten(found)
-  };
+let shorten = fault => {
+  let remaining = ref(60);
+  let rec go = ((where, keys, _) as fault) =>
+    if (remaining^ <= 0) {
+      fault;
+    } else {
+      let same = smaller =>
+        if (remaining^ <= 0) {
+          None;
+        } else {
+          remaining := remaining^ - 1;
+          check(~attempt=() => (), smaller)
+          |> Option.filter(~f=((line, _, _)) => String.equal(where, line));
+        };
+      switch (
+        shrink(keys)
+        |> QCheck.Iter.map(same)
+        |> QCheck.Iter.find(Option.is_some)
+        |> Option.join
+      ) {
+      | None => fault
+      | Some(found) => go(found)
+      };
+    };
+  go(fault);
 };
 
 /* Applying a sequence of editor actions, evaluating, and rendering the page
