@@ -61,17 +61,51 @@ let bind_name = (~renames=?, avoid, env_acc, x) => {
   };
 };
 
+/* A signature member cannot be renamed. A fresh binder must avoid
+   the member labels above its type paths. When a supplied root would
+   itself be captured, give it a second name outside the signature.
+   Moving the selection f(m).T out would lose f if f is a sibling. */
+let names = exp => {
+  let fixed = ref([]);
+  let paths = ref([]);
+  let free =
+    Exp.free_vars_with_paths(
+      exp,
+      ~path=(members, root) => {
+        fixed := members @ fixed^;
+        Option.iter(root, ~f=x => paths := [(x, members), ...paths^]);
+      },
+    );
+  (free, fixed^ @ free, paths^);
+};
+
 let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
-  let free = Exp.free_vars(exp);
-  go(free, prepare(env, free), exp);
+  let (free, avoid, paths) = names(exp);
+  let rec protect = (env: Environment.t(Exp.t), paths) =>
+    switch (paths) {
+    | [] => go(avoid, env, exp)
+    | [(x, members), ...rest] =>
+      switch (Environment.lookup(env, x)) {
+      | Some({ term: Var(y), _ })
+          when List.mem(members, y, ~equal=String.equal) =>
+        let (env, fresh) = bind_name(avoid, env, x);
+        IdTagged.FreshGrammar.(
+          Exp.module_exp(MPat.var(fresh), Exp.var(y), protect(env, rest))
+        );
+      | _ => protect(env, rest)
+      }
+    };
+  protect(prepare(env, free), paths);
 }
 
 /* As [in_exp], on the items of a module: the items after a binding that
    its value is substituted into. */
 and in_mod_items =
     (env: Environment.t(Exp.t), items: list(Mod.t)): list(Mod.t) => {
-  let free = Exp.free_vars(Module(items) |> Exp.fresh);
-  go_mod_items(free, prepare(env, free), items);
+  /* Already evaluated bindings here. Only a pending item's own
+     binder may need a fresh name. */
+  let (free, avoid, _) = names(Module(items) |> Exp.fresh);
+  go_mod_items(avoid, prepare(env, free), items);
 }
 
 /* `env` ready for `go` on an expression whose free names are `free`: each

@@ -63,6 +63,48 @@ let tests = (
       "fun m'' -> ((true:m'.T), m)",
     ),
     test_case(
+      "a path inserted below a signature member stays free",
+      `Quick,
+      () => {
+        let parse = Test_Evaluator_Prelude.parse_exp;
+        let n = parse("n");
+        let check_outer = source =>
+          List.iter(
+            [n, Language.Exp.fresh(Closure(Environment.empty, n))],
+            ~f=definition => {
+              let env = Environment.of_bindings([("m", definition)]);
+              let taken = Substitution.in_exp(env, parse(source));
+              check(
+                list(string),
+                Test_Menhir.print_exp(taken),
+                ["n"],
+                Language.Exp.free_vars(taken),
+              );
+            },
+          );
+        List.iter(
+          [
+            "let v:{module n:{type T=Int};let x:m.T;let y:n.T} = ? in v.y",
+            "let v:{let n:Int;module P:{let x:m.T}} = ? in v.P.x",
+            "let v:{module f:{} -> {type T=Int};module n:{};let x:f(m).T;let y:f(n).T} = ? in v.y",
+          ],
+          ~f=check_outer,
+        );
+      },
+    ),
+    named_case(
+      "the new name is outside the signature, the call to its sibling stays inside",
+      [("m", "n")],
+      "fun (v:{module f:{} -> {type T=Int};module n:{};module m':{};let x:f(m).T;let y:f(n).T}) -> v.x",
+      "module m''=n in fun (v:{module f:{} -> {type T=Int};module n:{};module m':{};let x:f(m'').T;let y:f(n).T}) -> v.x",
+    ),
+    named_case(
+      "an internal renaming skips a public signature label",
+      [("y", "m")],
+      "fun m -> (y, (?:{module m':{};let x:m.T}))",
+      "fun m'' -> (m, (?:{module m':{};let x:m''.T}))",
+    ),
+    test_case(
       "a signature member scopes over an expression in a later hole",
       `Quick,
       () => {
