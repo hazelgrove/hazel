@@ -27,7 +27,7 @@ let tests = [
       roundtrip(~name="token selected at EOF, focus right", "1 + §2¦"),
       roundtrip(~name="char selected at EOF", "ab¦c§"),
       roundtrip(~name="anchor inside the only token", "ab§c¦"),
-      roundtrip(~name="focus inside a delimiter", "§t¦heorem t = true in 1"),
+      roundtrip(~name="focus inside a delimiter", "§t¦est a end"),
       roundtrip(~name="selection mid-buffer", "1 ¦+§ 2"),
       roundtrip(~name="selection at buffer start", "¦1§ + 2"),
       roundtrip(~name="whole buffer selected", "§1 + 2¦"),
