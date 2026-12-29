@@ -1319,6 +1319,14 @@ body.sample-resizing * {
   min-width: calc(100% + 2em);
 }
 
+/* Report only the drawer's height. Fitting its title to the pane can
+   change its width inside the same layout pass. */
+.below-wrapper .drawer-height {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0;
+}
+
 /* each step is its code's rows and nothing more, so the drawer's
    reserved rows (ProbeSteps.rows, Theorems.drawers) fit the stepper */
 .below-wrapper :is(.steps-drawer, .proof-drawer) .stepper {

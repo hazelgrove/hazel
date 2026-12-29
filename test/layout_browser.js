@@ -41,7 +41,7 @@ function audit() {
       super((entries, self) => {
         if (entries.some(e => e.target === document.documentElement)) layout.owner = id;
         layout.calls.push([frame, id]);
-        for (const e of entries) if (e.target.matches(".steps-drawer")) {
+        for (const e of entries) if (e.target.matches(".steps-drawer, .steps-drawer > .drawer-height")) {
           stepsMeasured.push(e.borderBoxSize[0].blockSize);
         }
         measuring = id;
@@ -645,6 +645,7 @@ async function resizeDrawers({page, scrolls}) {
   const step = page.locator(".steps-drawer .step-output").first();
   await step.waitFor();
   scrolls.stepHeight = await withWidths(page, step, "step");
+  await refit(page, page.locator(".steps-drawer").first());
   await page.locator(".steps-bar-close").first().click();
   await settle(page);
   await scratch(page, "theorem a = 11 + 22 + 33 + 44 == 110 in\n1", "theorem");
@@ -677,6 +678,24 @@ async function resizeDrawers({page, scrolls}) {
   scrolls.proof = paints[0];
 }
 
+// Fitting a drawer's controls to a new pane must not cause a second page pass.
+async function refit(page, drawer) {
+  const {width, height} = page.viewportSize();
+  const start = await page.evaluate(() => layout.calls.length);
+  for (const w of [width - 160, width]) {
+    await page.setViewportSize({width: w, height});
+    await settle(page);
+    const edge = await drawer.evaluate(el =>
+      el.querySelector(".steps-bar-controls").getBoundingClientRect().right -
+      el.closest(".code-scroll").getBoundingClientRect().right);
+    near(edge, 0, "drawer controls at the new edge");
+  }
+  const passes = await page.evaluate(start =>
+    layout.calls.slice(start).filter(([, id]) => id === layout.owner).map(([f]) => f), start);
+  assert(passes.length > 0, "measure after resize");
+  assert.equal(passes.length, new Set(passes).size, "one page pass per frame while refitting a drawer");
+}
+
 // A trailing blank line and a proof on the last line both take space
 // before the program value, even without a following source token.
 async function afterCode(page) {
@@ -697,7 +716,10 @@ async function afterCode(page) {
       };
     });
     near(start, end, "the last value follows the code");
-    if (source.includes("theorem")) assert(text >= proof, "the last value clears the proof");
+    if (source.includes("theorem")) {
+      assert(text >= proof, "the last value clears the proof");
+      await refit(page, page.locator(".proof-drawer").first());
+    }
   }
 }
 

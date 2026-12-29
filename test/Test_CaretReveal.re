@@ -66,7 +66,9 @@ let page: Js.Unsafe.any =
       const probe = {focus(){box.focused = true}};
       const step = {scrollIntoView(){++box.shown}};
       box.shown=0;
-      box.draw={isConnected:true, querySelectorAll:()=>({length:2,item:i=>i===1?step:null})};
+      const drawer = {querySelectorAll:s => s === ".step-display"
+        ? {length:2, item:i => i === 1 ? step : null} : {length:0}};
+      box.ruler = {isConnected:true, closest:s => s === ".steps-drawer" ? drawer : null};
       const query = s => {
         if (s.includes("indicated-sample"))
           return !s.includes(":focus") || box.focused ? sample : null;
@@ -97,7 +99,7 @@ let page: Js.Unsafe.any =
           ++caret.plays;
         };
       }
-      const all = s => s === ".steps-drawer" ? {length:1, item:()=>box.draw} : {length:0};
+      const all = s => s === ".steps-drawer > .drawer-height" ? {length:1, item:()=>box.ruler} : {length:0};
       return {main, box, caret, query, all};
     })|},
   );
@@ -596,7 +598,7 @@ let step_scroll = () => {
   let first = step_request();
   let second = step_request();
   on_page((_, box, _) => {
-    let el = Js.Unsafe.get(box, "draw");
+    let el = Js.Unsafe.get(box, "ruler");
     let show = owner =>
       Web.Drawer.watch(
         ~owner,

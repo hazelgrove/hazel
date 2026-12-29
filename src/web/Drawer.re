@@ -62,12 +62,17 @@ let unwatch = el => {
   AfterLayout.unwatch(watcher, el);
 };
 let follow_last_step = (owner, ()) =>
-  Dom_html.document##querySelectorAll(Js.string(".steps-drawer"))
+  Dom_html.document##querySelectorAll(
+    Js.string(".steps-drawer > .drawer-height"),
+  )
   |> Dom.list_of_nodeList
   |> List.find(~f=el =>
        Option.exists((input(el))^, ~f=i =>
          Haz3lcore.CachedSyntax.equal_owner(owner, i.owner)
        )
+     )
+  |> Option.bind(~f=el =>
+       Js.Opt.to_option(el##closest(Js.string(".steps-drawer")))
      )
   |> Option.iter(~f=drawer => {
        let steps = drawer##querySelectorAll(Js.string(".step-display"));
@@ -89,18 +94,25 @@ module Watch =
       init(new_input, el);
     let destroy = (_, (), el) => unwatch(el);
   });
-let view = (~globals: Globals.t, ~owner, ~report, ~cls, node) =>
+let view = (~globals: Globals.t, ~owner, ~report, ~cls, node) => {
+  let ruler =
+    Node.div(
+      ~attrs=[
+        Attr.class_("drawer-height"),
+        Attr.create_hook(
+          "drawer",
+          Watch.create({
+            height: globals.live.font_metrics.row_height,
+            owner,
+            report,
+          }),
+        ),
+      ],
+      [],
+    );
   Node.div(
     ~attrs=[
       Attr.class_(cls),
-      Attr.create_hook(
-        "drawer",
-        Watch.create({
-          height: globals.live.font_metrics.row_height,
-          owner,
-          report,
-        }),
-      ),
       Attr.on_pointerdown(e => {
         e##stopPropagation;
         Effect.Ignore;
@@ -114,8 +126,9 @@ let view = (~globals: Globals.t, ~owner, ~report, ~cls, node) =>
         Effect.Ignore;
       }),
     ],
-    [node],
+    [node, ruler],
   );
+};
 
 /* a stepping drawer's title bar: what it steps, then its controls, undo
    first (a proof drawer's too) */
