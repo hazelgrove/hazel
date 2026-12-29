@@ -76,6 +76,24 @@ let probes = (~globals: Globals.t, model: CodeEditable.Model.t, run) => {
       ),
     )
   );
+  let problems = [
+    ProblemCollection.{
+      label: None,
+      sources: [
+        {
+          statics: model.statics,
+          syntax,
+        },
+      ],
+    },
+  ];
+  let display_warnings = globals.settings.core.display_warnings;
+  probe("badge", () =>
+    ignore(ProblemCollection.prepare(~display_warnings, problems))
+  );
+  probe("problems", () =>
+    ignore(ProblemCollection.make(~display_warnings, problems))
+  );
   probe("numbers", () => ignore(LineNumbers.View.view(model, false, true)));
   probe("ends", () => ignore(ProbeStagger.row_ends_attr(measured)));
   probe("active", () =>
