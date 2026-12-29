@@ -580,6 +580,238 @@ module Session = {
   };
 };
 
+module Trial = {
+  open Web;
+  let queue: ref(list(Page.Update.t)) = ref([]);
+  let schedule_action = a => queue := queue^ @ [a];
+  let calc = (~dynamics=true, ~is_edited, m) =>
+    History.Update.calculate(~schedule_action, ~is_edited, ~dynamics, m);
+  let raw = (m, a) => {
+    let u =
+      History.Update.update(
+        ~import_log=_ => (),
+        ~get_log_and=_ => (),
+        ~schedule_action,
+        a,
+        m,
+      );
+    calc(~is_edited=u.is_edit, u.model);
+  };
+  let theorem = a => Page.Update.Editors(Exercises(TheoremExercise(a)));
+  let rec drain = m =>
+    switch (queue^) {
+    | [] => m
+    | [a, ...rest] =>
+      queue := rest;
+      drain(raw(m, a));
+    };
+  let answer = m =>
+    switch (WorkerClient.latest_request^) {
+    | None => drain(m)
+    | Some({ request: { batch, _ }, callbacks, _ }) =>
+      WorkerClient.cancel();
+      callbacks.on_result(
+        List.map(batch, ~f=((k, v)) => (k, WorkerServer.evaluate_sync(v))),
+      );
+      drain(m);
+    };
+  let refresh = m => raw(m, theorem(RefreshStatics));
+  let act = (m, a) => raw(m, a) |> answer |> refresh |> answer;
+  let mode = (m: History.Model.t): TheoremExerciseMode.Model.t =>
+    switch (m.current.editors) {
+    | Exercises(e) =>
+      List.find_map(
+        e.exercises,
+        ~f=
+          fun
+          | Theorem(t) when String.equal(t.module_name, "Ex_ReverseReverse") =>
+            Some(t)
+          | _ => None,
+      )
+      |> Option.value_exn
+    | _ => failwith("mode")
+    };
+  let type_ = s => theorem(Lemmas(MainEditor(Perform(Insert(s)))));
+  let exercise = e => Page.Update.Editors(Exercises(e));
+  let page = (exercises): History.Model.t => {
+    let globals = Globals.Model.init();
+    let editors: Editors.Model.t = Exercises(exercises);
+    {
+      current: {
+        globals,
+        editors,
+        explain_this: ExplainThisModel.init,
+        selection: Editors.Selection.default_selection(editors),
+      },
+      undo_stack: [],
+      redo_stack: [],
+    };
+  };
+  let run = () => {
+    let proved = Session.proof("re");
+    let core = Settings.Model.init.core;
+    let others =
+      List.map(
+        ExerciseSettings_base.exercises,
+        ~f=
+          ExercisesMode.Model.exercise_of_spec(
+            ~settings=core,
+            ~instructor_mode=false,
+          ),
+      );
+    let at = ref(0);
+    let exercises =
+      List.mapi(others, ~f=(i, e) =>
+        switch (e) {
+        | Theorem(t) when String.equal(t.module_name, "Ex_ReverseReverse") =>
+          at := i;
+          ExercisesMode.Model.Theorem(proved);
+        | e => e
+        }
+      );
+    let start =
+      page({
+        current: at^,
+        exercises,
+      })
+      |> calc(~is_edited=true)
+      |> refresh
+      |> answer;
+    let want = Session.steps(proved);
+    let n = ref(0);
+    let out = (what, m) => {
+      incr(n);
+      if (n^ mod 7 == 0) {
+        print_newline();
+      };
+      Printf.printf(
+        "%s: %b %s %s | ",
+        what,
+        Session.refused(mode(m)),
+        String.equal(want, Session.steps(mode(m))) ? "same" : "LOST",
+        Session.score(mode(m))
+        |> Option.value_map(~default="none", ~f=((a, b)) =>
+             Printf.sprintf("%.0f/%.0f", a, b)
+           ),
+      );
+    };
+    out("start", start);
+    let refused = act(start, type_("v"));
+    out("refused", refused);
+    out("renamed", act(refused, type_("x")));
+    let undone = act(refused, Globals(Undo));
+    out("undone", undone);
+    let redone = act(undone, Globals(Redo));
+    out("redone", redone);
+    out("redone, renamed", act(redone, type_("x")));
+    let u2 = act(act(redone, type_("x")), Globals(Undo));
+    out("renamed, undone", u2);
+    out("renamed, undone twice", act(u2, Globals(Undo)));
+    List.iter(
+      [
+        ("dynamics", Settings.Update.Dynamics),
+        ("statics", Statics),
+        ("elaborate", Elaborate),
+        ("probe all", ProbeAll),
+        ("autoprobe all", SetAutoprobe(All)),
+        ("autoprobe caret", SetAutoprobe(Caret)),
+        ("instructor", InstructorMode),
+        ("fn bodies", Evaluation(ShowFnBodies)),
+        ("enable proof", Evaluation(EnableProof)),
+        ("implicit", ShowImplicitQuantifiers),
+      ],
+      ~f=((name, s)) => {
+        let set = Page.Update.Globals(Set(s));
+        let on = act(refused, set);
+        out("set " ++ name, on);
+        out("set " ++ name ++ ", renamed", act(on, type_("x")));
+        let back = act(on, set);
+        out("set " ++ name ++ " twice", back);
+        out("set " ++ name ++ " twice, renamed", act(back, type_("x")));
+        out(
+          "set " ++ name ++ " first",
+          act(act(act(start, set), type_("v")), type_("x")),
+        );
+      },
+    );
+    let away = act(refused, exercise(SwitchExercise(at^ == 0 ? 1 : 0)));
+    out("away", away);
+    let back = act(away, exercise(SwitchExercise(at^)));
+    out("back", back);
+    out("back, renamed", act(back, type_("x")));
+    /* away before the pause and the answer */
+    let away =
+      act(
+        raw(start, type_("v")),
+        exercise(SwitchExercise(at^ == 0 ? 1 : 0)),
+      );
+    let back = act(away, exercise(SwitchExercise(at^)));
+    out("away at once, back", back);
+    out("away at once, back, renamed", act(back, type_("x")));
+    let saved = m =>
+      ExercisesMode.Model.persist_exercise(Theorem(mode(m)))
+      |> ExercisesMode.Model.sexp_of_persistent_exercise
+      |> Sexplib.Sexp.to_string
+      |> Sexplib.Sexp.of_string
+      |> ExercisesMode.Model.persistent_exercise_of_sexp;
+    let load = saved => {
+      let spec = List.nth_exn(ExerciseSettings_base.exercises, at^);
+      ExercisesMode.Model.unpersist_exercise(
+        ~settings=core,
+        ~instructor_mode=false,
+        spec,
+        saved,
+      );
+    };
+    let opened = e =>
+      page({
+        current: at^,
+        exercises: List.mapi(exercises, ~f=(i, o) => i == at^ ? e : o),
+      });
+    let loaded =
+      opened(load(saved(refused)))
+      |> calc(~dynamics=false, ~is_edited=true);
+    out("loaded, first frame", loaded);
+    let early = calc(~is_edited=false, loaded) |> answer;
+    out("loaded, before the pause", early);
+    let loaded = early |> refresh |> answer;
+    out("loaded", loaded);
+    out("loaded, renamed", act(loaded, type_("x")));
+    let again =
+      ExercisesMode.Model.persist_exercise(load(saved(loaded)))
+      |> load
+      |> opened
+      |> calc(~is_edited=true)
+      |> refresh
+      |> answer;
+    out("exported and imported", again);
+    out("exported and imported, renamed", act(again, type_("x")));
+    out(
+      "loaded and renamed at once",
+      act(
+        raw(
+          opened(load(saved(refused)))
+          |> calc(~dynamics=false, ~is_edited=true),
+          type_("x"),
+        ),
+        type_("y"),
+      ),
+    );
+    /* the answer for the last accepted lemmas comes while they are refused */
+    let asked = raw(start, type_("w")) |> refresh;
+    let late =
+      raw(
+        asked,
+        theorem(
+          Lemmas(MainEditor(Perform(Destruct(Local(Left, ByChar))))),
+        ),
+      );
+    let late = raw(late, type_("v")) |> refresh |> answer;
+    out("late answer", late);
+    out("late answer, renamed", act(late, type_("x")));
+  };
+};
+
 let tests = (
   "TheoremExercise",
   goal_reads_the_prelude
@@ -891,6 +1123,14 @@ k(false); h(true)|},
         ~refuses=-1,
         ~reloads=false,
       )
+    ),
+    test_case(
+      "TRIAL",
+      `Quick,
+      () => {
+        Trial.run();
+        fail("look");
+      },
     ),
   ],
 );
