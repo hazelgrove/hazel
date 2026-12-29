@@ -4,7 +4,14 @@
 type content =
   | Steps(Language.Sample.span_ref)
   | Proofs(list(Id.t));
+/* An observation belongs to one opening, not just the same term.
+   The proof key also lets a resize go straight to its group. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type owner =
+  | StepDrawer(Id.t)
+  | ProofDrawer(Id.t, Id.t);
 type drawer('a) = {
+  owner,
   content: 'a,
   minimum: int,
   measured_rows: int,
@@ -70,6 +77,7 @@ let calculate:
 let refractor_entries: Refractors.t => Refractors.Map.t;
 let rows_key: (Id.t, TermData.t) => Id.t;
 
-let live_drawers: (list((content, int)), drawers) => drawers;
-let resize: (content, int, drawers) => drawers;
+let live_drawers:
+  (~edited: bool=?, list((content, int)), drawers) => drawers;
+let resize: (owner, int, drawers) => drawers;
 let with_drawers: (Zipper.t, drawers, t) => t;

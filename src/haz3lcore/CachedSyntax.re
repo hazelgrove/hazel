@@ -5,7 +5,14 @@ open Util;
 type content =
   | Steps(Language.Sample.span_ref)
   | Proofs(list(Id.t));
+/* An observation belongs to one opening, not just the same term.
+   The proof key also lets a resize go straight to its group. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type owner =
+  | StepDrawer(Id.t)
+  | ProofDrawer(Id.t, Id.t);
 type drawer('a) = {
+  owner,
   content: 'a,
   minimum: int,
   measured_rows: int,
@@ -354,14 +361,18 @@ let calculate =
 
 /* Keep each measurement only for the lifetime of the same drawer.
    In particular a proof on a probe measures separately from its steps. */
-let live_drawers = (live, old) => {
-  let keep = (prev, content, minimum) =>
+let live_drawers = (~edited=false, live, old) => {
+  let keep = (prev, content, minimum, fresh) =>
     switch (prev) {
     | Some(d) when Poly.equal(d.content, content) => {
         ...d,
+        /* Keep the last measurement while the edited page lays out.
+           Reject any outstanding reports made before the edit. */
+        owner: edited ? fresh() : d.owner,
         minimum,
       }
     | _ => {
+        owner: fresh(),
         content,
         minimum,
         measured_rows: 0,
@@ -377,7 +388,7 @@ let live_drawers = (live, old) => {
     switch (key) {
     | Steps(span) => {
         ...ds,
-        steps: Some(keep(old.steps, span, n)),
+        steps: Some(keep(old.steps, span, n, () => StepDrawer(Id.mk()))),
       }
     | Proofs([id, ..._] as ids) => {
         ...ds,
@@ -385,33 +396,36 @@ let live_drawers = (live, old) => {
           Id.Map.set(
             ds.proofs,
             ~key=id,
-            ~data=keep(Id.Map.find(old.proofs, id), ids, n),
+            ~data=
+              keep(Id.Map.find(old.proofs, id), ids, n, () =>
+                ProofDrawer(id, Id.mk())
+              ),
           ),
       }
     | Proofs([]) => ds
     }
   );
 };
-let resize = (key, n, ds) => {
-  let set = (content, d) =>
-    Poly.equal(content, d.content)
+let resize = (owner, n, ds) => {
+  let set = d =>
+    equal_owner(d.owner, owner)
       ? {
         ...d,
         measured_rows: n,
       }
       : d;
-  switch (key) {
-  | Steps(span) => {
+  switch (owner) {
+  | StepDrawer(_) => {
       ...ds,
-      steps: Option.map(ds.steps, ~f=set(span)),
+      steps: Option.map(ds.steps, ~f=set),
     }
-  | Proofs([id, ..._] as ids) => {
+  | ProofDrawer(id, _) => {
       ...ds,
-      proofs: Id.Map.change(ds.proofs, id, ~f=Option.map(~f=set(ids))),
+      proofs: Id.Map.change(ds.proofs, id, ~f=Option.map(~f=set)),
     }
-  | Proofs([]) => ds
   };
 };
+
 /* A drawer resize changes neither the syntax nor any projector shape. */
 let with_drawers = (z, drawers, s: t) =>
   Poly.equal(drawers.steps, s.drawers.steps)

@@ -7,8 +7,8 @@ open Util;
 module Input = {
   type t = {
     height: float,
-    content: Haz3lcore.CachedSyntax.content,
-    report: (Haz3lcore.CachedSyntax.content, int) => Ui_effect.t(unit),
+    owner: Haz3lcore.CachedSyntax.owner,
+    report: (Haz3lcore.CachedSyntax.owner, int) => Ui_effect.t(unit),
   };
   let sexp_of_t = _ => Sexplib.Sexp.Atom("drawer");
   let combine = (_, b) => b;
@@ -19,13 +19,12 @@ let measure = elements => {
   let writes =
     List.filter_map(elements, ~f=(el: Js.t(Dom_html.element)) =>
       switch ((input(el))^) {
-      | Some({ content, height, report }: Input.t)
+      | Some({ owner, height, report }: Input.t)
           when JsUtil.connected(el) && Float.(height > 0.) =>
         let h = Js.to_float(AfterLayout.bounds(el)##.height);
         let rows = max(1, Float.iround_up_exn(h /. height -. 0.05));
         Some(
-          () =>
-            Ui_effect.Expert.handle(~on_exn=raise, report(content, rows)),
+          () => Ui_effect.Expert.handle(~on_exn=raise, report(owner, rows)),
         );
       | _ => None
       }
@@ -33,15 +32,13 @@ let measure = elements => {
   () => List.iter(writes, ~f=write => write());
 };
 let watcher = AfterLayout.watcher(Place, measure);
-let watch = (~height, ~content, ~report, el) => {
-  /* CachedSyntax.live_drawers discards a measurement when its content
-     changes. Even if the pixels stay the same, observe the box afresh.
+let watch = (~height, ~owner, ~report, el) => {
+  /* A new opening gets its own measurement. Even if the pixels stay the same, observe the box afresh.
      A simultaneous size change then gives just one report, and unmount
      cancels it along with any other pending resize. */
   switch ((input(el))^) {
   | Some(old)
-      when
-        !Float.equal(old.height, height) || !Poly.equal(old.content, content) =>
+      when !Float.equal(old.height, height) || !Poly.equal(old.owner, owner) =>
     AfterLayout.unwatch(watcher, el)
   | _ => ()
   };
@@ -49,7 +46,7 @@ let watch = (~height, ~content, ~report, el) => {
     Some(
       Input.{
         height,
-        content,
+        owner,
         report,
       },
     );
@@ -63,14 +60,14 @@ module Watch =
   Attr.Hooks.Make_js_of_ocaml({
     module Input = Input;
     module State = Unit;
-    let init = ({ height, content, report }: Input.t, el) =>
-      watch(~height, ~content, ~report, el);
+    let init = ({ height, owner, report }: Input.t, el) =>
+      watch(~height, ~owner, ~report, el);
     let on_mount = `Schedule_animation_frame((_, (), _) => ());
     let update = (~old_input as _, ~new_input, (), el) =>
       init(new_input, el);
     let destroy = (_, (), el) => unwatch(el);
   });
-let view = (~globals: Globals.t, ~content, ~report, ~cls, node) =>
+let view = (~globals: Globals.t, ~owner, ~report, ~cls, node) =>
   Node.div(
     ~attrs=[
       Attr.class_(cls),
@@ -78,7 +75,7 @@ let view = (~globals: Globals.t, ~content, ~report, ~cls, node) =>
         "drawer",
         Watch.create({
           height: globals.live.font_metrics.row_height,
-          content,
+          owner,
           report,
         }),
       ),

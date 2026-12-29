@@ -1018,7 +1018,7 @@ let drawer = () => {
   let writes = ref([]);
   Web.Drawer.watch(
     ~height=25.,
-    ~content=Proofs([Id.mk()]),
+    ~owner=ProofDrawer(Id.mk(), Id.mk()),
     ~report=
       (_, n) => {
         writes := [n, ...writes^];
@@ -1062,17 +1062,12 @@ let change_owner = () => {
     Js.Unsafe.eval_string(
       {|({isConnected:true,constantSize:true,getBoundingClientRect(){return {height:75}}})|},
     );
-  let id = Id.mk();
+  let instances = [|Id.mk(), Id.mk()|];
   let writes = ref([]);
   let show = opened => {
-    let content =
-      Haz3lcore.CachedSyntax.Steps({
-        probe_id: id,
-        stack: [],
-        opened: Some(opened),
-      });
+    let owner = Haz3lcore.CachedSyntax.StepDrawer(instances[opened - 1]);
     Web.Drawer.watch(
-      ~content,
+      ~owner,
       ~height=25.,
       ~report=
         (key, n) => {
@@ -1080,7 +1075,7 @@ let change_owner = () => {
             bool,
             "correct sample",
             true,
-            Haz3lcore.CachedSyntax.equal_content(key, content),
+            Haz3lcore.CachedSyntax.equal_owner(key, owner),
           );
           writes := [(opened, n), ...writes^];
           Ui_effect.Ignore;
@@ -1107,11 +1102,11 @@ let change_height = () => {
     Js.Unsafe.eval_string(
       {|({isConnected:true,getBoundingClientRect(){return {height:75}}})|},
     );
-  let content = Haz3lcore.CachedSyntax.Proofs([Id.mk()]);
+  let owner = Haz3lcore.CachedSyntax.ProofDrawer(Id.mk(), Id.mk());
   let writes = ref([]);
   let watch = height =>
     Web.Drawer.watch(
-      ~content,
+      ~owner,
       ~height,
       ~report=
         (_, n) => {

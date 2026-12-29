@@ -21,7 +21,7 @@ module Update: {
   type t =
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t)
-    | DrawerRows(Haz3lcore.CachedSyntax.content, int);
+    | DrawerRows(Haz3lcore.CachedSyntax.owner, int);
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   let calculate:
     (

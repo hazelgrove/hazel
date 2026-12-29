@@ -56,7 +56,7 @@ module Update = {
   type t =
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t)
-    | DrawerRows(Haz3lcore.CachedSyntax.content, int);
+    | DrawerRows(Haz3lcore.CachedSyntax.owner, int);
 
   let place = (editor: CodeEditable.Model.t, drawers) => {
     let ed = editor.editor;
@@ -234,7 +234,8 @@ module Update = {
         ]
       | _ => proofs
       };
-    let drawers = CachedSyntax.live_drawers(live, syntax.drawers);
+    let drawers =
+      CachedSyntax.live_drawers(~edited=is_edited, live, syntax.drawers);
     {
       editor: place(editor, drawers),
       result,
@@ -342,7 +343,7 @@ module View = {
     let syntax = model.editor.editor.syntax;
     let drawer = id =>
       switch (syntax.drawers.steps, model.result.probe_steps) {
-      | (Some({ content: span, _ }), Some(ps))
+      | (Some({ content: span, owner, _ }), Some(ps))
           when Id.equal(span.probe_id, id) =>
         let node =
           ProbeSteps.view(
@@ -380,7 +381,7 @@ module View = {
         Some(
           Drawer.view(
             ~globals,
-            ~content=Steps(span),
+            ~owner,
             ~report=(key, n) => inject(DrawerRows(key, n)),
             ~cls="steps-drawer",
             node,
@@ -391,7 +392,7 @@ module View = {
     let proofs =
       Id.Map.to_alist(syntax.drawers.proofs)
       |> List.filter_map(
-           ~f=((id, { content: group, _ }: CachedSyntax.drawer(_))) => {
+           ~f=((id, { content: group, owner, _ }: CachedSyntax.drawer(_))) => {
            let views =
              List.filter_map(
                group,
@@ -415,7 +416,7 @@ module View = {
                  id,
                  Drawer.view(
                    ~globals,
-                   ~content=Proofs(group),
+                   ~owner,
                    ~report=(key, n) => inject(DrawerRows(key, n)),
                    ~cls="proof-drawer",
                    Virtual_dom.Vdom.Node.div(views),

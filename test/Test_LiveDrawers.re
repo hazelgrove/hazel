@@ -251,6 +251,12 @@ module Drawn = {
     |> Option.value_exn(~message="no probe with two calls");
   };
 
+  let report = (ce: C.Model.t, n): C.Update.t =>
+    DrawerRows(
+      Option.value_exn(ce.editor.editor.syntax.drawers.steps).owner,
+      n,
+    );
+
   let height = (ce: C.Model.t, span) => {
     let d = Option.value_exn(ce.editor.editor.syntax.drawers.steps);
     require(
@@ -271,20 +277,20 @@ module Drawn = {
       !Language.Sample.equal_span_ref(first, second),
     );
     let open_ = start(Fuzz.probes(z, [id])) |> show(first);
-    let report: C.Update.t = DrawerRows(Steps(first), 17);
-    let measured = update(report, open_);
+    let old_report = report(open_, 17);
+    let measured = update(old_report, open_);
     require(
       "the first call accepts its height",
       height(measured, first) == 17,
     );
     let next = show(second, measured);
     require("a new call starts unmeasured", height(next, second) == 0);
-    let current = update(DrawerRows(Steps(second), 8), next);
+    let current = update(report(next, 8), next);
     require(
       "the current call accepts its height",
       height(current, second) == 8,
     );
-    let late = update(report, current);
+    let late = update(old_report, current);
     require("ignore the previous call", height(late, second) == 8);
     require(
       "the second stepper is drawn",
@@ -302,7 +308,7 @@ module Drawn = {
     let groups = (ce: C.Model.t) => ce.editor.editor.syntax.drawers.proofs;
     let (id, both) = List.hd_exn(Id.Map.to_alist(groups(ce)));
     require("two proofs in one drawer", List.length(both.content) == 2);
-    let report: C.Update.t = DrawerRows(Proofs(both.content), 15);
+    let report: C.Update.t = DrawerRows(both.owner, 15);
     let height = ce => Id.Map.find_exn(groups(ce), id).measured_rows;
     let measured = update(report, ce);
     require("both together accept their height", height(measured) == 15);
@@ -344,7 +350,7 @@ module Drawn = {
 
   let measured_steps = (ce, span, step) => {
     let opened = show(span, ce);
-    let taller = update(DrawerRows(Steps(span), step), opened);
+    let taller = update(report(opened, step), opened);
     require("live step height", height(taller, span) == step);
     require(
       "one visible step drawer",
@@ -364,7 +370,7 @@ module Drawn = {
     | 1 => inspect(opened)
     | _ =>
       let closed = act(Probe(HideSteps), taller);
-      let late = update(DrawerRows(Steps(span), step), closed);
+      let late = update(report(taller, step), closed);
       require(
         "no steps after close",
         Option.is_none(late.editor.editor.syntax.drawers.steps),
@@ -446,10 +452,13 @@ module Drawn = {
             )
           };
         let step = 6 + k mod 7;
+        let opened = show(span, ce);
+        let proof =
+          Id.Map.find_exn(opened.editor.editor.syntax.drawers.proofs, a);
         let both =
-          show(span, ce)
-          |> update(DrawerRows(Steps(span), step))
-          |> update(DrawerRows(Proofs([a]), 4));
+          opened
+          |> update(report(opened, step))
+          |> update(DrawerRows(proof.owner, 4));
         inspect(~step, ~proof=4, together(all, both));
       },
     );
@@ -470,7 +479,7 @@ module Drawn = {
       "steps close on edit",
       Option.is_none(edited.editor.editor.syntax.drawers.steps),
     );
-    let late = update(DrawerRows(Steps(span), h + 1), edited);
+    let late = update(report(before, h + 1), edited);
     require(
       "no late step reservation",
       Option.is_none(late.editor.editor.syntax.drawers.steps),
@@ -535,7 +544,7 @@ module Drawn = {
     let proofs = (ce: C.Model.t) => ce.editor.editor.syntax.drawers.proofs;
     let (id, proof) = List.hd_exn(Id.Map.to_alist(proofs(ce)));
     let (_, tall) = measured_steps(ce, span, 11);
-    let both = update(DrawerRows(Proofs(proof.content), 8), tall);
+    let both = update(DrawerRows(proof.owner, 8), tall);
     inspect(~step=11, ~proof=8, both);
     let late = edit_open_call(span, act(Move(End), both), Insert("0"));
     require(
@@ -564,7 +573,7 @@ module Drawn = {
     Alcotest.(check(int, "steps and proof side by side", 2, columns(open_)));
     inspect(open_);
     let closed = act(Probe(HideSteps), open_);
-    inspect(update(DrawerRows(Steps(span), 12), closed));
+    inspect(update(report(open_, 12), closed));
   };
   let moving = n => {
     let z =
@@ -666,9 +675,75 @@ let unreachable = () => {
   Drawn.inspect(ce);
 };
 
+/* A measurement made before close cannot size a subsequent opening. */
+let reopened_call = () => {
+  let (ce, span) = Drawn.call(("1", 1, 0));
+  let (_, open_) = Drawn.measured_steps(ce, span, 7);
+  let late: Drawn.C.Update.t = Drawn.report(open_, 12);
+  let closed = Drawn.act(Probe(HideSteps), open_);
+  let next = Drawn.show(span, closed);
+  let current = Drawn.update(Drawn.report(next, 5), next);
+  let after = Drawn.update(late, current);
+  require("height from this opening", Drawn.height(after, span) == 5);
+  Drawn.inspect(~step=5, after);
+};
+
+/* Closing and reopening a proof resets exactly that proof's height. */
+let reopened_proof = () => {
+  let z = Test_TailProbe.zipper("theorem two = 2 == 2 in\n1");
+  let ce = Drawn.start(z);
+  let proof = (c: Drawn.C.Model.t) =>
+    Id.Map.to_alist(c.editor.editor.syntax.drawers.proofs)
+    |> List.hd_exn
+    |> snd;
+  let key = proof(ce).owner;
+  let late: Drawn.C.Update.t = DrawerRows(key, 7);
+  let measured = Drawn.update(DrawerRows(key, 9), ce);
+  let close =
+    Web.CellEditor.Update.calculate(
+      ~settings=Language.CoreSettings.on,
+      ~drawers=false,
+      ~is_edited=false,
+      ~statics_mode=Force,
+      ~queue_worker=None,
+      ~stitch=Fn.id,
+      measured,
+    );
+  let closed = Drawn.update(late, close);
+  require(
+    "closed proof has no height",
+    Id.Map.is_empty(closed.editor.editor.syntax.drawers.proofs),
+  );
+  let again = Drawn.calc(~edited=false, closed);
+  require(
+    "reopened proof has its original minimum",
+    proof(again).measured_rows == 0,
+  );
+  Drawn.inspect(again);
+  let edited = Drawn.act(Insert("0"), Drawn.act(Move(End), again));
+  let after = Drawn.update(late, edited);
+  require(
+    "ignore the report from the old program",
+    proof(after).measured_rows == 0,
+  );
+  Drawn.inspect(after);
+};
+
 let tests = (
   "LiveDrawers",
-  drawn
+  [
+    Alcotest.test_case(
+      "reopen a call before its height arrives",
+      `Quick,
+      reopened_call,
+    ),
+    Alcotest.test_case(
+      "reopen and edit a proof before its height arrives",
+      `Quick,
+      reopened_proof,
+    ),
+  ]
+  @ drawn
   @ [
     Alcotest.test_case(
       "no drawer for the filter in hide $e in 1",
