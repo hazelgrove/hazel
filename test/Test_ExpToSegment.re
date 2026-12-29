@@ -317,10 +317,10 @@ let tests = (
       | None => Alcotest.fail("Failed to parse")
       }
     ),
-    /* A later member's BuiltinFun prints as its bare name, so an earlier
-       ModVal of the same name must step aside to avoid reading as capture. */
+    /* A later member's BuiltinFun prints as its bare name, so save it
+       before a ModVal of the same name can capture it. */
     test_case(
-      "An evaluated module member shadowing a builtin used later prints renamed",
+      "Save a shadowed builtin before the evaluated module",
       `Quick,
       () => {
         open IdTagged.FreshGrammar;
@@ -346,7 +346,7 @@ let tests = (
         check(
           string,
           "printed without capture",
-          "{ let (string_length=string_length') = 1; let y = fun s -> string_length(s) }",
+          "let string_length' = string_length in { let string_length = 1; let y = fun s -> string_length'(s) }",
           print_seg(exp_to_segment(m)),
         );
         /* In its own function it would be the function. */
@@ -371,7 +371,7 @@ let tests = (
         check(
           string,
           "printed without calling itself",
-          "{ let (string_length=string_length') = fun s -> string_length(s) }",
+          "let string_length' = string_length in { let string_length = fun s -> string_length'(s) }",
           print_seg(exp_to_segment(own)),
         );
       },

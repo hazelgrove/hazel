@@ -603,7 +603,7 @@ let tests = (
       },
     ),
     /* The value put into `w` mentions a `y` that is not the member (#2493/F53).
-       The member's binder steps aside, and the item shows it. */
+       Keep the export and name the free variable outside the module. */
     test_case(
       "Stepper: a module item does not capture a value's variable",
       `Quick,
@@ -628,7 +628,7 @@ let tests = (
           "every state reads as it means",
           [
             "(fun x -> { let y = 1; let w = x }.w == 1)(y)",
-            "{ let (y=y') = 1; let w = y }.w == 1",
+            "(let y' = y in { let y = 1; let w = y' }).w == 1",
             "y == 1",
           ],
           List.rev(states^),

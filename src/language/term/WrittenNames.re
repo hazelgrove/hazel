@@ -107,8 +107,12 @@ let apart =
         variables := [x, ...variables^];
       };
     let bind = (~member=?, ~sibling=?, ~site=?, ~label=?, ~sum=?, name) => {
-      note(name);
-      Option.iter(site, ~f=note);
+      /* A pending binder's private name is never a name in the
+         print. Do not let it displace an alias between two steps. */
+      if (Option.for_all(label, ~f=String.equal(TyVar.written(name)))) {
+        note(name);
+        Option.iter(site, ~f=note);
+      };
       let change =
         if (write) {
           Queue.dequeue_exn(choices);
@@ -250,7 +254,6 @@ let apart =
       Map.find_multi(scope.values, x)
       |> List.filter(~f=b => String.equal(b.label, x));
     let value = (~save=save_value, ~free=false, ~sibling=?, scope: scope, x) => {
-      note(x);
       let written = TyVar.written(x);
       let target =
         free
@@ -260,6 +263,7 @@ let apart =
               && matches(sibling, x, b)
             );
       let label = Option.value_map(target, ~default=written, ~f=b => b.label);
+      note(TyVar.of_written(label));
       let above =
         visible(scope, label)
         |> List.take_while(~f=b => !Option.exists(target, ~f=phys_equal(b)));
