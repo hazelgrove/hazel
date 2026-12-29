@@ -74,7 +74,7 @@ let rec pairs = (~around=None, seg: Segment.t): list((pair, Segment.t)) =>
       switch (tile.form, tile.children) {
       | (Compound(Parens), [inside]) =>
         let left = beside(List.rev(before));
-        /* `proof_of(1)`: the keyword and what follows it stay two tokens. */
+        /* `test(1)`: the keyword and what follows it stay two tokens. */
         let space =
           Option.is_none(left)
             ? [Piece.Secondary(Haz3lcore.Secondary.mk_space(Id.mk()))] : [];

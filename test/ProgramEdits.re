@@ -318,7 +318,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
       Statics.Map.lookup(Typ.rep_id(t), map)
       |> Option.bind(~f=Statics.Map.binding_site_of(map))
       |> Option.bind(~f=Id.Map.find(types^))
-      /* free_vars skips names inside signatures and proofs. */
+      /* free_vars skips names inside signatures and holes. */
       |> Option.filter(~f=ty =>
            !TermBase.holds_other_terms(ty)
            && List.for_all(Typ.free_vars(ty), ~f=x =>

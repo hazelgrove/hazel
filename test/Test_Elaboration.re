@@ -1672,9 +1672,8 @@ module RuntimeSafeElaboration = {
 
   /* The type names in `elab` that nothing in it binds, in every type an
      expression holds: written on it, stored on a function, or carried by a
-     constructor, which map_term passes over. A `proof_of` quotes the program's
-     proposition as it was written, and a hole what could not be read as a type,
-     so names within those are the program's (Typ.free_vars leaves them out). */
+     constructor, which map_term passes over. Typ.free_vars leaves out names in
+     holes, where the original text could not be read as a type. */
   let unresolved_type_names = (elab: Exp.t): list(string) => {
     let unresolved = ref([]);
     let note = (~bound, ty: Typ.t) => {
