@@ -348,41 +348,69 @@ module Update = {
     };
 
     // Calculate each cell
-    let cells: Model.cells =
-      Model.{
-        prelude:
-          model.cells.prelude
-          |> CellEditor.Update.calculate(
-               ~settings,
-               ~autoprobe_mode,
-               ~is_edited,
-               ~statics_mode,
-               ~queue_worker=Some(queue_worker("prelude")),
-               ~stitch=_ =>
-               just_prelude_term
-             ),
-        lemmas:
-          model.cells.lemmas
-          |> CellEditor.Update.calculate(
-               ~settings,
-               ~autoprobe_mode,
-               ~is_edited,
-               ~statics_mode,
-               ~queue_worker=Some(queue_worker("lemmas")),
-               ~stitch=_ =>
-               stitched_scratch
-             ),
-        theorem:
-          model.cells.theorem
-          |> CellEditor.Update.calculate(
-               ~settings,
-               ~autoprobe_mode,
-               ~is_edited,
-               ~statics_mode,
-               ~queue_worker=Some(queue_worker("theorem")),
-               ~stitch=_ =>
-               stitched_theorem
-             ),
+    let prelude =
+      model.cells.prelude
+      |> CellEditor.Update.calculate(
+           ~settings,
+           ~autoprobe_mode,
+           ~is_edited,
+           ~statics_mode,
+           ~queue_worker=Some(queue_worker("prelude")),
+           ~stitch=_ =>
+           just_prelude_term
+         );
+    let lemmas =
+      model.cells.lemmas
+      |> CellEditor.Update.calculate(
+           ~settings,
+           ~autoprobe_mode,
+           ~is_edited,
+           ~statics_mode,
+           ~queue_worker=Some(queue_worker("lemmas")),
+           ~stitch=_ =>
+           stitched_scratch
+         );
+    let model = {
+      ...model,
+      cells: {
+        ...model.cells,
+        prelude,
+        lemmas,
+      },
+    };
+    let theorem =
+      switch (Model.redefinitions(model)) {
+      | None =>
+        model.cells.theorem
+        |> CellEditor.Update.calculate(
+             ~settings,
+             ~autoprobe_mode,
+             ~is_edited,
+             ~statics_mode,
+             ~queue_worker=Some(queue_worker("theorem")),
+             ~stitch=_ =>
+             stitched_theorem
+           )
+      /* The steps of a proof are looked for again in the goal, and one that is
+         not found is dropped. While the lemmas change what the goal means, the
+         proof stays that of the last lemmas that did not, and only the editor
+         follows the caret. */
+      | Some(_) =>
+        let { editor, result }: CellEditor.Model.t = model.cells.theorem;
+        {
+          editor:
+            CodeEditable.Update.calculate(
+              ~settings,
+              ~autoprobe_mode,
+              ~is_edited,
+              ~statics_mode=Defer,
+              ~stitch=_ => stitched_theorem,
+              ~dynamics=EvalResult.Model.dynamics(result),
+              ~is_dynamic_term=false,
+              editor,
+            ),
+          result,
+        };
       };
 
     // Send to worker
@@ -407,7 +435,10 @@ module Update = {
 
     {
       ...model,
-      cells,
+      cells: {
+        ...model.cells,
+        theorem,
+      },
     };
   };
 };
@@ -626,10 +657,13 @@ module View = {
         Theorems.Model.get_score(model.cells.theorem.result.theorems)
         |> Option.value(~default=(Float.nan, Float.nan))
         |> (
-          ((earned, max)) => (
-            Option.is_some(redefinitions) ? 0. : earned,
-            max,
-          )
+          ((earned, max)) =>
+            switch (redefinitions) {
+            | None => (earned, max)
+            /* There is a theorem to prove, though none is known yet when the
+               page was loaded with these lemmas. */
+            | Some(_) => (0., Float.(max >= 1.) ? max : 1.)
+            }
         ),
       );
 
