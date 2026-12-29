@@ -124,6 +124,27 @@ module Field = {
   let in_comment = (s, i) =>
     String.count(String.prefix(s, i), ~f=c => c == '#') mod 2 == 1;
 
+  /* A typed opener supplies a pair. Within an existing pair the
+     same key moves past its end. Inside an unfinished line, or
+     replacing the hash just removed, it writes one character. */
+  let hash = (~retype, f) => {
+    let (s, i) = (f.text, f.focus);
+    let pair = () => at(replace(f, "##").text, i + 1);
+    if (retype) {
+      replace(f, "#");
+    } else if (!in_comment(s, i)) {
+      pair();
+    } else {
+      switch (String.index_from(s, i, '#')) {
+      | Some(j) => at(s, j + 1)
+      | None =>
+        let here =
+          String.prefix(s, i) |> String.split(~on='\n') |> List.last_exn;
+        String.contains(here, '#') ? replace(f, "#") : pair();
+      };
+    };
+  };
+
   let delete = (f, a: Action.destruct) => {
     let s = f.text;
     let i = f.focus;
@@ -166,6 +187,7 @@ module Field = {
 
   let start = (~offer, ()) => {
     let current = ref(at("", 0));
+    let deleted_hash = ref(false);
     let past = ref([]);
     let future = ref([]);
     let clipboard = ref("");
@@ -179,6 +201,8 @@ module Field = {
       };
     key => {
       let f = current^;
+      let retype = deleted_hash^;
+      deleted_hash := false;
       let edit = g => {
         past := [f, ...past^];
         future := [];
@@ -212,10 +236,15 @@ module Field = {
       | Edit(Destruct(a)) =>
         let g = delete(f, a);
         if (g.text != f.text) {
+          deleted_hash :=
+            String.length(g.text)
+            + 1 == String.length(f.text)
+            && f.text.[g.focus] == '#';
           edit(g);
         };
       | Edit(Insert(("(" | "[" | "{") as l)) when f.anchor != f.focus =>
         edit(wrap(f, l, l == "(" ? ")" : l == "[" ? "]" : "}"))
+      | Edit(Insert("#")) => edit(hash(~retype, f))
       | Edit(Insert(s) | Paste(s)) => edit(replace(f, s))
       /* The code clipboard removes leading indentation on each line.
          Our copied selections are single lines without strings. */
@@ -521,7 +550,12 @@ let erase_hashes = {
   /* A space always has text before it on its line, so clipboard
      dedent and indentation backspace do not change the keystrokes. */
   let* text = CommentExamples.fragments_with(["a ", "\n"]);
-  let* prefix = oneof_list([type_keys(text), [Edit(Paste(text))]]);
+  /* In a pair, Enter copies the comment's column. Insert line
+     breaks literally here to compare against the unindented field. */
+  let keys =
+    Token.to_list(text)
+    |> List.map(~f=c => c == "\n" ? Edit(Paste(c)) : Edit(Insert(c)));
+  let* prefix = oneof_list([keys, [Edit(Paste(text))]]);
   let* n = int_range(1, String.length(text));
   let+ side = bool;
   let enter = List.init(n, ~f=_ => backspace);
@@ -532,8 +566,8 @@ let erase_hashes = {
       @ List.init(n, ~f=_ => Edit(Destruct(Local(Right, ByChar))));
 };
 
-/* Enter an issue number inside an existing comment, then take its
-   characters back out. The original close can become the next opening. */
+/* Enter an issue reference with the keyboard, then take its
+   characters back out. Paste also allows a literal hash in a body. */
 let inside = {
   open QCheck.Gen;
   let* a = oneof_list(["", "see ", "1 + ", "a"]);
@@ -541,10 +575,11 @@ let inside = {
   let* tail = oneof_list(["", " x", " #c# #d", "\ny", "##2#3#"]);
   let text = "#" ++ a ++ b ++ "#" ++ tail;
   let* enter = oneof_list([type_keys(text), [Edit(Paste(text))]]);
-  let+ issue = oneof_list(["#", "#3", "#123"]);
+  let* issue = oneof_list(["#", "#3", "#123"]);
+  let+ keys = oneof_list([type_keys(issue), [Edit(Paste(issue))]]);
   enter
   @ [click(at(1 + String.length(a)))]
-  @ type_keys(issue)
+  @ keys
   @ List.init(String.length(issue), ~f=_ => backspace)
   @ [Undo, Redo];
 };
@@ -560,7 +595,14 @@ let repair =
         run(
           ~observe=start(),
           ~attempt=_ => (),
-          [Edit(Paste(text)), click(at(col)), key, Undo, Redo],
+          [
+            Edit(Paste(text)),
+            click(at(col)),
+            key,
+            Edit(Insert("#")),
+            Undo,
+            Redo,
+          ],
         );
       run(
         ~observe=start(),

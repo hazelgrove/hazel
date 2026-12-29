@@ -533,7 +533,7 @@ let insertion_tests = [
   test(
     ~name="Insert comment",
     ~acts=mk({|¦|}) @ [Insert("#")],
-    ~goal={|#¦?|},
+    ~goal={|#¦#?|},
   ),
   test(
     ~name="Insert string",

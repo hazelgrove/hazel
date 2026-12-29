@@ -18,6 +18,10 @@ type t = {
   caret,
   /* Like projectors but not replacing syntax */
   refractors: Refractor.t,
+  /* The next key can replace the one hash just erased. A fresh
+     opener at the very same position would instead make a pair. */
+  [@sexp.default false] [@sexp_drop_default.sexp] [@yojson.default false]
+  retype_hash: bool,
 };
 
 let update_refractors = (z: t, f: Refractor.t => Refractor.t): t => {

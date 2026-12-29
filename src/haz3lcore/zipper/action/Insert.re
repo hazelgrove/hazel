@@ -855,7 +855,7 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
       !List.is_empty(z.selection.content)
         ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
     switch (z.caret, neighbor_tokens(z)) {
-    /* A paired quote steps over its partner. Each hash is typed. */
+    /* A paired quote steps over its partner. Source hashes are literal. */
     | (_, (_, Some(t))) when Token.closing_quote(char, t) =>
       z |> Caret.set(Outer) |> Zipper.move(Right)
     | (Outer, (Some(t), _)) when Token.closing_quote(char, t) => Some(z)
@@ -906,4 +906,30 @@ let go = (~auto_indent: bool=true, char: string, z: t, ~root): option(t) => {
   /* Grapheme segmentation keeps a CRLF pair together during paste. */
   let char = char == "\r\n" ? "\n" : char;
   go(~auto_indent, char, z, ~root);
+};
+
+/* Keyboard pairing is a gesture. Pasting, loading, completing and
+   putting back a deleted delimiter all insert the literal text. */
+let key = (~retype_hash, char, z: t, ~root) => {
+  let literal = () => go(char, z, ~root);
+  if (!Token.is_comment_delim(char)
+      || retype_hash
+      || !Selection.is_empty(z.selection)) {
+    literal();
+  } else {
+    switch (z.caret, Siblings.neighbors(z.relatives.siblings)) {
+    | (Inner(_), (_, Some(Secondary({ content: Comment(_), _ })))) =>
+      z |> Caret.set(Outer) |> Zipper.move(Right)
+    | (Inner(_), (_, Some(Secondary({ content: UnclosedComment(_), _ }))))
+    | (Outer, (Some(Secondary({ content: UnclosedComment(_), _ })), _)) =>
+      literal()
+    | (Inner(_), (_, Some(Tile(t))))
+        when Option.exists(Piece.token_of(Tile(t)), ~f=Token.is_quoted) =>
+      literal()
+    | (Outer | Inner(_), _) =>
+      let* z = go(char ++ char, z, ~root);
+      let+ z = Zipper.move(Left, z);
+      Caret.set(Inner(0), z);
+    };
+  };
 };

@@ -15,6 +15,7 @@ let rezip = (z: Zipper.t, seg: Segment.t): Zipper.t => {
     },
     caret: Outer,
     refractors: z.refractors,
+    retype_hash: false,
   };
   switch (anchor) {
   | Some((p, d)) =>

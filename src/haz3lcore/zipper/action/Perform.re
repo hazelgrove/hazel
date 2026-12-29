@@ -400,6 +400,14 @@ let act =
       { zipper: z, col_target }: state,
     )
     : Action.Result.t((Zipper.t, option(Id.t))) => {
+  let retype_hash = z.retype_hash;
+  let z =
+    retype_hash
+      ? {
+        ...z,
+        retype_hash: false,
+      }
+      : z;
   let destruct = d =>
     Destruct.go(d, z, ~root)
     |> Result.of_option(~error=Action.Failure.Cant_destruct);
@@ -717,7 +725,8 @@ let act =
       | None => destruct(d)
       };
     };
-  | Insert(char) => z |> Insert.go(char, ~root) |> return(Cant_insert)
+  | Insert(char) =>
+    z |> Insert.key(~retype_hash, char, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (CompletionQuery.next_input(z)) {
     | None => Error(Cant_put_down)

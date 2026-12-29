@@ -36,6 +36,9 @@ let selected_text: (string, ZipperBase.t) => string;
 let is_valid_quote_content: (string, string) => bool;
 let try_wrap_selection:
   (~auto_indent: bool=?, string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
+/* Insert a keyboard character, with pairing for a new comment. */
+let key:
+  (~retype_hash: bool, string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
 /* What it leaves is not settled: see Settle. */
 let go:
   (~auto_indent: bool=?, string, Zipper.t, ~root: Sort.t) => option(Zipper.t);

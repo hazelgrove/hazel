@@ -869,7 +869,7 @@ let recut_caret =
     () => {
       let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
       let caret = Alcotest.testable(Zipper.pp_caret, Zipper.equal_caret);
-      let play = (q, a, b, expected) =>
+      let play = (q, a, b, expected, after_line) =>
         run(
           ~attempt=_ => (),
           ~observe=
@@ -885,7 +885,7 @@ let recut_caret =
               | Edit(Destruct(Line(_))) =>
                 Alcotest.(check(string))(
                   "delete to start",
-                  "e,=" ++ q ++ ">=" ++ q ++ "]" ++ q,
+                  after_line,
                   Printer.of_zipper(~holes="", ~concave_holes="", z),
                 )
               | _ => ()
@@ -900,12 +900,18 @@ let recut_caret =
             Edit(Destruct(Line(Left))),
           ],
         );
-      List.iter(
-        quotes,
-        ~f=q => {
-          play(q, 4, 2, (Inner(0), Some("ee")));
-          play(q, 1, 4, (Outer, Some("e")));
-        },
+      List.iter(quotes, ~f=q =>
+        /* The initial paste supplies no missing hash. Wrapping
+           >= therefore closes the first comment and opens another.
+           The cut stays inside the surviving first comment. */
+        if (Token.is_comment_delim(q)) {
+          play(q, 4, 2, (Inner(1), Some("#ee,=#")), "e,=#>=#]");
+          play(q, 1, 4, (Inner(0), Some("#e,=#")), "e,=#>=#]");
+        } else {
+          let after_line = "e,=" ++ q ++ ">=" ++ q ++ "]" ++ q;
+          play(q, 4, 2, (Inner(0), Some("ee")), after_line);
+          play(q, 1, 4, (Outer, Some("e")), after_line);
+        }
       );
     },
   );

@@ -411,7 +411,7 @@ let pieces = ({ tree, cuts, ranks, _ }: case): list((int, string)) => {
 };
 
 /* The text that was entered, and what is there. */
-let entered = (case: case): (string, Zipper.t) => {
+let entered = (~enter=enter, case: case): (string, Zipper.t) => {
   let pieces = pieces(case);
   /* The pieces that are there, by rank, as they were entered */
   let there = (ranks, done_) =>
@@ -1272,9 +1272,9 @@ let out_of_order =
 
 /* However its pieces arrived, the program reads whole, and does so after a
    character of it is retyped. */
-let typed_in_any_order = (~normalize=holes_first, ~tally, case) => {
+let typed_in_any_order = (~enter=enter, ~normalize=holes_first, ~tally, case) => {
   let property = "typed_in_any_order";
-  let (text, z) = entered(case);
+  let (text, z) = entered(~enter, case);
   let ranks =
     List.filter_map(pieces(case), ~f=((rank, piece)) =>
       String.is_empty(piece) ? None : Some(rank)
@@ -1294,8 +1294,21 @@ let typed_in_any_order = (~normalize=holes_first, ~tally, case) => {
 };
 
 let hashes = {
-  /* A cut may start anywhere. Enter inside a closed comment indents
-     it, so exercise that separately from these literal keys. */
+  /* A cut can leave an odd number of hashes. The keyboard pairs
+     a new opener, so use literal insertion for each standalone
+     hash in a character-by-character entry. Check keyboard pairs
+     independently against the plain field. */
+  let enter = (entry, z, text) =>
+    switch (entry) {
+    | Pasted => enter(Pasted, z, text)
+    | Typed =>
+      String.fold(text, ~init=z, ~f=(z, c) =>
+        perform(
+          z,
+          Char.equal(c, '#') ? Paste("#") : Insert(String.of_char(c)),
+        )
+      )
+    };
   let tree = _ =>
     QCheck.Gen.map(
       leaf(E),
@@ -1307,6 +1320,7 @@ let hashes = {
     "Hashes entered in any order pair as in the text",
     QCheck.make(~print=show_case, gen_case(~size=3, tree)),
     typed_in_any_order(
+      ~enter,
       ~normalize=EditingPrelude.holes_before_layout,
       ~tally=tally(),
     ),

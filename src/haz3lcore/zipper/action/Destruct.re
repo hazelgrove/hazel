@@ -87,7 +87,20 @@ let remove_edge = (~neighbor, ~keep: Direction.t, t, z, ~root) =>
   } else {
     let rest = Token.rm_edge(keep, t);
     let (left, right) = keep == Left ? (rest, "") : ("", rest);
-    replace_comment(neighbor, left, right, z, ~root);
+    let+ z = replace_comment(neighbor, left, right, z, ~root);
+    {
+      ...z,
+      retype_hash:
+        keep == Right
+        || String.is_empty(rest)
+        || (
+          switch (Token.comment(t)) {
+          | Some(Comment(_)) => true
+          | Some(UnclosedComment(_) | Whitespace(_))
+          | None => false
+          }
+        ),
+    };
   };
 
 let outer = (d: Direction.t, z: t, ~root) =>
