@@ -36,9 +36,79 @@ let check = (prior, seg, shapes, drawers, m) => {
   );
 };
 
+module H = Virtual_dom_test_helpers.Node_helpers;
+
+/* Compare the actual rendered tree, including whitespace. Drop just the
+   spans grouping a measured line and the callbacks on interactive nodes. */
+let rec visible = (node: H.t) =>
+  switch (node) {
+  | Element(e) =>
+    let children = List.concat_map(e.children, ~f=visible);
+    if (H.has_class(~cls="code-chunk", node)) {
+      require(
+        "a plain grouping span",
+        String.Caseless.equal(e.tag_name, "span")
+        && List.is_empty(e.styles)
+        && List.is_empty(e.hooks)
+        && List.is_empty(e.handlers),
+      );
+      children;
+    } else {
+      [
+        H.Element({
+          ...e,
+          children,
+          hooks: [],
+          handlers: [],
+        }),
+      ];
+    };
+  | Text(_)
+  | Widget => [node]
+  };
+
+let paint = (~globals, ~statics, editor: Editor.t, syntax) =>
+  DrawingWork.view(
+    ~globals,
+    Web.CodeWithStatics.Model.mk(
+      ~statics,
+      {
+        ...editor,
+        syntax,
+      },
+    ),
+  )
+  |> H.unsafe_convert_exn
+  |> visible;
+
+/* A whole measurement has no reusable lines. It forces fresh code,
+   decorations, caret, line numbers, selections and probe placement. */
+let same_picture = (~globals, ~statics, editor, s: CachedSyntax.t, whole) => {
+  let draw = paint(~globals, ~statics, editor);
+  Poly.equal(
+    draw(s),
+    draw({
+      ...s,
+      measured: whole,
+    }),
+  );
+};
+
 let observations = QuickAndSlow.aim(~minimum=200, "states compared");
-let observe = (prior, s: CachedSyntax.t) => {
+let observe = (~root, z, prior, s: CachedSyntax.t) => {
   check(prior, s.segment, s.shape_map, s.refractor_rows, s.measured);
+  let editor = Editor.Model.mk(~root, z);
+  let whole = Measured.of_segment(s.segment, s.shape_map, s.refractor_rows);
+  require(
+    "whole drawing after key",
+    same_picture(
+      ~globals=Test_HighlightProjector.globals,
+      ~statics=CachedStatics.empty,
+      editor,
+      s,
+      whole,
+    ),
+  );
   QuickAndSlow.reach(observations);
   s;
 };
@@ -49,7 +119,7 @@ let sequence = ((root, text, actions)) => {
   ignore(
     List.fold(
       actions,
-      ~init=(z, observe([], CachedSyntax.init(z))),
+      ~init=(z, observe(~root, z, [], CachedSyntax.init(z))),
       ~f=((z, syntax), a) => {
         let next = Order.perform_at(~root, ~syntax, z, a);
         let fresh =
@@ -60,7 +130,7 @@ let sequence = ((root, text, actions)) => {
             Id.Map.empty,
             CachedSyntax.mark_old(syntax),
           );
-        (next, observe(Segment.ids(syntax.segment), fresh));
+        (next, observe(~root, next, Segment.ids(syntax.segment), fresh));
       },
     ),
   );
@@ -75,7 +145,7 @@ let law =
     ~count=150,
     ~slow_cases=edits(5),
     ~aims=[observations],
-    "each edited layout agrees with whole measurement",
+    "each edited layout and picture agree with drawing the whole program",
     edits(2),
     sequence,
   );
@@ -117,7 +187,7 @@ let reshaped = () => {
   Alcotest.(check(int, "one fold", 1, Id.Map.length(s.projectors)));
   let previous = ref(s.measured);
   List.iter(
-    ProjectorCore.Shape.[Inline, Block(2), Tab(2), Tab(2), Block(1)],
+    ProjectorCore.Shape.[Inline, Block(2), Tab(2), Tab(1), Block(1)],
     ~f=vertical => {
       let shapes =
         Id.Map.map(s.projectors, ~f=_ =>
@@ -145,9 +215,193 @@ let reshaped = () => {
   );
 };
 
+let picture = (~globals, ~statics: CachedStatics.t, editor: Editor.t) => {
+  let z = editor.state.zipper;
+  let s =
+    CachedSyntax.calculate(
+      ~show_implicit_quantifiers=false,
+      z,
+      statics.info_map,
+      Id.Map.empty,
+      ~elaborated=Some(statics.elaborated),
+      CachedSyntax.mark_old(editor.syntax),
+    );
+  let whole = Measured.of_segment(s.segment, s.shape_map, s.refractor_rows);
+  check(
+    Segment.ids(editor.syntax.segment),
+    s.segment,
+    s.shape_map,
+    s.refractor_rows,
+    s.measured,
+  );
+  require(
+    "whole editor drawing",
+    same_picture(~globals, ~statics, editor, s, whole),
+  );
+};
+
+let frames = QuickAndSlow.aim(~minimum=150, "full editor frames");
+let frame = (model: Web.History.Model.t, statics) => {
+  let editor = Web.Page.Update.get_editor(model.current).editor;
+  let globals = model.current.globals;
+  let globals = {
+    ...globals,
+    settings: {
+      ...globals.settings,
+      line_numbers: true,
+    },
+  };
+  picture(~globals, ~statics, editor);
+  QuickAndSlow.reach(frames);
+};
+
+let page = (member, spec) => {
+  let text =
+    Edit.history_text(member, spec)
+    |> String.substr_replace_all(~pattern="; ", ~with_=";\n")
+    |> String.substr_replace_all(~pattern="{ ", ~with_="{\n")
+    |> String.substr_replace_first(
+         ~pattern="let b = a",
+         ~with_="let b = ^^fold(a)",
+       );
+  let z =
+    PersistentZipper.parse_text(~source="draw", ~root=Exp, text)
+    |> Option.value_exn;
+  let id =
+    Test_HighlightProjector.tile("1", Zipper.zip(z)) |> Option.value_exn;
+  let z = {
+    ...z,
+    refractors: {
+      ...z.refractors,
+      manuals: [(id, Refractors.mk_entry(Probe))],
+    },
+  };
+  let model = DrawingWork.model(z, "1");
+  let s = CachedSyntax.init(z);
+  require(
+    "fold and probe are present",
+    !Id.Map.is_empty(s.projectors) && !List.is_empty(z.refractors.manuals),
+  );
+  (model, EditorWork.statics(~is_dynamic_term=false, z));
+};
+
+/* Edit over a member boundary and walk the real history both ways.
+   Keep the previous type check visible until the new one arrives. */
+let history = ((member, spec, paste, redo)) => {
+  let (initial, statics) = page(member, spec);
+  frame(initial, statics);
+  let step = (model, a) => {
+    let next = Test_Undo.apply(model, a);
+    frame(next, statics);
+    next;
+  };
+  let right = Edit.edit(Select(Resize(Local(Right, ByChar))));
+  let selected = step(step(initial, right), right);
+  let z = Web.Page.Update.get_editor(selected.current).editor.state.zipper;
+  require(
+    "selected the separator and the newline",
+    String.equal(Order.selected(z), ";\n"),
+  );
+  let replaced = step(selected, Edit.edit(Paste(paste)));
+  require(
+    "paste changed text",
+    !String.equal(Test_Undo.text_of(initial), Test_Undo.text_of(replaced)),
+  );
+  let back = step(replaced, Test_Undo.undo);
+  require(
+    "undo restored text",
+    String.equal(Test_Undo.text_of(initial), Test_Undo.text_of(back)),
+  );
+  let end_ = redo ? step(back, Test_Undo.redo) : replaced;
+  let z = Web.Page.Update.get_editor(end_.current).editor.state.zipper;
+  frame(end_, EditorWork.statics(~is_dynamic_term=false, z));
+  true;
+};
+let pages =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=30,
+    ~aims=[frames],
+    "whole drawing after selection, paste and undo in a folded submodule with a probe",
+    QCheck.make(Edit.history_draw, ~print=((member, spec, paste, redo)) =>
+      Printf.sprintf(
+        "%s paste %S redo %b",
+        Edit.history_text(member, spec),
+        paste,
+        redo,
+      )
+    ),
+    history,
+  );
+
+/* A new type check or a change of display settings can recolour the
+   same syntax. Only a drawing with the same answers may be reused. */
+let recolour = () => {
+  let z = Test_Memo.parse_zipper("let x = 0 in\n1 +\nx");
+  let s = CachedSyntax.init(z);
+  let id = Test_HighlightProjector.tile("1", s.segment) |> Option.value_exn;
+  let draw =
+      (
+        ~refine_sort=(_, x) => x,
+        ~buffer_ids=[],
+        ~settings=Web.Settings.Model.init,
+        measured,
+      ) =>
+    Web.Code.view(
+      ~refine_sort,
+      ~settings,
+      ~measured,
+      ~buffer_ids,
+      ~term_data=s.term_data,
+      ~font_metrics=Web.FontMetrics.init,
+      ~shape_map=s.shape_map,
+      ~refractor_rows=s.refractor_rows,
+      s.segment,
+    );
+  let find =
+    List.find_exn(~f=n =>
+      H.has_class(~cls="code-chunk", H.unsafe_convert_exn(n))
+    );
+  let old = find(draw(s.measured));
+  Alcotest.(
+    check(
+      bool,
+      "one cached span",
+      true,
+      phys_equal(old, find(draw(s.measured))),
+    )
+  );
+  let whole = Measured.of_segment(s.segment, s.shape_map, s.refractor_rows);
+  let compare = (claim, render) => {
+    let original = draw(s.measured);
+    let now = render(s.measured);
+    let flatten = List.concat_map(~f=n => visible(H.unsafe_convert_exn(n)));
+    require(
+      claim ++ " visibly changed the line",
+      !Poly.equal(flatten(original), flatten(now)),
+    );
+    require(claim, Poly.equal(flatten(now), flatten(render(whole))));
+  };
+  compare("sort from the caller", m =>
+    draw(~refine_sort=(k, sort) => Id.equal(k, id) ? Sort.Pat : sort, m)
+  );
+  compare("unparsed buffer", m => draw(~buffer_ids=[id], m));
+  let settings = Web.Settings.Model.init;
+  compare("whitespace", m =>
+    draw(
+      ~settings={
+        ...settings,
+        secondary_icons: !settings.secondary_icons,
+      },
+      m,
+    )
+  );
+};
+
 let tests = (
   "DrawingLaw",
   [
+    Alcotest.test_case("the same line can change colour", `Quick, recolour),
     Alcotest.test_case("a shifted line is measured once", `Quick, shifted),
     Alcotest.test_case(
       "folds and probe rows invalidate their own lines",
@@ -155,5 +409,6 @@ let tests = (
       reshaped,
     ),
   ]
-  @ law,
+  @ law
+  @ pages,
 );

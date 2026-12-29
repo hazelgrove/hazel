@@ -734,6 +734,18 @@ let line_at = (seg, { index, _ }) =>
   };
 let pieces = line => line.pieces;
 
+/* A read-only view can pass different shapes from the editor. */
+let for_display = ({ index, _ }, shapes, drawers) =>
+  Places.length(index.places) > 0
+  && (
+    phys_equal(shapes, index.shapes)
+    || Id.Map.equal(Poly.equal, shapes, index.shapes)
+  )
+  && (
+    phys_equal(drawers, index.drawers)
+    || Id.Map.equal(Int.equal, drawers, index.drawers)
+  );
+
 let each_id = (local: local, f) => {
   Id.Map.iter_keys(local.tiles, ~f);
   Id.Map.iter_keys(local.grout, ~f);

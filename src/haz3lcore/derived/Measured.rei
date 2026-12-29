@@ -40,6 +40,8 @@ let tile_count: t => int;
    Only a complete prefix ending in a real newline can match. */
 let line_at: (Segment.t, t) => option((line, Segment.t));
 let pieces: line => Segment.t;
+let for_display:
+  (t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => bool;
 let empty: t;
 let total_rows: t => int;
 /* Each row's line number, from the top. None for a row that a projector

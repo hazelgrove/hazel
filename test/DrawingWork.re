@@ -100,11 +100,24 @@ let probes = (~globals: Globals.t, model: CodeEditable.Model.t, run) => {
   );
 };
 
-let count = (shape, n, label, m: History.Model.t, action) => {
+let count = (~prior=?, shape, n, label, m: History.Model.t, action) => {
   let globals = m.current.globals;
   let draw = view(~globals);
   let initial = Page.Update.get_editor(m.current);
-  let statics = initial.statics;
+  let statics = Option.value(prior, ~default=initial.statics);
+  let initial =
+    switch (prior) {
+    | None => initial
+    | Some(statics) => {
+        ...initial,
+        statics,
+        editor: {
+          ...initial.editor,
+          syntax: EditorWork.syntax(initial.editor.state.zipper, statics),
+        },
+      }
+    };
+  let before = initial.editor.syntax;
   let previous = draw(initial);
   ignore(Node.to_raw(previous));
   let output = (name, work) =>
@@ -119,8 +132,8 @@ let count = (shape, n, label, m: History.Model.t, action) => {
     Measured.of_program_segment(
       ~previous=initial.editor.syntax.measured,
       pieces,
-      Id.Map.empty,
-      Id.Map.empty,
+      before.shape_map,
+      before.refractor_rows,
     );
   let layout = EditorWork.take_work();
   let editor =
@@ -155,6 +168,13 @@ let count = (shape, n, label, m: History.Model.t, action) => {
   output("view", render);
   output("patch", diff);
   probes(~globals, model, output);
+  if (Option.is_some(prior)) {
+    output("manuals", Float.of_int(List.length(z.refractors.manuals)));
+    output(
+      "selected",
+      Float.of_int(List.length(editor.syntax.selection_ids)),
+    );
+  };
   Stdlib.print_newline();
   changed;
 };
@@ -199,4 +219,34 @@ let measure = (shape, n, keys) => {
     };
     ignore(test("paste", m, Paste("123"), target ++ "123"));
   };
+};
+
+/* A frame with the last type check still visible. Anchor a manual probe
+   away from the key. Move a selection without changing the text as well. */
+let decorated = (shape, n) => {
+  let (target, text) = EditorWork.drawing_program(~brackets=true, shape, n);
+  let z = EditorWork.zipper_of(text);
+  let id =
+    Test_HighlightProjector.tile("10001", Zipper.zip(z)) |> Option.value_exn;
+  let z = {
+    ...z,
+    refractors: {
+      ...z.refractors,
+      manuals: [(id, Refractors.mk_entry(Probe))],
+    },
+  };
+  let m = model(z, target);
+  let z = Page.Update.get_editor(m.current).editor.state.zipper;
+  let statics = EditorWork.statics(~is_dynamic_term=false, z);
+  Stdlib.Printf.printf(
+    "marks warnings=%d errors=%d\n%!",
+    List.length(statics.warning_ids),
+    List.length(statics.error_ids),
+  );
+  let one = (label, a) =>
+    ignore(
+      count(~prior=statics, shape, n, label, m, Globals(ActiveEditor(a))),
+    );
+  one("decorated", Insert("1"));
+  one("select", Select(Resize(Local(Left, ByToken))));
 };

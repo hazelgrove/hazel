@@ -3,6 +3,8 @@
    (docs/performance.md). */
 
 switch (Array.to_list(Sys.get_argv())) {
+| [_, "--decorated", shape, n] =>
+  DrawingWork.decorated(shape, Int.of_string(n))
 | [_, "--draw", shape, n] =>
   DrawingWork.measure(shape, Int.of_string(n), false)
 | [_, "--actions", shape, n] =>
