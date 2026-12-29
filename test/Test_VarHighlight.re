@@ -590,17 +590,12 @@ let test_ctr_use_from_outside_module =
     },
   );
 
-let test_ctr_through_alias =
+let test_ctr_at_result_type = (name, program) =>
   test_case(
-    "Constructor: a sum given a local name keeps its constructors' definitions",
+    name,
     `Quick,
     () => {
-      let info_map =
-        statics(
-          parse_exp(
-            "module M = { type T = + A + B(Int) } in type T = M.T in case B(0) | B(_) => 1 | A => 2 end",
-          ),
-        );
+      let info_map = statics(parse_exp(program));
       let (def_id, _) = Option.value_exn(find_ctr_def(info_map, "B"));
       let uses = find_ctr_refs(info_map, "B");
       check(int, "B is used twice", 2, List.length(uses));
@@ -1367,7 +1362,14 @@ let tests = (
     test_tvar_does_not_conflate_with_ctr,
     test_ctr_type_directed_disambiguation,
     test_ctr_use_from_outside_module,
-    test_ctr_through_alias,
+    test_ctr_at_result_type(
+      "Constructor: a sum given a local name keeps its constructors' definitions",
+      "module M = { type T = + A + B(Int) } in type T = M.T in case B(0) | B(_) => 1 | A => 2 end",
+    ),
+    test_ctr_at_result_type(
+      "Constructor: an extra argument keeps the declaration in the result type",
+      "module M = { type T = + B } in let x : M.T = B(1) in case x | B(_) => 2 end",
+    ),
     recursive_label,
     test_qualified_type_label_highlight,
     test_qualified_type_label_highlight_parameterized,

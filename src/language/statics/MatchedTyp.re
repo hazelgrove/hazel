@@ -134,11 +134,11 @@ type ana_ctr_decl =
    the result of a recursive arrow can itself be an arrow forever. */
 let constructor = (ctx, name, ana) => {
   let exposed = head(ctx, ana);
-  let (takes_arg, result, sums) =
+  let (result, sums) =
     switch (exposed.term) {
-    | Arrow(_, out) => (true, out, get_sum_constructors(ctx, out))
+    | Arrow(_, out) => (out, get_sum_constructors(ctx, out))
     /* Only an arrow can supply a separate result type. */
-    | _ => (false, ana, get_sum_constructors(ctx, exposed))
+    | _ => (ana, get_sum_constructors(ctx, exposed))
     };
   let variant = (v: ConstructorMap.variant(Typ.t)) =>
     switch (v) {
@@ -151,10 +151,10 @@ let constructor = (ctx, name, ana) => {
         };
       let typ =
         switch (payload) {
-        | Some(ty) => Some(Arrow(ty, result) |> temp)
-        | None => takes_arg ? None : Some(result)
+        | Some(ty) => Arrow(ty, result) |> temp
+        | None => result
         };
-      Some((DeclaredInAna(id), typ));
+      Some((DeclaredInAna(id), Some(typ)));
     | Variant(_)
     | BadEntry(_) => None
     };
