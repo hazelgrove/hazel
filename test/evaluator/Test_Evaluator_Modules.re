@@ -1759,13 +1759,24 @@ let test_functions_of_modules_through_unknown =
             {|(id(A) : { let x : Int } -> S)({ let x = 1 })|},
           ),
           ("[A, A]", {|id([A, A])|}),
-          ("{ let c = A }", {|id({ let c = A })|}),
+          /* The constructor is exported. Its original type declaration
+             will be gone when the client reads the module. */
+          (
+            "{ let c = type t = A({ let x:Int }) + B(Int) in A }",
+            {|id({ let c = A })|},
+          ),
           ("C", {|id(C)|}),
           ("C", {|id(C@<Int>)|}),
           ("1", {|id(f(_, 1))({ let x = 1 }).x|}),
         ],
         ~f=((expected, program)) =>
         check_results(~expected, start ++ program)
+      );
+      check(
+        int,
+        "the exported constructor is bound on reading the result",
+        0,
+        printed_value_errors(start ++ "id({ let c = A })"),
       );
     },
   );

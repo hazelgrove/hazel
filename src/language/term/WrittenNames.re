@@ -27,6 +27,7 @@ type scope = {
   types: String.Map.t(list(binding)),
   values: String.Map.t(list(binding)),
   depth: int,
+  in_definition: bool,
 };
 
 /* A type without names prints as it stands. It can be shared in more
@@ -588,7 +589,10 @@ let apart =
         p,
         expr(
           ~at_let=Option.is_none(MPat.of_pat(p)),
-          recursive(Pat.get_num_of_vars(p), d) ? below : scope,
+          {
+            ...recursive(Pat.get_num_of_vars(p), d) ? below : scope,
+            in_definition: true,
+          },
           d,
         ),
       );
@@ -650,6 +654,10 @@ let apart =
       switch (visible(scope, x), ctx) {
       | ([b, ..._], _) => Option.exists(b.sum, ~f=same) ? body : restore()
       | ([], None) => body
+      /* A module in a constructor's argument does not bind the
+         constructor. It is the enclosing definitions that can be
+         moved into a module by a step. */
+      | ([], Some(_)) when !scope.in_definition => body
       | ([], Some(ctx)) =>
         /* Compare the family while it is still polymorphic. Two
            families can have all the same tags yet use a parameter
@@ -778,7 +786,11 @@ let apart =
       | Module(items) =>
         module_present := true;
         let member = empty();
-        let items = List.folding_map(items, ~init=scope, ~f=item(~member));
+        let inside = {
+          ...scope,
+          in_definition: true,
+        };
+        let items = List.folding_map(items, ~init=inside, ~f=item(~member));
         outside(member, wrap(Module(items)));
       | _ => go(e)
       };
@@ -839,6 +851,7 @@ let apart =
       types: String.Map.empty,
       values: String.Map.empty,
       depth: 0,
+      in_definition: false,
     };
     TermBase.Any.map_term(~f_exp=exp(scope), ~f_typ=in_type(scope), any);
   };
