@@ -1360,6 +1360,33 @@ let reusing = ref(false);
    compare the entire tile, including all its descendants' ids.
    The index is replaced on every successful incremental parse. */
 let previous = ref((TermData.empty, Stdlib.Hashtbl.create(1)));
+/* A changed leaf invalidates each enclosing tile. Compare that path
+   once in this read, even when we next ask about each child in turn.
+   Only the very same pair can use the result, even for shared ids. */
+let compared = Stdlib.Hashtbl.create(16);
+let rec same_tile = (a: Tile.t, b: Tile.t) =>
+  phys_equal(a, b)
+  || Id.equal(a.id, b.id)
+  && (
+    switch (Stdlib.Hashtbl.find_opt(compared, a.id)) {
+    | Some((x, y, equal)) when phys_equal(x, a) && phys_equal(y, b) => equal
+    | _ =>
+      let equal =
+        Tile.same_header(a, b)
+        && List.equal(List.equal(same_piece), a.children, b.children);
+      Stdlib.Hashtbl.replace(compared, a.id, (a, b, equal));
+      equal;
+    }
+  )
+and same_piece = (a: Piece.t, b: Piece.t) =>
+  phys_equal(a, b)
+  || (
+    switch (a, b) {
+    | (Tile(a), Tile(b)) => same_tile(a, b)
+    | _ => Poly.equal(a, b)
+    }
+  );
+
 let saved = (memo, t) =>
   PhysMemo.find_or_add(memo, t, ~compute=() => ref(None));
 
@@ -1367,7 +1394,7 @@ let cached = (memo, sort, t: Tile.t, read) => {
   let slot =
     PhysMemo.find_or_add(memo, t, ~compute=() =>
       switch (TermData.root_tile(t.id, fst(previous^))) {
-      | Some(old) when !phys_equal(t, old) && Poly.equal(t, old) =>
+      | Some(old) when !phys_equal(t, old) && same_tile(t, old) =>
         ref((saved(memo, old))^)
       | _ => ref(None)
       }
@@ -3041,6 +3068,7 @@ let reset = (~batch=false, ~masks=Id.Map.empty, ()) => {
   gaps := Id.Set.empty;
   pending_lexeme := None;
   Writes.current := None;
+  Stdlib.Hashtbl.reset(compared);
   reusing := false;
 };
 
