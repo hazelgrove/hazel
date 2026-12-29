@@ -1863,6 +1863,15 @@ let has_test =
     | _ => false,
   );
 
+let has_module =
+  has(
+    fun
+    | Module(_)
+    | ModuleExp(_) => true
+    /* A module comes from no other form. */
+    | _ => false,
+  );
+
 let error_count = info_map => List.length(Statics.Map.error_ids(info_map));
 
 let ends = (elab: Exp.t): bool =>
