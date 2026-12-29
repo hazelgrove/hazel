@@ -392,26 +392,26 @@ let rec is_finished = (d: DHExp.t): bool =>
   | _ => Option.exists(parts_of_value(d), ~f=List.for_all(~f=is_finished))
   };
 
-/* A guard is `{ ? }`, with the names that the last signature declared
-   if a later hole could hide them. SynSwitch leaves their values alone,
-   as in ModuleHelpers.leave_out. The items stay in their original order:
-   another cast to `?` forgets even those names. */
-let is_guard = (s: TermBase.signature) => {
-  let items = Sig.items(s);
-  List.exists(items, ~f=Sig.is_whole_hole)
-  && List.for_all(items, ~f=item =>
-       Sig.is_hole(item)
-       || Option.exists(Sig.typ_of_item(item), ~f=Typ.is_syn_switch)
-     );
-};
+/* A cast may remain on a module to protect members a hole could
+   replace. A cast to { ? } tells us nothing about the members. One
+   left by [seal] still states their full types, even for members after
+   the last hole, and does not cast them a second time. */
+let is_guard = (ty: Typ.t) =>
+  Typ.is_any_module(ty)
+  || (
+    switch (ty.term) {
+    | Sig(Closed(s)) => ClosedSig.is_sealed(s)
+    | _ => false
+    }
+  );
 
 let guarded = (d: DHExp.t) =>
   switch (DHExp.term_of(d)) {
   | Asc(
       { term: Module(items) | Closure(_, { term: Module(items), _ }), _ } as e,
-      { term: Sig(s), _ },
+      { term: Sig(s), _ } as ty,
     )
-      when Mod.has_hole_item(items) && is_guard(s) =>
+      when Mod.has_hole_item(items) && is_guard(ty) =>
     Some((e, items, Sig.members(Sig.items(s))))
   | _ => None
   };
@@ -703,18 +703,8 @@ let seal =
       let sealed =
         IdTagged.fast_copy(DHExp.rep_id(e), Module(items) |> DHExp.fresh);
       if (keeps_holes) {
-        let known =
-          Typ.sig_members(s)
-          |> List.filter(~f=m => !after(m))
-          |> List.map(~f=m =>
-               Sig.map_typ(
-                 _ => Unknown(SynSwitch) |> Typ.temp,
-                 Sig.item_of_member(m),
-               )
-             );
         let guard =
-          Sig(Closed(ClosedSig.of_items(known @ [Sig.temp(EmptyHole)])))
-          |> Typ.temp;
+          Sig(Closed(ClosedSig.sealed(Sig.closed(s)))) |> Typ.temp;
         Asc(sealed, guard) |> DHExp.fresh;
       } else {
         sealed;
@@ -1095,10 +1085,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       )
     | (Asc(_), _) when Option.is_some(guarded(e)) =>
       let* (raw, items, known) = guarded(e);
-      let forget = () =>
-        Some(
-          List.is_empty(known) ? e : Asc(raw, Typ.any_module) |> DHExp.fresh,
-        );
+      let forget = () => Some(Asc(raw, Typ.any_module) |> DHExp.fresh);
       switch (Typ.term_of(t_unrolled)) {
       | Unknown(_) => forget()
       | Sig(_) when Typ.is_any_module(t_unrolled) => forget()
@@ -1183,7 +1170,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (BuiltinFun(_) | DeferredAp(_), Arrow(t1, t2))
         when Typ.is_unknown(t1) && Typ.is_unknown(t2) =>
       Some(e)
-    | (Module(items), Sig(s)) when is_guard(s) =>
+    | (Module(items), Sig(_)) when is_guard(t_unrolled) =>
       Mod.has_hole_item(items) ? None : Some(e)
     | (Module(items), Sig(s)) => seal(~recur, ~known=None, e, items, s)
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>

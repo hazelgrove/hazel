@@ -800,13 +800,13 @@ let test_signature_name_holes =
           {|let m : { let ? : Int } = { let x = 1; type ? = Int } in m.x|},
         ),
         (
-          "({ let x = 1; ? }:{ ? }).x",
+          "({ let x = 1; ? }:{ let ?:Int }).x",
           {|let m : { let ? : Int } = { let x = 1; ? } in m.x|},
         ),
         /* Dropping a type in an intermediate cast must still let a
            value hole stand for a later x. */
         (
-          "({ let x = 1; ? }:{ ? }).x",
+          "({ let x = 1; ? }:{ let ?:Int }).x",
           {|let m : { let ? : Int } = { type T = Int; let x = 1; ? } in m.x|},
         ),
         (
@@ -818,7 +818,7 @@ let test_signature_name_holes =
           {|let m : { let ? : Int } = { type T = Int; ?; let x = 1 } in m.x|},
         ),
         (
-          "{ type T = Int; type ? = Int }:{ ? }:{ type T = Int }",
+          "{ type T = Int; type ? = Int }:{ type ? = Int }:{ type T = Int }",
           {|let m : { type ? = Int } = { let x = 1; type T = Int; type ? = Int } in (m : { type T = Int })|},
         ),
         (
@@ -919,7 +919,7 @@ let test_hole_items_through_unknown =
           {|let m : { let x : Int; ? } = { let x = 1; let y = 2; ? } in m.x|},
         ),
         (
-          "({ let x = 1; let y = 2; ? }:{ let x:?; ? }).y",
+          "({ let x = 1; let y = 2; ? }:{ let x:Int; ? }).y",
           {|let m : { let x : Int; ? } = { let x = 1; let y = 2; ? } in m.y|},
         ),
         (
@@ -929,7 +929,7 @@ let test_hole_items_through_unknown =
         /* An unlisted member can still be missing, even with nothing
            before the hole for it to shadow. */
         (
-          "({ ?; let x = 1 }:{ ? }:{ let y:Int; let x:Int }).x",
+          "({ ?; let x = 1 }:{ let x:Int; ? }:{ let y:Int; let x:Int }).x",
           {|let m : { let x : Int; ? } = { ?; let x = 1 } in (m : { let y : Int; let x : Int }).x|},
         ),
         (
@@ -937,7 +937,7 @@ let test_hole_items_through_unknown =
           {|let m : { let x : Int; ? } = { let z = 0; let x = 1 } in (m : { let y : Int; let x : Int }).x|},
         ),
         (
-          "({ ?; let x = 1 }:{ ? }:{ type T = Int; let x:Int }).x",
+          "({ ?; let x = 1 }:{ let x:Int; ? }:{ type T = Int; let x:Int }).x",
           {|let m : { let x : Int; ? } = { ?; let x = 1 } in (m : { type T = Int; let x : Int }).x|},
         ),
         /* The first signature knows x, but a later ? does not. */
@@ -963,7 +963,7 @@ let test_hole_items_through_unknown =
           {|let m : { let a : Int; ? } = { let y = 1; ?; type U = Int; let a = 3 } in (m : { type U = Int })|},
         ),
         (
-          "({ let y = 1; ?; let z = 2; let a = 3; ?; let w = 4 }:{ let a:?; ? }, 4)",
+          "({ let y = 1; ?; let z = 2; let a = 3; ?; let w = 4 }:{ let a:Int; ? }, 4)",
           {|let m : { let a : Int; ? } = { let y = 1; ?; let z = 2; let a = 3; ?; let w = 4 } in (m, m.w)|},
         ),
         /* However the module comes to the `?`: by its name, as an argument, as a
@@ -1062,7 +1062,7 @@ let test_nested_modules_through_unknown =
       /* A guard on p leaves the surrounding hole in place. */
       check_results(
         ~expected=
-          "(({ let a = 1; let p = { let x = 2 }; ? }:{ let a:?; ? }).p:{ let x:Int }).x",
+          "(({ let a = 1; let p = { let x = 2 }; ? }:{ let a:Int; ? }).p:{ let x:Int }).x",
         {|let m : { let a : Int; ? } = { let a = 1; let p = { let x = 2 }; ? } in (m.p : { let x : Int }).x|},
       );
       check_results(
@@ -1467,6 +1467,11 @@ let check_module_steps = code => {
 let retained_module_interfaces =
   List.map(
     [
+      "{ ?; let x = 1 } : { let x : Int; ? }",
+      "{ let x = 1; ? } : { let x : Int; ? }",
+      "{ ?; type T = Int } : { type T = Int; ? }",
+      "{ type T = Int; ? } : { type T = Int; ? }",
+      "let m : { let x : Int; ? } = { ?; let x = 1 } in m.x",
       "{type T = Int; let x : T = 1 + 1}",
       "type A = Int in {type T = A; let x : T = 1 + 1}",
       "{type T = Int; type U = T; type T = Bool; let x : U = 1 + 1}",
