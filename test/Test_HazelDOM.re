@@ -326,10 +326,10 @@ let render_table: list((string, string)) = [
     {|Select([Value("B")], [Option([], "a"), Option([BoolAttr("value", false)], "B")])|},
     "select(option{selected=false}('a') option{selected=true}('B'))",
   ),
-  /* A script is drawn but contributes no text to the option value. */
+  /* A refused script contributes no text to the option value. */
   (
     {|Select([Value("ab")], [Option([], "a"), Node("option", [], [Text("a"), Node("script", [], [Text("0")]), Text("b")])])|},
-    "select(option{selected=false}('a') option{selected=true}('a' script('0') 'b'))",
+    "select(option{selected=false}('a') option{selected=true}('a' span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?') 'b'))",
   ),
   /* In an optgroup too. */
   (
@@ -353,6 +353,18 @@ let render_table: list((string, string)) = [
   (
     {|Div([Create("a b", "x"), Create("", "x"), Data("a b", "x"), BoolAttr("1>", true), Create("ok", "y")], [])|},
     "div[ok=y]",
+  ),
+  (
+    {|Div([Create("OnClick", "ignored"), BoolAttr("ONLOAD", true), Create("srcdoc", "ignored"), Data("one", "ok")], [])|},
+    "div[data-one=ok]",
+  ),
+  (
+    {|Div([Href("blocked:example"), Create("xlink:href", "Blocked:example"), Src("img/icon.png"), Create("title", "a:b")], [])|},
+    "div[src=img/icon.png,title=a:b]",
+  ),
+  (
+    {|Keyed("ScRiPt", [], [])|},
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
   /* createElementNS, which makes SVG, raises for these. An attribute may
      have a colon. */

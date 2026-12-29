@@ -326,7 +326,33 @@ let name_char = c =>
   || Char.equal(c, '.');
 let valid_name = (~first, ~rest, s: string): bool =>
   String.length(s) > 0 && first(s.[0]) && String.for_all(s, ~f=rest);
-let valid_tag = valid_name(~first=Char.is_alpha, ~rest=name_char);
+/* A drawing shares the editor's document. Exclude elements that run
+   code, embed documents, change document metadata or rewrite attributes
+   through SVG animation. Apply the same check to Node and Keyed. */
+let valid_tag = tag =>
+  valid_name(~first=Char.is_alpha, ~rest=name_char, tag)
+  && !
+       List.mem(
+         [
+           "script",
+           "iframe",
+           "frame",
+           "object",
+           "embed",
+           "base",
+           "meta",
+           "link",
+           "style",
+           "animate",
+           "animatemotion",
+           "animatetransform",
+           "animatecolor",
+           "set",
+           "discard",
+         ],
+         tag,
+         ~equal=String.Caseless.equal,
+       );
 let valid_attr_name =
   valid_name(
     ~first=
@@ -334,7 +360,45 @@ let valid_attr_name =
     ~rest=c => name_char(c) || Char.equal(c, ':'),
   );
 let named = (k: string): option(string) =>
-  valid_attr_name(k) ? Some(k) : None;
+  /* Browser event attributes interpret their text as code. Events
+     go through the typed listeners instead. */
+  valid_attr_name(k)
+  && !String.is_prefix(String.lowercase(k), ~prefix="on")
+  && !String.Caseless.equal(k, "srcdoc")
+    ? Some(k) : None;
+
+/* Relative references and ordinary web links. A scheme ends before the
+   first /, ? or #. Reject unrecognized schemes, including ones containing
+   whitespace or controls that the browser would remove. */
+let allowed_reference = s => {
+  let rec scan = i =>
+    if (i == String.length(s)) {
+      true;
+    } else {
+      switch (s.[i]) {
+      | '/'
+      | '?'
+      | '#' => true
+      | ':' =>
+        List.mem(
+          ["https", "http", "mailto", "tel"],
+          String.prefix(s, i),
+          ~equal=String.Caseless.equal,
+        )
+      | _ => scan(i + 1)
+      };
+    };
+  scan(0);
+};
+
+let allowed_attribute = (key, value) =>
+  !
+    List.mem(
+      ["href", "src", "xlink:href", "action", "formaction", "data"],
+      key,
+      ~equal=String.Caseless.equal,
+    )
+  || allowed_reference(value);
 
 let named_flag = arg => {
   let* parts = unbox(Tuple(2), arg);
@@ -353,7 +417,9 @@ let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
   let* arg = arg;
   let* kind = lookup(attrs, name);
   switch (kind) {
-  | Str(mk) => Option.map(str(arg), ~f=mk)
+  | Str(mk) =>
+    let* s = str(arg);
+    allowed_attribute(name, s) ? Some(mk(s)) : None;
   | Value =>
     /* An input needs the property once someone has typed in it. On
        progress and meter that property takes only finite numbers. Let
@@ -375,8 +441,8 @@ let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
   | Pair(mk) =>
     let* (k, v) = pair(arg);
     /* Data's name goes after data-, so it too must be a name's rest. */
-    let+ _ = named(String.equal(name, "Data") ? "data-" ++ k : k);
-    mk((k, v));
+    let* key = named(String.equal(name, "Data") ? "data-" ++ k : k);
+    allowed_attribute(key, v) ? Some(mk((k, v))) : None;
   | Pairs(mk) => Option.map(each(pair, arg), ~f=mk)
   | NamedFlag =>
     let+ (k, b) = named_flag(arg);
