@@ -400,6 +400,15 @@ let multiline_projection_draws_positive_shards =
         "multiline projection drew no shards",
       );
     };
+    if (!
+          List.exists(shards, ~f=((_, m: Measured.measurement)) =>
+            m.last.row == proj.term_r.row
+          )) {
+      fail_prop(
+        "multiline_projection_draws_positive_shards",
+        "no shard reaches the label's row",
+      );
+    };
     List.iter(shards, ~f=((_, m: Measured.measurement)) =>
       if (m.origin.row != m.last.row || m.last.col <= m.origin.col) {
         fail_prop(
