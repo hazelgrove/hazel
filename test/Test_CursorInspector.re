@@ -538,6 +538,46 @@ let module_member_views =
           );
         },
       );
+      let subject = (~badge, ~expected, all) => {
+        let member =
+          find(
+            all,
+            ~f=
+              fun
+              | InfoMod(_) => true
+              | _ => false,
+          );
+        List.iter(
+          [false, true],
+          ~f=sidebar => {
+            let shown = ref("");
+            ignore(inspect(~sidebar, ~text_out=shown, member));
+            check(bool, shown^, true, in_order(expected, shown^));
+            check(
+              bool,
+              shown^,
+              false,
+              String.is_substring(shown^, ~substring=badge),
+            );
+          },
+        );
+      };
+      subject(
+        ~badge="Let definition",
+        ~expected=["Int", "Bool"],
+        infos("{ let (a,b) = (1,true) }"),
+      );
+      let value =
+        Test_Evaluator_Prelude.(
+          evaluate(
+            elaborate(parse_exp("module M = { let answer = 1 } in M")),
+          )
+        );
+      subject(
+        ~badge="Module binding",
+        ~expected=["answer", "Int"],
+        term_infos(value),
+      );
       /* Parameterized type members show their name, not "Type declaration". */
       let param_all = infos("{ type Box(a) = (a, a) }");
       let param_mod =
