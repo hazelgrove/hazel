@@ -106,30 +106,6 @@ let parts = (shown: Exp.t, whole: Exp.t): list(part) => {
         put: e => with_(Parens(e)),
       },
     ]
-  | (Cons(x, xs, ty), Cons(y, ys, _)) => [
-      {
-        shown: x,
-        whole: y,
-        put: e => with_(Cons(e, xs, ty)),
-      },
-      {
-        shown: xs,
-        whole: ys,
-        put: e => with_(Cons(x, e, ty)),
-      },
-    ]
-  | (ListConcat(xs, ys, ty), ListConcat(us, vs, _)) => [
-      {
-        shown: xs,
-        whole: us,
-        put: e => with_(ListConcat(e, ys, ty)),
-      },
-      {
-        shown: ys,
-        whole: vs,
-        put: e => with_(ListConcat(xs, e, ty)),
-      },
-    ]
   | _ => []
   };
 };
@@ -195,7 +171,7 @@ let comparable = (text: string): string => {
        switch (tokens) {
        | [token] when is_spelled_out(token) =>
          is_label(token)
-           ? String.filter(token, ~f=c => !Char.equal(c, '`')) : token
+           ? String.filter(token, ~f=c => !String.mem(" `", c)) : token
        | _ =>
          text
          |> String.filter(~f=c => !Char.equal(c, ' '))
@@ -488,14 +464,7 @@ let repeats_no_shard =
     (~print=ExpToSegment.uniquify_repeated_tiles, seg: Segment.t): bool => {
   let printed = print(seg);
   no_shard_twice(printed)
-  && List.length(printed) == List.length(seg)
-  && List.for_alli(List.zip_exn(seg, printed), ~f=(i, (piece, shown)) =>
-       Poly.equal(piece, shown)
-       || List.exists(
-            shards([piece]),
-            ~f=List.mem(shards(List.take(seg, i)), ~equal=Poly.equal),
-          )
-     );
+  && (!no_shard_twice(seg) || Poly.equal(printed, seg));
 };
 
 /* ===== The values ===== */
