@@ -1456,5 +1456,31 @@ m.two@<Int>(4)|},
         },
       )
     ),
+    /* A cast pushed into a stuck case's branch composes with the cast the
+       branch already has, whichever arrives first, so stepper and evaluator
+       agree. */
+    test_case("Confluence: two casts pushed into a stuck case", `Quick, () =>
+      check_evaluator_stepper_consistent(
+        ~step_limit=1000,
+        ~testable=testable_core_exp,
+        ~msg="small step and big step agree",
+        ~require_comparison=true,
+        parse_exp("(fix _ -> case () | `a` => _ end):`a`"),
+      )
+    ),
+    /* A cast to a `rec` type keeps the `rec` whether it reaches the value
+       through a closure (stepper) or after evaluation (evaluator). */
+    test_case(
+      "Stepper and evaluator agree on a cast to a rec type", `Quick, () =>
+      check_evaluator_stepper_consistent(
+        ~step_limit=1000,
+        ~testable=testable_core_exp,
+        ~msg="small step and big step agree",
+        ~require_comparison=true,
+        parse_exp(
+          "(hide undefined in if ? then _ else _):(rec ?_? -> (x=?))",
+        ),
+      )
+    ),
   ],
 );

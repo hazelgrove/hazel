@@ -422,8 +422,9 @@ let guarded = (d: DHExp.t) =>
   };
 
 /* A cast that only leaves out other members (ModuleHelpers.leave_out). */
-let cast_member = (~recur, s, x, ty, v) =>
-  ClosedSig.keeps(Sig.closed(s), x) ? v : recur(Asc(v, ty) |> DHExp.fresh);
+let cast_member =
+    (~recur, ~ascribe=(v, ty) => Asc(v, ty) |> DHExp.fresh, s, x, ty, v) =>
+  ClosedSig.keeps(Sig.closed(s), x) ? v : recur(ascribe(v, ty));
 
 /* The module of [items], which is [e], at the signature [s], or
    just its [select] member while a later item is still pending.
@@ -452,6 +453,7 @@ let cast_member = (~recur, s, x, ty, v) =>
 let seal =
     (
       ~recur: DHExp.t => DHExp.t,
+      ~ascribe: option((DHExp.t, Typ.t) => DHExp.t)=?,
       ~known: option(list(Sig.member)),
       ~assumed=[],
       ~select: option(string)=?,
@@ -611,7 +613,7 @@ let seal =
       )
     );
   };
-  let cast_member = cast_member(~recur, s);
+  let cast_member = cast_member(~recur, ~ascribe?, s);
   /* Substitution keeps each item's kind. Only visit the contents of
      a pending module if a selection asks for an earlier binding. */
   let bindings = Mod.value_bindings(items);
@@ -1090,9 +1092,78 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     } else {
       d;
     };
+  /* A cast pushed onto a part that is itself a cast composes with it, one
+     level, as a cast on a cast does here, so the result doesn't depend on
+     which cast arrives first, and the stepper and the evaluator agree. */
+  let ascribe = (part: DHExp.t, ty: Typ.t): DHExp.t => {
+    let d = Asc(part, ty) |> DHExp.fresh;
+    let is_guarded_seal =
+      Option.is_some(guarded(part))
+      && Option.exists(unroll(ty), ~f=t =>
+           switch (Typ.term_of(t)) {
+           | Sig(_) => !Typ.is_any_module(t)
+           /* Only a concrete signature seals a guarded module; Unknown and
+              any_module compose via forget(). */
+           | _ => false
+           }
+         );
+    switch (DHExp.term_of(part)) {
+    | Asc(_)
+        when !is_guarded_seal && !(is_lifted_at(ty) && is_function(part)) =>
+      transition(d) |> Option.value(~default=d)
+    /* Guarded module seals, one-field lifts of cast functions, and non-cast
+       forms keep the cast in front, to be handled by recur or a step of its
+       own. */
+    | Asc(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => d
+    };
+  };
   /* A part of a value under its part of the cast, as [cast] does it. */
   let cast_part = (d: DHExp.t, t: Typ.t): DHExp.t =>
-    recursive && has_type(d, t) ? d : recur(Asc(d, t) |> DHExp.fresh);
+    recursive && has_type(d, t) ? d : recur(ascribe(d, t));
   switch (DHExp.term_of(d)) {
   | Asc(e, t) =>
     /* A self-loop ascribes nothing, so the ascription is stuck. */
@@ -1102,7 +1173,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (_, Prod([Labeled(_, { term: Label(name), _ }, ty) as field]))
         when is_lifted_at(t) && is_value_of_field(field, e) =>
       Some(
-        Tuple([TupleEntry.labeled(name, recur(Asc(e, ty) |> DHExp.fresh))])
+        Tuple([TupleEntry.labeled(name, recur(ascribe(e, ty)))])
         |> DHExp.fresh,
       )
     | (Asc(_), _) when Option.is_some(guarded(e)) =>
@@ -1120,7 +1191,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       switch (Typ.term_of(t_unrolled)) {
       | Unknown(_) => forget()
       | Sig(_) when Typ.is_any_module(t_unrolled) => forget()
-      | Sig(s) => seal(~recur, ~known=Some(known), ~assumed, e, items, s)
+      | Sig(s) =>
+        seal(~recur, ~ascribe, ~known=Some(known), ~assumed, e, items, s)
       | Parens(t) => transition(~recursive, Asc(e, t) |> DHExp.fresh)
       /* A module has no other type. */
       | _ => None
@@ -1205,7 +1277,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       switch (guard(t_unrolled)) {
       | Some([]) when !Mod.has_hole_item(items) => Some(e)
       | Some(_) => None
-      | None => seal(~recur, ~known=None, e, items, s)
+      | None => seal(~recur, ~ascribe, ~known=None, e, items, s)
       }
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
       /* Labels that do not fit leave the ascription stuck, as a size mismatch
@@ -1298,11 +1370,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          If(
-            recur(cond),
-            recur(Asc(e1, t) |> DHExp.fresh),
-            recur(Asc(e2, t) |> DHExp.fresh),
-          )
+          If(recur(cond), recur(ascribe(e1, t)), recur(ascribe(e2, t)))
           |> DHExp.fresh,
         ),
       )
@@ -1312,10 +1380,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           DHExp.rep_id(e),
           Match(
             scrut,
-            List.map(
-              ~f=((p, body)) => (p, Asc(body, t) |> DHExp.fresh),
-              rules,
-            ),
+            List.map(~f=((p, body)) => (p, ascribe(body, t)), rules),
           )
           |> DHExp.fresh,
         ),
@@ -1437,11 +1502,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          ListConcat(
-            recur(Asc(d1, t) |> DHExp.fresh),
-            recur(Asc(d2, t) |> DHExp.fresh),
-            ty,
-          )
+          ListConcat(recur(ascribe(d1, t)), recur(ascribe(d2, t)), ty)
           |> DHExp.fresh,
         ),
       )
@@ -1449,28 +1510,28 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          Let(p, e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh,
+          Let(p, e1, ascribe(e2, t)) |> DHExp.fresh,
         ),
       )
     | (Seq(e1, e2), _) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          Seq(e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh,
+          Seq(e1, ascribe(e2, t)) |> DHExp.fresh,
         ),
       )
     | (Parens(pe), _) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          Parens(Asc(pe, t) |> DHExp.fresh) |> DHExp.fresh,
+          Parens(ascribe(pe, t)) |> DHExp.fresh,
         ),
       )
     | (Projector(data, pe), _) =>
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          Projector(data, Asc(pe, t) |> DHExp.fresh) |> DHExp.fresh,
+          Projector(data, ascribe(pe, t)) |> DHExp.fresh,
         ),
       )
     // We _could_ do this, but it would be a bit weird

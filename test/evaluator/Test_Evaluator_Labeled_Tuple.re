@@ -524,6 +524,25 @@ let tests = (
         {|((a=1, a=2) : (a=Int, b=Int))|},
       )
     ),
+    /* Casting twice to a type is casting to it once: composing the two casts
+       keeps the `rec`, so the value isn't lifted, as it isn't under one. */
+    test_case("Two casts to a recursive type compose to one", `Quick, () =>
+      parse_and_evaluate_test(
+        "1 : rec t -> (a=t)",
+        {|let v : ? = 1 in (v : rec t -> (a=t)) : rec t -> (a=t)|},
+      )
+    ),
+    /* A cast between distinct labels stays stuck on the tuple rather than
+       letting a pattern under the target labels match it. */
+    test_case(
+      "A rule doesn't match a tuple stuck under mismatched labels", `Quick, () =>
+      parse_and_evaluate_test(
+        {|case (a=3, b=4) : (c=Int, d=Int) | (c=x, d=y) => x + y | _ => 0 end|},
+        {|let r : ? = (a=3, b=4) in
+let s : (c=Int, d=Int) = r in
+case s | (c=x, d=y) => x + y | _ => 0 end|},
+      )
+    ),
     /* Elaboration takes the `_=` off a pattern's field and leaves it on an
        expression's; the pattern binds what the field holds. */
     test_case("A pattern binds the value of a field marked _=", `Quick, () =>

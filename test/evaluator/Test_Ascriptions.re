@@ -716,6 +716,121 @@ let x : S1 = C(7) in let y : S2 = (x : ?) in y|},
   ),
 ];
 
+/* Whether `d` is a pair of adjacent casts `Asc(Asc(e', t'), t)` that
+   Ascriptions.transition itself composes into a single cast on `e'` or drops
+   to the inner cast. */
+let is_composable_double_cast = (d: Exp.t): bool =>
+  switch (d.term) {
+  | Asc({ term: Asc(e', _), _ } as inner, _) =>
+    switch (Ascriptions.transition(d)) {
+    | Some(res) when phys_equal(res, inner) => true
+    | Some({ term: Asc(e'', _), _ }) when phys_equal(e'', e') => true
+    | Some(_)
+    | None => false
+    }
+  /* Only an Asc directly around an Asc can be a composable double cast. */
+  | _ => false
+  };
+
+let has_composable_double_cast = (exp: Exp.t): bool => {
+  let found = ref(false);
+  let _ =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          if (is_composable_double_cast(e)) {
+            found := true;
+          };
+          continue(e);
+        },
+      exp,
+    );
+  found^;
+};
+
+let has_any_double_cast = (exp: Exp.t): bool => {
+  let found = ref(false);
+  let _ =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          switch (e.term) {
+          | Asc({ term: Asc(_), _ }, _) => found := true
+          /* Intentionally a wildcard: only looking for stacked Asc nodes. */
+          | _ => ()
+          };
+          continue(e);
+        },
+      exp,
+    );
+  found^;
+};
+
+/* Pushing a cast one step into an elaborated form that has no stacked casts
+   leaves no composable double cast in its parts, and evaluating an ascribed
+   program leaves none in its result. */
+let pushed_casts_compose =
+    (~stepped_aim, ~evaluated_aim, (exp, ty): (Exp.t, Typ.t)): bool => {
+  let elab = elaborate(Exp.fresh(Asc(exp, ty)));
+  let one_step_ok =
+    switch (elab.term) {
+    | Asc(inner, _) when !has_any_double_cast(inner) =>
+      switch (Ascriptions.transition(elab)) {
+      | None => true
+      | Some(stepped) =>
+        QuickAndSlow.reach(stepped_aim);
+        !has_composable_double_cast(stepped)
+        || QCheck.Test.fail_reportf(
+             "one step left a composable double cast:\nelab=%s\nstepped=%s",
+             Exp.show(elab),
+             Exp.show(stepped),
+           );
+      }
+    /* Elaboration may fold or drop the outer Asc, or the inner term may
+       already carry a multi-level cast chain (which composes one level per
+       step so probes on intermediate levels still fire). */
+    | _ => true
+    };
+  let eval_ok =
+    if (has_composable_double_cast(elab)) {
+      true;
+    } else {
+      switch (
+        Evaluator.evaluate_and_limit(
+          ~step_limit=2000,
+          ~env=Builtins.env_init,
+          elab,
+        )
+      ) {
+      | StepLimitExceeded => true
+      | LimitedCompleted((res, _)) =>
+        QuickAndSlow.reach(evaluated_aim);
+        !has_composable_double_cast(res)
+        || QCheck.Test.fail_reportf(
+             "evaluation left a composable double cast in: %s",
+             QCheck_Util.show_core_exp(res),
+           );
+      };
+    };
+  one_step_ok && eval_ok;
+};
+
+let qcheck_pushed_casts_compose = {
+  let stepped_aim = QuickAndSlow.aim(~minimum=50, "ascription steps pushed");
+  let evaluated_aim = QuickAndSlow.aim(~minimum=100, "programs evaluated");
+  QuickAndSlow.law(
+    ~quick=100,
+    ~count=500,
+    ~aims=[stepped_aim, evaluated_aim],
+    "Pushing a cast composes with casts already on the form's parts",
+    QCheck.pair(
+      QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+      QCheck_Util.arb_typ_full(~fuel=2, ~size=4, ()),
+    ),
+    pushed_casts_compose(~stepped_aim, ~evaluated_aim),
+  );
+};
+
 let tests = (
   "Ascriptions",
   memo_tests
@@ -723,6 +838,7 @@ let tests = (
   @ label_value_tests
   @ row_tests
   @ kept_type_tests
+  @ qcheck_pushed_casts_compose
   @ [
     test_case(
       "a value that already has the type is given back, not copied",

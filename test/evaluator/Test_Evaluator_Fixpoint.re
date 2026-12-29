@@ -604,6 +604,46 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
         {|let z = 1 in let f = fun n -> if n == 0 then z else (let z = 100 in f(n - 1)) in f(1)|},
       )
     ),
+    /* The binder's ascription is how the fixpoint re-checks at its own type,
+       so the copies an unroll makes keep it. */
+    test_case(
+      "An unrolled fixpoint keeps its binder's ascription",
+      `Quick,
+      () => {
+        let bare = ref(0);
+        let ascribed = ref(0);
+        let rec go = (n, e: Language.Exp.t) => {
+          let _ =
+            Language.Exp.map_term(
+              ~f_exp=
+                (continue, e: Language.Exp.t) => {
+                  switch (e.term) {
+                  | FixF({ term: Asc(_), _ }, _, _) =>
+                    ascribed := ascribed^ + 1
+                  | FixF(_) => bare := bare^ + 1
+                  /* Only fixpoints are counted: whatever the other forms
+                     are, map_term goes on to the ones inside them. */
+                  | _ => ()
+                  };
+                  continue(e);
+                },
+              e,
+            );
+          switch (n < 10 ? single_step(e) : None) {
+          | Some(e) => go(n + 1, e)
+          | None => ()
+          };
+        };
+        go(0, elaborate(parse_exp("let f = fun _ -> f in f(1)")));
+        check(int, "fixpoints with a bare binder", 0, bare^);
+        check(
+          bool,
+          "fixpoints with an ascribed binder were seen",
+          true,
+          ascribed^ > 0,
+        );
+      },
+    ),
     ...stops_at_the_cast
        @ whole_has_the_outer_type
        @ waits_where_the_label_is_hidden,
