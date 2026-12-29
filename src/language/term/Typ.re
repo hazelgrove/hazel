@@ -6661,6 +6661,18 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
     }
   and inspect = (~depth, ~seen, ~known, ~visits, ~resting, ctx, ty) => {
     let visit = go(~depth=depth + 1, ~seen, ~known, ~visits, ~resting, ctx);
+    let under = (tp, t) => {
+      let (ctx, tp, t) = under_binder(ctx, tp, t);
+      go(
+        ~depth=depth + 1,
+        ~seen,
+        ~known=[],
+        ~visits=TypWalk.under(TPat.tyvars_of(tp), visits),
+        ~resting=ObjectTable.create(),
+        ctx,
+        t,
+      );
+    };
     switch (term_of(ty)) {
     | Parens(t)
     | Projector(_, t)
@@ -6673,37 +6685,33 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
         members: [],
         ty: IdTagged.with_called([], ty),
       })
-    | Rec(tp, t)
-    | TypAbs(tp, t) =>
-      let (ctx, tp, t) = under_binder(ctx, tp, t);
-      go(
-        ~depth=depth + 1,
-        ~seen,
-        ~known=[],
-        ~visits=TypWalk.under(TPat.tyvars_of(tp), visits),
-        ~resting=ObjectTable.create(),
-        ctx,
-        t,
-      );
+    /* Without a selection, looking under a recursive binder once
+       exposes every possible function and keeps shared bodies shared. */
+    | Rec(tp, t) when !has_projection(t) => under(tp, t)
+    | TypAbs(tp, t) => under(tp, t)
     | Var(x) => Option.bind(Ctx.lookup_alias(ctx, x), ~f=visit)
     /* What the projection names and the extension leaves, not the fields
        either drops. */
+    | Rec(_)
     | TypParamAp(_)
     | ProdProjection(_)
     | ProdExtension(_) =>
       let app = head_for_traversal(ctx, ty);
       switch (term_of(app)) {
+      | Rec(_)
       | TypParamAp(_)
       | ProdProjection(_) =>
+        /* A self selection in the body needs the definition, just as
+           one in a recursive family does. Keep the same cycle guard. */
         let stuck = () => List.find_map(parts(app), ~f=visit);
-        switch (recursive_spine(app)) {
+        switch (recursive_instance(app)) {
         | None => stuck()
-        | Some({ head, args, path, _ }) =>
+        | Some(({ head, args, path, _ }, after)) =>
           let head = take_path(head, path);
           /* R([a]) can grow forever without changing these flags,
              while R(a -> a) can expose a function on the next unfolding. */
           /* One flag per parameter, however the parameters are grouped. */
-          let params = List.concat_map(args, ~f=TypDeferral.slots);
+          let params = List.concat_map(args @ after, ~f=TypDeferral.slots);
           let found = List.map(params, ~f=visit);
           let flags = List.map(found, ~f=Option.is_some);
           if (List.exists(seen, ~f=((r, previous)) =>
@@ -6744,7 +6752,6 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
       | Label(_)
       | Parens(_)
       | Projector(_)
-      | Rec(_)
       | Poly(_)
       | ProofOf(_)
       | ProdExtension(_)
