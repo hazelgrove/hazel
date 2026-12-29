@@ -399,7 +399,17 @@ let read_on = (z: t, ~root): t => {
       | None => seg
       }
     };
-  Zipper.update_siblings(((l, r)) => (l, go(apart(r))), z);
+  let (l, r) = z.relatives.siblings;
+  let tokens = go(apart(r));
+  let z = Zipper.update_siblings(_ => (l, tokens), z);
+  /* A cut can leave a fragment that reads as several tokens. Its text
+     is unchanged, so count from its start to put the caret back. */
+  switch (z.caret) {
+  | Inner(n) when !phys_equal(r, tokens) =>
+    Zipper.move_over(Right, n + 1, Caret.set(Outer, z)) |> Option.value_exn
+  | Inner(_)
+  | Outer => z
+  };
 };
 
 /* Split the existing token at idx around the typed character. If the
@@ -622,6 +632,9 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   /* A char-level selection holds whole boundary pieces; only the selected
    * characters go inside the new tile, the rest stay outside it. */
   let (left_rem, content, right_rem) = Zipper.split_char_selection(z, ~root);
+  /* The offsets have been consumed by the split. The outside and
+     the wrapped content are both read from a token boundary. */
+  let z = Caret.set(Outer, z);
   /* Taking the selection out takes forms and tokens apart, and lets others
    * come together around it: the `let` and `in` that had the `=` between. And
    * what is left of a word can be a delimiter that a form there waits for: the
