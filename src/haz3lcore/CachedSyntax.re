@@ -170,10 +170,15 @@ let init = (z: Zipper.t) =>
     ~dyn_map=Id.Map.empty,
   );
 
-let mark_old: t => t = old => {
-  ...old,
-  old: true,
-};
+let mark_old: t => t = old =>
+  if (old.old) {
+    old;
+  } else {
+    {
+      ...old,
+      old: true,
+    };
+  };
 
 /* Shared empty placeholder with old=true, for compacted undo entries whose
    derived syntax cache was dropped and will rebuild on restore. */

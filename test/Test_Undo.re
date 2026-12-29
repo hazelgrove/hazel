@@ -822,6 +822,15 @@ let tests = (
           false,
           Haz3lcore.Id.Map.is_empty(rebuilt_cell.editor.statics.info_map),
         );
+        check(
+          bool,
+          "mark_old preserves phys_equal on CachedSyntax.empty_old",
+          true,
+          phys_equal(
+            Haz3lcore.CachedSyntax.mark_old(Haz3lcore.CachedSyntax.empty_old),
+            Haz3lcore.CachedSyntax.empty_old,
+          ),
+        );
         /* Redo 12 steps forward back to the 15-digit text. */
         let m_redone =
           List.init(12, ~f=_ => redo)

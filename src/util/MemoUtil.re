@@ -53,11 +53,13 @@ let by_size =
   open Core.Hash_queue;
   let table = () => create(Core.Hashtbl.Hashable.poly);
   let (small, large) = (table(), table());
+  let lookup = (q, key) =>
+    is_empty(q) ? None : lookup_and_move_to_back(q, key);
   key =>
-    switch (lookup_and_move_to_back(small, key)) {
+    switch (lookup(small, key)) {
     | Some(value) => value
     | None =>
-      switch (lookup_and_move_to_back(large, key)) {
+      switch (lookup(large, key)) {
       | Some(value) => value
       | None =>
         let value = f(key);
