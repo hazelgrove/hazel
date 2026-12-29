@@ -279,14 +279,55 @@ let prints = (term: Exp.t): prints => {
 /* The characters of a program that a print has to keep. It sets its own
    whitespace, parentheses, marks of holes, `;` between items and backquotes of
    labels, and a term holds no comments (`#c#` is the one that Mistyped
-   draws). */
-let characters = (text: string): string =>
-  List.fold(
-    ["#c#", "?", "¿", "⧖", "(", ")", ";", "`", " ", "\n", "\t", "\r"],
-    ~init=text,
-    ~f=(text, mark) =>
-    String.substr_replace_all(text, ~pattern=mark, ~with_="")
-  );
+   draws). Inside a string literal, every character — including blanks,
+   parentheses, `?`, `;` and `#c#` — is part of the literal and kept verbatim. */
+let characters = (text: string): string => {
+  let strip_outside = s =>
+    List.fold(
+      ["#c#", "?", "¿", "⧖", "(", ")", ";", "`", " ", "\n", "\t", "\r"],
+      ~init=s,
+      ~f=(text, mark) =>
+      String.substr_replace_all(text, ~pattern=mark, ~with_="")
+    );
+  let n = String.length(text);
+  let rec find_quote = i =>
+    if (i >= n) {
+      n;
+    } else if (Char.equal(text.[i], '"')) {
+      i;
+    } else {
+      find_quote(i + 1);
+    };
+  let rec go = (i, acc) =>
+    if (i >= n) {
+      String.concat(List.rev(acc));
+    } else {
+      let open_q = find_quote(i);
+      let acc =
+        open_q > i
+          ? [strip_outside(String.sub(text, ~pos=i, ~len=open_q - i)), ...acc]
+          : acc;
+      if (open_q >= n) {
+        String.concat(List.rev(acc));
+      } else {
+        let close_q = find_quote(open_q + 1);
+        if (close_q >= n) {
+          String.concat(
+            List.rev([
+              strip_outside(
+                String.sub(text, ~pos=open_q, ~len=n - open_q),
+              ),
+              ...acc,
+            ]),
+          );
+        } else {
+          let lit = String.sub(text, ~pos=open_q, ~len=close_q - open_q + 1);
+          go(close_q + 1, [lit, ...acc]);
+        };
+      };
+    };
+  go(0, []);
+};
 
 /* The print has the characters that were typed, all of them and no others, in
    the same order. */
@@ -387,6 +428,172 @@ let holes_as_text = (e: Exp.t): Exp.t => {
   );
 };
 
+/* Whether two terms agree under Printed.equal everywhere outside the subtrees
+   that the caller's predicates excuse. Excused subtrees are replaced with a
+   unique sentinel before normalization so only those subtrees may differ;
+   everything around and beside them is compared in full. */
+let same_outside_excused =
+    (
+      ~normalize=Fn.id,
+      ~excused_exp=_ => false,
+      ~excused_pat=_ => false,
+      ~excused_typ=_ => false,
+      ~excused_tpat=_ => false,
+      ~excused_mpat=_ => false,
+      ~excused_mod=_ => false,
+      ~excused_sig=_ => false,
+      a: Exp.t,
+      b: Exp.t,
+    )
+    : bool => {
+  let sentinel = "__hazel_excused__";
+  let hole_token = (ann: IdTagged.IdTag.t) =>
+    Option.filter(ann.lexeme, ~f=lexeme =>
+      IdTagged.IdTag.is_hole_parens(ann)
+      || Token.is_potential_operator(lexeme)
+      || Token.is_keyword(lexeme)
+      || Token.is_var(lexeme)
+      || Token.is_llm_hole(lexeme)
+    );
+  let mark =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          excused_exp(e) ? Exp.fresh(Invalid(sentinel)) : continue(e),
+      ~f_pat=
+        (continue, p) =>
+          excused_pat(p) ? Pat.fresh(Invalid(sentinel)) : continue(p),
+      ~f_typ=
+        (continue, t) =>
+          excused_typ(t)
+            ? Typ.fresh(Unknown(Hole(Invalid(sentinel)))) : continue(t),
+      ~f_tpat=
+        (continue, tp) =>
+          excused_tpat(tp) ? TPat.fresh(Invalid(sentinel)) : continue(tp),
+      ~f_mpat=
+        (continue, mp) =>
+          excused_mpat(mp) ? MPat.fresh(Invalid(sentinel)) : continue(mp),
+      ~f_mod=
+        (continue, m) =>
+          excused_mod(m) ? Mod.fresh(Invalid(sentinel)) : continue(m),
+      ~f_sig=
+        (continue, s) =>
+          excused_sig(s) ? Sig.fresh(Invalid(sentinel)) : continue(s),
+    );
+  let to_sexp = (~mark_it, e: Exp.t) => {
+    let any = Any.written_apart(Exp(e));
+    let e' =
+      switch (any) {
+      | Exp(e') => e'
+      /* Any.written_apart preserves the Exp sort. */
+      | _ => e
+      };
+    let e' = normalize(mark_it ? mark(e') : e');
+    Grammar.sexp_of_any_t(
+      Option.sexp_of_t(String.sexp_of_t),
+      Grammar.map_any_annotation(hole_token, Printed.form(Exp(e'))),
+    );
+  };
+  let is_sentinel = (s: Sexp.t) =>
+    switch (s) {
+    | List([
+        List([Atom("term"), List([Atom("Invalid"), Atom(tok)])]),
+        _,
+      ])
+        when String.equal(tok, sentinel) =>
+      true
+    | List([
+        List([
+          Atom("term"),
+          List([
+            Atom("Unknown"),
+            List([Atom("Hole"), List([Atom("Invalid"), Atom(tok)])]),
+          ]),
+        ]),
+        _,
+      ])
+        when String.equal(tok, sentinel) =>
+      true
+    | _ => false
+    };
+  let rec match_sexp = (sa: Sexp.t, sb: Sexp.t): bool =>
+    if (is_sentinel(sa)) {
+      true;
+    } else {
+      switch (sa, sb) {
+      | (Atom(x), Atom(y)) => String.equal(x, y)
+      | (List(xs), List(ys)) =>
+        List.length(xs) == List.length(ys)
+        && List.for_all2_exn(xs, ys, ~f=match_sexp)
+      | (Atom(_), List(_))
+      | (List(_), Atom(_)) => false
+      };
+    };
+  match_sexp(to_sexp(~mark_it=true, a), to_sexp(~mark_it=false, b));
+};
+
+/* Whether a single hole prints with a `(` immediately after a concave grout,
+   which reads back as a call instead of a hole. */
+let hole_has_paren_after_piece = (any: Any.t): bool =>
+  paren_after_hole_piece(
+    ExpToSegment.any_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      ~settings=exp_to_segment_settings,
+      any,
+    ),
+  );
+
+/* Compare two terms everywhere outside any multihole whose print puts `(`
+   after a concave grout. */
+let same_outside_argument_holes = (a: Exp.t, b: Exp.t): bool =>
+  same_outside_excused(
+    ~normalize=holes_as_text,
+    ~excused_exp=
+      (e: Exp.t) =>
+        switch (e.term) {
+        | MultiHole(_) => hole_has_paren_after_piece(Exp(e))
+        | _ => false
+        },
+    ~excused_pat=
+      (p: Pat.t) =>
+        switch (p.term) {
+        | MultiHole(_) => hole_has_paren_after_piece(Pat(p))
+        | _ => false
+        },
+    ~excused_typ=
+      (t: Typ.t) =>
+        switch (t.term) {
+        | Unknown(Hole(MultiHole(_))) => hole_has_paren_after_piece(Typ(t))
+        | _ => false
+        },
+    ~excused_tpat=
+      (tp: TPat.t) =>
+        switch (tp.term) {
+        | MultiHole(_) => hole_has_paren_after_piece(TPat(tp))
+        | _ => false
+        },
+    ~excused_mpat=
+      (mp: MPat.t) =>
+        switch (mp.term) {
+        | MultiHole(_) => hole_has_paren_after_piece(MPat(mp))
+        | _ => false
+        },
+    ~excused_mod=
+      (m: Mod.t) =>
+        switch (m.term) {
+        | MultiHole(_) => hole_has_paren_after_piece(Mod(m))
+        | _ => false
+        },
+    ~excused_sig=
+      (s: Sig.t) =>
+        switch (s.term) {
+        | MultiHole(_) => hole_has_paren_after_piece(Sig(s))
+        | _ => false
+        },
+    a,
+    b,
+  );
+
 /* Whether two terms are the same reading, a hole compared as its text, at
    whatever sort its pieces are read. */
 let same_reading = (a: Exp.t, b: Exp.t): bool =>
@@ -406,7 +613,8 @@ let holds_still = ({ second, third, _ }: prints): bool =>
 
 /* A finished program is printed as a text that reads as the same term and
    prints as itself. Of the two kinds of hole above, one is another term when
-   read, and one changes until the second print. An unfinished program (with a
+   read (only that hole is excused; everything outside it is still compared),
+   and one changes until the second print. An unfinished program (with a
    delimiter missing) is completed by where its lines break, and this print is
    on one line: of it only the text is compared here (see also
    same_term_over_lines and holds_still). */
@@ -430,7 +638,7 @@ let check_prints = (~typed: option(string)=?, p: prints): bool => {
     is_incomplete(term)
     || promised(
          "the print reads as the same term",
-         argument || same_term(p),
+         argument ? same_outside_argument_holes(term, p.reread) : same_term(p),
        )
     && promised("the print prints as itself", argument || same_print(p))
     && promised("the second print holds still", holds_still(p))

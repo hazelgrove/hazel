@@ -1680,8 +1680,7 @@ let item_gaps = {
 };
 
 let tests = [
-  (
-    "ReadBack: item gaps",
+  ("ReadBack: item gaps",
     QuickAndSlow.law(
       ~quick=5,
       ~count=30,
@@ -1689,6 +1688,101 @@ let tests = [
       QCheck.make(~print=Fn.id, item_gaps),
       item_gap_reads_back,
     ),
+  ),
+  (
+    "ReadBack: narrowed exceptions",
+    [
+      test_case(
+        "ReadBack.characters keeps blanks and punctuation inside string literals",
+        `Quick,
+        () => {
+          check(
+            bool,
+            "space inside string matters",
+            false,
+            keeps_the_text({|"hello world"|}, {|"helloworld"|}),
+          );
+          check(
+            bool,
+            "punctuation inside string matters",
+            false,
+            keeps_the_text({|"a (b)? ; #c#"|}, {|"ab"|}),
+          );
+          check(
+            bool,
+            "outside blanks still ignored while string stays intact",
+            true,
+            keeps_the_text(
+              {|let x = "a (b)? ; #c#" in (x)|},
+              {|let x="a (b)? ; #c#" in x|},
+            ),
+          );
+        },
+      ),
+      test_case(
+        "same_outside_argument_holes still catches changes outside the excused hole",
+        `Quick,
+        () => {
+          let ok_a = Option.value_exn(Typed.read("let x = 1 + 2 in w (1, 2)"));
+          let ok_b = Option.value_exn(Typed.read("let x = 1 + 2 in w(1, 2)"));
+          let bad_b = Option.value_exn(Typed.read("let x = 1 * 2 in w(1, 2)"));
+          /* Build an explicit MultiHole [w, (1, 2)] as evaluation produces. */
+          let with_hole =
+            Exp.map_term(
+              ~f_exp=
+                (continue, e) =>
+                  switch (e.term) {
+                  | Ap(Forward, f, arg) =>
+                    Exp.fresh(MultiHole([Exp(f), Exp(arg)]))
+                  | _ => continue(e)
+                  },
+              ok_a,
+            );
+          check(
+            bool,
+            "unchanged sibling passes",
+            true,
+            same_outside_argument_holes(with_hole, ok_b),
+          );
+          check(
+            bool,
+            "broken sibling outside hole is caught",
+            false,
+            same_outside_argument_holes(with_hole, bad_b),
+          );
+        },
+      ),
+      test_case(
+        "reported programs hold still from the second print on",
+        `Quick,
+        () =>
+        List.iter(
+          [
+            "1 : poly a -> 1 : 2() 3",
+            "1:{p;\nlet,\nlet,\nx",
+            "use x y)z",
+            "{7 type x; x}",
+            "\"a\nb\"",
+          ],
+          ~f=src => {
+            let term = Option.value_exn(Typed.read(src));
+            let p = prints(term);
+            check(
+              bool,
+              src ++ " keeps the text",
+              true,
+              keeps_the_text(src, p.first),
+            );
+            check(
+              bool,
+              src ++ " holds still from second print",
+              true,
+              holds_still(p),
+            );
+          },
+        )
+      ),
+    ],
   ),
   ("ReadBack: module and signature items", missing_semicolon),
   valid_input_tests,

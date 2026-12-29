@@ -934,28 +934,28 @@ module Law = {
     /* Of the others some end in one, too, but none was seen to need it. */
     | _ => false
     };
-  let groups_before_a_piece = e =>
-    some_hole(e, (_, pieces) =>
-      switch (List.drop_last(pieces)) {
-      | None => false
-      | Some(before) =>
-        List.exists(before, ~f=piece =>
-          switch (piece) {
-          | Exp(e) => ends_in_ascription(e)
-          | Pat({ term: Asc(_) | MultiHole(_), _ }) => true
-          /* A hole that ends in such a piece, as in `) - : () th` */
-          | Typ({ term: Unknown(Hole(MultiHole(pieces))), _ }) =>
-            switch (List.last(pieces)) {
-            | Some(Exp(e)) => ends_in_ascription(e)
-            /* Any other last piece keeps its sort in parentheses. */
-            | _ => false
-            }
-          /* Any other piece keeps its sort in parentheses. */
+  let hole_groups_before_piece = (pieces: list(Language.Any.t)): bool =>
+    switch (List.drop_last(pieces)) {
+    | None => false
+    | Some(before) =>
+      List.exists(before, ~f=piece =>
+        switch (piece) {
+        | Exp(e) => ends_in_ascription(e)
+        | Pat({ term: Asc(_) | MultiHole(_), _ }) => true
+        /* A hole that ends in such a piece, as in `) - : () th` */
+        | Typ({ term: Unknown(Hole(MultiHole(pieces))), _ }) =>
+          switch (List.last(pieces)) {
+          | Some(Exp(e)) => ends_in_ascription(e)
+          /* Any other last piece keeps its sort in parentheses. */
           | _ => false
           }
-        )
-      }
-    );
+        /* Any other piece keeps its sort in parentheses. */
+        | _ => false
+        }
+      )
+    };
+  let groups_before_a_piece = e =>
+    some_hole(e, (_, pieces) => hole_groups_before_piece(pieces));
 
   /* Whether some expression in a type is one of these. */
   let in_a_type = (e: Language.Exp.t, holds: Language.Exp.t => bool): bool => {
@@ -1033,6 +1033,56 @@ module Law = {
     || groups_before_a_piece(e)
     || groups_a_call(e)
     || has_a_piece_in_a_type(e);
+
+  /* Compare two terms everywhere outside the specific type or multihole that
+     triggers `known_open`, so an exception never hides a fault elsewhere in
+     the program. */
+  let same_outside_known_open = (a: Language.Exp.t, b: Language.Exp.t): bool =>
+    ReadBack.same_outside_excused(
+      ~excused_exp=
+        e =>
+          switch (e.term) {
+          | MultiHole(pieces) => hole_groups_before_piece(pieces)
+          | _ => false
+          },
+      ~excused_pat=
+        p =>
+          switch (p.term) {
+          | MultiHole(pieces) => hole_groups_before_piece(pieces)
+          | _ => false
+          },
+      ~excused_typ=
+        t =>
+          !ReadBack.is_in_place(
+            Language.Exp.fresh(Asc(Language.Exp.fresh(Tuple([])), t)),
+          ),
+      ~excused_tpat=
+        tp =>
+          switch (tp.term) {
+          | MultiHole(pieces) => hole_groups_before_piece(pieces)
+          | _ => false
+          },
+      ~excused_mpat=
+        mp =>
+          switch (mp.term) {
+          | MultiHole(pieces) => hole_groups_before_piece(pieces)
+          | _ => false
+          },
+      ~excused_mod=
+        m =>
+          switch (m.term) {
+          | MultiHole(pieces) => hole_groups_before_piece(pieces)
+          | _ => false
+          },
+      ~excused_sig=
+        s =>
+          switch (s.term) {
+          | MultiHole(pieces) => hole_groups_before_piece(pieces)
+          | _ => false
+          },
+      a,
+      b,
+    );
 
   let shrink = (case, yield) => {
     let (s1, s2) = case.seeds;
@@ -1126,7 +1176,12 @@ module Law = {
             };
           let kept_text =
             or_excused(prints_alike_again, known_to_lose_text, lost);
-          let kept = or_excused(reads_back, known_open, excused);
+          let kept =
+            or_excused(
+              reads_back,
+              e => known_open(e) && same_outside_known_open(e, read_back(e)),
+              excused,
+            );
           let has_call = !same_reading(e, side_by_side(e));
           QuickAndSlow.reach(compared);
           if (has_call) {
@@ -1284,9 +1339,34 @@ let known_open_tests =
         check(string, "second print", second, Law.show(Law.read_back(e)));
         check(bool, "reads back", false, Law.reads_back(e));
         check(bool, "is of the shape excused", true, shape(e));
+        check(
+          bool,
+          "unchanged outside excused part",
+          true,
+          Law.same_outside_known_open(e, Law.read_back(e)),
+        );
       },
     )
-  );
+  )
+  @ [
+    test_case(
+      "known open still catches a change outside the excused part", `Quick, () => {
+      let ok = Law.program("let x = 1 + 2 in (1 : (Int, let y = 1 in 1))");
+      let bad = Law.program("let x = 1 * 2 in (1 : (Int, let y = 1 in 1))");
+      check(
+        bool,
+        "unchanged sibling passes",
+        true,
+        Law.same_outside_known_open(ok, Law.read_back(ok)),
+      );
+      check(
+        bool,
+        "changed sibling outside excused type is caught",
+        false,
+        Law.same_outside_known_open(ok, Law.read_back(bad)),
+      );
+    }),
+  ];
 
 /* The faults that the laws above found, and the reports before them: each
    print, and that it reads back. */
