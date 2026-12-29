@@ -830,14 +830,20 @@ let recut = (tiles: list(Tile.t), words) => {
     | old =>
       let id =
         Option.value_or_thunk(Option.map(old, ~f=own_id), ~default=Id.mk);
-      let (form, sort) = Form.classify_label(sort, [s]);
-      Piece.Tile({
-        id,
-        form,
-        sort,
-        shards: [0],
-        children: [],
-      });
+      /* Splitting a quoted token can expose whitespace or a comment.
+         Give it the same representation as typing it outside the quotes. */
+      if (Token.is_secondary(s)) {
+        Piece.mk_secondary(id, s);
+      } else {
+        let (form, sort) = Form.classify_label(sort, [s]);
+        Piece.Tile({
+          id,
+          form,
+          sort,
+          shards: [0],
+          children: [],
+        });
+      };
     }
   );
 };
