@@ -2130,6 +2130,74 @@ module Abstract = {
     };
   };
 
+  /* Replacing an alias by the path it names on the inside of a seal
+     cannot affect which equations hold. The seal still gives a fresh
+     owner to the client. */
+  let sealed_alias = e => {
+    let pre = scope(e, e.repr, false);
+    let (def, decl, use) =
+      e.d.int_ ? ("type V=A.T;", "type V=I.T;", "V") : ("", "", "I.T");
+    let field = e.d.shadow ? "A.x" : "I.x";
+    let body = fmt("{module I=A; %s let v=%s}", def, field);
+    let view = fmt("{module I:Id; %s let v:%s}", decl, use);
+    let client =
+      pre
+      ++ (e.d.other_first ? "module M=" ++ body ++ " in " : "")
+      ++ fmt("module Q:%s=%s in ", view, e.d.other_first ? "M" : body);
+    public_result(client ++ "Q.I.read(Q.v)", "0");
+    ignore(reject(client ++ "A.read(Q.v)"));
+  };
+
+  /* Naming a hidden family supplies exactly its own type function.
+     Check both forms of the sharing equation at a written signature
+     and at a function call, including a path through submodules. */
+  let sharing = e => {
+    let d = e.d;
+    let (params, args) = d.int_ ? ("a", "Int") : ("a,b", "Int,Bool");
+    let form = "F(" ++ params ++ ")";
+    let view = equation =>
+      wrap(
+        d,
+        ~declared=true,
+        fmt(
+          "{type %s; let x:F(%s); let read:F(%s) -> Int}",
+          equation,
+          args,
+          args,
+        ),
+      );
+    let body =
+      wrap(
+        d,
+        ~declared=false,
+        fmt("{type %s=a;let x=5;let read(x:Int)=x}", form),
+      );
+    let source = path(d, "A");
+    let equation =
+      d.shadow ? fmt("%s=%s.%s", form, source, form) : "F=" ++ source ++ ".F";
+    let pre = fmt("module A:%s=%s in ", view(form), body);
+    let client = name =>
+      d.other_first
+        ? fmt(
+            "module B:%s=%s in %s.read(%s.x)",
+            view(equation),
+            name,
+            path(d, "B"),
+            source,
+          )
+        : fmt(
+            "let f(b:%s)=%s.read(%s.x) in f(%s)",
+            view(equation),
+            source,
+            path(d, "b"),
+            name,
+          );
+    public_result(pre ++ client("A"), "5");
+    ignore(
+      reject(pre ++ fmt("module C:%s=A in ", view(form)) ++ client("C")),
+    );
+  };
+
   let fresh = e => {
     let pre = scope(e, e.repr, false);
     let other = e.d.other_first ? "A" : implementation(e, e.repr, false);
@@ -2684,6 +2752,26 @@ module Abstract = {
       parametric,
     );
   let hidden_laws = [
+    law(
+      ~aims=[
+        ("inside submodules", e => !List.is_empty(e.d.inside)),
+        ("multiple parameters", e => !e.d.int_),
+        ("applied", e => e.d.shadow),
+        ("arguments", e => !e.d.other_first),
+      ],
+      "a module witnesses sharing of its own hidden family",
+      sharing,
+    ),
+    law(
+      ~aims=[
+        representation,
+        ("sharing equations", e => e.d.int_),
+        ("through the original", e => e.d.shadow),
+        ("sealing a name", e => e.d.other_first),
+      ],
+      "sealing respects a second name for a submodule",
+      sealed_alias,
+    ),
     law(
       ~aims=[representation, ("let-bound owners", e => e.d.int_)],
       "a hidden owner shadowed in a module can leave only under a surviving name",

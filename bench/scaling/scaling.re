@@ -864,7 +864,7 @@ let export_work = (~signed, n) => {
   let ctx = Builtins.ctx_init(Some(Int));
   let collect = () => {
     let by_item = ModuleHelpers.exported_names(items);
-    let lookup = ModuleHelpers.value_lookup(signed ? members : []);
+    let lookup = Sig.find_value(signed ? members : []);
     List.concat_map(
       ((item, exports: ModuleHelpers.exported)) =>
         if (signed) {

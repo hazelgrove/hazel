@@ -156,8 +156,20 @@ let member_of_item = (item: t): option(member) =>
   | NotAName => None
   };
 
-let members = (items: list(t)): list(member) =>
-  List.filter_map(~f=member_of_item, items);
+let members = {
+  let cache = ObjectTable.create();
+  (items: list(t)) => (
+    switch (items) {
+    | [] => []
+    | [item] => Option.to_list(member_of_item(item))
+    | [_, _, ..._] =>
+      ObjectTable.find_or_add(cache, items, () =>
+        List.filter_map(~f=member_of_item, items)
+      )
+    }:
+      list(member)
+  );
+};
 
 /* Values (including modules) and types have separate names. A whole
    item hole can be either, a hole for a name can be just one. */
@@ -520,27 +532,85 @@ let same_kind = (a: member, b: member) =>
   | (TypeManifest(_) | TypeAbstract(_), Val(_)) => false
   };
 
-let find_value = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
-  List.find_map(
-    ~f=
-      fun
-      | Val(x, ty) when String.equal(x, name) => Some(ty)
-      | Val(_)
-      | TypeAbstract(_)
-      | TypeManifest(_) => None,
-    ms,
-  );
+/* A member has one meaning. A declaration without a definition is
+   still present, with the identity of the value we selected it from.
+   A signature alone supplies no such value. */
+type meaning =
+  | Manifest(TermBase.Typ.t)
+  | Abstract(option(TermBase.Typ.t), Var.t, list(TermBase.TPat.t))
+  | Missing;
 
-let find_type_def = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
-  List.find_map(
-    ~f=
-      fun
-      | TypeManifest(x, ty) when String.equal(x, name) => Some(ty)
-      | Val(_)
-      | TypeAbstract(_)
-      | TypeManifest(_) => None,
-    ms,
+let key = (m: member): Grammar.member_root =>
+  switch (m) {
+  | Val(x, _) => ValueRoot(x)
+  | TypeManifest(x, _)
+  | TypeAbstract(x, _) => TypeRoot(x)
+  };
+
+let meaning = (~owner=?, m): meaning =>
+  switch (m) {
+  | Some(Val(_, ty) | TypeManifest(_, ty)) => Manifest(ty)
+  | Some(TypeAbstract(x, params)) => Abstract(owner, x, params)
+  | None => Missing
+  };
+
+/* Keep the first declaration in each namespace. For a closed signature
+   the immutable list is the key, independent of the selecting path. */
+module Index = Stdlib.Hashtbl;
+let enter = (index, m) => {
+  let k = key(m);
+  if (!Index.mem(index, k)) {
+    Index.add(index, k, m);
+  };
+};
+let lookup = {
+  let indices = ObjectTable.create();
+  let index = ms => {
+    let table = Index.create(List.length(ms));
+    List.iter(ms, ~f=enter(table));
+    table;
+  };
+  (~owner=?, ms, k) =>
+    switch (ms) {
+    | [] => Missing
+    | [m] =>
+      Grammar.equal_member_root(key(m), k)
+        ? meaning(~owner?, Some(m)) : Missing
+    | [_, _, ..._] =>
+      let table = ObjectTable.find_or_add(indices, ms, () => index(ms));
+      meaning(~owner?, Index.find_opt(table, k));
+    };
+};
+
+/* Reading dependent items needs each prefix, not an index rebuilt
+   at every item. The lookup is valid for this item only. */
+let read_in_order = (items, ~f) => {
+  let table = Index.create(List.length(items));
+  let read = k => meaning(Index.find_opt(table, k));
+  List.map(
+    items,
+    ~f=item => {
+      let item = f(read, item);
+      Option.iter(member_of_item(item), ~f=enter(table));
+      item;
+    },
   );
+};
+
+let definition =
+  fun
+  | Manifest(ty) => Some(ty)
+  | Abstract(_)
+  | Missing => None;
+
+let find_value = (ms, name) => definition(lookup(ms, ValueRoot(name)));
+let find_type_def = (ms, name) => definition(lookup(ms, TypeRoot(name)));
+let has_type = (ms, name) =>
+  switch (lookup(ms, TypeRoot(name))) {
+  | Missing => false
+  | Manifest(_)
+  | Abstract(_) => true
+  };
 
 let has_hidden = items =>
   List.exists(items, ~f=(item: t) =>
@@ -567,24 +637,3 @@ let realize = (items, ~by) =>
     : items;
 
 let hidden_kind = params => TypKind.of_param_count(List.length(params));
-
-let hidden_params = (ms: list(member), name) =>
-  List.find_map(
-    ms,
-    ~f=
-      fun
-      | TypeAbstract(x, params) when String.equal(x, name) => Some(params)
-      | TypeAbstract(_)
-      | TypeManifest(_)
-      | Val(_) => None,
-  );
-
-let has_type = (ms: list(member), name) =>
-  List.exists(
-    ms,
-    ~f=
-      fun
-      | TypeManifest(x, _)
-      | TypeAbstract(x, _) => String.equal(x, name)
-      | Val(_) => false,
-  );

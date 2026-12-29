@@ -119,15 +119,15 @@ let cast_fits = (e: Exp.t, from, to_) => {
               fits(Sig.no_holes, own, instance(ty))
             )
           | TypeAbstract(x, params) =>
-            switch (Sig.hidden_params(have, x), Sig.find_type_def(have, x)) {
-            | (Some(actual), _) =>
+            switch (Sig.lookup(have, TypeRoot(x))) {
+            | Abstract(_, _, actual) =>
               List.length(actual) == List.length(params)
-            | (_, Some(actual)) =>
+            | Manifest(actual) =>
               TypKind.consistent(
                 Sig.hidden_kind(params),
                 Kinding.kind_of_typ(ctx, actual),
               )
-            | _ => holes.types
+            | Missing => holes.types
             }
           | TypeManifest(x, ty) =>
             Option.value_map(
