@@ -911,6 +911,25 @@ let jit_tests = {
   let int_minus: Operators.op_bin = Int(Minus);
   let sint_plus: Operators.op_bin = SInt(Plus);
   [
+    test_case(
+      "to_lvs pairs replace a labeled field on extension",
+      `Quick,
+      () => {
+        module Js = Js_of_ocaml.Js;
+        let result =
+          Js.Unsafe.eval_string(
+            {|(r => {
+  const pair = r.b.to_lvs(r.tup([1, 2], ["a", "b"])).h;
+  const updated = r.ext(pair, r.tup([3], ["value"]));
+  return updated.length === 2 && updated[0] === "a" && updated[1] === 3
+    && updated.label === "a" && updated.value === 3;
+})(|}
+            ++ HazelJit.Runtime.source
+            ++ ")",
+          );
+        check(bool, "value replaced in place", true, Js.to_bool(result));
+      },
+    ),
     test_case("Nat subtraction stops the run", `Quick, () =>
       check(
         bool,

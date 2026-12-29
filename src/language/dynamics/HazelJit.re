@@ -244,7 +244,7 @@ const R = {
       if (ls.some(l => l === null)) indet("to_lvs");
       let r = null;
       for (let i = t.length - 1; i >= 0; i--) { const name = unkey(ls[i]);
-        const e = [name, t[i]]; e.label = name; e.value = t[i]; r = { h: e, t: r }; }
+        const e = tup([name, t[i]], ["label", "value"]); r = { h: e, t: r }; }
       return r; },
     omit_labels: ([t, ...ls]) => { const drop = new Set(ls.map(({ lab }) => lab)), tl = labels(t), vs = [], out = [];
       t.forEach((v, i) => { if (tl[i] === null || !drop.has(tl[i])) { vs.push(v); out.push(tl[i]); } });
