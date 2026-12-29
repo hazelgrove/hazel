@@ -761,6 +761,55 @@ let unchanged = (before, after, keys) =>
 
 exception Shared_id;
 
+/* Losing a bracket can change the form of every following let while
+   leaving the same ids on each line. The positions are new. The index
+   from id to line need only change where the membership did. */
+let same_ids = (a: local, b: local) => {
+  let same = (x, y) => Id.Map.equal((_, _) => true, x, y);
+  same(a.tiles, b.tiles)
+  && same(a.secondary, b.secondary)
+  && same(a.projectors, b.projectors)
+  && same(a.grout, b.grout);
+};
+
+let index_lines = (old, places, retained, added) => {
+  let owners = ref(retained == 0 ? Id.Map.empty : old.owners);
+  let drop = line =>
+    each_id(line.local, id => owners := Id.Map.remove(owners^, id));
+  /* Release all former owners before installing any new ones: a piece
+     can move from one edited line to another in either direction. */
+  let changed =
+    if (retained == 0 || retained == Places.length(old.places)) {
+      added;
+    } else {
+      Places.iter(
+        (key, (_, line)) =>
+          if (!Places.mem(places, key)) {
+            drop(line);
+          },
+        old.places,
+      );
+      List.filter(added, ~f=((key, line)) =>
+        switch (Places.find_opt(old.places, key)) {
+        | None => true
+        | Some((_, was)) when same_ids(was.local, line.local) => false
+        | Some((_, was)) =>
+          drop(was);
+          true;
+        }
+      );
+    };
+  List.iter(changed, ~f=((key, line)) =>
+    each_id(line.local, id =>
+      switch (Id.Map.add(owners^, ~key=id, ~data=key)) {
+      | `Ok(index) => owners := index
+      | `Duplicate => raise(Shared_id)
+      }
+    )
+  );
+  owners^;
+};
+
 /* One origin per measured run. Keep the owning run for each id, so
    scrolling a suffix down by a row does not reindex its pieces. */
 let program = (~previous, seg, shapes, drawers) => {
@@ -810,29 +859,10 @@ let program = (~previous, seg, shapes, drawers) => {
     };
   try({
     let outside = of_segment_inner(~take, seg, shapes, drawers);
-    let owners = ref(retained^ == 0 ? Id.Map.empty : old.owners);
-    if (retained^ != 0 && retained^ != Places.length(old.places)) {
-      Places.iter(
-        (key, (_, line)) =>
-          switch (Places.find_opt(places, key)) {
-          | Some((_, now)) when phys_equal(now, line) => ()
-          | _ =>
-            each_id(line.local, id => owners := Id.Map.remove(owners^, id))
-          },
-        old.places,
-      );
-    };
-    List.iter(added^, ~f=((key, line)) =>
-      each_id(line.local, id => {
-        switch (Id.Map.add(owners^, ~key=id, ~data=key)) {
-        | `Ok(index) => owners := index
-        | `Duplicate => raise(Shared_id)
-        }
-      })
-    );
-    if (!Id.Map.is_empty(owners^)) {
+    let owners = index_lines(old, places, retained^, added^);
+    if (!Id.Map.is_empty(owners)) {
       each_id(outside, id =>
-        if (Id.Map.mem(owners^, id)) {
+        if (Id.Map.mem(owners, id)) {
           raise(Shared_id);
         }
       );
@@ -840,7 +870,7 @@ let program = (~previous, seg, shapes, drawers) => {
     {
       index: {
         outside,
-        owners: owners^,
+        owners,
         places,
         shapes,
         drawers,

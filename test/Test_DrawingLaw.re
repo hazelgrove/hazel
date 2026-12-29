@@ -471,9 +471,35 @@ let marks = () => {
   );
 };
 
+/* Swapping two equally wide tokens leaves every width and every line
+   length unchanged. Their ids must resolve on their new lines. */
+let exchange = () => {
+  let word = () => List.hd_exn(Test_Memo.parse_segment("1"));
+  let a = word();
+  let b = word();
+  let gap = () => Piece.mk_secondary(Id.mk(), " ");
+  let newline = () => Piece.mk_secondary(Id.mk(), "\n");
+  let prefix = newline();
+  let (s, t) = (gap(), gap());
+  let (first, last) = (newline(), newline());
+  let stay = newline();
+  Alcotest.(
+    check(bool, "different ids", false, Id.equal(Piece.id(a), Piece.id(b)))
+  );
+  let lines = (a, b) => [prefix, stay, s, a, first, t, b, last];
+  let before = lines(a, b);
+  let after = lines(b, a);
+  let previous =
+    Measured.of_program_segment(before, Id.Map.empty, Id.Map.empty);
+  let m =
+    Measured.of_program_segment(~previous, after, Id.Map.empty, Id.Map.empty);
+  check(Segment.ids(before), after, Id.Map.empty, Id.Map.empty, m);
+};
+
 let tests = (
   "DrawingLaw",
   [
+    Alcotest.test_case("two ids exchange lines", `Quick, exchange),
     Alcotest.test_case("a mark belongs to this frame", `Quick, marks),
     Alcotest.test_case("the same line can change colour", `Quick, recolour),
     Alcotest.test_case("a shifted line is measured once", `Quick, shifted),
