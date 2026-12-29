@@ -675,6 +675,16 @@ let opener_schedule =
         };
       go(0, subseg, true, []);
     };
+    /* The first content from j on, or idx */
+    let rec skip_space = (idx, j) =>
+      j < idx
+        ? switch (pieces[j]) {
+          | Secondary(_) => skip_space(idx, j + 1)
+          | Grout(_)
+          | Tile(_)
+          | Projector(_) => j
+          }
+        : j;
     let lb_between = (a, b) => {
       let rec go = j =>
         j < b
@@ -697,18 +707,45 @@ let opener_schedule =
       | [] => at
       | walls =>
         /* land at the first content after the last wall tile */
-        let w = List.fold_left(~f=max, ~init=at, walls) + 1;
-        let rec skip = j =>
-          j < idx
-            ? switch (pieces[j]) {
-              | Secondary(_) => skip(j + 1)
-              | Grout(_)
-              | Tile(_)
-              | Projector(_) => j
-              }
-            : j;
-        skip(w);
+        skip_space(idx, List.fold_left(~f=max, ~init=at, walls) + 1)
       };
+    /* A definition in a module ends at its first `=`, also that of an
+       `==`. So a brace may not come to stand before `let x == y = 1 in x`,
+       which would be read otherwise than it was typed: the brace opens
+       after the `in`. */
+    let clamp_definitions = (t: Tile.t, at, idx) => {
+      let inside =
+        Segment.place_inside(~in_case=lazy(false), t, Tile.l_shard(t) - 1);
+      let rec go = (at, place: Form.Expansion.place, j) =>
+        if (j >= idx) {
+          at;
+        } else {
+          switch (pieces[j]) {
+          | Tile(t) when Segment.is_cut_at(place, t) =>
+            let next = skip_space(idx, j + 1);
+            /* Around nothing, the two braces stay as far apart as the
+               `in` is from the closing one. */
+            let at =
+              next < idx && Piece.is_grout(pieces[next]) ? j + 1 : next;
+            go(at, inside, at);
+          | Tile(t) when Tile.has_label(t, [";"]) => go(at, inside, j + 1)
+          | Tile(t) =>
+            let local = Segment.next_sort(place.local, t);
+            go(
+              at,
+              {
+                ...place,
+                local,
+              },
+              j + 1,
+            );
+          | Secondary(_)
+          | Grout(_)
+          | Projector(_) => go(at, place, j + 1)
+          };
+        };
+      go(at, inside, at);
+    };
     /* Sort clamp: a convex-left opener whose interior slot is a
        clippable sort can't absorb left material that won't inhabit
        it — the head restored to `... in b = 2 in b` lands at b (Pat
@@ -727,17 +764,8 @@ let opener_schedule =
           let rec fit = j =>
             j >= idx || span_fits_sort(slice(j, idx), slot_r.sort)
               ? j : fit(j + 1);
-          let rec skip = j =>
-            j < idx
-              ? switch (pieces[j]) {
-                | Secondary(_) => skip(j + 1)
-                | Grout(_)
-                | Tile(_)
-                | Projector(_) => j
-                }
-              : j;
           let j = fit(at);
-          j == at ? at : skip(j);
+          j == at ? at : skip_space(idx, j);
         } else {
           at;
         }
@@ -891,10 +919,14 @@ let opener_schedule =
          index_of(t)
          |> Option.map(~f=idx => {
               let at =
-                clamp_sort(
+                clamp_definitions(
                   t,
-                  clamp(
-                    clamp_lines(clamp_walls(t, at_of(idx), idx), idx),
+                  clamp_sort(
+                    t,
+                    clamp(
+                      clamp_lines(clamp_walls(t, at_of(idx), idx), idx),
+                      idx,
+                    ),
                     idx,
                   ),
                   idx,
@@ -1360,7 +1392,7 @@ let rec skel_rightmost = (sk: Skel.t): int =>
   };
 
 let rule_chain_spans =
-    (subseg: Segment.t, sk: Skel.t): list((int, int, Id.t)) => {
+    (~case_id, subseg: Segment.t, sk: Skel.t): list((int, int, Id.t)) => {
   let pieces = Array.of_list(subseg);
   let root_rule_id = (r: Skel.root): option(Id.t) =>
     switch (Aba.get_as(r) |> List.map(~f=i => pieces[i])) {
@@ -1376,7 +1408,7 @@ let rule_chain_spans =
            );
       all_rules
         ? switch (List.hd_exn(ps)) {
-          | Piece.Tile(t) => Some(Id.next(t.id))
+          | Piece.Tile(t) => Some(case_id(t.id))
           | _ => None
           }
         : None;
@@ -2231,8 +2263,9 @@ let complete_level = (~only_tile, ~completed, ~complete, ~finish, sort, seg) => 
    `completed` are the tiles in `seg` that have added delimiters already. */
 let rec complete_segment =
         (
-          ~use_indent_heuristic=true,
-          ~only_tile: option(Id.t)=None,
+          ~case_id,
+          ~use_indent_heuristic,
+          ~only_tile,
           ~completed: Id.Set.t,
           sort: Sort.t,
           seg: Segment.t,
@@ -2259,7 +2292,7 @@ let rec complete_segment =
       if (List.exists(subseg, ~f=Piece.is_case_rule)) {
         switch (Segment.skel(subseg)) {
         | exception _ => []
-        | skel => rule_chain_spans(subseg, skel)
+        | skel => rule_chain_spans(~case_id, subseg, skel)
         };
       } else {
         [];
@@ -2682,8 +2715,10 @@ let rec complete_segment =
     switch (retry) {
     | Some((was_incomplete, completed)) =>
       let rest =
-        complete_segment_deep(
+        complete_deep(
+          ~case_id,
           ~use_indent_heuristic,
+          ~only_tile,
           ~completed,
           ~sort,
           completed_seg,
@@ -2813,11 +2848,12 @@ let rec complete_segment =
 
 /* Complete a segment recursively (descends into tile children).
  * Collects insertions from all levels for visualization. */
-and complete_segment_deep =
+and complete_deep =
     (
-      ~use_indent_heuristic=true,
-      ~only_tile: option(Id.t)=None,
-      ~completed: Id.Set.t,
+      ~case_id,
+      ~use_indent_heuristic,
+      ~only_tile,
+      ~completed,
       ~sort,
       seg: Segment.t,
     )
@@ -2826,15 +2862,44 @@ and complete_segment_deep =
     ~only_tile,
     ~completed,
     ~complete=
-      complete_segment_deep(~use_indent_heuristic, ~only_tile, ~completed),
-    ~finish=complete_segment(~use_indent_heuristic, ~only_tile),
+      complete_deep(~case_id, ~use_indent_heuristic, ~only_tile, ~completed),
+    ~finish=complete_segment(~case_id, ~use_indent_heuristic, ~only_tile),
     sort,
     seg,
   );
 };
 
-/* In code as it was written, no delimiter has been added yet. */
-let complete_segment_deep = complete_segment_deep(~completed=Id.Set.empty);
+let case_ids = seg => {
+  /* Accept-all can make a synthesized case permanent. If its rules
+     become orphaned again, the old case can survive in another
+     partition or child. Reserve IDs across the whole input and all
+     passes, but only scan it if a rule chain needs a wrapper. */
+  let used = lazy(Hash_set.of_list((module Id.Key), Segment.IDs.all(seg)));
+  let rec case_id = base => {
+    let id = Id.next(base);
+    let ids = Lazy.force(used);
+    if (Hash_set.mem(ids, id)) {
+      case_id(id);
+    } else {
+      Hash_set.add(ids, id);
+      id;
+    };
+  };
+  case_id;
+};
+
+let complete_segment_deep =
+    (~use_indent_heuristic=true, ~only_tile=None, ~sort, seg) => {
+  complete_deep(
+    ~case_id=case_ids(seg),
+    ~use_indent_heuristic,
+    ~only_tile,
+    /* In code as it was written, no delimiter has been added yet. */
+    ~completed=Id.Set.empty,
+    ~sort,
+    seg,
+  );
+};
 
 /* Materialization: the virtual reading, committed. ALL = the joint
    result verbatim; ONE = a single pass pinned to the given tile.
@@ -3175,7 +3240,7 @@ let closed_item = (~complete, ~last, item) => {
    same context permit reuse. Reloading the same ids gives new objects. */
 let memoize = () => {
   let memo = PhysMemo.create();
-  (~sort, ~last, pieces, ~read) =>
+  (~sort, ~last, ~ids, pieces, ~read) =>
     switch (pieces) {
     | [] => read()
     | [first, ..._] =>
@@ -3188,7 +3253,11 @@ let memoize = () => {
             && Segment.ptr_eq(old, pieces) => result
       | _ =>
         let result = read();
-        slot := Some((sort, last, pieces, result));
+        /* A synthesized case takes an id unused anywhere in this
+           program. Neither it nor a parent containing it is local. */
+        if (!Lazy.is_val(ids)) {
+          slot := Some((sort, last, pieces, result));
+        };
         result;
       };
     };
@@ -3207,13 +3276,18 @@ let by_item = (~read, seg) => {
   };
 };
 
-let open_level = (~complete, ~sort, seg) => {
+let open_level = (~case_id, ~complete, ~sort, seg) => {
   let result =
     complete_level(
       ~only_tile=None,
       ~completed=Id.Set.empty,
       ~complete,
-      ~finish=complete_segment(~use_indent_heuristic=true, ~only_tile=None),
+      ~finish=
+        complete_segment(
+          ~case_id,
+          ~use_indent_heuristic=true,
+          ~only_tile=None,
+        ),
       sort,
       Segment.without_owed_spaces(seg),
     );
@@ -3225,28 +3299,34 @@ let open_level = (~complete, ~sort, seg) => {
 
 let make_completer = (~on_read=() => (), ()) => {
   let cached = memoize();
-  let rec complete = (~sort, seg: Segment.t) => {
-    let read = (~last, item, f) =>
-      cached(
-        ~sort,
-        ~last,
-        item,
-        ~read=() => {
-          on_read();
-          f(item);
-        },
-      );
-    if (List.exists(seg, ~f=needs_level(~sort))) {
-      read(~last=true, seg, open_level(~complete, ~sort));
-    } else {
-      by_item(
-        ~read=
-          (~last, item) => read(~last, item, closed_item(~complete, ~last)),
-        seg,
-      );
+  (~sort, seg) => {
+    let ids = lazy(case_ids(Segment.without_owed_spaces(seg)));
+    let case_id = base => Lazy.force(ids, base);
+    let rec complete = (~sort, seg: Segment.t) => {
+      let read = (~last, item, f) =>
+        cached(
+          ~ids,
+          ~sort,
+          ~last,
+          item,
+          ~read=() => {
+            on_read();
+            f(item);
+          },
+        );
+      if (List.exists(seg, ~f=needs_level(~sort))) {
+        read(~last=true, seg, open_level(~case_id, ~complete, ~sort));
+      } else {
+        by_item(
+          ~read=
+            (~last, item) =>
+              read(~last, item, closed_item(~complete, ~last)),
+          seg,
+        );
+      };
     };
+    complete(~sort, seg);
   };
-  complete;
 };
 
 let complete_items = make_completer();
@@ -3277,12 +3357,7 @@ let preview = seg => {
 /* Zipping the very same state again rebuilds every parent on the caret
    path. Share the reading with decorations, even in another frame. On a
    hit, pieces kept by completion must still belong to this input. */
-let of_source =
-  Core.Memo.general(
-    ~cache_size_bound=64,
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    preview,
-  );
+let of_source = BoundedMemo.general(~bound=64, preview);
 
 let current = (source, seg, result) =>
   if (Segment.ptr_eq(source, seg)) {

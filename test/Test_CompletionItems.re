@@ -5,7 +5,7 @@ open CanonicalCompletion;
 /* These checks observe which work or objects were kept, in addition
    to comparing the result with an uncached whole pass. */
 let parse = Test_CanonicalCompletion.must_parse;
-let check_read = Test_CompletionLaw.at_sort;
+let check_read = Test_ItemCompletionLaw.at_sort;
 
 let source_piece = (seg, id) => {
   let (_, _, p) = Segment.find_ctx(seg, id) |> Option.value_exn;
@@ -87,9 +87,15 @@ let counted = (~sort) => {
   let read = make_completer(~on_read=() => incr(reads), ());
   source => {
     reads := 0;
-    let whole = Test_CompletionLaw.whole_read(~sort, source);
+    let whole = Test_ItemCompletionLaw.whole_read(~sort, source);
     let result = read(~sort, source);
-    Test_CompletionLaw.check_result(~sort, source, "counted", whole, result);
+    Test_ItemCompletionLaw.check_result(
+      ~sort,
+      source,
+      "counted",
+      whole,
+      result,
+    );
     reads^;
   };
 };
@@ -136,7 +142,7 @@ let changed_item = () => {
 /* Adding a sibling costs work on the first reading, but no work on
    the next key in the original member, even with rebuilt parents. */
 let edit_cost = (~root, text, token, sibling) => {
-  open Test_CompletionLaw;
+  open Test_ItemCompletionLaw;
   let run = text => {
     let initial = loaded(~root, text);
     let point = before_token(initial, token);
@@ -220,6 +226,32 @@ let changed_sort = () => {
   check(int, "the rule needs a case", 1, count(Exp));
 };
 
+/* A case synthesized in one item must give way if another item
+   acquires its id, even when the entire first item is reused. */
+let reserved_case = () => {
+  let rules =
+    Test_CanonicalCompletion.orphan_rules_seg("case x | _ => 1 end");
+  switch (parse("(1);2")) {
+  | [Tile(group), semi, Tile(two)] =>
+    let first =
+      Piece.Tile({
+        ...group,
+        children: [rules],
+      });
+    let source = last => [first, semi, Piece.Tile(last)];
+    let initial = complete_items(~sort=Exp, source(two));
+    let wrapper = List.hd_exn(initial.shard_records).tile_id;
+    let changed =
+      source({
+        ...two,
+        id: wrapper,
+      });
+    check_read(~sort=Exp, changed);
+    check_read(~sort=Exp, source(two));
+  | _ => fail("expected two items")
+  };
+};
+
 /* A parsed suggestion in a module or signature changes the display
    without changing the input to the semantic read. Check both. */
 let suggested = () =>
@@ -227,7 +259,7 @@ let suggested = () =>
     [Sort.Mod, Sig],
     ~f=root => {
       let z =
-        Test_CompletionLaw.perform(
+        Test_ItemCompletionLaw.perform(
           ~root,
           Zipper.init(),
           Buffer(Set(LLM(")"))),
@@ -245,7 +277,7 @@ let suggested = () =>
         "",
         text(MakeTerm.semantic_source(z)),
       );
-      Test_CompletionLaw.after_key(~root, z);
+      Test_ItemCompletionLaw.after_key(~root, z);
     },
   );
 
@@ -256,6 +288,11 @@ let tests = (
       "a second repair outside the first tile",
       `Quick,
       separate_repairs,
+    ),
+    test_case(
+      "a sibling takes the id of a supplied case",
+      `Quick,
+      reserved_case,
     ),
     test_case("two previews at a non-expression root", `Quick, suggested),
     test_case("a saved module has its own intact member", `Quick, saved_copy),

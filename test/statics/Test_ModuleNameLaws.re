@@ -778,6 +778,18 @@ let proof_value = d => {
   marked(escaped, "missing diagnostic for escaping " ++ name, text =>
     word(text, name)
   );
+  let sig_ = fmt("{let %s:Bool;type P=proof_of %s end}", name, name);
+  let body = fmt("{let %s=true;type P=proof_of %s end}", name, name);
+  let prog = fmt("module M:%s=%s in M.%s", sig_, body, name);
+  let result = source =>
+    Eval.printed_with_ascriptions(Eval.parse_and_evaluate(source));
+  let shadow = fmt("let %s=false in ", name) ++ pre;
+  expect(
+    prog,
+    "a signature's proof cannot capture a surrounding value",
+    result(prog),
+    result(shadow ++ prog),
+  );
 };
 
 /* A visible annotation in the expression of a proposition still has a
@@ -887,6 +899,33 @@ let proof_alias = d => {
   let independent =
     pre ++ fmt("module %s=%s in ", copy, module_(d.shadow ? other : x));
   let target = path(d, copy);
+  /* The proof value must close over the same owner as the type
+     witnessing it, even when the type was forgotten through ?. */
+  let cast = name => {
+    let (a, b) = d.other_first ? (owner, name) : (name, owner);
+    let bind =
+      d.shadow
+        ? fmt("let t=proof_object %s end in ", proposition(a))
+        : fmt("theorem t=%s in ", proposition(a));
+    bind ++ fmt("(((t:?):proof_of %s end):?)", proposition(b));
+  };
+  let verify = (source, same) => {
+    let c = clean(source);
+    let check = (v: Exp.t) =>
+      switch (v.term) {
+      | ProofObject(_) when same => ()
+      | Asc(_) when !same => ()
+      | _ =>
+        fail(source, "proof cast gave " ++ Eval.printed_with_ascriptions(v))
+      };
+    check(Eval.evaluate(c.elab));
+    switch (Eval.full_small_step_reduction(~step_limit=200, c.elab)) {
+    | StepLimitExceeded => fail(source, "proof cast did not settle")
+    | LimitedCompleted((v, _)) => check(v)
+    };
+  };
+  verify(pre ++ by(d, owner, cast), true);
+  verify(independent ++ cast(target), false);
   marked(independent ++ compare(target), "expected two distinct owners", text =>
     word(text, "P")
   );
@@ -1513,6 +1552,11 @@ let pending_selection = d => {
     };
     verify(prefix ++ select("A"));
     verify(same);
+    /* Dropping T at a further view cannot stop or unblock x. */
+    let view = fmt("{let x:%s}", ground(d));
+    let at = path(d, name);
+    verify(prefix ++ alias ++ fmt("(%s:%s).x", at, view));
+    verify(prefix ++ alias ++ fmt("let n:%s=%s in n.x", view, at));
   };
   run(~ready=true, earlier);
   run(~ready=false, later);
@@ -1611,6 +1655,37 @@ let printed_capture = d => {
     "applying the printed function\n" ++ printed,
     original,
     apply(printed),
+  );
+  /* A fresh name for a captured owner must also be fresh for
+     another function or an evaluated member in the answer. */
+  let (root, use) =
+    d.int_ ? ("None", "None") : ("string_of_int", "string_of_int(n)");
+  let bind = d.int_ ? "module" : "let";
+  let close =
+    fmt(
+      "%s %s={let x=1} in let f=fun (n:Int) -> (({type P=proof_of %s.x==1 end;let y=n}:?):{type P=proof_of %s.x==1 end;let y:Int}).y in ",
+      bind,
+      root,
+      root,
+      root,
+    );
+  let source = fmt("let g=fun (n:Int) -> %s in ", use) ++ close ++ "(g,f)";
+  let observe = pair =>
+    value(clean(fmt("let (g,f)=(%s) in (g(1),f(1))", pair)));
+  expect(
+    source,
+    "reading under a fresh name for a captured module",
+    observe(source),
+    observe(read_result(source)),
+  );
+  let answer = close ++ fmt("{%s %s=99; let g=f}", bind, root);
+  let observe = m =>
+    value(clean(fmt("let m=(%s) in (m.%s,m.g(1))", m, root)));
+  expect(
+    answer,
+    "preserving a member with the owner's name",
+    observe(answer),
+    observe(read_result(answer)),
   );
 };
 
@@ -2753,15 +2828,20 @@ module Abstract = {
     );
   };
 
-  /* This is a progress test, *outside* the representation law. judge
-     skips terms containing ?. Ask the progress predicate directly at
-     the public result, both after evaluation and at the end of stepping. */
+  /* Even though this program passes through ?, the round trip must
+     succeed. Demand the same progress as for a complete program,
+     both after evaluation and at the end of stepping. */
   let round_trip = e => {
     let rhs = by(e.d, "A", b => fmt("A.read(((A.x:?):%s.T))", b));
     let c = clean(scope(e, e.repr, e.d.shadow) ++ rhs);
     let ty = Typ.fresh_atom(Int);
     let finished = (where, result) => {
-      switch (Test_TypeSafety.progress(result, ~next=None, ty)) {
+      switch (
+        Test_TypeSafety.(
+          final(~complete=true, c.infos, result)
+          &&& has_type(~complete=true, result, ty)
+        )
+      ) {
       | Holds => ()
       | Fails({ why, _ }) => fail(c.source, where ++ " " ++ why)
       };
@@ -2781,7 +2861,9 @@ module Abstract = {
         ~env=Builtins.env_init,
         c.elab,
       );
-    switch (Test_TypeSafety.nothing_stuck_inside(state)) {
+    switch (
+      Test_TypeSafety.nothing_stuck_inside(~complete=true, c.infos, state)
+    ) {
     | Holds => ()
     | Fails({ why, _ }) => fail(c.source, why)
     };

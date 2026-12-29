@@ -305,6 +305,51 @@ let term =
   shards(~refine_sort, ~paint, ~font_metrics, ~base_clss, tiles)
   @ paths(~refine_sort, tiles, line_clss, font_metrics, rows, range);
 
+/* A projection whose dot and label sit on one row is drawn as one postfix
+   shard (concave left, convex right) spanning from the dot through the end of
+   the label, rather than an infix dot beside an operand label. */
+let projection_postfix =
+    (
+      ~term_data: TermData.t,
+      ~measured: Measured.t,
+      id: Id.t,
+      dot_mold: Mold.t,
+      dot_shards: Shards.t,
+    )
+    : option(tile_data) =>
+  switch (dot_shards, TermData.extreme_measures(id, term_data, measured)) {
+  | ([(0, dot_m)], Some((_, term_r)))
+      when dot_m.origin.row == term_r.row && dot_m.last.col <= term_r.col =>
+    let postfix_mold: Mold.t = {
+      ...dot_mold,
+      nibs: (
+        fst(dot_mold.nibs),
+        {
+          ...snd(dot_mold.nibs),
+          shape: Convex,
+        },
+      ),
+    };
+    Some([
+      (
+        id,
+        postfix_mold,
+        [
+          (
+            0,
+            {
+              origin: dot_m.origin,
+              last: term_r,
+            },
+          ),
+        ],
+      ),
+    ]);
+  | ([], _)
+  | ([_], _)
+  | ([_, _, ..._], _) => None
+  };
+
 /* Both the extent and the form ids belong to this representative. */
 let representative = (~terms: TermMap.t, tile: Tile.t) => {
   let term = Id.Map.find_exn(terms, tile.id);
@@ -312,18 +357,45 @@ let representative = (~terms: TermMap.t, tile: Tile.t) => {
   (id, Id.equal(id, tile.id) ? term : Id.Map.find_exn(terms, id));
 };
 
-let tiles_of_term = (~term_data, ~measured, term) => {
+let tiles_of_term = (~term_data, ~measured, (id, any_term)) => {
   let msg = "Arms.tiles_data";
   let of_tile = (id: Id.t) => {
     open OptUtil.Syntax;
     let+ tile = TermData.root_tile(id, term_data);
     (id, Tile.mold(tile), Measured.find_shards(~msg, tile, measured));
   };
-  term |> Language.Any.form_ids |> List.filter_map(~f=of_tile);
+  let is_projection =
+    switch (any_term) {
+    | Language.Grammar.Exp({ term: Dot(_, _), _ })
+    | Typ({ term: ProdProjection(_) | Path(Select(_)), _ }) => true
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Drv(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Label(_)
+    | Any () => false
+    };
+  let default = () =>
+    any_term |> Language.Any.form_ids |> List.filter_map(~f=of_tile);
+  switch (is_projection ? of_tile(id) : None) {
+  | Some((id, dot_mold, dot_shards)) =>
+    switch (
+      projection_postfix(~term_data, ~measured, id, dot_mold, dot_shards)
+    ) {
+    | Some(merged) => merged
+    | None => default()
+    }
+  | None => default()
+  };
 };
 
 let tiles_data = (~term_data, ~terms, ~measured, tile) =>
-  tiles_of_term(~term_data, ~measured, snd(representative(~terms, tile)));
+  tiles_of_term(~term_data, ~measured, representative(~terms, tile));
 
 let term =
     (
@@ -371,7 +443,7 @@ let term =
     switch (TermData.extreme_measures(id, term_data, measured)) {
     | Some((l, r)) =>
       let r = apply_clip(clip_right, r);
-      let tiles = tiles_of_term(~term_data, ~measured, any_term);
+      let tiles = tiles_of_term(~term_data, ~measured, (id, any_term));
       let tiles =
         is_module_or_sig ? List.filter(~f=is_not_semi_tile, tiles) : tiles;
       term(

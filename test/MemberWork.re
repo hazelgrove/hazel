@@ -3,7 +3,7 @@
    the actions, including undo. As in scaling.re, count the preview,
    semantic read and syntax refresh separately, without statics. */
 open Haz3lcore;
-open Test_CompletionLaw;
+open Test_ItemCompletionLaw;
 
 let name = i => "v" ++ Int.to_string(i);
 

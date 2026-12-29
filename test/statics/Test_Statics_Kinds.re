@@ -2369,6 +2369,20 @@ let tests = (
           [],
         ),
         ("type R = {type F(a) = [R..F([a])]} in ([] : R..F(Int))", []),
+        /* At growing arguments the owner is a family, but the folded
+           entries themselves are proper types. */
+        (
+          "type R(a) = (x=[R([a])..y], y=[R([a])..x], v=a) in ([] : R(Int)..x)",
+          [],
+        ),
+        (
+          "type R = (x=[(rec U -> (data=R..y, tail=[U]))..data], y=[R..x]) in ([] : R..x)",
+          [],
+        ),
+        (
+          "type R(a) = {type F = [R([a])..F]; type G(b) = [R([a])..G(b)]} in (([] : R(Int)..F), ([] : R(Int)..G(Bool)))",
+          [],
+        ),
       ],
     ),
     check_type_errors(
@@ -2487,6 +2501,44 @@ let tests = (
         (
           "type R={type F(a,b)=R..F(_,b)(a)} in let x:R..F(Int,Bool)=1 in x",
           ["Number literal: ExpectationMismatch"],
+        ),
+      ],
+    ),
+    check_type_errors(
+      "A path sees a signature through every recursive binder",
+      [
+        (
+          "(true : {module P : rec X -> rec Y -> {type T=Int}}..P..T)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        ("fun (m:rec X -> rec Y -> {type T=Int}) -> (1:m.T)", []),
+        (
+          "type R={module P : rec X -> rec Y -> {type T=Int}} in fun (m:R) -> (true:m.P.T)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "fun (m:rec X -> rec Y -> X) -> (1:m.T)",
+          ["Module reference: TypWantModule"],
+        ),
+        (
+          "fun (m:rec X -> rec Y -> (T=Int)) -> (1:m.T)",
+          ["Module reference: TypWantModule"],
+        ),
+        (
+          "type R = rec X -> rec Y -> {module N:R;type U=Int} in fun (m:R) -> (true:m.N.N.U)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type I = rec X -> abs a -> rec Y -> a in fun (m:I({type T=Int})) -> (true:m.T)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type R = rec X -> rec Y -> {type T=X..T} in fun (m:R) -> (true:m.T)",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type R = rec X -> rec Y -> { type T=Int;let x:T } in let m:R={type T=Int; let x=1} in let y:m.T=m.x in y+1",
+          [],
         ),
       ],
     ),

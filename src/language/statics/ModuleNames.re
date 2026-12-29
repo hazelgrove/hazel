@@ -209,6 +209,16 @@ type export = {
   inside: Ctx.t,
 };
 
+type bindings = Ctx.TyVarMap.t((option(Typ.t), Ctx.module_aliases));
+
+let empty = Ctx.TyVarMap.empty;
+let at_binder = (notes, name, ctx) =>
+  switch (Ctx.TyVarMap.find(notes, name)) {
+  | None => ctx
+  | Some(data) =>
+    Ctx.note_modules(Ctx.TyVarMap.set(empty, ~key=name, ~data), ctx)
+  };
+
 let note =
     (
       ~ctx: Ctx.t,
@@ -217,7 +227,7 @@ let note =
       (pat: Pat.t, m_pat: StaticsBase.Map.t),
       (def: Exp.t, m_def: StaticsBase.Map.t),
     )
-    : Ctx.t => {
+    : bindings => {
   let is_declared = ((x, _)) =>
     List.mem(declared, TyVar.written(x), ~equal=String.equal);
   let is_bound = path =>
@@ -264,7 +274,7 @@ let note =
      carry its aliases. The other names already go through that one. */
   let rec bind = (own, notes, paths) =>
     switch (paths) {
-    | [] => Ctx.note_modules(notes, scope)
+    | [] => notes
     | [_, ..._] =>
       let paths =
         List.stable_sort(paths, ~compare=(a, b) =>

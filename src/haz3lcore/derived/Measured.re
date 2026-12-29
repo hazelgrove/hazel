@@ -51,11 +51,6 @@ module Rows = {
     rs
     |> List.map(~f=r => find(r, map).content_start)
     |> List.fold_left(~f=min, ~init=Int.max_value);
-
-  let max_content_end = (rs: list(row), map: t) =>
-    rs
-    |> List.map(~f=r => find(r, map).content_end)
-    |> List.fold_left(~f=max, ~init=0);
 };
 
 module Shards = {
@@ -914,12 +909,17 @@ let program_cache_bound = 16;
 /* Each editor supplies its own last layout to build a missing entry.
    It is a hint, never part of the key or retained in the cache. */
 
+/* Give each component its own hash budget so shape or refractor changes on
+   the same segment still separate. */
 let of_program_memo =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=program_cache_bound,
-    _ =>
-    ref(None)
+  BoundedMemo.general(
+    ~hash=
+      ((seg, shape_map, refractor_rows)) =>
+        Stdlib.Hashtbl.(
+          hash((hash(seg), hash(shape_map), hash(refractor_rows)))
+        ),
+    ~bound=program_cache_bound,
+    _ => ref(None),
   );
 
 let of_segment =

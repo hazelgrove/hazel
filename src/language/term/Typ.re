@@ -4310,9 +4310,19 @@ let at_args = (fn, args) =>
 let sibling_names = (ctx, selection, owner, signature, label) => {
   let through =
     Option.is_some(selection) ? `Module(owner) : `Signature(owner);
-  let members = Sig.members(read_items(~owner=through, signature));
+  /* The normal form of an external definition already carries its
+     name. Only a reference to a sibling has a different name through
+     this owner. Open the signature that way only at such a reference. */
+  let members = Sig.members(ClosedSig.items(Sig.closed(signature)));
+  let through_owner =
+    lazy(Sig.members(read_items(~owner=through, signature)));
+  let sibling = label => {
+    let* raw = Sig.find_type_def(members, label);
+    has_member_ref(raw)
+      ? Sig.find_type_def(Lazy.force(through_owner), label) : None;
+  };
   let rec follow = (seen, label, args) =>
-    switch (Sig.find_type_def(members, label)) {
+    switch (sibling(label)) {
     | Some(def) when !Set.mem(seen, label) =>
       let (head, given) = head_and_args(def);
       let args = given @ args;
@@ -4539,6 +4549,10 @@ let rests_on_application = (ty: t): bool => {
   };
 };
 
+/* Bound on nested unfoldings of recursive families, whose arguments may
+   grow without end, so that no two unfoldings need be equal. */
+let max_family_unfoldings = 64;
+
 /* ENTRIES OF RECURSIVE TYPES. An entry of a recursive type is that of its
    definition, with the type itself for its name.
 
@@ -4601,8 +4615,10 @@ let rec weak_head_normalize =
   | Var(x) when within_path =>
     switch (Ctx.lookup_var_named(ctx, x)) {
     | Some({ typ, _ }) =>
-      module_head(~rec_counter, ctx, typ)
-      |> Option.value_or_thunk(~default=() => temp(Unknown(Internal)))
+      let head =
+        weak_head_normalize(~rec_counter=rec_counter + 1, ~forms?, ctx, typ);
+      module_head(~rec_counter, ~forms?, ctx, head)
+      |> Option.value_or_thunk(~default=() => temp(Unknown(Internal)));
     /* Opening a sibling module replaces its root with the signature
        it was given. This can be a bound recursive type, as in Self:R.
        The site was resolved already. Never look up a spelling here. */
@@ -4794,13 +4810,15 @@ let rec weak_head_normalize =
           switch (source, kind) {
           | ((Recursive | Own(_), Some(name)), Some(ModuleStep) | None)
               when !is_kept =>
-            let* found = Result.ok(find_entry(forms, ctx, tuple));
-            if (is_sig(found.head)) {
-              let members = members_of(go(defined(found)));
-              through_module(~rec_counter, forms, ctx, kind, members, name);
-            } else {
-              None;
-            };
+            let* head = module_head(~rec_counter, ~forms, ctx, tuple);
+            through_module(
+              ~rec_counter,
+              forms,
+              ctx,
+              kind,
+              members_of(head),
+              name,
+            );
           | _ => None
           };
         switch (submodule, source) {
@@ -5417,41 +5435,48 @@ and path_module = (~rec_counter, forms, ctx, members, name) => {
       ctx,
       value,
     );
-  switch (operand_of(forms.within, ctx, value)) {
-  | Own(_)
-  | Recursive =>
-    let* found = Result.ok(find_entry(forms, ctx, value));
-    is_sig(found.head) ? Some(value) : None;
-  | _ => is_sig(value) ? Some(value) : None
-  };
+  let+ _ = module_head(~rec_counter, ~forms, ctx, value);
+  value;
 }
-/* A value used as the root of a type path contributes only the
-   type members of its signature. A tuple value has none. */
-and module_head = (~rec_counter, ctx, typ) =>
-  if (rec_counter > 1000) {
-    None;
-  } else {
-    let head = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, typ);
-    switch (head.term) {
-    | Sig(_) => Some(head)
-    | Rec(_)
-    | TypParamAp(_)
-    | Path(Select(_))
-    | ProdProjection(_) when Option.is_some(recursive_spine(head)) =>
-      switch (find_entry(in_scope(ctx), ctx, head)) {
-      | Ok(found) =>
-        let ty =
+/* A value at the root or in the middle of a path must expose a
+   signature. find_entry may return another recursive type, for
+   instance at the outer X of rec X -> rec Y -> {type T=Int}.
+   Follow these definitions in the same scope, so a return to an
+   outstanding entry still finds the circle. */
+and module_head = (~rec_counter, ~forms=?, ctx, head) => {
+  let rec go = (forms, left, head) =>
+    if (is_sig(head)) {
+      Some(head);
+    } else if (left == 0 || rec_counter >= 1000) {
+      None;
+    } else {
+      let forms = Option.value_or_thunk(forms, ~default=() => in_scope(ctx));
+      switch (operand_of(forms.within, ctx, head)) {
+      | Own(_)
+      | Recursive =>
+        let* found = Result.ok(find_entry(forms, ctx, head));
+        /* An entry's head is known before applying its arguments.
+           In particular a tuple stays a tuple. Instantiating all its
+           fields to ask this at every projection repeats the whole
+           definition at each step of a recursive family. */
+        let* () = Option.some_if(Ctx.may_be_module(found.head), ());
+        let next =
           weak_head_normalize(
             ~rec_counter=rec_counter + 1,
+            ~forms,
+            ~entries=Kept,
+            ~recursive_names=true,
             ctx,
             defined(found),
           );
-        is_sig(ty) ? Some(ty) : None;
-      | Error(_) => None
-      }
-    | _ => None
+        go(Some(forms), left - 1, next);
+      | Tuple(_)
+      | NoEntries
+      | Variable(_) => None
+      };
     };
-  }
+  go(forms, max_family_unfoldings, head);
+}
 and normalize =
     (
       ~rec_counter=0,
@@ -5876,10 +5901,6 @@ let normalize = (~expand=?, ~apply=?, ctx: Ctx.t, ty: t): t =>
 let for_family = f => new_normal_forms(~name_of_family=f, ());
 let new_normal_forms = () => new_normal_forms();
 
-/* Bound on nested unfoldings of recursive families, whose arguments may
-   grow without end, so that no two unfoldings need be equal. */
-let max_family_unfoldings = 64;
-
 /* Rewrite applications, projections and extensions in their own scopes.
    Shared subtrees need only one visit while their bindings stay the same. */
 let map_reductions = (contains, at_head, ctx: Ctx.t, ty: t): t => {
@@ -6216,6 +6237,25 @@ let unfold_once = (ctx: Ctx.t, ty: t): option(t) =>
   | NotRecursive(_) => None
   };
 
+/* The head of a folded projection is already known. A constructor
+   remains a proper type at every argument. Reopening the whole family
+   to check the kind of each such field repeats its definition at every
+   reference. A type function or a head that depends on the arguments
+   can still need one unfolding. */
+let folded_function = (~forms, ctx, projection) => {
+  let* _ = recursive_spine(projection);
+  let* found = Result.ok(find_entry(for_one_call(forms), ctx, projection));
+  switch (term_of(found.head)) {
+  | Prod(_)
+  | Sum(_)
+  | Arrow(_)
+  | List(_)
+  | Poly(_)
+  | Sig(_) => None
+  | _ => unfold_once(ctx, projection)
+  };
+};
+
 let head_type = (ctx: Ctx.t, ty: t): t =>
   unfold_recursive(ctx, ty)
   |> Option.value_or_thunk(~default=() => weak_head_normalize(ctx, ty));
@@ -6279,73 +6319,118 @@ let quoted_value = (ctx, e: TermBase.Exp.t) => {
   };
 };
 
-/* A value binder can be the root of a path, so even an ordinary
-   parameter can change type scope. An expression in a proof or type hole
-   that uses and binds no names needs no resolution in any scope.
-   Remember this for its inner expressions too, which will in turn be
-   checked in their own scopes. VALID for good, by syntax alone. */
-let needs_resolution = (~paths_only) => {
-  let table = ObjectTable.create();
-  (exp: TermBase.Exp.t) => {
-    let found = ref(false);
-    let f_exp = (continue, e) => {
-      found :=
-        found^
-        || ObjectTable.find_or_add(table, e, () =>
-             switch ((e: TermBase.Exp.t).term) {
-             | Var(_)
-             | Constructor(_, None) => true
-             | _ =>
-               ignore(continue(e));
-               found^;
-             }
-           );
-      e;
-    };
-    let found_name = node => {
-      found := true;
-      node;
-    };
-    let f_typ =
-      TypWalk.once((continue, ty) =>
-        switch (term_of(ty)) {
-        | Path(_) => found_name(ty)
-        | Var(_) when !paths_only => found_name(ty)
-        /* All other names occur in a part or a type pattern. */
-        | _ => found^ ? ty : continue(ty)
-        }
-      );
-    ignore(
-      TermBase.Exp.map_term(
-        ~f_exp,
-        ~f_typ,
-        ~f_tpat=
-          (continue, tp) => paths_only ? continue(tp) : found_name(tp),
-        exp,
-      ),
-    );
-    found^;
-  };
+/* Names read by a quotation. A variable bound inside the quotation
+   stays as written, even when used in another proof or type hole.
+   Remember each inner quotation's needs separately. When checked on
+   its own, it can use names local to the outer one. */
+type reads = {
+  types: bool,
+  paths: bool,
+  values: String.Set.t,
 };
 
-let reads_names = needs_resolution(~paths_only=false);
-let reads_paths = needs_resolution(~paths_only=true);
+let reads = {
+  let table = ObjectTable.create();
+  let rec read = exp =>
+    ObjectTable.find_or_add(
+      table,
+      exp,
+      () => {
+        let types = ref(false);
+        let paths = ref(false);
+        let values = ref(String.Set.empty);
+        let free = (ctx, x) =>
+          if (Option.is_none(Ctx.lookup_var(ctx, x))) {
+            values := Set.add(values^, x);
+          };
+        let value = (ctx, e: TermBase.Exp.t) => {
+          switch (e.term) {
+          | Var(x)
+          | Constructor(x, None) => free(ctx, x)
+          | Dot(_) => paths := true
+          | _ => ()
+          };
+          e;
+        };
+        let f_typ = (ctx, ty) => {
+          let f_exp = (_, inner) => {
+            let r: reads = read(inner);
+            types := types^ || r.types;
+            paths := paths^ || r.paths;
+            Set.iter(r.values, ~f=free(ctx));
+            inner;
+          };
+          let f_typ =
+            TypWalk.once((continue, ty) =>
+              switch (term_of(ty)) {
+              | Path(_) =>
+                paths := true;
+                ty;
+              | Var(_) =>
+                types := true;
+                ty;
+              | _ => continue(ty)
+              }
+            );
+          let f_tpat = (continue, tp) => {
+            types := true;
+            continue(tp);
+          };
+          ignore(map_term(~f_exp, ~f_typ, ~f_tpat, ty));
+          ty;
+        };
+        let f_binder = (ctx, _) => {
+          types := true;
+          ctx;
+        };
+        let f_decl = (ctx, tp, def) => (
+          f_binder(ctx, tp),
+          tp,
+          f_typ(ctx, def),
+        );
+        ignore(
+          map_types_in_exp(
+            ~value,
+            {
+              f_typ,
+              f_binder,
+              f_decl,
+            },
+            Ctx.empty,
+            exp,
+          ),
+        );
+        {
+          types: types^,
+          paths: paths^,
+          values: values^,
+        };
+      },
+    );
+  read;
+};
 
 /* A fresh value or constructor can hide a name in a proposition.
    With only type variables, only type bindings matter. */
-let resolution_scope = (ctx, exp) => {
-  let scope = Ctx.type_scope(ctx);
-  reads_paths(exp)
-    ? ctx.entries
-    : List.drop_while(
-        scope,
+let resolution_scope = (ctx: Ctx.t, exp) => {
+  let { types, paths, values } = reads(exp);
+  if (paths || !Set.is_empty(values)) {
+    Some(ctx.entries);
+  } else if (types) {
+    Some(
+      List.drop_while(
+        Ctx.type_scope(ctx),
         ~f=
           fun
           | Ctx.TVarEntry(_) => false
           | VarEntry(_)
           | LivelitEntry(_)
           | ConstructorEntry(_) => true,
-      );
+      ),
+    );
+  } else {
+    None;
+  };
 };
 
 /* Expressions as resolve_vars left them. VALID in the scope used to
@@ -6573,10 +6658,9 @@ and resolve_vars_in_items =
    nested in types once more for each type around it. What is resolved already
    is taken as it is, so that this does not grow with the nesting. */
 and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
-  if (!reads_names(exp)) {
-    exp;
-  } else {
-    let scope = resolution_scope(ctx, exp);
+  switch (resolution_scope(ctx, exp)) {
+  | None => exp
+  | Some(scope) =>
     switch (ObjectTable.find(resolved_exps, exp)) {
     | Some((known, resolved)) when phys_equal(known, scope) => resolved
     | Some(_)
@@ -6595,7 +6679,7 @@ and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
       ObjectTable.set(resolved_exps, exp, (scope, resolved));
       ObjectTable.set(resolved_exps, resolved, (scope, resolved));
       resolved;
-    };
+    }
   };
 
 let resolve_vars = (~on_line=?, ctx, ty) => resolve_vars(~on_line?, ctx, ty);
@@ -10008,8 +10092,6 @@ let as_shown = (ty: t): t =>
       }),
     ty,
   );
-
-let to_product = (tys: list(t)): t => TempGrammar.Typ.(prod(tys));
 
 /* Every id in a type: its nodes', labels' and `=` tiles', and the
    variant_ann ids on Sum constructors. */

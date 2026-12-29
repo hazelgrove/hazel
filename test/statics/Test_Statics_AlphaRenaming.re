@@ -11,9 +11,9 @@ open Test_Statics_Prelude;
    variable names the newest binder of its own sort, so a type and a value
    can share a name: their pools overlap. A type name may be capitalized;
    a value's may not, as an upper-case name in an expression is a
-   constructor, except a module's, which is looked up as a value when no
-   constructor has it. A path's root (`m` in `m.T`) names the newest type
-   or value of its name.
+   possible constructor. In an expression the newest module or constructor
+   of that name wins. In a type the root of `m.T` names the newest value
+   of its name, independently of type and constructor bindings.
 
    Aliases and `rec` types may be recursive. A `let` is recursive only
    when it defines a function, as statics reads it.
@@ -168,8 +168,7 @@ module Print = {
     | TypParamAp(t, args) =>
       ParenTyp(TypParamAp(typ(side, t), typ_arg(side, args)))
     | Rec(a, t) => ParenTyp(RecType(VarTPat(on(side, a)), typ(side, t)))
-    /* Not parenthesized: a `rec`'s sum in parentheses brings no
-       constructors into scope, though one without them does (#1931). */
+    /* Print the sum directly, as in an alias declaration. */
     | Sum(vs) =>
       SumTyp(
         List.map(vs, ~f=((c, arg)) =>
@@ -527,20 +526,27 @@ let rec member_ctrs = (ms: members, path: list(string)): list(string) =>
   };
 
 /* The constructors an alias defined as [t], in [scope], brings into
-   scope, as Typ.get_sum_constructors finds them: a sum's, and those of the
-   type a reference or path names, under any `rec`s. */
+   scope. As for ConstructorStaticsHelpers.constructors, look under both
+   recursive binders and type abstractions. A parameter can hide an
+   outer alias that would bring constructors into scope. */
 let rec ctrs_of = (scope, t: typ): list(string) => {
   let named = (n: names, b: bound) =>
     String.equal(n.left, b.names.left)
     && String.equal(n.right, b.names.right);
+  let under = (params, body) => {
+    let bound =
+      List.rev_map(params, ~f=names =>
+        {
+          sort: Type([]),
+          names,
+        }
+      );
+    ctrs_of(bound @ scope, body);
+  };
   switch (t) {
   | Sum(vs) => List.map(vs, ~f=fst)
-  | Rec(names, t) =>
-    let self = {
-      sort: Type([]),
-      names,
-    };
-    ctrs_of([self, ...scope], t);
+  | Rec(names, t) => under([names], t)
+  | TypAbs(params, t) => under(params, t)
   | Var(a) =>
     switch (List.find(seen(Type([]), scope), ~f=named(a))) {
     | Some({ sort: Type(cs), _ }) => cs
@@ -557,7 +563,6 @@ let rec ctrs_of = (scope, t: typ): list(string) => {
   | Bool
   | Arrow(_)
   | Signature(_)
-  | TypAbs(_)
   | TypParamAp(_)
   | Poly(_) => []
   };
@@ -1096,9 +1101,74 @@ let signature_root_renaming =
     },
   );
 
+let constructor_capture =
+  Alcotest.test_case(
+    "a sum under abs can capture a module name",
+    `Quick,
+    () => {
+      let param = label(Type([]), "a");
+      let bundle = TypAbs([param.names], Sum([("T", None)]));
+      let cs = ctrs_of([], bundle);
+      Alcotest.(check(list(string)))("introduced constructors", ["T"], cs);
+      let owner = {
+        sort:
+          Value(
+            Some({
+              types: [],
+              values: ["q"],
+              modules: [],
+            }),
+          ),
+        names: {
+          left: "y",
+          right: "T",
+        },
+      };
+      let scope = ctr_binders(cs) @ [owner];
+      let choices = root =>
+        path(
+          scope,
+          ~root,
+          ~want=ms => ms.values,
+          Stdlib.Random.State.make([|42|]),
+        );
+      Alcotest.(check(bool))(
+        "T.q would use the constructor on one side",
+        true,
+        Option.is_none(choices(in_exp)),
+      );
+      Alcotest.(check(bool))(
+        "the constructor cannot hide a module in a type",
+        true,
+        Option.is_some(choices(in_typ)),
+      );
+      Alcotest.(check(list(string)))(
+        "parameter hides an outer sum",
+        [],
+        ctrs_of(
+          [label(Type(["T"]), "a")],
+          TypAbs([param.names], Var(param.names)),
+        ),
+      );
+      let program = name =>
+        "module "
+        ++ name
+        ++ "={let q=1} in type U=abs a -> (+ T) in "
+        ++ name
+        ++ ".q";
+      Alcotest.(check(bool))(
+        "the source programs really differ",
+        true,
+        List.is_empty(errors(parse_exp(program("y"))))
+        && !List.is_empty(errors(parse_exp(program("T")))),
+      );
+    },
+  );
+
 let tests = (
   "Statics.AlphaRenaming",
   [signature_root_renaming]
   @ qcheck_renaming_keeps_errors
-  @ qcheck_renaming_keeps_equality,
+  @ qcheck_renaming_keeps_equality
+  @ [constructor_capture],
 );

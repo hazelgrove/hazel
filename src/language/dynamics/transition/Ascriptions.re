@@ -116,8 +116,8 @@ let by_hashes = (answer: (Typ.t, Typ.t) => 'a): ((Typ.t, Typ.t) => 'a) => {
    at `Option(Int -> Int)` holds functions from there on, which `==` looks at.
    So the two have to meet for good, also in a part that the constructor does not
    use: `None` has the labels of its type, as `Some` has. An argument is cast to
-   what the constructor then takes. Where that is the same there is nothing to
-   cast: the argument is of that type already (Grammar's Constructor). */
+   what the constructor then takes. Even at the same sum a module may
+   have to pass through a guard. */
 type refinement =
   | Same
   | To(Typ.t);
@@ -421,6 +421,10 @@ let guarded = (d: DHExp.t) =>
   | _ => None
   };
 
+/* A cast that only leaves out other members (ModuleHelpers.leave_out). */
+let cast_member = (~recur, s, x, ty, v) =>
+  ClosedSig.keeps(Sig.closed(s), x) ? v : recur(Asc(v, ty) |> DHExp.fresh);
+
 /* The module of [items], which is [e], at the signature [s], or
    just its [select] member while a later item is still pending.
 
@@ -607,10 +611,7 @@ let seal =
       )
     );
   };
-  let cast_member = (x, ty, v) =>
-    /* A cast that only leaves out other members (ModuleHelpers.leave_out). */
-    ClosedSig.keeps(Sig.closed(s), x)
-      ? v : recur(Asc(v, ty) |> DHExp.fresh);
+  let cast_member = cast_member(~recur, s);
   /* Substitution keeps each item's kind. Only visit the contents of
      a pending module if a selection asks for an earlier binding. */
   let bindings = Mod.value_bindings(items);
@@ -889,9 +890,10 @@ let as_one_cast = (~first: Typ.t, ~last: Typ.t): option(Typ.t) => {
 /* Whether a cast to `ty` leaves every value as it is that a cast to `from` has
    left as it is: the elements of a list that carries `from`, for which nobody
    then has to go through them. `from` says all that `ty` does, whatever fills
-   the label holes, and no list in an element would carry less from there on. A
-   module is asked itself: one with a hole item goes into a cast to `{ ? }`, and
-   its type does not say that it has one. */
+   the label holes, and no list in an element would carry less from there on.
+   A cast at a label hole can stick even at the same type. A module is
+   asked itself: one with a hole item goes into a cast to `{ ? }`, and its
+   type does not say that it has one. */
 let leaves_as_is = {
   let compare =
     by_hashes((from, ty) =>
@@ -899,11 +901,14 @@ let leaves_as_is = {
       && says_all(from, ty)
       && !overrides(~first=from, ~last=ty)
     );
-  (~from: Typ.t, ty: Typ.t) => (
-    Typ.fast_equal(from, ty)
-    || !Typ.knows_a_module(from)
-    && (Typ.is_unknown(ty) || compare(from, ty)): bool
-  );
+  (~from: Typ.t, ty: Typ.t) =>
+    if (has_label_hole(ty)) {
+      false;
+    } else {
+      Typ.fast_equal(from, ty)
+      || !Typ.knows_a_module(from)
+      && (Typ.is_unknown(ty) || compare(from, ty));
+    };
 };
 
 /* `d` under one more cast, where `d` is not evaluated yet and may be never:
@@ -1065,7 +1070,8 @@ let cast_on = (t: Typ.t, d: DHExp.t): option(DHExp.t) => {
 let has_type = (d: DHExp.t, t: Typ.t): bool =>
   switch (DHExp.term_of(d), Typ.term_of(t)) {
   | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
-  | (ListLit((_, ty0)), List(ty)) => Typ.fast_equal(ty0, ty)
+  | (ListLit((_, ty0)), List(ty)) =>
+    Typ.fast_equal(ty0, ty) && !has_label_hole(ty)
   | (
       Ap(
         _,
@@ -1323,7 +1329,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         Ap(
           dir,
           {
-            term: Constructor(c, Some(Some({ term: Arrow(_, sumt), _ }))),
+            term:
+              Constructor(c, Some(Some({ term: Arrow(input, sumt), _ }))),
             _,
           } as con,
           payload,
@@ -1339,21 +1346,15 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | Same
       | To(_) =>
         let* ascribed = Typ.get_sum_constructors(Ctx.empty, t);
-        let* m =
+        let* (result, m) =
           switch (refinement) {
-          | Same => Some(ascribed)
-          | To(ty) => Typ.get_sum_constructors(Ctx.empty, ty)
+          | Same => Some((sumt, ascribed))
+          | To(ty) =>
+            let+ constructors = Typ.get_sum_constructors(Ctx.empty, ty);
+            (ty, constructors);
           };
         switch (ConstructorMap.get_entry(c, m)) {
         | Some(Some(t')) =>
-          let con' =
-            switch (refinement) {
-            | Same => con
-            | To(ty) =>
-              let (_, rewrap) = DHExp.unwrap(con);
-              Constructor(c, Some(Some(Arrow(t', ty) |> Typ.temp)))
-              |> rewrap;
-            };
           /* A module that goes through a signature with a hole item is cast to
              that one: what it says together with the constructor's no longer has
              the hole. */
@@ -1362,6 +1363,20 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             | Some(Some(ty)) when Typ.has_hole_item(ty) => ty
             | Some(_)
             | None => t'
+            };
+          /* The result keeps all the evidence from the two sums.
+             The input records the cast the stored argument actually
+             went through, including a guard that forgot a member. */
+          let con' =
+            if (phys_equal(result, sumt) && Typ.fast_equal(input, ty_payload)) {
+              con;
+            } else {
+              let (_, rewrap) = DHExp.unwrap(con);
+              Constructor(
+                c,
+                Some(Some(Arrow(ty_payload, result) |> Typ.temp)),
+              )
+              |> rewrap;
             };
           let payload' = cast_part(payload, ty_payload);
           phys_equal(payload', payload) && phys_equal(con', con)
@@ -1525,14 +1540,52 @@ let rec transition_multiple = (d: DHExp.t): DHExp.t => {
 
 /* A guard already cast its declared values. A hole can still bind
    any of the others. An ordinary signature may be waiting on an item. */
-let ascribed_member = (e, items, ty, name) => {
-  let* t = unroll(ty);
-  switch (Typ.term_of(t)) {
-  | Sig(s) when Option.is_some(guard(t)) =>
-    Option.is_some(Sig.find_value(Sig.members(Sig.items(s)), name))
-      ? Mod.member(items, name) : Mod.member_through_unknown(items, name)
-  | Sig(s) =>
-    seal(~select=name, ~recur=transition_multiple, ~known=None, e, items, s)
+let module_member = (d: DHExp.t, name) => {
+  /* Read the binding at the first signature, then apply every narrower
+     view in order. A view can drop members but cannot recover a name
+     that an earlier one hid or strengthen an unchecked type member. */
+  let rec select = (e, ty) => {
+    let* t = unroll(ty);
+    switch (DHExp.term_of(e), Typ.term_of(t)) {
+    | (Module(items) | Closure(_, { term: Module(items), _ }), Sig(s)) =>
+      let members = Typ.sig_members(s);
+      let+ v =
+        if (Option.is_some(guard(t))) {
+          Option.is_some(Sig.find_value(members, name))
+            ? Mod.member(items, name)
+            : Mod.member_through_unknown(items, name);
+        } else {
+          seal(
+            ~select=name,
+            ~recur=transition_multiple,
+            ~known=None,
+            e,
+            items,
+            s,
+          );
+        };
+      (members, v);
+    | (Asc(inner, previous), Sig(s)) =>
+      let* (visible, v) = select(inner, previous);
+      let members = Typ.sig_members(s);
+      let available = (item: Sig.member) =>
+        switch (item) {
+        | Val(x, _) => Option.is_some(Sig.find_value(visible, x))
+        | TypeManifest(x, ty) =>
+          Option.exists(Sig.find_type_def(visible, x), ~f=from =>
+            says_all(from, ty)
+          )
+        };
+      let* () = Option.some_if(List.for_all(members, ~f=available), ());
+      let+ wanted = Sig.find_value(members, name);
+      (members, cast_member(~recur=transition_multiple, s, name, wanted, v));
+    | _ => None
+    };
+  };
+  switch (DHExp.term_of(d)) {
+  | Module(items)
+  | Closure(_, { term: Module(items), _ }) => Mod.member(items, name)
+  | Asc(e, ty) => Option.map(select(e, ty), ~f=snd)
   | _ => None
   };
 };

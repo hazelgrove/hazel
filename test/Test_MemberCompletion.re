@@ -10,7 +10,7 @@ let value = (source, expected) =>
     `Quick,
     () => {
       let check = (how, z) => {
-        Test_CompletionLaw.after_key(~root=Exp, z);
+        Test_ItemCompletionLaw.after_key(~root=Exp, z);
         Alcotest.(check(string))(how, expected, Order.value_of(z));
       };
       check("keys", Order.enter(Typed, Zipper.init(), source));
@@ -19,7 +19,7 @@ let value = (source, expected) =>
         "whole",
         Order.typed_zipper(source, ~root=Exp) |> Option.value_exn,
       );
-      check("read", Test_CompletionLaw.loaded(~root=Exp, source));
+      check("read", Test_ItemCompletionLaw.loaded(~root=Exp, source));
       check(
         "load",
         PersistentZipper.parse_text(~source="members", ~root=Exp, source)
@@ -84,7 +84,7 @@ let member_cases = {
 let separate_members = ((source, written)) => {
   let expect = AtOnce.exp(written);
   let check = (how, z) => {
-    Test_CompletionLaw.after_key(~root=Exp, z);
+    Test_ItemCompletionLaw.after_key(~root=Exp, z);
     let got = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
     Printed.equal.exp(expect, got)
     || QCheck.Test.fail_reportf(
@@ -106,7 +106,7 @@ let separate_members = ((source, written)) => {
 
 /* Check actual keys at the border, including every intermediate completion. */
 let add_above = ((input, expected)) => {
-  open Test_CompletionLaw;
+  open Test_ItemCompletionLaw;
   let original = "module M={let p=3;\nlet b=4; let c=p*b} in M.c";
   let z = loaded(~root=Exp, original);
   let at = before_token(z, ";");
@@ -155,7 +155,7 @@ let open_body = (source, written) =>
 
 /* Tab at the supplied semicolon writes just this repair. */
 let commit_separator = () => {
-  let z = Test_CompletionLaw.loaded(~root=Exp, "{let a=\nlet b=2}");
+  let z = Test_ItemCompletionLaw.loaded(~root=Exp, "{let a=\nlet b=2}");
   let shows_semi = z =>
     switch (CompletionQuery.chip_at_caret(z)) {
     | Some({ delimiters: [{ text: ";", _ }, ..._], _ }) => true
@@ -163,13 +163,13 @@ let commit_separator = () => {
     };
   let at = List.find_exn(Test_TabDispatch.positions(z), ~f=shows_semi);
   let key = Option.value_exn(CompletionQuery.tab_action(at));
-  let result = Test_CompletionLaw.perform(~root=Exp, at, key);
+  let result = Test_ItemCompletionLaw.perform(~root=Exp, at, key);
   let text = Test_TypingOrder.print(MakeTerm.semantic_source(result));
   Alcotest.(check(string))("committed", "{let a=;\nlet b=2}", text);
 };
 
 let indented = (~root, text) => {
-  let z = Test_CompletionLaw.loaded(~root, text);
+  let z = Test_ItemCompletionLaw.loaded(~root, text);
   switch (
     Test_Editing.perform_one(
       ~settings=CoreSettings.on,
@@ -259,7 +259,7 @@ let newline = (root, text, expected) =>
       let actual =
         List.fold(
           Token.to_list(text ++ "\nlet"), ~init=Zipper.init(), ~f=(z, k) =>
-          Test_CompletionLaw.perform(~root, z, Insert(k))
+          Test_ItemCompletionLaw.perform(~root, z, Insert(k))
         );
       Alcotest.(check(string))(
         "entered",

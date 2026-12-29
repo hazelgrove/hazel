@@ -1,5 +1,5 @@
 open Haz3lcore;
-module Edit = Test_CompletionLaw;
+module Edit = Test_ItemCompletionLaw;
 module Order = Test_TypingOrder;
 let require = Edit.require;
 

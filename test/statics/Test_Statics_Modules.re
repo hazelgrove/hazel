@@ -5309,6 +5309,7 @@ let test_proof_escape =
           "let x=true in theorem p=x in p",
           "module x={let y=true} in {type T=proof_of x.y end}",
           "let (x,y)=(true,1) in [{type T=proof_of x end}]",
+          "let x=true in proof_object x end :: []",
           "let x=true in (fun (a:proof_of x end) -> a)",
           "let x=true in type P=proof_of x end in fun x -> (?:P)",
         ],
@@ -5575,6 +5576,35 @@ let closed_output_test = (name, source) =>
   );
 
 let closed_output_tests = [
+  Alcotest.test_case(
+    "A quoted signature binds its own types even at an item hole", `Quick, () =>
+    List.iter(
+      [
+        "theorem x = type x = { ? } in () in []",
+        "theorem p = type A(t) = { type B = t; ? } in true in p",
+        "theorem p = type A=Bool in let m:{ let x:A } = {let x=true} in m.x in p",
+        "proof_object let m = {type T=Int; type U={type V=T; ?}} in true end",
+        "proof_object (typfun t -> fun (m : {type U=t; ?}) -> true)@<Int>({type U=Int}) end",
+        "proof_object let x=1 in let m:{?} = {} in true end",
+      ],
+      ~f=source => {
+        ignore(statics(parse_exp(source)));
+        Alcotest.(check(list(string), source, [], open_signatures(source)));
+      },
+    )
+  ),
+  closed_output_test(
+    "Checking the statement of a theorem closes its signature",
+    {|theorem _ = () : {} in ()|},
+  ),
+  closed_output_test(
+    "Checking a quoted type argument closes its signature",
+    {|theorem [] = [() @< {} >] in ()|},
+  ),
+  closed_output_test(
+    "Checking a quoted function closes its parameter signature",
+    {|proof_object (fun (m : { type T = Bool; let x : T }) -> m.x)({type T = Bool; let x = true}) end|},
+  ),
   closed_output_test(
     "An annotated module's signature is closed",
     {|module M : { type T = Int; let x : T } = { type T = Int; let x = 1 } in M.x|},
@@ -5852,6 +5882,18 @@ let tests = (
       "type R={module M:{type T=Int}} in (1:R..M..T)",
     ),
     no_marks_test(
+      "Project from a recursive tuple family with growing arguments",
+      "type A(t)=(x=A([t])..y, y=[A(t)..x], z=t) in (([]:A(Int)..x), ([]:A(Int)..y), (1:A(Int)..z))",
+    ),
+    no_marks_test(
+      "Project through a recursive signature at its new arguments",
+      "type A(t)={type T=t; module N:A([t])} in ([1]:A(Int)..N..T)",
+    ),
+    inconsistent_typecheck(
+      "The signature reached through a family still depends on its argument",
+      "type A(t)={type T=t; module N:A([t])} in ([true]:A(Int)..N..T)",
+    ),
+    no_marks_test(
       "Project the entry of a recursive signature",
       "type R={type A=[R..A]} in ([]:R..A)",
     ),
@@ -5981,6 +6023,22 @@ let tests = (
     no_marks_test(
       "An inner declaration in a proposition has its own parameter",
       {|type F(a)={type P=proof_of type a=Int in let _=([]:[a]) in true end} in fun (m:F(Int)) -> (m:F(Bool))|},
+    ),
+    no_marks_test(
+      "A quoted signature can use a local type parameter",
+      {|let p=proof_object type F(a)=a in let _=(fun (m:{let x:F(Int)})->m.x) in true end in (p:proof_of type F(a)=a in let _=(fun (m:{let x:F(Int)})->m.x) in true end)|},
+    ),
+    inconsistent_typecheck(
+      "The argument of a local alias in a quoted signature matters",
+      {|let p=proof_object type F(a)=a in let _=(fun (m:{let x:F(Int)})->m.x) in true end in (p:proof_of type F(a)=a in let _=(fun (m:{let x:F(Bool)})->m.x) in true end)|},
+    ),
+    inconsistent_typecheck(
+      "The argument of a module path inside a quoted signature matters",
+      {|module M={type F(a)=a} in let p=proof_object let _=(fun (m:{let x:M.F(Int)})->m.x) in true end in (p:proof_of let _=(fun (m:{let x:M.F(Bool)})->m.x) in true end)|},
+    ),
+    no_marks_test(
+      "A statement and its proof type read the same quoted signature",
+      {|let p=proof_object ({type T=Bool;let x=true}:{type T=Bool;let x:T}).x end in (p:proof_of ({type T=Bool;let x=true}:{type T=Bool;let x:T}).x end)|},
     ),
     no_marks_test(
       "Two names of the same type agree inside a proposition",

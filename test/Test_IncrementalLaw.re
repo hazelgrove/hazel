@@ -1,5 +1,5 @@
 open Haz3lcore;
-open Test_CompletionLaw;
+open Test_ItemCompletionLaw;
 
 let checked = z => {
   after_key(~root=Exp, z);
