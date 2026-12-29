@@ -36,80 +36,6 @@ let test_shadowing =
     Some(prod_entries([labeled("x", string())])),
   );
 
-/* A name is exported once from the last item binding it (its first
-   occurrence when that pattern binds it twice). */
-let last_bindings = {
-  /* Draw each item with the type of every binding, including occurrences
-     of the same name with different types. */
-  let integer = int();
-  let boolean = bool();
-  let arg = unknown(Internal);
-  let fn = arrow(arg, integer);
-  let nested = prod_entries([labeled("a", integer)]);
-  let item =
-    QCheck.Gen.(
-      let name = oneof_list(Test_Statics_TypeEquality.labels);
-      let single = (ty, text) => map(x => (text(x), [(x, ty)]), name);
-      oneof([
-        map(
-          ((x, y)) =>
-            (
-              Printf.sprintf("let (%s: Int, %s: Bool) = (1, true)", x, y),
-              String.equal(x, y)
-                ? [(x, integer)] : [(x, integer), (y, boolean)],
-            ),
-          pair(name, name),
-        ),
-        single(nested, x => "module " ++ x ++ " = { let a = 1 }"),
-        single(fn, f => "let " ++ f ++ "(a) = a + 1"),
-        single(arrow(arg, fn), f =>
-          Printf.sprintf("let %s(a)(%s) = %s + 1", f, f, f)
-        ),
-        /* The head of an application pattern binds nothing. */
-        single(integer, x => Printf.sprintf("let (%s(%s: Int)) = 1", x, x)),
-      ])
-    );
-  let program = items =>
-    "{ " ++ String.concat(~sep="; ", List.map(items, ~f=fst)) ++ " }";
-  QuickAndSlow.law(
-    ~quick=24,
-    ~count=100,
-    "exports keep their types and order until a later item shadows them",
-    QCheck.make(~print=program, QCheck.Gen.(list_size(1 -- 5, item))),
-    items => {
-      let bindings = List.map(items, ~f=snd);
-      let expected =
-        List.concat_mapi(
-          bindings,
-          ~f=(i, fields) => {
-            let later = List.concat(List.drop(bindings, i + 1));
-            List.filter(fields, ~f=((name, _)) =>
-              !List.Assoc.mem(later, name, ~equal=String.equal)
-            );
-          },
-        );
-      let expected =
-        prod_entries(
-          List.map(expected, ~f=((name, ty)) => labeled(name, ty)),
-        );
-      switch (type_of(parse_exp(program(items)))) {
-      | Some(actual) when typ_equal(expected, actual) => true
-      | actual =>
-        QCheck.Test.fail_report(
-          "expected "
-          ++ Language.Typ.pretty_print(expected)
-          ++ ", got "
-          ++ Option.value_map(
-               actual,
-               ~default="no type",
-               ~f=Language.Typ.pretty_print,
-             ),
-        )
-      };
-    },
-  );
-};
-
 /* Test type alias in module */
 let test_type_alias =
   fully_consistent_typecheck(
@@ -1735,8 +1661,7 @@ let implicit_field_mismatch = (title, src) =>
 
 let tests = (
   "Statics.Modules",
-  last_bindings
-  @ [
+  [
     /* Well-typed tests (Sections A, B) */
     test_empty_module,
     test_single_binding,

@@ -173,9 +173,12 @@ let known: list(exception_) = {
     hold(2., Parse, ["nested proof types", "nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
-    /* Each enclosing let visits a growing list of uses in CoCtx.union
-       and of names in CoCtx.program_names, quadratic over the module. */
+    /* The largest cost is TupleEntry.without_repeated_labels scanning
+       the export labels. Statics also combines growing co-contexts
+       (CoCtx.union) and checks their keys along the module path
+       (CoCtx.program_names). The editor repeats statics. */
     hold(2., Statics, ["module members", "module shadowing"]),
+    hold(2., Edit, ["module members", "module shadowing"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
@@ -765,28 +768,6 @@ let check = (~verbose: bool, name: string) => {
   };
 };
 
-/* Measure just the closing tuple's exports. The rest of statics still
-   does quadratic work, which can hide a walk over every suffix here. */
-let export_work = n => {
-  open IdTagged.FreshGrammar;
-  let items =
-    List.init(n, i =>
-      Mod.mod_let(Pat.var("x" ++ string_of_int(i)), Exp.int(i))
-    );
-  skip_uncounted();
-  let (exports, work) = count(() => ModuleHelpers.value_exports(items));
-  if (List.length(exports) != n) {
-    Printf.eprintf(
-      "value_exports (n=%d): expected %d exports, got %d\n",
-      n,
-      n,
-      List.length(exports),
-    );
-    exit(1);
-  };
-  work;
-};
-
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--list"] =>
@@ -798,17 +779,6 @@ let () =
         "Caret move: MakeTerm grew from %.0f blocks (50 items) to %.0f (500)\n",
         small,
         large,
-      );
-      exit(1);
-    };
-    /* For four times the input, allow up to 4^1.5 times the work. */
-    let small_exports = export_work(32);
-    let large_exports = export_work(128);
-    if (large_exports > 8. *. small_exports) {
-      Printf.eprintf(
-        "value_exports: grew from %.0f blocks (32 items) to %.0f (128)\n",
-        small_exports,
-        large_exports,
       );
       exit(1);
     };

@@ -31,8 +31,6 @@ let collect_pat_type_refs:
    name it is bound to, as one labeled tuple type. None when it exports
    none: it is not a module, or is one under an implicit `typfun`. */
 let definition_type_exports: (Ctx.t, ~ana: Typ.t, Exp.t) => option(Typ.t);
-/* The value bindings in the closing tuple, in export order. */
-let value_exports: list(Mod.t) => list(value_export);
 /* A module as nested lets around the tuple of its members, checked against its
    signature `ana`, if that is one */
 let lower: (~ctx: Ctx.t, ~ana: Typ.t, list(Mod.t)) => lowered;
