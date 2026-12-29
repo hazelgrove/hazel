@@ -72,6 +72,7 @@ let suites =
       Test_Calc.tests,
       Test_Programs.tests,
       Test_Substitution.tests,
+      Test_Environment.tests,
       Test_MapPieceIdentity.tests,
       Test_TypHash.tests,
       Test_TypWalk.tests,

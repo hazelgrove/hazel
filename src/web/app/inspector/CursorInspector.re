@@ -394,6 +394,7 @@ let core_mark_err_view =
     | ExpectedSignatureName => [
         text("Expected a variable name in a signature"),
       ]
+    | ExpectedTheoremName => [text("Not a valid theorem name")]
     | Free(_)
     | InexhaustiveMatch(_)
     | IsDeferral(_)
@@ -891,6 +892,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | ExpectedStringLiteral
   | IsMulti
   | ModuleMissingMembers(_)
@@ -998,6 +1000,7 @@ let exp_mark_err_view =
           CompareFun(_) |
           Redundant |
           ExpectedConstructor |
+          ExpectedTheoremName |
           ExpectedStringLiteral |
           IsMulti |
           DuplicateLabel(_) |
@@ -1180,6 +1183,7 @@ let exp_mark_err_view =
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | CtrPatMissingArg(_) =>
     div_err([text("(internal) pattern-only mark on expression")])
   | FreeConstructor(_)
@@ -1381,6 +1385,7 @@ let mod_view =
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |
       ExpectedSignatureName |
+      ExpectedTheoremName |
       BadOperator(_) |
       BadLivelitModel(_) |
       IsLivelitName(_) |
@@ -1571,6 +1576,7 @@ let tpat_view =
       | Redundant
       | ExpectedConstructor
       | ExpectedSignatureName
+      | ExpectedTheoremName
       | ExpectedStringLiteral
       | IsMulti
       | ModuleMissingMembers(_)
@@ -1715,6 +1721,7 @@ let label_info_view =
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
+      ExpectedTheoremName |
       ExpectedStringLiteral |
       DuplicateVar(_),
     ) =>
@@ -1807,6 +1814,7 @@ let sig_view =
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
+      ExpectedTheoremName |
       ExpectedConstructor |
       DuplicateLabel(_) |
       DuplicateVar(_),
@@ -1842,6 +1850,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |
       ExpectedSignatureName |
+      ExpectedTheoremName |
       BadOperator(_) |
       BadLivelitModel(_) |
       IsLivelitName(_) |
