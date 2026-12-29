@@ -1792,6 +1792,29 @@ let projected_prefix = d => {
   ignore(use(d, prefix, at(selected)));
 };
 
+/* No independent alias for the value or the proposition survives.
+   The client can still refer to the member of the module in hand. */
+let proposition_member = d => {
+  let owner = x => wrap(d, ~declared=false, fmt("{let x=%s}", x));
+  let field = path(d, "A") ++ ".x";
+  let claim = d.int_ ? field ++ "==1" : field;
+  let other = d.shadow ? owner(d.int_ ? "2" : "false") : "{}";
+  let prefix =
+    fmt(
+      "module A=%s in %s it={type P=proof_of %s end} in module A=%s in ",
+      owner(witness(d)),
+      d.other_first ? "module" : "let",
+      claim,
+      other,
+    );
+  let expected = "{type P=it.P}";
+  ignore(clean(prefix ++ "let _=(it:" ++ expected ++ ") in 1"));
+  let use = prefix ++ "let _=it in 1";
+  let (ctx, ty) = at_it(clean(use));
+  reads(use, ctx, ty, inspect(ctx, ty));
+  read_mismatch(expected, prefix ++ "(it:Bool)");
+};
+
 let law = (~more=[], ~paths=true, ~count=120, ~quick=4, ~parts=3, name, holds) => {
   let dimensions = [
     ("nested", (d: draw) => !List.is_empty(d.inside)),
@@ -2242,6 +2265,19 @@ let entries = [
     ],
     "naming an intermediate type projection preserves the next selection",
     projected_prefix,
+  ),
+  law(
+    ~quick=2,
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[
+      ("nested paths", d => !List.is_empty(d.inside)),
+      ("other owners with the same field", d => d.shadow),
+      ("module bindings", d => d.other_first),
+    ],
+    "a proposition can still be read through its own exported type",
+    proposition_member,
   ),
 ];
 
