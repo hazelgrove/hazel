@@ -299,6 +299,22 @@ let map_item_lines = (seg: t, ~f) =>
     f(false, seg);
   };
 
+/* Whether `acc` (reversed) has a line break since the previous non-secondary
+   piece, so a convex-left piece after a convex shape leaves a concave grout
+   beside a line break (an implicit item separator) when regrouted. */
+let rec after_linebreak = (acc: t): bool =>
+  switch (acc) {
+  | [Secondary(w), ...tl] =>
+    Secondary.is_linebreak(w) || after_linebreak(tl)
+  | [Grout(_) | Tile(_) | Projector(_), ..._]
+  | [] => false
+  };
+
+let in_item_list = (parent_sorts: list(Sort.t)): bool =>
+  List.exists(parent_sorts, ~f=s =>
+    Sort.equal(s, Sort.Mod) || Sort.equal(s, Sort.Sig)
+  );
+
 /* The [remold_*] functions go over a segment with [acc], what is already
    remolded, last piece first. Each recursion along the segment is a tail call:
    a segment can have tens of thousands of pieces, and a browser's stack does
@@ -701,12 +717,19 @@ and remold_typ_uni =
     | Secondary(_)
     | Grout(_) => remold_typ_uni([hd, ...acc], shape, tl, parent_sorts)
     | Projector(p) =>
-      remold_typ_uni(
-        [hd, ...acc],
-        snd(ProjectorCore.shapes(p)),
-        tl,
-        parent_sorts,
-      )
+      if (shape == Nib.Shape.Convex
+          && fst(ProjectorCore.shapes(p)) == Nib.Shape.Convex
+          && after_linebreak(acc)
+          && in_item_list(parent_sorts)) {
+        (acc, shape, seg);
+      } else {
+        remold_typ_uni(
+          [hd, ...acc],
+          snd(ProjectorCore.shapes(p)),
+          tl,
+          parent_sorts,
+        );
+      }
     | Tile(t) =>
       switch (remold_operand(Typ, shape, t, tl)) {
       | None when is_unmolded(t) =>
@@ -719,6 +742,19 @@ and remold_typ_uni =
       /* Such as the `;` after `type T = Int` in a module, which the parent
          reads. */
       | None => (acc, shape, seg)
+      /* A convex-left token on a new line after a convex type will leave an
+         implicit item separator when regrouted; return to the enclosing
+         module or signature now so molds match after regrouting. */
+      | Some(t)
+          when
+            shape == Nib.Shape.Convex
+            && fst(Tile.shapes(t)) == Nib.Shape.Convex
+            && after_linebreak(acc)
+            && in_item_list(parent_sorts) => (
+          acc,
+          shape,
+          seg,
+        )
       /* In {module M : Int ()}, start a new operand as after a
          signature separator. Passing on Int's convex shape would
          make () a call on the annotation. */
@@ -760,12 +796,19 @@ and remold_pat_uni =
     | Secondary(_)
     | Grout(_) => remold_pat_uni([hd, ...acc], shape, tl, parent_sorts)
     | Projector(p) =>
-      remold_pat_uni(
-        [hd, ...acc],
-        snd(ProjectorCore.shapes(p)),
-        tl,
-        parent_sorts,
-      )
+      if (shape == Nib.Shape.Convex
+          && fst(ProjectorCore.shapes(p)) == Nib.Shape.Convex
+          && after_linebreak(acc)
+          && in_item_list(parent_sorts)) {
+        (acc, shape, seg);
+      } else {
+        remold_pat_uni(
+          [hd, ...acc],
+          snd(ProjectorCore.shapes(p)),
+          tl,
+          parent_sorts,
+        );
+      }
     | Tile(t) =>
       switch (remold_operand(Pat, shape, t, tl)) {
       | None when is_unmolded(t) =>
@@ -776,6 +819,16 @@ and remold_pat_uni =
           parent_sorts,
         )
       | None => (acc, shape, seg)
+      | Some(t)
+          when
+            shape == Nib.Shape.Convex
+            && fst(Tile.shapes(t)) == Nib.Shape.Convex
+            && after_linebreak(acc)
+            && in_item_list(parent_sorts) => (
+          acc,
+          shape,
+          seg,
+        )
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
       | Some(t) =>
         switch (Tile.nibs(t)) {
@@ -889,6 +942,17 @@ and remold_exp_uni =
           when
             Tile.is_semi(t)
             && List.exists(~f=Sort.equal(Sort.Mod), parent_sorts) => (
+          acc,
+          shape,
+          seg,
+        )
+      | Some(t')
+          when
+            shape == Nib.Shape.Convex
+            && fst(Tile.shapes(t')) == Nib.Shape.Convex
+            && after_linebreak(acc)
+            && List.exists(~f=Sort.equal(Sort.Mod), parent_sorts)
+            && Option.is_some(remold_item(Sort.Mod, shape, t, tl)) => (
           acc,
           shape,
           seg,

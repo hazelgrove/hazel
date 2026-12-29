@@ -5880,6 +5880,25 @@ let tests = [
           );
         },
       ),
+      Alcotest.test_case(
+        "typing an operand on a new line in a module or signature remolds at item sort",
+        `Quick,
+        () => {
+          let edit = (root, text, col, actions) => {
+            let at = Action.Move(Point(Util.Point.mk(~row=0, ~col), None));
+            ignore(action_sequence((root, text, [at, ...actions])));
+          };
+          edit(Mod, "type ?,?=poly t->a", 18, [Insert("\n"), Insert("c")]);
+          edit(Mod, "type T = Int", 12, [Insert("\n"), Insert("c")]);
+          edit(Sig, "let x", 5, [Insert("\n"), Insert("c")]);
+          edit(
+            Mod,
+            "let x = 1;\nlet y",
+            10,
+            [Destruct(Local(Left, ByChar))],
+          );
+        },
+      ),
       wrapped_blank,
     ]
     @ digit_edits,
