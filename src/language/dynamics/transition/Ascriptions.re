@@ -392,6 +392,23 @@ let has_label_hole: Typ.t => bool =
     }
   );
 
+/* Whether a constructor in a value has a type with a label still to be filled
+   in, on which it can depend what the value may be compared with. */
+let awaits_label = (d: DHExp.t): bool => {
+  let found = ref(false);
+  let f_exp = (continue, e: Exp.t) => {
+    switch (DHExp.term_of(e)) {
+    | Constructor(_, Some(Some(ty))) when has_label_hole(ty) =>
+      found := true
+    /* No other form has a type that counts for [==]. */
+    | _ => ()
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, d));
+  found^;
+};
+
 let holds_list: Typ.t => bool =
   Typ.somewhere(ty =>
     switch (Typ.term_of(ty)) {

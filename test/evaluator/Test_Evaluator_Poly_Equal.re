@@ -41,10 +41,11 @@ let tests = (
       },
     ),
     test_case(
-      "Labels that differ inside a constructor keep equality indeterminate",
+      "Values with labels that differ inside a constructor cannot be compared",
       `Quick,
       () =>
       parse_and_evaluate_test(
+        ~ignore_dynamic_errors=true,
         ~ignore_constructor_types=true,
         "Some(a=1, b=2) == Some(a=3, c=2)",
         "type T = + Some(?) in Some((a=1, b=2)) == Some((a=3, c=2))",

@@ -1293,7 +1293,9 @@ module Transition = (EV: EV_MODE) => {
       | DefinedPoly(poly_op) =>
         /* What has a hole may be comparable once that is filled. */
         let incomparable = () =>
-          Ascriptions.is_finished(d1) && Ascriptions.is_finished(d2)
+          List.for_all([d1, d2], ~f=d =>
+            Ascriptions.is_finished(d) && !Ascriptions.awaits_label(d)
+          )
             ? Step({
                 expr:
                   dynamic_error_hole(
