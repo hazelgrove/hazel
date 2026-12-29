@@ -106,6 +106,30 @@ let parts = (shown: Exp.t, whole: Exp.t): list(part) => {
         put: e => with_(Parens(e)),
       },
     ]
+  | (Cons(x, xs, ty), Cons(y, ys, _)) => [
+      {
+        shown: x,
+        whole: y,
+        put: e => with_(Cons(e, xs, ty)),
+      },
+      {
+        shown: xs,
+        whole: ys,
+        put: e => with_(Cons(x, e, ty)),
+      },
+    ]
+  | (ListConcat(xs, ys, ty), ListConcat(us, vs, _)) => [
+      {
+        shown: xs,
+        whole: us,
+        put: e => with_(ListConcat(e, ys, ty)),
+      },
+      {
+        shown: ys,
+        whole: vs,
+        put: e => with_(ListConcat(xs, e, ty)),
+      },
+    ]
   | _ => []
   };
 };
@@ -140,17 +164,19 @@ let rec one_more_part = (shown: Exp.t, whole: Exp.t): list(Exp.t) => {
      );
 };
 
-/* Texts are compared without what a cut may change: blanks, the backticks of
-   labels, the `+` before a sum type of one item (`+ …`), and how the size of a
-   number is written (`1.2…e19`), which the number tests of Test_Abbreviate
-   have. The number's digits do count. */
+/* Texts are compared without what a cut may change: blanks (but not those in a
+   string or a label), the backticks of labels, the `+` before a sum type of one
+   item (`+ …`), and how the size of a number is written (`1.2…e19`), which the
+   number tests of Test_Abbreviate have. The number's digits do count. */
 let comparable = (text: string): string => {
   /* `1.2…e19` is two tokens and `4e-20` four: `…e19` and `e` are no names
      there. */
   let is_exponent = token =>
     Str.string_match(Str.regexp({|^\(…\)?e[0-9]*$|}), token, 0);
+  let is_label = String.is_prefix(~prefix="`");
   let is_spelled_out = token =>
     String.is_prefix(token, ~prefix="\"")
+    || is_label(token)
     || Token.is_var(token)
     && !is_exponent(token);
   let replace = (pattern, by) =>
@@ -167,15 +193,17 @@ let comparable = (text: string): string => {
   |> List.map(~f=tokens => {
        let text = String.concat(tokens);
        switch (tokens) {
-       | [token] when is_spelled_out(token) => text
+       | [token] when is_spelled_out(token) =>
+         is_label(token)
+           ? String.filter(token, ~f=c => !Char.equal(c, '`')) : token
        | _ =>
          text
+         |> String.filter(~f=c => !Char.equal(c, ' '))
          |> replace({|\([0-9]+\)\(…\)?e-[0-9]+|}, "…\\1…")
          |> replace({|\([0-9]\)\(…\)?e[0-9]+|}, "\\1…")
        };
      })
   |> String.concat
-  |> String.filter(~f=c => !String.mem(" `", c))
   |> replace({|\(^\|[(,=>:;{[]\)\+…|}, "\\1…");
 };
 
@@ -442,26 +470,32 @@ let prints_inline_as_in_full = (value: Exp.t): bool => {
 
 /* No two pieces are the same shard of one tile. (The editor crashes on them, in
    Segment.reassemble.) */
+let shards = (seg: Segment.t): list((Id.t, int)) =>
+  List.concat_map(
+    seg,
+    ~f=
+      fun
+      | Tile(t) => List.map(t.shards, ~f=shard => (t.id, shard))
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => [],
+  );
 let no_shard_twice = (seg: Segment.t): bool =>
-  !
-    List.contains_dup(
-      ~compare=Poly.compare,
-      List.concat_map(
-        seg,
-        ~f=
-          fun
-          | Tile(t) => List.map(t.shards, ~f=shard => (t.id, shard))
-          | Grout(_)
-          | Secondary(_)
-          | Projector(_) => [],
-      ),
-    );
+  !List.contains_dup(~compare=Poly.compare, shards(seg));
 
-/* Only a repeated piece gets a new id. */
-let repeats_no_shard = (seg: Segment.t): bool => {
-  let printed = ExpToSegment.uniquify_repeated_tiles(seg);
+/* Only a piece with a shard that was there before it gets a new id. */
+let repeats_no_shard =
+    (~print=ExpToSegment.uniquify_repeated_tiles, seg: Segment.t): bool => {
+  let printed = print(seg);
   no_shard_twice(printed)
-  && (!no_shard_twice(seg) || Poly.equal(printed, seg));
+  && List.length(printed) == List.length(seg)
+  && List.for_alli(List.zip_exn(seg, printed), ~f=(i, (piece, shown)) =>
+       Poly.equal(piece, shown)
+       || List.exists(
+            shards([piece]),
+            ~f=List.mem(shards(List.take(seg, i)), ~equal=Poly.equal),
+          )
+     );
 };
 
 /* ===== The values ===== */
@@ -968,6 +1002,9 @@ let projection_test =
         ("a + b", "a +. b"),
         ({|"123"|}, {|"1.23"|}),
         ({|"1e4"|}, {|"1e3"|}),
+        ({|"thequick…"|}, {|"the quick brown fox"|}),
+        ({|"the quic k…"|}, {|"the quick brown fox"|}),
+        ("(`ab…`=1)", "(`a bc`=1)"),
         ("x1e4", "x1e3"),
       ],
       ~f=((shown, whole)) =>
@@ -975,7 +1012,48 @@ let projection_test =
     )
   );
 
+/* What the laws must not let pass. */
+let mistakes_test =
+  Alcotest.(
+    test_case(
+      "wrong counts and new ids for no reason are caught",
+      `Quick,
+      () => {
+        let numbers = xs => values(List.map(xs, ~f=E.int));
+        let cons = xs => E.cons(~ty=Typ.unsettled, E.int(1), xs);
+        let list = [1, 42, 400];
+        let cut = n => values([E.int(1), count_mark(n)]);
+        List.iter(
+          [
+            (cons(cut(2)), cons(numbers(list)), true),
+            (cons(cut(1)), cons(numbers(list)), false),
+            (
+              E.list_concat(~ty=Typ.unsettled, numbers([1]), cut(1)),
+              E.list_concat(~ty=Typ.unsettled, numbers([1]), numbers(list)),
+              false,
+            ),
+          ],
+          ~f=((shown, whole, expected)) =>
+          check(
+            bool,
+            probe_render(shown),
+            expected,
+            counts_are_right(shown, whole),
+          )
+        );
+        let piece = () => List.hd_exn(exp_to_seg(parse("1")));
+        let (a, b) = (piece(), piece());
+        check(
+          bool,
+          "a new id for a piece beside a repeated one",
+          false,
+          repeats_no_shard(~print=_ => [a, piece(), piece()], [a, a, b]),
+        );
+      },
+    )
+  );
+
 let tests = (
   "AbbreviateCuts",
-  laws @ [names_test, room_test, projection_test],
+  laws @ [names_test, room_test, projection_test, mistakes_test],
 );
