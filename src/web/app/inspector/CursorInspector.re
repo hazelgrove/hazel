@@ -655,7 +655,7 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
       }
     )
   | ModulePath({ path, signature }) =>
-    switch (signature.term) {
+    switch (Typ.weak_head_normalize(ctx, signature).term) {
     | Unknown(_) => [
         view_type(path),
         text("is of unknown type, so it may be a module"),

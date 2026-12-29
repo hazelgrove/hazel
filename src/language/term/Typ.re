@@ -469,8 +469,10 @@ let module_root_name = (term: term) =>
 let rec map_values = (~bind, ~root, ~expression, scope, ty: t): t => {
   let below = map_values(~bind, ~root, ~expression);
   let f_exp = (_, e) => expression(scope, e);
-  if (!TypWalk.has_module_path(ty)) {
-    map_term(~f_exp, ty);
+  /* An unfinished type can hold expressions even without a path.
+     Those expressions see the same earlier members as a path root. */
+  if (!TypWalk.has_module_path(ty) && !TermBase.holds_expressions(ty)) {
+    ty;
   } else {
     let f_typ =
       TypWalk.once((continue, ty: t) => {

@@ -1935,6 +1935,30 @@ let tests = (
   narrow_color_map_tests
   @ [
     Alcotest.test_case(
+      "member explanations cover a projection from a signature",
+      `Quick,
+      () => {
+        let src = "type S = { type T = Int } in let x : S..T = 1 in x";
+        let docs =
+          info_map_of(src) |> Id.Map.data |> List.concat_map(~f=swept_docs);
+        let doc =
+          List.find_exn(docs, ~f=(d: ET.doc) =>
+            switch (d.group.id) {
+            | ModuleMember => true
+            | _ => false
+            }
+          );
+        Alcotest.(
+          check(
+            bool,
+            doc.explanation,
+            true,
+            String.is_substring(doc.explanation, ~substring="signature"),
+          )
+        );
+      },
+    ),
+    Alcotest.test_case(
       "A folded binder is explained as a variable", `Quick, () =>
       List.iter(
         [

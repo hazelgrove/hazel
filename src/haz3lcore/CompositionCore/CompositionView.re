@@ -183,15 +183,19 @@ module Local = {
         let all_top_level_ids =
           Id.Map.to_alist(node_map) |> List.map(~f=fst);
         let expanded_ids =
+          /* A folded ancestor would hide the requested member. A node's
+             path contains the ids of its ancestors and the node itself. */
           List.filter_map(
             ~f=(path: string) => path_to_id_opt(node_map, path),
             agent_context.expanded_paths,
-          );
+          )
+          |> List.concat_map(~f=id =>
+               HighLevelNodeMap.find(node_map, id).path
+             )
+          |> Id.Set.of_list;
         let ids_to_collapse =
           all_top_level_ids
-          |> List.filter(~f=(id: Id.t) =>
-               !List.mem(expanded_ids, id, ~equal=Poly.equal)
-             );
+          |> List.filter(~f=(id: Id.t) => !Id.Set.mem(expanded_ids, id));
         ViewUtils.collapse_definitions(
           ~z,
           ~ids=ids_to_collapse,

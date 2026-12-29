@@ -3106,8 +3106,8 @@ y && true|},
 
 /* ===== CLOSED SIGNATURES ===== */
 
-/* `f@<T>` into `{ let v : a; type T = a }`: the member T is written in terms
-   of the applied T, not of itself. */
+/* In `f@<T>` the member T is defined by the applied T. Give that outer
+   parameter its own name in the expectation so a self-reference fails. */
 let test_type_argument_in_own_definition_not_captured =
   fully_consistent_typecheck(
     "A type argument substituted into a same-named member's own definition is not captured",
@@ -3116,10 +3116,10 @@ let test_type_argument_in_own_definition_not_captured =
 typfun T -> f@<T>|},
     Some(
       poly(
-        TPat.var("T"),
+        TPat.var("a"),
         arrow(
-          var("T"),
-          closed_sig_([val_("v", var("T")), type_("T", var("T"))]),
+          var("a"),
+          closed_sig_([val_("v", var("a")), type_("T", var("a"))]),
         ),
       ),
     ),

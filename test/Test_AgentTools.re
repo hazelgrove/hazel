@@ -5351,6 +5351,30 @@ let module_member_tests = (
   "AgentTools.ModuleMembers",
   [
     test_case(
+      "expanding a member keeps the route to it open",
+      `Quick,
+      () => {
+        let z =
+          mk_zipper(
+            "module M = { let x = 111; module N = { let y = 222; let z = 333 } } in M.x",
+          );
+        let editor = Editor.Model.mk(z, ~root=Exp);
+        let shown = path => {
+          let ctx =
+            AgentContext.Utils.add_paths([path], AgentContext.Utils.init());
+          let text = CompositionView.Public.print(editor, ctx);
+          let has = substring => String.is_substring(text, ~substring);
+          check(
+            list(bool),
+            text,
+            path == "M/x" ? [true, false, false] : [false, true, false],
+            List.map(["111", "222", "333"], ~f=has),
+          );
+        };
+        List.iter(["M/x", "M/N/y"], ~f=shown);
+      },
+    ),
+    test_case(
       "a module's definition is folded, a member or not",
       `Quick,
       () => {

@@ -63,6 +63,8 @@ let typ_parts: typ_t => list(typ_t);
 /* Whether anything but types and the names they bind is in [ty]: an expression, a
    signature, or terms that did not parse. */
 let holds_other_terms: typ_t => bool;
+/* Whether an expression walk must look inside, including in signature items. */
+let holds_expressions: typ_t => bool;
 
 module rec Any: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
