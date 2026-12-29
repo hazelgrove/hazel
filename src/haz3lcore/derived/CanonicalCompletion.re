@@ -605,7 +605,13 @@ let opener_schedule =
     let at_of = (idx: int) =>
       switch (Segment.skel(subseg)) {
       | exception _ => 0
-      | skel => opener_insertion_index(skel, idx) |> Option.value(~default=0)
+      | skel =>
+        /* Before regrouting, a closer can have a stray operand hole on
+           its right, as when showing a suggested ) in an empty editor.
+           Only a span to the left is evidence for where its opener goes. */
+        opener_insertion_index(skel, idx)
+        |> Option.filter(~f=start => start < idx)
+        |> Option.value(~default=0)
       };
     /* A synthesized opener must not cross an unmatched opener (whose
        closer is appended at partition end): `( ]` completes to

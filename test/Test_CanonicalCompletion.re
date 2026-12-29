@@ -1044,6 +1044,18 @@ let edit_case = (~name, ~acts, ~expected) =>
     check(string_testable, name, expected, edit_complete(acts))
   );
 
+/* A suggestion can leave an extra hole to the right of its closer.
+   The skeleton can attach that hole as the closer's left operand. */
+let suggested_closers =
+  List.map(
+    [(")", "(?)"), ("]", "[?]"), ("}", "{?}")], ~f=((closer, expected)) =>
+    edit_case(
+      ~name="opener before a suggested " ++ closer,
+      ~acts=[Buffer(Set(LLM(closer)))],
+      ~expected,
+    )
+  );
+
 /* `case fun in |` leaves an orphan `|` at a sort where Rule has no row.
    With a childless mold there, completion's remold and MakeTerm indexed
    past its inner sorts: Invalid_argument("List.nth_exn ...") (formerly
@@ -2221,6 +2233,7 @@ let tests: list((string, list(Alcotest.test_case(unit)))) = [
     "CanonicalCompletion: closer-severance",
     run_completion_tests(severance_tests),
   ),
+  ("CanonicalCompletion: suggested closers", suggested_closers),
   ("CanonicalCompletion: head-restoration", head_restoration_tests),
   ("CanonicalCompletion: reassociation-guards", probe_tests),
   ("CanonicalCompletion: closer-vs-separator", probe2_tests),
