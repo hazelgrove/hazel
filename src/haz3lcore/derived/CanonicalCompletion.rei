@@ -56,5 +56,14 @@ let materialize_one:
 type leaf =
   | LShard(Tile.t, int)
   | LPiece(Piece.t);
+/* The virtual reading. Only committing a completion redeems owed spaces.
+   Each reader starts empty. [on_read] counts item cache misses in tests. */
+let make_completer:
+  (~on_read: unit => unit=?, unit, ~sort: Sort.t, Segment.t) =>
+  completion_result;
+let complete_items: (~sort: Sort.t, Segment.t) => completion_result;
+let derive_insertions:
+  (~original: Segment.t, ~records: list(shard_record), Segment.t) =>
+  list(insertion);
 let for_make_term: Segment.t => completion_result;
 let for_editor: Core.Memo.fn(Segment.t, completion_result);

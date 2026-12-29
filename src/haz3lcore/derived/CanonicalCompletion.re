@@ -1990,6 +1990,57 @@ let item_lines = (~only_tile, sort, seg: Segment.t) => {
   };
 };
 
+/* At either scale, finish the children at the sorts of their slots, in
+   order. A parent with the same children is still the input piece. */
+let complete_children = (~complete, seg: Segment.t) => {
+  let inside = (p: Piece.t) =>
+    switch (p) {
+    | Tile({ children: [_, ..._], _ } as t) =>
+      let results =
+        Tile.sorted_children(t)
+        |> List.map(~f=((sort, child)) => complete(~sort, child));
+      let children = List.map(~f=r => r.completed_seg, results);
+      let same = List.equal(phys_equal, children, t.children);
+      (
+        same
+          ? p
+          : Piece.Tile({
+              ...t,
+              children,
+            }),
+        results,
+      );
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => (p, [])
+    };
+  let (pieces, results) = List.unzip(List.map(seg, ~f=inside));
+  (Segment.ptr_eq(seg, pieces) ? seg : pieces, List.concat(results));
+};
+
+/* The whole pass always descends from scratch. An open level of the
+   preview makes the same decisions, but may reuse its children's work. */
+let complete_level = (~only_tile, ~completed, ~complete, ~finish, sort, seg) => {
+  let seg = Segment.take_back(seg);
+  let seg =
+    Sort.equal(sort, Mod) || Sort.equal(sort, Sig)
+      ? item_lines(~only_tile, sort, seg) : seg;
+  let (pieces, results) = complete_children(~complete, seg);
+  let records = List.concat_map(results, ~f=r => r.shard_records);
+  let completed =
+    List.fold(records, ~init=completed, ~f=(ids, r: shard_record) =>
+      Id.Set.add(ids, r.tile_id)
+    );
+  let top = finish(~completed, sort, pieces);
+  {
+    ...top,
+    insertions:
+      List.concat_map(results, ~f=r => r.insertions) @ top.insertions,
+    shard_records: records @ top.shard_records,
+  };
+};
+
 /* SEQUENTIAL MATERIALIZATION: complete ONE tile per partition per
    pass — strongest evidence first (witness > junction > fallback),
    weak ties innermost-first — then recurse on the result. The
@@ -2332,19 +2383,7 @@ let rec complete_segment =
        the braces of `module:a{let=}` now hold definitions. Must recurse: an
        opener splice can capture still-unmerged shard pairs inside a fresh
        tile's child, which a top-level pass never revisits. */
-    let rec deep_reassemble = (seg: Segment.t): Segment.t =>
-      seg
-      |> Segment.reassemble
-      |> List.map(~f=(p: Piece.t) =>
-           switch (p) {
-           | Tile(t) =>
-             Piece.Tile({
-               ...t,
-               children: List.map(~f=deep_reassemble, t.children),
-             })
-           | p => p
-           }
-         );
+    let deep_reassemble = Segment.map_deep(Segment.reassemble);
     /* A declaration that moved from a signature can take its `=` from
        a token that had its own id. Remember the whole token just as
        we remember a partially written delimiter. */
@@ -2565,67 +2604,15 @@ and complete_segment_deep =
       seg: Segment.t,
     )
     : completion_result => {
-  let seg = Segment.take_back(seg);
-  let seg =
-    Sort.equal(sort, Mod) || Sort.equal(sort, Sig)
-      ? item_lines(~only_tile, sort, seg) : seg;
-  let complete_children = (t: Tile.t): list(completion_result) =>
-    Tile.sorted_children(t)
-    |> List.map(~f=((sort, child)) =>
-         complete_segment_deep(
-           ~use_indent_heuristic,
-           ~only_tile,
-           ~completed,
-           ~sort,
-           child,
-         )
-       );
-
-  let (seg_with_completed_children, child_results) =
-    seg
-    |> List.map(~f=(p: Piece.t) =>
-         switch (p) {
-         | Tile(t) =>
-           let results = complete_children(t);
-           let children = List.map(~f=r => r.completed_seg, results);
-           (
-             Piece.Tile({
-               ...t,
-               children,
-             }),
-             results,
-           );
-         | Grout(_)
-         | Secondary(_)
-         | Projector(_) => (p, [])
-         }
-       )
-    |> List.unzip;
-  let child_results = List.concat(child_results);
-  let completed =
-    List.concat_map(child_results, ~f=r => r.shard_records)
-    |> List.fold(~init=completed, ~f=(ids, r: shard_record) =>
-         Id.Set.add(ids, r.tile_id)
-       );
-
-  let top_result =
-    complete_segment(
-      ~use_indent_heuristic,
-      ~only_tile,
-      ~completed,
-      sort,
-      seg_with_completed_children,
-    );
-
-  {
-    ...top_result,
-    insertions:
-      List.concat_map(~f=r => r.insertions, child_results)
-      @ top_result.insertions,
-    shard_records:
-      List.concat_map(~f=r => r.shard_records, child_results)
-      @ top_result.shard_records,
-  };
+  complete_level(
+    ~only_tile,
+    ~completed,
+    ~complete=
+      complete_segment_deep(~use_indent_heuristic, ~only_tile, ~completed),
+    ~finish=complete_segment(~use_indent_heuristic, ~only_tile),
+    sort,
+    seg,
+  );
 };
 
 /* In code as it was written, no delimiter has been added yet. */
@@ -2675,26 +2662,11 @@ let derive_insertions =
       completed: Segment.t,
     )
     : list(insertion) => {
-  let orig_ids = Hash_set.create((module Id.Key));
-  let rec collect = (sg: Segment.t) =>
-    List.iter(
-      ~f=
-        (p: Piece.t) => {
-          Hash_set.add(orig_ids, Piece.id(p));
-          switch (p) {
-          | Tile(t) => List.iter(~f=collect, t.children)
-          | Grout(_)
-          | Secondary(_)
-          | Projector(_) => ()
-          };
-        },
-      sg,
-    );
-  collect(original);
+  let orig_ids = EditIdentity.originals(original);
   let rec_of = (tid: Id.t) =>
     List.find(~f=(r: shard_record) => Id.equal(r.tile_id, tid), records);
   let originals_of = (t: Tile.t): list(int) =>
-    Hash_set.mem(orig_ids, t.id)
+    Hashtbl.mem(orig_ids, t.id)
       ? switch (rec_of(t.id)) {
         | Some(r) => r.original_shards
         | None => t.shards
@@ -2737,7 +2709,7 @@ let derive_insertions =
               };
             weave(t.shards, t.children);
           | (Grout(_) | Secondary(_) | Projector(_)) as p => [
-              (LPiece(p), Hash_set.mem(orig_ids, Piece.id(p))),
+              (LPiece(p), Hashtbl.mem(orig_ids, Piece.id(p))),
             ]
           },
       sg,
@@ -2910,34 +2882,174 @@ let derive_insertions =
 
 /* === Integration Points === */
 
-/* The completion of a program that stays as it is. The spaces that its holes
-   owe (Grout.t) are not in it yet, so a hole that the completion does without
-   does not give them back here, as it does when the completion is committed
-   (materialize_all, materialize_one). */
-let complete_virtually = (seg: Segment.t): completion_result =>
-  complete_segment_deep(~sort=Sort.Exp, Segment.without_owed_spaces(seg));
+/* A missing shard can reach across a written separator. So can an
+   orphan rule looking for its case, or a member read at the sort of its
+   neighbour across an operator hole (item_lines). In these cases let the
+   whole level decide. Damage inside a child stays inside that child. */
+let needs_level = (~sort, p: Piece.t) =>
+  !Piece.is_complete(p)
+  || (Sort.equal(sort, Exp) || Sort.equal(sort, Any))
+  && Piece.is_case_rule(p)
+  || (
+    switch (sort, p) {
+    | (Mod | Sig, Grout({ shape: Concave, _ })) => true
+    | _ => false
+    }
+  );
 
-let for_make_term = complete_virtually;
-
-let for_editor = (seg: Segment.t): completion_result => {
-  let result = complete_virtually(seg);
+/* With no repairs at this level, complete_segment only regrouts. A written
+   ; or the in of a definition ends in a concave nib, just like the left
+   boundary of a segment. The next item owns all trim after it, including
+   any missing operand. Only the last item needs a right boundary hole. */
+let closed_item = (~complete, ~last, item) => {
+  let (pieces, children) = complete_children(~complete, item);
+  let right = last ? Nib.Shape.concave() : Nib.Shape.Convex;
+  let pieces = Segment.without_owed_spaces_here(pieces);
+  let made =
+    Segment.regrout(~deep=false, (Nib.Shape.concave(), right), pieces);
   {
-    ...result,
-    insertions:
-      derive_insertions(
-        ~original=seg,
-        ~records=result.shard_records,
-        result.completed_seg,
-      ),
+    completed_seg:
+      phys_equal(pieces, made) ? pieces : EditIdentity.restore(pieces, made),
+    shard_records: List.concat_map(children, ~f=r => r.shard_records),
+    insertions: List.concat_map(children, ~f=r => r.insertions),
   };
 };
 
-/* Rendered per frame by every completion-aware decoration (quiver
-   chips, arm curtailing) and by tab dispatch — memoized on the
-   segment so one edit-state completes once. */
-let for_editor =
+/* A weak key finds a candidate. Only the very same input objects in the
+   same context permit reuse. Reloading the same ids gives new objects. */
+let memoize = () => {
+  let memo = PhysMemo.create();
+  (~sort, ~last, pieces, ~read) =>
+    switch (pieces) {
+    | [] => read()
+    | [first, ..._] =>
+      let slot = PhysMemo.find_or_add(memo, first, ~compute=() => ref(None));
+      switch (slot^) {
+      | Some((root, was_last, old, result))
+          when
+            Sort.equal(root, sort)
+            && Bool.equal(was_last, last)
+            && Segment.ptr_eq(old, pieces) => result
+      | _ =>
+        let result = read();
+        slot := Some((sort, last, pieces, result));
+        result;
+      };
+    };
+};
+
+let by_item = (~read, seg) => {
+  let items = List.group(seg, ~break=(p, _) => Segment.ends_item(p));
+  switch (items) {
+  | []
+  | [_] => read(~last=true, seg)
+  | [_, _, ..._] =>
+    let last = List.length(items) - 1;
+    let results =
+      List.mapi(items, ~f=(i, item) => read(~last=i == last, item));
+    let made = List.concat_map(results, ~f=r => r.completed_seg);
+    {
+      completed_seg: Segment.ptr_eq(seg, made) ? seg : made,
+      shard_records: List.concat_map(results, ~f=r => r.shard_records),
+      insertions: List.concat_map(results, ~f=r => r.insertions),
+    };
+  };
+};
+
+let open_level = (~complete, ~sort, seg) => {
+  let result =
+    complete_level(
+      ~only_tile=None,
+      ~completed=Id.Set.empty,
+      ~complete,
+      ~finish=complete_segment(~use_indent_heuristic=true, ~only_tile=None),
+      sort,
+      Segment.without_owed_spaces(seg),
+    );
+  {
+    ...result,
+    completed_seg: EditIdentity.restore(seg, result.completed_seg),
+  };
+};
+
+let make_completer = (~on_read=() => (), ()) => {
+  let cached = memoize();
+  let rec complete = (~sort, seg: Segment.t) => {
+    let read = (~last, item, f) =>
+      cached(
+        ~sort,
+        ~last,
+        item,
+        ~read=() => {
+          on_read();
+          f(item);
+        },
+      );
+    if (List.exists(seg, ~f=needs_level(~sort))) {
+      read(~last=true, seg, open_level(~complete, ~sort));
+    } else {
+      by_item(
+        ~read=
+          (~last, item) => read(~last, item, closed_item(~complete, ~last)),
+        seg,
+      );
+    };
+  };
+  complete;
+};
+
+let complete_items = make_completer();
+
+/* The semantic read consumes the record of the repairs. Decorations and
+   tab need those repairs projected onto the source. Do this once, after
+   joining, so even a chip anchored in the preceding item has its place. */
+let preview = seg => {
+  let result = complete_items(~sort=Sort.Exp, seg);
+  let editor =
+    lazy(
+      phys_equal(result.completed_seg, seg)
+      && List.is_empty(result.shard_records)
+        ? result
+        : {
+          ...result,
+          insertions:
+            derive_insertions(
+              ~original=seg,
+              ~records=result.shard_records,
+              result.completed_seg,
+            ),
+        }
+    );
+  (seg, result, editor);
+};
+
+/* Zipping the very same state again rebuilds every parent on the caret
+   path. Share the reading with decorations, even in another frame. On a
+   hit, pieces kept by completion must still belong to this input. */
+let of_source =
   Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
     ~cache_size_bound=64,
-    for_editor,
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    preview,
   );
+
+let current = (source, seg, result) =>
+  if (Segment.ptr_eq(source, seg)) {
+    result;
+  } else {
+    {
+      ...result,
+      completed_seg:
+        phys_equal(result.completed_seg, source)
+          ? seg : EditIdentity.restore(seg, result.completed_seg),
+    };
+  };
+
+let for_make_term = seg => {
+  let (source, result, _) = of_source(seg);
+  current(source, seg, result);
+};
+let for_editor = seg => {
+  let (source, _, editor) = of_source(seg);
+  current(source, seg, Lazy.force(editor));
+};

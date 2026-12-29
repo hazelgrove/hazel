@@ -2654,10 +2654,11 @@ let rec map_deep = (f: t => t, seg: t): t => {
   ptr_eq(out, seg) ? seg : out;
 };
 
-/* The segment, its holes owing no spaces (see Grout.t) */
-let without_owed_spaces: t => t =
-  map_deep(
-    List.map(~f=(p: Piece.t) =>
+/* A preview can forget the spaces at one level after it has dealt with
+   the children. A committed edit can still redeem them. */
+let without_owed_spaces_here = (seg: t): t =>
+  ListUtil.map_keep(
+    (p: Piece.t) =>
       switch (p) {
       | Grout({ spaces, _ } as g) when spaces > 0 =>
         Piece.Grout({
@@ -2668,9 +2669,11 @@ let without_owed_spaces: t => t =
       | Tile(_)
       | Projector(_)
       | Secondary(_) => p
-      }
-    ),
+      },
+    seg,
   );
+
+let without_owed_spaces = map_deep(without_owed_spaces_here);
 
 /* Replaces the run of spaces after each linebreak, in the tiles' children too.
    Stack-safe along the segment, like [fold_right]. */
