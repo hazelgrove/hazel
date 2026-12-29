@@ -1360,6 +1360,43 @@ let has_bare_rule = (~sort: Sort.t, seg: Segment.t): bool =>
        }
      );
 
+/* Whether [seg] has an adjacent shape mismatch (or a non-empty child with
+   a boundary or internal shape mismatch) that would leave Skel non-convex
+   unless regrouted. Only checks interior pairs at top level so a cut slice
+   starting with concave grout or ending in a separator stays untouched. */
+let rec needs_regrout = (~bounded=false, seg: Segment.t): bool => {
+  let rec go = (seen: bool, prev: option(Nib.Shape.t), ps: Segment.t) =>
+    switch (ps) {
+    | [] =>
+      switch (bounded && seen, prev) {
+      | (true, Some(Concave(_))) => true
+      | (true, None | Some(Convex))
+      | (false, _) => false
+      }
+    | [Secondary(_), ...rest] => go(seen, prev, rest)
+    | [p, ...rest] =>
+      let (l, r) =
+        Piece.shapes(p) |> Option.value(~default=Nib.Shape.(Convex, Convex));
+      let mismatch =
+        switch (prev, l) {
+        | (Some(Convex), Convex)
+        | (Some(Concave(_)), Concave(_)) => true
+        | (None | Some(Convex), Concave(_))
+        | (None | Some(Concave(_)), Convex) => false
+        };
+      let child_mismatch =
+        switch (p) {
+        | Tile(t) =>
+          List.exists(t.children, ~f=ch => needs_regrout(~bounded=true, ch))
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => false
+        };
+      mismatch || child_mismatch || go(true, Some(r), rest);
+    };
+  go(false, bounded ? Some(Nib.Shape.concave()) : None, seg);
+};
+
 /* what completion has something to do for although every tile is complete, at
    any level of [seg] (its own, at [sort]): a member level's open slot that
    ends its member, and a rule without its `case` */
@@ -3219,7 +3256,16 @@ let strip_edge_grout =
     | _ => false
     };
   let completed = leading ? drop(completed) : completed;
-  trailing ? completed |> List.rev |> drop |> List.rev : completed;
+  if (trailing) {
+    switch (List.last(completed)) {
+    | Some(Piece.Grout(_) as p) when !had(p) =>
+      completed |> List.rev |> drop |> List.rev
+    | Some(Piece.Grout(_) | Tile(_) | Secondary(_) | Projector(_))
+    | None => completed
+    };
+  } else {
+    completed;
+  };
 };
 
 /* An open tile molds what follows into its slot. Once the slot
@@ -3248,6 +3294,7 @@ let deriving_grout = (phase, item, f) =>
 let remolded =
     (
       ~shape: Nib.Shape.t=Nib.Shape.concave(),
+      ~left: Nib.Shape.t=Nib.Shape.concave(),
       ~sort: Sort.t,
       ~follows: option(follows),
       item: Segment.t,
@@ -3259,7 +3306,7 @@ let remolded =
     Some(
       deriving_grout("remold", item, () =>
         Segment.regrout(
-          bounds(~follows),
+          (left, snd(bounds(~follows))),
           Segment.without_owed_spaces(Segment.remold(~shape, item, sort)),
         )
       ),
@@ -3277,12 +3324,13 @@ let same_pieces = Segment.same_pieces;
 let remold_cache:
   Swept.t(
     (Sort.t, Id.t),
-    (Segment.t, Nib.Shape.t, option(follows), option(Segment.t)),
+    (Segment.t, Nib.Shape.t, Nib.Shape.t, option(follows), option(Segment.t)),
   ) =
   Swept.mk();
 let remolded_item =
     (
       ~shape: Nib.Shape.t,
+      ~left: Nib.Shape.t,
       ~sort: Sort.t,
       ~follows: option(follows),
       item: Segment.t,
@@ -3293,20 +3341,21 @@ let remolded_item =
   | [p, ..._] =>
     let key = (sort, Piece.id(p));
     switch (Swept.find_opt(remold_cache, key)) {
-    | Some((ps, sh, f, r))
+    | Some((ps, sh, lf, f, r))
         when
           same_pieces(ps, item)
           && Nib.Shape.equal(sh, shape)
+          && Nib.Shape.equal(lf, left)
           && same_follows(f, follows) => r
     | last =>
       let r =
-        switch (last, remolded(~shape, ~sort, ~follows, item)) {
+        switch (last, remolded(~shape, ~left, ~sort, ~follows, item)) {
         | (_, Some(neu)) when same_pieces(item, neu) => None
-        | (Some((_, _, _, Some(old))), Some(neu)) =>
+        | (Some((_, _, _, _, Some(old))), Some(neu)) =>
           Some(fst(Segment.restore_identity_dirty(old, neu)))
         | (_, r) => r
         };
-      Swept.replace(remold_cache, key, (item, shape, follows, r));
+      Swept.replace(remold_cache, key, (item, shape, left, follows, r));
       r;
     };
   };
@@ -3569,41 +3618,49 @@ let units_of =
     };
     /* can [seg], here after an open form, go on with what is before it once
        that is closed, as `(x)` does as an argument, a tuple label `x =`
-       whose Label/Exp sort depends on the preceding shape, or a hole? */
+       whose Label/Exp sort depends on the preceding shape, a headless
+       member whose restored keyword becomes a member head, or a hole? */
     let goes_on = (seg: Segment.t) =>
-      switch (Segment.next_content(~skip=Segment.skip_secondary, seg, 0)) {
-      | Some((k, Tile(t))) =>
-        Sort.equal(t.sort, Label)
-        || (
-          switch (
-            Segment.next_content(
-              ~skip=Segment.skip_secondary_and_grout,
-              seg,
-              k + 1,
-            )
-          ) {
-          | Some((_, Tile(next))) => Tile.has_label_of(next, TupleLabeled)
-          | Some((_, Grout(_) | Secondary(_) | Projector(_)))
-          | None => false
-          }
-        )
-        || Form.remold_candidates(Tile.label(t), sort)
-           |> List.exists(~f=((form, sort)) =>
-                switch (
-                  Tile.shapes({
-                    ...t,
-                    form,
-                    sort,
-                  })
-                ) {
-                | (Concave(_), _) => true
-                | (Convex, _) => false
-                }
+      at_members(sort)
+      && List.exists(Segment.incomplete_tiles(seg), ~f=(t: Tile.t) =>
+           Tile.l_shard(t) > 0
+           && (is_member_head(Piece.Tile(t)) || Tile.is_definition_form(t))
+         )
+      || (
+        switch (Segment.next_content(~skip=Segment.skip_secondary, seg, 0)) {
+        | Some((k, Tile(t))) =>
+          Sort.equal(t.sort, Label)
+          || (
+            switch (
+              Segment.next_content(
+                ~skip=Segment.skip_secondary_and_grout,
+                seg,
+                k + 1,
               )
-      | Some((_, Grout({ shape: Convex, _ }))) => true
-      | Some((_, Grout({ shape: Concave, _ }) | Secondary(_) | Projector(_)))
-      | None => false
-      };
+            ) {
+            | Some((_, Tile(next))) => Tile.has_label_of(next, TupleLabeled)
+            | Some((_, Grout(_) | Secondary(_) | Projector(_)))
+            | None => false
+            }
+          )
+          || Form.remold_candidates(Tile.label(t), sort)
+             |> List.exists(~f=((form, sort)) =>
+                  switch (
+                    Tile.shapes({
+                      ...t,
+                      form,
+                      sort,
+                    })
+                  ) {
+                  | (Concave(_), _) => true
+                  | (Convex, _) => false
+                  }
+                )
+        | Some((_, Grout({ shape: Convex, _ }))) => true
+        | Some((_, Grout({ shape: Concave, _ }) | Secondary(_) | Projector(_)))
+        | None => false
+        }
+      );
     let level = Array.of_list(level);
     /* the part from [lo] to [hi], extended across any following partitions
        that a later pass can merge into it: either [goes_on] (the next
@@ -3651,9 +3708,12 @@ let units_of =
             let first_indent = MemberLines.level_at(~line, level, at);
             next.indent > first_indent || MemberLines.continues(next.head)
               ? after_blank(first_indent, hi', rest) : hi;
-          | _ => hi
+          | ([], _)
+          | ([_], _)
+          | ([_, _, ..._], None) => hi
           }
-        | _ => hi
+        | [_, ..._]
+        | [] => hi
         };
       go(hi, rest);
     };
@@ -3703,7 +3763,7 @@ let units_of =
 let rec complete_item_uncached =
         (~line=None, ~sort, ~follows=None, item: Segment.t): completion_result =>
   switch (Segment.incomplete_tiles_deep(item)) {
-  | [] when !has_open_end(~sort, ~follows, item) => {
+  | [] when !has_open_end(~sort, ~follows, item) && !needs_regrout(item) => {
       completed_seg: item,
       shard_records: [],
       insertions: [],
@@ -3786,7 +3846,8 @@ and complete_members =
         )
         == List.length(incomplete)
         /* nor is anything else open, as a slot of its signature */
-        && !has_open_end(~sort, ~follows, put([])) =>
+        && !has_open_end(~sort, ~follows, put([]))
+        && !needs_regrout(put([])) =>
     incr(items_by_member);
     let results = complete_slices(~line, ~sort=Sort.Mod, members);
     Some({
@@ -3803,8 +3864,9 @@ and complete_members =
    ends the members whose slots are left open: an operator before a member may
    first be read as one there */
 and complete_opened =
-    (~shape, ~line, ~sort, ~follows, item: Segment.t): completion_result => {
-  let remolded = remolded_item(~shape, ~sort, ~follows, item);
+    (~shape, ~left, ~line, ~sort, ~follows, item: Segment.t)
+    : completion_result => {
+  let remolded = remolded_item(~shape, ~left, ~sort, ~follows, item);
   let r =
     Option.value(remolded, ~default=item)
     |> complete_item(~line, ~sort, ~follows);
@@ -3841,6 +3903,7 @@ and complete_slices =
           (
             ~opened: bool,
             ~shape: Nib.Shape.t,
+            ~left: Nib.Shape.t,
             ~line: option(int),
             acc,
             units: list(Segment.t),
@@ -3852,7 +3915,7 @@ and complete_slices =
       let follows = List.find_map(rest, ~f=MemberLines.lead);
       let r =
         opened
-          ? complete_opened(~shape, ~line, ~sort, ~follows, seg)
+          ? complete_opened(~shape, ~left, ~line, ~sort, ~follows, seg)
           : complete_item(~line, ~sort, ~follows, seg);
       let completed_seg =
         strip_edge_grout(
@@ -3861,14 +3924,25 @@ and complete_slices =
           ~original=seg,
           r.completed_seg,
         );
+      let insertions =
+        !phys_equal(completed_seg, r.completed_seg)
+        && !List.is_empty(r.insertions)
+          ? insertions_from(
+              ~orig_ids=originals(seg),
+              ~records=r.shard_records,
+              completed_seg,
+            )
+          : r.insertions;
       go(
         ~opened=opened || !List.is_empty(Segment.incomplete_tiles(seg)),
         ~shape=shape_after(shape, completed_seg),
+        ~left=Segment.shape_affix(Left, completed_seg, left),
         ~line=MemberLines.line_after(~line, seg),
         [
           {
             ...r,
             completed_seg,
+            insertions,
           },
           ...acc,
         ],
@@ -3878,6 +3952,7 @@ and complete_slices =
   go(
     ~opened=false,
     ~shape=Nib.Shape.concave(),
+    ~left=Nib.Shape.concave(),
     ~line,
     [],
     units_of(~line, ~sort, items),

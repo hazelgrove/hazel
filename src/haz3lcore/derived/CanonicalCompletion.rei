@@ -81,6 +81,7 @@ let items_by_member: ref(int);
 let remolded:
   (
     ~shape: Nib.Shape.t=?,
+    ~left: Nib.Shape.t=?,
     ~sort: Sort.t,
     ~follows: option(MemberLines.follows),
     Segment.t
