@@ -156,7 +156,7 @@ in ^^probe(f(^^probe(f(1))))|},
       "diverging recursion with probes caps samples per probe and hits step limit",
       `Quick,
       () => {
-        let code = {|let fib = fun x -> ^^probe(case ^^probe(x) | 0 => ^^probe(1) | n => ^^probe(fib(x - 1)) + fib(x - 2) end) in fib(-1)|};
+        let code = {|let loop = fun x -> loop(^^probe(x)) in loop(0)|};
         let (_term, elaborated, info_map, targets) = parse_with_probes(code);
         let eval =
           Evaluator.start_yielding_evaluation(
@@ -171,24 +171,38 @@ in ^^probe(f(^^probe(f(1))))|},
           } else {
             switch (Evaluator.run_yielding_slice(~step_budget=5000, ev)) {
             | EvaluationCompleted(_) =>
-              fail("expected diverging fib(-1) to yield")
+              fail("expected diverging loop(0) to yield")
             | EvaluationYielded(ev') => run(slices - 1, ev')
             };
           };
-        let ev = run(80, eval);
+        let ev = run(16, eval);
         let outbox = Evaluator.drain_streaming_outbox(ev);
         switch (outbox.current) {
         | None => fail("expected current outbox state")
         | Some({ state, _ }) =>
           let probes = EvaluatorState.get_probes(state);
           check(bool, "probes recorded", true, !Id.Map.is_empty(probes));
-          Id.Map.iteri(probes, ~f=(~key as _, ~data as samples) =>
-            check(
-              bool,
-              "probe sample count capped at Sample.max_samples_per_probe",
-              true,
-              List.length(samples) <= Sample.max_samples_per_probe,
-            )
+          let max_seen = ref(0);
+          Id.Map.iteri(
+            probes,
+            ~f=(~key as _, ~data as samples) => {
+              let n = List.length(samples);
+              if (n > max_seen^) {
+                max_seen := n;
+              };
+              check(
+                bool,
+                "probe sample count capped at Sample.max_samples_per_probe",
+                true,
+                n <= Sample.max_samples_per_probe,
+              );
+            },
+          );
+          check(
+            int,
+            "diverging probe reaches Sample.max_samples_per_probe",
+            Sample.max_samples_per_probe,
+            max_seen^,
           );
         };
       },
