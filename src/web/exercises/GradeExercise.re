@@ -105,7 +105,9 @@ let grade_theorem = (spec: TheoremExercise.spec, persistent_state): report => {
     CachedStatics.init_from_term(~settings, ~is_dynamic_term=false, scratch);
   let redefinitions =
     Redefinitions.message(~prelude, ~scratch, info_map)
-    |> Option.value_map(~default="", ~f=message => message ++ "\n");
+    |> Option.value_map(~default="", ~f=message =>
+         Redefinitions.to_string(message) ++ "\n"
+       );
   {
     summary:
       sprintf(

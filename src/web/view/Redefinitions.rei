@@ -1,3 +1,9 @@
+/* A piece of a sentence */
+type part =
+  | Text(string)
+  /* A name, or `use` */
+  | Code(string);
+
 /* A theorem exercise is one program: the prelude, the learner's lemmas and the
    goal. If a lemma cell defines a name of the prelude again, the goal means
    something else.
@@ -12,4 +18,6 @@ let message:
     ~scratch: Language.Exp.t,
     Language.Statics.Map.t
   ) =>
-  option(string);
+  option(list(part));
+/* The same as text, code in backticks */
+let to_string: list(part) => string;

@@ -119,7 +119,7 @@ module Model = {
   ];
 
   /* That the lemmas change what the goal means */
-  let redefinitions = (model: t): option(string) => {
+  let redefinitions = (model: t): option(list(Redefinitions.part)) => {
     let { term: scratch, info_map, _ }: CachedStatics.t =
       model.cells.lemmas.editor.statics;
     Redefinitions.message(
@@ -581,7 +581,19 @@ module View = {
                |> List.map(~f=message =>
                     WebUtil.div_c(
                       "cell-error",
-                      [Virtual_dom.Vdom.Node.text(message)],
+                      List.map(
+                        message,
+                        ~f=
+                          fun
+                          | Redefinitions.Text(s) =>
+                            Virtual_dom.Vdom.Node.text(s)
+                          /* As a name in the label of a step */
+                          | Code(s) =>
+                            WebUtil.span_c(
+                              "substituted-var",
+                              [Virtual_dom.Vdom.Node.text(s)],
+                            ),
+                      ),
                     )
                   ),
           ]),

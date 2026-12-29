@@ -33,7 +33,8 @@ let message = (~prelude, lemmas) => {
       ~lemmas,
       ~theorem=AtOnce.exp("()"),
     );
-  Web.Redefinitions.message(~prelude, ~scratch, fst(statics(scratch)));
+  Web.Redefinitions.message(~prelude, ~scratch, fst(statics(scratch)))
+  |> Option.map(~f=Web.Redefinitions.to_string);
 };
 
 /* Enter a theorem just as Theorems.Update does, including the variables
@@ -174,6 +175,30 @@ let base_case = ((info, _, _) as proof) => {
    it names can be cited for it as if it was the only lemma. Both cells are general programs. The goal is
    the prelude's own result, so it reads the names of the prelude. */
 let goal_reads_the_prelude = {
+  /* The types declared at the top, and whether they have parameters */
+  let types = program =>
+    Web.EditorUtil.fold_cell(
+      ~modules=true,
+      ~f=
+        (e: Exp.t, _, later) =>
+          switch (e.term) {
+          | TyAlias({ term: Var(x), _ }, _, _) => [
+              (TyVar.written(x), false),
+              ...later,
+            ]
+          | TyAlias(tp, _, _) =>
+            (
+              TPat.head_name_of(tp)
+              |> Option.to_list
+              |> List.map(~f=x => (TyVar.written(x), true))
+            )
+            @ later
+          /* No other definition is a type's own. */
+          | _ => later
+          },
+      ~last=_ => [],
+      program,
+    );
   let gen = {
     open QCheck.Gen;
     let program = size =>
@@ -195,12 +220,12 @@ let goal_reads_the_prelude = {
         {|\1_0|},
       );
     let name = oneof_list(["x0", "x1", "x2", "x3", "f", "length"]);
-    let typ = oneof_list(["S", "R", "T0", "T1", "T2", "T3", "Option"]);
-    let extra =
+    let extra = typ =>
       oneof([
         map(Printf.sprintf("type V = %s"), typ),
         map(Printf.sprintf("type V = %s"), typ),
         map(Printf.sprintf("type %s = Bool"), typ),
+        map(Printf.sprintf("module %s = { type X = Int }"), typ),
         map(Printf.sprintf("type U = + %s(Bool)"), oneof_list(["A", "M"])),
         map(Printf.sprintf("let %s = 5"), name),
         map(Printf.sprintf("theorem %s = true"), name),
@@ -208,9 +233,9 @@ let goal_reads_the_prelude = {
         map(Printf.sprintf("module %s = { let n = 1 }"), typ),
         map(Printf.sprintf("use %s"), oneof_list(["Int", "Nat", "Float"])),
       ]);
-    let lemmas =
+    let lemmas = typ =>
       triple(
-        list_size(int_range(0, 2), extra),
+        list_size(int_range(0, 2), extra(typ)),
         oneof_weighted([
           (4, map(renamed, program(1))),
           (1, program(1)),
@@ -221,7 +246,16 @@ let goal_reads_the_prelude = {
       |> map(((extras, program, ())) =>
            String.concat(List.map(extras, ~f=d => d ++ " in\n")) ++ program
          );
-    pair(program(2), lemmas);
+    program(2)
+    >>= (
+      prelude => {
+        let declared = List.map(types(Programs.parse(prelude)), ~f=fst);
+        map(
+          lemmas => (prelude, lemmas),
+          lemmas(oneof_list(["Option", ...declared])),
+        );
+      }
+    );
   };
   let last = program =>
     Web.EditorUtil.fold_cell(
@@ -249,13 +283,14 @@ let goal_reads_the_prelude = {
   };
   let speaks = QuickAndSlow.aim(~minimum=200, "a name is defined again");
   let silent = QuickAndSlow.aim(~minimum=200, "no name is defined again");
+  let types_again = QuickAndSlow.aim(~minimum=100, "a type is defined again");
   let citing = QuickAndSlow.aim(~minimum=100, "a fact is cited");
   let again =
     QuickAndSlow.aim(~minimum=20, "the same constructors, declared again");
   QuickAndSlow.law(
     ~quick=2,
     ~count=1000,
-    ~aims=[speaks, silent, citing, again],
+    ~aims=[speaks, types_again, silent, citing, again],
     "the goal reads the instructor's definitions",
     QCheck.make(
       ~print=((prelude, lemmas)) => prelude ++ "\nlemmas:\n" ++ lemmas,
@@ -263,9 +298,34 @@ let goal_reads_the_prelude = {
     ),
     ((prelude, lemmas)) => {
       let program = Programs.parse(prelude);
-      let shown = last(program);
+      /* The goal reads every type of the prelude, and built-in names. */
+      let reads =
+        [
+          "length",
+          ...List.map(
+               [("Option", true), ...types(program)],
+               ~f=((x, has_parameter)) =>
+               Printf.sprintf(
+                 "fun (x : %s) -> x",
+                 has_parameter ? x ++ "(Int)" : x,
+               )
+             ),
+        ]
+        |> String.concat(~sep=", ");
+      let shown =
+        Exp.fresh(
+          Tuple([
+            Unlabeled(last(program)),
+            Unlabeled(AtOnce.exp("(" ++ reads ++ ")")),
+          ]),
+        );
       let prelude = with_last(program, AtOnce.exp("()"));
       let lemmas = Programs.parse(lemmas);
+      let has_type = ((x, _)) =>
+        List.Assoc.mem(types(program), x, ~equal=String.equal);
+      if (List.exists(types(lemmas), ~f=has_type)) {
+        QuickAndSlow.reach(types_again);
+      };
       let lemmas =
         with_last(
           lemmas,
@@ -579,7 +639,15 @@ k(false); h(true)|},
             let model = model(lemmas);
             let shows = selector =>
               Test_LineNumbers.renders(selector, shown(model));
-            check(bool, "line, " ++ lemmas, refused, shows(".cell-error"));
+            let texts = selector =>
+              Test_LineNumbers.select(selector, shown(model))
+              |> List.map(~f=Test_LineNumbers.H.inner_text);
+            check(
+              list(string),
+              "names in the line, " ++ lemmas,
+              refused ? ["rev"] : [],
+              texts(".cell-error .substituted-var"),
+            );
             check(bool, "proof, " ++ lemmas, !refused, shows(".theorems"));
             check(
               bool,

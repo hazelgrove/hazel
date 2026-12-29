@@ -53,6 +53,21 @@ let defined = (given: Ctx.t): list(string) =>
       | TheoremEntry(_) => None,
   );
 
+type part =
+  | Text(string)
+  | Code(string);
+
+let to_string = (parts: list(part)): string =>
+  String.concat(
+    List.map(
+      parts,
+      ~f=
+        fun
+        | Text(s) => s
+        | Code(s) => "`" ++ s ++ "`",
+    ),
+  );
+
 let message = (~prelude, ~scratch, info_map: Statics.Map.t) => {
   open OptUtil.Syntax;
   let at_the_end = program =>
@@ -71,7 +86,7 @@ let message = (~prelude, ~scratch, info_map: Statics.Map.t) => {
       ~f=List.mem(defined(given), ~equal=String.equal),
     );
   let quoted = names =>
-    String.concat(~sep=", ", List.map(names, ~f=x => "`" ++ x ++ "`"));
+    List.map(names, ~f=x => Code(x)) |> List.intersperse(~sep=Text(", "));
   let choose =
     fun
     | [_] => ". Choose another name."
@@ -84,25 +99,33 @@ let message = (~prelude, ~scratch, info_map: Statics.Map.t) => {
     (
       List.is_empty(ours)
         ? []
-        : ["This exercise already defines " ++ quoted(ours) ++ choose(ours)]
+        : [
+          [
+            Text("This exercise already defines "),
+            ...quoted(ours) @ [Text(choose(ours))],
+          ],
+        ]
     )
     @ (
       List.is_empty(built_in)
         ? []
         : [
           quoted(built_in)
-          ++ are(built_in)
-          ++ " already defined"
-          ++ choose(built_in),
+          @ [Text(are(built_in) ++ " already defined" ++ choose(built_in))],
         ]
     )
     @ (
       Poly.equal(given.use_mode, after.use_mode)
         ? []
         : [
-          "This `use` changes what the goal means. Put it inside a definition.",
+          [
+            Text("This "),
+            Code("use"),
+            Text(" changes what the goal means. Put it inside a definition."),
+          ],
         ]
     );
   List.is_empty(sentences)
-    ? None : Some(String.concat(~sep=" ", sentences));
+    ? None
+    : Some(List.concat(List.intersperse(sentences, ~sep=[Text(" ")])));
 };
