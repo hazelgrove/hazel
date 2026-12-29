@@ -101,11 +101,10 @@ type step_kind =
   | InvalidStep
   | VarLookup
   | Seq
-  /* In substitution mode these steps carry the names they substitute,
-     in pattern order. See stepper_justification. */
+  /* In substitution mode these steps carry the names they bind, in
+     pattern order. See stepper_justification. */
   | LetBind(list(string))
   | TheoremBind(list(string))
-  | RecordTheorem
   | WrapClosure
   | FixUnwrap(list(string))
   | FixClosure
@@ -183,7 +182,6 @@ let provenance_of_kind: step_kind => provenance =
   | CompleteFilter
   | BuiltinWrap
   | MarkIncomparable
-  | RecordTheorem
   | RemoveParens
   | RemoveExplicitNonlabel => Administrative({ may_delegate: false })
   | Ascription
@@ -218,7 +216,6 @@ let stays_in_place: step_kind => bool =
   | Seq
   | LetBind(_)
   | TheoremBind(_)
-  | RecordTheorem
   | WrapClosure
   | FixUnwrap(_)
   | FixClosure
@@ -716,13 +713,14 @@ module Transition = (EV: EV_MODE) => {
         });
       };
 
-    | Theorem({ term: Var(n), _ }, e, d1) =>
+    | Theorem({ term: Var(n), _ } as name, e, d1) =>
       let. _ = otherwise(env, d);
       let e' = Substitution.in_exp(env, e);
-      /* A theorem is a judgment, not a value, so its name binds nothing
-         in `env`. The statement is recorded as a side effect. */
+      /* A theorem is a judgment, not a value, so its name binds no variable.
+         Later goals cite the statement as it is here. */
+      let env' = Environment.extend_fact(env, (Hyp.rep_id(name), e'));
       Step({
-        expr: subst_env(env, d1),
+        expr: subst_env(env', d1),
         side_effects: [RecordTheorem(DHExp.rep_id(d), n, env, e')],
         kind: TheoremBind([n]),
         is_value: false,
@@ -1701,7 +1699,6 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | WrapClosure
   | FixClosure
   | MarkIncomparable
-  | RecordTheorem
   | RemoveParens
   | RemoveExplicitNonlabel => true;
 
@@ -1736,7 +1733,6 @@ let stepper_justification: step_kind => justification =
   fun
   | LetBind(xs) => naming("substitution", " for ", xs)
   | TheoremBind(xs) => naming("theorem", " ", xs)
-  | RecordTheorem => plain("record theorem")
   | Seq => plain("sequence")
   | FixUnwrap(xs) => naming("unroll fixpoint", ", substituting ", xs)
   | UpdateTest => plain("update test")

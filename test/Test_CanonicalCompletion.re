@@ -2131,9 +2131,9 @@ let joint_tests = [
 ];
 
 /* === Clippable-sort guard ===
- * clip_position clips only Pat/TPat/Typ slots; the justification is
- * statistical: an Exp frontier is vacuous (nearly every label has an
- * Exp mold) while Pat/TPat/Typ frontiers are real signal, and Rul
+ * clip_position clips only Pat/TPat/Typ/MPat/Hyp slots; the justification
+ * is statistical: an Exp frontier is vacuous (nearly every label has an
+ * Exp mold) while the others' frontiers are real signal, and Rul
  * defers to the case-wrap machinery. This pins the form-table
  * coverage those decisions rest on — if the table drifts, re-decide
  * clippable_sort rather than repinning blindly. */
@@ -2151,7 +2151,7 @@ let clippable_guard_tests = {
        )
     |> List.length;
   let table =
-    [Sort.Exp, Sort.Pat, Sort.Typ, Sort.TPat, Sort.Rul]
+    [Sort.Exp, Pat, Typ, TPat, Rul, MPat, Hyp]
     |> List.map(~f=s =>
          Printf.sprintf("%s %d/%d", Sort.to_string(s), covered(s), n)
        )
@@ -2182,10 +2182,10 @@ let clippable_guard_tests = {
       "clippable = the meaningfully partial sorts", `Quick, () =>
       Alcotest.(check(list(bool)))(
         "clippable",
-        [false, true, true, true, false],
+        [false, true, true, true, false, true, true],
         List.map(
           ~f=CanonicalCompletion.clippable_sort,
-          [Sort.Exp, Sort.Pat, Sort.Typ, Sort.TPat, Sort.Rul],
+          [Sort.Exp, Pat, Typ, TPat, Rul, MPat, Hyp],
         ),
       )
     ),

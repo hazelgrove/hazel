@@ -18,23 +18,16 @@ let reverse_reverse = () => {
   |> Option.value_exn(~message="Reverse! Reverse! is missing");
 };
 
-/* Enter the instructor's theorem just as Theorems.Update does, including
-   the variables bound by forall. A learner can also write a rev_rev. */
-let enter = ((prelude, theorem), source) => {
-  let (_, whole) =
-    Web.TheoremExerciseMode.stitch(
-      ~prelude,
-      ~lemmas=AtOnce.exp(source),
-      ~theorem,
-    );
+/* Enter a theorem just as Theorems.Update does, including the variables
+   bound by forall. */
+let enter_goal = (whole, source, ~is_goal) => {
   let (info, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), whole);
   check(int, source, 0, Id.Map.count(info, ~f=Info.is_error));
   let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
-  let id = Exp.rep_id(theorem);
-  let (_, _, env, goal) =
-    List.find_exn(EvaluatorState.get_theorems(state), ~f=((i, _, _, _)) =>
-      Id.equal(i, id)
+  let (id, _, env, goal) =
+    List.find_exn(EvaluatorState.get_theorems(state), ~f=((id, name, _, _)) =>
+      is_goal(id, name)
     );
   let rule =
     ProofRule.exp_to_rule(Substitution.in_exp(Environment.empty, goal));
@@ -48,6 +41,19 @@ let enter = ((prelude, theorem), source) => {
   );
 };
 
+/* A learner can also write a rev_rev. */
+let enter = ((prelude, theorem), source) => {
+  let (_, whole) =
+    Web.TheoremExerciseMode.stitch(
+      ~prelude,
+      ~lemmas=AtOnce.exp(source),
+      ~theorem,
+    );
+  enter_goal(whole, source, ~is_goal=(id, _) =>
+    Id.equal(id, Exp.rep_id(theorem))
+  );
+};
+
 let step = ((_, sem, goal), kind) =>
   StepperBase.Stepper.calculate(
     ~settings=NewValue(CoreSettings.on),
@@ -57,7 +63,7 @@ let step = ((_, sem, goal), kind) =>
     mk_test_step(~step_kind=kind, ()),
   );
 
-let rewrite = ((info, sem, _) as proof, name, at) => {
+let offers = ((info, sem, _), name, at) => {
   let box =
     Web.AxiomsBox.Update.calculate(
       ~info_map=NewValue(info),
@@ -65,18 +71,26 @@ let rewrite = ((info, sem, _) as proof, name, at) => {
       ~selected_exp=NewValue(Some(at)),
       Web.AxiomsBox.Model.init,
     );
-  let offered = Calc.get_saved([], box.filtered_rewrites);
-  check(
-    bool,
-    "offered " ++ name,
-    true,
-    List.exists(offered, ~f=(a: Web.AssumptionBox.Model.t) =>
-      String.equal(a.ctx_entry.name, name)
-    ),
-  );
-  let (_, result, _) =
+  Calc.get_saved([], box.filtered_rewrites)
+  |> List.exists(~f=(a: Web.AssumptionBox.Model.t) =>
+       String.equal(a.ctx_entry.name, name)
+     );
+};
+
+/* The goal after the step, if that can be made */
+let replay = (proof, name, at) => {
+  let (model, result, _) =
     step(proof, StepKindHelpers.mk_axiom_step(~name, ~equality=name, at));
-  Calc.get_value(result);
+  switch (model.step_kind) {
+  | AxiomStep(_) => Some(Calc.get_value(result))
+  /* A step that fails is one still to be chosen. */
+  | _ => None
+  };
+};
+
+let rewrite = (proof, name, at) => {
+  check(bool, "offered " ++ name, true, offers(proof, name, at));
+  replay(proof, name, at) |> Option.value_exn(~message=name);
 };
 
 let lhs = e => fst(Test_ProofCtx.sides(e));
@@ -164,6 +178,64 @@ let tests = (
         let proof = enter(reverse_reverse(), lemmas);
         unfold(proof);
         base_case(proof);
+      },
+    ),
+    test_case(
+      "a fact is cited with the types it was applied to",
+      `Quick,
+      () => {
+        let after = (source, ~at) => {
+          let (_, _, goal) as proof =
+            enter_goal(AtOnce.exp(source), source, ~is_goal=(_, name) =>
+              String.equal(name, "g")
+            );
+          let result = replay(proof, "t", at(goal));
+          check(
+            bool,
+            "offered in " ++ source,
+            Option.is_some(result),
+            offers(proof, "t", at(goal)),
+          );
+          Option.map(result, ~f=QCheck_Util.show_core_exp);
+        };
+        check(
+          option(string),
+          "t is of Int",
+          Some("true == true"),
+          after(
+            {|(typfun a ->
+  theorem t = (None@<a> == None@<a>) == true in
+  theorem g = (None@<Int> == None@<Int>) == true in
+  ())@<Int>|},
+            ~at=lhs,
+          ),
+        );
+        check(
+          option(string),
+          "nor is a Bool one of its values",
+          None,
+          after(
+            {|(typfun a ->
+  theorem t = forall (x : a) -> x == (fun (z : a) -> z)(x) in
+  theorem g = true == false in
+  ())@<Int>|},
+            ~at=lhs,
+          ),
+        );
+        /* Each call has its own statement, and the last goal is of the first. */
+        check(
+          option(string),
+          "a call's own t",
+          Some("true == true"),
+          after(
+            {|let f = typfun a -> theorem t = (None@<a> == None@<a>) == true in
+  fun (u : Bool) -> if u then (theorem g = (None@<Int> == None@<Int>) == true in ()) else () in
+let h = f@<Int> in
+let k = f@<Bool> in
+k(false); h(true)|},
+            ~at=lhs,
+          ),
+        );
       },
     ),
     test_case("only the instructor can set the goal", `Quick, () =>
