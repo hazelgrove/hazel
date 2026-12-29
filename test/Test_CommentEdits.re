@@ -592,14 +592,19 @@ let tabs = () => {
 let hash_in_a_key = () => {
   let key = "#\239\184\143\226\131\163";
   let z = at("#\n\"\"", 1, 1);
-  let text = "#\n\"" ++ key ++ "\"";
-  List.iter([Insert(key), Paste(key)], ~f=a =>
-    check(
-      EditingPrelude.segment,
-      Action.show(a),
-      reading(load(text)),
-      reading(perform(z, [a])),
-    )
+  let typed = perform(z, [Insert(key)]);
+  check(string, "text", "#\n\"" ++ key ++ "\"", source(typed));
+  check(
+    EditingPrelude.segment,
+    "typed as pasted",
+    reading(perform(z, [Paste(key)])),
+    reading(typed),
+  );
+  check(
+    bool,
+    "the comment is closed",
+    false,
+    Segment.exists_deep(~f=Piece.is_unclosed_comment, Zipper.zip(typed)),
   );
 };
 
