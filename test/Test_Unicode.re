@@ -361,7 +361,7 @@ let operator_tests = [
           is_name(true, "x" ++ mark ++ "y");
           is_name(false, mark);
           is_name(false, mark ++ "x");
-          is_name(false, "$" ++ mark);
+          check(bool, mark, false, Token.is_var("$" ++ mark));
           check(bool, mark, false, Token.is_livelit("^" ++ mark));
         },
       [
