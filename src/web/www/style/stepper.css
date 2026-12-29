@@ -269,7 +269,7 @@
   color: var(--cell-result-text);
 }
 
-.stepper-justification .substituted-var {
+.substituted-var {
   font-family: var(--code-font);
   color: var(--code-text);
 }
