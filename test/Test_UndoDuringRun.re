@@ -17,7 +17,7 @@ let history = (page: page): History.Model.t => page.model.model.current;
 exception Crashed(string);
 
 /* One action, update and calculate, as Main applies it. */
-let apply_one = (page: page, action: Page.Update.t) => {
+let apply_one = (~after_update=_ => (), page: page, action: Page.Update.t) => {
   let schedule_action = Queue.enqueue(page.scheduled);
   let updated =
     CrashHandling.Update.update(
@@ -27,6 +27,10 @@ let apply_one = (page: page, action: Page.Update.t) => {
       action,
       page.model,
     );
+  after_update({
+    ...page,
+    model: updated.model,
+  });
   page.model =
     CrashHandling.Update.calculate(
       ~schedule_action,
@@ -375,7 +379,7 @@ let ends_with_its_own_result = ((program, steps)) => {
   with_page((page, ~run as _, ~finish) => {
     let seen = ref([]);
     let apply_next = () =>
-      Option.iter(Queue.dequeue(page.scheduled), ~f=apply_one(page));
+      Option.iter(Queue.dequeue(page.scheduled), ~f=a => apply_one(page, a));
     /* An answer can have a cell ask again: see that all is said. */
     let rec finish_all = () => {
       finish();
