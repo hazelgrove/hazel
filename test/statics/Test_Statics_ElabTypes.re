@@ -2377,6 +2377,24 @@ let tests = (
     labels_of_the_type_only,
     members_left_out,
     Alcotest.test_case(
+      "a type argument binds its own sibling references", `Quick, () =>
+      List.iter(
+        [
+          "type T; ?",
+          "type T; let x:T",
+          "type T=Int; let x:T",
+          "type T; type V={?}",
+        ],
+        ~f=members => {
+          let src =
+            "type S={type T;let v:T} in let f:poly a -> Int -> S=fun _ -> {type T=Bool;let v=true} in f@<{"
+            ++ members
+            ++ "}>(1).v";
+          Alcotest.(check(bool))(src, true, holds(src));
+        },
+      )
+    ),
+    Alcotest.test_case(
       "a module exports its owner and value together", `Quick, () =>
       List.iter(
         [

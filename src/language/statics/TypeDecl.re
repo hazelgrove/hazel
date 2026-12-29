@@ -420,7 +420,9 @@ and sig_item_scopes_in =
             )
           | (Member(_), Some(_)) => Item(Sig.map_typ(refer, read))
           | (Incomplete, _) =>
-            Item(close_hole(~own, ctx, Sig.map_typ(refer, read)))
+            /* Inputs captured by a hole can themselves be preceding
+               abstract members. Close those names with the rest. */
+            Item(Sig.map_typ(refer, close_hole(~own, ctx, read)))
           };
         let ctx_after =
           Option.is_some(declares) ? Typ.bind_sig_item(ctx, read) : ctx;

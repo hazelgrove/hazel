@@ -4307,6 +4307,27 @@ type entries =
   /* Not at all, and no more is one from a type variable. */
   | Kept;
 
+/* A sibling used in the path still needs its owner. A sibling
+   bound inside a type argument, as in f@<{ type T; let x:T }>,
+   is already closed by that signature. */
+let needs_owner = ty => {
+  let found = ref(false);
+  if (has_member_ref(ty)) {
+    ignore(
+      map_refs_out(
+        ~after=(_, t) => t,
+        ~f=
+          (~out as _, _, t) => {
+            found := true;
+            t;
+          },
+        ty,
+      ),
+    );
+  };
+  found^;
+};
+
 /* What the entries of a type are taken from, once it is reduced with its entries
    [Kept]. */
 type operand =
@@ -4335,7 +4356,7 @@ let rec operand_of = (within: list(opened), ctx: Ctx.t, ty: t): operand => {
   | TypeMember(_) => Variable(None)
   /* A maker bound by the signature has no value binding until
      selection supplies an owner. Keep the relative call intact. */
-  | Path(Call(_) | Instantiate(_) | Narrow(_)) when has_member_ref(head) =>
+  | Path(Call(_) | Instantiate(_) | Narrow(_)) when needs_owner(head) =>
     Variable(None)
   /* The function in this.M.F(Int) may be bound by the signature too.
      A projection from its result must wait until the owner is known. */

@@ -1957,6 +1957,36 @@ let tests = (
       ~require_complete=true,
       {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { let (k, m)=(A.v,A) }) in p.m.rd(p.k)|},
     ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type F(a); let mk : a -> F(a) } in module A : { module I : S } = { module I = { type F(a) = a; let mk(x) = x } } in A.I.mk@<Int>(5)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|module O : { module Inner : { type T(a); let mk : a -> T(a) } } =   { module Inner = { type T(a) = [a]; let mk = fun x -> [x] } } in O.Inner.mk@<Int>(1)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type C = { type T; let v : T } in module A : C = { type T = Int; let v = 1 } in module O : { module Inner : C; let mk : a -> Inner.T -> (a, Inner.T) } =   { module Inner = A; let mk = fun x -> fun t -> (x, t) } in O.mk@<String>("hi")(O.Inner.v)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type C = { type T; let v : T } in module A : C = { type T = Int; let v = 1 } in module O : { module Inner : C; let mk : a -> Inner.T -> (a, Inner.T) } =   { module Inner : C = A; let mk = fun x -> fun t -> (x, t) } in O.mk@<String>("hi")(O.Inner.v)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|module O : { module Inner : { type T; let v : T }; let c : + A(Inner.T) + B } = { module Inner = { type T = Int; let v = 1 }; let c = A(Inner.v) } in O.c|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|module O:{module I:{type T;let v:T};module J:{type U;let mk:a -> (a,I.T)}}={module I={type T=Int;let v=0};module J={type U=Bool;let mk(x)=(x,I.v)}} in O.J.mk@<String>("w")|},
+    ),
     holds_of(~require_complete=true, "theorem x = use Int in true in 0"),
     holds_of("theorem x = type x = { ? } in () in []"),
     /* A constructor keeps its sum after its declaration leaves scope,
