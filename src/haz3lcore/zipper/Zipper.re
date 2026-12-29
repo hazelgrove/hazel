@@ -316,22 +316,25 @@ let clear_unparsed_buffer = (z: t) =>
   | Normal => z
   };
 
+/* Put a segment on one side of the caret. An inner offset belongs
+   to the token on the right. Inserting on the left (e.g. expanding
+   a livelit before a comment) does not select the inserted pieces. */
+let put_segment = (~reassemble=true, side, seg, z: t): t => {
+  let relatives = Relatives.prepend(side, seg, z.relatives);
+  {
+    ...z,
+    selection: Selection.empty,
+    relatives: reassemble ? Relatives.reassemble(relatives) : relatives,
+  };
+};
+
 let unselect = (~erase_buffer=false, z: t): t => {
   /* NOTE(andrew): Erase buffer flag only applies to unparsed buffer,
    * that is, the buffer style that just contains a single flat token.
    * Erasing a buffer that contains arbitrary tiles would be more complex
    * as we can't just empty the selection without regrouting */
   let z = erase_buffer ? clear_unparsed_buffer(z) : z;
-  let relatives =
-    z.relatives
-    |> Relatives.prepend(z.selection.focus, z.selection.content)
-    |> Relatives.reassemble;
-  let selection = Selection.empty;
-  {
-    ...z,
-    selection,
-    relatives,
-  };
+  put_segment(z.selection.focus, z.selection.content, z);
 };
 
 /* What Form.Expansion.typed asks about the place of the caret: the same as
@@ -933,17 +936,18 @@ let find_missing_shard = (tok: Token.t, z: t): option(Tile.t) => {
 };
 
 /* Put `seg` where the caret is, or in place of what is selected. */
-let insert_segment = (z: t, seg: Segment.t): t =>
-  z |> replace_selection(Right, seg) |> directional_unselect(Right);
+let insert_segment = (z: t, seg: Segment.t): t => put_segment(Left, seg, z);
 
 /* Put `seg` in place of what is selected, with the caret on its `d` side. */
 let replace_selected = (d: Direction.t, seg: Segment.t, z: t): t =>
-  {
-    ...z,
-    caret: Outer,
-  }
-  |> replace_selection(d, seg)
-  |> directional_unselect(d);
+  put_segment(
+    Direction.toggle(d),
+    seg,
+    {
+      ...z,
+      caret: Outer,
+    },
+  );
 
 /* Put `seg` in place of what is selected, selected too. */
 let replace_and_select = (d: Direction.t, seg: Segment.t, z: t): t => {
@@ -958,40 +962,13 @@ let adj_pos = (d: Direction.t, z: t): t =>
   | Right => OptUtil.replace(move(Left), z)
   };
 
-/* Unselect with the caret Outer: directional_unselect would step an Inner
- * caret one piece right, and the caller's adj_pos(Right) already does that,
- * leaving Inner(n) indexing the wrong token. */
-let put_down_core = (seg: Segment.t, z: t): t => {
-  ...
-    insert_segment(
-      {
-        ...z,
-        caret: Outer,
-      },
-      seg,
-    ),
-  caret: z.caret,
-};
-
-/* Like put_down_core but skips Relatives.reassemble.
- * Used for Inner-caret edits where the replaced token would
- * otherwise be absorbed back into an ancestor tile during
- * reassembly, leaving the caret pointing at the wrong piece.
- * Settle does so once the caret can stand outside. */
-let put_down_no_reassemble = (seg: Segment.t, z: t): t => {
-  let z = z |> replace_selection(Right, seg);
-  let relatives =
-    z.relatives |> Relatives.prepend(z.selection.focus, z.selection.content);
-  let selection = Selection.empty;
-  {
-    ...z,
-    selection,
-    relatives,
-  };
-};
+/* An inner-caret edit must not absorb the replaced token back into
+   an ancestor while it is still being edited. Settle reassembles it. */
+let put_down_no_reassemble = (seg: Segment.t, z: t): t =>
+  put_segment(~reassemble=false, Right, seg, z);
 
 let put_down_seg = (d: Direction.t, seg: Segment.t, z: t): t =>
-  z |> put_down_core(seg) |> adj_pos(d);
+  insert_segment(z, seg) |> adj_pos(d);
 
 let can_put_down = z =>
   switch (local_missing_shards(z)) {
