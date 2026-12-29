@@ -3966,6 +3966,26 @@ let tests = (
       ]),
     ),
     line(
+      "a repeated annotated binding exports the last type",
+      "module M = { let (x: Int, x: Bool) = (1, true) } in M.x + 1",
+      Errors([
+        "M.x: Expecting type Int but got inconsistent type Bool",
+        "x: Duplicate variable",
+      ]),
+    ),
+    Alcotest.test_case(
+      "both bindings are marked and the last value is exported",
+      `Quick,
+      () => {
+        let program = "module M = { let (x: Int, x: Bool) = (1, true) } in M.x";
+        Alcotest.(check(list(string)))(
+          program,
+          ["true", "x: DuplicateVar", "x: DuplicateVar"],
+          value_and_errors(program),
+        );
+      },
+    ),
+    line(
       "a module at an unlabeled pair type",
       "let m : (Int, Bool) = { let x = 1 } in m",
       Errors([
