@@ -3782,6 +3782,7 @@ and uexp_to_info_map_core =
         go_pat(
           ~is_synswitch=false,
           ~is_param=true,
+          ~from_call=true,
           ~co_ctx=e.co_ctx,
           ~ana=mode_pat,
           p,
@@ -5433,6 +5434,10 @@ and upat_to_info_map =
       /* Whether ana is only what the value matched is of, which the value took
          from the pattern itself where it could. */
       ~is_of_value: bool=false,
+      /* At a parameter the call casts the argument to the type the
+         pattern gives it. Inside an ascription or a constructor we
+         instead match a value of the type given there. */
+      ~from_call: bool=false,
       /* At the head of C(p), the type to use for constructor lookup. */
       ~ap_head=Unapplied,
       /* Whether ana says more than is known of the value, by what is written
@@ -5582,6 +5587,7 @@ and upat_to_info_map =
         ~ana=ana,
         ~under_ascription=false,
         ~is_of_value=is_of_value,
+        ~from_call=from_call,
         ~ap_head=Unapplied,
         ~cast_variables=cast_variables,
         ~not_a_name=false,
@@ -5599,6 +5605,7 @@ and upat_to_info_map =
       ~ana,
       ~under_ascription,
       ~is_of_value,
+      ~from_call,
       ~ap_head,
       ~cast_variables,
       ~at_binder,
@@ -6423,7 +6430,8 @@ and upat_to_info_map =
              ~f=ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana),
            )
         |> Option.is_none;
-      let (arg, arg_elab, m) = go(~ctx, ~ana=ty_in, ~cast_variables, arg, m);
+      let (arg, arg_elab, m) =
+        go(~ctx, ~ana=ty_in, ~cast_variables, ~from_call=false, arg, m);
       /* Parentheses and projectors pass through the head's coverage hole,
          even though the mark belongs only to the constructor inside. */
       let constraint_ =
@@ -6473,6 +6481,7 @@ and upat_to_info_map =
           ~ctx,
           ~under_ascription=true,
           ~is_of_value=false,
+          ~from_call=false,
           /* The value is cast here. */
           ~cast_variables=false,
           ~not_a_name,
@@ -6489,7 +6498,11 @@ and upat_to_info_map =
           : (false, m);
       add(
         ~typ_co_ctx=CoCtx.union([ann_info.co_ctx, p.typ_co_ctx]),
-        ~elab_term=Asc(p_elab, embedded_typ(ctx, ann_ty)) |> rewrap,
+        ~elab_term={
+          let p = Asc(p_elab, embedded_typ(ctx, ann_ty)) |> rewrap;
+          from_call || not_a_name
+            ? p : guard_pattern(ctx, ~ana=ann_ty, p, ana);
+        },
         ~rule_ty=ann_ty,
         ~marks=[],
         ~mark_mismatch=!marked_in_type,
@@ -8683,6 +8696,7 @@ let upat_to_info_map =
     ~only_type=false,
     ~under_ascription=false,
     ~is_of_value=false,
+    ~from_call=false,
     ~ap_head=Unapplied,
     ~cast_variables=false,
     ~at_binder=[],
