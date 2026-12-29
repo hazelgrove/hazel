@@ -1559,21 +1559,17 @@ and uexp_to_info_map_core =
         m,
       );
     | DynamicErrorHole(e, err) =>
-      let (e, e_elab, m) = go(~ana, e, m);
-      /* Attach the error mark to the inner expression's info entry:
-         printing strips the DynamicErrorHole wrapper, so only inner ids
-         appear in the rendered syntax and can carry the error
-         decoration. */
-      let e = {
-        ...e,
-        marks: [Mark.DynamicError(err), ...e.marks],
-      };
-      let m = add_info(IdTagged.ids(e.user_term), InfoExp(e), m);
+      let operation = e;
+      let (e, e_elab, m) = go(~ana, operation, m);
+      let m = append_mark_exp(m, operation, [DynamicError(err)]);
       add(
         ~elab_term=DynamicErrorHole(e_elab, err) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
         ~syn_ty=e.syn_ty,
-        ~marks=e.marks,
+        /* What is inside is marked. The hole itself is not shown, so a mark
+           on it would be drawn on what is around it. */
+        ~mark_mismatch=false,
+        ~marks=[],
         ~co_ctx=e.co_ctx,
         ~probe_targets=e.probe_targets,
         m,

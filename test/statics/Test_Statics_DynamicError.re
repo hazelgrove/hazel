@@ -37,10 +37,8 @@ let test_no_mark_without_error_hole = () => {
     "plain expression carries no DynamicError mark",
     true,
     !
-      Id.Map.exists(
-        map,
-        ~f=(info: Info.t) =>
-          List.exists(~f=is_dynamic_error, Info.marks_of(info))
+      Id.Map.exists(map, ~f=(info: Info.t) =>
+        List.exists(~f=is_dynamic_error, Info.marks_of(info))
       ),
   );
 };

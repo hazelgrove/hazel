@@ -248,7 +248,7 @@ let convert =
   | (String, Bool) =>
     switch (bool_of_string_opt(v)) {
     | Some(b) => Ok(b)
-    | None => Error(InvalidOperationError.InvalidOfString)
+    | None => Error(InvalidOperationError.InvalidBoolOfString)
     }
   };
 };

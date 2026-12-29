@@ -275,7 +275,11 @@ let tests = (
             msg,
             true,
             switch (DHExp.term_of(parse_and_evaluate(s))) {
-            | BinOp(Poly(Equals), _, _) => true
+            | DynamicErrorHole(
+                { term: BinOp(Poly(Equals), _, _), _ },
+                Incomparable,
+              ) =>
+              true
             /* Anything else means `==` was decided (a Bool) or the term
                evaluated to some other form, neither of which is stuck. */
             | _ => false
