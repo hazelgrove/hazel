@@ -175,7 +175,20 @@ let rec of_example = (p: Pat.t): C.t =>
   | Ap({ term: Constructor(c, _), _ }, arg) =>
     Ap(c, Some(of_example(arg)))
   | Tuple(ps) =>
-    Tuple(List.map(ps, ~f=p => of_example(TupleEntry.value(p))))
+    /* by their labels, where all have one */
+    let ps =
+      List.for_all(ps, ~f=p =>
+        Option.is_some(TupleEntry.known_label_name(p))
+      )
+        ? List.sort(ps, ~compare=(p, q) =>
+            Option.compare(
+              String.compare,
+              TupleEntry.known_label_name(p),
+              TupleEntry.known_label_name(q),
+            )
+          )
+        : ps;
+    Tuple(List.map(ps, ~f=p => of_example(TupleEntry.value(p))));
   | Cons(hd, tl) => C.cons(of_example(hd), of_example(tl))
   | ListLit(ps) =>
     List.fold_right(ps, ~init=C.nil, ~f=(p, tl) =>
@@ -1447,17 +1460,19 @@ module Said = {
     | (Leaf(_) | Nil | Cons(_) | Tuple(_) | Ctr(_), _) => false
     };
 
-  /* Whether [p] matches every value that the example [e] stands for */
-  let rec covers = (p: pat, e: Pat.t): bool =>
+  /* Whether [p] matches some value that the example [e] stands for */
+  let rec can_match = (p: pat, e: Pat.t): bool =>
     switch (p, e.term) {
     | (Silent(_), _)
+    | (_, Wild)
     | (Leaf("Bool", "(_ : Bool)"), Atom(Bool(_)))
     | (Nil, ListLit([])) => true
     | (Leaf(_, text), Atom(Int(n))) =>
       String.equal(text, Bigint.to_string(n))
     | (Leaf(_, text), Atom(Bool(b))) =>
       String.equal(text, Bool.to_string(b))
-    | (Cons(hd, tl), Cons(hd', tl')) => covers(hd, hd') && covers(tl, tl')
+    | (Cons(hd, tl), Cons(hd', tl')) =>
+      can_match(hd, hd') && can_match(tl, tl')
     | (Tuple(ps), Tuple(es)) =>
       List.length(ps) == List.length(es)
       && List.for_alli(ps, ~f=(i, (label, p)) =>
@@ -1468,12 +1483,12 @@ module Said = {
                    TupleEntry.known_label_name(e) == label
                  )
            )
-           |> Option.exists(~f=e => covers(p, TupleEntry.value(e)))
+           |> Option.exists(~f=e => can_match(p, TupleEntry.value(e)))
          )
     | (Ctr(_, c, None), Constructor(d, _)) => String.equal(c, d)
     | (Ctr(_, c, Some(p)), Ap({ term: Constructor(d, _), _ }, e)) =>
-      String.equal(c, d) && covers(p, e)
-    /* An example of any other form is of other values, or of more. */
+      String.equal(c, d) && can_match(p, e)
+    /* An example of any other form is of other values. */
     | (Leaf(_) | Nil | Cons(_) | Tuple(_) | Ctr(_), _) => false
     };
 
@@ -1640,10 +1655,28 @@ module Said = {
   let later = QuickAndSlow.aim(~minimum=10, "of what a later arm says");
   let none = QuickAndSlow.aim("of no arm's type");
 
-  /* The example of a missing case is one, as no arm matches all of it. Where arms
-     contradict each other it is that of the same case at what the first of them
-     says, or the second if that is complete, and so on. An arm that does not fit
-     there is ascribed what they all say, so that it matches nothing there. */
+  /* No arm matches the example of a missing case, whatever stands for a `_` in
+     it. Where arms contradict each other it is that of the same case at what the
+     first of them says, or the second if that is complete, and so on. An arm that
+     does not fit there is ascribed what they all say, so that it matches nothing
+     there. If all are complete, `_` stands for what is of none of the types. */
+  let contradicts = ps => {
+    let found = ref(false);
+    ignore(said(~contradiction=() => found := true, ps));
+    found^;
+  };
+  let same_example = (a: Any.t, b: Any.t) =>
+    switch (a, b) {
+    | (Pat(a), Pat(b)) => same(of_example(a), of_example(b))
+    /* Only a pattern is an example of a case. */
+    | _ => false
+    };
+  let is_matched_by_none = (ps, shown) =>
+    switch (List.find(ps, ~f=can_match(_, shown))) {
+    | None => true
+    | Some(arm) =>
+      QCheck.Test.fail_reportf("%s matches %s", print(arm), Pat.show(shown))
+    };
   let example_law =
     QuickAndSlow.law(
       ~quick=30,
@@ -1657,6 +1690,8 @@ module Said = {
       ),
       ps =>
       switch (missing_case(on_unknown(ps))) {
+      /* An arm that contradicts itself, `[1, true]`, is marked for that. */
+      | _ when List.exists(ps, ~f=p => contradicts([p])) => true
       | None => true
       | Some(Pat(shown)) =>
         let all = said(ps);
@@ -1674,25 +1709,23 @@ module Said = {
         let expected =
           List.mapi(ps, ~f=(i, arm) => (i, arm))
           |> List.find_map(~f=((i, arm)) => at_arm(i, arm));
-        switch (List.find(ps, ~f=covers(_, shown)), expected) {
-        | (Some(arm), _) =>
-          QCheck.Test.fail_reportf(
-            "%s matches %s",
-            print(arm),
-            Pat.show(shown),
-          )
-        | (None, None) =>
+        switch (expected) {
+        | None when contradicts(ps) =>
           QuickAndSlow.reach(none);
           true;
-        | (None, Some((i, example))) =>
+        | None => is_matched_by_none(ps, shown)
+        | Some((i, example)) =>
           QuickAndSlow.reach(i == 0 ? first : later);
-          Any.fast_equal(example, Pat(shown))
-          || QCheck.Test.fail_reportf(
-               "arm %d gives %s, but shown is %s",
-               i,
-               Any.show(example),
-               Pat.show(shown),
-             );
+          is_matched_by_none(ps, shown)
+          && (
+            same_example(example, Pat(shown))
+            || QCheck.Test.fail_reportf(
+                 "arm %d gives %s, but shown is %s",
+                 i,
+                 Any.show(example),
+                 Pat.show(shown),
+               )
+          );
         };
       /* Only a pattern is an example of a case. */
       | Some(_) => false

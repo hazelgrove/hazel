@@ -2575,7 +2575,7 @@ let tests = (
             )
           };
         };
-        let plain_msg = render_unmatched("(fun 3 : ? -> 3)(2)");
+        let plain_msg = render_unmatched("(fun ((a, b) : ?) -> 3)(2)");
         check(
           bool,
           "plain dynamic unmatched message: " ++ plain_msg,
@@ -2587,7 +2587,9 @@ let tests = (
           && String.is_substring(plain_msg, ~substring="2"),
         );
         let ctr_msg =
-          render_unmatched("type T = + C(?) in case C(2) | C(1) => 0 end");
+          render_unmatched(
+            "type T = + C(?) in case C(2) | C(true) => 0 | C(false) => 1 end",
+          );
         check(
           bool,
           "constructor dynamic unmatched message: " ++ ctr_msg,

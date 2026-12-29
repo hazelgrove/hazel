@@ -32,8 +32,7 @@ let meant: list(meant) = [
   },
   {
     slide: "b2t2/errors-using-tables-brownjellybeans.hz",
-    /* one is that its `option_get` has no case for None */
-    count: 2,
+    count: 1,
     part: None,
   },
   {

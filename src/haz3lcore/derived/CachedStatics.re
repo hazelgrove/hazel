@@ -254,7 +254,8 @@ let mark_dynamic_errors = (term, info_map) => {
     List.fold(es, ~init=m, ~f=(m, e) => visit(m, TupleEntry.value(e)))
   /* A case that coverage could not refute can miss the value actually
      shown. For instance C(2) still has type + C(?) in the result of
-     matching it against C(1). Report the existing missing-case error
+     matching it against C(true) and C(false), which are all that they say
+     there is. Report the existing missing-case error
      with the value that failed, leaving source coverage alone. */
   and check = (m, site: Exp.t, patterns, value) => {
     /* A partial application can be a value and have a supplied argument

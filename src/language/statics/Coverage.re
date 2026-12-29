@@ -1084,13 +1084,36 @@ module CheckMatrix: CheckMatrix = {
             || List.mem(submatrix_redundant_rows, idx, ~equal=Int.equal)
           );
 
+        /* An example of the type where rows have only constructors of others.
+           Without rows any value will do. */
+        let unseen_without_ctrs =
+          switch (all_ctrs) {
+          | _ when Ctr.Map.is_empty(foreign_ctrs) =>
+            UnseenPatternList.wilds(col_tys)
+          | Finite(map) =>
+            let (ctr, _) = Ctr.Map.min_elt_exn(map);
+            UnseenPatternList.(
+              cons_ctr(ctr, first_col_ty, all_ctrs, wilds(col_tys_of(ctr)))
+            );
+          | Infinite =>
+            UnseenPatternList.(
+              cons_from_type(
+                seen_data,
+                first_col_ty,
+                all_ctrs,
+                Ctr.default_ctr,
+                wilds(rem_col_tys),
+              )
+            )
+          };
+
         let (is_exhaustive, unseen_pattern, redundant_rows) =
           Ctr.Map.fold(
             ctrs,
             ~init=(
               true, // fold initialized to true regardless of current column so unseen checks work.
-              // stays if no row has a constructor of the type: any value will do
-              UnseenPatternList.wilds(col_tys),
+              // stays if no row has a constructor of the type
+              unseen_without_ctrs,
               first_col_redundant_rows,
             ),
             ~f=(
