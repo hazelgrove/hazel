@@ -216,6 +216,7 @@ let shards = (id, map) => {
   let (start, local) = placed(id, map);
   Option.map(Id.Map.find(local.tiles, id), ~f=shards_at(start));
 };
+let shards = TypingWork.by_id(shards);
 let tile_positions = ({ index, _ }) =>
   Places.fold(
     (_, (start, line), acc) =>

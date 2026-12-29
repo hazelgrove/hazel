@@ -19,3 +19,22 @@ let from_scratch = f => {
   reuse := false;
   Fun.protect(f, ~finally=() => reuse := saved);
 };
+
+/* Extent, root and decoration often ask about one piece in turn. */
+let by_id = read => {
+  let previous = Util.PhysMemo.create();
+  (id, map) =>
+    if (reuse^) {
+      let slot =
+        Util.PhysMemo.find_or_add(previous, map, ~compute=() => ref(None));
+      switch (slot^) {
+      | Some((last, result)) when Util.Id.equal(last, id) => result
+      | _ =>
+        let result = read(id, map);
+        slot := Some((id, result));
+        result;
+      };
+    } else {
+      read(id, map);
+    };
+};

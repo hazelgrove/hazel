@@ -26,7 +26,10 @@ let same_places = (ids, m, whole) =>
          Measured.has_id(id, m),
          Option.is_some(Measured.find_opt_by_id(id, whole)),
        )
-    && Poly.equal(Measured.shards(id, m), Measured.shards(id, whole))
+    && Poly.equal(
+         Measured.shards(id, m),
+         TypingWork.from_scratch(() => Measured.shards(id, whole)),
+       )
     && Poly.equal(Measured.secondary(id, m), Measured.secondary(id, whole))
     && Poly.equal(Measured.projector(id, m), Measured.projector(id, whole))
   );
@@ -216,6 +219,14 @@ let shifted = () => {
   Alcotest.(
     check(bool, "line shared", true, phys_equal(get(old), get(now)))
   );
+  let id = Piece.id(List.hd_exn(row));
+  let shards = map => Measured.shards(id, map) |> Option.value_exn;
+  let original = shards(old);
+  require(
+    "same placement for both marks",
+    phys_equal(original, shards(old)),
+  );
+  require("new placement after Enter", !Poly.equal(original, shards(now)));
   check(Segment.ids(before), after, Id.Map.empty, Id.Map.empty, now);
 };
 
