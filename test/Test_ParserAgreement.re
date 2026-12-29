@@ -62,23 +62,7 @@ let same_term: (Exp.t, Exp.t) => bool =
   ).
     exp;
 
-/* The tokens of a text and where they start, as Menhir's lexer has them, and a
-   character of which it makes none as it is. */
-let tokens_at = (text: string): list((int, string)) => {
-  Lexer.reset();
-  let lexbuf = Lexing.from_string(text);
-  let rec go = tokens =>
-    switch (Lexer.raw_token(lexbuf)) {
-    | EOF => List.rev(tokens)
-    /* Every other token, one added later too, is kept as its text. */
-    | _
-    | exception (Failure(_)) =>
-      go([(Lexing.lexeme_start(lexbuf), Lexing.lexeme(lexbuf)), ...tokens])
-    };
-  go([]);
-};
-
-let tokens_of = text => List.map(tokens_at(text), ~f=snd);
+let tokens_of = text => List.map(EditingPrelude.tokens_at(text), ~f=snd);
 
 /* THE PROPERTIES */
 

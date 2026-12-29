@@ -31,6 +31,7 @@ type stage =
   | Parse
   /* zipper to term */
   | MakeTerm
+  | Format
   /* term to info map and elaboration */
   | Statics
   /* zipper to CachedSyntax */
@@ -51,6 +52,7 @@ let stage_name = (stage: stage): string =>
   switch (stage) {
   | Parse => "parse"
   | MakeTerm => "make term"
+  | Format => "format"
   | Statics => "statics"
   | Syntax => "syntax"
   | Eval => "eval"
@@ -66,6 +68,7 @@ let expected = (stage: stage): float =>
   switch (stage) {
   | Parse
   | MakeTerm
+  | Format
   | Statics
   | Syntax
   | Eval => 1.
@@ -389,7 +392,10 @@ let measure = (family: Families.t, n: int) =>
       )) {
     let text = family.text(n);
     skip_uncounted();
-    let (_, work) = count(() => MenhirParser.Interface.parse_program(text));
+    /* Require a tree even though we keep only the count. A partially
+       applied parser would otherwise count as a constant-time parse. */
+    let (_, work): (MenhirParser.AST.exp, float) =
+      count(() => FastParse.parse_program(text));
     [(Parse, work)];
   } else {
     measure_editor(family, n);
@@ -567,7 +573,7 @@ let problem = (row: row): option(string) => {
 };
 
 let probe = "probe display";
-let probe_row = (stage, sizes, measure) => {
+let measure_row = (family, stage, sizes, measure) => {
   let rec next = (row, sizes) =>
     switch (sizes) {
     | [] => row
@@ -580,7 +586,7 @@ let probe_row = (stage, sizes, measure) => {
     };
   next(
     {
-      family: probe,
+      family,
       stage,
       points: [],
     },
@@ -714,7 +720,8 @@ let self_test = () => {
     exit(2);
   };
   /* Stop on the first runaway doubling even if later counts would flatten. */
-  let jump = probe_row(ProbeValue, [1, 2, 4], n => n == 1 ? 100. : 800.);
+  let jump =
+    measure_row(probe, ProbeValue, [1, 2, 4], n => n == 1 ? 100. : 800.);
   if (List.length(jump.points) != 2 || Option.is_none(problem(jump))) {
     prerr_endline("scaling: probe row missed a runaway doubling");
     exit(2);
@@ -763,7 +770,8 @@ let probe_rows = () => {
   let show = (w, x) =>
     ignore(ProbeUtil.abbreviated_seg_of(ProjectorInfo.utility_shown, w, x));
   let row = (stage, sizes, prepare) =>
-    probe_row(
+    measure_row(
+      probe,
       stage,
       sizes,
       n => {
@@ -812,10 +820,25 @@ let probe_rows = () => {
   ];
 };
 
+/* A gap is one secondary piece per space. Looking past it from each
+   piece instead of just a sign used to cost the square of its length. */
+let spaces = "spaces before an operator";
+let format_spaces = n => {
+  let seg =
+    EditorWork.zipper_of("1" ++ String.make(n, ' ') ++ "+2")
+    |> Zipper.unselect_and_zip;
+  skip_uncounted();
+  let (_, work): (Segment.t, float) =
+    count(() => PrettySegment.prettify(seg));
+  work;
+};
+
 let check = (~verbose: bool, name: string) => {
   let rows =
     if (name == probe) {
       probe_rows();
+    } else if (name == spaces) {
+      [measure_row(spaces, Format, [1000, 2000, 4000], format_spaces)];
     } else {
       let family =
         switch (
@@ -874,6 +897,7 @@ let () =
     );
     check_read("nested module expressions", nested_members, [128, 256, 512]);
     print_endline(probe);
+    print_endline(spaces);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)
