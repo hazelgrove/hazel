@@ -862,10 +862,10 @@ let in_a_row = (rs): (string, string) => {
       below(2, rs) == 0
         ? [print_ty(less_ty), print_ty(arg_ty)]
         : [print_ty(arg_ty), print_ty(less_ty)];
-    let list_val = exp(~size=1, arg_ty, rs);
+    let list_val = exp(~size=0, arg_ty, rs);
     (
       f(
-        "(%s)(1)(%s)",
+        "(%s)(1)(%s : ?)",
         casts(
           List.map(ho_row, ~f=ty => f("(? -> (%s -> ?))", ty)),
           ~init="(fun (_ : ?) -> (fun (xs : ?) -> xs))",
@@ -873,7 +873,7 @@ let in_a_row = (rs): (string, string) => {
         list_val,
       ),
       f(
-        "let f : ? = (fun (xs : ?) -> xs) in\n%sf(%s)",
+        "let f : ? = (fun (xs : ?) -> xs) in\n%sf(%s : ?)",
         String.concat(
           List.map(ho_row, ~f=f("let f : ? = (f : %s -> ?) in\n")),
         ),
