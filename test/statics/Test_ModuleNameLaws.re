@@ -1570,6 +1570,46 @@ let proof_call = d => {
   run(~same=false, different);
 };
 
+/* A function can close over a type without mentioning it in its
+   arrow type. Applying the printed function must open the same casts.
+   The two captured modules deliberately have identical text. */
+let printed_capture = d => {
+  let rhs = wrap(d, ~declared=false, fmt("{let x=%s}", witness(d)));
+  let proof = root =>
+    fmt("proof_of %s.x%s end", path(d, root), d.int_ ? "==1" : "");
+  let (a, b) = d.other_first ? ("A", "C") : ("C", "A");
+  let source =
+    fmt(
+      "module A=%s in module C=%s in fun (n:Int) -> (({type P=%s;let y=n}:?):{type P=%s;let y:Int}).y",
+      rhs,
+      d.shadow ? "A" : rhs,
+      proof(a),
+      proof(b),
+    );
+  let apply = fn => {
+    let call = fmt("(%s)(1)", fn);
+    let v = Eval.evaluate(clean(call).elab);
+    switch (v.term) {
+    | Dot(_) => "waits"
+    | _ =>
+      let answer = Eval.printed_with_ascriptions(v);
+      expect(call, "select y", "1", answer);
+      answer;
+    };
+  };
+  let printed = read_result(source);
+  let original = apply(source);
+  if (d.shadow) {
+    expect(source, "the two names denote one module", "1", original);
+  };
+  expect(
+    source,
+    "applying the printed function\n" ++ printed,
+    original,
+    apply(printed),
+  );
+};
+
 let law = (~more=[], ~paths=true, ~count=120, ~quick=4, ~parts=3, name, holds) => {
   let dimensions = [
     ("nested", (d: draw) => !List.is_empty(d.inside)),
@@ -1937,6 +1977,19 @@ let entries = [
     ],
     "a quoted parameter denotes the argument of this call",
     proof_call,
+  ),
+  law(
+    ~quick=2,
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[
+      ("nested modules", d => !List.is_empty(d.inside)),
+      ("second names", d => d.shadow),
+      ("independent copies", d => !d.shadow),
+    ],
+    "a printed function preserves the propositions in its casts",
+    printed_capture,
   ),
 ];
 
