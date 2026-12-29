@@ -1203,6 +1203,8 @@ and TPat: {
         ~f_sig,
         ~f_mpat,
         ~f_hyp,
+        ~f_label,
+        ~f_eq,
         ~f_any,
       );
     let rec_call = ({ term, _ } as exp: t) => {
