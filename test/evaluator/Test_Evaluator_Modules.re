@@ -1059,6 +1059,54 @@ let test_nested_modules_through_unknown =
         ~x="1",
         {|type R = { module A : { module Inner : { let x : Int; ? } }; let self : () -> R } in let mk : () -> R = fun () -> { module A = { module Inner = { let x = 1; ? } }; let self = mk } in let f = fun (n : { module A : ?; let self : ? }) -> (n.A.Inner : { let x : Int }).x in f(mk())|},
       );
+      /* A function's argument travels through the written types in the
+         opposite direction. Only an actual ? on the way forgets x. */
+      List.iter(
+        [
+          {|let g : { let x : Int; ? } -> Int = ((fun (m : { let x : Int }) -> m.x) : ? -> Int) in g({ let x = 1; ? })|},
+          {|let g : { let x : Int; ? } -> Int = ((fun (m : { let x : Int }) -> m.x) : ?) in g({ let x = 1; ? })|},
+          {|(((fun (m : { let x : Int }) -> m.x) : ?) : { let x : Int; ? } -> Int)({ let x = 1; ? })|},
+          {|let g = fun (m : { let x : Int }) -> m.x in let f : ? = g in let h : { let x : Int; ? } -> Int = f in h({ let x = 1; ? })|},
+          {|let f = fun (g : { let x : Int; ? } -> Int) -> g({ let x = 1; ? }) in f((fun (m : { let x : Int }) -> m.x) : ? -> Int)|},
+          {|let g : ({ let x : Int; ? }, Int) -> Int = ((fun (m : { let x : Int }, n : Int) -> m.x) : ? -> Int) in g({ let x = 1; ? }, 2)|},
+          {|let g : { module M : { let x : Int; ? } } -> Int = ((fun (m : { module M : { let x : Int } }) -> m.M.x) : ?) in g({ module M = { let x = 1; ? } })|},
+          {|let g : { module M : { let x : Int; ? } } -> Int = ((fun (m : { module M : { let x : Int } }) -> m.M.x) : { module M : ? } -> Int) in g({ module M = { let x = 1; ? } })|},
+          {|let g : [{ let x : Int; ? }] -> Int = ((fun (l : [{ let x : Int }]) -> case l | m :: _ => m.x | [] => 0 end) : ? -> Int) in g([{ let x = 1; ? }])|},
+        ],
+        ~f=program => {
+          check_results(
+            ~expected="({ let x = 1; ? }:{ ? }:{ let x:Int }).x:Int",
+            program,
+          );
+          let filled =
+            String.substr_replace_all(
+              program,
+              ~pattern="let x = 1; ?",
+              ~with_="let x = 1; let x = 99",
+            );
+          check_results(~expected="99", filled);
+        },
+      );
+      List.iter(
+        [
+          {|let g : { let x : Int; ? } -> Int = ((fun (m : { let x : Int }) -> m.x) : ? -> Int) in g({ ?; let x = 1 })|},
+          {|let g : { let x : Int; ? } -> Int = fun (m : { let x : Int }) -> m.x in g({ let x = 1; ? })|},
+          {|let g = fun (m : { let x : Int }) -> m.x in let h : { let x : Int; ? } -> Int = (g : { let x : Int } -> ?) in h({ let x = 1; ? })|},
+          {|let f = fun (g : { let x : Int; ? } -> Int) -> g({ let x = 1; ? }) in f(fun (m : { let x : Int }) -> m.x)|},
+          {|let f = fun (g : Int -> { let x : Int; ? }) -> g(1).x in f(fun n -> { let x = 1; ? })|},
+        ],
+        ~f=check_results(~expected="1"),
+      );
+      check_results(
+        ~expected="({ let x = 1; ? }:{ ? }).x:Int",
+        {|let f : ? = fun m -> m.x in let h : { let x : Int; ? } -> Int = f in h({ let x = 1; ? })|},
+      );
+      /* In an argument of an argument the order reverses twice. */
+      check_results(
+        ~expected=
+          "({ let x = 1; ? }:{ ? }:{ let x:Int; ? }:{ let x:Int }).x:Int",
+        {|let f : ({ let x : Int; ? } -> Int) -> Int = ((fun (g : { let x : Int; ? } -> Int) -> g({ let x = 1; ? })) : ?) in f(fun (m : { let x : Int }) -> m.x)|},
+      );
       /* A guard on p leaves the surrounding hole in place. */
       check_results(
         ~expected=
