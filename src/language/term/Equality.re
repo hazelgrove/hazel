@@ -1059,6 +1059,25 @@ let equality_with =
     /* The name before a single dot is a value, even in a type. Use
        the correspondence of the expressions’ binders
        at the root only. Members are labels and type arguments are types. */
+    /* Before name resolution a call is still a TypParamAp. Read
+       just this receiver as a call. Its arguments pass through
+       receiver again, except for @<...> and the type of a view. */
+    let rec as_call = (p: Typ.t): Typ.t =>
+      switch (p.term) {
+      | TypParamAp(f, arg) => {
+          ...p,
+          term: Path(Call(f, arg)),
+        }
+      | Parens(x) => {
+          ...p,
+          term: Parens(as_call(x)),
+        }
+      | Projector(data, x) => {
+          ...p,
+          term: Projector(data, as_call(x)),
+        }
+      | _ => p
+      };
     let receiver = (p, q) =>
       /* In syntactic comparisons both correspondences are identities.
          Do not rebuild the value correspondence for every path on
@@ -1072,7 +1091,8 @@ let equality_with =
           );
         typ_among(TypWalk.visits(), alphas_exp, names, p, q);
       } else {
-        typ'(p, q);
+        exp_alpha || type_alpha
+          ? typ'(as_call(p), as_call(q)) : typ'(p, q);
       };
     let under = (bound, t1, t2) =>
       typ_under(equal_to, bound, alphas_exp, alphas_typ, t1, t2);
@@ -1211,7 +1231,8 @@ let equality_with =
       && receiver(p, q)
       && label(alphas_exp, alphas_typ, l, m)
     | (Path(Literal(a)), Path(Literal(b))) => Atom.equal(a, b)
-    | (Path(Call(p, a)), Path(Call(q, b)))
+    | (Path(Call(p, a)), Path(Call(q, b))) =>
+      receiver(p, q) && receiver(a, b)
     | (Path(Instantiate(p, a)), Path(Instantiate(q, b)))
     | (Path(Narrow(p, a)), Path(Narrow(q, b))) =>
       receiver(p, q) && typ'(a, b)

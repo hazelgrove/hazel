@@ -16,6 +16,49 @@ let tests = (
   "Equality",
   [
     test_case(
+      "Alpha renaming uses the value namespace at both ends of a call",
+      `Quick,
+      () => {
+        /* In the type position f(m).T, the application appears
+           as TypParamAp until resolution turns it into Path(Call). */
+        let resolve =
+          Language.Exp.map_term(~f_typ=(_, t) =>
+            Language.Typ.resolve_vars(Builtins.ctx_init(None), t)
+          );
+        let compare = (expected, a, b) => {
+          let check_both = (label, read) =>
+            check(
+              bool,
+              label ++ a ++ " and " ++ b,
+              expected,
+              Equality.semantic.exp(read(a), read(b)),
+            );
+          check_both("written ", parse);
+          check_both("resolved ", text => resolve(parse(text)));
+        };
+        compare(true, "fun m -> (x:f(m).T)", "fun n -> (x:f(n).T)");
+        compare(
+          true,
+          "module F(M)= (x:f(g(M)).T) in F",
+          "module F(N)= (x:f(g(N)).T) in F",
+        );
+        compare(true, "fun m -> (x:(f((m))).T)", "fun n -> (x:f(n).T)");
+        compare(false, "fun m -> (x:f(m).T)", "fun n -> (x:f(m).T)");
+        compare(false, "typfun m -> (x:f(m).T)", "typfun n -> (x:f(n).T)");
+        compare(
+          true,
+          "typfun m -> (x:f@<m>(M).T)",
+          "typfun n -> (x:f@<n>(M).T)",
+        );
+        compare(false, "fun m -> (x:f@<m>(M).T)", "fun n -> (x:f@<n>(M).T)");
+        compare(
+          true,
+          "typfun a -> (x:f((M:S(a))).T)",
+          "typfun b -> (x:f((M:S(b))).T)",
+        );
+      },
+    ),
+    test_case(
       "Semantic: a pattern's `_=` field equals the bare pattern",
       `Quick,
       () => {
