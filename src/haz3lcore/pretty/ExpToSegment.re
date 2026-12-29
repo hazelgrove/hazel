@@ -2013,6 +2013,13 @@ and parenthesize_typ =
   let paren_typ_at = paren_typ_at(~parenthesization);
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
   let paren_typ_beside = paren_typ_beside(~parenthesization);
+  let callee = t =>
+    parenthesize_typ(t)
+    |> paren_typ_beside(
+         ~side=Left,
+         ~parens=paren_typ_assoc_at(Precedence.type_sum_ap),
+         Precedence.type_sum_ap,
+       );
   let should_auto_wrap_tuple = parenthesization != Structural;
   /* A product item can hold an expression or pattern on the
      right of its label. Adding type parentheses to `a = 1 + 2` then
@@ -2091,9 +2098,9 @@ and parenthesize_typ =
   | Label(_) => typ
   | Path(Literal(_)) => typ
   | Path(Call(f, x)) =>
-    Path(Call(parenthesize_typ(f), parenthesize_typ(x))) |> rewrap
+    Path(Call(callee(f), parenthesize_typ(x))) |> rewrap
   | Path(Instantiate(p, t)) =>
-    Path(Instantiate(parenthesize_typ(p), parenthesize_typ(t))) |> rewrap
+    Path(Instantiate(callee(p), parenthesize_typ(t))) |> rewrap
   | Path(Narrow(p, t)) =>
     Path(Narrow(parenthesize_typ(p), parenthesize_typ(t)))
     |> rewrap
@@ -2192,15 +2199,7 @@ and parenthesize_typ =
     let t2 =
       parenthesize_typ(~already_paren=true, t2)
       |> paren_typ_at(Precedence.min);
-    TypParamAp(
-      parenthesize_typ(t1)
-      |> paren_typ_beside(
-           ~side=Left,
-           ~parens=paren_typ_assoc_at(Precedence.type_sum_ap),
-           Precedence.type_sum_ap,
-         ),
-      tuple_arg ? Parens(t2) |> Typ.fresh : t2,
-    )
+    TypParamAp(callee(t1), tuple_arg ? Parens(t2) |> Typ.fresh : t2)
     |> rewrap;
   | TypTuple(ts) =>
     /* A tuple of one label is written bare, `T(a=Int, b)`: it reads as that
