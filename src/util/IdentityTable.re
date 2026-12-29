@@ -47,13 +47,14 @@ let is_object = (key: 'k): bool =>
     || phys_equal(ty, Lazy.force(ty_function));
   };
 
+/* WeakMap.get returns undefined for primitive keys. Keep the
+   object check on set, which would throw for those keys. */
 let find_opt = (table: t('k, 'v), key: 'k): option('v) =>
   switch (table.map) {
-  | Some(m) when is_object(key) =>
+  | Some(m) =>
     let r: Js.Optdef.t('v) =
       Js.Unsafe.meth_call(m, "get", [|Js.Unsafe.inject(key)|]);
     Js.Optdef.to_option(r);
-  | Some(_)
   | None => None
   };
 
