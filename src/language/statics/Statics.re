@@ -70,6 +70,68 @@ include StaticsBase;
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
 
+/* A proof quotes its proposition. A result type cannot keep referring
+   to one of the values bound here once that binding is out of scope.
+   Use the context of the proposition to distinguish shadowed names. */
+let has_proof =
+  TypWalk.somewhere(ty =>
+    switch (ty.term) {
+    | ProofOf(_) => true
+    | _ => false
+    }
+  );
+
+let proof_scope_marks = (m, ty, bound): list(Mark.t) =>
+  if (!has_proof(ty)) {
+    [];
+  } else {
+    let leaving = Id.Set.of_list(bound());
+    let names = ref([]);
+    let f_typ =
+      TypWalk.once((continue, ty) =>
+        switch (Typ.term_of(ty)) {
+        | ProofOf(e) =>
+          Option.iter(Map.lookup_exp(Exp.rep_id(e), m), ~f=info =>
+            List.iter(Exp.free_vars(e), ~f=x =>
+              switch (Ctx.lookup_var(info.ctx, x)) {
+              | Some(v) when Id.Set.mem(leaving, v.id) =>
+                names := [x, ...names^]
+              | _ => ()
+              }
+            )
+          );
+          ty;
+        | _ => has_proof(ty) ? continue(ty) : ty
+        }
+      );
+    ignore(Typ.map_term(~f_typ, ty));
+    names^
+    |> List.dedup_and_sort(~compare=String.compare)
+    |> List.map(~f=x => Mark.ProofEscapes(x));
+  };
+
+let result_scope_marks = (m, term: Exp.term, ty) => {
+  let bound = pat => List.map(Pat.bindings(pat), ~f=(b: Binding.t) => b.id);
+  switch (term) {
+  | Fun(p, _, _, _)
+  | Theorem(p, _, _)
+  | FixF(p, _, _) => proof_scope_marks(m, ty, () => bound(p))
+  | Let(p, _, _) =>
+    proof_scope_marks(m, ty, () => bound(SugaredLet.binder(p)))
+  | Match(_, rules) =>
+    proof_scope_marks(m, ty, () =>
+      List.concat_map(rules, ~f=((p, _)) => bound(p))
+    )
+  | Module(items) =>
+    proof_scope_marks(m, ty, () =>
+      List.filter_map(items, ~f=Mod.binder) |> List.concat_map(~f=bound)
+    )
+  /* ModuleExp is checked as a Let. No other form exports a type
+     from a scope that binds a value. */
+  | _ => []
+  };
+};
+
 /* A dot asks for all the labels that can follow it. Judge their kinds
    only if a type function would need to be applied at that dot. */
 type product = {
@@ -901,6 +963,7 @@ and uexp_to_info_map_core =
       | (None, At_signature | Nothing)
       | (Some(_), _) => ty
       };
+    let marks = result_scope_marks(m, user_term.term, elab_syn_ty) @ marks;
     let found = reported(elab_syn_ty);
     let mismatch =
       expectation_mismatch_mark(~written_size?, ~met, ana, found);
@@ -6841,6 +6904,7 @@ and resolved_utyp_to_info_map_once =
         ~ty: Typ.t,
         ~typ_kind=kind(m, ty),
         ~ap_kinds: option((TypKind.t, list(option(TypKind.t))))=?,
+        ~extra_marks=[],
         ~warnings=[],
         m,
       ) => {
@@ -6860,7 +6924,7 @@ and resolved_utyp_to_info_map_once =
       ~co_ctx,
       ~ty,
       ~typ_kind,
-      ~marks,
+      ~marks=extra_marks @ marks,
       ~message=Option.map(~f=x => Message.TypOk(x), ok_msg),
       ~warnings,
       m,
@@ -7402,7 +7466,12 @@ and resolved_utyp_to_info_map_once =
           (m, CoCtx.mk(ctx, ctx_item, co_ctx));
         },
       );
-    add(~co_ctx=CoCtx.union(co_ctxs), ~ty, m);
+    let extra_marks =
+      proof_scope_marks(m, ty, () =>
+        List.filter_map(Sig.items(s), ~f=Sig.declared_value)
+        |> List.map(~f=snd)
+      );
+    add(~extra_marks, ~co_ctx=CoCtx.union(co_ctxs), ~ty, m);
   };
 }
 and utpat_to_info_map =
