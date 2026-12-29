@@ -416,9 +416,33 @@ let without_probes = text => {
   go([], text);
 };
 
-/* The new pair's first hash closes the comment above, which takes in the
-   probed code between. The caret stays after that hash. */
-let caret_past_probes = () =>
+/* The new hash closes the comment above, which takes in the probed code
+   between. The caret stays after that hash. */
+let caret_past_probes = () => {
+  let check_caret = (left, hashes, right, action) => {
+    let above = "#a\n";
+    let shown = String.length(without_probes(left));
+    let z = perform(at(above ++ left ++ right, 1, shown), [action]);
+    check(
+      string,
+      "caret after the hash",
+      above ++ left ++ hashes ++ right,
+      Printer.of_zipper(~holes="", ~concave_holes="", ~caret="|", z),
+    );
+  };
+  List.iter(
+    ["\"\"", "\"ab\"", "`ab`"],
+    ~f=quoted => {
+      let (start, rest) = Token.split_nth(quoted, 1);
+      check_caret("^^probe(2) + " ++ start, "#|", rest, Paste("#"));
+      check_caret(
+        "^^probe(2) + ^^fold(1) + " ++ start,
+        "#|",
+        rest,
+        Paste("#"),
+      );
+    },
+  );
   List.iter(
     [
       ("^^probe(1)", ""),
@@ -428,19 +452,10 @@ let caret_past_probes = () =>
       ("", " ^^probe(1)"),
       ("^^probe(1) + ", "^^probe(2)"),
     ],
-    ~f=((left, right)) => {
-      let above = "#a\n";
-      let shown = String.length(without_probes(left));
-      let z = at(above ++ left ++ right, 1, shown);
-      let z = perform(z, [Insert("#")]);
-      check(
-        string,
-        "caret in the new pair",
-        above ++ left ++ "#|#" ++ right,
-        Printer.of_zipper(~holes="", ~concave_holes="", ~caret="|", z),
-      );
-    },
+    ~f=((left, right)) =>
+    check_caret(left, "#|#", right, Insert("#"))
   );
+};
 
 let after_delete = () => {
   let text = "1 #abc#";
@@ -952,6 +967,8 @@ let tests = (
           "1 + ^^fold(2)",
           "(^^fold(1))",
           "^^fold(1) + ^^fold(2)",
+          "^^fold(^^fold(1))",
+          "^^fold([^^fold(1) + 2, ^^fold(3)])",
         ],
         ~f=across,
       )
@@ -964,6 +981,8 @@ let tests = (
           "1 + ^^probe(2)",
           "(^^probe(1))",
           "^^probe(1) + ^^fold(2)",
+          "^^probe(^^fold(1))",
+          "^^probe(^^probe(1) + 2)",
         ],
         ~f=across,
       )

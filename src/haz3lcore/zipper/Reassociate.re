@@ -1732,7 +1732,7 @@ let expand_released = ((_, (old, now), _), z: t) => {
     z;
   } else {
     let pins = ref(z.refractors);
-    let rec expand = (rev, seg: Segment.t) =>
+    let rec pairs = (rev, seg: Segment.t) =>
       switch (seg) {
       | [Tile(t) as name, arg, ...tail]
           when List.mem(ids, t.id, ~equal=Id.equal) =>
@@ -1743,14 +1743,31 @@ let expand_released = ((_, (old, now), _), z: t) => {
             refractors: pins^,
           })
         ) {
-        | None => expand([name, ...rev], [arg, ...tail])
+        | None => pairs([name, ...rev], [arg, ...tail])
         | Some(pair) =>
           pins := pair.refractors;
-          expand(List.rev_append(Zipper.zip(pair), rev), tail);
+          pairs(List.rev_append(Zipper.zip(pair), rev), tail);
         };
-      | [p, ...tail] => expand([p, ...rev], tail)
+      | [p, ...tail] => pairs([p, ...rev], tail)
       | [] => List.rev(rev)
       };
+    /* The arguments first, as their own closing parentheses are typed before:
+       a fold takes its argument in as it is. */
+    let rec expand = (seg: Segment.t) => {
+      let expanded =
+        List.map(seg, ~f=(p: Piece.t) =>
+          switch (p) {
+          | Tile(t) =>
+            let inside = Tile.map_children(expand, t);
+            phys_equal(inside, t) ? p : Tile(inside);
+          | Grout(_)
+          | Projector(_)
+          | Secondary(_) => p
+          }
+        )
+        |> pairs([]);
+      Segment.ptr_eq(expanded, seg) ? seg : expanded;
+    };
     /* A paste can end inside the name of a newly revealed trigger.
        When the name disappears, the caret is before its replacement. */
     let focus = (z: t) =>
@@ -1758,7 +1775,7 @@ let expand_released = ((_, (old, now), _), z: t) => {
         Siblings.neighbor(Right, z.relatives.siblings),
         ~f=Piece.id,
       );
-    let expanded = Zipper.MapSegment.go(expand([]), z);
+    let expanded = Zipper.map_segments(expand, z);
     {
       ...expanded,
       caret:
