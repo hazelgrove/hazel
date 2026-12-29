@@ -787,23 +787,10 @@ let reports = {
   ];
 };
 
-let select = (i, j) =>
-  Key(
-    Edit(
-      Select(
-        PointToPoint((
-          {
-            row: 0,
-            col: i,
-          },
-          {
-            row: 0,
-            col: j,
-          },
-        )),
-      ),
-    ),
-  );
+let select = (~row=0, i, j) => {
+  let at = col => Util.Point.mk(~row, ~col);
+  Key(Edit(Select(PointToPoint((at(i), at(j))))));
+};
 
 let example = (name, steps) =>
   Alcotest.test_case(name, `Quick, () =>
@@ -815,6 +802,16 @@ let example = (name, steps) =>
       }),
     )
   );
+
+let repaste = (~prefix="", text) => {
+  let i = String.length(prefix);
+  [
+    paste(prefix ++ text),
+    Drain,
+    select(i, i + String.length(text)),
+    paste(text),
+  ];
+};
 
 let regressions = [
   example(
@@ -832,6 +829,37 @@ let regressions = [
   example(
     "Turning evaluation off clears probes and test reports",
     [paste("test ^^probe(1) == 1 end"), Drain, Dynamics],
+  ),
+  example(
+    "Repasting a test replaces its result site",
+    repaste("test 1 == 1 end"),
+  ),
+  example(
+    "An unchanged parent no longer owns a replaced test",
+    repaste(~prefix="1; ", "test 1 == 1 end"),
+  ),
+  example("Repasting a hinted test", repaste({|hint "a" test false end|})),
+  example("Repasting a theorem", repaste("theorem t = true in 1")),
+  example(
+    "Repasting a call changes the probe stack",
+    [
+      paste("let f = fun x -> ^^probe(x) in\nf(1)"),
+      Drain,
+      select(~row=1, 0, 4),
+      paste("f(1)"),
+    ],
+  ),
+  example(
+    "A queued answer for the same text at new tiles",
+    [
+      paste("test 1 == 1 end"),
+      Check,
+      Hear(Final, 0),
+      Key(Edit(Select(All))),
+      paste("test 1 == 1 end"),
+      Check,
+      Apply(0),
+    ],
   ),
 ];
 

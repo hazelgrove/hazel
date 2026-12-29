@@ -151,7 +151,10 @@ let check_cell =
     };
   } else {
     switch (Util.Calc.get_value(a.result), Util.Calc.get_value(b.result)) {
-    | (ResultOk({ result, _ }), ResultOk({ result: other, _ })) =>
+    | (
+        ResultOk({ result, state }),
+        ResultOk({ result: other, state: current }),
+      ) =>
       let same = Test_Evaluator_Incremental.same_value;
       switch (
         SameResults.difference(
@@ -163,6 +166,12 @@ let check_cell =
       | Some({ what, detail }) => fail(what ++ " " ++ detail)
       | None => ()
       };
+      let theorem_sites = state =>
+        EvaluatorState.get_theorems(state)
+        |> List.map(~f=((id, name, _, _)) => (id, name));
+      if (!Poly.equal(theorem_sites(state), theorem_sites(current))) {
+        fail("different theorem sites");
+      };
       let (value, text) = printed(a);
       let (shown, rendered) = printed(b);
       if (!same(value, shown) || !String.equal(text, rendered)) {
@@ -172,7 +181,7 @@ let check_cell =
       let probes = r => EvalResult.Model.probe_results(r) |> Option.value_exn;
       Test_Evaluator_Prelude.check_same_samples(
         key,
-        Test_Evaluator_Prelude.written_ids(actual.editor.statics.elaborated),
+        Test_Evaluator_Prelude.written_ids(actual.editor.statics.term),
         probes(a),
         probes(b),
       );
