@@ -2803,7 +2803,7 @@ and uexp_to_info_map_core =
           [];
         } else {
           let Coverage.CheckMatrix.{ exhaustiveness, _ } =
-            Coverage.check([p_constraint], param_ty);
+            check_coverage(~ctx, param_ty, [p]);
           switch (exhaustiveness) {
           | Exhaustive => []
           | Inexhaustive(unseen_pattern) => [
@@ -3252,7 +3252,7 @@ and uexp_to_info_map_core =
           [];
         } else {
           let Coverage.CheckMatrix.{ exhaustiveness, _ } =
-            Coverage.check([p_constraint], Typ.normalize(ctx, p_ana.ty));
+            check_coverage(~ctx, Typ.normalize(ctx, p_ana.ty), [p_ana]);
           switch (exhaustiveness) {
           | Exhaustive => []
           | Inexhaustive(unseen_pattern) => [
@@ -3538,7 +3538,7 @@ and uexp_to_info_map_core =
       let e_co_ctxs = List.map(~f=Info.exp_co_ctx, es);
       let (syn_ty_match, marks_match) =
         ConstructorStaticsHelpers.syn_marks_match(ctx, e_syn_tys, branch_ids);
-      let (m, constraints_and_elabs) =
+      let (m, infos_and_elabs) =
         List.fold_map(
           List.zip_exn(ps, e_co_ctxs),
           ~init=m,
@@ -3552,14 +3552,14 @@ and uexp_to_info_map_core =
                 p,
                 m,
               );
-            (m, (Info.pat_constraint(info), p_elab));
+            (m, (info, p_elab));
           },
         );
-      let (constraints, ps_elabs) = List.unzip(constraints_and_elabs);
+      let (p_infos, ps_elabs) = List.unzip(infos_and_elabs);
 
       let normalized_scrut_ty = Typ.normalize(ctx, scrut.elab_syn_ty);
       let Coverage.CheckMatrix.{ exhaustiveness, redundant_rows } =
-        Coverage.check(constraints, normalized_scrut_ty);
+        check_coverage(~ctx, normalized_scrut_ty, p_infos);
 
       let marks_match' =
         switch (exhaustiveness) {
@@ -5040,6 +5040,46 @@ and upat_to_info_map =
         };
       }
     | None => default_case()
+    };
+  };
+}
+/* Coverage of the values of a type, normalized, by patterns that were analyzed at
+   it. A case is missing if one is where each `?` in the type is what the patterns
+   say of it (CoverageTyp), at which they are analyzed again for their labels. An
+   arm is redundant only if it is so at the type itself: at `?` a value can be of
+   another type than the patterns say, and then a later arm runs. */
+and check_coverage =
+    (~ctx, ty: Typ.t, pats: list(Info.pat)): Coverage.CheckMatrix.t => {
+  let known =
+    CoverageTyp.of_patterns(
+      ctx,
+      ty,
+      List.map(pats, ~f=(p: Info.pat) => p.elab_term),
+    );
+  let at_ty = Coverage.check(List.map(pats, ~f=Info.pat_constraint), ty);
+  if (Typ.fast_equal(known, ty)) {
+    at_ty;
+  } else {
+    let constraint_at_known = (p: Info.pat) => {
+      let (p, _, _) =
+        upat_to_info_map(
+          ~only_type=true,
+          ~is_synswitch=false,
+          ~ctx,
+          ~co_ctx=CoCtx.empty,
+          ~ancestors=[],
+          ~ana=known,
+          ~is_of_value=true,
+          p.user_term,
+          Map.empty,
+        );
+      Info.pat_constraint(p);
+    };
+    let at_known =
+      Coverage.check(List.map(pats, ~f=constraint_at_known), known);
+    {
+      ...at_known,
+      redundant_rows: at_ty.redundant_rows,
     };
   };
 }
