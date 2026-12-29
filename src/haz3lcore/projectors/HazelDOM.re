@@ -168,10 +168,16 @@ let listener_id = Listener.For_testing.type_id;
 let hook = (name, f) =>
   Attr.create_hook("hazel-event-" ++ name, Listener.create((name, f)));
 
+/* While a keyed list is patched. A row that is moved loses focus and gets
+   it back, which is no news to the program: a message for it could move the
+   rows again, without end. */
+let moving = ref(false);
+
 /* Use virtual_dom's handlers where the editor already uses them, and
    addEventListener for events without a corresponding property. */
 let listen = (name, f) => {
-  let handle = evt => f(Js_of_ocaml.Js.Unsafe.inject(evt));
+  let handle = evt =>
+    moving^ ? Effect.Ignore : f(Js_of_ocaml.Js.Unsafe.inject(evt));
   switch (name) {
   | "click" => Attr.on_click(handle)
   | "dblclick" => Attr.on_double_click(handle)
@@ -521,34 +527,43 @@ let kids_namespace = (ns: namespace, tag: string): namespace =>
   };
 
 /* A keyed move in virtual_dom removes the child, then reinserts the
-   same object. Removal can leave focus on the body. Give it back only
-   if the old field survived and nothing else took focus. */
+   same object. Removal leaves focus on the body, or on the root of the
+   app, where Bonsai at once puts a focus that is lost. Give it back only
+   if the old field survived and nothing beside the list took focus. */
 let patch_with_focus =
     (patch, el: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)) => {
   open Js_of_ocaml;
   let active = () => Js.Opt.to_option(Dom_html.document##.activeElement);
   let before = active();
-  let el = Node.Patch.apply_js_of_ocaml(patch, el);
-  Option.iter(
-    before,
-    ~f=field => {
-      let vacant =
-        switch (active()) {
-        | None => true
-        | Some(now) =>
-          phys_equal(
-            now,
-            (Dom_html.document##.body :> Js.t(Dom_html.element)),
-          )
-        };
-      if (vacant && Js.to_bool(el##contains((field :> Js.t(Dom.node))))) {
-        Js.Unsafe.coerce(field)##focus(
-          Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
+  let outer = moving^;
+  moving := true;
+  Exn.protect(
+    ~finally=() => moving := outer,
+    ~f=
+      () => {
+        let el = Node.Patch.apply_js_of_ocaml(patch, el);
+        Option.iter(
+          before,
+          ~f=field => {
+            let vacant =
+              switch (active()) {
+              | None => true
+              | Some(now) =>
+                Js.to_bool(now##contains((el :> Js.t(Dom.node))))
+              };
+            if (vacant
+                && Js.to_bool(el##contains((field :> Js.t(Dom.node))))) {
+              Js.Unsafe.coerce(field)##focus(
+                Js.Unsafe.obj([|
+                  ("preventScroll", Js.Unsafe.inject(Js._true)),
+                |]),
+              );
+            };
+          },
         );
-      };
-    },
+        el;
+      },
   );
-  el;
 };
 
 /* MathML needs createElementNS, and a keyed list needs to preserve
