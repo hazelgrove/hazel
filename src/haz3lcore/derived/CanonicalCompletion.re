@@ -3104,6 +3104,38 @@ let derive_insertions =
      });
 };
 
+/* Inside a complete tile the shard on the left is never its last,
+   and the shard on the right is never its first. Both stop the anchor
+   search. If nothing changed outside it, project only its children.
+   Otherwise the whole level decides, including across an item end. */
+let rec project = (~original, ~records, completed) => {
+  let rec inside = (before: Segment.t, after: Segment.t) =>
+    switch (before, after) {
+    | ([p, ...ps], [q, ...qs]) when phys_equal(p, q) => inside(ps, qs)
+    | ([Tile(t), ...ps], [Tile(u), ...qs])
+        when
+          Id.equal(t.id, u.id)
+          && Tile.same_header(t, u)
+          && Tile.is_complete(t)
+          && !
+               List.exists(records, ~f=(r: shard_record) =>
+                 Id.equal(t.id, r.tile_id)
+               )
+          && Segment.ptr_eq(ps, qs) =>
+      Some((t.children, u.children))
+    | _ => None
+    };
+  switch (inside(original, completed)) {
+  | None => derive_insertions(~original, ~records, completed)
+  | Some((before, after)) =>
+    List.zip_exn(before, after)
+    |> List.concat_map(~f=((original, completed)) =>
+         phys_equal(original, completed)
+           ? [] : project(~original, ~records, completed)
+       )
+  };
+};
+
 /* === Integration Points === */
 
 /* A missing shard can reach across a written separator. So can an
@@ -3232,7 +3264,7 @@ let preview = seg => {
         : {
           ...result,
           insertions:
-            derive_insertions(
+            project(
               ~original=seg,
               ~records=result.shard_records,
               result.completed_seg,

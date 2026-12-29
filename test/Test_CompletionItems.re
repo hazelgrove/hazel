@@ -52,6 +52,18 @@ let saved_copy = () => {
   check_current(source, one.id);
 };
 
+/* A written tile bounds a chip only when all repairs lie inside it. */
+let separate_repairs = () => {
+  let source = parse("module A={1;(} in 0; module B={2;(} in 3");
+  check(
+    int,
+    "both members need a chip",
+    2,
+    List.length(for_query(source).insertions),
+  );
+  check_read(~sort=Exp, source);
+};
+
 let retained_tail = () => {
   let source = parse("1);\n");
   let tail = List.take(List.rev(source), 2);
@@ -240,6 +252,11 @@ let suggested = () =>
 let tests = (
   "CompletionItems",
   [
+    test_case(
+      "a second repair outside the first tile",
+      `Quick,
+      separate_repairs,
+    ),
     test_case("two previews at a non-expression root", `Quick, suggested),
     test_case("a saved module has its own intact member", `Quick, saved_copy),
     test_case(
