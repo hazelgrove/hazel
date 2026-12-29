@@ -600,14 +600,19 @@ let offer = (z: Zipper.t): option(Segment.t) => {
     ? None : Some(guess.completed_seg);
 };
 
-/* Tab at the caret, as long as it accepts something */
-let rec accept_by_tab = (~tries=30, z: Zipper.t): Zipper.t =>
+/* A single Tab can change what is offered next. Check each step,
+   including when Tab cannot reach every offer from this caret. */
+let rec tab_steps = (~tries=30, z) =>
   switch (CompletionQuery.tab_action(z)) {
   | Some(a) when tries > 0 =>
-    accept_by_tab(~tries=tries - 1, Order.perform(z, a))
+    let next = Order.perform(z, a);
+    [next, ...tab_steps(~tries=tries - 1, next)];
   | Some(_)
-  | None => z
+  | None => []
   };
+
+let accept_by_tab = (~tries=?, z) =>
+  List.last(tab_steps(~tries?, z)) |> Option.value(~default=z);
 
 /* As it is saved, a hole is a space. */
 let saved_text = (z: Zipper.t): string =>
@@ -618,25 +623,24 @@ let saved_text = (z: Zipper.t): string =>
   );
 
 type acceptance =
-  /* Nothing is missing, or a loose delimiter is left over all the same. */
+  /* No complete offer, or accepting all of it revealed a new obligation. */
   | Not_finished
   | Same
   | Another(string);
 
-/* Accepting all that is offered leaves the program that was running: it is the
-   term of what is there then, and the one that its text says. */
-let accepted_is_running = (~accept, z: Zipper.t): acceptance => {
-  let guess = offer(z);
-  let accepted = Option.is_some(guess) ? accept(z) : z;
-  let text = saved_text(accepted);
-  let typed = lazy(Order.read_whole(text));
-  /* Both the guess and its acceptance must be complete. Accepting can
-     supply a delimiter that the guess still lacks, or make another offer. */
-  if (!Option.exists(guess, ~f=Segment.deep_tile_complete)
-      || Option.is_some(offer(accepted))
-      || !Reading.is_finished(Order.reading(Lazy.force(typed)))) {
+let has_guess = z => Option.exists(offer(z), ~f=Segment.deep_tile_complete);
+
+/* All can expose a further obligation absent from the guess. On a
+   single Tab, other offers can remain. Compare what runs whenever
+   both sides have a complete guess, even with an operator hole. */
+let compare_acceptance = (~partial, z, accepted): acceptance => {
+  let more = offer(accepted);
+  if (Option.exists(more, ~f=next =>
+        !partial || !Segment.deep_tile_complete(next)
+      )) {
     Not_finished;
   } else {
+    let text = saved_text(accepted);
     let ran = running(z);
     let differs = (what, term) =>
       Test_MenhirCorpus.equal_terms(ran, term)
@@ -654,7 +658,10 @@ let accepted_is_running = (~accept, z: Zipper.t): acceptance => {
     switch (
       Option.first_some(
         differs("runs", running(accepted)),
-        differs("reads as", term_of(Lazy.force(typed))),
+        /* Once the offer is discharged, the saved text must read
+           back as the same program, holes included. */
+        Option.is_some(more)
+          ? None : differs("reads as", term_of(Order.read_whole(text))),
       )
     ) {
     | None => Same
@@ -662,6 +669,10 @@ let accepted_is_running = (~accept, z: Zipper.t): acceptance => {
     };
   };
 };
+
+let accepted_is_running = (~accept, z) =>
+  has_guess(z)
+    ? compare_acceptance(~partial=false, z, accept(z)) : Not_finished;
 
 /* --- Generator --- */
 
@@ -1377,28 +1388,37 @@ let accepting_leaves_what_runs = (~count, gesture, history): bool =>
   List.for_all(stages(history), ~f=({ steps, _ }) =>
     switch (List.last(steps)) {
     | None => true
+    | Some({ z, _ }) when !has_guess(z) => true
     | Some({ z, _ }) =>
-      let accept = accept(gesture);
-      switch (accepted_is_running(~accept, z)) {
-      | Not_finished => true
-      | Same =>
-        count(None);
-        true;
-      | Another(what) =>
-        let after = accept(z);
-        switch (List.find(wrong_offers, ~f=o => o.covers(z, after))) {
-        | Some(offer) =>
-          count(Some(offer));
+      let check = after =>
+        switch (
+          compare_acceptance(~partial=Poly.equal(gesture, Tab), z, after)
+        ) {
+        | Not_finished => true
+        | Same =>
+          count(None);
           true;
-        | None => fail("accepting_leaves_what_runs", history, what)
+        | Another(what) =>
+          switch (List.find(wrong_offers, ~f=o => o.covers(z, after))) {
+          | Some(offer) =>
+            count(Some(offer));
+            true;
+          | None => fail("accepting_leaves_what_runs", history, what)
+          }
         };
+      switch (gesture) {
+      | All_at_once => check(accept_all(z))
+      | Tab => List.for_all(tab_steps(z), ~f=check)
       };
     }
   );
 
 let accepted_offers = (~quick, ~count, name, gesture) => {
   let accepted =
-    QuickAndSlow.aim(~minimum=count / 15, "unfinished texts, all accepted");
+    QuickAndSlow.aim(
+      ~minimum=count / 15,
+      "offers compared with the running program",
+    );
   let known = QuickAndSlow.aim("of the kinds of wrong_offers");
   let histories = histories(~finish=false, ~forms=Order.forms);
   QuickAndSlow.law(
@@ -1411,6 +1431,59 @@ let accepted_offers = (~quick, ~count, name, gesture) => {
     accepting_leaves_what_runs(gesture, ~count=offer =>
       QuickAndSlow.reach(Option.is_none(offer) ? accepted : known)
     ),
+  );
+};
+
+/* Edit across the boundary between a binder and its body. Leaving
+   out a closer makes Tab at the edit accept just the inner offer.
+   Inserting a space last can leave it held in an operator hole. */
+let edit_at_bracket = st => {
+  let pick = xs => QCheck.Gen.oneof_list(xs, st);
+  let entry = () => pick([Order.Typed, Pasted]);
+  let name = pick(["x", "y", "z"]);
+  let suffix = pick(["in", " in 1"]);
+  let bracket = pick(["[", "("]);
+  let (left, edit, right) =
+    if (QCheck.Gen.bool(st)) {
+      ("type " ++ name ++ bracket, pick(["a", "{}", "[a]"]), " " ++ suffix);
+    } else {
+      let prefix = pick(["module A:T", "module:a", "let x:T"]) ++ " {let";
+      let end_ = "}" ++ suffix;
+      QCheck.Gen.bool(st)
+        ? (prefix ++ " " ++ name, " ", name ++ end_)
+        : (
+          prefix,
+          bracket ++ "1",
+          ";" ++ pick(["let", "module", "type t"]) ++ end_,
+        );
+    };
+  {
+    ...typed_in_order([left, edit, right]),
+    edits: [Add(entry(), [0, 2]), Add(entry(), [1])],
+  };
+};
+
+/* Keep the general histories on their existing random streams. */
+let bracket_offers = {
+  let compared = QuickAndSlow.aim(~minimum=32, "bracket offers compared");
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=64,
+    ~aims=[compared],
+    "accepting inside a bracket or moving it across a delimiter",
+    QCheck.make(edit_at_bracket, ~print=show_history),
+    history =>
+    List.for_all([All_at_once, Tab], ~f=gesture =>
+      accepting_leaves_what_runs(
+        ~count=
+          known =>
+            if (Option.is_none(known)) {
+              QuickAndSlow.reach(compared);
+            },
+        gesture,
+        history,
+      )
+    )
   );
 };
 
@@ -1708,7 +1781,7 @@ let forms_inside_brackets =
           );
         same("accepted", running(accepted));
         same("read back", term_of(Order.read_whole(saved_text(accepted))));
-        same("Tab", running(accept_by_tab(z)));
+        List.iter(tab_steps(z), ~f=after => same("Tab", running(after)));
       };
       List.iter(
         [Order.Typed, Pasted],
@@ -1723,7 +1796,32 @@ let forms_inside_brackets =
             ),
             "module A:T = {let x = y} in 1",
           );
-          check(Order.move_to(8, enter("type t[a in")), "type t = [a] in");
+          let at_list = Order.move_to(8, enter("type t[a in"));
+          Alcotest.(check(bool))(
+            "Tab still offers the list closer",
+            true,
+            Option.is_some(CompletionQuery.tab_action(at_list)),
+          );
+          check(at_list, "type t = [a] in");
+          check(
+            Order.perform(
+              Order.move_to(12, enter("use a {let[1;let}")),
+              Insert(" "),
+            ),
+            "use a in {let [1] = ; let = }",
+          );
+          check(
+            Order.move_to(21, enter("module M:T{let[1;type}")),
+            "module M:T {let [1]; type = } = in",
+          );
+          check(
+            Order.move_to(10, enter("fun x : a {let x = a in 1")),
+            "fun x : a {let x = a in 1} ->",
+          );
+          check(
+            Order.move_to(8, enter("fun x:a [{}; {let x ==}")),
+            "fun x:a -> [{}]; {let x = ==}",
+          );
           check(
             Order.move_to(9, enter("type,t[{}in")),
             "type ,t = [{}] in",
@@ -2066,6 +2164,7 @@ let tests = [
       offer_around_middle,
       brace_after_definition,
       forms_inside_brackets,
-    ],
+    ]
+    @ bracket_offers,
   ),
 ];
