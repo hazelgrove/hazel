@@ -325,16 +325,11 @@ let use = (d, prefix, rhs) => {
   result;
 };
 
-/* A. The two M labels are in different namespaces. Even a free-looking
-   name inside the signature must still be bound when the value is read. */
-let printed = d => {
-  let first = d.shadow ? "type M=" ++ opposite(d) ++ "; " : "";
-  let selection = path(d, "M") ++ "." ++ snd(leaf(d));
-  let domain =
-    fmt("{%smodule M:%s; let y:%s}", first, signature(d), selection);
-  let source = fmt("fun (q:%s) -> q.y", domain);
-  let closure = clean(source);
-  let printed = value(closure);
+/* A closed answer must stand alone. Read it without the scope in
+   which it was created, keeping every printed annotation. */
+let read_result = source => {
+  let original = clean(source);
+  let printed = value(original);
   let again = check(printed);
   if (!List.is_empty(again.errors)) {
     fail(
@@ -349,11 +344,23 @@ let printed = d => {
   if (!
         Typ.equal_up_to_aliases(
           Builtins.ctx_init(Some(Int)),
-          ty(closure),
+          ty(original),
           ty(again),
         )) {
     fail(source, "printed with another type\n" ++ printed);
   };
+  printed;
+};
+
+/* A. The two M labels are in different namespaces. Even a free-looking
+   name inside the signature must still be bound when the value is read. */
+let printed = d => {
+  let first = d.shadow ? "type M=" ++ opposite(d) ++ "; " : "";
+  let selection = path(d, "M") ++ "." ++ snd(leaf(d));
+  let domain =
+    fmt("{%smodule M:%s; let y:%s}", first, signature(d), selection);
+  let source = fmt("fun (q:%s) -> q.y", domain);
+  let printed = read_result(source);
   let arg = fmt("{%smodule M=%s;let y=%s}", first, literal(d), witness(d));
   let apply = f => fmt("(%s)(%s)", f, arg);
   ignore(use(d, "", apply(printed)));
@@ -731,18 +738,7 @@ let proof_result = d => {
   let proof = t =>
     fmt("type P=proof_of (%s:%s)==%s end", witness(d), t, witness(d));
   let rhs = fmt("%s{%s;let y=1}", local, proof(selected));
-  let c = clean(rhs);
-  let printed = value(c);
-  let again = check(printed);
-  if (!List.is_empty(again.errors)) {
-    fail(
-      rhs,
-      "a result mentions a local name\n"
-      ++ printed
-      ++ "\n"
-      ++ String.concat(~sep="\n", again.errors),
-    );
-  };
+  let printed = read_result(rhs);
   let view = fmt("{%s;let y:Int}", proof(ground(d)));
   let get = module_ => client("", module_, fmt("(it:%s).y", view));
   List.iter([get(rhs), get(printed)], ~f=source =>
@@ -880,6 +876,30 @@ let subviews = (d, inner) =>
     d.shadow
       ? fmt("{type %s=%s }", name, s) : fmt("{module %s:%s }", name, s)
   );
+
+/* In a proposition, a type parameter from outside the quotation
+   has to be substituted. A binder inside the quotation can shadow
+   that parameter. Both positions can have the very same spelling. */
+let proof_argument = d => {
+  let signature = (prefix, t) => {
+    let proposition =
+      d.other_first
+        ? fmt("(fun (xs:[%s]) -> true)([])", t)
+        : fmt("let _=([]:[%s]) in true", t);
+    subviews(d, fmt("{type P=proof_of %s%s end}", prefix, proposition));
+  };
+  let family = inner => fmt("type F(a)=%s in ", signature(inner, "a"));
+  let at = t => "F(" ++ t ++ ")";
+  let client = (inner, target) =>
+    family(inner) ++ fmt("fun (m:%s) -> (m:%s)", at(ground(d)), target);
+  let other = at(opposite(d));
+  marked(client("", other), "expected the two propositions to differ", text =>
+    word(text, "F") || word(text, "P")
+  );
+  let source = client("", signature("", ground(d)));
+  ignore(read_result(source));
+  ignore(clean(client("type a=Bool in ", other)));
+};
 
 let from_type = (d, root) =>
   String.concat(~sep=type_dot, [root, ...d.inside]) ++ type_dot;
@@ -1501,6 +1521,18 @@ let entries = [
     ],
     "a shared signature hole remembers its type arguments at a cast",
     instantiated_hole,
+  ),
+  law(
+    ~quick=2,
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[
+      ("nested signatures", d => !List.is_empty(d.inside)),
+      ("annotations in patterns", d => d.other_first),
+    ],
+    "a proposition in a signature receives the actual type argument",
+    proof_argument,
   ),
 ];
 
