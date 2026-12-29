@@ -3242,6 +3242,11 @@ let edits_out_of_order = [
   ("let x : Int} in a", Complete_all(4)),
   /* Also around a hole, `=>` and `|` are two tokens. */
   ("case 1|b(x|x=>1 end", Complete_all(5)),
+  /* 2888/1017: accept-all must not glue `|` and `->` into `|->`. */
+  (
+    "forall (a = x, c = _) | case {} | A => a -> x => ^x end",
+    Complete_all(40),
+  ),
   /* The selection ends between the two brackets of an empty pair. */
   ("?? @< }{ >", Wrap(0, 7, "{")),
   ("1...a", Wrap(2, 5, "(")),
