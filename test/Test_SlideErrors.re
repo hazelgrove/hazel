@@ -117,6 +117,7 @@ let errors_of = (src: string): list(error) => {
           sources: [
             {
               statics,
+              runtime_errors: Id.Map.empty,
               syntax: editor.syntax,
             },
           ],

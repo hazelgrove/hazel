@@ -27,6 +27,7 @@ let from_string_exn =
     ProblemCollection.make_problem_context(
       ~display_warnings=true,
       ~statics,
+      ~runtime_errors=Id.Map.empty,
       ~syntax=editor.syntax,
     );
   (ctx, ProblemCollection.collect_all_problems(ctx));
@@ -198,6 +199,7 @@ let source_from_string = (s: string): ProblemCollection.editor_source => {
   let statics = statics_of_editor(editor);
   {
     statics,
+    runtime_errors: Id.Map.empty,
     syntax: editor.syntax,
   };
 };
@@ -274,6 +276,7 @@ let nearest_measured_id_inside_fold = () => {
     ProblemCollection.make_problem_context(
       ~display_warnings=true,
       ~statics,
+      ~runtime_errors=Id.Map.empty,
       ~syntax=editor.syntax,
     );
 
@@ -1184,6 +1187,7 @@ let test_active_row = () =>
               sources: [
                 {
                   statics,
+                  runtime_errors: Id.Map.empty,
                   syntax: editor.syntax,
                 },
               ],
@@ -1257,6 +1261,78 @@ let test_warning_message = () => {
   );
 };
 
+/* What the evaluator says went wrong is listed at the place in the program,
+   also if the result does not show it. */
+let runtime_errors = () => {
+  let check_list = (src, expected) => {
+    let editor = editor_of_src(src);
+    let statics = statics_of_editor(editor);
+    let eval_info =
+      Test_Evaluator_Prelude.eval_info_with_probes(
+        Test_Evaluator_Prelude.no_probes,
+        statics.term,
+        statics.info_map,
+      );
+    let (_, state) =
+      Language.Evaluator.evaluate(
+        ~eval_info,
+        ~env=Language.Builtins.env_init,
+        statics.elaborated,
+      );
+    let ctx =
+      ProblemCollection.make_problem_context(
+        ~display_warnings=true,
+        ~statics,
+        ~runtime_errors=Language.EvaluatorState.get_errors(state),
+        ~syntax=editor.syntax,
+      );
+    let listed =
+      ProblemCollection.collect_all_problems(ctx)
+      |> List.filter_map(~f=(p: ProblemCollection.problem) =>
+           switch (p.category, p.source) {
+           | (Runtime, Structural(message)) =>
+             let at = Language.Statics.Map.lookup_exp(p.id, statics.info_map);
+             Some((
+               Option.value_map(at, ~default="", ~f=info =>
+                 Test_Statics_ElabTypes.text(info.user_term)
+               ),
+               message,
+             ));
+           | (Runtime, FromInfo(_) | FromProjector(_)) =>
+             fail("a runtime error without its message")
+           | (Syntax | Hole | Static | Warning | Projector, _) => None
+           }
+         );
+    check(
+      list(pair(string, string)),
+      src,
+      List.sort(expected, ~compare=Poly.compare),
+      List.sort(listed, ~compare=Poly.compare),
+    );
+  };
+  let zero = "Division by zero has no result";
+  check_list("1 / 0", [("1 / 0", zero)]);
+  check_list("[1 / 0, 2 / 0]", [("1 / 0", zero), ("2 / 0", zero)]);
+  check_list("let x = 1 / 0 in 2", [("1 / 0", zero)]);
+  check_list("test 1 / 0 == 1 end", [("1 / 0", zero)]);
+  check_list("^^fold(1 / 0)", [("1 / 0", zero)]);
+  /* Once, however often it is run */
+  check_list(
+    "let f = fun n -> 1 / n in (f(0), f(1), f(0))",
+    [("1 / n", zero)],
+  );
+  /* At the call that failed, not at the one that passes it on */
+  check_list("fst((int_mod(1, 0), 2))", [("int_mod(1, 0)", zero)]);
+  /* At the call in the program, if it is in the code of the library */
+  check_list(
+    "fold_left([1, 0], int_divide, 1)",
+    [("fold_left([1, 0], int_divide, 1)", zero)],
+  );
+  check_list("1 / 2", []);
+  check_list("? / 0", []);
+  check_list("if false then 1 / 0 else 2", []);
+};
+
 let tests = [
   (
     "ProblemCollection.ActiveRow",
@@ -1264,6 +1340,10 @@ let tests = [
       test_case("the warning message", `Quick, test_warning_message),
       test_case("the inspected problem", `Quick, test_active_row),
     ],
+  ),
+  (
+    "ProblemCollection.Runtime",
+    [test_case("what the evaluator reports", `Quick, runtime_errors)],
   ),
   ("ProblemCollection.Stops", stops_cases),
   ("ProblemCollection.Collect", collect_cases),

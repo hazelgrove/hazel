@@ -9,6 +9,7 @@ type problem_category =
   | Syntax
   | Hole
   | Static
+  | Runtime
   | Warning
   | Projector;
 
@@ -33,6 +34,7 @@ type problem_context = {
   hole_ids: list(Grout.t),
   concave_holes: list(Grout.t),
   static_error_ids: list((Id.t, Info.t)),
+  runtime_errors: list((Id.t, InvalidOperationError.t)),
   warning_ids: list((Id.t, Info.t)),
   projector_errors: list((Id.t, ProjectorKind.t, ProjectorBase.error)),
   segment: Segment.t,
@@ -53,6 +55,7 @@ let make_problem_context =
     (
       ~display_warnings: bool,
       ~statics: CachedStatics.t,
+      ~runtime_errors: Id.Map.t(InvalidOperationError.t),
       ~syntax: CachedSyntax.t,
     )
     : problem_context => {
@@ -102,6 +105,14 @@ let make_problem_context =
       ~init=([], []),
       statics.error_ids,
     );
+  /* The result can be that of a program with other editors' code around this
+     one's, or, until the next one is there, of the program before an edit. */
+  let runtime_errors =
+    Id.Map.to_alist(runtime_errors)
+    |> List.filter(~f=((id, _)) =>
+         Option.is_some(Statics.Map.lookup(id, info_map))
+         && Option.exists(resolve_nearest(id), ~f=id_in_this_editor)
+       );
   /* Collect warning ids with their info */
   let warning_ids =
     if (display_warnings) {
@@ -140,6 +151,7 @@ let make_problem_context =
     hole_ids,
     concave_holes,
     static_error_ids,
+    runtime_errors,
     warning_ids,
     projector_errors,
     segment: syntax.segment,
@@ -220,6 +232,16 @@ let collect_category =
            source: FromInfo(ci),
          }
        )
+  | Runtime =>
+    ctx.runtime_errors
+    |> Sequence.of_list
+    |> Sequence.map(~f=((id, err)) =>
+         {
+           id,
+           category: Runtime,
+           source: Structural(InvalidOperationError.err_msg(err)),
+         }
+       )
   | Warning =>
     ctx.warning_ids
     |> Sequence.of_list
@@ -245,7 +267,7 @@ let collect_category =
 /* ---------- Convenience: all problems ---------- */
 
 let collect_all_problems = (ctx: problem_context): list(problem) => {
-  [Syntax, Hole, Static, Warning, Projector]
+  [Syntax, Hole, Static, Runtime, Warning, Projector]
   |> List.concat_map(~f=cat => collect_category(ctx, cat) |> Sequence.to_list);
 };
 
@@ -254,6 +276,7 @@ let collect_all_problems = (ctx: problem_context): list(problem) => {
 /* One editor contributing problems to a sidebar group. */
 type editor_source = {
   statics: CachedStatics.t,
+  runtime_errors: Id.Map.t(InvalidOperationError.t),
   syntax: CachedSyntax.t,
 };
 
@@ -313,6 +336,7 @@ let make =
       make_problem_context(
         ~display_warnings,
         ~statics=source.statics,
+        ~runtime_errors=source.runtime_errors,
         ~syntax=source.syntax,
       );
     let problems_by_category =
@@ -345,7 +369,7 @@ let make =
               |> List.sort(~compare=(a, b) => compare(a.pos, b.pos));
             (cat, located);
           },
-        [Syntax, Hole, Static, Warning],
+        [Syntax, Hole, Static, Runtime, Warning],
       );
     problems_by_category;
   };
@@ -372,7 +396,7 @@ let make =
                       per_source,
                     ),
                   ),
-              [Syntax, Hole, Static, Warning],
+              [Syntax, Hole, Static, Runtime, Warning],
             );
           let counts =
             List.map(
@@ -394,7 +418,7 @@ let make =
       inputs,
     );
   let counts =
-    [Syntax, Hole, Static, Warning]
+    [Syntax, Hole, Static, Runtime, Warning]
     |> List.map(~f=cat =>
          (
            cat,
