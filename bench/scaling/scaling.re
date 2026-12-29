@@ -129,10 +129,6 @@ let known: list(exception_) = {
     "nested derivations",
   ];
   List.concat([
-    /* A member is looked for among all of its module's: for each item that
-       binds one, for each that is sealed to a signature, and at each use
-       (Mod.add_modval, Ascriptions.seal, Mod.member). */
-    hold(2., Eval, ["module members"]),
     /* A member is looked for among all of its signature's, for each item and
        at each use (Sig.find_value). A use `M.x` also reads the whole signature
        through the path `M`, though it takes one member from it
