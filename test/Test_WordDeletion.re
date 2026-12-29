@@ -282,6 +282,13 @@ let nested_end =
           Test_Editing.parse_text("test case end"),
           Test_Editing.mv_l_token(4) @ [Destruct(Local(Left, ByChar))],
         );
+      List.iter(
+        interiors(z),
+        ~f=pick => {
+          check(pick, Left);
+          check(pick, Right);
+        },
+      );
       let pick =
         List.find_exn(interiors(z), ~f=((z, _, _, _)) =>
           Test_Editing.text_at_caret(z) == "testcas¦e end"
