@@ -568,7 +568,7 @@ let beta: (t, t) => option(t);
 /* ty as it is displayed: each application of a written type function
    reduced, so that `(abs a -> [a])(Int)` reads `[Int]`. A module's types have
    such applications where a family is spelled out
-   (ModuleHelpers.exported_type). This needs no
+   on leaving the body. This needs no
    context and expands no name: `Option(Int)`, `M.T(Int)` and a recursive
    family's application stay as they are. Where there is none, it is ty. */
 let apply_written_abs: t => t;
@@ -700,7 +700,13 @@ let resolved_items:
    is bound as and what it is called, made a reference to the member by where it
    is:
    `T` is `this.T`, and a path `I.T` from the module `I` is `this.I.T`. */
-let bind_paths: (~on_path: (~up: int, t) => option(t), t) => t;
+let bind_paths:
+  (
+    ~siblings: Ctx.TyVarMap.t(Grammar.member_root),
+    ~on_path: (~up: int, t) => option(t)=?,
+    t
+  ) =>
+  t;
 let to_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
 /* The inverse: [ty] with each reference to a member of [siblings] as the
    mention of the name it is bound as. */

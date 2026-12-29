@@ -133,51 +133,112 @@ and named_at = (m, e: Exp.t, analyzed: option(Info.exp)): named =>
     Nothing
   };
 
-/* A module literal may export the owner of a value in any
-   member position. The module aliases have already been checked
-   when matching its patterns. Use exactly those identities. */
-let bind_owners = (~inner, m, e, ty, paths) => {
-  let available =
-    switch (named_by(m, e)) {
-    | Members(members) => members
-    | _ => []
-    };
-  let remaining = ref(None);
-  let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(inner));
-  let on_path = (~up, path) =>
-    if (!List.mem(paths, path, ~equal=Typ.fast_equal)) {
-      None;
-    } else {
-      let find = owner =>
-        List.find_map(
-          available,
-          ~f=((label, exported, aliases, _)) => {
-            let root =
-              Typ.temp(
-                TypeMember({
-                  up,
-                  root: ValueRoot(label),
-                }),
-              );
-            let bind = p => Option.some_if(same(p, exported), root);
-            same(exported, owner)
-              ? Some(root)
-              : List.find_map(aliases, ~f=((from, to_)) =>
-                  same(to_, owner) ? Typ.rebase(~find=bind, from) : None
-                );
+/* Only an identity carried at the same member in every result can
+   close an escaping path. Reuse the checked aliases for a named
+   result, including a result bound in an intervening block. */
+let carried = (~same, ~up, m, e) => {
+  let root = name =>
+    Typ.temp(
+      TypeMember({
+        up,
+        root: ValueRoot(name),
+      }),
+    );
+  let through = (~find, aliases) =>
+    List.filter_map(aliases, ~f=((from, target)) =>
+      Option.map(Typ.rebase(~find, from), ~f=path => (target, path))
+    );
+  let rec paths = e => {
+    let e = result_of(e);
+    switch (e.term) {
+    | Parens(e) => paths(e)
+    | If(_, a, b) => common([a, b])
+    | Match(_, branches) => common(List.map(branches, ~f=snd))
+    | _ =>
+      switch (named_by(m, e)) {
+      | Members(members) =>
+        List.concat_map(
+          members,
+          ~f=((label, owner, aliases, _)) => {
+            let here = root(label);
+            let find = p => Option.some_if(same(p, owner), here);
+            [(owner, here), ...through(~find, aliases)];
           },
+        )
+      | Value(path, ctx) =>
+        let owner = Typ.canonical_path(ctx, path);
+        let find = (p: Typ.t) =>
+          switch (p.term) {
+          | Path(Select(base, ModuleStep, { term: Label(label), _ }))
+              when same(base, owner) =>
+            Some(root(label))
+          | _ => None
+          };
+        through(~find, Typ.member_aliases(ctx, owner));
+      | Parts(_)
+      | Nothing => []
+      }
+    };
+  }
+  and common = es =>
+    switch (es) {
+    | [] => []
+    | [e, ...rest] =>
+      List.fold(
+        rest,
+        ~init=paths(e),
+        ~f=(acc, e) => {
+          let other = paths(e);
+          List.filter(acc, ~f=pair =>
+            List.mem(other, pair, ~equal=((p, q), (r, s)) =>
+              same(p, r) && same(q, s)
+            )
+          );
+        },
+      )
+    };
+  paths(e);
+};
+
+/* Close the result once with all the identities known at its exit.
+   A direct sibling keeps its label. A hidden path without an owner
+   here may still have one among the returned module's second names. */
+let leaving = (~inner, ~outer, ~siblings=Ctx.TyVarMap.empty, ~body=?, m, ty) => {
+  let paths = ref([]);
+  let ty =
+    Typ.leave_scope(
+      ~keep=Ctx.TyVarMap.mem(siblings),
+      ~on_hidden=p => paths := [p, ...paths^],
+      ~inner,
+      ~outer,
+      ty,
+    );
+  switch (paths^, ty.term) {
+  | ([], _) =>
+    let closed =
+      Ctx.TyVarMap.is_empty(siblings) ? ty : Typ.bind_paths(~siblings, ty);
+    (closed, None);
+  | (paths, Sig(Closed(_))) =>
+    let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(inner));
+    let remaining = ref(None);
+    let aliases = Hashtbl.create((module Int));
+    let on_path = (~up, path) => {
+      open Util.OptUtil.Syntax;
+      let* root = List.Assoc.find(paths, path, ~equal=Typ.fast_equal);
+      let available =
+        Hashtbl.find_or_add(aliases, up, ~default=() =>
+          Option.value_map(body, ~default=[], ~f=carried(~same, ~up, m))
         );
+      let find = List.Assoc.find(available, ~equal=same);
       let alias = Typ.rebase(~find, Typ.canonical_path(inner, path));
       if (Option.is_none(alias)) {
-        remaining := Some(path);
+        remaining := Some((path, root));
       };
       alias;
     };
-  switch ((ty: Typ.t).term) {
-  | Sig(Closed(_)) =>
-    let ty = Typ.bind_paths(~on_path, ty);
+    let ty = Typ.bind_paths(~siblings, ~on_path, ty);
     (ty, remaining^);
-  | _ => (ty, List.hd(paths))
+  | (paths, _) => (ty, List.last(paths))
   };
 };
 

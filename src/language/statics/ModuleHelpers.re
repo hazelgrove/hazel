@@ -173,20 +173,6 @@ let value_lookup = (members: list(Sig.member)): (Var.t => option(Typ.t)) =>
     Index.find_opt(values);
   };
 
-let exported_type =
-    (
-      ~inner: Ctx.t,
-      ~outer: Ctx.t,
-      ~siblings: Ctx.TyVarMap.t(Grammar.member_root),
-      ty: Typ.t,
-    )
-    : Typ.t => {
-  let keep = Ctx.TyVarMap.mem(siblings);
-  Typ.signature_member(inner, ty)
-  |> Typ.leave_scope(~keep, ~inner, ~outer)
-  |> Typ.to_member_refs(~siblings);
-};
-
 /* An expectation on a binder pattern and the names it holds to it. */
 type pat_expectation = {
   ty: Typ.t,

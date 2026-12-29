@@ -1267,9 +1267,14 @@ let member_as_written =
    reference to the member by where it is: the type `T` is `this.T`, and the
    path `I.T`, projected from the module `I`, `this.I.T`. Inside a signature in
    [ty] the member is as many signatures further out. */
-let bind_members =
-    (~on_path=?, ~siblings: Ctx.TyVarMap.t(Grammar.member_root), ())
-    : (t => t) => {
+let rec bind_members =
+        (
+          ~up=0,
+          ~on_path=?,
+          ~siblings: Ctx.TyVarMap.t(Grammar.member_root),
+          (),
+        )
+        : (t => t) => {
   let mentions_one = ty =>
     Option.is_some(on_path)
     || List.exists(mentioned_vars(ty), ~f=Ctx.TyVarMap.mem(siblings));
@@ -1301,6 +1306,21 @@ let bind_members =
                   let inside = at_depth(~up=up + 1);
                   Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items)))
                   |> rewrap;
+                /* Inside the definition of a recursive member, its
+                   own name refers to the rec binder at that same site. */
+                | Rec(tp, body) =>
+                  switch (TPat.tyvar_of_utpat(tp)) {
+                  | Some(x) when Ctx.TyVarMap.mem(siblings, x) =>
+                    let close =
+                      bind_members(
+                        ~up,
+                        ~on_path?,
+                        ~siblings=Ctx.TyVarMap.remove(siblings, x),
+                        (),
+                      );
+                    Rec(tp, close(body)) |> rewrap;
+                  | _ => continue(ty)
+                  }
                 | Path(Select(_, TypeStep, _)) when Option.is_some(on_path) =>
                   Option.value_or_thunk(
                     Option.value_exn(on_path, ~up, ty), ~default=() =>
@@ -1324,7 +1344,6 @@ let bind_members =
                 | Projector(_)
                 | Arrow(_)
                 | Prod(_)
-                | Rec(_)
                 | Poly(_)
                 | TypAbs(_)
                 | TypParamAp(_)
@@ -1337,17 +1356,17 @@ let bind_members =
       );
     go;
   };
-  ty => mentions_one(ty) ? at_depth(~up=0, ty) : ty;
+  ty => mentions_one(ty) ? at_depth(~up, ty) : ty;
 };
 
 let to_member_refs = (~siblings) => bind_members(~siblings, ());
 
 /* An exported value can depend on a module exported alongside it.
    Keep a reference relative to this signature even inside another. */
-let bind_paths = (~on_path, ty: t): t =>
+let bind_paths = (~siblings, ~on_path=?, ty: t): t =>
   switch (ty.term) {
   | Sig(Closed(items)) =>
-    let close = bind_members(~on_path, ~siblings=Ctx.TyVarMap.empty, ());
+    let close = bind_members(~on_path?, ~siblings, ());
     {
       ...ty,
       term: Sig(Closed(ClosedSig.map(Sig.map_typ(close), items))),
@@ -6944,6 +6963,15 @@ let close_paths =
       | _ => false
       };
     let is_applied_there = ty => leaves(fst(head_and_args(ty)));
+    /* An argument may occur only in the spelling of a type. A local
+       owner is needed only if the type function uses that argument. */
+    let leaving_hidden =
+      lazy(
+        TypWalk.somewhere(t =>
+          leaves(t) && Option.is_some(hidden_path(inner, t))
+        )
+      );
+    let loses = t => has_projection(t) && Lazy.force(leaving_hidden, t);
     let visits = TypWalk.visits();
     let rec go = ty =>
       map_term(
@@ -6957,9 +6985,10 @@ let close_paths =
                 switch (term_of(ty)) {
                 /* What a type function gives, and not its definition applied: that
                    would hold the definitions of all that it mentions. */
-                | TypParamAp(_) when is_applied_there(ty) =>
+                | TypParamAp(_, arg) when is_applied_there(ty) || loses(arg) =>
                   let given = weak_head_normalize(inner, ty);
-                  is_applied_there(given) ? continue(ty) : go(given);
+                  is_applied_there(given) || fast_equal(given, ty)
+                    ? continue(ty) : go(given);
                 | Path(Select(_))
                 | ProdProjection(_) when escapes(ty) =>
                   let canonical = outward(ty);

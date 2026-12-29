@@ -81,6 +81,7 @@ module TyVarMap: {
   let set: (t('a), ~key: TyVar.t, ~data: 'a) => t('a);
   let find: (t('a), TyVar.t) => option('a);
   let mem: (t('a), TyVar.t) => bool;
+  let remove: (t('a), TyVar.t) => t('a);
   let iteri: (t('a), ~f: (~key: TyVar.t, ~data: 'a) => unit) => unit;
 };
 
