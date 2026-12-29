@@ -1856,6 +1856,17 @@ let unknown_scrutinee_tests = {
       tuple([int(3), bool(false)]),
     ),
     missing(
+      "labels in another order beside another type",
+      "fun x -> case x | (_, (r=true, l=true)) => 0 | (_, (l=_, r=false)) => 1 | 3 => 2 end",
+      tuple([
+        wild(),
+        tuple_entries([
+          labeled("r", bool(true)),
+          labeled("l", bool(false)),
+        ]),
+      ]),
+    ),
+    missing(
       "labels beside a complete type",
       "fun x -> case x | true => 0 | false => 1 | (a=3, b=_) => 2 end",
       tuple_entries([labeled("a", int(0)), labeled("b", wild())]),

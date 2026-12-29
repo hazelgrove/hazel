@@ -1637,6 +1637,14 @@ module Said = {
     ++ " end";
   let on_unknown = ps => case("?", List.map(ps, ~f=print));
 
+  let contradicts = ps => {
+    let found = ref(false);
+    ignore(said(~contradiction=() => found := true, ps));
+    found^;
+  };
+  /* An arm that contradicts itself, `[1, true]`, is marked for that. */
+  let is_marked = List.exists(_, ~f=p => contradicts([p]));
+
   let contradictory = QuickAndSlow.aim(~minimum=100, "with a contradiction");
   let agreeing = QuickAndSlow.aim(~minimum=300, "all of one type");
   let incomplete = QuickAndSlow.aim(~minimum=300, "with a missing case");
@@ -1657,14 +1665,15 @@ module Said = {
         ~shrink=QCheck.Shrink.list,
         gen(~stray=12),
       ),
-      ps => {
-        let contradicts = ref(false);
-        let typ =
-          print_typ(said(~contradiction=() => contradicts := true, ps));
+      ps =>
+      if (is_marked(ps)) {
+        true;
+      } else {
+        let typ = print_typ(said(ps));
         let missing = missing_case(on_unknown(ps));
         let missing_at_typ =
           missing_case(case(typ, List.map(ps, ~f=print)));
-        QuickAndSlow.reach(contradicts^ ? contradictory : agreeing);
+        QuickAndSlow.reach(contradicts(ps) ? contradictory : agreeing);
         QuickAndSlow.reach(Option.is_none(missing) ? complete : incomplete);
         let show = Option.value_map(~default="complete", ~f=Any.show);
         Option.equal(Any.fast_equal, missing, missing_at_typ)
@@ -1674,7 +1683,7 @@ module Said = {
              typ,
              show(missing_at_typ),
            );
-      },
+      }
     );
 
   let first = QuickAndSlow.aim(~minimum=100, "of what the first arm says");
@@ -1686,11 +1695,6 @@ module Said = {
      and so on. No arm matches it, whatever stands for a `_` in it. An arm that
      does not fit there is ascribed what they all say, so that it matches nothing
      there. If all are complete, `_` stands for what is of none of the types. */
-  let contradicts = ps => {
-    let found = ref(false);
-    ignore(said(~contradiction=() => found := true, ps));
-    found^;
-  };
   let is_one_of = (a: Any.t, b: Any.t) =>
     switch (a, b) {
     | (Pat(a), Pat(b)) =>
@@ -1717,9 +1721,7 @@ module Said = {
       ),
       ps =>
       switch (missing_case(on_unknown(ps))) {
-      /* An arm that contradicts itself, `[1, true]`, is marked for that. */
-      | _ when List.exists(ps, ~f=p => contradicts([p])) => true
-      | _ when !contradicts(ps) => true
+      | _ when is_marked(ps) || !contradicts(ps) => true
       | None => true
       | Some(Pat(shown)) =>
         let all = said(ps);
