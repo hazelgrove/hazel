@@ -462,13 +462,15 @@ let adjust_scroll = (container: Js.t(Dom_html.element), delta: float) =>
     container##.scrollTop := Js.float(target);
   };
 
-/* Both axes keep a 10% margin. Reveal the start if it is before the
-   near margin, otherwise the end if it is beyond the far margin. */
+/* Give up padding before hiding part of a row. If even the unpadded
+   row cannot fit, keep its start in view on every request. */
 let reveal_delta = (~viewport as (lo, hi), ~element as (first, last)): float => {
-  let margin = (hi -. lo) *. 0.10;
+  let size = hi -. lo;
+  let spare = size -. (last -. first);
+  let margin = Float.min(size *. 0.10, Float.max(0., spare /. 2.));
   let before = first -. (lo +. margin);
   let after = last -. (hi -. margin);
-  if (Float.(before < 0.)) {
+  if (Float.(before < 0. || spare < 0.)) {
     before;
   } else if (Float.(after > 0.)) {
     after;

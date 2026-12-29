@@ -467,16 +467,29 @@ let histories =
   QCheck.(
     list_size(
       Gen.int_range(2, 12),
-      quad(int_bound(65), int_range(120, 420), int_range(48, 108), bool),
+      quad(
+        int_bound(65),
+        oneof_weighted([
+          (3, int_range(120, 420)),
+          (1, int_range(10, 34)),
+        ]),
+        int_range(48, 108),
+        bool,
+      ),
     )
   );
 
 /* Of the scroll positions which fit the whole row between the two
-   margins, the one closest to the previous scroll is the right one. */
+   margins, take the nearest. With less room, center a row that fits
+   and show as much as possible starting at the top otherwise. */
 let nearest = (~before, ~top, ~height, ~pane) => {
   let first = top +. height -. 0.9 *. pane;
   let last = top -. 0.1 *. pane;
-  Float.max(first, Float.min(last, before));
+  if (Float.(first > last)) {
+    top -. Float.max(0., (pane -. height) /. 2.);
+  } else {
+    Float.max(first, Float.min(last, before));
+  };
 };
 
 /* Neither render may read the old size. Measure exactly once at layout. */

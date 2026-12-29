@@ -59,7 +59,8 @@ module CodeScroll: {
     (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), float) => unit;
 };
 /** How far to scroll on either axis to place an element inside a
-    viewport with a 10% margin at each end. */
+    viewport with up to 10% at each end. If the element cannot fit,
+    show its start. Repeating the request leaves the scroll alone. */
 let reveal_delta:
   (~viewport: (float, float), ~element: (float, float)) => float;
 let caret_in_view: unit => bool;

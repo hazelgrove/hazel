@@ -446,6 +446,35 @@ async function undoDrawer({page, check}) {
   }
 }
 
+/* Left and Right on one line never alternate which edge is clipped.
+   If the row fits without padding, it must be fully visible. */
+async function tinyPane({page, scrolls}) {
+  await page.setViewportSize({width: 840, height: 340});
+  await page.evaluate(() => document.documentElement.style.removeProperty("--base-font-size"));
+  await scratch(page, Array.from({length: 31}, (_, i) => i + 1).join("+\n"), "31");
+  await focus(page, "22");
+  const {bar, row} = await page.evaluate(() => ({
+    bar: innerHeight - document.querySelector("#main").clientHeight,
+    row: document.querySelector("#caret").getBoundingClientRect().height
+  }));
+  scrolls.tiny = [];
+  for (const height of [Math.floor(row) - 3, Math.ceil(row)]) {
+    await page.setViewportSize({width: 840, height: bar + height});
+    await settle(page);
+    const positions = [];
+    for (const key of ["ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight"]) {
+      await page.keyboard.press(key);
+      await settle(page);
+      const p = await position(page);
+      if (height >= row) assert(p.visible, "the whole caret fits without margins");
+      positions.push(p.top);
+    }
+    assert(positions[0] > 0, "reach a scrolled line");
+    assert.equal(new Set(positions).size, 1, "same line, same scroll");
+    scrolls.tiny.push(positions);
+  }
+}
+
 async function run(url, check) {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
   try {
@@ -462,6 +491,7 @@ async function run(url, check) {
     if (check) {
       await breadcrumbs(h.page);
       await firstFit(h, true);
+      await tinyPane(h);
     }
     const stats = await h.page.evaluate(() => {
       const {calls, owner, displays, outside, duplicate} = layout;
