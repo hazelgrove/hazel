@@ -61,6 +61,8 @@ let comment = (t: t): option(Secondary.secondary_content) =>
     };
   };
 let is_comment = t => Option.is_some(comment(t));
+/* A tab in the code is a space. In a text it stays. */
+let without_tabs = String.tr(~target='\t', ~replacement=' ');
 let is_secondary = t =>
   List.mem([space, linebreak], t, ~equal) || is_comment(t);
 

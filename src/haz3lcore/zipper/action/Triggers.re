@@ -456,6 +456,7 @@ let rec refractor_seg_to_seg_with =
   if (List.is_empty(refractors)) {
     (refractors, seg);
   } else {
+    let seg = Segment.holes_before_comments(seg);
     /* Only fragments can have missing operands at their edges. */
     try({
       let skel = Segment.skel(seg);

@@ -864,13 +864,22 @@ let wrap_brackets = (char, z: t, ~root) =>
     let (before, rest) = Token.split_nth(text, lo);
     let (body, after) = Token.split_nth(rest, hi - lo);
     let close = List.last_exn(delimiter_label(char));
-    let wrapped =
-      Piece.mk_secondary(id, before ++ char ++ body ++ close ++ after);
+    let opened = before ++ char;
+    let end_ = Token.length(opened ++ body);
+    let wrapped = Piece.mk_secondary(id, opened ++ body ++ close ++ after);
+    /* A combining mark that begins the body is one character with the
+       bracket now, which is selected with it. */
+    let is_joined = end_ < Token.length(opened) + Token.length(body);
+    let start = Token.length(is_joined ? before : opened);
     {
       ...z,
       selection:
-        Selection.mk(~focus=Right, ~anchor_caret=Inner(lo), [wrapped]),
-      caret: Inner(hi),
+        Selection.mk(
+          ~focus=Right,
+          ~anchor_caret=Inner(start - 1),
+          [wrapped],
+        ),
+      caret: Inner(end_ - 1),
     };
   | _ => wrap_balanced(char, z, ~root) /* A selection of code wraps as a form. */
   };
@@ -983,9 +992,7 @@ let insert = (~keyboard, ~auto_indent=true, ~apart=false, char, z: t, ~root) => 
     | ("\t", Inner(_), Some(t)) when Token.is_string_or_comment(t) => char
     /* The end of an unfinished comment is still in its text. */
     | ("\t", Outer, _) when Option.is_some(Zipper.in_comment(z)) => char
-    /* A tab in the code is a space, as FastParse has it. */
-    | ("\t", _, _) => Token.space
-    | _ => char
+    | _ => Token.without_tabs(char)
     };
   go(~auto_indent, ~apart, ~keyboard, char, z, ~root);
 };

@@ -428,19 +428,21 @@ let act =
     |> return(Cant_insert)
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);
-    switch (Parser.try_segment_paste(~has_hash, clipboard, z, ~root)) {
+    let blocker =
+      lazy(Parser.fast_paste_blocker(~has_hash, clipboard, z, ~root));
+    switch (Parser.try_segment_paste(~blocker, clipboard, z, ~root)) {
     | Some(z) => ok(z)
     | None =>
       /* console-visible paste telemetry (dev): which parser ran and why */
       let n = string_of_int(String.length(clipboard)) ++ " chars";
-      switch (Parser.fast_paste(~has_hash, clipboard, z, ~root)) {
+      switch (Parser.fast_paste(~blocker, clipboard, z, ~root)) {
       | Ok(z) =>
         print_endline("FastParse paste (" ++ n ++ "): linear path");
         ok(z);
       | Error(why) =>
         print_endline("FastParse paste fallback (" ++ n ++ "): " ++ why);
         (
-          Parser.can_splice_paste(~has_hash, clipboard, z, ~root)
+          Parser.can_splice_paste(~blocker, z)
             ? Parser.splice_paste(clipboard, z, ~root)
             /* Typed over what is selected, a bracket or a quote would go
                around it, which pasted text replaces. Read the first key
@@ -812,7 +814,8 @@ let act =
 /* Ask once for the paste gate, indentation and reassociation. */
 let writes_hash = (a: Action.t) =>
   switch (a) {
-  | Insert(key) => Token.is_comment_delim(key)
+  /* One key can be a hash with marks on it, as in a keycap emoji. */
+  | Insert(text)
   | Paste(text) => Language.QuotedText.has_hash(text)
   | _ => false /* Other commands change delimiters as pieces. */
   };
@@ -844,16 +847,17 @@ let reformat =
     let completed = completed();
     let before_pieces = pieces_before();
     let comment_pieces =
-      LocalReformat.snapshot_pieces(
-        ~enabled=
-          String.contains(clipboard, '\n')
-          && has_hash
-          && Zipper.equal_caret(z.caret, Outer)
-          /* A pasted continuation belongs to an existing comment,
-             even at its unfinished Outer edge. */
-          && Option.is_none(Zipper.in_comment(z)),
-        z,
-      );
+      String.contains(clipboard, '\n')
+      && has_hash
+      && Zipper.equal_caret(z.caret, Outer)
+      /* A pasted continuation belongs to an existing comment,
+         even at its unfinished Outer edge. */
+      && Option.is_none(Zipper.in_comment(z))
+        ? Option.first_some(
+            before_pieces,
+            LocalReformat.snapshot_pieces(~enabled=true, z),
+          )
+        : None;
     (
       z =>
         z

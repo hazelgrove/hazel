@@ -886,9 +886,9 @@ let fast_paste_blocker =
    parser's bail note — so the call site can report it; the failure POLICY
    (falling back to the slower typing parser) lives there too. */
 let fast_paste =
-    (~has_hash, clipboard: string, z: Zipper.t, ~root)
+    (~blocker, clipboard: string, z: Zipper.t, ~root)
     : result(Zipper.t, string) =>
-  switch (fast_paste_blocker(~has_hash, clipboard, z, ~root)) {
+  switch (Lazy.force(blocker)) {
   | Some(why) => Error("gate refused — " ++ why)
   | None =>
     /* untrimmed: an edge linebreak is pasted text, and the gate's
@@ -918,17 +918,20 @@ let fast_paste =
    splice-shaped grout layout the partition-aware auto-indent reads as
    evidence (Test_Indentation flush pins). Sits between fast_paste and
    the char-by-char to_zipper fallback. */
-let can_splice_paste =
-    (~has_hash, clipboard: string, z: Zipper.t, ~root): bool => {
+let can_splice_paste = (~blocker, z: Zipper.t): bool =>
   List.is_empty(z.relatives.ancestors)
-  && Option.is_none(fast_paste_blocker(~has_hash, clipboard, z, ~root));
-};
+  && Option.is_none(Lazy.force(blocker));
 
 /* Reuse a copy only where its text would be spliced even if the file
    parser refused it. Otherwise the intermediate keys matter: the `-`
    of `->` can end a type and change the forms to its right. */
 let try_segment_paste =
-    (~has_hash=true, clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
+    (~blocker=?, clipboard: string, z: Zipper.t, ~root): option(Zipper.t) => {
+  let blocker =
+    Option.value(
+      blocker,
+      ~default=lazy(fast_paste_blocker(~has_hash=true, clipboard, z, ~root)),
+    );
   let* (cached, seg) = segment_cache^;
   /* Paste reindents the lines after each new line break. The first
      line goes at the caret, so its leading spaces must match exactly. */
@@ -938,7 +941,7 @@ let try_segment_paste =
          String.is_prefix(clipboard, ~prefix=String.prefix(cached, n))
          && String.equal(prepare_clipboard(z, cached), clipboard)
        );
-  if (!matches || !can_splice_paste(~has_hash, clipboard, z, ~root)) {
+  if (!matches || !can_splice_paste(~blocker, z)) {
     None;
   } else {
     let+ seg = FastParse.as_typed(~place=Insert.place(z, ~root), seg);

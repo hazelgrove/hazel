@@ -25,6 +25,7 @@ let comment_delim: string;
 let comment: t => option(Secondary.secondary_content);
 let is_comment: string => bool;
 let is_comment_delim: string => bool;
+let without_tabs: string => string;
 let is_secondary: string => bool;
 let is_string: string => bool;
 let empty_string: string;
