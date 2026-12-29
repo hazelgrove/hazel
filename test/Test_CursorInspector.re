@@ -1057,6 +1057,29 @@ let tests = (
   warning_law
   @ [
     test_case(
+      "a module path distinguishes an unknown alias from a known signature",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("?", "may be a module"),
+          ("{ type T = Int }", "is a module with signature"),
+        ],
+        ~f=((s, expected)) => {
+          let shown =
+            at_caret(
+              "type S = " ++ s ++ " in let m : S = ? in let x : m¦.T = ? in x",
+            );
+          check(
+            bool,
+            shown,
+            true,
+            String.is_substring(shown, ~substring=expected),
+          );
+        },
+      )
+    ),
+    test_case(
       "a call in a path shows the result signature",
       `Quick,
       () => {
