@@ -1835,7 +1835,12 @@ and parenthesize_mod_item =
               ~show_filters,
             ),
           xs,
-        ),
+        )
+        |> paren_juxtaposed(
+             ~parenthesization,
+             ~sort=Sort.Mod,
+             item.annotation,
+           ),
       )
     | Invalid(_)
     | EmptyHole => item.term
@@ -2454,7 +2459,12 @@ and parenthesize_mpat =
             ~show_filters,
           ),
         xs,
-      ),
+      )
+      |> paren_juxtaposed(
+           ~parenthesization,
+           ~sort=Sort.MPat,
+           mp.annotation,
+         ),
     )
     |> rewrap
   | Asc(inner, t) =>
@@ -4614,7 +4624,7 @@ and mpat_to_seg =
   | Var(name) =>
     wrap(mp, text_to_pretty(mp |> MPat.rep_id, Sort.MPat, name))
   | Asc(inner, typ) =>
-    let inner_seg = mpat_to_seg(~settings, inner);
+    let inner_seg = mpat_to_seg(~settings, ~in_module, inner);
     let typ_seg = typ_to_pretty(~settings, typ);
     let typ_seg =
       in_module
@@ -5359,7 +5369,9 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
   | SigType(tp, Some(t)) =>
     let+ tp = tpat_to_pretty(~settings, tp)
     and+ t = typ_to_pretty(~settings, t);
-    wrap_item(item, [mk_form(ModType, item |> Sig.rep_id, [tp])] @ t);
+    let id = item |> Sig.rep_id;
+    let tp = item_name(~settings, Sort.TPat, id, tp);
+    wrap_item(item, [mk_form(ModType, id, [tp])] @ t);
   | SigModule(mp) =>
     p_just(
       wrap_item(

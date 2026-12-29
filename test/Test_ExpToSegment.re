@@ -711,6 +711,122 @@ let tests = (
         check(string, "preserves grouping", "1:{ (1 + 2) * 3 }", printed);
       },
     ),
+    test_case(
+      "Malformed module, mpat, and signature items parenthesize pieces and = names",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let strip_grouping_parens =
+          Language.Exp.map_term(
+            ~f_exp=
+              (continue, e) =>
+                switch (continue(e)) {
+                | { term: Parens(inner), annotation }
+                    when !IdTagged.IdTag.is_hole_parens(annotation) => inner
+                | e => e
+                },
+            ~f_typ=
+              (continue, t) =>
+                switch (continue(t)) {
+                | { term: Parens(inner), annotation }
+                    when !IdTagged.IdTag.is_hole_parens(annotation) => inner
+                | t => t
+                },
+            ~f_tpat=
+              (continue, tp) =>
+                switch (continue(tp)) {
+                | { term: Parens(inner), annotation }
+                    when !IdTagged.IdTag.is_hole_parens(annotation) => inner
+                | tp => tp
+                },
+          );
+        let check_reads_back = (label, e: Language.Exp.t) => {
+          let printed =
+            print_seg(
+              ExpToSegment.exp_to_segment(
+                ~ctx=ExpToSegment.in_scope_everywhere,
+                ~settings=ExpToSegment.Settings.editable(~inline=true),
+                e,
+              ),
+            );
+          let reread =
+            Option.value_exn(
+              ~message="re-parse failed: " ++ printed,
+              Parser.to_term(printed, ~root=Exp),
+            );
+          check(
+            bool,
+            label ++ " (" ++ printed ++ ")",
+            true,
+            Printed.equal.exp(e, reread),
+          );
+        };
+        /* 1. Mod.MultiHole juxtaposing an open `if` before a `let` item */
+        let mod_hole =
+          Language.Exp.fresh(
+            Module([
+              Language.Mod.fresh(
+                MultiHole([
+                  Exp(Exp.if_(Exp.bool(true), Exp.int(1), Exp.int(2))),
+                  Mod(Language.Mod.fresh(ModLet(Pat.var("x"), Exp.int(3)))),
+                ]),
+              ),
+            ]),
+          );
+        check(
+          string,
+          "Mod.MultiHole paren_juxtaposed prints parens",
+          "{ (if true then 1 else 2)  let x = 3 }",
+          print_seg(
+            ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              mod_hole,
+            ),
+          ),
+        );
+        check_reads_back(
+          "Mod.MultiHole with unknown operator",
+          Option.value_exn(
+            Parser.to_term(
+              "{ (if true then 1 else 2) === let x = 3 }",
+              ~root=Exp,
+            ),
+          )
+          |> strip_grouping_parens,
+        );
+        /* 2. MPat.MultiHole juxtaposing an open `if` before `x` */
+        check_reads_back(
+          "MPat.MultiHole paren_juxtaposed",
+          Option.value_exn(
+            Parser.to_term(
+              "module (if true then 1 else 2) x = 1 in 2",
+              ~root=Exp,
+            ),
+          )
+          |> strip_grouping_parens,
+        );
+        /* 3. SigType item_name quoting `===` before `=` */
+        check_reads_back(
+          "SigType item_name",
+          Option.value_exn(
+            Parser.to_term("1 : { type (a === b) = Int }", ~root=Exp),
+          )
+          |> strip_grouping_parens,
+        );
+        /* 4. MPat.Asc propagating ~in_module to nested Asc */
+        check_reads_back(
+          "MPat.Asc ~in_module",
+          Option.value_exn(
+            Parser.to_term(
+              "{ module M : (a === b) : Int = 1 }",
+              ~root=Exp,
+            ),
+          )
+          |> strip_grouping_parens,
+        );
+      },
+    ),
     /* Every kind of expression and pattern as a piece of a hole: the next
        piece does not end up in a type this one ends in, and what follows a
        type is not read as one. */
