@@ -2122,7 +2122,11 @@ let before_declarations = (~sort, ~read, seg: Segment.t) => {
             || !List.exists(trim, ~f=Piece.is_linebreak)
             || separated
             && !unfinished) {
-          again(!Tile.is_complete(h));
+          /* After a written in or inside the expression on the
+             same line this is still a let-in, even if it already
+             has every shard of a member header. */
+          let expression = body || !separated;
+          again(expression || !Tile.is_complete(h));
         } else {
           let part =
             finish(parts, Option.is_some(written) ? earlier : left, []);
