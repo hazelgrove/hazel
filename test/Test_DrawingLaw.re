@@ -437,6 +437,17 @@ let marks = () => {
     ...s,
     measured: Measured.of_segment(s.segment, s.shape_map, s.refractor_rows),
   };
+  /* A single sign can be the whole term or have an arm on either side. */
+  let count = tile =>
+    List.length(
+      Web.Arms.term(~syntax=s, ~font_metrics=Web.FontMetrics.init, tile),
+    );
+  let plus =
+    Test_Editing.find_tiles_by_label(["+"], s.segment) |> List.hd_exn;
+  Alcotest.(
+    check(int, "one shard and no paths", 1, count(tile));
+    check(int, "one shard and both paths", 3, count(plus))
+  );
   let mark =
       (~attr=?, ~refine_sort=?, ~font_metrics=Web.FontMetrics.init, syntax) =>
     Web.Arms.term(~syntax, ~attr?, ~refine_sort?, ~font_metrics, tile)

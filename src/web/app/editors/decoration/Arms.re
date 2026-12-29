@@ -226,6 +226,10 @@ let paths =
     : list(Node.t) =>
   switch (tiles) {
   | [] => []
+  /* One shard already spans the term. There are no ends to connect. */
+  | [(_, _, [(_, m)])]
+      when Point.equal(first, m.origin) && Point.equal(last, m.last) =>
+    []
   | [(id, { out: mold_out, _ }, _), ..._] =>
     let sort = refine_sort(id, mold_out);
     let shards = shards_of_tiles(tiles);
@@ -301,24 +305,25 @@ let term =
   shards(~refine_sort, ~paint, ~font_metrics, ~base_clss, tiles)
   @ paths(~refine_sort, tiles, line_clss, font_metrics, rows, range);
 
-let tiles_data =
-    (
-      ~term_data: TermData.t,
-      ~terms: TermMap.t,
-      ~measured: Measured.t,
-      tile: Tile.t,
-    ) => {
+/* Both the extent and the form ids belong to this representative. */
+let representative = (~terms: TermMap.t, tile: Tile.t) => {
+  let term = Id.Map.find_exn(terms, tile.id);
+  let id = Language.Any.rep_id(term);
+  (id, Id.equal(id, tile.id) ? term : Id.Map.find_exn(terms, id));
+};
+
+let tiles_of_term = (~term_data, ~measured, term) => {
   let msg = "Arms.tiles_data";
-  let id = Language.Any.rep_id(Id.Map.find_exn(terms, tile.id));
   let of_tile = (id: Id.t) => {
     open OptUtil.Syntax;
     let+ tile = TermData.root_tile(id, term_data);
     (id, Tile.mold(tile), Measured.find_shards(~msg, tile, measured));
   };
-  Id.Map.find_exn(terms, id)
-  |> Language.Any.form_ids
-  |> List.filter_map(~f=of_tile);
+  term |> Language.Any.form_ids |> List.filter_map(~f=of_tile);
 };
+
+let tiles_data = (~term_data, ~terms, ~measured, tile) =>
+  tiles_of_term(~term_data, ~measured, snd(representative(~terms, tile)));
 
 let term =
     (
@@ -332,8 +337,7 @@ let term =
       tile: Tile.t,
     )
     : list(Node.t) => {
-  let id = Language.Any.rep_id(Id.Map.find_exn(terms, tile.id));
-  let any_term = Id.Map.find_exn(terms, id);
+  let (id, any_term) = representative(~terms, tile);
 
   /* Module decoration: semicolons render as lone shards (no arms),
      curly braces render as a pair (arms between braces, excluding semicolons) */
@@ -367,7 +371,7 @@ let term =
     switch (TermData.extreme_measures(id, term_data, measured)) {
     | Some((l, r)) =>
       let r = apply_clip(clip_right, r);
-      let tiles = tiles_data(~term_data, ~terms, ~measured, tile);
+      let tiles = tiles_of_term(~term_data, ~measured, any_term);
       let tiles =
         is_module_or_sig ? List.filter(~f=is_not_semi_tile, tiles) : tiles;
       term(

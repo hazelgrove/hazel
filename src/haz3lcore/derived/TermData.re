@@ -64,12 +64,12 @@ let extreme_ids = (id: Id.t, data: t): option((Id.t, Id.t)) =>
 let extreme_measures = (id: Id.t, data: t, measured: Measured.t) =>
   switch (extremes_opt(id, data)) {
   | Some((l, r)) =>
-    switch (
-      Measured.find_p(l, measured).origin,
-      Measured.find_p(r, measured).last,
-    ) {
-    | exception _ => None
-    | (l, r) => Some((l, r))
+    try({
+      let left = Measured.find_p(l, measured);
+      let right = phys_equal(l, r) ? left : Measured.find_p(r, measured);
+      Some((left.origin, right.last));
+    }) {
+    | _ => None
     }
   | None => None
   };
