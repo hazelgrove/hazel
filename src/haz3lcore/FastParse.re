@@ -122,42 +122,26 @@ let float_equal_toks = (a: string, b: string): bool => {
 
 /* A gap string becomes Secondary pieces: comments whole, whitespace
    char-by-char (matching what typing produces). */
-let gap_pieces = (gap: string): list(Piece.t) => {
-  let n = String.length(gap);
-  let rec go = (i: int, acc: list(Piece.t)) =>
-    if (i >= n) {
-      List.rev(acc);
-    } else {
-      switch (gap.[i]) {
-      | ' '
-      | '\t' =>
-        go(i + 1, [Piece.Secondary(Secondary.mk_space(Id.mk())), ...acc])
-      | '\n' =>
-        go(i + 1, [Piece.Secondary(Secondary.mk_newline(Id.mk())), ...acc])
-      | '\r' => go(i + 1, acc)
-      | '#' =>
-        /* A comment is one secondary, including its internal linebreaks. */
-        let j = ref(i + 1);
-        while (j^ < n && !Char.equal(gap.[j^], '#')) {
-          incr(j);
-        };
-        if (j^ < n && Char.equal(gap.[j^], '#')) {
-          let comment = String.sub(gap, ~pos=i, ~len=j^ - i + 1);
-          if (String.contains(comment, '\r')) {
-            raise(Mismatch);
-          };
-          go(
-            j^ + 1,
-            [Piece.Secondary(Secondary.mk(Id.mk(), comment)), ...acc],
-          );
-        } else {
-          raise(Mismatch);
-        };
-      | _ => raise(Mismatch)
-      };
-    };
-  go(0, []);
-};
+let gap_pieces = (gap: string): list(Piece.t) =>
+  String.is_empty(gap)
+    ? []
+    : Language.QuotedText.split(gap)
+      |> List.map(~f=text =>
+           switch (text) {
+           | " "
+           | "\t" => Piece.Secondary(Secondary.mk_space(Id.mk()))
+           | "\n" => Piece.Secondary(Secondary.mk_newline(Id.mk()))
+           | text =>
+             switch (Token.comment(text)) {
+             | Some(content) =>
+               Piece.Secondary({
+                 id: Id.mk(),
+                 content,
+               })
+             | None => raise(Mismatch) /* Only whitespace and comments belong in a gap. */
+             }
+           }
+         );
 
 /* Materializes a projector trigger: gets the full trigger token
    ("^^livelit") and the zipped syntax it wraps, returns the projector

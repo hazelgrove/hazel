@@ -282,13 +282,7 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
               };
             },
           );
-        [
-          Piece.Secondary({
-            ...w,
-            content: Comment(text),
-          }),
-          ...level(rest),
-        ];
+        [Piece.mk_secondary(w.id, text), ...level(rest)];
       | [p, ...rest] => [p, ...level(rest)]
       };
     let segment = Zipper.unselect_and_zip(z);
@@ -397,6 +391,7 @@ let resolve =
 /* What `a` does to the code. An edit is not settled yet (Settle). */
 let act =
     (
+      ~has_hash,
       ~settings: Language.CoreSettings.t,
       ~statics: CachedStatics.t,
       ~syntax: CachedSyntax.t,
@@ -433,19 +428,19 @@ let act =
     |> return(Cant_insert)
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);
-    switch (Parser.try_segment_paste(clipboard, z, ~root)) {
+    switch (Parser.try_segment_paste(~has_hash, clipboard, z, ~root)) {
     | Some(z) => ok(z)
     | None =>
       /* console-visible paste telemetry (dev): which parser ran and why */
       let n = string_of_int(String.length(clipboard)) ++ " chars";
-      switch (Parser.fast_paste(clipboard, z, ~root)) {
+      switch (Parser.fast_paste(~has_hash, clipboard, z, ~root)) {
       | Ok(z) =>
         print_endline("FastParse paste (" ++ n ++ "): linear path");
         ok(z);
       | Error(why) =>
         print_endline("FastParse paste fallback (" ++ n ++ "): " ++ why);
         (
-          Parser.can_splice_paste(clipboard, z, ~root)
+          Parser.can_splice_paste(~has_hash, clipboard, z, ~root)
             ? Parser.splice_paste(clipboard, z, ~root)
             /* Typed over what is selected, a bracket or a quote would go
                around it, which pasted text replaces. Read the first key
@@ -730,7 +725,7 @@ let act =
       | None => destruct(d)
       };
     };
-  | Insert(char) => z |> Insert.go(char, ~root) |> return(Cant_insert)
+  | Insert(char) => z |> Insert.key(char, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (CompletionQuery.next_input(z)) {
     | None => Error(Cant_put_down)
@@ -814,10 +809,18 @@ let act =
   };
 };
 
+/* Ask once for the paste gate, indentation and reassociation. */
+let writes_hash = (a: Action.t) =>
+  switch (a) {
+  | Insert(key) => Token.is_comment_delim(key)
+  | Paste(text) => Language.QuotedText.has_hash(text)
+  | _ => false /* Other commands change delimiters as pieces. */
+  };
+
 /* The indentation to give what `a` completed or put in, from what the code is
    before. That changes only whitespace, in which no form or sort can change. */
 let reformat =
-    (~settings: Language.CoreSettings.t, a: Action.t, z: Zipper.t)
+    (~has_hash, ~settings: Language.CoreSettings.t, a: Action.t, z: Zipper.t)
     : (Zipper.t => Zipper.t) => {
   let pieces_before = () =>
     LocalReformat.snapshot_pieces(~enabled=settings.auto_reindent, z);
@@ -843,9 +846,12 @@ let reformat =
     let comment_pieces =
       LocalReformat.snapshot_pieces(
         ~enabled=
-          String.contains(clipboard, '#')
-          && String.contains(clipboard, '\n')
-          && Zipper.equal_caret(z.caret, Outer),
+          String.contains(clipboard, '\n')
+          && has_hash
+          && Zipper.equal_caret(z.caret, Outer)
+          /* A pasted continuation belongs to an existing comment,
+             even at its unfinished Outer edge. */
+          && Option.is_none(Zipper.in_comment(z)),
         z,
       );
     (
@@ -880,6 +886,7 @@ let reformat =
 /* What `a` made of the settled `was`, settled */
 let settle =
     (
+      ~has_hash,
       ~grout_id,
       ~statics: CachedStatics.t,
       ~was: Zipper.t,
@@ -888,6 +895,7 @@ let settle =
       z: Zipper.t,
     )
     : Zipper.t => {
+  let settle = Settle.go(~writes_hash=has_hash, ~was, ~root);
   let trigger = z =>
     Settle.trigger(~ci=Indicated.ci_of(was, statics.info_map), z, ~root);
   switch (a) {
@@ -902,12 +910,12 @@ let settle =
      before another action can read the code or dismiss the rest. */
   | Select(Resize(Local(Right, _)))
       when was.selection.mode == Buffer(Parsed) =>
-    Settle.go(~was, z, ~root)
+    settle(z)
   | _ when !Action.is_edit(a) => z
   | Paste(_) =>
     /* What is pasted stands before the caret now, and is settled in itself,
        whichever way it was read. */
-    Settle.go(~was, ~settled=fst(z.relatives.siblings), z, ~root) |> trigger
+    settle(~settled=fst(z.relatives.siblings), z) |> trigger
   | Reparse
   | Buffer(_)
   | Copy
@@ -939,8 +947,7 @@ let settle =
       | _ => Right
       };
     let z =
-      Settle.go(
-        ~was,
+      settle(
         ~d,
         ~grout_id?,
         ~deleted=
@@ -968,7 +975,6 @@ let settle =
         /* The hole that is introduced, as in `B(?)`, is to be filled. */
         ~merge_tokens=a != Introduce,
         z,
-        ~root,
       );
     switch (a) {
     | Insert(_)
@@ -1000,9 +1006,12 @@ let settle =
 let go =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
-  let (a, z) = resolve(~settings, ~root, a, state.zipper);
-  let reformat = reformat(~settings, a, z);
+  let was = state.zipper;
+  let (a, z) = resolve(~settings, ~root, a, was);
+  let has_hash = writes_hash(a);
+  let reformat = reformat(~has_hash, ~settings, a, z);
   act(
+    ~has_hash,
     ~settings,
     ~statics,
     ~syntax,
@@ -1014,7 +1023,6 @@ let go =
     },
   )
   |> Result.map(~f=((z', grout_id)) =>
-       settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
-       |> reformat
+       settle(~has_hash, ~grout_id, ~statics, ~was, ~root, a, z') |> reformat
      );
 };
