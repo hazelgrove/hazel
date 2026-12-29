@@ -294,47 +294,57 @@ let tests = (
       "an unbound y in a proof stays free under the expression's alias y",
       `Quick,
       () => {
-        let src = "(type y = Int in 1) : proof_of 1 : y.x end";
-        let exp = parse_exp(src);
-        let m = mk(exp);
-        check(list(string), src, [], unresolved_types(m));
-        let body =
-          switch (exp.term) {
-          | Asc({ term: Parens({ term: TyAlias(_, _, body), _ }), _ }, _) => body
-          /* The assertion must inspect the body under the alias. */
-          | _ => fail("expected an ascribed type declaration")
+        let check_body = expr => {
+          let src = "(type y = Int in " ++ expr ++ ") : proof_of 1 : y.x end";
+          let exp = parse_exp(src);
+          let m = mk(exp);
+          check(list(string), src, [], unresolved_types(m));
+          let body =
+            switch (exp.term) {
+            | Asc({ term: Parens({ term: TyAlias(_, _, body), _ }), _ }, _) => body
+            /* The assertion must inspect the body under the alias. */
+            | _ => fail("expected an ascribed type declaration")
+            };
+          let info =
+            Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(body), m));
+          switch (unparenthesized(info.ana).term) {
+          | ProofOf(proof) =>
+            check(
+              list(option(string)),
+              "free type name in the expected proof",
+              [Some("y")],
+              List.map(names_in(proof), ~f=((_, x)) =>
+                TyVar.as_written(x)
+              ),
+            )
+          /* A missing proposition would make the scope check vacuous. */
+          | _ => fail("expected a proof type")
           };
-        let info =
-          Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(body), m));
-        switch (unparenthesized(info.ana).term) {
-        | ProofOf(proof) =>
+          /* Only the occurrence in the proposition is excused. Plant
+             another unresolved y under the local alias in the same type. */
+          let local = Typ.fresh(Var(TyVar.of_written("y")));
+          let ana = Typ.fresh(Arrow(info.ana, local));
+          let wrong =
+            Statics.Map.replace_exp(
+              Exp.rep_id(body),
+              {
+                ...info,
+                ana,
+              },
+              m,
+            );
           check(
-            list(option(string)),
-            "free type name in the expected proof",
-            [Some("y")],
-            List.map(names_in(proof), ~f=((_, x)) => TyVar.as_written(x)),
-          )
-        /* A missing proposition would make the scope check vacuous. */
-        | _ => fail("expected a proof type")
-        };
-        /* Only the occurrence in the proposition is excused. Plant
-           another unresolved y under the local alias in the same type. */
-        let local = Typ.fresh(Var(TyVar.of_written("y")));
-        let ana = Typ.fresh(Arrow(info.ana, local));
-        let wrong =
-          Statics.Map.replace_exp(
-            Exp.rep_id(body),
-            {
-              ...info,
-              ana,
-            },
-            m,
+            bool,
+            "missed a second free y",
+            false,
+            List.is_empty(unresolved_types(wrong)),
           );
-        check(
-          bool,
-          "missed a second free y",
-          false,
-          List.is_empty(unresolved_types(wrong)),
+        };
+        /* Neither a value nor a module inside the body binds the y
+           planted on the body itself. */
+        List.iter(
+          ["1", "let y = 1 in 1", "let y = { type T = Int } in 1"],
+          ~f=check_body,
         );
       },
     ),

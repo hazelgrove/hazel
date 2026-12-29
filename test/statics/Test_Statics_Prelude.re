@@ -252,27 +252,16 @@ let has_names: Typ.t => bool =
    it means, and calls one that nothing binds unknown: a name left over is read
    as unknown, so nothing that is checked against it is an error. */
 let unresolved_types = (map: Statics.Map.t): list(string) => {
-  /* The type that a module's name is bound to besides is known by its written
-     name, and leaves its scope in the type of a `let`'s body. */
-  let values =
-    Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
-      switch (info) {
-      | InfoPat({ user_term: { term: Var(x), _ }, _ }) => [x, ...acc]
-      | InfoPat(_)
-      | InfoExp(_)
-      | InfoTyp(_)
-      | InfoDrv(_)
-      | InfoTPat(_)
-      | InfoMod(_)
-      | InfoSig(_)
-      | InfoMPat(_)
-      | InfoLabel(_)
-      | Secondary(_) => acc
-      }
+  /* A module type can leave its scope in the type of a let. Only a
+     module binds a type name at a value pattern's site. An ordinary
+     value that happens to have the same name is no exception. */
+  let module_in = (ctx, x) =>
+    Option.exists(Ctx.lookup_tvar_id(ctx, x), ~f=id =>
+      Option.is_some(Statics.Map.lookup_pat(id, map))
     );
   let of_module = x =>
     Option.is_none(TyVar.site(x))
-    && List.mem(values, TyVar.written(x), ~equal=String.equal);
+    && Id.Map.exists(map, ~f=info => module_in(Info.ctx_of(info), x));
   /* In the proposition of a proof type, a name with an error that nothing binds
      it is left as written. That matches no binder, but resolving it again below
      a binder of its name, as is done here, would. */
@@ -284,6 +273,8 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
            might really have been captured. A bound name before a dot can
            also have TypWantProduct, so check the original scope. */
         switch (Statics.Map.lookup_typ(Typ.rep_id(ty), map)) {
+        | Some({ ctx, _ }) when module_in(ctx, x) =>
+          Typ.temp(Unknown(Internal))
         | Some({
             marks: [TypFreeTypeVariable(_) | TypWantProduct(_), ..._],
             ctx,
@@ -309,10 +300,9 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
          () => {
            let free = Typ.free_vars(ty);
            List.exists(free, ~f=x =>
-             !of_module(x) && Option.is_none(Ctx.lookup_tvar(ctx, x))
+             Option.is_none(Ctx.lookup_tvar(ctx, x)) && !of_module(x)
            )
-           || !List.exists(free, ~f=of_module)
-           && !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
+           || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
            && {
              let checked = without_unbound(ty);
              !Typ.fast_equal(Typ.resolve_vars(ctx, checked), checked);
