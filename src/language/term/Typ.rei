@@ -474,6 +474,9 @@ let long_path_root: t => option(TyVar.t);
    `module B = A` (Ctx.var_entry's stands_for). Two paths to one member of a
    module are one path then. */
 let canonical_path: (Ctx.t, t) => t;
+/* For reading the same path back, retain the explicit views
+   required to pass arguments to calls. */
+let spelled_path: (Ctx.t, t) => t;
 let same_path: (~same_type: (t, t) => bool, t, t) => bool;
 
 /* Change a prefix. A caller closing a path over local bindings

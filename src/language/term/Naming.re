@@ -152,7 +152,7 @@ let aliases_in = (ctx, definitions) =>
          (
            other,
            {
-             IdTagged.IdTag.name: Typ.canonical_path(ctx, name),
+             IdTagged.IdTag.name: Typ.spelled_path(ctx, name),
              args,
            },
          )
@@ -176,7 +176,7 @@ let other_names = (definitions, ctx: Ctx.t, called: IdTagged.IdTag.called) => {
     Typ.rebase(~find=name => Option.some_if(matches(name), to_), path)
     |> Option.bind(~f=written_name);
   };
-  let canonical = Typ.canonical_path(ctx, called.name);
+  let canonical = Typ.spelled_path(ctx, called.name);
   let first =
     phys_equal(canonical, called.name)
       ? []
@@ -397,9 +397,20 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
       ),
     );
   let (term, rewrap) = Typ.unwrap(ty);
+  /* The name of a view or an explicit type argument can be
+     shadowed while every value in the path is still in scope. */
+  let name_in_scope = (by: IdTagged.IdTag.called) =>
+    switch (by.name.term) {
+    | Path(Select(_)) => {
+        ...by,
+        name: TypWalk.map_path_types(go, by.name),
+      }
+    | _ => by
+    };
   /* By one of [names], if one can be read here and is this type. */
-  let by_name = (names: list(IdTagged.IdTag.called)): option(Typ.t) =>
-    List.find_map(names, ~f=({ name, args } as called) =>
+  let by_name = names => {
+    let try_name =
+        ({ name, args } as called: IdTagged.IdTag.called): option(Typ.t) =>
       switch (name.term) {
       /* A failed cast can name an abstract member after its enclosing
          module has disappeared. Its bound label needs no outer name. */
@@ -449,8 +460,9 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
           None;
         };
       | _ => None
-      }
-    );
+      };
+    List.find_map(names, ~f=c => try_name(name_in_scope(c)));
+  };
   /* A variable that is no alias is its own definition, and what nothing binds
      has none. */
   let definition_of = (name: Typ.t): option(Typ.t) =>

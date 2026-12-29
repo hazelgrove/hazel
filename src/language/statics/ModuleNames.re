@@ -464,6 +464,13 @@ let note =
     List.mem(declared, TyVar.written(x), ~equal=String.equal);
   let is_bound = (ctx, path) =>
     List.for_all(Typ.free_vars(path), ~f=Typ.is_bound(ctx));
+  let with_spelling = (path, name) => {
+    let spelling: IdTagged.IdTag.called = {
+      name,
+      args: [],
+    };
+    IdTagged.with_called([spelling], path);
+  };
   let paths =
     paths_of_vars(m_pat, pat, named_by(m_def, def))
     |> List.filter(~f=Fn.non(is_declared))
@@ -480,15 +487,7 @@ let note =
                switch (written.term) {
                | Path(Call(_) | Instantiate(_) | Narrow(_))
                    when !phys_equal(written, path) =>
-                 IdTagged.with_called(
-                   [
-                     {
-                       name: written,
-                       args: [],
-                     },
-                   ],
-                   path,
-                 )
+                 with_spelling(path, written)
                | _ => path
                };
              [
@@ -531,19 +530,33 @@ let note =
             ),
           ty,
         );
-  let prepare = export =>
-    if (is_bound(ctx, export.path)) {
-      export;
-    } else {
-      let close = ty => {
-        let ty = Typ.leave_scope(~inner=export.inside, ~outer=ctx, ty);
-        in_types(Typ.canonical_path(export.inside), ty);
-      };
-      {
-        ...export,
-        path: TypWalk.map_path_types(close, export.path),
-      };
+  let prepare = export => {
+    let close = ty => {
+      let ty = Typ.leave_scope(~inner=export.inside, ~outer=ctx, ty);
+      in_types(Typ.canonical_path(export.inside), ty);
     };
+    let path =
+      is_bound(ctx, export.path)
+        ? export.path : TypWalk.map_path_types(close, export.path);
+    /* A name that is needed to write the call again can go out of
+       scope even if the path for identity needs no change, as in
+       [type D = Desk in f((Big : D))]. */
+    let path =
+      switch (IdTagged.called(path)) {
+      | [{ name, args: [] }] when !is_bound(ctx, name) =>
+        let name =
+          Typ.spelled_path(export.inside, name)
+          |> TypWalk.map_path_types(close);
+        with_spelling(path, name);
+      | _ => path
+      };
+    phys_equal(path, export.path)
+      ? export
+      : {
+        ...export,
+        path,
+      };
+  };
   let compare = (a, b) => Int.compare(depth(a.path), depth(b.path));
   let ordered = exports =>
     List.stable_sort(List.map(exports, ~f=prepare), ~compare);

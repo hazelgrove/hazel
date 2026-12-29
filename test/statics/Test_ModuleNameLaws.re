@@ -3997,9 +3997,8 @@ module Abstract = {
       e.d.other_first
         ? fmt("module B:Key=W in %s@<Int>(B).x", make)
         : fmt("let b=(W:Key) in %s@<Int>(b).x", make);
-    let observe = rhs => {
-      let source =
-        wide ++ fmt("let it=(%s) in %s.read(it)", rhs, call(make));
+    let observed = program => {
+      let source = wide ++ program;
       let c = closed(source);
       let (ctx, ty) = at_it(c);
       let text = inspect(ctx, ty);
@@ -4007,11 +4006,31 @@ module Abstract = {
       public_observation(c, "0");
       text;
     };
+    let observe = rhs =>
+      observed(fmt("let it=(%s) in %s.read(it)", rhs, call(make)));
     expect(
       wide,
       "a signature view survives its temporary name",
       observe(call(make) ++ ".x"),
       observe(through),
+    );
+    /* W alone is too wide, including in a type shown to a client.
+       Shadow the signature, the narrowed module or the maker. */
+    let view =
+      switch (e.d.int_, e.d.shadow) {
+      | (true, false) => "module B:Key=W in let it=f@<Int>(B).x in module B={} in "
+      | (true, true) => "module P=(type D=Key in {module B:D=W}) in let it=f@<Int>(P.B).x in module P={} in "
+      | (false, true) => "let it=(module P={module B:Key=W} in f@<Int>(P.B).x) in "
+      | (false, false) => "let it=f@<Int>((W:Key)).x in "
+      };
+    ignore(
+      observed(
+        view
+        ++ (e.d.other_first ? "let f=0 in " : "")
+        ++ "type Key=Int in "
+        ++ make
+        ++ "@<Int>((W:{let tag:Int})).read(it)",
+      ),
     );
     ignore(reject(wide ++ make ++ "@<Int>(W).x"));
     let arg = e.d.other_first ? "N" : "Int";

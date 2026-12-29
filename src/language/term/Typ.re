@@ -2655,26 +2655,60 @@ let member_aliases = (ctx, path) =>
 /* Identity of a stable expression in a type. Each binder already
    holds its first name. A transparent signature view only changes
    the spelling needed when checking the expression. */
-let canonical_path = (ctx: Ctx.t, path: t): t =>
+let alias_spelling = (scope, alias) =>
+  List.find_map(IdTagged.called(alias), ~f=({ name, _ }) =>
+    Option.some_if(List.for_all(free_vars(name), ~f=is_bound(scope)), name)
+  )
+  |> Option.value(~default=alias);
+
+let path_by_aliases = (~spelling, ctx: Ctx.t, path: t): t => {
+  let by = (p, alias: option(t)) =>
+    switch (alias, spelling) {
+    | (
+        Some({ term: Path(Call(_) | Instantiate(_)), _ } as alias),
+        Some(scope),
+      ) =>
+      alias_spelling(scope, alias)
+    | (Some(alias), _) => alias
+    | (None, _) => p
+    };
   TypWalk.map_value_path(
     (below, p) => {
       let p = below(p);
       switch (p.term) {
       | Parens(p)
-      | Projector(_, p)
-      | Path(Narrow(p, _)) => p
+      | Projector(_, p) => p
+      | Path(Narrow(p, _)) when Option.is_none(spelling) => p
+      /* A view is required at an argument. Adding it at the root
+         of an ordinary selection changes the preferred spelling
+         and can keep inserting another view under the last one. */
+      | Path(Call(f, x)) =>
+        switch (spelling) {
+        | None => p
+        | Some(scope) =>
+          let arg = alias_spelling(scope, x);
+          phys_equal(x, arg)
+            ? p
+            : {
+              ...p,
+              term: Path(Call(f, arg)),
+            };
+        }
       | Var(x) =>
         Ctx.lookup_var_named(ctx, x)
         |> Option.bind(~f=(entry: Ctx.var_entry) => entry.stands_for)
-        |> Option.value(~default=p)
+        |> by(p)
       | Path(Select(_, ModuleStep, _)) =>
-        List.Assoc.find(member_aliases(ctx, p), p, ~equal)
-        |> Option.value(~default=p)
+        List.Assoc.find(member_aliases(ctx, p), p, ~equal) |> by(p)
       | _ => p
       };
     },
     path,
   );
+};
+let canonical_path = path_by_aliases(~spelling=None);
+let spelled_path = (ctx, path) =>
+  path_by_aliases(~spelling=Some(ctx), ctx, path);
 
 /* Extending a value path requires evidence that the new prefix is
    a module. Statics has the judgment at this dot. A quotation has
@@ -4306,7 +4340,7 @@ let rebase = (~find, ~in_type=Fn.id, path: t): option(t) => {
 /* What a type is called that is written as [name] where ctx is in scope: that,
    and the path that stays where another name of the module ends. */
 let called_by = (ctx: Ctx.t, name: t): list(IdTagged.IdTag.called) => {
-  let canonical = canonical_path(ctx, name);
+  let canonical = spelled_path(ctx, name);
   List.map(
     phys_equal(canonical, name) ? [name] : [name, canonical], ~f=name =>
     {
@@ -7173,18 +7207,12 @@ let close_paths =
         | Var(x) when escapes(p) =>
           let* v = Ctx.lookup_var_named(inner, x);
           let+ alias = v.stands_for;
-          List.find_map(IdTagged.called(alias), ~f=({ name, _ }) =>
-            Option.some_if(
-              List.for_all(free_vars(name), ~f=is_bound(outer)),
-              name,
-            )
-          )
-          |> Option.value(~default=alias);
+          alias_spelling(outer, alias);
         | _ => None
         };
       switch (rebase(~find, path)) {
       | Some(p) when !escapes(p) => p
-      | _ => canonical_path(inner, path)
+      | _ => path_by_aliases(~spelling=Some(outer), inner, path)
       };
     };
     let leaves = path =>
