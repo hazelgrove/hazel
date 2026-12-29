@@ -10,7 +10,7 @@ open Util;
    - the entry's program_term is that expression,
    - its co_ctx has at least the names that the expression reads, and those that
      the probes inside it capture, and
-   - its probe targets have at least the probes inside it.
+   - its probe targets include all the probes that evaluation can visit.
 
    A rule that breaks this gives a stale result after some edit. It must say
    what it puts there (Statics.in_program). */
@@ -63,24 +63,7 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
     inside := List.fold(Id.Set.to_list(here), ~init=outside, ~f=Id.Set.add);
     (here, result);
   };
-  /* Whether the walk is at what evaluation runs. The expressions in a pattern
-     or a malformed label are not run. Nor are those in a type, but
-     a type can quote a variable of the program. Keep each proposition
-     for free_vars, once, even if the type is shared many times. */
-  let quotations = (_, ty) => {
-    let proofs = ref([]);
-    if (Typ.has_proof(ty)) {
-      TypWalk.each(
-        t =>
-          switch (Typ.term_of(t)) {
-          | ProofOf(_) => proofs := [t, ...proofs^]
-          | _ => ()
-          },
-        ty,
-      );
-    };
-    Typ.temp(TypTuple(proofs^));
-  };
+  /* The expressions in a pattern, a type or a malformed label do not run. */
   let run = ref(true);
   let not_run = (continue, t) => {
     let outside = run^;
@@ -199,8 +182,12 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
       ~f_exp,
       ~f_pat,
       ~f_mod,
-      ~f_typ=quotations,
+      ~f_typ=(_, _) => Typ.temp(Unknown(Internal)),
       ~f_label=not_run,
+      /* A fact name is never evaluated or matched. Even a pattern kept
+         inside an unfinished name cannot sample anything. The statement
+         and body are separate children, both walked as usual. */
+      ~f_hyp=(_, name) => name,
       elab,
     ),
   );

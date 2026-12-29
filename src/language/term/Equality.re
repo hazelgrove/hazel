@@ -194,48 +194,6 @@ let same_names = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2: Typ.t): bool =>
   | (Disagree(_), Names(_)) => false
   };
 
-let same_quoted = (~input, a: IdTagged.IdTag.quoted, b: IdTagged.IdTag.quoted) =>
-  switch (a, b) {
-  | (FreeName(x), FreeName(y)) => TyVar.equal(x, y)
-  | (ModulePath(_, p), ModulePath(_, q)) =>
-    Grammar.equal_typ_t((_, _) => true, p, q)
-  | (HoleInput(x, v), HoleInput(y, w)) =>
-    TyVar.equal(x, y)
-    && Option.equal(
-         input,
-         Environment.lookup(v, TyVar.written(x)),
-         Environment.lookup(w, TyVar.written(y)),
-       )
-  | (HoleInput(_), _)
-  | (_, HoleInput(_))
-  | (FreeName(_), ModulePath(_))
-  | (ModulePath(_), FreeName(_)) => false
-  };
-
-/* Substitution can close A before its alias B, leaving a checked
-   path on the value and the same path on the remaining name. Once
-   both sides are values, compare them too. One parameter site can
-   have received two different arguments. */
-let rec quoted_name = (e: Exp.t) =>
-  switch (e.term) {
-  | Var(_)
-  | Constructor(_, None) => true
-  /* In a quotation the constructor is still the name that was read.
-     Elaboration can put its declaration and implicit arguments on it.
-     A value substituted for a variable has the variable's site instead. */
-  | Constructor(c, Some(_))
-  | TypAp({ term: Constructor(c, _), _ }, _) =>
-    switch (e.annotation.quoted) {
-    | Some(FreeName(n)) =>
-      Option.exists(TyVar.as_written(n), ~f=String.equal(c))
-    | _ => false
-    }
-  | Parens(root)
-  | Projector(_, root)
-  | Dot(root, _) => quoted_name(root)
-  | _ => false
-  };
-
 let has_leading_plus = (t: Typ.t): bool =>
   switch (t.term) {
   | Sum(variants) =>
@@ -244,16 +202,9 @@ let has_leading_plus = (t: Typ.t): bool =>
   | _ => false
   };
 
-/* Input values are closed. Keep their comparisons for one type
-   comparison, including the propositions inside those values. */
-type input_pairs = ObjectTable.t(Exp.t, ObjectTable.t(Exp.t, bool));
-let input_pairs = (): input_pairs => ObjectTable.create();
-
 /* With `memory`, each pair of expressions, types or module tails is compared once. */
 let equality_with =
     (
-      ~same_type: option((Typ.t, Typ.t) => bool)=?,
-      ~inputs=input_pairs(),
       memory: option(memory),
       {
         type_alpha,
@@ -348,14 +299,6 @@ let equality_with =
         };
       }
     }
-  /* Many paths can reach the same earlier input, also via annotations.
-     As the inputs are closed, no surrounding alpha correspondence applies. */
-  and same_input = (a, b) =>
-    phys_equal(a, b)
-    || ObjectTable.find_or_add(
-         ObjectTable.find_or_add(inputs, a, ObjectTable.create), b, () =>
-         exp(Alphas.empty, Alphas.empty, a, b)
-       )
   and exp_forms =
       (
         alphas_exp: Alphas.t(string),
@@ -382,31 +325,6 @@ let equality_with =
     | (_, Asc(x, _)) when ignore_ascriptions => exp'(e1, x)
     | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
     | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
-
-    /* A free module can have a second name, even a longer path.
-       Compare the checked paths literally. Comparing them as types
-       could identify different modules of the same signature. */
-    | _
-        when
-          !
-            Option.equal(
-              same_quoted(~input=same_input),
-              e1.annotation.quoted,
-              e2.annotation.quoted,
-            ) =>
-      false
-    | _
-        when
-          Option.is_some(same_type)
-          && (
-            switch (e1.annotation.quoted) {
-            | Some(ModulePath(_)) => quoted_name(e1) || quoted_name(e2)
-            | Some(FreeName(_) | HoleInput(_)) =>
-              quoted_name(e1) && quoted_name(e2)
-            | None => false
-            }
-          ) =>
-      true
 
     // Expression Wildcards:
     | (Constructor("$v", _), _) when Option.is_some(use_expr_wildcards) =>
@@ -537,13 +455,10 @@ let equality_with =
       | None => false
       };
     | (Let(_, _, _), _) => false
-    | (Theorem(p1, e1, e2), Theorem(p2, e3, e4)) =>
-      switch (pat'(p1, p2)) {
-      | Some(alphas_exp') =>
-        exp(alphas_exp, alphas_typ, e1, e3)
-        && exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e2, e4)
-      | None => false
-      }
+    | (Theorem(h1, e1, e2), Theorem(h2, e3, e4)) =>
+      hyp(alphas_exp, alphas_typ, h1, h2)
+      && exp(alphas_exp, alphas_typ, e1, e3)
+      && exp(alphas_exp, alphas_typ, e2, e4)
     | (Theorem(_, _, _), _) => false
 
     // Forms with type binders
@@ -691,8 +606,6 @@ let equality_with =
       && exp'(e12, e22)
       && (ignore_list_types || typ'(t1, t2))
     | (ListConcat(_), _) => false
-    | (ProofObject(e1), ProofObject(e2)) => exp'(e1, e2)
-    | (ProofObject(_), _) => false
     | (Module(items1), Module(items2)) =>
       mod_items(alphas_exp, alphas_typ, items1, items2)
     | (Module(_), _) => false
@@ -964,7 +877,7 @@ let equality_with =
       )
       : option(Alphas.t(string)) => {
     let pat' = pat_with(~exp_alpha, ~equal_to, alphas_exp, alphas_typ);
-    let typ' = annotation(equal_to, alphas_exp, alphas_typ);
+    let typ' = typ_among(equal_to, alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
     | _ when differs(p1, p2) => None
@@ -1080,10 +993,7 @@ let equality_with =
     };
   }
   and typ = (alphas_exp, alphas_typ, t1, t2): bool =>
-    annotation(TypWalk.visits(), alphas_exp, alphas_typ, t1, t2)
-  and annotation = (equal_to, alphas_exp, alphas_typ, t1, t2) =>
-    typ_among(equal_to, alphas_exp, alphas_typ, t1, t2)
-    || Option.exists(same_type, ~f=same => same(t1, t2))
+    typ_among(TypWalk.visits(), alphas_exp, alphas_typ, t1, t2)
   /* [equal_to]: what each object was found to be equal to, by TypWalk.visits. */
   and typ_among =
       (
@@ -1137,12 +1047,11 @@ let equality_with =
       t2,
     )
   and typ_within = (equal_to, alphas_exp, alphas_typ, t1, t2) => {
-    // This function takes alphas_exp for the theorem keyword branches which have expressions in types.
+    /* A type hole can contain expressions. */
     let any' = any(alphas_exp, alphas_typ);
-    let exp' = exp(alphas_exp, alphas_typ);
     let typ' = typ_among(equal_to, alphas_exp, alphas_typ);
-    /* The name before a single dot is a value, even in a type. A
-       quotation leaves its own binders written. Use their correspondence
+    /* The name before a single dot is a value, even in a type. Use
+       the correspondence of the expressions’ binders
        at the root only. Members are labels and type arguments are types. */
     let receiver = (p, q) =>
       /* In syntactic comparisons both correspondences are identities.
@@ -1304,8 +1213,6 @@ let equality_with =
     | (ProdExtension(t1, t2), ProdExtension(t1', t2')) =>
       typ'(t1, t1') && typ'(t2, t2')
     | (ProdExtension(_), _) => false
-    | (ProofOf(e1), ProofOf(e2)) => exp'(e1, e2)
-    | (ProofOf(_), _) => false
     | (Sig(Open(items1)), Sig(Open(items2))) =>
       sig_items(equal_to, alphas_exp, alphas_typ, items1, items2)
     | (Sig(Closed(items1)), Sig(Closed(items2))) =>
@@ -1380,7 +1287,7 @@ let equality_with =
     | (SigHole(xs, a), SigHole(ys, b)) =>
       binds_nothing(
         List.equal(any', xs, ys)
-        && annotation(equal_to, alphas_exp, alphas_typ, a, b),
+        && typ_among(equal_to, alphas_exp, alphas_typ, a, b),
       )
     | (SigHole(_), _) => None
     | (SigLet(p1), SigLet(p2)) =>
@@ -1443,8 +1350,7 @@ let equality_with =
     | (Arguments(_) | TypeParams(_), _) => None
     | (Asc(mp1, t1), Asc(mp2, t2)) =>
       switch (mpat(~exp_alpha, ~equal_to, alphas_exp, alphas_typ, mp1, mp2)) {
-      | Some(alphas)
-          when annotation(equal_to, alphas_exp, alphas_typ, t1, t2) =>
+      | Some(alphas) when typ_among(equal_to, alphas_exp, alphas_typ, t1, t2) =>
         Some(alphas)
       | _ => None
       }
@@ -1519,6 +1425,28 @@ let equality_with =
     | (MultiHole(_), _) => false
     };
   }
+  /* Fact names bind in the theorem namespace, which has no alpha renaming,
+     so they compare by name. */
+  and hyp =
+      (
+        alphas_exp: Alphas.t(string),
+        alphas_typ: Alphas.t(TyVar.t),
+        h1: TermBase.Hyp.t,
+        h2: TermBase.Hyp.t,
+      )
+      : bool =>
+    switch (h1 |> Annotated.term_of, h2 |> Annotated.term_of) {
+    | _ when differs(h1, h2) => false
+    | (Invalid(i), Invalid(j)) => String.equal(i, j)
+    | (Invalid(_), _) => false
+    | (EmptyHole, EmptyHole) => true
+    | (EmptyHole, _) => false
+    | (MultiHole(ts), MultiHole(us)) =>
+      List.equal(any(alphas_exp, alphas_typ), ts, us)
+    | (MultiHole(_), _) => false
+    | (Var(x1), Var(x2)) => String.equal(x1, x2)
+    | (Var(_), _) => false
+    }
   /* Binders side by side, later ones shadowing earlier ones. */
   and tpats =
       (~type_alpha: bool, tps1: list(TPat.t), tps2: list(TPat.t))
@@ -1676,6 +1604,8 @@ let equality_with =
     | (MPat(_), _) => false
     | (Label(l1), Label(l2)) => label(alphas_exp, alphas_typ, l1, l2)
     | (Label(_), _) => false
+    | (Hyp(h1), Hyp(h2)) => hyp(alphas_exp, alphas_typ, h1, h2)
+    | (Hyp(_), _) => false
     | (Any (), Any ()) => true
     | (Any (), _) => false
     | (Drv(d1), Drv(d2)) => drv_equal(d1, d2)
@@ -1768,9 +1698,6 @@ let semantic_settings = {
 
 let semantic = equality(semantic_settings);
 
-let same_proposition = (~inputs, ~same_type, e1, e2) =>
-  equality_with(~inputs, ~same_type, None, semantic_settings).exp(e1, e2);
-
 let ignoring_ascriptions =
   equality({
     ...semantic_settings,
@@ -1782,7 +1709,6 @@ let ignoring_ascriptions =
 let is_of_types = (ty: Typ.t): bool =>
   switch (ty.term) {
   | Unknown(Hole(MultiHole(_)))
-  | ProofOf(_)
   | Path(_)
   | ProdProjection(_)
   | Rec(_)
@@ -1833,6 +1759,7 @@ let annotations_to_types =
     | Rul(_)
     | Mod(_)
     | Sig(_)
+    | Hyp(_)
     | MPat(_)
     | Label(_)
     | Drv(_)
@@ -1860,6 +1787,7 @@ let annotations_to_types =
     | Rul(_)
     | Mod(_)
     | Sig(_)
+    | Hyp(_)
     | MPat(_)
     | Label(_)
     | Any () => continue(a)
@@ -1885,6 +1813,7 @@ let annotations_to_types =
       ~f_mod=f,
       ~f_sig=f,
       ~f_mpat=f,
+      ~f_hyp=f,
       ~f_label=f,
       ~f_any,
       any,

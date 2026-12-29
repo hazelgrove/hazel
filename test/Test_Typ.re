@@ -1233,24 +1233,32 @@ let bind_tvar_tests = {
         `Quick,
         () => {
           module E = IdTagged.FreshGrammar.Exp;
-          let proof = x => Typ.fresh(ProofOf(E.asc(E.int(1), var(x))));
+          let around = ty =>
+            Typ.fresh(
+              Unknown(Hole(MultiHole([Exp(E.asc(E.int(1), ty))]))),
+            );
+          let hole = x => around(var(x));
           let same_exp = (t1: Typ.t, t2: Typ.t) =>
             switch (t1.term, t2.term) {
-            | (ProofOf(e1), ProofOf(e2)) => phys_equal(e1, e2)
+            | (
+                Unknown(Hole(MultiHole([Exp(e1)]))),
+                Unknown(Hole(MultiHole([Exp(e2)]))),
+              ) =>
+              phys_equal(e1, e2)
             | _ => false
             };
           let (t1, t2) = (renamed("T", 1), renamed("T", 2));
           let (ctx1, ctx2) = (in_scope([t1]), in_scope([t2]));
-          let written = proof(t);
+          let written = hole(t);
           let resolved = Typ.resolve_vars(ctx1, written);
-          check(typ, "under T/1", proof(t1), resolved);
+          check(typ, "under T/1", hole(t1), resolved);
           let with_variable =
             Ctx.extend(
               ctx1,
               VarEntry({
                 name: TyVar.of_written("x"),
                 id: Id.mk(),
-                /* This proof has no paths, so only its type scope matters. */
+                /* The expression in this hole uses only type names. */
                 typ: Typ.fresh(Atom(Int)),
                 custom_statics: None,
                 member_aliases: [],
@@ -1271,7 +1279,7 @@ let bind_tvar_tests = {
           check(
             typ,
             "an unrelated value leaves T/1 in scope",
-            proof(t1),
+            hole(t1),
             below,
           );
           check(
@@ -1281,58 +1289,46 @@ let bind_tvar_tests = {
             same_exp(resolved, below),
           );
           reused(with_variable, below);
+          let nested = around(written);
+          let resolved = Typ.resolve_vars(ctx1, nested);
+          check(
+            bool,
+            "shared through nested holes without paths",
+            true,
+            same_exp(resolved, Typ.resolve_vars(with_variable, nested)),
+          );
+          /* The same two holes with m.T depend on the particular m. */
+          let path =
+            around(
+              around(Typ.project(var(TyVar.of_written("m")), ["T"])),
+            );
+          let bind = ctx =>
+            Typ.bind_var(
+              ctx,
+              ~name="m",
+              ~id=Id.mk(),
+              ~typ=Typ.temp(Atom(Int)),
+              (),
+            );
+          let (first, m1) = bind(ctx1);
+          let (second, m2) = bind(first);
+          let inside = (ty: Typ.t) =>
+            switch (ty.term) {
+            | Unknown(Hole(MultiHole([Exp({ term: Asc(_, t), _ })]))) => t
+            | _ => fail("lost the annotation inside the hole")
+            };
+          let root = ctx =>
+            Typ.resolve_vars(ctx, path)
+            |> inside
+            |> inside
+            |> Typ.long_path_root;
+          check(option(tyvar), "first m", Some(m1), root(first));
+          check(option(tyvar), "second m", Some(m2), root(second));
           check(
             typ,
             "under T/2",
-            proof(t2),
+            hole(t2),
             Typ.resolve_vars(ctx2, written),
-          );
-        },
-      ),
-      test_case(
-        "A closed quotation stays shared even if its inner quotation reads a variable",
-        `Quick,
-        () => {
-          module E = IdTagged.FreshGrammar.Exp;
-          module P = IdTagged.FreshGrammar.Pat;
-          let inner = E.var("x");
-          let proof = e => Typ.fresh(ProofOf(e));
-          let hole = e => Typ.fresh(Unknown(Hole(MultiHole([Exp(e)]))));
-          let resolve = ty =>
-            switch (Typ.resolve_vars(Ctx.empty, ty).term) {
-            | ProofOf(e)
-            | Unknown(Hole(MultiHole([Exp(e)]))) => e
-            | _ => fail("expected a quotation")
-            };
-          List.iter(
-            [proof, hole],
-            ~f=quote => {
-              let closed =
-                E.let_(
-                  P.var("x"),
-                  E.int(1),
-                  E.asc(E.int(1), quote(inner)),
-                );
-              check(
-                bool,
-                "bound in the outer quotation",
-                true,
-                phys_equal(closed, resolve(quote(closed))),
-              );
-              check(
-                bool,
-                "free on its own",
-                true,
-                Option.is_some(resolve(quote(inner)).annotation.quoted),
-              );
-              let open_ = E.let_(P.var("x"), inner, E.int(1));
-              check(
-                bool,
-                "free in a nonrecursive definition",
-                false,
-                phys_equal(open_, resolve(quote(open_))),
-              );
-            },
           );
         },
       ),
@@ -1777,7 +1773,6 @@ let bind_tvar_tests = {
           | Atom(_)
           | DrvQuoteTy(_)
           | Label(_)
-          | ProofOf(_)
           | Deferral
           | Var(_)
           | Rec(_)
@@ -2032,7 +2027,6 @@ let references = (ty: Typ.t): list(reference) => {
     | DrvQuoteTy(_)
     | Deferral
     | Label(_)
-    | ProofOf(_)
     | Parens(_)
     | Projector(_)
     | List(_)
@@ -5054,7 +5048,6 @@ let binder_property_tests = {
     | DrvQuoteTy(_)
     | Deferral
     | Label(_)
-    | ProofOf(_)
     | Var(_)
     | Parens(_)
     | Projector(_)
@@ -5143,7 +5136,6 @@ let binder_property_tests = {
       | DrvQuoteTy(_)
       | Deferral
       | Label(_)
-      | ProofOf(_)
       | Var(_)
       | Parens(_)
       | Projector(_)
@@ -5254,7 +5246,6 @@ let binder_property_tests = {
       | DrvQuoteTy(_)
       | Deferral
       | Label(_)
-      | ProofOf(_)
       | Parens(_)
       | Projector(_)
       | Sum(_)

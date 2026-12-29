@@ -49,7 +49,7 @@ let names =
   );
 
 let refers =
-  TypWalk.somewhere(~in_names=true, ~in_proofs=true, (ty: T.t) =>
+  TypWalk.somewhere(~in_names=true, (ty: T.t) =>
     switch (ty.term) {
     | TypeMember(_) => true
     | _ => false
@@ -71,7 +71,8 @@ let projection = (t: T.t): T.t => {
     | _ => false
     };
   switch (t.term) {
-  | Path(Select(p, _, l)) when from_type(p) => {
+  | Path(Select(p, _, l))
+      when IdTagged.IdTag.selected(t.annotation) && from_type(p) => {
       ...t,
       term: ProdProjection(p, l),
     }
@@ -394,6 +395,12 @@ let apart =
       } else if (outside) {
         keep(~exposed=true, p);
       };
+    /* An unfinished module name binds nothing. Walk its annotations
+       in the current scope. Taking it through a value pattern and back
+       would lose the new spelling when there is no name to convert. */
+    let module_binder = mp =>
+      Option.is_some(MPat.name(mp))
+      && Option.is_none(SugaredLet.detect(MPat.to_pat(mp)));
     let rec typ = (scope, t) =>
       T.map_term(~f_exp=exp(scope), ~f_typ=in_type(scope), t)
     and in_type = (scope, go, t: T.t): T.t =>
@@ -802,8 +809,7 @@ let apart =
       | Let(p, d, body) when Option.is_none(SugaredLet.detect(p)) =>
         let (below, p, d) = definition(scope, p, d);
         wrap(Let(p, d, expr(below, body)));
-      | ModuleExp(mp, d, body)
-          when Option.is_none(SugaredLet.detect(MPat.to_pat(mp))) =>
+      | ModuleExp(mp, d, body) when module_binder(mp) =>
         module_present := true;
         let (below, p, d) = definition(scope, MPat.to_pat(mp), d);
         wrap(
@@ -813,9 +819,6 @@ let apart =
             expr(below, body),
           ),
         );
-      | Theorem(p, stmt, body) =>
-        let (inside, p) = pattern(~ordinary=true, scope, p);
-        wrap(Theorem(p, expr(scope, stmt), expr(inside, body)));
       | Forall(p, body) =>
         let (inside, p) = pattern(~ordinary=true, scope, p);
         wrap(Forall(p, expr(inside, body)));
@@ -886,8 +889,7 @@ let apart =
             term: ModLet(p, d),
           }: Mod.t,
         );
-      | ModuleMod(mp, d)
-          when Option.is_none(SugaredLet.detect(MPat.to_pat(mp))) =>
+      | ModuleMod(mp, d) when module_binder(mp) =>
         let (below, p, d) =
           definition(~item, ~member, scope, MPat.to_pat(mp), d);
         (

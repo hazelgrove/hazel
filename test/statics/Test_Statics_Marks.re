@@ -355,6 +355,7 @@ let invalid = (any: Any.t) =>
   | Pat(_)
   | Typ(_)
   | TPat(_)
+  | Hyp(_)
   | MPat(_)
   | Mod(_)
   | Sig(_)

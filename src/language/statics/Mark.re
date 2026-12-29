@@ -87,7 +87,6 @@ type t =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(LabeledTuple.label, list(LabeledTuple.label))
-  | ProofEscapes(Var.t)
   | HiddenType(hidden_error)
   | ModuleMissingMembers(list(Var.t))
   /* `M.y` where the module has no value member y: on the label, while the
@@ -99,7 +98,6 @@ type t =
   | SigDuplicateMember(Sig.member)
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
-  | BadTheorem(Typ.t)
   | IsLivelitName({
       name: string,
       exp_t: Typ.t,
@@ -238,14 +236,12 @@ let syntax_mark: t => option(syntax_mark) =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ProofEscapes(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | SigDuplicateMember(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
   | ModuleTypeMemberMismatch(_)
@@ -293,6 +289,7 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   | Exp
   | Pat
   | Sig
+  | Hyp
   | MPat
   | Label =>
     switch (Option.bind(highest(marks), ~f=syntax_mark)) {

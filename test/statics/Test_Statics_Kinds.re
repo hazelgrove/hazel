@@ -1776,7 +1776,7 @@ let from_an_unknown_type =
         ],
       ),
       (
-        "(type y = ? in ?) : proof_of ? : y.x end",
+        "theorem t = ((type y = ? in ?) : y.x) in ()",
         ["Module reference: TypFreeTypeVariable"],
       ),
       ("1 : Nope.b", ["Module reference: TypFreeTypeVariable"]),

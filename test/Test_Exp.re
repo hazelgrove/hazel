@@ -72,6 +72,25 @@ let tests = (
       },
     ),
     test_case(
+      "A copied theorem has a fresh fact name, even in a signature hole",
+      `Quick,
+      () => {
+        let e =
+          F.Exp.theorem(F.Hyp.var("t"), F.Exp.var("x"), F.Exp.int(1));
+        check_disjoint(
+          "the theorem",
+          ids_of_exp(e),
+          ids_of_exp(Exp.replace_all_ids(e)),
+        );
+        let t = Typ.fresh(Sig(Open([F.Sig.multi_hole([Exp(e)])])));
+        check_disjoint(
+          "the signature hole",
+          ids_of_typ(t),
+          ids_of_typ(Exp.replace_all_ids_typ(t)),
+        );
+      },
+    ),
+    test_case(
       "replace_all_ids refreshes labels and their = annotations",
       `Quick,
       () => {

@@ -125,13 +125,20 @@ let shown_with_diff_ids =
     : (Base.segment, Id.Map.t(Typ.shown_var), Id.Set.t) => {
   let (typ, shown) = show(typ);
   let prepared = prepare(~as_shown=true, ~settings, typ);
+  /* The tagged view has opened sibling references to their names.
+     Compare the static type with the same references opened. */
   let ids =
-    Option.value_map(against, ~default=Id.Set.empty, ~f=((ctx, against)) =>
-      diff_ids(
-        ~ctx,
-        ~against=prepare(~as_shown=true, ~settings, against),
-        prepared,
-      )
+    Option.value_map(
+      against,
+      ~default=Id.Set.empty,
+      ~f=((ctx, against)) => {
+        let against = Typ.members_as_written(against);
+        diff_ids(
+          ~ctx,
+          ~against=prepare(~as_shown=true, ~settings, against),
+          prepared,
+        );
+      },
     );
   (to_segment(prepared), shown, ids);
 };

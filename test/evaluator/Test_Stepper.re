@@ -1298,22 +1298,6 @@ m.two@<Int>(4)|},
               {|{ let x = 1 + 1; let y = 1 + 1; let ? = 1 }|},
               {|{ let x = 2; let y = 2; let ? = 1 }|},
             ),
-            (
-              {|(({ let x = !false; type T = proof_of x end } : ?) : { type T = proof_of true end; let x : Bool }).x|},
-              "true",
-            ),
-            (
-              {|let x = !false in { type T = proof_of x end }|},
-              {|{ type T = proof_of true end }|},
-            ),
-            (
-              {|(fun x -> { type T = proof_of x end })(!false)|},
-              {|{ type T = proof_of true end }|},
-            ),
-            (
-              {|case !false | x => { type T = proof_of x end } end|},
-              {|{ type T = proof_of true end }|},
-            ),
             /* What does not quote it can be bound before. */
             ("let $x = of_alfa_exp 2 end in 1 + 1", "2"),
           ],
@@ -1376,11 +1360,6 @@ m.two@<Int>(4)|},
             (Transition.LetBind(["$x"]), "let $x = 1 + 1 in 2", true),
             (ModuleBind(["$x"]), "{ let $x = 1 + 1; let y = 2 }", true),
             (ModuleDiscardExp, "{ 1 + 1; let y = 2 }", false),
-            (
-              ModuleBind(["x"]),
-              "{ let x = !false; type T = proof_of x end }",
-              false,
-            ),
             (
               ModuleBind(["$x"]),
               "{ let $x = 1 + 1; let y = of_alfa_exp $x end }",
@@ -1452,6 +1431,22 @@ m.two@<Int>(4)|},
           );
         },
       )
+    ),
+    test_case(
+      "a theorem doesn't hide a variable of its name",
+      `Quick,
+      () => {
+        let program = "let t = 5 in theorem t = 1 == 1 in t + 1";
+        check(
+          step_limited,
+          program,
+          LimitedCompleted((
+            IdTagged.FreshGrammar.Exp.int(6),
+            EvaluatorState.empty,
+          )),
+          full_small_step_reduction(elaborate(parse_exp(program))),
+        );
+      },
     ),
   ],
 );

@@ -252,7 +252,7 @@ module Law = {
 
   /* The token of each hole, in order: `??`, or the `===` of `1 === 2`, and that
      of each postfix `(…)` of a hole, whose parentheses `overlooking_parens`
-     does not see: `M(())` is a call with a unit, `M()` one with nothing. */
+     does not see: in a type hole `1(())` has a unit, `1()` has no argument. */
   let hole_tokens = (e: Language.Exp.t): list(option(string)) => {
     let tokens = ref([]);
     let hole = (ann: IdTagged.IdTag.t) => tokens := [ann.lexeme, ...tokens^];
@@ -334,6 +334,16 @@ module Law = {
             | SigModule(_) => ()
             };
             continue(s);
+          },
+        ~f_hyp=
+          (continue, h) => {
+            switch (h.term) {
+            | EmptyHole
+            | MultiHole(_) => hole(h.annotation)
+            | Invalid(_)
+            | Var(_) => ()
+            };
+            continue(h);
           },
         ~f_mpat=
           (continue, mp) => {
@@ -1501,8 +1511,21 @@ let entries_in_a_binder =
     )
   );
 
-/* `M()` and `M(())` differ only in the parentheses of a call. */
+/* In a type hole the two postfixes must stay distinct. A module binder
+   now accepts both spellings as a unit parameter, outside a hole. */
 let law_tells_calls_apart =
+  test_case(
+    "a type hole keeps a unit argument distinct from a missing argument",
+    `Quick,
+    () => {
+      let (empty, unit) = (read("?:1()"), read("?:1(())"));
+      check(bool, "to the law", false, Law.same_reading(empty, unit));
+      check(bool, "to the printer", false, Printed.equal.exp(empty, unit));
+    },
+  );
+
+/* `M()` and `M(())` differ only in the parentheses of a call. */
+let law_tells_unit_arguments_apart =
   test_case("the law tells a call with a unit from an empty one", `Quick, () => {
     List.iter(
       [
@@ -1539,6 +1562,13 @@ let law_tells_calls_apart =
     )
   });
 
+let unit_parameter_spellings =
+  test_case("a module keeps the spelling of a unit parameter", `Quick, () =>
+    List.iter(["module M() = 1 in 1", "module M(()) = 1 in 1"], ~f=text =>
+      check(string, text, text, Law.show(read(text)))
+    )
+  );
+
 let law_tells_holes_apart =
   test_case(
     "the law compares the token of a hole wherever one can stand", `Quick, () =>
@@ -1547,6 +1577,7 @@ let law_tells_holes_apart =
         ("{?}", "{??}"),
         ("{let ? = 1}", "{let ?? = 1}"),
         ("module ? = 1 in 1", "module ?? = 1 in 1"),
+        ("theorem ? = true in 1", "theorem ?? = true in 1"),
         ("x : {?}", "x : {??}"),
         ("x : {module ? : Int}", "x : {module ?? : Int}"),
       ],
@@ -1683,6 +1714,44 @@ let tests = (
   "Printed",
   [
     test_case(
+      "An annotation on an unfinished module name keeps its outer type",
+      `Quick,
+      () => {
+        let outer = Language.Typ.fresh(Var(TyVar_Util.renamed("T", 1)));
+        let inner = Mod.mod_type(TPat.var("T"), Typ.int());
+        List.iter(
+          [
+            mp => Mod.module_mod(mp, Exp.module_([])),
+            mp =>
+              Mod.mod_exp(Exp.module_exp(mp, Exp.module_([]), Exp.int(1))),
+          ],
+          ~f=item => {
+            let with_type = t =>
+              Exp.module_([inner, item(MPat.asc(MPat.empty_hole(), t))]);
+            let program = with_type(outer);
+            let saved =
+              Exp.ty_alias(
+                TPat.var("T'"),
+                Typ.var("T"),
+                with_type(Typ.var("T'")),
+              );
+            check(
+              bool,
+              "outer T saved",
+              true,
+              Printed.equal.exp(program, saved),
+            );
+            check(
+              bool,
+              "one print settles the name",
+              true,
+              is_normal_form(Exp(program)),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
       "Bad sum entries and a singleton tuple have normal forms",
       `Quick,
       () => {
@@ -1725,6 +1794,8 @@ let tests = (
     ),
     law_tells_sums_apart,
     law_tells_calls_apart,
+    law_tells_unit_arguments_apart,
+    unit_parameter_spellings,
     law_tells_holes_apart,
     slot_is_no_grouped_wildcard,
     calls_in_a_label,

@@ -68,6 +68,8 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
   | InfoMod({ cls, user_term, marks, ty, ctx, _ }) =>
     CursorInspector.mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty)
   | InfoSig(info) => CursorInspector.sig_view(~globals, info)
+  | InfoHyp({ cls, _ }) =>
+    span_c("problem-description", [text(Language.Cls.show(cls))])
   | Secondary(_) => div([])
   };
 

@@ -96,7 +96,6 @@ let rec open_for_colon = function
   | ArrayType _
   | TypVar _
   | InvalidTyp _
-  | ProofOfType _
   | LabelType _
   | ExplicitNonlabelType
   | TupLabelType (_, _)
@@ -121,7 +120,7 @@ let rec typ_end = function
   | ParenTyp _ | IntType | SIntType | StringType | FloatType | BoolType
   | NatType | VoidType | UnknownType _ | TupleType _ | ArrayType _ | TypVar _
   | PathLiteral _ | PathInst _ | PathAsc _
-  | TypParamAp (_, _) | TypTuple _ | ProofOfType _ | LabelType _ | ExplicitNonlabelType | TupLabelType (_, _)
+  | TypParamAp (_, _) | TypTuple _ | LabelType _ | ExplicitNonlabelType | TupLabelType (_, _)
   | IndicationTyp _ | Sig _ -> OtherTyp
 
 (* A type left of an infix operator. The editor reads an invalid token there as
@@ -134,11 +133,9 @@ let left_typ t =
 (* Types around a `⧖`, likewise. *)
 let hole_typ t1 t2 = BinHoleTyp (left_typ t1, left_typ t2)
 
-(* A type after `.`. The editor reads `A . proof_of 1 end` and
-   `A . Unknown Internal` as projecting the first word (`proof_of` or
-   `Unknown`), not the whole multi-token type operand. *)
+(* After `.` the editor reads only the first word of `Unknown Internal`. *)
 let rec typ_proj_rhs = function
-  | ProofOfType _ | UnknownType Internal -> give_up ()
+  | UnknownType Internal -> give_up ()
   | IndicationTyp t ->
       ignore (typ_proj_rhs t : typ);
       IndicationTyp t
@@ -218,7 +215,7 @@ let rec exp_end = function
   | Dot (_, e) | If (_, _, e) | Fun (_, e, _) | ForallExp (_, e) | FixF (_, e)
   | TypFun (_, e) | TupLabel (_, e) -> exp_end e
   | ParenExp _ | Atom _ | Var _ | LivelitName _ | Constructor (_, _)
-  | ListExp _ | TupleExp _ | ProofObject _ | CaseExp (_, _) | Label _
+  | ListExp _ | TupleExp _ | CaseExp (_, _) | Label _
   | ExplicitNonlabel | ApExp (_, _) | EmptyHole | BuiltinFun _ | Undefined
   | Test _ | HintedTest (_, _) | Deferral | TypAp (_, _)
   | InvalidExp _ | DynamicErrorHole (_, _) | IndicationExp _ | Module _ -> OtherExp
@@ -259,7 +256,7 @@ let mod_exp e =
   | Let (_, _, _) | TyAlias (_, _, _) | ModuleExp (_, _, _) -> give_up ()
   | Asc (_, _) | ParenExp _ | Atom _ | Var _ | LivelitName _ | Constructor (_, _)
   | ListExp _ | TupleExp _ | BinExp (_, _, _) | UnOp (_, _)
-  | Theorem (_, _, _) | ProofObject _ | Fun (_, _, _) | ForallExp (_, _)
+  | Theorem (_, _, _) | Fun (_, _, _) | ForallExp (_, _)
   | CaseExp (_, _) | Label _ | ExplicitNonlabel | TupLabel (_, _) | Dot (_, _)
   | ApExp (_, _) | PipelineExp (_, _) | FixF (_, _) | EmptyHole
   | BinHole (_, _) | Filter (_, _, _) | BuiltinFun _ | Undefined | Seq (_, _)
@@ -283,8 +280,6 @@ let mod_exp e =
 %token UNDEF
 %token THEOREM
 %token FORALL
-%token PROOF_OBJECT
-%token PROOF_OF
 %token <string> PROJECTOR_INVOKE
 %token <string> LIVELIT_IDENT
 %token MOD_SEMI
@@ -640,7 +635,6 @@ typ_no_hole:
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
     | PROJECTOR_INVOKE; OPEN_PAREN; t = typ; CLOSE_PAREN; { t }
-    | PROOF_OF; e = exp; END { ProofOfType(e) }
     | t = tupleType { t }
     | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
     | OPEN_CURLY; items = separated_list(MOD_SEMI, sigItem); CLOSE_CURLY { Sig(items) }
@@ -657,6 +651,10 @@ typ_proj:
        projects. In an expression inside the argument it still compares. *)
     | p = typ_proj; TYP_AP_SYMBOL; a = typArgs; GREATER_THAN_FLOAT; t = typ_operand
         { ModuleProjection(PathInst(left_typ p, a), typ_proj_rhs t) }
+    (* In F@<A>..x the lexer has taken the first projection dot into >. *)
+    | p = typ_proj; TYP_AP_SYMBOL; a = typArgs; _gt = GREATER_THAN_FLOAT; _dot = DOT; t = typ_operand
+        { if $endofs(_gt) <> $startofs(_dot) then give_up ();
+          ProdProjection(PathInst(left_typ p, a), typ_proj_rhs t) }
 
 (* A value call in a module path and a type application share parentheses.
    Only a value path can include constants and explicit signature views. *)
@@ -964,7 +962,6 @@ exp:
     | TEST; e = exp; END { Test(e) }
     (* HINT_TEST: see open_hints in the lexer. *)
     | HINT; hint = exp; HINT_TEST; e = exp; END { HintedTest(e, hint) }
-    | PROOF_OBJECT; e = exp; END { ProofObject(e) }
     | e1 = exp; AT_SYMBOL; e2 = exp { ListConcat(left_exp e1, e2) }
     | e1 = exp; CONS; e2 = exp { Cons(left_exp e1, e2) }
     | e1 = exp; SEMI_COLON; e2 = exp { Seq(left_exp e1, e2) }
@@ -1036,5 +1033,11 @@ sigItem:
     | LET; p = pat { SigItemLet p }
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { SigItemType(tp, ty) }
     | TYP; tp = tpat { SigItemTypeAbstract(tp) }
-    | MODULE; mp = mpat { SigItemModule(mp) }
+    | MODULE; mp = mpat {
+        (* Here a gap can separate signature items, as in {module M:A ⧖ ()}.
+           Leave the next item to the editor. *)
+        match mp with
+        | AscMPat (_, BinHoleTyp _) -> give_up ()
+        | _ -> SigItemModule(mp)
+      }
 

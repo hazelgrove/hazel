@@ -280,6 +280,7 @@ let gaps = (e: Exp.t): gaps => {
     | Label({ term: EmptyHole | MultiHole(_) | Invalid(_), _ })
     | Sig({ term: EmptyHole | MultiHole(_) | Invalid(_), _ })
     | Mod({ term: EmptyHole | MultiHole(_) | Invalid(_), _ })
+    | Hyp({ term: EmptyHole | MultiHole(_) | Invalid(_), _ })
     | MPat({ term: EmptyHole | MultiHole(_) | Invalid(_), _ }) => hole := true
     /* Other forms in these sorts are not holes. */
     | _ => ()
@@ -302,6 +303,7 @@ let gaps = (e: Exp.t): gaps => {
       ~f_label=check_hole(l => Label(l)),
       ~f_sig=check_hole(s => Sig(s)),
       ~f_mod=check_hole(m => Mod(m)),
+      ~f_hyp=check_hole(h => Hyp(h)),
       ~f_mpat=check_hole(p => MPat(p)),
       e,
     ),
@@ -849,6 +851,7 @@ let coverage = (~original) => {
   let at_labels = aim("with one at a type with labels");
   let no_rules = aim("with a case without rules");
   let modules = aim("with a module");
+  let theorem = aim("with a theorem");
   let tested = aim(~minimum=1, "with a test");
   let with_error = aim("with an error");
 
@@ -866,6 +869,7 @@ let coverage = (~original) => {
       at_labels,
       no_rules,
       modules,
+      theorem,
       tested,
       with_error,
       edited,
@@ -895,6 +899,7 @@ let coverage = (~original) => {
           (at_labels, applied.at_labels),
           (no_rules, Programs.has_empty_case(exp)),
           (modules, Programs.has_module(exp)),
+          (theorem, Programs.has_theorem(exp)),
           (tested, Programs.has_test(exp)),
         ],
         ~f=((aim, is_reached)) =>
@@ -1703,6 +1708,12 @@ let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun
 let tests = (
   "TypeSafety",
   [
+    holds_of(~speed=`Quick, "let x = 2 in theorem t = x + x == 4 in t"),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "let t = 2 in theorem t = t + t == 4 in t",
+    ),
     holds_of(
       ~speed=`Quick,
       ~require_complete=true,
@@ -1821,6 +1832,11 @@ let tests = (
     ),
     holds_of(
       ~speed=`Quick,
+      ~require_complete=true,
+      "type S = { type T; let x : T } in let make : poly k -> S -> S = typfun k -> fun s -> { type T = Int; let x = 1 } in module A : { module B : S } = { module B = { type T = Int; let x = 1 } } in module N = make@<Int>(make@<Int>(A.B)) in [N.x]",
+    ),
+    holds_of(
+      ~speed=`Quick,
       "module M : { let x : Int; let y : Int } = { let x = 1; ? } in (M.x, M.y)",
     ),
     holds_of("{ type ? = Int; let x = 1; ? }"),
@@ -1829,8 +1845,6 @@ let tests = (
     holds_of(
       "let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x",
     ),
-    /* The quoted syntax has local declarations and open signatures.
-       Only its checked copy has the forms of an elaboration. */
     holds_of(
       ~speed=`Quick,
       ~require_complete=true,
@@ -2053,69 +2067,16 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     ),
     holds_of(~require_complete=true, "theorem x = use Int in true in 0"),
     holds_of("theorem x = type x = { ? } in () in []"),
-    holds_of("proof_object module M={} in (M:{}) == {} end"),
-    /* The sum disappears from the term before the quotation does.
-       A checked constructor must keep its meaning, even if an outer
-       module or another sum gives that name a different one. */
+    /* A constructor keeps its sum after its declaration leaves scope,
+       even when a module or a second sum has the same name. */
     holds_of(
       ~speed=`Quick,
       ~require_complete=true,
-      "module M={let y=true} in type S=+M in {type P=proof_of M==M end}",
-    ),
-    /* Only the annotation inside the outer proposition quotes M. */
-    holds_of(
-      ~speed=`Quick,
-      ~require_complete=true,
-      "module M={let y=true} in type S=+M in {type P=proof_of let _=([]:[proof_of M==M end]) in true end}",
+      "module M={let y=true} in type S=+M in {let x:S=M}",
     ),
     holds_of(
       ~require_complete=true,
-      "module M={let y=true} in type S=+M(Int) in type U=+M(Bool) in let p:proof_of (M(1):S)==(M(1):S) end=proof_object (M(1):S)==(M(1):S) end in 1",
-    ),
-    holds_of(
-      ~require_complete=true,
-      "type S(t)=+M(t) in theorem t=M@<Int>(1)==M@<Int>(1) in (t:proof_of M@<Int>(1)==M@<Int>(1) end)",
-    ),
-    holds_of("type S(t)=+M(t) in proof_object M(1)==M(1) end"),
-    holds_of(
-      ~require_complete=true,
-      "let p:proof_of (type S=+M in M)==(type S=+M in M) end=proof_object (type S=+M in M)==(type S=+M in M) end in 1",
-    ),
-    /* An escaping proposition is marked. Every other part of the
-       type still holds after the bound value has been substituted. */
-    holds_of(
-      ~speed=`Quick,
-      "let x=true in { type T=proof_of x end; let n=2 }",
-    ),
-    holds_of("{ let x=true; type T=proof_of x end }"),
-    holds_of("let (x,y)=(true,1) in [{type T=proof_of x end}]"),
-    holds_of("let x=true in (proof_object x end :: [])"),
-    holds_of("let x=true in [proof_object x end] @ [proof_object x end]"),
-    holds_of(
-      "let f=fun (x:Bool) -> proof_object x end in [f(true),f(false)]",
-    ),
-    /* The proof in the stored type must close as its argument did. */
-    holds_of(
-      ~speed=`Quick,
-      ~require_complete=true,
-      "let x=true in type T = + B(proof_of x end) in case (B(proof_object x end) : T) | B(_) => 1 end",
-    ),
-    holds_of("let x=true in ([proof_object x end] : ?)"),
-    holds_of(
-      "let x=true in type T(t) = + B(t) in (B@<proof_of x end>(proof_object x end) : ?)",
-    ),
-    holds_of(
-      "let x=true in type T = + B({type P=proof_of x end}) in let m={type P=proof_of x end} in let x=false in (B(m) : ?)",
-    ),
-    /* One substitution can close A before the name of its alias. */
-    holds_of(
-      ~speed=`Quick,
-      ~require_complete=true,
-      "module A = {let x=true} in module B=A in let p:proof_of A.x end = proof_object B.x end in 1",
-    ),
-    holds_of(
-      ~require_complete=true,
-      "module A = {module I={let x=true}} in let b=A.I in let m:{type P=proof_of b.x end; let y:Int}={type P=proof_of A.I.x end; let y=2} in m.y",
+      "type S=+M(Int) in type U=+M(Bool) in {let x:S=M(1);let y:U=M(true)}",
     ),
     /* The constructor keeps its sum but now holds a guarded argument. */
     holds_of(
@@ -2303,6 +2264,8 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       },
     ),
     holds_of(~speed=`Quick, {|(a= ^js(42, "1"))|}),
+    holds_of(~speed=`Quick, "fun n -> ^slider(n)"),
+    holds_of(~speed=`Quick, "fun (n : ?) -> ^slider(n)"),
     holds_of({|let n = 1 in {let t = (^slider(n), 1)}|}),
     holds_of(
       {|let (f,g):(Int -> Float, Int -> (Int, Int)) = (fun n -> 0.5, fun n -> (^slider(n), 1)) in g(2)|},
@@ -2315,6 +2278,7 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       "holes in binders, signatures and quotations", `Quick, () =>
       List.iter(
         [
+          "theorem ? = true in 1",
           "let f : poly ? -> Int = typfun (a, b) -> 1 in f@<Int>",
           "module M : { ?; let x : Int } = { let x = 1 } in M",
           "of_alfa_exp ? + 1 end",

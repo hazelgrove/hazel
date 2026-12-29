@@ -1055,7 +1055,7 @@ let tests = [
     "ErrorPrint shadowed types",
     [
       test_case(
-        "a shadowed type is written out in a message of one type, and in a proposition",
+        "a shadowed type is written out in a message and in a theorem statement",
         `Quick,
         () => {
           check_has(
@@ -1067,19 +1067,8 @@ let tests = [
             "Function argument type \"Int\"",
           );
           check_has(
-            "let id = typfun a -> fun (x : a) -> x in type T = Int in theorem thm = id@<T>(1) == 1 in type T = Bool in (thm : proof_of id@<T>(1) == 1 end)",
-            "id @< Int >",
-          );
-          /* The two propositions differ in the type of `z` alone: one is the `n` in
-             scope, and the other is written out. */
-          check_has(
-            "type n = Int in let p : proof_of (fun (z : n) -> true)(?) end = ? in type n = Bool in (p : proof_of (fun (z : n) -> true)(?) end)",
-            "z:Int",
-          );
-          /* A module's name is not the type that has the same name. */
-          check_has(
-            "let id = typfun a -> fun (x : a) -> x in type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in id@<M.T>(M.x) end = 1 in p",
-            "id @< M.T >",
+            "type T = Int -> Int in let f : T = fun x -> x in type T = Int in theorem t = f == f in ()",
+            "Values of type Int -> Int cannot be compared",
           );
         },
       ),
@@ -1134,41 +1123,16 @@ let tests = [
     "ErrorPrint.Modules",
     [
       test_case(
-        "Identical propositions can refer to different bindings", `Quick, () =>
-        check_has(
-          "module M : { let x : Bool; type T = proof_of x end } = { let x = true; type T = proof_of x end } in 1",
-          "refer to different bindings in proof_of x end",
-        )
-      ),
-      test_case(
-        "Comparison names the offending proof or function, also inside a member",
+        "Comparison names the offending function inside a member",
         `Quick,
         () => {
-          let theorem = "theorem t = 1 == 1 in ";
-          let proof = "proof_of 1 == 1 end";
-          says(
-            theorem ++ "t == t",
-            "Values of type "
-            ++ proof
-            ++ " cannot be compared: proofs have no equality",
-          );
-          check_has(
-            theorem ++ "[t] == [t]",
-            "the proof type " ++ proof ++ " has no equality",
-          );
-          List.iter(
-            ["t", "[t]", "(t, 0)"],
-            ~f=value => {
-              let m = "{let p=" ++ value ++ "}";
-              check_has(
-                theorem ++ m ++ " == " ++ m,
-                "member p includes the proof type " ++ proof,
-              );
-            },
-          );
           check_has(
             "let m={let f=fun x:Int -> x} in m == m",
             "member f includes the function type Int -> Int",
+          );
+          check_has(
+            "let m={module N={let fs=[fun x:Int -> x]}} in m == m",
+            "member N.fs includes the function type Int -> Int",
           );
         },
       ),

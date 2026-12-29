@@ -45,6 +45,7 @@ let bound_variables =
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
@@ -63,6 +64,7 @@ let bound_livelits =
       | LivelitEntry(_)
       | VarEntry(_)
       | ConstructorEntry(_)
+      | TheoremEntry(_)
       | TVarEntry(_) => None,
     ctx.entries,
   );
@@ -111,6 +113,7 @@ let bound_constructors =
       | ConstructorEntry(_)
       | VarEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
@@ -137,6 +140,7 @@ let bound_aps =
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
@@ -169,6 +173,7 @@ let bound_constructor_aps =
         }
       | VarEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
@@ -228,7 +233,6 @@ let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
   | TypAbs(_)
   | TypParamAp(_)
   | TypTuple(_)
-  | ProofOf(_)
   | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -257,6 +261,7 @@ let bound_qualified =
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => [],
     ctx.entries,
   );
@@ -296,6 +301,7 @@ let bound_qualified_aps =
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => [],
     ctx.entries,
   );
@@ -340,6 +346,7 @@ let bound_types =
         suggest(TyVar.written(name))
       | VarEntry(_)
       | ConstructorEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
   );
@@ -379,6 +386,7 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => []
@@ -469,7 +477,6 @@ let suggest_lookahead_variable =
     | Projector(_)
     | Rec(_)
     | Poly(_)
-    | ProofOf(_)
     | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
@@ -507,7 +514,6 @@ let suggest_lookahead_variable =
     | Projector(_)
     | Rec(_)
     | Poly(_)
-    | ProofOf(_)
     | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
@@ -519,6 +525,7 @@ let suggest_lookahead_variable =
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => []

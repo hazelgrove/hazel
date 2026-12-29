@@ -2204,9 +2204,11 @@ let clippable_guard_tests = {
            and gave tpats comma and application molds (`T(a, b)`).
            89 -> 90 labels, one more at each sort but Rul: a signature's
            `module M`, whose bare `module` is an identifier's token too. The same holds for the new single-token `type`.
-           Typ 19 -> 20 adds `@<...>` in a module path.
-           Pat 11 -> 12 adds type parameters in a definition. */
-        "Exp 69/92 | Pat 12/92 | Typ 20/92 | TPat 7/92 | Rul 1/92",
+           Typ 18 -> 19 adds `@<...>` in a module path.
+           Pat 11 -> 12 adds type parameters in a definition.
+           Pat 12 -> 13 adds `.` for a qualified constructor. With 77
+           families still missing, patterns remain clippable. */
+        "Exp 68/90 | Pat 13/90 | Typ 19/90 | TPat 7/90 | Rul 1/90",
         table,
       )
     ),

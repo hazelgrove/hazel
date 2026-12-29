@@ -203,8 +203,8 @@ let random_laws =
 let forms = () =>
   List.iter(
     [
-      "theorem [] = fun _ -> undefined in undefined",
-      "module M={} in type S=+M in proof_object M==M end",
+      "theorem t = fun _ -> undefined in undefined",
+      "module M={} in type S=+M in theorem t = M==M in 1",
       /* The tuple type crosses the module boundary inside an ascription. */
       "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
       "(x=()):: (module x = () in _)",
@@ -214,14 +214,12 @@ let forms = () =>
          a module binding keeps its own id. */
       "hint `x` (_=_) test true end",
       "(module M = () in _) : (x=())",
-      "let y = 1 in proof_object y == 3 end",
-      /* The empty list reads x through its inferred element type. */
-      "let x=true in proof_object x end :: []",
-      "let x=true in theorem p=x in p :: []",
-      "let x=true in {let y=1; let ps=proof_object x end :: []}",
-      "let y = 1 in type P = proof_of y == 3 end in fun (p:P) -> p",
+      "let y = 1 in theorem t = y == 3 in ()",
+      "theorem (x, y) = true in fun z -> z",
+      /* Outside definitions the elaboration still has the whole pattern. */
+      "case undefined | _ @< ? > => () end",
+      "fun (x::xs) @< t > -> ()",
       "{ let x = 1; let f = fun (p:{ ? }) -> p; type S = { ? } }",
-      "let x = 1 in type T = + A + B(proof_of x == 3 end) in case A | A => 1 | B(_) => 2 end",
       "let f = ((fun x -> x) : Int -> Int) in f",
       "let f : ? = (fun n -> f(n)) in f",
       "((1 : ?)) : Int",

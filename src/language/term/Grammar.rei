@@ -42,6 +42,7 @@ type any_t('a) =
   | Sig(sig_t('a))
   | MPat(mpat_t('a))
   | Label(label_t('a))
+  | Hyp(hyp_t('a))
   | Any(unit)
 /* A tuple entry's label, or the field named on the right of a dot. */
 and label_term('a) =
@@ -77,8 +78,7 @@ and exp_term('a) =
   | LivelitName(string)
   | Var(Var.t)
   | Let(pat_t('a), exp_t('a), exp_t('a))
-  | Theorem(pat_t('a), exp_t('a), exp_t('a))
-  | ProofObject(exp_t('a))
+  | Theorem(hyp_t('a), exp_t('a), exp_t('a))
   | Forall(pat_t('a), exp_t('a))
   | FixF(pat_t('a), exp_t('a), option(Environment.t(exp_t('a))))
   | TyAlias(tpat_t('a), typ_t('a), exp_t('a))
@@ -153,7 +153,6 @@ and typ_term('a) =
   | Projector(projector_data, typ_t('a))
   | Rec(tpat_t('a), typ_t('a))
   | Poly(tpat_t('a), typ_t('a))
-  | ProofOf(exp_t('a))
   | ProdProjection(typ_t('a), label_t('a))
   | ProdExtension(typ_t('a), typ_t('a))
   | Sig(signature('a))
@@ -211,7 +210,7 @@ and sig_term('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
   /* A whole item hole in a closed signature, with the type
-     arguments and quoted values a filling could mention. */
+     arguments a filling could mention. */
   | SigHole(list(any_t('a)), typ_t('a))
   | SigLet(pat_t('a))
   | SigType(tpat_t('a), option(typ_t('a)))
@@ -228,6 +227,14 @@ and mpat_term('a) =
   | TypeParams(mpat_t('a), tpat_t('a))
   | Asc(mpat_t('a), typ_t('a))
 and mpat_t('a) = Annotated.t(mpat_term('a), 'a)
+/* The name a theorem gives a fact. It binds in the theorem namespace, not
+   the variable one. */
+and hyp_term('a) =
+  | Invalid(string)
+  | EmptyHole
+  | MultiHole(list(any_t('a)))
+  | Var(Var.t)
+and hyp_t('a) = Annotated.t(hyp_term('a), 'a)
 and stepper_filter_kind_t('a) =
   | Filter(filter('a))
   | Residue(int, FilterAction.t)
@@ -256,6 +263,7 @@ let map_tpat_annotation: ('a => 'b, tpat_t('a)) => tpat_t('b);
 let map_rul_annotation: ('a => 'b, rul_t('a)) => rul_t('b);
 let map_mod_annotation: ('a => 'b, mod_t('a)) => mod_t('b);
 let map_sig_annotation: ('a => 'b, sig_t('a)) => sig_t('b);
+let map_hyp_annotation: ('a => 'b, hyp_t('a)) => hyp_t('b);
 let map_mpat_annotation: ('a => 'b, mpat_t('a)) => mpat_t('b);
 let map_tuple_entry_annotation:
   ('a => 'b, ('a => 'b, 'e1) => 'e2, tuple_entry('a, 'e1)) =>
@@ -279,6 +287,7 @@ module Factory:
     type tpat = tpat_t(DefaultAnnotation.t);
     type typ_provenance = type_provenance(DefaultAnnotation.t);
     type mod_ = mod_t(DefaultAnnotation.t);
+    type hyp = hyp_t(DefaultAnnotation.t);
     let default_annotation:
       option(DefaultAnnotation.t) => DefaultAnnotation.t;
     module DrvGrammar: {
@@ -442,13 +451,10 @@ module Factory:
       let theorem:
         (
           ~ann: DefaultAnnotation.t=?,
-          pat_t(DefaultAnnotation.t),
+          hyp_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t)
         ) =>
-        exp_t(DefaultAnnotation.t);
-      let proof_object:
-        (~ann: DefaultAnnotation.t=?, exp_t(DefaultAnnotation.t)) =>
         exp_t(DefaultAnnotation.t);
       let forall:
         (
@@ -840,9 +846,6 @@ module Factory:
           typ_t(DefaultAnnotation.t)
         ) =>
         typ_t(DefaultAnnotation.t);
-      let proof_of:
-        (~ann: DefaultAnnotation.t=?, exp_t(DefaultAnnotation.t)) =>
-        typ_t(DefaultAnnotation.t);
       let empty_hole:
         (~ann: DefaultAnnotation.t=?, unit) => typ_t(DefaultAnnotation.t);
     };
@@ -957,6 +960,17 @@ module Factory:
         ) =>
         mpat_t(DefaultAnnotation.t);
     };
+    module Hyp: {
+      let invalid:
+        (~ann: DefaultAnnotation.t=?, string) => hyp_t(DefaultAnnotation.t);
+      let empty_hole:
+        (~ann: DefaultAnnotation.t=?, unit) => hyp_t(DefaultAnnotation.t);
+      let multi_hole:
+        (~ann: DefaultAnnotation.t=?, list(any_t(DefaultAnnotation.t))) =>
+        hyp_t(DefaultAnnotation.t);
+      let var:
+        (~ann: DefaultAnnotation.t=?, Var.t) => hyp_t(DefaultAnnotation.t);
+    };
     module StepperFilter: {
       let filter:
         filter(DefaultAnnotation.t) =>
@@ -985,6 +999,7 @@ module UnitGrammar: {
   type tpat = tpat_t(unit);
   type typ_provenance = type_provenance(unit);
   type mod_ = mod_t(unit);
+  type hyp = hyp_t(unit);
   let default_annotation: option(unit) => unit;
   module DrvGrammar: {
     let placeholder: (~ann: unit=?, unit) => DrvGrammar.any_t(unit);
@@ -1053,8 +1068,7 @@ module UnitGrammar: {
     let let_:
       (~ann: unit=?, pat_t(unit), exp_t(unit), exp_t(unit)) => exp_t(unit);
     let theorem:
-      (~ann: unit=?, pat_t(unit), exp_t(unit), exp_t(unit)) => exp_t(unit);
-    let proof_object: (~ann: unit=?, exp_t(unit)) => exp_t(unit);
+      (~ann: unit=?, hyp_t(unit), exp_t(unit), exp_t(unit)) => exp_t(unit);
     let forall: (~ann: unit=?, pat_t(unit), exp_t(unit)) => exp_t(unit);
     let fix_f:
       (
@@ -1180,7 +1194,6 @@ module UnitGrammar: {
       (~ann: unit=?, projector_data, typ_t(unit)) => typ_t(unit);
     let rec_: (~ann: unit=?, tpat_t(unit), typ_t(unit)) => typ_t(unit);
     let poly: (~ann: unit=?, tpat_t(unit), typ_t(unit)) => typ_t(unit);
-    let proof_of: (~ann: unit=?, exp_t(unit)) => typ_t(unit);
     let empty_hole: (~ann: unit=?, unit) => typ_t(unit);
   };
   module TPat: {
@@ -1224,6 +1237,12 @@ module UnitGrammar: {
     let multi_hole: (~ann: unit=?, list(any_t(unit))) => mpat_t(unit);
     let var: (~ann: unit=?, Var.t) => mpat_t(unit);
     let asc: (~ann: unit=?, mpat_t(unit), typ_t(unit)) => mpat_t(unit);
+  };
+  module Hyp: {
+    let invalid: (~ann: unit=?, string) => hyp_t(unit);
+    let empty_hole: (~ann: unit=?, unit) => hyp_t(unit);
+    let multi_hole: (~ann: unit=?, list(any_t(unit))) => hyp_t(unit);
+    let var: (~ann: unit=?, Var.t) => hyp_t(unit);
   };
   module StepperFilter: {
     let filter: filter(unit) => stepper_filter_kind_t(unit);

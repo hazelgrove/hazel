@@ -403,14 +403,12 @@ let core_mark_err_view =
     | DotOperatorRequiresTuple
     | TupleExtensionRequiresTuples
     | LabelNotFound(_)
-    | ProofEscapes(_)
     | ModuleMissingMembers(_)
     | ModuleMemberNotFound(_)
     | ModuleMemberIsType(_)
     | ModuleTypeMemberMismatch(_)
     | BadOperator(_)
     | BadLivelitModel(_)
-    | BadTheorem(_)
     | Redundant
     | ExpectedConstructor
     | ExpectedStringLiteral
@@ -676,7 +674,6 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
     | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
-    | ProofOf(_)
     | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
@@ -759,6 +756,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
           | TVarEntry({ kind: Singleton(_) | Abstract, _ })
           | VarEntry(_)
           | ConstructorEntry(_)
+          | TheoremEntry(_)
           | LivelitEntry(_) => false
           };
         let meant =
@@ -772,6 +770,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
                | TVarEntry(_)
                | VarEntry(_)
                | ConstructorEntry(_)
+               | TheoremEntry(_)
                | LivelitEntry(_) => None
                }
              );
@@ -833,7 +832,6 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
         not_found,
       ),
     )
-  | ProofEscapes(name) => [text(Haz3lcore.ErrorPrint.proof_escapes(name))]
   | TypDotOnType(left, label) =>
     parts_view(
       ~view_type,
@@ -878,7 +876,6 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | UnexpectedLabelSort(_)
   | TPatShadowsType(_)
@@ -958,7 +955,6 @@ let exp_mark_err_view =
           DotOperatorRequiresTuple |
           TupleExtensionRequiresTuples |
           LabelNotFound(_) |
-          ProofEscapes(_) |
           ModuleMissingMembers(_) |
           ModuleMemberNotFound(_) |
           ModuleMemberIsType(_) |
@@ -966,7 +962,6 @@ let exp_mark_err_view =
           ExpectedSignatureName |
           BadOperator(_) |
           BadLivelitModel(_) |
-          BadTheorem(_) |
           IsLivelitName(_) |
           ExpectationMismatch(_) |
           ModuleTypeMemberMismatch(_) |
@@ -1119,8 +1114,6 @@ let exp_mark_err_view =
     div_err(label_not_found_view(~view_type, name, labels))
   | HiddenType(error) =>
     div_err([text(Haz3lcore.ErrorPrint.hidden_type(error))])
-  | ProofEscapes(name) =>
-    div_err([text(Haz3lcore.ErrorPrint.proof_escapes(name))])
   | ModuleMissingMembers(names) =>
     div_err(
       parts_view(
@@ -1154,11 +1147,6 @@ let exp_mark_err_view =
       ),
     )
   | BadLivelitModel(_) => div_err([text("Bad internal livelit model")])
-  | BadTheorem(typ) =>
-    div_err([
-      text("Theorem pattern is not of the form p : t, got "),
-      view_type(typ),
-    ])
   | TypFreeTypeVariable(_)
   | TypVariableCalled(_)
   | TypKindMismatch(_)
@@ -1386,7 +1374,6 @@ let mod_view =
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
-      ProofEscapes(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
@@ -1394,7 +1381,6 @@ let mod_view =
       ExpectedSignatureName |
       BadOperator(_) |
       BadLivelitModel(_) |
-      BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
       ModuleTypeMemberMismatch(_) |
@@ -1555,7 +1541,6 @@ let tpat_view =
       | LabelNotFound(_)
       | BadOperator(_)
       | BadLivelitModel(_)
-      | BadTheorem(_)
       | IsLivelitName(_)
       | ExpectationMismatch(_)
       | BadToken(_)
@@ -1586,7 +1571,6 @@ let tpat_view =
       | ExpectedSignatureName
       | ExpectedStringLiteral
       | IsMulti
-      | ProofEscapes(_)
       | ModuleMissingMembers(_)
       | ModuleMemberNotFound(_)
       | ModuleMemberIsType(_)
@@ -1698,7 +1682,6 @@ let label_info_view =
       TupleExtensionRequiresTuples |
       BadOperator(_) |
       BadLivelitModel(_) |
-      BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
       UnexpectedLabelSort(_) |
@@ -1716,7 +1699,6 @@ let label_info_view =
       TypWantProduct(_) |
       TypDotOnType(_) |
       TypWantModule(_) |
-      ProofEscapes(_) |
       ModuleMissingMembers(_) |
       ModuleTypeMemberMismatch(_) |
       SigDuplicateMember(_) |
@@ -1784,13 +1766,11 @@ let sig_view =
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
-      ProofEscapes(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       BadOperator(_) |
       BadLivelitModel(_) |
-      BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
       ModuleTypeMemberMismatch(_) |
@@ -1855,7 +1835,6 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
-      ProofEscapes(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
@@ -1863,7 +1842,6 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       ExpectedSignatureName |
       BadOperator(_) |
       BadLivelitModel(_) |
-      BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
       ModuleTypeMemberMismatch(_) |
@@ -1920,6 +1898,7 @@ let entry_view = (~globals, label: Info.label, value: Info.t): option(Node.t) =>
     | InfoTPat(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | Secondary(_) => None
@@ -1962,6 +1941,7 @@ let view_of_info =
   | InfoTyp(info) => wrapper(typ_view(~globals, info))
   | InfoTPat({ cls, marks, message, ctx, _ }) =>
     wrapper(tpat_view(~globals, ~ctx, cls, ~marks, ~message))
+  | InfoHyp({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
   | InfoDrv(ci) => wrapper(DrvCursorInspector.drv_view(~globals, ci))
   };
 };

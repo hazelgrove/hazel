@@ -70,187 +70,6 @@ include StaticsBase;
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
 
-/* The definition is outside the pattern. Its expectation cannot
-   quote an earlier binder of that pattern: only after matching the
-   definition do we know which module that binder might name. Check
-   such annotations on the pattern, as in a case arm. */
-let pattern_expectation = (~inner, ~outer, ty) => {
-  let bound = lazy(Ctx.added_bindings(inner, outer));
-  if (!Typ.has_proof(ty)) {
-    ty;
-  } else {
-    let f_typ =
-      TypWalk.once((continue, ty) =>
-        switch (Typ.term_of(ty)) {
-        | ProofOf(e) =>
-          let local = ref(false);
-          let f_exp = (cont, e: Exp.t) => {
-            switch (e.annotation.quoted) {
-            | Some(FreeName(x))
-                when
-                  Option.is_some(Ctx.lookup_var_named(Lazy.force(bound), x)) =>
-              local := true
-            | _ => ()
-            };
-            local^ ? e : cont(e);
-          };
-          ignore(Exp.map_term(~f_exp, e));
-          local^ ? Typ.temp(Unknown(SynSwitch)) : ty;
-        | _ => Typ.has_proof(ty) ? continue(ty) : ty
-        }
-      );
-    Typ.map_term(~f_typ, ty);
-  };
-};
-
-/* The declaration of a quoted constructor is gone by the time the
-   proposition is read back from a value. Keep the constructor the
-   checker chose at this occurrence, including its type arguments.
-   A second sum can declare the same name and a module can hide it. */
-let quoted_constructor = (e: Exp.t) =>
-  switch (e.term, e.annotation.quoted) {
-  | (Constructor(_, None), Some(FreeName(_))) => true
-  | _ => false
-  };
-
-/* Keep a proposition without such a constructor, including all the
-   types it carries. Rebuilding it at every enclosing proof would also
-   make the scope checks walk the same inner types again. Only the
-   presence of a constructor is independent of the checker's map. */
-let has_quoted_constructor =
-  TypWalk.somewhere(~in_proofs=true, ty =>
-    switch (Typ.term_of(ty)) {
-    | ProofOf(e) =>
-      let found = ref(false);
-      let f_exp = (continue, e) => {
-        found := found^ || quoted_constructor(e);
-        found^ ? e : continue(e);
-      };
-      ignore(Exp.map_term(~f_exp, ~f_typ=(_, t) => t, e): Exp.t);
-      found^;
-    | _ => false
-    }
-  );
-
-let checked_constructors = (m, ty) => {
-  let f_exp = (continue, e) =>
-    if (quoted_constructor(e)) {
-      switch (Map.lookup_exp(Exp.rep_id(e), m)) {
-      | Some(info) => info.elab_term
-      | None => e
-      };
-    } else {
-      continue(e);
-    };
-  if (!Typ.has_proof(ty) || !has_quoted_constructor(ty)) {
-    ty;
-  } else {
-    Typ.map_term(
-      ~f_exp,
-      ~f_typ=
-        TypWalk.once((continue, ty) =>
-          has_quoted_constructor(ty) ? continue(ty) : ty
-        ),
-      ty,
-    );
-  };
-};
-
-/* A proposition keeps its free values by binding site. A module
-   occurrence has two sites to consider: the spelling it used and
-   the owner it meant. On leaving the former, use a path that still
-   names the latter. Resolve the new root too: it can itself leave
-   at the very next binder. */
-let proof_scope_marks = (ctx, ty, bound): (list(Mark.t), Typ.t) =>
-  if (!Typ.has_proof(ty)) {
-    ([], ty);
-  } else {
-    let leaving = Id.Set.of_list(bound());
-    let names = ref([]);
-    let changed = ref(false);
-    let quote = (ty: Typ.t, e) => {
-      let lost = ref([]);
-      let lose = (x, e) => {
-        lost := [x, ...lost^];
-        e;
-      };
-      let f_exp = (continue, e: Exp.t) =>
-        switch (e.term, e.annotation.quoted) {
-        | (Var(x), Some(FreeName(v))) =>
-          switch (TyVar.site(v)) {
-          | Some(Binder(id)) when Id.Set.mem(leaving, id) => lose(x, e)
-          | _ => e
-          }
-        | (_, Some(ModulePath(id, path))) when Id.Set.mem(leaving, id) =>
-          switch (Naming.module_spelling(ctx, path)) {
-          | Some(v) =>
-            changed := true;
-            Typ.resolve_vars_in_exp(
-              ctx,
-              {
-                ...v,
-                annotation: {
-                  ...e.annotation,
-                  quoted: None,
-                },
-              },
-            );
-          | None =>
-            switch (e.term) {
-            | Var(x) => lose(x, e)
-            | _ => continue(e)
-            }
-          }
-        | _ => continue(e)
-        };
-      let e = Exp.map_term(~f_exp, e);
-      switch (lost^) {
-      | [] => {
-          ...ty,
-          term: Grammar.ProofOf(e),
-        }
-      | xs =>
-        names := xs @ names^;
-        Typ.temp(Unknown(Internal));
-      };
-    };
-    let f_typ =
-      TypWalk.once((continue, ty) =>
-        switch (Typ.term_of(ty)) {
-        | ProofOf(e) => quote(ty, e)
-        | _ => Typ.has_proof(ty) ? continue(ty) : ty
-        }
-      );
-    let recovered = Typ.map_term(~f_typ, ty);
-    let marks =
-      names^
-      |> List.dedup_and_sort(~compare=String.compare)
-      |> List.map(~f=x => Mark.ProofEscapes(x));
-    (marks, changed^ || !List.is_empty(marks) ? recovered : ty);
-  };
-
-let result_scope_marks = (ctx, term: Exp.term, ty) => {
-  let bound = pat => List.map(Pat.bindings(pat), ~f=(b: Binding.t) => b.id);
-  switch (term) {
-  | Fun(p, _, _, _)
-  | Theorem(p, _, _)
-  | FixF(p, _, _) => proof_scope_marks(ctx, ty, () => bound(p))
-  | Let(p, _, _) =>
-    proof_scope_marks(ctx, ty, () => bound(SugaredLet.binder(p)))
-  | Match(_, rules) =>
-    proof_scope_marks(ctx, ty, () =>
-      List.concat_map(rules, ~f=((p, _)) => bound(p))
-    )
-  | Module(items) =>
-    proof_scope_marks(ctx, ty, () =>
-      List.filter_map(items, ~f=Mod.binder) |> List.concat_map(~f=bound)
-    )
-  /* ModuleExp is checked as a Let. No other form exports a type
-     from a scope that binds a value. */
-  | _ => ([], ty)
-  };
-};
-
 /* A dot asks for all the labels that can follow it. Judge their kinds
    only if a type function would need to be applied at that dot. */
 type product = {
@@ -335,7 +154,6 @@ let custom_statics_of_head =
   | LivelitName(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -621,6 +439,9 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
       ? [def] : [];
   switch (e.term) {
   | Asc(e, _) => [e]
+  /* A fact binds no value whose type the body could need. Only the
+     full pass needs the statement, to check it and record the rule. */
+  | Theorem(_, statement, _) => [statement]
   | Let(p, def, _) => of_binding(p, def)
   | Module(items) =>
     List.concat_map(items, ~f=(item: Mod.t) =>
@@ -661,8 +482,6 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
   | Dot(_)
   | LivelitName(_)
   | Var(_)
-  | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -748,6 +567,8 @@ let rec any_to_info_map =
   | Pat(p) =>
     let (info, elab, m) =
       upat_to_info_map(
+        /* A pattern in a hole has no body in which to use its names. */
+        ~warn_unused=false,
         ~only_type,
         ~is_synswitch=false,
         ~co_ctx=CoCtx.empty,
@@ -778,6 +599,10 @@ let rec any_to_info_map =
     let (co_ctx, l, m) =
       label_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, l, m);
     (co_ctx, Label(l), m);
+  | Hyp(h) =>
+    let (co_ctx, h, m) =
+      hyp_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, h, m);
+    (co_ctx, Hyp(h), m);
   | Any () => (CoCtx.empty, Any(), m)
   }
 and multi =
@@ -1206,9 +1031,6 @@ and uexp_to_info_map_core =
       | (None, At_signature | Nothing)
       | (Some(_), _) => ty
       };
-    let (escaping, recovered) =
-      result_scope_marks(ctx, user_term.term, elab_syn_ty);
-    let marks = escaping @ marks;
     /* The elaboration determines whether this fits. Both the mark and
        the inspector describe the expression as written, before the
        casts at unknown types erase its members. */
@@ -1240,8 +1062,7 @@ and uexp_to_info_map_core =
        A rule that says more than it built has a value go on under a type it
        knows nothing of. test/statics/Test_Statics_ElabTypes.re checks this.
 
-       At scope exit the rule's type forgets propositions that refer to
-       a departing binding. If it fails ana (marked here), use ana, so
+       If the rule's type fails ana (marked here), use ana, so
        the failure goes no further up. A synthetic ana, such as a function
        position's, leaves the rule's type as it is. */
     let settled =
@@ -1261,10 +1082,7 @@ and uexp_to_info_map_core =
             casts,
           ),
         )
-      /* Forgetting the ill-scoped part demands nothing of the
-         value. Casting the whole would seal a module again, changing
-         even a prefix that stopped before the scope ended. */
-      | None => (recovered, casts)
+      | None => (elab_syn_ty, casts)
       };
     /* Even a constructor refined by ana can say more than ana about
        modules in its result. */
@@ -1383,16 +1201,8 @@ and uexp_to_info_map_core =
       /* Embed the selected schema once, even when this use supplies
          its arguments implicitly. */
       let annotation = embedded_typ(ctx, annotation) |> Typ.all_ids_temp;
-      let selected = (e: Exp.t) =>
-        Option.is_none(qualified)
-          ? e
-          : {
-            ...e,
-            annotation: {
-              ...e.annotation,
-              checked: Selected,
-            },
-          };
+      let selected = e =>
+        Option.is_none(qualified) ? e : IdTagged.checked_selection(e);
       let elab_term =
         switch (type_args) {
         | [] =>
@@ -1753,13 +1563,10 @@ and uexp_to_info_map_core =
       | Var(_) when !fn_shaped => (syn, ctx)
       | _ =>
         let pattern = binder_info(~is_synswitch=true, ~ana=syn, p);
-        let ty =
-          switch (Pat.strip_wrappers(p).term) {
-          | Tuple(_) =>
-            pattern_expectation(~inner=pattern.ctx, ~outer=ctx, pattern.ty)
-          | _ => pattern.ty
-          };
-        (Typ.leave_scope(~inner=pattern.ctx, ~outer=ctx, ty), pattern.ctx);
+        (
+          Typ.leave_scope(~inner=pattern.ctx, ~outer=ctx, pattern.ty),
+          pattern.ctx,
+        );
       };
     /* The type the Asc rule gives a definition, before checking its body. */
     let ascription = (~ctx, def) =>
@@ -1874,7 +1681,7 @@ and uexp_to_info_map_core =
          which reuse_probe repairs. This is exact whatever the binders
          shadow (but for the id of a tuple definition's expected type, which
          the final pass would build afresh). The co_ctx does not record
-         every mention (it leaves out uses in proof_object, in proof_of
+         every mention (it leaves out uses
          types and in the labels of patterns and types), so names_binders,
          which looks at the definition itself, must find none either.
 
@@ -1927,6 +1734,7 @@ and uexp_to_info_map_core =
           | Rul(_)
           | Mod(_)
           | Sig(_)
+          | Hyp(_)
           | MPat(_)
           | Label(_)
           | Any(_) => ()
@@ -2426,6 +2234,7 @@ and uexp_to_info_map_core =
         | Drv(_)
         | Mod(_)
         | Sig(_)
+        | Hyp(_)
         | MPat(_)
         | Label(_)
         | Any(_) =>
@@ -2438,39 +2247,6 @@ and uexp_to_info_map_core =
     let (exp_probe_targets, exp_elabs) =
       List.unzip(List.filter_map(results, ~f=snd));
     (exp_co_ctxs, exp_probe_targets, exp_elabs, m);
-  };
-
-  /* Check the statement against Bool. The proof quotes what was
-     written, including local binders, without the casts inserted to
-     check it. Its statement and type must close over the same names. */
-  let proposition = (e, m) => {
-    let e = Typ.resolve_vars_in_exp(ctx, e);
-    let (info, _, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
-    let proof =
-      Typ.temp(ProofOf(without_inserted_ascription(e)))
-      |> checked_constructors(m);
-    let goal =
-      switch (Typ.term_of(embedded_typ(ctx, proof))) {
-      | ProofOf(e) => e
-      | _ => assert(false)
-      };
-    /* The ids inside the quotation also denote what the program
-       holds at them, even when checking put a cast around a part. */
-    let entries = ref(m);
-    if (!only_type) {
-      ignore(
-        Exp.map_term(
-          ~f_typ=(_, t) => t,
-          ~f_exp=
-            (continue, e) => {
-              entries := record_program([e], entries^);
-              continue(e);
-            },
-          goal,
-        ),
-      );
-    };
-    (info, proof, goal, entries^);
   };
 
   // This is the case where we aren't a singleton labeled tuple
@@ -2786,8 +2562,7 @@ and uexp_to_info_map_core =
         );
       /* The head's elab syn type is the element type: it is already settled
          against the element-level ana. Beside the term it is read in ctx, and
-         keeps its names and the sites of any quotations for the scope
-         check. Only the term holds it expanded and with temporary ids,
+         keeps its names. Only the term holds it expanded and with temporary ids,
          one object for all the cells. A term elaborated before has its element
          type already, as a list literal does. */
       let recorded = carried_elem_typ(ctx, elem_ty, [hd.elab_syn_ty]);
@@ -3709,7 +3484,6 @@ and uexp_to_info_map_core =
           | Label(_)
           | Rec(_)
           | Poly(_)
-          | ProofOf(_)
           | Path(_)
           | ProdProjection(_)
           | ProdExtension(_)
@@ -3733,7 +3507,6 @@ and uexp_to_info_map_core =
         | Label(_)
         | Rec(_)
         | Poly(_)
-        | ProofOf(_)
         | Path(_)
         | ProdProjection(_)
         | ProdExtension(_)
@@ -3865,14 +3638,24 @@ and uexp_to_info_map_core =
           };
         let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
         let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
-        let application: Exp.term = Ap(dir, fn_elab, arg_elab);
-        let (term, marks) =
+        let application = (arg): Exp.term => Ap(dir, fn_elab, arg);
+        let (term, marks, m) =
           switch (livelit) {
-          | None => (application, [])
+          | None => (application(arg_elab), [], m)
           | Some({ expand, _ }) =>
             switch (expand(arg.user_term)) {
-            | Some(expanded) => (expanded.term, [])
-            | None => (application, [Mark.BadLivelitModel(expansion_t)])
+            | Some(expanded) => (expanded.term, [], m)
+            | None =>
+              /* A model that cannot expand stays an application.
+                 Its argument still needs the declared input type. */
+              let (model, m) =
+                cast_in_program(
+                  ascribe_argument(ctx, model_t),
+                  arg_elab,
+                  arg.elab_syn_ty,
+                  m,
+                );
+              (application(model), [Mark.BadLivelitModel(expansion_t)], m);
             }
           };
         /* The expansion takes the application's id. Only the model
@@ -4435,55 +4218,40 @@ and uexp_to_info_map_core =
           SubexpProbeTargets.union_all([f.probe_targets, body.probe_targets]),
         m,
       );
-    | Theorem(p, e1, e2) =>
-      let (e1', proof, goal, m) = proposition(e1, m);
-      let valid =
-        switch (p.term) {
-        | Var(_) => true
-        | _ => false
-        };
-      let p' = binder_info(~ana=valid ? proof : syn, p);
-      let (e2, e2_elab, m) = go(~result, ~guide, ~ctx=p'.ctx, ~ana, e2, m);
-      let (p, p_elab, m) =
-        go_pat(
-          ~is_synswitch=false,
-          ~warn_unused=false,
-          ~co_ctx=e2.co_ctx,
-          ~ana=valid ? p'.ty : syn,
-          p,
+    | Theorem(name, e1, e2) =>
+      let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
+      let (name_co_ctx, name_elab, m) =
+        hyp_to_info_map(
+          ~only_type,
+          ~probe_ids,
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          name,
           m,
         );
-      let (elab_syn_ty, syn_ty, disputed, m) =
-        leaving_body(~inner=p'.ctx, e2, m);
+      let body_ctx =
+        switch (Hyp.name(name)) {
+        | Some(x) =>
+          Ctx.extend_theorem(
+            ctx,
+            {
+              name: x,
+              id: Hyp.rep_id(name),
+              prop: e1_elab,
+            },
+          )
+        | None => ctx
+        };
+      let (e2, e2_elab, m) = go(~result, ~guide, ~ctx=body_ctx, ~ana, e2, m);
       add(
-        ~elab_term=Theorem(p_elab, goal, e2_elab) |> rewrap,
-        ~disputed,
-        ~elab_syn_ty,
-        ~syn_ty,
-        ~marks=valid ? [] : [BadTheorem(elab_syn_ty)],
-        ~co_ctx=
-          CoCtx.union([
-            p.typ_co_ctx,
-            e1'.co_ctx,
-            CoCtx.mk(ctx, p.ctx, e2.co_ctx),
-          ]),
-        ~probe_targets=
-          SubexpProbeTargets.union_all([
-            p.probe_targets,
-            e1'.probe_targets,
-            e2.probe_targets,
-          ]),
-        m,
-      );
-    | ProofObject(e) =>
-      let (info, proof, goal, m) = proposition(e, m);
-      add(
-        ~elab_term=ProofObject(goal) |> rewrap,
-        ~elab_syn_ty=proof,
+        ~elab_term=Theorem(name_elab, e1_elab, e2_elab) |> rewrap,
+        ~elab_syn_ty=e2.elab_syn_ty,
+        ~syn_ty=e2.syn_ty,
+        ~disputed=_ => e2.disputed,
         ~marks=[],
-        /* Evaluation records the theorem with its variables' values. */
-        ~co_ctx=info.co_ctx,
-        ~probe_targets=info.probe_targets,
+        ~co_ctx=CoCtx.union([name_co_ctx, e1'.co_ctx, e2.co_ctx]),
+        ~probe_targets=
+          SubexpProbeTargets.union_all([e1'.probe_targets, e2.probe_targets]),
         m,
       );
     | FixF(p, e, env) =>
@@ -4759,7 +4527,6 @@ and uexp_to_info_map_core =
         | Projector(_)
         | Rec(_)
         | Poly(_)
-        | ProofOf(_)
         | Path(_)
         | ProdProjection(_)
         | ProdExtension(_)
@@ -6542,7 +6309,10 @@ and upat_to_info_map =
         );
       add(
         ~typ_co_ctx=CoCtx.union([p.typ_co_ctx, tp.co_ctx]),
-        ~elab_term=Pat.hole([Pat(p_elab)]) |> rewrap,
+        /* Keep the invalid header intact. A hole containing just the
+           head would print as that head, which can bind on its own. */
+        ~elab_term=TypeParams(p_elab, tp.user_term) |> rewrap,
+        ~probe_targets=p.probe_targets,
         ~rule_ty=Unknown(Internal) |> Typ.temp,
         ~marks=not_a_name ? [] : [IsMulti],
         ~ctx,
@@ -7403,7 +7173,6 @@ and utyp_to_ty_and_info_map =
      against, and shown in messages, is the one it hides (#2177) */
   let ty =
     info.ty
-    |> checked_constructors(m)
     |> Typ.forget_projectors
     |> Kinding.erase_kind_errors(~known=Map.kind_of(m), ctx)
     |> Typ.unbound_to_unknown(ctx);
@@ -8028,7 +7797,6 @@ and resolved_utyp_to_info_map_once =
         ~ty: Typ.t,
         ~typ_kind=kind(m, ty),
         ~ap_kinds: option((TypKind.t, list(option(TypKind.t))))=?,
-        ~extra_marks=[],
         ~warnings=[],
         m,
       ) => {
@@ -8047,7 +7815,7 @@ and resolved_utyp_to_info_map_once =
       ~co_ctx,
       ~ty,
       ~typ_kind,
-      ~marks=extra_marks @ marks,
+      ~marks,
       ~message=Option.map(~f=x => Message.TypOk(x), ok_msg),
       ~warnings,
       m,
@@ -8578,17 +8346,6 @@ and resolved_utyp_to_info_map_once =
       ~ty=TypAbs(utpat, body.ty) |> rewrap,
       m,
     );
-  | ProofOf(e) =>
-    let (e, _, m) =
-      uexp_to_info_map(
-        ~only_type,
-        ~ctx,
-        ~ancestors=ancestors_inclusive,
-        ~ana=Atom(Bool) |> Typ.temp,
-        e,
-        publish(m),
-      );
-    add(~co_ctx=e.co_ctx, ~ty=utyp, m);
   | Rec(utpat, tbody) =>
     /* The body is read with the binder standing for the whole type, closed, so
        whatever it expands to is closed. */
@@ -8731,12 +8488,7 @@ and resolved_utyp_to_info_map_once =
           (m, CoCtx.mk(ctx, ctx_item, co_ctx));
         },
       );
-    let (extra_marks, _) =
-      proof_scope_marks(ctx, ty, () =>
-        List.filter_map(Sig.items(s), ~f=Sig.declared_value)
-        |> List.map(~f=snd)
-      );
-    add(~extra_marks, ~co_ctx=CoCtx.union(co_ctxs), ~ty, m);
+    add(~co_ctx=CoCtx.union(co_ctxs), ~ty, m);
   };
 }
 and utpat_to_info_map =
@@ -9236,10 +8988,6 @@ and type_decl_to_info_map =
         decl.def,
         m,
       );
-    let decl = {
-      ...decl,
-      typ: checked_constructors(m, decl.typ),
-    };
     let ctx_alias = TypeDecl.bind(ctx, decl);
     /* Report an alias that needs its own entries at the definition. */
     let m =
@@ -9359,6 +9107,7 @@ and sig_to_info_map =
       | Rul(_)
       | Mod(_)
       | Sig(_)
+      | Hyp(_)
       | MPat(_)
       | Label(_)
       | Drv(_)
@@ -9594,6 +9343,52 @@ and label_to_info_map =
       Written.put(pending, IdTagged.ids(l), info, m),
     )
   };
+}
+and hyp_to_info_map =
+    (
+      ~only_type,
+      ~ctx,
+      ~ancestors,
+      ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
+      h: Hyp.t,
+      m: Map.t,
+    )
+    : (CoCtx.t, Hyp.t, Map.t) => {
+  /* A misplaced pattern can carry an annotation. Keep its spelling for
+     the editor and its resolved type in the elaboration. */
+  let (co_ctx, elab, m) =
+    switch (h.term) {
+    | Invalid(_)
+    | EmptyHole
+    | Var(_) => (CoCtx.empty, h, m)
+    | MultiHole(tms) =>
+      let (co_ctxs, tms_elab, m) =
+        multi(
+          ~only_type,
+          ~ctx,
+          ~ancestors=[Hyp.rep_id(h), ...ancestors],
+          ~probe_ids,
+          m,
+          tms,
+        );
+      (
+        CoCtx.union(co_ctxs),
+        {
+          ...h,
+          term: MultiHole(tms_elab),
+        },
+        m,
+      );
+    };
+  let info =
+    Info.InfoHyp({
+      id: Hyp.rep_id(h),
+      user_term: h,
+      cls: Hyp(Hyp.cls_of_term(h.term)),
+      ctx,
+      ancestors,
+    });
+  (co_ctx, elab, add_info(IdTagged.ids(h), info, m));
 };
 
 /* Only a rule knows that what it goes to is applied, or written at a type. */
@@ -9634,20 +9429,7 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
   /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
      Ensure they all resolve to the same info entry for cursor features. */
   let m_ref = ref(m);
-  let may_quote = ref(Typ.has_proof(ana));
   Exp.each_tag(
-    /* A theorem or proof object can give another expression a proof
-       type without writing one, as in proof_object x end :: []. */
-    ~on_statement=_ => may_quote := true,
-    ~on_typ=
-      ty =>
-        switch (Typ.term_of(ty)) {
-        | ProofOf(_) => may_quote := true
-        /* A whole item hole closes over the values a filling can quote. */
-        | Sig(Open(items)) when List.exists(items, ~f=Sig.is_hole) =>
-          may_quote := true
-        | _ => ()
-        },
     ({ ids, _ }) =>
       switch (ids) {
       | []
@@ -9660,86 +9442,13 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
       },
     e,
   );
-  let binding = (id, x) => {
-    open OptUtil.Syntax;
-    let* info = Map.lookup_exp(id, m_ref^);
-    let+ v = Ctx.lookup_var(info.ctx, x);
-    v.id;
-  };
-  let (changed, elab) =
-    may_quote^ ? Exp.protect_quoted(~binding, elab) : ([], elab);
-  if (may_quote^) {
-    /* A type alias can bring a quotation to an expression with no
-       written use of its inputs. A whole signature hole quotes every
-       value a filling can mention. Count these for reuse, leaving the
-       written uses (in particular, the probes' captures) alone. */
-    let renamed = CoCtx.of_bindings(changed);
-    let inputs = ref(String.Set.empty);
-    let dependencies = () =>
-      List.map(Set.to_list(inputs^), ~f=x => (x, [])) @ renamed;
-    let f_typ = (_, ty) => {
-      if (Typ.has_proof(ty)) {
-        TypWalk.each(
-          ty =>
-            switch (Typ.term_of(ty)) {
-            | ProofOf(e) =>
-              List.iter(Exp.free_vars(e), ~f=x =>
-                inputs := Set.add(inputs^, x)
-              )
-            | _ => ()
-            },
-          ty,
-        );
-      };
-      ty;
-    };
-    let f_pat = (continue, p) =>
-      continue(Exp.map_constructor_pat_typ(f_typ(Fn.id), p));
-    let rec record = (continue, e: Exp.t) => {
-      let outer = inputs^;
-      inputs := String.Set.empty;
-      switch (e.term) {
-      | Module(items) =>
-        /* Each remaining module reads those of its first item and
-           of the suffix after it, exactly as in record_suffixes. */
-        List.iter(
-          List.rev(items),
-          ~f=item => {
-            ignore(Mod.map_term(~f_exp=record, ~f_pat, ~f_typ, item));
-            switch (dependencies(), Map.lookup(Mod.rep_id(item), m_ref^)) {
-            | ([_, ..._] as more, Some(InfoMod(info))) =>
-              let co_ctx = CoCtx.union([info.co_ctx, more]);
-              m_ref :=
-                add_info(
-                  IdTagged.ids(info.user_term),
-                  InfoMod({
-                    ...info,
-                    co_ctx,
-                  }),
-                  m_ref^,
-                );
-            | _ => ()
-            };
-          },
-        )
-      | _ => ignore(continue(Exp.map_constructor_typ(f_typ(Fn.id), e)))
-      };
-      switch (dependencies()) {
-      | [] => ()
-      | co_ctx => m_ref := record_program(~co_ctx, Exp.value_path(e), m_ref^)
-      };
-      inputs := Set.union(outer, inputs^);
-      e;
-    };
-    ignore(Exp.map_term(~f_exp=record, ~f_pat, ~f_typ, elab));
-  };
   (m_ref^, elab);
 };
 
 /* Polymorphic compare and hash take 0.0 and -0.0 as equal, so a key holding
    a zero float literal (in `ana`, `ctx` or `e`) must also be told apart by
    `FloatLitBits.of_key`, the bits of every float literal: else an
-   id-preserving edit 0.0 -> -0.0 (in the program, or in a proof type or
+   id-preserving edit 0.0 -> -0.0 (in the program, or in a hole or
    context binding) would hit the cache and return the old elaboration.
 
    `of_key` walks the whole key, builtins ctx included, so running it on

@@ -31,6 +31,7 @@ let types_of = (map: Statics.Map.t, exp: string): list(string) =>
     | InfoTPat(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | InfoDrv(_)

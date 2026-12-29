@@ -24,7 +24,6 @@ type cls =
   | Var
   | Let
   | Theorem
-  | ProofObject
   | Forall
   | FixF
   | TyAlias
@@ -136,7 +135,6 @@ let rec split_wrappers = (e: t): (t, t => t) => {
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -186,7 +184,6 @@ let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   | Var(_) => Var
   | Let(_) => Let
   | Theorem(_) => Theorem
-  | ProofObject(_) => ProofObject
   | Forall(_) => Forall
   | FixF(_) => FixF
   | TyAlias(_) => TyAlias
@@ -248,7 +245,6 @@ let show_cls: cls => string =
   | Var => "Variable reference"
   | Let => "Let expression"
   | Theorem => "Theorem expression"
-  | ProofObject => "Proof placeholder"
   | Forall => "Forall expression"
   | FixF => "Fixpoint operator"
   | TyAlias => "Type Alias definition"
@@ -305,7 +301,6 @@ let info_ids = (e: t): list(Id.t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -355,7 +350,6 @@ let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -405,7 +399,6 @@ let rec is_fun = (e: t) => {
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -459,7 +452,6 @@ let module_items = (e: t): option(list(Mod.t)) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -513,7 +505,6 @@ let rec is_tuple_of_functions = (e: t) =>
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -562,7 +553,6 @@ let rec ctr_name = (e: t): option(Constructor.t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -656,7 +646,6 @@ let rec get_num_of_functions = (e: t) =>
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | Filter(_)
     | TyAlias(_)
@@ -697,7 +686,6 @@ let (replace_all_ids, replace_all_ids_typ) = {
     {
       ...IdTagged.IdTag.mk_internal(MPat.renamed_ids(tag.ids, id)),
       lexeme: tag.lexeme,
-      quoted: tag.quoted,
       checked: tag.checked,
       called: tag.called,
     };
@@ -747,6 +735,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ~f_sig=fresh_item,
         ~f_mpat=f,
         ~f_label=f,
+        ~f_hyp=f,
         ~f_eq=fresh,
         e,
       ),
@@ -761,6 +750,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ~f_sig=f,
         ~f_mpat=f,
         ~f_label=f,
+        ~f_hyp=f,
         ~f_eq=fresh,
         ty,
       ),
@@ -795,7 +785,6 @@ let rec value_path = (e: t): list(t) => [
      | Var(_)
      | Let(_)
      | Theorem(_)
-     | ProofObject(_)
      | Forall(_)
      | TyAlias(_)
      | Use(_)
@@ -859,7 +848,6 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | TyAlias(_)
   | Use(_)
@@ -946,7 +934,6 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | Use(_)
@@ -1010,7 +997,7 @@ let map_constructor_pat_typ = (f: Typ.t => Typ.t, pat: Pat.t): Pat.t =>
  *
  * Binding structure follows the statics: a `let`'s binder scopes over its
  * body only (a recursive definition is elaborated to a `FixF`, which binds
- * the name itself), and a theorem's name scopes over its body. As in the
+ * the name itself), and a theorem's name binds no variable. As in the
  * statics, `Closure(env, body)` and `FixF(p, body, Some(env))` look only at
  * the body: expanding `env` would inline the whole environment.
  *
@@ -1018,8 +1005,7 @@ let map_constructor_pat_typ = (f: Typ.t => Typ.t, pat: Pat.t): Pat.t =>
  * which also walks expressions nested inside patterns (`Asc`) under the
  * enclosing scope. An item of a module binds over the items after it, but
  * for an evaluated one, whose value is already put into them. */
-let free_vars_with =
-    (~include_builtins: bool, ~visit=(_, _, _) => (), e: t): list(Var.t) => {
+let free_vars = (e: t): list(Var.t) => {
   let found = ref([]);
   let find = (bound, x) =>
     if (!List.exists(bound, ~f=(b: Binding.t) => String.equal(b.name, x))) {
@@ -1028,18 +1014,11 @@ let free_vars_with =
   let rec f_exp = (bound: Binding.s, cont, e: t): t => {
     let under = (bound', es) => List.iter(~f=go(bound'), es);
     switch (e |> term_of) {
-    | Var(x) =>
-      visit(bound, e, x);
-      find(bound, x);
+    | Var(x) => find(bound, x)
     /* A derivation term reads the names that it quotes. */
     | DrvQuote(drv, _) =>
       List.iter(DrvTermBase.Any.quoted_names(drv), ~f=find(bound))
-    | BuiltinFun(x) =>
-      if (include_builtins) {
-        find(bound, x);
-      }
-    | Constructor(_, Some(Some(ty))) when Typ.has_proof(ty) =>
-      go_typ(bound, ty)
+    | BuiltinFun(_) => ()
     | Fun(p, body, t, _) =>
       Option.iter(~f=go_typ(bound), t);
       go_pat(bound, p);
@@ -1057,10 +1036,7 @@ let free_vars_with =
       go_pat(bound, p);
       go(bound, def);
       under(Pat.bindings(p) @ bound, [body]);
-    | Theorem(p, stmt, body) =>
-      go_pat(bound, p);
-      go(bound, stmt);
-      under(Pat.bindings(p) @ bound, [body]);
+    | Theorem(_, stmt, body) => under(bound, [stmt, body])
     | Forall(p, body) =>
       go_pat(bound, p);
       under(Pat.bindings(p) @ bound, [body]);
@@ -1083,7 +1059,6 @@ let free_vars_with =
           ignore(
             TermBase.Mod.map_term(
               ~f_exp=f_exp(bound),
-              ~f_pat=f_pat(bound),
               ~f_typ=f_typ(bound),
               item,
             ),
@@ -1121,7 +1096,6 @@ let free_vars_with =
     | LabelLit(_)
     | Dot(_)
     | LivelitName(_)
-    | ProofObject(_)
     | TyAlias(_)
     | Use(_)
     | Ap(_)
@@ -1145,23 +1119,8 @@ let free_vars_with =
   }
   and go = (bound, e) =>
     ignore(map_term(~f_exp=f_exp(bound), ~f_typ=f_typ(bound), e))
-  and f_pat = (bound, cont, p: Pat.t) => {
-    switch (p.term) {
-    | Constructor(_, Some(Some(ty))) when Typ.has_proof(ty) =>
-      go_typ(bound, ty)
-    | _ => ()
-    };
-    cont(p);
-  }
   and go_pat = (bound, p) =>
-    ignore(
-      Pat.map_term(
-        ~f_exp=f_exp(bound),
-        ~f_pat=f_pat(bound),
-        ~f_typ=f_typ(bound),
-        p,
-      ),
-    )
+    ignore(Pat.map_term(~f_exp=f_exp(bound), ~f_typ=f_typ(bound), p))
   and go_typ = (bound, t) => ignore(f_typ(bound, Fn.id, t))
   and f_typ = (bound, _, t) =>
     Typ.map_values(
@@ -1191,164 +1150,9 @@ let free_vars_with =
   List.dedup_and_sort(~compare=String.compare, found^);
 };
 
-let free_vars = e => free_vars_with(~include_builtins=false, e);
-
-/* A type alias can put a quoted value under another binder of the
-   same name. Its occurrence still identifies the original binder.
-   Before evaluation switches to ordinary substitution, give that
-   binder and all its uses a name that is free of the intervening ones. */
-let protect_quoted = (~binding, e: t) => {
-  let source = (e: t, x) =>
-    switch (e.annotation.quoted) {
-    | Some(FreeName(n) | HoleInput(n, _)) =>
-      switch (TyVar.site(n)) {
-      | Some(Binder(id)) => Some(id)
-      | _ => None
-      }
-    /* A type stored on a constructor has temporary occurrences, but
-       the quotation still knows which second name it used. */
-    | Some(ModulePath(id, _)) => Some(id)
-    | None => binding(rep_id(e), x)
-    };
-  let captured = ref([]);
-  let visit = (bound: Binding.s, e: t, x) =>
-    if (Option.is_some(e.annotation.quoted)) {
-      switch (source(e, x)) {
-      | Some(site) =>
-        let same = (b: Binding.t) => String.equal(x, b.name);
-        switch (List.find(bound, ~f=same)) {
-        | Some({ id, _ }) when !Id.equal(site, id) =>
-          if (List.exists(bound, ~f=b => Id.equal(b.id, site))) {
-            captured := [(site, x), ...captured^];
-          } else {
-            /* A quotation may already have lost its binding, as
-               when it names a sibling in a signature (ProofEscapes).
-               That binder cannot be renamed here. Keep substitution
-               from supplying any unrelated value of the same name. */
-            List.iter(bound, ~f=b =>
-              if (same(b) && !Id.equal(b.id, Id.invalid)) {
-                captured := [(b.id, x), ...captured^];
-              }
-            );
-          }
-        | _ => ()
-        };
-      | None => ()
-      };
-    };
-  let free = free_vars_with(~include_builtins=true, ~visit, e);
-  if (List.is_empty(captured^)) {
-    ([], e);
-  } else {
-    let avoid = ref(String.Set.of_list(free));
-    let f_pat = (continue, p: Pat.t) =>
-      switch (p.term) {
-      | Var(x) =>
-        avoid := Set.add(avoid^, x);
-        p;
-      | _ => continue(p)
-      };
-    /* Both passes must see every quotation found by free_vars_with,
-       including those in a constructor's type evidence. */
-    let walk = (~f_exp=(cont, e) => cont(e), ~f_pat, ~f_mod=?, e) => {
-      let f_typ =
-        TypWalk.once_in_term((continue, ty) =>
-          Typ.has_proof(ty) ? continue(ty) : ty
-        );
-      let rec stored = ty =>
-        Typ.map_term(~f_typ, ~f_exp=exp, ~f_pat=pat, ~f_mod?, ty)
-      and exp = (cont, e) => f_exp(cont, map_constructor_typ(stored, e))
-      and pat = (cont, p) =>
-        f_pat(cont, map_constructor_pat_typ(stored, p));
-      map_term(~f_exp=exp, ~f_pat=pat, ~f_mod?, ~f_typ, e);
-    };
-    ignore(walk(~f_pat, e));
-    let rec fresh = x => Set.mem(avoid^, x) ? fresh(Var.next_name(x)) : x;
-    let changed = ref([]);
-    let names =
-      List.fold(captured^, ~init=Id.Map.empty, ~f=(names, (id, x)) =>
-        if (Id.Map.mem(names, id)) {
-          names;
-        } else {
-          let name = fresh(x);
-          avoid := Set.add(avoid^, name);
-          changed :=
-            [
-              {
-                Binding.id,
-                name,
-              },
-              {
-                Binding.id,
-                name: x,
-              },
-              ...changed^,
-            ];
-          Id.Map.set(names, ~key=id, ~data=name);
-        }
-      );
-    let f_exp = (continue, e: t) =>
-      switch (e.term) {
-      | Var(x) =>
-        let rename = Option.bind(source(e, x), ~f=Id.Map.find(names));
-        Option.value_map(rename, ~default=e, ~f=y =>
-          {
-            ...e,
-            term: Var(y),
-          }
-        );
-      | _ => continue(e)
-      };
-    let f_pat = (continue, p: Pat.t) =>
-      switch (p.term) {
-      | Var(_) =>
-        Option.value_map(Id.Map.find(names, Pat.rep_id(p)), ~default=p, ~f=y =>
-          {
-            ...p,
-            term: Var(y),
-          }
-        )
-      | _ => continue(p)
-      };
-    /* A module exports the original labels, as for substitution. */
-    let f_mod = (continue, m: Mod.t) => {
-      let changed: Mod.t = continue(m);
-      switch (changed.term) {
-      | ModLet(p, def)
-      | ModRenamed(_, p, def) =>
-        let labels =
-          List.map2_exn(
-            Mod.bound_names(m),
-            Mod.bound_names(changed),
-            ~f=(x, y) => {
-              let label = Mod.label(m, x);
-              Option.some_if(!String.equal(y, label), (y, label));
-            },
-          )
-          |> List.filter_opt;
-        List.is_empty(labels)
-          ? changed
-          : {
-            ...changed,
-            term: ModRenamed(labels, p, def),
-          };
-      | _ => changed
-      };
-    };
-    (changed^, walk(~f_exp, ~f_pat, ~f_mod, e));
-  };
-};
-
 /* Written out by form, as map_term leaves out a constructor's type, a closure's
    environment and a derivation's terms. */
-let each_tag =
-    (
-      ~on_typ=_ => (),
-      ~on_statement=_ => (),
-      note: IdTagged.IdTag.t => unit,
-      e: t,
-    )
-    : unit => {
+let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
   let f
       :
           'a.
@@ -1360,11 +1164,7 @@ let each_tag =
     continue(node);
   };
   /* A sum's constructors are walked as types of their own tags. */
-  let f_typ =
-    TypWalk.once((continue, ty) => {
-      on_typ(ty);
-      f(continue, ty);
-    });
+  let f_typ = TypWalk.once(f);
   /* The `=` of a labeled entry, which is no node. */
   let f_eq = tag => {
     note(tag);
@@ -1376,8 +1176,6 @@ let each_tag =
     | Constructor(_, Some(Some(ty))) => typ(ty)
     | Closure(env, _) => Environment.fold(((_, e), ()) => exp(e), (), env)
     | DrvQuote(d, _) => drv(d)
-    | Theorem(_, statement, _)
-    | ProofObject(statement) => on_statement(statement)
     | Constructor(_, None | Some(None))
     | Invalid(_)
     | EmptyHole
@@ -1395,6 +1193,7 @@ let each_tag =
     | Dot(_)
     | Var(_)
     | Let(_)
+    | Theorem(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -1455,6 +1254,7 @@ let each_tag =
     | Rul(_)
     | Mod(_)
     | Sig(_)
+    | Hyp(_)
     | MPat(_)
     | Label(_)
     | Any () => ()
@@ -1472,6 +1272,7 @@ let each_tag =
         ~f_mod=f,
         ~f_sig=f,
         ~f_mpat=f,
+        ~f_hyp=f,
         ~f_label=f,
         ~f_eq,
         ~f_any,
@@ -1489,6 +1290,7 @@ let each_tag =
         ~f_mod=f,
         ~f_sig=f,
         ~f_mpat=f,
+        ~f_hyp=f,
         ~f_label=f,
         ~f_eq,
         ~f_any,

@@ -8,6 +8,7 @@ let programs = [|
   "^^fold(tu) + 25",
   "^^fold(t)&&uv",
   "f(abc, \"st\")",
+  "x #abc# + #a #3#b\ny",
   "let y = ^^fold(ab) in\n(y, 12)",
   "fun xy -> [xy, 10]",
 |];
@@ -30,7 +31,7 @@ let print = Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
 let text = z => print(Zipper.zip(z));
 
 /* Splice the unselected characters into the original text. A partially
-   selected string or comment keeps its enclosing delimiters. */
+   selected string or quoted label keeps its enclosing delimiters. */
 let without_selection = (z: Zipper.t) => {
   let (left, right) = Zipper.char_selection_offsets(z);
   let content = z.selection.content;
@@ -40,8 +41,7 @@ let without_selection = (z: Zipper.t) => {
     switch (token, offset) {
     | (Some(tok), Some(i)) =>
       let chars = keep(Token.split_nth(tok, i + 1));
-      Token.is_string_or_comment(tok)
-        ? close(chars, Token.delims(tok)) : chars;
+      Token.is_quoted(tok) ? close(chars, Token.delims(tok)) : chars;
     | _ => ""
     };
   };

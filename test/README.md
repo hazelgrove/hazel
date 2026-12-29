@@ -30,8 +30,9 @@ The specialized generators keep inputs or relationships that these laws need.
   fit or fail them, using `Test_Statics_TypeEquality`.
 - `Test_Stepper_TypeNames` forces type variables and aliases to compete
   for the names `a` and `b`. `TypeScopes` tracks what a type name refers to,
-  including in propositions. `Test_Statics_AlphaRenaming` draws paired
-  renamings and free type names at risk of capture.
+  including in theorem statements and type holes. `Test_Statics_AlphaRenaming`
+  draws paired renamings of values, types and facts. `Test_ProofCtx` checks
+  which facts and variables survive shadowing inside functions and modules.
 - `Test_Statics_Let` draws recursive groups and partly annotated labeled
   programs, including ill-typed ones, to compare passes of the checker.
   `Test_Statics_FunctionSugar` pairs each definition with its desugaring.
@@ -466,6 +467,6 @@ expression on its own, in its recorded context, without an expected type.
 It includes modules and signatures. With the numeric mode switched off,
 the elaborated operators and literals keep their kinds. The law compares
 normalized types up to aliases and recursive unfolding. It counts programs
-in which an open tuple hole closed, an implicit type function supplied
-binders, or an embedded proposition had to be erased. See
+in which an open tuple hole closed or an implicit type function supplied
+binders. See
 `Test_Statics_Properties.differing_subs` for those comparisons.

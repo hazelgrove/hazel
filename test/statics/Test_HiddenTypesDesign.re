@@ -634,6 +634,14 @@ module M : S = { type T = Int; let x = 1 } in M.x|},
         }),
       ),
       row(
+        "a parameter bound inside the equation",
+        "let ok = typfun a -> let m = { type T = poly a -> a -> Bool } in m == m in ok@<Int>",
+        Gives({
+          ty: "Bool",
+          value: "true",
+        }),
+      ),
+      row(
         "a signature in a manifest type has no representation to compare",
         "module M = { type S = { type T; let x : T }; let n = 1 } in M == M",
         Gives({

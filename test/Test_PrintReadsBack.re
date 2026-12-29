@@ -54,6 +54,7 @@ module OfForms = {
     | Pat
     | Typ
     | TPat => Written.atoms(sort)
+    | Hyp => [|"t", "lemma", "?"|]
     | MPat => [|"M", "m", "?"|]
     | Label => [|"a", "`a b`", "`end`", "_", "?"|]
     | Drv(Typ) => [|"Num", "Bool", "Unit", "a", "$t", "?"|]
@@ -147,6 +148,7 @@ module OfForms = {
     switch (sort) {
     /* These have no parentheses. */
     | Label
+    | Hyp
     | MPat
     | Drv(TPat) => atom(sort)
     | Exp
@@ -301,12 +303,42 @@ let place_tests = {
       )
     );
   [
+    Alcotest.test_case(
+      "parameters precede a result annotation",
+      `Quick,
+      () => {
+        module G = IdTagged.FreshGrammar;
+        let mp = G.MPat.asc(G.MPat.var("M"), G.Typ.var("A"));
+        List.iter(
+          [
+            MPat.fresh(Arguments(mp, G.Pat.var("x"))),
+            MPat.fresh(TypeParams(mp, G.TPat.var("a"))),
+          ],
+          ~f=head => {
+            let e = G.Exp.module_exp(head, G.Exp.int(1), G.Exp.int(2));
+            Alcotest.(
+              check(
+                bool,
+                "misplaced parameter",
+                false,
+                ReadBack.is_in_place(e),
+              )
+            );
+          },
+        );
+      },
+    ),
     test(
       true,
       "every piece is where it belongs",
       [
         "?",
         "fun ? -> (? : ?)",
+        "theorem ? = true in 1",
+        "theorem x = true in x",
+        "module M@<a>(x):A = x in x",
+        "module M:A(x) = x in x",
+        "module M:A@<a> = x in x",
         "(? = 1, _ = 2)",
         "{ let ? = ?; module ? = 1 }",
         "of_alfa_exp fun x -> _ end",
@@ -334,6 +366,7 @@ let place_tests = {
           "1 +\n" ++ mark,
           "1 :\n" ++ mark,
           "type\n" ++ mark ++ " = Int in 1",
+          "theorem\n" ++ mark ++ " = true in 1",
           "module\n" ++ mark ++ " = 1 in 1",
           "(\n" ++ mark ++ "=1)",
           "x.\n" ++ mark,
@@ -361,6 +394,7 @@ let place_tests = {
         "let = 1 in 2",
         "1 : (Int -> )",
         "type = Int in 1",
+        "theorem = true in 1",
         "{ }",
         "1 : { }",
         "{ module = 1 }",
@@ -379,6 +413,7 @@ let place_tests = {
         "1 : (Int == Bool)",
         "1 : (Int, let y = 1 in 1)",
         "type Int Int = Int in 1",
+        "theorem (x, y) = true in x",
         "module M N = 1 in 1",
         "{ let a = 1 2 }",
         "1 : { let x : Int Int }",

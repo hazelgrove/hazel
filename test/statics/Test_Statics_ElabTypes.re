@@ -14,7 +14,7 @@
    NOT LOOKED AT in the default (Exact) mode: what a builtin gives that has
    statics of its own (labels of tuples), names and
    constructors that are free, terms that did not parse, livelits,
-   theorems and proofs, a partial application that a labeled argument is still to
+   universal quantification, a partial application that a labeled argument is still to
    come for. */
 
 open Language;
@@ -223,6 +223,7 @@ let builtins: Lazy.t(list((Var.t, found))) =
           ))
         | ConstructorEntry(_)
         | TVarEntry(_)
+        | TheoremEntry(_)
         | LivelitEntry(_) => None,
     )
   );
@@ -375,65 +376,6 @@ type stage =
   | Elaboration(Statics.Map.t)
   | Residual(bool); /* whether the program was complete */
 
-/* The result of a binder cannot claim a proposition about a value it
-   no longer binds. Read the names on the elaborated quotation itself,
-   independently of the source marks and the checker's contexts. */
-let outside = (e: Exp.t, t: Typ.t) => {
-  let bindings = () =>
-    switch (e.term) {
-    | Let(p, _, _)
-    | Theorem(p, _, _)
-    | Fun(p, _, _, _)
-    | FixF(p, _, _) => Pat.bindings(p)
-    | Match(_, cases) =>
-      List.concat_map(cases, ~f=((p, _)) => Pat.bindings(p))
-    | Module(items) =>
-      List.filter_map(items, ~f=Mod.binder)
-      |> List.concat_map(~f=Pat.bindings)
-    | _ => []
-    };
-  switch (Typ.has_proof(t) ? bindings() : []) {
-  | [] => t
-  | bound =>
-    let escapes = e => {
-      let found = ref(false);
-      let f_exp = (continue, e: Exp.t) => {
-        switch (e.term, e.annotation.quoted) {
-        | (Var(_), Some(FreeName(name))) =>
-          switch (TyVar.site(name)) {
-          | Some(Binder(id)) =>
-            if (List.exists(bound, ~f=(b: Binding.t) => Id.equal(b.id, id))) {
-              found := true;
-            }
-          | _ => ()
-          }
-        | (Var(_), Some(ModulePath(_, path))) =>
-          /* A spelling can disappear while its owner is still bound. */
-          switch (Option.bind(Typ.long_path_root(path), ~f=TyVar.site)) {
-          | Some(Binder(id)) =>
-            if (List.exists(bound, ~f=(b: Binding.t) => Id.equal(b.id, id))) {
-              found := true;
-            }
-          | _ => ()
-          }
-        | _ => ()
-        };
-        continue(e);
-      };
-      ignore(Exp.map_term(~f_exp, e));
-      found^;
-    };
-    let f_typ =
-      TypWalk.once((continue, ty) =>
-        switch (Typ.term_of(ty)) {
-        | ProofOf(e) => escapes(e) ? unknown : ty
-        | _ => Typ.has_proof(ty) ? continue(ty) : ty
-        }
-      );
-    Typ.map_term(~f_typ, t);
-  };
-};
-
 /* [at] is told of each node and its type. For progress and preservation
    read both the elaboration and residual terms. A failed elimination of a value
    of unknown type gives `?`, as does a free variable. When a cast to
@@ -456,18 +398,6 @@ let rec type_of =
     | Elaboration(_) => false
     };
   let go = type_of(~at, env);
-  /* A theorem quotes the statement, as a proof object does. Check
-     its elaboration at the source. After substitution the quotation
-     is data, and still supplies the proposition of the proof type. */
-  let proof = statement => {
-    switch (stage) {
-    | Elaboration(info) =>
-      ignore(go(Test_Statics_Prelude.checked_statement(info, statement)))
-    | Exact
-    | Residual(_) => ()
-    };
-    Some(ProofOf(statement) |> temp);
-  };
   /* At elaboration, every argument must supply the input type. A step
      can reveal two *incompatible* types on either side of an application
      checked at ?. For example, ((let z=1 in fun x:Bool -> x):?)(3).
@@ -563,17 +493,15 @@ let rec type_of =
     | Deferral(_) => indet
     | LabelLit(name) => gradual ? Some(Label(name) |> temp) : None
     | LivelitName(_)
-    | Theorem(_)
-    | ProofObject(_)
     | Forall(_) when !gradual => None
     | LivelitName(name) =>
       switch (Ctx.lookup_livelit(Builtins.ctx_init(None), name)) {
       | None => indet
       | Some(lit) => Some(lit.expansion_t)
       }
-    | Theorem(p, statement, body) =>
-      type_of(~at, bound(p, proof(statement)) @ env, body)
-    | ProofObject(statement) => proof(statement)
+    | Theorem(_, statement, body) =>
+      ignore(go(statement));
+      go(body);
     | Forall(p, body) =>
       ignore(type_of(~at, bound(p, Some(unknown)) @ env, body));
       Some(Atom(Bool) |> temp);
@@ -965,7 +893,6 @@ let rec type_of =
     | Use(_)
     | ModuleExp(_) => None
     };
-  let ty = Option.map(ty, ~f=outside(e));
   /* A cast can give the whole a type even when its operand had none. */
   switch (ty) {
   | Some(t) => at(e, Type(t))
@@ -1083,11 +1010,6 @@ let differing =
               }
             )
             |> at_evaluation(info_map, ctx);
-          /* The elaboration has already closed paths in propositions. */
-          let recorded =
-            Typ.has_proof(recorded)
-              ? Typ.leave_scope(~inner=ctx, ~outer=Ctx.empty, recorded)
-              : recorded;
           if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))
               && Exp.fast_equal(e, elab_term)) {
             differences :=
@@ -1109,6 +1031,7 @@ let differing =
       | InfoTPat(_)
       | InfoMod(_)
       | InfoSig(_)
+      | InfoHyp(_)
       | InfoMPat(_)
       | Secondary(_) => (),
     info_map,
@@ -2518,19 +2441,6 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
           {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M = A; let k = A.v }) in p.M.rd(p.k)|},
           {|let p = (let f : Int -> { type T; let v : T; let rd : T -> Int } = fun _ -> { type T = Int; let v = 1; let rd(x : T) = x } in { let k = f(1).v; let f = f }) in p.f(1).rd(p.k)|},
           {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module I={ module M=A }; let k=A.v }) in p.I.M.rd(p.k)|},
-        ],
-        ~f=src =>
-        Alcotest.(check(bool))(src, true, holds(src))
-      )
-    ),
-    Alcotest.test_case(
-      "what remains of a proposition at scope exit", `Quick, () =>
-      List.iter(
-        [
-          "let x=true in {type P=proof_of x end; let n=1}",
-          "module A={let y=true} in module B=A in {type P=proof_of B.y end}",
-          "module A={type T=Bool} in {type P=proof_of (true:A.T) end}",
-          "let x=true in type P=proof_of x end in fun x -> (?:P)",
         ],
         ~f=src =>
         Alcotest.(check(bool))(src, true, holds(src))

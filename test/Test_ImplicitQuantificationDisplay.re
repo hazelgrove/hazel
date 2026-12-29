@@ -79,6 +79,7 @@ let exp_infos_of_map = (info_map: Statics.Map.t): list(Info.exp) =>
     | InfoMod(_)
     | InfoSig(_)
     | InfoLabel(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoDrv(_)
     | Secondary(_) => acc
@@ -839,6 +840,7 @@ let g : b -> a -> ? = f in g|},
                    String.equal(TyVar.written(name), "id")
                  | TVarEntry(_) => true
                  | ConstructorEntry(_)
+                 | TheoremEntry(_)
                  | LivelitEntry(_) => false
                  }
                );

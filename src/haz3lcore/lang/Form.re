@@ -229,8 +229,6 @@ let rows_of: family => list(row) =
     ]
   | Case => [mk_op_c(L, Exp, [Rul]), mk_op_c(L, Drv(Exp), [Drv(Exp)])]
   | Test => [mk_op_c(L, Exp, [Exp])]
-  | ProofOf => [mk_op_c(L, Typ, [Exp])]
-  | ProofObject => [mk_op_c(L, Exp, [Exp])]
   | HintedTest => [mk_op_c(L, Exp, [Exp, Exp])]
   | Fun => [
       mk_pre_c(L, P.fun_, Exp, [Pat]),
@@ -310,7 +308,7 @@ let rows_of: family => list(row) =
       mk_pre_c(L, P.let_, Drv(Exp), [Drv(Pat), Drv(Exp)]),
       mk_pre_c(L, P.let_, Exp, [Pat, Exp]),
     ]
-  | Theorem => [mk_pre_c(L, P.let_, Exp, [Pat, Exp])]
+  | Theorem => [mk_pre_c(L, P.let_, Exp, [Hyp, Exp])]
   | TypeAlias => [mk_pre_c(L, P.let_, Exp, [TPat, Typ])]
   | ModBody => [mk_op_c(LT, Exp, [Mod]), mk_op_c(LT, Typ, [Sig])]
   | ModLet => [mk_pre_c'(L, P.let_, Mod, [Pat], Exp)]
@@ -448,9 +446,7 @@ let is_potential_token = (t: Token.t): bool =>
     || Token.is_implicit_hole_marker(t)
     || Token.is_concave_hole_marker(t)
     || Token.is_potential_operand(t)
-    || Token.is_string(t)
-    || Token.is_comment(t)
-    || Token.is_quoted_label(t);
+    || Token.is_string_or_comment(t);
   };
 
 /* What symbols and words that touch come apart into, typed from left to right:
@@ -479,6 +475,13 @@ let tokens_of_run = (run: string): list(Token.t) =>
        }
      )
   |> List.rev;
+
+/* Text exposed by cutting a comment can contain any number of tokens.
+   Keep the same quoted texts whole as the file reader does. */
+let exposed_tokens = parts =>
+  List.concat_map(parts, ~f=part =>
+    Token.is_string_or_comment(part) ? [part] : tokens_of_run(part)
+  );
 
 /* These are tokens that have proven annoying as TyDi suggestions.
  * This category is doubly nominative in that it has proven hard
@@ -611,7 +614,7 @@ let is_ambiguous_polymorph: Token.t => bool = {
 
 let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
   fun
-  | Var => (Token.is_var, [op(Exp), op(Pat)])
+  | Var => (Token.is_var, [op(Exp), op(Pat), op(Hyp)])
   | InfixDelimiterPrefix => (
       is_infix_delimiter_op_prefix,
       infix_delimiter_prefix_molds,
@@ -628,6 +631,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
         op(MPat),
         op(Mod),
         op(Sig),
+        op(Hyp),
       ],
     )
   | ImplicitHoleMarker => (
@@ -642,6 +646,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
         op(MPat),
         op(Mod),
         op(Sig),
+        op(Hyp),
       ],
     )
   /* the concave-grout marker is an OPERATOR hole: it molds as a bin

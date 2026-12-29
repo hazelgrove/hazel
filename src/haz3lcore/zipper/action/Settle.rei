@@ -11,6 +11,7 @@
  * typing it makes (Reassociate). */
 let go:
   (
+    ~writes_hash: bool=?,
     ~was: Zipper.t,
     ~settled: Segment.t=?,
     ~d: Util.Direction.t=?,

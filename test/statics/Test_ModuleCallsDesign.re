@@ -482,6 +482,14 @@ f@<{ type T; ? }>(1).v + 1|},
         }),
       ),
       row(
+        "a module argument keeps its path after the maker leaves",
+        "type S = { type T; let x : T } in module A : { module B : S } = { module B = { type T = Int; let x = 1 } } in let make : S -> S = fun s -> { type T = Int; let x = 1 } in module N = make(A.B) in N.x",
+        Gives({
+          ty: "make(A.B).T",
+          value: "1",
+        }),
+      ),
+      row(
         "a call's type in a message",
         sets ++ "make_set@<Int>(IntOrd).empty + 1",
         Errors([
@@ -1260,8 +1268,8 @@ let tests = (
           "x : f(1).T",
           "x : f((1)).T",
           "x : f(((1))).T",
-          "x@<proof_of 1.0 >. 0.0 end>.T",
-          "x@<proof_of 1 > 0 end>.T",
+          "x@<Make@<Int>(A).T>.value >. 0.0",
+          "x@<Make@<Int>(A).T>.value > 0",
         ],
         ~f=s =>
         Alcotest.(check(bool))(

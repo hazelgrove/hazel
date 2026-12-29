@@ -592,10 +592,16 @@ let lookup = {
   (~owner=?, ms, k) =>
     switch (ms) {
     | [] => Missing
-    | [m] =>
-      Grammar.equal_member_root(key(m), k)
-        ? meaning(~owner?, Some(m)) : Missing
-    | [_, _, ..._] =>
+    /* Checking a few names directly is cheaper than hashing the
+       roots. Look in declaration order, just as the index does. */
+    | [_]
+    | [_, _]
+    | [_, _, _] =>
+      meaning(
+        ~owner?,
+        List.find(ms, ~f=m => Grammar.equal_member_root(key(m), k)),
+      )
+    | [_, _, _, _, ..._] =>
       let table = ObjectTable.find_or_add(indices, ms, () => index(ms));
       meaning(~owner?, Index.find_opt(table, k));
     };

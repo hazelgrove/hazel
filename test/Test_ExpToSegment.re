@@ -880,7 +880,6 @@ let tests = (
               "C",
               "`a b`",
               "^lit",
-              "proof_object 1 end",
               "x.a",
               "f(1)",
               "f@<A>",
@@ -1523,10 +1522,9 @@ let tests = (
         );
       },
     ),
-    /* What the settings hide in an expression is hidden also in the types that
-       hold one, wherever the type stands. */
+    /* A malformed type can hold an expression. The same print settings apply. */
     test_case(
-      "An expression in a type prints as it does alone",
+      "An expression in a type hole prints as it does alone",
       `Quick,
       () => {
         let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
@@ -1547,11 +1545,11 @@ let tests = (
             ),
           );
         let in_type = e => [
-          "type t = proof_of " ++ e ++ " end in 1",
-          "type s = { type t = proof_of " ++ e ++ " end } in 1",
-          "type s = { let x : proof_of " ++ e ++ " end } in 1",
-          "type s = { let (x : proof_of " ++ e ++ " end) } in 1",
-          "type s = { let x : { let y : proof_of " ++ e ++ " end } } in 1",
+          "type t = test " ++ e ++ " end in 1",
+          "type s = { type t = test " ++ e ++ " end } in 1",
+          "type s = { let x : test " ++ e ++ " end } in 1",
+          "type s = { let (x : test " ++ e ++ " end) } in 1",
+          "type s = { let x : { let y : test " ++ e ++ " end } } in 1",
         ];
         List.iter(
           [
@@ -3094,13 +3092,6 @@ end|}),
     roundtrip_test({|Use: simple|}, {|use Nat in 1|}),
     roundtrip_test({|Use: spaced|}, {|use Nat  in  1|}),
     roundtrip_test({|Use: compact|}, {|use Nat in 1|}),
-    /* ProofOf (proof_of ... end) - type-level */
-    roundtrip_test({|ProofOf: simple|}, {|1 : proof_of 1 end|}),
-    roundtrip_test({|ProofOf: spaced|}, {|1 : proof_of  1  end|}),
-    /* ProofObject (proof_object ... end) - expression-level */
-    roundtrip_test({|ProofObject: simple|}, {|proof_object 1 end|}),
-    roundtrip_test({|ProofObject: spaced|}, {|proof_object  1  end|}),
-    roundtrip_test({|ProofObject: with expr|}, {|proof_object 1 + 2 end|}),
     /* Theorem expressions (theorem ... = ... in) */
     roundtrip_test({|Theorem: simple|}, {|theorem x = 1 in x|}),
     roundtrip_test({|Theorem: spaced|}, {|theorem x  =  1  in  x|}),
@@ -4224,10 +4215,10 @@ let evaluated_binding_tests = (
   "ExpToSegment: Evaluated bindings",
   [
     test_case(
-      "Evaluating a proof in a binder keeps one pair of parentheses",
+      "Evaluating a test in a binder keeps one pair of parentheses",
       `Quick,
       () => {
-        let src = "typfun (proof_object x end) -> x";
+        let src = "typfun (test x end) -> x";
         check(
           string,
           "binder",
@@ -4312,23 +4303,6 @@ let hidden_fixpoint_tests = (
           let expected =
             show_ascriptions ? "let f = fun x:? -> f(x) in f" : src;
           check(string, "whole recursive definition", expected, printed);
-          let proof = Typ.fresh(ProofOf(elab));
-          check(
-            string,
-            "the type printer hides the same fixpoint in a proposition",
-            ExpToSegment.any_to_segment(
-              ~ctx=ExpToSegment.in_scope_everywhere,
-              ~settings,
-              Typ(proof),
-            )
-            |> print_seg,
-            TypToSegment.typ_to_segment(
-              ~ctx=ExpToSegment.in_scope_everywhere,
-              ~settings,
-              proof,
-            )
-            |> print_seg,
-          );
         },
       );
     },
@@ -4996,7 +4970,7 @@ let renamed_binder_tests = (
       )
     ),
     test_case(
-      "a site-named typfun around a proof_of keeps its name and round-trips",
+      "a site-named typfun around a theorem keeps its name and round-trips",
       `Quick,
       () => {
         let roundtrip_well_typed = src => {
@@ -5014,10 +4988,10 @@ let renamed_binder_tests = (
           check(list(string), printed, [], ErrorPrint.all(info_map));
         };
         roundtrip_well_typed(
-          "typfun a -> fun (p : proof_of (fun (x : a) -> true)(?) end) -> p",
+          "typfun a -> theorem t = (fun (x : a) -> true)(?) in ()",
         );
         roundtrip_well_typed(
-          "typfun a -> fun (x : a) -> typfun a -> fun (p : proof_of (fun (y : a) -> true)(?) end) -> (x, p)",
+          "typfun a -> fun (x : a) -> typfun a -> theorem t = (fun (y : a) -> true)(?) in x",
         );
       },
     ),

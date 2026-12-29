@@ -62,7 +62,7 @@
 type t = TermBase.Typ.t;
 
 /* The types [ty] is made of, those of a signature's items among them. A label
-   is no such part. A proof's annotations are inside the expression it quotes. */
+   is no such part. */
 let parts: t => list(t);
 /* A stable expression in a type. The continuation descends through
    its value positions. [in_type] handles embedded type annotations.
@@ -85,17 +85,13 @@ let find_root: (~f: TyVar.t => bool, t) => option(TyVar.t);
 let path_types: t => list(t);
 let map_path_types: (t => t, t) => t;
 
-/* The outermost type annotations in a quoted expression. */
-let annotations: TermBase.Exp.t => list(t);
-
 /* [ty] with [f] of each of its [parts]; [ty] itself if that changes none. */
 let map_parts: (t => t, t) => t;
 
 /* Whether [holds] of [ty] or of a type in it; with [in_names], or in the
-   names and arguments these were written by (IdTagged.names). With
-   [in_proofs], check the annotations in quoted expressions too. Kept for
-   good: apply it to [holds] once, and not at each use. */
-let somewhere: (~in_names: bool=?, ~in_proofs: bool=?, t => bool, t) => bool;
+   names and arguments these were written by (IdTagged.names).
+   Apply once to [holds], then reuse the returned function. */
+let somewhere: (~in_names: bool=?, t => bool, t) => bool;
 
 /* A variable, with any number of parentheses or projectors. */
 let is_name: t => bool;

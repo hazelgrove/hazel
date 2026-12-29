@@ -231,6 +231,7 @@ let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
             String.equal(TyVar.written(x), name)
           | VarEntry(_)
           | ConstructorEntry(_)
+          | TheoremEntry(_)
           | LivelitEntry(_) => false
           }
         ),
@@ -735,6 +736,7 @@ let left_out_names =
                  switch (info) {
                  | InfoExp(_)
                  | InfoPat(_)
+                 | InfoHyp(_)
                  | InfoMPat(_)
                  | InfoTyp(_)
                  | InfoSig(_)
@@ -753,6 +755,7 @@ let left_out_names =
                      String.equal(TyVar.written(name), "Gone")
                    | VarEntry(_)
                    | ConstructorEntry(_)
+                   | TheoremEntry(_)
                    | LivelitEntry(_) => false
                    }
                  )
@@ -871,6 +874,7 @@ let module_path_links =
           | VarEntry(_)
           | TVarEntry(_)
           | ConstructorEntry(_)
+          | TheoremEntry(_)
           | LivelitEntry(_) => None
           }
         );
@@ -932,6 +936,7 @@ let without_warnings = (info: Info.t): Info.t =>
   | InfoDrv(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => fail("unexpected warning")

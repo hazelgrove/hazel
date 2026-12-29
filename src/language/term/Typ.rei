@@ -34,7 +34,6 @@ type cls =
   | TypAbs
   | TypParamAp
   | TypTuple
-  | ProofOf
   | ProdProjection
   | ProdExtension
   | Sig
@@ -99,9 +98,6 @@ let is_arrow: (~under_polys: bool=?, t) => bool;
 let has_fun: t => bool;
 
 let is_sig: t => bool;
-
-/* Whether a type contains a quoted expression. */
-let has_proof: t => bool;
 
 /* Whether a signature that is not closed yet is anywhere in the type
    (TypeDecl.close). */
@@ -273,8 +269,8 @@ let names_of: t => list(IdTagged.IdTag.called);
    as (an unbound type name, or an invalid one) made an unknown that keeps
    none. Displayed, the token would read as a type of that name, which a
    bound type shown beside it may be. One that stands for an ill-kinded
-   type (ill_kinded) no longer says for which. Terms held as the user wrote
-   them (a multihole's, a proof type's) keep theirs. */
+   type (ill_kinded) no longer says for which. Terms held in a multi-hole as the user
+   wrote them keep theirs. */
 let forget_tokens: t => t;
 
 /* [ty] without the projectors (a fold, say) wrapping any part of it: a
@@ -317,8 +313,7 @@ let bind_binders:
 
 /* Bind each variable in [tp] (single, parenthesized, or multi-binder
    tuple) as an abstract type parameter. With [site] it is a binder of
-   the program (a `typfun` or type declaration parameter) or crosses a
-   quotation. A quoted annotation can refer to such a binder by site.
+   the program (a `typfun` or type declaration parameter).
    A binder local to a type (`poly`, `rec`, `abs`) can keep its written
    name unless ctx binds it, in which case it gets a renaming.
    With [skip_base] a base type's name binds nothing. */
@@ -378,15 +373,11 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
    ([bind_tpat_abstract]). A mention of a member of a signature as written
    around it is named by the site that declares the member ([Sig.declarations]);
    the member itself keeps its name, which is its label. A name ctx does not
-   bind is left as written, as is one that the expression of a ProofOf type
-   binds itself. [on_line] is first given each `let` line of a signature,
+   bind is left as written. [on_line] is first given each `let` line of a signature,
    where the ctx is in scope that it is read in: a type that the user wrote is
    resolved by ImplicitQuantification.resolve_written. Resolving a resolved
    type changes nothing. */
 let resolve_vars: (~on_line: (Ctx.t, Pat.t) => Pat.t=?, Ctx.t, t) => t;
-/* Give a proposition the same free names and module paths
-   it has in a proof type, before it leaves its checking context. */
-let resolve_vars_in_exp: (Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
 
 /* Whether a value checked at `poly tp -> body` is put under a `typfun` for it:
    each binder can be named, and the body says something. */
@@ -436,17 +427,7 @@ type in_exp = {
   f_binder: (Ctx.t, TPat.t) => Ctx.t,
   f_decl: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
 };
-let map_types_in_exp:
-  (
-    ~value: (Ctx.t, TermBase.Exp.t) => TermBase.Exp.t=?,
-    in_exp,
-    Ctx.t,
-    TermBase.Exp.t
-  ) =>
-  TermBase.Exp.t;
-
-/* A variable (including a capitalized one parsed as a constructor). */
-let value_binding: (Ctx.t, TermBase.Exp.t) => option(Ctx.var_entry);
+let map_types_in_exp: (in_exp, Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
 
 /* The written signature hides members, or supplies a transparent view
    of a value path. The latter can be needed to check its spelling. */
@@ -455,15 +436,6 @@ let value_view: (Ctx.t, t, t) => t;
 /* The type of a stable value, including the maker in an application.
    This need not itself be a module. */
 let path_value_type: (Ctx.t, t) => option(t);
-/* Extend a value path only where [select] confirms a module step. */
-let value_path:
-  (
-    ~root: TermBase.Exp.t => option(t),
-    ~select: (TermBase.Exp.t, t) => bool,
-    ~checked: (Ctx.t, t => t)=?,
-    TermBase.Exp.t
-  ) =>
-  option(t);
 
 /* The name a declaration binds, and its parameters. */
 let head_and_params: TPat.t => (TPat.t, list(TPat.t));
@@ -742,6 +714,9 @@ let signature_member: (Ctx.t, t) => t;
    [out] counts the signatures beyond the one that binds the item. */
 let map_dependencies:
   (~f: (~out: int, ~call: bool, list(string), t) => t, t) => t;
+/* A member reference free of the signatures inside this type, even
+   in the argument of a path that has yet to be applied. */
+let needs_owner: t => bool;
 let dependency: t => option(string);
 let projection_dependency:
   (~through: bool=?, option(Grammar.selection), list(Sig.member), string) =>

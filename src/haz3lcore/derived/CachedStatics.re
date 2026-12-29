@@ -251,7 +251,6 @@ let mark_dynamic_errors = (term, info_map) => {
     | LivelitName(_)
     | Var(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)

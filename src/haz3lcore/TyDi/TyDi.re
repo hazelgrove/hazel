@@ -95,6 +95,7 @@ let suggest_entry_labels = (~typed: option(string), ci: Info.t): list(t) => {
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoDrv(_)
   | InfoLabel(_)
@@ -128,6 +129,7 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
           },
       dot_labels,
     )
+  | InfoHyp(_)
   | InfoLabel(_)
   | InfoExp({ cls: Exp(LabelLit), _ })
   | InfoPat({ cls: Pat(LabelLit), _ })
@@ -228,6 +230,7 @@ let quoted_label_completion =
   | Some(
       InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
       InfoSig(_) |
+      InfoHyp(_) |
       InfoMPat(_) |
       InfoDrv(_) |
       Secondary(_),

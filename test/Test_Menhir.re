@@ -312,11 +312,33 @@ let menhir_read = (text: string): option(Exp.t) =>
   | exception (Failure(_)) => None
   };
 
-/* A field that is no name keeps its error mark inside a hole
-   (`x. <<1 ? `DivideByZero`>>`), which prints but not the mark, so a program
-   that is to read back has the field without it. */
-let unmark_fields = (e: Exp.t): Exp.t =>
+/* Draw the forms the grammar can write. The recursive AST can put
+   a parameter after a result annotation. In M:A(x) it belongs to A.
+   Keep every parameter and annotation, in the order of appliedMPat. */
+let for_printing = (e: Exp.t): Exp.t =>
   Exp.map_term(
+    ~f_mpat=
+      (continue, mp) => {
+        let mp: MPat.t = continue(mp);
+        let rec before = (head: MPat.t, attach: MPat.t => MPat.term): MPat.t =>
+          switch (head.term) {
+          | Asc(inner, t) => {
+              ...head,
+              term: Asc(before(inner, attach), t),
+            }
+          | _ => {
+              ...mp,
+              term: attach(head),
+            }
+          };
+        switch (mp.term) {
+        | Arguments(head, p) => before(head, m => Arguments(m, p))
+        | TypeParams(head, t) => before(head, m => TypeParams(m, t))
+        | _ => mp
+        };
+      },
+    /* A field that is no name keeps its error mark inside a hole.
+       The field prints without the mark. */
     ~f_label=
       (continue, l) =>
         switch (l.term) {
@@ -481,13 +503,15 @@ let printed_programs_read_back = {
     ];
   QuickAndSlow.law(
     ~quick=quick_count,
-    ~slow_cases=QCheck_Util.core_exps(rare_or(1, AST.arb_exp_full())),
-    ~count=1000,
+    /* Two of the eleven rare forms try a non-name as a field. Give
+       them more chances and keep at least 900 general draws on average. */
+    ~slow_cases=QCheck_Util.core_exps(rare_or(2, AST.arb_exp_full())),
+    ~count=1200,
     ~aims=[given_up, ...List.map(aims, ~f=snd)],
     "Printed programs read back, alike in both parsers",
     QCheck_Util.core_exps(quick_cases),
     program => {
-      let program = unmark_fields(program);
+      let program = for_printing(program);
       let printed = print_and_read(program);
       if (Option.is_none(printed.by_menhir)) {
         QuickAndSlow.reach(given_up);
@@ -588,6 +612,18 @@ let concave_marker_tests = [
   concave_marker_equivalent_test(
     "exp: chain in let body",
     "let x = 1 in x " ++ h ++ " 2 " ++ h ++ " 3",
+  ),
+  concave_marker_equivalent_test(
+    "module: annotation before a gap",
+    "module M : T " ++ h ++ " y = {} in 1",
+  ),
+  concave_marker_equivalent_test(
+    "module: annotation before two gaps",
+    "{ module M : T " ++ h ++ " () " ++ h ++ " y = {} }",
+  ),
+  concave_marker_equivalent_test(
+    "module: a parenthesized gap stays inside the type",
+    "module M : (T " ++ h ++ " U) = {} in 1",
   ),
   /* Pat (base-type keywords are constructor patterns, as in exp) */
   concave_marker_equivalent_test("pat: let", "let x " ++ h ++ " y = 1 in 2"),
@@ -1736,7 +1772,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "hint test 1 end test 2 end",
             "hint 0 + test 1 end test 2 end",
             "hint {let x = test 1 end} test 2 end",
-            "hint (0 : proof_of test 1 end end) test 2 end",
+            "hint (theorem t = test 1 end in 0) test 2 end",
             "hint (hint (test 1 end) test 2 end) test 3 end",
             /* The second `test` goes to the outer hint. */
             "hint (hint 0 test (test 1 end) end) test 2 end",
@@ -3502,6 +3538,14 @@ let shrink_and_convert_group = {
                 Undefined,
                 Var("x"),
               ),
+              ModuleExp(
+                AscMPat(
+                  VarMPat("M"),
+                  BinHoleTyp(TypVar("T"), TypVar("y")),
+                ),
+                Undefined,
+                Var("x"),
+              ),
               Module([
                 ModItemModule(EmptyHoleMPat, Var("x")),
                 ModItemModule(InvalidMPat("_"), Undefined),
@@ -3534,8 +3578,8 @@ let shrink_and_convert_group = {
           );
         },
       ),
-      /* Menhir has no `⧖` in module binders. */
-      test_case("A module binder's multi-hole does not convert", `Quick, () =>
+      /* Only a gap after an annotation has a spelling here. */
+      test_case("An empty module multi-hole does not convert", `Quick, () =>
         check_raises("raises", Failure("MultiHole not supported"), () =>
           ignore(
             mpat_of_core(MPat.fresh(MultiHole([]))): MenhirParser.AST.mpat,
@@ -4217,6 +4261,18 @@ let found_read_back = [
         ProdExtension(
           ProdExtension(VoidType, TupleType([])),
           TupleType([]),
+        ),
+      )
+    ),
+  ),
+  menhir_ast_roundtrip_test(
+    "Product projection immediately after a type argument",
+    AST.(
+      Asc(
+        Var("x"),
+        ProdProjection(
+          PathInst(TypVar("F"), TypVar("A")),
+          LabelType("x"),
         ),
       )
     ),

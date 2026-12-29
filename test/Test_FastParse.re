@@ -225,6 +225,12 @@ let reads_what_is_written =
 let tests = (
   "FastParse",
   [
+    semantic("nullary module parameter", "module M () = x in x"),
+    semantic("last module parameter is empty", "module M(X)() = x in x"),
+    semantic("nullary module item", "{ module M() = x }"),
+    semantic("nullary signature item", "x : { module M() : S }"),
+    semantic("explicit unit parameter", "module M(()) = x in x"),
+    semantic("nullary binding and call", "let f() = 1 in f()"),
     semantic("capitalized label", "x.A"),
     semantic("ascribed module item", "{ x : Int }"),
     verbatim(
@@ -671,5 +677,16 @@ let tests = (
       },
     ),
   ]
-  @ reads_what_is_written,
+  @ reads_what_is_written
+  @ QuickAndSlow.law(
+      ~quick=12,
+      ~count=100,
+      "Weave every comment verbatim, including the last, unclosed one",
+      CommentExamples.arb,
+      ((text, _)) =>
+      switch (FastParse.of_text(~root=Exp, text)) {
+      | None => QCheck.Test.fail_report("FastParse refused " ++ text)
+      | Some(seg) => String.equal(text, print_seg(seg))
+      }
+    ),
 );

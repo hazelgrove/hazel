@@ -202,7 +202,6 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     let+ hs = Option.all(List.map(ClosedSig.items(items), ~f=sig_item));
     combine(28, hs);
   | Projector(_)
-  | ProofOf(_)
   /* Not read yet: what its items refer to depends on their order. */
   | Sig(Open(_)) => None
   };

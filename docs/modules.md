@@ -45,6 +45,8 @@ An item can have any of these forms.
 An item sees the items before it. Where several bind one name the last is the
 member, and the items between them see the earlier one.
 
+In `{ let y = theorem t = true in 1 }`, the module exports `y` and the fact `t` stays local to the theorem’s body.
+
 ### Using constructors outside a module
 
 ```hazel
@@ -101,11 +103,6 @@ declares:
 - A missing member is an error at the module.
 - A hole that could still be a member, `?` or `let ? = 1`, stands in for the
   missing ones, so they are not reported.
-
-A type such as `proof_of x end` can only be used where the value `x` is in scope.
-For example, in `let x = true in { type T = proof_of x end }` the module's type
-would still mention `x` after the `let` ends. Hazel marks the `let`. The same
-rule applies to a value bound inside the module or its signature.
 
 ### Hidden types
 

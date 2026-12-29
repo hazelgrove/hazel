@@ -218,7 +218,8 @@ let label_on_right = (t: Tile.t): option(Nib.Shape.t) =>
   | (
       _,
       {
-        sort: Drv(_) | Any | Pat | Typ | TPat | Rul | Exp | Mod | Sig | MPat,
+        sort:
+          Drv(_) | Any | Pat | Typ | TPat | Rul | Exp | Mod | Sig | Hyp | MPat,
         _,
       },
     ) =>
@@ -403,8 +404,14 @@ and remold_onto = (acc: t, shape, seg: t, s: Sort.t): t =>
   | Mod => remold_mod(acc, shape, seg)
   | Sig => remold_sig(acc, shape, seg)
   | MPat => remold_mpat(acc, shape, seg)
+  | Hyp =>
+    /* A fact name is one token. Keep a larger form together inside
+       the hole, as the grammar does with a misplaced pattern. */
+    let (name, _, rest) = remold_one(Hyp, acc, shape, seg);
+    List.for_all(rest, ~f=Piece.is_secondary)
+      ? List.rev_append(rest, name) : remold_pat(acc, shape, seg);
   | Label =>
-    let (acc, _, rest) = remold_one(Label, acc, shape, seg);
+    let (acc, _, rest) = remold_one(s, acc, shape, seg);
     List.rev_append(rest, acc);
   }
 /* Remolding runs left to right, but a tuple label is only known to be one
@@ -805,8 +812,18 @@ and remold_typ_uni =
       | Some(t)
           when
             parent_sorts == [Sort.MPat, Sig]
-            && shape == Convex
-            && Tile.is_empty_tuple_shaped(t) => (
+            && Tile.is_empty_tuple_shaped(t)
+            && (
+              shape == Convex
+              || (
+                /* The marker of a missing separator is still a tile
+                   while loading. It becomes grout after this pass. */
+                switch (List.drop_while(acc, ~f=Piece.is_secondary)) {
+                | [prev, ..._] => item_hole(prev)
+                | _ => false
+                }
+              )
+            ) => (
           acc,
           Nib.Shape.concave(),
           seg,
@@ -1024,7 +1041,7 @@ and remold_exp_uni =
             remold_one(Label, [Tile(t), ...acc], shape, tl);
           remold_exp_uni(acc, shape, rest, parent_sorts);
         | (_, { shape: Convex, sort: Label })
-        | (_, { sort: Exp | TPat | Mod | Sig | MPat | Any, _ }) =>
+        | (_, { sort: Exp | TPat | Mod | Sig | Hyp | MPat | Any, _ }) =>
           remold_exp_uni(
             [Tile(t), ...acc],
             snd(Tile.shapes(t)),
@@ -1109,7 +1126,7 @@ and remold_exp = (acc: t, shape, seg: t): t =>
             remold_one(Label, [Tile(t), ...acc], shape, tl);
           remold_exp(acc, shape, rest);
         | (_, { shape: Convex, sort: Label })
-        | (_, { sort: Exp | TPat | Mod | Sig | MPat | Any, _ }) =>
+        | (_, { sort: Exp | TPat | Mod | Sig | Hyp | MPat | Any, _ }) =>
           remold_exp([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
         }
       }
@@ -1220,7 +1237,10 @@ and remold_mod = (acc: t, shape, seg: t): t =>
           remold_mod(acc, shape, rest);
         | (
             _,
-            { sort: Drv(_) | Rul | TPat | Mod | Sig | MPat | Label | Any, _ },
+            {
+              sort: Drv(_) | Rul | TPat | Mod | Sig | Hyp | MPat | Label | Any,
+              _,
+            },
           ) =>
           remold_mod([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
         }
@@ -1260,7 +1280,10 @@ and remold_sig = (acc: t, shape, seg: t): t =>
           remold_sig(acc, shape, rest);
         | (_, { shape, sort: TPat }) =>
           remold_tpat(~item=Sig, [Tile(t), ...acc], shape, tl)
-        | (_, { sort: Drv(_) | Any | Rul | Exp | Mod | Sig | Label, _ }) =>
+        | (
+            _,
+            { sort: Drv(_) | Any | Rul | Exp | Mod | Sig | Hyp | Label, _ },
+          ) =>
           remold_sig([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
         }
       }
@@ -1320,7 +1343,7 @@ and remold_mpat_uni =
             _,
             {
               sort:
-                Drv(_) | Any | Pat | TPat | Rul | Exp | Mod | Sig | MPat |
+                Drv(_) | Any | Pat | TPat | Rul | Exp | Mod | Sig | Hyp | MPat |
                 Label,
               _,
             },
@@ -1445,6 +1468,7 @@ let remold_after = (pre: t, seg: t, s: Sort.t): t => {
       | TPat
       | Mod
       | Sig
+      | Hyp
       | MPat
       | Label
       | Any => restart(i + 1, found, ps)
@@ -1687,6 +1711,7 @@ let in_item = (sort: Sort.t): Sort.t =>
   | TPat
   | Rul
   | Exp
+  | Hyp
   | MPat
   | Label => sort
   };
@@ -1835,7 +1860,7 @@ let take_in = (before: t): option((Tile.t, t)) => {
   go([], before);
 };
 
-let rescan_recording = (~joined, seg: t): t => {
+let rescan_recording = (~fresh=false, ~joined, seg: t): t => {
   let has_incomplete =
     List.exists(
       ~f=
@@ -1851,7 +1876,8 @@ let rescan_recording = (~joined, seg: t): t => {
   } else {
     /* Walk left to right with the forms that wait for a delimiter after them,
      * the innermost first: each as the last tile passed of it, with the shards
-     * that it is still missing. A token can only be one of the first form's.
+     * that it is still missing. For existing pieces only the first form
+     * can take the token. Fresh pieces follow the rule for typing.
      *
      * The shards of a form stay in label order: it waits only for those after
      * the last one passed, and none is taken before those of its own still to
@@ -1881,13 +1907,23 @@ let rescan_recording = (~joined, seg: t): t => {
      * `fun`. */
     let match_ = (waiting, t: Tile.t, tl): option(Tile.t) =>
       switch (waiting, t.shards) {
-      | ([(_, missing), ..._], [_]) =>
-        List.find(missing, ~f=shard =>
-          Poly.equal(Tile.effective_label(shard), Tile.effective_label(t))
-        )
-        |> Option.filter(~f=(shard: Tile.t) =>
-             Id.equal(shard.id, t.id) || precedes_own(shard, tl)
-           )
+      | ([(_, missing), ..._], [i]) =>
+        let matches = shard =>
+          Poly.equal(Tile.effective_label(shard), Tile.effective_label(t));
+        /* New text has no existing partners to preserve. As in
+           find_missing_shard, a closer can reach past an unfinished
+           inner form, e.g. the ] in [let x]. */
+        if (fresh
+            && Form.Expansion.is_taken(~is_next=false, Tile.token(t, i))) {
+          List.find_map(waiting, ~f=((_, shards)) =>
+            List.find(shards, ~f=matches)
+          );
+        } else {
+          List.find(missing, ~f=matches)
+          |> Option.filter(~f=(shard: Tile.t) =>
+               fresh || Id.equal(shard.id, t.id) || precedes_own(shard, tl)
+             );
+        };
       | ([], _)
       | (_, [] | [_, _, ..._]) => None
       };
@@ -1926,7 +1962,8 @@ let rescan_recording = (~joined, seg: t): t => {
   };
 };
 
-let rescan = (seg: t) => rescan_recording(~joined=(_, _) => (), seg);
+let rescan = (~fresh=?, seg: t) =>
+  rescan_recording(~fresh?, ~joined=(_, _) => (), seg);
 
 /* Where the code after the delimiter `i` of `t` is typed. `in_case` is whether
    `t` itself stands in a `case`. */
@@ -2443,7 +2480,7 @@ let settle_reading =
     }
   /* `pre` is what stands before, reversed, molded as it was. What a token opens
      depends on the sort where it stands, so on what is around it and on what is
-     before it: `proof_of` after `type t =`, `|` after `case x`. So from the
+     before it: `poly` after `type t =`, `|` after `case x`. So from the
      first change on the tokens are read again, but for the first `from`. */
   and settle_from =
       (

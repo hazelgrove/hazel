@@ -58,7 +58,6 @@ let subtree_of =
       | LivelitName(_)
       | Var(_)
       | Theorem(_)
-      | ProofObject(_)
       | Forall(_)
       | FixF(_)
       | Use(_)
@@ -93,6 +92,7 @@ let subtree_of =
     | InfoTPat(_)
     | InfoLabel(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoDrv(_)
     | Secondary(_) => raise(Failure("Current node is not an expression"))
@@ -160,6 +160,7 @@ let name_occurs_within =
     | InfoTPat(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | Secondary(_) => false

@@ -240,6 +240,20 @@ let layout =
   go([], col, cmds);
 };
 
+/* An unfinished comment forces the next token onto another line, even
+   in a group that fits flat. Keep existing breaks and the end of input. */
+let rec end_comment_line = (outputs: list(output)) =>
+  switch (outputs) {
+  | [OSpace, ...rest] => end_comment_line(rest)
+  | [OPiece(p) as hole, ...rest] when Piece.is_gap(p) => [
+      hole,
+      ...end_comment_line(rest),
+    ]
+  | [OPiece(_), ..._] => [ONewline, ...outputs]
+  | []
+  | [ONewline, ..._] => outputs
+  };
+
 /* Layout may bring two tokens together even across a hole with no
    text. Keep a space where typing would make them one token, as
    in a call with a missing argument or a number before a dot.
@@ -256,6 +270,8 @@ let output_to_segment = (~was_apart, outputs: list(output)): Segment.t => {
         [Piece.secondary(Secondary.mk_newline(Id.mk())), ...acc],
         rest,
       )
+    | [OPiece(p), ...rest] when Piece.is_unclosed_comment(p) =>
+      go(None, [p, ...acc], end_comment_line(rest))
     | [OPiece(p), ...rest] when Piece.is_gap(p) =>
       go(prev, [p, ...acc], rest)
     | [OPiece(p), ...rest] =>
@@ -602,7 +618,7 @@ let is_trailing_hole = (p: Piece.t): bool =>
 
 /* A "block form" is a compound expression whose layout naturally spans
    multiple lines: compound prefixes (let/fun/if/...) and compound operand
-   forms ending in "end" (case/end, test/end, proof_of/end, ...). We use
+   forms ending in "end" (case/end, test/end, ...). We use
    this to decide when to force a HardBreak before an expression so that
    block-like expressions always land on their own line. */
 let is_block_form = (p: Piece.t): bool =>
@@ -1184,8 +1200,8 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
     | _ => fallback()
     }
 
-  /* Other operand forms ending in "end": proof_of/end, proof_object/end.
-     Same treatment as case/end (Space after keyword, Break before end). */
+  /* Other operand forms ending in "end". Same treatment as case/end
+     (Space after keyword, Break before end). */
   | _ when Tile.ends_with_end(t) =>
     switch (triples) {
     | [(_, body_child, _)] =>

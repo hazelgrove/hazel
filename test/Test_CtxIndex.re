@@ -94,6 +94,7 @@ let entry_name: Ctx.entry => string =
   | VarEntry({ name, _ })
   | ConstructorEntry({ name, _ })
   | TVarEntry({ name, _ }) => TyVar.written(name)
+  | TheoremEntry({ name, _ })
   | LivelitEntry({ name, _ }) => name;
 
 /* Every ctx statics records for a program. */
@@ -188,6 +189,7 @@ let disagreements = (ctx: Ctx.t): list(string) => {
         | TVarEntry({ name, in_term, _ }) => [name, in_term]
         | VarEntry({ name, _ }) => [name]
         | ConstructorEntry(_)
+        | TheoremEntry(_)
         | LivelitEntry(_) => []
         }
       )
@@ -196,7 +198,8 @@ let disagreements = (ctx: Ctx.t): list(string) => {
     switch (entries) {
     | []
     | [TVarEntry(_) | VarEntry(_), ..._] => entries
-    | [ConstructorEntry(_) | LivelitEntry(_), ...rest] => type_scope(rest)
+    | [ConstructorEntry(_) | TheoremEntry(_) | LivelitEntry(_), ...rest] =>
+      type_scope(rest)
     };
   (
     phys_equal(Ctx.type_scope(ctx), type_scope(ctx.entries))
@@ -249,6 +252,19 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
     };
     oneof_weighted([
       (3, map2((x, ty) => Ctx.VarEntry(var(x, ty)), gen_name, typ)),
+      (
+        2,
+        map2(
+          (name, truth) =>
+            Ctx.TheoremEntry({
+              name,
+              id: Id.mk(),
+              prop: IdTagged.FreshGrammar.Exp.bool(truth),
+            }),
+          gen_name,
+          bool,
+        ),
+      ),
       (
         3,
         map2((c, ty) => Ctx.ConstructorEntry(var(c, ty)), gen_name, typ),

@@ -170,6 +170,7 @@ let term_is_hole = (term: Language.Any.t): bool =>
   | Pat(_)
   | Typ(_)
   | TPat(_)
+  | Hyp(_)
   | MPat(_)
   | Label(_)
   | Mod(_)
@@ -232,6 +233,7 @@ let term_is_mod_definition = (term: Language.Any.t): bool =>
   | Rul(_)
   | Drv(_)
   | Sig(_)
+  | Hyp(_)
   | MPat(_)
   | Label(_)
   | Any(_) => false

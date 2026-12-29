@@ -10,7 +10,7 @@ type term =
   | ModuleItem(list(Mod.t), Mod.t, t, list(Mod.t))
   /* Evaluating one definition of a module value. */
   | ModuleVal(list(Mod.t), t, (list(DHExp.t), list(DHExp.t)))
-  | Theorem(Pat.t, DHExp.t, t)
+  | Theorem(Hyp.t, DHExp.t, t)
   | Fun(Pat.t, t, option(Typ.t), option(Var.t))
   | FixF(Pat.t, t, option(Environment.t(Exp.t)))
   | TypAp(t, Typ.t)

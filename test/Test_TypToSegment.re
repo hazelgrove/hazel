@@ -146,13 +146,7 @@ and piece_fragments =
   switch (p) {
   | Tile(t) => tile_fragments(classes, t)
   | Grout(g) => [("?", classes(g.id))]
-  | Secondary(w) =>
-    let text =
-      switch (w.content) {
-      | Whitespace(s)
-      | Comment(s) => s
-      };
-    [(text, [])];
+  | Secondary(w) => [(Secondary.get_string(w.content), [])]
   | Projector(_) => []
   }
 and tile_fragments =
@@ -1347,6 +1341,43 @@ let tests = [
     "TypToSegment.Ids",
     count_tests
     @ [
+      test_case(
+        "Opening a module does not change the static colour",
+        `Quick,
+        () => {
+          let receiver = typ("rec R -> { module Self : R; type T = Int }");
+          let path = Typ.project(receiver, ["Self", "T"]);
+          let (_, ids) = shown_diff(~settings, ~against=path, path);
+          check(bool, "nothing dynamic", true, Id.Set.is_empty(ids));
+        },
+      ),
+      test_case(
+        "Referring to a sibling does not change the static colour",
+        `Quick,
+        () => {
+          let sig_ = ty => TypeDecl.close(Ctx.empty, typ(ty));
+          let before = sig_("{ type T = Int; type U = T }");
+          let after = sig_("{ type T = Int; type U = Bool }");
+          let changes = t => {
+            let (_, ids) = shown_diff(~settings, ~against=before, t);
+            !Id.Set.is_empty(ids);
+          };
+          check(bool, "same member", false, changes(before));
+          check(bool, "changed member", true, changes(after));
+          List.iter(
+            [
+              "{ type T; let x : T }",
+              "{ module N : { type T }; let y : N.T }",
+              "{ type T = Int; module N : { type U = T } }",
+            ],
+            ~f=text => {
+              let t = sig_(text);
+              let (_, ids) = shown_diff(~settings, ~against=t, t);
+              check(bool, text, true, Id.Set.is_empty(ids));
+            },
+          );
+        },
+      ),
       labeled_singleton_ids_emitted,
       malformed_label_test,
       labeled_singleton_sum_entry_ids_emitted,

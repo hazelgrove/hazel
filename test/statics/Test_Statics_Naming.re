@@ -498,51 +498,6 @@ let shown_tests = [
     "Int.T",
   ),
   shows(
-    "An exported proposition can be the only name for a hidden capture",
-    "module A={let x=true} in let it={type P=proof_of A.x end} in module A={} in it",
-    "{ type P = it.P }",
-  ),
-  shows(
-    "A proposition uses the name still in scope after a shadow",
-    "module A={let x=true} in let saved:proof_of A.x end=? in module B=A in module A={let x=false} in let it=saved in it",
-    "proof_of B.x end",
-  ),
-  shows(
-    "A proposition keeps the outer value by its type alias when its owner is hidden",
-    "module A={let x=true} in let saved={type P=proof_of A.x end;let y=1} in type S=proof_of A.x end in module A={} in let it=saved in it",
-    "{ type P = S; let y:Int }",
-  ),
-  shows(
-    "A proposition uses a type alias when a scalar would be captured",
-    "let x=true in let saved:proof_of x end=? in type P=proof_of x end in let x=1 in let it=saved in it",
-    "P",
-  ),
-  shows(
-    "A second name for a whole quoted prefix",
-    "module A={module I={let x=true}} in let saved:proof_of A.I.x end=? in let b=A.I in module A={} in let it=saved in it",
-    "proof_of b.x end",
-  ),
-  shows(
-    "A quoted alias can be longer than the original name",
-    "module A={let x=true} in let saved:proof_of A.x end=? in module P={module J=A} in module A={} in let it=saved in it",
-    "proof_of P.J.x end",
-  ),
-  shows(
-    "A binder in a quotation can hide one of two aliases",
-    "module A={let x=true} in let saved:proof_of let b=false in A.x end=? in module C=A in let b=A in module A={} in let it=saved in it",
-    "proof_of let b = false in C.x end",
-  ),
-  shows(
-    "A sibling type in a proposition gets its module's name",
-    "module M={type T=Bool;let x=proof_object (true:T) end} in let it=M.x in it",
-    "proof_of(true:M.T) end",
-  ),
-  shows(
-    "A local path in a proposition becomes its definition",
-    "let it=(module M={type T=Bool} in proof_object (true:M.T) end) in it",
-    "proof_of(true:Bool) end",
-  ),
-  shows(
     "A second name under a type application can leave a block",
     "module M={type F(a)={type T=a}} in let it=(module N=M in (1:N.F(Int)..T)) in it",
     "M.F(Int)..T",
@@ -2003,6 +1958,7 @@ let with_unnameable = (ctx: Ctx.t, ty: Typ.t): Ctx.t =>
             && Option.is_none(TyVar.as_written(in_term))
           | VarEntry(_)
           | ConstructorEntry(_)
+          | TheoremEntry(_)
           | LivelitEntry(_) => false
           }
         );

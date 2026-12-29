@@ -24,7 +24,6 @@ type cls =
   | Var
   | Let
   | Theorem
-  | ProofObject
   | Forall
   | FixF
   | TyAlias
@@ -106,19 +105,5 @@ let map_constructor_pat_typ: (Typ.t => Typ.t, Pat.t) => Pat.t;
 /* [note] of the tag of each node in the expression, of any sort, a label among
    them, and of the `=` of each labeled entry: all that
    Grammar.map_exp_annotation goes through, but those of a type object once, in
-   however many places it is. And of each constructor of a sum type.
-   [on_statement] sees the propositions that synthesize a proof type. */
-let each_tag:
-  (
-    ~on_typ: Typ.t => unit=?,
-    ~on_statement: t => unit=?,
-    IdTagged.IdTag.t => unit,
-    t
-  ) =>
-  unit;
-/* Before evaluation, keep a value quoted by a type referring to its
-   definition across the binders introduced by expanding that type.
-   [binding] supplies the site a variable used where it was written.
-   Return both names of each changed binder for incremental evaluation. */
-let protect_quoted:
-  (~binding: (Id.t, Var.t) => option(Id.t), t) => (Binding.s, t);
+   however many places it is. And of each constructor of a sum type. */
+let each_tag: (IdTagged.IdTag.t => unit, t) => unit;

@@ -335,25 +335,18 @@ let sugar_binds_as_fun =
     },
   );
 
-/* Giving a proof of `(let g(x) = DEF in BODY) == 1` as one of the same with
-   other names. Keep x and y in scope for both types so that the only
-   question is whether the proofs agree. */
-let proof_types_agree = (name, ~errors as expected, theirs, ours) =>
-  Alcotest.test_case(
+/* Compare the two statements after renaming a function and its parameter. */
+let same_statement = (name, ~equal, theirs, ours) =>
+  test_case(
     name,
     `Quick,
     () => {
-      let code =
-        Printf.sprintf(
-          "let x = 1 in let y = 2 in let f = fun (p : proof_of (%s) == 1 end) -> (p : proof_of (%s) == 1 end) in 0",
-          theirs,
-          ours,
-        );
-      Alcotest.check(
-        Alcotest.int,
-        "errors",
-        expected,
-        List.length(errors(statics(parse_exp(code)))),
+      let statement = e => parse_exp("theorem t = (" ++ e ++ ") == 1 in ()");
+      check(
+        Alcotest.bool,
+        name,
+        equal,
+        Equality.semantic.exp(statement(theirs), statement(ours)),
       );
     },
   );
@@ -397,15 +390,15 @@ let parity =
 let binding_tests =
   sugar_binds_as_fun
   @ [
-    proof_types_agree(
-      "a proof type may name the parameter of function sugar otherwise",
-      ~errors=0,
+    same_statement(
+      "renaming a parameter in a theorem preserves its statement",
+      ~equal=true,
       "let g(x) = x in g(1)",
       "let h(y) = y in h(1)",
     ),
-    proof_types_agree(
-      "a parameter of function sugar in a proof type is not bound in the body",
-      ~errors=1,
+    same_statement(
+      "a function parameter in a theorem is free after the definition",
+      ~equal=false,
       "let g(x) = 1 in x",
       "let g(y) = 1 in y",
     ),

@@ -1128,7 +1128,7 @@ let gen_stuck: Gen.t(string) = {
       (2, "let (" ++ x ++ ", b) = ?"),
       (1, "let (" ++ x ++ ", b) = (" ++ y ++ ", 4)"),
       (1, "let " ++ x ++ " = ? + " ++ y),
-      (3, "type " ++ ty ++ " = proof_of " ++ y ++ " == 1 end"),
+      (3, "type " ++ ty ++ " = Int"),
       (2, y),
       (1, "?"),
       (2, "module M = { " ++ inner ++ " }"),
@@ -1303,8 +1303,8 @@ let means_the_same_everywhere = (checked, { outer, declared, asked } as ds) => {
   same("in a module", (_, v) =>
     "{ " ++ as_items(declared) ++ "let r : " ++ asked ++ " = " ++ v ++ " }"
   );
-  same("in a type's expression", (_, v) =>
-    "type P = proof_of "
+  same("in a theorem", (_, v) =>
+    "theorem t = "
     ++ in_program(declared)
     ++ "(("
     ++ v
@@ -1312,7 +1312,7 @@ let means_the_same_everywhere = (checked, { outer, declared, asked } as ds) => {
     ++ asked
     ++ "), 0) == ("
     ++ v
-    ++ ", 0) end in 0"
+    ++ ", 0) in 0"
   );
   if (are_members(declared)) {
     same("in a signature", (ty, _) =>

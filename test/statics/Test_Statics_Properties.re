@@ -196,12 +196,7 @@ let without_implicit_polys = (ctx: Ctx.t, typ_ctx: Ctx.t, ty: Typ.t): Typ.t =>
    - Outer `poly` layers added by an implicit `typfun` around a term that
      does not write one (`() : (poly x -> x)`): statics records the `poly`
      wrapper's type on the term while keeping the body as `elab_term`, with
-     the wrapper's binders added to `ctx` over `typ_ctx`.
-   - `proof_of` propositions (`QCheck_Util.erase_proof_props`): `proof_of`
-     quotes the user proposition expression, which elaboration rewrites
-     (`theorem x = _ in x` records `proof_of _ end`, fresh gives
-     `proof_of ? end`). TODO(#2753): drop once proofs are separate from
-     expressions. */
+     the wrapper's binders added to `ctx` over `typ_ctx`. */
 type syn_disagreement = {
   sub: Language.Exp.t,
   parent_ty: Typ.t,
@@ -214,15 +209,6 @@ let show_syn_disagreement = ({ sub, parent_ty, fresh_ty }: syn_disagreement) =>
     QCheck_Util.show_core_exp(sub),
     QCheck_Util.show_core_typ(parent_ty),
     QCheck_Util.show_core_typ(fresh_ty),
-  );
-
-let has_proof_of =
-  TypWalk.somewhere((ty: Typ.t) =>
-    switch (ty.term) {
-    | ProofOf(_) => true
-    /* Only `proof_of` propositions are erased. */
-    | _ => false
-    }
   );
 
 let close_open_entries =
@@ -245,7 +231,6 @@ let differing_subs =
       ~on_compare=() => (),
       ~on_closed_hole=() => (),
       ~on_implicit_poly=() => (),
-      ~on_erased_proof=() => (),
       info_map: Statics.Map.t,
       exp: Language.Exp.t,
     )
@@ -278,15 +263,8 @@ let differing_subs =
             | Some({ elab_syn_ty: fresh_syn, ctx: elab_ctx, _ }) =>
               on_compare();
               let fresh_norm = Typ.normalize(elab_ctx, fresh_syn);
-              if (has_proof_of(parent_norm) || has_proof_of(fresh_norm)) {
-                on_erased_proof();
-              };
-              let parent_ty =
-                parent_norm
-                |> QCheck_Util.erase_proof_props
-                |> Typ.all_ids_temp;
-              let fresh_ty =
-                fresh_norm |> QCheck_Util.erase_proof_props |> Typ.all_ids_temp;
+              let parent_ty = Typ.all_ids_temp(parent_norm);
+              let fresh_ty = Typ.all_ids_temp(fresh_norm);
               let agrees =
                 if (Typ.equal_up_to_aliases(ctx, parent_ty, fresh_ty)) {
                   true;
@@ -323,7 +301,6 @@ let check_subexp_synthesis_agrees =
       ~on_compare=?,
       ~on_closed_hole=?,
       ~on_implicit_poly=?,
-      ~on_erased_proof=?,
       exp: Language.Exp.t,
     )
     : unit => {
@@ -338,7 +315,6 @@ let check_subexp_synthesis_agrees =
         ~on_compare?,
         ~on_closed_hole?,
         ~on_implicit_poly?,
-        ~on_erased_proof?,
         info_map,
         exp,
       )
@@ -378,24 +354,21 @@ let subexp_synthesis_laws = {
   let closed_hole =
     QuickAndSlow.aim(~maximum=75, "with an open tuple hole closed");
   let implicit_poly = QuickAndSlow.aim("with an implicit poly");
-  let erased_proof = QuickAndSlow.aim("with a proof_of erased");
   QuickAndSlow.law(
     ~quick=50,
     ~count=3000,
     ~slow_cases=QCheck_Util.arb_exp_full(),
-    ~aims=[compared, modules, closed_hole, implicit_poly, erased_proof],
+    ~aims=[compared, modules, closed_hole, implicit_poly],
     "Sub-expression synthesis agrees with a fresh run",
     QCheck_Util.arb_exp_full(~fuel=2, ()),
     exp => {
       let did_compare = ref(false);
       let did_closed_hole = ref(false);
       let did_poly = ref(false);
-      let did_proof = ref(false);
       check_subexp_synthesis_agrees(
         ~on_compare=() => did_compare := true,
         ~on_closed_hole=() => did_closed_hole := true,
         ~on_implicit_poly=() => did_poly := true,
-        ~on_erased_proof=() => did_proof := true,
         exp,
       );
       if (did_compare^) {
@@ -409,9 +382,6 @@ let subexp_synthesis_laws = {
       };
       if (did_poly^) {
         QuickAndSlow.reach(implicit_poly);
-      };
-      if (did_proof^) {
-        QuickAndSlow.reach(erased_proof);
       };
       true;
     },
@@ -495,24 +465,16 @@ let qcheck_elab_term_ids_in_user_term_disabled =
     }
   });
 
-/* Each program under two type aliases of the names it uses, an expression also
-   in a `proof_of` type, checked against a type from outside. */
-let qcheck_types_resolved = (~name, ~count) => {
-  /* Keep the quotation law's original language until expressions in
-     proofs have their own binding rules (#2753). Exercise applications
-     in type paths under binders separately, without a quotation. */
-  let program = size =>
-    QCheck_Util.core_exps(
-      MenhirParser.AST.arb_exp(
-        ~with_makers=false,
-        ~minimal_idents=true,
-        size,
-      ),
-    );
+/* Each program under two type aliases of the names it uses, another expression
+   as a theorem statement, checked against a type from outside. */
+let qcheck_types_resolved = (~name, ~count) =>
   QCheck.Test.make(
     ~name,
     ~count,
-    QCheck.pair(program(40), program(10)),
+    QCheck.pair(
+      QCheck_Util.arb_exp(~minimal_idents=true, 40),
+      QCheck_Util.arb_exp(~minimal_idents=true, 10),
+    ),
     ((exp, prop)) => {
       let alias = (name, body) =>
         Exp.fresh(
@@ -525,7 +487,7 @@ let qcheck_types_resolved = (~name, ~count) => {
       let program =
         alias(
           "x",
-          alias("A", Exp.fresh(Asc(exp, Typ.fresh(ProofOf(prop))))),
+          alias("A", Exp.fresh(Theorem(Hyp.fresh(Var("t")), prop, exp))),
         );
       switch (
         safe_statics(
@@ -543,7 +505,6 @@ let qcheck_types_resolved = (~name, ~count) => {
       };
     },
   );
-};
 
 /* The annotation is outside the expression's bindings. Neither an
    unbound maker nor a path resolved to an outer maker can acquire a
@@ -620,7 +581,6 @@ let analytic_expectation_regressions =
         "[] : (rec x -> ()..x)(_, ())",
         "[] : ?(_)",
         "theorem y = () in y",
-        "proof_object () end",
       ],
       ~f=code =>
       check_no_violations(
@@ -924,22 +884,6 @@ let tests = (
         ~count=3000,
       ),
     ),
-    Alcotest.test_case(
-      "A free value in a proposition stays free below a new pattern",
-      `Quick,
-      () =>
-      List.iter(
-        [
-          "(case ? | y => () end) : proof_of [y] end",
-          "(fun y -> ()) : proof_of y end",
-          "(let m = {let x=true} in ()) : proof_of m.x end",
-        ],
-        ~f=src => {
-          let (m, _) = StandaloneProgram.statics_and_elab(parse_exp(src));
-          Alcotest.(check(list(string)))(src, [], unresolved_types(m));
-        },
-      )
-    ),
     module_interface_preservation,
     multihole_type_exclusion,
     analytic_expectation_regressions,
@@ -1202,31 +1146,14 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
         true;
       },
     )
-  @ elaboration_laws
   @ [
-    Alcotest.test_case(
-      "Erasing a cast leaves the written signatures in its quotation alone",
-      `Quick,
-      () =>
-      List.iter(
-        [
-          "[] : proof_of () @< {}.x > end",
-          "[] : proof_of () @< {type T}.T > end",
-          "[] : proof_of (true : {type T}.T) end",
-        ],
-        ~f=src => {
-          let (m, _) = StandaloneProgram.statics_and_elab(parse_exp(src));
-          Alcotest.(check(list(string)))(src, [], unresolved_types(m));
-        },
-      )
-    ),
     /* Found at seed 101 of qcheck_types_resolved: without the mark that y is
        not bound, it looks like the inner alias. */
     Alcotest.test_case(
-      "The product check keeps the unbound name in a proof type",
+      "The product check keeps the unbound name in a theorem statement",
       `Quick,
       () => {
-        let exp = parse_exp("(type y = ? in ?) : proof_of ? : y.x end");
+        let exp = parse_exp("theorem t = ((type y = ? in ?) : y.x) in ()");
         Alcotest.(
           check(
             list(string),
@@ -1237,5 +1164,6 @@ let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0
         );
       },
     ),
-  ],
+  ]
+  @ elaboration_laws,
 );

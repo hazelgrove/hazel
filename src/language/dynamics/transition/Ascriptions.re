@@ -304,7 +304,6 @@ let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
   | BuiltinFun(_)
   | LabelLit(_)
   | DrvQuote(_)
-  | ProofObject(_)
   | DeferredAp(_) => Some([])
   /* A meta constructor stands for any term (Equality) */
   | Constructor(name, _) =>
@@ -375,7 +374,6 @@ and is_function = (d: DHExp.t): bool =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -1299,6 +1297,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let cast_part = (d: DHExp.t, t: Typ.t): DHExp.t =>
     recursive && has_type(d, t) ? d : recur(Asc(d, t) |> DHExp.fresh);
   switch (DHExp.term_of(d)) {
+  /* A fixpoint can carry the marker for synthesis on its body.
+     It requests no cast, even if substitution has already exposed a
+     module. Only a real unknown can make the module forget members. */
+  | Asc(e, { term: Unknown(SynSwitch), _ }) => Some(e)
   | Asc(e, t) =>
     /* A self-loop ascribes nothing, so the ascription is stuck. */
     let* t_unrolled = unroll(t);
@@ -1614,18 +1616,6 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           Constructor(c, Some(Some(ty))) |> rewrap;
         };
       }
-    /* Substitution can rename a binder on just one side. Use the same
-       equality of propositions as a proof type uses during checking. */
-    | (ProofObject(e1), ProofOf(_))
-        when
-          Typ.equal_up_to_aliases(
-            Ctx.empty,
-            Typ.temp(ProofOf(e1)),
-            t_unrolled,
-          ) =>
-      Some(
-        IdTagged.fast_copy(DHExp.rep_id(e), ProofObject(e1) |> DHExp.fresh),
-      )
     | (Test(_), Prod([])) => Some(e)
     // These are non-value cases we're handling to process ascriptions as early as possible
     | (BinOp(bin_op, _, _), _) =>
@@ -1732,7 +1722,6 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Test(_), _)
     | (HintedTest(_), _)
     | (Cons(_), _)
-    | (ProofObject(_), _)
     | (Constructor(_), _)
     | (Module(_), _)
     | (ModuleExp(_), _) => None

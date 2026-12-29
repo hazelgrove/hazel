@@ -155,10 +155,20 @@ let is_in_place = (e: Exp.t): bool => {
           | (Invalid(text): TPat.term) => is_no_token(text)
           | _ => false,
         ),
+      ~f_hyp=
+        ask(
+          fun
+          | (Invalid(text): Hyp.term) => is_no_token(text)
+          | _ => false,
+        ),
       ~f_mpat=
         ask(
           fun
           | (Invalid(text): MPat.term) => is_no_token(text)
+          /* The AST generator can attach a parameter to an ascribed
+             binder. In M:A(x) or M:A@<a> it belongs to the type. */
+          | Arguments({ term: Asc(_), _ }, _)
+          | TypeParams({ term: Asc(_), _ }, _) => true
           | _ => false,
         ),
       ~f_mod=
@@ -419,6 +429,12 @@ let holes_as_text = (e: Exp.t): Exp.t => {
         switch (tp.term) {
         | MultiHole(_) => TPat.fresh(Invalid(text(TPat(tp))))
         | _ => continue(tp)
+        },
+    ~f_hyp=
+      (continue, h) =>
+        switch (h.term) {
+        | MultiHole(_) => Hyp.fresh(Invalid(text(Hyp(h))))
+        | _ => continue(h)
         },
     ~f_mpat=
       (continue, mp) =>

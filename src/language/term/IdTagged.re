@@ -64,11 +64,6 @@ module IdTag = {
        tokens). Printing uses it verbatim after validating it still
        matches the term's value; None for rebuilt/internal terms. */
     lexeme: option(string),
-    /* The checked path of a free value in a proposition. It is kept
-       beside the expression, including when a cast outlives the
-       module aliases in scope here. Constructors keep their name. */
-    [@default None]
-    quoted: option(quoted),
     /* Evidence from checking module paths. No runtime test or
        representation is attached to the value itself. */
     [@default Unchecked]
@@ -81,7 +76,8 @@ module IdTag = {
   and checked =
     | Unchecked
     /* A selection's receiver was a path before substitution. A
-       constructor also needs its qualified spelling for display. */
+       constructor needs its qualified spelling for display. In a
+       type, opening a sibling can put a signature at the root. */
     | Selected
     /* An alias may still be in scope after a step that removed
        the equation with its owner. Remember that owner too. */
@@ -89,15 +85,6 @@ module IdTag = {
     /* A binding can export one or more values at types relative to
        another member, e.g. x : I.T. Stepping x to 1 loses that path. */
     | Exports(list((string, Grammar.typ_t(t))))
-  and quoted =
-    | FreeName(TyVar.t)
-    /* The binder of the spelling in the quotation, for substitution,
-       and its canonical path, for comparison across second names. */
-    | ModulePath(Id.t, Grammar.typ_t(t))
-    /* The variable a signature hole can quote. Once supplied, its
-       value is shared, like a closure's environment. It is never
-       displayed, renamed, or evaluated as part of this syntax. */
-    | HoleInput(TyVar.t, [@show.opaque] Environment.t(Grammar.exp_t(t)))
   and names =
     /* The outermost first, `U` before `T` in `type U = T`. Empty for any other
        term, and for a type that no name was given to. */
@@ -122,7 +109,6 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
-    quoted: None,
     checked: Unchecked,
     called: Names([]),
   };
@@ -134,7 +120,6 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
-    quoted: None,
     checked: Unchecked,
     called: Names([]),
   };
@@ -155,7 +140,6 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
-    quoted: None,
     checked: Unchecked,
     called: Names([]),
   };
@@ -174,7 +158,6 @@ module IdTag = {
     secondary,
     incomplete,
     lexeme,
-    quoted: None,
     checked: Unchecked,
     called: Names([]),
   };
@@ -380,7 +363,6 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
       secondary: IdTag.empty_secondary,
       incomplete: [],
       lexeme: annotation.lexeme,
-      quoted: annotation.quoted,
       checked: annotation.checked,
       called: annotation.called,
     },
@@ -414,6 +396,20 @@ let replace_temp = ({ term, annotation }: t('a)): t('a) => {
   term,
   annotation: IdTag.replace_temp(annotation),
 };
+
+let checked_selection = (x: t('a)): t('a) =>
+  if (IdTag.selected(x.annotation)) {
+    x;
+  } else {
+    incr(built);
+    {
+      ...x,
+      annotation: {
+        ...x.annotation,
+        checked: Selected,
+      },
+    };
+  };
 
 let names = (x: t('a)): IdTag.names => x.annotation.called;
 let called = (x: t('a)): list(IdTag.called) =>
