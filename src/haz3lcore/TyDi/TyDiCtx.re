@@ -226,7 +226,7 @@ let members =
   switch (Typ.normalize(scope, typ) |> Typ.term_of) {
   | Prod(ts) => List.filter_map(~f=Typ.match_tup_label, ts)
   | Sig(s) =>
-    Typ.sig_members(~self=Typ.temp(Var(name)), s)
+    Typ.sig_members(~ctx=scope, ~self=Typ.temp(Var(name)), s)
     |> List.filter_map(~f=(m: Sig.member) =>
          switch (m) {
          | Val(label, field_ty) => Some((label, field_ty))

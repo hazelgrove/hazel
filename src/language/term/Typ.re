@@ -1285,9 +1285,6 @@ let signature_selection = (kind: option(Grammar.selection), members, name) =>
   | None => Sig.has_type(members, name) ? Grammar.TypeStep : ModuleStep
   };
 
-let selected = (~owner=?, kind: Grammar.selection, members, name) =>
-  Sig.lookup(~owner?, members, Sig.root(kind, name));
-
 let member_as_written =
     (~id: option(Id.t)=?, { root, _ }: Grammar.member_ref): t => {
   let name =
@@ -1414,416 +1411,32 @@ let of_member_refs =
 /* Read each member through its owner, or on its own against the closed
    prefix. A signature names types but supplies no module value. */
 let through = self =>
-  map_member_refs(~f=({ root, _ }, _) =>
-    switch (root) {
-    | ValueRoot(name) => project(~last=ModuleStep, self, [name])
-    | TypeRoot(name) => project(self, [name])
-    }
+  map_refs_out(
+    ~after=(_, t) => t,
+    ~f=
+      (~out, { up, root }, ty) =>
+        if (out > 0) {
+          {
+            ...ty,
+            term:
+              TypeMember({
+                up: up - 1,
+                root,
+              }),
+          };
+        } else {
+          let self =
+            up == 0 || !has_member_ref(self)
+              ? self : further_in(~by=up, self);
+          switch (root) {
+          | ValueRoot(name) => project(~last=ModuleStep, self, [name])
+          | TypeRoot(name) => project(self, [name])
+          };
+        },
   );
 
 let at_args = (fn, args) =>
   List.fold(args, ~init=fn, ~f=(fn, arg) => TypParamAp(fn, arg) |> temp);
-
-/* Read the declarations once without unfolding recursive references.
-   In a family R(s) = {module I:s; let children:[R(s)]}, I can supply
-   a representation when the argument is a signature. Instantiate
-   parameters on the way to a signature, leaving back edges as binders. */
-let declarations = {
-  let seen = ObjectTable.create();
-  let rec collect =
-          (~read, ~fold, binders, args, ty: t)
-          : (list((TPat.t, t)), t, list(t)) =>
-    switch (ty.term) {
-    | Parens(body)
-    | Projector(_, body) => collect(~read, ~fold, binders, args, body)
-    | TypParamAp(fn, arg) =>
-      collect(~read, ~fold, binders, [arg, ...args], fn)
-    | TypAbs(tp, body) =>
-      switch (args) {
-      | [] => collect(~read, ~fold, binders, [], body)
-      | [arg, ...args] =>
-        let names = TPat.binders_of(tp);
-        let values = TypDeferral.slots(arg);
-        let body =
-          List.length(names) == List.length(values)
-            ? subst_many(values, names, body) : body;
-        collect(~read, ~fold, binders, args, body);
-      }
-    | Rec(tp, body) when !fold =>
-      collect(~read, ~fold, [(tp, ty), ...binders], args, body)
-    | ProdProjection(left, { term: Label(name), _ })
-    | Path(Select(left, ModuleStep, { term: Label(name), _ })) =>
-      switch (collect(~read, ~fold=false, binders, [], left)) {
-      | (binders, { term: Sig(Closed(_) as s), _ }, _) =>
-        let members = Sig.members(read(s));
-        let step =
-          switch (ty.term) {
-          | ProdProjection(_) => signature_selection(None, members, name)
-          | _ => ModuleStep
-          };
-        switch (selected(step, members, name)) {
-        | Manifest(body) => collect(~read, ~fold, binders, args, body)
-        | Abstract(_)
-        | Missing => (binders, ty, args)
-        };
-      | _ => (binders, ty, args)
-      }
-    | _ => (binders, ty, args)
-    };
-  let folded = ObjectTable.create();
-  (~read, ~fold=false, ty: t) =>
-    switch (ty.term) {
-    | TypParamAp(_) =>
-      ObjectTable.find_or_add(fold ? folded : seen, ty, () =>
-        collect(~read, ~fold, [], [], ty)
-      )
-    | _ => collect(~read, ~fold, [], [], ty)
-    };
-};
-
-/* Only value declarations can supply a module. A type definition
-   can name a signature, but cannot supply its representations. */
-let has_name = {
-  let seen = ObjectTable.create();
-  let rec check = (~read, ty) =>
-    switch (declarations(~read, ty)) {
-    | (_, { term: Sig(Closed(items)), _ }, _) =>
-      ObjectTable.find_or_add(seen, items, () =>
-        List.exists(read(Grammar.Closed(items)), ~f=item =>
-          switch (Sig.member_of_item(item)) {
-          | Some(Val(_, inner)) =>
-            switch (term_of(strip_wrappers(inner))) {
-            | Var(_)
-            | Path(_)
-            | ProdProjection(_)
-            | TypParamAp(_) => true
-            | _ => check(~read, inner)
-            }
-          | _ => false
-          }
-        )
-      )
-    | _ => false
-    };
-  check;
-};
-
-/* A recursive family can move an argument to another slot before
-   it becomes a module. In R(a,b) = {module I:a;module Next:R(b,H)}
-   I uses a, so Next uses b, and its Next reaches H. Find the least
-   set of parameters that can supply an abstract member. The set can
-   only grow, even when the calls themselves grow without bound.
-   Arguments used only in a list, a function, or a type declaration
-   cannot supply an abstract member. */
-type abstract_source =
-  | Declared
-  | From(list(TyVar.t));
-
-let has_abstract = {
-  let cache = () => (ObjectTable.create(), ObjectTable.create());
-  let seen = cache();
-  let combine = (a, b) =>
-    switch (a, b) {
-    | (From(xs), From(ys)) => From(union(xs, ys))
-    | _ => Declared
-    };
-  let rec parameters = (ps, ty) =>
-    switch (term_of(strip_wrappers(ty))) {
-    | TypAbs(tp, body) => parameters(ps @ TPat.tyvars_of(tp), body)
-    | _ => (ps, ty)
-    };
-  let rec check = (~read, seen, defs, ty) => {
-    let (_, head, args) = declarations(~read, ~fold=true, ty);
-    let apply = (params, used) => {
-      let args = List.concat_map(args, ~f=TypDeferral.slots);
-      List.fold(used, ~init=From([]), ~f=(from, x) =>
-        switch (List.findi(params, ~f=(_, p) => TyVar.equal(p, x))) {
-        | Some((index, _)) =>
-          switch (List.nth(args, index)) {
-          | Some(arg) => combine(from, check(~read, seen, defs, arg))
-          | None => from
-          }
-        | None => combine(from, From([x]))
-        }
-      );
-    };
-    switch (head.term) {
-    | Rec(tp, body) =>
-      let (params, body) = parameters([], body);
-      let rec solve = used => {
-        let below =
-          switch (TPat.tyvar_of_utpat(tp)) {
-          | Some(x) => [(x, (params, used)), ...defs]
-          | None => defs
-          };
-        switch (check(~read, cache(), below, body)) {
-        | Declared => Declared
-        | From(vars) =>
-          let next = union(vars, used);
-          List.length(next) == List.length(used)
-            ? From(used) : solve(next);
-        };
-      };
-      /* The summary is independent of the actual arguments. A new
-         approximation inside the binder has its own memo tables. */
-      switch (ObjectTable.find_or_add(fst(seen), head, () => solve([]))) {
-      | Declared => Declared
-      | From(used) => apply(params, used)
-      };
-    | Var(x) =>
-      switch (List.Assoc.find(defs, x, ~equal=TyVar.equal)) {
-      | Some((params, used)) => apply(params, used)
-      | None => From(List.is_empty(defs) ? [] : [x])
-      }
-    | Sig(Closed(items)) =>
-      let rec visit = (used, items) =>
-        switch (items) {
-        | [] => From(used)
-        | [item, ...rest] =>
-          switch (Sig.member_of_item(item)) {
-          | Some(TypeAbstract(_)) => Declared
-          | Some(Val(_, inner)) =>
-            switch (check(~read, seen, defs, inner)) {
-            | Declared => Declared
-            | From(xs) => visit(union(xs, used), rest)
-            }
-          | _ => visit(used, rest)
-          }
-        };
-      let scan = () => visit([], read(Grammar.Closed(items)));
-      ObjectTable.find_or_add(snd(seen), items, scan);
-    | _ => From([])
-    };
-  };
-  (~read, ty) =>
-    switch (check(~read, seen, [], ty)) {
-    | Declared => true
-    | From(_) => false
-    };
-};
-
-/* Does a selection through a recursive sibling reach an abstract
-   declaration? Follow declaration edges, stopping at the recursive binder.
-   In R(a) with Self : R([a]), Self.Self.T still needs one set of
-   declarations. A repeated declaration along a path is a back edge. */
-let dependencies = (~read, left, path) => {
-  let active = ref([]);
-  let visited = ref([]);
-  let recursive = ref(false);
-  let rec follow = (defs, ty, path) =>
-    switch (declarations(~read, ty)) {
-    | (_, { term: Var(x), _ }, args) =>
-      Option.exists(List.Assoc.find(defs, x, ~equal=TyVar.equal), ~f=body =>
-        follow(defs, at_args(body, args), path)
-      )
-    | (binders, { term: Sig(Closed(items)), _ } as owner, _) =>
-      let defs =
-        List.fold(binders, ~init=defs, ~f=(defs, (tp, body)) =>
-          switch (TPat.tyvar_of_utpat(tp)) {
-          | Some(x) => [(x, body), ...defs]
-          | None => defs
-          }
-        );
-      switch (path) {
-      | [] => false
-      | [name] =>
-        /* Inspect the declaration itself. Reading its right-hand side
-           first can erase the very back edge we are looking for. */
-        let members = Sig.members(ClosedSig.items(items));
-        switch (Sig.lookup(members, TypeRoot(name))) {
-        | Abstract(_) => true
-        | Manifest(def) =>
-          let origin =
-            Option.value_map(List.hd(binders), ~default=owner, ~f=snd);
-          inspect(defs, origin, name, owner, def);
-        | Missing => false
-        };
-      | [name, ...path] =>
-        let members = Sig.members(read(Grammar.Closed(items)));
-        Option.exists(Sig.find_value(members, name), ~f=inner =>
-          follow(defs, inner, path)
-        );
-      };
-    | _ => false
-    }
-  and inspect = (defs, origin, name, owner, def) => {
-    let seen = ((s, t)) => phys_equal(origin, s) && String.equal(name, t);
-    if (!has_member_ref(def)) {
-      false;
-    } else if (List.exists(active^, ~f=seen)) {
-      recursive := true;
-      false;
-    } else if (List.exists(visited^, ~f=seen)) {
-      false;
-    } else {
-      let before = active^;
-      active := [(origin, name), ...before];
-      let needs =
-        find_dependency(def, ~f=(~out, ~call, path) =>
-          Option.some_if(out > 0 || call || follow(defs, owner, path), ())
-        );
-      active := before;
-      visited := [(origin, name), ...visited^];
-      Option.is_some(needs);
-    };
-  };
-  let hidden = has_abstract(~read, left) && follow([], left, path);
-  (hidden, recursive^);
-};
-
-let read_items = {
-  /* The owner-free reading depends on the immutable closed items alone. */
-  let cache = ObjectTable.create();
-  let rec read_items =
-          (~owner, s: Grammar.signature(IdTagged.IdTag.t)): list(Sig.t) => {
-    let closed = Sig.closed(s);
-    switch (owner) {
-    | `Alone =>
-      switch (ClosedSig.items(closed)) {
-      | [] => []
-      | items =>
-        ObjectTable.find_or_add(cache, items, () => read(`Alone, closed))
-      }
-    | `Module(self) =>
-      List.map(ClosedSig.items(closed), ~f=Sig.map_typ(through(self)))
-    | (`Supplied(_) | `Signature(_)) as view => read(view, closed)
-    };
-  }
-  and read = (owner, closed) =>
-    Sig.read_in_order(
-      ClosedSig.items(closed),
-      ~f=(lookup, item) => {
-        let lookup =
-          switch (owner) {
-          | `Supplied(members) => Sig.lookup(members)
-          | _ => lookup
-          };
-        /* A sibling's signature can supply a definition, never the
-           identity of an abstract type. Preserve the whole selection
-           until there is an owner in that case. */
-        let read = (~out, ~call, path, source: t) => {
-          let rec select = (left: t, path) =>
-            switch (path, left.term) {
-            | ([], _) => left
-            | ([name, ...more], Sig(Closed(_) as s)) =>
-              let nested = Sig.members(read_items(~owner=`Alone, s));
-              let kind = List.is_empty(more) ? Grammar.TypeStep : ModuleStep;
-              switch (selected(kind, nested, name)) {
-              | Manifest(def) when Option.is_none(dependency(def)) =>
-                select(def, more)
-              | Manifest(_)
-              | Abstract(_) => source
-              | Missing => Unknown(Internal) |> temp
-              };
-            | _
-                when
-                  fst(
-                    dependencies(
-                      ~read=read_items(~owner=`Alone),
-                      left,
-                      path,
-                    ),
-                  ) => source
-            | _ =>
-              /* A named or recursive receiver reduces in context.
-                 The final step now takes a type from a signature.
-                 Intermediate steps still select modules, even beside
-                 a type of the same name. */
-              switch (source.term) {
-              | Path(Select(_, TypeStep, label)) =>
-                let parent =
-                  project(~last=ModuleStep, left, List.drop_last_exn(path));
-                {
-                  ...source,
-                  term: ProdProjection(parent, label),
-                };
-              | _ => source
-              }
-            };
-          /* The maker and its arguments name values. Substituting
-             their signatures would conflate equally typed arguments. */
-          switch (path) {
-          | [] => source
-          | _ when out > 0 || call => source
-          | [name] =>
-            switch (owner) {
-            | `Signature(self) =>
-              ProdProjection(self, Label.temp(Label(name))) |> temp
-            | `Alone
-            | `Supplied(_) =>
-              switch (lookup(TypeRoot(name))) {
-              | Abstract(_)
-              | Missing => source
-              | Manifest({ term: ProdProjection(_), _ } as ty)
-                  when IdTagged.is_temp(ty) => {
-                  ...ty,
-                  annotation: source.annotation,
-                }
-              | Manifest(ty) => ty
-              }
-            }
-          | [name, ...path] =>
-            switch (lookup(ValueRoot(name))) {
-            | Manifest(ty) => select(ty, path)
-            /* Inferred signatures may supply the owner later. */
-            | Abstract(_)
-            | Missing => source
-            }
-          };
-        };
-        Sig.map_typ(map_dependencies(~f=read), item);
-      },
-    );
-  read_items;
-};
-
-/* All three questions read declarations against the very same prefix.
-   For example, in {type S = s; module I:S}, whether I hides a type
-   depends on s at the application site. */
-let abstract_signature = has_abstract(~read=read_items(~owner=`Alone));
-let signature_with_names = has_name(~read=read_items(~owner=`Alone));
-let path_dependencies = dependencies(~read=read_items(~owner=`Alone));
-
-let resolved_items = (~self: option(t)=?, s) =>
-  read_items(
-    ~owner=Option.value_map(self, ~default=`Alone, ~f=x => `Module(x)),
-    s,
-  );
-
-let supplied_members = (~by, s) =>
-  Sig.members(read_items(~owner=`Supplied(by), s));
-
-/* Only the owner-free view is shared. It depends on the signature
-   itself, including when several paths supply that same signature. */
-let sig_members = {
-  let table = ObjectTable.create();
-  (~self: option(t)=?, s) => (
-    switch (self) {
-    | None =>
-      ObjectTable.find_or_add(table, s, () => Sig.members(resolved_items(s)))
-    | Some(self) => Sig.members(resolved_items(~self, s))
-    }:
-      list(Sig.member)
-  );
-};
-
-/* With an owner every sibling has a name on that path, so open just
-   the requested declaration. Without one share the prefix reading. */
-let sig_member = (~self=?, s, root) =>
-  switch (self) {
-  | None => Sig.lookup(sig_members(s), root)
-  | Some(path) =>
-    switch (
-      Sig.lookup(
-        ~owner=path,
-        Sig.members(ClosedSig.items(Sig.closed(s))),
-        root,
-      )
-    ) {
-    | Manifest(def) => Sig.Manifest(through(path, def))
-    | other => other
-    }
-  };
 
 /* A type selection through a signature has no owner to give to
    an abstract member, even indirectly through a visible definition. */
@@ -4316,41 +3929,6 @@ let may_project: t => bool =
     }
   );
 
-let members_of = ty =>
-  switch (term_of(ty)) {
-  | Sig(s) => sig_members(s)
-  | _ => []
-  };
-
-/* Resolve siblings before following a projection. Only an abstract
-   dependency needs the path of the owner. For example, read V=[T]
-   through M as [M.T] when T is abstract. Reading V through the
-   signature alone cannot supply that path. */
-let member_at = (~owner=?, kind, s, name) => {
-  let member = selected(~owner?, kind, sig_members(s), name);
-  switch (member, owner) {
-  | (Manifest(def), Some(path)) when Option.is_some(dependency(def)) =>
-    sig_member(~self=path, s, Sig.root(kind, name))
-  | _ => member
-  };
-};
-
-/* Fold a recursive selection at its owner, just as an entry of
-   a recursive type stays folded. One unfolding can name another
-   owner, so expanding that path cannot give a normal form. */
-let recursive_path = (signature, name) =>
-  /* Only an abstract declaration can keep a recursive path folded.
-     Test that once per signature before looking up any member again. */
-  abstract_signature(signature)
-  && (
-    switch (Sig.find_type_def(members_of(signature), name)) {
-    | Some(def) when has_member_ref(def) =>
-      let (hidden, recursive) = path_dependencies(signature, [name]);
-      hidden && recursive;
-    | _ => false
-    }
-  );
-
 /* What a name stands for, past every name on the way. As in
    weak_head_normalize, names in a raw ctx can stand for each other. */
 let rec without_names = (~fuel=1000, ctx: Ctx.t, ty: t): t =>
@@ -4423,51 +4001,6 @@ let called_by = (ctx: Ctx.t, name: t): list(IdTagged.IdTag.called) => {
       args: [],
     }
   );
-};
-
-/* An alias of a sibling has every name on the way to its definition.
-   Only follow another type member of this same owner. A recursive
-   signature can otherwise keep adding projections to that owner. */
-let sibling_names = (ctx, selection, owner, signature, label) => {
-  let through =
-    Option.is_some(selection) ? `Module(owner) : `Signature(owner);
-  /* The normal form of an external definition already carries its
-     name. Only a reference to a sibling has a different name through
-     this owner. Open the signature that way only at such a reference. */
-  let members = Sig.members(ClosedSig.items(Sig.closed(signature)));
-  let through_owner =
-    lazy(Sig.members(read_items(~owner=through, signature)));
-  let sibling = label => {
-    let* raw = Sig.find_type_def(members, label);
-    has_member_ref(raw)
-      ? Sig.find_type_def(Lazy.force(through_owner), label) : None;
-  };
-  let rec follow = (seen, label, args) =>
-    switch (sibling(label)) {
-    | Some(def) when !Set.mem(seen, label) =>
-      let (head, given) = head_and_args(def);
-      let args = given @ args;
-      let names =
-        name_of(head)
-        |> Option.value_map(~default=[], ~f=name =>
-             List.map(called_by(ctx, name), ~f=called =>
-               {
-                 ...called,
-                 args,
-               }
-             )
-           );
-      switch (term_of(head)) {
-      | Path(Select(left, TypeStep, { term: Label(next), _ }))
-      | ProdProjection(left, { term: Label(next), _ })
-          when fast_equal(left, owner) =>
-        names @ follow(Set.add(seen, label), next, args)
-      | _ => names
-      };
-    | Some(_)
-    | None => []
-    };
-  follow(Set.empty((module String)), label, []);
 };
 
 let position_label = (i: int): Label.t =>
@@ -4700,6 +4233,29 @@ let rests_on_application = (ty: t): bool => {
 /* Bound on nested unfoldings of recursive families, whose arguments may
    grow without end, so that no two unfoldings need be equal. */
 let max_family_unfoldings = 64;
+
+/* Substitution shares the argument. Later beta steps may rebuild it,
+   preserving its annotation even if its contents changed. */
+let same_arg = (x: t, y: t) =>
+  phys_equal(x, y) || phys_equal(x.annotation, y.annotation) && equal(x, y);
+
+/* A closed prefix is read in the scope in which its type names and
+   module paths are bound. The same syntax in another scope can denote
+   a different signature. */
+type signature_scope = {
+  readings: ObjectTable.t(list(Sig.t), Sig.prefix),
+  hidden: ObjectTable.t(t, bool),
+};
+let signatures_in = {
+  let table = ObjectTable.create();
+  ctx =>
+    ObjectTable.find_or_add(table, normal_forms_in(ctx), () =>
+      {
+        readings: ObjectTable.create(),
+        hidden: ObjectTable.create(),
+      }
+    );
+};
 
 /* ENTRIES OF RECURSIVE TYPES. An entry of a recursive type is that of its
    definition, with the type itself for its name.
@@ -4982,7 +4538,7 @@ let rec weak_head_normalize =
               forms,
               ctx,
               kind,
-              members_of(head),
+              members_of(ctx, head),
               name,
             );
           | _ => None
@@ -5004,10 +4560,11 @@ let rec weak_head_normalize =
           let step =
             switch (kind) {
             | Some(step) => step
-            | None => signature_selection(kind, sig_members(signature), name)
+            | None =>
+              signature_selection(kind, sig_members(~ctx, signature), name)
             };
           let owner = Option.map(kind, ~f=_ => written);
-          switch (member_at(~owner?, step, signature, name)) {
+          switch (member_at(~owner?, ctx, step, signature, name)) {
           | Abstract(Some(_), _, _) =>
             /* An abstract projection keeps the identity of its owner. */
             List.for_all(free_vars(written), ~f=is_bound(ctx))
@@ -5018,7 +4575,7 @@ let rec weak_head_normalize =
               when
                 Option.is_some(owner)
                 && Poly.(step == TypeStep)
-                && recursive_path(tuple, name) => ty
+                && recursive_path(ctx, tuple, name) => ty
           | Manifest(definition) =>
             let definition =
               switch (step) {
@@ -5480,7 +5037,7 @@ and work_out_entry =
               forms,
               scope,
               kind,
-              members_of(head),
+              members_of(scope, head),
               name,
             );
           };
@@ -5663,7 +5220,8 @@ and path_value_type = (~rec_counter=0, ~forms=?, ~go, ctx, path) => {
         );
       let* signature = module_head(~rec_counter, ~forms?, ctx, head);
       switch (term_of(signature)) {
-      | Sig(s) => member_at(~owner=m, ModuleStep, s, name) |> Sig.definition
+      | Sig(s) =>
+        member_at(~owner=m, ctx, ModuleStep, s, name) |> Sig.definition
       | _ => None
       };
     | Path(Call(f, _)) =>
@@ -5720,6 +5278,329 @@ and module_head = (~rec_counter, ~forms=?, ctx, head) => {
       };
     };
   go(forms, max_family_unfoldings, head);
+}
+/* The single entry to a signature. Reduce the written type first,
+   including applications and projections. Keep its recursive entry
+   alongside the exposed declarations. [module_head] puts the binder
+   back in every reference before a member can leave its definition. */
+and signature_head =
+    (ctx, ty): option((t, Grammar.signature(IdTagged.IdTag.t))) =>
+  if (!Ctx.may_be_module(ty)) {
+    None;
+  } else {
+    let head = weak_head_normalize(ctx, ty);
+    let* signature = module_head(~rec_counter=0, ctx, head);
+    switch (signature.term) {
+    | Sig(s) => Some((head, s))
+    | _ => None
+    };
+  }
+/* With no particular path, look for a representation supplied by
+   a value declaration. A type declaration alone supplies none. With a
+   path, follow its value declarations up to the selected type, then
+   every sibling on which its definition depends. Read the definition
+   itself there, before resolving siblings could erase a back edge. */
+and inspect_signature = (ctx, ty, path): (bool, bool) => {
+  let recursive = ref(false);
+  let seen = ObjectTable.create();
+  let rec visit = (active, known, ty, path) => {
+    let supplied =
+      List.is_empty(path)
+        ? List.Assoc.find(known, ty, ~equal=same_arg) : None;
+    switch (supplied) {
+    | Some(hidden) => hidden
+    | None => examine(active, known, ty, path)
+    };
+  }
+  and examine = (active, known, ty, path) =>
+    switch (signature_head(ctx, ty)) {
+    | None => false
+    | Some((head, s)) =>
+      let items = Sig.items(s);
+      let member = name =>
+        Sig.definition(signature_reading(ctx, s).lookup(ValueRoot(name)));
+      let inspect = (active, known) =>
+        switch (path) {
+        | [] =>
+          List.exists(items, ~f=item =>
+            switch (Sig.member_of_item(item)) {
+            | Some(TypeAbstract(_)) => true
+            | Some(Val(name, _)) =>
+              Option.exists(member(name), ~f=inner =>
+                visit(active, known, inner, [])
+              )
+            | _ => false
+            }
+          )
+        | [name] =>
+          switch (Sig.lookup(Sig.members(items), TypeRoot(name))) {
+          | Abstract(_) => true
+          | Missing => false
+          | Manifest(def) =>
+            Option.is_some(
+              find_dependency(def, ~f=(~out, ~call, path) =>
+                Option.some_if(
+                  out > 0 || call || visit(active, known, head, path),
+                  (),
+                )
+              ),
+            )
+          }
+        | [name, ...rest] =>
+          Option.exists(member(name), ~f=inner =>
+            visit(active, known, inner, rest)
+          )
+        };
+      switch (recursive_instance(head)) {
+      | None =>
+        switch (items, path) {
+        | ([], _) => false
+        | (_, []) =>
+          ObjectTable.find_or_add(seen, items, () => inspect(active, known))
+        | _ => inspect(active, known)
+        }
+      | Some(({ head, args, path: entry, _ }, after)) =>
+        /* Keep a separate question for each entry, and for every
+           remaining suffix of an explicit selection. Arguments may grow
+           forever. As in find_comparison_error, only whether a parameter
+           supplies a representation matters, and only an occurrence in a
+           value slot counts. Thus R(a,b) = {module I:a;module N:R(b,H)}
+           can reach H without mistaking a phantom parameter for a member. */
+        let family = entry_name(take_path(head, entry), after);
+        let params =
+          List.concat_map(
+            args @ List.concat_map(after, ~f=fst),
+            ~f=TypDeferral.slots,
+          );
+        let flags = List.map(params, ~f=arg => visit(active, known, arg, []));
+        if (List.exists(active, ~f=((other, previous, query)) =>
+              List.equal(String.equal, path, query)
+              && fast_equal(family, other)
+              && List.equal(Bool.equal, flags, previous)
+            )) {
+          recursive := true;
+          false;
+        } else {
+          /* A finite argument can itself use this family. At each
+             occurrence use its own answer, found before entering this
+             application, even when it has the same flags. */
+          inspect(
+            [(family, flags, path), ...active],
+            List.zip_exn(params, flags) @ known,
+          );
+        };
+      };
+    };
+  let hidden = visit([], [], ty, path);
+  (hidden, recursive^);
+}
+and hides_members = (ctx, ty) =>
+  Ctx.may_be_module(ty)
+  && ObjectTable.find_or_add(signatures_in(ctx).hidden, ty, () =>
+       fst(inspect_signature(ctx, ty, []))
+     )
+and signature_reading = (ctx, s): Sig.prefix => {
+  let items = ClosedSig.items(Sig.closed(s));
+  switch (items) {
+  | [] => {
+      Sig.items: lazy([]),
+      lookup: _ => Sig.Missing,
+    }
+  | _ =>
+    ObjectTable.find_or_add(signatures_in(ctx).readings, items, () =>
+      Sig.read_in_order(items, ~f=read_item(ctx, `Alone))
+    )
+  };
+}
+and read_item = (ctx, owner, lookup, item): Sig.t => {
+  let lookup =
+    switch (owner) {
+    | `Supplied(members) => Sig.lookup(members)
+    | _ => lookup
+    };
+  let read = (~out, ~call, path, source: t) => {
+    /* A sibling supplies a definition, never an identity for a
+       hidden member. Leave a recursive selection folded at its owner
+       or, if independent of that owner, at the signature itself. */
+    let rec select = (left: t, path): t => {
+      let projection = (): t =>
+        switch (source.term) {
+        | Path(Select(_, TypeStep, label)) =>
+          let parent =
+            project(~last=ModuleStep, left, List.drop_last_exn(path));
+          {
+            ...source,
+            term: ProdProjection(parent, label),
+          };
+        | _ => source
+        };
+      switch (path) {
+      | [] => left
+      | [name, ...more] =>
+        switch (signature_head(ctx, left)) {
+        | None => projection()
+        | Some((head, s)) =>
+          switch (recursive_instance(head)) {
+          | Some(_) =>
+            fst(inspect_signature(ctx, head, path)) ? source : projection()
+          | None =>
+            let root =
+              List.is_empty(more)
+                ? Grammar.TypeRoot(name) : ValueRoot(name);
+            switch (signature_reading(ctx, s).lookup(root)) {
+            | Manifest(def) when Option.is_none(dependency(def)) =>
+              select(def, more)
+            | Manifest(def) =>
+              /* A dependent signature still has independent members.
+                 Keep its other references on their original owner:
+                 in I:K.R with K.R={type W=U;type T=Int}, I.T is Int
+                 while I.W stays K.U. */
+              switch (source.term) {
+              | Path(Select(parent, TypeStep, _)) when List.is_empty(more) =>
+                through(parent, def)
+              | _ => source
+              }
+            | Abstract(_) => source
+            | Missing => Unknown(Internal) |> temp
+            };
+          }
+        }
+      };
+    };
+    switch (path) {
+    | [] => source
+    | _ when out > 0 || call => source
+    | [name] =>
+      switch (owner) {
+      | `Signature(self) =>
+        ProdProjection(self, Label.temp(Label(name))) |> temp
+      | `Alone
+      | `Supplied(_) =>
+        switch (lookup(TypeRoot(name))) {
+        | Abstract(_)
+        | Missing => source
+        | Manifest({ term: ProdProjection(_), _ } as ty)
+            when IdTagged.is_temp(ty) => {
+            ...ty,
+            annotation: source.annotation,
+          }
+        | Manifest(ty) => ty
+        }
+      }
+    | [name, ...path] =>
+      switch (lookup(ValueRoot(name))) {
+      | Manifest(ty) => select(ty, path)
+      | Abstract(_)
+      | Missing => source
+      }
+    };
+  };
+  Sig.map_typ(map_dependencies(~f=read), item);
+}
+and read_items = (~owner, ctx, s): list(Sig.t) =>
+  switch (owner) {
+  | `Alone => Lazy.force(signature_reading(ctx, s).items)
+  | `Module(self) =>
+    List.map(
+      ClosedSig.items(Sig.closed(s)),
+      ~f=Sig.map_typ(through(self)),
+    )
+  | (`Supplied(_) | `Signature(_)) as view =>
+    Lazy.force(
+      Sig.read_in_order(
+        ClosedSig.items(Sig.closed(s)),
+        ~f=read_item(ctx, view),
+      ).
+        items,
+    )
+  }
+and resolved_items = (~ctx=Ctx.empty, ~self: option(t)=?, s): list(Sig.t) =>
+  read_items(
+    ~owner=Option.value_map(self, ~default=`Alone, ~f=x => `Module(x)),
+    ctx,
+    s,
+  )
+and sig_members = (~ctx=Ctx.empty, ~self: option(t)=?, s): list(Sig.member) =>
+  Sig.members(resolved_items(~ctx, ~self?, s))
+and sig_member = (~ctx=Ctx.empty, ~self=?, s, root): Sig.meaning =>
+  switch (self) {
+  | None => signature_reading(ctx, s).lookup(root)
+  | Some(path) =>
+    switch (
+      Sig.lookup(
+        ~owner=path,
+        Sig.members(ClosedSig.items(Sig.closed(s))),
+        root,
+      )
+    ) {
+    | Manifest(def) => Sig.Manifest(through(path, def))
+    | other => other
+    }
+  }
+and members_of = (ctx, ty): list(Sig.member) =>
+  switch (term_of(ty)) {
+  | Sig(s) => sig_members(~ctx, s)
+  | _ => []
+  }
+and member_at = (~owner=?, ctx, kind, s, name): Sig.meaning => {
+  let root = Sig.root(kind, name);
+  switch (sig_member(~ctx, s, root), owner) {
+  | (Abstract(_, label, params), _) => Abstract(owner, label, params)
+  | (Manifest(def), Some(path)) when Option.is_some(dependency(def)) =>
+    sig_member(~ctx, ~self=path, s, root)
+  | (member, _) => member
+  };
+}
+and recursive_path = (ctx, signature, name) =>
+  switch (Sig.find_type_def(members_of(ctx, signature), name)) {
+  | Some(def) when has_member_ref(def) =>
+    let (hidden, recursive) = inspect_signature(ctx, signature, [name]);
+    hidden && recursive;
+  | _ => false
+  }
+/* An alias of a sibling has every name on the way to its definition.
+   Only follow another type member of this same owner. A recursive
+   signature can otherwise keep adding projections to that owner. */
+and sibling_names = (ctx, selection, owner, signature, label) => {
+  let through =
+    Option.is_some(selection) ? `Module(owner) : `Signature(owner);
+  /* The normal form of an external definition already carries its
+     name. Only a reference to a sibling has a different name through
+     this owner. Open the signature that way only at such a reference. */
+  let members = Sig.members(ClosedSig.items(Sig.closed(signature)));
+  let through_owner =
+    lazy(Sig.members(read_items(~owner=through, ctx, signature)));
+  let sibling = label => {
+    let* raw = Sig.find_type_def(members, label);
+    has_member_ref(raw)
+      ? Sig.find_type_def(Lazy.force(through_owner), label) : None;
+  };
+  let rec follow = (seen, label, args) =>
+    switch (sibling(label)) {
+    | Some(def) when !Set.mem(seen, label) =>
+      let (head, given) = head_and_args(def);
+      let args = given @ args;
+      let names =
+        name_of(head)
+        |> Option.value_map(~default=[], ~f=name =>
+             List.map(called_by(ctx, name), ~f=called =>
+               {
+                 ...called,
+                 args,
+               }
+             )
+           );
+      switch (term_of(head)) {
+      | Path(Select(left, TypeStep, { term: Label(next), _ }))
+      | ProdProjection(left, { term: Label(next), _ })
+          when fast_equal(left, owner) =>
+        names @ follow(Set.add(seen, label), next, args)
+      | _ => names
+      };
+    | Some(_)
+    | None => []
+    };
+  follow(Set.empty((module String)), label, []);
 }
 and normalize =
     (
@@ -6027,12 +5908,13 @@ and normalize_term =
         switch (operand.term) {
         | Sig(_)
             when
-              Option.is_some(selection(ty)) && recursive_path(operand, name) =>
+              Option.is_some(selection(ty))
+              && recursive_path(ctx, operand, name) =>
           Some(`Fold)
         | Sig(s) =>
           let owner = Option.map(selection(ty), ~f=_ => tuple);
           let* definition =
-            Sig.definition(member_at(~owner?, TypeStep, s, name))
+            Sig.definition(member_at(~owner?, ctx, TypeStep, s, name))
             |> Option.filter(~f=ty => Option.is_none(dependency(ty)));
           let names = sibling_names(ctx, selection(ty), tuple, s, name);
           Some(`Open((definition, names)));
@@ -6100,6 +5982,9 @@ and normalize_term =
     |> rewrap
   };
 };
+
+let supplied_members = (~ctx, ~by, s) =>
+  Sig.members(read_items(~owner=`Supplied(by), ctx, s));
 
 /* At an abstract parameter the head cannot be found. The same
    projection from that parameter will agree at every argument. */
@@ -6412,7 +6297,8 @@ let folded_path = (ctx, ty) =>
   | Path(Select(owner, TypeStep, { term: Label(label), _ })) =>
     let signature = in_path(ctx, strip_wrappers(owner));
     switch (term_of(signature)) {
-    | Sig(s) when recursive_path(signature, label) => Some((owner, s, label))
+    | Sig(s) when recursive_path(ctx, signature, label) =>
+      Some((owner, s, label))
     | _ => None
     };
   | _ => None
@@ -6450,7 +6336,7 @@ let unfold = (~forms=?, ~on_variable=?, ctx: Ctx.t, ty: t): unfolding => {
     | None =>
       let def = {
         let* (owner, s, label) = folded_path(ctx, callee(ty));
-        Sig.definition(sig_member(~self=owner, s, TypeRoot(label)));
+        Sig.definition(sig_member(~ctx, ~self=owner, s, TypeRoot(label)));
       };
       switch (def) {
       | Some(def) =>
@@ -6467,7 +6353,7 @@ let unfold = (~forms=?, ~on_variable=?, ctx: Ctx.t, ty: t): unfolding => {
       let self =
         List.is_empty(after)
         && List.length(path) == List.length(spine.path)
-        && !abstract_signature(spine.head)
+        && !hides_members(ctx, spine.head)
           ? name : spine.head;
       let body = by_definition(~forms?, ~self, ctx, spine);
       Unfolded(head(ctx, entry_after(body, after)));
@@ -6538,23 +6424,9 @@ let folded_function = (~forms, ctx, projection) => {
   };
 };
 
-/* After applying e.g. Box(H) = {module I:H}, the argument H may
-   itself name a signature with abstract members. Expose them while
-   their names still have a context, before reading siblings or
-   supplying representations. Normalize a finite type, never chase
-   an unfolded recursive module through its members. */
-let expose_members = (ctx, head) =>
-  if (signature_with_names(head)) {
-    let exposed = normalize(ctx, head);
-    abstract_signature(exposed) ? exposed : head;
-  } else {
-    head;
-  };
-
 let head_type = (ctx: Ctx.t, ty: t): t =>
   unfold_recursive(ctx, ty)
-  |> Option.value_or_thunk(~default=() => weak_head_normalize(ctx, ty))
-  |> expose_members(ctx);
+  |> Option.value_or_thunk(~default=() => weak_head_normalize(ctx, ty));
 
 let path_value_type = (ctx, p) =>
   path_value_type(~go=head_type(ctx), ctx, p);
@@ -6564,8 +6436,8 @@ let projection_head = (ctx: Ctx.t, path: t): t =>
   head_type(ctx, in_path(ctx, strip_wrappers(path)));
 
 let as_sig = (ctx: Ctx.t, ty: t): option(ClosedSig.t(Sig.t)) =>
-  switch (term_of(head_type(ctx, ty))) {
-  | Sig(s) => Some(ClosedSig.of_items(resolved_items(s)))
+  switch (signature_head(ctx, ty)) {
+  | Some((_, s)) => Some(ClosedSig.of_items(resolved_items(~ctx, s)))
   /* No other type has members. */
   | _ => None
   };
@@ -6578,7 +6450,7 @@ let path_sig = (ctx: Ctx.t, path: t): option(ClosedSig.t(Sig.t)) =>
 let type_member = (ctx: Ctx.t, ty: t) => {
   let read = (~owner=?, signature, label) =>
     switch (signature) {
-    | Some(items) => member_at(~owner?, TypeStep, Closed(items), label)
+    | Some(items) => member_at(~owner?, ctx, TypeStep, Closed(items), label)
     | None => Sig.Missing
     };
   switch (term_of(ty)) {
@@ -6908,11 +6780,11 @@ and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
 
 let resolve_vars = (~on_line=?, ctx, ty) => resolve_vars(~on_line?, ctx, ty);
 
-let is_module = (ctx, ty) => is_sig(head_type(ctx, ty));
+let is_module = (ctx, ty) => Option.is_some(signature_head(ctx, ty));
 
-/* To read a sibling's path I.T in a closed signature, read_items
-   needs to know whether T has a definition. When I's signature
-   has a name, retain both the signature and its name. */
+/* A call through a sibling can have a manifest result. Read it
+   while the sibling still has its binding. Abstract selections retain
+   the call and close relative to the same signature. */
 let has_call =
   TypWalk.somewhere(t =>
     switch (term_of(t)) {
@@ -6920,33 +6792,9 @@ let has_call =
     | _ => false
     }
   );
-let signature_member = (ctx, ty) =>
-  switch (term_of(strip_wrappers(ty))) {
-  /* A call through a sibling can have a manifest result. Read it
-     while the sibling still has its binding. An abstract selection
-     keeps the call and is then closed relative to this signature. */
-  | _ when has_call(ty) => normalize(ctx, ty)
-  | Var(_)
-  | Path(_)
-  | ProdProjection(_)
-  | TypParamAp(_) =>
-    abstract_signature(expose_members(ctx, weak_head_normalize(ctx, ty)))
-      ? normalize(ctx, ty) : ty
-  | Sig(_) =>
-    let exposed = expose_members(ctx, strip_wrappers(ty));
-    abstract_signature(exposed) ? exposed : ty;
-  | _ => ty
-  };
+let signature_member = (ctx, ty) => has_call(ty) ? normalize(ctx, ty) : ty;
 
-let head_sig =
-    (ctx: Ctx.t, ty: t): option(Grammar.signature(IdTagged.IdTag.t)) =>
-  switch (term_of(head_type(ctx, ty))) {
-  | Sig(s) => Some(s)
-  /* No other type is a signature. */
-  | _ => None
-  };
-
-let hides_members = (ctx, ty) => abstract_signature(head_type(ctx, ty));
+let head_sig = (ctx, ty) => Option.map(signature_head(ctx, ty), ~f=snd);
 
 /* An explicit view can be required to pass a wider module. Keep it
    in the spelling. It installs no new identity (canonical_path). */
@@ -7241,12 +7089,12 @@ let close_paths =
                   wrap(
                     Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items))),
                   );
-                /* A type application or projection may discard the
+                /* An application, projection or override can discard the
                    only reference to a departing owner. Read the
                    result before requiring a path out for that owner. */
-                | TypParamAp(_, arg)
-                | ProdProjection(arg, _)
-                    when is_applied_there(ty) || loses(arg) =>
+                | TypParamAp(_)
+                | ProdProjection(_)
+                | ProdExtension(_) when is_applied_there(ty) || loses(ty) =>
                   let given = weak_head_normalize(inner, ty);
                   is_applied_there(given) || fast_equal(given, ty)
                     ? continue(ty) : go(~site, scope, given);
@@ -7410,12 +7258,6 @@ type comparison_error =
    manifest type is evidence used by module equality, but a function
    in that definition alone need never be compared as a value. */
 let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
-  /* Substitution shares the argument. Later beta steps may rebuild it,
-     preserving its annotation even if its contents changed. */
-  let same_arg = (x: t, y: t) =>
-    phys_equal(x, y)
-    || phys_equal(x.annotation, y.annotation)
-    && equal(x, y);
   /* An object in many places is gone through once: [visits] has the answers. A
      recursive call already in [seen], or an alias on the current path, adds
      nothing to the enclosing search. That answer holds only inside the same
@@ -7619,7 +7461,7 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
     | TypeMember(_)
     | Deferral => None
     | Sig(_) =>
-      List.find_map(members_of(ty), ~f=(member: Sig.member) =>
+      List.find_map(members_of(ctx, ty), ~f=(member: Sig.member) =>
         switch (member) {
         | Val(x, ty) =>
           visit(ty)
@@ -7943,7 +7785,7 @@ let usage = (~labels_known, ctx: Ctx.t, spine: recursive_spine): usage => {
         ),
       )
     | Sig(Closed(_) as s) =>
-      List.fold(resolved_items(s), ~init=none, ~f=(acc, item) =>
+      List.fold(resolved_items(~ctx, s), ~init=none, ~f=(acc, item) =>
         switch (Sig.typ_of_item(item)) {
         | None => acc
         /* As in of_signatures, only casts compare the types of
@@ -9535,9 +9377,9 @@ and meet_terms =
     let holes1 = Sig.holes(items1);
     let items2 = ClosedSig.items(ys);
     let holes2 = Sig.holes(items2);
-    let read1 = resolved_items(Closed(xs));
+    let read1 = resolved_items(~ctx, Closed(xs));
     let members1 = Sig.members(read1);
-    let read2 = resolved_items(Closed(ys));
+    let read2 = resolved_items(~ctx, Closed(ys));
     let members2 = Sig.members(read2);
     let lacks = members => List.filter(~f=m => !Sig.contains(members, m));
     let only1 = lacks(members2, members1);

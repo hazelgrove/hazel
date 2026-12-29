@@ -102,7 +102,7 @@ let definitions_in =
         /* Prefer the owner's own name to a longer route to it. */
         let (own, children) =
           List.fold_right(
-            Typ.sig_members(~self=path, s),
+            Typ.sig_members(~ctx, ~self=path, s),
             ~init=([], []),
             ~f=(member: Sig.member, (own, children) as both) =>
             switch (member) {

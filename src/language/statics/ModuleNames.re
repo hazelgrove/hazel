@@ -217,7 +217,8 @@ let leaving = (~inner, ~outer, ~siblings=Ctx.TyVarMap.empty, ~body=?, m, ty) => 
       | TypeMember({ root: ValueRoot(label), _ }) => Some((ty, label))
       | Path(Select(owner, ModuleStep, { term: Label(label), _ })) =>
         let* (signature, parent) = destination(owner);
-        let+ receiver = Sig.find_value(Typ.sig_members(signature), parent);
+        let+ receiver =
+          Sig.find_value(Typ.sig_members(~ctx=inner, signature), parent);
         (receiver, label);
       | _ => None
       };
@@ -271,7 +272,7 @@ let leaving = (~inner, ~outer, ~siblings=Ctx.TyVarMap.empty, ~body=?, m, ty) => 
       let same_view = via =>
         destination(via)
         |> Option.bind(~f=((s, label)) =>
-             Sig.find_value(Typ.sig_members(s), label)
+             Sig.find_value(Typ.sig_members(~ctx=inner, s), label)
            )
         |> Option.exists(~f=dest =>
              switch (
@@ -644,7 +645,7 @@ let checked_exports = (~ctx, ~body, m, closed, items) => {
       | Members([]) =>
         List.exists(items, ~f=item => !List.is_empty(Mod.exported(item)))
         || List.exists(
-             Typ.sig_members(signature),
+             Typ.sig_members(~ctx, signature),
              ~f=
                fun
                | Sig.Val(_, ty)
@@ -659,7 +660,7 @@ let checked_exports = (~ctx, ~body, m, closed, items) => {
       let (view, _) =
         leaving(~inner=ctx, ~outer=Ctx.empty, ~body, m, closed);
       switch (Typ.term_of(view)) {
-      | Sig(s) => Sig.lookup(Typ.sig_members(s))
+      | Sig(s) => Sig.lookup(Typ.sig_members(~ctx, s))
       | _ => assert(false)
       };
     } else {

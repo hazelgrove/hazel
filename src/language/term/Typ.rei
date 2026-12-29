@@ -670,16 +670,26 @@ let weak_head_normalize:
    that path (`self.T`, `self.I.T`). Every reading of a member's type goes
    through here. */
 let sig_members:
-  (~self: t=?, Grammar.signature(IdTagged.IdTag.t)) => list(Sig.member);
+  (~ctx: Ctx.t=?, ~self: t=?, Grammar.signature(IdTagged.IdTag.t)) =>
+  list(Sig.member);
 
 /* One declaration with the same reading of its siblings. */
 let sig_member:
-  (~self: t=?, Grammar.signature(IdTagged.IdTag.t), Grammar.member_root) =>
+  (
+    ~ctx: Ctx.t=?,
+    ~self: t=?,
+    Grammar.signature(IdTagged.IdTag.t),
+    Grammar.member_root
+  ) =>
   Sig.meaning;
 
 /* The same declarations read with the siblings supplied by an implementation. */
 let supplied_members:
-  (~by: list(Sig.member), Grammar.signature(IdTagged.IdTag.t)) =>
+  (
+    ~ctx: Ctx.t,
+    ~by: list(Sig.member),
+    Grammar.signature(IdTagged.IdTag.t)
+  ) =>
   list(Sig.member);
 
 /* [ty], the type of an item of a signature, with [f] of each reference to another
@@ -688,7 +698,8 @@ let map_member_refs: (~f: (Grammar.member_ref, t) => t, t) => t;
 
 /* The items of a closed signature, each so read. */
 let resolved_items:
-  (~self: t=?, Grammar.signature(IdTagged.IdTag.t)) => list(Sig.t);
+  (~ctx: Ctx.t=?, ~self: t=?, Grammar.signature(IdTagged.IdTag.t)) =>
+  list(Sig.t);
 
 /* [to_member_refs(~siblings, ty)]: [ty], the type of an item of a signature,
    with each mention of a type or a module in [siblings], given as the name it
@@ -706,10 +717,7 @@ let member_as_written: (~id: Id.t=?, Grammar.member_ref) => t;
 /* Open signatures for display, giving each printed path a node per token. */
 let members_as_written: t => t;
 
-/* A signature that can supply a representation, even through
-   a submodule. Expose its declarations under an alias. */
-let abstract_signature: t => bool;
-
+/* Read calls as long as their local makers still have bindings. */
 let signature_member: (Ctx.t, t) => t;
 
 /* What an item still needs from its owner when read on its own.

@@ -56,6 +56,137 @@ let views =
   ++ "type Reader(t) = { let get : t -> Int } in type Writer(t) = { let put : Int -> t } in module Read : Reader(Db.T) = Db in module Write : Writer(Db.T) = Db in ";
 let programs: list((string, list(row))) = [
   (
+    "computed signatures",
+    [
+      row(
+        "a sibling tuple field supplies the signature argument",
+        {|type Box(s) = { type P = (a = s); module I : P..a } in
+module B : { module M : Box({ type T }); let x : M.I.T; let f : M.I.T -> Int } = {
+  module M = { type P = (a = { type T }); module I = { type T = Int } };
+  let x = "a";
+  let f(n) = n + 1
+} in B.f(B.x)|},
+        Errors([
+          "\"a\": Expecting type M.I.T but got inconsistent type String",
+        ]),
+      ),
+      row(
+        "an entry of a recursive tuple supplies the next representation",
+        {|type Mut = (a = { module Next : Mut..b }, b = { type T; module Back : [Mut..a] }) in
+module B : { module M : Mut..a; let x : M.Next.T; let f : M.Next.T -> Int } = {
+  module M = { module Next = { type T = Int; module Back = [] } };
+  let x = "a";
+  let f(n) = n + 1
+} in B.f(B.x)|},
+        Errors([
+          "\"a\": Expecting type M.Next.T but got inconsistent type String",
+        ]),
+      ),
+      row(
+        "a second seal over a recursive tuple has a new owner",
+        {|type Mut = (a = { module Next : Mut..b }, b = { type T; let x : T; module Back : [Mut..a] }) in
+module A : Mut..a = { module Next = { type T = Int; let x = 1; module Back = [] } } in
+module B : Mut..a = A in
+let v : A.Next.T = B.Next.x in v|},
+        Errors([
+          "B.Next.x: Expecting type A.Next.T but got inconsistent type B.Next.T",
+        ]),
+      ),
+      row(
+        "a module witnesses sharing through a sibling tuple",
+        {|type Box(s) = { type P = (a = s); module I : P..a } in
+type H = { type T } in
+module B : Box(H) = { type P = (a = H); module I = { type T = Int } } in
+let f : { type P = (a = H); module I : { type T = B.I.T } } -> Int = fun _ -> 0 in
+f(B)|},
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "the sibling of a recursive entry retains its binder",
+        {|type Mut = { type A = { module Next : Mut..B }; type B = { type T; let back : [Mut..A] } } in
+module B : { module M : Mut..A; let x : M.Next.T; let f : M.Next.T -> Int } = {
+  module M = { module Next = { type T = Int; let back = [] } };
+  let x = "a";
+  let f(n) = n + 1
+} in B.f(B.x)|},
+        Errors([
+          "\"a\": Expecting type M.Next.T but got inconsistent type String",
+        ]),
+      ),
+      row(
+        "a second seal changes the owner two entries down",
+        {|type Mut = {
+  type A = { module M : Mut..B };
+  type B = { module N : Mut..C };
+  type C = { type T; let x : T; let back : [Mut..A] }
+} in
+module X : Mut..A = { module M = { module N = { type T = Int; let x = 1; let back = [] } } } in
+module Y : Mut..A = X in
+let v : X.M.N.T = Y.M.N.x in v|},
+        Errors([
+          "Y.M.N.x: Expecting type X.M.N.T but got inconsistent type Y.M.N.T",
+        ]),
+      ),
+      row(
+        "a name witnesses sharing two entries down",
+        {|type Mut = {
+  type A = { module M : Mut..B };
+  type B = { module N : Mut..C };
+  type C = { type T; let x : T; let back : [Mut..A] }
+} in
+module X : Mut..A = { module M = { module N = { type T = Int; let x = 1; let back = [] } } } in
+let f : { module M : { module N : { type T = X.M.N.T; let x : X.M.N.T; let back : [Mut..A] } } } -> Int = fun _ -> 0 in
+f(X)|},
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "both constructors of a folded sum cover it",
+        {|type R = { type T; module Next : R; type U = + Nil + Cons(T, Next.U); let u : U } in
+fun (m : R) -> case m.u | m.Nil => 0 | m.Cons(_, _) => 1 end|},
+        Gives({
+          ty: "(rec R -> { type T; module Next : R; type U = Nil + Cons((T, Next.U)); let u : U }) -> Int",
+          value: "fun (m:(rec R -> { type T; module Next:R; type U = Nil + Cons(T, Next.U); let u:U })):(rec R -> { type T; module Next:R; type U = Nil + Cons(T, Next.U); let u:U }) -> case m.u | Nil => 0| Cons(_, _) => 1 end",
+        }),
+      ),
+      row(
+        "an independent field of a dependent signature through a module",
+        {|type S = { module K : { type U; type R = { type W = U; type T = Int } }; module I : K.R } in
+module A : S = {
+  module K = { type U = Bool; type R = { type W = Bool; type T = Int } };
+  module I = { type W = Bool; type T = Int }
+} in
+let x : A.I.T = 1 in x|},
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "an independent field of a dependent signature through a signature",
+        {|type S = { module K : { type U; type R = { type W = U; type T = Int } }; module I : K.R } in
+let x : S..I..T = 1 in x|},
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "an overridden field needs no surviving owner",
+        {|fun (m : { type U }) -> ((a = 1) : ((a = m.U) ... (a = Int)))|},
+        Gives({
+          ty: "{ type U } -> (a=Int)",
+          value: "fun (m:{ type U }):{ type U } -> ((a=1):(a=Int))",
+        }),
+      ),
+    ],
+  ),
+  (
     "hiding at all",
     [
       row(

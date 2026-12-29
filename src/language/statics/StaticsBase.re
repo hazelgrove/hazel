@@ -142,7 +142,12 @@ module Map = {
     let* id =
       switch (signature(ctx, carrier)) {
       | Some(items) =>
-        let resolved = Typ.resolved_items(Closed(items));
+        let resolved =
+          Typ.resolved_items(
+            ~ctx,
+            ~self=?Option.map(step, ~f=_ => carrier),
+            Closed(items),
+          );
         let is_module_item = (item: Sig.t) =>
           Option.exists(Sig.typ_of_item(item), ~f=Typ.is_module(ctx));
         let declared = (~as_module) =>
@@ -1672,9 +1677,9 @@ let guards_at_unknown = (ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): list(Typ.t) => {
             )
           : None;
       | (Sig(s), Sig(ana)) =>
-        let anas = Typ.sig_members(ana);
+        let anas = Typ.sig_members(~ctx, ana);
         let holes = Sig.holes(Sig.items(ana));
-        let items = Typ.resolved_items(s);
+        let items = Typ.resolved_items(~ctx, s);
         let changed =
           Sig.map_values(items, ~f=(x, ty) =>
             switch (Sig.find_value(anas, x)) {

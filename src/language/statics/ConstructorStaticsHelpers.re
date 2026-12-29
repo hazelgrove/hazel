@@ -271,7 +271,7 @@ let exports = {
   module Index = Stdlib.Hashtbl;
   let cache = ObjectTable.create();
   let build = (ctx, s) => {
-    let members = Typ.sig_members(s);
+    let members = Typ.sig_members(~ctx, s);
     let values = Sig.value_names(members);
     let owners = Index.create(8);
     let names = ref([]);
@@ -318,7 +318,7 @@ let exports = {
             TypeRoot(label)
           | _ => ValueRoot(x)
           };
-        switch (root, Typ.sig_member(~self?, s, root), self) {
+        switch (root, Typ.sig_member(~ctx, ~self?, s, root), self) {
         | (TypeRoot(label), Manifest(def), Some(self)) =>
           Option.value_map(
             qualified(ctx, ~self, label, def, x), ~default=Missing, ~f=q =>

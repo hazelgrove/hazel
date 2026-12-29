@@ -607,19 +607,42 @@ let lookup = {
     };
 };
 
-/* Reading dependent items needs each prefix, not an index rebuilt
-   at every item. The lookup is valid for this item only. */
+/* Force only the declarations a lookup needs. Reading Next in
+   { module Next : R; type U = ... Next.U ... } must not ask for U.
+   The index of an item limits its view to the prefix before it. */
+type prefix = {
+  items: Lazy.t(list(t)),
+  lookup: Grammar.member_root => meaning,
+};
 let read_in_order = (items, ~f) => {
   let table = Index.create(List.length(items));
-  let read = k => meaning(Index.find_opt(table, k));
-  List.map(
-    items,
-    ~f=item => {
-      let item = f(read, item);
-      Option.iter(member_of_item(item), ~f=enter(table));
-      item;
-    },
-  );
+  let read = (before, k) =>
+    switch (Index.find_opt(table, k)) {
+    | Some((pos, item)) when pos < before =>
+      meaning(member_of_item(Lazy.force(item)))
+    | _ => Missing
+    };
+  let each =
+    List.mapi(
+      items,
+      ~f=(pos, item) => {
+        let result = lazy(f(read(pos), item));
+        Option.iter(
+          member_of_item(item),
+          ~f=m => {
+            let k = key(m);
+            if (!Index.mem(table, k)) {
+              Index.add(table, k, (pos, result));
+            };
+          },
+        );
+        result;
+      },
+    );
+  {
+    items: lazy(List.map(each, ~f=Lazy.force)),
+    lookup: read(Int.max_value),
+  };
 };
 
 let definition =

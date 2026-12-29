@@ -1004,6 +1004,7 @@ module type CheckMatrix = {
 
   let check:
     (
+      ~ctx: Ctx.t=?,
       ~on_call: unit => unit=?,
       ~concrete: bool=?,
       list(Constraint.t),
@@ -1102,6 +1103,7 @@ module CheckMatrix: CheckMatrix = {
   let rec check_matrix =
           (
             ~concrete,
+            ~ctx,
             ~may_miss: Int.Set.t,
             ~on_call,
             m: Matrix.t,
@@ -1109,7 +1111,7 @@ module CheckMatrix: CheckMatrix = {
           )
           : result => {
     on_call();
-    let check_matrix = check_matrix(~concrete, ~may_miss, ~on_call);
+    let check_matrix = check_matrix(~ctx, ~concrete, ~may_miss, ~on_call);
     switch (col_tys) {
     | [] => failwith("Empty column types.")
     | [first_col_ty, ...rem_col_tys] =>
@@ -1117,7 +1119,7 @@ module CheckMatrix: CheckMatrix = {
          need not be a sum: `type R = (Bool, [R])` has a tuple. A loop unrolls to
          nothing, so nothing is known of its values. */
       let first_col_ty =
-        Typ.unfold_recursive(Ctx.empty, first_col_ty)
+        Typ.unfold_recursive(ctx, first_col_ty)
         |> Option.value(~default=Unknown(Internal) |> Typ.temp);
       switch (Ctr.all_ctrs_of_typ(first_col_ty)) {
       | Finite(map) when Ctr.Map.is_empty(map) && !Ctr.open_sum(first_col_ty) =>
@@ -1269,7 +1271,13 @@ module CheckMatrix: CheckMatrix = {
 
   // IMPORTANT: ty should already be fully normalized.
   let check =
-      (~on_call=ignore, ~concrete=false, xis: list(Constraint.t), ty: Typ.t)
+      (
+        ~ctx=Ctx.empty,
+        ~on_call=ignore,
+        ~concrete=false,
+        xis: list(Constraint.t),
+        ty: Typ.t,
+      )
       : t => {
     let may_miss =
       List.filter_mapi(xis, ~f=(idx, xi) =>
@@ -1278,6 +1286,7 @@ module CheckMatrix: CheckMatrix = {
       |> Int.Set.of_list;
     let { is_exhaustive, unseen_pattern, redundant_rows } =
       check_matrix(
+        ~ctx,
         ~concrete,
         ~may_miss,
         ~on_call,

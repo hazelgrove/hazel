@@ -346,7 +346,7 @@ let complete_type_path = (info_map, id, label: Language.Info.label) => {
         Typ.path_sig(label.ctx, carrier), ~default=[], ~f=items =>
         Typ.sig_module_member_names(
           label.ctx,
-          Typ.resolved_items(Closed(items)),
+          Typ.resolved_items(~ctx=label.ctx, ~self=carrier, Closed(items)),
         )
       )
     | _ => []

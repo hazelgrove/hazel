@@ -204,7 +204,7 @@ let has_type = (~source=?, ~complete=false, e: Exp.t, typ: Typ.t): verdict =>
   | { typ: Some(t), _ } =>
     Types.at_least(t, Typ.erase_hidden(Ctx.empty, typ))
     || Option.is_none(source)
-    && Typ.abstract_signature(typ)
+    && Typ.hides_members(Ctx.empty, typ)
     && Types.at_least(t, Types.published(typ))
       ? Holds
       : fails(

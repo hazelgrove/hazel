@@ -414,7 +414,7 @@ let rec type_of =
       | (Residual(complete), _) =>
         !complete
         || Typ.is_consistent(Ctx.empty, actual, expected)
-        || Typ.abstract_signature(expected)
+        || Typ.hides_members(Ctx.empty, expected)
         && Typ.is_consistent(Ctx.empty, actual, published(expected))
       };
     if (!fits) {

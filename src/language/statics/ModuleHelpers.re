@@ -277,7 +277,8 @@ let missing_items =
    declare. Read an item on its own if it mentions a member left out
    or one of [narrowed]. */
 let left_in =
-    (~want, ~keeps: Sig.holes, ~narrowed, have: list(Sig.t)): list(Sig.t) => {
+    (~ctx, ~want, ~keeps: Sig.holes, ~narrowed, have: list(Sig.t))
+    : list(Sig.t) => {
   let declared = m => Sig.covers_member(keeps, m) || Sig.contains(want, m);
   let stays = ({ root, _ }: Grammar.member_ref) =>
     switch (root) {
@@ -301,7 +302,7 @@ let left_in =
   };
   List.map2_exn(
     have,
-    Typ.resolved_items(Closed(ClosedSig.of_items(have))),
+    Typ.resolved_items(~ctx, Closed(ClosedSig.of_items(have))),
     ~f=(item, read) =>
     mentions_only_what_stays(item) ? item : read
   )
@@ -390,10 +391,10 @@ let realize = (~owner=?, ~against=?, ~paths=[], ctx, items, by) => {
       );
     /* The same check inside a submodule can supply a definition
        mentioned by one of the enclosing signature's members. */
-    let members = Typ.sig_members(Closed(ClosedSig.of_items(items)));
+    let members = Typ.sig_members(~ctx, Closed(ClosedSig.of_items(items)));
     let nested = (member: Sig.member) =>
       switch (member) {
-      | Val(_, ty) => Typ.abstract_signature(ty)
+      | Val(_, ty) => Typ.hides_members(ctx, ty)
       | _ => false
       };
     !List.exists(members, ~f=nested)
@@ -403,7 +404,7 @@ let realize = (~owner=?, ~against=?, ~paths=[], ctx, items, by) => {
           ~f=(x, _) => {
             open Util.OptUtil.Syntax;
             let* ty = Sig.find_value(members, x);
-            let* () = Option.some_if(Typ.abstract_signature(ty), ());
+            let* () = Option.some_if(Typ.hides_members(ctx, ty), ());
             let* supplied = Sig.find_value(by, x);
             /* The written counterpart can be finite even when this
                declaration is an instance of the very same family.
@@ -440,10 +441,10 @@ let realize = (~owner=?, ~against=?, ~paths=[], ctx, items, by) => {
                     ~paths,
                     ~against=
                       Option.value_map(requested, ~default=[], ~f=s =>
-                        Typ.sig_members(s)
+                        Typ.sig_members(~ctx, s)
                       ),
                     Sig.items(signature),
-                    Typ.sig_members(own),
+                    Typ.sig_members(~ctx, own),
                   );
                 Typ.temp(Sig(Closed(ClosedSig.of_items(inner))));
               },
@@ -471,15 +472,15 @@ let named_items = (~against, ~paths=[], ctx, path, items) =>
     ~owner=path,
     ctx,
     items,
-    Typ.sig_members(Closed(ClosedSig.of_items(items))),
+    Typ.sig_members(~ctx, Closed(ClosedSig.of_items(items))),
   );
 
 let named_type = (~ana, ~paths=[], ctx, path, ty) =>
   switch (Typ.head_sig(ctx, ty)) {
-  | Some(s) when Typ.abstract_signature(Typ.temp(Sig(s))) =>
+  | Some(s) when Typ.hides_members(ctx, Typ.temp(Sig(s))) =>
     let against =
       Option.value_map(Typ.head_sig(ctx, ana), ~default=[], ~f=s =>
-        Typ.sig_members(s)
+        Typ.sig_members(~ctx, s)
       );
     let items = named_items(~against, ~paths, ctx, path, Sig.items(s));
     Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
@@ -529,12 +530,17 @@ let narrowed =
       let ty_items =
         switch (self) {
         | Some(path) =>
-          named_items(~against=Typ.sig_members(ana_sig), ctx, path, source)
+          named_items(
+            ~against=Typ.sig_members(~ctx, ana_sig),
+            ctx,
+            path,
+            source,
+          )
         | None => source
         };
-      let own = Typ.sig_members(signature(ty_items));
+      let own = Typ.sig_members(~ctx, signature(ty_items));
       let filled = realized(ctx, written, ~by=own);
-      let ana_items = Typ.resolved_items(signature(filled));
+      let ana_items = Typ.resolved_items(~ctx, signature(filled));
       let expected = Sig.members(ana_items);
       let narrowed =
         List.filter_map(own, ~f=(m: Sig.member) =>
@@ -563,7 +569,7 @@ let narrowed =
       let source = Sig.holes(~init=holes, ty_items);
       let keeps = Sig.holes(ana_items);
       let listed =
-        left_in(~want=expected, ~keeps, ~narrowed, ty_items)
+        left_in(~ctx, ~want=expected, ~keeps, ~narrowed, ty_items)
         @ Sig.common_holes(keeps, source);
       /* A hole left in the source signature still stands for missing
          members of its kind. For one that is lost, assume them now. */
@@ -606,10 +612,10 @@ let leave_out = (ctx: Ctx.t, ~kept: Typ.t, d: Exp.t, ty: Typ.t): Exp.t => {
   let rec cast = (~sig_of, ~kept, ty) =>
     switch (sig_of(kept), sig_of(ty)) {
     | (Some(kept), Some(s)) =>
-      let own = Typ.sig_members(s);
+      let own = Typ.sig_members(~ctx, s);
       let unchanged = ref([]);
       let items =
-        Typ.resolved_items(kept)
+        Typ.resolved_items(~ctx, kept)
         |> Sig.map_values(~f=(x, kept) =>
              switch (Sig.find_value(own, x)) {
              | Some(ty) when !Typ.fast_equal(kept, ty) =>
@@ -660,7 +666,7 @@ let sealed =
   let mismatched_types = String.Set.of_list(mismatched_types);
   List.map2_exn(
     have,
-    Typ.resolved_items(Closed(ClosedSig.of_items(have))),
+    Typ.resolved_items(~ctx, Closed(ClosedSig.of_items(have))),
     ~f=(item, read) =>
     switch (Sig.member_of_item(read)) {
     | Some(Val(x, ty)) when Set.mem(checked, x) =>
@@ -804,10 +810,10 @@ let supplied = (~at_binding=false, ctx, ~ana, actual) => {
     switch (Typ.term_of(expected), Typ.term_of(ty)) {
     | (Sig(declared), Sig(provided)) =>
       let want = Sig.items(declared);
-      let own = Typ.resolved_items(provided);
+      let own = Typ.resolved_items(~ctx, provided);
       let have = Sig.members(own);
-      let required = Typ.sig_members(declared);
-      let local = lazy(Typ.supplied_members(~by=have, declared));
+      let required = Typ.sig_members(~ctx, declared);
+      let local = lazy(Typ.supplied_members(~ctx, ~by=have, declared));
       /* The binding can have a wider signature inside the literal.
          A mismatch on one of its other members does not hide those. */
       let items =

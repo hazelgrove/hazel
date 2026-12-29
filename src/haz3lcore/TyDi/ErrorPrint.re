@@ -307,7 +307,7 @@ let dot_on_type_parts = (~ctx, left, label): list(part) => {
       projected,
     ]
   | (Some({ term: Sig(s), _ }), Some(x)) =>
-    let members = Typ.sig_members(s);
+    let members = Typ.sig_members(~ctx, s);
     let hidden = Typ.projection_dependency(None, members, x);
     switch (Typ.signature_selection(None, members, x)) {
     | TypeStep =>

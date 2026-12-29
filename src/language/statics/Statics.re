@@ -4580,13 +4580,16 @@ and uexp_to_info_map_core =
          items assumed for a hole carry their resolved types rather than leaves
          that the module's own items could rebind. */
       let written = Typ.head_sig(ctx, ana);
-      let ana_items = Option.map(written, ~f=s => Typ.resolved_items(s));
+      let ana_items =
+        Option.map(written, ~f=s => Typ.resolved_items(~ctx, s));
       /* Guide a literal from the enclosing signature, but keep its
          own representations available to later items until the enclosing
          module has been checked. A local annotation takes precedence. */
       let view_of = signature => (
         signature,
-        Option.value_map(signature, ~default=[], ~f=s => Typ.sig_members(s)),
+        Option.value_map(signature, ~default=[], ~f=s =>
+          Typ.sig_members(~ctx, s)
+        ),
       );
       let view =
         view_of(
@@ -4639,7 +4642,7 @@ and uexp_to_info_map_core =
         | ([], _)
         | (_, None) => expected
         | ([_, ..._], Some(s)) =>
-          Typ.sig_members(Closed(replacing(side, redefined, s)))
+          Typ.sig_members(~ctx, Closed(replacing(side, redefined, s)))
         };
       let add_item =
           (
@@ -4751,7 +4754,7 @@ and uexp_to_info_map_core =
         };
         let expectations = members =>
           List.partition_tf(by_name(read(members)), ~f=((_, ty)) =>
-            Typ.abstract_signature(ty)
+            Typ.hides_members(ctx, ty)
           );
         let (guides, declared) = expectations(expected);
         let guide =
@@ -5640,7 +5643,7 @@ and uexp_to_info_map_core =
               members,
               ~f=
                 fun
-                | Val(_, ty) when Typ.abstract_signature(ty) => false
+                | Val(_, ty) when Typ.hides_members(ctx, ty) => false
                 | Val(_, ty)
                 | TypeManifest(_, ty) => Option.is_none(Typ.dependency(ty))
                 | TypeAbstract(_) => true,
@@ -5648,13 +5651,19 @@ and uexp_to_info_map_core =
           };
           let expected =
             switch (written) {
-            | Some(s) when Typ.abstract_signature(Typ.temp(Sig(s))) =>
+            | Some(s) when Typ.hides_members(ctx, Typ.temp(Sig(s))) =>
               let own =
-                Typ.sig_members(Closed(ClosedSig.of_items(have_items)));
+                Typ.sig_members(
+                  ~ctx,
+                  Closed(ClosedSig.of_items(have_items)),
+                );
               let filled =
                 ModuleHelpers.realized(ctx, Sig.items(s), ~by=own);
               available(
-                Typ.resolved_items(Closed(ClosedSig.of_items(filled))),
+                Typ.resolved_items(
+                  ~ctx,
+                  Closed(ClosedSig.of_items(filled)),
+                ),
               );
             | _ => available(ana_items)
             };
@@ -7168,18 +7177,18 @@ and check_coverage =
   let known = CoverageTyp.of_patterns(ctx, ty, elabs);
   let is_told = !Typ.fast_equal(known, ty);
   let constraints = List.map(pats, ~f=Info.pat_constraint);
-  let at_ty = Coverage.check(constraints, ty);
+  let at_ty = Coverage.check(~ctx, constraints, ty);
   let constraints =
     is_told
       ? List.map2_exn(pats, constraints, ~f=read_again(known)) : constraints;
-  let at_known = is_told ? Coverage.check(constraints, known) : at_ty;
+  let at_known = is_told ? Coverage.check(~ctx, constraints, known) : at_ty;
   let example_at = ((arm_ty, fits)) => {
     let constraints =
       List.map3_exn(pats, constraints, fits, ~f=(p, before, fits) =>
         fits ? read_again(arm_ty, p, before) : before
       );
     switch (
-      Coverage.check(~concrete=true, constraints, arm_ty).exhaustiveness
+      Coverage.check(~ctx, ~concrete=true, constraints, arm_ty).exhaustiveness
     ) {
     | Exhaustive => None
     | Inexhaustive(_) as missing => Some(missing)
@@ -7531,7 +7540,12 @@ and resolved_utyp_to_info_map_once =
         };
       switch (path_sig(m, pty), l.term) {
       | (Some(s), Label(l)) =>
-        let items = Typ.resolved_items(s);
+        let items =
+          Typ.resolved_items(
+            ~ctx,
+            ~self=?Option.some_if(from_module, pty),
+            s,
+          );
         let members = Sig.members(items);
         switch (owner_needed(members, l), step) {
         | (Some(_), Some(TypeStep)) => ok_of_kind(Message.Type(ty))
@@ -8226,7 +8240,12 @@ and resolved_utyp_to_info_map_once =
       } else {
         switch (path_sig(m, t.ty)) {
         | Some(s) =>
-          let items = Typ.resolved_items(s);
+          let items =
+            Typ.resolved_items(
+              ~ctx,
+              ~self=?Option.some_if(from_module, t.ty),
+              s,
+            );
           let members = path_members(items);
           let holes = Sig.holes(items);
           let may_name =
@@ -8518,6 +8537,7 @@ and resolved_utyp_to_info_map_once =
         let as_vars = Typ.of_member_refs(~siblings);
         let items =
           Typ.resolved_items(
+            ~ctx,
             Closed(ClosedSig.map(Sig.map_typ(as_vars), items)),
           );
         let ctx = List.fold(items, ~init=ctx, ~f=Typ.bind_sig_item);
