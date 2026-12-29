@@ -409,8 +409,8 @@ let module_root_name = (term: term) =>
   | _ => None
   };
 
-/* A quotation can still contain paths rooted at its own binders.
-   They are written value occurrences, just as in the expression. */
+/* The root of a written module path is a value occurrence. Each
+   declaration scopes over later items, even in a signature. */
 let rec map_values = (~bind, ~root, ~expression, scope, ty: t): t => {
   let below = map_values(~bind, ~root, ~expression);
   let f_exp = (_, e) => expression(scope, e);
@@ -1052,8 +1052,7 @@ let further_in = (~by: int): (t => t) =>
       },
   );
 
-/* Quotations contain written annotations. Outside them a signature
-   must already be closed before a substitution reads its members. */
+/* A signature must be closed before substitution reads its members. */
 let rec subst = (s: t, x: TPat.t): (t => t) => {
   /* Found once for all the binders of `ty`: `s` can be large, and `ty` can
      bind many names, as an expanded recursive type does. */
@@ -2424,8 +2423,7 @@ let rec canonical_path = (ctx: Ctx.t, path: t): t => {
 };
 
 /* Extending a value path requires evidence that the new prefix is
-   a module. Statics has the judgment at this dot. A quotation has
-   the signature at the path. */
+   a module. Statics supplies the judgment at this dot. */
 let value_step = (~select, e, prefix, label) => {
   let* name = Label.name(label);
   let path = project(~last=ModuleStep, prefix, [name]);
@@ -6387,10 +6385,34 @@ let hidden_path = (ctx: Ctx.t, ty: t) =>
   | _ => None
   };
 
-/* Expressions as resolve_vars left them. VALID in the scope used to
-   resolve their names, so only the latest answer is kept. */
+/* Only paths in annotations can read a value name. A nested hole may
+   itself contain an expression with such an annotation. */
+let may_read_root =
+  TypWalk.somewhere((ty: t) =>
+    switch (ty.term) {
+    | Path(_)
+    | Unknown(Erased(_))
+    | Unknown(Hole(MultiHole(_))) => true
+    | _ => false
+    }
+  );
+
+let annotation_scope = (ctx, paths) => {
+  let scope = Ctx.type_scope(ctx);
+  paths ? scope :
+    List.drop_while(scope, ~f=fun
+      | Ctx.TVarEntry(_) => false
+      | VarEntry(_)
+      | TheoremEntry(_)
+      | LivelitEntry(_)
+      | ConstructorEntry(_) => true
+    );
+};
+
+/* Expressions in malformed types. VALID only in the scope of their
+   annotations, so only the latest answer is kept. */
 let resolved_exps:
-  ObjectTable.t(TermBase.Exp.t, (list(Ctx.entry), TermBase.Exp.t)) =
+  ObjectTable.t(TermBase.Exp.t, (bool, list(Ctx.entry), TermBase.Exp.t)) =
   ObjectTable.create();
 
 let rec resolve_vars =
@@ -6536,7 +6558,7 @@ and resolve_vars_in_decl =
 /* Written items scope sequentially. A type member is in scope in its own
    definition; a value member roots the paths after it. Each is bound by its
    site, as a declaration in the program is, which is how closing the
-   signature knows its mentions (to_member_refs). In a quotation the
+   signature knows its mentions (to_member_refs). In a type hole the
    signature is still source. Like the other local binders, its items
    must still work when a step copies them with fresh ids. */
 and resolve_vars_in_items =
@@ -6614,23 +6636,32 @@ and resolve_vars_in_items =
    is taken as it is, so that this does not grow with the nesting. */
 and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
   {
-    let scope = Ctx.type_scope(ctx);
     switch (ObjectTable.find(resolved_exps, exp)) {
-    | Some((known, resolved)) when phys_equal(known, scope) => resolved
+    | Some((paths, known, resolved))
+        when phys_equal(known, annotation_scope(ctx, paths)) => resolved
     | Some(_)
     | None =>
+      let paths = ref(false);
+      let note = ty => paths := paths^ || may_read_root(ty);
       let resolved =
         map_types_in_exp(
           {
-            f_typ: (ctx, ty) => resolve_vars(~in_hole=true, ctx, ty),
+            f_typ: (ctx, ty) => {
+              note(ty);
+              resolve_vars(~in_hole=true, ctx, ty);
+            },
             f_binder: (ctx, tp) => keep_written(ctx, tp),
-            f_decl: (ctx, tp, def) => resolve_vars_in_decl(ctx, tp, def),
+            f_decl: (ctx, tp, def) => {
+              note(def);
+              resolve_vars_in_decl(ctx, tp, def);
+            },
           },
           ctx,
           exp,
         );
-      ObjectTable.set(resolved_exps, exp, (scope, resolved));
-      ObjectTable.set(resolved_exps, resolved, (scope, resolved));
+      let answer = (paths^, annotation_scope(ctx, paths^), resolved);
+      ObjectTable.set(resolved_exps, exp, answer);
+      ObjectTable.set(resolved_exps, resolved, answer);
       resolved;
     }
   };
