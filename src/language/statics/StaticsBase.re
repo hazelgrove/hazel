@@ -1473,6 +1473,16 @@ let without_modules = () => {
               Sig(Closed(ClosedSig.of_items(keeping_items(items))))
               |> Typ.temp;
             }
+        | Sig(s) =>
+          /* A module coming out of ? can have functions whose own
+             arguments need guards. Only values cross the boundary.
+             In particular an equation T = S -> Int must not become
+             T = { ? } -> Int in the intervening signature. */
+          let guarded =
+            Sig.map_values(Typ.resolved_items(s), ~f=(_, ty) =>
+              Some(go(~argument, ~level, ty))
+            );
+          Typ.temp(Sig(Closed(ClosedSig.of_items(guarded))));
         | _ => TypWalk.map_parts(go(~argument, ~level), ty)
         };
       }
@@ -1612,7 +1622,11 @@ let guards_at_unknown = (ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): list(Typ.t) => {
         go_with(~visits=under(TPat.tyvars_of(tp), visits), ~ana, body)
         |> Option.map(~f=body => Rec(tp, body) |> Typ.temp)
       | (_, Rec(tp, body)) =>
+        /* This guard has the shape of the source, so it doesn't
+           bind the target's recursive name. Close any part taken
+           from the target after the finite walk. */
         go_with(~visits=under(TPat.tyvars_of(tp), visits), ~ana=body, ty)
+        |> Option.map(~f=Typ.subst(ana, tp))
       | (Poly(tp, ty), Poly(tp', ana)) =>
         switch (Typ.shared_binders(ctx, tp, ty, tp', ana)) {
         | Some((tp, ty, ana)) =>

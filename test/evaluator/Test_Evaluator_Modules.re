@@ -614,6 +614,38 @@ let check_results = (~expected: string, program: string) => {
   };
 };
 
+let recursive_argument =
+  test_case("A member can take its own recursive module through ?", `Quick, () =>
+    check_results(
+      ~expected="1",
+      "let m : { let a : ? } = { let a = fun _ -> 1 } in let n : rec R -> {let a:(R,{let x:Int}) -> Int}=m in n.a(n,{let x=3})",
+    )
+  );
+
+let test_guard_equations =
+  test_case(
+    "A guard changes the argument of a function, not its type definition",
+    `Quick,
+    () => {
+      let def = "({type T={let x:Int} -> Int;let f=fun (a:{let x:Int}) -> a.x}:?)";
+      let call = "m.f({let x=1})";
+      List.iter(
+        ["T", "{let x:Int} -> Int"],
+        ~f=ty => {
+          let view = "m:{type T={let x:Int} -> Int;let f:" ++ ty ++ "}";
+          check_results(
+            ~expected="1",
+            "let " ++ view ++ "=" ++ def ++ " in " ++ call,
+          );
+          check_results(
+            ~expected="1",
+            "(fun (" ++ view ++ ") -> " ++ call ++ ")(" ++ def ++ ")",
+          );
+        },
+      );
+    },
+  );
+
 let test_cast_sequence =
   test_case(
     "Casts through signature holes agree in a function and one by one",
@@ -997,6 +1029,17 @@ let test_casts_through_unknown =
         (
           "({ let x = 1; ? }:{ ? }).x",
           {|type A=+K({let x:Int;?}) in (fun K(m:?) -> m.x)(K({let x=1;?}))|},
+        ),
+        /* A guard can leave the field's module waiting even though
+           its enclosing singleton has a known shape. */
+        ("1", {|(({ ?; let x = 1 } : ?) : (a = { let x : Int })).a.x|}),
+        (
+          "1",
+          {|(({ ?; let x = 1 } : {let x:Int; ?}) : (a = { let x : Int })).a.x|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+          {|(({ let x = 1; ? } : ?) : (a = { let x : Int })).a.x|},
         ),
         /* A member keeps its cast, as an entry does. */
         ("true:Int", {|module M = { let x : Int = (true : ?) } in M.x|}),
@@ -2000,6 +2043,8 @@ let tests = (
     test_member_rebound_after_stuck_item,
     test_member_before_stuck_item,
     test_hole_item_stays,
+    recursive_argument,
+    test_guard_equations,
     test_cast_sequence,
     test_manifest_holes,
     test_casts_through_unknown,
