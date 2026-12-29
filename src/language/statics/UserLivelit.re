@@ -121,6 +121,29 @@ let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
   TypeDecl.read(ctx, Typ.resolve_vars(ctx, written));
 };
 
+/* The editor writes the model back into the use. It must already be
+   data, independent of bindings around the use. A signed literal is
+   written with a unary operator. Only constructor applications build
+   data directly. Other applications and new forms require an explicit
+   decision before they can be stored. */
+let rec model_value = (e: Exp.t): bool =>
+  switch (Exp.strip_wrappers(e).term) {
+  | Atom(_)
+  | LabelLit(_)
+  | Constructor(_)
+  | UnOp(Int(Minus), { term: Atom(Int(_)), _ })
+  | UnOp(Float(Minus), { term: Atom(Float(_)), _ }) => true
+  | Asc(inner, _) => model_value(inner)
+  | Tuple(entries) =>
+    List.for_all(entries, ~f=entry =>
+      !TupleEntry.label_unknown(entry)
+      && model_value(TupleEntry.value(entry))
+    )
+  | ListLit((items, _)) => List.for_all(items, ~f=model_value)
+  | Ap(_, fn, arg) => Option.is_some(Exp.ctr_name(fn)) && model_value(arg)
+  | _ => false
+  };
+
 /* `^name.expand(model)`, which evaluates the use. */
 let expansion = (~name: string, model: Exp.t): Exp.t =>
   F.Exp.ap(

@@ -39,3 +39,6 @@ let pattern_var:
 
 /* A defined use calls the expand member of its binding. */
 let expansion: (~name: string, Exp.t) => Exp.t;
+
+/* Closed model data as written at a use. */
+let model_value: Exp.t => bool;

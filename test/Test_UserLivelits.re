@@ -196,11 +196,7 @@ let evaluation_cases = [
       "^dbl(4) + 1",
     ),
   ),
-  (
-    "a model is code in the client's scope",
-    "10",
-    "let x = 5 in " ++ def("^dbl(x)"),
-  ),
+  ("a negative model is a signed literal", "0", def("^dbl(-5) + 10")),
   ("a use of an inner definition is its expansion", "\"a!\"", shadowing),
   (
     "a use of a definition not yet written is indeterminate, and the program goes on",
@@ -218,7 +214,65 @@ let all_statics_cases = statics_cases @ not_module @ misplaced_binders;
 
 let tests = (
   "UserLivelits",
-  [
+  List.map(["x", "2 + 3", "f(3)", "?"], ~f=model =>
+    test_case(
+      "a model cannot be " ++ model,
+      `Quick,
+      () => {
+        let program =
+          "let x = 5 in let f = fun n -> n in "
+          ++ def("^dbl(" ++ model ++ ")");
+        check(
+          bool,
+          "closed model required",
+          true,
+          List.exists(
+            errors(program),
+            ~f=
+              String.is_suffix(
+                ~suffix="Expected a closed model value for this livelit",
+              ),
+          ),
+        );
+      },
+    )
+  )
+  @ [
+    test_case("nested model data is closed all the way down", `Quick, () => {
+      List.iter(
+        [
+          ("Some((1, [2, 3]))", true),
+          ("Some((1, [2, x]))", false),
+          ("Some((1, [2, ?]))", false),
+          ("Some((1, [2, f(3)]))", false),
+        ],
+        ~f=((src, expected)) =>
+        check(
+          bool,
+          src,
+          expected,
+          Language.UserLivelit.model_value(AtOnce.exp(src)),
+        )
+      )
+    }),
+    test_case(
+      "an invalid model does not run expand",
+      `Quick,
+      () => {
+        open Language;
+        let program = AtOnce.exp("let x = 5 in " ++ def("^dbl(x)"));
+        let result =
+          Test_Evaluator_Prelude.evaluate(
+            Test_Evaluator_Prelude.elaborate(program),
+          );
+        check(
+          bool,
+          "no expansion value",
+          false,
+          ValueChecker.is_value(result),
+        );
+      },
+    ),
     test_case(
       "a probe follows a use when only expand changes",
       `Quick,
