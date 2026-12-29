@@ -1511,11 +1511,17 @@ let vars_in = (ty: Typ.t): list((Id.t, TyVar.t, option(binder))) => {
     around := outside;
     ty;
   };
-  let _ =
+  let rec visit = ty =>
     Typ.map_term(
       ~f_typ=
         (continue, t) =>
           switch (t.term) {
+          /* map_term visits the name of a sum constructor as a temporary
+             Var for remapping its id. Only payloads can use type variables. */
+          | Sum(sm) => {
+              ...t,
+              term: Sum(ConstructorMap.map_preserving(visit, sm)),
+            }
           | Var(x) =>
             note(Typ.rep_id(t), x);
             t;
@@ -1542,6 +1548,7 @@ let vars_in = (ty: Typ.t): list((Id.t, TyVar.t, option(binder))) => {
         },
       ty,
     );
+  ignore(visit(ty));
   found^;
 };
 
@@ -2050,6 +2057,7 @@ let tests = (
             "type P = poly a -> a -> Int in let f : P = fun x -> let g : P = fun y -> type a = Bool in let z = (x, y) in 1 in 1 in f",
             /* One that the type binds itself, and that has a place. */
             "let x : rec t -> [t] = ? in x",
+            "type T = + C(Int) in C(1)",
           ],
           ~f=text =>
           check(bool, text, true, shows_its_variables(text))
