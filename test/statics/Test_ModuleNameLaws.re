@@ -284,7 +284,7 @@ let observe = (d, source) => {
 
 /* Make the same observation at a losing use. Both types printed by the
    checker must be readable in the context of the actual mark. */
-let mismatch = (d, source) => {
+let read_mismatch = (expected, source) => {
   let c = check(source);
   let marks =
     Id.Map.to_alist(c.infos)
@@ -300,8 +300,8 @@ let mismatch = (d, source) => {
       };
     let text =
       Haz3lcore.ErrorPrint.string_of_marks(info, [mark]) |> Show.one_line;
-    if (!Typ.equal_up_to_aliases(ctx, syn, Show.read(ctx, ground(d)))) {
-      fail(source, text);
+    if (!Typ.equal_up_to_aliases(ctx, syn, Show.read(ctx, expected))) {
+      fail(source, "expected the type " ++ expected ++ "\n" ++ text);
     };
     switch (Show.types_said(mark, text)) {
     | Some((_, types)) =>
@@ -315,6 +315,8 @@ let mismatch = (d, source) => {
     )
   };
 };
+
+let mismatch = (d, source) => read_mismatch(ground(d), source);
 
 let client = (prefix, rhs, body) =>
   prefix ++ "let it=(" ++ rhs ++ ") in " ++ body;
@@ -885,6 +887,17 @@ let proof_shadow = d => {
       );
     },
   );
+  /* Here a usable name for the outer owner still exists. Reading
+     its original spelling would silently refer to the other owner. */
+  let inner =
+    pre
+    ++ fmt("module B=A in module A=%s in let it=saved in ", module_(other));
+  let actual = fmt("{type P=%s;let y:Int}", proof("B"));
+  let source = inner ++ "it.y";
+  let c = clean(source);
+  let (ctx, ty) = at_it(c);
+  reads(source, ctx, ty, inspect(ctx, ty));
+  read_mismatch(actual, inner ++ "(it:Bool)");
 };
 
 /* Shadowing changes what can be written, never the binding meant by a
