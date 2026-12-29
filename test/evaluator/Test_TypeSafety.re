@@ -1482,14 +1482,31 @@ let observations = () => {
         Labeled(IdTagged.IdTag.temp(), Label.temp(EmptyHole), one),
       ]),
     );
-  let omit = name =>
+  let ask = (builtin, receiver, name) =>
     Exp.temp(
       Ap(
         Forward,
-        Exp.temp(BuiltinFun("omit_labels")),
-        pair(row, Exp.temp(LabelLit(name))),
+        Exp.temp(BuiltinFun(builtin)),
+        pair(receiver, Exp.temp(LabelLit(name))),
       ),
     );
+  List.iter(
+    ["project_labels", "select_labels", "omit_labels"],
+    ~f=builtin => {
+      expect_stop("a tuple supplies a", false, ask(builtin, ab, "a"));
+      expect_stop(
+        "a module cannot supply tuple entries",
+        true,
+        ask(builtin, Exp.temp(Module([])), "a"),
+      );
+      expect_stop(
+        "a label is not a tuple",
+        true,
+        ask(builtin, Exp.temp(LabelLit("b")), "a"),
+      );
+    },
+  );
+  let omit = ask("omit_labels", row, _);
   expect_stop("the hole could supply b", true, omit("b"));
   expect_stop("the hole cannot supply another a", false, omit("a"));
   let plain =
@@ -2208,6 +2225,12 @@ let tests = (
     Alcotest.test_case("what omit_labels leaves", `Quick, omission),
     holds_of(~speed=`Quick, "omit_labels((a=1,b=true), ?) : (a=Int)"),
     holds_of(~speed=`Quick, "omit_labels((a=1,b=true), `b`) : (a=Int)"),
+    holds_of(~speed=`Quick, "project_labels(`b`, `a`)"),
+    holds_of(
+      ~speed=`Quick,
+      "let m : ? = {let a=1} in project_labels(m, `a`)",
+    ),
+    holds_of(~speed=`Quick, "let m : ? = {let a=1} in select_labels(m, `a`)"),
     holds_of("omit_labels(((a=1,?=true):?),`b`)"),
     holds_of("omit_labels((a=1,?=true),`a`)"),
     holds_of("group_by_label(?,`a`)"),
