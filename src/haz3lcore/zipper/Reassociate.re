@@ -1442,14 +1442,16 @@ let edit_of = (~was: Segment.t, z: t): edit => {
   let same_word = (a, b) => {
     let (short, long) =
       String.length(a) < String.length(b) ? (a, b) : (b, a);
-    String.length(long) == String.length(short)
-    + 1
+    let added = String.length(long) - String.length(short);
+    added > 0
     && {
       let i = String.length(String.common_prefix2(short, long));
-      (Char.is_alpha(long.[i]) || Char.is_digit(long.[i]))
-      && String.equal(
-           String.drop_prefix(short, i),
-           String.drop_prefix(long, i + 1),
+      String.equal(
+        String.drop_prefix(short, i),
+        String.drop_prefix(long, i + added),
+      )
+      && String.for_all(String.sub(long, ~pos=i, ~len=added), ~f=c =>
+           Char.is_alpha(c) || Char.is_digit(c)
          );
     }
     && !is_owned(a)

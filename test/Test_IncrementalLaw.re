@@ -174,7 +174,16 @@ let many = n => {
   let* count = int_range(3, n);
   let* i = oneof_list([0, count / 2, count - 1]);
   let* after = bool;
-  let* input = oneof_list(["x", "(", "=", "\n", " ", "#c#", "2"]);
+  let typed = {
+    let+ key = oneof_list(["x", "(", "=", "\n", " ", "#c#", "2"]);
+    Language.Token.to_list(key) |> List.map(~f=k => Action.Insert(k));
+  };
+  let pasted = {
+    let* n = int_range(10, 9999);
+    let+ name = bool;
+    [Action.Paste(name ? MemberWork.name(n) : Int.to_string(n))];
+  };
+  let* input = oneof_weighted([(3, typed), (1, pasted)]);
   let+ shape = oneof_list(["members", "bare", "table", "case", "local"]);
   let rows = (separator, row) =>
     List.init(count, ~f=i => row(Int.to_string(i), MemberWork.name(i)))
@@ -195,7 +204,7 @@ let many = n => {
   (text, MemberWork.name(i), after, input);
 };
 
-/* Every prefix in a row, a case arm, a local binding or a member agrees
+/* Every typed prefix or paste in a row, case arm, binding or member agrees
    with the whole reader, including deletion on either side of the caret. */
 let inside = ((text, target, after, input)) => {
   let z = loaded(~root=Exp, text);
@@ -206,11 +215,12 @@ let inside = ((text, target, after, input)) => {
     ...point,
     col: point.col + skip,
   };
-  let insert =
-    Language.Token.to_list(input) |> List.map(~f=k => Action.Insert(k));
   let edits =
-    insert
-    @ [Destruct(Local(Left, ByChar)), Destruct(Local(Right, ByChar))];
+    input
+    @ [
+      Action.Destruct(Local(Left, ByChar)),
+      Destruct(Local(Right, ByChar)),
+    ];
   after_key(~root=Exp, z);
   let z = perform(~root=Exp, z, Move(Point(point, None)));
   after_key(~root=Exp, z);
@@ -249,8 +259,8 @@ let inside = ((text, target, after, input)) => {
 let cases = n =>
   QCheck.make(many(n), ~print=((text, target, after, input)) =>
     Printf.sprintf(
-      "type %S %s %s in %S",
-      input,
+      "%s %s %s in %S",
+      Test_RoundtripFuzz.show_actions(input),
       after ? "after" : "before",
       target,
       text,

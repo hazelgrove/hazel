@@ -1078,6 +1078,7 @@ let middle_key_test = () => {
       ("a letter", 0, Util.Direction.Right, "abc", [], typed("d")),
       ("a digit", 0, Right, "7", [], typed("5")),
       ("a digit beside a comma", 0, Right, "6", [], typed("5")),
+      ("pasting digits beside a comma", 0, Right, "6", [], [Paste("123")]),
       ("a space", 0, Right, "6", [], typed(" ")),
       ("an operator", 23800, Right, "6", [], typed("+")),
       ("a delimiter deleted", 11900, Right, "8", [], [delete]),
