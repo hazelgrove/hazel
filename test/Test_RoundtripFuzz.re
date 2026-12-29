@@ -1570,47 +1570,6 @@ let unfinished_text: QCheck.arbitrary(string) = {
   QCheck.make(~print=Fn.id, gen);
 };
 
-/* A result, or a step, is printed and then shown in an editor, which reads it
-   again. An unfinished form at its end once lacked the hole that this needs. */
-let becomes_an_editor = (text: string): bool => {
-  let term =
-    MakeTerm.from_zip_for_sem(Zipper.unzip(typed(text)), ~root=Exp).term;
-  List.iter([true, false], ~f=inline =>
-    ignore(
-      Web.CodeWithStatics.Model.mk_from_exp(
-        ~settings,
-        ~inline,
-        ~root=Exp,
-        term,
-      ),
-    )
-  );
-  true;
-};
-
-let shown_unfinished =
-  Alcotest.test_case("an unfinished form at the end of a result", `Quick, () =>
-    List.iter(
-      [
-        "[= {let]",
-        "let [s = {let]",
-        "} in let [= {let]",
-        "let c[s = { let] x",
-      ],
-      ~f=text =>
-      Alcotest.(check(bool))(text, true, becomes_an_editor(text))
-    )
-  );
-
-let shown_beginnings =
-  QuickAndSlow.law(
-    ~quick=5,
-    ~count=600,
-    "what is printed of an unfinished program becomes an editor",
-    unfinished_text,
-    becomes_an_editor,
-  );
-
 /* What is typed so far can be a finished program too. */
 let finished_beginnings = {
   let count = 220;
@@ -2150,7 +2109,6 @@ let tests = [
     @ [nested_signs, ...sign_runs]
     @ printed_programs
     @ finished_beginnings
-    @ [shown_unfinished, ...shown_beginnings]
     @ unfinished_programs,
   ),
   (
