@@ -133,6 +133,10 @@ let rec model_value = (e: Exp.t): bool =>
   | Constructor(_)
   | UnOp(Int(Minus), { term: Atom(Int(_)), _ })
   | UnOp(Float(Minus), { term: Atom(Float(_)), _ }) => true
+  /* A function is already a value. Its parameters are local but it
+     cannot rely on a binding around the use when written back. */
+  | Fun(_)
+  | TypFun(_) => List.is_empty(Exp.free_vars(e))
   | Asc(inner, _) => model_value(inner)
   | Tuple(entries) =>
     List.for_all(entries, ~f=entry =>

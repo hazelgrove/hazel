@@ -423,6 +423,7 @@ let core_mark_err_view =
     | ModuleTypeMemberMismatch(_)
     | BadOperator(_)
     | BadLivelitModel(_)
+    | OpenLivelitModel
     | BadTheorem(_)
     | Redundant
     | ExpectedConstructor
@@ -886,6 +887,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
+  | OpenLivelitModel
   | BadTheorem(_)
   | IsLivelitName(_)
   | UnexpectedLabelSort(_)
@@ -1017,6 +1019,7 @@ let exp_mark_err_view =
           SigLetNotAName |
           BadOperator(_) |
           BadLivelitModel(_) |
+          OpenLivelitModel |
           BadTheorem(_) |
           IsLivelitName(_) |
           ExpectationMismatch(_) |
@@ -1207,6 +1210,8 @@ let exp_mark_err_view =
       ),
     )
   | BadLivelitModel(_) =>
+    div_err([text("This built-in livelit cannot read the model as written")])
+  | OpenLivelitModel =>
     div_err([text("Expected a closed model value for this livelit")])
   | BadTheorem(typ) =>
     div_err([
@@ -1573,6 +1578,7 @@ let mod_view =
       SigLetNotAName |
       BadOperator(_) |
       BadLivelitModel(_) |
+      OpenLivelitModel |
       BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
@@ -1747,6 +1753,7 @@ let tpat_view =
       | LabelNotFound(_)
       | BadOperator(_)
       | BadLivelitModel(_)
+      | OpenLivelitModel
       | BadTheorem(_)
       | IsLivelitName(_)
       | ExpectationMismatch(_)
@@ -1884,6 +1891,7 @@ let label_info_view =
       TupleExtensionRequiresTuples |
       BadOperator(_) |
       BadLivelitModel(_) |
+      OpenLivelitModel |
       BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
@@ -1977,6 +1985,7 @@ let sig_view =
       ModuleMemberIsType(_) |
       BadOperator(_) |
       BadLivelitModel(_) |
+      OpenLivelitModel |
       BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
@@ -2047,6 +2056,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       SigLetNotAName |
       BadOperator(_) |
       BadLivelitModel(_) |
+      OpenLivelitModel |
       BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |

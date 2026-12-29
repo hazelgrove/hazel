@@ -72,6 +72,7 @@ type t =
   | SigLetNotAName
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
+  | OpenLivelitModel
   | BadTheorem(Typ.t)
   | IsLivelitName({
       name: string,
