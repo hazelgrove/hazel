@@ -4,7 +4,7 @@
    the elaboration, nor in the type of a builtin that the program uses. The
    definitions stand under "The properties" below:
 
-   - [is_complete]: which programs the law is about.
+   - [judge_and_elab]: which programs the law is about.
    - [elaboration_keeps_type]: the elaborated program has the program's type.
    - [preservation]: each step that is looked at (the first ten, then every
      fifth, up to [max_steps]) keeps the type of the program and brings no
@@ -204,7 +204,7 @@ let has_no_static_error = (e: Exp.t): verdict => {
 
 /* What makes a term incomplete: a hole, and a type that is `?` as written or as
    statics leaves it, which is that of a parameter that nothing says, or of an
-   empty list. For the type of a builtin see [unknown_builtins]. */
+   empty list. For the type of a builtin see [has_unknown_builtin]. */
 type gaps = {
   hole: bool,
   typ: bool,
@@ -264,13 +264,9 @@ let gaps = (e: Exp.t): gaps => {
     typ: typ^,
   };
 };
-let has_hole = e => gaps(e).hole;
-let has_unknown_type = e => gaps(e).typ;
-
-/* The builtins with a `?` in their type that a program names, given its
-   elaboration. A name that the program defines itself is not free in it. */
-let unknown_builtins = (elab: Exp.t): list(Var.t) =>
-  List.filter(Exp.free_vars(elab), ~f=x =>
+/* In the elaboration, only a free name can refer to a builtin. */
+let has_unknown_builtin = vars =>
+  List.exists(vars, ~f=x =>
     Option.exists(
       Ctx.lookup_var(Builtins.ctx_init(None), x), ~f=(entry: Ctx.var_entry) =>
       Typ.has_unknown(entry.typ)
@@ -316,17 +312,6 @@ let property = (~after_step_from=?, name, verdict) =>
   };
 
 /* ---- The properties ---- */
-
-/* A program is complete if it has no static error, no hole and no `?`: neither as
-   written, nor in its elaboration, nor in the type of a builtin that it uses.
-   (Statics leaves out some annotations of a module's members, so the elaboration
-   alone does not show every `?`.) */
-let is_complete = (info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t): bool =>
-  !has_static_error(info_map)
-  && List.for_all([exp, elab], ~f=e =>
-       !has_hole(e) && !has_unknown_type(e)
-     )
-  && List.is_empty(unknown_builtins(elab));
 
 /* If a complete program has type `typ`, then so does its elaboration `elab`. */
 let elaboration_keeps_type = (elab: Exp.t, typ: Typ.t): verdict =>
@@ -476,7 +461,13 @@ let is_looked_at = n => n < 10 || n mod 5 == 0;
 /* The properties of a complete program: of its elaboration, of the evaluator's
    run and of the stepper's first steps */
 let run =
-    (~max_steps: int, info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t)
+    (
+      ~max_steps: int,
+      ~closed,
+      info_map: Statics.Map.t,
+      exp: Exp.t,
+      elab: Exp.t,
+    )
     : judged => {
   let typ = Test_Evaluator_Prelude.elaborated_type(info_map, exp);
   let breaks = (where, { at, why }) =>
@@ -530,25 +521,40 @@ let run =
       ) {
       | Fails(problem) => breaks("the evaluator", problem)
       /* The stepper can unfold a builtin into unelaborated code. */
-      | Holds when !List.is_empty(Exp.free_vars(elab)) => Safe(0, false)
+      | Holds when !closed => Safe(0, false)
       | Holds => steps(0, elab)
       }
     }
   };
 };
 
-let judge = (~max_steps: int, exp: Exp.t): judged => {
+/* A program is complete if it has no static error, no hole and no `?`: neither as
+   written, nor in its elaboration, nor in the type of a builtin that it uses.
+   (Statics leaves out some annotations of a module's members, so the elaboration
+   alone does not show every `?`.) */
+let judge_and_elab = (~max_steps, exp) => {
   let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
-  if (is_complete(info_map, exp, elab)) {
-    run(~max_steps, info_map, exp, elab);
-  } else if (has_static_error(info_map)) {
-    Marked;
-  } else if (has_hole(exp) || has_hole(elab)) {
-    With_hole;
-  } else {
-    With_unknown_type;
-  };
+  let judged =
+    if (has_static_error(info_map)) {
+      Marked;
+    } else {
+      let written = gaps(exp);
+      let made = gaps(elab);
+      if (written.hole || made.hole) {
+        With_hole;
+      } else if (written.typ || made.typ) {
+        With_unknown_type;
+      } else {
+        let vars = Exp.free_vars(elab);
+        has_unknown_builtin(vars)
+          ? With_unknown_type
+          : run(~max_steps, ~closed=List.is_empty(vars), info_map, exp, elab);
+      };
+    };
+  (judged, elab);
 };
+
+let judge = (~max_steps, exp) => fst(judge_and_elab(~max_steps, exp));
 
 /* What a program applies type functions to */
 type applied = {
@@ -619,8 +625,8 @@ let gen = (~size=Programs.running.size, ~edits: int, st): case => {
 };
 
 /* Judges a program, which is stepped too, and its edits, which are not. */
-let judge_case = (~max_steps, { exp, edits }: case): (judged, list(judged)) => (
-  judge(~max_steps, exp),
+let judge_case = (~max_steps, { exp, edits }: case) => (
+  judge_and_elab(~max_steps, exp),
   List.map(
     edits,
     ~f=edit => {
@@ -701,7 +707,7 @@ let law = {
       gen(~size, ~edits),
     ),
     ({ exp, _ } as case) => {
-      let (judged, judged_edits) = judge_case(~max_steps, case);
+      let ((judged, elab), judged_edits) = judge_case(~max_steps, case);
       let reach = QuickAndSlow.reach;
       switch (judged) {
       | Breaks(why) => Alcotest.fail(why)
@@ -711,7 +717,6 @@ let law = {
       | Known_fault => reach(known_fault)
       | Too_long => reach(too_long)
       | Safe(_, is_all) =>
-        let (_, elab) = StandaloneProgram.statics_and_elab(exp);
         let applied = applied(elab);
         List.iter(
           [
@@ -772,16 +777,16 @@ let names_unknown_builtin = src =>
     `Quick,
     () => {
       let exp = Test_Evaluator_Prelude.parse_exp(src);
-      let (_, elab) = StandaloneProgram.statics_and_elab(exp);
+      let (judged, elab) = judge_and_elab(~max_steps=100, exp);
       Alcotest.(check(bool))(
         "no other `?`",
         false,
-        has_unknown_type(exp) || has_unknown_type(elab),
+        gaps(exp).typ || gaps(elab).typ,
       );
       Alcotest.(check(bool))(
         "a `?` in the type of a builtin",
         true,
-        Poly.equal(judge(~max_steps=100, exp), With_unknown_type),
+        Poly.equal(judged, With_unknown_type),
       );
     },
   );
