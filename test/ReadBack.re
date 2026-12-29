@@ -685,9 +685,15 @@ let hides_only_what_is_switched_off = (display, program) => {
     ...display,
     ExpToSegment.Settings.cut_types: false,
   };
+  /* Every display writes types with names, independently of its
+     switches. In particular a returned module has the equations of
+     its types here, whereas evaluation holds the recursive product.
+     Read-back of those equations as the same type is checked separately
+     in Test_Statics_TypeGroups. */
+  let named = Naming.exp(ExpToSegment.in_scope_everywhere, program);
   let shown = shown_program(display, program);
   Printed.equal.exp(
-    without_hidden(display, program),
+    without_hidden(display, named),
     without_hidden(display, shown),
   )
   || QCheck.Test.fail_reportf(

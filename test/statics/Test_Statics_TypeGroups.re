@@ -561,13 +561,20 @@ let examples = {
       `Quick,
       () => {
         let readable = (~whole, src) => {
-          let (map, elab) =
-            StandaloneProgram.statics_and_elab(parse_exp(src));
-          Alcotest.(check(list(string)))(
-            src,
-            [],
-            Haz3lcore.ErrorPrint.all(map),
-          );
+          let inspect = src => {
+            let exp = parse_exp(src);
+            let (map, elab) = StandaloneProgram.statics_and_elab(exp);
+            Alcotest.(check(list(string)))(
+              src,
+              [],
+              Haz3lcore.ErrorPrint.all(map),
+            );
+            let info =
+              Statics.Map.lookup_exp(Exp.rep_id(exp), map)
+              |> Option.value_exn;
+            (elab, info.elab_syn_ty);
+          };
+          let (elab, original) = inspect(src);
           let value = Test_Evaluator_Prelude.evaluate(elab);
           let printed = QCheck_Util.show_core_exp(value);
           if (whole) {
@@ -577,12 +584,12 @@ let examples = {
               String.is_substring(printed, ~substring="rec Group"),
             );
           };
-          let reread = "if true then (" ++ src ++ ") else " ++ printed;
-          let map = statics(parse_exp(reread));
-          Alcotest.(check(list(string)))(
-            reread,
-            [],
-            Haz3lcore.ErrorPrint.all(map),
+          let (_, reread) = inspect(printed);
+          Alcotest.(check(bool))(
+            src ++ " printed as " ++ printed,
+            true,
+            Typ.equal_up_to_aliases(Ctx.empty, original, reread)
+            && Typ.equal_up_to_aliases(Ctx.empty, reread, original),
           );
         };
         List.iter(
