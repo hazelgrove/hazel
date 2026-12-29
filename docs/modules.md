@@ -155,9 +155,20 @@ result**:
 let m : { let x : Int } = { let x = 1; ? } in m.x   -- 1: nothing goes through ?
 ```
 
-A `let` or `module` item that binds a hole does not run, as its value may not match,
-and the items after it wait for it, as after `let ? = 0 in`. So the second program
-above waits with `let ? = 0` in the place of its `?`, but not with `type ? = Int`.
+A `let` or `module` item that binds a hole evaluates its definition, then
+waits because the pattern might fail to match. The items after it wait too.
+Earlier values are still available unless a later item binds the same name.
+A selection checks the signature and casts the selected value as usual.
+
+```
+let m : { let x : Int } = { let x = 1; let ? = 0 } in m.x   -- 1
+let m : { let x : Int } = { let ? = 0; let x = 1 } in m.x   -- waits
+({ let x = 1; let ? = 0 } : ?).x                           -- waits
+```
+
+In the last program the module goes through `?`, so the unfinished pattern
+might itself bind `x`. A type declaration such as `type ? = Int` can never
+bind a value.
 
 A hole can supply a missing type member. If the signature gives only part of
 its definition, a cast that asks for more has to wait. For example, in
@@ -165,8 +176,9 @@ its definition, a cast that asks for more has to wait. For example, in
 is 1. Replacing `m.x` with `((m : ?) : { type T = Int; let x : Int }).x` waits
 because the missing definition could be `type T = Bool`.
 
-A module without a hole never waits, and neither does one that goes where the type
-has no `?`, whatever else in it is `?`.
+With no hole in the module, these checks never make it wait. At a concrete
+signature, checking the members never has to wait for a whole item hole.
+A pattern still has to match before its bindings become available.
 
 ### Type variables that a signature's line leaves free
 

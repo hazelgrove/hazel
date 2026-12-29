@@ -1431,7 +1431,7 @@ let without_modules = () => {
    what the members of a module are: with `{ ? }` for each module where [ana] has
    `?`, the type it has there, and [d] cast to it. Whether such a module has a hole
    item is not in its type, and evaluation has to know which of those went through
-   `?` (Ascriptions.through_unknown); of any other module it drops the cast. A
+   `?` (Ascriptions.ascribed_member); of any other module it drops the cast. A
    module in another is cast first, as the cast to `{ ? }` says nothing of it. The
    cast is not one that `ascribe` inserted, as a written `: ?` does not repeat it. */
 let at_unknown =
