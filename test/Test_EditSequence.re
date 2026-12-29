@@ -1019,6 +1019,24 @@ let put_down_over_partial_string =
     },
   );
 
+let evaluates =
+  Alcotest.test_case(
+    "the player evaluates the program that it plays", `Quick, () =>
+    run(
+      ~evaluate=evaluate_scratch,
+      ~attempt=_ => (),
+      ~observe=
+        (_, _, _, m) =>
+          switch (eval_result_of_scratch(m)) {
+          | Some(ResultOk({ result: { term: Atom(Int(n)), _ }, _ })) =>
+            Alcotest.(check(string))("1 + 2", "3", Util.Bigint.to_string(n))
+          | Some(ResultOk(_) | ResultFail(_) | ResultPending(_))
+          | None => Alcotest.fail("1 + 2 has no value")
+          },
+      [Edit(Paste("1 + 2"))],
+    )
+  );
+
 let select_across_pastes =
   Alcotest.test_case(
     "select across two type declarations pasted one after the other",
@@ -1045,6 +1063,7 @@ let tests = (
     wrap_again,
     put_down_over_partial_string,
     select_across_pastes,
+    evaluates,
     ...law(
          ~quick=2,
          ~parts=20,
