@@ -32,8 +32,7 @@ let char_selection_offsets: t => (option(int), option(int));
 let has_char_selection: t => bool;
 let place: (t, ~root: Sort.t) => Form.Expansion.place;
 let typed_piece: (~id: Util.Id.t, Token.t, t, ~root: Sort.t) => Piece.t;
-let replace_comment:
-  (Util.Direction.t, string, string, t, ~root: Sort.t) => option(t);
+let exposed: (string, t, ~root: Sort.t) => Segment.t;
 let split_char_selection:
   (t, ~root: Sort.t) => (Segment.t, Segment.t, Segment.t);
 let normalize_char_selection: (t, ~root: Sort.t) => t;

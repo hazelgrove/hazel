@@ -394,32 +394,6 @@ let exposed = (text, z, ~root) =>
   |> Form.exposed_tokens
   |> List.map(~f=t => typed_piece(~id=Id.mk(), t, z, ~root));
 
-let replace_comment = (d, left, right, z: t, ~root) => {
-  let+ (_, relatives) = Relatives.pop(d, z.relatives);
-  let insert = (d, text, relatives) =>
-    Relatives.prepend(
-      d,
-      exposed(
-        text,
-        {
-          ...z,
-          relatives,
-        },
-        ~root,
-      ),
-      relatives,
-    );
-  {
-    ...z,
-    caret: Outer,
-    relatives:
-      relatives
-      |> insert(Left, left)
-      |> insert(Right, right)
-      |> Relatives.reassemble,
-  };
-};
-
 let destroy_selection = (z: t): t =>
   unselect({
     ...z,
@@ -629,15 +603,12 @@ let normalize_char_selection = (z: t, ~root): t =>
 
     /* A comment can lose either delimiter. Its unselected text can
        now be any number of tokens. */
-    let remainder = (edge: option(Piece.t), tok, z) =>
-      switch (edge) {
-      | Some(Secondary(w)) when Secondary.is_comment(w) =>
-        exposed(tok, z, ~root)
-      | None
-      | Some(Secondary(_) | Tile(_) | Grout(_) | Projector(_)) => [
-          typed_piece(~id=Id.mk(), tok, z, ~root),
-        ]
-      };
+    let remainder = (edge, tok, z) =>
+      Option.exists(
+        Option.bind(edge, ~f=Piece.token_of),
+        ~f=Token.is_comment,
+      )
+        ? exposed(tok, z, ~root) : [typed_piece(~id=Id.mk(), tok, z, ~root)];
     let left_str = Option.value(left_remainder, ~default="");
     let right_str = Option.value(right_remainder, ~default="");
     let is_single_piece = List.length(content) == 1;

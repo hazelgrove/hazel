@@ -69,25 +69,18 @@ let remove_neighbor = (d, z, ~root) =>
 
 let without_id = z => (z, None);
 
-/* Unwrap a string or quoted label: delete the token and retype its content.
- * This is the inverse of selection wrapping for quote delimiters. */
-let unwrap_quote = (d: Direction.t, t: Token.t, z: t, ~root): option(t) => {
-  let content = String.sub(t, ~pos=1, ~len=String.length(t) - 2);
-  let was = z;
-  let* z = delete(d, z);
-  Settle.type_text(~was, Token.to_list(content), z, ~root);
-};
-
-/* The token under an inner caret is always on the right. What
-   survives a cut at its beginning stays on the right, at its end on
-   the left. In a comment, only the character at that edge goes. */
-let remove_edge = (~neighbor, ~keep: Direction.t, t, z, ~root) =>
-  if (Token.is_quoted(t)) {
-    unwrap_quote(neighbor, t, z, ~root);
+/* Deleting a comment delimiter is exactly deleting a one-character
+   selection. A string or quoted label still unwraps as a pair. */
+let remove_edge = (d: Direction.t, t, z: t, ~root) =>
+  if (Token.is_comment(t)) {
+    let* selected = Select.local_by_char(d, z);
+    delete_selection(selected, ~root) |> Option.map(~f=fst);
   } else {
-    let rest = Token.rm_edge(keep, t);
-    let (left, right) = keep == Left ? (rest, "") : ("", rest);
-    replace_comment(neighbor, left, right, z, ~root);
+    let side = z.caret == Outer ? d : Right;
+    let content = String.sub(t, ~pos=1, ~len=String.length(t) - 2);
+    let was = Caret.set(Outer, z);
+    let* z = delete(side, was);
+    Settle.type_text(~was, Token.to_list(content), z, ~root);
   };
 
 let rec outer = (d: Direction.t, z: t, ~root) =>
@@ -108,8 +101,7 @@ let rec outer = (d: Direction.t, z: t, ~root) =>
     | _ => delete_selection(selected, ~root) /* A real hole or projector. */
     };
   | Some(t) when Token.is_string_or_comment(t) =>
-    remove_edge(~neighbor=d, ~keep=d, t, z, ~root)
-    |> Option.map(~f=without_id)
+    remove_edge(d, t, z, ~root) |> Option.map(~f=without_id)
   | Some(t) when Token.length(t) > 1 =>
     let t' = Token.rm_edge(d, t);
     Insert.replace_shard(d, t', z, ~root) |> Option.map(~f=without_id);
@@ -123,13 +115,7 @@ let rm_nth_right = (idx, t, z, ~root) =>
 let inner_left = (idx: int, z: t, ~root): option(t) =>
   switch (Zipper.neighbor_token(Right, z)) {
   | Some(t) when idx == 0 && Token.is_string_or_comment(t) =>
-    remove_edge(
-      ~neighbor=Right,
-      ~keep=Right,
-      t,
-      z |> Caret.set(Outer),
-      ~root,
-    )
+    remove_edge(Left, t, z, ~root)
   | Some(t) =>
     let z = Caret.set(idx == 0 ? Outer : Inner(idx - 1), z);
     rm_nth_right(idx, t, z, ~root);
@@ -141,7 +127,7 @@ let is_last_inner_pos = (t, idx) => Token.length(t) - 2 == idx;
 let inner_right = (idx: int, z: t, ~root): option(t) =>
   switch (Zipper.neighbor_token(Right, z)) {
   | Some(t) when is_last_inner_pos(t, idx) && Token.is_string_or_comment(t) =>
-    remove_edge(~neighbor=Right, ~keep=Left, t, z |> Caret.set(Outer), ~root)
+    remove_edge(Right, t, z, ~root)
   | Some(t) =>
     let* z = rm_nth_right(idx + 1, t, z, ~root);
     is_last_inner_pos(t, idx)

@@ -780,7 +780,10 @@ let insert_inside = (~auto_indent, z, text, idx, t, ~root) => {
     |> Caret.set(Inner(max(0, Token.length(prefix) - 1)))
     |> replace_shard_inplace(Right, new_token, ~root);
   } else if (Token.is_comment(t)) {
-    let+ z = Zipper.replace_comment(Right, prefix, after, z, ~root);
+    let+ z = Zipper.delete(Right, Caret.set(Outer, z));
+    let put = (d, text, z) =>
+      Zipper.replace_selected(d, Zipper.exposed(text, z, ~root), z);
+    let z = z |> put(Right, prefix) |> put(Left, after);
     switch (Siblings.neighbor(Left, z.relatives.siblings)) {
     | Some(p)
         when auto_indent && text == Token.linebreak && Piece.is_linebreak(p) =>
