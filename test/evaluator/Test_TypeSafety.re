@@ -1,7 +1,8 @@
 /* Progress and preservation for all programs (POPL 2019).
    Elaboration succeeds and has the program's type. Each step keeps
    that type. With no step left a term is final. For a complete program
-   that means a value of its type or an undefined operation.
+   that means a value of its type, an undefined operation or a
+   livelit still waiting for its model.
 
    Draw programs with and without holes, unknown types and marks. After
    each edit check the evaluator with the original program's cache.
@@ -216,9 +217,8 @@ type gaps = {
 let gaps = (e: Exp.t): gaps => {
   let hole = ref(false);
   let typ = ref(false);
-  let rec f_exp = (continue, e: Exp.t) => {
+  let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
-    | LivelitName(_)
     | EmptyHole
     | MultiHole(_)
     | Invalid(_)
@@ -229,16 +229,7 @@ let gaps = (e: Exp.t): gaps => {
     /* No other form is a hole, or has a type that the walk does not visit. */
     | _ => ()
     };
-    /* A livelit name waits for a model (Triggers.expand_livelit).
-       When it has one, check that model for gaps like any argument. */
-    switch (e.term) {
-    | Ap(_, fn, model) =>
-      switch (Exp.strip_wrappers(fn).term) {
-      | LivelitName(_) => f_exp(continue, model)
-      | _ => continue(e)
-      }
-    | _ => continue(e)
-    };
+    continue(e);
   };
   let check_hole = (wrap, continue, node) => {
     switch ((wrap(node): Any.t)) {
@@ -384,7 +375,7 @@ let test_results = (~complete, info, state) => {
     | (_, Indet) =>
       /* Any non-Bool value fails the test's unboxing demand. */
       switch (classify(~probe=true, info, e)) {
-      | Indeterminate(Undefined_operation) => true
+      | Indeterminate(Undefined_operation | Needs_model) => true
       | Value
       | Indeterminate(_) => !complete
       | Unexplained(_) => false
@@ -459,13 +450,14 @@ let property = (~after_step_from=?, name, verdict) =>
     });
   };
 
-/* The five reasons for indeterminacy. */
+/* The reasons for indeterminacy. */
 let reason =
   fun
   | Final.Hole => "A hole needs filling, as in ? + 1."
   | Failed_cast => "A value fails a type demand, as in (true : ?) + 1."
   | Marked => "Statics marks the operation, as in let (a=a) = (a=3) in a.a."
   | Unbound => "A name has no binding, as in nope + 1."
+  | Needs_model => "A livelit without a model has no value, as in ^slider + 1."
   | Undefined_operation => "The operation has no value on its arguments, as in 1 / 0.";
 
 /* ---- The properties ---- */
@@ -507,13 +499,14 @@ let progress = status =>
     },
   );
 
-/* In a complete program only an undefined operation such as 1 / 0 can block a result. */
+/* A complete program can still demand an undefined operation or
+   the expansion of a livelit whose model has not been supplied. */
 let progress_for_complete_programs = (e, status) =>
   property(
     "progress for complete programs",
     switch (status) {
     | Final.Value
-    | Indeterminate(Undefined_operation) => Holds
+    | Indeterminate(Undefined_operation | Needs_model) => Holds
     | Indeterminate(why) => fails(e, "expected a value. " ++ reason(why))
     | Unexplained(stuck) => fails(stuck, "no reason to stop")
     },
@@ -1967,6 +1960,32 @@ let tests = (
       {|module M={let n= ^slider(2); let s= ^js("1","1")} in (M.n,M.s)|},
     ),
     holds_of(~require_complete=true, "(^emotion)(50)"),
+    holds_of(~speed=`Quick, ~require_complete=true, "^slider + 1"),
+    holds_of(~require_complete=true, "(fun s:String -> s)(^js)"),
+    holds_of(~require_complete=true, "module M={let x= ^emotion} in M.x"),
+    holds_of(~require_complete=true, "test ^slider == 2 end"),
+    Alcotest.test_case(
+      "A livelit waits only for its own model",
+      `Quick,
+      () => {
+        let parse = Test_Evaluator_Prelude.parse_exp;
+        let status = src =>
+          Final.observe(Statics.Map.empty, parse(src)).status;
+        Alcotest.(check(bool))(
+          "reason for the stop",
+          true,
+          Poly.equal(
+            status("^slider + 1"),
+            Final.Indeterminate(Needs_model),
+          ),
+        );
+        expect_stop(
+          "the other field still steps",
+          false,
+          parse("(^slider, 1 + 2)"),
+        );
+      },
+    ),
     holds_of(~speed=`Quick, {|(a= ^js(42, "1"))|}),
     holds_of({|let n = 1 in {let t = (^slider(n), 1)}|}),
     holds_of(
@@ -1977,15 +1996,12 @@ let tests = (
     holds_of({|case [fun x:String -> 2] | [f] => f(^js) | _ => 0 end|}),
     holds_of("range(1, _)"),
     Alcotest.test_case(
-      "holes in binders, signatures and quotations", `Slow, () =>
+      "holes in binders, signatures and quotations", `Quick, () =>
       List.iter(
         [
           "let f : poly ? -> Int = typfun (a, b) -> 1 in f@<Int>",
           "module M : { ?; let x : Int } = { let x = 1 } in M",
           "of_alfa_exp ? + 1 end",
-          "^slider + 1",
-          "(fun s:String -> s)(^js)",
-          "module M={let x= ^emotion} in M.x",
         ],
         ~f=src => {
           let exp = Test_Evaluator_Prelude.parse_exp(src);
