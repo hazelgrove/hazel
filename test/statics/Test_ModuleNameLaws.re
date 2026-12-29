@@ -406,8 +406,11 @@ let rename = d => {
 /* D. The value and type paths can use different names. Once the second
    name leaves scope both results should use the same surviving name. */
 let aliases = d => {
-  let a = path(d, "A");
-  let prefix = fmt("module A=%s in ", literal(d));
+  /* A spelling like Int can name a module at a dot. The negative
+     client below still reads the very same spelling as a base type. */
+  let root = d.shadow ? opposite(d) : "A";
+  let a = path(d, root);
+  let prefix = fmt("module %s=%s in ", root, literal(d));
   let one = (v, t) => fmt("(%s.x:%s.%s)", v, t, snd(leaf(d)));
   let original = client(prefix, one(a, a), "it");
   let same = observe(d, original);
@@ -1533,7 +1536,11 @@ let visible =
       "renaming a binder can introduce shadowing",
       rename,
     ),
-    law(~more=aliases_used, "second names are interchangeable", aliases),
+    law(
+      ~more=[("base type spellings", d => d.shadow), ...aliases_used],
+      "second names are interchangeable",
+      aliases,
+    ),
     law(
       ~more=[("different names", d => d.other_first)],
       "branch and entry order preserve the name of each field",
