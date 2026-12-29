@@ -239,7 +239,7 @@ module Update = {
         },
       };
     | Prelude(_) =>
-      print_endline("Instructor-only action");
+      ();
       Updated.return_quiet(model);
     | Lemmas(action) =>
       let* new_cell =
@@ -291,7 +291,7 @@ module Update = {
         },
       };
     | Theorem(MainEditor(_)) =>
-      print_endline("Instructor-only action");
+      ();
       Updated.return_quiet(model);
     | RefreshStatics =>
       CodeWithStatics.StaticsDebounce.force_on_next := true;

@@ -580,6 +580,146 @@ module Session = {
   };
 };
 
+module Trial = {
+  open Web;
+  let buf = Buffer.create(100);
+  let queue: ref(list(Page.Update.t)) = ref([]);
+  let schedule_action = a => queue := queue^ @ [a];
+  let calc = (~dynamics=true, ~is_edited, m) =>
+    History.Update.calculate(~schedule_action, ~is_edited, ~dynamics, m);
+  let raw = (m, a) => {
+    let u =
+      History.Update.update(
+        ~import_log=_ => (),
+        ~get_log_and=_ => (),
+        ~schedule_action,
+        a,
+        m,
+      );
+    calc(~is_edited=u.is_edit, u.model);
+  };
+  let theorem = a => Page.Update.Editors(Exercises(TheoremExercise(a)));
+  let rec drain = m =>
+    switch (queue^) {
+    | [] => m
+    | [a, ...rest] =>
+      queue := rest;
+      drain(raw(m, a));
+    };
+  let answer = m =>
+    switch (WorkerClient.latest_request^) {
+    | None => drain(m)
+    | Some({ request: { batch, _ }, callbacks, _ }) =>
+      WorkerClient.cancel();
+      callbacks.on_result(
+        List.map(batch, ~f=((k, v)) => (k, WorkerServer.evaluate_sync(v))),
+      );
+      drain(m);
+    };
+  let refresh = m => raw(m, theorem(RefreshStatics));
+  let act = (m, a) => raw(m, a) |> answer |> refresh |> answer;
+  let mode = (m: History.Model.t): TheoremExerciseMode.Model.t =>
+    switch (m.current.editors) {
+    | Exercises(e) =>
+      List.find_map(
+        e.exercises,
+        ~f=
+          fun
+          | Theorem(t) when String.equal(t.module_name, "Ex_ReverseReverse") =>
+            Some(t)
+          | _ => None,
+      )
+      |> Option.value_exn
+    | _ => failwith("mode")
+    };
+  let type_ = s => theorem(Lemmas(MainEditor(Perform(Insert(s)))));
+  let exercise = e => Page.Update.Editors(Exercises(e));
+  let page = (exercises): History.Model.t => {
+    let globals = Globals.Model.init();
+    let editors: Editors.Model.t = Exercises(exercises);
+    {
+      current: {
+        globals,
+        editors,
+        explain_this: ExplainThisModel.init,
+        selection: Editors.Selection.default_selection(editors),
+      },
+      undo_stack: [],
+      redo_stack: [],
+    };
+  };
+  let run = () => {
+    let proved = Session.proof("re");
+    let core = Settings.Model.init.core;
+    let others =
+      List.map(
+        ExerciseSettings_base.exercises,
+        ~f=
+          ExercisesMode.Model.exercise_of_spec(
+            ~settings=core,
+            ~instructor_mode=false,
+          ),
+      );
+    let at = ref(0);
+    let exercises =
+      List.mapi(others, ~f=(i, e) =>
+        switch (e) {
+        | Theorem(t) when String.equal(t.module_name, "Ex_ReverseReverse") =>
+          at := i;
+          ExercisesMode.Model.Theorem(proved);
+        | e => e
+        }
+      );
+    let start =
+      page({
+        current: at^,
+        exercises,
+      })
+      |> calc(~is_edited=true)
+      |> refresh
+      |> answer;
+    let want = Session.steps(proved);
+    let n = ref(0);
+    let out = (what, m) => {
+      incr(n);
+      if (n^ mod 9 == 0) {
+        Buffer.add_string(buf, "\n");
+      };
+      Printf.bprintf(
+        buf,
+        "%s: %b %s %s | ",
+        what,
+        Session.refused(mode(m)),
+        String.equal(want, Session.steps(mode(m))) ? "same" : "LOST",
+        Session.score(mode(m))
+        |> Option.value_map(~default="none", ~f=((a, b)) =>
+             Printf.sprintf("%.0f/%.0f", a, b)
+           ),
+      );
+    };
+    List.iter(
+      [Haz3lcore.AutoProbe.All, Caret],
+      ~f=mode => {
+        let start = act(start, Globals(Set(SetAutoprobe(mode))));
+        out("start", start);
+        let move =
+          theorem(
+            Theorem(MainEditor(Perform(Move(Local(Left, ByToken))))),
+          );
+        let m = raw(start, type_("v"));
+        let m = raw(m, move) |> answer;
+        out("caret in the theorem before the pause", m);
+        let m = raw(m, move) |> answer;
+        out("again", m);
+        let m = m |> refresh |> answer;
+        out("pause", m);
+        out("renamed", act(m, type_("x")));
+      },
+    );
+    Buffer.contents(buf);
+  };
+};
+
 let tests = (
   "TheoremExercise",
   goal_reads_the_prelude
@@ -892,5 +1032,12 @@ k(false); h(true)|},
         ~reloads=false,
       )
     ),
+    test_case("TRIAL", `Quick, () => {
+      fail(
+        try(Trial.run()) {
+        | e => Buffer.contents(Trial.buf) ++ Exn.to_string(e)
+        },
+      )
+    }),
   ],
 );
