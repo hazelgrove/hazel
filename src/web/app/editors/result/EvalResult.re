@@ -545,6 +545,9 @@ module Update = {
               theorems,
             });
           };
+        /* A failure finishes the run. No old sample or proof may
+           displace the error in a drawer. */
+        | (ProgramResult.ResultFail(_), _) when !result_row => None
         | (ProgramResult.ResultPending(_), None)
         | (ProgramResult.ResultFail(_), _) =>
           dynamics |> Calc.get_saved(None)

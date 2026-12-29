@@ -688,19 +688,22 @@ module Replay = {
         WorkerClient.latest_request^,
         ~message="the shown program needs a worker request",
       );
-    let receive = ack => {
+    let receive = (~timeout=false, ack) => {
       let job = latest();
       if (ack) {
         job.callbacks.on_ack(job.request.batch);
       };
-      let reply =
-        List.map(job.request.batch, ~f=((key, input)) =>
-          (key, WorkerServer.evaluate_sync(input))
-        );
-      /* The real worker clears this before dispatching a final answer.
-         A cancellation would mean no answer is coming. */
+      /* The real worker clears this before dispatching the outcome. */
       WorkerClient.latest_request := None;
-      job.callbacks.on_result(reply);
+      if (timeout) {
+        job.callbacks.on_timeout(job.request.batch);
+      } else {
+        job.callbacks.on_result(
+          List.map(job.request.batch, ~f=((key, input)) =>
+            (key, WorkerServer.evaluate_sync(input))
+          ),
+        );
+      };
       take();
     };
     let complete = () => List.hd_exn(receive(false));
@@ -810,6 +813,35 @@ module Replay = {
         Drawn.check_value("theorem a = true in\n12", cell(shown));
       | _ => Alcotest.fail("expected an acknowledgement and an answer")
       };
+    });
+
+  /* A failed evaluation cannot display a successful value or proof
+     left over from the previous program at the same site. */
+  let failure = () =>
+    with_worker((calc, complete, receive) => {
+      let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
+      let start =
+        calc(
+          ~edited=false,
+          two(bare("theorem a = true in\n1"), bare("2")),
+        );
+      let ready = next(start, complete());
+      let at = next(ready, Test_Undo.edit(Move(End)));
+      let edit =
+        calc(~edited=true, Test_Undo.apply(at, Test_Undo.insert("2")));
+      let failed = next(edit, List.hd_exn(receive(~timeout=true, false)));
+      let dom = Drawn.view(cell(failed));
+      let count = selector => List.length(Drawn.H.select(dom, ~selector));
+      require(
+        "the value drawer reports the timeout",
+        count(".program-value .value-stopped-error") == 1,
+      );
+      require(
+        "no value of the previous run",
+        count(".program-value .sample") == 0,
+      );
+      require("no proof of the previous run", count(".proof-drawer") == 0);
+      Drawn.inspect(cell(failed));
     });
 
   let repeated = src => {
@@ -1075,6 +1107,11 @@ let tests = (
       "showing the sample environment preserves the open stepper",
       `Quick,
       sticky,
+    ),
+    Alcotest.test_case(
+      "a timeout replaces both the value and proof of the previous run",
+      `Quick,
+      Replay.failure,
     ),
     Alcotest.test_case(
       "a proof above 1 stays put while evaluating 12",
