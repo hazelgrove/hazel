@@ -140,12 +140,6 @@ let known: list(exception_) = {
     /* CoCtx.union looks up each name in the growing association list
        of a module's members (VarMap.contains). */
     hold(2., Statics, ["typed module"]),
-    /* Two proof types are compared by the whole expressions in them, at each
-       level again: Equality remembers no type that holds an expression. */
-    hold(1.5, Statics, ["nested proof types"]),
-    /* A type declared inside the proof also makes Typ.resolve_vars_in_exp
-       resolve the inner expressions in each enclosing scope. */
-    hold(2., Statics, ["nested proof types with types"]),
     /* The largest cost is TupleEntry.without_repeated_labels scanning
        the export labels. Statics also combines growing co-contexts
        (CoCtx.union) and checks their keys along the module path
@@ -181,7 +175,6 @@ let known: list(exception_) = {
    goes into a type hole. And those that are one type, and a use of it. */
 let statics_only = [
   "nested type holes",
-  "nested proof types with types",
   "doubled entries",
   "doubled entries, of a hole",
   "doubled entries, of a variable",
