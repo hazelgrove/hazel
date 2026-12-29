@@ -59,13 +59,16 @@ module Print = {
   let typ_with =
       (~shown_type: Typ.t => Typ.t, ctx: Ctx.t, together: list(Typ.t))
       : (Typ.t => string) => {
-    let show = Naming.show(~ctx, List.map(together, ~f=shown_type));
+    /* As in the inspector, choose names under their binders. Hiding
+       `poly t` first would make t in a remembered I(t) look out of scope. */
+    let part = ty => shown_type(Naming.called_applied(ctx, ty));
+    let show = Typ.show_vars_in(~ctx, List.map(together, ~f=part));
     ty => {
       let (segment, shown) =
         TypToSegment.typ_to_segment_shown(
           ~settings=typ_settings,
           ~show,
-          shown_type(ty),
+          part(ty),
         );
       let tagged: ZipperBase.MapPiece.updater =
         fun
