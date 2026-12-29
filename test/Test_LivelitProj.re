@@ -109,15 +109,22 @@ let check_model = (msg: string, expected: Exp.t, any: Any.t) =>
 /* The projector's view at the first projector in [source], reporting each
    segment it sends the editor to [on_syntax]. */
 let projector_view =
-    (~on_syntax, info: ProjectorBase.info, p: Piece.projector)
+    (~on_syntax, ~state=?, info: ProjectorBase.info, p: Piece.projector)
     : ProjectorBase.View.t => {
-  let (model, _) =
-    LivelitProj.M.init(Exp(exp_info(info).user_term), p.syntax)
-    |> Option.value_exn;
+  let state =
+    Option.value_or_thunk(state, ~default=() =>
+      ref(
+        LivelitProj.M.init(Exp(exp_info(info).user_term), p.syntax)
+        |> Option.value_exn |> fst,
+      )
+    );
   LivelitProj.M.view({
-    model,
+    model: state^,
     info,
-    local: _ => Ui_effect.Ignore,
+    local: action => {
+      state := LivelitProj.M.update(state^, info, action);
+      Ui_effect.Ignore;
+    },
     parent: action => {
       switch (action) {
       | SetSyntax(segment) => on_syntax(segment)

@@ -121,6 +121,34 @@ let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
   TypeDecl.read(ctx, Typ.resolve_vars(ctx, written));
 };
 
+/* The editor writes the model back into the use. It must already be
+   data, independent of bindings around the use. A signed literal is
+   written with a unary operator. Only constructor applications build
+   data directly. Other applications and new forms require an explicit
+   decision before they can be stored. */
+let rec model_value = (e: Exp.t): bool =>
+  switch (Exp.strip_wrappers(e).term) {
+  | Splice(inner) => model_value(inner)
+  | Atom(_)
+  | LabelLit(_)
+  | Constructor(_)
+  | UnOp(Int(Minus), { term: Atom(Int(_)), _ })
+  | UnOp(Float(Minus), { term: Atom(Float(_)), _ }) => true
+  /* A function is already a value. Its parameters are local but it
+     cannot rely on a binding around the use when written back. */
+  | Fun(_)
+  | TypFun(_) => List.is_empty(Exp.free_vars(e))
+  | Asc(inner, _) => model_value(inner)
+  | Tuple(entries) =>
+    List.for_all(entries, ~f=entry =>
+      !TupleEntry.label_unknown(entry)
+      && model_value(TupleEntry.value(entry))
+    )
+  | ListLit((items, _)) => List.for_all(items, ~f=model_value)
+  | Ap(_, fn, arg) => Option.is_some(Exp.ctr_name(fn)) && model_value(arg)
+  | _ => false
+  };
+
 /* `^name.expand(model)`, which evaluates the use. */
 let expansion = (~name: string, model: Exp.t): Exp.t =>
   F.Exp.ap(
@@ -167,7 +195,6 @@ let entry =
     use_var: "^" ++ name,
     model_t: member_type("Model"),
     expansion_t: member_type("Expansion"),
-    expand: (~written as _, ~elab) => Some(expansion(~name, elab)),
     action_t: member_type("Action"),
     size: {
       ProjectorShape.horizontal: 24,
@@ -286,9 +313,7 @@ let rec splice_id = (e: Exp.t): option(Id.t) =>
 
    A rewrite of the argument, not a rule about splices: a splice anywhere
    else is transparent, as a table's cells are. */
-let expose_splice_refs = (~ctx: Ctx.t, ~model_t: Typ.t, arg: Exp.t): Exp.t => {
-  let mk_ref = (id: Id.t, code: Exp.t): Exp.t =>
-    splice_ref(Id.to_string(id), code);
+let map_splices = (~ctx: Ctx.t, ~model_t: Typ.t, ~mk_ref, arg: Exp.t): Exp.t => {
   let label_of = (l: Label.t): option(string) =>
     switch (l.term) {
     | Label(s) => Some(s)
@@ -386,3 +411,12 @@ let expose_splice_refs = (~ctx: Ctx.t, ~model_t: Typ.t, arg: Exp.t): Exp.t => {
     };
   expose(model_t, arg);
 };
+
+let expose_splice_refs = (~ctx, ~model_t, arg) =>
+  map_splices(~ctx, ~model_t, ~mk_ref=(id, code) => splice_ref(Id.to_string(id), code), arg);
+
+/* Only a slot typed as the builtin SpliceRef can hold client code.
+   Check the surrounding data independently of the code in those slots. */
+let closed_model = (~ctx, ~model_t, arg) =>
+  map_splices(~ctx, ~model_t, ~mk_ref=(_, _) => F.Exp.tuple([]), arg)
+  |> model_value;

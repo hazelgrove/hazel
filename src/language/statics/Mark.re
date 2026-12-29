@@ -89,6 +89,7 @@ type t =
   | SigLetNotAName
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
+  | OpenLivelitModel
   | BadTheorem(Typ.t)
   | IsLivelitName({
       name: string,
@@ -242,6 +243,7 @@ let syntax_mark: t => option(syntax_mark) =
   | SigLetNotAName
   | BadOperator(_)
   | BadLivelitModel(_)
+  | OpenLivelitModel
   | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)

@@ -311,12 +311,11 @@ let ctx_entry = (acc, entry: Ctx.entry) =>
       name: _,
       id: _,
       use_var: _,
-      expand: _,
       size: _,
     }) =>
     let acc = typ(typ(typ(acc, model_t), expansion_t), action_t);
     switch (impl) {
-    | LivelitCtx.Builtin({ model_default, update: _, view: _ }) =>
+    | LivelitCtx.Builtin({ model_default, expand: _, update: _, view: _ }) =>
       exp(acc, model_default)
     | Defined(Some(def)) => exp(acc, def)
     | Defined(None) => acc
