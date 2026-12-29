@@ -19,6 +19,7 @@ type step_kind_model =
   | AlgebriteStep(AlgebriteStep.model'(step_model))
 
 and step_model = {
+  width: int,
   // Calculated
   expr: Calc.saved(Exp.t),
   editor: Calc.saved(CodeSelectable.Model.t), // Also Updated.
@@ -32,6 +33,7 @@ and step_model = {
 };
 
 let init_step = {
+  width: Haz3lcore.PrettySegment.default_settings.width,
   expr: Calc.Pending,
   editor: Calc.Pending,
   step_kind: MissingStep(MissingStep.Model.init),
@@ -65,6 +67,7 @@ type step_kind_action =
   | AlgebriteStep(AlgebriteStep.action'(step_action))
 
 and step_action =
+  | Resize(int)
   | StepKindAction(step_kind_action)
   | EditorAction(CodeSelectable.Update.t)
   | NextStep(step_action)
@@ -580,15 +583,7 @@ and Stepper: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type focus = step_focus;
 
-  let init = {
-    expr: Calc.Pending,
-    editor: Calc.Pending,
-    step_kind: MissingStep(MissingStep.Model.init),
-    next_step: None,
-    hidden: Calc.Pending,
-    proof_validity: Calc.Pending,
-    editor_info_map: Calc.Pending,
-  };
+  let init = init_step;
 
   let rec persist = (model: model): persistent => {
     {
@@ -598,15 +593,9 @@ and Stepper: {
   };
 
   let rec unpersist = (p: persistent): model => {
-    {
-      expr: Calc.Pending,
-      editor: Calc.Pending,
-      step_kind: StepKind.unpersist(p.step_kind),
-      next_step: p.next_step |> Option.map(~f=unpersist),
-      hidden: Calc.Pending,
-      proof_validity: Calc.Pending,
-      editor_info_map: Calc.Pending,
-    };
+    ...init,
+    step_kind: StepKind.unpersist(p.step_kind),
+    next_step: p.next_step |> Option.map(~f=unpersist),
   };
 
   let get_validity = (model: model) =>
@@ -630,6 +619,19 @@ and Stepper: {
           : Updated.t(step_model) => {
     Updated.(
       switch (action, model.step_kind, model.next_step) {
+      | (Resize(width), _, _) =>
+        /* A width changes this step’s presentation only. Its expression,
+           subsequent steps and the proof decisions stay in the trace. */
+        width == model.width
+          ? return_quiet(model)
+          : return_quiet(
+              ~recalculate=true,
+              {
+                ...model,
+                width,
+                editor: Calc.Pending,
+              },
+            )
       | (EditorAction(ea), _, _) =>
         switch (model.editor) {
         | Calc.Pending => model |> raise_invalid_action
@@ -743,6 +745,7 @@ and Stepper: {
             ~ana: Calc.t(Typ.t),
             {
               expr: _,
+              width,
               editor,
               step_kind,
               next_step,
@@ -759,7 +762,8 @@ and Stepper: {
         and.calc expr = expr
         and.calc _ctx = ctx
         and.calc _ana = ana;
-        expr |> CodeWithStatics.Model.mk_from_exp(~settings, ~root=Exp);
+        expr
+        |> CodeWithStatics.Model.mk_from_exp(~settings, ~width, ~root=Exp);
       };
     let info_map =
       info_map
@@ -841,6 +845,7 @@ and Stepper: {
 
     (
       {
+        width,
         expr: expr |> Calc.save,
 
         editor: Calc.Calculated(editor),
@@ -1077,7 +1082,25 @@ and Stepper: {
                 "step-display",
                 [
                   div_c("equiv", [Node.text("≡")]),
-                  div_c("step-output", [editor]),
+                  Node.div(
+                    ~attrs=[
+                      Attr.class_("step-output"),
+                      Attr.on_pointerdown_js_of_ocaml(e => {
+                        Haz3lcore.ProbeProj.ResizeCursor.start(
+                          ~drawer=true, e, w =>
+                          inject(Resize(w))
+                        );
+                        Ui_effect.Ignore;
+                      }),
+                      Attr.on_pointerup_js_of_ocaml(
+                        Haz3lcore.ProbeProj.ResizeCursor.release,
+                      ),
+                      Attr.on_mousemove_js_of_ocaml(
+                        Haz3lcore.ProbeProj.ResizeCursor.move,
+                      ),
+                    ],
+                    [editor],
+                  ),
                   justification,
                 ],
               ),

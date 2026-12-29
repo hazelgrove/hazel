@@ -20,6 +20,7 @@ module Model: {
     (
       ~settings: Language.CoreSettings.t,
       ~inline: bool=?,
+      ~width: int=?,
       ~root: Haz3lcore.Sort.t,
       Language.Exp.t
     ) =>

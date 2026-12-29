@@ -30,6 +30,7 @@ let init = (span: Sample.span_ref): t => {
 let rec steps = (a: StepperView.Update.t): bool =>
   switch (a) {
   | NextStep(a) => steps(a)
+  | Resize(_)
   | EditorAction(_)
   | StepKindAction(_) => false
   | RemoveStep

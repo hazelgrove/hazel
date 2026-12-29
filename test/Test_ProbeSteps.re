@@ -284,6 +284,39 @@ let history_rows = () => {
   );
 };
 
+/* Widening or shrinking a step changes only its line breaks.
+   The next step and the choice of rule survive both drags. */
+let width = () => {
+  let calc =
+    stepper(
+      ~settings=Util.Calc.OldValue(CoreSettings.on),
+      Test_TailProbe.zipper("^^probe([1 + 1, 22, 33, 44])"),
+    );
+  let taken = step(calc, StepForward(0), calc(None));
+  let next = (ps: Web.ProbeSteps.t) =>
+    Option.get(ps.stepper.root.next_step).expr |> Util.Calc.get_saved_exc;
+  let rows = Web.ProbeSteps.rows(~settings=history(true));
+  let narrow = step(calc, Resize(7), taken);
+  let wide = step(calc, Resize(80), narrow);
+  check(
+    bool,
+    "narrowing reflows the first step",
+    true,
+    rows(narrow) > rows(taken),
+  );
+  check(int, "widening restores the rows", rows(taken), rows(wide));
+  List.iter(
+    ps =>
+      check(
+        bool,
+        "same next expression",
+        true,
+        Exp.fast_equal(next(taken), next(ps)),
+      ),
+    [narrow, wide],
+  );
+};
+
 /* the title bar's undo takes back the step: nothing to take back at the
    start */
 let undo = () => {
@@ -540,6 +573,7 @@ let tests = (
     test_case("incremental runs retake", `Quick, retakes),
     test_case("the stepper's start", `Quick, starts),
     test_case("rows follow history", `Quick, history_rows),
+    test_case("resize a step after stepping the list", `Quick, width),
     test_case("waiting for the sample", `Quick, waits),
     test_case("undo", `Quick, undo),
     test_case("one line", `Quick, one_line),

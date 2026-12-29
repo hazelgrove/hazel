@@ -401,6 +401,75 @@ async function switchCalls(page) {
   }
 }
 
+// Reflow the displayed code, leaving the expression, the viewport and
+// (for a proof) the distance from the end of the drawer to the next line intact.
+async function withWidths(page, area, subject, nextLine) {
+  await settle(page);
+  const code = area.locator(".code").first();
+  const text = async () => (await code.innerText()).replaceAll(/\s|\u200b/g, "");
+  const before = await text();
+  const {top} = await position(page);
+  const start = await code.boundingBox();
+  const next = nextLine && await nextLine.boundingBox();
+  const pitch = await page.locator("#font-specimen").evaluate(
+    node => node.getBoundingClientRect().width);
+  const measure = async columns => {
+    await page.mouse.move(start.x + columns * pitch, start.y + 9);
+    await settle(page);
+    const box = await code.boundingBox();
+    assert(box, subject + " remains visible");
+    assert.equal(await text(), before, subject + " preserves the expression");
+    near((await position(page)).top, top, subject + " scroll");
+    if (next) {
+      const after = await nextLine.boundingBox();
+      near(after.y - next.y, box.height - start.height, "space reserved under the proof");
+    }
+    return box.height;
+  };
+  return drag(page, subject, start, measure);
+}
+
+async function drag(page, subject, start, measure) {
+  await page.mouse.move(start.x + 5, start.y + 9);
+  await page.keyboard.down("Shift");
+  await page.mouse.down();
+  try {
+    const narrow = await measure(8);
+    const wide = await measure(52);
+    const folded = await measure(10);
+    assert(narrow > wide && folded > wide, subject + " narrows, widens and narrows again");
+    await page.mouse.up();
+    near(await measure(50), folded, subject + " stays narrow after release");
+    assert(!await page.evaluate(() => document.body.classList.contains("sample-resizing")),
+      subject + " releases the pointer");
+    return [narrow, wide, folded];
+  } finally {
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+  }
+}
+
+async function resizeDrawers({page, scrolls}) {
+  await page.setViewportSize({width: 1024, height: 640});
+  await scratch(page, "[11, 22, 33, 44, 55, 66, 77, 88]", "11");
+  const value = page.locator(".program-value .sample .value").first();
+  await value.waitFor();
+  scrolls.valueHeight = await withWidths(page, value, "value");
+  await value.click({button: "right", position: {x: 4, y: 5}});
+  await page.getByText("Show steps", {exact: true}).click();
+  const step = page.locator(".steps-drawer .step-output").first();
+  await step.waitFor();
+  scrolls.stepHeight = await withWidths(page, step, "step");
+  await page.locator(".steps-bar-close").first().click();
+  await settle(page);
+  await scratch(page, "theorem a = 11 + 22 + 33 + 44 == 110 in\n1", "theorem");
+  const proof = page.locator(".proof-drawer .step-output").first();
+  await proof.waitFor();
+  const last = page.locator(".code-scroll > .code-editor > .code-container > .code")
+    .first().getByText("1", {exact: true}).last();
+  scrolls.proofHeight = await withWidths(page, proof, "proof", last);
+}
+
 async function run(url, check) {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
   try {
@@ -416,6 +485,7 @@ async function run(url, check) {
     if (check) {
       await h.page.setViewportSize({width: 900, height: 700});
       await switchCalls(h.page);
+      await resizeDrawers(h);
     }
     const stats = await h.page.evaluate(() => {
       const {calls, owner, displays, outside, duplicate} = layout;
