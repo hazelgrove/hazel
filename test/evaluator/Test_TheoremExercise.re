@@ -425,7 +425,7 @@ module Session = {
       | Some({ request: { batch, _ }, _ }) => batch
       | None => []
       };
-    print_endline("ASKED " ++ String.concat(~sep=",", List.map(~f=fst, batch)));
+    if (!List.is_empty(batch)) print_endline("ASKED " ++ String.concat(~sep=",", List.map(~f=fst, batch)));
     Web.WorkerClient.cancel();
     switch (List.Assoc.find(batch, "theorem", ~equal=String.equal)) {
     | None => model
@@ -439,6 +439,12 @@ module Session = {
           })
         | Error(e) => ResultFail(e)
         };
+      let thms = r => switch (r) { | Ok((_, state)) => String.concat(~sep=";", List.map(EvaluatorState.get_theorems(state), ~f=((_, n, _, e)) => n ++ ":" ++ Int.to_string(String.length(Exp.show(e))))) | Error(_) => "FAIL" };
+      print_endline("FRESH " ++ thms(WorkerServer.evaluate_sync({...asked, prev: IncrEval.empty})));
+      let e = asked.expr;
+      print_endline("ELAB " ++ Int.to_string(String.length(Exp.show(e))) ++ " prev " ++ Int.to_string(Id.Map.cardinal(asked.prev.entries)));
+      { let rec go = (e: Exp.t) => switch (e.term) { | Let(_, _, b) as t => { let (p, d) = switch (t) { | Let(p, d, _) => (p, d) | _ => assert(false) }; print_endline("LET " ++ String.concat(~sep=",", Pat.bound_vars(p)) ++ " = " ++ Id.to_string(Exp.rep_id(d)) ++ " " ++ (switch (d.term) { | Fun(_) => "fun" | Atom(_) => "atom" | _ => "other" })); go(b); } | Theorem(_, _, b) => { print_endline("THM " ++ Id.to_string(Exp.rep_id(e))); go(b); } | Seq(a, b) => { go(a); go(b); } | Parens(b) => go(b) | _ => print_endline("REST " ++ String.prefix(Exp.show(e), 300)) }; go(e); };
+      Id.Map.iteri(asked.prev.entries, ~f=(~key, ~data) => print_endline("ENTRY " ++ Id.to_string(key) ++ " " ++ String.concat(~sep=",", List.map(Maps.StringMap.bindings(data.prev_reuse_map), ~f=((x, p)) => x ++ "<-" ++ Id.to_string(p.source)))));
       print_endline("RESULT " ++ (switch (result) { | ResultOk({state, _}) => String.concat(~sep=";", List.map(EvaluatorState.get_theorems(state), ~f=((_, n, _, e)) => n ++ ":" ++ Int.to_string(String.length(Exp.show(e))))) | _ => "FAIL" }));
       Mode.Update.update(
         ~settings,
