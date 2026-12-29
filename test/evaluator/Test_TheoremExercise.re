@@ -429,7 +429,7 @@ module Session = {
         ~init=model,
         ~f=(model, (key, value)) => {
           let result: ProgramResult.t(ProgramResult.inner) =
-            switch (Web.WorkerServer.evaluate_sync(value)) {
+            switch (WorkerServer.evaluate_sync(value)) {
             | Ok((result, state)) =>
               ResultOk({
                 result,
