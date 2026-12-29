@@ -1239,6 +1239,9 @@ let bind_tvar_tests = {
               Fmt.using(Typ.show, Fmt.string),
               Equality.syntactic.typ,
             );
+            Typ.fresh(
+              Unknown(Hole(MultiHole([Exp(E.asc(E.int(1), var(x)))]))),
+            );
           let around = ty =>
             Typ.fresh(
               Unknown(Hole(MultiHole([Exp(E.asc(E.int(1), ty))]))),
