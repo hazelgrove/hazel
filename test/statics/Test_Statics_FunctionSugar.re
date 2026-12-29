@@ -458,6 +458,16 @@ let tests = (
       Some(int()),
     ),
     fully_consistent_typecheck(
+      "a fold around an annotated parameter still binds a module",
+      "module Copy(^^fold(X : { let v : Int })) = X in Copy({let v=1}).v",
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "a fold on the name of a tuple parameter keeps the other bindings",
+      "module A = { module F@<a>(^^fold(X) : {let v:a}, Y:Int) = X.v } in A.F@<Int>({let v=1}, 2)",
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
       "a module item exports the function alone",
       "module A = { module Make@<a>(x : a) = { let v = x } } in A.Make@<Int>(4).v",
       Some(int()),

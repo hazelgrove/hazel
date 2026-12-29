@@ -92,6 +92,10 @@ let rec parameter = (~written=false, p: TermBase.Pat.t): TermBase.Pat.t =>
       ...p,
       term: Parens(parameter(~written, inner)),
     }
+  | Projector(data, inner) => {
+      ...p,
+      term: Projector(data, parameter(~written, inner)),
+    }
   | Tuple(entries) => {
       ...p,
       term:
