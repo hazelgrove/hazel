@@ -1828,6 +1828,46 @@ let tests = (
       ~require_complete=true,
       "theorem x = ({}:{}) == {} in 0",
     ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type R = { module Self : R; type T = [Self.Self.T] } in fun (x : R..T) -> x",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type R(a) = { module Self : R([a]); type T = (a, [Self.Self.T]) } in fun (x : R(Int)..T) -> x",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type S = { module I : {type T}; let x : I.T } in fun (m : S) -> m",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type R(a)={type T;module Self:R([a]);type V=(a,T,[Self.V]);let x:V} in fun (m:R(Int)) -> let z:m.V=m.x in 1",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type R(a)={type T;module Self:R([a]);type V=(a,T,[Self.V]);let x:V} in fun (m:R(Int)) -> let z:(Int,m.T,[m.Self.V])=m.x in 1",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type R={type T;module Self:R;type V(a)=(a,T,[Self.V([a])]);let x:V(Int)} in fun (m:R) -> let z:m.V(Int)=m.x in 1",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type R={type T;module Self:R;type V(a)=(a,T,[Self.V([a])]);let x:V(Int)} in fun (m:R) -> let z:(Int,m.T,[m.Self.V([Int])])=m.x in 1",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type R={type T;module Self:R;type V=(T,[Self.V]);type W=(T,[Self.W]);let x:V} in fun (m:R) -> let y:m.W=m.x in 1",
+    ),
     holds_of(~require_complete=true, "theorem x = use Int in true in 0"),
     holds_of("theorem x = type x = { ? } in () in []"),
     holds_of("proof_object module M={} in (M:{}) == {} end"),
