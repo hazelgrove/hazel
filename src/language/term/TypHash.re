@@ -1,8 +1,4 @@
-/* A Merkle hash of a type: computed from its constructor and its children's
-   hashes, ignoring ids, so two copies of the same type hash alike. Each type
-   object's hash is remembered in a table by the object itself, so
-   asking again about an object already seen is one lookup, and a type built
-   from parts already seen costs only its new nodes.
+/* A number for each type, the same for two copies of it and for no other type.
 
    What it is for: answering a question about two types -- is_consistent,
    say -- once per pair of types, however many copies of them come by. The
@@ -12,104 +8,88 @@
    whose Html views are trees of such applications, the answers were 88% of
    a click on a drawing editor in Firefox.
 
-   Three 30-bit lanes make the key, about 90 bits: two different types
-   sharing one is negligible at any size, and the price of it would be one
-   wrong cached answer to a question about those two types. Each lane runs
-   its own finalizer after every step, so a difference in any bit of a part
-   reaches every bit of the lane, and two parts that differ the same way
-   cannot cancel. (With a multiply alone, a difference only moved toward
-   the high bits: two of three parts flipped in bit 28 or 29 hashed alike.)
-   The lanes are independent only above the leaves: a leaf is one int, and
-   all three lanes are derived from it (of_int). Names become leaves by
-   interning (of_string), so source text cannot choose them.
+   A type's number is found in a table by what the type is made of: its form
+   and the numbers of its parts ([key]). What is not there yet gets the next
+   number. The parts have their numbers already, so two types with one number
+   have the same form and the same parts, all the way down. That is exact: no
+   number is computed from what it stands for, so no two types can meet in one.
+   (These were hashes once, and two types with one hash were taken to be the
+   same. That this is unlikely is no reason to have it.)
 
-   A type holding an expression, a signature or projector data gets no hash
-   (None), and callers then compute as if there were no cache. Binder names
-   count, so alpha-equivalent types hash differently: a missed reuse, never a
-   wrong one. An Unknown's provenance does not count, nor what its hole holds,
-   which can be an expression; callers whose answer depends on it must not use
-   this, or ask TermBase.holds_other_terms. */
-type t = (int, int, int);
+   What a number leaves out: ids, and of a `?` how it came about, with what its
+   hole holds, which can be an expression. Callers whose answer depends on that
+   must not use this, or look at it too (Typ.applied_once). Binder names count,
+   so alpha-equivalent types have two numbers: a missed reuse, never a wrong
+   one. A type holding an expression, a signature or projector data gets no
+   number (None), and callers then compute as if there were no cache. */
+type t = int;
 
-let mask = 0x3FFFFFFF;
-/* A 30-bit finalizer, the shape of Murmur3's fmix32: the xor-shifts bring
-   the high bits down and the odd multiplies carry them up. Every step is
-   invertible, so no two inputs meet. The products are taken mod 2^30, the
-   same in native code and under js_of_ocaml, whose ints are 32 bits. */
-let fin = (k1: int, k2: int, h: int): int => {
-  let h = h lxor h lsr 15;
-  let h = h * k1 land mask;
-  let h = h lxor h lsr 13;
-  let h = h * k2 land mask;
-  h lxor h lsr 16;
-};
-let fin0 = fin(0x05ebca6b, 0x02b2ae35);
-let fin1 = fin(0x3feb352d, 0x046ca68b);
-let fin2 = fin(0x27d4eb2d, 0x165667b1);
-let mix = ((a, b, c): t, (x, y, z): t): t => (
-  fin0(a lxor x),
-  fin1(b lxor y),
-  fin2(c lxor z),
-);
-/* A leaf: all three lanes from one 30-bit int, each lane a bijection of
-   it, so two leaves meet only if their ints do. */
-let of_int = (n: int): t => (
-  fin0(n land mask),
-  fin1(n lxor 0x2545f491 land mask),
-  fin2(n lxor 0x1e3779b9 land mask),
-);
-/* (Cyrus's review of #2661: names hashed by Stdlib.Hashtbl.hash, Murmur3's
-   block mix, under three seeds, could be made to collide on purpose, since
-   Murmur3's differentials hold for every seed; a pair of constructor names
-   found in a minute made a failing cast pass) each name is interned: the
-   first time it is seen, a number of its own, from 2^20 up so no tag
-   (n * 1009 + 17, n small) meets one; and the number hashed as an int. Two
-   names hash alike only if they are the same name. */
-let interned: Hashtbl.t(string, int) =
-  Hashtbl.create(~size=256, (module String));
-let of_string = (s: string): t =>
-  of_int(
-    switch (Hashtbl.find(interned, s)) {
-    | Some(n) => n
-    | None =>
-      let n = 0x100000 + Hashtbl.length(interned);
-      Hashtbl.set(interned, ~key=s, ~data=n);
-      n;
+type key =
+  /* A form, before any of its parts. */
+  | Tag(int)
+  /* What has the first number, with one more part, which has the second. */
+  | And(t, t)
+  /* The leaves, each kind apart from the others and as it is. */
+  | Int(int)
+  | Name(string)
+  | Variable(TyVar.t)
+  | Atom(Atom.cls)
+  | Quote(DrvSort.t);
+
+/* Each key is small, so that all of it counts for its place in the table, and
+   the size of the table is what it takes. Keys are compared in full. */
+let numbers: Hashtbl.Poly.t(key, t) = Hashtbl.Poly.create(~size=1024, ());
+/* It only goes up: a number is never given again, also when the table starts
+   over. */
+let last = ref(0);
+let number = (key: key): t =>
+  Hashtbl.find_or_add(
+    numbers,
+    key,
+    ~default=() => {
+      incr(last);
+      last^;
     },
   );
-let interned_tyvars: Hashtbl.t(TyVar.t, int) =
-  Hashtbl.create(~size=256, (module TyVar));
-let of_tyvar = (x: TyVar.t): t =>
-  of_int(
-    switch (Hashtbl.find(interned_tyvars, x)) {
-    | Some(n) => n
-    | None =>
-      let n = 0x100000 + Hashtbl.length(interned_tyvars);
-      Hashtbl.set(interned_tyvars, ~key=x, ~data=n);
-      n;
-    },
-  );
-let tag = (n: int): t => of_int(n * 1009 + 17);
-/* The fold starts from the tag and the number of parts, so two arities are
-   apart before the first part. Otherwise a parent's running hash can equal
-   the hash of a child made of its first parts, and mixing the child in xors
-   a value with itself: (A, B, (A, B)) hashed to (0, 0, 0). The number is
-   offset by 2^29 to keep it from any tag or interned name: an arity equal
-   to the tag would start the fold at zero. */
+
+let of_int = (n: int): t => number(Int(n));
+let of_string = (s: string): t => number(Name(s));
+let of_tyvar = (x: TyVar.t): t => number(Variable(x));
+let tag = (n: int): t => number(Tag(n));
+/* The parts are added one by one. A tuple has the number that a longer one has
+   on the way, after the same entries. That confuses nothing: the longer one
+   ends with another number, and [And] says which of the two is the beginning
+   and which the part. */
 let combine = (n: int, parts: list(t)): t =>
-  List.fold(
-    parts,
-    ~init=mix(tag(n), of_int(0x20000000 lor List.length(parts))),
-    ~f=mix,
+  List.fold(parts, ~init=tag(n), ~f=(before, part) =>
+    number(And(before, part))
   );
 
-/* Each object's hash. VALID for good: names are hashed as they are, by numbers
-   that are never given again ([interned]), and ids are left out. So who keeps an
-   answer by hash has to see to two things: that the names in the types mean the
-   same wherever it is asked, and that the answer is right for types with other
-   ids and another provenance of `?`. Only under js_of_ocaml: elsewhere nothing is remembered,
-   and [hash] gives None, so that callers compute as if there were no cache. */
-let hashes: ObjectTable.t(TermBase.Typ.t, option(t)) = ObjectTable.create();
+/* Each object's number, or that it has none. VALID until the table starts over
+   ([start_over]): names are numbered as they are, and ids are left out. So who
+   keeps an answer by number has to see to two things: that the names in the
+   types mean the same wherever it is asked, and that the answer is right for
+   types with other ids and another provenance of `?`. */
+let of_objects: ref(ObjectTable.t(TermBase.Typ.t, option(t))) =
+  ref(ObjectTable.create());
+
+/* How many keys a run may find in the table, and how many it may leave. */
+let kept = 200_000;
+let most = 2_000_000;
+/* Ints have 32 bits under js_of_ocaml. Half of the numbers are left for what is
+   numbered between two looks at this. */
+let last_given = 0x3FFFFFFF;
+
+let start_over = (~kept=kept, ()): unit =>
+  if (Hashtbl.length(numbers) > kept) {
+    Hashtbl.clear(numbers);
+    /* A type numbered before would have another number than its copy. */
+    of_objects := ObjectTable.create();
+  };
+
+/* Only under js_of_ocaml: elsewhere nothing is remembered. And not when one run
+   has filled the table, or when the numbers are used up. No type has a number
+   then, not even one that had, so callers compute as if there were no cache. */
 let on_js =
   switch (Stdlib.Sys.backend_type) {
   | Other("js_of_ocaml") => true
@@ -117,9 +97,12 @@ let on_js =
   | Bytecode
   | Other(_) => false
   };
+let gives_numbers = (): bool =>
+  on_js && Hashtbl.length(numbers) < most && last^ < last_given;
 
 let rec hash = (ty: TermBase.Typ.t): option(t) =>
-  on_js ? ObjectTable.find_or_add(hashes, ty, () => compute(ty)) : None
+  gives_numbers()
+    ? ObjectTable.find_or_add(of_objects^, ty, () => compute(ty)) : None
 and compute = (ty: TermBase.Typ.t): option(t) => {
   open Util.OptUtil.Syntax;
   let all = (n, tys) => {
@@ -128,8 +111,8 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
   };
   switch (ty.term) {
   | Unknown(_) => Some(tag(1))
-  | Atom(c) => Some(combine(2, [of_int(Hashtbl.hash(c))]))
-  | DrvQuoteTy(s) => Some(combine(3, [of_int(Hashtbl.hash(s))]))
+  | Atom(c) => Some(combine(2, [number(Atom(c))]))
+  | DrvQuoteTy(s) => Some(combine(3, [number(Quote(s))]))
   | Var(x) => Some(combine(4, [of_tyvar(x)]))
   | List(t) => all(5, [t])
   | Arrow(a, b) => all(6, [a, b])
