@@ -769,7 +769,14 @@ let value_view =
             sample,
           )
         @ (Option.is_some(ap_id) ? ["ap"] : [])
-        @ (!ValueChecker.is_value(sample.value) ? ["indet"] : []),
+        @ (!ValueChecker.is_value(sample.value) ? ["indet"] : [])
+        @ (
+          switch (Exp.strip_wrappers(sample.value).term) {
+          | DynamicErrorHole(_) => ["failed"]
+          /* An error in a part is marked there. */
+          | _ => []
+          }
+        ),
       ),
       Attr.on_double_click_js_of_ocaml(_ =>
         ctx.auto_rich_ready ? local(ToggleAutoRich) : local(ToggleWindowMode)

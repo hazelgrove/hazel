@@ -338,6 +338,10 @@ let failed_operations = [
         H.select(H.unsafe_convert_exn(node), ~selector=".value")
         |> List.map(~f=marked);
       let expected = [("5", ""), ("10/0", "10/0")];
+      let failed = node =>
+        List.length(
+          H.select(H.unsafe_convert_exn(node), ~selector=".value.failed"),
+        );
       in_window(
         Many,
         () => {
@@ -347,6 +351,12 @@ let failed_operations = [
             "beside the code",
             expected,
             samples(Option.value_exn(view(plain).offside)),
+          );
+          check(
+            int,
+            "one failed",
+            1,
+            failed(Option.value_exn(view(plain).offside)),
           );
           check(
             list(sample),
