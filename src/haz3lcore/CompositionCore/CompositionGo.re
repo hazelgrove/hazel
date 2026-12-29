@@ -1317,8 +1317,11 @@ module Local = {
               |> OptUtil.get_or_fail(
                    "Failed trying to rename all occurences of the pattern. Could not find the new pattern in the statics map.",
                  );
-            let old_names = GeneralTreeUtils.get_var_names_from_pat(old_pat);
-            let new_names = GeneralTreeUtils.get_var_names_from_pat(new_pat);
+            let old_bindings = GeneralTreeUtils.pattern_bindings(old_pat);
+            let names = List.map(~f=(b: Binding.t) => b.name);
+            let old_names = names(old_bindings);
+            let new_names =
+              names(GeneralTreeUtils.pattern_bindings(new_pat));
             /* Old pattern binding no names (hole/wild) has no use sites to
                rewrite; any other bound-name count change makes old→new use
                site mapping ambiguous, so reject rather than silently leaving
@@ -1368,22 +1371,13 @@ module Local = {
                   ),
                 )
               | None =>
-                /* Hybrid refs: pre-edit [[co_ctx]] for the filter, post-edit
-                   term + [[new_info_map]] for the body, so renames see stale
-                   spellings but paths stay consistent after follow-up edits
-                   (see [[GeneralTreeUtils.get_refs_to_after_pattern_edit]]). */
                 let final_z =
                   List.is_empty(old_names)
                     ? new_z
                     : GeneralTreeUtils.update_use_sites_of_pat(
                         ~z=new_z,
-                        ~co_ctx=
-                          GeneralTreeUtils.get_refs_to_after_pattern_edit(
-                            ~pre_edit_let_info=initial_node.info,
-                            ~post_edit_let_info=new_node.info,
-                            new_info_map,
-                          ),
-                        ~old_names,
+                        ~info_map=initial_info_map,
+                        ~old_bindings,
                         ~new_names,
                       );
                 /* Belt-and-suspenders: re-validate after the use-site rewrite;

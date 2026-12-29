@@ -3917,39 +3917,78 @@ let agent_tools_with_projectors_tests = (
 );
 
 /* ============================================================
-   GENERAL TREE — get_refs_to_after_pattern_edit vs get_refs_to
+   GENERAL TREE — use the binding sites from before the edit
    ============================================================ */
-
 let general_tree_refs_tests = (
   "AgentTools.GeneralTreeRefs",
   [
     test_case(
-      "get_refs_to_after_pattern_edit matches get_refs_to when pre/post let info agree",
+      "a reference in the definition can have another binding",
       `Quick,
       () => {
-        let code = "let k = 1 in k + k";
-        let z = mk_zipper(code);
-        let info_map = mk_statics(z);
-        switch (HighLevelNodeMap.build(z, info_map)) {
-        | None => Alcotest.fail("expected node map")
-        | Some(nm) =>
-          let node = HighLevelNodeMap.path_to_node(nm, "k");
-          let co_plain = GeneralTreeUtils.get_refs_to(node.info, info_map);
-          let co_hybrid =
-            GeneralTreeUtils.get_refs_to_after_pattern_edit(
-              ~pre_edit_let_info=node.info,
-              ~post_edit_let_info=node.info,
-              info_map,
-            );
-          check(
-            string,
-            "co_ctx same as plain get_refs_to",
-            CoCtx.show(co_plain),
-            CoCtx.show(co_hybrid),
-          );
-        };
+        let code = "let a = 1 in module M : { let b : Int } = { let a = a + 1; let b = a * 2 } in M.b + a";
+        check_rendered(
+          "only the inner a",
+          "let a = 1 in module M : { let b : Int } = { let y = a + 1; let b = y * 2 } in M.b + a",
+          apply_and_render(code, Update(Pattern, "M/a", "y")),
+        );
       },
     ),
+    test_case("rewrite the module's value uses and its path roots", `Quick, () => {
+      List.iter(
+        [
+          (
+            "module M = { let x = 1 } in M.x",
+            "M",
+            "Q",
+            "module Q = { let x = 1 } in Q.x",
+          ),
+          (
+            "module M = { module P = { let x = 1 }; let y = P.x } in M.y",
+            "M/P",
+            "Q",
+            "module M = { module Q = { let x = 1 }; let y = Q.x } in M.y",
+          ),
+          (
+            "let m = { type T = Int; let x : T = 1 } in let y : m.T = m.x in y",
+            "m",
+            "q",
+            "let q = { type T = Int; let x : T = 1 } in let y : q.T = q.x in y",
+          ),
+          (
+            "module M = { type T = Int; let x : T = 1 } in let y : M.T = M.x in y",
+            "M",
+            "Q",
+            "module Q = { type T = Int; let x : T = 1 } in let y : Q.T = Q.x in y",
+          ),
+          (
+            "module M = { let p = { type T = Int }; let v : p.T = 1 } in M.v",
+            "M/p",
+            "q",
+            "module M = { let q = { type T = Int }; let v : q.T = 1 } in M.v",
+          ),
+          (
+            "module M = { let x = true } in type P = proof_of M.x end in M.x",
+            "M",
+            "Q",
+            "module Q = { let x = true } in type P = proof_of Q.x end in Q.x",
+          ),
+        ],
+        ~f=((code, path, name, expected)) =>
+        check_rendered(
+          code,
+          expected,
+          apply_and_render(code, Update(Pattern, path, name)),
+        )
+      )
+    }),
+    test_case("two uses of one binding", `Quick, () => {
+      check_rendered(
+        "both uses",
+        "let x = 1 in x + x",
+        apply_and_render("let k = 1 in k + k", Update(Pattern, "k", "x")),
+      )
+    }),
   ],
 );
 
@@ -5589,6 +5628,16 @@ let module_member_tests = (
         let code = "module M = { let x = 1; let y = 2; let z = x + y } in M.z";
         List.iter(
           [
+            (
+              "let m = { type T = Int } in let k = { type T = Bool } in let f = fun (x : m.T) -> x in (f : ?)(1)",
+              "k",
+              "m",
+            ),
+            (
+              "let k = { type T = Int } in type m = { type T = Bool } in let x : k.T = 1 in x",
+              "k",
+              "m",
+            ),
             (code, "M/x", "y"),
             (code, "M/y", "x"),
             ("let x = 100 in { let y = 2; let z = x + y }", "y", "x"),
