@@ -1286,6 +1286,71 @@ let test_hole_item_annotation_closed =
   );
 
 /* Polymorphic equality on module values compares members by name. */
+let check_incomparable = program => {
+  open Language;
+  let operand = elaborate(parse_exp(program));
+  let waits = (how, d) =>
+    check(
+      Alcotest.bool,
+      how ++ " " ++ program,
+      true,
+      switch (DHExp.term_of(d)) {
+      | BinOp(Poly(Equals | NotEquals), _, _) => true
+      | _ => false
+      },
+    );
+  waits("evaluated", evaluate(operand));
+  switch (full_small_step_reduction(operand)) {
+  | LimitedCompleted((result, _)) => waits("stepped", result)
+  | StepLimitExceeded => fail("step limit exceeded")
+  };
+};
+
+let test_type_member_equality =
+  test_case(
+    "Module equality needs matching type members, also through ?",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          {|({type T=Int}:?) == ({}:?)|},
+          {|({type T=Int}:?) == ({type T=Bool}:?)|},
+          {|({type T=Int}:?) != ({type T=Bool}:?)|},
+          {|({type U=Int;type T=U}:?) == ({type T=Int}:?)|},
+          {|(({type T=Int}:?):{type T=Bool}) == {type T=Bool}|},
+          {|(({} : ?) : {let x:Int}) == ({}:?)|},
+          {|[{type T=Int}:?] == [{type T=Bool}:?]|},
+          "{type T = Int; let x = 1} == {type T = Bool; let x = 1}",
+          "let a : { type T = ? } = { type T = Int } in let b : { type T = Bool } = a in b == { type T = Bool }",
+          "({module I = {type T = Int}} : ?) == ({module I = {type T = Bool}} : ?)",
+          "[({type T = ?} : ?), ({type T = Int} : ?)] == [({type T = ?} : ?), ({type T = Bool} : ?)]",
+          "({type F(a) = a} : ?) == ({type F(a) = Int} : ?)",
+          "({type F = Int} : ?) == ({type F(a) = Int} : ?)",
+          "({type T = Int} : ?) == ({type U = Int} : ?)",
+          "({} : ?) == (({} : ?) : { let x : Int })",
+        ],
+        ~f=check_incomparable,
+      );
+      List.iter(
+        [
+          {|let m = {type U=Int;type T=U} in (m:?) == ({type U=Int;type T=Int}:?)|},
+          {|({type T=Int;type T=Bool}:?) == ({type T=Bool}:?)|},
+          {|({type T(a)=a}:?) == ({type T(b)=b}:?)|},
+          {|({type T=Int}:?) == ({type T=?}:?)|},
+          {|let x = {type T=Int} in ((x : ?) : {type T=Int}) == x|},
+          {|({type T=Int;let x=1}:?) == ({type T=Int;let x=1}:?)|},
+          {|({type T=Int->Int;let x=1}:?) == ({type T=Int->Int;let x=1}:?)|},
+          "({type T = Int; type U = Bool} : ?) == ({type U = Bool; type T = Int} : ?)",
+        ],
+        ~f=check_results(~expected="true"),
+      );
+      check_results(
+        ~expected="false",
+        "({type T=Int;let x=1}:?) == ({type T=Int;let x=2}:?)",
+      );
+    },
+  );
+
 let test_equal_module_values =
   test_case("Equal module values are equal", `Quick, () =>
     parse_and_evaluate_test(
@@ -1423,10 +1488,6 @@ let retained_type_visibility =
         false,
         String.is_substring(sealed, ~substring="Hidden"),
       );
-      parse_and_evaluate_test(
-        "true",
-        "{type T = Int; let x = 1} == {type T = Bool; let x = 1}",
-      );
     },
   );
 
@@ -1526,6 +1587,7 @@ let tests = (
     retained_type_stepper_regression,
     retained_type_visibility,
     test_empty_module,
+    test_type_member_equality,
     test_equal_module_values,
     test_module_equality_matches_members_by_name,
     test_differing_module_values,

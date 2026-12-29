@@ -132,8 +132,10 @@ members the signature declares, each cast to its declared type. A cast makes a
 value forget nothing it knows of its types: `type T = Int` at `type T = ?` stays
 `Int`, and a cast to `type T = Bool` is stuck from then on.
 
-`==` compares modules member by member. It is an error if a member has a function
-in it.
+`==` and `!=` compare the values of members by name. The modules must have the
+same type members with consistent definitions. If `?` hid a missing member or
+a conflicting definition, the comparison waits. A function in a value member
+makes comparison an error. A type declaration alone can mention a function.
 
 ### Modules with holes
 
