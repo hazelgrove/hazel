@@ -18,7 +18,7 @@ type reason =
   | Undefined_operation;
 
 type evidence =
-  | Rejected(Exp.t)
+  | Rejected(Id.t, Exp.t)
   | Failed_ascription;
 
 exception Not_final(Exp.t);
@@ -367,7 +367,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
       );
     List.exists(entries, ~f=TupleEntry.label_unknown) ? Some(Hole) : why;
   };
-  let patterns = (~site=e, ps, v, why) =>
+  let patterns = (~site=Exp.rep_id(e), ps, v, why) =>
     switch (
       List.find_map(ps, ~f=p =>
         switch (pattern(p, v)) {
@@ -387,7 +387,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
       | None =>
         /* Every alternative was positively ruled out on a value.
            The displayed result must identify this very failure. */
-        require_mark(site, Rejected(v));
+        require_mark(e, Rejected(site, v));
         Some(Marked);
       }
     };
@@ -490,7 +490,8 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
         | ModLet(p, v)
         | ModRenamed(_, p, v) =>
           let why = go(v);
-          Pat.has_hole_binder(p) ? Some(Hole) : patterns([p], v, why);
+          Pat.has_hole_binder(p)
+            ? Some(Hole) : patterns(~site=Mod.rep_id(item), [p], v, why);
         /* An expression or an invalid item can be discarded. A
            submodule binding should have elaborated to ModLet. */
         | ModExp(_)
@@ -518,7 +519,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     let why = both(go(f), go(v));
     switch (f.term) {
     | Constructor(_) => callable(f) ? why : Option.first_some(why, failed)
-    | Fun(p, _, _, _) => patterns(~site=f, [p], v, why)
+    | Fun(p, _, _, _) => patterns(~site=Exp.rep_id(f), [p], v, why)
     | BuiltinFun(name) =>
       if (!FinalOps.builtin(name, v)) {
         Option.first_some(why, failed);
@@ -691,17 +692,18 @@ let classify = (~shown=Statics.Map.empty, { status, required }) => {
     | _ => false
     };
   let covered = ((site, evidence)) => {
-    let here = at(Exp.rep_id(site));
     switch (evidence) {
-    | Rejected(v) =>
-      here(
+    | Rejected(id, v) =>
+      at(
+        id,
         fun
         | InexhaustiveMatch(_, Exp(w)) => Exp.fast_equal(v, w)
         | InexhaustiveMatch(_, Pat(_)) => true
         | _ => false,
       )
     | Failed_ascription =>
-      here(
+      at(
+        Exp.rep_id(site),
         fun
         | ExpectationMismatch(_) => true
         | _ => false,

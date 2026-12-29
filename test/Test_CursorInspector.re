@@ -3361,7 +3361,9 @@ let tests = (
           let marked =
             List.filter_map(cs.error_ids, ~f=id =>
               switch (Id.Map.find(cs.info_map, id)) {
-              | Some(InfoExp({ marks, _ }) as info)
+              | Some(
+                  (InfoExp({ marks, _ }) | InfoMod({ marks, _ })) as info,
+                )
                   when
                     List.exists(
                       marks,
@@ -3399,6 +3401,17 @@ let tests = (
             ~substring="No pattern matches the value",
           )
           && String.is_substring(plain_msg, ~substring="B"),
+        );
+        let member = render_unmatched(tag ++ "{ let C(A) = C(B) }");
+        check(
+          bool,
+          "a module item displays the rejected value " ++ member,
+          true,
+          String.is_substring(
+            member,
+            ~substring="No pattern matches the value",
+          )
+          && String.is_substring(member, ~substring="B"),
         );
         let ctr_msg = render_unmatched(tag ++ "case C(B) | C(A) => 0 end");
         check(

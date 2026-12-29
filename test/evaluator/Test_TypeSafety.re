@@ -1827,6 +1827,14 @@ let tests = (
     holds_of("(fun (x,a=y) : ? -> x)(1,2)"),
     holds_of("type T = + C(?) in case C(2) | C(1) => 0 end"),
     holds_of("type T = + C(?) in let C(1) = C(2) in 3"),
+    holds_of(~speed=`Quick, "{ let 1 = 2; let y = 3 }"),
+    holds_of(
+      ~speed=`Quick,
+      "type S = + A + B in type T = + C(?) in { let x = C(B); let C(A) = x; let z = 0 }",
+    ),
+    holds_of(
+      "{ let a = 1; let x = ((true : ?) : Int); let 1 = 2; let y = 3 }",
+    ),
     holds_of("type T = + C(?) in (fun C(1) -> 0)(C(2))"),
     holds_of("type T = + C(?) in (case C(2) | C(1) => 0 end, ?)"),
     holds_of("type T = + C(?) in let _ = (case C(2) | C(1) => 0 end) in 3"),

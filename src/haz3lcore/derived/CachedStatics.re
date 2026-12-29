@@ -200,9 +200,23 @@ let mark_cast = (m, cast, v: Exp.t, ana) => {
 let mark_dynamic_errors = (term, info_map) => {
   let rec visit = (m, e: Exp.t) => {
     switch (e.term) {
-    | Match(v, rules) => check(m, e, List.map(rules, ~f=fst), v)
-    | Let(p, v, _) => check(m, e, [p], v)
-    | Ap(_, { term: Fun(p, _, _, _), _ } as fn, v) => check(m, fn, [p], v)
+    | Match(v, rules) =>
+      check(m, Exp.rep_id(e), List.map(rules, ~f=fst), v)
+    | Let(p, v, _) => check(m, Exp.rep_id(e), [p], v)
+    | Ap(_, { term: Fun(p, _, _, _), _ } as fn, v) =>
+      check(m, Exp.rep_id(fn), [p], v)
+    | Module(items) =>
+      /* Later definitions are suspended until the first pending pattern
+         matches. An already bound value can still contain a failed check. */
+      let (prefix, pending) = Mod.split_pending(items);
+      let m = List.fold(Mod.modval_defs(prefix), ~init=m, ~f=visit);
+      switch (pending) {
+      | Some(({ term: ModLet(p, v) | ModRenamed(_, p, v), _ } as item, _)) =>
+        check(m, Mod.rep_id(item), [p], v)
+      | Some(({ term: ModExp(v), _ }, _)) => visit(m, v)
+      /* The other items have no definition to evaluate here. */
+      | _ => m
+      };
     | Asc(v, t) => mark_cast(visit(m, v), e, v, t)
     | If(v, _, _)
     | Seq(v, _)
@@ -246,7 +260,6 @@ let mark_dynamic_errors = (term, info_map) => {
     | BuiltinFun(_)
     | Parens(_)
     | Projector(_)
-    | Module(_)
     | ModuleExp(_) => m
     };
   }
@@ -256,7 +269,7 @@ let mark_dynamic_errors = (term, info_map) => {
      shown. For instance C(2) still has type + C(?) in the result of
      matching it against C(1). Report the existing missing-case error
      with the value that failed, leaving source coverage alone. */
-  and check = (m, site: Exp.t, patterns, value) => {
+  and check = (m, id, patterns, value) => {
     /* A partial application can be a value and have a supplied argument
        that needs a mark of its own. */
     let m = visit(m, value);
@@ -269,18 +282,27 @@ let mark_dynamic_errors = (term, info_map) => {
     if (!Ascriptions.is_finished(value) || !List.for_all(patterns, ~f=misses)) {
       m;
     } else {
-      switch (Statics.Map.lookup_exp(Exp.rep_id(site), m)) {
-      | Some({ marks: [InexhaustiveMatch(_), ..._], _ })
-      | None => m
+      let missed = marks => [Mark.InexhaustiveMatch(marks, Exp(value))];
+      switch (Statics.Map.lookup(id, m)) {
+      | Some(
+          InfoExp({ marks: [InexhaustiveMatch(_), ..._], _ }) |
+          InfoMod({ marks: [InexhaustiveMatch(_), ..._], _ }),
+        ) => m
       /* A call can still take a step that supplies a required label. */
-      | Some(_)
-          when Option.is_some(Ascriptions.cast_to_labels(~fn=site, value)) => m
-      | Some({ marks, _ }) =>
-        Statics.set_marks_exp(
+      | Some(InfoExp({ user_term, marks, _ })) =>
+        Option.is_some(Ascriptions.cast_to_labels(~fn=user_term, value))
+          ? m : Statics.set_marks_exp(m, user_term, missed(marks))
+      | Some(InfoMod(item)) =>
+        Statics.Map.add_info(
+          IdTagged.ids(item.user_term),
+          InfoMod({
+            ...item,
+            marks: missed(item.marks),
+          }),
           m,
-          site,
-          [InexhaustiveMatch(marks, Exp(value))],
         )
+      /* Only an expression or a module binding can match a value. */
+      | _ => m
       };
     };
   };

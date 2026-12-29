@@ -243,6 +243,12 @@ let test_unmatched = () => {
   let f = "let f = fun x : T -> case x | C(A) => 3 end in ";
   shown(tag ++ "case C(B) | C(A) => 0 end", ["C(B)"]);
   shown(tag ++ "let C(A) = C(B) in 0", ["C(B)"]);
+  /* Visit earlier values and the first pending binding, never its suffix. */
+  shown(tag ++ "{ let C(A) = C(B); let C(A) = C(D) }", ["C(B)"]);
+  shown(
+    tag ++ f ++ "{ module N = { let x = f(C(B)) }; let C(A) = C(D) }",
+    ["C(B)", "C(D)"],
+  );
   shown(tag ++ f ++ "(f(C(B)), f(C(D)))", ["C(B)", "C(D)"]);
   shown(tag ++ "case C(B) | C(A) => 0 | _ => 1 end", []);
   shown(tag ++ "case C(?) | C(A) => 0 | _ => 1 end", []);
