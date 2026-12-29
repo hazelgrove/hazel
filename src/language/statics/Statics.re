@@ -1317,36 +1317,29 @@ and uexp_to_info_map_core =
   let outer_ancestors = ancestors;
   /* A program may end in a value of a local abstract type. Inside
      a program its client needs an owner that survives this scope. */
-  let leaving = (~inner, ~final=false, ~body: option(Exp.t)=?, ty, m) => {
-    let (ty, lost) = ModuleNames.leaving(~inner, ~outer=ctx, ~body?, m, ty);
+  let leaving = (~inner, ~final=false, ~body, ty, m) => {
+    let (ty, lost) = ModuleNames.leaving(~inner, ~outer=ctx, ~body, m, ty);
     let m =
       switch (lost) {
       | Some((path, root)) when !final =>
-        let name = Typ.pretty_print(path);
-        let owner = TyVar.written(root);
-        switch (body) {
-        | Some(e) =>
-          append_mark_exp(
-            m,
-            ModuleNames.result_of(e),
-            [HiddenType(Escapes(name, owner))],
-          )
-        | None =>
-          append_mark_any(
-            m,
-            Typ(path),
-            [HiddenType(Dependent(name, owner))],
-          )
-        };
+        append_mark_exp(
+          m,
+          ModuleNames.result_of(body),
+          [
+            HiddenType(
+              Escapes(Typ.pretty_print(path), TyVar.written(root)),
+            ),
+          ],
+        )
       | _ => m
       };
-    (ty, m, Option.is_some(lost));
+    (ty, m);
   };
   /* A local binding can be a root of a path even when it
      binds a non-module argument to a maker. */
   let leaving_body = (~inner, body: Info.exp, m) => {
     let leave = Typ.leave_scope(~inner, ~outer=ctx);
-    let (elab_syn_ty, m, _) =
+    let (elab_syn_ty, m) =
       leaving(
         ~inner,
         ~body=body.user_term,
@@ -1363,13 +1356,28 @@ and uexp_to_info_map_core =
   /* Both a function and a fixpoint bind a pattern. Check what
      leaves it in the body even if the pattern said nothing about
      that type. A dependent annotation already marks the escape. */
-  let leaving_binder = (~inner, parameter, body: Info.exp, m) => {
-    let (parameter, m, dependent) = leaving(~inner, parameter, m);
-    let (returned, m, _) =
+  let leaving_binder = (~inner, ~pat, parameter, body: Info.exp, m) => {
+    let (parameter, lost) =
+      ModuleNames.leaving(~inner, ~outer=ctx, m, parameter);
+    let m =
+      switch (lost) {
+      | None => m
+      | Some((path, root)) =>
+        let mark = [
+          Mark.HiddenType(
+            Dependent(Typ.pretty_print(path), TyVar.written(root)),
+          ),
+        ];
+        /* An inferred entry can have no type occurrence of its own. */
+        Option.value_or_thunk(append_mark_typ(m, path, mark), ~default=() =>
+          append_mark_any(m, Pat(pat), mark)
+        );
+      };
+    let (returned, m) =
       leaving(
         ~inner,
         ~body=body.user_term,
-        ~final=dependent,
+        ~final=Option.is_some(lost),
         body.elab_syn_ty,
         m,
       );
@@ -4154,7 +4162,8 @@ and uexp_to_info_map_core =
           m,
         );
       let leave = Typ.leave_scope(~inner=p.ctx, ~outer=ctx);
-      let (p_ty, returned, m) = leaving_binder(~inner=p.ctx, p.ty, e, m);
+      let (p_ty, returned, m) =
+        leaving_binder(~inner=p.ctx, ~pat=p.user_term, p.ty, e, m);
       let elab_syn_ty_fun = Arrow(p_ty, returned) |> Typ.temp;
       /* Once, for the coverage check and the elaboration: it can be large. */
       let param_ty = embedded_typ(ctx, p_ty);
@@ -4371,7 +4380,7 @@ and uexp_to_info_map_core =
          expression must be readable outside the binder. */
       let leave = Typ.leave_scope(~inner=p'.ctx, ~outer=ctx);
       let (whole, returned, m) =
-        leaving_binder(~inner=p'.ctx, body_ana, e', m);
+        leaving_binder(~inner=p'.ctx, ~pat=p, body_ana, e', m);
       let fixf = fixpoint(ctx, ~whole, p_elab, e_elab, returned, env);
       add(
         ~elab_term=fixf |> rewrap,
@@ -4452,7 +4461,7 @@ and uexp_to_info_map_core =
           List.zip_exn(es, p_ctxs),
           ~init=m,
           ~f=(m, (e: Info.exp, inner)) => {
-            let (ty, m, _) =
+            let (ty, m) =
               leaving(~inner, ~body=e.user_term, e.elab_syn_ty, m);
             (m, ty);
           },
