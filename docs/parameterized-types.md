@@ -485,10 +485,10 @@ each node given ids of its own. Applying needs no context and expands no name,
 so `M.T` stays `M.T`, and a recursive family's application stays as it is.
 
 When several sum types in scope declare a constructor of the same name,
-`ConstructorStaticsHelpers.lookup_ctr_for_ana` picks the entry declared in
-the sum that the expected type denotes (by declaration id), as for
-non-parameterized types. Without an expected sum, the innermost
-declaration shadows the others.
+`ConstructorStaticsHelpers.resolve` asks `MatchedTyp.constructor` for the
+declaration in the expected sum. It uses the declaration id to choose the
+entry, including for parameterized types. An anonymous sum can supply the
+type directly. Without an expected sum, the innermost declaration wins.
 
 ## Elaboration of polymorphic constructors
 

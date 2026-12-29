@@ -186,7 +186,7 @@ let known: list(exception_) = {
       ["circle of entries", "circle with growing arguments"],
     ),
     /* Statics judges the type at each level (Kinding.recursive_body), and there
-       the head of `T.x` goes through every level around it. */
+       the head of `T..x` goes through every level around it. */
     hold(3., Statics, ["nested mistakes"]),
   ]);
 };

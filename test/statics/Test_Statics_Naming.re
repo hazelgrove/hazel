@@ -307,6 +307,48 @@ let error_says = (source, phrase) => {
 };
 
 let shown_tests = [
+  test("Earlier tuple bindings name the module in later annotations", () => {
+    let def = "module M = {type T=Int} in ";
+    let whole = "(M, [?, ?, ?])";
+    let check = (tuple, pattern, name) => {
+      let expect = "inconsistent type (" ++ name ++ ", Int)";
+      let body = "((c, 1) : String)";
+      error_says(
+        def ++ "let " ++ pattern ++ " = " ++ tuple ++ " in " ++ body,
+        expect,
+      );
+      error_says(
+        def
+        ++ "case "
+        ++ tuple
+        ++ " | "
+        ++ pattern
+        ++ " => "
+        ++ body
+        ++ " | _ => \"\" end",
+        expect,
+      );
+    };
+    List.iter(["n.T", "M.T"], ~f=first =>
+      List.iter(["n.T", "M.T"], ~f=second =>
+        check(
+          whole,
+          "(n, [a:" ++ first ++ ", b:" ++ second ++ ", c])",
+          String.equal(first, "n.T") && String.equal(second, "n.T")
+            ? "n.T" : "M.T",
+        )
+      )
+    );
+    check("(xs=[?,?,?], m=M)", "(m=n, xs=[a:n.T, b:M.T, c])", "M.T");
+    check("(M, M, [?,?,?])", "(n, k, [a:n.T, b:k.T, c])", "M.T");
+    check(
+      "(module K={type T=Int} in (K, K, [?,?,?]))",
+      "(n, k, [a:n.T, b:k.T, c])",
+      "n.T",
+    );
+    check(whole, "(n:{type T=Int}, [a:n.T, b:M.T, c])", "Int");
+    check("({type T=Int}, [?,?,?])", "(n, [a:n.T, b:M.T, c])", "Int");
+  }),
   test("An anonymous field keeps its name beside a named projection", () => {
     let def = "type A = (A..x, y=A..x, x=Int) in ";
     let fields = "(u, y=_, x=_, z=_)";
@@ -341,6 +383,17 @@ let shown_tests = [
       error_says(
         "type Person=(age=Int) in (1:Person.age)",
         "Use Person..age",
+      );
+      List.iter(
+        [
+          "(1:Int.T)",
+          "type L=[Int] in (1:L.T)",
+          "let f:poly a -> a.T -> Int=typfun a -> fun _ -> 1 in f",
+          "type S={type U=Int} in (1:S.T)",
+          "type T=(a=Int) in (1:T.b)",
+        ],
+        ~f=source =>
+        error_says(source, "A single dot selects from a module value")
       );
       let src = "type S={type T=Int} in module m:S={type T=Int} in (1:S.T)";
       error_says(src, "S is a signature");

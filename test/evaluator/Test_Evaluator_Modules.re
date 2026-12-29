@@ -989,8 +989,39 @@ let test_casts_through_unknown =
           "[(1, true, [])]",
           {|type R={type F(a,b)=[(a,b,R..F(_,b)(a))]} in let x:R..F(Int,Bool)=[(1,true,[])] in ((x:?):[(Int,Bool,R..F(Int,Bool))])|},
         ),
+        /* A proof mentioning a signature member cannot escape. A
+           surrounding value with the same name cannot fill its place.
+           An ordinary type alias can still name that surrounding value. */
+        (
+          "({ let x = 1; type T = proof_of 1 == 1 end }:{ let x:Int; type T = proof_of x == 1 end }).x",
+          {|let x = true in module M : { let x : Int; type T = proof_of x == 1 end } = { let x = 1; type T = proof_of x == 1 end } in M.x|},
+        ),
+        (
+          "1",
+          {|let x=true in type P=proof_of x end in module M:{let x:Int;type T=P}={let x=1;type T=P} in M.x|},
+        ),
         /* Selection can reach a value before a pending pattern. The cast still checks the signature, including shadowing and type members. */
         ("1", {|let m : { let x : Int } = { let x = 1; let ? = 0 } in m.x|}),
+        (
+          "1",
+          {|let m:{let x:Int;let y:Int}={let x=1;let ?=0} in (m:{let x:Int}).x|},
+        ),
+        (
+          "1",
+          {|let m:{let x:Int;let y:Int}={let x=1;module ?={}} in let n:{let x:Int}=m in n.x|},
+        ),
+        (
+          "(a=1)",
+          {|let m:{let x:?;let y:Int}={let x=1;let ?=0} in (m:{let x:(a=Int)}).x|},
+        ),
+        (
+          "({ let x = 1; let ? = 0 }:{ let x:Int; let y:Int }:{ ? }:{ let x:Int }).x",
+          {|let m:{let x:Int;let y:Int}={let x=1;let ?=0} in ((m:?):{let x:Int}).x|},
+        ),
+        (
+          "({ type T = Bool; let x = 1; let ? = 0 }:{ let x:Int; type T = Int }:{ let x:Int }).x",
+          {|let m:{let x:Int;type T=Int}={type T=Bool;let x=1;let ?=0} in (m:{let x:Int}).x|},
+        ),
         (
           "1",
           {|let m : { let x : Int } = { let x = 1; module ? = {} } in m.x|},
@@ -1749,7 +1780,45 @@ let test_hole_inputs =
       let prefix = "let f=fun (x:Int) -> let u={type T={?}} in let x=0 in ({type A={?}}:?) in f(1)==";
       check_results(~expected="true", prefix ++ "f(1)");
       check_incomparable(prefix ++ "f(2)");
+      /* A filling can name the first m. Expanding S beneath the
+         second must keep that binding, also when m is a module. */
+      let prefix = "let f = fun (m:{let x:Bool}) -> type S={?} in fun (m:{let x:Bool}) -> ({type V=S}:?) in f({let x=true})({let x=true}) == ";
+      check_incomparable(prefix ++ "f({let x=false})({let x=true})");
+      check_results(
+        ~expected="true",
+        prefix ++ "f({let x=true})({let x=false})",
+      );
     },
+  );
+
+let proof_casts =
+  test_case(
+    "A proof value and its type agree on the owner of a projected value",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        {|module M = { let x = 1 } in theorem t = M.x == 1 in (((t : ?) : proof_of M.x == 1 end) : ?)|},
+        {|let m = (x=1) in theorem t = m.x == 1 in (((t : ?) : proof_of m.x == 1 end) : ?)|},
+        {|module M = { let x = 1 } in module N=M in let t=proof_object M.x == 1 end in (((t : ?) : proof_of N.x == 1 end) : ?)|},
+        {|module M = { let x = 1 } in theorem t = M.x == 1 in let a : { let p : proof_of M.x == 1 end } = ({ let p = t } : ?) in (a.p : ?)|},
+        {|(fun (m : { let x : Int }) -> theorem t=m.x == 1 in (((t:?) : proof_of m.x == 1 end):?))({let x=1})|},
+        {|let x=true in let t=proof_object x end in (((t:?) : proof_of x end):?)|},
+        {|module A={let x=1} in module N=A in let t=proof_object N.x==1 end in module N={let x=2} in (((t:?) : proof_of A.x==1 end):?)|},
+      ],
+      ~f=source => {
+        let result = parse_and_evaluate(source);
+        check(
+          bool,
+          source ++ " gave " ++ printed_with_ascriptions(result),
+          true,
+          switch (result.term) {
+          | ProofObject(_) => true
+          | _ => false
+          },
+        );
+      },
+    )
   );
 
 let printed_captures =
@@ -2131,6 +2200,7 @@ let tests = (
     test_payload_equality,
     test_equal_module_values,
     printed_captures,
+    proof_casts,
     test_hole_inputs,
     test_module_equality_matches_members_by_name,
     test_differing_module_values,

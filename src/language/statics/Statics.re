@@ -269,6 +269,7 @@ type let_binding = {
   def_elab: Exp.t,
   ty_p: Typ.t,
   ctx_scope: Ctx.t,
+  modules: ModuleNames.bindings,
   /* The scope as it is where the pattern is bound at another type. */
   ctx_scope_at: Typ.t => Ctx.t,
   is_rec: bool,
@@ -1298,6 +1299,7 @@ and uexp_to_info_map_core =
         ~ancestors=ancestors_inclusive,
         ~is_synswitch=false,
         ~is_param=false,
+        ~modules=ModuleNames.empty,
         ~at_binder=[],
         ~ana=?,
         p,
@@ -1311,6 +1313,7 @@ and uexp_to_info_map_core =
         ~probe_ids,
         ~is_synswitch,
         ~is_param,
+        ~modules,
         ~at_binder,
         ~co_ctx=CoCtx.empty,
         ~ana?,
@@ -1325,6 +1328,58 @@ and uexp_to_info_map_core =
     fst(
       binder_infos(~ctx?, ~ancestors?, ~is_synswitch?, ~is_param?, ~ana?, p),
     );
+  /* Matching the two tuples tells us which paths their binders stand
+     for. A later annotation in the pattern can already use an earlier
+     path. Check such patterns with each alias in scope from its binder. */
+  let bound_scope =
+      (
+        ~ctx=ctx,
+        ~ancestors=ancestors_inclusive,
+        ~at_binder=[],
+        ~declared=[],
+        ~synthesized=?,
+        ~ana,
+        p,
+        def,
+      ) => {
+    let check = binder_infos(~ctx, ~ancestors, ~at_binder);
+    let (info, m_p) = check(~ana, p);
+    let modules =
+      ModuleNames.note(~ctx, ~scope=info.ctx, ~declared, (p, m_p), def);
+    let (scope, ana) =
+      if (Ctx.TyVarMap.is_empty(modules)) {
+        (info.ctx, ana);
+      } else {
+        switch (Pat.term_of(Pat.strip_wrappers(p))) {
+        | Tuple(_)
+            when
+              Id.Map.exists(
+                m_p,
+                ~f=
+                  fun
+                  | InfoPat({ user_term: { term: Asc(_), _ }, _ }) => true
+                  | _ => false,
+              ) =>
+          let check = ty => fst(check(~ana=ty, ~modules, p));
+          /* A let checked its definition at the type of the pattern
+             before these names were known. Take the names from matching
+             its own type if that gives the same type for the binding. */
+          let ty =
+            switch (synthesized) {
+            | None => ana
+            | Some(ty) when phys_equal(ty, ana) => ana
+            | Some(synthesized) =>
+              let pattern = check(synthesized);
+              let ty =
+                Typ.leave_scope(~inner=pattern.ctx, ~outer=ctx, pattern.ty);
+              Typ.equal_up_to_aliases(ctx, ty, ana) ? ty : ana;
+            };
+          (check(ty).ctx, ty);
+        | _ => (Ctx.note_modules(modules, info.ctx), ana)
+        };
+      };
+    (scope, modules, ana);
+  };
   /* `let p = def` before the scope it binds over is analyzed. The
      definition is analyzed against the pattern's own type, the parts the
      pattern leaves open taken from [expectation], the signature's on the
@@ -1739,25 +1794,30 @@ and uexp_to_info_map_core =
           };
         refined_where_consistent(ctx, inferred, expected);
       };
-    let ctx_scope_at = ty => {
-      let (p_scope, m_scope) =
-        binder_infos(~ctx, ~ancestors, ~at_binder, ~ana=ty, p);
-      ModuleNames.note(
+    let scope_at = (~synthesized=?, ty) =>
+      bound_scope(
         ~ctx,
-        ~scope=p_scope.ctx,
+        ~ancestors,
+        ~at_binder,
         ~declared,
-        (p, m_scope),
+        ~synthesized?,
+        ~ana=ty,
+        p,
         (written_def, m),
       );
-    };
+    let (ctx_scope, modules, ty_p) = scope_at(~synthesized=def.syn_ty, ty_p);
     (
       {
         p,
         def,
         def_elab,
         ty_p,
-        ctx_scope: ctx_scope_at(ty_p),
-        ctx_scope_at,
+        ctx_scope,
+        modules,
+        ctx_scope_at: ty => {
+          let (scope, _, _) = scope_at(ty);
+          scope;
+        },
         is_rec,
         checked_at,
         at_binder,
@@ -1780,6 +1840,7 @@ and uexp_to_info_map_core =
         ~probe_ids,
         ~is_synswitch=false,
         ~is_of_value=true,
+        ~modules=b.modules,
         ~co_ctx=scope_co_ctx,
         /* A signature can give a member more than its definition says.
            The value must have that type already where later items use
@@ -2025,6 +2086,18 @@ and uexp_to_info_map_core =
       List.unzip(List.filter_map(results, ~f=snd));
     (exp_co_ctxs, exp_probe_targets, exp_elabs, m);
   };
+
+  /* A proof carries the same free names as its proposition in a
+     proof type. Resolve them before checking its parts so the evaluator
+     sees the same paths at their individual ids and in the whole. */
+  let proposition = (~place=?, e, m) =>
+    go(
+      ~place?,
+      ~ctx,
+      ~ana=Atom(Bool) |> Typ.temp,
+      Typ.resolve_vars_in_exp(ctx, e),
+      m,
+    );
 
   // This is the case where we aren't a singleton labeled tuple
   let default_case = () => {
@@ -4030,14 +4103,7 @@ and uexp_to_info_map_core =
         m,
       );
     | Theorem({ term: Var(_), _ } as p, e1, e2) =>
-      let (e1', e1_elab, m) =
-        go(
-          ~ctx,
-          ~ana=Atom(Bool) |> Typ.temp,
-          ~place=Inference.definition(definition, uexp),
-          e1,
-          m,
-        );
+      let (e1', e1_elab, m) = proposition(~place=Inference.definition(definition, uexp), e1, m);
       let p' =
         binder_info(
           ~ana=
@@ -4080,14 +4146,7 @@ and uexp_to_info_map_core =
         m,
       );
     | Theorem(p, e1, e2) =>
-      let (e1', e1_elab, m) =
-        go(
-          ~ctx,
-          ~ana=Atom(Bool) |> Typ.temp,
-          ~place=Inference.definition(definition, uexp),
-          e1,
-          m,
-        );
+      let (e1', e1_elab, m) = proposition(~place=Inference.definition(definition, uexp), e1, m);
       let p' = binder_info(~ana=syn, p);
       let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, ~place=in_scope, e2, m);
       let (p, p_elab, m) =
@@ -4122,7 +4181,7 @@ and uexp_to_info_map_core =
         m,
       );
     | ProofObject(e) =>
-      let (info, e_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
+      let (info, e_elab, m) = proposition(e, m);
       add(
         ~elab_term=ProofObject(e_elab) |> rewrap,
         ~elab_syn_ty=
@@ -4214,18 +4273,16 @@ and uexp_to_info_map_core =
       let (ps, es) = List.unzip(rules);
 
       let branch_ids = List.map(~f=Exp.rep_id, es);
-      let (ps', ms_ps) =
-        List.map(~f=binder_infos(~ana=scrut.elab_syn_ty), ps) |> List.unzip;
-
-      let p_ctxs =
-        List.map3_exn(ps, ps', ms_ps, ~f=(p, info, m_p) =>
-          ModuleNames.note(
-            ~ctx,
-            ~scope=Info.pat_ctx(info),
-            (p, m_p),
-            (scrut_exp, m),
-          )
-        );
+      let (p_ctxs, modules) =
+        List.map(
+          ps,
+          ~f=p => {
+            let (scope, modules, _) =
+              bound_scope(~ana=scrut.elab_syn_ty, p, (scrut_exp, m));
+            (scope, modules);
+          },
+        )
+        |> List.unzip;
       let (m, es_and_elabs) =
         List.fold_map(
           List.zip_exn(es, p_ctxs),
@@ -4246,13 +4303,14 @@ and uexp_to_info_map_core =
         syn_marks_match(m, es, e_syn_tys, branch_ids);
       let (m, infos_and_elabs) =
         List.fold_map(
-          List.zip_exn(ps, e_co_ctxs),
+          List.zip_exn(List.zip_exn(ps, modules), e_co_ctxs),
           ~init=m,
-          ~f=(m, (p, co_ctx)) => {
+          ~f=(m, ((p, modules), co_ctx)) => {
             let (info, p_elab, m) =
               go_pat(
                 ~is_synswitch=false,
                 ~is_of_value=true,
+                ~modules,
                 ~co_ctx,
                 ~ana=scrut.elab_syn_ty,
                 p,
@@ -4302,7 +4360,7 @@ and uexp_to_info_map_core =
       let probe_targets =
         SubexpProbeTargets.union_all(
           [scrut.probe_targets]
-          @ List.map(~f=Info.pat_probe_targets, ps')
+          @ List.map(~f=Info.pat_probe_targets, p_infos)
           @ List.map(~f=Info.exp_probe_targets, es),
         );
       let es_elabs =
@@ -5552,6 +5610,7 @@ and upat_to_info_map =
       /* Whether ana is only what the value matched is of, which the value took
          from the pattern itself where it could. */
       ~is_of_value: bool=false,
+      ~modules=ModuleNames.empty,
       /* At a parameter the call casts the argument to the type the
          pattern gives it. Inside an ascription or a constructor we
          instead match a value of the type given there. */
@@ -5723,6 +5782,7 @@ and upat_to_info_map =
       ~ana,
       ~under_ascription,
       ~is_of_value,
+      ~modules,
       ~from_call,
       ~ap_head,
       ~cast_variables,
@@ -6248,8 +6308,9 @@ and upat_to_info_map =
             Option.to_list(mark),
           );
         };
-      let (ctx_bound, _) =
+      let (ctx_bound, bound) =
         Typ.bind_var(ctx, ~name, ~id=Pat.rep_id(upat), ~typ=ctx_typ, ());
+      let ctx_bound = ModuleNames.at_binder(modules, bound, ctx_bound);
 
       leaf(
         ~elab_term=
@@ -8828,6 +8889,7 @@ let upat_to_info_map =
     ~only_type=false,
     ~under_ascription=false,
     ~is_of_value=false,
+    ~modules=ModuleNames.empty,
     ~from_call=false,
     ~ap_head=Unapplied,
     ~cast_variables=false,

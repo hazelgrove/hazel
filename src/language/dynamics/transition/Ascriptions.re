@@ -417,6 +417,10 @@ let guarded = (d: DHExp.t) =>
   | _ => None
   };
 
+/* A cast that only leaves out other members (ModuleHelpers.leave_out). */
+let cast_member = (~recur, s, x, ty, v) =>
+  ClosedSig.keeps(Sig.closed(s), x) ? v : recur(Asc(v, ty) |> DHExp.fresh);
+
 /* The module of [items], which is [e], at the signature [s], or
    just its [select] member while a later item is still pending.
 
@@ -603,10 +607,7 @@ let seal =
       )
     );
   };
-  let cast_member = (x, ty, v) =>
-    /* A cast that only leaves out other members (ModuleHelpers.leave_out). */
-    ClosedSig.keeps(Sig.closed(s), x)
-      ? v : recur(Asc(v, ty) |> DHExp.fresh);
+  let cast_member = cast_member(~recur, s);
   /* Substitution keeps each item's kind. Only visit the contents of
      a pending module if a selection asks for an earlier binding. */
   let bindings = Mod.value_bindings(items);
@@ -1531,14 +1532,52 @@ let rec transition_multiple = (d: DHExp.t): DHExp.t => {
 
 /* A guard already cast its declared values. A hole can still bind
    any of the others. An ordinary signature may be waiting on an item. */
-let ascribed_member = (e, items, ty, name) => {
-  let* t = unroll(ty);
-  switch (Typ.term_of(t)) {
-  | Sig(s) when Option.is_some(guard(t)) =>
-    Option.is_some(Sig.find_value(Sig.members(Sig.items(s)), name))
-      ? Mod.member(items, name) : Mod.member_through_unknown(items, name)
-  | Sig(s) =>
-    seal(~select=name, ~recur=transition_multiple, ~known=None, e, items, s)
+let module_member = (d: DHExp.t, name) => {
+  /* Read the binding at the first signature, then apply every narrower
+     view in order. A view can drop members but cannot recover a name
+     that an earlier one hid or strengthen an unchecked type member. */
+  let rec select = (e, ty) => {
+    let* t = unroll(ty);
+    switch (DHExp.term_of(e), Typ.term_of(t)) {
+    | (Module(items) | Closure(_, { term: Module(items), _ }), Sig(s)) =>
+      let members = Typ.sig_members(s);
+      let+ v =
+        if (Option.is_some(guard(t))) {
+          Option.is_some(Sig.find_value(members, name))
+            ? Mod.member(items, name)
+            : Mod.member_through_unknown(items, name);
+        } else {
+          seal(
+            ~select=name,
+            ~recur=transition_multiple,
+            ~known=None,
+            e,
+            items,
+            s,
+          );
+        };
+      (members, v);
+    | (Asc(inner, previous), Sig(s)) =>
+      let* (visible, v) = select(inner, previous);
+      let members = Typ.sig_members(s);
+      let available = (item: Sig.member) =>
+        switch (item) {
+        | Val(x, _) => Option.is_some(Sig.find_value(visible, x))
+        | TypeManifest(x, ty) =>
+          Option.exists(Sig.find_type_def(visible, x), ~f=from =>
+            says_all(from, ty)
+          )
+        };
+      let* () = Option.some_if(List.for_all(members, ~f=available), ());
+      let+ wanted = Sig.find_value(members, name);
+      (members, cast_member(~recur=transition_multiple, s, name, wanted, v));
+    | _ => None
+    };
+  };
+  switch (DHExp.term_of(d)) {
+  | Module(items)
+  | Closure(_, { term: Module(items), _ }) => Mod.member(items, name)
+  | Asc(e, ty) => Option.map(select(e, ty), ~f=snd)
   | _ => None
   };
 };

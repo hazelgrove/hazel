@@ -387,6 +387,9 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
    resolved by ImplicitQuantification.resolve_written. Resolving a resolved
    type changes nothing. */
 let resolve_vars: (~on_line: (Ctx.t, Pat.t) => Pat.t=?, Ctx.t, t) => t;
+/* Give a proposition the same free names and module paths
+   it has in a proof type, before it leaves its checking context. */
+let resolve_vars_in_exp: (Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
 
 /* Whether a value checked at `poly tp -> body` is put under a `typfun` for it:
    each binder can be named, and the body says something. */
@@ -670,6 +673,9 @@ type normal_forms;
 let new_normal_forms: unit => normal_forms;
 /* Shared by kind checking and elaboration for one Ctx.normal_scope. */
 let normal_forms_in: Ctx.t => normal_forms;
+/* The unfolding needed to judge the kind of a folded projection,
+   if it could be a type function. */
+let folded_function: (~forms: normal_forms, Ctx.t, t) => option(t);
 let under_names: (list(TyVar.t), normal_forms) => normal_forms;
 
 /* With [apply] false, only names and projections are followed to the head:

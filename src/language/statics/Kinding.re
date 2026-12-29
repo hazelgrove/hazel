@@ -360,7 +360,7 @@ and project = (scope, ctx, ty) => {
        different arguments of its enclosing family. */
     | Path(Select(_))
     | ProdProjection(_) =>
-      switch (Typ.unfold_once(ctx, resolved)) {
+      switch (Typ.folded_function(~forms=scope.forms, ctx, resolved)) {
       | Some({ term: TypAbs(tp, _), _ } as fn) =>
         let binder = TPat.rep_id(tp);
         List.mem(scope.unfolding, binder, ~equal=Id.equal)

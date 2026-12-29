@@ -1,7 +1,9 @@
 # MODULES #
 
-# Modules use curly-brace syntax with semicolon-separated items. #
-# The `module` keyword supports capitalized module names. #
+# Separate items inside braces with semicolons. A final `;` #
+# leaves a hole for another item, as in { let x = 1; }. #
+# Use `module` for capitalized names. In ordinary patterns, #
+# including function parameters, use a lowercase name. #
 # Modules are first-class values; their types are signatures. #
 
 
