@@ -708,12 +708,13 @@ let module_abbreviation_tests = [
       List.iter(
         [
           (3, "…"),
-          (4, "{ …}"),
-          (6, "{ …}"),
-          (14, "{ …}"),
-          (17, "{ let x0 = 0; …}"),
-          (20, "{ let x0 = 0; …}"),
-          (30, "{ let x0 = 0; let x1 = 1; …}"),
+          (4, "…"),
+          (5, "{ … }"),
+          (6, "{ … }"),
+          (14, "{ … }"),
+          (17, "{ let x0 = 0; … }"),
+          (20, "{ let x0 = 0; … }"),
+          (30, "{ let x0 = 0; let x1 = 1; … }"),
           (
             122,
             "{ let x0 = 0; let x1 = 1; let x2 = 2; let x3 = 3; let x4 = 4; let x5 = 5; let x6 = 6; let x7 = 7; let x8 = 8; let x9 = 9 }",
@@ -1188,9 +1189,9 @@ let wider_tests = [
   test_case("each type parameter left out has a mark", `Quick, () =>
     check(
       string,
-      "21 columns",
-      "typfun a, b, c, …-> 1",
-      displayed(21, parse("typfun a, b, c, d -> 1")),
+      "22 columns",
+      "typfun a, b, c, … -> 1",
+      displayed(22, parse("typfun a, b, c, long -> 1")),
     )
   ),
   test_case(
@@ -1828,7 +1829,7 @@ let colour_tests = [
       check(
         string,
         "at 20",
-        "{ module …= 1 }",
+        "{ module … = 1 }",
         abbreviate_and_render(~available=20, src),
       );
     },
@@ -2531,7 +2532,7 @@ let item_tests = [
           ~available=20,
           "f@<{let x : Int; let y : String}>(1)",
         );
-      check(string, "signature", "f @< { …} > (1)", shown);
+      check(string, "signature", "f @< { … } > (1)", shown);
     },
   ),
 ];
