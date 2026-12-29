@@ -291,9 +291,17 @@ let dot_on_type_parts = (~ctx, left, label): list(part) => {
   let name = Print.term(Typ(left));
   let field = Print.term(Label(label));
   let projected = Code(name ++ ".." ++ field);
-  switch (Typ.head_sig(ctx, left)) {
-  | None => [Code(name), Text(" is a type. Use "), projected]
-  | Some(_) =>
+  /* A second dot helps only if this type supplies the requested
+     entry. In particular a type variable need not be a tuple. */
+  switch (Typ.unfold_recursive(ctx, left), Label.name(label)) {
+  | (Some({ term: Prod(entries), _ }), Some(x))
+      when Option.is_some(Typ.project_type(entries, x)) => [
+      Code(name),
+      Text(" is a type. Use "),
+      projected,
+    ]
+  | (Some({ term: Sig(s), _ }), Some(x))
+      when Option.is_some(Sig.find_type_def(Typ.sig_members(s), x)) =>
     let example =
       List.find_map(
         Ctx.get_var_entries(ctx),
@@ -317,6 +325,10 @@ let dot_on_type_parts = (~ctx, left, label): list(part) => {
         [Text(", for example "), Code(path)]
       )
     @ [Text(". For the definition in the signature, use "), projected];
+  | _ => [
+      Code(name),
+      Text(" is a type. A single dot selects from a module value"),
+    ]
   };
 };
 
@@ -343,27 +355,35 @@ let module_member_is_type_parts = (name: Var.t): list(part) => [
   ),
 ];
 
-let compare_fun_parts = ({ ty, found }: Mark.compare_fun): list(part) =>
+let compare_fun_parts = ({ ty, found }: Mark.compare_fun): list(part) => {
+  /* fun_in reports the offending type, even through an alias, tuple,
+     sum or list. A member may contain it several levels down. */
+  let kind =
+    switch (Typ.term_of(found.ty)) {
+    | ProofOf(_) => "proof"
+    | _ => "function"
+    };
   [Text("Values of type "), Typ(ty), Text(" cannot be compared: ")]
   @ (
     switch (found.members) {
     | [] when Typ.fast_equal(ty, found.ty) => [
-        Text("functions have no equality"),
+        Text(kind ++ "s have no equality"),
       ]
     | [] => [
-        Text("the function type "),
+        Text("the " ++ kind ++ " type "),
         Typ(found.ty),
         Text(" has no equality"),
       ]
     | members => [
-        Text("member "),
+        Text("the type of member "),
         Code(String.concat(~sep=".", members)),
-        Text(" has the function type "),
+        Text(" includes the " ++ kind ++ " type "),
         Typ(found.ty),
         Text(", which has no equality"),
       ]
     }
   );
+};
 
 let member_not_found_string = (~ctx, what, not_found) =>
   string_of_parts(ctx, member_not_found_parts(what, not_found));

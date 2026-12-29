@@ -5852,6 +5852,18 @@ let tests = (
       "type R={module M:{type T=Int}} in (1:R..M..T)",
     ),
     no_marks_test(
+      "Project from a recursive tuple family with growing arguments",
+      "type A(t)=(x=A([t])..y, y=[A(t)..x], z=t) in (([]:A(Int)..x), ([]:A(Int)..y), (1:A(Int)..z))",
+    ),
+    no_marks_test(
+      "Project through a recursive signature at its new arguments",
+      "type A(t)={type T=t; module N:A([t])} in ([1]:A(Int)..N..T)",
+    ),
+    inconsistent_typecheck(
+      "The signature reached through a family still depends on its argument",
+      "type A(t)={type T=t; module N:A([t])} in ([true]:A(Int)..N..T)",
+    ),
+    no_marks_test(
       "Project the entry of a recursive signature",
       "type R={type A=[R..A]} in ([]:R..A)",
     ),

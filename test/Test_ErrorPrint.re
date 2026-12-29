@@ -1097,6 +1097,38 @@ let tests = [
     "ErrorPrint.Modules",
     [
       test_case(
+        "Comparison names the offending proof or function, also inside a member",
+        `Quick,
+        () => {
+          let theorem = "theorem t = 1 == 1 in ";
+          let proof = "proof_of 1 == 1 end";
+          says(
+            theorem ++ "t == t",
+            "Values of type "
+            ++ proof
+            ++ " cannot be compared: proofs have no equality",
+          );
+          check_has(
+            theorem ++ "[t] == [t]",
+            "the proof type " ++ proof ++ " has no equality",
+          );
+          List.iter(
+            ["t", "[t]", "(t, 0)"],
+            ~f=value => {
+              let m = "{let p=" ++ value ++ "}";
+              check_has(
+                theorem ++ m ++ " == " ++ m,
+                "member p includes the proof type " ++ proof,
+              );
+            },
+          );
+          check_has(
+            "let m={let f=fun x:Int -> x} in m == m",
+            "member f includes the function type Int -> Int",
+          );
+        },
+      ),
+      test_case(
         "members inside a compound expression survive in its diagnostic",
         `Quick,
         () =>
