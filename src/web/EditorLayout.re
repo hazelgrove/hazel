@@ -56,10 +56,10 @@ let after_display =
   );
   /* Step-into can request focus. Moving a focused node during a
      reorder can also drop focus, even when it is still selected. */
-  ignore(Haz3lcore.FocusEffect.execute());
+  let focused = Haz3lcore.FocusEffect.execute();
   Haz3lcore.FocusEffect.keep_focus();
   JsUtil.setup_focus_bar_scroll_compensation();
-  sample(editor_key, SampleAnchor.take());
+  sample(editor_key, SampleAnchor.take(~focused));
   OpenMenu.close_undrawn();
   FloatingElement.setup_scroll_listener();
   FloatingElement.update_all();

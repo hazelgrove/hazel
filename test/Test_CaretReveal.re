@@ -58,7 +58,16 @@ let page: Js.Unsafe.any =
       const caret = view(code, 'caret', 20, 'visible');
       caret.style = {top:'400px',height:'20px',left:'480px',width:'10px'};
       const sample = view(box, 'sample', 20, 'visible');
-      sample.getBoundingClientRect = () => ({left:800-box.scrollLeft,right:830-box.scrollLeft});
+      let left = 0;
+      Object.defineProperty(box, "scrollLeft", {get:()=>left, set:x=>left=Math.max(0,x)});
+      box.sampleX=800;
+      sample.getBoundingClientRect = () => ({left:box.sampleX-left,right:box.sampleX-left+30});
+      const probe = {focus(){box.focused = true}};
+      const query = s => {
+        if (s.includes("indicated-sample"))
+          return !s.includes(":focus") || box.focused ? sample : null;
+        return s.includes("caret") ? caret : probe;
+      };
       main.reads = 0;
       main.getBoundingClientRect = () => {
         ++main.reads;
@@ -81,7 +90,7 @@ let page: Js.Unsafe.any =
           ++caret.plays;
         };
       }
-      return {main, box, caret, sample};
+      return {main, box, caret, query};
     })|},
   );
 
@@ -103,18 +112,7 @@ let on_page = (~glide=false, f) => {
           ),
         ),
       ),
-      (
-        "querySelector",
-        Js.Unsafe.inject(
-          Js.wrap_callback(selector =>
-            String.is_substring(
-              Js.to_string(selector),
-              ~substring="indicated-sample",
-            )
-              ? Js.Unsafe.get(p, "sample") : caret
-          ),
-        ),
-      ),
+      ("querySelector", Js.Unsafe.get(p, "query")),
     ],
     () =>
     FakePage.with_props(
@@ -199,6 +197,32 @@ let requests_in_one_cell = () =>
       97.,
       Js.Unsafe.get(main, "scrollTop"),
     );
+  });
+
+/* A focused probe can move from the far right to the start of its
+   drawer. Reveal it only when clipped, at the position it has at layout. */
+let focus_in_drawer = () =>
+  on_page((main, box, _) => {
+    let scroll = (): float => Js.Unsafe.get(box, "scrollLeft");
+    Js.Unsafe.set(main, "scrollTop", 97.);
+    Js.Unsafe.set(box, "scrollLeft", 100.);
+    let focus = x => {
+      Haz3lcore.FocusEffect.schedule(Haz3lcore.Id.mk());
+      render("drawer");
+      Js.Unsafe.set(box, "sampleX", x);
+      FakePage.layout();
+      close("leave page still", 97., Js.Unsafe.get(main, "scrollTop"));
+    };
+    focus(170.);
+    close("already visible beside line numbers", 100., scroll());
+    focus(76.);
+    close("visible in the drawer", 0., scroll());
+    focus(800.);
+    close("back on the line", 320., scroll());
+    Js.Unsafe.set(box, "scrollLeft", 100.);
+    render("drawer");
+    FakePage.layout();
+    close("only when focus moved", 100., scroll());
   });
 
 let switch_glide = () =>
@@ -401,6 +425,11 @@ let tests = (
       "one cell keeps only its last request",
       `Quick,
       requests_in_one_cell,
+    ),
+    test_case(
+      "focus follows 1 into and out of its drawer",
+      `Quick,
+      focus_in_drawer,
     ),
     test_case("a glide belongs to one cell", `Quick, switch_glide),
     test_case("glide to the revealed position", `Quick, glide),

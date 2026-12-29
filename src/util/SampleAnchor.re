@@ -76,29 +76,46 @@ let horizontal_delta =
  * (horizontal_delta). Every sample is in one: the only cells without, a
  * derivation's conclusions, have nothing to probe. Scrolls directly: smooth
  * scrolling queues badly. */
-let scroll_horizontally = (el: Js.t(Dom_html.element)): unit =>
+let scroll_horizontally =
+    (~only_if_clipped, el: Js.t(Dom_html.element)): unit =>
   switch (JsUtil.CodeScroll.containing(el)) {
   | None => ()
   | Some(scroller) =>
     let (vp_left, vp_right) = JsUtil.CodeScroll.visible_x(scroller);
     let el_rect = el##getBoundingClientRect;
-    JsUtil.CodeScroll.scroll_by(
-      scroller,
-      horizontal_delta(
-        ~vp_left,
-        ~vp_right,
-        ~el_left=Js.to_float(el_rect##.left),
-        ~el_right=Js.to_float(el_rect##.right),
-      ),
-    );
+    let el_left = Js.to_float(el_rect##.left);
+    let el_right = Js.to_float(el_rect##.right);
+    if (!only_if_clipped || Float.(el_left < vp_left || el_right > vp_right)) {
+      JsUtil.CodeScroll.scroll_by(
+        scroller,
+        horizontal_delta(~vp_left, ~vp_right, ~el_left, ~el_right),
+      );
+    };
   };
 
-/* Resolve the selector only once the display has its new position.
-   Several steps before a paint follow just the last target. */
-let take = () => {
+/* The browser can focus a probe before its drawer has its final place.
+   Follow a clipped sample once in that case. Explicit navigation also
+   asks for a margin and has a more specific target. */
+let take = (~focused) => {
   let target = pending^;
   pending := None;
-  Option.map(target, ~f=(a, ()) =>
-    Option.iter(~f=scroll_horizontally, find_anchor(a))
-  );
+  switch (target) {
+  | Some(a) =>
+    Some(
+      () =>
+        Option.iter(
+          find_anchor(a),
+          ~f=scroll_horizontally(~only_if_clipped=false),
+        ),
+    )
+  | None when focused =>
+    Some(
+      () =>
+        Option.iter(
+          find(cell ++ ".live-offside:focus .indicated-sample"),
+          ~f=scroll_horizontally(~only_if_clipped=true),
+        ),
+    )
+  | None => None
+  };
 };

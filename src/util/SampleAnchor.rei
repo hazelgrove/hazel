@@ -8,7 +8,8 @@
    navigation passes `~scope` (the probe's DOM id) and `~sample_id`, since
    that probe need not be beside the caret. */
 let capture: (~scope: string=?, ~sample_id: int=?, unit) => unit;
-let take: unit => option(unit => unit);
+/* On a focus change, also reveal a newly clipped sample in a drawer. */
+let take: (~focused: bool) => option(unit => unit);
 
 /* How far to scroll sideways to bring a sample spanning [el_left, el_right]
    into a comfort band of the viewport [vp_left, vp_right], with minimal

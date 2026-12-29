@@ -29,7 +29,9 @@ scrolls sideways in a box of its own (`.code-scroll`, `JsUtil.CodeScroll`),
 so that a long line doesn't widen the cell; any line numbers stick to the
 box's left edge. A derivation's conclusion has no such box. It never holds a
 probe sample either, so moving between samples (`SampleAnchor`) only ever
-scrolls a code box sideways.
+scrolls a code box sideways. When a probe with keyboard focus moves
+between its line and a drawer, check its sample again after layout. Leave
+it alone if it fits and bring it back if the new box clips it.
 
 A probe drawer that opens, closes or changes height moves the code below it.
 `RefractorShift` scrolls `#main` so that the caret, or the probe that has the
