@@ -160,8 +160,8 @@ let same_goal = (exercise, sources) => {
 };
 
 /* Whatever the learner defines, the goal reads what the instructor wrote.
-   Names repeat in both cells, and definitions read earlier ones. A module and a
-   constructor can have the same name. */
+   Names repeat in both cells, and definitions read earlier ones. A module can
+   have the name of a constructor or of a type, and types read its members. */
 let goal_reads_the_prelude = {
   let define = (name, def, body) =>
     Printf.sprintf("%s = %s in %s", name, def, body);
@@ -179,7 +179,24 @@ let goal_reads_the_prelude = {
           name,
         ),
       ]);
-    let types = oneof_list(["+ A", "+ A(Int) + B", "T", "U", "Int"]);
+    let types =
+      oneof_list([
+        "+ A",
+        "+ A(Int) + B",
+        "T",
+        "U",
+        "Int",
+        "String",
+        "m.T",
+        "M.T",
+        "M.S",
+      ]);
+    let of_types =
+      map2(
+        Printf.sprintf("{ type T = %s; type S = + A(%s) + C }"),
+        types,
+        types,
+      );
     let definition =
       oneof_weighted([
         (3, pair(map(x => "let " ++ x, name), def)),
@@ -190,7 +207,18 @@ let goal_reads_the_prelude = {
             map(Printf.sprintf("{ let n = %s }"), def),
           ),
         ),
-        (1, pair(oneof_list(["type T", "type U"]), types)),
+        (1, pair(oneof_list(["let m", "module m", "module M"]), of_types)),
+        (
+          1,
+          pair(
+            oneof_list(["let f", "let g"]),
+            map(Printf.sprintf("fun (x : %s) -> x"), types),
+          ),
+        ),
+        (
+          1,
+          pair(oneof_list(["type T", "type U", "type m", "type M"]), types),
+        ),
       ]);
     let cell = sizes => list_size(sizes, definition);
     pair(cell(int_range(1, 6)), cell(int_range(1, 3)));
@@ -206,9 +234,16 @@ let goal_reads_the_prelude = {
       ("let c", "3"),
       ("type U", "Bool"),
       ("type T", "+ A + B"),
+      ("let m", "{ type T = Int; type S = + A + C }"),
+      ("module M", "{ type T = Bool; type S = + B + C }"),
+      ("let f", "fun (x : m.T) -> x"),
+      ("let g", "fun (x : M.T) -> x"),
       ...definitions,
     ]);
-  let goal = AtOnce.exp("(a, b, c, A, B, (? : T), (? : U))");
+  let goal =
+    AtOnce.exp(
+      "(a, b, c, A, B, (C : m.S), (C : M.S), f(?), g(?), (? : T), (? : U), (? : m.T), (? : M.T))",
+    );
   let changed = QuickAndSlow.aim("learners who change what a name means");
   QuickAndSlow.law(
     ~quick=40,
@@ -445,6 +480,30 @@ k(false); h(true)|},
             "type T = Int in let f = fun x : T -> x in type T = Bool in ?",
             "theorem g = (f(1), true : T) == (1, true) in ()",
             ["let f = 0 in ?", "type T = String in ?"],
+          ),
+          (
+            "let m = {type T = Int} in let f = fun (x : m.T) -> x in let m = {type T = Bool} in ?",
+            "theorem g = (f(1), true : m.T) == (1, true) in ()",
+            [
+              "let f = 0 in ?",
+              "let m = 0 in ?",
+              "type m = String in ?",
+              "module m = {type T = Int} in ?",
+            ],
+          ),
+          (
+            "module M = {type T = Int} in let f = fun (x : M.T) -> x in module M = {type T = Bool} in ?",
+            "theorem g = (f(1), true : M.T) == (1, true) in ()",
+            [
+              "let f = 0 in ?",
+              "type M = String in ?",
+              "module M = {type T = Int} in ?",
+            ],
+          ),
+          (
+            "type m = Int in let f = fun (x : m) -> x in type m = Bool in ?",
+            "theorem g = (f(1), true : m) == (1, true) in ()",
+            ["let f = 0 in ?", "let m = {type T = Int} in ?"],
           ),
         ],
         ~f=((prelude, goal, sources)) =>
