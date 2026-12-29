@@ -558,6 +558,14 @@ let test_sealed_value_reads_back_without_capture =
           check(int, what, 0, printed_value_errors(program)),
       [
         (
+          "a module beside a type with the same name",
+          {|fun (q:{ type M = Int; module M:{ type T = Bool }; let y:M.T }) -> q.y|},
+        ),
+        (
+          "the path goes through the module even in an inner signature",
+          {|fun (q:{ type M = Int; module M:{ type T = Bool }; module N:{let y:M.T} }) -> q.N.y|},
+        ),
+        (
           "two dropped items of the member's name",
           {|({ type B = String; type B = Int; let f = fun (y : B) -> y; type B = Bool } : { type B = Bool; let f : Int -> Int })|},
         ),
@@ -645,11 +653,68 @@ let check_results = (~expected: string, program: string) => {
   };
 };
 
+let test_quoted_alias =
+  test_case(
+    "Expanding a type keeps the binding of the value it quotes",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          "fun (x:Bool) -> ",
+          "fun (z:Bool) -> let x=z in ",
+          "fun (x:Bool) -> let x'=false in ",
+        ],
+        ~f=body => {
+          let before =
+            "let f=fun (x:Bool) -> type S={type P=proof_of x end} in "
+            ++ body
+            ++ "({type T=S}:?) in f(true)(true)==";
+          check_results(~expected="true", before ++ "f(true)(false)");
+          check_results(
+            ~expected=
+              "{ type T = { type P = proof_of true end } } == { type T = { type P = proof_of false end } }",
+            before ++ "f(false)(true)",
+          );
+        },
+      );
+      check_results(
+        ~expected="(false, true, { type P = proof_of true end })",
+        "let x=true in type S=proof_of x end in let z=x in let x=false in let p=({type P=S}:?) in (x,z,p)",
+      );
+      check_results(
+        ~expected="(true, { type P = proof_of true end })",
+        "let f={let x=true;let y=type S=proof_of x end in fun (x:Bool) -> ({type P=S}:?)} in (f.x,f.y(false))",
+      );
+      check_results(
+        ~expected=
+          "module A = { let x = true } in { type P = proof_of A.x end }",
+        "module A={let x=true} in module B=A in type S=proof_of B.x end in module B={let x=false} in ({type P=S}:?)",
+      );
+    },
+  );
+
 let test_manifest_holes =
   test_case(
     "A cast can rely on one signature hole shared by both types",
     `Quick,
     () => {
+      /* A filling can quote the parameter of f. The two copies of
+         its signature agree only under the same substitution. */
+      let f = "let f=fun (x:Bool) -> type S={?} in (({type T=S;let y=1}:?),";
+      let k = "fun (v:?) -> (v:{type T=S;let y:Int}).y) in ";
+      check_results(
+        ~expected=
+          "({ type T = { ? }; let y = 1 }:{ type T = { ? }; let y:Int }).y",
+        f ++ k ++ "let (v,_)=f(true) in let (_,k)=f(false) in k(v)",
+      );
+      check_results(
+        ~expected="1",
+        f ++ k ++ "let (v,_)=f(true) in let (_,k)=f(true) in k(v)",
+      );
+      check_results(
+        ~expected="1",
+        f ++ "fun x -> " ++ k ++ "let (v,k)=f(true) in k(false)(v)",
+      );
       let project = (a, b) =>
         "(({ type T="
         ++ a
@@ -684,7 +749,7 @@ let test_manifest_holes =
         },
       );
       List.iter(
-        ["let ?:a", "type ? = a", "module ?:{ let x:a }"],
+        ["?", "let ?:a", "type ? = a", "module ?:{ let x:a }"],
         ~f=item => {
           let sig_ = ty =>
             "{ "
@@ -700,6 +765,43 @@ let test_manifest_holes =
               ++ sig_("Bool")
               ++ "; let x:Int }).x",
             bind ++ project("S(Int)", "S(Bool)"),
+          );
+        },
+      );
+      /* A filling sees the arguments in scope at the hole itself.
+         Neither a later application nor a hidden parameter adds one. */
+      List.iter(
+        [
+          "type A={?} in type S(a)=A in ",
+          "type S(a)={type a=Bool; ?} in ",
+          "type S(a)={let ?:Int} in ",
+          "type F(a)={?} in type S(b)=F(Int) in ",
+        ],
+        ~f=scope =>
+        check_results(~expected="1", scope ++ project("S(Int)", "S(Bool)"))
+      );
+      let waits = "({ type T = { ? }; let x = 1 }:{ type T = { ? }; let x:Int }).x";
+      List.iter(
+        [
+          "type S=abs a -> {?} in ",
+          "type F(a)={?} in type S(b)=F([b]) in ",
+          "type F(a,b)={?} in type S(c)=F(Int,c) in ",
+          "module M={type F(a)={?}} in type S(b)=M.F(b) in ",
+        ],
+        ~f=scope => {
+          check_results(
+            ~expected=waits,
+            scope ++ project("S(Int)", "S(Bool)"),
+          );
+          /* A whole item can be filled by a proposition. Its two
+             annotations must agree even where the arguments meet. */
+          check_results(
+            ~expected=waits,
+            scope ++ project("S([Int])", "S([?])"),
+          );
+          check_results(
+            ~expected="1",
+            scope ++ "type I=Int in " ++ project("S(Int)", "S(I)"),
           );
         },
       );
@@ -776,34 +878,46 @@ let test_casts_through_unknown =
         ),
         /* A sibling blocks applications and extensions until the signature is read. */
         (
-          "true:(abs a -> (x=a))(Int).x",
-          {|(({type F(a) = (x=a); let y = true} : ?) : {type F(a) = (x=a); let y : F(Int).x}).y|},
+          "true:(abs a -> (x=a))(Int)..x",
+          {|(({type F(a) = (x=a); let y = true} : ?) : {type F(a) = (x=a); let y : F(Int)..x}).y|},
         ),
         (
-          "true:(abs a -> { type T = a })(Int).T",
-          {|(({type F(a) = {type T = a}; let y = true} : ?) : {type F(a) = {type T = a}; let y : F(Int).T}).y|},
+          "true:(abs a -> { type T = a })(Int)..T",
+          {|(({type F(a) = {type T = a}; let y = true} : ?) : {type F(a) = {type T = a}; let y : F(Int)..T}).y|},
         ),
         (
-          "true:((x=Int) ... ()).x",
-          {|(({type T = (x=Int); let y = true} : ?) : {type T = (x=Int); let y : (T ... ()).x}).y|},
+          "true:((x=Int) ... ())..x",
+          {|(({type T = (x=Int); let y = true} : ?) : {type T = (x=Int); let y : (T ... ())..x}).y|},
         ),
         (
-          "true:(() ... (x=Int)).x",
-          {|(({type T = (x=Int); let y = true} : ?) : {type T = (x=Int); let y : (() ... T).x}).y|},
+          "true:(() ... (x=Int))..x",
+          {|(({type T = (x=Int); let y = true} : ?) : {type T = (x=Int); let y : (() ... T)..x}).y|},
         ),
         (
           "1",
-          {|(({type F(a) = (x=a); let y = 1} : ?) : {type F(a) = (x=a); let y : F(Int).x}).y|},
+          {|(({type F(a) = (x=a); let y = 1} : ?) : {type F(a) = (x=a); let y : F(Int)..x}).y|},
         ),
         (
-          "({ type F = abs a -> { type T = a }; type A = Bool; let y = 1 }:{ type F = abs a -> { type T = a }; type A = F(Int).T; let y:Int }).y",
-          {|(({type F(a) = {type T = a}; type A = Bool;let y=1} : ?) : {type F(a) = {type T = a}; type A = F(Int).T;let y:Int}).y|},
+          "({ type F = abs a -> { type T = a }; type A = Bool; let y = 1 }:{ type F = abs a -> { type T = a }; type A = F(Int)..T; let y:Int }).y",
+          {|(({type F(a) = {type T = a}; type A = Bool;let y=1} : ?) : {type F(a) = {type T = a}; type A = F(Int)..T;let y:Int}).y|},
         ),
         (
-          "(true:(abs a -> (x=a))(Int).x, 1)",
-          {|(({type F(a) = (x=a); let y = (true, 1)} : ?) : {type F(a) = (x=a); let y : (F(Int).x, Int)}).y|},
+          "(true:(abs a -> (x=a))(Int)..x, 1)",
+          {|(({type F(a) = (x=a); let y = (true, 1)} : ?) : {type F(a) = (x=a); let y : (F(Int)..x, Int)}).y|},
         ),
         /* A proof in a cast closes over the same values as its module. */
+        (
+          "1",
+          {|module A={let x=1} in module B=A in let m:{type P=proof_of B.x==1 end;let y:Int}={type P=proof_of A.x==1 end;let y=1} in m.y|},
+        ),
+        (
+          "2",
+          {|module A={module I={let x=true}} in let b=A.I in let m:{type P=proof_of A.I.x end;let y:Int}={type P=proof_of b.x end;let y=2} in m.y|},
+        ),
+        (
+          "3",
+          {|module A={let x=true} in module P={module I=A} in (({type T=proof_of P.I.x end;let y=3}:?):{type T=proof_of A.x end;let y:Int}).y|},
+        ),
         (
           "1",
           {|let x = true in ({ type T = proof_of x end; let a = 1 } : { type T = proof_of x end; let a : Int }).a|},
@@ -873,7 +987,7 @@ let test_casts_through_unknown =
         /* A recursive member has the same unfolding through a deferred slot. */
         (
           "[(1, true, [])]",
-          {|type R={type F(a,b)=[(a,b,R.F(_,b)(a))]} in let x:R.F(Int,Bool)=[(1,true,[])] in ((x:?):[(Int,Bool,R.F(Int,Bool))])|},
+          {|type R={type F(a,b)=[(a,b,R..F(_,b)(a))]} in let x:R..F(Int,Bool)=[(1,true,[])] in ((x:?):[(Int,Bool,R..F(Int,Bool))])|},
         ),
         /* Selection can reach a value before a pending pattern. The cast still checks the signature, including shadowing and type members. */
         ("1", {|let m : { let x : Int } = { let x = 1; let ? = 0 } in m.x|}),
@@ -914,6 +1028,38 @@ let test_casts_through_unknown =
         (
           "1",
           {|module M:{module I:{let x:Int}}={module I={let x=1;let ?=0};let ?=0} in M.I.x|},
+        ),
+        /* Ascribing the pattern crosses the same unknown as ascribing the input. */
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|case ({let x=1;?},0) | ((m,_): ?) => m.x end|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|case ({let x=1;?},0) | ((m,_): (?,Int)) => m.x end|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|case { let a={let x=1;?} } | (m:{let a:?}) => m.a.x end|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }).x:Int",
+          {|case [{let x=1;?}] | ((m :: _) : ?) => m.x | _ => 0 end|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }).x:Int",
+          {|case (fun (m:?) -> m.x) | (h:{let x:Int;?} -> Int) => h({let x=1;?}) end|},
+        ),
+        ("2", {|case ({let x=1;let x=2},0) | ((m,_) : ?) => m.x end|}),
+        ("1", {|case ({?;let x=1},0) | ((m,_) : ?) => m.x end|}),
+        /* The outer parameter already has the argument's cast. Its parts can cross another unknown. */
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|(fun ((m:?) : {let x:Int;?}) -> m.x)({let x=1;?})|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|type A=+K({let x:Int;?}) in (fun K(m:?) -> m.x)(K({let x=1;?}))|},
         ),
         /* A member keeps its cast, as an entry does. */
         ("true:Int", {|module M = { let x : Int = (true : ?) } in M.x|}),
@@ -1433,6 +1579,18 @@ let test_names_in_items_that_do_not_run =
     List.iter(
       [
         (
+          "{ type P = proof_of(1:Int) == 1 end; let y = 1 }",
+          {|module A={type T=Int} in {type P=proof_of (1:A.T)==1 end;let y=1}|},
+        ),
+        (
+          "{ type P = proof_of(true:Bool) end }",
+          {|type U=Bool in {type P=proof_of (true:U) end}|},
+        ),
+        (
+          "{ type P = proof_of(1:Int) == 1 end }",
+          {|module A={module I={type T=Int}} in module B=A in {type P=proof_of (1:B.I.T)==1 end}|},
+        ),
+        (
           "{ type T = proof_of y == 1 end; let y = 2; let (a, b) = ?; let c = 2 }",
           {|{ type T = proof_of y == 1 end; let y = 2; let (a, b) = ?; let c = y }|},
         ),
@@ -1555,6 +1713,79 @@ let check_incomparable = program => {
   };
 };
 
+/* At the last hole a filling can refer to every preceding module,
+   each in turn with access to its predecessors. None of those values
+   is new syntax in the result. */
+let test_hole_inputs =
+  test_case(
+    "An item hole shares its inputs, including earlier item holes",
+    `Quick,
+    () => {
+      let size = e => {
+        let n = ref(0);
+        ignore(
+          Language.Grammar.map_exp_annotation(
+            x => {
+              incr(n);
+              x;
+            },
+            e,
+          ),
+        );
+        n^;
+      };
+      let name = i => "u" ++ Int.to_string(i);
+      List.iter(
+        [2, 5, 10],
+        ~f=n => {
+          let bindings =
+            List.init(n, ~f=i => "let " ++ name(i) ++ "={type T={?}} in ");
+          let source = String.concat(bindings) ++ name(n - 1);
+          let exp = elaborate(parse_exp(source));
+          check(bool, source, true, size(evaluate(exp)) <= size(exp));
+        },
+      );
+      /* Only u can still mention the argument x at the last hole. */
+      let prefix = "let f=fun (x:Int) -> let u={type T={?}} in let x=0 in ({type A={?}}:?) in f(1)==";
+      check_results(~expected="true", prefix ++ "f(1)");
+      check_incomparable(prefix ++ "f(2)");
+      /* A filling can name the first m. Expanding S beneath the
+         second must keep that binding, also when m is a module. */
+      let prefix = "let f = fun (m:{let x:Bool}) -> type S={?} in fun (m:{let x:Bool}) -> ({type V=S}:?) in f({let x=true})({let x=true}) == ";
+      check_incomparable(prefix ++ "f({let x=false})({let x=true})");
+      check_results(
+        ~expected="true",
+        prefix ++ "f({let x=true})({let x=false})",
+      );
+    },
+  );
+
+let printed_captures =
+  test_case(
+    "A printed closure distinguishes aliases from identical modules",
+    `Quick,
+    () => {
+      let run = s => evaluate(elaborate(parse_exp(s)));
+      let opens = s =>
+        switch (run("(" ++ s ++ ")(1)").term) {
+        | Dot(_) => false
+        | _ => true
+        };
+      List.iter(
+        [true, false],
+        ~f=same => {
+          let source =
+            "module A={module I={let x=1}} in module B="
+            ++ (same ? "A.I" : "{let x=1}")
+            ++ " in fun (n:Int) -> (({type P=proof_of B.x==1 end;let y=n}:?):{type P=proof_of A.I.x==1 end;let y:Int}).y";
+          check(bool, source, same, opens(source));
+          let printed = printed_with_ascriptions(run(source));
+          check(bool, printed, same, opens(printed));
+        },
+      );
+    },
+  );
+
 let test_type_member_equality =
   test_case(
     "Module equality needs matching type members, also through ?",
@@ -1562,6 +1793,10 @@ let test_type_member_equality =
     () => {
       List.iter(
         [
+          {|let f=fun (m:{let x:Int}) -> ({type P=proof_of m.x==1 end}:?) in f({let x=1})==f({let x=2})|},
+          {|let f=fun (m:{module I:{let x:Bool}}) -> ({type P=proof_of m.I.x end}:?) in f({module I={let x=true}})!=f({module I={let x=false}})|},
+          {|let f=fun (x:Int) -> ({type T={?}}:?) in f(1)==f(2)|},
+          {|let f=fun (x:Bool) -> type S={?} in ({type T={module I:S}}:?) in f(true)!=f(false)|},
           {|({type T={?}}:?)==({type T={?}}:?)|},
           {|({type T=Int}:?) == ({}:?)|},
           {|({type T=Int}:?) == ({type T=Bool}:?)|},
@@ -1586,6 +1821,11 @@ let test_type_member_equality =
           {|let m = {type U=Int;type T=U} in (m:?) == ({type U=Int;type T=Int}:?)|},
           {|({type T=Int;type T=Bool}:?) == ({type T=Bool}:?)|},
           {|({type T(a)=a}:?) == ({type T(b)=b}:?)|},
+          {|let f=fun (m:{let x:Int}) -> ({type P=proof_of m.x==1 end}:?) in let v=f({let x=1}) in v==v|},
+          {|let f=fun (x:Int) -> ({type T={?}}:?) in let v=f(1) in v==v|},
+          {|let f=fun (x:Int) -> ({type T={let x:Int;?}}:?) in f(1)==f(2)|},
+          {|let f=fun (x:Int) -> ({type T={let x:Int;type U={?}}}:?) in f(1)==f(2)|},
+          {|type S={?} in let f=fun (x:Int) -> ({type T=S}:?) in f(1)==f(2)|},
           {|type S={?} in ({type T=S}:?)==({type T=S}:?)|},
           {|({type T=Int}:?) == ({type T=?}:?)|},
           {|let x = {type T=Int} in ((x : ?) : {type T=Int}) == x|},
@@ -1718,13 +1958,19 @@ let check_module_steps = code => {
 let retained_module_interfaces =
   List.map(
     [
-      "({?;type T(a)=(slot=(key=a,extra=Bool),tail=[T(a)]);let x:T(Int).slot.key=1}:{type T(a)=(slot=(key=a,extra=Bool),tail=[T(a)]);let x:T(Int).slot.key;?})",
-      "({ type T(a)=(x=a);let x=1 }:{type T(a)=(x=a);let x:T(Int).x})",
-      "({module I={type T(a)=(x=a)};let x=1 }:{module I:{type T(a)=(x=a)};let x:I.T(Int).x})",
-      "({type T(a)=(x=a); type U=T(Bool).x;let y=true}:{type T(a)=(x=a); type U=T(Bool).x;let y:U})",
-      "({type T(a)=(x=a); module N={let y=true}}:{type T(a)=(x=a);module N:{let y:T(Bool).x}})",
-      "let v : {type T(a)=(x=a);let x:T(Int).x} = {type T(a)=(x=a); let x=1} in v.x",
-      "fun (v : {type T(a)=(x=a);let x:T(Int).x}) -> v.x",
+      "let m=1 in {type P=proof_of let m={type T=Bool} in (true:m.T) end}",
+      "let m=1 in {type P=proof_of (fun (m:{type T=Bool}) -> (true:m.T))({type T=Bool}) end}",
+      "let x=1 in {type P=proof_of let n:{type T=Bool;let y:T}=? in n.y end}",
+      "let m=1 in {type P=proof_of let m={type T=Bool} in let n:{let y:m.T;module m:{type T=Int};let z:m.T}=? in n.y end}",
+      "({type P=proof_of let m={module A={type T=Bool}} in (true:(m).A.T) end;let y=1}:{type P=proof_of let k={module A={type T=Bool}} in (true:(k).A.T) end;let y:Int}).y",
+      "({type P=proof_of let m={type T=Bool} in (true:m.T) end;let y=1}:?:{type P=proof_of let n={type T=Bool} in (true:n.T) end;let y:Int}).y",
+      "({?;type T(a)=(slot=(key=a,extra=Bool),tail=[T(a)]);let x:T(Int)..slot..key=1}:{type T(a)=(slot=(key=a,extra=Bool),tail=[T(a)]);let x:T(Int)..slot..key;?})",
+      "({ type T(a)=(x=a);let x=1 }:{type T(a)=(x=a);let x:T(Int)..x})",
+      "({module I={type T(a)=(x=a)};let x=1 }:{module I:{type T(a)=(x=a)};let x:I.T(Int)..x})",
+      "({type T(a)=(x=a); type U=T(Bool)..x;let y=true}:{type T(a)=(x=a); type U=T(Bool)..x;let y:U})",
+      "({type T(a)=(x=a); module N={let y=true}}:{type T(a)=(x=a);module N:{let y:T(Bool)..x}})",
+      "let v : {type T(a)=(x=a);let x:T(Int)..x} = {type T(a)=(x=a); let x=1} in v.x",
+      "fun (v : {type T(a)=(x=a);let x:T(Int)..x}) -> v.x",
       "{ ?; let x = 1 } : { let x : Int; ? }",
       "{ let x = 1; ? } : { let x : Int; ? }",
       "{ ?; type T = Int } : { type T = Int; ? }",
@@ -1892,6 +2138,8 @@ let tests = (
     test_type_member_equality,
     test_payload_equality,
     test_equal_module_values,
+    printed_captures,
+    test_hole_inputs,
     test_module_equality_matches_members_by_name,
     test_differing_module_values,
     test_single_binding,
@@ -1930,6 +2178,7 @@ let tests = (
     test_member_rebound_after_stuck_item,
     test_member_before_stuck_item,
     test_hole_item_stays,
+    test_quoted_alias,
     test_manifest_holes,
     test_casts_through_unknown,
     test_signature_name_holes,

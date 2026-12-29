@@ -4,6 +4,7 @@ module Names: Stdlib.Set.S with type elt = string;
 
 type t = {
   vars: Names.t,
+  roots: Names.t,
   fixed: Names.t,
   sealed: Names.t,
 };
@@ -12,7 +13,7 @@ let empty: t;
 
 let union: (t, t) => t;
 
-/* Every name free in the term, of either kind. */
+/* Every name free in the term, of any kind. */
 let all: t => Names.t;
 
 /* The value the environment puts in place of a name, if it replaces it. */

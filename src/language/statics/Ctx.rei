@@ -17,6 +17,9 @@ type kind =
      (ImplicitQuantification.call_otherwise). */
   | Called(string);
 
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type module_aliases = list((TermBase.typ_t, TermBase.typ_t));
+
 type var_entry = {
   /* A value is named by its binding site (see Typ.bind_var), as a type
      variable is: a type's path root names its binder exactly (`m` in
@@ -31,6 +34,9 @@ type var_entry = {
      and for a value that is no module. Written by the module's first name
      (Typ.canonical_path), which is bound where this one is. */
   stands_for: option(TermBase.typ_t),
+  /* P.I -> A after module P = { module I = A }. Both sides are
+     checked module paths. An alias of P shares these through P. */
+  member_aliases: module_aliases,
 };
 
 type tvar_entry = {
@@ -63,6 +69,8 @@ type entry =
 module TyVarMap: {
   type t('a);
   let empty: t('a);
+  let is_empty: t('a) => bool;
+  let update: (t('a), TyVar.t, ~f: option('a) => 'a) => t('a);
   let set: (t('a), ~key: TyVar.t, ~data: 'a) => t('a);
   let find: (t('a), TyVar.t) => option('a);
   let mem: (t('a), TyVar.t) => bool;
@@ -102,7 +110,8 @@ let add_ctrs_with_params:
 let set_use_mode: (t, option(Operators.mode)) => t;
 /* ctx where each of these names, the newest bound, is known to stand for that
    module. */
-let note_modules: (list((TyVar.t, TermBase.typ_t)), t) => t;
+let note_modules:
+  (TyVarMap.t((option(TermBase.typ_t), module_aliases)), t) => t;
 
 /* Whether a value of type [ty] may be a module, as far as the form of [ty]
    tells: a name may stand for the type of one. */
@@ -131,14 +140,6 @@ let lookup_tvar_typ_kind: (t, TyVar.t) => option(TypKind.t);
    innermost whose binder has that name in the term, under the name statics
    gave it. None when no binder in scope has it. */
 let lookup_in_term: (t, TyVar.t) => option(TyVar.t);
-/* The same for the root of a path (`x` in `x.T`), which may be a value. A value
-   and a type of one name are both in scope: it is the later of the two, but
-   neither hides the other where only that one [leads] on. */
-let lookup_root_in_term:
-  (~leads: entry => bool, t, TyVar.t) => option(TyVar.t);
-/* The same for a name as it is written, among the names as they are written. */
-let lookup_root_as_written:
-  (~leads: entry => bool, t, string) => option(TyVar.t);
 let lookup_alias: (t, TyVar.t) => option(TermBase.Typ.t);
 let is_alias: (t, TyVar.t) => bool;
 let is_abstract: (t, TyVar.t) => bool;
@@ -147,6 +148,8 @@ let lookup_ctr: (t, string) => option(var_entry);
 
 /* Expressions look up written names; resolved type paths use exact names. */
 let lookup_var: (t, string) => option(var_entry);
+/* A written module path can also refer to an evaluated item (PathRoot). */
+let lookup_module_root: (t, string) => option(var_entry);
 let lookup_var_named: (t, TyVar.t) => option(var_entry);
 /* What a name stands for in an expression: its newest binding. Variables and
    constructors are one namespace there, as a module's name is written as a

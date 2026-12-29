@@ -2,43 +2,28 @@
    signature expects of its items, what the body exports, and how the two
    compare. Signature types are closed (TypeDecl.close). */
 
-/* The variable that [e] is, as the root of a path. A capitalized one is parsed as
-   a constructor. */
-let path_root = (ctx: Ctx.t, e: Exp.t): option(Ctx.var_entry) =>
-  switch (Exp.term_of(e)) {
-  | Var(x)
-  | Constructor(x, _) =>
-    switch (Ctx.lookup_value(ctx, x)) {
-    | Some(Variable(entry)) => Some(entry)
-    | Some(Constructor(_))
-    | None => None
-    }
-  /* No other form is a variable. */
-  | _ => None
-  };
+let path_root = Typ.value_binding;
 
-let rec path_of = (~root: Exp.t => option(Typ.t), e: Exp.t): option(Typ.t) =>
-  switch (Exp.term_of(e)) {
-  | Parens(e)
-  | Projector(_, e) => path_of(~root, e)
-  | Dot(left, field) =>
-    /* An unfinished projection is neither a path nor a new root.
-       Asking ModuleNames about this same dot would come straight back here. */
-    Option.bind(Label.name(field), ~f=label =>
-      path_of(~root, left) |> Option.map(~f=Typ.project(_, [label]))
-    )
-  /* Any other form is what a path starts at, if there is one. */
-  | _ => root(e)
-  };
+/* Only a checked module selection extends a path. A dot through a tuple
+   can yield another module, but its fields do not name submodules. */
+let path_of = (~root, m, e) =>
+  Typ.value_path(
+    ~root,
+    ~select=
+      (dot, _) =>
+        switch (StaticsBase.Map.lookup_exp(Exp.rep_id(dot), m)) {
+        | Some({ cls: Exp(ModuleProjection), _ }) => true
+        | _ => false
+        },
+    e,
+  );
 
 let root_co_ctx = (ctx: Ctx.t, ~id: Id.t, x: TyVar.t): CoCtx.t =>
-  switch (Ctx.newest_tvar_or_var(ctx, x)) {
-  /* A member that has run is no variable. */
-  | Some(`Var({ name, _ }))
-      when Option.is_none(Ctx.lookup_var(ctx, TyVar.written(name))) => CoCtx.empty
-  | Some(`Var(_)) =>
+  switch (Ctx.lookup_var_named(ctx, x)) {
+  | Some({ name, _ })
+      when Option.is_some(Ctx.lookup_var(ctx, TyVar.written(name))) =>
     CoCtx.singleton(TyVar.written(x), id, Unknown(Internal) |> Typ.temp)
-  | Some(`TVar(_))
+  | Some(_)
   | None => CoCtx.empty
   };
 
@@ -97,21 +82,7 @@ let exported_type =
     )
     : Typ.t => {
   let keep = Ctx.TyVarMap.mem(siblings);
-  let leave = Typ.leave_scope(~keep, ~inner, ~outer);
-  Typ.spell_out(leave(ty), ~def=x =>
-    keep(x) || Option.is_some(Ctx.lookup_tvar(outer, x))
-      ? None
-      /* Not Ctx.lookup_alias, for which a module that roots a path is
-         an unbound type. */
-      : (
-        switch (Ctx.lookup_tvar(inner, x)) {
-        | Some(Singleton(def)) => Some(leave(def))
-        | Some(Abstract | Called(_))
-        | None => None
-        }
-      )
-  )
-  |> Typ.to_member_refs(~siblings);
+  Typ.leave_scope(~keep, ~inner, ~outer, ty) |> Typ.to_member_refs(~siblings);
 };
 
 /* An expectation on a binder pattern and the names it holds to it. */

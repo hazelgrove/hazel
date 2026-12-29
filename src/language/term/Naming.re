@@ -20,12 +20,20 @@ let is_free_var_readable = (ctx: Ctx.t, x: TyVar.t): bool =>
     x,
   );
 
-/* Whether the path [name] (`T`, `M.T`) can be read where ctx is in scope. */
-let can_read = (ctx: Ctx.t, name: Typ.t): bool =>
-  Option.exists(
-    Typ.long_path_root(name),
-    ~f=is_readable(~as_root=Option.is_none(Typ.var_of(name)), ctx),
-  );
+/* Read each root in the namespace chosen at its first selection.
+   Arguments of a projected type function must also be readable. */
+let rec can_read = (~as_root=false, ctx: Ctx.t, name: Typ.t): bool =>
+  switch (Typ.term_of(name)) {
+  | Var(x) => is_readable(~as_root, ctx, x)
+  | Parens(t)
+  | Projector(_, t) => can_read(~as_root, ctx, t)
+  | Path(Select(t, _, _)) => can_read(~as_root=true, ctx, t)
+  | ProdProjection(t, _) => can_read(ctx, t)
+  | TypParamAp(fn, arg) =>
+    can_read(ctx, fn)
+    && List.for_all(Typ.free_vars(arg), ~f=is_free_var_readable(ctx))
+  | _ => false
+  };
 
 /* Whether [name] is a variable no binding was found for. */
 let is_as_written = (name: Typ.t): bool =>
@@ -52,16 +60,14 @@ let written_name = (ty: Typ.t): option(IdTagged.IdTag.called) => {
   go(~args=[], ty);
 };
 
-/* The names in ctx that are defined as another name, or as one applied to
-   arguments, each with that, a path as Typ.canonical_path has it: aliases, and
-   type members of modules. Not those of
+/* Aliases and type members of modules in ctx, each with its definition.
+   Exclude those of
    a module that has one of the signatures [within], those in the type shown: in
    what `M` is, `type U = M.U` says nothing. Whether one can be read is left to
    who uses it: it is asked in the scope there, and of the few that are of use,
    as it goes through ctx. */
 let definitions_in =
-    (~within: list(Typ.t), ctx: Ctx.t)
-    : list((Typ.t, IdTagged.IdTag.called)) => {
+    (~within: list(Typ.t), ctx: Ctx.t): list((Typ.t, Typ.t)) => {
   /* Look through every level of a module, stopping at a recursive
      signature already on this path. A recursive family can change its
      arguments on each visit, so compare its heads. Two values sharing
@@ -77,19 +83,34 @@ let definitions_in =
       | Some(s) =>
         ObjectTable.set(seen, s, ());
         let head = Typ.recursive_head(Typ.weak_head_normalize(ctx, typ));
-        switch (head) {
-        | Some(h) when List.exists(parents, ~f=Typ.fast_equal(h)) => []
-        | _ =>
-          let parents = Option.to_list(head) @ parents;
-          Typ.sig_members(s)
-          |> List.concat_map(~f=(member: Sig.member) => {
-               let at = label => Typ.project(path, [label]);
-               switch (member) {
-               | TypeManifest(label, def) => [(at(label), def)]
-               | Val(label, typ) => go(~parents, at(label), typ)
-               };
-             });
-        };
+        /* The very same signature was excluded above. The same recursive
+           head at new arguments can have new definitions. Read those
+           members once before stopping descent through its children. */
+        let repeated =
+          Option.exists(head, ~f=h =>
+            List.exists(parents, ~f=Typ.fast_equal(h))
+          );
+        let parents = Option.to_list(head) @ parents;
+        /* Prefer the owner's own name to a longer route to it. */
+        let (own, children) =
+          List.partition_map(
+            Typ.sig_members(~self=path, s),
+            ~f=
+              fun
+              | TypeManifest(label, def) =>
+                First((Typ.project(path, [label]), def))
+              | Val(label, typ) => Second((label, typ)),
+          );
+        repeated
+          ? own
+          : own
+            @ List.concat_map(children, ~f=((label, typ)) =>
+                go(
+                  ~parents,
+                  Typ.project(~last=ModuleStep, path, [label]),
+                  typ,
+                )
+              );
       };
     go(~parents=[], path, typ);
   };
@@ -106,93 +127,167 @@ let definitions_in =
       | TVarEntry(_)
       | ConstructorEntry(_)
       | LivelitEntry(_) => [],
-  )
-  |> List.filter_map(~f=((other, def)) =>
-       written_name(def)
-       |> Option.map(~f=({ name, args }: IdTagged.IdTag.called) =>
-            (
-              other,
-              {
-                IdTagged.IdTag.name: Typ.canonical_path(ctx, name),
-                args,
-              },
-            )
-          )
-     );
+  );
 };
 
-/* The labels that lead from the module [from] to [path], if it goes through
-   it. */
-let rec labels_after = (~from: Typ.t, path: Typ.t): option(list(string)) =>
-  Typ.equal(from, path)
-    ? Some([])
-    : (
-      switch (Typ.term_of(path)) {
-      | ProdProjection(left, { term: Label(label), _ }) =>
-        labels_after(~from, left)
-        |> Option.map(~f=labels => labels @ [label])
-      /* A path's root. */
-      | _ => None
-      }
-    );
+/* Only an explicit alias (including one with arguments) gives
+   another name at a prefix. */
+let aliases_in = (ctx, definitions) =>
+  List.filter_map(definitions, ~f=((other, def)) =>
+    written_name(def)
+    |> Option.map(~f=({ name, args }: IdTagged.IdTag.called) =>
+         (
+           other,
+           {
+             IdTagged.IdTag.name: Typ.canonical_path(ctx, name),
+             args,
+           },
+         )
+       )
+  );
 
-/* [path] through each other name of the module it starts at, or of one it goes
-   through: `N.T` for `M.T` where `module N = M`. */
-let through_other_names = (ctx: Ctx.t, path: Typ.t): list(Typ.t) =>
-  switch (Typ.term_of(path)) {
-  | ProdProjection(_) =>
-    let canonical = Typ.canonical_path(ctx, path);
-    let others =
-      List.filter_map(
-        ctx.entries,
-        ~f=
-          fun
-          | Ctx.VarEntry({ name, stands_for: Some(module_), _ }) =>
-            labels_after(~from=module_, canonical)
-            |> Option.map(~f=Typ.project(Var(name) |> Typ.temp))
-          | VarEntry({ stands_for: None, _ })
-          | TVarEntry(_)
-          | ConstructorEntry(_)
-          | LivelitEntry(_) => None,
-      );
-    [canonical, ...others];
-  /* The name of an alias. */
-  | _ => []
+/* One step along an alias, including one at a prefix. Equivalence of
+   definitions does not introduce an edge. Only arguments to the same
+   written function are compared by type. */
+let other_names = (definitions, ctx: Ctx.t, called: IdTagged.IdTag.called) => {
+  let path = applied(called);
+  let via = (from, to_) => {
+    let (head, args) = Typ.head_and_args(from);
+    let matches = name =>
+      Typ.fast_equal(from, name)
+      || !List.is_empty(args)
+      && {
+        let (fn, given) = Typ.head_and_args(name);
+        Typ.fast_equal(head, fn) && List.equal(same_type(ctx), args, given);
+      };
+    Typ.rebase(~find=name => Option.some_if(matches(name), to_), path)
+    |> Option.bind(~f=written_name);
   };
-
-/* The names that stand for [called], which itself cannot be read here, whether
-   they can be read or not: the same through another name of the module, and by
-   their definitions, that name, or that name at those arguments. That two types
-   are equal does not make the name of one the name of the other. */
-let other_names =
-    (
-      definitions: Lazy.t(list((Typ.t, IdTagged.IdTag.called))),
-      ctx: Ctx.t,
-      { name, args }: IdTagged.IdTag.called,
+  let canonical = Typ.canonical_path(ctx, called.name);
+  let first =
+    phys_equal(canonical, called.name)
+      ? []
+      : [
+        {
+          ...called,
+          name: canonical,
+        },
+      ];
+  let modules =
+    List.concat_map(
+      Ctx.type_scope(ctx),
+      ~f=
+        fun
+        | Ctx.VarEntry({ name, stands_for, member_aliases, _ }) =>
+          Option.bind(stands_for, ~f=from => via(from, Typ.temp(Var(name))))
+          |> Option.to_list
+          |> List.append(
+               List.filter_map(member_aliases, ~f=((alias, from)) =>
+                 via(from, alias)
+               ),
+             )
+        | TVarEntry(_)
+        | ConstructorEntry(_)
+        | LivelitEntry(_) => [],
+    );
+  let definitions = Lazy.force(definitions);
+  first
+  @ modules
+  @ List.filter_map(definitions, ~f=((alias, def)) =>
+      via(applied(def), alias)
     )
-    : list(IdTagged.IdTag.called) => {
-  let called = (name, args): IdTagged.IdTag.called => {
-    name,
-    args,
-  };
-  let canonical = Typ.canonical_path(ctx, name);
-  List.map(through_other_names(ctx, name), ~f=name => called(name, args))
-  @ List.filter_map(
-      Lazy.force(definitions), ~f=((other, { name: name', args: args' })) =>
-      if (Typ.fast_equal(canonical, name')) {
-        switch (args') {
-        | [] => Some(called(other, args))
-        | [_, ..._] =>
-          Option.some_if(
-            List.equal(same_type(ctx), args, args'),
-            called(other, []),
-          )
-        };
-      } else {
-        None;
-      }
+  @ List.filter_map(definitions, ~f=((alias, def)) =>
+      via(alias, applied(def))
     );
 };
+
+/* Try names in order of distance, including an unreadable intermediate
+   name only as a way to reach the next. Each spelling is tried once. */
+let choose_name = (~fuel, ~by_name, ~written_out, ~more, names) => {
+  let seen = ref([]);
+  let fresh = called => {
+    let name = applied(called);
+    if (List.exists(seen^, ~f=Typ.fast_equal(name))) {
+      false;
+    } else {
+      seen := [name, ...seen^];
+      true;
+    };
+  };
+  let rec choose = (remaining, names) =>
+    switch (by_name(names)) {
+    | Some(ty) => ty
+    | None when remaining <= 0 || List.is_empty(names) => written_out()
+    | None =>
+      let next = List.concat_map(names, ~f=more) |> List.filter(~f=fresh);
+      choose(remaining - 1, next);
+    };
+  choose(fuel, List.filter(names, ~f=fresh));
+};
+
+/* A free module in a proposition may need another name in the
+   display scope. Its second names are exactly the module edges
+   above. A type alias can never name a value. */
+let show_quoted = (~fuel, ~missing, ctx, e: TermBase.Exp.t) =>
+  switch (e.annotation.quoted) {
+  | Some(HoleInput(_))
+  | None => e
+  | Some(FreeName(x)) =>
+    switch (Ctx.lookup_value(ctx, TyVar.written(x))) {
+    | Some(Variable(v) | Constructor(v)) when TyVar.equal(x, v.name) => ()
+    | _ => missing := true
+    };
+    e;
+  | Some(ModulePath(path)) =>
+    let reads_as = exp =>
+      Typ.value_path(
+        ~root=
+          e =>
+            Option.map(Typ.value_binding(ctx, e), ~f=v =>
+              Typ.temp(Var(v.name))
+            ),
+        ~select=(_, p) => Typ.is_sig(Typ.projection_head(ctx, p)),
+        exp,
+      )
+      |> Option.exists(~f=p => Typ.equal(Typ.canonical_path(ctx, p), path));
+    let rec as_exp = ty =>
+      switch (Typ.term_of(ty)) {
+      | Var(x) => Some(TempGrammar.Exp.var(TyVar.written(x)))
+      | Path(Select(prefix, ModuleStep, label)) =>
+        Option.map(as_exp(prefix), ~f=p => TempGrammar.Exp.dot(p, label))
+      | _ => None
+      };
+    reads_as(e)
+      ? e
+      : choose_name(
+          ~fuel,
+          ~more=other_names(lazy([]), ctx),
+          ~by_name=
+            names =>
+              List.find_map(names, ~f=called =>
+                Option.bind(as_exp(applied(called)), ~f=exp =>
+                  Option.some_if(
+                    reads_as(exp),
+                    {
+                      ...exp,
+                      annotation: e.annotation,
+                    },
+                  )
+                )
+              ),
+          ~written_out=
+            () => {
+              missing := true;
+              e;
+            },
+          [
+            {
+              IdTagged.IdTag.name: path,
+              args: [],
+            },
+          ],
+        );
+  };
 
 /* [arg] without the variables that cannot be read here and stand for no type,
    unless the type it is an argument of has them as well. */
@@ -243,14 +338,7 @@ type declared = {
 };
 
 /* [definitions]: those of [definitions_in], for the whole of the type shown. */
-let rec called =
-        (
-          ~fuel=1000,
-          ~definitions: Lazy.t(list((Typ.t, IdTagged.IdTag.called))),
-          scope: scope,
-          ty: Typ.t,
-        )
-        : Typ.t =>
+let rec called = (~fuel=1000, ~definitions, scope: scope, ty: Typ.t): Typ.t =>
   TypWalk.visit(
     scope.shown,
     ty,
@@ -290,11 +378,9 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     );
   let (term, rewrap) = Typ.unwrap(ty);
   /* By one of [names], if one can be read here and is this type. */
-  let by_name =
-      (~is_usable=can_read(ctx), names: list(IdTagged.IdTag.called))
-      : option(Typ.t) =>
+  let by_name = (names: list(IdTagged.IdTag.called)): option(Typ.t) =>
     List.find_map(names, ~f=({ name, args } as called) =>
-      if (is_usable(name)) {
+      if (can_read(ctx, name)) {
         let by = {
           ...called,
           args:
@@ -353,41 +439,17 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
              )
              |> Typ.apply_written_abs
        );
-  /* The names that a name is defined as, one by the other: `T` and `U` of `M.V`
-     where `type T = U; type V = T`. */
-  let rec names_behind = (~fuel, called): list(IdTagged.IdTag.called) =>
-    switch (Option.bind(defined_as(called), ~f=written_name)) {
-    | Some(next) when fuel > 0 => [
-        next,
-        ...names_behind(~fuel=fuel - 1, next),
-      ]
-    | Some(_)
-    | None => []
-    };
-  let is_recursive = name =>
-    Option.bind(definition_of(name), ~f=Typ.recursive_head) |> Option.is_some;
-  let otherwise = (~itself, ~written_out: unit => Typ.t): Typ.t => {
-    let names = itself @ Typ.names_of(ty);
-    switch (by_name(names)) {
-    | Some(ty) => ty
-    | None =>
-      switch (
-        by_name(List.concat_map(names, ~f=other_names(definitions, ctx)))
-      ) {
-      | Some(ty) => ty
-      | None =>
-        let behind = List.concat_map(names, ~f=names_behind(~fuel));
-        switch (by_name(behind)) {
-        | Some(ty) => ty
-        | None =>
-          /* Its definition has the type in it again, so a recursive type keeps
-             a name that is hidden here, which is shown with a tag. */
-          by_name(~is_usable=is_recursive, names @ behind)
-          |> Option.value_or_thunk(~default=written_out)
-        };
-      }
-    };
-  };
+  let otherwise = (~itself, ~written_out) =>
+    choose_name(
+      ~fuel,
+      ~by_name,
+      ~written_out,
+      ~more=
+        name =>
+          other_names(snd(definitions), ctx, name)
+          @ Option.to_list(Option.bind(defined_as(name), ~f=written_name)),
+      itself @ Typ.names_of(ty),
+    );
   let structure = (): Typ.t =>
     switch (term) {
     | Var(_)
@@ -401,23 +463,53 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     | ProofOf(e) =>
       let called_in = (ctx, ty) =>
         called(~fuel, ~definitions, new_scope(ctx), ty);
-      ProofOf(
-        Typ.map_types_in_exp(
-          {
-            f_typ: called_in,
-            f_binder: (ctx, tp) =>
-              Typ.bind_binders(ctx, TPat.binders_of(tp)),
-            f_decl: (ctx, tp, def) => {
-              let (head, params) = Typ.head_and_params(tp);
-              let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);
-              (ctx, tp, called_in(inside, def));
+      let missing = ref(false);
+      let shown =
+        ProofOf(
+          Typ.map_types_in_exp(
+            ~value=show_quoted(~fuel, ~missing),
+            {
+              f_typ: called_in,
+              f_binder: (ctx, tp) =>
+                Typ.bind_binders(ctx, TPat.binders_of(tp)),
+              f_decl: (ctx, tp, def) => {
+                let (head, params) = Typ.head_and_params(tp);
+                let (inside, ctx) = Typ.bind_alias(ctx, head, ~params);
+                (ctx, tp, called_in(inside, def));
+              },
             },
-          },
-          ctx,
-          e,
-        ),
-      )
-      |> rewrap;
+            ctx,
+            e,
+          ),
+        )
+        |> rewrap;
+      /* An inaccessible free value need not make the proposition
+         unprintable. A spelling for the whole proposition can still
+         refer to that very binding. Check it in the display scope. */
+      if (! missing^) {
+        shown;
+      } else {
+        let candidates =
+          List.filter_map(Lazy.force(fst(definitions)), ~f=((name, def)) =>
+            switch (Typ.term_of(Typ.weak_head_normalize(ctx, def))) {
+            | ProofOf(_) =>
+              Some({
+                IdTagged.IdTag.name,
+                args: [],
+              })
+            | _ => None
+            }
+          );
+        /* An independent alias says more than M.P in the type
+           of M. If the captured value is inaccessible, even M.P
+           is preferable to a proposition that no longer reads. */
+        let (names, members) =
+          List.partition_tf(
+            candidates, ~f=({ name, _ }: IdTagged.IdTag.called) =>
+            Option.is_some(Typ.var_of(name))
+          );
+        Option.value(by_name(names @ members), ~default=shown);
+      };
     | Rec(tp, body) => Rec(tp, under(tp, body)) |> rewrap
     | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
     | TypAbs(tp, body) => TypAbs(tp, under(tp, body)) |> rewrap
@@ -429,6 +521,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
     | List(ty) => List(go(ty)) |> rewrap
     | ProdProjection(ty, label) => ProdProjection(go(ty), label) |> rewrap
+    | Path(_) => TypWalk.map_parts(go, ty)
     | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
     | Arrow(t1, t2) => Arrow(go(t1), go(t2)) |> rewrap
     | TypParamAp(fn, arg) =>
@@ -491,6 +584,7 @@ and closed_items =
     | SigModule(_) =>
       Sig.declared_value(item)
       |> Option.map(~f=((x, id)) => declared(ValueRoot(x), x, id))
+    | SigHole(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => None
@@ -570,12 +664,13 @@ and written_items = (~fuel, ~definitions, scope, items: list(Sig.t)) =>
     ~f=(ctx, item: Sig.t) => {
       let shown = ctx => called(~fuel, ~definitions, new_scope(ctx));
       switch (item.term) {
-      | SigType(tp, def) =>
+      | SigType(tp, _) =>
         let (head, params) = Typ.head_and_params(tp);
-        let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);
+        let (inside, ctx) = Typ.bind_alias(ctx, head, ~params);
         (ctx, Sig.map_typ(shown(inside), item));
       | SigLet(_)
       | SigModule(_)
+      | SigHole(_)
       | Invalid(_)
       | EmptyHole
       | MultiHole(_) => (
@@ -605,22 +700,29 @@ let signatures_in = (ty: Typ.t): list(Typ.t) => {
    share the search for other names. A signature shown in a type excludes
    its own members from that search, so gets its own answer. */
 let definitions_by_scope:
-  Util.PhysMemo.t(list(Ctx.entry), list((Typ.t, IdTagged.IdTag.called))) =
+  Util.PhysMemo.t(list(Ctx.entry), list((Typ.t, Typ.t))) =
   Util.PhysMemo.create();
 
 let called_here = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   let definitions =
     lazy(
-      switch (signatures_in(ty)) {
-      | [] =>
-        Util.PhysMemo.find_or_add(
-          definitions_by_scope, Ctx.type_scope(ctx), ~compute=() =>
-          definitions_in(~within=[], ctx)
-        )
-      | within => definitions_in(~within, ctx)
-      }
+      Util.PhysMemo.find_or_add(
+        definitions_by_scope, Ctx.type_scope(ctx), ~compute=() =>
+        definitions_in(~within=[], ctx)
+      )
     );
-  called(~definitions, new_scope(ctx), ty);
+  /* Only an alias search excludes the members of the signature
+     being shown. A proposition can need the name of its own slot. */
+  let aliases =
+    lazy({
+      let visible =
+        switch (signatures_in(ty)) {
+        | [] => Lazy.force(definitions)
+        | within => definitions_in(~within, ctx)
+        };
+      aliases_in(ctx, visible);
+    });
+  called(~definitions=(definitions, aliases), new_scope(ctx), ty);
 };
 
 /* ctx for showing the definition of the alias [name] in it, which is not to be
@@ -655,6 +757,81 @@ let show = (~ctx=Ctx.empty, tys: list(Typ.t)) => {
   ty => shown(called_here(ty));
 };
 
+/* A substituted module inside a proposition has both a value and
+   an owner. Inlining two independently named copies of {let x=1}
+   makes them one proposition when a printed function is read back.
+   Bind each captured module once outside the result, as in the source. */
+let captured_modules = exp => {
+  let bindings = ref([]);
+  let taken =
+    lazy({
+      let names = ref(Exp.free_vars(exp));
+      let add = x => names := [x, ...names^];
+      ignore(
+        TermBase.Exp.map_term(
+          ~f_pat=
+            (go, p) => {
+              switch (p.term) {
+              | Var(x) => add(x)
+              | _ => ()
+              };
+              go(p);
+            },
+          ~f_mpat=
+            (go, p) => {
+              Option.iter(MPat.name(p), ~f=add);
+              go(p);
+            },
+          ~f_typ=TypWalk.once((go, t) => go(t)),
+          exp,
+        ),
+      );
+      names;
+    });
+  let capture = (continue, value: TermBase.Exp.t) =>
+    switch (value.annotation.quoted, value.term) {
+    | (Some(ModulePath(path)), Module(_)) =>
+      let name =
+        switch (
+          List.find(bindings^, ~f=((v, _, _)) =>
+            Equality.semantic.exp(value, v)
+          )
+        ) {
+        | Some((_, x, _)) => x
+        | None =>
+          let def = continue(value);
+          let taken = Lazy.force(taken);
+          let root =
+            Option.value_map(
+              Typ.long_path_root(path),
+              ~default="m",
+              ~f=TyVar.written,
+            );
+          let x = Var.free_name(root, taken^);
+          taken := [x, ...taken^];
+          bindings := [(value, x, def), ...bindings^];
+          x;
+        };
+      TempGrammar.Exp.var(name);
+    | _ => continue(value)
+    };
+  let body =
+    TermBase.Exp.map_term(
+      ~f_exp=capture,
+      ~f_typ=TypWalk.once((go, t) => go(t)),
+      ~f_sig=
+        (go, item) =>
+          switch (item.term) {
+          | SigHole(_) => item
+          | _ => go(item)
+          },
+      exp,
+    );
+  List.fold(bindings^, ~init=body, ~f=(body, (_, name, value)) =>
+    TempGrammar.Exp.module_exp(TempGrammar.MPat.var(name), value, body)
+  );
+};
+
 /* An expression's types, each in the scope of the types and values the
    expression itself binds around it (such as a `typfun` or the items of a
    module value). A type that many of its places hold is gone through once where
@@ -662,6 +839,12 @@ let show = (~ctx=Ctx.empty, tys: list(Typ.t)) => {
 let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
   let called_in = ObjectTable.create();
   let called_in_none = ObjectTable.create();
+  let quoted = ref(false);
+  let shown = (ctx, ty) => {
+    let result = called_here(ctx, ty);
+    quoted := quoted^ || Typ.has_proof(result);
+    result;
+  };
   let f_typ = (ctx, ty) => {
     let table =
       switch (Ctx.type_scope(ctx)) {
@@ -670,21 +853,23 @@ let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
       | [_, ..._] as scope =>
         ObjectTable.find_or_add(called_in, scope, ObjectTable.create)
       };
-    ObjectTable.find_or_add(table, ty, () => called_here(ctx, ty));
+    ObjectTable.find_or_add(table, ty, () => shown(ctx, ty));
   };
-  Typ.map_types_in_exp(
-    {
-      f_typ,
-      f_binder: (ctx, tp) => Typ.bind_binders(ctx, TPat.binders_of(tp)),
-      f_decl: (ctx, tp, def) => {
-        let (head, params) = Typ.head_and_params(tp);
-        let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);
-        (ctx, tp, called_here(inside, def));
+  let named =
+    Typ.map_types_in_exp(
+      {
+        f_typ,
+        f_binder: (ctx, tp) => Typ.bind_binders(ctx, TPat.binders_of(tp)),
+        f_decl: (ctx, tp, def) => {
+          let (head, params) = Typ.head_and_params(tp);
+          let (inside, ctx) = Typ.bind_alias(ctx, head, ~params);
+          (ctx, tp, shown(inside, def));
+        },
       },
-    },
-    ctx,
-    exp,
-  );
+      ctx,
+      exp,
+    );
+  quoted^ ? captured_modules(named) : named;
 };
 
 let any = (ctx: Ctx.t, any: TermBase.Any.t): TermBase.Any.t =>

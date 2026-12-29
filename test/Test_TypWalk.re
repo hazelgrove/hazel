@@ -77,7 +77,6 @@ let signature_of_type = (n: int, leaf: Typ.t): Typ.t =>
           TypeMember({
             up: 0,
             root: TypeRoot("T"),
-            path: [],
           }),
         );
       let both = t(Prod([Unlabeled(own), Unlabeled(ty)]));
@@ -522,6 +521,7 @@ let hidden_paths = (n: int): (Ctx.t, Typ.t) => {
           id: Id.invalid,
           typ: module_of(ty()),
           custom_statics: None,
+          member_aliases: [],
           stands_for: List.nth(stands_for, i) |> Option.map(~f=path),
         }),
       )
@@ -533,7 +533,15 @@ let hidden_paths = (n: int): (Ctx.t, Typ.t) => {
     |> bind_all(int_ty, ~stands_for=hidden, names("M"))
     |> bind_all(() => t(Atom(Bool)), names("B"));
   let member = name =>
-    t(ProdProjection(path(name), IdTagged.FreshGrammar.Label.label("T")));
+    t(
+      Path(
+        Select(
+          path(name),
+          TypeStep,
+          IdTagged.FreshGrammar.Label.label("T"),
+        ),
+      ),
+    );
   (
     ctx,
     t(Prod(List.map(hidden, ~f=name => Grammar.Unlabeled(member(name))))),
@@ -646,7 +654,6 @@ let resolved =
             TypeMember({
               up: 0,
               root: TypeRoot("T"),
-              path: [],
             }),
           );
         let items = [
@@ -691,14 +698,18 @@ let resolved =
               id: Id.invalid,
               typ: m_sig,
               custom_statics: None,
+              member_aliases: [],
               stands_for: None,
             }),
           );
         let leaf =
           t(
-            ProdProjection(
-              t(Var(m)),
-              IdTagged.FreshGrammar.Label.label("T"),
+            Path(
+              Select(
+                t(Var(m)),
+                TypeStep,
+                IdTagged.FreshGrammar.Label.label("T"),
+              ),
             ),
           );
         ignore(Typ.leave_scope(~inner, ~outer=Ctx.empty, doubled(n, leaf)));
@@ -760,20 +771,20 @@ let entries = (n, defs) =>
     "%s in let y : %sInt%s = ? in 1",
     defs,
     times(n, "Box("),
-    times(n, ").x"),
+    times(n, ")..x"),
   );
 let entry_chain = (n, first) =>
   "type T = (x0="
   ++ first
   ++ chain(~between="", n, (i, j) =>
-       Printf.sprintf(", x%d=(T.x%d, T.x%d)", i, j, j)
+       Printf.sprintf(", x%d=(T..x%d, T..x%d)", i, j, j)
      )
-  ++ Printf.sprintf(") in let x : T.x%d = ? in 1", n);
+  ++ Printf.sprintf(") in let x : T..x%d = ? in 1", n);
 let mutual_entries = n => {
   let all =
-    String.concat(~sep=", ", List.init(n, ~f=Printf.sprintf("[T.x%d]")));
+    String.concat(~sep=", ", List.init(n, ~f=Printf.sprintf("[T..x%d]")));
   Printf.sprintf(
-    "type T = (%s) in let x : T.x0 = ? in 1",
+    "type T = (%s) in let x : T..x0 = ? in 1",
     String.concat(
       ~sep=", ",
       List.init(n, ~f=i => Printf.sprintf("x%d=(%s)", i, all)),
@@ -783,9 +794,9 @@ let mutual_entries = n => {
 let growing_entries = n =>
   "type T(t) = (x0=t"
   ++ chain(~between="", n, (i, j) =>
-       Printf.sprintf(", x%d=(T([t]).x%d, T([t]).x%d)", i, j, j)
+       Printf.sprintf(", x%d=(T([t])..x%d, T([t])..x%d)", i, j, j)
      )
-  ++ Printf.sprintf(") in let x : T(Int).x%d = ? in 1", n);
+  ++ Printf.sprintf(") in let x : T(Int)..x%d = ? in 1", n);
 /* Only once the type around it is known does the entry `bad` show to apply what
    is no type function. */
 let nested_mistakes = n => {
@@ -793,9 +804,9 @@ let nested_mistakes = n => {
     i == n
       ? "Int"
       : Printf.sprintf(
-          "rec T%d -> (x=%s, bad=T%d.x(Int), next=%s)",
+          "rec T%d -> (x=%s, bad=T%d..x(Int), next=%s)",
           i,
-          i == 0 ? "Int" : Printf.sprintf("T%d.x", i - 1),
+          i == 0 ? "Int" : Printf.sprintf("T%d..x", i - 1),
           i,
           go(i + 1),
         );
@@ -881,7 +892,7 @@ let programs = [
   program(~n=4, "each entry takes the one before it at a larger argument", n =>
     growing_entries(n)
   ),
-  /* Statics judges the type at each level, and there the head of `T.x` goes
+  /* Statics judges the type at each level, and there the head of `T..x` goes
      through every level around it. */
   program(
     ~errors=n => n,
@@ -895,7 +906,7 @@ let programs = [
     "type F(a, b) = + C(a, b, F(a, b)) in type R0 = Int in "
     ++ chain(n, applied)
     ++ Printf.sprintf(
-         "type T = (x = F(R%d, T)) in let f : T.x -> T.x = fun x -> x in 1",
+         "type T = (x = F(R%d, T)) in let f : T..x -> T..x = fun x -> x in 1",
          n,
        )
   ),
@@ -1301,6 +1312,7 @@ let shown_together = {
           ctx,
           VarEntry({
             name: TyVar.of_written("x" ++ Int.to_string(i)),
+            member_aliases: [],
             stands_for: None,
             id: Id.mk(),
             typ,

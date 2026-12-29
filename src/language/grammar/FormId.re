@@ -83,6 +83,7 @@ type family =
   | TypeAsc
   | TupleLabeled
   | Dot
+  | DoubleDot
   | TupleExtension
   | Not
   | SumSingle
@@ -202,6 +203,7 @@ let label_of_family: family => FormLabel.t =
   | TypeAsc => [":"]
   | TupleLabeled => ["="]
   | Dot => ["."]
+  | DoubleDot => [".."]
   | TupleExtension => ["..."]
   | Not => ["!"]
   | SumSingle => ["+"]

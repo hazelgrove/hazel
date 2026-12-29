@@ -73,16 +73,8 @@ let add_missing_info = Map.add_missing_info;
 /* A proof quotes its proposition. A result type cannot keep referring
    to one of the values bound here once that binding is out of scope.
    Use the context of the proposition to distinguish shadowed names. */
-let has_proof =
-  TypWalk.somewhere(ty =>
-    switch (ty.term) {
-    | ProofOf(_) => true
-    | _ => false
-    }
-  );
-
 let proof_scope_marks = (m, ty, bound): list(Mark.t) =>
-  if (!has_proof(ty)) {
+  if (!Typ.has_proof(ty)) {
     [];
   } else {
     let leaving = Id.Set.of_list(bound());
@@ -109,7 +101,7 @@ let proof_scope_marks = (m, ty, bound): list(Mark.t) =>
             )
           );
           ty;
-        | _ => has_proof(ty) ? continue(ty) : ty
+        | _ => Typ.has_proof(ty) ? continue(ty) : ty
         }
       );
     ignore(Typ.map_term(~f_typ, ty));
@@ -277,6 +269,7 @@ type let_binding = {
   def_elab: Exp.t,
   ty_p: Typ.t,
   ctx_scope: Ctx.t,
+  modules: ModuleNames.bindings,
   /* The scope as it is where the pattern is bound at another type. */
   ctx_scope_at: Typ.t => Ctx.t,
   is_rec: bool,
@@ -1180,6 +1173,7 @@ and uexp_to_info_map_core =
         ~ancestors=ancestors_inclusive,
         ~is_synswitch=false,
         ~is_param=false,
+        ~modules=ModuleNames.empty,
         ~at_binder=[],
         ~ana=?,
         p,
@@ -1193,6 +1187,7 @@ and uexp_to_info_map_core =
         ~probe_ids,
         ~is_synswitch,
         ~is_param,
+        ~modules,
         ~at_binder,
         ~co_ctx=CoCtx.empty,
         ~ana?,
@@ -1207,6 +1202,58 @@ and uexp_to_info_map_core =
     fst(
       binder_infos(~ctx?, ~ancestors?, ~is_synswitch?, ~is_param?, ~ana?, p),
     );
+  /* Matching the two tuples tells us which paths their binders stand
+     for. A later annotation in the pattern can already use an earlier
+     path. Check such patterns with each alias in scope from its binder. */
+  let bound_scope =
+      (
+        ~ctx=ctx,
+        ~ancestors=ancestors_inclusive,
+        ~at_binder=[],
+        ~declared=[],
+        ~synthesized=?,
+        ~ana,
+        p,
+        def,
+      ) => {
+    let check = binder_infos(~ctx, ~ancestors, ~at_binder);
+    let (info, m_p) = check(~ana, p);
+    let modules =
+      ModuleNames.note(~ctx, ~scope=info.ctx, ~declared, (p, m_p), def);
+    let (scope, ana) =
+      if (Ctx.TyVarMap.is_empty(modules)) {
+        (info.ctx, ana);
+      } else {
+        switch (Pat.term_of(Pat.strip_wrappers(p))) {
+        | Tuple(_)
+            when
+              Id.Map.exists(
+                m_p,
+                ~f=
+                  fun
+                  | InfoPat({ user_term: { term: Asc(_), _ }, _ }) => true
+                  | _ => false,
+              ) =>
+          let check = ty => fst(check(~ana=ty, ~modules, p));
+          /* A let checked its definition at the type of the pattern
+             before these names were known. Take the names from matching
+             its own type if that gives the same type for the binding. */
+          let ty =
+            switch (synthesized) {
+            | None => ana
+            | Some(ty) when phys_equal(ty, ana) => ana
+            | Some(synthesized) =>
+              let pattern = check(synthesized);
+              let ty =
+                Typ.leave_scope(~inner=pattern.ctx, ~outer=ctx, pattern.ty);
+              Typ.equal_up_to_aliases(ctx, ty, ana) ? ty : ana;
+            };
+          (check(ty).ctx, ty);
+        | _ => (Ctx.note_modules(modules, info.ctx), ana)
+        };
+      };
+    (scope, modules, ana);
+  };
   /* `let p = def` before the scope it binds over is analyzed. The
      definition is analyzed against the pattern's own type, the parts the
      pattern leaves open taken from [expectation], the signature's on the
@@ -1631,25 +1678,30 @@ and uexp_to_info_map_core =
           };
         refined_where_consistent(ctx, inferred, expected);
       };
-    let ctx_scope_at = ty => {
-      let (p_scope, m_scope) =
-        binder_infos(~ctx, ~ancestors, ~at_binder, ~ana=ty, p);
-      ModuleNames.note(
+    let scope_at = (~synthesized=?, ty) =>
+      bound_scope(
         ~ctx,
-        ~scope=p_scope.ctx,
+        ~ancestors,
+        ~at_binder,
         ~declared,
-        (p, m_scope),
+        ~synthesized?,
+        ~ana=ty,
+        p,
         (written_def, m),
       );
-    };
+    let (ctx_scope, modules, ty_p) = scope_at(~synthesized=def.syn_ty, ty_p);
     (
       {
         p,
         def,
         def_elab,
         ty_p,
-        ctx_scope: ctx_scope_at(ty_p),
-        ctx_scope_at,
+        ctx_scope,
+        modules,
+        ctx_scope_at: ty => {
+          let (scope, _, _) = scope_at(ty);
+          scope;
+        },
         is_rec,
         checked_at,
         at_binder,
@@ -1672,6 +1724,7 @@ and uexp_to_info_map_core =
         ~probe_ids,
         ~is_synswitch=false,
         ~is_of_value=true,
+        ~modules=b.modules,
         ~co_ctx=scope_co_ctx,
         /* A signature can give a member more than its definition says.
            The value must have that type already where later items use
@@ -2979,15 +3032,12 @@ and uexp_to_info_map_core =
            member stands alone. No type path reaches a module inside a labeled
            tuple (`p.a`), so there it does too. */
         let self =
-          ModuleHelpers.path_of(e1_elab, ~root=e =>
+          ModuleHelpers.path_of(m, e1, ~root=e =>
             ModuleHelpers.path_root(ctx, e)
             |> Option.map(~f=({ name, _ }: Ctx.var_entry) =>
                  Var(name) |> Typ.temp
                )
-          )
-          |> Option.filter(~f=path =>
-               Option.is_some(Typ.path_sig(ctx, path))
-             );
+          );
         let members = Typ.sig_members(~self?, s);
         let labels = Sig.value_names(members);
         let (elab_syn_ty, label_marks, message) =
@@ -3088,6 +3138,7 @@ and uexp_to_info_map_core =
           | Rec(_)
           | Poly(_)
           | ProofOf(_)
+          | Path(_)
           | ProdProjection(_)
           | ProdExtension(_)
           | TypeMember(_)
@@ -3111,6 +3162,7 @@ and uexp_to_info_map_core =
         | Rec(_)
         | Poly(_)
         | ProofOf(_)
+        | Path(_)
         | ProdProjection(_)
         | ProdExtension(_)
         | TypeMember(_)
@@ -3791,6 +3843,7 @@ and uexp_to_info_map_core =
         go_pat(
           ~is_synswitch=false,
           ~is_param=true,
+          ~from_call=true,
           ~co_ctx=e.co_ctx,
           ~ana=mode_pat,
           p,
@@ -4109,18 +4162,16 @@ and uexp_to_info_map_core =
       let (ps, es) = List.unzip(rules);
 
       let branch_ids = List.map(~f=Exp.rep_id, es);
-      let (ps', ms_ps) =
-        List.map(~f=binder_infos(~ana=scrut.elab_syn_ty), ps) |> List.unzip;
-
-      let p_ctxs =
-        List.map3_exn(ps, ps', ms_ps, ~f=(p, info, m_p) =>
-          ModuleNames.note(
-            ~ctx,
-            ~scope=Info.pat_ctx(info),
-            (p, m_p),
-            (scrut_exp, m),
-          )
-        );
+      let (p_ctxs, modules) =
+        List.map(
+          ps,
+          ~f=p => {
+            let (scope, modules, _) =
+              bound_scope(~ana=scrut.elab_syn_ty, p, (scrut_exp, m));
+            (scope, modules);
+          },
+        )
+        |> List.unzip;
       let (m, es_and_elabs) =
         List.fold_map(
           List.zip_exn(es, p_ctxs),
@@ -4141,13 +4192,14 @@ and uexp_to_info_map_core =
         ConstructorStaticsHelpers.syn_marks_match(ctx, e_syn_tys, branch_ids);
       let (m, infos_and_elabs) =
         List.fold_map(
-          List.zip_exn(ps, e_co_ctxs),
+          List.zip_exn(List.zip_exn(ps, modules), e_co_ctxs),
           ~init=m,
-          ~f=(m, (p, co_ctx)) => {
+          ~f=(m, ((p, modules), co_ctx)) => {
             let (info, p_elab, m) =
               go_pat(
                 ~is_synswitch=false,
                 ~is_of_value=true,
+                ~modules,
                 ~co_ctx,
                 ~ana=scrut.elab_syn_ty,
                 p,
@@ -4197,7 +4249,7 @@ and uexp_to_info_map_core =
       let probe_targets =
         SubexpProbeTargets.union_all(
           [scrut.probe_targets]
-          @ List.map(~f=Info.pat_probe_targets, ps')
+          @ List.map(~f=Info.pat_probe_targets, p_infos)
           @ List.map(~f=Info.exp_probe_targets, es),
         );
       let es_elabs =
@@ -4263,13 +4315,7 @@ and uexp_to_info_map_core =
       /* Make sure types don't escape their scope. The elaborated body
          mentions no alias: a type is written out where it goes into an
          elaborated term (embedded_typ). */
-      let escape = ty =>
-        switch (d.bound) {
-        | Some(decl) =>
-          Typ.leave_scope(~inner=d.ctx_scope, ~outer=ctx, ty)
-          |> Typ.subst(decl.typ, decl.binder)
-        | None => ty
-        };
+      let escape = Typ.leave_scope(~inner=d.ctx_scope, ~outer=ctx);
       add(
         ~elab_term=body_elab,
         ~elab_syn_ty=escape(ty_body),
@@ -4313,6 +4359,7 @@ and uexp_to_info_map_core =
         | Rec(_)
         | Poly(_)
         | ProofOf(_)
+        | Path(_)
         | ProdProjection(_)
         | ProdExtension(_)
         | Sig(_)
@@ -4414,7 +4461,16 @@ and uexp_to_info_map_core =
       let export = (~siblings, inner, ty) =>
         ModuleHelpers.exported_type(~inner, ~outer=ctx, ~siblings, ty);
       let add_item =
-          (~ctx, ~marks=[], ~ty, ~co_ctx, ~scope_co_ctx, item: Mod.t, m) =>
+          (
+            ~ctx,
+            ~marks=[],
+            ~exported_modules=[],
+            ~ty,
+            ~co_ctx,
+            ~scope_co_ctx,
+            item: Mod.t,
+            m,
+          ) =>
         add_info(
           IdTagged.ids(item),
           InfoMod({
@@ -4426,6 +4482,7 @@ and uexp_to_info_map_core =
             ancestors: ancestors_inclusive,
             marks,
             ty,
+            exported_modules,
             co_ctx,
             scope_co_ctx,
           }),
@@ -4604,6 +4661,12 @@ and uexp_to_info_map_core =
           (Option.is_some(b.checked_at) ? reached : [])
           @ List.map(b.at_binder, ~f=fst)
           |> List.map(~f=Mod.label(item));
+        let entries =
+          List.filter_map(exported, ~f=((x, label)) =>
+            Option.map(Ctx.lookup_var(b.ctx_scope, x), ~f=entry =>
+              (label, entry)
+            )
+          );
         /* Only the items after this one see a disputed value as unknown.
            Compare the member types before the definition settled on its
            expectation. A tuple's other bindings keep their own types. */
@@ -4691,6 +4754,7 @@ and uexp_to_info_map_core =
                       VarEntry({
                         ...v,
                         typ,
+                        member_aliases: [],
                         stands_for: None,
                       }),
                     ),
@@ -4709,25 +4773,25 @@ and uexp_to_info_map_core =
         /* A path through a disputed binding has its local meaning in
            the elaboration. A reference back to the public member would
            give it the signature's meaning again. */
+        let undisputed =
+          List.filter(entries, ~f=((label, _)) =>
+            !
+              List.Assoc.mem(
+                changes,
+                Grammar.ValueRoot(label),
+                ~equal=Grammar.equal_member_root,
+              )
+          );
         let with_these =
-          List.fold(exported, ~init=siblings, ~f=(siblings, (x, label)) =>
-            if (List.Assoc.mem(
-                  changes,
-                  Grammar.ValueRoot(label),
-                  ~equal=Grammar.equal_member_root,
-                )) {
-              siblings;
-            } else {
-              Ctx.lookup_var(b.ctx_scope, x)
-              |> Option.value_map(
-                   ~default=siblings, ~f=(entry: Ctx.var_entry) =>
-                   Ctx.TyVarMap.set(
-                     siblings,
-                     ~key=entry.name,
-                     ~data=Grammar.ValueRoot(label),
-                   )
-                 );
-            }
+          List.fold(
+            undisputed,
+            ~init=siblings,
+            ~f=(siblings, (label, entry: Ctx.var_entry)) =>
+            Ctx.TyVarMap.set(
+              siblings,
+              ~key=entry.name,
+              ~data=Grammar.ValueRoot(label),
+            )
           );
         let (c, m) =
           go_rest(
@@ -4754,22 +4818,20 @@ and uexp_to_info_map_core =
             m,
           );
         let members =
-          List.filter_map(exported, ~f=((x, label)) =>
-            Ctx.lookup_var(b.ctx_scope, x)
-            |> Option.map(~f=(entry: Ctx.var_entry) =>
-                 member(
-                   ~label,
-                   entry,
-                   /* A later part of one pattern can use an earlier module
-                      of that same pattern, just as a later item can. */
-                   export(~siblings=with_these, b.ctx_scope, entry.typ),
-                 )
-               )
+          List.map(entries, ~f=((label, entry: Ctx.var_entry)) =>
+            member(
+              ~label,
+              entry,
+              /* A later part of one pattern can use an earlier module
+                 of that same pattern, just as a later item can. */
+              export(~siblings=with_these, b.ctx_scope, entry.typ),
+            )
           );
         let m =
           add_item(
             ~ctx,
             ~marks=f.marks,
+            ~exported_modules=ModuleNames.exported(b.ctx_scope, undisputed),
             /* Show the binding's type as written when it is the type
                assigned here. A signature can give a hole more information
                or supply the recovery type after a mismatch. */
@@ -5432,6 +5494,11 @@ and upat_to_info_map =
       /* Whether ana is only what the value matched is of, which the value took
          from the pattern itself where it could. */
       ~is_of_value: bool=false,
+      ~modules=ModuleNames.empty,
+      /* At a parameter the call casts the argument to the type the
+         pattern gives it. Inside an ascription or a constructor we
+         instead match a value of the type given there. */
+      ~from_call: bool=false,
       /* At the head of C(p), the type to use for constructor lookup. */
       ~ap_head=Unapplied,
       /* Whether ana says more than is known of the value, by what is written
@@ -5581,6 +5648,7 @@ and upat_to_info_map =
         ~ana=ana,
         ~under_ascription=false,
         ~is_of_value=is_of_value,
+        ~from_call=from_call,
         ~ap_head=Unapplied,
         ~cast_variables=cast_variables,
         ~not_a_name=false,
@@ -5598,6 +5666,8 @@ and upat_to_info_map =
       ~ana,
       ~under_ascription,
       ~is_of_value,
+      ~modules,
+      ~from_call,
       ~ap_head,
       ~cast_variables,
       ~at_binder,
@@ -6122,8 +6192,9 @@ and upat_to_info_map =
             Option.to_list(mark),
           );
         };
-      let (ctx_bound, _) =
+      let (ctx_bound, bound) =
         Typ.bind_var(ctx, ~name, ~id=Pat.rep_id(upat), ~typ=ctx_typ, ());
+      let ctx_bound = ModuleNames.at_binder(modules, bound, ctx_bound);
 
       leaf(
         ~elab_term=
@@ -6139,8 +6210,13 @@ and upat_to_info_map =
       );
 
     | Tuple(ps) =>
-      /* As for expressions */
-      let taken = TupleEntry.take_repeated_labels(ps);
+      /* Entry types, coverage and matching follow the value's order.
+         Scope follows the written pattern, even when labels rearrange it. */
+      let taken =
+        TupleEntry.take_repeated_labels(ps)
+        |> List.mapi(~f=(i, entry) =>
+             TupleEntry.map(((label, p)) => (i, label, p), entry)
+           );
       let expected_labels =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana, taken);
       let expected_as_written =
@@ -6159,19 +6235,27 @@ and upat_to_info_map =
         List.map(inferred_ps, ~f=((inferred, p)) =>
           Option.first_some(TupleEntry.known_label_name(p), inferred)
         );
-      /* Each entry's type in the tuple's type and in its syn type */
+      /* Both orders are permutations, including unnamed entries
+         and those whose labels repeat. */
+      let by_index = xs => {
+        let ordered = Array.of_list(xs);
+        List.iter(xs, ~f=((i, _) as x) => ordered[i] = x);
+        Array.to_list(ordered) |> List.map(~f=snd);
+      };
+      let written =
+        List.zip_exn(inferred_ps, modes)
+        |> List.mapi(~f=(matched, ((inferred, entry), mode)) => {
+             let (i, _, _) = TupleEntry.value(entry);
+             (i, (matched, inferred, entry, mode));
+           })
+        |> by_index;
       let ctx_tuple = ctx;
-      let (ctx, tys, cons, m, info_pats, ps_elabs, typ_co_ctxs) =
-        List.fold2_exn(
-          inferred_ps,
-          modes,
-          ~init=(ctx, [], [], m, [], [], []),
-          ~f=(
-               (ctx, tys, cons, m, info_all, elabs, typ_co_ctxs),
-               (inferred_label, entry),
-               ana,
-             ) => {
-            let (taken_label, value) = TupleEntry.value(entry);
+      let ((ctx, m), checked) =
+        List.fold_map(
+          written,
+          ~init=(ctx, m),
+          ~f=((ctx, m), (matched, inferred_label, entry, ana)) => {
+            let (_, taken_label, value) = TupleEntry.value(entry);
             let (info, value_elab, m) =
               go(~ctx, ~ana=TupleEntry.value(ana), value, m);
             let (info, m) =
@@ -6265,24 +6349,26 @@ and upat_to_info_map =
                 m,
               );
             (
-              info.ctx,
-              [entry_tys, ...tys],
-              [constraint_, ...cons],
-              m,
-              [info, ...info_all],
-              [elab, ...elabs],
-              [free, ...typ_co_ctxs],
+              (info.ctx, m),
+              (matched, (entry_tys, constraint_, info, elab, free)),
             );
           },
         );
-      let (tys, cons, info_pats, ps_elabs) = (
-        List.rev(tys),
-        List.rev(cons),
-        List.rev(info_pats),
-        List.rev(ps_elabs),
-      );
+      let (tys, cons, info_pats, ps_elabs, typ_co_ctxs) =
+        List.fold_right(
+          by_index(checked),
+          ~init=([], [], [], [], []),
+          ~f=((ty, c, info, p, free), (tys, cons, infos, ps, co_ctxs)) =>
+          (
+            [ty, ...tys],
+            [c, ...cons],
+            [info, ...infos],
+            [p, ...ps],
+            [free, ...co_ctxs],
+          )
+        );
       add(
-        ~typ_co_ctx=CoCtx.union(List.rev(typ_co_ctxs)),
+        ~typ_co_ctx=CoCtx.union(typ_co_ctxs),
         ~rule_ty=Prod(List.map(~f=fst, tys)) |> Typ.temp,
         ~syn_ty=Prod(List.map(~f=snd, tys)) |> Typ.temp,
         /* The errors on its labels may already say why it does not fit. */
@@ -6306,8 +6392,12 @@ and upat_to_info_map =
           Some(
             LabeledTupleHelpers.derive_label_inference_info(
               ~matched=
-                List.map(inferred_ps, ~f=((_, entry)) =>
-                  Pat.rep_id(snd(TupleEntry.value(entry)))
+                List.map(
+                  inferred_ps,
+                  ~f=((_, entry)) => {
+                    let (_, _, p) = TupleEntry.value(entry);
+                    Pat.rep_id(p);
+                  },
                 ),
               original_labels,
               new_labels,
@@ -6422,7 +6512,8 @@ and upat_to_info_map =
              ~f=ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana),
            )
         |> Option.is_none;
-      let (arg, arg_elab, m) = go(~ctx, ~ana=ty_in, ~cast_variables, arg, m);
+      let (arg, arg_elab, m) =
+        go(~ctx, ~ana=ty_in, ~cast_variables, ~from_call=false, arg, m);
       /* Parentheses and projectors pass through the head's coverage hole,
          even though the mark belongs only to the constructor inside. */
       let constraint_ =
@@ -6472,6 +6563,7 @@ and upat_to_info_map =
           ~ctx,
           ~under_ascription=true,
           ~is_of_value=false,
+          ~from_call=false,
           /* The value is cast here. */
           ~cast_variables=false,
           ~not_a_name,
@@ -6488,7 +6580,11 @@ and upat_to_info_map =
           : (false, m);
       add(
         ~typ_co_ctx=CoCtx.union([ann_info.co_ctx, p.typ_co_ctx]),
-        ~elab_term=Asc(p_elab, embedded_typ(ctx, ann_ty)) |> rewrap,
+        ~elab_term={
+          let p = Asc(p_elab, embedded_typ(ctx, ann_ty)) |> rewrap;
+          from_call || not_a_name
+            ? p : guard_pattern(ctx, ~ana=ann_ty, p, ana);
+        },
         ~rule_ty=ann_ty,
         ~marks=[],
         ~mark_mismatch=!marked_in_type,
@@ -6566,11 +6662,7 @@ and utyp_to_info_map =
     ~ctx,
     ~expects,
     ~ancestors,
-    ImplicitQuantification.resolve_written(
-      ~close=(ctx, ty) => TypeDecl.close(ctx, ty),
-      ctx,
-      utyp,
-    ),
+    ImplicitQuantification.resolve_written(ctx, utyp),
     m,
   )
 /* utyp_to_info_map, and the type the written type stands for, as a type
@@ -6667,6 +6759,7 @@ and record_type =
   | TypeExpected
   | AnyKindExpected
   | ProductExpected
+  | EntryExpected
   | ProjectionExpected
   | ConstructorExpected(_)
   | VariantExpected(_) => find(m)
@@ -6697,6 +6790,7 @@ and resolved_utyp_to_info_map_once =
     | AnyKindExpected => []
     | TypeExpected
     | ProductExpected
+    | EntryExpected
     | ProjectionExpected
     | ConstructorExpected(_)
     | VariantExpected(_) =>
@@ -6714,11 +6808,14 @@ and resolved_utyp_to_info_map_once =
   let judged = (m, ty) =>
     Kinding.erase_kind_errors(~known=known(m), ~forms=seen.forms, ctx, ty);
   let shape = (m, ty) => product(seen, ctx, judged(m, ty)).head;
-  /* At each dot ask what the immediate left denotes. A type member
-     of a module may itself be a tuple type, with ordinary fields. */
-  let carrier = (m, ty) => product(~path=true, seen, ctx, judged(m, ty));
-  /* Show the signature with the names its members give one another.
-     Resolve them only to take an item out of the signature. */
+  /* The receiver is a value only at a single dot. A type
+     member can itself be the receiver of a type projection. */
+  let step = Typ.selection(utyp);
+  let from_module = Option.is_some(step);
+  let path = from_module || TypExpectation.equal(expects, ProjectionExpected);
+  let carrier = (m, ty) => product(~path, seen, ctx, judged(m, ty));
+  /* Preserve siblings in the displayed signature. Read the members
+     on their own only when a projection asks for one. */
   let path_sig = (m, ty) =>
     switch (carrier(m, ty).head.term) {
     | Sig(s) => Some(s)
@@ -6729,58 +6826,23 @@ and resolved_utyp_to_info_map_once =
     Kinding.kind_of_typ(~known=known(m), ~forms=seen.forms, ctx, ty);
   let ids = Typ.info_ids(utyp);
   let (term, rewrap) = Typ.unwrap(utyp);
-  let names_type = name =>
-    switch (Ctx.newest_tvar_or_var(ctx, name)) {
-    | Some(`TVar(_)) => true
-    | Some(`Var(_))
-    | None => false
-    };
-  /* The left of a projection is a module path: one to a module statics
-     knows, or one whose root names no type, so is a module or should be. */
-  let rec root_names_no_type = (t: Typ.t) =>
-    switch (Typ.path_root(t)) {
-    | Some({ name, _ }) => !names_type(name)
-    | None =>
-      switch (Typ.strip_wrappers(t).term) {
-      | ProdProjection(t, _) => root_names_no_type(t)
-      | Unknown(_)
-      | Atom(_)
-      | DrvQuoteTy(_)
-      | Var(_)
-      | List(_)
-      | Arrow(_)
-      | Sum(_)
-      | Prod(_)
-      | Deferral
-      | Label(_)
-      | Parens(_)
-      | Projector(_)
-      | Rec(_)
-      | Poly(_)
-      | TypAbs(_)
-      | TypParamAp(_)
-      | TypTuple(_)
-      | ProofOf(_)
-      | ProdExtension(_)
-      | Sig(_)
-      | TypeMember(_) => false
-      }
-    };
-  let module_path = (m, t: Typ.t) =>
-    switch (carrier(m, t).head.term) {
-    | Sig(_) => true
-    | Prod(_) => false
-    | _ => root_names_no_type(t)
-    };
-  /* In the middle of a path (`M.P.T`) a label names a sub-module; at the end
-     it names a type member. */
-  let path_is_module = TypExpectation.equal(expects, ProjectionExpected);
+  let path_is_module =
+    Option.equal(Grammar.equal_selection, step, Some(ModuleStep));
   let path_member: TypExpectation.module_member =
     path_is_module ? SubModule : TypeMember;
   let path_members = (items: list(Sig.t)): list(Var.t) =>
-    path_is_module
-      ? Typ.sig_module_member_names(ctx, items)
-      : Sig.type_names(Sig.members(items));
+    switch (step) {
+    | Some(ModuleStep) => Typ.sig_module_member_names(ctx, items)
+    | Some(TypeStep) => Sig.type_names(Sig.members(items))
+    | None =>
+      let types = Sig.type_names(Sig.members(items));
+      types
+      @ List.filter(
+          Typ.sig_module_member_names(~allow_unknown=false, ctx, items),
+          ~f=name =>
+          !List.mem(types, name, ~equal=String.equal)
+        );
+    };
   /* On the closed type the node denotes, so that a signature literal in a
      path is read closed. */
   let status_for_node =
@@ -6815,33 +6877,56 @@ and resolved_utyp_to_info_map_once =
         }
       | [mark, ..._] => err(mark)
       };
-    /* Where entries are taken from this type, it is asked what it is, however
-       it is written: `(b=p).b` is the parameter `p`, which has none. An unknown
-       type may have them, or has its error where it is written; but one is also
-       unknown as it has no value yet: `P` in `P.b` after `type P(a) = (b=a)`. */
-    let has_entries = (message: Typ.t => Message.ok_typ) => {
-      let found = shape(m, ty);
-      switch (Typ.tuple_type(found)) {
-      | Entries(_)
-      | MayBeTuple => ok_of_kind(message(found))
-      | NoTuple when path_is_module && Typ.is_sig(found) =>
-        ok_of_kind(message(found))
-      | NoTuple => err(TypWantProduct(found))
-      };
-    };
     switch (expects, ty.term) {
     | (_, Unknown(Hole(Invalid(token)))) => err(BadToken(token))
+    | (ProjectionExpected, Var(name)) =>
+      switch (Ctx.lookup_var_named(ctx, name)) {
+      | None => err(TypFreeTypeVariable(TyVar.written(name)))
+      | Some({ typ, _ }) =>
+        switch (path_sig(m, ty)) {
+        | Some(s) =>
+          ok(
+            Message.ModulePath({
+              path: ty,
+              signature: Sig(s) |> Typ.temp,
+            }),
+          )
+        | None when Typ.is_unknown(Typ.weak_head_normalize(ctx, typ)) =>
+          ok(
+            Message.ModulePath({
+              path: ty,
+              signature: typ,
+            }),
+          )
+        | None =>
+          err(
+            TypWantModule({
+              name: TyVar.written(name),
+              typ,
+            }),
+          )
+        }
+      }
+    | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(ty))
+    | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
+    | (ProjectionExpected, Unknown(_)) => ok(Message.Type(ty))
+    | (ProjectionExpected, ProdProjection(_) | Path(Select(_, TypeStep, _))) =>
+      err(
+        TypWantModule({
+          name: Typ.pretty_print(ty),
+          typ: ty,
+        }),
+      )
     | (
-        TypeExpected | AnyKindExpected | ProductExpected | ProjectionExpected,
-        ProdProjection(pty, l),
+        TypeExpected | AnyKindExpected | ProductExpected | EntryExpected |
+        ProjectionExpected,
+        ProdProjection(pty, l) | Path(Select(pty, _, l)),
       ) =>
       let projection = () =>
         Kinding.projection(
-          ~at=ty.annotation,
           ~forms=seen.forms,
           ctx,
-          judged(m, pty),
-          l,
+          Typ.reproject(ty, judged(m, pty), l),
         );
       let circular = sites => {
         let here = List.mem(sites, Typ.rep_id(utyp), ~equal=Id.equal);
@@ -6853,10 +6938,21 @@ and resolved_utyp_to_info_map_once =
           ? err(TypEntryDependsOnItself(utyp))
           : ok(Message.TypeUnderdetermined(EntryDependsOnItself(utyp)));
       };
-      let whole_path = path_is_module ? path_sig(m, ty) : None;
       /* The projected type, or [missing] when the label names nothing. */
       let projected = (found: option(Typ.t), missing) =>
         switch (found) {
+        | Some(_) when path_is_module =>
+          let signature =
+            path_sig(m, ty)
+            |> Option.value_map(~default=Typ.temp(Unknown(Internal)), ~f=s =>
+                 Sig(s) |> Typ.temp
+               );
+          ok(
+            Message.ModulePath({
+              path: ty,
+              signature,
+            }),
+          );
         | Some(ty') =>
           let (_, _, sites) = projection();
           let message =
@@ -6866,54 +6962,33 @@ and resolved_utyp_to_info_map_once =
             });
           if (!List.is_empty(sites)) {
             circular(sites);
-          } else if (path_is_module
-                     && List.is_empty(
-                          kind_marks_for_expected_type(~expects, typ_kind),
-                        )) {
-            has_entries(_ => message);
           } else {
             ok_of_kind(message);
           };
         | None => ok(Message.TypeUnderdetermined(missing))
         };
-      switch (whole_path, path_sig(m, pty), l.term) {
-      | (Some(s), _, _) =>
-        /* A module path (`M.P`) used as the left of a further projection. */
-        ok(
-          Message.ModulePath({
-            path: ty,
-            signature: Sig(s) |> Typ.temp,
-          }),
-        )
-      | (None, Some(s), Label(l)) =>
+      switch (path_sig(m, pty), l.term) {
+      | (Some(s), Label(l)) =>
         let items = Typ.resolved_items(s);
         let members = Sig.members(items);
-        /* A value of unknown type can be a module. As for an unknown
-           root, its signature is unknown, not missing. */
-        switch (Sig.find_type_def(members, l), Sig.find_value(members, l)) {
-        | (None, Some(signature))
-            when path_is_module && Typ.is_unknown(signature) =>
-          ok(
-            Message.ModulePath({
-              path: ty,
-              signature,
-            }),
-          )
-        | (definition, _) =>
-          projected(
-            definition,
-            Message.ModuleMemberMissing(
-              path_member,
-              {
-                name: l,
-                members: path_members(items),
-              },
-            ),
-          )
-        };
-      | (None, Some(_), _) =>
+        let definition =
+          switch (Typ.signature_selection(step, members, l)) {
+          | TypeStep => Sig.find_type_def(members, l)
+          | ModuleStep => Sig.find_value(members, l)
+          };
+        projected(
+          definition,
+          Message.ModuleMemberMissing(
+            path_member,
+            {
+              name: l,
+              members: path_members(items),
+            },
+          ),
+        );
+      | (Some(_), _) =>
         ok(Message.TypeUnderdetermined(Message.ProdProjectionBadLabel(l)))
-      | (None, None, _) =>
+      | (None, _) =>
         let product = carrier(m, pty);
         switch (Typ.tuple_type(product.head), l.term) {
         | (Entries(tys), Label(l)) =>
@@ -6931,8 +7006,7 @@ and resolved_utyp_to_info_map_once =
                 unnormalized: ty,
                 whnormalized,
               });
-            path_is_module && !Typ.is_module(ctx, whnormalized)
-              ? has_entries(_ => message) : ok_of_kind(message);
+            ok_of_kind(message);
           | (Some(_), [_, ..._]) => circular(sites)
           };
         | (Entries(_), _) =>
@@ -6947,8 +7021,15 @@ and resolved_utyp_to_info_map_once =
           )
         };
       };
+    | (ProjectionExpected, _) =>
+      err(
+        TypWantModule({
+          name: Typ.pretty_print(ty),
+          typ: ty,
+        }),
+      )
     | (
-        TypeExpected | AnyKindExpected | ProductExpected | ProjectionExpected,
+        TypeExpected | AnyKindExpected | ProductExpected | EntryExpected,
         ProdExtension(t1, t2),
       ) =>
       switch (Typ.tuple_type(shape(m, t1)), Typ.tuple_type(shape(m, t2))) {
@@ -6988,7 +7069,7 @@ and resolved_utyp_to_info_map_once =
         )
       }
     | (
-        TypeExpected | AnyKindExpected | ProductExpected | ProjectionExpected,
+        TypeExpected | AnyKindExpected | ProductExpected | EntryExpected,
         TypParamAp(fn, _arg),
       ) =>
       /* `T(a, …)` parses as `TypParamAp(T, TypTuple([a, …]))`;
@@ -7059,92 +7140,16 @@ and resolved_utyp_to_info_map_once =
           by_kind();
         };
       };
-    | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(ty))
-    | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
-    | (ProjectionExpected, _) =>
-      /* A root names the newest binding of its name, type or value, as
-         Typ.path_root reads it: a value bound after a type alias of the
-         same name is the root even when the alias could be projected. */
-      let root =
-        Typ.path_root(ty)
-        |> Option.map(~f=({ name, _ }: Typ.path_root) =>
-             (name, Ctx.newest_tvar_or_var(ctx, name))
-           );
-      switch (path_sig(m, ty), root) {
-      | (Some(s), Some((name, Some(`TVar(_))))) =>
-        /* A signature alias used as the left of a type projection. */
-        ok(Message.TypeAlias(name, Sig(s) |> Typ.temp))
-      | (Some(s), _) =>
-        /* A module used as the left of a type projection. */
-        ok(
-          Message.ModulePath({
-            path: ty,
-            signature: Sig(s) |> Typ.temp,
-          }),
-        )
-      | (None, Some((name, Some(`Var({ typ, _ }))))) =>
-        /* A value variable: a module root only if its type is a
-           signature, or unknown (it may be a module). */
-        switch (Typ.weak_head_normalize(ctx, typ).term) {
-        | Unknown(_) =>
-          ok(
-            Message.ModulePath({
-              path: ty,
-              signature: typ,
-            }),
-          )
-        | Atom(_)
-        | DrvQuoteTy(_)
-        | Var(_)
-        | List(_)
-        | Arrow(_)
-        | Sum(_)
-        | Prod(_)
-        | Deferral
-        | Label(_)
-        | Parens(_)
-        | Projector(_)
-        | Rec(_)
-        | Poly(_)
-        | TypAbs(_)
-        | TypParamAp(_)
-        | TypTuple(_)
-        | ProofOf(_)
-        | ProdProjection(_)
-        | ProdExtension(_)
-        | TypeMember(_)
-        | Sig(_) =>
-          err(
-            TypWantModule({
-              name: TyVar.written(name),
-              typ,
-            }),
-          )
-        }
-      | (None, Some((name, Some(`TVar({ kind: Called(called), _ }))))) =>
-        err(
-          TypVariableCalled({
-            name: TyVar.written(name),
-            called,
-          }),
-        )
-      | (None, Some((name, None))) =>
-        err(TypFreeTypeVariable(TyVar.written(name)))
-      | (None, Some((_, Some(`TVar(_)))) | None) =>
-        has_entries(found =>
-          switch (root) {
-          | Some((name, _)) => Message.TypeAlias(name, found)
-          | None => Message.Type(found)
-          }
-        )
-      };
     | (VariantExpected(Unique, sum_ty), Var(name))
     | (ConstructorExpected(Unique, sum_ty), Var(name)) =>
       ok(Message.Variant(TyVar.written(name), sum_ty))
     | (VariantExpected(Duplicate, _), Var(name))
     | (ConstructorExpected(Duplicate, _), Var(name)) =>
       err(TypDuplicateConstructor(TyVar.written(name)))
-    | (TypeExpected | AnyKindExpected | ProductExpected, Var(name)) =>
+    | (
+        TypeExpected | AnyKindExpected | ProductExpected | EntryExpected,
+        Var(name),
+      ) =>
       switch (Ctx.is_alias(ctx, name)) {
       | false =>
         switch (Ctx.is_abstract(ctx, name)) {
@@ -7167,18 +7172,24 @@ and resolved_utyp_to_info_map_once =
           Message.TypeAlias(name, Typ.weak_head_normalize(ctx, ty)),
         )
       }
-    | (TypeExpected | AnyKindExpected | ProductExpected, Label(_)) =>
+    | (
+        TypeExpected | AnyKindExpected | ProductExpected | EntryExpected,
+        Label(_),
+      ) =>
       ok(Message.Type(ty))
     | (ConstructorExpected(_), _)
     | (VariantExpected(_), _) => err(TypWantConstructorFoundType(ty))
-    | (TypeExpected | AnyKindExpected | ProductExpected, TypTuple(_)) =>
+    | (
+        TypeExpected | AnyKindExpected | ProductExpected | EntryExpected,
+        TypTuple(_),
+      ) =>
       /* `TypTuple` is the multi-arg bundle inside a `TypParamAp` —
          not a stand-alone type. Elements are checked at the
          enclosing `TypParamAp` site. */
       ok(Message.Default)
     /* Where a type is expected, a form with no rule of its own above is judged
        by its kind alone. */
-    | (TypeExpected | AnyKindExpected | ProductExpected, _) =>
+    | (TypeExpected | AnyKindExpected | ProductExpected | EntryExpected, _) =>
       ok_of_kind(
         switch (typ_kind) {
         | Arrow(_) => Message.TypeFunction(ty, typ_kind)
@@ -7189,24 +7200,36 @@ and resolved_utyp_to_info_map_once =
     };
   };
   /* The status of a type that entries are taken from, given the one it has as
-     any type. It is asked what it is, however it is written: `(b=p).b` is the
+     any type. It is asked what it is, however it is written: `(b=p)..b` is the
      parameter `p`, which has none. An unknown type may have them, if it is a
      hole or has its error where it is written, as `A` has in its definition
-     `type A = A.b` (type_decl_to_info_map). */
+     `type A = A..b` (type_decl_to_info_map). */
   let status_with_entries =
-      (status: (list(Mark.t), option(Message.ok_typ)), ty: Typ.t, m)
+      (
+        ~expects: TypExpectation.t,
+        status: (list(Mark.t), option(Message.ok_typ)),
+        ty: Typ.t,
+        m,
+      )
       : (list(Mark.t), option(Message.ok_typ)) => {
     switch (status) {
     | ([_, ..._], _) => status
     | ([], message) =>
       let found = shape(m, ty);
       switch (Typ.tuple_type(found)) {
+      | NoTuple
+          when
+            TypExpectation.equal(expects, EntryExpected) && Typ.is_sig(found) => status
       | NoTuple => ([TypWantProduct(found)], None)
       | Entries(_)
       | MayBeTuple =>
         switch (ty.term) {
         /* Keep the alias name or say which entry it is. */
-        | Var(_) when path_is_module => ([], message)
+        | Var(_) when TypExpectation.equal(expects, EntryExpected) => (
+            [],
+            message,
+          )
+        | Path(_)
         | ProdProjection(_)
         | ProdExtension(_) => ([], message)
         /* Whatever else it is, what it is shown as is the type with entries. */
@@ -7237,11 +7260,9 @@ and resolved_utyp_to_info_map_once =
           _,
         ) =>
         Cls.Typ(Constructor)
-      /* A path's root that names no type: a module, or a value or name
-         that should be one. */
-      | (ProjectionExpected, Var, Var(name)) when !names_type(name) =>
-        Cls.Typ(ModuleRef)
-      | (_, ProdProjection, ProdProjection(pty, _)) when module_path(m, pty) =>
+      | (ProjectionExpected, Var, _) => Cls.Typ(ModuleRef)
+      | (_, ProdProjection, ProdProjection(pty, _))
+          when Typ.is_sig(carrier(m, pty).head) =>
         Cls.Typ(ModuleProjection)
       | (_, cls, _) => Cls.Typ(cls)
       };
@@ -7276,9 +7297,8 @@ and resolved_utyp_to_info_map_once =
       |> (
         status =>
           switch (expects) {
-          | ProductExpected => status_with_entries(status, ty, m)
-          | ProjectionExpected when !module_path(m, ty) =>
-            status_with_entries(status, ty, m)
+          | ProductExpected
+          | EntryExpected => status_with_entries(~expects, status, ty, m)
           | _ => status
           }
       );
@@ -7352,6 +7372,7 @@ and resolved_utyp_to_info_map_once =
         ~message=inner.message,
         m,
       );
+    | EntryExpected
     | ProjectionExpected =>
       /* What is wrong with the left of a path is said once, on what is
          wrapped. A wrapper around a broken type is itself a parse failure. */
@@ -7433,6 +7454,7 @@ and resolved_utyp_to_info_map_once =
       | TypeExpected
       | AnyKindExpected
       | ProductExpected
+      | EntryExpected
       | ConstructorExpected(_)
       | VariantExpected(_) => CoCtx.empty
       };
@@ -7537,65 +7559,91 @@ and resolved_utyp_to_info_map_once =
       ~ty=Prod(TupleEntry.close_types_as(ts, entries)) |> rewrap,
       m,
     );
+  | Path(Literal(_) | Instantiate(_) | Narrow(_)) =>
+    add(~co_ctx=CoCtx.empty, ~ty=utyp, m)
+  | Path(Select(t, _, label))
   | ProdProjection(t, label) =>
-    let (t, m) = go(~expects=ProjectionExpected, t, m);
+    /* A single dot fixes the namespace. If there is only a type,
+       read it for the diagnostic without silently selecting from it. */
+    let (receiver, wrong_dot, t) =
+      switch (term) {
+      | ProdProjection(_) => (EntryExpected, false, t)
+      | _ =>
+        switch (Typ.strip_wrappers(t).term) {
+        | Path(_)
+        | Unknown(_)
+        | TypeMember(_) => (ProjectionExpected, false, t)
+        | Var(x) when Option.is_some(Ctx.lookup_var_named(ctx, x)) => (
+            ProjectionExpected,
+            false,
+            t,
+          )
+        | Var(x) =>
+          switch (Ctx.lookup_tvar_as_written(ctx, TyVar.written(x))) {
+          | None => (ProjectionExpected, false, t)
+          | Some(_) => (TypeExpected, true, Typ.resolve_vars(ctx, t))
+          }
+        | _ => (TypeExpected, true, t)
+        }
+      };
+    let (t, m) = go(~expects=receiver, t, m);
     /* What the label may name, for completion, whether it names a member of a
        module, and what is wrong with it. */
     let (dot_labels, is_member, marks: list(Mark.t)) =
-      switch (path_sig(m, t.ty)) {
-      | Some(s) =>
-        let items = Typ.resolved_items(s);
-        let members = path_members(items);
-        /* A path can continue through a module or a type alias, but
-           its last name must be a type. */
-        let holes = Sig.holes(items);
-        let may_name = holes.types || path_is_module && holes.values;
-        let marks =
-          switch (label.term) {
-          | Label(name)
-              when
-                !may_name
-                && !List.mem(members, name, ~equal=String.equal)
-                /* The completion list contains only members through which
-                   a path can continue. A type with no entries still exists.
-                   Its projection reports the carrier or kind error. */
-                && Option.is_none(
-                     Sig.find_type_def(Sig.members(items), name),
-                   ) => [
-              Mark.ModuleTypeMemberNotFound(
-                path_member,
-                {
-                  name,
-                  members,
-                },
-              ),
-            ]
-          | Label(_)
-          | ExplicitNonlabel
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => []
-          };
-        (members, true, marks);
-      | None =>
-        let product = carrier(m, t.ty);
-        switch (Typ.tuple_type(product.head)) {
-        /* The root of an unknown module says what is wrong, if anything. */
-        | MayBeTuple
-        | NoTuple => ([], root_names_no_type(t.ty), [])
-        | Entries(ts) =>
-          let labels = product.labels;
-          switch (label.term) {
-          | Label(name) when Option.is_none(Typ.project_type(ts, name)) => (
-              labels,
-              false,
-              [InvalidLabel(name, labels)],
-            )
-          | Label(_)
-          | ExplicitNonlabel
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => (labels, false, [])
+      if (wrong_dot) {
+        ([], false, []);
+      } else {
+        switch (path_sig(m, t.ty)) {
+        | Some(s) =>
+          let items = Typ.resolved_items(s);
+          let members = path_members(items);
+          let holes = Sig.holes(items);
+          let may_name =
+            switch (step) {
+            | Some(TypeStep) => holes.types
+            | Some(ModuleStep) => holes.values
+            | None => holes.types || holes.values
+            };
+          let marks =
+            switch (label.term) {
+            | Label(name)
+                when
+                  !may_name && !List.mem(members, name, ~equal=String.equal) => [
+                Mark.ModuleTypeMemberNotFound(
+                  path_member,
+                  {
+                    name,
+                    members,
+                  },
+                ),
+              ]
+            | Label(_)
+            | ExplicitNonlabel
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => []
+            };
+          (members, true, marks);
+        | None =>
+          let product = carrier(m, t.ty);
+          switch (Typ.tuple_type(product.head)) {
+          /* The root of an unknown module says what is wrong, if anything. */
+          | MayBeTuple
+          | NoTuple => ([], from_module, [])
+          | Entries(ts) =>
+            let labels = product.labels;
+            switch (label.term) {
+            | Label(name) when Option.is_none(Typ.project_type(ts, name)) => (
+                labels,
+                false,
+                [InvalidLabel(name, labels)],
+              )
+            | Label(_)
+            | ExplicitNonlabel
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => (labels, false, [])
+            };
           };
         };
       };
@@ -7603,6 +7651,7 @@ and resolved_utyp_to_info_map_once =
       switch (expects) {
       | TypeExpected
       | ProductExpected
+      | EntryExpected
       | ProjectionExpected =>
         !is_member
           ? Lazy.force(carrier(m, t.ty).to_apply)
@@ -7610,7 +7659,7 @@ and resolved_utyp_to_info_map_once =
               switch (
                 Kinding.kind_of_typ(
                   ctx,
-                  ProdProjection(t.ty, Label.temp(Label(name))) |> Typ.temp,
+                  Typ.reproject(utyp, t.ty, Label.temp(Label(name))),
                 )
               ) {
               | Arrow(_) => true
@@ -7646,11 +7695,18 @@ and resolved_utyp_to_info_map_once =
         label,
         m,
       );
-    add(
-      ~co_ctx=CoCtx.union([t.co_ctx, label_co_ctx]),
-      ~ty=ProdProjection(t.ty, label) |> rewrap,
-      m,
-    );
+    let co_ctx = CoCtx.union([t.co_ctx, label_co_ctx]);
+    if (wrong_dot) {
+      add_with_status(
+        ~co_ctx,
+        ~ty=Unknown(Internal) |> rewrap,
+        ~marks=[TypDotOnType(t.ty, label)],
+        ~message=None,
+        m,
+      );
+    } else {
+      add(~co_ctx, ~ty=Typ.reproject(utyp, t.ty, label), m);
+    };
   | ProdExtension(t1, t2) =>
     let (t1, m) = go(~expects=ProductExpected, t1, m);
     let (t2, m) = go(~expects=ProductExpected, t2, m);
@@ -8254,6 +8310,7 @@ and mod_to_info_map =
         ancestors,
         marks: [],
         ty: None,
+        exported_modules: [],
         co_ctx: CoCtx.empty,
         scope_co_ctx: CoCtx.empty,
       }),
@@ -8373,8 +8430,7 @@ and type_decl_to_info_map =
       |> Option.value_map(~default=[], ~f=((_, _, params)) => params);
     let ctx_def =
       List.fold_left(params, ~init=ctx, ~f=(ctx, param) =>
-        Typ.bind_tpat_abstract(~site=false, ~skip_base=true, ctx, param)
-        |> fst
+        Typ.bind_tpat_abstract(~site=true, ~skip_base=true, ctx, param) |> fst
       );
     let (def_info, m) =
       utyp_to_info_map(
@@ -8430,6 +8486,7 @@ and sig_to_info_map =
     | MultiHole([_]) when Option.is_none(s_term.annotation.lexeme) => []
     | MultiHole(_) => [IsMulti]
     | EmptyHole
+    | SigHole(_)
     | SigLet(_)
     | SigType(_, _)
     | SigModule(_) => []
@@ -8449,6 +8506,7 @@ and sig_to_info_map =
   let ancestors = [IdTagged.rep_id(s_term), ...ancestors];
   switch (s_term.term) {
   | Invalid(_) => (CoCtx.empty, Sig(s_term), add_sig_info(m))
+  | SigHole(_)
   | EmptyHole => (CoCtx.empty, Sig(s_term), add_sig_info(m))
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =
@@ -8720,6 +8778,8 @@ let upat_to_info_map =
     ~only_type=false,
     ~under_ascription=false,
     ~is_of_value=false,
+    ~modules=ModuleNames.empty,
+    ~from_call=false,
     ~ap_head=Unapplied,
     ~cast_variables=false,
     ~at_binder=[],
@@ -8748,7 +8808,17 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
   /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
      Ensure they all resolve to the same info entry for cursor features. */
   let m_ref = ref(m);
+  let may_quote = ref(Typ.has_proof(ana));
   Exp.each_tag(
+    ~on_typ=
+      ty =>
+        switch (Typ.term_of(ty)) {
+        | ProofOf(_) => may_quote := true
+        /* A whole item hole closes over the values a filling can quote. */
+        | Sig(Open(items)) when List.exists(items, ~f=Sig.is_hole) =>
+          may_quote := true
+        | _ => ()
+        },
     ({ ids, _ }) =>
       switch (ids) {
       | []
@@ -8761,6 +8831,25 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
       },
     e,
   );
+  let binding = (id, x) => {
+    open OptUtil.Syntax;
+    let* info = Map.lookup_exp(id, m_ref^);
+    let+ v = Ctx.lookup_var(info.ctx, x);
+    v.id;
+  };
+  let (changed, elab) =
+    may_quote^ ? Exp.protect_quoted(~binding, elab) : ([], elab);
+  if (!List.is_empty(changed)) {
+    /* As in in_program, the incremental evaluator must see what the
+       program now has at each of its ids, including the new names. */
+    let co_ctx = CoCtx.of_bindings(changed);
+    let record = (continue, e) => {
+      let result = continue(e);
+      m_ref := record_program(~co_ctx, Exp.value_path(e), m_ref^);
+      result;
+    };
+    ignore(Exp.map_term(~f_exp=record, ~f_typ=(_, ty) => ty, elab));
+  };
   (m_ref^, elab);
 };
 

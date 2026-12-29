@@ -45,7 +45,7 @@ let typ_constructors = {
       "ParenTyp SumTyp UnknownType UnknownType(Internal) "
       ++ "UnknownType(EmptyHole) TupleType ArrayType ArrowType TypVar "
       ++ "InvalidTyp PolyType TypAbsType TypParamAp TypTuple RecType LabelType TupLabelType IndicationTyp "
-      ++ "ProdProjection ProdExtension Sig Variant BadEntry InvalidTPat "
+      ++ "ModuleProjection ProdProjection ProdExtension Sig Variant BadEntry InvalidTPat "
       ++ "VarTPat ParamTPat TupleTPat ParenTPat SigItemLet SigItemType SigItemModule ParenPat AscPat AtomPat VarPat "
       ++ "ConstructorPat TuplePat ConsPat ListPat ApPat InvalidPat "
       ++ "TupLabelPat LabelPat IndicationPat InvalidMPat VarMPat AscMPat",
@@ -462,7 +462,10 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
       | Constructor => assert(false) // Excluded because there is no Typ constructor
       | Deferral => deferral()
       | ModuleRef => var("M")
-      | ModuleProjection => prod_projection(var("M"), Label.label("T"))
+      | ModuleProjection => {
+          term: Path(Select(var("M"), TypeStep, Label.label("T"))),
+          annotation: (),
+        }
       | ModuleMember => label("T")
       | Projector =>
         projector(

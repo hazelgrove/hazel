@@ -102,6 +102,7 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
         | Rec(_)
         | Poly(_)
         | ProofOf(_)
+        | Path(_)
         | ProdProjection(_)
         | ProdExtension(_)
         | TypeMember(_)

@@ -4,8 +4,8 @@ open Example;
 let tuple_example: example = {
   sub_id: DotTyp,
   term: mk_example({|type P = (x = Int, y = Bool) in
-let a : P.x = 1 in a|}),
-  message: "The type P.x is the type of P's element labeled x, which is Int.",
+let a : P..x = 1 in a|}),
+  message: "The type P..x is the type of P's element labeled x, which is Int.",
 };
 
 let module_example: example = {
@@ -18,10 +18,10 @@ let x : M.T = 1 in x|}),
 let dot: group =
   singleton({
     id: DotTyp,
-    syntactic_form: [typ("P"), dot_typ(), typ("x")],
+    syntactic_form: [typ("P"), mk_monotile(DoubleDot, Typ), typ("x")],
     colorings: [],
     expandable_id: None,
-    explanation: "Projects the type of a labeled element out of a labeled tuple type: the left side names the tuple type and the right side one of its labels.",
+    explanation: "Two dots select from a type. In a labeled tuple type, P..x gives the type of the field x. In a signature, S..T gives the definition of its type member T.",
     examples: [tuple_example],
   });
 
@@ -31,6 +31,6 @@ let module_dot: group =
     syntactic_form: [typ("M"), dot_typ(), typ("T")],
     colorings: [],
     expandable_id: None,
-    explanation: "Names a member of a module in a type. The left side is a path to the module: its name, a sub-module such as `M.P`, or a signature alias. The right side names one of its type members, or, in the middle of a longer path such as `M.P.T`, a sub-module.",
+    explanation: "A single dot selects a member of a module. In M.P.T, P names a submodule of M and T names a type defined by P. Use two dots to select from a type.",
     examples: [module_example],
   });

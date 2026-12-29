@@ -6,8 +6,14 @@
    signature of a module for those of its members it declares, and so does
    what computes one: a call, an `if`, a `case`, an element of a list. */
 
-/* [scope], where [pat] is bound to [def], with what each variable of [pat]
-   stands for. Each comes with the infos of its parts, which say which entry of a
+type bindings = Ctx.TyVarMap.t((option(Typ.t), Ctx.module_aliases));
+
+let empty: bindings;
+/* Only attach a path at the point where the pattern binds that name. */
+let at_binder: (bindings, TyVar.t, Ctx.t) => Ctx.t;
+
+/* What each variable of [pat] stands for in [scope], where [pat] is
+   bound to [def]. Each comes with the infos of its parts, which say which entry of a
    tuple statics matched with which. [def] was analyzed in [ctx], and [pat]
    against the type of [def]. The first name for a module that is gone
    (`let (b, c) = (module A = e in (A, A))`) is that of a module of its own, the
@@ -22,4 +28,9 @@ let note:
     (Pat.t, StaticsBase.Map.t),
     (Exp.t, StaticsBase.Map.t)
   ) =>
-  Ctx.t;
+  bindings;
+
+/* The identities exported under each module label, before leaving the body. */
+let exported:
+  (Ctx.t, list((string, Ctx.var_entry))) =>
+  list((string, Typ.t, Ctx.module_aliases));

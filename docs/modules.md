@@ -78,8 +78,10 @@ A module that is checked against a signature has the members that the signature
 declares:
 
 - Each value has the declared type, and each type member the declared definition.
-  An error in a member is shown at its definition. The type of a member that
-  differs is unknown to the members after it, so none is marked for the same error.
+  An error in a member is shown at its definition. Later members see the part
+  that disagrees as unknown. If two definitions take different numbers of
+  type arguments, Hazel still checks applications inside the module against
+  the number of arguments in the local definition.
 - A missing member is an error at the module.
 - A hole that could still be a member, `?` or `let ? = 1`, stands in for the
   missing ones, so they are not reported.
@@ -151,13 +153,23 @@ no member is dropped unseen: the error says to write the signature at the module
 ```
 module M = { module P = { type S = Int } } in let x : M.P.S = 5 in x
 fun (c : { type T = Int; let start : T }) -> (c.start : c.T)
-type S = { type T = Int } in let x : S.T = 1 in x
+type S = { type T = Int } in let x : S..T = 1 in x
 ```
 
-A type and a value of one name do not hide each other. A path starts at the later
-of the two that has members, which is decided where the names are bound and not
-again where the type is shown. After its first name a path takes the module of a
-name, and the type if there is none.
+In a type, `.` takes a member of a module. `..` takes an entry of a type.
+For example, `alice.age` is a value and `Person..age` is its type.
+Use `m.T` for the type member of a module `m` with signature `S`. If `S` gives
+a concrete definition for `T`, `S..T` also gives that definition. A module
+member in a signature has its signature as its type, so `S..P..T` reads the
+definition in the signature of `P`.
+
+A module and a type can have the same name. Each dot decides which to take,
+even if their order changes. Here `M.T` is the tuple type and `M.T.a` is `Bool`.
+
+```
+module M = { type T = (a = Int); module T = { type a = Bool } } in
+let x : M.T..a = 1 in let y : M.T.a = true in (x, y)
+```
 
 A member's type is shown by the path: after
 `module M = { type T = Bool; let x : T = true }`, `M.x` has type `M.T`. Where the

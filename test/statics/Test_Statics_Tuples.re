@@ -814,7 +814,7 @@ module OpenEntries = {
     ),
     typed(
       "A field type may be behind a label hole",
-      "? : (?=Int).a",
+      "? : (?=Int)..a",
       unknown(Internal),
     ),
     typed(
@@ -1064,12 +1064,12 @@ module ProductProjection = {
   let tests = [
     fully_consistent_typecheck(
       "Consistent Type-level product projection",
-      {|type T = (a=Int, String) in 1 : T.a |},
+      {|type T = (a=Int, String) in 1 : T..a |},
       Some(int()),
     ),
     test_case("Inconsistent Type-level product projection", `Quick, () => {
       annotated_tree_test(
-        {|type T = (a=Int, String) in "" : T.a |},
+        {|type T = (a=Int, String) in "" : T..a |},
         int(),
         FIError.(
           Exp.(
@@ -1108,7 +1108,7 @@ module ProductProjection = {
     test_case("Missing label projection", `Quick, () => {
       FIError.(
         annotated_tree_test(
-          {|type T = (a=Int, String) in 1 : T.b |},
+          {|type T = (a=Int, String) in 1 : T..b |},
           unknown(Internal),
           FIError.Exp.(
             ty_alias(
@@ -1218,8 +1218,8 @@ let tests = (
           "(a=1)._",
           "[(a=1)]._",
           "[?]._",
-          {|let x : (a=Int)._ = "wrong" in x|},
-          "let x : ?._ = 1 in x",
+          {|let x : (a=Int).._ = "wrong" in x|},
+          "let x : ?.._ = 1 in x",
         ],
         ~f=program =>
         check(

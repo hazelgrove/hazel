@@ -664,13 +664,12 @@ let tests = [
         `Quick,
         () => {
           let tree = "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in ";
-          /* Shadowed where the payload is used: tagged, as any such type. */
+          /* A hidden recursive alias can spell itself out with a local
+             binder. The text has to read back as the original type. */
           reports(
             tree
             ++ "fun (t : Tree(Int)) -> type Tree(a) = + Bud(a) in case t | Node(l, _, _) => (l : Bool) | _ => true end",
-            "Expecting type Bool but got inconsistent type Tree"
-            ++ tag
-            ++ "(Int)$",
+            "Expecting type Bool but got inconsistent type (rec Tree -> abs a -> (\\+ Leaf \\+ Node(Tree(a), a, Tree(a))))(Int)$",
           );
           /* Out of its scope: the type itself. */
           reports(
@@ -688,9 +687,7 @@ let tests = [
           reports(
             tree
             ++ "let t : M.Tree(Int) = Leaf in module M = { type Tree(a) = Int } in (t : Bool)",
-            "Expecting type Bool but got inconsistent type M"
-            ++ tag
-            ++ ".Tree(Int)$",
+            "Expecting type Bool but got inconsistent type (rec Tree -> abs a -> (\\+ Leaf \\+ Node(Tree(a), a)))(Int)$",
           );
         },
       ),
@@ -1193,16 +1190,16 @@ let tests = [
         `Quick,
         () => {
           reports(
-            "type M = { type T = Int } in let x : M.T = 1 in module M = { type T = Bool } in let y : M.T = x in y",
-            "Expecting type M\\.T but got inconsistent type Int",
+            "type M = { type T = Int } in let x : M..T = 1 in module M = { type T = Bool } in let y : M.T = x in y",
+            "Expecting type M\\.T but got inconsistent type M\\.\\.T",
           );
           check_has(
             "module M = { type T = Int; let x : T = 1 } in type M = Int in let y : Bool = M.x in y",
             "Expecting type Bool but got inconsistent type M.T",
           );
           check_has(
-            "type m = { type T = Int } in let v : m.T = 1 in let bad : Int = { type R = (a=Int); let m : R = (a=1); let y = v } in bad",
-            "{ type R = (a=Int); let m:R; let y:m.T }",
+            "type m = { type T = Int } in let v : m..T = 1 in let bad : Int = { type R = (a=Int); let m : R = (a=1); let y = v } in bad",
+            "{ type R = (a=Int); let m:R; let y:m..T }",
           );
         },
       ),

@@ -20,18 +20,24 @@
    or sealed further in), so nothing outside the closure reaches it. Sealed
    is sealed: nesting needs no levels.
 
+ A written module path inside a type (`m.T`) has a value name `m` as its
+ root: an enclosing binder binds it, and a renaming (`m ↦ m'`) renames it,
+ while a non-variable substitution leaves the root name alone.
+
  A constructor's name, and a builtin's, is open, but no substitution
  replaces it: each prints as its bare name, so a binder of that name
  (`module A`, `fun abs`) captures it once the term is read back by name.
 
  Substituting an environment into a term (Substitution.in_exp) replaces the
- term's open variables, and sealed names pass through. An entry `x ↦ x`
- replaces nothing. A closure is expanded with its own environment, and a
- fixpoint carrying one is unrolled under it. Then:
+ term's open variables, renames path roots mapped to variables, and sealed
+ names pass through. An entry `x ↦ x` replaces nothing. A closure is
+ expanded with its own environment, and a fixpoint carrying one is unrolled
+ under it. Then:
 
  - No name appears or disappears. The names free in the result, which has
    no closures, are the term's open names less those replaced, the names
-   free in the values inserted, and the term's sealed names.
+   free in the values inserted, its path roots (renamed where mapped to a
+   variable), and the term's sealed names.
  - A binder is renamed only if its name is sealed beneath it or free in a
    value inserted beneath it: expanding closures and inserting values puts
    those names under the binder as plain syntax. The new name avoids every
@@ -44,32 +50,39 @@
  value was already substituted into them.
 
  `exp` sorts a term's free names: `vars` are its open variables (including
- quoted names in `DrvQuote`), `fixed` its open names no substitution replaces
- (constructors and builtins), `sealed` its sealed names. */
+ quoted names in `DrvQuote`), `roots` its open module-path roots in types,
+ `fixed` its open names no substitution replaces (constructors and builtins),
+ `sealed` its sealed names. */
 
 module Names = Stdlib.Set.Make(String);
 
 type t = {
   vars: Names.t,
+  roots: Names.t,
   fixed: Names.t,
   sealed: Names.t,
 };
 
 let empty = {
   vars: Names.empty,
+  roots: Names.empty,
   fixed: Names.empty,
   sealed: Names.empty,
 };
 
 let union = (a: t, b: t): t => {
   vars: Names.union(a.vars, b.vars),
+  roots: Names.union(a.roots, b.roots),
   fixed: Names.union(a.fixed, b.fixed),
   sealed: Names.union(a.sealed, b.sealed),
 };
 
-/* Every name free in the term, of either kind. */
+/* Every name free in the term, of any kind. */
 let all = (names: t): Names.t =>
-  Names.union(names.vars, Names.union(names.fixed, names.sealed));
+  Names.union(
+    names.vars,
+    Names.union(names.roots, Names.union(names.fixed, names.sealed)),
+  );
 
 /* The value `env` puts in place of `x`, if it replaces `x`: any value but `x`
    itself does, whatever its form. */
@@ -89,13 +102,13 @@ module Memo =
   });
 
 let remove_vars = (bound: list(Var.t), names: t): t => {
-  ...names,
-  vars:
-    List.fold(
-      ~f=(vars, x) => Names.remove(x, vars),
-      ~init=names.vars,
-      bound,
-    ),
+  let drop = set =>
+    List.fold(~f=(acc, x) => Names.remove(x, acc), ~init=set, bound);
+  {
+    ...names,
+    vars: drop(names.vars),
+    roots: drop(names.roots),
+  };
 };
 
 let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t =>
@@ -110,6 +123,11 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t =>
     let add = names => parts := [names, ...parts^];
     let _ =
       Exp.map_term(
+        ~f_typ=
+          (_cont, t) => {
+            add(in_typ(~memo?, t));
+            t;
+          },
         ~f_rul=
           (_cont, r) => {
             add(in_rul(~memo?, r));
@@ -151,18 +169,12 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t =>
               add(in_mpat(~memo?, mp));
               add(exp(~memo?, def));
               add(
-                remove_vars(
-                  Option.to_list(MPat.name(mp)),
-                  exp(~memo?, body),
-                ),
+                remove_vars(Option.to_list(MPat.name(mp)), exp(~memo?, body)),
               );
               e;
             | Match(scrut, rules) =>
               add(exp(~memo?, scrut));
-              List.iter(
-                ~f=((p, body)) => add(under(~memo?, p, body)),
-                rules,
-              );
+              List.iter(~f=((p, body)) => add(under(~memo?, p, body)), rules);
               e;
             | Module(items) =>
               let (names, _) = mod_items_suffixes(~memo?, items);
@@ -182,8 +194,8 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t =>
             | LabelLit(_)
             | LivelitName(_) => e
             /* a hole's pieces are substituted into, as any operands are
-               (`x !!! 1`); types with no expressions are skipped by
-               TermBase.Typ.map_term without walking them. */
+               (`x !!! 1`); types with no expressions or module paths are
+               skipped by Typ.map_values without walking them. */
             | MultiHole(_)
             | DynamicErrorHole(_)
             | ListLit(_)
@@ -217,6 +229,7 @@ let rec exp = (~memo: option(Memo.t(t))=?, e: Exp.t): t =>
         ~f=union,
         ~init={
           vars: Names.of_list(vars^),
+          roots: Names.empty,
           fixed: Names.of_list(fixed^),
           sealed: Names.empty,
         },
@@ -242,6 +255,11 @@ and in_rul = (~memo: option(Memo.t(t))=?, r: Rul.t): t => {
           | Invalid(_) => r
           | MultiHole(_) => cont(r)
           },
+      ~f_typ=
+        (_, t) => {
+          found := union(found^, in_typ(~memo?, t));
+          t;
+        },
       ~f_exp=
         (_, e) => {
           found := union(found^, exp(~memo?, e));
@@ -252,29 +270,41 @@ and in_rul = (~memo: option(Memo.t(t))=?, r: Rul.t): t => {
   found^;
 }
 
-/* The names in a type's expressions. TermBase.Typ.map_term skips types
-   that hold no expressions without walking them. */
+/* The names in a type's expressions and module-path roots. Typ.map_values
+   skips types that hold neither without walking them. */
 and in_typ = (~memo: option(Memo.t(t))=?, t: Typ.t): t => {
   let found = ref(empty);
   let _ =
-    Typ.map_term(
-      ~f_rul=
-        (_, r) => {
-          found := union(found^, in_rul(~memo?, r));
-          r;
+    Typ.map_values(
+      ~bind=(bound, x) => [x, ...bound],
+      ~root=
+        (bound, x) => {
+          if (!List.mem(bound, x, ~equal=String.equal)) {
+            found :=
+              union(
+                found^,
+                {
+                  ...empty,
+                  roots: Names.singleton(x),
+                },
+              );
+          };
+          x;
         },
-      ~f_exp=
-        (_, e) => {
-          found := union(found^, exp(~memo?, e));
+      ~expression=
+        (bound, e) => {
+          found := union(found^, remove_vars(bound, exp(~memo?, e)));
           e;
         },
+      [],
       t,
     );
   found^;
 }
 
-/* The names in expressions carried by a pattern (its ascriptions' `proof_of`,
-   its hole pieces, and its labels' holes), which its own binders don't bind. */
+/* The names in expressions and types carried by a pattern (its ascriptions'
+   `proof_of` and module paths, its hole pieces, and its labels' holes), which
+   its own binders don't bind. */
 and in_pat = (~memo: option(Memo.t(t))=?, p: Pat.t): t => {
   let found = ref(empty);
   let _ =
@@ -283,6 +313,11 @@ and in_pat = (~memo: option(Memo.t(t))=?, p: Pat.t): t => {
         (_, r) => {
           found := union(found^, in_rul(~memo?, r));
           r;
+        },
+      ~f_typ=
+        (_, t) => {
+          found := union(found^, in_typ(~memo?, t));
+          t;
         },
       ~f_exp=
         (_, e) => {
@@ -303,6 +338,11 @@ and in_mpat = (~memo: option(Memo.t(t))=?, mp: MPat.t): t => {
           found := union(found^, in_rul(~memo?, r));
           r;
         },
+      ~f_typ=
+        (_, t) => {
+          found := union(found^, in_typ(~memo?, t));
+          t;
+        },
       ~f_exp=
         (_, e) => {
           found := union(found^, exp(~memo?, e));
@@ -314,10 +354,7 @@ and in_mpat = (~memo: option(Memo.t(t))=?, mp: MPat.t): t => {
 }
 
 and under = (~memo: option(Memo.t(t))=?, p: Pat.t, body: Exp.t): t =>
-  union(
-    in_pat(~memo?, p),
-    remove_vars(Pat.bound_vars(p), exp(~memo?, body)),
-  )
+  union(in_pat(~memo?, p), remove_vars(Pat.bound_vars(p), exp(~memo?, body)))
 
 and mod_items_suffixes =
     (~memo: option(Memo.t(t))=?, items: list(Mod.t)): (t, list(t)) => {
@@ -337,6 +374,11 @@ and mod_items_suffixes =
             (_, r) => {
               found := union(found^, in_rul(~memo?, r));
               r;
+            },
+          ~f_typ=
+            (_, t) => {
+              found := union(found^, in_typ(~memo?, t));
+              t;
             },
           ~f_exp=
             (_, e) => {
@@ -363,31 +405,40 @@ and mod_items_suffixes =
     };
   /* Single right-to-left pass: computes both the total free names of `items`
      and the free names of the suffix strictly after each item. */
-  List.fold_right(
-    items,
-    ~init=(empty, []),
-    ~f=(item, (after, suffixes)) => {
-      let item = SugaredLet.desugar_item(item);
-      let here = item_exps(item);
-      let total = union(here, remove_vars(bound_by(item), after));
-      (total, [after, ...suffixes]);
-    },
-  );
+  List.fold_right(items, ~init=(empty, []), ~f=(item, (after, suffixes)) => {
+    let item = SugaredLet.desugar_item(item);
+    let here = item_exps(item);
+    let total = union(here, remove_vars(bound_by(item), after));
+    (total, [after, ...suffixes]);
+  });
 }
 
 /* The names of a closure with environment `env` around a body with names
    `inner`: everything free inside is sealed outside. */
 and seal =
     (~memo: option(Memo.t(t))=?, env: Environment.t(Exp.t), inner: t): t => {
-  ...empty,
-  sealed:
+  let from_roots =
     Names.fold(
       (x, sealed) =>
         switch (replacement(env, x)) {
-        | Some(value) => Names.union(all(exp(~memo?, value)), sealed)
+        | Some({ term: Var(y), _ }) => Names.add(y, sealed)
+        | Some(_)
         | None => Names.add(x, sealed)
         },
-      inner.vars,
+      inner.roots,
       Names.union(inner.fixed, inner.sealed),
-    ),
+    );
+  {
+    ...empty,
+    sealed:
+      Names.fold(
+        (x, sealed) =>
+          switch (replacement(env, x)) {
+          | Some(value) => Names.union(all(exp(~memo?, value)), sealed)
+          | None => Names.add(x, sealed)
+          },
+        inner.vars,
+        from_roots,
+      ),
+  };
 };

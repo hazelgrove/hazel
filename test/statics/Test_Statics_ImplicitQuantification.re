@@ -2405,8 +2405,8 @@ let y : O.I.T = ? in y|},
       () => {
         let programs = [
           (
-            "type a = (t = Int) in let f : poly a -> a -> a = let x : a.t = 1 in fun (y : a) -> let _ = x + 1 in y in f",
-            ["Expected a module or tuple type, found type a"],
+            "type a = (t = Int) in let f : poly a -> a -> a = let x : a..t = 1 in fun (y : a) -> let _ = x + 1 in y in f",
+            ["Expected a signature or tuple type, found type a"],
           ),
           /* Before a dot, a name means what has members: the module. */
           (

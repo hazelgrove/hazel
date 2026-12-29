@@ -401,9 +401,8 @@ let quantify_pat = (~ctx: Ctx.t, ~def=?, p: Pat.t): (Pat.t, list(variable)) =>
   | Definition(variables) => (p, variables)
   };
 
-let resolve_written = (~close=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
+let resolve_written = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
   Typ.resolve_vars(
-    ~close?,
     ~on_line=(ctx, p) => fst(quantify_pat(~ctx, p)),
     ctx,
     ty,
@@ -486,22 +485,14 @@ let rec annotated_parts =
   | _ => [(def, outermost(ty))]
   };
 
-/* Type names, each with whether it stands before a dot, as `a` does in `a.t`. */
+/* A module root never uses an implicit type variable. */
 module Names =
   Stdlib.Set.Make({
-    type t = (TyVar.t, bool);
+    type t = TyVar.t;
     let compare = Poly.compare;
   });
 let except = (names: Names.t, bound: list(TyVar.t)): Names.t =>
-  Names.filter(((x, _)) => !List.mem(bound, x, ~equal=TyVar.equal), names);
-
-/* Only occurrences before a dot can refer to a value binder. */
-let except_roots = (names, bound) =>
-  Names.filter(
-    ((x, before_dot)) =>
-      !before_dot || !List.mem(bound, TyVar.written(x), ~equal=String.equal),
-    names,
-  );
+  Names.filter(x => !List.mem(bound, x, ~equal=TyVar.equal), names);
 
 /* The names in an expression, which depend on it alone: it is asked for them
    again for each definition that it is nested in, and for each curried `poly`
@@ -522,15 +513,12 @@ and names_from_type = (tp: TPat.t, def: Typ.t, after: Names.t): Names.t =>
     |> except(_, [head])
   | None => Names.union(names_in(Typ(def)), after)
   }
-/* [line], which binds [names] and annotates [def] with [ty], and [def], with the
-   names in what comes after them. If one of [names] is `a`, `a.t` is there a type
-   of that module, as a type variable has none. */
+/* The variables quantified for a definition are scoped over its parts. */
 and names_from_def =
-    (line: Any.t, names: list(string), ty: Typ.t, def: Exp.t, after: Names.t)
-    : Names.t => {
+    (line: Any.t, ty: Typ.t, def: Exp.t, after: Names.t): Names.t => {
   List.fold(
     annotated_parts(ty, def),
-    ~init=Names.union(names_in(line), except_roots(after, names)),
+    ~init=Names.union(names_in(line), after),
     ~f=(names, (part, variables)) =>
     names_in(Exp(part))
     |> except(_, List.map(variables, ~f=fst))
@@ -538,7 +526,7 @@ and names_from_def =
   );
 }
 and names_from_let = (p, def, after) =>
-  names_from_def(Pat(p), Pat.bound_vars(p), written_type(p), def, after)
+  names_from_def(Pat(p), written_type(p), def, after)
 and names_from_module = (mp: MPat.t, def, after) => {
   let ty =
     switch (mp.term) {
@@ -548,7 +536,7 @@ and names_from_module = (mp: MPat.t, def, after) => {
     | MultiHole(_)
     | Var(_) => Unknown(Internal) |> Typ.temp
     };
-  names_from_def(MPat(mp), Option.to_list(MPat.name(mp)), ty, def, after);
+  names_from_def(MPat(mp), ty, def, after);
 }
 /* The type names in [part] that nothing in it binds, by rule 3. */
 and names_in = (part: Any.t): Names.t =>
@@ -570,7 +558,7 @@ and compute_names_in = (part: Any.t): Names.t => {
       add(names_from_let(p, def, names_in(Exp(body))))
     | ModuleExp(mp, def, body) =>
       add(names_from_module(mp, def, names_in(Exp(body))))
-    | Asc(def, t) => add(names_from_def(Typ(t), [], t, def, Names.empty))
+    | Asc(def, t) => add(names_from_def(Typ(t), t, def, Names.empty))
     | Module(items) =>
       List.fold_right(items, ~init=Names.empty, ~f=(item: Mod.t, after) =>
         switch (item.term) {
@@ -583,8 +571,7 @@ and compute_names_in = (part: Any.t): Names.t => {
         | EmptyHole
         | MultiHole(_)
         | ModExp(_) => Names.union(names_in(Mod(item)), after)
-        | ModVal(name, value) =>
-          Names.union(names_in(Exp(value)), except_roots(after, [name]))
+        | ModVal(_, value) => Names.union(names_in(Exp(value)), after)
         }
       )
       |> add
@@ -633,12 +620,12 @@ and compute_names_in = (part: Any.t): Names.t => {
   };
   let f_typ = (continue, t: Typ.t) => {
     switch (t.term) {
-    | Var(x) => add(Names.singleton((x, false)))
-    | ProdProjection(base, _) =>
-      switch (Typ.strip_wrappers(base).term) {
-      | Var(x) => add(Names.singleton((x, true)))
-      | _ => ignore(continue(t): Typ.t)
-      }
+    | Var(x) => add(Names.singleton(x))
+    | Path(Select(base, _, _))
+        when Option.is_some(Typ.var_of(Typ.strip_wrappers(base))) =>
+      ()
+    | Path(_)
+    | ProdProjection(_) => ignore(continue(t): Typ.t)
     | Poly(tp, body)
     | TypAbs(tp, body)
     | Rec(tp, body) => add(names_under(tp, Typ(body)))
@@ -650,16 +637,14 @@ and compute_names_in = (part: Any.t): Names.t => {
         };
       List.fold_right(items, ~init=Names.empty, ~f=(item: Sig.t, after) =>
         switch (item.term) {
+        | SigHole(_) => after
         | SigType(tp, def) => names_from_type(tp, def, after)
         /* These bind no type name. */
         | Invalid(_)
         | EmptyHole
-        | MultiHole(_) => Names.union(names_in(Sig(item)), after)
+        | MultiHole(_)
         | SigLet(_)
-        | SigModule(_) =>
-          let bound =
-            Sig.declared_value(item) |> Option.map(~f=fst) |> Option.to_list;
-          Names.union(names_in(Sig(item)), except_roots(after, bound));
+        | SigModule(_) => Names.union(names_in(Sig(item)), after)
         }
       )
       |> add;
@@ -1188,15 +1173,7 @@ let wrap_exp =
           && List.exists(
                others,
                ~f=other => {
-                 let is_used = ((x, before_dot)) =>
-                   List.mem(names, x, ~equal=TyVar.equal)
-                   && !(
-                        before_dot
-                        && Option.exists(
-                             Ctx.lookup_var(ctx, TyVar.written(x)), ~f=v =>
-                             Typ.is_path_root(ctx, VarEntry(v))
-                           )
-                      );
+                 let is_used = x => List.mem(names, x, ~equal=TyVar.equal);
                  Names.exists(is_used, names_in(other));
                },
              );
@@ -1237,6 +1214,7 @@ let rec split_implicit_poly = (ty: Typ.t): option((TPat.t, Typ.t)) =>
   | Label(_)
   | Rec(_)
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | TypeMember(_)

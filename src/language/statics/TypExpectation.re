@@ -29,7 +29,8 @@ type t =
   | AnyKindExpected
   /* Either operand of a tuple extension must itself be a tuple type. */
   | ProductExpected
-  /* The left of a dot may instead name a module or signature. */
+  /* A module path before . and a tuple type or signature before .. */
   | ProjectionExpected
+  | EntryExpected
   | ConstructorExpected(status_variant, Typ.t)
   | VariantExpected(status_variant, Typ.t);

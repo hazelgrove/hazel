@@ -340,6 +340,40 @@ let tests = (
       },
     ),
     test_case(
+      "Paths in annotations follow the same binders as values",
+      `Quick,
+      () => {
+        let term = (x, y, root, by_type) => {
+          let use = by_type ? "([] : [(" ++ root ++ ").I.T])" : root ++ ".x";
+          parse("fun " ++ x ++ " -> fun " ++ y ++ " -> " ++ use);
+        };
+        let pairs = [("a", "b"), ("b", "a"), ("b", "c"), ("a", "a")];
+        let names = ["a", "b", "c"];
+        List.iter(pairs, ~f=((x, y)) =>
+          List.iter(names, ~f=p =>
+            List.iter(pairs, ~f=((z, w)) =>
+              List.iter(
+                names,
+                ~f=q => {
+                  let equal = by_type =>
+                    Equality.semantic.exp(
+                      term(x, y, p, by_type),
+                      term(z, w, q, by_type),
+                    );
+                  check(
+                    bool,
+                    "same correspondence",
+                    equal(false),
+                    equal(true),
+                  );
+                },
+              )
+            )
+          )
+        );
+      },
+    ),
+    test_case(
       "let alpha equivalence",
       `Quick,
       () => {

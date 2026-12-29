@@ -51,9 +51,21 @@ module Rules = {
   };
 
   /* Expected free names of `Substitution.in_exp(env, e)`: open names less
-     those replaced, names free in inserted values, and sealed names. */
+     those replaced, names free in inserted values, path roots (renamed when
+     mapped to a variable), and sealed names. */
   let expected_names = (env, e: Language.Exp.t): Names.t => {
     let names = FreeVars.exp(e);
+    let from_roots =
+      Names.fold(
+        (x, acc) =>
+          switch (FreeVars.replacement(env, x)) {
+          | Some({ term: Var(y), _ }) => Names.add(y, acc)
+          | Some(_)
+          | None => Names.add(x, acc)
+          },
+        names.roots,
+        Names.union(names.fixed, names.sealed),
+      );
     Names.fold(
       (x, acc) =>
         switch (FreeVars.replacement(env, x)) {
@@ -61,7 +73,7 @@ module Rules = {
         | None => Names.add(x, acc)
         },
       names.vars,
-      Names.union(names.fixed, names.sealed),
+      from_roots,
     );
   };
 
@@ -76,24 +88,39 @@ module Rules = {
       Environment.fold(
         ((x, _), acc) =>
           switch (FreeVars.replacement(env, x)) {
-          | Some(value) => StringMap.add(x, free_names(value), acc)
+          | Some({ term: Var(z), _ } as value) =>
+            StringMap.add(x, (free_names(value), Some(z)), acc)
+          | Some(value) => StringMap.add(x, (free_names(value), None), acc)
           | None => acc
           },
         StringMap.empty,
         env,
       );
     let record_binders = (inserts, bound, bound', beneath: FreeVars.t) => {
+      let inserted_roots =
+        Names.fold(
+          (y, acc) =>
+            switch (StringMap.find_opt(y, inserts)) {
+            | Some((_, Some(z)))
+                when !List.mem(bound, y, ~equal=String.equal) =>
+              Names.add(z, acc)
+            | Some(_)
+            | None => acc
+            },
+          beneath.roots,
+          Names.empty,
+        );
       let inserted =
         Names.fold(
           (y, acc) =>
             switch (StringMap.find_opt(y, inserts)) {
-            | Some(names) when !List.mem(bound, y, ~equal=String.equal) =>
+            | Some((names, _)) when !List.mem(bound, y, ~equal=String.equal) =>
               Names.union(names, acc)
             | Some(_)
             | None => acc
             },
           beneath.vars,
-          Names.empty,
+          inserted_roots,
         );
       List.fold2_exn(bound, bound', ~init=inserts, ~f=(acc, x, x') =>
         if (!String.equal(x, x')) {
@@ -101,7 +128,7 @@ module Rules = {
           if (!Names.mem(x, inserted) && !Names.mem(x, beneath.sealed)) {
             needless := [x ++ " became " ++ x', ...needless^];
           };
-          StringMap.add(x, Names.singleton(x'), acc);
+          StringMap.add(x, (Names.singleton(x'), Some(x')), acc);
         } else {
           StringMap.remove(x, acc);
         }
@@ -1215,6 +1242,30 @@ let named_case = (name, bindings, into, expected) => {
 let tests = (
   "Substitution",
   [
+    named_case(
+      "renaming a module changes its type paths and leaves the type namespace alone",
+      [("y", "m")],
+      "module m={type T=Bool} in type m=(T=Int) in ((true:m.T),(1:m..T),y)",
+      "module m'={type T=Bool} in type m=(T=Int) in ((true:m'.T),(1:m..T),m)",
+    ),
+    named_case(
+      "a path free in an inserted term cannot be captured",
+      [("y", "(1:m.T)")],
+      "fun m -> ((true:m.T), y)",
+      "fun m' -> ((true:m'.T), (1:m.T))",
+    ),
+    named_case(
+      "freshening avoids a name used only as a path root",
+      [("y", "m")],
+      "fun m -> ((true:m'.T), y)",
+      "fun m'' -> ((true:m'.T), m)",
+    ),
+    named_case(
+      "a signature member shields the path after it",
+      [("m", "n")],
+      "let v : {let x:m.T;module m:{type T=Bool};let y:m.T} = ? in v.y",
+      "let v : {let x:n.T;module m:{type T=Bool};let y:m.T} = ? in v.y",
+    ),
     named_case(
       "a module binder avoids capturing an inserted name",
       [("y", "a")],

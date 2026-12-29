@@ -228,6 +228,7 @@ let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
   | TypParamAp(_)
   | TypTuple(_)
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | TypeMember(_) => []
@@ -319,21 +320,23 @@ let bound_types =
           let name = TyVar.written(name);
           switch (expects, typ_kind) {
           | (AnyKindExpected, Unknown | Type | Arrow(_))
-          | (
-              TypeExpected | ProductExpected | ProjectionExpected,
-              Unknown | Type,
-            ) =>
+          | (TypeExpected | ProductExpected | EntryExpected, Unknown | Type) =>
             suggest(name)
-          | (TypeExpected | ProductExpected | ProjectionExpected, Arrow(_)) =>
+          | (TypeExpected | ProductExpected | EntryExpected, Arrow(_)) =>
             suggest(name ++ "(")
           /* A constructor goes here, and not a type. */
           | (
-              ConstructorExpected(_) | VariantExpected(_),
+              ConstructorExpected(_) | VariantExpected(_) | ProjectionExpected,
               Unknown | Type | Arrow(_),
             ) =>
             None
           };
         }
+      | VarEntry({ name, typ, _ })
+          when
+            TypExpectation.equal(expects, ProjectionExpected)
+            && Typ.is_module(ctx, typ) =>
+        suggest(TyVar.written(name))
       | VarEntry(_)
       | ConstructorEntry(_)
       | LivelitEntry(_) => None,
@@ -466,6 +469,7 @@ let suggest_lookahead_variable =
     | Rec(_)
     | Poly(_)
     | ProofOf(_)
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_)
@@ -503,6 +507,7 @@ let suggest_lookahead_variable =
     | Rec(_)
     | Poly(_)
     | ProofOf(_)
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_)

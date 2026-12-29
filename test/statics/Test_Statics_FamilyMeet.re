@@ -206,7 +206,7 @@ let tests = (
           "type F(a) = + Z + C(a) + D(F([a])) in type G(a) = + Z + C(a) + D(+ Z + C(?) + D(G([[a]]))) in let x : (F(Int), G(Int)) = ? in 0",
         );
         compare(
-          "type F(a) = (x=(a, F([a]).x), b=a) in type G(a) = (y=(a, (?, G([[a]]).y)), u=Bool) in let x : (F(Int).x, G(Int).y) = ? in 0",
+          "type F(a) = (x=(a, F([a])..x), b=a) in type G(a) = (y=(a, (?, G([[a]])..y)), u=Bool) in let x : (F(Int)..x, G(Int)..y) = ? in 0",
         );
       },
     ),

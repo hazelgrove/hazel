@@ -2,7 +2,8 @@
    the parts of a tuple, in the order of the fields of its type; or nothing. */
 type named =
   | Nothing
-  | Module(Typ.t)
+  | Module(Typ.t, Ctx.t)
+  | Members(list((string, Typ.t, Ctx.module_aliases, Ctx.t)))
   | Parts(list(named));
 
 /* The entries of a tuple in the order statics matched them with the fields of
@@ -46,7 +47,7 @@ and named_at = (m, e: Exp.t, analyzed: option(Info.exp)): named =>
   | (Var(_) | Constructor(_), Some({ ctx, _ })) =>
     switch (ModuleHelpers.path_root(ctx, e)) {
     | Some({ name, typ, _ }) when Typ.is_module(ctx, typ) =>
-      Module(Typ.canonical_path(ctx, Var(name) |> Typ.temp))
+      Module(Typ.canonical_path(ctx, Var(name) |> Typ.temp), ctx)
     | Some(_)
     | None => Nothing
     }
@@ -54,12 +55,15 @@ and named_at = (m, e: Exp.t, analyzed: option(Info.exp)): named =>
       when Typ.is_module(ctx, elab_syn_ty) =>
     let root = e =>
       switch (named_by(m, e)) {
-      | Module(path) => Some(path)
+      | Module(path, _) => Some(path)
+      | Members(_)
       | Parts(_)
       | Nothing => None
       };
-    ModuleHelpers.path_of(~root, e)
-    |> Option.value_map(~default=Nothing, ~f=path => Module(path));
+    ModuleHelpers.path_of(~root, m, e)
+    |> Option.value_map(~default=Nothing, ~f=path =>
+         Module(Typ.canonical_path(ctx, path), ctx)
+       );
   | (
       Parens(e) | Projector(_, e) | Let(_, _, e) | TyAlias(_, _, e) |
       ModuleExp(_, _, e) |
@@ -70,6 +74,18 @@ and named_at = (m, e: Exp.t, analyzed: option(Info.exp)): named =>
       _,
     ) =>
     named_by(m, e)
+  | (Module(items), _) =>
+    Members(
+      List.concat_map(items, ~f=item =>
+        switch (StaticsBase.Map.lookup(Mod.rep_id(item), m)) {
+        | Some(InfoMod({ exported_modules, ctx, _ })) =>
+          List.map(exported_modules, ~f=((label, path, aliases)) =>
+            (label, path, aliases, ctx)
+          )
+        | _ => []
+        }
+      ),
+    )
   | (Tuple(entries), Some({ label_inference, elab_syn_ty, _ })) =>
     switch (
       as_matched(~rep_id=Exp.rep_id, label_inference, entries),
@@ -81,7 +97,7 @@ and named_at = (m, e: Exp.t, analyzed: option(Info.exp)): named =>
     | (Some(_) | None, _) => Nothing
     }
   | (
-      Var(_) | Constructor(_) | Dot(_) | Tuple(_) | Asc(_) | Module(_) | Ap(_) |
+      Var(_) | Constructor(_) | Dot(_) | Tuple(_) | Asc(_) | Ap(_) |
       DeferredAp(_) |
       TypAp(_) |
       If(_) |
@@ -121,10 +137,10 @@ and named_at = (m, e: Exp.t, analyzed: option(Info.exp)): named =>
    [pat] were found to be. */
 let rec paths_of_vars =
         (m: StaticsBase.Map.t, pat: Pat.t, named: named)
-        : list((TyVar.t, Typ.t)) =>
+        : list((TyVar.t, named)) =>
   switch (pat.term, named) {
-  | (Var(x), Module(path)) => [
-      (TyVar.at(x, Binder(Pat.rep_id(pat))), path),
+  | (Var(x), (Module(_) | Members(_)) as named) => [
+      (TyVar.at(x, Binder(Pat.rep_id(pat))), named),
     ]
   | (Parens(pat) | Projector(_, pat), _) => paths_of_vars(m, pat, named)
   | (Tuple(entries), Parts(parts)) =>
@@ -161,25 +177,46 @@ let rec paths_of_vars =
     []
   };
 
-/* [path] by the first of [names], a path and the name for it, that it goes
-   through. */
-let rec by_name = (names: list((Typ.t, Typ.t)), path: Typ.t): Typ.t =>
-  switch (List.Assoc.find(names, path, ~equal=Typ.equal)) {
-  | Some(name) => name
-  | None =>
-    switch (Typ.term_of(path)) {
-    | ProdProjection(left, label) =>
-      ProdProjection(by_name(names, left), label) |> Typ.temp
-    /* Nothing is left to go through at a path's root. */
-    | _ => path
-    }
-  };
-
 let rec depth = (path: Typ.t): int =>
   switch (Typ.term_of(path)) {
+  | Path(Select(left, _, _))
   | ProdProjection(left, _) => 1 + depth(left)
   /* A path's root. */
   | _ => 0
+  };
+
+/* Binding an item already found the paths of all the parts of its
+   pattern. Keep those of exported modules while their context is here,
+   including a fresh name for a module with no other name. */
+let exported = (ctx, entries) =>
+  List.filter_map(entries, ~f=((label, entry: Ctx.var_entry)) =>
+    if (Typ.is_module(ctx, entry.typ)) {
+      switch (entry.stands_for) {
+      | Some(path) => Some((label, path, Typ.member_aliases(ctx, path)))
+      | None =>
+        Some((label, Typ.temp(Var(entry.name)), entry.member_aliases))
+      };
+    } else {
+      None;
+    }
+  );
+
+type export = {
+  name: TyVar.t,
+  destination: Typ.t,
+  path: Typ.t,
+  aliases: Ctx.module_aliases,
+  inside: Ctx.t,
+};
+
+type bindings = Ctx.TyVarMap.t((option(Typ.t), Ctx.module_aliases));
+
+let empty = Ctx.TyVarMap.empty;
+let at_binder = (notes, name, ctx) =>
+  switch (Ctx.TyVarMap.find(notes, name)) {
+  | None => ctx
+  | Some(data) =>
+    Ctx.note_modules(Ctx.TyVarMap.set(empty, ~key=name, ~data), ctx)
   };
 
 let note =
@@ -190,40 +227,107 @@ let note =
       (pat: Pat.t, m_pat: StaticsBase.Map.t),
       (def: Exp.t, m_def: StaticsBase.Map.t),
     )
-    : Ctx.t => {
-  switch (named_by(m_def, def)) {
-  | Nothing => scope
-  | (Module(_) | Parts(_)) as names =>
-    let is_declared = ((x, _)) =>
-      List.mem(declared, TyVar.written(x), ~equal=String.equal);
-    let is_bound = path =>
-      Typ.long_path_root(path)
-      |> Option.exists(~f=root =>
-           Option.is_some(Ctx.lookup_var_named(ctx, root))
-         );
-    /* A module before those in it, `P` before `P.A`, whatever the order they are
-       bound in: they are named by it. */
-    let paths =
-      paths_of_vars(m_pat, pat, names)
-      |> List.filter(~f=Fn.non(is_declared))
-      |> List.stable_sort(~compare=((_, path1), (_, path2)) =>
-           Int.compare(depth(path1), depth(path2))
-         );
-    /* [own]: the paths of modules that are gone, each with the first name bound
-       to it here, which is that of a module of its own. */
-    let (_, notes) =
-      List.fold(paths, ~init=([], []), ~f=((own, notes), (x, path)) =>
-        switch (Ctx.lookup_var_named(scope, x)) {
-        /* What does not fit where it is bound is no module there. */
-        | Some({ typ, _ }) when !Typ.is_module(scope, typ) => (own, notes)
-        | None => (own, notes)
-        | Some({ name, _ }) =>
-          let named = by_name(own, path);
-          is_bound(named) || !Typ.equal(named, path)
-            ? (own, [(name, named), ...notes])
-            : ([(path, Var(name) |> Typ.temp), ...own], notes);
-        }
-      );
-    Ctx.note_modules(notes, scope);
-  };
+    : bindings => {
+  let is_declared = ((x, _)) =>
+    List.mem(declared, TyVar.written(x), ~equal=String.equal);
+  let is_bound = path =>
+    Typ.long_path_root(path)
+    |> Option.exists(~f=root =>
+         Option.is_some(Ctx.lookup_var_named(ctx, root))
+       );
+  let paths =
+    paths_of_vars(m_pat, pat, named_by(m_def, def))
+    |> List.filter(~f=Fn.non(is_declared))
+    |> List.concat_map(~f=((x, named)) =>
+         switch (Ctx.lookup_var_named(scope, x)) {
+         | Some({ name, typ, _ }) when Typ.is_module(scope, typ) =>
+           let root = Typ.temp(Var(name));
+           switch (named) {
+           | Module(path, inside) => [
+               {
+                 name,
+                 destination: root,
+                 path,
+                 aliases: Typ.member_aliases(inside, path),
+                 inside,
+               },
+             ]
+           | Members(members) =>
+             List.map(members, ~f=((label, path, aliases, inside)) =>
+               {
+                 name,
+                 destination: Typ.project(~last=ModuleStep, root, [label]),
+                 path,
+                 aliases,
+                 inside,
+               }
+             )
+           | Nothing
+           | Parts(_) => []
+           };
+         | Some(_)
+         | None => []
+         }
+       );
+  /* Bind a module before its members, in whichever order they were
+     exported. Only the first new owner of a departing module has to
+     carry its aliases. The other names already go through that one. */
+  let rec bind = (own, notes, paths) =>
+    switch (paths) {
+    | [] => notes
+    | [_, ..._] =>
+      let paths =
+        List.stable_sort(paths, ~compare=(a, b) =>
+          Int.compare(depth(a.path), depth(b.path))
+        );
+      let (own, notes, next) =
+        List.fold(
+          paths,
+          ~init=(own, notes, []),
+          ~f=(
+               (own, notes, next),
+               { name, destination, path, aliases, inside },
+             ) => {
+            let find = path => List.Assoc.find(own, path, ~equal=Typ.equal);
+            let survives =
+              is_bound(path) ? Some(path) : Typ.rebase(~find, path);
+            switch (survives) {
+            | Some(to_) =>
+              let notes =
+                Ctx.TyVarMap.update(notes, name, ~f=old =>
+                  switch (Typ.term_of(destination)) {
+                  | Var(_) => (Some(to_), [])
+                  | _ =>
+                    let (_, members) =
+                      Option.value(old, ~default=(None, []));
+                    (None, [(destination, to_), ...members]);
+                  }
+                );
+              (own, notes, next);
+            | None =>
+              let find = from =>
+                Option.some_if(Typ.equal(from, path), destination);
+              let next =
+                List.fold(aliases, ~init=next, ~f=(next, (from, to_)) =>
+                  switch (Typ.rebase(~find, from)) {
+                  | None => next
+                  | Some(destination) => [
+                      {
+                        name,
+                        destination,
+                        path: to_,
+                        aliases: Typ.member_aliases(inside, to_),
+                        inside,
+                      },
+                      ...next,
+                    ]
+                  }
+                );
+              ([(path, destination), ...own], notes, next);
+            };
+          },
+        );
+      bind(own, notes, List.rev(next));
+    };
+  bind([], Ctx.TyVarMap.empty, paths);
 };

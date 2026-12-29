@@ -654,18 +654,18 @@ results, and two casts can be one to the meet of their types. Nothing is lifted
 into a type that is nothing but labels, such as `type R = (x = R)`: that would
 have no end, and the type has no values.
 
-Taking an entry commutes with unrolling once. For
-`type A(t) = (a=A(t).b, b=t)`, the entry `A(Int).a` is `A(Int).b`, hence
+Taking an entry of a tuple type with `..` commutes with unrolling once. For
+`type A(t) = (a=A(t)..b, b=t)`, the entry `A(Int)..a` is `A(Int)..b`, hence
 `Int`. Finding the head of an alias or an entry must succeed without first
-knowing that same head. So `type A = A.b` fails at the definition and
-`type A = (a=A.a)` fails at the projection. In `type A = (a=[A.a])`, the
+knowing that same head. So `type A = A..b` fails at the definition and
+`type A = (a=A..a)` fails at the projection. In `type A = (a=[A..a])`, the
 list already gives the entry a head.
 
 `Typ.resolve_entry` finds the head of each entry, or the circle of
 projections that needs that head, which gets one error.
 
 A field that refers back to itself below a constructor stays a projection.
-For `type T = (a=(T.a,T.a))`, the normal form of the entry is still `T.a`
+For `type T = (a=(T..a,T..a))`, the normal form of the entry is still `T..a`
 with the name expanded. Unrolling it once gives the pair. Other projections
 reduce to their definitions, even when the definition selects a field of
 another recursive type.
@@ -702,10 +702,10 @@ arguments that do not matter, the meet keeps one if they are the same or
 the other is `?`, and has `?` otherwise.
 
 The same rule applies to each entry separately. For
-`type R(a) = (x=[R([a]).x], y=a)`, the argument matters to `R(a)` and
-`R(a).y`. It never appears in the unrolling of `R(a).x`. So `R(Int).x`
-and `R(Bool).x` are the same type. A projection from a parameter itself,
-such as `a.x`, gets an error from `Kinding` because the type of the
+`type R(a) = (x=[R([a])..x], y=a)`, the argument matters to `R(a)` and
+`R(a)..y`. It never appears in the unrolling of `R(a)..x`. So `R(Int)..x`
+and `R(Bool)..x` are the same type. A projection from a parameter itself,
+such as `a..x`, gets an error from `Kinding` because the type of the
 entry cannot be known there.
 
 Any other pair with a recursive type in it is unrolled on both sides, with or
@@ -790,7 +790,7 @@ signatures; the parameterized-types specifics:
 - `M.T(Int)` requires `dot` to bind tighter than the type-level postfix
   `T(args)` (`type_sum_ap`). `Precedence.dot` is set to a smaller (=
   tighter) value than `type_sum_ap` so qualified type access binds first.
-- `Kinding.judge` for `ProdProjection(_)` resolves the projection
+- `Kinding.judge` for `Path(Select(_))` and `ProdProjection(_)` resolves the projection
   through `weak_head_normalize` and recurses on the member's definition, so a
   parameterized member has its full `(Type, …) -> Type` kind.
 - Constructors declared inside a module are *not* added to the outer ctx. `ctr_ana_typ` already routes constructor

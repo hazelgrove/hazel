@@ -150,72 +150,20 @@ let agree_on_tvar = (ctx: Ctx.t, x: TyVar.t): bool => {
      );
 };
 
-/* The root of a path is the later of a type and a value of its name, or the other
-   if only that one leads on. */
-let scan_root = (~leads, ctx: Ctx.t, ~is_type, ~is_value): option(TyVar.t) => {
-  let named =
-    List.filter_map(ctx.entries, ~f=e =>
-      switch (e) {
-      | TVarEntry(v) when is_type(v) => Some((`Type, v.name, leads(e)))
-      | VarEntry(v) when is_value(v.name) =>
-        Some((`Value, v.name, leads(e)))
-      /* No path starts at any other entry. */
-      | _ => None
-      }
-    );
-  let newest = of_ =>
-    List.find(named, ~f=((sort, _, _)) => Poly.equal(sort, of_));
-  let candidates = List.filter_opt([newest(`Type), newest(`Value)]);
-  let one = List.hd(named) |> Option.map(~f=((_, name, _)) => name);
-  switch (List.filter(candidates, ~f=((_, _, leads)) => leads)) {
-  | [(_, name, _)] => Some(name)
-  | [_, _, ..._]
-  | [] => one
-  };
-};
-
-/* Only what an entry is of says whether it leads on; any choice will do here. */
+/* The two lookups are independent, even at identical spellings. */
 let agree_on_root = (ctx: Ctx.t, x: TyVar.t): bool => {
   let written = TyVar.written(x);
-  let is_written = name => String.equal(TyVar.written(name), written);
-  let leads_on: list(Ctx.entry => bool) = [
-    _ => true,
-    fun
-    | TVarEntry(_) => false
-    | _ => true,
-    fun
-    | TVarEntry(_) => true
-    | _ => false,
-  ];
   Option.equal(
     TyVar.equal,
     Ctx.lookup_tvar_as_written(ctx, written),
-    scan_tvar_entry(ctx, v => is_written(v.name))
+    scan_tvar_entry(ctx, v => String.equal(TyVar.written(v.name), written))
     |> Option.map(~f=(v: Ctx.tvar_entry) => v.name),
   )
-  && List.for_all(leads_on, ~f=leads =>
-       Option.equal(
-         TyVar.equal,
-         Ctx.lookup_root_as_written(~leads, ctx, written),
-         scan_root(
-           ~leads,
-           ctx,
-           ~is_type=v => is_written(v.name),
-           ~is_value=is_written,
-         ),
-       )
-       && Option.equal(
-            TyVar.equal,
-            Ctx.lookup_root_in_term(~leads, ctx, x),
-            scan_root(
-              ~leads,
-              ctx,
-              ~is_type=v => TyVar.equal(v.in_term, x),
-              ~is_value=
-                Option.is_some(TyVar.as_written(x))
-                  ? is_written : TyVar.equal(x),
-            ),
-          )
+  && Option.equal(
+       TyVar.equal,
+       Ctx.lookup_module_root(ctx, written)
+       |> Option.map(~f=(v: Ctx.var_entry) => v.name),
+       scan_var(ctx, written) |> Option.map(~f=(v: Ctx.var_entry) => v.name),
      );
 };
 
@@ -296,6 +244,7 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
       id: Id.mk(),
       typ,
       custom_statics: None,
+      member_aliases: [],
       stands_for: None,
     };
     oneof_weighted([
@@ -482,6 +431,7 @@ let var = (name): Ctx.entry =>
     id: Id.mk(),
     typ: Typ.fresh_atom(Int),
     custom_statics: None,
+    member_aliases: [],
     stands_for: None,
   });
 

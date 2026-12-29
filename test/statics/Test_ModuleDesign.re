@@ -274,7 +274,7 @@ let variable_or_module = (binder, t) =>
   ++ ")) in same in f@<Bool>(true)";
 let variable_is_used = [
   "same: same has type b -> b; it needs a type argument, e.g. same@<Int>",
-  "u: Expected a module or tuple type, found type a",
+  "u: Expected a signature or tuple type, found type a",
 ];
 
 /* Types used through a path. */
@@ -351,7 +351,7 @@ let paths =
         "Bool: Type member U is defined as Bool but its signature declares A.T",
       ]),
     ),
-    ("the signature", a ++ "let x : Counter.T = A.start in\nx", Runs("0")),
+    ("the signature", a ++ "let x : Counter..T = A.start in\nx", Runs("0")),
     (
       "a module shadowed by another",
       a
@@ -384,7 +384,7 @@ let paths =
     (
       "a name that is not bound",
       a ++ "let x : B.T = 1 in\nx",
-      Errors(["B: Module or type B is not bound"]),
+      Errors(["B: Module B is not bound"]),
     ),
     (
       "a value that is no module",
@@ -404,17 +404,17 @@ let paths =
     ),
     (
       "a module's name for a type, by another name",
-      "module M = { type T = Int; let x = 1 } in type U = M in (1 : U.T)",
+      "module M = { type T = Int; let x = 1 } in type U = M in (1 : U..T)",
       Errors(["M: M is a module, not a type; its types are M.T"]),
     ),
     (
       "a module named as a type variable around it, and the variable",
-      variable_or_module("module a", "u.t"),
+      variable_or_module("module a", "u..t"),
       Errors(variable_is_used),
     ),
     (
       "a module of another name, and the variable",
-      variable_or_module("module m", "u.t"),
+      variable_or_module("module m", "u..t"),
       Errors(variable_is_used),
     ),
     (
@@ -424,14 +424,14 @@ let paths =
     ),
     (
       "a type function that is not applied",
-      "type M(a) = { type T = a } in (1 : M.T)",
+      "type M(a) = { type T = a } in (1 : M..T)",
       Errors([
         "M: Expected a type, but found a type function of kind Type -> Type; apply it to type arguments, e.g. T(Int)",
       ]),
     ),
     (
       "a type function of tuples that is not applied",
-      "type M(a) = (b=a) in (1 : M.b)",
+      "type M(a) = (b=a) in (1 : M..b)",
       Errors([
         "M: Expected a type, but found a type function of kind Type -> Type; apply it to type arguments, e.g. T(Int)",
       ]),
@@ -508,12 +508,16 @@ let names_for_showing =
     (
       "a recursive type that is hidden",
       "type Tree(a) = + L + N(a, Tree(a)) in\nlet t : Tree(Int) = L in\ntype Tree = Int in\n(t : Bool)",
-      Errors(["t: Expecting type Bool but got inconsistent type Tree~(Int)"]),
+      Errors([
+        "t: Expecting type Bool but got inconsistent type (rec Tree -> abs a -> (+ L + N(a, Tree(a))))(Int)",
+      ]),
     ),
     (
       "one without parameters, and a type of it",
       "type Expr = + Num(Int) + Neg(Expr) in\ntype Many = [Expr] in\nlet e : Many = [] in\ntype Many = Int in\ntype Expr = Int in\n(e : Bool)",
-      Errors(["e: Expecting type Bool but got inconsistent type [Expr~]"]),
+      Errors([
+        "e: Expecting type Bool but got inconsistent type [rec Expr -> (+ Num(Int) + Neg(Expr))]",
+      ]),
     ),
     (
       "a recursive type that is hidden and has another name",
@@ -1214,6 +1218,22 @@ let type_members_that_differ = {
   let wrong_a = differs(~name="A", "Int");
   let wrong_b = differs(~at="Int", ~name="B", "Bool");
   [
+    (
+      "an error only at the value of neither type in a pattern",
+      m(~signature="let a:T; let b:T", {|let (a,b)=(true,"s")|}),
+      Errors([
+        {|"s": Expecting type Int but got inconsistent type String|},
+        differs("Int"),
+      ]),
+    ),
+    (
+      "members in nested patterns with permuted labels",
+      m(
+        ~signature="let a:T; let b:T",
+        "let (x=(a,_), y=b)=(y=true, x=(1,0))",
+      ),
+      Errors([differs("Int")]),
+    ),
     (
       "two names, each fitting a different reading",
       pair("let (a,b) = (true,true)"),
@@ -3293,12 +3313,17 @@ let rec without_faults = (members: list(member)): list(member) =>
   );
 
 /* A right module, and a value of it at a type of it: as often as not its own. */
+type alias_route =
+  | Direct
+  | Projected
+  | Together;
 type second_names = {
   members: list(member),
   ty: string,
   x: string,
   bind: (string, string, string => string) => string,
   place: int,
+  route: alias_route,
   binders: (string, string),
 };
 let gen_second_names: QCheck.Gen.t(second_names) = {
@@ -3309,6 +3334,7 @@ let gen_second_names: QCheck.Gen.t(second_names) = {
   and+ x = int_range(0, 9)
   and+ (_, bind) = oneof_list(binders)
   and+ place = int_range(0, 4)
+  and+ route = oneof_list([Direct, Projected, Together])
   and+ first = oneof_list(["module B", "let b"])
   and+ second = oneof_list(["module C", "let c"]);
   let members = [
@@ -3340,7 +3366,41 @@ let gen_second_names: QCheck.Gen.t(second_names) = {
     x: own ? "s" : nth(values, x),
     bind,
     place,
+    route,
     binders: (first, second),
+  };
+};
+
+let with_alias = (binder, name, body) => {
+  let alias = List.last_exn(String.split(binder, ~on=' '));
+  binder ++ " = " ++ name ++ " in " ++ body(alias);
+};
+
+/* Two names may leave the original name's scope together. The module
+   that carries them has no signature of its own. */
+let with_names = (drawn: second_names, signature, body, use) => {
+  let (first, _) = drawn.binders;
+  switch (drawn.route) {
+  | Together =>
+    "module P = (module Local : "
+    ++ signature
+    ++ " = "
+    ++ body
+    ++ " in { module I = Local; module J = Local }) in "
+    ++ with_alias(first, "P.J", use("P.I", _))
+  | Direct
+  | Projected =>
+    drawn.bind(signature, body, name =>
+      switch (drawn.route) {
+      | Projected =>
+        "module P = { module Inner = "
+        ++ name
+        ++ " } in "
+        ++ with_alias(first, "P.Inner", use(name, _))
+      | Direct
+      | Together => with_alias(first, name, use(name, _))
+      }
+    )
   };
 };
 
@@ -3348,53 +3408,41 @@ let gen_second_names: QCheck.Gen.t(second_names) = {
    value by the [value]th name at the type by the [at]th. */
 let by_names =
     (
-      { members, ty, x, bind, place, binders: (first, second) },
+      { members, ty, x, place, binders: (_, second), _ } as drawn,
       ~at: int,
       ~value: int,
     )
     : string => {
   let signature = signature_text(members);
-  let bound = binder => List.last_exn(String.split(binder, ~on=' '));
-  bind(
-    signature,
-    module_text([], members),
-    name => {
-      let names = [name, bound(first), bound(second)];
-      Printf.sprintf(
-        "%s = %s in %s = %s in %s",
-        first,
-        name,
-        second,
-        bound(first),
+  with_names(drawn, signature, module_text([], members), (name, b) =>
+    with_alias(
+      second,
+      b,
+      c => {
+        let names = [name, b, c];
         List.nth_exn(
           used_at(~signature, ~ty, ~x),
           place,
           ~at=List.nth_exn(names, at),
           ~value=List.nth_exn(names, value),
-        ),
-      );
-    },
+        );
+      },
+    )
   );
 };
 
 /* What is said of the member [x], taken by the second name or by the first, where
    the second name is hidden. */
 let type_shown =
-    ({ members, x, bind, binders: (second, _), _ }, ~by_second): outcome =>
-  bind(
-    signature_text(members),
-    module_text([], members),
-    name => {
-      let bound = List.last_exn(String.split(second, ~on=' '));
-      Printf.sprintf(
-        "%s = %s in let r = %s.%s in %s = { let z = 1 } in (r : { let q : Int })",
-        second,
-        name,
-        by_second ? bound : name,
-        x,
-        second,
-      );
-    },
+    ({ members, x, binders: (second, _), _ } as drawn, ~by_second): outcome =>
+  with_names(
+    drawn, signature_text(members), module_text([], members), (name, bound) =>
+    Printf.sprintf(
+      "let r = %s.%s in %s = { let z = 1 } in (r : { let q : Int })",
+      by_second ? bound : name,
+      x,
+      second,
+    )
   )
   |> read
   |> outcome_of(~around_a_hole=false);
@@ -3903,8 +3951,8 @@ let nested_definitions =
   );
 
 let paired_entries = {
-  let decl = "type T = (a = + X + Y(T.b), b = + Z(T.a))";
-  let def = "let v : T.a = Y(Z(X))";
+  let decl = "type T = (a = + X + Y(T..b), b = + Z(T..a))";
+  let def = "let v : T..a = Y(Z(X))";
   List.concat_map(
     [
       (decl ++ " in " ++ def ++ " in ", "v"),
