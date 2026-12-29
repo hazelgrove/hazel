@@ -1178,6 +1178,16 @@ let after_break = rest => {
 let starts_rule = seg =>
   List.hd(seg) |> Option.exists(~f=Piece.is_case_rule);
 
+let open_body = t =>
+  !Tile.has_end(Right, t)
+  && (
+    switch (snd(Tile.nibs(t)).sort) {
+    | Mod
+    | Sig => true
+    | _ => false
+    }
+  );
+
 /* A rule can still belong to an open case. In an open module or
    signature the next member can still belong to the body, until the
    indentation returns to the outer line. */
@@ -1185,17 +1195,7 @@ let across_blank = (~indent, incomplete, rest) => {
   let (whitespace, level, next) = after_break(rest);
   let rule = starts_rule(next);
   let continues = t =>
-    rule
-    && Segment.is_open_case(Tile(t))
-    || level > indent
-    && !Tile.has_end(Right, t)
-    && (
-      switch (snd(Tile.nibs(t)).sort) {
-      | Mod
-      | Sig => true
-      | _ => false
-      }
-    );
+    rule && Segment.is_open_case(Tile(t)) || level > indent && open_body(t);
   List.exists(incomplete, ~f=continues)
     ? Some((whitespace, level, next)) : None;
 };
@@ -2092,11 +2092,15 @@ let end_member = (~sort, ~next, result, written) => {
    An operator hole or written semicolon already separates finished
    members. After a written in, the next line is still its body. */
 let before_declarations = (~sort, ~read, seg: Segment.t) => {
-  let finish = (parts, left) =>
-    read(~after_gap=!List.is_empty(parts), List.rev(left));
+  let finish = (parts, left, tail) =>
+    read(~after_gap=!List.is_empty(parts), List.rev_append(left, tail));
   let rec go = (parts, before: Segment.t, unfinished, rest) =>
     switch (rest) {
-    | [] => List.rev([finish(parts, before), ...parts])
+    | [] => List.rev([finish(parts, before, []), ...parts])
+    /* Let the layout partition enclose the child before asking
+       which of its declarations belong together. */
+    | [Piece.Tile(t), ..._] when open_body(t) =>
+      List.rev([finish(parts, before, rest), ...parts])
     | [Piece.Tile(t) as p, ...rest] when Tile.is_definition_form(t) =>
       let (trim, left) =
         List.split_while(before, ~f=Segment.skip_secondary_and_grout);
@@ -2120,7 +2124,8 @@ let before_declarations = (~sort, ~read, seg: Segment.t) => {
             && !unfinished) {
           again(!Tile.is_complete(h));
         } else {
-          let part = finish(parts, Option.is_some(written) ? earlier : left);
+          let part =
+            finish(parts, Option.is_some(written) ? earlier : left, []);
           let part = end_member(~sort, ~next=t.id, part, written);
           go(
             [part, ...parts],
@@ -2310,6 +2315,31 @@ let rec complete_segment =
         };
       go(0, subseg);
     };
+    /* Close an open body around its indented declarations before
+       deciding where the surrounding definition needs its in. Otherwise
+       the gap between two members supplies that in and ejects the second. */
+    let contains_declaration = (body, subseg) => {
+      let sort = snd(Tile.nibs(body)).sort;
+      let rec go = (newline, seg: Segment.t) =>
+        switch (seg) {
+        | [] => false
+        | [p, ...tl] when Segment.skip_secondary_and_grout(p) =>
+          go(newline || Piece.is_linebreak(p), tl)
+        | [Tile(t), ...tl] =>
+          newline
+          && (
+            Option.is_some(declaration(sort, t))
+            || Sort.equal(t.sort, sort)
+            && !Tile.is_semi(t)
+          )
+          || go(false, tl)
+        | [_, ...tl] => go(false, tl)
+        };
+      go(
+        false,
+        List.drop_while(subseg, ~f=p => !Id.equal(Piece.id(p), body.id)),
+      );
+    };
     let evidence_rank = (subseg, incomplete, t: Tile.t): int => {
       let trailing =
         switch (index_of(subseg, t), Tile.right_missing_shards(t)) {
@@ -2338,7 +2368,7 @@ let rec complete_segment =
         };
       min(trailing, min(leading, middle));
     };
-    let choose = (subseg, incomplete): option(Tile.t) =>
+    let strongest = (subseg, incomplete): option(Tile.t) =>
       incomplete
       |> List.map(~f=(t: Tile.t) =>
            (
@@ -2356,6 +2386,15 @@ let rec complete_segment =
            }
          )
       |> Option.map(~f=((_, _, t)) => t);
+    let choose = (subseg, incomplete) =>
+      switch (
+        List.find(incomplete, ~f=t =>
+          open_body(t) && contains_declaration(t, subseg)
+        )
+      ) {
+      | Some(_) as body => body
+      | None => strongest(subseg, incomplete)
+      };
     /* per partition: ONE tile (or the wraps) per pass; remaining
      * tiles complete in later passes against the materialized result */
     let has_content = sg =>
@@ -2592,8 +2631,13 @@ let rec complete_segment =
       Option.is_none(only_tile)
       && (Sort.equal(sort, Exp) || Sort.equal(sort, Any))
       && List.exists(completed_seg, ~f=Piece.is_case_rule);
+    /* A newly enclosed body needs its own item_lines pass even when
+       all its tiles look complete. In a signature a second let can
+       still have the mold of a type name. */
+    let new_body =
+      Option.is_none(only_tile) && List.exists(chosen_all, ~f=open_body);
     let retry =
-      if (List.is_empty(remaining) && !has_rules) {
+      if (List.is_empty(remaining) && !has_rules && !new_body) {
         None;
       } else {
         /* Keep the original tiles for projecting later-pass anchors. */

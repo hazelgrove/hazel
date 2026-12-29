@@ -145,6 +145,11 @@ let add_above = ((input, expected)) => {
      );
 };
 
+let open_body = (source, written) =>
+  Alcotest.test_case(String.escaped(source), `Quick, () =>
+    ignore(separate_members((source, written)))
+  );
+
 let tests = (
   "MemberCompletion",
   [
@@ -154,6 +159,18 @@ let tests = (
     value("module M = { let a = 1 M.a", "1"),
     value("module M={let a=if true;\nlet b=1;\nlet c=b} in M.c", "1"),
     value("module M={let a=1\nlet b=2;\nlet c=b} in M.c", "2"),
+    open_body(
+      "module M={\n  let a=1\n  let b=2\nM.b",
+      "module M={let a=1; let b=2} in M.b",
+    ),
+    open_body(
+      "module M={\n  module N={\n    let a=\n\n    let b=2\n  let c=N.b\nM.c",
+      "module M={module N={let a=?; let b=2}; let c=N.b} in M.c",
+    ),
+    open_body(
+      "type S={\n  module N:{\n    let a:Int\n    let b:Bool\n  let c:Int\n0",
+      "type S={module N:{let a:Int; let b:Bool}; let c:Int} in 0",
+    ),
     Alcotest.test_case(
       "inserting an unfinished member above a use", `Quick, () =>
       ignore(add_above(("let tax=", "let tax=?")))
