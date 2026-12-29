@@ -1351,6 +1351,45 @@ let test_type_member_equality =
     },
   );
 
+let test_payload_equality =
+  test_case(
+    "Equality checks the arguments of each constructor, even under ?",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          {|type S=+A(?) in A({type T=Int}) == A({type T=Bool})|},
+          {|type S=+A(?) in A(({}:?):{let x:Int}) == A({})|},
+          {|type S=+A(?) in [A({type T=Int})] == [A({type T=Bool})]|},
+          {|type S=+A(?) in { let v = A({type T=Int}) } == { let v = A({type T=Bool}) }|},
+          {|type S=+A(?) in A([{type T=Int}]) == A([{type T=Bool}])|},
+          {|type S=+A(?) + B in [A({type T=Int}),B] == [B,A({type T=Bool})]|},
+          {|type S=+A(?) + B in [(A({type T=Int}),3),(B,2)] == [(B,3),(A({type T=Bool}),2)]|},
+          {|type S=+A(?) in A((1,{type T=Int})) == A((1,{}))|},
+        ],
+        ~f=check_incomparable,
+      );
+      /* Differing lengths and tags can still settle a comparison
+         without inspecting ordinary arguments at an unknown type. */
+      check_results(
+        ~expected="false",
+        "type S=+A(?) in [A(1), A(true)] == []",
+      );
+      check_results(
+        ~expected="false",
+        "type S=+A(?) + B in [A(1),B] == [B,A(true)]",
+      );
+      check_results(
+        ~expected="true",
+        "type S=+A(?) in A({type T=Int}) == A({type T=Int})",
+      );
+      check_results(
+        ~expected="false",
+        "type S=+A(?) + B(?) in A({type T=Int}) == B({type T=Bool})",
+      );
+    },
+  );
+
 let test_equal_module_values =
   test_case("Equal module values are equal", `Quick, () =>
     parse_and_evaluate_test(
@@ -1588,6 +1627,7 @@ let tests = (
     retained_type_visibility,
     test_empty_module,
     test_type_member_equality,
+    test_payload_equality,
     test_equal_module_values,
     test_module_equality_matches_members_by_name,
     test_differing_module_values,
