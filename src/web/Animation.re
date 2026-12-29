@@ -40,10 +40,10 @@ module Js = {
   let box_of = (elem: Js.t(Dom_html.element)): box => {
     let container_rect = elem##getBoundingClientRect;
     {
-      top: container_rect##.top,
-      left: container_rect##.left,
-      height: Js.Optdef.get(container_rect##.height, _ => 0.0),
-      width: Js.Optdef.get(container_rect##.width, _ => 0.0),
+      top: Js.to_float(container_rect##.top),
+      left: Js.to_float(container_rect##.left),
+      height: Js.to_float(container_rect##.height),
+      width: Js.to_float(container_rect##.width),
     };
   };
 
@@ -69,7 +69,8 @@ module Js = {
     |> Array.of_list
     |> Js.array;
 
-  let options_unsafe = ({duration, easing}: options): Js.t(Js.js_array('a)) =>
+  let options_unsafe =
+      ({ duration, easing }: options): Js.t(Js.js_array('a)) =>
     [
       ("duration", Js.Unsafe.inject(duration)),
       ("easing", Js.Unsafe.inject(Js.string(easing))),
@@ -92,7 +93,7 @@ module Js = {
       |],
     );
 
-  let animate = ({options, keyframes}, elem: Js.t(Dom_html.element)) =>
+  let animate = ({ options, keyframes }, elem: Js.t(Dom_html.element)) =>
     if (!List.is_empty(keyframes)) {
       switch (animate_unsafe(keyframes, options, elem)) {
       | exception exn => print_endline("Animation: " ++ Exn.to_string(exn))
@@ -129,12 +130,11 @@ type transition_internal = {
   box: option(box),
 };
 
-/* Elements and their corresponding animations are tracked
- * here between when the action is used (`request`) and
- * when the animation is executed (`go`) */
+/* Keep the latest request for each element until layout. More than
+   one display can run before the page becomes visible again. */
 let tracked_elems: ref(list(transition_internal)) = ref([]);
 
-let animate_elem = (({box, animate, _}, elem, new_box)): unit =>
+let animate_elem = (({ box, animate, _ }, elem, new_box)): unit =>
   switch (box, new_box) {
   | (Some(init), Some(final)) =>
     Js.animate(animate(Existing(init, final)), elem)
@@ -163,13 +163,21 @@ let filter_visible_elements = (tracked_elems: list(transition_internal)) => {
   );
 };
 
-/* Execute animations. This is called during the
- * render phase, after recalc but before repaint */
-let go = (): unit =>
-  if (tracked_elems^ != []) {
-    tracked_elems^ |> filter_visible_elements |> List.iter(~f=animate_elem);
-    tracked_elems := [];
-  };
+/* The request captured the old screen position before the edit. Read
+   the destination after the caret reveal scrolls both axes, then play
+   the animation once the other clients have measured their anchors. */
+let take = () => {
+  let requested = tracked_elems^;
+  tracked_elems := [];
+  List.is_empty(requested)
+    ? None
+    : Some(
+        () => {
+          let visible = filter_visible_elements(requested);
+          () => List.iter(visible, ~f=animate_elem);
+        },
+      );
+};
 
 /* the caret glide is 125ms (Actions.move); a new request while the
    previous glide is still in flight reads as decoration lag */
@@ -187,18 +195,21 @@ let caret_glide_available = (): bool => {
 
 /* Request animations. Call this during the MVU update */
 let request = (transitions: list(transition)): unit => {
-  tracked_elems :=
+  let requested =
     List.map(
       ~f=
-        ({id, animate}: transition) =>
+        ({ id, animate }: transition) =>
           {
             id,
             box: Option.map(~f=box_of, JsUtil.get_elem_by_id_opt(id)),
             animate,
           },
       transitions,
-    )
-    @ tracked_elems^;
+    );
+  tracked_elems :=
+    List.stable_dedup(requested @ tracked_elems^, ~compare=(a, b) =>
+      String.compare(a.id, b.id)
+    );
 };
 
 module Keyframes = {

@@ -29,9 +29,12 @@
 .refractors .projector.probe.indicated {
   z-index: 11;
 }
-/* Elevate probe stacking context when table/rich-probe modal is open */
-.refractors .projector.probe.indicated:has(.modal-backdrop) {
-  z-index: var(--modal-back-z);
+
+/* What a menu hangs from: above the line numbers, which it may open over. In
+ * sticky mode the focus alone shows a menu (proj-probe.css). */
+.refractors .projector.probe.has-open-menu,
+.refractors .projector.probe:focus-within:has(.live-offside.sticky:focus) {
+  z-index: var(--context-menu-z);
 }
 
 .projector > svg {

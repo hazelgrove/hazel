@@ -4,10 +4,6 @@
 
 module Model = Util.Menu;
 
-let menu_height_estimate: float;
-let menu_width_estimate: float;
-let direction_class: Util.Menu.open_direction => string;
-
 type command =
   | Perform(Haz3lcore.Action.t)
   | PasteFromClipboard
@@ -46,6 +42,8 @@ module WithContext: {
     option(Ui_effect.t(unit));
 };
 
+/* The DOM id of the menu. */
+let element_id: string;
 let view:
   (
     ~held_sources: list(Haz3lcore.Id.t),

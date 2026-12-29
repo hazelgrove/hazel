@@ -52,8 +52,8 @@ let rep_infos = (map: Statics.Map.t): list((Id.t, Info.t)) =>
 
 let ty_of_info: Info.t => option(Typ.t) =
   fun
-  | InfoExp({syn_ty, _}) => Some(syn_ty)
-  | InfoPat({ty, _}) => Some(ty)
+  | InfoExp({ syn_ty, _ }) => Some(syn_ty)
+  | InfoPat({ ty, _ }) => Some(ty)
   | _ => None;
 
 let ty_at = (map, id) => Id.Map.find(map, id) |> Option.bind(~f=ty_of_info);
@@ -62,7 +62,7 @@ let literals = map =>
   rep_infos(map)
   |> List.filter_map(~f=((k, i): (Id.t, Info.t)) =>
        switch (i) {
-       | InfoExp({user_term: {term: Atom(_), _}, _}) => Some(k)
+       | InfoExp({ user_term: { term: Atom(_), _ }, _ }) => Some(k)
        | _ => None
        }
      );
@@ -71,7 +71,7 @@ let atom_tiles = map =>
   rep_infos(map)
   |> List.filter_map(~f=((k, i): (Id.t, Info.t)) =>
        switch (i) {
-       | InfoTyp({user_term: {term: Atom(_), _}, _}) => Some(k)
+       | InfoTyp({ user_term: { term: Atom(_), _ }, _ }) => Some(k)
        | _ => None
        }
      );
@@ -80,7 +80,8 @@ let var_uses = (x, map) =>
   rep_infos(map)
   |> List.filter_map(~f=((k, i): (Id.t, Info.t)) =>
        switch (i) {
-       | InfoExp({user_term: {term: Var(y), _}, _}) when x == y => Some(k)
+       | InfoExp({ user_term: { term: Var(y), _ }, _ }) when x == y =>
+         Some(k)
        | _ => None
        }
      );
@@ -89,7 +90,8 @@ let binders_named = (x, map) =>
   rep_infos(map)
   |> List.filter_map(~f=((k, i): (Id.t, Info.t)) =>
        switch (i) {
-       | InfoPat({user_term: {term: Var(y), _}, _}) when x == y => Some(k)
+       | InfoPat({ user_term: { term: Var(y), _ }, _ }) when x == y =>
+         Some(k)
        | _ => None
        }
      );
@@ -100,35 +102,47 @@ let sources_at = (map, id, path) =>
   | None => Alcotest.fail("no type position at the focus")
   };
 
+let entry_label = (ty: Typ.t, i: int): list(Id.t) =>
+  switch (strip(ty).term) {
+  | Prod(entries) =>
+    switch (List.nth(entries, i)) {
+    | Some(Grammar.Labeled(_, label, _)) => IdTagged.ids(label)
+    | Some(Unlabeled(_))
+    | None => Alcotest.fail("no label at the entry")
+    }
+  | _ => Alcotest.fail("not a product")
+  };
+
+let label_sources = (map, ty: Typ.t, i: int): list(Id.t) =>
+  TypSource.sources(map, entry_label(ty, i));
+
+let label_sources_at = (map, id, i) =>
+  label_sources(map, Option.value_exn(ty_at(map, id)), i);
+
+let written_label = (entry: TupleEntry.t('e)): Id.t =>
+  switch (entry) {
+  | Labeled(_, label, _) => IdTagged.rep_id(label)
+  | Unlabeled(_) => Alcotest.fail("not a labelled entry")
+  };
+
 let ids = testable(Fmt.list(Fmt.using(Id.to_string, Fmt.string)), same_set);
 
 let exps_where = (map, keep: Exp.t => bool) =>
   rep_infos(map)
   |> List.filter_map(~f=((k, i): (Id.t, Info.t)) =>
        switch (i) {
-       | InfoExp({user_term, _}) when keep(user_term) => Some(k)
+       | InfoExp({ user_term, _ }) when keep(user_term) => Some(k)
        | _ => None
        }
      );
 
 let exp_where = (map, keep) => List.hd_exn(exps_where(map, keep));
 
-let typ_label = (map, name) =>
-  rep_infos(map)
-  |> List.find_map(~f=((k, i): (Id.t, Info.t)) =>
-       switch (i) {
-       | InfoTyp({user_term: {term: Label(l), _}, _}) when l == name =>
-         Some(k)
-       | _ => None
-       }
-     )
-  |> Option.value_exn;
-
 let tpat_named = (map, name) =>
   rep_infos(map)
   |> List.find_map(~f=((k, i): (Id.t, Info.t)) =>
        switch (i) {
-       | InfoTPat({user_term: {term: Var(v), _}, _})
+       | InfoTPat({ user_term: { term: Var(v), _ }, _ })
            when TyVar.equal(v, TyVar.of_written(name)) =>
          Some(k)
        | _ => None
@@ -136,9 +150,15 @@ let tpat_named = (map, name) =>
      )
   |> Option.value_exn;
 
+let ana_at = (map, id): Typ.t =>
+  switch (Id.Map.find(map, id)) {
+  | Some(Info.InfoExp({ ana, _ })) => ana
+  | _ => Alcotest.fail("no expression at the focus")
+  };
+
 let ana_sources_at = (map, id, path) =>
   switch (Id.Map.find(map, id)) {
-  | Some(Info.InfoExp({ana, _})) =>
+  | Some(Info.InfoExp({ ana, _ })) =>
     switch (node_at(ana, path)) {
     | Some(node) => sources_of(map, node)
     | None => Alcotest.fail("no expected type position at the focus")
@@ -146,10 +166,27 @@ let ana_sources_at = (map, id, path) =>
   | _ => Alcotest.fail("no expression at the focus")
   };
 
-let is_label = (name, e: Exp.t) =>
+let entries_of = (e: Exp.t) =>
+  switch (Exp.strip_wrappers(e).term) {
+  | Tuple(entries) => entries
+  | _ => Alcotest.fail("not a tuple")
+  };
+
+let annotated_let = (e: Exp.t): (list(TupleEntry.t(Typ.t)), Exp.t) =>
   switch (e.term) {
-  | Label(l) => l == name
-  | _ => false
+  | Let(
+      {
+        term: Asc(_, { term: Parens({ term: Prod(entries), _ }), _ }),
+        _,
+      },
+      def,
+      _,
+    )
+  | Let({ term: Asc(_, { term: Prod(entries), _ }), _ }, def, _) => (
+      entries,
+      def,
+    )
+  | _ => Alcotest.fail("not a let annotated with a product")
   };
 
 let unit_tests = [
@@ -162,7 +199,7 @@ let unit_tests = [
         rep_infos(map)
         |> List.find_map(~f=((k, i): (Id.t, Info.t)) =>
              switch (i) {
-             | InfoPat({user_term: {term: Tuple([]), _}, _}) => Some(k)
+             | InfoPat({ user_term: { term: Tuple([]), _ }, _ }) => Some(k)
              | _ => None
              }
            )
@@ -176,8 +213,8 @@ let unit_tests = [
         |> List.map(
              ~f=
                fun
-               | Util.Menu.Action({label, _})
-               | Util.Menu.Submenu({label, _}) => label
+               | Util.Menu.Action({ label, _ })
+               | Util.Menu.Submenu({ label, _ }) => label
                | Util.Menu.Divider => "",
            );
       check(list(string), "held", ["Deselect type source"], label);
@@ -191,7 +228,11 @@ let unit_tests = [
         rep_infos(map)
         |> List.iter(~f=((id, info): (Id.t, Info.t)) =>
              switch (info) {
-             | InfoExp({user_term: {term: Constructor(name, _), _}, ctx, _}) =>
+             | InfoExp({
+                 user_term: { term: Constructor(name, _), _ },
+                 ctx,
+                 _,
+               }) =>
                let declared =
                  Option.map(Ctx.lookup_ctr(ctx, name), ~f=entry => entry.id);
                check(
@@ -221,7 +262,7 @@ let unit_tests = [
         );
       let declared =
         switch (Id.Map.find(map, ctr)) {
-        | Some(Info.InfoExp({ctx, _})) =>
+        | Some(Info.InfoExp({ ctx, _ })) =>
           Option.map(Ctx.lookup_ctr(ctx, "Circle"), ~f=entry => entry.id)
           |> Option.to_list
         | _ => Alcotest.fail("no constructor info")
@@ -239,7 +280,7 @@ let unit_tests = [
         rep_infos(map)
         |> List.find_map(~f=((k, i): (Id.t, Info.t)) =>
              switch (i) {
-             | InfoTyp({user_term: {term: Var(v), _}, _})
+             | InfoTyp({ user_term: { term: Var(v), _ }, _ })
                  when TyVar.equal(v, TyVar.of_written("Foo")) =>
                Some(k)
              | _ => None
@@ -255,22 +296,24 @@ let unit_tests = [
     },
   ),
   test_case(
-    "a duplicated label keeps its first entry",
+    "a duplicated label is left out of the type",
     `Quick,
     () => {
       let (e, map) = check_exp("(a=1, a=2)");
-      switch (Exp.strip_wrappers(e).term) {
-      | Tuple([first, ..._]) =>
-        let (entry, label) = Option.value_exn(Exp.tup_label_ids(first));
-        check(ids, "entry", [entry], sources_at(map, Exp.rep_id(e), [0]));
-        check(
-          ids,
-          "label",
-          [label],
-          sources_at(map, Exp.rep_id(e), [0, 0]),
-        );
-      | _ => Alcotest.fail("not a tuple")
-      };
+      let (first, second) =
+        switch (literals(map)) {
+        | [_, _] =>
+          switch (entries_of(e)) {
+          | [first, second] => (
+              Exp.rep_id(TupleEntry.value(first)),
+              Exp.rep_id(TupleEntry.value(second)),
+            )
+          | _ => Alcotest.fail("not a pair")
+          }
+        | _ => Alcotest.fail("not two literals")
+        };
+      check(ids, "first", [first], sources_at(map, Exp.rep_id(e), [0]));
+      check(ids, "second", [second], sources_at(map, Exp.rep_id(e), [1]));
     },
   ),
   test_case(
@@ -282,7 +325,10 @@ let unit_tests = [
       let sig_binder =
         switch (e.term) {
         | Let(
-            {term: Asc(_, {term: Sig([{term: SigLet(pat), _}]), _}), _},
+            {
+              term: Asc(_, { term: Sig([{ term: SigLet(pat), _ }]), _ }),
+              _,
+            },
             _,
             _,
           ) =>
@@ -293,53 +339,39 @@ let unit_tests = [
         | _ => Alcotest.fail("not an annotated let of a signature")
         };
       let use = List.hd_exn(var_uses("s1", map));
-      check(ids, "entry", [sig_binder], sources_at(map, use, [0]));
-      check(ids, "label", [sig_binder], sources_at(map, use, [0, 0]));
+      check(ids, "label", [sig_binder], label_sources_at(map, use, 0));
     },
   ),
   test_case(
-    "an extended product's entries come from the entries written",
+    "an extended product's labels come from the labels written",
     `Quick,
     () => {
-      let (_, map) =
+      let (e, map) =
         check_exp("let u : (a=Int) ... (b=Bool) = (a=1, b=true) in u");
-      let typ_entry = name =>
-        rep_infos(map)
-        |> List.find_map(~f=((k, i): (Id.t, Info.t)) =>
-             switch (i) {
-             | InfoTyp({
-                 user_term: {term: TupLabel({term: Label(l), _}, _), _},
-                 _,
-               })
-                 when l == name =>
-               Some(k)
-             | _ => None
-             }
-           )
-        |> Option.value_exn;
-      let exp_entry = name =>
-        exp_where(map, e =>
-          switch (e.term) {
-          | TupLabel({term: Label(l), _}, _) => l == name
-          | _ => false
-          }
-        );
-      List.iter(
-        ["a", "b"],
-        ~f=name => {
-          check(
-            ids,
-            name ++ " entry",
-            [typ_entry(name)],
-            ana_sources_at(map, exp_entry(name), []),
-          );
-          check(
-            ids,
-            name ++ " label",
-            [typ_label(map, name)],
-            ana_sources_at(map, exp_entry(name), [0]),
-          );
-        },
+      let written =
+        switch (e.term) {
+        | Let(
+            { term: Asc(_, { term: ProdExtension(t1, t2), _ }), _ },
+            _,
+            _,
+          ) =>
+          List.concat_map([t1, t2], ~f=t =>
+            switch (strip(t).term) {
+            | Prod(entries) => List.map(entries, ~f=written_label)
+            | _ => Alcotest.fail("not a product")
+            }
+          )
+        | _ => Alcotest.fail("not an annotated let")
+        };
+      let use = List.hd_exn(var_uses("u", map));
+      let extended =
+        switch (Id.Map.find(map, use)) {
+        | Some(Info.InfoExp({ ctx, syn_ty, _ })) =>
+          Typ.normalize(ctx, syn_ty)
+        | _ => Alcotest.fail("no use")
+        };
+      List.iteri(written, ~f=(i, label) =>
+        check(ids, "label", [label], label_sources(map, extended, i))
       );
     },
   ),
@@ -379,7 +411,7 @@ let unit_tests = [
         rep_infos(map)
         |> List.filter_map(~f=((k, i): (Id.t, Info.t)) =>
              switch (i) {
-             | InfoTyp({user_term: {term: Var(v), _}, _} as info)
+             | InfoTyp({ user_term: { term: Var(v), _ }, _ } as info)
                  when
                    TyVar.equal(v, TyVar.of_written("A"))
                    && !List.exists(info.ancestors, ~f=a => Id.equal(a, ap)) =>
@@ -397,18 +429,22 @@ let unit_tests = [
       let (_, map) = check_exp("let f = fun (a=x, b=y) -> (c=x, d=y) in f");
       let labels =
         rep_infos(map)
-        |> List.filter_map(~f=((id, info): (Id.t, Info.t)) =>
+        |> List.concat_map(~f=((id, info): (Id.t, Info.t)) =>
              switch (info) {
-             | InfoExp({user_term: {term: TupLabel(label, _), _}, _}) =>
-               Some((id, Exp.rep_id(label)))
-             | InfoPat({user_term: {term: TupLabel(label, _), _}, _}) =>
-               Some((id, Pat.rep_id(label)))
-             | _ => None
+             | InfoExp({ user_term: { term: Tuple(entries), _ }, _ }) =>
+               List.mapi(entries, ~f=(i, entry) =>
+                 (id, i, written_label(entry))
+               )
+             | InfoPat({ user_term: { term: Tuple(entries), _ }, _ }) =>
+               List.mapi(entries, ~f=(i, entry) =>
+                 (id, i, written_label(entry))
+               )
+             | _ => []
              }
            );
       check(int, "labelled entries", 4, List.length(labels));
-      List.iter(labels, ~f=((id, label)) =>
-        check(ids, "label source", [label], sources_at(map, id, [0]))
+      List.iter(labels, ~f=((id, i, label)) =>
+        check(ids, "label source", [label], label_sources_at(map, id, i))
       );
     },
   ),
@@ -421,14 +457,13 @@ let unit_tests = [
         rep_infos(map)
         |> List.find_map(~f=((id, info): (Id.t, Info.t)) =>
              switch (info) {
-             | InfoExp({user_term: {term: Module(_), _}, _}) => Some(id)
+             | InfoExp({ user_term: { term: Module(_), _ }, _ }) => Some(id)
              | _ => None
              }
            )
         |> Option.value_exn;
       let v = binders_named("v", map);
-      check(ids, "entry", v, sources_at(map, module_, [0]));
-      check(ids, "label", v, sources_at(map, module_, [0, 0]));
+      check(ids, "label", v, label_sources_at(map, module_, 0));
       let use =
         exp_where(map, e =>
           switch (e.term) {
@@ -443,14 +478,17 @@ let unit_tests = [
     "an expected label comes from the annotation's label",
     `Quick,
     () => {
-      let (_, map) =
+      let (e, map) =
         check_exp("let u : (a=Int, b=Bool) = (a=1, b=true) in u");
-      let written = exp_where(map, is_label("a"));
-      check(
-        ids,
-        "label",
-        [typ_label(map, "a")],
-        ana_sources_at(map, written, []),
+      let (entries, def) = annotated_let(e);
+      let ana = ana_at(map, Exp.rep_id(Exp.strip_wrappers(def)));
+      List.iteri(entries, ~f=(i, entry) =>
+        check(
+          ids,
+          "label",
+          [written_label(entry)],
+          label_sources(map, ana, i),
+        )
       );
     },
   ),
@@ -458,69 +496,44 @@ let unit_tests = [
     "an unexpected label keeps the label written",
     `Quick,
     () => {
-      let (_, map) = check_exp("let u : (Int, Int) = (a=1, 2) in u");
-      let entry =
-        exp_where(map, e =>
-          switch (e.term) {
-          | TupLabel(_) => true
-          | _ => false
-          }
-        );
-      let label = exp_where(map, is_label("a"));
-      check(ids, "entry", [entry], ana_sources_at(map, entry, []));
-      check(ids, "label", [label], ana_sources_at(map, entry, [0]));
+      let (e, map) = check_exp("let u : (Int, Int) = (a=1, 2) in u");
+      let (_, def) = annotated_let(e);
+      check(
+        ids,
+        "label",
+        [written_label(List.hd_exn(entries_of(def)))],
+        label_sources_at(map, Exp.rep_id(Exp.strip_wrappers(def)), 0),
+      );
     },
   ),
   test_case(
-    "a projection from an unknown comes from the projection",
+    "a selected entry's type comes from its input entry",
     `Quick,
     () => {
-      let (_, map) = check_exp("fun t -> t.a");
-      let dot =
-        exp_where(map, e =>
-          switch (e.term) {
-          | Dot(_) => true
-          | _ => false
-          }
-        );
-      let t = List.hd_exn(var_uses("t", map));
-      let label = exp_where(map, is_label("a"));
-      check(ids, "product", [dot], ana_sources_at(map, t, []));
-      check(ids, "entry", [dot], ana_sources_at(map, t, [0]));
-      check(ids, "label", [label], ana_sources_at(map, t, [0, 0]));
-    },
-  ),
-  test_case(
-    "a selected entry comes from its input entry and the label asked for",
-    `Quick,
-    () => {
-      let (_, map) =
+      let (e, map) =
         check_exp("select_labels((a=1, b=true, c=3), `a`, `b`)");
-      let call =
-        exp_where(map, e =>
-          switch (e.term) {
-          | Ap(_) => true
-          | _ => false
-          }
-        );
-      let input_a =
-        exp_where(map, e =>
-          switch (e.term) {
-          | TupLabel(l, _) => is_label("a", l)
-          | _ => false
-          }
-        );
-      let input_label =
-        switch (Id.Map.find(map, input_a)) {
-        | Some(Info.InfoExp({user_term: {term: TupLabel(l, _), _}, _})) =>
-          Exp.rep_id(l)
-        | _ => Id.invalid
-        };
-      let asked =
-        exps_where(map, is_label("a"))
-        |> List.filter(~f=id => !Id.equal(id, input_label));
-      check(ids, "entry", [input_a], sources_at(map, call, [0]));
-      check(ids, "label", asked, sources_at(map, call, [0, 0]));
+      check(
+        ids,
+        "value",
+        [
+          List.hd_exn(
+            literals(map)
+            |> List.filter(~f=id =>
+                 switch (Id.Map.find(map, id)) {
+                 | Some(
+                     Info.InfoExp({
+                       user_term: { term: Atom(Int(n)), _ },
+                       _,
+                     }),
+                   ) =>
+                   Bigint.equal(n, Bigint.one)
+                 | _ => false
+                 }
+               ),
+          ),
+        ],
+        sources_at(map, Exp.rep_id(e), [0]),
+      );
     },
   ),
   test_case(
@@ -538,7 +551,7 @@ let unit_tests = [
         );
       let exports =
         switch (Id.Map.find(map, n)) {
-        | Some(Info.InfoExp({ctx, _})) =>
+        | Some(Info.InfoExp({ ctx, _ })) =>
           switch (Ctx.lookup_tvar(ctx, TyVar.of_written("N"))) {
           | Some(Singleton(ty)) => ty
           | _ => Alcotest.fail("no module alias")
@@ -546,13 +559,7 @@ let unit_tests = [
         | _ => Alcotest.fail("no module use")
         };
       let binder = [tpat_named(map, "U")];
-      let at = path =>
-        switch (node_at(exports, path)) {
-        | Some(node) => sources_of(map, node)
-        | None => Alcotest.fail("no member")
-        };
-      check(ids, "entry", binder, at([0]));
-      check(ids, "label", binder, at([0, 0]));
+      check(ids, "label", binder, label_sources(map, exports, 0));
     },
   ),
   test_case(
@@ -577,28 +584,32 @@ let unit_tests = [
     },
   ),
   test_case(
-    "an unrolled recursive type comes from its alias",
+    "an unrolled recursive type comes from the name it unrolls",
     `Quick,
     () => {
       let (e, map) =
         check_exp(
           "type L = + N + C(Int, L) in case (? : L) | C(_, t) => t | N => ? end",
         );
-      let alias =
+      let scrutinee =
         switch (e.term) {
-        | TyAlias(tp, _, _) => TPat.rep_id(tp)
-        | _ => Id.invalid
+        | TyAlias(_, _, { term: Match(scrutinee, _), _ }) =>
+          switch (Exp.strip_wrappers(scrutinee).term) {
+          | Asc(_, ty) => Typ.rep_id(ty)
+          | _ => Alcotest.fail("no annotated scrutinee")
+          }
+        | _ => Alcotest.fail("not a case under an alias")
         };
       let t = List.hd_exn(binders_named("t", map));
-      check(ids, "source", [alias], sources_at(map, t, []));
+      check(ids, "source", [scrutinee], sources_at(map, t, []));
     },
   ),
   test_case("builtin context types carry no ids", `Quick, () =>
-    List.iter(Builtins.ctx_entries, ~f=entry =>
+    List.iter(Builtins.ctx_init(None).entries, ~f=entry =>
       switch (entry) {
-      | Ctx.VarEntry({typ, _})
-      | ConstructorEntry({typ, _})
-      | TVarEntry({kind: Singleton(typ), _}) =>
+      | Ctx.VarEntry({ typ, _ })
+      | ConstructorEntry({ typ, _ })
+      | TVarEntry({ kind: Singleton(typ), _ }) =>
         List.iter(positions(typ), ~f=((_, node)) =>
           check(ids, Typ.show(typ), [], Typ.valid_ids(IdTagged.ids(node)))
         )
@@ -772,8 +783,8 @@ let unit_tests = [
         |> List.map(
              ~f=
                fun
-               | Util.Menu.Action({label, _})
-               | Util.Menu.Submenu({label, _}) => label
+               | Util.Menu.Action({ label, _ })
+               | Util.Menu.Submenu({ label, _ }) => label
                | Util.Menu.Divider => "",
            );
       check(list(string), "unheld", ["Select type source"], labels([]));
@@ -820,7 +831,7 @@ let unit_tests = [
       let (e, map) = check_exp("let x : (Int) = 1 in x");
       let (parens, inner) =
         switch (e.term) {
-        | Let({term: Asc(_, {term: Parens(t), _} as p), _}, _, _) => (
+        | Let({ term: Asc(_, { term: Parens(t), _ } as p), _ }, _, _) => (
             Typ.rep_id(p),
             Typ.rep_id(t),
           )
@@ -1033,7 +1044,7 @@ let exp_positions = map =>
   rep_infos(map)
   |> List.concat_map(~f=((id, info): (Id.t, Info.t)) =>
        switch (info) {
-       | InfoExp({syn_ty, _}) =>
+       | InfoExp({ syn_ty, _ }) =>
          List.map(positions(syn_ty), ~f=((path, node)) => (id, path, node))
        | _ => []
        }
@@ -1049,11 +1060,11 @@ let all_positions = map =>
   rep_infos(map)
   |> List.concat_map(~f=((id, info): (Id.t, Info.t)) =>
        switch (info) {
-       | InfoExp({syn_ty, ana, _}) =>
+       | InfoExp({ syn_ty, ana, _ }) =>
          List.map(positions(syn_ty) @ positions(ana), ~f=((path, node)) =>
            (id, path, node)
          )
-       | InfoPat({ty, _}) =>
+       | InfoPat({ ty, _ }) =>
          List.map(positions(ty), ~f=((path, node)) => (id, path, node))
        | _ => []
        }
@@ -1082,17 +1093,12 @@ let head_tag = (ty: Typ.t): string =>
 let part_tag = (ty: Typ.t): string =>
   switch (strip(ty).term) {
   | Label(name) => "label " ++ name
-  | TupLabel(label, _) =>
-    switch (strip(label).term) {
-    | Label(name) => "entry " ++ name
-    | _ => head_tag(ty)
-    }
   | _ => head_tag(ty)
   };
 
 let introduces = (map, source: Id.t): option(string) =>
   switch (Id.Map.find(map, source)) {
-  | Some(Info.InfoExp({user_term: {term, _}, _})) =>
+  | Some(Info.InfoExp({ user_term: { term, _ }, _ })) =>
     switch (term) {
     | Atom(_) => Some("atom")
     | Tuple(es) => Some("prod" ++ string_of_int(List.length(es)))
@@ -1101,8 +1107,8 @@ let introduces = (map, source: Id.t): option(string) =>
     | ListLit(_) => Some("list")
     | _ => None
     }
-  | Some(InfoTyp({user_term: {term: Sig(_), _}, _})) => None
-  | Some(InfoTyp({user_term, _})) =>
+  | Some(InfoTyp({ user_term: { term: Sig(_), _ }, _ })) => None
+  | Some(InfoTyp({ user_term, _ })) =>
     switch (head_tag(user_term)) {
     | "var"
     | "unknown" => None
@@ -1147,14 +1153,16 @@ let holed = (sources: list(Id.t), e: Exp.t): Exp.t => {
 
 let written = (e: Exp.t): list(Id.t) => {
   let seen = ref([]);
-  let note:
-    'a.
-    (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) => IdTagged.t('a)
-   =
-    (continue, x) => {
-      seen := IdTagged.ids(x) @ seen^;
-      continue(x);
-    };
+  let note
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, x) => {
+    seen := IdTagged.ids(x) @ seen^;
+    continue(x);
+  };
   ignore(
     Exp.map_term(
       ~f_exp=note,
@@ -1172,12 +1180,12 @@ let written = (e: Exp.t): list(Id.t) => {
 
 let annotated = (map, binder: Id.t): bool =>
   switch (Id.Map.find(map, binder)) {
-  | Some(Info.InfoPat({ancestors, _})) =>
+  | Some(Info.InfoPat({ ancestors, _ })) =>
     switch (
       List.find(ancestors, ~f=id => !Id.equal(id, binder))
       |> Option.bind(~f=Id.Map.find(map))
     ) {
-    | Some(Info.InfoPat({user_term: {term: Asc(_), _}, _})) => true
+    | Some(Info.InfoPat({ user_term: { term: Asc(_), _ }, _ })) => true
     | _ => false
     }
   | _ => false
@@ -1214,6 +1222,12 @@ let describe = (s, id, path) =>
     Id.str8(id),
     String.concat(~sep=",", List.map(path, ~f=string_of_int)),
   );
+
+let binds_a_type = (map, source: Id.t): bool =>
+  switch (Id.Map.find(map, source)) {
+  | Some(Info.InfoTPat(_)) => true
+  | _ => false
+  };
 
 let property_tests = [
   property("every source is written syntax", (s, e, map) =>
@@ -1257,7 +1271,7 @@ let property_tests = [
     rep_infos(map)
     |> List.iter(~f=((id, info): (Id.t, Info.t)) =>
          switch (info) {
-         | InfoExp({user_term: {term: Var(_), _}, elab_syn_ty, _}) =>
+         | InfoExp({ user_term: { term: Var(_), _ }, elab_syn_ty, _ }) =>
            switch (
              Option.bind(
                TypSource.binder_of(map, id)
@@ -1325,7 +1339,10 @@ let property_tests = [
         List.iter(
           sources,
           ~f=kept => {
-            let others = List.filter(sources, ~f=x => !Id.equal(x, kept));
+            let others =
+              List.filter(sources, ~f=x =>
+                !Id.equal(x, kept) && !binds_a_type(map, x)
+              );
             let map' = recheck(holed(others, e));
             switch (Option.bind(ty_at(map', id), ~f=ty => node_at(ty, path))) {
             | Some(node') =>

@@ -12,6 +12,8 @@ open Haz3lcore;
  *   let x = 1·    // in ?
  */
 
+/* Fmt.string, not Alcotest.string: failures print multi-line mockups
+   as-is instead of as one escaped line. */
 let string_testable = testable(Fmt.string, String.equal);
 
 /* Parse a string to a segment */
@@ -267,7 +269,7 @@ in f(1)|},
 
 let run_tests = (tests: list(viz_test)) =>
   tests
-  |> List.map(~f=({name, input, expected}) =>
+  |> List.map(~f=({ name, input, expected }) =>
        test_case(
          name,
          `Quick,

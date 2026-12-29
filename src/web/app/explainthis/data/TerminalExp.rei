@@ -1,0 +1,10 @@
+let deferral_exps: ExplainThisForm.group;
+let bool_exps: bool => ExplainThisForm.group;
+let int_exps: Bigint.t => ExplainThisForm.group;
+let sint_exps: int => ExplainThisForm.group;
+let nat_exps: Bigint.t => ExplainThisForm.group;
+let float_exps: float => ExplainThisForm.group;
+let string_exps: string => ExplainThisForm.group;
+let var_exps: string => ExplainThisForm.group;
+let livelit_name_exps: string => ExplainThisForm.group;
+let ctr: string => ExplainThisForm.group;

@@ -46,7 +46,7 @@ let migrate_snapshots = (fields, sexp) => {
    Segment.t (ids, molds, shapes per piece) an insert's whole-program diff
    was ~0.8 MB per side in the persisted conversation — 97% of a 17 MB
    autosave by the end of a 28-tool run. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type diff = {
   old_text: string,
   new_text: option(string),
@@ -65,7 +65,7 @@ let diff_of_sexp = sexp =>
 
 let skipped_due_to_prior_failure_message = "This tool was not executed because an earlier tool call in the same assistant turn failed.";
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type tool_result = {
   tool_call: OpenRouter.Reply.Model.tool_call,
   success: bool,
@@ -121,7 +121,18 @@ let segment_of_text = (text: string): Segment.t =>
    Avoid adding a terminal hole or an `in` while reconstructing the preview. */
 let segment_of_diff_text = (text: string): Segment.t => {
   let parse = root =>
-    FastParse.of_text(~materialize=Triggers.invoked_projector, ~root, text);
+    FastParse.parsed_of_text(
+      ~loading=true,
+      ~materialize=Triggers.invoked_projector,
+      ~root,
+      text,
+    )
+    |> Result.ok
+    |> Option.bind(~f=({ FastParse.segment, _ }) => {
+         let settled = Segment.settle(~was=[], segment, root);
+         Segment.keeps_holes(~before=segment, settled)
+           ? Some(settled) : None;
+       });
   switch (parse(Sort.Exp)) {
   | Some(segment) => segment
   | None =>

@@ -10,87 +10,140 @@ let unstamped = (ty: Typ.t): bool =>
 
 let parts = (ty: Typ.t): list(Typ.t) =>
   switch (Typ.term_of(ty)) {
-  | List(t)
-  | Parens(t)
-  | Projector(_, t)
-  | Rec(_, t)
-  | Poly(_, t) => [t]
-  | Arrow(t1, t2)
-  | TupLabel(t1, t2)
-  | ProdProjection(t1, t2)
-  | ProdExtension(t1, t2) => [t1, t2]
-  | Prod(ts) => ts
-  | Sum(variants) =>
-    List.filter_map(
-      variants,
-      ~f=
-        fun
-        | ConstructorMap.Variant(_, _, payload) => payload
-        | BadEntry(t) => Some(t),
-    )
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | ExplicitNonlabel
-  | Label(_)
-  | ProofOf(_) => []
   | Sig(items) =>
     List.filter_map(items, ~f=(item: Sig.t) =>
       switch (item.term) {
       | SigType(_, t)
-      | SigLet({term: Asc(_, t), _}) => Some(t)
+      | SigLet({ term: Asc(_, t), _ }) => Some(t)
+      | SigModule(mp) => MPat.parts(mp).typ
       | SigLet(_)
       | Invalid(_)
       | EmptyHole
       | MultiHole(_) => None
       }
     )
+  | _ => TypWalk.parts(ty)
   };
 
-let rec fully_stamped = (ty: Typ.t): bool =>
-  !unstamped(ty) && List.for_all(parts(ty), ~f=fully_stamped);
+let label_ids = (ty: Typ.t): list(Id.t) =>
+  switch (Typ.term_of(ty)) {
+  | Prod(entries) =>
+    List.concat_map(entries, ~f=entry =>
+      switch (entry) {
+      | Grammar.Labeled(eq, label, _) => eq.ids @ IdTagged.ids(label)
+      | Unlabeled(_) => []
+      }
+    )
+  | _ => []
+  };
+
+let map_parts = (f: Typ.t => Typ.t, ty: Typ.t): Typ.t =>
+  switch (Typ.term_of(ty)) {
+  | Sig(_) =>
+    Typ.map_term(
+      ~f_typ=
+        (continue, node) =>
+          phys_equal(node, ty) ? continue(node) : f(node),
+      ty,
+    )
+  | _ => TypWalk.map_parts(f, ty)
+  };
+
+let unstamped_label = (label: Label.t): bool =>
+  List.is_empty(Typ.valid_ids(IdTagged.ids(label)));
+
+let has_unstamped_label = (ty: Typ.t): bool =>
+  switch (Typ.term_of(ty)) {
+  | Prod(entries) =>
+    List.exists(entries, ~f=entry =>
+      switch (entry) {
+      | Grammar.Labeled(_, label, _) => unstamped_label(label)
+      | Unlabeled(_) => false
+      }
+    )
+  | _ => false
+  };
+
+let stamp_labels = (ids: list(Id.t), ty: Typ.t): Typ.t =>
+  switch (Typ.term_of(ty)) {
+  | Prod(entries) when has_unstamped_label(ty) => {
+      ...ty,
+      term:
+        Prod(
+          List.map(entries, ~f=entry =>
+            switch (entry) {
+            | Grammar.Labeled(eq, label, ty) when unstamped_label(label) =>
+              Grammar.Labeled(
+                eq,
+                {
+                  ...label,
+                  annotation: {
+                    ...label.annotation,
+                    ids,
+                  },
+                },
+                ty,
+              )
+            | Labeled(_)
+            | Unlabeled(_) => entry
+            }
+          ),
+        ),
+    }
+  | _ => ty
+  };
+
+let fully_stamped: Typ.t => bool = {
+  let known = ObjectTable.create();
+  let rec go = ty =>
+    !unstamped(ty)
+    && !has_unstamped_label(ty)
+    && (
+      switch (parts(ty)) {
+      | [] => true
+      | parts =>
+        ObjectTable.find_or_add(known, ty, () => List.for_all(parts, ~f=go))
+      }
+    );
+  go;
+};
 
 let stamp = (ids: list(Id.t), ty: Typ.t): Typ.t =>
   switch (Typ.valid_ids(ids)) {
   | [] => ty
-  | _ when fully_stamped(ty) => ty
   | ids =>
-    let f = (continue, node: Typ.t) =>
-      continue(
-        unstamped(node)
-          ? {
-            ...node,
-            annotation: {
-              ...node.annotation,
-              ids,
+    let visits = TypWalk.visits();
+    let rec go = ty =>
+      fully_stamped(ty)
+        ? ty
+        : TypWalk.visit(
+            visits,
+            ty,
+            () => {
+              let below = map_parts(go, ty) |> stamp_labels(ids);
+              unstamped(ty) ? Typ.with_ids(ids, below) : below;
             },
-          }
-          : node,
-      );
-    Typ.map_term(~f_typ=f, ty);
+          );
+    go(ty);
   };
 
 let stamp_at = (id: Id.t, ty: Typ.t): Typ.t => stamp([stamp_of(id)], ty);
 
-let unsourced = (ty: Typ.t): Typ.t =>
-  Typ.map_term(
-    ~f_typ=
-      (continue, node: Typ.t) =>
-        continue({
-          ...node,
-          annotation: {
-            ...node.annotation,
-            ids: [Id.invalid],
-          },
-        }),
-    ty,
-  );
+let stamp_both = (id: Id.t, ty1: Typ.t, ty2: Typ.t): (Typ.t, Typ.t) => {
+  let stamped = stamp_at(id, ty1);
+  (stamped, phys_equal(ty1, ty2) ? stamped : stamp_at(id, ty2));
+};
 
-let descendant = (ancestor: Typ.t, term: Typ.term): Typ.t =>
-  Typ.temp(term) |> Typ.with_sources_of(ancestor);
+let unsourced = (ty: Typ.t): Typ.t => {
+  let visits = TypWalk.visits();
+  let rec go = ty =>
+    TypWalk.visit(visits, ty, () =>
+      Typ.with_ids([Id.invalid], map_parts(go, ty))
+    );
+  go(ty);
+};
 
-let sources = (map: StaticsBase.Map.t): (list(Id.t) => list(Id.t)) => {
+let sources_in = (map: StaticsBase.Map.t): (list(Id.t) => list(Id.t)) => {
   let stamped =
     lazy(
       Id.Map.fold(map, ~init=Id.Map.empty, ~f=(~key, ~data as _, acc) =>
@@ -101,13 +154,16 @@ let sources = (map: StaticsBase.Map.t): (list(Id.t) => list(Id.t)) => {
     lazy(
       Id.Map.fold(map, ~init=Id.Map.empty, ~f=(~key, ~data, acc) =>
         switch (data) {
-        | InfoExp({user_term: {term: Let(p, _, _), _}, _})
+        | InfoExp({ user_term: { term: TypFun(_, body, _), _ }, _ })
+            when Id.is_implicit(key) =>
+          Id.Map.set(acc, ~key, ~data=Exp.rep_id(body))
+        | InfoExp({ user_term: { term: Let(p, _, _), _ }, _ })
             when Option.is_some(FunctionSugar.detect(p)) =>
           List.fold(
             FunctionSugar.surface_of(p), ~init=acc, ~f=(acc, (id, ap)) =>
             Id.Map.set(acc, ~key=id, ~data=ap)
           )
-        | InfoExp({user_term: {term: Module(items), _}, _}) =>
+        | InfoExp({ user_term: { term: Module(items), _ }, _ }) =>
           List.fold(
             ModuleHelpers.export_surface(~module_id=key, items),
             ~init=acc,
@@ -138,53 +194,69 @@ let sources = (map: StaticsBase.Map.t): (list(Id.t) => list(Id.t)) => {
     |> Typ.valid_ids;
 };
 
+let recent: ref(list((StaticsBase.Map.t, list(Id.t) => list(Id.t)))) =
+  ref([]);
+
+let sources = (map: StaticsBase.Map.t): (list(Id.t) => list(Id.t)) =>
+  switch (List.find(recent^, ~f=((m, _)) => phys_equal(m, map))) {
+  | Some((_, find)) => find
+  | None =>
+    let find = sources_in(map);
+    recent := List.take([(map, find), ...recent^], 4);
+    find;
+  };
+
 let marks = (sources: list(Id.t)): Id.Set.t =>
   List.fold(sources, ~init=Id.Set.empty, ~f=(acc, id) =>
     Id.Set.add(Id.Set.add(acc, id), stamp_of(id))
   );
 
-let rec mentions = (marked: Id.Set.t, ty: Typ.t): bool =>
-  switch (Typ.term_of(ty)) {
-  | Parens(t)
-  | Projector(_, t) => mentions(marked, t)
-  | _ =>
-    List.exists(IdTagged.ids(ty), ~f=id => Id.Set.mem(marked, id))
-    || List.exists(parts(ty), ~f=mentions(marked))
-  };
+let mentions = (marked: Id.Set.t): (Typ.t => bool) => {
+  let known = ObjectTable.create();
+  let rec go = ty =>
+    ObjectTable.find_or_add(known, ty, () =>
+      switch (Typ.term_of(ty)) {
+      | Parens(t)
+      | Projector(_, t) => go(t)
+      | _ =>
+        List.exists(IdTagged.ids(ty) @ label_ids(ty), ~f=id =>
+          Id.Set.mem(marked, id)
+        )
+        || List.exists(parts(ty), ~f=go)
+      }
+    );
+  go;
+};
 
 let recorded_types: Info.t => list(Typ.t) =
   fun
-  | InfoExp({ana, syn_ty, elab_syn_ty, _}) => [ana, syn_ty, elab_syn_ty]
-  | InfoPat({ana, syn_ty, elab_syn_ty, ty, _}) => [
-      ana,
-      syn_ty,
-      elab_syn_ty,
-      ty,
-    ]
+  | InfoExp({ ana, syn_ty, elab_syn_ty, _ }) => [ana, syn_ty, elab_syn_ty]
+  | InfoPat({ ana, syn_ty, ty, _ }) => [ana, syn_ty, ty]
   | InfoTyp(_)
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
   | InfoMPat(_)
+  | InfoLabel(_)
   | InfoDrv(_)
   | Secondary(_) => [];
 
 let is_source = (map: StaticsBase.Map.t, id: Id.t): bool =>
   switch (Id.Map.find(map, id)) {
-  | Some(InfoTyp({user_term: {term: Parens(_) | Projector(_), _}, _})) =>
+  | Some(InfoTyp({ user_term: { term: Parens(_) | Projector(_), _ }, _ })) =>
     false
   | Some(InfoTyp(_)) => true
   | Some(_) =>
-    let marked = marks([id]);
+    let mentions = mentions(marks([id]));
     Id.Map.exists(map, ~f=info =>
-      List.exists(recorded_types(info), ~f=mentions(marked))
+      List.exists(recorded_types(info), ~f=mentions)
     );
   | None => false
   };
 
 let binder_of = (map: StaticsBase.Map.t, id: Id.t): option(Id.t) =>
   switch (Id.Map.find(map, id)) {
-  | Some(InfoExp({user_term: {term: Var(x), _}, ctx, _})) =>
+  | Some(InfoExp({ user_term: { term: Var(x), _ }, ctx, _ })) =>
     Ctx.lookup_var(ctx, x)
     |> Option.bind(~f=(entry: Ctx.var_entry) =>
          Id.Map.mem(map, entry.id) ? Some(entry.id) : None
@@ -202,7 +274,7 @@ let rec bound_name = (p: Pat.t): Pat.t =>
 
 let definition_of = (map: StaticsBase.Map.t, binder: Id.t): option(Id.t) =>
   switch (Id.Map.find(map, binder)) {
-  | Some(InfoPat({ancestors, _})) =>
+  | Some(InfoPat({ ancestors, _ })) =>
     switch (
       List.find_map(ancestors, ~f=id =>
         switch (Id.Map.find(map, id)) {
@@ -211,7 +283,7 @@ let definition_of = (map: StaticsBase.Map.t, binder: Id.t): option(Id.t) =>
         }
       )
     ) {
-    | Some({user_term: {term: Let(p, def, _), _}, _})
+    | Some({ user_term: { term: Let(p, def, _), _ }, _ })
         when Id.equal(Pat.rep_id(bound_name(p)), binder) =>
       Some(Exp.rep_id(Exp.strip_wrappers(def)))
     | _ => None
