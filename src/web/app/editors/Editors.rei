@@ -14,6 +14,9 @@ module Model: {
   let tracks_visible_rows: (~settings: Settings.t, t) => bool;
   let editor_key: t => string;
   let extra_main_classes: t => list(string);
+  /* Drop derived caches (statics, syntax, dynamics, eval results) from editors
+     while keeping zippers and UI state intact, for older undo/redo entries. */
+  let compact: t => t;
 };
 module StoreMode: {
   [@deriving (show({ with_path: false }), sexp, yojson)]

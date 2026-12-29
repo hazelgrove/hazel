@@ -2,6 +2,11 @@ open Util;
 
 let capped_undo_stack_size = 250;
 
+/* Keep the most recent undo/redo entries warm (full derived caches, preserving
+   instant zero-recompute undo and phys_equal); compact older entries to keep
+   only their zippers (~20x smaller) and recompute on restore. */
+let warm_undo_entries = 8;
+
 module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = Page.Model.t;
@@ -64,6 +69,33 @@ module Update = {
       state;
     };
 
+  let compact_entry = (x: Updated.t(Model.entry)): Updated.t(Model.entry) => {
+    ...x,
+    model: {
+      ...x.model,
+      state: {
+        ...x.model.state,
+        editors: Editors.Model.compact(x.model.state.editors),
+      },
+    },
+  };
+
+  /* Compact the entry crossing the warm window boundary in O(warm_undo_entries):
+     entries beyond that boundary were already compacted on earlier pushes. */
+  let compact_older =
+      (stack: list(Updated.t(Model.entry))): list(Updated.t(Model.entry)) => {
+    let rec go = (i, xs) =>
+      switch (xs) {
+      | [] => []
+      | [hd, ...tl] when i == warm_undo_entries => [
+          compact_entry(hd),
+          ...tl,
+        ]
+      | [hd, ...tl] => [hd, ...go(i + 1, tl)]
+      };
+    go(0, stack);
+  };
+
   /* Undo and redo replace the page without Editors.Update.update. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
     let state = clear_restored_buffer(state);
@@ -98,17 +130,18 @@ module Update = {
           model: {
             current: restore(~from=model.current, x.model.state),
             undo_stack: rest,
-            redo_stack: [
-              {
-                ...x,
-                model:
-                  Model.{
-                    state: model.current,
-                    focus,
-                  },
-              },
-              ...model.redo_stack,
-            ],
+            redo_stack:
+              compact_older([
+                {
+                  ...x,
+                  model:
+                    Model.{
+                      state: model.current,
+                      focus,
+                    },
+                },
+                ...model.redo_stack,
+              ]),
           },
         };
       }
@@ -123,17 +156,18 @@ module Update = {
           ...x,
           model: {
             current: restore(~from=model.current, x.model.state),
-            undo_stack: [
-              {
-                ...x,
-                model:
-                  Model.{
-                    state: model.current,
-                    focus,
-                  },
-              },
-              ...model.undo_stack,
-            ],
+            undo_stack:
+              compact_older([
+                {
+                  ...x,
+                  model:
+                    Model.{
+                      state: model.current,
+                      focus,
+                    },
+                },
+                ...model.undo_stack,
+              ]),
             redo_stack: rest,
           },
         };
@@ -169,17 +203,18 @@ module Update = {
           model.current,
         );
       if (current.historic) {
-        let new_stack = [
-          {
-            ...current,
-            model:
-              Model.{
-                state: model.current,
-                focus,
-              },
-          },
-          ...model.undo_stack,
-        ];
+        let new_stack =
+          compact_older([
+            {
+              ...current,
+              model:
+                Model.{
+                  state: model.current,
+                  focus,
+                },
+            },
+            ...model.undo_stack,
+          ]);
         let undo_stack =
           if (model.current.globals.settings.cap_undo_stack) {
             List.filteri(~f=(i, _) => i < capped_undo_stack_size, new_stack);

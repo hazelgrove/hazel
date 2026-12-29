@@ -720,5 +720,130 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "older undo entries compact derived caches and rebuild cleanly on deep undo/redo",
+      `Quick,
+      () => {
+        let calc = m => {
+          CodeWithStatics.StaticsDebounce.force_on_next := true;
+          History.Update.calculate(
+            ~schedule_action=_ => (),
+            ~is_edited=true,
+            ~dynamics=false,
+            m,
+          );
+        };
+        let m0 = mk_model() |> calc;
+        let m15 =
+          List.init(15, ~f=i => insert(string_of_int(i mod 10)))
+          |> List.fold_left(~init=m0, ~f=(m, a) => apply(m, a) |> calc);
+        check(int, "15 undo entries", 15, undo_len(m15));
+        let top_ed =
+          Page.Update.get_editor(List.hd_exn(m15.undo_stack).model.state);
+        check(
+          bool,
+          "most recent undo entry stays warm",
+          false,
+          phys_equal(top_ed.editor.syntax, Haz3lcore.CachedSyntax.empty_old),
+        );
+        let old_ed =
+          Page.Update.get_editor(
+            List.nth_exn(m15.undo_stack, 10).model.state,
+          );
+        check(
+          bool,
+          "older undo entry compacted syntax cache",
+          true,
+          phys_equal(old_ed.editor.syntax, Haz3lcore.CachedSyntax.empty_old),
+        );
+        check(
+          bool,
+          "older undo entry compacted statics cache",
+          true,
+          phys_equal(old_ed.statics, Haz3lcore.CachedStatics.empty),
+        );
+        /* Undo 12 steps back across the warm boundary, calculating each step
+           without forcing debounce manually (compacted syntax must trigger
+           immediate rebuild even when debounced). */
+        let m_undone =
+          List.init(12, ~f=_ => undo)
+          |> List.fold_left(
+               ~init=m15,
+               ~f=(m, a) => {
+                 let m' = apply(m, a);
+                 History.Update.calculate(
+                   ~schedule_action=_ => (),
+                   ~is_edited=true,
+                   ~dynamics=false,
+                   m',
+                 );
+               },
+             );
+        check(
+          string,
+          "text restored after 12 undos",
+          "012",
+          text_of(m_undone),
+        );
+        let ed_undone = Page.Update.get_editor(m_undone.current);
+        check(
+          bool,
+          "syntax rebuilt on compacted restore",
+          false,
+          ed_undone.editor.syntax.old,
+        );
+        check(
+          bool,
+          "statics rebuilt on compacted restore",
+          false,
+          Haz3lcore.Id.Map.is_empty(ed_undone.statics.info_map),
+        );
+        /* Also verify calculate(~is_edited=false) rebuilds a compacted cell
+           (as happens when switching to another compacted slide after deep undo). */
+        let compacted_cell =
+          CellEditor.Model.compact(CellEditor.Model.mk(ed_undone.editor));
+        let rebuilt_cell =
+          CellEditor.Update.calculate(
+            ~settings=m_undone.current.globals.settings.core,
+            ~is_edited=false,
+            ~queue_worker=None,
+            ~stitch=Fn.id,
+            compacted_cell,
+          );
+        check(
+          bool,
+          "compacted cell rebuilds syntax even with is_edited=false",
+          false,
+          rebuilt_cell.editor.editor.syntax.old,
+        );
+        check(
+          bool,
+          "compacted cell rebuilds statics even with is_edited=false",
+          false,
+          Haz3lcore.Id.Map.is_empty(rebuilt_cell.editor.statics.info_map),
+        );
+        /* Redo 12 steps forward back to the 15-digit text. */
+        let m_redone =
+          List.init(12, ~f=_ => redo)
+          |> List.fold_left(
+               ~init=m_undone,
+               ~f=(m, a) => {
+                 let m' = apply(m, a);
+                 History.Update.calculate(
+                   ~schedule_action=_ => (),
+                   ~is_edited=true,
+                   ~dynamics=false,
+                   m',
+                 );
+               },
+             );
+        check(
+          string,
+          "text restored after 12 redos",
+          "012345678901234",
+          text_of(m_redone),
+        );
+      },
+    ),
   ],
 );

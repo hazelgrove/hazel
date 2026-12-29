@@ -175,6 +175,10 @@ let mark_old: t => t = old => {
   old: true,
 };
 
+/* Shared empty placeholder with old=true, for compacted undo entries whose
+   derived syntax cache was dropped and will rebuild on restore. */
+let empty_old: t = init(Zipper.init()) |> mark_old;
+
 /* statics or refractor model changed but the segment didn't: reuse
  * segment/term_data, recompute only the shape-derived fields. */
 let refresh_shapes =
