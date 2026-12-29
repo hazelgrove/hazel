@@ -620,6 +620,7 @@ let run = (~prev, ~order=?, ~max_steps, info, exp, elab) => {
   switch (elaboration_keeps_type(info, elab, typ)) {
   | Fails(problem) => (breaks(problem), IncrEval.empty)
   | Holds =>
+    let elab = Final.name_free_uses(info, elab);
     switch (evaluate(~prev, info, exp, elab)) {
     | StepLimitExceeded => (
         check_steps(
@@ -653,7 +654,7 @@ let run = (~prev, ~order=?, ~max_steps, info, exp, elab) => {
           )
         };
       (result, EvaluatorState.get_incr_eval(state));
-    }
+    };
   };
 };
 
@@ -1071,16 +1072,50 @@ let bound_string = {|case option_bind((Some(1) : Option(Int)), fun (x : Int) -> 
 
 /* Present proposed stopping places to the judge without running them.
    A hole elsewhere cannot explain a reducible sibling or an invented error. */
-let expect_stop = (msg, expected, e) =>
+let expect_stop = (~info=Statics.Map.empty, msg, expected, e) =>
   Alcotest.(check(bool))(
     msg,
     expected,
-    switch (Final.classify(Final.observe(Statics.Map.empty, e))) {
+    switch (Final.classify(Final.observe(info, e))) {
     | Value
     | Indeterminate(_) => true
     | Unexplained(_) => false
     },
   );
+
+/* As if evaluation had left the bound x where it was. */
+let free_names = () => {
+  let exp = Test_Evaluator_Prelude.parse_exp("(x, let x = 1 in x)");
+  let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+  switch (Exp.strip_wrappers(Final.name_free_uses(info, elab)).term) {
+  | Tuple([Unlabeled(free), Unlabeled({ term: Let(_, _, bound), _ })]) =>
+    expect_stop(~info, "the free x", true, free);
+    expect_stop(~info, "the bound x beside it", false, bound);
+  | _ => Alcotest.fail("expected a pair")
+  };
+};
+
+/* The slots that are left take their arguments in the order they were
+   written in, whatever the order of the fields. A cast around the call
+   says the same, so look under it. */
+let slots = () => {
+  let exp =
+    Test_Evaluator_Prelude.parse_exp(
+      "(? : (a=Int, b=Bool, c=String) -> Int)(c=_, b=true, a=_)",
+    );
+  let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+  let rec call = (e: Exp.t) =>
+    switch (e.term) {
+    | Asc(e, _) => call(e)
+    /* The function has a cast of its own, to keep. */
+    | _ => e
+    };
+  Alcotest.(check(option(string)))(
+    "its type",
+    Some("(c=String, a=Int) -> Int"),
+    Option.map(read(~source=info, call(elab)).typ, ~f=Typ.pretty_print),
+  );
+};
 
 let quotations = () =>
   List.iter(
@@ -1218,6 +1253,13 @@ let operations = () => {
     false,
     eq(left, wrap("B", Exp.temp(Atom(Bool(true))))),
   );
+  let hole = Exp.temp(EmptyHole);
+  expect_stop(
+    "two different tags, one over a hole",
+    false,
+    eq(wrap("A", hole), wrap("B", n(1))),
+  );
+  expect_stop("one tag, over a hole", true, eq(wrap("A", hole), left));
   expect_stop(
     "an earlier difference",
     false,
@@ -1563,6 +1605,12 @@ let recovery_casts = () => {
 let tests = (
   "TypeSafety",
   [
+    Alcotest.test_case(
+      "a free name explains no other use of it",
+      `Quick,
+      free_names,
+    ),
+    Alcotest.test_case("the slots of a partial call", `Quick, slots),
     Alcotest.test_case(
       "Recovery excuses a cast only over a mark",
       `Quick,
