@@ -1205,6 +1205,19 @@ let tests = [
             "Expecting type S but got inconsistent type { let h:Int; let x:Int }"
             ++ help,
           );
+          let pre = "type S = { type T; let x : T } in let f = fun (m : S) -> 0 in ";
+          let named = pre ++ "module A = { type T = Int; let x = 1 } in ";
+          reports(named ++ "f(A)", "module B : S = A and call f(B)");
+          List.iter(
+            ["f(A : { type T; let x : T })", "module B : S = A in f(B)"],
+            ~f=edit =>
+            check(list(string), edit, [], errors_of(named ++ edit))
+          );
+          /* Hiding T would leave a value of the wrong type. */
+          reports(
+            pre ++ "module A = { type T = Int; let x = true } in f(A)",
+            "let x:Bool }$",
+          );
           /* It would lack a member all the same. */
           reports(
             "type S = { let x : Int } in let w = { let h = 1 } in (fun (m : S) -> 0)(w)",

@@ -1175,6 +1175,15 @@ let tests = (
           ["inconsistent with expected type", "Int", "Bool"],
         );
         shows(
+          "module A = { type T = Int; let x = 1 } in let f = fun (m : { type T; let x : T }) -> 0 in f(A)",
+          ~is_at=
+            fun
+            | InfoExp({ user_term: { term: Constructor("A", _), _ }, _ }) =>
+              true
+            | _ => false,
+          ["f(A : { ... })", "module B : S = A", "call f(B)"],
+        );
+        shows(
           "let w = { let x = 1; let z = 2 } in let f = fun (m : { let x : Int }) -> m.x in f(w)",
           ~is_at=
             info =>

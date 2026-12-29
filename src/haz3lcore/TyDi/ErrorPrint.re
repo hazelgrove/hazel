@@ -447,26 +447,19 @@ let expectation_message =
     |> with_unsaid(ctx, ~ana, [syn]);
   };
 
-/* What helps where a module has more members than are expected. */
-let fits_at_written_signature = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): bool =>
-  Option.is_some(ModuleHelpers.at_written_signature(ctx, ~ana, syn))
-  && (
-    !Typ.hides_members(ctx, ana)
-    || (
-      switch (Typ.head_sig(ctx, ana), Typ.head_sig(ctx, syn)) {
-      | (Some(want), Some(have)) =>
-        !
-          List.is_empty(
-            ModuleHelpers.missing_items(
-              ~ana_items=Sig.items(have),
-              Sig.items(want),
-            ),
-          )
-      | _ => false
-      }
-    )
-  );
-let write_signature = "; to leave out its other members, write the signature at the module, e.g. (m : S)";
+/* Suggest a signature only if writing it would resolve the mismatch. */
+let signature_hint = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t) =>
+  if (Option.is_none(ModuleHelpers.at_written_signature(ctx, ~ana, syn))) {
+    None;
+  } else if (Typ.hides_members(ctx, ana)) {
+    Some(
+      ". To hide a type, write the signature on the argument, as in f(A : { ... }). If f takes S, you can also write module B : S = A and call f(B)",
+    );
+  } else {
+    Some(
+      "; to leave out its other members, write the signature at the module, e.g. (m : S)",
+    );
+  };
 
 let hidden_type = (error: Mark.hidden_error) =>
   switch (error) {
@@ -531,7 +524,7 @@ let core_mark_string =
     prn("Constructor %s needs an argument in a pattern", name)
   | ExpectationMismatch({ ana, syn, written_size }) =>
     expectation_message(~written_size?, ctx, ~ana, ~syn)
-    ++ (fits_at_written_signature(ctx, ~ana, ~syn) ? write_signature : "")
+    ++ Option.value(signature_hint(ctx, ~ana, ~syn), ~default="")
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
     let tys = List.map(Typ.of_source(tys), ~f=Typ.in_message_order);
