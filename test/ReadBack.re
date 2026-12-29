@@ -840,12 +840,16 @@ let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t =
     | _ => p
     };
   };
-  (
-    display.show_implicit_quantifiers
-      ? program : ImplicitQuantification.strip_exp(program)
-  )
+  program
   |> Exp.map_term(~f_exp=definition, ~f_mod)
-  |> (e => Any.written_apart(Exp(e)))
+  |> (
+    e =>
+      ImplicitQuantification.as_written(
+        ~show_ascriptions=display.show_ascriptions,
+        ~show_implicit_quantifiers=display.show_implicit_quantifiers,
+        Exp(e),
+      )
+  )
   |> Any.is_exp
   |> Option.value_exn
   |> Exp.map_term(~f_exp, ~f_pat)

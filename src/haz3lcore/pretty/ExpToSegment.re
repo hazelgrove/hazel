@@ -6913,13 +6913,11 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
   any
   |> prepare
   |> Naming.any(ctx)
-  |> (
-    any =>
-      settings.show_implicit_quantifiers
-        ? any : ImplicitQuantification.strip_any(any)
-  )
   |> (any => settings.cut_types ? Any.with_types_cut(any) : any)
-  |> Any.written_apart
+  |> ImplicitQuantification.as_written(
+       ~show_ascriptions=settings.show_ascriptions,
+       ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
+     )
   |> Any.map_term(~f_exp, ~f_pat, ~f_sig);
 };
 let displayed = (~settings, any) =>

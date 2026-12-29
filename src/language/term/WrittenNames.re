@@ -54,7 +54,7 @@ let refers =
     }
   );
 
-let apart = (~functions, any: TermBase.Any.t) => {
+let apart = (~functions, ~keep=(~exposed as _, _) => (), any: TermBase.Any.t) => {
   let variables = ref([]);
   /* One node, even one binder id, can occur in more than one scope.
      Record the choices in traversal order, one for each occurrence. */
@@ -310,6 +310,13 @@ let apart = (~functions, any: TermBase.Any.t) => {
         Make.Exp.let_(Make.Pat.var(y), Make.Exp.var(x), body)
       );
     };
+    /* If the quantifier disappeared, a type already in scope would
+       be read in its place. Outside a let, even a free name in a
+       function header would have no binding. */
+    let quantifier = (~outside=false, _scope, p) =>
+      if (outside) {
+        keep(~exposed=true, p);
+      };
     let rec typ = (scope, t) =>
       T.map_term(~f_exp=exp(scope), ~f_typ=in_type(scope), t)
     and in_type = (scope, go, t: T.t): T.t =>
@@ -325,7 +332,15 @@ let apart = (~functions, any: TermBase.Any.t) => {
         | Var(x) => wrap(Var(TyVar.of_written(use(scope, x))))
         | Rec(tp, body) => under(tp, body, (p, t) => Rec(p, t))
         | TypAbs(tp, body) => under(tp, body, (p, t) => TypAbs(p, t))
-        | Poly(tp, body) => under(tp, body, (p, t) => Poly(p, t))
+        | Poly(tp, body) =>
+          under(
+            tp,
+            body,
+            (p, t) => {
+              quantifier(scope, p);
+              Poly(p, t);
+            },
+          )
         /* A sum declares constructors. Only the payloads are types. */
         | Sum(_) => TypWalk.map_parts(typ(scope), t)
         /* In F@<F>(M).T the function and argument are values. Only
@@ -485,7 +500,11 @@ let apart = (~functions, any: TermBase.Any.t) => {
       (
         below,
         p,
-        expr(recursive(Pat.get_num_of_vars(p), d) ? below : scope, d),
+        expr(
+          ~at_let=Option.is_none(MPat.of_pat(p)),
+          recursive(Pat.get_num_of_vars(p), d) ? below : scope,
+          d,
+        ),
       );
     }
     /* An elaborated constructor means its sum, even under a variable
@@ -515,7 +534,7 @@ let apart = (~functions, any: TermBase.Any.t) => {
         };
       };
     }
-    and exp = (scope, go, e: E.t): E.t => {
+    and exp = (~let_rhs=?, scope, go, e: E.t): E.t => {
       let (term, wrap): (E.term, E.term => E.t) = IdTagged.unwrap(e);
       switch (term) {
       | Var(x) => wrap(Var(value(scope, TyVar.of_written(x))))
@@ -558,6 +577,11 @@ let apart = (~functions, any: TermBase.Any.t) => {
         wrap(Match(expr(scope, scrut), cases));
       | TypFun(tp, body, n) =>
         let (inside, tp) = binders(scope, tp);
+        quantifier(
+          ~outside=!Option.exists(let_rhs, ~f=phys_equal(e)),
+          scope,
+          tp,
+        );
         wrap(TypFun(tp, expr(inside, body), n));
       | TyAlias(tp, def, body) =>
         let (below, inside, tp) = declaration(scope, tp);
@@ -574,15 +598,22 @@ let apart = (~functions, any: TermBase.Any.t) => {
       | _ => go(e)
       };
     }
-    and expr = (scope, e) =>
-      E.map_term(~f_exp=exp(scope), ~f_typ=in_type(scope), e)
+    and expr = (~at_let=false, scope, e) =>
+      E.map_term(
+        ~f_exp=exp(~let_rhs=?Option.some_if(at_let, e), scope),
+        ~f_typ=in_type(scope),
+        e,
+      )
     and item = (~member, scope, item: Mod.t) =>
       switch (item.term) {
       | ModVal(x, d) =>
         let name = TyVar.at(x, PathRoot(Mod.rep_id(item)));
         let below = add_value(scope, bind(~member, ~label=x, name));
         let inside = recursive(Some(1), d) ? below : scope;
-        (below, Mod.with_def(item, expr(inside, d)));
+        (
+          below,
+          Mod.with_def(item, expr(~at_let=!Token.is_ctr(x), inside, d)),
+        );
       | ModLet(p, d)
       | ModRenamed(_, p, d) when Option.is_none(SugaredLet.detect(p)) =>
         let (below, p, d) = definition(~item, ~member, scope, p, d);

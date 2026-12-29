@@ -459,6 +459,12 @@ let check_result = (~use=Fn.id, src) => {
 
 let client = (what, text) => "module Q = (" ++ text ++ ") in " ++ what;
 let examples = [
+  test_case("A displayed result keeps the binder of its signature", `Quick, () =>
+    check_result(
+      ~use=client("Q@<Bool>(true).z"),
+      "let f : a -> { let z : a; type a = Int } = fun (x : a) -> { let z = x; type a = Int } in f",
+    )
+  ),
   test_case("A function in a probed module keeps its environment", `Quick, () =>
     List.iter(
       [
