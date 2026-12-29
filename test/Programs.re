@@ -1195,7 +1195,7 @@ and gen_read_by_label = (scope, (m, members, (label, t)), st) => {
         : Printf.sprintf(
             "let %s = case (%s : ?) | (%s) => %sm | _ => %s end",
             x,
-            m,
+            tuple,
             pattern(x ++ "m"),
             x,
             gen_exp(defining(scope, [x], t), t, 0, st),
@@ -1813,6 +1813,21 @@ let gen_types = (options: options, st): (scope, list(string)) => {
 
 let written_out = definitions =>
   String.concat(List.map(definitions, ~f=d => d ++ " in\n"));
+
+/* Exercise a member read as the result of the program. A suspended
+   match can otherwise be hidden behind an unused binding. */
+let gen_member_read = st => {
+  let (scope, types) = gen_types(running, st);
+  let field = ("target", Some(Int));
+  let (body, members) =
+    percent(50, st)
+      ? ("let target=7", [field])
+      : ("let z=true; let target=7", [("z", Some(Bool)), field]);
+  let (scope, definitions) =
+    gen_read_by_label(scope, ("Owner", members, ("target", Int)), st);
+  written_out(types @ ["module Owner={" ++ body ++ "}", ...definitions])
+  ++ fst(List.hd_exn(vars(scope)));
+};
 
 let gen = (~one_result=false, options: options, st): string => {
   let (scope, types) = gen_types(options, st);
