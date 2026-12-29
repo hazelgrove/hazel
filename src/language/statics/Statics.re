@@ -1633,6 +1633,13 @@ and uexp_to_info_map_core =
         ~is_synswitch=false,
         ~is_of_value=true,
         ~co_ctx=scope_co_ctx,
+        /* A signature can give a member more than its definition says.
+           The value must have that type already where later items use
+           the binding. As in a list pattern, cast the variables there.
+           An annotation on the pattern still supplies its own cast. */
+        ~cast_variables=
+          Option.is_some(b.checked_at)
+          && !Typ.equal_up_to_aliases(ctx, b.ty_p, b.def.elab_syn_ty),
         ~ana=b.ty_p,
         b.p,
         m,

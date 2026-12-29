@@ -996,6 +996,31 @@ f|},
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     QCheck_alcotest.to_alcotest(qcheck_statics_outputs_closed_signatures),
     QCheck_alcotest.to_alcotest(qcheck_subexp_recheck_preserves_type),
+    Alcotest.test_case(
+      "Each member recovers its type without the enclosing signature",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          {|module A : { let a : Int } = { let a = (1 : ?) } in A|},
+          {|({ let a = ? } : { let a:Int })|},
+          {|let m:{let a:Int;let b:Bool}={let (a,b)=((true:?), (1:?))} in (m.a,m.b)|},
+          {|module M:{module P:{let a:Int}}={module P={let a=("hi":?)}} in M.P.a|},
+          {|let xs : [{let a:Int}] = [{let a=?}] in xs|},
+          {|type U = + K({let a:Int}) in case K({let a=("hi":?)}) | K(m)=>m.a + 1 end|},
+          {|module M:{let a:Int; let b:String}={let (a,c)=(("hi", 1):?); let b=(a:?)++"!"} in M.b|},
+          {|module M:{let f:Int -> Int; let b:String}={let f(x)=("hi":?); let b=(f(0):?)++"!"} in M.b|},
+          {|module M:{let a:Int; let b:String}={let a:?=("hi":?); let b=(a:?)++"!"} in M.b|},
+        ],
+        ~f=program =>
+        check_no_violations(
+          ~violations=differing_subs(~keep_expectation=false),
+          ~show=show_syn_disagreement,
+          ~msg=program,
+          parse_exp(program),
+        )
+      )
+    ),
     qcheck_subexp_synthesis_agrees_disabled,
     duplicate_sum_recheck_disabled,
     one_label_recheck_disabled,
