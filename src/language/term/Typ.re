@@ -7809,14 +7809,11 @@ let usage = (~labels_known, ctx: Ctx.t, spine: recursive_spine): usage => {
       List.fold(resolved_items(s), ~init=none, ~f=(acc, item) =>
         switch (Sig.typ_of_item(item)) {
         | None => acc
-        | Some(t) =>
-          /* The type arguments of a shared hole are compared exactly. */
-          let strict =
-            switch (item.term) {
-            | SigHole(_) => labels_known
-            | _ => false
-            };
-          part(~strict, acc, t);
+        /* As in of_signatures, only casts compare the types of
+           unfinished items. A recursive call must observe exactly
+           the same parameters as one unfolding of its body. */
+        | Some(_) when !labels_known && Sig.is_hole(item) => acc
+        | Some(t) => part(~strict=Sig.is_whole_hole(item), acc, t)
         }
       )
     | Sig(Open(_)) => raise(Sig.OpenSignature)

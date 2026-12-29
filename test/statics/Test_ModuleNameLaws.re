@@ -1222,6 +1222,46 @@ let wider = d => {
   };
 };
 
+let unfinished = d =>
+  switch (d.head) {
+  | Simple
+  | Field => "?"
+  | Apply => "let ?:a"
+  | Member => "module ?:a"
+  | Family
+  | Both => "type ?=a"
+  };
+
+/* Static consistency compares declared members. A hole alone cannot
+   make a recursive argument matter. A cast must still account for a
+   filling of that same hole that uses the argument. */
+let recursive_hole = d => {
+  let next = d.other_first ? "module M:R([a])" : "let m:R(a)";
+  let source = (item, use) =>
+    fmt("type R(a)={%s;%s} in %s", next, item, use);
+  let hole = unfinished(d);
+  let uses =
+    fmt("let x:R(%s)=? in let y:R(%s)=x in y", ground(d), opposite(d));
+  ignore(clean(~reader=Eval.parse_exp, source(hole, uses)));
+  let filled = source("let v:a", uses);
+  if (List.is_empty(check(filled).errors)) {
+    fail(filled, "a declared dependency must distinguish the arguments");
+  };
+  let cast =
+    source(
+      hole,
+      fmt(
+        "(({type T=R(%s);let x=1}:?):{type T=R(%s);let x:Int}).x",
+        ground(d),
+        opposite(d),
+      ),
+    );
+  switch (Eval.evaluate(clean(~reader=Eval.parse_exp, cast).elab).term) {
+  | Dot(_) => ()
+  | _ => fail(cast, "a cast relied on a filling at different arguments")
+  };
+};
+
 /* A hole site can be shared by two applications. A replacement for
    the hole still sees the argument at each application. Check one
    filling that observes the argument and one that ignores it. */
@@ -1901,6 +1941,18 @@ let entries = [
     ~more=aliases_used,
     "the shared name survives a chain of signature definitions",
     chain,
+  ),
+  law(
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=
+      List.map(["?", "let ?:a", "module ?:a", "type ?=a"], ~f=item =>
+        (item, d => String.equal(item, unfinished(d)))
+      )
+      @ [("changing argument", d => d.other_first)],
+    "recursive signatures use only declared members until a cast",
+    recursive_hole,
   ),
   law(
     ~count=48,
