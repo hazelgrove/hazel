@@ -160,9 +160,60 @@ let typed_law = (name, speed, programs) =>
     )
   );
 
+/* Include persistence, as for format at the CLI. Reusing the first
+   segment would skip reading the printed hole markers and deciding
+   where an unfinished declaration ends. */
+let format_twice = text => {
+  let parse = text =>
+    PersistentZipper.parse_text(
+      ~source="module format",
+      ~root=Exp,
+      Token.trim_leading_code_whitespace(text),
+    )
+    |> Option.value_exn;
+  let read = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let format = z =>
+    Zipper.unselect_and_zip(~erase_buffer=true, z)
+    |> PrettySegment.prettify(~width=60)
+    |> MarkerParse.seg_to_text;
+  let original = parse(text);
+  let once = format(original);
+  let again = parse(once);
+  Alcotest.check(
+    Alcotest.bool,
+    text ++ " reads back",
+    true,
+    Printed.equal.exp(read(original), read(again)),
+  );
+  Alcotest.check(Alcotest.string, text, once, format(again));
+  once;
+};
+let gaps =
+  Alcotest.test_case(
+    "A missing semicolon starts another item after formatting", `Quick, () =>
+    List.iter(
+      [
+        "{\n  let x = 1\n  let y = x + 1\n}",
+        "{\n  module X = {}\n  module Y = X\n}",
+        "type S = {\n  let x : Int\n  let y : Bool\n} in 0",
+        "type S = {\n  module X : {}\n  module Y : {}\n} in 0",
+      ],
+      ~f=text => {
+        let once = format_twice(text);
+        Alcotest.check(
+          Alcotest.bool,
+          "mark the missing separator",
+          true,
+          String.is_substring(once, ~substring=Token.concave_hole_marker),
+        );
+      },
+    )
+  );
+
 let tests = (
   "ModulePrinting",
   [
+    gaps,
     reads_back_law("print and read back", `Quick, quick_programs),
     reads_back_law(
       "print and read back, more",

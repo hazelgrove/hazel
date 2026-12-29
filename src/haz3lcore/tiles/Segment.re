@@ -254,6 +254,15 @@ let starts_declaration = (p: Piece.t) =>
   | _ => false
   };
 
+/* During a recovering parse a printed gap is still a marker tile.
+   Both spellings start the next item at the same sort. */
+let item_hole = (p: Piece.t) =>
+  switch (p) {
+  | Grout({ shape: Concave, _ }) => true
+  | Tile({ form: Tok(token), _ }) => Token.is_concave_hole_marker(token)
+  | _ => false
+  };
+
 /* A missing semicolon can sit on either side of the line break, with
    spaces and comments between them. Look only at the adjacent pieces. */
 let starts_item = (~declarations, pieces: array(Piece.t), gap) => {
@@ -267,10 +276,7 @@ let starts_item = (~declarations, pieces: array(Piece.t), gap) => {
       || Piece.is_secondary(pieces[i])
       && (Piece.is_linebreak(pieces[i]) || scan(i + step, step))
     );
-  switch (pieces[gap]) {
-  | Grout({ shape: Concave, _ }) => scan(gap - 1, -1) || scan(gap + 1, 1)
-  | _ => false
-  };
+  item_hole(pieces[gap]) && (scan(gap - 1, -1) || scan(gap + 1, 1));
 };
 
 /* Only a line break implies a semicolon in the printed program.
@@ -284,8 +290,7 @@ let after_item_gap = (place: Form.Expansion.place, before: t) => {
     switch (ps) {
     | [Secondary(_) as p, ...ps] =>
       scan(gap, line || Piece.is_linebreak(p), ps)
-    | [Grout({ shape: Concave, _ }), ...ps] when !gap =>
-      scan(true, line, ps)
+    | [p, ...ps] when !gap && item_hole(p) => scan(true, line, ps)
     | _ => gap && line
     };
   (Sort.equal(place.parent, Mod) || Sort.equal(place.parent, Sig))
@@ -296,7 +301,7 @@ let after_item_gap = (place: Form.Expansion.place, before: t) => {
    implicit semicolons the same start as after a written semicolon.
    Keep all the original pieces, including the gaps themselves. */
 let map_item_lines = (seg: t, ~f) =>
-  if (List.exists(seg, ~f=Piece.is_grout)
+  if (List.exists(seg, ~f=item_hole)
       && List.exists(seg, ~f=p =>
            Piece.is_linebreak(p) || starts_declaration(p)
          )) {
