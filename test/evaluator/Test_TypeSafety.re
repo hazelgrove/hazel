@@ -685,10 +685,10 @@ let applied = (elab: Exp.t): applied => {
   };
 };
 
-/* An original and a change to try with its evaluation cache. */
+/* Each edit starts with the same program and its evaluation cache. */
 type case = {
   exp: Exp.t,
-  edit: ProgramEdits.edit,
+  edits: list(ProgramEdits.edit),
   order: option(int),
   may_diverge: bool,
 };
@@ -722,7 +722,7 @@ let gen = (~original, st): case => {
   let order =
     Programs.percent(25, st)
       ? Some(QCheck.Gen.int_bound(1_000_000, st)) : None;
-  let edit =
+  let edit = _ =>
     Programs.percent(75, st)
       ? ProgramEdits.Misplace(QCheck.Gen.int_range(0, 5999, st))
       : ProgramEdits.gen(st);
@@ -737,7 +737,7 @@ let gen = (~original, st): case => {
           : Programs.gen(~one_result=!wide, options, st);
   {
     exp: Programs.parse(src),
-    edit,
+    edits: List.init(original && !quick ? 20 : 1, ~f=edit),
     order,
     may_diverge: labeled,
   };
@@ -797,7 +797,7 @@ let coverage = (~original) => {
   let aim = QuickAndSlow.aim;
   let compared = aim(~minimum=20, "compared");
   let complete = aim(~minimum=original ? 20 : 0, "complete programs");
-  let complete_edits = aim(~minimum=original ? 5 : 0, "complete edits");
+  let complete_edits = aim(~minimum=original ? 50 : 0, "complete edits");
   let (program_counts, record_program) = trace_counts("program");
   let (edit_counts, record_edit) = trace_counts("edit");
   let left_out = aim(~minimum=2, "with a quantifier left out");
@@ -863,7 +863,7 @@ let coverage = (~original) => {
     | Breaks(why) => Alcotest.fail(why)
     | Safe(trace) =>
       record_edit(~compared=edited, trace);
-      if (trace.complete) {
+      if (trace.complete && trace.evaluated) {
         reach(complete_edits);
       };
       if (has_error) {
@@ -884,6 +884,9 @@ let law = (~original) => {
   QuickAndSlow.law(
     ~quick=1,
     ~count=80,
+    /* The original stream checks twenty edits per program. Give each
+       draw a part so shards can divide the work without sharing a cache. */
+    ~parts=original ? 80 : 16,
     ~aims,
     original
       ? "Progress and preservation for complete programs"
@@ -910,12 +913,14 @@ let law = (~original) => {
           ),
       gen(~original),
     ),
-    ({ exp, edit, order, may_diverge }) => {
+    ({ exp, edits, order, may_diverge }) => {
       let (info, elab) = StandaloneProgram.statics_and_elab(exp);
       let (judged, prev) =
         run(~prev=IncrEval.empty, ~order?, ~max_steps, info, exp, elab);
       program(~may_diverge, info, exp, elab, judged);
-      edited(judge_edit(~prev, ~order, ~max_steps, exp, edit));
+      List.iter(edits, ~f=edit =>
+        edited(judge_edit(~prev, ~order, ~max_steps, exp, edit))
+      );
       true;
     },
   );
