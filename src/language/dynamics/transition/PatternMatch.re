@@ -19,6 +19,31 @@ let combine_result = (r1: match_result, r2: match_result): match_result =>
  * Collected during pattern matching when patterns are targeted. */
 type sample_closures = list((CallStack.t, int, int) => Sample.t);
 
+/* Match a list literal pattern against a scrutinee. For an indeterminate
+   `Cons`, compare elements one by one via `combine_result` so a definite
+   mismatch in the known prefix overrides an indeterminate tail instead of
+   short-circuiting on tail length inside `Unboxing.unbox(ListLitn _)`. */
+let rec match_list_lit =
+        (
+          recur: (Pat.t, DHExp.t) => match_result,
+          ps: list(Pat.t),
+          d: DHExp.t,
+        )
+        : match_result =>
+  switch (ps, DHExp.term_of(d)) {
+  | ([], Cons(_)) => DoesNotMatch
+  | ([p, ...ps], Cons(x', xs', _)) =>
+    combine_result(
+      recur(p, x'),
+      match_list_lit(recur, ps, Ascriptions.transition_multiple(xs')),
+    )
+  /* Non-Cons scrutinees (ListLit, holes, casts, etc.) go through Unboxing. */
+  | (_, _) =>
+    let* s' = Unboxing.unbox(ListLitn(List.length(ps)), d);
+    List.map2_exn(ps, s', ~f=recur)
+    |> List.fold_left(~f=combine_result, ~init=Matches([]));
+  };
+
 /* Core pattern matching logic - just a switch on pattern structure */
 let match_pattern =
     (recur: (Pat.t, DHExp.t) => match_result, dp: Pat.t, d: DHExp.t)
@@ -32,15 +57,10 @@ let match_pattern =
     let V(_, kind) = Atom.unpack(c);
     let* d' = Unboxing.unbox(Atom(kind), d);
     Atom.equal(c, Atom.repack(kind, d')) ? Matches([]) : DoesNotMatch;
-  | ListLit(xs) =>
-    let* s' = Unboxing.unbox(ListLitn(List.length(xs)), d);
-    List.map2_exn(xs, s', ~f=recur)
-    |> List.fold_left(~f=combine_result, ~init=Matches([]));
+  | ListLit(xs) => match_list_lit(recur, xs, d)
   | Cons(x, xs) =>
     let* (x', xs') = Unboxing.unbox(Cons, d);
-    let* m_x = recur(x, x');
-    let* m_xs = recur(xs, xs');
-    Matches(m_x @ m_xs);
+    combine_result(recur(x, x'), recur(xs, xs'));
   | Constructor(ctr, _) =>
     let* () = Unboxing.unbox(SumNoArg(ctr), d);
     Matches([]);
