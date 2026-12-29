@@ -839,8 +839,13 @@ let hides_only_what_is_switched_off = (display, program) => {
     ExpToSegment.Settings.cut_types: false,
   };
   let shown = shown_program(display, program);
+  /* An elaborated type may be written out where its name is still
+     readable, e.g. the sum for Option(Int). Naming precedes even the
+     switch for implicit binders, whose names can occur in arguments.
+     Require those exact names and arguments in the display. */
+  let named = Naming.exp(ExpToSegment.in_scope_everywhere, program);
   Printed.equal.exp(
-    without_hidden(display, program),
+    without_hidden(display, named),
     without_hidden(display, shown),
   )
   || QCheck.Test.fail_reportf(

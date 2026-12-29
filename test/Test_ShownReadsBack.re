@@ -450,7 +450,9 @@ let module_elaboration = (~show_ascriptions=true, name, src) =>
         0,
         List.length(Test_Statics_Prelude.errors(info)),
       );
-      ignore(reads_back(shown_with(~casts=show_ascriptions, ()), elab));
+      let display = shown_with(~casts=show_ascriptions, ());
+      ignore(hides_only_what_is_switched_off(display, elab));
+      ignore(reads_back(display, elab));
     },
   );
 
