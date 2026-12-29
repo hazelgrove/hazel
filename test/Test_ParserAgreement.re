@@ -618,6 +618,17 @@ let found = [
     ],
   ),
   (
+    "a missing operator at a line break can start another item",
+    [
+      "{ type t = _⧖\n`a-b` + rec t-> t -> A }",
+      "type t = { let x ⧖\r\nA (? =\rx ) } in 1 ",
+      "{ type t = A . A ( Int )⧖\r( _ = A ,  ? = B) + Void }#c#",
+      "type s = { type t = + A ( Int )\n⧖ + ^^probe(Int) + A } in 1",
+      "{ let x = 0 ⧖ #comment#\nlet y = 1 }",
+      "type t = {type T = Int \n #comment# ⧖ let x : T} in 1",
+    ],
+  ),
+  (
     "a hole before an ambiguous tile must survive loading",
     [
       "¿(x)",

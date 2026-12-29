@@ -509,6 +509,14 @@ let weave =
                     (child, expect(label_tok));
                   },
                 );
+              /* Menhir has already grouped the next line into the
+                 current member. A missing semicolon restarts the sort,
+                 and can even split a form such as rec t -> t. Only
+                 the editor has read those tokens at their new sort. */
+              if (t.form == Compound(ModBody) && Segment.has_item_gap(child)) {
+                note("line break at a missing item separator");
+                raise(Mismatch);
+              };
               (
                 children_acc @ [child @ gap_pieces(gap)],
                 [tok, ...label_acc],

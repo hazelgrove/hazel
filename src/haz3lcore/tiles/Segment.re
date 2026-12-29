@@ -283,6 +283,12 @@ let starts_item = (~declarations, pieces: array(Piece.t), gap) => {
 /* Only a line break implies a semicolon in the printed program.
    Remolding can restart at a declaration without supplying one. */
 let is_item_gap = starts_item(~declarations=false);
+let has_item_gap = (seg: t) =>
+  List.exists(seg, ~f=item_hole)
+  && {
+    let pieces = Array.of_list(seg);
+    Array.existsi(pieces, ~f=(i, _) => is_item_gap(pieces, i));
+  };
 
 /* The same test while reading from left to right, just before
    the first token on the next line. */
