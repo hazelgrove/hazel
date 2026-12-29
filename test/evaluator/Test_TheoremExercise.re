@@ -253,7 +253,7 @@ let goal_reads_the_prelude = {
   let again =
     QuickAndSlow.aim(~minimum=20, "the same constructors, declared again");
   QuickAndSlow.law(
-    ~quick=4,
+    ~quick=2,
     ~count=1000,
     ~aims=[speaks, silent, citing, again],
     "the goal reads the instructor's definitions",
