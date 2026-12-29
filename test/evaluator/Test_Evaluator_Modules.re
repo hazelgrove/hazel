@@ -1567,6 +1567,13 @@ let check_module_steps = code => {
 let retained_module_interfaces =
   List.map(
     [
+      "({?;type T(a)=(slot=(key=a,extra=Bool),tail=[T(a)]);let x:T(Int).slot.key=1}:{type T(a)=(slot=(key=a,extra=Bool),tail=[T(a)]);let x:T(Int).slot.key;?})",
+      "({ type T(a)=(x=a);let x=1 }:{type T(a)=(x=a);let x:T(Int).x})",
+      "({module I={type T(a)=(x=a)};let x=1 }:{module I:{type T(a)=(x=a)};let x:I.T(Int).x})",
+      "({type T(a)=(x=a); type U=T(Bool).x;let y=true}:{type T(a)=(x=a); type U=T(Bool).x;let y:U})",
+      "({type T(a)=(x=a); module N={let y=true}}:{type T(a)=(x=a);module N:{let y:T(Bool).x}})",
+      "let v : {type T(a)=(x=a);let x:T(Int).x} = {type T(a)=(x=a); let x=1} in v.x",
+      "fun (v : {type T(a)=(x=a);let x:T(Int).x}) -> v.x",
       "{ ?; let x = 1 } : { let x : Int; ? }",
       "{ let x = 1; ? } : { let x : Int; ? }",
       "{ ?; type T = Int } : { type T = Int; ? }",
