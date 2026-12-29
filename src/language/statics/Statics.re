@@ -6147,8 +6147,13 @@ and upat_to_info_map =
       );
 
     | Tuple(ps) =>
-      /* As for expressions */
-      let taken = TupleEntry.take_repeated_labels(ps);
+      /* Entry types, coverage and matching follow the value's order.
+         Scope follows the written pattern, even when labels rearrange it. */
+      let taken =
+        TupleEntry.take_repeated_labels(ps)
+        |> List.mapi(~f=(i, entry) =>
+             TupleEntry.map(((label, p)) => (i, label, p), entry)
+           );
       let expected_labels =
         LabeledTupleStaticsHelpers.expected_labels_of_ana(ctx, ana, taken);
       let expected_as_written =
@@ -6167,19 +6172,27 @@ and upat_to_info_map =
         List.map(inferred_ps, ~f=((inferred, p)) =>
           Option.first_some(TupleEntry.known_label_name(p), inferred)
         );
-      /* Each entry's type in the tuple's type and in its syn type */
+      /* Both orders are permutations, including unnamed entries
+         and those whose labels repeat. */
+      let by_index = xs => {
+        let ordered = Array.of_list(xs);
+        List.iter(xs, ~f=((i, _) as x) => ordered[i] = x);
+        Array.to_list(ordered) |> List.map(~f=snd);
+      };
+      let written =
+        List.zip_exn(inferred_ps, modes)
+        |> List.mapi(~f=(matched, ((inferred, entry), mode)) => {
+             let (i, _, _) = TupleEntry.value(entry);
+             (i, (matched, inferred, entry, mode));
+           })
+        |> by_index;
       let ctx_tuple = ctx;
-      let (ctx, tys, cons, m, info_pats, ps_elabs, typ_co_ctxs) =
-        List.fold2_exn(
-          inferred_ps,
-          modes,
-          ~init=(ctx, [], [], m, [], [], []),
-          ~f=(
-               (ctx, tys, cons, m, info_all, elabs, typ_co_ctxs),
-               (inferred_label, entry),
-               ana,
-             ) => {
-            let (taken_label, value) = TupleEntry.value(entry);
+      let ((ctx, m), checked) =
+        List.fold_map(
+          written,
+          ~init=(ctx, m),
+          ~f=((ctx, m), (matched, inferred_label, entry, ana)) => {
+            let (_, taken_label, value) = TupleEntry.value(entry);
             let (info, value_elab, m) =
               go(~ctx, ~ana=TupleEntry.value(ana), value, m);
             let (info, m) =
@@ -6273,24 +6286,26 @@ and upat_to_info_map =
                 m,
               );
             (
-              info.ctx,
-              [entry_tys, ...tys],
-              [constraint_, ...cons],
-              m,
-              [info, ...info_all],
-              [elab, ...elabs],
-              [free, ...typ_co_ctxs],
+              (info.ctx, m),
+              (matched, (entry_tys, constraint_, info, elab, free)),
             );
           },
         );
-      let (tys, cons, info_pats, ps_elabs) = (
-        List.rev(tys),
-        List.rev(cons),
-        List.rev(info_pats),
-        List.rev(ps_elabs),
-      );
+      let (tys, cons, info_pats, ps_elabs, typ_co_ctxs) =
+        List.fold_right(
+          by_index(checked),
+          ~init=([], [], [], [], []),
+          ~f=((ty, c, info, p, free), (tys, cons, infos, ps, co_ctxs)) =>
+          (
+            [ty, ...tys],
+            [c, ...cons],
+            [info, ...infos],
+            [p, ...ps],
+            [free, ...co_ctxs],
+          )
+        );
       add(
-        ~typ_co_ctx=CoCtx.union(List.rev(typ_co_ctxs)),
+        ~typ_co_ctx=CoCtx.union(typ_co_ctxs),
         ~rule_ty=Prod(List.map(~f=fst, tys)) |> Typ.temp,
         ~syn_ty=Prod(List.map(~f=snd, tys)) |> Typ.temp,
         /* The errors on its labels may already say why it does not fit. */
@@ -6314,8 +6329,12 @@ and upat_to_info_map =
           Some(
             LabeledTupleHelpers.derive_label_inference_info(
               ~matched=
-                List.map(inferred_ps, ~f=((_, entry)) =>
-                  Pat.rep_id(snd(TupleEntry.value(entry)))
+                List.map(
+                  inferred_ps,
+                  ~f=((_, entry)) => {
+                    let (_, _, p) = TupleEntry.value(entry);
+                    Pat.rep_id(p);
+                  },
                 ),
               original_labels,
               new_labels,

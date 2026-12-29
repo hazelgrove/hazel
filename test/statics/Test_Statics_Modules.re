@@ -5373,6 +5373,65 @@ let test_proof_of_binding_scoping =
     },
   );
 
+let test_labeled_pattern_scope =
+  Alcotest.test_case(
+    "Labels pair fields without changing the scope of an earlier module",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          {|case (a=true, b={ type T = Bool }) | (b=m, a=x : m.T) => if x then 1 else 2 end|},
+          {|case (b={ type T = Bool }, a=true) | (b=m, a=x : m.T) => if x then 1 else 2 end|},
+          {|let f : (a=Bool,b={type T=Bool}) -> Int = fun (b=m, a=x:m.T) -> if x then 1 else 2 in f(a=true,b={type T=Bool})|},
+          {|module M = { type T = + A + B; let x : T = B } in case (a=M.x, b=M) | (b=m, a=A : m.T) => 0 | (b=m,a=B:m.T) => 1 end|},
+          {|case (l=true,c=0,r={type T=Bool}) | (r=m, i, l=y : m.T) => if y then i else 2 end|},
+          {|module m={type T=Int} in case (b={type T=Bool},a=3) | (a=x:m.T,b=m) => x+1 end|},
+          {|module m={type T=Int} in case (a=true,b={type T=Bool}) | (b=m,a=x:m.T) => if x then 1 else 0 end|},
+          {|case (a=(y=1),b={type T=Int}) | (b=m, a=(y=x : m.T)) => x end|},
+          {|case (a=[1],b={type T=Int}) | (b=m, a=[x : m.T]) => x | _ => 1 end|},
+        ],
+        ~f=prog =>
+        Alcotest.(check(int))(prog, 0, List.length(marks_of(prog)))
+      );
+      let one = (prog, wanted) => {
+        /* The three delimiters of a case share one diagnostic. */
+        let marks =
+          statics(parse_exp(prog))
+          |> Language.Id.Map.filteri(~f=(~key, ~data) =>
+               Language.Id.equal(key, Language.Info.id_of(data))
+             )
+          |> errors
+          |> List.concat_map(~f=snd);
+        Alcotest.(check(bool))(
+          prog,
+          true,
+          switch (marks) {
+          | [mark] => wanted(mark)
+          | _ => false
+          },
+        );
+      };
+      one(
+        {|case (b={ type T = Bool }, a=true) | (a=x : m.T,b=m) => if x then 1 else 2 end|},
+        fun
+        | Language.Mark.TypFreeTypeVariable("m") => true
+        | _ => false,
+      );
+      one(
+        {|module M = { type T = + A + B; let x : T = B } in case (a=M.x, b=M) | (b=m, a=A : m.T) => 0 end|},
+        fun
+        | Language.Mark.InexhaustiveMatch(_) => true
+        | _ => false,
+      );
+      one(
+        {|case (a=true,b={type T=Int}) | (b=m,a=x:m.T) => x end|},
+        fun
+        | Language.Mark.ExpectationMismatch(_) => true
+        | _ => false,
+      );
+    },
+  );
+
 let test_dependent_tuple_pattern_path_does_not_escape =
   Alcotest.test_case(
     "A path m.T in a tuple pattern leaves scope for def_ana, coverage, Fun elaboration, and Theorem",
@@ -6536,6 +6595,7 @@ let tests = (
     test_name_twice_in_sig,
     test_meet_refining_submodule_does_not_tighten_sibling_path,
     test_misfit_ascription_with_open_signature_does_not_crash,
+    test_labeled_pattern_scope,
     test_dependent_tuple_pattern_path_does_not_escape,
     Alcotest.test_case(
       "expanding a module binding does not add an ancestor", `Quick, () => {
