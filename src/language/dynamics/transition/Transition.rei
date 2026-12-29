@@ -5,7 +5,6 @@ type step_kind =
   | Seq
   | LetBind(list(string))
   | TheoremBind(list(string))
-  | RecordTheorem
   | WrapClosure
   | FixUnwrap(list(string))
   | FixClosure

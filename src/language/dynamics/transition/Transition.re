@@ -101,11 +101,10 @@ type step_kind =
   | InvalidStep
   | VarLookup
   | Seq
-  /* In substitution mode these steps carry the names they substitute,
-     in pattern order. See stepper_justification. */
+  /* In substitution mode these steps carry the names they bind, in
+     pattern order. See stepper_justification. */
   | LetBind(list(string))
   | TheoremBind(list(string))
-  | RecordTheorem
   | WrapClosure
   | FixUnwrap(list(string))
   | FixClosure
@@ -183,7 +182,6 @@ let provenance_of_kind: step_kind => provenance =
   | CompleteFilter
   | BuiltinWrap
   | MarkIncomparable
-  | RecordTheorem
   | RemoveParens
   | RemoveExplicitNonlabel => Administrative({ may_delegate: false })
   | Ascription
@@ -218,7 +216,6 @@ let stays_in_place: step_kind => bool =
   | Seq
   | LetBind(_)
   | TheoremBind(_)
-  | RecordTheorem
   | WrapClosure
   | FixUnwrap(_)
   | FixClosure
@@ -1702,7 +1699,6 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | WrapClosure
   | FixClosure
   | MarkIncomparable
-  | RecordTheorem
   | RemoveParens
   | RemoveExplicitNonlabel => true;
 
@@ -1737,7 +1733,6 @@ let stepper_justification: step_kind => justification =
   fun
   | LetBind(xs) => naming("substitution", " for ", xs)
   | TheoremBind(xs) => naming("theorem", " ", xs)
-  | RecordTheorem => plain("record theorem")
   | Seq => plain("sequence")
   | FixUnwrap(xs) => naming("unroll fixpoint", ", substituting ", xs)
   | UpdateTest => plain("update test")

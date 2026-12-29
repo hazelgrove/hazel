@@ -98,7 +98,8 @@ type filter = Grammar.filter(IdTagged.IdTag.t);
 type deferral_position_t = Grammar.deferral_position_t;
 
 /* The types [ty] is made of. A label is no such part, and neither are the types
-   in a hole or a signature, which substitution leaves alone. */
+   in a signature or a hole, which substitution leaves alone, but for the type
+   that an ill-kinded one is held as. */
 let typ_parts = (ty: typ_t): list(typ_t) =>
   switch (ty.term) {
   /* The type an ill-kinded one is held as is used where the `?` is */
