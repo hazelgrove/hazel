@@ -1367,6 +1367,10 @@ let tests = (
       "module M = { type T = + A + B(Int) } in type T = M.T in case B(0) | B(_) => 1 | A => 2 end",
     ),
     test_ctr_at_result_type(
+      "Constructor: explicit and implicit uses select the same module declaration",
+      "module M = { type T(a) = + B(a) } in let x : M.T(Int) = B@<Int>(1) in case x | B(_) => 2 end",
+    ),
+    test_ctr_at_result_type(
       "Constructor: an extra argument keeps the declaration in the result type",
       "module M = { type T = + B } in let x : M.T = B(1) in case x | B(_) => 2 end",
     ),

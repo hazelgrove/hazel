@@ -2,6 +2,10 @@ include (module type of StaticsBase);
 let syn_marks_match:
   (Ctx.t, list(Typ.t), list(Id.t)) => (Typ.t, list(Mark.t));
 let ctr_ana_typ: (Ctx.t, Typ.t, Constructor.t) => option(Typ.t);
+/* Parameters and constructors of a sum declaration, with its own
+   name still in scope at the binder [own], when given. */
+let constructors:
+  (~own: Id.t=?, Ctx.t, Typ.t) => option((list(list(TPat.t)), Typ.sum_map));
 /* The type and marks at one use, along with the type annotation and
    implicit arguments for elaboration. When a constructor is already
    annotated, that annotation selects its type. */
@@ -14,6 +18,7 @@ type resolved = {
 let resolve:
   (
     ~allow_poly: bool=?,
+    ~explicit: bool=?,
     Ctx.t,
     Constructor.t,
     Typ.t,

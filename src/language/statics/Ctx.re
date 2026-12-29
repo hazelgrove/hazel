@@ -632,13 +632,13 @@ let lookup_alias = (ctx: t, name: TyVar.t): option(TermBase.Typ.t) =>
     )
   };
 
-/* The type a constructor of alias `name` produces: the alias applied
+/* The type a constructor of a family produces: the family applied
    to its parameters, one application per parameter group, so
    `type Either(a, b) = …` gives `Either(a, b)` and the curried
    `type R = abs e -> abs o -> …` gives `R(e)(o)`. A parameter
    that is not a name (a hole) is applied as an unknown type. */
 let result_type_for_params =
-    (name: TyVar.t, param_groups: list(list(TermBase.TPat.t)))
+    (head: TermBase.Typ.t, param_groups: list(list(TermBase.TPat.t)))
     : TermBase.Typ.t => {
   let typ = (term: TermBase.Typ.term) => IdTagged.fresh(term);
   let arg = (param: TermBase.TPat.t) =>
@@ -655,7 +655,7 @@ let result_type_for_params =
         | [_, _, ..._] =>
           typ(TypParamAp(head, typ(TypTuple(List.map(~f=arg, group)))))
         },
-    ~init=typ(Var(name)),
+    ~init=head,
     param_groups,
   );
 };
@@ -673,6 +673,20 @@ let quantify_params = (params: list(TermBase.TPat.t), ty: TermBase.Typ.t) =>
     (Poly(tuple_binder, ty): TermBase.Typ.term) |> IdTagged.fresh;
   };
 
+let constructor_schema = (head, param_groups) => {
+  let result_ty = result_type_for_params(head, param_groups);
+  let params = List.concat(param_groups);
+  payload => {
+    let typ =
+      switch (payload) {
+      | None => result_ty
+      | Some(typ) =>
+        (Arrow(typ, result_ty): TermBase.Typ.term) |> IdTagged.fresh
+      };
+    quantify_params(params, typ);
+  };
+};
+
 let add_ctrs_with_params =
     (
       ctx: t,
@@ -681,27 +695,25 @@ let add_ctrs_with_params =
       ctrs: TermBase.Typ.sum_map,
     )
     : t => {
-  let result_ty = result_type_for_params(name, param_groups);
+  let schema =
+    constructor_schema(
+      IdTagged.fresh(Var(name): TermBase.Typ.term),
+      param_groups,
+    );
   /* From the last, so that the first is the newest. */
   List.fold_right(ctrs, ~init=ctx, ~f=(ctr, ctx) =>
     switch (ctr) {
     | ConstructorMap.Variant(ctr, ann, typ) =>
-      let typ =
-        switch (typ) {
-        | None => result_ty
-        | Some(typ) =>
-          (Arrow(typ, result_ty): TermBase.Typ.term) |> IdTagged.fresh
-        };
       extend(
         ctx,
         ConstructorEntry({
           name: TyVar.of_written(ctr),
           id: List.hd_exn(ann.ids),
-          typ: quantify_params(List.concat(param_groups), typ),
+          typ: schema(typ),
           custom_statics: None,
           stands_for: None,
         }),
-      );
+      )
     | ConstructorMap.BadEntry(_) => ctx
     }
   );
