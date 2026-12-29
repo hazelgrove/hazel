@@ -112,8 +112,8 @@ let same_grouping = () => {
 };
 
 /* A replacement of the same width can change precedence. */
-let regroup = () => {
-  let z = loaded(~root=Exp, "2+3+4");
+let regroup = (text, token, expected, value) => {
+  let z = loaded(~root=Exp, text);
   after_key(~root=Exp, z);
   let step = (z, action) => {
     let next = perform(~root=Exp, z, action);
@@ -123,7 +123,7 @@ let regroup = () => {
   let result =
     List.fold(
       [
-        Action.Move(Point(before_token(z, "+"), None)),
+        Action.Move(Point(before_token(z, token), None)),
         Select(Resize(Local(Right, ByChar))),
         Insert("*"),
       ],
@@ -132,11 +132,11 @@ let regroup = () => {
     );
   require(
     "the operator changed",
-    String.equal(Order.print(MakeTerm.semantic_source(result)), "2*3+4"),
+    String.equal(Order.print(MakeTerm.semantic_source(result)), expected),
   );
   Alcotest.(check(string))(
     "multiplication before addition",
-    "10",
+    value,
     Order.value_of(result),
   );
 };
@@ -250,7 +250,11 @@ let tests = (
     Alcotest.test_case(
       "changing a single operator regroups the program",
       `Quick,
-      regroup,
+      () => {
+        /* Only the second replacement must change the grouping. */
+        regroup("2+3+4", "+", "2*3+4", "10");
+        regroup("2+3-4", "-", "2+3*4", "14");
+      },
     ),
   ]
   @ QuickAndSlow.law(
