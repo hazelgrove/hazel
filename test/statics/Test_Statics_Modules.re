@@ -5767,6 +5767,26 @@ let module_and_let_report_the_same = (expected: Language.Typ.t): bool => {
 let tests = (
   "Statics.Modules",
   [
+    inconsistent_typecheck(
+      "Different arguments of a type function reach its quoted annotations",
+      {|type F(a)={type P=proof_of let _=([]:[a]) in true end} in fun (m:F(Int)) -> (m:F(Bool))|},
+    ),
+    inconsistent_typecheck(
+      "An explicit abstraction binds through a quotation too",
+      {|type F=abs a -> {type P=proof_of let _=([]:[a]) in true end} in fun (m:F(Int)) -> (m:F(Bool))|},
+    ),
+    inconsistent_typecheck(
+      "The argument of a module member reaches a quoted annotation",
+      {|module A={type F(a)=proof_of let _=([]:[a]) in true end} in fun (m:A.F(Int)) -> (m:A.F(Bool))|},
+    ),
+    no_marks_test(
+      "An argument reaches the annotation of a pattern in a proposition",
+      {|type F(a)={type P=proof_of (fun (xs:[a])->true)([]) end} in fun (m:F(Int)) -> (m:{type P=proof_of (fun (ys:[Int])->true)([]) end})|},
+    ),
+    no_marks_test(
+      "An inner declaration in a proposition has its own parameter",
+      {|type F(a)={type P=proof_of type a=Int in let _=([]:[a]) in true end} in fun (m:F(Int)) -> (m:F(Bool))|},
+    ),
     no_marks_test(
       "Two names of the same type agree inside a proposition",
       {|module M={type T=Bool} in module N=M in let p=proof_object (true:M.T) end in module M={} in (p:proof_of (true:N.T) end)|},

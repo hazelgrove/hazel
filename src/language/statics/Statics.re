@@ -8233,7 +8233,7 @@ and type_decl_to_info_map =
       |> Option.value_map(~default=[], ~f=((_, _, params)) => params);
     let ctx_def =
       List.fold_left(params, ~init=ctx, ~f=(ctx, param) =>
-        Typ.bind_tpat_abstract(~site=false, ~skip_base=true, ctx, param)
+        Typ.bind_tpat_abstract(~site=true, ~skip_base=true, ctx, param)
         |> fst
       );
     let (def_info, m) =

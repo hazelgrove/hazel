@@ -1812,7 +1812,7 @@ let bind_member_params = (ctx: Ctx.t, tp: TPat.t): (Ctx.t, TPat.t) => {
     | Param(head, params) =>
       let (ctx, params) =
         List.fold_map(params, ~init=ctx, ~f=(ctx, param) =>
-          bind_tpat_abstract(~site=false, ~skip_base=true, ctx, param)
+          bind_tpat_abstract(~site=true, ~skip_base=true, ctx, param)
         );
       (ctx, (Param(head, params): TPat.term) |> rewrap);
     | Var(_)
@@ -2423,7 +2423,10 @@ and resolve_vars = (~reduce, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
     | _ => false
     };
   let under = (~recursive=false, tp, body) => {
-    let (ctx, tp) = bind_tpat_abstract(~site=false, ctx, tp);
+    /* Across a quotation, leave written names to the expression's
+       own binders. Substitution must still reach a reference to this
+       binder even where the quoted expression reuses its spelling. */
+    let (ctx, tp) = bind_tpat_abstract(~site=has_proof(body), ctx, tp);
     let ctx = recursive ? with_recursive_root(~reduce, ctx, tp, body) : ctx;
     (tp, resolve_vars(~reduce, ~on_line, ctx, body));
   };

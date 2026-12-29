@@ -173,7 +173,7 @@ let rec resolve_in = (~own, ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            ~init=(ctx_self, []),
            ~f=((ctx, acc), p) => {
              let (ctx, p) =
-               Typ.bind_tpat_abstract(~site=false, ~skip_base=true, ctx, p);
+               Typ.bind_tpat_abstract(~site=true, ~skip_base=true, ctx, p);
              (ctx, [p, ...acc]);
            },
          );

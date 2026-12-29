@@ -320,9 +320,10 @@ let bind_binders:
 
 /* Bind each variable in [tp] (single, parenthesized, or multi-binder
    tuple) as an abstract type parameter. With [site] it is a binder of
-   the program, a `typfun`'s, named by its site as [bind_tvar] names one;
-   without, it is one of a type's own (`poly`, `rec`, `abs`, a parameter), which keeps
-   the name it is written with, unless ctx binds that: then it is a renaming.
+   the program (a `typfun` or type declaration parameter) or crosses a
+   quotation. A quoted annotation can refer to such a binder by site.
+   A binder local to a type (`poly`, `rec`, `abs`) can keep its written
+   name unless ctx binds it, in which case it gets a renaming.
    With [skip_base] a base type's name binds nothing. */
 let bind_tpat_abstract:
   (~site: bool, ~skip_base: bool=?, Ctx.t, TPat.t) => (Ctx.t, TPat.t);
