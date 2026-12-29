@@ -4491,6 +4491,10 @@ let rec without_names = (~fuel=1000, ctx: Ctx.t, ty: t): t =>
   | None => ty
   };
 
+/* An entry without a label, by its place. No program writes this label: a
+   backquote ends a quoted one. */
+let position_mark = "`";
+
 /* A name or a path as written (`T`, `M.T`), for what it stands for to be called
    by; None for any other type. */
 let rec name_of = (ty: t): option(t) =>
@@ -4499,15 +4503,27 @@ let rec name_of = (ty: t): option(t) =>
   | Parens(ty)
   | Projector(_, ty) => name_of(ty)
   | Path(Select(ty, kind, { term: Label(label), _ })) =>
-    name_of(ty) |> Option.map(~f=ty => project(~last=kind, ty, [label]))
-  | ProdProjection(ty, { term: Label(label), _ }) =>
-    name_of(ty)
+    prefix_name(ty) |> Option.map(~f=ty => project(~last=kind, ty, [label]))
+  | ProdProjection(ty, { term: Label(label), _ })
+      when !String.is_prefix(label, ~prefix=position_mark) =>
+    prefix_name(ty)
     |> Option.map(~f=ty =>
          ProdProjection(ty, Label.temp(Label(label))) |> temp
        )
   /* A member of a type written out, or by where it is in a signature, has no
      name that could be shown further out. */
   | _ => None
+  }
+/* A final application has its arguments recorded separately. One below
+   a projection, as in F(Int).T, is part of the name itself. */
+and prefix_name = (ty: t): option(t) =>
+  switch (term_of(ty)) {
+  | TypParamAp(f, arg) =>
+    let+ f = prefix_name(f);
+    TypParamAp(f, arg) |> temp;
+  | Parens(t)
+  | Projector(_, t) => prefix_name(t)
+  | _ => name_of(ty)
   };
 
 let rec canonical_path = (ctx: Ctx.t, path: t): t => {
@@ -4527,6 +4543,9 @@ let rec canonical_path = (ctx: Ctx.t, path: t): t => {
     let canonical = canonical_path(ctx, left);
     phys_equal(canonical, left)
       ? path : ProdProjection(canonical, label) |> rewrap;
+  | TypParamAp(fn, arg) =>
+    let canonical = canonical_path(ctx, fn);
+    phys_equal(canonical, fn) ? path : TypParamAp(canonical, arg) |> rewrap;
   /* No other form is a path. */
   | _ => path
   };
@@ -4548,9 +4567,6 @@ let called_by = (ctx: Ctx.t, name: t): list(IdTagged.IdTag.called) => {
 let at_args = (fn, args) =>
   List.fold(args, ~init=fn, ~f=(fn, arg) => TypParamAp(fn, arg) |> temp);
 
-/* An entry without a label, by its place. No program writes this label: a
-   backquote ends a quoted one. */
-let position_mark = "`";
 let position_label = (i: int): Label.t =>
   Label.temp(Label(position_mark ++ Int.to_string(i)));
 let entry_at = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
@@ -5998,7 +6014,7 @@ and normalize_term =
       /* An application in it is left as it is. */
       | ProdExtension(_) => TypWalk.map_parts(normalize(ctx), reduct)
       /* Reduced to another form, so normalizing it does not re-enter here. */
-      | _ => normalize(ctx, reduct)
+      | _ => normalize(ctx, reduct) |> named(~by=by_itself())
       };
     };
   | Sum(ts) =>
@@ -6633,8 +6649,16 @@ let leave_scope =
                 | Path(Select(_))
                 | ProdProjection(_) when escapes(ty) =>
                   let canonical = canonical_path(inner, ty);
-                  escapes(canonical)
-                    ? go(path_definition(inner, ty)) : canonical;
+                  if (escapes(canonical)) {
+                    let definition = path_definition(inner, ty);
+                    fast_equal(ty, definition)
+                      ? continue(ty) : go(definition);
+                  } else {
+                    /* There can be escaping arguments below a surviving root. */
+                    go(
+                      canonical,
+                    );
+                  };
                 | Path(_)
                 | ProdProjection(_)
                 | Unknown(_)

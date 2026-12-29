@@ -307,6 +307,16 @@ let error_says = (source, phrase) => {
 };
 
 let shown_tests = [
+  shows(
+    "A second name under a type application can leave a block",
+    "module M={type F(a)={type T=a}} in let it=(module N=M in (1:N.F(Int).T)) in it",
+    "M.F(Int).T",
+  ),
+  shows(
+    "Rebasing the callee still closes over the argument",
+    "module M={type F(a)=(t=a)} in let it=(module N=M in module Q={type T=Int} in (1:N.F(Q.T).t)) in it",
+    "M.F(Int).t",
+  ),
   test("An applied type member can tell us a later value is scalar", () => {
     error_says(
       "type p=(t=Bool) in let it:{type I(a)=a;let p:I(Int);let y:p.t}=? in (it:Bool)",

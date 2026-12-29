@@ -1273,7 +1273,12 @@ let bind_tvar_tests = {
             proof(t1),
             below,
           );
-          check(bool, "shared below a value", true, same_exp(resolved, below));
+          check(
+            bool,
+            "shared below a value",
+            true,
+            same_exp(resolved, below),
+          );
           reused(with_variable, below);
           check(
             typ,
