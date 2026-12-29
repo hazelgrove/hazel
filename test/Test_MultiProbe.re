@@ -713,14 +713,13 @@ in f(1, true)      # no probe #|},
   ),
 ];
 
-/* Whether a type probe can stand at each item of a module, by what the item
-   begins with. */
-let module_item_type_probe_tests = [
+/* Both controls are available on an item with a value. */
+let module_item_probe = (kind, can_probe) =>
   test_case(
-    "A type probe stands at a module's item that defines a value",
+    "A " ++ kind ++ " probe stands at a module's item that defines a value",
     `Quick,
     () => {
-      let program = "{ type T = Int; let x : T = 1; let f(y) = y; module N = { let z = 2 } }";
+      let program = "{ type T = Int; let x : T = 1; let f = fun n -> let y = n + 1 in y * 2; let g(y) = y; module N = { let z = 2 } }";
       let zipper = Option.value_exn(Parser.to_zipper(~root=Exp, program));
       let MakeTerm.{ term, _ } =
         MakeTerm.go(Zipper.unselect_and_zip(zipper));
@@ -731,11 +730,11 @@ let module_item_type_probe_tests = [
         |> List.filter_map(~f=((id, info: Info.t)) =>
              switch (info) {
              | InfoMod({ user_term: { term: ModType(_), _ }, _ }) =>
-               Some(("type", ProbePerform.can_statics(id, info_map)))
+               Some(("type", can_probe(id, info_map)))
              | InfoMod({ user_term: { term: ModLet(_), _ }, _ }) =>
-               Some(("let", ProbePerform.can_statics(id, info_map)))
+               Some(("let", can_probe(id, info_map)))
              | InfoMod({ user_term: { term: ModuleMod(_), _ }, _ }) =>
-               Some(("module", ProbePerform.can_statics(id, info_map)))
+               Some(("module", can_probe(id, info_map)))
              | _ => None
              }
            )
@@ -747,7 +746,10 @@ let module_item_type_probe_tests = [
         items,
       );
     },
-  ),
+  );
+let module_item_type_probe_tests = [
+  module_item_probe("type", ProbePerform.can_statics),
+  module_item_probe("value", ProbePerform.can_probe),
 ];
 
 let tests = [

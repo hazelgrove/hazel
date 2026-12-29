@@ -516,16 +516,7 @@ let probearium =
        );
   let indicated_can_probe =
     Option.exists(indicated_id, ~f=id =>
-      switch (Statics.Map.lookup(id, editor.statics.info_map)) {
-      | Some(InfoExp(_) | InfoPat(_)) => true
-      | Some(
-          InfoDrv(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) |
-          InfoMPat(_) |
-          InfoLabel(_) |
-          Secondary(_),
-        )
-      | None => false
-      }
+      ProbePerform.can_probe(id, editor.statics.info_map)
     );
   [div_c("header", [mode_title(~explain_this_inject)])]
   @ [toggle_controls_view(~globals, ~explain_this_inject)]
