@@ -165,6 +165,10 @@ let is_in_place = (e: Exp.t): bool => {
         ask(
           fun
           | (Invalid(text): MPat.term) => is_no_token(text)
+          /* The AST generator can attach a parameter to an ascribed
+             binder. In M:A(x) or M:A@<a> it belongs to the type. */
+          | Arguments({ term: Asc(_), _ }, _)
+          | TypeParams({ term: Asc(_), _ }, _) => true
           | _ => false,
         ),
       ~f_mod=

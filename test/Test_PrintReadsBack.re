@@ -297,6 +297,31 @@ let place_tests = {
       )
     );
   [
+    Alcotest.test_case(
+      "parameters precede a result annotation",
+      `Quick,
+      () => {
+        module G = IdTagged.FreshGrammar;
+        let mp = G.MPat.asc(G.MPat.var("M"), G.Typ.var("A"));
+        List.iter(
+          [
+            MPat.fresh(Arguments(mp, G.Pat.var("x"))),
+            MPat.fresh(TypeParams(mp, G.TPat.var("a"))),
+          ],
+          ~f=head => {
+            let e = G.Exp.module_exp(head, G.Exp.int(1), G.Exp.int(2));
+            Alcotest.(
+              check(
+                bool,
+                "misplaced parameter",
+                false,
+                ReadBack.is_in_place(e),
+              )
+            );
+          },
+        );
+      },
+    ),
     test(
       true,
       "every piece is where it belongs",
@@ -305,6 +330,9 @@ let place_tests = {
         "fun ? -> (? : ?)",
         "theorem ? = true in 1",
         "theorem x = true in x",
+        "module M@<a>(x):A = x in x",
+        "module M:A(x) = x in x",
+        "module M:A@<a> = x in x",
         "(? = 1, _ = 2)",
         "{ let ? = ?; module ? = 1 }",
         "of_alfa_exp fun x -> _ end",
