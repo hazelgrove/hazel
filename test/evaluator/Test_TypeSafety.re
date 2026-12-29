@@ -1948,6 +1948,16 @@ let tests = (
     holds_of(
       "module M : { let f : ? } = { let f = fun x:Int -> x } in M.f(true)",
     ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type T; let v : T } in module A : S = { type T = Int; let v = 1 } in module B : S = { type T = Bool; let v = true } in let _ = if true then A else B in 0|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type T; let v : T } in module A : S = { type T = Int; let v = 1 } in module B : S = { type T = Bool; let v = true } in let _ = [A, B] in 0|},
+    ),
     holds_of(~speed=`Quick, "let t : (?,?) = (1,2) in let (a=_,_) = t in 1"),
     holds_of("let t : (?,?) = (a=1,2) in let (a=x,_) = t in x"),
     Test_Evaluator_Prelude.regression(

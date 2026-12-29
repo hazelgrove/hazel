@@ -7072,7 +7072,10 @@ let close_paths =
       );
     let loses = t => has_projection(t) && Lazy.force(leaving_hidden, t);
     let visits = TypWalk.visits();
-    let rec go = ty =>
+    /* Keep the occurrence that led to an expansion. An equation
+       a.V = [a.T] can first expose the hidden path at a synthetic
+       node, but the use of a.V has a place in the program. */
+    let rec go = (~site=?, ty) =>
       map_term(
         ~f_typ=
           (continue, ty) =>
@@ -7080,7 +7083,9 @@ let close_paths =
               visits,
               ty,
               () => {
-                let ty = map_names(~paths=true, ~f=go, ty);
+                let below = go(~site?);
+                let ty = map_names(~paths=true, ~f=below, ty);
+                let site = Option.value(site, ~default=ty.annotation);
                 switch (term_of(ty)) {
                 /* A type application or projection may discard the
                    only reference to a departing owner. Read the
@@ -7090,7 +7095,7 @@ let close_paths =
                     when is_applied_there(ty) || loses(arg) =>
                   let given = weak_head_normalize(inner, ty);
                   is_applied_there(given) || fast_equal(given, ty)
-                    ? continue(ty) : go(given);
+                    ? continue(ty) : go(~site, given);
                 /* A value prefix names an owner, even if its type
                    happens to be a signature. Reducing M.I in M.I.T
                    would replace it by that signature before leaving
@@ -7099,7 +7104,7 @@ let close_paths =
                     Select(_, ModuleStep, _) | Call(_) | Instantiate(_) |
                     Narrow(_),
                   ) =>
-                  TypWalk.map_path_types(go, ty)
+                  TypWalk.map_path_types(below, ty)
                 | Path(Select(_))
                 | ProdProjection(_) when escapes(ty) =>
                   let canonical = outward(ty);
@@ -7113,16 +7118,22 @@ let close_paths =
                   | Some(root) =>
                     let definition = path_definition(inner, ty);
                     if (!fast_equal(ty, definition)) {
-                      go(definition);
+                      go(~site, definition);
                     } else {
                       if (Option.is_some(hidden_path(inner, ty))) {
-                        on_hidden((ty, root));
+                        on_hidden((
+                          {
+                            ...ty,
+                            annotation: site,
+                          },
+                          root,
+                        ));
                       };
                       continue(ty);
                     };
                   | None =>
                     /* There can be escaping arguments below a surviving root. */
-                    go(canonical)
+                    go(~site, canonical)
                   };
                 | Path(_)
                 | ProdProjection(_)
