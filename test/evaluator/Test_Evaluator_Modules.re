@@ -1631,6 +1631,8 @@ let test_type_member_equality =
     () => {
       List.iter(
         [
+          {|let f=fun (m:{let x:Int}) -> ({type P=proof_of m.x==1 end}:?) in f({let x=1})==f({let x=2})|},
+          {|let f=fun (m:{module I:{let x:Bool}}) -> ({type P=proof_of m.I.x end}:?) in f({module I={let x=true}})!=f({module I={let x=false}})|},
           {|({type T={?}}:?)==({type T={?}}:?)|},
           {|({type T=Int}:?) == ({}:?)|},
           {|({type T=Int}:?) == ({type T=Bool}:?)|},
@@ -1655,6 +1657,7 @@ let test_type_member_equality =
           {|let m = {type U=Int;type T=U} in (m:?) == ({type U=Int;type T=Int}:?)|},
           {|({type T=Int;type T=Bool}:?) == ({type T=Bool}:?)|},
           {|({type T(a)=a}:?) == ({type T(b)=b}:?)|},
+          {|let f=fun (m:{let x:Int}) -> ({type P=proof_of m.x==1 end}:?) in let v=f({let x=1}) in v==v|},
           {|type S={?} in ({type T=S}:?)==({type T=S}:?)|},
           {|({type T=Int}:?) == ({type T=?}:?)|},
           {|let x = {type T=Int} in ((x : ?) : {type T=Int}) == x|},

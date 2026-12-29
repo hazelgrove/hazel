@@ -202,6 +202,19 @@ let same_quoted = (a: IdTagged.IdTag.quoted, b: IdTagged.IdTag.quoted) =>
   | (ModulePath(_), FreeName(_)) => false
   };
 
+/* A name and a path can both denote the very same module. After
+   substitution the same parameter site can instead hold two different
+   arguments. The checked path alone decides only between names. */
+let rec quoted_name = (e: Exp.t) =>
+  switch (e.term) {
+  | Var(_)
+  | Constructor(_, None) => true
+  | Parens(root)
+  | Projector(_, root)
+  | Dot(root, _) => quoted_name(root)
+  | _ => false
+  };
+
 let has_leading_plus = (t: Typ.t): bool =>
   switch (t.term) {
   | Sum(variants) =>
@@ -349,7 +362,10 @@ let equality_with =
       false
     | _
         when
-          Option.is_some(same_type) && Option.is_some(e1.annotation.quoted) =>
+          Option.is_some(same_type)
+          && Option.is_some(e1.annotation.quoted)
+          && quoted_name(e1)
+          && quoted_name(e2) =>
       true
 
     // Expression Wildcards:
