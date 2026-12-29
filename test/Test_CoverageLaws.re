@@ -1331,19 +1331,47 @@ module Said = {
     | Tuple(_) => None
     };
 
-  /* What the patterns at one place say of it */
-  let rec said = (~contradiction, ps: list(pat)): string => {
-    let said = said(~contradiction);
+  type typ =
+    | Unsaid
+    | Only(string)
+    | List_of(typ)
+    | Tuple_of(list((option(string), typ)))
+    /* written out where a payload that is not known is told */
+    | Sum_of(string, option(list((string, option(typ)))));
+  let rec print_typ = (t: typ): string =>
+    switch (t) {
+    | Unsaid => "?"
+    | Only(name)
+    | Sum_of(name, None) => name
+    | List_of(t) => "[" ++ print_typ(t) ++ "]"
+    | Tuple_of(ts) =>
+      "(" ++ commas(List.map(ts, ~f=entry("=", print_typ))) ++ ")"
+    | Sum_of(_, Some(variants)) =>
+      let variant = ((c, holds)) =>
+        "+"
+        ++ c
+        ++ Option.value_map(holds, ~default="", ~f=t =>
+             "(" ++ print_typ(t) ++ ")"
+           );
+      "(" ++ String.concat(~sep=" ", List.map(variants, ~f=variant)) ++ ")";
+    };
+
+  /* What the patterns at one place say of it. Where they contradict each other,
+     `?`, or with [~first_wins] what the first of them says. */
+  let rec said =
+          (~first_wins=false, ~contradiction=ignore, ps: list(pat)): typ => {
+    let said = said(~first_wins, ~contradiction);
     switch (
       List.filter_map(ps, ~f=form)
-      |> List.dedup_and_sort(~compare=Poly.compare)
+      |> List.stable_dedup(~compare=Poly.compare)
     ) {
-    | [] => "?"
-    | [_, _, ..._] =>
+    | [] => Unsaid
+    | [first, _, ..._] =>
       contradiction();
-      "?";
-    | [Of_leaf(typ)] => typ
-    | [Of_list] => "[" ++ said(List.concat_map(ps, ~f=elements)) ++ "]"
+      first_wins
+        ? said(List.filter(ps, ~f=p => form(p) == Some(first))) : Unsaid;
+    | [Of_leaf(typ)] => Only(typ)
+    | [Of_list] => List_of(said(List.concat_map(ps, ~f=elements)))
     | [Of_tuple(_)] =>
       let rows = List.filter_map(ps, ~f=fields);
       let field = (i, (label, _)) => {
@@ -1354,12 +1382,10 @@ module Said = {
           };
         (label, said(List.map(rows, ~f=at)));
       };
-      let entries = List.mapi(List.hd_exn(rows), ~f=field);
-      "(" ++ commas(List.map(entries, ~f=entry("=", Fn.id))) ++ ")";
+      Tuple_of(List.mapi(List.hd_exn(rows), ~f=field));
     | [Of_sum(name)] =>
       let arguments = c => List.filter_map(ps, ~f=argument_of(c));
       let { constructors, _ } = sum_named(name);
-      /* written out where a payload that is not known is told */
       let told =
         List.exists(constructors, ~f=((c, holds)) =>
           switch (holds) {
@@ -1369,25 +1395,87 @@ module Said = {
             List.exists(arguments(c), ~f=p => Option.is_some(form(p)))
           }
         );
-      let variant = ((c, holds)) =>
-        switch (holds) {
-        | None => "+" ++ c
-        | Some(Known) => failwith("no sum has both kinds of payload")
-        | Some(Open) => "+" ++ c ++ "(" ++ said(arguments(c)) ++ ")"
-        | Some(Open_and_itself) =>
-          let rows = List.filter_map(arguments(c), ~f=fields);
-          let column = i => List.map(rows, ~f=r => snd(List.nth_exn(r, i)));
-          let rest = said(column(1));
-          let rest = String.equal(rest, "?") ? name : rest;
-          "+" ++ c ++ "(" ++ said(column(0)) ++ ", " ++ rest ++ ")";
+      let holds = (c, holds) =>
+        switch (holds, said(arguments(c))) {
+        | (Known, _) => failwith("no sum has both kinds of payload")
+        | (Open, t) => t
+        | (Open_and_itself, Tuple_of([first, (None, Unsaid)])) =>
+          Tuple_of([first, (None, Sum_of(name, None))])
+        | (Open_and_itself, Unsaid) =>
+          Tuple_of([(None, Unsaid), (None, Sum_of(name, None))])
+        | (Open_and_itself, t) => t
         };
-      told
-        ? "("
-          ++ String.concat(~sep=" ", List.map(constructors, ~f=variant))
-          ++ ")"
-        : name;
+      let variant = ((c, h)) => (c, Option.map(h, ~f=holds(c)));
+      Sum_of(name, told ? Some(List.map(constructors, ~f=variant)) : None);
     };
   };
+
+  /* Whether [p] can be a pattern of that type */
+  let rec fits = (t: typ, p: pat): bool =>
+    switch (p, t) {
+    | (Silent(_), _)
+    | (_, Unsaid)
+    | (Nil, List_of(_)) => true
+    | (Leaf(typ, _), Only(name)) => String.equal(typ, name)
+    | (Cons(hd, tl), List_of(elem)) => fits(elem, hd) && fits(t, tl)
+    | (Tuple(ps), Tuple_of(ts)) =>
+      form(p) == form(Tuple(List.map(ts, ~f=((l, _)) => (l, Nil))))
+      && List.for_alli(ts, ~f=(i, (label, t)) =>
+           fits(
+             t,
+             Option.is_none(label)
+               ? snd(List.nth_exn(ps, i))
+               : List.Assoc.find_exn(ps, label, ~equal=Poly.equal),
+           )
+         )
+    | (Ctr(sum, c, arg), Sum_of(name, variants)) =>
+      String.equal(sum, name)
+      && (
+        switch (
+          arg,
+          Option.map(
+            variants,
+            ~f=List.Assoc.find_exn(_, c, ~equal=String.equal),
+          ),
+        ) {
+        | (Some(p), Some(Some(t))) => fits(t, p)
+        /* nothing is told of the payload */
+        | (None, _)
+        | (_, None | Some(None)) => true
+        }
+      )
+    | (Leaf(_) | Nil | Cons(_) | Tuple(_) | Ctr(_), _) => false
+    };
+
+  /* Whether [p] matches every value that the example [e] stands for */
+  let rec covers = (p: pat, e: Pat.t): bool =>
+    switch (p, e.term) {
+    | (Silent(_), _)
+    | (Leaf("Bool", "(_ : Bool)"), Atom(Bool(_)))
+    | (Nil, ListLit([])) => true
+    | (Leaf(_, text), Atom(Int(n))) =>
+      String.equal(text, Bigint.to_string(n))
+    | (Leaf(_, text), Atom(Bool(b))) =>
+      String.equal(text, Bool.to_string(b))
+    | (Cons(hd, tl), Cons(hd', tl')) => covers(hd, hd') && covers(tl, tl')
+    | (Tuple(ps), Tuple(es)) =>
+      List.length(ps) == List.length(es)
+      && List.for_alli(ps, ~f=(i, (label, p)) =>
+           (
+             Option.is_none(label)
+               ? List.nth(es, i)
+               : List.find(es, ~f=e =>
+                   TupleEntry.known_label_name(e) == label
+                 )
+           )
+           |> Option.exists(~f=e => covers(p, TupleEntry.value(e)))
+         )
+    | (Ctr(_, c, None), Constructor(d, _)) => String.equal(c, d)
+    | (Ctr(_, c, Some(p)), Ap({ term: Constructor(d, _), _ }, e)) =>
+      String.equal(c, d) && covers(p, e)
+    /* An example of any other form is of other values, or of more. */
+    | (Leaf(_) | Nil | Cons(_) | Tuple(_) | Ctr(_), _) => false
+    };
 
   /* Mostly of one form at each place, so that the arms agree. [shape] is what
      they are drawn at. */
@@ -1482,9 +1570,9 @@ module Said = {
     };
   };
 
-  let gen = rs => {
+  let gen = (~stray, rs) => {
     let shape = gen_shape(2, rs);
-    QCheck.Gen.(list_size(int_range(1, 5), gen_at(~stray=12, shape), rs));
+    QCheck.Gen.(list_size(int_range(1, 5), gen_at(~stray, shape), rs));
   };
 
   /* The missing case, whatever other marks there are */
@@ -1504,8 +1592,9 @@ module Said = {
     ++ "fun (x : "
     ++ annotation
     ++ ") -> case x "
-    ++ Test_Statics_Prelude.numbered_arms(List.map(ps, ~f=print))
+    ++ Test_Statics_Prelude.numbered_arms(ps)
     ++ " end";
+  let on_unknown = ps => case("?", List.map(ps, ~f=print));
 
   let contradictory = QuickAndSlow.aim(~minimum=100, "with a contradiction");
   let agreeing = QuickAndSlow.aim(~minimum=300, "all of one type");
@@ -1521,17 +1610,19 @@ module Said = {
       QCheck.make(
         ~print=
           ps =>
-            case("?", ps)
+            on_unknown(ps)
             ++ "\n"
-            ++ case(said(~contradiction=ignore, ps), ps),
+            ++ case(print_typ(said(ps)), List.map(ps, ~f=print)),
         ~shrink=QCheck.Shrink.list,
-        gen,
+        gen(~stray=12),
       ),
       ps => {
         let contradicts = ref(false);
-        let typ = said(~contradiction=() => contradicts := true, ps);
-        let missing = missing_case(case("?", ps));
-        let missing_at_typ = missing_case(case(typ, ps));
+        let typ =
+          print_typ(said(~contradiction=() => contradicts := true, ps));
+        let missing = missing_case(on_unknown(ps));
+        let missing_at_typ =
+          missing_case(case(typ, List.map(ps, ~f=print)));
         QuickAndSlow.reach(contradicts^ ? contradictory : agreeing);
         QuickAndSlow.reach(Option.is_none(missing) ? complete : incomplete);
         let show = Option.value_map(~default="complete", ~f=Any.show);
@@ -1544,6 +1635,69 @@ module Said = {
            );
       },
     );
+
+  let first = QuickAndSlow.aim(~minimum=100, "of what the first arm says");
+  let later = QuickAndSlow.aim(~minimum=10, "of what a later arm says");
+  let none = QuickAndSlow.aim("of no arm's type");
+
+  /* The example of a missing case is one, as no arm matches all of it. Where arms
+     contradict each other it is that of the same case at what the first of them
+     says, or the second if that is complete, and so on. An arm that does not fit
+     there is ascribed what they all say, so that it matches nothing there. */
+  let example_law =
+    QuickAndSlow.law(
+      ~quick=30,
+      ~count=1200,
+      ~aims=[first, later, none],
+      "an_example_is_matched_by_no_arm_and_of_a_type_that_one_names",
+      QCheck.make(
+        ~print=on_unknown,
+        ~shrink=QCheck.Shrink.list,
+        gen(~stray=4),
+      ),
+      ps =>
+      switch (missing_case(on_unknown(ps))) {
+      | None => true
+      | Some(Pat(shown)) =>
+        let all = said(ps);
+        let ascribed = p =>
+          "(" ++ print(p) ++ " : " ++ print_typ(all) ++ ")";
+        let at_arm = (i, arm) => {
+          let typ = said(~first_wins=true, [arm, ...ps]);
+          let arms =
+            List.map(ps, ~f=p => fits(typ, p) ? print(p) : ascribed(p));
+          typ == all
+            ? None
+            : missing_case(case(print_typ(typ), arms))
+              |> Option.map(~f=example => (i, example));
+        };
+        let expected =
+          List.mapi(ps, ~f=(i, arm) => (i, arm))
+          |> List.find_map(~f=((i, arm)) => at_arm(i, arm));
+        switch (List.find(ps, ~f=covers(_, shown)), expected) {
+        | (Some(arm), _) =>
+          QCheck.Test.fail_reportf(
+            "%s matches %s",
+            print(arm),
+            Pat.show(shown),
+          )
+        | (None, None) =>
+          QuickAndSlow.reach(none);
+          true;
+        | (None, Some((i, example))) =>
+          QuickAndSlow.reach(i == 0 ? first : later);
+          Any.fast_equal(example, Pat(shown))
+          || QCheck.Test.fail_reportf(
+               "arm %d gives %s, but shown is %s",
+               i,
+               Any.show(example),
+               Pat.show(shown),
+             );
+        };
+      /* Only a pattern is an example of a case. */
+      | Some(_) => false
+      }
+    );
 };
 
 let tests = (
@@ -1552,6 +1706,7 @@ let tests = (
     program_law,
     evaluator_law,
     Said.law,
+    Said.example_law,
     QuickAndSlow.law(
       ~quick=60,
       ~count=1200,
