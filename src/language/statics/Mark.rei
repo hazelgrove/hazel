@@ -45,9 +45,7 @@ type hidden_error =
   | Unnamed(string)
   | SignatureOnly(string)
   | Escapes(string, string)
-  | Dependent(string, string)
-  | CompareHidden(string)
-  | CompareVariable(string);
+  | Dependent(string, string);
 
 /* A member a module path names that the module lacks, and the members of
    that sort it has. */

@@ -137,7 +137,7 @@ let ensures = [
   (enforced=("no"), "for all c in removeAll(header(t2), cs), schema(t3)[c] is equal to schema(t2)[c]"),
   (enforced=("no"), "nrows(t3) is equal to nrows(t1) if distinct(selectColumns(t2, cs)) is equal to selectColumns(t2, cs), otherwise each row of t1 may have several matches")
 ] in
-# The caller supplies key equality and combines the resulting rows. The closest to leftJoin would be to just wrap the right row in a new column. #
+# We just require the caller to combine the resulting rows. The closest to leftJoin would be to just wrap the right row in a new column. #
 # The caller could also decide to flatten the option type into individual optional columns #
 let left_join =
   typfun r1 ->
@@ -149,14 +149,13 @@ let left_join =
             t2 : [r2],
             proj1 : r1 -> k,
             proj2 : r2 -> k,
-            combine : (r1, (+ None + Some(r2))) -> r3,
-            eq : (k, k) -> Bool
+            combine : (r1, (+ None + Some(r2))) -> r3
           ) ->
             flat_map(
               t1,
               fun (r1 : r1) ->
                 let t2' =
-                  filter(t2, fun (r2 : r2) -> eq(proj1(r1), proj2(r2))) in
+                  filter(t2, fun (r2 : r2) -> proj1(r1) == proj2(r2)) in
                 case t2'
                 | [] => [combine(r1, None)]
                 | _ => map(t2', fun (r2 : r2) -> combine(r1, Some(r2)))
@@ -175,8 +174,7 @@ test
     gradebook,
     fun (s : Student) -> s.name,
     fun (g : GradebookEntry) -> g.name,
-    fun (s, g) -> s ... (gradebook= g),
-    fun (a, b) -> a == b
+    fun (s, g) -> s ... (gradebook= g)
   )
   == (
     [

@@ -7381,18 +7381,7 @@ type fun_in = {
   ty: t,
 };
 
-type comparison_error =
-  | FunctionValue(fun_in)
-  | HiddenPath(t)
-  | AbstractMember(string)
-  | TypeVariable(TyVar.t);
-
-/* Executing a comparison at ? still asks just about functions.
-   Checking a written comparison also rules out abstraction. A
-   manifest type is evidence used by module equality, but a function
-   in that definition alone need never be compared as a value. */
-let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
-  let parameter = Ctx.is_abstract(ctx);
+let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
   /* Substitution shares the argument. Later beta steps may rebuild it,
      preserving its annotation even if its contents changed. */
   let same_arg = (x: t, y: t) =>
@@ -7405,21 +7394,12 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
      unfolding. Keep those answers in [resting], counted by [rested]. */
   let rested = ref(0);
   let rec go =
-          (
-            ~mode,
-            ~aliases,
-            ~seen,
-            ~known,
-            ~visits,
-            ~resting,
-            ctx: Ctx.t,
-            ty: t,
-          )
-          : option(comparison_error) => {
+          (~aliases, ~seen, ~known, ~visits, ~resting, ctx: Ctx.t, ty: t)
+          : option(fun_in) => {
     on_visit(ty);
     let is_long = TypWalk.is_long(visits);
     let inspect = () =>
-      inspect(~mode, ~aliases, ~seen, ~known, ~visits, ~resting, ctx, ty);
+      inspect(~aliases, ~seen, ~known, ~visits, ~resting, ctx, ty);
     switch (List.Assoc.find(known, ty, ~equal=same_arg)) {
     | Some(found) => found
     | None when !is_long => inspect()
@@ -7443,12 +7423,11 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
       };
     };
   }
-  and inspect = (~mode, ~aliases, ~seen, ~known, ~visits, ~resting, ctx, ty) => {
-    let visit = go(~mode, ~aliases, ~seen, ~known, ~visits, ~resting, ctx);
+  and inspect = (~aliases, ~seen, ~known, ~visits, ~resting, ctx, ty) => {
+    let visit = go(~aliases, ~seen, ~known, ~visits, ~resting, ctx);
     let under = (tp, t) => {
       let (ctx, tp, t) = under_binder(ctx, tp, t);
       go(
-        ~mode,
         ~aliases,
         ~seen,
         ~known=[],
@@ -7462,33 +7441,18 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
     | Parens(t)
     | Projector(_, t)
     | List(t) => visit(t)
-    | Poly(tp, t) when Poly.(mode == `Equation) => under(tp, t)
-    | Arrow(_) when Poly.(mode == `Equation) =>
-      List.find_map(parts(ty), ~f=visit)
-    | ProofOf(e) when Poly.(mode == `Equation) =>
-      /* Outer annotations have been resolved, while names bound by
-         the quoted program itself have no site in our context. */
-      List.find_map(TypWalk.annotations(e), ~f=visit)
     | Arrow(_)
     | Poly(_)
     | ProofOf(_) =>
       /* By what it is, as where a name is unfolded. */
-      Some(
-        FunctionValue({
-          members: [],
-          ty: IdTagged.with_called([], ty),
-        }),
-      )
+      Some({
+        members: [],
+        ty: IdTagged.with_called([], ty),
+      })
     /* Without a selection, looking under a recursive binder once
        exposes every possible function and keeps shared bodies shared. */
     | Rec(tp, t) when !has_projection(t) => under(tp, t)
     | TypAbs(tp, t) => under(tp, t)
-    | Var(x)
-        when
-          Poly.(mode != `Functions)
-          && parameter(x)
-          && Ctx.is_abstract(ctx, x) =>
-      Some(TypeVariable(x))
     | Var(x) =>
       Option.bind(Ctx.lookup_alias(ctx, x), ~f=def =>
         if (Ctx.TyVarMap.mem(aliases, x)) {
@@ -7496,7 +7460,6 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
           None;
         } else {
           go(
-            ~mode,
             ~aliases=Ctx.TyVarMap.set(aliases, ~key=x, ~data=()),
             ~seen,
             ~known,
@@ -7516,12 +7479,6 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
     | ProdExtension(_) =>
       let app = head_for_traversal(ctx, ty);
       switch (term_of(app)) {
-      | Path(Select(_, TypeStep, _))
-      | TypParamAp(_)
-          when
-            Poly.(mode != `Functions)
-            && Option.is_some(hidden_path(ctx, fst(head_and_args(app)))) =>
-        Some(HiddenPath(app))
       | Path(_)
       | Rec(_)
       | TypParamAp(_)
@@ -7535,8 +7492,7 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
         | Some(({ head, args, path, _ }, after)) =>
           let head = take_path(head, path);
           /* R([a]) can grow forever without changing these flags,
-             while R(a -> a) can expose a function on the next unfolding.
-             Only the presence of an obstacle in an argument matters. */
+             while R(a -> a) can expose a function on the next unfolding. */
           /* One flag per parameter, however the parameters are grouped. */
           let params = List.concat_map(args @ after, ~f=TypDeferral.slots);
           let found = List.map(params, ~f=visit);
@@ -7555,7 +7511,6 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
                  in the body counts, so phantom parameters stay harmless.
                  Entering a binder above clears these context-local facts. */
               go(
-                ~mode,
                 ~aliases,
                 ~seen=[(head, flags), ...seen],
                 ~known=List.zip_exn(params, found) @ known,
@@ -7610,42 +7565,19 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
         switch (member) {
         | Val(x, ty) =>
           visit(ty)
-          |> Option.map(
-               ~f=
-                 fun
-                 | FunctionValue({ members, ty }) =>
-                   FunctionValue({
-                     members: [x, ...members],
-                     ty,
-                   })
-                 | other => other,
+          |> Option.map(~f=({ members, ty }) =>
+               {
+                 members: [x, ...members],
+                 ty,
+               }
              )
-        | TypeAbstract(name, _) =>
-          Option.some_if(Poly.(mode != `Functions), AbstractMember(name))
-        | TypeManifest(_, def) =>
-          switch (mode) {
-          | `Functions => None
-          | `Equation => visit(def)
-          | `Equality =>
-            /* In a declaration the predicate on an argument changes.
-               Start its own cache and recursive call history. */
-            go(
-              ~mode=`Equation,
-              ~aliases,
-              ~seen=[],
-              ~known=[],
-              ~visits=TypWalk.visits(),
-              ~resting=ObjectTable.create(),
-              ctx,
-              def,
-            )
-          }
+        | TypeAbstract(_)
+        | TypeManifest(_) => None
         }
       )
     };
   };
   go(
-    ~mode,
     ~aliases=Ctx.TyVarMap.empty,
     ~seen=[],
     ~known=[],
@@ -7655,15 +7587,6 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
     ty,
   );
 };
-
-let comparison_error =
-  find_comparison_error(~mode=`Equality, ~on_visit=ignore);
-
-let fun_in = (~on_visit=?, ctx, ty) =>
-  switch (find_comparison_error(~mode=`Functions, ~on_visit?, ctx, ty)) {
-  | Some(FunctionValue(found)) => Some(found)
-  | _ => None
-  };
 
 let has_fun_up_to_aliases = (~on_visit=?, ctx: Ctx.t, ty: t): bool =>
   Option.is_some(fun_in(~on_visit?, ctx, ty));

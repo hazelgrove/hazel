@@ -42,7 +42,7 @@ let group_join
   poly r2 ->
     poly r3 ->
       poly k ->
-        ([r1], [r2], r1 -> k, r2 -> k, (r1, [r2]) -> r3, (k, k) -> Bool) -> [r3] =
+        ([r1], [r2], r1 -> k, r2 -> k, (r1, [r2]) -> r3) -> [r3] =
   typfun r1 ->
     typfun r2 ->
       typfun r3 ->
@@ -52,14 +52,13 @@ let group_join
             t2 : [r2],
             get_key1 : (r1 -> k),
             get_key2 : (r2 -> k),
-            aggregate : ((r1, [r2]) -> r3),
-            eq : (k, k) -> Bool
+            aggregate : ((r1, [r2]) -> r3)
           ) ->
             map(
               t1,
               fun (r : r1) ->
                 let t2' : [r2] =
-                  filter(t2, fun r' : r2 -> eq(get_key1(r), get_key2(r'))) in
+                  filter(t2, fun r' : r2 -> get_key1(r) == get_key2(r')) in
                 aggregate(r, t2')
             )
             : [r3] in
@@ -79,8 +78,7 @@ test
     gradebook,
     fun r -> r.name,
     fun r -> r.name,
-    fun (r, t) -> r ... (average= average(t.final)),
-    fun (a, b) -> a == b
+    fun (r, t) -> r ... (average= average(t.final))
   )
   == [
     ("Bob", 12, "blue", 87),

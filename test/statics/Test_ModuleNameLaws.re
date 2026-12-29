@@ -2544,7 +2544,8 @@ let entries = [
 ];
 
 /* Two implementations of a two-element interface. Nothing in a client
-   uses an unknown type. The representation may be printed for the person
+   uses an unknown type or the built-in comparisons `==` and `!=`.
+   Comparing hidden values can observe their representation. The representation may be printed for the person
    running the program. Only an observation made by the *program* is
    required to agree. Run the round trip through ? separately. */
 module Abstract = {
@@ -2663,13 +2664,13 @@ module Abstract = {
        and conjugate the transition table by the same permutation. */
     let (ty, a, b, inspect) = encoding(repr);
     let (x, y) = swap ? (b, a) : (a, b);
+    let read = swap ? "1-" ++ inspect : inspect;
     fmt(
-      "{type T=%s; let x:T=%s; let y:T=%s; let read(z:T)=if %s==%s then 0 else 1; let step(z:T)=if read(z)==0 then %s else %s}",
+      "{type T=%s; let x:T=%s; let y:T=%s; let read(z:T)=%s; let step(z:T)=if read(z)<1 then %s else %s}",
       ty,
       x,
       y,
-      inspect,
-      number(swap),
+      read,
       named(fst(e.table)),
       named(snd(e.table)),
     );
@@ -2686,8 +2687,13 @@ module Abstract = {
     if (String.contains(source, '?')) {
       fail(source, "the hiding law excludes unknowns");
     };
+    if (List.exists(["==", "!="], ~f=op =>
+          String.is_substring(source, ~substring=op)
+        )) {
+      fail(source, "the hiding law excludes built-in equality");
+    };
     let c = clean(source);
-    /* Even with no written ?, fun y -> y==1 can have an unknown
+    /* Even with no written ?, fun y -> y can have an unknown
        domain. Inspect the inferred types before runtime erasure. */
     Id.Map.iter(c.infos, ~f=(info: Info.t) =>
       switch (info) {
@@ -2842,7 +2848,7 @@ module Abstract = {
       let n = b => number(h(b));
       let f =
         fmt(
-          "fun (z:Int) -> if z==%s then %s else %s",
+          "fun (z:Int) -> case z | %s => %s | _ => %s end",
           n(false),
           n(fst(e.table)),
           n(snd(e.table)),
@@ -3036,122 +3042,6 @@ module Abstract = {
         word(text, "T")
       )
     );
-  };
-
-  /* Equality is forbidden by the type, including under a constructor.
-     The concrete control rules out a parser or shape error. */
-  let compare = (d, ty, x, y) => {
-    let wrap = v =>
-      switch (d.alias) {
-      | Direct => v
-      | Pair => fmt("(%s,1)", v)
-      | Lift => fmt("(item=%s)", v)
-      | Block => fmt("[%s]", v)
-      | Match => fmt("(Pack(%s):Box(%s))", v, ty)
-      | Parens => fmt("{let item=%s}", v)
-      };
-    fmt("%s %s %s", wrap(x), d.other_first ? "==" : "!=", wrap(y));
-  };
-  let with_box = "type Box(t)= + Pack(t) in ";
-  let forbidden = (~variable, source) =>
-    equality_error(
-      source,
-      text => {
-        let t = String.lowercase(text);
-        let says = sub => String.is_substring(t, ~substring=sub);
-        (says("compar") || says("equal"))
-        && (
-          variable
-          || (says("function") || says("operation"))
-          && (says("module") || word(text, "A"))
-        );
-      },
-    );
-
-  let equality = (~variable, e) => {
-    let test = (ty, v) => compare(e.d, ty, v, v);
-    ignore(closed(with_box ++ test("Int", "1")));
-    let bad =
-      variable
-        ? "typfun a -> fun (x:a) -> " ++ test("a", "x")
-        : scope(e, e.repr, false) ++ test("A.T", "A.x");
-    forbidden(~variable, with_box ++ bad);
-    /* A module comparison can inspect a manifest equation even if it
-       has no value members. Type parameters local to the equation are
-       bound, whereas a and A.T from the client remain abstract. */
-    let equation = t =>
-      switch (e.d.alias) {
-      | Direct => "type U=" ++ t
-      | Block => fmt("type U=[%s]", t)
-      | Pair => fmt("type U(b)=(b,%s)", t)
-      | Match => fmt("type U={type V=%s}", t)
-      | Lift => fmt("type U=poly b -> b -> %s", t)
-      | Parens =>
-        fmt("type U=proof_of let f=fun(x:%s) -> true in true end", t)
-      };
-    let at = t =>
-      fmt(
-        "let v={%s} in v %s v",
-        equation(t),
-        e.d.other_first ? "==" : "!=",
-      );
-    ignore(closed(at("Int")));
-    forbidden(
-      ~variable,
-      variable
-        ? "typfun a -> " ++ at("a") : scope(e, e.repr, false) ++ at("A.T"),
-    );
-  };
-
-  /* Check depth separately. A bad message for a shallow carrier must
-     not hide a missing check for one behind type abbreviations. */
-  let deep_equality = (~variable, e) => {
-    let width = e.d.int_ ? 16 : 17;
-    let layers = String.make(width, '[') ++ "a" ++ String.make(width, ']');
-    let depth = 17 + List.length(e.d.inside);
-    let uses = String.concat(List.init(depth, ~f=_ => "D("));
-    let op = e.d.other_first ? "==" : "!=";
-    let source = (pre, base) =>
-      fmt(
-        "type D(a)=%s in %sfun (x:%s%s%s) -> x %s x",
-        layers,
-        pre,
-        uses,
-        base,
-        String.make(depth, ')'),
-        op,
-      );
-    ignore(closed(source("", "Int")));
-    let bad =
-      variable
-        ? source("typfun t -> ", "t")
-        : source("module A:{type T}={type T=Int} in ", "A.T");
-    forbidden(~variable, bad);
-  };
-
-  /* The member's owner is also an operand. Opening {type T;let x:T}
-     without a module path must not turn T into a comparable unknown.
-     Both choices for x implement the same observable interface. */
-  let packages = e => {
-    let source = (definition, v) =>
-      with_box
-      ++ fmt(
-           "type S={type T%s;let x:T} in module A:S={type T=Int;let x=0} in module B:S={type T=Int;let x=%s} in ",
-           definition,
-           v,
-         )
-      ++ compare(e.d, "S", "A", "B");
-    ignore(closed(source("=Int", "1")));
-    List.iter(["0", "1"], ~f=v =>
-      forbidden(~variable=false, source("", v))
-    );
-    /* Even when no value mentions T, comparing run-time manifest
-       evidence could distinguish an Int seal from a Bool seal. */
-    let no_value =
-      with_box
-      ++ "type S={type T} in module A:S={type T=Int} in module B:S={type T=Bool} in "
-      ++ compare(e.d, "S", "A", "B");
-    forbidden(~variable=false, no_value);
   };
 
   /* Only the selected definition and its dependencies need to be
@@ -3483,33 +3373,16 @@ module Abstract = {
     "function representations",
     e => Poly.(e.repr == Functions),
   );
-  let operators = [
-    ("inequalities", e => !e.d.other_first),
-    ("sums", e => Poly.(e.d.alias == Match)),
-    ("lists", e => Poly.(e.d.alias == Block)),
-    ("tuples", e => Poly.(e.d.alias == Pair || e.d.alias == Lift)),
-  ];
-
   let reynolds =
     law(
       ~aims=transitions,
-      "changing the encoding commutes with a polymorphic client",
+      "changing the encoding commutes with a polymorphic client without equality",
       parametric,
-    );
-  let below_aliases = variable =>
-    law(
-      ~quick=1,
-      ~count=24,
-      ~aims=[("inequalities", e => !e.d.other_first)],
-      variable
-        ? "abbreviations cannot enable comparison at a type variable"
-        : "abbreviations cannot enable comparison at a hidden type",
-      deep_equality(~variable),
     );
   let hidden_laws = [
     law(
       ~aims=[representation, ...transitions],
-      "without unknowns a hidden representation cannot be distinguished",
+      "without unknowns or equality a hidden representation cannot be distinguished",
       equivalent,
     ),
     law(
@@ -3533,17 +3406,6 @@ module Abstract = {
       ],
       "each seal is fresh and its owner must leave with it",
       fresh,
-    ),
-    law(
-      ~aims=operators,
-      "hidden components have no public equality",
-      equality(~variable=false),
-    ),
-    below_aliases(false),
-    law(
-      ~aims=operators,
-      "a module cannot expose a hidden value through equality",
-      packages,
     ),
     law(
       ~aims=[representation],
@@ -3594,12 +3456,6 @@ module Abstract = {
       survivor,
     ),
   ];
-  let variable_law =
-    law(
-      ~aims=operators,
-      "polymorphic components have no equality",
-      equality(~variable=true),
-    );
   let calls =
     law(
       ~aims=[
@@ -3652,7 +3508,6 @@ type stage =
   | Calls
   | Short;
 let stage = Calls;
-let variable_equality = true;
 let tests = {
   open Abstract;
   let extra =
@@ -3664,14 +3519,5 @@ let tests = {
       hidden_laws
       @ [calls, nested_law, constant_law, short_visible_law, short_calls]
     };
-  (
-    "Module name laws",
-    List.concat(
-      visible
-      @ [reynolds]
-      @ entries
-      @ extra
-      @ (variable_equality ? [variable_law, below_aliases(true)] : []),
-    ),
-  );
+  ("Module name laws", List.concat(visible @ [reynolds] @ entries @ extra));
 };

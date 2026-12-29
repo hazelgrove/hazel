@@ -831,15 +831,6 @@ type fun_in = {
   ty: t,
 };
 
-type comparison_error =
-  | FunctionValue(fun_in)
-  | HiddenPath(t)
-  | AbstractMember(string)
-  | TypeVariable(TyVar.t);
-
-/* The first part that cannot be compared by a checked client. */
-let comparison_error: (Ctx.t, t) => option(comparison_error);
-
 /* [has_fun] with lazy alias resolution: resolves Var heads on demand
    instead of pre-normalizing the whole type. Rec binders shadow their
    name, so bound occurrences don't re-expand through the outer context. */

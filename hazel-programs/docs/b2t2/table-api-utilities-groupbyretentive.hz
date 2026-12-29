@@ -87,25 +87,21 @@ let ensures = [
 let group_by_retentive
 : poly row ->
   poly key ->
-    ([row], (row -> key), (key, key) -> Bool) -> [(key= key, groups= [row])] =
+    ([row], (row -> key)) -> [(key= key, groups= [row])] =
   typfun row ->
     typfun key ->
-      fun (t1, c, eq : (key, key) -> Bool) ->
+      fun (t1, c) ->
         case t1
         | [] => []
         | x::xs =>
           let key = c(x) in
-          let grouped = group_by_retentive@<row>@<key>(xs, c, eq) in
-          case find_opt(grouped, fun g -> eq(g.key, key))
+          let grouped = group_by_retentive@<row>@<key>(xs, c) in
+          case find_opt(grouped, fun g -> g.key == key)
           | Some(g) =>
             ((key= g.key) ... (groups= g.groups @ [x]))
-            :: filter(grouped, fun g -> !eq(g.key, key))
+            :: filter(grouped, fun g -> g.key != key)
           | None => ((key= key) ... (groups= [x])) :: grouped
           end
         end in
 test
-  group_by_retentive@<Student>@<String>(
-    students,
-    fun r -> r.favorite_color,
-    fun (a, b) -> a == b
-  ) == expected end
+  group_by_retentive@<Student>@<String>(students, fun r -> r.favorite_color) == expected end

@@ -137,12 +137,18 @@ exported name, in either order. If only the value leaves, Hazel can show it
 as the program result, but a later client needs the module too. Name a
 computed module before selecting a member whose type depends on it.
 
-Hiding is a static guarantee for programs without unknown types, including
-inferred unknowns. If two implementations agree on their public operations
-and translate hidden values consistently, a checked client gets the same
-public result from either one. Results and probes show the ordinary value
-of a hidden type. A cast through `?` can reveal or forge a representation.
-For example, `((key : ?) : Int)` can give `7` in this implementation.
+If two implementations agree on the public operations and translate
+hidden values consistently, a checked client gets the same public result
+from either one **without unknown types or built-in equality**. This
+excludes inferred unknowns as well as written `?`. A cast through `?` can
+reveal or forge a representation. For example, `((key : ?) : Int)` can
+give `7` in this implementation.
+
+A client can compare two values of the same hidden type with `==` and
+`!=`, including through a polymorphic function. For example,
+`key == A.make(7)` compares the underlying values. Such a comparison can
+distinguish implementations. Results and probes also show the ordinary
+value of a hidden type.
 
 ### Type variables that a signature's line leaves free
 
@@ -287,13 +293,6 @@ Its values keep their ordinary representations.
 same type members with consistent definitions. If `?` hid a missing member or
 a conflicting definition, the comparison waits. A function in a value member
 makes comparison an error. A type declaration alone can mention a function.
-
-A checked comparison is also an error if the type contains a hidden type
-or a type variable. This includes a list of hidden values and a module
-with a hidden type member. Ask the module for an operation such as
-`A.equal(key, key)` if it provides one. A polymorphic function can take
-`eq : (k, k) -> Bool` as an argument. For string keys, pass
-`fun (a, b) -> a == b`. A comparison at `?` keeps its run-time checks.
 
 ### Modules with holes
 

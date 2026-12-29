@@ -442,59 +442,17 @@ let programs: list((string, list(row))) = [
         }),
       ),
       row(
-        ~instead=
-          Gives({
-            ty: "Bool",
-            value: "false",
-          }),
-        "equality",
-        set
-        ++ "Set.add(1, Set.add(2, Set.empty)) == Set.add(2, Set.add(1, Set.empty))",
-        Errors([
-          "Set.add(1, Set.add(2, Set.empty)) == Set.add(2, Set.add(1, Set.empty)): The module hides type Set.T. Use a comparison function it provides",
-        ]),
-      ),
-      row(
-        "an applied hidden type",
-        "module A : { type T(a); let x : T(Int) } = { type T(a) = a; let x = 1 } in A.x != A.x",
-        Errors([
-          "A.x != A.x: The module hides type A.T(Int). Use a comparison function it provides",
-        ]),
-      ),
-      row(
-        "an implicitly quantified type variable",
-        "let eq : (a, a) -> Bool = fun (x, y) -> x == y in eq@<Int>(1, 0)",
-        Errors([
-          "x == y: Type variable a has no equality. Pass a comparison function for a",
-        ]),
-      ),
-      row(
-        "only a local parameter of a type equation",
-        "let ok = typfun a -> let m = { type T(a) = a -> Bool } in m == m in ok@<Int>",
+        "a client can compare two values of the same hidden type",
+        a ++ "A.start == A.start",
         Gives({
           ty: "Bool",
           value: "true",
         }),
       ),
       row(
-        "a parameter bound by the quoted program",
-        "let ok = typfun a -> let m = { type T = proof_of let f = typfun a -> fun (x:a) -> true in true end } in m == m in ok@<Int>",
-        Gives({
-          ty: "Bool",
-          value: "true",
-        }),
-      ),
-      row(
-        "the implementation provides equality",
-        "module M : {type T; let x:T; let eq:(T,T)->Bool} = {type T=Int; let x=1; let eq(a,b)=a==b} in M.eq(M.x,M.x)",
-        Gives({
-          ty: "Bool",
-          value: "true",
-        }),
-      ),
-      row(
-        "an explicit comparison at ?",
-        a ++ "(A.start : ?) == (A.start : ?)",
+        "a polymorphic comparison can inspect a hidden value",
+        a
+        ++ "let different = typfun t -> fun (x:t,y:t) -> x != y in different@<A.T>(A.start,A.next(A.start))",
         Gives({
           ty: "Bool",
           value: "true",
@@ -647,13 +605,6 @@ let programs: list((string, list(row))) = [
         }),
       ),
       row(
-        "equality of a hidden type that is a function's",
-        "module M : { type T; let x : T } = { type T = Int -> Int; let x = fun n -> n } in\nM.x == M.x",
-        Errors([
-          "M.x == M.x: The module hides type M.T. Use a comparison function it provides",
-        ]),
-      ),
-      row(
         ~instead=
           Gives({
             ty: "Int",
@@ -801,7 +752,8 @@ let tests = ("Statics.HiddenTypesDesign", cases);
 /* Use the module design generator's bindings, second names and ways of
    checking a value. Generate the interface and its two implementations
    together so changing a representation cannot invalidate a
-   body. The observation is an Int even when the private value is a Bool. */
+   body. Clients use neither built-in equality nor unknowns.
+   The observation is an Int even when the private value is a Bool. */
 let draw = {
   open QCheck.Gen;
   let+ names = gen_second_names
