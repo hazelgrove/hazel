@@ -36,3 +36,6 @@ type binder =
 let pattern_var:
   (Ctx.t, ~livelit_binder: binder, ~var: string, ~id: Util.Id.t) =>
   (list(Mark.t), Ctx.t);
+
+/* A defined use calls the expand member of its binding. */
+let expansion: (~name: string, Exp.t) => Exp.t;

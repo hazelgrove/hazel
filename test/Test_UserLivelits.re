@@ -218,11 +218,106 @@ let all_statics_cases = statics_cases @ not_module @ misplaced_binders;
 
 let tests = (
   "UserLivelits",
-  List.map(all_statics_cases, ~f=((name, program, expected)) =>
-    test_case(name, `Quick, () =>
-      check(list(string), program, expected, errors(program))
+  [
+    test_case(
+      "a probe follows a use when only expand changes",
+      `Quick,
+      () => {
+        open Language;
+        open Test_Evaluator_Prelude;
+        let term = AtOnce.exp(def("^dbl(3)"));
+        let id =
+          switch (term.term) {
+          | Let(_, _, body) => Exp.rep_id(body)
+          | _ => fail("expected a let around the use")
+          };
+        let probes: probes = {
+          all: false,
+          own: [id],
+        };
+        let run = (~prev=IncrEval.empty, e) => {
+          let (map, elab) = statics_with_probes(probes, e);
+          let (result, state) =
+            Evaluator.evaluate(
+              ~prev,
+              ~eval_info=eval_info_with_probes(probes, e, map),
+              ~env=Builtins.env_init,
+              elab,
+            );
+          let samples =
+            Sample.Map.lookup(id, state.probes) |> Option.value(~default=[]);
+          check(
+            list(dhexp_typ),
+            "sample at use",
+            [result],
+            List.map(samples, ~f=(s: Sample.t) => s.value),
+          );
+          (result, state.incr_eval);
+        };
+        let (first, prev) = run(term);
+        check(dhexp_typ, "before", parse_exp("6"), first);
+        let edited =
+          Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=4, term);
+        let (fresh, _) = run(edited);
+        check(dhexp_typ, "after", parse_exp("12"), fresh);
+        check(
+          dhexp_typ,
+          "reused evaluation",
+          fresh,
+          fst(run(~prev, edited)),
+        );
+      },
+    ),
+    test_case(
+      "an expansion keeps the use id and reads its definition",
+      `Quick,
+      () => {
+        open Language;
+        let term = AtOnce.exp(def("^dbl(3)"));
+        let id =
+          switch (term.term) {
+          | Let(_, _, body) => Exp.rep_id(body)
+          | _ => fail("expected a let around the use")
+          };
+        let (m, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+        let use = Statics.Map.lookup_exp(id, m) |> Option.value_exn;
+        check(
+          bool,
+          "id of use",
+          true,
+          Util.Id.equal(id, Exp.rep_id(use.elab_term)),
+        );
+        check(
+          bool,
+          "definition dependency",
+          true,
+          CoCtx.has_any(use.co_ctx, ["^dbl"]),
+        );
+      },
+    ),
+    test_case(
+      "a definition compares across statics runs",
+      `Quick,
+      () => {
+        open Language;
+        let id = Util.Id.mk();
+        let ctx = Builtins.ctx_init(Some(Int));
+        let signature =
+          switch (AtOnce.exp(def("^dbl(3)")).term) {
+          | Let(_, definition, _) => UserLivelit.signature(ctx, definition)
+          | _ => fail("expected a definition")
+          };
+        let entry = () => UserLivelit.entry(ctx, ~name="dbl", ~id, signature);
+        check(int, "same binding", 0, Poly.compare(entry(), entry()));
+      },
+    ),
+  ]
+  @ List.map(all_statics_cases, ~f=((name, program, expected)) =>
+      test_case(name, `Quick, () =>
+        check(list(string), program, expected, errors(program))
+      )
     )
-  )
   @ List.map(evaluation_cases, ~f=((name, expected, program)) =>
       test_case(name, `Quick, () =>
         Test_Evaluator_Prelude.parse_and_evaluate_test(expected, program)

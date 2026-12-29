@@ -158,7 +158,6 @@ let entry =
     use_var: "^" ++ name,
     model_t: member_type("Model"),
     expansion_t: member_type("Expansion"),
-    expand: (~written as _, ~elab) => Some(expansion(~name, elab)),
     action_t: member_type("Action"),
     size: {
       ProjectorShape.horizontal: 24,
