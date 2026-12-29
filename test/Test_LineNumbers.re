@@ -39,9 +39,9 @@ let select = (selector, nodes) =>
 let renders = (selector, nodes) => !List.is_empty(select(selector, nodes));
 
 let count_line_numbers = nodes =>
-  List.length(select(".has-line-numbers", nodes));
+  List.length(select(".line-numbers", nodes));
 
-let shown = nodes => renders(".has-line-numbers", html(nodes));
+let shown = nodes => renders(".line-numbers", html(nodes));
 
 let cell_view = (~line_numbers, ~lines, model) =>
   Web.CellEditor.View.view(
@@ -111,8 +111,16 @@ let editor_gutters = () => {
   List.iter(
     [false, true],
     ~f=line_numbers => {
-      let render = model =>
-        html([cell_view(~line_numbers, ~lines=true, model)]);
+      let render = model => {
+        let nodes = html([cell_view(~line_numbers, ~lines=true, model)]);
+        check(
+          int,
+          "only the program takes line numbers",
+          line_numbers ? 1 : 0,
+          count_line_numbers(nodes),
+        );
+        nodes;
+      };
       let algebra = render(rewrite);
       gutter(algebra, ".code-scroll", !line_numbers);
       gutter(algebra, ".result", true);
@@ -170,7 +178,7 @@ let derivation_conclusion = () => {
     bool,
     "the exercise's other cells show line numbers",
     true,
-    renders(".has-line-numbers", nodes),
+    renders(".line-numbers", nodes),
   );
   check(
     bool,
@@ -182,7 +190,7 @@ let derivation_conclusion = () => {
     bool,
     "but the conclusion does not",
     false,
-    renders(".deduction-concl .has-line-numbers", nodes),
+    renders(".deduction-concl .line-numbers", nodes),
   );
 };
 
@@ -235,8 +243,8 @@ let theorem_exercise = () => {
     bool,
     "result and theorem proof footers do not show line numbers",
     false,
-    renders(".theorems .has-line-numbers", on)
-    || renders(".cell-result .has-line-numbers", on),
+    renders(".theorems .line-numbers", on)
+    || renders(".cell-result .line-numbers", on),
   );
   check(
     int,
@@ -268,7 +276,7 @@ let explain_this_snippets = () => {
     bool,
     "fenced hazel markdown block does not show line numbers",
     false,
-    renders(".has-line-numbers", md_nodes),
+    renders(".line-numbers", md_nodes),
   );
   let exp = Option.value_exn(Haz3lcore.Parser.to_term("f(1)", ~root=Exp));
   let (info_map, _) =
@@ -301,7 +309,7 @@ let explain_this_snippets = () => {
     bool,
     "ExplainThis sidebar examples do not show line numbers",
     false,
-    renders(".has-line-numbers", sidebar),
+    renders(".line-numbers", sidebar),
   );
 };
 
