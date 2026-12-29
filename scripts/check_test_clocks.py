@@ -20,6 +20,7 @@ ALLOWED = [
     ("SuiteRunner.re", '"cpuUsage"'),  # shown beside each case, as advice
     ("merge_junit.js", "new Date().toISOString()"),  # the date of a report
     ("Test_LoadTimeline.re", "var set"),  # the page's timers, played
+    ("Test_LateResults.re", '("setTimeout"'),  # the same
 ]
 
 
