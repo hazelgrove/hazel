@@ -1726,6 +1726,16 @@ let tests = (
     holds_of(
       "let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x",
     ),
+    /* One substitution can close A before the name of its alias. */
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "module A = {let x=true} in module B=A in let p:proof_of A.x end = proof_object B.x end in 1",
+    ),
+    holds_of(
+      ~require_complete=true,
+      "module A = {module I={let x=true}} in let b=A.I in let m:{type P=proof_of b.x end; let y:Int}={type P=proof_of A.I.x end; let y=2} in m.y",
+    ),
     /* The constructor keeps its sum but now holds a guarded argument. */
     holds_of(
       ~speed=`Quick,
