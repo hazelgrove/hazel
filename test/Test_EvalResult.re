@@ -236,17 +236,18 @@ let test_unmatched = () => {
       List.sort(witnesses, ~compare=String.compare),
     );
   };
-  /* Complete for C(Bool), so that the source has no error. Patterns that no
-     type completes have their mark there, and keep it in the result. */
-  let tag = "type T = + C(?) in ";
-  let by_bool = "| C(true) => 3 | C(false) => 4 end";
-  let f = "let f = fun x : T -> case x " ++ by_bool ++ " in ";
-  shown(tag ++ "case C(2) " ++ by_bool, ["C(2)"]);
-  shown(tag ++ f ++ "(f(C(2)), f(C(4)))", ["C(2)", "C(4)"]);
-  shown(tag ++ "case C(2) | C(1) => 0 | _ => 1 end", []);
-  shown(tag ++ "case C(?) | C(1) => 0 | _ => 1 end", []);
-  shown(tag ++ f ++ "fun y -> f(C(2))", []);
-  shown(tag ++ f ++ "if ? then f(C(2)) else 3", []);
+  /* Only A is matched at the ?, which is complete for the sum + A, so the
+     source has no error. Patterns that no type completes have their mark there,
+     and keep it in the result. */
+  let tag = "type S = + A + B + D in type T = + C(?) in ";
+  let f = "let f = fun x : T -> case x | C(A) => 3 end in ";
+  shown(tag ++ "case C(B) | C(A) => 0 end", ["C(B)"]);
+  shown(tag ++ "let C(A) = C(B) in 0", ["C(B)"]);
+  shown(tag ++ f ++ "(f(C(B)), f(C(D)))", ["C(B)", "C(D)"]);
+  shown(tag ++ "case C(B) | C(A) => 0 | _ => 1 end", []);
+  shown(tag ++ "case C(?) | C(A) => 0 | _ => 1 end", []);
+  shown(tag ++ f ++ "fun y -> f(C(B))", []);
+  shown(tag ++ f ++ "if ? then f(C(B)) else 3", []);
 };
 
 let test_after_empty_case = () => {
