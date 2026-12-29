@@ -444,8 +444,9 @@ let long_path_root: t => option(TyVar.t);
 let canonical_path: (Ctx.t, t) => t;
 let same_path: (~same_type: (t, t) => bool, t, t) => bool;
 
-/* Change a prefix without changing the interpretation of any later step. */
-let rebase: (~find: t => option(t), t) => option(t);
+/* Change a prefix. A caller closing a path over local bindings
+   can close the types inside its remaining steps at the same time. */
+let rebase: (~find: t => option(t), ~in_type: t => t=?, t) => option(t);
 let member_aliases: (Ctx.t, t) => Ctx.module_aliases;
 
 /* A name or a path as written (`T`, `M.T`), without its tokens; None for any
@@ -850,6 +851,10 @@ let recursive_def: (TPat.t, t) => alias_def;
    lists the first one's members in its order. With `labels_known`, a
    signature hole meets only a copy of that very hole. */
 let meet: (~labels_known: bool=?, Ctx.t, t, t) => option(t);
+
+/* Fill unknowns in a public definition from the checked private
+   instance. The definition keeps its own abstract sibling references. */
+let refine_member: (Ctx.t, t, t) => t;
 
 /* As TypHash.hash, distinguishing signature holes by site as a cast does. */
 let hash_for_cast: t => option(TypHash.t);

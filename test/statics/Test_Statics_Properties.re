@@ -1065,6 +1065,26 @@ f|},
         [
           {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M = A; let k = A.v }) in p.M.rd(p.k)|},
           {|let p = (let f : Int -> { type T; let v : T; let rd : T -> Int } = fun _ -> { type T = Int; let v = 1; let rd(x : T) = x } in { let f = f; let k = f(1).v }) in p.f(1).rd(p.k)|},
+          {|type C = { type T; let v : T; let read : T -> Int } in
+let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
+let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = B; let y = mk@<B.T>(1).v }) in mk@<r.H.T>(1).read(r.y)|},
+          {|type C = { type T; let v : T; let read : T -> Int } in
+let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
+let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{  let y = mk@<B.T>(1).v; module H=B }) in mk@<r.H.T>(1).read(r.y)|},
+          {|type C = { type T; let v : T; let read : T -> Int } in
+let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
+let r = (let b : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = b; let y = mk@<b.T>(1).v }) in mk@<r.H.T>(1).read(r.y)|},
+          {|type C = { type T; let v : T; let read : T -> Int } in
+let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
+let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+if true then {module H=B; let y=mk@<B.T>(1).v} else {module H=B; let y=mk@<B.T>(1).v}) in mk@<r.H.T>(1).read(r.y)|},
+          {|type C = { type T; let v : T; let read : T -> Int } in
+let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
+let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = B; let y = mk@<B.T>(1).v }) in r.y|},
           {|module A : { let a : Int } = { let a = (1 : ?) } in A|},
           /* The annotation in the elaboration uses the local meaning
              of a disputed submodule member. */

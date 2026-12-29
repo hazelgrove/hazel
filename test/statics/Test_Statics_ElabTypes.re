@@ -919,6 +919,33 @@ let text = (e: Exp.t): string =>
   )
   |> EditingPrelude.print_seg;
 
+/* A final result can name the hidden type of a local module or
+   call. The evaluator has erased it already. When the owner is
+   out of scope, require the same declaration at its binder first.
+   A path relative to an exported sibling is still an equation. */
+let at_evaluation = (info, ctx, ty) => {
+  let ty = Typ.erase_hidden(ctx, ty);
+  !Typ.has_projection(ty)
+    ? ty
+    : Typ.map_term(
+        ~f_typ=
+          TypWalk.once((go, t) =>
+            switch (t.term) {
+            | Path(Select(_, TypeStep, _))
+            | TypParamAp(_)
+                when
+                  Test_Statics_Prelude.declared_hidden(
+                    info,
+                    fst(Typ.head_and_args(t)),
+                  ) =>
+              Typ.temp(Unknown(Erased(t)))
+            | _ => go(t)
+            }
+          ),
+        ty,
+      );
+};
+
 /* The expressions of a program whose elaboration does not have the type that
    statics recorded, as text; without [exactly], or more. */
 let differing =
@@ -982,7 +1009,7 @@ let differing =
               | ty => ty
               }
             )
-            |> Typ.erase_hidden(ctx);
+            |> at_evaluation(info_map, ctx);
           if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))
               && Exp.fast_equal(e, elab_term)) {
             differences :=
@@ -2398,6 +2425,18 @@ let tests = (
       "a module exports its owner and value together", `Quick, () =>
       List.iter(
         [
+          {|type C = { type T; let v : T; let read : T -> Int } in
+let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
+let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = B; let y = mk@<B.T>(1).v }) in mk@<r.H.T>(1).read(r.y)|},
+          {|type C = { type T; let v : T; let read : T -> Int } in
+let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
+let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = B; let y = mk@<B.T>(1).v }) in r|},
+          {|type C = { type T; let v : T; let read : T -> Int } in
+let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
+let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = B; let y = mk@<B.T>(1).v }) in r.y|},
           {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M = A; type U=A.T;let k:U=A.v }) in p.M.rd(p.k)|},
           {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M = A; let k = A.v }) in p.M.rd(p.k)|},
           {|let p = (let f : Int -> { type T; let v : T; let rd : T -> Int } = fun _ -> { type T = Int; let v = 1; let rd(x : T) = x } in { let k = f(1).v; let f = f }) in p.f(1).rd(p.k)|},

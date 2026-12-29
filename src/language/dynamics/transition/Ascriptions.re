@@ -692,8 +692,8 @@ let seal =
      but not what fills the unknowns in it. A later cast demanding
      more has to wait for the missing definition. */
   let assumed_type = Set.mem(String.Set.of_list(assumed));
-  let type_member = (name, ty) => {
-    let ty = private_cast(ty);
+  let type_member = (name, declared) => {
+    let ty = private_cast(declared);
     let+ checked =
       switch (Map.find(own_types, name)) {
       | Some((_, own)) when assumed_type(name) && !says_all(own, ty) => None
@@ -706,7 +706,19 @@ let seal =
       | Some((_, own)) => meet_for_good(own, ty)
       | None => holes.types ? Some(ty) : None
       };
-    published(ty, checked);
+    /* Only the references to abstract siblings are private. A ?
+       alongside one retains what the implementation said there. */
+    let view =
+      Typ.has_unknown(declared) && Option.is_some(Typ.dependency(declared))
+        ? private_cast(
+            Typ.refine_member(
+              with_variables([declared, checked]),
+              declared,
+              checked,
+            ),
+          )
+        : ty;
+    published(view, checked);
   };
   let after_holes =
     lazy(

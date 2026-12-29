@@ -650,7 +650,9 @@ let evaluate = (~prev, info, exp, elab) => {
 
 /* Check elaboration, the evaluator and its discarded results, then the stepper. */
 let run = (~prev, ~order=?, ~max_steps, info, exp, elab) => {
-  let typ = Test_Evaluator_Prelude.elaborated_type(info, exp);
+  let typ =
+    Test_Evaluator_Prelude.elaborated_type(info, exp)
+    |> Types.at_evaluation(info, Ctx.empty);
   let complete = is_complete(info, exp, elab);
   switch (elaboration_keeps_type(info, elab, typ)) {
   | Fails(problem) => (breaks(problem), IncrEval.empty)
@@ -1692,6 +1694,17 @@ let cast_mark = (~expected, ~actual, src) => {
   };
 };
 
+let calls_of = (~before="", body) =>
+  holds_of(
+    ~speed=`Quick,
+    ~require_complete=true,
+    before
+    ++ {|type C = { type T; let v : T; let read : T -> Int } in
+let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
+|}
+    ++ body,
+  );
+
 let tests = (
   "TypeSafety",
   [
@@ -1956,6 +1969,71 @@ let tests = (
       ~speed=`Quick,
       ~require_complete=true,
       {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { let (k, m)=(A.v,A) }) in p.m.rd(p.k)|},
+    ),
+    calls_of(
+      {|let a = (type N = Int in mk@<N>(1)) in
+a.read(mk@<Int>(1).v)|},
+    ),
+    calls_of(
+      {|module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+let r = (module B = A in mk@<B.T>(1)) in r.read(mk@<A.T>(1).v)|},
+    ),
+    calls_of(
+      {|let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module B = B; module A = mk@<B.T>(1) }) in r.A.read(mk@<r.B.T>(1).v)|},
+    ),
+    calls_of(
+      {|let r = { type N = Int; module A = mk@<N>(1); module B = mk@<Int>(1) } in r.A.read(r.B.v)|},
+    ),
+    calls_of(
+      {|let f : C -> C = fun x -> x in let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module P=f(B);module A=mk@<f(B).T>(1) }) in r.A.read(mk@<r.P.T>(1).v)|},
+    ),
+    calls_of(
+      {|let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module Inner = { module B = B };module A = mk@<B.T>(1) }) in r.A.read(mk@<r.Inner.B.T>(1).v)|},
+    ),
+    calls_of(
+      {|let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = B; module A = mk@<B.T>(1) }) in r.A.read(mk@<r.H.T>(1).v)|},
+    ),
+    calls_of(
+      {|let f : C -> C = fun x -> x in let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+module D = f(f(f(B))) in type V=D.T in { module A=mk@<V>(1);module P=f(f(f(B))) }) in r.A.read(mk@<r.P.T>(1).v)|},
+    ),
+    /* One step leaves the whole maker and its client to be
+       rechecked with the temporary ids of elaborated arguments. */
+    calls_of(
+      ~before="let _ = 0 in ",
+      {|let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = B; let y = mk@<B.T>(1).v }) in mk@<r.H.T>(1).read(r.y)|},
+    ),
+    calls_of(
+      {|let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = B; type V = mk@<B.T>(1).T }) in mk@<r.H.T>(1).read((mk@<r.H.T>(1).v:r.V))|},
+    ),
+    calls_of(
+      {|let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = B; let y = mk@<B.T>(1).v }) in r|},
+    ),
+    calls_of(
+      {|let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
+{ module H = B; let y = mk@<B.T>(1).v }) in r.y|},
+    ),
+    /* The maker can be substituted before either call runs.
+       The two names still select at the same hidden type. */
+    calls_of(
+      {|let r={module A=mk@<Int>(1); module B=mk@<Int>(1)} in r.A.read(r.B.v)|},
+    ),
+    calls_of({|let (a,b)=(mk@<Int>(1),mk@<Int>(1)) in a.read(b.v)|}),
+    calls_of(
+      {|let a=mk@<Int>(1) in let b=mk@<Int>(1) in let c=a in let d=b in c.read(d.v)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type C = { type T; let v : T; let read : T -> Int } in
+module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in module P={module R=A;module S=A} in P.R.read(P.S.v)|},
     ),
     holds_of(
       ~speed=`Quick,

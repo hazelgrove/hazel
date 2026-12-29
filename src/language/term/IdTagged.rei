@@ -37,6 +37,9 @@ module IdTag: {
        constructor needs its qualified spelling for display. In a
        type, opening a sibling can put a signature at the root. */
     | Selected
+    /* An alias may still be in scope after a step that removed
+       the equation with its owner. Remember that owner too. */
+    | SelectedAt(Grammar.typ_t(t))
     /* A binding can export one or more values at types relative to
        another member, e.g. x : I.T. Stepping x to 1 loses that path. */
     | Exports(list((string, Grammar.typ_t(t))))

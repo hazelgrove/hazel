@@ -177,7 +177,8 @@ let exported = (item: t) =>
   switch (item.annotation.checked) {
   | Exports(entries) => entries
   | Unchecked
-  | Selected => []
+  | Selected
+  | SelectedAt(_) => []
   };
 
 let with_exports = (entries, item: t) =>

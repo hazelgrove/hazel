@@ -372,16 +372,16 @@ let rec paths_of_vars =
 /* Sort owners before the expressions that use them. Aliases can
    share both operands of a call. The depth depends on the path alone. */
 let depth = {
-  let calls = ObjectTable.create();
+  let paths = ObjectTable.create();
   let rec depth = (path: Typ.t) =>
     switch (Typ.term_of(path)) {
-    | Path(Call(f, x)) =>
-      ObjectTable.find_or_add(calls, path, () =>
-        1 + Int.max(depth(f), depth(x))
+    | Var(_) => 0
+    | _ =>
+      ObjectTable.find_or_add(paths, path, () =>
+        List.fold(TypWalk.parts(path), ~init=0, ~f=(d, part) =>
+          Int.max(d, 1 + depth(part))
+        )
       )
-    | Path(Instantiate(left, _) | Select(left, _, _))
-    | ProdProjection(left, _) => 1 + depth(left)
-    | _ => 0
     };
   depth;
 };
@@ -485,75 +485,97 @@ let note =
          | None => []
          }
        );
+  /* A type argument leaves the same bindings as a value argument.
+     Expose the paths it depends on before sorting the owners. */
+  let in_types = (f, ty) =>
+    !Typ.has_projection(ty)
+      ? ty
+      : Typ.map_term(
+          ~f_typ=
+            TypWalk.once((go, t) =>
+              switch (Typ.term_of(t)) {
+              | Path(Select(_, TypeStep, _)) => go(f(t))
+              | _ => go(t)
+              }
+            ),
+          ty,
+        );
+  let prepare = export =>
+    if (is_bound(ctx, export.path)) {
+      export;
+    } else {
+      let close = ty => {
+        let ty = Typ.leave_scope(~inner=export.inside, ~outer=ctx, ty);
+        in_types(Typ.canonical_path(export.inside), ty);
+      };
+      {
+        ...export,
+        path: TypWalk.map_path_types(close, export.path),
+      };
+    };
+  let compare = (a, b) => Int.compare(depth(a.path), depth(b.path));
+  let ordered = exports =>
+    List.stable_sort(List.map(exports, ~f=prepare), ~compare);
   /* Bind a module before its members, in whichever order they were
      exported. Only the first new owner of a departing module has to
      carry its aliases. The other names already go through that one. */
   let rec bind = (own, notes, paths) =>
     switch (paths) {
     | [] => notes
-    | [_, ..._] =>
-      let paths =
-        List.stable_sort(paths, ~compare=(a, b) =>
-          Int.compare(depth(a.path), depth(b.path))
+    | [{ name, destination, path, aliases, inside }, ...rest] =>
+      let find = path =>
+        List.Assoc.find(
+          own,
+          path,
+          ~equal=Typ.same_path(~same_type=Typ.equal_up_to_aliases(inside)),
         );
-      let (own, notes, next) =
-        List.fold(
-          paths,
-          ~init=(own, notes, []),
-          ~f=(
-               (own, notes, next),
-               { name, destination, path, aliases, inside },
-             ) => {
-            let find = path =>
-              List.Assoc.find(
-                own,
-                path,
-                ~equal=
-                  Typ.same_path(~same_type=Typ.equal_up_to_aliases(inside)),
-              );
-            let survives =
-              is_bound(ctx, path)
-                ? Some(path)
-                : Option.filter(Typ.rebase(~find, path), ~f=is_bound(scope));
-            switch (survives) {
-            | Some(to_) =>
-              let notes =
-                Ctx.TyVarMap.update(notes, name, ~f=old =>
-                  switch (Typ.term_of(destination)) {
-                  | Var(_) => (Some(to_), [])
-                  | _ =>
-                    let (_, members) =
-                      Option.value(old, ~default=(None, []));
-                    (None, [(destination, to_), ...members]);
-                  }
-                );
-              (own, notes, next);
-            | None =>
-              let find = from =>
-                Option.some_if(Typ.equal(from, path), destination);
-              let next =
-                List.fold(aliases, ~init=next, ~f=(next, (from, to_)) =>
-                  switch (Typ.rebase(~find, from)) {
-                  | None => next
-                  | Some(destination) => [
-                      {
-                        name,
-                        destination,
-                        path: to_,
-                        aliases: Typ.member_aliases(inside, to_),
-                        inside,
-                      },
-                      ...next,
-                    ]
-                  }
-                );
-              ([(path, destination), ...own], notes, next);
-            };
-          },
-        );
-      bind(own, notes, List.rev(next));
+      let survives =
+        if (is_bound(ctx, path)) {
+          Some(path);
+        } else {
+          let in_type =
+            in_types(t => Option.value(Typ.rebase(~find, t), ~default=t));
+          Option.filter(
+            Typ.rebase(~find, ~in_type, path),
+            ~f=is_bound(scope),
+          );
+        };
+      switch (survives) {
+      | Some(to_) =>
+        let notes =
+          Ctx.TyVarMap.update(notes, name, ~f=old =>
+            switch (Typ.term_of(destination)) {
+            | Var(_) => (Some(to_), [])
+            | _ =>
+              let (_, members) = Option.value(old, ~default=(None, []));
+              (None, [(destination, to_), ...members]);
+            }
+          );
+        bind(own, notes, rest);
+      | None =>
+        let find = from =>
+          Option.some_if(Typ.equal(from, path), destination);
+        let nested =
+          List.filter_map(aliases, ~f=((from, to_)) =>
+            Option.map(Typ.rebase(~find, from), ~f=destination =>
+              {
+                name,
+                destination,
+                path: to_,
+                aliases: Typ.member_aliases(inside, to_),
+                inside,
+              }
+            )
+          );
+        let pending =
+          switch (nested) {
+          | [] => rest
+          | _ => List.merge(ordered(nested), rest, ~compare)
+          };
+        bind([(path, destination), ...own], notes, pending);
+      };
     };
-  bind([], Ctx.TyVarMap.empty, paths);
+  bind([], Ctx.TyVarMap.empty, ordered(paths));
 };
 
 /* A checked binding can export a value together with the owner
@@ -603,6 +625,9 @@ let checked_exports = (~ctx, ~body, m, closed, items) => {
     List.filter_map(
       Mod.exported(item),
       ~f=((x, ty)) => {
+        /* The maker can still be in scope when the elaboration
+           is checked by itself. Read back its hidden selections. */
+        let ty = Typ.resolve_vars(ctx, ty);
         let entry =
           Option.is_some(Mod.type_name(item))
             ? Sig.TypeManifest(x, ty) : Sig.Val(x, ty);
