@@ -102,6 +102,8 @@ let uniquify_repeated_tiles: Segment.t => Segment.t;
 let printed_term:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Exp.t) =>
   Language.Exp.t;
+/* For a subtree of a term already prepared by printed_term. */
+let printed_to_segment: (~settings: Settings.t, Language.Any.t) => Segment.t;
 let exp_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Exp.t) => Segment.t;
 let any_to_segment:

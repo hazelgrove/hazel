@@ -903,9 +903,25 @@ let test_long_chain = () => {
 };
 
 /* Code as someone wrote it can have blank lines and comments. */
-let test_one_line_of_source = () =>
+let test_one_line_of_source = () => {
+  /* A displayed hole has no token. Keep the braces around it
+     separate or they would form the empty module token. */
+  let child = [
+    SpaceNormalize.space(),
+    Piece.mk_grout(Convex),
+    SpaceNormalize.space(),
+  ];
+  let body = Piece.mk_tile((Compound(ModBody), Exp), [child]);
+  let seg = [Piece.mk_tile((Compound(Parens), Exp), [[body]])];
+  check(
+    string,
+    "keep braces separate across a hole",
+    "({? })",
+    u.seg_to_string(PrettySegment.on_one_line(seg)),
+  );
   List.iter(
     [
+      ("(_ ._)", "(_ ._)"),
       (
         "let x = 1 in\n\nlet y = 2 in\nx + y",
         "let x = 1 in let y = 2 in x + y",
@@ -923,6 +939,7 @@ let test_one_line_of_source = () =>
       |> u.seg_to_string,
     )
   );
+};
 
 /* A constructor at a type, or cast to one, folds and opens like any other. */
 let test_type_arguments = () => {

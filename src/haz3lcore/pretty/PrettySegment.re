@@ -205,10 +205,29 @@ let layout =
    in a call with a missing argument or a number before a dot.
    Only keep a space that was there. A displayed hole in `Some(?)`
    has no text of its own, but the brackets were never spaced apart. */
-let output_to_segment = (~was_apart, outputs: list(output)): Segment.t => {
+let output_to_segment =
+    (~was_apart, ~edges=?, outputs: list(output)): Segment.t => {
+  /* A single-line child is printed inside its tile. Its delimiters
+     participate in spacing just as in the full printer's flat output. */
+  let (first, last) =
+    switch (edges) {
+    | None => (None, None)
+    | Some(p) => (
+        SpaceNormalize.last_token(Piece.l_shard_of(p)),
+        Some(Piece.r_shard_of(p)),
+      )
+    };
+  let separate = (prev, acc, p) =>
+    switch (prev, SpaceNormalize.first_token(p)) {
+    | (Some(a), Some(b)) =>
+      SpaceNormalize.joins(a, b) && was_apart(p)
+        ? [SpaceNormalize.space(), ...acc] : acc
+    | (None, _)
+    | (Some(_), None) => acc
+    };
   let rec go = (prev, acc, outputs) =>
     switch (outputs) {
-    | [] => List.rev(acc)
+    | [] => List.rev(Option.fold(last, ~init=acc, ~f=separate(prev)))
     | [OSpace, ...rest] => go(None, [SpaceNormalize.space(), ...acc], rest)
     | [ONewline, ...rest] =>
       go(
@@ -219,17 +238,13 @@ let output_to_segment = (~was_apart, outputs: list(output)): Segment.t => {
     | [OPiece(p), ...rest] when Piece.is_gap(p) =>
       go(prev, [p, ...acc], rest)
     | [OPiece(p), ...rest] =>
-      let acc =
-        switch (prev, SpaceNormalize.first_token(p)) {
-        | (Some(a), Some(b)) =>
-          SpaceNormalize.joins(a, b) && was_apart(p)
-            ? [SpaceNormalize.space(), ...acc] : acc
-        | (None, _)
-        | (Some(_), None) => acc
-        };
-      go(SpaceNormalize.last_token(p), [p, ...acc], rest);
+      go(
+        SpaceNormalize.last_token(p),
+        [p, ...separate(prev, acc, p)],
+        rest,
+      )
     };
-  go(None, [], outputs);
+  go(first, [], outputs);
 };
 
 /* === Segment analysis helpers === */
@@ -290,6 +305,16 @@ let shards_apart = (seg: Segment.t): Id.Map.t(list(int)) => {
       }
     );
   fst(go(Id.Map.empty, seg));
+};
+
+let was_apart = seg => {
+  let apart = lazy(shards_apart(seg));
+  p =>
+    List.mem(
+      Id.Map.find_multi(Lazy.force(apart), Piece.id(p)),
+      shard_index(p),
+      ~equal=Int.equal,
+    );
 };
 
 /* Detect blank lines in original segment.
@@ -1496,14 +1521,7 @@ let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
     /* Step 4: Post-process (tight application) */
     let outputs = tighten_applications(outputs);
     /* Step 5: Convert to segment */
-    let apart = lazy(shards_apart(seg));
-    let was_apart = p =>
-      List.mem(
-        Id.Map.find_multi(Lazy.force(apart), Piece.id(p)),
-        shard_index(p),
-        ~equal=Int.equal,
-      );
-    let seg = output_to_segment(~was_apart, outputs);
+    let seg = output_to_segment(~was_apart=was_apart(seg), outputs);
     /* Step 6: Re-insert blank lines from original */
     let seg = reinsert_blank_lines(blank_lines, seg);
     /* Step 7: Reassemble tiles from single-shard pieces */
@@ -1555,19 +1573,23 @@ let spaced = (prev: Piece.t, next: Piece.t): bool =>
    a doc would look through the rest of a segment at each `let`, which is
    quadratic for a chain of them. A token's own line breaks, a string's, are
    all that remain. */
-let rec on_one_line = (seg: Segment.t): Segment.t => {
-  let space = () => Piece.secondary(Secondary.mk_space(Id.mk()));
-  let rec go = (acc, pieces: list(Piece.t)) =>
-    switch (acc, pieces) {
-    | (_, []) => List.rev(acc)
-    | ([], [p, ...rest]) => go([tile_on_one_line(p)], rest)
-    | ([prev, ..._], [p, ...rest]) =>
-      let acc = spaced(prev, p) ? [space(), ...acc] : acc;
-      go([tile_on_one_line(p), ...acc], rest);
+let rec one_line = (~was_apart, ~edges=?, seg: Segment.t): Segment.t => {
+  let rec go = (prev, acc, pieces: list(Piece.t)) =>
+    switch (pieces) {
+    | [] => output_to_segment(~was_apart, ~edges?, List.rev(acc))
+    | [p, ...rest] =>
+      let acc =
+        Option.exists(prev, ~f=prev => spaced(prev, p))
+          ? [OSpace, ...acc] : acc;
+      go(
+        Some(p),
+        [OPiece(tile_on_one_line(~was_apart, p)), ...acc],
+        rest,
+      );
     };
-  go([], strip_whitespace(seg));
+  go(None, [], strip_whitespace(seg));
 }
-and tile_on_one_line = (p: Piece.t): Piece.t =>
+and tile_on_one_line = (~was_apart, p: Piece.t): Piece.t =>
   switch (p) {
   | Tile({ children: [_, ..._], _ } as t) =>
     let padded = (child: Segment.t): Segment.t => {
@@ -1575,17 +1597,20 @@ and tile_on_one_line = (p: Piece.t): Piece.t =>
       [space, ...child] @ [Piece.secondary(Secondary.mk_space(Id.mk()))];
     };
     let child = (seg: Segment.t): Segment.t => {
-      let line = on_one_line(seg);
-      switch (t.form) {
-      | Compound(Parens | Ap | ListLit | ApExpTyp) => line
-      | Compound(ModBody) =>
-        switch (delimited_breaks(t, seg).edge) {
-        | HardBreak => padded(line)
-        | _ => line
-        }
-      /* airtight: any other form has words around its children */
-      | _ => padded(line)
-      };
+      let tight =
+        switch (t.form) {
+        | Compound(Parens | Ap | ListLit | ApExpTyp) => true
+        | Compound(ModBody) =>
+          switch (delimited_breaks(t, seg).edge) {
+          | HardBreak => false
+          | _ => true
+          }
+        /* Other forms have words around their children. */
+        | _ => false
+        };
+      tight
+        ? one_line(~was_apart, ~edges=p, seg)
+        : padded(one_line(~was_apart, seg));
     };
     Tile({
       ...t,
@@ -1596,6 +1621,8 @@ and tile_on_one_line = (p: Piece.t): Piece.t =>
   | Secondary(_)
   | Projector(_) => p
   };
+
+let on_one_line = seg => one_line(~was_apart=was_apart(seg), seg);
 
 /* === Legacy API (used by ExpToSegment.re) === */
 

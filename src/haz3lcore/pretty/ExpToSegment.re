@@ -4060,15 +4060,16 @@ let printed_term =
   | Any () => failwith("printed_term: non-Exp")
   };
 
-let any_to_segment =
-    (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
-  let any = printed_any(~already_paren, ~settings, any);
-  let p = any_to_pretty(~settings, any);
-  p
+let printed_to_segment = (~settings, any) =>
+  any_to_pretty(~settings, any)
   |> PrettySegment.select
   |> strip_if_incomplete(any)
   |> uniquify_repeated_tiles;
-};
+
+let any_to_segment =
+    (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t =>
+  printed_any(~already_paren, ~settings, any)
+  |> printed_to_segment(~settings);
 
 let exp_to_segment =
     (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t =>

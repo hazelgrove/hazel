@@ -61,6 +61,11 @@ let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
     exp_to_seg: (~inline, exp) => term_to_seg(inline, Exp(exp)),
     printed_term:
       ExpToSegment.printed_term(~settings=seg_settings(~inline=true)),
+    printed_to_seg: (~inline, e) =>
+      ExpToSegment.printed_to_segment(
+        ~settings=seg_settings(~inline),
+        Exp(e),
+      ),
     label_to_seg: (~inline, label) => term_to_seg(inline, Label(label)),
     seg_to_term,
     lift_syntax: (~inline) => lift_syntax(inline),
