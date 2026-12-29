@@ -1081,10 +1081,8 @@ module CheckMatrix: CheckMatrix = {
          need not be a sum: `type R = (Bool, [R])` has a tuple. A loop unrolls to
          nothing, so nothing is known of its values. */
       let first_col_ty =
-        Typ.is_own_head(first_col_ty)
-          ? first_col_ty
-          : Typ.unfold_recursive(Ctx.empty, first_col_ty)
-            |> Option.value(~default=Unknown(Internal) |> Typ.temp);
+        Typ.unfold_recursive(Ctx.empty, first_col_ty)
+        |> Option.value(~default=Unknown(Internal) |> Typ.temp);
       switch (Ctr.all_ctrs_of_typ(first_col_ty)) {
       | Finite(map) when Ctr.Map.is_empty(map) =>
         /* No constructors (e.g. Void): no value of this type can exist, so
