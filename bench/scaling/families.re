@@ -410,25 +410,25 @@ let _ = mk(%d, Leaf) in 0|},
     n,
   );
 
-/* type T = (x0=FIRST, x1=(T.x0, T.x0), x2=(T.x1, T.x1), ...): each entry takes the
+/* type T = (x0=FIRST, x1=(T..x0, T..x0), x2=(T..x1, T..x1), ...): each entry takes the
    one before it twice. */
 let doubled_entries = (first: string, n: int): string =>
   Printf.sprintf(
-    "type T = (x0=%s%s) in let v : T.x%d = ? in 1",
+    "type T = (x0=%s%s) in let v : T..x%d = ? in 1",
     first,
-    repeat(n, i => Printf.sprintf(", x%d=(T.x%d, T.x%d)", i + 1, i, i)),
+    repeat(n, i => Printf.sprintf(", x%d=(T..x%d, T..x%d)", i + 1, i, i)),
     n,
   );
 
-/* type T = (x0=([T.x0], [T.x1], ...), x1=([T.x0], [T.x1], ...), ...): a syntax tree
+/* type T = (x0=([T..x0], [T..x1], ...), x1=([T..x0], [T..x1], ...), ...): a syntax tree
    written as one record, with an entry for each class of terms. */
 let mutual_entries = (~family, n: int): string => {
   let (def, next, use, last) =
     family ? ("T(a)", "T([a])", "T(Int)", "a") : ("T", "T", "T", "Int");
   let all =
-    String.concat(", ", List.init(n, Printf.sprintf("[%s.x%d]", next)));
+    String.concat(", ", List.init(n, Printf.sprintf("[%s..x%d]", next)));
   Printf.sprintf(
-    "type %s = (%s, last=%s) in let v : %s.x0 = ? in 1",
+    "type %s = (%s, last=%s) in let v : %s..x0 = ? in 1",
     def,
     String.concat(
       ", ",
@@ -440,14 +440,17 @@ let mutual_entries = (~family, n: int): string => {
 };
 
 /* A sibling reached through its own recursive record. The binder of U
-   cannot change which entry T.xj is. */
+   cannot change which entry T..xj is. */
 let nested_entries = (n: int): string => {
   let all =
-    List.init(n, Printf.sprintf("[(rec U -> (data=T.x%d, tail=[U])).data]"))
+    List.init(
+      n,
+      Printf.sprintf("[(rec U -> (data=T..x%d, tail=[U]))..data]"),
+    )
     |> String.concat(", ");
   let fields = List.init(n, i => Printf.sprintf("x%d=(%s)", i, all));
   Printf.sprintf(
-    "type T = (%s) in let v : T.x0 = ? in 1",
+    "type T = (%s) in let v : T..x0 = ? in 1",
     String.concat(", ", fields),
   );
 };
@@ -463,18 +466,18 @@ let entry_circle = (~family, n: int): string => {
       "x%d=%s",
       i,
       family && i == n - 1
-        ? "[A(t).x0]" : Printf.sprintf("%s.x%d", next, (i + 1) mod n),
+        ? "[A(t)..x0]" : Printf.sprintf("%s..x%d", next, (i + 1) mod n),
     );
   "type "
   ++ def
   ++ " = ("
   ++ String.concat(", ", List.init(n, field))
   ++ ") in "
-  ++ repeat(n, i => Printf.sprintf("let x : %s.x%d = ? in ", use, i))
+  ++ repeat(n, i => Printf.sprintf("let x : %s..x%d = ? in ", use, i))
   ++ "1";
 };
 
-/* rec T0 -> (x=Int, bad=T0.x(Int), next=rec T1 -> (x=T0.x, bad=T1.x(Int), ...)):
+/* rec T0 -> (x=Int, bad=T0..x(Int), next=rec T1 -> (x=T0..x, bad=T1..x(Int), ...)):
    the entry `bad` applies what is no type function, which shows only once the
    type around it is known. */
 let nested_mistakes = (n: int): string => {
@@ -482,9 +485,9 @@ let nested_mistakes = (n: int): string => {
     i == n
       ? "Int"
       : Printf.sprintf(
-          "rec T%d -> (x=%s, bad=T%d.x(Int), next=%s)",
+          "rec T%d -> (x=%s, bad=T%d..x(Int), next=%s)",
           i,
-          i == 0 ? "Int" : Printf.sprintf("T%d.x", i - 1),
+          i == 0 ? "Int" : Printf.sprintf("T%d..x", i - 1),
           i,
           go(i + 1),
         );
