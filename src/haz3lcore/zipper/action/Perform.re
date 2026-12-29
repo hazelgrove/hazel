@@ -905,20 +905,18 @@ let settle =
        deletes forward, or splits or encloses it. */
     let repair = (~deleted=false, ~merge_tokens=true, d) =>
       Settle.go(~was, ~d, ~grout_id?, ~deleted, ~merge_tokens, z, ~root);
+    let inner = was.caret != Outer && was.selection.content == [];
     let z =
       switch (a) {
-      | Destruct(Local(d, key))
-          when
-            was.caret != Outer
-            && was.selection.content == []
-            && z.caret == Outer =>
-        /* A cut leaves the next hole on the deleted side. Keep an
-           unfinished operand (.23 from 1.23) whole for the next key. */
-        let operand = z =>
-          Zipper.caret_token(z)
-          |> Option.exists(~f=Token.is_potential_operand);
+      | Destruct(Local(d, key)) when inner && z.caret == Outer =>
+        /* A word cut may split an operator. Keep an unfinished operand
+           whole, even on a second cut from .23 to .2 or just the dot. */
+        let original = Zipper.caret_token(was);
+        let kept = Zipper.neighbor_token(Direction.toggle(d), z);
         let merge_tokens =
-          key != ByToken || d == Right || !operand(was) || operand(z);
+          key != ByToken
+          || Option.exists(original, ~f=Token.is_potential_operator)
+          || Option.exists(kept, ~f=Token.is_potential_operand);
         repair(~deleted=true, ~merge_tokens, d);
       | Destruct(Local(Right, _)) => repair(~deleted=true, Left)
       | Destruct(Local(Left, _) | Line(_))

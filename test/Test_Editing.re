@@ -8465,6 +8465,34 @@ let word_deletion_tests = {
     operand("1 : 1¦.poly a -> a"),
     continues(Left, "x+1¦.23", "0", "x+0.23"),
     probe_survives(
+      "A second word cut leaves the probe on the shorter fraction",
+      ~start="let a =1.23¦ in a",
+      ~edit=
+        mv_l(3)
+        @ [Destruct(Local(Left, ByToken))]
+        @ mv_r(2)
+        @ [Destruct(Local(Right, ByToken))],
+      ~expected="let a =⟦.2⟧ in a",
+    ),
+    test_case(
+      "cutting both ends of a float preserves the same form as a single cut",
+      `Quick,
+      () => {
+        let left = Action.Destruct(Local(Left, ByToken));
+        let right = Action.Destruct(Local(Right, ByToken));
+        let once = perform(at("let a =1¦.2 in a"), [left]);
+        let twice =
+          perform(at("let a =1¦.23 in a"), [left] @ mv_r(2) @ [right]);
+        check(
+          EditingPrelude.segment,
+          "same let",
+          pieces(once),
+          pieces(twice),
+        );
+        check(string, "caret", "let a =.2¦ in a", text_at_caret(twice));
+      },
+    ),
+    probe_survives(
       "A probe stays on the fractional part",
       ~start="1.23¦",
       ~edit=mv_l(3) @ [Destruct(Local(Left, ByToken))],
