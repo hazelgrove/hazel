@@ -738,6 +738,11 @@ let (replace_all_ids, replace_all_ids_typ) = {
     | Var(_) => at_place(continue, original)
     | _ => f(continue, original)
     };
+  let fresh_mod = (continue, item: Mod.t) =>
+    switch (item.term) {
+    | ModVal(_) => at_place(continue, item)
+    | _ => f(continue, item)
+    };
   let fresh_item = (continue, item: Sig.t) =>
     Sig.is_hole(item) ? at_place(continue, item) : f(continue, item);
   /* A type object gets new ids once, wherever it is. The ids are the nodes'
@@ -751,7 +756,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ~f_typ=TypWalk.once_in_term(f),
         ~f_tpat=f,
         ~f_rul=f,
-        ~f_mod=f,
+        ~f_mod=fresh_mod,
         ~f_sig=fresh_item,
         ~f_mpat=fresh_mpat,
         ~f_label=f,

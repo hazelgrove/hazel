@@ -484,6 +484,23 @@ let add_modval =
     Option.value_map(item, ~default=[], ~f=source =>
       List.filter(exported(source), ~f=((x, _)) => String.equal(x, name))
     );
+  /* A path in a later item still refers to this binding even though
+     the pattern has been replaced by the exported value. */
+  let site =
+    Option.bind(item, ~f=source =>
+      Option.bind(binder(source), ~f=p =>
+        Pat.map_bindings(p, ~f=(x, p) => (label(source, x), p))
+        |> List.find_map(~f=((x, p)) =>
+             String.equal(name, x) ? IdTagged.place(p) : None
+           )
+      )
+    );
+  let value =
+    switch (site) {
+    | Some(id) =>
+      IdTagged.mk_internal([Id.mk_implicit(), id], ModVal(name, d): term)
+    | None => fresh(ModVal(name, d))
+    };
   List.filter(
     ~f=
       (item: t) =>
@@ -500,7 +517,7 @@ let add_modval =
         },
     items,
   )
-  @ [with_exports(checked, fresh(ModVal(name, d)))];
+  @ [with_exports(checked, value)];
 };
 
 /* The names of the evaluated bindings among [items]. */

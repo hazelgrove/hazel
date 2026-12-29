@@ -346,6 +346,61 @@ let copied_receiver = () =>
       );
     },
   );
+/* A call can have one name in the enclosing module and the other
+   in the signature below it. Only the captured root can move. */
+let calls_in_signatures = () =>
+  List.iter(
+    [
+      (
+        "{ let m = {}; let g = fun (v : { module f : {} -> { type T }; let x : f(m).T }) -> 1 }",
+        "f(m).T",
+        "",
+      ),
+      (
+        "{ module m = {}; let g = fun (v : { module f : {} -> { type T }; let x : f(m).T }) -> 1 }",
+        "f(m).T",
+        "",
+      ),
+      (
+        "let h=fun(i:Int)->{ let m = {}; let g = fun (v : { module f : {} -> { type T }; let x : f(m).T }) -> 1 } in h(1)",
+        "f(m).T",
+        "",
+      ),
+      (
+        "{ let (m,n)=({},{}); let g = fun (v : { module f : {} -> { type T }; let x : f(m).T; let y:f(n).T }) -> 1 }",
+        "f(n).T",
+        "",
+      ),
+      (
+        "{ module M={}; let g = fun (v : { module f : {} -> { type T }; let x : f(M).T }) -> 1 }",
+        "f(M).T",
+        "",
+      ),
+      (
+        "module m = {} in let mk = fun (_ : Int) -> fun (v : { module f : {} -> { type T }; let x : f(m).T }) -> 1 in { module m = {}; let g = mk(0) }",
+        "f(m').T",
+        "module m = {} in ",
+      ),
+      (
+        "module M = {} in let mk = fun (_ : Int) -> fun (v : { module f : {} -> { type T }; let x : f(M).T }) -> 1 in { module M = {}; let g = mk(0) }",
+        "f(m).T",
+        "module M = {} in ",
+      ),
+    ],
+    ~f=((src, expected, scope)) => {
+      let (written, info, elab) = checked(src);
+      let result = Option.value_exn(at(Finished, (info, elab)));
+      let ctx = ExpToSegment.result_context(written, info);
+      let text = ReadBack.text_in(ctx, shown_with(~casts=true, ()), result);
+      Alcotest.(check(bool))(
+        text,
+        true,
+        String.is_substring(text, ~substring=expected),
+      );
+      ignore(checked(scope ++ text));
+    },
+  );
+
 let receiver_at_probe = () =>
   List.iter(
     [
@@ -372,6 +427,11 @@ let receiver_at_probe = () =>
 let tests = (
   "Module display",
   [
+    Alcotest.test_case(
+      "A displayed call keeps the roots bound inside its signature",
+      `Quick,
+      calls_in_signatures,
+    ),
     Alcotest.test_case(
       "A probe sees the names at its own expression",
       `Quick,

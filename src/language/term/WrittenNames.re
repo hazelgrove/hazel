@@ -5,10 +5,12 @@ module Make = IdTagged.FreshGrammar;
 
 /* Names to take outside a signature or module that would capture them. */
 type saved = {
+  signature: bool,
   mutable types: list((T.t, string)),
   mutable values: list((string, string)),
 };
-let empty = () => {
+let empty = (~signature=false, ()) => {
+  signature,
   types: [],
   values: [],
 };
@@ -437,13 +439,18 @@ let apart =
         /* In F@<F>(M).T the function and argument are values. Only
            the second F can be renamed by a type binder. */
         | Path(_) =>
-          /* A signature can abstract a type, but cannot introduce a
-             value alias. Save the selection M.T, not the module M. */
+          /* Protect a value where it is about to be captured. A
+             selection like f(m).T can also contain a sibling f that
+             has no meaning there. Only a signature, which has no
+             value bindings, needs an alias for the type itself. */
           let outside = ref(None);
-          let save = (member, x) => {
-            outside := Some(member);
-            x;
-          };
+          let save = (member, x) =>
+            if (member.signature) {
+              outside := Some(member);
+              x;
+            } else {
+              save_value(member, x);
+            };
           let path =
             TypWalk.map_value_path(
               ~written=true,
@@ -490,7 +497,7 @@ let apart =
             wrap(Var(TyVar.of_written(save_type(member, path, "t"))))
           };
         | Sig(s) =>
-          let member = empty();
+          let member = empty(~signature=true, ());
           let result: TermBase.signature =
             switch (s) {
             | Open(items) =>
@@ -913,7 +920,11 @@ let apart =
       switch (item.term) {
       | ModVal(x, d) =>
         let name = TyVar.at(x, PathRoot(Mod.rep_id(item)));
-        let below = add_value(scope, bind(~member, ~label=x, name));
+        let site =
+          Option.map(IdTagged.place(item), ~f=id =>
+            TyVar.at(x, Binder(id))
+          );
+        let below = add_value(scope, bind(~member, ~site?, ~label=x, name));
         let inside = recursive(Some(1), d) ? below : scope;
         (
           below,
