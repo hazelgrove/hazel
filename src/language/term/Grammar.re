@@ -277,6 +277,10 @@ and type_hole('a) =
 and type_provenance('a) =
   | SynSwitch
   | Hole(type_hole('a))
+  /* A hidden type makes no runtime demand. Retain its checked
+     path, or at its declaration the public signature of the seal,
+     to typecheck an elaborated part or a displayed step. */
+  | Erased(typ_t('a))
   | Internal
 and filter('a) = {
   pat: exp_t('a),
@@ -704,6 +708,7 @@ and map_type_provenance_annotation
   switch (e) {
   | SynSwitch => SynSwitch
   | Hole(h) => Hole(map_type_hole_annotation(f, h))
+  | Erased(t) => Erased(map_typ_annotation(f, t))
   | Internal => Internal
   };
 }

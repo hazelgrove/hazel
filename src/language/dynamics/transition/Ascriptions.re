@@ -166,8 +166,8 @@ let by_hashes = (answer: (Typ.t, Typ.t) => 'a): ((Typ.t, Typ.t) => 'a) => {
    at `Option(Int -> Int)` holds functions from there on, which `==` looks at.
    So the two have to meet for good, also in a part that the constructor does not
    use: `None` has the labels of its type, as `Some` has. An argument is cast to
-   what the constructor then takes. Where that is the same there is nothing to
-   cast: the argument is of that type already (Grammar's Constructor). */
+   what the constructor then takes. Even at the same sum a module may
+   have to pass through a guard. */
 type refinement =
   | Same
   | To(Typ.t);
@@ -756,7 +756,13 @@ let seal =
                       Mod.fresh(
                         ModType(
                           TPat.fresh(Var(TyVar.of_written(name))),
-                          Typ.temp(Unknown(Internal)),
+                          /* No representation leaves the seal. A step
+                             checked again must still give the module
+                             its public signature, including equations
+                             between this member and its siblings. */
+                          Typ.temp(
+                            Unknown(Erased(guard_type(~assumed, s))),
+                          ),
                         ),
                       ),
                     )
@@ -1002,9 +1008,10 @@ let same_cast = (a, b) =>
 /* Whether a cast to `ty` leaves every value as it is that a cast to `from` has
    left as it is: the elements of a list that carries `from`, for which nobody
    then has to go through them. `from` says all that `ty` does, whatever fills
-   the label holes, and no list in an element would carry less from there on. A
-   module is asked itself: one with a hole item goes into a cast to `{ ? }`, and
-   its type does not say that it has one. */
+   the label holes, and no list in an element would carry less from there on.
+   A cast at a label hole can stick even at the same type. A module is
+   asked itself: one with a hole item goes into a cast to `{ ? }`, and its
+   type does not say that it has one. */
 let leaves_as_is = {
   let compare =
     by_hashes((from, ty) =>
@@ -1012,11 +1019,14 @@ let leaves_as_is = {
       && says_all(from, ty)
       && !overrides(~first=from, ~last=ty)
     );
-  (~from: Typ.t, ty: Typ.t) => (
-    same_cast(from, ty)
-    || !Typ.knows_a_module(from)
-    && (Typ.is_unknown(ty) || compare(from, ty)): bool
-  );
+  (~from: Typ.t, ty: Typ.t) =>
+    if (has_label_hole(ty)) {
+      false;
+    } else {
+      same_cast(from, ty)
+      || !Typ.knows_a_module(from)
+      && (Typ.is_unknown(ty) || compare(from, ty));
+    };
 };
 
 /* `d` under one more cast, where `d` is not evaluated yet and may be never:
@@ -1186,7 +1196,8 @@ let cast_on = (t: Typ.t, d: DHExp.t): option(DHExp.t) => {
 let has_type = (d: DHExp.t, t: Typ.t): bool =>
   switch (DHExp.term_of(d), Typ.term_of(t)) {
   | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
-  | (ListLit((_, ty0)), List(ty)) => same_cast(ty0, ty)
+  | (ListLit((_, ty0)), List(ty)) =>
+    same_cast(ty0, ty) && !has_label_hole(ty)
   | (
       Ap(
         _,
@@ -1446,7 +1457,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         Ap(
           dir,
           {
-            term: Constructor(c, Some(Some({ term: Arrow(_, sumt), _ }))),
+            term:
+              Constructor(c, Some(Some({ term: Arrow(input, sumt), _ }))),
             _,
           } as con,
           payload,
@@ -1462,21 +1474,15 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | Same
       | To(_) =>
         let* ascribed = Typ.get_sum_constructors(Ctx.empty, t);
-        let* m =
+        let* (result, m) =
           switch (refinement) {
-          | Same => Some(ascribed)
-          | To(ty) => Typ.get_sum_constructors(Ctx.empty, ty)
+          | Same => Some((sumt, ascribed))
+          | To(ty) =>
+            let+ constructors = Typ.get_sum_constructors(Ctx.empty, ty);
+            (ty, constructors);
           };
         switch (ConstructorMap.get_entry(c, m)) {
         | Some(Some(t')) =>
-          let con' =
-            switch (refinement) {
-            | Same => con
-            | To(ty) =>
-              let (_, rewrap) = DHExp.unwrap(con);
-              Constructor(c, Some(Some(Arrow(t', ty) |> Typ.temp)))
-              |> rewrap;
-            };
           /* A module that goes through a signature with a hole item is cast to
              that one: what it says together with the constructor's no longer has
              the hole. */
@@ -1485,6 +1491,20 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             | Some(Some(ty)) when Typ.has_hole_item(ty) => ty
             | Some(_)
             | None => t'
+            };
+          /* The result keeps all the evidence from the two sums.
+             The input records the cast the stored argument actually
+             went through, including a guard that forgot a member. */
+          let con' =
+            if (phys_equal(result, sumt) && Typ.fast_equal(input, ty_payload)) {
+              con;
+            } else {
+              let (_, rewrap) = DHExp.unwrap(con);
+              Constructor(
+                c,
+                Some(Some(Arrow(ty_payload, result) |> Typ.temp)),
+              )
+              |> rewrap;
             };
           let payload' = cast_part(payload, ty_payload);
           phys_equal(payload', payload) && phys_equal(con', con)

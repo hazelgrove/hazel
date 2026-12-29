@@ -900,10 +900,14 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   };
 };
 
-let inexhaustive_view = (~globals, what: string, example): list(Node.t) => [
-  text(what ++ " is inexhaustive. An example of a missing pattern is "),
-  view_any(~globals, example),
-];
+let inexhaustive_view = (~globals, what: string, example): list(Node.t) => {
+  let message =
+    switch (example) {
+    | Grammar.Exp(_) => "No pattern matches the value "
+    | _ => what ++ " is inexhaustive. An example of a missing pattern is "
+    };
+  [text(message), view_any(~globals, example)];
+};
 
 let exp_mark_err_view =
     (
@@ -1014,11 +1018,8 @@ let exp_mark_err_view =
              @ hidden_label_view(~globals, ~ctx, tys),
         ])
         |> code_box_container,
-        ...inexhaustive_view(
-             ~globals,
-             "; " ++ String.uncapitalize(cls_str),
-             example,
-           ),
+        text(". "),
+        ...inexhaustive_view(~globals, cls_str, example),
       ])
     };
   | IsDeferral(InAp | InApNth(_)) =>

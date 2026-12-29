@@ -19,6 +19,22 @@ let rep_id: t => Id.t = IdTagged.rep_id;
 
 let fresh: term => t = IdTagged.fresh;
 
+/* Evaluation of the remaining items starts at their first item. A
+   bare expression uses that id itself, so cannot name a suffix too. */
+let suffix_id = (item: t) =>
+  switch (item.term) {
+  | ModExp(_) => None
+  | _ => Some(rep_id(item))
+  };
+
+let suffix = (items: list(t)): TermBase.Exp.t => {
+  let term: TermBase.Exp.term = Module(items);
+  switch (Option.bind(List.hd(items), ~f=suffix_id)) {
+  | Some(id) => IdTagged.mk_internal([id], term)
+  | None => IdTagged.fresh(term)
+  };
+};
+
 /* A bare expression item is its expression: they share ids. */
 let of_exp = (e: TermBase.Exp.t): t =>
   IdTagged.mk_internal(IdTagged.ids(e), ModExp(e): term);

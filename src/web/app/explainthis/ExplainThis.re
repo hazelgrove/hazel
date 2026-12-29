@@ -1704,7 +1704,7 @@ let decide =
     switch (typ.term) {
     | _ when Typ.is_void(typ) => get_message(TerminalTyp.void)
     | Unknown(SynSwitch)
-    | Unknown(Internal)
+    | Unknown(Erased(_) | Internal)
     | Unknown(Hole(EmptyHole)) => get_message(HoleTyp.empty_hole)
     | Unknown(Hole(MultiHole(_))) => get_message(HoleTyp.multi_hole)
     | Atom(Int) => get_message(TerminalTyp.int)

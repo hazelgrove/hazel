@@ -2025,7 +2025,8 @@ let references = (ty: Typ.t): list(reference) => {
     | Poly(tp, body)
     | Rec(tp, body) => under(tp, body)
     | Unknown(
-        Hole(Invalid(_) | EmptyHole | MultiHole(_)) | SynSwitch | Internal,
+        Hole(Invalid(_) | EmptyHole | MultiHole(_)) | SynSwitch | Erased(_) |
+        Internal,
       )
     | Atom(_)
     | DrvQuoteTy(_)

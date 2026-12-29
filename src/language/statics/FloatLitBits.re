@@ -293,6 +293,7 @@ and stepper_filter_kind = (acc, k: TermBase.stepper_filter_kind_t) =>
   }
 and type_provenance = (acc, prov: TermBase.type_provenance) =>
   switch (prov) {
+  | Erased(t) => typ(acc, t)
   | SynSwitch
   | Internal => acc
   | Hole(Invalid(_) | EmptyHole) => acc

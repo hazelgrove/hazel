@@ -3167,14 +3167,19 @@ module Abstract = {
     );
   };
 
-  /* This is a progress test, *outside* the representation law. judge
-     skips terms containing ?. Ask the progress predicate directly at
-     the public result, both after evaluation and at the end of stepping. */
+  /* Even though this program passes through ?, the round trip must
+     succeed. Demand the same progress as for a complete program,
+     both after evaluation and at the end of stepping. */
   let progress = source => {
     let c = clean(source);
     let ty = Typ.fresh_atom(Int);
     let finished = (where, result) => {
-      switch (Test_TypeSafety.progress(result, ~next=None, ty)) {
+      switch (
+        Test_TypeSafety.(
+          final(~complete=true, c.infos, result)
+          &&& has_type(~complete=true, result, ty)
+        )
+      ) {
       | Holds => ()
       | Fails({ why, _ }) => fail(c.source, where ++ " " ++ why)
       };
@@ -3194,7 +3199,9 @@ module Abstract = {
         ~env=Builtins.env_init,
         c.elab,
       );
-    switch (Test_TypeSafety.nothing_stuck_inside(state)) {
+    switch (
+      Test_TypeSafety.nothing_stuck_inside(~complete=true, c.infos, state)
+    ) {
     | Holds => ()
     | Fails({ why, _ }) => fail(c.source, why)
     };

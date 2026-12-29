@@ -327,7 +327,8 @@ let labeled_members = (scope: scope) =>
    times one that is in scope, and often one of a few */
 let name = (~avoid="", scope: scope, t: ty, st): string => {
   let quotable = Poly.equal(t, Quoted);
-  let few = quotable ? ["$x", "$y"] : ["x", "y", "f"];
+  let few =
+    quotable ? ["$x", "$y"] : ["x", "y", "f", "slider", "emotion", "js"];
   let few = List.filter(few, ~f=x => String.(x != avoid));
   /* Of a parameter's type there is no value but in variables. */
   let is_free = x =>
@@ -620,8 +621,21 @@ let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
 /* What a value of type `t` is written as */
 and gen_intro = (scope, t, fuel, st): string => {
   let exp = (~scope=scope, t) => gen_exp(scope, t, fuel - 1, st);
+  /* A model of the right type need not expand unless it is literal. */
+  let model = (t, literal) =>
+    scope.options.stuck && fuel > 0 && percent(50, st) ? exp(t) : literal;
   switch (t) {
+  | Int when percent(25, st) =>
+    Printf.sprintf("^slider(%s)", model(Int, digit(st)))
   | Int => digit(st)
+  | String when percent(25, st) =>
+    percent(50, st)
+      ? Printf.sprintf(
+          "^js(%s, %s)",
+          model(String, {|"1"|}),
+          model(String, {|"1"|}),
+        )
+      : Printf.sprintf("^emotion(%s)", model(Int, "50"))
   | String => pick(["\"s\"", "\"t\""], st)
   | Bool => pick(["true", "false"], st)
   | Float => float(st)
@@ -704,9 +718,12 @@ and gen_intro = (scope, t, fuel, st): string => {
     let field = ((label, t)) => label ++ "=" ++ exp(t);
     let tuple =
       "(" ++ String.concat(~sep=", ", List.map(fields, ~f=field)) ++ ")";
-    /* A module is not a tuple. Read the tuple through a member, including
-       the case where the tuple itself has just the label a. */
-    percent(25, st) ? "({ let a = " ++ tuple ++ " }.a)" : tuple;
+    /* A projection synthesizes its receiver. When the tuple is read
+       through a module, tell the member its type here. In gen_typed a
+       constructor may be known only from that type (e.g. L.S), and
+       the expectation on .a cannot reach its definition. */
+    percent(25, st)
+      ? Printf.sprintf("({ let a : %s = %s }.a)", show(t), tuple) : tuple;
   };
 }
 /* What does not say itself which type it is of, all of `t`: ascribed, mostly,
@@ -778,8 +795,27 @@ and gen_stuck = (t: ty, st): string => {
       let value = Poly.equal(target, Int) ? "true" : "1";
       Printf.sprintf("((%s : ?) : %s)", value, show(t));
     };
+  let partial =
+    switch (t) {
+    | Int => pick(["(1 / 0)", "(2 ** (-1))", {|int_of_string("a")|}], st)
+    | Bool => "(forall x -> true)"
+    /* For other types use the failing cast or the parameter hole above. */
+    | _ => miscast
+    };
   pick(
-    ["?", "nope", Poly.equal(t, Int) ? "(1 / 0)" : miscast, miscast],
+    [
+      "?",
+      "nope",
+      partial,
+      miscast,
+      "(let t = (a=1, b=2) in t.c)",
+      "(module M = { let x = 1 } in M.y)",
+      "(let t = (a=(b=1)) in t.a.c)",
+      "(let n = 1 in n.b)",
+      "(type A = (a=Int, b=Int) in (? : A..c))",
+      "(type A = (a=A..b, b=A..a) in 0)",
+      "(a=1, a=2)",
+    ],
     st,
   );
 }
@@ -1416,7 +1452,18 @@ and gen_thrown_away = (scope, st): string => {
 }
 /* A test that runs once, or once for each of two numbers */
 and gen_tested = (scope, st): string =>
-  if (percent(50, st)) {
+  if (scope.options.stuck && percent(25, st)) {
+    /* A blocked guard leaves the branches closed over the argument. */
+    let x = name(scope, Int, st);
+    let condition =
+      Printf.sprintf("if %s / 0 == 0 then %s == 0 else %s == 1", x, x, x);
+    Printf.sprintf(
+      "let _ = (fun (%s : Int) -> %s)(%s)",
+      x,
+      gen_test(condition, st),
+      digit(st),
+    );
+  } else if (percent(50, st)) {
     "let _ = " ++ gen_test(gen_exp(scope, Bool, 1, st), st);
   } else {
     let x = name(scope, Int, st);
@@ -1529,17 +1576,41 @@ and gen_module_definition = (scope, fuel, st) => {
       ],
     );
   | `Thrown_away =>
-    let value = gen_exp(scope, t, 1, st);
-    let thrown_away = gen_thrown_away(scope, st);
+    /* With shadowing, a member can go out of use before being bound again,
+       and a name can be bound from itself (possibly unbound when stuck). */
+    let has_prefix = scope.options.shadows && percent(50, st);
+    let inner = has_prefix ? hide([member, "b"], scope) : scope;
+    let prefix =
+      has_prefix
+        ? Printf.sprintf(
+            "let (%s, b) = (1, 2); let _ = %s; ",
+            member,
+            member,
+          )
+        : "";
+    let value = gen_exp(inner, t, 1, st);
+    let thrown_away = gen_thrown_away(inner, st);
+    let rebind = "let r = r + 5; let c = r";
+    let (extra_vars, suffix) =
+      if (scope.options.shadows) {
+        let choices =
+          ["let c = 0", "let r = 1; " ++ rebind]
+          @ (scope.options.stuck ? [rebind] : []);
+        ([(m ++ ".c", Int)], "; " ++ pick(choices, st));
+      } else {
+        ([], "");
+      };
     (
-      add_vars(after(scope, []), [(m ++ "." ++ member, t)]),
+      add_vars(after(scope, []), [(m ++ "." ++ member, t), ...extra_vars]),
       [
         Printf.sprintf(
-          "module %s = { %s; let %s = %s }",
+          "module %s = { %s%s; let %s = %s%s }",
           m,
+          prefix,
           thrown_away,
           member,
           value,
+          suffix,
         ),
       ],
     );
@@ -1728,7 +1799,7 @@ let gen_types = (options: options, st): (scope, list(string)) => {
 let written_out = definitions =>
   String.concat(List.map(definitions, ~f=d => d ++ " in\n"));
 
-let gen = (options: options, st): string => {
+let gen = (~one_result=false, options: options, st): string => {
   let (scope, types) = gen_types(options, st);
   let fuel = min(options.size, 3);
   let (scope, definitions) = gen_definitions(scope, options.size, fuel, st);
@@ -1753,12 +1824,10 @@ let gen = (options: options, st): string => {
       | _ => []
       }
     );
-  /* The result shows an expression, and all that was defined. */
-  let program =
-    written_out(types @ definitions)
-    ++ "("
-    ++ String.concat(~sep=", ", shown)
-    ++ ")";
+  /* Showing one result avoids unrolling every recursive call at once. */
+  let result =
+    one_result ? pick(shown, st) : String.concat(~sep=", ", shown);
+  let program = written_out(types @ definitions) ++ "(" ++ result ++ ")";
   let (prefix, aliases) = quantified_aliases(options);
   String.is_substring(program, ~substring=prefix)
     ? written_out(aliases) ++ program : program;
@@ -1854,6 +1923,83 @@ let parse = (src: string): Exp.t =>
   | None => Test_Evaluator_Prelude.parse_exp(src)
   };
 
+/* A complete client of a module with one hidden type. The selection
+   and the annotation may take different paths to the same owner. The
+   generator needs no casts through unknown to inhabit the type. */
+let hidden = {
+  let gen = st => {
+    let fmt = Printf.sprintf;
+    let (rep, value, read) =
+      pick(
+        [
+          ("Int", "3", "n"),
+          ("Bool", "true", "if n then 3 else 0"),
+          ("(k=Int, b=Bool)", "(k=3,b=true)", "n.k"),
+          ("Int -> Int", "(fun (z:Int) -> z + 3)", "n(0)"),
+        ],
+        st,
+      );
+    let (head, use) = percent(40, st) ? ("T(a)", "T(Int)") : ("T", "T");
+    let sig_ =
+      fmt(
+        "{ type %s; type V = [%s]; let x : %s; let read : %s -> Int }",
+        head,
+        use,
+        use,
+        use,
+      );
+    let body =
+      fmt(
+        "{ type %s = %s; type V = [%s]; let x = %s; let read(n : %s) = %s }",
+        head,
+        rep,
+        rep,
+        value,
+        use,
+        read,
+      );
+    let (pre, view) =
+      percent(50, st) ? ("type S = " ++ sig_ ++ " in ", "S") : ("", sig_);
+    let (decl, m) =
+      percent(50, st)
+        ? (fmt("module A : %s = %s in ", view, body), "A")
+        : (
+          fmt(
+            "module A : { module B : %s } = { module B = %s } in ",
+            view,
+            body,
+          ),
+          "A.B",
+        );
+    let names = fmt("module N = %s in ", m);
+    let which = () => pick([m, "N"], st);
+    let x = which() ++ ".x";
+    let ty = which() ++ "." ++ use;
+    let at = (e, t) => fmt("(%s : %s)", e, t);
+    let v =
+      pick(
+        [x, at(x, ty), fmt("(if true then %s else %s.x)", x, which())],
+        st,
+      );
+    let client =
+      pick(
+        [
+          which(),
+          v,
+          "[" ++ v ++ "]",
+          at("[" ++ v ++ "]", which() ++ ".V"),
+          fmt("%s.read(%s)", which(), v),
+          fmt("let y : %s = %s in %s.read(y)", ty, v, which()),
+          fmt("(fun (p : %s) -> p.read(p.x))(N)", view),
+          fmt("module C : %s = N in C.read(C.x)", view),
+        ],
+        st,
+      );
+    pre ++ decl ++ names ++ client;
+  };
+  QCheck.make(~print=Fn.id, gen);
+};
+
 let has = (is_one: Exp.term => bool, exp: Exp.t): bool => {
   let found = ref(false);
   let f_exp = (continue, e: Exp.t) => {
@@ -1885,6 +2031,15 @@ let has_test =
     | Test(_)
     | HintedTest(_) => true
     /* No other form is a test. */
+    | _ => false,
+  );
+
+let has_module =
+  has(
+    fun
+    | Module(_)
+    | ModuleExp(_) => true
+    /* A module comes from no other form. */
     | _ => false,
   );
 

@@ -256,9 +256,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
           let (env', pat') = in_pat(avoid, env, env, pat);
           Forall(pat', go(avoid, env', e)) |> rewrap;
         | Module(items) => Module(go_mod_items(avoid, env, items)) |> rewrap
-
-        | Constructor(_) =>
-          Exp.map_constructor_typ(in_evidence(avoid, env), e)
+        | Constructor(_) => Exp.map_constructor_typ(in_stored(avoid, env), e)
         // Other cases: recurse
         | Invalid(_)
         | EmptyHole
@@ -457,7 +455,7 @@ and in_pat =
   | MultiHole(_) => (env_acc, p)
   | Constructor(_, _) => (
       env_acc,
-      Exp.map_constructor_pat_typ(in_evidence(avoid, env_outer), p),
+      Exp.map_constructor_pat_typ(in_stored(avoid, env_outer), p),
     )
   | LabelLit(_) => (env_acc, p)
 
@@ -512,7 +510,9 @@ and in_pat =
   };
 }
 
-and in_evidence = (avoid, env, ty) =>
+/* Constructor types are already elaborated. Only their quotations
+   can still contain values to substitute. */
+and in_stored = (avoid, env, ty) =>
   Typ.has_proof(ty) ? in_typ(avoid, env, ty) : ty
 
 /* An expression in a proof can still bind the root of a written

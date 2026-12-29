@@ -431,7 +431,7 @@ let rec stays_type = (typ: Typ.t): bool =>
   | Rec(_, t)
   | Poly(_, t)
   | TypAbs(_, t) => stays_type(t)
-  | Unknown(Hole(EmptyHole) | Internal | SynSwitch)
+  | Unknown(Hole(EmptyHole) | Erased(_) | Internal | SynSwitch)
   | Var(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -582,7 +582,9 @@ let rec sides = (piece: Any.t): sides => {
     | Rec(_)
     | Poly(_)
     | TypAbs(_) => prefix(Precedence.fun_)
-    | Unknown(Hole(Invalid(_) | EmptyHole) | Internal | SynSwitch)
+    | Unknown(
+        Hole(Invalid(_) | EmptyHole) | Erased(_) | Internal | SynSwitch,
+      )
     | Deferral
     | TypeMember(_)
     | Var(_)
@@ -731,7 +733,7 @@ let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
         | Variant(_) => false,
     )
   /* Atomic, or in brackets of its own, which the outer ones don't change */
-  | Unknown(Hole(EmptyHole) | Internal | SynSwitch)
+  | Unknown(Hole(EmptyHole) | Erased(_) | Internal | SynSwitch)
   | Deferral
   | Var(_)
   | Atom(_)
@@ -2014,7 +2016,7 @@ and parenthesize_typ =
   | TypeMember(_)
   | Var(_)
   | Unknown(Hole(Invalid(_)))
-  | Unknown(Internal)
+  | Unknown(Erased(_) | Internal)
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole))
   | Atom(_)
@@ -3137,7 +3139,16 @@ let fold_fun_if = (condition, f_name: string, pieces, exp) =>
         always_render: true,
       })
       |> Sexplib.Sexp.to_string;
-    [ProjectorInit.init_or_noop_from_str(Fold, syntax, Exp(exp), str)];
+    /* Draw the function’s marks on the fold while its syntax is hidden. */
+    [
+      ProjectorInit.init_or_noop_from_str(
+        ~id=Exp.rep_id(exp),
+        Fold,
+        syntax,
+        Exp(exp),
+        str,
+      ),
+    ];
   | `Text =>
     let name =
       if (String.length(f_name) >= 2) {
@@ -4821,7 +4832,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     wrap(typ, invalid_to_pretty(typ |> Typ.rep_id, Sort.Typ, s))
   | Deferral =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, Token.wild))
-  | Unknown(Internal)
+  | Unknown(Erased(_) | Internal)
   | Unknown(SynSwitch)
   | Unknown(Hole(EmptyHole)) =>
     wrap(

@@ -211,13 +211,24 @@ let same_quoted = (~input, a: IdTagged.IdTag.quoted, b: IdTagged.IdTag.quoted) =
   | (ModulePath(_), FreeName(_)) => false
   };
 
-/* A name and a path can both denote the very same module. After
-   substitution the same parameter site can instead hold two different
-   arguments. The checked path alone decides only between names. */
+/* Substitution can close A before its alias B, leaving a checked
+   path on the value and the same path on the remaining name. Once
+   both sides are values, compare them too. One parameter site can
+   have received two different arguments. */
 let rec quoted_name = (e: Exp.t) =>
   switch (e.term) {
   | Var(_)
   | Constructor(_, None) => true
+  /* In a quotation the constructor is still the name that was read.
+     Elaboration can put its declaration and implicit arguments on it.
+     A value substituted for a variable has the variable's site instead. */
+  | Constructor(c, Some(_))
+  | TypAp({ term: Constructor(c, _), _ }, _) =>
+    switch (e.annotation.quoted) {
+    | Some(FreeName(n)) =>
+      Option.exists(TyVar.as_written(n), ~f=String.equal(c))
+    | _ => false
+    }
   | Parens(root)
   | Projector(_, root)
   | Dot(root, _) => quoted_name(root)
@@ -386,9 +397,14 @@ let equality_with =
     | _
         when
           Option.is_some(same_type)
-          && Option.is_some(e1.annotation.quoted)
-          && quoted_name(e1)
-          && quoted_name(e2) =>
+          && (
+            switch (e1.annotation.quoted) {
+            | Some(ModulePath(_)) => quoted_name(e1) || quoted_name(e2)
+            | Some(FreeName(_) | HoleInput(_)) =>
+              quoted_name(e1) && quoted_name(e2)
+            | None => false
+            }
+          ) =>
       true
 
     // Expression Wildcards:
@@ -1181,6 +1197,8 @@ let equality_with =
         when List.length(xs1) == List.length(xs2) =>
       List.equal(any', xs1, xs2)
     | (Unknown(Hole(MultiHole(_))), _) => false
+    | (Unknown(Erased(a)), Unknown(Erased(b))) => typ'(a, b)
+    | (Unknown(Erased(_)), _) => false
     | (Unknown(Internal), Unknown(Internal)) => true
     | (Unknown(Internal), _) => false
 

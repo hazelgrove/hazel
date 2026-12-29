@@ -115,7 +115,8 @@ let typed_invalid_forms = {
     QuickAndSlow.aim(~minimum=196, "hold still from the second print on");
   let over_lines =
     QuickAndSlow.aim(~minimum=190, "finished or the same term over lines");
-  let argument = QuickAndSlow.aim("excused, a paren after a hole's piece");
+  let argument =
+    QuickAndSlow.aim(~maximum=6, "excused, a paren after a hole's piece");
   let count = (aim, holds) =>
     if (holds) {
       QuickAndSlow.reach(aim);

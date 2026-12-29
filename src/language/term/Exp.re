@@ -986,12 +986,15 @@ let tpat_binder = (exp: t): option(TPat.t) =>
 /* The type stored on a constructor, which `Exp.map_term` does not visit:
    [f_typ] does not see it, so callers that rewrite types must handle it. */
 let map_constructor_typ = (f: Typ.t => Typ.t, exp: t): t =>
-  switch (term_of(exp)) {
+  switch (exp.term) {
   | Constructor(c, Some(Some(ty))) =>
-    let (_, rewrap) = IdTagged.unwrap(exp);
-    let ty' = f(ty);
-    phys_equal(ty', ty)
-      ? exp : (Constructor(c, Some(Some(ty'))): term) |> rewrap;
+    let changed = f(ty);
+    phys_equal(changed, ty)
+      ? exp
+      : {
+        ...exp,
+        term: Constructor(c, Some(Some(changed))),
+      };
   /* Any other expression stores no constructor type for [f] to rewrite: its
      embedded types, if any, are reached by [f_typ], and its subterms by the
      traversal that calls this helper on each of them. */
@@ -1002,10 +1005,13 @@ let map_constructor_typ = (f: Typ.t => Typ.t, exp: t): t =>
 let map_constructor_pat_typ = (f: Typ.t => Typ.t, pat: Pat.t): Pat.t =>
   switch (Pat.term_of(pat)) {
   | Constructor(c, Some(Some(ty))) =>
-    let (_, rewrap) = IdTagged.unwrap(pat);
-    let ty' = f(ty);
-    phys_equal(ty', ty)
-      ? pat : (Constructor(c, Some(Some(ty'))): Pat.term) |> rewrap;
+    let changed = f(ty);
+    phys_equal(changed, ty)
+      ? pat
+      : {
+        ...pat,
+        term: Constructor(c, Some(Some(changed))),
+      };
   /* As in [map_constructor_typ]. */
   | _ => pat
   };
@@ -1032,8 +1038,6 @@ let free_vars_with =
   let rec f_exp = (bound: Binding.s, cont, e: t): t => {
     let under = (bound', es) => List.iter(~f=go(bound'), es);
     switch (e |> term_of) {
-    | Constructor(_, Some(Some(ty))) when Typ.has_proof(ty) =>
-      go_typ(bound, ty)
     | Var(x) =>
       visit(bound, e, x);
       find(bound, x);
@@ -1044,6 +1048,8 @@ let free_vars_with =
       if (include_builtins) {
         find(bound, x);
       }
+    | Constructor(_, Some(Some(ty))) when Typ.has_proof(ty) =>
+      go_typ(bound, ty)
     | Fun(p, body, t, _) =>
       Option.iter(~f=go_typ(bound), t);
       go_pat(bound, p);
@@ -1092,6 +1098,7 @@ let free_vars_with =
           ignore(
             TermBase.Mod.map_term(
               ~f_exp=f_exp(bound),
+              ~f_pat=f_pat(bound),
               ~f_typ=f_typ(bound),
               item,
             ),
@@ -1153,20 +1160,20 @@ let free_vars_with =
   }
   and go = (bound, e) =>
     ignore(map_term(~f_exp=f_exp(bound), ~f_typ=f_typ(bound), e))
+  and f_pat = (bound, cont, p: Pat.t) => {
+    switch (p.term) {
+    | Constructor(_, Some(Some(ty))) when Typ.has_proof(ty) =>
+      go_typ(bound, ty)
+    | _ => ()
+    };
+    cont(p);
+  }
   and go_pat = (bound, p) =>
     ignore(
       Pat.map_term(
         ~f_exp=f_exp(bound),
+        ~f_pat=f_pat(bound),
         ~f_typ=f_typ(bound),
-        ~f_pat=
-          (cont, pat) => {
-            switch (pat.term) {
-            | Constructor(_, Some(Some(ty))) when Typ.has_proof(ty) =>
-              go_typ(bound, ty)
-            | _ => ()
-            };
-            cont(pat);
-          },
         p,
       ),
     )
@@ -1413,7 +1420,14 @@ let module_items_as_written = (items: list(Mod.t)): list(Mod.t) => {
 
 /* Written out by form, as map_term leaves out a constructor's type, a closure's
    environment and a derivation's terms. */
-let each_tag = (~on_typ=_ => (), note: IdTagged.IdTag.t => unit, e: t): unit => {
+let each_tag =
+    (
+      ~on_typ=_ => (),
+      ~on_proposition=() => (),
+      note: IdTagged.IdTag.t => unit,
+      e: t,
+    )
+    : unit => {
   let f
       :
           'a.
@@ -1441,6 +1455,8 @@ let each_tag = (~on_typ=_ => (), note: IdTagged.IdTag.t => unit, e: t): unit => 
     | Constructor(_, Some(Some(ty))) => typ(ty)
     | Closure(env, _) => Environment.fold(((_, e), ()) => exp(e), (), env)
     | DrvQuote(d, _) => drv(d)
+    | Theorem(_)
+    | ProofObject(_) => on_proposition()
     | Constructor(_, None | Some(None))
     | Invalid(_)
     | EmptyHole
@@ -1458,8 +1474,6 @@ let each_tag = (~on_typ=_ => (), note: IdTagged.IdTag.t => unit, e: t): unit => 
     | Dot(_)
     | Var(_)
     | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)

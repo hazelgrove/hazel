@@ -204,7 +204,7 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | Unknown(Hole(EmptyHole)) => EmptyHole
   | Unknown(Hole(MultiHole(_))) => MultiHole
   | Unknown(SynSwitch) => SynSwitch
-  | Unknown(Internal) => Internal
+  | Unknown(Erased(_) | Internal) => Internal
   | Atom(c) => Atom(c)
   | DrvQuoteTy(_) => DrvQuoteTy
   | List(_) => List
@@ -369,6 +369,8 @@ let meet_type_provenance =
       SynSwitch | Internal,
       Hole(Invalid(_) | MultiHole([Typ(_)])) as written,
     ) => written
+  | (Erased(_), _)
+  | (_, Erased(_))
   | (Internal | Hole(_), _)
   | (_, Hole(_)) => Internal
   | (SynSwitch, SynSwitch) => SynSwitch
@@ -1523,7 +1525,7 @@ let forget_tokens = (ty: t): t =>
         /* Terms as the user wrote them, tokens included */
         | Unknown(Hole(MultiHole(_)))
         | ProofOf(_) => ty
-        | Unknown(Hole(EmptyHole) | SynSwitch | Internal)
+        | Unknown(Hole(EmptyHole) | SynSwitch | Erased(_) | Internal)
         | Atom(_)
         | DrvQuoteTy(_)
         | Var(_)
@@ -3706,7 +3708,9 @@ and apply_written_abs_in = (ty: t): t =>
         /* Terms as the user wrote them */
         | Unknown(Hole(MultiHole(_)))
         | ProofOf(_) => ty
-        | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
+        | Unknown(
+            Hole(EmptyHole | Invalid(_)) | SynSwitch | Erased(_) | Internal,
+          )
         | Atom(_)
         | DrvQuoteTy(_)
         | Var(_)
@@ -6628,6 +6632,27 @@ let resolution_scope = (ctx: Ctx.t, exp) => {
   };
 };
 
+let as_sig = (ctx: Ctx.t, ty: t): option(ClosedSig.t(Sig.t)) =>
+  switch (term_of(head_type(ctx, ty))) {
+  | Sig(s) => Some(ClosedSig.of_items(resolved_items(s)))
+  /* No other type has members. */
+  | _ => None
+  };
+
+let path_sig = (ctx: Ctx.t, path: t): option(ClosedSig.t(Sig.t)) =>
+  as_sig(ctx, in_path(ctx, strip_wrappers(path)));
+
+/* The identity of an abstract type is its owner and its label. */
+let hidden_path = (ctx: Ctx.t, ty: t) =>
+  switch (term_of(ty)) {
+  | Path(Select(owner, TypeStep, { term: Label(label), _ })) =>
+    let* items = path_sig(ctx, owner);
+    let+ params =
+      Sig.hidden_params(Sig.members(ClosedSig.items(items)), label);
+    (owner, label, params);
+  | _ => None
+  };
+
 /* Expressions as resolve_vars left them. VALID in the scope used to
    resolve their names, so only the latest answer is kept. */
 let resolved_exps:
@@ -6673,6 +6698,11 @@ let rec resolve_vars =
       TypWalk.once((continue, ty) => {
         let (term, rewrap) = unwrap(ty);
         switch (term) {
+        /* An elaborated part can be checked again in its own context.
+           A value outside that scope has only the erased type. */
+        | Unknown(Erased(path)) =>
+          Option.is_some(hidden_path(ctx, fst(head_and_args(path))))
+            ? path : ty
         | Var(x) =>
           switch (Ctx.lookup_in_term(ctx, x)) {
           | Some(name) => Var(name) |> rewrap
@@ -6897,13 +6927,6 @@ let signature_member = (ctx, ty) =>
   | _ => ty
   };
 
-let as_sig = (ctx: Ctx.t, ty: t): option(ClosedSig.t(Sig.t)) =>
-  switch (term_of(head_type(ctx, ty))) {
-  | Sig(s) => Some(ClosedSig.of_items(resolved_items(s)))
-  /* No other type has members. */
-  | _ => None
-  };
-
 let head_sig =
     (ctx: Ctx.t, ty: t): option(Grammar.signature(IdTagged.IdTag.t)) =>
   switch (term_of(head_type(ctx, ty))) {
@@ -6923,20 +6946,6 @@ let rec value_path = (~root, ~select, e: TermBase.Exp.t): option(t) =>
     let* prefix = value_path(~root, ~select, left);
     value_step(~select, e, prefix, label);
   | _ => root(e)
-  };
-
-let path_sig = (ctx: Ctx.t, path: t): option(ClosedSig.t(Sig.t)) =>
-  as_sig(ctx, in_path(ctx, strip_wrappers(path)));
-
-/* The identity of an abstract type is its owner and its label. */
-let hidden_path = (ctx: Ctx.t, ty: t) =>
-  switch (term_of(ty)) {
-  | Path(Select(owner, TypeStep, { term: Label(label), _ })) =>
-    let* items = path_sig(ctx, owner);
-    let+ params =
-      Sig.hidden_params(Sig.members(ClosedSig.items(items)), label);
-    (owner, label, params);
-  | _ => None
   };
 
 /* The definition of the type member the path [ty] names, as its signature
@@ -6983,7 +6992,8 @@ let has_projection: t => bool = {
     switch (ty.term, ty.annotation.called) {
     /* These leaves have no parts or arguments. A hole can hold a type. */
     | (
-        Atom(_) | Unknown(Internal | SynSwitch) | Var(_) | Deferral | Label(_),
+        Atom(_) | Unknown(Internal | SynSwitch | Erased(_)) | Var(_) | Deferral |
+        Label(_),
         Names([]),
       ) =>
       false
@@ -6998,7 +7008,7 @@ let has_projection: t => bool = {
 let erase_hidden = {
   let by_scope = ObjectTable.create();
   let has_selection =
-    TypWalk.somewhere(~in_proofs=true, ty =>
+    TypWalk.somewhere(ty =>
       switch (term_of(ty)) {
       | Path(Select(_, TypeStep, _)) => true
       | _ => false
@@ -7026,13 +7036,16 @@ let erase_hidden = {
               ? t
               : ObjectTable.find_or_add(erased, t, () =>
                   switch (term_of(t)) {
+                  /* A proposition holds source syntax, including open
+                     signatures. None of it is a runtime type demand. */
+                  | ProofOf(_) => t
                   | Path(Select(_, TypeStep, _))
                   | TypParamAp(_)
                       when
                         Option.is_some(
                           hidden_path(ctx, fst(head_and_args(t))),
                         ) =>
-                    temp(Unknown(Internal))
+                    temp(Unknown(Erased(t)))
                   | _ => continue(t)
                   }
                 ),
@@ -9803,7 +9816,7 @@ and match_within = (~filled, t1, t2) => {
         ) =>
         switch (entry_unknown(ty1)) {
         | Some(SynSwitch) => Labeled(eq, l2, match_synswitch(ty1, ty2))
-        | Some(Internal | Hole(_))
+        | Some(Internal | Erased(_) | Hole(_))
         | None => e1
         }
       | (
@@ -9962,7 +9975,7 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
 let is_syn_switch = (ty: t): bool =>
   switch (ty |> term_of) {
   | Unknown(SynSwitch) => true
-  | Unknown(Hole(_) | Internal)
+  | Unknown(Hole(_) | Internal | Erased(_))
   | Parens(_)
   | Projector(_)
   | Atom(_)
@@ -10503,8 +10516,6 @@ let as_shown = (ty: t): t =>
       }),
     ty,
   );
-
-let to_product = (tys: list(t)): t => TempGrammar.Typ.(prod(tys));
 
 /* Every id in a type: its nodes', labels' and `=` tiles', and the
    variant_ann ids on Sum constructors. */

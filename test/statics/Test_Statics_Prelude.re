@@ -759,10 +759,11 @@ let messages = (map: Statics.Map.t): list(string) =>
    signature. Where a type is a sort error (a signature in a label's
    place, or where a sum expects a constructor) it is left as written, and
    is only compared as written, never read as a type. A proof type's
-   proposition is held as written too. The checker looks where the types
-   statics uses are; the types marks hold for their messages are not among
-   them. The QCheck generator writes signatures, but never in those sort
-   error places, so the tests for them place signatures by hand. */
+   proposition is held as written too, in the type, in a proof object
+   and in a theorem. Check its elaboration at the statement's own entry.
+   Types held only for messages are outside this law. The generator
+   writes signatures, but never in those sort error places, so the
+   tests for them place signatures by hand. */
 let open_signatures_of = (term: Exp.t): list(string) => {
   let (info_map, elab) =
     Language.Statics.mk(
@@ -857,8 +858,32 @@ let open_signatures_of = (term: Exp.t): list(string) => {
     | InfoDrv(_) => ()
     }
   );
+  /* The same proposition as in ProofOf is copied into the program.
+     Its local names must still bind when a step freshens their ids
+     (Typ.resolve_vars_in_items). Follow the checked copy for this law,
+     just as for any other expression, including nested statements. */
+  let checked = statement =>
+    switch (Statics.Map.lookup_exp(Exp.rep_id(statement), info_map)) {
+    | Some(info) => info.elab_term
+    | None => statement
+    };
   ignore(
     Language.Exp.map_term(
+      ~f_exp=
+        (continue, e: Exp.t) =>
+          switch (e.term) {
+          | Theorem(p, statement, body) =>
+            continue({
+              ...e,
+              term: Theorem(p, checked(statement), body),
+            })
+          | ProofObject(statement) =>
+            continue({
+              ...e,
+              term: ProofObject(checked(statement)),
+            })
+          | _ => continue(e)
+          },
       /* check walks the whole type, skipping what the model leaves alone */
       ~f_typ=
         (_, t) => {

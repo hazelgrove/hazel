@@ -61,10 +61,43 @@ let of_info_map =
       probe_all ? ProbeAll(probe_targets) : ProbeTargets(probe_targets),
   };
   let with_inserted = ref([]);
+  /* A ModuleStep runs just the remaining items. Share each suffix
+     with the checked module, and its projected names with the preceding
+     suffix. The caller adds back earlier exports, so only names read by
+     the suffix matter. Keep the enclosing module's probes as a bound. */
+  let suffixes = ref([]);
+  let record_suffixes = (program, items) => {
+    let names = CoCtx.program_names([]);
+    let rec go = items =>
+      switch (items) {
+      | [] => ()
+      | [item, ...rest] =>
+        switch (StaticsBase.Map.lookup(Mod.rep_id(item), info_map)) {
+        | Some(InfoMod({ co_ctx, _ })) =>
+          let entry = entry_of(program, Mod.suffix(items));
+          suffixes :=
+            [
+              {
+                ...entry,
+                co_ctx: names(co_ctx),
+              },
+              ...suffixes^,
+            ];
+        /* A bare expression item has only the expression's info. */
+        | _ => ()
+        };
+        go(rest);
+      };
+    go(items);
+  };
   let statics =
     Id.Map.filter_map(info_map, ~f=info =>
       switch (info) {
       | Info.InfoExp({ program, _ }) =>
+        switch (program.program_term.term) {
+        | Module([_, ...rest]) => record_suffixes(program, rest)
+        | _ => ()
+        };
         if (!List.is_empty(program.inserted)) {
           with_inserted := [program, ...with_inserted^];
         };
@@ -79,6 +112,10 @@ let of_info_map =
       | InfoLabel(_)
       | Secondary(_) => None
       }
+    );
+  let statics =
+    List.fold(suffixes^, ~init=statics, ~f=(statics, entry) =>
+      Id.Map.set(statics, ~key=Exp.rep_id(entry.program_term), ~data=entry)
     );
   let statics =
     List.fold(with_inserted^, ~init=statics, ~f=(statics, program) =>

@@ -1244,6 +1244,19 @@ let type_members_that_differ = {
       ]),
     ),
     (
+      "a disputed definition reached through a second submodule",
+      {|let m : { module A : { type T = Bool }; module B : { type U = A.T }; let x : B.U } = { module A = { type T = String }; let x = ""; module B = { type U = A.T } } in m|},
+      Errors([differs(~at="String", "Bool")]),
+    ),
+    (
+      "a value that fits neither reading through a second submodule",
+      {|let m : { module A : { type T = Bool }; module B : { type U = A.T }; let x : B.U } = { module A = { type T = String }; let x = 1; module B = { type U = A.T } } in m|},
+      Errors([
+        "1: Expecting type Bool but got inconsistent type Int",
+        differs(~at="String", "Bool"),
+      ]),
+    ),
+    (
       "two names using the same disputed type",
       m(~signature="let a:T;let b:T", "let (a,b) = (true,1)"),
       Errors([differs("Int")]),
@@ -2809,16 +2822,16 @@ let rec meant = (types, ty) =>
 
 /* The types that a member declares for those after it: its own, or, if it is a
    module, the last of each name in it, by the path. */
-let rec declares = (types, member) =>
+let rec declares = (~read, types, member) =>
   switch (member) {
   | Value(_) => []
-  | Type(name, ty, _) => [(name, meant(types, ty))]
+  | Type(name, ty, fault) => [(name, read(types, ty, fault))]
   | Module({ name: x, _ }, members, _) =>
     List.fold(
       members,
       ~init=([], types),
       ~f=((own, types), member) => {
-        let declared = declares(types, member);
+        let declared = declares(~read, types, member);
         (declared @ own, declared @ types);
       },
     )
@@ -2886,7 +2899,8 @@ let rec module_text = (~order=[], types, members: list(member)): string => {
           | Type(name, _, Wrong_type) => Some("type " ++ name ++ " = String")
           | Type(name, _, Wrong_kind) => Some("type " ++ name ++ "(a) = a")
           };
-        (declares(types, member) @ types, item);
+        let read = (types, ty, _) => meant(types, ty);
+        (declares(~read, types, member) @ types, item);
       },
     );
   let items = reorder(order, List.zip_exn(members, items));
@@ -3545,14 +3559,29 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
     certain: [],
     possible: [],
   };
-  /* [texts]: the types that the module may define as a text. The other types
-     that it defines otherwise need not be known, as a text is neither a list
-     nor a type function. */
+  /* A disagreement can reach a member through any number of names.
+     For example, if A.T is disputed, so is B.U in { type U = A.T }.
+     Read declarations in their signature scope just as for generating
+     a value. Here each name says whether it could stand for String. */
+  let may_be_text = (texts, ty) =>
+    switch (ty) {
+    | Named(name) =>
+      List.Assoc.find(texts, name, ~equal=String.equal)
+      |> Option.value(~default=false)
+    | Int
+    | Bool
+    | Implicit
+    | List(_) => false
+    };
+  let read = (texts, ty, fault) =>
+    switch (fault) {
+    | Wrong_type => true
+    | Right
+    | Too_many => may_be_text(texts, ty)
+    | Missing
+    | Wrong_kind => false
+    };
   let rec of_members = (~around, ~texts, members) => {
-    let may_be_text =
-      fun
-      | (texts, Named(name)) => List.mem(texts, name, ~equal=String.equal)
-      | (_, Int | Bool | Implicit | List(_)) => false;
     let (_, errors) =
       List.fold_map(
         members,
@@ -3568,7 +3597,7 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
             | Value({ typed: false, _ }, _, _)
             | Module({ typed: false, _ }, _, _) => none
             | Value(_, ty, Wrong_type) when is_unknown(scope, ty) => none
-            | Value(_, ty, Wrong_type) when may_be_text((texts, ty)) => {
+            | Value(_, ty, Wrong_type) when may_be_text(texts, ty) => {
                 ...none,
                 possible: [wrong],
               }
@@ -3583,32 +3612,7 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
             | Module(_)
             | Type(_) => none
             };
-          let texts =
-            switch (member) {
-            | Type(name, ty, fault) =>
-              let others =
-                List.filter(texts, ~f=other => !String.equal(name, other));
-              switch (fault) {
-              | Wrong_type => [name, ...others]
-              | Right
-              | Too_many =>
-                may_be_text((texts, ty)) ? [name, ...others] : others
-              | Missing
-              | Wrong_kind => others
-              };
-            | Module({ name: x, _ }, members, _) =>
-              List.filter_map(
-                members,
-                ~f=
-                  fun
-                  | Type(name, _, Wrong_type) => Some(x ++ "." ++ name)
-                  | Type(_)
-                  | Value(_)
-                  | Module(_) => None,
-              )
-              @ texts
-            | Value(_) => texts
-            };
+          let texts = declares(~read, texts, member) @ texts;
           (([member, ...scope], texts), errors);
         },
       );

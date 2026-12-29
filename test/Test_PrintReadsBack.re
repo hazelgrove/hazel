@@ -11,89 +11,6 @@ open Haz3lcore;
 open Language;
 module Written = Test_RoundtripFuzz.Written;
 
-/* Whether a program is finished and every piece of it stands where it belongs:
-   no delimiter is missing, no hole holds pieces and no operand is missing. An
-   operator that Hazel lacks makes a hole that holds its operands. A `?` that
-   somebody wrote is an operand like any other, and a type error is no matter of
-   place. */
-let is_in_place = (e: Exp.t): bool => {
-  let holds_pieces = ref(false);
-  /* The holes that one writes in a derivation are `_` and a type's `?`, which
-     are terms of their own. A `Hole` there is something that has no place. */
-  let in_derivation = (continue, x: IdTagged.t(_), ~is_hole) => {
-    if (is_hole(x.term)) {
-      holds_pieces := true;
-    };
-    continue(x);
-  };
-  let derivation = (d: Drv.Any.t) => {
-    let _: Drv.Any.t =
-      Drv.Any.map_term(
-        ~f_exp=
-          in_derivation(
-            ~is_hole=
-              fun
-              | (Hole(_): DrvTermBase.exp_term) => true
-              | _ => false,
-          ),
-        ~f_pat=
-          in_derivation(
-            ~is_hole=
-              fun
-              | (Hole(_): DrvTermBase.pat_term) => true
-              | _ => false,
-          ),
-        ~f_typ=
-          in_derivation(
-            ~is_hole=
-              fun
-              | (Hole(_): DrvTermBase.typ_term) => true
-              | _ => false,
-          ),
-        ~f_tpat=
-          in_derivation(
-            ~is_hole=
-              fun
-              | (Hole(_): DrvTermBase.tpat_term) => true
-              | _ => false,
-          ),
-        d,
-      );
-    ();
-  };
-  let _: Exp.t =
-    Exp.map_term(
-      /* Of all terms only a hole has parts of any sort, its pieces. */
-      ~f_any=
-        (_, piece) => {
-          holds_pieces := true;
-          piece;
-        },
-      ~f_exp=
-        (continue, e) => {
-          switch (e.term) {
-          | DrvQuote(d, _) => derivation(d)
-          /* The others have no derivation in them. */
-          | _ => ()
-          };
-          continue(e);
-        },
-      e,
-    );
-  /* The token of a hole that nobody wrote: the space where an operand is
-     missing, or a mark for it */
-  let is_missing = token =>
-    String.equal(token, " ")
-    || Token.is_implicit_hole_marker(token)
-    || Token.is_concave_hole_marker(token);
-  ! holds_pieces^
-  && !
-       ReadBack.some_annotation(e, ~f=ann =>
-         !List.is_empty(ann.incomplete)
-         || Option.exists(ann.lexeme, ~f=is_missing)
-       );
-};
-
 /* Where the print of a program, on one line or on several, is not the same
    program, is not finished although the program is, or does not print the same
    again */
@@ -113,7 +30,8 @@ let refuted = (e: Exp.t): option(string) => {
       | None => Some("cannot be read: " ++ printed)
       | Some(read) when !Printed.equal.exp(e, read) =>
         Some("reads back as another program: " ++ printed)
-      | Some(read) when is_in_place(e) && !is_in_place(read) =>
+      | Some(read)
+          when ReadBack.is_in_place(e) && !ReadBack.is_in_place(read) =>
         Some("reads back with a piece missing or out of place: " ++ printed)
       | Some(read) =>
         let again = print(~inline, read);
@@ -350,7 +268,7 @@ let law = {
     switch (program(drawn)) {
     | None => QCheck.Test.fail_reportf("Cannot be read: %s", text(drawn))
     | Some(e) =>
-      !is_in_place(e)
+      !ReadBack.is_in_place(e)
       || {
         QuickAndSlow.reach(in_place);
         switch (refuted(e)) {
@@ -372,7 +290,7 @@ let place_tests = {
         Alcotest.(check(bool))(
           text,
           is_expected,
-          is_in_place(read_exn(text)),
+          ReadBack.is_in_place(read_exn(text)),
         )
       )
     );
@@ -396,6 +314,30 @@ let place_tests = {
         "{}",
         "f()",
       ],
+    ),
+    /* A combining accent, a joiner and a skin tone join the character before
+       them, the space of a print too. */
+    test(
+      false,
+      "a piece is no token",
+      List.concat_map(
+        ["\xcc\x81", "\xe2\x80\x8d", "\xf0\x9f\x8f\xbb"], ~f=mark =>
+        [
+          "of_prop\n" ++ mark ++ " end",
+          "fun\n" ++ mark ++ " -> 1",
+          "1 +\n" ++ mark,
+          "1 :\n" ++ mark,
+          "type\n" ++ mark ++ " = Int in 1",
+          "module\n" ++ mark ++ " = 1 in 1",
+          "(\n" ++ mark ++ "=1)",
+          "x.\n" ++ mark,
+        ]
+      ),
+    ),
+    test(
+      true,
+      "an accent within a name",
+      ["let e\xcc\x81 = 1 in e\xcc\x81", "x.e\xcc\x81", "x\xcc\x81y"],
     ),
     test(
       false,
@@ -495,7 +437,7 @@ let keep = (what, texts) =>
         Alcotest.(check(bool))(
           text ++ " is in place",
           true,
-          is_in_place(e),
+          ReadBack.is_in_place(e),
         );
         Alcotest.(check(option(string)))(text, None, refuted(e));
       },
@@ -530,5 +472,25 @@ let kept = [
 
 let tests = (
   "A finished program reads back from its print",
-  law @ place_tests @ [refuted_test, repaired, ...kept],
+  law
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=120,
+      "A client of a hidden type is in place and reads back from its print",
+      Programs.hidden,
+      src => {
+        let e = Programs.parse(src);
+        if (!ReadBack.is_in_place(e)) {
+          QCheck.Test.fail_report(
+            "a generated client has a piece out of place",
+          );
+        };
+        switch (refuted(e)) {
+        | None => true
+        | Some(how) => QCheck.Test.fail_report(how)
+        };
+      },
+    )
+  @ place_tests
+  @ [refuted_test, repaired, ...kept],
 );

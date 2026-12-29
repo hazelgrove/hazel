@@ -1715,8 +1715,20 @@ module EmbeddedTypes = {
     check(
       typ,
       "the hidden selection is erased",
-      Typ.fresh(List(Typ.fresh(Unknown(Internal)))),
+      Typ.fresh(List(Typ.fresh(Unknown(Erased(path))))),
       erased,
+    );
+    check(
+      typ,
+      "checking the elaboration again with its owner recovers the selection",
+      list,
+      Typ.resolve_vars(abstract, erased),
+    );
+    check(
+      typ,
+      "a visible declaration of the same name cannot open the erased type",
+      erased,
+      Typ.resolve_vars(first, erased),
     );
     check(
       bool,
