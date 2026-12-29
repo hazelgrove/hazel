@@ -235,6 +235,7 @@ rule raw_token =
     | "=>" { EQUAL_ARROW }
     | "=" { SINGLE_EQUAL }
     | "..." { TUPLE_EXTENSION }
+    | ".." { DOUBLE_DOT }
     | "." { DOT }
     (* Poly ops*)
     | "==" { DOUBLE_EQUAL }

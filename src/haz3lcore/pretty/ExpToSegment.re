@@ -2829,14 +2829,14 @@ let should_add_space = (~left_sort: Sort.t=Sort.Exp, s1, s2) =>
     false
   | _
       when
-        String.equal(s1, ".")
+        (String.equal(s1, ".") || String.equal(s1, ".."))
         && (
           Token.is_quoted_label(s2) || Token.is_var(s2) || Token.is_ctr(s2)
         ) =>
     false
   | _
       when
-        String.equal(s2, ".")
+        (String.equal(s2, ".") || String.equal(s2, ".."))
         && (
           Token.is_quoted_label(s1)
           || Token.is_var(s1)
@@ -4902,11 +4902,16 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     wrap(typ, p @ [mk_form(~sort=Exp, TypeAsc, Typ.rep_id(typ), [])] @ t);
   | Path(Select(t, _, l))
   | ProdProjection(t, l) =>
+    let form: Form.family =
+      switch (typ.term) {
+      | ProdProjection(_) => DoubleDot
+      | _ => Dot
+      };
     let+ t = go(t);
     wrap(
       typ,
       t
-      @ [mk_form(Dot, typ |> Typ.rep_id, [])]
+      @ [mk_form(form, typ |> Typ.rep_id, [])]
       @ label_to_seg(~settings, ~around=Sort.Typ, l),
     );
   | ProdExtension(t1, t2) =>

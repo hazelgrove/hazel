@@ -339,17 +339,7 @@ let complete_type_path = (info_map, id, label: Language.Info.label) => {
   open Language;
   let paths =
     switch (Statics.Map.parent_ci_of(info_map, id)) {
-    | Some(
-        InfoTyp({
-          ty:
-            {
-              term:
-                ProdProjection(carrier, _) | Path(Select(carrier, _, _)),
-              _,
-            },
-          _,
-        }),
-      ) =>
+    | Some(InfoTyp({ ty: { term: Path(Select(carrier, _, _)), _ }, _ })) =>
       Option.value_map(
         Typ.path_sig(label.ctx, carrier), ~default=[], ~f=items =>
         Typ.sig_module_member_names(

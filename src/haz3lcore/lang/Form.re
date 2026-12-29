@@ -84,8 +84,7 @@ let mk_post_c = (exp, prec, sort: Sort.t, child_sorts: list(Sort.t)) =>
 let mk_parens = (sort: Sort.t) => mk_op_c(LT, sort, [sort]);
 
 /* The definition rows of each family: every mold the family's label
- * takes, one row per out sort (exception: Dot's duplicate Typ row,
- * see below). All rows of a family share its outer-nib shape-role,
+ * takes, one row per out sort. All rows of a family share its outer-nib shape-role,
  * and (out sort -> mold) is a function on them (machine-checked in
  * test/Test_FormId.re). Rows at distinct out sorts never compete when
  * the requested sort matches a row, and competition between families
@@ -168,12 +167,9 @@ let rows_of: family => list(row) =
   | Dot => [
       mk_infix(Exp, ~r=Label, P.dot),
       mk_infix(Typ, ~r=Label, P.type_dot),
-      /* deliberately duplicated Typ row: `.` is offered twice as a
-       * remold candidate at Typ (two historically distinct forms
-       * whose molds coincide) */
-      mk_infix(Typ, ~r=Label, P.type_dot),
       mk_infix(Drv(Exp), P.dot),
     ]
+  | DoubleDot => [mk_infix(Typ, ~r=Label, P.type_dot)]
   | TupleExtension => [mk_infix(Exp, P.plus), mk_infix(Typ, P.ap)]
   | Not => [mk_prefix(Exp, P.not_), mk_pre_c(L, P.neg, Drv(Exp), [])]
   | SumSingle => [mk_prefix(Typ, P.or_)]

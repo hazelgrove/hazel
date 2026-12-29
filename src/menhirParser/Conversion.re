@@ -913,6 +913,13 @@ and Typ: {
       typ_param_ap(of_menhir_ast(t1), typ_args(~slot=param_slot, t2))
     | TypTuple(_) => typ_args(~slot=of_menhir_ast, typ)
     | BinHoleTyp(_) => unknown(Hole(MultiHole(bin_hole_items(typ))))
+    | ModuleProjection(t1, t2) => {
+        term:
+          Path(
+            Select(of_menhir_ast(t1), TypeStep, label_of_menhir_ast(t2)),
+          ),
+        annotation: false,
+      }
     | ProdProjection(t1, t2) =>
       prod_projection(of_menhir_ast(t1), label_of_menhir_ast(t2))
     | ProdExtension(t1, t2) =>
@@ -1010,6 +1017,7 @@ and Typ: {
     | ProofOfType(_)
     | LabelType(_)
     | ExplicitNonlabelType
+    | ModuleProjection(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_) => Unlabeled(of_menhir_ast(typ))
@@ -1061,6 +1069,7 @@ and Typ: {
     | RecType(_)
     | ProofOfType(_)
     | TupLabelType(_)
+    | ModuleProjection(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_) => IndicatedG.Label.multi_hole([Typ(of_menhir_ast(typ))])
@@ -1108,7 +1117,8 @@ and Typ: {
     | ProofOf(e) => ProofOfType(Exp.of_core(e))
     | Parens(t) => ParenTyp(of_core(t))
     | Label(s) => LabelType(s)
-    | Path(Select(t, _, l))
+    | Path(Select(t, _, l)) =>
+      ModuleProjection(of_core(t), label_of_core(l))
     | ProdProjection(t, l) => ProdProjection(of_core(t), label_of_core(l))
     | Path(Literal(_) | Instantiate(_) | Narrow(_)) => UnknownType(Internal)
     | ProdExtension(t1, t2) => ProdExtension(of_core(t1), of_core(t2))

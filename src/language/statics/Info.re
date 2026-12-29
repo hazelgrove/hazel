@@ -680,7 +680,8 @@ let typ_is_constructor_expected = t =>
       expects:
         TypExpectation.TypeExpected | TypExpectation.AnyKindExpected |
         TypExpectation.ProductExpected |
-        TypExpectation.ProjectionExpected,
+        TypExpectation.ProjectionExpected |
+        TypExpectation.EntryExpected,
       _,
     } =>
     false

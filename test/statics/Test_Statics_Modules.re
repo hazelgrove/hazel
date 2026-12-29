@@ -4029,7 +4029,7 @@ let typ_infos_at =
   };
 let is_root = (name, info: Language.Info.typ) =>
   switch (info.user_term.term, info.expects) {
-  | (Var(x), ProjectionExpected) =>
+  | (Var(x), ProjectionExpected | EntryExpected) =>
     String.equal(Language.TyVar.written(x), name)
   | _ => false
   };
@@ -5739,7 +5739,9 @@ let module_and_let_report_the_same = (expected: Language.Typ.t): bool => {
     let ascribed =
       Exp.asc(
         binding,
-        Typ.prod_projection(Typ.var("B"), Label.label("T")),
+        Language.Typ.fresh(
+          Path(Select(Typ.var("B"), TypeStep, Label.label("T"))),
+        ),
       );
     let m =
       statics_unchecked(
@@ -5767,6 +5769,34 @@ let module_and_let_report_the_same = (expected: Language.Typ.t): bool => {
 let tests = (
   "Statics.Modules",
   [
+    no_marks_test(
+      "One dot selects from a module even under a type of the same name",
+      "module S={type A=Bool} in type S={type A=Int} in ((true:S.A),(1:S..A))",
+    ),
+    no_marks_test(
+      "Two dots select from a type even under a module of the same name",
+      "type S={type A=Int} in module S={type A=Bool} in ((true:S.A),(1:S..A))",
+    ),
+    no_marks_test(
+      "Project a tuple field of a module's type",
+      "module M={type P=(x=Int)} in (1:M.P..x)",
+    ),
+    no_marks_test(
+      "Project a member defined by another member after application",
+      "type S(a)={type A=a;type T=[A]} in ([1]:S(Int)..T)",
+    ),
+    no_marks_test(
+      "Project through the signature of a submodule",
+      "type R={module M:{type T=Int}} in (1:R..M..T)",
+    ),
+    no_marks_test(
+      "Project the entry of a recursive signature",
+      "type R={type A=[R..A]} in ([]:R..A)",
+    ),
+    inconsistent_typecheck(
+      "A projected member retains its definition",
+      "type S(a)={type A=a;type T=[A]} in ([true]:S(Int)..T)",
+    ),
     no_marks_test(
       "A module at the start of a path can have the spelling of a base type",
       {|module Int = {type T=Bool;let x:T=true} in ((Int.x:Int.T), (1:Int))|},
@@ -5921,7 +5951,7 @@ let tests = (
     ),
     no_marks_test(
       "The type and module under one label support distinct selections",
-      {|module M = { type T = (a = Int); module T = { type a = Bool } } in let i = {type P = M.T; let x : P.a = 1}.x in if (true : M.T.a) then i + 1 else 2|},
+      {|module M = { type T = (a = Int); module T = { type a = Bool } } in let i = {type P = M.T; let x : P..a = 1}.x in if (true : M.T.a) then i + 1 else 2|},
     ),
     inconsistent_typecheck(
       "The type member does not supply a missing submodule field",

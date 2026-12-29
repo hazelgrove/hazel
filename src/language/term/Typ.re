@@ -2555,7 +2555,7 @@ and resolve_vars = (~reduce, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
       | Some(x) =>
         switch (TyVar.as_written(x)) {
         | Some(written) =>
-          Ctx.lookup_var(ctx, written)
+          Ctx.lookup_module_root(ctx, written)
           |> Option.value_map(~default=p, ~f=(v: Ctx.var_entry) =>
                Var(v.name) |> wrap
              )
@@ -2564,29 +2564,6 @@ and resolve_vars = (~reduce, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
       }
     };
   };
-  /* Compatibility while type receivers are still written with a dot.
-     Decide here, before the path can be stored or substituted. */
-  let continues_as_module = (left: t) =>
-    switch (strip_wrappers(left).term) {
-    | Path(Select(p, _, { term: Label(name), _ })) =>
-      let receiver =
-        switch (strip_wrappers(p).term) {
-        | Var(x) =>
-          Ctx.lookup_var_named(ctx, x)
-          |> Option.value_map(~default=p, ~f=(e: Ctx.var_entry) => e.typ)
-        | _ => p
-        };
-      switch (term_of(reduce(ctx, receiver))) {
-      | Sig(s) =>
-        let members = Sig.members(Sig.items(s));
-        Option.is_none(Sig.find_type_def(members, name))
-        || Option.exists(Sig.find_value(members, name), ~f=v =>
-             leads_on(~reduce, ~is_value=true, ctx, v)
-           );
-      | _ => true
-      };
-    | _ => false
-    };
   let under = (~recursive=false, tp, body) => {
     /* Across a quotation, leave written names to the expression's
        own binders. Substitution must still reach a reference to this
@@ -2610,34 +2587,7 @@ and resolve_vars = (~reduce, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
         | Path(Select(left, kind, label)) =>
           Path(Select(module_prefix(left), kind, label)) |> rewrap
         | Path(_) => continue(ty)
-        /* The single spelling used by the old parsers. Drop this arm
-           when the two signs are read separately. */
-        | ProdProjection(left, label) =>
-          switch (path_root(left)) {
-          | Some({ name, rename, _ }) =>
-            let root =
-              Ctx.lookup_root_in_term(
-                ~leads=is_path_root(~reduce, ctx),
-                ctx,
-                name,
-              );
-            let left = Option.value_map(root, ~default=left, ~f=rename);
-            if (Option.exists(root, ~f=x =>
-                  Option.is_some(Ctx.lookup_var_named(ctx, x))
-                )) {
-              Path(Select(left, TypeStep, label)) |> rewrap;
-            } else {
-              ProdProjection(left, label) |> rewrap;
-            };
-          | None =>
-            let resolved = continue(ty);
-            switch (strip_wrappers(left).term, resolved.term) {
-            | (ProdProjection(_), ProdProjection(left, label))
-                when continues_as_module(left) =>
-              Path(Select(module_prefix(left), TypeStep, label)) |> rewrap
-            | _ => resolved
-            };
-          }
+        | ProdProjection(_) => continue(ty)
         | Poly(tp, body) =>
           let (tp, body) = under(tp, body);
           Poly(tp, body) |> rewrap;
@@ -6967,7 +6917,8 @@ let close_paths =
     go(ty);
   };
 
-let sig_module_member_names = (ctx: Ctx.t, items: list(Sig.t)): list(Var.t) => {
+let sig_module_member_names =
+    (~include_types=false, ctx: Ctx.t, items: list(Sig.t)): list(Var.t) => {
   let members = Sig.members(items);
   let continues = (~through_tuple, ty) =>
     switch (term_of(head_type(ctx, ty))) {
@@ -6989,11 +6940,15 @@ let sig_module_member_names = (ctx: Ctx.t, items: list(Sig.t)): list(Var.t) => {
       names,
     );
   continuing(~through_tuple=false, Sig.value_names(members), Sig.find_value)
-  @ continuing(
-      ~through_tuple=true,
-      Sig.type_names(members),
-      Sig.find_type_def,
-    );
+  @ (
+    include_types
+      ? continuing(
+          ~through_tuple=true,
+          Sig.type_names(members),
+          Sig.find_type_def,
+        )
+      : []
+  );
 };
 
 let rec spell_out = (~def: TyVar.t => option(t), ty: t): t =>

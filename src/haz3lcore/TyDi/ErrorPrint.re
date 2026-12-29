@@ -253,7 +253,7 @@ let dot_requires_module_or_tuple_parts: list(part) = [
 
 /* The root of a type path (`N` in `N.T`). */
 let free_path_root_parts = (name: Var.t): list(part) => [
-  Text("Module or type "),
+  Text("Module "),
   Code(name),
   Text(" is not bound"),
 ];
@@ -285,6 +285,41 @@ let free_type_parts = (~ctx: Ctx.t, name: Var.t): option(list(part)) =>
        );
      });
 
+/* Suggest a module whose binding is still visible and whose signature
+   has the requested definition. A shadowed module cannot help here. */
+let dot_on_type_parts = (~ctx, left, label): list(part) => {
+  let name = Print.term(Typ(left));
+  let field = Print.term(Label(label));
+  let projected = Code(name ++ ".." ++ field);
+  switch (Typ.head_sig(ctx, left)) {
+  | None => [Code(name), Text(" is a type. Use "), projected]
+  | Some(_) =>
+    let example =
+      List.find_map(
+        Ctx.get_var_entries(ctx),
+        ~f=(v: Ctx.var_entry) => {
+          let x = TyVar.written(v.name);
+          Option.exists(Ctx.lookup_var(ctx, x), ~f=here =>
+            Id.equal(v.id, here.id)
+          )
+          && Typ.is_module(ctx, v.typ)
+          && Typ.equal_up_to_aliases(ctx, left, v.typ)
+            ? Some(x ++ "." ++ field) : None;
+        },
+      );
+    [
+      Code(name),
+      Text(" is a signature. Take "),
+      Code(field),
+      Text(" from a module with this signature"),
+    ]
+    @ Option.value_map(example, ~default=[], ~f=path =>
+        [Text(", for example "), Code(path)]
+      )
+    @ [Text(". For the definition in the signature, use "), projected];
+  };
+};
+
 let want_module_parts = (name: Var.t, typ: Typ.t): list(part) => [
   Code(name),
   Text(" is a value of type "),
@@ -295,7 +330,7 @@ let want_module_parts = (name: Var.t, typ: Typ.t): list(part) => [
 let want_product_parts = (~projection, ty: Typ.t): list(part) => [
   Text(
     projection
-      ? "Expected a module or tuple type, found type "
+      ? "Expected a signature or tuple type, found type "
       : "Expected a tuple type, found type ",
   ),
   Typ(ty),
@@ -458,6 +493,7 @@ let core_mark_string =
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)
+  | TypDotOnType(_)
   | TypWantModule(_)
   | TypEntryDependsOnItself(_)
   | TypWantConstructorFoundType(_)
@@ -574,6 +610,7 @@ let exp_mark_to_string =
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)
+  | TypDotOnType(_)
   | TypWantModule(_)
   | TypEntryDependsOnItself(_)
   | TypWantConstructorFoundType(_)
@@ -672,6 +709,8 @@ let typ_mark_string =
       TypExpectation.module_member_to_string(member),
       not_found,
     )
+  | TypDotOnType(left, label) =>
+    string_of_parts(ctx, dot_on_type_parts(~ctx, left, label))
   | TypWantModule({ name, typ }) =>
     string_of_parts(ctx, want_module_parts(name, typ))
   | ModuleTypeMemberMismatch({ name, expected, actual }) =>
@@ -790,6 +829,7 @@ let sig_mark_string: Mark.t => string =
   | TypWantProduct(_)
   | TypEntryDependsOnItself(_)
   | ModuleTypeMemberNotFound(_)
+  | TypDotOnType(_)
   | TypWantModule(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
@@ -832,6 +872,7 @@ let tpat_mark_string: Mark.t => string =
   | ModuleMemberIsType(_)
   | ModuleTypeMemberMismatch(_)
   | ModuleTypeMemberNotFound(_)
+  | TypDotOnType(_)
   | TypWantModule(_)
   | SigDuplicateMember(_)
   | BadOperator(_)
@@ -902,7 +943,7 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
       | Some(m) =>
         typ_mark_string(
           ~as_root=Cls.equal(cls, Typ(ModuleRef)),
-          ~projection=TypExpectation.equal(expects, ProjectionExpected),
+          ~projection=TypExpectation.equal(expects, EntryExpected),
           ctx,
           m,
         )

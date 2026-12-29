@@ -123,7 +123,11 @@ module Map = {
             _,
           }),
         ) =>
-        Some((carrier, TypExpectation.equal(expects, ProjectionExpected)))
+        Some((
+          carrier,
+          TypExpectation.equal(expects, ProjectionExpected)
+          || TypExpectation.equal(expects, EntryExpected),
+        ))
       /* A label beside no projection, as in `(x=Int)`, declares itself. */
       | _ => None
       };

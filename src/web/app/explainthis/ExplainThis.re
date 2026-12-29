@@ -1845,10 +1845,7 @@ let decide =
     | TypeMember(_) => get_message(DotTyp.module_dot)
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
-    | Path(_)
-    | ProdProjection(_) when Cls.equal(cls, Typ(ModuleProjection)) =>
-      get_message(DotTyp.module_dot)
-    | Path(_)
+    | Path(_) => get_message(DotTyp.module_dot)
     | ProdProjection(_) => get_message(DotTyp.dot)
     | Deferral => get_message(TypParamApTyp.deferral_typs)
     | ProdExtension(_) =>

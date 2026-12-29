@@ -382,8 +382,8 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
 
 /* ty, part of a term where ctx is in scope, with each type variable named as
    the binding it refers to: the innermost whose binder the term calls by that
-   name (Ctx.lookup_in_term). A path's root may be a value too, and is the
-   newest of either kind. A binder inside ty whose name is bound is renamed
+   name (Ctx.lookup_in_term). The root of a module path (M.T) names
+   a value. Type projections (S..T) read S as a type. A binder inside ty whose name is bound is renamed
    ([bind_tpat_abstract]). A mention of a member of a signature as written
    around it is named by the site that declares the member ([Sig.declarations]);
    the member itself keeps its name, which is its label. A name ctx does not
@@ -791,11 +791,11 @@ let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
 let leave_scope:
   (~keep: TyVar.t => bool=?, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
 
-/* Members of a signature a type-level path may continue through
-   (`M.P.T`), as a path is read: value members whose type is a
-   signature, type members defined as a signature or a labeled tuple, and
-   either kind when its type is unknown. */
-let sig_module_member_names: (Ctx.t, list(Sig.t)) => list(Var.t);
+/* Members through which a path may continue. M.P.T needs a module P.
+   With [include_types], S..P..T can also use a type P defined as a
+   signature or a labeled tuple. Unknown types may continue. */
+let sig_module_member_names:
+  (~include_types: bool=?, Ctx.t, list(Sig.t)) => list(Var.t);
 
 /* A function inside a type: its type, and the signature members it is
    found under, outermost first (none when the type itself is a function,

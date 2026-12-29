@@ -946,6 +946,7 @@ let checked_types = items => {
       | TypeExpected
       | ProductExpected
       | ProjectionExpected
+      | EntryExpected
       | AnyKindExpected => true
       }
     );
@@ -2580,11 +2581,11 @@ let tests = (
       Alcotest.(check(list(string)))(
         "deferred operand",
         [
-          "Expected a module or tuple type, found type A(s, _)(t)",
-          "Module or type Nope is not bound",
+          "Expected a signature or tuple type, found type A(s, _)(t)",
+          "Module Nope is not bound",
         ],
         messages(
-          statics(parse_exp("type A(s,t) = (A(s,_)(t).b ... Nope.c) in 1")),
+          statics(parse_exp("type A(s,t) = (A(s,_)(t)..b ... Nope.c) in 1")),
         ),
       )
     ),

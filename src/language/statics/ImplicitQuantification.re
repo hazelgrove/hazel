@@ -636,8 +636,7 @@ and compute_names_in = (part: Any.t): Names.t => {
     | Var(x) => add(Names.singleton((x, false)))
     | Path(Literal(_) | Narrow(_) | Instantiate(_)) =>
       ignore(continue(t): Typ.t)
-    | Path(Select(base, _, _))
-    | ProdProjection(base, _) =>
+    | Path(Select(base, _, _)) =>
       switch (Typ.strip_wrappers(base).term) {
       | Var(x) => add(Names.singleton((x, true)))
       | _ => ignore(continue(t): Typ.t)
@@ -683,6 +682,7 @@ and compute_names_in = (part: Any.t): Names.t => {
     | Projector(_)
     | ProofOf(_)
     | TypeMember(_)
+    | ProdProjection(_)
     | ProdExtension(_) => ignore(continue(t): Typ.t)
     };
     t;

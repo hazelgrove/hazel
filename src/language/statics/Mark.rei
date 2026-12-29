@@ -135,6 +135,7 @@ type t =
   | TypDuplicateConstructor(Constructor.t)
   | TypWantTypeFoundAp
   | TypWantProduct(Typ.t)
+  | TypDotOnType(Typ.t, Label.t)
   /* `M.T` where the module has no type member T, or `M.P.T` where it has
      no sub-module P: on the label. */
   | ModuleTypeMemberNotFound(TypExpectation.module_member, member_not_found)
