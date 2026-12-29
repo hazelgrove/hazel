@@ -1173,6 +1173,25 @@ let evaluates =
     )
   );
 
+/* The function stands where the point's label should be, so the point's error
+   mark is drawn at both. The result shows the function as a fold, which has
+   the same id as the hidden `fun`: the mark must not look for the latter. */
+let point_before_function =
+  Alcotest.test_case("a point before a function, evaluated", `Quick, () =>
+    List.iter(
+      [
+        type_keys(".fun"),
+        type_keys("fun x -> x") @ [Edit(Move(Start)), Edit(Insert("."))],
+      ],
+      ~f=
+        run(
+          ~evaluate=evaluate_scratch,
+          ~attempt=_ => (),
+          ~observe=(_, _, _, m) => view_page(m),
+        ),
+    )
+  );
+
 let select_across_pastes =
   Alcotest.test_case(
     "select across two type declarations pasted one after the other",
@@ -1200,6 +1219,7 @@ let tests = (
     put_down_over_partial_string,
     select_across_pastes,
     evaluates,
+    point_before_function,
     recut_caret,
     ...law(
          ~quick=2,
