@@ -1191,6 +1191,18 @@ let type_members_that_differ = {
   let wrong_b = differs(~at="Int", ~name="B", "Bool");
   [
     (
+      "a sibling can use the local definition at its own kind",
+      {|module M : { type F = Int; let x : F } = { type F(a) = a; let x : F(Int) = 1 } in M.x|},
+      Errors([
+        "a: Type member F is defined as abs a -> a but its signature declares Int",
+      ]),
+    ),
+    (
+      "a sibling's annotation keeps the local meaning",
+      {|let m : { type T = Int; let x : Bool } = { type T = Bool; let x : T = true } in m.x|},
+      Errors([differs("Int")]),
+    ),
+    (
       "an error only at the value of neither type in a pattern",
       m(~signature="let a:T; let b:T", {|let (a,b)=(true,"s")|}),
       Errors([

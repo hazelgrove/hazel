@@ -5341,11 +5341,33 @@ and uexp_to_info_map_core =
               /* The last declaration of the name is the member the signature
                  sees. */
               let differs_from = expected =>
-                Sig.find_type_def(expected, label)
-                |> Option.filter(~f=expected =>
-                     exported
-                     && !Typ.is_consistent(d.ctx_scope, decl.typ, expected)
-                   );
+                if (!exported) {
+                  None;
+                } else {
+                  switch (Sig.lookup(expected, TypeRoot(label))) {
+                  | Manifest(ty)
+                      when !Typ.is_consistent(d.ctx_scope, decl.typ, ty) =>
+                    Some((
+                      Mark.ModuleTypeMemberMismatch({
+                        name: label,
+                        expected: ty,
+                        actual: decl.typ,
+                      }),
+                      Some(ty),
+                    ))
+                  | Abstract(_, _, params) =>
+                    let kind = Sig.hidden_kind(params);
+                    Option.some_if(
+                      !TypKind.consistent(kind, decl.kind),
+                      (
+                        Mark.HiddenType(MemberKind(label, kind, decl.kind)),
+                        None,
+                      ),
+                    );
+                  | Manifest(_)
+                  | Missing => None
+                  };
+                };
               let (_, expected, _) = view;
               let differs = differs_from(expected);
               /* Marked on the definition, unless it fits what the signature
@@ -5355,19 +5377,12 @@ and uexp_to_info_map_core =
                   differs,
                   differs_from(expected_with(view, fst, redefined)),
                 ) {
-                | (Some(expected), Some(_)) =>
+                | (Some((mark, _)), Some(_)) =>
                   add_info(
                     IdTagged.ids(def),
                     Info.InfoTyp({
                       ...d.def_info,
-                      marks: [
-                        ModuleTypeMemberMismatch({
-                          name: label,
-                          expected,
-                          actual: decl.typ,
-                        }),
-                        ...d.def_info.marks,
-                      ],
+                      marks: [mark, ...d.def_info.marks],
                       message: None,
                     }),
                     m,
@@ -5378,7 +5393,11 @@ and uexp_to_info_map_core =
               let (changes, ctx_rest) =
                 switch (differs) {
                 | None => ([], d.ctx_scope)
-                | Some(expected) =>
+                | Some((_, None)) => (
+                    [(Grammar.TypeRoot(label), (decl.typ, decl.typ))],
+                    d.ctx_scope,
+                  )
+                | Some((_, Some(expected))) =>
                   /* Where a use could mean either definition, leave it
                      unknown. At different kinds the two cannot stand in
                      the same place, so a use still means the local one. */
@@ -5410,8 +5429,11 @@ and uexp_to_info_map_core =
                   ~view=exported ? supply(view, label, decl) : view,
                   ~changes=(ctx, changes),
                   ~ctx=ctx_rest,
+                  /* Like a disputed submodule, a type used by a sibling
+                     retains its local meaning when the public declaration
+                     is put back. They can even have different kinds. */
                   ~siblings=
-                    exported
+                    exported && Option.is_none(differs)
                       ? Ctx.TyVarMap.set(
                           siblings,
                           ~key=decl.name,

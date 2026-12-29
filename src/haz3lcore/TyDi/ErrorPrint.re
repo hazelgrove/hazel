@@ -454,6 +454,13 @@ let hidden_type = (error: Mark.hidden_error) =>
       "The module hides type %s. Use a comparison function it provides",
       name,
     )
+  | MemberKind(name, expected, actual) =>
+    prn(
+      "Type member %s has kind %s but its signature requires %s",
+      name,
+      TypKind.to_string(actual),
+      TypKind.to_string(expected),
+    )
   | SignatureOnly(name) =>
     prn(
       "The signature hides type %s. Select it through a module instead",

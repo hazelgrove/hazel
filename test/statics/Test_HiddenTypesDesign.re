@@ -397,6 +397,21 @@ f@<Int>(42)|},
         }),
       ),
       row(
+        "the definition of a hidden type must take the promised arguments",
+        {|type S = { type T(a); let x : T(Int) } in
+module M : S = { type T = Int; let x = 1 } in M.x|},
+        Errors([
+          "Int: Type member T has kind Type but its signature requires Type -> Type",
+        ]),
+      ),
+      row(
+        "a hidden type required to stand on its own",
+        {|module M : { type T; let x : T } = { type T(a) = a; let x = 1 } in M.x|},
+        Errors([
+          "a: Type member T has kind Type -> Type but its signature requires Type",
+        ]),
+      ),
+      row(
         "a hidden type with a parameter",
         stack
         ++ "let s : Stack.T(Bool) = Stack.push@<Int>(3, Stack.empty@<Int>) in\n1",
