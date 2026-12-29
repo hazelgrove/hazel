@@ -51,11 +51,6 @@ module Rows = {
     rs
     |> List.map(~f=r => find(r, map).content_start)
     |> List.fold_left(~f=min, ~init=Int.max_value);
-
-  let max_content_end = (rs: list(row), map: t) =>
-    rs
-    |> List.map(~f=r => find(r, map).content_end)
-    |> List.fold_left(~f=max, ~init=0);
 };
 
 module Shards = {
