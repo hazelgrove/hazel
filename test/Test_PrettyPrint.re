@@ -312,6 +312,30 @@ let flat_tests = [
       check(string, "stable formatting", once, format_seg(once));
     },
   ),
+  test_case(
+    "Compound operands before a projection dot are formatted and wrapped",
+    `Quick,
+    () => {
+      check(
+        string,
+        "tuple before dot formatted",
+        "(aaaa = 1 + 2, bbbb = 3).aaaa",
+        format_seg("(aaaa=1+2,bbbb=3).aaaa"),
+      );
+      check(
+        string,
+        "tuple before dot wrapped at narrow width",
+        "(\n  aaaa = 1 + 2,\n  bbbb = 3\n).aaaa",
+        format_seg(~width=20, "(aaaa=1+2,bbbb=3).aaaa"),
+      );
+      check(
+        string,
+        "module before dot formatted",
+        "{\n  let x = 1;\n  let y = 2\n}.x",
+        format_seg("{let x=1;let y=2}.x"),
+      );
+    },
+  ),
   test_format(
     ~name="Simple let",
     ~input="let x = 5 in x + 1",

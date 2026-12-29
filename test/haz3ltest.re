@@ -96,6 +96,7 @@ let suites =
     @ [Test_PrintReadsBack.tests]
     @ Test_ReadBack.tests
     @ Test_ShownReadsBack.tests
+    @ [Test_ModuleDisplay.tests]
     @ Test_Typ.tests
     @ Test_TypForms.tests
     @ Test_Mod.tests

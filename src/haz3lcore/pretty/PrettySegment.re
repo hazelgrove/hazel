@@ -1439,12 +1439,13 @@ and seg_loop =
     | _ => seg_loop(s, [Cat(rule_doc, HardBreak), ...acc_rev], remaining)
     };
 
-  /* Keep a projection on one line. */
+  /* Keep a projection on one line, while formatting compound left operands
+     such as tuples and modules via segment_to_doc. */
   | [p, op, ...rest] when is_infix(op) && Piece.is_dot(op) =>
     let sep = joins_dot(p) ? Space : Empty;
     seg_loop(
       s,
-      [cats([piece_doc(p), sep, piece_doc(op)]), ...acc_rev],
+      [cats([segment_to_doc(s, [p]), sep, piece_doc(op)]), ...acc_rev],
       rest,
     );
 

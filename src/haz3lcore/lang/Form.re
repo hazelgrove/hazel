@@ -572,6 +572,12 @@ let infix_delimiter_prefix_molds: list(Mold.t) = [
   Mold.mk_bin(Precedence.concave_grout, Drv(Typ), []),
   Mold.mk_bin(Precedence.concave_grout, Drv(TPat), []),
 ];
+let concave_hole_molds =
+  infix_delimiter_prefix_molds
+  @ [
+    Mold.mk_bin(Precedence.concave_grout, Mod, []),
+    Mold.mk_bin(Precedence.concave_grout, Sig, []),
+  ];
 let is_infix_delimiter_prefix_mold = (m: Mold.t): bool =>
   List.mem(infix_delimiter_prefix_molds, m, ~equal=Mold.equal);
 
@@ -648,10 +654,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
      grout it stands for. Those are the delimiter-prefix backup molds;
      Piece.is_infix_delimiter_op_prefix also checks the token, so a
      `⧖` tile is not mistaken for a pending delimiter. */
-  | ConcaveHoleMarker => (
-      Token.is_concave_hole_marker,
-      infix_delimiter_prefix_molds,
-    )
+  | ConcaveHoleMarker => (Token.is_concave_hole_marker, concave_hole_molds)
   | LLMHole => (
       Token.is_llm_hole,
       [op(Exp), op(Pat), op(Typ), op(TPat), op(Label), op(MPat)],

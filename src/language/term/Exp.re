@@ -1005,7 +1005,7 @@ let map_constructor_pat_typ = (f: Typ.t => Typ.t, pat: Pat.t): Pat.t =>
  * which also walks expressions nested inside patterns (`Asc`) under the
  * enclosing scope. An item of a module binds over the items after it, but
  * for an evaluated one, whose value is already put into them. */
-let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
+let free_vars = (e: t): list(Var.t) => {
   let found = ref([]);
   let find = (bound, x) =>
     if (!List.exists(bound, ~f=(b: Binding.t) => String.equal(b.name, x))) {
@@ -1018,10 +1018,7 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
     /* A derivation term reads the names that it quotes. */
     | DrvQuote(drv, _) =>
       List.iter(DrvTermBase.Any.quoted_names(drv), ~f=find(bound))
-    | BuiltinFun(x) =>
-      if (include_builtins) {
-        find(bound, x);
-      }
+    | BuiltinFun(_) => ()
     | Fun(p, body, t, _) =>
       Option.iter(~f=go_typ(bound), t);
       go_pat(bound, p);
@@ -1151,77 +1148,6 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
     );
   go([], e);
   List.dedup_and_sort(~compare=String.compare, found^);
-};
-
-let free_vars = e => free_vars_with(~include_builtins=false, e);
-
-/* The items of a module as `let`, `module` and `type` items that read as they
-   mean: a renamed binder shows its label, and so does an evaluated binding
-   whose name a later item, or its own function, uses for something else
-   (including a builtin, which prints as its bare name). A single right-to-left pass keeps the cost linear
-   in the number of items. */
-let module_items_as_written = (items: list(Mod.t)): list(Mod.t) => {
-  /* Only a binding that has run can need a fresh name here. Walking the
-     definitions for each enclosing module would revisit the same terms. */
-  let evaluated = List.exists(items, ~f=Mod.has_run);
-  let (out, _) =
-    List.fold(
-      List.rev(items),
-      ~init=([], String.Set.empty),
-      ~f=((acc, used_after), item: Mod.t) => {
-        let used_here =
-          evaluated
-            ? free_vars_with(~include_builtins=true, fresh(Module([item])))
-            : [];
-        /* A function's own name in it would be the function. */
-        let used_in_or_after = (x, e) =>
-          Set.mem(used_after, x)
-          || is_fun(e)
-          && List.mem(used_here, x, ~equal=String.equal);
-        let item' =
-          switch (item.term) {
-          | ModRenamed(labels, p, e) => {
-              ...item,
-              term: Mod.renamed_as_written(labels, p, e),
-            }
-          | ModVal(x, e) when used_in_or_after(x, e) =>
-            let rec unused = x =>
-              Set.mem(used_after, x)
-              || List.mem(used_here, x, ~equal=String.equal)
-                ? unused(Var.next_name(x)) : x;
-            let x' = unused(Var.next_name(x));
-            {
-              ...item,
-              term:
-                Mod.renamed_as_written([(x', x)], Pat.fresh(Var(x')), e),
-            };
-          | ModVal(_)
-          | ModLet(_)
-          | ModuleMod(_)
-          | ModType(_)
-          | ModExp(_)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => item
-          };
-        let used_after =
-          switch (item.term) {
-          | ModVal(_, _) => used_after
-          | ModLet(_)
-          | ModRenamed(_)
-          | ModuleMod(_)
-          | ModType(_)
-          | ModExp(_)
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) =>
-            List.fold(Mod.bound_names(item), ~init=used_after, ~f=Set.remove)
-          };
-        let used_after = List.fold(used_here, ~init=used_after, ~f=Set.add);
-        ([Mod.module_item_as_written(item'), ...acc], used_after);
-      },
-    );
-  out;
 };
 
 /* Written out by form, as map_term leaves out a constructor's type, a closure's

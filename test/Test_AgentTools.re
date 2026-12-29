@@ -4679,6 +4679,14 @@ let paste_funnel_tests = (
         "insert_let_eval",
       )
     }),
+    test_case("module also needs a binder", `Quick, () =>
+      expect_failure_mentioning(
+        "let x = 1 in x",
+        Insert(Before, "x", "module eval = { let a = 1 }"),
+        ["Note: `eval` is a reserved keyword"],
+        "insert_module_eval",
+      )
+    ),
     /* A reserved word where a binder is due is refused by name, whatever
        brackets, punctuation or comments come before it. */
     test_case("keyword where a binder is due is named", `Quick, () =>
@@ -4688,7 +4696,7 @@ let paste_funnel_tests = (
           ("let [[test]] = 1 in", "test"),
           ("let f = fun (eval, y) -> y in", "eval"),
           ("let {eval = 1 in", "eval"),
-          ("let =debug = 1 in", "debug"),
+          ("module # c # test = {} in", "test"),
           ("let # c # eval = 1 in", "eval"),
         ],
         ~f=((code, word)) =>
@@ -4708,6 +4716,7 @@ let paste_funnel_tests = (
         let same = code => (code, code);
         List.iter(
           [
+            same("module M = test true end in"),
             same("let () = test true end in"),
             same("let (_) = test true end in"),
             same("let ? = test true end in"),
@@ -4723,6 +4732,78 @@ let paste_funnel_tests = (
             apply_and_render("let a = 1 in a", Insert(After, "a", code)),
           )
         );
+      },
+    ),
+    test_case(
+      "missing binder before = or -> does not flag body keywords as reserved binders",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let = if true then 1 else 2 in 3",
+          "fun -> if true then 1 else 2",
+          "type = rec a -> a in 1",
+        ],
+        ~f=code => {
+          check(
+            option(string),
+            "find_reserved_binder: " ++ code,
+            None,
+            CompositionGo.Local.PerformUtils.find_reserved_binder(code),
+          );
+          switch (
+            CompositionGo.Local.PerformUtils.introduce(Zipper.init(), code)
+          ) {
+          | Ok(_) => ()
+          | Error(err) =>
+            Alcotest.failf(
+              "introduce rejected `%s`: %s",
+              code,
+              Action.Failure.show(err),
+            )
+          };
+        },
+      )
+    ),
+    test_case(
+      "reserved binder note survives unrecognized tokens in oversized edits",
+      `Quick,
+      () => {
+        List.iter(
+          [
+            ("let eval = 1 === 2", Some("eval")),
+            ("let x = 1 === 2 in let eval = 3 in x", Some("eval")),
+            ("let x = 1 === 2 in x", None),
+          ],
+          ~f=((code, expected)) =>
+          check(
+            option(string),
+            code,
+            expected,
+            CompositionGo.Local.PerformUtils.find_reserved_binder(code),
+          )
+        );
+        let pad =
+          String.make(CompositionGo.Local.PerformUtils.max_chunk_chars, ' ');
+        let oversized = "let eval = 1 === 2 in " ++ pad ++ "1";
+        switch (
+          CompositionGo.Local.PerformUtils.introduce(
+            ~fast=true,
+            Zipper.init(),
+            oversized,
+          )
+        ) {
+        | Error(Action.Failure.Composition_action_failure(msg)) =>
+          check(
+            bool,
+            "oversized edit names reserved keyword: " ++ msg,
+            true,
+            contains_str(~needle="`eval` is a reserved keyword", msg),
+          )
+        | Ok(_) => Alcotest.fail("expected oversized edit to fail")
+        | Error(err) =>
+          Alcotest.fail("unexpected error: " ++ Action.Failure.show(err))
+        };
       },
     ),
     test_case("insert of `let evalStep = ...` succeeds", `Quick, () => {

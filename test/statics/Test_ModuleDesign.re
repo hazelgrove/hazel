@@ -32,7 +32,7 @@ let without_tags = (text: string): string =>
     ])
   };
 
-let value_of = (exp: Exp.t): string =>
+let value_of = (~quantifiers=false, exp: Exp.t): string =>
   Test_Evaluator_Prelude.(evaluate(elaborate(exp)))
   |> Haz3lcore.ExpToSegment.exp_to_segment(
        ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
@@ -43,6 +43,7 @@ let value_of = (exp: Exp.t): string =>
              CoreSettings.on,
            ),
          show_ascriptions: true,
+         show_implicit_quantifiers: quantifiers,
          fold_fn_bodies: `NoFold,
          project_tables: false,
        },
@@ -3044,7 +3045,8 @@ let gen_members: QCheck.Gen.t(list(member)) = {
 /* The value of a program, and its errors, each as its term and its kind: a
    message shows a signature by its name where it has one. Without [by_term], the
    kinds alone. */
-let value_and_errors = (~by_term=true, program: string): list(string) => {
+let value_and_errors =
+    (~by_term=true, ~quantifiers=false, program: string): list(string) => {
   let exp = read(program);
   let errors =
     Id.Map.fold(
@@ -3062,7 +3064,7 @@ let value_and_errors = (~by_term=true, program: string): list(string) => {
       @ acc
     )
     |> List.sort(~compare=String.compare);
-  [value_of(exp), ...errors];
+  [value_of(~quantifiers, exp), ...errors];
 };
 
 let rec declares_types_once = (members: list(member)): bool =>
@@ -3483,8 +3485,11 @@ let module_lines =
         text
         |> String.substr_replace_all(~pattern="X", ~with_="x")
         |> String.substr_replace_all(~pattern="Y", ~with_="y");
+      /* A module line has to keep the typfun that a let line can
+         infer from the header. Compare their full abstractions. */
       let read = members =>
         value_and_errors(
+          ~quantifiers=true,
           program(
             signature_text(members),
             "",

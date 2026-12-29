@@ -490,8 +490,14 @@ let equal: Equality.equality = {
       || Token.is_var(lexeme)
       || Token.is_llm_hole(lexeme)
     );
+  /* A nullary call and a call with the unit argument both carry
+     an empty tuple. Its flag is the spelling the printer keeps. */
   let same_annotation = (a, b) =>
-    Option.equal(String.equal, hole_token(a), hole_token(b));
+    Option.equal(String.equal, hole_token(a), hole_token(b))
+    && Bool.equal(
+         Id.is_nullary_ap_flag(a.ids),
+         Id.is_nullary_ap_flag(b.ids),
+       );
   let any = (a, b) =>
     Grammar.equal_any_t(same_annotation, form(a), form(b));
   {

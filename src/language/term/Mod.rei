@@ -41,8 +41,7 @@ let bound_names: t => list(string);
 let label: (t, string) => string;
 /* The labels of the members a binding item exports. */
 let labels: t => list(string);
-/* A renamed item as the `let` item it shows as: `let (y=y') = e` for the
-   member `y`, bound as `y'`. */
+/* A single renamed item with its exported names. */
 let renamed_as_written:
   (list((string, string)), Pat.t, TermBase.Exp.t) => term;
 /* Replace the definition carried by an item. */

@@ -1326,10 +1326,10 @@ let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
   | ModuleExp(_) => None
   };
 
-let strip_layer = (recurse, continue, e: Exp.t): Exp.t =>
+let strip_layer = (~keep=_ => false, recurse, continue, e: Exp.t): Exp.t =>
   switch (e.term) {
   /* What is bound to `f` is called `f` on the outermost abstraction only. */
-  | TypFun(tp, body, name) when is_implicit_tpat(tp) =>
+  | TypFun(tp, body, name) when is_implicit_tpat(tp) && !keep(tp) =>
     let body = recurse(body);
     Exp.map_fn_name(written => Option.first_some(written, name), body);
   | TypAp(fn, _) when is_implicit_typap(e) =>
@@ -1386,17 +1386,38 @@ let strip_layer = (recurse, continue, e: Exp.t): Exp.t =>
 
 let rec strip_exp_head = e => strip_layer(strip_exp_head, Fun.id, e);
 
-let rec strip_exp_f = (continue, e) =>
+let rec strip_exp_f = (~keep, continue, e) =>
   strip_layer(
-    Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f),
+    ~keep,
+    Exp.map_term(~f_exp=strip_exp_f(~keep), ~f_typ=strip_typ_f(~keep)),
     continue,
     e,
   )
 /* At the root of a type in a term: its insides are left alone. */
-and strip_typ_f = (_continue, ty: Typ.t): Typ.t => strip_typ(ty);
+and strip_typ_f = (~keep, _continue, ty: Typ.t): Typ.t =>
+  switch (split_implicit_poly(ty)) {
+  | Some((tp, body)) when !keep(tp) => body
+  | _ => ty
+  };
+
+let strip_any = (~keep=_ => false, a: Any.t): Any.t =>
+  Any.map_term(~f_exp=strip_exp_f(~keep), ~f_typ=strip_typ_f(~keep), a);
 
 let strip_exp = (e: Exp.t): Exp.t =>
-  Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, e);
+  strip_any(Exp(e)) |> Any.is_exp |> Option.value_exn;
 
-let strip_any = (a: Any.t): Any.t =>
-  Any.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, a);
+/* Make the choice before taking out any binder. The scope walk
+   reports a binder a declaration would capture, or one exposed
+   outside the let that would quantify its header. */
+let as_written = (~ctx, ~show_ascriptions, ~show_implicit_quantifiers, any) =>
+  if (show_implicit_quantifiers) {
+    WrittenNames.apart(~ctx, ~functions=Exp.get_num_of_functions, any);
+  } else {
+    let needed = ObjectTable.create();
+    let keep = (~exposed, p) =>
+      if ((!exposed || show_ascriptions) && is_implicit_tpat(p)) {
+        ObjectTable.set(needed, p, ());
+      };
+    WrittenNames.apart(~ctx, ~functions=Exp.get_num_of_functions, ~keep, any)
+    |> strip_any(~keep=p => Option.is_some(ObjectTable.find(needed, p)));
+  };

@@ -430,6 +430,13 @@ let expectation_message =
   ) {
   | Some(parts) => string_of_parts(ctx, parts)
   | None =>
+    /* Without a signature to compare to, either arm of a conditional
+       can supply this unexpected module. There is no preferred order.
+       Against a signature, keep the order in which the user supplied
+       its members. Other displays retain their own order too. */
+    let syn =
+      Typ.is_sig(syn) && !Typ.is_module(ctx, ana)
+        ? Typ.in_message_order(syn) : syn;
     let typ = Print.typ_among(ctx, [ana, syn]);
     prn(
       "Expecting type %s but got inconsistent type %s",
@@ -526,7 +533,7 @@ let core_mark_string =
     ++ (fits_at_written_signature(ctx, ~ana, ~syn) ? write_signature : "")
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
-    let tys = Typ.of_source(tys);
+    let tys = List.map(Typ.of_source(tys), ~f=Typ.in_message_order);
     prn(
       "Expecting %s to have consistent types but got types: %s",
       String.lowercase(Cls.elements_noun(cls)),

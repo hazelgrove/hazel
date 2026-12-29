@@ -499,33 +499,8 @@ let names_beside: (Ctx.t, list(t)) => names;
 /* The variable a type is, if it is one. */
 let var_of: t => option(TyVar.t);
 
-/* [x], walked by [map], with each type variable printed as a written
-   name, and no binder in [x] printed as a name it does not bind. A type
-   member of a signature prints as written. Any other binder does unless a
-   variable free in its scope already prints so, or a member of a signature
-   where it is used does; then as TyVar.written_apart names it among all of
-   [x]'s. A variable with no binder in [x] prints as written, so two such
-   renamings of one name print alike: the names in scope where [x] is read
-   are not known, and a number could make one of them. Only where a member
-   has its name does it print apart, as does an outer signature's member. [exp_binder] gives the type binder
-   an expression scopes over all of itself. For printing where no context
-   tells renamings apart; a term with no renaming is returned as is. */
-let written_apart_by:
-  (
-    ~exp_binder: TermBase.Exp.t => option(TPat.t),
-    (
-      ~f_exp:
-        (TermBase.Exp.t => TermBase.Exp.t, TermBase.Exp.t) => TermBase.Exp.t,
-      ~f_typ: (t => t, t) => t,
-      ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t,
-      'a
-    ) =>
-    'a,
-    'a
-  ) =>
-  'a;
-
-/* The type with its type variables printed apart (see written_apart_by). */
+/* The type with binders and their uses named apart for printing.
+   A signature member keeps its name. */
 let written_apart: t => t;
 
 /* Whether [ty] is a loop: a recursive type that reduces only to itself, so
@@ -886,6 +861,9 @@ let match_synswitch: (t, t) => t;
 /* [met], the meet of the two, by the names that both were written by, or by those
    of the one that has any, at each place; the order of the two does not matter. */
 let shared_names: (Ctx.t, ~met: t, t, t) => t;
+/* Put the members of closed signatures in the order used when
+   comparing types from different branches. */
+let in_message_order: t => t;
 /* The first type, by the names it shares with the second, unless it says less. */
 let called_as: (Ctx.t, t, t) => t;
 /* The meet of all, by the names they share. */
@@ -949,7 +927,7 @@ let pretty_print_tvar: TPat.t => string;
 let as_shown: t => t;
 
 /* Essentially recreates web/view/Type.re's view_ty but with string output.
-   Type variables print apart (see written_apart_by). For showing to somebody,
+   Type variables print apart (see written_apart). For showing to somebody,
    as a type can be cut in it (cut_to_show). */
 let pretty_print: t => string;
 /* The same for a name given to something: `…` for a type that is long. */

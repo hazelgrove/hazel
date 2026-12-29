@@ -1,0 +1,269 @@
+/* A client of a printed module must see the same exports and values.
+   A check of syntax alone cannot distinguish two meanings of one name.
+   Give the member the very name in the definition we move under it. */
+open Haz3lcore;
+open Language;
+open Test_ShownReadsBack;
+
+type collision =
+  | Value
+  | Constructor
+  | Type;
+
+type draw = {
+  program: string,
+  /* A ground observation. Type checking it also distinguishes e.g.
+     an identity on Int from a polymorphic one. */
+  use: string,
+  collision,
+  quantifiers: bool,
+};
+
+let draws = {
+  open QCheck.Gen;
+  let* n = map(Int.to_string, int_range(2, 9));
+  let* x = oneof_list(["f", "g", "z", "id", "x'"]);
+  let* name = oneof_list(["T", "M", "R", "T1"]);
+  let* a = oneof_list(["a", "t", "z", "t1"]);
+  let* other = bool;
+  let* quantifiers = bool;
+  /* A template repeats a name at the two sites that are to collide.
+     The client exercises each name in the namespace where it belongs. */
+  let+ (collision, program, use) =
+    oneof_list([
+      (
+        Value,
+        "let $x = fun (i:Int) -> string_of_int(i) in { let string_of_int = $n; let $x = $x }",
+        "(Q.string_of_int, Q.$x(1))",
+      ),
+      other
+        ? (
+          Value,
+          "let f = fun (s:String) -> string_length(s) in { let string_length = ($x=f) }",
+          "Q.string_length.$x(\"abc\")",
+        )
+        : (
+          Value,
+          "let f = fun (s:String) -> string_length(s) in { let string_length = f }",
+          "Q.string_length(\"abc\")",
+        ),
+      (
+        Value,
+        "let y = $n in let f = fun (i:Int) -> i+y in { let y = 1; let $x = f }",
+        "(Q.y, Q.$x(1))",
+      ),
+      (
+        Value,
+        "module $M = fun (i:Int) -> if i <= 0 then $n else $M(i-1) in $M",
+        "Q(2)",
+      ),
+      (
+        Constructor,
+        "let f = fun (i:Int) -> None in { module None = { let x = $n }; let $x = f }",
+        "(Q.None.x, Q.$x(1))",
+      ),
+      (
+        Constructor,
+        "let f = fun (i:Int) -> Some"
+        ++ (other ? "@<Int>" : "")
+        ++ "(i) in { module Some = $n; let $x = f }",
+        "(Q.Some, Q.$x(1))",
+      ),
+      (
+        Constructor,
+        "type S = + $M in let f = fun (i:Int) -> $M in { module $M = $n; let $x = f }",
+        "(Q.$M, Q.$x(1))",
+      ),
+      (
+        Type,
+        "let g = fun (v:$a) -> v in { type $a = Int; let $x = g }",
+        "Q.$x@<Bool>(true)",
+      ),
+      (
+        Type,
+        "let f : $a -> { let $x : $a; type $a = Int } = fun (v:$a) -> { let $x = v; type $a = Int } in f",
+        "Q@<Bool>(true).$x",
+      ),
+      (
+        Type,
+        "type R = { module $M : R; type T = [$M.T] } in fun (v : R..T) -> v",
+        "Q([])",
+      ),
+      (
+        Type,
+        "type F = abs a -> { type $M = Bool; let $x : a } in fun (m : rec $M -> F($M)) -> m.$x.$x",
+        "type F = abs a -> { type $M = Bool; let $x : a } in type S = rec $M -> F($M) in let q : S -> S = Q in $n",
+      ),
+      (
+        Type,
+        "fun (m : { module $M : { type T = Int }; module N : { type $M = Bool; let v : $M.T; let w : $M } }) -> m",
+        "let m = Q({ module $M = { type T = Int }; module N = { type $M = Bool; let v = $n; let w = true } }) in (m.N.v, m.N.w)",
+      ),
+      (
+        Type,
+        "type F=abs a->{module $M:{type T=Bool}; let $x:a} in fun (m:{module $M : {type T = Int}; module N:F($M.T); let check:$M.T -> Int}) -> m.check(m.N.$x)",
+        "Q({module $M={type T=Int}; module N={module $M={type T=Bool};let $x=$n};let check=fun (v:Int) -> v+1})",
+      ),
+      (
+        Type,
+        "fun (m : { module $M : poly a -> Int -> { type T = a }; module N : { type $M = Bool; let v : $M@<$M>($n).T } }) -> m",
+        "let m = Q({ module $M = typfun a -> fun (_:Int) -> { type T = a }; module N = { type $M = Bool; let v = true } }) in m.N.v",
+      ),
+    ]);
+  let fill = text =>
+    List.fold(
+      [("$n", n), ("$x", x), ("$M", name), ("$a", a)],
+      ~init=text,
+      ~f=(text, (pattern, with_)) =>
+      String.substr_replace_all(text, ~pattern, ~with_)
+    );
+  {
+    program: fill(program),
+    use: fill(use),
+    collision,
+    quantifiers,
+  };
+};
+
+let checked = source => {
+  let written = AtOnce.exp(source);
+  let (info, elab) = StandaloneProgram.statics_and_elab(written);
+  switch (ErrorPrint.all(info)) {
+  | [] => (written, info, elab)
+  | errors =>
+    QCheck.Test.fail_reportf(
+      "Errors reading\n%s\n%s",
+      source,
+      String.concat(~sep="\n", errors),
+    )
+  };
+};
+let observe = (use, text) => {
+  let (_, info, e) = checked(client(use, text));
+  switch (at(Finished, (info, e))) {
+  | None => QCheck.Test.fail_reportf("The client did not finish on\n%s", text)
+  | Some(answer) => ReadBack.shown_text(shown_with(), answer)
+  };
+};
+
+let law = {
+  let values = QuickAndSlow.aim(~minimum=1, "value collisions");
+  let types = QuickAndSlow.aim(~minimum=1, "type collisions");
+  let constructors = QuickAndSlow.aim(~minimum=1, "constructor collisions");
+  let stepped = QuickAndSlow.aim(~minimum=1, "steps");
+  let sampled = QuickAndSlow.aim(~minimum=1, "samples");
+  let holds = ({ program, use, collision, quantifiers }) => {
+    QuickAndSlow.reach(
+      switch (collision) {
+      | Value => values
+      | Type => types
+      | Constructor => constructors
+      },
+    );
+    let (written, info, elab) = checked(program);
+    let expected = observe(use, program);
+    let display = shown_with(~casts=true, ~quantifiers, ());
+    let visit = e => {
+      ignore(ReadBack.reads_back(display, e));
+      ignore(ReadBack.hides_only_what_is_switched_off(display, e));
+      let text = ReadBack.shown_text(display, e);
+      let got = observe(use, text);
+      if (!String.equal(expected, got)) {
+        QCheck.Test.fail_reportf(
+          "Expected %s, got %s in\n%s",
+          expected,
+          got,
+          client(use, text),
+        );
+      };
+    };
+    let probe = (s: Sample.t) => {
+      QuickAndSlow.reach(sampled);
+      let shown = ReadBack.shown_program(display, s.value);
+      let closed = Substitution.in_exp(Environment.empty, s.value);
+      if (!Printed.equal.exp(shown, ReadBack.shown_program(display, closed))) {
+        QCheck.Test.fail_reportf(
+          "A probe lost a binding in\n%s",
+          ReadBack.shown_text(display, s.value),
+        );
+      };
+      ignore(ReadBack.reads_back(display, s.value));
+      let settings = {
+        ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
+        show_unknown_as_hole: false,
+        show_implicit_quantifiers: false,
+      };
+      /* A fold is part of the presentation. As for shown_text, take
+         it off before applying the display a second time. */
+      ignore(
+        ReadBack.reads_back(
+          ~print=
+            (_, e) =>
+              ProbeText.format_value(
+                ~max_length=20000,
+                ReadBack.without_projectors(e),
+              ),
+          settings,
+          DHExp.strip_ascriptions(s.value),
+        ),
+      );
+    };
+    visit(elab);
+    let rec steps = (left, e) => {
+      if (left == 0) {
+        QCheck.Test.fail_report("The stepper did not finish");
+      };
+      visit(e);
+      let next = after_steps(1, e);
+      if (!phys_equal(next, e)) {
+        QuickAndSlow.reach(stepped);
+        steps(left - 1, next);
+      };
+    };
+    steps(100, Substitution.in_exp(Builtins.env_init, elab));
+    let eval_info =
+      Test_Evaluator_Prelude.eval_info_with_probes(
+        {
+          all: true,
+          own: [],
+        },
+        written,
+        info,
+      );
+    switch (
+      Evaluator.evaluate_and_limit(
+        ~step_limit=20000,
+        ~env=Builtins.env_init,
+        ~eval_info,
+        elab,
+      )
+    ) {
+    | LimitedCompleted((result, state)) =>
+      visit(result);
+      EvaluatorState.get_probes(state)
+      |> Util.Id.Map.data
+      |> List.concat
+      |> List.iter(~f=probe);
+    | StepLimitExceeded =>
+      QCheck.Test.fail_report("The evaluator did not finish")
+    };
+    true;
+  };
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=60,
+    ~parts=12,
+    ~aims=[values, types, constructors, stepped, sampled],
+    "Every step, result and probe reads back with the same bindings",
+    QCheck.make(
+      ~print=
+        ({ program, use, quantifiers, _ }) =>
+          client(use, program)
+          ++ "\nquantifiers "
+          ++ Bool.to_string(quantifiers),
+      draws,
+    ),
+    holds,
+  );
+};
+let tests = ("Module display", law);

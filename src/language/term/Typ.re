@@ -113,11 +113,16 @@ let replace_temp = {
 let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
   let seen = ref(Id.Set.empty);
   let replaced = ref(Id.Map.empty);
+  /* Most recent id assigned to each duplicated original id in this pre-order
+     walk, so incomplete shard masks (including masks carried on a variant
+     payload for its enclosing application tile) follow their copy. */
+  let latest = ref(Id.Map.empty);
   let distinct = id => {
     let distinct =
       if (Id.Set.mem(seen^, id)) {
         let fresh = Id.is_implicit(id) ? Id.mk_implicit() : Id.mk();
         replaced := Id.Map.set(replaced^, ~key=fresh, ~data=id);
+        latest := Id.Map.set(latest^, ~key=id, ~data=fresh);
         fresh;
       } else {
         id;
@@ -125,12 +130,46 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     seen := Id.Set.add(seen^, distinct);
     distinct;
   };
+  let remap_incomplete =
+      (incomplete: IdTagged.IdTag.incomplete_tiles)
+      : IdTagged.IdTag.incomplete_tiles =>
+    switch (incomplete) {
+    | [] => []
+    | _ =>
+      List.map(
+        incomplete,
+        ~f=((id, mask: IdTagged.IdTag.incomplete_mask)) => {
+          let id' = Option.value(Id.Map.find(latest^, id), ~default=id);
+          let mask' =
+            switch (mask.prefixes) {
+            | [] => mask
+            | prefixes => {
+                ...mask,
+                prefixes:
+                  List.map(prefixes, ~f=(p: IdTagged.IdTag.shard_prefix) =>
+                    {
+                      ...p,
+                      token_id: distinct(p.token_id),
+                      debris: Option.map(p.debris, ~f=distinct),
+                    }
+                  ),
+              }
+            };
+          (id', mask');
+        },
+      )
+    };
   let made_distinct: 'a. IdTagged.t('a) => IdTagged.t('a) = node => {
-    ...node,
-    annotation: {
-      ...node.annotation,
-      ids: List.map(~f=distinct, node.annotation.ids),
-    },
+    let ids = List.map(~f=distinct, node.annotation.ids);
+    let incomplete = remap_incomplete(node.annotation.incomplete);
+    {
+      ...node,
+      annotation: {
+        ...node.annotation,
+        ids,
+        incomplete,
+      },
+    };
   };
   let f
       :
@@ -177,16 +216,33 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     };
   };
   let f_eq = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
-    ...tag,
-    ids:
+    let ids =
       switch (products^) {
       | [(given, distinct_ids), ..._]
           when List.equal(Id.equal, tag.ids, given) => distinct_ids
       | [_, ..._]
       | [] => List.map(~f=distinct, tag.ids)
-      },
+      };
+    {
+      ...tag,
+      ids,
+      incomplete: remap_incomplete(tag.incomplete),
+    };
   };
-  let ty = map_term(~f_typ, ~f_tpat=f, ~f_label=f, ~f_eq, ty);
+  let ty =
+    map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ,
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_mod=f,
+      ~f_sig=f,
+      ~f_mpat=f,
+      ~f_label=f,
+      ~f_eq,
+      ty,
+    );
   (ty, replaced^);
 };
 
@@ -3109,7 +3165,10 @@ let show_vars_in_displayed =
       /* Members are told apart by the ids of their names, and what a mention
          of one is made of has no ids. */
       |> members_as_vars
-      |> map_term(~f_typ=f, ~f_label=f)
+      |> map_term(
+           ~f_typ=(go, t) => f(go, WrittenNames.projection(t)),
+           ~f_label=f,
+         )
       |> uniquify_ids;
     /* A repeated binder's site is that of the binder it repeats. */
     let site = id => {
@@ -3147,418 +3206,7 @@ let var_of = (ty: t): option(TyVar.t) =>
   | Sig(_) => None
   };
 
-/* [f_typ], for a walk with these hooks, kept from a sum's constructors:
-   map_term walks each as a type variable of its name
-   (TermBase.Typ.map_term), which it is not. Their arguments are walked. */
-let rec past_ctrs =
-        (
-          ~f_exp:
-             (TermBase.Exp.t => TermBase.Exp.t, TermBase.Exp.t) =>
-             TermBase.Exp.t,
-          ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t,
-          f_typ: (t => t, t) => t,
-          continue: t => t,
-          ty: t,
-        )
-        : t =>
-  f_typ(
-    ty => {
-      let (term, rewrap) = unwrap(ty);
-      switch (term) {
-      | Sum(sm) =>
-        let walk = arg =>
-          map_term(
-            ~f_exp,
-            ~f_typ=past_ctrs(~f_exp, ~f_tpat, f_typ),
-            ~f_tpat,
-            arg,
-          );
-        Sum(ConstructorMap.map_preserving(walk, sm)) |> rewrap;
-      | Var(_)
-      | TypeMember(_)
-      | Unknown(_)
-      | Atom(_)
-      | DrvQuoteTy(_)
-      | Deferral
-      | Label(_)
-      | Rec(_)
-      | Poly(_)
-      | TypAbs(_)
-      | TypParamAp(_)
-      | TypTuple(_)
-      | Parens(_)
-      | Projector(_)
-      | List(_)
-      | Path(_)
-      | ProdProjection(_)
-      | ProdExtension(_)
-      | Arrow(_)
-      | Prod(_)
-      | Sig(_) => continue(ty)
-      };
-    },
-    ty,
-  );
-
-/* Whether a variable is used or bound in [ty], or may be: not looked at where it
-   holds other terms. */
-let names_vars: t => bool =
-  somewhere(ty =>
-    TermBase.holds_other_terms(ty)
-    || (
-      switch (term_of(ty)) {
-      | Var(_)
-      | Rec(_)
-      | Poly(_)
-      | TypAbs(_) => true
-      /* No other form uses or binds one itself. */
-      | _ => false
-      }
-    )
-  );
-
-let written_apart_by =
-    (
-      ~exp_binder: TermBase.Exp.t => option(TPat.t),
-      map:
-        (
-          ~f_exp:
-            (TermBase.Exp.t => TermBase.Exp.t, TermBase.Exp.t) =>
-            TermBase.Exp.t,
-          ~f_typ: (t => t, t) => t,
-          ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t,
-          'a
-        ) =>
-        'a,
-      x: 'a,
-    )
-    : 'a => {
-  let x =
-    map(
-      ~f_exp=(continue, exp) => continue(exp),
-      ~f_typ=(_, ty) => members_as_vars(ty),
-      ~f_tpat=(continue, tp) => continue(tp),
-      x,
-    );
-  /* A type with no variable prints as it is, wherever it is. */
-  let if_vars = (walk, continue, ty) =>
-    names_vars(ty) ? walk(continue, ty) : ty;
-  /* Every type variable in a node, each use and each binder, as [map]
-     walks a node of its sort. */
-  let vars_by = (map, node) => {
-    let vars = ref([]);
-    let note = x => vars := [x, ...vars^];
-    let f_tpat = (continue, tp) => {
-      Option.iter(TPat.tyvar_of_utpat(tp), ~f=note);
-      continue(tp);
-    };
-    let _ =
-      map(
-        ~f_typ=
-          past_ctrs(
-            ~f_exp=(continue, exp) => continue(exp),
-            ~f_tpat,
-            if_vars((continue, ty) => {
-              Option.iter(var_of(ty), ~f=note);
-              continue(ty);
-            }),
-          ),
-        ~f_tpat,
-        node,
-      );
-    vars^;
-  };
-  let all =
-    vars_by(
-      (~f_typ, ~f_tpat, x) =>
-        map(~f_exp=(continue, e) => continue(e), ~f_typ, ~f_tpat, x),
-      x,
-    );
-  let flatten_tpat = (tp: TPat.t): list(TPat.t) =>
-    switch (TPat.unwrap_parens(tp).term) {
-    | Param(head, params) => [head, ...params]
-    | Var(_)
-    | Tuple(_)
-    | Parens(_)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_) => TPat.binders_of(tp)
-    };
-  /* The type members a signature declares, as they are where it is used:
-     their parameters are not among them. */
-  let member_heads = (ty: t): list(TyVar.t) =>
-    switch (term_of(ty)) {
-    | Sig(s) =>
-      Sig.items(s)
-      |> List.filter_map(~f=(item: Sig.t) =>
-           switch (item.term) {
-           | SigType(tp, _) =>
-             TPat.alias_head(tp) |> Option.map(~f=((x, _, _)) => x)
-           | SigLet(_)
-           | SigModule(_)
-           | SigHole(_)
-           | Invalid(_)
-           | EmptyHole
-           | MultiHole(_) => None
-           }
-         )
-    /* Only a signature declares members. */
-    | _ => []
-    };
-  /* The type binders a type scopes over all of itself. */
-  let typ_binders = (ty: t): list(TPat.t) =>
-    switch (term_of(ty)) {
-    | Rec(tp, _)
-    | Poly(tp, _)
-    | TypAbs(tp, _) => flatten_tpat(tp)
-    | Sig(s) =>
-      List.concat_map(Sig.items(s), ~f=(item: Sig.t) =>
-        switch (item.term) {
-        | SigType(tp, _) => flatten_tpat(tp)
-        | SigLet(_)
-        | SigModule(_)
-        | SigHole(_)
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_) => []
-        }
-      )
-    | Var(_)
-    | TypeMember(_)
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Deferral
-    | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | List(_)
-    | Path(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Arrow(_)
-    | Sum(_)
-    | Prod(_) => []
-    };
-  /* In an open signature the binder keeps its spelling but a mention
-     can already be resolved to its declaration site. They must agree
-     both when looking for free variables and when printing a use. */
-  let member_sites = (ty: t) =>
-    switch (ty.term) {
-    | Sig(Open(items)) => List.filter_map(Sig.declarations(items), ~f=snd)
-    | _ => []
-    };
-  /* The type variables free in a node: those no binder in the node binds
-     where they are used, as [map] walks a node of its sort. */
-  let free_by = (map, node) => {
-    let free = ref([]);
-    let bound = ref([]);
-    let under = (~members=[], binders: list(TPat.t), walk) => {
-      let outside = bound^;
-      bound :=
-        List.concat_map(binders, ~f=flatten_tpat)
-        |> List.filter_map(~f=TPat.tyvar_of_utpat)
-        |> (xs => xs @ members @ bound^);
-      let walked = walk();
-      bound := outside;
-      walked;
-    };
-    let f_exp = (continue, exp) =>
-      under(Option.to_list(exp_binder(exp)), () => continue(exp));
-    let _ =
-      map(
-        ~f_exp,
-        ~f_typ=
-          past_ctrs(
-            ~f_exp,
-            ~f_tpat=(continue, tp) => continue(tp),
-            if_vars((continue, ty) => {
-              Option.iter(var_of(ty), ~f=y =>
-                if (!List.mem(bound^, y, ~equal=TyVar.equal)) {
-                  free := [y, ...free^];
-                }
-              );
-              let members = List.map(member_sites(ty), ~f=snd);
-              under(~members, typ_binders(ty), () => continue(ty));
-            }),
-          ),
-        node,
-      );
-    free^;
-  };
-  List.for_all(all, ~f=x => Option.is_some(TyVar.as_written(x)))
-    ? x
-    : {
-      let apart = TyVar.written_apart(all);
-      /* The names of the binders whose scope the walk is in. A
-         variable no binder in [x] binds prints as written: the names in
-         scope where [x] is read are not known here, and a number could
-         make it one of them. */
-      let scoped = ref([]);
-      let same = (x, (y, sites, _)) =>
-        TyVar.equal(x, y) || List.mem(sites, x, ~equal=TyVar.equal);
-      let printed = x =>
-        List.find(scoped^, ~f=same(x))
-        |> Option.value_map(~default=TyVar.written(x), ~f=((_, _, name)) =>
-             name
-           );
-      let free_of_typ =
-        free_by((~f_exp, ~f_typ, ty) => map_term(~f_exp, ~f_typ, ty));
-      let free_of_exp =
-        free_by((~f_exp, ~f_typ, exp) =>
-          TermBase.Exp.map_term(~f_exp, ~f_typ, exp)
-        );
-      let written_alike = (x, y) =>
-        String.equal(TyVar.written(x), TyVar.written(y))
-        && !TyVar.equal(x, y);
-      /* The variables used in a signature that has a member written the
-         same. */
-      let behind_member = {
-        let vars = List.dedup_and_sort(all, ~compare=TyVar.compare);
-        let found = ref([]);
-        let f_exp = (continue, exp) => continue(exp);
-        let _ =
-          map(
-            ~f_exp,
-            ~f_typ=
-              past_ctrs(
-                ~f_exp,
-                ~f_tpat=(continue, tp) => continue(tp),
-                if_vars((continue, ty) => {
-                  let members =
-                    List.filter(member_heads(ty), ~f=x =>
-                      List.exists(vars, ~f=written_alike(x))
-                    );
-                  if (!List.is_empty(members)) {
-                    found :=
-                      List.filter(free_of_typ(ty), ~f=x =>
-                        List.exists(members, ~f=written_alike(x))
-                      )
-                      @ found^;
-                  };
-                  continue(ty);
-                }),
-              ),
-            ~f_tpat=(continue, tp) => continue(tp),
-            x,
-          );
-        found^;
-      };
-      /* Walks a node where [binders] bind, [free] giving the variables
-         free in it. A member of a signature, one of [members], prints as
-         written: it is known by that name. Any other binder does too, unless
-         it would capture a variable free in the node, which prints so already,
-         or a member would capture one of its own, or a distinct sibling binder
-         in [binders] shares its written name; then as apart. */
-      let within =
-          (~members=[], ~sites=[], binders: list(TPat.t), free, walk) => {
-        let outside = scoped^;
-        let bound_here =
-          List.filter_map(
-            List.concat_map(binders, ~f=flatten_tpat),
-            ~f=TPat.tyvar_of_utpat,
-          );
-        let taken = ref([]);
-        List.iter(
-          bound_here,
-          ~f=x => {
-            let written = TyVar.written(x);
-            let mem = List.mem(_, x, ~equal=TyVar.equal);
-            let clashes_sibling = () =>
-              Option.is_none(TyVar.as_written(x))
-              && List.exists(bound_here, ~f=y =>
-                   !TyVar.equal(x, y)
-                   && String.equal(TyVar.written(y), written)
-                 )
-              || List.exists(taken^, ~f=((y, name)) =>
-                   !TyVar.equal(x, y) && String.equal(name, written)
-                 );
-            let to_part = () =>
-              mem(behind_member)
-              || clashes_sibling()
-              || List.exists(Lazy.force(free), ~f=y =>
-                   String.equal(printed(y), written)
-                 );
-            let name = !mem(members) && to_part() ? apart(x) : written;
-            taken := [(x, name), ...taken^];
-            /* A module and a type may share a spelling. Both sites are
-               bound here and both must keep that spelling in the result. */
-            let here =
-              mem(members)
-                ? List.filter_map(sites, ~f=((label, site)) =>
-                    Option.some_if(String.equal(label, written), site)
-                  )
-                : [];
-            scoped := [(x, here, name), ...scoped^];
-          },
-        );
-        let walked = walk();
-        scoped := outside;
-        walked;
-      };
-      /* A use of [x] prints as its binder does, unless a member of a
-         signature around it has that name: the use is then named apart
-         from it, by a name nothing has, as a member keeps its own. */
-      let used = x => {
-        let name = printed(x);
-        switch (
-          List.find(scoped^, ~f=((_, _, name')) =>
-            String.equal(name, name')
-          )
-        ) {
-        | Some(binding) when !same(x, binding) => apart(x)
-        | Some(_)
-        | None => name
-        };
-      };
-      let f_exp = (continue, exp) =>
-        switch (exp_binder(exp)) {
-        | Some(tp) =>
-          within([tp], lazy(free_of_exp(exp)), () => continue(exp))
-        | None => continue(exp)
-        };
-      let f_tpat = (continue, tp) =>
-        continue(
-          Option.value_map(TPat.tyvar_of_utpat(tp), ~default=tp, ~f=x =>
-            TPat.rename(TyVar.of_written(printed(x)), tp)
-          ),
-        );
-      map(
-        ~f_exp,
-        ~f_typ=
-          past_ctrs(
-            ~f_exp,
-            ~f_tpat,
-            if_vars((continue, ty) =>
-              switch (var_of(ty)) {
-              | Some(x) =>
-                let (_, rewrap) = Annotated.unwrap(ty);
-                continue((Var(TyVar.of_written(used(x))): term) |> rewrap);
-              | None =>
-                within(
-                  ~members=member_heads(ty),
-                  ~sites=member_sites(ty),
-                  typ_binders(ty),
-                  lazy(free_of_typ(ty)),
-                  () =>
-                  continue(ty)
-                )
-              }
-            ),
-          ),
-        ~f_tpat,
-        x,
-      );
-    };
-};
-
-let written_apart =
-  written_apart_by(
-    ~exp_binder=_ => None,
-    (~f_exp, ~f_typ, ~f_tpat, ty) => map_term(~f_exp, ~f_typ, ~f_tpat, ty),
-  );
+let written_apart = WrittenNames.typ;
 
 /* Beta-reduce the type-level application `fn(arg)` when `fn` is a type
    function (looking through parens and projectors, so a folded callee
@@ -10381,6 +10029,79 @@ let written_size: t => float = {
 let written_binders = (tp: TPat.t): list(string) =>
   List.map(TPat.tyvars_of(tp), ~f=TyVar.written);
 
+/* There is no first branch in a common type or in a comparison.
+   Show the declarations other items use first, and peers by name.
+   A sibling can occur under another signature or in a call. Only
+   references bound by this signature constrain its order. */
+let item_root = item => Option.map(Sig.member_of_item(item), ~f=Sig.key);
+let ordered_signature = s => {
+  module Table = Stdlib.Hashtbl;
+  let uses = Table.create(8);
+  let items = ClosedSig.items(s);
+  List.iter(items, ~f=item =>
+    Option.iter(Sig.typ_of_item(item), ~f=ty =>
+      if (has_member_ref(ty)) {
+        ignore(
+          map_member_refs(
+            ty,
+            ~f=(r, t) => {
+              Table.add(uses, r.root, item_root(item));
+              t;
+            },
+          ),
+        );
+      }
+    )
+  );
+  /* The length of the longest chain using a member. Count each
+     once, stopping also on a cycle in a malformed signature. */
+  let ranks = Table.create(8);
+  let rec rank = key =>
+    switch (Table.find_opt(ranks, key)) {
+    | Some(n) => n
+    | None =>
+      Table.add(ranks, key, 0);
+      let n =
+        List.fold(Table.find_all(uses, key), ~init=0, ~f=(n, user) =>
+          Option.value_map(user, ~default=n, ~f=x => max(n, 1 + rank(x)))
+        );
+      Table.replace(ranks, key, n);
+      n;
+    };
+  let key = item =>
+    switch (item_root(item)) {
+    /* Names are the visible key. Resolve a tie in keyword order
+       (let or module before type). Leave incomplete items last. */
+    | Some(ValueRoot(x) as root) => (- rank(root), x, 0)
+    | Some(TypeRoot(x) as root) => (- rank(root), x, 1)
+    | None => (1, "", 0)
+    };
+  ClosedSig.stable_sort(s, ~compare=(a, b) =>
+    Poly.compare(key(a), key(b))
+  );
+};
+
+/* Also for a comparison that failed before the two types could
+   meet. Written (open) signatures still use their source order. */
+let contains_signature = somewhere(is_sig);
+let in_message_order = ty =>
+  !contains_signature(ty)
+    ? ty
+    : map_term(
+        ~f_typ=
+          TypWalk.once((go, t) => {
+            let t: t = go(t);
+            switch (term_of(t)) {
+            | Sig(Closed(s)) => {
+                ...t,
+                term: Sig(Closed(ordered_signature(s))),
+              }
+            | _ => t
+            };
+          }),
+        ty,
+      );
+
 /* [met], the meet of [a] and [b], by the names that both were written by. [args]:
    what the arguments of names have been found to share, as those of a name are
    in its type again, with names of their own. */
@@ -10467,9 +10188,21 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
         | Some((_, None))
         | None => item
         };
+      let common = ClosedSig.map(join, xs);
+      let agree =
+        List.equal(
+          (x, y) =>
+            Option.equal(
+              Grammar.equal_member_root,
+              item_root(x),
+              item_root(y),
+            ),
+          ClosedSig.items(xs),
+          ClosedSig.items(ys),
+        );
       {
         ...a,
-        term: Sig(Closed(ClosedSig.map(join, xs))),
+        term: Sig(Closed(agree ? common : ordered_signature(common))),
       };
     /* In any other form by order; shared_names_with finds what does not fit. */
     | _ =>

@@ -884,6 +884,9 @@ module Written = {
         "A",
         "x.a",
         "x.`a b`",
+        "of_ctx L(x) end",
+        "of_alfa_exp R(1).snd end",
+        "of_alfa_pat L(x) end",
       |]
     };
 
@@ -1207,17 +1210,42 @@ let without_parens = (seg: Segment.t, e: Language.Exp.t): Language.Exp.t => {
   );
 };
 
-/* An entry of a sum with a space before its argument, `A (Int)`. The term does
-   not say that the space was there, so an exact print lacks it. */
+/* An entry of a sum with a space before its argument, `A (Int)`.
+   MakeTerm.parse_sum_term collapses `TypParamAp(Var(A), Int)` into
+   `Variant(A, ann, Some(Int))`, which has no slot for secondary between the
+   constructor name and its `(`. Outside a sum (`F (Int)`), `TypParamAp` keeps
+   that secondary and must still round-trip exactly. */
 let rec has_spaced_entry = (seg: Segment.t): bool => {
+  let is_sum_plus = (p: Piece.t) =>
+    switch (p) {
+    | Tile({ form: Compound(Plus | SumSingle), sort: Typ, _ }) => true
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
+  let is_name_tile = (p: Piece.t) =>
+    switch (p) {
+    | Tile({ children: [], shards: [0], _ } as t) =>
+      let tok = Tile.token(t, 0);
+      Token.is_ctr(tok) || Token.is_var(tok);
+    | Tile(_)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
   let rec has_spaced_argument = (seg: Segment.t) =>
     switch (seg) {
-    | [Secondary(_), Tile({ form: Compound(Ap), sort: Typ, _ }), ..._] =>
-      true
+    | [name, Secondary(_), ...rest] when is_name_tile(name) =>
+      switch (List.drop_while(rest, ~f=Piece.is_secondary)) {
+      | [Tile({ form: Compound(Ap), sort: Typ, _ }), ..._] => true
+      | _ => has_spaced_argument(rest)
+      }
     | [_, ...rest] => has_spaced_argument(rest)
     | [] => false
     };
-  has_spaced_argument(seg)
+  List.exists(seg, ~f=is_sum_plus)
+  && has_spaced_argument(seg)
   || List.exists(seg, ~f=(p: Piece.t) =>
        switch (p) {
        | Tile(t) => List.exists(t.children, ~f=has_spaced_entry)
@@ -1537,6 +1565,25 @@ let nested_signs =
       None,
       broken_piece_promise("1 : (f !!! 1) -> Bool"),
     )
+  );
+
+let spaced_type_ap_not_excused =
+  Alcotest.test_case(
+    "spaced type application outside a sum is not excused and keeps its space",
+    `Quick,
+    () => {
+      let seg = typed("1 : F (Int)");
+      Alcotest.(check(bool))(
+        "not excused as spaced sum entry",
+        false,
+        has_spaced_entry(seg),
+      );
+      Alcotest.(check(option(string)))(
+        "passes all promises without excuses",
+        None,
+        broken_promise(~excusing=false, seg),
+      );
+    },
   );
 
 let printed_programs =
@@ -2194,7 +2241,7 @@ let tests = [
     [stray_operators, ...needed_parentheses @ kept_promises]
     @ [items_on_lines, labels_in_a_signature, ...known_to_fail]
     @ Unfinished.tests
-    @ [nested_signs, ...sign_runs]
+    @ [nested_signs, spaced_type_ap_not_excused, ...sign_runs]
     @ printed_programs
     @ finished_beginnings
     @ unfinished_programs,

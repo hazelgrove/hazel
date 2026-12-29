@@ -173,38 +173,25 @@ let label = (item: t, name: Var.t): Var.t =>
 let labels = (item: t): list(Var.t) =>
   List.map(~f=label(item), bound_names(item));
 
-/* `label=name`, in parentheses, for each renamed binder. */
-let renamed_as_written =
-    (labels: list((Var.t, Var.t)), p: TermBase.Pat.t, e: TermBase.Exp.t)
-    : term =>
+/* The item on its own, e.g. a piece in a hole. In a module
+   WrittenNames also maps the occurrences in the following items. */
+let renamed_as_written = (labels, p, e): term =>
   ModLet(
     Pat.map_term(
       ~f_pat=
-        (cont, p) =>
+        (go, p) =>
           switch (p.term) {
-          | Var(name) =>
-            switch (Util.ListUtil.assoc_opt_by(String.equal, name, labels)) {
-            | Some(label) =>
-              Pat.fresh(
-                Parens(Pat.fresh(Tuple([TupleEntry.labeled(label, p)]))),
-              )
-            | None => p
+          | Var(x) => {
+              ...p,
+              term:
+                Var(
+                  Option.value(
+                    List.Assoc.find(labels, x, ~equal=String.equal),
+                    ~default=x,
+                  ),
+                ),
             }
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_)
-          | Wild
-          | Atom(_)
-          | ListLit(_)
-          | Constructor(_)
-          | Cons(_)
-          | Tuple(_)
-          | LabelLit(_)
-          | Parens(_)
-          | Projector(_)
-          | TypeParams(_)
-          | Ap(_)
-          | Asc(_) => cont(p)
+          | _ => go(p)
           },
       p,
     ),

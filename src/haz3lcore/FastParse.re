@@ -416,7 +416,8 @@ let weave =
              to fresh annotations); the source spells f() — land the POSTFIX
              empty-ap tile (operand-molded unit would read as juxtaposition) */
           let (gap, _) = expect("()");
-          /* A module parameter has a Pat child but an MPat application. */
+          /* A module binder also takes a pattern here. The sort is
+             that of the application, not that of its argument. */
           let sort = Tile.mold(ap_tile).out;
           let ap = Piece.mk_tile((Form.Compound(ApEmpty), sort), []);
           loop([ap, ...List.rev_append(gap_pieces(gap), acc)], rest);
