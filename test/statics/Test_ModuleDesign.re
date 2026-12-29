@@ -308,6 +308,12 @@ let at_signatures = [
       ),
       (
         None,
+        "a tuple pattern takes the signature field from an earlier binding",
+        "{ let x = true; let (x, _) = (2, 3) }",
+        Runs("2"),
+      ),
+      (
+        None,
         "a missing member",
         "{ let z = 1 }",
         Errors([
