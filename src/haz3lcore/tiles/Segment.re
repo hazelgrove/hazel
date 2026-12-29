@@ -1664,7 +1664,7 @@ let member_in = t => Tile.shard_of(member_as_expression(t), 2);
 /* In a module an `in` that no form waits for makes the definition before it an
    expression: `let a = 1 in 2`. Of the pieces before it, the last one first, with
    their forms put together or not: that `in`, and the pieces with the expression.
-   None if a `;` ended the definition, or a form in it is open. */
+   None if a written or implied `;` ended the definition, or a form in it is open. */
 let take_in = (before: t): option((Tile.t, t)) => {
   let rec convert = (id, passed, before) =>
     switch (before) {
@@ -1674,6 +1674,11 @@ let take_in = (before: t): option((Tile.t, t)) => {
         ? List.rev_append(passed, before) : convert(id, passed, before);
     | [p, ...before] => convert(id, [p, ...passed], before)
     | [] => List.rev(passed)
+    };
+  let rec line = (pieces: t) =>
+    switch (pieces) {
+    | [Secondary(_) as p, ...ps] => Piece.is_linebreak(p) || line(ps)
+    | _ => false
     };
   /* `inside` is the form that is passed, from its last delimiter to its first. */
   let rec go = (~inside=None, passed, before) =>
@@ -1692,6 +1697,9 @@ let take_in = (before: t): option((Tile.t, t)) => {
     | ([Tile(t) as p, ...before], None) =>
       let inside = Tile.has_end(Left, t) ? None : Some(t.id);
       go(~inside, [p, ...passed], before);
+    | ([Grout({ shape: Concave, _ }), ...before], None)
+        when line(passed) || line(before) =>
+      None
     | ([(Grout(_) | Secondary(_) | Projector(_)) as p, ...before], _) =>
       go(~inside, [p, ...passed], before)
     | ([], _) => None
