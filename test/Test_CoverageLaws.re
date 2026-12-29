@@ -1218,25 +1218,80 @@ let ill_fitting_arm_never_silences_a_later_arm = ((prefix, scrut, bad, good)) =>
 };
 
 let arb_ill_fitting_case = {
-  let cases = [
-    ("", "(true : Bool)", "1", "_"),
-    ("", "(true : Bool)", "(x : Int)", "true"),
-    ("", "(true, false)", "(x, x)", "_"),
-    ("", "(true, false)", "(x, x)", "(true, false)"),
-    ("type T = + A + B(Bool) in ", "(A : T)", "A(x)", "A"),
-    ("type T = + A + B(Bool) in ", "(A : T)", "A(x)", "_"),
-    ("type T = + A + B(Bool) in ", "(A : T)", "NoSuch(x)", "_"),
-    ("type T = + A + B(Bool) in ", "(A : T)", "B(?)", "B(true)"),
-    ("type T = + A + B(Bool) in ", "(A : T)", "B(1)", "B(true)"),
-    ("", "(?=true, b=false)", "(a=x, b=y)", "_"),
-    ("", "(a=true, b=false)", "(?=x, b=y)", "_"),
-    ("", "(a=true, b=false)", "(c=x, b=y)", "_"),
-  ];
+  let gen = rs => {
+    let b = QCheck.Gen.bool(rs) ? "true" : "false";
+    let n = Int.to_string(QCheck.Gen.int_range(1, 3, rs));
+    switch (QCheck.Gen.int_bound(4, rs)) {
+    | 0 => ("", Printf.sprintf("(%s : Bool)", b), n, b)
+    | 1 => ("", Printf.sprintf("(%s, false)", b), "(x, x)", "_")
+    | 2 => ("", Printf.sprintf("(%s : ?)", n), "NoSuch(x)", "NoSuch(y)")
+    | 3 =>
+      QCheck.Gen.bool(rs)
+        ? ("", Printf.sprintf("(?=%s, b=false)", b), "(a=x, b=y)", "_")
+        : ("", Printf.sprintf("(a=%s, b=false)", b), "(?=x, b=y)", "_")
+    | _ => (
+        "type T = + A + B(Bool) in ",
+        "(A : T)",
+        QCheck.Gen.bool(rs) ? "B(?)" : "B(" ++ n ++ ")",
+        Printf.sprintf("B(%s)", b),
+      )
+    };
+  };
   QCheck.make(
     ~print=
       ((_, scrut, bad, good)) =>
         Printf.sprintf("case %s | %s => 0 | %s => 1 end", scrut, bad, good),
-    QCheck.Gen.oneof_list(cases),
+    gen,
+  );
+};
+
+/* An open sum type (containing `+ ?`) can be filled with more variants, so
+   a trailing wildcard or variable arm is never redundant, while missing a
+   known variant without a wildcard is still inexhaustive. */
+let open_sum_never_makes_wildcard_redundant =
+    ((ty_src, known_arms, add_wild, expect_inexhaustive)) => {
+  let arms = add_wild ? known_arms @ ["y"] : known_arms;
+  let rules =
+    List.mapi(arms, ~f=(i, a) => Printf.sprintf("| %s => %d", a, i))
+    |> String.concat(~sep=" ");
+  let src =
+    Printf.sprintf(
+      "type T = %s in fun (x : T) -> case x %s end",
+      ty_src,
+      rules,
+    );
+  let wild_ok = !add_wild || !last_arm_is_redundant(src);
+  let inex_ok = Bool.equal(has_inexhaustive_mark(src), expect_inexhaustive);
+  wild_ok && inex_ok;
+};
+
+let arb_open_sum_case = {
+  let gen = rs => {
+    let add_wild = QCheck.Gen.bool(rs);
+    switch (QCheck.Gen.int_bound(3, rs)) {
+    | 0 => ("+ ?", [], true, false)
+    | 1 => ("+ A + ?", ["A"], add_wild, false)
+    | 2 =>
+      let cover_b = QCheck.Gen.bool(rs);
+      let arms = cover_b ? ["A", "B(_)"] : ["A"];
+      ("+ A + B(Bool) + ?", arms, add_wild, !add_wild && !cover_b);
+    | _ =>
+      let cover_all = QCheck.Gen.bool(rs);
+      let arms = cover_all ? ["A", "B(true)", "B(false)"] : ["A", "B(true)"];
+      ("+ A + B(Bool) + ?", arms, add_wild, !add_wild && !cover_all);
+    };
+  };
+  QCheck.make(
+    ~print=
+      ((ty_src, arms, add_wild, expect_inex)) =>
+        Printf.sprintf(
+          "type T = %s, arms=[%s], wild=%b, expect_inex=%b",
+          ty_src,
+          String.concat(~sep=" | ", arms),
+          add_wild,
+          expect_inex,
+        ),
+    gen,
   );
 };
 
@@ -1331,14 +1386,21 @@ let tests = {
         let_and_fun_match_single_arm_case,
       ),
       QuickAndSlow.law(
-        ~quick=20,
+        ~quick=30,
         ~count=100,
         "ill_fitting_arm_never_silences_a_later_arm",
         arb_ill_fitting_case,
         ill_fitting_arm_never_silences_a_later_arm,
       ),
       QuickAndSlow.law(
-        ~quick=15,
+        ~quick=25,
+        ~count=100,
+        "open_sum_never_makes_wildcard_redundant",
+        arb_open_sum_case,
+        open_sum_never_makes_wildcard_redundant,
+      ),
+      QuickAndSlow.law(
+        ~quick=25,
         ~count=50,
         "bound_variables_keep_their_cast_under_unknown",
         arb_unknown_cast_case,
