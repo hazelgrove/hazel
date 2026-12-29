@@ -3724,9 +3724,18 @@ let faults_are_errors =
         );
       let sorted = List.sort(~compare=String.compare);
       let found = sorted(found);
-      List.exists([certain, certain @ possible], ~f=expected =>
-        List.equal(String.equal, sorted(expected), found)
-      )
+      /* Each dependent field can take the local or the declared
+         reading independently, including inside a submodule. Check
+         multiplicities, since two fields can report the same mark. */
+      let rec includes = (marks, required) =>
+        switch (marks, required) {
+        | (_, []) => true
+        | ([], _) => false
+        | ([m, ...ms], [r, ...rs]) =>
+          includes(ms, String.equal(m, r) ? rs : required)
+        };
+      includes(found, sorted(certain))
+      && includes(sorted(certain @ possible), found)
       || QCheck.Test.fail_report(
            String.concat(
              ~sep="\n",
