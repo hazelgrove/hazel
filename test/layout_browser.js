@@ -46,6 +46,21 @@ function audit() {
       });
     }
   };
+  // The bar's view is on the stack when building its breadcrumbs.
+  // It has returned by the time the parent takes the bar itself.
+  let fitting;
+  document.addEventListener("DOMContentLoaded", () => {
+    VirtualDom.VNode = class extends VirtualDom.VNode {
+      constructor(...args) {
+        super(...args);
+        const attrs = this.properties.attributes;
+        if (attrs?.class === "breadcrumbs" && (!fitting || !new Error().stack.includes(fitting))) ++layout.outside;
+        if (attrs?.id !== "sample-focus-bar") return;
+        if (fitting && (attrs.class === "hidden" || new Error().stack.includes(fitting))) ++layout.outside;
+        fitting = null;
+      }
+    };
+  });
   function read(el, property, caller) {
     const inPass = measuring !== 0 && measuring === layout.owner;
     if (layout.viewport && property === "bounds" &&
@@ -60,6 +75,11 @@ function audit() {
         Error.captureStackTrace(trace, caller);
         const site = trace.stack.split("\n")[1];
         if (site) {
+          if (fitting) ++layout.duplicate;
+          fitting = site.split(" (")[0] + " (";
+          queueMicrotask(() => {
+            if (fitting) { ++layout.outside; fitting = null; }
+          });
           layout.widthSites.set(site, (layout.widthSites.get(site) || 0) + 1);
           return;
         }
