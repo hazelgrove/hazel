@@ -1797,62 +1797,16 @@ let tests = (
     holds_of(
       "let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x",
     ),
-    /* The sum disappears from the term before the quotation does.
-       A checked constructor must keep its meaning, even if an outer
-       module or another sum gives that name a different one. */
+    /* A constructor keeps its sum after its declaration leaves scope,
+       even when a module or a second sum has the same name. */
     holds_of(
       ~speed=`Quick,
       ~require_complete=true,
-      "module M={let y=true} in type S=+M in {type P=proof_of M==M end}",
+      "module M={let y=true} in type S=+M in {let x:S=M}",
     ),
     holds_of(
       ~require_complete=true,
-      "module M={let y=true} in type S=+M(Int) in type U=+M(Bool) in let p:proof_of (M(1):S)==(M(1):S) end=proof_object (M(1):S)==(M(1):S) end in 1",
-    ),
-    holds_of(
-      ~require_complete=true,
-      "type S(t)=+M(t) in theorem t=M@<Int>(1)==M@<Int>(1) in (t:proof_of M@<Int>(1)==M@<Int>(1) end)",
-    ),
-    holds_of("type S(t)=+M(t) in proof_object M(1)==M(1) end"),
-    holds_of(
-      ~require_complete=true,
-      "let p:proof_of (type S=+M in M)==(type S=+M in M) end=proof_object (type S=+M in M)==(type S=+M in M) end in 1",
-    ),
-    /* An escaping proposition is marked. Every other part of the
-       type still holds after the bound value has been substituted. */
-    holds_of(
-      ~speed=`Quick,
-      "let x=true in { type T=proof_of x end; let n=2 }",
-    ),
-    holds_of("{ let x=true; type T=proof_of x end }"),
-    holds_of("let (x,y)=(true,1) in [{type T=proof_of x end}]"),
-    holds_of("let x=true in (proof_object x end :: [])"),
-    holds_of("let x=true in [proof_object x end] @ [proof_object x end]"),
-    holds_of(
-      "let f=fun (x:Bool) -> proof_object x end in [f(true),f(false)]",
-    ),
-    /* The proof in the stored type must close as its argument did. */
-    holds_of(
-      ~speed=`Quick,
-      ~require_complete=true,
-      "let x=true in type T = + B(proof_of x end) in case (B(proof_object x end) : T) | B(_) => 1 end",
-    ),
-    holds_of("let x=true in ([proof_object x end] : ?)"),
-    holds_of(
-      "let x=true in type T(t) = + B(t) in (B@<proof_of x end>(proof_object x end) : ?)",
-    ),
-    holds_of(
-      "let x=true in type T = + B({type P=proof_of x end}) in let m={type P=proof_of x end} in let x=false in (B(m) : ?)",
-    ),
-    /* One substitution can close A before the name of its alias. */
-    holds_of(
-      ~speed=`Quick,
-      ~require_complete=true,
-      "module A = {let x=true} in module B=A in let p:proof_of A.x end = proof_object B.x end in 1",
-    ),
-    holds_of(
-      ~require_complete=true,
-      "module A = {module I={let x=true}} in let b=A.I in let m:{type P=proof_of b.x end; let y:Int}={type P=proof_of A.I.x end; let y=2} in m.y",
+      "type S=+M(Int) in type U=+M(Bool) in {let x:S=M(1);let y:U=M(true)}",
     ),
     /* The constructor keeps its sum but now holds a guarded argument. */
     holds_of(

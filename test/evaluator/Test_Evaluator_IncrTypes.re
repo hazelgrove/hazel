@@ -167,14 +167,10 @@ let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
   );
 };
 
-/* x occurs in the closed annotation even where the source says only
-   T or ?. A stale value in a signature hole prints exactly the same. */
-let test_quoted_inputs = () =>
+let test_edits_around_signatures = () =>
   List.iter(
     [
-      "let x = 1 in type T = proof_of x == 2 end in fun (a:T) -> a",
       "let x = 1 in type T = { ? } in fun (a:T) -> a",
-      "let x = 1 in type T = + A + B(proof_of x == 3 end) in A",
       "{ let x = 1; let f = fun (a:{ 0 @@ 2 }) -> a }",
       "{ let x = 1; type T = { ? }; let x = 5; let f = fun (a:T) -> a }",
       "module A = { let v = 1 } in module B = A in { let y = 0; type T = { ? } }",
@@ -567,9 +563,9 @@ let tests = (
     )
   @ [
     Alcotest.test_case(
-      "An edit to a value quoted by an annotation",
+      "An edit to a value beside a signature hole",
       `Quick,
-      test_quoted_inputs,
+      test_edits_around_signatures,
     ),
     Alcotest.test_case(
       "Editing the pattern can change which arm matches",

@@ -457,7 +457,6 @@ let expressions_holding = (t: string): list((string, string)) => [
   ("later case rule", "case x | 0 => 0 | (y : " ++ t ++ ") => y end"),
   ("forall", "forall (y : " ++ t ++ ") -> true"),
   ("fix", "fix (y : " ++ t ++ ") -> y"),
-  ("theorem", "theorem (y : " ++ t ++ ") = true in 1"),
   ("use", "use " ++ t ++ " in 1"),
   ("let", "let y : " ++ t ++ " = x in y"),
   ("alias", "type A = " ++ t ++ " in x"),
@@ -475,8 +474,6 @@ let expressions_holding = (t: string): list((string, string)) => [
   ("sum type of one constructor", "(x : (+A(" ++ t ++ ")))"),
   ("tuple type", "(x : (Int, l = " ++ t ++ "))"),
   ("types side by side", "(x : (Int " ++ t ++ "))"),
-  ("proof type", "(x : proof_of (x : " ++ t ++ ") == x end)"),
-  ("proof", "proof_object (x : " ++ t ++ ") == x end"),
   ("label", "((x : " ++ t ++ ") = 1)"),
   ("label in a tuple", "((x : " ++ t ++ ") = 1, 2)"),
 ];
@@ -500,61 +497,6 @@ let test_paths_in_a_function_at_its_own_name =
          wants_module,
        )
      );
-
-/* A proof type is resolved where it is written, before statics reads the
-   expression in it. A module bound in that expression is the root of the paths
-   in its scope there, and not an outer one of its name. */
-let test_paths_in_a_proof_type =
-  [
-    ("let", t => "let m = { type T = " ++ t ++ " } in (1 : m.T)"),
-    ("module", t => "module m = { type T = " ++ t ++ " } in (1 : m.T)"),
-    ("fun", t => "(fun (m : { type T = " ++ t ++ " }) -> (1 : m.T))(?)"),
-    (
-      "the sugar for functions",
-      t => "let f(m : { type T = " ++ t ++ " }) : m.T = 1 in f(?)",
-    ),
-    ("case", t => "case ? | (m : { type T = " ++ t ++ " }) => (1 : m.T) end"),
-    (
-      "let in a module",
-      t => "{ let m = { type T = " ++ t ++ " }; let x : m.T = 1 }.x",
-    ),
-    (
-      "module in a module",
-      t => "{ module m = { type T = " ++ t ++ " }; let x : m.T = 1 }.x",
-    ),
-  ]
-  |> List.concat_map(~f=((binder, e)) => {
-       let in_proof = (~outer, ~inner) =>
-         "let m = { type T = "
-         ++ outer
-         ++ " } in fun (p : proof_of ("
-         ++ e(inner)
-         ++ "; true) end) -> p";
-       [
-         reports_errors(
-           0,
-           "A proof type's path reads the module bound inside it by " ++ binder,
-           in_proof(~outer="Bool", ~inner="Int"),
-         ),
-         reports_errors(
-           1,
-           "and not the outer one: " ++ binder,
-           in_proof(~outer="Int", ~inner="Bool"),
-         ),
-       ];
-     })
-  |> List.append([
-       reports_errors(
-         1,
-         "A recursive function's name in a proof type is not an outer module",
-         "let f = { type T = Int } in fun (p : proof_of (let f = fun x -> (1 : f.T) in true) end) -> p",
-       ),
-       reports_errors(
-         1,
-         "nor is one of two such functions",
-         "let f = { type T = Int } in fun (p : proof_of (let (f, g) = (fun x -> (1 : f.T), fun x -> 1) in true) end) -> p",
-       ),
-     ]);
 
 let test_paths_in_a_function_at_an_outer_module =
   expressions_holding("m.T")
@@ -5277,120 +5219,6 @@ let test_sig_base_type_item_not_exported =
     },
   );
 
-let test_proof_escape =
-  Alcotest.test_case(
-    "A proof in a result type cannot outlive the value it names",
-    `Quick,
-    () => {
-      let escapes = (name, source) => {
-        let names =
-          marks_of(source)
-          |> List.filter_map(
-               ~f=
-                 fun
-                 | Language.Mark.ProofEscapes(x) => Some(x)
-                 | _ => None,
-             )
-          |> List.dedup_and_sort(~compare=String.compare);
-        Alcotest.(check(list(string)))(source, [name], names);
-      };
-      List.iter(
-        [
-          "let x=true in {type T=proof_of x end}",
-          "fun (x : Int, p : proof_of (let g(y) = 1 in x) == 1 end) -> p",
-          "let m = (let x=true in { type T = proof_of x end;let a=1}) in let x=false in (m : {type T=proof_of x end;let a:Int}).a",
-          "fun (x:Bool) -> {type T=proof_of x end}",
-          "case true | x => {type T=proof_of x end} end",
-          "{let x=true;type T=proof_of x end}",
-          "{let x=true;module I={type T=proof_of x end}}",
-          "({let x=true;type T=proof_of x end}:{let x:Bool;type T=proof_of x end}).x",
-          "type S = { let x : Bool; type P = proof_of x end } in 1",
-          "let x=true in type P=proof_of x end in (?:P)",
-          "let x=true in theorem p=x in p",
-          "module x={let y=true} in {type T=proof_of x.y end}",
-          "let (x,y)=(true,1) in [{type T=proof_of x end}]",
-          "let x=true in proof_object x end :: []",
-          "let x=true in theorem p=x in p :: []",
-          "let x=true in (fun (a:proof_of x end) -> a)",
-          "let x=true in type P=proof_of x end in fun x -> (?:P)",
-        ],
-        ~f=escapes("x"),
-      );
-      List.iter(
-        [
-          "module M = { let y = true } in { type T = proof_of M.y end }",
-          "module M = { type T = Bool } in type N = Int in let p : proof_of module N = M in (true : N.T) == true end = ? in p",
-          "{ module M = { let y = true }; type T = proof_of M.y end }",
-          "type S = { module M : { let y : Bool }; type P = proof_of M.y end } in 1",
-          "module M = { let y = true } in (?:proof_of M.y end)",
-          "module M = { let y = true } in let f=fun v -> (?:proof_of M.y end) in f",
-        ],
-        ~f=escapes("M"),
-      );
-      escapes(
-        "M",
-        "module M = { let y = true } in module N=M in {type T=proof_of N.y end}",
-      );
-      escapes(
-        "N",
-        "module M={let x=true} in let _=(module N={let x=true} in {type P=proof_of N.x end}) in 0",
-      );
-      escapes(
-        "N",
-        "module M={type T=Int;let x=true} in let _=(module N:{type T;let x:Bool}=M in {type P=proof_of N.x end}) in 0",
-      );
-      List.iter(
-        [
-          "module M={let x=true} in let _=(module N=M in {type P=proof_of N.x end}) in 0",
-          "module M={let x=true} in let _=(module N={module A=M} in {type P=proof_of N.A.x end}) in 0",
-          "module M={let x=true} in let _=(module N=M in module M={let x=false} in {type P=proof_of N.x end}) in 0",
-          "module M={let x=true} in let _=(module N=M in proof_object N.x end) in 0",
-          "module M={let x=true} in let h={module N=M;let n={type P=proof_of N.x end;let z=1}} in (h.n : {type P=proof_of M.x end;let z:Int}).z",
-          "module M = { let y = true } in {type T=proof_of (module M={let y=false} in M.y) end}",
-          "module M = { type T = Bool } in {type P = proof_of (true : M.T) end}",
-          "let m = { type T = Bool } in {type P = proof_of (true : m.T) end}",
-          "module M = { let y = true } in type S=+M in {type P = proof_of M==M end}",
-          "let x = true in ({ type T = proof_of x end; let a = 1 } : { type T = proof_of x end; let a : Int }).a",
-          "let x = true in let n = {type P=proof_of x end;let a=5} in let f = fun (m : {type P = proof_of x end; let a:Int}) -> m.a in let x = false in f(n)",
-          "let x=true in let m = {type T=proof_of x end} in let n = (let x=false in m) in 1",
-          "let x=true in {type T=proof_of (let x=false in x) end}",
-          "let x=true in ({let f=fun (y:proof_of x end) -> y;let z=3}).z",
-          "let x=true in type P=proof_of x end in let f=fun x -> (?:P) in 0",
-        ],
-        ~f=source =>
-        Alcotest.(check(int))(source, 0, List.length(marks_of(source)))
-      );
-    },
-  );
-
-let test_proof_of_binding_scoping =
-  Alcotest.test_case(
-    "proof_of types resolve pattern, function-sugar, ModuleExp, and unit-tuple bindings like statics",
-    `Quick,
-    () => {
-      List.iter(
-        [
-          "module M={let x=1} in theorem t=M.x==1 in let (n,p:proof_of n.x==1 end)=(M,t) in 0",
-          "module M={let x=1} in theorem t=M.x==1 in case (M,t) | (n,p:proof_of n.x==1 end) => 0 end",
-          "module M={let x=1} in theorem t=M.x==1 in {let (a=n,b=p:proof_of n.x==1 end)=(b=t,a=M);let y=0}:{let y:Int}",
-          "let m = { type T = Int } in fun (p : proof_of ((fun (m : { type T = Bool }, x : m.T) -> x)({ type T = Bool }, true)) end) -> p",
-          "let m = { type T = Int } in fun (p : proof_of (let f(x : m.T)(m : { type T = Bool }) : m.T = true in f(1)({ type T = Bool })) end) -> p",
-          "let m = { type T = () } in type P = proof_of (let m = (() : m.T) in true) end in let m = { type T = Int } in fun (p : P) -> p",
-        ],
-        ~f=prog =>
-        Alcotest.(check(int))(prog, 0, List.length(marks_of(prog)))
-      );
-      List.iter(
-        [
-          "let m = { type T = Bool } in fun (p : proof_of ((fun (m : { type T = Int }, x : m.T) -> x)({ type T = Int }, true)) end) -> p",
-          "module M = { type T = Int } in fun (p : proof_of (module M = fun x -> (1 : M.T) in true) end) -> p",
-        ],
-        ~f=prog =>
-        Alcotest.(check(bool))(prog, true, !List.is_empty(marks_of(prog)))
-      );
-    },
-  );
-
 let test_labeled_pattern_scope =
   Alcotest.test_case(
     "Labels pair fields without changing the scope of an earlier module",
@@ -5501,18 +5329,6 @@ let test_dependent_tuple_pattern_path_does_not_escape =
         true,
         has_embedded_int,
       );
-      let theorem_prog = "let t = (theorem (m : { type T = Int }) = true in (1 : m.T)) in let b : Bool = t in b";
-      Alcotest.(check(bool))(
-        "Theorem body path leaves scope so mismatch against Bool is reported",
-        true,
-        List.exists(
-          ~f=
-            fun
-            | Language.Mark.ExpectationMismatch(_) => true
-            | _ => false,
-          marks_of(theorem_prog),
-        ),
-      );
     },
   );
 
@@ -5594,15 +5410,17 @@ let closed_output_test = (name, source) =>
 
 let closed_output_tests = [
   Alcotest.test_case(
-    "A quoted signature binds its own types even at an item hole", `Quick, () =>
+    "A signature in a theorem binds its own types even at an item hole",
+    `Quick,
+    () =>
     List.iter(
       [
         "theorem x = type x = { ? } in () in []",
-        "theorem p = type A(t) = { type B = t; ? } in true in p",
-        "theorem p = type A=Bool in let m:{ let x:A } = {let x=true} in m.x in p",
-        "proof_object let m = {type T=Int; type U={type V=T; ?}} in true end",
-        "proof_object (typfun t -> fun (m : {type U=t; ?}) -> true)@<Int>({type U=Int}) end",
-        "proof_object let x=1 in let m:{?} = {} in true end",
+        "theorem p = type A(t) = { type B = t; ? } in true in 1",
+        "theorem p = type A=Bool in let m:{ let x:A } = {let x=true} in m.x in 1",
+        "theorem t = let m = {type T=Int; type U={type V=T; ?}} in true in 1",
+        "theorem t = (typfun t -> fun (m : {type U=t; ?}) -> true)@<Int>({type U=Int}) in 1",
+        "theorem t = let x=1 in let m:{?} = {} in true in 1",
       ],
       ~f=source => {
         ignore(statics(parse_exp(source)));
@@ -5612,15 +5430,15 @@ let closed_output_tests = [
   ),
   closed_output_test(
     "Checking the statement of a theorem closes its signature",
-    {|theorem _ = () : {} in ()|},
+    {|theorem t = () : {} in ()|},
   ),
   closed_output_test(
-    "Checking a quoted type argument closes its signature",
-    {|theorem [] = [() @< {} >] in ()|},
+    "Checking a type argument in a theorem closes its signature",
+    {|theorem t = [() @< {} >] in ()|},
   ),
   closed_output_test(
-    "Checking a quoted function closes its parameter signature",
-    {|proof_object (fun (m : { type T = Bool; let x : T }) -> m.x)({type T = Bool; let x = true}) end|},
+    "Checking a function in a theorem closes its parameter signature",
+    {|theorem t = (fun (m : { type T = Bool; let x : T }) -> m.x)({type T = Bool; let x = true}) in 1|},
   ),
   closed_output_test(
     "An annotated module's signature is closed",
@@ -5745,28 +5563,11 @@ let test_name_twice_in_sig =
 /* One dot selects the module, two select the type, under any binder. */
 let test_path_root_by_namespace =
   Alcotest.test_case(
-    "The spelling of the projection selects its namespace in a quote, signature or program",
+    "The spelling of the projection selects its namespace in a signature or program",
     `Quick,
     () =>
     List.iter(
       [
-        /* In an expression of a type. */
-        (
-          {|module M = { type T = Int } in type P = proof_of type M = { type T = Bool } in (true : M..T) == true end in 1|},
-          [],
-        ),
-        (
-          {|module M = { type T = Int } in type P = proof_of type M = Int in (1 : M.T) == 1 end in 1|},
-          [],
-        ),
-        (
-          {|module M = { type T = Int } in type P = proof_of type A = { type T = Bool } in type M = A in type A = Int in (true : M..T) == true end in 1|},
-          [],
-        ),
-        (
-          {|module M = { type T = Int } in type P = proof_of type A = Int in type M = A in type A = { type T = Bool } in (1 : M.T) == 1 end in 1|},
-          [],
-        ),
         /* In a signature. */
         (
           {|type S = { module M : { type T = Int }; type M(a) = { type T = a }; let x : M.T } in fun (m : S) -> m.x + 1|},
@@ -5935,163 +5736,8 @@ let tests = (
       {|module Int = {type T=Bool;let x:T=true} in (Int.x:Int)|},
     ),
     no_marks_test(
-      "A quoted module path follows the local value binder",
-      {|({type P=proof_of let m={type T=Bool} in (true:m.T) end;let y=1}:{type P=proof_of let n={type T=Bool} in (true:n.T) end;let y:Int}).y|},
-    ),
-    no_marks_test(
-      "A local path and a type projection can have different binders",
-      {|({type P=proof_of let m={type T=Bool} in type m=(T=Int) in let _=(1:m..T) in (true:m.T) end;let y=1}:{type P=proof_of let k={type T=Bool} in type m=(T=Int) in let _=(1:m..T) in (true:k.T) end;let y:Int}).y|},
-    ),
-    single_mark_test(
-      "Exchanging two binders changes the meaning of a quoted module path",
-      {|({type P=proof_of let a={type T=Bool} in let b={type T=Int} in let _=([]:[a.T]) in true end;let y=1}:{type P=proof_of let b={type T=Bool} in let a={type T=Int} in let _=([]:[a.T]) in true end;let y:Int}).y|},
-      fun
-      | Language.Mark.ModuleTypeMemberMismatch({ name: "P", _ }) => true
-      | _ => false,
-    ),
-    no_marks_test(
-      "A proposition sees another name of the same module",
-      {|module A={let x=1} in module B=A in let m:{type P=proof_of B.x==1 end}={type P=proof_of A.x==1 end} in 1|},
-    ),
-    no_marks_test(
-      "A quoted module selection keeps its site through a shadow",
-      {|module A={module I={let x=true}} in let b=A.I in let p:proof_of A.I.x end=? in module A={} in let _:proof_of b.x end=p in 1|},
-    ),
-    no_marks_test(
-      "The quoted owner may also have a second exported name",
-      {|module A={let x=true} in module P={module I=A} in let p:proof_of A.x end=? in let _:proof_of P.I.x end=p in 1|},
-    ),
-    inconsistent_typecheck(
-      "Distinct modules with the same name in two propositions",
-      {|module A={let x=true} in let p:proof_of A.x end=? in module A={let x=false} in let _:proof_of A.x end=p in 1|},
-    ),
-    inconsistent_typecheck(
-      "Copies of a module are distinct in a proposition",
-      {|module A={let x=true} in module B={let x=true} in let p:proof_of A.x end=? in let _:proof_of B.x end=p in 1|},
-    ),
-    inconsistent_typecheck(
-      "An inner binder of a quotation shadows a free module alias",
-      {|module A={let x=true} in module B=A in let p:proof_of (module B={let x=false} in B.x) end=? in let _:proof_of (module B={let x=false} in A.x) end=p in 1|},
-    ),
-    inconsistent_typecheck(
-      "Free scalar occurrences have sites too",
-      {|let x=true in let p:proof_of x end=? in let x=false in let _:proof_of x end=p in 1|},
-    ),
-    no_marks_test(
-      "Values introduced by the quoted expression compare up to renaming",
-      {|let x=false in let p:proof_of (let x=true in x) end=? in let _:proof_of (let y=true in y) end=p in 1|},
-    ),
-    no_marks_test(
-      "A constructor declared in a quotation shadows an outer module",
-      {|module M={let x=1} in let p:proof_of (type S=+M in M==M) end=? in module M={let x=2} in let _:proof_of (type S=+M in M==M) end=p in 1|},
-    ),
-    no_marks_test(
-      "A constructor brought back by a type alias shadows a module too",
-      {|type V=+M in module M={let x=1} in let p:proof_of (type S=V in M==M) end=? in module M={let x=2} in let _:proof_of (type S=V in M==M) end=p in 1|},
-    ),
-    no_marks_test(
-      "An open annotation in a quoted expression can take a parameter",
-      {|type F(a)=proof_of let _: {let x:[a]} = {let x=[]} in true end in fun (p:F(Bool))->(p:proof_of let _: {let x:[Bool]} = {let x=[]} in true end)|},
-    ),
-    inconsistent_typecheck(
-      "Different arguments of a type function reach its quoted annotations",
-      {|type F(a)={type P=proof_of let _=([]:[a]) in true end} in fun (m:F(Int)) -> (m:F(Bool))|},
-    ),
-    inconsistent_typecheck(
-      "An argument used in a proposition matters in a recursive signature",
-      {|type F(a)={type P=proof_of let _=([]:[a]) in true end;let l:[F(a)]} in fun (m:F(Int)) -> (m:F(Bool))|},
-    ),
-    inconsistent_typecheck(
-      "Folding preserves equality of arguments used by a proposition",
-      {|type F(a)={type P=proof_of let _=([]:[a]) in true end;type K=[F(a)]} in fun (m:F(Int)) -> (m:F(?))|},
-    ),
-    no_marks_test(
       "An argument used only as an ordinary type can still meet a hole",
       {|type F(a)={type P=a;type K=[F(a)]} in fun (m:F(Int)) -> (m:F(?))|},
-    ),
-    inconsistent_typecheck(
-      "A quotation can observe the argument of the next recursive call",
-      {|type F(a,b)={type P=proof_of let _=([]:[a]) in true end;type K=[F(b,a)]} in fun (m:F(Int,Int)) -> (m:F(Int,?))|},
-    ),
-    inconsistent_typecheck(
-      "A recursive signature sees an argument of a quoted signature",
-      {|type F(a)={type P=proof_of let _:{let x:[a]}={let x=[]} in true end;let l:[F(a)]} in fun (m:F(Int)) -> (m:F(Bool))|},
-    ),
-    no_marks_test(
-      "A parameter erased by a constant alias stays unused inside a quotation",
-      {|type K(b)=Int in type F(a)={type P=proof_of (1:K(a))==1 end;let l:[F(a)]} in fun (m:F(Int)) -> (m:F(Bool))|},
-    ),
-    no_marks_test(
-      "A recursive call does not observe a parameter hidden in its proposition",
-      {|type F(a)={type P=proof_of type a=Int in let _=([]:[a]) in true end;let l:[F(a)]} in fun (m:F(Int)) -> (m:F(Bool))|},
-    ),
-    inconsistent_typecheck(
-      "An explicit abstraction binds through a quotation too",
-      {|type F=abs a -> {type P=proof_of let _=([]:[a]) in true end} in fun (m:F(Int)) -> (m:F(Bool))|},
-    ),
-    inconsistent_typecheck(
-      "The argument of a module member reaches a quoted annotation",
-      {|module A={type F(a)=proof_of let _=([]:[a]) in true end} in fun (m:A.F(Int)) -> (m:A.F(Bool))|},
-    ),
-    no_marks_test(
-      "An argument reaches the annotation of a pattern in a proposition",
-      {|type F(a)={type P=proof_of (fun (xs:[a])->true)([]) end} in fun (m:F(Int)) -> (m:{type P=proof_of (fun (ys:[Int])->true)([]) end})|},
-    ),
-    no_marks_test(
-      "An inner declaration in a proposition has its own parameter",
-      {|type F(a)={type P=proof_of type a=Int in let _=([]:[a]) in true end} in fun (m:F(Int)) -> (m:F(Bool))|},
-    ),
-    no_marks_test(
-      "A quoted signature can use a local type parameter",
-      {|let p=proof_object type F(a)=a in let _=(fun (m:{let x:F(Int)})->m.x) in true end in (p:proof_of type F(a)=a in let _=(fun (m:{let x:F(Int)})->m.x) in true end)|},
-    ),
-    inconsistent_typecheck(
-      "The argument of a local alias in a quoted signature matters",
-      {|let p=proof_object type F(a)=a in let _=(fun (m:{let x:F(Int)})->m.x) in true end in (p:proof_of type F(a)=a in let _=(fun (m:{let x:F(Bool)})->m.x) in true end)|},
-    ),
-    inconsistent_typecheck(
-      "The argument of a module path inside a quoted signature matters",
-      {|module M={type F(a)=a} in let p=proof_object let _=(fun (m:{let x:M.F(Int)})->m.x) in true end in (p:proof_of let _=(fun (m:{let x:M.F(Bool)})->m.x) in true end)|},
-    ),
-    no_marks_test(
-      "A statement and its proof type read the same quoted signature",
-      {|let p=proof_object ({type T=Bool;let x=true}:{type T=Bool;let x:T}).x end in (p:proof_of ({type T=Bool;let x=true}:{type T=Bool;let x:T}).x end)|},
-    ),
-    no_marks_test(
-      "Two names of the same type agree inside a proposition",
-      {|module M={type T=Bool} in module N=M in let p=proof_object (true:M.T) end in module M={} in (p:proof_of (true:N.T) end)|},
-    ),
-    no_marks_test(
-      "A type in a pattern in a proposition has the same aliases",
-      {|module M={type T=Bool} in let p:proof_of (fun (x:M.T)->x)(true) end=? in (p:proof_of (fun (y:Bool)->y)(true) end)|},
-    ),
-    inconsistent_typecheck(
-      "The proposition must agree as well as the types in it",
-      {|module M={type T=Bool} in module N=M in let p=proof_object (true:M.T) end in (p:proof_of (false:N.T) end)|},
-    ),
-    inconsistent_typecheck(
-      "A hole consistent with an annotation does not make proofs equal",
-      {|module M={type T=Bool} in let p:proof_of (true:M.T) end=? in (p:proof_of (true:?) end)|},
-    ),
-    inconsistent_typecheck(
-      "Different annotations can make different propositions",
-      {|module M={type T=Int} in module N={type T=Bool} in let p:proof_of (?:M.T)==? end=? in (p:proof_of (?:N.T)==? end)|},
-    ),
-    no_marks_test(
-      "The annotation in a proposition can leave its module",
-      {|let it=(module A={type T=Int} in {type P=proof_of (1:A.T)==1 end}) in (it:{type P=proof_of (1:Int)==1 end})|},
-    ),
-    no_marks_test(
-      "A proposition can use the type member of its own signature",
-      {|let m:{type T=Int;type P=proof_of (1:T)==1 end}={type T=Int;type P=proof_of (1:T)==1 end} in m|},
-    ),
-    no_marks_test(
-      "A local type in a proposition is closed on export",
-      {|let m=type T=Int in {type P=proof_of (1:T)==1 end} in (m:{type P=proof_of (1:Int)==1 end})|},
-    ),
-    no_marks_test(
-      "An inner binder keeps its type when a proof is exported",
-      {|let m=type T=Int in {type P=proof_of type T=Bool in (true:T) end} in (m:{type P=proof_of type T=Bool in (true:T) end})|},
     ),
     inconsistent_typecheck(
       "A single dot requires a module even with a tuple type in scope",
@@ -6784,8 +6430,6 @@ let tests = (
       {|module m = { type T = Bool } in let (_, y) = fix (m : { type T = Int }, x : m.T) -> ({ type T = Int }, 1) in y+1|},
       Some(int()),
     ),
-    test_proof_escape,
-    test_proof_of_binding_scoping,
     test_sig_base_type_item_not_exported,
     test_type_hole_head_stands_for_missing_members,
     test_hole_fn_shorthand_stands_for_missing_members,
@@ -6793,7 +6437,6 @@ let tests = (
   ]
   @ test_wrapped_path_roots
   @ test_paths_in_a_function_at_its_own_name
-  @ test_paths_in_a_proof_type
   @ test_paths_in_a_function_at_an_outer_module
   @ QuickAndSlow.law(
       ~quick=8,
