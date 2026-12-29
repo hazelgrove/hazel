@@ -1312,6 +1312,31 @@ let type_members_that_differ = {
       ]),
     ),
     (
+      "the recursive constructors of a module (#2243)",
+      {|module M={type List= + Nil+Cons(Int,List)} in let y=M.Cons(0,M.Nil) in y|},
+      Runs("M.Cons(0, M.Nil)"),
+    ),
+    (
+      "a constructor in an expression and in a pattern",
+      {|module Shape={type T= + Circle(Int)+Dot} in case Shape.Circle(1) | Shape.Circle(n)=>n | Shape.Dot=>0 end|},
+      Runs("1"),
+    ),
+    (
+      "a qualified constructor in a binding",
+      {|module Shape={type T= + Circle(Int)} in let Shape.Circle(n)=Shape.Circle(1) in n|},
+      Runs("1"),
+    ),
+    (
+      "a public sum carries its hidden sibling",
+      {|module M:{type U; type T= + Box(U);let x:U}={type U=Int;type T= + Box(U);let x=1} in M.Box(1)|},
+      Errors(["1: Expecting type M.U but got inconsistent type Int"]),
+    ),
+    (
+      "a constructor left out of a written signature",
+      {|module M:{type T= + A}={type T= + A; type U= + B} in M.B|},
+      Errors(["B: Module has no member B; its members are A"]),
+    ),
+    (
       "a constructor pattern declared in the signature",
       {|module M : { type T = + B; let f : T -> Int } = { type T = Int; let f = fun B -> 1 } in M.f|},
       Errors([differs(~at="Int", "+ B")]),

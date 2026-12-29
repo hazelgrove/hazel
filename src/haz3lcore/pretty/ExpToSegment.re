@@ -557,6 +557,7 @@ let rec sides = (piece: Any.t): sides => {
     }
   | Pat(p) =>
     switch (p.term) {
+    | Qualified(_, l) => before_field(Precedence.dot, l)
     | Cons(_, r) => ending(Pat(r), infix(Precedence.cons))
     | Asc(_, t) => ending(Typ(t), before_type(Precedence.asc, t))
     | Tuple([]) => closed
@@ -1176,6 +1177,7 @@ let rec starts_in_type = (piece: Any.t): bool =>
     | Asc(l, _)
     | TypeParams(l, _)
     | Ap(l, _) => starts_in_type(Pat(l))
+    | Qualified(e, _) => starts_in_type(Exp(e))
     | MultiHole([first, ..._]) => starts_in_type(first)
     | Tuple([]) => true
     | ListLit([{ term: MultiHole([Typ(_)]), _ }]) => true
@@ -1930,6 +1932,13 @@ and parenthesize_pat =
 
   // Other forms
   | Wild => pat
+  | Qualified(e, l) =>
+    Qualified(
+      parenthesize(~parenthesization, ~show_filters, ~show_ascriptions, e)
+      |> paren_assoc_at(~parenthesization, Precedence.ap),
+      parenthesize_label(~beside=Precedence.dot, l),
+    )
+    |> rewrap
   | Parens(p) =>
     Parens(parenthesize_pat(~already_paren=true, ~in_signature, p)) |> rewrap
   | Projector(data, p) =>
@@ -4800,6 +4809,14 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
         ),
       )
     }
+  | Qualified(e, l) =>
+    let* e = exp_to_pretty(~settings, e);
+    wrap(
+      pat,
+      e
+      @ [mk_form(Dot, Pat.rep_id(pat), [])]
+      @ label_to_seg(~settings, ~around=Sort.Pat, l),
+    );
   | Constructor(c, _) =>
     wrap(pat, text_to_pretty(pat |> Pat.rep_id, Sort.Pat, c))
   | ListLit([]) =>

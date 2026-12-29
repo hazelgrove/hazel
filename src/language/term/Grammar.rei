@@ -113,6 +113,9 @@ and pat_term('a) =
   | Atom(Atom.t)
   | ListLit(list(pat_t('a)))
   | Constructor(string, option(option(typ_t('a))))
+  /* The path in a qualified pattern is checked as in an expression.
+     Only a bare, typed Constructor reaches matching. */
+  | Qualified(exp_t('a), label_t('a))
   | Cons(pat_t('a), pat_t('a))
   | Var(Var.t)
   | Tuple(list(tuple_entry('a, pat_t('a))))

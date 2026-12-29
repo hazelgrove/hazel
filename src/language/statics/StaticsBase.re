@@ -81,6 +81,31 @@ module Map = {
           ctx,
           _,
         }),
+        Some(
+          InfoExp({ cls: Exp(Constructor), syn_ty, _ }) |
+          InfoPat({ user_term: { term: Qualified(_), _ }, syn_ty, _ }),
+        ),
+      ) =>
+      /* A submodule can have the same name. Follow the result of the
+         selection already checked, even if another type was expected. */
+      let (ctx, ty) =
+        switch (syn_ty.term) {
+        | Poly(p, t) =>
+          let (ctx, _, t) = Typ.under_binder(ctx, p, t);
+          (ctx, t);
+        | _ => (ctx, syn_ty)
+        };
+      switch (MatchedTyp.ana_ctr_decl(ctx, name, ty)) {
+      | DeclaredInAna(id) => id
+      | NotInAna => None
+      };
+    | (
+        InfoLabel({
+          cls: Exp(ModuleMember),
+          user_term: { term: Label(name), _ },
+          ctx,
+          _,
+        }),
         Some(InfoExp({ user_term: { term: Dot(e, _), _ }, _ })),
       ) =>
       let* e_info = lookup(Exp.rep_id(e), m);
@@ -185,6 +210,7 @@ module Map = {
   let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
     switch (info) {
     | InfoExp({ user_term: { term: Dot(_, label), _ }, _ })
+    | InfoPat({ user_term: { term: Qualified(_, label), _ }, _ })
     | InfoTyp({
         user_term:
           {
@@ -956,6 +982,7 @@ let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
   | (
       Tuple(_) | Var(_) | Wild | Invalid(_) | EmptyHole | MultiHole(_) | Atom(_) |
       ListLit(_) |
+      Qualified(_) |
       Constructor(_) |
       Cons(_) |
       LabelLit(_) |
@@ -1066,6 +1093,7 @@ let rec refined_by_binder =
     | MultiHole(_)
     | Wild
     | Atom(_)
+    | Qualified(_)
     | Constructor(_)
     | Var(_)
     | Tuple(_)
@@ -1167,6 +1195,7 @@ let rec refined_by_binder =
       Invalid(_) | EmptyHole | MultiHole(_) | Wild | Atom(_) | Constructor(_) |
       Var(_) |
       LabelLit(_) |
+      Qualified(_) |
       TypeParams(_) |
       Ap(_),
       _,

@@ -65,6 +65,7 @@ let rec strip_wrappers = (p: t): t =>
   | Wild
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | Var(_)
@@ -77,7 +78,9 @@ let rec strip_wrappers = (p: t): t =>
 
 let rec ctr_name = (p: Grammar.pat_t('a)): option(Constructor.t) =>
   switch (p.term) {
+  | Qualified(_, { term: Label(name), _ })
   | Constructor(name, _) => Some(name)
+  | Qualified(_) => None
   | Parens(p)
   | Projector(_, p) => ctr_name(p)
   | Asc(_)
@@ -103,6 +106,7 @@ let cls_of_term: Grammar.pat_term('a) => cls =
   | Wild => Wild
   | Atom(c) => Atom(Atom.cls_of_t(c))
   | ListLit(_) => ListLit
+  | Qualified(_)
   | Constructor(_) => Constructor
   | Cons(_) => Cons
   | Var(_) => Var
@@ -160,6 +164,7 @@ let rec has_hole_binder = (pat: t): bool =>
   | Var(_)
   | Atom(_)
   | LabelLit(_)
+  | Qualified(_)
   | Constructor(_) => false
   };
 
@@ -179,6 +184,7 @@ let rec unannotated = (pat: t): t => {
   | Cons(_)
   | Tuple(_)
   | LabelLit(_)
+  | Qualified(_)
   | Constructor(_)
   | TypeParams(_)
   | Ap(_)
@@ -199,6 +205,7 @@ let is_var = pat =>
   | Cons(_)
   | Tuple(_)
   | LabelLit(_)
+  | Qualified(_)
   | Constructor(_)
   | TypeParams(_)
   | Ap(_)
@@ -228,6 +235,7 @@ let rec is_tuple_of_vars = (pat: t) =>
     | ListLit(_)
     | Cons(_, _)
     | Var(_)
+    | Qualified(_)
     | Constructor(_)
     | TypeParams(_)
     | Ap(_) => false
@@ -252,6 +260,7 @@ let rec get_num_of_vars = (pat: t) =>
     | ListLit(_)
     | Cons(_, _)
     | Var(_)
+    | Qualified(_)
     | Constructor(_)
     | TypeParams(_)
     | Ap(_) => None
@@ -272,6 +281,7 @@ let info_ids = (p: t): list(Id.t) =>
   | MultiHole(_)
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | LabelLit(_)
@@ -290,6 +300,7 @@ let rec map_bindings = (dp: t, ~f: (Var.t, t) => 'a): list('a) =>
   | Invalid(_)
   | Atom(_)
   | LabelLit(_)
+  | Qualified(_)
   | Constructor(_) => []
   | Asc(y, _)
   | Parens(y)

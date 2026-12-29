@@ -944,12 +944,25 @@ module Transition = (EV: EV_MODE) => {
         let (binders, args) = DHExp.type_args(tpat, tau);
         DHExp.ty_subst_many(~into_closures=false, args, binders, body);
       };
+      /* Specialization replaces the type application, preserving the
+         chosen constructor's qualified spelling in its result. */
+      let specialize = (fn: DHExp.t, e: DHExp.t) =>
+        fn.annotation.checked_selection
+          ? {
+            ...e,
+            annotation: {
+              ...e.annotation,
+              checked_selection: true,
+            },
+          }
+          : e;
       switch (Ascriptions.cast_constructor(d'), DHExp.term_of(d')) {
       | (Some(({ term: Constructor(name, _), _ } as d'', tpat, body)), _) =>
         /* Specialized as below, and its cast with it, in one step. */
         let (binders, args) = DHExp.type_args(tpat, tau);
         let own = DHExp.constructor_type(generated(TypAp(d'', tau)));
-        let d'' = generated(Constructor(name, Some(own)));
+        let d'' =
+          generated(Constructor(name, Some(own))) |> specialize(d'');
         let ty = Typ.subst_many(args, binders, body);
         Step({
           expr:
@@ -988,7 +1001,8 @@ module Transition = (EV: EV_MODE) => {
               name,
               Some(Some(Typ.subst_many(args, binders, body))),
             )
-            |> rewrap,
+            |> rewrap
+            |> specialize(d'),
           side_effects: [],
           kind: typ_fun_ap(tpat),
           is_value: true,

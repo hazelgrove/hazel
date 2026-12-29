@@ -456,6 +456,10 @@ and in_pat =
   | Invalid(_) => (env_acc, p)
   | EmptyHole => (env_acc, p)
   | MultiHole(_) => (env_acc, p)
+  | Qualified(e, l) => (
+      env_acc,
+      Pat.fresh(Qualified(in_exp(env_outer, e), l)),
+    )
   | Constructor(_, _) => (
       env_acc,
       Exp.map_constructor_pat_typ(in_stored(avoid, env_outer), p),

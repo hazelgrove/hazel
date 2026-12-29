@@ -148,6 +148,7 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
   | MultiHole(_)
   | Wild
   | Atom(_)
+  | Qualified(_)
   | Constructor(_)
   | TypeParams(_)
   | LabelLit(_) => []

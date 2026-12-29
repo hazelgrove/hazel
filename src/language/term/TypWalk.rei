@@ -69,6 +69,16 @@ let parts: t => list(t);
    [written] reads applications in a receiver before name resolution. */
 let map_value_path:
   (~written: bool=?, ~in_type: t => t=?, (t => t, t) => t, t) => t;
+let as_expression:
+  (
+    ~dot: t => unit=?,
+    ~view: t => bool=?,
+    ~root: TyVar.t => string=?,
+    ~in_type: t => t=?,
+    ~annotation: t => IdTagged.IdTag.t=?,
+    t
+  ) =>
+  result(TermBase.Exp.t, t);
 let find_root: (~f: TyVar.t => bool, t) => option(TyVar.t);
 
 /* Type arguments and signatures written in a module path. */

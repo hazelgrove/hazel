@@ -48,22 +48,27 @@ member, and the items between them see the earlier one.
 ### Using constructors outside a module
 
 ```hazel
-module Color = { type T = + Red + Blue } in
-let warm : Color.T = Red in
-type Shade = Color.T in
-let cool = Blue in
-(warm, cool)
+module Shape = { type T = + Circle(Int) + Dot } in
+let s = Shape.Circle(1) in
+let point : Shape.T = Dot in
+case s
+| Shape.Circle(n) => n
+| Shape.Dot => 0
+end
 ```
 
-`Color` exports the type `T`. Its constructors belong to that sum.
-`Color.Red` asks for a value member called `Red` and fails. A bare `Red`
-also needs a way to find its declaration. Here the expected type
-`Color.T` supplies it. Giving the sum the local name `Shade` brings its
-constructors into scope, so `cool` needs no annotation.
+A module exports the constructors of each sum in its signature.
+`Shape.Circle` constructs a value and also matches one in a pattern.
+The expected type `Shape.T` tells Hazel where to find a bare `Dot`.
+A local name for the sum, `type Figure = Shape.T`, also brings
+both constructors into scope. A signature that hides `T` hides
+its constructors too.
 
-If you then bind `module Red = { let code = 1 }`, `Red` in an expression
-names that module. In `case warm | Red => Red.code | Blue => 0 end`,
-the pattern still matches the constructor and `Red.code` reads the module.
+A second name for `Shape` has the same constructors, as does
+a path to a result such as `make(A).Circle`. If two sums in the
+signature declare `Circle`, the later declaration supplies it.
+If a submodule also has that name, `Shape.Circle.code` follows
+the submodule. On its own `Shape.Circle` is the constructor.
 
 For a parameterized sum, the expected type can also supply the family
 for an explicit type application when no polymorphic constructor of that

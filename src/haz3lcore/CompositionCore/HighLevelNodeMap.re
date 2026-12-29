@@ -178,6 +178,8 @@ module Namer = {
 
   let rec mk_name_from_pat = (pat: TermBase.pat_t) => {
     switch (pat.term) {
+    | Qualified(_, l) =>
+      Option.value(Label.name(l), ~default="{constructor}")
     | Var(name)
     | Constructor(name, _)
     | LabelLit(name) => name

@@ -357,7 +357,8 @@ let rec paths_of_vars =
     }
   | (Var(_) | Tuple(_), _)
   | (
-      Wild | Atom(_) | Constructor(_) | TypeParams(_) | Ap(_) | Cons(_) |
+      Qualified(_) | Wild | Atom(_) | Constructor(_) | TypeParams(_) | Ap(_) |
+      Cons(_) |
       ListLit(_) |
       LabelLit(_) |
       Invalid(_) |

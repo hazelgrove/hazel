@@ -1219,6 +1219,34 @@ let test_value_member_highlight = {
           );
         },
       );
+      let members = "module M={type T(a)= + Box(a);module Box={let code=1}} in module N=M in ";
+      List.iter(
+        [
+          "N.Box@<Int>(1)",
+          "let x:M.T(Int)=Box(1) in case x | N.Box(v)=>v end",
+        ],
+        ~f=use => {
+          let map = statics(parse_exp(members ++ use));
+          let (id, _) = Option.value_exn(find_ctr_def(map, "Box"));
+          let selected = label(map, "Box");
+          let parent =
+            Info.parent_id_of(selected)
+            |> Option.value_exn
+            |> Id.Map.find_exn(map);
+          List.iter([selected, parent], ~f=info =>
+            check(
+              bool,
+              "the selected constructor in " ++ use,
+              true,
+              Option.exists(
+                Statics.Map.binding_site_of(map, info),
+                ~f=Id.equal(id),
+              ),
+            )
+          );
+        },
+      );
+      check_member(~name="Box", members ++ "N.Box.code");
       check_member("module M = { let x = 1 } in M.x");
       check_member("let m = { let (x, y) = (1, 2) } in (m).x");
       check_member("let m : { let x : Int } = ? in m.x");

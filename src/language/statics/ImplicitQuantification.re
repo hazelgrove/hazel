@@ -141,6 +141,7 @@ let rec pat_annotations = (p: Pat.t): list(Typ.t) =>
   | Wild
   | Atom(_)
   | LabelLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Var(_) => []
   };
@@ -218,6 +219,7 @@ let rec annotated = (p: Pat.t): annotated =>
   | MultiHole(_)
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | Tuple(_)
@@ -388,6 +390,7 @@ let rec quantify_annotation = (variables: list(variable), p: Pat.t): Pat.t =>
   | Wild
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | Var(_)
@@ -462,6 +465,7 @@ let rec written_type = (p: Pat.t): Typ.t =>
   | Wild
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | Var(_)

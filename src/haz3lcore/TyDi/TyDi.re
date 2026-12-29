@@ -102,7 +102,7 @@ let suggest_entry_labels = (~typed: option(string), ci: Info.t): list(t) => {
   };
 };
 
-/* A label as it is completed. The name of a type function that has to be applied
+/* A label as it is completed. A type function or a constructor with a payload
  * comes with the parenthesis of its arguments, as in TyDiCtx.bound_types. */
 let label_completion = (labels_to_apply: list(string), label: string): string =>
   List.mem(labels_to_apply, label, ~equal=String.equal)

@@ -1010,6 +1010,23 @@ let type_tests = (
 let suppression_tests = (
   "TyDi.Suppression",
   [
+    tydi_test(
+      ~name="An exported constructor with a payload takes an argument",
+      ~code="module Shape = { type T = + Circle(Int) + Dot } in Shape.Ci¦",
+      ~expect=Some("rcle("),
+    ),
+    tydi_test(
+      ~name="A constructor in a pattern through a second name",
+      ~code=
+        "module Shape = { type T = + Circle(Int) + Dot } in module S=Shape in case S.Dot | S.Do¦ => 1 end",
+      ~expect=Some("t"),
+    ),
+    tydi_test(
+      ~name="A hidden constructor has no completion",
+      ~code=
+        "module Shape : { type T } = { type T = + Circle(Int) + Dot } in Shape.Ci¦",
+      ~expect=None,
+    ),
     /* In dot position, only dot_labels are suggested, not context variables */
     tydi_test(
       ~name="Dot position suppresses general suggestions",

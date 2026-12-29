@@ -1292,6 +1292,10 @@ and Pat: {
     | AtomPat(c) => basic(c)
     | AscPat(p, t) => asc(of_menhir_ast(p), Typ.of_menhir_ast(t))
     | VarPat(x) => var(x)
+    | QualifiedPat(e, l) => {
+        annotation: false,
+        term: Qualified(Exp.of_menhir_ast(e), label_of_menhir_ast(l)),
+      }
     | ConstructorPat(x, ty) =>
       constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
     | TuplePat(pats) =>
@@ -1338,6 +1342,7 @@ and Pat: {
     | WildPat
     | AtomPat(_)
     | VarPat(_)
+    | QualifiedPat(_)
     | ConstructorPat(_)
     | TuplePat(_)
     | ConsPat(_)
@@ -1376,6 +1381,7 @@ and Pat: {
     | AtomPat(c) => IndicatedG.Label.invalid(Language.Atom.to_literal(c))
     | ParenPat(_)
     | AscPat(_)
+    | QualifiedPat(_)
     | ConstructorPat(_, Some(_))
     | TuplePat(_)
     | ConsPat(_)
@@ -1393,6 +1399,7 @@ and Pat: {
     | Invalid(s) => InvalidPat(s)
     | Atom(c) => AtomPat(c)
     | Var(x) => VarPat(x)
+    | Qualified(e, l) => QualifiedPat(Exp.of_core(e), label_of_core(l))
     | Constructor(x, ty) =>
       ConstructorPat(x, Option.map(~f=Option.map(~f=Typ.of_core), ty))
     | Tuple(l) => TuplePat(List.map(~f=entry_of_core, l))

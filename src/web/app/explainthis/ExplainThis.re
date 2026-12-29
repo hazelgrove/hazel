@@ -1159,6 +1159,7 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_ap(~con_id, ~arg_id, ~pat_id, ~body_id),
           );
+        | Qualified(_, { term: Label(v), _ })
         | Constructor(v, _) =>
           leveled(
             ~fallback=basic,
@@ -1168,6 +1169,7 @@ let decide =
         | Parens(_)
         | LabelLit(_)
         | Projector(_)
+        | Qualified(_)
         | TypeParams(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
@@ -1363,6 +1365,7 @@ let decide =
               LetExp.lets_funap(~def_id, ~x_id, ~arg_id, ~pat_id)
             };
           leveled(~fallback=basic, lets_ap);
+        | Qualified(_, { term: Label(v), _ })
         | Constructor(v, _) =>
           leveled(
             ~fallback=basic,
@@ -1372,6 +1375,7 @@ let decide =
         | Invalid(_) => NoDoc // Shouldn't get hit
         | Parens(_)
         | Projector(_)
+        | Qualified(_)
         | TypeParams(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
@@ -1696,7 +1700,9 @@ let decide =
         )
       | (None, None) => get_message(AppPat.funaps(~x_id, ~arg_id))
       };
+    | Qualified(_, { term: Label(con), _ })
     | Constructor(con, _) => get_message(TerminalPat.ctr(con))
+    | Qualified(_) => NoDoc
     | Asc(pat, typ) =>
       let pat_id = IdTagged.rep_id(pat);
       /* the annotation as written: an implicit `poly` is not on screen */

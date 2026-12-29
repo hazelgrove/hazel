@@ -538,6 +538,10 @@ and pat =
     )
   | ConsPat(pat, pat)
   | ListPat([@gen gen_ppx_list(gen_pat_sized(n / 2))] list(pat))
+  | [@weight 0] QualifiedPat(
+      [@gen not_generated] exp,
+      [@gen not_generated] pat,
+    )
   | ApPat(pat, pat)
   | TypeParamsPat(pat, [@gen gen_ppx_binders] tpat)
   | InvalidPat([@gen gen_invalid_token] string)
@@ -2229,6 +2233,7 @@ and shrink_pat: QCheck.Shrink.t(pat) =
         | VarPat(x) =>
           return(WildPat)
           <+> (shrink_ident(x) >|= ((x: string) => VarPat(x)))
+        | QualifiedPat(_)
         | ConstructorPat(_) => return(WildPat) // Constructor ident format is preserved; only allow collapse to wild
         | ListPat(l) =>
           let* shrunk = Shrink.list(l, ~shrink=shrink_pat);

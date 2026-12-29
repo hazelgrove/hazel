@@ -128,6 +128,7 @@ let rec pat_to_exp = (pat: Pat.t): Exp.t => {
   | Atom(a) => rewrap(Atom(a))
   | ListLit(xs) =>
     rewrap(ListLit((List.map(~f=pat_to_exp, xs), Typ.unsettled)))
+  | Qualified(e, l) => rewrap(Dot(e, l))
   | Constructor(c, t) => rewrap(Constructor(c, t))
   | Cons(e1, e2) =>
     rewrap(Cons(pat_to_exp(e1), pat_to_exp(e2), Typ.unsettled))
@@ -218,6 +219,7 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
     | Projector(_, dhp) => dhpat_var_entry(dhp, ty)
     | Atom(c) =>
       Typ.equal(ty, Atom(Atom.cls_of_t(c)) |> Typ.temp) ? Some([]) : None
+    | Qualified(_)
     | Constructor(_) => Some([]) // TODO: make this stricter
     | Asc(dhp, ty1) => dhpat_var_entry(dhp, ty1)
     };
@@ -241,6 +243,7 @@ let rec get_inductive_hypotheses = (m, t, pat) => {
   | Atom(_) => []
   | ListLit(xs) =>
     List.concat_map(~f=get_inductive_hypotheses_inner(m, t, _), xs)
+  | Qualified(_)
   | Constructor(_) => []
   | Cons(e1, e2) =>
     get_inductive_hypotheses_inner(m, t, e1)
@@ -280,6 +283,7 @@ and get_inductive_hypotheses_inner = (m, t, pat) =>
   | Wild
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | Var(_)

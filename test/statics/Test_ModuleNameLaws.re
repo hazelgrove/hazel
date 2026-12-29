@@ -2161,6 +2161,154 @@ let proposition_member = d => {
   read_mismatch(expected, prefix ++ "(it:Bool)");
 };
 
+/* A dot can mean a submodule or a constructor. Choose independently
+   which sum to declare last, where the module is nested, whether its
+   name is shadowed and how the path to it is copied. No declaration
+   from the implementation can supply a constructor hidden in the view. */
+let sum_paths = d => {
+  let shape = d.int_ ? "Shape" : "Figure";
+  let t = ground(d);
+  let s = witness(d);
+  let earlier = fmt("type U= + Circle(%s)", opposite(d));
+  let later = fmt("type T= + Circle(%s)+Dot", t);
+  let item = "module Circle={let code=3}";
+  let decls =
+    d.other_first ? [item, earlier, later] : [earlier, later, item];
+  let body = "{" ++ String.concat(~sep=";", decls) ++ "}";
+  let outer = fmt("module %s=%s in ", shape, wrap(d, ~declared=false, body));
+  let root = path(d, shape);
+  let first = fmt("%s.Circle(%s)", root, s);
+  let verify = (~reader=?, text, answer) => {
+    let c = clean(~reader?, text);
+    expect(text, "result", answer, value(c));
+    if (!
+          List.is_empty(
+            Test_Statics_Properties.differing_subs(c.infos, c.exp),
+          )) {
+      fail(text, "a part lost the selected declaration when checked alone");
+    };
+  };
+  let client =
+    by(
+      d,
+      root,
+      name => {
+        let rebind =
+          d.shadow ? fmt("module %s={%s} in ", shape, earlier) : "";
+        let p = d.shadow ? name : root;
+        rebind
+        ++ fmt(
+             "let it:%s.T=%s.Circle(%s) in case it | %s.Circle(x) => (x,%s.Circle.code) | %s.Dot => (%s,0) end",
+             p,
+             name,
+             s,
+             p,
+             name,
+             p,
+             s,
+           );
+      },
+    );
+  let answer = fmt("(%s, 3)", s);
+  verify(outer ++ client, answer);
+  verify(~reader=AtOnce.exp, outer ++ client, answer);
+  /* The earlier declaration is still the one meant by a bare name
+     in its expected type. */
+  let other =
+    witness({
+      ...d,
+      int_: !d.int_,
+    });
+  verify(
+    outer
+    ++ fmt("let a:%s.U=Circle(%s) in case a | Circle(x)=>x end", root, other),
+    other,
+  );
+  marked(
+    outer ++ fmt("%s.Circle(%s)", root, other),
+    "accepted the earlier payload",
+    m =>
+    word(m, t)
+  );
+  let secret =
+    fmt("module %s:{type T;let x:T}={%s;let x=Dot} in ", shape, later);
+  let hidden = use =>
+    marked(secret ++ use, "the hidden constructor escaped", msg =>
+      word(msg, "Circle") && word(msg, "member")
+    );
+  hidden(fmt("%s.Circle(%s)", shape, s));
+  hidden(fmt("case %s.x | %s.Circle(x)=>x | _=>%s end", shape, shape, s));
+  let printed = value(clean(outer ++ first));
+  /* Two spellings of the same value need different displays after
+     an edit. Ordinary value comparison ignores the qualifier. */
+  let a = Eval.evaluate(clean(outer ++ first).elab);
+  let b =
+    Eval.evaluate(
+      clean(outer ++ fmt("let it:%s.T=Circle(%s) in it", root, s)).elab,
+    );
+  if (!Equality.semantic.exp(a, b)
+      || Equality.semantic_with_annotations.exp(a, b)) {
+    fail(outer ++ first, "the qualifier changes only the displayed value");
+  };
+  verify(
+    outer
+    ++ fmt(
+         "case %s | %s.Circle(x)=>x | %s.Dot=>%s end",
+         printed,
+         root,
+         root,
+         s,
+       ),
+    s,
+  );
+};
+
+let family_paths = d => {
+  let t = ground(d);
+  let s = witness(d);
+  let family = "{type L(a)= + Nil+Cons(a,L(a))}";
+  let prefix =
+    "module A={let k=0} in let make=fun m -> "
+    ++ wrap(d, ~declared=false, family)
+    ++ " in ";
+  let name = path(d, "make(A)");
+  let form = d.shadow ? fmt("@<%s>", t) : "";
+  let cons = fmt("%s.Cons%s(%s,%s.Nil)", name, form, s, name);
+  let data = fmt("let it:%s.L(%s)=%s in it", name, t, cons);
+  let shown = value(clean(prefix ++ data));
+  let read =
+    by(d, name, alias =>
+      fmt(
+        "case %s | %s.Cons(x,_)=>x | %s.Nil=>%s end",
+        shown,
+        alias,
+        alias,
+        s,
+      )
+    );
+  let match_ =
+    fmt("case (%s) | %s.Cons(x,_)=>x | %s.Nil=>%s end", data, name, name, s);
+  List.iter(
+    [read, match_],
+    ~f=use => {
+      let src = prefix ++ use;
+      let a = clean(src);
+      let b = clean(~reader=AtOnce.exp, src);
+      expect(src, "constructor through a call", s, value(a));
+      expect(src, "editor", s, value(b));
+      if (!
+            List.is_empty(
+              Test_Statics_Properties.differing_subs(b.infos, b.exp),
+            )) {
+        fail(
+          src,
+          "the constructor's type arguments changed when checked alone",
+        );
+      };
+    },
+  );
+};
+
 let law = (~more=[], ~paths=true, ~count=120, ~quick=4, ~parts=3, name, holds) => {
   let dimensions = [
     ("nested", (d: draw) => !List.is_empty(d.inside)),
@@ -2246,6 +2394,18 @@ let aliases_used = [
 
 let visible =
   [
+    law(
+      ~paths=false,
+      ~more=[shadow, ...aliases_used],
+      "a constructor follows the public sum along a path",
+      sum_paths,
+    ),
+    law(
+      ~paths=false,
+      ~more=[("explicit application", d => d.shadow), ...aliases_used],
+      "a specialized constructor through a call reads back",
+      family_paths,
+    ),
     law(~more=[shadow], "a printed path reads as its type", printed),
     law(
       ~more=[shadow, ...aliases_used],

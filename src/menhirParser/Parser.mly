@@ -27,6 +27,22 @@ let typ_label = function
    holds the two parsers to this on random texts. *)
 let give_up () = raise Stdlib.Parsing.Parse_error
 
+(* Before a pattern's dot the editor has an expression. The common
+   prefix is read as a pattern until the dot decides its sort. *)
+let rec qualifier = function
+  | VarPat x -> Var x
+  | ConstructorPat (c, None) -> Constructor (c, None)
+  | ParenPat p -> ParenExp (qualifier p)
+  | AscPat (p,t) -> Asc (qualifier p,t)
+  | AtomPat a -> Atom a
+  | EmptyHolePat -> EmptyHole
+  | TuplePat [] -> TupleExp []
+  | ApPat (fn,arg) -> ApExp (qualifier fn,qualifier arg)
+  | QualifiedPat (e, LabelPat l) -> Dot(e,Label l)
+  | TypeParamsPat (f, VarTPat t) -> TypAp (qualifier f, TypVar t)
+  | IndicationPat p -> IndicationExp (qualifier p)
+  | _ -> give_up ()
+
 (* Match MakeTerm.parse_sum_term: a name in sum position is a Variant, applied
    or not, every other typ a BadEntry. The arguments are then the entries of a
    tuple. (Header must be OCaml.) *)
@@ -158,7 +174,7 @@ let rec has_invalid = function
       | InvalidToken -> true
       | OtherTyp -> has_invalid p)
   | ParenPat _ | EmptyHolePat | WildPat | AtomPat _ | VarPat _
-  | ConstructorPat (_, _) | TuplePat _ | ListPat _ | TupLabelPat (_, _)
+  | QualifiedPat _ | ConstructorPat (_, _) | TuplePat _ | ListPat _ | TupLabelPat (_, _)
   | LabelPat _ | IndicationPat _ | ExplicitNonlabelPat -> false
 
 (* Patterns around a `⧖`. The editor reads an invalid token next to one as an
@@ -184,7 +200,7 @@ let left_pat = function
   | AscPat (_, t) as p -> if open_for_colon t then give_up () else p
   | ( ConsPat (_, _) | TypeParamsPat (_, _) | ApPat (_, _) | BinHolePat (_, _) | InvalidPat _
     | ParenPat _ | EmptyHolePat | WildPat | AtomPat _ | VarPat _
-    | ConstructorPat (_, _) | TuplePat _ | ListPat _ | TupLabelPat (_, _)
+    | QualifiedPat _ | ConstructorPat (_, _) | TuplePat _ | ListPat _ | TupLabelPat (_, _)
     | LabelPat _ | IndicationPat _ | ExplicitNonlabelPat ) as p -> p
 
 (* What stands at an expression's right end, likewise. *)
@@ -751,6 +767,7 @@ nonAscriptingPat:
 appliedPat:
     | p = nonAscriptingPat { p }
     | f = appliedPat; p = patArgs { ApPat(f, p) }
+    | p = appliedPat; DOT; name = expLabel { QualifiedPat(qualifier p, pat_label name) }
     | f = appliedPat; TYP_AP_SYMBOL; tp = polyTpat; GREATER_THAN { TypeParamsPat(f, tp) }
 
 %inline patArgs:

@@ -786,6 +786,40 @@ and remold_typ_uni =
       }
     }
   }
+/* Seeing a dot settles the head of a constructor pattern. The receiver
+   is an expression. In make(A).N.C(x) that includes both the argument A
+   and the earlier dot, but not (x). Only go back to the preceding dot:
+   everything to its left was settled when we met it. */
+and remold_qualifier = (acc: t) => {
+  let rec take = (tail, acc: t) =>
+    switch (acc) {
+    | [Secondary(_) as p, ...rest] => take([p, ...tail], rest)
+    | [
+        Tile({ form: Compound(Ap | ApEmpty | ApExpTyp), sort: Pat, _ }) as p,
+        ...rest,
+      ] =>
+      take([p, ...tail], rest)
+    | [Tile({ sort: Label, _ }) as p, ...rest] =>
+      switch (List.split_while(rest, ~f=Piece.is_secondary)) {
+      | (
+          gaps,
+          [Tile({ form: Compound(Dot), sort: Pat, _ } as dot), ...rest],
+        ) =>
+        let before =
+          List.rev_append(
+            gaps,
+            [Tile(with_form(dot, dot.form, Exp)), ...rest],
+          );
+        remold_onto([p, ...before], Convex, tail, Exp);
+      | _ => remold_onto(acc, Convex, tail, Exp)
+      }
+    | [Tile({ sort: Pat, _ } as t) as p, ...rest]
+        when fst(Tile.shapes(t)) == Convex =>
+      remold_onto(rest, Nib.Shape.concave(), [p, ...tail], Exp)
+    | _ => remold_onto(acc, Convex, tail, Exp)
+    };
+  take([], acc);
+}
 and remold_pat_uni =
     (acc: t, shape, seg: t, parent_sorts): (t, Nib.Shape.t, t) =>
   switch (seg) {
@@ -812,6 +846,10 @@ and remold_pat_uni =
         )
       | None => (acc, shape, seg)
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
+      | Some({ form: Compound(Dot), _ } as t) =>
+        let (acc, shape, rest) =
+          remold_label_after([Tile(t), ...remold_qualifier(acc)], t, tl);
+        remold_pat_uni(acc, shape, rest, parent_sorts);
       | Some(t) =>
         switch (Tile.nibs(t)) {
         | (_, { shape, sort: Typ }) =>
@@ -848,6 +886,10 @@ and remold_pat = (acc: t, shape, seg: t): t =>
       | None => remold_after_tile(Pat, acc, remold_stray(shape, t), tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         remold_after_tile(Pat, acc, t, tl)
+      | Some({ form: Compound(Dot), _ } as t) =>
+        let (acc, shape, rest) =
+          remold_label_after([Tile(t), ...remold_qualifier(acc)], t, tl);
+        remold_pat(acc, shape, rest);
       | Some(t) =>
         switch (Tile.nibs(t)) {
         | (_, { shape, sort: Typ }) =>
