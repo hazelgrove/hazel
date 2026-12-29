@@ -675,19 +675,18 @@ let tests = (
       "induction on an unknown needs a complete set of cases",
       `Quick,
       () => {
-        let covers = (patterns, expected) => {
+        let covers = (~scrut_str="(2 : ?)", patterns, expected) => {
           let cases =
             List.map(patterns, ~f=pattern_str =>
               InductionCaseHelpers.mk_case(~pattern_str, ())
             );
           let step_kind =
-            InductionCaseHelpers.mk_induction_with_cases(
-              ~scrut_str="(2 : ?)",
-              ~cases,
-            );
+            InductionCaseHelpers.mk_induction_with_cases(~scrut_str, ~cases);
           let (model, _, _) =
             test_calculate(
               ~exp=parse_exp("true"),
+              /* as a context from a program that runs, without a use mode */
+              ~ctx=Builtins.ctx_init(None),
               mk_test_step(~step_kind, ()),
             );
           switch (model.step_kind) {
@@ -704,6 +703,12 @@ let tests = (
         covers([], false);
         covers(["3"], false);
         covers(["true", "false"], true);
+        /* A `3` is a Float here, also when the patterns are read again. */
+        let floats = covers(~scrut_str="((2.0, ?) : (Float, ?))");
+        floats(["(3, true)", "(4, false)"], false);
+        floats(["(3.0, true)", "(4.0, false)"], false);
+        floats(["(_, true)", "(_, false)"], true);
+        floats(["(3, (a=true, b=_))", "(4, (a=false, b=_))"], false);
       },
     ),
     test_case(
