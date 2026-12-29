@@ -259,8 +259,7 @@ let edit_law = {
 
 /* Include the damaged prefixes encountered on the way to a program,
    with no previous load to settle their forms. */
-let roots =
-  QCheck.Gen.oneof_list([(Order.E, Sort.Exp), (M, Mod), (S, Sig)]);
+let roots = Order.editor_roots;
 let entered = size => {
   open QCheck.Gen;
   let* (kind, root) = roots;

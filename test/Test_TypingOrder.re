@@ -1942,13 +1942,18 @@ let before_caret: list((Sort.t, string, list(Action.t))) = {
   ];
 };
 
+/* The same sorts of document for typing into an empty editor
+   and for continuing to edit at an arbitrary caret. */
+let editor_roots =
+  QCheck.Gen.oneof_list([(E, Sort.Exp), (M, Mod), (S, Sig)]);
+
 let gen_actions = (~size) => {
   open QCheck.Gen;
   let* (root, text, first) =
     oneof([
       oneof_list(before_caret),
       {
-        let* (kind, root) = oneof_list([(M, Sort.Mod), (E, Exp)]);
+        let* (kind, root) = editor_roots;
         let* tree = gen_tree(kind, size);
         let+ left = int_bound(12);
         (
