@@ -72,32 +72,29 @@ let message = (~prelude, ~scratch, info_map: Statics.Map.t) => {
     );
   let quoted = names =>
     String.concat(~sep=", ", List.map(names, ~f=x => "`" ++ x ++ "`"));
+  let choose =
+    fun
+    | [_] => ". Choose another name."
+    | _ => ". Choose other names.";
+  let are =
+    fun
+    | [_] => " is"
+    | _ => " are";
   let sentences =
     (
-      switch (ours) {
-      | [] => []
-      | [_] => [
-          "This exercise already defines "
-          ++ quoted(ours)
-          ++ ". Choose another name.",
-        ]
-      | _ => [
-          "This exercise already defines "
-          ++ quoted(ours)
-          ++ ". Choose other names.",
-        ]
-      }
+      List.is_empty(ours)
+        ? []
+        : ["This exercise already defines " ++ quoted(ours) ++ choose(ours)]
     )
     @ (
-      switch (built_in) {
-      | [] => []
-      | [_] => [
-          quoted(built_in) ++ " is already defined. Choose another name.",
+      List.is_empty(built_in)
+        ? []
+        : [
+          quoted(built_in)
+          ++ are(built_in)
+          ++ " already defined"
+          ++ choose(built_in),
         ]
-      | _ => [
-          quoted(built_in) ++ " are already defined. Choose other names.",
-        ]
-      }
     )
     @ (
       Poly.equal(given.use_mode, after.use_mode)

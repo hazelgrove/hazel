@@ -575,11 +575,14 @@ module View = {
         ~inject=a => inject(Lemmas(a)),
         ~result_kind=`NoTheorems,
         ~caption=
-          Node.div([
+          Virtual_dom.Vdom.Node.div([
             CellCommon.caption("Lemmas / Scratch Space"),
             ...Option.to_list(redefinitions)
                |> List.map(~f=message =>
-                    WebUtil.div_c("cell-error", [Node.text(message)])
+                    WebUtil.div_c(
+                      "cell-error",
+                      [Virtual_dom.Vdom.Node.text(message)],
+                    )
                   ),
           ]),
         ~lines=true,

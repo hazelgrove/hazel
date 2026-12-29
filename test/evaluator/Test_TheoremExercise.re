@@ -237,8 +237,8 @@ let goal_reads_the_prelude = {
     );
   /* A fact that names all that `e` does, whatever the type of `e` is */
   let theorem = (name, e, body) => {
-    let statement =
-      Exp.BinOp(
+    let statement: Exp.term =
+      BinOp(
         Poly(Equals),
         Exp.fresh(Ap(Forward, AtOnce.exp("fun _ -> 1"), e)),
         AtOnce.exp("1"),
