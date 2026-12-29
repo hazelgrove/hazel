@@ -1266,7 +1266,7 @@ m.two@<Int>(4)|},
     ),
     /* Otherwise the unfinished definition is no derivation term, for good. */
     test_case(
-      "What is quoted is bound only once it has a value",
+      "Steps in a module remain available and only values enter quotations",
       `Quick,
       () => {
         let rec go = (choose, fuel, exp) =>
@@ -1300,6 +1300,27 @@ m.two@<Int>(4)|},
               "{ let n = 2; let $x = if true then of_alfa_exp 2 end else of_alfa_exp 3 end; module M = { let y = of_alfa_exp $x + 1 end } }.M.y",
               "of_alfa_exp 2 + 1 end",
             ),
+            ({|{ let x = 1 + 1; let ? = 0 }|}, {|{ let x = 2; let ? = 0 }|}),
+            (
+              {|{ let x = 1 + 1; let y = 1 + 1; let ? = 1 }|},
+              {|{ let x = 2; let y = 2; let ? = 1 }|},
+            ),
+            (
+              {|(({ let x = !false; type T = proof_of x end } : ?) : { type T = proof_of true end; let x : Bool }).x|},
+              "true",
+            ),
+            (
+              {|let x = !false in { type T = proof_of x end }|},
+              {|{ type T = proof_of true end }|},
+            ),
+            (
+              {|(fun x -> { type T = proof_of x end })(!false)|},
+              {|{ type T = proof_of true end }|},
+            ),
+            (
+              {|case !false | x => { type T = proof_of x end } end|},
+              {|{ type T = proof_of true end }|},
+            ),
             /* What does not quote it can be bound before. */
             ("let $x = of_alfa_exp 2 end in 1 + 1", "2"),
           ],
@@ -1324,7 +1345,7 @@ m.two@<Int>(4)|},
       },
     ),
     test_case(
-      "Only a step that binds a quoted name waits for the value",
+      "A step waits before quoting or discarding an unfinished expression",
       `Quick,
       () => {
         /* With the step of a `case` shown, as a hidden one waits anyway. */
@@ -1361,6 +1382,12 @@ m.two@<Int>(4)|},
           [
             (Transition.LetBind("$x"), "let $x = 1 + 1 in 2", true),
             (ModuleBind("$x"), "{ let $x = 1 + 1; let y = 2 }", true),
+            (ModuleDiscardExp, "{ 1 + 1; let y = 2 }", false),
+            (
+              ModuleBind("x"),
+              "{ let x = !false; type T = proof_of x end }",
+              false,
+            ),
             (
               ModuleBind("$x"),
               "{ let $x = 1 + 1; let y = of_alfa_exp $x end }",
