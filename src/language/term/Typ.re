@@ -5460,10 +5460,15 @@ and read_item = (ctx, owner, lookup, item): Sig.t => {
         switch (signature_head(ctx, left)) {
         | None => projection()
         | Some((head, s)) =>
-          switch (recursive_instance(head)) {
-          | Some(_) =>
+          /* Following a module consumes a step even through a recursive
+             signature. Select it as a value here. Projecting from the
+             signature instead could pick a type of the same name, or
+             display a type application as a call. Only the final type
+             can need its recursive name. */
+          switch (recursive_instance(head), more) {
+          | (Some(_), []) =>
             fst(inspect_signature(ctx, head, path)) ? source : projection()
-          | None =>
+          | _ =>
             let root =
               List.is_empty(more)
                 ? Grammar.TypeRoot(name) : ValueRoot(name);
