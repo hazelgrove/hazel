@@ -5768,6 +5768,22 @@ let tests = (
   "Statics.Modules",
   [
     no_marks_test(
+      "A module at the start of a path can have the spelling of a base type",
+      {|module Int = {type T=Bool;let x:T=true} in ((Int.x:Int.T), (1:Int))|},
+    ),
+    no_marks_test(
+      "A parenthesized module named Void can stand before a module selection",
+      {|module Void = {module I={type T=Int}} in (1:(Void).I.T)|},
+    ),
+    no_marks_test(
+      "The same base spelling in a signature refers to the module at a dot",
+      {|type S={module Bool:{type T=Int};let x:Bool.T} in fun (m:S)->m.x+1|},
+    ),
+    inconsistent_typecheck(
+      "A base spelling alone still names the base type",
+      {|module Int = {type T=Bool;let x:T=true} in (Int.x:Int)|},
+    ),
+    no_marks_test(
       "A proposition sees another name of the same module",
       {|module A={let x=1} in module B=A in let m:{type P=proof_of B.x==1 end}={type P=proof_of A.x==1 end} in 1|},
     ),

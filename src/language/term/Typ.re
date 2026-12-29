@@ -401,6 +401,18 @@ let rec strip_wrappers = (ty: t): t =>
   | TypeMember(_) => ty
   };
 
+/* With a module to its left, a dot reads a value spelling.
+   The parser may already have recognized `Int` or `Void` as a
+   type token. That reading still applies in a type position. */
+let module_root_name = (term: term) =>
+  switch (term) {
+  | Var(name) => Some(name)
+  | Atom(cls) => Some(TyVar.of_written(BaseAtom.atom_token(cls)))
+  | Sum([]) => Some(TyVar.of_written(BaseAtom.void_token))
+  | DrvQuoteTy(s) => Some(TyVar.of_written(DrvSort.to_string(s)))
+  | _ => None
+  };
+
 type path_root = {
   name: TyVar.t,
   replace: t => t,
@@ -419,34 +431,15 @@ let rec path_root = (left: t): option(path_root) => {
          }
        );
   switch (term) {
-  | Var(name) =>
-    Some({
+  | Parens(inner) => within(inner, ty => Parens(ty))
+  | Projector(data, inner) => within(inner, ty => Projector(data, ty))
+  | _ =>
+    let+ name = module_root_name(term);
+    {
       name,
       replace: Fn.id,
       rename: x => Var(x) |> rewrap,
-    })
-  | Parens(inner) => within(inner, ty => Parens(ty))
-  | Projector(data, inner) => within(inner, ty => Projector(data, ty))
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | List(_)
-  | Arrow(_)
-  | Sum(_)
-  | Prod(_)
-  | Deferral
-  | Label(_)
-  | Rec(_)
-  | Poly(_)
-  | ProofOf(_)
-  | Path(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Sig(_)
-  | TypeMember(_) => None
+    };
   };
 };
 
@@ -2551,20 +2544,23 @@ and resolve_vars = (~reduce, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
   let rec module_prefix = (p: t): t => {
     let (term, wrap) = unwrap(p);
     switch (term) {
-    | Var(x) =>
-      switch (TyVar.as_written(x)) {
-      | Some(written) =>
-        Ctx.lookup_var(ctx, written)
-        |> Option.value_map(~default=p, ~f=(v: Ctx.var_entry) =>
-             Var(v.name) |> wrap
-           )
-      | None => p
-      }
     | Parens(q) => Parens(module_prefix(q)) |> wrap
     | Projector(d, q) => Projector(d, module_prefix(q)) |> wrap
     | Path(Select(q, _, l)) =>
       Path(Select(module_prefix(q), ModuleStep, l)) |> wrap
-    | _ => resolve_vars(~reduce, ~on_line, ctx, p)
+    | _ =>
+      switch (module_root_name(term)) {
+      | None => resolve_vars(~reduce, ~on_line, ctx, p)
+      | Some(x) =>
+        switch (TyVar.as_written(x)) {
+        | Some(written) =>
+          Ctx.lookup_var(ctx, written)
+          |> Option.value_map(~default=p, ~f=(v: Ctx.var_entry) =>
+               Var(v.name) |> wrap
+             )
+        | None => p
+        }
+      }
     };
   };
   /* Compatibility while type receivers are still written with a dot.

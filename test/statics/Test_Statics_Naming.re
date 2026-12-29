@@ -378,6 +378,11 @@ let shown_tests = [
     "[P.I.T]",
   ),
   shows(
+    "A module path with a root that also spells an atomic type reads back",
+    "module Int={type T=Bool;let x:T=true} in let it=Int.x in it",
+    "Int.T",
+  ),
+  shows(
     "A proposition uses the name still in scope after a shadow",
     "module A={let x=true} in let saved:proof_of A.x end=? in module B=A in module A={let x=false} in let it=saved in it",
     "proof_of B.x end",
