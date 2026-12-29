@@ -1606,6 +1606,47 @@ let f = fun (x : Tree) ->
 in ?|},
   );
 
+/* Asked in a context where `3` is an Int, the patterns that were read as those of
+   a Float cover no more than they did. */
+let read_again =
+  test_case(
+    "A pattern gets no hole by being read again",
+    `Quick,
+    () => {
+      let map =
+        statics(
+          parse_exp(
+            "fun x : (Float, ?) -> case x | (3, true) => 0 | (4, false) => 1 end",
+          ),
+        );
+      let arms =
+        Id.Map.data(map)
+        |> List.filter_map(~f=(info: Info.t) =>
+             switch (info) {
+             | InfoPat({ user_term: { term: Tuple(_), _ }, _ } as p) =>
+               Some(p)
+             /* only the two arms are tuples */
+             | _ => None
+             }
+           )
+        |> List.dedup_and_sort(~compare=(a: Info.pat, b: Info.pat) =>
+             Id.compare(Pat.rep_id(a.user_term), Pat.rep_id(b.user_term))
+           );
+      check(int, "arms", 2, List.length(arms));
+      let ty =
+        IdTagged.FreshGrammar.Typ.(prod([float(), unknown(Internal)]));
+      let covered =
+        switch (
+          Statics.check_coverage(~ctx=Builtins.ctx_init(None), ty, arms).
+            exhaustiveness
+        ) {
+        | Exhaustive => true
+        | Inexhaustive(_) => false
+        };
+      check(bool, "covered", false, covered);
+    },
+  );
+
 /* A `?` in the type of the value matched is what the patterns say of it. */
 let unknown_scrutinee_tests = {
   open IdTagged.FreshGrammar.Pat;
@@ -1679,6 +1720,22 @@ let unknown_scrutinee_tests = {
       "let f = fun x -> case x | 3 => 3 end in f(2)",
       int(0),
     ),
+    missing(
+      "literals under use Float",
+      "use Float in fun x : (Float, ?) -> case x | (3, true) => 0. | (4, false) => 1. end",
+      tuple([float(4.), bool(true)]),
+    ),
+    missing(
+      "a let under use Float",
+      "use Float in let (3, true) = (? : (Float, ?)) in ()",
+      tuple([float(3.), bool(false)]),
+    ),
+    missing(
+      "a parameter under use Float",
+      "use Float in fun ((3, true) : (Float, ?)) -> ()",
+      tuple([float(3.), bool(false)]),
+    ),
+    read_again,
     missing("one Boolean", "fun x -> case x | true => 1 end", bool(false)),
     complete(
       "both Booleans, even when given an integer",
@@ -1797,6 +1854,17 @@ let unknown_scrutinee_tests = {
       "both parts of a pair",
       "fun x -> case x | (3, true) => 0 | (true, 3) => 1 end",
       tuple([int(3), bool(false)]),
+    ),
+    missing(
+      "labels in another order beside another type",
+      "type G = +Y +W(?, G) in fun x -> case x | (W(1, Y), (r=true, l=true)) => 0 | (_, (l=_, r=false)) => 1 | 3 => 2 end",
+      tuple([
+        ap(ctr("W"), tuple([int(0), wild()])),
+        tuple_entries([
+          labeled("r", bool(true)),
+          labeled("l", bool(false)),
+        ]),
+      ]),
     ),
     missing(
       "labels beside a complete type",

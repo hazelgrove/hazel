@@ -472,7 +472,7 @@ let examples = [
   test_case("A projection from a number keeps its dot apart", `Quick, () =>
     ignore(reads_back(~well_typed=false, shown_with(), AtOnce.exp("(1).b")))
   ),
-  /* TODO: ExpToSegment.parenthesize does not go into derivation terms. It
+  /* TODO(#3817): ExpToSegment.parenthesize does not go into derivation terms. It
      needs a case for each of their forms, with the precedences of Form.re. */
   test_case(
     "Known to fail: a quotation put in another loses its grouping", `Quick, () =>
@@ -517,7 +517,7 @@ let examples = [
       );
     },
   ),
-  /* TODO: after `^^fold(` the `()` is taken for an empty argument list, and is
+  /* TODO(#3832): after `^^fold(` the `()` is taken for an empty argument list, and is
      no term when the last `)` comes (Triggers.expand_projector). A text that
      is read at once, as a file or a paste, is read right. */
   test_case(
