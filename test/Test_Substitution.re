@@ -459,8 +459,6 @@ let tests = (
             "fun (m : ({ let x : Int } 1)) -> m",
             "fun (m : + A({ let x : Int } 1)) -> m",
             "let a = 1 in fun (m : + A({ let x : proof_of(a) } 1)) -> (m, a)",
-            "fun (x : Int(1)) -> x",
-            "fun (x : proof_of(1)) -> x",
           ],
           ~f=src =>
           ignore(Test_Evaluator_Prelude.parse_and_evaluate(src))

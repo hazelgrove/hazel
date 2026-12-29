@@ -136,7 +136,30 @@ let evaluate_scratch = (m: History.Model.t): History.Model.t =>
   | None => m
   };
 
-let step = (~evaluate=Fn.id, clipboard, m: History.Model.t, key) => {
+/* The player calculates without dynamics, so that nothing is sent to a worker.
+   Statics then elaborates a program only if it is asked to. */
+let elaborating = (m: History.Model.t): History.Model.t => {
+  let globals = m.current.globals;
+  let settings = globals.settings;
+  {
+    ...m,
+    current: {
+      ...m.current,
+      globals: {
+        ...globals,
+        settings: {
+          ...settings,
+          core: {
+            ...settings.core,
+            elaborate: true,
+          },
+        },
+      },
+    },
+  };
+};
+
+let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
   let paste = text =>
     Action.Paste(Parser.prepare_clipboard(zipper(m), text));
   let active = a => Page.Update.Globals(ActiveEditor(a));
@@ -171,12 +194,12 @@ let step = (~evaluate=Fn.id, clipboard, m: History.Model.t, key) => {
       ~dynamics=false,
       u.model,
     )
-    |> evaluate;
+    |> Option.value(evaluate, ~default=Fn.id);
   | u => u.model
   };
 };
 
-let run = (~evaluate=Fn.id, ~observe, ~attempt, keys) => {
+let run = (~evaluate=?, ~observe, ~attempt, keys) => {
   let cache = Parser.segment_cache^;
   let force = CodeWithStatics.StaticsDebounce.force_on_next^;
   Exn.protect(
@@ -192,11 +215,13 @@ let run = (~evaluate=Fn.id, ~observe, ~attempt, keys) => {
         let edit = (before, key) => {
           attempt(key);
           let text = clipboard^;
-          let after = step(~evaluate, clipboard, before, key);
+          let after = step(~evaluate?, clipboard, before, key);
           observe(before, key, text, after);
           after;
         };
-        ignore(List.fold(keys, ~init=Test_Undo.mk_model(), ~f=edit));
+        let start = Test_Undo.mk_model();
+        let init = Option.is_some(evaluate) ? elaborating(start) : start;
+        ignore(List.fold(keys, ~init, ~f=edit));
       },
   );
 };
@@ -240,6 +265,8 @@ let projector_starts = [
   "let ^^probe(pow) = ^^slider(54) ** 2 in pow",
   "let (a, b) = (^^check(true), ^^slider(28)) in (a, b)",
   "^^text(\"hello\")",
+  /* A pattern inside a type (#3264) */
+  "fun (m : [{ let x : Int } 1]) -> m",
 ];
 
 let slide_texts: list(string) =
@@ -583,13 +610,13 @@ let wrong = (kind, what, details) => raise(Mismatch(kind, what, details));
 
 /* Stop a history on its first exception. Keep drawing independent histories
    so a common failure does not hide a second one in the same seed. */
-let check = (~start, ~evaluate, ~attempt, keys) => {
+let check = (~start, ~evaluate=?, ~attempt, keys) => {
   let prefix = ref([]);
   let record = key => {
     attempt();
     prefix := [key, ...prefix^];
   };
-  switch (run(~evaluate, ~observe=start(), ~attempt=record, keys)) {
+  switch (run(~evaluate?, ~observe=start(), ~attempt=record, keys)) {
   | () => None
   | exception (Mismatch(kind, what, details)) =>
     Some(((kind, what), List.rev(prefix^), details))
@@ -673,12 +700,12 @@ let law =
       ~slow_cases=?,
       ~parts=?,
       ~max_shrinks=Int.max_value,
-      ~evaluate=Fn.id,
+      ~evaluate=?,
       ~kinds=[],
       ~start=((), _, _, _, _) => (),
       name,
     ) => {
-  let check = check(~start, ~evaluate);
+  let check = check(~start, ~evaluate?);
   let actions = QuickAndSlow.aim("actions tried");
   let counts =
     List.map(["crashes", ...kinds], ~f=k => (k, QuickAndSlow.aim(k)));
