@@ -406,7 +406,8 @@ let read_on = (z: t, ~root): t => {
      is unchanged, so count from its start to put the caret back. */
   switch (z.caret) {
   | Inner(n) when !phys_equal(r, tokens) =>
-    Zipper.move_over(Right, n + 1, Caret.set(Outer, z)) |> Option.value_exn
+    let z = Caret.set(Outer, z);
+    Zipper.move_over(Right, n + 1, z) |> Option.value(~default=z);
   | Inner(_)
   | Outer => z
   };
