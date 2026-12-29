@@ -6902,6 +6902,160 @@ let shown_binding_tests = (
   ]),
 );
 
+/* Give generated holes the lexemes that MakeTerm records for an explicit `?`
+   and an unknown binary operator `w`, so random programs exercise lexeme
+   preservation through evaluation and stepping. */
+let stamp_hole_lexemes = (exp: Language.Exp.t): Language.Exp.t =>
+  Language.Exp.map_term(
+    ~f_exp=
+      (continue, e: Language.Exp.t) =>
+        switch (e.term) {
+        | EmptyHole => {
+            ...e,
+            annotation: {
+              ...e.annotation,
+              lexeme: Some("?"),
+            },
+          }
+        | MultiHole([Exp(_), Exp(_)]) =>
+          let e = continue(e);
+          {
+            ...e,
+            annotation: {
+              ...e.annotation,
+              lexeme: Some("w"),
+            },
+          };
+        /* Any other form keeps its annotation as generated; walk its children. */
+        | _ => continue(e)
+        },
+    exp,
+  );
+
+/* When the evaluator and the stepper reach the same term, they must also
+   print alike with lexeme-less holes distinguished (`~holes="_"`), proving
+   stepping kept every hole and unknown-operator lexeme the evaluator kept. */
+let stepper_result_prints_as_evaluator =
+    (evaluated: Language.Exp.t, stepped: Language.Exp.t): bool => {
+  let print = e => Printer.of_segment(~holes="_", exp_to_segment(e));
+  let eval_s = print(evaluated);
+  let step_s = print(stepped);
+  String.equal(eval_s, step_s)
+  || QCheck.Test.fail_reportf(
+       "evaluator printed %S, stepper printed %S",
+       eval_s,
+       step_s,
+     );
+};
+
+let stepper_lexeme_tests = {
+  let compared = QuickAndSlow.aim(~minimum=100, "programs compared");
+  let with_lexeme =
+    QuickAndSlow.aim(
+      ~minimum=20,
+      "results showing a hole or operator lexeme",
+    );
+  (
+    "ExpToSegment: Stepper lexemes",
+    [
+      /* A hole stepped as a whole keeps its unknown operator. Nothing inside
+         the hole steps, so each program needs a step whose result is the hole. */
+      test_case("A step to a hole keeps its operator", `Quick, () =>
+        List.iter(
+          ~f=
+            src => {
+              let rec go = (n, e) => {
+                let text = print_seg(exp_to_segment(e));
+                check(
+                  bool,
+                  text,
+                  true,
+                  String.is_substring(text, ~substring=" w"),
+                );
+                switch (n < 9 ? Test_Evaluator_Prelude.single_step(e) : None) {
+                | Some(e) => go(n + 1, e)
+                | None => n
+                };
+              };
+              let steps =
+                go(0, Test_Evaluator_Prelude.(elaborate(parse_exp(src))));
+              check(bool, src ++ ": takes a step", true, steps > 0);
+            },
+          [
+            "(0 w (1 + 1))",
+            "(0 w (1 >=. 2.))(3)",
+            "((0 w (1 >=. 2.))(use 1 in 2))",
+          ],
+        )
+      ),
+      /* The evaluator keeps lexemes, so the stepper must keep the same ones:
+         an unknown operator, and an explicit `?` (other holes print as `_`
+         here, to tell them apart). */
+      test_case("The stepper's result prints as the evaluator's", `Quick, () =>
+        List.iter(
+          ~f=
+            src => {
+              open Test_Evaluator_Prelude;
+              let e = elaborate(parse_exp(src));
+              let print = e =>
+                Printer.of_segment(~holes="_", exp_to_segment(e));
+              switch (full_small_step_reduction(e)) {
+              | StepLimitExceeded => fail(src ++ ": did not finish")
+              | LimitedCompleted((stepped, _)) =>
+                check(string, src, print(evaluate(e)), print(stepped))
+              };
+            },
+          [
+            "let x = ? in x",
+            "(?)",
+            "let x = 1 + 1 in 0 w x",
+            "(fun x -> x w 2)(1 + 1)",
+            "1; (2 w 3)",
+          ],
+        )
+      ),
+      ...QuickAndSlow.law(
+           ~quick=80,
+           ~count=400,
+           ~aims=[compared, with_lexeme],
+           "Stepping keeps the same hole and operator lexemes as evaluation",
+           QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+           exp => {
+             open Test_Evaluator_Prelude;
+             let exp = stamp_hole_lexemes(exp);
+             let e = elaborate(exp);
+             switch (
+               Language.Evaluator.evaluate_and_limit(
+                 ~step_limit=2000,
+                 ~env=Language.Builtins.env_init,
+                 e,
+               ),
+               full_small_step_reduction(
+                 ~step_limit=200,
+                 Language.Substitution.in_exp(Language.Builtins.env_init, e),
+               ),
+             ) {
+             | (
+                 LimitedCompleted((evaluated, _)),
+                 LimitedCompleted((stepped, _)),
+               )
+                 when Language.Exp.fast_equal(stepped, evaluated) =>
+               QuickAndSlow.reach(compared);
+               let text =
+                 Printer.of_segment(~holes="_", exp_to_segment(evaluated));
+               if (String.is_substring(text, ~substring="?")
+                   || String.is_substring(text, ~substring=" w")) {
+                 QuickAndSlow.reach(with_lexeme);
+               };
+               stepper_result_prints_as_evaluator(evaluated, stepped);
+             | _ => true
+             };
+           },
+         ),
+    ],
+  );
+};
+
 let all = [
   shown_binding_tests,
   ("Round-Trip: Negative values", negative_numbers),
@@ -6965,5 +7119,6 @@ let all = [
   defensive_paren_tests,
   hidden_fixpoint_tests,
   evaluated_binding_tests,
+  stepper_lexeme_tests,
   property_tests,
 ];
