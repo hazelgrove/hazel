@@ -845,6 +845,10 @@ let regressions = [
     [paste("test ^^probe(1) == 1 end"), Drain, Dynamics],
   ),
   example(
+    "Switching off with a run pending clears its worklist",
+    [paste("1 + 2"), Check, Hear(Ack, 0), Dynamics, Apply(0)],
+  ),
+  example(
     "Repasting a test replaces its result site",
     repaste("test 1 == 1 end"),
   ),

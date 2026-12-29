@@ -145,6 +145,9 @@ let check_cell =
     fail("different sample targets");
   };
   if (!dynamics) {
+    if (!Util.Id.Map.is_empty(EvalResult.Model.pending_eval_ids(b))) {
+      fail("active worklist while evaluation is off");
+    };
     if (Option.is_some(EvalResult.Model.probe_results(b))
         || Option.is_some(EvalResult.Model.test_results(b))) {
       fail("samples or tests while evaluation is off");

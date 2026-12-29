@@ -139,8 +139,9 @@ module Model = {
            )
       : model.incr_eval |> Calc.get_saved(IncrEval.empty);
 
-  let pending_eval_ids = (model: t): EvalWorklist.t =>
-    eval_is_pending(model) ? model.pending_eval_ids : Id.Map.empty;
+  /* Viewport tracking follows the worklist itself. Finishing a run or
+     switching evaluation off already empties it. */
+  let pending_eval_ids = (model: t): EvalWorklist.t => model.pending_eval_ids;
 
   /* An answer can come to a state that did not ask for it: the page has gone
      back to an earlier state meanwhile (undo), or on to a later one. */
