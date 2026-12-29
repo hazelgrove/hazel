@@ -119,6 +119,57 @@ module Model = {
   ];
 };
 
+/* The goal must see the instructor's definitions. Repeating the entire
+   prelude would also rebind names the learner left alone, so the stepper
+   would withhold every lemma that used one of them. Follow exactly the
+   scopes through which the next cell is appended. */
+let stitch = (~prelude, ~lemmas, ~theorem) => {
+  open Language;
+  let names = (e: Exp.t) =>
+    switch (e.term) {
+    | Let(p, _, _) =>
+      List.map(Pat.bound_vars(SugaredLet.binder(p)), ~f=x => `Value(x))
+    | ModuleExp(mp, _, _) =>
+      switch (MPat.name(mp)) {
+      | None => []
+      | Some(x) => [`Value(x), `Type(x)]
+      }
+    | TyAlias(tp, _, _) =>
+      TPat.head_name_of(tp)
+      |> Option.to_list
+      |> List.map(~f=x => `Type(TyVar.written(x)))
+    | Use(_) => [`Mode]
+    /* Facts have their own scope. A sequence or filter binds no name. */
+    | _ => []
+    };
+  let shadowed =
+    EditorUtil.fold_cell(
+      ~modules=true,
+      ~last=_ => Set.Poly.empty,
+      ~f=(e, _, found) => List.fold(names(e), ~init=found, ~f=Set.add),
+      lemmas,
+    );
+  let append = EditorUtil.append_exp(~modules=true);
+  let scratch = append(prelude, lemmas);
+  let goal =
+    if (Set.is_empty(shadowed)) {
+      theorem;
+    } else {
+      prelude
+      |> ProofHacks.strip_theorems
+      |> Exp.replace_all_ids
+      |> EditorUtil.fold_cell(
+           ~modules=true,
+           ~last=_ => theorem,
+           ~f=
+             (e, put, body) =>
+               List.exists(names(e), ~f=Set.mem(shadowed))
+                 ? put(body) : body,
+         );
+    };
+  (scratch, append(scratch, goal));
+};
+
 module Update = {
   open Updated;
 
@@ -316,17 +367,12 @@ module Update = {
       ).
         term;
 
-    let stitched_scratch =
-      EditorUtil.append_exp(just_prelude_term, just_lemmas_term);
-    let stitched_theorem =
-      stitched_scratch
-      |> EditorUtil.append_exp(
-           _,
-           just_prelude_term
-           |> Language.ProofHacks.strip_theorems
-           |> Language.Exp.replace_all_ids,
-         )
-      |> EditorUtil.append_exp(_, just_theorem_term);
+    let (stitched_scratch, stitched_theorem) =
+      stitch(
+        ~prelude=just_prelude_term,
+        ~lemmas=just_lemmas_term,
+        ~theorem=just_theorem_term,
+      );
 
     // Worker Setup
     let worker_request: ref(list((string, WorkerServer.Request.value))) =
