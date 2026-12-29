@@ -817,6 +817,16 @@ let proof_result = d => {
   );
 };
 
+let lowercase = d =>
+  switch (d.head) {
+  | Field
+  | Family
+  | Member => true
+  | Simple
+  | Apply
+  | Both => false
+  };
+
 /* The owner of a value used in a proposition is in scope here.
    The same module under another name gives the same proposition.
    Replacing it by a different module may change the proposition. */
@@ -824,7 +834,9 @@ let proof_alias = d => {
   let module_ = x => wrap(d, ~declared=false, fmt("{let x=%s}", x));
   let x = witness(d);
   let other = d.int_ ? "2" : "false";
-  let owner = path(d, "A");
+  /* A capitalized variable initially parses as a possible constructor. */
+  let (root, copy) = lowercase(d) ? ("a", "c") : ("A", "C");
+  let owner = path(d, root);
   let proposition = name =>
     if (d.int_) {
       fmt("%s.x==1", name);
@@ -846,7 +858,7 @@ let proof_alias = d => {
       fmt("let m:%s=%s in m.y", view, body);
     };
   };
-  let pre = fmt("module A=%s in ", module_(x));
+  let pre = fmt("module %s=%s in ", root, module_(x));
   List.iter(
     [false, true],
     ~f=force => {
@@ -865,11 +877,22 @@ let proof_alias = d => {
       );
     },
   );
-  let different =
-    pre ++ fmt("module C=%s in ", module_(other)) ++ compare(path(d, "C"));
-  marked(different, "expected the other proposition to be rejected", text =>
+  /* A second binding of the same literal is a different owner,
+     even when substitution would supply two identical values. */
+  let independent =
+    pre ++ fmt("module %s=%s in ", copy, module_(d.shadow ? other : x));
+  let target = path(d, copy);
+  marked(independent ++ compare(target), "expected two distinct owners", text =>
     word(text, "P")
   );
+  if (!d.shadow) {
+    let through = independent ++ compare(~force=true, target);
+    let c = clean(through);
+    switch (Eval.evaluate(c.elab).term) {
+    | Dot(_) => ()
+    | _ => fail(through, "the cast confused a copy with a second name")
+    };
+  };
 };
 
 /* A saved proposition keeps the outer root. Rename an unrelated
@@ -1680,6 +1703,7 @@ let entries = [
       ("nested modules", d => !List.is_empty(d.inside)),
       ("width casts", d => d.shadow),
       ("casts through unknown", d => !d.shadow),
+      ("lowercase owners", lowercase),
       ...aliases_used,
     ],
     "a quoted value has the same owner through a second name",
