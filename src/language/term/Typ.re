@@ -7389,6 +7389,15 @@ let close_paths =
                   let given = weak_head_normalize(inner, ty);
                   is_applied_there(given) || fast_equal(given, ty)
                     ? continue(ty) : go(given);
+                /* A value prefix names an owner, even if its type
+                   happens to be a signature. Reducing M.I in M.I.T
+                   would replace it by that signature before leaving
+                   could find a surviving name for M.I. */
+                | Path(
+                    Select(_, ModuleStep, _) | Call(_) | Instantiate(_) |
+                    Narrow(_),
+                  ) =>
+                  TypWalk.map_path_types(go, ty)
                 | Path(Select(_))
                 | ProdProjection(_) when escapes(ty) =>
                   let canonical = outward(ty);

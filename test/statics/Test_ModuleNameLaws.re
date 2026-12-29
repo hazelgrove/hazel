@@ -3072,6 +3072,26 @@ module Abstract = {
       ++ (Poly.(e.d.alias == Match) ? " end" : "");
     ignore(reject(use(other)));
     public_result(use("m"), "0");
+    /* A second name only carries the types that can still be
+       selected through it. Try both orders of two names, and a
+       selection below the module which is being narrowed. */
+    let (local, owner) =
+      e.d.shadow ? (pre ++ "module M={module I=A} in ", "M.I") : (pre, "A");
+    let m = e.d.shadow ? "M" : "A";
+    let kept = "module C=" ++ m;
+    let dropped = "module B=(" ++ m ++ ":{})";
+    let bundle = names =>
+      fmt("module Q=(%s{%s;let v=%s.x}) in ", local, names, owner);
+    marked(
+      bundle(dropped) ++ "Q.v",
+      "the only surviving name has lost the hidden member",
+      text =>
+      String.is_substring(text, ~substring="hidden")
+    );
+    let names =
+      e.d.other_first ? dropped ++ ";" ++ kept : kept ++ ";" ++ dropped;
+    let caller = e.d.shadow ? "Q.C.I" : "Q.C";
+    public_result(bundle(names) ++ caller ++ ".read(Q.v)", "0");
     let escaped = "let z=(" ++ pre ++ "A.x) in z";
     ignore(reject(escaped));
     /* The type of the result can be learned in the body, even when
@@ -3492,6 +3512,12 @@ module Abstract = {
         ? ("module C=f(A)", "p.C")
         : (saved_maker ++ ";" ++ saved_key, "p.make(p.K)");
     public_result(package("", mk ++ key, kept) ++ path ++ ".read(p.k)", "0");
+    let dropped = "module Short=(A:{})";
+    ignore(reject(package(mk, key, dropped) ++ "p.k"));
+    public_result(
+      package(mk, key, dropped ++ ";" ++ saved_key) ++ "f(p.K).read(p.k)",
+      "0",
+    );
   };
 
   /* Inside a signature a sibling's call can determine a member's
