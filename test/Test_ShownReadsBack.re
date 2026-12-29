@@ -474,14 +474,43 @@ let examples = [
       ignore(reads_back(~well_typed=false, shown_with(), elaborated(src)))
     )
   ),
-  test_case("A recursive signature projects a type with two dots", `Quick, () =>
-    List.iter(["Self.T", "Self.Self.T"], ~f=path =>
+  test_case(
+    "A recursive signature projects a type with two dots",
+    `Quick,
+    () => {
       check_result(
-        "type R = { module Self : R; type T = ["
-        ++ path
-        ++ "] } in fun (x : R..T) -> x",
-      )
-    )
+        "type R = { module Self : R; type T = [Self.T] } in fun (x : R..T) -> x",
+      );
+      /* Opening a sibling can put the recursive type in the middle of
+         a projection. Exercise that path before normalization. */
+      module F = IdTagged.FreshGrammar;
+      let receiver =
+        F.Typ.rec_(
+          F.TPat.var("R"),
+          F.Typ.sig_([
+            Sig.module_item("Self", F.Typ.var("R")),
+            F.Sig.sig_type(F.TPat.var("T"), F.Typ.int()),
+          ]),
+        );
+      let ty = Typ.project(receiver, ["Self", "T"]);
+      let e =
+        F.Exp.fn(
+          F.Pat.asc(F.Pat.var("x"), ty),
+          F.Exp.var("x"),
+          None,
+          None,
+        );
+      let display = shown_with(~casts=true, ());
+      ignore(reads_back(display, e));
+      let text = shown_text(display, e);
+      check(
+        bool,
+        text,
+        true,
+        String.is_substring(text, ~substring="..Self..T"),
+      );
+      check_result(text);
+    },
   ),
   test_case("A displayed result keeps the binder of its signature", `Quick, () =>
     check_result(
