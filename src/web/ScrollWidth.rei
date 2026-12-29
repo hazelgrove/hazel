@@ -1,3 +1,3 @@
 /* Fit every cell's code box to the probes drawn in it. Call after each
-   render, once the probe displays are in place (ProbeStagger). */
+   render, after requesting the probe placements (ProbeStagger). */
 let fit_code_boxes: unit => unit;
