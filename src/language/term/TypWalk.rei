@@ -92,6 +92,10 @@ let has_module_path: t => bool;
 let free_vars:
   (~bound: list(TyVar.t)=?, ~types_only: bool=?, t) => list(TyVar.t);
 
+/* Substitution also reaches the arguments of a name. The path by which
+   a type was called, unlike an argument, is not itself substituted. */
+let substitution_vars: t => list(TyVar.t);
+
 /* The variables free in [ty], or in the paths and arguments of its
    names and those of its parts (IdTagged.names): what a substitution or a
    renaming has to look at, as it goes into such arguments too, where a variable

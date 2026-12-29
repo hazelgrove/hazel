@@ -379,6 +379,40 @@ let escape = d => {
       by(d, path(d, "A"), b => b ++ ".x"),
     );
   ignore(use(d, prefix, rhs));
+  /* A join can leave an argument only in the spelling of an alias.
+     Moving the same definition out of a module must preserve it. */
+  let (decl, arg, want) =
+    d.shadow
+      ? (
+        "type T(a)=[a]",
+        "T(" ++ ground(d) ++ ")",
+        "[" ++ ground(d) ++ "]",
+      )
+      : ("type T=" ++ ground(d), "T", ground(d));
+  let see = (local, arg) => {
+    let result =
+      d.other_first ? "if true then y else 1" : "if false then 1 else y";
+    let pre =
+      fmt(
+        "type Box(a)=Int in let it=%s in let y:Box(%s)=1 in %s in ",
+        local,
+        arg,
+        result,
+      );
+    let source = pre ++ "it";
+    let (ctx, ty) = at_it(clean(source));
+    let text = inspect(ctx, ty);
+    reads(source, ctx, ty, text);
+    let shown = "Box(" ++ want ++ ")";
+    expect(source, "argument of the surviving alias", shown, text);
+    let at = pre ++ "(it:String)";
+    let errors = String.concat(~sep="\n", check(at).errors);
+    if (!String.is_substring(errors, ~substring=shown)) {
+      fail(at, errors);
+    };
+  };
+  see(decl, arg);
+  see("module M={" ++ decl ++ "}", "M." ++ arg);
 };
 
 /* C. Consistently rename a binder over a shadowed name, never over a

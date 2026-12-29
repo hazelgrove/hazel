@@ -7038,7 +7038,7 @@ let sig_module_member_names =
 
 let rec spell_out = (~def: TyVar.t => option(t), ty: t): t =>
   switch (
-    List.find_map(free_vars(ty), ~f=x =>
+    List.find_map(TypWalk.substitution_vars(ty), ~f=x =>
       Option.map(def(x), ~f=defined => (x, defined))
     )
   ) {

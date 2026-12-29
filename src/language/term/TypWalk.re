@@ -192,14 +192,15 @@ let types_in = (ty: t): list(t) =>
   | TypeMember(_) => parts(ty)
   };
 
-/* Free variables, each once. [in_names] includes names and their arguments,
-   [types_only] follows types_in. Keep the
+/* Free variables, each once. Include arguments of names, or also
+   their paths, on request. [types_only] follows types_in. Keep the
    result for each form that can hold a type twice. */
 let free_vars_by =
     (
       ~found: (t, TyVar.t) => 'x,
       ~var_of: 'x => TyVar.t,
       ~in_names=false,
+      ~in_arguments=false,
       ~types_only=false,
       (),
     )
@@ -218,12 +219,21 @@ let free_vars_by =
   and free = (ty: t): list('x) =>
     switch (IdTagged.names(ty)) {
     | Names([_, ..._])
-    | Disagree(_) when in_names =>
-      ObjectTable.find_or_add(named, ty, () =>
-        in_names_of(ty)
-        |> List.fold(~init=free_in_term(ty), ~f=(xs, arg) =>
-             union(xs, free(arg))
-           )
+    | Disagree(_) when in_names || in_arguments =>
+      ObjectTable.find_or_add(
+        named,
+        ty,
+        () => {
+          let inputs =
+            in_names
+              ? in_names_of(ty)
+              : List.concat_map(IdTagged.called(ty), ~f=({ args, _ }) =>
+                  args
+                );
+          List.fold(inputs, ~init=free_in_term(ty), ~f=(xs, arg) =>
+            union(xs, free(arg))
+          );
+        },
       )
     | _ => free_in_term(ty)
     }
@@ -322,6 +332,7 @@ let free_vars = (~bound=[], ~types_only=false, ty: t): list(TyVar.t) =>
     ~bound,
     types_only ? free_vars_in_types(ty) : free_vars_in_all(ty),
   );
+let substitution_vars = names_by(~in_arguments=true, ());
 let mentioned_vars_in_all = names_by(~in_names=true, ());
 let mentioned_vars = (~bound=[], ty: t): list(TyVar.t) =>
   unbound(~bound, mentioned_vars_in_all(ty));
