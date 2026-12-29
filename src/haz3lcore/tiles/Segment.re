@@ -104,29 +104,47 @@ let incomplete_tiles =
     };
   });
 
-/* Stack-safe accumulator traversal (preserves traversal order): segments can
- * be tens of thousands of pieces and stdlib concat/concat_map recursion
- * overflows the JS stack under js_of_ocaml; recursion here only descends
- * into children, so depth is bounded by term nesting. */
-let rec incomplete_tiles_deep = (seg: t) =>
-  List.rev(incomplete_tiles_deep_acc([], seg))
-and incomplete_tiles_deep_acc = (acc, seg: t) =>
-  List.fold_left(
-    ~f=
-      (acc, p) =>
-        switch (p) {
-        | Piece.Tile(t) =>
-          let acc = !Tile.is_complete(t) ? [t, ...acc] : acc;
-          List.fold_left(
-            ~f=(acc, child) => incomplete_tiles_deep_acc(acc, child),
-            ~init=acc,
-            t.children,
-          );
-        | _ => acc
-        },
-    ~init=acc,
+/* Completeness belongs to a tile and its children. It does not
+   depend on where the tile stands or on which side asked. */
+let completeness = PhysMemo.create();
+let rec deep_tile_complete = seg =>
+  List.for_all(
     seg,
-  );
+    ~f=
+      fun
+      | Piece.Tile(t) => complete_through_children(t)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => true,
+  )
+and complete_through_children = (t: Tile.t) =>
+  switch (t.children) {
+  | [] => Tile.is_complete(t)
+  | [_, ..._] =>
+    let check = () =>
+      Tile.is_complete(t) && List.for_all(t.children, ~f=deep_tile_complete);
+    TypingWork.incremental()
+      ? PhysMemo.find_or_add(completeness, t, ~compute=check) : check();
+  };
+
+/* Always visit a tile before its children. A request to the left of
+   the caret visits siblings and children from right to left. Only
+   descending into a tile takes another frame. */
+let incomplete_tiles_deep = (~side: Direction.t=Right, seg: t) => {
+  let order = xs => side == Left ? List.rev(xs) : xs;
+  let rec below = (acc, seg: t) =>
+    List.fold_left(order(seg), ~init=acc, ~f=(acc, p) =>
+      switch (p) {
+      | Piece.Tile(t)
+          when TypingWork.incremental() && complete_through_children(t) => acc
+      | Piece.Tile(t) =>
+        let acc = Tile.is_complete(t) ? acc : [t, ...acc];
+        List.fold_left(order(t.children), ~init=acc, ~f=below);
+      | _ => acc
+      }
+    );
+  List.rev(below([], seg));
+};
 
 let incomplete_tiles_to_missing_shards = seg =>
   seg |> List.concat_map(~f=Tile.missing_shards);
@@ -2782,11 +2800,6 @@ let exists_deep = (~f: Piece.t => bool) => {
       || search(rest)
     };
   search;
-};
-
-let deep_tile_complete = {
-  let has_incomplete = exists_deep(~f=p => !Piece.is_complete(p));
-  seg => !has_incomplete(seg);
 };
 
 let mk_duo = (sort: Sort.t, seg: t): Piece.t =>
