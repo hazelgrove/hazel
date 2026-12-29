@@ -1713,6 +1713,45 @@ let check_incomparable = program => {
   };
 };
 
+/* At the last hole a filling can refer to every preceding module,
+   each in turn with access to its predecessors. None of those values
+   is new syntax in the result. */
+let test_hole_inputs =
+  test_case(
+    "An item hole shares its inputs, including earlier item holes",
+    `Quick,
+    () => {
+      let size = e => {
+        let n = ref(0);
+        ignore(
+          Language.Grammar.map_exp_annotation(
+            x => {
+              incr(n);
+              x;
+            },
+            e,
+          ),
+        );
+        n^;
+      };
+      let name = i => "u" ++ Int.to_string(i);
+      List.iter(
+        [2, 5, 10],
+        ~f=n => {
+          let bindings =
+            List.init(n, ~f=i => "let " ++ name(i) ++ "={type T={?}} in ");
+          let source = String.concat(bindings) ++ name(n - 1);
+          let exp = elaborate(parse_exp(source));
+          check(bool, source, true, size(evaluate(exp)) <= size(exp));
+        },
+      );
+      /* Only u can still mention the argument x at the last hole. */
+      let prefix = "let f=fun (x:Int) -> let u={type T={?}} in let x=0 in ({type A={?}}:?) in f(1)==";
+      check_results(~expected="true", prefix ++ "f(1)");
+      check_incomparable(prefix ++ "f(2)");
+    },
+  );
+
 let printed_captures =
   test_case(
     "A printed closure distinguishes aliases from identical modules",
@@ -2092,6 +2131,7 @@ let tests = (
     test_payload_equality,
     test_equal_module_values,
     printed_captures,
+    test_hole_inputs,
     test_module_equality_matches_members_by_name,
     test_differing_module_values,
     test_single_binding,

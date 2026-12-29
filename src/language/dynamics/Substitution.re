@@ -122,16 +122,35 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Var(x) =>
           switch (Environment.lookup(env, x)) {
           | Some({ term: Var(y), _ }) when String.equal(y, x) => e
-          /* Each copy gets its own ids. `prepare` has already expanded the
-             value's closures, so re-iding here reaches what they held
-             (#2493/F31) */
           | Some(value) =>
-            let copy = Exp.replace_all_ids(value);
             switch (e.annotation.quoted) {
-            | Some(ModulePath(_)) => with_path(e, copy)
+            /* An item hole can depend on many preceding modules with
+               holes of their own. Copy only their reference. Copying
+               their syntax would double its size at each binding. */
+            | Some(HoleInput(name, _)) =>
+              switch (value.term) {
+              | Var(y) => rewrap(Var(y))
+              | _ =>
+                let input =
+                  Environment.extend(
+                    Environment.empty,
+                    (TyVar.written(name), value),
+                  );
+                {
+                  term: EmptyHole,
+                  annotation: {
+                    ...e.annotation,
+                    quoted: Some(HoleInput(name, input)),
+                  },
+                };
+              }
+            /* Each syntax copy gets its own ids, including those
+               of the closures `prepare` expanded (#2493/F31). */
+            | Some(ModulePath(_)) =>
+              with_path(e, Exp.replace_all_ids(value))
             | Some(FreeName(_))
-            | None => copy
-            };
+            | None => Exp.replace_all_ids(value)
+            }
           | None => e
           }
 

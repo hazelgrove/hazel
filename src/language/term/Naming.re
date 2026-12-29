@@ -230,6 +230,7 @@ let choose_name = (~fuel, ~by_name, ~written_out, ~more, names) => {
    above. A type alias can never name a value. */
 let show_quoted = (~fuel, ~missing, ctx, e: TermBase.Exp.t) =>
   switch (e.annotation.quoted) {
+  | Some(HoleInput(_))
   | None => e
   | Some(FreeName(x)) =>
     switch (Ctx.lookup_value(ctx, TyVar.written(x))) {

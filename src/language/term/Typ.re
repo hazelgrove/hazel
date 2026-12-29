@@ -6243,7 +6243,7 @@ let quoted_value = (ctx, e: TermBase.Exp.t) => {
     | _ =>
       switch (e.annotation.quoted) {
       | Some(ModulePath(p)) => Some(p)
-      | Some(FreeName(_))
+      | Some(FreeName(_) | HoleInput(_))
       | None => None
       }
     };
@@ -7711,6 +7711,7 @@ type known = {
   /* Whether a pair of tuples whose labels only may fit does not meet. */
   labels_known: bool,
   settled: Lazy.t(Hashtbl.t(question, option(met))),
+  inputs: Equality.input_pairs,
   mutable resting: list(question),
   mutable steps: int,
   mutable given_up: int,
@@ -9097,7 +9098,8 @@ and meet_terms =
         resolved(t1)
         && resolved(t2)
         && Option.exists(meet(ctx, t1, t2), ~f=is_both);
-      Equality.same_proposition(~same_type, e1, e2) ? first : None;
+      Equality.same_proposition(~inputs=known.inputs, ~same_type, e1, e2)
+        ? first : None;
     | (ProofOf(_), _) => None
     /* An application with a deferred slot is met as the type function it is
        (TypDeferral.expand), so no slot comes here. */
@@ -9120,6 +9122,7 @@ let found_meet =
     let known = {
       labels_known,
       settled: lazy(Hashtbl.Poly.create()),
+      inputs: Equality.input_pairs(),
       resting: [],
       steps: 0,
       given_up: 0,
