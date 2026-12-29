@@ -5268,9 +5268,22 @@ let test_proof_escape =
     "A proof in a result type cannot outlive the value it names",
     `Quick,
     () => {
+      let escapes = (name, source) => {
+        let names =
+          marks_of(source)
+          |> List.filter_map(
+               ~f=
+                 fun
+                 | Language.Mark.ProofEscapes(x) => Some(x)
+                 | _ => None,
+             )
+          |> List.dedup_and_sort(~compare=String.compare);
+        Alcotest.(check(list(string)))(source, [name], names);
+      };
       List.iter(
         [
           "let x=true in {type T=proof_of x end}",
+          "fun (x : Int, p : proof_of (let g(y) = 1 in x) == 1 end) -> p",
           "let m = (let x=true in { type T = proof_of x end;let a=1}) in let x=false in (m : {type T=proof_of x end;let a:Int}).a",
           "fun (x:Bool) -> {type T=proof_of x end}",
           "case true | x => {type T=proof_of x end} end",
@@ -5285,21 +5298,29 @@ let test_proof_escape =
           "let x=true in (fun (a:proof_of x end) -> a)",
           "let x=true in type P=proof_of x end in fun x -> (?:P)",
         ],
-        ~f=source => {
-          let names =
-            marks_of(source)
-            |> List.filter_map(
-                 ~f=
-                   fun
-                   | Language.Mark.ProofEscapes(x) => Some(x)
-                   | _ => None,
-               )
-            |> List.dedup_and_sort(~compare=String.compare);
-          Alcotest.(check(list(string)))(source, ["x"], names);
-        },
+        ~f=escapes("x"),
       );
       List.iter(
         [
+          "module M = { let y = true } in { type T = proof_of M.y end }",
+          "module M = { type T = Bool } in type N = Int in let p : proof_of module N = M in (true : N.T) == true end = ? in p",
+          "{ module M = { let y = true }; type T = proof_of M.y end }",
+          "type S = { module M : { let y : Bool }; type P = proof_of M.y end } in 1",
+          "module M = { let y = true } in (?:proof_of M.y end)",
+          "module M = { let y = true } in let f=fun v -> (?:proof_of M.y end) in f",
+        ],
+        ~f=escapes("M"),
+      );
+      escapes(
+        "N",
+        "module M = { let y = true } in module N=M in {type T=proof_of N.y end}",
+      );
+      List.iter(
+        [
+          "module M = { let y = true } in {type T=proof_of (module M={let y=false} in M.y) end}",
+          "module M = { type T = Bool } in {type P = proof_of (true : M.T) end}",
+          "let m = { type T = Bool } in {type P = proof_of (true : m.T) end}",
+          "module M = { let y = true } in type S=+M in {type P = proof_of M==M end}",
           "let x = true in ({ type T = proof_of x end; let a = 1 } : { type T = proof_of x end; let a : Int }).a",
           "let x = true in let n = {type P=proof_of x end;let a=5} in let f = fun (m : {type P = proof_of x end; let a:Int}) -> m.a in let x = false in f(n)",
           "let x=true in let m = {type T=proof_of x end} in let n = (let x=false in m) in 1",

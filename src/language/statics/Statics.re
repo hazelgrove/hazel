@@ -91,10 +91,18 @@ let proof_scope_marks = (m, ty, bound): list(Mark.t) =>
       TypWalk.once((continue, ty) =>
         switch (Typ.term_of(ty)) {
         | ProofOf(e) =>
+          /* The co-context distinguishes a capitalized module from
+             a constructor. Only its uses as a value escape here.
+             A type path in an annotation closes with the type. */
           Option.iter(Map.lookup_exp(Exp.rep_id(e), m), ~f=info =>
-            List.iter(Exp.free_vars(e), ~f=x =>
+            List.iter(VarMap.to_list(info.co_ctx), ~f=((x, uses)) =>
               switch (Ctx.lookup_var(info.ctx, x)) {
-              | Some(v) when Id.Set.mem(leaving, v.id) =>
+              | Some(v)
+                  when
+                    Id.Set.mem(leaving, v.id)
+                    && List.exists(uses, ~f=(use: CoCtx.entry) =>
+                         Option.is_some(Map.lookup_exp(use.id, m))
+                       ) =>
                 names := [x, ...names^]
               | _ => ()
               }
@@ -1625,6 +1633,13 @@ and uexp_to_info_map_core =
         ~is_synswitch=false,
         ~is_of_value=true,
         ~co_ctx=scope_co_ctx,
+        /* A signature can give a member more than its definition says.
+           The value must have that type already where later items use
+           the binding. As in a list pattern, cast the variables there.
+           An annotation on the pattern still supplies its own cast. */
+        ~cast_variables=
+          Option.is_some(b.checked_at)
+          && !Typ.equal_up_to_aliases(ctx, b.ty_p, b.def.elab_syn_ty),
         ~ana=b.ty_p,
         b.p,
         m,
@@ -7439,10 +7454,13 @@ and resolved_utyp_to_info_map_once =
           ),
           Sig(Closed(TypeDecl.closed_of_scopes(scopes))) |> rewrap,
         );
-      | Closed(items) => (
+      | Closed(_) => (
+          /* A term from the evaluator already has a closed signature.
+             Check each item in the outer context with its references to
+             siblings resolved, but keep the signature itself intact. */
           List.map(
             ~f=item => (ctx, item, [], Sig.member_of_item(item), None),
-            ClosedSig.items(items),
+            Typ.resolved_items(s),
           ),
           utyp,
         )
@@ -8043,7 +8061,7 @@ and sig_to_info_map =
     : (CoCtx.t, Any.t, Map.t) => {
   /* ctx is where the item is written: in a signature, the type members
      before it are in scope. [scope] is how the signature read it. */
-  let ids = IdTagged.ids(s_term);
+  let ids = IdTagged.(own_ids(ids(s_term)));
   let cls = Cls.Sig(Sig.cls_of_term(s_term.term));
   let own_marks: list(Mark.t) =
     switch (s_term.term) {

@@ -725,6 +725,22 @@ let (replace_all_ids, replace_all_ids_typ) = {
     |> continue;
   let fresh_pat = (continue, original) =>
     Pat.keep_inserted_cast(~original, f(continue, original));
+  /* A cast can rely on two holes being copies of the same written
+     item. As for an inserted binder, keep its place beside its new id,
+     even if the two copies are made in different steps. */
+  let fresh_item = (continue, item: Sig.t) =>
+    switch (Sig.is_hole(item) ? IdTagged.place(item) : None) {
+    | None => f(continue, item)
+    | Some(place) =>
+      let annotation = {
+        ...IdTagged.IdTag.mk_internal([Id.mk_implicit(), place]),
+        lexeme: item.annotation.lexeme,
+      };
+      continue({
+        ...item,
+        annotation,
+      });
+    };
   /* A type object gets new ids once, wherever it is. The ids are the nodes'
      own: a type variable is named by the site that bound it, whatever ids the
      copies of that binder have. */
@@ -737,7 +753,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ~f_tpat=f,
         ~f_rul=f,
         ~f_mod=f,
-        ~f_sig=f,
+        ~f_sig=fresh_item,
         ~f_mpat=f,
         ~f_label=f,
         ~f_eq=fresh,

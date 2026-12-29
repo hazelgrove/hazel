@@ -187,7 +187,9 @@ let form = (any: Any.t): Any.t => {
     | ListConcat(xs, ys, _) =>
       continue(rewrap(ListConcat(xs, ys, Typ.unsettled)))
     | BuiltinFun(f) => rewrap(Var(f))
-    | Deferral(_) => rewrap(Deferral(OutsideAp))
+    /* Statics numbers the slots. A `_` in parentheses is no slot. */
+    | Deferral(InAp | InApNth(_)) => rewrap(Deferral(InAp))
+    | Deferral(OutsideAp) => rewrap(Deferral(OutsideAp))
     | Atom(a) => rewrap(Atom(atom(a)))
     | UnOp(op, x) => continue(rewrap(UnOp(un_op(op), x)))
     | BinOp(op, l, r) => continue(rewrap(BinOp(bin_op(op), l, r)))

@@ -2334,6 +2334,59 @@ let tests = (
         ),
       ],
     ),
+    check_type_errors(
+      "Read a signature member after the signatures on which its type depends",
+      [
+        (
+          "fun (m : { module P : { type A = Int }; module Q : { type T = P.A }; type U = Q.T }) -> 1",
+          [],
+        ),
+        (
+          "type S = { module P : { type A = Int }; module Q : { type T = P.A }; type U = Q.T } in 1",
+          [],
+        ),
+        (
+          "type S = { let p : { type A = Int }; let q : { type T = p.A }; type U = q.T } in 1",
+          [],
+        ),
+        (
+          "type S = { module P : { type A = Int }; module Q : { type T = P.A }; module R : {type U=Q.T} } in 1",
+          [],
+        ),
+        (
+          "type S = { module P : { type A(a) = a }; module Q : { type T = P.A(Int) }; type U = Q.T } in 1",
+          [],
+        ),
+        (
+          "module M : { module P : { type A = Int }; module Q : { type T = P.A }; type U = Q.T } = {module P={type A=Int};module Q={type T=Int};type U=Int} in (1:M.U)",
+          [],
+        ),
+        (
+          "type S={module P:{type A={type T=Int}}; module Q:P.A; type U=Q.T} in 1",
+          [],
+        ),
+        (
+          "type S={module P:{type A=Int}; module Q:{type B=P.A};module R:{type C=Q.B};type T=R.C} in (true:S.T)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type S={module P:{type A=Bool}; module Q:{type T=P.A};type U=Q.T} in (true:S.U)",
+          [],
+        ),
+        (
+          "type S={module P:{type A=Bool}; module Q:{type T=P.A};type U=Q.T} in (1:S.U)",
+          ["Number literal: ExpectationMismatch"],
+        ),
+        (
+          "type S={module P:{type A=Bool}; module Q:{type T=P.W};type U=Q.T} in 1",
+          ["Module member: ModuleTypeMemberNotFound"],
+        ),
+        (
+          "type S={module P:{type A=Int}; module Q:{type T=P.A}; type P=Bool;type U=Q.T} in (1:S.U)",
+          [],
+        ),
+      ],
+    ),
     through_a_fold,
     through_a_type_function,
     from_an_unknown_type,
