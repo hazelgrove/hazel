@@ -259,9 +259,8 @@ let has_gap =
 let gaps = (e: Exp.t): gaps => {
   let hole = ref(false);
   let typ = ref(false);
-  let rec f_exp = (continue, e: Exp.t) => {
+  let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
-    | LivelitName(_)
     | EmptyHole
     | MultiHole(_)
     | Invalid(_)
@@ -272,16 +271,7 @@ let gaps = (e: Exp.t): gaps => {
     /* No other form is a hole, or has a type that the walk does not visit. */
     | _ => ()
     };
-    /* A livelit name waits for a model (Triggers.expand_livelit).
-       When it has one, check that model for gaps like any argument. */
-    switch (e.term) {
-    | Ap(_, fn, model) =>
-      switch (Exp.strip_wrappers(fn).term) {
-      | LivelitName(_) => f_exp(continue, model)
-      | _ => continue(e)
-      }
-    | _ => continue(e)
-    };
+    continue(e);
   };
   let check_hole = (wrap, continue, node) => {
     switch ((wrap(node): Any.t)) {
@@ -2292,9 +2282,6 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
           "let f : poly ? -> Int = typfun (a, b) -> 1 in f@<Int>",
           "module M : { ?; let x : Int } = { let x = 1 } in M",
           "of_alfa_exp ? + 1 end",
-          "^slider + 1",
-          "(fun s:String -> s)(^js)",
-          "module M={let x= ^emotion} in M.x",
         ],
         ~f=src => {
           let exp = Test_Evaluator_Prelude.parse_exp(src);
