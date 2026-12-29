@@ -48,11 +48,24 @@ let unbound_names = (~statics, ~before: Exp.t, after: Exp.t): list(string) => {
     | None
     | Some(_) => (_ => false)
     };
-  List.filter(Exp.free_vars(after), ~f=x =>
-    !List.mem(free, x, ~equal=String.equal)
-    || Option.is_none(Environment.lookup(Builtins.env_init, x))
-    && !allowed(x)
-  );
+  let suspect =
+    List.filter(Exp.free_vars(after), ~f=x =>
+      !List.mem(free, x, ~equal=String.equal)
+      || Option.is_none(Environment.lookup(Builtins.env_init, x))
+      && !allowed(x)
+    );
+  /* Only a possible escape needs another statics pass. A retained
+     recursive let binds its name on both sides of the rewrite. */
+  switch (suspect, statics) {
+  | ([], _) => []
+  | (_, Some(Info.InfoExp({ ctx, _ }))) =>
+    let (_, elaborated) = Statics.mk(CoreSettings.on, ctx, after);
+    let external_names = Exp.free_vars(elaborated);
+    List.filter(suspect, ~f=x =>
+      List.mem(external_names, x, ~equal=String.equal)
+    );
+  | (_, _) => suspect
+  };
 };
 
 /* Names a msg uses that it does not bind and the builtins do not define:
@@ -141,8 +154,37 @@ let check_handler = (info: info, handler: Exp.t) =>
     }
   );
 
+/* A computed label runs while the page argument is evaluated. Remove
+   shadowed builtins from that environment. A dormant handler may refer
+   to one without reading it, so its neighbour can still fire. */
+let page_env = (statics, html) => {
+  let hidden =
+    List.filter(Exp.free_vars(html), ~f=name =>
+      Option.is_some(Environment.lookup(Builtins.env_init, name))
+      && (
+        switch (
+          Option.bind(statics, ~f=ci =>
+            Ctx.lookup_var(Info.ctx_of(ci), name)
+          )
+        ) {
+        | Some(entry) => !Id.equal(entry.id, Id.invalid)
+        | None => true
+        }
+      )
+    );
+  switch (hidden) {
+  | [] => Builtins.env_init
+  | _ =>
+    Environment.to_list(Builtins.env_init)
+    |> List.filter(~f=((name, _)) =>
+         !List.mem(hidden, name, ~equal=String.equal)
+       )
+    |> Environment.of_list
+  };
+};
+
 let commit = (~statics=?, msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
-  switch (HazelDOM.msg_of(msg, html)) {
+  switch (HazelDOM.msg_of(~env=page_env(statics, html), msg, html)) {
   | Ok(result) when is_html(result) =>
     switch (unbound_names(~statics, ~before=html, result)) {
     | [] => writable_strings(result)
@@ -251,16 +293,7 @@ module M: Projector = {
       let refuse = why =>
         local(Refused("The handler put nothing in the program: " ++ why));
       let inject = msg => {
-        /* Applying the message also evaluates the page argument. A page
-           already made of values needs no evaluation of its other handlers. */
-        let issue =
-          ValueChecker.is_value(html) ? None : check_handler(info, html);
-        let result =
-          switch (issue) {
-          | Some(reason) => Error(reason)
-          | None => commit(~statics=?info.statics, msg, html)
-          };
-        switch (result) {
+        switch (commit(~statics=?info.statics, msg, html)) {
         | Ok(new_html) =>
           let write =
             parent(

@@ -15,7 +15,8 @@ type t = {
 /* The msg a payload event makes: the handler applied to the payload,
    evaluated; an error if evaluation raises, runs past a step limit, or
    ends in something other than a value (a hole, an error hole). */
-let msg_of: (DHExp.t, DHExp.t) => result(DHExp.t, string);
+let msg_of:
+  (~env: Environment.t(Exp.t)=?, DHExp.t, DHExp.t) => result(DHExp.t, string);
 
 /* Which constructor a value is, and its argument, if it is a constructor
    alone or applied. */
