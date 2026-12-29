@@ -532,10 +532,31 @@ let examples = [
         "let f = fun (x : Int) -> Some@<Int>(x) in { module Some = 1; let g = f }",
         "type S = + M in let f = fun (x : Int) -> M in { module M = 1; let g = f }",
         "let f = fun (x : Int) -> Some(x) in { type S = + Some(Bool); let g = f }",
+        "type R = + M + N(R) in let f = fun (x:Int) -> M in { module M=1; let g=f }",
+        "type S(a) = + M + N(a) in let f = fun (x:Int) -> N@<Int>(x) in { module N=1; let g=f }",
+        "type S(a) = + M + N(a,S(a)) in let f = fun (x:Int) -> N@<Int>(x,M@<Int>) in { module N=1; let g=f }",
       ],
       ~f=source =>
       check_result(~use=client("Q.g(5)"), source)
     )
+  ),
+  test_case(
+    "A result remembers which sum supplied a constructor",
+    `Quick,
+    () => {
+      check_result(
+        ~use=client("let v : + None = Q.x in v"),
+        "type S = + None in {let x=None}",
+      );
+      check_result(
+        ~use=client("let v : + Some(Bool) + Other = Q.x in v"),
+        "type S = + Some(Bool) + Other in {let x=Some(true)}",
+      );
+      check_result(
+        ~use=client("Q.x"),
+        "type S(a) = + M + N(a,S(a)) in { let x=N(1,M) }",
+      );
+    },
   ),
   test_case(
     "A module's fixpoint and parameter read as binders",

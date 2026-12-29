@@ -579,33 +579,80 @@ let apart =
     /* An elaborated constructor means its sum, even under a variable
        of that name. Reintroduce the sum just around that use. The
        payload arrow is the constructor's, not part of the declaration. */
-    and constructor = (scope, x, schema, body) => {
-      let rec result = (ty: T.t) =>
+    and constructor = (~apply=Fn.id, scope, x, schema, fn: E.t) => {
+      let body = apply(fn);
+      /* In the schema of a recursive family, the result is already
+         an application of the family to its parameters. Name the
+         family itself. A specialized value also needs its argument. */
+      let rec family = (ty: T.t): (T.t, option(T.t)) =>
         switch (ty.term) {
-        | Poly(p, t) => Make.Typ.typ_abs(p, result(t))
-        | Arrow(_, t) => t
-        | _ => ty
+        | Poly(p, t) =>
+          let (def, arg) = family(t);
+          (Option.is_some(arg) ? def : Make.Typ.typ_abs(p, def), None);
+        | Arrow(_, t) => family(t)
+        | TypParamAp({ term: Rec(_), _ } as fn, arg) => (fn, Some(arg))
+        | _ => (ty, None)
         };
-      let def = lazy(result(schema));
-      let same = sum => Equality.semantic.typ(head(Lazy.force(def)), sum);
-      let restore = (~missing=false, ()) => {
-        let def = typ(scope, Lazy.force(def));
-        if (missing) {
-          missing_constructor := true;
-        } else {
-          changed := true;
+      let (def, arg) = family(schema);
+      let sum = head(def);
+      let same = other => Equality.semantic.typ(sum, other);
+      let restore = (~missing=false, ()) =>
+        switch (sum.term) {
+        /* Only a sum that declares x is a spelling for it. In an
+           unfinished term the constructor can carry a recovery type. */
+        | Sum(entries)
+            when Option.is_some(ConstructorMap.get_entry(x, entries)) =>
+          let def = typ(scope, def);
+          let arg = Option.map(arg, ~f=typ(scope));
+          if (missing) {
+            missing_constructor := true;
+          } else {
+            changed := true;
+          };
+          if (write && (!missing || module_present^)) {
+            /* The reference now belongs to this declaration. Do not
+               bring its old schema into the new scope again. */
+            let plain: E.t = {
+              ...fn,
+              term: Constructor(x, None),
+            };
+            let plain =
+              Option.value_map(arg, ~default=plain, ~f=t =>
+                Make.Exp.typ_ap(plain, t)
+              );
+            Make.Exp.ty_alias(
+              Make.TPat.var(fresh("t")),
+              def,
+              apply(plain),
+            );
+          } else {
+            body;
+          };
+        | _ => body
         };
-        write && (!missing || module_present^)
-          ? Make.Exp.ty_alias(Make.TPat.var(fresh("t")), def, body) : body;
-      };
       switch (visible(scope, x), ctx) {
       | ([b, ..._], _) => Option.exists(b.sum, ~f=same) ? body : restore()
       | ([], None) => body
       | ([], Some(ctx)) =>
-        switch (Ctx.lookup_value(ctx, x)) {
-        | Some(Constructor(v)) when same(head(result(v.typ))) => body
-        | _ => restore(~missing=true, ())
-        }
+        /* A builtin's payloads can already be specialized. A different
+           set of variants belongs to another sum of the same name. */
+        let known =
+          switch (Ctx.lookup_value(ctx, x)) {
+          | Some(Constructor(v)) =>
+            let declared =
+              Option.bind(
+                Ctx.result_head_name_of(v.typ),
+                ~f=Ctx.lookup_alias(ctx),
+              )
+              |> Option.value(~default=fst(family(v.typ)));
+            switch (sum.term, head(declared).term) {
+            | (Sum(entries), Sum(known)) =>
+              ConstructorMap.equal((_, _) => true, entries, known)
+            | _ => false
+            };
+          | _ => false
+          };
+        known ? body : restore(~missing=true, ());
       };
     }
     and exp = (~let_rhs=?, scope, go, e: E.t): E.t => {
@@ -625,7 +672,8 @@ let apart =
       | Var(x) => wrap(Var(value(scope, TyVar.of_written(x))))
       | Constructor(x, Some(Some(ty))) => constructor(scope, x, ty, e)
       | TypAp({ term: Constructor(x, Some(Some(ty))), _ } as fn, arg) =>
-        constructor(scope, x, ty, wrap(TypAp(fn, typ(scope, arg))))
+        let arg = typ(scope, arg);
+        constructor(~apply=fn => wrap(TypAp(fn, arg)), scope, x, ty, fn);
       /* An infinity can be spelled either by a builtin or by
          a literal. Use the latter where the name is taken. */
       | Atom(Float(f) as a)
