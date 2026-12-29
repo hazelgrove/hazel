@@ -153,6 +153,36 @@ let projectors = () => {
   require("first row changed", !Poly.equal(before.term, after.term));
 };
 
+/* Displaying another result cannot make the source lose its grouping. */
+let after_result = (text, expected) => {
+  let z = loaded(~root=Exp, text);
+  let at = perform(~root=Exp, z, Move(Point(before_token(z, "3"), None)));
+  let syntax = CachedSyntax.init(at);
+  let one =
+    Test_HighlightProjector.tile("1", syntax.segment) |> Option.value_exn;
+  let grouping = (s: CachedSyntax.t) =>
+    Id.Map.find_exn(s.term_data, one).skel;
+  let next = perform(~root=Exp, ~syntax, at, Insert("2"));
+  display_result();
+  let s =
+    CachedSyntax.calculate(
+      ~show_implicit_quantifiers=false,
+      next,
+      Id.Map.empty,
+      Id.Map.empty,
+      CachedSyntax.mark_old(syntax),
+    );
+  require(
+    "the digit landed",
+    String.equal(Order.print(s.segment), expected),
+  );
+  ignore(check_display(~check=require, s, Zipper.unselect_and_zip(next)));
+  require(
+    "the source kept its grouping across a result in " ++ text,
+    phys_equal(grouping(syntax), grouping(s)),
+  );
+};
+
 /* A new digit changes the operand, but cannot regroup its siblings. */
 let same_grouping = (~interleave=false, text, witness, expected) => {
   let z = loaded(~root=Exp, text);
@@ -471,6 +501,17 @@ let tests = (
       "projectors in an unchanged row stay in order",
       `Quick,
       projectors,
+    ),
+    Alcotest.test_case(
+      "reading the result between keys keeps the source grouping",
+      `Quick,
+      () => {
+        after_result("[1,3]", "[1,23]");
+        after_result(
+          "module M = {let a=1;let b=3} in 0",
+          "module M = {let a=1;let b=23} in 0",
+        );
+      },
     ),
     Alcotest.test_case(
       "an edit in a row keeps the surrounding grouping",

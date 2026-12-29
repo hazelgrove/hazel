@@ -121,6 +121,26 @@ let check_indexes =
   check("projector order", Poly.equal(projector_list, fresh.projector_list));
 };
 
+/* A fresh result must actually run the reader, even if its text repeats. */
+let display_result = () => {
+  let (zero, _) = Segment.IDs.replace(Test_Memo.parse_segment("0"));
+  ignore(CachedSyntax.init(Zipper.unzip(zero)));
+};
+
+/* The displayed source is read from the zipper, without completion. */
+let check_display = (~check, s: CachedSyntax.t, segment) => {
+  let fresh = TypingWork.from_scratch(() => MakeTerm.go_impl(segment));
+  check_indexes(
+    ~check,
+    ~terms=s.terms,
+    ~term_data=s.term_data,
+    ~projectors=s.projectors,
+    ~projector_list=s.projector_list,
+    fresh,
+  );
+  fresh;
+};
+
 /* Reparse exactly the completed pieces that supplied the editor's
    hole ids. The complete pass above checks how they were obtained. */
 let same_parse = (~root, z) => {

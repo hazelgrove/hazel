@@ -124,9 +124,14 @@ let build =
       z,
     )
     : t => {
+  let (measured_before, index_before) =
+    switch (previous) {
+    | Some(s) => (s.measured, s.term_data)
+    | None => (Measured.empty, TermData.empty)
+    };
   let segment = Zipper.unselect_and_zip(z);
   let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
-    MakeTerm.go(segment);
+    MakeTerm.after(index_before, segment);
   let (projector_shapes, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
       ~show_implicit_quantifiers,
@@ -147,7 +152,7 @@ let build =
     );
   let measured =
     Measured.of_program_segment(
-      ~previous,
+      ~previous=measured_before,
       segment,
       projector_shapes,
       refractor_rows,
@@ -174,7 +179,7 @@ let build =
   };
 };
 
-let mk = build(~previous=Measured.empty);
+let mk = build(~previous=None);
 
 /* (no dynamics, so no probe values to show) */
 let init = (z: Zipper.t) =>
@@ -268,7 +273,7 @@ let calculate =
     || !phys_equal(z.refractors.multis.ephemerals, old.cached_ephemerals);
   if (old.old) {
     build(
-      ~previous=old.measured,
+      ~previous=Some(old),
       z,
       ~show_implicit_quantifiers,
       ~info_map,

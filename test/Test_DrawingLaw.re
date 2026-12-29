@@ -127,15 +127,7 @@ let same_picture =
     "current selection",
     List.equal(Id.equal, selection_ids, s.selection_ids),
   );
-  let fresh = TypingWork.from_scratch(() => MakeTerm.go_impl(segment));
-  Edit.check_indexes(
-    ~check=require,
-    ~terms=s.terms,
-    ~term_data=s.term_data,
-    ~projectors=s.projectors,
-    ~projector_list=s.projector_list,
-    fresh,
-  );
+  let fresh = Edit.check_display(~check=require, s, segment);
   let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } = fresh;
   let draw = paint(~globals, ~statics, editor);
   Poly.equal(
@@ -409,6 +401,8 @@ let history = ((member, spec, paste, redo)) => {
   frame(initial, statics);
   let step = (model, a) => {
     let next = Test_Undo.apply(model, a);
+    /* A result can be displayed between the keystroke and redraw. */
+    Edit.display_result();
     frame(next, statics);
     next;
   };

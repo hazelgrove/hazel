@@ -1361,6 +1361,11 @@ let reusing = ref(false);
    Keep the last successful incremental parse with syntax to
    reuse. A blank editor contributes no tile or projector. */
 let previous = ref((TermData.empty, Stdlib.Hashtbl.create(1)));
+/* Reading a result or another cell can intervene between two keystrokes.
+   The levels of the displayed source live as long as its term index.
+   At each use the reader still checks the pieces, sort and whitespace. */
+let by_index: PhysMemo.t(TermData.t, Segment.SecondaryCollection.levels) =
+  PhysMemo.create();
 /* A changed leaf invalidates each enclosing tile. Compare that path
    once in this read, even when we next ask about each child in turn.
    Only the very same pair can use the result, even for shared ids. */
@@ -3100,6 +3105,9 @@ let parse =
       let term_data = consolidate_adopted(terms, Index.finish(term_data));
       if (reuse && !List.for_all(seg, ~f=Segment.skip_secondary_and_grout)) {
         previous := (term_data, levels^);
+        ignore(
+          PhysMemo.find_or_add(by_index, term_data, ~compute=() => levels^),
+        );
       };
       {
         term,
@@ -3122,6 +3130,17 @@ let go =
     ~is_large=(seg, _) => is_large_seg(seg),
     read(~masks=Id.Map.empty),
   );
+
+let after = (index, seg) => {
+  if (!phys_equal(index, fst(previous^)) && !Id.Map.is_empty(index)) {
+    let saved =
+      PhysMemo.find_or_add(by_index, index, ~compute=() =>
+        Stdlib.Hashtbl.create(1)
+      );
+    previous := (index, saved);
+  };
+  go(seg);
+};
 
 let for_projection =
   /* Returns Nul() unless segment represents a well-structured term in isolation.
