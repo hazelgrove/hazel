@@ -4539,6 +4539,10 @@ let rests_on_application = (ty: t): bool => {
   };
 };
 
+/* Bound on nested unfoldings of recursive families, whose arguments may
+   grow without end, so that no two unfoldings need be equal. */
+let max_family_unfoldings = 64;
+
 /* ENTRIES OF RECURSIVE TYPES. An entry of a recursive type is that of its
    definition, with the type itself for its name.
 
@@ -4601,8 +4605,10 @@ let rec weak_head_normalize =
   | Var(x) when within_path =>
     switch (Ctx.lookup_var_named(ctx, x)) {
     | Some({ typ, _ }) =>
-      module_head(~rec_counter, ctx, typ)
-      |> Option.value_or_thunk(~default=() => temp(Unknown(Internal)))
+      let head =
+        weak_head_normalize(~rec_counter=rec_counter + 1, ~forms?, ctx, typ);
+      module_head(~rec_counter, ~forms?, ctx, head)
+      |> Option.value_or_thunk(~default=() => temp(Unknown(Internal)));
     /* Opening a sibling module replaces its root with the signature
        it was given. This can be a bound recursive type, as in Self:R.
        The site was resolved already. Never look up a spelling here. */
@@ -4794,13 +4800,15 @@ let rec weak_head_normalize =
           switch (source, kind) {
           | ((Recursive | Own(_), Some(name)), Some(ModuleStep) | None)
               when !is_kept =>
-            let* found = Result.ok(find_entry(forms, ctx, tuple));
-            if (is_sig(found.head)) {
-              let members = members_of(go(defined(found)));
-              through_module(~rec_counter, forms, ctx, kind, members, name);
-            } else {
-              None;
-            };
+            let* head = module_head(~rec_counter, ~forms, ctx, tuple);
+            through_module(
+              ~rec_counter,
+              forms,
+              ctx,
+              kind,
+              members_of(head),
+              name,
+            );
           | _ => None
           };
         switch (submodule, source) {
@@ -5417,41 +5425,43 @@ and path_module = (~rec_counter, forms, ctx, members, name) => {
       ctx,
       value,
     );
-  switch (operand_of(forms.within, ctx, value)) {
-  | Own(_)
-  | Recursive =>
-    let* found = Result.ok(find_entry(forms, ctx, value));
-    is_sig(found.head) ? Some(value) : None;
-  | _ => is_sig(value) ? Some(value) : None
-  };
+  let+ _ = module_head(~rec_counter, ~forms, ctx, value);
+  value;
 }
-/* A value used as the root of a type path contributes only the
-   type members of its signature. A tuple value has none. */
-and module_head = (~rec_counter, ctx, typ) =>
-  if (rec_counter > 1000) {
-    None;
-  } else {
-    let head = weak_head_normalize(~rec_counter=rec_counter + 1, ctx, typ);
-    switch (head.term) {
-    | Sig(_) => Some(head)
-    | Rec(_)
-    | TypParamAp(_)
-    | Path(Select(_))
-    | ProdProjection(_) when Option.is_some(recursive_spine(head)) =>
-      switch (find_entry(in_scope(ctx), ctx, head)) {
-      | Ok(found) =>
-        let ty =
+/* A value at the root or in the middle of a path must expose a
+   signature. find_entry may return another recursive type, for
+   instance at the outer X of rec X -> rec Y -> {type T=Int}.
+   Follow these definitions in the same scope, so a return to an
+   outstanding entry still finds the circle. */
+and module_head = (~rec_counter, ~forms=?, ctx, head) => {
+  let rec go = (forms, left, head) =>
+    if (is_sig(head)) {
+      Some(head);
+    } else if (left == 0 || rec_counter >= 1000) {
+      None;
+    } else {
+      let forms = Option.value_or_thunk(forms, ~default=() => in_scope(ctx));
+      switch (operand_of(forms.within, ctx, head)) {
+      | Own(_)
+      | Recursive =>
+        let* found = Result.ok(find_entry(forms, ctx, head));
+        let next =
           weak_head_normalize(
             ~rec_counter=rec_counter + 1,
+            ~forms,
+            ~entries=Kept,
+            ~recursive_names=true,
             ctx,
             defined(found),
           );
-        is_sig(ty) ? Some(ty) : None;
-      | Error(_) => None
-      }
-    | _ => None
+        go(Some(forms), left - 1, next);
+      | Tuple(_)
+      | NoEntries
+      | Variable(_) => None
+      };
     };
-  }
+  go(forms, max_family_unfoldings, head);
+}
 and normalize =
     (
       ~rec_counter=0,
@@ -5875,10 +5885,6 @@ let normalize = (~expand=?, ~apply=?, ctx: Ctx.t, ty: t): t =>
   );
 let for_family = f => new_normal_forms(~name_of_family=f, ());
 let new_normal_forms = () => new_normal_forms();
-
-/* Bound on nested unfoldings of recursive families, whose arguments may
-   grow without end, so that no two unfoldings need be equal. */
-let max_family_unfoldings = 64;
 
 /* Rewrite applications, projections and extensions in their own scopes.
    Shared subtrees need only one visit while their bindings stay the same. */

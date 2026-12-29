@@ -2490,6 +2490,44 @@ let tests = (
         ),
       ],
     ),
+    check_type_errors(
+      "A path sees a signature through every recursive binder",
+      [
+        (
+          "(true : {module P : rec X -> rec Y -> {type T=Int}}..P..T)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        ("fun (m:rec X -> rec Y -> {type T=Int}) -> (1:m.T)", []),
+        (
+          "type R={module P : rec X -> rec Y -> {type T=Int}} in fun (m:R) -> (true:m.P.T)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "fun (m:rec X -> rec Y -> X) -> (1:m.T)",
+          ["Module reference: TypWantModule"],
+        ),
+        (
+          "fun (m:rec X -> rec Y -> (T=Int)) -> (1:m.T)",
+          ["Module reference: TypWantModule"],
+        ),
+        (
+          "type R = rec X -> rec Y -> {module N:R;type U=Int} in fun (m:R) -> (true:m.N.N.U)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type I = rec X -> abs a -> rec Y -> a in fun (m:I({type T=Int})) -> (true:m.T)",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type R = rec X -> rec Y -> {type T=X..T} in fun (m:R) -> (true:m.T)",
+          ["Module projection: TypEntryDependsOnItself"],
+        ),
+        (
+          "type R = rec X -> rec Y -> { type T=Int;let x:T } in let m:R={type T=Int; let x=1} in let y:m.T=m.x in y+1",
+          [],
+        ),
+      ],
+    ),
     through_a_fold,
     through_a_type_function,
     from_an_unknown_type,
