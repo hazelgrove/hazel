@@ -977,7 +977,10 @@ and uexp_to_info_map_core =
       | (Some(_), _) => ty
       };
     let marks = result_scope_marks(m, user_term.term, elab_syn_ty) @ marks;
-    let found = reported(elab_syn_ty);
+    /* The elaboration determines whether this fits. Both the mark and
+       the inspector describe the expression as written, before the
+       casts at unknown types erase its members. */
+    let found = reported(syn_ty);
     let mismatch =
       expectation_mismatch_mark(~written_size?, ~met, ana, found);
     let marks =
@@ -993,12 +996,10 @@ and uexp_to_info_map_core =
         Typ.is_syn_switch(ana)
           ? Message.Exp(Default)
           : {
-            let syn_ty =
-              phys_equal(syn_ty, elab_syn_ty) ? found : reported(syn_ty);
             let met =
-              phys_equal(syn_ty, elab_syn_ty)
-                ? met : Typ.meet(ctx, ana, syn_ty);
-            Message.Exp(Common(syn_ana_ok_common(~met, ana, syn_ty)));
+              phys_equal(found, elab_syn_ty)
+                ? met : Typ.meet(ctx, ana, found);
+            Message.Exp(Common(syn_ana_ok_common(~met, ana, found)));
           }
       );
     /* INVARIANT: the type recorded is the one the elaboration has. A rule gives

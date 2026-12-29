@@ -942,6 +942,14 @@ let tests = (
             },
           );
         };
+        shows(
+          "let g : Int = [{let x=1}] in g",
+          ~is_at=
+            fun
+            | InfoExp({ user_term: { term: ListLit(_), _ }, _ }) => true
+            | _ => false,
+          ["inconsistent with expected type", "x", "Int"],
+        );
         let at_module: Info.t => bool =
           fun
           | InfoExp({ user_term: { term: Module(_), _ }, _ }) => true
