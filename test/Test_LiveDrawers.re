@@ -708,6 +708,38 @@ module Replay = {
     Drawn.C.Model.mk(
       Editor.Model.mk(Test_TailProbe.zipper(src), ~root=Exp),
     );
+  /* Run the actual worker handler with slices delivered immediately. */
+  let through_worker = request => {
+    open FakePage;
+    open WorkerServer;
+    let answers = ref([]);
+    let post = data =>
+      switch (Active.decode_response(data)) {
+      | Result({ response, _ }) => answers := response @ answers^
+      | _ => ()
+      };
+    with_props(
+      window,
+      [
+        ("onmessage", Js.Unsafe.inject(Js.null)),
+        ("postMessage", Js.Unsafe.inject(Js.wrap_callback(post))),
+        ("setTimeout", Js.Unsafe.eval_string("(f => f())")),
+      ],
+      () => {
+        install_message_handler();
+        let data = Active.encode_request(Evaluate(request));
+        let event = Js.Unsafe.obj([|("data", Js.Unsafe.inject(data))|]);
+        let () =
+          Js.Unsafe.meth_call(
+            window,
+            "onmessage",
+            [|Js.Unsafe.inject(event)|],
+          );
+        answers^;
+      },
+    );
+  };
+
   let with_worker = f => {
     open FakePage;
     let scheduled = ref([]);
@@ -748,11 +780,7 @@ module Replay = {
       if (timeout) {
         job.callbacks.on_timeout(job.request.batch);
       } else {
-        job.callbacks.on_result(
-          List.map(job.request.batch, ~f=((key, input)) =>
-            (key, WorkerServer.evaluate_sync(input))
-          ),
-        );
+        job.callbacks.on_result(through_worker(job.request));
       };
       take();
     };
@@ -764,6 +792,22 @@ module Replay = {
       )
     );
   };
+
+  /* The final answer carries the sample, never the trace that made it. */
+  let wire_sample = () =>
+    with_worker((calc, _, _) => {
+      ignore(calc(~edited=false, two(bare("1"), bare("2"))));
+      let job = Option.value_exn(WorkerClient.latest_request^);
+      switch (through_worker(job.request)) {
+      | [(_, Ok((_, state)))] =>
+        require("one sample for 1", Id.Map.length(state.probes) == 1);
+        require(
+          "no transient environments in the reply",
+          List.is_empty(state.obs_trace) && List.is_empty(state.obs_opens),
+        );
+      | _ => Alcotest.fail("expected the answer to 1")
+      };
+    });
 
   /* The value in the current drawer must agree with a whole unprobed
      evaluation, even after applying an answer scheduled on another slide. */
@@ -1220,6 +1264,11 @@ let reopened_proof = () => {
 let tests = (
   "LiveDrawers",
   [
+    Alcotest.test_case(
+      "the final reply for 1 contains only the sample",
+      `Quick,
+      Replay.wire_sample,
+    ),
     Alcotest.test_case(
       "f(1) stays until the function is available",
       `Quick,
