@@ -65,7 +65,8 @@ let interiors = z => {
         let t = Option.value_exn(Piece.token_of(p));
         let (lo, hi) = word(t, i + 1);
         [(z, i + 1, lo, hi), ...found];
-      | _ => found
+      | (Inner(_), None) => failwith("inner caret without a right neighbor")
+      | (Outer, _) => found
       };
     switch (Move.by_char(Right, z)) {
     | Some(next) => go(found, next)
