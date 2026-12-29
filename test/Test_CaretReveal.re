@@ -176,7 +176,8 @@ let render =
       reveal
         ? Some(JsUtil.scroll_cursor_into_view_if_needed)
         : Option.map(step, ~f=Web.Drawer.follow_last_step),
-    ~restore,
+    ~restore=
+      Option.map(restore, ~f=(top, ()) => JsUtil.set_main_scroll_top(top)),
     ~animate,
     ~follow_rows,
   );
@@ -255,6 +256,36 @@ let focus_in_drawer = () =>
     FakePage.layout();
     close("only when focus moved", 100., scroll());
   });
+
+/* Undo and redo can move the sample without giving focus to a new node. */
+let undo_drawer = () => {
+  open Test_Undo;
+  let inline = with_probe();
+  let drawer = apply(inline, probe_local(inline, ToggleDrawerMode));
+  on_page((_, box, _) => {
+    Js.Unsafe.set(box, "focused", Js._true);
+    Js.Unsafe.set(box, "scrollLeft", 100.);
+    let scroll = (): float => Js.Unsafe.get(box, "scrollLeft");
+    let follow = (state, action, x, expected) => {
+      let m = apply(state, action);
+      let before = scroll();
+      render("drawer");
+      Js.Unsafe.set(box, "sampleX", x);
+      close("wait for layout", before, scroll());
+      FakePage.layout();
+      close("restored sample visible", expected, scroll());
+      m;
+    };
+    let undone = follow(drawer, undo, 800., 320.);
+    check(string, "inline", probe_model(inline), probe_model(undone));
+    let redone = follow(undone, redo, 76., 0.);
+    check(string, "drawer", probe_model(drawer), probe_model(redone));
+    Js.Unsafe.set(box, "scrollLeft", 100.);
+    render("drawer");
+    FakePage.layout();
+    close("leave a later manual scroll alone", 100., scroll());
+  });
+};
 
 let switch_glide = () =>
   on_page(
@@ -446,16 +477,29 @@ let histories =
   QCheck.(
     list_size(
       Gen.int_range(2, 12),
-      quad(int_bound(65), int_range(120, 420), int_range(48, 108), bool),
+      quad(
+        int_bound(65),
+        oneof_weighted([
+          (3, int_range(120, 420)),
+          (1, int_range(10, 34)),
+        ]),
+        int_range(48, 108),
+        bool,
+      ),
     )
   );
 
 /* Of the scroll positions which fit the whole row between the two
-   margins, the one closest to the previous scroll is the right one. */
+   margins, take the nearest. With less room, center a row that fits
+   and show as much as possible starting at the top otherwise. */
 let nearest = (~before, ~top, ~height, ~pane) => {
   let first = top +. height -. 0.9 *. pane;
   let last = top -. 0.1 *. pane;
-  Float.max(first, Float.min(last, before));
+  if (Float.(first > last)) {
+    top -. Float.max(0., (pane -. height) /. 2.);
+  } else {
+    Float.max(first, Float.min(last, before));
+  };
 };
 
 /* Neither render may read the old size. Measure exactly once at layout. */
@@ -660,6 +704,11 @@ let tests = (
       "focus follows 1 into and out of its drawer",
       `Quick,
       focus_in_drawer,
+    ),
+    test_case(
+      "follow a focused sample through undo and redo",
+      `Quick,
+      undo_drawer,
     ),
     test_case("a glide belongs to one cell", `Quick, switch_glide),
     test_case("glide to the revealed position", `Quick, glide),

@@ -11,7 +11,7 @@ let reveal = ref(caret);
    user last left it; revisiting a slide restores that scroll position, while
    a slide that's never been scrolled opens at the top. */
 let slide_scrolls: ref(list((int, float))) = ref([]);
-let pending_scroll_restore: ref(option(float)) = ref(None);
+let pending_scroll_restore: ref(option(unit => unit)) = ref(None);
 
 /* The page as of the last update, saved when the page is hidden or
    unloaded: autosave waits for a second of quiet, so a quick reload or
@@ -133,18 +133,30 @@ let apply =
      precedence over scroll-to-caret so a fresh slide opens at its prompt. */
   switch (tutorial_slide(model), tutorial_slide(updated.model)) {
   | (Some(prev), Some(next)) when prev != next =>
-    slide_scrolls :=
-      [
-        (prev, JsUtil.main_scroll_top()),
-        ...List.Assoc.remove(slide_scrolls^, ~equal=Int.equal, prev),
-      ];
+    /* Until a restore lands the pane belongs to the first slide we
+       left. An intermediate slide never owned that scroll position. */
+    if (Option.is_none(pending_scroll_restore^)) {
+      slide_scrolls :=
+        [
+          (prev, JsUtil.main_scroll_top()),
+          ...List.Assoc.remove(slide_scrolls^, ~equal=Int.equal, prev),
+        ];
+    };
+    let top =
+      List.Assoc.find(slide_scrolls^, ~equal=Int.equal, next)
+      |> Option.value(~default=0.);
     pending_scroll_restore :=
       Some(
-        List.Assoc.find(slide_scrolls^, ~equal=Int.equal, next)
-        |> Option.value(~default=0.),
+        () => {
+          pending_scroll_restore := None;
+          JsUtil.set_main_scroll_top(top);
+        },
       );
     reveal := None;
-  | _ => ()
+  | (Some(_), None) => pending_scroll_restore := None
+  | (Some(_), Some(_))
+  | (None, Some(_))
+  | (None, None) => ()
   };
   model';
 };
@@ -309,7 +321,6 @@ let start = default_model => {
           },
         );
         reveal := None;
-        pending_scroll_restore := None;
       },
       (),
     );

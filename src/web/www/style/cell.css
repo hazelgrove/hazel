@@ -6,14 +6,15 @@
   /* Only code in primary editor is selectable atm */
   cursor: text;
   flex-direction: row;
-  padding-left: 1em;
+  --code-left-padding: 1em;
+  padding-left: var(--code-left-padding);
   /* Suppress browser focus outline — editors use tabindex for keyboard
    * focus but have their own visual selection indicators */
   outline: none;
 }
 
 #main .code-editor.has-line-numbers{
-  padding-left: 0;
+  --code-left-padding: 0px;
 }
 
 
@@ -137,15 +138,15 @@
   overflow-y: clip;
 }
 
-/* Each drawer starts 1em before column zero and reaches through the
- * editor's right padding. Follow the width after this layout's display
+/* A drawer spans both editor paddings. Line numbers replace the
+ * left padding. Follow the width after this layout's display
  * reservations, even when the code is shorter than the scroll box. */
 .cell > .code-scroll > .code-editor > .code-container {
   flex-grow: 1;
 }
 .cell > .code-scroll > .code-editor > .code-container > .refractors {
   container-type: inline-size;
-  --code-box-stripe-width: calc(100cqw + 2em);
+  --code-box-stripe-width: calc(100cqw + var(--code-left-padding, 1em) + 1em);
 }
 
 .cell-item {

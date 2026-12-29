@@ -21,6 +21,9 @@ type request =
 let pending: ref(list(request)) = ref([]);
 let watchers: ref(array((change, watcher))) = ref([||]);
 
+/* Clients can raise any exception, including one from the browser.
+   Report it here so one client cannot abort the remaining requests
+   and leave their owners marked as queued. */
 let guard = (name: string, f: unit => 'a, default: 'a): 'a =>
   try(f()) {
   | exn =>

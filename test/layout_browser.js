@@ -26,6 +26,14 @@ function audit() {
   function tick() { ++frame; requestAnimationFrame(tick); }
   requestAnimationFrame(tick);
   window.layout = {owner: 0, calls: [], outside: 0, displays: 0, duplicate: 0};
+  // Wait for typing to reach the evaluator. A short pause of four
+  // frames can charge a delayed evaluation to the following key.
+  layout.acknowledged = 0;
+  const post = Worker.prototype.postMessage;
+  Worker.prototype.postMessage = function(...args) {
+    this.addEventListener("message", () => ++layout.acknowledged, {once: true});
+    return post.apply(this, args);
+  };
   window.stepsMeasured = [];
   window.ResizeObserver = class extends ResizeObserver {
     constructor(callback) {
@@ -57,6 +65,9 @@ function audit() {
   };
 }
 
+// A line number or a sample can have the same text as a source token.
+const code = page => page.locator(".code-editor.selected > .code-container > .code").first();
+
 async function scratch(page, source, token) {
   await page.locator(".mode-name select").selectOption("Scratch");
   await page.locator("#page").focus();
@@ -70,17 +81,15 @@ async function scratch(page, source, token) {
   await frames(page);
   await page.evaluate(text => navigator.clipboard.writeText(text), source);
   await page.keyboard.press("Control+v");
-  await page.locator(".code-editor").first().getByText(token, {exact: true}).first().waitFor();
+  await code(page).getByText(token, {exact: true}).first().waitFor();
   await settle(page);
-  const pasted = await page.locator(".code-editor.selected > .code-container > .code")
-    .first().innerText();
+  const pasted = await code(page).innerText();
   const tokens = text => text.replaceAll(/\s|\u200b/g, "");
   assert.equal(tokens(pasted), tokens(source), "Scratch contains only the requested program");
 }
 
 async function focus(page, name, nth = 0) {
-  const term = page.locator(".code-editor").first()
-    .getByText(name, {exact: true}).nth(nth);
+  const term = code(page).getByText(name, {exact: true}).nth(nth);
   await term.scrollIntoViewIfNeeded();
   const r = await term.boundingBox();
   await page.mouse.click(r.x + r.width - 1, r.y + r.height / 2);
@@ -136,9 +145,11 @@ async function harness(browser, url, check) {
   const total = async () => (await session.send("Performance.getMetrics")).metrics
     .find(m => m.name === "LayoutCount").value;
   const counts = {};
-  async function key(group, name) {
+  async function key(group, name, evaluates = false) {
+    const done = evaluates && await page.evaluate(() => layout.acknowledged);
     const before = await total();
     await page.keyboard.press(name);
+    if (evaluates) await page.waitForFunction(n => layout.acknowledged > n, done);
     await settle(page);
     (counts[group] ??= []).push(await total() - before);
     return position(page);
@@ -167,7 +178,8 @@ async function editing({page, key, scrolls}) {
   const up = await key("move", "ArrowUp");
   assert(up.visible && up.top > last.top, "follow in the smaller pane");
   for (const action of ["2", "Backspace", "ArrowLeft", "Delete"]) {
-    assert((await key("edit", action)).visible, action);
+    const evaluates = action === "2" || action === "Backspace";
+    assert((await key("edit", action, evaluates)).visible, action);
   }
   scrolls.typing = [last.top, smaller.top, up.top];
 }
@@ -204,9 +216,18 @@ let _ = "a line of code that is long enough to need a scroll sideways here" in
 
 /* Measure the resulting border independently. A later render can hide
    a stripe that extended past the newly shrunken editor for one paint. */
-async function firstFit({page, scrolls}) {
+async function firstFit({page, scrolls}, numbered = false) {
   await page.setViewportSize({width: 620, height: 500});
   await page.evaluate(() => document.documentElement.style.removeProperty("--base-font-size"));
+  if (numbered) {
+    const gear = page.locator('.nut-menu [title="Settings"]').first();
+    await gear.dispatchEvent("mousedown", {button: 0});
+    await page.locator(".settings-filter").fill("Line numbers");
+    await page.getByText("Line numbers", {exact: true}).first().evaluate(e => e.click());
+    await page.locator(".code-editor.has-line-numbers").first().waitFor();
+    await gear.dispatchEvent("mousedown", {button: 0});
+    await settle(page);
+  }
   await scratch(page, cards, "Rank");
   const display = await probe(page, "s", 1);
   await display.focus();
@@ -230,8 +251,9 @@ async function firstFit({page, scrolls}) {
   await settle(page);
   const edges = await page.evaluate(() => drawerEdges());
   assert(edges.length, "editor resized on opening the drawer");
-  near(edges[0], 0, "drawer fits the first layout");
-  scrolls.firstFit = edges;
+  for (const edge of edges) near(edge, 0, "drawer fits from its first layout");
+  if (numbered) assert(await page.locator(".code-editor.selected.has-line-numbers").count());
+  scrolls[numbered ? "numbered" : "firstFit"] = edges;
 }
 
 async function samples({page, key, scrolls, check}) {
@@ -551,6 +573,84 @@ async function resizeDrawers({page, scrolls}) {
   scrolls.proof = paints[0];
 }
 
+async function slides({page, check, scrolls}) {
+  await page.setViewportSize({width: 980, height: 245});
+  await page.locator(".mode-name select").selectOption("Tutorial");
+  await settle(page);
+  const select = page.locator("#slide-navigation select").last();
+  const scroll = async top => {
+    await page.locator("#main").evaluate((m, y) => { m.scrollTop = y; }, top);
+    await settle(page);
+  };
+  const change = async (...indices) => {
+    await select.evaluate((s, values) => {
+      for (const i of values) {
+        s.selectedIndex = i;
+        s.dispatchEvent(new Event("change", {bubbles: true}));
+      }
+    }, indices);
+    await settle(page);
+    assert.equal(await select.evaluate(s => s.selectedIndex), indices.at(-1));
+    return page.locator("#main").evaluate(m => m.scrollTop);
+  };
+  await change(0);
+  await scroll(130);
+  await change(1);
+  await scroll(60);
+  assert.equal(await change(0), 130);
+  const kept = await change(1, 0);
+  assert.equal(kept, 130);
+  const restored = await change(1);
+  scrolls.slides = [kept, restored];
+  if (check) near(restored, 60, "a slide skipped before paint keeps its own scroll");
+}
+
+async function undoDrawer({page, check}) {
+  // The hand is open. Closing it and undoing retains keyboard focus.
+  for (const key of ["ArrowRight", "ArrowLeft", "Control+ArrowUp", "Control+z", "Control+Shift+z"]) {
+    await page.keyboard.press(key);
+    await settle(page);
+    if (key.endsWith("+z")) {
+      const state = await position(page);
+      assert.equal(!!state.drawer, key === "Control+z", key + " changes the drawer");
+      assert(await page.locator(".live-offside:focus").count(), key + " keeps focus");
+      if (check) assert(state.sample, key + " keeps the focused sample visible");
+    }
+  }
+}
+
+/* Left and Right on one line never alternate which edge is clipped.
+   If the row fits without padding, it must be fully visible. */
+async function tinyPane({page, scrolls}) {
+  await page.setViewportSize({width: 840, height: 340});
+  await page.evaluate(() => document.documentElement.style.removeProperty("--base-font-size"));
+  await scratch(page, Array.from({length: 31}, (_, i) => i + 1).join("+\n"), "31");
+  await focus(page, "22");
+  const {bar, row} = await page.evaluate(() => ({
+    bar: innerHeight - document.querySelector("#main").clientHeight,
+    row: document.querySelector("#caret").getBoundingClientRect().height
+  }));
+  scrolls.tiny = [];
+  for (const height of [Math.floor(row) - 3, Math.ceil(row)]) {
+    await page.setViewportSize({width: 840, height: bar + height});
+    await settle(page);
+    const top = () => page.locator("#caret").evaluate(el => el.style.top);
+    const sameRow = await top();
+    const positions = [];
+    for (const key of ["ArrowLeft", "ArrowRight", "ArrowLeft", "ArrowRight"]) {
+      await page.keyboard.press(key);
+      await settle(page);
+      const p = await position(page);
+      assert.equal(await top(), sameRow, "move along the same row");
+      if (height >= row) assert(p.visible, "the whole caret fits without margins");
+      positions.push(p.top);
+    }
+    assert(positions[0] > 0, "reach a scrolled line");
+    assert.equal(new Set(positions).size, 1, "same line, same scroll");
+    scrolls.tiny.push(positions);
+  }
+}
+
 async function run(url, check) {
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
   try {
@@ -563,12 +663,16 @@ async function run(url, check) {
     await rows(h);
     await cells(h);
     await firstFit(h);
+    await undoDrawer(h);
+    await slides(h);
     if (check) {
       await h.page.setViewportSize({width: 900, height: 700});
       await switchCalls(h.page);
       await resizeDrawers(h);
+      await breadcrumbs(h.page);
+      await firstFit(h, true);
+      await tinyPane(h);
     }
-    if (check) await breadcrumbs(h.page);
     const stats = await h.page.evaluate(() => {
       const {calls, owner, displays, outside, duplicate} = layout;
       const passes = calls.filter(a => a[1] === owner).map(a => a[0]);
