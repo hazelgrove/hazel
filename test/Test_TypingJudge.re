@@ -1294,20 +1294,6 @@ let is_offered = (words, before, after) => offered(words, before, after) > 0;
 
 let wrong_offers = [
   {
-    name: "a definition whose first word is gone",
-    covers: is_offered(["let", "module", "theorem", "type", "use"]),
-    example: {
-      let typed = typed_in_order(["type", " t = Int = 1 in 1"]);
-      (
-        All_at_once,
-        {
-          ...typed,
-          edits: typed.edits @ [Remove(Cut, [0])],
-        },
-      );
-    },
-  },
-  {
     name: "a derivation that lacks its `end` and something in it",
     covers: (before, after) =>
       List.exists(
@@ -1481,6 +1467,8 @@ let accepted_examples =
       ("let a = (1 + 2\nlet b = 3 in\na + b", []),
       ("case x |", []),
       ("let:B| |{let=}in", [Remove(Cut, [1])]),
+      ("type| t = Int = 1 in 1", [Remove(Cut, [0])]),
+      ("type| T = { let x : Int } in 1", [Remove(Cut, [0])]),
     ],
   )
   @ [
@@ -1989,6 +1977,7 @@ let empty_bracket_offers =
           ("[", [All_at_once, Tab]),
           ("{", [All_at_once, Tab]),
           ("type(", [All_at_once]),
+          ("type x(", [All_at_once]),
         ],
         ~f=((text, gestures)) => {
           let z = Order.enter(Typed, Zipper.init(), text);
