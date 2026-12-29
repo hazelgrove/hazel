@@ -8484,6 +8484,18 @@ let word_deletion_tests = {
       ~expected="let a =⟦0.⟧ in a",
     ),
     probe_survives(
+      "A third word cut keeps the probe on the remaining digits",
+      ~start="let a =1.2345¦ in a",
+      ~edit=
+        mv_l(5)
+        @ [Destruct(Local(Left, ByToken))]
+        @ mv_r(4)
+        @ [Destruct(Local(Right, ByToken))]
+        @ mv_l(1)
+        @ [Destruct(Local(Right, ByToken))],
+      ~expected="let a =⟦.23⟧ in a",
+    ),
+    probe_survives(
       "A second word cut leaves the probe on the shorter fraction",
       ~start="let a =1.23¦ in a",
       ~edit=
