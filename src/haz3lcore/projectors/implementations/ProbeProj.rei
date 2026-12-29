@@ -2,9 +2,13 @@
 type probe_model = {
   active_renderer: option(RichProbe.packed_model),
   drawer_mode: bool,
+  [@default false]
+  bare: bool,
   auto_rich: bool,
   rich_off: bool,
 };
+let tail_model: string;
+let is_bare: string => bool;
 let model_string_for_renderer: string => option(string);
 let renderer_of_model_string: string => option(string);
 [@deriving (show({ with_path: false }), sexp, yojson)]

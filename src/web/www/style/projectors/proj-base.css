@@ -60,7 +60,8 @@
   z-index: var(--projector-z);
 }
 
-.code-editor:not(.selected) .refractors .overlays {
+/* The step editor inside a drawer has overlays of its own. */
+.code-editor:not(.selected) .refractors > .overlays {
   display: none;
 }
 

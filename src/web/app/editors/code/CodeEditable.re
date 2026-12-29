@@ -796,6 +796,8 @@ module View = {
            turns on the browser's text selection beside Hazel's own */
         ~read_only: bool=false,
         ~dynamics: Language.Dynamics.Map.t,
+        ~drawer: Id.t => option(Node.t)=_ => None,
+        ~proofs=[],
         ~incr_eval: option(Language.EvaluatorState.incr_eval)=?,
         ~pending_eval_ids: Language.EvalWorklist.t=Id.Map.empty,
         ~show_active_eval: bool=false,
@@ -955,13 +957,8 @@ module View = {
     let visible = cull ? globals.live.visible_rows : None;
     let refractor_data =
       RefractorView.mk_data(
-        ~refractors=
-          Id.Map.merge_skewed(
-            zipper.refractors.manuals |> Id.Map.of_list,
-            zipper.refractors.multis.ephemerals,
-            ~combine=(~key as _, _, b) =>
-            b
-          ),
+        ~tail=zipper.refractors.tail_target,
+        ~refractors=CachedSyntax.refractor_entries(zipper.refractors),
         ~syntax=model.editor.syntax,
         ~indicated=Indicated.for_decoration(zipper),
         ~statics=model.statics.info_map,
@@ -974,11 +971,12 @@ module View = {
       );
     let refractors_model =
       RefractorView.all(
+        ~drawer,
+        ~proofs,
+        ~measured=model.editor.syntax.measured,
         x => inject(Perform(x)),
         signal(MakeActive),
         ~globals,
-        ~visible?,
-        ~refractor_rows=model.editor.syntax.refractor_rows,
         refractor_data,
         List.map(~f=fst, zipper.refractors.manuals)
         @ List.map(
@@ -1238,34 +1236,44 @@ module View = {
         /* Key.listener (not Key.handler): handler adds its own tabindex(0),
            duplicating this div's tabindex — vdom warns every render */
         Key.listener(~f=key =>
-          switch (dispatch_key(model, key)) {
-          | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
-          | Copy =>
+          switch (key.key, zipper.refractors.stepping) {
+          | (D("Escape"), Some(_)) =>
             Effect.Many([
-              copy_selection(),
-              Effect.Prevent_default,
               Effect.Stop_propagation,
-            ])
-          | Cut =>
-            Effect.Many([
-              copy_selection(),
               Effect.Prevent_default,
-              Effect.Stop_propagation,
-              inject(Perform(Destruct(Local(Right, ByChar)))),
+              inject(Perform(Probe(HideSteps))),
             ])
-          | Paste =>
-            Effect.Many([
-              paste_from_clipboard(),
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-            ])
-          | Action(action) =>
-            Effect.Many([
-              Effect.Prevent_default,
-              Effect.Stop_propagation,
-              inject(action),
-            ])
-          | Ignore => Effect.Ignore
+          | _ =>
+            switch (dispatch_key(model, key)) {
+            | Escape(dir) =>
+              Effect.Many([Effect.Prevent_default, escape(dir)])
+            | Copy =>
+              Effect.Many([
+                copy_selection(),
+                Effect.Prevent_default,
+                Effect.Stop_propagation,
+              ])
+            | Cut =>
+              Effect.Many([
+                copy_selection(),
+                Effect.Prevent_default,
+                Effect.Stop_propagation,
+                inject(Perform(Destruct(Local(Right, ByChar)))),
+              ])
+            | Paste =>
+              Effect.Many([
+                paste_from_clipboard(),
+                Effect.Prevent_default,
+                Effect.Stop_propagation,
+              ])
+            | Action(action) =>
+              Effect.Many([
+                Effect.Prevent_default,
+                Effect.Stop_propagation,
+                inject(action),
+              ])
+            | Ignore => Effect.Ignore
+            }
           }
         );
       };

@@ -388,6 +388,13 @@ module Update = {
             };
           | None => Updated.return_quiet(model)
           }
+        | DrawerRows(_) as action =>
+          let* new_cell = CellEditor.Update.update(~settings, action, cell);
+          {
+            ...model,
+            cells:
+              DerivationExercise.put_stitched(pos, model.cells, new_cell),
+          };
         | ResultAction(result_action) as action =>
           /* `EvalResult.Update.applies_to_read_only` classifies every
              constructor exhaustively, so any future result action must be

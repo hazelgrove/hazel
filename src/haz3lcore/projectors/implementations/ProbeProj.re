@@ -17,6 +17,8 @@ open RichProbeRegistry;
 type probe_model = {
   active_renderer: option(packed_model),
   drawer_mode: bool,
+  [@default false]
+  bare: bool,
   /* When no renderer is explicitly active, render the first applicable
    * one automatically (canvas value wells). Off for editor probes. */
   [@default false]
@@ -29,9 +31,20 @@ type probe_model = {
 let init_probe_model: probe_model = {
   active_renderer: None,
   drawer_mode: false,
+  bare: false,
   auto_rich: false,
   rich_off: false,
 };
+
+/* the ⇓ probe: an open drawer, marked bare */
+let tail_model: string =
+  {
+    ...init_probe_model,
+    drawer_mode: true,
+    bare: true,
+  }
+  |> sexp_of_probe_model
+  |> Sexplib.Sexp.to_string;
 
 /* Any deserialization failure resets to defaults (transient UI state). */
 let probe_model_of_sexp = sexp =>
@@ -44,6 +57,12 @@ let probe_model_of_sexp = sexp =>
     print_endline("probe_model_of_sexp: malformed payload: " ++ msg);
     init_probe_model;
   | exception _ => init_probe_model
+  };
+
+let is_bare = (model: string): bool =>
+  switch (Sexplib.Sexp.of_string(model)) {
+  | sexp => probe_model_of_sexp(sexp).bare
+  | exception _ => false
   };
 
 /* `^^probe_<rid>` trigger-option mapping: a pin whose model selects
@@ -1056,6 +1075,21 @@ let rich_probe_items = (ctx: probe_ctx, _sample: Sample.t): list(Node.t) =>
        )
   };
 
+let show_steps_action = (ctx: probe_ctx, sample: Sample.t) =>
+  div(
+    ~attrs=[
+      Attr.classes(["action-item", "show-steps-action"]),
+      Attr.on_pointerdown_js_of_ocaml(_ =>
+        Effect.Many([
+          Effect.Stop_propagation,
+          OpenMenu.close(sample_menu(ctx.id, sample)),
+          ctx.parent(Probe(ShowSteps(Sample.ref_of_sample(sample)))),
+        ])
+      ),
+    ],
+    [text("Show steps")],
+  );
+
 let sample_primary_actions =
     (
       ctx: probe_ctx,
@@ -1064,7 +1098,24 @@ let sample_primary_actions =
       sample: Sample.t,
     )
     : list(Node.t) => {
-  let rich_items = include_rich ? rich_probe_items(ctx, sample) : [];
+  let rich_items =
+    (
+      switch (ctx.p_info.statics) {
+      | Some(InfoExp(_)) when ctx.editor_active => [
+          show_steps_action(ctx, sample),
+        ]
+      | Some(
+          InfoExp(_) | InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+          InfoMod(_) |
+          InfoSig(_) |
+          InfoMPat(_) |
+          InfoLabel(_) |
+          Secondary(_),
+        )
+      | None => []
+      }
+    )
+    @ (include_rich ? rich_probe_items(ctx, sample) : []);
   switch (ctx.ap_id) {
   | Some(ap_id) =>
     [pin_action(ctx, sample)]

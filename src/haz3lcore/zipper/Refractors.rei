@@ -23,6 +23,11 @@ type t = {
   multis: multi_state,
   sample_focus: Language.Sample.Focus.t,
   autoprobe_target: list(Util.Id.t),
+  /* A program's result and the exact sample being stepped are local to a cell. */
+  [@default None]
+  tail_target: option(Util.Id.t),
+  [@default None]
+  stepping: option(Language.Sample.span_ref),
   pending_probe_cursor: option(list(Util.Id.t)),
 };
 let init: t;

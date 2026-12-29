@@ -343,10 +343,21 @@ let offside_wrapper =
   );
 
 /* below view at pane col 0: shift back by origin.col (wrapper sits at the projector's col) */
-let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
+let below_wrapper =
+    (
+      font_metrics: FontMetrics.t,
+      origin_col: int,
+      ~program_value,
+      ~shared=false,
+      v: Node.t,
+    ) =>
   div(
     ~attrs=[
-      Attr.classes(["below-wrapper"]),
+      Attr.classes(
+        ["below-wrapper"]
+        @ (program_value ? ["program-value"] : [])
+        @ (shared ? ["shared-line"] : []),
+      ),
       /* Gates the scroll-affordance fade (proj-probe.css .at-bottom). */
       Attr.on_scroll_js_of_ocaml(evt => {
         JsUtil.sync_at_bottom_class(evt);
@@ -576,6 +587,8 @@ let split_views =
       inject: Action.t => Ui_effect.t(unit),
       make_active,
       ~globals: Globals.t,
+      ~drawer: Id.t => option(Node.t)=_ => None,
+      ~share_with_proof=_ => false,
       ~skip_inline: bool,
       { p, offside_base, measurement, status, _ } as projector_data: Model.projector_data,
       projector_list: list(Id.t),
@@ -600,6 +613,23 @@ let split_views =
       ~kind=p.kind,
       ~id=p.id,
     );
+  /* The web editor owns interactive drawer contents. Compose them after
+     the cached projector view so a new step needs no global invalidation. */
+  let views =
+    switch (drawer(p.id)) {
+    | Some(node) => {
+        ...views,
+        below: Some(node),
+      }
+    | None => views
+    };
+  let views =
+    projector_data.info.program_value
+      ? {
+        ...views,
+        offside: None,
+      }
+      : views;
   let line_view = {
     let offside_view =
       views.offside
@@ -615,7 +645,17 @@ let split_views =
       |> Option.to_list;
     let below_view =
       views.below
-      |> Option.map(~f=below_wrapper(font_metrics, measurement.origin.col))
+      |> Option.map(~f=node => {
+           let program_value = projector_data.info.program_value;
+           below_wrapper(
+             font_metrics,
+             measurement.origin.col,
+             ~program_value,
+             ~shared=
+               !program_value && share_with_proof(measurement.origin.row),
+             node,
+           );
+         })
       |> Option.to_list;
     wrapper(
       (skip_inline ? [] : [views.inline])

@@ -385,6 +385,13 @@ module Update = {
         };
       | None => Updated.return_quiet(model)
       }
+    | Editor(pos, DrawerRows(_) as action) =>
+      let cell = CodeExercise.get_stitched(pos, model.cells);
+      let* new_cell = CellEditor.Update.update(~settings, action, cell);
+      {
+        ...model,
+        cells: CodeExercise.put_stitched(pos, model.cells, new_cell),
+      };
     | Editor(pos, ResultAction(result_action) as action)
         when
           CodeExercise.is_editable(pos, ~instructor_mode)

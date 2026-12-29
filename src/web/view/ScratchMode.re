@@ -1035,6 +1035,7 @@ module Update = {
       (
         ~settings,
         ~autoprobe_mode,
+        ~tail_probe=false,
         ~schedule_action,
         ~is_edited,
         model: Model.t,
@@ -1063,6 +1064,8 @@ module Update = {
         CellEditor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
+          ~drawers=true,
           ~is_edited,
           ~statics_mode,
           ~queue_worker,
@@ -1139,6 +1142,24 @@ module Selection = {
       | Drv(m) =>
         Drv(DerivationExerciseMode.Selection.clamp(~selection=s, m))
       | Code(_) => selection
+      }
+    /* A switch or a run can remove the selected drawer. */
+    | Cell(Result(ProbeSteps(span, _))) =>
+      switch (List.nth_exn(model.scratchpads, model.current).kind) {
+      | Code({ editor: { result: { probe_steps: Some(ps), _ }, _ }, _ })
+          when Language.Sample.equal_span_ref(ps.span, span) => selection
+      | _ => Cell(MainEditor)
+      }
+    | Cell(Result(Theorems((id, _)))) =>
+      switch (List.nth_exn(model.scratchpads, model.current).kind) {
+      | Code({ editor, _ })
+          when
+            List.mem(
+              Util.Calc.get_saved([], editor.result.theorems.thms),
+              id,
+              ~equal=Util.Id.equal,
+            ) => selection
+      | _ => Cell(MainEditor)
       }
     | Cell(_)
     | TextBox => selection
@@ -1253,6 +1274,7 @@ module View = {
             },
           ~locked=false,
           ~lines=true,
+          ~result_kind=`StatusLine,
           editor,
         ),
       ]

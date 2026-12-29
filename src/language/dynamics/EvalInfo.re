@@ -1,19 +1,17 @@
 open Util;
 
-/* Witness for incremental-eval cache invalidation when probing changes.
- * `ProbeAll` means every probeable subexpression is targeted (settings.probe_all). */
+/* Reuse observations only with the same sites and the same captures.
+   A stepper needs the functions that an ordinary value can omit. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type probe_targets =
-  | ProbeAll(SubexpProbeTargets.t)
-  | ProbeTargets(SubexpProbeTargets.t);
-
+type probe_targets = {
+  all: bool,
+  own: SubexpProbeTargets.t,
+  full: list(Util.Id.t),
+};
 let equal_probe_targets = (a: probe_targets, b: probe_targets): bool =>
-  switch (a, b) {
-  | (ProbeAll(a), ProbeAll(b))
-  | (ProbeTargets(a), ProbeTargets(b)) => SubexpProbeTargets.equal(a, b)
-  | (ProbeAll(_), ProbeTargets(_))
-  | (ProbeTargets(_), ProbeAll(_)) => false
-  };
+  Bool.equal(a.all, b.all)
+  && List.equal(Id.equal, a.full, b.full)
+  && SubexpProbeTargets.equal(a.own, b.own);
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
@@ -54,21 +52,41 @@ let of_targets = (targets: Sample.targets): t => {
 let of_info_map =
     (~probe_all: bool, ~targets: Sample.targets, info_map: StaticsBase.Map.t)
     : t => {
-  let entry_of = ({ co_ctx, probe_targets, _ }: Info.program, program_term) => {
+  /* Retake only the stepped site and enclosing expressions, including
+     implicit type abstractions and casts. */
+  let full =
+    Id.Map.fold(
+      targets,
+      ~init=Id.Map.empty,
+      ~f=(~key as id, ~data as spec: Sample.capture_spec, acc) =>
+      switch (spec.full, Id.Map.find(info_map, id)) {
+      | (true, Some(info)) =>
+        List.fold(
+          [id, ...Info.all_ancestors_of(info)], ~init=acc, ~f=(acc, key) =>
+          Id.Map.add_multi(acc, ~key, ~data=id)
+        )
+      | _ => acc
+      }
+    );
+  let entry_of =
+      (id, { co_ctx, probe_targets, _ }: Info.program, program_term) => {
     program_term,
     co_ctx,
-    probe_targets:
-      probe_all ? ProbeAll(probe_targets) : ProbeTargets(probe_targets),
+    probe_targets: {
+      all: probe_all,
+      own: probe_targets,
+      full: Id.Map.find_multi(full, id),
+    },
   };
   let with_inserted = ref([]);
   let statics =
-    Id.Map.filter_map(info_map, ~f=info =>
+    Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
       switch (info) {
       | Info.InfoExp({ program, _ }) =>
         if (!List.is_empty(program.inserted)) {
           with_inserted := [program, ...with_inserted^];
         };
-        Some(entry_of(program, program.program_term));
+        Some(entry_of(id, program, program.program_term));
       | InfoDrv(_)
       | InfoPat(_)
       | InfoTyp(_)
@@ -83,7 +101,11 @@ let of_info_map =
   let statics =
     List.fold(with_inserted^, ~init=statics, ~f=(statics, program) =>
       List.fold(program.inserted, ~init=statics, ~f=(statics, e) =>
-        Id.Map.set(statics, ~key=Exp.rep_id(e), ~data=entry_of(program, e))
+        Id.Map.set(
+          statics,
+          ~key=Exp.rep_id(e),
+          ~data=entry_of(Exp.rep_id(e), program, e),
+        )
       )
     );
   {

@@ -183,6 +183,20 @@ module Update = {
     let+ zipper =
       Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root);
 
+    let zipper =
+      switch (a) {
+      | Probe(_) => zipper
+      | _
+          when
+            Action.is_edit(a) && Option.is_some(zipper.refractors.stepping) =>
+        Zipper.update_refractors(zipper, r =>
+          {
+            ...r,
+            stepping: None,
+          }
+        )
+      | _ => zipper
+      };
     Model.{
       root,
       state: {
@@ -197,6 +211,7 @@ module Update = {
       (
         ~settings: Language.CoreSettings.t,
         ~autoprobe_mode: AutoProbe.t,
+        ~tail_probe=false,
         ~is_edited,
         statics: CachedStatics.t,
         new_dynamics: Dynamics.Map.t,
@@ -273,6 +288,39 @@ module Update = {
         );
       };
 
+    let zipper =
+      AutoProbePerform.update_tail(
+        ~on=tail_probe && settings.dynamics,
+        ~syntax,
+        ~info_map=statics.info_map,
+        zipper,
+      );
+
+    /* A stepper closes with its probe, which auto-probe and the program's
+       drawer remove here, and any other action before. */
+    let zipper =
+      switch (zipper.refractors.stepping) {
+      | Some({ probe_id, _ }) when !ProbePerform.has_probe(probe_id, zipper) =>
+        Zipper.update_refractors(zipper, r =>
+          {
+            ...r,
+            stepping: None,
+          }
+        )
+      | Some(_)
+      | None => zipper
+      };
+
+    /* Measure the probes that survived the focus and automatic probe updates. */
+    let syntax =
+      CachedSyntax.calculate(
+        ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
+        zipper,
+        statics.info_map,
+        new_dynamics,
+        ~elaborated=Some(statics.elaborated),
+        syntax,
+      );
     Model.{
       root,
       state: {

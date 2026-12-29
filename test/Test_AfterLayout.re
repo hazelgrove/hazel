@@ -212,7 +212,7 @@ let with_elements = (elements, f) =>
 let make_box: Js.Unsafe.any =
   Js.Unsafe.eval_string(
     {|((right, bottom) => {
-      const box = {present:true, log:'', props:{}};
+      const box = {present:true, clientWidth:640, log:'', props:{}};
       const element = (name,rect) => ({getBoundingClientRect() {
         box.log += name; return rect
       }});
@@ -265,6 +265,17 @@ let box_size = () => {
       Web.ScrollWidth.fit_code_boxes();
       check(string, "no synchronous layout", "", trace(a) ++ trace(b));
       layout();
+      check(
+        string,
+        "values wrap at the visible pane",
+        "640.00px",
+        Js.to_string(
+          Js.Unsafe.get(
+            Js.Unsafe.get(b, "props"),
+            Js.string("--drawer-width"),
+          ),
+        ),
+      );
       check(
         string,
         "width in first box",
@@ -999,6 +1010,128 @@ let display_law =
     Display.history,
   );
 
+let drawer = () => {
+  let el =
+    Js.Unsafe.eval_string(
+      {|({isConnected:true,height:50,reads:0,getBoundingClientRect(){++this.reads;return {height:this.height}}})|},
+    );
+  let writes = ref([]);
+  Web.Drawer.watch(
+    ~height=25.,
+    ~content=Proofs([Id.mk()]),
+    ~report=
+      (_, n) => {
+        writes := [n, ...writes^];
+        Ui_effect.Ignore;
+      },
+    el,
+  );
+  let resize = n => {
+    Js.Unsafe.set(el, "height", n);
+    AfterLayout.prepare(
+      Place,
+      () => {
+        let prior = writes^;
+        /* Reserving room for this drawer uses the same rectangle. */
+        let box = AfterLayout.bounds(el);
+        check(int, "box height", n, Js.Unsafe.get(box, "height"));
+        () =>
+          check(
+            int,
+            "read before write",
+            1,
+            List.length(writes^) - List.length(prior),
+          );
+      },
+      (),
+    );
+    layout(~resized=[Js.Unsafe.inject(el)], ());
+  };
+  resize(50);
+  resize(93);
+  resize(25);
+  Web.Drawer.unwatch(el);
+  layout(~resized=[Js.Unsafe.inject(el)], ());
+  check(list(int), "grow, shrink and detach", [1, 4, 2], writes^);
+  check(int, "one read per live drawer size", 3, Js.Unsafe.get(el, "reads"));
+};
+
+/* Switching samples in one box must measure the new owner even at the same size. */
+let change_owner = () => {
+  let el =
+    Js.Unsafe.eval_string(
+      {|({isConnected:true,constantSize:true,getBoundingClientRect(){return {height:75}}})|},
+    );
+  let id = Id.mk();
+  let writes = ref([]);
+  let show = opened => {
+    let content =
+      Haz3lcore.CachedSyntax.Steps({
+        probe_id: id,
+        stack: [],
+        opened: Some(opened),
+      });
+    Web.Drawer.watch(
+      ~content,
+      ~height=25.,
+      ~report=
+        (key, n) => {
+          check(
+            bool,
+            "correct sample",
+            true,
+            Haz3lcore.CachedSyntax.equal_content(key, content),
+          );
+          writes := [(opened, n), ...writes^];
+          Ui_effect.Ignore;
+        },
+      el,
+    );
+    layout(~resized=[Js.Unsafe.inject(el)], ());
+  };
+  show(1);
+  show(1);
+  show(2);
+  Web.Drawer.unwatch(el);
+  check(
+    list(pair(int, int)),
+    "one height per call",
+    [(2, 3), (1, 3)],
+    writes^,
+  );
+};
+
+/* Two font changes, a resize and a detach before paint leave only live measurements. */
+let change_height = () => {
+  let el =
+    Js.Unsafe.eval_string(
+      {|({isConnected:true,getBoundingClientRect(){return {height:75}}})|},
+    );
+  let content = Haz3lcore.CachedSyntax.Proofs([Id.mk()]);
+  let writes = ref([]);
+  let watch = height =>
+    Web.Drawer.watch(
+      ~content,
+      ~height,
+      ~report=
+        (_, n) => {
+          writes := [n, ...writes^];
+          Ui_effect.Ignore;
+        },
+      el,
+    );
+  let frame = () => layout(~resized=[Js.Unsafe.inject(el)], ());
+  watch(25.);
+  frame();
+  watch(20.);
+  watch(15.);
+  frame();
+  watch(30.);
+  Web.Drawer.unwatch(el);
+  frame();
+  check(list(int), "one height per frame", [5, 3], writes^);
+};
+
 let tests = (
   "AfterLayout",
   [
@@ -1009,6 +1142,9 @@ let tests = (
     ),
     test_case("first reports are per element", `Quick, initial_reports),
     test_case("an exception stays with its client", `Quick, failures),
+    test_case("drawer height follows resize", `Quick, drawer),
+    test_case("a new call needs its own measurement", `Quick, change_owner),
+    test_case("font changes and resize measure once", `Quick, change_height),
     test_case("code boxes own their measurements", `Quick, box_size),
     test_case(
       "follow the placed sample before painting its menu",
