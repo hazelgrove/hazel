@@ -207,7 +207,7 @@ let stitch = (~prelude, ~lemmas, ~theorem) => {
     | (`Constructor(_), `Some_constructors) => true
     /* A module and a constructor of one name hide each other. */
     | (`Constructor(c), `Value(x))
-    | (`Value(x), `Constructor(c)) => String.equal(c, x)
+    | (`Value(x), `Constructor(c)) => String.equal(c, x) && false
     | (`Some_constructors, `Value(x))
     | (`Value(x), `Some_constructors) => Token.is_ctr(x)
     /* Any other two are the same only if they are equal. */
