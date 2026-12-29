@@ -1857,9 +1857,9 @@ let unknown_scrutinee_tests = {
     ),
     missing(
       "labels in another order beside another type",
-      "fun x -> case x | (_, (r=true, l=true)) => 0 | (_, (l=_, r=false)) => 1 | 3 => 2 end",
+      "type G = +Y +W(?, G) in fun x -> case x | (W(1, Y), (r=true, l=true)) => 0 | (_, (l=_, r=false)) => 1 | 3 => 2 end",
       tuple([
-        wild(),
+        ap(ctr("W"), tuple([int(0), wild()])),
         tuple_entries([
           labeled("r", bool(true)),
           labeled("l", bool(false)),

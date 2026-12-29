@@ -5055,24 +5055,27 @@ and upat_to_info_map =
 and check_coverage =
     (~ctx, ty: Typ.t, pats: list(Info.pat)): Coverage.CheckMatrix.t => {
   let elabs = List.map(pats, ~f=(p: Info.pat) => p.elab_term);
-  /* What a pattern covers when it is read at [at], given what it did [before]. A
-     hole covers everything, so it gets none by being read again. */
-  let read_again = (at, p: Info.pat, before) => {
-    let (again, _, _) =
-      upat_to_info_map(
-        ~only_type=true,
-        ~is_synswitch=false,
-        ~ctx,
-        ~co_ctx=CoCtx.empty,
-        ~ancestors=[],
-        ~ana=at,
-        ~is_of_value=true,
-        p.user_term,
-        Map.empty,
-      );
-    Coverage.Constraint.(may_miss(again.constraint_) && !may_miss(before))
-      ? before : again.constraint_;
-  };
+  /* What a pattern covers when it is read at [at], given what it did [before].
+     Only one with a hole is read again: the hole can be a label that [at] knows.
+     Any other covers the same, and gets no hole, which would cover everything. */
+  let read_again = (at, p: Info.pat, before) =>
+    if (Coverage.Constraint.may_miss(before)) {
+      let (p, _, _) =
+        upat_to_info_map(
+          ~only_type=true,
+          ~is_synswitch=false,
+          ~ctx,
+          ~co_ctx=CoCtx.empty,
+          ~ancestors=[],
+          ~ana=at,
+          ~is_of_value=true,
+          p.user_term,
+          Map.empty,
+        );
+      p.constraint_;
+    } else {
+      before;
+    };
   let known = CoverageTyp.of_patterns(ctx, ty, elabs);
   let is_told = !Typ.fast_equal(known, ty);
   let constraints = List.map(pats, ~f=Info.pat_constraint);
