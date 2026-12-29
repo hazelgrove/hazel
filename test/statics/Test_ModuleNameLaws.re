@@ -1395,26 +1395,27 @@ module Abstract = {
   let named = b => b ? "y" : "x";
   let number = b => b ? "1" : "0";
   let hidden = "{type T; let x:T; let y:T; let step:T -> T; let read:T -> Int}";
+  let encoding = repr =>
+    switch (repr) {
+    | Ints => ("Int", "0", "1", "z")
+    | Bools => ("Bool", "false", "true", "(if z then 1 else 0)")
+    | Pairs => (
+        "(k=Int,pad=Bool)",
+        "(k=0,pad=false)",
+        "(k=1,pad=true)",
+        "z.k",
+      )
+    | Functions => (
+        "Int -> Int",
+        "(fun (n:Int) -> 0)",
+        "(fun (n:Int) -> 1)",
+        "z(0)",
+      )
+    };
   let implementation = (e, repr, swap) => {
     /* No dynamic casts in the implementation either. Swap the encodings
        and conjugate the transition table by the same permutation. */
-    let (ty, a, b, inspect) =
-      switch (repr) {
-      | Ints => ("Int", "0", "1", "z")
-      | Bools => ("Bool", "false", "true", "(if z then 1 else 0)")
-      | Pairs => (
-          "(k=Int,pad=Bool)",
-          "(k=0,pad=false)",
-          "(k=1,pad=true)",
-          "z.k",
-        )
-      | Functions => (
-          "Int -> Int",
-          "(fun (n:Int) -> 0)",
-          "(fun (n:Int) -> 1)",
-          "z(0)",
-        )
-      };
+    let (ty, a, b, inspect) = encoding(repr);
     let (x, y) = swap ? (b, a) : (a, b);
     fmt(
       "{type T=%s; let x:T=%s; let y:T=%s; let read(z:T)=if %s==%s then 0 else 1; let step(z:T)=if read(z)==0 then %s else %s}",
@@ -1581,6 +1582,31 @@ module Abstract = {
       "0",
     );
   };
+
+  /* The signature declares V in terms of T. Inside, V can be written
+     with the chosen representation. Outside it must be usable as the
+     same expression of A.T in both directions, with T still hidden. */
+  let dependent = e => {
+    let (t, x, _, _) = encoding(e.repr);
+    let wrap = s => e.d.int_ ? s : "[" ++ s ++ "]";
+    let view = fmt("{type T; type V=%s; let x:T}", wrap("T"));
+    let program = (v, body) => {
+      let (tdef, vdef) = ("type T=" ++ t, "type V=" ++ wrap(v));
+      let defs = e.d.other_first ? vdef ++ "; " ++ tdef : tdef ++ "; " ++ vdef;
+      fmt("module A:%s={%s;let x:T=%s} in %s", view, defs, x, body);
+    };
+    /* A forward reference in the implementation would be unbound. */
+    let rhs = e.d.shadow || e.d.other_first ? t : "T";
+    let see =
+      fmt("let v:A.V=%s in let _=(v:%s) in 1", wrap("A.x"), wrap("A.T"));
+    public_result(program(rhs, see), "1");
+    ignore(reject(program(rhs, fmt("let v:A.V=%s in 1", wrap(x)))));
+    let wrong = Poly.(e.repr == Ints) ? "Bool" : "Int";
+    marked(program(wrong, "1"), "expected a mismatch on V", text =>
+      word(text, "V")
+    );
+  };
+
   /* Equality is forbidden by the type, including under a constructor.
      The concrete control rules out a parser or shape error. */
   let compare = (d, ty, x, y) => {
@@ -1926,6 +1952,15 @@ module Abstract = {
       ~aims=[("nested signatures", e => !List.is_empty(e.d.inside))],
       "a signature hides exactly the definitions that depend on abstract members",
       abstract_projection,
+    ),
+    law(
+      ~aims=[
+        representation,
+        ("reordered implementations", e => e.d.other_first),
+        ("lists", e => !e.d.int_),
+      ],
+      "manifest siblings use the realized type inside and its owner outside",
+      dependent,
     ),
   ];
   let variable_law =
