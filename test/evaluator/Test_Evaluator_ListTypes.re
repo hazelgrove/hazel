@@ -1041,6 +1041,37 @@ let ys : [Int] = ("a" : ?) :: M.xs in ys|},
       {|module M : { let xs : [?] } = { let xs = [1] } in
 let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
     ),
+    Alcotest.test_case(
+      "a sum retains a module's list type over successive casts",
+      `Quick,
+      () => {
+        let prefix = "type S1 = + A({ let xs : [Int] }) in type S2 = + A({ let xs : [?] }) in ";
+        let first = "(A({ let xs = [] }) : S1)";
+        let one_at_a_time = prefix ++ "let x = " ++ first ++ " in (x : S2)";
+        List.iter(
+          [
+            first,
+            "(" ++ first ++ " : S2)",
+            "let f = fun (x : Int) -> "
+            ++ first
+            ++ " in ((f : Int -> S1) : Int -> S2)(0)",
+            "case (["
+            ++ first
+            ++ "] : [S2]) | x :: _ => x | [] => "
+            ++ first
+            ++ " end",
+          ],
+          ~f=body => {
+            let other = prefix ++ body;
+            Alcotest.(check(bool))(
+              other,
+              true,
+              gives_the_same((one_at_a_time, other)),
+            );
+          },
+        );
+      },
+    ),
     one({|let xs : ? = [1, "a"] in xs|}),
     one({|([1, "a"] : ?)|}),
     one({|(([1] : [Int]) @ (["a"] : [String]) : ?)|}),

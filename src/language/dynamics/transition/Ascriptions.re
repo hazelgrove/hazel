@@ -1534,13 +1534,15 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | Same
       | To(_) =>
         let* ascribed = Typ.get_sum_constructors(Ctx.empty, t);
-        let* (result, m) =
+        /* Even when the payload needs a cast, it is the sum's
+           refinement that prescribes the type, including what each
+           list in the argument carries. */
+        let result =
           switch (refinement) {
-          | Same => Some((sumt, ascribed))
-          | To(ty) =>
-            let+ constructors = Typ.get_sum_constructors(Ctx.empty, ty);
-            (ty, constructors);
+          | Same => sumt
+          | To(ty) => ty
           };
+        let* m = Typ.get_sum_constructors(Ctx.empty, result);
         switch (ConstructorMap.get_entry(c, m)) {
         | Some(Some(t')) =>
           /* A module that goes through a signature with a hole item is cast to
