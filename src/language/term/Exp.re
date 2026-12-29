@@ -98,6 +98,17 @@ let rep_id: t => Id.t = IdTagged.rep_id;
 let term_of: t => term = IdTagged.term_of;
 let unwrap: t => (term, term => t) = IdTagged.unwrap;
 
+let strip_projectors =
+  map_term(
+    ~f_exp=
+      (continue, exp) =>
+        switch (term_of(exp)) {
+        | Projector(_, e) => continue(e)
+        | _ => continue(exp)
+        },
+    _,
+  );
+
 /* Parens and Projector are transparent: elaboration keeps both, so code
    that inspects the head or shape of an expression must look through them.
    Asc is NOT stripped here; whether an ascription is transparent depends on
@@ -883,19 +894,13 @@ let to_tuple = (es: list(TupleEntry.t(t))): t =>
   | [_, _, ..._] => TempGrammar.Exp.tuple_entries(es)
   };
 
-let find_by_id = (id: Id.t, exp: t): option(t) => {
+let find_subterm = (~f: t => bool, exp: t): option(t) => {
   module M = {
     exception Found(t);
   };
   switch (
     map_term(
-      ~f_exp=
-        (cont, exp) =>
-          if (Id.equal(rep_id(exp), id)) {
-            raise(M.Found(exp));
-          } else {
-            cont(exp);
-          },
+      ~f_exp=(cont, exp) => f(exp) ? raise(M.Found(exp)) : cont(exp),
       exp,
     )
   ) {
@@ -903,6 +908,9 @@ let find_by_id = (id: Id.t, exp: t): option(t) => {
   | _ => None
   };
 };
+
+let find_by_id = (id: Id.t): (t => option(t)) =>
+  find_subterm(~f=exp => Id.equal(rep_id(exp), id));
 
 /* Inject a function name into a Fun or TypFun expression. */
 let add_name = (name: option(string), exp: t): t => {
@@ -1042,7 +1050,6 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
       go_pat(bound, p);
       go(bound, def);
       under(Pat.bindings(p) @ bound, [body]);
-    | Theorem(_, stmt, body) => under(bound, [stmt, body])
     | Forall(p, body) =>
       go_pat(bound, p);
       under(Pat.bindings(p) @ bound, [body]);
@@ -1119,6 +1126,8 @@ let free_vars_with_paths = (~path, e: t): list(Var.t) => {
     | UnOp(_)
     | BinOp(_)
     | TupleExtension(_)
+    /* A broken fact name can itself contain expressions. */
+    | Theorem(_)
     | Asc(_) => ignore(cont(e))
     };
     e;

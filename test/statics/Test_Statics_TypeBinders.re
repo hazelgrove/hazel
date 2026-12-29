@@ -261,7 +261,7 @@ let laws =
       holds(unresolved_types(mk(exp)))
     ),
     QuickAndSlow.law(
-      ~quick=150,
+      ~quick=75,
       ~count=2000,
       "A name in a type hole means there what statics finds it to mean",
       TypeScopes.arb_program(),

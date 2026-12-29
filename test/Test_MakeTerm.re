@@ -341,28 +341,30 @@ let fuzz_parse =
 let programs_parse_right = () =>
   List.iter(
     [
-      QuickAndSlow.is_quick_run
-        ? "let f = fun x -> [x] in f(1)"
-        : "let f = fun (a=x, y) -> case x | 1 => [y] | _ => [] end in\nlet t : (Int, [Bool]) = (1, [true]) in\ntype T = Int + Bool in f(t)",
+      "let f = fun (a=x, y) -> case x | 1 => [y] | _ => [] end in\nlet t : (Int, [Bool]) = (1, [true]) in\ntype T = Int + Bool in f(t)",
       "?:1(",
       "{ ? !!! 1 }",
-      ...QuickAndSlow.is_quick_run
-           ? ["{ let x = 1 let y = 2 }", "1 : { let a let b }"]
-           : Array.to_list(programs),
+      "{ let x = 1 let y = 2 }",
+      "1 : { let a let b }",
+      ...Array.to_list(programs),
     ],
     ~f=s => {
-      let typed =
-        Haz3lcore.Zipper.unselect_and_zip(
-          ~erase_buffer=true,
-          Test_RoundtripFuzz.type_string("typed: " ++ s, s),
+      /* Each character typed has the statics of all before it made. The quick
+         run types the short programs, and reads the long ones only at once. */
+      if (!QuickAndSlow.is_quick_run || String.length(s) <= 24) {
+        let typed =
+          Haz3lcore.Zipper.unselect_and_zip(
+            ~erase_buffer=true,
+            Test_RoundtripFuzz.type_string("typed: " ++ s, s),
+          );
+        let (masks, completed) = Test_RoundtripFuzz.complete(typed);
+        check(
+          list(string),
+          "typed: " ++ s,
+          [],
+          parse_faults(~masks, completed),
         );
-      let (masks, completed) = Test_RoundtripFuzz.complete(typed);
-      check(
-        list(string),
-        "typed: " ++ s,
-        [],
-        parse_faults(~masks, completed),
-      );
+      };
       switch (Haz3lcore.Parser.to_segment(~root=Exp, s)) {
       | Some(seg) => check(list(string), s, [], parse_faults(seg))
       | None => Alcotest.fail("Failed to parse: " ++ s)
@@ -774,8 +776,9 @@ let tests =
               let text = String.make(n, 'y') ++ " : (a=Int) ... B";
               exp_check(parens(parse_exp(text)), "(" ++ text ++ ")");
             },
+          /* Either side of the 100-character cut at each blank. */
           QuickAndSlow.is_quick_run
-            ? [80, 84, 90, 98, 100] : List.range(80, 101),
+            ? [84, 85, 88, 89, 96, 97, 98, 99] : List.range(80, 101),
         )
       ),
       /* Test_ParserPieces finds wrong splits, but not that text is split too

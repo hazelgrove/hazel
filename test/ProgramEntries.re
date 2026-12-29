@@ -76,7 +76,7 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
      the reevaluator does. Otherwise the law walks every shared type
      again for each suffix, including all its names and arguments. */
   let same = Equality.syntactic_with_annotations_remembering();
-  let check_entry = (e, probes, with_captures) => {
+  let check_entry = (e, probes, reads) => {
     let id = Exp.rep_id(e);
     switch (EvalInfo.find_opt(id, eval_info)) {
     | None => ()
@@ -89,7 +89,7 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
         );
       };
       let missing =
-        Exp.free_vars(with_captures)
+        reads
         /* These two stand for any term in the pattern of a filter. */
         |> List.filter(~f=x =>
              !List.mem(["$e", "$v"], x, ~equal=String.equal)
@@ -136,37 +136,36 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
           ~f=Id.Set.add,
         );
       if (Option.is_some(Mod.suffix_id(item))) {
-        check_entry(Mod.suffix(items), probes, Mod.suffix(captured));
+        check_entry(
+          Mod.suffix(items),
+          probes,
+          Exp.free_vars(Mod.suffix(captured)),
+        );
       };
       probes;
     | _ => Id.Set.empty
     };
-  /* Gives the expression back with a read of each name that a probe in it
-     captures, so that free_vars counts those too, but for the ones bound
-     between. */
+  /* As on the enclosing term, a suffix needs only the reads of each
+     child, including its probes. A module binds its members in order
+     over the children that remain in the suffix. */
   let f_run = (continue, e: Exp.t): Exp.t => {
     let id = Exp.rep_id(e);
-    let (probes, with_captures: Exp.t) = within(id, () => continue(e));
-    switch (e.term, with_captures.term) {
+    let (probes, child_reads: Exp.t) = within(id, () => continue(e));
+    switch (e.term, child_reads.term) {
     | (Module([_, ...items]), Module([_, ...captured])) =>
       ignore(suffixes(items, captured))
     | _ => ()
     };
-    let with_captures =
+    let free = Exp.free_vars(child_reads);
+    let reads =
       Id.Map.mem(probe_ids, id)
-        ? Exp.fresh(
-            Tuple(
-              [with_captures]
-              @ List.map(
-                  Statics.Map.refs_in(info_map, id), ~f=(b: Binding.t) =>
-                  Exp.fresh(Var(b.name))
-                )
-              |> List.map(~f=e => Grammar.Unlabeled(e)),
-            ),
-          )
-        : with_captures;
-    check_entry(e, probes, with_captures);
-    with_captures;
+        ? free
+          @ List.map(Statics.Map.refs_in(info_map, id), ~f=(b: Binding.t) =>
+              b.name
+            )
+        : free;
+    check_entry(e, probes, reads);
+    TempGrammar.Exp.(tuple(List.map(reads, ~f=x => var(x))));
   };
   let f_exp = (continue, e) =>
     run^ ? f_run(continue, e) : Exp.fresh(EmptyHole);

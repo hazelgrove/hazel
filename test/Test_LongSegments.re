@@ -10,18 +10,23 @@ let n = 12_500;
 
 /* Each call takes a quarter megabyte. Leave room for the native
    frames and the temporary stack used by apply as well as the test.
-   Filling seven of eight MB can crash Node before it calls f. */
-let on_a_browser_s_stack: (unit => unit) => unit =
+   Filling seven of eight MB can crash Node before it calls f.
+   Twenty-six calls leave about 1.5 MB for full inputs; twenty-eight
+   leave about 1 MB for the shorter quick inputs, still with room for
+   coverage instrumentation. */
+let on_limited_stack: (bool, unit => unit) => unit =
   Js_of_ocaml.Js.Unsafe.js_expr(
-    {|(function (f) {
+    {|(function (short, f) {
         const args = new Array(32500).fill(0);
         const go = (calls) =>
           calls === 0
             ? f(0)
             : (function () { return go(calls - 1); }).apply(null, args);
-        return go(26);
+        return go(short ? 28 : 26);
       })|},
   );
+
+let on_a_browser_s_stack = f => on_limited_stack(false, f);
 
 let tile = (~sort=Sort.Exp, label) =>
   Piece.mk_tile(Form.classify_label(sort, label), []);
@@ -48,9 +53,9 @@ let open_definitions = count =>
   );
 let unfinished = lazy(open_definitions(n));
 
-let safe = (~speed=`Quick, name, f) =>
+let safe = (~speed=`Quick, ~short=false, name, f) =>
   Alcotest.test_case(name, speed, () =>
-    switch (on_a_browser_s_stack(f)) {
+    switch (on_limited_stack(short, f)) {
     | () => ()
     | exception Stack_overflow => Alcotest.fail("stack overflow")
     }
@@ -104,6 +109,34 @@ let read_after_an_edit = n => {
 
 let concave = Nib.Shape.(concave(), concave());
 
+/* Keep all three sorts on the same shard as the pieces they share. */
+let labels = (~short=false, name, seg) =>
+  safe(
+    ~short,
+    "remold labels, and a child with none: " ++ name,
+    on_each([seg], seg =>
+      List.iter([Sort.Typ, Pat, Exp], ~f=sort =>
+        ignore(Segment.remold(seg, sort))
+      )
+    ),
+  );
+
+/* Keep enough pieces per byte of stack to catch a non-tail call in
+   remold_typ. The full run still remolds the original 12,500 pieces. */
+let repeated_labels = (name, pattern) => {
+  let short = QuickAndSlow.is_quick_run;
+  let count = (short ? 4_800 : n) / List.length(pattern);
+  labels(
+    ~short,
+    name,
+    lazy(
+      List.concat(
+        List.init(count, ~f=_ => List.map(pattern, ~f=word => tile([word]))),
+      )
+    ),
+  );
+};
+
 let tests = (
   "Long segments",
   remold_tests
@@ -118,31 +151,20 @@ let tests = (
         Segment.remold(_, Sort.Exp),
       ),
     ),
-    safe(
-      "remold labels, and a child with none",
-      on_each(
-        [
-          lazy(repeat(() => [tile(["."]), tile(["a"])])),
-          lazy(
-            repeat(() =>
-              [tile(["a"]), tile(["="]), tile(["b"]), tile([","])]
-            )
-            |> List.take(_, n)
-          ),
-          lazy([
-            Piece.mk_tile(
-              Form.classify_label(Exp, ["(", ")"]),
-              [Lazy.force(words)],
-            ),
-          ]),
-          lazy([tile(["a"]), ...repeat(() => [space(), space()])]),
-        ],
-        seg => {
-          ignore(Segment.remold(seg, Sort.Typ));
-          ignore(Segment.remold(seg, Sort.Pat));
-          Segment.remold(seg, Sort.Exp);
-        },
-      ),
+    repeated_labels("projections", [".", "a"]),
+    repeated_labels("entries", ["a", "=", "b", ","]),
+    labels(
+      "child",
+      lazy([
+        Piece.mk_tile(
+          Form.classify_label(Exp, ["(", ")"]),
+          [Lazy.force(words)],
+        ),
+      ]),
+    ),
+    labels(
+      "trailing spaces",
+      lazy([tile(["a"]), ...repeat(() => [space(), space()])]),
     ),
     safe("regrout", on_each([words, lines], Segment.regrout(concave))),
     safe(

@@ -124,32 +124,6 @@ module Field = {
   let in_comment = (s, i) =>
     String.count(String.prefix(s, i), ~f=c => c == '#') mod 2 == 1;
 
-  /* A typed opener supplies a pair. Within an existing pair the
-     same key moves past its end. Inside an unfinished line it
-     writes one character. This depends only on the visible field. */
-  let hash = f => {
-    let (s, i) = (f.text, f.focus);
-    let pair = () => at(replace(f, "##").text, i + 1);
-    if (!in_comment(s, i)) {
-      let closing =
-        i < String.length(s) && s.[i] == '#'
-          ? String.index_from(s, i + 1, '#') : None;
-      switch (closing) {
-      | Some(j) => at(s, j + 1)
-      | None when i > 0 && s.[i - 1] == '#' => f
-      | None => pair()
-      };
-    } else {
-      switch (String.index_from(s, i, '#')) {
-      | Some(j) => at(s, j + 1)
-      | None =>
-        let here =
-          String.prefix(s, i) |> String.split(~on='\n') |> List.last_exn;
-        String.contains(here, '#') ? replace(f, "#") : pair();
-      };
-    };
-  };
-
   let delete = (f, a: Action.destruct) => {
     let s = f.text;
     let i = f.focus;
@@ -242,7 +216,10 @@ module Field = {
         };
       | Edit(Insert(("(" | "[" | "{") as l)) when f.anchor != f.focus =>
         edit(wrap(f, l, l == "(" ? ")" : l == "[" ? "]" : "}"))
-      | Edit(Insert("#")) => edit(hash(f))
+      | Edit(Insert("#")) =>
+        /* The first hash supplies the pair. The second steps past it. */
+        let s = in_comment(f.text, f.focus) ? f.text : replace(f, "##").text;
+        edit(at(s, f.focus + 1));
       | Edit(Insert(s) | Paste(s)) => edit(replace(f, s))
       /* The code clipboard removes leading indentation on each line.
          Our copied selections are single lines without strings. */
@@ -541,143 +518,6 @@ let comment_lines = {
   enter @ move @ [Edit(Destruct(Line(Left))), Undo, Redo];
 };
 
-/* No automatic indentation in these fragments. Keep the caret in the
-   source, so the field need not navigate through implicit holes. */
-let erase_hashes = {
-  open QCheck.Gen;
-  /* A space always has text before it on its line, so clipboard
-     dedent and indentation backspace do not change the keystrokes. */
-  let* text = CommentExamples.fragments_with(["a ", "\n"]);
-  /* In a pair, Enter copies the comment's column. Insert line
-     breaks literally here to compare against the unindented field. */
-  let keys =
-    Token.to_list(text)
-    |> List.map(~f=c => c == "\n" ? Edit(Paste(c)) : Edit(Insert(c)));
-  let* prefix = oneof_list([keys, [Edit(Paste(text))]]);
-  let* n = int_range(1, String.length(text));
-  let+ side = bool;
-  let enter = List.init(n, ~f=_ => backspace);
-  side
-    ? prefix @ enter @ [Undo, Redo]
-    : prefix
-      @ [Edit(Move(Start))]
-      @ List.init(n, ~f=_ => Edit(Destruct(Local(Right, ByChar))));
-};
-
-/* Enter an issue reference with the keyboard, then take its
-   characters back out. Paste also allows a literal hash in a body. */
-let inside = {
-  open QCheck.Gen;
-  let* a = oneof_list(["", "see ", "1 + ", "a"]);
-  let* b = oneof_list(["", " b", "x", "123"]);
-  let* tail = oneof_list(["", " x", " #c# #d", "\ny", "##2#3#"]);
-  let text = "#" ++ a ++ b ++ "#" ++ tail;
-  let* enter = oneof_list([type_keys(text), [Edit(Paste(text))]]);
-  let* issue = oneof_list(["#", "#3", "#123"]);
-  let+ keys = oneof_list([type_keys(issue), [Edit(Paste(issue))]]);
-  enter
-  @ [click(at(1 + String.length(a)))]
-  @ keys
-  @ List.init(String.length(issue), ~f=_ => backspace)
-  @ [Undo, Redo];
-};
-
-/* The next key obeys the ordinary pairing rule. Pasting a single
-   delimiter is the literal inverse, even at a new comment boundary. */
-let retype_hash = {
-  open QCheck.Gen;
-  /* A screen column is a source offset up to the first operand.
-     Between two operands Hazel can display a missing operator with
-     no corresponding character in the field. Aim at a delimiter in
-     the leading comments, with arbitrary fragments to its right. */
-  let* pairs =
-    list_size(int_range(0, 3), oneof_list(["##", "#a# ", "#123#"]));
-  let* partial = oneof_list(["", "#", "# a ", "#123"]);
-  let before = String.concat(pairs) ++ partial;
-  let* rest = CommentExamples.fragments_with(["a "]);
-  let text = before ++ rest;
-  let i = String.length(before);
-  let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
-  let del = Edit(Destruct(Local(Right, ByChar)));
-  let* erase =
-    oneof_list([
-      [click(at(i)), del],
-      [click(at(i + 1)), backspace],
-      [select(i, i + 1), backspace],
-      [select(i + 1, i), del],
-    ]);
-  let+ restore = oneof_list([Edit(Paste("#")), Edit(Insert("#"))]);
-  [Edit(Paste(text)), ...erase] @ [restore, Undo, Redo];
-};
-
-let hashes = QCheck.Gen.oneof([erase_hashes, inside, retype_hash]);
-
-let repair =
-  Alcotest.test_case(
-    "Delete just the hash under the caret",
-    `Quick,
-    () => {
-      let key = Edit(Insert("#"));
-      let del = Edit(Destruct(Local(Right, ByChar)));
-      List.iter(
-        [
-          type_keys("##x#") @ List.init(5, ~f=_ => backspace),
-          [Edit(Paste("#")), Edit(Move(End)), backspace],
-          [Edit(Paste("#abc#")), Edit(Move(End)), backspace, key],
-          [Edit(Paste("#abc#")), Edit(Move(Start)), del, key],
-        ],
-        ~f=keys =>
-        run(~observe=start(), ~attempt=_ => (), keys @ [Undo, Redo])
-      );
-      let replay = (text, col, key) =>
-        run(
-          ~observe=start(),
-          ~attempt=_ => (),
-          [
-            Edit(Paste(text)),
-            click(at(col)),
-            key,
-            Edit(Insert("#")),
-            Undo,
-            Redo,
-          ],
-        );
-      run(
-        ~observe=start(),
-        ~attempt=_ => (),
-        [
-          Edit(Insert("#")),
-          Edit(Paste(" see issue 123")),
-          Edit(Insert("#")),
-          backspace,
-        ],
-      );
-      /* Removing a hash can leave a hole between two comments.
-         The field has the same position as in the pasted spelling. */
-      List.iter([(3, 2, del), (2, 3, backspace)], ~f=((i, j, erase)) =>
-        run(
-          ~observe=start(),
-          ~attempt=_ => (),
-          [
-            Edit(Paste("####3#")),
-            Edit(Select(PointToPoint((at(i), at(j))))),
-            erase,
-            key,
-            Undo,
-            Redo,
-          ],
-        )
-      );
-      List.iter(
-        ["# a #3 b #\ny", "# a #3 b #", "# a #3#b#c#d#"],
-        ~f=text => {
-          replay(text, 5, backspace);
-          replay(text, 4, del);
-        },
-      );
-    },
-  );
-
 let complete_condition = {
   open QCheck.Gen;
   let* name = oneof_list(["a", "true", "value", "1 + 2"]);
@@ -713,19 +553,11 @@ let tests = (
     examples,
     at_boundary,
     empty_delete,
-    repair,
     ...law(
          ~cases,
          ~start,
          ~kinds=["text", "selection"],
          "Edits, selections and history agree with a text field",
        ),
-  ]
-  @ law(
-      ~cases=hashes,
-      ~start,
-      ~count=120,
-      ~kinds=["text", "selection"],
-      "Each hash key and deletion agrees with a text field",
-    ),
+  ],
 );

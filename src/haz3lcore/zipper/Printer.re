@@ -76,28 +76,6 @@ let of_segment =
   |> add_caret(~caret, ~selection_anchor)
   |> String.concat(~sep="\n");
 
-/* What is selected of [printed], and all that [printed] is printed as. */
-let selected_text =
-    (~holes=?, ~concave_holes=?, ~refractors, ~printed=?, z: Zipper.t) => {
-  let content = z.selection.content;
-  let (left, right) = Zipper.char_selection_offsets(z);
-  let cut =
-    List.filter_opt([
-      Option.bind(left, ~f=_ => List.hd(content)),
-      Option.bind(right, ~f=_ => List.last(content)),
-    ])
-    |> List.map(~f=Piece.id);
-  let full =
-    of_segment(
-      ~holes?,
-      ~concave_holes?,
-      ~refractors,
-      ~refractor_seg_to_seg=Triggers.refractor_seg_to_seg_uncut(~cut),
-      Option.value(printed, ~default=content),
-    );
-  (Zipper.trim_selected_text(~printed?, z, full), full);
-};
-
 type copied = {
   segment: Segment.t,
   text: string,
@@ -114,14 +92,14 @@ let copied = (~holes=?, ~concave_holes=?, ~shown, z: Zipper.t): copied => {
           ~before=Indentation.comment_columns(Zipper.unselect_and_zip(z)),
           content,
         );
-  let (text, full) =
-    selected_text(
+  let full =
+    of_segment(
       ~holes?,
       ~concave_holes?,
       ~refractors=z.refractors.manuals,
-      ~printed=segment,
-      z,
+      segment,
     );
+  let text = Zipper.trim_selected_text(~printed=segment, z, full);
   {
     segment,
     text,

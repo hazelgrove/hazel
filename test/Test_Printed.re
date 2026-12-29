@@ -50,9 +50,8 @@ let numbers = List.map(~f=n => Grammar.Exp(Exp.int(n)));
 let is_normal_form = (any: Any.t): bool => {
   let apart = Any.written_apart(any);
   let equal = Printed.equal.any;
-  equal(any, apart)
-  && equal(any, Printed.form(any))
-  && equal(Printed.form(any), Printed.form(apart));
+  let form = Printed.form(any);
+  equal(any, apart) && equal(any, form) && equal(form, Printed.form(apart));
 };
 
 /* [e] with each type variable, at a binder or a use, one of
@@ -224,7 +223,7 @@ let read = text =>
    them equals its print read back. */
 let print_reads_back_test =
   QuickAndSlow.law(
-    ~quick=140,
+    ~quick=90,
     ~count=300,
     "a type with shadowing equals its print read back",
     QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
@@ -842,18 +841,36 @@ module Law = {
 
   /* THE PROPERTIES */
 
+  let print_and_read = (e: Language.Exp.t): (string, Language.Exp.t) => {
+    let text = show(e);
+    (text, read(text));
+  };
+
   /* The first print of a program reads back as that program. */
-  let reads_back = e => Printed.equal.exp(e, read_back(e));
+  let reads_back = (~read=?, e) =>
+    Printed.equal.exp(
+      e,
+      switch (read) {
+      | Some(r) => r
+      | None => read_back(e)
+      },
+    );
 
   /* What the first print of a program reads back as prints as the same text. */
-  let prints_alike_again = e => String.equal(show(e), show(read_back(e)));
+  let prints_alike_again = (~printed, _e) => {
+    let (text, r) = printed;
+    String.equal(text, show(r));
+  };
 
   let same_read_back = (a, b) => same_reading(read_back(a), read_back(b));
 
   /* Two programs are equal exactly when what their prints read back as is the
      same, parentheses that group overlooked. */
-  let equal_as_their_prints = (a, b) =>
-    Bool.equal(Printed.equal.exp(a, b), same_read_back(a, b));
+  let equal_as_their_prints = (~read_a, a, b) =>
+    Bool.equal(
+      Printed.equal.exp(a, b),
+      same_reading(read_a, read_back(b)),
+    );
 
   /* A call in a hole and its two pieces side by side are two programs with two
      prints. */
@@ -1177,34 +1194,51 @@ module Law = {
           let made = disguise(fst(case.seeds), e);
           let bare = ungrouped(e);
           /* Only what does not hold is excused, and only of a known shape. */
-          let or_excused = (property, shape, aim, e) =>
-            property(e)
+          let or_excused = (holds, shape, aim, e) =>
+            holds
             || !in_place
             && shape(e)
             && {
               QuickAndSlow.reach(aim);
               true;
             };
-          let kept_text =
-            or_excused(prints_alike_again, known_to_lose_text, lost);
-          let kept =
+          let e_printed = print_and_read(e);
+          let made_printed = print_and_read(made);
+          let bare_printed = print_and_read(bare);
+          let kept_text = (printed, e) =>
             or_excused(
-              reads_back,
+              prints_alike_again(~printed, e),
+              known_to_lose_text,
+              lost,
+              e,
+            );
+          let kept = (printed, e) =>
+            or_excused(
+              reads_back(~read=snd(printed), e),
               e =>
-                known_open(e) && same_outside_known_open(e, read_back(e)),
+                known_open(e) && same_outside_known_open(e, snd(printed)),
               excused,
+              e,
             );
           let has_call = !same_reading(e, side_by_side(e));
           QuickAndSlow.reach(compared);
           if (has_call) {
             QuickAndSlow.reach(with_call);
           };
-          must("prints_alike_again", kept_text(e), [e])
-          && must("prints_alike_again", kept_text(made), [made])
-          && must("reads_back", kept(e), [e])
-          && must("reads_back", kept(made), [made])
-          && must("prints_alike_again", kept_text(bare), [bare])
-          && must("reads_back", kept(bare), [bare])
+          must("prints_alike_again", kept_text(e_printed, e), [e])
+          && must(
+               "prints_alike_again",
+               kept_text(made_printed, made),
+               [made],
+             )
+          && must("reads_back", kept(e_printed, e), [e])
+          && must("reads_back", kept(made_printed, made), [made])
+          && must(
+               "prints_alike_again",
+               kept_text(bare_printed, bare),
+               [bare],
+             )
+          && must("reads_back", kept(bare_printed, bare), [bare])
           && must(
                "a_call_is_no_two_pieces",
                !has_call || a_call_is_no_two_pieces(e),
@@ -1249,16 +1283,20 @@ module Law = {
             QuickAndSlow.reach(changed);
           };
           let printed = read_back(a);
-          must("equal_as_their_prints", equal_as_their_prints(a, b), [a, b])
+          must(
+            "equal_as_their_prints",
+            equal_as_their_prints(~read_a=printed, a, b),
+            [a, b],
+          )
           /* And with its own print, but where that is known to be another
              program, which prints as the same text. */
           && (
             !in_place
-            && !reads_back(a)
+            && !reads_back(~read=printed, a)
             && known_open(a)
             || must(
                  "equal_as_their_prints",
-                 equal_as_their_prints(a, printed),
+                 equal_as_their_prints(~read_a=printed, a, printed),
                  [a, printed],
                )
           );

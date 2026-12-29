@@ -17,31 +17,33 @@ let mk_newline = id => {
 let mk = (id: Id.t, content: string): t => {
   id,
   content:
-    Option.value(Token.comment(content), ~default=Whitespace(content)),
+    Token.is_comment(content) ? Comment(content) : Whitespace(content),
 };
 
 let is_space: t => bool = w =>
   switch (w.content) {
   | Whitespace(s) => String.equal(s, Token.space)
-  | Comment(_)
-  | UnclosedComment(_) => false
+  | _ => false
   };
 
 let is_linebreak: t => bool = w =>
   switch (w.content) {
   | Whitespace(s) => String.equal(s, Token.linebreak)
-  | Comment(_)
-  | UnclosedComment(_) => false
+  | _ => false
   };
 
 let is_comment: t => bool = w =>
   switch (w.content) {
-  | Comment(_)
-  | UnclosedComment(_) => true
-  | Whitespace(_) => false
+  | Comment(_) => true
+  | _ => false
   };
 
-let get_string = Language.Secondary.get_string;
+// Returns the string value of the Whitespace
+let get_string: secondary_content => string = content =>
+  switch (content) {
+  | Comment(s)
+  | Whitespace(s) => s
+  };
 
 /* Grapheme clusters. For layout use `columns`: a comment can contain wide
    characters, which occupy two columns each. */
