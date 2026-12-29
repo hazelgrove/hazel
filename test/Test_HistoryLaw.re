@@ -226,6 +226,82 @@ let probe_cursor =
     },
   );
 
+/* Formatting can reassemble the selected delimiters into one tile.
+   Collapsing either way must still land inside the original delimiter. */
+let formatted_selection =
+  Alcotest.test_case(
+    "A formatted selection keeps the offset inside its boundary word",
+    `Quick,
+    () => {
+      let pretty = Edit(Format(Pretty));
+      let up = Edit(Move(Vertical(Up, ByChar)));
+      let replay = keys => run(~observe=start(), ~attempt=_ => (), keys);
+      replay(
+        type_keys("if true then else ")
+        @ [
+          click(at(12)),
+          Edit(Insert("\n")),
+          Edit(Select(All)),
+          Edit(Move(Local(Right, ByToken))),
+          up,
+          shift(End),
+          pretty,
+          up,
+        ],
+      );
+      let collapse = (text, col, range, dir, edits, token, offset) => {
+        let observe = start();
+        let arrow = Edit(Move(Local(dir, ByChar)));
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (before, key, clipboard, after) => {
+              observe(before, key, clipboard, after);
+              if (Poly.equal(key, arrow)) {
+                let z = zipper(after);
+                Alcotest.(check(option(string)))(
+                  "word",
+                  Some(token),
+                  Zipper.caret_token(z),
+                );
+                Alcotest.(check(bool))(
+                  "offset",
+                  true,
+                  Poly.equal(z.caret, Inner(offset)),
+                );
+              };
+            },
+          [Edit(Paste(text)), click(at(col)), shift(range), pretty]
+          @ edits
+          @ [arrow],
+        );
+      };
+      collapse("if true then else ", 10, End, Left, [Undo, Redo], "then", 1);
+      collapse("if true then 2 else 3", 17, Start, Right, [], "else", 1);
+      collapse("let x = 1 in x", 11, Start, Right, [], "in", 0);
+      collapse(
+        "if true then else ",
+        10,
+        End,
+        Left,
+        [Edit(Paste("x")), Undo],
+        "then",
+        1,
+      );
+      List.iter([Tab, Edit(Put_down)], ~f=accept =>
+        collapse(
+          "(if true then else ",
+          11,
+          End,
+          Left,
+          [accept, Undo, Redo, Undo],
+          "then",
+          1,
+        )
+      );
+    },
+  );
+
 let tests = (
   "History Law",
   [
@@ -237,5 +313,6 @@ let tests = (
          ~kinds=["history"],
          "Undo and redo restore every editor state",
        ),
-  ],
+  ]
+  @ [formatted_selection],
 );

@@ -1168,6 +1168,46 @@ let split_comment =
     },
   );
 
+/* Splitting the comment exposes three spaces, the distance from
+   the first opening parenthesis to the next. */
+let recut_ids =
+  Alcotest.test_case(
+    "wrapping the end of a comment preserves the following pairs",
+    `Quick,
+    () => {
+      let pairs = m =>
+        zipper(m)
+        |> Zipper.zip
+        |> Segment.tiles
+        |> List.filter_map(~f=t =>
+             List.equal(String.equal, Tile.effective_label(t), ["(", ")"])
+               ? Some(Util.Id.show(t.id)) : None
+           );
+      let play = selection =>
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (before, key, _, after) =>
+              switch (key) {
+              | Edit(Insert(_)) =>
+                let ids = pairs(before);
+                Alcotest.(check(int))("pairs", 2, List.length(ids));
+                Alcotest.(check(list(string)))(
+                  "same pairs",
+                  ids,
+                  pairs(after),
+                );
+              | _ => ()
+              },
+          [Edit(Paste("#   b#\n(1)(2)"))]
+          @ selection
+          @ [Edit(Insert("\""))],
+        );
+      play([click(at(4)), shift(Line(Right))]);
+      play([Edit(Select(PointToPoint((at(6), at(4)))))]);
+    },
+  );
+
 /* After accepting a case around a bare rule, break the new end.
    Pretty puts the remaining case on a line of its own. The rule
    needs another wrapper while the first case still owns its ID. */
@@ -1403,6 +1443,53 @@ let shown_twice =
     )
   );
 
+/* The paste both expands a livelit and opens a comment after it.
+   The inner offset belongs to the comment. */
+let livelit_comment =
+  Alcotest.test_case(
+    "expanding a pasted livelit leaves the caret in the following comment",
+    `Quick,
+    () => {
+      let play = keys =>
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (_, key, _, after) =>
+              switch (key) {
+              | Redo
+              | Edit(Insert("x")) =>
+                let z = zipper(after);
+                let (left, _) = z.relatives.siblings;
+                Alcotest.(check(bool))(
+                  "livelit",
+                  true,
+                  switch (List.last(left)) {
+                  | Some(Projector({ kind: Livelit, _ })) => true
+                  | _ => false
+                  },
+                );
+                Alcotest.(check(option(string)))(
+                  "inside comment",
+                  Some(Poly.equal(key, Redo) ? "##" : "#x#"),
+                  Zipper.caret_token(z),
+                );
+              | _ => ()
+              },
+          keys @ [Undo, Redo, Edit(Insert("x"))],
+        );
+      List.iter(["^slider", "^emotion"], ~f=name =>
+        play([Edit(Paste("=")), Edit(Paste(name ++ " #"))])
+      );
+      let stop = Util.Point.mk(~row=1, ~col=10);
+      play([
+        Edit(Paste("#ab#\n#^slider #\n#c#")),
+        Edit(Select(PointToPoint((at(2), stop)))),
+        Edit(Copy),
+        PasteClipboard,
+      ]);
+    },
+  );
+
 let select_across_pastes =
   Alcotest.test_case(
     "select across two type declarations pasted one after the other",
@@ -1426,6 +1513,7 @@ let tests = (
     across_forms,
     multiline,
     split_comment,
+    recut_ids,
     wrap_again,
     put_down_over_partial_string,
     select_across_pastes,
@@ -1433,6 +1521,7 @@ let tests = (
     point_before_function,
     shown_twice,
     recut_caret,
+    livelit_comment,
     ...law(
          ~quick=2,
          ~parts=20,
