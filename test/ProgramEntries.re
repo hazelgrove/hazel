@@ -89,12 +89,16 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
     run := outside;
     t;
   };
+  /* Compare a program and every one of its suffixes the same way
+     the reevaluator does. Otherwise the law walks every shared type
+     again for each suffix, including all its names and arguments. */
+  let same = Equality.syntactic_with_annotations_remembering();
   let check_entry = (e, probes, with_captures) => {
     let id = Exp.rep_id(e);
     switch (EvalInfo.find_opt(id, eval_info)) {
     | None => ()
     | Some({ program_term, co_ctx, probe_targets }) =>
-      if (!Exp.fast_equal_with_annotations(program_term, e)) {
+      if (!same.exp(program_term, e)) {
         differs(
           id,
           e,
