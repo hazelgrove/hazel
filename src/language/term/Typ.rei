@@ -718,13 +718,7 @@ let resolved_items:
    is bound as and what it is called, made a reference to the member by where it
    is:
    `T` is `this.T`, and a path `I.T` from the module `I` is `this.I.T`. */
-let bind_paths:
-  (
-    ~siblings: Ctx.TyVarMap.t(Grammar.member_root),
-    ~on_path: (~up: int, t) => option(t)=?,
-    t
-  ) =>
-  t;
+let bind_paths: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
 let to_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
 /* The inverse: [ty] with each reference to a member of [siblings] as the
    mention of the name it is bound as. */
@@ -798,10 +792,15 @@ let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
    in [inner], `?` where it denotes nothing there, so no type names a value
    outside its scope. A bare alias or a recursive one leaving scope
    is substituted as a whole.
-   Those that [keep] holds of may stay named. */
+   Those that [keep] holds of may stay named. [on_hidden] can supply a
+   surviving path there and then, before leaving the signatures that
+   bind its siblings. [reopen] reads their references in [scope].
+   [depth] counts the signatures around the occurrence. */
 let leave_scope:
   (
-    ~on_hidden: ((t, TyVar.t)) => unit=?,
+    ~on_hidden:
+      (~depth: int, ~scope: Ctx.t, ~reopen: t => t, t, TyVar.t) => option(t)
+        =?,
     ~keep: TyVar.t => bool=?,
     ~inner: Ctx.t,
     ~outer: Ctx.t,

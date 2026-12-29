@@ -1364,16 +1364,9 @@ let member_as_written =
    path `I.T`, projected from the module `I`, `this.I.T`. Inside a signature in
    [ty] the member is as many signatures further out. */
 let rec bind_members =
-        (
-          ~up=0,
-          ~on_path=?,
-          ~siblings: Ctx.TyVarMap.t(Grammar.member_root),
-          (),
-        )
-        : (t => t) => {
+        (~up=0, ~siblings: Ctx.TyVarMap.t(Grammar.member_root), ()): (t => t) => {
   let mentions_one = ty =>
-    Option.is_some(on_path)
-    || List.exists(mentioned_vars(ty), ~f=Ctx.TyVarMap.mem(siblings));
+    List.exists(mentioned_vars(ty), ~f=Ctx.TyVarMap.mem(siblings));
   let visits_at = visits_by_depth();
   let rec at_depth = (~up: int): (t => t) => {
     let visits = visits_at(up);
@@ -1410,22 +1403,12 @@ let rec bind_members =
                     let close =
                       bind_members(
                         ~up,
-                        ~on_path?,
                         ~siblings=Ctx.TyVarMap.remove(siblings, x),
                         (),
                       );
                     Rec(tp, close(body)) |> rewrap;
                   | _ => continue(ty)
                   }
-                | Path(Select(_, TypeStep, _)) when Option.is_some(on_path) =>
-                  /* The surviving path may still mention a sibling
-                     that is being bound at this exit. */
-                  continue(
-                    Option.value(
-                      Option.value_exn(on_path, ~up, ty),
-                      ~default=ty,
-                    ),
-                  )
                 /* A constructor is no type variable, though map_term walks it as
                    one. */
                 | Sum(sm) =>
@@ -1464,10 +1447,10 @@ let to_member_refs = (~siblings) => bind_members(~siblings, ());
 
 /* An exported value can depend on a module exported alongside it.
    Keep a reference relative to this signature even inside another. */
-let bind_paths = (~siblings, ~on_path=?, ty: t): t =>
+let bind_paths = (~siblings, ty: t): t =>
   switch (ty.term) {
   | Sig(Closed(items)) =>
-    let close = bind_members(~on_path?, ~siblings, ());
+    let close = bind_members(~siblings, ());
     {
       ...ty,
       term: Sig(Closed(ClosedSig.map(Sig.map_typ(close), items))),
@@ -7222,11 +7205,56 @@ let close_paths =
         )
       );
     let loses = t => has_projection(t) && Lazy.force(leaving_hidden, t);
-    let visits = TypWalk.visits();
+    /* A signature can already bind the maker or an argument of a
+       call while a different argument is leaving. Read these names
+       at their declaration sites to ask what the application hides.
+       Keep the references relative in the signature itself. */
+    let within = (scope, items) =>
+      lazy({
+        let (ctx, outer) = Lazy.force(scope);
+        let names =
+          List.fold(items, ~init=String.Map.empty, ~f=(names, item) =>
+            switch (Sig.declared_value(item)) {
+            | None => names
+            | Some((x, id)) =>
+              Map.set(names, ~key=x, ~data=TyVar.at(x, Binder(id)))
+            }
+          );
+        (List.fold(items, ~init=ctx, ~f=bind_sig_item), [names, ...outer]);
+      });
+    let read = (scope, t) =>
+      if (!needs_owner(t)) {
+        (inner, Fn.id);
+      } else {
+        let (ctx, scopes) = Lazy.force(scope);
+        let reopen =
+          map_refs_out(
+            ~after=(_, t) => t,
+            ~f=
+              (~out, member, t) =>
+                switch (member.root, List.nth(scopes, out)) {
+                | (ValueRoot(x), Some(names)) =>
+                  Map.find(names, x)
+                  |> Option.value_map(~default=t, ~f=name =>
+                       {
+                         ...t,
+                         term: Var(name),
+                       }
+                     )
+                | _ => t
+                },
+          );
+        (ctx, reopen);
+      };
+    /* A shared path can appear under different numbers of signatures.
+       The relative reference chosen at one depth only works there. */
+    let nested = lazy(visits_by_depth());
+    let root_visits = TypWalk.visits();
     /* Keep the occurrence that led to an expansion. An equation
        a.V = [a.T] can first expose the hidden path at a synthetic
        node, but the use of a.V has a place in the program. */
-    let rec go = (~site=?, ty) =>
+    let rec go = (~site=?, (depth, lexical) as scope, ty: t): t => {
+      let visits = depth == 0 ? root_visits : Lazy.force(nested, depth);
       map_term(
         ~f_typ=
           (continue, ty) =>
@@ -7234,10 +7262,20 @@ let close_paths =
               visits,
               ty,
               () => {
-                let below = go(~site?);
+                let visit = go(~site?);
+                let below = visit(scope);
                 let ty = map_names(~paths=true, ~f=below, ty);
                 let site = Option.value(site, ~default=ty.annotation);
                 switch (term_of(ty)) {
+                | Sig(Closed(items)) =>
+                  let lexical =
+                    has_call(ty)
+                      ? within(lexical, ClosedSig.items(items)) : lexical;
+                  let inside = visit((depth + 1, lexical));
+                  let (_, wrap) = unwrap(ty);
+                  wrap(
+                    Sig(Closed(ClosedSig.map(Sig.map_typ(inside), items))),
+                  );
                 /* A type application or projection may discard the
                    only reference to a departing owner. Read the
                    result before requiring a path out for that owner. */
@@ -7246,7 +7284,7 @@ let close_paths =
                     when is_applied_there(ty) || loses(arg) =>
                   let given = weak_head_normalize(inner, ty);
                   is_applied_there(given) || fast_equal(given, ty)
-                    ? continue(ty) : go(~site, given);
+                    ? continue(ty) : go(~site, scope, given);
                 /* A value prefix names an owner, even if its type
                    happens to be a signature. Reducing M.I in M.I.T
                    would replace it by that signature before leaving
@@ -7270,22 +7308,30 @@ let close_paths =
                     let folded = Option.is_some(folded_path(inner, ty));
                     let definition = folded ? ty : path_definition(inner, ty);
                     if (!fast_equal(ty, definition)) {
-                      go(~site, definition);
+                      go(~site, scope, definition);
                     } else {
-                      if (folded || Option.is_some(hidden_path(inner, ty))) {
-                        on_hidden((
-                          {
-                            ...ty,
-                            annotation: site,
-                          },
-                          root,
-                        ));
-                      };
-                      continue(ty);
+                      let (ctx, reopen) = read(lexical, ty);
+                      let result =
+                        if (folded
+                            || Option.is_some(hidden_path(ctx, reopen(ty)))) {
+                          on_hidden(
+                            ~depth,
+                            ~scope=ctx,
+                            ~reopen,
+                            {
+                              ...ty,
+                              annotation: site,
+                            },
+                            root,
+                          );
+                        } else {
+                          None;
+                        };
+                      continue(Option.value(result, ~default=ty));
                     };
                   | None =>
                     /* There can be escaping arguments below a surviving root. */
-                    go(~site, canonical)
+                    go(~site, scope, canonical)
                   };
                 | Path(_)
                 | ProdProjection(_)
@@ -7315,7 +7361,8 @@ let close_paths =
             ),
         ty,
       );
-    go(ty);
+    };
+    go((0, lazy((inner, []))), ty);
   };
 
 let sig_module_member_names =
@@ -7348,7 +7395,7 @@ let rec spell_out = (~def: TyVar.t => option(t), ty: t): t =>
    alone does not require a walk of the type's free variables. */
 let leave_scope =
     (
-      ~on_hidden=ignore,
+      ~on_hidden=(~depth as _, ~scope as _, ~reopen as _, _, _) => None,
       ~keep: TyVar.t => bool=_ => false,
       ~inner: Ctx.t,
       ~outer: Ctx.t,

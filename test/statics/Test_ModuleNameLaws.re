@@ -3838,6 +3838,34 @@ module Abstract = {
       word(text, d.int_ ? "A" : "f")
       && String.is_substring(text, ~substring="hidden")
     );
+    /* Make the call through the member itself. Its type then
+       mentions both a sibling and a local binder outside the result. */
+    let maker = d.shadow ? "f" : "make";
+    let call = maker ++ "(A)";
+    let sibling = extra =>
+      pre
+      ++ mk
+      ++ fmt("let p=(%s{let %s=f;let k=%s.x%s}) in ", key, maker, call, extra);
+    marked(sibling("") ++ "p.k + 1", "the sibling maker still needs A", text =>
+      word(text, "A") && String.is_substring(text, ~substring="hidden")
+    );
+    let result = d.other_first ? call : "f(A)";
+    public_result(sibling(";module C=" ++ result) ++ "p.C.read(p.k)", "0");
+    /* Identical relative names in two signatures have different
+       declarations. Neither can supply the other's missing owner. */
+    let parts =
+      fmt(
+        "%s%slet h:Key -> S=fun (key:Key) -> %s in let p=(%s{module P={let g=f;let k=g(A).x};module Q={let g=h;let k=g(A).x};module F=f(A);module H=h(A)}) in ",
+        pre,
+        mk,
+        implementation(e, e.repr, true),
+        key,
+      );
+    let v = d.int_ ? "p.P.k" : "p.Q.k";
+    let reader = same => Bool.equal(same, d.int_) ? "p.F" : "p.H";
+    let read = same => parts ++ fmt("%s.read(%s)", reader(same), v);
+    public_result(read(true), "0");
+    ignore(reject(read(false)));
     let (kept, path) =
       d.shadow
         ? ("module C=f(A)", "p.C")
