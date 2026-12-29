@@ -1462,8 +1462,8 @@ let tuple_law = (~quick, name, holds) =>
     holds,
   );
 
-/* The other tuple tells what type x has. No label can come from it:
-   both literals already have the very same labels in the same places. */
+/* The join casts the occurrence in the tuple. Other uses of x must
+   still see the argument that was passed to the function. */
 let joined = rs => {
   module Gen = QCheck.Gen;
   let labels = Written.tuple_names(rs);
@@ -1493,14 +1493,14 @@ let joined = rs => {
       ],
       rs,
     );
-  "let f = fun x -> " ++ body ++ " in f(1)";
+  let fn = "fun x -> (" ++ body ++ "); x + 1";
+  Gen.bool(rs)
+    ? "let f = " ++ fn ++ " in f(1)"
+    : "(fun f -> f(1))(" ++ fn ++ ")";
 };
 let joined_entries = src => {
-  let (m, _) = checked(AtOnce.exp(src));
-  Written.same_lines(
-    Written.marks(m),
-    ["Number literal: ExpectationMismatch"],
-  );
+  let (m, elab) = checked(AtOnce.exp(src));
+  none("errors", messages(m)) && same_result(Written.result(elab), AtOnce.exp("2"));
 };
 
 /* Neither another literal, nor the meet of identical literals in
@@ -2212,22 +2212,17 @@ let tests = (
            );
       },
     ),
-    /* Statics.joined_parameter is independent of type arguments. */
     [
-      test_case("a parameter used in joined tuple entries", `Quick, () =>
+      test_case("a tuple join cannot narrow the parameter", `Quick, () =>
         List.iter(
           [
+            ("(fun m -> [(m,0),({},0)]; m.y)({let y=2})", Ok("2")),
+            ("(fun f -> f(1))(fun x -> [(x,0),(true,0)]; x + 1)", Ok("2")),
+            ("let f = fun x -> [(a=x,b=3),(a=true,b=4)]; x in f(1)", Ok("1")),
+            ("let f = fun x -> [((x,3),1),((true,4),2)]; x in f(1)", Ok("1")),
             (
-              "let f = fun x -> [(x,3),(true,4)] in f(1)",
-              Error("Number literal: ExpectationMismatch"),
-            ),
-            (
-              "let f = fun x -> [(a=x,b=3),(a=true,b=4)] in f(1)",
-              Error("Number literal: ExpectationMismatch"),
-            ),
-            (
-              "let f = fun x -> [((x,3),1),((true,4),2)] in f(1)",
-              Error("Number literal: ExpectationMismatch"),
+              "let f=fun x->[(x,0),((a=1,b=2),0)] in let p=(b=3,a=4) in f(p)",
+              Ok("[((a=4,b=3),0),((a=1,b=2),0)]"),
             ),
           ],
           ~f=check_tuple,
@@ -2252,7 +2247,7 @@ let tests = (
     QuickAndSlow.law(
       ~quick=4,
       ~count=100,
-      "equal tuple labels join entries",
+      "a tuple entry is cast only where it is used",
       QCheck.make(joined, ~print=Fn.id),
       joined_entries,
     ),

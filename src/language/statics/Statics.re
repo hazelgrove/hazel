@@ -412,78 +412,6 @@ let meet_syn_types = (~sites=?, ctx, ~settled, tys) => {
   |> Option.value(~default=settled);
 };
 
-/* If two tuple literals meet, a parameter used as an entry has that
-   entry's type. The tuple info already says which place it has. Only a
-   successful meet says this, never a neighboring literal's labels. */
-let joined_parameter = (ctx, m, co_ctx, p, ana) =>
-  switch (Pat.strip_wrappers(p).term) {
-  | Var(name) when Typ.is_syn_switch(ana) =>
-    let entry = ({ id, _ }: CoCtx.entry) => {
-      open Util.OptUtil.Syntax;
-      let rec above = id =>
-        switch (Map.parent_ci_of(m, id)) {
-        | Some(
-            InfoExp({ user_term: { term: Parens(_) | Projector(_), _ }, _ }) as wrapper,
-          ) =>
-          above(Info.id_of(wrapper))
-        /* Only transparent grouping preserves the entry id above. */
-        | parent => Option.map(parent, ~f=info => (id, info))
-        };
-      let use_id = id;
-      let rec from_meet = id => {
-        let* (child_id, parent) = above(id);
-        switch (parent) {
-        | InfoExp({
-            label_inference: Some(MultiLabelInference({ matched, _ })),
-            marks: [],
-            _,
-          }) =>
-          let* (i, _) =
-            List.findi(matched, ~f=(_, child) => Id.equal(child, child_id));
-          let* (typ_ctx, ty) = from_meet(Info.id_of(parent));
-          switch (MatchedTyp.head(typ_ctx, ty).term) {
-          | Prod(fields) =>
-            let+ field = List.nth(fields, i);
-            (typ_ctx, TupleEntry.value(field));
-          /* Only a product can give the type at a matched index. */
-          | _ => None
-          };
-        | InfoExp({ user_term, elab_syn_ty, marks: [], typ_ctx, _ })
-            when !Id.equal(id, use_id) =>
-          let+ ty =
-            switch (user_term.term) {
-            | ListLit(([_, _, ..._], _)) =>
-              MatchedTyp.list_strict(typ_ctx, elab_syn_ty)
-            | If(_)
-            | Match(_) =>
-              /* The scrutinee of a case has no part in the meet. */
-              List.exists(
-                LabeledTupleStaticsHelpers.value_positions(user_term),
-                ~f=branch =>
-                Id.equal(Exp.rep_id(branch), child_id)
-              )
-                ? Some(elab_syn_ty) : None
-            /* This rule needs a meet of sibling elements or branches.
-               An enclosing expression's result alone gives no evidence
-               about the type of a parameter used inside it. */
-            | _ => None
-            };
-          (typ_ctx, ty);
-        /* A marked node, a non-expression or a use outside a tuple
-           supplies no successful enclosing join. */
-        | _ => None
-        };
-      };
-      let+ (inner, ty) = from_meet(use_id);
-      Typ.leave_scope(~inner, ~outer=ctx, ty);
-    };
-    let uses = VarMap.lookup(co_ctx, name) |> Option.value(~default=[]);
-    Typ.meet_all(~empty=ana, ctx, List.filter_map(uses, ~f=entry))
-    |> Option.value(~default=ana);
-  /* Only a single unannotated variable gets this extra constraint. */
-  | _ => ana
-  };
-
 /* Whether every variable `p` binds is under an ascription, which alone then
    says the variable's type: what the pattern is matched with does not refine
    it, also where the ascription has a `?` in it. Nor does that reorder a
@@ -3992,7 +3920,6 @@ and uexp_to_info_map_core =
         Option.value_map(typ, ~default=mode_pat, ~f=Typ.resolve_vars(ctx));
       let p' = binder_info(~is_param=true, ~ana=mode_pat, p);
       let (e, e_elab, m) = go(~ctx=p'.ctx, ~ana=mode_body, e, m);
-      let mode_pat = joined_parameter(ctx, m, e.co_ctx, p, mode_pat);
       /* Second pass: re-analyze the pattern to attach the body's co_ctx, at
          what the first pass knew of the argument, as a `let`, a `case` and a
          `fix` do: what the pattern itself says more, its variables cast to. */
