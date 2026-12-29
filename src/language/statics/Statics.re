@@ -9101,7 +9101,7 @@ and sig_to_info_map =
         ~ancestors,
         ~at_alias_head=true,
         ~alias_kind=Sig.hidden_kind(snd(Typ.head_and_params(tp))),
-        tp,
+        TPat.to_written(tp),
         m,
       );
     (head.co_ctx, Sig(s_term), add_sig_info(m));
