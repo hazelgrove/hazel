@@ -204,11 +204,8 @@ module Drawn = {
   };
 
   /* The last line has exactly one value, equal to an unprobed evaluation. */
-  let displayed_value = src => {
-    let z = Test_TailProbe.zipper(src);
-    let (expected, _) = Test_TailProbe.evaluate(z);
-    let ce =
-      C.Model.mk(Editor.Model.mk(z, ~root=Exp)) |> calc(~tail_probe=true);
+  let check_value = (src, ce: C.Model.t) => {
+    let (expected, _) = Test_TailProbe.evaluate(Test_TailProbe.zipper(src));
     let drawn = mounted(view(ce), ".below-wrapper.program-value");
     let numbers = Measured.line_numbers(ce.editor.editor.syntax.measured);
     let values =
@@ -234,8 +231,15 @@ module Drawn = {
         "value and last line",
         [(Some(last), tokens(QCheck_Util.show_core_exp(expected)))],
         values,
-      )
+      );
     );
+  };
+
+  let displayed_value = src => {
+    let ce =
+      C.Model.mk(Editor.Model.mk(Test_TailProbe.zipper(src), ~root=Exp))
+      |> calc(~tail_probe=true);
+    check_value(src, ce);
     true;
   };
 
@@ -619,6 +623,105 @@ module Drawn = {
     true;
   };
 };
+/* Drive the page's own history. A scheduled answer can outlive
+   the slide and even the evaluation for which it was scheduled. */
+module Replay = {
+  open Web;
+  let two = (~tail_probe=true, a, b) => {
+    let m = Test_Undo.mk_model(~tail_probe, ~autoprobe=Off, ());
+    let editors: Editors.Model.t =
+      Scratch({
+        current: 0,
+        scratchpads: [
+          ScratchMode.Scratchpad.mk_code(~name="a", ~editor=a, ()),
+          ScratchMode.Scratchpad.mk_code(~name="b", ~editor=b, ()),
+        ],
+      });
+    {
+      ...m,
+      current: {
+        ...m.current,
+        editors,
+        selection: Editors.Selection.default_selection(editors),
+      },
+    };
+  };
+  let slide = (m: History.Model.t) =>
+    switch (m.current.editors) {
+    | Scratch(s) => s
+    | _ => Alcotest.fail("left scratch")
+    };
+  let cell = m => {
+    let s = slide(m);
+    switch (List.nth_exn(s.scratchpads, s.current).kind) {
+    | Code({ editor, _ }) => editor
+    | Drv(_) => Alcotest.fail("left the code editor")
+    };
+  };
+  let switch_to = (i): Page.Update.t => Editors(Scratch(SwitchSlide(i)));
+  let bare = src =>
+    Drawn.C.Model.mk(
+      Editor.Model.mk(Test_TailProbe.zipper(src), ~root=Exp),
+    );
+  let with_worker = f => {
+    open FakePage;
+    let scheduled = ref([]);
+    let schedule_action = a => scheduled := [a, ...scheduled^];
+    let take = () => {
+      let actions = List.rev(scheduled^);
+      scheduled := [];
+      actions;
+    };
+    let calc =
+      History.Update.calculate(
+        ~is_edited=false,
+        ~dynamics=true,
+        ~schedule_action,
+      );
+    let latest = () =>
+      Option.value_exn(
+        WorkerClient.latest_request^,
+        ~message="the shown program needs a worker request",
+      );
+    let complete = () => {
+      let job = latest();
+      let reply =
+        List.map(job.request.batch, ~f=((key, input)) =>
+          (key, WorkerServer.evaluate_sync(input))
+        );
+      WorkerClient.cancel();
+      job.callbacks.on_result(reply);
+      List.hd_exn(take());
+    };
+    with_props(window, [("replayWorker", Js.Unsafe.inject(Js._true))], () =>
+      Exn.protect(~f=() => f(calc, complete), ~finally=WorkerClient.cancel)
+    );
+  };
+
+  /* The value in the current drawer must agree with a whole unprobed
+     evaluation, even after applying an answer scheduled on another slide. */
+  let delayed_value = () =>
+    with_worker((calc, complete) => {
+      let waiting = calc(two(bare("1"), bare("2")));
+      let late = complete();
+      let second = calc(Test_Undo.apply(waiting, switch_to(1)));
+      let settled = calc(Test_Undo.apply(second, complete()));
+      Drawn.check_value("2", cell(settled));
+      let after = calc(Test_Undo.apply(settled, late));
+      Drawn.check_value("2", cell(after));
+    });
+
+  /* Returning to a slide whose request was cancelled must restart it. */
+  let cancelled = () =>
+    with_worker((calc, complete) => {
+      let start = calc(two(bare("1"), bare("2")));
+      let other = calc(Test_Undo.apply(start, switch_to(1)));
+      let back = calc(Test_Undo.apply(other, switch_to(0)));
+      let ready = calc(Test_Undo.apply(back, complete()));
+      Drawn.check_value("1", cell(ready));
+    });
+};
+
 let drawn =
   QuickAndSlow.law(
     ~quick=1,
@@ -732,6 +835,16 @@ let reopened_proof = () => {
 let tests = (
   "LiveDrawers",
   [
+    Alcotest.test_case(
+      "1 after switching to 2 stays out of the new drawer",
+      `Quick,
+      Replay.delayed_value,
+    ),
+    Alcotest.test_case(
+      "1 after switching away and back gets a new request",
+      `Quick,
+      Replay.cancelled,
+    ),
     Alcotest.test_case(
       "reopen a call before its height arrives",
       `Quick,

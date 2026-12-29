@@ -35,8 +35,8 @@ module Model = {
     streaming_outbox: Calc.saved(option(IncrEval.outbox(EvaluatorState.t))),
     streaming_state: Calc.saved(option(EvaluatorState.t)),
     pending_eval_ids: EvalWorklist.t,
-    /* the number of the last request for this result (EvalRequest), if it was
-       to be evaluated */
+    /* The request still owed to this cell, including in undo history. */
+    asked: option(int),
     settled: option(settled),
     kept_tail: option((Id.t, Sample.Map.t)),
     display,
@@ -60,6 +60,7 @@ module Model = {
     streaming_outbox: Calc.Pending,
     streaming_state: Calc.Pending,
     pending_eval_ids: Id.Map.empty,
+    asked: None,
     settled: None,
     kept_tail: None,
     display: Evaluation(Calc.Pending),
@@ -252,6 +253,7 @@ module Update = {
     | ProbeStepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(ProgramResult.t(ProgramResult.inner))
+    | Answer(int, t)
     /* The worker has taken the request. */
     | StartStreamingEval
     | MergeStreamingEval(IncrEval.outbox(EvaluatorState.t))
@@ -260,8 +262,9 @@ module Update = {
   /* Whether a cell the user can't edit still takes this action: evaluation
      results arrive as these whether or not the cell is editable. Exhaustive on
      purpose, so a new action has to be classified here. */
-  let applies_to_read_only = (action: t): bool =>
+  let rec applies_to_read_only = (action: t): bool =>
     switch (action) {
+    | Answer(_, a) => applies_to_read_only(a)
     | UpdateResult(_)
     | StartStreamingEval
     | MergeStreamingEval(_) => true
@@ -273,8 +276,14 @@ module Update = {
     };
 
   // Update is meant to make minimal changes to the model, and calculate will do the rest.
-  let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
+  let rec update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
     switch (action, model) {
+    /* The worker checks its request on receipt. The scheduled action
+       can reach another program or slide by the time it runs. */
+    | (Answer(id, a), _) =>
+      Option.equal(Int.equal, model.asked, Some(id))
+      && Model.eval_is_pending(model)
+        ? update(~settings, a, model) : Updated.return_quiet(model)
     | (ToggleStepper, { display: Stepper(_), _ }) =>
       {
         ...model,
@@ -322,6 +331,7 @@ module Update = {
       {
         ...model,
         result: Calc.NewValue(result),
+        asked: None,
         pending_eval_ids:
           switch (result) {
           | ProgramResult.ResultPending(_) => model.pending_eval_ids
@@ -378,6 +388,7 @@ module Update = {
           streaming_outbox,
           streaming_state,
           pending_eval_ids,
+          asked,
           settled,
           kept_tail: _,
           probe_steps,
@@ -391,11 +402,21 @@ module Update = {
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
     let elab =
       Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab);
+    /* Returning to a pending evaluation after cancellation has the same
+       inputs, but no worker will finish it. Request it again. */
+    let abandoned =
+      Model.eval_is_pending(model)
+      && Option.exists(asked, ~f=id =>
+           !
+             Option.exists(WorkerClient.latest_request^, ~f=req =>
+               req.request.request_id == id
+             )
+         );
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
         ProbeSteps.targets(stepping, statics.targets),
-        cached_targets,
+        abandoned ? Calc.Pending : cached_targets,
       );
 
     /* Previous incremental map, if the last evaluation produced one. Pull
@@ -638,6 +659,7 @@ module Update = {
         streaming_outbox: streaming_outbox |> Calc.save,
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
+        asked: Calc.get_value(settings).dynamics ? asked : None,
         settled: settled',
         kept_tail: Model.keep_tail(~tail, ~settled=settled', ~probes, model),
         probe_steps:

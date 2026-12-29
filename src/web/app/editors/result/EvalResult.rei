@@ -26,6 +26,7 @@ module Model: {
       ),
     streaming_state: Util.Calc.saved(option(Language.EvaluatorState.t)),
     pending_eval_ids: Language.EvalWorklist.t,
+    asked: option(int),
     settled: option(settled),
     kept_tail: option((Language.Id.t, Language.Sample.Map.t)),
     display,
@@ -82,6 +83,7 @@ module Update: {
     | ProbeStepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(Language.ProgramResult.t(Language.ProgramResult.inner))
+    | Answer(int, t)
     | StartStreamingEval
     | MergeStreamingEval(Language.IncrEval.outbox(Language.EvaluatorState.t))
     | TheoremsAction(Theorems.Update.t);

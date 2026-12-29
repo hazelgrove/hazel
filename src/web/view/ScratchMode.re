@@ -1072,8 +1072,11 @@ module Update = {
           ~stitch=Fn.id,
           editor,
         );
+      let sent = ref(None);
       let dispatch = (_key, action) =>
-        schedule_action(CellAction(ResultAction(action)));
+        Option.iter(sent^, ~f=id =>
+          schedule_action(CellAction(ResultAction(Answer(id, action))))
+        );
       EvalRequest.request(
         worker_request^,
         ~pos_of_key=Fn.id,
@@ -1083,6 +1086,23 @@ module Update = {
             dispatch(key, UpdateResult(ResultFail(Timeout)))
           ),
       );
+      /* A nonempty request installs its id before any callback can run. */
+      let new_ed =
+        if (List.is_empty(worker_request^)) {
+          new_ed;
+        } else {
+          sent :=
+            Option.map(WorkerClient.latest_request^, ~f=req =>
+              req.request.request_id
+            );
+          {
+            ...new_ed,
+            result: {
+              ...new_ed.result,
+              asked: sent^,
+            },
+          };
+        };
       let new_sp =
         ListUtil.put_nth(
           model.current,
