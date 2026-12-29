@@ -75,7 +75,9 @@ type program = {
      outermost first. Each has a stable id for reuse. They have no Info
      of their own for the cursor or the error list. */
   inserted: list(Exp.t),
-  co_ctx: CoCtx.t, /* At least the names that program_term depends on */
+  /* At least the names that program_term depends on. Only the keys
+     matter here. For use sites, read the expression's own co_ctx. */
+  co_ctx: CoCtx.t,
   probe_targets: SubexpProbeTargets.t /* At least the probes inside it */
 };
 

@@ -521,7 +521,9 @@ let as_one_cast = (~first: Typ.t, ~last: Typ.t): option(Typ.t) => {
 /* Whether a cast to `ty` leaves every value as it is that a cast to `from` has
    left as it is: the elements of a list that carries `from`, for which nobody
    then has to go through them. `from` says all that `ty` does, whatever fills
-   the label holes, and no list in an element would carry less from there on. */
+   the label holes, and no list in an element would carry less from there on.
+   A cast to a type with a label hole sticks on a tuple element, so it does not
+   leave the element as it is. */
 let leaves_as_is = {
   let compare =
     by_hashes((from, ty) =>
@@ -530,7 +532,9 @@ let leaves_as_is = {
       && !overrides(~first=from, ~last=ty)
     );
   (~from: Typ.t, ty: Typ.t) => (
-    Typ.is_unknown(ty) || Typ.fast_equal(from, ty) || compare(from, ty): bool
+    Typ.is_unknown(ty)
+    || !has_label_hole(ty)
+    && (Typ.fast_equal(from, ty) || compare(from, ty)): bool
   );
 };
 
@@ -693,7 +697,8 @@ let cast_on = (t: Typ.t, d: DHExp.t): option(DHExp.t) => {
 let has_type = (d: DHExp.t, t: Typ.t): bool =>
   switch (DHExp.term_of(d), Typ.term_of(t)) {
   | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
-  | (ListLit((_, ty0)), List(ty)) => Typ.fast_equal(ty0, ty)
+  | (ListLit((_, ty0)), List(ty)) =>
+    Typ.fast_equal(ty0, ty) && !has_label_hole(ty)
   | (
       Ap(
         _,

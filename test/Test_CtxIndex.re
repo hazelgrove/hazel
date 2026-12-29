@@ -420,6 +420,63 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
     ])
   );
 
+/* Every name of [extra] and [local] appears once, with an empty use list. */
+let has_exact_program_names =
+    (extra: CoCtx.t, local: CoCtx.t, result: CoCtx.t) => {
+  let keys = List.map(result, ~f=fst);
+  let expected = List.map(extra @ local, ~f=fst) |> String.Set.of_list;
+  List.length(keys) == Set.length(expected)
+  && String.Set.equal(String.Set.of_list(keys), expected)
+  && List.for_all(result, ~f=((_, uses)) => List.is_empty(uses));
+};
+
+/* [prev] is physically a tail of [next]. */
+let rec shares_tail = (prev: CoCtx.t, next: CoCtx.t): bool =>
+  phys_equal(prev, next)
+  || (
+    switch (next) {
+    | [] => false
+    | [_, ...rest] => shares_tail(prev, rest)
+    }
+  );
+
+let program_names_law = {
+  let gen_names =
+    QCheck.Gen.(list_size(0 -- 5, map(name => (name, []), gen_name)));
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=500,
+    "program_names keeps distinct keys and shares the tail while growing",
+    QCheck.make(
+      ~print=
+        ((extra, steps)) =>
+          String.concat(
+            ~sep=" | ",
+            List.map([extra, ...steps], ~f=CoCtx.show),
+          ),
+      QCheck.Gen.(pair(gen_names, list_size(1 -- 6, gen_names))),
+    ),
+    ((extra, steps)) => {
+      let collect = CoCtx.program_names(extra);
+      let rec check = (prev: option(CoCtx.t), steps) =>
+        switch (steps) {
+        | [] => true
+        | [local, ...rest] =>
+          let result = collect(local);
+          let key_set = String.Set.of_list(List.map(result, ~f=fst));
+          let grew =
+            Option.for_all(prev, ~f=p =>
+              List.for_all(p, ~f=((k, _)) => Set.mem(key_set, k))
+            );
+          has_exact_program_names(extra, local, result)
+          && (!grew || Option.for_all(prev, ~f=p => shares_tail(p, result)))
+          && check(Some(result), rest);
+        };
+      check(None, steps);
+    },
+  );
+};
+
 let random_ctxs =
   QuickAndSlow.law(
     ~quick=100,
@@ -560,6 +617,7 @@ let sample = ctxs => {
 let tests = (
   "Ctx.Index",
   random_ctxs
+  @ program_names_law
   @ [
     test_case("Probes slide: index is the scan", `Quick, () =>
       check_ctxs(

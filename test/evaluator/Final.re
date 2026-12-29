@@ -412,6 +412,9 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     | (Some(_) as why, _) => why
     };
   switch (e.term) {
+  /* A livelit name has no value until it has a model and expands.
+     An unexpanded name cannot supply e.g. a String to a cast. */
+  | LivelitName(_)
   | EmptyHole
   | MultiHole(_)
   | Invalid(_)
@@ -473,7 +476,6 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   | TypFun(_)
   | BuiltinFun(_)
   | LabelLit(_)
-  | LivelitName(_)
   | ProofObject(_) => None
   /* All elements and fields must be final. A hole in a label
      can also keep a tuple indeterminate. */

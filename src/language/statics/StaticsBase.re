@@ -287,11 +287,12 @@ let rec record_paths =
           m: Map.t,
         )
         : Map.t => {
+  let union_names = Option.map(co_ctx, ~f=CoCtx.program_names);
   let with_more = (program: Info.program): Info.program => {
     ...program,
     co_ctx:
-      Option.value_map(co_ctx, ~default=program.co_ctx, ~f=co_ctx =>
-        CoCtx.union([program.co_ctx, co_ctx])
+      Option.value_map(union_names, ~default=program.co_ctx, ~f=union =>
+        union(program.co_ctx)
       ),
     probe_targets:
       Option.value_map(probe_targets, ~default=program.probe_targets, ~f=more =>

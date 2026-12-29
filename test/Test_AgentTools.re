@@ -288,6 +288,22 @@ let edit_action_tests = (
       },
     ),
     test_case(
+      "update_pattern leaves a livelit of the same name",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let slider = 1 in let n = 2 in ^slider(n) + slider",
+            Update(Pattern, "slider", "x"),
+          );
+        check_rendered(
+          "update_pattern",
+          "let x = 1 in let n = 2 in ^slider(n) + x",
+          result,
+        );
+      },
+    ),
+    test_case(
       "update_pattern renames in let def",
       `Quick,
       () => {
