@@ -91,10 +91,18 @@ let proof_scope_marks = (m, ty, bound): list(Mark.t) =>
       TypWalk.once((continue, ty) =>
         switch (Typ.term_of(ty)) {
         | ProofOf(e) =>
+          /* The co-context distinguishes a capitalized module from
+             a constructor. Only its uses as a value escape here.
+             A type path in an annotation closes with the type. */
           Option.iter(Map.lookup_exp(Exp.rep_id(e), m), ~f=info =>
-            List.iter(Exp.free_vars(e), ~f=x =>
+            List.iter(VarMap.to_list(info.co_ctx), ~f=((x, uses)) =>
               switch (Ctx.lookup_var(info.ctx, x)) {
-              | Some(v) when Id.Set.mem(leaving, v.id) =>
+              | Some(v)
+                  when
+                    Id.Set.mem(leaving, v.id)
+                    && List.exists(uses, ~f=(use: CoCtx.entry) =>
+                         Option.is_some(Map.lookup_exp(use.id, m))
+                       ) =>
                 names := [x, ...names^]
               | _ => ()
               }

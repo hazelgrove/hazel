@@ -87,6 +87,13 @@ let rec find_tiles = (pred: Tile.t => bool, seg: Segment.t): list(Tile.t) =>
     seg,
   );
 
+/* What the laws about unfinished programs ask for: operands, names and at most
+   one form's ending may be missing. Where two forms lack a delimiter at once, no
+   print can say which goes where: on one line, `test case 1 => ()` does not tell
+   whether the `case` ends before the `()`. */
+let one_form_lacks_a_delimiter_at_most = (seg: Segment.t): bool =>
+  List.length(find_tiles(t => !Tile.is_complete(t), seg)) <= 1;
+
 /* The invariant of the Label sort, after any edit: a tile molded as a label is
    read as one, and the tiles molded as labels are those that molding the
    program again would. Otherwise the editor shows a label as inconsistent in

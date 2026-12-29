@@ -234,6 +234,44 @@ module Law = {
             };
             continue(tp);
           },
+        ~f_mod=
+          (continue, m) => {
+            switch (m.term) {
+            | EmptyHole
+            | MultiHole(_) => hole(m.annotation)
+            | Invalid(_)
+            | ModLet(_)
+            | ModRenamed(_)
+            | ModVal(_)
+            | ModType(_)
+            | ModExp(_)
+            | ModuleMod(_) => ()
+            };
+            continue(m);
+          },
+        ~f_sig=
+          (continue, s) => {
+            switch (s.term) {
+            | EmptyHole
+            | MultiHole(_) => hole(s.annotation)
+            | Invalid(_)
+            | SigLet(_)
+            | SigType(_)
+            | SigModule(_) => ()
+            };
+            continue(s);
+          },
+        ~f_mpat=
+          (continue, mp) => {
+            switch (mp.term) {
+            | EmptyHole
+            | MultiHole(_) => hole(mp.annotation)
+            | Invalid(_)
+            | Var(_)
+            | Asc(_) => ()
+            };
+            continue(mp);
+          },
         ~f_label=
           (continue, l) => {
             switch (l.term) {
@@ -311,7 +349,7 @@ module Law = {
 
   let rec exp = n =>
     if (n <= 0) {
-      one(["1", "2.5", "x", "fst", "A", "a", "true", "()"] @ holes);
+      one(["1", "2.5", "x", "fst", "A", "a", "true", "()", "_"] @ holes);
     } else {
       let e = exp(n / 2);
       let p = pat(n / 2);
@@ -327,7 +365,21 @@ module Law = {
         (2, parens(field(e))),
         (2, parens(between(field(e), [","], e))),
         (1, list_of(e)),
+        (1, map(ts => ["{"] @ ts @ ["}"], one(holes))),
         (2, map2((f, x) => f @ ["("] @ x @ [")"], e, e)),
+        /* A `_` is a slot of the call, and one in parentheses is not. */
+        (
+          1,
+          {
+            let slot = one(["_", "1"]);
+            let argument = oneof([slot, parens(slot)]);
+            map2(
+              (f, args) => f @ ["("] @ args @ [")"],
+              exp(0),
+              between(argument, [","], argument),
+            );
+          },
+        ),
         (4, map2((p, e) => ["fun"] @ p @ ["->"] @ e, p, e)),
         (
           3,
@@ -345,7 +397,7 @@ module Law = {
           1,
           map2(
             (mp, body) => ["module"] @ mp @ ["=", "1", "in"] @ body,
-            applied(~heads=["M", "N"], exp(0)),
+            oneof([applied(~heads=["M", "N"], exp(0)), one(holes)]),
             e,
           ),
         ),
@@ -402,6 +454,7 @@ module Law = {
         (1, parens(t)),
         (1, parens(field(t))),
         (1, list_of(t)),
+        (1, map(ts => ["{"] @ ts @ ["}"], one(holes))),
         (4, parens(map(ts => ["+"] @ ts, entry))),
         (2, parens(between(entry, ["+"], entry))),
         (1, map(ts => ["poly", "a", "->"] @ ts, t)),
@@ -673,10 +726,16 @@ module Law = {
   let program = (text: string): Language.Exp.t =>
     read(text) |> without_marks_of_unfinished;
 
-  let programs = case => {
-    let (a, b) = texts(case);
-    let disguised = (seed, text) => disguise(seed, program(text));
-    (disguised(fst(case.seeds), a), disguised(snd(case.seeds), b));
+  /* Counts what the laws leave out, a program with two forms that lack a
+     delimiter. */
+  let with_one_lacking = (left_out, text): option(Language.Exp.t) => {
+    let (e, seg) = AtOnce.exp_and_segment(text);
+    if (EditingPrelude.one_form_lacks_a_delimiter_at_most(seg)) {
+      Some(without_marks_of_unfinished(e));
+    } else {
+      QuickAndSlow.reach(left_out);
+      None;
+    };
   };
 
   let print = case => {
@@ -938,15 +997,19 @@ module Law = {
     let excused = QuickAndSlow.aim("excused, with the same text");
     let lost = QuickAndSlow.aim("excused, with another text");
     let with_call = QuickAndSlow.aim(~minimum=150, "with a call in a hole");
+    let left_out =
+      QuickAndSlow.aim("left out: two forms that lack a delimiter");
     QuickAndSlow.law(
       ~quick=20,
       ~count=1500,
       ~slow_cases=cases([1, 2, 3, 4, 4, 8]),
-      ~aims=[with_call, excused, lost],
+      ~aims=[with_call, excused, lost, left_out],
       "the first print of a program keeps it",
       cases([1, 2]),
-      case => {
-        let e = program(fst(texts(case)));
+      case =>
+      switch (with_one_lacking(left_out, fst(texts(case)))) {
+      | None => true
+      | Some(e) =>
         let made = disguise(fst(case.seeds), e);
         let bare = ungrouped(e);
         /* Only what does not hold is excused, and only of a known shape. */
@@ -975,37 +1038,49 @@ module Law = {
              !has_call || a_call_is_no_two_pieces(e),
              [e, side_by_side(e)],
            );
-      },
+      }
     );
   };
 
   let equal_tests = {
     let changed = QuickAndSlow.aim(~minimum=200, "of two different programs");
+    let left_out =
+      QuickAndSlow.aim("left out: two forms that lack a delimiter");
     QuickAndSlow.law(
       ~quick=10,
       ~count=1000,
       ~slow_cases=cases([1, 2, 3, 4, 4, 8]),
-      ~aims=[changed],
+      ~aims=[changed, left_out],
       "equal exactly when the prints read back are",
       cases([1, 2]),
       case => {
-        let (a, b) = programs(case);
-        if (!Printed.equal.exp(a, b)) {
-          QuickAndSlow.reach(changed);
+        let (a, b) = texts(case);
+        switch (
+          with_one_lacking(left_out, a),
+          with_one_lacking(left_out, b),
+        ) {
+        | (None, _)
+        | (_, None) => true
+        | (Some(a), Some(b)) =>
+          let a = disguise(fst(case.seeds), a);
+          let b = disguise(snd(case.seeds), b);
+          if (!Printed.equal.exp(a, b)) {
+            QuickAndSlow.reach(changed);
+          };
+          let printed = read_back(a);
+          must("equal_as_their_prints", equal_as_their_prints(a, b), [a, b])
+          /* And with its own print, but where that is known to be another
+             program, which prints as the same text. */
+          && (
+            !reads_back(a)
+            && known_open(a)
+            || must(
+                 "equal_as_their_prints",
+                 equal_as_their_prints(a, printed),
+                 [a, printed],
+               )
+          );
         };
-        let printed = read_back(a);
-        must("equal_as_their_prints", equal_as_their_prints(a, b), [a, b])
-        /* And with its own print, but where that is known to be another
-           program, which prints as the same text. */
-        && (
-          !reads_back(a)
-          && known_open(a)
-          || must(
-               "equal_as_their_prints",
-               equal_as_their_prints(a, printed),
-               [a, printed],
-             )
-        );
       },
     );
   };
@@ -1223,6 +1298,65 @@ let law_tells_calls_apart =
     },
   );
 
+let law_tells_holes_apart =
+  test_case(
+    "the law compares the token of a hole wherever one can stand", `Quick, () =>
+    List.iter(
+      [
+        ("{?}", "{??}"),
+        ("{let ? = 1}", "{let ?? = 1}"),
+        ("module ? = 1 in 1", "module ?? = 1 in 1"),
+        ("x : {?}", "x : {??}"),
+        ("x : {module ? : Int}", "x : {module ?? : Int}"),
+      ],
+      ~f=((a, b)) => {
+        let (e, e') = (read(a), read(b));
+        check(bool, a ++ ", to the law", false, Law.same_reading(e, e'));
+        check(
+          bool,
+          a ++ ", to the printer",
+          false,
+          Printed.equal.exp(e, e'),
+        );
+      },
+    )
+  );
+
+/* With another slot, or an argument that is one, a call is another program. */
+let slot_is_no_grouped_wildcard =
+  test_case(
+    "a `_` in parentheses is no slot of a call",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          ("f(_, (_))", "f(_, _)"),
+          ("f((_), _)", "f(_, _)"),
+          ("f(a=_, b=(_))", "f(a=_, b=_)"),
+          ("f((_), 1)", "f(_, 1)"),
+        ],
+        ~f=((a, b)) => {
+          let (e, e') = (read(a), read(b));
+          check(bool, a ++ ", to the law", false, Law.same_reading(e, e'));
+          check(
+            bool,
+            a ++ ", to the printer",
+            false,
+            Printed.equal.exp(e, e'),
+          );
+        },
+      );
+      let slot = n =>
+        Exp.deferred_ap(Exp.var("f"), [Exp.deferral(n), Exp.int(1)]);
+      check(
+        bool,
+        "the number that statics gives a slot",
+        true,
+        Printed.equal.exp(slot(InAp), slot(InApNth(0))),
+      );
+    },
+  );
+
 /* The pieces `1` and `()` of a label's hole, as one applied and as two. No
    program has them in a label, so they are a type's. */
 let calls_in_a_label =
@@ -1350,6 +1484,8 @@ let tests = (
     ),
     law_tells_sums_apart,
     law_tells_calls_apart,
+    law_tells_holes_apart,
+    slot_is_no_grouped_wildcard,
     calls_in_a_label,
     postfix_unit_test,
     /* A stranded argument keeps its attachment in every sort that can
