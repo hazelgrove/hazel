@@ -57,6 +57,8 @@ module Trim: {
   let regrout: (Nibs.shapes, t) => t;
   let to_seg: t => list(Piece.piece);
 };
+/* Includes a new wrapper of the very same whitespace or grout. */
+let shared_piece: (Piece.t, Piece.t) => bool;
 /* The first segment if the second has the same pieces, in memory. */
 let shared: (t, t) => t;
 /* ~deep=false when each child has already been regrouted. */

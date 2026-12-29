@@ -1422,24 +1422,22 @@ module Trim = {
     };
 };
 
+/* Rebuilding trim wraps the original secondary or grout again. */
+let shared_piece = (p: Piece.t, q: Piece.t) =>
+  phys_equal(p, q)
+  || (
+    switch (p, q) {
+    | (Secondary(a), Secondary(b)) => phys_equal(a, b)
+    | (Grout(a), Grout(b)) => phys_equal(a, b)
+    | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => false
+    }
+  );
+
 /* `seg` itself if `made` has the same pieces: what no edit changed stays the same
    in memory, so that who looks for a change (`differences`, the caches) need not
    look into it. */
 let shared = (seg: t, made: t): t =>
-  List.equal(
-    (p: Piece.t, q: Piece.t) =>
-      phys_equal(p, q)
-      || (
-        switch (p, q) {
-        | (Secondary(a), Secondary(b)) => phys_equal(a, b)
-        | (Grout(a), Grout(b)) => phys_equal(a, b)
-        | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => false
-        }
-      ),
-    seg,
-    made,
-  )
-    ? seg : made;
+  List.equal(shared_piece, seg, made) ? seg : made;
 
 let rec regrout = (~deep=true, (l, r), seg) => {
   let (trim, r, tl) = regrout_affix(~deep, Direction.Right, seg, r);

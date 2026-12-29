@@ -716,7 +716,8 @@ let between_breaks = seg => {
 let rec past = (line, seg) =>
   switch (line, seg) {
   | ([], _) => Some(seg)
-  | ([a, ...line], [b, ...seg]) when phys_equal(a, b) || Poly.equal(a, b) =>
+  | ([a, ...line], [b, ...seg])
+      when Segment.shared_piece(a, b) || Poly.equal(a, b) =>
     past(line, seg)
   | _ => None
   };
