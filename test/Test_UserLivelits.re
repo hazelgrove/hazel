@@ -230,6 +230,162 @@ let fixture = () => {
   };
 };
 
+/* Change only the definition. Disjoint ranges let replace_int_lit
+   preserve every id and leave the use and init untouched. */
+let edit_laws = {
+  Language.(
+    Test_Evaluator_Prelude.(
+      QuickAndSlow.law(
+        ~quick=12,
+        ~count=80,
+        "a defined use keeps its id, dependency and probe through edits to expand",
+        QCheck.(quad(int_bound(20), int_bound(30), int_bound(30), bool)),
+        ((offset, before, after, multiply)) => {
+          let model = offset + 2;
+          let op = multiply ? "*" : "+";
+          let source =
+            def(
+              ~expand=
+                Printf.sprintf(
+                  "let expand = fun m -> m %s %d",
+                  op,
+                  100 + before,
+                ),
+              Printf.sprintf("^dbl(%d)", model),
+            );
+          let term = AtOnce.exp(source);
+          let id =
+            switch (term.term) {
+            | Let(_, _, use) => Exp.rep_id(use)
+            | _ => fail(source)
+            };
+          let probes: probes = {
+            all: false,
+            own: [id],
+          };
+          let run = (~prev=IncrEval.empty, term, factor) => {
+            let (map, elab) = statics_with_probes(probes, term);
+            let use = Statics.Map.lookup_exp(id, map) |> Option.value_exn;
+            check(
+              bool,
+              "stable use id",
+              true,
+              Util.Id.equal(id, Exp.rep_id(use.elab_term)),
+            );
+            check(
+              bool,
+              "reads the definition",
+              true,
+              CoCtx.has_any(use.co_ctx, ["^dbl"]),
+            );
+            let (answer, state) =
+              Evaluator.evaluate(
+                ~prev,
+                ~eval_info=eval_info_with_probes(probes, term, map),
+                ~env=Builtins.env_init,
+                elab,
+              );
+            let expected = multiply ? model * factor : model + factor;
+            check(
+              dhexp_typ,
+              source,
+              parse_exp(Int.to_string(expected)),
+              answer,
+            );
+            let samples =
+              Sample.Map.lookup(id, state.probes)
+              |> Option.value(~default=[]);
+            check(
+              list(dhexp_typ),
+              "sample at use",
+              [answer],
+              List.map(samples, ~f=(s: Sample.t) => s.value),
+            );
+            (answer, state.incr_eval);
+          };
+          let (_, initial) = run(term, 100 + before);
+          check(bool, "nonempty cache", false, IncrEval.is_empty(initial));
+          let edited =
+            Test_Evaluator_Incremental.replace_int_lit(
+              ~from=100 + before,
+              ~to_=200 + after,
+              term,
+            );
+          let (changed, cache) = run(~prev=initial, edited, 200 + after);
+          check(
+            dhexp_typ,
+            "fresh and repaired",
+            fst(run(edited, 200 + after)),
+            changed,
+          );
+          let _ = run(~prev=cache, term, 100 + before);
+          true;
+        },
+      )
+    )
+  );
+};
+
+let model_laws = {
+  Language.(
+    Test_Evaluator_Prelude.(
+      QuickAndSlow.law(
+        ~quick=12,
+        ~count=60,
+        "closed models ignore surrounding bindings and open models never expand",
+        QCheck.(triple(int_bound(100), int_bound(100), int_bound(3))),
+        ((value, binding, kind)) => {
+          let literal = Int.to_string(value);
+          let program = model =>
+            def(
+              Printf.sprintf(
+                "let x = %d in let f = fun n -> n in ^dbl(%s)",
+                binding,
+                model,
+              ),
+            );
+          let closed = program(literal);
+          check(list(string), closed, [], errors(closed));
+          let evaluate_source = src => evaluate(elaborate(AtOnce.exp(src)));
+          check(
+            dhexp_typ,
+            "same result under a binding",
+            evaluate_source(def("^dbl(" ++ literal ++ ")")),
+            evaluate_source(closed),
+          );
+          let bad =
+            switch (kind) {
+            | 0 => "x"
+            | 1 => "f(" ++ literal ++ ")"
+            | 2 => literal ++ " + 1"
+            | _ => "?"
+            };
+          let source = program(bad);
+          check(
+            bool,
+            source,
+            true,
+            List.exists(
+              errors(source),
+              ~f=
+                String.is_suffix(
+                  ~suffix="Expected a closed model value for this livelit",
+                ),
+            ),
+          );
+          check(
+            bool,
+            "no invalid expansion",
+            false,
+            ValueChecker.is_value(evaluate_source(source)),
+          );
+          true;
+        },
+      )
+    )
+  );
+};
+
 let tests = (
   "UserLivelits",
   List.map(["x", "2 + 3", "f(3)", "?"], ~f=model =>
@@ -374,6 +530,8 @@ let tests = (
       },
     ),
   ]
+  @ edit_laws
+  @ model_laws
   @ List.map(all_statics_cases, ~f=((name, program, expected)) =>
       test_case(name, `Quick, () =>
         check(list(string), program, expected, errors(program))
