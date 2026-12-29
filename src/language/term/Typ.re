@@ -4113,29 +4113,54 @@ let recursive_spine = (ty: t): option(recursive_spine) => {
   };
 };
 
-/* A recursive entry can itself be a family. In R(a).F(b) the
-   argument a belongs to the owner and b to the selected definition.
-   Keep the latter folded until a consumer asks for one unfolding. */
-let recursive_instance = ty =>
-  switch (recursive_spine(ty)) {
-  | Some(spine) => Some((spine, []))
-  | None =>
-    switch (head_and_args(ty)) {
-    | (
-        { term: Path(Select(_)) | ProdProjection(_), _ } as fn,
-        [_, ..._] as args,
-      )
-        when !List.exists(args, ~f=TypDeferral.has_deferral) =>
-      Option.map(recursive_spine(fn), ~f=spine => (spine, args))
-    | _ => None
-    }
-  };
+/* A recursive entry can itself be a family. In R(a)..F(b)..T
+   only a is an argument of R. Keep every application and selection
+   after the first entry to replay after one unfolding. */
+let recursive_instance = ty => {
+  let rec go = (ty, after) =>
+    switch (recursive_spine(ty)) {
+    | Some(spine) => Some((spine, after))
+    | None =>
+      let (operand, path) = operand_and_path(ty);
+      switch (head_and_args(operand)) {
+      | (
+          { term: Path(Select(_)) | ProdProjection(_), _ } as fn,
+          [_, ..._] as args,
+        )
+          when !List.exists(args, ~f=TypDeferral.has_deferral) =>
+        go(fn, [(args, path), ...after])
+      | _ => None
+      };
+    };
+  go(ty, []);
+};
 
+let at_args = (fn, args) =>
+  List.fold(args, ~init=fn, ~f=(fn, arg) => TypParamAp(fn, arg) |> temp);
+
+let entry_after = (fn, after) =>
+  List.fold(after, ~init=fn, ~f=(ty, (args, path)) =>
+    take_path(at_args(ty, args), path)
+  );
+/* Keep applications separate from selections when comparing
+   families, even where only the presence of an argument matters. */
+let entry_name = (fn, after) => {
+  let key =
+    List.map(after, ~f=((args, path)) =>
+      (
+        List.map(args, ~f=TypDeferral.map_slots(~f=_ => temp(Deferral))),
+        path,
+      )
+    );
+  entry_after(fn, key);
+};
 let recursive_head = ty =>
-  Option.map(recursive_spine(ty), ~f=s => take_path(s.head, s.path));
+  Option.map(recursive_instance(ty), ~f=((s, after)) =>
+    entry_name(take_path(s.head, s.path), after)
+  );
 
 let recursive_binder = ty =>
-  Option.map(recursive_spine(ty), ~f=s => s.binder);
+  Option.map(recursive_instance(ty), ~f=((s, _)) => s.binder);
 
 let fast_equal = Equality.semantic.typ;
 /* Binder identity and literal value for the value parts of a path.
@@ -4559,9 +4584,6 @@ let called_by = (ctx: Ctx.t, name: t): list(IdTagged.IdTag.called) => {
   );
 };
 
-let at_args = (fn, args) =>
-  List.fold(args, ~init=fn, ~f=(fn, arg) => TypParamAp(fn, arg) |> temp);
-
 /* An alias of a sibling has every name on the way to its definition.
    Only follow another type member of this same owner. A recursive
    signature can otherwise keep adding projections to that owner. */
@@ -4681,6 +4703,10 @@ let rec operand_of = (within: list(opened), ctx: Ctx.t, ty: t): operand => {
   | ProdProjection(_) =>
     switch (operand_of(within, ctx, head)) {
     | Variable(x) => Variable(x)
+    /* A folded recursive entry applied to arguments has its own
+       projections. These wait for one unfolding of that entry. */
+    | Recursive
+    | Own(_) => Variable(None)
     | _ => NoEntries
     }
   /* It has not been reduced, as one of the two is a variable's. */
@@ -5180,7 +5206,14 @@ let rec weak_head_normalize =
         | (None, (NoEntries, _)) => unknown()
         /* A closed signature retains sibling references. F(Int).x
            cannot reduce until F is read from that signature. */
-        | (None, (Variable(None), _)) => kept()
+        | (None, (Variable(None), _)) =>
+          if (recursive_names || is_kept) {
+            kept();
+          } else {
+            let closed = go(tuple);
+            phys_equal(closed, tuple)
+              ? kept() : reproject(ty, closed, label);
+          }
         | (None, (Variable(_), _)) when is_kept => kept()
         /* A label that is missing selects nothing, but the operand still needs
            entries. */
@@ -5188,7 +5221,9 @@ let rec weak_head_normalize =
         | (None, (Recursive | Own(_), None)) =>
           report(written);
           unknown();
-        | (None, (Own(_), Some(_))) when !callee => kept()
+        | (None, (Own(opened), Some(_)))
+            when !callee || List.is_empty(opened.asked^) =>
+          kept()
         | (None, (Recursive, Some(_))) when is_kept && !callee => kept()
         | (None, (Recursive | Own(_), Some(_))) =>
           switch (find_entry(forms, ctx, kept())) {
@@ -5198,10 +5233,12 @@ let rec weak_head_normalize =
           | Ok(found) =>
             let go_in =
               reduce(~recursive_names, ~entries, ~forms=Some(forms));
-            /* A callee needs its definition. Asking whether the entry
-               is recursive may itself be what sent us here. */
+            /* While finding a head a callee needs its definition, even
+               if that leads to a circle. Under a constructor the head
+               is known. Keep a recursive callee folded there too. */
             let recursive =
-              callee ? None : recursive_entry(~recursive_names, ctx, found);
+              callee && !List.is_empty(found.of_.asked^)
+                ? None : recursive_entry(~recursive_names, ctx, found);
             switch (recursive) {
             | None =>
               switch (entries) {
@@ -6533,9 +6570,10 @@ let unfold = (~forms=?, ~on_variable=?, ctx: Ctx.t, ty: t): unfolding => {
     | Some((spine, after)) =>
       /* The name can be that of an entry, and not of what it is of. */
       let self =
-        List.length(path) == List.length(spine.path) ? name : spine.head;
+        List.is_empty(after) && List.length(path) == List.length(spine.path)
+          ? name : spine.head;
       let body = by_definition(~forms?, ~self, ctx, spine);
-      Unfolded(head(ctx, at_args(body, after)));
+      Unfolded(head(ctx, entry_after(body, after)));
     };
   /* No other reduced head can be a recursive type or name one. */
   | _ => NotRecursive(named)
@@ -6585,16 +6623,21 @@ let unfold_once = (ctx: Ctx.t, ty: t): option(t) =>
    reference. A type function or a head that depends on the arguments
    can still need one unfolding. */
 let folded_function = (~forms, ctx, projection) => {
-  let* _ = recursive_spine(projection);
-  let* found = Result.ok(find_entry(for_one_call(forms), ctx, projection));
-  switch (term_of(found.head)) {
-  | Prod(_)
-  | Sum(_)
-  | Arrow(_)
-  | List(_)
-  | Poly(_)
-  | Sig(_) => None
-  | _ => unfold_once(ctx, projection)
+  let* (_, after) = recursive_instance(projection);
+  if (!List.is_empty(after)) {
+    unfold_recursive(~forms, ctx, projection);
+  } else {
+    let* found =
+      Result.ok(find_entry(for_one_call(forms), ctx, projection));
+    switch (term_of(found.head)) {
+    | Prod(_)
+    | Sum(_)
+    | Arrow(_)
+    | List(_)
+    | Poly(_)
+    | Sig(_) => None
+    | _ => unfold_once(ctx, projection)
+    };
   };
 };
 
@@ -7616,12 +7659,16 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
         switch (recursive_instance(app)) {
         | None => stuck()
         | Some(({ head, args, path, _ }, after)) =>
-          let head = take_path(head, path);
+          let head = entry_name(take_path(head, path), after);
           /* R([a]) can grow forever without changing these flags,
              while R(a -> a) can expose a function on the next unfolding.
              Only the presence of an obstacle in an argument matters. */
           /* One flag per parameter, however the parameters are grouped. */
-          let params = List.concat_map(args @ after, ~f=TypDeferral.slots);
+          let params =
+            List.concat_map(
+              args @ List.concat_map(after, ~f=fst),
+              ~f=TypDeferral.slots,
+            );
           let found = List.map(params, ~f=visit);
           let flags = List.map(found, ~f=Option.is_some);
           if (List.exists(seen, ~f=((r, previous)) =>
@@ -8842,7 +8889,7 @@ and meet_terms =
     let+ ({ head, args, path, _ } as call, after) = recursive_instance(ty);
     if (!List.is_empty(after)) {
       {
-        fn: take_path(head, path),
+        fn: entry_name(take_path(head, path), after),
         at: ty,
         with_args: true,
       };
@@ -9243,18 +9290,55 @@ and meet_terms =
   /* One unfolding at arbitrary arguments. Only a constructor guards
      the assumption below. In particular a loop cannot prove anything
      by referring straight back to itself. */
-  let under_parameters = (spine: recursive_spine) => {
-    let of_ = open_type(in_scope(ctx), ctx, spine);
-    switch (resolve_entry(of_, spine.path)) {
-    | Head(
-        { term: Prod(_) | Sum(_) | Arrow(_) | List(_) | Poly(_), _ } as body,
-      ) =>
-      Some(entry_function(of_, key_of(spine.path), spine.head, body))
-    /* No constructor was reached at these parameters. */
-    | Head(_)
-    | SameAs(_)
-    | Circle(_) => None
+  let guarded = ty =>
+    switch (term_of(ty)) {
+    | Prod(_)
+    | Sum(_)
+    | Arrow(_)
+    | List(_)
+    | Poly(_)
+    | Sig(_) => Some(ty)
+    | _ => None
     };
+  let owner_family = (spine: recursive_spine) => {
+    let under = () => {
+      let of_ = open_type(in_scope(ctx), ctx, spine);
+      switch (resolve_entry(of_, spine.path)) {
+      | Head(body) =>
+        let+ body = guarded(body);
+        entry_function(of_, key_of(spine.path), spine.head, body);
+      | SameAs(_)
+      | Circle(_) => None
+      };
+    };
+    (take_path(spine.head, spine.path), spine.args, under);
+  };
+  /* In R(a)..F(b)..T the family being compared can be F. Hold the
+     owner fixed and look under F's parameters. Keep each application
+     in the key, so R(a)..F(_)..T and R(a)..F..T(_) cannot coincide. */
+  let entry_family = (spine: recursive_spine, after) => {
+    let fn = take_path(at_args(spine.head, spine.args), spine.path);
+    let rec under = (ctx, ty, steps) =>
+      switch (steps) {
+      | [] => guarded(weak_head_normalize(ctx, ty))
+      | [([], path), ...rest] => under(ctx, take_path(ty, path), rest)
+      | [([arg, ...args], path), ...rest] =>
+        switch (term_of(weak_head_normalize(ctx, ty))) {
+        | TypAbs(tp, body)
+            when
+              List.length(TPat.binders_of(tp))
+              == List.length(TypDeferral.slots(arg)) =>
+          let (ctx, tp, body) = under_binder(ctx, tp, body);
+          let+ body = under(ctx, body, [(args, path), ...rest]);
+          temp(TypAbs(tp, body));
+        | _ => None
+        }
+      };
+    (
+      entry_name(fn, after),
+      List.concat_map(after, ~f=fst),
+      () => under(ctx, by_definition(~self=spine.head, ctx, spine), after),
+    );
   };
   /* `F(a) = (a, F([a]))` and `G(a) = (a, ([a], G([[a]])))`. Taking
      the recursive names to be one variable cannot show the bodies
@@ -9271,10 +9355,8 @@ and meet_terms =
 
      As for any assumed pair, [settle_resting] withdraws the answers
      that depended on the assumption if the comparison fails. */
-  let at_parameters = (call1: recursive_spine, call2: recursive_spine) => {
-    let fn1 = take_path(call1.head, call1.path);
-    let fn2 = take_path(call2.head, call2.path);
-    let arities = arities_of(call1.args);
+  let at_parameters = ((fn1, args1, under1), (fn2, args2, under2)) => {
+    let arities = arities_of(args1);
     let place = List.length(assumed);
     let given = (_, h) =>
       switch (h) {
@@ -9289,59 +9371,54 @@ and meet_terms =
       on,
     };
     if (List.is_empty(arities)
-        || !List.equal(Int.equal, arities, arities_of(call2.args))) {
+        || !List.equal(Int.equal, arities, arities_of(args2))) {
       None;
     } else {
-      let+ fn =
-        switch (List.findi(assumed, ~f=given)) {
-        | Some((i, _)) => Some(both(place - 1 - i))
-        | None =>
-          settle(
-            hashes => At_parameters(hashes, arities),
-            (fn1, fn2),
-            () => {
-              let* def1 = under_parameters(call1);
-              let* def2 = under_parameters(call2);
-              let before = known.resting;
-              let met =
-                meet_within(
-                  ~work,
-                  ~known,
-                  ~at_top=false,
-                  ~as_both,
-                  ~assumed=[Family(fn1, fn2, arities), ...assumed],
-                  ~growing,
-                  ~bound,
-                  ctx,
-                  def1,
-                  def2,
-                );
-              let answer =
-                switch (met) {
-                | Some({ blocked: false, _ } as met) =>
-                  let on = met.on >= place ? on_nothing : met.on;
-                  if (is_both(met)) {
-                    Some(both(on));
-                  } else if (met.left || met.right) {
-                    Some({
-                      ...met,
-                      ty: met.left ? fn1 : fn2,
-                      on,
-                    });
-                  } else {
-                    None;
-                  };
-                | Some(_)
-                | None => None
+      switch (List.findi(assumed, ~f=given)) {
+      | Some((i, _)) => Some(both(place - 1 - i))
+      | None =>
+        settle(
+          hashes => At_parameters(hashes, arities),
+          (fn1, fn2),
+          () => {
+            let* def1 = under1();
+            let* def2 = under2();
+            let before = known.resting;
+            let met =
+              meet_within(
+                ~work,
+                ~known,
+                ~at_top=false,
+                ~as_both,
+                ~assumed=[Family(fn1, fn2, arities), ...assumed],
+                ~growing,
+                ~bound,
+                ctx,
+                def1,
+                def2,
+              );
+            let answer =
+              switch (met) {
+              | Some({ blocked: false, _ } as met) =>
+                let on = met.on >= place ? on_nothing : met.on;
+                if (is_both(met)) {
+                  Some(both(on));
+                } else if (met.left || met.right) {
+                  Some({
+                    ...met,
+                    ty: met.left ? fn1 : fn2,
+                    on,
+                  });
+                } else {
+                  None;
                 };
-              settle_resting(~before, ~place, answer);
-              answer;
-            },
-          )
-        };
-      {
-        ...fn,
-        ty: fn.left ? call1.head : call2.head,
+              | Some(_)
+              | None => None
+              };
+            settle_resting(~before, ~place, answer);
+            answer;
+          },
+        )
       };
     };
   };
@@ -9369,7 +9446,12 @@ and meet_terms =
           when List.is_empty(call1.path) || is_both(fn) =>
         Some(fn)
       | Some(_)
-      | None => at_parameters(call1, call2)
+      | None =>
+        let+ fn = at_parameters(owner_family(call1), owner_family(call2));
+        {
+          ...fn,
+          ty: fn.left ? call1.head : call2.head,
+        };
       };
     };
   };
@@ -9719,9 +9801,27 @@ and meet_terms =
         Path(Select(_)) | ProdProjection(_) | TypParamAp(_),
       )
         when is_call(ty1) && is_call(ty2) =>
-      switch (recursive_spine(ty1), recursive_spine(ty2)) {
-      | (Some(call1), Some(call2)) => of_calls(call1, call2)
-      | _ => through_recursion()
+      switch (recursive_instance(ty1), recursive_instance(ty2)) {
+      | (Some((call1, [])), Some((call2, []))) => of_calls(call1, call2)
+      | (Some((call1, after1)), Some((call2, after2)))
+          when known.by_definitions =>
+        let family = (call, after) =>
+          List.is_empty(after)
+            ? owner_family(call) : entry_family(call, after);
+        let ((_, args1, _) as a, (_, args2, _) as b) = (
+          family(call1, after1),
+          family(call2, after2),
+        );
+        let agree = (a, b) =>
+          same_call(a, b) && !(known.labels_known && has_hole_item(a));
+        switch (List.equal(agree, args1, args2) ? at_parameters(a, b) : None) {
+        | Some(fn) when is_both(fn) =>
+          note(fn);
+          Some(whole(ty1));
+        | _ => through_recursion()
+        };
+      | (Some(_), Some(_)) => through_recursion()
+      | _ => assert(false)
       }
     | (Path(Select(_)) | ProdProjection(_), _) when is_call(ty1) =>
       through_recursion()
