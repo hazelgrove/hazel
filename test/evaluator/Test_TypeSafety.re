@@ -157,7 +157,11 @@ let read = (~source=?, ~complete=false, e: Exp.t): said => {
     };
   let typ =
     Types.type_of(
-      ~stage=Option.is_none(source) ? Residual(complete) : Elaboration,
+      ~stage=
+        switch (source) {
+        | Some(info) => Elaboration(info)
+        | None => Residual(complete)
+        },
       ~at,
       Lazy.force(Types.builtins),
       e,
@@ -1736,6 +1740,21 @@ let tests = (
     holds_of(
       "let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x",
     ),
+    /* The quoted syntax has local declarations and open signatures.
+       Only its checked copy has the forms of an elaboration. */
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "theorem x = module M={} in true in 0",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "theorem x = ({}:{}) == {} in 0",
+    ),
+    holds_of(~require_complete=true, "theorem x = use Int in true in 0"),
+    holds_of("theorem x = type x = { ? } in () in []"),
+    holds_of("proof_object module M={} in (M:{}) == {} end"),
     /* The sum disappears from the term before the quotation does.
        A checked constructor must keep its meaning, even if an outer
        module or another sum gives that name a different one. */
