@@ -763,7 +763,7 @@ let matrix_work =
         let on_call = () => incr(calls);
         ignore(Coverage.check(~on_call, arms, ty));
         Printf.printf("%s %d calls (dev %d)\n%!", name, calls^, dev);
-        if (calls^ == 0 || calls^ > 2 * dev) {
+        if (2 * calls^ < dev || calls^ > 2 * dev) {
           Alcotest.failf("%s took %d calls (dev %d)", name, calls^, dev);
         };
       };
