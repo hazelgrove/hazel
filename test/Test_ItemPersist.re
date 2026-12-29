@@ -53,10 +53,16 @@ let round_trip = z => {
 /* A move can reassemble equal tiles. The saved bodies should stay
    put when the program does, and the new caret must still load. */
 let movement = {
+  let unchanged = QuickAndSlow.aim(~minimum=60, "needed no body writes");
+  let bodies = (store: ItemPersist.store, head) =>
+    List.map(ItemPersist.keys(head), ~f=k =>
+      Option.value_exn(store.get(k))
+    );
   let programs = [|doc, "let x = ^^fold(1) in\nlet y = (2 + 3) in\nx + y"|];
   QuickAndSlow.law(
     ~quick=4,
     ~count=120,
+    ~aims=[unchanged],
     "a move preserves the zipper and reuses unchanged definitions",
     Test_RoundtripFuzz.edits_of(programs),
     case => {
@@ -65,13 +71,33 @@ let movement = {
           edited(programs, ~edit=n => [wide_action_of(n)], case)
         );
       let (store, log) = mem_store();
-      let (_, saved) = ItemPersist.save(~store, ~prev=None, z);
+      let (initial, saved) = ItemPersist.save(~store, ~prev=None, z);
+      let before = bodies(store, initial);
       let moved = Test_RoundtripFuzz.apply(z, Move(Start));
       log := [];
       let (head, _) = ItemPersist.save(~store, ~prev=Some(saved), moved);
+      /* Even a move can change pieces. A fresh save tells us which
+         records actually differ, without consulting the reuse check. */
+      let (fresh, _) = mem_store();
+      let (full, _) = ItemPersist.save(~store=fresh, ~prev=None, moved);
+      let after = bodies(fresh, full);
+      let changed =
+        List.count(after, ~f=body =>
+          !List.mem(before, body, ~equal=String.equal)
+        );
       if (Poly.equal(Zipper.zip(z), Zipper.zip(moved))) {
-        check(int, "no changed body", 0, sets(log));
+        check(int, "no changed body", 0, changed);
       };
+      if (changed == 0) {
+        QuickAndSlow.reach(unchanged);
+      };
+      check(int, "only new bodies written", changed, sets(log));
+      check(
+        list(string),
+        "all bodies match a fresh save",
+        after,
+        bodies(store, head),
+      );
       let (restored, _) = ItemPersist.load(~store, ~root=Exp, head);
       check_zip(moved, restored);
       true;
@@ -82,6 +108,43 @@ let movement = {
 let tests = (
   "ItemPersist",
   [
+    test_case(
+      "a missing item does not hide its neighbour's backup",
+      `Quick,
+      () => {
+        let (store, _) = mem_store();
+        let z = parse("let a = 1 in\nlet b = 2 in\nb");
+        let (head, _) = ItemPersist.save(~store, ~prev=None, z);
+        let keys = ItemPersist.keys(head);
+        store.remove(List.hd_exn(keys));
+        let second = List.nth_exn(keys, 1);
+        let (_, text) =
+          Option.value_exn(
+            String.lsplit2(Option.value_exn(store.get(second)), ~on='\n'),
+          );
+        store.set(second, "(older format)\n" ++ text);
+        let (recovered, _) = ItemPersist.load(~store, ~root=Exp, head);
+        check(
+          string,
+          "one hole and the other definition",
+          "¿;\nlet b = 2 in\nb",
+          PersistentZipper.to_string(recovered),
+        );
+      },
+    ),
+    test_case("a detached in shard stays with the following text", `Quick, () => {
+      switch (Zipper.zip(parse("let a = 1 in a"))) {
+      | [Tile(t), ...tail] =>
+        let shard = Tile.shard_of(t, 2);
+        check(
+          int,
+          "no boundary",
+          1,
+          List.length(Segment.top_items([Tile(shard), ...tail])),
+        );
+      | _ => fail("expected a let")
+      }
+    }),
     test_case(
       "incomplete tiles, holes and nested caret",
       `Quick,
@@ -109,6 +172,22 @@ let tests = (
         round_trip(Test_Editing.perform(z, [Select(All)]));
         let content = Zipper.zip(parse("let a = 1 in a"));
         round_trip(Zipper.set_buffer(z, ~mode=Parsed, ~content));
+        let base = parse("let x = 1 in ^^probe(x)");
+        let suggested = Zipper.set_buffer(base, ~mode=Parsed, ~content);
+        let (store, log) = mem_store();
+        let (_, saved) = ItemPersist.save(~store, ~prev=None, base);
+        log := [];
+        let (head, _) =
+          ItemPersist.save(~store, ~prev=Some(saved), suggested);
+        check(int, "a suggestion changes no definition", 0, sets(log));
+        let (loaded, _) = ItemPersist.load(~store, ~root=Exp, head);
+        check_zip(suggested, loaded);
+        check(
+          string,
+          "suggested text stays out of the backup",
+          PersistentZipper.to_string(base),
+          PersistentZipper.to_string(loaded),
+        );
         round_trip(
           Zipper.set_buffer(
             z,
@@ -297,6 +376,21 @@ let tests = (
           "lone in operand does not split",
           1,
           count_items(Test_RoundtripFuzz.type_string("lone_in", "in + 1")),
+        );
+        List.iter(
+          [
+            "let x = 1",
+            "type S = Int",
+            "theorem t = 1",
+            "module M = {let a = 1; let b = 2}",
+            "use Int",
+            "hide 1",
+            "eval 1",
+            "pause 1",
+            "debug 1",
+          ],
+          ~f=form =>
+          check(int, form, 2, count_items(parse(form ++ " in 1")))
         );
         check(
           int,

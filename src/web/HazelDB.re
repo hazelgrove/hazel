@@ -448,37 +448,39 @@ let kv_journal = save => {
   };
   Ref.set_temporarily(tab, snapshot, ~f=save);
   drop_entries(t);
-  Option.iter(
-    local_storage(),
-    ~f=ls => {
-      /* The open transaction and its successors can still commit. */
-      let views = [t.committed, apply(t.committed, t.writing), t.cache];
-      /* localStorage does not guarantee enumeration order. */
-      let group = journal_prefix ++ Util.Id.to_string(Util.Id.mk());
-      List.iteri(
-        snapshot.queue,
-        ~f=(i, changes) => {
-          let key = group ++ Printf.sprintf(" %08d", i);
-          let put = s => ls##setItem(Js.string(key), s);
-          let s = encode_patch(views, changes);
-          try(
-            {
-              try(put(s)) {
-              | _ =>
-                try(put(journal_string(~pack=true, s))) {
-                /* A marker survives even if the browser suppresses alerts. */
-                | _ => put(Js.string(""))
-                }
-              };
-              t.entries = [key, ...t.entries];
-            }
-          ) {
-          | _ => warn(t)
-          };
-        },
-      );
-    },
-  );
+  switch (local_storage()) {
+  | None =>
+    if (!List.is_empty(snapshot.queue)) {
+      warn(t);
+    }
+  | Some(ls) =>
+    /* The open transaction and its successors can still commit. */
+    let views = [t.committed, apply(t.committed, t.writing), t.cache];
+    /* localStorage does not guarantee enumeration order. */
+    let group = journal_prefix ++ Util.Id.to_string(Util.Id.mk());
+    List.iteri(
+      snapshot.queue,
+      ~f=(i, changes) => {
+        let key = group ++ Printf.sprintf(" %08d", i);
+        let put = s => ls##setItem(Js.string(key), s);
+        let s = encode_patch(views, changes);
+        try(
+          {
+            try(put(s)) {
+            | _ =>
+              try(put(journal_string(~pack=true, s))) {
+              /* A marker survives even if the browser suppresses alerts. */
+              | _ => put(Js.string(""))
+              }
+            };
+            t.entries = [key, ...t.entries];
+          }
+        ) {
+        | _ => warn(t)
+        };
+      },
+    );
+  };
 };
 
 let journal_items = ls =>

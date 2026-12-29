@@ -481,12 +481,29 @@ module Edits = {
       ],
     );
 
+  /* As on the page, measure after an edit. The next action, even
+     indentation or a selection, can need positions in the new program. */
+  let step = (page, action) => {
+    let updated = Test_SaveLeft.update(page, action);
+    History.Update.calculate(
+      ~schedule_action=_ => (),
+      ~is_edited=updated.is_edit,
+      ~dynamics=false,
+      updated.model,
+    );
+  };
+  let suggest = page =>
+    step(
+      step(page, perform(Move(Start))),
+      perform(Buffer(Set(LLM("let m = 1 in m + 42")))),
+    );
+
   /* RoundtripFuzz's same draws choose an editor action, or an action on
      the deck, and independently whether the autosave alarm then fires. */
   let history = ((source, (i, left, ns))) => {
     /* As on the page, a failed move or edit leaves the program alone. */
     let try_action = (page, action) =>
-      try(run(page, action)) {
+      try(step(page, action)) {
       | Action.Failure.Exception(_)
       | Updated.InvalidAction => page
       };
@@ -508,40 +525,11 @@ module Edits = {
         | 6 => List.is_empty(page.redo_stack) ? page : run(page, redo)
         | 7 => run(page, import(source))
         | 8 => say(page)
-        | 9 =>
-          /* An assistant replacement has a target. Selecting the program
-             first also lets the suggestion span several definitions. */
-          run_all(
-            page,
-            [
-              perform(Select(All)),
-              perform(Buffer(Set(LLM("let m = 1 in m + 42")))),
-            ],
-          )
+        /* The assistant can suggest text only at an outer caret.
+           A normal selection would leave the program unchanged. */
+        | 9 => suggest(page)
         | _ =>
-          let a = Test_RoundtripFuzz.wide_action_of(k);
-          /* SaveLeft steps the model without rendering between actions.
-             A click needs the page to have measured the last edit. */
-          let page =
-            switch (a) {
-            | Move(Point(_)) =>
-              /* Take a pending replacement before clicking. A direct
-                 click that clears it can put the caret beside a fresh
-                 hole absent from the measured program. */
-              let z =
-                Page.Update.get_editor(page.current).editor.state.zipper;
-              let page =
-                Selection.non_empty_parsed_buffer(z.selection)
-                  ? try_action(page, perform(Buffer(Accept))) : page;
-              History.Update.calculate(
-                ~schedule_action=_ => (),
-                ~is_edited=true,
-                ~dynamics=false,
-                page,
-              );
-            | _ => page
-            };
-          try_action(page, perform(a));
+          try_action(page, perform(Test_RoundtripFuzz.wide_action_of(k)))
         };
       n land 16 == 0 ? page : run(page, Save);
     };
@@ -737,6 +725,25 @@ module Edits = {
         );
       })
     ),
+    example("indent after deleting a token", page =>
+      step(
+        step(page, perform(Destruct(Local(Right, ByToken)))),
+        perform(AdjustIndent(Right, Always)),
+      )
+    ),
+    example("a pending suggestion spans definitions", page => {
+      let page = suggest(page);
+      let z = Page.Update.get_editor(page.current).editor.state.zipper;
+      Alcotest.(
+        check(
+          bool,
+          "suggestion shown",
+          true,
+          Selection.non_empty_parsed_buffer(z.selection),
+        )
+      );
+      page;
+    }),
     ...QuickAndSlow.law(
          ~quick=6,
          ~count=240,

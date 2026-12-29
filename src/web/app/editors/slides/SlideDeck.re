@@ -22,22 +22,25 @@ let names = (model: t): list(string) =>
   List.map(~f=(s: Slide.t) => s.name, model.slides);
 
 /* The loaded slides of `from` that `model` no longer has, with their chats.
-   A slide is known by its chats, as a new one may take its name. */
+   A slide is known by its chats, as a new one may take its name.
+   A dormant placeholder still owns the stored conversation. Treating it
+   as a deletion would put a stale copy in the redo entry. */
 let gone_chats =
     (~from: t, model: t): list((string, AgentModel.Persistent.t)) => {
-  let has_chat_of = (agent: AgentModel.Model.t, s: Slide.t) =>
-    switch (s.kind) {
-    | Code(c) =>
+  let has_chat_of = (name, agent: AgentModel.Model.t, s: Slide.t) =>
+    switch (s.dormant, s.kind) {
+    | (true, _) => String.equal(s.name, name)
+    | (false, Code(c)) =>
       phys_equal(c.agent, agent)
       || Id.Map.existsi(agent.chat_system.chat_map, ~f=(~key, ~data as _) =>
            Id.Map.mem(c.agent.chat_system.chat_map, key)
          )
-    | Drv(_) => false
+    | (false, Drv(_)) => false
     };
   List.filter_map(from.slides, ~f=(s: Slide.t) =>
     switch (s.dormant, s.kind) {
     | (false, Code({ agent, _ }))
-        when !List.exists(model.slides, ~f=has_chat_of(agent)) =>
+        when !List.exists(model.slides, ~f=has_chat_of(s.name, agent)) =>
       Some((s.name, AgentModel.Persistent.persist(agent)))
     | (false, Code(_) | Drv(_))
     | (true, Code(_) | Drv(_)) => None

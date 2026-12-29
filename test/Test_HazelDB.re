@@ -467,6 +467,12 @@ let batch_tests = {
       check(int, "reverted", 1, DB.entries());
       blocked_storage();
       kv_journal(() => kv_save("setting", "blocked"));
+      check(
+        int,
+        "warn when the journal is unavailable",
+        1,
+        DB.count("alerts.length"),
+      );
       DB.crash();
       check(
         option(string),

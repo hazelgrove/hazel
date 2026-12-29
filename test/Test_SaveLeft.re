@@ -11,15 +11,15 @@ let with_clean_store = (f, ()) => {
   Exn.protect(~f, ~finally=HazelDB.kv_clear);
 };
 
-let run = (m: History.Model.t, action: Page.Update.t): History.Model.t =>
+let update = (m: History.Model.t, action: Page.Update.t) =>
   History.Update.update(
     ~import_log=_ => (),
     ~get_log_and=_ => (),
     ~schedule_action=_ => (),
     action,
     m,
-  ).
-    model;
+  );
+let run = (m, action) => update(m, action).model;
 let run_all = (m, actions) => List.fold(actions, ~init=m, ~f=run);
 
 /* As on a page load: the slide each mode opens at first, unless stored. */
@@ -1702,6 +1702,11 @@ let tests = (
     ),
     quick("leaving a busy conversation", leaving_a_busy_conversation),
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
+    quick("redo keeps a reply after reopening a dormant slide", () =>
+      ignore(
+        Law.holds([Edit, GoTo(2), Undo, GoTo(1), GoTo(2), Reply, Redo]),
+      )
+    ),
   ]
   @ Law.tests
   @ ConversationLaw.tests,

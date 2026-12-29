@@ -18,12 +18,13 @@ type t = {
 /* Zipper.zip concatenates the selection and its siblings, then closes
    each ancestor around them. Remember where to split them again. Moving
    the caret by playing editor actions would reassemble unfinished tiles.
-   An unparsed suggestion is a flat token outside the backup program. */
+   A pending suggestion lives in the selection, outside the program.
+   Even a parsed suggestion need not form valid syntax with its neighbours. */
 [@deriving sexp]
 type context = (Zipper.t, list((int, int)), int, int);
 
 let context = (z: Zipper.t) => {
-  let content = Zipper.clear_unparsed_buffer(z).selection.content;
+  let content = Zipper.clear_buffer(z).selection.content;
   let blank: Zipper.t = {
     ...z,
     selection:
@@ -158,7 +159,7 @@ let save = (~store, ~prev, z: Zipper.t) => {
     };
   };
   let slices =
-    Zipper.clear_unparsed_buffer(z)
+    Zipper.clear_buffer(z)
     |> Zipper.zip
     |> Segment.top_items
     |> List.map(~f=save_item);
@@ -181,25 +182,31 @@ let save = (~store, ~prev, z: Zipper.t) => {
   );
 };
 
-/* A complete backup is still one program. Parse it together if the
-   zipper format has changed. If some text is missing too, keep readable
-   pieces (and their ids), with a hole for each missing definition. */
+/* A backup is one program. If any surviving item needs its text,
+   parse the texts together, filling gaps with holes. For missing items
+   alone, keep the readable pieces and their ids. */
 let load = (~store, ~root, { roster, context: encoded }) => {
   let records =
     List.map(roster, ~f=id =>
       Option.bind(store.get(item_key(id)), ~f=String.lsplit2(~on='\n'))
     );
-  let read = raw => {
-    let (sexp, _) = Option.value_exn(raw);
-    switch (Segment.t_of_sexp(Sexplib.Sexp.of_string(sexp))) {
-    | [] => failwith("empty item")
-    | segment => segment
-    };
-  };
+  /* The format can change independently for the pieces and the
+     editor state. A decoder can raise any exception on old data. */
+  let segments =
+    List.map(records, ~f=raw =>
+      Option.bind(raw, ~f=((sexp, _)) =>
+        Option.try_with(() =>
+          Segment.t_of_sexp(Sexplib.Sexp.of_string(sexp))
+        )
+        |> Option.filter(~f=seg => !List.is_empty(seg))
+      )
+    );
   let context = () => context_of_sexp(Sexplib.Sexp.of_string(encoded));
   try({
     let slices =
-      List.map2_exn(roster, records, ~f=(id, raw) => (id, read(raw)));
+      List.map2_exn(roster, segments, ~f=(id, s) =>
+        (id, Option.value_exn(s))
+      );
     let z = restore(context(), List.concat_map(slices, ~f=snd));
     (
       z,
@@ -210,26 +217,42 @@ let load = (~store, ~root, { roster, context: encoded }) => {
     );
   }) {
   | _ =>
+    let last = List.length(records) - 1;
     let backup =
-      try({
+      if (List.for_all(records, ~f=Option.is_some)
+          || List.exists2_exn(records, segments, ~f=(raw, seg) =>
+               Option.is_some(raw) && Option.is_none(seg)
+             )) {
         let text =
-          String.concat(
-            List.map(records, ~f=r => snd(Option.value_exn(r))),
-          );
-        PersistentZipper.parse_text(
-          ~source="slide backup",
-          ~root,
-          text ++ "\n",
-        );
-      }) {
-      | _ => None
+          List.mapi(records, ~f=(i, raw) =>
+            switch (raw) {
+            | Some((_, text)) => text
+            | None =>
+              i == last
+                ? Token.implicit_hole_marker
+                : Token.implicit_hole_marker ++ ";"
+            }
+          )
+          |> String.concat;
+        /* Malformed backup text must not prevent opening intact items. */
+        try(
+          PersistentZipper.parse_text(
+            ~source="slide backup",
+            ~root,
+            text ++ "\n",
+          )
+        ) {
+        | _ => None
+        };
+      } else {
+        None;
       };
     let partial = () => {
-      let last = List.length(records) - 1;
       let whole =
-        List.concat_mapi(records, ~f=(i, raw) =>
-          try(read(raw)) {
-          | _ =>
+        List.concat_mapi(segments, ~f=(i, seg) =>
+          switch (seg) {
+          | Some(pieces) => pieces
+          | None =>
             let hole = Piece.mk_grout(Convex);
             i == last
               ? [hole]

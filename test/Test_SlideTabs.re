@@ -1074,7 +1074,20 @@ let damaged_record = () =>
     Work.save(blank);
     let moved = Work.act(Move(End), blank);
     Work.save(moved);
-    HazelDB.kv_journal(() => Work.save(moved));
+    let suggested = Work.act(Buffer(Set(LLM("42"))), moved);
+    let (editor, _) = DeckHistory.code(suggested);
+    Alcotest.(
+      check(
+        bool,
+        "pending suggestion",
+        true,
+        Selection.non_empty_parsed_buffer(
+          editor.editor.editor.state.zipper.selection,
+        ),
+      )
+    );
+    Work.save(suggested);
+    HazelDB.kv_journal(() => Work.save(suggested));
     DB.drain();
     Alcotest.(
       check(
@@ -1352,6 +1365,85 @@ let simultaneous_derivations = () =>
 let tests = (
   "SlideTabs",
   [
+    Alcotest.test_case(
+      "a bad selection still opens the first slide", `Quick, () =>
+      DB.run(() => {
+        let slide = Work.make(3, 2);
+        Work.save(slide);
+        DB.drain();
+        DB.js(
+          "disk.set('scratch:_meta',disk.get('scratch:_meta').replace('selected 0','selected 99'))",
+        );
+        DB.crash();
+        DB.drain();
+        let deck =
+          SlideStore.load_all(
+            Scratch,
+            ~settings=DeckHistory.settings,
+            ~default_names=[],
+            ~default_current=0,
+          );
+        same_slide("first slide", slide, SlideDeck.current(deck));
+      })
+    ),
+    Alcotest.test_case(
+      "an unreadable list must not collect the deck", `Quick, () =>
+      DB.run(() => {
+        let slide = Work.make(3, 2);
+        Work.save(slide);
+        DB.drain();
+        DB.js(
+          "globalThis.savedList=disk.get('scratch:_meta'); disk.set('scratch:_meta','bad')",
+        );
+        DB.crash();
+        DB.drain();
+        DB.js(
+          "disk.set('scratch:_meta',savedList); delete globalThis.savedList",
+        );
+        DB.crash();
+        DB.drain();
+        same_slide(
+          "the restored list still opens its program",
+          slide,
+          Work.load(),
+        );
+      })
+    ),
+    Alcotest.test_case(
+      "changing a probe after text recovery is an edit", `Quick, () =>
+      DB.run(() => {
+        Work.save(
+          make_slide(
+            ~settings=DeckHistory.settings,
+            Work.name,
+            Program({
+              source: "^^probe(1)",
+              stepper: false,
+              reply: None,
+            }),
+          ),
+        );
+        DB.drain();
+        DB.js(
+          "for (const [k,v] of disk) if(k.startsWith('item:')) disk.set(k,'bad'+v.slice(v.indexOf('\\n')))",
+        );
+        DB.crash();
+        DB.drain();
+        let (editor, agent) = DeckHistory.code(Work.load());
+        let z = editor.editor.editor.state.zipper;
+        Alcotest.(
+          check(int, "recovered probe", 1, List.length(z.refractors.manuals))
+        );
+        let z = Zipper.update_manuals(_ => [], z);
+        let editor = CellEditor.Model.mk(Editor.Model.mk(z, ~root=Exp));
+        let edited = Slide.mk_code(~name=Work.name, ~editor, ~agent, ());
+        Work.save(edited);
+        DB.drain();
+        another_tab(() =>
+          same_slide("probe removal persisted", edited, Work.load())
+        );
+      })
+    ),
     Alcotest.test_case(
       "restore an item collected by another tab",
       `Quick,

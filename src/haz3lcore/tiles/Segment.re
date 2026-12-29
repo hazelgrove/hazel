@@ -2598,39 +2598,19 @@ module IDs = {
 
 let to_string = Base.segment_to_string;
 
-/* only with its `in`: an unfinished `let x =` runs on into what follows. And
-   only an `in` that something follows: the word by itself is an operand */
-let is_in_tile = (p: Piece.t): bool =>
-  switch (p) {
-  | Tile(t) =>
-    Tile.ends_with_in(t)
-    && List.mem(t.shards, List.length(Tile.label(t)) - 1, ~equal=Int.equal)
-    && (
-      switch (Tile.shapes(t)) {
-      | (_, Concave(_)) => true
-      | (_, Convex) => false
-      }
-    )
-  | Grout(_)
-  | Secondary(_)
-  | Projector(_) => false
-  };
-/* ItemPersist saves these slices separately. Each top-level `…in` tile
-   or semicolon ends a slice. Keep any trailing expression as one more. */
-let top_items = (seg: t): list(t) => {
-  let arr = Array.of_list(seg);
-  let len = Array.length(arr);
-  let slice = (a, b) => Array.to_list(Array.sub(arr, ~pos=a, ~len=b - a));
-  let rec walk = (i, start, acc) =>
-    if (i >= len) {
-      start < len ? List.rev([slice(start, len), ...acc]) : List.rev(acc);
-    } else if (is_in_tile(arr[i]) || Piece.is_semi(arr[i])) {
-      walk(i + 1, i + 1, [slice(start, i + 1), ...acc]);
-    } else {
-      walk(i + 1, start, acc);
-    };
-  walk(0, 0, []);
-};
+/* Only a complete form can end an item. A detached `in` can be
+   a shard or an operand. Keep nested definitions inside their tile. */
+let top_items = (seg: t): list(t) =>
+  List.group(seg, ~break=(p, _) =>
+    switch (p) {
+    | Tile(t) =>
+      Tile.is_complete(t)
+      && (Tile.is_semi(t) || Tile.arity(t) > 1 && Tile.ends_with_in(t))
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    }
+  );
 
 /* Secondary collection for outer secondary model.
    Collects (before, after) secondary runs for each term based on skeleton structure. */

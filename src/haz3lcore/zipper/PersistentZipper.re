@@ -9,7 +9,9 @@ type t = {
 /* Lossless: holes print as markers, `¿` for an operand hole and `⧖` for
    an operator hole (MarkerParse turns them back into Grout on read), so
    crash-recovery text and share links keep hole positions. */
-let to_string = z => MarkerParse.to_text(z);
+/* A suggestion is saved in the zipper. It must not become part of the
+   program on recovery from text, nor interfere with printing probes. */
+let to_string = z => MarkerParse.to_text(Zipper.clear_buffer(z));
 
 /* Stored text = printed content + one final newline; readers strip
    exactly that one (strip_final_newline in from_backup_text). Matches
@@ -44,11 +46,16 @@ let multi_positions = (z: Zipper.t) => {
   };
 };
 
+let same_user_probes = (a: Zipper.t, b: Zipper.t) =>
+  Refractors.RefractorList.equal(a.refractors.manuals, b.refractors.manuals)
+  && Poly.equal(multi_positions(a), multi_positions(b));
+
 /* The printed triggers omit display state. Collect the models of manual
    probes and syntax projectors in print order, including those inside other
    projectors. The ids of the probed terms are left out: a text-backed
    original mints fresh ones on every load. */
 let text_and_models = (z: Zipper.t) => {
+  let z = Zipper.clear_buffer(z);
   let models = ref([]);
   let record = model => models := [model, ...models^];
   let projector_to_segment = (p: Base.projector) => {

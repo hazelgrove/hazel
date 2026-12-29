@@ -115,7 +115,9 @@ let write = (~guard=?, ~dependencies=?, key, encode, value) =>
 let load_meta = mode =>
   Option.map(read_index(mode), ~f=m =>
     {
-      current: m.selected,
+      /* Recover a readable deck even if the selected position is stale. */
+      current:
+        m.selected >= 0 && m.selected < List.length(m.slots) ? m.selected : 0,
       names: List.map(m.slots, ~f=snd),
     }
   );
@@ -192,11 +194,17 @@ let leftovers = (~get, keys) => {
     );
   let keep = ids => List.iter(ids, ~f=Hash_set.remove(unused));
   if (!Hash_set.is_empty(unused)) {
+    /* An unreadable list can hide every program in this mode. An
+       empty list, on the other hand, can follow crossed deletions. */
     List.iter([Scratch, Documentation], ~f=mode =>
-      Option.iter(read_index(~get, mode), ~f=meta =>
-        List.iter(meta.slots, ~f=((id, _)) =>
-          keep(item_keys(~get, ~unreadable, program_key(mode, id)))
-        )
+      Option.iter(get(meta_key(mode)), ~f=raw =>
+        switch (parse_index(raw)) {
+        | None => unreadable()
+        | Some(meta) =>
+          List.iter(meta.slots, ~f=((id, _)) =>
+            keep(item_keys(~get, ~unreadable, program_key(mode, id)))
+          )
+        }
       )
     );
     List.iter(keys, ~f=key =>
@@ -266,9 +274,13 @@ let save_items = (mode, name, ~root, ~result, z) => {
   let unchanged = (((_, _, old) as s, saved)) =>
     stamp_equal(s, stamp)
     /* A recovery is a preview until the program changes. Do not
-       replace the remaining definitions on an autosave or a move. */
+       replace intact pieces on an autosave, a move or a suggestion. */
     || Option.is_none(saved)
-    && Poly.equal(Zipper.zip(old), Zipper.zip(z));
+    && Poly.equal(
+         Zipper.zip(Zipper.clear_buffer(old)),
+         Zipper.zip(Zipper.clear_buffer(z)),
+       )
+    && PersistentZipper.same_user_probes(old, z);
   if (!Option.exists(last, ~f=unchanged)) {
     let prev = Option.bind(last, ~f=snd);
     if (Option.is_none(prev)) {

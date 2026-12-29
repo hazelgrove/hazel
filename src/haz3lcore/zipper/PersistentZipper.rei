@@ -4,6 +4,8 @@ type t = {
   backup_text: string,
 };
 let to_string: Zipper.t => string;
+/* Compare probes on the same pieces, ignoring automatic anchors. */
+let same_user_probes: (Zipper.t, Zipper.t) => bool;
 let persist: Zipper.t => t;
 /* `None` if text, manual and multi probes, and projector models still match `original`. */
 let persist_changed: (~original: Zipper.t, Zipper.t) => option(t);
