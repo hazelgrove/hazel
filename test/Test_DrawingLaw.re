@@ -231,7 +231,17 @@ let shifted = () => {
   Alcotest.(
     check(bool, "line shared", true, phys_equal(get(old), get(now)))
   );
-  let id = Piece.id(List.hd_exn(row));
+  /* A second view with the same first piece can stop early, or
+     continue with completely different text after this newline. */
+  let first = List.hd_exn(row);
+  require(
+    "no match for a fragment",
+    Option.is_none(Measured.line_at([first], now)),
+  );
+  let suffix = Test_Memo.parse_segment("2");
+  let (_, rest) = Measured.line_at(row @ suffix, now) |> Option.value_exn;
+  require("the caller's suffix", phys_equal(suffix, rest));
+  let id = Piece.id(first);
   let shards = map => Measured.shards(id, map) |> Option.value_exn;
   let original = shards(old);
   require(
