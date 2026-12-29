@@ -1502,7 +1502,7 @@ let vars_in = (ty: Typ.t): list((Id.t, TyVar.t, option(binder))) => {
     around := outside;
     ty;
   };
-  let _ =
+  let rec visit = (ty: Typ.t) =>
     Typ.map_term(
       ~f_typ=
         (continue, t) =>
@@ -1510,6 +1510,10 @@ let vars_in = (ty: Typ.t): list((Id.t, TyVar.t, option(binder))) => {
           | Var(x) =>
             note(Typ.rep_id(t), x);
             t;
+          /* The generic map turns a tag into a Var for id changes.
+             In a sum only the payloads and unfinished entries can
+             contain type variables. */
+          | Sum(_) => TypWalk.map_parts(visit, t)
           | Poly(tp, _) => under(tp, _ => Quantifier, () => continue(t))
           | Rec(tp, _)
           | TypAbs(tp, _) =>
@@ -1533,6 +1537,7 @@ let vars_in = (ty: Typ.t): list((Id.t, TyVar.t, option(binder))) => {
         },
       ty,
     );
+  ignore(visit(ty));
   found^;
 };
 
@@ -2029,6 +2034,22 @@ let tests = (
       List.for_all([p.implicit, p.explicit], ~f=shows_its_variables)
     ),
     [
+      test_case(
+        "a sum shows its payload variables, even when one has its tag's name",
+        `Quick,
+        () => {
+          let ty =
+            parse_typ("poly T -> (+ T(T) + Empty + Other(+ Nested(T)))");
+          let written =
+            uses_in(ctx, [ty]) |> List.map(~f=u => u.shown.written);
+          check(
+            list(string),
+            "one binder and both uses",
+            ["T", "T", "T"],
+            written,
+          );
+        },
+      ),
       /* The one case of the quick run seldom has a tag. */
       test_case(
         "the same of programs in which variables need tags or places",
