@@ -812,7 +812,14 @@ and gen_stuck = (t: ty, st): string => {
     };
   let partial =
     switch (t) {
-    | Int => pick(["(1 / 0)", "(2 ** (-1))", {|int_of_string("a")|}], st)
+    /* A missing livelit model is a hole. Only the stuck stream
+       draws the name on its own. */
+    | Int =>
+      pick(
+        ["(1 / 0)", "(2 ** (-1))", {|int_of_string("a")|}, "(^slider)"],
+        st,
+      )
+    | String => pick(["(^emotion)", "(^js)"], st)
     | Bool => "(forall x -> true)"
     /* For other types use the failing cast or the parameter hole above. */
     | _ => miscast
