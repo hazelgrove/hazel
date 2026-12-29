@@ -960,12 +960,16 @@ let read_finished =
     ...place,
     local: Segment.next_sort(place.local, t),
   };
-  /* How often each delimiter is in `waiting`, which can be as long as the text */
-  let awaited = Hashtbl.create((module String));
-  let count = (change, missing: list(Tile.t)) =>
+  /* Each waiting shard contributes one binding. Removing the top
+     binding exposes any other form waiting for the same token. */
+  let awaited = Stdlib.Hashtbl.create(16);
+  let opening = shard => {
+    let missing = Tile.right_missing_shards(shard);
     List.iter(missing, ~f=t =>
-      change(awaited, Tile.token(t, Tile.l_shard(t)))
+      Stdlib.Hashtbl.add(awaited, Tile.token(t, Tile.l_shard(t)), ())
     );
+    missing;
+  };
   /* `member` is the definition waiting for a possible `in` at this level.
      Save it with the surrounding form while reading a child. When it turns
      into an expression, change its earlier shards on the final reversal:
@@ -1105,20 +1109,17 @@ let read_finished =
           : (place, member);
       let taken =
         switch (waiting, member) {
-        | (
-            [([first, ..._] as missing, outside, outer_member), ...around],
-            _,
-          )
+        | ([([first, ...more], outside, outer_member), ...around], _)
             when is_it(first) =>
-          count(Hashtbl.decr(~remove_if_zero=true), missing);
-          Some((first, outside, around, outer_member));
+          Stdlib.Hashtbl.remove(awaited, token);
+          Some((first, outside, around, outer_member, more));
         | (_, Some(definition)) when String.equal(token, "in") =>
           Hash_set.add(expressions, definition.id);
-          Some((Segment.member_in(definition), place, waiting, None));
+          Some((Segment.member_in(definition), place, waiting, None, []));
         /* Typed, it goes to that form, and leaves out what is waiting before. */
         | (_, Some(_) | None)
             when
-              Hashtbl.mem(awaited, token)
+              Stdlib.Hashtbl.mem(awaited, token)
               && Form.Expansion.is_taken(~is_next=false, token) =>
           None
         | (_, Some(_) | None) =>
@@ -1154,12 +1155,12 @@ let read_finished =
                 children: [],
               };
             };
-          Some((t, place, waiting, member));
+          Some((t, place, waiting, member, []));
         };
       /* Not a function that calls `go`: that would take a frame for each token. */
       switch (taken) {
       | None => None
-      | Some((shard, place, around, member)) =>
+      | Some((shard, place, around, member, more)) =>
         let acc = [Piece.Tile(shard), ...acc];
         if (Tile.has_end(Right, shard)) {
           let member =
@@ -1172,8 +1173,9 @@ let read_finished =
             };
           go(around, after(place, shard), member, acc, tl);
         } else {
-          let missing = Tile.right_missing_shards(shard);
-          count(Hashtbl.incr, missing);
+          /* Taking the '=' of 'let' leaves exactly the 'in' we
+             already put on the stack. Only a new opener adds shards. */
+          let missing = List.is_empty(more) ? opening(shard) : more;
           go(
             [(missing, place, member), ...around],
             Segment.place_inside(
