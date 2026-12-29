@@ -89,5 +89,17 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "the variables in a malformed name are free in the theorem", `Quick, () =>
+      List.iter(
+        [
+          ("theorem (t : (fun y -> x, 1)) = true in 0", ["x"]),
+          ("fun x -> theorem (t : (fun y -> x, 1)) = true in 0", []),
+          ("theorem t = t in t", ["t"]),
+        ],
+        ~f=((source, free)) =>
+        check(list(string), source, free, Exp.free_vars(parse_exp(source)))
+      )
+    ),
   ],
 );

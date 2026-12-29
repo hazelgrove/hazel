@@ -974,7 +974,6 @@ let free_vars = (e: t): list(Var.t) => {
       go_pat(bound, p);
       go(bound, def);
       under(Pat.bound_vars(p) @ bound, [body]);
-    | Theorem(_, stmt, body) => under(bound, [stmt, body])
     | Forall(p, body) =>
       go_pat(bound, p);
       under(Pat.bound_vars(p) @ bound, [body]);
@@ -1024,7 +1023,8 @@ let free_vars = (e: t): list(Var.t) => {
     | TupleExtension(_)
     | Asc(_)
     | Module(_)
-    | ModuleExp(_) => ignore(cont(e))
+    | ModuleExp(_)
+    | Theorem(_) => ignore(cont(e))
     };
     e;
   }
