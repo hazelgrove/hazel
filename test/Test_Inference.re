@@ -1568,7 +1568,11 @@ let disagreement = rs => {
       );
     };
   let (a, b) = Gen.bool(rs) ? (a, b) : (b, a);
-  pair ++ prefix ++ "pair(" ++ a ++ "," ++ b ++ ")";
+  let use = "pair(" ++ a ++ "," ++ b ++ ")";
+  let recursive =
+    "let run : (a -> b) -> (a -> b) = fun f -> f in run(fun x -> let f = fun z -> if true then "
+    ++ use ++ " else f(x) in f(x))";
+  pair ++ prefix ++ Gen.oneof_list([use, use ++ " : (x=?)", "-" ++ use, recursive], rs);
 };
 
 /* A definition that has no use of its own, or stands where nothing is walked

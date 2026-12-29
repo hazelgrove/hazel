@@ -31,6 +31,9 @@ type place =
 let definition: (t, Exp.t) => place;
 let scope: (t, Exp.t) => place;
 
+/* Discard the facts of a preliminary check when it is repeated. */
+let checkpoint: place => (unit => unit);
+
 /* What a walk over an expression is given, but for the infos so far. */
 type given = {
   term: Exp.t,

@@ -1483,11 +1483,13 @@ and uexp_to_info_map_core =
     /* `let x : a -> a = …` quantifies the annotation over `a`, and
        `let f = fun (x : a) -> …` the definition. */
     let (p, own_tvars) = ImplicitQuantification.quantify_pat(~ctx, ~def, p);
+    let place = Inference.definition(definition, uexp);
+    let before_def = Inference.checkpoint(place);
     let go_def =
       go(
         ~own_tvars,
         ~scope=ImplicitQuantification.(annotate(ctx, written_type(p), def)),
-        ~place=Inference.definition(definition, uexp),
+        ~place,
       );
     let binder_info = binder_info(~ctx, ~ancestors);
     /* Some(n) when the definition is function-shaped: n functions for
@@ -1779,7 +1781,9 @@ and uexp_to_info_map_core =
         let (def, def_elab, m) =
           switch (probed) {
           | Some(reused) => reused
-          | None => go_def(~ctx, ~ana=def_ana, def, m)
+          | None =>
+            before_def();
+            go_def(~ctx, ~ana=def_ana, def, m)
           };
         (def, def_elab, def.elab_syn_ty, m);
       } else {
@@ -1795,6 +1799,7 @@ and uexp_to_info_map_core =
              ana_ty_fn would pick def_ana, and pass 3 would repeat it. */
           (def, def_elab, def_base.elab_syn_ty, m)
         | None =>
+          before_def();
           let (def_base2, _, _) =
             go_def(~ctx=def_ctx, ~ana=def_ana, ~only_type=true, def, m);
           let ana_ty_fn = ((ty_fn1, ty_fn2), ty_p) => {
@@ -1836,6 +1841,7 @@ and uexp_to_info_map_core =
                 def_ana,
               )
             };
+          before_def();
           let (def, def_elab, m) = go_def(~ctx=def_ctx, ~ana, def, m);
           (def, def_elab, def_base.elab_syn_ty, m);
         };
@@ -2611,8 +2617,12 @@ and uexp_to_info_map_core =
             )
           | Some(Bool | String)
           | None =>
+            let before = Inference.checkpoint(Within(definition));
             let (e_info, e_elab, _) =
               go(~ana=syn, ~only_type=true, e, Map.empty);
+            if (!only_type) {
+              before();
+            };
             (
               Operators.replace_un_op_cls(
                 op,
@@ -5462,7 +5472,9 @@ and uexp_to_info_map_core =
 
     /* Only the types of this pass are read: the expression's, and those of its
        branches. */
+    let before = Inference.checkpoint(Within(definition));
     let (e, _, m_types) = go(~ana=syn, ~only_type=true, uexp, Map.empty);
+    before();
 
     let head = MatchedTyp.head(ctx, e.elab_syn_ty);
     switch (Typ.tuple_type(head)) {

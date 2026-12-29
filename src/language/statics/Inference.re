@@ -103,6 +103,25 @@ let definition = (t, e) => Alone(around(t, e));
 let scope = (t, e) =>
   Id.equal(t.root, Exp.rep_id(e)) ? Alone(t.around) : Within(t);
 
+/* Reset the contributions of a check that will be repeated with
+   another expectation. The lists are persistent. Keep the answers
+   and both caches shared across the checks. */
+let checkpoint = place =>
+  switch (place) {
+  | Alone(None) => (() => ())
+  | Within(t)
+  | Alone(Some(t)) =>
+    let { uses, facts, joined, disagreed, _ } = t;
+    (
+      () => {
+        t.uses = uses;
+        t.facts = facts;
+        t.joined = joined;
+        t.disagreed = disagreed;
+      }
+    );
+  };
+
 let rec is_looking = (t: t): bool =>
   !List.is_empty(t.uses) || Option.exists(t.around, ~f=is_looking);
 
