@@ -1085,12 +1085,14 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
                       credit,
                     )) {
                 remaining := 0;
-                /* A list prefix, like a cut token, can spend unused room.
+                /* A sequence prefix, like a cut token, can spend unused room.
                    Credit the columns it took in this very context. */
                 let retry =
                   switch (slot.shown) {
                   /* Leave an opened field to its own pending retries. */
-                  | Exp({ term: ListLit(_), _ }) =>
+                  | Exp({ term: ListLit(_) | Tuple(_) | Module(_), _ })
+                  | Pat({ term: ListLit(_) | Tuple(_), _ })
+                  | Typ({ term: Prod(_) | TypTuple(_) | Sum(_) | Sig(_), _ }) =>
                     phys_equal(pending, cut_short^)
                   | x => Option.is_some(token(x))
                   };
