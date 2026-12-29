@@ -81,9 +81,9 @@ let ends_a_type: (~in_exp: bool, Tile.t) => bool;
 let in_item: Sort.t => Sort.t;
 let next_sort: (Sort.t, Tile.t) => Sort.t;
 
-/* Whether a complete form is cut if it comes to stand at the place, because
-   one that ends earlier opens there: `let x == y = 1 in x` in a module */
-let is_cut_at: (Form.Expansion.place, Tile.t) => bool;
+/* Would the last delimiter come from an earlier operator? For an open
+   form, `following` is the rest of the slot. */
+let is_cut_at: (~following: t=?, Form.Expansion.place, Tile.t) => bool;
 let sort_after: (~skip_labels: bool, Sort.t, t) => Sort.t;
 /* Returns its input unchanged (physically) if no shard changed. */
 let rescan: t => t;

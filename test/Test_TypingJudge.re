@@ -1683,6 +1683,81 @@ let brace_after_definition =
     )
   );
 
+/* A split can put a module in a type or a type in a module. Even when
+   the safer placement leaves an operator hole, check both what runs
+   and what the saved text says. */
+let forms_inside_brackets =
+  Alcotest.test_case(
+    "an offered delimiter keeps the forms inside brackets",
+    `Quick,
+    () => {
+      let check = (z, expected) => {
+        let words = text =>
+          List.filter(words_of(text), ~f=w => !String.equal(w, " "));
+        let accepted = accept_all(z);
+        Alcotest.(check(list(string)))(
+          text_in(z),
+          words(expected),
+          words(text_in(accepted)),
+        );
+        let same = (what, term) =>
+          Alcotest.(check(bool))(
+            text_in(z) ++ " " ++ what,
+            true,
+            Test_MenhirCorpus.equal_terms(running(z), term),
+          );
+        same("accepted", running(accepted));
+        same("read back", term_of(Order.read_whole(saved_text(accepted))));
+        same("Tab", running(accept_by_tab(z)));
+      };
+      List.iter(
+        [Order.Typed, Pasted],
+        ~f=entry => {
+          let enter = text => Order.enter(entry, Zipper.init(), text);
+          check(enter("type{let"), "type {let = } = in");
+          check(enter("type{module M"), "type {module M = } = in");
+          check(
+            Order.move_to(7, enter("type t [{let x == b}]in 1")),
+            "type t [{let x = = b}] = in 1",
+          );
+          check(
+            Order.move_to(7, enter("type t [{let x = = b}]in 1")),
+            "type t = [{let x = = b}] in 1",
+          );
+          check(
+            enter("module:a{let x == b = 1}"),
+            "module : a {let x == b = 1} = in",
+          );
+          check(
+            enter("module:a{let x == b = 1 in b}"),
+            "module : a {let x == b = 1} = in {b}",
+          );
+          check(
+            Order.move_to(8, enter("module:a{let==}in")),
+            "module : a { let == } = in",
+          );
+          check(
+            Order.move_to(8, enter("module:a{let===b}")),
+            "module : a = {let = === b} in",
+          );
+          check(
+            Order.move_to(8, enter("module:a{let x = a in b}in 1")),
+            "module : a {let x = a} = in {b} in 1",
+          );
+          check(
+            enter("module:a{let (x == b) = 1}"),
+            "module : a = {let (x == b) = 1} in",
+          );
+        },
+      );
+      let z = Order.enter(Typed, Zipper.init(), "type,t{let x : Int}in");
+      check(
+        Order.perform(Order.move_to(6, z), Paste(" ")),
+        "type , t {let x : Int = } = in",
+      );
+    },
+  );
+
 /* The closing bracket offered after the arrow belongs to the type
    application. It cannot extend the arrow of the recursive type. */
 let tab_after_arrow =
@@ -1932,6 +2007,7 @@ let tests = [
       member_offered,
       offer_around_middle,
       brace_after_definition,
+      forms_inside_brackets,
     ],
   ),
 ];
