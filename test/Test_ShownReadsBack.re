@@ -11,11 +11,9 @@
    Both hold for the program after elaboration, after any number of steps, and
    for its result; for programs with type errors too.
 
-   What no reader can know from a text, and so is not compared, stands at
-   ReadBack.reads_back and what it calls. What is left out: programs over 1,500
-   nodes or 20,000 steps of evaluation, types that are cut with `…`, which
-   hides_only_what_is_switched_off does not cut, and, in reads_back after some
-   steps, programs with a module (see [laws]). */
+   ReadBack.reads_back describes what a reader can recover from a text.
+   We leave out programs over 1,500 nodes or 20,000 steps of evaluation
+   and types cut with `…`. The display switch law uses uncut types. */
 
 open Alcotest;
 open Haz3lcore;
@@ -272,15 +270,10 @@ let show_display = (d: display) =>
 
 /* THE LAWS */
 
-/* Without [modules], programs that have one are left out, and counted. */
-let shown_law = (~quick, ~count, ~modules=true, name, moment, ~aims, holds) => {
+let shown_law = (~quick, ~count, name, moment, ~aims, holds) => {
   let with_error = QuickAndSlow.aim("with a type error");
-  let compared =
-    QuickAndSlow.aim(
-      ~minimum=modules ? count * 9 / 10 : count * 6 / 10,
-      "compared",
-    );
-  let left_out = QuickAndSlow.aim("left out: a module in the program");
+  let compared = QuickAndSlow.aim(~minimum=count * 9 / 10, "compared");
+  let modules = QuickAndSlow.aim(~minimum=1, "with a module");
   let cases = (~quick) =>
     QCheck.make(
       ~print=
@@ -303,23 +296,19 @@ let shown_law = (~quick, ~count, ~modules=true, name, moment, ~aims, holds) => {
     ~quick,
     ~count,
     ~slow_cases=cases(~quick=false),
-    ~aims=
-      modules
-        ? [compared, with_error, ...aims]
-        : [compared, left_out, with_error, ...aims],
+    ~aims=[compared, modules, with_error, ...aims],
     name,
     cases(~quick=true),
     ((src, display, moment)) => {
       let written = AtOnce.exp(src);
-      if (!modules && Programs.has_module(written)) {
-        QuickAndSlow.reach(left_out);
-        QCheck.assume_fail();
-      };
       let (info, elab) = StandaloneProgram.statics_and_elab(written);
       switch (at(moment, (info, elab))) {
       | Some(program) when !is_large(program) =>
         let well_typed = List.is_empty(Test_Statics_Prelude.errors(info));
         QuickAndSlow.reach(compared);
+        if (Programs.has_module(written)) {
+          QuickAndSlow.reach(modules);
+        };
         if (!well_typed) {
           QuickAndSlow.reach(with_error);
         };
@@ -331,12 +320,8 @@ let shown_law = (~quick, ~count, ~modules=true, name, moment, ~aims, holds) => {
   );
 };
 
-let reads_back_law = (~quick, ~count, ~modules=true, name, moment) => {
-  let by_all =
-    QuickAndSlow.aim(
-      ~minimum=modules ? count * 3 / 4 : count / 2,
-      "read by all three",
-    );
+let reads_back_law = (~quick, ~count, name, moment) => {
+  let by_all = QuickAndSlow.aim(~minimum=count * 3 / 4, "read by all three");
   let regrouped =
     QuickAndSlow.aim(
       ~maximum=count / 20,
@@ -352,7 +337,6 @@ let reads_back_law = (~quick, ~count, ~modules=true, name, moment) => {
   shown_law(
     ~quick,
     ~count,
-    ~modules,
     name,
     moment,
     ~aims=[by_all, regrouped, types, units],
@@ -385,13 +369,9 @@ let laws =
     "a displayed elaboration reads back",
     QCheck.Gen.return(Elaborated),
   )
-  /* Evaluation can rename a module, which then prints as a `let`. #3705
-     replaces the present modules, and there synthesized modules print with
-     their keyword. Until then this law leaves out programs with a module. */
   @ reads_back_law(
       ~quick=4,
       ~count=100,
-      ~modules=false,
       "a displayed step reads back",
       QCheck.Gen.(map(n => Stepped(n), int_range(1, 30))),
     )
@@ -450,7 +430,9 @@ let module_elaboration = (~show_ascriptions=true, name, src) =>
         0,
         List.length(Test_Statics_Prelude.errors(info)),
       );
-      ignore(reads_back(shown_with(~casts=show_ascriptions, ()), elab));
+      let display = shown_with(~casts=show_ascriptions, ());
+      ignore(hides_only_what_is_switched_off(display, elab));
+      ignore(reads_back(display, elab));
     },
   );
 
@@ -482,6 +464,29 @@ let examples = [
       },
     )
   ),
+  test_case(
+    "An expression item stays an expression after elaboration",
+    `Quick,
+    () => {
+      let display = shown_with(~casts=true, ());
+      List.iter(
+        ["{$_$}", "{_}", "{module ? = undefined; $_$; let x = ?}"], ~f=src =>
+        ignore(reads_back(~well_typed=false, display, elaborated(src)))
+      );
+      check(
+        string,
+        "hole in an expression",
+        "{(?)}",
+        shown_text(display, elaborated("{_}")),
+      );
+      check(
+        string,
+        "hole for a member",
+        "{?}",
+        shown_text(display, elaborated("{?}")),
+      );
+    },
+  ),
   module_elaboration("a whole signature item hole", "{}:{?}"),
   module_elaboration(
     "a signature hole beside a member",
@@ -497,7 +502,9 @@ let examples = [
     () => {
       let src = "{ let x = 1; module Y = { module z = x; type T = Int }; let y = Y.z }";
       let display = shown_with(~casts=true, ());
-      ignore(reads_back(display, after_steps(1, elaborated(src))));
+      List.iter([src, "module M={let x=1} in M.x"], ~f=src =>
+        ignore(reads_back(display, after_steps(1, elaborated(src))))
+      );
       ignore(reads_back(display, result_of(src)));
     },
   ),
@@ -517,6 +524,21 @@ let examples = [
   module_elaboration(
     "A constructor applied at a named type",
     "let x : Option(Option(Int)) = Some(Some(1)) in x",
+  ),
+  test_case(
+    "A constructor as an argument with a named result",
+    `Quick,
+    () => {
+      let e = elaborated("option_bind(None, Some)");
+      List.iter(
+        [true, false],
+        ~f=quantifiers => {
+          let display = shown_with(~casts=true, ~quantifiers, ());
+          ignore(hides_only_what_is_switched_off(display, e));
+          ignore(reads_back(display, e));
+        },
+      );
+    },
   ),
   module_elaboration(
     "A module with only a type",
@@ -608,6 +630,19 @@ let examples = [
         AtOnce.exp("(typfun t -> 1)@<{ let a : Int }>"),
       ),
     )
+  ),
+  test_case(
+    "A recursive member hides its own fixpoint",
+    `Quick,
+    () => {
+      let e =
+        elaborated("{let f = fun n:Int -> if n < 1 then 0 else f(n - 1)}");
+      List.iter([false, true], ~f=fixpoints =>
+        ignore(
+          hides_only_what_is_switched_off(shown_with(~fixpoints, ()), e),
+        )
+      );
+    },
   ),
   /* A step puts the definition into the body, and its binder there differs
      from the fixpoint's in what no print shows. */

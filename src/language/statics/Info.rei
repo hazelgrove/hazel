@@ -204,7 +204,6 @@ let is_typable_term: option(t) => bool;
 let exp_co_ctx: exp => CoCtx.t;
 let exp_probe_targets: exp => SubexpProbeTargets.t;
 let pat_probe_targets: pat => SubexpProbeTargets.t;
-let pat_ctx: pat => Ctx.t;
 let pat_constraint: pat => Coverage.Constraint.t;
 let is_syntax_error: t => bool;
 let is_label: t => bool;
