@@ -1060,13 +1060,16 @@ let proof_argument = d => {
     );
   };
   let at = t => "F(" ++ t ++ ")";
-  let client = (~via=false, inner, target) =>
+  let client = (~via=false, ~reverse=false, inner, target) => {
+    let source = at(ground(d));
+    let (src, dst) = reverse ? (target, source) : (source, target);
     fmt(
       "type F(a)=%s in fun (m:%s) -> (m:%s)",
       signature(~via, inner, "a"),
-      at(ground(d)),
-      target,
+      src,
+      dst,
     );
+  };
   let other = at(opposite(d));
   /* The same free occurrence is unobservable below a constant
      type function. Counting spellings instead of uses is too strict. */
@@ -1079,8 +1082,10 @@ let proof_argument = d => {
   marked(through("t"), "K returns the argument to the proposition", text =>
     word(text, "F") || word(text, "P")
   );
-  let source = client("", signature("", ground(d)));
-  ignore(read_result(source));
+  /* Either operand can be the one-step unfolding. */
+  let unfolded = signature("", ground(d));
+  ignore(read_result(client("", unfolded)));
+  ignore(clean(client(~reverse=true, "", unfolded)));
   ignore(clean(client("type a=Bool in ", other)));
 };
 
