@@ -1929,10 +1929,16 @@ module Abstract = {
     ignore(reject(both ++ "A.read(B.x)"));
     let escaped = "let z=(" ++ pre ++ "A.x) in z";
     ignore(reject(escaped));
-    /* Returning the owner as well must provide a usable path. */
-    public_result(
-      "module Q=(" ++ pre ++ "{module B=A;let v=A.x}) in Q.B.read(Q.v)",
-      "0",
+    /* These exports read only A. A usable path to its hidden type
+       must survive in both orders, without moving either evaluation. */
+    let owner = "module B=" ++ wrap(e.d, ~declared=false, "A");
+    let field = "let v=A.x";
+    let see = path(e.d, "Q.B") ++ ".read(Q.v)";
+    List.iter([(owner, field), (field, owner)], ~f=((first, last)) =>
+      public_result(
+        fmt("module Q=(%s{%s; %s}) in %s", pre, first, last, see),
+        "0",
+      )
     );
   };
 
@@ -2314,7 +2320,11 @@ module Abstract = {
       saved,
     ),
     law(
-      ~aims=[representation, ("new view", e => e.d.other_first)],
+      ~aims=[
+        representation,
+        ("new view", e => e.d.other_first),
+        ("nested owners", e => !List.is_empty(e.d.inside)),
+      ],
       "each seal is fresh and its owner must leave with it",
       fresh,
     ),
