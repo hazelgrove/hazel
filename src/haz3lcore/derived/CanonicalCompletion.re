@@ -1971,6 +1971,27 @@ let verify_holes =
      );
 };
 
+/* A written in makes an expression. A theorem has no item form.
+   A signature's let or module cannot take a written equals sign. */
+let declaration = (sort, t: Tile.t) =>
+  if (Tile.is_definition_form(t)
+      && Tile.has_end(Left, t)
+      && !Tile.has_end(Right, t)) {
+    switch (Form.Expansion.try_get(sort, Tile.token(t, 0))) {
+    | Some((label, _)) when Tile.r_shard(t) < List.length(label) =>
+      let (form, sort) = Form.classify_label(sort, label);
+      Some({
+        ...t,
+        form,
+        sort,
+      });
+    | Some(_)
+    | None => None
+    };
+  } else {
+    None;
+  };
+
 /* After a missing semicolon, typing can have opened a declaration as
    an expression awaiting `in`. Its scope can even extend over later
    semicolons. Give the opener the same form it would have at the start
@@ -1984,27 +2005,9 @@ let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t =>
       | Secondary(_) => ((at_item, changed), p)
       | Grout(g) => ((Poly.equal(g.shape, Concave), changed), p)
       | Tile(t) when Tile.is_semi(t) => ((true, changed), p)
-      | Tile(t)
-          when
-            at_item
-            && Option.for_all(only_tile, ~f=Id.equal(t.id))
-            && Tile.is_definition_form(t)
-            && Tile.has_end(Left, t)
-            && !Tile.has_end(Right, t) =>
-        /* A theorem has no item form. A signature's let or module has
-           only one token, so it cannot take an already typed equals sign. */
-        switch (Form.Expansion.try_get(sort, Tile.token(t, 0))) {
-        | Some((label, _)) when Tile.r_shard(t) < List.length(label) =>
-          let (form, sort) = Form.classify_label(sort, label);
-          (
-            (false, true),
-            Piece.Tile({
-              ...t,
-              form,
-              sort,
-            }),
-          );
-        | Some(_)
+      | Tile(t) when at_item && Option.for_all(only_tile, ~f=Id.equal(t.id)) =>
+        switch (declaration(sort, t)) {
+        | Some(t) => ((false, true), Piece.Tile(t))
         | None => ((false, changed), p)
         }
       | Tile(_)
@@ -2026,10 +2029,10 @@ let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t =>
 /* After a missing semicolon, a type or pattern can have taken the
    following item as its own (even the word module as a type name).
    Remold each run at its own sort before completion regrouts it. */
-let item_lines = (~only_tile, sort, seg: Segment.t) => {
+let item_lines = (~only_tile, ~after_gap, sort, seg: Segment.t) => {
   let first = seg =>
-    Sort.equal(sort, Mod)
-      ? module_items(~only_tile, ~sort, ~after_gap=false, seg) : seg;
+    after_gap || Sort.equal(sort, Mod)
+      ? module_items(~only_tile, ~sort, ~after_gap, seg) : seg;
   if (!List.exists(seg, ~f=Piece.is_grout)) {
     first(seg);
   } else {
@@ -2043,6 +2046,96 @@ let item_lines = (~only_tile, sort, seg: Segment.t) => {
         [gap, ...module_items(~only_tile, ~sort, ~after_gap=true, line)]
       );
     first(head) @ List.concat(rest);
+  };
+};
+
+let join_items = (seg, results) => {
+  let made = List.concat_map(results, ~f=r => r.completed_seg);
+  {
+    completed_seg: Segment.ptr_eq(seg, made) ? seg : made,
+    shard_records: List.concat_map(results, ~f=r => r.shard_records),
+    insertions: List.concat_map(results, ~f=r => r.insertions),
+  };
+};
+
+/* If two members need a separator where grout cannot stand (after
+   e.g. an equals sign), supply it just like a missing delimiter. */
+let end_member = (~sort, ~next, result, written) => {
+  let (sep, shard_records) =
+    switch (written) {
+    | Some(t: Tile.t) => (
+        {
+          ...t,
+          sort,
+        },
+        result.shard_records,
+      )
+    | None =>
+      let id = Id.derive(~salt="member-semi", next);
+      let sep =
+        List.hd_exn(Tile.split_shards(id, Compound(CellJoin), sort, [0]));
+      let record = {
+        tile_id: id,
+        original_shards: [],
+        prefixes: [],
+      };
+      (sep, result.shard_records @ [record]);
+    };
+  {
+    ...result,
+    completed_seg: result.completed_seg @ [Tile(sep)],
+    shard_records,
+  };
+};
+
+/* Complete an unfinished member before the next line's declaration.
+   An operator hole or written semicolon already separates finished
+   members. After a written in, the next line is still its body. */
+let before_declarations = (~sort, ~read, seg: Segment.t) => {
+  let finish = (parts, left) =>
+    read(~after_gap=!List.is_empty(parts), List.rev(left));
+  let rec go = (parts, before: Segment.t, unfinished, rest) =>
+    switch (rest) {
+    | [] => List.rev([finish(parts, before), ...parts])
+    | [Piece.Tile(t) as p, ...rest] when Tile.is_definition_form(t) =>
+      let (trim, left) =
+        List.split_while(before, ~f=Segment.skip_secondary_and_grout);
+      let again = open_ =>
+        go(parts, [p, ...before], unfinished || open_, rest);
+      switch (declaration(sort, t), left) {
+      | (None, _)
+      | (_, []) => again(!Tile.is_complete(t))
+      | (Some(h), [last, ...earlier]) =>
+        let written = Option.filter(Piece.is_tile(last), ~f=Tile.is_semi);
+        let separated =
+          Option.is_some(written) || List.exists(trim, ~f=Piece.is_grout);
+        let body =
+          switch (last) {
+          | Tile(b) => Tile.is_definition_form(b) && Tile.has_end(Right, b)
+          | _ => false
+          };
+        if (body
+            || !List.exists(trim, ~f=Piece.is_linebreak)
+            || separated
+            && !unfinished) {
+          again(!Tile.is_complete(h));
+        } else {
+          let part = finish(parts, Option.is_some(written) ? earlier : left);
+          let part = end_member(~sort, ~next=t.id, part, written);
+          go(
+            [part, ...parts],
+            [Tile(h), ...List.filter(trim, ~f=Piece.is_secondary)],
+            !Tile.is_complete(h),
+            rest,
+          );
+        };
+      };
+    | [p, ...rest] =>
+      go(parts, [p, ...before], unfinished || !Piece.is_complete(p), rest)
+    };
+  switch (go([], [], false, seg)) {
+  | [r] => r
+  | parts => join_items(seg, parts)
   };
 };
 
@@ -2079,22 +2172,27 @@ let complete_children = (~complete, seg: Segment.t) => {
    preview makes the same decisions, but may reuse its children's work. */
 let complete_level = (~only_tile, ~completed, ~complete, ~finish, sort, seg) => {
   let seg = Segment.take_back(seg);
-  let seg =
-    Sort.equal(sort, Mod) || Sort.equal(sort, Sig)
-      ? item_lines(~only_tile, sort, seg) : seg;
-  let (pieces, results) = complete_children(~complete, seg);
-  let records = List.concat_map(results, ~f=r => r.shard_records);
-  let completed =
-    List.fold(records, ~init=completed, ~f=(ids, r: shard_record) =>
-      Id.Set.add(ids, r.tile_id)
-    );
-  let top = finish(~completed, sort, pieces);
-  {
-    ...top,
-    insertions:
-      List.concat_map(results, ~f=r => r.insertions) @ top.insertions,
-    shard_records: records @ top.shard_records,
+  let members = Sort.equal(sort, Mod) || Sort.equal(sort, Sig);
+  let read = (~after_gap, seg) => {
+    let seg = members ? item_lines(~only_tile, ~after_gap, sort, seg) : seg;
+    let (pieces, results) = complete_children(~complete, seg);
+    let records = List.concat_map(results, ~f=r => r.shard_records);
+    let completed =
+      List.fold(records, ~init=completed, ~f=(ids, r: shard_record) =>
+        Id.Set.add(ids, r.tile_id)
+      );
+    let top = finish(~completed, sort, pieces);
+    {
+      ...top,
+      insertions:
+        List.concat_map(results, ~f=r => r.insertions) @ top.insertions,
+      shard_records: records @ top.shard_records,
+    };
   };
+  members
+  && Option.is_none(only_tile)
+  && List.exists(seg, ~f=p => !Piece.is_complete(p))
+    ? before_declarations(~sort, ~read, seg) : read(~after_gap=false, seg);
 };
 
 /* SEQUENTIAL MATERIALIZATION: complete ONE tile per partition per
@@ -3003,12 +3101,7 @@ let by_item = (~read, seg) => {
     let last = List.length(items) - 1;
     let results =
       List.mapi(items, ~f=(i, item) => read(~last=i == last, item));
-    let made = List.concat_map(results, ~f=r => r.completed_seg);
-    {
-      completed_seg: Segment.ptr_eq(seg, made) ? seg : made,
-      shard_records: List.concat_map(results, ~f=r => r.shard_records),
-      insertions: List.concat_map(results, ~f=r => r.insertions),
-    };
+    join_items(seg, results);
   };
 };
 

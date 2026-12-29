@@ -15,6 +15,7 @@ let suites =
       Test_DerivationSelection.tests,
       Test_Undo.tests,
       Test_CompletionLaw.tests,
+      Test_MemberCompletion.tests,
       Test_CompletionItems.tests,
       Test_EditSequence.tests,
       Test_LivePage.tests,
