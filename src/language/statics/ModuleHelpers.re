@@ -93,38 +93,22 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
     pat,
     name_pat: pat,
   };
-  let dedup_first = (bindings: list(value_export)): list(value_export) =>
-    switch (bindings) {
-    | []
-    | [_] => bindings
-    | _ =>
-      List.fold(
-        bindings, ~init=(String.Set.empty, []), ~f=((seen, acc), binding) =>
-        Set.mem(seen, binding.name)
-          ? (seen, acc) : (Set.add(seen, binding.name), [binding, ...acc])
-      )
-      |> snd
-      |> List.rev
-    };
   let bindings = (item: Mod.t) =>
     switch (item.term) {
     | ModLet(pat, _) =>
       /* The whole function binder carries its type. Its arguments may
          bind the same name, as in let g(x)(g) = … */
-      (
-        switch (FunctionSugar.detect(pat)) {
-        | Some((fn, _, _)) =>
-          Pat.map_bindings(fn, ~f=(name, name_pat) =>
-            {
-              name,
-              pat,
-              name_pat,
-            }
-          )
-        | None => Pat.map_bindings(pat, ~f=export)
-        }
-      )
-      |> dedup_first
+      switch (FunctionSugar.detect(pat)) {
+      | Some((fn, _, _)) =>
+        Pat.map_bindings(fn, ~f=(name, name_pat) =>
+          {
+            name,
+            pat,
+            name_pat,
+          }
+        )
+      | None => Pat.map_bindings(pat, ~f=export)
+      }
     | ModuleMod(mp, _) => Pat.map_bindings(MPat.to_pat(mp), ~f=export)
     | ModType(_, _)
     | ModExp(_)
@@ -132,12 +116,17 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
     | EmptyHole
     | MultiHole(_) => []
     };
-  let add_item = (item, acc) =>
-    List.fold_right(
-      bindings(item), ~init=acc, ~f=(binding, (seen, exports) as rest) =>
-      Set.mem(seen, binding.name)
-        ? rest : (Set.add(seen, binding.name), [binding, ...exports])
-    );
+  /* Visit items from the right, but names within an item from the left.
+     The first visit wins in both cases. */
+  let add_item = (item, (seen, exports)) => {
+    let (seen, rev) =
+      List.fold(
+        bindings(item), ~init=(seen, []), ~f=((seen, rev) as acc, binding) =>
+        Set.mem(seen, binding.name)
+          ? acc : (Set.add(seen, binding.name), [binding, ...rev])
+      );
+    (seen, List.rev_append(rev, exports));
+  };
   List.fold_right(items, ~init=(String.Set.empty, []), ~f=add_item) |> snd;
 };
 

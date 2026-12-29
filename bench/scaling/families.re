@@ -583,6 +583,15 @@ let all: list(t) = [
     probed: false,
   },
   {
+    /* Isolate the check for label casts from collecting a module's exports.
+       None of the enclosing definitions needs to open the tuple type. */
+    name: "lets returning a tuple",
+    text: n => repeat(n, _ => "let _ = 0 in ") ++ labeled_tuple(n),
+    edit_after: middle_lit,
+    largest: 128,
+    probed: false,
+  },
+  {
     name: "nested recursive",
     text: nested_recursive,
     edit_after: middle_lit,

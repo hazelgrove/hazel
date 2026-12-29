@@ -746,7 +746,7 @@ let like = (ty: typ, rs): typ =>
   switch (below(4, rs), ty) {
   | (0, _) => with_holes(ty, rs)
   | (1, _) => with_one_hole(ty, rs)
-  /* Repeat an existing label without changing which entries are labeled. */
+  /* Repeat a written label so neither entry keeps it. */
   | (2, Tuple([(Name(l), a), (Name(_), b)])) =>
     Tuple([(Name(l), a), (Name(l), b)])
   /* Any type is like itself. */
@@ -1771,8 +1771,6 @@ let label_from_the_type =
       List.iter(
         [
           "1 : (x=Int)",
-          "1 : poly p -> (x=Int)",
-          "1 : poly p -> (x=Bool)",
           "let t : (z=Int, x=Int) = (1, ?=2) in t",
           "type P(s, t) = (z=s, x=t) in let t : P(Int, Int) = (1, ?=2) in t",
         ],

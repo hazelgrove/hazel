@@ -317,6 +317,25 @@ let tests = (
         /* A missing proposition would make the scope check vacuous. */
         | _ => fail("expected a proof type")
         };
+        /* Only the occurrence in the proposition is excused. Plant
+           another unresolved y under the local alias in the same type. */
+        let local = Typ.fresh(Var(TyVar.of_written("y")));
+        let ana = Typ.fresh(Arrow(info.ana, local));
+        let wrong =
+          Statics.Map.replace_exp(
+            Exp.rep_id(body),
+            {
+              ...info,
+              ana,
+            },
+            m,
+          );
+        check(
+          bool,
+          "missed a second free y",
+          false,
+          List.is_empty(unresolved_types(wrong)),
+        );
       },
     ),
     test_case(
