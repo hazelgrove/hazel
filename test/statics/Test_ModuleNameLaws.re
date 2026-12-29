@@ -922,6 +922,22 @@ let proof_alias = d => {
     };
   };
   let pre = fmt("module %s=%s in ", root, module_(x));
+  /* Take the second name out of scope before the cast. A proposition
+     still needs to name the original owner, even when it shares its
+     contents with every other module here. */
+  let view = fmt("{type P=proof_of %s end; let y:Int}", proposition(owner));
+  let via =
+    by(d, owner, b =>
+      fmt("{type P=proof_of %s end;let y=1}", proposition(b))
+    );
+  let source = client(pre, via, fmt("(it:%s).y", view));
+  let c = clean(source);
+  let (ctx, ty) = at_it(c);
+  reads(source, ctx, ty, inspect(ctx, ty));
+  if (!Typ.equal_up_to_aliases(ctx, ty, Show.read(ctx, view))) {
+    fail(source, "a local second name changed the proposition");
+  };
+  expect(source, "cast back to the owner's proposition", "1", value(c));
   List.iter(
     [false, true],
     ~f=force => {

@@ -5328,11 +5328,24 @@ let test_proof_escape =
         ~f=escapes("M"),
       );
       escapes(
-        "N",
+        "M",
         "module M = { let y = true } in module N=M in {type T=proof_of N.y end}",
+      );
+      escapes(
+        "N",
+        "module M={let x=true} in let _=(module N={let x=true} in {type P=proof_of N.x end}) in 0",
+      );
+      escapes(
+        "N",
+        "module M={type T=Int;let x=true} in let _=(module N:{type T;let x:Bool}=M in {type P=proof_of N.x end}) in 0",
       );
       List.iter(
         [
+          "module M={let x=true} in let _=(module N=M in {type P=proof_of N.x end}) in 0",
+          "module M={let x=true} in let _=(module N={module A=M} in {type P=proof_of N.A.x end}) in 0",
+          "module M={let x=true} in let _=(module N=M in module M={let x=false} in {type P=proof_of N.x end}) in 0",
+          "module M={let x=true} in let _=(module N=M in proof_object N.x end) in 0",
+          "module M={let x=true} in let h={module N=M;let n={type P=proof_of N.x end;let z=1}} in (h.n : {type P=proof_of M.x end;let z:Int}).z",
           "module M = { let y = true } in {type T=proof_of (module M={let y=false} in M.y) end}",
           "module M = { type T = Bool } in {type P = proof_of (true : M.T) end}",
           "let m = { type T = Bool } in {type P = proof_of (true : m.T) end}",

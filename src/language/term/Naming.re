@@ -233,6 +233,48 @@ let choose_name = (~fuel, ~by_name, ~written_out, ~more, names) => {
 /* A free module in a proposition may need another name in the
    display scope. Its second names are exactly the module edges
    above. A type alias can never name a value. */
+let module_spelling = (~fuel=1000, ~preferred=?, ctx, path) => {
+  let reads_as = exp =>
+    Typ.value_path(
+      ~root=
+        e =>
+          Option.map(Typ.value_binding(ctx, e), ~f=v =>
+            Typ.temp(Var(v.name))
+          ),
+      ~select=(_, p) => Typ.is_sig(Typ.projection_head(ctx, p)),
+      exp,
+    )
+    |> Option.exists(~f=p => Typ.equal(Typ.canonical_path(ctx, p), path));
+  let rec as_exp = ty =>
+    switch (Typ.term_of(ty)) {
+    | Var(x) => Some(TempGrammar.Exp.var(TyVar.written(x)))
+    | Path(Select(prefix, ModuleStep, label)) =>
+      Option.map(as_exp(prefix), ~f=p => TempGrammar.Exp.dot(p, label))
+    | _ => None
+    };
+  switch (preferred) {
+  | Some(e) when reads_as(e) => Some(e)
+  | _ =>
+    choose_name(
+      ~fuel,
+      ~more=other_names(lazy([]), ctx),
+      ~by_name=
+        names =>
+          List.find_map(names, ~f=called =>
+            Option.filter(as_exp(applied(called)), ~f=reads_as)
+          )
+          |> Option.map(~f=exp => Some(exp)),
+      ~written_out=() => None,
+      [
+        {
+          IdTagged.IdTag.name: path,
+          args: [],
+        },
+      ],
+    )
+  };
+};
+
 let show_quoted = (~fuel, ~missing, ctx, e: TermBase.Exp.t) =>
   switch (e.annotation.quoted) {
   | Some(HoleInput(_))
@@ -244,54 +286,15 @@ let show_quoted = (~fuel, ~missing, ctx, e: TermBase.Exp.t) =>
     };
     e;
   | Some(ModulePath(_, path)) =>
-    let reads_as = exp =>
-      Typ.value_path(
-        ~root=
-          e =>
-            Option.map(Typ.value_binding(ctx, e), ~f=v =>
-              Typ.temp(Var(v.name))
-            ),
-        ~select=(_, p) => Typ.is_sig(Typ.projection_head(ctx, p)),
-        exp,
-      )
-      |> Option.exists(~f=p => Typ.equal(Typ.canonical_path(ctx, p), path));
-    let rec as_exp = ty =>
-      switch (Typ.term_of(ty)) {
-      | Var(x) => Some(TempGrammar.Exp.var(TyVar.written(x)))
-      | Path(Select(prefix, ModuleStep, label)) =>
-        Option.map(as_exp(prefix), ~f=p => TempGrammar.Exp.dot(p, label))
-      | _ => None
-      };
-    reads_as(e)
-      ? e
-      : choose_name(
-          ~fuel,
-          ~more=other_names(lazy([]), ctx),
-          ~by_name=
-            names =>
-              List.find_map(names, ~f=called =>
-                Option.bind(as_exp(applied(called)), ~f=exp =>
-                  Option.some_if(
-                    reads_as(exp),
-                    {
-                      ...exp,
-                      annotation: e.annotation,
-                    },
-                  )
-                )
-              ),
-          ~written_out=
-            () => {
-              missing := true;
-              e;
-            },
-          [
-            {
-              IdTagged.IdTag.name: path,
-              args: [],
-            },
-          ],
-        );
+    switch (module_spelling(~fuel, ~preferred=e, ctx, path)) {
+    | Some(shown) => {
+        ...shown,
+        annotation: e.annotation,
+      }
+    | None =>
+      missing := true;
+      e;
+    }
   };
 
 /* [arg] without the variables that cannot be read here and stand for no type,

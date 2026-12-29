@@ -130,46 +130,68 @@ let checked_constructors = (m, ty) =>
     );
   };
 
-/* A proof quotes its proposition. A result type cannot keep referring
-   to one of the values bound here once that binding is out of scope.
-   Use the context of the proposition to distinguish shadowed names. */
-let proof_scope_marks = (m, ty, bound): (list(Mark.t), Typ.t) =>
+/* A proposition keeps its free values by binding site. A module
+   occurrence has two sites to consider: the spelling it used and
+   the owner it meant. On leaving the former, use a path that still
+   names the latter. Resolve the new root too: it can itself leave
+   at the very next binder. */
+let proof_scope_marks = (ctx, ty, bound): (list(Mark.t), Typ.t) =>
   if (!Typ.has_proof(ty)) {
     ([], ty);
   } else {
     let leaving = Id.Set.of_list(bound());
     let names = ref([]);
+    let changed = ref(false);
+    let quote = (ty: Typ.t, e) => {
+      let lost = ref([]);
+      let lose = (x, e) => {
+        lost := [x, ...lost^];
+        e;
+      };
+      let f_exp = (continue, e: Exp.t) =>
+        switch (e.term, e.annotation.quoted) {
+        | (Var(x), Some(FreeName(v))) =>
+          switch (TyVar.site(v)) {
+          | Some(Binder(id)) when Id.Set.mem(leaving, id) => lose(x, e)
+          | _ => e
+          }
+        | (_, Some(ModulePath(id, path))) when Id.Set.mem(leaving, id) =>
+          switch (Naming.module_spelling(ctx, path)) {
+          | Some(v) =>
+            changed := true;
+            Typ.resolve_vars_in_exp(
+              ctx,
+              {
+                ...v,
+                annotation: {
+                  ...e.annotation,
+                  quoted: None,
+                },
+              },
+            );
+          | None =>
+            switch (e.term) {
+            | Var(x) => lose(x, e)
+            | _ => continue(e)
+            }
+          }
+        | _ => continue(e)
+        };
+      let e = Exp.map_term(~f_exp, e);
+      switch (lost^) {
+      | [] => {
+          ...ty,
+          term: Grammar.ProofOf(e),
+        }
+      | xs =>
+        names := xs @ names^;
+        Typ.temp(Unknown(Internal));
+      };
+    };
     let f_typ =
       TypWalk.once((continue, ty) =>
         switch (Typ.term_of(ty)) {
-        | ProofOf(e) =>
-          /* The co-context distinguishes a capitalized module from
-             a constructor. Only its uses as a value escape here.
-             A type path in an annotation closes with the type. */
-          let escaped =
-            Option.value_map(
-              Map.lookup_exp(Exp.rep_id(e), m), ~default=[], ~f=info =>
-              List.filter_map(VarMap.to_list(info.co_ctx), ~f=((x, uses)) =>
-                switch (Ctx.lookup_var(info.ctx, x)) {
-                | Some(v)
-                    when
-                      Id.Set.mem(leaving, v.id)
-                      && List.exists(uses, ~f=(use: CoCtx.entry) =>
-                           Option.is_some(Map.lookup_exp(use.id, m))
-                         ) =>
-                  Some(x)
-                | _ => None
-                }
-              )
-            );
-          /* The type outside this scope can promise nothing about this
-             proposition. Keep the other parts of the result intact. */
-          switch (escaped) {
-          | [] => ty
-          | _ =>
-            names := escaped @ names^;
-            Typ.temp(Unknown(Internal));
-          };
+        | ProofOf(e) => quote(ty, e)
         | _ => Typ.has_proof(ty) ? continue(ty) : ty
         }
       );
@@ -178,23 +200,23 @@ let proof_scope_marks = (m, ty, bound): (list(Mark.t), Typ.t) =>
       names^
       |> List.dedup_and_sort(~compare=String.compare)
       |> List.map(~f=x => Mark.ProofEscapes(x));
-    (marks, List.is_empty(marks) ? ty : recovered);
+    (marks, changed^ || !List.is_empty(marks) ? recovered : ty);
   };
 
-let result_scope_marks = (m, term: Exp.term, ty) => {
+let result_scope_marks = (ctx, term: Exp.term, ty) => {
   let bound = pat => List.map(Pat.bindings(pat), ~f=(b: Binding.t) => b.id);
   switch (term) {
   | Fun(p, _, _, _)
   | Theorem(p, _, _)
-  | FixF(p, _, _) => proof_scope_marks(m, ty, () => bound(p))
+  | FixF(p, _, _) => proof_scope_marks(ctx, ty, () => bound(p))
   | Let(p, _, _) =>
-    proof_scope_marks(m, ty, () => bound(SugaredLet.binder(p)))
+    proof_scope_marks(ctx, ty, () => bound(SugaredLet.binder(p)))
   | Match(_, rules) =>
-    proof_scope_marks(m, ty, () =>
+    proof_scope_marks(ctx, ty, () =>
       List.concat_map(rules, ~f=((p, _)) => bound(p))
     )
   | Module(items) =>
-    proof_scope_marks(m, ty, () =>
+    proof_scope_marks(ctx, ty, () =>
       List.filter_map(items, ~f=Mod.binder) |> List.concat_map(~f=bound)
     )
   /* ModuleExp is checked as a Let. No other form exports a type
@@ -1131,7 +1153,7 @@ and uexp_to_info_map_core =
       | (Some(_), _) => ty
       };
     let (escaping, recovered) =
-      result_scope_marks(m, user_term.term, elab_syn_ty);
+      result_scope_marks(ctx, user_term.term, elab_syn_ty);
     let marks = escaping @ marks;
     /* The elaboration determines whether this fits. Both the mark and
        the inspector describe the expression as written, before the
@@ -8229,7 +8251,7 @@ and resolved_utyp_to_info_map_once =
         },
       );
     let (extra_marks, _) =
-      proof_scope_marks(m, ty, () =>
+      proof_scope_marks(ctx, ty, () =>
         List.filter_map(Sig.items(s), ~f=Sig.declared_value)
         |> List.map(~f=snd)
       );

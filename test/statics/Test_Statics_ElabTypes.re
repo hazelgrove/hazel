@@ -403,13 +403,14 @@ let outside = (e: Exp.t, t: Typ.t) => {
             }
           | _ => ()
           }
-        | (Var(x), Some(ModulePath(_))) =>
-          /* The path can name the owner instead of its alias. The
-             expression still names the binder it reads. */
-          if (List.exists(bound, ~f=(b: Binding.t) =>
-                String.equal(b.name, x)
-              )) {
-            found := true;
+        | (Var(_), Some(ModulePath(_, path))) =>
+          /* A spelling can disappear while its owner is still bound. */
+          switch (Option.bind(Typ.long_path_root(path), ~f=TyVar.site)) {
+          | Some(Binder(id)) =>
+            if (List.exists(bound, ~f=(b: Binding.t) => Id.equal(b.id, id))) {
+              found := true;
+            }
+          | _ => ()
           }
         | _ => ()
         };
