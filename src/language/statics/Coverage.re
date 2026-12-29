@@ -918,12 +918,7 @@ module Submatrices = {
       List.fold_right(m, ~f=submatrix, ~init=Ctr.Map.empty);
     };
 
-    let first_col_exhaustive =
-      switch (all_ctrs) {
-      | Unknown => true
-      | Infinite
-      | Finite(_) => seen_truth || seen_hole || seen_all_ctrs
-      };
+    let first_col_exhaustive = seen_truth || seen_hole || seen_all_ctrs;
 
     let (ctrs, foreign_ctrs) =
       Ctr.Map.partitioni_tf(ctrs, ~f=(~key as ctr, ~data as _) =>
@@ -941,9 +936,117 @@ module Submatrices = {
   };
 };
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+/* What must be true of the ?s for a matrix to cover all its values.
+   On known types this is just Always or Never. Only keep a branch when
+   it has choices to make: the other branches may need the same ?. */
+module Cover = {
+  type t =
+    | Always
+    | Never
+    | Require(Ctr.t, t, t)
+    | Choose(t, list((Ctr.t, t)));
+
+  let always =
+    fun
+    | Always => true
+    | Never
+    | Require(_)
+    | Choose(_) => false;
+
+  /* Require [sub] under the constructor, and [rest] in the same matrix. */
+  let require = (ctr, sub, rest) =>
+    switch (sub, rest) {
+    | (Never, _)
+    | (_, Never) => Never
+    | (Always, _) => rest
+    | _ => Require(ctr, sub, rest)
+    };
+
+  let same = (a, b) => Ctr.compare(a, b) == 0;
+
+  /* A type with an unseen constructor (including every literal type)
+     needs the default rows. Otherwise try each possible type. A tuple
+     has a single constructor, and for a sum it suffices to try each
+     variant alone: removing the others preserves coverage. */
+  let unknown = branches => {
+    let need = (ctr, rest) =>
+      switch (List.Assoc.find(branches, ctr, ~equal=same)) {
+      | Some(sub) => require(ctr, sub, rest)
+      | None => Never
+      };
+    let default = need(Ctr.default_ctr, Always);
+    switch (default) {
+    | Always => Always
+    | _ =>
+      let options =
+        List.filter_map(
+          branches,
+          ~f=((ctr, sub)) => {
+            let other =
+              if (same(ctr, Ctr.true_ctr)) {
+                need(Ctr.false_ctr, Always);
+              } else if (same(ctr, Ctr.cons_ctr)) {
+                need(Ctr.nil_ctr, Always);
+              } else if (same(ctr, Ctr.false_ctr)
+                         || same(ctr, Ctr.nil_ctr)
+                         || same(ctr, Ctr.default_ctr)) {
+                Never;
+              } else {
+                Always;
+              };
+            switch (require(ctr, sub, other)) {
+            | Never => None
+            | condition => Some((ctr, condition))
+            };
+          },
+        );
+      List.is_empty(options) ? default : Choose(default, options);
+    };
+  };
+
+  /* A column's path in the type, independent of the values in earlier
+     columns. For example (true, ()) and (false, (_, _)) both inspect
+     the same second field, so cannot cover (Bool, ?). A cons has a
+     single pair argument. Its tail is the original list again, so all
+     heads share one element type, also when the list itself was a ?. */
+  type path = list((Ctr.t, int));
+  let specialize = (ctr, columns: list(path)) => {
+    let col = List.hd_exn(columns);
+    let arg = i =>
+      switch (col) {
+      | [(parent, _), ...list] when i == 1 && same(parent, Ctr.cons_ctr) => list
+      | _ => [(ctr, i), ...col]
+      };
+    List.init(Ctr.num_args_of(ctr), ~f=arg) @ List.tl_exn(columns);
+  };
+
+  /* Try only the choices needed by the matrix. A choice has to work
+     for the remaining branches as well, so resume the search there. */
+  let rec possible = (condition, columns, choices, next) =>
+    switch (condition) {
+    | Always => next(choices)
+    | Never => false
+    | Require(ctr, sub, rest) =>
+      possible(sub, specialize(ctr, columns), choices, choices =>
+        possible(rest, columns, choices, next)
+      )
+    | Choose(default, options) =>
+      let col = List.hd_exn(columns);
+      possible(default, columns, choices, next)
+      || List.exists(options, ~f=((ctr, sub)) =>
+           switch (List.Assoc.find(choices, col, ~equal=Poly.equal)) {
+           | Some(chosen) =>
+             same(chosen, ctr) && possible(sub, columns, choices, next)
+           | None => possible(sub, columns, [(col, ctr), ...choices], next)
+           }
+         );
+    };
+
+  let holds = condition => possible(condition, [[]], [], _ => true);
+};
+
 type result = {
-  is_exhaustive: bool,
+  coverage: Cover.t,
   unseen_pattern: UnseenPatternList.t,
   redundant_rows,
 };
@@ -972,31 +1075,6 @@ module CheckMatrix: CheckMatrix = {
     exhaustiveness,
     redundant_rows,
   };
-
-  let extend_empty_unseen_pat =
-      (
-        ctr: Ctr.t,
-        first_col_exhaustive: bool,
-        first_col_ty: Typ.t,
-        all_ctrs: Ctr.all_ctrs,
-        seen_data: Seen.t,
-      ) =>
-    if (first_col_exhaustive) {
-      UnseenPatternList.cons_type_default(
-        first_col_ty,
-        all_ctrs,
-        ctr,
-        UnseenPatternList.empty,
-      );
-    } else {
-      UnseenPatternList.cons_from_type(
-        seen_data,
-        first_col_ty,
-        all_ctrs,
-        ctr,
-        UnseenPatternList.empty,
-      );
-    };
 
   let extend_unseen_pat =
       (
@@ -1066,7 +1144,7 @@ module CheckMatrix: CheckMatrix = {
         /* No constructors (e.g. Void): no value of this type can exist, so
            every row is unreachable and the match is vacuously exhaustive. */
         {
-          is_exhaustive: true,
+          coverage: Cover.Always,
           unseen_pattern: UnseenPatternList.wilds(col_tys),
           redundant_rows: List.map(m, ~f=(row: Matrix.row) => row.idx),
         }
@@ -1091,66 +1169,67 @@ module CheckMatrix: CheckMatrix = {
             || List.mem(submatrix_redundant_rows, idx, ~equal=Int.equal)
           );
 
-        let (is_exhaustive, unseen_pattern, redundant_rows) =
+        let (all, alternatives, unseen_pattern, redundant_rows) =
           Ctr.Map.fold(
             ctrs,
             ~init=(
-              true, // fold initialized to true regardless of current column so unseen checks work.
-              // stays if no row has a constructor of the type: any value will do
+              Cover.Always,
+              [],
               UnseenPatternList.wilds(col_tys),
               first_col_redundant_rows,
             ),
             ~f=(
                  ~key as ctr,
                  ~data as submatrix,
-                 (is_exhaustive, unseen_pattern, redundant_rows),
+                 (all, alternatives, unseen_pattern, redundant_rows),
                ) => {
-            // for each submatrix, recursively check_matrix, computing the col_tys based
-            // on the first_col_ty and the constructor name.
-            switch (col_tys_of(ctr)) {
-            | [] =>
-              let unseen_pattern' =
-                extend_empty_unseen_pat(
-                  ctr,
-                  first_col_exhaustive,
-                  first_col_ty,
-                  all_ctrs,
-                  seen_data,
-                );
-              (is_exhaustive, unseen_pattern', redundant_rows);
-            | [_, ..._] as col_tys =>
-              let {
-                is_exhaustive: is_submatrix_exhaustive,
-                unseen_pattern: submatrix_unseen_pattern,
-                redundant_rows: submatrix_redundant_rows,
-              } =
-                check_matrix(submatrix, col_tys);
-
-              let is_still_exhaustive =
-                is_exhaustive && is_submatrix_exhaustive;
-
-              let unseen_pattern' =
+              let (sub, example, redundant_rows) =
+                switch (col_tys_of(ctr)) {
+                | [] => (
+                    Cover.Always,
+                    UnseenPatternList.empty,
+                    redundant_rows,
+                  )
+                | [_, ..._] as col_tys =>
+                  let result = check_matrix(submatrix, col_tys);
+                  (
+                    result.coverage,
+                    result.unseen_pattern,
+                    still_redundant(
+                      submatrix,
+                      result.redundant_rows,
+                      redundant_rows,
+                    ),
+                  );
+                };
+              let all = Cover.require(ctr, sub, all);
+              let unseen_pattern =
                 extend_unseen_pat(
                   ctr,
                   first_col_ty,
                   all_ctrs,
                   seen_data,
-                  is_still_exhaustive,
+                  Cover.always(all),
                   first_col_exhaustive,
-                  (is_submatrix_exhaustive, submatrix_unseen_pattern),
+                  (Cover.always(sub), example),
                   unseen_pattern,
                 );
-
-              let redundant_rows =
-                still_redundant(
-                  submatrix,
-                  submatrix_redundant_rows,
-                  redundant_rows,
-                );
-
-              (is_still_exhaustive, unseen_pattern', redundant_rows);
-            }
-          });
+              /* Literals cannot exhaust their type. We still visit them,
+                 like all the other branches, for redundancy. */
+              let alternatives =
+                switch (all_ctrs) {
+                | Unknown
+                    when
+                      Set.mem(seen_data.seen_ctrs, ctr)
+                      || Cover.same(ctr, Ctr.default_ctr) => [
+                    (ctr, sub),
+                    ...alternatives,
+                  ]
+                | _ => alternatives
+                };
+              (all, alternatives, unseen_pattern, redundant_rows);
+            },
+          );
 
         /* Wildcards and holes are copied into every branch. Keep them in
            the recursive check so a wildcard can hide a later foreign arm.
@@ -1172,7 +1251,12 @@ module CheckMatrix: CheckMatrix = {
           );
 
         {
-          is_exhaustive: is_exhaustive && first_col_exhaustive,
+          coverage:
+            switch (all_ctrs) {
+            | Unknown => Cover.unknown(alternatives)
+            | Infinite
+            | Finite(_) => first_col_exhaustive ? all : Cover.Never
+            },
           unseen_pattern,
           redundant_rows,
         };
@@ -1187,11 +1271,11 @@ module CheckMatrix: CheckMatrix = {
         Constraint.may_miss(xi) ? Some(idx) : None
       )
       |> Int.Set.of_list;
-    let { is_exhaustive, unseen_pattern, redundant_rows } =
+    let { coverage, unseen_pattern, redundant_rows } =
       check_matrix(~may_miss, Matrix.of_constraints(xis), [ty]);
     {
       exhaustiveness:
-        is_exhaustive
+        Cover.holds(coverage)
           ? Exhaustive
           : Inexhaustive(UnseenPatternList.to_pat(unseen_pattern)),
       redundant_rows,

@@ -1603,17 +1603,65 @@ let f = fun (x : Tree) ->
 in ?|},
   );
 
-let unknown_scrutinee_exhaustive =
-  no_errors(
-    "Unknown Scrutinee is Exhaustive",
-    {|
+let unknown_scrutinee_tests = {
+  let missing = (name, src) =>
+    has_errors(
+      "Unknown scrutinee: " ++ name,
+      src,
+      [
+        Marks([
+          InexhaustiveMatch(
+            FTemp.Typ.unknown(Internal),
+            [],
+            Grammar.Pat(IdTagged.FreshGrammar.Pat.wild()),
+          ),
+        ]),
+      ],
+    );
+  [
+    missing("a literal", "let f = fun x -> {{{case x | 3 => 3 end}}} in f(2)"),
+    missing("a let pattern", "{{{let (3 : ?) = (2 : ?) in ()}}}"),
+    missing("a function parameter", "{{{fun (3 : ?) -> ()}}}"),
+    missing("no arms", "fun (x : ?) -> {{{case x end}}}"),
+    missing(
+      "a constructor with an incomplete argument",
+      {|
 type Tree = +Empty + Leaf(Int) + Node([Tree]) in
 let f = fun (x : ?) ->
-  case x
+  {{{case x
     | Node([]) => Empty
-  end
+  end}}}
 in ?|},
-  );
+    ),
+    missing(
+      "list lengths zero and one",
+      "fun x -> {{{case x | [] => 0 | [_] => 1 end}}}",
+    ),
+    no_errors("The empty match on Void", "fun v : Void -> case v end"),
+    no_errors(
+      "A pair can cover an unknown",
+      "fun x -> case x | (a, b) => a end",
+    ),
+    no_errors("A pair in a let", "let ((a,b) : ?) = ? in a"),
+    no_errors("A pair as a parameter", "fun ((a,b) : ?) -> a"),
+    no_errors(
+      "Both Booleans cover Bool, even when given an integer",
+      "let f = fun x -> case x | true => 1 | false => 2 end in f(5)",
+    ),
+    no_errors(
+      "An incomplete alternative beside a complete sum",
+      "type T = +A +B(Int) in fun x -> case x | A => 0 | B(3) => 1 end",
+    ),
+    no_errors(
+      "A constructor with a wildcard covers a one-variant sum",
+      "type T = +A +B(Int) in fun x -> case x | B(_) => 1 end",
+    ),
+    no_errors(
+      "A list has just nil and cons",
+      "fun x -> case x | [] => 0 | _::_ => 1 end",
+    ),
+  ];
+};
 
 let unknown_scrutinee_redundant_vars =
   has_errors(
@@ -2164,7 +2212,6 @@ let tests = (
       "Distinct tuples ascribed `?` in a Bool match",
       "case true | ((1, 2) : ?) => 1 | ((1, 3) : ?) => 2 | _ => 3 end",
     ),
-    unknown_scrutinee_exhaustive,
     no_errors(
       "One constructor cannot exhaust an unknown type",
       "fun x : ? -> case x | true => 1 | _ => 2 end",
@@ -2202,6 +2249,7 @@ let tests = (
     missing_case_of_recursive_types,
     regression_2074_tuplabel_emptyhole_label,
   ]
+  @ unknown_scrutinee_tests
   @ float_ctr_decoding_tests
   @ label_typed_tests
   @ labels_in_example_tests

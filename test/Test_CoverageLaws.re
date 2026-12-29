@@ -12,6 +12,7 @@ module C = Coverage.Constraint;
 
 [@deriving show({ with_path: false })]
 type ty =
+  | Unknown
   | Bool
   | Int
   | SInt
@@ -43,6 +44,7 @@ let variants_to_typ = variants =>
 let rec to_typ = (ty: ty): Typ.t => {
   IdTagged.FreshGrammar.Typ.(
     switch (ty) {
+    | Unknown => unknown(Internal)
     | Bool => bool()
     | Int => int()
     | SInt => sint()
@@ -78,6 +80,7 @@ let rec to_typ = (ty: ty): Typ.t => {
 
 let rec has_void = (ty: ty): bool =>
   switch (ty) {
+  | Unknown
   | Bool
   | Int
   | SInt
@@ -104,6 +107,9 @@ let product = (choices: list(list('a))): list(list('a)) =>
 /* One layer more than patterns can inspect, including a longer tail. */
 let rec values = (ty: ty): list(C.t) =>
   switch (ty) {
+  /* For redundancy a wildcard on ? still reaches a fresh literal,
+     even after a complete match at one particular type. */
+  | Unknown => [C.String("fresh")]
   | Bool => [C.true_, C.false_]
   | Int => List.map([(-1), 0, 1, 2, 3], ~f=big)
   | SInt => List.map([(-1), 0, 1, 2, 3], ~f=n => C.SInt(n))
@@ -309,6 +315,28 @@ and gen_own_pat = (~clean=false, ty: ty): QCheck.Gen.t(C.t) => {
   let tuple = tys =>
     map(ps => C.Tuple(ps), flatten_list(List.map(tys, ~f=gen_pat)));
   switch (ty) {
+  | Unknown =>
+    /* Mix shapes even within one match. Limit the depth inspected by
+       each arm, as in values. */
+    let bit: (label, ty) = (NoLabel, Bool);
+    let tag: ty = Sum([("A", None), ("B", Some(Bool))]);
+    oneof_list([
+      Int,
+      SInt,
+      Float,
+      String,
+      Bool,
+      Bool,
+      tag,
+      List(Bool),
+      List(tag),
+      Tuple([]),
+      Tuple([bit, bit]),
+      Tuple([bit, bit, bit]),
+      Tuple([(NoLabel, tag), bit]),
+      Sum([("Node", Some(List(Bool)))]),
+    ])
+    >>= (ty => gen_own_pat(~clean, ty));
   | Bool => oneof_list([C.true_, C.false_])
   | Int => map(big, int_range(-1, 1))
   | SInt => map(n => C.SInt(n), int_range(-1, 1))
@@ -356,6 +384,7 @@ let gen_arm = ty =>
       (1, gen_own_pat(List(Bool))),
     ])
   /* Only tuple matches need the extra weight. */
+  | Unknown
   | Bool
   | Int
   | SInt
@@ -367,7 +396,7 @@ let gen_arm = ty =>
   | List(_) => gen_pat(ty)
   };
 
-let arb_match = (gen_type, gen_pat) =>
+let matches_from = gen =>
   QCheck.make(
     ~print=
       ((ty, arms)) =>
@@ -377,19 +406,194 @@ let arb_match = (gen_type, gen_pat) =>
     ~shrink=
       ((ty, arms)) =>
         QCheck.Iter.map(arms => (ty, arms), QCheck.Shrink.list(arms)),
-    QCheck.Gen.(
-      gen_type
-      >>= (
-        ty =>
-          map(arms => (ty, arms), list_size(int_range(1, 6), gen_pat(ty)))
-      )
-    ),
+    gen,
   );
+
+let gen_match = (~min_arms=1, gen_type, gen_pat) =>
+  QCheck.Gen.(
+    gen_type
+    >>= (
+      ty =>
+        map(
+          arms => (ty, arms),
+          list_size(int_range(min_arms, 6), gen_pat(ty)),
+        )
+    )
+  );
+
+let arb_match = (gen_type, gen_pat) =>
+  matches_from(gen_match(gen_type, gen_pat));
 
 let check = ((ty, arms)) => Coverage.check(arms, to_typ(ty));
 
 let covered = (~holes, arms: list(C.t), v: C.t): bool =>
   List.exists(arms, ~f=matches(~holes, _, v));
+
+/* Try actual types in place of each ?. For a sum it suffices to try its
+   variants one at a time: if every value matches, so does every value of
+   the smaller sum. A constructor not in the patterns can use only wildcard
+   rows. Below the first layer Bool also represents the infinite types:
+   covering one of those needs wildcard rows, which cover Bool too. */
+let rec candidates = (~outer=true, ty: ty, arms: list(C.t)): list(ty) => {
+  let inside = candidates(~outer=false);
+  switch (ty) {
+  | Unknown =>
+    let shapes: list(ty) =
+      List.filter_map(
+        arms,
+        ~f=
+          fun
+          | Tuple(ps) =>
+            Some(Tuple(List.map(ps, ~f=_ => (NoLabel, Unknown))))
+          | Ap("nil" | "cons", _) => Some(List(Unknown))
+          | Ap(c, arg) when Token.is_ctr(c) =>
+            Some(Sum([(c, Option.map(arg, ~f=_ => Unknown))]))
+          | _ => None,
+      )
+      |> List.dedup_and_sort(~compare=Poly.compare);
+    let base =
+      outer ? [Int, SInt, Nat, Float, String, Bool, List(Bool)] : [Bool];
+    base @ List.concat_map(shapes, ~f=t => inside(t, arms));
+  | Tuple(fields) =>
+    let rows =
+      List.filter_map(
+        arms,
+        ~f=
+          fun
+          | Tuple(ps) when List.length(ps) == List.length(fields) =>
+            Some(ps)
+          | _ => None,
+      );
+    List.mapi(fields, ~f=(i, (label, t)) =>
+      candidates(~outer, t, List.map(rows, ~f=ps => List.nth_exn(ps, i)))
+      |> List.map(~f=t => (label, t))
+    )
+    |> product
+    |> List.map(~f=ts => Tuple(ts));
+  | List(t) =>
+    let rec heads = (p: C.t) =>
+      switch (p) {
+      | Ap("cons", Some(Tuple([h, tl]))) => [h, ...heads(tl)]
+      | _ => []
+      };
+    candidates(~outer, t, List.concat_map(arms, ~f=heads))
+    |> List.map(~f=t => List(t));
+  | Sum(variants) =>
+    List.map(
+      variants,
+      ~f=
+        fun
+        | (c, None) => [(c, None)]
+        | (c, Some(t)) => {
+            let args =
+              List.filter_map(
+                arms,
+                ~f=
+                  fun
+                  | Ap(d, Some(p)) when c == d => Some(p)
+                  | _ => None,
+              );
+            candidates(~outer, t, args) |> List.map(~f=t => (c, Some(t)));
+          },
+    )
+    |> product
+    |> List.map(~f=vs => Sum(vs))
+  | Bool
+  | Int
+  | SInt
+  | Nat
+  | Float
+  | String
+  | Chain(_) => [ty]
+  };
+};
+
+let pair_type = (a, b) => Tuple([(NoLabel, a), (NoLabel, b)]);
+let unknown_types: list(ty) = [
+  Unknown,
+  Unknown,
+  Unknown,
+  pair_type(Unknown, Bool),
+  pair_type(Bool, Unknown),
+  pair_type(Unknown, Unknown),
+  List(Unknown),
+  Sum([("Box", Some(Unknown)), ("Empty", None)]),
+];
+
+/* Two groups may cover different types, or have just one in common.
+   Put them on opposite sides of a Boolean, or at different positions
+   of a list. Both groups must work at a single type for the same ?. */
+let shared_unknown = rs => {
+  let group = () =>
+    QCheck.Gen.oneof_list(
+      C.[
+        [true_, false_],
+        [nil, cons(Truth, Truth)],
+        [Tuple([])],
+        [Tuple([Truth, Truth])],
+        [Ap("A", None)],
+        [Ap("B", Some(Truth))],
+        [Hole(None)],
+        [big(0)],
+        [true_],
+        [nil],
+        [cons(Truth, Truth)],
+      ],
+      rs,
+    );
+  let left = group() @ (QCheck.Gen.bool(rs) ? group() : []);
+  let right = group();
+  let tuples =
+    List.map(left, ~f=p => C.Tuple([C.true_, p]))
+    @ List.map(right, ~f=p => C.Tuple([C.false_, p]));
+  let lists =
+    [C.nil]
+    @ List.map(left, ~f=p => C.cons(p, C.nil))
+    @ List.map(right, ~f=p => C.cons(Truth, C.cons(p, Truth)));
+  QCheck.Gen.oneof_list(
+    [
+      (pair_type(Bool, Unknown), tuples),
+      (Unknown, tuples),
+      (List(Unknown), lists),
+      (Unknown, lists),
+      (Unknown, left @ right),
+    ],
+    rs,
+  );
+};
+
+let unknown_matches = {
+  let mixed =
+    gen_match(~min_arms=0, QCheck.Gen.oneof_list(unknown_types), ty =>
+      QCheck.Gen.oneof_weighted([
+        (1, gen_hole),
+        (1, QCheck.Gen.return(C.Truth)),
+        (16, gen_own_pat(~clean=true, ty)),
+      ])
+    );
+  matches_from(
+    QCheck.Gen.oneof_weighted([(3, mixed), (2, shared_unknown)]),
+  );
+};
+
+let some_type_covers_the_patterns = ((ty, arms)) => {
+  let complete = t =>
+    switch (check((t, arms)).exhaustiveness) {
+    | Exhaustive => true
+    | Inexhaustive(_) => false
+    };
+  switch (List.find(candidates(ty, arms), ~f=complete)) {
+  | None => !complete(ty)
+  | Some(t) =>
+    /* Check the candidate independently. It must be inhabited and
+       every one of its values must have a possible arm. */
+    let vs = values(t);
+    complete(ty)
+    && !List.is_empty(vs)
+    && List.for_all(vs, ~f=covered(~holes=true, arms))
+    || QCheck.Test.fail_report("expected coverage at " ++ show_ty(t));
+  };
+};
 
 /* Keep foreign constructors. Their arguments have unknown types, where
    one fresh string stands for everything no generated literal names. */
@@ -401,7 +605,8 @@ let rec instances = (ty: option(ty), p: C.t): list(C.t) => {
         fun
         | Chain(t) => unroll(t)
         | (
-            Bool | Int | SInt | Nat | Float | String | Sum(_) | List(_) |
+            Unknown | Bool | Int | SInt | Nat | Float | String | Sum(_) |
+            List(_) |
             Tuple(_)
           ) as t => t,
     );
@@ -984,6 +1189,29 @@ let tests = (
   List.concat([
     program_law,
     evaluator_law,
+    QuickAndSlow.law(
+      ~quick=30,
+      ~count=1200,
+      "some_type_covers_the_patterns",
+      unknown_matches,
+      some_type_covers_the_patterns,
+    ),
+    QuickAndSlow.law(
+      ~quick=60,
+      ~count=1200,
+      "redundancy_at_unknown_needs_a_sure_earlier_match",
+      unknown_matches,
+      m =>
+      redundant_arms_are_surely_covered(m)
+      && surely_covered_arms_are_redundant(m)
+    ),
+    QuickAndSlow.law(
+      ~quick=60,
+      ~count=1200,
+      "an_example_at_unknown_can_miss_all_arms",
+      unknown_matches,
+      example_can_miss_all_arms,
+    ),
     QuickAndSlow.law(
       ~quick=50,
       ~count=500,
