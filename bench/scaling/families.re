@@ -156,7 +156,7 @@ let labeled_tuple = (n: int): string =>
      { type T = Int; let x0 = 1000; let x1 = 1001; ... } in
    [M.x0, M.x1, ...]
    A module of n members, each checked at a type of its signature and used. */
-let module_members = (n: int): string => {
+let signed_module_members = (n: int): string => {
   let each = (sep, f) => String.concat(sep, List.init(n, f));
   Printf.sprintf(
     "module M : { type T = Int; %s } = { type T = Int; %s } in [%s]",
@@ -723,8 +723,8 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
-    /* The tuple of exports reads every member, so each nested let depends
-       on the earlier exports. Edit a member halfway through. */
+    /* A mix of patterns, expressions and shadowed bindings. Edit a
+       member halfway through the module. */
     name: "module members",
     text: module_members,
     edit_after: middle_lit,
@@ -810,8 +810,8 @@ let editor_families: list(t) = [
     probed: false,
   },
   {
-    name: "module members",
-    text: module_members,
+    name: "module members with signature",
+    text: signed_module_members,
     edit_after: middle_lit,
     largest: 64,
     by_typing: false,

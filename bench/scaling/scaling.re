@@ -132,14 +132,14 @@ let known: list(exception_) = {
     /* A member is looked for among all of its module's: for each item that
        binds one, for each that is sealed to a signature, and at each use
        (Mod.add_modval, Ascriptions.seal, Mod.member). */
-    hold(2., Eval, ["module members"]),
+    hold(2., Eval, ["module members with signature"]),
     /* A member is looked for among all of its signature's, for each item and
        at each use (Sig.find_value). A use `M.x` also reads the whole signature
        through the path `M`, though it takes one member from it
        (Typ.sig_members), and each name of a member's type is looked for among
        the members before it (Typ.resolved_items). */
-    hold(2., Statics, ["module members"]),
-    hold(2., Edit, ["module members"]),
+    hold(2., Statics, ["module members with signature"]),
+    hold(2., Edit, ["module members with signature"]),
     /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
        all of them are gone through (Typ.weak_head_normalize). */
     hold(2., Statics, ["module type chain"]),
@@ -153,7 +153,6 @@ let known: list(exception_) = {
     /* The first walk of each callback collects facts from all the
        definitions within it whose inputs are open. */
     hold(2., Statics, ["callback lets", "callback functions"]),
-
     /* The edit of nested signatures no longer doubles back through the
        signatures. Statics still repairs every inner context. */
     hold(2., Statics, ["nested signatures", ...nested]),
