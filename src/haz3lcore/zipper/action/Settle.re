@@ -319,6 +319,7 @@ let close_empty_pairs = (z: Zipper.t): Zipper.t =>
 let settle =
     (
       ~is_step: bool,
+      ~writes_hash=false,
       ~was: Zipper.t,
       ~settled: Segment.t=[],
       ~d: Direction.t=Right,
@@ -354,7 +355,9 @@ let settle =
     let deleted = deleted || !List.is_empty(selected_code(was));
     let was = program(was);
     let reassociate = z =>
-      is_step ? z : Reassociate.go(~was, ~join=merge_tokens, ~root, ~d, z);
+      is_step
+        ? z
+        : Reassociate.go(~was, ~join=merge_tokens, ~writes_hash, ~root, ~d, z);
     switch (selected_code(z)) {
     | [_, ..._] => around_selection(~was, z, ~reassociate, ~root)
     | [] =>

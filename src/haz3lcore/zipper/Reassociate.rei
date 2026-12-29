@@ -13,4 +13,12 @@ let read: (~root: Sort.t, Segment.t) => option(Segment.t);
    text is finished, that is what typing the text makes. `join` is whether tokens
    that touch become one. */
 let go:
-  (~was: Segment.t, ~join: bool, ~root: Sort.t, ~d: Util.Direction.t=?, t) => t;
+  (
+    ~was: Segment.t,
+    ~join: bool,
+    ~root: Sort.t,
+    ~writes_hash: bool=?,
+    ~d: Util.Direction.t=?,
+    t
+  ) =>
+  t;

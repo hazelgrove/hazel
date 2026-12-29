@@ -809,6 +809,17 @@ let act =
   };
 };
 
+/* A hash pasted inside a string can still close an earlier comment.
+   Read the input as a continuation to tell. */
+let writes_hash = (a: Action.t) =>
+  switch (a) {
+  | Insert(key) => Token.is_comment_delim(key)
+  | Paste(text) =>
+    let body = Language.QuotedText.after_hash(Lexing.from_string(text));
+    String.is_suffix(body, ~suffix=Token.comment_delim);
+  | _ => false /* Other commands change delimiters as pieces. */
+  };
+
 /* The indentation to give what `a` completed or put in, from what the code is
    before. That changes only whitespace, in which no form or sort can change. */
 let reformat =
@@ -839,6 +850,7 @@ let reformat =
       LocalReformat.snapshot_pieces(
         ~enabled=
           String.contains(clipboard, '\n')
+          && writes_hash(a)
           && Zipper.equal_caret(z.caret, Outer)
           /* A pasted continuation belongs to an existing comment,
              even at its unfinished Outer edge. */
@@ -885,6 +897,7 @@ let settle =
       z: Zipper.t,
     )
     : Zipper.t => {
+  let settle = Settle.go(~writes_hash=writes_hash(a), ~was, ~root);
   let trigger = z =>
     Settle.trigger(~ci=Indicated.ci_of(was, statics.info_map), z, ~root);
   switch (a) {
@@ -899,12 +912,12 @@ let settle =
      before another action can read the code or dismiss the rest. */
   | Select(Resize(Local(Right, _)))
       when was.selection.mode == Buffer(Parsed) =>
-    Settle.go(~was, z, ~root)
+    settle(z)
   | _ when !Action.is_edit(a) => z
   | Paste(_) =>
     /* What is pasted stands before the caret now, and is settled in itself,
        whichever way it was read. */
-    Settle.go(~was, ~settled=fst(z.relatives.siblings), z, ~root) |> trigger
+    settle(~settled=fst(z.relatives.siblings), z) |> trigger
   | Reparse
   | Buffer(_)
   | Copy
@@ -936,8 +949,7 @@ let settle =
       | _ => Right
       };
     let z =
-      Settle.go(
-        ~was,
+      settle(
         ~d,
         ~grout_id?,
         ~deleted=
@@ -965,7 +977,6 @@ let settle =
         /* The hole that is introduced, as in `B(?)`, is to be filled. */
         ~merge_tokens=a != Introduce,
         z,
-        ~root,
       );
     switch (a) {
     | Insert(_)

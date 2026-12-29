@@ -338,6 +338,24 @@ let probe_cycles = () => {
   );
 };
 
+let later_close = () => {
+  let before = "1 #first\n+ 2";
+  let z = perform(load(before), [Move(End)]);
+  /* An earlier unfinished comment owns the next hash even if
+     the clipboard would have read it as part of a string. */
+  List.iter(["\"# + 3 #\"", "`# + 3 #`", "# + 3 #", "# + 3"], ~f=text =>
+    same(before ++ text, perform(z, [Paste(text)]))
+  );
+  List.iter(
+    ["\"", "`"],
+    ~f=q => {
+      let before = "1 #first\n+ ";
+      let z = at(before ++ q ++ q, 1, 3);
+      same(before ++ q ++ "# + 3 #" ++ q, perform(z, [Paste("# + 3 #")]));
+    },
+  );
+};
+
 let after_delete = () => {
   let text = "1 #abc#";
   let z = perform(at(text, 0, 2), [del]);
@@ -362,7 +380,7 @@ let law = (name, cases) =>
     },
   );
 
-let pastes = {
+let at_open_comment = {
   open QCheck.Gen;
   let* left = oneof_list(["#", "# left ", "1 + #a", "let x = 1 in #note"]);
   let* body = oneof_list(["", "123 ", "a\n  b", " ^^probe(1) ", "` \""]);
@@ -394,6 +412,33 @@ let pastes = {
     },
   );
 };
+
+let after_open_comment = {
+  open QCheck.Gen;
+  let* head = oneof_list(["1 #first", "1 #", "1 #a# #b"]);
+  let* quote = oneof_list(["\"", "`"]);
+  let* code = oneof_list([" + 3 ", " + x ", " + (1, 2) "]);
+  let+ inside = bool;
+  let text = head ++ "\n+ ";
+  let body = "#" ++ code ++ "#";
+  let quoted = quote ++ body ++ quote;
+  (
+    text ++ quoted,
+    () => {
+      let z =
+        inside
+          ? at(text ++ quote ++ quote, 1, 3)
+          : perform(load(text), [Move(End)]);
+      same(text ++ quoted, perform(z, [Paste(inside ? body : quoted)]));
+    },
+  );
+};
+
+let pastes =
+  QCheck.Gen.oneof_weighted([
+    (4, at_open_comment),
+    (1, after_open_comment),
+  ]);
 
 let wraps = {
   open QCheck.Gen;
@@ -654,6 +699,7 @@ let tests = (
       )
     ),
     run("ordinary keys and closing a comment at End", open_keys),
+    run("a hash pasted in a literal closes an earlier comment", later_close),
     run("pairing uses only the current text", after_delete),
     run("a comment at either side and a selected delimiter", edges),
   ]

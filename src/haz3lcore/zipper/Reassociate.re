@@ -1524,7 +1524,7 @@ let comment =
 
 /* Only changes of delimiter or a join to an unfinished comment
    can alter the boundaries. The changed pieces come in reverse order. */
-let comment_work = ((before, (old, now), after)) => {
+let comment_work = (~writes_hash, (before, (old, now), after)) => {
   let unfinished =
     fun
     | Whole(p) => Piece.is_unclosed_comment(p)
@@ -1552,7 +1552,7 @@ let comment_work = ((before, (old, now), after)) => {
      No later delimiter existed, so the tail cannot contain another. */
   | ([a], _) when unfinished(a) && !List.exists(now, ~f=unfinished) => None
   /* Any other new delimiter can meet an earlier or later one. */
-  | _ when List.exists(now, ~f=closed) => Some(`Pair)
+  | _ when writes_hash || List.exists(now, ~f=closed) => Some(`Pair)
   /* A surviving open end with no new close can only grow on its row. */
   | _ when List.exists(now, ~f=unfinished) =>
     List.exists(old, ~f=unfinished)
@@ -1717,14 +1717,15 @@ let reassociate = (~join, ~root, edit, z: t) => {
 
 /* Re-pair comments first, then let the ordinary form repair read the
    exposed code. Only a changed boundary needs a second difference. */
-let go = (~was: Segment.t, ~join: bool, ~root, ~d: Direction.t=Right, z: t): t => {
+let go = (~was, ~join, ~root, ~writes_hash=false, ~d: Direction.t=Right, z) => {
   let code = Zipper.zip(z);
   let changes = differences(was, code);
   switch (edit_of(changes)) {
   | Of_no_form => z
   | edit =>
     let read =
-      Option.value_map(comment_work(changes), ~default=z, ~f=work =>
+      Option.value_map(
+        comment_work(~writes_hash, changes), ~default=z, ~f=work =>
         recut_comments(~root, ~d, work, code, z)
       );
     let (changes, edit) =
