@@ -2450,7 +2450,13 @@ let rec complete_segment =
         let has_leading_or_wrap = (inc, wraps) =>
           !List.is_empty(wraps)
           || List.exists(inc, ~f=(t: Tile.t) => Tile.l_shard(t) > 0);
+        let ends_concave = (sg: Segment.t) =>
+          switch (Segment.shape_affix(Left, sg, Nib.Shape.concave())) {
+          | Concave(_) => true
+          | Convex => false
+          };
         let blocked = ref(false);
+        let prev_concave = ref(false);
         let completed_parts =
           partitioned
           |> List.mapi(~f=(pi, (raw_subseg, incomplete, wraps)) => {
@@ -2464,7 +2470,9 @@ let rec complete_segment =
                  blocked := true;
                };
                if (!run_here) {
-                 (sanitize(raw_subseg), [], [], [], [], []);
+                 let sg = prev_concave^ ? sanitize(raw_subseg) : raw_subseg;
+                 prev_concave := ends_concave(sg);
+                 (sg, [], [], [], [], []);
                } else {
                  let (raw_subseg, incomplete) =
                    spilled && Option.is_none(only_tile)
@@ -2592,6 +2600,7 @@ let rec complete_segment =
                    | ([_], Some(next)) => seal(~sort, ~next, subseg)
                    | _ => (subseg, [])
                    };
+                 prev_concave := ends_concave(subseg);
                  let wrap_recs =
                    wraps |> List.map(~f=((_, _, id)) => synthetic(id));
                  (
