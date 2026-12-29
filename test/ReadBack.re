@@ -60,50 +60,48 @@ let some_annotation = (~f: IdTagged.IdTag.t => bool, e: Exp.t): bool => {
 let is_incomplete = some_annotation(~f=ann => !List.is_empty(ann.incomplete));
 
 /* Whether a program is finished and every piece of it stands where it belongs:
-   no delimiter is missing, no hole holds pieces and no operand is missing. An
-   operator that Hazel lacks makes a hole that holds its operands. A `?` that
-   somebody wrote is an operand like any other, and a type error is no matter of
-   place. */
+   no delimiter is missing, no hole holds pieces, no operand is missing and no
+   piece is a text that is no token, as one that begins with a combining accent. A
+   word that is no name, `1x`, is a token. An operator that Hazel lacks makes a hole that holds its operands. A
+   `?` that somebody wrote is an operand like any other, and a type error is no
+   matter of place. */
 let is_in_place = (e: Exp.t): bool => {
-  let holds_pieces = ref(false);
-  /* The holes that one writes in a derivation are `_` and a type's `?`, which
-     are terms of their own. A `Hole` there is something that has no place. */
-  let in_derivation = (continue, x: IdTagged.t(_), ~is_hole) => {
-    if (is_hole(x.term)) {
-      holds_pieces := true;
+  let found = ref(false);
+  let ask = (is_out_of_place, continue, x: IdTagged.t(_)) => {
+    if (is_out_of_place(x.term)) {
+      found := true;
     };
     continue(x);
   };
+  let is_no_token = text => !Form.is_potential_token(text);
+  /* The holes that one writes in a derivation are `_` and a type's `?`, which
+     are terms of their own. A `Hole` there is something that has no place. */
   let derivation = (d: Drv.Any.t) => {
     let _: Drv.Any.t =
       Drv.Any.map_term(
         ~f_exp=
-          in_derivation(
-            ~is_hole=
-              fun
-              | (Hole(_): DrvTermBase.exp_term) => true
-              | _ => false,
+          ask(
+            fun
+            | (Hole(_): DrvTermBase.exp_term) => true
+            | _ => false,
           ),
         ~f_pat=
-          in_derivation(
-            ~is_hole=
-              fun
-              | (Hole(_): DrvTermBase.pat_term) => true
-              | _ => false,
+          ask(
+            fun
+            | (Hole(_): DrvTermBase.pat_term) => true
+            | _ => false,
           ),
         ~f_typ=
-          in_derivation(
-            ~is_hole=
-              fun
-              | (Hole(_): DrvTermBase.typ_term) => true
-              | _ => false,
+          ask(
+            fun
+            | (Hole(_): DrvTermBase.typ_term) => true
+            | _ => false,
           ),
         ~f_tpat=
-          in_derivation(
-            ~is_hole=
-              fun
-              | (Hole(_): DrvTermBase.tpat_term) => true
-              | _ => false,
+          ask(
+            fun
+            | (Hole(_): DrvTermBase.tpat_term) => true
+            | _ => false,
           ),
         d,
       );
@@ -114,18 +112,62 @@ let is_in_place = (e: Exp.t): bool => {
       /* Of all terms only a hole has parts of any sort, its pieces. */
       ~f_any=
         (_, piece) => {
-          holds_pieces := true;
+          found := true;
           piece;
         },
       ~f_exp=
-        (continue, e) => {
-          switch (e.term) {
-          | DrvQuote(d, _) => derivation(d)
+        ask(
+          fun
+          | (DrvQuote(d, _): Exp.term) => {
+              derivation(d);
+              false;
+            }
+          | Invalid(text) => is_no_token(text)
           /* The others have no derivation in them. */
-          | _ => ()
-          };
-          continue(e);
-        },
+          | _ => false,
+        ),
+      ~f_pat=
+        ask(
+          fun
+          | (Invalid(text): Pat.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_typ=
+        ask(
+          fun
+          | (Unknown(Hole(Invalid(text))): Typ.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_tpat=
+        ask(
+          fun
+          | (Invalid(text): TPat.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_mpat=
+        ask(
+          fun
+          | (Invalid(text): MPat.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_mod=
+        ask(
+          fun
+          | (Invalid(text): Mod.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_label=
+        ask(
+          fun
+          | (Invalid(text): Label.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_sig=
+        ask(
+          fun
+          | (Invalid(text): Sig.term) => is_no_token(text)
+          | _ => false,
+        ),
       e,
     );
   /* The token of a hole that nobody wrote: the space where an operand is
@@ -134,7 +176,7 @@ let is_in_place = (e: Exp.t): bool => {
     String.equal(token, " ")
     || Token.is_implicit_hole_marker(token)
     || Token.is_concave_hole_marker(token);
-  ! holds_pieces^
+  ! found^
   && !
        some_annotation(e, ~f=ann =>
          !List.is_empty(ann.incomplete)

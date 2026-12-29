@@ -314,6 +314,30 @@ let place_tests = {
         "f()",
       ],
     ),
+    /* A combining accent, a joiner and a skin tone join the character before
+       them, the space of a print too. */
+    test(
+      false,
+      "a piece is no token",
+      List.concat_map(
+        ["\xcc\x81", "\xe2\x80\x8d", "\xf0\x9f\x8f\xbb"], ~f=mark =>
+        [
+          "of_prop\n" ++ mark ++ " end",
+          "fun\n" ++ mark ++ " -> 1",
+          "1 +\n" ++ mark,
+          "1 :\n" ++ mark,
+          "type\n" ++ mark ++ " = Int in 1",
+          "module\n" ++ mark ++ " = 1 in 1",
+          "(\n" ++ mark ++ "=1)",
+          "x.\n" ++ mark,
+        ]
+      ),
+    ),
+    test(
+      true,
+      "an accent within a name",
+      ["let e\xcc\x81 = 1 in e\xcc\x81", "x.e\xcc\x81", "x\xcc\x81y"],
+    ),
     test(
       false,
       "a delimiter is missing",
