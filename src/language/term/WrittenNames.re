@@ -208,13 +208,27 @@ let apart =
         TyVar.equal(x, b.name) || Option.exists(b.site, ~f=TyVar.equal(x))
       | _ => false
       };
+    /* A closed signature can still contain syntax that has not
+       been resolved, such as a piece of an unfinished item. With no
+       resolved binding, a written name sees the preceding declarations. */
+    let lookup = (sibling, x, bs) =>
+      switch (List.find(bs, ~f=matches(sibling, x))) {
+      | None
+          when
+            Option.is_none(sibling) && Option.is_some(TyVar.as_written(x)) =>
+        List.find(bs, ~f=b => Option.is_some(b.sibling))
+      | other => other
+      };
     let use = (~sibling=?, scope, x) => {
       note(x);
       let name = TyVar.written(x);
       let same = Map.find_multi(scope.types, name);
-      let (above, rest) =
-        List.split_while(same, ~f=b => !matches(sibling, x, b));
-      resolve(above, List.hd(rest), name, (saved, x) =>
+      let target = lookup(sibling, x, same);
+      let above =
+        List.take_while(same, ~f=b =>
+          !Option.exists(target, ~f=phys_equal(b))
+        );
+      resolve(above, target, name, (saved, x) =>
         save_type(saved, Make.Typ.var(x), x)
       );
     };
@@ -262,9 +276,12 @@ let apart =
       let target =
         free
           ? None
-          : List.find(Map.find_multi(scope.values, written), ~f=b =>
-              String.equal(TyVar.written(b.name), written)
-              && matches(sibling, x, b)
+          : lookup(
+              sibling,
+              x,
+              List.filter(Map.find_multi(scope.values, written), ~f=b =>
+                String.equal(TyVar.written(b.name), written)
+              ),
             );
       let label = Option.value_map(target, ~default=written, ~f=b => b.label);
       note(TyVar.of_written(label));
