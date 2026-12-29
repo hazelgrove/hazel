@@ -5,7 +5,7 @@ module Model: {
   type t = {
     root: Language.Sort.t,
     state,
-    pending_suggestion: bool,
+    pending_edit: bool,
     syntax: CachedSyntax.t,
   };
   let mk: (Zipper.t, ~root: Language.Sort.t) => t;
