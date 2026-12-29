@@ -2278,11 +2278,11 @@ let y : O.I.T = ? in y|},
             ),
             (
               "let mk : (a,a) -> a = fun (x,_) -> x in (mk)(1,true)",
-              ["e.g. mk@<Int>", "e.g. mk@<Int>"],
+              ["e.g. mk@<Int>"],
             ),
             (
               "(typfun a -> fun ((x,y) : (a,a)) -> x)(1,true)",
-              ["e.g. e@<Int>", "e.g. e@<Int>"],
+              ["e.g. e@<Int>"],
             ),
             /* An infinite type still needs a suggestion in the right scope. */
             (
