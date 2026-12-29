@@ -1261,21 +1261,30 @@ let place_of = (~index, z: t): place => {
    expansion the operator hole between the two words records that boundary.
    A later edit must not join them again just because the probe belongs to
    an operator inside the argument, as in 1.^^probe(a+b). Only a new gap
-   or one whose neighbors changed needs another decision. */
+   or one whose neighbors changed needs another decision. At the other
+   end, a dot can start an operator directly after a number, without
+   a hole. In ^^probe(a+1)... the number records that boundary. */
 let word_gaps = (code: Segment.t) => {
   let rec collect = (gaps, seg: Segment.t) =>
     switch (seg) {
     | [] => gaps
     | [Tile(t), ...rest] =>
+      let record = (key, u) =>
+        Id.Map.set(gaps, ~key, ~data=(Tile.token(t, 0), Tile.token(u, 0)));
       let gaps =
         switch (rest) {
         | [Grout({ id, spaces: 0, shape: Concave }), Tile(u), ..._]
             when Tile.arity(t) == 1 && Tile.arity(u) == 1 =>
-          Id.Map.set(
-            gaps,
-            ~key=id,
-            ~data=(Tile.token(t, 0), Tile.token(u, 0)),
-          )
+          record(id, u)
+        | [Tile(u), ..._]
+            when
+              Tile.arity(t) == 1
+              && Tile.arity(u) == 1
+              && String.is_prefix(Tile.token(u, 0), ~prefix=".")
+              && Token.is_potential_operand(
+                   Token.append(Tile.token(t, 0), "."),
+                 ) =>
+          record(t.id, u)
         | _ => gaps
         };
       collect(List.fold(t.children, ~init=gaps, ~f=collect), rest);

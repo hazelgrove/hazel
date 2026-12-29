@@ -916,6 +916,13 @@ let tests = (
     run("a hash before, inside and after a probed sum", () =>
       comment_at_probe("1", "", "a", "+", "b", "c")
     ),
+    run("a pasted probe keeps the following dots separate", () => {
+      let text = "^^probe(a+1)...2";
+      let z = perform(Zipper.init(), [Paste(text)]);
+      same(text, z);
+      same(text ++ " ", perform(z, [Move(End), Insert(" ")]));
+      same("#c#" ++ text, perform(z, [Move(Start), ...type_keys("#c#")]));
+    }),
     run("a comment covering a probe on an unfinished sum", () =>
       comment_at_probe("1", "", "a", "+", "", "c")
     ),
