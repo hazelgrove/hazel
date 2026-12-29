@@ -61,30 +61,9 @@ let path_of = (ctx, m, e) => {
    A seal creates a new owner, even if the sealed module has a name. */
 let as_expression = (ctx, path: Typ.t) => {
   let dots = ref([]);
-  let rec go = (p: Typ.t): result(Exp.t, Typ.t) => {
-    let wrap = (term): Exp.t => {
-      annotation: p.annotation,
-      term,
-    };
-    let map = (t, f) => Result.map(go(t), ~f=x => wrap(f(x)));
-    switch (p.term) {
-    | Var(x) => Ok(wrap(Var(TyVar.written(x))))
-    | Path(Literal(a)) => Ok(wrap(Atom(a)))
-    | Path(Narrow(m, t))
-        when !Typ.hides_members(ctx, TypeDecl.close(ctx, t)) =>
-      map(m, e => Asc(e, t))
-    | Parens(p) => map(p, e => Parens(e))
-    | Projector(d, p) => map(p, e => Projector(d, e))
-    | Path(Select(m, ModuleStep, l)) =>
-      dots := [p, ...dots^];
-      map(m, e => Dot(e, l));
-    | Path(Call(f, x)) =>
-      Result.bind(go(f), ~f=f => map(x, x => Ap(Forward, f, x)))
-    | Path(Instantiate(f, t)) => map(f, f => TypAp(f, t))
-    | _ => Error(p)
-    };
-  };
-  Result.map(go(path), ~f=e =>
+  let dot = p => dots := [p, ...dots^];
+  let view = t => !Typ.hides_members(ctx, TypeDecl.close(ctx, t));
+  Result.map(TypWalk.as_expression(~dot, ~view, path), ~f=e =>
     (e, m => List.find(dots^, ~f=t => !is_module_dot(m, Typ.rep_id(t))))
   );
 };
@@ -263,6 +242,7 @@ let rec expected_pat_type =
   | MultiHole(_)
   | Wild
   | Atom(_)
+  | Qualified(_)
   | Constructor(_)
   | LabelLit(_) => None
   };

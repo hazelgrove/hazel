@@ -266,6 +266,7 @@ type checked_items = {
 /* A partial application must keep the constructor's own cast until
    its remaining arguments arrive (ascribe_constructor). */
 type application =
+  | BeforeDot
   | Unapplied
   | TypeArgument(Typ.t)
   | Direct(Typ.t)
@@ -275,11 +276,13 @@ let directly_applied =
   fun
   | TypeArgument(_)
   | Direct(_) => true
+  | BeforeDot
   | Unapplied
   | Deferred(_) => false;
 
 let constructor_target = (head, ana) =>
   switch (head) {
+  | BeforeDot
   | Unapplied => ana
   | TypeArgument(target)
   | Direct(target)
@@ -309,6 +312,7 @@ let fn_ana = (ctx: Ctx.t, ana: Typ.t, fn: Exp.t) => {
     constructor_head(ctx, ana, name)
   /* C@<T> needs the result to find C's family. The type arguments
      themselves determine which instance is applied here. */
+  | Dot(_)
   | TypAp(_) => (any_fn, ana)
   /* Any other function synthesizes its type. */
   | _ => (any_fn, any_fn)
@@ -400,6 +404,7 @@ let rec ascribes_all_variables = (p: Pat.t): bool =>
   | Wild
   | Atom(_)
   | LabelLit(_)
+  | Qualified(_)
   | Constructor(_) => true
   | Parens(p)
   | Projector(_, p) => ascribes_all_variables(p)
@@ -1126,6 +1131,119 @@ and uexp_to_info_map_core =
       inferred_label,
     };
     (info, elab_term, add_info(Exp.info_ids(user_term), InfoExp(info), m));
+  };
+  /* A qualified constructor elaborates just as the bare one at the
+     same declaration. Its qualifier names a type, not a runtime field. */
+  let constructor = (~qualified=?, ~co_ctx=CoCtx.empty, ctr, ty, m) => {
+    let ({ annotation, type_args, typ: syn_ty, marks }: ConstructorStaticsHelpers.resolved) =
+      ConstructorStaticsHelpers.resolve(
+        ~qualified?,
+        ~explicit=
+          switch (ap_head) {
+          | TypeArgument(_) => true
+          | BeforeDot
+          | Unapplied
+          | Direct(_)
+          | Deferred(_) => false
+          },
+        ctx,
+        ctr,
+        constructor_target(ap_head, ana),
+        ty,
+      );
+    /* Where elaboration has recorded a type, the constructor is known. */
+    let stands_for =
+      switch (ty) {
+      | _ when Option.is_some(qualified) => None
+      | Some(Some(_)) => None
+      | Some(None)
+      | None => Ctx.lookup_value(ctx, ctr)
+      };
+    switch (marks, stands_for) {
+    /* A module, whose name is written as a constructor's is */
+    | (_, Some(Variable({ typ, _ }))) =>
+      let name = ctr;
+      let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
+      let (info, elab_term, m) =
+        add(
+          ~elab_term=Var(name) |> rewrap,
+          ~elab_syn_ty=typ,
+          ~marks=[],
+          ~co_ctx,
+          m,
+        );
+      let m =
+        add_info(
+          ids,
+          Info.InfoExp({
+            ...info,
+            cls: Exp(Var),
+          }),
+          m,
+        );
+      (info, elab_term, m);
+    | ([FreeConstructor(_)], Some(Constructor(_)) | None) =>
+      let elab_term = Constructor(ctr, Some(None)) |> rewrap;
+      add(
+        ~elab_term,
+        ~elab_syn_ty=syn_ty,
+        ~marks,
+        ~mark_mismatch=false,
+        ~co_ctx=CoCtx.empty,
+        m,
+      );
+    | _ =>
+      /* Embed the selected schema once, even when this use supplies
+         its arguments implicitly. */
+      let annotation = embedded_typ(ctx, annotation) |> Typ.all_ids_temp;
+      let selected = (e: Exp.t) =>
+        Option.is_none(qualified)
+          ? e
+          : {
+            ...e,
+            annotation: {
+              ...e.annotation,
+              checked_selection: true,
+            },
+          };
+      let elab_term =
+        switch (type_args) {
+        | [] =>
+          Constructor(ctr, Some(Some(annotation))) |> rewrap |> selected
+        | [_, ..._] =>
+          let elab_type_args =
+            List.map(type_args, ~f=arg =>
+              Kinding.erase_kind_errors(ctx, arg)
+              |> embedded_typ(ctx)
+              |> Typ.all_ids_temp
+            );
+          ConstructorStaticsHelpers.wrap_typ_param_aps(
+            ~rewrap,
+            IdTagged.mk_internal(
+              [Id.derive_implicit(~salt="elab-ctor", Exp.rep_id(uexp))],
+              Constructor(ctr, Some(Some(annotation))): Exp.term,
+            )
+            |> selected,
+            elab_type_args,
+          );
+        };
+      /* The type the annotation gives it, at the type arguments. add refines it
+         by ana, which keeps names written there, `List(Int)`, for messages and
+         for the surrounding `Ap` to pass on to nested constructors. */
+      add(
+        ~elab_term,
+        ~casts=
+          d =>
+            directly_applied(ap_head)
+              ? [] : add_cast(ascribe_constructor, d, []),
+        ~elab_syn_ty=syn_ty,
+        ~refined_by_ana=true,
+        ~marks,
+        ~cls=Exp(Constructor),
+        ~co_ctx,
+        m,
+      );
+    };
   };
   /* Whether [add] finds that an expression of type [ty] fits ana. */
   let fits = (~leaves_out=leaves_out_at_ana, ty) =>
@@ -3093,13 +3211,15 @@ and uexp_to_info_map_core =
       };
 
     | Dot(e1, l) =>
-      let (info_e1, e1_elab, m) = go(~ana=syn, e1, m);
+      let (info_e1, e1_elab, m) = go(~ana=syn, ~ap_head=BeforeDot, e1, m);
       let unknown = Unknown(Internal) |> Typ.temp;
       /* [labels] are the names that could stand on the right. */
       let dot =
           (
             ~cls: Exp.cls,
             ~checked_selection=false,
+            ~labels_to_apply=[],
+            ~qualified=?,
             ~label_cls=?,
             ~marks=[],
             ~message=?,
@@ -3124,6 +3244,7 @@ and uexp_to_info_map_core =
             ~cls=?label_cls,
             ~marks=label_marks,
             ~dot_labels=labels,
+            ~labels_to_apply,
             l,
             m,
           );
@@ -3139,16 +3260,22 @@ and uexp_to_info_map_core =
               },
             }
             : l_elab;
-        add(
-          ~cls=Cls.Exp(cls),
-          ~elab_term=Dot(e1_elab, l_elab) |> rewrap,
-          ~elab_syn_ty,
-          ~marks,
-          ~message?,
-          ~co_ctx=CoCtx.union([info_e1.co_ctx, label_co_ctx]),
-          ~probe_targets=info_e1.probe_targets,
-          m,
-        );
+        let co_ctx = CoCtx.union([info_e1.co_ctx, label_co_ctx]);
+        switch (qualified) {
+        | Some((name, q)) =>
+          constructor(~qualified=q, ~co_ctx, name, None, m)
+        | None =>
+          add(
+            ~cls=Cls.Exp(cls),
+            ~elab_term=Dot(e1_elab, l_elab) |> rewrap,
+            ~elab_syn_ty,
+            ~marks,
+            ~message?,
+            ~co_ctx,
+            ~probe_targets=info_e1.probe_targets,
+            m,
+          )
+        };
       };
       switch (Typ.head_sig(ctx, info_e1.elab_syn_ty)) {
       | Some(s) =>
@@ -3163,20 +3290,30 @@ and uexp_to_info_map_core =
            tuple (`p.a`), so there it does too. */
         let self = ModuleHelpers.path_of(ctx, m, e1);
         let members = Sig.members(Sig.items(s));
-        let labels = Sig.value_names(members);
-        let (elab_syn_ty, label_marks, message) =
+        let exported = ConstructorStaticsHelpers.exports(ctx, s);
+        let labels = exported.labels;
+        let before_dot =
+          l.annotation.checked_selection
+          || (
+            switch (ap_head) {
+            | BeforeDot => true
+            | _ => false
+            }
+          );
+        let (elab_syn_ty, label_marks, message, qualified) =
           switch (l.term) {
           | Label(name) =>
-            switch (
-              Sig.definition(Typ.sig_member(~self?, s, ValueRoot(name)))
-            ) {
-            | Some(ty) => (ty, [], None)
-            | None when Sig.holes(Sig.items(s)).values => (
+            switch (exported.select(~self?, ~before_dot, name)) {
+            | Variant(q) => (q.schema, [], None, Some((name, q)))
+            | NeedsPath => (unknown, [Mark.TypWantPath], None, None)
+            | Field(ty) => (ty, [], None, None)
+            | _ when Sig.holes(Sig.items(s)).values => (
                 unknown,
                 [],
                 None,
+                None,
               )
-            | None =>
+            | _ =>
               let (mark: Mark.t, message: Message.exp) =
                 Sig.has_type(members, name)
                   ? (ModuleMemberIsType(name), ModuleMemberIsType(name))
@@ -3190,12 +3327,12 @@ and uexp_to_info_map_core =
                       ModuleMemberNotFound(not_found),
                     );
                   };
-              (unknown, [mark], Some(Message.Exp(message)));
+              (unknown, [mark], Some(Message.Exp(message)), None);
             }
           | ExplicitNonlabel
           | Invalid(_)
           | EmptyHole
-          | MultiHole(_) => (unknown, [], None)
+          | MultiHole(_) => (unknown, [], None, None)
           };
         let (elab_syn_ty, marks) =
           switch (self, Typ.dependency(elab_syn_ty)) {
@@ -3217,7 +3354,9 @@ and uexp_to_info_map_core =
         dot(
           ~marks,
           ~cls=ModuleProjection,
+          ~qualified?,
           ~checked_selection=Option.is_some(self),
+          ~labels_to_apply=exported.with_payload,
           ~label_cls=Cls.Exp(ModuleMember),
           ~message?,
           ~label_marks,
@@ -3421,100 +3560,7 @@ and uexp_to_info_map_core =
           SubexpProbeTargets.union_all([e1.probe_targets, e2.probe_targets]),
         m,
       );
-    | Constructor(ctr, ty) =>
-      let ({ annotation, type_args, typ: syn_ty, marks }: ConstructorStaticsHelpers.resolved) =
-        ConstructorStaticsHelpers.resolve(
-          ~explicit=
-            switch (ap_head) {
-            | TypeArgument(_) => true
-            | Unapplied
-            | Direct(_)
-            | Deferred(_) => false
-            },
-          ctx,
-          ctr,
-          constructor_target(ap_head, ana),
-          ty,
-        );
-      /* Where elaboration has recorded a type, the constructor is known. */
-      let stands_for =
-        switch (ty) {
-        | Some(Some(_)) => None
-        | Some(None)
-        | None => Ctx.lookup_value(ctx, ctr)
-        };
-      switch (marks, stands_for) {
-      /* A module, whose name is written as a constructor's is */
-      | (_, Some(Variable({ typ, _ }))) =>
-        let name = ctr;
-        let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
-        let (info, elab_term, m) =
-          add(
-            ~elab_term=Var(name) |> rewrap,
-            ~elab_syn_ty=typ,
-            ~marks=[],
-            ~co_ctx,
-            m,
-          );
-        let m =
-          add_info(
-            ids,
-            Info.InfoExp({
-              ...info,
-              cls: Exp(Var),
-            }),
-            m,
-          );
-        (info, elab_term, m);
-      | ([FreeConstructor(_)], Some(Constructor(_)) | None) =>
-        let elab_term = Constructor(ctr, Some(None)) |> rewrap;
-        add(
-          ~elab_term,
-          ~elab_syn_ty=syn_ty,
-          ~marks,
-          ~mark_mismatch=false,
-          ~co_ctx=CoCtx.empty,
-          m,
-        );
-      | _ =>
-        /* Embed the selected schema once, even when this use supplies
-           its arguments implicitly. */
-        let annotation = embedded_typ(ctx, annotation) |> Typ.all_ids_temp;
-        let elab_term =
-          switch (type_args) {
-          | [] => Constructor(ctr, Some(Some(annotation))) |> rewrap
-          | [_, ..._] =>
-            let elab_type_args =
-              List.map(type_args, ~f=arg =>
-                Kinding.erase_kind_errors(ctx, arg)
-                |> embedded_typ(ctx)
-                |> Typ.all_ids_temp
-              );
-            ConstructorStaticsHelpers.wrap_typ_param_aps(
-              ~rewrap,
-              IdTagged.mk_internal(
-                [Id.derive_implicit(~salt="elab-ctor", Exp.rep_id(uexp))],
-                Constructor(ctr, Some(Some(annotation))): Exp.term,
-              ),
-              elab_type_args,
-            );
-          };
-        /* The type the annotation gives it, at the type arguments. add refines it
-           by ana, which keeps names written there, `List(Int)`, for messages and
-           for the surrounding `Ap` to pass on to nested constructors. */
-        add(
-          ~elab_term,
-          ~casts=
-            d =>
-              directly_applied(ap_head)
-                ? [] : add_cast(ascribe_constructor, d, []),
-          ~elab_syn_ty=syn_ty,
-          ~refined_by_ana=true,
-          ~marks,
-          ~co_ctx=CoCtx.empty,
-          m,
-        );
-      };
+    | Constructor(ctr, ty) => constructor(ctr, ty, m)
     | Ap(dir, fn, arg) =>
       switch (Exp.strip_wrappers(fn).term) {
       | LivelitName(s) =>
@@ -5856,6 +5902,39 @@ and upat_to_info_map =
     };
     (info, elab_term, add_info(Pat.info_ids(user_term), InfoPat(info), m));
   };
+  let constructor = (~qualified=?, ~typ_co_ctx=CoCtx.empty, ctr, ty, m) => {
+    let (syn_ctr, cms_ctr) =
+      ConstructorStaticsHelpers.pat_typ(
+        ~qualified?,
+        ~is_ap_head=directly_applied(ap_head),
+        ctx,
+        ctr,
+        constructor_target(ap_head, ana),
+        ty,
+      );
+    /* The elaboration carries the type synthesized here, so checking it
+       again synthesizes the same; a free constructor has none, as in an
+       expression. */
+    let elab_ty =
+      switch (cms_ctr) {
+      | [FreeConstructor(_)] => None
+      /* any other mark is on a constructor that was found, so it has a
+         type */
+      | _ => Some(embedded_typ(ctx, syn_ctr) |> Typ.all_ids_temp)
+      };
+    add(
+      ~typ_co_ctx,
+      ~elab_term=Constructor(ctr, Some(elab_ty)) |> rewrap,
+      ~rule_ty=syn_ctr,
+      ~marks=cms_ctr,
+      /* A missing argument is what keeps the arrow type from fitting
+         ana. */
+      ~mark_mismatch=List.is_empty(cms_ctr),
+      ~ctx,
+      ~constraint_=Coverage.Constraint.Ap(ctr, None),
+      m,
+    );
+  };
   let leaf = add(~typ_co_ctx=CoCtx.empty);
   let ancestors = (); // Deliberately shadowed so there's no risk of using it by mistake
   let _ = ancestors;
@@ -6686,36 +6765,81 @@ and upat_to_info_map =
         ~constraint_=p.constraint_,
         m,
       );
-    | Constructor(ctr, ty) =>
-      let (syn_ctr, cms_ctr) =
-        ConstructorStaticsHelpers.pat_typ(
-          ~is_ap_head=directly_applied(ap_head),
-          ctx,
-          ctr,
-          constructor_target(ap_head, ana),
-          ty,
+    | Constructor(ctr, ty) => constructor(ctr, ty, m)
+    | Qualified(path, label) =>
+      let (owner, _, m) =
+        uexp_to_info_map(
+          ~only_type,
+          ~ctx,
+          ~ap_head=BeforeDot,
+          ~ancestors=ancestors_inclusive,
+          ~probe_ids,
+          path,
+          m,
         );
-      /* The elaboration carries the type synthesized here, so checking it
-         again synthesizes the same; a free constructor has none, as in an
-         expression. */
-      let elab_ty =
-        switch (cms_ctr) {
-        | [FreeConstructor(_)] => None
-        /* any other mark is on a constructor that was found, so it has a
-           type */
-        | _ => Some(embedded_typ(ctx, syn_ctr) |> Typ.all_ids_temp)
+      let (labels, labels_to_apply, selected) =
+        switch (Typ.head_sig(ctx, owner.elab_syn_ty)) {
+        | Some(s) =>
+          let exported = ConstructorStaticsHelpers.exports(ctx, s);
+          let selected =
+            Option.map(Label.name(label), ~f=name =>
+              (
+                name,
+                exported.select(
+                  ~self=?ModuleHelpers.path_of(ctx, m, path),
+                  ~before_dot=false,
+                  name,
+                ),
+              )
+            );
+          (exported.constructors, exported.with_payload, selected);
+        | None => ([], [], None)
         };
-      leaf(
-        ~elab_term=Constructor(ctr, Some(elab_ty)) |> rewrap,
-        ~rule_ty=syn_ctr,
-        ~marks=cms_ctr,
-        /* A missing argument is what keeps the arrow type from fitting
-           ana. */
-        ~mark_mismatch=List.is_empty(cms_ctr),
-        ~ctx,
-        ~constraint_=Coverage.Constraint.Ap(ctr, None),
-        m,
-      );
+      let marks =
+        switch (selected) {
+        | Some((_, Variant(_))) => []
+        | Some((_, NeedsPath)) => [Mark.TypWantPath]
+        | Some((_, Field(_))) => [Mark.ExpectedConstructor]
+        | Some((name, Missing)) => [
+            Mark.ModuleMemberNotFound({
+              name,
+              members: labels,
+            }),
+          ]
+        | None
+            when
+              Option.is_some(Label.name(label))
+              && !Typ.is_unknown(owner.elab_syn_ty) => [
+            Mark.ExpectedConstructor,
+          ]
+        | None => []
+        };
+      let (labels_ctx, _, m) =
+        label_to_info_map(
+          ~only_type,
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          ~probe_ids,
+          ~cls=Exp(ModuleMember),
+          ~marks,
+          ~dot_labels=labels,
+          ~labels_to_apply,
+          label,
+          m,
+        );
+      let typ_co_ctx = CoCtx.union([owner.co_ctx, labels_ctx]);
+      switch (selected) {
+      | Some((name, Variant(q))) =>
+        constructor(~qualified=q, ~typ_co_ctx, name, None, m)
+      | _ =>
+        add(
+          ~elab_term=EmptyHole |> rewrap,
+          ~rule_ty=syn,
+          ~typ_co_ctx,
+          ~constraint_=Coverage.Constraint.Hole(None),
+          m,
+        )
+      };
     | Ap(fn, arg) =>
       let ctr = Pat.ctr_name(fn);
       let (fn_ana, lookup) =
@@ -6726,6 +6850,9 @@ and upat_to_info_map =
              the public sum in place of a disputed implementation's. */
           switch (Pat.strip_wrappers(fn).term) {
           | Constructor(_, Some(Some(_))) => (any_fn, any_fn)
+          /* The path says which sum and payload. The scrutinee may
+             supply arguments, even if its own constructor is disputed. */
+          | Qualified(_) => (any_fn, ana)
           | _ => constructor_head(ctx, ana, name)
           }
         | None when not_a_name => (ana, ana)

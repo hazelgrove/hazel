@@ -64,6 +64,7 @@ let rec find_in_let =
   | (
       EmptyHole | Wild | Invalid(_) | MultiHole(_) | Atom(_) | LabelLit(_) |
       ListLit(_) |
+      Qualified(_) |
       Constructor(_) |
       Cons(_) |
       Ap(_, _),
@@ -169,6 +170,7 @@ let rec var_mention_upat = (name: string, upat: Pat.t): bool => {
   | MultiHole(_)
   | Atom(_)
   | LabelLit(_)
+  | Qualified(_)
   | Constructor(_) => false
   | Cons(up1, up2) =>
     var_mention_upat(name, up1) || var_mention_upat(name, up2)

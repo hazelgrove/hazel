@@ -149,6 +149,7 @@ let rec of_pat = (p: TermBase.Pat.t): option(t) => {
   | Wild
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | Tuple(_)

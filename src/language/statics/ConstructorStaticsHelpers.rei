@@ -6,6 +6,24 @@ let ctr_ana_typ: (Ctx.t, Typ.t, Constructor.t) => option(Typ.t);
    name still in scope at the binder [own], when given. */
 let constructors:
   (~own: Id.t=?, Ctx.t, Typ.t) => option((list(list(TPat.t)), Typ.sum_map));
+/* An exported constructor names its declaring type. The checked path
+   supplies the family at the use, including any hidden siblings. */
+type qualified = {
+  family: Typ.t,
+  schema: Typ.t,
+};
+type selection =
+  | Field(Typ.t)
+  | Variant(qualified)
+  | NeedsPath
+  | Missing;
+type exports = {
+  labels: list(string),
+  constructors: list(string),
+  with_payload: list(string),
+  select: (~self: Typ.t=?, ~before_dot: bool, string) => selection,
+};
+let exports: (Ctx.t, TermBase.signature) => exports;
 /* The type and marks at one use, along with the type annotation and
    implicit arguments for elaboration. When a constructor is already
    annotated, that annotation selects its type. */
@@ -19,6 +37,7 @@ let resolve:
   (
     ~allow_poly: bool=?,
     ~explicit: bool=?,
+    ~qualified: qualified=?,
     Ctx.t,
     Constructor.t,
     Typ.t,
@@ -44,5 +63,12 @@ let exp_typ:
   (Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
   (Typ.t, list(Mark.t));
 let pat_typ:
-  (~is_ap_head: bool, Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
+  (
+    ~is_ap_head: bool,
+    ~qualified: qualified=?,
+    Ctx.t,
+    Constructor.t,
+    Typ.t,
+    option(option(Typ.t))
+  ) =>
   (Typ.t, list(Mark.t));

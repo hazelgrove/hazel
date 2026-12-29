@@ -178,6 +178,42 @@ let map_value_path = (~written=false, ~in_type=Fn.id, f, path) => {
 let map_path_types = (f, p) =>
   map_value_path(~written=true, ~in_type=f, (go, t) => go(t), p);
 
+/* Turn a module path back into the expression it denotes. For checking,
+   preserve the source places and report the selections and views. For
+   printing, use the spellings of the values and types in scope. */
+let as_expression =
+    (
+      ~dot=_ => (),
+      ~view=_ => true,
+      ~root=TyVar.written,
+      ~in_type=Fn.id,
+      ~annotation=(p: t) => p.annotation,
+      path,
+    ) => {
+  let rec go = (p: t): result(TermBase.Exp.t, t) => {
+    let wrap = (term): TermBase.Exp.t => {
+      annotation: annotation(p),
+      term,
+    };
+    let map = (t, f) => Result.map(go(t), ~f=x => wrap(f(x)));
+    switch (p.term) {
+    | Var(x) => Ok(wrap(Var(root(x))))
+    | Path(Literal(a)) => Ok(wrap(Atom(a)))
+    | Path(Narrow(m, t)) when view(t) => map(m, e => Asc(e, in_type(t)))
+    | Parens(p) => map(p, e => Parens(e))
+    | Projector(d, p) => map(p, e => Projector(d, e))
+    | Path(Select(m, ModuleStep, l)) =>
+      dot(p);
+      map(m, e => Dot(e, l));
+    | Path(Call(f, x)) =>
+      Result.bind(go(f), ~f=f => map(x, x => Ap(Forward, f, x)))
+    | Path(Instantiate(f, t)) => map(f, f => TypAp(f, in_type(t)))
+    | _ => Error(p)
+    };
+  };
+  go(path);
+};
+
 /* The first free value a client cares about, in source order.
    Asking about a path never descends into its embedded types. */
 let find_root = (~f, path) => {

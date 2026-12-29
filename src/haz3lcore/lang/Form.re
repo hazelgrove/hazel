@@ -166,6 +166,7 @@ let rows_of: family => list(row) =
     ]
   | Dot => [
       mk_infix(Exp, ~r=Label, P.dot),
+      mk_infix(Pat, ~l=Exp, ~r=Label, P.dot),
       mk_infix(Typ, ~r=Label, P.type_dot),
       mk_infix(Drv(Exp), P.dot),
     ]

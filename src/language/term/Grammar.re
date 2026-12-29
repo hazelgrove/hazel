@@ -159,6 +159,9 @@ and pat_term('a) =
   | Atom(Atom.t)
   | ListLit(list(pat_t('a)))
   | Constructor(string, option(option(typ_t('a)))) // see comment on constructor expressions
+  /* The path in a qualified pattern is checked as in an expression.
+     Only a bare, typed Constructor reaches matching. */
+  | Qualified(exp_t('a), label_t('a))
   | Cons(pat_t('a), pat_t('a))
   | Var(Var.t)
   | Tuple(list(tuple_entry('a, pat_t('a))))
@@ -469,6 +472,8 @@ and map_pat_annotation: 'a 'b. ('a => 'b, pat_t('a)) => pat_t('b) = (f, e) => {
       | Wild => Wild
       | Atom(c) => Atom(c)
       | ListLit(l) => ListLit(List.map(~f=x => map_pat_annotation(f, x), l))
+      | Qualified(e, l) =>
+        Qualified(map_exp_annotation(f, e), map_label_annotation(f, l))
       | Constructor(s, t) =>
         Constructor(
           s,

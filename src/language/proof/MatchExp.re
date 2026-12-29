@@ -287,6 +287,10 @@ and match_pat = (pat_r: Pat.t, pat: Pat.t): option(alphas) =>
   | (EmptyHole, EmptyHole) => Some([])
   | (EmptyHole, _) => None
   // Note: not attempting to match multi-pattern-holes
+  | (Qualified(a, l), Qualified(b, k))
+      when Exp.fast_equal(a, b) && Label.equal(l, k) =>
+    Some([])
+  | (Qualified(_), _) => None
   | (TypeParams(_), _)
   | (MultiHole(_), _) => None
   | (Wild, Wild) => Some([])

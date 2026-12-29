@@ -65,7 +65,8 @@ module IdTag = {
        matches the term's value; None for rebuilt/internal terms. */
     lexeme: option(string),
     /* On an elaborated selection, the receiver checked as a path.
-       Substitution can replace any part of it with a value. */
+       Substitution can replace any part of it with a value. A constructor
+       keeps this bit to print the path stored on its result type. */
     [@default false]
     checked_selection: bool,
     /* The names a type was written by, before they were written out, for
@@ -183,6 +184,7 @@ module IdTag = {
     masks: list((list(int), list((int, int)))),
     /* a sum type written with one (ConstructorMap.has_leading_plus) */
     leading_plus: bool,
+    qualified: bool,
   };
 
   let annotation_entry_of = (~leading_plus, ann: t): annotation_entry => {
@@ -195,6 +197,7 @@ module IdTag = {
         )
       ),
     leading_plus,
+    qualified: ann.checked_selection,
   };
 };
 
@@ -392,7 +395,8 @@ let trace_node =
   nodes: nodes + 1,
   annotated:
     switch (t.annotation) {
-    | { lexeme: None, incomplete: [], _ } when !leading_plus => annotated
+    | { lexeme: None, incomplete: [], checked_selection: false, _ }
+        when !leading_plus => annotated
     | annotation => [
         (nodes, IdTag.annotation_entry_of(~leading_plus, annotation)),
         ...annotated,
@@ -410,7 +414,7 @@ let same_annotation_entry =
       { lexeme: None, incomplete: [], _ },
       { lexeme: None, incomplete: [], _ },
     ) =>
-    true
+    Bool.equal(a.checked_selection, b.checked_selection)
   | (
       { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },
       { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },

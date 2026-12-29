@@ -665,45 +665,92 @@ let apart =
           };
         | _ => body
         };
-      switch (visible(scope, x), ctx) {
-      | ([b, ..._], _) => Option.exists(b.sum, ~f=same) ? body : restore()
-      | ([], None) => body
-      /* A module in a constructor's argument does not bind the
-         constructor. It is the enclosing definitions that can be
-         moved into a module by a step. */
-      | ([], Some(_)) when !scope.in_definition => body
-      | ([], Some(ctx)) =>
-        /* Compare the family while it is still polymorphic. Two
-           families can have all the same tags yet use a parameter
-           differently, e.g. Some(a) and Some([a]). Only an evaluated
-           constructor can already have specialized a payload. */
-        let known =
-          switch (Ctx.lookup_value(ctx, x)) {
-          | Some(Constructor(v)) =>
-            let declared =
-              Option.bind(
-                Ctx.result_head_name_of(v.typ),
-                ~f=Ctx.lookup_alias(ctx),
-              )
-              |> Option.value_or_thunk(~default=() => fst(family(v.typ)));
-            switch (def.term, declared.term) {
-            | (Sum(entries), TypAbs(p, { term: Sum(known), _ })) =>
-              let parameters = TPat.tyvars_of(p);
-              ConstructorMap.equal(
-                (payload, formal: T.t) =>
-                  switch (formal.term) {
-                  | Var(x) when List.mem(parameters, x, ~equal=TyVar.equal) =>
-                    true
-                  | _ => Equality.semantic.typ(payload, formal)
-                  },
-                entries,
-                known,
-              );
-            | _ => Equality.semantic.typ(def, declared)
-            };
-          | _ => false
+      /* The result of a qualified constructor carries the declaring
+         path, also after specialization. A bare constructor checked at a
+         known sum can have the same type but need not be exported under
+         that name (a later declaration may have reused it). */
+      let selection = () => {
+        let rec result = (~poly, t: T.t) =>
+          switch (t.term) {
+          | Poly(_, body) => result(~poly=true, body)
+          | Arrow(_, out) => result(~poly, out)
+          | _ => (poly, t)
           };
-        known ? body : restore(~missing=true, ());
+        let (poly, t) = result(~poly=false, schema);
+        List.find_map(IdTagged.called(t), ~f=(name: IdTagged.IdTag.called) =>
+          switch (name.name.term) {
+          | Path(Select(owner, TypeStep, _)) =>
+            TypWalk.as_expression(
+              ~root=x => value(scope, x),
+              ~in_type=typ(scope),
+              ~annotation=_ => IdTagged.IdTag.fresh(),
+              owner,
+            )
+            |> Result.ok
+            |> Option.map(~f=receiver => {
+                 let dot: E.t = {
+                   ...fn,
+                   term: Dot(receiver, Make.Label.label(x)),
+                 };
+                 let dot =
+                   poly
+                     ? dot
+                     : List.fold(name.args, ~init=dot, ~f=(e, t) =>
+                         switch (t.term) {
+                         | Unknown(Internal) => e
+                         | _ => Make.Exp.typ_ap(e, typ(scope, t))
+                         }
+                       );
+                 apply(dot);
+               })
+          | _ => None
+          }
+        );
+      };
+      let selected = fn.annotation.checked_selection ? selection() : None;
+      switch (selected) {
+      | Some(e) => e
+      | None =>
+        switch (visible(scope, x), ctx) {
+        | ([b, ..._], _) => Option.exists(b.sum, ~f=same) ? body : restore()
+        | ([], None) => body
+        /* A module in a constructor's argument does not bind the
+           constructor. It is the enclosing definitions that can be
+           moved into a module by a step. */
+        | ([], Some(_)) when !scope.in_definition => body
+        | ([], Some(ctx)) =>
+          /* Compare the family while it is still polymorphic. Two
+             families can have all the same tags yet use a parameter
+             differently, e.g. Some(a) and Some([a]). Only an evaluated
+             constructor can already have specialized a payload. */
+          let known =
+            switch (Ctx.lookup_value(ctx, x)) {
+            | Some(Constructor(v)) =>
+              let declared =
+                Option.bind(
+                  Ctx.result_head_name_of(v.typ),
+                  ~f=Ctx.lookup_alias(ctx),
+                )
+                |> Option.value_or_thunk(~default=() => fst(family(v.typ)));
+              switch (def.term, declared.term) {
+              | (Sum(entries), TypAbs(p, { term: Sum(known), _ })) =>
+                let parameters = TPat.tyvars_of(p);
+                ConstructorMap.equal(
+                  (payload, formal: T.t) =>
+                    switch (formal.term) {
+                    | Var(x) when List.mem(parameters, x, ~equal=TyVar.equal) =>
+                      true
+                    | _ => Equality.semantic.typ(payload, formal)
+                    },
+                  entries,
+                  known,
+                );
+              | _ => Equality.semantic.typ(def, declared)
+              };
+            | _ => false
+            };
+          known ? body : restore(~missing=true, ());
+        }
       };
     }
     and exp = (~let_rhs=?, scope, go, e: E.t): E.t => {

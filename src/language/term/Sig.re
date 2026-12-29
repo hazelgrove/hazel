@@ -99,6 +99,7 @@ let rec name_in_pat = (p: TermBase.Pat.t): named =>
   | Wild
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | Tuple(_)
@@ -378,6 +379,7 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
     | Wild
     | Atom(_)
     | ListLit(_)
+    | Qualified(_)
     | Constructor(_)
     | Cons(_)
     | Tuple(_)

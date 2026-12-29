@@ -891,7 +891,7 @@ let unfold_recursive: (Ctx.t, t) => option(t);
 
 /* Unfold until reaching the family [owner]. Its name stands for it,
    including where a different name or its definition was written. */
-let unfold_to_family: (Ctx.t, ~owner: TyVar.t, t) => t;
+let unfold_to_family: (Ctx.t, ~owner: t, t) => t;
 
 /* The first family encountered while unfolding whose definition [f]
    recognizes, before its parameters are replaced by the arguments. */

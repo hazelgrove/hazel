@@ -148,6 +148,7 @@ and pat =
   | TuplePat(list(pat))
   | ConsPat(pat, pat)
   | ListPat(list(pat))
+  | QualifiedPat(exp, pat)
   | ApPat(pat, pat)
   | TypeParamsPat(pat, tpat)
   | InvalidPat(string)

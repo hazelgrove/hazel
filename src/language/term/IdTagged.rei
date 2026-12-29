@@ -60,6 +60,7 @@ module IdTag: {
     lexeme: option(string),
     masks: list((list(int), list((int, int)))),
     leading_plus: bool,
+    qualified: bool,
   };
   let annotation_entry_of: (~leading_plus: bool, t) => annotation_entry;
 };

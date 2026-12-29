@@ -2379,6 +2379,7 @@ let map_types_in_exp =
       | Projector(data, inner) =>
         let (ctx, inner) = pat(ctx, inner);
         (ctx, Projector(data, inner));
+      | Qualified(_)
       | Constructor(_)
       | MultiHole(_) =>
         let p =
@@ -9616,14 +9617,19 @@ let is_own_head = (ty: t): bool =>
 /* A constructor's arguments are those of the family that declares it.
    Leave that family abstract, including where it has a different name
    or has already been expanded (e.g. a payload of an unrolling). */
-let unfold_to_family = (ctx, ~owner, ty) => {
-  let name = Var(owner) |> temp;
+let unfold_to_family = (ctx, ~owner as name, ty) => {
   let definition = lazy(weak_head_normalize(ctx, name));
   let forms =
     for_family(fn =>
       equal_up_to_aliases(ctx, fn, Lazy.force(definition)) ? name : fn
     );
-  let scope = bind_apart(ctx, TPat.temp(Var(owner)));
+  let scope =
+    switch (name.term) {
+    | Var(owner) => bind_apart(ctx, TPat.temp(Var(owner)))
+    /* A path has no binder to shadow. The family hook above also
+       catches its definition at an alias or under a payload arrow. */
+    | _ => ctx
+    };
   Option.value(unfold_recursive(~forms, scope, ty), ~default=ty);
 };
 let unfold_sum = (~forms=?, ctx, ty) =>

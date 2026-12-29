@@ -975,6 +975,10 @@ let equality_with =
       let* alphas2 = pat'(p2, p4);
       Some(Alphas.combine(alphas2, alphas1));
     | (Cons(_, _), _) => None
+    | (Qualified(m, l), Qualified(n, k))
+        when any'(Exp(m), Exp(n)) && any'(Label(l), Label(k)) =>
+      Some(Alphas.empty)
+    | (Qualified(_), _) => None
     | (TypeParams(p, tp), TypeParams(q, tq))
         when any'(TPat(tp), TPat(tq)) =>
       pat'(p, q)
@@ -1788,9 +1792,19 @@ let annotations_to_types =
     | Label(_)
     | Any () => continue(a)
     };
+  /* A qualified constructor also shows the path and type arguments
+     recorded in its result. They must survive an incremental edit. */
+  let f_exp = (go, e: Exp.t) => {
+    switch (e.term) {
+    | Constructor(_, Some(Some(schema))) when e.annotation.checked_selection =>
+      types := [schema, ...types^]
+    | _ => ()
+    };
+    f(go, e);
+  };
   let _ =
     TermBase.Any.map_term(
-      ~f_exp=f,
+      ~f_exp,
       ~f_pat=f,
       ~f_typ,
       ~f_tpat=f,

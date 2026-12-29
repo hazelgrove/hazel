@@ -1,4 +1,5 @@
 let want_path: string;
+let constructor_path: string;
 type part = Language.Message.part;
 /* [what] names the sort of member, e.g. "type member". */
 let member_not_found_parts:

@@ -115,6 +115,7 @@ let typ_of_sig_item = (item: sig_t): option(typ_t) => {
     | Atom(_)
     | ListLit(_)
     | Constructor(_)
+    | Qualified(_)
     | Cons(_)
     | Var(_)
     | Tuple(_)
@@ -297,6 +298,7 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | Constructor(_, None | Some(None)) => false
     | Constructor(_, Some(Some(ty))) => go(ty)
     | ListLit(ps) => List.exists(ps, ~f=in_pat)
+    | Qualified(_) => true
     | TypeParams(p, tp) => in_pat(p) || in_tpat(tp)
     | Cons(p1, p2)
     | Ap(p1, p2) => in_pat(p1) || in_pat(p2)
@@ -994,6 +996,24 @@ and Pat: {
         | Var(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | ListLit(ts) => ListLit(List.map(~f=pat_map_term, ts))
+        | Qualified(e, l) =>
+          Qualified(
+            Exp.map_term(
+              ~f_exp,
+              ~f_pat,
+              ~f_typ,
+              ~f_tpat,
+              ~f_rul,
+              ~f_mod,
+              ~f_sig,
+              ~f_mpat,
+              ~f_label,
+              ~f_eq,
+              ~f_any,
+              e,
+            ),
+            label_map_term(l),
+          )
         | TypeParams(p, tp) =>
           TypeParams(pat_map_term(p), tpat_map_term(tp))
         | Ap(e1, e2) => Ap(pat_map_term(e1), pat_map_term(e2))

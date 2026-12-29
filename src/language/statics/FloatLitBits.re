@@ -160,6 +160,7 @@ and pat = (acc, p: TermBase.pat_t) =>
   | MultiHole(l) => list(any, acc, l)
   | ListLit(l) => list(pat, acc, l)
   | Tuple(l) => list(tuple_entry(pat), acc, l)
+  | Qualified(e, l) => label(exp(acc, e), l)
   | Constructor(_, t) => opt(opt(typ), acc, t)
   | TypeParams(p, tp) => tpat(pat(acc, p), tp)
   | Cons(p1, p2)

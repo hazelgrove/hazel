@@ -1224,6 +1224,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
   and f_pat = (continue, p: Pat.t): Pat.t => {
     switch (p.term) {
     | Constructor(_, Some(Some(ty))) => typ(ty)
+    | Qualified(_)
     | Constructor(_, None | Some(None))
     | Invalid(_)
     | EmptyHole

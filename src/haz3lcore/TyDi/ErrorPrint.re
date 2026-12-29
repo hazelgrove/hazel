@@ -1,4 +1,5 @@
 let want_path = "A call in a type needs a stable path. Give this argument a name with let first";
+let constructor_path = "A constructor needs a module path. Give the module a name first.";
 open Language;
 open Poly;
 
@@ -1054,6 +1055,8 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
   | InfoLabel({ ctx, cls, _ }) =>
     switch (Mark.highest(marks)) {
     | Some(IsMulti) => "Expected a single label"
+    | Some(TypWantPath) => constructor_path
+    | Some(ExpectedConstructor) => "Expected a constructor"
     | Some((HiddenType(_) | ModuleTypeMemberNotFound(_)) as m) =>
       typ_mark_string(ctx, m)
     | Some(m) =>

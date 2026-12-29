@@ -280,6 +280,11 @@ let rec observe =
     | _ => Blocked
     }
   | Constructor(c, _) => constructor(c, None)
+  | Qualified(_) =>
+    switch (Pat.ctr_name(p)) {
+    | Some(c) => constructor(c, None)
+    | None => Blocked
+    }
   | Ap(head, p) =>
     switch (Pat.ctr_name(head)) {
     | Some(c) => constructor(c, Some(p))

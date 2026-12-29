@@ -2095,6 +2095,8 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
       )
     | _ => ret(hole(tm))
     }
+  | Bin(Exp(l), ([(_id, (F(Compound(Dot)), []))], []), Label(r)) =>
+    ret(Qualified(l, r))
   | Bin(Pat(p), tiles, Typ(ty)) as tm =>
     switch (tiles) {
     | ([(_id, (F(Compound(TypeAsc)), []))], []) => ret(Asc(p, ty))
@@ -2163,6 +2165,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
       | Wild
       | ListLit(_)
       | Constructor(_)
+      | Qualified(_)
       | Cons(_)
       | Var(_)
       | Tuple(_)

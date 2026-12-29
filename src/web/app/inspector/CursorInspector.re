@@ -1638,6 +1638,9 @@ let label_info_view =
     }
   | Some(BadToken(token)) =>
     div_err([code(token), text("is not a valid label")])
+  | Some(TypWantPath) =>
+    div_err([text(Haz3lcore.ErrorPrint.constructor_path)])
+  | Some(ExpectedConstructor) => div_err([text("Expected a constructor")])
   | Some(IsMulti) => div_err([text("Expected a single label")])
   | Some(InvalidLabel(name, expected)) =>
     div_err(invalid_label_view(name, expected))
@@ -1692,7 +1695,6 @@ let label_info_view =
       TypParamApplyArityMismatch(_) |
       TypFunApplyArityMismatch(_) |
       TypDuplicateConstructor(_) |
-      TypWantPath |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       TypDotOnType(_) |
@@ -1711,7 +1713,6 @@ let label_info_view =
       CompareFun(_) |
       NoMeet(_) |
       Redundant |
-      ExpectedConstructor |
       ExpectedStringLiteral |
       DuplicateVar(_),
     ) =>

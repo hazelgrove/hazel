@@ -414,6 +414,7 @@ let labeled_pattern = (p: Pat.t): option(list(TupleEntry.t(Pat.t))) =>
   | Wild
   | Atom(_)
   | ListLit(_)
+  | Qualified(_)
   | Constructor(_)
   | Cons(_)
   | Var(_)
@@ -489,6 +490,7 @@ let is_constructed_exp = (ctx: Ctx.t, e: Exp.t): bool => {
    constructor's */
 let is_constructed_pat = (p: Pat.t): bool =>
   switch (Pat.strip_wrappers(p).term) {
+  | Qualified(_)
   | Constructor(_) => true
   | Ap(fn, _) => Option.is_some(Pat.ctr_name(fn))
   | TypeParams(_)
