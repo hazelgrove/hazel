@@ -245,6 +245,9 @@ let forms = () =>
       "let v : ? = 1 in let f = fun (x : Int, y : Int) -> x in f((v), _)(2)",
       /* A typfun that is put in around a value or a function */
       "let p : (l=a -> a) = fun x -> x in p.l",
+      /* The tuple and its field both introduce a type function. */
+      "let f : poly a -> (x=poly b -> [b]) = [] in f",
+      "module m : poly a -> (x=poly b -> Int) = 1 in m",
       "let y = 1 in let f : a -> Int = fun x -> y in f(2)",
       "let f : a -> a = fun x -> f(x) in f(1)",
       "let g : (a -> a) -> Int = fun h -> 1 in g(fun x -> x)",

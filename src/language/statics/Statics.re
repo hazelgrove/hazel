@@ -972,7 +972,7 @@ and uexp_to_info_map =
       uexp,
     )
   ) {
-  | None => go(~ctx, ~ana, ~ap_head, uexp, m)
+  | None => go(~ctx, ~ana, ~ap_head, ~chain, uexp, m)
   | Some((wrapped, chain)) =>
     /* The user sees the body of an implicit typfun. Lifting it into a
        singleton returns the tuple's types to the caller, but records the
@@ -1034,7 +1034,7 @@ and uexp_to_info_map_core =
       ~ancestors,
       ~probe_ids: Id.Map.t(unit),
       ~scope,
-      ~chain=ImplicitQuantification.empty_chain,
+      ~chain,
       uexp: Exp.t,
       m: Map.t,
     )
@@ -1985,10 +1985,11 @@ and uexp_to_info_map_core =
      [inner_labels] are those of further such tuples within it, outermost
      first. */
   let lift_into_singleton = (~inner_labels=[], l, entry_ty, m) => {
-    /* The label belongs to the inserted tuple. The written value keeps
-       its ids, so its probes and test reports stay at the source site. */
+    /* The written value keeps its ids for probes and test reports.
+       Its implicit typfuns continue those around the inserted tuple,
+       or the two wrappers would get the same id. */
     let (entry, entry_elab, m) =
-      go(~ana=entry_ty, ~ancestors=outer_ancestors, uexp, m);
+      go(~ana=entry_ty, ~ancestors=outer_ancestors, ~chain, uexp, m);
     /* As for casts, each inserted tuple needs a stable id and a
        program entry so that an edit can reuse the whole result. */
     let labels = [l, ...inner_labels];
@@ -4065,14 +4066,14 @@ and uexp_to_info_map_core =
         };
       /* Only an inserted TypFun passes its chain through to the same
          source expression. A written TypFun starts with an empty chain. */
+      let implicit = ImplicitQuantification.is_implicit_tpat(utpat);
       let (body, body_elab, m) =
         go(
           ~ctx=ctx_body,
           ~ana=mode_body,
           /* What stands under an added `typfun` is written at the signature. */
-          ~ana_written=
-            ana_written && ImplicitQuantification.is_implicit_tpat(utpat),
-          ~chain,
+          ~ana_written=ana_written && implicit,
+          ~chain=implicit ? chain : ImplicitQuantification.empty_chain,
           body,
           m,
         );
@@ -5472,6 +5473,7 @@ and uexp_to_info_map_core =
           ~ancestors=outer_ancestors,
           ~probe_ids,
           ~scope,
+          ~chain,
           expanded,
           m,
         );
