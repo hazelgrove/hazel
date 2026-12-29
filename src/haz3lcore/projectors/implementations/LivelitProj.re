@@ -175,6 +175,8 @@ module M: Projector = {
     | None =>
       let (words, code) = UserLivelit.not_module_message;
       Error(words ++ code);
+    | Some(_) when !UserLivelit.model_value(model) =>
+      Error("Expected a closed model value for this livelit")
     | Some(def) =>
       switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
       | Some(model_elab) =>
@@ -281,7 +283,7 @@ module M: Projector = {
       Error(
         "The model still refers to " ++ name ++ ". It needs a closed value.",
       )
-    | None when !ValueChecker.is_value(value) =>
+    | None when !UserLivelit.model_value(value) =>
       Error("The update did not return a value.")
     | None => Ok(value)
     };

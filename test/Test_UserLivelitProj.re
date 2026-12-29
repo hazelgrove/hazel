@@ -623,6 +623,19 @@ let write_tests = {
     ++ {| ^^livelit(^page(Div([], [Text("0"), Button([OnClick(|}
     ++ handler
     ++ {|)], [Text("+")])])))|};
+  /* The model is checked before any view or handler can run. */
+  let invalid_model = src => {
+    let (view, sent) = boxed(src);
+    check(bool, "error before a click", true, view.error);
+    check(list(string), "no edit", [], sent^);
+    let message = H.unsafe_convert_exn(view.inline) |> Test_HazelDOM.shape;
+    check(
+      bool,
+      message,
+      true,
+      String.is_substring(message, ~substring="closed model value"),
+    );
+  };
   let refused = (~broken=false, src, reason) => {
     let (p, info) = Test_LivelitProj.info_of_first_projector(src);
     let state =
@@ -706,16 +719,10 @@ let write_tests = {
   };
   [
     test_case("model with free x", `Quick, () =>
-      refused(
-        page({|let x = "hello" in|}, "fun h -> Text(x)"),
-        "refers to x",
-      )
+      invalid_model(page({|let x = "hello" in|}, "fun h -> Text(x)"))
     ),
     test_case("model with free greet", `Quick, () =>
-      refused(
-        page({|let greet = fun h -> Text("hello") in|}, "greet"),
-        "refers to greet",
-      )
+      invalid_model(page({|let greet = fun h -> Text("hello") in|}, "greet"))
     ),
     test_case("closed helper", `Quick, () => closed("")),
     test_case("shadowed helper", `Quick, () =>

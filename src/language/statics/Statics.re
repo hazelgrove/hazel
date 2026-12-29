@@ -2918,12 +2918,23 @@ and uexp_to_info_map_core =
       | LivelitName(s) =>
         // refer to livelit context to find types
         switch (Ctx.lookup_livelit(ctx, s)) {
-        | Some({ expansion_t, model_t, expand, _ }) =>
+        | Some({ expansion_t, model_t, impl, _ }) =>
           let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
           let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
 
-          // try to expand
-          switch (expand(~written=arg.user_term, ~elab=arg_elab)) {
+          /* Statics compares contexts across runs. Keep a definition as
+             data there and build its call here, without a fresh closure. */
+          let expansion =
+            switch (impl) {
+            | Builtin({ expand, _ }) => expand(arg.user_term)
+            | Defined(_) when !UserLivelit.model_value(arg.user_term) => None
+            | Defined(_) =>
+              /* The use owns the outer call. A fresh id here loses its
+                 probes and reuse, even when only another definition changed. */
+              let call = UserLivelit.expansion(~name=s, arg_elab);
+              Some(rewrap(call.term));
+            };
+          switch (expansion) {
           | Some(expanded) =>
             let (info, elab, m) =
               add(

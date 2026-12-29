@@ -1206,7 +1206,8 @@ let exp_mark_err_view =
         ),
       ),
     )
-  | BadLivelitModel(_) => div_err([text("Bad internal livelit model")])
+  | BadLivelitModel(_) =>
+    div_err([text("Expected a closed model value for this livelit")])
   | BadTheorem(typ) =>
     div_err([
       text("Theorem pattern is not of the form p : t, got "),

@@ -514,7 +514,7 @@ let exp_mark_to_string =
   | LivelitDefNotModule => string_of_parts(livelit_not_module_parts)
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
-  | BadLivelitModel(_) => "Bad internal livelit model"
+  | BadLivelitModel(_) => "Expected a closed model value for this livelit"
   | BadTheorem(typ) =>
     prn(
       "Theorem pattern is not of the form p : t, got %s",
