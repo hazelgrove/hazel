@@ -1657,9 +1657,12 @@ let is_cut_at = (~following=[], place: Form.Expansion.place, t: Tile.t): bool =>
   && List.is_prefix(Tile.label(t), ~prefix=label, ~equal=String.equal)
   && {
     let child =
-      Tile.is_complete(t)
-        ? List.nth_exn(t.children, last - 1)
-        : Tile.r_shard(t) == last - 1 ? following : [];
+      /* A definition can already have its equals sign while the
+         expression it came from was still waiting for an in. */
+      switch (List.nth(t.children, last - 1)) {
+      | Some(child) => child
+      | None => Tile.r_shard(t) == last - 1 ? following : []
+      };
     let delimiter = List.nth_exn(label, last);
     List.exists(child, ~f=p =>
       Option.exists(

@@ -396,6 +396,9 @@ let keeps_forms = (~completed, outer: Tile.t, shard, seg: Segment.t, sort) => {
   let takes_in = before => Option.is_some(Segment.take_in(before));
   let finishes =
     Tile.has_end(Right, outer) || shard == Tile.arity(outer) - 1;
+  /* complete_middle_shards settles a moved expression before the
+     general pass that protects the owners of added delimiters. */
+  let reads_again = shard < Tile.r_shard(outer) && Sort.equal(sort, Exp);
   let rec check = (owner, place: Form.Expansion.place, before, seg: Segment.t) =>
     switch (seg) {
     /* On Tab the closing bracket may still be an offer. Then the
@@ -421,7 +424,14 @@ let keeps_forms = (~completed, outer: Tile.t, shard, seg: Segment.t, sort) => {
          gets its own offer before an operator. Otherwise one Tab can
          already finish the text, taking the operator for its end. */
       !joins
-      && Segment.opens_as_typed(place, t)
+      /* module_items will read an unfinished definition at its
+         item sort after a semicolon, before adding its last shard. */
+      && (
+        Segment.opens_as_typed(place, t)
+        || Tile.is_definition_form(t)
+        && !Tile.has_end(Right, t)
+        && (Sort.equal(place.local, Mod) || Sort.equal(place.local, Sig))
+      )
       && !(
            Tile.is_multidelimiter(t)
            && Segment.is_cut_at(~following=finishes ? rest : [], place, t)
@@ -468,7 +478,8 @@ let keeps_forms = (~completed, outer: Tile.t, shard, seg: Segment.t, sort) => {
           let moved =
             Segment.settle(
               ~was=[],
-              ~keep_tokens=has_completed(completed),
+              ~keep_tokens=
+                seg => !reads_again && has_completed(completed, seg),
               child,
               inside.local,
             );
@@ -2081,14 +2092,15 @@ let verify_holes =
    semicolons. Give the opener the same form it would have at the start
    of an item, before completing any missing delimiters. Keep the grout
    marking the gap, and leave complete expressions and operands alone. */
-let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t => {
+let module_items =
+    (~fresh, ~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t => {
   let ((_, changed), items) =
     List.fold_map(
       seg, ~init=(after_gap, false), ~f=((at_item, changed), p: Piece.t) =>
       switch (p) {
-      | Secondary(_) => ((at_item, changed), p)
-      | Grout(g) => ((Poly.equal(g.shape, Concave), changed), p)
-      | Tile(t) when Tile.is_semi(t) => ((true, changed), p)
+      | Secondary(_) => ((at_item, changed), [p])
+      | Grout(g) => ((Poly.equal(g.shape, Concave), changed), [p])
+      | Tile(t) when Tile.is_semi(t) => ((true, changed), [p])
       | Tile(t)
           when
             at_item
@@ -2096,36 +2108,65 @@ let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t =>
             && Tile.is_definition_form(t)
             && Tile.has_end(Left, t)
             && !Tile.has_end(Right, t) =>
-        /* A theorem has no item form. A signature's let or module has
-           only one token, so it cannot take an already typed equals sign. */
+        /* The item may have fewer delimiters. In a signature the
+           equals sign after `let x` belongs to the pattern. */
         switch (Form.Expansion.try_get(sort, Tile.token(t, 0))) {
+        | Some(([word], _)) when Tile.r_shard(t) > 0 =>
+          let (form, sort) = Form.classify_label(sort, [word]);
+          let first =
+            Piece.Tile({
+              ...Tile.shard_of(t, 0),
+              form,
+              sort,
+            });
+          let rest =
+            List.concat_map(
+              Tile.contained_children(t),
+              ~f=((_, child, right)) => {
+                let (form, sort) =
+                  Form.classify_label(sort, Tile.effective_label(right));
+                child
+                @ [
+                  Piece.Tile({
+                    ...Tile.shard_of(t, 0),
+                    id: fresh(t.id),
+                    form,
+                    sort,
+                  }),
+                ];
+              },
+            );
+          ((false, true), [first, ...rest]);
         | Some((label, _)) when Tile.r_shard(t) < List.length(label) =>
           let (form, sort) = Form.classify_label(sort, label);
           (
             (false, true),
-            Piece.Tile({
-              ...t,
-              form,
-              sort,
-            }),
+            [
+              Piece.Tile({
+                ...t,
+                form,
+                sort,
+              }),
+            ],
           );
         | Some(_)
-        | None => ((false, changed), p)
+        | None => ((false, changed), [p])
         }
       | Tile(_)
-      | Projector(_) => ((false, changed), p)
+      | Projector(_) => ((false, changed), [p])
       }
     );
-  after_gap || changed ? Segment.remold(items, sort) : seg;
+  after_gap || changed ? Segment.remold(List.concat(items), sort) : seg;
 };
 
 /* After a missing semicolon, a type or pattern can have taken the
    following item as its own (even the word module as a type name).
    Remold each run at its own sort before completion regrouts it. */
-let item_lines = (~only_tile, sort, seg: Segment.t) => {
-  let first = seg =>
-    Sort.equal(sort, Mod)
-      ? module_items(~only_tile, ~sort, ~after_gap=false, seg) : seg;
+let item_lines = (~fresh, ~only_tile, sort, seg: Segment.t) => {
+  /* A closing bracket can expose a separator on the first line too.
+     In `{let[1;let}` the second let starts another item once the
+     list is closed, in a signature as well as in a module. */
+  let first = module_items(~fresh, ~only_tile, ~sort, ~after_gap=false);
   if (!List.exists(seg, ~f=Piece.is_grout)) {
     first(seg);
   } else {
@@ -2136,7 +2177,10 @@ let item_lines = (~only_tile, sort, seg: Segment.t) => {
     let (head, tail) = Util.ListUtil.split_first(lines);
     let rest =
       List.map2_exn(gaps, tail, ~f=(gap, line) =>
-        [gap, ...module_items(~only_tile, ~sort, ~after_gap=true, line)]
+        [
+          gap,
+          ...module_items(~fresh, ~only_tile, ~sort, ~after_gap=true, line),
+        ]
       );
     first(head) @ List.concat(rest);
   };
@@ -2679,7 +2723,7 @@ and complete_deep =
   let seg = Segment.take_back(seg);
   let seg =
     Sort.equal(sort, Mod) || Sort.equal(sort, Sig)
-      ? item_lines(~only_tile, sort, seg) : seg;
+      ? item_lines(~fresh=case_id, ~only_tile, sort, seg) : seg;
   let complete_children = (t: Tile.t): list(completion_result) =>
     Tile.sorted_children(t)
     |> List.map(~f=((sort, child)) =>
@@ -2957,6 +3001,9 @@ let derive_insertions =
          List.init(b - a, ~f=k => a + k)
          |> List.filter_map(~f=j =>
               switch (fst(arr[j])) {
+              /* An original shard freed by a change of form can
+                 have a new id. Only compound forms gain delimiters. */
+              | LShard(t, _) when !Tile.is_multidelimiter(t) => None
               | LShard(t, i) =>
                 let trailing_hole =
                   j + 1 < b

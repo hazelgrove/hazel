@@ -1728,6 +1728,31 @@ let forms_inside_brackets =
             Order.move_to(9, enter("type,t[{}in")),
             "type ,t = [{}] in",
           );
+          check(
+            Order.move_to(8, enter("module:a{let[1;let}in")),
+            "module : a = {let [1] = ; let = } in",
+          );
+          check(
+            Order.move_to(8, enter("module:a{let x;let y == b = 1}in")),
+            "module : a {let x; let y == b = 1} = in",
+          );
+          check(
+            Order.move_to(8, enter("module:a{let[1;let x=2}in")),
+            "module : a = {let [1] = ; let x=2} in",
+          );
+          let sig_ = enter("1:{let[1;let x=2}");
+          check(sig_, "1 : {let [1]; let x=2}");
+          Alcotest.(check(list(string)))(
+            "the equals sign was already there",
+            ["]"],
+            CanonicalCompletion.for_editor(Zipper.zip(sig_)).insertions
+            |> List.concat_map(~f=(i: CanonicalCompletion.insertion) =>
+                 List.map(
+                   i.delimiters, ~f=(d: CanonicalCompletion.delimiter_info) =>
+                   d.text
+                 )
+               ),
+          );
           check(enter("type{let"), "type {let = } = in");
           check(enter("type{module M"), "type {module M = } = in");
           check(
