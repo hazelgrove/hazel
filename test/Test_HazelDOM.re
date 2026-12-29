@@ -657,6 +657,12 @@ let with_page = f => {
     [
       ("createElementNS", Js.Unsafe.inject(make)),
       (
+        "createTextNode",
+        Js.Unsafe.pure_js_expr(
+          {|(function(text) { return { nodeType: 3, data: text, length: text.length }; })|},
+        ),
+      ),
+      (
         "createElement",
         Js.Unsafe.inject(
           Js.wrap_callback(tag =>
@@ -2200,3 +2206,127 @@ let type_laws =
     );
 
 let tests = (fst(tests), snd(tests) @ type_laws @ attribute_laws);
+
+/* Observe equality of views at the page. Functions are compared by
+   sending the event to both and observing every message and effect. */
+let mapping_laws = {
+  open IdTagged.FreshGrammar;
+  let eval = Test_Evaluator_Prelude.parse_and_evaluate;
+  let case = (name, ty, build, view) => {
+    let id = lazy(eval("fun n -> n"));
+    let f = lazy(eval("fun n -> n + 3"));
+    let g = lazy(eval("fun n -> n * 2"));
+    let fg = lazy(eval("fun n -> n * 2 + 3"));
+    let map = (d, fn) =>
+      Test_Evaluator_Prelude.evaluate(
+        Exp.ap(
+          Forward,
+          Exp.builtin_fun(name),
+          Exp.tuple([d, Lazy.force(fn)]),
+        ),
+      );
+    let seen = d => {
+      let (node, sent) = observe(view(d));
+      (shape(node), sent);
+    };
+    QuickAndSlow.law(
+      ~quick=6,
+      ~count=200,
+      ~slow_cases=arb_value(~shortest=0, ty),
+      name ++ " preserves identity and composition and maps every message",
+      arb_value(~fuel=1, ~shortest=0, ty),
+      value => {
+        let d = build(value);
+        let (tree, sent) as before = seen(d);
+        let expected = (
+          tree,
+          List.map(sent, ~f=delivery =>
+            {
+              ...delivery,
+              messages: List.map(delivery.messages, ~f=n => n * 2 + 3),
+            }
+          ),
+        );
+        let composed = seen(map(d, fg));
+        check(
+          bool,
+          "identity",
+          true,
+          Poly.equal(before, seen(map(d, id))),
+        );
+        check(
+          bool,
+          "composition",
+          true,
+          Poly.equal(composed, seen(map(map(d, g), f))),
+        );
+        check(bool, "messages", true, Poly.equal(expected, composed));
+        true;
+      },
+    );
+  };
+  /* Always include an event below a child, even on a draw of bare text. */
+  let nested = d => {
+    let click =
+      Exp.ap(Forward, Exp.constructor("OnClick", None), Exp.int(7));
+    let list = Exp.list_lit(~ty=Typ.unknown(Internal));
+    Exp.ap(
+      Forward,
+      Exp.constructor("Div", None),
+      Exp.tuple([list([]), list([span(click), d])]),
+    );
+  };
+  case("html_map", BuiltinsADT.HTML.t, nested, Fn.id)
+  @ case("attr_map", BuiltinsADT.HTML.attr, Fn.id, span);
+};
+
+let map_examples = {
+  let eval = Test_Evaluator_Prelude.parse_and_evaluate;
+  let send = (src, event, expected, prevent, stop) =>
+    test_case(
+      src,
+      `Quick,
+      () => {
+        let (sent, p, s) = dispatch(eval(src), event, sample());
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          event,
+          [eval(expected)],
+          sent,
+        );
+        check(bool, "preventDefault", prevent, p);
+        check(bool, "stopPropagation", stop, s);
+      },
+    );
+  [
+    send(
+      {|let v : Html(Int) = Button([OnClick(3)], [Br, Text("three")]) in html_map(v, fun n -> n == 3) : Html(Bool)|},
+      "click",
+      "true",
+      false,
+      false,
+    ),
+    send(
+      {|let a : Attr(Int) = OnWheel(fun w -> w.deltaMode) in Input([attr_map(a, fun n -> n == 1)]) : Html(Bool)|},
+      "wheel",
+      "true",
+      false,
+      false,
+    ),
+    send(
+      {|let prefix = "seen " in let view = Input([On("paste", fun e -> prefix ++ e.paste)]) in html_map(view, fun s -> s ++ "!")|},
+      "paste",
+      {|"seen pasted!"|},
+      false,
+      false,
+    ),
+    send(
+      {|let a = OnCustom("keydown", fun e -> (message=e.keyboard.key, preventDefault=e.keyboard.ctrl, stopPropagation=e.keyboard.shift)) in Input([attr_map(a, fun s -> s ++ "!")])|},
+      "keydown",
+      {|"a!"|},
+      true,
+      false,
+    ),
+  ];
+};
+let tests = (fst(tests), snd(tests) @ map_examples @ mapping_laws);
