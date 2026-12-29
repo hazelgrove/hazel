@@ -312,11 +312,33 @@ let menhir_read = (text: string): option(Exp.t) =>
   | exception (Failure(_)) => None
   };
 
-/* A field that is no name keeps its error mark inside a hole
-   (`x. <<1 ? `DivideByZero`>>`), which prints but not the mark, so a program
-   that is to read back has the field without it. */
-let unmark_fields = (e: Exp.t): Exp.t =>
+/* Draw the forms the grammar can write. The recursive AST can put
+   a parameter after a result annotation. In M:A(x) it belongs to A.
+   Keep every parameter and annotation, in the order of appliedMPat. */
+let for_printing = (e: Exp.t): Exp.t =>
   Exp.map_term(
+    ~f_mpat=
+      (continue, mp) => {
+        let mp: MPat.t = continue(mp);
+        let rec before = (head: MPat.t, attach: MPat.t => MPat.term): MPat.t =>
+          switch (head.term) {
+          | Asc(inner, t) => {
+              ...head,
+              term: Asc(before(inner, attach), t),
+            }
+          | _ => {
+              ...mp,
+              term: attach(head),
+            }
+          };
+        switch (mp.term) {
+        | Arguments(head, p) => before(head, m => Arguments(m, p))
+        | TypeParams(head, t) => before(head, m => TypeParams(m, t))
+        | _ => mp
+        };
+      },
+    /* A field that is no name keeps its error mark inside a hole.
+       The field prints without the mark. */
     ~f_label=
       (continue, l) =>
         switch (l.term) {
@@ -487,7 +509,7 @@ let printed_programs_read_back = {
     "Printed programs read back, alike in both parsers",
     QCheck_Util.core_exps(quick_cases),
     program => {
-      let program = unmark_fields(program);
+      let program = for_printing(program);
       let printed = print_and_read(program);
       if (Option.is_none(printed.by_menhir)) {
         QuickAndSlow.reach(given_up);
