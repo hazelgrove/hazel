@@ -605,12 +605,15 @@ let definition =
 
 let find_value = (ms, name) => definition(lookup(ms, ValueRoot(name)));
 let find_type_def = (ms, name) => definition(lookup(ms, TypeRoot(name)));
-let has_type = (ms, name) =>
-  switch (lookup(ms, TypeRoot(name))) {
+let present = (ms, root) =>
+  switch (lookup(ms, root)) {
   | Missing => false
   | Manifest(_)
   | Abstract(_) => true
   };
+
+let has_type = (ms, name) => present(ms, TypeRoot(name));
+let contains = (ms, m) => present(ms, key(m));
 
 let has_hidden = items =>
   List.exists(items, ~f=(item: t) =>

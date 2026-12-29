@@ -499,6 +499,49 @@ let accepts_kind = (name, ty, kind) => {
   TypKind.consistent(actual, kind);
 };
 
+let member_cast_type = (items, own_types) => {
+  /* Check even a selection from an unfinished module at the module's
+     own representation. What remains relative after reading each
+     member on its own is exactly the abstract part of the signature. */
+  let rec representation = (members, path) =>
+    switch (path) {
+    | [] => None
+    | [name] =>
+      let types =
+        phys_equal(members, items) ? own_types : Mod.type_bindings(members);
+      Option.map(Map.find(types, name), ~f=snd);
+    | [first, ...rest] =>
+      let* m = Mod.member(members, first);
+      switch (DHExp.term_of(m)) {
+      | Module(inner)
+      | Closure(_, { term: Module(inner), _ }) =>
+        representation(inner, rest)
+      | _ => None
+      };
+    };
+  Typ.map_dependencies(~f=(~out, ~call, path, reference) =>
+    out != 0
+      ? reference
+      : (
+        /* A call's result is not a field to look up. No application
+           is evaluated for a cast at its abstract type. */
+        switch (call ? None : representation(items, path)) {
+        | Some(own) =>
+          IdTagged.with_called(
+            [
+              {
+                name: reference,
+                args: [],
+              },
+            ],
+            own,
+          )
+        | None => Typ.temp(Unknown(Internal))
+        }
+      )
+  );
+};
+
 /* A cast that only leaves out other members (ModuleHelpers.leave_out). */
 let cast_member = (~recur, s, x, ty, v) =>
   ClosedSig.keeps(Sig.closed(s), x) ? v : recur(Asc(v, ty) |> DHExp.fresh);
@@ -562,47 +605,7 @@ let seal =
      placed first cannot capture a mention. */
   let is_type_member = name => Sig.has_type(declarations, name);
   let own_types = Mod.type_bindings(items);
-  /* Check even a selection from an unfinished module at the module's
-     own representation. What remains relative after reading each
-     member on its own is exactly the abstract part of the signature. */
-  let rec representation = (members, path) =>
-    switch (path) {
-    | [] => None
-    | [name] =>
-      let types =
-        phys_equal(members, items) ? own_types : Mod.type_bindings(members);
-      Option.map(Map.find(types, name), ~f=snd);
-    | [first, ...rest] =>
-      let* m = Mod.member(members, first);
-      switch (DHExp.term_of(m)) {
-      | Module(inner)
-      | Closure(_, { term: Module(inner), _ }) =>
-        representation(inner, rest)
-      | _ => None
-      };
-    };
-  let private_cast =
-    Typ.map_dependencies(~f=(~out, ~call, path, reference) =>
-      out != 0
-        ? reference
-        : (
-          /* A call's result is not a field to look up. No application
-             is evaluated for a cast at its abstract type. */
-          switch (call ? None : representation(items, path)) {
-          | Some(own) =>
-            IdTagged.with_called(
-              [
-                {
-                  name: reference,
-                  args: [],
-                },
-              ],
-              own,
-            )
-          | None => Typ.temp(Unknown(Internal))
-          }
-        )
-    );
+  let private_cast = member_cast_type(items, own_types);
   let is_last_of_name = (i, name) =>
     Option.exists(Map.find(own_types, name), ~f=((j, _)) => i == j);
   let is_declared = x =>
@@ -1740,9 +1743,11 @@ let module_member = (d: DHExp.t, name) => {
             s,
           );
         };
-      (members, v);
-    | (Asc(inner, previous), Sig(s)) =>
-      let* (visible, v) = select(inner, previous);
+      (members, items, v);
+    /* Going through the unknown module guard forgets even the
+       earlier declarations. They cannot justify an early projection. */
+    | (Asc(inner, previous), Sig(s)) when !Typ.is_any_module(t) =>
+      let* (visible, items, v) = select(inner, previous);
       let members = Typ.sig_members(s);
       let available = (item: Sig.member) =>
         switch (item) {
@@ -1760,15 +1765,35 @@ let module_member = (d: DHExp.t, name) => {
           )
         };
       let* () = Option.some_if(List.for_all(members, ~f=available), ());
-      let+ wanted = Sig.find_value(members, name);
-      (members, cast_member(~recur=transition_multiple, s, name, wanted, v));
+      /* Project as if each seal had completed. A hole retains the
+         undeclared members of the preceding view. The value already
+         passed that check. Declared members get the same private
+         instance of the cast as when sealing a completed module. */
+      let keeps = Sig.holes(Sig.items(s));
+      let+ v =
+        switch (Sig.find_value(members, name)) {
+        | None => Option.some_if(keeps.values, v)
+        | Some(ty) =>
+          let wanted = member_cast_type(items, Mod.type_bindings(items), ty);
+          Some(cast_member(~recur=transition_multiple, s, name, wanted, v));
+        };
+      let retained =
+        if (keeps.types || keeps.values) {
+          members
+          @ List.filter(visible, ~f=m =>
+              Sig.covers_member(keeps, m) && !Sig.contains(members, m)
+            );
+        } else {
+          members;
+        };
+      (retained, items, v);
     | _ => None
     };
   };
   switch (DHExp.term_of(d)) {
   | Module(items)
   | Closure(_, { term: Module(items), _ }) => Mod.member(items, name)
-  | Asc(e, ty) => Option.map(select(e, ty), ~f=snd)
+  | Asc(e, ty) => Option.map(select(e, ty), ~f=((_, _, v)) => v)
   | _ => None
   };
 };

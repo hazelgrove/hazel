@@ -121,3 +121,5 @@ let realize:
   list(t);
 let hidden_kind: list(TermBase.TPat.t) => TypKind.t;
 let has_type: (list(member), string) => bool;
+/* Whether a member of this name and namespace is declared. */
+let contains: (list(member), member) => bool;
