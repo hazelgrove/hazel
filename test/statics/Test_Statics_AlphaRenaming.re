@@ -948,19 +948,21 @@ module Shrink = {
       vs,
     );
 
-  /* The type an alias's definition is, under its `rec`s. */
+  /* The head that supplies constructors, as in ctrs_of. */
   let rec head: typ => typ =
     fun
+    | TypAbs(_, t)
     | Rec(_, t) => head(t)
     | t => t;
 
   /* An alias's definition, bringing the same constructors into scope: a
-     sum, under its `rec`s, keeps its constructors, a reference or path to
+     sum, under `rec` or `abs`, keeps its constructors, a reference or path to
      a type that may be a sum is kept, and anything else shrinks to none of
      those. */
   let rec definition: QCheck.Shrink.t(typ) = t =>
     switch (head(t), t) {
     | (Sum(_), Rec(a, t)) => definition(t) >|= (t => Rec(a, t))
+    | (Sum(_), TypAbs(bs, t)) => definition(t) >|= (t => TypAbs(bs, t))
     | (Sum(_), Sum(vs)) => arguments(vs) >|= (vs => Sum(vs))
     | (Var(_) | Path(_), _) => empty
     | _ =>
@@ -1143,6 +1145,21 @@ let constructor_capture =
     () => {
       let param = label(Type([]), "a");
       let bundle = TypAbs([param.names], Sum([("T", None)]));
+      let check_shrinks = t =>
+        Shrink.definition(t, shrunk =>
+          Alcotest.(check(list(string)))(
+            "constructors after shrinking the definition",
+            ctrs_of([], t),
+            ctrs_of([], shrunk),
+          )
+        );
+      check_shrinks(bundle);
+      check_shrinks(
+        Rec(
+          param.names,
+          TypAbs([param.names], Sum([("T", Some(Bool))])),
+        ),
+      );
       let cs = ctrs_of([], bundle);
       Alcotest.(check(list(string)))("introduced constructors", ["T"], cs);
       let owner = {
