@@ -97,36 +97,10 @@ let recursive = (n: int, leaf: Typ.t): Typ.t => {
 /* [f] at a size and at twice that: [count] says how much it did, and the second
    does at most [growth] times as much. */
 let at_once = (~count: ref(int), ~n: int, ~growth=5, name, f: int => unit) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let start = Stdlib.Sys.time();
-      let work = n => {
-        let before = count^;
-        f(n);
-        count^ - before;
-      };
-      let (once, twice) = (work(n), work(2 * n));
-      check(
-        bool,
-        Printf.sprintf(
-          "%s: %d looks, and at twice the size %d",
-          name,
-          once,
-          twice,
-        ),
-        true,
-        twice <= growth * max(once, 1),
-      );
-      /* Only against no end. */
-      check(
-        bool,
-        name ++ " ends",
-        true,
-        Float.(Stdlib.Sys.time() - start < 60.),
-      );
-    },
+  test_case(name, `Quick, () =>
+    WorkCount.check_growth(~n, ~growth, ~what=name, n =>
+      snd(WorkCount.counted(count, () => f(n)))
+    )
   );
 
 /* `rec L -> abs x -> + N + A(…) + C(L(x))` at [arg], the parameter in a large

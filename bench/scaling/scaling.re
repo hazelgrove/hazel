@@ -166,11 +166,13 @@ let known: list(exception_) = {
   ]);
 };
 
-/* Families of which only the statics is measured. The fast parser reads no
-   type hole with an expression in it, so each program is typed in a character at a time,
-   which takes far longer than what is measured; and it is statics alone that
-   goes into a type hole. And those that are one type, and a use of it. */
+/* Families of which only the statics is measured: poly placement; programs
+   whose type hole holds an expression (the fast parser reads no type hole with
+   an expression in it, so each program is typed in a character at a time, which
+   takes far longer than what is measured; and it is statics alone that goes
+   into a type hole); and those that are one type, and a use of it. */
 let statics_only = [
+  "poly placement",
   "nested type holes",
   "doubled entries",
   "doubled entries, of a hole",
@@ -902,6 +904,23 @@ let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--list"] =>
     self_test();
+    /* The graph module must take the batch path. Typing its characters
+       one at a time can still reproduce the text verbatim (Test_FastParse). */
+    skip_uncounted();
+    let (segment, blocks) =
+      count(() => FastParse.of_text(~root=Exp, EditorWork.graph_module));
+    if (Option.is_none(segment)) {
+      failwith("FastParse rejected the graph module");
+    };
+    let budget = 380000.;
+    if (blocks > budget || blocks < 0.75 *. budget) {
+      Printf.eprintf(
+        "FastParse: graph module took %.0f blocks (budget %.0f). Check for a regression or lower a stale budget.\n",
+        blocks,
+        budget,
+      );
+      exit(1);
+    };
     let small = caret_work(50);
     let large = caret_work(500);
     if (large > 2. *. small) {

@@ -4386,9 +4386,11 @@ let tests = (
         }
       )
     ),
-    /* 2782/F146: 16 lists in each other took ten seconds */
+    /* 2782/F146: reanalyzing a child even when its element type did not
+       change doubled the work at each level. Count the nodes statics builds
+       for each shape separately, including the long right spine. */
     test_case(
-      "Nested list patterns and long cons chains at ? check quickly",
+      "Nodes built checking nested list patterns and long cons chains at ?",
       `Quick,
       () => {
         open IdTagged.FreshGrammar;
@@ -4410,8 +4412,12 @@ let tests = (
             Pat.cons(Pat.int(i), acc)
           );
         List.iter(
-          [nested_list, nested_cons, long_cons],
-          ~f=pat => {
+          [
+            ("nested lists", nested_list, 9000),
+            ("nested cons", nested_cons, 12000),
+            ("long cons", long_cons, 7000),
+          ],
+          ~f=((shape, pat, budget)) => {
             let exp =
               Exp.(
                 fn(
@@ -4424,15 +4430,19 @@ let tests = (
                   None,
                 )
               );
-            let t0 = Stdlib.Sys.time();
-            let (map, _) = statics(exp);
-            let elapsed = (Stdlib.Sys.time() -. t0) *. 1000.;
+            let ((map, _), nodes) =
+              WorkCount.nodes_built(() => statics(exp));
             check(bool, "no errors", false, has_errors(map));
             check(
               bool,
-              Printf.sprintf("checked in %.0f ms (< 5000 ms)", elapsed),
+              Printf.sprintf(
+                "%s: %d nodes (budget %d)",
+                shape,
+                nodes,
+                budget,
+              ),
               true,
-              Float.(elapsed < 5000.),
+              nodes > 0 && nodes <= budget,
             );
           },
         );
