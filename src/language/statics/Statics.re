@@ -70,19 +70,60 @@ include StaticsBase;
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
 
-/* A proof quotes its proposition. A result type cannot keep referring
-   to one of the values bound here once that binding is out of scope.
-   Use the context of the proposition to distinguish shadowed names. */
+/* A proof quotes its proposition. Only proof types can keep a
+   reference to a value binding in a result or an expectation. */
+let map_proofs = (ty, f) =>
+  if (!Typ.has_proof(ty)) {
+    ty;
+  } else {
+    let f_typ =
+      TypWalk.once((continue, ty) =>
+        switch (Typ.term_of(ty)) {
+        | ProofOf(e) => f(ty, e)
+        | _ => Typ.has_proof(ty) ? continue(ty) : ty
+        }
+      );
+    Typ.map_term(~f_typ, ty);
+  };
+
+/* The definition is outside the pattern. Its expectation cannot
+   quote an earlier binder of that pattern: only after matching the
+   definition do we know which module that binder might name. Check
+   such annotations on the pattern, as in a case arm. */
+let pattern_expectation = (~inner, ~outer, ty) => {
+  let bound = lazy(Ctx.added_bindings(inner, outer));
+  map_proofs(
+    ty,
+    (ty, e) => {
+      let local = ref(false);
+      let f_exp = (cont, e: Exp.t) => {
+        switch (e.annotation.quoted) {
+        | Some(FreeName(x))
+            when Option.is_some(Ctx.lookup_var_named(Lazy.force(bound), x)) =>
+          local := true
+        | _ => ()
+        };
+        local^ ? e : cont(e);
+      };
+      ignore(Exp.map_term(~f_exp, e));
+      local^ ? Typ.temp(Unknown(SynSwitch)) : ty;
+    },
+  );
+};
+
+/* A result type cannot keep referring to one of the values bound
+   here once that binding is out of scope. Use the context of the
+   proposition to distinguish shadowed names. */
 let proof_scope_marks = (m, ty, bound): list(Mark.t) =>
   if (!Typ.has_proof(ty)) {
     [];
   } else {
     let leaving = Id.Set.of_list(bound());
     let names = ref([]);
-    let f_typ =
-      TypWalk.once((continue, ty) =>
-        switch (Typ.term_of(ty)) {
-        | ProofOf(e) =>
+    ignore(
+      map_proofs(
+        ty,
+        (ty, e) => {
           /* The co-context distinguishes a capitalized module from
              a constructor. Only its uses as a value escape here.
              A type path in an annotation closes with the type. */
@@ -101,10 +142,9 @@ let proof_scope_marks = (m, ty, bound): list(Mark.t) =>
             )
           );
           ty;
-        | _ => Typ.has_proof(ty) ? continue(ty) : ty
-        }
-      );
-    ignore(Typ.map_term(~f_typ, ty));
+        },
+      ),
+    );
     names^
     |> List.dedup_and_sort(~compare=String.compare)
     |> List.map(~f=x => Mark.ProofEscapes(x));
@@ -1338,10 +1378,13 @@ and uexp_to_info_map_core =
       | Var(_) when !fn_shaped => (syn, ctx)
       | _ =>
         let pattern = binder_info(~is_synswitch=true, ~ana=syn, p);
-        (
-          Typ.leave_scope(~inner=pattern.ctx, ~outer=ctx, pattern.ty),
-          pattern.ctx,
-        );
+        let ty =
+          switch (Pat.strip_wrappers(p).term) {
+          | Tuple(_) =>
+            pattern_expectation(~inner=pattern.ctx, ~outer=ctx, pattern.ty)
+          | _ => pattern.ty
+          };
+        (Typ.leave_scope(~inner=pattern.ctx, ~outer=ctx, ty), pattern.ctx);
       };
     /* The type the Asc rule gives a definition, before checking its body. */
     let ascription = (~ctx, def) =>

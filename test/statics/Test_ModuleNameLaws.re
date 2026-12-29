@@ -926,6 +926,30 @@ let proof_alias = d => {
   };
   verify(pre ++ by(d, owner, name => cast(name)), true);
   verify(independent ++ cast(target), false);
+  /* A later annotation in the same pattern sees the second name.
+     The right side of a let is outside the scope of that name. */
+  let pair = name => {
+    let pat = "p:proof_of " ++ proposition("n") ++ " end";
+    let (lhs, rhs) =
+      d.other_first
+        ? ("(a=n,b=" ++ pat ++ ")", "(b=t,a=" ++ name ++ ")")
+        : ("(n," ++ pat ++ ")", "(" ++ name ++ ",t)");
+    let shadow = d.shadow ? fmt("let n=%s in ", target) : "";
+    independent
+    ++ fmt("theorem t=%s in ", proposition(owner))
+    ++ shadow
+    ++ fmt("let %s=%s in 1", lhs, rhs);
+  };
+  let same = pair(owner);
+  expect(
+    same,
+    "the earlier binder is a second name",
+    "1",
+    value(clean(same)),
+  );
+  marked(pair(target), "the proof is about a different module", text =>
+    word(text, "proof_of")
+  );
   /* The same quotation can itself bind a module. Checking such
      a binding may drop a member or rewrite the binding as a let. */
   let local = name => {

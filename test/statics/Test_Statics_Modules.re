@@ -5355,6 +5355,9 @@ let test_proof_of_binding_scoping =
     () => {
       List.iter(
         [
+          "module M={let x=1} in theorem t=M.x==1 in let (n,p:proof_of n.x==1 end)=(M,t) in 0",
+          "module M={let x=1} in theorem t=M.x==1 in case (M,t) | (n,p:proof_of n.x==1 end) => 0 end",
+          "module M={let x=1} in theorem t=M.x==1 in {let (a=n,b=p:proof_of n.x==1 end)=(b=t,a=M);let y=0}:{let y:Int}",
           "let m = { type T = Int } in fun (p : proof_of ((fun (m : { type T = Bool }, x : m.T) -> x)({ type T = Bool }, true)) end) -> p",
           "let m = { type T = Int } in fun (p : proof_of (let f(x : m.T)(m : { type T = Bool }) : m.T = true in f(1)({ type T = Bool })) end) -> p",
           "let m = { type T = () } in type P = proof_of (let m = (() : m.T) in true) end in let m = { type T = Int } in fun (p : P) -> p",
