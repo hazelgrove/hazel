@@ -131,6 +131,11 @@ module Ctr = {
   type all_ctrs =
     | Unknown
     | Infinite
+    /* A sum type with a hole (`BadEntry`): known variants are checked for
+       exhaustiveness and redundancy, while the hole keeps the type open so no
+       finite set of variants makes a later wildcard redundant or collapses
+       `+ ?` to Void. */
+    | Partial(Map.t(arity))
     | Finite(Map.t(arity));
 
   let arity_of = (ctr, all_ctrs: all_ctrs): arity => {
@@ -139,6 +144,7 @@ module Ctr = {
     switch (all_ctrs) {
     | Unknown
     | Infinite => unknown_arity()
+    | Partial(all_ctrs)
     | Finite(all_ctrs) =>
       Map.find(all_ctrs, ctr)
       |> Option.value_or_thunk(~default=unknown_arity)
@@ -149,7 +155,15 @@ module Ctr = {
   let all_ctrs_of_typ = (ty: Typ.t): all_ctrs => {
     switch (ty.term) {
     | Sum(map) =>
-      Finite(
+      let has_bad_entry =
+        List.exists(
+          map,
+          ~f=
+            fun
+            | ConstructorMap.BadEntry(_) => true
+            | Variant(_) => false,
+        );
+      let ctrs =
         map
         |> List.filter_map(
              ~f=
@@ -160,8 +174,8 @@ module Ctr = {
                  Some((mk(ctr, 1), [arg_ty]))
                | BadEntry(_) => None,
            )
-        |> Map.of_list,
-      )
+        |> Map.of_list;
+      has_bad_entry ? Partial(ctrs) : Finite(ctrs);
     | Prod(elts) =>
       Finite(
         Map.singleton(
@@ -214,14 +228,17 @@ module Ctr = {
     };
   };
 
+  let seen_all_in_map = (seen_ctrs, ctrs: Map.t(arity)) =>
+    Map.for_alli(ctrs, ~f=(~key, ~data as _)
+      /* `Core.` because `Set` is shadowed by `Ctr.Set` above. */
+      => Core.Set.mem(seen_ctrs, key));
+
   let seen_all_ctrs = (seen_ctrs, all_ctrs: all_ctrs) => {
     switch (all_ctrs) {
     | Unknown
-    | Infinite => false
-    | Finite(all_ctrs) =>
-      Map.for_alli(all_ctrs, ~f=(~key, ~data as _)
-        /* `Core.` because `Set` is shadowed by `Ctr.Set` above. */
-        => Core.Set.mem(seen_ctrs, key))
+    | Infinite
+    | Partial(_) => false
+    | Finite(all_ctrs) => seen_all_in_map(seen_ctrs, all_ctrs)
     };
   };
 };
@@ -360,6 +377,7 @@ module UnseenPatternList: UnseenPatternList = {
 
     let lacks_ctr =
       switch (all_ctrs) {
+      | Partial(ctrs)
       | Finite(ctrs) => !Ctr.Map.mem(ctrs, ctr)
       | Unknown
       | Infinite => false
@@ -428,12 +446,12 @@ module UnseenPatternList: UnseenPatternList = {
       | ProofOf(_)
       | DrvQuoteTy(_)
       | Deferral
+      | ProdProjection(_)
+      | ProdExtension(_)
       | Var(_)
       | Label(_) => hidden
       | Parens(_)
       | Projector(_)
-      | ProdProjection(_)
-      | ProdExtension(_)
       | Sig(_) =>
         failwith(
           "value_of_ctr called with a non-normalized type: "
@@ -511,6 +529,14 @@ module UnseenPatternList: UnseenPatternList = {
       switch (all_ctrs) {
       | Unknown
       | Infinite => cons_wild(rest)
+      | Partial(ctrs) =>
+        switch (
+          Ctr.Map.keys(ctrs)
+          |> List.find(~f=ctr => !Set.mem(seen_in_col.seen_ctrs, ctr))
+        ) {
+        | Some(ctr) => cons_new_ctr(ctr, col_type, all_ctrs, rest)
+        | None => cons_wild(rest)
+        }
       | Finite(ctrs) =>
         cons_new_ctr(
           find_first_unseen_ctr(seen_in_col, ctrs),
@@ -548,12 +574,12 @@ module UnseenPatternList: UnseenPatternList = {
     | ProofOf(_)
     | DrvQuoteTy(_)
     | Deferral
+    | ProdProjection(_)
+    | ProdExtension(_)
     | Var(_)
     | Label(_) => cons_wild(rest)
     | Parens(_)
     | Projector(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
     | Sig(_) =>
       failwith(
         "cons_from_type called with a non-normalized type: "
@@ -576,6 +602,11 @@ module UnseenPatternList: UnseenPatternList = {
       switch (all_ctrs) {
       | Unknown
       | Infinite => cons_wild(rest)
+      | Partial(ctrs) =>
+        switch (Ctr.Map.min_elt(ctrs)) {
+        | Some((ctr, _)) => cons_new_ctr(ctr, col_type, all_ctrs, rest)
+        | None => cons_wild(rest)
+        }
       | Finite(ctrs) =>
         cons_new_ctr(
           Ctr.Map.min_elt_exn(ctrs) |> fst,
@@ -598,12 +629,12 @@ module UnseenPatternList: UnseenPatternList = {
     | ProofOf(_)
     | DrvQuoteTy(_)
     | Deferral
+    | ProdProjection(_)
+    | ProdExtension(_)
     | Var(_)
     | Label(_) => cons_wild(rest)
     | Parens(_)
     | Projector(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
     | Sig(_) =>
       failwith(
         "prepend_from_type called with a non-normalized type: "
@@ -921,6 +952,8 @@ module Submatrices = {
     let first_col_exhaustive =
       switch (all_ctrs) {
       | Unknown => true
+      | Partial(ctrs) =>
+        seen_truth || seen_hole || Ctr.seen_all_in_map(seen_ctrs, ctrs)
       | Infinite
       | Finite(_) => seen_truth || seen_hole || seen_all_ctrs
       };
@@ -1110,13 +1143,15 @@ module CheckMatrix: CheckMatrix = {
             switch (col_tys_of(ctr)) {
             | [] =>
               let unseen_pattern' =
-                extend_empty_unseen_pat(
-                  ctr,
-                  first_col_exhaustive,
-                  first_col_ty,
-                  all_ctrs,
-                  seen_data,
-                );
+                is_exhaustive
+                  ? extend_empty_unseen_pat(
+                      ctr,
+                      first_col_exhaustive,
+                      first_col_ty,
+                      all_ctrs,
+                      seen_data,
+                    )
+                  : unseen_pattern;
               (is_exhaustive, unseen_pattern', redundant_rows);
             | [_, ..._] as col_tys =>
               let {
