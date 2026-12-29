@@ -903,54 +903,52 @@ let settle =
     /* New holes go where text will come next. That is after the caret, but
        not where the edit works from left to right through what is there:
        deletes forward, or splits or encloses it. */
-    let (d, merge_tokens) =
-      switch (a, was.caret, was.selection.content) {
-      /* A cut leaves the next hole on the deleted side. Keep an
-         unfinished operand (.23 from 1.23) whole for the next key. */
-      | (Destruct(Local(d, key)), Inner(_), []) when z.caret == Outer =>
+    let repair = (~deleted=false, ~merge_tokens=true, d) =>
+      Settle.go(~was, ~d, ~grout_id?, ~deleted, ~merge_tokens, z, ~root);
+    let z =
+      switch (a) {
+      | Destruct(Local(d, key))
+          when
+            was.caret != Outer
+            && was.selection.content == []
+            && z.caret == Outer =>
+        /* A cut leaves the next hole on the deleted side. Keep an
+           unfinished operand (.23 from 1.23) whole for the next key. */
         let operand = z =>
           Zipper.caret_token(z)
           |> Option.exists(~f=Token.is_potential_operand);
-        (d, key != ByToken || d == Right || !operand(was) || operand(z));
-      | (Destruct(Local(Right, _)), _, _)
-      | (Insert(_), Inner(_), []) => (Left, true)
-      | (Insert(c), _, [_, ..._]) when Token.is_string_or_comment_delim(c) => (
-          Left,
-          true,
-        )
-      | _ => (Right, a != Introduce)
+        let merge_tokens =
+          key != ByToken || d == Right || !operand(was) || operand(z);
+        repair(~deleted=true, ~merge_tokens, d);
+      | Destruct(Local(Right, _)) => repair(~deleted=true, Left)
+      | Destruct(Local(Left, _) | Line(_))
+      | Cut => repair(~deleted=true, Right)
+      | Insert(c) =>
+        let before =
+          switch (was.caret, was.selection.content) {
+          | (Inner(_), []) => true
+          | (_, [_, ..._]) => Token.is_string_or_comment_delim(c)
+          | (Outer, []) => false
+          };
+        repair(before ? Left : Right);
+      /* The hole that is introduced, as in B(?), is to be filled. */
+      | Introduce => repair(~merge_tokens=false, Right)
+      | Reparse
+      | Buffer(_)
+      | Paste(_)
+      | Copy
+      | Project(_)
+      | Move(_)
+      | Select(_)
+      | Unselect
+      | Put_down
+      | ApplyCompletion(_)
+      | Probe(_)
+      | Format(_)
+      | AdjustIndent(_)
+      | ToggleLineComment
+      | Structural(_) => repair(Right)
       };
-    let z =
-      Settle.go(
-        ~was,
-        ~d,
-        ~grout_id?,
-        ~deleted=
-          switch (a) {
-          | Destruct(_)
-          | Cut => true
-          | Reparse
-          | Buffer(_)
-          | Paste(_)
-          | Copy
-          | Project(_)
-          | Move(_)
-          | Select(_)
-          | Unselect
-          | Insert(_)
-          | Put_down
-          | ApplyCompletion(_)
-          | Introduce
-          | Probe(_)
-          | Format(_)
-          | AdjustIndent(_)
-          | ToggleLineComment
-          | Structural(_) => false
-          },
-        ~merge_tokens,
-        z,
-        ~root,
-      );
     switch (a) {
     | Insert(_)
     | Put_down
