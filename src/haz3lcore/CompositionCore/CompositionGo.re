@@ -627,6 +627,7 @@ module Local = {
        class as typing, including Unicode names and the hole alias `…`. */
     let binder_follows = (binder, token) =>
       token == "let"
+      || token == "module"
       || token == "fun"
       || token == "type"
       || binder

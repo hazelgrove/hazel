@@ -4679,6 +4679,14 @@ let paste_funnel_tests = (
         "insert_let_eval",
       )
     }),
+    test_case("module also needs a binder", `Quick, () =>
+      expect_failure_mentioning(
+        "let x = 1 in x",
+        Insert(Before, "x", "module eval = { let a = 1 }"),
+        ["Note: `eval` is a reserved keyword"],
+        "insert_module_eval",
+      )
+    ),
     /* A reserved word where a binder is due is refused by name, whatever
        brackets, punctuation or comments come before it. */
     test_case("keyword where a binder is due is named", `Quick, () =>
@@ -4689,6 +4697,7 @@ let paste_funnel_tests = (
           ("let f = fun (eval, y) -> y in", "eval"),
           ("let {eval = 1 in", "eval"),
           ("let =debug = 1 in", "debug"),
+          ("module # c # test = {} in", "test"),
           ("let # c # eval = 1 in", "eval"),
         ],
         ~f=((code, word)) =>
@@ -4708,6 +4717,7 @@ let paste_funnel_tests = (
         let same = code => (code, code);
         List.iter(
           [
+            same("module M = test true end in"),
             same("let () = test true end in"),
             same("let (_) = test true end in"),
             same("let ? = test true end in"),
