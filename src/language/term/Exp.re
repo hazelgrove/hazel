@@ -97,6 +97,7 @@ let rep_id: t => Id.t = IdTagged.rep_id;
 let term_of: t => term = IdTagged.term_of;
 let unwrap: t => (term, term => t) = IdTagged.unwrap;
 
+[@keep "used by #2865"]
 let strip_projectors =
   map_term(
     ~f_exp=

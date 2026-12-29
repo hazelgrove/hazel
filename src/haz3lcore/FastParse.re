@@ -39,6 +39,7 @@ type tok = {
 
 let is_potential_token = Form.is_potential_token;
 let token = MenhirParser.Lexer.token(~is_potential_token);
+[@for_tests]
 let parse_program = MenhirParser.Interface.parse_program(~is_potential_token);
 
 type lexed = {

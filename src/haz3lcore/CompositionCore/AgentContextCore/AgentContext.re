@@ -27,6 +27,7 @@ module Utils = {
       ),
   };
 
+  [@for_tests]
   let freshen_paths = (model: Model.t, node_map: HighLevelNodeMap.t): Model.t => {
     {
       // Removes stale references to outdated paths

@@ -1412,6 +1412,7 @@ let rec strip_exp_f = (continue, e) =>
 /* At the root of a type in a term: its insides are left alone. */
 and strip_typ_f = (_continue, ty: Typ.t): Typ.t => strip_typ(ty);
 
+[@for_tests]
 let strip_exp = (e: Exp.t): Exp.t =>
   Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, e);
 

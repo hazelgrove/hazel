@@ -768,6 +768,7 @@ let quote_selection = (delim: string, z: t) => {
   (Zipper.trim_selected_text(z, text), z);
 };
 
+[@for_tests]
 let selected_text = (delim, z) => fst(quote_selection(delim, z));
 
 /* Check if text is valid for wrapping in the given delimiter.

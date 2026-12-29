@@ -78,6 +78,7 @@ let all_ids_temp = {
     );
 };
 
+[@for_tests]
 let replace_temp = {
   let f
       :
@@ -4886,6 +4887,7 @@ let normalize = (~expand=?, ~apply=?, ctx: Ctx.t, ty: t): t =>
     ty,
   );
 let for_family = f => new_normal_forms(~name_of_family=f, ());
+[@for_tests]
 let new_normal_forms = () => new_normal_forms();
 
 /* Bound on nested unfoldings of recursive families, whose arguments may
@@ -7647,20 +7649,10 @@ let tuple_elements = (ty: t): option(list(TupleEntry.t(t))) =>
   | Sig(_) => None
   };
 
-let arg_of_entry = (entry: TupleEntry.t(t)): t =>
-  switch (entry) {
-  | Labeled(eq, _, _) => {
-      term: Prod([entry]),
-      annotation: eq,
-    }
-  | Unlabeled(ty) => ty
-  };
-
 let entry_of_arg = (ty: t): TupleEntry.t(t) =>
   switch (ty) {
   | { term: Prod([Labeled(_, l, value)]), annotation } =>
     Labeled(annotation, l, value)
-  /* Only the shape above comes from a labeled entry (`arg_of_entry`). */
   | _ => Unlabeled(ty)
   };
 

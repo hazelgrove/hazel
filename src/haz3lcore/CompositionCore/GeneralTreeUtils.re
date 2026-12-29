@@ -103,6 +103,7 @@ let subtree_of =
   );
 };
 
+[@for_tests]
 let get_refs_to = (curr: Info.t, info_map: Id.Map.t(Info.t)): CoCtx.t => {
   /*
    Returns the CoCtx containing exclusively references to the given let/tyalis expression

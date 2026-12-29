@@ -327,6 +327,7 @@ let children_of = (node_map: t, node: node): list(node) => {
   List.map(~f=(id: Id.t) => find(node_map, id), node.children);
 };
 
+[@for_tests]
 let siblings_of = (node_map: t, node: node): list(node) => {
   List.map(~f=(id: Id.t) => find(node_map, id), node.siblings);
 };
@@ -504,6 +505,7 @@ let build_siblings_and_trim = (node_map: t): t => {
   node_map;
 };
 
+[@for_tests]
 let gather_top_level = (node_map: t): list(Id.t) => {
   // If the node has no parent, then it is a top-level node
   // XXX: Hacky, cause it could be done more efficiently either on the fly or in
