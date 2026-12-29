@@ -661,7 +661,10 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution =>
         switch (env) {
         | Environment.Empty => (expr, side_effects)
-        | _ => (expr |> Substitution.in_exp(env), side_effects)
+        | Environment.E(_) => (
+            expr |> Substitution.in_exp(env),
+            side_effects,
+          )
         }
       };
 
@@ -680,7 +683,7 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution =>
         switch (bindings) {
         | [] => (expr, side_effects)
-        | _ => (
+        | [_, ..._] => (
             expr |> Substitution.in_exp(Environment.of_bindings(bindings)),
             side_effects,
           )
