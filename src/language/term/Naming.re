@@ -196,8 +196,14 @@ let other_names =
 
 /* [arg] without the variables that cannot be read here and stand for no type,
    unless the type it is an argument of has them as well. */
-let nameable_arg =
-    (~can_stay: TyVar.t => bool, ctx: Ctx.t, ~of_: Typ.t, arg: Typ.t): Typ.t =>
+let nameable_arg = (ctx: Ctx.t, ~of_: Typ.t, arg: Typ.t): Typ.t => {
+  /* A free variable may belong to a quantifier the display left
+     out. Keep it if it occurs in the type itself, before normalizing
+     an unbound name could turn it into an unknown. */
+  let can_stay = x =>
+    is_free_var_readable(ctx, x)
+    || !Typ.is_bound(ctx, x)
+    && List.mem(Typ.free_vars(of_), x, ~equal=TyVar.equal);
   if (List.for_all(Typ.free_vars(arg), ~f=can_stay)) {
     arg;
   } else {
@@ -214,6 +220,7 @@ let nameable_arg =
           )
     );
   };
+};
 
 /* A name chosen before this type line may be hidden in the group.
    An identity already reads in the preceding scope. */
@@ -308,12 +315,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
           ...called,
           args:
             List.map(args, ~f=arg =>
-              nameable_arg(
-                ~can_stay=is_free_var_readable(ctx),
-                ctx,
-                ~of_=ty,
-                Typ.apply_written_abs(arg),
-              )
+              nameable_arg(ctx, ~of_=ty, Typ.apply_written_abs(arg))
             ),
         };
         same_type(ctx, applied(by), ty)
@@ -440,11 +442,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
     | Arrow(t1, t2) => Arrow(go(t1), go(t2)) |> rewrap
     | TypParamAp(fn, arg) =>
-      /* What nothing binds here can have its name for the reader already. */
-      let can_stay = x =>
-        is_free_var_readable(ctx, x) || !Typ.is_bound(ctx, x);
-      TypParamAp(go(fn), go(nameable_arg(~can_stay, ctx, ~of_=ty, arg)))
-      |> rewrap;
+      TypParamAp(go(fn), go(nameable_arg(ctx, ~of_=ty, arg))) |> rewrap
     | Sum(sm) => Sum(ConstructorMap.map_preserving(go, sm)) |> rewrap
     | Prod(tys) => Prod(TupleEntry.map_types(go, tys)) |> rewrap
     | TypTuple(tys) => TypTuple(List.map(~f=go, tys)) |> rewrap

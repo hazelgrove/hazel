@@ -809,6 +809,16 @@ let examples = {
       "module M = { type Tree = + Node(Int, Forest); type Forest = + Nil + Cons(Tree, Forest); let x : Tree = Node(0, Nil) } in let it = M.x in it",
       "M.Tree",
     ),
+    shows(
+      "An implicitly quantified function keeps its local family name",
+      "{type A(a) = + L(a) + R(B(a)); type B(b) = [A(b)]; let f : a -> A(a) = fun x -> L(x); let it = f; let x = it}",
+      "a -> A(a)",
+    ),
+    shows(
+      "An implicitly quantified function keeps its exported family name",
+      "module M = {type A(a) = + L(a) + R(B(a)); type B(b) = [A(b)]; let f : a -> A(a) = fun x -> L(x)} in let it = M.f in it",
+      "a -> M.A(a)",
+    ),
   ];
 };
 
