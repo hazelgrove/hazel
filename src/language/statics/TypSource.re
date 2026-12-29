@@ -182,13 +182,52 @@ let is_source = (map: StaticsBase.Map.t, id: Id.t): bool =>
   | None => false
   };
 
+let in_map = (map: StaticsBase.Map.t, id: Id.t): option(Id.t) =>
+  Id.Map.mem(map, id) ? Some(id) : None;
+
+let var_binder = (map, ctx: Ctx.t, x: Var.t): option(Id.t) =>
+  Ctx.lookup_var(ctx, x)
+  |> Option.bind(~f=(entry: Ctx.var_entry) => in_map(map, entry.id));
+
+let declared_alias = (entry: Ctx.var_entry): option(TyVar.t) =>
+  switch (Typ.term_of(entry.typ)) {
+  | Var(name) => Some(name)
+  | Arrow(_, result) =>
+    switch (Typ.term_of(result)) {
+    | Var(name) => Some(name)
+    | _ => None
+    }
+  | _ => None
+  };
+
+let ctr_binder = (map, ctx: Ctx.t, c: string): option(Id.t) =>
+  Ctx.lookup_ctr(ctx, c)
+  |> Option.bind(~f=declared_alias)
+  |> Option.bind(~f=Ctx.lookup_tvar_id(ctx))
+  |> Option.bind(~f=in_map(map));
+
+let tvar_binder = (map, ctx: Ctx.t, name: TyVar.t): option(Id.t) =>
+  switch (Ctx.lookup_tvar_id(ctx, name) |> Option.bind(~f=in_map(map))) {
+  | Some(binder) => Some(binder)
+  | None => TyVar.as_written(name) |> Option.bind(~f=var_binder(map, ctx))
+  };
+
 let binder_of = (map: StaticsBase.Map.t, id: Id.t): option(Id.t) =>
   switch (Id.Map.find(map, id)) {
-  | Some(InfoExp({user_term: {term: Var(x), _}, ctx, _})) =>
-    Ctx.lookup_var(ctx, x)
-    |> Option.bind(~f=(entry: Ctx.var_entry) =>
-         Id.Map.mem(map, entry.id) ? Some(entry.id) : None
-       )
+  | Some(InfoExp({user_term: {term: Var(x), _}, ctx, _}))
+  | Some(
+      InfoExp({
+        user_term: {term: Constructor(x, _), _},
+        ctx,
+        cls: Exp(Var),
+        _,
+      }),
+    ) =>
+    var_binder(map, ctx, x)
+  | Some(InfoExp({user_term: {term: Constructor(c, _), _}, ctx, _})) =>
+    ctr_binder(map, ctx, c)
+  | Some(InfoTyp({user_term: {term: Var(name), _}, ctx, _})) =>
+    tvar_binder(map, ctx, name)
   | _ => None
   };
 
@@ -200,44 +239,189 @@ let rec bound_name = (p: Pat.t): Pat.t =>
   | _ => p
   };
 
+let rec component = (p: Pat.t, def: Exp.t, binder: Id.t): option(Exp.t) =>
+  switch (bound_name(p).term, Exp.strip_wrappers(def).term) {
+  | _ when Id.equal(Pat.rep_id(bound_name(p)), binder) => Some(def)
+  | (Tuple(ps), Tuple(ds)) when List.length(ps) == List.length(ds) =>
+    List.zip_exn(ps, ds)
+    |> List.find_map(~f=((p, d)) => component(p, d, binder))
+  | _ => None
+  };
+
+let owner = (map: StaticsBase.Map.t, ancestors: list(Id.t)) =>
+  List.find_map(ancestors, ~f=id =>
+    switch (Id.Map.find(map, id)) {
+    | Some(InfoExp(info)) => Some(info)
+    | _ => None
+    }
+  );
+
+let rec module_name = (mp: MPat.t): Id.t =>
+  switch (mp.term) {
+  | Asc(inner, _) => module_name(inner)
+  | _ => MPat.rep_id(mp)
+  };
+
 let definition_of = (map: StaticsBase.Map.t, binder: Id.t): option(Id.t) =>
   switch (Id.Map.find(map, binder)) {
-  | Some(InfoPat({ancestors, _})) =>
-    switch (
-      List.find_map(ancestors, ~f=id =>
-        switch (Id.Map.find(map, id)) {
-        | Some(InfoExp(info)) => Some(info)
-        | _ => None
-        }
-      )
-    ) {
-    | Some({user_term: {term: Let(p, def, _), _}, _})
-        when Id.equal(Pat.rep_id(bound_name(p)), binder) =>
+  | Some(InfoPat({ancestors, _}))
+  | Some(InfoMPat({ancestors, _})) =>
+    switch (owner(map, ancestors)) {
+    | Some({user_term: {term: Let(p, def, _), _}, _}) =>
+      component(p, def, binder)
+      |> Option.map(~f=def => Exp.rep_id(Exp.strip_wrappers(def)))
+    | Some({user_term: {term: ModuleExp(mp, def, _), _}, _})
+        when Id.equal(module_name(mp), binder) =>
       Some(Exp.rep_id(Exp.strip_wrappers(def)))
+    | _ => None
+    }
+  | Some(InfoTPat({ancestors, _})) =>
+    switch (owner(map, ancestors)) {
+    | Some({user_term: {term: TyAlias(tp, def, _), _}, _})
+        when Id.equal(TPat.rep_id(tp), binder) =>
+      Some(Typ.rep_id(Typ.strip_wrappers(def)))
     | _ => None
     }
   | _ => None
   };
 
-let rec chain = (map: StaticsBase.Map.t, seen: list(Id.t), id: Id.t) =>
-  switch (binder_of(map, id)) {
-  | Some(binder) when !List.mem(seen, binder, ~equal=Id.equal) =>
-    chain_from(map, seen, binder)
+let names_tpat = (tp: TPat.t, x: string): bool =>
+  switch (tp.term) {
+  | Var(name) =>
+    Option.equal(String.equal, TyVar.as_written(name), Some(x))
+  | _ => false
+  };
+
+let entry_binder =
+    (map: StaticsBase.Map.t, module_binder: Id.t, x: string): option(Id.t) =>
+  switch (
+    definition_of(map, module_binder) |> Option.bind(~f=Id.Map.find(map))
+  ) {
+  | Some(InfoExp({user_term: {term: Module(items), _}, _})) =>
+    List.find_map(items, ~f=(item: Mod.t) =>
+      switch (item.term) {
+      | ModLet(p, _)
+          when
+            List.mem(
+              ModuleHelpers.modlet_bound_vars(p),
+              x,
+              ~equal=String.equal,
+            ) =>
+        switch (FunctionSugar.detect(p)) {
+        | Some((head, _, _)) => in_map(map, Pat.rep_id(head))
+        | None =>
+          in_map(map, Pat.rep_id(ModuleHelpers.pat_for_bound_name(x, p)))
+        }
+      | ModType(tp, _) when names_tpat(tp, x) =>
+        in_map(map, TPat.rep_id(tp))
+      | ModuleMod(mp, _)
+          when List.mem(MPat.names(mp), x, ~equal=String.equal) =>
+        in_map(map, MPat.rep_id(mp))
+      | _ => None
+      }
+    )
+  | _ => None
+  };
+
+let rec typfun_binders = (k: int, e: Exp.t): list(Id.t) =>
+  switch (Exp.strip_wrappers(e).term) {
+  | TypFun(tp, body, _) when k > 0 => [
+      TPat.rep_id(tp),
+      ...typfun_binders(k - 1, body),
+    ]
   | _ => []
+  };
+
+let rec type_args = (e: Exp.t): (Exp.t, int) =>
+  switch (Exp.strip_wrappers(e).term) {
+  | TypAp(f, _) =>
+    let (head, k) = type_args(f);
+    (head, k + 1);
+  | _ => (e, 0)
+  };
+
+let definition_exp = (map: StaticsBase.Map.t, binder: Id.t): option(Exp.t) =>
+  switch (definition_of(map, binder) |> Option.bind(~f=Id.Map.find(map))) {
+  | Some(InfoExp({user_term, _})) => Some(user_term)
+  | _ => None
+  };
+
+let rec chain = (map: StaticsBase.Map.t, seen: list(Id.t), id: Id.t) =>
+  switch (Id.Map.find(map, id)) {
+  | Some(InfoExp({user_term: {term: Dot(m, label), _}, _})) =>
+    projection(map, seen, Exp.rep_id(m), exp_label(label))
+  | Some(InfoTyp({user_term: {term: ProdProjection(m, label), _}, _})) =>
+    projection(map, seen, Typ.rep_id(m), typ_label(label))
+  | Some(InfoExp({user_term: {term: TypAp(_), _} as e, _})) =>
+    let (head, k) = type_args(e);
+    let fn = chain(map, seen, Exp.rep_id(head));
+    let tpats =
+      List.find_map(fn, ~f=binder =>
+        switch (definition_exp(map, binder)) {
+        | Some(def) =>
+          switch (typfun_binders(k, def)) {
+          | [] => None
+          | tpats => Some(tpats)
+          }
+        | None => None
+        }
+      )
+      |> Option.value(~default=[])
+      |> List.filter(~f=tp => Id.Map.mem(map, tp));
+    List.rev(tpats) @ fn;
+  | _ =>
+    switch (binder_of(map, id)) {
+    | Some(binder) when !List.mem(seen, binder, ~equal=Id.equal) =>
+      chain_from(map, seen, binder)
+    | _ => []
+    }
   }
+and projection = (map, seen, module_id: Id.t, name: option(string)) => {
+  let outer = chain(map, seen, module_id);
+  let inner =
+    switch (name) {
+    | Some(x) =>
+      List.find_map(outer, ~f=m => entry_binder(map, m, x))
+      |> Option.filter(~f=entry => !List.mem(seen, entry, ~equal=Id.equal))
+      |> Option.value_map(~default=[], ~f=chain_from(map, outer @ seen))
+    | None => []
+    };
+  inner @ outer;
+}
 and chain_from = (map: StaticsBase.Map.t, seen: list(Id.t), binder: Id.t) => [
   binder,
   ...switch (definition_of(map, binder)) {
      | Some(def) => chain(map, [binder, ...seen], def)
      | None => []
      },
-];
+]
+and exp_label = (label: Exp.t): option(string) =>
+  switch (Exp.strip_wrappers(label).term) {
+  | Var(x)
+  | Label(x) => Some(x)
+  | _ => None
+  }
+and typ_label = (label: Typ.t): option(string) =>
+  switch (Typ.strip_wrappers(label).term) {
+  | Label(x) => Some(x)
+  | Var(name) => TyVar.as_written(name)
+  | _ => None
+  };
 
 let binders = (map: StaticsBase.Map.t, focus: Id.t): list(Id.t) =>
   chain(map, [], focus);
 
 let binders_from = (map: StaticsBase.Map.t, binder: Id.t): list(Id.t) =>
   chain_from(map, [], binder);
+
+let binder_name = (map: StaticsBase.Map.t, id: Id.t): option(string) =>
+  switch (Id.Map.find(map, id)) {
+  | Some(InfoPat({user_term: {term: Var(x), _}, _}))
+  | Some(InfoMPat({user_term: {term: Var(x), _}, _})) => Some(x)
+  | Some(InfoTPat({user_term: {term: Var(name), _}, _})) =>
+    TyVar.as_written(name)
+  | _ => None
+  };
 
 let stamp_below = (ancestors: list(Id.t), ty: Typ.t): Typ.t =>
   switch (ancestors) {
