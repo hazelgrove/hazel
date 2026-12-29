@@ -348,23 +348,18 @@ let go_local =
       | _ => destruct_with_cleanup(d, z, ~root)
       }
     | Action.ByToken =>
-      if (z.caret == Outer && d == Left && left_neighbor_is_whitespace(z)) {
-        let+ z = hungry_delete(z, false);
-        let z =
-          z
-          |> Insert.merge_or_noop(~root)
-          |> remold_regrout(d, ~root)
-          |> Insert.merge_or_noop(~root);
-        Zipper.rescan_reassemble(d, z, ~root);
-      } else {
-        let+ z = delete_token(d, z, ~root);
-        let z =
-          z
-          |> Insert.merge_or_noop(~root)
-          |> remold_regrout(d, ~root)
-          |> Insert.merge_or_noop(~root);
-        Zipper.rescan_reassemble(d, z, ~root);
-      }
+      /* Keep the caret beside a surviving fragment. A new hole goes
+         on the side that was deleted. */
+      let side = z.caret == Outer ? d : Direction.toggle(d);
+      let+ z =
+        z.caret == Outer && d == Left && left_neighbor_is_whitespace(z)
+          ? hungry_delete(z, false) : delete_token(d, z, ~root);
+      let z =
+        z
+        |> Insert.merge_or_noop(~root)
+        |> remold_regrout(side, ~root)
+        |> Insert.merge_or_noop(~root);
+      Zipper.rescan_reassemble(side, z, ~root);
     }
   };
 };

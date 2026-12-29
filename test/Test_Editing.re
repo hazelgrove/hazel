@@ -8286,6 +8286,11 @@ let word_deletion_tests = {
         );
       },
     );
+  /* Regrouting keeps the caret next to the remainder, so a hole
+     may sit across a space from where typing the whole program puts it. */
+  let pieces = z =>
+    Zipper.zip(z)
+    |> Segment.map_deep(List.filter(~f=p => !Piece.is_grout(p)));
   let reads_as = (d, init, goal) =>
     test_case(
       init ++ " reads as " ++ goal,
@@ -8296,8 +8301,8 @@ let word_deletion_tests = {
         check(
           EditingPrelude.segment,
           "same tokens and forms",
-          Zipper.zip(typed),
-          Zipper.zip(z),
+          pieces(typed),
+          pieces(z),
         );
       },
     );
@@ -8309,10 +8314,10 @@ let word_deletion_tests = {
         let z =
           perform(at(init), [Destruct(Local(d, ByToken)), Insert(char)]);
         check(
-          EditingPrelude.segment,
+          list(string),
           "continued typing",
-          Zipper.zip(parse_text(goal)),
-          Zipper.zip(z),
+          tokens_of(parse_text(goal)),
+          tokens_of(z),
         );
       },
     );
@@ -8328,8 +8333,8 @@ let word_deletion_tests = {
         check(
           EditingPrelude.segment,
           "same as Backspace",
-          Zipper.zip(cut(ByChar)),
-          Zipper.zip(cut(ByToken)),
+          pieces(cut(ByChar)),
+          pieces(cut(ByToken)),
         );
       },
     );
@@ -8406,6 +8411,14 @@ let word_deletion_tests = {
         );
       },
     ),
+    continues(Right, "f¦un x -> x", "u", "fu x -> x"),
+    continues(Right, "l¦et x = 1 in x", "e", "le x = 1 in x"),
+    continues(Right, "(¦)", ")", "()"),
+    continues(Left, "(¦)", "(", "()"),
+    continues(Right, "[¦]", "]", "[]"),
+    continues(Left, "[¦]", "[", "[]"),
+    continues(Right, "{¦}", "}", "{}"),
+    continues(Left, "{¦}", "{", "{}"),
     word(Left, "x+1¦.23", "x+¦.23"),
     reads_as(Right, "1 >=¦. 2", "1 >= 2"),
   ];
