@@ -313,8 +313,12 @@ let apart = (~functions, ~keep=(~exposed as _, _) => (), any: TermBase.Any.t) =>
     /* If the quantifier disappeared, a type already in scope would
        be read in its place. Outside a let, even a free name in a
        function header would have no binding. */
-    let quantifier = (~outside=false, _scope, p) =>
-      if (outside) {
+    let quantifier = (~outside=false, scope, p) =>
+      if (List.exists(TPat.tyvars_of(p), ~f=x =>
+            Map.mem(scope.types, TyVar.written(x))
+          )) {
+        keep(~exposed=false, p);
+      } else if (outside) {
         keep(~exposed=true, p);
       };
     let rec typ = (scope, t) =>

@@ -465,6 +465,19 @@ let examples = [
       "let f : a -> { let z : a; type a = Int } = fun (x : a) -> { let z = x; type a = Int } in f",
     )
   ),
+  test_case(
+    "A member keeps its implicit polymorphism behind a type", `Quick, () =>
+    List.iter(
+      ["let f", "module F"],
+      ~f=member => {
+        let name = String.suffix(member, 1);
+        check_result(
+          ~use=client("Q." ++ name ++ "@<Bool>(true)"),
+          "let g = fun (x : a) -> x in { type a = Int; " ++ member ++ " = g }",
+        );
+      },
+    )
+  ),
   test_case("A function in a probed module keeps its environment", `Quick, () =>
     List.iter(
       [
