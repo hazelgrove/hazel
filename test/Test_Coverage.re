@@ -1637,6 +1637,11 @@ in ?|},
       "list lengths zero and one",
       "fun x -> {{{case x | [] => 0 | [_] => 1 end}}}",
     ),
+    inexhaustive_witnesses(
+      "The same field cannot be both a pair and a triple",
+      "fun v : (Bool, ?) -> case v | (true, (a=x, b=_)) => x | (false, (c=x, d=_, e=_)) => x end",
+      IdTagged.FreshGrammar.Pat.[tuple([bool(true), wild()])],
+    ),
     no_errors("The empty match on Void", "fun v : Void -> case v end"),
     no_errors(
       "A pair can cover an unknown",
