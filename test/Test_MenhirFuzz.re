@@ -40,16 +40,17 @@ let arb_fuzzed = arb_fuzzed_full(~fuel=2, ~size=5, ());
 
 /* The grammar reads a printed program, with any blanks and comments between its
    tokens, as the program that the editor makes of it. If Menhir gives up, it
-   must be for a reason it leaves to the editor (Test_Menhir.without_reasons_to_give_up). */
-let parses_the_printed_program = (~fallback=?, text) => {
+   must be for a reason it leaves to the editor
+   (QCheck_Util.without_reasons_to_give_up), and without those reasons both
+   parsers must read the fuzzed text alike. */
+let rec parses_the_printed_program = (~fallback=?, text) => {
   let fail = what => QCheck.Test.fail_reportf("%s:\n%s", what, text);
   switch (make_term_parse(text), menhir_parse(text)) {
   | (Some(editor), Some(grammar)) =>
     equal_terms(editor, grammar) || fail("The two read different programs")
   | (Some(_), None) =>
     switch (fallback) {
-    | Some(f) when Option.is_some(menhir_parse(f())) => true
-    | Some(_)
+    | Some(f) => parses_the_printed_program(f())
     | None => fail("The grammar doesn't read what the editor reads")
     }
   | (None, _) => fail("The editor doesn't read")
@@ -73,28 +74,34 @@ let arb_menhir_fuzzed = (~fuel=?, ~size=?, ()) => {
   );
 };
 
-let tests = (
-  "MenhirFuzz",
-  QuickAndSlow.law(
-    ~quick=10,
-    ~count=1000,
-    ~slow_cases=arb_menhir_fuzzed(),
-    "Menhir reads a printed program as the editor does",
-    arb_menhir_fuzzed(~fuel=2, ~size=5, ()),
-    ((core_exp, choices)) => {
-      let text =
-        QCheck_Util.fuzz_whitespace(
-          choices,
-          QCheck_Util.show_core_exp(core_exp),
-        );
-      let fallback = () =>
-        QCheck_Util.fuzz_whitespace(
-          choices,
-          QCheck_Util.show_core_exp(
-            QCheck_Util.without_reasons_to_give_up(core_exp),
-          ),
-        );
-      parses_the_printed_program(~fallback, text);
-    },
-  ),
-);
+let tests = {
+  let left_to_editor = QuickAndSlow.aim("left to the editor");
+  (
+    "MenhirFuzz",
+    QuickAndSlow.law(
+      ~quick=10,
+      ~count=1000,
+      ~slow_cases=arb_menhir_fuzzed(),
+      ~aims=[left_to_editor],
+      "Menhir reads a printed program as the editor does",
+      arb_menhir_fuzzed(~fuel=2, ~size=5, ()),
+      ((core_exp, choices)) => {
+        let text =
+          QCheck_Util.fuzz_whitespace(
+            choices,
+            QCheck_Util.show_core_exp(core_exp),
+          );
+        let fallback = () => {
+          QuickAndSlow.reach(left_to_editor);
+          QCheck_Util.fuzz_whitespace(
+            choices,
+            QCheck_Util.show_core_exp(
+              QCheck_Util.without_reasons_to_give_up(core_exp),
+            ),
+          );
+        };
+        parses_the_printed_program(~fallback, text);
+      },
+    ),
+  );
+};
