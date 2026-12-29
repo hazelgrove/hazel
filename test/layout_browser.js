@@ -491,6 +491,9 @@ async function cells({page, scrolls}) {
   }
 }
 
+// Each sample can have its own menu in the DOM, including the program value.
+const showSteps = sample => sample.getByText("Show steps", {exact: true});
+
 // A stepper never covers the sample's menu, and the next sample gets its
 // own measurement even when the drawer keeps exactly the same size.
 async function switchCalls(page) {
@@ -508,7 +511,7 @@ async function switchCalls(page) {
     assert.equal((await sample.innerText()).replaceAll("\u200b", "").trim(), value);
     if (key === "ArrowLeft") await page.keyboard.press("/");
     else await sample.click({button: "right"});
-    const show = display.getByText("Show steps", {exact: true});
+    const show = showSteps(sample);
     await show.waitFor();
     await settle(page);
     assert(await show.evaluate(el => {
@@ -530,8 +533,9 @@ async function switchCalls(page) {
 // edit the program behind it nor close the drawer with the modal.
 async function stepSettings(page) {
   await scratch(page, "1 + 2", "2");
-  await page.locator(".program-value .sample .value").first().click({button: "right"});
-  await page.getByText("Show steps", {exact: true}).click();
+  const sample = page.locator(".program-value .sample").first();
+  await sample.locator(".value").first().click({button: "right"});
+  await showSteps(sample).click();
   const steps = page.locator(".steps-drawer");
   const settings = steps.locator(".settings-modal");
   const gear = steps.getByTitle("Stepper settings", {exact: true});
@@ -577,7 +581,7 @@ async function escapeSteps(page) {
     const sample = page.locator(manual ? ".projector:not(.after-code) .sample" :
       ".program-value .sample").first();
     await sample.click({button: "right"});
-    await page.getByText("Show steps", {exact: true}).click();
+    await showSteps(sample).click();
     await steps.locator(".step-output").first().waitFor();
     await settle(page);
     const editor = manual ? steps.locator(".code-editor").first() : main;
@@ -648,7 +652,8 @@ async function drag(page, subject, start, measure) {
 async function resizeDrawers({page, scrolls}) {
   await page.setViewportSize({width: 1024, height: 640});
   await scratch(page, "[" + Array.from({length: 15}, (_, i) => i + 11).join(", ") + "]", "11");
-  const value = page.locator(".program-value .sample .value").first();
+  const sample = page.locator(".program-value .sample").first();
+  const value = sample.locator(".value").first();
   await value.waitFor();
   scrolls.valueHeight = await withWidths(page, value, "value");
   // A tall value has a scrollport of its own. It must also stay in view.
@@ -664,7 +669,7 @@ async function resizeDrawers({page, scrolls}) {
   await page.setViewportSize({width: 1024, height: 640});
   await settle(page);
   await value.click({button: "right", position: {x: 4, y: 5}});
-  await page.getByText("Show steps", {exact: true}).click();
+  await showSteps(sample).click();
   const step = page.locator(".steps-drawer .step-output").first();
   await step.waitFor();
   scrolls.stepHeight = await withWidths(page, step, "step");
@@ -778,8 +783,9 @@ async function underCard(page) {
   const before = await next.boundingBox();
   await page.keyboard.press("Control+ArrowDown");
   await check("probe");
-  await wrapper.locator(".sample").first().click({button: "right"});
-  await page.getByText("Show steps", {exact: true}).click();
+  const sample = wrapper.locator(".sample").first();
+  await sample.click({button: "right"});
+  await showSteps(sample).click();
   await wrapper.locator(".steps-drawer").waitFor();
   await check("steps");
   await focus(page, "42");
