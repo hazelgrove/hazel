@@ -384,6 +384,17 @@ let shown_tests = [
         "type Person=(age=Int) in (1:Person.age)",
         "Use Person..age",
       );
+      List.iter(
+        [
+          "(1:Int.T)",
+          "type L=[Int] in (1:L.T)",
+          "let f:poly a -> a.T -> Int=typfun a -> fun _ -> 1 in f",
+          "type S={type U=Int} in (1:S.T)",
+          "type T=(a=Int) in (1:T.b)",
+        ],
+        ~f=source =>
+        error_says(source, "A single dot selects from a module value")
+      );
       let src = "type S={type T=Int} in module m:S={type T=Int} in (1:S.T)";
       error_says(src, "S is a signature");
       error_says(src, "for example m.T");

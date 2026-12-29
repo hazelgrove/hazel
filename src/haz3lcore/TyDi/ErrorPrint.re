@@ -291,9 +291,17 @@ let dot_on_type_parts = (~ctx, left, label): list(part) => {
   let name = Print.term(Typ(left));
   let field = Print.term(Label(label));
   let projected = Code(name ++ ".." ++ field);
-  switch (Typ.head_sig(ctx, left)) {
-  | None => [Code(name), Text(" is a type. Use "), projected]
-  | Some(_) =>
+  /* A second dot helps only if this type supplies the requested
+     entry. In particular a type variable need not be a tuple. */
+  switch (Typ.unfold_recursive(ctx, left), Label.name(label)) {
+  | (Some({ term: Prod(entries), _ }), Some(x))
+      when Option.is_some(Typ.project_type(entries, x)) => [
+      Code(name),
+      Text(" is a type. Use "),
+      projected,
+    ]
+  | (Some({ term: Sig(s), _ }), Some(x))
+      when Option.is_some(Sig.find_type_def(Typ.sig_members(s), x)) =>
     let example =
       List.find_map(
         Ctx.get_var_entries(ctx),
@@ -317,6 +325,10 @@ let dot_on_type_parts = (~ctx, left, label): list(part) => {
         [Text(", for example "), Code(path)]
       )
     @ [Text(". For the definition in the signature, use "), projected];
+  | _ => [
+      Code(name),
+      Text(" is a type. A single dot selects from a module value"),
+    ]
   };
 };
 
