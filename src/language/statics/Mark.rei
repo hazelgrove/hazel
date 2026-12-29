@@ -113,6 +113,7 @@ type t =
   | TypDuplicateConstructor(Constructor.t)
   | TypWantTypeFoundAp
   | TypWantProduct(Typ.t)
+  | TypEntryDependsOnItself(Typ.t)
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure

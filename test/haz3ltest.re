@@ -15,6 +15,7 @@ let suites =
       Test_DerivationSelection.tests,
       Test_Undo.tests,
       Test_WordDeletion.tests,
+      Test_EditSequence.tests,
       Test_LivePage.tests,
       Test_SaveLeft.tests,
       Test_ResetExercise.tests,
@@ -114,6 +115,8 @@ let suites =
     @ Test_ReparseDocSlides.tests
     @ Test_TextRoundtrip.tests
     @ Test_RoundtripFuzz.tests
+    @ Test_TypingOrder.tests
+    @ Test_TypingJudge.tests
     @ Test_LocalReformat.tests
     @ Test_MatchExp.tests
     @ [Test_ProofHacks.tests]

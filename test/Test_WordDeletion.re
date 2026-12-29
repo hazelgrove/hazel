@@ -119,7 +119,9 @@ let check = ((z: Zipper.t, pos, lo, hi), d: Direction.t) => {
     | Ok(result) => result
     | Error(err) => fail(Action.Failure.show(err))
     };
-  Option.iter(Test_SelectionEdits.caret_fault(after), ~f=fail);
+  if (!Test_SelectionEdits.caret_is_in_a_token(after)) {
+    fail("caret is outside its token");
+  };
   let actual = Test_Editing.text_at_caret(after);
   if (actual != expected) {
     fail("got " ++ actual);
@@ -315,10 +317,10 @@ let unicode_cases = {
         let z = setup();
         Alcotest.(check(string))("before", init, text_at_caret(z));
         let z = perform(z, [Destruct(Local(d, ByToken))]);
-        Alcotest.(check(option(string)))(
+        Alcotest.(check(bool))(
           "valid caret",
-          None,
-          Test_SelectionEdits.caret_fault(z),
+          true,
+          Test_SelectionEdits.caret_is_in_a_token(z),
         );
         Alcotest.(check(string))("after", goal, text_at_caret(z));
         ignore(perform(z, [Destruct(Local(Right, ByChar))]));
@@ -345,7 +347,7 @@ let unicode_cases = {
     example(delim ++ "\xcc\x81abc¦" ++ delim, Left, delim ++ "¦" ++ delim, () =>
       perform(
         attached(delim, "abc"),
-        mv_l(3) @ [Insert("\xcc\x81"), ...mv_r(2)],
+        mv_l(3) @ [Insert("\xcc\x81"), ...mv_r(3)],
       )
     );
   [

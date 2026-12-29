@@ -34,6 +34,7 @@ type pat =
   | Common(ok_common);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type underdetermined_typ =
+  | EntryDependsOnItself(Typ.t)
   | ProdExtensionUnderdetermined(list(Typ.t))
   | ProdProjectionMissingLabel(LabeledTuple.label, list(LabeledTuple.label))
   | ProdProjectionBadArgs({
