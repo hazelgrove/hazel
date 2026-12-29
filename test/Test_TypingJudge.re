@@ -1723,6 +1723,11 @@ let forms_inside_brackets =
             ),
             "module A:T = {let x = y} in 1",
           );
+          check(Order.move_to(8, enter("type t[a in")), "type t = [a] in");
+          check(
+            Order.move_to(9, enter("type,t[{}in")),
+            "type ,t = [{}] in",
+          );
           check(enter("type{let"), "type {let = } = in");
           check(enter("type{module M"), "type {module M = } = in");
           check(

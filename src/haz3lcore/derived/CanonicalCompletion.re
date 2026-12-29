@@ -390,12 +390,18 @@ let has_completed = (completed, seg) =>
    `module:a{let x == b = 1}` would take the first half of the `==`.
    The delimiter can go after the brackets instead. */
 let keeps_forms = (~completed, outer: Tile.t, shard, seg: Segment.t, sort) => {
-  let middle = shard < Tile.r_shard(outer);
+  let in_follows =
+    shard < Tile.r_shard(outer)
+    && String.equal(Tile.token(outer, shard + 1), "in");
+  let takes_in = before => Option.is_some(Segment.take_in(before));
   let finishes =
     Tile.has_end(Right, outer) || shard == Tile.arity(outer) - 1;
-  let rec check = (place: Form.Expansion.place, before, seg: Segment.t) =>
+  let rec check = (owner, place: Form.Expansion.place, before, seg: Segment.t) =>
     switch (seg) {
-    | [] => true
+    /* On Tab the closing bracket may still be an offer. Then the
+       following `in` can belong to a newly opened definition. A
+       list like `type t[a in` can move safely before accepting `]`. */
+    | [] => !(in_follows && Id.Set.mem(completed, owner) && takes_in(before))
     | [Tile(t) as piece, ...rest] =>
       let local =
         Tile.is_semi(t) ? place.parent : Segment.next_sort(place.local, t);
@@ -420,12 +426,10 @@ let keeps_forms = (~completed, outer: Tile.t, shard, seg: Segment.t, sort) => {
            Tile.is_multidelimiter(t)
            && Segment.is_cut_at(~following=finishes ? rest : [], place, t)
          )
-      && !(
-           Tile.has_label(t, ["in"])
-           && Option.is_some(Segment.take_in(before))
-         )
+      && !(Tile.has_label(t, ["in"]) && takes_in(before))
       && List.for_alli(t.children, ~f=(i, child) =>
            check(
+             t.id,
              Segment.place_inside(
                ~in_case=place.in_case,
                t,
@@ -436,6 +440,7 @@ let keeps_forms = (~completed, outer: Tile.t, shard, seg: Segment.t, sort) => {
            )
          )
       && check(
+           owner,
            {
              ...place,
              local,
@@ -443,35 +448,33 @@ let keeps_forms = (~completed, outer: Tile.t, shard, seg: Segment.t, sort) => {
            [piece, ...before],
            rest,
          );
-    | [Grout({ spaces: 0, _ }), ...rest] => check(place, before, rest)
-    | [piece, ...rest] => check(place, [piece, ...before], rest)
+    | [Grout({ spaces: 0, _ }), ...rest] =>
+      check(owner, place, before, rest)
+    | [piece, ...rest] => check(owner, place, [piece, ...before], rest)
     };
   let fits = (p: Piece.t, q: Piece.t) =>
     switch (p, q) {
     | (Tile(t), Tile(u))
         when !List.is_empty(t.children) && !Sort.equal(t.sort, u.sort) =>
-      /* At a middle delimiter, a bracket closed by another offer may
-         still be open on Tab, taking the delimiter after the split. */
-      !(middle && Id.Set.mem(completed, t.id))
-      && List.for_alli(
-           t.children,
-           ~f=(i, child) => {
-             let inside =
-               Segment.place_inside(
-                 ~in_case=lazy(false),
-                 u,
-                 List.nth_exn(t.shards, i),
-               );
-             let moved =
-               Segment.settle(
-                 ~was=[],
-                 ~keep_tokens=has_completed(completed),
-                 child,
-                 inside.local,
-               );
-             check(inside, [], moved);
-           },
-         )
+      List.for_alli(
+        t.children,
+        ~f=(i, child) => {
+          let inside =
+            Segment.place_inside(
+              ~in_case=lazy(false),
+              u,
+              List.nth_exn(t.shards, i),
+            );
+          let moved =
+            Segment.settle(
+              ~was=[],
+              ~keep_tokens=has_completed(completed),
+              child,
+              inside.local,
+            );
+          check(t.id, inside, [], moved);
+        },
+      )
     | _ => true
     };
   !
