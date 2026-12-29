@@ -5271,6 +5271,7 @@ let test_proof_escape =
       List.iter(
         [
           "let x=true in {type T=proof_of x end}",
+          "fun (x : Int, p : proof_of (let g(y) = 1 in x) == 1 end) -> p",
           "let m = (let x=true in { type T = proof_of x end;let a=1}) in let x=false in (m : {type T=proof_of x end;let a:Int}).a",
           "fun (x:Bool) -> {type T=proof_of x end}",
           "case true | x => {type T=proof_of x end} end",
