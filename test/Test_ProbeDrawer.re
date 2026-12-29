@@ -284,6 +284,8 @@ let text_of = (nodes: list(H.t)): string =>
   nodes
   |> List.map(~f=H.inner_text)
   |> String.concat
+  /* the zero-width space after a line of code */
+  |> String.substr_replace_all(~pattern="\xE2\x80\x8B", ~with_="")
   |> String.filter(~f=c => !Char.is_whitespace(c));
 
 /* A sample's text, and what of it is drawn as an error, without the spaces */
