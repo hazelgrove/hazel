@@ -471,7 +471,8 @@ let rec build_children =
                   | Some(Typ(typ)) => Some(typ_to_info(typ))
                   | Some(
                       Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
-                      Hyp(_) | MPat(_) |
+                      Hyp(_) |
+                      MPat(_) |
                       Label(_) |
                       Any(_),
                     )

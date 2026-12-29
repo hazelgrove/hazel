@@ -1208,7 +1208,10 @@ and remold_sig = (acc: t, shape, seg: t): t =>
           remold_sig(acc, shape, rest);
         | (_, { shape, sort: TPat }) =>
           remold_tpat(~item=Sig, [Tile(t), ...acc], shape, tl)
-        | (_, { sort: Drv(_) | Any | Rul | Exp | Mod | Sig | Hyp | Label, _ }) =>
+        | (
+            _,
+            { sort: Drv(_) | Any | Rul | Exp | Mod | Sig | Hyp | Label, _ },
+          ) =>
           remold_sig([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
         }
       }

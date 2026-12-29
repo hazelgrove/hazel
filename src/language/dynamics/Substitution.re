@@ -240,7 +240,6 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | BuiltinFun(_)
         | Asc(_)
         | LivelitName(_)
-
         | Undefined => cont(e)
         };
       },

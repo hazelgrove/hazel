@@ -159,7 +159,6 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
             | Seq(_)
             | Let(_)
             | Theorem(_)
-
             | Forall(_)
             | Ap(_)
             | BuiltinFun(_)

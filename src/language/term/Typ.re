@@ -169,7 +169,6 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     | Projector(_)
     | Rec(_)
     | Poly(_)
-
     | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
@@ -387,7 +386,6 @@ let rec strip_wrappers = (ty: t): t =>
   | Label(_)
   | Rec(_)
   | Poly(_)
-
   | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -527,7 +525,6 @@ let tuple_type = (ty: t): tuple_type =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-
   | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -602,7 +599,6 @@ let info_ids = (ty: t): list(Id.t) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-
   | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -2163,11 +2159,7 @@ type in_exp = {
 /* The names are in scope where statics has them: a variable of a pattern in
    the parts of the pattern after it too, and a function's in the function. */
 let map_types_in_exp =
-    (
-      { f_typ, f_binder, f_decl }: in_exp,
-      ctx: Ctx.t,
-      exp: TermBase.Exp.t,
-    )
+    ({ f_typ, f_binder, f_decl }: in_exp, ctx: Ctx.t, exp: TermBase.Exp.t)
     : TermBase.Exp.t => {
   let rec go = (ctx, exp) =>
     TermBase.Exp.map_term(
@@ -3563,7 +3555,6 @@ let rec beta = (fn: t, arg: t): option(t) =>
   | Label(_)
   | Rec(_)
   | Poly(_)
-
   | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -3592,7 +3583,6 @@ let rec headed_by_abs = (ty: t): bool =>
   | Label(_)
   | Rec(_)
   | Poly(_)
-
   | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -3872,7 +3862,6 @@ let head_and_args = (ty: t): (t, list(t)) => {
     | Label(_)
     | Rec(_)
     | Poly(_)
-
     | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
@@ -4315,7 +4304,6 @@ let may_project: t => bool =
     | Poly(_)
     | TypAbs(_)
     | TypTuple(_)
-
     | Sig(_)
     | TypeMember(_) => false
     }
@@ -4669,7 +4657,6 @@ let rests_on_application = (ty: t): bool => {
   | Poly(_)
   | TypAbs(_)
   | TypTuple(_)
-
   | Path(_)
   | ProdProjection(_)
   | TypeMember(_)
@@ -4812,7 +4799,6 @@ let rec weak_head_normalize =
       | Projector(_)
       | Rec(_)
       | Poly(_)
-
       | Path(_)
       | ProdProjection(_)
       | ProdExtension(_)
@@ -5694,7 +5680,6 @@ and normalize =
   | Label(_)
   | Parens(_)
   | Projector(_)
-
   | TypeMember(_) =>
     normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty)
   }
@@ -5765,7 +5750,6 @@ and normalize_used = (~normalize_arg: t => t, fn: t, arg: t): t => {
   | Projector(_)
   | Rec(_)
   | Poly(_)
-
   | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -6137,7 +6121,6 @@ let map_reductions = (contains, at_head, ctx: Ctx.t, ty: t): t => {
             | Parens(_)
             | Projector(_)
             | TypTuple(_)
-
             | TypeMember(_)
             | Sig(_) => TypWalk.map_parts(go, ty)
             };
@@ -6294,7 +6277,6 @@ let non_contractive = (ctx: Ctx.t, ty: t): option(TPat.t) => {
     | Label(_)
     | Poly(_)
     | TypTuple(_)
-
     | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
@@ -6486,14 +6468,18 @@ let may_read_root =
 
 let annotation_scope = (ctx, paths) => {
   let scope = Ctx.type_scope(ctx);
-  paths ? scope :
-    List.drop_while(scope, ~f=fun
-      | Ctx.TVarEntry(_) => false
-      | VarEntry(_)
-      | TheoremEntry(_)
-      | LivelitEntry(_)
-      | ConstructorEntry(_) => true
-    );
+  paths
+    ? scope
+    : List.drop_while(
+        scope,
+        ~f=
+          fun
+          | Ctx.TVarEntry(_) => false
+          | VarEntry(_)
+          | TheoremEntry(_)
+          | LivelitEntry(_)
+          | ConstructorEntry(_) => true,
+      );
 };
 
 /* Expressions in malformed types. VALID only in the scope of their
@@ -6729,37 +6715,36 @@ and resolve_vars_in_items =
    Statics resolves an annotation each time it looks at it, and an expression
    nested in types once more for each type around it. What is resolved already
    is taken as it is, so that this does not grow with the nesting. */
-and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
-  {
-    switch (ObjectTable.find(resolved_exps, exp)) {
-    | Some((paths, known, resolved))
-        when phys_equal(known, annotation_scope(ctx, paths)) => resolved
-    | Some(_)
-    | None =>
-      let paths = ref(false);
-      let note = ty => paths := paths^ || may_read_root(ty);
-      let resolved =
-        map_types_in_exp(
-          {
-            f_typ: (ctx, ty) => {
-              note(ty);
-              resolve_vars(~in_hole=true, ctx, ty);
-            },
-            f_binder: (ctx, tp) => keep_written(ctx, tp),
-            f_decl: (ctx, tp, def) => {
-              note(def);
-              resolve_vars_in_decl(ctx, tp, def);
-            },
+and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
+  switch (ObjectTable.find(resolved_exps, exp)) {
+  | Some((paths, known, resolved))
+      when phys_equal(known, annotation_scope(ctx, paths)) => resolved
+  | Some(_)
+  | None =>
+    let paths = ref(false);
+    let note = ty => paths := paths^ || may_read_root(ty);
+    let resolved =
+      map_types_in_exp(
+        {
+          f_typ: (ctx, ty) => {
+            note(ty);
+            resolve_vars(~in_hole=true, ctx, ty);
           },
-          ctx,
-          exp,
-        );
-      let answer = (paths^, annotation_scope(ctx, paths^), resolved);
-      ObjectTable.set(resolved_exps, exp, answer);
-      ObjectTable.set(resolved_exps, resolved, answer);
-      resolved;
-    }
+          f_binder: (ctx, tp) => keep_written(ctx, tp),
+          f_decl: (ctx, tp, def) => {
+            note(def);
+            resolve_vars_in_decl(ctx, tp, def);
+          },
+        },
+        ctx,
+        exp,
+      );
+    let answer = (paths^, annotation_scope(ctx, paths^), resolved);
+    ObjectTable.set(resolved_exps, exp, answer);
+    ObjectTable.set(resolved_exps, resolved, answer);
+    resolved;
   };
+};
 
 let resolve_vars = (~on_line=?, ctx, ty) => resolve_vars(~on_line?, ctx, ty);
 
@@ -7287,7 +7272,6 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
       | Parens(_)
       | Projector(_)
       | Poly(_)
-
       | TypAbs(_)
       | TypTuple(_)
       | Sig(_)
@@ -7923,7 +7907,6 @@ let with_unknown =
     | Poly(_)
     | TypAbs(_)
     | TypTuple(_)
-
     | TypeMember(_)
     | Sig(_) => no
     };
@@ -9036,7 +9019,6 @@ and meet_terms =
     | Poly(_)
     | TypAbs(_)
     | TypTuple(_)
-
     /* And so are its members. */
     | Sig(_)
     | TypeMember(_) => (ty, false)
@@ -9796,7 +9778,6 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
     | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
-
     | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
@@ -9910,7 +9891,6 @@ let tuple_elements = (ty: t): option(list(TupleEntry.t(t))) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-
   | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -9937,7 +9917,6 @@ let rec needs_parens = (ty: t): bool =>
   | Label(_)
   | DrvQuoteTy(_)
   | List(_) /* is already wrapped in [] */
-
   | Var(_)
   | TypeMember(_) => false
   | Path(_)

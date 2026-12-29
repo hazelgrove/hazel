@@ -150,7 +150,6 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
   | DrvQuoteTy(_)
   | Label(_)
   | Deferral
-
   | TypeMember(_)
   | Var(_) => []
   | Sig(Open(items)) => List.filter_map(items, ~f=typ_of_sig_item)

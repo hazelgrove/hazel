@@ -914,7 +914,6 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
               TypAbs(_) |
               TypParamAp(_) |
               TypTuple(_) |
-
               Path(_) |
               ProdProjection(_) |
               ProdExtension(_) |
@@ -1163,7 +1162,6 @@ let rec refined_by_binder =
       TypAbs(_) |
       TypParamAp(_) |
       TypTuple(_) |
-
       Path(_) |
       ProdProjection(_) |
       ProdExtension(_) |

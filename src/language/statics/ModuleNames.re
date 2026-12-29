@@ -199,7 +199,8 @@ let rec paths_of_vars =
       | Some(
           InfoExp(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) | InfoMod(_) |
           InfoSig(_) |
-          InfoHyp(_) | InfoMPat(_) |
+          InfoHyp(_) |
+          InfoMPat(_) |
           InfoLabel(_) |
           Secondary(_),
         )

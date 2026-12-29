@@ -25,7 +25,6 @@ let map_parts = (f: t => t, ty: t): t => {
     | DrvQuoteTy(_)
     | Label(_)
     | Deferral
-
     | TypeMember(_)
     | Var(_) => term
     | Sig(Open(items)) => Sig(Open(List.map(items, ~f=Sig.map_typ(f))))
@@ -87,8 +86,7 @@ let in_names_of = (ty: t): list(t) =>
 
 /* Whether [holds] of [ty] or of a type in it, found once for each type object;
    with [in_names], or in the names and arguments a type was written by. */
-let somewhere =
-    (~in_names=false, holds: t => bool): (t => bool) => {
+let somewhere = (~in_names=false, holds: t => bool): (t => bool) => {
   /* VALID for good: [holds] is asked of the type alone. */
   let table = ObjectTable.create();
   let rec go = ty =>
@@ -123,7 +121,6 @@ let rec is_name = (ty: t): bool =>
   | Label(_)
   | Rec(_)
   | Poly(_)
-
   | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -243,7 +240,6 @@ let types_in = (ty: t): list(t) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-
   | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -325,7 +321,6 @@ let free_vars_by =
     | Label(_)
     | Parens(_)
     | Projector(_)
-
     | Path(_)
     | ProdProjection(_)
     | Sig(Open(_))

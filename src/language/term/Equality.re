@@ -1346,8 +1346,7 @@ let equality_with =
     | (Arguments(_) | TypeParams(_), _) => None
     | (Asc(mp1, t1), Asc(mp2, t2)) =>
       switch (mpat(~exp_alpha, ~equal_to, alphas_exp, alphas_typ, mp1, mp2)) {
-      | Some(alphas)
-          when typ_among(equal_to, alphas_exp, alphas_typ, t1, t2) =>
+      | Some(alphas) when typ_among(equal_to, alphas_exp, alphas_typ, t1, t2) =>
         Some(alphas)
       | _ => None
       }

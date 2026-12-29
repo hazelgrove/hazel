@@ -19,7 +19,10 @@ let free_name = (t: t, base: Var.t): Var.t =>
       ~f=(e: Ctx.var_entry) => TyVar.written(e.name),
       Ctx.get_var_entries(t.ctx),
     )
-    @ List.map(~f=(e: Ctx.theorem_entry) => e.name, Ctx.get_theorem_entries(t.ctx)),
+    @ List.map(
+        ~f=(e: Ctx.theorem_entry) => e.name,
+        Ctx.get_theorem_entries(t.ctx),
+      ),
   );
 
 let of_ctx_and_env: (Ctx.t, Environment.t(Exp.t)) => t = (ctx, env) => {

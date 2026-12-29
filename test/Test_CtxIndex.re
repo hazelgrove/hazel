@@ -198,7 +198,8 @@ let disagreements = (ctx: Ctx.t): list(string) => {
     switch (entries) {
     | []
     | [TVarEntry(_) | VarEntry(_), ..._] => entries
-    | [ConstructorEntry(_) | TheoremEntry(_) | LivelitEntry(_), ...rest] => type_scope(rest)
+    | [ConstructorEntry(_) | TheoremEntry(_) | LivelitEntry(_), ...rest] =>
+      type_scope(rest)
     };
   (
     phys_equal(Ctx.type_scope(ctx), type_scope(ctx.entries))

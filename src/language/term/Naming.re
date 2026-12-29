@@ -692,19 +692,19 @@ let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
       };
     ObjectTable.find_or_add(table, ty, () => called_here(ctx, ty));
   };
-    Typ.map_types_in_exp(
-      {
-        f_typ,
-        f_binder: (ctx, tp) => Typ.bind_binders(ctx, TPat.binders_of(tp)),
-        f_decl: (ctx, tp, def) => {
-          let (head, params) = Typ.head_and_params(tp);
-          let (inside, ctx) = Typ.bind_alias(ctx, head, ~params);
-          (ctx, tp, called_here(inside, def));
-        },
+  Typ.map_types_in_exp(
+    {
+      f_typ,
+      f_binder: (ctx, tp) => Typ.bind_binders(ctx, TPat.binders_of(tp)),
+      f_decl: (ctx, tp, def) => {
+        let (head, params) = Typ.head_and_params(tp);
+        let (inside, ctx) = Typ.bind_alias(ctx, head, ~params);
+        (ctx, tp, called_here(inside, def));
       },
-      ctx,
-      exp,
-    );
+    },
+    ctx,
+    exp,
+  );
 };
 
 let any = (ctx: Ctx.t, any: TermBase.Any.t): TermBase.Any.t =>

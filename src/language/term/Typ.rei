@@ -427,13 +427,7 @@ type in_exp = {
   f_binder: (Ctx.t, TPat.t) => Ctx.t,
   f_decl: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
 };
-let map_types_in_exp:
-  (
-    in_exp,
-    Ctx.t,
-    TermBase.Exp.t
-  ) =>
-  TermBase.Exp.t;
+let map_types_in_exp: (in_exp, Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
 
 /* The written signature hides members, or supplies a transparent view
    of a value path. The latter can be needed to check its spelling. */

@@ -3228,7 +3228,6 @@ and uexp_to_info_map_core =
           | Label(_)
           | Rec(_)
           | Poly(_)
-
           | Path(_)
           | ProdProjection(_)
           | ProdExtension(_)
@@ -3252,7 +3251,6 @@ and uexp_to_info_map_core =
         | Label(_)
         | Rec(_)
         | Poly(_)
-
         | Path(_)
         | ProdProjection(_)
         | ProdExtension(_)

@@ -1062,7 +1062,7 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
           ignore(
             TermBase.Mod.map_term(
               ~f_exp=f_exp(bound),
-                    ~f_typ=f_typ(bound),
+              ~f_typ=f_typ(bound),
               item,
             ),
           );
@@ -1123,13 +1123,7 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
   and go = (bound, e) =>
     ignore(map_term(~f_exp=f_exp(bound), ~f_typ=f_typ(bound), e))
   and go_pat = (bound, p) =>
-    ignore(
-      Pat.map_term(
-        ~f_exp=f_exp(bound),
-        ~f_typ=f_typ(bound),
-        p,
-      ),
-    )
+    ignore(Pat.map_term(~f_exp=f_exp(bound), ~f_typ=f_typ(bound), p))
   and go_typ = (bound, t) => ignore(f_typ(bound, Fn.id, t))
   and f_typ = (bound, _, t) =>
     Typ.map_values(

@@ -75,7 +75,8 @@ let tests = (
       "A copied theorem has a fresh fact name, even in a signature hole",
       `Quick,
       () => {
-        let e = F.Exp.theorem(F.Hyp.var("t"), F.Exp.var("x"), F.Exp.int(1));
+        let e =
+          F.Exp.theorem(F.Hyp.var("t"), F.Exp.var("x"), F.Exp.int(1));
         check_disjoint(
           "the theorem",
           ids_of_exp(e),

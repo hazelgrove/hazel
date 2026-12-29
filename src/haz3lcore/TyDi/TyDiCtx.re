@@ -233,7 +233,6 @@ let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
   | TypAbs(_)
   | TypParamAp(_)
   | TypTuple(_)
-
   | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)

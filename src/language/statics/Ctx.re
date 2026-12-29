@@ -524,7 +524,6 @@ let rec result_head_name_of = (ty: TermBase.Typ.t): option(TyVar.t) =>
   | Path(_)
   | ProdProjection(_, _)
   | ProdExtension(_, _)
-
   | Sig(_)
   | TypeMember(_) => None
   };

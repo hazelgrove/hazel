@@ -1118,5 +1118,5 @@ f|},
       },
     ),
   ]
-  @ elaboration_laws
+  @ elaboration_laws,
 );

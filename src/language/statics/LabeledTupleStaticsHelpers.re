@@ -75,7 +75,6 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-
   | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -174,8 +173,8 @@ let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool => {
   | TypTuple(_)
   | Deferral
   | Label(_)
-    | Poly(_)
-    | Sig(_) => true
+  | Poly(_)
+  | Sig(_) => true
   /* An application that is still one is of a type variable, or of a recursive
      type with no unrolling. */
   | TypParamAp(_) => Option.is_none(Typ.recursive_head(head))
@@ -215,7 +214,6 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-
   | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -625,7 +623,6 @@ let shape_mismatch_message =
     | Projector(_)
     | Rec(_)
     | Poly(_)
-
     | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
@@ -791,7 +788,6 @@ let repeats_explain_misfit =
     | Projector(_)
     | Rec(_)
     | Poly(_)
-
     | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)

@@ -156,7 +156,12 @@ module Mentions = {
       oneof([
         mention(scope, ~member="x"),
         exp(depth - 1, scope)
-        >|= (((e, used)) => (Printf.sprintf("(theorem t = (%s) == 1 in 0)", e), used)),
+        >|= (
+          ((e, used)) => (
+            Printf.sprintf("(theorem t = (%s) == 1 in 0)", e),
+            used,
+          )
+        ),
         map2(
           (a, b) =>
             around([a, b], es => "(" ++ String.concat(~sep=", ", es) ++ ")"),

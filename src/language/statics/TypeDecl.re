@@ -76,7 +76,6 @@ let needs_entries_of_itself = (ctx, name, body) => {
     | Poly(_)
     | TypParamAp(_)
     | TypTuple(_)
-
     | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)

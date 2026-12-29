@@ -50,7 +50,8 @@ let entries_kept = (ctx: Ctx.t): list(string) =>
       fun
       | VarEntry({ name, _ }) => "var " ++ TyVar.written(name)
       | TheoremEntry({ name, _ }) => "theorem " ++ name
-      | ConstructorEntry({ name, _ }) => "constructor " ++ TyVar.written(name)
+      | ConstructorEntry({ name, _ }) =>
+        "constructor " ++ TyVar.written(name)
       | TVarEntry({ name, _ }) => "type " ++ TyVar.show(name)
       | LivelitEntry({ name, _ }) => "livelit " ++ name,
   );
