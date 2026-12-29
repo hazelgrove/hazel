@@ -118,6 +118,7 @@ module Rules = {
         binder(inserts, p, body, p', body')
       | (Let(p, def, body), Let(p', def', body')) =>
         let (p, def) = SugaredLet.desugar(p, def);
+        let (p', def') = SugaredLet.desugar(p', def');
         walk(inserts, def, def');
         binder(inserts, p, body, p', body');
       | (Theorem(p, def, body), Theorem(p', def', body')) =>
@@ -151,6 +152,7 @@ module Rules = {
           switch (items, items', suffixes) {
           | ([item, ...rest], [item', ...rest'], [after, ...rest_s]) =>
             let item = SugaredLet.desugar_item(item);
+            let item' = SugaredLet.desugar_item(item');
             let inserts' =
               switch (item.term, item'.term) {
               | (
