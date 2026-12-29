@@ -397,6 +397,51 @@ let trigger_caret = () =>
     )
   );
 
+/* The code without the invocations around its terms. A part of an
+   invocation is no invocation, and stays. */
+let without_probes = text => {
+  let rec go = (closes, s) =>
+    switch (String.chop_prefix(s, ~prefix="^^probe(")) {
+    | Some(rest) => go([`Probe, ...closes], rest)
+    | None when String.is_empty(s) => ""
+    | None =>
+      let rest = String.drop_prefix(s, 1);
+      switch (s.[0], closes) {
+      | ('(', _) => "(" ++ go([`Bracket, ...closes], rest)
+      | (')', [`Probe, ...closes]) => go(closes, rest)
+      | (')', [`Bracket, ...closes]) => ")" ++ go(closes, rest)
+      | (c, _) => String.of_char(c) ++ go(closes, rest)
+      };
+    };
+  go([], text);
+};
+
+/* The new pair's first hash closes the comment above, which takes in the
+   probed code between. The caret stays after that hash. */
+let caret_past_probes = () =>
+  List.iter(
+    [
+      ("^^probe(1)", ""),
+      ("2 + ^^probe(1) ", " + 3"),
+      ("(^^probe(1) + ^^fold(2))", ""),
+      ("^^probe(^^probe(é) * 2)", ""),
+      ("", " ^^probe(1)"),
+      ("^^probe(1) + ", "^^probe(2)"),
+    ],
+    ~f=((left, right)) => {
+      let above = "#a\n";
+      let shown = String.length(without_probes(left));
+      let z = at(above ++ left ++ right, 1, shown);
+      let z = perform(z, [Insert("#")]);
+      check(
+        string,
+        "caret in the new pair",
+        above ++ left ++ "#|#" ++ right,
+        Printer.of_zipper(~holes="", ~concave_holes="", ~caret="|", z),
+      );
+    },
+  );
+
 let after_delete = () => {
   let text = "1 #abc#";
   let z = perform(at(text, 0, 2), [del]);
@@ -589,25 +634,6 @@ let in_literal = {
       );
     },
   );
-};
-
-/* The code without the invocations around its terms. A part of an
-   invocation is no invocation, and stays. */
-let without_probes = text => {
-  let rec go = (closes, s) =>
-    switch (String.chop_prefix(s, ~prefix="^^probe(")) {
-    | Some(rest) => go([`Probe, ...closes], rest)
-    | None when String.is_empty(s) => ""
-    | None =>
-      let rest = String.drop_prefix(s, 1);
-      switch (s.[0], closes) {
-      | ('(', _) => "(" ++ go([`Bracket, ...closes], rest)
-      | (')', [`Probe, ...closes]) => go(closes, rest)
-      | (')', [`Bracket, ...closes]) => ")" ++ go(closes, rest)
-      | (c, _) => String.of_char(c) ++ go(closes, rest)
-      };
-    };
-  go([], text);
 };
 
 /* A selection can start and end inside the tokens of a probed term. */
@@ -945,6 +971,7 @@ let tests = (
     run("ordinary keys and closing a comment at End", open_keys),
     run("a hash pasted in a literal closes an earlier comment", later_close),
     run("a paste ending in a newly exposed trigger name", trigger_caret),
+    run("typing a hash below an open comment", caret_past_probes),
     run("pairing uses only the current text", after_delete),
     run("a comment at either side and a selected delimiter", edges),
   ]
