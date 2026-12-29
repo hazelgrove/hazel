@@ -814,6 +814,18 @@ let test_casts_through_unknown =
         /* A proof in a cast closes over the same values as its module. */
         (
           "1",
+          {|module A={let x=1} in module B=A in let m:{type P=proof_of B.x==1 end;let y:Int}={type P=proof_of A.x==1 end;let y=1} in m.y|},
+        ),
+        (
+          "2",
+          {|module A={module I={let x=true}} in let b=A.I in let m:{type P=proof_of A.I.x end;let y:Int}={type P=proof_of b.x end;let y=2} in m.y|},
+        ),
+        (
+          "3",
+          {|module A={let x=true} in module P={module I=A} in (({type T=proof_of P.I.x end;let y=3}:?):{type T=proof_of A.x end;let y:Int}).y|},
+        ),
+        (
+          "1",
           {|let x = true in ({ type T = proof_of x end; let a = 1 } : { type T = proof_of x end; let a : Int }).a|},
         ),
         (

@@ -59,13 +59,7 @@ let syntactic: equality;
 let semantic_settings: settings;
 let semantic: equality;
 let same_proposition:
-  (
-    ~same_type: (Typ.t, Typ.t) => bool,
-    ~same_module: (Exp.t, Exp.t) => bool,
-    Exp.t,
-    Exp.t
-  ) =>
-  bool;
+  (~same_type: (Typ.t, Typ.t) => bool, Exp.t, Exp.t) => bool;
 let ignoring_ascriptions: equality;
 /* Whether two equal terms are also shown alike, by the same lexemes and the
    same names of types. */

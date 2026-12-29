@@ -64,17 +64,20 @@ module IdTag = {
        tokens). Printing uses it verbatim after validating it still
        matches the term's value; None for rebuilt/internal terms. */
     lexeme: option(string),
-    /* A free value of a proposition. Like a resolved type variable it
-       keeps the site of the binding through copying and shadowing.
-       Constructors keep their written name. */
+    /* The checked path of a free value in a proposition. It is kept
+       beside the expression, including when a cast outlives the
+       module aliases in scope here. Constructors keep their name. */
     [@default None]
-    quoted: option(TyVar.t),
+    quoted: option(quoted),
     /* The names a type was written by, before they were written out, for
        showing it (Naming). No part of what the type is:
        comparison and hashing do not see it. */
     [@equal (_, _) => true]
     called: names,
   }
+  and quoted =
+    | FreeName(TyVar.t)
+    | ModulePath(Grammar.typ_t(t))
   and names =
     /* The outermost first, `U` before `T` in `type U = T`. Empty for any other
        term, and for a type that no name was given to. */

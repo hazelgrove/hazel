@@ -193,6 +193,15 @@ let same_names = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2: Typ.t): bool =>
   | (Disagree(_), Names(_)) => false
   };
 
+let same_quoted = (a: IdTagged.IdTag.quoted, b: IdTagged.IdTag.quoted) =>
+  switch (a, b) {
+  | (FreeName(x), FreeName(y)) => TyVar.equal(x, y)
+  | (ModulePath(p), ModulePath(q)) =>
+    Grammar.equal_typ_t((_, _) => true, p, q)
+  | (FreeName(_), ModulePath(_))
+  | (ModulePath(_), FreeName(_)) => false
+  };
+
 let has_leading_plus = (t: Typ.t): bool =>
   switch (t.term) {
   | Sum(variants) =>
@@ -205,7 +214,6 @@ let has_leading_plus = (t: Typ.t): bool =>
 let equality_with =
     (
       ~same_type: option((Typ.t, Typ.t) => bool)=?,
-      ~same_module: option((Exp.t, Exp.t) => bool)=?,
       memory: option(memory),
       {
         type_alpha,
@@ -319,24 +327,22 @@ let equality_with =
     | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
     | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
 
-    /* A free module in a quotation may have any of its explicit
-       aliases, even a longer path. Compare sites before spellings,
-       leaving binders of the quotation to alpha equivalence. */
-    | (
-        Var(_) | Constructor(_, None) | Dot(_),
-        Var(_) | Constructor(_, None) | Dot(_),
-      )
-        when Option.exists(same_module, ~f=same => same(e1, e2)) =>
-      true
+    /* A free module can have a second name, even a longer path.
+       Compare the checked paths literally. Comparing them as types
+       could identify different modules of the same signature. */
     | _
         when
           !
             Option.equal(
-              TyVar.equal,
+              same_quoted,
               e1.annotation.quoted,
               e2.annotation.quoted,
             ) =>
       false
+    | _
+        when
+          Option.is_some(same_type) && Option.is_some(e1.annotation.quoted) =>
+      true
 
     // Expression Wildcards:
     | (Constructor("$v", _), _) when Option.is_some(use_expr_wildcards) =>
@@ -1617,11 +1623,8 @@ let semantic_settings = {
 
 let semantic = equality(semantic_settings);
 
-let same_proposition = (~same_type, ~same_module, e1, e2) =>
-  equality_with(~same_type, ~same_module, None, semantic_settings).exp(
-    e1,
-    e2,
-  );
+let same_proposition = (~same_type, e1, e2) =>
+  equality_with(~same_type, None, semantic_settings).exp(e1, e2);
 
 let ignoring_ascriptions =
   equality({

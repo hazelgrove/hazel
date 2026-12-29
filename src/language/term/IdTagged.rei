@@ -22,13 +22,16 @@ module IdTag: {
     secondary: secondary_runs,
     incomplete: incomplete_tiles,
     lexeme: option(string),
-    /* A free value of a proposition. Like a resolved type variable it
-       keeps the site of the binding through copying and shadowing.
-       Constructors keep their written name. */
+    /* The checked path of a free value in a proposition. It is kept
+       beside the expression, including when a cast outlives the
+       module aliases in scope here. Constructors keep their name. */
     [@default None]
-    quoted: option(TyVar.t),
+    quoted: option(quoted),
     called: names,
   }
+  and quoted =
+    | FreeName(TyVar.t)
+    | ModulePath(Grammar.typ_t(t))
   /* What a type was written by: names, or two that disagree, where types of
      different names met. */
   and names =

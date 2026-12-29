@@ -2007,6 +2007,7 @@ let map_with_values =
     switch (term) {
     | Var(_)
     | Constructor(_, None) => value(ctx, exp)
+    | Dot(_) => value(ctx, continue(exp))
     | TypFun(tp, body, name) =>
       let ctx = f_binder(ctx, tp);
       (TypFun(tp, go(ctx, body), name): TermBase.Exp.term) |> rewrap;
@@ -2304,23 +2305,124 @@ let value_binding = (ctx, e) =>
   | None => None
   };
 
-let quoted_value = (ctx, e: TermBase.Exp.t) => {
-  let bound = name => {
-    ...e,
+/* The variable a type path (`m.T`, `m.P.T`, `S(Int).T`) is rooted at. */
+let rec long_path_root = (ty: t): option(TyVar.t) =>
+  switch (term_of(ty)) {
+  | Var(root) => Some(root)
+  | Path(Literal(_)) => None
+  | Parens(ty)
+  | Projector(_, ty)
+  | TypParamAp(ty, _)
+  | Path(Select(ty, _, _) | Instantiate(ty, _) | Narrow(ty, _))
+  | ProdProjection(ty, _) => long_path_root(ty)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Deferral
+  | ProofOf(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | ProdExtension(_)
+  | Sum(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypTuple(_)
+  | Sig(_)
+  | TypeMember(_) => None
+  };
+
+let member_aliases = (ctx, path) =>
+  long_path_root(path)
+  |> Option.bind(~f=Ctx.lookup_var_named(ctx))
+  |> Option.value_map(~default=[], ~f=(entry: Ctx.var_entry) =>
+       entry.member_aliases
+     );
+
+let rec canonical_path = (ctx: Ctx.t, path: t): t => {
+  let (term, rewrap) = unwrap(path);
+  switch (term) {
+  | Parens(path)
+  | Projector(_, path) => canonical_path(ctx, path)
+  | Var(x) =>
+    Ctx.lookup_var_named(ctx, x)
+    |> Option.bind(~f=(entry: Ctx.var_entry) => entry.stands_for)
+    |> Option.value(~default=path)
+  | Path(Select(left, kind, label)) =>
+    let canonical = canonical_path(ctx, left);
+    let path =
+      phys_equal(canonical, left)
+        ? path : Path(Select(canonical, kind, label)) |> rewrap;
+    switch (kind) {
+    | ModuleStep =>
+      List.Assoc.find(member_aliases(ctx, path), path, ~equal)
+      |> Option.value(~default=path)
+    | TypeStep => path
+    };
+  | ProdProjection(left, label) =>
+    let canonical = canonical_path(ctx, left);
+    phys_equal(canonical, left)
+      ? path : ProdProjection(canonical, label) |> rewrap;
+  | TypParamAp(fn, arg) =>
+    let canonical = canonical_path(ctx, fn);
+    phys_equal(canonical, fn) ? path : TypParamAp(canonical, arg) |> rewrap;
+  /* No other form is a path. */
+  | _ => path
+  };
+};
+
+/* Extending a value path requires evidence that the new prefix is
+   a module. Statics has the judgment at this dot. A quotation has
+   the signature at the path. */
+let value_step = (~select, e, prefix, label) => {
+  let* name = Label.name(label);
+  let path = project(~last=ModuleStep, prefix, [name]);
+  Option.some_if(select(e, path), path);
+};
+
+/* The expression still spells the name as written. A later cast
+   compares its meaning without the context in which it was read. */
+let quoted_value = (~reduce, ctx, e: TermBase.Exp.t) => {
+  let bound = (term, binding): TermBase.Exp.t => {
+    term,
     annotation: {
       ...e.annotation,
-      quoted: Some(name),
+      quoted: Some(binding),
     },
   };
-  switch (e.annotation.quoted) {
-  | Some(_) => e
-  | None =>
+  let module_path = (term, path) =>
+    bound(term, ModulePath(canonical_path(ctx, path)));
+  let rec prefix = (e: TermBase.Exp.t) =>
+    switch (e.term) {
+    | Parens(e)
+    | Projector(_, e) => prefix(e)
+    | _ =>
+      switch (e.annotation.quoted) {
+      | Some(ModulePath(p)) => Some(p)
+      | Some(FreeName(_))
+      | None => None
+      }
+    };
+  switch (e.annotation.quoted, e.term) {
+  | (Some(_), _) => e
+  | (None, Dot(left, label)) =>
+    let select = (_, path) => is_sig(reduce(ctx, path));
+    let path =
+      Option.bind(prefix(left), ~f=p => value_step(~select, e, p, label));
+    Option.value_map(path, ~default=e, ~f=module_path(e.term));
+  | (None, _) =>
     switch (referenced_value(ctx, e)) {
-    | Some(Variable(v)) =>
-      Option.is_some(TyVar.site(v.name)) ? bound(v.name) : e
-    /* A constructor keeps its spelling. It can never turn back into a
-       reference to a variable of that name as the type leaves scope. */
-    | Some(Constructor(v)) => bound(v.name)
+    | Some(Variable(v)) when Option.is_some(TyVar.site(v.name)) =>
+      /* A capitalized variable was parsed as a possible constructor.
+         Substitution must see the resolved variable too. */
+      let term: TermBase.Exp.term = Var(TyVar.written(v.name));
+      is_sig(reduce(ctx, v.typ))
+        ? module_path(term, temp(Var(v.name)))
+        : bound(term, FreeName(v.name));
+    | Some(Constructor(v)) => bound(e.term, FreeName(v.name))
+    | Some(Variable(_))
     | None => e
     }
   };
@@ -2709,7 +2811,7 @@ and resolve_vars_in_exp =
     | None =>
       let resolved =
         map_with_values(
-          ~value=quoted_value,
+          ~value=quoted_value(~reduce),
           {
             f_typ: (ctx, ty) => resolve_vars(~reduce, ctx, ty),
             f_binder: (ctx, tp) => keep_written(ctx, tp),
@@ -4692,45 +4794,6 @@ let rec rebase = (~find, path: t): option(t) =>
     | _ => None
     }
   };
-
-let member_aliases = (ctx, path) =>
-  var_of(fst(operand_and_path(path)))
-  |> Option.bind(~f=Ctx.lookup_var_named(ctx))
-  |> Option.value_map(~default=[], ~f=(entry: Ctx.var_entry) =>
-       entry.member_aliases
-     );
-
-let rec canonical_path = (ctx: Ctx.t, path: t): t => {
-  let (term, rewrap) = unwrap(path);
-  switch (term) {
-  | Parens(path)
-  | Projector(_, path) => canonical_path(ctx, path)
-  | Var(x) =>
-    Ctx.lookup_var_named(ctx, x)
-    |> Option.bind(~f=(entry: Ctx.var_entry) => entry.stands_for)
-    |> Option.value(~default=path)
-  | Path(Select(left, kind, label)) =>
-    let canonical = canonical_path(ctx, left);
-    let path =
-      phys_equal(canonical, left)
-        ? path : Path(Select(canonical, kind, label)) |> rewrap;
-    switch (kind) {
-    | ModuleStep =>
-      List.Assoc.find(member_aliases(ctx, path), path, ~equal)
-      |> Option.value(~default=path)
-    | TypeStep => path
-    };
-  | ProdProjection(left, label) =>
-    let canonical = canonical_path(ctx, left);
-    phys_equal(canonical, left)
-      ? path : ProdProjection(canonical, label) |> rewrap;
-  | TypParamAp(fn, arg) =>
-    let canonical = canonical_path(ctx, fn);
-    phys_equal(canonical, fn) ? path : TypParamAp(canonical, arg) |> rewrap;
-  /* No other form is a path. */
-  | _ => path
-  };
-};
 
 /* What a type is called that is written as [name] where ctx is in scope: that,
    and the path that stays where another name of the module ends. */
@@ -6754,30 +6817,10 @@ let rec value_path = (~root, ~select, e: TermBase.Exp.t): option(t) =>
   | Parens(e)
   | Projector(_, e) => value_path(~root, ~select, e)
   | Dot(left, label) =>
-    let* name = Label.name(label);
     let* prefix = value_path(~root, ~select, left);
-    let path = project(~last=ModuleStep, prefix, [name]);
-    Option.some_if(select(e, path), path);
+    value_step(~select, e, prefix, label);
   | _ => root(e)
   };
-
-/* A quotation keeps its written expression. Only its free variables
-   were given sites. Compare the modules by path, never by shape. */
-let same_quoted_module = ctx => {
-  let root = (e: TermBase.Exp.t) => {
-    let* name = e.annotation.quoted;
-    let* _ = TyVar.site(name);
-    let* v = Ctx.lookup_var_named(ctx, name);
-    Option.some_if(is_module(ctx, v.typ), temp(Var(name)));
-  };
-  let select = (_, path) => is_sig(projection_head(ctx, path));
-  let path = e =>
-    value_path(~root, ~select, e) |> Option.map(~f=canonical_path(ctx));
-  (a, b) =>
-    Option.exists(path(a), ~f=left =>
-      Option.exists(path(b), ~f=equal(left))
-    );
-};
 
 let path_sig = (ctx: Ctx.t, path: t): option(ClosedSig.t(Sig.t)) =>
   as_sig(ctx, in_path(ctx, strip_wrappers(path)));
@@ -6798,35 +6841,6 @@ let path_definition = (ctx: Ctx.t, ty: t): t =>
   Option.value_or_thunk(member_definition(ctx, ty), ~default=() =>
     weak_head_normalize(ctx, ty)
   );
-
-/* The variable a type path (`m.T`, `m.P.T`, `S(Int).T`) is rooted at. */
-let rec long_path_root = (ty: t): option(TyVar.t) =>
-  switch (term_of(ty)) {
-  | Var(root) => Some(root)
-  | Path(Literal(_)) => None
-  | Parens(ty)
-  | Projector(_, ty)
-  | TypParamAp(ty, _)
-  | Path(Select(ty, _, _) | Instantiate(ty, _) | Narrow(ty, _))
-  | ProdProjection(ty, _) => long_path_root(ty)
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Label(_)
-  | Deferral
-  | ProofOf(_)
-  | List(_)
-  | Arrow(_)
-  | Prod(_)
-  | ProdExtension(_)
-  | Sum(_)
-  | Rec(_)
-  | Poly(_)
-  | TypAbs(_)
-  | TypTuple(_)
-  | Sig(_)
-  | TypeMember(_) => None
-  };
 
 /* Whether a projection (`m.T`) occurs in [ty], or in the argument of a name
    that it was written by, as in `Tag(m.T)` where `type Tag(a) = Int`. leave_scope runs at the end of
@@ -9236,13 +9250,7 @@ and meet_terms =
         resolved(t1)
         && resolved(t2)
         && Option.exists(meet(ctx, t1, t2), ~f=is_both);
-      Equality.same_proposition(
-        ~same_type,
-        ~same_module=same_quoted_module(ctx),
-        e1,
-        e2,
-      )
-        ? first : None;
+      Equality.same_proposition(~same_type, e1, e2) ? first : None;
     | (ProofOf(_), _) => None
     /* An application with a deferred slot is met as the type function it is
        (TypDeferral.expand), so no slot comes here. */
