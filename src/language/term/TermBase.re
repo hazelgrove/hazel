@@ -228,15 +228,14 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
          )
     /* Even a hole holding just Typ(t) has an Any wrapper to visit. */
     | Unknown(Hole(MultiHole(_))) => true
-    | Unknown(
-        Hole(EmptyHole | Invalid(_)) | SynSwitch | Erased(_) | Internal,
-      )
+    | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)
     | Deferral
     | TypeMember(_)
     | Var(_) => false
+    | Unknown(Erased(ty))
     | List(ty)
     | Parens(ty)
     | Projector(_, ty) => go(ty)
@@ -934,6 +933,7 @@ and Pat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1007,6 +1007,7 @@ and Pat: {
               ~f_mod,
               ~f_sig,
               ~f_mpat,
+              ~f_hyp,
               ~f_label,
               ~f_eq,
               ~f_any,
@@ -1153,7 +1154,7 @@ and Typ: {
         | Unknown(Hole(EmptyHole))
         | Unknown(Hole(Invalid(_)))
         | Unknown(SynSwitch)
-        | Unknown(Erased(_) | Internal)
+        | Unknown(Internal)
         | Atom(_)
         | DrvQuoteTy(_)
         | Label(_)
@@ -1165,6 +1166,9 @@ and Typ: {
         | TypParamAp(t1, t2) =>
           TypParamAp(typ_map_term(t1), typ_map_term(t2))
         | TypTuple(ts) => TypTuple(List.map(~f=typ_map_term, ts))
+        /* Erasure keeps a checked path or a public signature. It
+           has tags of its own even when evaluation sees only ?. */
+        | Unknown(Erased(t)) => Unknown(Erased(typ_map_term(t)))
         | Unknown(Hole(MultiHole(things))) =>
           Unknown(Hole(MultiHole(List.map(~f=any_map_term, things))))
         | Prod(xs) =>
@@ -1964,6 +1968,7 @@ and MPat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1978,6 +1983,7 @@ and MPat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
