@@ -162,28 +162,10 @@ let holds_other_terms: typ_t => bool = {
   let rec go = (ty: typ_t) =>
     switch (ty.term) {
     | ProofOf(_)
-    | Sig(_) => true
-    | Unknown(Hole(MultiHole(tms))) =>
-      /* `Typ.ill_kinded(t)` wraps a type as `MultiHole([Typ(t)])`, which holds
-         no non-type terms unless `t` itself does. */
-      ObjectTable.find_or_add(table, ty, () =>
-        List.exists(
-          tms,
-          ~f=
-            fun
-            | Typ(inner) => go(inner)
-            | Exp(_)
-            | Pat(_)
-            | TPat(_)
-            | Rul(_)
-            | Drv(_)
-            | Mod(_)
-            | Sig(_)
-            | MPat(_)
-            | Label(_)
-            | Any(_) => true,
-        )
-      )
+    | Sig(_)
+    /* Even Typ.ill_kinded(t), a hole holding just Typ(t), has an Any
+       wrapper to visit. A walk must enter the hole to reach it. */
+    | Unknown(Hole(MultiHole(_))) => true
     | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -1545,6 +1527,20 @@ and Sig: {
         ~f_eq,
         ~f_any,
       );
+    let mpat_map_term =
+      MPat.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_label,
+        ~f_eq,
+        ~f_any,
+      );
     let any_map_term =
       Any.map_term(
         ~f_exp,
@@ -1568,6 +1564,7 @@ and Sig: {
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | SigLet(p) => SigLet(pat_map_term(p))
         | SigType(tp, t) => SigType(tpat_map_term(tp), typ_map_term(t))
+        | SigModule(mp) => SigModule(mpat_map_term(mp))
         },
     };
     let rec_call = node => {

@@ -48,6 +48,7 @@ type unbox_request('a) =
   | Cons: unbox_request((DHExp.t, DHExp.t))
   | SumNoArg(string): unbox_request(unit)
   | SumWithArg(string): unbox_request(DHExp.t)
+  | Variant: unbox_request((string, option(DHExp.t)))
   | TypFun: unbox_request(unboxed_tfun)
   | Fun: unbox_request(unboxed_fun)
   | TupleElementPivot(LabeledTuple.label)
@@ -68,6 +69,14 @@ let ( let* ) = (x: unboxed('a), f: 'a => unboxed('b)): unboxed('b) =>
   | DoesNotMatch => DoesNotMatch
   | Matches(x) => f(x)
   };
+
+/* Data can have value wrappers around it, but a failed cast must
+   never reveal a constructor or payload as though it had succeeded. */
+let readable = d => {
+  let v = DHExp.strip_value_layers(~casts=false, d);
+  let data = DHExp.strip_value_wrappers(v);
+  phys_equal(data, v) || Ascriptions.is_finished(v) ? Some(data) : None;
+};
 
 /* This function has a different return type depending on what kind of request
    it is given. This unfortunately uses a crazy OCaml feature called GADTS, but
@@ -148,6 +157,12 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
   | (TupleEntriesN(_), Tuple(_)) => IndetMatch
   /* Sum constructors can be either sum constructors or sum constructors
      applied to some value  */
+  | (Variant, Constructor(name, _)) => Matches((name, None))
+  | (Variant, Ap(_, fn, arg)) =>
+    switch (Option.bind(readable(fn), ~f=DHExp.ctr_name)) {
+    | Some(name) => Matches((name, Some(arg)))
+    | None => IndetMatch
+    }
   | (SumNoArg(name1), Constructor(name2, _))
       when String.equal(name1, name2) =>
     Matches()
@@ -213,6 +228,7 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
     | LabeledTupleProjection(_)
     | TupleEntries
     | SumWithArg(_)
+    | Variant
     | Fun
     | TypFun => IndetMatch
     }
@@ -252,3 +268,12 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
     IndetMatch
   };
 };
+
+let read_data = (request: unbox_request('a), d): option('a) =>
+  Option.bind(readable(d), ~f=data =>
+    switch (unbox(request, data)) {
+    | Matches(x) => Some(x)
+    | DoesNotMatch
+    | IndetMatch => None
+    }
+  );

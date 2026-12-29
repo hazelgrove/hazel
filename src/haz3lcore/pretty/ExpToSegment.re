@@ -836,7 +836,11 @@ let rec parenthesize =
   | Asc(e, _) => parenthesize(e) // skip ascription if not showing
   | Test(e) => Test(parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
   | HintedTest(e, hint) =>
-    HintedTest(parenthesize(e) |> paren_at(Precedence.min), hint) |> rewrap
+    HintedTest(
+      parenthesize(e) |> paren_at(Precedence.min),
+      parenthesize(hint) |> paren_at(Precedence.min),
+    )
+    |> rewrap
   | Parens(e) =>
     Parens(parenthesize(~already_paren=true, e) |> paren_at(Precedence.min))
     |> rewrap
@@ -1850,7 +1854,7 @@ let rec drv_exp_to_pretty =
   let content =
     switch (syntax |> Drv.Exp.term_of) {
     | Hole(h) => drv_type_hole_to_pretty(~settings, h)
-    | Quote(e) => text_to_pretty(id, Sort.Drv(sort), "$" ++ e)
+    | Quote(e) => text_to_pretty(id, Sort.Drv(sort), e)
     | Parens(e) =>
       let+ e = go(e, ~sort);
       [mk_form(Parens, id, [e])];
@@ -2181,15 +2185,7 @@ and drv_type_hole_to_pretty =
     let+ tm =
       tm |> List.map(~f=drv_to_pretty(~settings, ~sort=DrvSort.Exp)) |> all;
     List.concat(
-      List.intersperse(
-        tm,
-        ~sep=[
-          Grout({
-            id,
-            shape: Concave,
-          }),
-        ],
-      ),
+      List.intersperse(tm, ~sep=[Grout(Grout.mk(~id, Concave))]),
     );
   };
 }
@@ -2317,12 +2313,7 @@ let item_hole_to_pretty =
     switch (hole_lexeme(item.annotation)) {
     | Some(tok) => text_to_pretty(id, sort, tok)
     | None when settings.hole_tiles => text_to_pretty(id, sort, "?")
-    | None => [
-        Grout({
-          id,
-          shape: Convex,
-        }),
-      ]
+    | None => [Grout(Grout.mk(~id, Convex))]
     };
   p_just(wrap_with_secondary(~secondary=settings.secondary, item, seg));
 };
@@ -2382,12 +2373,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       | None =>
         settings.hole_tiles
           ? text_to_pretty(id, Sort.Exp, "?")
-          : p_just([
-              Grout({
-                id,
-                shape: Convex,
-              }),
-            ])
+          : p_just([Grout(Grout.mk(~id, Convex))])
       };
     wrap(exp, seg);
   | Undefined =>
@@ -2526,13 +2512,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
         first
         @ List.concat(
             List.map2_exn(ids, rest, ~f=(id, e) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...e,
-              ]
+              [Grout(Grout.mk(~id, Concave)), ...e]
             ),
           )
       };
@@ -3005,12 +2985,7 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
       switch (hole_lexeme(mp.annotation)) {
       | Some(tok) => hole_token(tok)
       | None when settings.hole_tiles => hole_token("?")
-      | None => [
-          Grout({
-            id,
-            shape: Convex,
-          }),
-        ]
+      | None => [Grout(Grout.mk(~id, Convex))]
       };
     | MultiHole(_) => text_to_pretty(mp |> MPat.rep_id, Sort.MPat, "?")
     };
@@ -3082,12 +3057,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
       | None =>
         settings.hole_tiles
           ? text_to_pretty(id, Sort.Pat, "?")
-          : p_just([
-              Grout({
-                id,
-                shape: Convex,
-              }),
-            ])
+          : p_just([Grout(Grout.mk(~id, Convex))])
       };
     wrap(pat, seg);
   | Wild =>
@@ -3206,13 +3176,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
         first
         @ List.concat(
             List.map2_exn(ids, rest, ~f=(id, e) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...e,
-              ]
+              [Grout(Grout.mk(~id, Concave)), ...e]
             ),
           )
       };
@@ -3299,12 +3263,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       | None =>
         if (settings.show_unknown_as_hole && !settings.hole_tiles) {
           let id = typ |> Typ.rep_id;
-          p_just([
-            Grout({
-              id,
-              shape: Convex,
-            }),
-          ]);
+          p_just([Grout(Grout.mk(~id, Convex))]);
         } else {
           text_to_pretty(typ |> Typ.rep_id, Sort.Typ, "?");
         }
@@ -3337,13 +3296,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
         first
         @ List.concat(
             List.map2_exn(ids, rest, ~f=(id, e) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...e,
-              ]
+              [Grout(Grout.mk(~id, Concave)), ...e]
             ),
           )
       };
@@ -3518,39 +3471,8 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       IdTagged.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ));
     let id = List.hd_exn(ids);
     let ids = List.tl_exn(ids);
-    let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
     let+ items_pretty =
-      items
-      |> List.map(~f=(item: Sig.t) =>
-           switch (item.term) {
-           | SigLet(p) =>
-             let+ p = pat_to_pretty(~settings, p);
-             wrap_item(
-               item,
-               [mk_form(~sort=Sort.Sig, SigLet, item |> Sig.rep_id, [])] @ p,
-             );
-           | SigType(tp, t) =>
-             let+ tp = tpat_to_pretty(~settings, tp)
-             and+ t = go(t);
-             wrap_item(
-               item,
-               [mk_form(~sort=Sort.Sig, ModType, item |> Sig.rep_id, [tp])]
-               @ t,
-             );
-           | EmptyHole => item_hole_to_pretty(~settings, Sort.Sig, item)
-           | Invalid(s) =>
-             p_just(
-               wrap_item(
-                 item,
-                 text_to_pretty(item |> Sig.rep_id, Sort.Sig, s),
-               ),
-             )
-           | MultiHole(es) =>
-             let+ es = es |> List.map(~f=any_to_pretty(~settings)) |> all;
-             wrap_item(item, List.concat(es));
-           }
-         )
-      |> all;
+      items |> List.map(~f=sig_to_pretty(~settings)) |> all;
     /* Join items with semicolons and wrap in braces */
     let body =
       switch (items_pretty) {
@@ -3578,15 +3500,8 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
     let seg =
       switch (hole_lexeme(tpat.annotation)) {
       | Some(tok) => text_to_pretty(id, Sort.TPat, tok)
-      | None =>
-        settings.hole_tiles
-          ? text_to_pretty(id, Sort.TPat, "?")
-          : p_just([
-              Grout({
-                id,
-                shape: Convex,
-              }),
-            ])
+      | None when settings.hole_tiles => text_to_pretty(id, Sort.TPat, "?")
+      | None => p_just([Grout(Grout.mk(~id, Convex))])
       };
     wrap(tpat, seg);
   | MultiHole([x]) when Option.is_some(op_lexeme(tpat.annotation)) =>
@@ -3615,13 +3530,7 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
         first
         @ List.concat(
             List.map2_exn(ids, rest, ~f=(id, x) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...x,
-              ]
+              [Grout(Grout.mk(~id, Concave)), ...x]
             ),
           )
       };
@@ -3722,6 +3631,7 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
   };
 }
 and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
+  let (@) = concat_segment(~secondary=settings.secondary);
   let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
   let mk_form = (~sort=Sort.Sig, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
@@ -3733,15 +3643,22 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
     let+ tp = tpat_to_pretty(~settings, tp)
     and+ t = typ_to_pretty(~settings, t);
     wrap_item(item, [mk_form(ModType, item |> Sig.rep_id, [tp])] @ t);
+  | SigModule(mp) =>
+    p_just(
+      wrap_item(
+        item,
+        [mk_form(SigModule, item |> Sig.rep_id, [])]
+        @ mpat_to_seg(~settings, mp),
+      ),
+    )
   | EmptyHole => item_hole_to_pretty(~settings, Sort.Sig, item)
   | Invalid(s) =>
     p_just(
       wrap_item(item, invalid_to_pretty(item |> Sig.rep_id, Sort.Sig, s)),
     )
-  | MultiHole(_) =>
-    p_just(
-      wrap_item(item, text_to_pretty(item |> Sig.rep_id, Sort.Sig, "?")),
-    )
+  | MultiHole(es) =>
+    let+ es = es |> List.map(~f=any_to_pretty(~settings)) |> all;
+    wrap_item(item, List.concat(es));
   };
 }
 and mpat_to_pretty = (~settings: Settings.t, mp: MPat.t): pretty => {
@@ -3776,12 +3693,7 @@ and label_to_seg = (~settings: Settings.t, l: Label.t): Segment.t => {
       | None =>
         settings.hole_tiles
           ? text_to_pretty(id, Sort.Label, "?")
-          : p_just([
-              Grout({
-                id,
-                shape: Convex,
-              }),
-            ])
+          : p_just([Grout(Grout.mk(~id, Convex))])
       }
     /* as an expression's MultiHole: concave grout between the terms, on
        the label's own ids */
@@ -3795,13 +3707,7 @@ and label_to_seg = (~settings: Settings.t, l: Label.t): Segment.t => {
         first
         @ List.concat(
             List.map2_exn(ids, rest, ~f=(id, kid) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...kid,
-              ]
+              [Grout(Grout.mk(~id, Concave)), ...kid]
             ),
           )
       };
@@ -3822,12 +3728,7 @@ and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   | Rul(r) => rul_to_pretty(~settings, r)
   | Any(_) =>
     let id = any |> Any.rep_id;
-    p_just([
-      Grout({
-        id,
-        shape: Convex,
-      }),
-    ]);
+    p_just([Grout(Grout.mk(~id, Convex))]);
   };
 }
 and rul_to_pretty = (~settings: Settings.t, rul: Rul.t): pretty => {
@@ -3849,13 +3750,7 @@ and rul_to_pretty = (~settings: Settings.t, rul: Rul.t): pretty => {
         first
         @ List.concat(
             List.map2_exn(ids, rest, ~f=(id, e) =>
-              [
-                Grout({
-                  id,
-                  shape: Concave,
-                }),
-                ...e,
-              ]
+              [Grout(Grout.mk(~id, Concave)), ...e]
             ),
           )
       };
@@ -4022,12 +3917,7 @@ let rec strip_synthesized_shards =
                ]
                @ (
                  switch (sp.debris) {
-                 | Some(id) => [
-                     Piece.Grout({
-                       id,
-                       shape: Concave,
-                     }),
-                   ]
+                 | Some(id) => [Piece.Grout(Grout.mk(~id, Concave))]
                  | None => []
                  }
                )

@@ -215,35 +215,202 @@ module Option = {
   ];
 };
 
-/* Event payloads for HTML handlers. Labeled, so a handler can project
-   e.key or e.ctrl instead of destructuring by position. */
+/* A named handler takes one field of the general event, or is the
+   message itself. The field names and types below serve both forms. */
 module Event = {
-  let field = (name: string, ty: Typ.t) => labeled(name, ty);
+  type payload =
+    | Mouse
+    | Position
+    | Key
+    | Value
+    | Check
+    | Wheel
+    | Pointer
+    | Touch
+    | Drag
+    | Paste
+    | Scroll;
 
-  /* KeyEvent = (key=String, code=String, ctrl=Bool, shift=Bool, alt=Bool,
-     meta=Bool) */
-  let key: Typ.t =
-    prod_entries([
-      field("key", string()),
-      field("code", string()),
-      field("ctrl", bool()),
-      field("shift", bool()),
-      field("alt", bool()),
-      field("meta", bool()),
-    ]);
+  let modifiers = [
+    labeled("ctrl", bool()),
+    labeled("shift", bool()),
+    labeled("alt", bool()),
+    labeled("meta", bool()),
+  ];
+  let mouse = [
+    labeled("x", float()),
+    labeled("y", float()),
+    labeled("button", int()),
+    ...modifiers,
+  ];
+  let point = list(var("TouchPoint"));
+  let fields = [
+    (Mouse, "mouse", var("MouseEvent")),
+    (Position, "position", prod([int(), int()])),
+    (Key, "keyboard", var("KeyEvent")),
+    (Value, "value", string()),
+    (Check, "checked", bool()),
+    (Wheel, "wheel", var("WheelEvent")),
+    (Pointer, "pointer", var("PointerEvent")),
+    (Touch, "touch", var("TouchEvent")),
+    (Drag, "drag", var("DragEvent")),
+    (Paste, "paste", string()),
+    (Scroll, "scroll", var("ScrollEvent")),
+  ];
 
-  /* MouseEvent = (x=Float, y=Float, button=Int, ctrl=Bool, shift=Bool,
-     alt=Bool, meta=Bool). button: 0 left, 1 middle, 2 right. */
-  let mouse: Typ.t =
-    prod_entries([
-      field("x", float()),
-      field("y", float()),
-      field("button", int()),
-      field("ctrl", bool()),
-      field("shift", bool()),
-      field("alt", bool()),
-      field("meta", bool()),
-    ]);
+  let aliases = [
+    (
+      "KeyEvent",
+      prod_entries([
+        labeled("key", string()),
+        labeled("code", string()),
+        ...modifiers,
+      ]),
+    ),
+    ("MouseEvent", prod_entries(mouse)),
+    (
+      "WheelEvent",
+      prod_entries(
+        mouse
+        @ [
+          labeled("deltaX", float()),
+          labeled("deltaY", float()),
+          labeled("deltaZ", float()),
+          labeled("deltaMode", int()),
+        ],
+      ),
+    ),
+    (
+      "PointerEvent",
+      prod_entries(
+        mouse
+        @ [
+          labeled("pointerId", int()),
+          labeled("pointerType", string()),
+          labeled("buttons", int()),
+          labeled("pressure", float()),
+          labeled("isPrimary", bool()),
+          labeled("width", float()),
+          labeled("height", float()),
+          labeled("tiltX", int()),
+          labeled("tiltY", int()),
+        ],
+      ),
+    ),
+    (
+      "TouchPoint",
+      prod_entries([
+        labeled("id", int()),
+        labeled("x", float()),
+        labeled("y", float()),
+      ]),
+    ),
+    (
+      "TouchEvent",
+      prod_entries([
+        labeled("touches", point),
+        labeled("changedTouches", point),
+        labeled("targetTouches", point),
+        ...modifiers,
+      ]),
+    ),
+    ("DragEvent", prod_entries(mouse @ [labeled("text", string())])),
+    (
+      "ScrollEvent",
+      prod_entries([labeled("left", float()), labeled("top", float())]),
+    ),
+    (
+      "DomEvent",
+      prod_entries([
+        labeled("name", string()),
+        labeled("fields", var("JSON")),
+        ...List.map(fields, ~f=((_, name, ty)) => labeled(name, ty)),
+      ]),
+    ),
+  ];
+
+  /* The exceptions to On + the browser's name include OnCheck on
+     change, and the At handlers on the same events as their siblings. */
+  let named: list((string, string, option(payload))) = {
+    let group = (payload, names) =>
+      List.map(names, ~f=name =>
+        ("On" ++ name, String.lowercase(name), payload)
+      );
+    group(
+      None,
+      ["Click", "MouseEnter", "MouseLeave", "Focus", "Blur", "Submit"],
+    )
+    @ [
+      ("OnDoubleClick", "dblclick", None),
+      ("OnCheck", "change", Some(Check)),
+    ]
+    @ group(Some(Mouse), ["MouseDown", "MouseUp", "MouseMove"])
+    @ List.map(["Click", "MouseDown", "MouseUp", "MouseMove"], ~f=name =>
+        ("On" ++ name ++ "At", String.lowercase(name), Some(Position))
+      )
+    @ group(Some(Key), ["KeyDown", "KeyUp"])
+    @ group(Some(Value), ["Input", "Change"])
+    @ group(Some(Wheel), ["Wheel"])
+    @ group(
+        Some(Pointer),
+        [
+          "PointerDown",
+          "PointerUp",
+          "PointerMove",
+          "PointerCancel",
+          "PointerEnter",
+          "PointerLeave",
+          "PointerOver",
+          "PointerOut",
+          "GotPointerCapture",
+          "LostPointerCapture",
+        ],
+      )
+    @ group(
+        Some(Touch),
+        ["TouchStart", "TouchMove", "TouchEnd", "TouchCancel"],
+      )
+    @ group(
+        Some(Drag),
+        [
+          "Drag",
+          "DragStart",
+          "DragEnd",
+          "DragEnter",
+          "DragLeave",
+          "DragOver",
+          "Drop",
+        ],
+      )
+    @ group(Some(Paste), ["Paste"])
+    @ group(Some(Scroll), ["Scroll"]);
+  };
+
+  let attributes = msg => {
+    let on = result =>
+      Some(prod([string(), arrow(var("DomEvent"), result)]));
+    let response =
+      prod_entries([
+        labeled("message", msg),
+        labeled("preventDefault", bool()),
+        labeled("stopPropagation", bool()),
+      ]);
+    let handlers =
+      List.map(fields, ~f=((kind, _, ty)) => (kind, arrow(ty, msg)));
+    [("On", on(msg)), ("OnCustom", on(response))]
+    @ List.map(
+        named,
+        ~f=((name, _, kind)) => {
+          let arg =
+            switch (kind) {
+            | None => msg
+            | Some(kind) =>
+              List.Assoc.find_exn(handlers, ~equal=Poly.equal, kind)
+            };
+          (name, Some(arg));
+        },
+      );
+  };
 };
 
 /* What a livelit draws, as a value. HazelDOM (haz3lcore) renders these
@@ -251,149 +418,133 @@ module Event = {
    allowed elements and attributes. Event handlers are values too, and
    what they produce is the msg the renderer dispatches.
 
-   The constructors of HTML and Attr are global, like JSON's, until
+   The constructors of Html and Attr are global, like JSON's, until
    Modules II, when they move into Html and Attr modules, as on
    livelits-mvp-core2. */
 module HTML = {
-  /* Elements with attributes and children: (List(Attr), List(HTML)) */
-  let elem_body = () => prod([list(var("Attr")), list(var("HTML"))]);
-  /* Elements with attributes only: List(Attr) */
-  let attrs_only = () => list(var("Attr"));
+  /* Children and attributes all dispatch the enclosing view's message. */
+  let params = [var_tpat("m")];
+  let msg = () => var_typ("m");
+  let item = name => TypParamAp(var_typ(name), msg()) |> Typ.fresh;
+  /* The many occurrences in the sum share one type, so that expanding
+     Html in an elaborated term only visits the payload once. */
+  let attrs_only = list(item("Attr"));
+  let children = list(item("Html"));
+  let elem_body = prod([attrs_only, children]);
+
+  /* One table for the type and the renderer. Most elements only differ
+     in their tag. A select and its options share the selected value. */
+  type element =
+    | Parent(string)
+    | Leaf(string)
+    | Text
+    | Break
+    | TextArea
+    | Select
+    | Option
+    | Custom
+    | Keyed;
+
+  let elements = {
+    let tags = (kind, names) =>
+      String.split(names, ~on=' ')
+      |> List.map(~f=name => (name, kind(String.lowercase(name))));
+    let parents = tags(tag => Parent(tag));
+    [
+      ("Text", Text),
+      ("Br", Break),
+      ("TextArea", TextArea),
+      ("Select", Select),
+      ("Option", Option),
+      ("Anchor", Parent("a")),
+      ("Node", Custom),
+      ("Keyed", Keyed),
+    ]
+    @ tags(tag => Leaf(tag), "Input Img Hr Wbr Col Source Track")
+    @ parents("Div Span P Pre Code Blockquote H1 H2 H3 H4 H5 H6")
+    @ parents("Header Footer Nav Main Section Article Aside Address")
+    @ parents("Ul Ol Li Dl Dt Dd Figure Figcaption")
+    @ parents("Strong Em B I U S Small Sub Sup Mark Q Cite Dfn Abbr Time")
+    @ parents("Var Samp Kbd Bdi Bdo Ins Del Ruby Rt Rp")
+    @ parents("Table Caption Colgroup Thead Tbody Tfoot Tr Th Td")
+    @ parents("Form Label Button Fieldset Legend Datalist Optgroup Output")
+    @ parents("Progress Meter Details Summary Menu Audio Video Math");
+  };
 
   let t: Typ.t =
-    rec_(
-      builtin_binder("HTML"),
-      sum_type([
-        ("Text", Some(string())),
-        /* Structure */
-        ("Div", Some(elem_body())),
-        ("Span", Some(elem_body())),
-        ("P", Some(elem_body())),
-        ("Pre", Some(elem_body())),
-        ("Code", Some(elem_body())),
-        ("Blockquote", Some(elem_body())),
-        /* Headings */
-        ("H1", Some(elem_body())),
-        ("H2", Some(elem_body())),
-        ("H3", Some(elem_body())),
-        ("H4", Some(elem_body())),
-        ("H5", Some(elem_body())),
-        ("H6", Some(elem_body())),
-        /* Lists */
-        ("Ul", Some(elem_body())),
-        ("Ol", Some(elem_body())),
-        ("Li", Some(elem_body())),
-        /* Forms */
-        ("Form", Some(elem_body())),
-        ("Label", Some(elem_body())),
-        ("Input", Some(attrs_only())),
-        ("TextArea", Some(prod([attrs_only(), string()]))), /* attrs, content */
-        ("Button", Some(elem_body())),
-        ("Select", Some(elem_body())),
-        ("Option", Some(prod([attrs_only(), string()]))), /* attrs, label */
-        /* Links and media. <a> is Anchor, not A, a name tests and
-           programs use as their own. */
-        ("Anchor", Some(elem_body())),
-        ("Img", Some(attrs_only())),
-        /* Tables */
-        ("Table", Some(elem_body())),
-        ("Thead", Some(elem_body())),
-        ("Tbody", Some(elem_body())),
-        ("Tr", Some(elem_body())),
-        ("Th", Some(elem_body())),
-        ("Td", Some(elem_body())),
-        /* Sections */
-        ("Header", Some(elem_body())),
-        ("Footer", Some(elem_body())),
-        ("Nav", Some(elem_body())),
-        ("Main", Some(elem_body())),
-        ("Section", Some(elem_body())),
-        ("Article", Some(elem_body())),
-        ("Aside", Some(elem_body())),
-        /* Breaks */
-        ("Br", None),
-        ("Hr", Some(attrs_only())),
-        /* Any other tag: Node(tag, attrs, children). Made in the SVG
-           namespace from an svg down, but not inside a foreignObject, as
-           the browser's parser makes it (HazelDOM.namespace_of). */
-        ("Node", Some(prod([string(), attrs_only(), list(var("HTML"))]))),
-      ]),
+    sum_type(
+      List.map(elements, ~f=((name, kind)) =>
+        (
+          name,
+          switch (kind) {
+          | Text => Some(string())
+          | Break => None
+          | Parent(_)
+          | Select => Some(elem_body)
+          | Leaf(_) => Some(attrs_only)
+          | TextArea
+          | Option => Some(prod([attrs_only, string()]))
+          | Custom => Some(prod([string(), attrs_only, children]))
+          | Keyed =>
+            Some(
+              prod([
+                string(),
+                attrs_only,
+                list(prod([string(), item("Html")])),
+              ]),
+            )
+          },
+        )
+      ),
     );
 
   let attr: Typ.t =
-    sum_type([
-      /* Identity */
-      ("Id", Some(string())),
-      ("Class", Some(string())),
-      ("Classes", Some(list(string()))),
-      /* Common properties */
-      ("Disabled", Some(bool())),
-      ("Placeholder", Some(string())),
-      ("Value", Some(string())),
-      ("Checked", Some(bool())),
-      ("Selected", Some(bool())),
-      ("ReadOnly", Some(bool())),
-      ("Required", Some(bool())),
-      ("AutoFocus", Some(bool())),
-      /* Links and media. No Alt: that name is KeyMod's; write
-         Create("alt", text). */
-      ("Href", Some(string())),
-      ("Src", Some(string())),
-      ("Title", Some(string())),
-      ("Target", Some(string())),
-      /* Inputs */
-      ("Type", Some(string())),
-      ("Name", Some(string())),
-      ("Min", Some(string())),
-      ("Max", Some(string())),
-      ("Step", Some(string())),
-      ("MaxLength", Some(int())),
-      ("Pattern", Some(string())),
-      /* Layout */
-      ("Width", Some(string())),
-      ("Height", Some(string())),
-      ("ColSpan", Some(int())),
-      ("RowSpan", Some(int())),
-      /* Styling: (property, value) pairs */
-      ("Style", Some(list(prod([string(), string()])))),
-      /* data-{name}={value} */
-      ("Data", Some(prod([string(), string()]))),
-      /* Events with no payload: the handler IS the msg. */
-      ("OnClick", Some(unknown(Internal))),
-      ("OnDoubleClick", Some(unknown(Internal))),
-      ("OnMouseEnter", Some(unknown(Internal))),
-      ("OnMouseLeave", Some(unknown(Internal))),
-      ("OnFocus", Some(unknown(Internal))),
-      ("OnBlur", Some(unknown(Internal))),
-      ("OnSubmit", Some(unknown(Internal))),
-      /* Mouse events: MouseEvent -> msg */
-      ("OnMouseDown", Some(arrow(var("MouseEvent"), unknown(Internal)))),
-      ("OnMouseUp", Some(arrow(var("MouseEvent"), unknown(Internal)))),
-      ("OnMouseMove", Some(arrow(var("MouseEvent"), unknown(Internal)))),
-      /* Position relative to the element, (x, y) in px -> msg */
-      ("OnClickAt", Some(arrow(prod([int(), int()]), unknown(Internal)))),
-      (
-        "OnMouseDownAt",
-        Some(arrow(prod([int(), int()]), unknown(Internal))),
-      ),
-      (
-        "OnMouseMoveAt",
-        Some(arrow(prod([int(), int()]), unknown(Internal))),
-      ),
-      (
-        "OnMouseUpAt",
-        Some(arrow(prod([int(), int()]), unknown(Internal))),
-      ),
-      /* Keyboard events: KeyEvent -> msg */
-      ("OnKeyDown", Some(arrow(var("KeyEvent"), unknown(Internal)))),
-      ("OnKeyUp", Some(arrow(var("KeyEvent"), unknown(Internal)))),
-      /* Text events: String -> msg */
-      ("OnInput", Some(arrow(string(), unknown(Internal)))),
-      ("OnChange", Some(arrow(string(), unknown(Internal)))),
-      /* Any other attribute: (name, value), or a boolean one */
-      ("Create", Some(prod([string(), string()]))),
-      ("BoolAttr", Some(prod([string(), bool()]))),
-    ]);
+    sum_type(
+      [
+        /* Identity */
+        ("Id", Some(string())),
+        ("For", Some(string())),
+        ("TabIndex", Some(int())),
+        ("Class", Some(string())),
+        ("Classes", Some(list(string()))),
+        /* Common properties */
+        ("Disabled", Some(bool())),
+        ("Placeholder", Some(string())),
+        ("Value", Some(string())),
+        ("Checked", Some(bool())),
+        ("Selected", Some(bool())),
+        ("ReadOnly", Some(bool())),
+        ("Required", Some(bool())),
+        ("AutoFocus", Some(bool())),
+        /* Links and media. No Alt: that name is KeyMod's; write
+           Create("alt", text). */
+        ("Href", Some(string())),
+        ("Src", Some(string())),
+        ("Title", Some(string())),
+        ("Target", Some(string())),
+        /* Inputs */
+        ("Type", Some(string())),
+        ("Name", Some(string())),
+        ("Min", Some(string())),
+        ("Max", Some(string())),
+        ("Step", Some(string())),
+        ("MaxLength", Some(int())),
+        ("Pattern", Some(string())),
+        /* Layout */
+        ("Width", Some(string())),
+        ("Height", Some(string())),
+        ("ColSpan", Some(int())),
+        ("RowSpan", Some(int())),
+        /* Styling: (property, value) pairs */
+        ("Style", Some(list(prod([string(), string()])))),
+        /* data-{name}={value} */
+        ("Data", Some(prod([string(), string()]))),
+        /* Any other attribute: (name, value), or a boolean one */
+        ("Create", Some(prod([string(), string()]))),
+        ("BoolAttr", Some(prod([string(), bool()]))),
+      ]
+      @ Event.attributes(msg()),
+    );
 };
 
 module Either = {
@@ -1006,8 +1157,18 @@ let parameterized_aliases: list((string, list(TPat.t), Typ.t, Typ.t)) = [
   ("Option", Option.params, Option.t, Option.body),
   ("Either", Either.params, Either.t, Either.body),
   ("JSON", [], JSON.t, JSON.t),
-  ("HTML", [], HTML.t, HTML.t),
-  ("Attr", [], HTML.attr, HTML.attr),
+  (
+    "Html",
+    HTML.params,
+    rec_(builtin_binder("Html"), Typ.type_function(HTML.params, HTML.t)),
+    HTML.t,
+  ),
+  (
+    "Attr",
+    HTML.params,
+    Typ.type_function(HTML.params, HTML.attr),
+    HTML.attr,
+  ),
   ("KeyMod", [], Shortcut.key_mod_typ, Shortcut.key_mod_typ),
   ("Shortcut", [], Shortcut.typ, Shortcut.typ),
   ("ColorValue", [], Color.typ, Color.typ),
@@ -1020,15 +1181,13 @@ let create_type_alias =
     name: TyVar.of_written(name),
     in_term: TyVar.of_written(name),
     id: Id.invalid,
+    written_at: None,
     kind: Ctx.Singleton(typ),
     typ_kind: TypKind.of_param_count(List.length(params)),
   });
 
 /* Product types: names to annotate with, but no constructors. */
-let product_aliases: list((string, Typ.t)) = [
-  ("KeyEvent", Event.key),
-  ("MouseEvent", Event.mouse),
-];
+let product_aliases: list((string, Typ.t)) = Event.aliases;
 
 /* TVarEntries for each alias, with the kind matching the param count
    (`Type` for n=0, `(Type) -> Type` for n=1, etc.), and for each

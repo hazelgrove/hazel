@@ -12,6 +12,7 @@ let test_round_trip = (~name, ~json: Yojson.Safe.t) =>
       let exp_result = HazelJson.JsonADT.yojson_to_exp(json);
       switch (exp_result) {
       | Ok(exp) =>
+        check(bool, "a value", true, Language.ValueChecker.is_value(exp));
         let json_result = HazelJson.JsonADT.exp_to_yojson(exp);
         check(yojson_result_testable, name, Ok(json), json_result);
       | Error(msg) => fail("yojson_to_exp failed: " ++ msg)
@@ -106,10 +107,47 @@ let wrapped_tests = {
   ];
 };
 
+/* The same object can have both a newline key and a literal escape. */
+let key_law = {
+  open QCheck.Gen;
+  let fragment =
+    string_size(~gen=oneof_list(['a', 'n', '\\', '\n']), int_range(0, 16));
+  QuickAndSlow.law(
+    ~quick=100,
+    ~count=300,
+    "JSON preserves distinct newline and backslash keys",
+    QCheck.make(~print=String.escaped, fragment),
+    prefix => {
+      let line = prefix ++ "\n";
+      let literal = prefix ++ "\\n";
+      let json =
+        `Assoc([(line, `String(literal)), (literal, `String(line))]);
+      switch (HazelJson.JsonADT.yojson_to_exp(json)) {
+      | Error(_) => false
+      | Ok(exp) =>
+        switch (HazelJson.JsonADT.exp_to_yojson(exp)) {
+        | Error(_) => false
+        | Ok(decoded) => Yojson.Safe.equal(json, decoded)
+        }
+      };
+    },
+  );
+};
+
 let tests = (
   "HazelJson.JsonADT",
-  wrapped_tests
+  key_law
+  @ wrapped_tests
   @ [
+    test_round_trip(
+      ~name="newlines and literal escapes are distinct in keys and values",
+      ~json=
+        `Assoc([
+          ("a\\nb", `String("a\nb")),
+          ("a\nb", `String("a\\nb")),
+          ("\\", `String("\\\\n")),
+        ]),
+    ),
     /* Null */
     test_round_trip(~name="null", ~json=`Null),
     /* Bool */

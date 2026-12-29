@@ -11,7 +11,7 @@ type action_exp = TermBase.Exp.t;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type send_action = action_exp => Ui_effect.t(unit);
 /* What a livelit draws: virtual DOM made in OCaml, or a value of type
-   HTML (BuiltinsADT.HTML) for HazelDOM to render, whose handlers make
+   Html(m) (BuiltinsADT.HTML) for HazelDOM to render, whose handlers make
    the livelit's actions (action_exp). */
 type view =
   | Vdom(Virtual_dom.Vdom.Node.t)

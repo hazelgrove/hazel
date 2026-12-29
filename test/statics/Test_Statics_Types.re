@@ -340,6 +340,7 @@ let derive_typ_tests = [
             name: TyVar.of_written("T"),
             in_term: TyVar.of_written("T"),
             id: Id.invalid,
+            written_at: None,
             kind: Abstract,
             typ_kind: TypKind.Type,
           },

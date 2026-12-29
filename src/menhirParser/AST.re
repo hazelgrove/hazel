@@ -106,6 +106,11 @@ let nonascii_name_suffix: QCheck.Gen.t(string) =
     oneof_weighted([(4, pure("")), (1, oneof_list(nonascii_name_chars))])
   );
 
+/* Repeat two short names so declarations and uses often meet, without
+   the prelude already supplying a definition. B now names an HTML
+   element, making even a lone B elaborate to the whole Html family. */
+let (first_ctor, second_ctor) = ("A", "C");
+
 /**
  * Generates a random CONSTRUCTOR_IDENT string. Used for CONSTRUCTOR_IDENT in the lexer.
  *
@@ -118,7 +123,7 @@ let gen_constructor_ident: (~minimal_idents: bool) => QCheck.Gen.t(string) =
     (~minimal_idents) =>
   QCheck.Gen.(
     if (minimal_idents) {
-      oneof([pure("A"), pure("B")]);
+      oneof([pure(first_ctor), pure(second_ctor)]);
     } else {
       let* leading = char_range('A', 'Z');
       let* tail = string_size(~gen=char_range('a', 'z'), int_range(1, 4));
@@ -203,8 +208,8 @@ module Var = {
 module Constructor = {
   let gen =
     gen_name(
-      ~first="A",
-      ~second="B",
+      ~first=first_ctor,
+      ~second=second_ctor,
       gen_constructor_ident(~minimal_idents=false),
     );
 };
@@ -630,14 +635,17 @@ and mpat =
   /* NB: the parser reads only `_` as an InvalidMPat, so one drawn from
      gen_invalid_token (e.g. `^o^`) is a Menhir grammar gap until A1 adds the
      INVALID token. */
-  | InvalidMPat([@gen gen_invalid_token] string)
+  | InvalidMPat(
+      [@gen QCheck.Gen.(oneof([return("_"), gen_invalid_token]))] string,
+    )
   | EmptyHoleMPat
   | VarMPat([@gen QCheck.Gen.oneof([Var.gen, Constructor.gen])] string)
   | AscMPat(mpat, typ)
 
 and sig_item =
   | SigItemLet(pat)
-  | SigItemType(tpat, typ);
+  | SigItemType(tpat, typ)
+  | SigItemModule(mpat);
 
 /* The derived generators build their whole frequency tree before the first
  * draw, about positions^levels closures. Fuel halves at each level, so fuel
@@ -655,6 +663,21 @@ let gen_full =
 };
 let gen_typ_full = gen_full(gen_typ_sized);
 let gen_exp_full = gen_full(gen_exp_sized);
+
+/* Draw an item directly. Otherwise a signature member is three draws
+   below an expression, too rare for laws about declarations. */
+let gen_item_exp_full =
+  gen_full(fuel =>
+    QCheck.Gen.(
+      oneof([
+        map(item => Module([item]), gen_mod_item_sized(fuel)),
+        map(
+          item => TyAlias(VarTPat("S"), Sig([item]), TupleExp([])),
+          gen_sig_item_sized(fuel),
+        ),
+      ])
+    )
+  );
 
 /* The ppx also derives gen_<t> and arb_<t>, which take their fuel from
  * QCheck's size and so run out of memory on the first draw, and
@@ -2158,6 +2181,8 @@ and shrink_sig_item: QCheck.Shrink.t(sig_item) =
         | SigItemLet(p) => shrink_pat(p) >|= ((p: pat) => SigItemLet(p))
         | SigItemType(tpat, t) =>
           shrink_typ(t) >|= ((t: typ) => SigItemType(tpat, t))
+        | SigItemModule(mp) =>
+          shrink_mpat(mp) >|= ((mp: mpat) => SigItemModule(mp))
         }
       )
   );

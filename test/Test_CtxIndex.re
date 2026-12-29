@@ -234,6 +234,7 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
               name,
               in_term,
               id: Id.mk(),
+              written_at: None,
               kind:
                 switch (ty) {
                 | Some(ty) => Singleton(ty)
@@ -560,6 +561,51 @@ let tests = (
   "Ctx.Index",
   random_ctxs
   @ [
+    test_case(
+      "local and builtin types keep distinct sites through shadowing",
+      `Quick,
+      () => {
+        let written = TyVar.of_written("Option");
+        let bind = ctx => {
+          let id = Id.mk();
+          let name = TyVar.named_at(written, id);
+          (
+            name,
+            Ctx.extend_tvar(
+              ctx,
+              {
+                name,
+                in_term: written,
+                id,
+                written_at: None,
+                kind: Abstract,
+                typ_kind: Type,
+              },
+            ),
+          );
+        };
+        let (outer, ctx) = bind(Builtins.ctx_init(None));
+        let (inner, ctx) = bind(ctx);
+        let ctx =
+          Ctx.extend(
+            ctx,
+            VarEntry({
+              name: "x",
+              id: Id.mk(),
+              typ: Typ.fresh_atom(Int),
+              custom_statics: None,
+            }),
+          );
+        List.iter([written, outer, inner, TyVar.at("Option", Builtin)], ~f=x =>
+          check(
+            bool,
+            "matches a scan of the context",
+            true,
+            agree_on_tvar(ctx, x),
+          )
+        );
+      },
+    ),
     test_case("Probes slide: index is the scan", `Quick, () =>
       check_ctxs(
         "probes",
@@ -590,7 +636,7 @@ let tests = (
         "shadowing",
         ctxs_of(
           "shadowing",
-          "type HTML = Int in let Html = 1 in type Option = +Some(Int) +None in let concat = 2 in Some(concat)",
+          "type HTML = Int in let Html = 1 in type Option = +Some(Int) +None in module Attr = { type T = Int } in let concat = 2 in Some(concat)",
         ),
       )
     ),

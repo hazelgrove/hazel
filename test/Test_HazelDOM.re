@@ -7,29 +7,20 @@ module H = Virtual_dom_test_helpers.Node_helpers;
 /* What a livelit draws, as a value: small programs, what they mean, and
    what HazelDOM draws for them. */
 
-/* The constructor names of HTML.t (a rec of a sum) or HTML.attr (a sum). */
-let variant_names = (ty: Typ.t): list(string) => {
-  let of_sum = sm =>
+/* Both constructor tables are the sum bodies before binding m. */
+let variant_names = (ty: Typ.t): list(string) =>
+  switch (Typ.get_sum_constructors(Ctx.empty, ty)) {
+  | Some(sm) =>
     List.filter_map(
       sm,
       ~f=
         fun
         | ConstructorMap.Variant(c, _, _) => Some(c)
         | BadEntry(_) => None,
-    );
-  switch (Typ.term_of(ty)) {
-  | Sum(sm) => of_sum(sm)
-  | Rec(_, body) =>
-    switch (Typ.term_of(body)) {
-    | Sum(sm) => of_sum(sm)
-    /* Not a rec of a sum, so not HTML.t: the test then fails. */
-    | _ => []
-    }
-  /* Neither a sum nor a rec, so neither type read here: the test then
-     fails. */
-  | _ => []
+    )
+  /* A different type shape would make the comparison meaningless. */
+  | None => fail("expected a sum of constructors")
   };
-};
 
 let sorted = l => List.sort(l, ~compare=String.compare);
 
@@ -57,28 +48,59 @@ let allowed_tests = [
 
 /* Programs, and whether they are well typed. */
 let typing_table: list((string, bool)) = [
-  ({|Text("hi") : HTML|}, true),
+  ({|let greeting : Html(()) = Div([], [Text("hi")]) in greeting|}, true),
   (
-    {|Div([Class("box"), Style([("color", "red")])], [H1([], [Text("Title")]), Br, Hr([])]) : HTML|},
+    {|type Msg = + Inc + Dec in let greeting : Html(()) = Div([], [Text("hi")]) in Div([], [greeting]) : Html(Msg)|},
+    false,
+  ),
+  ({|OnCheck(fun b -> b) : Attr(Bool)|}, true),
+  ({|OnCheck(fun b -> b) : Attr(String)|}, false),
+  ({|OnWheel(fun e -> e.deltaY) : Attr(Float)|}, true),
+  ({|OnPointerMove(fun e -> e.pressure) : Attr(Int)|}, false),
+  ({|On("dragover", fun e -> e.drag.text) : Attr(String)|}, true),
+  ({|On("scroll", fun e -> e.scroll.top) : Attr(String)|}, false),
+  (
+    {|OnCustom("keydown", fun e -> (message=e.keyboard.key, preventDefault=true, stopPropagation=false)) : Attr(String)|},
     true,
   ),
   (
-    {|Input([Type("range"), Value("5"), OnInput(fun s -> int_of_string(s))]) : HTML|},
+    {|OnCustom("click", fun e -> (message=1, preventDefault=1, stopPropagation=false)) : Attr(Int)|},
+    false,
+  ),
+  ({|Text("hi") : Html(())|}, true),
+  (
+    {|Div([Class("box"), Style([("color", "red")])], [H1([], [Text("Title")]), Br, Hr([])]) : Html(())|},
     true,
   ),
   (
-    {|Node("svg", [Create("width", "10")], [Node("circle", [], [])]) : HTML|},
+    {|Input([Type("range"), Value("5"), OnInput(fun s -> int_of_string(s))]) : Html(Int)|},
     true,
   ),
   (
-    {|Button([OnClick(1), OnKeyDown(fun e -> e.key)], [Text("go")]) : HTML|},
+    {|Node("svg", [Create("width", "10")], [Node("circle", [], [])]) : Html(())|},
     true,
   ),
-  ({|OnMouseDownAt(fun (x, y) -> x + y) : Attr|}, true),
-  ({|Text(1) : HTML|}, false),
-  ({|Div([], [Class("x")]) : HTML|}, false),
-  ({|Input([Text("x")]) : HTML|}, false),
-  ({|Img : HTML|}, false),
+  (
+    {|Button([OnClick(1), OnKeyDown(fun e -> e.key)], [Text("go")]) : Html(Int)|},
+    false,
+  ),
+  ({|OnMouseDownAt(fun (x, y) -> x + y) : Attr(Int)|}, true),
+  (
+    {|type Msg = + Inc + Dec in Div([], [Button([OnClick(Inc)], [Text("+")])]) : Html(Msg)|},
+    true,
+  ),
+  (
+    {|type Msg = + Inc + Dec in Div([], [Button([OnClick(5)], [Text("+")])]) : Html(Msg)|},
+    false,
+  ),
+  ({|OnInput(fun s -> s) : Attr(Int)|}, false),
+  ({|Button([OnClick(1)], [Text("go")])|}, true),
+  ({|Text(1) : Html(())|}, false),
+  ({|Div([], [Class("x")]) : Html(())|}, false),
+  ({|Input([Text("x")]) : Html(())|}, false),
+  ({|Node("div", [], [Button([OnClick("x")], [])]) : Html(Int)|}, false),
+  ({|Input([OnChange(fun s -> s)]) : Html(Int)|}, false),
+  ({|Img : Html(())|}, false),
 ];
 
 let typing_tests =
@@ -101,6 +123,11 @@ let typing_tests =
 
 /* Programs over HTML values, and their answers. */
 let eval_table: list((string, string)) = [
+  (
+    {|type Op = + Sub(Int, Int) in case Sub(5, 3) | Sub(a, b) => a - b end|},
+    "2",
+  ),
+  ({|type Clock = + Time(Int) in case Time(6) | Time(h) => h end|}, "6"),
   (
     {|case Div([], [Text("a"), Text("b")]) | Div(_, [Text(x), Text(y)]) => x ++ y | _ => "" end|},
     {|"ab"|},
@@ -135,6 +162,7 @@ let rec shape = (node: H.t): string => {
   | Text(s) => "'" ++ s ++ "'"
   | Element({
       tag_name,
+      key,
       attributes,
       string_properties,
       bool_properties,
@@ -142,6 +170,7 @@ let rec shape = (node: H.t): string => {
       _,
     }) =>
     tag_name
+    ++ Option.value(key, ~default="")
     ++ group(List.map(attributes, ~f=((k, v)) => k ++ "=" ++ v), "[", "]")
     ++ group(
          List.map(string_properties, ~f=((k, v)) => k ++ "=" ++ v)
@@ -172,6 +201,22 @@ let draw = (html: DHExp.t): string =>
 
 /* Programs, and what HazelDOM draws for their values. */
 let render_table: list((string, string)) = [
+  (
+    {|Details([BoolAttr("open", true)], [Summary([], [Strong([], [Text("now")])]), Time([Create("datetime", "12:00")], [Em([], [Text("noon")])])])|},
+    "details[open=open](summary(strong('now')) time[datetime=12:00](em('noon')))",
+  ),
+  (
+    {|Div([TabIndex(0)], [Label([For("p")], []), Progress([Id("p"), Max("10"), Value("3")], [])])|},
+    "div[tabindex=0](label[for=p] progress[id=p,max=10,value=3])",
+  ),
+  (
+    {|Meter([Value("bad")], [Node("PROGRESS", [Value("Infinity")], [])])|},
+    "meter[value=bad](PROGRESS[value=Infinity])",
+  ),
+  (
+    {|Video([BoolAttr("controls", true), Create("poster", "frame.png")], [Source([Src("movie")]), Track([Create("label", "CC")])])|},
+    "video[controls=controls,poster=frame.png](source[src=movie] track[label=CC])",
+  ),
   ({|Text("hi")|}, "'hi'"),
   ({|Div([], [Text("a"), Br])|}, "div('a' br)"),
   (
@@ -199,13 +244,13 @@ let render_table: list((string, string)) = [
   ({|Input([Value("v")])|}, "input{value=v}"),
   (
     {|Input([Disabled(true), Checked(true), Selected(true), ReadOnly(true), Required(true), AutoFocus(true)])|},
-    "input[autofocus=,disabled=,readonly=readonly,required=required,selected=selected]{checked=true}",
+    "input[autofocus=,disabled=,readonly=readonly,required=required]{checked=true,selected=true}",
   ),
   (
     {|Input([Disabled(false), Checked(false), Selected(false), ReadOnly(false), Required(false), AutoFocus(false)])|},
-    /* Checked is the property, set false too: once clicked, a box no
-       longer follows the attribute. */
-    "input{checked=false}",
+    /* Checked and Selected are properties, set false too: once clicked, a
+       box no longer follows the attribute, nor does an option once picked. */
+    "input{checked=false,selected=false}",
   ),
   (
     {|Td([MaxLength(3), ColSpan(2), RowSpan(4)], [])|},
@@ -238,40 +283,91 @@ let render_table: list((string, string)) = [
     "div(header footer nav main section article aside)",
   ),
   ({|Node("x-widget", [], [Text("w")])|}, "x-widget('w')"),
-  /* A Select's Value picks its option by the option's own property: set on
-     the select, it would come before the options exist. An option without
-     a Value has its text as its value. */
+  ({|Input([Type("file"), Value("x")])|}, "input[type=file]"),
+  (
+    {|Node("input", [Value("x"), Create("type", "file")], [])|},
+    "input[type=file]",
+  ),
+  (
+    {|Node("select", [Value("b")], [Option([], "a"), Option([], "b")])|},
+    "select(option{selected=false}('a') option{selected=true}('b'))",
+  ),
+  (
+    {|type Foo = + Text(String) in let x : Foo = Text("else") in let y : ? = x in Div([], [y, Text("ok")]) : Html(Int)|},
+    "div(span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?') 'ok')",
+  ),
+  /* A Select's Value picks its option by the option's own property, and is
+     not set on the select, where it would come before the options are drawn.
+     An option without a Value has its text as its value. */
   (
     {|Select([Value("b")], [Option([Value("a")], "A"), Option([Value("b")], "B"), Option([], "b")])|},
-    "select{value=b}(option{selected=false,value=a}('A') option{selected=true,value=b}('B') option{selected=true}('b'))",
+    "select(option{selected=false,value=a}('A') option{selected=true,value=b}('B') option{selected=false}('b'))",
+  ),
+  (
+    {|Select([Value("b")], [Option([], "a"), Option([Create("value", "b")], "B")])|},
+    "select(option{selected=false}('a') option[value=b]{selected=true}('B'))",
+  ),
+  (
+    {|Select([Value("a b")], [Option([], "a"), Option([], "  a   b  ")])|},
+    "select(option{selected=false}('a') option{selected=true}('  a   b  '))",
+  ),
+  (
+    {|Select([Value("b")], [Option([], "a"), Node("option", [], [Text(" b ")])])|},
+    "select(option{selected=false}('a') option{selected=true}(' b '))",
+  ),
+  (
+    {|Select([Value("a b")], [Option([], "a"), Node("option", [], [Text("a "), Span([], [Text(" b")])])])|},
+    "select(option{selected=false}('a') option{selected=true}('a ' span(' b')))",
+  ),
+  (
+    {|Select([Value("value")], [Option([], "a"), Option([BoolAttr("value", true)], "B")])|},
+    "select(option{selected=false}('a') option[value=value]{selected=true}('B'))",
+  ),
+  (
+    {|Select([Value("B")], [Option([], "a"), Option([BoolAttr("value", false)], "B")])|},
+    "select(option{selected=false}('a') option{selected=true}('B'))",
+  ),
+  /* A script is drawn but contributes no text to the option value. */
+  (
+    {|Select([Value("ab")], [Option([], "a"), Node("option", [], [Text("a"), Node("script", [], [Text("0")]), Text("b")])])|},
+    "select(option{selected=false}('a') option{selected=true}('a' script('0') 'b'))",
+  ),
+  /* In an optgroup too. */
+  (
+    {|Select([Value("b")], [Option([], "a"), Node("optgroup", [Create("label", "g")], [Option([], "b")])])|},
+    "select(option{selected=false}('a') optgroup[label=g](option{selected=true}('b')))",
   ),
   /* A tag or an attribute name the DOM refuses would make drawing raise:
      the element is a marked hole, the attribute is left off. */
   (
     {|Node("my tag", [], [])|},
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
   (
     {|Node("", [], [])|},
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
   (
     {|Node("<b>", [], [])|},
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
   (
     {|Div([Create("a b", "x"), Create("", "x"), Data("a b", "x"), BoolAttr("1>", true), Create("ok", "y")], [])|},
     "div[ok=y]",
   ),
-  /* MathML is a namespace virtual_dom cannot make: a marked hole. */
+  /* createElementNS, which makes SVG, raises for these. An attribute may
+     have a colon. */
   (
-    {|Node("math", [], [])|},
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    {|Node("svg", [Create("xml:lang", "en")], [Node("a:", [], []), Node("xml:a", [], [])])|},
+    "svg[xml:lang=en](text[class=hazel-dom-error,y=1em](title('Expected a value of type Html(?)') '?') text[class=hazel-dom-error,y=1em](title('Expected a value of type Html(?)') '?'))",
   ),
-  /* Inside an svg the mark is SVG text: a span there draws nothing. */
+  ({|Math([], [Node("mn", [], [Text("2")])])|}, "math(mn('2'))"),
+  ({|Node("math", [], [])|}, "math"),
+  /* Inside an svg the mark is SVG text: a span there draws nothing. Its y
+     keeps it from standing above the svg's top edge, where it is cut off. */
   (
     {|Node("svg", [], [?])|},
-    "svg(text[class=hazel-dom-error](title('Expected a value of type HTML') '?'))",
+    "svg(text[class=hazel-dom-error,y=1em](title('Expected a value of type Html(?)') '?'))",
   ),
   /* An attribute that is not one is left off; its sibling and the
      children stay. */
@@ -279,25 +375,25 @@ let render_table: list((string, string)) = [
   /* Constructors without their argument: marked holes. */
   (
     {|Div|},
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
   (
     {|Text|},
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
   /* A constructor that is not an element, and a function: marked holes. */
   (
     "Some(1)",
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
   (
     "fun x -> x",
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
   /* Not an HTML value: drawn as a marked hole. */
   (
     "1",
-    "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')",
+    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
   ),
 ];
 
@@ -328,11 +424,14 @@ let namespace_at = (path: list(string)): string =>
   ) {
   | (HazelDOM.Html, _) => "HTML"
   | (HazelDOM.Svg, _) => "SVG"
+  | (HazelDOM.MathML, _) => "MathML"
   };
 
 /* Paths of tags, and the namespace the last is made in. Made in the wrong
    one, an element draws nothing. */
 let namespace_table: list((list(string), string)) = [
+  (["math", "mfrac", "mn"], "MathML"),
+  (["math", "mtext", "span"], "HTML"),
   (["svg"], "SVG"),
   (["svg", "filter", "feGaussianBlur"], "SVG"),
   (["svg", "rect", "animate"], "SVG"),
@@ -391,6 +490,10 @@ let drawn_namespace_table: list((string, string)) = [
   (
     {|Node("svg", [], [Node("foreignObject", [], [Div([], [Node("svg", [], [])])])])|},
     "svg:SVG(foreignobject:SVG(div:HTML(svg:SVG)))",
+  ),
+  (
+    {|Node("svg", [], [Node("foreignObject", [], [Node("div", [], [])])])|},
+    "svg:SVG(foreignobject:SVG(div:HTML))",
   ),
   ({|Div([], [Node("x-widget", [], [])])|}, "div:HTML(x-widget:HTML)"),
   ({|Div([], [Node("a", [], [])])|}, "div:HTML(a:HTML)"),
@@ -529,6 +632,134 @@ let fire = (html: DHExp.t, act): (list(DHExp.t), bool) => {
 
 module Js = Js_of_ocaml.Js;
 
+/* Give virtual_dom the few document operations it needs to create
+   elements and patch a tree. The diff and patch themselves are real. */
+let with_page = f => {
+  let make =
+    Js.Unsafe.pure_js_expr(
+      {|
+      (function(namespaceURI, tagName) {
+        return {
+          namespaceURI, tagName, childNodes: [], listeners: new Map(),
+          addEventListener(k, f) {
+            if (!this.listeners.has(k)) this.listeners.set(k, new Set());
+            this.listeners.get(k).add(f);
+          },
+          removeEventListener(k, f) {
+            if (this.listeners.has(k)) this.listeners.get(k).delete(f);
+          },
+          dispatchEvent(e) {
+            if (this["on" + e.type]) this["on" + e.type](e);
+            for (const f of this.listeners.get(e.type) || []) f(e);
+          },
+          focus() { document.activeElement = this; },
+          contains(n) {
+            for (; n; n = n.parentNode) if (this === n) return true;
+            return false;
+          },
+          insertBefore(n, next) {
+            this.childNodes.splice(next ? this.childNodes.indexOf(next) : this.childNodes.length, 0, n);
+            n.parentNode = this;
+          },
+          appendChild(n) { this.insertBefore(n, null); },
+          removeChild(n) {
+            for (let p = document.activeElement; p; p = p.parentNode) {
+              if (p === n) { document.activeElement = document.body; break; }
+            }
+            this.childNodes.splice(this.childNodes.indexOf(n), 1);
+            n.parentNode = null;
+          },
+          replaceChild(n, old) { this.childNodes[this.childNodes.indexOf(old)] = n; n.parentNode = this; },
+          setAttribute(k,v) { this[k] = v; },
+          removeAttribute(k) { delete this[k]; }
+        };
+      })
+    |},
+    );
+  FakePage.with_props(
+    FakePage.document(),
+    [
+      ("activeElement", Js.Unsafe.inject(Js.null)),
+      ("body", Js.Unsafe.inject(Js.Unsafe.obj([||]))),
+      ("createElementNS", Js.Unsafe.inject(make)),
+      (
+        "createTextNode",
+        Js.Unsafe.pure_js_expr(
+          {|(function(text) { return { nodeType: 3, data: text, length: text.length }; })|},
+        ),
+      ),
+      (
+        "createElement",
+        Js.Unsafe.inject(
+          Js.wrap_callback(tag =>
+            Js.Unsafe.fun_call(
+              make,
+              [|Js.Unsafe.inject(Js.null), Js.Unsafe.inject(tag)|],
+            )
+          ),
+        ),
+      ),
+    ],
+    f,
+  );
+};
+
+let math_tests = [
+  test_case("Math and Node mount and update MathML", `Quick, () =>
+    with_page(() => {
+      module Node = Virtual_dom.Vdom.Node;
+      let view = src =>
+        HazelDOM.render(
+          ignore_msgs,
+          Test_Evaluator_Prelude.parse_and_evaluate(src),
+        );
+      let previous = view({|Math([], [Node("mn", [], [])])|});
+      let current = view({|Node("math", [Id("m")], [Node("mi", [], [])])|});
+      let el = Node.to_dom_js_of_ocaml(previous);
+      let child = e => Js.Unsafe.get(Js.Unsafe.get(e, "childNodes"), 0);
+      let field = (e, name) => Js.to_string(Js.Unsafe.get(e, name));
+      let math = (tag, el) => {
+        check(string, "tag", tag, field(el, "tagName"));
+        check(
+          string,
+          tag,
+          "http://www.w3.org/1998/Math/MathML",
+          field(el, "namespaceURI"),
+        );
+      };
+      math("math", el);
+      math("mn", child(el));
+      let next =
+        Node.Patch.apply_js_of_ocaml(
+          Node.Patch.create(~previous, ~current),
+          el,
+        );
+      check(bool, "same math element", true, phys_equal(el, next));
+      check(string, "new id", "m", field(next, "id"));
+      math("mi", child(next));
+      let annotation = encoding => {
+        let src =
+          {|Math([], [Node("annotation-xml", [Create("encoding", "|}
+          ++ encoding
+          ++ {|")], [Node("span", [], [])])])|};
+        let root = Node.to_dom_js_of_ocaml(view(src));
+        /* The fake page gives createElement nodes a null namespace. */
+        Js.Opt.to_option(Js.Unsafe.get(child(child(root)), "namespaceURI"))
+        |> Option.map(~f=Js.to_string);
+      };
+      List.iter(["text/html", "APPLICATION/XHTML+XML"], ~f=encoding =>
+        check(option(string), encoding, None, annotation(encoding))
+      );
+      check(
+        option(string),
+        "other encodings",
+        Some("http://www.w3.org/1998/Math/MathML"),
+        annotation("application/xml"),
+      );
+    })
+  ),
+];
+
 /* The fields of a fired event that the payloads read. The element's box
    starts at (10, 20), so the pointer at (35, 40) is at (25, 20) on it:
    unequal, so a swap or a dropped y shows. The modifiers differ too. */
@@ -563,6 +794,360 @@ let event_fields = [
   ),
 ];
 
+let transfer = s =>
+  Js.Unsafe.inject(
+    Js.Unsafe.obj([|
+      (
+        "getData",
+        Js.Unsafe.inject(
+          Js.wrap_callback(kind =>
+            Js.string(
+              String.equal(Js.to_string(kind), "text/plain") ? s : "",
+            )
+          ),
+        ),
+      ),
+    |]),
+  );
+
+let touch = (id, x, y) =>
+  Js.Unsafe.inject(
+    Js.array([|
+      Js.Unsafe.obj([|
+        ("identifier", Js.Unsafe.inject(id)),
+        ("clientX", Js.Unsafe.inject(x)),
+        ("clientY", Js.Unsafe.inject(y)),
+      |]),
+    |]),
+  );
+
+let sample = (~checked=true, ~key="a", ()) =>
+  event_fields
+  @ [
+    (
+      "target",
+      Js.Unsafe.inject(
+        Js.Unsafe.obj([|
+          ("tagName", Js.Unsafe.inject(Js.string("INPUT"))),
+          ("value", Js.Unsafe.inject(Js.string("on"))),
+          ("checked", Js.Unsafe.inject(Js.bool(checked))),
+          ("scrollLeft", Js.Unsafe.inject(12.5)),
+          ("scrollTop", Js.Unsafe.inject(34.)),
+        |]),
+      ),
+    ),
+    ("key", Js.Unsafe.inject(Js.string(key))),
+    ("deltaX", Js.Unsafe.inject(2.5)),
+    ("deltaY", Js.Unsafe.inject(-7.)),
+    ("deltaZ", Js.Unsafe.inject(0.25)),
+    ("deltaMode", Js.Unsafe.inject(1.)),
+    ("pointerId", Js.Unsafe.inject(32.)),
+    ("pointerType", Js.Unsafe.inject(Js.string("pen"))),
+    ("buttons", Js.Unsafe.inject(5.)),
+    ("pressure", Js.Unsafe.inject(0.5)),
+    ("isPrimary", Js.Unsafe.inject(Js._true)),
+    ("width", Js.Unsafe.inject(3.)),
+    ("height", Js.Unsafe.inject(6.)),
+    ("tiltX", Js.Unsafe.inject(20.)),
+    ("tiltY", Js.Unsafe.inject(-30.)),
+    ("touches", touch(1., 10., 11.)),
+    ("targetTouches", touch(2., 20., 21.)),
+    ("changedTouches", touch(3., 30., 31.)),
+    ("dataTransfer", transfer("dropped")),
+    ("clipboardData", transfer("pasted")),
+  ];
+
+/* Send the same event object to the listeners actually installed on the
+   element. Observe both effects independently of message dispatch. */
+let dispatch = (html, name, fields) =>
+  with_page(() => {
+    let sent = ref([]);
+    let dom: HazelDOM.t = {
+      ...ignore_msgs,
+      inject: msg => {
+        sent := [msg, ...sent^];
+        Virtual_dom.Vdom.Effect.Ignore;
+      },
+    };
+    let el =
+      HazelDOM.render(dom, html) |> Virtual_dom.Vdom.Node.to_dom_js_of_ocaml;
+    let prevent = ref(false);
+    let stop = ref(false);
+    let set = r => Js.Unsafe.inject(Js.wrap_callback(() => r := true));
+    let event =
+      Js.Unsafe.obj(
+        Array.of_list(
+          fields
+          @ [
+            ("type", Js.Unsafe.inject(Js.string(name))),
+            ("preventDefault", set(prevent)),
+            ("stopPropagation", set(stop)),
+          ],
+        ),
+      );
+    let _: unit =
+      Js.Unsafe.meth_call(el, "dispatchEvent", [|Js.Unsafe.inject(event)|]);
+    (List.rev(sent^), prevent^, stop^);
+  });
+
+/* An independent index of the browser events, including the irregular
+   spellings dblclick and change. Neither the names nor the projection
+   come from the renderer or the declarations. */
+let projections = {
+  let group = (field, names) =>
+    List.map(String.split(names, ~on=' '), ~f=name =>
+      ("On" ++ name, String.lowercase(name), field)
+    );
+  group("", "Click MouseEnter MouseLeave Focus Blur Submit")
+  @ [("OnDoubleClick", "dblclick", ""), ("OnCheck", "change", "checked")]
+  @ group("mouse", "MouseDown MouseUp MouseMove")
+  @ List.map(["Click", "MouseDown", "MouseUp", "MouseMove"], ~f=name =>
+      ("On" ++ name ++ "At", String.lowercase(name), "position")
+    )
+  @ group("keyboard", "KeyDown KeyUp")
+  @ group("value", "Input Change")
+  @ group("wheel", "Wheel")
+  @ group(
+      "pointer",
+      "PointerDown PointerUp PointerMove PointerCancel PointerEnter PointerLeave PointerOver PointerOut GotPointerCapture LostPointerCapture",
+    )
+  @ group("touch", "TouchStart TouchMove TouchEnd TouchCancel")
+  @ group("drag", "Drag DragStart DragEnd DragEnter DragLeave DragOver Drop")
+  @ group("paste", "Paste")
+  @ group("scroll", "Scroll");
+};
+
+let view_with = attrs =>
+  Test_Evaluator_Prelude.parse_and_evaluate("Input([" ++ attrs ++ "])");
+
+let named_laws =
+  [
+    test_case("every named event is compared to On", `Quick, () =>
+      check(
+        list(string),
+        "events",
+        variant_names(BuiltinsADT.HTML.attr)
+        |> List.filter(~f=String.is_prefix(~prefix="On"))
+        |> sorted,
+        sorted([
+          "On",
+          "OnCustom",
+          ...List.map(projections, ~f=((name, _, _)) => name),
+        ]),
+      )
+    ),
+  ]
+  @ List.map(projections, ~f=((ctor, name, field)) =>
+      test_case(
+        ctor ++ " agrees with On(" ++ name ++ ")",
+        `Quick,
+        () => {
+          let (arg, result) =
+            String.is_empty(field)
+              ? ("\"" ++ name ++ "\"", "e.name")
+              : ("fun x -> x", "e." ++ field);
+          let view =
+            view_with(
+              ctor
+              ++ "("
+              ++ arg
+              ++ "), On(\""
+              ++ name
+              ++ "\", fun e -> "
+              ++ result
+              ++ ")",
+            );
+          let (sent, prevented, stopped) = dispatch(view, name, sample());
+          switch (sent) {
+          | [a, b] => check(Test_Evaluator_Prelude.dhexp_typ, field, a, b)
+          | _ =>
+            failf(
+              "%s sent %d messages, expected two",
+              name,
+              List.length(sent),
+            )
+          };
+          check(
+            bool,
+            "default prevented",
+            String.equal(name, "submit"),
+            prevented,
+          );
+          check(bool, "propagation stopped", false, stopped);
+        },
+      )
+    );
+
+let payload_tests =
+  List.map(
+    [
+      (
+        {|OnWheel(fun e -> (e.x, e.deltaX, e.deltaY, e.deltaZ, e.deltaMode, e.ctrl))|},
+        "wheel",
+        "(35., 2.5, -7., 0.25, 1, true)",
+      ),
+      (
+        {|OnPointerDown(fun p -> (p.pointerId, p.pointerType, p.button, p.buttons, p.pressure, p.isPrimary, p.width, p.height, p.tiltX, p.tiltY))|},
+        "pointerdown",
+        {|(32, "pen", 2, 5, 0.5, true, 3., 6., 20, -30)|},
+      ),
+      (
+        {|OnTouchEnd(fun t -> (t.touches.id, t.targetTouches.x, t.changedTouches.y, t.alt))|},
+        "touchend",
+        "([1], [20.], [31.], true)",
+      ),
+      (
+        {|OnDrop(fun d -> (d.x, d.y, d.text))|},
+        "drop",
+        {|(35., 40., "dropped")|},
+      ),
+      ({|OnPaste(fun text -> text)|}, "paste", {|"pasted"|}),
+      ({|OnScroll(fun s -> (s.left, s.top))|}, "scroll", "(12.5, 34.)"),
+      ({|On("My:event", fun e -> e.name)|}, "My:event", {|"My:event"|}),
+    ],
+    ~f=((attr, name, expected)) =>
+    test_case(
+      attr,
+      `Quick,
+      () => {
+        let (sent, _, _) = dispatch(view_with(attr), name, sample());
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          name,
+          [Test_Evaluator_Prelude.parse_and_evaluate(expected)],
+          sent,
+        );
+      },
+    )
+  )
+  @ [
+    test_case(
+      "OnCheck reads both new states, independently of value",
+      `Quick,
+      () => {
+        let html =
+          view_with(
+            {|Type("checkbox"), OnCheck(fun b -> b), OnChange(fun v -> v)|},
+          );
+        List.iter(
+          [true, false],
+          ~f=checked => {
+            let (sent, _, _) =
+              dispatch(html, "change", sample(~checked, ()));
+            check(
+              list(Test_Evaluator_Prelude.dhexp_typ),
+              "value and checked",
+              IdTagged.FreshGrammar.Exp.[string("on"), bool(checked)],
+              sent,
+            );
+          },
+        );
+      },
+    ),
+    test_case(
+      "On works without mouse, touch, keyboard or target fields",
+      `Quick,
+      () => {
+        let html =
+          view_with(
+            {|On("ping", fun e -> (e.name, e.keyboard.key, e.wheel.deltaY, e.touch.changedTouches, e.checked, e.paste))|},
+          );
+        let (sent, _, _) = dispatch(html, "ping", []);
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          "empty fields",
+          [
+            Test_Evaluator_Prelude.parse_and_evaluate(
+              {|("ping", "", 0., [], false, "")|},
+            ),
+          ],
+          sent,
+        );
+      },
+    ),
+    test_case(
+      "On returns simple custom fields as JSON",
+      `Quick,
+      () => {
+        let html = view_with({|On("ping", fun e -> e.fields)|});
+        let (sent, _, _) =
+          dispatch(
+            html,
+            "ping",
+            [
+              ("detail", Js.Unsafe.inject(Js.string("hi"))),
+              ("n", Js.Unsafe.inject(2.5)),
+              ("ok", Js.Unsafe.inject(Js._true)),
+              ("nested", Js.Unsafe.inject(Js.Unsafe.obj([||]))),
+            ],
+          );
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          "primitive fields",
+          [
+            Test_Evaluator_Prelude.parse_and_evaluate(
+              {|Assoc([("detail",String("hi")),("n",Float(2.5)),("ok",Bool(true)),("type",String("ping"))])|},
+            ),
+          ],
+          sent,
+        );
+      },
+    ),
+    test_case(
+      "OnCustom decides both effects anew on each key",
+      `Quick,
+      () => {
+        let html =
+          view_with(
+            {|OnCustom("keydown", fun e ->
+        (message=e.keyboard.key, preventDefault=e.keyboard.key == "ArrowDown", stopPropagation=e.keyboard.shift))|},
+          );
+        List.iter(["a", "ArrowDown"], ~f=key =>
+          List.iter(
+            [true, false],
+            ~f=shift => {
+              let fields =
+                sample(~key, ())
+                @ [("shiftKey", Js.Unsafe.inject(Js.bool(shift)))];
+              let (sent, prevent, stop) = dispatch(html, "keydown", fields);
+              check(
+                list(Test_Evaluator_Prelude.dhexp_typ),
+                "message",
+                [IdTagged.FreshGrammar.Exp.string(key)],
+                sent,
+              );
+              check(
+                bool,
+                "preventDefault",
+                String.equal(key, "ArrowDown"),
+                prevent,
+              );
+              check(bool, "stopPropagation", shift, stop);
+            },
+          )
+        );
+      },
+    ),
+    test_case(
+      "OnCustom with a hole changes neither browser action",
+      `Quick,
+      () => {
+        let html =
+          view_with(
+            {|OnCustom("wheel", fun e -> (message=?, preventDefault=true, stopPropagation=true))|},
+          );
+        let (sent, prevent, stop) = dispatch(html, "wheel", sample());
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          "no message",
+          [],
+          sent,
+        );
+        check(bool, "no effects", false, prevent || stop);
+      },
+    ),
+  ];
+
 /* An element with one handler, the event fired at it, and the msg it
    should send. */
 let event_table: list((string, string, string)) = [
@@ -592,6 +1177,106 @@ let event_table: list((string, string, string)) = [
   ),
 ];
 
+let boundary_tests = {
+  let evaluate = Test_Evaluator_Prelude.parse_and_evaluate;
+  let messages = (src, event_name, fields) =>
+    fst(
+      fire(evaluate(src), (node, extra) =>
+        H.trigger(node, ~event_name, ~extra_fields=extra @ fields)
+      ),
+    );
+  let check_msgs = check(list(Test_Evaluator_Prelude.dhexp_typ));
+  [
+    test_case(
+      "neither a cast action nor a cast inside one can be sent", `Quick, () =>
+      List.iter(
+        [
+          {|let a = OnClick("bad") in Button([a], []) : Html(Int)|},
+          {|let a = OnClick(("bad", 1)) in Button([a], []) : Html((Int, Int))|},
+        ],
+        ~f=src =>
+        check_msgs(src, [], messages(src, "onclick", event_fields))
+      )
+    ),
+    test_case(
+      "a key handler whose result fails its cast sends nothing", `Quick, () =>
+      check_msgs(
+        "no action",
+        [],
+        messages(
+          {|let a = OnKeyDown(fun e -> e.key) in Button([a], []) : Html(Int)|},
+          "onkeydown",
+          event_fields,
+        ),
+      )
+    ),
+    test_case(
+      "a failed attribute cast leaves the other listener intact", `Quick, () =>
+      check_msgs(
+        "only the real action",
+        [evaluate("7")],
+        messages(
+          {|type Foo = + OnClick(String) in let x : Foo = OnClick("x") in let y : ? = x in Button([y, OnClick(7)], []) : Html(Int)|},
+          "onclick",
+          event_fields,
+        ),
+      )
+    ),
+    test_case("a key handler keeps the surrounding binding", `Quick, () =>
+      check_msgs(
+        "captured",
+        [evaluate("42")],
+        messages(
+          {|let n = 41 in Button([OnKeyDown(fun e -> n + 1)], []) : Html(Int)|},
+          "onkeydown",
+          event_fields,
+        ),
+      )
+    ),
+  ]
+  @ List.map(["ctrlKey", "altKey", "metaKey", "shiftKey"], ~f=active =>
+      test_case(
+        "only " ++ active ++ " is down",
+        `Quick,
+        () => {
+          let is_down = key => String.equal(key, active);
+          let fields =
+            List.map(event_fields, ~f=((key, v)) =>
+              (
+                key,
+                String.is_suffix(key, ~suffix="Key")
+                  ? Js.Unsafe.inject(Js.bool(is_down(key))) : v,
+              )
+            );
+          let expected =
+            "("
+            ++ String.concat(
+                 ~sep=", ",
+                 List.map(["ctrlKey", "altKey", "metaKey", "shiftKey"], ~f=k =>
+                   string_of_bool(is_down(k))
+                 ),
+               )
+            ++ ")";
+          List.iter(
+            [("OnKeyDown", "onkeydown"), ("OnMouseDown", "onmousedown")],
+            ~f=((ctor, evt)) =>
+            check_msgs(
+              ctor,
+              [evaluate(expected)],
+              messages(
+                "Div(["
+                ++ ctor
+                ++ "(fun e -> (e.ctrl,e.alt,e.meta,e.shift))], [])",
+                evt,
+                fields,
+              ),
+            )
+          );
+        },
+      )
+    );
+};
+
 let event_tests =
   List.map(event_table, ~f=((attr, event_name, expected)) =>
     test_case(
@@ -616,6 +1301,41 @@ let event_tests =
     )
   )
   @ [
+    test_case(
+      "OnInput reads the editing host's text",
+      `Quick,
+      () => {
+        let html =
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            {|Div([Create("contenteditable", "true"), OnInput(fun s -> s)], [Text("a")])|},
+          );
+        let (sent, _) =
+          fire(
+            html,
+            (node, _) => {
+              let target =
+                Js.Unsafe.obj([|
+                  ("isContentEditable", Js.Unsafe.inject(Js._true)),
+                  ("textContent", Js.Unsafe.inject(Js.string("qa"))),
+                |]);
+              H.trigger_hook(
+                node,
+                ~type_id=HazelDOM.listener_id,
+                ~name="hazel-event-input",
+                ~f=((_, handle), evt) => handle(evt),
+                ~arg=
+                  Js.Unsafe.obj([|("target", Js.Unsafe.inject(target))|]),
+              );
+            },
+          );
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          "edited text",
+          [Test_Evaluator_Prelude.parse_and_evaluate({|"qa"|})],
+          sent,
+        );
+      },
+    ),
     test_case(
       "OnInput and OnChange send the text",
       `Quick,
@@ -675,6 +1395,79 @@ let event_tests =
     ),
   ];
 
+/* The offsets, rounded. The element is undefined, not null: the event helper
+   wraps every object, and to JavaScript null is one. */
+let offset_tests = [
+  test_case(
+    "OnClickAt without a current target reads the offsets",
+    `Quick,
+    () => {
+      let (sent, _) =
+        fire(
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            {|Div([OnClickAt(fun (x, y) -> x * 100 + y)], [])|},
+          ),
+          (node, extra) =>
+          H.trigger(
+            node,
+            ~event_name="onclick",
+            ~extra_fields=
+              extra
+              @ [
+                ("currentTarget", Js.Unsafe.inject(Js.undefined)),
+                ("offsetX", Js.Unsafe.inject(2.6)),
+                ("offsetY", Js.Unsafe.inject(7.1)),
+              ],
+          )
+        );
+      check(
+        list(Test_Evaluator_Prelude.dhexp_typ),
+        "msgs",
+        [int_exp(307)],
+        sent,
+      );
+    },
+  ),
+];
+
+/* A property of what html draws, after a redraw over an element where the
+   user has set it to `now`. */
+let redrawn = (html: string, prop: string, ~now: bool): bool => {
+  let get = (o, field) => Js.Unsafe.get(o, Js.string(field));
+  let drawn =
+    Virtual_dom.Vdom.Node.to_raw(
+      HazelDOM.render(
+        ignore_msgs,
+        Test_Evaluator_Prelude.parse_and_evaluate(html),
+      ),
+    );
+  let element = Js.Unsafe.obj([|(prop, Js.Unsafe.inject(Js.bool(now)))|]);
+  let hook = get(get(drawn, "properties"), prop);
+  let _: Js.Unsafe.any =
+    Js.Unsafe.meth_call(
+      hook,
+      "hook",
+      [|Js.Unsafe.inject(element), Js.Unsafe.inject(Js.string(prop))|],
+    );
+  Js.to_bool(get(element, prop));
+};
+
+/* virtual_dom sets a plain property only when the drawing changes, so these
+   would keep what the user did against the model. */
+let redraw_tests =
+  List.map(
+    [
+      ({|Input([Checked(false)])|}, "checked", false),
+      ({|Input([Checked(true)])|}, "checked", true),
+      ({|Option([Selected(false)], "a")|}, "selected", false),
+      ({|Option([Selected(true)], "a")|}, "selected", true),
+    ],
+    ~f=((html, prop, expected)) =>
+    test_case("a redraw resets " ++ html, `Quick, () =>
+      check(bool, prop, expected, redrawn(html, prop, ~now=!expected))
+    )
+  );
+
 /* Whether firing event_name at what html draws calls preventDefault. */
 let prevented = (html: string, event_name: string): bool => {
   let prevented = ref(false);
@@ -717,6 +1510,14 @@ let prevent_tests = [
         {|Form([], [Button([OnClick(1)], [Text("go")])])|},
         "onsubmit",
       ),
+    )
+  ),
+  test_case("a form made by Node prevents it too", `Quick, () =>
+    check(
+      bool,
+      "prevented",
+      true,
+      prevented({|Node("form", [], [Button([], [])])|}, "onsubmit"),
     )
   ),
   /* A payload-less handler is its msg, and a hole or an error is none. */
@@ -857,6 +1658,7 @@ let livelit_tests = [
         let only = selector =>
           switch (H.select(node, ~selector)) {
           | [Element(e)] => e
+          /* Require a single element, excluding text and widgets. */
           | _ => fail("expected one " ++ selector)
           };
         check(
@@ -928,8 +1730,6 @@ let livelit_tests = [
   ),
 ];
 
-/* DHExp.strip_value_wrappers: each wrapper is looked through, and every
-   other form of term is left as it is. */
 let strip_tests = {
   open IdTagged.FreshGrammar;
   let one = Exp.int(1);
@@ -956,53 +1756,6 @@ let strip_tests = {
       ),
     ),
   ];
-  let x = Pat.var("x");
-  let others = [
-    Exp.invalid("x"),
-    Exp.empty_hole(),
-    Exp.multi_hole([]),
-    Exp.dynamic_error_hole(one, DivideByZero),
-    Exp.deferral(InAp),
-    Exp.undefined(),
-    one,
-    Exp.list_lit(~ty=Typ.int(), [one]),
-    Exp.constructor("C", None),
-    Exp.fn(x, one, None, None),
-    Exp.typ_fun(TPat.var("a"), one, None),
-    Exp.tuple([one, one]),
-    Exp.label_lit("l"),
-    Exp.tuple_entries([Exp.labeled("l", one)]),
-    Exp.dot(one, Label.label("l")),
-    Exp.livelit_name("slider"),
-    Exp.var("x"),
-    Exp.let_(x, one, one),
-    Exp.theorem(x, one, one),
-    Exp.proof_object(one),
-    Exp.forall(x, one),
-    Exp.fix_f(x, one, None),
-    Exp.ty_alias(TPat.var("t"), Typ.int(), one),
-    Exp.use(Typ.int(), one),
-    Exp.ap(Forward, one, one),
-    Exp.typ_ap(one, Typ.int()),
-    Exp.deferred_ap(one, [one]),
-    Exp.if_(one, one, one),
-    Exp.seq(one, one),
-    Exp.test(one),
-    Exp.hinted_test(one, one),
-    Exp.cons(~ty=Typ.int(), one, Exp.list_lit(~ty=Typ.int(), [])),
-    Exp.list_concat(
-      ~ty=Typ.int(),
-      Exp.list_lit(~ty=Typ.int(), []),
-      Exp.list_lit(~ty=Typ.int(), []),
-    ),
-    Exp.un_op(Int(Minus), one),
-    Exp.bin_op(Int(Plus), one, one),
-    Exp.builtin_fun("int_of_string"),
-    Exp.match(one, [(x, one)]),
-    Exp.tuple_extension(one, one),
-    Exp.module_([]),
-    Exp.module_exp(MPat.var("M"), one, one),
-  ];
   List.map(wrappers, ~f=((what, wrapped)) =>
     test_case("strips " ++ what, `Quick, () =>
       check(
@@ -1012,19 +1765,7 @@ let strip_tests = {
         phys_equal(DHExp.strip_value_wrappers(wrapped), one),
       )
     )
-  )
-  @ [
-    test_case("leaves every other form of term alone", `Quick, () =>
-      List.iter(others, ~f=d =>
-        check(
-          bool,
-          Language.Exp.show_cls(Language.Exp.cls_of_term(d.term)),
-          true,
-          phys_equal(DHExp.strip_value_wrappers(d), d),
-        )
-      )
-    ),
-  ];
+  );
 };
 
 /* The box's own keydown handler, fired with a fake event (no DOM): its
@@ -1127,6 +1868,741 @@ let keep_keys_tests = {
   ];
 };
 
+/* A value of type ty, drawn by following the type, so that a constructor
+   added to Html or Attr is drawn here too. fuel bounds how deep lists nest,
+   and only a list leads from Html back to Html; shortest is the least length
+   of a list. A Bool is always true: a flag that is false rightly draws
+   nothing, which the attribute law below could not tell from an attribute
+   that was not read. */
+let rec gen_value =
+        (~fuel: int, ~shortest: int, ty: Typ.t): QCheck.Gen.t(DHExp.t) => {
+  open QCheck.Gen;
+  module Exp = IdTagged.FreshGrammar.Exp;
+  module Pat = IdTagged.FreshGrammar.Pat;
+  switch (Typ.term_of(ty)) {
+  | Parens(ty)
+  | Rec(_, ty) => gen_value(~fuel, ~shortest, ty)
+  | TypParamAp(head, _) => gen_value(~fuel, ~shortest, head)
+  | Var(name) =>
+    switch (TyVar.written(name)) {
+    | "m" => pure(Exp.int(1))
+    | "Html" => gen_value(~fuel, ~shortest, BuiltinsADT.HTML.t)
+    | "Attr" => gen_value(~fuel, ~shortest, BuiltinsADT.HTML.attr)
+    /* Names are an open set; Html and Attr name no other type outside a
+       handler's payload. */
+    | name => failwith("gen_value: no values of the type " ++ name)
+    }
+  | Atom(String) => map(s => Exp.string(s), oneof_list(["a", "b1", "svg"]))
+  | Atom(Int) => map(n => Exp.int(n), int_bound(9))
+  | Atom(Bool) => pure(Exp.bool(true))
+  | List(ty) =>
+    map(
+      ds =>
+        Exp.list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal), ds),
+      list_size(
+        int_range(shortest, fuel <= 0 ? shortest : 3),
+        gen_value(~fuel=fuel - 1, ~shortest, ty),
+      ),
+    )
+  | Prod(entries) =>
+    map(
+      ds =>
+        Exp.tuple_entries(
+          List.map2_exn(entries, ds, ~f=(entry, value) =>
+            switch (TupleEntry.known_label_name(entry)) {
+            | None => Grammar.Unlabeled(value)
+            | Some(label) => Exp.labeled(label, value)
+            }
+          ),
+        ),
+      flatten_list(
+        List.map(entries, ~f=entry =>
+          gen_value(~fuel, ~shortest, TupleEntry.value(entry))
+        ),
+      ),
+    )
+  /* Every event produces the same action type, regardless of its payload. */
+  | Arrow(_, result) =>
+    map(
+      body => Exp.fn(Pat.var("x"), body, None, None),
+      gen_value(~fuel, ~shortest, result),
+    )
+  | Sum(variants) =>
+    let* (name, arg) =
+      oneof_list(
+        List.filter_map(
+          variants,
+          ~f=
+            fun
+            | ConstructorMap.Variant(name, _, arg) => Some((name, arg))
+            | BadEntry(_) => None,
+        ),
+      );
+    let ctr = Exp.constructor(name, None);
+    switch (arg) {
+    | None => pure(ctr)
+    | Some(ty) =>
+      map(d => Exp.ap(Forward, ctr, d), gen_value(~fuel, ~shortest, ty))
+    };
+  /* Html and Attr use no other form of type. One that they come to use
+     fails here, and needs a case above. */
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | TypAbs(_)
+  | TypTuple(_)
+  | Deferral
+  | Label(_)
+  | Projector(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => failwith("gen_value: no values of the type " ++ Typ.show(ty))
+  };
+};
+
+let arb_value =
+    (~fuel=3, ~shortest: int, ty: Typ.t): QCheck.arbitrary(DHExp.t) =>
+  QCheck.make(
+    ~print=QCheck_Util.show_core_exp,
+    gen_value(~fuel, ~shortest, ty),
+  );
+
+/* A handler may be installed as a property or by addEventListener.
+   Send one event to both, as on the page. */
+let event_names = (el: H.element) =>
+  List.dedup_and_sort(
+    ~compare=String.compare,
+    List.map(el.handlers, ~f=((name, _)) => String.drop_prefix(name, 2))
+    @ List.filter_map(el.hooks, ~f=((name, _)) =>
+        String.chop_prefix(name, ~prefix="hazel-event-")
+      ),
+  );
+
+let trigger = (node, el: H.element, name, fields) => {
+  let event_name = "on" ++ name;
+  if (List.Assoc.mem(el.handlers, ~equal=String.equal, event_name)) {
+    H.trigger(node, ~event_name, ~extra_fields=fields);
+  };
+  Option.iter(
+    H.get_hook_value_opt(
+      node,
+      ~name="hazel-event-" ++ name,
+      ~type_id=HazelDOM.listener_id,
+    ),
+    ~f=((_, handle)) => {
+      let e = Js.Unsafe.obj(Array.of_list(fields));
+      Virtual_dom.Vdom.Effect.Expert.handle_js_of_ocaml(
+        ~on_exn=raise,
+        e,
+        handle(e),
+      );
+    },
+  );
+};
+
+/* Observe each installed handler, including ones deep in the tree and
+   multiple listeners for one event. Keep its position and effects so
+   mapping cannot silently change any of them. */
+type delivery = {
+  path: list(int),
+  name: string,
+  prevent: bool,
+  stop: bool,
+  messages: list(int),
+};
+let observe = html => {
+  let sent = ref([]);
+  let inject = msg => {
+    switch (Unboxing.unbox(Atom(Int), DHExp.strip_value_wrappers(msg))) {
+    | Matches(n) => sent := [Bigint.to_int(n) |> Option.value_exn, ...sent^]
+    | DoesNotMatch
+    | IndetMatch => fail("expected an Int message")
+    };
+    Virtual_dom.Vdom.Effect.Ignore;
+  };
+  let root =
+    HazelDOM.render(
+      {
+        ...ignore_msgs,
+        inject,
+      },
+      html,
+    )
+    |> H.unsafe_convert_exn;
+  let rec visit = (path, node: H.t) =>
+    switch (node) {
+    | Text(_)
+    | Widget => []
+    | Element(el) =>
+      check(
+        bool,
+        "no marked hole",
+        false,
+        H.has_class(node, ~cls="hazel-dom-error"),
+      );
+      let here =
+        List.map(
+          event_names(el),
+          ~f=name => {
+            sent := [];
+            let prevent = ref(false);
+            let stop = ref(false);
+            let set = r =>
+              Js.Unsafe.inject(Js.wrap_callback(() => r := true));
+            trigger(
+              node,
+              el,
+              name,
+              sample()
+              @ [
+                ("preventDefault", set(prevent)),
+                ("stopPropagation", set(stop)),
+              ],
+            );
+            /* Every form also prevents navigation without sending a message. */
+            if (!(
+                  String.Caseless.equal(el.tag_name, "form")
+                  && String.equal(name, "submit")
+                )) {
+              check(bool, name, false, List.is_empty(sent^));
+            };
+            {
+              path,
+              name,
+              prevent: prevent^,
+              stop: stop^,
+              messages: List.rev(sent^),
+            };
+          },
+        );
+      here
+      @ List.concat_mapi(el.children, ~f=(i, child) =>
+          visit([i, ...path], child)
+        );
+    };
+  (root, visit([], root));
+};
+
+let check_tree = html =>
+  List.for_all(snd(observe(html)), ~f=d =>
+    List.for_all(d.messages, ~f=Int.equal(1))
+  );
+
+let span = attr => {
+  open IdTagged.FreshGrammar;
+  let list = Exp.list_lit(~ty=Typ.unknown(Internal));
+  Exp.ap(
+    Forward,
+    Exp.constructor("Span", None),
+    Exp.tuple([list([attr]), list([])]),
+  );
+};
+
+/* Whether an attribute put anything on a span. A listener receives a
+   bubbled event, even if the span isn't a form control. */
+let changed = (node: H.t) =>
+  switch (node) {
+  | Element({
+      attributes,
+      string_properties,
+      bool_properties,
+      styles,
+      handlers,
+      hooks,
+      _,
+    }) =>
+    !(
+      List.is_empty(attributes)
+      && List.is_empty(string_properties)
+      && List.is_empty(bool_properties)
+      && List.is_empty(styles)
+      && List.is_empty(handlers)
+      && List.is_empty(hooks)
+    )
+  | Text(_)
+  | Widget => false
+  };
+
+let leaves_a_trace = attr => {
+  let (node, deliveries) = observe(span(attr));
+  List.iter(deliveries, ~f=d => check(list(int), d.name, [1], d.messages));
+  changed(node);
+};
+
+/* Try every attribute with the same argument. Malformed parts include a
+   hole or an error where the argument itself, a tuple entry or a list
+   member should be. A listener may still be installed and check the
+   handler when the event arrives. */
+let attribute_laws = {
+  open IdTagged.FreshGrammar;
+  /* The only arguments that can specify absence are a false flag,
+     a named false flag and an empty list. */
+  let off = d =>
+    Option.equal(
+      Bool.equal,
+      Some(false),
+      Unboxing.read_data(Atom(Bool), d),
+    );
+  let inactive = arg =>
+    off(arg)
+    || Option.exists(Unboxing.read_data(ListLit, arg), ~f=((items, _)) =>
+         List.is_empty(items)
+       )
+    || (
+      switch (Unboxing.read_data(Tuple(2), arg)) {
+      | Some([_, b]) => off(b)
+      | _ => false
+      }
+    );
+  let try_each = arg =>
+    List.for_all(
+      variant_names(BuiltinsADT.HTML.attr),
+      ~f=name => {
+        let d = Exp.ap(Forward, Exp.constructor(name, None), arg);
+        let refused = ref(false);
+        let log = msg => refused := !String.is_empty(msg);
+        let attr = HazelDOM.render_attr(~log, ignore_msgs, d);
+        let on_page =
+          Virtual_dom.Vdom.Node.span(~attrs=[attr], [])
+          |> H.unsafe_convert_exn
+          |> changed;
+        if (refused^) {
+          !on_page;
+        } else {
+          on_page || inactive(arg);
+        };
+      },
+    );
+  [
+    test_case("every Attr with a hole or error is drawn or logged", `Quick, () =>
+      List.iter(
+        ["?", "1 / 0", {|("x" : ?) : Int|}],
+        ~f=src => {
+          let bad = Test_Evaluator_Prelude.parse_and_evaluate(src);
+          let s = Exp.string("x");
+          List.iter(
+            [
+              bad,
+              Exp.tuple([bad, s]),
+              Exp.tuple([s, bad]),
+              Exp.list_lit(~ty=Typ.unknown(Internal), [bad]),
+            ],
+            ~f=arg =>
+            check(bool, src, true, try_each(arg))
+          );
+        },
+      )
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=12,
+      ~count=300,
+      "every Attr draws or logs a refusal on arbitrary arguments",
+      QCheck_Util.arb_exp_full(~size=6, ~fuel=2, ()),
+      try_each,
+    );
+};
+
+/* The types and the renderer agree on what each constructor takes, where
+   allowed_tests compares only the names. */
+let well_typed = (name, term) => {
+  let expected = Test_Statics_Prelude.parse_typ(name ++ "(Int)");
+  let annotated = IdTagged.FreshGrammar.Exp.asc(term, expected);
+  List.is_empty(
+    Test_Statics_Prelude.errors(
+      Test_Statics_Prelude.statics_unchecked(annotated),
+    ),
+  );
+};
+
+let type_laws =
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=300,
+    "every value of type Html(m) is drawn without a marked hole",
+    arb_value(~shortest=0, BuiltinsADT.HTML.t),
+    check_tree,
+  )
+  @ QuickAndSlow.law(
+      ~quick=100,
+      ~count=300,
+      "every value of type Attr(m) is read",
+      /* No list is empty: Classes([]) rightly draws nothing. */
+      arb_value(~shortest=1, BuiltinsADT.HTML.attr),
+      leaves_a_trace,
+    )
+  /* Type checking expands the recursive sum. Check shallow examples
+     in quick tests and all 300 full trees and attributes in the full run. */
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=300,
+      ~slow_cases=arb_value(~shortest=0, BuiltinsADT.HTML.t),
+      "generated trees type check as Html(Int)",
+      arb_value(~fuel=1, ~shortest=0, BuiltinsADT.HTML.t),
+      well_typed("Html"),
+    )
+  @ QuickAndSlow.law(
+      ~quick=20,
+      ~count=300,
+      "generated attributes type check as Attr(Int)",
+      arb_value(~shortest=1, BuiltinsADT.HTML.attr),
+      well_typed("Attr"),
+    );
+
+/* Observe equality of views at the page. Functions are compared by
+   sending the event to both and observing every message and effect. */
+let mapping_laws = {
+  open IdTagged.FreshGrammar;
+  let eval = Test_Evaluator_Prelude.parse_and_evaluate;
+  let case = (name, ty, build, view) => {
+    let id = lazy(eval("fun n -> n"));
+    let f = lazy(eval("fun n -> n + 3"));
+    let g = lazy(eval("fun n -> n * 2"));
+    let fg = lazy(eval("fun n -> n * 2 + 3"));
+    let map = (d, fn) =>
+      Test_Evaluator_Prelude.evaluate(
+        Exp.ap(
+          Forward,
+          Exp.builtin_fun(name),
+          Exp.tuple([d, Lazy.force(fn)]),
+        ),
+      );
+    let seen = d => {
+      let (node, sent) = observe(view(d));
+      (shape(node), sent);
+    };
+    QuickAndSlow.law(
+      ~quick=6,
+      ~count=200,
+      ~slow_cases=arb_value(~shortest=0, ty),
+      name ++ " preserves identity and composition and maps every message",
+      arb_value(~fuel=1, ~shortest=0, ty),
+      value => {
+        let d = build(value);
+        let (tree, sent) as before = seen(d);
+        let expected = (
+          tree,
+          List.map(sent, ~f=delivery =>
+            {
+              ...delivery,
+              messages: List.map(delivery.messages, ~f=n => n * 2 + 3),
+            }
+          ),
+        );
+        let composed = seen(map(d, fg));
+        check(
+          bool,
+          "identity",
+          true,
+          Poly.equal(before, seen(map(d, id))),
+        );
+        check(
+          bool,
+          "composition",
+          true,
+          Poly.equal(composed, seen(map(map(d, g), f))),
+        );
+        check(bool, "messages", true, Poly.equal(expected, composed));
+        true;
+      },
+    );
+  };
+  /* Always include an event below a child, even on a draw of bare text. */
+  let nested = d => {
+    let click =
+      Exp.ap(Forward, Exp.constructor("OnClick", None), Exp.int(7));
+    let list = Exp.list_lit(~ty=Typ.unknown(Internal));
+    Exp.ap(
+      Forward,
+      Exp.constructor("Div", None),
+      Exp.tuple([list([]), list([span(click), d])]),
+    );
+  };
+  case("html_map", BuiltinsADT.HTML.t, nested, Fn.id)
+  @ case("attr_map", BuiltinsADT.HTML.attr, Fn.id, span);
+};
+
+let map_examples = {
+  let eval = Test_Evaluator_Prelude.parse_and_evaluate;
+  let send = (src, event, expected, prevent, stop) =>
+    test_case(
+      src,
+      `Quick,
+      () => {
+        let (sent, p, s) = dispatch(eval(src), event, sample());
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          event,
+          [eval(expected)],
+          sent,
+        );
+        check(bool, "preventDefault", prevent, p);
+        check(bool, "stopPropagation", stop, s);
+      },
+    );
+  [
+    send(
+      {|let v : Html(Int) = Button([OnClick(3)], [Br, Text("three")]) in html_map(v, fun n -> n == 3) : Html(Bool)|},
+      "click",
+      "true",
+      false,
+      false,
+    ),
+    send(
+      {|let a : Attr(Int) = OnWheel(fun w -> w.deltaMode) in Input([attr_map(a, fun n -> n == 1)]) : Html(Bool)|},
+      "wheel",
+      "true",
+      false,
+      false,
+    ),
+    send(
+      {|let prefix = "seen " in let view = Input([On("paste", fun e -> prefix ++ e.paste)]) in html_map(view, fun s -> s ++ "!")|},
+      "paste",
+      {|"seen pasted!"|},
+      false,
+      false,
+    ),
+    send(
+      {|let a = OnCustom("keydown", fun e -> (message=e.keyboard.key, preventDefault=e.keyboard.ctrl, stopPropagation=e.keyboard.shift)) in Input([attr_map(a, fun s -> s ++ "!")])|},
+      "keydown",
+      {|"a!"|},
+      true,
+      false,
+    ),
+  ];
+};
+
+/* Keep references to the actual page objects. The new order, DOM
+   identities, out-of-band edits and focus must all agree. */
+let keyed_laws = {
+  open IdTagged.FreshGrammar;
+  module Node = Virtual_dom.Vdom.Node;
+  let key = n =>
+    switch (n) {
+    | 0 => ""
+    | 1 => "__proto__"
+    | 2 => "constructor"
+    | 3 => "hasOwnProperty"
+    | n => "k" ++ Int.to_string(n)
+    };
+  let list = Exp.list_lit(~ty=Typ.unknown(Internal));
+  let view = order => {
+    let row = n =>
+      Exp.tuple([
+        Exp.string(key(n)),
+        Exp.ap(Forward, Exp.constructor("Input", None), list([])),
+      ]);
+    HazelDOM.render(
+      ignore_msgs,
+      Exp.ap(
+        Forward,
+        Exp.constructor("Keyed", None),
+        Exp.tuple([
+          Exp.string("div"),
+          list([]),
+          list(List.map(order, ~f=row)),
+        ]),
+      ),
+    );
+  };
+  let child = (el, i) => Js.Unsafe.get(Js.Unsafe.get(el, "childNodes"), i);
+  let reordering = ((order, focus)) =>
+    with_page(() => {
+      let n = List.length(order);
+      let previous = view(List.range(0, n));
+      let root = Node.to_dom_js_of_ocaml(previous);
+      let old =
+        Array.init(
+          n,
+          ~f=i => {
+            let field = child(root, i);
+            Js.Unsafe.set(field, "value", Js.string("typed " ++ key(i)));
+            field;
+          },
+        );
+      Js.Unsafe.set(FakePage.document(), "activeElement", old[focus]);
+      let patch = Node.Patch.create(~previous, ~current=view(order));
+      let next = Node.Patch.apply_js_of_ocaml(patch, root);
+      List.iteri(
+        order,
+        ~f=(i, k) => {
+          let field = child(next, i);
+          check(
+            bool,
+            "same field for " ++ key(k),
+            true,
+            phys_equal(old[k], field),
+          );
+          check(
+            string,
+            "typed text",
+            "typed " ++ key(k),
+            Js.to_string(Js.Unsafe.get(field, "value")),
+          );
+        },
+      );
+      check(
+        bool,
+        "focus",
+        true,
+        phys_equal(
+          old[focus],
+          Js.Unsafe.get(FakePage.document(), "activeElement"),
+        ),
+      );
+      true;
+    });
+  let cases = {
+    open QCheck.Gen;
+    let* n = int_range(2, 15);
+    pair(shuffle_list(List.range(0, n)), int_bound(n - 1));
+  };
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=300,
+    "every permutation keeps the page object of each key, text and focus",
+    QCheck.make(~print=QCheck.Print.(pair(list(int), int)), cases),
+    reordering,
+  )
+  @ [
+    test_case("a swap keeps focus on either field", `Quick, () =>
+      List.iter([0, 1], ~f=i => ignore(reordering(([1, 0], i))))
+    ),
+    test_case(
+      "html_map preserves keys while changing nested messages",
+      `Quick,
+      () => {
+        let html =
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            {|html_map(Keyed("div", [], [("a", Button([OnClick(4)], [])), ("b", Br)]), fun x -> x + 1) : Html(Int)|},
+          );
+        let (root, events) = observe(html);
+        check(string, "keys", "div(button:a br:b)", shape(root));
+        check(
+          Alcotest.list(int),
+          "messages",
+          [5],
+          List.concat_map(events, ~f=e => e.messages),
+        );
+      },
+    ),
+  ];
+};
+
+let other_event_tests = [
+  test_case(
+    "A missing client coordinate stays zero",
+    `Quick,
+    () => {
+      let html = view_with({|On("ping", fun e -> e.position)|});
+      let target =
+        Js.Unsafe.pure_js_expr(
+          {|({getBoundingClientRect(){return {left:10,top:20}}})|},
+        );
+      let axis = (name, expected) => {
+        let (sent, _, _) =
+          dispatch(
+            html,
+            "ping",
+            [("currentTarget", target), (name, Js.Unsafe.inject(35.))],
+          );
+        check(
+          list(Test_Evaluator_Prelude.dhexp_typ),
+          name,
+          [Test_Evaluator_Prelude.parse_and_evaluate(expected)],
+          sent,
+        );
+      };
+      axis("clientX", "(25, 0)");
+      axis("clientY", "(0, 15)");
+    },
+  ),
+  test_case(
+    "a custom event can have unrelated and inaccessible fields",
+    `Quick,
+    () => {
+      let unavailable =
+        Js.Unsafe.pure_js_expr(
+          {|({ get value() { throw new Error(); }, getBoundingClientRect() { throw new Error(); }, getData() { throw new Error(); } })|},
+        );
+      let html =
+        view_with(
+          {|On("ping", fun e -> (e.position, e.value, e.touch.touches, e.paste, e.wheel.deltaY))|},
+        );
+      let (sent, _, _) =
+        dispatch(
+          html,
+          "ping",
+          [
+            ("target", unavailable),
+            ("currentTarget", unavailable),
+            ("clientX", Js.Unsafe.inject(2.)),
+            ("clipboardData", unavailable),
+            ("touches", Js.Unsafe.pure_js_expr("({length: 50})")),
+            ("deltaY", Js.Unsafe.inject(Float.nan)),
+          ],
+        );
+      check(
+        list(Test_Evaluator_Prelude.dhexp_typ),
+        "defaults",
+        [
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            {|((0, 0), "", [], "", 0.)|},
+          ),
+        ],
+        sent,
+      );
+    },
+  ),
+  test_case(
+    "a patched listener sends only its current messages and detaches",
+    `Quick,
+    () =>
+    with_page(() => {
+      module Node = Virtual_dom.Vdom.Node;
+      let sent = ref([]);
+      let dom: HazelDOM.t = {
+        ...ignore_msgs,
+        inject: msg => {
+          sent := [msg, ...sent^];
+          Virtual_dom.Vdom.Effect.Ignore;
+        },
+      };
+      let view = attrs => HazelDOM.render(dom, view_with(attrs));
+      let a = view({|On("ping", fun e -> 1)|});
+      let b = view({|On("ping", fun e -> 2), On("ping", fun e -> 3)|});
+      let c = view("");
+      let fire = el => {
+        let _: unit =
+          Js.Unsafe.meth_call(
+            el,
+            "dispatchEvent",
+            [|Js.Unsafe.pure_js_expr("({type:'ping'})")|],
+          );
+        ();
+      };
+      let patch = (previous, current, el) =>
+        Node.Patch.apply_js_of_ocaml(
+          Node.Patch.create(~previous, ~current),
+          el,
+        );
+      let el = Node.to_dom_js_of_ocaml(a);
+      fire(el);
+      let el = patch(a, b, el);
+      fire(el);
+      fire(patch(b, c, el));
+      check(
+        list(Test_Evaluator_Prelude.dhexp_typ),
+        "messages",
+        List.map([1, 2, 3], ~f=n => IdTagged.FreshGrammar.Exp.int(n)),
+        List.rev(sent^),
+      );
+    })
+  ),
+];
+
 let tests = (
   "HazelDOM",
   allowed_tests
@@ -1135,11 +2611,23 @@ let tests = (
   @ render_tests
   @ namespace_tests
   @ drawn_namespace_tests
+  @ math_tests
   @ dispatch_tests
   @ makes_msg_tests
+  @ boundary_tests
   @ event_tests
+  @ offset_tests
+  @ redraw_tests
   @ prevent_tests
   @ livelit_tests
   @ strip_tests
-  @ keep_keys_tests,
+  @ keep_keys_tests
+  @ named_laws
+  @ payload_tests
+  @ type_laws
+  @ attribute_laws
+  @ map_examples
+  @ mapping_laws
+  @ keyed_laws
+  @ other_event_tests,
 );

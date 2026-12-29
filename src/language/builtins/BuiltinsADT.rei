@@ -33,8 +33,36 @@ module JSON: {
   let self: Typ.t;
   let t: Typ.t;
 };
+module Event: {
+  type payload =
+    | Mouse
+    | Position
+    | Key
+    | Value
+    | Check
+    | Wheel
+    | Pointer
+    | Touch
+    | Drag
+    | Paste
+    | Scroll;
+
+  let fields: list((payload, string, Typ.t));
+  let named: list((string, string, option(payload)));
+};
 /* The allowed elements and attributes of what a livelit draws. */
 module HTML: {
+  type element =
+    | Parent(string)
+    | Leaf(string)
+    | Text
+    | Break
+    | TextArea
+    | Select
+    | Option
+    | Custom
+    | Keyed;
+  let elements: list((string, element));
   let t: Typ.t;
   let attr: Typ.t;
 };

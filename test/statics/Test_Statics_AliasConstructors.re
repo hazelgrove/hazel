@@ -118,20 +118,22 @@ let rows: list((string, string, expected)) = [
     "module M = { type P = (a = Option(Int)); type T = P.a } in type T = M.T in Some(true)",
     Fits,
   ),
+  /* These need a name absent from the prelude. B above is also an
+     HTML element, so it would still be in scope without a projection. */
   (
     "a projection from an application",
-    "type P(a) = (t = + A + B(a)) in type T = P(Int).t in B(3)",
-    Undefined(["B"]),
+    "type P(a) = (t = + A + Projected(a)) in type T = P(Int).t in Projected(3)",
+    Undefined(["Projected"]),
   ),
   (
     "a projection from an application in a module",
-    "module M = { type P(a) = (t = + A + B(a)); type T = P(Int).t } in type T = M.T in B(3)",
-    Undefined(["B"]),
+    "module M = { type P(a) = (t = + A + Projected(a)); type T = P(Int).t } in type T = M.T in Projected(3)",
+    Undefined(["Projected"]),
   ),
   (
     "a projection from an extended application",
-    "type P(a) = (t = + A + B(a)) in type T = (P(Int) ... (u = Int)).t in B(3)",
-    Undefined(["B"]),
+    "type P(a) = (t = + A + Projected(a)) in type T = (P(Int) ... (u = Int)).t in Projected(3)",
+    Undefined(["Projected"]),
   ),
   (
     "a module's family",

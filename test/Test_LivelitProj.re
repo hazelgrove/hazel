@@ -128,15 +128,8 @@ let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
       };
       Ui_effect.Ignore;
     },
-    view_seg:
-      (
-        ~background as _=?,
-        ~classes as _=?,
-        ~text_only as _=?,
-        ~bare as _=?,
-        _,
-        _,
-      ) => Virtual_dom.Vdom.Node.none,
+    view_typ: ProjectorStubs.view_typ,
+    view_seg: ProjectorStubs.view_seg,
     status: {
       kind: p.kind,
       sort: Exp,
@@ -417,6 +410,25 @@ let tests = (
           "syntax sent to the editor",
           Some("((^slider(9)))"),
           Option.map(sent^, ~f=s => Printer.of_segment(s)),
+        );
+      },
+    ),
+    test_case(
+      "a click on js's Compute writes the result into the program",
+      `Quick,
+      () => {
+        let (p, info) =
+          info_of_first_projector({|^^livelit(^js("1 + 1", ""))|});
+        let sent = ref([]);
+        let view = view_of(~on_syntax=s => sent := [s, ...sent^], info, p);
+        Virtual_dom_test_helpers.Node_helpers.(
+          User_actions.click_on(select_first_exn(view, ~selector="button"))
+        );
+        check(
+          list(string),
+          "syntax sent to the editor",
+          [{|^js("1 + 1", "2")|}],
+          List.map(sent^, ~f=s => Printer.of_segment(s)),
         );
       },
     ),

@@ -142,6 +142,7 @@ let view_args =
         _sort,
         _syntax,
       ) => Virtual_dom.Vdom.Node.none,
+    view_typ: ProjectorStubs.view_typ,
     status: {
       kind: HTML,
       sort: Exp,
@@ -173,7 +174,7 @@ let view = (src: string): (H.t, ref(list(Segment.t))) => {
   };
 };
 
-let hole = "span[class=hazel-dom-error,title=Expected a value of type HTML]('?')";
+let hole = "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')";
 
 /* What the box holds for syntax it took that is not HTML's. */
 let not_html = (name: string): string => {

@@ -1,7 +1,7 @@
 open Virtual_dom.Vdom;
 open Language;
 
-/* Renders a value of type HTML (BuiltinsADT.HTML) to the page. */
+/* Renders a value of type Html(m) (BuiltinsADT.HTML) to the page. */
 
 /* Where a fired handler's msg goes, and what a payload handler that
    makes no msg (msg_of's error) does, given the handler and why. */
@@ -27,19 +27,21 @@ let attr_names: list(string);
 /* The namespace an element is made in. */
 type namespace =
   | Html
-  | Svg;
+  | Svg
+  | MathML;
 
 /* The namespace of Node(tag, attrs, children), from the namespace its
    parent makes children in, as the browser's parser decides it: svg starts
-   SVG, and everything in SVG is SVG. */
+   SVG, and math starts MathML. */
 let namespace_of: (~parent: namespace, string) => namespace;
 
 /* The namespace an element makes its children in: its own, except that
-   foreignObject holds HTML. */
-let kids_namespace: (namespace, string) => namespace;
+   foreignObject, MathML text elements and HTML-encoded annotation-xml hold HTML. */
+let kids_namespace:
+  (~attrs: Language.DHExp.t=?, namespace, string) => namespace;
 
-/* Anything that is not a value of type HTML draws as a marked hole, as
-   does an element whose tag the DOM refuses, or a math element. An
+/* Anything that is not a value of type Html(m) draws as a marked hole, as
+   does an element whose tag the DOM refuses. An
    attribute that is not a value of type Attr (a hole, say), or names one
    the DOM refuses, is left off its element, and logged to the console. */
 let render: (t, DHExp.t) => Node.t;
@@ -48,9 +50,22 @@ let render: (t, DHExp.t) => Node.t;
    whole value is not of type HTML. */
 let read: (t, DHExp.t) => option(Node.t);
 
+/* A single attribute. Tests can collect diagnostics in place of stderr. */
+let render_attr:
+  (~log: string => unit=?, ~tag: string=?, t, DHExp.t) => Attr.t;
+
 /* Keys typed into the box around what a livelit or projector draws stay
    out of the editor, but a shortcut (Ctrl or Cmd held) reaches it: after
    a drag a slider keeps focus, and Ctrl+Z must still undo the drag. A
    text field (a textarea, a text input, a contenteditable element) keeps
    its own shortcuts, as its undo. A slider is no text field. */
 let keep_keys: Attr.t;
+
+/* For firing the event listener hook in renderer tests. */
+let listener_id:
+  Core.Type_equal.Id.t(
+    (
+      string,
+      Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.event) => Ui_effect.t(unit),
+    ),
+  );

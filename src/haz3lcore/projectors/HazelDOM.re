@@ -7,7 +7,7 @@ open Virtual_dom.Vdom;
 open Language;
 open IdTagged.FreshGrammar;
 
-/* Renders a value of type HTML (BuiltinsADT.HTML) to the page. Only the
+/* Renders a value of type Html(m) (BuiltinsADT.HTML) to the page. Only the
    constructors in the tables below are drawn; anything else draws as a
    marked hole, never as raw markup, so the sum types are the whole list
    of what a livelit may put on the page. From livelits-mvp-core2's
@@ -22,12 +22,8 @@ type t = {
 
 /* A value's parts, read with Unboxing. An indet part (a hole, say) is no
    more drawable than a part of the wrong form. */
-let unbox = (request: Unboxing.unbox_request('a), d: DHExp.t): option('a) =>
-  switch (Unboxing.unbox(request, DHExp.strip_value_wrappers(d))) {
-  | Matches(x) => Some(x)
-  | IndetMatch
-  | DoesNotMatch => None
-  };
+let unbox = Unboxing.read_data;
+let constructor_of = d => unbox(Variant, d);
 
 let str = d => unbox(Atom(String), d);
 /* A list literal's items; its type is not drawn. */
@@ -48,86 +44,11 @@ let each = (read, d) => {
   Option.all(List.map(items, ~f=read));
 };
 
-/* Which constructor a value is, and its argument. Unboxing can only be
-   asked whether a value is a constructor already named; drawing has to
-   learn the name, to look it up in the tables below. */
-let constructor_of = (d: DHExp.t): option((string, option(DHExp.t))) =>
-  switch (DHExp.strip_value_wrappers(d).term) {
-  | Constructor(name, _) => Some((name, None))
-  | Ap(_, fn, arg) =>
-    switch (DHExp.strip_value_wrappers(fn).term) {
-    | Constructor(name, _) => Some((name, Some(arg)))
-    /* Any other function applied is not a constructor value. */
-    | _ => None
-    }
-  /* Only a constructor, alone or applied, is a constructor value; every
-     other form of term, including any added later, is not one. */
-  | _ => None
-  };
-
 /* A handler runs inside the browser's event, so past this it is dropped. */
 let handler_step_limit = 100000;
 
-/* Whether a finished evaluation's result is a value. A function is one,
-   whatever its body; but evaluation has by now taken off the closure
-   around it, and ValueChecker takes a function with none for a step still
-   to make. So each function is put out of sight first. Every other form
-   is listed, so that a new function-like one must be decided here. */
-let is_value = (d: DHExp.t): bool =>
-  ValueChecker.is_value(
-    Language.Exp.map_term(
-      ~f_exp=
-        (continue, e) =>
-          switch (e.term) {
-          | Fun(_)
-          | TypFun(_)
-          | FixF(_) => Exp.tuple([])
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_)
-          | DynamicErrorHole(_)
-          | Deferral(_)
-          | Undefined
-          | Atom(_)
-          | DrvQuote(_)
-          | ListLit(_)
-          | Constructor(_)
-          | Tuple(_)
-          | LabelLit(_)
-          | Dot(_)
-          | LivelitName(_)
-          | Var(_)
-          | Let(_)
-          | Theorem(_)
-          | ProofObject(_)
-          | Forall(_)
-          | TyAlias(_)
-          | Use(_)
-          | Ap(_)
-          | TypAp(_)
-          | DeferredAp(_)
-          | If(_)
-          | Seq(_)
-          | Test(_)
-          | HintedTest(_)
-          | Filter(_)
-          | Closure(_)
-          | Parens(_)
-          | Projector(_)
-          | Cons(_)
-          | ListConcat(_)
-          | UnOp(_)
-          | BinOp(_)
-          | BuiltinFun(_)
-          | Match(_)
-          | TupleExtension(_)
-          | Asc(_)
-          | Module(_)
-          | ModuleExp(_) => continue(e)
-          },
-      d,
-    ),
-  );
+let valid_message = msg =>
+  ValueChecker.is_value(msg) && Ascriptions.is_finished(msg);
 
 /* The msg a payload event makes: the handler applied to the payload. A
    handler that loops would freeze the editor, so one that runs past
@@ -149,7 +70,7 @@ let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
         Exp.ap(Forward, handler, payload),
       )
     ) {
-    | LimitedCompleted((msg, _)) when is_value(msg) => Ok(msg)
+    | LimitedCompleted((msg, _)) when valid_message(msg) => Ok(msg)
     | LimitedCompleted(_) =>
       Error("its result is not a value: a hole or an error is in it")
     | StepLimitExceeded =>
@@ -163,103 +84,170 @@ let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
   | exn => Error(Exn.to_string(exn))
   };
 
-/* The event still bubbles, as dev's built-in livelit views let it: the
-   editor listens above, and stopping it here broke undo after a drag. */
-let dispatch = (dom: t, msg: DHExp.t): Ui_effect.t(unit) => dom.inject(msg);
-
-/* A handler that makes no msg dispatches nothing, and hands why to
-   no_msg. */
-let on_payload = (dom: t, what: string, handler, payload: DHExp.t) =>
-  switch (msg_of(handler, payload)) {
-  | Ok(msg) => dispatch(dom, msg)
-  | Error(err) =>
-    prerr_endline("HazelDOM: " ++ what ++ " handler error: " ++ err);
-    dom.no_msg(handler, err);
+/* As before, OnSubmit prevents navigation. Other listeners leave both
+   browser actions alone unless a successful OnCustom asks otherwise. */
+let response = d => {
+  let* fields = unbox(TupleEntriesN(3), d);
+  let flag = name => {
+    let* field = TupleEntry.find(name, fields);
+    unbox(Atom(Bool), field);
   };
+  let+ msg = TupleEntry.find("message", fields)
+  and+ prevent = flag("preventDefault")
+  and+ stop = flag("stopPropagation");
+  (msg, prevent, stop);
+};
 
-/* A payload-less handler is itself the msg, sent only when it is a value:
-   a hole or an error hole there is no msg any update can read. Why goes
-   to no_msg, as on_payload's does. */
+let send = (~custom=false, dom: t, name, handler, payload) => {
+  let error = reason => {
+    prerr_endline("HazelDOM: " ++ name ++ " handler error: " ++ reason);
+    dom.no_msg(handler, reason);
+  };
+  switch (msg_of(handler, payload)) {
+  | Error(reason) => error(reason)
+  | Ok(msg) when !custom => dom.inject(msg)
+  | Ok(result) =>
+    switch (response(result)) {
+    | Some((msg, prevent, stop)) =>
+      Effect.Many([
+        prevent ? Effect.Prevent_default : Effect.Ignore,
+        stop ? Effect.Stop_propagation : Effect.Ignore,
+        dom.inject(msg),
+      ])
+    | None => error("expected message, preventDefault and stopPropagation")
+    }
+  };
+};
+
 let on_msg = (dom: t, h: DHExp.t) =>
-  if (is_value(h)) {
-    dispatch(dom, h);
+  if (valid_message(h)) {
+    dom.inject(h);
   } else {
     let err = "it is not a value: a hole or an error is in it";
     prerr_endline("HazelDOM: handler error: " ++ err);
     dom.no_msg(h, err);
   };
 
-/* Event fields, read by name. A JS number is an OCaml float. */
-let js_get = (evt, name: string) =>
-  Js_of_ocaml.Js.Unsafe.get(evt, Js_of_ocaml.Js.string(name));
-let js_num = (evt, name: string): float => js_get(evt, name);
-let js_bool = (evt, name: string): bool =>
-  Js_of_ocaml.Js.to_bool(js_get(evt, name));
-let js_str = (evt, name: string): string =>
-  Js_of_ocaml.Js.to_string(js_get(evt, name));
-
-/* Labeled, as BuiltinsADT.Event declares the payloads. */
-let field = (name: string, v: DHExp.t) => Exp.labeled(name, v);
-
-let mods = evt => [
-  field("ctrl", Exp.bool(js_bool(evt, "ctrlKey"))),
-  field("shift", Exp.bool(js_bool(evt, "shiftKey"))),
-  field("alt", Exp.bool(js_bool(evt, "altKey"))),
-  field("meta", Exp.bool(js_bool(evt, "metaKey"))),
-];
-
-let mouse_event = (evt): DHExp.t =>
-  Exp.tuple_entries([
-    field("x", Exp.float(js_num(evt, "clientX"))),
-    field("y", Exp.float(js_num(evt, "clientY"))),
-    field("button", Exp.int(int_of_float(js_num(evt, "button")))),
-    ...mods(evt),
-  ]);
-
-let key_event = (evt): DHExp.t =>
-  Exp.tuple_entries([
-    field("key", Exp.string(js_str(evt, "key"))),
-    field("code", Exp.string(js_str(evt, "code"))),
-    ...mods(evt),
-  ]);
-
-/* The pointer relative to the element the handler is on, as an (x, y)
-   pair of whole pixels: what a widget needs to read events on its own
-   surface. Measured against currentTarget's box, not offsetX/offsetY,
-   which jump when the pointer crosses a child. */
-let relative_pos = (evt): DHExp.t => {
-  let target = js_get(evt, "currentTarget");
-  let (x, y) =
-    if (Js_of_ocaml.Js.Opt.test(target)) {
-      let rect =
-        Js_of_ocaml.Js.Unsafe.meth_call(
-          target,
-          "getBoundingClientRect",
-          [||],
-        );
-      (
-        js_num(evt, "clientX") -. js_num(rect, "left"),
-        js_num(evt, "clientY") -. js_num(rect, "top"),
+/* Event names on the page are case sensitive. Keep one listener per
+   name and element, replacing the callback when the view changes. */
+module Listener =
+  Attr.Hooks.Make_js_of_ocaml({
+    open Js_of_ocaml;
+    module Input = {
+      type t = (string, Js.t(Dom_html.event) => Ui_effect.t(unit));
+      let sexp_of_t = ((name, _): t) => Sexplib0.Sexp.Atom(name);
+      let combine = ((name, f), (_, g)) => (
+        name,
+        e => {
+          let first = f(e);
+          Effect.Many([first, g(e)]);
+        },
       );
-    } else {
-      (js_num(evt, "offsetX"), js_num(evt, "offsetY"));
     };
-  let px = f => Exp.int(int_of_float(Float.round(f)));
-  Exp.tuple([px(x), px(y)]);
+    module State = {
+      type t = (Dom_html.event_listener_id, ref(Input.t));
+    };
+    let init = ((name, _) as input, el) => {
+      let current = ref(input);
+      let listener =
+        Dom_html.addEventListenerWithOptions(
+          el,
+          Dom.Event.make(name),
+          Dom.handler(e => {
+            Effect.Expert.handle_js_of_ocaml(
+              ~on_exn=raise,
+              e,
+              snd(current^, e),
+            );
+            Js._true;
+          }),
+          ~passive=Js._false,
+        );
+      (listener, current);
+    };
+    let on_mount = `Do_nothing;
+    let update = (~old_input as _, ~new_input, (_, current), _) =>
+      current := new_input;
+    let destroy = (_, (listener, _), _) =>
+      Dom_html.removeEventListener(listener);
+  });
+
+let listener_id = Listener.For_testing.type_id;
+
+let hook = (name, f) =>
+  Attr.create_hook("hazel-event-" ++ name, Listener.create((name, f)));
+
+/* Use virtual_dom's handlers where the editor already uses them, and
+   addEventListener for events without a corresponding property. */
+let listen = (name, f) => {
+  let handle = evt => f(Js_of_ocaml.Js.Unsafe.inject(evt));
+  switch (name) {
+  | "click" => Attr.on_click(handle)
+  | "dblclick" => Attr.on_double_click(handle)
+  | "mouseenter" => Attr.on_mouseenter(handle)
+  | "mouseleave" => Attr.on_mouseleave(handle)
+  | "focus" => Attr.on_focus(handle)
+  | "blur" => Attr.on_blur(handle)
+  | "submit" => Attr.on_submit(handle)
+  | "mousedown" => Attr.on_mousedown(handle)
+  | "mouseup" => Attr.on_mouseup(handle)
+  | "mousemove" => Attr.on_mousemove(handle)
+  | "keydown" => Attr.on_keydown(handle)
+  | "keyup" => Attr.on_keyup(handle)
+  | _ => hook(name, handle)
+  };
 };
 
-let on_mouse = (dom, handler, evt) =>
-  on_payload(dom, "mouse", handler, mouse_event(evt));
-let on_mouse_at = (dom, handler, evt) =>
-  on_payload(dom, "mouse", handler, relative_pos(evt));
-let on_key = (dom, handler, evt) =>
-  on_payload(dom, "keyboard", handler, key_event(evt));
-let on_text = (dom, handler, _evt, text: string) =>
-  on_payload(dom, "input", handler, Exp.string(text));
+/* virtual_dom reads input and change only from form controls. A
+   contenteditable host instead reports its textContent. */
+let text_handler = (name, control, dom, handler) => {
+  let editable = evt => {
+    open Js_of_ocaml;
+    let target = Js.Unsafe.get(evt, "target");
+    if (Js.Opt.test(target)
+        && Js.to_bool(Js.Unsafe.get(target, "isContentEditable"))) {
+      send(
+        dom,
+        name,
+        handler,
+        HazelDOMEvent.payload(Value, Js.Unsafe.inject(evt)),
+      );
+    } else {
+      Effect.Ignore;
+    };
+  };
+  Attr.many([
+    control((_, text) => send(dom, name, handler, Exp.string(text))),
+    hook(name, editable),
+  ]);
+};
+
+let named_event =
+    (name, kind: option(BuiltinsADT.Event.payload), dom, handler) =>
+  switch (kind) {
+  | None =>
+    listen(
+      name,
+      _ => {
+        let msg = on_msg(dom, handler);
+        String.equal(name, "submit")
+          ? Effect.Many([Effect.Prevent_default, msg]) : msg;
+      },
+    )
+  | Some(Value) =>
+    String.equal(name, "input")
+      ? text_handler(name, Attr.on_input, dom, handler)
+      : text_handler(name, Attr.on_change, dom, handler)
+  | Some(kind) =>
+    listen(name, evt =>
+      send(dom, name, handler, HazelDOMEvent.payload(kind, evt))
+    )
+  };
 
 /* How an attribute's argument is read and drawn. */
 type attr =
   | Str(string => Attr.t)
+  | Value
   /* present when true, absent when false */
   | Flag(Attr.t)
   /* a bool property, set both ways: once the user has changed the field,
@@ -273,103 +261,58 @@ type attr =
   /* (name, present) */
   | NamedFlag
   /* the argument is the handler */
-  | Handler((t, DHExp.t) => Attr.t);
+  | Handler(string, option(BuiltinsADT.Event.payload))
+  /* (event name, handler), with or without decisions about the event */
+  | General(bool);
 
-let attrs: list((string, attr)) = [
-  ("Id", Str(s => Attr.id(s))),
-  ("Class", Str(s => Attr.class_(s))),
-  ("Classes", Strs(ss => Attr.classes(ss))),
-  ("Disabled", Flag(Attr.disabled)),
-  ("Placeholder", Str(s => Attr.placeholder(s))),
-  /* The property, not the attribute: once someone has typed into an
-     input, the browser stops showing the attribute, so an update made by
-     the attribute cannot reset the field. */
-  ("Value", Str(s => Attr.string_property("value", s))),
-  ("Checked", BoolProp("checked")),
-  ("Selected", Flag(Attr.create("selected", "selected"))),
-  ("ReadOnly", Flag(Attr.create("readonly", "readonly"))),
-  ("Required", Flag(Attr.create("required", "required"))),
-  ("AutoFocus", Flag(Attr.autofocus(true))),
-  ("Href", Str(s => Attr.href(s))),
-  ("Src", Str(s => Attr.create("src", s))),
-  ("Title", Str(s => Attr.title(s))),
-  ("Target", Str(s => Attr.create("target", s))),
-  ("Type", Str(s => Attr.type_(s))),
-  ("Name", Str(s => Attr.name(s))),
-  ("Min", Str(s => Attr.create("min", s))),
-  ("Max", Str(s => Attr.create("max", s))),
-  ("Step", Str(s => Attr.create("step", s))),
-  ("MaxLength", Num("maxlength")),
-  ("Pattern", Str(s => Attr.create("pattern", s))),
-  ("Width", Str(s => Attr.create("width", s))),
-  ("Height", Str(s => Attr.create("height", s))),
-  ("ColSpan", Num("colspan")),
-  ("RowSpan", Num("rowspan")),
-  (
-    "Style",
-    Pairs(
-      kvs =>
-        List.map(kvs, ~f=((k, v)) => k ++ ": " ++ v)
-        |> String.concat(~sep=";")
-        |> Attr.create("style"),
+let attrs: list((string, attr)) =
+  [
+    ("Id", Str(s => Attr.id(s))),
+    ("For", Str(s => Attr.for_(s))),
+    ("TabIndex", Num("tabindex")),
+    ("Class", Str(s => Attr.class_(s))),
+    ("Classes", Strs(ss => Attr.classes(ss))),
+    ("Disabled", Flag(Attr.disabled)),
+    ("Placeholder", Str(s => Attr.placeholder(s))),
+    ("Value", Value),
+    ("Checked", BoolProp("checked")),
+    ("Selected", BoolProp("selected")),
+    ("ReadOnly", Flag(Attr.create("readonly", "readonly"))),
+    ("Required", Flag(Attr.create("required", "required"))),
+    ("AutoFocus", Flag(Attr.autofocus(true))),
+    ("Href", Str(s => Attr.href(s))),
+    ("Src", Str(s => Attr.create("src", s))),
+    ("Title", Str(s => Attr.title(s))),
+    ("Target", Str(s => Attr.create("target", s))),
+    ("Type", Str(s => Attr.type_(s))),
+    ("Name", Str(s => Attr.name(s))),
+    ("Min", Str(s => Attr.create("min", s))),
+    ("Max", Str(s => Attr.create("max", s))),
+    ("Step", Str(s => Attr.create("step", s))),
+    ("MaxLength", Num("maxlength")),
+    ("Pattern", Str(s => Attr.create("pattern", s))),
+    ("Width", Str(s => Attr.create("width", s))),
+    ("Height", Str(s => Attr.create("height", s))),
+    ("ColSpan", Num("colspan")),
+    ("RowSpan", Num("rowspan")),
+    (
+      "Style",
+      Pairs(
+        kvs =>
+          List.map(kvs, ~f=((k, v)) => k ++ ": " ++ v)
+          |> String.concat(~sep=";")
+          |> Attr.create("style"),
+      ),
     ),
-  ),
-  ("Data", Pair(((k, v)) => Attr.create("data-" ++ k, v))),
-  /* No payload: the handler IS the msg. */
-  ("OnClick", Handler((dom, h) => Attr.on_click(_ => on_msg(dom, h)))),
-  (
-    "OnDoubleClick",
-    Handler((dom, h) => Attr.on_double_click(_ => on_msg(dom, h))),
-  ),
-  (
-    "OnMouseEnter",
-    Handler((dom, h) => Attr.on_mouseenter(_ => on_msg(dom, h))),
-  ),
-  (
-    "OnMouseLeave",
-    Handler((dom, h) => Attr.on_mouseleave(_ => on_msg(dom, h))),
-  ),
-  ("OnFocus", Handler((dom, h) => Attr.on_focus(_ => on_msg(dom, h)))),
-  ("OnBlur", Handler((dom, h) => Attr.on_blur(_ => on_msg(dom, h)))),
-  /* Not the browser's own submit, which reloads the page. */
-  (
-    "OnSubmit",
-    Handler(
-      (dom, h) =>
-        Attr.on_submit(_ =>
-          Effect.Many([Effect.Prevent_default, on_msg(dom, h)])
-        ),
-    ),
-  ),
-  (
-    "OnMouseDown",
-    Handler((dom, h) => Attr.on_mousedown(on_mouse(dom, h))),
-  ),
-  ("OnMouseUp", Handler((dom, h) => Attr.on_mouseup(on_mouse(dom, h)))),
-  (
-    "OnMouseMove",
-    Handler((dom, h) => Attr.on_mousemove(on_mouse(dom, h))),
-  ),
-  ("OnClickAt", Handler((dom, h) => Attr.on_click(on_mouse_at(dom, h)))),
-  (
-    "OnMouseDownAt",
-    Handler((dom, h) => Attr.on_mousedown(on_mouse_at(dom, h))),
-  ),
-  (
-    "OnMouseMoveAt",
-    Handler((dom, h) => Attr.on_mousemove(on_mouse_at(dom, h))),
-  ),
-  (
-    "OnMouseUpAt",
-    Handler((dom, h) => Attr.on_mouseup(on_mouse_at(dom, h))),
-  ),
-  ("OnKeyDown", Handler((dom, h) => Attr.on_keydown(on_key(dom, h)))),
-  ("OnKeyUp", Handler((dom, h) => Attr.on_keyup(on_key(dom, h)))),
-  ("OnInput", Handler((dom, h) => Attr.on_input(on_text(dom, h)))),
-  ("OnChange", Handler((dom, h) => Attr.on_change(on_text(dom, h)))),
-  ("Create", Pair(((k, v)) => Attr.create(k, v))),
-  ("BoolAttr", NamedFlag),
-];
+    ("Data", Pair(((k, v)) => Attr.create("data-" ++ k, v))),
+    ("On", General(false)),
+    ("OnCustom", General(true)),
+    ("Create", Pair(((k, v)) => Attr.create(k, v))),
+    ("BoolAttr", NamedFlag),
+  ]
+  @ List.map(BuiltinsADT.Event.named, ~f=((ctor, name, kind)) =>
+      (ctor, Handler(name, kind))
+    );
 
 let attr_names: list(string) = List.map(~f=fst, attrs);
 
@@ -379,38 +322,61 @@ let lookup = (table, name) =>
   List.Assoc.find(table, ~equal=String.equal, name);
 
 /* Whether a tag or an attribute name is one the DOM takes: a letter (or,
-   for an attribute, _ or :) and then letters, digits, -, _, . and :. Any
-   other makes createElement or setAttribute raise while drawing, so it is
-   refused here: the element draws as a marked hole, the attribute is left
-   off. Names past ASCII, which the DOM also takes, are refused too. */
+   for an attribute, _ or :) and then letters, digits, -, _, . and, for an
+   attribute, :. Any other makes createElement or setAttribute raise while
+   drawing, so it is refused here: the element draws as a marked hole, the
+   attribute is left off. A tag has no : as createElementNS, which makes SVG,
+   reads what is before it as a namespace's prefix, and raises for some. Names
+   past ASCII, which the DOM also takes, are refused too. */
 let name_char = c =>
   Char.is_alphanum(c)
   || Char.equal(c, '-')
   || Char.equal(c, '_')
-  || Char.equal(c, '.')
-  || Char.equal(c, ':');
-let valid_name = (~first, s: string): bool =>
-  String.length(s) > 0 && first(s.[0]) && String.for_all(s, ~f=name_char);
-let valid_tag = valid_name(~first=Char.is_alpha);
+  || Char.equal(c, '.');
+let valid_name = (~first, ~rest, s: string): bool =>
+  String.length(s) > 0 && first(s.[0]) && String.for_all(s, ~f=rest);
+let valid_tag = valid_name(~first=Char.is_alpha, ~rest=name_char);
 let valid_attr_name =
-  valid_name(~first=c =>
-    Char.is_alpha(c) || Char.equal(c, '_') || Char.equal(c, ':')
+  valid_name(
+    ~first=
+      c => Char.is_alpha(c) || Char.equal(c, '_') || Char.equal(c, ':'),
+    ~rest=c => name_char(c) || Char.equal(c, ':'),
   );
 let named = (k: string): option(string) =>
   valid_attr_name(k) ? Some(k) : None;
 
-let read_attr = (dom: t, d: DHExp.t): option(Attr.t) => {
+let named_flag = arg => {
+  let* parts = unbox(Tuple(2), arg);
+  switch (parts) {
+  | [k, b] =>
+    let+ k = Option.bind(str(k), ~f=named)
+    and+ b = unbox(Atom(Bool), b);
+    (k, b);
+  /* Tuple(2) unboxes only to two parts. */
+  | _ => None
+  };
+};
+
+let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
   let* (name, arg) = constructor_of(d);
   let* arg = arg;
   let* kind = lookup(attrs, name);
   switch (kind) {
   | Str(mk) => Option.map(str(arg), ~f=mk)
+  | Value =>
+    /* An input needs the property once someone has typed in it. On
+       progress and meter that property takes only finite numbers. Let
+       the browser parse their attributes, even for an invalid string. */
+    let+ s = str(arg);
+    String.Caseless.equal(tag, "progress")
+    || String.Caseless.equal(tag, "meter")
+      ? Attr.create("value", s) : Attr.string_property("value", s);
   | Flag(attr) =>
     let+ b = unbox(Atom(Bool), arg);
     b ? attr : Attr.empty;
   | BoolProp(prop) =>
     let+ b = unbox(Atom(Bool), arg);
-    Attr.bool_property(prop, b);
+    WebUtil.bool_property(prop, b);
   | Num(html_name) =>
     let+ n = unbox(Atom(Int), arg);
     Attr.create(html_name, Bigint.to_string(n));
@@ -422,126 +388,66 @@ let read_attr = (dom: t, d: DHExp.t): option(Attr.t) => {
     mk((k, v));
   | Pairs(mk) => Option.map(each(pair, arg), ~f=mk)
   | NamedFlag =>
+    let+ (k, b) = named_flag(arg);
+    b ? Attr.create(k, k) : Attr.empty;
+  | Handler(name, kind) => Some(named_event(name, kind, dom, arg))
+  | General(custom) =>
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
-    | [k, b] =>
-      let+ k = Option.bind(str(k), ~f=named)
-      and+ b = unbox(Atom(Bool), b);
-      b ? Attr.create(k, k) : Attr.empty;
-    /* Tuple(2) unboxes only to two parts. */
+    | [event, handler] =>
+      let* name = str(event);
+      if (String.is_empty(name)) {
+        None;
+      } else {
+        Some(
+          listen(name, evt =>
+            send(
+              ~custom,
+              dom,
+              name,
+              handler,
+              HazelDOMEvent.general(name, evt),
+            )
+          ),
+        );
+      };
     | _ => None
     };
-  | Handler(mk) => Some(mk(dom, arg))
   };
 };
 
 /* An attribute HazelDOM does not draw is left off, and logged. */
-let render_attr = (dom: t, d: DHExp.t): Attr.t =>
-  switch (read_attr(dom, d)) {
+let render_attr = (~log=prerr_endline, ~tag="", dom: t, d: DHExp.t): Attr.t =>
+  switch (read_attr(~tag, dom, d)) {
   | Some(attr) => attr
   | None =>
-    prerr_endline(
+    log(
       "HazelDOM: not an attribute: "
       ++ Language.Exp.show_cls(Language.Exp.cls_of_term(d.term)),
     );
     Attr.empty;
   };
 
-/* How an element's argument is read and drawn. */
-type elem =
-  /* (attrs, children) */
-  | Parent((list(Attr.t), list(Node.t)) => Node.t)
-  /* attrs */
-  | Leaf(list(Attr.t) => Node.t)
-  /* (attrs, text) */
-  | Labeled((list(Attr.t), string) => Node.t)
-  /* text */
-  | Text
-  /* no argument */
-  | Break
-  /* (attrs, options): a Select, whose Value picks an option */
-  | Choice
-  /* (tag, attrs, children) */
-  | Custom;
+/* An HTML element of any tag. A form, as Form or as Node("form", ...),
+   never does the browser's own submit, which reloads the page, OnSubmit or
+   not: a Button in a form submits it when clicked. */
+let html_element = (tag: string, attrs: list(Attr.t), kids): Node.t =>
+  Node.create(
+    tag,
+    ~attrs=
+      String.Caseless.equal(tag, "form")
+        ? attrs @ [Attr.on_submit(_ => Effect.Prevent_default)] : attrs,
+    kids,
+  );
 
-let elements: list((string, elem)) = [
-  ("Text", Text),
-  ("Div", Parent((attrs, kids) => Node.div(~attrs, kids))),
-  ("Span", Parent((attrs, kids) => Node.span(~attrs, kids))),
-  ("P", Parent((attrs, kids) => Node.p(~attrs, kids))),
-  ("Pre", Parent((attrs, kids) => Node.pre(~attrs, kids))),
-  ("Code", Parent((attrs, kids) => Node.code(~attrs, kids))),
-  ("Blockquote", Parent((attrs, kids) => Node.blockquote(~attrs, kids))),
-  ("H1", Parent((attrs, kids) => Node.h1(~attrs, kids))),
-  ("H2", Parent((attrs, kids) => Node.h2(~attrs, kids))),
-  ("H3", Parent((attrs, kids) => Node.h3(~attrs, kids))),
-  ("H4", Parent((attrs, kids) => Node.h4(~attrs, kids))),
-  ("H5", Parent((attrs, kids) => Node.h5(~attrs, kids))),
-  ("H6", Parent((attrs, kids) => Node.h6(~attrs, kids))),
-  ("Ul", Parent((attrs, kids) => Node.ul(~attrs, kids))),
-  ("Ol", Parent((attrs, kids) => Node.ol(~attrs, kids))),
-  ("Li", Parent((attrs, kids) => Node.li(~attrs, kids))),
-  /* Never the browser's own submit, which reloads the page, OnSubmit or
-     not: a Button in a Form submits it when clicked. */
-  (
-    "Form",
-    Parent(
-      (attrs, kids) =>
-        Node.create(
-          "form",
-          ~attrs=attrs @ [Attr.on_submit(_ => Effect.Prevent_default)],
-          kids,
-        ),
-    ),
-  ),
-  ("Label", Parent((attrs, kids) => Node.label(~attrs, kids))),
-  ("Input", Leaf(attrs => Node.input(~attrs, ()))),
-  (
-    "TextArea",
-    /* The property, as for Value. */
-    Labeled(
-      (attrs, s) =>
-        Node.textarea(
-          ~attrs=attrs @ [Attr.string_property("value", s)],
-          [],
-        ),
-    ),
-  ),
-  ("Button", Parent((attrs, kids) => Node.button(~attrs, kids))),
-  ("Select", Choice),
-  ("Option", Labeled((attrs, s) => Node.option(~attrs, [Node.text(s)]))),
-  ("Anchor", Parent((attrs, kids) => Node.a(~attrs, kids))),
-  ("Img", Leaf(attrs => Node.create("img", ~attrs, []))),
-  ("Table", Parent((attrs, kids) => Node.table(~attrs, kids))),
-  ("Thead", Parent((attrs, kids) => Node.thead(~attrs, kids))),
-  ("Tbody", Parent((attrs, kids) => Node.tbody(~attrs, kids))),
-  ("Tr", Parent((attrs, kids) => Node.tr(~attrs, kids))),
-  ("Th", Parent((attrs, kids) => Node.th(~attrs, kids))),
-  ("Td", Parent((attrs, kids) => Node.td(~attrs, kids))),
-  ("Header", Parent((attrs, kids) => Node.create("header", ~attrs, kids))),
-  ("Footer", Parent((attrs, kids) => Node.create("footer", ~attrs, kids))),
-  ("Nav", Parent((attrs, kids) => Node.create("nav", ~attrs, kids))),
-  ("Main", Parent((attrs, kids) => Node.create("main", ~attrs, kids))),
-  (
-    "Section",
-    Parent((attrs, kids) => Node.create("section", ~attrs, kids)),
-  ),
-  (
-    "Article",
-    Parent((attrs, kids) => Node.create("article", ~attrs, kids)),
-  ),
-  ("Aside", Parent((attrs, kids) => Node.create("aside", ~attrs, kids))),
-  ("Br", Break),
-  ("Hr", Leaf(attrs => Node.create("hr", ~attrs, []))),
-  ("Node", Custom),
-];
-
+let elements = BuiltinsADT.HTML.elements;
 let element_names: list(string) = List.map(~f=fst, elements);
 
 /* The namespace an element is made in. */
 type namespace =
   | Html
-  | Svg;
+  | Svg
+  | MathML;
 
 /* The namespace of Node(tag, attrs, children), from the namespace its
    parent makes children in, as the browser's parser decides it: svg starts
@@ -552,20 +458,169 @@ type namespace =
 let namespace_of = (~parent: namespace, tag: string): namespace =>
   switch (parent) {
   | Svg => Svg
-  | Html => String.equal(tag, "svg") ? Svg : Html
+  | MathML => MathML
+  | Html =>
+    switch (tag) {
+    | "svg" => Svg
+    | "math" => MathML
+    | _ => Html
+    }
   };
 
-/* The namespace an element makes its children in: its own, except that
-   foreignObject holds HTML. (The parser makes HTML in SVG's desc and title
-   too, which draw nothing.) */
-let kids_namespace = (ns: namespace, tag: string): namespace =>
+/* Only HTML encodings make annotation-xml an HTML integration point. */
+let html_annotation = attrs => {
+  let encoding = d => {
+    let* arg =
+      switch (constructor_of(d)) {
+      | Some(("Create", arg)) => arg
+      /* Other constructors do not set the encoding attribute. */
+      | _ => None
+      };
+    let* (key, value) = pair(arg);
+    String.equal(key, "encoding") ? Some(value) : None;
+  };
+  Option.exists(items(attrs), ~f=xs =>
+    Option.exists(List.find_map(List.rev(xs), ~f=encoding), ~f=value =>
+      String.Caseless.equal(value, "text/html")
+      || String.Caseless.equal(value, "application/xhtml+xml")
+    )
+  );
+};
+
+let kids_namespace = (~attrs=?, ns: namespace, tag: string): namespace =>
   switch (ns) {
   | Svg when String.equal(tag, "foreignObject") => Html
+  | MathML
+      when
+        String.equal(tag, "annotation-xml")
+        && Option.exists(attrs, ~f=html_annotation) =>
+    Html
+  | MathML
+      when
+        List.mem(["mi", "mo", "mn", "ms", "mtext"], tag, ~equal=String.equal) =>
+    Html
+  | MathML
   | Svg
   | Html => ns
   };
 
-/* Where a node is not a value of type HTML: a marked hole, rather than
+/* A keyed move in virtual_dom removes the child, then reinserts the
+   same object. Removal can leave focus on the body. Give it back only
+   if the old field survived and nothing else took focus. */
+let patch_with_focus =
+    (patch, el: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)) => {
+  open Js_of_ocaml;
+  let active = () => Js.Opt.to_option(Dom_html.document##.activeElement);
+  let before = active();
+  let el = Node.Patch.apply_js_of_ocaml(patch, el);
+  Option.iter(
+    before,
+    ~f=field => {
+      let vacant =
+        switch (active()) {
+        | None => true
+        | Some(now) =>
+          phys_equal(
+            now,
+            (Dom_html.document##.body :> Js.t(Dom_html.element)),
+          )
+        };
+      if (vacant && Js.to_bool(el##contains((field :> Js.t(Dom.node))))) {
+        Js.Unsafe.coerce(field)##focus(
+          Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
+        );
+      };
+    },
+  );
+  el;
+};
+
+/* MathML needs createElementNS, and a keyed list needs to preserve
+   focus across the patch. In both cases virtual_dom still reconciles all
+   attributes, listeners and children. */
+let element = {
+  open Js_of_ocaml;
+  let id = Type_equal.Id.create(~name="HazelDOM", sexp_of_opaque);
+  let empty = (ns, tag) =>
+    switch (ns) {
+    | Html
+    | MathML => Node.create(tag, [])
+    | Svg => Node.create_svg(tag, [])
+    };
+  let destroy = ((ns, tag, node), el) =>
+    ignore(
+      Node.Patch.apply_js_of_ocaml(
+        Node.Patch.create(~previous=node, ~current=empty(ns, tag)),
+        el,
+      ),
+    );
+  (~keyed=false, ns, tag, attrs, children) => {
+    let node =
+      switch (ns) {
+      | Html => html_element(tag, attrs, children)
+      | Svg => Node.create_svg(tag, ~attrs, children)
+      | MathML => Node.create(tag, ~attrs, children)
+      };
+    if (!keyed && !Poly.equal(ns, MathML)) {
+      node;
+    } else {
+      let state = (ns, tag, node);
+      let init = () => {
+        let el =
+          switch (ns) {
+          | MathML =>
+            let el =
+              Dom_html.document##createElementNS(
+                Js.string("http://www.w3.org/1998/Math/MathML"),
+                Js.string(tag),
+              );
+            Node.Patch.apply_js_of_ocaml(
+              Node.Patch.create(~previous=empty(ns, tag), ~current=node),
+              el,
+            );
+          | Html
+          | Svg => Node.to_dom_js_of_ocaml(node)
+          };
+        (state, el);
+      };
+      Node.widget_js_of_ocaml(
+        ~id,
+        ~vdom_for_testing=lazy(node),
+        ~init,
+        ~update=
+          ((old_ns, old_tag, previous) as old, el) =>
+            if (Poly.equal(old_ns, ns) && String.equal(old_tag, tag)) {
+              let patch = Node.Patch.create(~previous, ~current=node);
+              let apply =
+                keyed ? patch_with_focus : Node.Patch.apply_js_of_ocaml;
+              (state, apply(patch, el));
+            } else {
+              destroy(old, el);
+              init();
+            },
+        ~destroy,
+        (),
+      );
+    };
+  };
+};
+
+/* Prefix keys, including "" and "__proto__", for virtual_dom's JS
+   object index. A thunk can carry a key for a text node or a widget
+   without introducing a wrapper element. */
+let with_key = (key, node: Node.t): Node.t => {
+  let key = ":" ++ key;
+  switch (node) {
+  | Element(el) => Element(Node.Element.with_key(el, key))
+  | Text(_)
+  | Widget(_)
+  | Lazy(_)
+  | None
+  | Fragment(_) => Node.lazy_(~key, lazy(node))
+  };
+};
+
+/* Where a node is not a value of type Html(m): a marked hole, rather than
    the term, which would swamp the widget. */
 let error_node = (~parent: namespace): Node.t =>
   switch (parent) {
@@ -573,20 +628,28 @@ let error_node = (~parent: namespace): Node.t =>
     Node.span(
       ~attrs=[
         Attr.classes(["hazel-dom-error"]),
-        Attr.title("Expected a value of type HTML"),
+        Attr.title("Expected a value of type Html(?)"),
       ],
       [Node.text("?")],
     )
+  | MathML =>
+    element(
+      MathML,
+      "mtext",
+      [Attr.class_("hazel-dom-error")],
+      [Node.text("?")],
+    )
   /* A span is inert inside an svg: there the mark is SVG text, its
-     title a child, as SVG has it. */
+     title a child, as SVG has it. Text sits above its y, which is 0 unless
+     given: a line down, the mark is inside the svg and not cut off. */
   | Svg =>
     Node.create_svg(
       "text",
-      ~attrs=[Attr.classes(["hazel-dom-error"])],
+      ~attrs=[Attr.classes(["hazel-dom-error"]), Attr.create("y", "1em")],
       [
         Node.create_svg(
           "title",
-          [Node.text("Expected a value of type HTML")],
+          [Node.text("Expected a value of type Html(?)")],
         ),
         Node.text("?"),
       ],
@@ -599,6 +662,7 @@ let error_node = (~parent: namespace): Node.t =>
 let is_value_attr = (d: DHExp.t): bool =>
   switch (constructor_of(d)) {
   | Some(("Value", _)) => true
+  /* Names are strings, an open set: any other, or none, is not Value. */
   | _ => false
   };
 
@@ -608,124 +672,250 @@ let value_in = (attrs: DHExp.t): option(string) => {
   List.find_map(items, ~f=d =>
     switch (constructor_of(d)) {
     | Some(("Value", Some(arg))) => str(arg)
+    /* As in is_value_attr; and a Value without its argument gives none. */
     | _ => None
     }
   );
 };
 
-/* ~parent is the namespace d's parent makes its children in. */
-let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => {
-  let attrs_of = d =>
+/* A file input's value is owned by the browser. Assigning any nonempty
+   string throws, even when the control is changing from another type. */
+let file_type = d =>
+  switch (constructor_of(d)) {
+  | Some(("Type", Some(arg))) =>
+    Option.exists(str(arg), ~f=String.Caseless.equal("file"))
+  | Some(("Create", Some(arg))) =>
+    Option.exists(pair(arg), ~f=((key, value)) =>
+      String.Caseless.equal(key, "type")
+      && String.Caseless.equal(value, "file")
+    )
+  /* Only attributes setting type can make an input a file picker. */
+  | _ => false
+  };
+
+/* A select's value names its first matching option in tree order. Each
+   select owns a fresh predicate, shared with the options in its groups. */
+let first_match = wanted => {
+  let found = ref(false);
+  value => {
+    let matches = ! found^ && String.equal(wanted, value);
+    if (matches) {
+      found := true;
+    };
+    matches;
+  };
+};
+
+/* An option without an explicit value uses its label with runs of
+   ASCII whitespace collapsed, including across adjacent text nodes. */
+let option_value = (attrs, text) => {
+  let explicit = () => {
+    let* attrs = items(attrs);
+    List.find_map(attrs, ~f=d =>
+      switch (constructor_of(d)) {
+      | Some(("Create", Some(arg))) =>
+        let* (name, value) = pair(arg);
+        String.Caseless.equal(name, "value") ? Some(value) : None;
+      | Some(("BoolAttr", Some(arg))) =>
+        let* (name, present) = named_flag(arg);
+        present && String.Caseless.equal(name, "value") ? Some(name) : None;
+      /* Other attribute constructors do not supply a custom value. */
+      | _ => None
+      }
+    );
+  };
+  switch (Option.first_some(value_in(attrs), explicit())) {
+  | Some(value) => value
+  | None =>
+    String.split_on_chars(text(), ~on=[' ', '\t', '\n', '\r', '\012'])
+    |> List.filter(~f=s => !String.is_empty(s))
+    |> String.concat(~sep=" ")
+  };
+};
+
+let option_attrs = (chosen, a, text, attrs) =>
+  switch (chosen) {
+  | None => attrs
+  | Some(pick) =>
+    attrs
+    @ [WebUtil.bool_property("selected", pick(option_value(a, text)))]
+  };
+
+/* While drawing a custom option, collect descendant text in rendering
+   order. A nested span can contribute to its label just like direct text. */
+let rec read_elem =
+        (
+          dom: t,
+          ~parent: namespace,
+          ~chosen: option(string => bool),
+          ~label: option(Stdlib.Buffer.t),
+          d: DHExp.t,
+        )
+        : option(Node.t) => {
+  let attrs_of = (~without_value=false, ~tag="", d) =>
     Option.map(
       items(d),
       ~f=items => {
         let (values, others) = List.partition_tf(items, ~f=is_value_attr);
-        List.map(others @ values, ~f=render_attr(dom));
+        List.map(
+          without_value
+          || String.Caseless.equal(tag, "input")
+          && List.exists(others, ~f=file_type)
+            ? others : others @ values,
+          ~f=render_attr(~tag, dom),
+        );
       },
     );
-  let kids_of = (~parent, d) =>
-    Option.map(items(d), ~f=List.map(~f=render_in(dom, ~parent)));
+  let kids_of = (~keyed=false, ~parent, ~chosen, ~label=label, d) => {
+    let render = render_in(dom, ~parent, ~chosen, ~label);
+    let+ kids = items(d);
+    if (!keyed) {
+      List.map(kids, ~f=render);
+    } else {
+      let seen = String.Hash_set.create();
+      List.map(kids, ~f=pair =>
+        switch (unbox(Tuple(2), pair)) {
+        | Some([k, child]) =>
+          switch (str(k)) {
+          | None => error_node(~parent)
+          /* Only the first sibling with a given key owns that key. */
+          | Some(key) when Hash_set.mem(seen, key) => render(child)
+          | Some(key) =>
+            Hash_set.add(seen, key);
+            with_key(key, render(child));
+          }
+        | _ => error_node(~parent)
+        }
+      );
+    };
+  };
   let* (name, arg) = constructor_of(d);
   let* kind = lookup(elements, name);
   switch (kind, arg) {
-  | (Text, Some(arg)) => Option.map(str(arg), ~f=s => Node.text(s))
+  | (Text, Some(arg)) =>
+    let+ text = str(arg);
+    Option.iter(label, ~f=buf => Stdlib.Buffer.add_string(buf, text));
+    Node.text(text);
   | (Break, None) => Some(Node.br())
-  | (Leaf(mk), Some(arg)) => Option.map(attrs_of(arg), ~f=mk)
-  | (Parent(mk), Some(arg)) =>
+  | (Leaf(tag), Some(arg)) =>
+    let+ attrs = attrs_of(~tag, arg);
+    Node.create(tag, ~attrs, []);
+  | (Parent(tag), Some(arg)) =>
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
     | [a, k] =>
-      /* A named element is an HTML one, so its children are HTML. */
-      let+ a = attrs_of(a)
-      and+ k = kids_of(~parent=Html, k);
-      mk(a, k);
+      let math = String.equal(tag, "math");
+      let+ a = attrs_of(~tag, a)
+      and+ k = kids_of(~parent=math ? MathML : Html, ~chosen, k);
+      element(math ? MathML : Html, tag, a, k);
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
-  /* virtual_dom sets a property before it adds the children, so a new
-     select has no options when its value is set, and shows the first.
-     Instead the option the Value names is selected, by the property. */
-  | (Choice, Some(arg)) =>
+  /* virtual_dom sets a property before it draws the children, so a select
+     whose own value is set has not yet the option it names, and shows
+     another or none. Instead each Option under it, also in an optgroup, is
+     told the Value and sets its own property. */
+  | (Select, Some(arg)) =>
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
     | [a, k] =>
-      let chosen = value_in(a);
-      let option = d =>
-        switch (chosen, constructor_of(d)) {
-        | (Some(v), Some(("Option", Some(o)))) =>
-          let drawn = {
-            let* parts = unbox(Tuple(2), o);
-            switch (parts) {
-            | [oa, label] =>
-              let+ attrs = attrs_of(oa)
-              and+ label = str(label);
-              /* An option without a Value has its text as its value. */
-              let value = Option.value(value_in(oa), ~default=label);
-              Node.option(
-                ~attrs=
-                  attrs
-                  @ [Attr.bool_property("selected", String.equal(value, v))],
-                [Node.text(label)],
-              );
-            /* Tuple(2) unboxes only to two parts. */
-            | _ => None
-            };
-          };
-          Option.value_or_thunk(drawn, ~default=() =>
-            render_in(dom, ~parent=Html, d)
-          );
-        | _ => render_in(dom, ~parent=Html, d)
-        };
-      let+ a = attrs_of(a)
-      and+ k = items(k);
-      Node.select(~attrs=a, List.map(k, ~f=option));
+      let chosen = Option.map(value_in(a), ~f=first_match);
+      let+ a = attrs_of(~without_value=Option.is_some(chosen), a)
+      and+ k = kids_of(~parent=Html, ~chosen, k);
+      Node.select(~attrs=a, k);
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
-  | (Labeled(mk), Some(arg)) =>
+  | (Option, Some(arg)) =>
+    let* parts = unbox(Tuple(2), arg);
+    switch (parts) {
+    | [a, s] =>
+      let+ attrs = attrs_of(a)
+      and+ s = str(s);
+      Node.option(
+        ~attrs=option_attrs(chosen, a, () => s, attrs),
+        [Node.text(s)],
+      );
+    /* Tuple(2) unboxes only to two parts. */
+    | _ => None
+    };
+  | (TextArea, Some(arg)) =>
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
     | [a, s] =>
       let+ a = attrs_of(a)
       and+ s = str(s);
-      mk(a, s);
+      Node.textarea(~attrs=a @ [Attr.string_property("value", s)], []);
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
-  | (Custom, Some(arg)) =>
+  | ((Custom | Keyed) as kind, Some(arg)) =>
+    let keyed = Poly.equal(kind, Keyed);
     let* parts = unbox(Tuple(3), arg);
     switch (parts) {
     | [tag, a, k] =>
       let* tag = str(tag);
       let* _ = valid_tag(tag) ? Some() : None;
-      /* MathML is a namespace of its own, which virtual_dom cannot make:
-         made as HTML, a formula loses its layout, so it is a marked hole. */
-      let* _ = String.equal(tag, "math") ? None : Some();
       let ns = namespace_of(~parent, tag);
-      let+ a = attrs_of(a)
-      and+ k = kids_of(~parent=kids_namespace(ns, tag), k);
-      switch (ns) {
-      | Html => Node.create(tag, ~attrs=a, k)
-      | Svg => Node.create_svg(tag, ~attrs=a, k)
+      let select =
+        Poly.equal(ns, Html) && String.Caseless.equal(tag, "select");
+      let chosen = select ? Option.map(value_in(a), ~f=first_match) : chosen;
+      let* attrs =
+        attrs_of(~without_value=select && Option.is_some(chosen), ~tag, a);
+      let kids =
+        kids_of(~keyed, ~parent=kids_namespace(~attrs=a, ns, tag), ~chosen);
+      switch (ns, chosen) {
+      | (Html, Some(_)) when String.Caseless.equal(tag, "option") =>
+        let text = Stdlib.Buffer.create(32);
+        let+ nodes = kids(~label=Some(text), k);
+        element(
+          ~keyed,
+          ns,
+          tag,
+          option_attrs(chosen, a, () => Stdlib.Buffer.contents(text), attrs),
+          nodes,
+        );
+      | (Html, _) =>
+        let+ nodes =
+          kids(
+            ~label=String.Caseless.equal(tag, "script") ? None : label,
+            k,
+          );
+        element(~keyed, ns, tag, attrs, nodes);
+      | (MathML | Svg, _) =>
+        let+ nodes = kids(k);
+        element(~keyed, ns, tag, attrs, nodes);
       };
     /* Tuple(3) unboxes only to three parts. */
     | _ => None
     };
-  | (Text | Leaf(_) | Parent(_) | Choice | Labeled(_) | Custom, None)
+  | (
+      Text | Leaf(_) | Parent(_) | Select | Option | TextArea | Custom | Keyed,
+      None,
+    )
   | (Break, Some(_)) => None
   };
 }
-and render_in = (dom: t, ~parent: namespace, d: DHExp.t): Node.t =>
-  switch (read_elem(dom, ~parent, d)) {
+and render_in =
+    (
+      dom: t,
+      ~parent: namespace,
+      ~chosen: option(string => bool),
+      ~label: option(Stdlib.Buffer.t),
+      d: DHExp.t,
+    )
+    : Node.t =>
+  switch (read_elem(dom, ~parent, ~chosen, ~label, d)) {
   | Some(node) => node
   | None => error_node(~parent)
   };
 
 /* What a livelit draws goes in an HTML element, its box. */
-let render = (dom: t, d: DHExp.t): Node.t => render_in(dom, ~parent=Html, d);
+let render = (dom: t, d: DHExp.t): Node.t =>
+  render_in(dom, ~parent=Html, ~chosen=None, ~label=None, d);
 
 let read = (dom: t, d: DHExp.t): option(Node.t) =>
-  read_elem(dom, ~parent=Html, d);
+  read_elem(dom, ~parent=Html, ~chosen=None, ~label=None, d);
 
 /* Whether a key event is aimed at a field whose text the user edits,
    which has shortcuts of its own, as its undo. :read-write is exactly
