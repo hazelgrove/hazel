@@ -1482,30 +1482,83 @@ let destruct_tests = [
       ],
     ~goal={|let x = 10 in ¦?|},
   ),
-  /* TOKEN/HUNGRY DELETE */
+  /* TOKEN/WORD DELETE (VS Code Option+Backspace rules, #3693) */
   test(
     ~name="Token delete removes entire token",
     ~acts=mk({|let foo¦ = 1 in foo|}) @ [Destruct(Local(Left, ByToken))],
     ~goal={|let ¦? = 1 in foo|} /* Hole appears for binding site */
   ),
   test(
-    ~name="Hungry delete removes spaces and linebreak",
+    ~name="Word delete after multiple spaces removes only those spaces",
     ~acts=mk({|let x = 1 in
-  ¦x|}) @ [Destruct(Local(Left, ByToken))],
-    ~goal={|let x = 1~ in¦x|} /* Grout appears for shape consistency */
-  ),
-  test(
-    ~name="Hungry delete stops after one linebreak",
-    ~acts=mk({|let x = 1 in
-
   ¦x|}) @ [Destruct(Local(Left, ByToken))],
     ~goal={|let x = 1 in
 ¦x|},
   ),
   test(
-    ~name="Token delete on single space",
+    ~name="Word delete at linebreak removes only that linebreak",
+    ~acts=mk({|let x = 1 in
+
+¦x|}) @ [Destruct(Local(Left, ByToken))],
+    ~goal={|let x = 1 in
+¦x|},
+  ),
+  test(
+    ~name="Word delete after single space removes space and preceding token",
     ~acts=mk({|let ¦x = 1 in x|}) @ [Destruct(Local(Left, ByToken))],
-    ~goal={|let¦x = 1 in x|},
+    ~goal={|¦x = 1 in x|},
+  ),
+  test(
+    ~name="Word delete after single space at line start removes only space",
+    ~acts=mk({|let x = 1 in
+ ¦x|}) @ [Destruct(Local(Left, ByToken))],
+    ~goal={|let x = 1 in
+¦x|},
+  ),
+  test(
+    ~name=
+      "Word move left and right inside string stops at words and inner quotes",
+    ~acts=
+      mk({|"one tw¦o"|})
+      @ [
+        Move(Local(Left, ByToken)),
+        Move(Local(Left, ByToken)),
+        Move(Local(Right, ByToken)),
+        Move(Local(Right, ByToken)),
+      ],
+    ~goal={|"one two¦"|},
+  ),
+  test(
+    ~name="Word move left inside comment stops at word before exiting",
+    ~acts=mk({|x #one tw¦o#|}) @ [Move(Local(Left, ByToken))],
+    ~goal={|x #one ¦two#|},
+  ),
+  test(
+    ~name="Ctrl+K deletes to end of line and joins at linebreak",
+    ~acts=
+      mk({|a¦bc +
+def|}) @ [Destruct(Line(Right)), Destruct(Line(Right))],
+    ~goal={|a¦def|},
+  ),
+  test(
+    ~name="Ctrl+T swaps adjacent letters in code and strings",
+    ~acts=mk({|a¦bc|}) @ [Transpose],
+    ~goal={|ba¦c|},
+  ),
+  test(
+    ~name="Ctrl+T at end of line swaps last two letters",
+    ~acts=mk({|ab¦|}) @ [Transpose],
+    ~goal={|ba¦|},
+  ),
+  test(
+    ~name="Ctrl+T inside string swaps letters and keeps quotes",
+    ~acts=mk({|"a¦bc"|}) @ [Transpose],
+    ~goal={|"ba¦c"|},
+  ),
+  test(
+    ~name="End includes trailing spaces",
+    ~acts=mk({|a¦bc  |}) @ [Move(Line(Right))],
+    ~goal={|abc  ¦|},
   ),
 ];
 

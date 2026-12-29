@@ -288,6 +288,8 @@ let block = s => {
       Edit(Destruct(Local(Left, ByToken))),
       Edit(Destruct(Local(Right, ByToken))),
       Edit(Destruct(Line(Left))),
+      Edit(Destruct(Line(Right))),
+      Edit(Transpose),
       Edit(Cut),
     ]);
   let wrap = oneof_list(["(", "[", "{", "\"", "#"]);
