@@ -1485,6 +1485,10 @@ let tests = (
       ~require_complete=true,
       "let t = 2 in theorem t = t + t == 4 in t",
     ),
+    /* What names no theorem stops the program, with an error. */
+    holds_of(~speed=`Quick, "theorem 3 = true in 1 + 1"),
+    holds_of(~speed=`Quick, "theorem (a, b) = true in 1 + 1"),
+    holds_of(~speed=`Quick, "(fun x -> theorem (t) = x in 1)(true)"),
     holds_of(
       ~speed=`Quick,
       ~require_complete=true,
@@ -1708,6 +1712,7 @@ let tests = (
       List.iter(
         [
           "theorem ? = true in 1",
+          "theorem (?) = true in 1",
           "let f : poly ? -> Int = typfun (a, b) -> 1 in f@<Int>",
           "module M : { ?; let x : Int } = { let x = 1 } in M",
           "of_alfa_exp ? + 1 end",
