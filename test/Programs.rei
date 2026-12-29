@@ -22,7 +22,8 @@ open Language;
    - ^slider, ^emotion and ^js with literal models, and variables of the same
      names with shadowing,
    - tests, with a hint or without, that run once or several times: in a
-     function, or for each entry of a list,
+     function, or for each entry of a list. A test inside an expression
+     can repeat the statement of a theorem using a name they share,
    - functions from Void, the most of them a `case` without rules,
    - what leaves out a part (`if`, `case`, `&&`, `||`), with definitions in it,
    - functions and modules that leave their quantifiers out, those of
