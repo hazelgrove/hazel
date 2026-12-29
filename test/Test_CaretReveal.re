@@ -62,6 +62,7 @@ let page: Js.Unsafe.any =
       Object.defineProperty(box, "scrollLeft", {get:()=>left, set:x=>left=Math.max(0,x)});
       box.sampleX=800;
       sample.getBoundingClientRect = () => ({left:box.sampleX-left,right:box.sampleX-left+30});
+      box.focused=false;
       const probe = {focus(){box.focused = true}};
       const query = s => {
         if (s.includes("indicated-sample"))
@@ -520,6 +521,20 @@ let tests = (
     ),
     test_case("a glide belongs to one cell", `Quick, switch_glide),
     test_case("glide to the revealed position", `Quick, glide),
+    test_case(
+      "a previous editor's missing textarea cannot focus a probe", `Quick, () =>
+      on_page((_, box, _) => {
+        Haz3lcore.FocusEffect.schedule_textarea(Haz3lcore.Id.mk(), 0);
+        render("new editor");
+        FakePage.layout();
+        check(
+          bool,
+          "no probe focused",
+          false,
+          Js.to_bool(Js.Unsafe.get(box, "focused")),
+        );
+      })
+    ),
   ]
   @ law,
 );
