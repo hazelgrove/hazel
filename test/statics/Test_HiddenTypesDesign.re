@@ -91,6 +91,135 @@ let programs: list((string, list(row))) = [
     ],
   ),
   (
+    "checking nested implementations",
+    [
+      row(
+        "a hidden family still guides implicit quantification",
+        {|type S = { type F(a); let mk : a -> F(a) } in
+module A : { module I : S } = { module I = { type F(a) = a; let mk(x) = x } } in A.I.mk@<Int>(5)|},
+        Gives({
+          ty: "A.I.F(Int)",
+          value: "5",
+        }),
+      ),
+      row(
+        "labels inside a module with a hidden type",
+        {|type S = { type T; let p : (a = Int, b = Bool) } in
+module A : { module I : S } = { module I = { type T = Int; let p = (1, true) } } in A.I.p.a|},
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
+      ),
+      row(
+        "a polymorphic function at the implementation of a family",
+        {|module O : { module Inner : { type T(a); let mk : a -> T(a) } } =
+  { module Inner = { type T(a) = [a]; let mk = fun x -> [x] } } in
+O.Inner.mk@<Int>(1)|},
+        Gives({
+          ty: "O.Inner.T(Int)",
+          value: "[1]",
+        }),
+      ),
+      row(
+        "a constructor known only from the inner signature",
+        {|module O : { module Inner : { type T; let c : + A + B } } =
+  { module Inner = { type T = Int; let c = A } } in
+O.Inner.c|},
+        Gives({
+          ty: "A + B",
+          value: "A",
+        }),
+      ),
+      row(
+        "a later function uses the supplied module",
+        {|type C = { type T; let v : T } in
+module A : C = { type T = Int; let v = 1 } in
+module O : { module Inner : C; let mk : a -> Inner.T -> (a, Inner.T) } =
+  { module Inner = A; let mk = fun x -> fun t -> (x, t) } in
+O.mk@<String>("hi")(O.Inner.v)|},
+        Gives({
+          ty: "(String, O.Inner.T)",
+          value: "(\"hi\", 1)",
+        }),
+      ),
+      row(
+        "an ascribed sibling supplies its own name",
+        {|type C = { type T; let v : T } in
+module A : C = { type T = Int; let v = 1 } in
+module O : { module Inner : C; let mk : a -> Inner.T -> (a, Inner.T) } =
+  { module Inner : C = A; let mk = fun x -> fun t -> (x, t) } in
+O.mk@<String>("hi")(O.Inner.v)|},
+        Gives({
+          ty: "(String, O.Inner.T)",
+          value: "(\"hi\", 1)",
+        }),
+      ),
+      row(
+        "a constructor payload depends on a sibling",
+        {|module O : { module Inner : { type T; let v : T }; let c : + A(Inner.T) + B } = { module Inner = { type T = Int; let v = 1 }; let c = A(Inner.v) } in O.c|},
+        Gives({
+          ty: "A(O.Inner.T) + B",
+          value: "A(1)",
+        }),
+      ),
+      row(
+        "the private definition stays inside",
+        {|module R:{module Z:{type T;let x:T};let g:Z.T} = {module Z={type T=Int;let x=0};let g=Z.x+1} in R.g+1|},
+        Errors(["R.g: Expecting type Int but got inconsistent type R.Z.T"]),
+      ),
+      row(
+        "an incompatible sibling is marked where written",
+        {|type S = { type T; let x : T } in module O:{module I:S; let x:I.T}={module I={type T=Int; let x=1}; let x=false} in O.x|},
+        Errors(["false: Expecting type I.T but got inconsistent type Bool"]),
+      ),
+      row(
+        "the guidance reaches a grandchild",
+        {|type S = { type F(a); let mk : a -> F(a) } in
+module A : { module J : { module I : S } } ={module J={module I= { type F(a) = a; let mk(x) = x } } } in A.J.I.mk@<Int>(5)|},
+        Gives({
+          ty: "A.J.I.F(Int)",
+          value: "5",
+        }),
+      ),
+      row(
+        "the sibling's own written signature makes a new owner",
+        {|type C = { type T; let v : T } in
+module A : C = { type T = Int; let v = 1 } in
+module O : { module Inner : C; let mk : a -> Inner.T -> (a, Inner.T) } =
+  { module Inner : C = A; let mk = fun x -> fun t -> (x, A.v) } in
+O.mk@<String>("hi")(O.Inner.v)|},
+        Errors(["A.v: Expecting type Inner.T but got inconsistent type A.T"]),
+      ),
+      row(
+        "both branches are guided without sealing them",
+        {|type S = { type F(a); let mk : a -> F(a) } in
+module A : { module I : S } = { module I = if true then { type F(a) = a; let mk(x) = x } else { type F(a)=a;let mk(x)=x } } in A.I.mk@<Int>(5)|},
+        Gives({
+          ty: "A.I.F(Int)",
+          value: "5",
+        }),
+      ),
+      row(
+        "a labeled pattern guides the right literal after reordering",
+        {|type S = { type F(a); let mk : a -> F(a) } in
+module A : { let i:S;let n:Int } = { let (a=i,b=n) = (b=1,a={ type F(a) = a; let mk(x) = x }) } in A.i.mk@<Int>(5)|},
+        Gives({
+          ty: "A.i.F(Int)",
+          value: "5",
+        }),
+      ),
+      row(
+        "the outer sibling can guide a nested declaration",
+        {|module O:{module I:{type T;let v:T};module J:{type U;let mk:a -> (a,I.T)}}={module I={type T=Int;let v=0};module J={type U=Bool;let mk(x)=(x,I.v)}} in O.J.mk@<String>("w")|},
+        Gives({
+          ty: "(String, O.I.T)",
+          value: "(\"w\", 0)",
+        }),
+      ),
+    ],
+  ),
+  (
     "the module's own functions",
     [
       row(
