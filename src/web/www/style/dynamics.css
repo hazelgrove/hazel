@@ -259,7 +259,7 @@ svg.shard.incremental-active .incremental-sweep {
   flex-shrink: 0;
   font-family: var(--ui-font);
   font-size: 1.35rem;
-  background-color: var(--ci-dynamics-bkg);
+  background-color: var(--surface-highlight);
   color: var(--ci-status-text);
   border-left: 0.6px solid var(--border-default);
   cursor: pointer;

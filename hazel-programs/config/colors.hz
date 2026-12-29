@@ -177,9 +177,7 @@ let sort_plate(c) =
     inspector = (
       `badge` = role.`inspector-badge`,
       `text` = role.`inspector-text`,
-      `separator` = role.`frame-border`,
-      # behind the program's dynamics glyph, across from the badge #
-      `dynamics` = p.`attention-2`
+      `separator` = role.`frame-border`
     ),
     # probes: live values pinned to the program #
     probe = (
