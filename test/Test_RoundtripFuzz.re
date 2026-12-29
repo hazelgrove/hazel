@@ -1240,7 +1240,8 @@ let rec has_spaced_entry = (seg: Segment.t): bool => {
     | [_, ...rest] => has_spaced_argument(rest)
     | [] => false
     };
-  (List.exists(seg, ~f=is_sum_plus) && has_spaced_argument(seg))
+  List.exists(seg, ~f=is_sum_plus)
+  && has_spaced_argument(seg)
   || List.exists(seg, ~f=(p: Piece.t) =>
        switch (p) {
        | Tile(t) => List.exists(t.children, ~f=has_spaced_entry)

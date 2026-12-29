@@ -2460,11 +2460,7 @@ and parenthesize_mpat =
           ),
         xs,
       )
-      |> paren_juxtaposed(
-           ~parenthesization,
-           ~sort=Sort.MPat,
-           mp.annotation,
-         ),
+      |> paren_juxtaposed(~parenthesization, ~sort=Sort.MPat, mp.annotation),
     )
     |> rewrap
   | Asc(inner, t) =>

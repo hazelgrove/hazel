@@ -1053,9 +1053,10 @@ module Law = {
           },
       ~excused_typ=
         t =>
-          !ReadBack.is_in_place(
-            Language.Exp.fresh(Asc(Language.Exp.fresh(Tuple([])), t)),
-          ),
+          !
+            ReadBack.is_in_place(
+              Language.Exp.fresh(Asc(Language.Exp.fresh(Tuple([])), t)),
+            ),
       ~excused_tpat=
         tp =>
           switch (tp.term) {
@@ -1179,7 +1180,8 @@ module Law = {
           let kept =
             or_excused(
               reads_back,
-              e => known_open(e) && same_outside_known_open(e, read_back(e)),
+              e =>
+                known_open(e) && same_outside_known_open(e, read_back(e)),
               excused,
             );
           let has_call = !same_reading(e, side_by_side(e));
@@ -1350,22 +1352,25 @@ let known_open_tests =
   )
   @ [
     test_case(
-      "known open still catches a change outside the excused part", `Quick, () => {
-      let ok = Law.program("let x = 1 + 2 in (1 : (Int, let y = 1 in 1))");
-      let bad = Law.program("let x = 1 * 2 in (1 : (Int, let y = 1 in 1))");
-      check(
-        bool,
-        "unchanged sibling passes",
-        true,
-        Law.same_outside_known_open(ok, Law.read_back(ok)),
-      );
-      check(
-        bool,
-        "changed sibling outside excused type is caught",
-        false,
-        Law.same_outside_known_open(ok, Law.read_back(bad)),
-      );
-    }),
+      "known open still catches a change outside the excused part",
+      `Quick,
+      () => {
+        let ok = Law.program("let x = 1 + 2 in (1 : (Int, let y = 1 in 1))");
+        let bad = Law.program("let x = 1 * 2 in (1 : (Int, let y = 1 in 1))");
+        check(
+          bool,
+          "unchanged sibling passes",
+          true,
+          Law.same_outside_known_open(ok, Law.read_back(ok)),
+        );
+        check(
+          bool,
+          "changed sibling outside excused type is caught",
+          false,
+          Law.same_outside_known_open(ok, Law.read_back(bad)),
+        );
+      },
+    ),
   ];
 
 /* The faults that the laws above found, and the reports before them: each

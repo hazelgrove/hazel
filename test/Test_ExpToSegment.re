@@ -768,7 +768,9 @@ let tests = (
               Language.Mod.fresh(
                 MultiHole([
                   Exp(Exp.if_(Exp.bool(true), Exp.int(1), Exp.int(2))),
-                  Mod(Language.Mod.fresh(ModLet(Pat.var("x"), Exp.int(3)))),
+                  Mod(
+                    Language.Mod.fresh(ModLet(Pat.var("x"), Exp.int(3))),
+                  ),
                 ]),
               ),
             ]),
@@ -818,10 +820,7 @@ let tests = (
         check_reads_back(
           "MPat.Asc ~in_module",
           Option.value_exn(
-            Parser.to_term(
-              "{ module M : (a === b) : Int = 1 }",
-              ~root=Exp,
-            ),
+            Parser.to_term("{ module M : (a === b) : Int = 1 }", ~root=Exp),
           )
           |> strip_grouping_parens,
         );

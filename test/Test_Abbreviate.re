@@ -1187,28 +1187,37 @@ let wider_tests = [
     )
   ),
   test_case(
-    "a cut tuple spends unused room like a cut list", `Quick, () => {
-    let list_shown =
-      abbreviate_and_render(~available=30, "(a=[1, 2, 3, 4, 5, 6, 7, 8], b=1)");
-    let tuple_shown =
-      abbreviate_and_render(~available=30, "(a=(1, 2, 3, 4, 5, 6, 7, 8), b=1)");
-    check(
-      int,
-      "same width as cut list: " ++ tuple_shown ++ " vs " ++ list_shown,
-      display_width(list_shown),
-      display_width(tuple_shown),
-    );
-    check(
-      string,
-      "tuple fills 29 of 30 columns",
-      "(a=(1, 2, 3, 4, 5, …+3), b=1)",
-      tuple_shown,
-    );
-    check_monotonicity(
-      "cut tuple retry",
-      "(a=(1, 2, 3, 4, 5, 6, 7, 8), b=1)",
-    );
-  }),
+    "a cut tuple spends unused room like a cut list",
+    `Quick,
+    () => {
+      let list_shown =
+        abbreviate_and_render(
+          ~available=30,
+          "(a=[1, 2, 3, 4, 5, 6, 7, 8], b=1)",
+        );
+      let tuple_shown =
+        abbreviate_and_render(
+          ~available=30,
+          "(a=(1, 2, 3, 4, 5, 6, 7, 8), b=1)",
+        );
+      check(
+        int,
+        "same width as cut list: " ++ tuple_shown ++ " vs " ++ list_shown,
+        display_width(list_shown),
+        display_width(tuple_shown),
+      );
+      check(
+        string,
+        "tuple fills 29 of 30 columns",
+        "(a=(1, 2, 3, 4, 5, …+3), b=1)",
+        tuple_shown,
+      );
+      check_monotonicity(
+        "cut tuple retry",
+        "(a=(1, 2, 3, 4, 5, 6, 7, 8), b=1)",
+      );
+    },
+  ),
   test_case("each type parameter left out has a mark", `Quick, () =>
     check(
       string,

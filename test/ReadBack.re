@@ -305,7 +305,10 @@ let characters = (text: string): string => {
       let open_q = find_quote(i);
       let acc =
         open_q > i
-          ? [strip_outside(String.sub(text, ~pos=i, ~len=open_q - i)), ...acc]
+          ? [
+            strip_outside(String.sub(text, ~pos=i, ~len=open_q - i)),
+            ...acc,
+          ]
           : acc;
       if (open_q >= n) {
         String.concat(List.rev(acc));
@@ -314,9 +317,7 @@ let characters = (text: string): string => {
         if (close_q >= n) {
           String.concat(
             List.rev([
-              strip_outside(
-                String.sub(text, ~pos=open_q, ~len=n - open_q),
-              ),
+              strip_outside(String.sub(text, ~pos=open_q, ~len=n - open_q)),
               ...acc,
             ]),
           );
@@ -496,10 +497,7 @@ let same_outside_excused =
   };
   let is_sentinel = (s: Sexp.t) =>
     switch (s) {
-    | List([
-        List([Atom("term"), List([Atom("Invalid"), Atom(tok)])]),
-        _,
-      ])
+    | List([List([Atom("term"), List([Atom("Invalid"), Atom(tok)])]), _])
         when String.equal(tok, sentinel) =>
       true
     | List([
@@ -638,7 +636,8 @@ let check_prints = (~typed: option(string)=?, p: prints): bool => {
     is_incomplete(term)
     || promised(
          "the print reads as the same term",
-         argument ? same_outside_argument_holes(term, p.reread) : same_term(p),
+         argument
+           ? same_outside_argument_holes(term, p.reread) : same_term(p),
        )
     && promised("the print prints as itself", argument || same_print(p))
     && promised("the second print holds still", holds_still(p))

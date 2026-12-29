@@ -138,39 +138,41 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
     switch (incomplete) {
     | [] => []
     | _ =>
-      List.map(incomplete, ~f=((id, mask: IdTagged.IdTag.incomplete_mask)) => {
-        let id' = Option.value(Id.Map.find(latest^, id), ~default=id);
-        let mask' =
-          switch (mask.prefixes) {
-          | [] => mask
-          | prefixes => {
-              ...mask,
-              prefixes:
-                List.map(prefixes, ~f=(p: IdTagged.IdTag.shard_prefix) =>
-                  {
-                    ...p,
-                    token_id: distinct(p.token_id),
-                    debris: Option.map(p.debris, ~f=distinct),
-                  }
-                ),
-            }
-          };
-        (id', mask');
-      })
-    };
-  let made_distinct: 'a. IdTagged.t('a) => IdTagged.t('a) =
-    node => {
-      let ids = List.map(~f=distinct, node.annotation.ids);
-      let incomplete = remap_incomplete(node.annotation.incomplete);
-      {
-        ...node,
-        annotation: {
-          ...node.annotation,
-          ids,
-          incomplete,
+      List.map(
+        incomplete,
+        ~f=((id, mask: IdTagged.IdTag.incomplete_mask)) => {
+          let id' = Option.value(Id.Map.find(latest^, id), ~default=id);
+          let mask' =
+            switch (mask.prefixes) {
+            | [] => mask
+            | prefixes => {
+                ...mask,
+                prefixes:
+                  List.map(prefixes, ~f=(p: IdTagged.IdTag.shard_prefix) =>
+                    {
+                      ...p,
+                      token_id: distinct(p.token_id),
+                      debris: Option.map(p.debris, ~f=distinct),
+                    }
+                  ),
+              }
+            };
+          (id', mask');
         },
-      };
+      )
     };
+  let made_distinct: 'a. IdTagged.t('a) => IdTagged.t('a) = node => {
+    let ids = List.map(~f=distinct, node.annotation.ids);
+    let incomplete = remap_incomplete(node.annotation.incomplete);
+    {
+      ...node,
+      annotation: {
+        ...node.annotation,
+        ids,
+        incomplete,
+      },
+    };
+  };
   let f
       :
           'a.
@@ -3336,8 +3338,7 @@ let written_apart_by =
   let without_list_types =
       (
         f_exp:
-          (TermBase.Exp.t => TermBase.Exp.t, TermBase.Exp.t) =>
-          TermBase.Exp.t,
+          (TermBase.Exp.t => TermBase.Exp.t, TermBase.Exp.t) => TermBase.Exp.t,
         continue: TermBase.Exp.t => TermBase.Exp.t,
         exp: TermBase.Exp.t,
       )

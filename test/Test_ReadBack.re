@@ -1680,7 +1680,8 @@ let item_gaps = {
 };
 
 let tests = [
-  ("ReadBack: item gaps",
+  (
+    "ReadBack: item gaps",
     QuickAndSlow.law(
       ~quick=5,
       ~count=30,
@@ -1723,9 +1724,12 @@ let tests = [
         "same_outside_argument_holes still catches changes outside the excused hole",
         `Quick,
         () => {
-          let ok_a = Option.value_exn(Typed.read("let x = 1 + 2 in w (1, 2)"));
-          let ok_b = Option.value_exn(Typed.read("let x = 1 + 2 in w(1, 2)"));
-          let bad_b = Option.value_exn(Typed.read("let x = 1 * 2 in w(1, 2)"));
+          let ok_a =
+            Option.value_exn(Typed.read("let x = 1 + 2 in w (1, 2)"));
+          let ok_b =
+            Option.value_exn(Typed.read("let x = 1 + 2 in w(1, 2)"));
+          let bad_b =
+            Option.value_exn(Typed.read("let x = 1 * 2 in w(1, 2)"));
           /* Build an explicit MultiHole [w, (1, 2)] as evaluation produces. */
           let with_hole =
             Exp.map_term(
@@ -1753,9 +1757,7 @@ let tests = [
         },
       ),
       test_case(
-        "reported programs hold still from the second print on",
-        `Quick,
-        () =>
+        "reported programs hold still from the second print on", `Quick, () =>
         List.iter(
           [
             "1 : poly a -> 1 : 2() 3",
