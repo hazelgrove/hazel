@@ -1279,6 +1279,35 @@ let comment_input = (~line_only, rest) => {
   Lexing.from_function(refill);
 };
 
+/* Manual probes have no tile of their own. If one is covered by
+   the new comment, print the affected pieces with the same trigger
+   syntax as copy and share. The wrapper itself adds no delimiter. */
+let with_probes = (z: t, rest, n, parts) =>
+  if (List.is_empty(z.refractors.manuals)) {
+    (z, parts);
+  } else {
+    let covered = List.take(rest, n);
+    let among = ((id, _)) =>
+      List.exists(covered, ~f=p => Id.equal(id, Piece.id(p)));
+    let (printed, remaining) =
+      List.partition_tf(z.refractors.manuals, ~f=among);
+    if (List.is_empty(printed)) {
+      (z, parts);
+    } else {
+      let text =
+        Printer.of_segment(
+          ~holes="",
+          ~concave_holes="",
+          ~refractors=printed,
+          Segment.reassemble(covered),
+        );
+      (
+        Zipper.update_manuals(_ => remaining, z),
+        Language.QuotedText.split(text),
+      );
+    };
+  };
+
 let recut_comments = (~root, ~d, ~work, code, apart, z: t) => {
   let rec find = (start, rest: Segment.t) =>
     switch (rest) {
@@ -1321,6 +1350,7 @@ let recut_comments = (~root, ~d, ~work, code, apart, z: t) => {
       if (n <= 1) {
         z;
       } else {
+        let (z, parts) = with_probes(z, rest, n, parts);
         let words = Form.exposed_tokens(parts);
         let caret = place_of(~index=Relatives.tokens_before(z.relatives), z);
         let caret = recut_caret(caret, start, start + n, rest, words);
@@ -1453,7 +1483,7 @@ let join_loose = (~root, ~deep, z: t): t => {
 /* A piece of a program, or a token of one that was opened */
 type item =
   | Whole(Piece.t)
-  | Token(Token.t);
+  | Token(Id.t, Token.t);
 
 /* What two programs have between the tokens and gaps that both begin with and those
    that both end with, and the last item before that and the first after. What they
@@ -1462,7 +1492,7 @@ let differences = (a: Segment.t, b: Segment.t) => {
   let opened = (d: Direction.t, t: Tile.t): list(item) => {
     let items =
       Aba.mk(t.shards, List.map(t.children, ~f=List.map(~f=p => Whole(p))))
-      |> Aba.join(i => [Token(Tile.token(t, i))], Fn.id)
+      |> Aba.join(i => [Token(t.id, Tile.token(t, i))], Fn.id)
       |> List.concat;
     Direction.equal(d, Left) ? items : List.rev(items);
   };
@@ -1477,7 +1507,7 @@ let differences = (a: Segment.t, b: Segment.t) => {
     | ([Whole(Secondary(s)) as item, ...a], [Whole(Secondary(s')), ...b])
         when s.content == s'.content =>
       skip_common(~last=Some(item), d, a, b)
-    | ([Token(t) as item, ...a], [Token(t'), ...b])
+    | ([Token(_, t) as item, ...a], [Token(_, t'), ...b])
         when String.equal(t, t') =>
       skip_common(~last=Some(item), d, a, b)
     | ([Whole(Tile(t)), ...a], [Whole(Tile(t')), ...b]) =>
@@ -1501,7 +1531,7 @@ let comment_edit = ((before, (old, now), after)) => {
   let unfinished =
     fun
     | Whole(p) => Piece.is_unclosed_comment(p)
-    | Token(_) => false;
+    | Token(_, _) => false;
   let closed =
     fun
     | Whole(Secondary({ content: Comment(_), _ })) => true
@@ -1511,10 +1541,10 @@ let comment_edit = ((before, (old, now), after)) => {
         Grout(_) |
         Projector(_),
       )
-    | Token(_) => false;
+    | Token(_, _) => false;
   let quote =
     fun
-    | Token(t) => Token.is_quote_delim(t)
+    | Token(_, t) => Token.is_quote_delim(t)
     | Whole(p) => Option.exists(Piece.token_of(p), ~f=Token.is_quote_delim);
   switch (old, now) {
   | ([a], [b])
@@ -1566,7 +1596,7 @@ let edit_of = (changes): edit => {
     fun
     | None
     | Some(Whole(Secondary(_))) => true
-    | Some(Whole(Tile(_) | Grout(_) | Projector(_)) | Token(_)) => false;
+    | Some(Whole(Tile(_) | Grout(_) | Projector(_)) | Token(_, _)) => false;
   let same_word = (a, b) => {
     let (short, long) =
       String.length(a) < String.length(b) ? (a, b) : (b, a);
@@ -1595,7 +1625,7 @@ let edit_of = (changes): edit => {
     && List.equal(Mold.equal, Form.base_molds([a]), Form.base_molds([b]));
   };
   switch (changes) {
-  | (before, ([Token(a)], [Token(b)]), after)
+  | (before, ([Token(_, a)], [Token(_, b)]), after)
       when separate(before) && separate(after) && same_word(a, b) =>
     Of_no_form
   | (_, (a, b), _)
@@ -1604,13 +1634,76 @@ let edit_of = (changes): edit => {
           a @ b,
           ~f=
             fun
-            | Token(t) => standalone(t)
+            | Token(_, t) => standalone(t)
             | Whole(Secondary(_) | Grout(_) | Projector(_)) => true
             | Whole(Tile(t)) => standalone(Tile.token(t, Tile.l_shard(t))),
         ) =>
     Of_no_delimiter
   | (_, ([] | [_], [] | [_]), _) => Of_one_token
   | _ => Of_several
+  };
+};
+
+/* A trigger released from a comment can be anywhere in the new
+   code, not just immediately before the caret. Wait for its argument
+   to assemble, then do exactly what typing its final parenthesis
+   would have done. Only newly exposed names are eligible. */
+let expand_released = ((_, (old, now), _), z: t) => {
+  let comment =
+    fun
+    | Whole(Secondary(s)) => Secondary.is_comment(s)
+    | Whole(Grout(_) | Tile(_) | Projector(_))
+    | Token(_, _) => false;
+  let add = (ids, id, word) =>
+    Option.is_some(Token.of_projector_invoke(word)) ? [id, ...ids] : ids;
+  let rec collect = (ids, p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      let ids = add(ids, t.id, Tile.token(t, Tile.l_shard(t)));
+      List.fold(t.children, ~init=ids, ~f=(ids, child) =>
+        List.fold(child, ~init=ids, ~f=collect)
+      );
+    | Secondary(_)
+    | Grout(_)
+    | Projector(_) => ids
+    };
+  let ids =
+    List.exists(old, ~f=comment)
+      ? List.fold(now, ~init=[], ~f=(ids, item) =>
+          switch (item) {
+          | Token(id, word) => add(ids, id, word)
+          | Whole(p) => collect(ids, p)
+          }
+        )
+      : [];
+  if (List.is_empty(ids)) {
+    z;
+  } else {
+    let pins = ref(z.refractors);
+    let rec expand = (rev, seg: Segment.t) =>
+      switch (seg) {
+      | [Tile(t) as name, arg, ...tail]
+          when List.mem(ids, t.id, ~equal=Id.equal) =>
+        let pair = Zipper.unzip([name, arg]);
+        switch (
+          Triggers.expand_projector({
+            ...pair,
+            refractors: pins^,
+          })
+        ) {
+        | None => expand([name, ...rev], [arg, ...tail])
+        | Some(pair) =>
+          pins := pair.refractors;
+          expand(List.rev_append(Zipper.zip(pair), rev), tail);
+        };
+      | [p, ...tail] => expand([p, ...rev], tail)
+      | [] => List.rev(rev)
+      };
+    let z = Zipper.MapSegment.go(expand([]), z);
+    {
+      ...z,
+      refractors: pins^,
+    };
   };
 };
 
@@ -1626,22 +1719,18 @@ let go = (~was: Segment.t, ~join: bool, ~root, ~d: Direction.t=Right, z: t): t =
   let changes = differences(was, code);
   let edit = edit_of(changes);
   let apart = lazy(taken_apart(code));
-  let (edit, code, apart, z) =
+  let (edit, changes, code, apart, z) =
     switch (edit == Of_no_form ? None : comment_edit(changes)) {
-    | None => (edit, code, apart, z)
+    | None => (edit, changes, code, apart, z)
     | Some(work) =>
       let read =
         recut_comments(~root, ~d, ~work, code, Lazy.force(apart), z);
       if (phys_equal(read, z)) {
-        (edit, code, apart, z);
+        (edit, changes, code, apart, z);
       } else {
         let code = Zipper.zip(read);
-        (
-          edit_of(differences(was, code)),
-          code,
-          lazy(taken_apart(code)),
-          read,
-        );
+        let changes = differences(was, code);
+        (edit_of(changes), changes, code, lazy(taken_apart(code)), read);
       };
     };
   let repair = (needs_repair, ()) => {
@@ -1659,19 +1748,21 @@ let go = (~was: Segment.t, ~join: bool, ~root, ~d: Direction.t=Right, z: t): t =
         Option.value_or_thunk(Lazy.force(original), ~default=repair);
       join ? join_loose(~root, ~deep, repaired) : repaired;
     };
-  switch (edit) {
-  | Of_no_form => z
-  | Of_no_delimiter => read_or_repair(() => z)
-  | Of_one_token =>
-    read_or_repair(
-      repair(() =>
-        siblings_have_orphaned_trailing_shard(z.relatives.siblings)
-      ),
-    )
-  /* These can leave unfinished forms anywhere. */
-  | Of_several =>
-    read_or_repair(
-      repair(() => has_incomplete_multi_deep(Relatives.zip(z.relatives))),
-    )
-  };
+  let z =
+    switch (edit) {
+    | Of_no_form => z
+    | Of_no_delimiter => read_or_repair(() => z)
+    | Of_one_token =>
+      read_or_repair(
+        repair(() =>
+          siblings_have_orphaned_trailing_shard(z.relatives.siblings)
+        ),
+      )
+    /* These can leave unfinished forms anywhere. */
+    | Of_several =>
+      read_or_repair(
+        repair(() => has_incomplete_multi_deep(Relatives.zip(z.relatives))),
+      )
+    };
+  edit == Of_no_form ? z : expand_released(changes, z);
 };

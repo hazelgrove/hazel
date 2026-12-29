@@ -523,6 +523,9 @@ let will_merge = (z: t): option((Token.t, Token.t)) =>
   | (Some(l), Some(r))
       when
         Form.is_potential_token(Token.append(l, r))
+        /* The whole comment is read together in Reassociate. Taking
+           one adjacent tile here would drop its probe first. */
+        && !Token.is_comment(l)
         && z.caret == Outer
         && !symbolic_edge(Left, l, z)
         && !symbolic_edge(Right, r, z)

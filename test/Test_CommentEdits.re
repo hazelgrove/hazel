@@ -207,6 +207,27 @@ let cost = rows => {
   check(int, "the bytes of the two parts", String.length("#memo1 +"), bytes);
 };
 
+let across = trigger => {
+  let text = "# a #" ++ trigger ++ "#";
+  let z =
+    perform(parse(text), [Move(Start), Move(Local(Right, ByToken))]);
+  let cut = perform(z, [back]);
+  check(
+    string,
+    "the written invocation",
+    "# a " ++ trigger ++ "#",
+    source(cut),
+  );
+  let restored = perform(cut, [Insert("#")]);
+  same(text, restored);
+  check(
+    int,
+    "one attachment per original probe",
+    List.length(z.refractors.manuals),
+    List.length(restored.refractors.manuals),
+  );
+};
+
 let open_keys = () => {
   List.iter(
     ["#", "#a", "1 + #a"],
@@ -432,6 +453,30 @@ let tests = (
     run("typing a comment keeps later probes and folds", outside),
     run("comment work in 100 lines", () => cost(100)),
     run("comment work in 1000 lines", () => cost(1000)),
+    run("expose a fold again", () =>
+      List.iter(
+        [
+          "^^fold(1)",
+          "^^fold(1 + 2)",
+          "1 + ^^fold(2)",
+          "(^^fold(1))",
+          "^^fold(1) + ^^fold(2)",
+        ],
+        ~f=across,
+      )
+    ),
+    run("expose a probe again", () =>
+      List.iter(
+        [
+          "^^probe(1)",
+          "^^probe(1 + 2)",
+          "1 + ^^probe(2)",
+          "(^^probe(1))",
+          "^^probe(1) + ^^fold(2)",
+        ],
+        ~f=across,
+      )
+    ),
     run("ordinary keys and closing a comment at End", open_keys),
     run("toggle an open line twice", open_toggle),
   ]
