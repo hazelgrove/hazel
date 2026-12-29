@@ -1030,6 +1030,22 @@ let middle_key_test = () => {
   let unfinished =
     List.fold(typed("("), ~init=beside(Left, "zz", finished), ~f=perform);
   let delete: Haz3lcore.Action.t = Destruct(Local(Right, ByChar));
+  /* Opening the rest of the module may touch every following let.
+     It should never count the tokens up to each of those lets again. */
+  let (number, code) =
+    EditorWork.drawing_program(~brackets=true, "module", 100);
+  let in_module = perform(Haz3lcore.Zipper.init(), Paste(code));
+  let before = beside(Right, number, in_module);
+  let after = perform(before, Move(Local(Right, ByChar)));
+  let remove = (key, z, action) =>
+    within_budget(
+      key ++ " over a closing bracket before 47 more members",
+      ~what=Searched,
+      ~budget=14000,
+      counted_in(Haz3lcore.Segment.pieces_searched, z, [action]),
+    );
+  remove("Delete", before, delete);
+  remove("Backspace", after, Destruct(Local(Left, ByChar)));
   /* Three runs per line: f(1, and (2 and 3)). An edit that completes
      a form visits each of them once, including unchanged ones. */
   within_budget(

@@ -1978,22 +1978,31 @@ let reopen_forms =
   };
   let has_opener = (waiting, t: Tile.t) =>
     List.exists(Lazy.force(waiting), ~f=((id, _)) => Id.equal(id, t.id));
-  /* `seen` is what `acc` is made of. */
+  /* The first reopened token is at or beyond `from`. Everything
+     after it is too, even if one tile becomes several loose shards.
+     The full pass counts the original prefix at each candidate. */
+  let reached = acc =>
+    if (TypingWork.incremental() && Option.is_some(first^)) {
+      true;
+    } else {
+      let offset = count_tokens(acc);
+      pieces_searched := pieces_searched^ + offset;
+      if (offset < Lazy.force(from)) {
+        false;
+      } else {
+        if (Option.is_none(first^)) {
+          first := Some(offset + 1);
+        };
+        true;
+      };
+    };
   let rec go =
-          (
-            ~is_open,
-            seen: t,
-            waiting,
-            place: Form.Expansion.place,
-            acc: t,
-            seg: t,
-          )
-          : t =>
+          (~is_open, waiting, place: Form.Expansion.place, acc: t, seg: t): t =>
     switch (seg) {
     | [] => List.rev(acc)
     | [p, ..._] when !is_open && stops(p) => List.rev_append(acc, seg)
     | [(Grout(_) | Secondary(_) | Projector(_)) as p, ...tl] =>
-      go(~is_open, [p, ...seen], waiting, place, [p, ...acc], tl)
+      go(~is_open, waiting, place, [p, ...acc], tl)
     | [Tile(t) as p, ...tl] =>
       incr(pieces_searched);
       let place =
@@ -2015,34 +2024,28 @@ let reopen_forms =
           }
           : place_inside(~in_case=place.in_case, t, Tile.r_shard(t));
       let stays =
-        (
-          Tile.has_end(Left, t)
-            ? !is_waited_for(waiting, t)
-              && (
-                opens_as_typed(place, t)
-                || keep_forms(t)
-                && Tile.is_multidelimiter(t)
-                && !opens_one(place, t)
-                /* In a signature a declaration opens on its own.
-                   The equals sign of the former definition is still
-                   written and must be read in its pattern. */
-                && !(
-                     Sort.equal(place.local, Sig)
-                     && Form.is_compound([Tile.token(t, 0)], Sig)
-                   )
-              )
-            : !opens_one(place, t) || has_opener(waiting, t)
-        )
-        || count_tokens(seen) < Lazy.force(from);
-      if (stays) {
+        Tile.has_end(Left, t)
+          ? !is_waited_for(waiting, t)
+            && (
+              opens_as_typed(place, t)
+              || keep_forms(t)
+              && Tile.is_multidelimiter(t)
+              && !opens_one(place, t)
+              /* In a signature a declaration opens on its own.
+                 The equals sign of the former definition is still
+                 written and must be read in its pattern. */
+              && !(
+                   Sort.equal(place.local, Sig)
+                   && Form.is_compound([Tile.token(t, 0)], Sig)
+                 )
+            )
+          : !opens_one(place, t) || has_opener(waiting, t);
+      if (stays || !reached(acc)) {
         let waiting =
           Tile.is_complete(t)
             ? waiting : (lazy(waiting_after(t, Lazy.force(waiting))));
-        go(~is_open, [p, ...seen], waiting, place_after, [p, ...acc], tl);
+        go(~is_open, waiting, place_after, [p, ...acc], tl);
       } else {
-        if (Option.is_none(first^)) {
-          first := Some(count_tokens(seen) + 1);
-        };
         let (sort, label, d) =
           Form.Expansion.typed(place, Tile.token(t, Tile.l_shard(t)));
         let (form, sort) = Form.classify_label(sort, label);
@@ -2079,7 +2082,6 @@ let reopen_forms =
           );
         go(
           ~is_open=true,
-          [p, ...seen],
           waiting,
           place_after,
           List.rev_append([Piece.Tile(opener), ...List.concat(rest)], acc),
@@ -2087,7 +2089,7 @@ let reopen_forms =
         );
       };
     };
-  let seg = go(~is_open=false, [], waiting, place, [], seg);
+  let seg = go(~is_open=false, waiting, place, [], seg);
   Option.map(first^, ~f=n => (n, seg));
 };
 
