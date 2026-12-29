@@ -241,13 +241,82 @@ let can_be_label = (t: Tile.t): bool =>
 let tiles_remolded = ref(0);
 let pieces_searched = ref(0);
 
+/* A missing semicolon can sit on either side of the line break, with
+   spaces and comments between them. Look only at this gap's secondary. */
+let is_item_gap = (pieces: array(Piece.t), gap) => {
+  let rec scan = (i, step) =>
+    i >= 0
+    && i < Array.length(pieces)
+    && Piece.is_secondary(pieces[i])
+    && (Piece.is_linebreak(pieces[i]) || scan(i + step, step));
+  switch (pieces[gap]) {
+  | Grout({ shape: Concave, _ }) => scan(gap - 1, -1) || scan(gap + 1, 1)
+  | _ => false
+  };
+};
+
+/* The same test while reading from left to right, just before
+   the first token on the next line. */
+let after_item_gap = (place: Form.Expansion.place, before: t) => {
+  let rec scan = (gap, line, ps: t) =>
+    switch (ps) {
+    | [Secondary(_) as p, ...ps] =>
+      scan(gap, line || Piece.is_linebreak(p), ps)
+    | [Grout({ shape: Concave, _ }), ...ps] when !gap =>
+      scan(true, line, ps)
+    | _ => gap && line
+    };
+  (Sort.equal(place.parent, Mod) || Sort.equal(place.parent, Sig))
+  && scan(false, false, before);
+};
+
+/* At module or signature sort, give each run of items between
+   implicit semicolons the same start as after a written semicolon.
+   Keep all the original pieces, including the gaps themselves. */
+let map_item_lines = (seg: t, ~f) =>
+  if (List.exists(seg, ~f=Piece.is_grout)
+      && List.exists(seg, ~f=Piece.is_linebreak)) {
+    let pieces = Array.of_list(seg);
+    /* Past an opener with no partner the rest belongs to its child.
+       A gap in the child cannot separate items of the parent. */
+    let open_at =
+      List.findi(seg, ~f=(_, p) =>
+        switch (p) {
+        | Tile(t) => !Tile.has_end(Right, t)
+        | _ => false
+        }
+      )
+      |> Option.value_map(~default=Array.length(pieces), ~f=fst);
+    let split = (i, p) =>
+      i < open_at && is_item_gap(pieces, i)
+        ? Either.Second(p) : Either.First(p);
+    let (lines, gaps) = Util.Aba.split(Fn.id, List.mapi(seg, ~f=split));
+    let (head, tail) = Util.ListUtil.split_first(lines);
+    let rest =
+      List.map2_exn(gaps, tail, ~f=(gap, line) => [gap, ...f(true, line)]);
+    f(false, head) @ List.concat(rest);
+  } else {
+    f(false, seg);
+  };
+
 /* The [remold_*] functions go over a segment with [acc], what is already
    remolded, last piece first. Each recursion along the segment is a tail call:
    a segment can have tens of thousands of pieces, and a browser's stack does
    not take that many frames. A [_uni] function stops at the first tile that
    another sort's run has, and also returns the shape there and the rest. */
 let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t): t =>
-  List.rev(remold_onto([], shape, seg, s))
+  if (Sort.equal(s, Mod) || Sort.equal(s, Sig)) {
+    /* The sort restarts, but there is still an operand on the
+       left. If the next token can continue it, as in 1 followed
+       by (2), that reading removes the gap when regrouted. */
+    map_item_lines(seg, ~f=(after_gap, line) =>
+      List.rev(
+        remold_onto([], after_gap ? Nib.Shape.Convex : shape, line, s),
+      )
+    );
+  } else {
+    List.rev(remold_onto([], shape, seg, s));
+  }
 and remold_onto = (acc: t, shape, seg: t, s: Sort.t): t =>
   switch (s) {
   | Drv(_) => remold_template(s, acc, shape, seg)
@@ -1255,20 +1324,6 @@ let remold_after = (pre: t, seg: t, s: Sort.t): t => {
   List.drop(remolded, List.length(from));
 };
 
-/* A missing semicolon can sit on either side of the line break, with
-   spaces and comments between them. Look only at this gap's secondary. */
-let is_item_gap = (pieces: array(Piece.t), gap) => {
-  let rec scan = (i, step) =>
-    i >= 0
-    && i < Array.length(pieces)
-    && Piece.is_secondary(pieces[i])
-    && (Piece.is_linebreak(pieces[i]) || scan(i + step, step));
-  switch (pieces[gap]) {
-  | Grout({ shape: Concave, _ }) => scan(gap - 1, -1) || scan(gap + 1, 1)
-  | _ => false
-  };
-};
-
 /* Note: This was previously memoized via Core.Memo.general(~cache_size_bound=10000, ...).
    The ~sort parameter (added for Mod/Sig grout precedence) broke the single-arg cache.
    Memoization is likely not a net win here anyway: the cache key is a full segment list
@@ -1889,6 +1944,13 @@ let reopen_forms =
       go(~is_open, [p, ...seen], waiting, place, [p, ...acc], tl)
     | [Tile(t) as p, ...tl] =>
       incr(pieces_searched);
+      let place =
+        after_item_gap(place, acc)
+          ? {
+            ...place,
+            local: place.parent,
+          }
+          : place;
       let is_open = is_open || !Tile.has_end(Right, t);
       /* The rest is inside an open form even before its last delimiter
          arrives. A stray operator can change the local sort without
@@ -2257,17 +2319,24 @@ let settle_reading =
         };
       let n_same = same_end(0, List.rev(seg), List.rev(before));
       let (changed, same) = List.split_n(seg, List.length(seg) - n_same);
-      let seg = label @ List.map(changed, ~f=inside) @ same;
-      let seg =
-        List.map2_exn(seg, remold_after(pre, seg, s), ~f=(p, q) =>
-          switch (p, q) {
-          | (Tile(t), Tile(u))
-              when Poly.equal(t.form, u.form) && Sort.equal(t.sort, u.sort) => q
-          /* Its children can have other sorts now. */
-          | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) =>
-            inside(q)
-          }
+      /* An enclosing delimiter can change what its children open.
+         Settle the children at the sort of the remolded parent, so
+         that a temporary sort cannot take their delimiters first. */
+      let prefix = label @ changed;
+      let (prefix, tail) =
+        List.split_n(
+          remold_after(pre, prefix @ same, s),
+          List.length(prefix),
         );
+      let seg =
+        List.map(prefix, ~f=inside)
+        @ List.map2_exn(same, tail, ~f=(p, q) =>
+            switch (p, q) {
+            | (Tile(t), Tile(u))
+                when Poly.equal(t.form, u.form) && Sort.equal(t.sort, u.sort) => q
+            | _ => inside(q)
+            }
+          );
       /* Completion can move signature items into a module body. A
          single-token `let` or `module` then opens a definition, even
          if another item already has a supplied delimiter. */
