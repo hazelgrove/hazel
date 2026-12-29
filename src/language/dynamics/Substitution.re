@@ -98,16 +98,6 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
   protect(prepare(env, free), paths);
 }
 
-/* As [in_exp], on the items of a module: the items after a binding that
-   its value is substituted into. */
-and in_mod_items =
-    (env: Environment.t(Exp.t), items: list(Mod.t)): list(Mod.t) => {
-  /* Already evaluated bindings here. Only a pending item's own
-     binder may need a fresh name. */
-  let (free, avoid, _) = names(Module(items) |> Exp.fresh);
-  go_mod_items(avoid, prepare(env, free), items);
-}
-
 /* `env` ready for `go` on an expression whose free names are `free`: each
  * value it puts in the expression is normalised once, here, so `go`
  * inserts it as it is, and each name v free in such a value is listed as
@@ -520,7 +510,33 @@ let rec with_items_in_front = (items: list(Mod.t), rest: Exp.t): Exp.t =>
   /* The environment is that of the later items of a module that is stuck, and has
      names that [items] may mention otherwise: they ran before it. */
   | Closure(env, d) => with_items_in_front(items, in_exp(env, d))
-  /* Transition.re gives it a module, or one in a closure, and the rules of those
-     two make nothing else of them. */
+  /* A path renaming in the closure can put a protecting name around
+     the whole remainder. Keep it outside the module without binding
+     any name that was free in an earlier item. */
+  | ModuleExp({ term: Var(x), _ } as mp, def, body) =>
+    let free = Exp.free_vars(Module(items) |> Exp.fresh);
+    let (mp, body) =
+      if (List.mem(free, x, ~equal=String.equal)) {
+        let (_, avoid, _) = names(body);
+        let (env, renamed) =
+          bind_name(~renames=_ => true, free @ avoid, Environment.empty, x);
+        (
+          {
+            ...mp,
+            term: (Var(renamed): MPat.term),
+          },
+          in_exp(env, body),
+        );
+      } else {
+        (mp, body);
+      };
+    {
+      ...rest,
+      term: ModuleExp(mp, def, with_items_in_front(items, body)),
+    };
+  /* Transition.re always supplies a module, possibly under these bindings. */
   | _ => failwith("Substitution.with_items_in_front: not a module")
   };
+
+let in_mod_items = (~prefix=[], env, items) =>
+  with_items_in_front(prefix, in_exp(env, Module(items) |> Exp.fresh));

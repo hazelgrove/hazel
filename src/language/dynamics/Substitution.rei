@@ -1,7 +1,8 @@
 let in_exp: (Environment.t(Exp.t), TermBase.Exp.t) => TermBase.Exp.t;
-/* As [in_exp], on the items of a module: the items after a binding that
-   its value is substituted into. */
-let in_mod_items: (Environment.t(Exp.t), list(Mod.t)) => list(Mod.t);
+/* A name protecting a path from a signature member must bind outside
+   the whole module. The already evaluated prefix is outside [env]. */
+let in_mod_items:
+  (~prefix: list(Mod.t)=?, Environment.t(Exp.t), list(Mod.t)) => Exp.t;
 
 /* The derivation terms that this one quotes by name (`$x`), put in place of
    the names. A name that the environment does not have stays. */

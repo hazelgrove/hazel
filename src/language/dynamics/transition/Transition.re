@@ -1755,7 +1755,15 @@ module Transition = (EV: EV_MODE) => {
          before anything that has run are passed at its first step. */
       let close = (env, items) =>
         List.exists(items, ~f=holds_expression)
-          ? Substitution.in_mod_items(env, items) : items;
+          ? List.map(items, ~f=item =>
+              holds_expression(item)
+                ? TermBase.Mod.map_term(
+                    ~f_exp=(_, e) => Substitution.in_exp(env, e),
+                    item,
+                  )
+                : item
+            )
+          : items;
       let close_leading = prefix =>
         List.exists(prefix, ~f=Mod.has_run) ? prefix : close(env, prefix);
       switch (Mod.split_pending(items)) {
@@ -1858,10 +1866,7 @@ module Transition = (EV: EV_MODE) => {
               | `Substitution =>
                 Step({
                   expr:
-                    Module(
-                      prefix' @ Substitution.in_mod_items(env'', suffix),
-                    )
-                    |> DHExp.fresh,
+                    Substitution.in_mod_items(~prefix=prefix', env'', suffix),
                   side_effects,
                   kind,
                   is_value: false,

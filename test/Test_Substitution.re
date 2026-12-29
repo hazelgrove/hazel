@@ -92,6 +92,52 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "a free path in the rest of a module stays outside its signature",
+      `Quick,
+      () => {
+        let parse = Test_Evaluator_Prelude.parse_exp;
+        let env = Environment.of_bindings([("m", parse("n"))]);
+        let before = value => [
+          Language.Mod.fresh(ModVal("a", parse(value))),
+        ];
+        let check_free = (expected, taken) =>
+          check(
+            list(string),
+            Test_Menhir.print_exp(taken),
+            expected,
+            Language.Exp.free_vars(taken),
+          );
+        List.iter(
+          [
+            "{let v:{module n:{type T=Int};let x:m.T}=?}",
+            "{type S={module f:{} -> {type T=Int};module n:{};let x:f(m).T}}",
+            "{module v:{module n:{};let x:m.T}=?}",
+          ],
+          ~f=source => {
+            let d = parse(source);
+            let items =
+              switch (d.term) {
+              | Module(items) => items
+              | _ => fail(source)
+              };
+            let stuck = Language.Exp.fresh(Closure(env, d));
+            let joined =
+              Substitution.with_items_in_front(before("1"), stuck);
+            check_free(["n"], joined);
+            check_free(
+              ["m'", "n"],
+              Substitution.with_items_in_front(before("m'"), stuck),
+            );
+            check_free(["n"], Substitution.in_mod_items(env, items));
+            check_free(
+              ["m'", "n"],
+              Substitution.in_mod_items(~prefix=before("m'"), env, items),
+            );
+          },
+        );
+      },
+    ),
     named_case(
       "the new name is outside the signature, the call to its sibling stays inside",
       [("m", "n")],
