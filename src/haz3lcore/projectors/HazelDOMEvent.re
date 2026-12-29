@@ -5,14 +5,31 @@ open IdTagged.FreshGrammar;
 /* A DomEvent can be any event, including one made by a page. Missing
    fields (and getters that throw) give the empty string, false, 0 or [].
    Never pass references to the page into a Hazel value. */
-let get = (obj, key) =>
-  try(Js.Unsafe.get(obj, Js.string(key))) {
-  | _ => Js.Unsafe.get(Js.Unsafe.global, "undefined")
+let get = (obj, key) => {
+  let absent = Js.Unsafe.get(Js.Unsafe.global, "undefined");
+  let v = Js.Unsafe.inject(obj);
+  if (phys_equal(v, Js.Unsafe.inject(Js.null))
+      || phys_equal(v, Js.Unsafe.inject(absent))) {
+    absent;
+  } else {
+    try(Js.Unsafe.get(obj, Js.string(key))) {
+    | _ => absent
+    };
   };
+};
 let kind = v => Js.to_string(Js.typeof(Js.Unsafe.inject(v)));
+let call = (obj, key, args) =>
+  if (String.equal(kind(get(obj, key)), "function")) {
+    try(Some(Js.Unsafe.meth_call(obj, key, args))) {
+    | _ => None
+    };
+  } else {
+    None;
+  };
+let finite = n => Float.is_finite(n) ? n : 0.;
 let num = (obj, key): float => {
   let n = get(obj, key);
-  String.equal(kind(n), "number") && Float.is_finite(n) ? n : 0.;
+  String.equal(kind(n), "number") ? finite(n) : 0.;
 };
 let int = (obj, key) => Exp.int(int_of_float(num(obj, key)));
 let float = (obj, key) => Exp.float(num(obj, key));
@@ -45,16 +62,16 @@ let mouse = evt =>
    jump when the pointer crosses a child. */
 let position = evt => {
   let target = get(evt, "currentTarget");
+  let rect =
+    String.equal(kind(get(evt, "clientX")), "number")
+      ? call(target, "getBoundingClientRect", [||]) : None;
   let (x, y) =
-    if (String.equal(kind(get(target, "getBoundingClientRect")), "function")
-        && String.equal(kind(get(evt, "clientX")), "number")) {
-      let rect = Js.Unsafe.meth_call(target, "getBoundingClientRect", [||]);
-      (
+    switch (rect) {
+    | Some(rect) => (
         num(evt, "clientX") -. num(rect, "left"),
         num(evt, "clientY") -. num(rect, "top"),
-      );
-    } else {
-      (num(evt, "offsetX"), num(evt, "offsetY"));
+      )
+    | None => (num(evt, "offsetX"), num(evt, "offsetY"))
     };
   let px = f => Exp.int(int_of_float(Float.round(f)));
   Exp.tuple([px(x), px(y)]);
@@ -62,42 +79,39 @@ let position = evt => {
 
 let touches = (evt, name) => {
   let points = get(evt, name);
-  let count = max(0, int_of_float(num(points, "length")));
-  field(
-    name,
-    Exp.list_lit(
-      ~ty=Typ.unknown(Internal),
-      List.init(
-        count,
-        ~f=i => {
-          let p = get(points, Int.to_string(i));
+  /* A custom event may have an unrelated field called touches.
+     A TouchList is dense, so stop at a missing point. */
+  let count = int_of_float(num(points, "length"));
+  let rec read = (i, acc) =>
+    if (i >= count) {
+      List.rev(acc);
+    } else {
+      let p = get(points, Int.to_string(i));
+      if (String.equal(kind(p), "object") && Js.Opt.test(p)) {
+        let point =
           Exp.tuple_entries([
             field("id", int(p, "identifier")),
             ...coords(p),
           ]);
-        },
-      ),
-    ),
-  );
+        read(i + 1, [point, ...acc]);
+      } else {
+        List.rev(acc);
+      };
+    };
+  field(name, Exp.list_lit(~ty=Typ.unknown(Internal), read(0, [])));
 };
 
 /* Clipboard and drag data are available only while the event runs.
    In particular dragover may expose the types but withhold the text. */
-let text = (evt, name) =>
-  Exp.string(
-    try({
-      let data = get(evt, name);
-      let s =
-        Js.Unsafe.meth_call(
-          data,
-          "getData",
-          [|Js.Unsafe.inject(Js.string("text/plain"))|],
-        );
-      String.equal(kind(s), "string") ? Js.to_string(s) : "";
-    }) {
-    | _ => ""
-    },
-  );
+let text = (evt, name) => {
+  let args = [|Js.Unsafe.inject(Js.string("text/plain"))|];
+  switch (call(get(evt, name), "getData", args)) {
+  | Some(s) when String.equal(kind(s), "string") =>
+    Exp.string(Js.to_string(s))
+  | Some(_)
+  | None => Exp.string("")
+  };
+};
 
 let payload = (what: BuiltinsADT.Event.payload, evt): DHExp.t =>
   switch (what) {
@@ -176,9 +190,15 @@ let simple_fields = evt => {
          let name = Js.to_string(k);
          let v = get(evt, name);
          switch (kind(v)) {
-         | "boolean" => Some((name, `Bool(bool(evt, name))))
-         | "number" => Some((name, `Float(num(evt, name))))
-         | "string" => Some((name, `String(str(evt, name))))
+         | "boolean" =>
+           Some((name, `Bool(Js.to_bool(Js.Unsafe.coerce(v)))))
+         | "number" =>
+           Some((
+             name,
+             `Float(finite(Js.float_of_number(Js.Unsafe.coerce(v)))),
+           ))
+         | "string" =>
+           Some((name, `String(Js.to_string(Js.Unsafe.coerce(v)))))
          | _ => None
          };
        });

@@ -639,11 +639,16 @@ let with_page = f => {
       (function(namespaceURI, tagName) {
         return {
           namespaceURI, tagName, childNodes: [], listeners: new Map(),
-          addEventListener(k, f) { this.listeners.set(k, f); },
-          removeEventListener(k, f) { if (this.listeners.get(k) === f) this.listeners.delete(k); },
+          addEventListener(k, f) {
+            if (!this.listeners.has(k)) this.listeners.set(k, new Set());
+            this.listeners.get(k).add(f);
+          },
+          removeEventListener(k, f) {
+            if (this.listeners.has(k)) this.listeners.get(k).delete(f);
+          },
           dispatchEvent(e) {
             if (this["on" + e.type]) this["on" + e.type](e);
-            if (this.listeners.has(e.type)) this.listeners.get(e.type)(e);
+            for (const f of this.listeners.get(e.type) || []) f(e);
           },
           focus() { document.activeElement = this; },
           contains(n) {
@@ -1841,29 +1846,6 @@ let keep_keys_tests = {
   ];
 };
 
-let tests = (
-  "HazelDOM",
-  allowed_tests
-  @ typing_tests
-  @ eval_tests
-  @ render_tests
-  @ namespace_tests
-  @ drawn_namespace_tests
-  @ math_tests
-  @ dispatch_tests
-  @ makes_msg_tests
-  @ boundary_tests
-  @ event_tests
-  @ offset_tests
-  @ redraw_tests
-  @ prevent_tests
-  @ livelit_tests
-  @ strip_tests
-  @ keep_keys_tests
-  @ named_laws
-  @ payload_tests,
-);
-
 /* A value of type ty, drawn by following the type, so that a constructor
    added to Html or Attr is drawn here too. fuel bounds how deep lists nest,
    and only a list leads from Html back to Html; shortest is the least length
@@ -2224,8 +2206,6 @@ let type_laws =
       well_typed("Attr"),
     );
 
-let tests = (fst(tests), snd(tests) @ type_laws @ attribute_laws);
-
 /* Observe equality of views at the page. Functions are compared by
    sending the event to both and observing every message and effect. */
 let mapping_laws = {
@@ -2348,7 +2328,6 @@ let map_examples = {
     ),
   ];
 };
-let tests = (fst(tests), snd(tests) @ map_examples @ mapping_laws);
 
 /* Keep references to the actual page objects. The new order, DOM
    identities, out-of-band edits and focus must all agree. */
@@ -2466,4 +2445,116 @@ let keyed_laws = {
     ),
   ];
 };
-let tests = (fst(tests), snd(tests) @ keyed_laws);
+
+let other_event_tests = [
+  test_case(
+    "a custom event can have unrelated and inaccessible fields",
+    `Quick,
+    () => {
+      let unavailable =
+        Js.Unsafe.pure_js_expr(
+          {|({ get value() { throw new Error(); }, getBoundingClientRect() { throw new Error(); }, getData() { throw new Error(); } })|},
+        );
+      let html =
+        view_with(
+          {|On("ping", fun e -> (e.position, e.value, e.touch.touches, e.paste, e.wheel.deltaY))|},
+        );
+      let (sent, _, _) =
+        dispatch(
+          html,
+          "ping",
+          [
+            ("target", unavailable),
+            ("currentTarget", unavailable),
+            ("clientX", Js.Unsafe.inject(2.)),
+            ("clipboardData", unavailable),
+            ("touches", Js.Unsafe.pure_js_expr("({length: 50})")),
+            ("deltaY", Js.Unsafe.inject(Float.nan)),
+          ],
+        );
+      check(
+        list(Test_Evaluator_Prelude.dhexp_typ),
+        "defaults",
+        [
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            {|((0, 0), "", [], "", 0.)|},
+          ),
+        ],
+        sent,
+      );
+    },
+  ),
+  test_case(
+    "a patched listener sends only its current messages and detaches",
+    `Quick,
+    () =>
+    with_page(() => {
+      module Node = Virtual_dom.Vdom.Node;
+      let sent = ref([]);
+      let dom: HazelDOM.t = {
+        inject: msg => {
+          sent := [msg, ...sent^];
+          Virtual_dom.Vdom.Effect.Ignore;
+        },
+      };
+      let view = attrs => HazelDOM.render(dom, view_with(attrs));
+      let a = view({|On("ping", fun e -> 1)|});
+      let b = view({|On("ping", fun e -> 2), On("ping", fun e -> 3)|});
+      let c = view("");
+      let fire = el => {
+        let _: unit =
+          Js.Unsafe.meth_call(
+            el,
+            "dispatchEvent",
+            [|Js.Unsafe.pure_js_expr("({type:'ping'})")|],
+          );
+        ();
+      };
+      let patch = (previous, current, el) =>
+        Node.Patch.apply_js_of_ocaml(
+          Node.Patch.create(~previous, ~current),
+          el,
+        );
+      let el = Node.to_dom_js_of_ocaml(a);
+      fire(el);
+      let el = patch(a, b, el);
+      fire(el);
+      fire(patch(b, c, el));
+      check(
+        list(Test_Evaluator_Prelude.dhexp_typ),
+        "messages",
+        List.map([1, 2, 3], ~f=n => IdTagged.FreshGrammar.Exp.int(n)),
+        List.rev(sent^),
+      );
+    })
+  ),
+];
+
+let tests = (
+  "HazelDOM",
+  allowed_tests
+  @ typing_tests
+  @ eval_tests
+  @ render_tests
+  @ namespace_tests
+  @ drawn_namespace_tests
+  @ math_tests
+  @ dispatch_tests
+  @ makes_msg_tests
+  @ boundary_tests
+  @ event_tests
+  @ offset_tests
+  @ redraw_tests
+  @ prevent_tests
+  @ livelit_tests
+  @ strip_tests
+  @ keep_keys_tests
+  @ named_laws
+  @ payload_tests
+  @ type_laws
+  @ attribute_laws
+  @ map_examples
+  @ mapping_laws
+  @ keyed_laws
+  @ other_event_tests,
+);
