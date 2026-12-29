@@ -4256,22 +4256,63 @@ let pad_ids_tests = (
       },
     ),
     Alcotest.test_case(
-      "ids differ between derivation terms printed apart", `Quick, () =>
-      List.iter(
-        ["x.fst", "L(x)", "roll(x)", "(x, y)"],
-        ~f=text => {
-          let ids = () =>
-            Option.value_exn(Parser.to_term(text, ~root=Drv(Exp)))
-            |> exp_to_segment
-            |> tile_ids;
-          let ids = ids() @ ids();
-          Alcotest.(check(bool))(
-            text,
-            false,
-            List.contains_dup(ids, ~compare=String.compare),
+      "ids of derivation terms are theirs alone, and the same at each print",
+      `Quick,
+      () => {
+        let rec ids = seg =>
+          List.concat_map(
+            seg,
+            ~f=
+              fun
+              | Piece.Tile(t) => [
+                  t.id,
+                  ...List.concat_map(t.children, ~f=ids),
+                ]
+              | Grout({ id, _ })
+              | Projector({ id, _ }) => [id]
+              | Secondary(_) => [],
           );
-        },
-      )
+        /* Each form that prints as several tiles, on its own */
+        List.iter(
+          [
+            "x.fst",
+            "x.snd",
+            "L(x)",
+            "R(x)",
+            "roll(x)",
+            "unroll(x)",
+            "fun a -> (x, y)",
+            "fun a -> [x, y, z]",
+            "let (a, b) = x in a",
+            "case x | L(a) => a | R(b) => b end",
+            /* holes with several parts, of each sort */
+            "x y z",
+            "fun a b c -> a",
+            "fun a : T U V -> a",
+            "fun a : rec s t -> T -> a",
+          ],
+          ~f=text => {
+            let parse = () =>
+              Option.value_exn(Parser.to_term(text, ~root=Drv(Exp)));
+            let printed = term => ids(exp_to_segment(term));
+            let term = parse();
+            Alcotest.(check(bool))(
+              text ++ ", parsed twice",
+              false,
+              List.contains_dup(
+                printed(term) @ printed(parse()),
+                ~compare=Id.compare,
+              ),
+            );
+            /* The printer gives a repeated id's second tile a new one. */
+            Alcotest.(check(list(string)))(
+              text ++ ", printed twice",
+              List.map(printed(term), ~f=Id.to_string),
+              List.map(printed(term), ~f=Id.to_string),
+            );
+          },
+        );
+      },
     ),
   ],
 );
