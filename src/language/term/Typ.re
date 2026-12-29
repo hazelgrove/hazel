@@ -4224,6 +4224,18 @@ let max_family_unfoldings = 64;
 let same_arg = (x: t, y: t) =>
   phys_equal(x, y) || phys_equal(x.annotation, y.annotation) && equal(x, y);
 
+/* What an argument of a recursive family stands for where only
+   whether it hides something matters. */
+let hiding_signature =
+  temp(
+    Sig(
+      Closed(
+        ClosedSig.of_items([Sig.item_of_member(TypeAbstract("T", []))]),
+      ),
+    ),
+  );
+let no_signature = temp(Unknown(Internal));
+
 /* A closed prefix is read in the scope in which its type names and
    module paths are bound. The same syntax in another scope can denote
    a different signature. */
@@ -5307,96 +5319,127 @@ and signature_head =
    itself there, before resolving siblings could erase a back edge. */
 and inspect_signature = (ctx, ty, path): (bool, bool) => {
   let recursive = ref(false);
-  let seen = ObjectTable.create();
-  let rec visit = (active, known, ty, path) => {
-    let supplied =
-      List.is_empty(path)
-        ? List.Assoc.find(known, ty, ~equal=same_arg) : None;
-    switch (supplied) {
-    | Some(hidden) => hidden
-    | None => examine(active, known, ty, path)
+  /* The signatures, and the families at their arguments, already asked
+     whether they hide anything. "Nothing" can rest on a question still
+     open. If that one finds something, all such answers are dropped. */
+  let signatures = ref(ObjectTable.create());
+  let families = ref([]);
+  let answer = (~remember, hidden) => {
+    if (hidden) {
+      signatures := ObjectTable.create();
+      families := [];
     };
-  }
-  and examine = (active, known, ty, path) =>
+    remember(hidden);
+    hidden;
+  };
+  let same_family = ((family, flags), (other, previous)) =>
+    fast_equal(family, other) && List.equal(Bool.equal, flags, previous);
+  let rec visit = (active, ty, path) =>
     switch (signature_head(ctx, ty)) {
     | None => false
     | Some((head, s)) =>
       let items = Sig.items(s);
-      let member = name =>
-        Sig.definition(signature_reading(ctx, s).lookup(ValueRoot(name)));
-      let inspect = (active, known) =>
-        switch (path) {
-        | [] =>
-          List.exists(items, ~f=item =>
-            switch (Sig.member_of_item(item)) {
-            | Some(TypeAbstract(_)) => true
-            | Some(Val(name, _)) =>
-              Option.exists(member(name), ~f=inner =>
-                visit(active, known, inner, [])
-              )
-            | _ => false
-            }
-          )
-        | [name] =>
-          switch (Sig.lookup(Sig.members(items), TypeRoot(name))) {
-          | Abstract(_) => true
-          | Missing => false
-          | Manifest(def) =>
-            Option.is_some(
-              find_dependency(def, ~f=(~out, ~call, path) =>
-                Option.some_if(
-                  out > 0 || call || visit(active, known, head, path),
-                  (),
-                )
-              ),
-            )
-          }
-        | [name, ...rest] =>
-          Option.exists(member(name), ~f=inner =>
-            visit(active, known, inner, rest)
-          )
-        };
-      switch (recursive_instance(head)) {
-      | None =>
-        switch (items, path) {
-        | ([], _) => false
-        | (_, []) =>
-          ObjectTable.find_or_add(seen, items, () => inspect(active, known))
-        | _ => inspect(active, known)
+      switch (recursive_instance(head), items, path) {
+      | (None, [], _) => false
+      | (None, _, []) =>
+        switch (ObjectTable.find(signatures^, items)) {
+        | Some(hidden) => hidden
+        | None =>
+          members(active, head, s, path)
+          |> answer(~remember=hidden =>
+               ObjectTable.set(signatures^, items, hidden)
+             )
         }
-      | Some(({ head, args, path: entry, _ }, after)) =>
+      | (None, _, _) => members(active, head, s, path)
+      | (Some(({ head: fn, args, path: entry, _ }, after)), _, _) =>
         /* Keep a separate question for each entry, and for every
            remaining suffix of an explicit selection. Arguments may grow
            forever. As in find_comparison_error, only whether a parameter
            supplies a representation matters, and only an occurrence in a
            value slot counts. Thus R(a,b) = {module I:a;module N:R(b,H)}
            can reach H without mistaking a phantom parameter for a member. */
-        let family = entry_name(take_path(head, entry), after);
-        let params =
+        let flags =
           List.concat_map(
             args @ List.concat_map(after, ~f=fst),
             ~f=TypDeferral.slots,
+          )
+          |> List.map(~f=arg => visit(active, arg, []));
+        let family = (entry_name(take_path(fn, entry), after), flags);
+        let is_open =
+          List.exists(active, ~f=((other, query)) =>
+            List.equal(String.equal, path, query)
+            && same_family(family, other)
           );
-        let flags = List.map(params, ~f=arg => visit(active, known, arg, []));
-        if (List.exists(active, ~f=((other, previous, query)) =>
-              List.equal(String.equal, path, query)
-              && fast_equal(family, other)
-              && List.equal(Bool.equal, flags, previous)
-            )) {
+        let active = [(family, path), ...active];
+        if (is_open) {
           recursive := true;
           false;
+        } else if (!List.is_empty(path)) {
+          members(active, head, s, path);
         } else {
-          /* A finite argument can itself use this family. At each
-             occurrence use its own answer, found before entering this
-             application, even when it has the same flags. */
-          inspect(
-            [(family, flags, path), ...active],
-            List.zip_exn(params, flags) @ known,
-          );
+          switch (List.Assoc.find(families^, family, ~equal=same_family)) {
+          | Some(hidden) => hidden
+          | None =>
+            ask_family(active, fn, args, entry, after, flags)
+            |> answer(~remember=hidden =>
+                 families := [(family, hidden), ...families^]
+               )
+          };
         };
       };
+    }
+  /* No selection or application goes through a parameter, so all that
+     an argument can add is itself, as the type of a member. Put a fixed
+     signature that hides something, or a type that is none, in its place.
+     Looking for the argument again after unfolding would need it unchanged,
+     but a sibling in it, or in its name, is one signature further out. */
+  and ask_family = (active, fn, args, entry, after, flags) => {
+    let flags = ref(flags);
+    let stand_in = _ =>
+      switch (flags^) {
+      | [hidden, ...rest] =>
+        flags := rest;
+        hidden ? hiding_signature : no_signature;
+      | [] => no_signature
+      };
+    let at = List.map(~f=TypDeferral.map_slots(~f=stand_in));
+    let first = take_path(at_args(fn, at(args)), entry);
+    let after = List.map(after, ~f=((args, path)) => (at(args), path));
+    switch (signature_head(ctx, entry_after(first, after))) {
+    | None => false
+    | Some((head, s)) => members(active, head, s, [])
     };
-  let hidden = visit([], [], ty, path);
+  }
+  and members = (active, head, s, path) => {
+    let items = Sig.items(s);
+    let member = name =>
+      Sig.definition(signature_reading(ctx, s).lookup(ValueRoot(name)));
+    switch (path) {
+    | [] =>
+      List.exists(items, ~f=item =>
+        switch (Sig.member_of_item(item)) {
+        | Some(TypeAbstract(_)) => true
+        | Some(Val(name, _)) =>
+          Option.exists(member(name), ~f=inner => visit(active, inner, []))
+        | _ => false
+        }
+      )
+    | [name] =>
+      switch (Sig.lookup(Sig.members(items), TypeRoot(name))) {
+      | Abstract(_) => true
+      | Missing => false
+      | Manifest(def) =>
+        Option.is_some(
+          find_dependency(def, ~f=(~out, ~call, path) =>
+            Option.some_if(out > 0 || call || visit(active, head, path), ())
+          ),
+        )
+      }
+    | [name, ...rest] =>
+      Option.exists(member(name), ~f=inner => visit(active, inner, rest))
+    };
+  };
+  let hidden = visit([], ty, path);
   (hidden, recursive^);
 }
 and hides_members = (ctx, ty) =>
