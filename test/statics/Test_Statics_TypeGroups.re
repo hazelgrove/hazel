@@ -520,6 +520,10 @@ let examples = {
         List.iter(
           [
             two,
+            "typfun T -> {type nonrec T = [T]}",
+            "typfun T -> {type nonrec A = [T]; type T = Bool}",
+            "typfun T -> {type A = [T]; type T = Bool}",
+            "typfun T -> {type T = T}",
             "{ type Tree = + Node(Int, Forest); type Forest = + Nil + Cons(Tree, Forest) }",
             "{ type A = [B]; type B = [A] }",
             "{ type A(a) = [B(a)]; type B(b) = (b, [A(b)]) }",
@@ -656,6 +660,36 @@ let examples = {
     good(
       "Type definitions in signatures see their surrounding group",
       "{ type A = { type Field = B }; type B = Int; let x : A = { type Field = Int } }",
+    ),
+    shows(
+      "A signature can name an outer parameter hidden by the same line",
+      "typfun T -> let it = {type nonrec T = [T]} in it",
+      "{ type nonrec T = [T] }",
+    ),
+    shows(
+      "A signature can name an outer parameter hidden by a later line",
+      "typfun T -> let it = {type nonrec A = [T]; type T = Bool} in it",
+      "{ type nonrec A = [T]; type T = Bool }",
+    ),
+    shows(
+      "A signature value names an outer parameter before it is hidden",
+      "typfun T -> fun (m : {let x : T; type T = Int}) -> let it = m in it",
+      "{ let x:T; type T = Int }",
+    ),
+    shows(
+      "A value before a local type keeps the outer name",
+      "type T = Int in let it = {let x : T = 1; type T = Bool} in it",
+      "{ let x:T; type T = Bool }",
+    ),
+    shows(
+      "A nonrec type can name both a previous sibling and the outer name",
+      "typfun T -> let it = {type B = Bool; type nonrec A = (B,T); type T = Int} in it",
+      "{ type B = Bool; type nonrec A = (B, T); type T = Int }",
+    ),
+    shows(
+      "An earlier type still sees a later name that hides an outer one",
+      "typfun T -> let it = {type A = [T]; type T = Bool} in it",
+      "{ type A = [T]; type T = Bool }",
     ),
     shows(
       "The surrounding T is visible in a re-export",

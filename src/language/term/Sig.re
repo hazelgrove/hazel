@@ -119,6 +119,7 @@ let read_item = (item: t): reading =>
   switch (item.term) {
   | SigLet(p) => read_pat(p)
   | SigModule(mp) => read_mpat(mp)
+  | SigType({ term: Nonrec({ term: Var(name), _ }), _ }, ty)
   | SigType({ term: Var(name), _ }, ty) =>
     Member(TypeManifest(TyVar.written(name), ty))
   | SigType(_, _)

@@ -215,6 +215,15 @@ let nameable_arg =
     );
   };
 
+/* A name chosen before this type line may be hidden in the group.
+   An identity already reads in the preceding scope. */
+let protect_outer = (~hidden, ctx, tp, def) => {
+  let captured = x => is_free_var_readable(ctx, x) && hidden(x);
+  !TPat.in_previous_scope(tp, def)
+  && List.exists(Typ.free_vars(def), ~f=captured)
+    ? TPat.temp(Nonrec(tp)) : tp;
+};
+
 /* What was shown in one scope, so that a type in many places is gone through
    once. */
 type scope = {
@@ -522,8 +531,8 @@ and closed_items =
     | ValueRoot(_) =>
       fst(Typ.bind_value(ctx, ~name, ~id, ~typ, ~custom_statics=None))
     };
-  /* A type is taken to be in scope in all items, so that no name outside is
-     read next to a member of that name. What it is is known after it. */
+  /* Only type definitions can refer to a later name. Remember the
+     scope at the line as well, for values and nonrec definitions. */
   let ctx =
     List.fold(all, ~init=scope.ctx, ~f=(ctx, { root, _ } as declared) =>
       switch (root) {
@@ -536,36 +545,43 @@ and closed_items =
   let closed = Typ.to_member_refs(~siblings);
   List.folding_map(
     items,
-    ~init=new_scope(~around=(scope, names), ctx),
-    ~f=(inside, (item, declared)) => {
-      /* In a closed signature there is only one T. The right side
-         of T = T can therefore only mean a T outside the signature. */
-      let show = ty => {
-        let in_group = () => called(~fuel, ~definitions, inside, ty);
-        switch (item.term) {
-        | SigType(tp, def)
-            when
-              TPat.reexports(tp, def)
-              || List.exists(IdTagged.called(def), ~f=name =>
-                   TPat.reexports(tp, applied(name))
-                 ) =>
-          let outside = called(~fuel, ~definitions, scope, ty);
-          TPat.reexports(tp, outside) ? outside : in_group();
-        | _ => in_group()
-        };
-      };
+    ~init=(scope, new_scope(~around=(scope, names), ctx)),
+    ~f=((before, inside), (item, declared)) => {
       let item = Sig.map_typ(opened, item);
-      let below =
+      let below = scope =>
         switch (declared, Sig.typ_of_item(item)) {
         | (Some({ name, _ } as declared), Some(typ)) =>
           new_scope(
-            ~around=(inside, [name]),
-            bind(inside.ctx, declared, typ),
+            ~around=(scope, [name]),
+            bind(scope.ctx, declared, typ),
           )
         | (Some(_), None)
-        | (None, _) => inside
+        | (None, _) => scope
         };
-      (below, Sig.map_typ(ty => closed(show(ty)), item));
+      let show = (scope, ty) => called(~fuel, ~definitions, scope, ty);
+      let shown =
+        switch (item.term) {
+        | SigType(tp, def) =>
+          /* A closed item says which binder every name means. Use
+             nonrec precisely when reading it back would otherwise
+             capture a name from before this line. */
+          let forward = x =>
+            Ctx.TyVarMap.mem(siblings, x)
+            && !is_free_var_readable(before.ctx, x);
+          if (List.exists(Typ.mentioned_vars(def), ~f=forward)) {
+            Sig.map_typ(show(inside), item);
+          } else {
+            let def = show(before, def);
+            let hidden = x => !is_free_var_readable(inside.ctx, x);
+            let tp = protect_outer(~hidden, before.ctx, tp, def);
+            {
+              ...item,
+              term: SigType(tp, def),
+            };
+          };
+        | _ => Sig.map_typ(show(before), item)
+        };
+      ((below(before), below(inside)), Sig.map_typ(closed, shown));
     },
   )
   |> ClosedSig.of_items;
@@ -688,8 +704,19 @@ let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
       f_binder: (ctx, tp) => Typ.bind_binders(ctx, TPat.binders_of(tp)),
       f_decl: (~forward, ctx, tp, def) => {
         let def = Typ.item_as_written(~forward, ctx, tp, def);
-        let (inside, ctx) = Typ.bind_alias(~forward, ctx, tp, def);
-        (ctx, tp, called_here(inside, def));
+        let (inside, below) = Typ.bind_alias(~forward, ctx, tp, def);
+        let def = called_here(inside, def);
+        let hidden = x =>
+          Option.is_some(TyVar.site(x))
+          && Option.exists(
+               Ctx.TyVarMap.find(
+                 forward,
+                 TyVar.of_written(TyVar.written(x)),
+               ),
+               ~f=item =>
+               !TyVar.equal(item.name, x)
+             );
+        (below, protect_outer(~hidden, ctx, tp, def), def);
       },
     },
     ctx,
