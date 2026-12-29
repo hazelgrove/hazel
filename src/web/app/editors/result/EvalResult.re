@@ -351,6 +351,9 @@ module Update = {
         };
       };
 
+    /* Before the first batch, the saved dynamics still belong to the
+       previous program. A timeout cannot make them current. */
+    let received = Option.is_some(Calc.get_saved(None, streaming_state));
     let streaming_outbox =
       streaming_outbox
       |> {
@@ -409,9 +412,10 @@ module Update = {
         switch (result, streaming_state) {
         | (ProgramResult.ResultPending(_), Some(state)) =>
           Some(dynamics_of_state(state))
-        | (ProgramResult.ResultPending(_), None)
-        | (ProgramResult.ResultFail(_), _) =>
+        | (ProgramResult.ResultPending(_), None) =>
           dynamics |> Calc.get_saved(None)
+        | (ProgramResult.ResultFail(_), _) =>
+          received ? Calc.get_saved(None, dynamics) : None
         | (ProgramResult.ResultOk({ state, _ }), _) =>
           Some(dynamics_of_state(state))
         };

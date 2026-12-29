@@ -313,9 +313,192 @@ let parameters = () => {
     },
   );
 };
+
+let check_now = (~queue_worker=None, statics, model) =>
+  Eval.Update.calculate(
+    ~settings=CoreSettings.on,
+    ~queue_worker,
+    ~is_edited=true,
+    statics,
+    model,
+  );
+let delayed = Some(_ => ());
+
+let test_results = (marks, rows) =>
+  List.filter_map(flatten(rows), ~f=r =>
+    Poly.equal(r.kind, Outline.Test)
+      ? Some(Option.map(Tree.test(marks, r.id), ~f=TestStatus.to_string))
+      : None
+  );
+
+/* A test whose text changed has no old sign, even when its id survives.
+   A timeout cannot borrow an answer from a previous evaluation. */
+let late = () => {
+  let source = seg("test true end; test false end; 0");
+  let cache = Outline.create();
+  let rows = Outline.build(cache, source);
+  let paths = EntryPath.update(EntryPath.empty, rows);
+  let checked = statics(source);
+  let finished = check_now(checked, Eval.Model.init);
+  let syntax = CachedSyntax.init(Zipper.unzip(source));
+  let first =
+    request(
+      ~syntax,
+      ~paths,
+      ~statics=checked,
+      ~evaluation=finished,
+      Tree.empty,
+    );
+  let after = change(source, "true", "false");
+  let rows = Outline.build(cache, after);
+  let paths = EntryPath.update(paths, rows);
+  let syntax = CachedSyntax.init(Zipper.unzip(after));
+  let show = (name, expected, checked, evaluation, old) => {
+    let marks = request(~syntax, ~paths, ~statics=checked, ~evaluation, old);
+    check(list(option(string)), name, expected, test_results(marks, rows));
+    marks;
+  };
+  let expected = [None, Some("Fail")];
+  let before_check = show("old check", expected, checked, finished, first);
+  let fresh = statics(after);
+  let queued = check_now(~queue_worker=delayed, fresh, finished);
+  let pending =
+    show("awaiting worker", expected, fresh, queued, before_check);
+  let delivered = result =>
+    Eval.Update.update(
+      ~settings=Web.Settings.Model.init,
+      UpdateResult(result),
+      queued,
+    ).
+      model
+    |> check_now(~queue_worker=delayed, fresh);
+  let failure = delivered(ResultFail(Timeout));
+  let full = check_now(fresh, Eval.Model.init);
+  let ready = delivered(Util.Calc.get_value(full.result));
+  ignore(show("timeout", [None, None], fresh, failure, pending));
+  ignore(
+    show("new run", [Some("Fail"), Some("Fail")], fresh, ready, pending),
+  );
+};
+
+/* Use the evaluator's own yield and drain operations. At each answer
+   also try a timeout right there. The final run starts from nothing. */
+let stream = (checked, budget, observe) => {
+  let job = ref(None);
+  let calculate =
+    check_now(~queue_worker=Some(r => job := Some(r)), checked);
+  let update = (m, a) =>
+    Eval.Update.update(~settings=Web.Settings.Model.init, a, m).model
+    |> calculate;
+  let pending = calculate(Eval.Model.init);
+  let { expr, eval_info_map, prev }: WorkerServer.Request.value =
+    Option.value_exn(job^);
+  let evaluation =
+    Evaluator.start_yielding_evaluation(
+      ~prev,
+      ~eval_info=eval_info_map,
+      ~env=Builtins.env_init,
+      expr,
+    );
+  let rec run = (m, e, step_budget) => {
+    observe(m, update(m, UpdateResult(ResultFail(Timeout))));
+    switch (Evaluator.run_yielding_slice(~step_budget, e)) {
+    | EvaluationCompleted((result, state)) =>
+      update(
+        m,
+        UpdateResult(
+          ResultOk({
+            result,
+            state,
+          }),
+        ),
+      )
+    | EvaluationYielded(next) =>
+      let m =
+        update(
+          m,
+          MergeStreamingEval(Evaluator.drain_streaming_outbox(next)),
+        );
+      run(m, next, Int.max_value);
+    };
+  };
+  run(update(pending, StartStreamingEval), evaluation, budget);
+};
+
+let reported = (m, id) =>
+  Option.bind(Eval.Model.test_results(m), ~f=r =>
+    List.find_map(List.zip_exn(r.test_map, r.statuses), ~f=(((i, _), s)) =>
+      Id.equal(i, id) ? Some(s) : None
+    )
+  );
+
+/* Before a new report, unchanged tests retain their answer and the
+   edited test is blank. After timeout only this run's reports remain. */
+let streamed = ((nested, n, budget)) => {
+  let tests =
+    List.init(n, ~f=i => "test " ++ Int.to_string(i) ++ " == 1 end")
+    |> String.concat(~sep="; ");
+  let text = nested ? "module M = {" ++ tests ++ "} in 1" : tests ++ "; 1";
+  let source = seg(text);
+  let cache = Outline.create();
+  let rows = Outline.build(cache, source);
+  let paths = EntryPath.update(EntryPath.empty, rows);
+  let st = statics(source);
+  let old = check_now(st, Eval.Model.init);
+  let prior =
+    request(
+      ~syntax=CachedSyntax.init(Zipper.unzip(source)),
+      ~paths,
+      ~statics=st,
+      ~evaluation=old,
+      Tree.empty,
+    );
+  let source = change(source, "0", "1");
+  let rows = Outline.build(cache, source);
+  let paths = EntryPath.update(paths, rows);
+  let checked = statics(source);
+  let syntax = CachedSyntax.init(Zipper.unzip(source));
+  let draw = (evaluation, marks) =>
+    request(~syntax, ~paths, ~statics=checked, ~evaluation, marks);
+  let entries =
+    List.filter(flatten(rows), ~f=r => Poly.equal(r.kind, Outline.Test));
+  check(int, "test rows", n, List.length(entries));
+  let marks = ref(prior);
+  let agree = (~pending=false, phase, model, marks) =>
+    List.iteri(
+      entries,
+      ~f=(i, r) => {
+        let keep = pending && i > 0 ? reported(old, r.id) : None;
+        let expected = Option.first_some(reported(model, r.id), keep);
+        if (!Poly.equal(Tree.test(marks, r.id), expected)) {
+          QCheck.Test.fail_reportf("%s at %s in %s", phase, r.label, text);
+        };
+      },
+    );
+  let observe = (pending, timeout) => {
+    marks := draw(pending, marks^);
+    agree(~pending=true, "pending test", pending, marks^);
+    agree("timeout", pending, draw(timeout, marks^));
+  };
+  let completed = stream(checked, budget, observe);
+  let fresh = check_now(checked, Eval.Model.init);
+  agree("finished", fresh, draw(completed, marks^));
+  true;
+};
+let stream_law =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=60,
+    "partial results and timeout agree with the tests actually reported",
+    QCheck.(triple(bool, int_range(2, 6), int_range(1, 40))),
+    streamed,
+  );
+
 let tests = (
   "EntryPath",
-  [
+  stream_law
+  @ [
+    test_case("old signs and a timeout after an edit", `Quick, late),
     test_case("errors round a semicolon", `Quick, owners),
     test_case("non-exhaustive function parameters", `Quick, parameters),
     test_case(
