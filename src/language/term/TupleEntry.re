@@ -29,6 +29,21 @@ let label_status: t('e) => label_status =
   | Unlabeled(_) => NoLabel
   | Labeled(_, l, _) => Label.status(l);
 
+/* A field can move past any number of unnamed entries. Only the
+   unnamed entries need to agree in order and number. */
+let paths = entries => {
+  let labels = List.map(entries, ~f=label_status);
+  let n = List.count(labels, ~f=Poly.equal(NoLabel));
+  List.fold_map(labels, ~init=0, ~f=(i, label) =>
+    switch (label) {
+    | Named(name) => (i, Grammar.Field(name))
+    | NoLabel => (i + 1, Grammar.Entry(i, n))
+    | UnknownLabel => (i, Grammar.Other)
+    }
+  )
+  |> snd;
+};
+
 let label_unknown = (entry: t('e)): bool =>
   switch (label_status(entry)) {
   | UnknownLabel => true
@@ -230,11 +245,15 @@ let is_one_of = (names: unit => list(LabeledTuple.label)) => {
 let is_repeated_name = (names: unit => list(LabeledTuple.label)) =>
   is_one_of(() => LabeledTuple.get_duplicate_labels_base(names()));
 
-let has_repeated_label = (entries: list(t('e))): (t('e) => bool) => {
-  let is_repeated =
-    is_repeated_name(() => List.filter_map(entries, ~f=known_label_name));
-  entry => Option.exists(known_label_name(entry), ~f=is_repeated);
-};
+let has_repeated_label = (entries: list(t('e))): (t('e) => bool) =>
+  switch (entries) {
+  | []
+  | [_] => (_ => false)
+  | [_, _, ..._] =>
+    let is_repeated =
+      is_repeated_name(() => List.filter_map(entries, ~f=known_label_name));
+    (entry => Option.exists(known_label_name(entry), ~f=is_repeated));
+  };
 
 let take_repeated_labels = (entries: list(t('e))): list(t((slot, 'e))) => {
   let is_repeated = has_repeated_label(entries);

@@ -127,7 +127,9 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     combine(n, hs);
   };
   switch (ty.term) {
-  | Unknown(_) => Some(tag(1))
+  /* Two that are looked for are not one, though each is a `?`. */
+  | Unknown(Open(_)) => None
+  | Unknown(SynSwitch | Internal | Hole(_)) => Some(tag(1))
   | Atom(c) => Some(combine(2, [of_int(Hashtbl.hash(c))]))
   | DrvQuoteTy(s) => Some(combine(3, [of_int(Hashtbl.hash(s))]))
   | Var(x) => Some(combine(4, [of_tyvar(x)]))

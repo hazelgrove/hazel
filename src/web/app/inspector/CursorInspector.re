@@ -360,8 +360,10 @@ let core_mark_err_view =
     | ExpectationMismatch({ ana, syn, written_size }) =>
       expectation_view(~written_size, ~ana, ~syn)
       @ (
-        Haz3lcore.ErrorPrint.fits_at_written_signature(ctx, ~ana, ~syn)
-          ? [text(Haz3lcore.ErrorPrint.write_signature)] : []
+        switch (Haz3lcore.ErrorPrint.what_helps(ctx, ~ana, ~syn)) {
+        | "" => []
+        | hint => [text(hint)]
+        }
       )
     | NoMeet(PolyEq, tys)
     | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
@@ -433,7 +435,8 @@ let core_mark_err_view =
     | TPatShadowsType(_)
     | TPatNotAVar(_)
     | TPatParamNotAtAliasHead(_)
-    | SigDuplicateMember(_) => [text("Type error")]
+    | SigDuplicateMember(_)
+    | TypeArgumentsNotFound(_) => [text("Type error")]
     }
   )
   @ for_label_view(inferred_label);
@@ -861,6 +864,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
     }
   /* Not marks statics puts on a type. The marks on a label in it are on the
      label's own node. */
+  | TypeArgumentsNotFound(_)
   | InvalidLabel(_)
   | DuplicateLabel(_)
   | BuiltinError(_)
@@ -898,10 +902,15 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   };
 };
 
-let inexhaustive_view = (~globals, what: string, example): list(Node.t) => [
-  text(what ++ " is inexhaustive. An example of a missing pattern is "),
-  view_any(~globals, example),
-];
+let inexhaustive_view = (~globals, what: string, example): list(Node.t) => {
+  let message =
+    switch (example) {
+    | Grammar.Exp(_) => "No pattern matches the value "
+    /* A static coverage error supplies a pattern as a counterexample. */
+    | _ => what ++ " is inexhaustive. An example of a missing pattern is "
+    };
+  [text(message), view_any(~globals, example)];
+};
 
 let exp_mark_err_view =
     (
@@ -910,7 +919,7 @@ let exp_mark_err_view =
       cls: Cls.t,
       m: Mark.t,
       info: Info.exp,
-      { ctx, lifted_ty, introduced_labels, suggestion, _ } as readings: Readings.t,
+      { ctx, lifted_ty, introduced_labels, _ }: Readings.t,
     ) => {
   let inferred_label = info.inferred_label;
   let view_type = view_type(~globals, ~ctx);
@@ -961,6 +970,7 @@ let exp_mark_err_view =
           BadTheorem(_) |
           IsLivelitName(_) |
           ExpectationMismatch(_) |
+          TypeArgumentsNotFound(_) |
           ModuleTypeMemberMismatch(_) |
           BadToken(_) |
           BadLabel(_) |
@@ -1191,29 +1201,31 @@ let exp_mark_err_view =
   | DuplicateLabel(_, _)
   | DuplicateVar(_, _)
   | NoMeet(_)
-  | CompareFun(_) => common_from_core()
-  | ExpectationMismatch(_) =>
-    switch (suggestion) {
-    | Some(parts) =>
-      let view_type = view_type(~together=?Readings.together(readings));
-      div_err(
-        colon_prefix(show_type_colon)
-        @ parts_view(
-            ~note_ctx=?show_type_colon ? Some(ctx) : None,
-            ~view_type,
-            parts,
-          )
-        @ lifted_view(~view_type, ~lifted_ty, ~introduced_labels)
-        @ for_label_view(inferred_label),
+  | CompareFun(_)
+  | ExpectationMismatch(_) => common_from_core()
+  | TypeArgumentsNotFound(arguments) =>
+    let (why, advice) =
+      Haz3lcore.ErrorPrint.type_arguments_not_found_parts(
+        ~ctx,
+        info.user_term,
+        arguments,
       );
-    | None => common_from_core()
-    }
+    div_err(
+      parts_view(~view_type, why)
+      @ parts_view(
+          ~view_type,
+          ~note_ctx=?show_type_colon ? Some(ctx) : None,
+          advice,
+        )
+      @ lifted_view(~view_type, ~lifted_ty, ~introduced_labels)
+      @ for_label_view(inferred_label),
+    );
   };
 };
 
 let exp_view = (~globals, ~show_type_colon=true, info: Info.exp) => {
   let cls = info.cls;
-  let readings = Readings.exp(~with_subject=!show_type_colon, info);
+  let readings = Readings.exp(info);
   switch (readings.mark) {
   | Some(m) =>
     let view = m =>
@@ -1387,6 +1399,7 @@ let mod_view =
       BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
+      TypeArgumentsNotFound(_) |
       ModuleTypeMemberMismatch(_) |
       BadToken(_) |
       BadLabel(_) |
@@ -1546,6 +1559,7 @@ let tpat_view =
       | BadTheorem(_)
       | IsLivelitName(_)
       | ExpectationMismatch(_)
+      | TypeArgumentsNotFound(_)
       | BadToken(_)
       | BadLabel(_)
       | InvalidLabel(_)
@@ -1682,6 +1696,7 @@ let label_info_view =
       BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
+      TypeArgumentsNotFound(_) |
       UnexpectedLabelSort(_) |
       TPatShadowsType(_) |
       TPatNotAVar(_) |
@@ -1774,6 +1789,7 @@ let sig_view =
       BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
+      TypeArgumentsNotFound(_) |
       ModuleTypeMemberMismatch(_) |
       BadLabel(_) |
       InvalidLabel(_) |
@@ -1843,6 +1859,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       BadTheorem(_) |
       IsLivelitName(_) |
       ExpectationMismatch(_) |
+      TypeArgumentsNotFound(_) |
       ModuleTypeMemberMismatch(_) |
       UnexpectedLabelSort(_) |
       TPatShadowsType(_) |

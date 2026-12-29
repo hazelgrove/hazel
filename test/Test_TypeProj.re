@@ -58,6 +58,123 @@ let offside = (~globals, ~model, ~dynamics=?, statics) => {
   view;
 };
 
+/* Draws frames of a page whose cells show type projectors, each with callbacks
+   that hold the page they are made for, as the page's own do. */
+module Frames = () => {
+  module Js = Js_of_ocaml.Js;
+  let _: Js.Unsafe.any =
+    Js.Unsafe.js_expr(
+      "globalThis.DrawnPage = class DrawnPage { constructor(name) { this.name = name } }, undefined",
+    );
+  let globals =
+    Test_ImplicitQuantificationDisplay.mk_globals(
+      ~show_implicit_quantifiers=false,
+      (),
+    );
+  let id = Id.mk();
+  let mk_data = (~statics_map=?, ()): Web.ProjectorView.Model.projector_data => {
+    let (info_map, _) =
+      Statics.mk(
+        CoreSettings.on,
+        Builtins.ctx_init(Some(Int)),
+        AtOnce.exp("type A = Int in let x : A = 1 in x"),
+      );
+    let info =
+      Id.Map.to_alist(info_map)
+      |> List.map(~f=snd)
+      |> Test_CursorInspector.find(
+           ~f=
+             fun
+             | Info.InfoExp({ user_term: { term: Var("x"), _ }, _ }) => true
+             | _ => false,
+         );
+    {
+      p: {
+        id,
+        kind: Statics,
+        syntax: Piece.mk_secondary(id, " "),
+        model: "Self",
+      },
+      info: Test_TypeProjToggle.probe_info(info),
+      measurement: {
+        origin: Util.Point.zero,
+        last: Util.Point.zero,
+      },
+      offside_base: 0,
+      status: {
+        kind: Statics,
+        sort: Exp,
+        indication: None,
+        selected: false,
+        editor_active: true,
+        error: false,
+        warning: false,
+      },
+      statics_map: Option.value(statics_map, ~default=info_map),
+      dynamics_map: Dynamics.Map.empty,
+      sample_focus: Sample.Focus.init,
+      elaborated: None,
+    };
+  };
+  let acted = ref([]);
+  let draw = (page, data) => {
+    let page: Js.Unsafe.any =
+      Js.Unsafe.new_obj(
+        Js.Unsafe.js_expr("DrawnPage"),
+        [|Js.Unsafe.inject(Js.string(page))|],
+      );
+    let act = name =>
+      Ui_effect.of_sync_fun(
+        () => {
+          let page = Js.to_string(Js.Unsafe.get(page, "name"));
+          acted := acted^ @ [page ++ name];
+        },
+        (),
+      );
+    Web.ProjectorView.mk_view(
+      _ => act(" edit"),
+      act(" focus"),
+      ~globals={
+        ...globals,
+        inject_global: _ => act(" jump"),
+        export_submission: (~filename) => ignore(act(filename)),
+      },
+      data,
+      [id],
+    );
+  };
+  let frame = (n, ~hits, ~misses, datas) => {
+    Web.ProjectorView.ViewCache.new_frame();
+    let views =
+      List.mapi(datas, ~f=(i, data) =>
+        draw(sprintf("frame %d, cell %d:", n, i), data)
+      );
+    check(
+      pair(int, int),
+      sprintf("frame %d: hits and misses", n),
+      (hits, misses),
+      Web.ProjectorView.ViewCache.(hits^, misses^),
+    );
+    views;
+  };
+  let click = (view: ProjectorBase.View.t) => {
+    acted := [];
+    let root = view.offside |> Option.value_exn |> H.unsafe_convert_exn;
+    H.trigger(
+      H.select_first_exn(root, ~selector=".binding-link"),
+      ~event_name="onclick",
+      ~extra_fields=[
+        ("stopPropagation", Js.Unsafe.inject(Js.wrap_callback(() => ()))),
+      ],
+    );
+    acted^;
+  };
+  /* The cells of an exercise can draw one projector, with statics of their
+     own, the same, or none. */
+  let (a, b) = (mk_data(), mk_data());
+  let cells = [a, b, a, mk_data(~statics_map=Id.Map.empty, ())];
+};
+
 /* Each example picks a variable that occurs once in the requested role. */
 let shown_on = (~show_implicit_quantifiers, ~on_binder=false, x, code) => {
   /* Lifting a tuple entry also creates a copy with a fresh id. */
@@ -362,10 +479,25 @@ let applications = {
           ++ "')) = "
           ++ q
           ++ " in t"
-        | _ => def ++ q ++ "@<Int>(1)"
+        | 5 => def ++ q ++ "@<Int>(1)"
+        | _ =>
+          let pair =
+            "let "
+            ++ q
+            ++ " : ("
+            ++ a
+            ++ ", "
+            ++ a
+            ++ ") -> ["
+            ++ a
+            ++ "] = fun (x, y) -> [x, y] in ";
+          pair
+          ++ (use == 6 ? shadow : "")
+          ++ q
+          ++ (use == 7 ? "(true, 1)" : "(2, false)");
         };
       },
-      pair(int_bound(99), int_bound(5)),
+      pair(int_bound(99), int_bound(8)),
     )
   );
 };
@@ -374,7 +506,7 @@ let programs = {
   let implicit = (~ill) =>
     QCheck.Gen.map(
       (p: Test_ImplicitQuantificationLaws.src) => p.implicit,
-      Test_ImplicitQuantificationLaws.gen_program(~ill),
+      Test_ImplicitQuantificationLaws.gen_program(~ill, ~is_said=false),
     );
   QCheck.make(
     ~print=Fn.id,
@@ -730,12 +862,12 @@ let tests = (
     shows(
       ~show_implicit_quantifiers=false,
       "let q : a -> a = fun x -> x in q(1)",
-      "⇒a -> a",
+      "⇒Int -> Int",
     ),
     shows(
       ~show_implicit_quantifiers=false,
       "let q : a -> ? = ? in type a = Int in let t : (f=Int -> (poly a' -> a')) = q in t",
-      "⇒a'' -> ?",
+      "⇐Int -> (poly a' -> a')",
     ),
     test_case(
       "a pattern annotation with no other expectation shows what it declares",
@@ -1142,6 +1274,73 @@ let tests = (
           Editors.Selection.show(after.selection),
         );
         ProjectorView.ViewCache.clear();
+      },
+    ),
+    test_case(
+      "ViewCache reuses the views of the last frame, which act on the page as it is now",
+      `Quick,
+      () => {
+        module Drawn = Frames();
+        open Drawn;
+        let expected = (n, cells) =>
+          List.map(cells, ~f=i =>
+            [
+              sprintf("frame %d, cell %d: focus", n, i),
+              sprintf("frame %d, cell %d: jump", n, i),
+            ]
+          );
+        Web.ProjectorView.ViewCache.clear();
+        let first = frame(1, ~hits=0, ~misses=4, cells);
+        check(
+          list(list(string)),
+          "each acts for its cell",
+          expected(1, [0, 1, 2, 3]),
+          List.map(first, ~f=click),
+        );
+        let second = frame(2, ~hits=4, ~misses=0, cells);
+        check(
+          bool,
+          "the views are reused",
+          true,
+          List.for_all2_exn(first, second, ~f=phys_equal),
+        );
+        check(
+          list(list(string)),
+          "and act on the page as it is now",
+          expected(2, [0, 1, 2, 3]),
+          List.map(second, ~f=click),
+        );
+        ignore(frame(3, ~hits=1, ~misses=0, [a]));
+        ignore(frame(4, ~hits=1, ~misses=1, [a, b]));
+        Web.ProjectorView.ViewCache.clear();
+        ignore(frame(5, ~hits=0, ~misses=2, [a, b]));
+        Web.ProjectorView.ViewCache.clear();
+      },
+    ),
+    /* Node takes seconds to count the pages. */
+    test_case(
+      "ViewCache holds no page but the last",
+      `Slow,
+      () => {
+        module Drawn = Frames();
+        open Drawn;
+        Web.ProjectorView.ViewCache.clear();
+        List.iter(
+          [
+            (1, 0, 4, cells),
+            (2, 4, 0, cells),
+            (3, 1, 0, [a]),
+            (4, 1, 1, [a, b]),
+          ],
+          ~f=((n, hits, misses, cells)) =>
+          ignore(frame(n, ~hits, ~misses, cells))
+        );
+        let pages_held: int =
+          Js.Unsafe.js_expr(
+            "require('v8').queryObjects(DrawnPage, {format: 'count'})",
+          );
+        check(int, "one for each cell of the last frame", 2, pages_held);
+        Web.ProjectorView.ViewCache.clear();
       },
     ),
   ]

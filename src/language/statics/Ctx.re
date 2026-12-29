@@ -528,16 +528,36 @@ module PhysEntries =
 let type_scope = (ctx: t): list(entry) => names(ctx).type_scope;
 let normal_scope = (ctx: t): list(entry) => names(ctx).normal_scope;
 
-/* [retail(~from, ~onto)] maps a ctx that extends FROM (physically: a ctx some
-   analysis consed onto its entries) to ONTO extended by the same entries, and
-   anything else to None. It is for repairing every ctx of an analyzed subtree
-   at once, so the rebuilt ctxs are memoized and shared: mapping them all
-   costs the number of distinct prefix cells, not the sum of their lengths. */
+/* Rewalking a definition can rebuild its local bindings. Stop at
+   the shared outer scope, and never compare livelit functions. */
+let rec same_entries = (xs: list(entry), ys: list(entry)) =>
+  phys_equal(xs, ys)
+  || (
+    switch (xs, ys) {
+    | ([LivelitEntry(_), ..._], _) => false
+    | (
+        [(VarEntry(_) | ConstructorEntry(_) | TVarEntry(_)) as x, ...xs],
+        [y, ...ys],
+      ) =>
+      Poly.equal(x, y) && same_entries(xs, ys)
+    | ([], _)
+    | (_, []) => false
+    }
+  );
+let same = (a: t, b: t) =>
+  phys_equal(a, b)
+  || a.size == b.size
+  && Poly.equal(a.use_mode, b.use_mode)
+  && same_entries(a.entries, b.entries);
+
+/* Replace the [from] suffix of each context by [onto]. A cached
+   walk can have an equal copy of [from]. Compare at its depth only,
+   and share the rebuilt prefixes across the subtree. */
 let retail = (~from: t, ~onto: t): (t => option(t)) => {
   let memo = PhysEntries.create(64);
-  let rec go = (entries: list(entry)): option(t) =>
-    if (phys_equal(entries, from.entries)) {
-      Some(onto);
+  let rec go = (depth, entries: list(entry)): option(t) =>
+    if (depth == 0) {
+      same_entries(entries, from.entries) ? Some(onto) : None;
     } else {
       switch (PhysEntries.find_opt(memo, entries)) {
       | Some(r) => r
@@ -545,13 +565,18 @@ let retail = (~from: t, ~onto: t): (t => option(t)) => {
         let r =
           switch (entries) {
           | [] => None
-          | [e, ...rest] => Option.map(go(rest), ~f=extend(_, e))
+          | [e, ...rest] =>
+            Option.map(go(depth - 1, rest), ~f=extend(_, e))
           };
         PhysEntries.add(memo, entries, r);
         r;
       };
     };
-  ctx => Option.map(go(ctx.entries), ~f=set_use_mode(_, ctx.use_mode));
+  ctx =>
+    Option.map(
+      go(ctx.size - from.size, ctx.entries),
+      ~f=set_use_mode(_, ctx.use_mode),
+    );
 };
 
 let is_alias = (ctx: t, name: TyVar.t): bool =>

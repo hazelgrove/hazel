@@ -13,7 +13,9 @@
    modules whose signature's lines quantify, given through an alias or not. Types
    name aliases of a module (`lib.T`), some with parameters that they drop or
    reorder, and a module may have such aliases of its own, which its items' types
-   are shown without outside of it.
+   are shown without outside of it. Every program has a `same` and an `apply`: what
+   is made at a type goes through the one, is taken apart by a pattern after it, or
+   comes to a function without a type by the other, maybe as a module's member.
 
    A `poly` further inside an annotation names nothing in the definition, and a
    name that is used there means what it does outside.
@@ -169,6 +171,13 @@ type env = {
   bound: list(string),
   /* what the names of the aliases start with here */
   aliases: string,
+  /* Whether the program says every type but the type arguments: it has no `[]`,
+     no bare `None` and no function whose parameter has no type. What is
+     wrong in such a program is then a use of a value that is not wrong itself,
+     so that its type arguments are what they would be. */
+  is_said: bool,
+  /* Only the standalone programs bind same and apply. */
+  with_helpers: bool,
 };
 
 /* Every program begins with a module of the aliases, whose name nothing in scope
@@ -177,6 +186,8 @@ let empty_env = {
   values: [],
   bound: [],
   aliases: "lib.",
+  is_said: false,
+  with_helpers: true,
 };
 
 /* Whether its name means [a] here. It does not mean the variable of a `poly` in
@@ -268,10 +279,14 @@ type form =
 
 /* A definition's parameters and result, over the type variables [names] and
    [outer]. One parameter is of each of [names], so that they have values, or an
-   alias drops the name there, and nothing else has it. */
-let gen_signature = (~aliases, names, outer, fuel, rs): (list(typ), typ) => {
+   alias drops the name there. The result can be a list of such a one, which is
+   the empty list. */
+let gen_signature = (env, names, outer, fuel, rs): (list(typ), typ) => {
+  let aliases = env.aliases;
   let (dropped, names) =
-    List.partition_tf(names, ~f=_ => Gen.int_bound(4, rs) == 0);
+    List.partition_tf(names, ~f=_ =>
+      Gen.int_bound(4, rs) == 0 && !env.is_said
+    );
   let extra = gen_typ(~aliases, ~first_order=false, names @ outer, fuel, rs);
   let params =
     Gen.shuffle_list(
@@ -280,7 +295,36 @@ let gen_signature = (~aliases, names, outer, fuel, rs): (list(typ), typ) => {
       @ List.map(dropped, ~f=a => const(aliases, Int, Var(a))),
       rs,
     );
-  (params, gen_typ(~aliases, ~first_order=true, names @ outer, fuel, rs));
+  let result = gen_typ(~aliases, ~first_order=true, names @ outer, fuel, rs);
+  (
+    params,
+    switch (dropped) {
+    | [a, ..._] when Gen.bool(rs) =>
+      Gen.bool(rs) ? List(Var(a)) : Pair(result, List(Var(a)))
+    | []
+    | [_, ..._] => result
+    },
+  );
+};
+
+/* This signature with a result that is of type [want] at some type arguments, and
+   the one that says so; or None if it has no variable for that. */
+let at_result =
+    ((params, result): (list(typ), typ), names, want: typ)
+    : option(((list(typ), typ), (string, typ))) => {
+  let given =
+    List.find(names, ~f=a =>
+      List.exists(params, ~f=t => Poly.equal(t, Var(a)))
+    );
+  switch (given, result, want) {
+  | (_, List(Var(a)), List(t))
+      when
+        List.mem(names, a, ~equal=String.equal)
+        && !List.exists(params, ~f=t => Poly.equal(t, Var(a))) =>
+    Some(((params, result), (a, t)))
+  | (Some(a), _, _) => Some(((params, Var(a)), (a, want)))
+  | (None, _, _) => None
+  };
 };
 
 let arrows = (params, result: typ): typ =>
@@ -294,6 +338,12 @@ let gen_typ_args = (~aliases, names, fuel, rs): list((string, typ)) =>
 
 let print_typ_args = (args: list((string, typ))): string =>
   String.concat(List.map(args, ~f=((_, t)) => print(t)), ~sep=", ");
+
+/* Whether each type variable of [t] has a value in scope. */
+let has_values = (env, t: typ): bool =>
+  List.for_all(vars(expand(t)), ~f=a =>
+    List.exists(env.values, ~f=((_, t)) => Poly.equal(t, Var(a)))
+  );
 
 /* [ill]: some literals have the wrong type, the same ones on both sides. */
 let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
@@ -321,22 +371,40 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
       | None => failf("no value of type %s", a)
       }
     | List(t) =>
-      switch (fuel <= 1 ? 0 : Gen.int_bound(2, rs)) {
+      switch (
+        env.is_said
+          ? 1 + Gen.int_bound(1, rs)
+          : fuel <= 1 || !has_values(env, t) ? 0 : Gen.int_bound(2, rs)
+      ) {
       | 0 => same("[]")
       | 1 => cat([same("["), gen(t, rs), same("]")])
       /* 2 */
       | _ => cat([same("("), gen(t, rs), same(" :: [])")])
       }
     | Option(t) =>
-      fuel <= 1 || Gen.bool(rs)
-        ? same("None") : cat([same("Some("), gen(t, rs), same(")")])
+      !env.is_said && (fuel <= 1 || !has_values(env, t) || Gen.bool(rs))
+        ? same("None")
+        : env.is_said && List.for_all(vars(t), ~f=writable(env))
+            ? {
+              let o = fresh(counter, "o");
+              let e = gen(t, rs);
+              cat([
+                same(
+                  "(let " ++ o ++ " : " ++ print(Option(t)) ++ " = Some(",
+                ),
+                e,
+                same(") in " ++ o ++ ")"),
+              ]);
+            }
+            : cat([same("Some("), gen(t, rs), same(")")])
     | Pair(t1, t2) =>
       let e1 = gen(t1, rs);
       cat([same("("), e1, same(", "), gen(t2, rs), same(")")]);
     | Arrow(t1, t2) =>
       let x = fresh(counter, "x");
       let binder =
-        List.for_all(vars(t1), ~f=writable(env)) && Gen.bool(rs)
+        List.for_all(vars(t1), ~f=writable(env))
+        && (env.is_said || Gen.bool(rs))
           ? "(" ++ x ++ " : " ++ print(t1) ++ ")" : x;
       let env = {
         ...env,
@@ -350,25 +418,195 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
     | Alias(_, _, t) => gen(t, rs)
     };
   let with_definition = () => {
+    let is_closed = List.is_empty(vars(t));
     let (definition, gen_use) =
-      gen_definition(~ill, counter, env, fuel / 2, rs);
+      gen_definition(
+        ~want=?is_closed ? Some(t) : None,
+        ~ill,
+        counter,
+        env,
+        fuel / 2,
+        rs,
+      );
     let (use, result) = gen_use(rs);
-    let y = fresh(counter, "y");
-    let env = {
-      ...env,
-      values: [(y, result), ...env.values],
+    if (is_closed && Poly.equal(result, t) && Gen.bool(rs)) {
+      /* The use stands where [t] is expected, or beside others. */
+      cat([
+        same("("),
+        definition,
+        use,
+        same(")"),
+      ]);
+    } else {
+      let y = fresh(counter, "y");
+      let env = {
+        ...env,
+        values: [(y, result), ...env.values],
+      };
+      cat([
+        same("("),
+        definition,
+        same("let " ++ y ++ " = "),
+        use,
+        same(" in "),
+        gen(~env, t, rs),
+        same(")"),
+      ]);
     };
+  };
+  let is_closed = List.is_empty(vars(t));
+  /* What is made at a type, given to another function. */
+  let use_same = (t, e) =>
     cat([
+      same("same"),
+      same("@<" ++ print(t) ++ ">"),
       same("("),
-      definition,
-      same("let " ++ y ++ " = "),
-      use,
-      same(" in "),
-      gen(~env, t, rs),
+      e,
+      same(")"),
+    ]);
+  /* A term of type [t] where [x] is a value of the closed type [t']. */
+  let with_value = (x, t') => {
+    let value = Gen.bool(rs) ? use_same(t', same(x)) : same(x);
+    let e =
+      Poly.equal(t, t') && Gen.bool(rs)
+        ? use_same(t, same(x))
+        : gen(
+            ~env={
+              ...env,
+              values: [(x, t'), ...env.values],
+            },
+            t,
+            rs,
+          );
+    /* A function given a variable whose type fits its parameter's but for a part,
+       which says all the same what the type argument is. */
+    let misfit = () => {
+      let (f, y) = (fresh(counter, "f"), fresh(counter, "y"));
+      let t' = print(t');
+      let (param, typ, value) =
+        Gen.oneof_list(
+          [
+            ("(a, Int)", "(" ++ t' ++ ", Bool)", "(" ++ x ++ ", true)"),
+            ("[(Int, a)]", "[(Bool, " ++ t' ++ ")]", "[(true, " ++ x ++ ")]"),
+            (
+              "(Int -> (Int, a))",
+              "(Int -> (Bool, " ++ t' ++ "))",
+              "fun _ -> (true, " ++ x ++ ")",
+            ),
+            (
+              "Option((a, Int))",
+              "Option((" ++ t' ++ ", Bool))",
+              "Some((" ++ x ++ ", true))",
+            ),
+          ],
+          rs,
+        );
+      cat([
+        same("(let " ++ f ++ " : "),
+        {
+          implicit: "",
+          explicit: poly_of(["a"], rs),
+        },
+        same(param ++ " -> Int = "),
+        typfun_of(["a"], rs),
+        same("fun _ -> 1 in let " ++ y ++ " : " ++ typ ++ " = " ++ value),
+        same(" in let _ = " ++ f ++ "@<" ++ t' ++ ">(" ++ y ++ ") in "),
+        e,
+        same(")"),
+      ]);
+    };
+    /* A wrong use, in a definition of its own or in that around. */
+    let wrong = [value, same(" ++ \"ill\"")];
+    switch (env.is_said ? Gen.int_bound(8, rs) : 8) {
+    | 0 =>
+      cat([same("(let _ = "), ...wrong] @ [same(" in "), e, same(")")])
+    | 1 =>
+      cat(
+        [same("(case "), ...wrong] @ [same(" | _ => "), e, same(" end)")],
+      )
+    | 2 => misfit()
+    /* 3 to 8 */
+    | _ => e
+    };
+  };
+  let closed = rs =>
+    gen_typ(~aliases=env.aliases, ~first_order=true, [], fuel / 2, rs);
+  let taken_apart = () => {
+    let t' = Gen.bool(rs) ? t : closed(rs);
+    let x = fresh(counter, "x");
+    let e' = gen(t', rs);
+    let case = (whole, e, rules) =>
+      cat(
+        [same("(case "), use_same(whole, e), ...rules] @ [same(" end)")],
+      );
+    switch (Gen.int_bound(2, rs)) {
+    | 0 =>
+      case(
+        List(t'),
+        cat([same("["), e', same("]")]),
+        [
+          same(" | " ++ x ++ " :: _ => "),
+          with_value(x, t'),
+          same(" | [] => "),
+          gen(t, rs),
+        ],
+      )
+    | 1 =>
+      case(
+        Pair(t', Int),
+        cat([same("("), e', same(", 1)")]),
+        [same(" | (" ++ x ++ ", _) => "), with_value(x, t')],
+      )
+    /* 2: a constructor alone says nothing of its type arguments */
+    | _ =>
+      let o = fresh(counter, "o");
+      cat([
+        same("(let " ++ o ++ " : " ++ print(Option(t')) ++ " = Some("),
+        e',
+        same(") in "),
+        case(
+          Option(t'),
+          same(o),
+          [
+            same(" | Some(" ++ x ++ ") => "),
+            with_value(x, t'),
+            same(" | None => "),
+            gen(t, rs),
+          ],
+        ),
+        same(")"),
+      ]);
+    };
+  };
+  let applied = () => {
+    let t' = closed(rs);
+    let x = fresh(counter, "x");
+    let body =
+      if (Gen.bool(rs)) {
+        with_value(x, t');
+      } else {
+        let (m, y) = (fresh(counter, "N"), fresh(counter, "y"));
+        cat([
+          same("(module " ++ m ++ " = { let v = " ++ x ++ " } in "),
+          same("let " ++ y ++ " = "),
+          use_same(t', same(m ++ ".v")),
+          same(" in "),
+          with_value(y, t'),
+          same(")"),
+        ]);
+      };
+    cat([
+      same("apply@<" ++ print(t') ++ ", " ++ print(t) ++ ">"),
+      same("(fun " ++ x ++ " -> "),
+      body,
+      same(", "),
+      gen(t', rs),
       same(")"),
     ]);
   };
-  switch (fuel <= 1 ? 9 : Gen.int_bound(9, rs)) {
+  switch (
+    fuel <= 1 ? 9 : Gen.int_bound(is_closed && env.with_helpers ? 13 : 9, rs)
+  ) {
   | 0 => cat([same("("), gen(t, rs), same(")")])
   | 1 =>
     let e1 = gen(t, rs);
@@ -395,15 +633,19 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
   | 4 => with_definition()
   | 5
   | 6 => variable() |> Option.value_or_thunk(~default=form)
+  | 10 => use_same(t, gen(t, rs))
+  | 11
+  | 12 => taken_apart()
+  | 13 => applied()
   /* 7, 8 and 9 */
   | _ => form()
   };
 }
 
-/* A definition, up to its `in`, and uses of what it defines, each at types of
-   its own and with the type that it has. */
+/* A definition, up to its `in`, a use of what it defines, and the type of
+   the use, which is [want] if that can be. */
 and gen_definition =
-    (~ill, counter, env, fuel, rs): (src, Gen.t((src, typ))) => {
+    (~want=?, ~ill, counter, env, fuel, rs): (src, Gen.t((src, typ))) => {
   let form =
     Gen.oneof_list(
       [Annotated, PolyAnnotated, Half, Sugar, Literal, Aliased],
@@ -411,13 +653,12 @@ and gen_definition =
     );
   let new_names = gen_new_names(counter, env, form, rs);
   let signature =
-    gen_signature(
-      ~aliases=env.aliases,
-      new_names,
-      usable(env, new_names),
-      fuel,
-      rs,
-    );
+    gen_signature(env, new_names, usable(env, new_names), fuel, rs);
+  let (signature, wanted) =
+    switch (Option.bind(want, ~f=at_result(signature, new_names))) {
+    | Some((signature, arg)) => (signature, [arg])
+    | None => (signature, [])
+    };
   let (params, result) = signature;
   let quantified = quantified_in(new_names, signature);
   let form =
@@ -453,7 +694,15 @@ and gen_definition =
       ? gen_copy(~ill, counter, env, fuel, (f, quantified, signature), rs)
       : (same(""), f);
   let gen_use = rs => {
-    let args = gen_typ_args(~aliases=env.aliases, quantified, fuel, rs);
+    let args =
+      gen_typ_args(~aliases=env.aliases, quantified, fuel, rs)
+      |> List.map(~f=((a, t)) =>
+           (
+             a,
+             List.Assoc.find(wanted, a, ~equal=String.equal)
+             |> Option.value(~default=t),
+           )
+         );
     let groups = is_half ? List.map(args, ~f=arg => [arg]) : [args];
     let use = (env, rs) =>
       cat(
@@ -567,13 +816,7 @@ and gen_together =
     (~ill, counter, env, fuel, (f, quantified, signature), rs): src => {
   let new_names = gen_new_names(counter, env, PolyAnnotated, rs);
   let signature' =
-    gen_signature(
-      ~aliases=env.aliases,
-      new_names,
-      usable(env, new_names),
-      fuel,
-      rs,
-    );
+    gen_signature(env, new_names, usable(env, new_names), fuel, rs);
   let quantified' = quantified_in(new_names, signature');
   let g = fresh(counter, "f");
   let typ = (quantified, (params, result)) =>
@@ -1184,7 +1427,7 @@ let gen_module =
       1 + Gen.int_bound(1, rs),
       ~f=_ => {
         let p = fresh(counter, "p");
-        (p, gen_signature(~aliases, names(rs), [], fuel, rs));
+        (p, gen_signature(env, names(rs), [], fuel, rs));
       },
     );
   let typ_of = ((params, result)) => arrows(params, result);
@@ -1266,7 +1509,454 @@ let gen_module =
   );
 };
 
-let gen_program = (~ill): Gen.t(src) =>
+let definition_of = (f, params, t, e) =>
+  cat([
+    same("let " ++ f ++ " : "),
+    {
+      implicit: "",
+      explicit: "poly " ++ params ++ " -> ",
+    },
+    same(t ++ " = "),
+    {
+      implicit: "",
+      explicit: "typfun " ++ params ++ " -> ",
+    },
+    same(e ++ " in "),
+  ]);
+
+/* A list whose elements get their labels from a function parameter, a
+   variable in the list, or a result annotation. The type is chosen first.
+   After shuffling, a literal may leave out any of its labels. */
+let tuple_names = rs =>
+  Gen.shuffle_list(["a", "b", "c", "d"], rs)
+  |> List.take(_, 1 + Gen.int_bound(3, rs));
+let gen_flat_tuples = (~ill, rs): src => {
+  let names = tuple_names(rs);
+  let tuple = entries =>
+    cat([same("("), sep_by(", ", entries), same(")")]);
+  let point =
+    tuple(List.map(names, ~f=name => same(name ++ "=Int"))).implicit;
+  let number = () => gen_exp(~ill=false, ref(0), empty_env, 0, Int, rs);
+  let literal = (~omit, ~bad=false, ()) => {
+    let entries =
+      List.mapi(
+        Gen.shuffle_list(names, rs),
+        ~f=(i, name) => {
+          let value = bad && i == 0 ? same("false") : number();
+          omit && Gen.bool(rs) ? value : cat([same(name ++ "="), value]);
+        },
+      );
+    tuple(entries);
+  };
+  let one = List.length(names) == 1;
+  let omitted = () =>
+    one ? same("n") : tuple(List.map(names, ~f=_ => number()));
+  let branch = () =>
+    Gen.bool(rs)
+      ? cat([
+          same("(if true then "),
+          omitted(),
+          same(" else "),
+          literal(~omit=true, ()),
+          same(")"),
+        ])
+      : cat([
+          same("(case false | true => "),
+          literal(~omit=true, ()),
+          same(" | false => "),
+          omitted(),
+          same(" end)"),
+        ]);
+  /* Sometimes there is no type to decide between the literals. */
+  let source = Gen.int_bound(ill && !one ? 3 : 2, rs);
+  let entries = [
+    omitted(),
+    source == 3
+      ? literal(~omit=false, ()) : literal(~omit=true, ~bad=ill, ()),
+    Gen.bool(rs) ? branch() : literal(~omit=false, ()),
+  ];
+  let entries = source == 1 ? [same("p"), ...entries] : entries;
+  let elements =
+    cat([
+      same("["),
+      sep_by(", ", Gen.shuffle_list(entries, rs)),
+      same("]"),
+    ]);
+  /* With no parameter or result annotation the mixed list keeps [?]. */
+  let list_ty =
+    source == 3 || source == 1 && ill ? "[?]" : "[" ++ point ++ "]";
+  let (definition, call) =
+    if (source == 0) {
+      (
+        definition_of(
+          "run",
+          "x, y",
+          "([x], x -> y) -> [y]",
+          "fun (xs, f) -> case xs | [] => [] | h :: _ => [f(h)] end",
+        ),
+        cat([
+          same("run@<" ++ point ++ ",Int>("),
+          elements,
+          same(", read)"),
+        ]),
+      );
+    } else {
+      (
+        definition_of("same", "x", "x -> x", "fun x -> x"),
+        cat([same("same@<" ++ list_ty ++ ">("), elements, same(")")]),
+      );
+    };
+  cat([
+    definition,
+    one ? same("let n = 2 in ") : same(""),
+    switch (source) {
+    | 0 =>
+      same(
+        "let read : "
+        ++ point
+        ++ " -> Int = fun r -> r."
+        ++ List.hd_exn(names)
+        ++ " in ",
+      )
+    | 1 =>
+      cat([
+        same("let p : " ++ point ++ " = "),
+        literal(~omit=false, ()),
+        same(" in "),
+      ])
+    /* Only the function and variable draws need a definition here. */
+    | _ => same("")
+    },
+    same(source == 2 ? "let answer : " ++ list_ty ++ " = " : "let answer = "),
+    call,
+    same(" in answer"),
+  ]);
+};
+
+/* Give the quantifier laws their two spellings of a definition, and
+   a declaration for every displayed type variable to point to. */
+let with_constructors = (decl, body) =>
+  cat([
+    definition_of("identity", "t", "t -> t", "fun x -> x"),
+    same(decl ++ "let r = " ++ body ++ " in (r, identity@<Int>(0))"),
+  ]);
+
+let option_decl = "type Option(a) = + Some(a) + None in ";
+
+/* Give a payload its labels through a value beside the application. */
+let gen_constructor_tuple = (~ill, rs) => {
+  let names = tuple_names(rs);
+  let tuple = f =>
+    "(" ++ String.concat(~sep=",", List.mapi(names, ~f)) ++ ")";
+  let typ = tuple((_, l) => l ++ "=Int");
+  let value = (i, _) => Int.to_string(i + 1);
+  let payload = tuple((i, l) => l ++ "=" ++ value(i, l));
+  let bare = tuple((i, l) => i == 0 && ill ? "true" : value(i, l));
+  let pair = (a, b) => Gen.bool(rs) ? (a, b) : (b, a);
+  /* In a disagreement, the supplied Bool still determines the
+     argument. Writing the neighbor's Int instead puts an error at
+     true and changes the tuple. No field order or instance for None
+     follows from incompatible payloads. */
+  let actual = ill ? tuple((i, _) => i == 0 ? "Bool" : "Int") : typ;
+  let some = "Some@<" ++ actual ++ ">(" ++ bare ++ ")";
+  let (x, y) = pair("p", some);
+  let term =
+    if (Gen.bool(rs)) {
+      x ++ " == " ++ y;
+    } else {
+      let zs =
+        Gen.oneof_list(
+          [[], [some], ["None@<" ++ (ill ? "?" : typ) ++ ">"]],
+          rs,
+        );
+      "["
+      ++ String.concat(~sep=",", Gen.shuffle_list([x, y, ...zs], rs))
+      ++ "]";
+    };
+  with_constructors(
+    option_decl
+    ++ "let p : Option("
+    ++ typ
+    ++ ") = Some@<"
+    ++ typ
+    ++ ">("
+    ++ payload
+    ++ ") in ",
+    term,
+  );
+};
+
+/* The former default for an argument without an expected type was ?.
+   Keep this spelling as a reference for acceptance and evaluation, even
+   where inference can now give a more precise type. */
+let gen_unknown_constructor = rs => {
+  let payload =
+    Gen.oneof_list(["true", "1", "[2]", "(1,2)", "Some@<?>(3)"], rs);
+  let (prefix, empty) =
+    Gen.bool(rs) ? ("let n = None@<?> in ", "n") : ("", "None@<?>");
+  let some = "Some@<?>(" ++ payload ++ ")";
+  let (x, y) = Gen.bool(rs) ? (empty, some) : (some, empty);
+  /* Both branches typecheck at ?. Run the one that fits the actual
+     argument, so whichever use is checked first cannot fix its type. */
+  let n = Int.to_string(Gen.int_bound(20, rs));
+  let (k, value) = Gen.bool(rs) ? ("true", n) : ("false", "\"text\"");
+  let dynamic = (scrutinee, arg) =>
+    "let f = fun (k, u) -> case "
+    ++ scrutinee
+    ++ " | Some(v) => if k then string_of_int(v) else "
+    ++ (Gen.bool(rs) ? "v" : "v ++ \"!\"")
+    ++ " | None => \"\" end in f("
+    ++ k
+    ++ ", "
+    ++ arg
+    ++ ")";
+  prefix
+  ++ Gen.oneof_list(
+       [
+         dynamic("Some@<?>(u)", value),
+         "case Some@<[?]>(([] : [?])) | Some(xs) => "
+         ++ (
+           Gen.bool(rs)
+             ? "(" ++ n ++ "::xs,true::xs)" : "(true::xs," ++ n ++ "::xs)"
+         )
+         ++ " | _ => ([],[]) end",
+         "let o : ? = Some@<?>((x="
+         ++ n
+         ++ ",y=true)) in "
+         ++ "let q : Option((y=Bool,x=Int)) = o in "
+         ++ "case q | Some(r) => r | None => (y=false,x=0) end",
+         dynamic(
+           "if true then u else " ++ empty,
+           "Some@<?>(" ++ value ++ ")",
+         ),
+         x ++ " :: [" ++ y ++ "]",
+         "[" ++ x ++ "] @ [" ++ y ++ "]",
+         "[[" ++ x ++ "], [" ++ y ++ "]]",
+         "if true then [" ++ x ++ "] else [" ++ y ++ "]",
+         "Some@<?>(" ++ x ++ ") == Some@<?>(" ++ y ++ ")",
+         "case " ++ empty ++ " | None => 0 | _ => 1 end",
+         "let f = fun o -> case o | None => true | _ => false end in f("
+         ++ empty
+         ++ ")",
+         "let f = fun x -> x == "
+         ++ empty
+         ++ " in (f("
+         ++ x
+         ++ "), f("
+         ++ y
+         ++ "))",
+         "let f = fun x -> if true then x else "
+         ++ empty
+         ++ " in f("
+         ++ some
+         ++ ")",
+         "let f = fun xs -> " ++ empty ++ " :: xs in f([" ++ some ++ "])",
+         "let f = fun x -> [" ++ empty ++ ", x] in f(" ++ some ++ ")",
+       ],
+       rs,
+     );
+};
+
+/* Values of one sum can determine different parameters. A nullary
+   constructor can get all of them from its neighbors. */
+let gen_constructors = rs => {
+  let n = Int.to_string(Gen.int_bound(20, rs));
+  let (prefix, typ, a, b) =
+    Gen.oneof_list(
+      [
+        (
+          option_decl ++ "let n = None in ",
+          "Option(Int)",
+          "Some@<Int>(" ++ n ++ ")",
+          "n",
+        ),
+        (option_decl, "Option(Int)", "Some@<Int>(" ++ n ++ ")", "None@<Int>"),
+        (
+          option_decl,
+          "(x=Option(Int),y=Option(Bool))",
+          "(x=Some@<Int>(" ++ n ++ "),y=None@<Bool>)",
+          "(x=None@<Int>,y=Some@<Bool>(true))",
+        ),
+        (
+          "type Either(a,b) = + L(a) + R(b) in ",
+          "Either(Int,Bool)",
+          "L@<Int,Bool>(" ++ n ++ ")",
+          "R@<Int,Bool>(true)",
+        ),
+        (
+          "type Chain(a) = + Nil + Cons(a, Chain(a)) in ",
+          "Chain(Int)",
+          "Cons@<Int>(" ++ n ++ ",Nil@<Int>)",
+          "Nil@<Int>",
+        ),
+        (
+          "type P(a) = + E(Int) + F(P((a,a))) in let w : P(Int) = E@<Int>(1) in ",
+          "P(Int)",
+          "E@<Int>(" ++ n ++ ")",
+          "w",
+        ),
+        (
+          "type T = rec R -> "
+          ++ (
+            Gen.bool(rs)
+              ? "abs a -> rec S -> + Leaf + One(R(a)) + Two(S)"
+              : "rec S -> abs a -> + Leaf + One(R(a)) + Two(S(a))"
+          )
+          ++ " in let w : T(Int) = Two@<Int>(Leaf@<Int>) in ",
+          "T(Int)",
+          "Leaf@<Int>",
+          "w",
+        ),
+      ],
+      rs,
+    );
+  let (x, y) = Gen.bool(rs) ? (a, b) : (b, a);
+  let body =
+    Gen.oneof_list(
+      [
+        x ++ " :: [" ++ y ++ "]",
+        "[" ++ x ++ "] @ [" ++ y ++ "]",
+        "[" ++ x ++ "," ++ y ++ "]",
+        "identity@<[" ++ typ ++ "]>([" ++ x ++ "," ++ y ++ "])",
+        "if true then " ++ x ++ " else " ++ y,
+        "case true | true => " ++ x ++ " | false => " ++ y ++ " end",
+        x ++ " == " ++ y,
+      ],
+      rs,
+    );
+  with_constructors(prefix, body);
+};
+/* One labeled product under zero or more lists and pairs. The two
+   inhabitants need not put their variables at the same depth. */
+type shape =
+  | Point
+  | Elements(shape)
+  | Beside(shape, bool, bool);
+
+let gen_nested = (~mixed=false, rs) => {
+  let names = Gen.shuffle_list(["a", "b", "c"], rs);
+  let x = List.nth_exn(names, 0);
+  let y = List.nth_exn(names, 1);
+  let point = "(" ++ x ++ "=Int," ++ y ++ "=Int)";
+  let named = "(" ++ x ++ "=1," ++ y ++ "=2)";
+  let n = () => Int.to_string(Gen.int_bound(9, rs));
+  let rec draw = depth =>
+    depth == 0
+      ? Point
+      : Gen.bool(rs)
+          ? Elements(draw(depth - 1))
+          : Beside(draw(depth - 1), Gen.bool(rs), Gen.bool(rs));
+  let shape = draw(Gen.int_bound(3, rs));
+  let beside = (~named=false, left, a, b) => {
+    let b = named ? "n=" ++ b : b;
+    left ? "(" ++ a ++ "," ++ b ++ ")" : "(" ++ b ++ "," ++ a ++ ")";
+  };
+  let rec typ =
+    fun
+    | Point => point
+    | Elements(t) => "[" ++ typ(t) ++ "]"
+    | Beside(t, left, named) => beside(~named, left, typ(t), "Int");
+  let list = e => "[" ++ e ++ "]";
+  let singleton = e =>
+    Gen.oneof_list(
+      [list(e), "(" ++ e ++ " :: [])", "(" ++ list(e) ++ " @ [])"],
+      rs,
+    );
+  let branch = (a, b) =>
+    Gen.bool(rs)
+      ? "(if true then " ++ a ++ " else " ++ b ++ ")"
+      : "(case false | true => " ++ a ++ " | false => " ++ b ++ " end)";
+  let rec inhabit = (t, typed, leaf) => {
+    let term =
+      switch (t) {
+      | Point => leaf
+      | Elements(t) => singleton(inhabit(t, typed, leaf))
+      | Beside(t, left, named) =>
+        beside(~named, left, inhabit(t, typed, leaf), n())
+      };
+    let term = Gen.int_bound(6, rs) == 0 ? branch(term, term) : term;
+    typed && Gen.int_bound(3, rs) == 0
+      ? "(let v : " ++ typ(t) ++ " = " ++ term ++ " in v)" : term;
+  };
+  let ty = typ(shape);
+  let literal =
+    Gen.oneof_list(
+      [
+        "(" ++ n() ++ "," ++ n() ++ ")",
+        "(" ++ y ++ "=" ++ n() ++ "," ++ x ++ "=" ++ n() ++ ")",
+      ],
+      rs,
+    );
+  let value = same("let p = " ++ named ++ " in ");
+  let identity = definition_of("same", "x", "x -> x", "fun x -> x");
+  let call = (ty, arg) =>
+    cat([identity, value, same("same@<" ++ ty ++ ">(" ++ arg ++ ")")]);
+  let together = (a, b) => "[" ++ a ++ "," ++ b ++ "]";
+  if (mixed) {
+    /* Place the disagreement under the same lists and pairs on each
+       side. The enclosing list is allowed to have element type ?. */
+    let (a, b) =
+      Gen.oneof_list(
+        [
+          ("(let r = (a=1) in r)", "true"),
+          ("p", "(true,3)"),
+          ("(let w = (" ++ x ++ "=p) in w)", "(" ++ x ++ "=1," ++ y ++ "=2)"),
+          ("p", "(1,2,3)"),
+          ("p", "true"),
+          ("p", "(let u = (1,2) in u)"),
+          ("(let t = (x=[p],y=0) in t)", "([(true,3),(1,2)],1)"),
+          ("(let t = (x=p,y=0) in t)", "((let u=(1,2) in u),1)"),
+          ("p", "(" ++ y ++ "=false," ++ x ++ "=1)"),
+        ],
+        rs,
+      );
+    let a = inhabit(shape, false, a);
+    let a = Gen.bool(rs) ? "(let t = " ++ a ++ " in t)" : a;
+    let b = inhabit(shape, false, b);
+    call("[?]", Gen.bool(rs) ? together(a, b) : together(b, a));
+  } else {
+    let a = inhabit(shape, false, literal);
+    let b = inhabit(shape, true, "p");
+    let other = Gen.oneof_list(["true", n()], rs);
+    switch (Gen.int_bound(9, rs)) {
+    | 0 => call(ty, "(type T = " ++ ty ++ " in (" ++ b ++ " : T))")
+    | 1 => call("[?]", together("p", other))
+    | 2 => call("[?]", together(named, other))
+    | 3 => call(list(ty), "(" ++ a ++ " :: " ++ list(b) ++ ")")
+    | 4 => call(list(ty), "(" ++ list(a) ++ " @ " ++ list(b) ++ ")")
+    | 5 => call(ty, branch(a, b))
+    | 6 =>
+      cat([
+        definition_of("pair", "x", "(x,x) -> [x]", "fun (x,y) -> [x,y]"),
+        value,
+        same("pair@<" ++ ty ++ ">" ++ beside(Gen.bool(rs), a, b)),
+      ])
+    | 7 =>
+      /* Supply the constructor argument type from outside the constructor. */
+      cat([
+        identity,
+        same(
+          "let o : Option("
+          ++ ty
+          ++ ") = same@<Option("
+          ++ ty
+          ++ ")>(Some("
+          ++ a
+          ++ ")) in o",
+        ),
+      ])
+    /* All remaining draws exercise an ordinary list literal. */
+    | _ => call(list(ty), together(a, b))
+    };
+  };
+};
+
+let gen_tuples = (~ill, rs) =>
+  Gen.int_bound(2, rs) == 0
+    ? gen_constructor_tuple(~ill, rs)
+    : Gen.bool(rs) ? gen_flat_tuples(~ill, rs) : gen_nested(rs);
+
+let gen_program = (~ill, ~is_said): Gen.t(src) =>
   rs => {
     let counter = ref(0);
     let fuel = 2 + Gen.int_bound(14, rs);
@@ -1276,7 +1966,10 @@ let gen_program = (~ill): Gen.t(src) =>
           ...empty_env,
           aliases: Gen.oneof_list(unbound, rs),
         }
-        : empty_env;
+        : {
+          ...empty_env,
+          is_said,
+        };
     let (definition, uses) =
       Gen.int_bound(2, rs) == 0
         ? gen_module(~ill, counter, env, fuel, rs)
@@ -1287,6 +1980,13 @@ let gen_program = (~ill): Gen.t(src) =>
         };
     cat([
       same(alias_module ++ " in "),
+      definition_of("same", "a", "a -> a", "fun x -> x"),
+      definition_of(
+        "apply",
+        "a, b",
+        "(a -> b, a) -> b",
+        "fun (f, x) -> f(x)",
+      ),
       definition,
       same("("),
       sep_by(", ", List.map(uses, ~f=fst) @ [same("0")]),
@@ -1294,8 +1994,78 @@ let gen_program = (~ill): Gen.t(src) =>
     ]);
   };
 
-let programs = (~ill) =>
-  QCheck.make(gen_program(~ill), ~print=p =>
+/* Each callback binds a value or a function whose definition uses
+   its argument. Leaving out the applications opens all those inputs
+   at once. The written version gives the result type at every depth. */
+let gen_callbacks = (~conflict=false, rs) => {
+  let (ty, value) = Gen.bool(rs) ? ("Int", "2") : ("(a=Int)", "(a=2)");
+  let callback = (x, body) => {
+    let recursive = Gen.bool(rs);
+    let (bind, use) =
+      recursive || Gen.bool(rs) ? ("fun (_ : Int) -> ", "y(0)") : ("", "y");
+    let guard = conflict ? "pair(1, true) == [1]" : "true";
+    let body =
+      if (recursive || conflict) {
+        "if " ++ guard ++ " then " ++ body ++ " else " ++ (recursive ? use : x);
+      } else {
+        body;
+      };
+    Printf.sprintf("fun %s -> let y = %s%s in %s", x, bind, body, use);
+  };
+  let rec nest = (depth, arg) =>
+    if (depth == 0) {
+      (ty, arg);
+    } else {
+      let x = "x" ++ Int.to_string(depth);
+      let (result, body) = nest(depth - 1, x);
+      let callback = callback(x, body);
+      (
+        "[" ++ result ++ "]",
+        Printf.sprintf("umap@<%s,%s>([%s], %s)", ty, result, arg, callback),
+      );
+    };
+  if (conflict) {
+    /* Unlike umap, run has no list to settle the input before the
+       solver has to report the conflict. */
+    cat([
+      definition_of("pair", "a", "(a,a) -> [a]", "fun (x,y) -> [x,y]"),
+      definition_of("run", "a,b", "(a -> b) -> (a -> b)", "fun f -> f"),
+      same("run(" ++ callback("x", "x") ++ ")"),
+    ]);
+  } else {
+    cat([
+      definition_of(
+        "umap",
+        "a,b",
+        "([a], a -> b) -> [b]",
+        "fun (xs,f) -> case xs | [] => [] | x :: _ => [f(x)] end",
+      ),
+      same(snd(nest(Gen.int_range(2, 4, rs), value))),
+    ]);
+  };
+};
+
+/* The result parameter has no evidence. The input can be known
+   or get its type from a hole. */
+let gen_open_result = rs => {
+  let (ty, input) =
+    Gen.oneof_list([("Int", "1"), ("Bool", "true"), ("?", "?")], rs);
+  cat([
+    definition_of("empty", "a,b", "a -> [b]", "fun _ -> []"),
+    same("empty@<" ++ ty ++ ",?>(" ++ input ++ ")"),
+  ]);
+};
+
+let programs = (~ill, ~is_said) =>
+  QCheck.make(
+    Gen.oneof_weighted([
+      (8, gen_program(~ill, ~is_said)),
+      (1, gen_tuples(~ill)),
+      (2, gen_constructors),
+      (1, gen_callbacks(~conflict=false)),
+      (1, gen_open_result),
+    ]),
+    ~print=p =>
     "left out: " ++ p.implicit ++ "\nwritten:  " ++ p.explicit
   );
 
@@ -1359,8 +2129,15 @@ let same_lines = (left_out: list(string), written: list(string)): bool =>
      );
 
 /* [quick]: as many programs as take up to half a second. */
-let law = (~quick, ~aims=[], name, ~ill, holds) =>
-  QuickAndSlow.law(~quick, ~count=1000, ~aims, name, programs(~ill), holds);
+let law = (~quick, ~aims=[], ~is_said=false, ~count=1000, name, ~ill, holds) =>
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~aims,
+    name,
+    programs(~ill, ~is_said),
+    holds,
+  );
 
 /* Every `let` of [e]: its pattern and its definition. */
 let lets = (e: Exp.t): list((Pat.t, Exp.t)) => {
@@ -1877,9 +2654,14 @@ let read_as = (ctx: Ctx.t, ~left_out: list(TyVar.t), body: Typ.t): Typ.t => {
    `Int -> Int` outside of M. None if a variable of the program has a tag, which
    is not in the text that is read. */
 let in_message = (ctx: Ctx.t, ty: Typ.t): option((string, Typ.t, Typ.t)) => {
+  /* A local name can retain a phantom variable or reorder the
+     parameters. Read the visible name with its arguments, just as
+     when a human copies it. If a name stands for the whole poly,
+     there is no binder to reconstruct from the text. */
+  let named = Naming.called_applied(ctx, ty);
   let (left_out, body) =
-    ImplicitQuantification.leave_out_poly(ctx, ty)
-    |> Option.value_exn(~message="an implicit poly is not left out");
+    ImplicitQuantification.leave_out_poly(ctx, named)
+    |> Option.value(~default=([], named));
   let is_left_out = List.mem(left_out, ~equal=TyVar.equal);
   let (_, shown) = Typ.show_vars_in(~ctx, [ty], body);
   Id.Map.for_all(shown, ~f=({ var, tag, _ }: Typ.shown_var) =>
@@ -1975,7 +2757,7 @@ let tests = (
       },
     ),
     law(
-      ~quick=4,
+      ~quick=2,
       "an ill-typed program has the errors it has with its quantifiers written out",
       ~ill=true,
       p => {

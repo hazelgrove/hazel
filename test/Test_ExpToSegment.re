@@ -4475,6 +4475,98 @@ let pad_ids_tests = (
         );
       },
     ),
+    /* A parsed declaration carries one id, so its commas take theirs from it.
+       Print the two apart, as two pastes do: in one print
+       uniquify_repeated_tiles would give a repeated id anew. */
+    Alcotest.test_case(
+      "comma ids differ between type declarations printed apart",
+      `Quick,
+      () => {
+        let ids = name =>
+          Exp.fresh(
+            TyAlias(
+              TPat.fresh(
+                Param(
+                  TPat.fresh(Var(TyVar.of_written(name))),
+                  [
+                    TPat.fresh(Var(TyVar.of_written("x"))),
+                    TPat.fresh(Var(TyVar.of_written("y"))),
+                  ],
+                ),
+              ),
+              Typ.fresh(Atom(Int)),
+              Exp.fresh(Atom(Int(Util.Bigint.of_int(0)))),
+            ),
+          )
+          |> exp_to_segment
+          |> tile_ids;
+        let ids = ids("A") @ ids("B");
+        Alcotest.(check(int))(
+          "no duplicate tile ids",
+          List.length(ids),
+          List.length(List.dedup_and_sort(~compare=String.compare, ids)),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "ids of derivation terms are theirs alone, and the same at each print",
+      `Quick,
+      () => {
+        let rec ids = seg =>
+          List.concat_map(
+            seg,
+            ~f=
+              fun
+              | Piece.Tile(t) => [
+                  t.id,
+                  ...List.concat_map(t.children, ~f=ids),
+                ]
+              | Grout({ id, _ })
+              | Projector({ id, _ }) => [id]
+              | Secondary(_) => [],
+          );
+        /* Each form that prints as several tiles, on its own */
+        List.iter(
+          [
+            "x.fst",
+            "x.snd",
+            "L(x)",
+            "R(x)",
+            "roll(x)",
+            "unroll(x)",
+            "fun a -> (x, y)",
+            "fun a -> [x, y, z]",
+            "let (a, b) = x in a",
+            "case x | L(a) => a | R(b) => b end",
+            /* holes with several parts, of each sort */
+            "x y z",
+            "fun a b c -> a",
+            "fun a : T U V -> a",
+            "fun a : rec s t -> T -> a",
+          ],
+          ~f=text => {
+            let parse = () =>
+              Option.value_exn(Parser.to_term(text, ~root=Drv(Exp)));
+            let printed = term => ids(exp_to_segment(term));
+            let term = parse();
+            Alcotest.(check(bool))(
+              text ++ ", parsed twice",
+              false,
+              List.contains_dup(
+                printed(term) @ printed(parse()),
+                ~compare=Id.compare,
+              ),
+            );
+            /* The printer gives a repeated id's second tile a new one. */
+            Alcotest.(check(list(string)))(
+              text ++ ", printed twice",
+              List.map(printed(term), ~f=Id.to_string),
+              List.map(printed(term), ~f=Id.to_string),
+            );
+          },
+        );
+      },
+    ),
   ],
 );
 
@@ -4561,6 +4653,43 @@ let prints_as = (expected, exp) =>
     print_seg(exp_to_segment(parse_renaming([], expected))),
     print_seg(exp_to_segment(exp)),
   );
+
+/* A result shows a function as a fold that has the function's id. The hidden
+   function is parsed, too, but is not on the page: the marks and the arms of a
+   term look for the piece that is. */
+let folded_function_tests = (
+  "ExpToSegment.FoldedFunction",
+  [
+    test_case("a folded function's id leads to the fold", `Quick, () =>
+      List.iter(
+        ["fun x -> x", "typfun a -> 1"],
+        ~f=code => {
+          let exp = Option.value_exn(Parser.to_term(code, ~root=Exp));
+          let folded =
+            ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
+              ~settings={
+                ...exp_to_segment_settings,
+                fold_fn_bodies: `Fold,
+              },
+              exp,
+            );
+          let term_data = MakeTerm.go_impl(folded).term_data;
+          check(int, code ++ " is one piece", 1, List.length(folded));
+          List.iter(folded, ~f=fold =>
+            check(
+              option(segment),
+              code,
+              Some([fold]),
+              TermData.root_piece(Piece.id(fold), term_data)
+              |> Option.map(~f=piece => [piece]),
+            )
+          );
+        },
+      )
+    ),
+  ],
+);
 
 let renamed_binder_tests = (
   "ExpToSegment.RenamedBinder",
@@ -6953,6 +7082,7 @@ let all = [
   idempotence_tests,
   operator_hole_operand_tests,
   renamed_binder_tests,
+  folded_function_tests,
   tests,
   pad_ids_tests,
   roundtrip_tests,

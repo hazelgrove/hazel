@@ -45,9 +45,8 @@ let finality_tests = [
   ),
 ];
 
-/* Programs and their results. A value goes into a tuple type of one labeled
-   entry as that entry, by its type; one whose type is not known, when a cast
-   meets it. */
+/* A value without labels can be lifted when a single field is expected.
+   A cast makes the same decision when the type is unknown. */
 let evaluates = (name, programs) =>
   test_case(name, `Quick, () =>
     List.iter(programs, ~f=((expected, program)) =>
@@ -65,7 +64,11 @@ let singleton_lift_tests = [
       ("1", "let r = (a=1) in let (a=x) = r in x"),
       ("1", "let (a=x) = (let y = (a=1) in y) in x"),
       ("1", "let r : (a=Int) = 1 in let x : (a=Int) = r in x.a"),
-      ("(b=(a=1))", "let r = (a=1) in let x : (b=(a=Int)) = r in x"),
+      (
+        "(a=1) : (b=(a=Int))",
+        "let r = (a=1) in let x : (b=(a=Int)) = r in x",
+      ),
+      ("(b=(a=1))", "let r = (a=1) in let x : (b=(a=Int)) = (b=r) in x"),
       (
         "(b=(a=1), c=1)",
         "let r = (a=1) in let x : (b=(a=Int), c=Int) = (r, 1) in x",
@@ -84,14 +87,14 @@ let singleton_lift_tests = [
     ],
   ),
   evaluates(
-    "A value of unknown type that is not the labeled tuple is lifted",
+    "A value of unknown type without labels is lifted",
     [
       ("(a=1)", "(1 : ?) : (a=Int)"),
       ("1", "let v : ? = 1 in let r : (a=Int) = v in r.a"),
       ("1", "let f = fun (y : ?) -> let (a=x) = y in x in f(1)"),
       ("(a=(1, 2))", "let v : ? = (1, 2) in v : (a=(Int, Int))"),
-      ("(a=(b=1))", "let v : ? = (b=1) in v : (a=(b=Int))"),
-      ("(b=1)", "let f = fun (y : ?) -> let (a=x) = y in x in f((b=1))"),
+      ("(a=(b=1))", "let v : ? = (b=1) in (a=v) : (a=(b=Int))"),
+      ("(b=1)", "let f = fun (y : ?) -> let (a=x) = y in x in f((a=(b=1)))"),
       ("(a=[1])", "let v : ? = [1] in v : (a=[Int])"),
       ("(x=())", "() : (x=?)"),
     ],
@@ -250,8 +253,12 @@ let singleton_lift_tests = [
       ),
       ("2", "let t : ? = (b=1) in case t | (a=x) => 0 | _ => 2 end"),
       (
-        "0",
+        "case (b=1) : (a=(b=Int)) | (a=x) => 0 | _ => 2 end",
         "let v = (b=1) in let t : (a=(b=Int)) = v in case t | (a=x) => 0 | _ => 2 end",
+      ),
+      (
+        "0",
+        "let v = (b=1) in let t : (a=(b=Int)) = (a=v) in case t | (a=x) => 0 | _ => 2 end",
       ),
     ],
   ),
@@ -280,8 +287,12 @@ let singleton_lift_tests = [
     "With the type known, the value is that type's",
     [
       (
-        "1",
+        "case (b=1) : (a=(b=Int)) | (a=(b=1)) => 1 | _ => 0 end",
         "let f = fun (x : (a=(b=Int))) -> case x | (a=(b=1)) => 1 | _ => 0 end in let v = (b=1) in f(v)",
+      ),
+      (
+        "1",
+        "let f = fun (x : (a=(b=Int))) -> case x | (a=(b=1)) => 1 | _ => 0 end in let v = (b=1) in f(a=v)",
       ),
       ("1", "let t : ? = (b=1) in case t | (b=y) => y | (a=x) => 0 end"),
     ],
@@ -677,8 +688,7 @@ let tests = (
         {|let f : ? -> ? = fun x -> (a=x) in f(1) : (a=Int)|},
       )
     ),
-    /* One that isn't the record is lifted when the cast or the pattern
-       meets it, as it would have been by its type. */
+    /* A number is lifted when the cast or pattern meets it. */
     test_case(
       "Annotating a variable of unknown type that isn't the record", `Quick, () =>
       parse_and_evaluate_test(
@@ -715,7 +725,7 @@ let tests = (
             {|let v : ? = (a=2) in let x : (a=Int) = (let z = 1 in if z == 1 then v else z) in x.a|},
           ),
           (
-            "(a=(b=1))",
+            "(b=1) : (a=(b=Int))",
             {|let v : ? = (b=1) in let x : (a=(b=Int)) = if true then v else 1 in x|},
           ),
           (
@@ -761,20 +771,17 @@ let tests = (
         parse_and_evaluate_test(expected, program)
       )
     ),
-    /* A binder's pattern gives the value its type, so it takes a record
-       under another label as its field, as statics does when the value's
-       type is known. A rule's pattern is checked against the scrutinee:
-       there a record under another label is another record, and the
-       rules tell them apart, as they do on a typed scrutinee. */
+    /* A binder checks the type and waits at a failed cast. A rule
+       for a different label lets the next rule try. */
     test_case(
-      "A record under another label: a binder takes it, a rule passes it",
+      "A record under another label stops a binder and passes a rule",
       `Quick,
       () =>
       List.iter(
         [
-          ("(b=1)", {|let (a=x) = (b=1) in x|}),
+          ("let (a=x) = (b=1) : (a=?) in x", {|let (a=x) = (b=1) in x|}),
           (
-            "(b=1)",
+            "let (a=x) = (b=1) : (a=?) in x",
             {|let f = fun (y : ?) -> let (a=x) = y in x in f((b=1))|},
           ),
           (
@@ -837,7 +844,7 @@ let tests = (
     ),
     test_case("Ascribing a record of other labels of unknown type", `Quick, () =>
       parse_and_evaluate_test(
-        "(a=(b=1))",
+        "(b=1) : (a=(b=Int))",
         {|let v : ? = (b=1) in v : (a=(b=Int))|},
       )
     ),

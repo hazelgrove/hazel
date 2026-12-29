@@ -202,6 +202,111 @@ let tiles_missed = (seg: Haz3lcore.Segment.t): list(string) => {
   );
 };
 
+/* The memo uses structural comparison (including ids). Replaying one
+   renaming makes equal keys without relying on physical sharing. A single
+   accidental collision is possible, so retry with independent ids. */
+let check_zipper_hash = (z: Haz3lcore.Zipper.t) => {
+  let hash = Haz3lcore.MakeTerm.zipper_hash;
+  let renaming = ref(Util.Id.Map.empty);
+  let copy = EditorWork.fresh_copy(~renaming, z);
+  let replay = EditorWork.fresh_copy(~renaming, z);
+  Poly.equal(copy, replay)
+  && hash(copy) == hash(replay)
+  && (
+    List.is_empty(Haz3lcore.Zipper.zip(z))
+    || hash(z) != hash(copy)
+    || hash(z) != hash(EditorWork.fresh_copy(z))
+  );
+};
+
+/* Compare a single insertion or deletion with its starting state.
+   Require changed text and a different adjacent piece id or token.
+   Caret moves and edits that restore the text are exempt. */
+let edit_changes_hash = (z: Haz3lcore.Zipper.t, action) => {
+  open Haz3lcore;
+  let after = Test_RoundtripFuzz.apply(z, action);
+  let neighbors = (z: Zipper.t) =>
+    Tuple2.map(
+      Siblings.neighbors(z.relatives.siblings),
+      ~f=Option.map(~f=p => (Piece.id(p), Piece.token_of(p))),
+    );
+  let distinct = (a, b) =>
+    MakeTerm.zipper_hash(a) != MakeTerm.zipper_hash(b);
+  Poly.equal(neighbors(z), neighbors(after))
+  || String.equal(
+       Test_SelectionEdits.text(z),
+       Test_SelectionEdits.text(after),
+     )
+  || distinct(z, after)
+  /* Retry an accidental collision, keeping shared ids shared. */
+  || {
+    let renaming = ref(Util.Id.Map.empty);
+    let copy = EditorWork.fresh_copy(~renaming);
+    distinct(copy(z), copy(after));
+  };
+};
+
+/* Moving the caret between two interior offsets of a multi-character token
+   changes only [caret] while leaving siblings, selection and ancestors equal;
+   the hash must still distinguish the two zippers. */
+let inner_caret_changes_hash = (z: Haz3lcore.Zipper.t) => {
+  open Haz3lcore;
+  let apply = Test_RoundtripFuzz.apply;
+  let token =
+    apply(apply(apply(z, Insert("1")), Insert("2")), Insert("3"));
+  let before = apply(token, Move(Local(Left, ByChar)));
+  let after = apply(before, Move(Local(Left, ByChar)));
+  let distinct = (a, b) =>
+    MakeTerm.zipper_hash(a) != MakeTerm.zipper_hash(b);
+  /* In incomplete code the insertions need not form a single token. */
+  Poly.equal(before.caret, after.caret)
+  || distinct(before, after)
+  /* Retry an accidental collision, keeping shared ids shared. */
+  || {
+    let renaming = ref(Util.Id.Map.empty);
+    let copy = EditorWork.fresh_copy(~renaming);
+    distinct(copy(before), copy(after));
+  };
+};
+
+let fuzz_zipper_hash = {
+  open Haz3lcore;
+  open Test_RoundtripFuzz;
+  let starts =
+    Array.append([|"1", "()", "[]", "( )"|], Test_SelectionEdits.programs);
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=500,
+    "equal zippers hash alike, fresh programs and local edits separate",
+    edits_of(starts),
+    case => {
+      let (_, z) = edited(starts, ~edit=n => [wide_action_of(n)], case);
+      /* Empty tokens like () need not open a level. Also empty the
+         current level explicitly to exercise a bare enclosing tile. */
+      let empty =
+        ZipperBase.update_siblings(
+          _ => ([], []),
+          {
+            ...z,
+            selection: Selection.empty,
+            caret: Outer,
+          },
+        );
+      /* Leave a prefix before the edit even on a one-token program. */
+      let at_end = Zipper.unzip(Zipper.unselect_and_zip(z));
+      let after_space = apply(at_end, Insert(" "));
+      check_zipper_hash(z)
+      && check_zipper_hash(apply(z, Select(All)))
+      && check_zipper_hash(empty)
+      && inner_caret_changes_hash(after_space)
+      && edit_changes_hash(after_space, Insert("1"))
+      && edit_changes_hash(z, Insert("1"))
+      && edit_changes_hash(z, Destruct(Local(Left, ByChar)))
+      && edit_changes_hash(z, Destruct(Local(Right, ByChar)));
+    },
+  );
+};
+
 let fuzz_parse =
   QuickAndSlow.law(
     ~quick=5,
@@ -556,6 +661,34 @@ let tests =
   Fresh.(
     "MakeTerm",
     Exp.[
+      test_case(
+        "Two inner offsets in 123 hash differently",
+        `Quick,
+        () => {
+          open Haz3lcore;
+          let move = z =>
+            Test_RoundtripFuzz.apply(z, Move(Local(Left, ByChar)));
+          let before = move(EditorWork.zipper_of("123"));
+          let after = move(before);
+          let moved = {
+            ...before,
+            caret: after.caret,
+          };
+          check(
+            Alcotest.bool,
+            "only the caret moved",
+            true,
+            Poly.equal(moved, after),
+          );
+          let hash = MakeTerm.zipper_hash;
+          check(
+            Alcotest.bool,
+            "hash sees the move",
+            false,
+            hash(before) == hash(after),
+          );
+        },
+      ),
       test_case(
         "An unknown operator starts an expression item",
         `Quick,
@@ -2505,7 +2638,8 @@ x",
            MenhirParser.AST.invalid_token_examples,
          ),
     ]
-    @ fuzz_parse,
+    @ fuzz_parse
+    @ fuzz_zipper_hash,
   );
 
 /* Reading text with errors in it: what the editor and the CLI make of it,

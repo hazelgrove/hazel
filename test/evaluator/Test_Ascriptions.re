@@ -326,8 +326,8 @@ let g : (+ C(A)) -> Int = f in g(? : A)|},
 let g : (Int, A) -> Int = f in g(? : A)|},
   ),
   cast_case(
-    "alternating singleton-lifting casts on a function are not dropped",
-    ~expect="(a=(b=(a=(b=(a=1)))))",
+    "a function result lifted at the first cast stops at the next label",
+    ~expect="(a=1):(b=?):(a=?)",
     {|let c0 : ? -> ? = fun x -> x in
 let c1 : ? = c0 : (? -> (a=?)) in
 let c2 : ? = c1 : (? -> (b=?)) in

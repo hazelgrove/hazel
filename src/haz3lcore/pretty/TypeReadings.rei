@@ -21,13 +21,11 @@ type t = {
   ctx: Ctx.t,
   types,
   mark: option(Mark.t),
-  suggestion: option(list(Message.part)),
   lifted_ty: option(Typ.t),
   introduced_labels: list(LabeledTuple.label),
   reordered: bool,
 };
 
-/* The problems sidebar supplies a subject for the suggestion. */
-let exp: (~with_subject: bool=?, Info.exp) => t;
+let exp: Info.exp => t;
 let pat: Info.pat => t;
 let together: t => option(list(Typ.t));

@@ -80,13 +80,29 @@ let tests = (
         ),
       ])
     ),
-    test_case("a literal in a list of polymorphic values", `Quick, () =>
-      have_values([
-        (
+    test_case(
+      "a literal in a list of polymorphic values",
+      `Quick,
+      () => {
+        let example = (lists, literal) => (
           "8",
-          "let z : [poly p -> ?] = [7] in case z :: [[7]] | _ :: x2 :: _ => (case x2 | [f] => f@<Int> + 1 | _ => 0 end) | _ => 0 end",
-        ),
-      ])
+          "let z : [poly p -> ?] = [0] in case "
+          ++ lists
+          ++ " | "
+          ++ literal
+          ++ " => (case xs | [f] => f@<Int> + 1 | _ => 0 end) | _ => 0 end",
+        );
+        let first = "xs :: _";
+        let second = "_ :: xs :: _";
+        have_values([
+          example("z :: [[7]]", second),
+          example("[7] :: [z]", first),
+          example("[z,[7]]", second),
+          example("[[7],z]", first),
+          example("[z] @ [[7]]", second),
+          example("[[7]] @ [z]", first),
+        ]);
+      },
     ),
     test_case(
       "a value lifted into a tuple of one label with a quantified type",
@@ -335,7 +351,10 @@ case d | Nil => 0 | Cons(_) => 1 end|},
       () => {
         let prefix = {|type F = Int -> Int in let n : Option(a) = None in |};
         List.iter(
-          [{|(None : ?) == (n@<F> : ?)|}, {|(n@<F> : ?) == (None : ?)|}],
+          [
+            {|(None@<?> : ?) == (n@<F> : ?)|},
+            {|(n@<F> : ?) == (None@<?> : ?)|},
+          ],
           ~f=comparison =>
           parse_and_evaluate_test(
             ~ignore_constructor_types=true,
@@ -345,7 +364,7 @@ case d | Nil => 0 | Cons(_) => 1 end|},
         );
         parse_and_evaluate_test(
           "true",
-          prefix ++ {|(None : ?) == (n@<Int> : ?)|},
+          prefix ++ {|(None@<?> : ?) == (n@<Int> : ?)|},
         );
       },
     ),
@@ -453,26 +472,19 @@ len@<Bool>(Cons(true, Cons(false, Nil)))|},
         ),
       )
     ),
-    /* KNOWN, and wrong: what the present modules do. They are to get a type of
-       their own; a program that changes then moves to the tests above, with
-       the value or the error that is right. */
     test_case(
-      "a module's items and a `module` keep the cast of their annotation, as a `let` does",
+      "A module and its members keep the same casts as a let",
       `Quick,
       () => {
+        let poly = "(1 : (poly a -> a -> a))";
         have_values([
+          (poly, "module M : poly a -> a -> a = (1 : ?) in M"),
           (
-            "(1 : (poly a -> a -> a))",
-            "module M : poly a -> a -> a = (1 : ?) in M",
-          ),
-          (
-            "(1 : (poly a -> a -> a))",
+            poly,
             "module M : { let f : a -> a } = { let f = (1 : ?) } in M.f",
           ),
+          (poly, "let f : a -> a = (1 : ?) in f"),
           ("(true : Int)", "module M = { let x : Int = (true : ?) } in M.x"),
-        ]);
-        have_values([
-          ("(1 : (poly a -> a -> a))", "let f : a -> a = (1 : ?) in f"),
           ("(true : Int)", "let x : Int = (true : ?) in x"),
         ]);
       },

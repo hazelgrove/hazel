@@ -47,9 +47,8 @@
    apart from written ones. With the "Implicit quantifiers" setting off it
    hides every inserted `typfun` and `@<...>` in a term, and an implicit `poly`
    where it is outermost in a type ([leave_out_poly]), in the inspector and in
-   messages. Where it is the reason for an error, the message says so after the
-   type ([type_arguments_message]), or shows it, if two types would read the same
-   without (ErrorPrint.Print.reads_alike). A nested `poly` is kept. With the
+   messages. Where two types would then read alike the message shows their
+   quantifiers (ErrorPrint.Print.reads_alike). A nested `poly` is kept. With the
    setting on, all are shown in the editor, dimmed. */
 
 /* A variable to quantify, and where the program writes its name: for one that an
@@ -88,6 +87,8 @@ let empty_scope: scope;
    in a part of it: to be asked at every expression, on the way in. */
 let annotate: (Ctx.t, Typ.t, Exp.t) => scope;
 let enter: (scope, Exp.t) => scope;
+/* Whether two are one, as what two walks over one term are given. */
+let is_same_scope: (scope, scope) => bool;
 
 /* What a pattern annotates the definition with, `?` where it does not. */
 let written_type: Pat.t => Typ.t;
@@ -134,7 +135,7 @@ let has_implicit_id: list(Id.t) => bool;
 let is_implicit_tpat: TPat.t => bool;
 
 /* Whether a type application was inserted by elaboration, to instantiate a
-   polymorphic constructor. */
+   polymorphic value. */
 let is_implicit_typap: Exp.t => bool;
 
 /* An implicit `poly` that is outermost in a type: its binders and body. */
@@ -180,17 +181,13 @@ let strip_any: Any.t => Any.t;
 /* Remove just the inserted wrappers at the head, for a bounded display
    that need not visit the whole value. */
 let strip_exp_head: Exp.t => Exp.t;
-
-/* The whole message where [e], of type [syn], does not fit the expected type
-   [ana], if the reason is that [e] is a polymorphic value that would fit if it
-   were applied to types: its type, and after that what it needs, as a
-   suggestion. For `id` in `id(1)`, [with_subject]: "id has type a -> a; it needs
-   a type argument, e.g. id@<Int>", and else, where the reader sees what the
-   message is on: "a -> a; needs a type argument, e.g. id@<Int>". It does not have
-   the expected type, as `? -> ?` says nothing. */
-let type_arguments_message:
-  (Ctx.t, Exp.t, ~with_subject: bool, ~ana: Typ.t, ~syn: Typ.t) =>
-  option(list(Message.part));
+/* How to write [e], a polymorphic value, with its type arguments: `id@<Int>`
+   for `id`. Each is what was found for it. For one that was not, which only the
+   user knows, Int stands, but for a variable that has its name in scope for
+   itself. */
+let written_instance:
+  (Ctx.t, Exp.t, ~show: Typ.t => string, list(list(Mark.type_argument))) =>
+  string;
 
 /* The type variables rule 1 quantifies over. Exported for the tests. */
 let free_tvars: (~ctx: Ctx.t, list(Typ.t)) => list((string, option(Id.t)));

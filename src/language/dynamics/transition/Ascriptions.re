@@ -34,8 +34,15 @@ let with_variables = (tys: list(Typ.t)): Ctx.t =>
    through must still go through then. So types that differ in a label hole do not
    meet yet, and a cast between them waits. The same hole on both sides is no
    difference. */
-let meet_for_good = (ty1: Typ.t, ty2: Typ.t): option(Typ.t) =>
-  Typ.meet(~labels_known=true, with_variables([ty1, ty2]), ty1, ty2);
+let meet_for_good =
+    (~reorder_payload=false, ty1: Typ.t, ty2: Typ.t): option(Typ.t) =>
+  Typ.meet(
+    ~labels_known=true,
+    ~reorder_payload,
+    with_variables([ty1, ty2]),
+    ty1,
+    ty2,
+  );
 
 /* Whether [ty1] says all that [ty2] does, whatever their variables stand for. */
 let says_all = (ty1: Typ.t, ty2: Typ.t): bool =>
@@ -50,12 +57,18 @@ let meet_with_payload = (ty_con: Typ.t, ty: Typ.t): option(Typ.t) =>
   if (Typ.has_hole_item(ty_con) || Typ.has_hole_item(ty)) {
     let* _ =
       meet_for_good(
+        ~reorder_payload=true,
         Typ.hole_signatures_to_unknown(ty_con),
         Typ.hole_signatures_to_unknown(ty),
       );
-    Typ.meet(with_variables([ty_con, ty]), ty_con, ty);
+    Typ.meet(
+      ~reorder_payload=true,
+      with_variables([ty_con, ty]),
+      ty_con,
+      ty,
+    );
   } else {
-    meet_for_good(ty_con, ty);
+    meet_for_good(~reorder_payload=true, ty_con, ty);
   };
 
 /* Whether pushing an ascription through a list's or tuple's parts gave
@@ -126,11 +139,7 @@ type refinement =
 let is_nullary = (d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
   | Constructor(_, Some(Some(ty))) =>
-    switch (Option.map(unroll(ty), ~f=Typ.term_of)) {
-    | Some(Arrow(_) | Poly(_)) => false
-    /* Its own type is that of the value. */
-    | _ => true
-    }
+    !Option.exists(unroll(ty), ~f=Typ.is_arrow(~under_polys=true))
   /* A free one is not known to take none. */
   | _ => false
   };
@@ -360,27 +369,19 @@ let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
   | None => false
   };
 
-/* Whether a value cast to a tuple type of one labeled entry, `field`, is that
-   entry's value: 1 at (a=Int) is (a=1). Statics lifts a value by its type; one
-   whose type it did not know is lifted here, by the same rule
-   (Statics.uexp_to_info_map): any value but a tuple of one entry that is, or
-   may yet be, the field itself, or that only has the wrong label for it. A
-   term that is no value yet may still turn out to be the tuple, so it waits. A
-   function goes into the tuple with its closure and its type. */
+/* A dynamic value can take an omitted outer label only if it has
+   none of its own. As in statics, a possible match for the field
+   itself takes precedence. Wait for non-values. */
 let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
+  | Tuple(entries) when LabeledTupleStaticsHelpers.has_labels(entries) =>
+    false
   | Tuple([entry]) =>
     !
       TupleEntry.may_line_up(
         Typ.label_claim(field),
         TupleEntry.value_claim(entry),
       )
-    && !
-         LabeledTupleStaticsHelpers.is_no_tuple(
-           Ctx.empty,
-           TupleEntry.value(field),
-         )
-  /* any other form */
   | _ => Option.is_some(parts_of_value(d))
   };
 
@@ -892,7 +893,7 @@ let as_one_cast = (~first: Typ.t, ~last: Typ.t): option(Typ.t) => {
    then has to go through them. `from` says all that `ty` does, whatever fills
    the label holes, and no list in an element would carry less from there on. A
    module is asked itself: one with a hole item goes into a cast to `{ ? }`, and
-   its type does not say that it has one. */
+   its type does not say that it has one. A tuple can stick at a label hole in the target. */
 let leaves_as_is = {
   let compare =
     by_hashes((from, ty) =>
@@ -901,9 +902,10 @@ let leaves_as_is = {
       && !overrides(~first=from, ~last=ty)
     );
   (~from: Typ.t, ty: Typ.t) => (
-    Typ.fast_equal(from, ty)
+    !has_label_hole(ty)
+    && Typ.fast_equal(from, ty)
     || !Typ.knows_a_module(from)
-    && (Typ.is_unknown(ty) || compare(from, ty)): bool
+    && (Typ.is_unknown(ty) || !has_label_hole(ty) && compare(from, ty)): bool
   );
 };
 
@@ -1066,7 +1068,8 @@ let cast_on = (t: Typ.t, d: DHExp.t): option(DHExp.t) => {
 let has_type = (d: DHExp.t, t: Typ.t): bool =>
   switch (DHExp.term_of(d), Typ.term_of(t)) {
   | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
-  | (ListLit((_, ty0)), List(ty)) => Typ.fast_equal(ty0, ty)
+  | (ListLit((_, ty0)), List(ty)) =>
+    Typ.fast_equal(ty0, ty) && !has_label_hole(ty)
   | (
       Ap(
         _,
@@ -1381,20 +1384,30 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         };
       };
     | (Constructor(c, Some(Some(ty_con))), _) =>
-      switch (Option.map(unroll(ty_con), ~f=Typ.term_of)) {
-      /* The cast stays, and looks at the argument (cast_function), which the
-         constructor does not. It is the constructor's own, or says more. */
-      | Some(Arrow(_) | Poly(_)) => None
-      /* A constructor without an argument is a value of the sum: it has what the
-         two types say from here on. */
-      | _ =>
-        let+ refinement = refinement(ty_con, t);
-        switch (refinement) {
-        | Same => e
-        | To(ty) =>
+      /* Keep a function cast for its argument. A nullary constructor
+         already is a value. Keep its schema at a polymorphic cast so
+         an explicit type application can still specialize it. */
+      if (is_nullary(e)) {
+        let own =
+          switch (t_unrolled.term) {
+          | Poly(_) => ty_con
+          /* At any other type it is a value, of the schema's instance. */
+          | _ => DHExp.value_type(ty_con)
+          };
+        let+ refinement = refinement(own, t);
+        let ty =
+          switch (refinement) {
+          | Same => own
+          | To(ty) => ty
+          };
+        if (phys_equal(ty, ty_con)) {
+          e;
+        } else {
           let (_, rewrap) = DHExp.unwrap(e);
           Constructor(c, Some(Some(ty))) |> rewrap;
         };
+      } else {
+        None;
       }
     | (ProofObject(e1), ProofOf(e2))
         when Exp.fast_equal_ignoring_list_types(e1, e2) =>

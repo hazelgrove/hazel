@@ -2524,9 +2524,19 @@ let tests = (
             "let x : (a=Int, b=Bool) = (b=1,¦ a=2) in x",
             "( a = Int , b = Int ) inconsistent with expected type ( a = Int , b = Bool ) after reordering by labels",
           ),
+          /* At the function the label has yet to be added, also inside
+             an implicit type function. */
+          (
+            "let g : (l=Int -> ?) = fun¦ x -> x in g",
+            "Int -> Int consistent with expected type Int -> ? lifted to ( l = Int -> Int ) by automatically adding label l",
+          ),
           (
             "let g : (l=a -> ?) = fun¦ x -> x in g",
-            "( l = a -> a ) consistent with expected type ( l = a -> ? ) lifted to ( l = a -> a ) by automatically adding label l",
+            "a -> a consistent with expected type a -> ? lifted to ( l = a -> a ) by automatically adding label l",
+          ),
+          (
+            "let v : (poly p -> (x=Int)) = 1¦ in v",
+            "Int equals expected type lifted to ( x = Int ) by automatically adding label x",
           ),
           /* An expression says it. */
           ("let x : Int = 5¦ in x", "Int equals expected type"),
@@ -3200,19 +3210,7 @@ let tests = (
               "let f : (a=Int) -> Int = fun (a : Int) -> a in f((a=1))",
               ["Int", "(", "a", "=", "Int", ")", "a"],
             ),
-            /* Every label missing around a literal with one of its own */
-            (
-              "let r : (a=(c=Int)) = (c=1) in r",
-              words("( c = Int ) ( a = ( c = Int ) ) a"),
-            ),
-            (
-              "let r : (a=(b=(c=Int))) = (c=1) in r",
-              words("( c = Int ) ( a = ( b = ( c = Int ) ) ) a b"),
-            ),
-            (
-              "let r : (a=(b=(d=(c=Int)))) = (c=1) in r",
-              words("( c = Int ) ( a = ( b = ( d = ( c = Int ) ) ) ) a b d"),
-            ),
+            /* A pattern can still demand nested fields. */
             (
               "(fun (c=1) -> 1) : (a=(c=Int)) -> Int",
               words("( c = Int ) ( a = ( c = Int ) ) a"),
@@ -3259,7 +3257,35 @@ let tests = (
             );
           },
         );
-        /* The error is the value's, and not also that of the copy in the tuple. */
+        /* The inspector cannot offer an implicit field around a value
+           that has labels already. The label is marked instead. */
+        List.iter(
+          [
+            "let r : (a=(c=Int)) = (c=1) in r",
+            "let r : (a=(b=(c=Int))) = (c=1) in r",
+            "let r : (a=(b=(d=(c=Int)))) = (c=1) in r",
+          ],
+          ~f=code => {
+            let found = infos(code);
+            check(bool, code, false, List.exists(found, ~f=lifted));
+            check(
+              bool,
+              code,
+              true,
+              List.exists(found, ~f=info =>
+                List.exists(
+                  Info.marks_of(info),
+                  ~f=
+                    fun
+                    | InvalidLabel("c", _) => true
+                    /* Only the label itself explains this mismatch. */
+                    | _ => false,
+                )
+              ),
+            );
+          },
+        );
+        /* The error belongs to the value alone. */
         List.iter(
           [
             "let r : (a=Int) = true in r.a",
@@ -3332,6 +3358,95 @@ let tests = (
         );
         shows("[a, a, 3]", is_list, ["Age"], ~note=false);
         shows("[1, 2]", is_list, ["Int"], ~note=false);
+      },
+    ),
+    test_case(
+      "Dynamic unmatched-value mark renders rejected value message",
+      `Quick,
+      () => {
+        let render_unmatched = code => {
+          let (_, elab) =
+            StandaloneProgram.statics_and_elab(parse_exp(code));
+          let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+          let cs =
+            Haz3lcore.CachedStatics.init_from_term(
+              ~settings=CoreSettings.on,
+              ~is_dynamic_term=true,
+              result,
+            );
+          let marked =
+            List.filter_map(cs.error_ids, ~f=id =>
+              switch (Id.Map.find(cs.info_map, id)) {
+              | Some(InfoExp({ marks, _ }) as info)
+                  when
+                    List.exists(
+                      marks,
+                      ~f=
+                        fun
+                        | InexhaustiveMatch(_, Exp(_)) => true
+                        | _ => false,
+                    ) =>
+                Some(info)
+              | _ => None
+              }
+            );
+          switch (marked) {
+          | [info] =>
+            view_of(~inject_global=_ => Ui_effect.Ignore, info)
+            |> H.inner_text
+          | found =>
+            failf(
+              "expected one dynamic unmatched mark in %s, got %d",
+              code,
+              List.length(found),
+            )
+          };
+        };
+        /* A match on A is complete for the sum + A, so the source has no
+           error, and only the value that is left over is reported. */
+        let tag = "type S = + A + B in type T = + C(?) in ";
+        let plain_msg = render_unmatched(tag ++ "let C(A) = C(B) in 0");
+        check(
+          bool,
+          "plain dynamic unmatched message: " ++ plain_msg,
+          true,
+          String.is_substring(
+            plain_msg,
+            ~substring="No pattern matches the value",
+          )
+          && String.is_substring(plain_msg, ~substring="B"),
+        );
+        let ctr_msg = render_unmatched(tag ++ "case C(B) | C(A) => 0 end");
+        check(
+          bool,
+          "constructor dynamic unmatched message: " ++ ctr_msg,
+          true,
+          String.is_substring(
+            ctr_msg,
+            ~substring="No pattern matches the value",
+          )
+          && String.is_substring(ctr_msg, ~substring="C"),
+        );
+        let static_nomeet =
+          find(
+            infos("case 1 | 2 => 0 | 3 => true end"),
+            ~f=
+              fun
+              | InfoExp({ cls: Exp(Match), _ }) => true
+              | _ => false,
+          )
+          |> view_of(~inject_global=_ => Ui_effect.Ignore)
+          |> H.inner_text;
+        check(
+          bool,
+          "static inexhaustive with NoMeet: " ++ static_nomeet,
+          true,
+          String.is_substring(
+            static_nomeet,
+            ~substring=
+              "; case expression is inexhaustive. An example of a missing pattern is",
+          ),
+        );
       },
     ),
   ],

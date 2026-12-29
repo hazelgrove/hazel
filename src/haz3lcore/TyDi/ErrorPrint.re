@@ -59,14 +59,10 @@ module Print = {
   let typ_with =
       (~shown_type: Typ.t => Typ.t, ctx: Ctx.t, together: list(Typ.t))
       : (Typ.t => string) => {
-    let show = Naming.show(~ctx, List.map(together, ~f=shown_type));
+    let show = Naming.show(~ctx, ~shown_type, together);
     ty => {
       let (segment, shown) =
-        TypToSegment.typ_to_segment_shown(
-          ~settings=typ_settings,
-          ~show,
-          shown_type(ty),
-        );
+        TypToSegment.typ_to_segment_shown(~settings=typ_settings, ~show, ty);
       let tagged: ZipperBase.MapPiece.updater =
         fun
         | Tile(t) as piece =>
@@ -234,6 +230,58 @@ let type_member_mismatch_parts =
       Typ(expected),
     ]
   };
+
+let type_arguments_not_found_parts =
+    (~ctx: Ctx.t, term: Exp.t, { arguments, _ }: Mark.type_arguments)
+    : (list(part), list(part)) => {
+  let why = ({ name, missing, _ }: Mark.type_argument) =>
+    switch (missing) {
+    | None => []
+    | Some(missing) =>
+      [Text("Type argument "), Code(name)]
+      @ (
+        switch (missing) {
+        | SaidTwice(ty1, ty2) => [
+            Text(" would be both "),
+            Typ(ty1),
+            Text(" and "),
+            Typ(ty2),
+          ]
+        | InItself => [Text(" would contain itself")]
+        | OutOfScope(ty) => [
+            Text(" would be "),
+            Typ(ty),
+            Text(", which is not in scope here"),
+          ]
+        | NotReached => [
+            Text(
+              " was not looked for, as this use depends on too many others",
+            ),
+          ]
+        }
+      )
+    };
+  let example =
+    ImplicitQuantification.written_instance(
+      ctx,
+      term,
+      ~show=Print.typ_in(ctx),
+      arguments,
+    );
+  List.intersperse(
+    List.filter(List.map(List.concat(arguments), ~f=why), ~f=parts =>
+      !List.is_empty(parts)
+    ),
+    ~sep=[Text("; ")],
+  )
+  |> List.concat
+  |> (
+    parts => (
+      parts,
+      [Text("; apply it to type arguments, e.g. "), Code(example)],
+    )
+  );
+};
 
 let module_missing_members_parts = (names: list(Var.t)): list(part) => [
   Text("Module is missing members required by its signature: "),
@@ -424,10 +472,23 @@ let expectation_message =
     |> with_unsaid(ctx, ~ana, [syn]);
   };
 
-/* What helps where a module has more members than are expected. */
-let fits_at_written_signature = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): bool =>
-  Option.is_some(ModuleHelpers.at_written_signature(ctx, ~ana, syn));
-let write_signature = "; to leave out its other members, write the signature at the module, e.g. (m : S)";
+/* What helps where [syn] is expected to be [ana], after the types themselves: for
+   a module with more members than are expected, and for a function that would be
+   polymorphic if its type were written. */
+let what_helps = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): string =>
+  if (Option.is_some(ModuleHelpers.at_written_signature(ctx, ~ana, syn))) {
+    "; to leave out its other members, write the signature at the module, e.g. (m : S)";
+  } else if ((
+               switch (Typ.weak_head_normalize(ctx, ana).term) {
+               | Poly(tp, _) => TPat.binds_any_number(tp)
+               | _ => false
+               }
+             )
+             && Typ.is_arrow(Typ.weak_head_normalize(ctx, syn))) {
+    "; a function is polymorphic only where its type is written, e.g. f : a -> a";
+  } else {
+    "";
+  };
 
 let proof_escapes = name =>
   "This type mentions "
@@ -467,7 +528,7 @@ let core_mark_string =
     prn("Constructor %s needs an argument in a pattern", name)
   | ExpectationMismatch({ ana, syn, written_size }) =>
     expectation_message(~written_size?, ctx, ~ana, ~syn)
-    ++ (fits_at_written_signature(ctx, ~ana, ~syn) ? write_signature : "")
+    ++ what_helps(ctx, ~ana, ~syn)
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
     let tys = Typ.of_source(tys);
@@ -530,6 +591,7 @@ let core_mark_string =
   | TypWantConstructorFoundAp
   | TypParseFailure
   | IsDeferral(_)
+  | TypeArgumentsNotFound(_)
   | Redundant
   | ExpectedConstructor
   | ExpectedStringLiteral => "(static error)"
@@ -663,21 +725,15 @@ let exp_mark_to_string =
   | DuplicateLabel(_, _)
   | DuplicateVar(_, _)
   | NoMeet(_)
-  | CompareFun(_) => common_from_core()
-  | ExpectationMismatch({ ana, syn, _ }) =>
-    switch (
-      Option.bind(term, ~f=term =>
-        ImplicitQuantification.type_arguments_message(
-          ctx,
-          term,
-          ~with_subject=true,
-          ~ana,
-          ~syn,
-        )
-      )
-    ) {
-    | Some(parts) => string_of_parts(ctx, parts)
-    | None => common_from_core()
+  | CompareFun(_)
+  | ExpectationMismatch(_) => common_from_core()
+  | TypeArgumentsNotFound(arguments) =>
+    switch (term) {
+    | Some(term) =>
+      let (why, advice) =
+        type_arguments_not_found_parts(~ctx, term, arguments);
+      string_of_parts(ctx, why @ advice);
+    | None => "(internal)"
     }
   };
 };
@@ -770,6 +826,7 @@ let typ_mark_string =
   | BadLabel(_) => "Invalid label"
   /* Not marks statics puts on a type. The marks on a label in it are on the
      label's own node. */
+  | TypeArgumentsNotFound(_)
   | InvalidLabel(_)
   | DuplicateLabel(_)
   | BuiltinError(_)
@@ -841,6 +898,7 @@ let sig_mark_string: Mark.t => string =
   | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
+  | TypeArgumentsNotFound(_)
   | ModuleTypeMemberMismatch(_)
   | BadLabel(_)
   | InvalidLabel(_)
@@ -910,6 +968,7 @@ let tpat_mark_string: Mark.t => string =
   | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
+  | TypeArgumentsNotFound(_)
   | BadToken(_)
   | BadLabel(_)
   | InvalidLabel(_)

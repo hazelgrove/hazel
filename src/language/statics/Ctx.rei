@@ -103,6 +103,9 @@ let extend_alias:
 let constructor_schema:
   (TermBase.Typ.t, list(list(TermBase.TPat.t)), option(TermBase.Typ.t)) =>
   TermBase.Typ.t;
+/* The name applied to the given groups of parameters. */
+let result_type_for_params:
+  (TermBase.Typ.t, list(list(TermBase.TPat.t))) => TermBase.Typ.t;
 /* ctx extended with the constructors of alias NAME, whose parameters (one
    list per curried group) quantify each constructor's schema. */
 let add_ctrs_with_params:
@@ -119,14 +122,13 @@ let may_be_module: TermBase.typ_t => bool;
 /* From the newest type or value binding on. A value can also hide a path
    root. Two ctxs for which this is one object read every type alike. */
 let type_scope: t => list(entry);
-/* From the newest type, possible module, or binding that hides a
-   path root. Normal forms of resolved types depend on these. */
 let normal_scope: t => list(entry);
-/* [retail(~from, ~onto)] maps a ctx that extends [from] (physically: a ctx some
-   analysis consed onto its entries) to [onto] extended by the same entries, and
-   anything else to None. It is for repairing every ctx of an analyzed subtree
-   at once, so the rebuilt ctxs are memoized and shared: mapping them all
-   costs the number of distinct prefix cells, not the sum of their lengths. */
+/* Identical entries and mode, including the binding ids, even
+   when a second walk has rebuilt the local bindings. */
+let same: (t, t) => bool;
+/* Replace the [from] suffix of each context by [onto]. A cached
+   walk can have an equal copy of [from]. Compare at its depth only,
+   and share the rebuilt prefixes across the subtree. */
 let retail: (~from: t, ~onto: t, t) => option(t);
 
 let lookup_tvar_entry: (t, TyVar.t) => option(tvar_entry);

@@ -287,14 +287,14 @@ let tests = (
         {|Some(2)|},
         {|let my_find_map : ([?], ? -> ?) -> ? = fun (xs, f) ->
             case xs
-            | [] => None
+            | [] => None@<?>
             | x :: xs =>
               case f(x)
               | None => my_find_map(xs, f)
               | Some(y) => Some(y)
               end
             end in
-          my_find_map([1], fun r -> if r == 1 then my_find_map([1, 2], fun x -> if x == 2 then Some(x) else None) else None)|},
+          my_find_map([1], fun r -> if r == 1 then my_find_map([1, 2], fun x -> if x == 2 then Some(x) else None@<?>) else None@<?>)|},
       )
     ),
     test_case("other builtins given a branch cast to an option", `Quick, () =>
@@ -302,9 +302,9 @@ let tests = (
         ~ignore_constructor_types=true,
         {|([2], Some(2), Some(3))|},
         {|(
-            filter_map([1], fun r -> if r == 1 then find_opt([1, 2], fun x -> x == 2) else None),
-            find_mapi([1], fun (i, r) -> if r == 1 then hd_opt([2]) else None),
-            fold_left([1, 2], fun (acc, x) -> case acc | Some(y) => Some(y + x) | None => if x == 1 then option_map(Some(0), fun z -> z + x) else None end, None)
+            filter_map([1], fun r -> if r == 1 then find_opt([1, 2], fun x -> x == 2) else None@<?>),
+            find_mapi([1], fun (i, r) -> if r == 1 then hd_opt([2]) else None@<?>),
+            fold_left([1, 2], fun (acc, x) -> case acc | Some(y) => Some(y + x) | None => if x == 1 then option_map(Some(0), fun z -> z + x) else None@<?> end, None@<?>)
           )|},
       )
     ),

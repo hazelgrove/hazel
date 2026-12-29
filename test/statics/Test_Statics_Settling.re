@@ -2099,7 +2099,8 @@ let tests = (
            ("(+ A + B)", "+ A + B", "+ A + B"),
            ("T", "T", "T"),
            ("rec A -> [A]", "rec A -> [A]", "rec A -> [A]"),
-           ("poly A -> A", "poly A -> A", "poly A -> A"),
+           /* poly A -> A can now take Bool as its missing argument. */
+           ("poly A -> [A]", "poly A -> [A]", "poly A -> [A]"),
            /* A signature is shown as written: it is the type of a module,
               not the labeled tuple type of its members. */
            ("{ let x : Int }", "{ let x:Int }", "{ let x:Int }"),

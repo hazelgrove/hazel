@@ -2836,7 +2836,12 @@ module Abstract = {
     let c = clean(scope(e, e.repr, e.d.shadow) ++ rhs);
     let ty = Typ.fresh_atom(Int);
     let finished = (where, result) => {
-      switch (Test_TypeSafety.progress(result, ~next=None, ty)) {
+      switch (
+        Test_TypeSafety.(
+          final(~complete=true, Statics.Map.empty, result)
+          &&& result_keeps_type(~complete=true, result, ty)
+        )
+      ) {
       | Holds => ()
       | Fails({ why, _ }) => fail(c.source, where ++ " " ++ why)
       };
@@ -2856,7 +2861,13 @@ module Abstract = {
         ~env=Builtins.env_init,
         c.elab,
       );
-    switch (Test_TypeSafety.nothing_stuck_inside(state)) {
+    switch (
+      Test_TypeSafety.nothing_stuck_inside(
+        ~complete=true,
+        Statics.Map.empty,
+        state,
+      )
+    ) {
     | Holds => ()
     | Fails({ why, _ }) => fail(c.source, why)
     };

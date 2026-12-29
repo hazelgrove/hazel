@@ -193,7 +193,7 @@ let same_but_whitespace = (a, b) => {
 let formatting_signs = {
   let compared =
     QuickAndSlow.aim(~minimum=700, "compared for a second Format");
-  let excused = QuickAndSlow.aim("excused a second Format");
+  let excused = QuickAndSlow.aim(~maximum=10, "excused a second Format");
   QuickAndSlow.law(
     ~quick=10,
     ~count=1000,
@@ -1568,7 +1568,7 @@ let respace_tests = [
       /* The inferred type keeps its name. Also exercise the constructor
          directly, where the same hole sits in a sum. */
       displayed(
-        "fun x -> if x then (if false then Some(true) else None) else x",
+        "fun x -> if x then (if false then Some(true : ?) else None) else x",
         "Option(?)",
       );
       displayed("fun (x : (+ None + Some(?))) -> x", "Some(?)");

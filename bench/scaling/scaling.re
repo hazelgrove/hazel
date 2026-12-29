@@ -132,18 +132,27 @@ let known: list(exception_) = {
     /* A member is looked for among all of its module's: for each item that
        binds one, for each that is sealed to a signature, and at each use
        (Mod.add_modval, Ascriptions.seal, Mod.member). */
-    hold(2., Eval, ["module members"]),
+    hold(2., Eval, ["module members with signature"]),
     /* A member is looked for among all of its signature's, for each item and
        at each use (Sig.find_value). A use `M.x` also reads the whole signature
        through the path `M`, though it takes one member from it
        (Typ.sig_members), and each name of a member's type is looked for among
        the members before it (Typ.resolved_items). */
-    hold(2., Statics, ["module members"]),
-    hold(2., Edit, ["module members"]),
+    hold(2., Statics, ["module members with signature"]),
+    hold(2., Edit, ["module members with signature"]),
     /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
        all of them are gone through (Typ.weak_head_normalize). */
     hold(2., Statics, ["module type chain"]),
     hold(2., Edit, nested),
+    /* Each nested call has a type as deep as the calls inside it. */
+    hold(
+      2.,
+      Statics,
+      ["nested named arguments", "nested constructor functions"],
+    ),
+    /* The first walk of each callback collects facts from all the
+       definitions within it whose inputs are open. */
+    hold(2., Statics, ["callback lets", "callback functions"]),
     /* The edit of nested signatures no longer doubles back through the
        signatures. Statics still repairs every inner context. */
     hold(2., Statics, ["nested signatures", ...nested]),
@@ -158,6 +167,12 @@ let known: list(exception_) = {
     /* A type declared inside the proof also makes Typ.resolve_vars_in_exp
        resolve the inner expressions in each enclosing scope. */
     hold(2., Statics, ["nested proof types with types"]),
+    /* The largest cost is TupleEntry.without_repeated_labels scanning
+       the export labels. Statics also combines growing co-contexts
+       (CoCtx.union) and checks their keys along the module path
+       (CoCtx.program_names). The editor repeats statics. */
+    hold(2., Statics, ["module members", "module shadowing"]),
+    hold(2., Edit, ["module members", "module shadowing"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
@@ -198,6 +213,10 @@ let statics_only = [
   "circle with growing arguments",
   "nested mistakes",
   "nested mismatched members",
+  "callback lets",
+  "callback functions",
+  "nested named arguments",
+  "nested constructor functions",
 ];
 
 /* Families of which only the evaluation is measured: their text is as long at
@@ -358,6 +377,7 @@ let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
           zipper: with_caret_at(caret, syntax_cache.measured, zipper),
           col_target: None,
         },
+        pending_edit: false,
         syntax: syntax_cache,
       };
       let model = calculate(~settings, ~is_edited=false, cached, model);

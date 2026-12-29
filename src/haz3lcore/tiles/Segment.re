@@ -1833,6 +1833,78 @@ let opens_as_typed = (place: Form.Expansion.place, t: Tile.t): bool => {
   && Form.is_compound(Tile.label(t), sort);
 };
 
+/* Whether a form that has all its delimiters is cut if it comes to stand at
+   `place`, because one that ends earlier opens there. In a module the `=` of
+   `let x =` is its last delimiter, and so takes the first half of the `==` in
+   `let x == y = 1 in x`. */
+let is_cut_at = (place: Form.Expansion.place, t: Tile.t): bool => {
+  let (_, label, _) = Form.Expansion.typed(place, Tile.token(t, 0));
+  let last = List.length(label) - 1;
+  last > 0
+  && Tile.is_complete(t)
+  && List.length(label) < Tile.arity(t)
+  && List.is_prefix(Tile.label(t), ~prefix=label, ~equal=String.equal)
+  && List.exists(List.nth_exn(t.children, last - 1), ~f=p =>
+       Option.exists(
+         Piece.token_of(p),
+         ~f=Token.operator_extends(~delimiter=List.nth_exn(label, last)),
+       )
+     );
+};
+
+/* A module definition can still acquire an `in` after its right hand side. */
+let can_take_in = (t: Tile.t) =>
+  Sort.equal(t.sort, Mod) && Tile.is_multidelimiter(t);
+
+let member_as_expression = (t: Tile.t): Tile.t => {
+  let (form, sort) = Form.classify_label(Exp, Tile.label(t) @ ["in"]);
+  {
+    ...t,
+    form,
+    sort,
+  };
+};
+
+let member_in = t => Tile.shard_of(member_as_expression(t), 2);
+
+/* In a module an `in` that no form waits for makes the definition before it an
+   expression: `let a = 1 in 2`. Of the pieces before it, the last one first, with
+   their forms put together or not: that `in`, and the pieces with the expression.
+   None if a `;` ended the definition, or a form in it is open. */
+let take_in = (before: t): option((Tile.t, t)) => {
+  let rec convert = (id, passed, before) =>
+    switch (before) {
+    | [Piece.Tile(t), ...before] when Id.equal(t.id, id) =>
+      let passed = [Piece.Tile(member_as_expression(t)), ...passed];
+      Tile.has_end(Left, t)
+        ? List.rev_append(passed, before) : convert(id, passed, before);
+    | [p, ...before] => convert(id, [p, ...passed], before)
+    | [] => List.rev(passed)
+    };
+  /* `inside` is the form that is passed, from its last delimiter to its first. */
+  let rec go = (~inside=None, passed, before) =>
+    switch (before, inside) {
+    | ([Piece.Tile(t) as p, ...before], Some(id)) =>
+      let is_first = Id.equal(t.id, id) && Tile.has_end(Left, t);
+      go(~inside=is_first ? None : inside, [p, ...passed], before);
+    | ([Tile(t), ..._], None) when can_take_in(t) =>
+      Some((
+        member_in(t),
+        List.rev_append(passed, convert(t.id, [], before)),
+      ))
+    | ([Tile(t), ..._], None)
+        when !Tile.has_end(Right, t) || Tile.label(t) == [";"] =>
+      None
+    | ([Tile(t) as p, ...before], None) =>
+      let inside = Tile.has_end(Left, t) ? None : Some(t.id);
+      go(~inside, [p, ...passed], before);
+    | ([(Grout(_) | Secondary(_) | Projector(_)) as p, ...before], _) =>
+      go(~inside, [p, ...passed], before)
+    | ([], _) => None
+    };
+  go([], before);
+};
+
 /* How many tokens there are, with those inside of others, and gaps. */
 let rec count_tokens = (seg: t): int =>
   List.sum((module Int), seg, ~f=(p: Piece.t) =>
@@ -2886,23 +2958,33 @@ let is_padded = (seg: t): bool =>
   };
 
 module IDs = {
+  let fresh = (~make=Id.mk, ~renaming, id) =>
+    switch (Id.Map.find(renaming^, id)) {
+    | Some(id) => id
+    | None =>
+      let new_id = make();
+      renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
+      new_id;
+    };
+
   /* Assign new ids for every piece in segment, one new id for each old one:
      pieces that shared an id (the shards of an unfinished form, a projector
      and its syntax) still do. Also returns the renaming. */
-  let replace = (~make=Id.mk, seg: t): (t, Id.Map.t(Id.t)) => {
-    let renaming = ref(Id.Map.empty);
+  let replace =
+      (~make=Id.mk, ~renaming=ref(Id.Map.empty), seg: t)
+      : (t, Id.Map.t(Id.t)) => {
     /* Visit the owner before the delimiters it can take back. Only
        enter a derived id in renaming if that delimiter really exists. */
     let released = ref(Id.Map.empty);
     let fresh = id =>
-      switch (Id.Map.find(renaming^, id)) {
-      | Some(id) => id
-      | None =>
-        let new_id =
-          Id.Map.find(released^, id) |> Option.value_or_thunk(~default=make);
-        renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
-        new_id;
-      };
+      fresh(
+        ~make=
+          () =>
+            Id.Map.find(released^, id)
+            |> Option.value_or_thunk(~default=make),
+        ~renaming,
+        id,
+      );
     let rec segment = (seg: t): t =>
       fold_right((p, rest) => [piece(p), ...rest], seg, [])
     and piece = (p: Piece.t): Piece.t =>

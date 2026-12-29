@@ -68,10 +68,14 @@ let tests = (
       "a tuple with another label is not lifted into a family of one label",
       "type F(t) = (x=t) in let v : F((y=Int)) = (y=1) in 0",
     ),
-    evaluates_to(
-      "but a variable is",
-      "(x=(y=1))",
+    one_error(
+      "a name for the same tuple keeps its label",
       "type F(t) = (x=t) in let u = (y=1) in let v : F((y=Int)) = u in v",
+    ),
+    evaluates_to(
+      "a tuple can be the explicit field of a family of one label",
+      "(x=(y=1))",
+      "type F(t) = (x=t) in let u = (y=1) in let v : F((y=Int)) = (x=u) in v",
     ),
     evaluates_to(
       "a rule for another label is not for the payload",
@@ -93,7 +97,7 @@ let tests = (
       "a constructor is lifted into a tuple of one label, through ?",
       "1",
       opt
-      ++ "let v : ? = S in let w : (a=(x=Int) -> O((x=Int))) = v in case w.a(1) | S(r) => r.x | N => 0 end",
+      ++ "let v : ? = S@<?> in let w : (a=(x=Int) -> O((x=Int))) = v in case w.a(1) | S(r) => r.x | N => 0 end",
     ),
     evaluates_to(
       "and a builtin",

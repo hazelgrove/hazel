@@ -202,6 +202,28 @@ let rec expected_pat_type =
   };
 };
 
+/* The first pass finds each checked member's own type, including those
+   nested in it. A second pass to report errors may have a more precise
+   signature from outside, so compare the type again there, without running
+   another first pass at every level (see binding_item). */
+type trial = {
+  bindings: list((string, Typ.t)),
+  fits: bool,
+};
+type settling =
+  | Unsettled
+  | Trying(ref(Id.Map.t(trial)))
+  | Settled(Id.Map.t(trial));
+
+let is_same_settling = (settling1: settling, settling2: settling): bool =>
+  switch (settling1, settling2) {
+  | (Unsettled, Unsettled) => true
+  | (Trying(found1), Trying(found2)) => phys_equal(found1, found2)
+  | (Settled(found1), Settled(found2)) =>
+    Id.Map.equal(Poly.equal, found1, found2)
+  | (Unsettled | Trying(_) | Settled(_), _) => false
+  };
+
 /* The analyzed signature's items the module does not define. */
 let missing_items =
     (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {
