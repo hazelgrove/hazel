@@ -83,6 +83,29 @@ let at_sort = (~sort, source) => {
   };
 };
 
+/* Every term, position and projector is indexed exactly as in a
+   fresh read, including ids that no visible decoration uses. */
+let check_indexes =
+    (
+      ~check,
+      ~terms,
+      ~term_data,
+      ~projectors,
+      ~projector_list,
+      fresh: MakeTerm.t,
+    ) => {
+  check("terms by id", Id.Map.equal(Poly.equal, terms, fresh.terms));
+  check(
+    "term positions and pieces",
+    Id.Map.equal(Poly.equal, term_data, fresh.term_data),
+  );
+  check(
+    "projectors by id",
+    Id.Map.equal(Poly.equal, projectors, fresh.projectors),
+  );
+  check("projector order", Poly.equal(projector_list, fresh.projector_list));
+};
+
 /* Reparse exactly the completed pieces that supplied the editor's
    hole ids. The complete pass above checks how they were obtained. */
 let same_parse = (~root, z) => {
@@ -105,18 +128,13 @@ let same_parse = (~root, z) => {
     same_pieces(snapshot.source, result.completed_seg, snapshot.completed),
   );
   check("term", Poly.equal(kept.term, fresh.term));
-  check("terms by id", Id.Map.equal(Poly.equal, kept.terms, fresh.terms));
-  check(
-    "term positions and pieces",
-    Id.Map.equal(Poly.equal, kept.term_data, fresh.term_data),
-  );
-  check(
-    "projectors by id",
-    Id.Map.equal(Poly.equal, kept.projectors, fresh.projectors),
-  );
-  check(
-    "projector order",
-    Poly.equal(kept.projector_list, fresh.projector_list),
+  check_indexes(
+    ~check,
+    ~terms=kept.terms,
+    ~term_data=kept.term_data,
+    ~projectors=kept.projectors,
+    ~projector_list=kept.projector_list,
+    fresh,
   );
 };
 

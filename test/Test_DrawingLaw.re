@@ -94,8 +94,16 @@ let same_picture =
     "current selection",
     List.equal(Id.equal, selection_ids, s.selection_ids),
   );
-  let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
-    MakeTerm.go_impl(segment);
+  let fresh = MakeTerm.go_impl(segment);
+  Edit.check_indexes(
+    ~check=require,
+    ~terms=s.terms,
+    ~term_data=s.term_data,
+    ~projectors=s.projectors,
+    ~projector_list=s.projector_list,
+    fresh,
+  );
+  let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } = fresh;
   let draw = paint(~globals, ~statics, editor);
   Poly.equal(
     draw(s),
