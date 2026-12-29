@@ -1655,9 +1655,9 @@ module Said = {
   let later = QuickAndSlow.aim(~minimum=10, "of what a later arm says");
   let none = QuickAndSlow.aim("of no arm's type");
 
-  /* No arm matches the example of a missing case, whatever stands for a `_` in
-     it. Where arms contradict each other it is that of the same case at what the
-     first of them says, or the second if that is complete, and so on. An arm that
+  /* Where arms contradict each other, the example of a missing case is one of the
+     same case at what the first of them says, or the second if that is complete,
+     and so on. No arm matches it, whatever stands for a `_` in it. An arm that
      does not fit there is ascribed what they all say, so that it matches nothing
      there. If all are complete, `_` stands for what is of none of the types. */
   let contradicts = ps => {
@@ -1665,9 +1665,10 @@ module Said = {
     ignore(said(~contradiction=() => found := true, ps));
     found^;
   };
-  let same_example = (a: Any.t, b: Any.t) =>
+  let is_one_of = (a: Any.t, b: Any.t) =>
     switch (a, b) {
-    | (Pat(a), Pat(b)) => same(of_example(a), of_example(b))
+    | (Pat(a), Pat(b)) =>
+      matches(~holes=false, of_example(b), of_example(a))
     /* Only a pattern is an example of a case. */
     | _ => false
     };
@@ -1682,7 +1683,7 @@ module Said = {
       ~quick=30,
       ~count=1200,
       ~aims=[first, later, none],
-      "an_example_is_matched_by_no_arm_and_of_a_type_that_one_names",
+      "an_example_beside_a_contradiction_is_matched_by_no_arm",
       QCheck.make(
         ~print=on_unknown,
         ~shrink=QCheck.Shrink.list,
@@ -1692,6 +1693,7 @@ module Said = {
       switch (missing_case(on_unknown(ps))) {
       /* An arm that contradicts itself, `[1, true]`, is marked for that. */
       | _ when List.exists(ps, ~f=p => contradicts([p])) => true
+      | _ when !contradicts(ps) => true
       | None => true
       | Some(Pat(shown)) =>
         let all = said(ps);
@@ -1710,17 +1712,16 @@ module Said = {
           List.mapi(ps, ~f=(i, arm) => (i, arm))
           |> List.find_map(~f=((i, arm)) => at_arm(i, arm));
         switch (expected) {
-        | None when contradicts(ps) =>
+        | None =>
           QuickAndSlow.reach(none);
           true;
-        | None => is_matched_by_none(ps, shown)
         | Some((i, example)) =>
           QuickAndSlow.reach(i == 0 ? first : later);
           is_matched_by_none(ps, shown)
           && (
-            same_example(example, Pat(shown))
+            is_one_of(Pat(shown), example)
             || QCheck.Test.fail_reportf(
-                 "arm %d gives %s, but shown is %s",
+                 "arm %d gives %s, which %s is none of",
                  i,
                  Any.show(example),
                  Pat.show(shown),

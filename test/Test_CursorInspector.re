@@ -2575,7 +2575,8 @@ let tests = (
             )
           };
         };
-        let plain_msg = render_unmatched("(fun ((a, b) : ?) -> 3)(2)");
+        let plain_msg =
+          render_unmatched("(fun ((a, b) : ?) -> 3)((1, 2, 3))");
         check(
           bool,
           "plain dynamic unmatched message: " ++ plain_msg,

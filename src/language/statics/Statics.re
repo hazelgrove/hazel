@@ -5075,7 +5075,9 @@ and check_coverage =
       List.map2_exn(pats, fits, ~f=(p, fits) =>
         constraint_at(fits ? arm_ty : known, p)
       );
-    switch (Coverage.check(constraints, arm_ty).exhaustiveness) {
+    switch (
+      Coverage.check(~concrete=true, constraints, arm_ty).exhaustiveness
+    ) {
     | Exhaustive => None
     | Inexhaustive(_) as missing => Some(missing)
     };

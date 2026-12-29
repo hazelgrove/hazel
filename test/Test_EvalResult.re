@@ -237,14 +237,18 @@ let test_unmatched = () => {
     );
   };
   let tag = "type T = + C(?) in ";
-  shown("(fun 3 : ? -> 3)(2)", ["2"]);
-  shown("let f = fun 3 : ? -> 3 in (f(2), f(4))", ["2", "4"]);
-  shown(tag ++ "case C(2) | C(1) => 0 end", ["C(2)"]);
-  shown(tag ++ "let C(1) = C(2) in 0", ["C(2)"]);
+  let pair = "(fun ((a, b) : ?) -> 3)";
+  shown(pair ++ "((1, 2, 3))", ["(1, 2, 3)"]);
+  shown(
+    "let f = " ++ pair ++ " in (f((1, 2, 3)), f((4, 5, 6)))",
+    ["(1, 2, 3)", "(4, 5, 6)"],
+  );
+  shown(tag ++ "case C(2) | C(true) => 0 | C(false) => 1 end", ["C(2)"]);
+  shown(tag ++ "let C((a, b)) = C((1, 2, 3)) in 0", ["C((1, 2, 3))"]);
   shown(tag ++ "case C(2) | C(1) => 0 | _ => 1 end", []);
   shown(tag ++ "case C(?) | C(1) => 0 | _ => 1 end", []);
-  shown("fun x -> (fun 3 : ? -> 3)(2)", []);
-  shown("if ? then (fun 3 : ? -> 3)(2) else 3", []);
+  shown("fun x -> " ++ pair ++ "((1, 2, 3))", []);
+  shown("if ? then " ++ pair ++ "((1, 2, 3)) else 3", []);
 };
 
 let test_after_empty_case = () => {
