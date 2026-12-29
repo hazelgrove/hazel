@@ -207,12 +207,7 @@ let toggle = (kind, ~multi, z: t, ~root): option(t) => {
   | Code =>
     /* Comment each line: destroy selection, split on newlines,
      * wrap each line in #...#, re-insert with newlines between */
-    let text =
-      Segment.to_string(
-        ~refractor_seg_to_seg=Triggers.refractor_seg_to_seg,
-        ~projector_to_segment=Triggers.projector_to_invoke,
-        content,
-      );
+    let text = Insert.selected_text(Token.comment_delim, z);
     let* () =
       Insert.is_valid_quote_content(Token.comment_delim, text)
         ? Some() : None;

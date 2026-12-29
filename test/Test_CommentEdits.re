@@ -281,7 +281,16 @@ let open_keys = () => {
   same("#a(xbc\n1", perform(z, type_keys("(x")));
 };
 
-let open_toggle = () =>
+let open_toggle = () => {
+  List.iter(
+    ["^^probe(1)", "^^fold(2)", "^^probe(1) + ^^fold(2)"],
+    ~f=code => {
+      let text = "#note\n" ++ code;
+      let z = perform(load(text), [Move(End), ToggleLineComment]);
+      same("#note#\n#" ++ code ++ "#", z);
+      same(text, perform(z, [ToggleLineComment]));
+    },
+  );
   List.iter(
     ["#", "#  ", "#123", "#x\n1", " #abc\n1", "1\n#left"],
     ~f=text => {
@@ -289,6 +298,7 @@ let open_toggle = () =>
       same(text, perform(z, [ToggleLineComment, ToggleLineComment]));
     },
   );
+};
 
 /* Generate the text on each side of the cut along with its expected
    reading, without asking the editor where the clipboard starts. */
