@@ -661,6 +661,14 @@ let errors = [
       "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
     ],
   ),
+  (
+    id ++ "type Wrap(t) = + W(t) in case id(W(2)) | W(x) => id(x) ++ \"!\" end",
+    ["Expecting type String but got inconsistent type Int"],
+  ),
+  (
+    id ++ "case id(Some(Some(1))) | Some(Some(x)) => id(x) ++ \"!\" | _ => \"\" end",
+    ["Expecting type String but got inconsistent type Int"],
+  ),
   /* and in a module, whose type then changes from walk to walk. */
   (
     id

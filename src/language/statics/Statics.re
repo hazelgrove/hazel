@@ -342,7 +342,9 @@ let any_fn = Arrow(syn, syn) |> Typ.temp;
 let constructor_head = (ctx, ana, name) =>
   switch (ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)) {
   | Some(ty) => (Typ.is_arrow(ty) ? ty : any_fn, ty)
-  | None => (any_fn, any_fn)
+  /* The result can still be an argument being inferred. A pattern
+     takes its payload from that result even before the family is known. */
+  | None => (any_fn, Typ.is_open(ana) ? Typ.temp(Arrow(syn, ana)) : any_fn)
   };
 
 let apply_instance = (ctx, user_term, program_term, args) =>
