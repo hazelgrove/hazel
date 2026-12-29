@@ -7484,8 +7484,12 @@ let usage = (ctx: Ctx.t, spine: recursive_spine): usage => {
     | Sig(Open(_)) => raise(Sig.OpenSignature)
     /* Items are read on their own, with none. */
     | TypeMember(_) => none
-    /* Substitution leaves a proof's expression alone. */
-    | ProofOf(_)
+    /* The annotation of a proposition observes its type parameters
+       as any other member does. A signature still as written in
+       the quotation can only be compared as written. */
+    | ProofOf(e) =>
+      let annotations = TypWalk.annotations(e);
+      List.exists(annotations, ~f=has_open_sig) ? whole() : all(annotations);
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)

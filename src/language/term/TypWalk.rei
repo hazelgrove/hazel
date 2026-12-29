@@ -65,6 +65,9 @@ type t = TermBase.Typ.t;
    is no such part. A proof's annotations are inside the expression it quotes. */
 let parts: t => list(t);
 
+/* The outermost type annotations in a quoted expression. */
+let annotations: TermBase.Exp.t => list(t);
+
 /* [ty] with [f] of each of its [parts]; [ty] itself if that changes none. */
 let map_parts: (t => t, t) => t;
 

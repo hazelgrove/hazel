@@ -5816,6 +5816,22 @@ let tests = (
       {|type F(a)={type P=proof_of let _=([]:[a]) in true end} in fun (m:F(Int)) -> (m:F(Bool))|},
     ),
     inconsistent_typecheck(
+      "An argument used in a proposition matters in a recursive signature",
+      {|type F(a)={type P=proof_of let _=([]:[a]) in true end;let l:[F(a)]} in fun (m:F(Int)) -> (m:F(Bool))|},
+    ),
+    inconsistent_typecheck(
+      "A recursive signature sees an argument of a quoted signature",
+      {|type F(a)={type P=proof_of let _:{let x:[a]}={let x=[]} in true end;let l:[F(a)]} in fun (m:F(Int)) -> (m:F(Bool))|},
+    ),
+    no_marks_test(
+      "A parameter erased by a constant alias stays unused inside a quotation",
+      {|type K(b)=Int in type F(a)={type P=proof_of (1:K(a))==1 end;let l:[F(a)]} in fun (m:F(Int)) -> (m:F(Bool))|},
+    ),
+    no_marks_test(
+      "A recursive call does not observe a parameter hidden in its proposition",
+      {|type F(a)={type P=proof_of type a=Int in let _=([]:[a]) in true end;let l:[F(a)]} in fun (m:F(Int)) -> (m:F(Bool))|},
+    ),
+    inconsistent_typecheck(
       "An explicit abstraction binds through a quotation too",
       {|type F=abs a -> {type P=proof_of let _=([]:[a]) in true end} in fun (m:F(Int)) -> (m:F(Bool))|},
     ),
