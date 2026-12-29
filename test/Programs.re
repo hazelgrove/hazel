@@ -572,18 +572,30 @@ let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
       ++ body
       ++ ")";
     | `Before =>
-      switch (pick([`Type, `Use, `Test, `Theorem, `Projector], st)) {
+      switch (pick([`Type, `Use, `Test, `Projector], st)) {
       | `Type =>
         let (scope, alias) = gen_alias(scope, gen_ty(scope, 1, st), st);
         Printf.sprintf("(%s in\n%s)", alias, exp(~scope, t));
       | `Projector => Printf.sprintf("^^fold(%s)", exp(t))
       | `Use => Printf.sprintf("(use Int in\n%s)", exp(t))
-      | `Theorem =>
-        let fact = new_name(scope, "t", ["x", "y", "t"], st);
-        Printf.sprintf("(theorem %s = %s in\n%s)", fact, exp(Bool), exp(t));
       | `Test =>
-        let test = gen_test(exp(Bool), st);
-        Printf.sprintf("(%s;\n%s)", test, exp(t));
+        /* State and test the same proposition. The theorem does not
+           displace a test, and a variable in the proposition must mean
+           the same thing on both sides of the fact binding. */
+        let fact =
+          switch (variables(scope, ~quotable=false)) {
+          | [(x, _), ..._] when scope.options.shadows => x
+          | _ => "t" ++ Int.to_string(scope.count)
+          };
+        let statement = exp(Bool);
+        let test = gen_test(statement, st);
+        Printf.sprintf(
+          "(theorem %s = %s in %s;\n%s)",
+          fact,
+          statement,
+          test,
+          exp(t),
+        );
       }
     | `Field =>
       let other = exp(gen_ty(scope, 0, st));

@@ -1115,6 +1115,15 @@ let tests = (
           "let f : (a=Int, b=Bool) -> Int = ? in f(b=_, a=1)",
         ),
         ("an ascription", "((a=1) : (a=?))"),
+        ("a fact only", "theorem t = true in t"),
+        (
+          "a fact and a variable of the same name",
+          "let t = (a=1) in theorem t = t.a == 1 in t",
+        ),
+        (
+          "a misplaced fact name and an ill-typed statement",
+          "type T = Int in theorem _ : T = 1 in (a=true)",
+        ),
         ("project_labels", "project_labels((a=1, b=true), `b`, `a`)"),
         ("select_labels", "select_labels((a=1, b=true), `a`)"),
         ("omit_labels", "omit_labels((a=1, b=true), `a`)"),

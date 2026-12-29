@@ -434,8 +434,8 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
       ? [def] : [];
   switch (e.term) {
   | Asc(e, _) => [e]
-  /* A fact can justify a proof step, but the type of the body never
-     depends on its statement. The full pass still checks it. */
+  /* A fact binds no value whose type the body could need. Only the
+     full pass needs the statement, to check it and record the rule. */
   | Theorem(_, statement, _) => [statement]
   | Let(p, def, _) => of_binding(p, def)
   | Module(items) =>
