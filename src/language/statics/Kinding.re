@@ -198,7 +198,11 @@ and judge_form = (scope, ctx, ty) => {
       let (t1, t2) = (proper_part(t1), proper_part(t2));
       taking_entries([t1, t2], ProdExtension(t1, t2));
     })
+  /* The expression rule checks the values. Keep checking every type
+     argument here too, before a projection can reduce the maker. */
   | Path(Literal(_)) => as_written(Type)
+  | Path(Call(f, a)) =>
+    proper(() => Path(Call(proper_part(f), proper_part(a))))
   | Path(Instantiate(p, t)) =>
     proper(() => Path(Instantiate(proper_part(p), proper_part(t))))
   | Path(Narrow(p, t)) =>

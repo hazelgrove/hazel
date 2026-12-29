@@ -1,7 +1,8 @@
 /* Progress and preservation for all programs (POPL 2019).
    Elaboration succeeds and has the program's type. Each step keeps
    that type. With no step left a term is final. For a complete program
-   that means a value of its type or an undefined operation.
+   that means a value of its type, an undefined operation or a
+   livelit still waiting for its model.
 
    Draw programs with and without holes, unknown types and marks. After
    each edit check the evaluator with the original program's cache.
@@ -181,7 +182,11 @@ let read = (~source=?, ~complete=false, e: Exp.t): said => {
     };
   let typ =
     Types.type_of(
-      ~stage=Option.is_none(source) ? Residual(complete) : Elaboration,
+      ~stage=
+        switch (source) {
+        | Some(info) => Elaboration(info)
+        | None => Residual(complete)
+        },
       ~at,
       Lazy.force(Types.builtins),
       e,
@@ -254,9 +259,8 @@ let has_gap =
 let gaps = (e: Exp.t): gaps => {
   let hole = ref(false);
   let typ = ref(false);
-  let rec f_exp = (continue, e: Exp.t) => {
+  let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
-    | LivelitName(_)
     | EmptyHole
     | MultiHole(_)
     | Invalid(_)
@@ -267,16 +271,7 @@ let gaps = (e: Exp.t): gaps => {
     /* No other form is a hole, or has a type that the walk does not visit. */
     | _ => ()
     };
-    /* A livelit name waits for a model (Triggers.expand_livelit).
-       When it has one, check that model for gaps like any argument. */
-    switch (e.term) {
-    | Ap(_, fn, model) =>
-      switch (Exp.strip_wrappers(fn).term) {
-      | LivelitName(_) => f_exp(continue, model)
-      | _ => continue(e)
-      }
-    | _ => continue(e)
-    };
+    continue(e);
   };
   let check_hole = (wrap, continue, node) => {
     switch ((wrap(node): Any.t)) {
@@ -424,7 +419,7 @@ let test_results = (~complete, info, state) => {
     | (_, Indet) =>
       /* Any non-Bool value fails the test's unboxing demand. */
       switch (classify(~probe=true, info, e)) {
-      | Indeterminate(Undefined_operation) => true
+      | Indeterminate(Undefined_operation | Needs_model) => true
       | Value
       | Indeterminate(_) => !complete
       | Unexplained(_) => false
@@ -499,13 +494,14 @@ let property = (~after_step_from=?, name, verdict) =>
     });
   };
 
-/* The five reasons for indeterminacy. */
+/* The reasons for indeterminacy. */
 let reason =
   fun
   | Final.Hole => "A hole needs filling, as in ? + 1."
   | Failed_cast => "A value fails a type demand, as in (true : ?) + 1."
   | Marked => "Statics marks the operation, as in let (a=a) = (a=3) in a.a."
   | Unbound => "A name has no binding, as in nope + 1."
+  | Needs_model => "A livelit without a model has no value, as in ^slider + 1."
   | Undefined_operation => "The operation has no value on its arguments, as in 1 / 0.";
 
 /* ---- The properties ---- */
@@ -547,13 +543,14 @@ let progress = status =>
     },
   );
 
-/* In a complete program only an undefined operation such as 1 / 0 can block a result. */
+/* A complete program can still demand an undefined operation or
+   the expansion of a livelit whose model has not been supplied. */
 let progress_for_complete_programs = (e, status) =>
   property(
     "progress for complete programs",
     switch (status) {
     | Final.Value
-    | Indeterminate(Undefined_operation) => Holds
+    | Indeterminate(Undefined_operation | Needs_model) => Holds
     | Indeterminate(why) => fails(e, "expected a value. " ++ reason(why))
     | Unexplained(stuck) => fails(stuck, "no reason to stop")
     },
@@ -732,10 +729,10 @@ let applied = (elab: Exp.t): applied => {
   };
 };
 
-/* An original and a change to try with its evaluation cache. */
+/* Each edit starts with the same program and its evaluation cache. */
 type case = {
   exp: Exp.t,
-  edit: ProgramEdits.edit,
+  edits: list(ProgramEdits.edit),
   order: option(int),
   may_diverge: bool,
 };
@@ -769,7 +766,7 @@ let gen = (~original, st): case => {
   let order =
     Programs.percent(25, st)
       ? Some(QCheck.Gen.int_bound(1_000_000, st)) : None;
-  let edit =
+  let edit = _ =>
     Programs.percent(75, st)
       ? ProgramEdits.Misplace(QCheck.Gen.int_range(0, 5999, st))
       : ProgramEdits.gen(st);
@@ -784,7 +781,7 @@ let gen = (~original, st): case => {
           : Programs.gen(~one_result=!wide, options, st);
   {
     exp: Programs.parse(src),
-    edit,
+    edits: List.init(original && !quick ? 20 : 1, ~f=edit),
     order,
     may_diverge: labeled,
   };
@@ -844,7 +841,7 @@ let coverage = (~original) => {
   let aim = QuickAndSlow.aim;
   let compared = aim(~minimum=20, "compared");
   let complete = aim(~minimum=original ? 20 : 0, "complete programs");
-  let complete_edits = aim(~minimum=original ? 5 : 0, "complete edits");
+  let complete_edits = aim(~minimum=original ? 50 : 0, "complete edits");
   let (program_counts, record_program) = trace_counts("program");
   let (edit_counts, record_edit) = trace_counts("edit");
   let left_out = aim(~minimum=2, "with a quantifier left out");
@@ -913,7 +910,7 @@ let coverage = (~original) => {
     | Breaks(why) => Alcotest.fail(why)
     | Safe(trace) =>
       record_edit(~compared=edited, trace);
-      if (trace.complete) {
+      if (trace.complete && trace.evaluated) {
         reach(complete_edits);
       };
       if (has_error) {
@@ -934,6 +931,9 @@ let law = (~original) => {
   QuickAndSlow.law(
     ~quick=1,
     ~count=80,
+    /* The original stream checks twenty edits per program. Give each
+       draw a part so shards can divide the work without sharing a cache. */
+    ~parts=original ? 80 : 16,
     ~aims,
     original
       ? "Progress and preservation for complete programs"
@@ -960,12 +960,14 @@ let law = (~original) => {
           ),
       gen(~original),
     ),
-    ({ exp, edit, order, may_diverge }) => {
+    ({ exp, edits, order, may_diverge }) => {
       let (info, elab) = StandaloneProgram.statics_and_elab(exp);
       let (judged, prev) =
         run(~prev=IncrEval.empty, ~order?, ~max_steps, info, exp, elab);
       program(~may_diverge, info, exp, elab, judged);
-      edited(judge_edit(~prev, ~order, ~max_steps, exp, edit));
+      List.iter(edits, ~f=edit =>
+        edited(judge_edit(~prev, ~order, ~max_steps, exp, edit))
+      );
       true;
     },
   );
@@ -1808,6 +1810,18 @@ let tests = (
     holds_of(
       "let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x",
     ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "theorem x = module M={} in true in 0",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "theorem x = ({}:{}) == {} in 0",
+    ),
+    holds_of(~require_complete=true, "theorem x = use Int in true in 0"),
+    holds_of("theorem x = type x = { ? } in () in []"),
     /* A constructor keeps its sum after its declaration leaves scope,
        even when a module or a second sum has the same name. */
     holds_of(
@@ -1936,6 +1950,28 @@ let tests = (
     ),
     holds_of(~speed=`Quick, "let t : (?,?) = (1,2) in let (a=_,_) = t in 1"),
     holds_of("let t : (?,?) = (a=1,2) in let (a=x,_) = t in x"),
+    Test_Evaluator_Prelude.regression(
+      "a parameter's type is retained outside of the module that has it",
+      () => {
+        let (info_map, _) =
+          Test_Evaluator_Prelude.parse_exp(
+            "(module M = { type T = Int } in fun x : M.T -> x + 1)(true)",
+          )
+          |> StandaloneProgram.statics_and_elab;
+        has_static_error(info_map);
+      },
+    ),
+    Test_Evaluator_Prelude.regression(
+      "a member's annotation beside a value of unknown type", () =>
+      String.equal(
+        {|"s":Int + 1|},
+        Types.text(
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            {|module M = { let x : Int = ("s" : ?) } in M.x + 1|},
+          ),
+        ),
+      )
+    ),
     holds_of("(module M = { type T = Int } in fun x : M.T -> x + 1)(true)"),
     holds_of({|module M = { let x : Int = ("s" : ?) } in M.x|}),
     holds_of("let f = string_length in (f, 1)"),
@@ -1946,6 +1982,32 @@ let tests = (
       {|module M={let n= ^slider(2); let s= ^js("1","1")} in (M.n,M.s)|},
     ),
     holds_of(~require_complete=true, "(^emotion)(50)"),
+    holds_of(~speed=`Quick, ~require_complete=true, "^slider + 1"),
+    holds_of(~require_complete=true, "(fun s:String -> s)(^js)"),
+    holds_of(~require_complete=true, "module M={let x= ^emotion} in M.x"),
+    holds_of(~require_complete=true, "test ^slider == 2 end"),
+    Alcotest.test_case(
+      "A livelit waits only for its own model",
+      `Quick,
+      () => {
+        let parse = Test_Evaluator_Prelude.parse_exp;
+        let status = src =>
+          Final.observe(Statics.Map.empty, parse(src)).status;
+        Alcotest.(check(bool))(
+          "reason for the stop",
+          true,
+          Poly.equal(
+            status("^slider + 1"),
+            Final.Indeterminate(Needs_model),
+          ),
+        );
+        expect_stop(
+          "the other field still steps",
+          false,
+          parse("(^slider, 1 + 2)"),
+        );
+      },
+    ),
     holds_of(~speed=`Quick, {|(a= ^js(42, "1"))|}),
     holds_of({|let n = 1 in {let t = (^slider(n), 1)}|}),
     holds_of(
@@ -1956,16 +2018,13 @@ let tests = (
     holds_of({|case [fun x:String -> 2] | [f] => f(^js) | _ => 0 end|}),
     holds_of("range(1, _)"),
     Alcotest.test_case(
-      "holes in binders, signatures and quotations", `Slow, () =>
+      "holes in binders, signatures and quotations", `Quick, () =>
       List.iter(
         [
           "theorem ? = true in 1",
           "let f : poly ? -> Int = typfun (a, b) -> 1 in f@<Int>",
           "module M : { ?; let x : Int } = { let x = 1 } in M",
           "of_alfa_exp ? + 1 end",
-          "^slider + 1",
-          "(fun s:String -> s)(^js)",
-          "module M={let x= ^emotion} in M.x",
         ],
         ~f=src => {
           let exp = Test_Evaluator_Prelude.parse_exp(src);

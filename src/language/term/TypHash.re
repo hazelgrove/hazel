@@ -180,6 +180,7 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
       [hp, hl],
     );
   | Path(Literal(_)) => None
+  | Path(Call(p, a)) => all(42, [p, a])
   | Path(Instantiate(p, a)) => all(40, [p, a])
   | Path(Narrow(p, a)) => all(41, [p, a])
   | ProdExtension(a, b) => all(17, [a, b])

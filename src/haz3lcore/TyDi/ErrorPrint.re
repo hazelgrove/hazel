@@ -1,3 +1,4 @@
+let want_path = "A call in a type needs a stable path. Give this argument a name with let first";
 open Language;
 open Poly;
 
@@ -411,7 +412,23 @@ let expectation_message =
 
 /* What helps where a module has more members than are expected. */
 let fits_at_written_signature = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): bool =>
-  Option.is_some(ModuleHelpers.at_written_signature(ctx, ~ana, syn));
+  Option.is_some(ModuleHelpers.at_written_signature(ctx, ~ana, syn))
+  && (
+    !Typ.hides_members(ctx, ana)
+    || (
+      switch (Typ.head_sig(ctx, ana), Typ.head_sig(ctx, syn)) {
+      | (Some(want), Some(have)) =>
+        !
+          List.is_empty(
+            ModuleHelpers.missing_items(
+              ~ana_items=Sig.items(have),
+              Sig.items(want),
+            ),
+          )
+      | _ => false
+      }
+    )
+  );
 let write_signature = "; to leave out its other members, write the signature at the module, e.g. (m : S)";
 
 let hidden_type = (error: Mark.hidden_error) =>
@@ -419,12 +436,6 @@ let hidden_type = (error: Mark.hidden_error) =>
   | CompareHidden(name) =>
     prn(
       "The module hides type %s. Use a comparison function it provides",
-      name,
-    )
-  | CompareVariable(name) =>
-    prn(
-      "Type variable %s has no equality. Pass a comparison function for %s",
-      name,
       name,
     )
   | SignatureOnly(name) =>
@@ -527,6 +538,7 @@ let core_mark_string =
   | TypParamApplyArityMismatch(_)
   | TypFunApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
+  | TypWantPath
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | HiddenType(_)
@@ -640,6 +652,7 @@ let exp_mark_to_string =
   | TypParamApplyNonArrowKind(_)
   | TypParamApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
+  | TypWantPath
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)
@@ -727,6 +740,7 @@ let typ_mark_string =
   | TypWantConstructorFoundAp => "Expected a constructor, found application"
   | TypWantConstructorFoundType(ty) =>
     prn("Expected a constructor, found type %s", Print.typ_in(ctx, ty))
+  | TypWantPath => want_path
   | TypWantTypeFoundAp => "Constructor application must be in sum"
   | TypDuplicateConstructor(name) =>
     prn("Constructor %s already used in this sum", name)
@@ -856,6 +870,7 @@ let sig_mark_string: Mark.t => string =
   | TypParamApplyArityMismatch(_)
   | TypFunApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
+  | TypWantPath
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | TypEntryDependsOnItself(_)
@@ -922,6 +937,7 @@ let tpat_mark_string: Mark.t => string =
   | TypParamApplyArityMismatch(_)
   | TypFunApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
+  | TypWantPath
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | TypEntryDependsOnItself(_)

@@ -252,6 +252,7 @@ let rec observe =
     };
   };
   switch (p.term) {
+  | TypeParams(_) => Blocked
   | EmptyHole
   | MultiHole(_)
   | Invalid(_)

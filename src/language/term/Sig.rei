@@ -24,8 +24,9 @@ type reading =
   | Member(member)
   /* A hole or invalid piece where the member would be named. */
   | Incomplete
-  /* A `let` whose pattern is not a name, `let (a, b) : (Int, Int)`. */
+  /* A declaration whose pattern is not a name, `let (a, b) : (Int, Int)`. */
   | NotAName;
+let not_a_name: TermBase.Pat.t => bool;
 let read_item: t => reading;
 let member_of_item: t => option(member);
 let members: list(t) => list(member);

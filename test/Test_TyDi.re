@@ -244,6 +244,31 @@ let entry_label_tests = (
 let variable_tests = (
   "TyDi.Variables",
   [
+    test_case("Short and expanded headers make the same offers", `Quick, () =>
+      List.iter(
+        [
+          (
+            "let id@<elem>(x : el¦) = x in id",
+            "let id = typfun elem -> fun (x : el¦) -> x in id",
+            "em",
+          ),
+          (
+            "module F@<elem>(X:{let value:elem}) = X.va¦ in F",
+            "module F = typfun elem -> fun (x:{let value:elem}) -> x.va¦ in F",
+            "lue",
+          ),
+          (
+            "module F@<a>(X:a) = { type Ticket = a } in let t:F@<Int>(1).Ti¦",
+            "module F = typfun a -> fun (x:a) -> { type Ticket = a } in let t:F@<Int>(1).Ti¦",
+            "cket",
+          ),
+        ],
+        ~f=((short, long, tail)) =>
+        List.iter([short, long], ~f=code =>
+          check(option(string), code, Some(tail), tydi_suggest(code))
+        )
+      )
+    ),
     tydi_test(
       ~name="Complete variable prefix",
       ~code="let myvar = 5 in my¦",
@@ -715,6 +740,22 @@ let suggestible_tests = {
 let type_tests = (
   "TyDi.Types",
   [
+    tydi_test(
+      ~name="A hidden type of the result of a call",
+      ~code="let make : Int -> { type Ticket } = ? in let t : make(1).Ti¦",
+      ~expect=Some("cket"),
+    ),
+    tydi_test(
+      ~name="A type in a submodule of an instantiated module",
+      ~code=
+        "let m : poly a -> { module Inner : { type Item = a } } = ? in let t : m@<Int>.Inner.It¦",
+      ~expect=Some("em"),
+    ),
+    tydi_test(
+      ~name="A value of an instantiated module",
+      ~code="let m : poly a -> { let push : a -> a } = ? in m@<Int>.pu¦",
+      ~expect=Some("sh"),
+    ),
     tydi_test(
       ~name="Type variable completion: Int",
       ~code="let x : In¦",

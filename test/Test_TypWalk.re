@@ -918,6 +918,29 @@ let programs = [
          n,
        )
   ),
+  /* Each of two independent chains doubles the previous argument.
+     Comparing their results needs each pair of owners only once. */
+  program(~n=16, "shared arguments of calls that make modules", n =>
+    "type S={type T;let x:T;let read:T -> Int} in "
+    ++ "let g:Int -> S=fun i -> {type T=Int;let x=i;let read=fun k->k} in "
+    ++ "let f=fun (x:Int) -> fun (y:Int) -> x in let a0=1 in let b0=1 in "
+    ++ chain(n, (i, j) =>
+         Printf.sprintf(
+           "let a%d=f(a%d)(a%d) in let b%d=f(b%d)(b%d)",
+           i,
+           j,
+           j,
+           i,
+           j,
+           j,
+         )
+       )
+    ++ Printf.sprintf(
+         "module P={let t=g(a%d);let z=g(b%d)} in P.t.read(P.z.x)",
+         n,
+         n,
+       )
+  ),
   program("a program with a module of nested applications", n =>
     "module M = { type F(a, b) = + C(a, b, F(a, b)); type R0 = Int; "
     ++ chain(~between="; ", n, applied)

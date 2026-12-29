@@ -1708,10 +1708,11 @@ let entries = [
   ),
 ];
 
-/* Two implementations of a two-element interface. Nothing in a client
-   uses an unknown type. The representation may be printed for the person
-   running the program. Only an observation made by the *program* is
-   required to agree. Run the round trip through ? separately. */
+/* Two implementations of a two-element interface. Clients in the
+   representation law use neither unknown types nor comparison through
+   type variables (including library functions that compare). Both can
+   expose the representation, as can printing a private value. Compare
+   public observations and test the round trip through ? separately. */
 module Abstract = {
   type representation =
     | Ints
@@ -1828,13 +1829,13 @@ module Abstract = {
        and conjugate the transition table by the same permutation. */
     let (ty, a, b, inspect) = encoding(repr);
     let (x, y) = swap ? (b, a) : (a, b);
+    let read = swap ? "1-" ++ inspect : inspect;
     fmt(
-      "{type T=%s; let x:T=%s; let y:T=%s; let read(z:T)=if %s==%s then 0 else 1; let step(z:T)=if read(z)==0 then %s else %s}",
+      "{type T=%s; let x:T=%s; let y:T=%s; let read(z:T)=%s; let step(z:T)=if read(z)<1 then %s else %s}",
       ty,
       x,
       y,
-      inspect,
-      number(swap),
+      read,
       named(fst(e.table)),
       named(snd(e.table)),
     );
@@ -1852,7 +1853,7 @@ module Abstract = {
       fail(source, "the hiding law excludes unknowns");
     };
     let c = clean(source);
-    /* Even with no written ?, fun y -> y==1 can have an unknown
+    /* Even with no written ?, fun y -> y can have an unknown
        domain. Inspect the inferred types before runtime erasure. */
     Id.Map.iter(c.infos, ~f=(info: Info.t) =>
       switch (info) {
@@ -2007,7 +2008,7 @@ module Abstract = {
       let n = b => number(h(b));
       let f =
         fmt(
-          "fun (z:Int) -> if z==%s then %s else %s",
+          "fun (z:Int) -> case z | %s => %s | _ => %s end",
           n(false),
           n(fst(e.table)),
           n(snd(e.table)),
@@ -2218,32 +2219,25 @@ module Abstract = {
     fmt("%s %s %s", wrap(x), d.other_first ? "==" : "!=", wrap(y));
   };
   let with_box = "type Box(t)= + Pack(t) in ";
-  let forbidden = (~variable, source) =>
+  let forbidden = source =>
     equality_error(
       source,
       text => {
         let t = String.lowercase(text);
         let says = sub => String.is_substring(t, ~substring=sub);
         (says("compar") || says("equal"))
-        && (
-          variable
-          || (says("function") || says("operation"))
-          && (says("module") || word(text, "A"))
-        );
+        && (says("function") || says("operation"))
+        && (says("module") || word(text, "A"));
       },
     );
 
-  let equality = (~variable, e) => {
+  let equality = e => {
     let test = (ty, v) => compare(e.d, ty, v, v);
     ignore(closed(with_box ++ test("Int", "1")));
-    let bad =
-      variable
-        ? "typfun a -> fun (x:a) -> " ++ test("a", "x")
-        : scope(e, e.repr, false) ++ test("A.T", "A.x");
-    forbidden(~variable, with_box ++ bad);
+    let pre = scope(e, e.repr, false);
+    forbidden(with_box ++ pre ++ test("A.T", "A.x"));
     /* A module comparison can inspect a manifest equation even if it
-       has no value members. Type parameters local to the equation are
-       bound, whereas a and A.T from the client remain abstract. */
+       has no value members. A.T is hidden even under a binder. */
     let equation = t =>
       switch (e.d.alias) {
       | Direct => "type U=" ++ t
@@ -2251,7 +2245,7 @@ module Abstract = {
       | Pair => fmt("type U(b)=(b,%s)", t)
       | Match => fmt("type U={type V=%s}", t)
       | Lift => fmt("type U=poly b -> b -> %s", t)
-      | Parens => fmt("type U=(x=%s)", t)
+      | Parens => fmt("type U=(%s,Int)", t)
       };
     let at = t =>
       fmt(
@@ -2260,16 +2254,12 @@ module Abstract = {
         e.d.other_first ? "==" : "!=",
       );
     ignore(closed(at("Int")));
-    forbidden(
-      ~variable,
-      variable
-        ? "typfun a -> " ++ at("a") : scope(e, e.repr, false) ++ at("A.T"),
-    );
+    forbidden(pre ++ at("A.T"));
   };
 
   /* Check depth separately. A bad message for a shallow carrier must
      not hide a missing check for one behind type abbreviations. */
-  let deep_equality = (~variable, e) => {
+  let deep_equality = e => {
     let width = e.d.int_ ? 16 : 17;
     let layers = String.make(width, '[') ++ "a" ++ String.make(width, ']');
     let depth = 17 + List.length(e.d.inside);
@@ -2286,11 +2276,7 @@ module Abstract = {
         op,
       );
     ignore(closed(source("", "Int")));
-    let bad =
-      variable
-        ? source("typfun t -> ", "t")
-        : source("module A:{type T}={type T=Int} in ", "A.T");
-    forbidden(~variable, bad);
+    forbidden(source("module A:{type T}={type T=Int} in ", "A.T"));
   };
 
   /* The member's owner is also an operand. Opening {type T;let x:T}
@@ -2306,16 +2292,14 @@ module Abstract = {
          )
       ++ compare(e.d, "S", "A", "B");
     ignore(closed(source("=Int", "1")));
-    List.iter(["0", "1"], ~f=v =>
-      forbidden(~variable=false, source("", v))
-    );
+    List.iter(["0", "1"], ~f=v => forbidden(source("", v)));
     /* Even when no value mentions T, comparing run-time manifest
        evidence could distinguish an Int seal from a Bool seal. */
     let no_value =
       with_box
       ++ "type S={type T} in module A:S={type T=Int} in module B:S={type T=Bool} in "
       ++ compare(e.d, "S", "A", "B");
-    forbidden(~variable=false, no_value);
+    forbidden(no_value);
   };
 
   /* Only the selected definition and its dependencies need to be
@@ -2496,6 +2480,31 @@ module Abstract = {
       );
     let path = make ++ "@<Int>(A)";
     let declarations = pre ++ "let m=" ++ path ++ " in ";
+    /* A view that actually drops a member is needed again when its
+       local name disappears. Its printed type must still check. */
+    let wide = pre ++ "module W={let tag=1;let more=true} in ";
+    let call = maker => maker ++ "@<Int>((W:Key))";
+    let through =
+      e.d.other_first
+        ? fmt("module B:Key=W in %s@<Int>(B).x", make)
+        : fmt("let b=(W:Key) in %s@<Int>(b).x", make);
+    let observe = rhs => {
+      let source =
+        wide ++ fmt("let it=(%s) in %s.read(it)", rhs, call(make));
+      let c = closed(source);
+      let (ctx, ty) = at_it(c);
+      let text = inspect(ctx, ty);
+      reads(source, ctx, ty, text);
+      public_observation(c, "0");
+      text;
+    };
+    expect(
+      wide,
+      "a signature view survives its temporary name",
+      observe(call(make) ++ ".x"),
+      observe(through),
+    );
+    ignore(reject(wide ++ make ++ "@<Int>(W).x"));
     let arg = e.d.other_first ? "N" : "Int";
     let same =
       by(
@@ -2525,6 +2534,65 @@ module Abstract = {
       pre ++ "let one=" ++ unstable ++ " in one.read(one.x)",
       "0",
     );
+  };
+
+  /* A hidden input whose representation is also used for a fresh
+     result. The parameter can be shadowed before the module is built.
+     A temporary name at any call may disappear before the type is
+     inspected. Check both the printed path and the type it denotes. */
+  let nested_calls = e => {
+    let pre =
+      scope(e, e.repr, false)
+      ++ fmt("module Rival:Id=%s in ", implementation(e, e.repr, true))
+      ++ "let make:Id -> Id=fun m -> let k=m in "
+      ++ (e.d.shadow ? "let m=Rival in " : "")
+      ++ "{type T=k.T; let x=k.x; let y=k.y; let step=k.step; let read=k.read} in let g=make in ";
+    let depth = 2 + List.length(e.d.inside);
+    let rec nest = (maker, n, root) =>
+      n == 0 ? root : fmt("%s(%s)", maker, nest(maker, n - 1, root));
+    let path = nest("make", depth, "A");
+    let index = e.d.int_;
+    let observe = rhs => {
+      let source =
+        pre
+        ++ by(
+             e.d,
+             "A",
+             b => {
+               let at = nest("g", depth, b);
+
+               fmt(
+                 "let it=(%s) in %s.read((it:%s.T))",
+                 rhs(b, at),
+                 path,
+                 at,
+               );
+             },
+           );
+      let c = closed(source);
+      let (ctx, ty) = at_it(c);
+      let shown = inspect(ctx, ty);
+      reads(source, ctx, ty, shown);
+      reads(source, ctx, ty, path ++ ".T");
+      public_observation(c, number(index));
+      shown;
+    };
+    let field = "." ++ named(index);
+    let direct = observe((_, at) => at ++ field);
+    let cut = e.d.other_first ? 1 : depth;
+    let via =
+      observe((b, _) =>
+        fmt(
+          "let tmp=%s in %s%s",
+          nest("g", cut, b),
+          nest("g", depth - cut, "tmp"),
+          field,
+        )
+      );
+    expect(pre, "inspected after the second name leaves", direct, via);
+    let bad =
+      pre ++ fmt("%s.read(%s%s)", nest("make", depth, "Rival"), path, field);
+    ignore(reject(bad));
   };
 
   let law = (~aims=[], ~quick=3, ~count=72, name, holds) => {
@@ -2573,23 +2641,13 @@ module Abstract = {
   let reynolds =
     law(
       ~aims=transitions,
-      "changing the encoding commutes with a polymorphic client",
+      "changing the encoding commutes with a polymorphic client without equality",
       parametric,
-    );
-  let below_aliases = variable =>
-    law(
-      ~quick=1,
-      ~count=24,
-      ~aims=[("inequalities", e => !e.d.other_first)],
-      variable
-        ? "abbreviations cannot enable comparison at a type variable"
-        : "abbreviations cannot enable comparison at a hidden type",
-      deep_equality(~variable),
     );
   let hidden_laws = [
     law(
       ~aims=[representation, ...transitions],
-      "without unknowns a hidden representation cannot be distinguished",
+      "without unknowns or polymorphic comparison a hidden representation cannot be distinguished",
       equivalent,
     ),
     law(
@@ -2617,9 +2675,15 @@ module Abstract = {
     law(
       ~aims=operators,
       "hidden components have no public equality",
-      equality(~variable=false),
+      equality,
     ),
-    below_aliases(false),
+    law(
+      ~quick=1,
+      ~count=24,
+      ~aims=[("inequalities", e => !e.d.other_first)],
+      "abbreviations cannot enable comparison at a hidden type",
+      deep_equality,
+    ),
     law(
       ~aims=operators,
       "a module cannot expose a hidden value through equality",
@@ -2674,12 +2738,6 @@ module Abstract = {
       survivor,
     ),
   ];
-  let variable_law =
-    law(
-      ~aims=operators,
-      "polymorphic components have no equality",
-      equality(~variable=true),
-    );
   let calls =
     law(
       ~aims=[
@@ -2689,6 +2747,17 @@ module Abstract = {
       ],
       "the same function on the same path denotes one type",
       applicative(~short=false),
+    );
+  let nested_law =
+    law(
+      ~aims=[
+        representation,
+        ("shadowed maker parameter", e => e.d.shadow),
+        ("names for inner calls", e => e.d.other_first),
+        ("four calls", e => List.length(e.d.inside) == 2),
+      ],
+      "naming a nested call preserves the displayed type and the result",
+      nested_calls,
     );
   let constant_law =
     law(
@@ -2713,33 +2782,15 @@ module Abstract = {
     );
 };
 
-/* Advance once at each language change. All generators are compiled
-   and typechecked even before their syntax is available. */
-type stage =
-  | Visible
-  | Hidden
-  | Calls
-  | Short;
-let stage = Hidden;
-let variable_equality = true;
 let tests = {
-  open Abstract;
-  let extra =
-    switch (stage) {
-    | Visible => []
-    | Hidden => hidden_laws
-    | Calls => hidden_laws @ [calls, constant_law]
-    | Short =>
-      hidden_laws @ [calls, constant_law, short_visible_law, short_calls]
-    };
-  (
+  Abstract.(
     "Module name laws",
     List.concat(
       visible
       @ [reynolds]
       @ entries
-      @ extra
-      @ (variable_equality ? [variable_law, below_aliases(true)] : []),
+      @ hidden_laws
+      @ [calls, nested_law, constant_law, short_visible_law, short_calls],
     ),
   );
 };

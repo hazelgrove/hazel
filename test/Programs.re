@@ -1974,6 +1974,28 @@ let hidden = {
           ),
           "A.B",
         );
+    /* Check the same clients at applications. The expression and its
+       annotation can choose the maker, its alias or the result's name.
+       Neither a repeated call nor a second name is a fresh seal. */
+    let (decl, m) =
+      if (percent(35, st)) {
+        let header =
+          switch (pick([`Long, `ShortLet, `ShortModule], st)) {
+          | `Long =>
+            fmt(
+              "let make: poly k -> %s -> %s = typfun k -> fun arg -> ",
+              view,
+              view,
+            )
+          | `ShortLet => fmt("let make@<k>(arg:%s):%s = ", view, view)
+          | `ShortModule => fmt("module make@<k>(Arg:%s):%s = ", view, view)
+          };
+        let maker = header ++ body ++ " in let f=make in ";
+        let arg = percent(50, st) ? m : fmt("f@<Int>(%s)", m);
+        (decl ++ maker, fmt("make@<Int>(%s)", arg));
+      } else {
+        (decl, m);
+      };
     let names = fmt("module N = %s in ", m);
     let which = () => pick([m, "N"], st);
     let x = which() ++ ".x";

@@ -22,6 +22,10 @@ module IdTag: {
     secondary: secondary_runs,
     incomplete: incomplete_tiles,
     lexeme: option(string),
+    /* On an elaborated selection, the receiver checked as a path.
+       Substitution can replace any part of it with a value. */
+    [@default false]
+    checked_selection: bool,
     called: names,
   }
   /* What a type was written by: names, or two that disagree, where types of

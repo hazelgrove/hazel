@@ -15,6 +15,7 @@ type reason =
   | Failed_cast
   | Marked
   | Unbound
+  | Needs_model
   | Undefined_operation;
 
 type evidence =
@@ -27,8 +28,9 @@ exception Not_final(Exp.t);
    the parent only once both children have been checked. */
 let both = (left, right) =>
   switch (left) {
-  /* A partial operation must never hide a failed cast in a sibling. */
-  | Some(Undefined_operation) => Option.first_some(right, left)
+  /* An undefined operation or missing model must never hide a
+     failed demand in a strict sibling. */
+  | Some(Undefined_operation | Needs_model) => Option.first_some(right, left)
   | Some(Hole | Failed_cast | Marked | Unbound)
   | None => Option.first_some(left, right)
   };
@@ -510,7 +512,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   switch (e.term) {
   /* A livelit name has no value until it has a model and expands.
      An unexpanded name cannot supply e.g. a String to a cast. */
-  | LivelitName(_)
+  | LivelitName(_) => Some(Needs_model)
   | EmptyHole
   | MultiHole(_)
   | Invalid(_)

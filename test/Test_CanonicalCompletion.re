@@ -2086,8 +2086,10 @@ let clippable_guard_tests = {
            value-level `typfun` (Exp) from the type-level `abs` (now Typ),
            and gave tpats comma and application molds (`T(a, b)`).
            89 -> 90 labels, one more at each sort but Rul: a signature's
-           `module M`, whose bare `module` is an identifier's token too. The same holds for the new single-token `type`. */
-        "Exp 68/90 | Pat 11/90 | Typ 18/90 | TPat 7/90 | Rul 1/90",
+           `module M`, whose bare `module` is an identifier's token too. The same holds for the new single-token `type`.
+           Typ 18 -> 19 adds `@<...>` in a module path.
+           Pat 11 -> 12 adds type parameters in a definition. */
+        "Exp 68/90 | Pat 12/90 | Typ 19/90 | TPat 7/90 | Rul 1/90",
         table,
       )
     ),

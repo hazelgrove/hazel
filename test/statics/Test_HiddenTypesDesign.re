@@ -231,24 +231,18 @@ let programs: list((string, list(row))) = [
         }),
       ),
       row(
-        ~later=
-          Gives({
-            ty: "Int",
-            value: "1",
-          }),
         "made twice by one call",
         make ++ "let a = make(1) in\nlet b = make(1) in\na.read(b.start)",
-        Errors(["b.start: Expecting type a.T but got inconsistent type b.T"]),
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
       ),
       row(
-        ~later=
-          Errors([
-            "make(1).start: Expecting type Int but got inconsistent type make(1).T",
-          ]),
         "made, and used without a name",
         make ++ "make(1).start + 1",
         Errors([
-          "make(1).start: Type T is hidden. Give its module a name with let first",
+          "make(1).start: Expecting type Int but got inconsistent type make(1).T",
         ]),
       ),
     ],
@@ -470,9 +464,10 @@ let programs: list((string, list(row))) = [
       row(
         "an implicitly quantified type variable",
         "let eq : (a, a) -> Bool = fun (x, y) -> x == y in eq@<Int>(1, 0)",
-        Errors([
-          "x == y: Type variable a has no equality. Pass a comparison function for a",
-        ]),
+        Gives({
+          ty: "Bool",
+          value: "false",
+        }),
       ),
       row(
         "only a local parameter of a type equation",
@@ -485,6 +480,23 @@ let programs: list((string, list(row))) = [
       row(
         "a parameter bound inside the equation",
         "let ok = typfun a -> let m = { type T = poly a -> a -> Bool } in m == m in ok@<Int>",
+        Gives({
+          ty: "Bool",
+          value: "true",
+        }),
+      ),
+      row(
+        "a polymorphic comparison can inspect a hidden value",
+        a
+        ++ "let different = typfun t -> fun (x:t,y:t) -> x != y in different@<A.T>(A.start,A.next(A.start))",
+        Gives({
+          ty: "Bool",
+          value: "true",
+        }),
+      ),
+      row(
+        "comparison through mem at unknown",
+        a ++ "mem([A.start],A.start)",
         Gives({
           ty: "Bool",
           value: "true",
@@ -807,7 +819,8 @@ let tests = ("Statics.HiddenTypesDesign", cases);
 /* Use the module design generator's bindings, second names and ways of
    checking a value. Generate the interface and its two implementations
    together so changing a representation cannot invalidate a
-   body. The observation is an Int even when the private value is a Bool. */
+   body. Clients use neither unknown types nor polymorphic comparison.
+   The observation is an Int even when the private value is a Bool. */
 let draw = {
   open QCheck.Gen;
   let+ names = gen_second_names

@@ -573,7 +573,8 @@ and remold_stray = (~in_drv=false, shape, t: Tile.t): Tile.t =>
 /* An open form takes what follows as its child. A stray prefix still
    expects its operand at the sort of its right nib: the parentheses
    after `!` in a type enclose an expression. */
-and remold_after_tile = (s: Sort.t, acc: t, t: Tile.t, tl: t): t => {
+and remold_after_tile =
+    (~item=Sort.TPat, s: Sort.t, acc: t, t: Tile.t, tl: t): t => {
   let r = snd(Tile.nibs(t));
   let acc = [Piece.Tile(t), ...acc];
   if (!Tile.has_end(Right, t)) {
@@ -590,7 +591,12 @@ and remold_after_tile = (s: Sort.t, acc: t, t: Tile.t, tl: t): t => {
       | Concave(_)
       | Convex => (acc, r.shape, tl)
       };
-    remold_onto(acc, shape, rest, s);
+    /* A stray operand does not end the surrounding type member.
+       Its next semicolon still belongs to that module or signature. */
+    switch (s) {
+    | TPat => remold_tpat(~item, acc, shape, rest)
+    | _ => remold_onto(acc, shape, rest, s)
+    };
   };
 }
 and remold_template = (sort: Sort.t, acc: t, shape, seg: t): t => {
@@ -870,7 +876,8 @@ and remold_tpat = (~item=Sort.TPat, acc: t, shape, seg: t): t =>
       remold_onto(acc, shape, seg, item)
     | Tile(t) =>
       switch (remold_tile(TPat, shape, t)) {
-      | None => remold_after_tile(TPat, acc, remold_stray(shape, t), tl)
+      | None =>
+        remold_after_tile(~item, TPat, acc, remold_stray(shape, t), tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         remold_after_tile(TPat, acc, t, tl)
       | Some(t) =>
@@ -1207,6 +1214,16 @@ and remold_sig = (acc: t, shape, seg: t): t =>
       }
     }
   }
+/* Parentheses after a binder give it parameters. At the start
+   of a module name, or after an annotation that ended its run, they
+   are a new operand. Keep them intact even in an invalid header. */
+and remold_mpat_tile = (shape, t) =>
+  if (shape != Nib.Shape.Convex
+      && (Tile.is_paren_shaped(t) || Tile.is_empty_tuple_shaped(t))) {
+    None;
+  } else {
+    remold_tile(MPat, shape, t);
+  }
 and remold_mpat_uni =
     (acc: t, shape, seg: t, parent_sorts: list(Sort.t)): (t, Nib.Shape.t, t) =>
   switch (seg) {
@@ -1223,7 +1240,7 @@ and remold_mpat_uni =
         parent_sorts,
       )
     | Tile(t) =>
-      switch (remold_tile(MPat, shape, t)) {
+      switch (remold_mpat_tile(shape, t)) {
       | None
           when
             is_unmolded(t)
@@ -1276,9 +1293,9 @@ and remold_mpat = (acc: t, shape, seg: t): t =>
     | Projector(p) =>
       remold_mpat([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
-      switch (remold_tile(MPat, shape, t)) {
+      switch (remold_mpat_tile(shape, t)) {
       | None =>
-        /* Only a module's binder needs this: `module f(x) = 1 in 2`. */
+        /* Preserve a stray form in an unfinished module header. */
         remold_after_tile(MPat, acc, remold_stray(shape, t), tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         remold_after_tile(MPat, acc, t, tl)

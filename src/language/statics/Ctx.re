@@ -39,10 +39,9 @@ type var_entry = {
   id: Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
-  /* The module this name is another name for, by its path: `A` after
-     `module B = A`, `P.I` after `let b = P.I`. None for a module of its own,
-     and for a value that is no module. Written by the module's first name
-     (Typ.canonical_path), which is bound where this one is. */
+  /* Canonical path of a second name. A maker and its arguments have
+     identities too. For instance after let f = make and module B = A,
+     f(B) stands for make(A). None for a fresh owner. */
   stands_for: option(TermBase.typ_t),
   /* P.I -> A after module P = { module I = A }. Both sides are
      checked module paths. An alias of P shares these through P. */
@@ -175,6 +174,18 @@ let rec may_be_module = (ty: TermBase.typ_t): bool =>
   | TypTuple(_) => false
   };
 
+/* An expression in a type can also use the result of applying
+   a function, possibly more than once, to supply a module. */
+let rec may_supply_module = (ty: TermBase.typ_t) =>
+  switch (ty.term) {
+  | Parens(ty)
+  | Projector(_, ty)
+  | Rec(_, ty)
+  | Arrow(_, ty)
+  | Poly(_, ty) => may_supply_module(ty)
+  | _ => may_be_module(ty)
+  };
+
 let unbound = {
   var: None,
   ctrs: [],
@@ -268,9 +279,9 @@ let rec names_of = (entries: list(entry)): names =>
         | VarEntry({ name, typ, _ }) =>
           /* Any value can be named in a path, even an ill-typed one.
              After name resolution a value can change a type's normal
-             form only if it could be a module or hides another root. */
+             form only if it could supply a module or hides another root. */
           let affects_normal_form =
-            may_be_module(typ)
+            may_supply_module(typ)
             || Option.exists(
                  Maps.StringMap.find(before.written, TyVar.written(name)),
                  ~f=prev =>

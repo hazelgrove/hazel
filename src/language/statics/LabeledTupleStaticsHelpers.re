@@ -421,6 +421,7 @@ let labeled_pattern = (p: Pat.t): option(list(TupleEntry.t(Pat.t))) =>
   | Var(_)
   | Parens(_)
   | Projector(_)
+  | TypeParams(_)
   | Ap(_)
   | LabelLit(_)
   | Asc(_) => None
@@ -492,6 +493,7 @@ let is_constructed_pat = (p: Pat.t): bool =>
   switch (Pat.strip_wrappers(p).term) {
   | Constructor(_) => true
   | Ap(fn, _) => Option.is_some(Pat.ctr_name(fn))
+  | TypeParams(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)

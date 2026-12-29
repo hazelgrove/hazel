@@ -6054,6 +6054,21 @@ let tests = (
     test_later_declaration_is_not_the_member,
     test_first_type_member_scopes_later_items,
     test_sig_let_not_a_name,
+    single_mark_test(
+      "A signature cannot discard the parameters of a module declaration",
+      {|type S = { module M@<a>(x : Int) : Int } in 1|},
+      not_a_name,
+    ),
+    single_mark_test(
+      "An item with type parameters in a signature needs one name",
+      {|type S = { let f(x : Int)@<a> : Int } in 1|},
+      not_a_name,
+    ),
+    single_mark_test(
+      "A declaration cannot discard curried parameters",
+      {|type S = { module M(x)(y) : Int } in 1|},
+      not_a_name,
+    ),
     test_sig_let_wildcard_not_a_name,
     test_sig_let_hole_declares_nothing,
     test_sig_let_not_a_name_declares_nothing,

@@ -36,10 +36,9 @@ type var_entry = {
   id: Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
-  /* The module this name is another name for, by its path: `A` after
-     `module B = A`, `P.I` after `let b = P.I`. None for a module of its own,
-     and for a value that is no module. Written by the module's first name
-     (Typ.canonical_path), which is bound where this one is. */
+  /* Canonical path of a second name. A maker and its arguments have
+     identities too. For instance after let f = make and module B = A,
+     f(B) stands for make(A). None for a fresh owner. */
   stands_for: option(TermBase.typ_t),
   /* P.I -> A after module P = { module I = A }. Both sides are
      checked module paths. An alias of P shares these through P. */
@@ -128,8 +127,8 @@ let may_be_module: TermBase.typ_t => bool;
 /* From the newest type or value binding on. A value can also hide a path
    root. Two ctxs for which this is one object read every type alike. */
 let type_scope: t => list(entry);
-/* From the newest type, possible module, or binding that hides a
-   path root. Normal forms of resolved types depend on these. */
+/* From the newest type, possible module or maker, or binding
+   that hides a root. Normal forms of resolved types depend on these. */
 let normal_scope: t => list(entry);
 /* [retail(~from, ~onto)] maps a ctx that extends [from] (physically: a ctx some
    analysis consed onto its entries) to [onto] extended by the same entries, and

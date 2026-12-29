@@ -46,8 +46,7 @@ type hidden_error =
   | SignatureOnly(string)
   | Escapes(string, string)
   | Dependent(string, string)
-  | CompareHidden(string)
-  | CompareVariable(string);
+  | CompareHidden(string);
 
 /* A member a module path names that the module lacks, and the members of
    that sort it has. */
@@ -142,6 +141,7 @@ type t =
       actual: int,
     })
   | TypDuplicateConstructor(Constructor.t)
+  | TypWantPath
   | TypWantTypeFoundAp
   | TypWantProduct(Typ.t)
   | TypDotOnType(Typ.t, Label.t)

@@ -149,6 +149,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     TypKind.equal(a, b)
   | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
     Constructor.equal(c1, c2)
+  | (TypWantPath, TypWantPath)
   | (TypWantTypeFoundAp, TypWantTypeFoundAp) => true
   | (TypWantProduct(t1), TypWantProduct(t2)) => typ_equal(t1, t2)
   | (TypEntryDependsOnItself(t1), TypEntryDependsOnItself(t2)) =>
@@ -215,6 +216,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TypParamApplyArityMismatch(_) |
       TypFunApplyArityMismatch(_) |
       TypDuplicateConstructor(_) |
+      TypWantPath |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       HiddenType(_) |
@@ -293,35 +295,33 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
      owner's abstract type. Check every such path against the exact
      binder and declaration. The arguments still need checking. */
   let needs_binding = (ty, x) => {
-    let original =
-      switch (TyVar.site(x)) {
+    /* A path can depend on a maker bound after its argument, or the
+       other way around. Check the declaration at the maker's site.
+       Only value roots covered by that very path may have departed. */
+    let declared = t =>
+      switch (Option.bind(Typ.long_path_root(t), ~f=TyVar.site)) {
       | Some(Binder(id)) =>
         switch (Id.Map.find(map, id)) {
-        | Some(InfoPat(p)) => Some(p.ctx)
-        | _ => None
+        | Some(InfoPat(p)) => Option.is_some(Typ.hidden_path(p.ctx, t))
+        | _ => false
         }
-      | _ => None
+      | _ => false
       };
-    switch (original) {
-    | None => true
-    | Some(ctx) =>
-      let checked =
-        Typ.map_term(
-          ~f_typ=
-            TypWalk.once((go, t) =>
-              switch (t.term) {
-              | Path(Select(_, TypeStep, _))
-                  when
-                    Option.exists(Typ.long_path_root(t), ~f=TyVar.equal(x))
-                    && Option.is_some(Typ.hidden_path(ctx, t)) =>
-                Typ.temp(Atom(Int))
-              | _ => go(t)
-              }
-            ),
-          ty,
-        );
-      List.mem(Typ.free_vars(checked), x, ~equal=TyVar.equal);
-    };
+    let checked =
+      Typ.map_term(
+        ~f_typ=
+          TypWalk.once((go, t) =>
+            switch (t.term) {
+            | Path(Select(owner, TypeStep, _)) when declared(t) =>
+              Typ.temp(
+                TypTuple(List.map(TypWalk.path_types(owner), ~f=go)),
+              )
+            | _ => go(t)
+            }
+          ),
+        ty,
+      );
+    List.mem(Typ.free_vars(checked), x, ~equal=TyVar.equal);
   };
   /* One type is recorded at many terms, so it is asked about once in a ctx. */
   let in_ctx = ObjectTable.create();

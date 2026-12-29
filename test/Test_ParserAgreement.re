@@ -825,7 +825,17 @@ let agree = [
     [
       "theorem t = true in t",
       "theorem ? = false in ()",
+      "theorem t@<a> = true in 1",
       "let proof_of = 1 in let proof_object = 2 in proof_of + proof_object",
+    ],
+  ),
+  (
+    "a separator after a broken abstract type still starts the next item",
+    [
+      "1:{type ^_^; type B}",
+      "1:{type ^_^; ?}",
+      "{ type y = { type#c#?_? ; type(o(z)) } }",
+      "^o^ @< {type i; type ^_^; ?; ?} > @< Nat >",
     ],
   ),
   (

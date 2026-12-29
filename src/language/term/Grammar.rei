@@ -121,6 +121,7 @@ and pat_term('a) =
   | Parens(pat_t('a))
   | Projector(projector_data, pat_t('a))
   | Ap(pat_t('a), pat_t('a))
+  | TypeParams(pat_t('a), tpat_t('a))
   | Asc(pat_t('a), typ_t('a))
 and pat_t('a) = Annotated.t(pat_term('a), 'a)
 and typ_term('a) =
@@ -158,8 +159,9 @@ and typ_term('a) =
   | Path(path_step('a))
 and path_step('a) =
   | Select(typ_t('a), selection, label_t('a))
-  /* The other operands of applicative paths. Application itself is
-     TypParamAp, shared with type functions. */
+  /* The parser reads f(x) as TypParamAp. Before a module dot it is
+     a value call. Record that once, like the namespace of each dot. */
+  | Call(typ_t('a), typ_t('a))
   | Literal(Atom.t)
   | Instantiate(typ_t('a), typ_t('a))
   | Narrow(typ_t('a), typ_t('a))
@@ -218,6 +220,8 @@ and mpat_term('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
   | Var(Var.t)
+  | Arguments(mpat_t('a), pat_t('a))
+  | TypeParams(mpat_t('a), tpat_t('a))
   | Asc(mpat_t('a), typ_t('a))
 and mpat_t('a) = Annotated.t(mpat_term('a), 'a)
 /* The name a theorem gives a fact. It binds in the theorem namespace, not

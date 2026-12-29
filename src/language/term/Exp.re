@@ -98,17 +98,6 @@ let rep_id: t => Id.t = IdTagged.rep_id;
 let term_of: t => term = IdTagged.term_of;
 let unwrap: t => (term, term => t) = IdTagged.unwrap;
 
-let strip_projectors =
-  map_term(
-    ~f_exp=
-      (continue, exp) =>
-        switch (term_of(exp)) {
-        | Projector(_, e) => continue(e)
-        | _ => continue(exp)
-        },
-    _,
-  );
-
 /* Parens and Projector are transparent: elaboration keeps both, so code
    that inspects the head or shape of an expression must look through them.
    Asc is NOT stripped here; whether an ascription is transparent depends on
@@ -697,6 +686,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
     {
       ...IdTagged.IdTag.mk_internal(MPat.renamed_ids(tag.ids, id)),
       lexeme: tag.lexeme,
+      checked_selection: tag.checked_selection,
       called: tag.called,
     };
   };
@@ -1045,15 +1035,10 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
       go(bound, def);
       under(Pat.bindings(p) @ bound, [body]);
     | ModuleExp(mp, def, body) =>
-      ignore(
-        TermBase.MPat.map_term(
-          ~f_exp=f_exp(bound),
-          ~f_typ=f_typ(bound),
-          mp,
-        ),
-      );
+      let (p, def) = SugaredLet.desugar(MPat.to_pat(mp), def);
+      go_pat(bound, p);
       go(bound, def);
-      under(Pat.bindings(MPat.to_pat(mp)) @ bound, [body]);
+      under(Pat.bindings(p) @ bound, [body]);
     | Theorem(_, stmt, body) => under(bound, [stmt, body])
     | Forall(p, body) =>
       go_pat(bound, p);
@@ -1327,6 +1312,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     | LabelLit(_)
     | Parens(_)
     | Projector(_)
+    | TypeParams(_)
     | Ap(_)
     | Asc(_) => ()
     };

@@ -438,11 +438,16 @@ let map_types_in_exp:
 /* A variable (including a capitalized one parsed as a constructor). */
 let value_binding: (Ctx.t, TermBase.Exp.t) => option(Ctx.var_entry);
 
+/* The written signature hides members, or supplies a transparent view
+   of a value path. The latter can be needed to check its spelling. */
+let hides_members: (Ctx.t, t) => bool;
+let value_view: (Ctx.t, t, t) => t;
 /* Extend a value path only where [select] confirms a module step. */
 let value_path:
   (
     ~root: TermBase.Exp.t => option(t),
     ~select: (TermBase.Exp.t, t) => bool,
+    ~checked: (Ctx.t, t => t)=?,
     TermBase.Exp.t
   ) =>
   option(t);
@@ -456,6 +461,7 @@ let long_path_root: t => option(TyVar.t);
    `module B = A` (Ctx.var_entry's stands_for). Two paths to one member of a
    module are one path then. */
 let canonical_path: (Ctx.t, t) => t;
+let same_path: (~same_type: (t, t) => bool, t, t) => bool;
 
 /* Change a prefix without changing the interpretation of any later step. */
 let rebase: (~find: t => option(t), t) => option(t);
@@ -727,11 +733,13 @@ let members_as_written: t => t;
 /* A signature that can supply a representation, even through
    a submodule. Expose its declarations under an alias. */
 let abstract_signature: t => bool;
+
 let signature_member: (Ctx.t, t) => t;
 
 /* What an item still needs from its owner when read on its own.
    [out] counts the signatures beyond the one that binds the item. */
-let map_dependencies: (~f: (~out: int, list(string), t) => t, t) => t;
+let map_dependencies:
+  (~f: (~out: int, ~call: bool, list(string), t) => t, t) => t;
 let dependency: t => option(string);
 let hidden_dependency: (list(Sig.member), string) => option(string);
 let erase_hidden: (Ctx.t, t) => t;
@@ -785,7 +793,7 @@ let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
    Those that [keep] holds of may stay named. */
 let leave_scope:
   (
-    ~on_hidden: t => unit=?,
+    ~on_hidden: ((t, TyVar.t)) => unit=?,
     ~keep: TyVar.t => bool=?,
     ~inner: Ctx.t,
     ~outer: Ctx.t,
@@ -816,8 +824,7 @@ type fun_in = {
 type comparison_error =
   | FunctionValue(fun_in)
   | HiddenPath(t)
-  | AbstractMember(string)
-  | TypeVariable(TyVar.t);
+  | AbstractMember(string);
 
 /* The first part that cannot be compared by a checked client. */
 let comparison_error: (Ctx.t, t) => option(comparison_error);
@@ -954,11 +961,9 @@ let pretty_print_short: t => string;
    argument is written in its own parentheses: `T((a, b))`. */
 let tuple_elements: t => option(list(TupleEntry.t(t)));
 
-/* A labeled argument `a=Int` of `T(a=Int, b)` is the tuple of one label that
-   it is in `T(a=Int)`: [arg_of_entry] makes it one, and [entry_of_arg] gives
-   the entry back, for the places that list entries. The same goes for `_=Int`,
-   which is the tuple of one entry that `(_=Int)` is. */
-let arg_of_entry: TupleEntry.t(t) => t;
+/* A labeled argument `a=Int` of `T(a=Int, b)` is the same single-field
+   tuple as in `T(a=Int)`. Recover the entry for places that list entries.
+   The same goes for `_=Int`. */
 let entry_of_arg: t => TupleEntry.t(t);
 
 /* The ids of the nodes of [ty'] that [ty] does not account for -- what has

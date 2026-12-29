@@ -31,7 +31,8 @@ let rec target_subterm_ids =
     let ids =
       target_subterm_ids(~drill_let=false, Exp.rep_id(def), info_map);
     switch (Option.bind(pat, ~f=SugaredLet.detect)) {
-    | Some((_, args, _)) => ids @ List.map(args, ~f=Pat.rep_id)
+    | Some((_, args, _)) =>
+      ids @ List.map(SugaredLet.value_params(args), ~f=Pat.rep_id)
     | None => ids
     };
   };
@@ -51,15 +52,17 @@ let rec target_subterm_ids =
   | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ } as e, _ }))
       when drill_let =>
     binding(~pat, e, def)
-  | Some(InfoExp({ user_term: { term: ModuleExp(_, def, _), _ } as e, _ }))
+  | Some(
+      InfoExp({ user_term: { term: ModuleExp(mp, def, _), _ } as e, _ }),
+    )
       when drill_let =>
-    binding(e, def)
+    binding(~pat=MPat.to_pat(mp), e, def)
   | Some(InfoMod({ user_term: item, _ })) =>
     switch (Mod.def(item)) {
     | Some(Exp(def)) =>
       switch (item.term) {
       | ModLet(pat, _) => definition(~pat, def)
-      | ModuleMod(_)
+      | ModuleMod(mp, _) => definition(~pat=MPat.to_pat(mp), def)
       | ModRenamed(_)
       | ModVal(_) => definition(def)
       | ModExp(_) => target_subterm_ids(Exp.rep_id(def), info_map)

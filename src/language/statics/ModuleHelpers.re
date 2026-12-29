@@ -2,21 +2,66 @@
    signature expects of its items, what the body exports, and how the two
    compare. Signature types are closed (TypeDecl.close). */
 
-let path_root = Typ.value_binding;
-
 /* Only a checked module selection extends a path. A dot through a tuple
    can yield another module, but its fields do not name submodules. */
-let path_of = (~root, m, e) =>
+let is_module_dot = (m, id) =>
+  switch (StaticsBase.Map.lookup_exp(id, m)) {
+  | Some({ cls: Exp(ModuleProjection), _ }) => true
+  | _ => false
+  };
+
+let path_of = (ctx, m, e) => {
+  /* The checker has closed the written type argument. The elaboration
+     can already have erased some of its hidden members. */
+  let read = t =>
+    switch (StaticsBase.Map.lookup_typ(Typ.rep_id(t), m)) {
+    | Some(info) => info.ty
+    | None => TypeDecl.close(ctx, Typ.resolve_vars(ctx, t))
+    };
   Typ.value_path(
-    ~root,
-    ~select=
-      (dot, _) =>
-        switch (StaticsBase.Map.lookup_exp(Exp.rep_id(dot), m)) {
-        | Some({ cls: Exp(ModuleProjection), _ }) => true
-        | _ => false
-        },
+    ~root=
+      e =>
+        Option.map(Typ.value_binding(ctx, e), ~f=v =>
+          Typ.temp(Var(v.name))
+        ),
+    ~select=(dot, _) => is_module_dot(m, Exp.rep_id(dot)),
+    ~checked=(ctx, read),
     e,
   );
+};
+
+/* Check calls with the expression rule. Keep every occurrence id, so
+   a mismatch belongs to the argument, including inside a nested call.
+   A seal creates a new owner, even if the sealed module has a name. */
+let as_expression = (ctx, path: Typ.t) => {
+  let dots = ref([]);
+  let rec go = (p: Typ.t): result(Exp.t, Typ.t) => {
+    let wrap = (term): Exp.t => {
+      annotation: p.annotation,
+      term,
+    };
+    let map = (t, f) => Result.map(go(t), ~f=x => wrap(f(x)));
+    switch (p.term) {
+    | Var(x) => Ok(wrap(Var(TyVar.written(x))))
+    | Path(Literal(a)) => Ok(wrap(Atom(a)))
+    | Path(Narrow(m, t))
+        when !Typ.hides_members(ctx, TypeDecl.close(ctx, t)) =>
+      map(m, e => Asc(e, t))
+    | Parens(p) => map(p, e => Parens(e))
+    | Projector(d, p) => map(p, e => Projector(d, e))
+    | Path(Select(m, ModuleStep, l)) =>
+      dots := [p, ...dots^];
+      map(m, e => Dot(e, l));
+    | Path(Call(f, x)) =>
+      Result.bind(go(f), ~f=f => map(x, x => Ap(Forward, f, x)))
+    | Path(Instantiate(f, t)) => map(f, f => TypAp(f, t))
+    | _ => Error(p)
+    };
+  };
+  Result.map(go(path), ~f=e =>
+    (e, m => List.find(dots^, ~f=t => !is_module_dot(m, Typ.rep_id(t))))
+  );
+};
 
 let root_co_ctx = (ctx: Ctx.t, ~id: Id.t, x: TyVar.t): CoCtx.t =>
   switch (Ctx.lookup_var_named(ctx, x)) {
@@ -193,6 +238,7 @@ let rec expected_pat_type =
       ~ctx,
       List.map(~f=p => Option.map(~f=list_of, go(p)), ps),
     )
+  | TypeParams(_)
   | Ap(_, _)
   | Invalid(_)
   | EmptyHole
@@ -306,6 +352,25 @@ let realized = (ctx, items, ~by) => {
   fill(items, by);
 };
 
+/* A module can supply its own abstract members by name. This
+   witnesses sharing without changing the set of members or revealing
+   any definition. Also used before an explicit narrowing. */
+let named_items = (path, items) =>
+  Sig.realize(items, ~by=(name, _) => Some(Typ.project(path, [name])));
+
+let named_type = (ctx, path, ty) =>
+  switch (Typ.head_sig(ctx, ty)) {
+  | Some(s) when Sig.has_hidden(Sig.items(s)) =>
+    Typ.temp(
+      Sig(Closed(ClosedSig.of_items(named_items(path, Sig.items(s))))),
+    )
+  | _ => ty
+  };
+let argument_type = (ctx, m, e, ~ana, ty) =>
+  Typ.hides_members(ctx, ty) && Typ.is_module(ctx, ana)
+    ? Option.map(path_of(ctx, m, e), ~f=path => named_type(ctx, path, ty))
+    : None;
+
 let narrowed =
     (
       ~self=?,
@@ -327,10 +392,7 @@ let narrowed =
          using its own abstract member. This opens no definition. */
       let ty_items =
         switch (self) {
-        | Some(path) =>
-          Sig.realize(source, ~by=(name, _) =>
-            Some(Typ.project(path, [name]))
-          )
+        | Some(path) => named_items(path, source)
         | None => source
         };
       let own = Typ.sig_members(signature(ty_items));

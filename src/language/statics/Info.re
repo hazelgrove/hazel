@@ -373,6 +373,12 @@ let cls_label = (info: t): string =>
     | UnOp(op, _) => Operators.show_unop(op)
     | _ => Cls.show(cls)
     }
+  | (
+      Pat(ApFunc),
+      InfoPat({ user_term: { term: TypeParams(_, tp), _ }, _ }),
+    ) =>
+    List.length(TPat.binders_of(tp)) > 1
+      ? "Type parameters" : "Type parameter"
   | (TPat(Var), InfoTPat(tpat)) when is_type_parameter(tpat) => "Type parameter"
   | (TPat(Var) as cls, InfoTPat({ message, _ })) =>
     switch (message) {
@@ -655,7 +661,6 @@ let is_typable_term: option(t) => bool =
 let exp_co_ctx: exp => CoCtx.t = ({ co_ctx, _ }) => co_ctx;
 let exp_probe_targets: exp => SubexpProbeTargets.t = ({ probe_targets, _ }) => probe_targets;
 let pat_probe_targets: pat => SubexpProbeTargets.t = ({ probe_targets, _ }) => probe_targets;
-let pat_ctx: pat => Ctx.t = ({ ctx, _ }) => ctx;
 let pat_constraint: pat => Coverage.Constraint.t = ({ constraint_, _ }) => constraint_;
 
 /* Thin dispatcher; detection logic lives in Mark.is_syntax_error. */

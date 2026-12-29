@@ -1056,6 +1056,60 @@ let tests = (
   "CursorInspector",
   warning_law
   @ [
+    test_case(
+      "a call in a path shows the result signature",
+      `Quick,
+      () => {
+        let program = "let make : poly a -> Int -> { type Item = a } = ? in let x : make@<Bool>(1).Item = true in x";
+        let info =
+          find(
+            infos(program),
+            ~f=
+              fun
+              | InfoTyp({ user_term: { term: Path(Call(_)), _ }, _ }) =>
+                true
+              | _ => false,
+          );
+        let shown = ref("");
+        ignore(inspect(~text_out=shown, info));
+        check(
+          bool,
+          shown^,
+          true,
+          in_order(
+            [
+              "make",
+              "Bool",
+              "1",
+              "is a module with signature",
+              "Item",
+              "Bool",
+            ],
+            shown^,
+          ),
+        );
+      },
+    ),
+    test_case(
+      "type parameters at both the delimiters and the name", `Quick, () =>
+      List.iter(
+        ["let id@<a>(x:a) = x in id", "module M@<a>(x:a) = x in M"],
+        ~f=code => {
+          let is_param: Info.t => bool =
+            fun
+            | InfoTPat({ user_term: { term: Var(_), _ }, _ })
+            | InfoPat({ user_term: { term: TypeParams(_), _ }, _ }) => true
+            | _ => false;
+          check(
+            list(string),
+            code,
+            ["Type parameter", "Type parameter"],
+            List.filter(infos(code), ~f=is_param)
+            |> List.map(~f=Info.cls_label),
+          );
+        },
+      )
+    ),
     module_path_links,
     module_member_views,
     binding_spellings,

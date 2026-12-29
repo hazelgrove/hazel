@@ -25,8 +25,8 @@ let ensures = [
   (enforced=("no"), "nrows(t2) is equal to length(removeDuplicates(ks)), where ks is the results of applying key to each row of t1. ks can be defined with select and getColumn.")
 ] in
 # group_by is benchmark-style higher-order: B2T2 itself passes the key, #
-# projection, and aggregation as functions. We also pass equality for the #
-# keys, which are strings in this example. #
+# projection, and aggregation as functions, so it needs only projection and #
+# tuple construction at the callsite #
 let group_by =
   typfun r1 ->
     typfun r3 ->
@@ -36,8 +36,7 @@ let group_by =
             t1 : [r1],
             key : (r1 -> K),
             project : (r1 -> V),
-            aggregate : ((K, [V]) -> r3),
-            eq : (K, K) -> Bool
+            aggregate : ((K, [V]) -> r3)
           ) ->
             let grouped =
               fold_left(
@@ -47,10 +46,10 @@ let group_by =
                   row : r1
                 ) ->
                   let k = key(row) in
-                  case find_opt(groups, fun (gk, _) -> eq(k, gk))
+                  case find_opt(groups, fun (gk, _) -> k == gk)
                   | None => (k, [row]) :: groups
                   | Some((key, rows)) =>
-                    (k, row :: rows) :: filter(groups, fun (gk, _) -> !eq(k, gk))
+                    (k, row :: rows) :: filter(groups, fun (gk, _) -> k != gk)
                   end),
                 []
               ) in
@@ -68,8 +67,7 @@ test
     gradebook,
     abstract_age,
     fun r -> r.final,
-    fun (k, vs) -> (key= k, average= average(vs)),
-    fun (a, b) -> a == b
+    fun (k, vs) -> (key= k, average= average(vs))
   )
   == [
     (key="teenager", average=81),

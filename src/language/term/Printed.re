@@ -263,6 +263,7 @@ let form = (any: Any.t): Any.t => {
     | Var(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_)
     | Asc(_) => continue(rewrap(p.term))
     };

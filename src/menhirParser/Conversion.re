@@ -830,13 +830,7 @@ module rec Exp: {
           if (indicated) {
             Dynarray.add_last(indicated_ids, id);
           };
-          {
-            ids: [id],
-            secondary: IdTagged.IdTag.empty_secondary,
-            incomplete: [],
-            lexeme: None,
-            called: Names([]),
-          };
+          IdTagged.IdTag.mk_internal([id]);
         },
         indicated_exp,
       );
@@ -906,6 +900,19 @@ and Typ: {
     | TupLabelType(_) => prod_entries([entry_of_menhir_ast(typ)])
     | ArrayType(t) => list(of_menhir_ast(t))
     | ArrowType(t1, t2) => arrow(of_menhir_ast(t1), of_menhir_ast(t2))
+    | PathLiteral(a) => {
+        term: Path(Literal(a)),
+        annotation: false,
+      }
+    | PathInst(p, t) => {
+        term: Path(Instantiate(of_menhir_ast(p), of_menhir_ast(t))),
+        annotation: false,
+      }
+    | PathAsc(p, t) =>
+      parens({
+        term: Path(Narrow(of_menhir_ast(p), of_menhir_ast(t))),
+        annotation: false,
+      })
     | TypParamAp(t1, t2) =>
       typ_param_ap(of_menhir_ast(t1), typ_args(~slot=param_slot, t2))
     | TypTuple(_) => typ_args(~slot=of_menhir_ast, typ)
@@ -1005,6 +1012,9 @@ and Typ: {
     | BinHoleTyp(_)
     | TypVar(_)
     | InvalidTyp(_)
+    | PathLiteral(_)
+    | PathAsc(_)
+    | PathInst(_)
     | TypParamAp(_)
     | TypTuple(_)
     | PolyType(_)
@@ -1057,6 +1067,9 @@ and Typ: {
     | TupleType(_)
     | ArrayType(_)
     | ArrowType(_)
+    | PathLiteral(_)
+    | PathAsc(_)
+    | PathInst(_)
     | TypParamAp(_)
     | TypTuple(_)
     | PolyType(_)
@@ -1073,6 +1086,9 @@ and Typ: {
 
   let rec of_core = (typ: IndicatedG.typ): AST.typ => {
     switch (typ.term) {
+    | Path(Literal(a)) => PathLiteral(a)
+    | Path(Instantiate(p, t)) => PathInst(of_core(p), of_core(t))
+    | Path(Narrow(p, t)) => PathAsc(of_core(p), of_core(t))
     | Atom(Int) => IntType
     | Atom(SInt) => SIntType
     | Atom(Float) => FloatType
@@ -1087,6 +1103,7 @@ and Typ: {
     | Prod(ts) => TupleType(List.map(~f=entry_of_core, ts))
     | List(t) => ArrayType(of_core(t))
     | Arrow(t1, t2) => ArrowType(of_core(t1), of_core(t2))
+    | Path(Call(t1, t2))
     | TypParamAp(t1, t2) => TypParamAp(of_core(t1), of_core(t2))
     /* `TypTuple` is the multi-argument bundle in a type-level
        application like `Either(a, b)`; round-trip it as the matching
@@ -1113,7 +1130,6 @@ and Typ: {
     | Path(Select(t, _, l)) =>
       ModuleProjection(of_core(t), label_of_core(l))
     | ProdProjection(t, l) => ProdProjection(of_core(t), label_of_core(l))
-    | Path(Literal(_) | Instantiate(_) | Narrow(_)) => UnknownType(Internal)
     | ProdExtension(t1, t2) => ProdExtension(of_core(t1), of_core(t2))
     | Sum([]) => VoidType
     | Sum(constructors) =>
@@ -1234,6 +1250,14 @@ and MPat: {
     | InvalidMPat(s) => invalid(s)
     | EmptyHoleMPat => empty_hole()
     | VarMPat(x) => var(x)
+    | ArgumentsMPat(mp, p) => {
+        annotation: false,
+        term: Arguments(of_menhir_ast(mp), Pat.of_menhir_ast(p)),
+      }
+    | TypeParamsMPat(mp, tp) => {
+        annotation: false,
+        term: TypeParams(of_menhir_ast(mp), TPat.of_menhir_ast(tp)),
+      }
     | AscMPat(mp, t) => asc(of_menhir_ast(mp), Typ.of_menhir_ast(t))
     };
   };
@@ -1243,6 +1267,8 @@ and MPat: {
     | Invalid(s) => InvalidMPat(s)
     | EmptyHole => EmptyHoleMPat
     | Var(x) => VarMPat(x)
+    | Arguments(mp, p) => ArgumentsMPat(of_core(mp), Pat.of_core(p))
+    | TypeParams(mp, tp) => TypeParamsMPat(of_core(mp), TPat.of_core(tp))
     | Asc(mp, t) => AscMPat(of_core(mp), Typ.of_core(t))
     | MultiHole(_) => raise(Failure("MultiHole not supported"))
     };
@@ -1265,6 +1291,10 @@ and Pat: {
     | TuplePat(pats) =>
       tuple_entries(List.map(~f=entry_of_menhir_ast, pats))
     | ParenPat(p) => parens(of_menhir_ast(p))
+    | TypeParamsPat(p, tp) => {
+        annotation: false,
+        term: TypeParams(of_menhir_ast(p), TPat.of_menhir_ast(tp)),
+      }
     | ApPat(pat1, pat2) => ap(of_menhir_ast(pat1), of_menhir_ast(pat2))
     | ConsPat(p1, p2) => cons(of_menhir_ast(p1), of_menhir_ast(p2))
     | EmptyHolePat => empty_hole()
@@ -1306,6 +1336,7 @@ and Pat: {
     | TuplePat(_)
     | ConsPat(_)
     | ListPat(_)
+    | TypeParamsPat(_)
     | ApPat(_)
     | InvalidPat(_)
     | LabelPat(_)
@@ -1343,6 +1374,7 @@ and Pat: {
     | TuplePat(_)
     | ConsPat(_)
     | ListPat(_)
+    | TypeParamsPat(_)
     | ApPat(_)
     | TupLabelPat(_) =>
       IndicatedG.Label.multi_hole([Pat(of_menhir_ast(pat))])
@@ -1360,6 +1392,7 @@ and Pat: {
     | Tuple(l) => TuplePat(List.map(~f=entry_of_core, l))
     | Cons(p1, p2) => ConsPat(of_core(p1), of_core(p2))
     | ListLit(l) => ListPat(List.map(~f=of_core, l))
+    | TypeParams(p, tp) => TypeParamsPat(of_core(p), TPat.of_core(tp))
     | Ap(p1, p2) => ApPat(of_core(p1), of_core(p2))
     | EmptyHole => EmptyHolePat
     | Wild => WildPat
@@ -1427,6 +1460,7 @@ and Hyp: {
     | ConsPat(_)
     | ListPat(_)
     | ApPat(_)
+    | TypeParamsPat(_)
     | TupLabelPat(_)
     | LabelPat(_)
     | ExplicitNonlabelPat => multi_hole([Pat(Pat.of_menhir_ast(pat))])

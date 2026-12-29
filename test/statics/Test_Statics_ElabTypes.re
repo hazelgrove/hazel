@@ -44,8 +44,9 @@ let head = (ty: Typ.t): Typ.term =>
    against this module's choice of representation. References to an
    enclosing signature, and those bound further in, stay put. */
 let instance = lookup =>
-  Typ.map_dependencies(~f=(~out, path, ty) =>
-    out == 0 ? Option.value(lookup(path), ~default=unknown) : ty
+  Typ.map_dependencies(~f=(~out, ~call, path, ty) =>
+    out == 0
+      ? call ? unknown : Option.value(lookup(path), ~default=unknown) : ty
   );
 
 /* A seal publishes each abstract declaration as a type member with
@@ -148,6 +149,7 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
   | Wild
   | Atom(_)
   | Constructor(_)
+  | TypeParams(_)
   | LabelLit(_) => []
   }
 and element = (ty: found): found =>
@@ -370,7 +372,7 @@ let check_quotes = (~quoted, drv) => {
 
 type stage =
   | Exact
-  | Elaboration
+  | Elaboration(Statics.Map.t)
   | Residual(bool); /* whether the program was complete */
 
 /* [at] is told of each node and its type. For progress and preservation
@@ -392,7 +394,7 @@ let rec type_of =
     switch (stage) {
     | Residual(_) => true
     | Exact
-    | Elaboration => false
+    | Elaboration(_) => false
     };
   let go = type_of(~at, env);
   /* At elaboration, every argument must supply the input type. A step
@@ -405,7 +407,7 @@ let rec type_of =
   let check_arg = (fn, actual, expected) => {
     let fits =
       switch (stage, Exp.strip_wrappers(fn).term) {
-      | (Exact | Elaboration, _)
+      | (Exact | Elaboration(_), _)
       | (Residual(_), Constructor(_)) => at_least(actual, expected)
       /* A call which does not store data can make a demand at run time. */
       | (Residual(complete), _) =>

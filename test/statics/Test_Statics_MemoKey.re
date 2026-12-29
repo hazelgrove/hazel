@@ -402,9 +402,32 @@ let reuse_index_through_mk =
     },
   );
 
+let path_argument =
+  test_case(
+    "the key keeps a signed zero inside a value path",
+    `Quick,
+    () => {
+      let bits = x => {
+        let fn = Typ.temp(Var(TyVar.of_written("f")));
+        let arg = Typ.temp(Path(Literal(Float(x))));
+        let ana = Typ.project(Typ.temp(Path(Call(fn, arg))), ["T"]);
+        FloatLitBits.of_key(~ana, ~ctx=Ctx.empty, Exp.fresh(EmptyHole)).bits;
+      };
+      List.iter([0.0, (-0.0)], ~f=x =>
+        check(
+          list(bits_testable),
+          "argument bits",
+          [float_bits(x)],
+          bits(x),
+        )
+      );
+    },
+  );
+
 let tests = (
   "Statics.MemoKey",
   [
+    path_argument,
     closure_chain_linear(20),
     closure_chain_linear(2000),
     closure_chain_signed_zero,

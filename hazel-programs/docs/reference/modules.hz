@@ -2,8 +2,8 @@
 
 # Separate items inside braces with semicolons. A final `;` #
 # leaves a hole for another item, as in { let x = 1; }. #
-# Use `module` for capitalized names. In ordinary patterns, #
-# including function parameters, use a lowercase name. #
+# Module names and parameters on a module may be capitalized. #
+# In a let or fun pattern, use a lowercase name. #
 # Modules are first-class values; their types are signatures. #
 
 
@@ -51,6 +51,12 @@ module M = {
   let result = 99
 } in
 
+# 6a. Give a module a type and a module that uses it. #
+# The first argument chooses the type of both values in the pair. #
+type Source(a) = { let value : a } in
+module Twice@<a>(X : Source(a)) = { let pair = (X.value, X.value) } in
+module One = { let value = 1 } in
+test Twice@<Int>(One).pair == (1, 1) end;
 
 # B. QUALIFIED TYPE ACCESS #
 

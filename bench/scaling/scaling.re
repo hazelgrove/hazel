@@ -152,9 +152,6 @@ let known: list(exception_) = {
     hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
-    /* Each pattern binds several members among those of the module. */
-    hold(2., Statics, ["module patterns", "module shadowing"]),
-    hold(2., Edit, ["module patterns", "module shadowing"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),

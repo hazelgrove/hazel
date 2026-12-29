@@ -277,6 +277,8 @@ module Law = {
             switch (mp.term) {
             | EmptyHole
             | MultiHole(_) => hole(mp.annotation)
+            | Arguments(_)
+            | TypeParams(_)
             | Invalid(_)
             | Var(_)
             | Asc(_) => ()

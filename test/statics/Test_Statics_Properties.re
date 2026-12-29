@@ -506,6 +506,32 @@ let qcheck_types_resolved = (~name, ~count) =>
     },
   );
 
+/* The annotation is outside the expression's bindings. Neither an
+   unbound maker nor a path resolved to an outer maker can acquire a
+   new meaning at a binder with the same spelling. Exercise type calls,
+   value calls and aliases, including ill-typed calls. */
+let path_types_resolved =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=120,
+    "a type path keeps its outer bindings under a shadow",
+    QCheck_Util.core_typs(QCheck.make(MenhirParser.AST.gen_module_path)),
+    t => {
+      let source =
+        "(module M=() in module Make=() in let make=() in module A=() in ^y) : "
+        ++ QCheck_Util.show_core_typ(t);
+      let makers =
+        "type Ord={let n:Int} in module A={let n=1} in module N=A in "
+        ++ "module M@<a> = {type T=a; module Inner={type T=a}} in "
+        ++ "module Make(x:Int)={type T=Int} in "
+        ++ "let make@<a>(x:a)={type T=a} in ";
+      List.iter([source, makers ++ source], ~f=program =>
+        ignore(statics(parse_exp(program)))
+      );
+      true;
+    },
+  );
+
 /* Manifest type members remain in the stepped term. */
 let module_interface_preservation =
   Alcotest.test_case(
@@ -1062,6 +1088,7 @@ f|},
     qcheck_elab_term_ids_in_user_term_disabled,
   ]
   @ subexp_synthesis_laws
+  @ path_types_resolved
   @ QuickAndSlow.law(
       ~quick=3,
       ~count=120,

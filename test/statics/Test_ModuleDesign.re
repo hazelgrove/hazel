@@ -748,7 +748,7 @@ let second_names_left_out = {
       ++ "module N : "
       ++ s
       ++ " = M in\nmodule K = N in\nlet y = K.x in\nmodule K = {} in\nmodule N = {} in\n(y : Bool)",
-      not_bool("y", "(Int, Int)"),
+      not_bool("y", "M.T"),
     ),
     (
       "of what a signature is written at, one hidden",
@@ -756,7 +756,7 @@ let second_names_left_out = {
       ++ "module N : "
       ++ s
       ++ " = M in\nmodule K = N in\nlet y = N.x in\nmodule N = {} in\n(y : Bool)",
-      not_bool("y", "K.T"),
+      not_bool("y", "M.T"),
     ),
     (
       "among the members left out",
@@ -3497,50 +3497,58 @@ let module_lines =
     },
   );
 
-/* Whether a signature leaves the type unknown: it is one of a member that only
-   the module has. [scope]: the members before it, the nearest first. */
-let rec is_unknown = (scope: list(member), ty: ty): bool =>
+/* A generated type can have two readings. A signature never asks
+   for String or a type function, but an earlier definition can give
+   it that meaning in the module. Follow aliases, including paths such
+   as B.U when B declares U = A.T. The nearest member comes first. */
+type reading =
+  | Declared
+  | Unspecified
+  | Text
+  | Type_function;
+
+let rec reading = (scope: list(member), ty: ty): reading =>
   switch (ty) {
   | Int
   | Bool
   | Implicit
-  | List(_) => false
-  | Named(path) => is_unknown_at(scope, String.split(path, ~on='.'))
+  | List(_) => Declared
+  | Named(path) => reading_at(scope, String.split(path, ~on='.'))
   }
-and is_unknown_at = (scope, path) =>
+and reading_at = (scope, path) =>
   switch (scope, path) {
   | ([], _)
-  | (_, []) => false
-  | ([Type(name, _, Too_many), ..._], [t]) when String.equal(name, t) =>
-    true
-  | ([Type(name, ty, _), ...before], [t]) when String.equal(name, t) =>
-    is_unknown(before, ty)
+  | (_, []) => Declared
+  | ([Type(name, ty, fault), ...before], [t]) when String.equal(name, t) =>
+    switch (reading(before, ty), fault) {
+    | (Unspecified, _)
+    | (_, Too_many) => Unspecified
+    | (_, Wrong_type) => Text
+    | (_, Wrong_kind) => Type_function
+    | (meaning, Right | Missing) => meaning
+    }
   | (
-      [
-        Module({ name, _ }, _, Too_many) |
-        Module({ name, typed: false, _ }, _, _),
-        ..._,
-      ],
-      [m, _, ..._],
-    )
-      when String.equal(name, m) =>
-    true
-  | (
-      [Module({ name, _ }, members, _), ...before],
+      [Module({ name, typed, _ }, members, fault), ...before],
       [m, ...[_, ..._] as rest],
     )
       when String.equal(name, m) =>
-    is_unknown_at(List.rev(members) @ before, rest)
+    if (!typed || Poly.equal(fault, Too_many)) {
+      Unspecified;
+    } else {
+      /* A missing or non-module value supplies no definitions, but
+         its signature can still refer to an earlier disputed type. */
+      let members =
+        Poly.equal(fault, Right) ? members : without_faults(members);
+      reading_at(List.rev(members) @ before, rest);
+    }
   | ([Value(_) | Type(_) | Module(_), ...before], _) =>
-    is_unknown_at(before, path)
+    reading_at(before, path)
   };
 
-/* What a module's faults are to give, each once: a member of the wrong type at
-   its definition, and those that are missing at the module. Where the module
-   defines a type otherwise than its signature, a member may be of either, so
-   that the text of a wrong member may be right by the module's: its error is
-   then only [possible]. [around]: the members before the module, the nearest
-   first. */
+/* The original dispute must be marked. A dependent member may
+   fit the local reading, or have to fit the declared one, e.g. when
+   another field forces that reading of the whole submodule. Only
+   these further mismatches are optional. */
 type errors_of_faults = {
   certain: list(string),
   possible: list(string),
@@ -3555,38 +3563,29 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
     | Module(_)
     | Type(_) => false;
   let wrong = "\"\": ExpectationMismatch";
+  let mismatch = (name, term) =>
+    term ++ ": ModuleTypeMemberMismatch " ++ name;
   let none = {
     certain: [],
     possible: [],
   };
-  /* A disagreement can reach a member through any number of names.
-     For example, if A.T is disputed, so is B.U in { type U = A.T }.
-     Read declarations in their signature scope just as for generating
-     a value. Here each name says whether it could stand for String. */
-  let may_be_text = (texts, ty) =>
-    switch (ty) {
-    | Named(name) =>
-      List.Assoc.find(texts, name, ~equal=String.equal)
-      |> Option.value(~default=false)
-    | Int
-    | Bool
-    | Implicit
-    | List(_) => false
-    };
-  let read = (texts, ty, fault) =>
-    switch (fault) {
-    | Wrong_type => true
-    | Right
-    | Too_many => may_be_text(texts, ty)
-    | Missing
-    | Wrong_kind => false
-    };
-  let rec of_members = (~around, ~texts, members) => {
+  let error = (~possible=false, mark) =>
+    possible
+      ? {
+        ...none,
+        possible: [mark],
+      }
+      : {
+        ...none,
+        certain: [mark],
+      };
+  let rec of_members = (~around, members) => {
     let (_, errors) =
       List.fold_map(
         members,
-        ~init=(around, texts),
-        ~f=((scope, texts), member) => {
+        ~init=around,
+        ~f=(scope, member) => {
+          let meaning = reading(scope);
           let errors =
             switch (member) {
             /* One that the signature does not list is left out, as is one of a
@@ -3596,24 +3595,32 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
             /* Nothing is asked of its type. */
             | Value({ typed: false, _ }, _, _)
             | Module({ typed: false, _ }, _, _) => none
-            | Value(_, ty, Wrong_type) when is_unknown(scope, ty) => none
-            | Value(_, ty, Wrong_type) when may_be_text(texts, ty) => {
-                ...none,
-                possible: [wrong],
-              }
-            | Value(_, _, Wrong_type)
-            | Module(_, _, Wrong_type) => {
-                ...none,
-                certain: [wrong],
-              }
-            | Module(_, members, Right) =>
-              of_members(~around=scope, ~texts, members)
+            | Type(_, ty, Wrong_type | Wrong_kind)
+            | Value(_, ty, Wrong_type)
+                when Poly.equal(meaning(ty), Unspecified) => none
+            | Type(name, ty, Wrong_type) =>
+              error(
+                ~possible=Poly.equal(meaning(ty), Text),
+                mismatch(name, "String"),
+              )
+            | Type(name, ty, Wrong_kind) =>
+              error(
+                ~possible=Poly.equal(meaning(ty), Type_function),
+                mismatch(name, "a"),
+              )
+            /* An unapplied type function cannot fill a slot for a type. */
+            | Type(name, ty, Right)
+                when Poly.equal(meaning(ty), Type_function) =>
+              error(~possible=true, mismatch(name, ty_text(ty)))
+            | Value(_, ty, Wrong_type) =>
+              error(~possible=Poly.equal(meaning(ty), Text), wrong)
+            | Module(_, _, Wrong_type) => error(wrong)
+            | Module(_, members, Right) => of_members(~around=scope, members)
             | Value(_)
             | Module(_)
             | Type(_) => none
             };
-          let texts = declares(~read, texts, member) @ texts;
-          (([member, ...scope], texts), errors);
+          ([member, ...scope], errors);
         },
       );
     {
@@ -3626,12 +3633,12 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
       possible: List.concat_map(errors, ~f=errors => errors.possible),
     };
   };
-  of_members(~around=[], ~texts=[], members);
+  of_members(~around=[], members);
 };
 
-/* The errors at each term, each as often as it is there. Those on types are left
-   out: a module's types are not compared with the signature's yet, but one that
-   is missing may be named by another. */
+/* Count faults against a signature on the definitions themselves,
+   including a disagreement on a manifest type. Uses of a missing
+   member can have further lookup or kind errors. */
 let errors_by_term = (program: string): list(string) => {
   let seen = Hash_set.create((module Id));
   Id.Map.fold(
@@ -3640,13 +3647,7 @@ let errors_by_term = (program: string): list(string) => {
     ~f=(~key as _, ~data as info: Info.t, acc) => {
       let marks = Info.marks_of(info);
       let id = Info.id_of(info);
-      let on_type =
-        switch (Info.sort_of(info)) {
-        | Typ => true
-        /* Only types are left out. */
-        | _ => false
-        };
-      if (on_type || List.is_empty(marks) || Hash_set.mem(seen, id)) {
+      if (List.is_empty(marks) || Hash_set.mem(seen, id)) {
         acc;
       } else {
         Hash_set.add(seen, id);
@@ -3656,6 +3657,9 @@ let errors_by_term = (program: string): list(string) => {
           marks,
           ~f=
             fun
+            | Mark.ModuleTypeMemberMismatch({ name, _ }) =>
+              Some(term ++ ": ModuleTypeMemberMismatch " ++ name)
+            | _ when Poly.equal(Info.sort_of(info), Typ) => None
             /* On the label in a type's path, `T` in `M.T`. */
             | Mark.ModuleTypeMemberNotFound(_) => None
             | mark => Some(term ++ ": " ++ Mark.Variants.to_name(mark)),
@@ -3964,6 +3968,26 @@ let tests = (
         "m.x: Expecting type Int but got inconsistent type String",
         "x: Duplicate variable",
       ]),
+    ),
+    line(
+      "a repeated annotated binding exports the last type",
+      "module M = { let (x: Int, x: Bool) = (1, true) } in M.x + 1",
+      Errors([
+        "M.x: Expecting type Int but got inconsistent type Bool",
+        "x: Duplicate variable",
+      ]),
+    ),
+    Alcotest.test_case(
+      "both bindings are marked and the last value is exported",
+      `Quick,
+      () => {
+        let program = "module M = { let (x: Int, x: Bool) = (1, true) } in M.x";
+        Alcotest.(check(list(string)))(
+          program,
+          ["true", "x: DuplicateVar", "x: DuplicateVar"],
+          value_and_errors(program),
+        );
+      },
     ),
     line(
       "a module at an unlabeled pair type",

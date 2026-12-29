@@ -552,11 +552,13 @@ let seal =
       };
     };
   let private_cast =
-    Typ.map_dependencies(~f=(~out, path, reference) =>
+    Typ.map_dependencies(~f=(~out, ~call, path, reference) =>
       out != 0
         ? reference
         : (
-          switch (representation(items, path)) {
+          /* A call's result is not a field to look up. No application
+             is evaluated for a cast at its abstract type. */
+          switch (call ? None : representation(items, path)) {
           | Some(own) =>
             IdTagged.with_called(
               [

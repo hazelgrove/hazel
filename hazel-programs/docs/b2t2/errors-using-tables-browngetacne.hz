@@ -41,14 +41,14 @@ let brown_get_acne =
   let count = (
     typfun row ->
       typfun v ->
-        fun (t1 : [row], proj : row -> v, eq : (v, v) -> Bool) ->
+        fun (t1 : [row], proj : row -> v) ->
           let go =
             fun (groups : [(value= v, count= Int)], row : row) ->
-              case find_opt(groups, fun g -> eq(g.value, proj(row)))
+              case find_opt(groups, fun g -> g.value == proj(row))
               | None => (value= proj(row), count= 1) :: groups
               | Some(value=v,count=c) =>
                 (value= proj(row), count= c + 1)
-                :: filter(groups, fun g -> !eq(g.value, proj(row)))
+                :: filter(groups, fun g -> g.value != proj(row))
               end in
           fold_left(t1, go, []) : [(value= v, count= Int)]
   ) in
@@ -97,8 +97,7 @@ let brown_get_acne =
       part2= Bool
     )>@<Bool>(
       brown_and_get_acne_table,
-      fun r -> r.`brown and get acne`,
-      fun (a, b) -> a == b
+      fun r -> r.`brown and get acne`
     ) in
   let correct =
     let brown_and_get_acne_table =
@@ -135,8 +134,7 @@ let brown_get_acne =
       `brown and get acne`= Bool
     )>@<Bool>(
       brown_and_get_acne_table,
-      fun r -> r.`brown and get acne`,
-      fun (a, b) -> a == b
+      fun r -> r.`brown and get acne`
     ) in
   test
     correct

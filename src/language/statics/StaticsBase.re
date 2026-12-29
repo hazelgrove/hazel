@@ -281,8 +281,11 @@ module Map = {
             Pat.bindings(SugaredLet.binder(pat)),
           )
             ? Some(IdTagged.rep_id(def)) : climb(rest)
+        | InfoExp({ user_term: { term: ModuleExp(mp, def, _), _ }, _ })
         | InfoMod({ user_term: { term: ModuleMod(mp, def), _ }, _ }) =>
-          List.exists(Pat.bindings(MPat.to_pat(mp)), ~f=(b: Binding.t) =>
+          List.exists(
+            Pat.bindings(SugaredLet.binder(MPat.to_pat(mp))),
+            ~f=(b: Binding.t) =>
             Id.equal(b.id, binding_id)
           )
             ? Some(IdTagged.rep_id(def)) : climb(rest)
@@ -965,6 +968,7 @@ let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
       Constructor(_) |
       Cons(_) |
       LabelLit(_) |
+      TypeParams(_) |
       Ap(_),
       _,
     ) => ty
@@ -1076,6 +1080,7 @@ let rec refined_by_binder =
     | Var(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_)
     | Asc(_) => ([], Some(p))
     };
@@ -1172,6 +1177,7 @@ let rec refined_by_binder =
       Invalid(_) | EmptyHole | MultiHole(_) | Wild | Atom(_) | Constructor(_) |
       Var(_) |
       LabelLit(_) |
+      TypeParams(_) |
       Ap(_),
       _,
     ) =>

@@ -162,6 +162,7 @@ type answers('a) = PhysMemo.t('a, ref(list(('a, bool))));
 type memory = {
   exps: answers(Exp.t),
   typs: answers(Typ.t),
+  suffixes: answers(list(TermBase.Mod.t)),
 };
 
 let answers_for = (answers: answers('a), a: 'a): ref(list(('a, bool))) =>
@@ -201,7 +202,7 @@ let has_leading_plus = (t: Typ.t): bool =>
   | _ => false
   };
 
-/* With `memory`, each two expressions or types are compared once. */
+/* With `memory`, each pair of expressions, types or module tails is compared once. */
 let equality_with =
     (
       memory: option(memory),
@@ -609,6 +610,10 @@ let equality_with =
       mod_items(alphas_exp, alphas_typ, items1, items2)
     | (Module(_), _) => false
     | (ModuleExp(mp1, def1, body1), ModuleExp(mp2, def2, body2)) =>
+      let (mp1, def1) =
+        exp_alpha ? SugaredLet.desugar_module(mp1, def1) : (mp1, def1);
+      let (mp2, def2) =
+        exp_alpha ? SugaredLet.desugar_module(mp2, def2) : (mp2, def2);
       switch (
         mpat(
           ~exp_alpha,
@@ -628,7 +633,7 @@ let equality_with =
              body2,
            )
       | None => false
-      }
+      };
     | (ModuleExp(_, _, _), _) => false
     | (DrvQuote(d1, s1), DrvQuote(d2, s2)) =>
       s1 == s2 && drv_equal_under(alphas_exp, d1, d2)
@@ -692,18 +697,47 @@ let equality_with =
         items1: list(TermBase.Mod.t),
         items2: list(TermBase.Mod.t),
       )
-      : bool =>
-    switch (items1, items2) {
-    | ([], []) => true
-    | ([m1, ...items1], [m2, ...items2]) =>
-      switch (mod_item(alphas_exp, alphas_typ, m1, m2)) {
-      | Some((alphas_exp, alphas_typ)) =>
-        mod_items(alphas_exp, alphas_typ, items1, items2)
-      | None => false
-      }
-    | ([], [_, ..._])
-    | ([_, ..._], []) => false
-    }
+      : bool => {
+    /* The reevaluator compares the whole module, then each remaining
+       suffix up to the first change. All the tails we pass through have
+       the same answer, up to and including the item that differs. Keep
+       the walk tail recursive, even for a long unchanged module. */
+    let pending = ref([]);
+    let rec compare = (alphas_exp, alphas_typ, xs, ys) =>
+      switch (xs, ys) {
+      | ([], []) => true
+      | ([m1, ...rest1], [m2, ...rest2]) =>
+        let known =
+          switch (memory) {
+          | None => None
+          | Some(_) when phys_equal(xs, ys) => Some(true)
+          | Some({ suffixes, _ }) =>
+            let answers = answers_for(suffixes, xs);
+            switch (recall(answers, ys)) {
+            | Some(_) as known => known
+            | None =>
+              pending := [(answers, ys), ...pending^];
+              None;
+            };
+          };
+        switch (known) {
+        | Some(answer) => answer
+        | None =>
+          switch (mod_item(alphas_exp, alphas_typ, m1, m2)) {
+          | Some((alphas_exp, alphas_typ)) =>
+            compare(alphas_exp, alphas_typ, rest1, rest2)
+          | None => false
+          }
+        };
+      | ([], [_, ..._])
+      | ([_, ..._], []) => false
+      };
+    let equal = compare(alphas_exp, alphas_typ, items1, items2);
+    List.iter(pending^, ~f=((answers, ys)) =>
+      ignore(note(answers, ys, equal))
+    );
+    equal;
+  }
   /* Two module items, and when they are equal the pairs in scope after them.
      The names an item binds are the module's labels as well as binders, so
      they compare literally, and are paired with themselves. */
@@ -941,6 +975,10 @@ let equality_with =
       let* alphas2 = pat'(p2, p4);
       Some(Alphas.combine(alphas2, alphas1));
     | (Cons(_, _), _) => None
+    | (TypeParams(p, tp), TypeParams(q, tq))
+        when any'(TPat(tp), TPat(tq)) =>
+      pat'(p, q)
+    | (TypeParams(_), _) => None
     | (Ap(p1, p2), Ap(p3, p4)) =>
       open OptUtil.Syntax;
       let* alphas1 = pat'(p1, p3);
@@ -1163,6 +1201,7 @@ let equality_with =
       && receiver(p, q)
       && label(alphas_exp, alphas_typ, l, m)
     | (Path(Literal(a)), Path(Literal(b))) => Atom.equal(a, b)
+    | (Path(Call(p, a)), Path(Call(q, b)))
     | (Path(Instantiate(p, a)), Path(Instantiate(q, b)))
     | (Path(Narrow(p, a)), Path(Narrow(q, b))) =>
       receiver(p, q) && typ'(a, b)
@@ -1299,6 +1338,12 @@ let equality_with =
     | (Var(v1), Var(v2)) when String.equal(v1, v2) =>
       Some(Alphas.singleton(v1, v1))
     | (Var(_), _) => None
+    | (Arguments(a, p), Arguments(b, q)) when any'(Pat(p), Pat(q)) =>
+      mpat(~exp_alpha, ~equal_to, alphas_exp, alphas_typ, a, b)
+    | (TypeParams(a, tp), TypeParams(b, tq))
+        when any'(TPat(tp), TPat(tq)) =>
+      mpat(~exp_alpha, ~equal_to, alphas_exp, alphas_typ, a, b)
+    | (Arguments(_) | TypeParams(_), _) => None
     | (Asc(mp1, t1), Asc(mp2, t2)) =>
       switch (mpat(~exp_alpha, ~equal_to, alphas_exp, alphas_typ, mp1, mp2)) {
       | Some(alphas)
@@ -1833,6 +1878,7 @@ let syntactic_with_annotations_remembering = (): equality =>
     Some({
       exps: PhysMemo.create(),
       typs: PhysMemo.create(),
+      suffixes: PhysMemo.create(),
     }),
     syntactic_with_annotations_settings,
   );
