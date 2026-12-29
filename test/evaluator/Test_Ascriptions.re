@@ -943,6 +943,54 @@ let non_function_arrow_cast_stays_on_callee = {
   );
 };
 
+/* Pushing a cast into a stuck If, Match, Let, or Seq branch does not leave
+   two identical casts in a row on the branch body. */
+let stuck_branch_cast_does_not_duplicate = {
+  let gen_branch =
+    QCheck.Gen.(
+      oneof_list([
+        ("if ? then 1 + 2 else 3", "String"),
+        ("if ? then true else false", "Int"),
+        ("let (a, b) = ? in 3", "String"),
+        ("let (a, b) = ? in \"hi\"", "Int"),
+        ("case ? | 1 => 3 | _ => 4 end", "String"),
+        ("case ? | true => 1 | _ => 2 end", "Bool"),
+        ("? ; 3", "String"),
+      ])
+    );
+  let has_adjacent_duplicate = (root: Exp.t): bool => {
+    let dup = ref(false);
+    let f_exp = (continue, e: Exp.t) => {
+      switch (e.term) {
+      | Asc({ term: Asc(_, t1), _ }, t2) when Typ.fast_equal(t1, t2) =>
+        dup := true
+      /* Only adjacent identical casts violate deduplication. */
+      | _ => ()
+      };
+      continue(e);
+    };
+    ignore(TermBase.Exp.map_term(~f_exp, root));
+    dup^;
+  };
+  let holds = ((expr, target)) => {
+    let src = Printf.sprintf("((%s) : %s)", expr, target);
+    let v = parse_and_evaluate(src);
+    !has_adjacent_duplicate(v)
+    || QCheck.Test.fail_reportf(
+         "%s left duplicate adjacent casts: %s",
+         src,
+         Exp.show(v),
+       );
+  };
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=100,
+    "pushing a cast into a stuck branch does not duplicate it",
+    QCheck.make(~print=((e, t)) => "(" ++ e ++ ") : " ++ t, gen_branch),
+    holds,
+  );
+};
+
 let tests = (
   "Ascriptions",
   memo_tests
@@ -954,6 +1002,7 @@ let tests = (
   @ label_hole_cast_keeps_later_conflict
   @ operator_cast_preserves_failure
   @ non_function_arrow_cast_stays_on_callee
+  @ stuck_branch_cast_does_not_duplicate
   @ [
     cast_case(
       "repeated casts to a non-contractive recursive type do not pile up",
