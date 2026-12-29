@@ -1163,6 +1163,27 @@ module Caret = {
   type t = ZipperBase.caret;
 };
 
+/* Move the caret over `n` characters of the tokens that touch it, to between
+ * two tokens or into one. */
+let rec move_over = (d: Direction.t, n: int, z: t): option(t) =>
+  if (n < 0) {
+    move_over(Direction.toggle(d), - n, z);
+  } else if (n == 0) {
+    Some(z);
+  } else {
+    let length =
+      neighbor_token(d, z) |> Option.value_map(~default=0, ~f=Token.length);
+    if (length <= n) {
+      Option.bind(move(d, z), ~f=move_over(d, n - length));
+    } else {
+      switch (d) {
+      | Right => Some(Caret.set(Inner(n - 1), z))
+      | Left =>
+        move(Left, z) |> Option.map(~f=Caret.set(Inner(length - n - 1)))
+      };
+    };
+  };
+
 /* The token containing an Inner caret, including a partial selection. */
 let caret_token = (z: t): option(Token.t) =>
   switch (Selection.focus_piece(z.selection)) {
