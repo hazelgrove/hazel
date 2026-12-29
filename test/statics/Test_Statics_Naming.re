@@ -388,6 +388,16 @@ let shown_tests = [
     "proof_of B.x end",
   ),
   shows(
+    "A proposition keeps the outer value by its type alias when its owner is hidden",
+    "module A={let x=true} in let saved={type P=proof_of A.x end;let y=1} in type S=proof_of A.x end in module A={} in let it=saved in it",
+    "{ type P = S; let y:Int }",
+  ),
+  shows(
+    "A proposition uses a type alias when a scalar would be captured",
+    "let x=true in let saved:proof_of x end=? in type P=proof_of x end in let x=1 in let it=saved in it",
+    "P",
+  ),
+  shows(
     "A second name for a whole quoted prefix",
     "module A={module I={let x=true}} in let saved:proof_of A.I.x end=? in let b=A.I in module A={} in let it=saved in it",
     "proof_of b.x end",

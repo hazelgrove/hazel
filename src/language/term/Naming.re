@@ -52,16 +52,14 @@ let written_name = (ty: Typ.t): option(IdTagged.IdTag.called) => {
   go(~args=[], ty);
 };
 
-/* The names in ctx that are defined as another name, or as one applied to
-   arguments, each with that, a path as Typ.canonical_path has it: aliases, and
-   type members of modules. Not those of
+/* Aliases and type members of modules in ctx, each with its definition.
+   Exclude those of
    a module that has one of the signatures [within], those in the type shown: in
    what `M` is, `type U = M.U` says nothing. Whether one can be read is left to
    who uses it: it is asked in the scope there, and of the few that are of use,
    as it goes through ctx. */
 let definitions_in =
-    (~within: list(Typ.t), ctx: Ctx.t)
-    : list((Typ.t, IdTagged.IdTag.called)) => {
+    (~within: list(Typ.t), ctx: Ctx.t): list((Typ.t, Typ.t)) => {
   /* Look through every level of a module, stopping at a recursive
      signature already on this path. A recursive family can change its
      arguments on each visit, so compare its heads. Two values sharing
@@ -121,20 +119,24 @@ let definitions_in =
       | TVarEntry(_)
       | ConstructorEntry(_)
       | LivelitEntry(_) => [],
-  )
-  |> List.filter_map(~f=((other, def)) =>
-       written_name(def)
-       |> Option.map(~f=({ name, args }: IdTagged.IdTag.called) =>
-            (
-              other,
-              {
-                IdTagged.IdTag.name: Typ.canonical_path(ctx, name),
-                args,
-              },
-            )
-          )
-     );
+  );
 };
+
+/* Only an explicit alias (including one with arguments) gives
+   another name at a prefix. */
+let aliases_in = (ctx, definitions) =>
+  List.filter_map(definitions, ~f=((other, def)) =>
+    written_name(def)
+    |> Option.map(~f=({ name, args }: IdTagged.IdTag.called) =>
+         (
+           other,
+           {
+             IdTagged.IdTag.name: Typ.canonical_path(ctx, name),
+             args,
+           },
+         )
+       )
+  );
 
 /* One step along an alias, including one at a prefix. Equivalence of
    definitions does not introduce an edge. Only arguments to the same
@@ -218,10 +220,15 @@ let choose_name = (~fuel, ~by_name, ~written_out, ~more, names) => {
 /* A free module in a proposition may need another name in the
    display scope. Its second names are exactly the module edges
    above. A type alias can never name a value. */
-let show_quoted = (~fuel, ctx, e: TermBase.Exp.t) =>
+let show_quoted = (~fuel, ~missing, ctx, e: TermBase.Exp.t) =>
   switch (e.annotation.quoted) {
-  | None
-  | Some(FreeName(_)) => e
+  | None => e
+  | Some(FreeName(x)) =>
+    switch (Ctx.lookup_value(ctx, TyVar.written(x))) {
+    | Some(Variable(v) | Constructor(v)) when TyVar.equal(x, v.name) => ()
+    | _ => missing := true
+    };
+    e;
   | Some(ModulePath(path)) =>
     let reads_as = exp =>
       Typ.value_path(
@@ -259,7 +266,11 @@ let show_quoted = (~fuel, ctx, e: TermBase.Exp.t) =>
                   )
                 )
               ),
-          ~written_out=() => e,
+          ~written_out=
+            () => {
+              missing := true;
+              e;
+            },
           [
             {
               IdTagged.IdTag.name: path,
@@ -318,14 +329,7 @@ type declared = {
 };
 
 /* [definitions]: those of [definitions_in], for the whole of the type shown. */
-let rec called =
-        (
-          ~fuel=1000,
-          ~definitions: Lazy.t(list((Typ.t, IdTagged.IdTag.called))),
-          scope: scope,
-          ty: Typ.t,
-        )
-        : Typ.t =>
+let rec called = (~fuel=1000, ~definitions, scope: scope, ty: Typ.t): Typ.t =>
   TypWalk.visit(
     scope.shown,
     ty,
@@ -433,7 +437,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
       ~written_out,
       ~more=
         name =>
-          other_names(definitions, ctx, name)
+          other_names(snd(definitions), ctx, name)
           @ Option.to_list(Option.bind(defined_as(name), ~f=written_name)),
       itself @ Typ.names_of(ty),
     );
@@ -450,24 +454,45 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     | ProofOf(e) =>
       let called_in = (ctx, ty) =>
         called(~fuel, ~definitions, new_scope(ctx), ty);
-      ProofOf(
-        Typ.map_types_in_exp(
-          ~value=show_quoted(~fuel),
-          {
-            f_typ: called_in,
-            f_binder: (ctx, tp) =>
-              Typ.bind_binders(ctx, TPat.binders_of(tp)),
-            f_decl: (ctx, tp, def) => {
-              let (head, params) = Typ.head_and_params(tp);
-              let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);
-              (ctx, tp, called_in(inside, def));
+      let missing = ref(false);
+      let shown =
+        ProofOf(
+          Typ.map_types_in_exp(
+            ~value=show_quoted(~fuel, ~missing),
+            {
+              f_typ: called_in,
+              f_binder: (ctx, tp) =>
+                Typ.bind_binders(ctx, TPat.binders_of(tp)),
+              f_decl: (ctx, tp, def) => {
+                let (head, params) = Typ.head_and_params(tp);
+                let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);
+                (ctx, tp, called_in(inside, def));
+              },
             },
-          },
-          ctx,
-          e,
-        ),
-      )
-      |> rewrap;
+            ctx,
+            e,
+          ),
+        )
+        |> rewrap;
+      /* An inaccessible free value need not make the proposition
+         unprintable. A spelling for the whole proposition can still
+         refer to that very binding. Check it in the display scope. */
+      if (! missing^) {
+        shown;
+      } else {
+        let candidates =
+          List.filter_map(Lazy.force(fst(definitions)), ~f=((name, def)) =>
+            switch (Typ.term_of(Typ.weak_head_normalize(ctx, def))) {
+            | ProofOf(_) =>
+              Some({
+                IdTagged.IdTag.name,
+                args: [],
+              })
+            | _ => None
+            }
+          );
+        Option.value(by_name(candidates), ~default=shown);
+      };
     | Rec(tp, body) => Rec(tp, under(tp, body)) |> rewrap
     | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
     | TypAbs(tp, body) => TypAbs(tp, under(tp, body)) |> rewrap
@@ -658,7 +683,7 @@ let signatures_in = (ty: Typ.t): list(Typ.t) => {
    share the search for other names. A signature shown in a type excludes
    its own members from that search, so gets its own answer. */
 let definitions_by_scope:
-  Util.PhysMemo.t(list(Ctx.entry), list((Typ.t, IdTagged.IdTag.called))) =
+  Util.PhysMemo.t(list(Ctx.entry), list((Typ.t, Typ.t))) =
   Util.PhysMemo.create();
 
 let called_here = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
@@ -673,7 +698,8 @@ let called_here = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
       | within => definitions_in(~within, ctx)
       }
     );
-  called(~definitions, new_scope(ctx), ty);
+  let aliases = lazy(aliases_in(ctx, Lazy.force(definitions)));
+  called(~definitions=(definitions, aliases), new_scope(ctx), ty);
 };
 
 /* ctx for showing the definition of the alias [name] in it, which is not to be
