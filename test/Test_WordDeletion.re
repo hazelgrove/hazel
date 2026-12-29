@@ -138,6 +138,8 @@ let splits = QuickAndSlow.aim("operator splits");
 let empty = QuickAndSlow.aim("empty cuts");
 let fragments = QuickAndSlow.aim("fragment cuts");
 let repeated = QuickAndSlow.aim(~minimum=10, "second-cut positions");
+let dots = QuickAndSlow.aim("all-dot cuts");
+let forms = QuickAndSlow.aim("form and hole comparisons");
 
 let check = ((z: Zipper.t, token, pos), d: Direction.t) => {
   let (prefix, remainder, caret, n) = model(token, pos, d);
@@ -176,12 +178,23 @@ let check = ((z: Zipper.t, token, pos), d: Direction.t) => {
   QuickAndSlow.reach(compared);
   let original = pieces(z);
   let result = pieces(after);
+  /* A keyword exposed by the cut can take its opener's ID. Check
+     the pairing against character deletion, including the old closer. */
+  let delimiter =
+    Token.is_potential_operand(remainder)
+    && List.mem(Form.delims, remainder, ~equal=String.equal);
+  /* When only dots remain, character deletion can join the last dot to the preceding operator too. */
+  let all_dots = String.for_all(token, ~f=c => c == '.');
+  if (all_dots) {
+    QuickAndSlow.reach(dots);
+  };
   /* A character edit may split a fractional operand and lose its probe.
      At a grapheme join the next key could remove different characters.
      In both cases require each original piece, shifted by the cut. */
   let fragment =
     token.[0] == '.'
     && !Token.is_potential_operator(token)
+    && !delimiter
     || Token.is_potential_operand(token)
     && !Token.is_potential_operand(remainder);
   let (manuals, wanted) =
@@ -206,6 +219,16 @@ let check = ((z: Zipper.t, token, pos), d: Direction.t) => {
         QuickAndSlow.reach(splits);
       } else {
         QuickAndSlow.reach(replayed);
+        if (delimiter || Token.is_potential_operator(token)) {
+          QuickAndSlow.reach(forms);
+          if (!
+                EditingPrelude.equal_segment(
+                  Zipper.zip(by_char),
+                  Zipper.zip(after),
+                )) {
+            fail("character keys gave different forms or holes");
+          };
+        };
         if (Test_Editing.text_and_caret(by_char) != actual) {
           fail("by character gave " ++ Test_Editing.text_at_caret(by_char));
         };
@@ -218,7 +241,7 @@ let check = ((z: Zipper.t, token, pos), d: Direction.t) => {
         List.exists(original, ~f=((_, old, text)) => id == old && t == text)
         || id == cut
         && !split
-        && t == remainder;
+        && (t == remainder || Token.is_potential_operator(token));
       (
         by_char.refractors.manuals,
         List.filter(pieces(by_char), ~f=survives),
@@ -233,11 +256,12 @@ let check = ((z: Zipper.t, token, pos), d: Direction.t) => {
       fail(Printf.sprintf("lost %s or its id at %d", text, at));
     }
   );
+  after;
 };
 
 let both = pick => {
-  check(pick, Left);
-  check(pick, Right);
+  ignore(check(pick, Left));
+  ignore(check(pick, Right));
 };
 
 let programs = [|
@@ -248,6 +272,10 @@ let programs = [|
   "^^fold(x)&&yz",
   "test 1 end",
   "test 1 xend",
+  "test test 1 endx end",
+  "1 <!= 2",
+  "1. +-. 2.",
+  "f@<Int**->",
   "test 1 endx",
   "if x then y else z",
   "case xyz | Some(foo) => foo | None => 1 end",
@@ -307,6 +335,11 @@ let loaded = [|
 /* Reach the fraction by editing, since loading .23 would split it. */
 let decimals = [|
   "let a =^^probe(1.23) in a",
+  "test 1 1.end",
+  "test 1 1...end",
+  "let a = 1 1.in x",
+  "let a =^^probe(1..23) in a",
+  "let a =^^probe(1..) in a",
   "let a =1.23 in a",
   "fun x ->1.234",
   "case x | 1 =>1.23 end",
@@ -331,7 +364,17 @@ let law =
   QuickAndSlow.law(
     ~quick=40,
     ~count=600,
-    ~aims=[compared, replayed, empty, splits, joined, fragments, repeated],
+    ~aims=[
+      compared,
+      replayed,
+      empty,
+      splits,
+      joined,
+      fragments,
+      repeated,
+      dots,
+      forms,
+    ],
     "word deletion takes the modeled range and preserves surviving pieces and probes",
     QCheck.pair(
       Test_RoundtripFuzz.edits_of(programs),
@@ -432,8 +475,7 @@ let unicode_cases = {
           List.find_exn(interiors(z), ~f=((z, _, _)) =>
             text_at_caret(z) == init
           );
-        check(pick, d);
-        let z = perform(z, [Destruct(Local(d, ByToken))]);
+        let z = check(pick, d);
         Alcotest.(check(bool))(
           "valid caret",
           true,
@@ -497,6 +539,25 @@ let literal_bar =
     },
   );
 
+/* Walk real intermediate states. Parsing .end or .. from scratch would
+   start with different pieces. Each step must find its own inner caret. */
+let successive = (start, steps) =>
+  Alcotest.test_case(start, `Quick, () =>
+    ignore(
+      List.fold(
+        steps,
+        ~init=Test_Editing.parse_text(start),
+        ~f=(z, (token, pos, d)) => {
+          let pick =
+            List.find_exn(interiors(z), ~f=((_, t, i)) =>
+              t == token && i == pos
+            );
+          check(pick, d);
+        },
+      ),
+    )
+  );
+
 let tests = (
   "Editing.DeleteWord",
   [
@@ -508,6 +569,36 @@ let tests = (
         List.iter(interiors(Test_Editing.parse_text(s)), ~f=both)
       )
     ),
+    successive("test 1 1.end", [("1.end", 1, Left), (".end", 1, Left)]),
+    successive(
+      "test 1 1...end",
+      [("1...end", 2, Left), ("..end", 2, Left)],
+    ),
+    successive("let a = 1 1.in x", [("1.in", 1, Left), (".in", 1, Left)]),
+    successive(
+      "let a =^^probe(1..23) in a",
+      [
+        ("1..23", 1, Left),
+        ("..23", 3, Right),
+        ("..2", 2, Right),
+        ("..", 1, Right),
+      ],
+    ),
+    successive(
+      "let a =^^probe(1.2345) in a",
+      [("1.2345", 1, Left), (".2345", 4, Right), (".234", 3, Right)],
+    ),
+    successive("1 <!= 2", [("!=", 1, Left)]),
+    successive("1. +-. 2.", [("-.", 1, Left)]),
+    successive("f@<Int**->", [("->", 1, Left)]),
+    successive("test test 1 endx end", [("endx", 3, Right)]),
+    successive("test test 1 xend end", [("xend", 1, Left)]),
+    successive("let x = let y = 1 inx y in x", [("inx", 2, Right)]),
+    successive(
+      "if true then if true then 1 elsex 2 else 3",
+      [("elsex", 4, Right)],
+    ),
+    successive("xlet ^^probe(=)^^probe(in)", [("xlet", 1, Left)]),
     literal_bar,
     wrapped_name,
     nested_end,
