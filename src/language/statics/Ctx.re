@@ -193,9 +193,9 @@ let unbound = {
   roots: [],
 };
 
-let add_name = (entry: entry, names: names): names => {
+let add_name = (~entries, entry: entry, names: names): names => {
   let update = (index, name, f) =>
-    Maps.StringMap.update(index, TyVar.written(name), ~f=previous =>
+    Maps.StringMap.update_and_return(index, TyVar.written(name), ~f=previous =>
       f(Option.value(previous, ~default=unbound))
     );
   let root = named => {
@@ -203,43 +203,60 @@ let add_name = (entry: entry, names: names): names => {
     roots: [entry, ...named.roots],
   };
   switch (entry) {
-  | VarEntry(v) => {
-      ...names,
-      written:
-        update(names.written, v.name, named =>
-          switch (TyVar.site(v.name)) {
-          /* Only a path can refer to this binding. */
-          | Some(PathRoot(_)) => root(named)
-          | Some(Builtin | Binder(_))
-          | None => {
-              ...root(named),
-              var: Some(v),
-              ctr_is_newest: false,
-            }
+  | VarEntry(v) =>
+    let (named, written) =
+      update(names.written, v.name, named =>
+        switch (TyVar.site(v.name)) {
+        /* Only a path can refer to this binding. */
+        | Some(PathRoot(_)) => root(named)
+        | Some(Builtin | Binder(_))
+        | None => {
+            ...root(named),
+            var: Some(v),
+            ctr_is_newest: false,
           }
-        ),
-    }
-  | ConstructorEntry(c) => {
+        }
+      );
+    /* Any value can be named in a path, even an ill-typed one. After
+       resolution it can affect a normal form only if it could supply
+       a module or the newly indexed root hides another. */
+    let shadows =
+      switch (named.roots) {
+      | [_, _, ..._] => true
+      | _ => false
+      };
+    {
       ...names,
-      written:
-        update(names.written, c.name, named =>
-          {
-            ...named,
-            ctrs: [c, ...named.ctrs],
-            ctr_is_newest: true,
-          }
-        ),
-    }
+      written,
+      type_scope: entries,
+      normal_scope:
+        shadows || may_supply_module(v.typ) ? entries : names.normal_scope,
+    };
+  | ConstructorEntry(c) =>
+    let (_, written) =
+      update(names.written, c.name, named =>
+        {
+          ...named,
+          ctrs: [c, ...named.ctrs],
+          ctr_is_newest: true,
+        }
+      );
+    {
+      ...names,
+      written,
+    };
   | TVarEntry(v) =>
-    let written = update(names.written, v.name, root);
+    let (_, written) = update(names.written, v.name, root);
     {
       ...names,
       written:
         String.equal(TyVar.written(v.name), TyVar.written(v.in_term))
-          ? written : update(written, v.in_term, root),
+          ? written : snd(update(written, v.in_term, root)),
       tvars: TyVarMap.set(names.tvars, ~key=v.name, ~data=v),
       tvars_in_term:
         TyVarMap.set(names.tvars_in_term, ~key=v.in_term, ~data=v),
+      type_scope: entries,
+      normal_scope: entries,
     };
   | TheoremEntry(_) => names
   | LivelitEntry(l) => {
@@ -261,39 +278,8 @@ let rec names_of = (entries: list(entry)): names =>
   switch (entries) {
   | [] => no_names
   | [entry, ...rest] =>
-    PhysMemo.find_or_add(
-      names_of_list,
-      entries,
-      ~compute=() => {
-        let before = names_of(rest);
-        let names = add_name(entry, before);
-        switch (entry) {
-        | ConstructorEntry(_)
-        | TheoremEntry(_)
-        | LivelitEntry(_) => names
-        | TVarEntry(_) => {
-            ...names,
-            type_scope: entries,
-            normal_scope: entries,
-          }
-        | VarEntry({ name, typ, _ }) =>
-          /* Any value can be named in a path, even an ill-typed one.
-             After name resolution a value can change a type's normal
-             form only if it could supply a module or hides another root. */
-          let affects_normal_form =
-            may_supply_module(typ)
-            || Option.exists(
-                 Maps.StringMap.find(before.written, TyVar.written(name)),
-                 ~f=prev =>
-                 !List.is_empty(prev.roots)
-               );
-          {
-            ...names,
-            type_scope: entries,
-            normal_scope: affects_normal_form ? entries : before.normal_scope,
-          };
-        };
-      },
+    PhysMemo.find_or_add(names_of_list, entries, ~compute=() =>
+      add_name(~entries, entry, names_of(rest))
     )
   };
 let names = (ctx: t): names => names_of(ctx.entries);
