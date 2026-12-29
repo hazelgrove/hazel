@@ -1161,13 +1161,18 @@ let free_vars = e => free_vars_with(~include_builtins=false, e);
    (including a builtin, which prints as its bare name). A single right-to-left pass keeps the cost linear
    in the number of items. */
 let module_items_as_written = (items: list(Mod.t)): list(Mod.t) => {
+  /* Only a binding that has run can need a fresh name here. Walking the
+     definitions for each enclosing module would revisit the same terms. */
+  let evaluated = List.exists(items, ~f=Mod.has_run);
   let (out, _) =
     List.fold(
       List.rev(items),
       ~init=([], String.Set.empty),
       ~f=((acc, used_after), item: Mod.t) => {
         let used_here =
-          free_vars_with(~include_builtins=true, fresh(Module([item])));
+          evaluated
+            ? free_vars_with(~include_builtins=true, fresh(Module([item])))
+            : [];
         /* A function's own name in it would be the function. */
         let used_in_or_after = (x, e) =>
           Set.mem(used_after, x)
