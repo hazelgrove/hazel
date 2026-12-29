@@ -605,36 +605,50 @@ let breadcrumbs = () => {
       true,
       Option.is_none(Web.Page.View.follow_rows(page)),
     );
-    /* Even the smallest call path must keep the selected frame. */
-    Js.Unsafe.set(bar, "clientWidth", 200);
-    FakePage.layout(~resized=[bar], ());
+    /* Folding the path at any depth preserves the chosen frame.
+       Only Chromium can tell whether its letters are really visible. */
     let frame = List.hd_exn(Test_Undo.call_stack);
     let name = i => "function" ++ Int.to_string(i);
-    for (n in 1 to 5) {
-      let stack =
-        List.init(n, ~f=i =>
-          {
-            ...frame,
-            name: Some(name(i)),
-          }
-        );
-      for (i in 0 to n - 1) {
-        let bar = show(~index=i, List.rev(stack));
-        let entries =
-          Virtual_dom_test_helpers.Node_helpers.(
-            bar
-            |> unsafe_convert_exn
-            |> select(~selector=".breadcrumb-entry")
-            |> List.map(~f=inner_text)
-          );
-        check(
-          list(string),
-          "sole call in a narrow bar",
-          [name(i)],
-          entries,
-        );
-      };
-    };
+    List.iter(
+      [85, 200, 400, 540, 900],
+      ~f=width => {
+        Js.Unsafe.set(bar, "clientWidth", width);
+        FakePage.layout(~resized=[bar], ());
+        for (n in 1 to 5) {
+          let stack =
+            List.init(n, ~f=i =>
+              {
+                ...frame,
+                name: Some(name(i)),
+              }
+            );
+          for (i in 0 to n - 1) {
+            let node =
+              Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn(
+                show(~index=i, List.rev(stack)),
+              );
+            let entries = selector =>
+              Virtual_dom_test_helpers.Node_helpers.(
+                node |> select(~selector) |> List.map(~f=inner_text)
+              );
+            check(
+              list(string),
+              "focused call at " ++ Int.to_string(width),
+              [name(i)],
+              entries(".breadcrumb-entry.focused"),
+            );
+            if (width <= 200) {
+              check(
+                list(string),
+                "sole call in a narrow bar",
+                [name(i)],
+                entries(".breadcrumb-entry"),
+              );
+            };
+          };
+        };
+      },
+    );
   };
   Exn.protect(
     ~f=
