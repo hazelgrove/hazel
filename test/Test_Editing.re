@@ -5561,7 +5561,12 @@ let char_selection_tests = [
    cached as a segment when nothing was trimmed */
 let copy_selection = (z: Zipper.t): string => {
   let Printer.{ segment, text, is_whole } = Printer.copied(~shown=false, z);
-  if (is_whole && List.is_empty(z.refractors.manuals)) {
+  let ids = Segment.ids(segment);
+  let has_probe =
+    List.exists(z.refractors.manuals, ~f=((id, _)) =>
+      List.mem(ids, id, ~equal=Id.equal)
+    );
+  if (is_whole && !has_probe) {
     Parser.set_segment_cache(Some(segment), text);
   };
   text;
