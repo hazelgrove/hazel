@@ -37,13 +37,7 @@ module View = {
     };
     [
       Node.div(
-        ~attrs=[
-          Attr.classes([
-            "code",
-            "line-numbers",
-            selected ? "line-numbers-selected" : "",
-          ]),
-        ],
+        ~attrs=[Attr.classes(["code", "line-numbers"])],
         [
           Node.span(
             ~attrs=[Attr.classes(["code-text", "line-numbers-text"])],
