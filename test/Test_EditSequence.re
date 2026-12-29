@@ -442,8 +442,12 @@ let fragments = [
   "fun",
 ];
 
+/* Beside a float operator an integer literal is read as a float, which not
+   every projector on it takes. */
 let projector_fragments =
-  fragments @ ["::", "^^probe(1)", "^^statics(1)", "^^slider(3)", "^^fold(1)"];
+  fragments
+  @ ["::", "-.", "+.", "*.", "<.", "^slider "]
+  @ ["^^probe(1)", "^^statics(1)", "^^slider(3)", "^^fold(1)"];
 
 let slide_slice = (~max_lines) => {
   open QCheck.Gen;
@@ -1466,6 +1470,48 @@ let point_before_function =
     )
   );
 
+/* The program's slider stands on 3, and the result's on the Float 3. that it is
+   beside `-.`, so the result has none. */
+let slider_beside_float =
+  Alcotest.test_case("a slider beside a float operator, evaluated", `Quick, () =>
+    List.iter(
+      [
+        (
+          [Edit(Paste("^^slider(3)i")), Edit(Move(Start))]
+          @ type_keys("-."),
+          "? -. 3.0 i ?",
+        ),
+        (
+          [
+            Edit(Paste("i\n^^slider(3)")),
+            Edit(Move(Point(Util.Point.mk(~row=1, ~col=0), None))),
+          ]
+          @ type_keys("in-."),
+          "i in ? -. 3.0",
+        ),
+      ],
+      ~f=((keys, expected)) => {
+        let shown = ref("");
+        run(
+          ~evaluate=evaluate_scratch,
+          ~attempt=_ => (),
+          ~observe=
+            (_, _, _, m) => {
+              view_page(m);
+              shown :=
+                Option.value_map(
+                  shown_result(m),
+                  ~default="",
+                  ~f=Printer.of_zipper(~holes="?"),
+                );
+            },
+          keys,
+        );
+        Alcotest.(check(string))("the result", expected, shown^);
+      },
+    )
+  );
+
 /* A result can show one thing of the program several times. */
 let shown_twice =
   Alcotest.test_case("a result that shows one thing twice", `Quick, () =>
@@ -1489,6 +1535,38 @@ let shown_twice =
             ),
         [Edit(Paste(text))],
       )
+    )
+  );
+
+/* A result can hold a form that nobody finished, whose operand is missing. */
+let unfinished_result =
+  Alcotest.test_case("a result that ends in an unfinished form", `Quick, () =>
+    List.iter(
+      ["} in let [= {let]", "} let [s = {let]", "+} in let c[s = { let] x"],
+      ~f=text => {
+        let has_result = ref(false);
+        run(
+          ~evaluate=evaluate_scratch,
+          ~attempt=_ => (),
+          ~observe=
+            (_, _, _, m) => {
+              view_page(m);
+              has_result := Option.is_some(shown_result(m));
+            },
+          [Edit(Paste(text))],
+        );
+        Alcotest.(check(bool))(text, true, has_result^);
+      },
+    )
+  );
+
+/* Each use of a livelit starts from the same default model. */
+let two_livelits =
+  Alcotest.test_case("type one livelit twice", `Quick, () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=(_, _, _, m) => view_page(m),
+      type_keys("^slider + ^slider "),
     )
   );
 
@@ -1594,9 +1672,12 @@ let tests = (
     select_across_pastes,
     evaluates,
     point_before_function,
+    slider_beside_float,
     shown_twice,
     recut_caret,
     livelit_comment,
+    two_livelits,
+    unfinished_result,
     ...law(
          ~quick=2,
          ~parts=20,

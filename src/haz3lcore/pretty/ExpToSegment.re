@@ -3029,6 +3029,21 @@ let labeled_segment =
 let (@) = (seg1: Segment.t, seg2: Segment.t): Segment.t =>
   concat_segment(~secondary=AutoFormat, seg1, seg2);
 
+/* The projector of a term over the term as printed. Elaboration can have changed
+   what it stands on: beside `-.`, a slider's 3 is the Float 3. here. A kind
+   that does not take the new term cannot draw it, so it is printed plainly. */
+let project = (~id, kind, ~model, inner: Segment.t): Segment.t => {
+  let syntax = Segment.parenthesize(inner);
+  /* As the projector will read it. Some kinds take what is no term by itself,
+     such as a bare tuple. */
+  let any = Option.value(MakeTerm.for_projection(inner), ~default=Any());
+  if (ProjectorInit.takes(kind, any)) {
+    [Projector(ProjectorCore.mk(~id, kind, syntax, model))];
+  } else {
+    List.length(inner) == 1 ? inner : [syntax];
+  };
+};
+
 let fold_if = (condition, pieces) =>
   if (condition) {
     let syntax =
@@ -4358,11 +4373,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       | _ => seg
       };
     let+ inner_seg = go(e);
-    let syntax = Segment.parenthesize(unprojected(inner_seg));
-    wrap(
-      exp,
-      [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
-    );
+    wrap(exp, project(~id, kind, ~model, unprojected(inner_seg)));
   | Cons(e1, e2, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -4693,11 +4704,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
   | Projector({ kind, model }, p) =>
     let id = pat |> Pat.rep_id;
     let+ inner_seg = go(p);
-    let syntax = Segment.parenthesize(inner_seg);
-    wrap(
-      pat,
-      [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
-    );
+    wrap(pat, project(~id, kind, ~model, inner_seg));
   | MultiHole(pieces) =>
     let (piece_settings, pieces) =
       switch (settings.secondary, op_lexeme(pat.annotation), pieces) {
@@ -4904,11 +4911,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Projector({ kind, model }, t) =>
     let id = typ |> Typ.rep_id;
     let+ inner_seg = go(t);
-    let syntax = Segment.parenthesize(inner_seg);
-    wrap(
-      typ,
-      [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
-    );
+    wrap(typ, project(~id, kind, ~model, inner_seg));
   | Rec(tp, t) =>
     let id = typ |> Typ.rep_id;
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
@@ -6492,65 +6495,86 @@ and piece_with_operand_holes = (p: Piece.t): Piece.t =>
   | Secondary(_) => p
   };
 
-/* Display segments must never contain two tile pieces claiming the same
-   (id, shard): Segment.reassemble (run by PrettySegment.format during
-   drawer layout, and by editor init on result views) groups tile pieces
-   BY ID, and duplicated complete tiles make it die with
-   "Tile.reassemble: out-of-order shards [0,1,2,0,1,2,...]" — the study
+/* No id may stand twice in a displayed segment. Segment.reassemble (run by
+   PrettySegment.format during drawer layout, and by editor init on result
+   views) groups tile pieces BY ID, and duplicated complete tiles make it die
+   with "Tile.reassemble: out-of-order shards [0,1,2,0,1,2,...]" — the study
    tile-shard crash ("Exception during Calculate"; see
-   test/Test_ShardCrashRepro.re and the study's bug dossier).
+   test/Test_ShardCrashRepro.re and the study's bug dossier). Decorations and
+   the cursor look up holes and projectors by id, too.
 
    Printed VALUES can legitimately embed the same source subterm more than
    once (shared substructure in captured probe samples, stale worker
-   results displayed against a newer program, adoption/absorption paths —
-   cf. the pad_ids HACK note above, which only de-dupes ids WITHIN one
-   term's id list, not across sibling subterms). The printer is not the
-   place to enforce evaluator invariants: after printing, freshen every
-   tile whose (id, shard) was already emitted, keeping the FIRST
-   occurrence's id so sample→source linking still works.
+   results displayed against a newer program, adoption/absorption paths, a
+   recursive function shown inside itself — cf. the pad_ids HACK note above,
+   which only de-dupes ids WITHIN one term's id list, not across sibling
+   subterms). The printer is not the place to enforce evaluator invariants:
+   after printing, freshen every piece whose id was already emitted, keeping
+   the FIRST occurrence's id so sample→source linking and marks still work.
 
-   Keying on (id, shard) repeats — not bare id repeats — means a logical
-   tile legitimately split across pieces (distinct shard indices) is never
-   touched; only true duplicates are freshened. */
-let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
-  /* Most tiles are complete. Hash the id just once for all their shards. */
+   Two things may share an id. A logical tile can be split across pieces with
+   distinct shard indices: only a repeated (id, shard) is a repeat. And a
+   function's fold has the id of the `fun` that it hides (fold_fun_if): the two
+   are renewed together, so that the one still leads to the other. */
+let uniquify_repeated_pieces = (seg: Segment.t): Segment.t => {
+  /* The shards that an id stands on: none for a hole or a projector.
+     Most tiles are complete. Hash the id just once for all their shards. */
   let seen = Hashtbl.create((module Id.Key));
-  let rec go_seg = (seg: Segment.t): Segment.t => List.map(~f=go_piece, seg)
-  and go_piece = (p: Piece.t): Piece.t =>
+  let renew = (~is_folded=false, ~shards, id) =>
+    switch (Hashtbl.add(seen, ~key=id, ~data=shards)) {
+    | `Ok => id
+    | `Duplicate =>
+      let previous = Hashtbl.find_exn(seen, id);
+      let is_apart =
+        switch (previous, shards) {
+        | ([], _) => is_folded
+        | (_, []) => false
+        | ([_, ..._], [_, ..._]) =>
+          !List.exists(shards, ~f=List.mem(previous, ~equal=Int.equal))
+        };
+      if (is_apart) {
+        Hashtbl.set(seen, ~key=id, ~data=List.append(shards, previous));
+        id;
+      } else {
+        let id = Id.is_implicit(id) ? Id.mk_implicit() : Id.mk();
+        Hashtbl.set(seen, ~key=id, ~data=shards);
+        id;
+      };
+    };
+  /* ~fold: the id of the projector around the piece, before and now */
+  let rec go_seg = (~fold, seg: Segment.t): Segment.t =>
+    List.map(~f=go_piece(~fold), seg)
+  and go_piece = (~fold, p: Piece.t): Piece.t =>
     switch (p) {
     | Tile(t) =>
-      let id =
-        switch (Hashtbl.add(seen, ~key=t.id, ~data=t.shards)) {
-        | `Ok => t.id
-        | `Duplicate =>
-          let previous = Hashtbl.find_exn(seen, t.id);
-          if (List.exists(t.shards, ~f=List.mem(previous, ~equal=Int.equal))) {
-            let id = Id.is_implicit(t.id) ? Id.mk_implicit() : Id.mk();
-            Hashtbl.set(seen, ~key=id, ~data=t.shards);
-            id;
-          } else {
-            Hashtbl.set(
-              seen,
-              ~key=t.id,
-              ~data=List.append(t.shards, previous),
-            );
-            t.id;
-          };
+      let (is_folded, id) =
+        switch (fold) {
+        | Some((before, now)) when Id.equal(t.id, before) => (true, now)
+        | Some(_)
+        | None => (false, t.id)
         };
       Tile({
         ...t,
-        id,
-        children: List.map(~f=go_seg, t.children),
+        id: renew(~is_folded, ~shards=t.shards, id),
+        children: List.map(~f=go_seg(~fold), t.children),
       });
     | Projector(pr) =>
+      let id = renew(~shards=[], pr.id);
       Projector({
         ...pr,
-        syntax: go_piece(pr.syntax),
+        id,
+        syntax: go_piece(~fold=Some((pr.id, id)), pr.syntax),
+      });
+    | Grout(g) =>
+      Grout({
+        ...g,
+        id: renew(~shards=[], g.id),
       })
-    | Grout(_)
+    /* Blanks stand once: they are made as a value is printed, or are those
+       of a program that was just parsed (FastParse). */
     | Secondary(_) => p
     };
-  go_seg(seg);
+  go_seg(~fold=None, seg);
 };
 
 /* Whether a literal has a spelling of its own that does not print: its value is
@@ -6739,7 +6763,7 @@ let any_to_segment =
       written,
     );
   let seg = any_to_pretty(~settings, any) |> PrettySegment.select;
-  uniquify_repeated_tiles(
+  uniquify_repeated_pieces(
     ready ? seg : finish(~settings, ~written, any, seg),
   );
 };
