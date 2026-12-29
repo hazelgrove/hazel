@@ -881,6 +881,9 @@ module Written = {
         "A",
         "x.a",
         "x.`a b`",
+        "of_ctx L(x) end",
+        "of_alfa_exp R(1).snd end",
+        "of_alfa_pat L(x) end",
       |]
     };
 

@@ -2890,6 +2890,26 @@ in f(42)|},
       {|Drv: of_alfa_exp spaced|},
       {|of_alfa_exp 1  +  2 end|},
     ),
+    roundtrip_text_test({|Drv: of_ctx L|}, {|of_ctx L(x) end|}),
+    roundtrip_text_test({|Drv: of_ctx comment L|}, {|of_ctx#note#L(x) end|}),
+    roundtrip_text_test(
+      {|Drv: of_alfa_exp R snd|},
+      {|of_alfa_exp R(1).snd end|},
+    ),
+    roundtrip_text_test(
+      {|Drv: of_alfa_exp fst comment|},
+      {|of_alfa_exp x. #note# fst end|},
+    ),
+    roundtrip_text_test(
+      {|Drv: of_alfa_exp roll/unroll|},
+      {|of_alfa_exp unroll(roll(1)) end|},
+    ),
+    roundtrip_text_test({|Drv: of_alfa_pat L|}, {|of_alfa_pat L(x) end|}),
+    roundtrip_text_test({|Drv: of_alfa_pat R|}, {|of_alfa_pat R(x) end|}),
+    roundtrip_text_test(
+      {|Drv: surrounding comments|},
+      {|#before# of_ctx L(x) end #after#|},
+    ),
     roundtrip_test(
       {|QuotedLabel: label needing quotes (has dash)|},
       {|(`the-answer`=42)|},

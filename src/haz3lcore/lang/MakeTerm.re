@@ -540,18 +540,24 @@ let take_lexeme = (): option(string) => {
  * surface lexeme). Callers take_lexeme() BEFORE calling, never inside:
  * exp's Drv-reparse branch relies on the top-of-exp take to discard a
  * lexeme set by a discarded unknown-op parse. */
-let return = (wrap, ~lexeme=None, ids, ~mask_ids=ids, term) => {
+let return_with_secondary =
+    (wrap, ~lexeme=None, ~secondary=?, ids, ~mask_ids=ids, term) => {
+  let secondary =
+    Option.value_or_thunk(secondary, ~default=() => get_secondary(ids));
   let tm =
     IdTagged.mk(
       ~incomplete=get_incomplete(mask_ids),
       ~lexeme,
       ids,
-      get_secondary(ids),
+      secondary,
       term,
     );
   map := TermMap.set_all(ids, wrap(tm), map^);
   tm;
 };
+
+let return = (wrap, ~lexeme=None, ids, ~mask_ids=ids, term) =>
+  return_with_secondary(wrap, ~lexeme, ids, ~mask_ids, term);
 
 /* The items [flatten] splits a body into, and the ids of the `;`s between them.
  * One that is missing is masked like any delimiter that is, so that it is not
@@ -1322,12 +1328,15 @@ let rec go_s =
   };
 }
 and drv_exp = unsorted => {
-  let (term, inner_ids) = drv_exp_term(unsorted);
+  let (term, inner_ids, secondary) = drv_exp_term(unsorted);
   let ids = ids(unsorted) @ inner_ids;
-  return(e => Drv(Exp(e)), ids, term);
+  return_with_secondary(e => Drv(Exp(e)), ~secondary?, ids, term);
 }
-and drv_exp_term: unsorted => (Drv.Exp.term, list(Id.t)) = {
-  let ret = (tm: Drv.Exp.term) => (tm, []);
+and drv_exp_term:
+  unsorted =>
+  (Drv.Exp.term, list(Id.t), option(IdTagged.IdTag.secondary_runs)) = {
+  let ret = (tm: Drv.Exp.term) => (tm, [], None);
+  let absorbed = (tm: Drv.Exp.term, inner_ids) => (tm, inner_ids, None);
   let hole: unsorted => DrvTermBase.exp_term = unsorted =>
     Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
   fun
@@ -1359,20 +1368,20 @@ and drv_exp_term: unsorted => (Drv.Exp.term, list(Id.t)) = {
     | (F(Compound(Valid)), [Drv(Typ(t))]) => ret(Type(t))
     | (F(Compound(ListLit)), [Drv(Exp(body))]) =>
       switch (body.term) {
-      | Tuple(es) => (Ctx(es), IdTagged.ids(body))
-      | Pair(e1, e2) => (Ctx([e1, e2]), IdTagged.ids(body))
+      | Tuple(es) => absorbed(Ctx(es), IdTagged.ids(body))
+      | Pair(e1, e2) => absorbed(Ctx([e1, e2]), IdTagged.ids(body))
       | _ => ret(Ctx([body]))
       }
     | (F(Compound(Parens)), [Drv(Exp(body))]) =>
       switch (body.term) {
       /* A standard Drv pair is parenthesised, so here we collapse
          [Parens(Tuple(e1, e2))] into [Pair(e1, e2)]. */
-      | Tuple([e1, e2]) => (Pair(e1, e2), IdTagged.ids(body))
+      | Tuple([e1, e2]) => absorbed(Pair(e1, e2), IdTagged.ids(body))
       | _ => ret(Parens(body))
       }
     | (F(Compound(Case)), [Drv(Exp(body))]) =>
       switch (body.term) {
-      | Case(_) as term => (term, IdTagged.ids(body))
+      | Case(_) as term => absorbed(term, IdTagged.ids(body))
       | _ => ret(hole(tm))
       }
     | _ => ret(hole(tm))
@@ -1394,9 +1403,19 @@ and drv_exp_term: unsorted => (Drv.Exp.term, list(Id.t)) = {
     | Compound(Lt) => ret(BinOp(Lt, l, r))
     | Compound(Gt) => ret(BinOp(Gt, l, r))
     | Compound(Dot) =>
+      /* Keep the absorbed `fst`/`snd` token's surrounding secondary; the
+         left operand already carries everything before it and before `.`. */
       switch (r.term) {
-      | Var("fst") => (PrjL(l), IdTagged.ids(r))
-      | Var("snd") => (PrjR(l), IdTagged.ids(r))
+      | Var("fst") => (
+          PrjL(l),
+          IdTagged.ids(r),
+          Some(r.annotation.secondary),
+        )
+      | Var("snd") => (
+          PrjR(l),
+          IdTagged.ids(r),
+          Some(r.annotation.secondary),
+        )
       | _ => ret(hole(tm))
       }
     | _ => ret(hole(tm))
@@ -1454,24 +1473,33 @@ and drv_exp_term: unsorted => (Drv.Exp.term, list(Id.t)) = {
   | Post(Drv(Exp(l)), ([(_id, t)], [])) as tm =>
     switch (t) {
     | (F(Compound(Ap)), [Drv(Exp(r))]) =>
+      /* Combine the absorbed head's leading secondary with the Ap tile's
+         trailing secondary, mirroring constructor variants. */
+      let head_ap = (term: Drv.Exp.term) => (
+        term,
+        IdTagged.ids(l),
+        Some((fst(l.annotation.secondary), snd(get_secondary(ids(tm))))),
+      );
       switch (l.term) {
-      | Var("L") => (InjL(r), IdTagged.ids(l))
-      | Var("R") => (InjR(r), IdTagged.ids(l))
-      | Var("roll") => (Roll(r), IdTagged.ids(l))
-      | Var("unroll") => (Unroll(r), IdTagged.ids(l))
+      | Var("L") => head_ap(InjL(r))
+      | Var("R") => head_ap(InjR(r))
+      | Var("roll") => head_ap(Roll(r))
+      | Var("unroll") => head_ap(Unroll(r))
       | _ => ret(Ap(l, r))
-      }
+      };
     | _ => ret(hole(tm))
     }
   | _ as tm => ret(hole(tm));
 }
 and drv_pat = unsorted => {
-  let (term, inner_ids) = drv_pat_term(unsorted);
+  let (term, inner_ids, secondary) = drv_pat_term(unsorted);
   let ids = ids(unsorted) @ inner_ids;
-  return(p => Drv(Pat(p)), ids, term);
+  return_with_secondary(p => Drv(Pat(p)), ~secondary?, ids, term);
 }
-and drv_pat_term: unsorted => (Drv.Pat.term, list(Id.t)) = {
-  let ret = (tm: Drv.Pat.term) => (tm, []);
+and drv_pat_term:
+  unsorted =>
+  (Drv.Pat.term, list(Id.t), option(IdTagged.IdTag.secondary_runs)) = {
+  let ret = (tm: Drv.Pat.term) => (tm, [], None);
   let hole: unsorted => DrvTermBase.pat_term = unsorted =>
     Hole(Any.drv_hole(kids_of_unsorted(unsorted)));
   fun
@@ -1494,14 +1522,21 @@ and drv_pat_term: unsorted => (Drv.Pat.term, list(Id.t)) = {
     | { term: Pair(l, r), annotation: { ids: [_], _ } } => (
         Pair(l, r),
         IdTagged.ids(body),
+        None,
       )
     | _ => ret(Parens(body))
     }
-  | Post(Drv(Pat(l)), ([(_id, (F(Compound(Ap)), [Drv(Pat(r))]))], [])) as tm =>
-    switch (l.term) {
-    | Var("L") => (InjL(r), IdTagged.ids(l))
-    | Var("R") => (InjR(r), IdTagged.ids(l))
-    | _ => ret(hole(tm))
+  | Post(Drv(Pat(l)), ([(_id, (F(Compound(Ap)), [Drv(Pat(r))]))], [])) as tm => {
+      let head_ap = (term: Drv.Pat.term) => (
+        term,
+        IdTagged.ids(l),
+        Some((fst(l.annotation.secondary), snd(get_secondary(ids(tm))))),
+      );
+      switch (l.term) {
+      | Var("L") => head_ap(InjL(r))
+      | Var("R") => head_ap(InjR(r))
+      | _ => ret(hole(tm))
+      };
     }
   | Bin(
       Drv(Pat(l)),
@@ -1614,9 +1649,7 @@ and exp = unsorted => {
      [Drv(Exp)] level. */
   switch (term) {
   | MultiHole([Drv(_), ..._]) =>
-    let (term, inner_ids) = drv_exp_term(unsorted);
-    let ids = ids(unsorted) @ inner_ids;
-    let exp = return(e => Drv(Exp(e)), ids, term);
+    let exp = drv_exp(unsorted);
     IdTagged.derived(
       ~salt="drv-quote",
       Drv.Exp.rep_id(exp),
