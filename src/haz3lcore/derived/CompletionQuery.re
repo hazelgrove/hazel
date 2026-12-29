@@ -5,9 +5,21 @@
 
 open Util;
 
-/* These gapless pairs are single atomic tokens, with no child hole. */
+/* These gapless pairs are single atomic tokens, with no child hole.
+   Zero-space operand grouts between the opener and caret (`{` after
+   deleting ` }`) are invisible placeholders, not written whitespace. */
 let fuses_empty = (left: Segment.t, text: string): bool =>
-  List.last(left)
+  List.rev(left)
+  |> List.drop_while(
+       ~f=
+         fun
+         | Piece.Grout({ spaces: 0, _ }) => true
+         | Piece.Grout(_)
+         | Piece.Tile(_)
+         | Piece.Secondary(_)
+         | Piece.Projector(_) => false,
+     )
+  |> List.hd
   |> Option.bind(~f=SpaceNormalize.last_token)
   |> Option.exists(~f=token =>
        List.mem(
@@ -39,6 +51,18 @@ let chips_at_caret =
     : list(CanonicalCompletion.insertion) =>
   switch (z.caret) {
   | Inner(_) => []
+  | Outer
+      when
+        !Selection.is_empty(z.selection)
+        && (
+          switch (z.selection.focus, Zipper.char_selection_offsets(z)) {
+          | (Left, (Some(_), _))
+          | (Right, (_, Some(_))) => true
+          | (Left, (None, _))
+          | (Right, (_, None)) => false
+          }
+        ) =>
+    []
   | Outer =>
     /* ~seg: the caller's already-zipped engine segment (the view
        zips once per frame); the memoized completion is shared */
@@ -129,9 +153,28 @@ let chips_at_caret =
            )
       | _ => false
       };
+    /* A closer whose completed tile collapsed into an atomic empty pair
+       (`()`, `[]`, `{}`) only lands in that same program when typed right
+       against its opener: past written whitespace (`( |`), typing `)` keeps
+       the space and produces a hole `(?)` instead of `()`. */
+    let fits_empty_pair = (ins: CanonicalCompletion.insertion) =>
+      switch (ins.delimiters) {
+      | [{ of_shard: Some((id, _)), text, typed_len: None, _ }, ..._] =>
+        switch (Segment.find_ctx(result.completed_seg, id)) {
+        | Some((_, _, Piece.Tile(t))) when Tile.is_empty_brackets(t) =>
+          fuses_empty(l, text)
+        | Some((_, _, Piece.Tile(_) | Grout(_) | Secondary(_) | Projector(_)))
+        | None => true
+        }
+      | []
+      | [{ of_shard: None, _ }, ..._]
+      | [{ typed_len: Some(_), _ }, ..._] => true
+      };
     probe(List.rev(l), ~facing=Direction.Right, ~adjacent=true)
     @ probe(r, ~facing=Direction.Left, ~adjacent=false)
-    |> List.filter(~f=((_, ins)) => same_reading(ins))
+    |> List.filter(~f=((_, ins)) =>
+         same_reading(ins) && fits_empty_pair(ins)
+       )
     |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j))
     |> List.map(~f=snd)
     |> List.mapi(~f=(k, ins: CanonicalCompletion.insertion) =>
@@ -150,12 +193,14 @@ let chips_at_caret =
                      Piece.nibs(p),
                      Segment.find_ctx(result.completed_seg, id),
                    ) {
-                   | (Some((_, rn)), Some((_, _, Piece.Tile(t)))) =>
+                   | (Some((_, rn)), Some((_, _, Piece.Tile(t))))
+                       when shard < Tile.arity(t) =>
                      let (ln, _) = Mold.nibs(~index=shard, Tile.mold(t));
                      switch (rn.shape, ln.shape) {
                      | (Concave(_), Concave(_)) => !fuses_empty(l, d.text)
                      | _ => false
                      };
+                   | (Some((_, _)), Some((_, _, Piece.Tile(_)))) => false
                    | _ => d.leading_hole
                    }
                  | _ => d.leading_hole
@@ -236,7 +281,7 @@ let accepts_right_hole = (z: Zipper.t): bool =>
         Zipper.unselect_and_zip(~erase_buffer=true, z),
       );
     switch (Segment.find_ctx(result.completed_seg, id)) {
-    | Some((_, _, Tile(t))) =>
+    | Some((_, _, Tile(t))) when shard < Tile.arity(t) =>
       let (_, rn) = Mold.nibs(~index=shard, Tile.mold(t));
       switch (rn.shape) {
       | Concave(_) => true
@@ -252,7 +297,8 @@ let accepts_right_hole = (z: Zipper.t): bool =>
    implicit-hole marker is converted to Grout by ApplyCompletion(Next). */
 let padding =
     (z: Zipper.t, d: CanonicalCompletion.delimiter_info): (string, string) => {
-  let (l, r) = z.relatives.siblings;
+  let (l, r) =
+    (z |> Zipper.clear_unparsed_buffer |> Zipper.unselect).relatives.siblings;
   let word =
     SpaceNormalize.spaced(d.text)
     || List.mem(["=", "->"], d.text, ~equal=String.equal);
@@ -271,17 +317,21 @@ let padding =
      look across empty holes: they cannot keep two tokens apart. */
   let beside = ps => word ? ps : List.drop_while(ps, ~f=Piece.is_gap);
   let before =
-    switch (beside(List.rev(l))) {
-    | [Piece.Secondary(_), ..._]
-    | [] => ""
-    | [p, ..._] =>
-      switch (SpaceNormalize.last_token(p)) {
-      | Some(t) =>
-        !List.mem(SpaceNormalize.tight_after, t, ~equal=String.equal)
-        && (word || SpaceNormalize.needs_space(t, d.text))
-          ? " " : ""
-      | None => word ? " " : ""
-      }
+    if (fuses_empty(l, d.text)) {
+      "";
+    } else {
+      switch (beside(List.rev(l))) {
+      | [Piece.Secondary(_), ..._]
+      | [] => ""
+      | [p, ..._] =>
+        switch (SpaceNormalize.last_token(p)) {
+        | Some(t) =>
+          !List.mem(SpaceNormalize.tight_after, t, ~equal=String.equal)
+          && (word || SpaceNormalize.needs_space(t, d.text))
+            ? " " : ""
+        | None => word ? " " : ""
+        }
+      };
     };
   let after =
     switch (beside(r)) {
@@ -320,15 +370,14 @@ let is_opener = (ins: CanonicalCompletion.insertion): bool =>
   };
 
 /* What Tab does at this caret — THE dispatch, shared by the editor
-   and the tests. Witness remainders use Paste; whole trailing/middle
-   delimiters use Next to preserve hole and whitespace positions while
-   parsing the shared payload at the caret. Atomic empty forms use Paste
-   so their placeholder hole can disappear. An OPENER is
-   materialized by the engine instead: typing `(` pairs it with the
-   most recently stranded `)` (backpack order), not with the closer
-   the bubble shows it paired with — at `¦?) x ⏎ a)` a typed ( closed
-   the outer ), the bubble promised the inner. ApplyCompletion(One)
-   lands the engine's own placement. */
+   and the tests. An OPENER is materialized by the engine instead:
+   typing `(` pairs it with the most recently stranded `)` (backpack
+   order), not with the closer the bubble shows it paired with — at
+   `¦?) x ⏎ a)` a typed ( closed the outer ), the bubble promised the
+   inner. ApplyCompletion(One) lands the engine's own placement.
+   All other completions go through ApplyCompletion(Next), which
+   unselects before inserting so Tab after a wrap never overwrites
+   the wrapped code. */
 let tab_action = (~seg: option(Segment.t)=?, z: Zipper.t): option(Action.t) =>
   switch (chip_at_caret(~seg?, z)) {
   | None => None
@@ -338,9 +387,6 @@ let tab_action = (~seg: option(Segment.t)=?, z: Zipper.t): option(Action.t) =>
       Some(Action.ApplyCompletion(One(tid)))
     | _ => None
     }
-  | Some({ delimiters: [{ text, typed_len: None, _ }, ..._], _ })
-      when !fuses_empty(fst(z.relatives.siblings), text) =>
-    Some(Action.ApplyCompletion(Next))
   | Some(ins) =>
-    tab_text(z, ins) |> Option.map(~f=text => Action.Paste(text))
+    Option.map(tab_text(z, ins), ~f=_ => Action.ApplyCompletion(Next))
   };

@@ -732,52 +732,66 @@ let act =
     };
   | Insert(char) => z |> Insert.go(char, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
-    switch (
-      CompletionQuery.chip_at_caret(z)
-      |> Option.bind(_, ~f=CompletionQuery.tab_text(z))
-    ) {
+    let z = Move.unselect_at_focus(z);
+    switch (CompletionQuery.chip_at_caret(z)) {
     | None => Error(Cant_put_down)
-    | Some(text) =>
-      /* Parse the short completion with its leading hole as a marker TILE:
-         ordinary regrouting would move an implicit hole ahead of the user's
-         spaces. Restore protected holes and the new marker after all shards
-         have landed, leaving any pre-existing literal marker tiles alone. */
-      let old_markers = ref([]);
-      let _ =
-        ZipperBase.MapPiece.go(
-          p => {
-            switch (p) {
-            | Tile({ id, form: Tok(marker), _ })
-                when marker == Token.implicit_hole_marker =>
-              old_markers := [id, ...old_markers^]
-            | _ => ()
-            };
-            [p];
-          },
-          z,
-        );
-      /* Preserve the positions of existing operand holes and their spaces
-         on both sides of the caret while the parser reassembles the tile. */
-      let protect_right = CompletionQuery.accepts_right_hole(z);
-      let (mark, restore) =
-        Zipper.hole_markers(
-          ~protect=_ => true,
-          ~added=id => !List.mem(old_markers^, id, ~equal=Id.equal),
-          (),
-        );
-      let protect = List.map(~f=mark);
-      let (l, r) = z.relatives.siblings;
-      let protected_z = {
-        ...z,
-        relatives: {
-          ...z.relatives,
-          siblings: (protect(l), protect_right ? protect(r) : r),
-        },
-      };
-      Parser.to_zipper(~root, ~was=z, ~zipper_init=protected_z, text)
-      |> Option.map(~f=restore)
-      |> return(Cant_put_down);
-    }
+    | Some(ins) =>
+      switch (CompletionQuery.tab_text(z, ins)) {
+      | None => Error(Cant_put_down)
+      | Some(text) =>
+        let protect_holes =
+          switch (ins.delimiters) {
+          | [{ text: delim, typed_len: None, _ }, ..._] =>
+            !CompletionQuery.fuses_empty(fst(z.relatives.siblings), delim)
+          | []
+          | [{ typed_len: Some(_), _ }, ..._] => false
+          };
+        if (!protect_holes) {
+          Parser.to_zipper(~root, ~was=z, ~zipper_init=z, text)
+          |> return(Cant_put_down);
+        } else {
+          /* Parse the short completion with its leading hole as a marker TILE:
+             ordinary regrouting would move an implicit hole ahead of the user's
+             spaces. Restore protected holes and the new marker after all shards
+             have landed, leaving any pre-existing literal marker tiles alone. */
+          let old_markers = ref([]);
+          let _ =
+            ZipperBase.MapPiece.go(
+              p => {
+                switch (p) {
+                | Tile({ id, form: Tok(marker), _ })
+                    when marker == Token.implicit_hole_marker =>
+                  old_markers := [id, ...old_markers^]
+                | _ => ()
+                };
+                [p];
+              },
+              z,
+            );
+          /* Preserve the positions of existing operand holes and their spaces
+             on both sides of the caret while the parser reassembles the tile. */
+          let protect_right = CompletionQuery.accepts_right_hole(z);
+          let (mark, restore) =
+            Zipper.hole_markers(
+              ~protect=_ => true,
+              ~added=id => !List.mem(old_markers^, id, ~equal=Id.equal),
+              (),
+            );
+          let protect = List.map(~f=mark);
+          let (l, r) = z.relatives.siblings;
+          let protected_z = {
+            ...z,
+            relatives: {
+              ...z.relatives,
+              siblings: (protect(l), protect_right ? protect(r) : r),
+            },
+          };
+          Parser.to_zipper(~root, ~was=z, ~zipper_init=protected_z, text)
+          |> Option.map(~f=restore)
+          |> return(Cant_put_down);
+        };
+      }
+    };
   | ApplyCompletion(All) => ok(Materialize.all(z, ~root))
   | ApplyCompletion(One(id)) =>
     Materialize.one(z, ~root, id) |> return(Cant_put_down)

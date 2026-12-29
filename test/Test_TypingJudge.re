@@ -1257,8 +1257,7 @@ type gesture =
 let accept = (gesture, z) =>
   switch (gesture) {
   | All_at_once => accept_all(z)
-  /* `tab_over_a_selection` is why nothing is selected. */
-  | Tab => accept_by_tab(Zipper.unselect(z))
+  | Tab => accept_by_tab(z)
   };
 
 /* Where accepting still gives another program: whether an offer is of the kind,
@@ -1294,37 +1293,6 @@ let offered = (words: list(string), before, after): int => {
 let is_offered = (words, before, after) => offered(words, before, after) > 0;
 
 let wrong_offers = [
-  {
-    name: "a hole in brackets that are closed around nothing",
-    covers: is_offered(Reading.empty_pairs),
-    example: (All_at_once, typed_in_order(["let x = ("])),
-  },
-  {
-    /* The guess uses a prefix that is already there. An earlier Tab
-       can put a closing bracket after it, leaving it as a token of
-       its own when the rest of the offer is accepted. */
-    name: "a delimiter prefix separated from its completion",
-    covers: (before, after) => {
-      let guess =
-        CanonicalCompletion.for_editor(
-          Zipper.unselect_and_zip(~erase_buffer=true, before),
-        );
-      List.exists(guess.insertions, ~f=(ins: CanonicalCompletion.insertion) =>
-        List.exists(
-          List.drop(ins.delimiters, 1),
-          ~f=(d: CanonicalCompletion.delimiter_info) =>
-          Option.exists(d.typed_len, ~f=n =>
-            is_offered(
-              [fst(Token.split_nth(d.text, n))],
-              Zipper.unzip(guess.completed_seg),
-              after,
-            )
-          )
-        )
-      );
-    },
-    example: (Tab, typed_in_order(["case|(="])),
-  },
   {
     name: "a definition whose first word is gone",
     covers: is_offered(["let", "module", "theorem", "type", "use"]),
@@ -1906,32 +1874,131 @@ let tab_after_gap =
     )
   );
 
-/* After a wrap what was wrapped stays selected, and Tab types what is offered
-   over it: `if a` in brackets becomes `(then )`. To be repaired; then this
-   fails, and `accept` need not unselect. */
+/* After a wrap what was wrapped stays selected, and Tab unselects at focus
+   before inserting what is offered rather than overwriting the wrapped code. */
 let tab_over_a_selection =
   Alcotest.test_case(
-    "Tab after a wrap replaces the code",
+    "Tab after a wrap completes the wrapped code",
     `Quick,
     () => {
-      let history = {
-        words:
-          List.mapi(["(", "if a", ")"], ~f=(id, text) =>
-            {
-              id,
-              text,
-            }
-          ),
-        edits: [Add(Typed, [1]), Wrap(0, 2)],
+      let wrap = text => {
+        let history = {
+          words:
+            List.mapi(["(", text, ")"], ~f=(id, text) =>
+              {
+                id,
+                text,
+              }
+            ),
+          edits: [Add(Typed, [1]), Wrap(0, 2)],
+        };
+        List.last_exn(List.last_exn(stages(history)).steps).z;
       };
-      let { z, _ } = List.last_exn(List.last_exn(stages(history)).steps);
+      let z = wrap("if a");
       Alcotest.(check(string))("wrapped", "(if a)", text_in(z));
       Alcotest.(check(string))(
         "after Tab",
-        "(then )",
+        "(if a then  else )",
         text_in(accept_by_tab(z)),
       );
+      let z2 = wrap("case | a =");
+      Alcotest.(check(string))(
+        "wrapped witness",
+        "(case | a =)",
+        text_in(z2),
+      );
+      Alcotest.(check(string))(
+        "after Tab on witness",
+        "(case | a =>  end)",
+        text_in(accept_by_tab(z2)),
+      );
     },
+  );
+
+/* Empty brackets closed around nothing run as empty pairs (`()`, `[]`, `{}`),
+   agreeing with Tab and Accept All; a written space inside closed brackets
+   keeps the hole. */
+let empty_bracket_offers =
+  Alcotest.test_case(
+    "empty brackets close to empty pairs in virtual completion",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          ("f(", [All_at_once, Tab]),
+          ("let x = (", [All_at_once, Tab]),
+          ("[", [All_at_once, Tab]),
+          ("{", [All_at_once, Tab]),
+          ("type(", [All_at_once]),
+        ],
+        ~f=((text, gestures)) => {
+          let z = Order.enter(Typed, Zipper.init(), text);
+          List.iter(gestures, ~f=gesture =>
+            switch (accepted_is_running(~accept=accept(gesture), z)) {
+            | Same => ()
+            | Another(what) => Alcotest.fail(what)
+            | Not_finished =>
+              Alcotest.fail(text ++ ": should finish on accept")
+            }
+          );
+        },
+      );
+      let f_open = Order.enter(Typed, Zipper.init(), "f(");
+      let f_spaced = Order.enter(Typed, Zipper.init(), "f( )");
+      Alcotest.(check(bool))(
+        "f( runs as f() while f( ) keeps its hole",
+        false,
+        Test_MenhirCorpus.equal_terms(running(f_open), running(f_spaced)),
+      );
+    },
+  );
+
+/* A closing bracket placed before a written prefix (`=` of `=>`) anchors
+   before that prefix, never after it. */
+let prefix_before_bracket_closer =
+  Alcotest.test_case(
+    "a closing bracket stays before a delimiter prefix", `Quick, () =>
+    List.iter(
+      [
+        ("case|(=", 6, "case|()=>  end"),
+        ("case|(a=", 7, "case|(a)=>  end"),
+        ("case|[=", 6, "case|[]=>  end"),
+      ],
+      ~f=((text, before_eq, expected_full)) => {
+        let z = Order.enter(Typed, Zipper.init(), text);
+        switch (accepted_is_running(~accept=accept_all, z)) {
+        | Same => ()
+        | Another(what) => Alcotest.fail(what)
+        | Not_finished => Alcotest.fail(text ++ ": accept_all not finished")
+        };
+        /* At the end (after `=`), Tab completes `=>` and `end`, never
+           putting `)`/`]` after `=`. */
+        let at_end = accept_by_tab(z);
+        Alcotest.(check(bool))(
+          text ++ ": Tab at end does not trap = inside brackets",
+          true,
+          String.is_substring(text_in(at_end), ~substring="=>"),
+        );
+        /* Accepting before `=` closes the bracket there, and then Tab
+           at the end finishes the exact program that was running. */
+        let closed =
+          z
+          |> Order.move_to(before_eq)
+          |> accept_by_tab
+          |> Order.move_to(before_eq + 2)
+          |> accept_by_tab;
+        Alcotest.(check(string))(
+          text ++ ": bracket before prefix",
+          expected_full,
+          text_in(closed),
+        );
+        Alcotest.(check(bool))(
+          text ++ ": accepted matches running",
+          true,
+          Test_MenhirCorpus.equal_terms(running(z), running(closed)),
+        );
+      },
+    )
   );
 
 /* A text is one program, pasted or typed. */
@@ -2086,6 +2153,8 @@ let tests = [
     @ [
       tab_after_gap,
       tab_over_a_selection,
+      empty_bracket_offers,
+      prefix_before_bracket_closer,
       paste_inside_a_form,
       move_across_a_delimiter,
       derivation_operator,

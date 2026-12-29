@@ -317,25 +317,11 @@ let around_selection =
 let close_empty_pairs = (z: Zipper.t): Zipper.t =>
   Zipper.MapPiece.go(
     fun
-    | Tile({ children: [[Grout(hole) as p]], sort, _ } as t)
-        when
-          Tile.is_complete(t)
-          && Piece.is_gap(p)
-          && Token.is_opening_bracket(Tile.token(t, 0))
-          && !Zipper.has_manual(z, hole.id) => {
-        let (form, sort) =
-          Form.classify_label(sort, [String.concat(Tile.label(t))]);
-        let token: Piece.t =
-          Tile({
-            ...t,
-            form,
-            sort,
-            shards: [0],
-            children: [],
-          });
-        [token];
+    | Tile(t) as p => {
+        let t' = Tile.close_empty_pair(~keep_hole=Zipper.has_manual(z), t);
+        phys_equal(t', t) ? [p] : [Tile(t')];
       }
-    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p => [p],
+    | (Grout(_) | Secondary(_) | Projector(_)) as p => [p],
     z,
   );
 
