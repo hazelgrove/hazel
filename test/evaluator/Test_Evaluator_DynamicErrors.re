@@ -28,6 +28,41 @@ let evaluates_to = (src, expected) =>
 let term_evaluates_to = (msg, d, expected) =>
   test_case(msg, `Quick, () => evaluation_test(msg, expected, d));
 
+/* As for int_of_string, a partial primitive leaves the call in place.
+   The operator spelling of power reports the error around the operation. */
+let partial_primitives = {
+  let stopped = (name, arg) => {
+    let call = ap(Forward, builtin_fun(name), arg);
+    term_evaluates_to(name ++ " outside its domain", call, call);
+  };
+  let large = Bigint.(of_int(Int.max_value) + one);
+  let power = (name, kind, one, exponent) => {
+    let op = bin_op(kind, one, exponent);
+    term_evaluates_to(name, op, dynamic_error_hole(op, IntegerTooBig));
+  };
+  [
+    stopped("int_of_float", float(Float.nan)),
+    stopped("nat_of_float", float(Float.infinity)),
+    stopped("string_unescaped", string("\\q")),
+    stopped("string_match", tuple([string("["), string("x")])),
+    stopped(
+      "string_replace",
+      tuple([string("("), string("x"), string("y")]),
+    ),
+    stopped("string_search", tuple([string("["), string("x"), int(0)])),
+    stopped(
+      "string_search",
+      tuple([string("["), string("x"), big_int(large)]),
+    ),
+    evaluates_to({|string_match("{", "{")|}, bool(true)),
+    evaluates_to({|string_unescaped("\123")|}, string("{")),
+    stopped("int_power", tuple([int(1), big_int(large)])),
+    stopped("nat_power", tuple([nat7, nat(large)])),
+    power("Int exponent too large", Int(Power), int(1), big_int(large)),
+    power("Nat exponent too large", Nat(Power), nat7, nat(large)),
+  ];
+};
+
 let evaluation_tests = [
   /* the whole call, under the builtin's own name */
   evaluates_to("int_mod(7, 0)", int_mod_hole),
@@ -144,5 +179,5 @@ let stepper_tests = [
 
 let tests = (
   "Evaluator.DynamicErrors",
-  evaluation_tests @ value_checker_tests @ stepper_tests,
+  evaluation_tests @ partial_primitives @ value_checker_tests @ stepper_tests,
 );

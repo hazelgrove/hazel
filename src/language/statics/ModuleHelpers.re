@@ -455,7 +455,9 @@ let wrap_item =
   | ModLet(pat, def) =>
     IdTagged.fast_copy(
       Mod.rep_id(item),
-      Exp.fresh(Let(modlet_pat(ana_labels, pat), def, body)),
+      Exp.fresh(
+        Let(modlet_pat(ana_labels, MPat.mark_member(pat)), def, body),
+      ),
     )
   | ModType(tpat, typ) =>
     IdTagged.fast_copy(
@@ -602,15 +604,6 @@ let signature_label = (item: Sig.t): option((Label.t, Any.t)) => {
   };
 };
 
-let rec strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
-  let (term, rewrap) = Pat.unwrap(pat);
-  switch (term) {
-  | Asc(inner, _) => strip_module_sig_pats_in_pat(inner)
-  | Parens(inner) => Parens(strip_module_sig_pats_in_pat(inner)) |> rewrap
-  | _ => pat
-  };
-};
-
 /* Rewrite InfoExp cls for expanded module items to keep cursor inspector labels.
    An item that is a syntax error keeps the label that says which. */
 let reclassify_expanded_module_items =
@@ -638,46 +631,10 @@ let reclassify_expanded_module_items =
     items,
   );
 
-/* Construct module export product type from lowered value exports. `ctx`
-   is the module's enclosing context: the aliases a member's context adds
-   to it are the module's own. */
-let module_actual_type =
-    (~ctx: Ctx.t, value_exports: list(value_export), m: StaticsBase.Map.t)
-    : Typ.t => {
-  let fields =
-    value_exports
-    |> List.map(~f=({ name, pat, _ }) => {
-         let ty =
-           switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
-           | Some({ ty, ctx: pat_ctx, _ }) =>
-             /* Scope escape: only module-LOCAL aliases must be inlined
-                (they are unbound outside the braces); globals/builtins
-                stay compact per the type-normalization invariant. */
-             let local_names =
-               List.filter_map(
-                 ~f=
-                   fun
-                   | Ctx.TVarEntry({ name, _ }) => Some(name)
-                   | _ => None,
-                 Ctx.added_bindings(pat_ctx, ctx).entries,
-               );
-             Typ.normalize(
-               ~expand=n => List.mem(local_names, n, ~equal=TyVar.equal),
-               pat_ctx,
-               ty,
-             );
-           | None => Typ.temp(Unknown(Internal))
-           };
-         Typ.labeled_entry(name, ty);
-       });
-  Prod(fields) |> Typ.temp;
-};
-
-/* The elaboration of a module, made from that of its expansion. The patterns
-   of the items lose their ascriptions, while the definitions keep theirs:
-   those are the user's. And the tuple that closes the module gets the
-   module's id, which elaborating the tuple has lost. Also the path to that
-   tuple: the items, each inside the one before, and the tuple. */
+/* The elaboration of a module, made from that of its expansion. Keep the casts
+   on member patterns, just as for an ordinary let. The tuple that closes
+   the module gets the module's id, which elaborating the tuple has lost.
+   Return the path through the nested items to that tuple too. */
 let rec module_elab =
         (~module_exp_id: Id.t, expanded_elab: Exp.t): (Exp.t, list(Exp.t)) => {
   let (term, rewrap) = Exp.unwrap(expanded_elab);
@@ -687,8 +644,7 @@ let rec module_elab =
     (item, [item, ...path]);
   };
   switch (term) {
-  | Let(p, def, body) =>
-    around(body, body => Let(strip_module_sig_pats_in_pat(p), def, body))
+  | Let(p, def, body) => around(body, body => Let(p, def, body))
   | TyAlias(tpat, typ, body) =>
     around(body, body => TyAlias(tpat, typ, body))
   | Parens(body) => around(body, body => Parens(body))
@@ -697,73 +653,6 @@ let rec module_elab =
     (tuple, [tuple]);
   /* Not made by an item (lower): no more items are inside it. */
   | _ => (expanded_elab, [expanded_elab])
-  };
-};
-
-/* Strip the module pattern's signature, keeping the definition checked
-   by Let. Its expected type may include an implicit quantifier.
-   Statics expands a module binding to a `Let` whose pattern is a name, `_`
-   or either annotated (MPat.to_pat), so it elaborates to a `Let`, or to one
-   that Statics' `add` ascribed because its body's type is not the expected
-   one: in `module B = … in true` against an outer `B.T`, the body was
-   checked where `B` is the inner module. */
-let rec moduleexp_elab = (expanded_elab: Exp.t): (Exp.t, list(Exp.t)) => {
-  let (expanded_term, expanded_rewrap) = Exp.unwrap(expanded_elab);
-  switch (expanded_term) {
-  | Let(p_elab, def_elab, body_elab) => (
-      Let(strip_module_sig_pats_in_pat(p_elab), def_elab, body_elab)
-      |> expanded_rewrap,
-      [],
-    )
-  | Asc(elab, typ) =>
-    let (binding, casts) = moduleexp_elab(elab);
-    let cast =
-      Asc(StaticsBase.with_casts(binding, casts), typ) |> expanded_rewrap;
-    (binding, [cast, ...casts]);
-  /* No module binding elaborates to these. */
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Fun(_)
-  | TypFun(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | Theorem(_)
-  | ProofObject(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Closure(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | Parens(_)
-  | Projector(_)
-  | Module(_)
-  | ModuleExp(_) => (expanded_elab, [])
   };
 };
 
