@@ -205,8 +205,8 @@ let tests = (
       "Semantic: the holes that name a fact are all equal",
       `Quick,
       () => {
-        let hole: Hyp.term = MultiHole([Pat(Pat.var("x"))]);
-        let holes: list(Hyp.term) = [
+        let hole: Language.Hyp.term = MultiHole([Pat(Pat.var("x"))]);
+        let holes: list(Language.Hyp.term) = [
           EmptyHole,
           Invalid("1x"),
           Invalid("2y"),
@@ -215,7 +215,7 @@ let tests = (
         ];
         let theorem = h =>
           Language.Exp.fresh(
-            Theorem(Hyp.fresh(h), Exp.bool(true), Exp.int(0)),
+            Theorem(Language.Hyp.fresh(h), Exp.bool(true), Exp.int(0)),
           );
         List.iteri(holes, ~f=(i, h1) =>
           List.iteri(
