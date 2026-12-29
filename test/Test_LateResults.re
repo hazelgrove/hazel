@@ -81,6 +81,18 @@ let examples =
         List.iter(waiting, ~f=unchanged(page));
       })
     ),
+    test_case("Undo to a deferred check after its timer fired", `Quick, () =>
+      with_page((page, ~run as _, ~finish) => {
+        type_(page, "1");
+        act(page, pin);
+        fire_timer(page);
+        finish();
+        act(page, undo);
+        fire_timer(page);
+        finish();
+        check_shown("unpin", ("1", "1"), page);
+      })
+    ),
   ];
 
 let tests = ("Late results", examples);
