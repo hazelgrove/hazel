@@ -2280,7 +2280,7 @@ let samples = atom => {
       1,
       QCheck.map(
         (t): Any.t => Typ(t),
-        QCheck_Util.arb_typ(~minimal_idents=true, 10),
+        QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
       ),
     ),
   ]);

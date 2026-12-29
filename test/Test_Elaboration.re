@@ -488,10 +488,12 @@ module PlainTests = {
     );
   };
 
-  let does_not_crash = (~name, ~count, ~parts=?, exps) =>
+  let does_not_crash = (~name, ~quick=0, ~count, ~parts=?, ~slow_cases=?, exps) =>
     QuickAndSlow.law(
+      ~quick,
       ~count,
       ~parts?,
+      ~slow_cases?,
       name,
       exps,
       exp => {
@@ -1276,21 +1278,16 @@ in 1|},
     ),
   ];
 
-  /* Both generators: the full one has every form, and arb_exp makes much
-     larger terms, with labels that meet the variables and one another. */
   let tests =
     examples
     @ does_not_crash(
         ~name="Elaboration does not crash",
-        ~count=10000,
-        QCheck_Util.arb_exp(~minimal_idents=true, 50),
-      )
-    @ does_not_crash(
-        ~name="Elaboration does not crash on any form",
+        ~quick=40,
         ~count=1000,
+        ~slow_cases=QCheck_Util.arb_exp_full(),
         /* Building this generator takes longer than drawing the cases. */
         ~parts=1,
-        QCheck_Util.arb_exp_full(),
+        QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
       );
 };
 module MenhirElaborationTests = {
@@ -1908,7 +1905,7 @@ module RuntimeSafeElaboration = {
         ~speed_level=`Quick,
         ~count=50,
         "No type in an elaborated term names an alias",
-        QCheck_Util.arb_exp(~minimal_idents=true, 20),
+        QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
       ),
       law(
         ~speed_level=`Slow,

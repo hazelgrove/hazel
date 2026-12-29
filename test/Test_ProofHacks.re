@@ -39,7 +39,7 @@ let qcheck_nth_exp_inverts_exp_idx =
   QCheck.Test.make(
     ~name="nth_exp finds the term exp_idx counted to",
     ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 30),
+    QCheck_Util.arb_exp_full(),
     every_subterm_is_found_again,
   );
 

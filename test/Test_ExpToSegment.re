@@ -6703,25 +6703,26 @@ let negative_numbers = {
         return(ZeroSpelledMinus),
       ])
     );
-  let cases = size =>
+  let cases = (~fuel, ~size) =>
     QCheck.triple(
       QCheck.make(gen_number),
       QCheck.pair(
         QCheck.int_bound(999),
         QCheck.oneof_list([Alone, Called, Negated]),
       ),
-      QCheck_Util.arb_exp(~minimal_idents=true, size),
+      QCheck_Util.arb_exp_full(~fuel, ~size, ()),
     );
   QuickAndSlow.law(
     ~quick=12,
     ~count=600,
-    ~slow_cases=cases(5),
+    ~slow_cases=cases(~fuel=5, ~size=10),
     "a negative number keeps its minus wherever it stands",
-    cases(3),
+    cases(~fuel=2, ~size=5),
     ((n, (place, use), program)) => {
       open IdTagged.FreshGrammar;
       let (_, places) =
         replace_at(-1, ~exp=Exp.var("w"), ~pat=Pat.var("w"), program);
+      QCheck.assume(places > 0);
       let at = place mod places;
       List.for_all(written, ~f=((name, print)) =>
         negative_number_keeps_its_minus(print, program, ~at, ~use, n)
@@ -6769,11 +6770,11 @@ let arb_module_program: QCheck.arbitrary(string) =
   );
 
 /* What stands after the dot: half the time a leaf, as a name is where the
-   parentheses matter most and a term of size 3 is seldom one. */
+   parentheses matter most and a compound term is seldom one. */
 let arb_projected: QCheck.arbitrary(Exp.t) =
   QCheck.oneof([
-    QCheck_Util.arb_exp(~minimal_idents=true, 0),
-    QCheck_Util.arb_exp(~minimal_idents=true, 3),
+    QCheck_Util.arb_exp_full(~fuel=0, ~size=0, ()),
+    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
   ]);
 
 /* The names that the text binds with `module`. */

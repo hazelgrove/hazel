@@ -2873,10 +2873,18 @@ let shrink_and_convert_group = {
     List.rev(shrunk^);
   };
   let roundtrip = e => {
-    let exp = Conversion.Exp.of_menhir_ast(e);
-    menhir_matches(
-      Grammar.map_exp_annotation(_ => IdTagged.IdTag.temp(), exp),
-      print_exp(exp),
+    let exp =
+      Conversion.Exp.of_menhir_ast(e)
+      |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+    let text = print_exp(exp);
+    let parsed =
+      Conversion.Exp.of_menhir_ast(Haz3lcore.FastParse.parse_program(text))
+      |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+    check(
+      bool,
+      "menhir reads back: " ++ text,
+      true,
+      Printed.equal.exp(exp, parsed),
     );
   };
   (
@@ -2899,8 +2907,8 @@ let shrink_and_convert_group = {
           open MenhirParser.AST;
           let rand = Stdlib.Random.State.make([|2254|]);
           let sample = gen => QCheck.Gen.generate(~rand, ~n=1024, gen);
-          let types = sample(gen_typ_sized(~minimal_idents=false, 7));
-          let exprs = sample(gen_exp_sized(~minimal_idents=false, 7));
+          let types = sample(gen_typ_full(~fuel=2, ~size=10, ()));
+          let exprs = sample(gen_exp_full(~fuel=2, ~size=10, ()));
           let example = (name, xs, matches) =>
             switch (List.find(xs, ~f=matches)) {
             | Some(x) => x

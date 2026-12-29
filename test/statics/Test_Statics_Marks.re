@@ -526,7 +526,7 @@ let no_name_case = {
       p =>
         MenhirParser.Conversion.Pat.of_menhir_ast(p)
         |> Grammar.map_pat_annotation(_ => IdTagged.IdTag.fresh()),
-      MenhirParser.AST.gen_pat_sized(~minimal_idents=true, 6),
+      MenhirParser.AST.gen_pat_full(~size=5, ~fuel=2, ()),
     );
   let ap = map2((f, x) => G.Pat.ap(f, x), pat, pat);
   let names_none = (p: Pat.t) =>

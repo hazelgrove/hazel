@@ -416,6 +416,8 @@ let share_roundtrip =
   QuickAndSlow.law(
     ~quick=10,
     ~count=200,
+    ~slow_cases=
+      QCheck.pair(Test_MenhirFuzz.arb_fuzzed_full(), QCheck.int_bound(3)),
     "a share link keeps all the text and reopens its scratchpad",
     QCheck.pair(Test_MenhirFuzz.arb_fuzzed, QCheck.int_bound(3)),
     (((text, choices), lines)) => {

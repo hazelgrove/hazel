@@ -4,14 +4,13 @@ open Test_Statics_Prelude;
 let qcheck_statics_does_not_crash =
   QCheck.Test.make(
     ~name="Statics does not crash",
-    ~count=10000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    ~count=1000,
+    QCheck_Util.arb_exp_full(),
     exp => {
-    switch (statics(exp)) {
-    | _m => true
-    | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
-    }
-  });
+      let _ = statics(exp);
+      true;
+    },
+  );
 
 /* Statics closes every signature where the type it is part of is well
    formed (see open_signatures_of): checked here on generated programs, which
@@ -20,7 +19,7 @@ let qcheck_statics_outputs_closed_signatures =
   QCheck.Test.make(
     ~name="Statics leaves no open signature where a type is well formed",
     ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    QCheck_Util.arb_exp_full(),
     exp => {
     switch (open_signatures_of(exp)) {
     | [] => true
@@ -29,7 +28,6 @@ let qcheck_statics_outputs_closed_signatures =
         "open signatures in: %s",
         String.concat(~sep=", ", found),
       )
-    | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
     }
   });
 
@@ -114,11 +112,12 @@ let check_elaboration_preserves_type =
   };
 };
 
-let elaboration_law = (~quick, ~count, name, programs) => {
+let elaboration_law = (~quick, ~count, ~slow_cases=?, name, programs) => {
   let left_out = QuickAndSlow.aim("compared with a quantifier left out");
   QuickAndSlow.law(
     ~quick,
     ~count,
+    ~slow_cases?,
     ~aims=[left_out],
     "Elaboration preserves type: " ++ name,
     programs,
@@ -152,8 +151,9 @@ let elaboration_laws =
   @ elaboration_law(
       ~quick=30,
       ~count=1000,
+      ~slow_cases=QCheck_Util.arb_exp_full(),
       "any expressions",
-      QCheck_Util.arb_exp(~minimal_idents=true, 50),
+      QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
     );
 
 /* Property: recheck with the recorded context AND analytic expectation,
@@ -359,8 +359,8 @@ let one_label_recheck_disabled =
 let qcheck_subexp_recheck_preserves_type =
   QCheck.Test.make(
     ~name="Sub-expression recheck under the same expectation preserves type",
-    ~count=10000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    ~count=1000,
+    QCheck_Util.arb_exp_full(),
     exp => {
       check_no_violations(
         ~violations=differing_subs_in_domain,
@@ -375,8 +375,8 @@ let qcheck_subexp_recheck_preserves_type =
 let qcheck_subexp_synthesis_agrees =
   QCheck.Test.make(
     ~name="Sub-expression synthesis agrees with a fresh run",
-    ~count=10000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    ~count=1000,
+    QCheck_Util.arb_exp_full(),
     exp => {
       check_no_violations(
         ~violations=differing_subs(~keep_expectation=false),
@@ -458,7 +458,7 @@ let qcheck_elab_term_ids_in_user_term =
   QCheck.Test.make(
     ~name="Every elab_term is rooted at a user-term id",
     ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 40),
+    QCheck_Util.arb_exp_full(),
     exp => {
       check_no_violations(
         ~violations=elab_ids_outside_user_term,
@@ -485,14 +485,11 @@ let qcheck_elab_term_ids_in_user_term_disabled =
 
 /* Each program under two type aliases of the names it uses, an expression also
    in a `proof_of` type, checked against a type from outside. */
-let qcheck_types_resolved = (~name, ~count) =>
+let qcheck_types_resolved = (~name, ~count, ~exp_arb, ~prop_arb) =>
   QCheck.Test.make(
     ~name,
     ~count,
-    QCheck.pair(
-      QCheck_Util.arb_exp(~minimal_idents=true, 40),
-      QCheck_Util.arb_exp(~minimal_idents=true, 10),
-    ),
+    QCheck.pair(exp_arb, prop_arb),
     ((exp, prop)) => {
       let alias = (name, body) =>
         Exp.fresh(
@@ -840,7 +837,7 @@ let qcheck_undeclared_constructors_are_marked =
   QCheck.Test.make(
     ~name="Every constructor that nothing declares is marked where it stands",
     ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    QCheck_Util.arb_exp_full(),
     exp => {
       check_no_violations(
         ~violations=unmarked_undeclared,
@@ -868,13 +865,17 @@ let tests = (
       qcheck_types_resolved(
         ~name="Statics resolves every type to the bindings it names",
         ~count=15,
+        ~exp_arb=QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+        ~prop_arb=QCheck_Util.arb_exp_full(~fuel=2, ~size=3, ()),
       ),
     ),
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Slow,
       qcheck_types_resolved(
         ~name="Statics resolves every type to the bindings it names, more",
-        ~count=3000,
+        ~count=1000,
+        ~exp_arb=QCheck_Util.arb_exp_full(),
+        ~prop_arb=QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
       ),
     ),
     module_interface_preservation,

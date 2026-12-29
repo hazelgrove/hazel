@@ -25,17 +25,13 @@ let qcheck_explainthis_does_not_crash =
   QCheck.Test.make(
     ~name="ExplainThis.decide does not crash",
     ~count=1000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 12),
+    QCheck_Util.arb_exp_full(),
     exp => {
-    /* Statics failures are out of scope; we only assert that ExplainThis
-       itself does not raise for any sub-term it is asked to document. The
-       color map is harvested too, since that is where the explanation's
-       markdown is parsed. */
-    switch (statics(exp)) {
-    | exception _ => true
-    | info_map =>
+      /* ExplainThis must not raise for any sub-term it is asked to document.
+         The color map is harvested too, since that is where the explanation's
+         markdown is parsed. */
       Id.Map.iter(
-        info_map,
+        statics(exp),
         ~f=(info: Info.t) => {
           let _ =
             ET.color_map_of(
@@ -46,8 +42,8 @@ let qcheck_explainthis_does_not_crash =
         },
       );
       true;
-    }
-  });
+    },
+  );
 
 /* The ExplainThis section title and the cursor inspector label both come
    from Info.cls_label, which must reflect the statics-re-kinded negation
@@ -195,8 +191,7 @@ let doc_fingerprint = (src: string): string => {
 };
 
 /* Each entry is chosen so that its root, plus the sub-terms it contains,
-   exercise a doc form the refactor touches. Hand-written because
-   AST.gen_exp_sized cannot produce Asc, SInt/Nat, module forms or pipelines. */
+   exercise a doc form the refactor touches. */
 let corpus = [
   ("fun-var", "fun x -> x"),
   ("fun-parens-var", "fun (x) -> x"),

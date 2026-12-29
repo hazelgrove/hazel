@@ -305,6 +305,7 @@ let reload_law =
   QuickAndSlow.law(
     ~quick=2,
     ~count=200,
+    ~slow_cases=Test_MenhirFuzz.arb_fuzzed_full(),
     "a reload changes nothing, and changing any model survives a save",
     Test_MenhirFuzz.arb_fuzzed,
     ((text, choices)) => {

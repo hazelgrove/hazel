@@ -7,47 +7,26 @@ let replace_int_lit = Test_Evaluator_Incremental.replace_int_lit;
 
 let qcheck_evaluator_does_not_crash_test =
   QuickAndSlow.law(
-    ~count=10000,
+    ~quick=30,
+    ~count=1000,
+    ~slow_cases=QCheck_Util.arb_exp_full(),
     "Evaluator does not crash",
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
     exp => {
-    switch (
-      {
-        let (_, elab) =
-          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-        elab;
-      }
-    ) {
-    | exp =>
+      let (_, elab) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
       switch (
         Evaluator.evaluate_and_limit(
           ~env=Builtins.env_init,
           ~step_limit=10000,
-          exp,
+          elab,
         )
       ) {
       | LimitedCompleted(_)
       | StepLimitExceeded => true
-      | exception e =>
-        switch (e) {
-        | Failure(msg)
-            when
-              List.exists(
-                ~f=(==)(msg),
-                ["type application in dynamics", "Type meet of ap"] // "type application in dynamics" https://github.com/hazelgrove/hazel/issues/1625
-              ) =>
-          print_endline("Skipping failure: " ++ msg);
-          true;
-        | _ => raise(e)
-        }
-      }
-    | exception e =>
-      print_endline(
-        "Skipping statics/elaborate failure: " ++ Exn.to_string(e),
-      );
-      true;
-    }
-  });
+      };
+    },
+  );
 
 /* Results compared up to alpha-equivalence and leftover ascriptions. The two
    forms agree on neither: a let ascribes the value once more than an
@@ -251,11 +230,13 @@ let check_type_applications_taken = (result: Exp.t): unit => {
 /* The evaluator keeps what variables stand for in environments, the stepper
    puts it in their place: they agree only if every part of a program sees the
    variables that it was written among. */
-let stepper_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
+let stepper_law =
+    (~quick, ~count, ~slow_cases=?, ~check_result=ignore, name, programs) => {
   let compared = count_compared();
   QuickAndSlow.law(
     ~quick,
     ~count,
+    ~slow_cases?,
     ~aims=compared.aims,
     "Evaluator and stepper are consistent: " ++ name,
     programs,
@@ -281,18 +262,22 @@ let stepper_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
    the place of its name before it has its value. Then it is evaluated at each
    use, and one that is in a function's body is not, so the results are compared
    without these; `stepper_law` compares them. The steps are drawn from `seed`. */
-let any_step_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
+let any_step_law =
+    (~quick, ~count, ~slow_programs=?, ~check_result=ignore, name, programs) => {
   let compared = count_compared();
   let other =
     QuickAndSlow.aim(~minimum=5, "took a step that is not the first");
+  let cases = programs =>
+    QCheck.(
+      pair(programs, make(~print=Print.int, Gen.int_bound(1_000_000)))
+    );
   QuickAndSlow.law(
     ~quick,
     ~count,
+    ~slow_cases=?Option.map(slow_programs, ~f=cases),
     ~aims=compared.aims @ [other],
     "Whichever offered step is taken, the result is the evaluator's: " ++ name,
-    QCheck.(
-      pair(programs, make(~print=Print.int, Gen.int_bound(1_000_000)))
-    ),
+    cases(programs),
     ((exp, seed)) => {
       let state = Stdlib.Random.State.make([|seed|]);
       let others = ref(0);
@@ -333,7 +318,8 @@ let stepper_laws = {
       size: 2,
     });
   /* Mostly ill typed, and with a name twice in a pattern (#2128) */
-  let expressions = QCheck_Util.arb_exp(~minimal_idents=true, 10);
+  let expressions = QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ());
+  let deep_expressions = QCheck_Util.arb_exp_full();
   /* About one in 100 shows it where a recursive call sees the variables of its
      caller (#3182). */
   stepper_law(
@@ -343,7 +329,13 @@ let stepper_laws = {
     "programs that run",
     programs,
   )
-  @ stepper_law(~quick=30, ~count=10000, "any expressions", expressions)
+  @ stepper_law(
+      ~quick=30,
+      ~count=1000,
+      ~slow_cases=deep_expressions,
+      "any expressions",
+      expressions,
+    )
   @ any_step_law(
       ~quick=1,
       ~count=600,
@@ -351,7 +343,13 @@ let stepper_laws = {
       "programs that run",
       programs,
     )
-  @ any_step_law(~quick=40, ~count=10000, "any expressions", expressions);
+  @ any_step_law(
+      ~quick=40,
+      ~count=1000,
+      ~slow_programs=deep_expressions,
+      "any expressions",
+      expressions,
+    );
 };
 
 let known_faults = {
@@ -524,10 +522,12 @@ let is_quantified_by_let = (typ: Typ.t): bool =>
 let qcheck_pattern_equivalence_test =
   QuickAndSlow.law(
     ~count=1000,
+    ~slow_cases=
+      QCheck.pair(QCheck_Util.arb_exp_full(), QCheck_Util.arb_typ_full()),
     "Pattern equivalence",
     QCheck.pair(
-      QCheck_Util.arb_exp(~minimal_idents=true, 40),
-      QCheck_Util.arb_typ(~minimal_idents=true, 10),
+      QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
+      QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
     ),
     ((e, typ)) => {
       if (!is_quantified_by_let(typ)) {

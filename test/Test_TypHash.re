@@ -170,29 +170,28 @@ let consistent_directly = (x, y) =>
   };
 
 let remembered_is_direct =
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="the remembered consistency answer is the direct one, both ways",
-      ~count=500,
-      QCheck.pair(
-        QCheck_Util.arb_typ(~minimal_idents=true, 5),
-        QCheck_Util.arb_typ(~minimal_idents=true, 5),
-      ),
-      ((a, b)) => {
-        /* Closed, as a type reaching a runtime check always is: an open
-           signature is written syntax only. */
-        let ctx = Builtins.ctx_init(None);
-        let closed = ty => TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty));
-        let (a, b) = (closed(a), closed(b));
-        let memo = Ascriptions.consistent_by_hash;
-        List.for_all(
-          ~f=
-            ((x, y)) => Bool.equal(memo(x, y), consistent_directly(x, y)),
-          [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
-        );
-      },
+  QuickAndSlow.law(
+    ~quick=200,
+    ~count=500,
+    ~slow_cases=
+      QCheck.pair(QCheck_Util.arb_typ_full(), QCheck_Util.arb_typ_full()),
+    "the remembered consistency answer is the direct one, both ways",
+    QCheck.pair(
+      QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
+      QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
     ),
+    ((a, b)) => {
+      /* Closed, as a type reaching a runtime check always is: an open
+         signature is written syntax only. */
+      let ctx = Builtins.ctx_init(None);
+      let closed = ty => TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty));
+      let (a, b) = (closed(a), closed(b));
+      let memo = Ascriptions.consistent_by_hash;
+      List.for_all(
+        ~f=((x, y)) => Bool.equal(memo(x, y), consistent_directly(x, y)),
+        [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
+      );
+    },
   );
 
 let binder = name => TPat.fresh(Var(TyVar.of_written(name)));
@@ -398,7 +397,6 @@ let tests = (
       sum([("A", Some(ty_int())), ("B", None)]),
       sum([("A", None), ("B", None)]),
     ),
-    remembered_is_direct,
     same(
       "two copies of a type",
       arrow(ty_int(), ty_bool()),
@@ -581,5 +579,6 @@ let tests = (
         ),
       )
     ),
-  ],
+  ]
+  @ remembered_is_direct,
 );

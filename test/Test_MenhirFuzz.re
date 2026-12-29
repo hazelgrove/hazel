@@ -33,16 +33,18 @@ let equal_terms =
       exp
   );
 
-let arb_fuzzed = {
+let arb_fuzzed_full = (~fuel=?, ~size=?, ()) => {
   open QCheck;
   let gen = {
     open Gen;
-    let* core_exp = QCheck_Util.arb_exp(~minimal_idents=false, 7).gen;
+    let* core_exp = QCheck_Util.arb_exp_full(~fuel?, ~size?, ()).gen;
     let+ choices = array_size(int_bound(24), int_bound(5));
     (QCheck_Util.show_core_exp(core_exp), choices);
   };
   make(~print=((txt, _)) => txt, gen);
 };
+
+let arb_fuzzed = arb_fuzzed_full(~fuel=2, ~size=5, ());
 
 /* The grammar reads a printed program, with any blanks and comments between its
    tokens, as the program that the editor makes of it. It may not give up:
@@ -62,6 +64,7 @@ let tests = (
   QuickAndSlow.law(
     ~quick=10,
     ~count=1000,
+    ~slow_cases=arb_fuzzed_full(),
     "Menhir reads a printed program as the editor does",
     arb_fuzzed,
     ((text, choices)) =>

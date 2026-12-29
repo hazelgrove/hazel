@@ -204,6 +204,7 @@ let reads_what_is_written =
   QuickAndSlow.law(
     ~quick=60,
     ~count=2000,
+    ~slow_cases=Test_MenhirFuzz.arb_fuzzed_full(),
     "what is read at once is the text, each written hole too",
     Test_MenhirFuzz.arb_fuzzed,
     ((text, choices)) => {

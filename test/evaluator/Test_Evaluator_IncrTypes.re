@@ -53,7 +53,8 @@ let check_runs = (~on_compared=?, ~require_comparison, ~may_diverge, runs) =>
     runs,
   );
 
-let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
+let edit_law =
+    (~quick, ~count, ~slow_programs=?, ~require_comparison, programs, name) => {
   let changed = QuickAndSlow.aim(~minimum=10, "edited");
   let reused = QuickAndSlow.aim(~minimum=1, "reused a result");
   /* Arbitrary expressions need not elaborate, let alone exercise these. */
@@ -63,12 +64,7 @@ let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
   let tested = aim("compared a test");
   let hinted = aim("compared one with a hint");
   let repeated = aim("compared one that ran more than once");
-  QuickAndSlow.law(
-    ~quick,
-    ~count,
-    ~aims=[changed, reused, left_out, no_rules, tested, hinted, repeated],
-    "Incremental eval agrees with fresh eval after each of a few edits: "
-    ++ name,
+  let cases = programs =>
     QCheck.(
       triple(
         programs,
@@ -96,7 +92,15 @@ let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
            ProgramEdits.show_probing(before),
            ProgramEdits.show_probing(after),
          )
-       ),
+       );
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~slow_cases=?Option.map(slow_programs, ~f=cases),
+    ~aims=[changed, reused, left_out, no_rules, tested, hinted, repeated],
+    "Incremental eval agrees with fresh eval after each of a few edits: "
+    ++ name,
+    cases(programs),
     ((exp, edits, (before, after))) => {
       let edited =
         List.folding_map(
@@ -477,8 +481,9 @@ let tests = (
   @ edit_law(
       ~quick=10,
       ~count=2000,
+      ~slow_programs=QCheck_Util.arb_exp_full(),
       ~require_comparison=false,
-      QCheck_Util.arb_exp(~minimal_idents=true, 30),
+      QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
       "any expressions",
     )
   @ [

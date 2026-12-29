@@ -560,23 +560,9 @@ let unprinted_ids = (ty: Typ.t): Id.Set.t => {
   Id.Set.of_list(ids^);
 };
 
-/* The full grammar reaches more forms but often draws a leaf. Mix in the
-   nested types that exercise parentheses and ids below the root. */
-let printed_types = depth =>
-  closed(
-    QCheck.oneof([
-      QCheck_Util.arb_typ(~minimal_idents=false, depth),
-      QCheck_Util.arb_typ_full(),
-    ]),
-  );
+let printed_types = _depth => closed(QCheck_Util.arb_typ_full());
 
-let quick_types =
-  closed(
-    QCheck.oneof([
-      QCheck_Util.arb_typ(~minimal_idents=false, 5),
-      QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()),
-    ]),
-  );
+let quick_types = closed(QCheck_Util.arb_typ_full(~fuel=2, ~size=5, ()));
 
 /* SOUNDNESS. Every id in the set must appear somewhere in the segment. An id that
    appears nowhere describes nothing, and means the dynamic_ids and the segment were

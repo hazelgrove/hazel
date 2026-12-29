@@ -82,14 +82,6 @@ let core_exps = (menhir_arb: arbitrary(AST.exp)): arbitrary(Exp.t) =>
   )
   |> set_print(show_core_exp);
 
-/**
- * An arbitrary generator for expressions of type `Exp.t`.
- * This uses the generator from the menhirParser AST to produce random instances of `Exp.t`
- * for property-based testing.
- */
-let arb_exp = (~minimal_idents: bool, size: int) =>
-  core_exps(AST.arb_exp(~minimal_idents, size));
-
 /* `exp` with every second `case` as a piece of a malformed expression. The rules
    of a well-formed one are not a term of their own, and no text stands for
    these: the only ones the Menhir AST cannot say. */
@@ -123,7 +115,7 @@ let with_loose_rules = (exp: Exp.t): Exp.t => {
   );
 };
 
-/* Like arb_exp, over every Menhir AST constructor; see AST.arb_exp_full for
+/* Generators over every Menhir AST constructor; see AST.arb_exp_full for
  * size and fuel. With `loose_rules`, over every sort of term: for properties
  * that neither print nor parse. With `items`, start at a module or signature
  * item in a program of its own. */
@@ -167,13 +159,10 @@ let core_typs = (menhir_arb: arbitrary(AST.typ)): arbitrary(Typ.t) =>
   )
   |> set_print(show_core_typ);
 
-let arb_typ = (~minimal_idents: bool, size: int) =>
-  core_typs(AST.arb_typ(~minimal_idents, size));
-
 let arb_typ_full = (~size=?, ~fuel=?, ()) =>
   core_typs(AST.arb_typ_full(~size?, ~fuel?, ()));
 
-/* Types that hold one object in many places, as statics makes them. arb_typ
+/* Types that hold one object in many places, as statics makes them. arb_typ_full
    makes a new object for each place.
 
    A type is made step by step, each step of one or two of the types made
