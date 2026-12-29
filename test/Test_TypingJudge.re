@@ -1308,17 +1308,6 @@ let wrong_offers = [
     },
   },
   {
-    name: "a derivation that lacks its `end` and something in it",
-    covers: (before, after) =>
-      List.exists(
-        Order.tokens_of(text_in(before)) @ Order.tokens_of(text_in(after)),
-        ~f=word =>
-        String.is_prefix(word, ~prefix="of_")
-        || String.equal(word, "proof_object")
-      ),
-    example: (All_at_once, typed_in_order(["of_prop (a"])),
-  },
-  {
     name: "a form that is held as it was before the edits, in an unfinished text",
     covers: (before, _) => {
       let text = text_in(before);
@@ -1930,6 +1919,9 @@ let empty_bracket_offers =
           ("[", [All_at_once, Tab]),
           ("{", [All_at_once, Tab]),
           ("type(", [All_at_once]),
+          ("type x(", [All_at_once]),
+          ("of_prop (a", [All_at_once]),
+          ("of_alfa_typ(d(", [All_at_once]),
         ],
         ~f=((text, gestures)) => {
           let z = Order.enter(Typed, Zipper.init(), text);
