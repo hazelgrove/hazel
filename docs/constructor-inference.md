@@ -1,6 +1,5 @@
 # Type arguments of constructors
 
-The right column of programs was checked and evaluated at ff74b28322.
 The type and value are for both spellings unless a difference is given below.
 A local type is shown by its name while it is in scope. The last column
 shows what the evaluator returned, even when statics marked the program.
@@ -60,7 +59,7 @@ no declaration.
 | 34 | - | `map([1,2],Some)` | `map([1,2],Some@<?>)` | `[?]` | — | `[Some(1),Some(2)]` |
 | 35 | F | `map@<Int,Option(Int)>([1,2],Some)` | `map@<Int,Option(Int)>([1,2],Some@<Int>)` | `[Option(Int)]` | — | `[Some(1),Some(2)]` |
 | 36 | D | `Shared(1)` | `Shared@<Int>(1)` | `Second(Int)` | — | `Shared(1)` |
-| 37 | D | `let x : First(Int) = Shared(1) in x` | `let x : First(Int) = Shared@<Int>(1) in x` | `First(Int)` | written only, wrong declaration | `Shared(1)` |
+| 37 | D | `let x : First(Int) = Shared(1) in x` | `let x : First(Int) = Shared@<Int>(1) in x` | `First(Int)` | — | `Shared(1)` |
 | 38 | - | `Some(?)` | `Some@<?>(?)` | `Option(?)` | — | `Some(?)` |
 | 39 | - | `[None,?,Some(3)]` | `[None@<Int>,?,Some@<Int>(3)]` | `[Option(Int)]` | — | `[None,?:Option(Int),Some(3)]` |
 | 40 | - | `let f : ? = Some in f@<Int>(3)` | `let f : ? = typfun a -> Some@<a> in f@<Int>(3)` | `?` | — | `Some(3)` |
@@ -76,9 +75,8 @@ no declaration.
 * 34. Builtin `map` leaves its input type unknown here (try `map([1],id)`).
   Both versions use `Some@<?>`. Row 35 gives the callback
   a concrete type.
-* 37. An annotation selects the first declaration. An explicit application
-  first looks up the bare name and gets the second one, so the written
-  program has a mismatch and a cast around the value.
+* 37. The expected type selects the first declaration in both spellings.
+  The same rule applies to a constructor reached through a module.
 * 40. The written version abstracts over the parameter before passing the
   constructor through `?`. The base leaves the left version stuck at the
   type application. Both now return `Some(3)`.

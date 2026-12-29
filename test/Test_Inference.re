@@ -1226,8 +1226,7 @@ let tuples_as_written = (~well_typed=false, p) =>
 type outcome =
   | Same
   | Mismatch
-  | Schema
-  | Shadowed;
+  | Schema;
 
 let constructors = {
   let result = "type Result(e,a) = + Error(e) + Ok(a) in ";
@@ -1293,7 +1292,15 @@ let constructors = {
     ("map([1,2],Some@<?>)", Same),
     (map ++ "map@<Int,Option(Int)>([1,2],Some@<Int>)", Same),
     (shared ++ "Shared@<Int>(1)", Same),
-    (shared ++ "let x : First(Int) = Shared@<Int>(1) in x", Shadowed),
+    (shared ++ "let x : First(Int) = Shared@<Int>(1) in x", Same),
+    (shared ++ "let x : Int -> First(Int) = Shared@<Int> in x(1)", Same),
+    ("type A(a) = + N + S(a) in type B(a) = + N + P(a) in let z : A(Int) = N@<Int> in z", Same),
+    ("module M = { type T(a) = + Pack(a) } in let x : M.T(Int) = Pack@<Int>(3) in x", Same),
+    ("type X(a) = + Pack(a) + Also in module M = { type T(a) = + Pack(a) } in let x : M.T(Int) = Pack@<Int>(3) in x", Same),
+    ("type S = { type T(a) = + Pack(a) } in let x:S..T(Int) = Pack@<Int>(3) in x", Same),
+    ("module M = { type T(a) = + Pack(a) } in type P(u) = M.T([u]) in let x:P(Int) = Pack@<[Int]>([3]) in x", Same),
+    ("module M = { type T(a) = + Z + Pack(Int) } in let x:M.T(Bool) = Z@<Bool> in x", Same),
+    ("module M = { type T(a) = + Z + Pack(Int) } in let x:M.T(Bool) = Pack@<Bool>(3) in x", Same),
     ("Some@<?>(?)", Same),
     ("[None@<Int>,?,Some@<Int>(3)]", Same),
     (
@@ -1376,10 +1383,8 @@ let constructors = {
 let check_constructor = ((src, expected)) => {
   let written = AtOnce.exp(src);
   let (left_out, instances) = leave_out(~constructors_only=true, written);
-  let (m, el) = checked(left_out);
-  switch (expected) {
-  | Same
-  | Mismatch =>
+  let (m, _) = checked(left_out);
+  let instance = errors => {
     check(
       bool,
       src,
@@ -1390,16 +1395,12 @@ let check_constructor = ((src, expected)) => {
         instances,
       }),
     );
-    switch (expected) {
-    | Same => check(list(string), src, [], messages(m))
-    | _ =>
-      check(
-        list(string),
-        src,
-        ["Expecting type Int but got inconsistent type Option(Int)"],
-        messages(m),
-      )
-    };
+    check(list(string), src, errors, messages(m));
+  };
+  switch (expected) {
+  | Same => instance([])
+  | Mismatch =>
+    instance(["Expecting type Int but got inconsistent type Option(Int)"])
   | Schema =>
     check(list(string), src, [], messages(m));
     check(
@@ -1409,15 +1410,6 @@ let check_constructor = ((src, expected)) => {
       Typ.pretty_print(
         snd(Option.value_exn(type_at(m, Exp.rep_id(left_out)))),
       ),
-    );
-  | Shadowed =>
-    check(list(string), src, [], messages(m));
-    check(int, src, 1, List.length(messages(fst(checked(written)))));
-    check(
-      bool,
-      src,
-      true,
-      same_result(Written.result(el), AtOnce.exp("Shared(1)")),
     );
   };
 };

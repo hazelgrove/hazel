@@ -264,39 +264,22 @@ let constructor_schema = (ctx, ~id, name, result) => {
     | Some(([], _))
     | None => None
     };
-  switch (
-    at(Typ.callee(Typ.weak_head_normalize(~apply=false, ctx, result)))
-  ) {
+  let from = ({ IdTagged.IdTag.name: head, args }) =>
+    Option.map(at(head), ~f=schema => (schema, slots(args)));
+  /* Read the arguments at the same name that supplied the schema.
+     An alias P(u) = M.T([u]) can change the arguments on the way. */
+  let direct = Typ.weak_head_normalize(~apply=false, ctx, result);
+  switch (List.find_map(applications(direct), ~f=from)) {
   | Some(_) as found => found
-  | None => Typ.find_family(ctx, result, ~f=at)
-  };
-};
-
-/* Explicit type arguments already instantiate a polymorphic constructor
-   in scope, even at a structural result such as (+ None + Some(Int)).
-   Where there is none, the result can supply its declaration. */
-let explicit_type = (ctx, name, ana) =>
-  switch (Ctx.lookup_ctr(ctx, name)) {
-  | Some({ typ, _ }) when is_poly(typ) => Some(typ)
-  | visible =>
-    switch (MatchedTyp.constructor(ctx, name, ana)) {
-    | (DeclaredInAna(id), Some(typ)) =>
-      let result =
-        switch (typ.term) {
-        | Arrow(_, result) => result
-        /* A nullary constructor already has the result type. */
-        | _ => typ
-        };
-      Some(
-        Option.value(
-          constructor_schema(ctx, ~id, name, result),
-          ~default=typ,
-        ),
-      );
-    | (DeclaredInAna(_), None)
-    | (NotInAna, _) => Option.map(visible, ~f=entry => entry.typ)
+  | None =>
+    switch (List.find_map(Typ.names_of(Typ.normalize(ctx, result)), ~f=from)) {
+    | Some(_) as found => found
+    | None =>
+      Typ.find_family(ctx, result, ~f=at)
+      |> Option.map(~f=schema => (schema, []))
     }
   };
+};
 
 type resolved = {
   annotation: Typ.t,
@@ -331,33 +314,57 @@ let resolve =
   /* Elaboration already recorded which constructor this was. */
   | Some(Some(typ)) => at(Typ.resolve_vars(ctx, typ), [])
   | Some(None) => free()
-  | None when explicit =>
-    switch (explicit_type(ctx, name, ana)) {
-    | Some(typ) => at(typ, [])
-    | None => free()
-    }
   | None =>
     let (decl, expected) = MatchedTyp.constructor(ctx, name, ana);
+    let visible = () => Ctx.lookup_ctr(ctx, name);
     let entry =
       switch (decl) {
-      | NotInAna => Ctx.lookup_ctr(ctx, name)
+      | NotInAna => visible()
       | DeclaredInAna(Some(id)) =>
         List.find(Ctx.lookup_ctrs(ctx, name), ~f=(entry: Ctx.var_entry) =>
           Id.equal(entry.id, id)
         )
       | DeclaredInAna(None) => None
       };
-    switch (entry, expected) {
+    /* Both spellings start from the same declaration. The checked
+       path M.T names a family whose constructors need not be in scope. */
+    let family =
+      switch (entry, decl, expected) {
+      | (Some(entry), _, _) => Some((entry.typ, []))
+      | (None, DeclaredInAna(id), Some(typ)) when allow_poly =>
+        let result =
+          switch (typ.term) {
+          | Arrow(_, result) => result
+          /* A nullary constructor already has the result type. */
+          | _ => typ
+          };
+        constructor_schema(ctx, ~id, name, result)
+      | _ => None
+      };
+    switch (family, expected) {
     | (None, None) => free()
-    | (None, Some(typ)) => at(typ, [])
-    | (Some({ typ: schema, _ }), _) =>
+    | (None, Some(typ)) =>
+      /* A structural sum such as (+ None + Some(Int)) has no schema
+         of its own. @<Int> still applies to the visible constructor. */
+      switch (explicit ? visible() : None) {
+      | Some(entry) when is_poly(entry.typ) => at(entry.typ, [])
+      | Some(_)
+      | None => at(typ, [])
+      }
+    | (Some((schema, _)), _) when explicit => at(schema, [])
+    | (Some((schema, supplied)), _) =>
       let syn = Option.value(expected, ~default=schema);
       switch (schema.term) {
       /* A pattern already given its type by the scrutinee needs no
          instantiation. A bare polymorphic pattern gets unknown arguments. */
       | Poly(binder, body) when allow_poly || is_poly(syn) =>
-        let type_args = instantiation_args_for(~allow_poly, ctx, schema, binder, ana);
         let binders = TPat.binders_of(binder);
+        let type_args =
+          !List.is_empty(supplied)
+          && List.length(supplied) == List.length(binders)
+          && !List.exists(supplied, ~f=Typ.is_open)
+            ? supplied
+            : instantiation_args_for(~allow_poly, ctx, schema, binder, ana);
         let typ =
           !List.is_empty(type_args)
           && List.length(type_args) == List.length(binders)
