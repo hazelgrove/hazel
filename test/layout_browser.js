@@ -335,9 +335,54 @@ async function rows({page, check, scrolls}) {
       assert.equal(distinct.size, reads.length, "one read per pane and code container");
     }
   }
+  if (check) await taller(page);
   assert(scrolls.rows[2][1] > scrolls.rows[0][2], "scroll beyond the first range");
   await page.keyboard.press("Control+p");
   await settle(page);
+}
+
+// A height change must expose the new rows even without an editor action.
+async function taller(page) {
+  const last = () => page.locator(".offside-wrapper").evaluateAll(nodes =>
+    Math.max(...nodes.map(n => Number(n.dataset.row))));
+  const scroll = async top => {
+    await page.locator("#main").evaluate((el, y) => { el.scrollTop = y; }, top);
+    await settle(page);
+  };
+  await scroll(0);
+  const before = await last();
+  await page.setViewportSize({width: 820, height: 900});
+  await settle(page);
+  const after = await last();
+  assert(after >= before + 15, "a taller pane shows the new probes without a key");
+  await scroll(10);
+  assert.equal(await last(), after, "a short scroll still uses the taller pane");
+}
+
+// Resize the focused stack in both directions without changing the sample.
+async function breadcrumbs(page) {
+  await page.setViewportSize({width: 900, height: 600});
+  await scratch(page, "let function0 = fun x -> x in\n" +
+    "let function1 = fun y -> function0(y) in\n" +
+    "let function2 = fun y -> function1(y) in\n" +
+    "let function3 = fun y -> function2(y) in\n" +
+    "(function3(1), function3(2))", "function0");
+  const display = await probe(page, "x", 1);
+  await display.focus();
+  await page.keyboard.press("ArrowRight");
+  const path = async width => {
+    await page.setViewportSize({width, height: 600});
+    await settle(page);
+    return page.locator("#sample-focus-bar .breadcrumbs").evaluate(bar => ({
+      fits: bar.scrollWidth <= bar.clientWidth,
+      names: Array.from(bar.querySelectorAll(".breadcrumb-entry"), n => n.innerText)
+    }));
+  };
+  const wide = await path(900);
+  assert(wide.fits && wide.names.length >= 4, "all calls visible");
+  const small = await path(540);
+  assert(small.fits && small.names.length < wide.names.length, "collapse calls when the bar narrows");
+  assert.deepEqual(await path(900), wide, "recover the call path without a key");
 }
 
 async function cells({page, scrolls}) {
@@ -374,6 +419,7 @@ async function run(url, check) {
     await rows(h);
     await cells(h);
     await firstFit(h);
+    if (check) await breadcrumbs(h.page);
     const stats = await h.page.evaluate(() => {
       const {calls, owner, displays, outside, duplicate} = layout;
       const passes = calls.filter(a => a[1] === owner).map(a => a[0]);

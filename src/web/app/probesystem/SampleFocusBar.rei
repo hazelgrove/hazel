@@ -2,6 +2,9 @@
    sample, one breadcrumb per frame, each a jump target. Long stacks are
    shown windowed around the focused frame. */
 
+/* Whether the displayed call path used a width superseded at layout. */
+let needs_reflow: unit => bool;
+
 let view:
   (
     ~globals: Globals.t,

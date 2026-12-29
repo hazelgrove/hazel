@@ -505,9 +505,62 @@ let law =
     )
   );
 
+/* Only a new width needs a redraw. After that the same layout
+   must be quiet, even if the focus bar is still opening. */
+let breadcrumbs = () => {
+  let page = Test_Undo.mk_model().current;
+  let show = call_stack => {
+    let r = Haz3lcore.Refractors.init;
+    Web.SampleFocusBar.view(
+      ~globals={
+        ...page.globals,
+        inject_global: _ => Ui_effect.Ignore,
+      },
+      ~refractors={
+        ...r,
+        sample_focus: {
+          ...r.sample_focus,
+          call_stack,
+        },
+      },
+      ~info_map=Haz3lcore.Id.Map.empty,
+      ~indicated_id=None,
+    )
+    |> ignore;
+  };
+  let bar =
+    Js.Unsafe.eval_string(
+      {|({clientWidth:900,getBoundingClientRect(){return {height:32}}})|},
+    );
+  let redraw = () =>
+    switch (Web.Page.View.follow_rows(page)) {
+    | Some(Globals(Redraw)) => true
+    | _ => false
+    };
+  let calls = List.concat(List.init(4, ~f=_ => Test_Undo.call_stack));
+  FakePage.with_props(
+    FakePage.document(),
+    [("getElementById", Js.Unsafe.inject(Js.wrap_callback(_ => bar)))],
+    () => {
+      JsUtil.setup_focus_bar_scroll_compensation();
+      FakePage.layout(~resized=[bar], ());
+      show(calls);
+      Js.Unsafe.set(bar, "clientWidth", 540);
+      FakePage.layout(~resized=[bar], ());
+      check(bool, "fit the stack to the new width", true, redraw());
+      show(calls);
+      FakePage.layout(~resized=[bar], ());
+      check(bool, "one redraw suffices", false, redraw());
+      show([]);
+    },
+  );
+  JsUtil.setup_focus_bar_scroll_compensation();
+};
+
 let tests = (
   "CaretReveal",
   [
+    test_case("refit the call path when the bar narrows", `Quick, breadcrumbs),
     test_case("the margin band", `Quick, band),
     test_case("a burst of new lines", `Quick, burst),
     test_case("one reading of the visible pane", `Quick, viewport),
