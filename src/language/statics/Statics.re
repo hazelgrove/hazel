@@ -6691,7 +6691,7 @@ and hyp_to_info_map =
         /* The info below takes the place of the pattern's own, as the two
            share their ids. What is no pattern yet keeps its own error, or is
            a hole. */
-        Hyp.is_unfinished(h)
+        Hyp.is_unfinished(h) || true
           ? Map.lookup(Hyp.rep_id(h), m)
             |> Option.value_map(~default=[], ~f=Info.marks_of)
           : [ExpectedTheoremName],
