@@ -942,6 +942,28 @@ let tests = (
   "Parser: pieces read as the whole",
   after_a_cut
   @ [
+    same(
+      "a fold after a probed operand",
+      ~min_segment_size=1,
+      "1.^^probe(a+) ^^fold()",
+    ),
+    same(
+      "a fold after a probed tuple",
+      ~min_segment_size=1,
+      "1.^^probe(x,y) ^^fold(t)",
+    ),
+    Alcotest.test_case(
+      "a later key keeps the boundary of a probed operand",
+      `Quick,
+      () => {
+        let z = Test_RoundtripFuzz.type_string("probe", "1.^^probe(a+b) ");
+        Alcotest.(check(string))(
+          "the two operands still lack an operator",
+          "1. a+b ",
+          EditingPrelude.print_seg(Zipper.zip(z)),
+        );
+      },
+    ),
     /* The `;` ends no item of the module, as the type arguments are open. */
     same(
       "a let after a semicolon in open type arguments",
