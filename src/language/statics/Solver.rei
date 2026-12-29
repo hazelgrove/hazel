@@ -31,7 +31,7 @@ type fact =
     })
   /* All parts of a single join, such as the elements of one list.
      A ? beside them applies after they have been compared together. */
-  | Alike(Ctx.t, Typ.t, list(Typ.t));
+  | Alike(Ctx.t, list((source, Typ.t)));
 
 type answer =
   | Found(Typ.t)

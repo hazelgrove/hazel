@@ -19,7 +19,7 @@ type fact =
       given: Typ.t,
       source,
     })
-  | Alike(Ctx.t, Typ.t, list(Typ.t));
+  | Alike(Ctx.t, list((source, Typ.t)));
 
 type origin =
   | InType
@@ -253,7 +253,7 @@ let solve =
   /* Record applications before the meet unfolds them. Arguments,
      list elements and branches all use these same comparisons. */
   let named = ref([]);
-  let note = (ctx, a: Typ.t, b) => {
+  let note = (into, ctx, a: Typ.t, b) => {
     let applied =
       switch (a.term) {
       | TypParamAp(_) => true
@@ -262,13 +262,14 @@ let solve =
       | _ => !List.is_empty(IdTagged.called(a))
       };
     if (applied && Typ.is_open(a)) {
-      named := [(ctx, a, b), ...named^];
+      into := [(ctx, a, b), ...into^];
     };
   };
-  let on_pair = (ctx, a, b) => {
-    note(ctx, a, b);
-    note(ctx, b, a);
+  let record = (into, ctx, a, b) => {
+    note(into, ctx, a, b);
+    note(into, ctx, b, a);
   };
+  let on_pair = record(named);
   /* An unknown is [ty], of [ctx]: what it already is met with that, or the
      answer why it is not. */
   let met = (ctx: Ctx.t, id: Id.t, cell: cell, ty: Typ.t) =>
@@ -299,20 +300,38 @@ let solve =
     List.map(
       facts,
       ~f=fact => {
+        /* A name is evidence in a join only if that join succeeds,
+           just like a part of its type. */
+        let hints = ref([]);
         let compared =
           switch (fact) {
           | Fits({ ctx, expected, given, _ }) =>
             parts(~on_pair, ctx, expected, given)
-          | Alike(ctx, first, rest) =>
-            List.folding_map(rest, ~init=first, ~f=(before, ty) =>
-              (
-                Typ.meet(ctx, before, ty) |> Option.value(~default=before),
-                parts(~on_pair, ctx, before, ty),
-              )
-            )
-            |> List.concat
+          | Alike(ctx, entries) =>
+            /* A failed meet supplies no particular sibling's type.
+               Compare against all the settled types together. */
+            let (open_, closed) =
+              List.partition_tf(List.map(entries, ~f=snd), ~f=Typ.is_open);
+            let all = switch (closed) {
+            | [] => open_
+            | _ =>
+              switch (Typ.meet_all(~empty=unknown_type, ctx, closed)) {
+              | None => []
+              | Some(ty) => [ty, ...open_]
+              }
+            };
+            switch (all) {
+            | [] => []
+            | [first, ...rest] =>
+              List.folding_map(rest, ~init=first, ~f=(before, ty) =>
+                (
+                  Typ.meet(ctx, before, ty) |> Option.value(~default=before),
+                  parts(~on_pair=record(hints), ctx, before, ty),
+                )
+              ) |> List.concat
+            }
           };
-        (fact, compared);
+        (fact, compared, hints^);
       },
     );
   /* A concrete type on either side of a join can give a literal
@@ -335,11 +354,20 @@ let solve =
       comparisons,
       ~f=
         fun
-        | (Alike(_), compared) =>
-          List.concat_map(compared, ~f=((ctx, a, b)) =>
-            labels(ctx, a, b) @ labels(ctx, b, a)
-          )
-        | (Fits({ ctx, expected, source, _ }), compared) => {
+        | (Alike(ctx, entries), _, _) => {
+          let given = List.filter_map(entries, ~f=fun
+            | (Value, ty) when !Typ.is_open(ty) => Some(ty)
+            | _ => None);
+          switch (Typ.meet_all(~empty=unknown_type, ctx, given)) {
+          | Some(ty) when LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty) =>
+            List.concat_map(entries, ~f=((_, other)) =>
+              List.concat_map(parts(ctx, ty, other), ~f=((ctx, a, b)) =>
+                labels(ctx, a, b)))
+          | Some(_)
+          | None => []
+          }
+          }
+        | (Fits({ ctx, expected, source, _ }), compared, _) => {
             let direct = Typ.is_unknown(MatchedTyp.head(ctx, expected));
             List.concat_map(
               compared,
@@ -832,9 +860,21 @@ let solve =
      Some(3)] that is Option(Int). Only then can a sibling of type ?
      supply any remaining parts, before uses of the result tell them
      what is expected (as in a case on if b then u else None). */
-  List.iter(comparisons, ~f=((fact, compared)) =>
+  List.iter(comparisons, ~f=((fact, compared, hints)) =>
     switch (fact) {
-    | Alike(_) =>
+    | Alike(ctx, entries) =>
+      /* Once the uses have been given their arguments the siblings
+         may disagree. Then none of them sets another use's type. */
+      let met =
+        List.map(entries, ~f=((_, ty)) => replace_opens(known(~outer=ctx), ty))
+        |> Typ.meet_all(~empty=unknown_type, ctx);
+      let compared =
+        switch (met) {
+        | None => []
+        | Some(_) =>
+          named := hints @ named^;
+          compared;
+        };
       let (unknown, known) =
         List.partition_tf(compared, ~f=((_, a, b)) =>
           is_unsought(a) || is_unsought(b)

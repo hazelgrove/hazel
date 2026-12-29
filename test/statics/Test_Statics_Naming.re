@@ -1273,7 +1273,7 @@ let together_tests = [
   together(
     "A name for an application is at home in it",
     "type Found = Option(Int) in let f : Found = None in",
-    ["[f, None]", "[None, f]", "[f, Some(1)]", "[Some(1), f]"],
+    ["[f, None@<Int>]", "[None@<Int>, f]", "[f, Some@<Int>(1)]", "[Some@<Int>(1), f]"],
     "[Option(Int)]",
   ),
   together(
@@ -2325,8 +2325,7 @@ type instances = {
   ways: list(string),
 };
 let gen_instance = rs => {
-  /* Compare the same join with and without the inferred element's
-     ascription. Grouping into sublists would settle it on its own. */
+  /* The site that supplies the name can be on either side of a join. */
   let (arg, ty) = pick([("1", "Int"), ("(1,2)", "(a=Int,b=Int)")], rs);
   let use =
     pick(["None", "n", "Some(" ++ arg ++ ")", "z(" ++ arg ++ ")"], rs);
@@ -2340,6 +2339,10 @@ let gen_instance = rs => {
       sprintf("[f, (%s : Found)]", use),
       sprintf("[f, %s]", use),
       sprintf("[%s, f]", use),
+      sprintf("%s :: [f]", use),
+      sprintf("f :: [%s]", use),
+      sprintf("[f] @ [%s]", use),
+      sprintf("[%s] @ [f]", use),
     ],
   };
 };

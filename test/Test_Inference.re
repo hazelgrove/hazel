@@ -830,7 +830,8 @@ let tuple_examples = {
     ),
     (apply ++ deep ++ q ++ "apply@<(a=(b=Int)),Int>(q,deep)", Error("Variable reference: ExpectationMismatch")),
     (apply ++ deep ++ q ++ "apply@<(a=(b=Int)),Int>((a=q),deep)", Ok("1")),
-    ("(a=1,b=2) :: [(10,3)]", Ok("[(a=1,b=2),(a=10,b=3)]")),
+    (p ++ "p :: [(10,3)]", Ok("[(a=1,b=2),(a=10,b=3)]")),
+    (id ++ mixed ++ "((a=1,b=2) :: [(10,3)])", Ok("[(a=1,b=2),(10,3)]")),
     (
       sub
       ++ c
@@ -1885,6 +1886,16 @@ let named_arguments = rs => {
   );
 };
 
+let progress_and_preservation = (~order=?, exp) => {
+  let (info, elab) = checked(exp);
+  switch (fst(Test_TypeSafety.run(~prev=IncrEval.empty, ~order?, ~max_steps=Test_TypeSafety.step_limit, info, exp, elab))) {
+  | Safe({ endpoint: Finished, evaluated: true, _ }) => true
+  | Safe(_) => QCheck.Test.fail_report("the generated call did not finish within the step and size bounds")
+  | Breaks(why) => QCheck.Test.fail_report(why)
+  };
+};
+
+let omitted = src => program_of(Written.same(src));
 let tests = (
   "Inference",
   List.concat([
@@ -1927,6 +1938,46 @@ let tests = (
       tuples_as_written(~well_typed=true),
     ),
     [
+      test_case(
+        "lists do not cast across a disagreement",
+        `Quick,
+        () => {
+          let check_list = (~marked=false, src, expected) => {
+            let p = omitted(src);
+            let (m, elab) = checked(p.left_out);
+            check(bool, src, true, as_written_program(~well_typed=(!marked),p));
+            let marks = marks_by_id(m);
+            if (marked) {
+              switch (marks) {
+              | [(_, NoMeet(List, _))] => ()
+              | _ => fail(src ++ " expected one list conflict, found " ++ String.concat(~sep=", ",messages(m)))
+              };
+            };
+            check(Test_Evaluator_Prelude.testable_exp(~ignore_constructor_types=true, ()), src,
+                  Written.result(snd(Written.checked(expected))), Written.result(elab));
+            check(bool, src, true, progress_and_preservation(p.left_out));
+          };
+          check_list("(1 :: [true]) : [?]", "[1,true]");
+          check_list("(Some@<Int>(1) :: [Some@<Bool>(true)]) : [?]", "[Some(1),Some(true)]");
+          check_list("Some@<[?]>((a=1,2) :: [(3,4)])", "Some@<[?]>([(a=1,2),(3,4)])");
+          check_list(id ++ "id@<[?]>([(1,2),(a=3,4)] @ [(a=5,6)])", "[(1,2),(a=3,4),(a=5,6)]");
+          let i = "Some@<Int>(1)";
+          let b = "Some@<Bool>(true)";
+          let n = "None@<?>";
+          List.iter([(i,b),(b,i)], ~f=((x,y)) => {
+            let xy = "[" ++ x ++ "," ++ y ++ "]";
+            let all = "[" ++ n ++ "," ++ x ++ "," ++ y ++ "]";
+            check_list(~marked=true, x ++ " :: [" ++ y ++ "]",xy);
+            check_list(~marked=true, n ++ " :: " ++ xy,all);
+            check_list(~marked=true, "[" ++ n ++ "] @ " ++ xy,all);
+            check_list(~marked=true, "[" ++ n ++ "," ++ x ++ "] @ [" ++ y ++ "]",all);
+            check_list(~marked=true, n ++ " :: " ++ x ++ " :: [" ++ y ++ "]",all);
+            check_list(~marked=true, x ++ " :: [" ++ n ++ "," ++ y ++ "]","[" ++ x ++ "," ++ n ++ "," ++ y ++ "]");
+            check_list(~marked=true, "[" ++ x ++ "] @ [" ++ y ++ "," ++ n ++ "]","[" ++ x ++ "," ++ y ++ "," ++ n ++ "]");
+            check_list(~marked=true, xy ++ " @ [" ++ n ++ "]", "[" ++ x ++ "," ++ y ++ "," ++ n ++ "]");
+          });
+        },
+      ),
       test_case(
         "a use can leave a polymorphic result",
         `Quick,
@@ -2029,7 +2080,7 @@ let tests = (
           let given = pack(Typ.temp(Unknown(Internal)));
           List.iter([(open_sum, given), (given, open_sum)], ~f=((a, b)) =>
             switch (
-              Solver.solve(~settle=true, [arg], [Alike(ctx, a, [b])])
+              Solver.solve(~settle=true, [arg], [Alike(ctx, [(Value,a), (Value,b)])])
             ) {
             | [Found(t)] when Typ.is_unknown(t) => ()
             | _ => fail("the unknown payload was supplied")

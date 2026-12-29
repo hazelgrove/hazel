@@ -879,6 +879,8 @@ and uexp_to_info_map =
       /* At an application head, the type to use for constructor lookup.
          A constructor there needs no cast to itself (ascribe_constructor). */
       ~ap_head=Unapplied,
+      /* A list operand of :: or @ takes part in the outer list join. */
+      ~segment=false,
       /* Whether the caller reads nothing but the type this gives UEXP. The
          co_ctx, elaboration and infos may then lack those of the parts that
          are left out (see parts_type_ignores), or come from an earlier pass
@@ -915,6 +917,7 @@ and uexp_to_info_map =
     let go =
       uexp_to_info_map_core(
         ~definition,
+        ~segment,
         ~is_in_filter,
         ~ana_written,
         ~settling,
@@ -1013,6 +1016,7 @@ and uexp_to_info_map =
 and uexp_to_info_map_core =
     (
       ~definition: Inference.t,
+      ~segment,
       ~ctx: Ctx.t,
       ~ana,
       ~ana_written=false,
@@ -1105,13 +1109,13 @@ and uexp_to_info_map_core =
       | Some((NotFound(_), _))
       | None => (program_term, elab_syn_ty, syn_ty, met)
       };
-    Inference.fits(
-      definition,
-      ctx,
-      user_term,
-      ~expected=ana,
-      ~given=elab_syn_ty,
-    );
+    /* A list segment contributes its elements, never their provisional
+       meet in addition. In (1,2)::[(x=1,2)] that would give the last
+       literal alone the power to choose the order of both. */
+    switch (segment, user_term.term) {
+    | (true, ListLit(_) | Cons(_) | ListConcat(_)) => ()
+    | _ => Inference.fits(definition, ctx, user_term, ~expected=ana, ~given=elab_syn_ty)
+    };
     let coerced =
       Option.is_none(met)
         ? without_others(~leaves_out, ~ctx, ~ana, elab_syn_ty) : None;
@@ -1277,6 +1281,7 @@ and uexp_to_info_map_core =
         ~ana=syn,
         ~is_in_filter=is_in_filter,
         ~ap_head=Unapplied,
+        ~segment=false,
         ~only_type=only_type,
         ~ana_written=false,
         ~settling=settling,
@@ -1297,6 +1302,7 @@ and uexp_to_info_map_core =
           ~ana,
           ~is_in_filter,
           ~ap_head,
+          ~segment,
           ~only_type,
           ~ana_written,
           ~settling,
@@ -2335,7 +2341,7 @@ and uexp_to_info_map_core =
         switch (carried_elem_typ(ctx, elem_ty, syn_tys)) {
         | Some(_) as carried => carried
         | None =>
-          Inference.meet_all(definition, ctx, m, ~empty=Unknown(Internal) |> Typ.temp, es, syn_tys)
+          Inference.meet_all(~segment, definition, ctx, m, ~empty=Unknown(Internal) |> Typ.temp, es, syn_tys)
         };
       /* Checked against `[t]`, a literal is a list of `t` where it is
          written: its elements are cast to `t` and it carries `t`. Elements
@@ -2348,6 +2354,8 @@ and uexp_to_info_map_core =
         | Some(_)
         | None => meet_ty
         };
+      let conflict = lazy(Typ.add_source(ids, syn_tys));
+      Inference.record_list(definition, uexp, meet_ty, ~conflict);
       let (m, ds) =
         switch (meet_ty) {
         | Some(ty) =>
@@ -2406,7 +2414,7 @@ and uexp_to_info_map_core =
           ~disputed,
           ~marks=
             should_emit_nomeet_mark(ctx, ana, syn_no_meet)
-              ? [NoMeet(List, Typ.add_source(ids, syn_tys))] : [],
+              ? [NoMeet(List, Lazy.force(conflict))] : [],
           ~co_ctx=CoCtx.union(List.map(~f=Info.exp_co_ctx, es)),
           ~probe_targets=
             SubexpProbeTargets.union_all(
@@ -2431,185 +2439,92 @@ and uexp_to_info_map_core =
           m,
         )
       };
-    | Cons(hd, tl, elem_ty) =>
-      let head_ana_ty = MatchedTyp.list_tolerant(ctx, ana);
-      let (hd, hd_elab, m) = go(~ana=head_ana_ty, hd, m);
-      /* The head's elab syn type is the element type: it is already settled
-         against the element-level ana. Beside the term it is read in ctx, and
-         keeps its names; the term holds it expanded (embedded_typ), one object
-         for all the cells of a list. A term elaborated before has its element
-         type already, as a list literal does. */
-      let recorded = carried_elem_typ(ctx, elem_ty, [hd.elab_syn_ty]);
-      let elem_ty =
-        Option.value_or_thunk(recorded, ~default=() =>
-          Typ.all_ids_temp(hd.elab_syn_ty)
-        );
-      /* A polymorphic head must not quantify a function in the tail.
-         Ask what type the tail gives it, as in a list literal. */
-      let poly = ConstructorStaticsHelpers.is_poly(elem_ty);
-      let tail_ana_ty =
-        Typ.match_synswitch(ana, List(poly ? syn : elem_ty) |> Typ.temp);
-      let (tl, tl_elab, m) = go(~ana=tail_ana_ty, tl, m);
-      /* Of the names of the head's type, those that the tail's has too. */
-      let inner_elab_syn_ty =
-        Option.value_or_thunk(recorded, ~default=() =>
-          MatchedTyp.list_tolerant(ctx, tl.elab_syn_ty)
-          |> Typ.called_as(ctx, elem_ty)
-          |> Typ.all_ids_temp
-        );
-      let other = MatchedTyp.list_tolerant(ctx, tl.elab_syn_ty);
-      let met =
-        Inference.meet_elements(
-          definition,
-          ctx,
-          m,
-          (hd, elem_ty),
-          (tl, other),
-        );
-      let marks =
-        if (poly && Option.is_none(met)) {
-          let ids =
-            List.map([hd, tl], ~f=(e: Info.exp) => Exp.rep_id(e.user_term));
-          [Mark.NoMeet(List, Typ.add_source(ids, [elem_ty, other]))];
-        } else {
-          [];
+    | Cons(left, right, elem_ty)
+    | ListConcat(left, right, elem_ty) =>
+      /* Both operations join elements just like a literal. A tail
+         cannot be checked at a type that an open head guesses, nor
+         can an incompatible pair be cast to either operand's type. */
+      let cons =
+        switch (uexp.term) {
+        | Cons(_) => true
+        /* The other form here is @. */
+        | _ => false
         };
-      let elab_term =
-        Cons(
-          ascribe(ctx, Some(inner_elab_syn_ty), hd_elab, hd.elab_syn_ty),
-          ascribe(
-            ctx,
-            Some(List(inner_elab_syn_ty) |> Typ.temp),
-            tl_elab,
-            tl.elab_syn_ty,
-          ),
-          embedded_typ(ctx, inner_elab_syn_ty) |> Typ.all_ids_temp,
-        )
-        |> rewrap;
+      let expected = MatchedTyp.list_tolerant(ctx, ana);
+      let list = elem => List(elem) |> Typ.temp;
+      let first = ty => cons ? ty : MatchedTyp.list_tolerant(ctx, ty);
+      let (a, ad, m) = go(~segment=(!cons), ~ana=(cons ? expected : list(expected)), left, m);
+      let x = first(a.elab_syn_ty);
+      /* Where a pattern has left entries to be filled in, the head
+         still gives their types. A value with a settled tuple type
+         can likewise label the elements of the tail. */
+      let partial = !Typ.is_syn_switch(expected) && Typ.has_synswitch(expected);
+      let tail =
+        if (cons && !Typ.is_open(x)
+            && !ConstructorStaticsHelpers.is_poly(MatchedTyp.head(ctx,x))
+            && (partial
+                || (switch (Exp.strip_wrappers(left).term) {
+                   | Tuple(_) => false
+                   /* Only the tuple itself gives its field order. In
+                      particular Some(a=1,2) does not determine the
+                      argument of Some(3,4) beside it. */
+                   | _ => switch (Typ.tuple_type(MatchedTyp.head(ctx, x))) {
+                     | Entries(es) => LabeledTupleStaticsHelpers.has_labels(es)
+                     | MayBeTuple
+                     | NoTuple => false
+                     }
+                   }))) {
+          Typ.match_synswitch(ana, list(x));
+        } else {
+          list(expected);
+        };
+      let (b, bd, m) = go(~segment=true, ~ana=tail, right, m);
+      let y = MatchedTyp.list_tolerant(ctx, b.elab_syn_ty);
+      let failed =
+        Option.first_some(cons ? None : Inference.list_conflict(definition, left),
+                          Inference.list_conflict(definition, right));
+      let met = Inference.meet_elements(~segment, ~cons, ~failed=Option.is_some(failed), definition, ctx, m, (a, x), (b, y));
+      let met = Option.first_some(carried_elem_typ(ctx, elem_ty, [x, y]), met);
+      let conflict = lazy(Option.value_or_thunk(failed, ~default=() =>
+        Typ.add_source([Exp.rep_id(left), Exp.rep_id(right)],
+           cons ? [x,y] : [a.elab_syn_ty,b.elab_syn_ty])
+      ));
+      Inference.record_list(definition, uexp, met, ~conflict);
+      let elem = Option.value(met, ~default=Unknown(Internal) |> Typ.temp);
+      /* When the pattern left slots to fill, keep the shape of the
+         head that filled them, e.g. (Int, Int) at (_=x, _=y). */
+      let elem =
+        cons && partial && Typ.equal_up_to_aliases(ctx, x, elem)
+        ? Typ.called_as(ctx, x, elem) : elem;
+      let ty = list(elem);
+      let cast = cast_unless_equal(ctx, ty);
+      let bd = cast(bd, b.elab_syn_ty);
+      let carried = embedded_typ(ctx, elem) |> Typ.all_ids_temp;
+      let term: Exp.term =
+        cons
+          ? Cons(ascribe_element(ctx, elem, ad, x), bd, carried)
+          : ListConcat(cast(ad, a.elab_syn_ty), bd, carried);
+      let syn_ty = switch (met) {
+      | None => ty
+      | Some(_) =>
+        list(meet_syn_types(~sites=[a, b], ctx, ~settled=elem,
+             [first(a.syn_ty), MatchedTyp.list_tolerant(ctx, b.syn_ty)]))
+      };
       add(
-        ~elab_term,
-        ~elab_syn_ty=List(inner_elab_syn_ty) |> Typ.temp,
-        ~disputed=
-          ModuleHelpers.join_disputes(
-            ctx,
-            [
-              ModuleHelpers.map_dispute(hd.disputed, ~f=t =>
-                Typ.temp(List(t))
-              ),
-              tl.disputed,
-            ],
-          ),
-        ~syn_ty=
-          List(
-            meet_syn_types(
-              ctx,
-              ~settled=inner_elab_syn_ty,
-              [hd.syn_ty, MatchedTyp.list_tolerant(ctx, tl.syn_ty)],
-            ),
-          )
-          |> Typ.temp,
-        ~marks,
-        ~co_ctx=CoCtx.union([hd.co_ctx, tl.co_ctx]),
-        ~probe_targets=
-          SubexpProbeTargets.union_all([hd.probe_targets, tl.probe_targets]),
+        ~elab_term=term |> rewrap,
+        ~elab_syn_ty=ty,
+        ~syn_ty,
+        ~disputed=ModuleHelpers.join_disputes(ctx, [
+          cons ? ModuleHelpers.map_dispute(a.disputed, ~f=list) : a.disputed,
+          b.disputed,
+        ]),
+        ~marks=
+          Option.is_none(met) && should_emit_nomeet_mark(ctx, ana, ty)
+          ? [NoMeet(List, Lazy.force(conflict))] : [],
+        ~co_ctx=CoCtx.union([a.co_ctx, b.co_ctx]),
+        ~probe_targets=SubexpProbeTargets.union_all([a.probe_targets,b.probe_targets]),
         m,
-      );
-    | ListConcat(e1, e2, elem_ty) =>
-      let inner_ana_ty =
-        List(MatchedTyp.list_tolerant(ctx, ana)) |> Typ.temp;
-      let ids = List.map(~f=Exp.rep_id, [e1, e2]);
-      let (e1, e1_elab, m) = go(~ana=inner_ana_ty, e1, m);
-      let (e2, e2_elab, m) = go(~ana=inner_ana_ty, e2, m);
-      /* Project each argument's synthesized type to its list element type.
-         `list_tolerant` returns `?` when the arg's syn isn't a list, which
-         is the correct behaviour for e.g. `A @ A` (where each `A` syns to
-         a non-list constructor type but the result should still be `[?]`). */
-      let elem_ty1 = MatchedTyp.list_tolerant(ctx, e1.elab_syn_ty);
-      let elem_ty2 = MatchedTyp.list_tolerant(ctx, e2.elab_syn_ty);
-      let elem_meet =
-        Inference.meet_elements(
-          definition,
-          ctx,
-          m,
-          (e1, elem_ty1),
-          (e2, elem_ty2),
-        );
-      /* As for Cons. */
-      let elem_meet =
-        Option.first_some(
-          carried_elem_typ(ctx, elem_ty, [elem_ty1, elem_ty2]),
-          elem_meet,
-        );
-      let syn_ty =
-        List(
-          meet_syn_types(
-            ctx,
-            ~settled=
-              Option.value(
-                elem_meet,
-                ~default=Unknown(Internal) |> Typ.temp,
-              ),
-            [
-              MatchedTyp.list_tolerant(ctx, e1.syn_ty),
-              MatchedTyp.list_tolerant(ctx, e2.syn_ty),
-            ],
-          ),
-        )
-        |> Typ.temp;
-      /* The elements of both go on under one type. */
-      let concat = elem_ty => {
-        let cast = cast_unless_equal(ctx, List(elem_ty) |> Typ.temp);
-        let part = (e: Info.exp, elab) => cast(elab, e.elab_syn_ty);
-        ListConcat(
-          part(e1, e1_elab),
-          part(e2, e2_elab),
-          embedded_typ(ctx, elem_ty) |> Typ.all_ids_temp,
-        )
-        |> rewrap;
-      };
-      switch (elem_meet) {
-      | None =>
-        let syn_no_meet = SynTy.meet_of(List, Unknown(Internal) |> Typ.temp);
-        add(
-          ~elab_term=concat(Unknown(Internal) |> Typ.temp),
-          ~disputed=
-            ModuleHelpers.join_disputes(ctx, [e1.disputed, e2.disputed]),
-          ~elab_syn_ty=syn_no_meet,
-          ~syn_ty,
-          ~marks=
-            should_emit_nomeet_mark(ctx, ana, syn_no_meet)
-              ? [
-                NoMeet(
-                  List,
-                  Typ.add_source(ids, [e1.elab_syn_ty, e2.elab_syn_ty]),
-                ),
-              ]
-              : [],
-          ~co_ctx=CoCtx.union([e1.co_ctx, e2.co_ctx]),
-          ~probe_targets=
-            SubexpProbeTargets.union_all([
-              e1.probe_targets,
-              e2.probe_targets,
-            ]),
-          m,
-        );
-      | Some(elem_ty) =>
-        add(
-          ~elab_term=concat(elem_ty),
-          ~disputed=
-            ModuleHelpers.join_disputes(ctx, [e1.disputed, e2.disputed]),
-          ~elab_syn_ty=List(elem_ty) |> Typ.temp,
-          ~syn_ty,
-          ~marks=[],
-          ~co_ctx=CoCtx.union([e1.co_ctx, e2.co_ctx]),
-          ~probe_targets=
-            SubexpProbeTargets.union_all([
-              e1.probe_targets,
-              e2.probe_targets,
-            ]),
-          m,
-        )
-      };
+      )
     | Var(("$e" | "$v") as name) when is_in_filter =>
       /* Inside a filter, the meta-variables `$e` and `$v` stand for any
          expression/value, so we synthesize to `?` without consulting the ctx. */
@@ -2651,7 +2566,7 @@ and uexp_to_info_map_core =
         m,
       );
     | Parens(e) =>
-      let (e, e_elab, m) = go(~ana, ~ana_written, ~ap_head, e, m);
+      let (e, e_elab, m) = go(~ana, ~ana_written, ~ap_head, ~segment, e, m);
       add(
         ~elab_term=Parens(e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -2665,7 +2580,7 @@ and uexp_to_info_map_core =
         m,
       );
     | Projector(data, e) =>
-      let (e, e_elab, m) = go(~ana, ~ana_written, ~ap_head, e, m);
+      let (e, e_elab, m) = go(~ana, ~ana_written, ~ap_head, ~segment, e, m);
       add(
         ~elab_term=Projector(data, e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -5489,6 +5404,7 @@ and uexp_to_info_map_core =
       let (expanded_info, expanded_elab, m) =
         uexp_to_info_map_core(
           ~definition,
+          ~segment,
           ~settling,
           ~ctx,
           ~ana,
@@ -8876,6 +8792,7 @@ and label_to_info_map =
 let uexp_to_info_map =
   uexp_to_info_map(
     ~ap_head=Unapplied,
+    ~segment=false,
     ~ana_written=false,
     ~place=Inference.Alone(None),
     ~settling=ModuleHelpers.Unsettled,

@@ -36,6 +36,9 @@ type t = {
   /* Nothing is looked for any more. */
   is_last: bool,
   mutable joined: Id.Map.t(option(Typ.t)),
+  /* A failed meet synthesizes [?]. When combined with another
+     segment, it is still a disagreement, unlike [] or a written [?]. */
+  mutable disagreed: Id.Map.t(list(Typ.source)),
   mutable uses: list(use), /* the latest first */
   mutable facts: list(Solver.fact), /* the latest first */
   /* The definitions that were solved, by their ids, each with what its solution
@@ -103,59 +106,61 @@ let scope = (t, e) =>
 let rec is_looking = (t: t): bool =>
   !List.is_empty(t.uses) || Option.exists(t.around, ~f=is_looking);
 
+/* A literal cannot decide the field order of another literal. */
+let source = (e: Exp.t): Solver.source =>
+  switch (e.term) {
+  | Tuple(_) => Literal
+  | ListLit(_)
+  | Cons(_)
+  | ListConcat(_)
+  | If(_)
+  | Match(_) => Together
+  | Parens(_)
+  | Projector(_)
+  | Let(_)
+  | Theorem(_)
+  | TyAlias(_)
+  | Use(_)
+  | Seq(_)
+  | Filter(_)
+  | ModuleExp(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | Test(_)
+  | HintedTest(_)
+  | Closure(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_) => Value
+  };
+
 let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
   /* A deferred slot supplies no value. It can receive its argument
      later, so it must not count as an argument of type ?. */
   if (is_looking(t) && !Exp.is_deferral(e)
       && (Typ.is_open(expected) || Typ.is_open(given))) {
-    let source: Solver.source =
-      switch (e.term) {
-      | Tuple(_) => Literal
-      | ListLit(_)
-      | Cons(_)
-      | ListConcat(_)
-      | If(_)
-      | Match(_) => Together
-      | Parens(_)
-      | Projector(_)
-      | Let(_)
-      | Theorem(_)
-      | TyAlias(_)
-      | Use(_)
-      | Seq(_)
-      | Filter(_)
-      | ModuleExp(_)
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_)
-      | DynamicErrorHole(_)
-      | Deferral(_)
-      | Undefined
-      | Atom(_)
-      | DrvQuote(_)
-      | Constructor(_)
-      | Fun(_)
-      | TypFun(_)
-      | LabelLit(_)
-      | Dot(_)
-      | LivelitName(_)
-      | Var(_)
-      | ProofObject(_)
-      | Forall(_)
-      | FixF(_)
-      | Ap(_)
-      | TypAp(_)
-      | DeferredAp(_)
-      | Test(_)
-      | HintedTest(_)
-      | Closure(_)
-      | UnOp(_)
-      | BinOp(_)
-      | BuiltinFun(_)
-      | TupleExtension(_)
-      | Asc(_)
-      | Module(_) => Value
-      };
     /* A wrapper and what gives it its value have the same expectation. */
     switch (LabeledTupleStaticsHelpers.value_positions(e)) {
     | [_] when Typ.is_open(expected) => ()
@@ -164,7 +169,7 @@ let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
     | [_, _, ..._] =>
       t.facts = [
         Fits({
-          source,
+          source: source(e),
           ctx,
           expected,
           given,
@@ -174,15 +179,14 @@ let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
     };
   };
 
-let alike = (t, ctx, tys) =>
+let alike = (t, ctx, sites, tys) =>
   if (is_looking(t) && List.exists(tys, ~f=Typ.is_open)) {
-    /* Start with the settled types, so a meet of two open types
-       cannot hide which of them still needs labels from a third. */
-    let (open_, closed) = List.partition_tf(tys, ~f=Typ.is_open);
-    switch (closed @ open_) {
+    let entries =
+      List.map2_exn(sites, tys, ~f=(e: Info.exp, ty) => (source(Exp.strip_wrappers(e.user_term)), ty));
+    switch (entries) {
     | []
     | [_] => ()
-    | [ty, ...tys] => t.facts = [Alike(ctx, ty, tys), ...t.facts]
+    | [_, _, ..._] => t.facts = [Alike(ctx, entries), ...t.facts]
     };
   };
 
@@ -331,6 +335,7 @@ let solve_anew = (~around, { term, ctx, ana, _ }: given, walk) => {
     let t = {
       root: Exp.rep_id(Exp.strip_wrappers(term)),
       joined: known.joined,
+      disagreed: Id.Map.empty,
       around,
       known,
       is_last: walks > max_walks,
@@ -610,12 +615,18 @@ let rec at_join = (t, ctx, m, sites, tys) => {
 /* An inferred instance can supply a type, but where its neighbours
    already say that type, keep their spelling. */
 let meet_named = (~sites=[], ~empty, ctx, tys) => {
-  let inferred = (e: Info.exp) =>
-    switch (Exp.strip_wrappers(e.program.program_term)) {
+  /* Follow a list made entirely of inferred instances, so the name
+     of x in [x] @ [None] counts just as it does in [x, None]. */
+  let rec inferred = e =>
+    switch (Exp.strip_wrappers(e)) {
     | { term: Ap(_, fn, _), _ } =>
       ImplicitQuantification.is_implicit_typap(Exp.strip_wrappers(fn))
+    | { term: ListLit((elements, _)), _ } => List.for_all(elements, ~f=inferred)
+    | { term: Cons(a, b, _) | ListConcat(a, b, _), _ } =>
+      inferred(a) && inferred(b)
     | e => ImplicitQuantification.is_implicit_typap(e)
     };
+  let inferred = (e: Info.exp) => inferred(e.program.program_term);
   let met = Typ.meet_all(~empty, ctx, tys);
   switch (met) {
   | Some(ty) when List.exists(sites, ~f=inferred) =>
@@ -633,41 +644,64 @@ let meet_named = (~sites=[], ~empty, ctx, tys) => {
   };
 };
 
-let meet_all = (t, ctx, m, ~empty, sites, tys) => {
-  let met = meet_named(~sites, ~empty, ctx, tys);
-  alike(t, ctx, tys);
+let compare_at_join = (t, ctx, m, sites, tys, met) => {
+  alike(t, ctx, sites, tys);
   if (!t.is_last && Option.is_none(met)) {
     at_join(t, ctx, m, sites, tys);
+  };
+};
+
+let meet_all = (~segment=false, t, ctx, m, ~empty, sites, tys) => {
+  let met = meet_named(~sites, ~empty, ctx, tys);
+  if (!segment) {
+    compare_at_join(t, ctx, m, sites, tys, met);
   };
   met;
 };
 
-/* At :: and @ it is the elements that meet. A polymorphic element
-   in a literal can be instantiated at its own site, as in a single
-   list literal. A variable of list type supplies no such site. */
-let meet_elements = (t, ctx, m, (a: Info.exp, x), (b: Info.exp, y)) => {
-  alike(t, ctx, [x, y]);
-  let met = Typ.meet_all(~empty=Typ.temp(Unknown(Internal)), ctx, [x, y]);
-  if (!t.is_last && Option.is_none(met)) {
-    let elements = (e: Info.exp, ty) =>
-      if (!is_poly(ctx, ty) || is_poly(ctx, e.elab_syn_ty)) {
-        [(e, ty)];
-      } else {
-        switch (Exp.strip_wrappers(e.user_term).term) {
-        | ListLit((es, _)) =>
-          List.filter_map(es, ~f=el =>
-            Option.map(
-              StaticsBase.Map.lookup_exp(Exp.rep_id(el), m),
-              ~f=(info: Info.exp) =>
-              (info, info.elab_syn_ty)
-            )
-          )
-        /* Only a literal has individual element sites. */
-        | _ => []
-        };
+let list_conflict = (t, e) =>
+  Id.Map.find(t.disagreed, Exp.rep_id(Exp.strip_wrappers(e)));
+
+let record_list = (t, e, ty, ~conflict) => {
+  let key = Exp.rep_id(e);
+  switch (ty) {
+  | Some(_) => t.disagreed = Id.Map.remove(t.disagreed, key)
+  | None => t.disagreed = Id.Map.set(t.disagreed, ~key, ~data=Lazy.force(conflict))
+  };
+};
+
+/* Each :: and @ carries its own type and casts. Compare the elements
+   for inference just once, at the outer join. Otherwise in
+   [None,Some(1)] @ [Some(true)] the first two elements alone get to
+   decide the instance of None. Stop at a variable or annotation, whose
+   elements already have a type. A polymorphic element of such a list
+   has no site here at which to instantiate it. */
+let meet_elements = (~segment, ~cons, ~failed, t, ctx, m, (a: Info.exp, x), (b: Info.exp, y)) => {
+  let met = failed ? None :
+    meet_named(~sites=[a,b], ~empty=Typ.temp(Unknown(Internal)), ctx, [x, y]);
+  if (!segment && !t.is_last
+      && (Option.is_none(met) || is_looking(t))) {
+    let info = e => StaticsBase.Map.lookup_exp(Exp.rep_id(e), m);
+    let entry = (acc, e) =>
+      switch (info(e)) {
+      | None => acc
+      | Some(el) => [(el, el.elab_syn_ty), ...acc]
       };
-    let (sites, tys) = List.unzip(elements(a, x) @ elements(b, y));
-    at_join(t, ctx, m, sites, tys);
+    let rec elements = (acc, e: Info.exp) =>
+      switch (Exp.strip_wrappers(e.user_term).term) {
+      | ListLit((es, _)) => List.fold(es, ~init=acc, ~f=entry)
+      | Cons(h, tl, _) => operand(entry(acc, h), tl)
+      | ListConcat(l, r, _) => operand(operand(acc, l), r)
+      /* A list already checked at a type contributes its element type. */
+      | _ =>
+        let ty = MatchedTyp.list_tolerant(ctx, e.elab_syn_ty);
+        is_poly(ctx, ty) ? acc : [(e, ty), ...acc]
+      }
+    and operand = (acc, e) =>
+      Option.value_map(info(e), ~default=acc, ~f=elements(acc));
+    let first = cons ? [(a,x)] : elements([], a);
+    let (sites, tys) = List.unzip(List.rev(elements(first,b)));
+    compare_at_join(t, ctx, m, sites, tys, met);
   };
   met;
 };

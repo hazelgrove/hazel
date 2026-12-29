@@ -76,8 +76,11 @@ let apply: (~user_term: Exp.t, Exp.t, list(list(Typ.t))) => Exp.t;
 /* What statics compares, for the solver: an expression of type [given] where
    [expected] is, and parts that are to have one type. */
 let fits: (t, Ctx.t, Exp.t, ~expected: Typ.t, ~given: Typ.t) => unit;
+/* A list disagreement survives :: and @, up to an ascription. */
+let list_conflict: (t, Exp.t) => option(list(Typ.source));
+let record_list: (t, Exp.t, option(Typ.t), ~conflict: Lazy.t(list(Typ.source))) => unit;
 let meet_elements:
-  (t, Ctx.t, StaticsBase.Map.t, (Info.exp, Typ.t), (Info.exp, Typ.t)) =>
+  (~segment: bool, ~cons: bool, ~failed: bool, t, Ctx.t, StaticsBase.Map.t, (Info.exp, Typ.t), (Info.exp, Typ.t)) =>
   option(Typ.t);
 
 let meet_named:
@@ -86,6 +89,7 @@ let meet_named:
 /* A join can ask for an instance even where the poly alone fits. */
 let meet_all:
   (
+    ~segment: bool=?,
     t,
     Ctx.t,
     StaticsBase.Map.t,
