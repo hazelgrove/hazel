@@ -617,7 +617,19 @@ let rec type_of =
     | Ap(_, fn, arg) =>
       let arg_ty = go(arg);
       let* fn_ty = go(fn);
-      switch (head(fn_ty)) {
+      /* A model that could not expand leaves the application in the
+         program. The name has its expansion type, not an arrow. Its
+         model still has to supply the input declared by the widget. */
+      let demand: Typ.term =
+        switch (Exp.strip_wrappers(fn).term) {
+        | LivelitName(name) =>
+          switch (Ctx.lookup_livelit(Builtins.ctx_init(None), name)) {
+          | Some(lit) => Arrow(lit.model_t, lit.expansion_t)
+          | None => head(fn_ty)
+          }
+        | _ => head(fn_ty)
+        };
+      switch (demand) {
       /* What the parameter is taken to be. It can be more. */
       | Arrow(ty_in, out) =>
         Option.iter(arg_ty, ~f=ty => check_arg(fn, ty, ty_in));
