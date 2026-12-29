@@ -110,6 +110,11 @@ let typing_tests =
 /* Programs over HTML values, and their answers. */
 let eval_table: list((string, string)) = [
   (
+    {|type Op = + Sub(Int, Int) in case Sub(5, 3) | Sub(a, b) => a - b end|},
+    "2",
+  ),
+  ({|type Clock = + Time(Int) in case Time(6) | Time(h) => h end|}, "6"),
+  (
     {|case Div([], [Text("a"), Text("b")]) | Div(_, [Text(x), Text(y)]) => x ++ y | _ => "" end|},
     {|"ab"|},
   ),
@@ -179,6 +184,18 @@ let draw = (html: DHExp.t): string =>
 
 /* Programs, and what HazelDOM draws for their values. */
 let render_table: list((string, string)) = [
+  (
+    {|Details([BoolAttr("open", true)], [Summary([], [Strong([], [Text("now")])]), Time([Create("datetime", "12:00")], [Em([], [Text("noon")])])])|},
+    "details[open=open](summary(strong('now')) time[datetime=12:00](em('noon')))",
+  ),
+  (
+    {|Div([TabIndex(0)], [Label([For("p")], []), Progress([Id("p"), Max("10"), Value("3")], [])])|},
+    "div[tabindex=0](label[for=p] progress[id=p,max=10]{value=3})",
+  ),
+  (
+    {|Video([BoolAttr("controls", true), Create("poster", "frame.png")], [Source([Src("movie")]), Track([Create("label", "CC")])])|},
+    "video[controls=controls,poster=frame.png](source[src=movie] track[label=CC])",
+  ),
   ({|Text("hi")|}, "'hi'"),
   ({|Div([], [Text("a"), Br])|}, "div('a' br)"),
   (

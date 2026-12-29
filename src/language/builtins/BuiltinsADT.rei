@@ -35,6 +35,16 @@ module JSON: {
 };
 /* The allowed elements and attributes of what a livelit draws. */
 module HTML: {
+  type element =
+    | Parent(string)
+    | Leaf(string)
+    | Text
+    | Break
+    | TextArea
+    | Select
+    | Option
+    | Custom;
+  let elements: list((string, element));
   let t: Typ.t;
   let attr: Typ.t;
 };

@@ -287,6 +287,8 @@ type attr =
 
 let attrs: list((string, attr)) = [
   ("Id", Str(s => Attr.id(s))),
+  ("For", Str(s => Attr.for_(s))),
+  ("TabIndex", Num("tabindex")),
   ("Class", Str(s => Attr.class_(s))),
   ("Classes", Strs(ss => Attr.classes(ss))),
   ("Disabled", Flag(Attr.disabled)),
@@ -477,85 +479,7 @@ let html_element = (tag: string, attrs: list(Attr.t), kids): Node.t =>
     kids,
   );
 
-/* How an element's argument is read and drawn. */
-type elem =
-  /* (attrs, children) */
-  | Parent((list(Attr.t), list(Node.t)) => Node.t)
-  /* attrs */
-  | Leaf(list(Attr.t) => Node.t)
-  /* (attrs, text) */
-  | Labeled((list(Attr.t), string) => Node.t)
-  /* text */
-  | Text
-  /* no argument */
-  | Break
-  /* (attrs, children): a Select, whose Value picks an Option under it */
-  | Select
-  /* (attrs, text): an Option, picked by the Select it is under */
-  | Option
-  /* (tag, attrs, children) */
-  | Custom;
-
-let elements: list((string, elem)) = [
-  ("Text", Text),
-  ("Div", Parent((attrs, kids) => Node.div(~attrs, kids))),
-  ("Span", Parent((attrs, kids) => Node.span(~attrs, kids))),
-  ("P", Parent((attrs, kids) => Node.p(~attrs, kids))),
-  ("Pre", Parent((attrs, kids) => Node.pre(~attrs, kids))),
-  ("Code", Parent((attrs, kids) => Node.code(~attrs, kids))),
-  ("Blockquote", Parent((attrs, kids) => Node.blockquote(~attrs, kids))),
-  ("H1", Parent((attrs, kids) => Node.h1(~attrs, kids))),
-  ("H2", Parent((attrs, kids) => Node.h2(~attrs, kids))),
-  ("H3", Parent((attrs, kids) => Node.h3(~attrs, kids))),
-  ("H4", Parent((attrs, kids) => Node.h4(~attrs, kids))),
-  ("H5", Parent((attrs, kids) => Node.h5(~attrs, kids))),
-  ("H6", Parent((attrs, kids) => Node.h6(~attrs, kids))),
-  ("Ul", Parent((attrs, kids) => Node.ul(~attrs, kids))),
-  ("Ol", Parent((attrs, kids) => Node.ol(~attrs, kids))),
-  ("Li", Parent((attrs, kids) => Node.li(~attrs, kids))),
-  ("Form", Parent(html_element("form"))),
-  ("Label", Parent((attrs, kids) => Node.label(~attrs, kids))),
-  ("Input", Leaf(attrs => Node.input(~attrs, ()))),
-  (
-    "TextArea",
-    /* The property, as for Value. */
-    Labeled(
-      (attrs, s) =>
-        Node.textarea(
-          ~attrs=attrs @ [Attr.string_property("value", s)],
-          [],
-        ),
-    ),
-  ),
-  ("Button", Parent((attrs, kids) => Node.button(~attrs, kids))),
-  ("Select", Select),
-  ("Option", Option),
-  ("Anchor", Parent((attrs, kids) => Node.a(~attrs, kids))),
-  ("Img", Leaf(attrs => Node.create("img", ~attrs, []))),
-  ("Table", Parent((attrs, kids) => Node.table(~attrs, kids))),
-  ("Thead", Parent((attrs, kids) => Node.thead(~attrs, kids))),
-  ("Tbody", Parent((attrs, kids) => Node.tbody(~attrs, kids))),
-  ("Tr", Parent((attrs, kids) => Node.tr(~attrs, kids))),
-  ("Th", Parent((attrs, kids) => Node.th(~attrs, kids))),
-  ("Td", Parent((attrs, kids) => Node.td(~attrs, kids))),
-  ("Header", Parent((attrs, kids) => Node.create("header", ~attrs, kids))),
-  ("Footer", Parent((attrs, kids) => Node.create("footer", ~attrs, kids))),
-  ("Nav", Parent((attrs, kids) => Node.create("nav", ~attrs, kids))),
-  ("Main", Parent((attrs, kids) => Node.create("main", ~attrs, kids))),
-  (
-    "Section",
-    Parent((attrs, kids) => Node.create("section", ~attrs, kids)),
-  ),
-  (
-    "Article",
-    Parent((attrs, kids) => Node.create("article", ~attrs, kids)),
-  ),
-  ("Aside", Parent((attrs, kids) => Node.create("aside", ~attrs, kids))),
-  ("Br", Break),
-  ("Hr", Leaf(attrs => Node.create("hr", ~attrs, []))),
-  ("Node", Custom),
-];
-
+let elements = BuiltinsADT.HTML.elements;
 let element_names: list(string) = List.map(~f=fst, elements);
 
 /* The namespace an element is made in. */
@@ -735,16 +659,17 @@ let rec read_elem =
     Option.iter(label, ~f=buf => Stdlib.Buffer.add_string(buf, text));
     Node.text(text);
   | (Break, None) => Some(Node.br())
-  | (Leaf(mk), Some(arg)) =>
-    Option.map(attrs_of(~input=String.equal(name, "Input"), arg), ~f=mk)
-  | (Parent(mk), Some(arg)) =>
+  | (Leaf(tag), Some(arg)) =>
+    let+ attrs = attrs_of(~input=String.equal(tag, "input"), arg);
+    Node.create(tag, ~attrs, []);
+  | (Parent(tag), Some(arg)) =>
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
     | [a, k] =>
       /* A named element is an HTML one, so its children are HTML. */
       let+ a = attrs_of(a)
       and+ k = kids_of(~parent=Html, ~chosen, k);
-      mk(a, k);
+      html_element(tag, a, k);
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
@@ -776,13 +701,13 @@ let rec read_elem =
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
-  | (Labeled(mk), Some(arg)) =>
+  | (TextArea, Some(arg)) =>
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
     | [a, s] =>
       let+ a = attrs_of(a)
       and+ s = str(s);
-      mk(a, s);
+      Node.textarea(~attrs=a @ [Attr.string_property("value", s)], []);
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
@@ -829,7 +754,7 @@ let rec read_elem =
     /* Tuple(3) unboxes only to three parts. */
     | _ => None
     };
-  | (Text | Leaf(_) | Parent(_) | Select | Option | Labeled(_) | Custom, None)
+  | (Text | Leaf(_) | Parent(_) | Select | Option | TextArea | Custom, None)
   | (Break, Some(_)) => None
   };
 }

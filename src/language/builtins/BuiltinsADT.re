@@ -262,67 +262,68 @@ module HTML = {
   let attrs_only = () => items("Attr");
   let elem_body = () => prod([attrs_only(), items("Html")]);
 
+  /* One table for the type and the renderer. Most elements only differ
+     in their tag. A select and its options share the selected value. */
+  type element =
+    | Parent(string)
+    | Leaf(string)
+    | Text
+    | Break
+    | TextArea
+    | Select
+    | Option
+    | Custom;
+
+  let elements = {
+    let tags = (kind, names) =>
+      String.split(names, ~on=' ')
+      |> List.map(~f=name => (name, kind(String.lowercase(name))));
+    let parents = tags(tag => Parent(tag));
+    [
+      ("Text", Text),
+      ("Br", Break),
+      ("TextArea", TextArea),
+      ("Select", Select),
+      ("Option", Option),
+      ("Anchor", Parent("a")),
+      ("Node", Custom),
+    ]
+    @ tags(tag => Leaf(tag), "Input Img Hr Wbr Col Source Track")
+    @ parents("Div Span P Pre Code Blockquote H1 H2 H3 H4 H5 H6")
+    @ parents("Header Footer Nav Main Section Article Aside Address")
+    @ parents("Ul Ol Li Dl Dt Dd Figure Figcaption")
+    @ parents("Strong Em B I U S Small Sub Sup Mark Q Cite Dfn Abbr Time")
+    @ parents("Var Samp Kbd Bdi Bdo Ins Del Ruby Rt Rp")
+    @ parents("Table Caption Colgroup Thead Tbody Tfoot Tr Th Td")
+    @ parents("Form Label Button Fieldset Legend Datalist Optgroup Output")
+    @ parents("Progress Meter Details Summary Menu Audio Video");
+  };
+
   let t: Typ.t =
-    sum_type([
-      ("Text", Some(string())),
-      /* Structure */
-      ("Div", Some(elem_body())),
-      ("Span", Some(elem_body())),
-      ("P", Some(elem_body())),
-      ("Pre", Some(elem_body())),
-      ("Code", Some(elem_body())),
-      ("Blockquote", Some(elem_body())),
-      /* Headings */
-      ("H1", Some(elem_body())),
-      ("H2", Some(elem_body())),
-      ("H3", Some(elem_body())),
-      ("H4", Some(elem_body())),
-      ("H5", Some(elem_body())),
-      ("H6", Some(elem_body())),
-      /* Lists */
-      ("Ul", Some(elem_body())),
-      ("Ol", Some(elem_body())),
-      ("Li", Some(elem_body())),
-      /* Forms */
-      ("Form", Some(elem_body())),
-      ("Label", Some(elem_body())),
-      ("Input", Some(attrs_only())),
-      ("TextArea", Some(prod([attrs_only(), string()]))), /* attrs, content */
-      ("Button", Some(elem_body())),
-      ("Select", Some(elem_body())),
-      ("Option", Some(prod([attrs_only(), string()]))), /* attrs, label */
-      /* Links and media. <a> is Anchor, not A, a name tests and
-         programs use as their own. */
-      ("Anchor", Some(elem_body())),
-      ("Img", Some(attrs_only())),
-      /* Tables */
-      ("Table", Some(elem_body())),
-      ("Thead", Some(elem_body())),
-      ("Tbody", Some(elem_body())),
-      ("Tr", Some(elem_body())),
-      ("Th", Some(elem_body())),
-      ("Td", Some(elem_body())),
-      /* Sections */
-      ("Header", Some(elem_body())),
-      ("Footer", Some(elem_body())),
-      ("Nav", Some(elem_body())),
-      ("Main", Some(elem_body())),
-      ("Section", Some(elem_body())),
-      ("Article", Some(elem_body())),
-      ("Aside", Some(elem_body())),
-      /* Breaks */
-      ("Br", None),
-      ("Hr", Some(attrs_only())),
-      /* Any other tag: Node(tag, attrs, children). Made in the SVG
-         namespace from an svg down, but not inside a foreignObject, as
-         the browser's parser makes it (HazelDOM.namespace_of). */
-      ("Node", Some(prod([string(), attrs_only(), items("Html")]))),
-    ]);
+    sum_type(
+      List.map(elements, ~f=((name, kind)) =>
+        (
+          name,
+          switch (kind) {
+          | Text => Some(string())
+          | Break => None
+          | Parent(_)
+          | Select => Some(elem_body())
+          | Leaf(_) => Some(attrs_only())
+          | TextArea
+          | Option => Some(prod([attrs_only(), string()]))
+          | Custom => Some(prod([string(), attrs_only(), items("Html")]))
+          },
+        )
+      ),
+    );
 
   let attr: Typ.t =
     sum_type([
       /* Identity */
       ("Id", Some(string())),
+      ("For", Some(string())),
+      ("TabIndex", Some(int())),
       ("Class", Some(string())),
       ("Classes", Some(list(string()))),
       /* Common properties */
