@@ -709,6 +709,41 @@ let proof_result = d => {
   );
 };
 
+/* The owner of a value used in a proposition is in scope here.
+   The same module under another name gives the same proposition.
+   Replacing it by a different module may change the proposition. */
+let proof_alias = d => {
+  let module_ = x => wrap(d, ~declared=false, fmt("{let x=%s}", x));
+  let x = witness(d);
+  let other = d.int_ ? "2" : "false";
+  let owner = path(d, "A");
+  let proposition = name =>
+    if (d.int_) {
+      fmt("%s.x==1", name);
+    } else {
+      name ++ ".x";
+    };
+  let declaration = name =>
+    fmt("{type P=proof_of %s end}", proposition(name));
+  let compare = name => {
+    let (a, b) = d.other_first ? (owner, name) : (name, owner);
+    fmt("let m:%s=%s in 1", declaration(a), declaration(b));
+  };
+  let pre = fmt("module A=%s in ", module_(x));
+  let same = pre ++ by(d, owner, compare);
+  expect(
+    same,
+    "proposition through a second name",
+    "1",
+    value(clean(same)),
+  );
+  let different =
+    pre ++ fmt("module C=%s in ", module_(other)) ++ compare(path(d, "C"));
+  marked(different, "expected the other proposition to be rejected", text =>
+    word(text, "P")
+  );
+};
+
 /* Shadowing changes what can be written, never the binding meant by a
    reference which was already checked. */
 let shadowing = d => {
@@ -1339,6 +1374,18 @@ let entries = [
     ],
     "a proof keeps its meaning when printed and when projected",
     proof_result,
+  ),
+  law(
+    ~quick=2,
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[
+      ("nested modules", d => !List.is_empty(d.inside)),
+      ...aliases_used,
+    ],
+    "a quoted value has the same owner through a second name",
+    proof_alias,
   ),
 ];
 
