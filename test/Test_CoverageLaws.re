@@ -751,8 +751,8 @@ let missing_at_every_application = ((step, left, right)) => {
   };
 };
 
-/* Count recursive calls, not seconds. The baselines are the same matrices
-   on dev (862454e091). Every family has a small and a larger match. */
+/* Baselines count recursive calls on dev (862454e091), at two sizes
+   for each family. */
 let matrix_work =
   Alcotest.test_case(
     "Unknowns take one matrix traversal",
@@ -774,7 +774,7 @@ let matrix_work =
       let repeat = (n, x) => List.init(n, ~f=_ => x);
       /* The first true permits a choice in every later Boolean branch.
          A final row used to make the checker try every combination. */
-      let booleans = (n, dev) => {
+      let booleans = (n, dev, untyped) => {
         let fields = repeat(n + 1, Bool) @ [Unknown, Unknown];
         let middle =
           List.init(n, ~f=i =>
@@ -791,9 +791,10 @@ let matrix_work =
           ...middle,
         ];
         budget("Booleans", dev, tuple(fields), arms);
+        budget("Unannotated", untyped, to_typ(Unknown), arms);
       };
-      booleans(2, 34);
-      booleans(4, 118);
+      booleans(2, 34, 45);
+      booleans(4, 118, 203);
       let floats = (n, dev) => {
         let rows =
           List.init(n - 2, ~f=i =>
@@ -848,6 +849,75 @@ let matrix_work =
       };
       sums(8, 31, 50, 32);
       sums(16, 55, 90, 56);
+      /* Each selector inspects a different field. The last selector
+         fixes them all, sometimes in conflict with one more row. */
+      let columns = (n, dev, conflicting) => {
+        let names = List.init(n, ~f=i => "B" ++ Int.to_string(i));
+        let ty = names =>
+          tuple([
+            Sum(List.map(names, ~f=c => (c, None))),
+            ...repeat(n, Unknown),
+          ]);
+        let row = (c, ps) => C.Tuple([Ap(c, None), ...ps]);
+        let choices =
+          List.concat(
+            List.mapi(names, ~f=(i, c) =>
+              List.map([unit, pair], ~f=p =>
+                row(c, repeat(i, wild) @ [p] @ repeat(n - i - 1, wild))
+              )
+            ),
+          );
+        let arms = [row("A", repeat(n, unit)), ...choices];
+        budget("Columns", dev, ty(["A", ...names]), arms);
+        budget(
+          "Conflict",
+          conflicting,
+          ty(["A", "Z", ...names]),
+          [row("Z", repeat(n - 1, wild) @ [pair]), ...arms],
+        );
+        budget(
+          "Mixed",
+          6 * n - 2,
+          tuple(repeat(n, Unknown)),
+          List.map([C.true_, C.false_, unit, pair], ~f=p =>
+            C.Tuple(repeat(n, p))
+          ),
+        );
+      };
+      columns(4, 36, 42);
+      columns(8, 118, 128);
+      let deep = n => {
+        let wrap = p => C.Ap("W", Some(Tuple([wild, p])));
+        budget(
+          "Nested",
+          3 * n + 3,
+          to_typ(Unknown),
+          List.map([unit, pair], ~f=Fn.apply_n_times(~n, wrap)),
+        );
+        let rec chain = i =>
+          i == 1
+            ? C.[Ap("C0", Some(unit)), Ap("C1", Some(wild))]
+            : C.[
+                Ap("C0", Some(unit)),
+                Ap("C0", Some(pair)),
+                ...List.map(chain(i - 1), ~f=p => C.Ap("C1", Some(p))),
+              ];
+        budget("Chain", 4 * n - 1, to_typ(Chain(Unknown)), chain(n));
+      };
+      deep(4);
+      deep(8);
+      /* List specialization already branches on every prefix on dev. */
+      let rec lists = n =>
+        n == 0
+          ? [wild]
+          : [
+            C.nil,
+            C.cons(unit, wild),
+            C.cons(pair, wild),
+            ...List.map(lists(n - 1), ~f=C.cons(wild)),
+          ];
+      budget("Lists", 281, to_typ(List(Unknown)), lists(4));
+      budget("Lists", 2549, to_typ(List(Unknown)), lists(6));
     },
   );
 
