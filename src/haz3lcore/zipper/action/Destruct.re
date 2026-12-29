@@ -215,11 +215,11 @@ let cut_text = (d: Direction.t, content) => {
   Token.of_list(orient(rest));
 };
 
-/* An Inner caret belongs to the token on the right. Replace it from
-   the side where the caret should end up, so re-lexing can leave more
-   than one token. Inside quotes both delimiters stay in the token. */
+/* An Inner caret always cuts the token on the right. */
 let delete_token = (d: Direction.t, z: t, ~root): option(t) =>
   switch (z.caret) {
+  | Outer when d == Left && left_neighbor_is_whitespace(z) =>
+    hungry_delete(z, false)
   | Outer => delete(d, z)
   | Inner(idx) =>
     let* token = Zipper.caret_token(z);
@@ -246,11 +246,9 @@ let delete_token = (d: Direction.t, z: t, ~root): option(t) =>
           /* Type only the suffix so closing an open form cannot carry
              the caret along with the reassembled pieces. */
           let* z = Zipper.delete(Right, z);
-          let+ typed =
-            type_chars(Token.to_list(after), Zipper.init(), ~root);
-          let pieces =
-            Zipper.zip(typed) |> List.filter(~f=p => !Piece.is_grout(p));
-          put_down_no_reassemble(pieces, z);
+          let+ t = type_chars(Token.to_list(after), Zipper.init(), ~root);
+          let parts = List.filter(zip(t), ~f=p => !Piece.is_grout(p));
+          put_down_no_reassemble(parts, z);
         | Left => Insert.replace_shard(Right, after, z, ~root)
         | Right =>
           let* z = move(Right, z);
@@ -265,17 +263,13 @@ let delete_token = (d: Direction.t, z: t, ~root): option(t) =>
     };
   };
 
-/* Destruct plus cleanup: merge, remold_regrout, merge again (grout
- * removed by remold_regrout can expose a second merge), then
- * rescan_reassemble. */
-let cleanup = (d: Direction.t, z: t, ~root): t => {
-  let z =
-    z
-    |> Insert.merge_or_noop(~root)
-    |> remold_regrout(d, ~root)
-    |> Insert.merge_or_noop(~root);
-  Zipper.rescan_reassemble(d, z, ~root);
-};
+/* A hole removed by regrouting can expose a second merge. */
+let cleanup = (d: Direction.t, z: t, ~root): t =>
+  z
+  |> Insert.merge_or_noop(~root)
+  |> remold_regrout(d, ~root)
+  |> Insert.merge_or_noop(~root)
+  |> Zipper.rescan_reassemble(d, ~root);
 
 let destruct_with_cleanup = (d: Direction.t, z: t, ~root): option(t) =>
   Option.map(destruct(d, z, ~root), ~f=cleanup(d, ~root));
@@ -366,13 +360,9 @@ let go_local =
       | _ => destruct_with_cleanup(d, z, ~root)
       }
     | Action.ByToken =>
-      /* Keep the caret beside a surviving fragment. A new hole goes
-         on the side that was deleted. */
+      /* A new hole goes on the deleted side of a surviving fragment. */
       let side = z.caret == Outer ? d : Direction.toggle(d);
-      let+ z =
-        z.caret == Outer && d == Left && left_neighbor_is_whitespace(z)
-          ? hungry_delete(z, false) : delete_token(d, z, ~root);
-      cleanup(side, z, ~root);
+      Option.map(delete_token(d, z, ~root), ~f=cleanup(side, ~root));
     }
   };
 };
