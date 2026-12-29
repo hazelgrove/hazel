@@ -868,6 +868,9 @@ let settle =
     : Zipper.t => {
   let trigger = z =>
     Settle.trigger(~ci=Indicated.ci_of(was, statics.info_map), z, ~root);
+  let repair = (~deleted=false, ~merge_tokens=true, d) =>
+    Settle.go(~was, ~d, ~grout_id?, ~deleted, ~merge_tokens, z, ~root);
+  let inner = was.caret != Outer && was.selection.content == [];
   switch (a) {
   /* Layout keeps the code. Structural edits and comments settle before
      computing statics or reselecting lines. A selection can cut through
@@ -886,109 +889,107 @@ let settle =
     /* What is pasted stands before the caret now, and is settled in itself,
        whichever way it was read. */
     Settle.go(~was, ~settled=fst(z.relatives.siblings), z, ~root) |> trigger
+  /* Let ordinary repair settle the surroundings. If it absorbed the
+     operand, keep the token boundary instead. A delimiter can join
+     its form and a run of operators may need more than one piece. */
+  | Destruct(Local(d, key)) when inner && z.caret == Outer =>
+    let settled = repair(~deleted=true, d);
+    let side = Direction.toggle(d);
+    switch (
+      key,
+      Zipper.adjacent_monotile_id(Right, was),
+      Zipper.neighbor_token(side, z),
+    ) {
+    | (ByToken, Some(id), Some(t))
+        when
+          Zipper.adjacent_monotile_id(side, z) == Some(id)
+          && !(
+               Token.is_potential_operator(t) && !Form.is_potential_token(t)
+             )
+          && (
+            Zipper.adjacent_monotile_id(side, settled) != Some(id)
+            || Zipper.neighbor_token(side, settled) != Some(t)
+          ) =>
+      Zipper.settle(~was=Zipper.zip(was), ~root, ~d, z)
+    | _ => trigger(settled)
+    };
+  /* Put new holes where text will come next. */
+  | Destruct(Local(Right, _)) => repair(~deleted=true, Left) |> trigger
+  | Destruct(Local(Left, _) | Line(_))
+  | Cut => repair(~deleted=true, Right) |> trigger
+  | Insert(c) =>
+    let before =
+      switch (was.caret, was.selection.content) {
+      | (Inner(_), []) => true
+      | (_, [_, ..._]) => Token.is_string_or_comment_delim(c)
+      | (Outer, []) => false
+      };
+    repair(before ? Left : Right) |> trigger;
+  | Put_down
+  | ApplyCompletion(_) => repair(Right) |> trigger
+  /* The hole that is introduced, as in B(?), is to be filled. */
+  | Introduce => repair(~merge_tokens=false, Right)
   | Reparse
   | Buffer(_)
   | Copy
-  | Cut
   | Project(_)
   | Move(_)
   | Select(_)
   | Unselect
-  | Destruct(_)
-  | Insert(_)
-  | Put_down
-  | ApplyCompletion(_)
-  | Introduce
-  | Probe(_) =>
-    /* New holes go where text will come next. That is after the caret, but
-       not where the edit works from left to right through what is there:
-       deletes forward, or splits or encloses it. */
-    let repair = (~deleted=false, ~merge_tokens=true, d) =>
-      Settle.go(~was, ~d, ~grout_id?, ~deleted, ~merge_tokens, z, ~root);
-    let inner = was.caret != Outer && was.selection.content == [];
-    let z =
-      switch (a) {
-      | Destruct(Local(d, key)) when inner && z.caret == Outer =>
-        /* A word cut may split an operator. Keep an unfinished operand
-           whole, even on a second cut from .23 to .2 or just the dot. */
-        let original = Zipper.caret_token(was);
-        let kept = Zipper.neighbor_token(Direction.toggle(d), z);
-        let merge_tokens =
-          key != ByToken
-          || Option.exists(original, ~f=Token.is_potential_operator)
-          || Option.exists(kept, ~f=Token.is_potential_operand);
-        repair(~deleted=true, ~merge_tokens, d);
-      | Destruct(Local(Right, _)) => repair(~deleted=true, Left)
-      | Destruct(Local(Left, _) | Line(_))
-      | Cut => repair(~deleted=true, Right)
-      | Insert(c) =>
-        let before =
-          switch (was.caret, was.selection.content) {
-          | (Inner(_), []) => true
-          | (_, [_, ..._]) => Token.is_string_or_comment_delim(c)
-          | (Outer, []) => false
-          };
-        repair(before ? Left : Right);
-      /* The hole that is introduced, as in B(?), is to be filled. */
-      | Introduce => repair(~merge_tokens=false, Right)
-      | Reparse
-      | Buffer(_)
-      | Paste(_)
-      | Copy
-      | Project(_)
-      | Move(_)
-      | Select(_)
-      | Unselect
-      | Put_down
-      | ApplyCompletion(_)
-      | Probe(_)
-      | Format(_)
-      | AdjustIndent(_)
-      | ToggleLineComment
-      | Structural(_) => repair(Right)
-      };
-    switch (a) {
-    | Insert(_)
-    | Put_down
-    | Destruct(_)
-    | Cut
-    | ApplyCompletion(_) => trigger(z)
-    | Reparse
-    | Buffer(_)
-    | Paste(_)
-    | Copy
-    | Project(_)
-    | Move(_)
-    | Select(_)
-    | Unselect
-    | Introduce
-    | Probe(_)
-    | Format(_)
-    | AdjustIndent(_)
-    | ToggleLineComment
-    | Structural(_) => z
-    };
+  | Probe(_) => repair(Right)
   };
 };
+
+/* A compound delimiter or an unfinished delimiter prefix can
+   release shards and holes at each step. Operators with their own
+   id can also be incomplete operands, so keep those whole. */
+let delimiter_steps = (d, i, z) =>
+  switch (Zipper.generalized_neighbor(Right, z)) {
+  | Some(Tile(tile) as piece) when !Piece.is_term(piece) =>
+    let t = Tile.token(tile, Tile.l_shard(tile));
+    if (Tile.is_multidelimiter(tile) || !Token.is_potential_operator(t)) {
+      d == Direction.Left ? i + 1 : Token.length(t) - i - 1;
+    } else {
+      1;
+    };
+  | Some(_)
+  | None => 1
+  };
 
 let go =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
   let (a, z) = resolve(~settings, ~root, a, state.zipper);
   let reformat = reformat(~settings, a, z);
-  act(
-    ~settings,
-    ~statics,
-    ~syntax,
-    ~root,
-    a,
-    {
-      ...state,
-      zipper: z,
-    },
-  )
-  |> Result.map(~f=((z', grout_id)) =>
-       settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
-       |> reformat
-     );
+  /* All the steps belong to one history action. */
+  let (key, count) =
+    switch (a, z.caret, z.selection.content) {
+    | (Destruct(Local(d, ByToken)), Inner(i), []) =>
+      let n = delimiter_steps(d, i, z);
+      n > 1 ? (Action.Destruct(Local(d, ByChar)), n) : (a, 1);
+    | _ => (a, 1)
+    };
+  let rec run = (n, was, z) =>
+    act(
+      ~settings,
+      ~statics,
+      ~syntax,
+      ~root,
+      key,
+      {
+        ...state,
+        zipper: z,
+      },
+    )
+    |> Result.bind(~f=((next, grout_id)) => {
+         let next = settle(~grout_id, ~statics, ~was, ~root, key, next);
+         if (n == 1) {
+           Ok(reformat(next));
+         } else if (next.caret == Outer) {
+           Error(Action.Failure.Cant_destruct);
+         } else {
+           run(n - 1, next, next);
+         };
+       });
+  run(count, state.zipper, z);
 };
