@@ -4,6 +4,9 @@
    on the pattern, and attributes before "let" on the binding itself. *)
 open Ppxlib
 
+(* Check the parsed string, including escapes and quoted literals. *)
+let pr_reference = Str.regexp_case_fold {|#[0-9]\|/pulls?/[0-9]|}
+
 let kind attr =
   match (attr.attr_name.txt, attr.attr_payload) with
   | "for_tests", PStr [] -> "for_tests"
@@ -18,8 +21,11 @@ let kind attr =
             _;
           };
         ] )
-    when String.trim reason <> "" ->
-      "keep"
+    when String.trim reason <> "" -> (
+      try
+        ignore (Str.search_forward pr_reference reason 0);
+        "pr_keep"
+      with Not_found -> "keep")
   (* The visitor calls [kind] only for keep and for_tests. Reject every
      payload shape except the two accepted above. *)
   | "keep", _ -> "bad_keep"

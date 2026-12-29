@@ -230,6 +230,12 @@ class Marks(unittest.TestCase):
         self.assertFalse(dead.apply_marks(rows, [(path, 2, "g", "keep")]))
         self.assertEqual(rows[0]["sup"], ["keep"])
 
+    def test_keep_for_a_pull_request_is_refused(self):
+        error = self.check("pr_keep")[0]
+        self.assertIn("remove the definition", error)
+        self.assertIn("pull request", error)
+        self.assertIn("Git", error)
+
     def test_invalid_marks(self):
         self.assertIn("reason", self.check("bad_keep")[0])
         self.assertIn("implementation", self.check("misplaced")[0])

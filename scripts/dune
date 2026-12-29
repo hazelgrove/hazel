@@ -42,4 +42,4 @@
 (executable
  (name dead_code_marks)
  (modules dead_code_marks)
- (libraries reason ppxlib))
+ (libraries reason ppxlib str))
