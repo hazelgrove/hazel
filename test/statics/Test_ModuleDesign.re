@@ -996,6 +996,9 @@ let values_that_differ = [
    a scope or joining it with another branch cannot add a second error
    at a use of the disputed member. */
 let nested_disagreements = {
+  let named = term =>
+    term
+    ++ ": Expecting type { type T = Int } but got inconsistent type { type T = Bool }";
   let bool = "Bool: Type member T is defined as Bool but its signature declares Int";
   let string = {|"s": Expecting type Int but got inconsistent type String|};
   let definition = (name, wrap) => [
@@ -1035,6 +1038,90 @@ let nested_disagreements = {
       "case true | false => " ++ n ++ " | true => " ++ m ++ " end"
     ),
     [
+      line(
+        "a named definition keeps its type in the next item",
+        {|module M:{module I:{type T=Int};let y:I.T}={module I=(module J={type T=Bool} in J);let y=true} in M.y|},
+        Errors([named("J")]),
+      ),
+      line(
+        "a call supplies a conflicting definition",
+        {|module M:{module I:{type T=Int};let y:I.T}={module I=(let f = fun u -> {type T=Bool} in f(1));let y=true} in M.y|},
+        Errors([named("f(1)")]),
+      ),
+      line(
+        "a projection supplies a conflicting definition",
+        {|module M:{module I:{type T=Int};let y:I.T}={module I=({module J={type T=Bool}}).J;let y=true} in M.y|},
+        Errors([named("({ module J = { type T = Bool } }).J")]),
+      ),
+      line(
+        "one branch supplies a name",
+        {|module M:{module I:{type T=Int};let y:I.T}={module I=(module J={type T=Bool} in if true then J else {type T=Int});let y=true} in M.y|},
+        Errors([named("J")]),
+      ),
+      line(
+        "a name checked at the same written signature",
+        {|module J={type T=Bool} in module M:{module I:{type T=Int};let y:I.T}={module I=(J:{type T=Int});let y=true} in M.y|},
+        Errors([named("J")]),
+      ),
+      line(
+        "neither definition fits after a name",
+        {|module M:{module I:{type T=Int};let y:I.T}={module I=(module J={type T=Bool} in J);let y="s"} in M.y|},
+        Errors([string, named("J")]),
+      ),
+      line(
+        "only the declared type escapes after a name",
+        {|module J={type T=Bool} in module M:{module I:{type T=Int}; let y:I.T}={module I=J;let y=true} in (M.y:Bool)|},
+        Errors([
+          named("J"),
+          "M.y: Expecting type Bool but got inconsistent type M.I.T",
+        ]),
+      ),
+      line(
+        "a second member of the named module still has its type",
+        {|module M:{module I:{type T=Int; let b:Bool}; let y:Int}={module I=(let j={type T=Bool;let b=true} in j);let y=I.b} in M.y|},
+        Errors([
+          "I.b: Expecting type Int but got inconsistent type Bool",
+          "j: Expecting type { type T = Int; let b:Bool } but got inconsistent type { type T = Bool; let b:Bool }",
+        ]),
+      ),
+      line(
+        "both sides resolve their own siblings",
+        {|module J={type T=Bool;type U=T} in module M:{module I:{type T=Int;type U=T};let y:I.U}={module I=J;let y=true} in M.y|},
+        Errors([
+          "J: Expecting type { type T = Int; type U = T } but got inconsistent type { type T = Bool; type U = T }",
+        ]),
+      ),
+      line(
+        "a labeled pair supplies a module by name",
+        {|module J={type T=Bool} in module M:{let i:{type T=Int};let y:i.T}={let (a=i,b=_)=(let p=(b=1,a=J) in p);let y=true} in M.y|},
+        Errors([
+          "p: Expecting type (a={ type T = Int }, b=?) but got inconsistent type (b=Int, a={ type T = Bool })",
+        ]),
+      ),
+      line(
+        "an element of a named list",
+        {|module J={type T=Bool} in module M:{let i:{type T=Int};let y:i.T}={let [i]=(let p=[J] in p);let y=true} in M.y|},
+        Errors([
+          "let [i] = (let p = [J] in p): Match is not exhaustive",
+          "p: Expecting type [{ type T = Int }] but got inconsistent type [{ type T = Bool }]",
+        ]),
+      ),
+      line(
+        "a module in a payload disagrees on just one member",
+        {|type B=+Box({type T=Bool;let z:Int}) in module M:{let i:{type T=Int;let z:Int};let y:i.T}={let Box(i)=Box({type T=Bool;let z=1});let y=true;let a:Bool=i.z} in M.y|},
+        Errors([
+          "i.z: Expecting type Bool but got inconsistent type Int",
+          "i: Expecting type { type T = Int; let z:Int } but got inconsistent type { type T = Bool; let z:Int }",
+        ]),
+      ),
+      line(
+        "a dispute on a wider signature leaves its other members in scope",
+        {|module J={type T=Bool;let z=1} in module M:{module I:{type T=Int};let y:I.T}={module I=(J:{type T=Bool;let z:Int}); let z:Bool=I.z; let y=true} in M.y|},
+        Errors([
+          "I.z: Expecting type Bool but got inconsistent type Int",
+          "{ type T = Bool; let z:Int }: Expecting type { type T = Int } but got inconsistent type { type T = Bool; let z:Int }",
+        ]),
+      ),
       line(
         "a local definition leaves scope and is known only inside",
         {|module M:{module I:{type T=Int};let y:I.T}={module I=(type B=Bool in {type T=B});let y=true} in (M.y:Bool)|},

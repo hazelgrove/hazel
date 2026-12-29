@@ -99,7 +99,7 @@ type exp = {
      are the `typfun`'s, the context around that. */
   typ_ctx: Ctx.t,
   ana: Typ.t, /* Parental type expectations  */
-  /* For a containing module still being checked. Where this literal
+  /* For a containing module still being checked. Where the expression
      disagrees with its signature, its type as defined and with those
      members left unknown to the items that follow. */
   disputed: option((Typ.t, Typ.t)),

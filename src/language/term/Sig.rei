@@ -97,5 +97,3 @@ let type_names: list(member) => list(string);
 let same_kind: (member, member) => bool;
 let find_value: (list(member), string) => option(TermBase.Typ.t);
 let find_type_def: (list(member), string) => option(TermBase.Typ.t);
-let corresponding:
-  (list(member), t) => option((TermBase.Typ.t, option(TermBase.Typ.t)));

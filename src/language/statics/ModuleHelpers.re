@@ -259,14 +259,6 @@ let left_in =
      );
 };
 
-/* Do not unroll recursive signatures when comparing their members. */
-let sig_inside = (ctx, ty) =>
-  switch (Typ.weak_head_normalize(ctx, ty).term) {
-  | Sig(s) => Some(s)
-  /* No other type is a signature. */
-  | _ => None
-  };
-
 let narrowed =
     (
       ~is_inside=false,
@@ -288,9 +280,7 @@ let narrowed =
           | Val(x, ty) =>
             Sig.find_value(expected, x)
             |> Option.filter(~f=ana => !Typ.is_consistent(ctx, ana, ty))
-            |> Option.map(~f=ana =>
-                 (x, go(~sig_of=sig_inside(ctx), ana, ty))
-               )
+            |> Option.map(~f=ana => (x, go(~sig_of=sig_inside, ana, ty)))
           | TypeManifest(_) => None
           }
         );
@@ -325,13 +315,14 @@ let narrowed =
       Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
     | (None, _)
     | (_, None) => ty
+    }
+  and sig_inside = ty =>
+    switch (Typ.weak_head_normalize(ctx, ty).term) {
+    | Sig(s) => Some(s)
+    /* No other type is a signature. */
+    | _ => None
     };
-  go(
-    ~holes,
-    ~sig_of=is_inside ? sig_inside(ctx) : Typ.head_sig(ctx),
-    ana,
-    ty,
-  );
+  go(~holes, ~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx), ana, ty);
 };
 let at_written_signature =
     (~is_inside=?, ~holes=?, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t)
@@ -419,42 +410,116 @@ let sealed =
    definition and its signature with that member left unknown must
    both make it to the enclosing binder. They pass through the same
    scopes and containers as the result of the expression. */
-let dispute_at_use = (ctx, ~ana, actual) => {
-  /* A disagreement marked on a whole expression, such as a name or a
-     call, has no item to carry it. Pair by name within each namespace
-     just as the signature comparison does. Keep the other members known. */
-  let rec later = (expected, found) => {
-    let others = Typ.sig_members(found);
-    let keep = item =>
-      switch (Sig.corresponding(others, item)) {
-      | Some((declared, Some(own)))
-          when !Typ.is_consistent(ctx, declared, own) =>
-        let ty =
-          switch (sig_inside(ctx, declared), sig_inside(ctx, own)) {
-          | (Some(a), Some(b)) => later(a, b)
-          | _ => Typ.temp(Unknown(Internal))
-          };
-        Sig.map_typ(_ => ty, item);
-      | _ => item
-      };
-    Typ.temp(
-      Sig(
-        Closed(
-          ClosedSig.of_items(
-            List.map(Typ.resolved_items(expected), ~f=keep),
-          ),
-        ),
-      ),
-    );
-  };
-  switch (Typ.head_sig(ctx, ana), Typ.head_sig(ctx, actual)) {
-  | (Some(a), Some(b)) => Some((actual, later(a, b)))
-  | _ => None
-  };
-};
-
 let map_dispute = (d, ~f) =>
   Option.map(d, ~f=((actual, later)) => (f(actual), f(later)));
+
+let both = (parts, make) => {
+  let (a, b) = List.unzip(parts);
+  (make(a), make(b));
+};
+
+let tuple_disputes = (es, vs, ~of_entry) =>
+  if (List.exists(vs, ~f=v => Option.is_some(of_entry(v)))) {
+    let parts =
+      List.map2_exn(
+        es,
+        vs,
+        ~f=(e, v) => {
+          let t = TupleEntry.value(e);
+          Option.value(of_entry(v), ~default=(t, t));
+        },
+      );
+    Some(
+      both(parts, ts => Typ.temp(Prod(TupleEntry.with_values(es, ts)))),
+    );
+  } else {
+    None;
+  };
+
+/* A disagreement at an item, found by name and namespace. */
+let at_members = (items, ~below) => {
+  let at_member = (item: Sig.t) =>
+    switch (Sig.member_of_item(item)) {
+    | None => (item, item)
+    | Some(member) =>
+      let (name, declared, find, is_value) =
+        switch (member) {
+        | Sig.Val(x, t) => (x, t, Sig.find_value, true)
+        | TypeManifest(x, t) => (x, t, Sig.find_type_def, false)
+        };
+      let (a, b) =
+        below(~is_value, declared, members => find(members, name));
+      (Sig.map_typ(_ => a, item), Sig.map_typ(_ => b, item));
+    };
+
+  both(List.map(items, ~f=at_member), items =>
+    Typ.temp(Sig(Closed(ClosedSig.of_items(items))))
+  );
+};
+
+/* A nonliteral, such as an application or a name, can fail at the
+   whole signature. Recover each member just as for a literal. Read
+   both signatures on their own, while their siblings are in scope.
+   As in narrowed, do not unfold a recursive type again inside. */
+let supplied = (~at_binding=false, ctx, ~ana, actual) => {
+  let rec compare = (visits, expected, ty) =>
+    TypWalk.visit_pair(visits, expected, ty, () =>
+      parts(
+        visits,
+        Typ.weak_head_normalize(ctx, expected),
+        Typ.weak_head_normalize(ctx, ty),
+      )
+    )
+  and parts = (visits, expected, ty) =>
+    switch (Typ.term_of(expected), Typ.term_of(ty)) {
+    | (Sig(declared), Sig(provided)) =>
+      let want = Typ.resolved_items(declared);
+      let own = Typ.resolved_items(provided);
+      let have = Sig.members(own);
+      /* The binding can have a wider signature inside the literal.
+         A mismatch on one of its other members does not hide those. */
+      let items =
+        at_binding ? want @ missing_items(~ana_items=own, want) : want;
+      let unknown = Typ.temp(Unknown(Internal));
+      Some(
+        at_members(items, ~below=(~is_value, expected, find) =>
+          switch (find(have)) {
+          | None => (expected, unknown)
+          | Some(ty) when Typ.is_consistent(ctx, expected, ty) => (
+              expected,
+              expected,
+            )
+          | Some(ty) =>
+            let nested = is_value ? compare(visits, expected, ty) : None;
+            Option.value(nested, ~default=(ty, unknown));
+          }
+        ),
+      );
+    /* Recover at the places of the binding pattern, even if the
+       supplied tuple failed to meet its type in that order. */
+    | (Prod(es), Prod(ts)) when List.length(es) == List.length(ts) =>
+      let ts =
+        TupleEntry.arrange(
+          ~place=Typ.label_claim,
+          ~entry=Typ.label_claim,
+          es,
+          ts,
+        );
+      let ds =
+        List.map2_exn(es, ts, ~f=(e, t) =>
+          compare(visits, TupleEntry.value(e), TupleEntry.value(t))
+        );
+      tuple_disputes(es, ds, ~of_entry=Fn.id);
+    | (List(e), List(t)) =>
+      map_dispute(compare(visits, e, t), ~f=ty => Typ.temp(List(ty)))
+    | _ => None
+    };
+  parts(
+    TypWalk.visits(),
+    MatchedTyp.head(ctx, ana),
+    MatchedTyp.head(ctx, actual),
+  );
+};
 
 /* A disagreement in either branch counts. Combine them at the members
    where they arose: a correct declaration in one branch doesn't settle
@@ -473,28 +538,6 @@ let join_disputes = (ctx, ds, ty) => {
             Option.both(project(a), project(b))
           ),
         );
-      let at_member = (item: Sig.t) =>
-        switch (Sig.member_of_item(item)) {
-        | None => (item, item)
-        | Some(member) =>
-          let (name, declared, find) =
-            switch (member) {
-            | Sig.Val(x, t) => (x, t, Sig.find_value)
-            | TypeManifest(x, t) => (x, t, Sig.find_type_def)
-            };
-          let (a, b) =
-            below(declared, t =>
-              switch (Typ.term_of(t)) {
-              | Sig(s) => find(Sig.members(Sig.items(s)), name)
-              | _ => None
-              }
-            );
-          (Sig.map_typ(_ => a, item), Sig.map_typ(_ => b, item));
-        };
-      let both = (parts, make) => {
-        let (a, b) = List.unzip(parts);
-        (make(a), make(b));
-      };
       if (List.exists(pairs, ~f=((_, b)) => Typ.is_unknown(b))) {
         (
           Typ.meet_all(
@@ -508,8 +551,13 @@ let join_disputes = (ctx, ds, ty) => {
       } else {
         switch (MatchedTyp.head(ctx, ty).term) {
         | Sig(s) =>
-          both(List.map(Sig.items(s), ~f=at_member), items =>
-            Typ.temp(Sig(Closed(ClosedSig.of_items(items))))
+          at_members(Sig.items(s), ~below=(~is_value as _, declared, find) =>
+            below(declared, t =>
+              switch (Typ.term_of(t)) {
+              | Sig(s) => find(Sig.members(Sig.items(s)))
+              | _ => None
+              }
+            )
           )
         | Prod(ts) =>
           let parts =

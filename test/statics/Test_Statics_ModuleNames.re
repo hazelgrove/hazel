@@ -234,8 +234,9 @@ let note_tests = [
           | Var("w") => true
           | _ => false,
         );
-      /* A disputed module retains its signature. Later items see
-         each disputed member as unknown and no alias for A. */
+      /* B disagrees with its signature on T and hence on x. As for a
+         literal, these members are unknown to later items. They must
+         not see an alias for A. */
       let b = Ctx.lookup_var(w_info.ctx, "B") |> Option.value_exn;
       check(
         bool,
@@ -245,18 +246,17 @@ let note_tests = [
       );
       let members =
         Typ.head_sig(w_info.ctx, b.typ) |> Option.value_exn |> Typ.sig_members;
-      List.iter(
-        [
-          ("B.T", Sig.find_type_def(members, "T")),
-          ("B.x", Sig.find_value(members, "x")),
-        ],
-        ~f=((name, ty)) =>
-        check(
-          bool,
-          name ++ " is unknown inside the module",
-          true,
-          Option.exists(ty, ~f=Typ.is_unknown),
-        )
+      check(
+        bool,
+        "B.T is disputed",
+        true,
+        Option.exists(Sig.find_type_def(members, "T"), ~f=Typ.is_unknown),
+      );
+      check(
+        bool,
+        "B.x is disputed",
+        true,
+        Option.exists(Sig.find_value(members, "x"), ~f=Typ.is_unknown),
       );
       check(
         bool,
