@@ -227,9 +227,10 @@ let edits = (~root) => {
   QuickAndSlow.law(
     ~quick=2,
     ~count=100,
+    ~slow_cases=EditorPrograms.edits(~root, `Slow),
     ~aims=[compared, refusals],
     "dividing keeps the whole edit and selection at " ++ Sort.show(root),
-    EditorPrograms.edits(~root),
+    EditorPrograms.edits(~root, `Quick),
     ((source, left, actions)) => {
       let rec step = (z, p, actions) => {
         roundtrip(z, p);
@@ -395,13 +396,16 @@ let selected_cells = (~root, before, z: Zipper.t) => {
 };
 
 let selecting = (~root) => {
+  let draws = speed =>
+    QCheck.(pair(EditorPrograms.edits(~root, speed), int_range(1, 24)));
   let joined = QuickAndSlow.aim(~minimum=1, "crossing a boundary");
   QuickAndSlow.law(
     ~quick=4,
     ~count=120,
+    ~slow_cases=draws(`Slow),
     ~aims=[joined],
     "the active cell covers exactly the items reached at " ++ Sort.show(root),
-    QCheck.(pair(EditorPrograms.edits(~root), int_range(1, 24))),
+    draws(`Quick),
     (((source, left, _), n)) => {
       let initial = EditorPrograms.start(source, left);
       let before = P.cells(P.divide(~root, initial));

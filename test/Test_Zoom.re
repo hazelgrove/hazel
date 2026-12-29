@@ -694,9 +694,10 @@ let histories = {
   QuickAndSlow.law(
     ~quick=1,
     ~count=100,
+    ~slow_cases=EditorPrograms.in_module(`Slow),
     ~aims=[accepted, refused, stops, comments, moves],
     "mixed edits agree with the full program up to each measured brace",
-    EditorPrograms.in_module(),
+    EditorPrograms.in_module(`Quick),
     ((source, offset, actions)) => {
       let first = start(source, offset);
       let last = List.fold(actions, ~init=first, ~f=single);

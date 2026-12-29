@@ -51,12 +51,16 @@ let history = (~root) => {
 let edits = (~root) => {
   let changed = QuickAndSlow.aim(~minimum=50, "successful edits or moves");
   let refused = QuickAndSlow.aim("refusals");
+  /* One history rechecks up to nine states from scratch, including
+     each jump and the whole parsed tree. Keep all twelve full parts. */
   QuickAndSlow.law(
-    ~quick=2,
+    ~quick=1,
+    ~parts=12,
     ~count=120,
+    ~slow_cases=EditorPrograms.edits(~root, `Slow),
     ~aims=[changed, refused],
     "rows, jumps and paths at " ++ Sort.show(root),
-    EditorPrograms.edits(~root),
+    EditorPrograms.edits(~root, `Quick),
     ((seg, left, actions)) => {
       let see = history(~root);
       let step = (z, a) =>

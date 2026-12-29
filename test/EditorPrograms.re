@@ -28,9 +28,17 @@ let surround = (~root: Sort.t, n, exp) => {
   };
 };
 
-let histories = (~root, shape) => {
+/* AST.gen_full builds the whole tree of choices the first time it is
+   used. Keep two levels in quick tests and three for every full draw.
+   Both use the same surrounding items, unfinished forms and actions. */
+let histories = (~root, shape, speed) => {
+  let fuel =
+    switch (speed) {
+    | `Quick => 2
+    | `Slow => 4
+    };
   open QCheck;
-  let exp = n => QCheck_Util.arb_exp_full(~items=n, ~size=5, ~fuel=4, ());
+  let exp = n => QCheck_Util.arb_exp_full(~items=n, ~size=5, ~fuel, ());
   let draw =
     pair(
       oneof([exp(true), exp(false)]),
@@ -59,8 +67,8 @@ let histories = (~root, shape) => {
   )
   |> set_print(print);
 };
-let edits = (~root) => histories(~root, Fn.id);
-let in_module = () => histories(~root=Exp, _ => 2);
+let edits = (~root, speed) => histories(~root, Fn.id, speed);
+let in_module = speed => histories(~root=Exp, _ => 2, speed);
 let start = (seg, left) =>
   Fn.apply_n_times(
     ~n=left,

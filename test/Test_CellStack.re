@@ -794,9 +794,10 @@ let history = {
   QuickAndSlow.law(
     ~quick=1,
     ~count=100,
+    ~slow_cases=EditorPrograms.edits(~root=Exp, `Slow),
     ~aims=[accepted, refused, moves, undos],
     "mixed keys in a pane keep the whole edit and all visible pieces",
-    EditorPrograms.edits(~root=Exp),
+    EditorPrograms.edits(~root=Exp, `Quick),
     ((source, offset, actions)) => {
       let initial = page(source);
       let rows = Outline.build(Outline.create(), source);

@@ -121,6 +121,9 @@ let init_per_mode_defaults = () =>
     Settings.Model.init,
   );
 
+/* Slow because a separate Page.Store.load for each starting mode
+   exercises the persisted choice of slide. The quick check above
+   covers the defaults in the settings alone. */
 let fresh_visit_by_mode = () =>
   with_clean_tutorial_state(() => {
     let fresh = Page.Store.load();

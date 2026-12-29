@@ -570,13 +570,16 @@ let partial_test = () => {
   );
 };
 
-let error_law =
+let error_law = {
+  let draws = speed =>
+    QCheck.(pair(EditorPrograms.edits(~root=Exp, speed), int_bound(255)));
   QuickAndSlow.law(
+    ~slow_cases=draws(`Slow),
     ~quick=1,
     ~parts=10,
     ~count=100,
     "each syntax or static error counted once, even folded",
-    QCheck.(pair(EditorPrograms.edits(~root=Exp), int_bound(255))),
+    draws(`Quick),
     (((source, left, actions), bits)) => {
       let checked = z => {
         counted(MakeTerm.semantic_source(z), bits);
@@ -591,6 +594,7 @@ let error_law =
       true;
     },
   );
+};
 
 /* A key rebuilds the item it changes and just its ancestors. Compare
    the kept entries to an independent fresh outline as well as counting. */
