@@ -4837,6 +4837,23 @@ let tests = (
       test_reuse_keeps_type_function_env,
     ),
     test_case(
+      "A proof in a signature and in its module sees an edited binding",
+      `Quick,
+      () => {
+        let exp =
+          parse_exp(
+            {|let x = 77 in
+let m = { type T = proof_of x == 0 end; let a = 1 } in
+(m : { type T = proof_of x == 0 end; let a : Int }).a|},
+          );
+        check_edit(
+          ~expected="1",
+          exp,
+          replace_int_lit(~from=77, ~to_=88, exp),
+        );
+      },
+    ),
+    test_case(
       "an edited member of a module changes the module",
       `Quick,
       test_module_member_edit,
