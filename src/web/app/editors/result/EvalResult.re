@@ -311,7 +311,6 @@ module Update = {
         theorems,
       };
     | (UpdateResult(result), _) =>
-      Option.iter(model.asked, ~f=WorkerClient.applied);
       {
         ...model,
         result: Calc.NewValue(result),
@@ -323,7 +322,7 @@ module Update = {
           | ProgramResult.ResultFail(_) => Id.Map.empty
           },
       }
-      |> Updated.return_quiet;
+      |> Updated.return_quiet
     | (StartStreamingEval, _) =>
       {
         ...model,

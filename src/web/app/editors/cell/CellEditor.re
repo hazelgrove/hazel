@@ -89,15 +89,10 @@ module Update = {
         ...model,
         editor,
       };
-    | ResultAction(Answer(id, reply))
+    | ResultAction(Answer(_, _))
         when Option.is_some(model.editor.statics.catch_up) =>
-      /* During deferred checking the old request id still matches.
-         Ignore all its messages. Only a final reply ends the request. */
-      switch (reply) {
-      | UpdateResult(_) => WorkerClient.applied(id)
-      | _ => ()
-      };
-      Updated.return_quiet(model);
+      /* During deferred checking the old request id still matches. */
+      Updated.return_quiet(model)
     | ResultAction(action) =>
       let updated =
         EvalResult.Update.update(

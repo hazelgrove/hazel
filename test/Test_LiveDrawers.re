@@ -903,10 +903,125 @@ module Replay = {
       let waiting = calc(two(bare("1"), bare("2")));
       let late = complete();
       let second = calc(Test_Undo.apply(waiting, switch_to(1)));
-      let settled = calc(Test_Undo.apply(second, complete()));
+      let waiting = calc(Test_Undo.apply(second, late));
+      require(
+        "1 cannot finish the pending run of 2",
+        EvalResult.Model.eval_is_pending(cell(waiting).result),
+      );
+      let settled = calc(Test_Undo.apply(waiting, complete()));
       Drawn.check_value("2", cell(settled));
       let after = calc(Test_Undo.apply(settled, late));
       Drawn.check_value("2", cell(after));
+      /* A queued answer may land outside Scratch entirely. Supply just
+         the open config cell, without loading the bundled colour schemes. */
+      let editors: Editors.Model.t =
+        Config({
+          current: 0,
+          configs: [(Shortcuts, bare("1"))],
+        });
+      let away = {
+        ...after,
+        current: {
+          ...after.current,
+          editors,
+          selection: Editors.Selection.default_selection(editors),
+        },
+      };
+      require(
+        "a queued reply leaves another mode alone",
+        phys_equal(
+          away.current.editors,
+          Test_Undo.apply(away, late).current.editors,
+        ),
+      );
+    });
+
+  /* Make a request by typing after a settled value. The caller decides
+     when to deliver the acknowledgement, stream and final answer. */
+  let pending_edit = (calc, complete, second, digit) => {
+    let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
+    let start = calc(~edited=false, two(bare("1"), bare(second)));
+    let at = next(next(start, complete()), Test_Undo.edit(Move(End)));
+    calc(~edited=true, Test_Undo.apply(at, Test_Undo.insert(digit)));
+  };
+
+  /* A message for another request cannot change any part of the result,
+     including the stream and progress indicator. */
+  let ignored = (calc, m, action) => {
+    let after = Test_Undo.apply(m, action);
+    require(
+      "late or duplicate message changed the result",
+      phys_equal(cell(m).result, cell(after).result),
+    );
+    calc(~edited=false, after);
+  };
+
+  let delivery = other =>
+    QCheck.(
+      triple(
+        other,
+        int_range(0, 9),
+        /* Messages delivered before undo, timeout, action after redo. */
+        triple(int_bound(2), bool, int_bound(2)),
+      )
+    );
+
+  /* A pending program always gets its own answer, even if the reply
+     for its first run was spent between undo and redo or delivered twice. */
+  let answers = ((second, digit, (prefix, timeout, change))) =>
+    with_worker((calc, complete, receive) => {
+      let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
+      let sent = pending_edit(calc, complete, second, Int.to_string(digit));
+      let old = receive(~timeout, ~stream=true, true);
+      let (early, late) = List.split_n(old, prefix);
+      let back = next(List.fold(early, ~init=sent, ~f=next), Test_Undo.undo);
+      let replay = List.fold(~f=ignored(calc));
+      let again = next(replay(late, ~init=back), Test_Undo.redo);
+      let waiting =
+        switch (change) {
+        | 0 => again
+        | 1 => next(again, switch_to(1))
+        | _ =>
+          calc(~edited=true, Test_Undo.apply(again, Test_Undo.insert("0")))
+        };
+      let waiting = replay(old, ~init=waiting);
+      require(
+        "an old answer cannot finish this run",
+        EvalResult.Model.eval_is_pending(cell(waiting).result),
+      );
+      let fresh = complete();
+      let shown = next(waiting, fresh);
+      let twice = replay([fresh, ...old], ~init=shown);
+      Drawn.check_value(Test_Undo.text_of(twice), cell(twice));
+      require(
+        "no job after the final answer",
+        Option.is_none(WorkerClient.latest_request^),
+      );
+      true;
+    });
+
+  /* Undo can hide an unfinished cell. If its answer is spent while it
+     is hidden, redo has to ask again and show the edited value. */
+  let redo_after_answer = () =>
+    with_worker((calc, complete, _) => {
+      let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
+      let sent = pending_edit(calc, complete, "2", "2");
+      let back = next(sent, Test_Undo.undo);
+      let ignored = next(back, complete());
+      Drawn.check_value("1", cell(ignored));
+      let again = next(ignored, Test_Undo.redo);
+      Alcotest.(
+        check(string, "edited program", "12", Test_Undo.text_of(again))
+      );
+      require(
+        "redo needs a value",
+        EvalResult.Model.eval_is_pending(cell(again).result),
+      );
+      require(
+        "redo cannot be pending without a worker after dropping the answer",
+        Option.is_some(WorkerClient.latest_request^),
+      );
+      Drawn.check_value("12", cell(next(again, complete())));
     });
 
   /* A worker reply for 12 must not complete a new edit before
@@ -915,11 +1030,7 @@ module Replay = {
     List.iter(["3", " "], ~f=key =>
       with_worker((calc, complete, receive) => {
         let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
-        let start = calc(~edited=false, two(bare("1"), bare("2")));
-        let ready = next(start, complete());
-        let at = next(ready, Test_Undo.edit(Move(End)));
-        let sent =
-          calc(~edited=true, Test_Undo.apply(at, Test_Undo.insert("2")));
+        let sent = pending_edit(calc, complete, "2", "2");
         Alcotest.(
           check(string, "program sent", "12", Test_Undo.text_of(sent))
         );
@@ -1414,6 +1525,11 @@ let tests = (
       Replay.during_typing,
     ),
     Alcotest.test_case(
+      "redo after the answer for 12 arrived on 1",
+      `Quick,
+      Replay.redo_after_answer,
+    ),
+    Alcotest.test_case(
       "1+2 waits for a pause before moving the last probe",
       `Quick,
       Drawn.typing,
@@ -1484,6 +1600,15 @@ let tests = (
       Replay.undo,
     ),
   ]
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=24,
+      ~parts=4,
+      ~slow_cases=Replay.delivery(Fuzz.drawer_programs),
+      "only the current request can finish a drawer after undo and redo",
+      Replay.delivery(QCheck.always("2")),
+      Replay.answers,
+    )
   /* A complete two-cell history exceeds the quick budget even for one
      draw. Undo above uses the same actions in a single small cell. */
   @ QuickAndSlow.law(
