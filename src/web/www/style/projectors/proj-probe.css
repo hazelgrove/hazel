@@ -101,11 +101,16 @@
 
 /* INLINE VIEW */
 
-.projector.probe .main {
+.projector.probe .main,
+.below-wrapper .steps-bar::before,
+.below-wrapper :is(.steps-drawer, .proof-drawer) .equiv {
   font-family: var(--code-font);
   font-size: var(--base-font-size);
   line-height: var(--line-height);
   white-space: pre;
+}
+
+.projector.probe .main {
   color: var(--code-text);
   display: flex;
   flex-direction: row;
@@ -1393,13 +1398,18 @@ body.sample-resizing * {
   width: var(--drawer-span);
   display: flex;
   align-items: center;
-  height: var(--row-height-px);
   margin: 0 -1em;
   padding-left: 1em;
   background: linear-gradient(var(--probe-drawer-edge), var(--probe-drawer-edge))
     left bottom / 100% 1px no-repeat;
   font-family: var(--ui-font);
   color: var(--text-muted);
+}
+
+/* A zero-width character gives the title the browser's code line
+   height immediately, even before the font watcher has run. */
+.below-wrapper .steps-bar::before {
+  content: "\200b";
 }
 
 /* the label and the code share a baseline */
@@ -1434,7 +1444,7 @@ body.sample-resizing * {
   display: flex;
   align-items: center;
   gap: 0.75em;
-  height: 100%;
+  align-self: stretch;
   margin-left: auto;
   padding: 0 0.9em 0 1.5em;
   background: linear-gradient(var(--probe-drawer-edge), var(--probe-drawer-edge))
@@ -1499,11 +1509,12 @@ body.sample-resizing * {
 
 /* a proof's bar: its name, its status, then undo */
 .below-wrapper .proof-drawer .theorem > .steps-bar {
-  gap: 0.9em;
+  gap: 0;
   padding-left: 1em;
 }
 
 .below-wrapper .steps-bar .theorem-status {
+  margin: 0 0.9rem;
   height: 16px;
   padding: 0 7px;
   border-radius: 8px;
@@ -1528,8 +1539,8 @@ body.sample-resizing * {
 /* a step is its code's rows: the result view's fixed-height ≡ box would
    add a pixel a step, and a long trace a row */
 .below-wrapper :is(.steps-drawer, .proof-drawer) .equiv {
-  height: var(--row-height-px);
+  height: auto;
   width: 2ch;
-  margin-right: -1em;
+  margin-right: -1rem;
   color: var(--text-muted);
 }

@@ -16,6 +16,9 @@ module Input = {
 let inputs = PhysMemo.create();
 let input = el => PhysMemo.find_or_add(inputs, el, ~compute=() => ref(None));
 let measure = elements => {
+  /* A font change reaches layout before the next render. Share the
+     specimen read with the font watcher, in this same batch. */
+  let (_, pitch) = JsUtil.font_metrics_from_specimen();
   let writes =
     List.filter_map(elements, ~f=(el: Js.t(Dom_html.element)) =>
       switch ((input(el))^) {
@@ -25,7 +28,7 @@ let measure = elements => {
         /* At 133% zoom two rows can measure 2.00000002. Allow one
            hundredth of a CSS pixel, the precision of ScrollWidth,
            independent of font size. A whole extra pixel needs room. */
-        let rows = max(1, Float.iround_up_exn((h -. 0.01) /. height));
+        let rows = max(1, Float.iround_up_exn((h -. 0.01) /. pitch));
         Some(
           () => Ui_effect.Expert.handle(~on_exn=raise, report(owner, rows)),
         );

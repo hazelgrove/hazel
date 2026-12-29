@@ -723,6 +723,38 @@ async function afterCode(page) {
   }
 }
 
+// A proof two lines high keeps exactly two lines reserved, even on the first new font.
+async function drawerFont(page) {
+  await scratch(page, "theorem a = true in\n1", "theorem");
+  const proof = page.locator(".proof-drawer").first();
+  await proof.waitFor();
+  await settle(page);
+  await proof.evaluate(drawer => {
+    const specimen = document.getElementById("font-specimen");
+    const code = drawer.closest(".code-container").querySelector(":scope > .code");
+    const sizes = [];
+    const height = el => el.getBoundingClientRect().height;
+    const observer = new ResizeObserver(() =>
+      sizes.push([height(specimen), height(drawer), height(code)]));
+    observer.observe(code);
+    observer.observe(drawer);
+    window.drawerSizes = () => { observer.disconnect(); return sizes; };
+  });
+  for (const n of [18, 10, 13]) {
+    await page.evaluate(n => document.documentElement.style.setProperty("--base-font-size", n + "pt"), n);
+    await settle(page);
+  }
+  const sizes = await page.evaluate(() => {
+    document.documentElement.style.removeProperty("--base-font-size");
+    return drawerSizes();
+  });
+  assert(new Set(sizes.map(([row]) => row)).size >= 3, "exercise all three font sizes");
+  for (const [row, drawer, code] of sizes) {
+    assert.equal(code, 4 * row, "two source rows and two reserved rows at pitch " + row);
+    assert.equal(drawer, 2 * row, "proof height at pitch " + row);
+  }
+}
+
 // A short result stays visible beside the gutter at either end of
 // a long line. The proof controls fit the same visible space.
 async function panValue({page, scrolls}) {
@@ -854,6 +886,7 @@ async function run(url, check) {
       await switchCalls(h.page);
       await resizeDrawers(h);
       await afterCode(h.page);
+      await drawerFont(h.page);
       await breadcrumbs(h.page);
       await panValue(h);
       await firstFit(h, true);

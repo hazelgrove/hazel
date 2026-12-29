@@ -1099,6 +1099,24 @@ let display_law =
     Display.history,
   );
 
+/* The browser lays out the font specimen independently of the last render. */
+let drawer_layout = (el, pitch) => {
+  let specimen =
+    Js.Unsafe.eval_string(
+      {|({getBoundingClientRect(){return {left:0,top:0,right:10,bottom:this.pitch}}})|},
+    );
+  Js.Unsafe.set(specimen, "pitch", pitch);
+  let lookup = id =>
+    String.equal(Js.to_string(id), "font-specimen")
+      ? Js.Unsafe.inject(specimen) : Js.Unsafe.inject(Js.null);
+  with_props(
+    document(),
+    [("getElementById", Js.Unsafe.inject(Js.wrap_callback(lookup)))],
+    () =>
+    layout(~resized=[Js.Unsafe.inject(el)], ())
+  );
+};
+
 let drawer = () => {
   let el =
     Js.Unsafe.eval_string(
@@ -1134,7 +1152,7 @@ let drawer = () => {
       },
       (),
     );
-    layout(~resized=[Js.Unsafe.inject(el)], ());
+    drawer_layout(el, 25.);
   };
   resize(50.);
   resize(51.);
@@ -1143,7 +1161,7 @@ let drawer = () => {
   resize(93.);
   resize(25.);
   Web.Drawer.unwatch(el);
-  layout(~resized=[Js.Unsafe.inject(el)], ());
+  drawer_layout(el, 25.);
   check(list(int), "grow, shrink and detach", [1, 4, 2, 3, 2], writes^);
   check(int, "one read per live drawer size", 5, Js.Unsafe.get(el, "reads"));
 };
@@ -1174,7 +1192,7 @@ let change_owner = () => {
         },
       el,
     );
-    layout(~resized=[Js.Unsafe.inject(el)], ());
+    drawer_layout(el, 25.);
   };
   show(1);
   show(1);
@@ -1192,7 +1210,7 @@ let change_owner = () => {
 let change_height = () => {
   let el =
     Js.Unsafe.eval_string(
-      {|({isConnected:true,getBoundingClientRect(){return {height:75}}})|},
+      {|({isConnected:true,height:75,getBoundingClientRect(){return {height:this.height}}})|},
     );
   let owner = Haz3lcore.CachedSyntax.ProofDrawer(Id.mk(), Id.mk());
   let writes = ref([]);
@@ -1207,16 +1225,20 @@ let change_height = () => {
         },
       el,
     );
-  let frame = () => layout(~resized=[Js.Unsafe.inject(el)], ());
   watch(25.);
-  frame();
+  drawer_layout(el, 25.);
+  /* The specimen can change while this drawer still has the previous
+     render's pitch. Both heights must come from the same layout. */
+  Js.Unsafe.set(el, "height", 100);
+  drawer_layout(el, 50.);
+  Js.Unsafe.set(el, "height", 75);
   watch(20.);
   watch(15.);
-  frame();
+  drawer_layout(el, 15.);
   watch(30.);
   Web.Drawer.unwatch(el);
-  frame();
-  check(list(int), "one height per frame", [5, 3], writes^);
+  drawer_layout(el, 15.);
+  check(list(int), "one height per frame", [5, 2, 3], writes^);
 };
 
 /* When zoom returns to a previous resolution its old query matches
