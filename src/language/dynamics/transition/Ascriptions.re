@@ -972,8 +972,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             DHExp.rep_id(e),
             If(
               recur(cond),
-              recur(Asc(e1, t) |> DHExp.fresh),
-              recur(Asc(e2, t) |> DHExp.fresh),
+              recur(add_cast_exp(e1, t)),
+              recur(add_cast_exp(e2, t)),
             )
             |> DHExp.fresh,
           ),
@@ -985,7 +985,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             Match(
               scrut,
               List.map(
-                ~f=((p, body)) => (p, Asc(body, t) |> DHExp.fresh),
+                ~f=((p, body)) => (p, add_cast_exp(body, t)),
                 rules,
               ),
             )
@@ -1102,14 +1102,14 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         Some(
           IdTagged.fast_copy(
             DHExp.rep_id(e),
-            Let(p, e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh,
+            Let(p, e1, add_cast_exp(e2, t)) |> DHExp.fresh,
           ),
         )
       | (Seq(e1, e2), _) =>
         Some(
           IdTagged.fast_copy(
             DHExp.rep_id(e),
-            Seq(e1, Asc(e2, t) |> DHExp.fresh) |> DHExp.fresh,
+            Seq(e1, add_cast_exp(e2, t)) |> DHExp.fresh,
           ),
         )
       | (Parens(pe), _) =>
