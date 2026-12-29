@@ -674,6 +674,7 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
     | TypParamAp(_)
     | TypTuple(_)
     | ProofOf(_)
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | TypeMember(_)

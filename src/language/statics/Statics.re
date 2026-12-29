@@ -73,16 +73,8 @@ let add_missing_info = Map.add_missing_info;
 /* A proof quotes its proposition. A result type cannot keep referring
    to one of the values bound here once that binding is out of scope.
    Use the context of the proposition to distinguish shadowed names. */
-let has_proof =
-  TypWalk.somewhere(ty =>
-    switch (ty.term) {
-    | ProofOf(_) => true
-    | _ => false
-    }
-  );
-
 let proof_scope_marks = (m, ty, bound): list(Mark.t) =>
-  if (!has_proof(ty)) {
+  if (!Typ.has_proof(ty)) {
     [];
   } else {
     let leaving = Id.Set.of_list(bound());
@@ -109,7 +101,7 @@ let proof_scope_marks = (m, ty, bound): list(Mark.t) =>
             )
           );
           ty;
-        | _ => has_proof(ty) ? continue(ty) : ty
+        | _ => Typ.has_proof(ty) ? continue(ty) : ty
         }
       );
     ignore(Typ.map_term(~f_typ, ty));
@@ -2979,15 +2971,12 @@ and uexp_to_info_map_core =
            member stands alone. No type path reaches a module inside a labeled
            tuple (`p.a`), so there it does too. */
         let self =
-          ModuleHelpers.path_of(e1_elab, ~root=e =>
+          ModuleHelpers.path_of(m, e1, ~root=e =>
             ModuleHelpers.path_root(ctx, e)
             |> Option.map(~f=({ name, _ }: Ctx.var_entry) =>
                  Var(name) |> Typ.temp
                )
-          )
-          |> Option.filter(~f=path =>
-               Option.is_some(Typ.path_sig(ctx, path))
-             );
+          );
         let members = Typ.sig_members(~self?, s);
         let labels = Sig.value_names(members);
         let (elab_syn_ty, label_marks, message) =
@@ -3088,6 +3077,7 @@ and uexp_to_info_map_core =
           | Rec(_)
           | Poly(_)
           | ProofOf(_)
+          | Path(_)
           | ProdProjection(_)
           | ProdExtension(_)
           | TypeMember(_)
@@ -3111,6 +3101,7 @@ and uexp_to_info_map_core =
         | Rec(_)
         | Poly(_)
         | ProofOf(_)
+        | Path(_)
         | ProdProjection(_)
         | ProdExtension(_)
         | TypeMember(_)
@@ -4263,13 +4254,7 @@ and uexp_to_info_map_core =
       /* Make sure types don't escape their scope. The elaborated body
          mentions no alias: a type is written out where it goes into an
          elaborated term (embedded_typ). */
-      let escape = ty =>
-        switch (d.bound) {
-        | Some(decl) =>
-          Typ.leave_scope(~inner=d.ctx_scope, ~outer=ctx, ty)
-          |> Typ.subst(decl.typ, decl.binder)
-        | None => ty
-        };
+      let escape = Typ.leave_scope(~inner=d.ctx_scope, ~outer=ctx);
       add(
         ~elab_term=body_elab,
         ~elab_syn_ty=escape(ty_body),
@@ -4313,6 +4298,7 @@ and uexp_to_info_map_core =
         | Rec(_)
         | Poly(_)
         | ProofOf(_)
+        | Path(_)
         | ProdProjection(_)
         | ProdExtension(_)
         | Sig(_)
@@ -4414,7 +4400,16 @@ and uexp_to_info_map_core =
       let export = (~siblings, inner, ty) =>
         ModuleHelpers.exported_type(~inner, ~outer=ctx, ~siblings, ty);
       let add_item =
-          (~ctx, ~marks=[], ~ty, ~co_ctx, ~scope_co_ctx, item: Mod.t, m) =>
+          (
+            ~ctx,
+            ~marks=[],
+            ~exported_modules=[],
+            ~ty,
+            ~co_ctx,
+            ~scope_co_ctx,
+            item: Mod.t,
+            m,
+          ) =>
         add_info(
           IdTagged.ids(item),
           InfoMod({
@@ -4426,6 +4421,7 @@ and uexp_to_info_map_core =
             ancestors: ancestors_inclusive,
             marks,
             ty,
+            exported_modules,
             co_ctx,
             scope_co_ctx,
           }),
@@ -4604,6 +4600,12 @@ and uexp_to_info_map_core =
           (Option.is_some(b.checked_at) ? reached : [])
           @ List.map(b.at_binder, ~f=fst)
           |> List.map(~f=Mod.label(item));
+        let entries =
+          List.filter_map(exported, ~f=((x, label)) =>
+            Option.map(Ctx.lookup_var(b.ctx_scope, x), ~f=entry =>
+              (label, entry)
+            )
+          );
         /* Only the items after this one see a disputed value as unknown.
            Compare the member types before the definition settled on its
            expectation. A tuple's other bindings keep their own types. */
@@ -4691,6 +4693,7 @@ and uexp_to_info_map_core =
                       VarEntry({
                         ...v,
                         typ,
+                        member_aliases: [],
                         stands_for: None,
                       }),
                     ),
@@ -4709,25 +4712,25 @@ and uexp_to_info_map_core =
         /* A path through a disputed binding has its local meaning in
            the elaboration. A reference back to the public member would
            give it the signature's meaning again. */
+        let undisputed =
+          List.filter(entries, ~f=((label, _)) =>
+            !
+              List.Assoc.mem(
+                changes,
+                Grammar.ValueRoot(label),
+                ~equal=Grammar.equal_member_root,
+              )
+          );
         let with_these =
-          List.fold(exported, ~init=siblings, ~f=(siblings, (x, label)) =>
-            if (List.Assoc.mem(
-                  changes,
-                  Grammar.ValueRoot(label),
-                  ~equal=Grammar.equal_member_root,
-                )) {
-              siblings;
-            } else {
-              Ctx.lookup_var(b.ctx_scope, x)
-              |> Option.value_map(
-                   ~default=siblings, ~f=(entry: Ctx.var_entry) =>
-                   Ctx.TyVarMap.set(
-                     siblings,
-                     ~key=entry.name,
-                     ~data=Grammar.ValueRoot(label),
-                   )
-                 );
-            }
+          List.fold(
+            undisputed,
+            ~init=siblings,
+            ~f=(siblings, (label, entry: Ctx.var_entry)) =>
+            Ctx.TyVarMap.set(
+              siblings,
+              ~key=entry.name,
+              ~data=Grammar.ValueRoot(label),
+            )
           );
         let (c, m) =
           go_rest(
@@ -4754,22 +4757,20 @@ and uexp_to_info_map_core =
             m,
           );
         let members =
-          List.filter_map(exported, ~f=((x, label)) =>
-            Ctx.lookup_var(b.ctx_scope, x)
-            |> Option.map(~f=(entry: Ctx.var_entry) =>
-                 member(
-                   ~label,
-                   entry,
-                   /* A later part of one pattern can use an earlier module
-                      of that same pattern, just as a later item can. */
-                   export(~siblings=with_these, b.ctx_scope, entry.typ),
-                 )
-               )
+          List.map(entries, ~f=((label, entry: Ctx.var_entry)) =>
+            member(
+              ~label,
+              entry,
+              /* A later part of one pattern can use an earlier module
+                 of that same pattern, just as a later item can. */
+              export(~siblings=with_these, b.ctx_scope, entry.typ),
+            )
           );
         let m =
           add_item(
             ~ctx,
             ~marks=f.marks,
+            ~exported_modules=ModuleNames.exported(b.ctx_scope, undisputed),
             /* Show the binding's type as written when it is the type
                assigned here. A signature can give a hole more information
                or supply the recovery type after a mismatch. */
@@ -6742,6 +6743,7 @@ and resolved_utyp_to_info_map_once =
     | Some({ name, _ }) => !names_type(name)
     | None =>
       switch (Typ.strip_wrappers(t).term) {
+      | Path(_) => true
       | ProdProjection(t, _) => root_names_no_type(t)
       | Unknown(_)
       | Atom(_)
@@ -6833,15 +6835,13 @@ and resolved_utyp_to_info_map_once =
     | (_, Unknown(Hole(Invalid(token)))) => err(BadToken(token))
     | (
         TypeExpected | AnyKindExpected | ProductExpected | ProjectionExpected,
-        ProdProjection(pty, l),
+        ProdProjection(pty, l) | Path(Select(pty, _, l)),
       ) =>
       let projection = () =>
         Kinding.projection(
-          ~at=ty.annotation,
           ~forms=seen.forms,
           ctx,
-          judged(m, pty),
-          l,
+          Typ.reproject(ty, judged(m, pty), l),
         );
       let circular = sites => {
         let here = List.mem(sites, Typ.rep_id(utyp), ~equal=Id.equal);
@@ -7110,6 +7110,7 @@ and resolved_utyp_to_info_map_once =
         | TypParamAp(_)
         | TypTuple(_)
         | ProofOf(_)
+        | Path(_)
         | ProdProjection(_)
         | ProdExtension(_)
         | TypeMember(_)
@@ -7207,6 +7208,7 @@ and resolved_utyp_to_info_map_once =
         switch (ty.term) {
         /* Keep the alias name or say which entry it is. */
         | Var(_) when path_is_module => ([], message)
+        | Path(_)
         | ProdProjection(_)
         | ProdExtension(_) => ([], message)
         /* Whatever else it is, what it is shown as is the type with entries. */
@@ -7537,6 +7539,9 @@ and resolved_utyp_to_info_map_once =
       ~ty=Prod(TupleEntry.close_types_as(ts, entries)) |> rewrap,
       m,
     );
+  | Path(Literal(_) | Instantiate(_) | Narrow(_)) =>
+    add(~co_ctx=CoCtx.empty, ~ty=utyp, m)
+  | Path(Select(t, _, label))
   | ProdProjection(t, label) =>
     let (t, m) = go(~expects=ProjectionExpected, t, m);
     /* What the label may name, for completion, whether it names a member of a
@@ -7648,7 +7653,7 @@ and resolved_utyp_to_info_map_once =
       );
     add(
       ~co_ctx=CoCtx.union([t.co_ctx, label_co_ctx]),
-      ~ty=ProdProjection(t.ty, label) |> rewrap,
+      ~ty=Typ.reproject(utyp, t.ty, label),
       m,
     );
   | ProdExtension(t1, t2) =>
@@ -8254,6 +8259,7 @@ and mod_to_info_map =
         ancestors,
         marks: [],
         ty: None,
+        exported_modules: [],
         co_ctx: CoCtx.empty,
         scope_co_ctx: CoCtx.empty,
       }),
@@ -8373,8 +8379,7 @@ and type_decl_to_info_map =
       |> Option.value_map(~default=[], ~f=((_, _, params)) => params);
     let ctx_def =
       List.fold_left(params, ~init=ctx, ~f=(ctx, param) =>
-        Typ.bind_tpat_abstract(~site=false, ~skip_base=true, ctx, param)
-        |> fst
+        Typ.bind_tpat_abstract(~site=true, ~skip_base=true, ctx, param) |> fst
       );
     let (def_info, m) =
       utyp_to_info_map(
@@ -8430,6 +8435,7 @@ and sig_to_info_map =
     | MultiHole([_]) when Option.is_none(s_term.annotation.lexeme) => []
     | MultiHole(_) => [IsMulti]
     | EmptyHole
+    | SigHole(_)
     | SigLet(_)
     | SigType(_, _)
     | SigModule(_) => []
@@ -8449,6 +8455,7 @@ and sig_to_info_map =
   let ancestors = [IdTagged.rep_id(s_term), ...ancestors];
   switch (s_term.term) {
   | Invalid(_) => (CoCtx.empty, Sig(s_term), add_sig_info(m))
+  | SigHole(_)
   | EmptyHole => (CoCtx.empty, Sig(s_term), add_sig_info(m))
   | MultiHole(tms) =>
     let (co_ctxs, _, m) =

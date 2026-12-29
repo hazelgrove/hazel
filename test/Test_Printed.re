@@ -253,6 +253,7 @@ module Law = {
           (continue, s) => {
             switch (s.term) {
             | EmptyHole
+            | SigHole(_)
             | MultiHole(_) => hole(s.annotation)
             | Invalid(_)
             | SigLet(_)

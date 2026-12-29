@@ -118,6 +118,7 @@ let typ_of_sig_item = (item: sig_t): option(typ_t) => {
     };
   switch (item.term) {
   | SigLet(p) => of_pat(p)
+  | SigHole(_, ty)
   | SigType(_, ty)
   | SigModule({ term: Asc(_, ty), _ }) => Some(ty)
   | SigModule({ term: Var(_) | Invalid(_) | EmptyHole | MultiHole(_), _ })
@@ -128,8 +129,7 @@ let typ_of_sig_item = (item: sig_t): option(typ_t) => {
 };
 
 /* The types [ty] is made of, those of a signature's items among them. A label
-   is no such part, and neither are the types in a proof's expression, which
-   substitution leaves alone. */
+   is no such part. A proof's annotations are inside the expression it quotes. */
 let typ_parts = (ty: typ_t): list(typ_t) =>
   switch (ty.term) {
   /* The type an ill-kinded one is held as is used where the `?` is */
@@ -148,10 +148,13 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
   | Parens(ty)
   | Projector(_, ty)
   | List(ty)
+  | Path(Select(ty, _, _))
   | ProdProjection(ty, _)
   | Rec(_, ty)
   | Poly(_, ty)
   | TypAbs(_, ty) => [ty]
+  | Path(Literal(_)) => []
+  | Path(Instantiate(t1, t2) | Narrow(t1, t2))
   | TypParamAp(t1, t2)
   | ProdExtension(t1, t2)
   | Arrow(t1, t2) => [t1, t2]
@@ -225,7 +228,9 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | List(ty)
     | Parens(ty)
     | Projector(_, ty) => go(ty)
+    | Path(Select(ty, _, label))
     | ProdProjection(ty, label) => in_label(label) || go(ty)
+    | Path(_) => ObjectTable.find_or_add(table, ty, () => in_parts(go, ty))
     | Rec(tp, ty)
     | Poly(tp, ty)
     | TypAbs(tp, ty) => in_tpat(tp) || go(ty)
@@ -251,6 +256,7 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | MultiHole(_) => true
     | Invalid(_)
     | EmptyHole => false
+    | SigHole(xs, args) => !List.is_empty(xs) || go(args)
     | SigLet(p) => in_pat(p)
     | SigType(tp, ty) => in_tpat(tp) || go(ty)
     | SigModule(mp) => in_mpat(mp)
@@ -1100,6 +1106,13 @@ and Typ: {
           )
         | ProdProjection(t, l) =>
           ProdProjection(typ_map_term(t), label_map_term(l))
+        | Path(Select(t, kind, l)) =>
+          Path(Select(typ_map_term(t), kind, label_map_term(l)))
+        | Path(Literal(a)) => Path(Literal(a))
+        | Path(Instantiate(l, r)) =>
+          Path(Instantiate(typ_map_term(l), typ_map_term(r)))
+        | Path(Narrow(l, r)) =>
+          Path(Narrow(typ_map_term(l), typ_map_term(r)))
         | ProdExtension(t1, t2) =>
           ProdExtension(typ_map_term(t1), typ_map_term(t2))
         | Rec(tp, t) => Rec(tpat_map_term(tp), typ_map_term(t))
@@ -1720,6 +1733,8 @@ and Sig: {
         | EmptyHole
         | Invalid(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
+        | SigHole(xs, args) =>
+          SigHole(List.map(~f=any_map_term, xs), typ_map_term(args))
         | SigLet(p) => SigLet(pat_map_term(p))
         | SigType(tp, t) => SigType(tpat_map_term(tp), typ_map_term(t))
         | SigModule(mp) => SigModule(mpat_map_term(mp))

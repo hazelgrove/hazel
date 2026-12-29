@@ -113,7 +113,12 @@ module Map = {
       switch (parent_ci_of(m, Info.id_of(info))) {
       | Some(
           InfoTyp({
-            ty: { term: ProdProjection(carrier, _), _ },
+            ty:
+              {
+                term:
+                  ProdProjection(carrier, _) | Path(Select(carrier, _, _)),
+                _,
+              },
             expects,
             _,
           }),
@@ -141,6 +146,7 @@ module Map = {
             | SigModule(_)
             | SigLet(_) when as_module && is_module_item(item) =>
               Sig.value_name_id([item], name)
+            | SigHole(_)
             | SigType(_)
             | SigModule(_)
             | SigLet(_)
@@ -191,7 +197,14 @@ module Map = {
   let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
     switch (info) {
     | InfoExp({ user_term: { term: Dot(_, label), _ }, _ })
-    | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }) =>
+    | InfoTyp({
+        user_term:
+          {
+            term: ProdProjection(_, label) | Path(Select(_, _, label)),
+            _,
+          },
+        _,
+      }) =>
       Option.bind(
         lookup(Label.rep_id(label), m),
         ~f=own_binding_site_of(m),
@@ -735,6 +748,7 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
         switch (ty.term) {
         | TypParamAp(_) => true
         /* An entry of one that is recursive. */
+        | Path(Select(ty, _, _))
         | ProdProjection(ty, _) => is_application(ty)
         /* Every other form is none. */
         | _ => false
@@ -868,6 +882,7 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
               TypParamAp(_) |
               TypTuple(_) |
               ProofOf(_) |
+              Path(_) |
               ProdProjection(_) |
               ProdExtension(_) |
               TypeMember(_) |
@@ -1113,6 +1128,7 @@ let rec refined_by_binder =
       TypParamAp(_) |
       TypTuple(_) |
       ProofOf(_) |
+      Path(_) |
       ProdProjection(_) |
       ProdExtension(_) |
       TypeMember(_) |
@@ -1322,8 +1338,13 @@ let prepend_pat_mark =
    Every cast and every list holds its whole type, so a type embedded many
    times, a large sum say, is one object at all of them. What goes through an
    elaboration then takes it once (TypWalk). */
-let embedded_typ = (ctx, ty) =>
-  Typ.normal_form(~forms=Typ.normal_forms_in(ctx), ctx, ty);
+let embedded_typ = (ctx, ty) => {
+  let normal = Typ.normal_form(~forms=Typ.normal_forms_in(ctx), ctx, ty);
+  /* Normalization keeps a quoted expression as written. Its external
+     type annotations must be readable after evaluation too. */
+  Typ.has_proof(normal)
+    ? Typ.leave_scope(~inner=ctx, ~outer=Ctx.empty, normal) : normal;
+};
 
 /* Whether [holds] is true of [ty], or of what a name in it stands for. */
 let holds_of_definitions =

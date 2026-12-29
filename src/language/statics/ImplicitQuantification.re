@@ -634,6 +634,9 @@ and compute_names_in = (part: Any.t): Names.t => {
   let f_typ = (continue, t: Typ.t) => {
     switch (t.term) {
     | Var(x) => add(Names.singleton((x, false)))
+    | Path(Literal(_) | Narrow(_) | Instantiate(_)) =>
+      ignore(continue(t): Typ.t)
+    | Path(Select(base, _, _))
     | ProdProjection(base, _) =>
       switch (Typ.strip_wrappers(base).term) {
       | Var(x) => add(Names.singleton((x, true)))
@@ -650,6 +653,7 @@ and compute_names_in = (part: Any.t): Names.t => {
         };
       List.fold_right(items, ~init=Names.empty, ~f=(item: Sig.t, after) =>
         switch (item.term) {
+        | SigHole(_) => after
         | SigType(tp, def) => names_from_type(tp, def, after)
         /* These bind no type name. */
         | Invalid(_)
@@ -1237,6 +1241,7 @@ let rec split_implicit_poly = (ty: Typ.t): option((TPat.t, Typ.t)) =>
   | Label(_)
   | Rec(_)
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | TypeMember(_)

@@ -1383,6 +1383,7 @@ let has_no_type_in_type = (e: Language.Exp.t): bool => {
         (continue, item) => {
           switch (item.term) {
           | MultiHole(_) => found := true
+          | SigHole(_)
           | SigLet(_)
           | SigType(_)
           | SigModule(_)

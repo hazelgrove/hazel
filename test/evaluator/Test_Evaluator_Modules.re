@@ -558,6 +558,14 @@ let test_sealed_value_reads_back_without_capture =
           check(int, what, 0, printed_value_errors(program)),
       [
         (
+          "a module beside a type with the same name",
+          {|fun (q:{ type M = Int; module M:{ type T = Bool }; let y:M.T }) -> q.y|},
+        ),
+        (
+          "the path goes through the module even in an inner signature",
+          {|fun (q:{ type M = Int; module M:{ type T = Bool }; module N:{let y:M.T} }) -> q.N.y|},
+        ),
+        (
           "two dropped items of the member's name",
           {|({ type B = String; type B = Int; let f = fun (y : B) -> y; type B = Bool } : { type B = Bool; let f : Int -> Int })|},
         ),
@@ -684,7 +692,7 @@ let test_manifest_holes =
         },
       );
       List.iter(
-        ["let ?:a", "type ? = a", "module ?:{ let x:a }"],
+        ["?", "let ?:a", "type ? = a", "module ?:{ let x:a }"],
         ~f=item => {
           let sig_ = ty =>
             "{ "
@@ -700,6 +708,37 @@ let test_manifest_holes =
               ++ sig_("Bool")
               ++ "; let x:Int }).x",
             bind ++ project("S(Int)", "S(Bool)"),
+          );
+        },
+      );
+      /* A filling sees the arguments in scope at the hole itself.
+         Neither a later application nor a hidden parameter adds one. */
+      List.iter(
+        [
+          "type A={?} in type S(a)=A in ",
+          "type S(a)={type a=Bool; ?} in ",
+          "type S(a)={let ?:Int} in ",
+          "type F(a)={?} in type S(b)=F(Int) in ",
+        ],
+        ~f=scope =>
+        check_results(~expected="1", scope ++ project("S(Int)", "S(Bool)"))
+      );
+      let waits = "({ type T = { ? }; let x = 1 }:{ type T = { ? }; let x:Int }).x";
+      List.iter(
+        [
+          "type S=abs a -> {?} in ",
+          "type F(a)={?} in type S(b)=F([b]) in ",
+          "type F(a,b)={?} in type S(c)=F(Int,c) in ",
+          "module M={type F(a)={?}} in type S(b)=M.F(b) in ",
+        ],
+        ~f=scope => {
+          check_results(
+            ~expected=waits,
+            scope ++ project("S(Int)", "S(Bool)"),
+          );
+          check_results(
+            ~expected="1",
+            scope ++ "type I=Int in " ++ project("S(Int)", "S(I)"),
           );
         },
       );
@@ -804,6 +843,18 @@ let test_casts_through_unknown =
           {|(({type F(a) = (x=a); let y = (true, 1)} : ?) : {type F(a) = (x=a); let y : (F(Int).x, Int)}).y|},
         ),
         /* A proof in a cast closes over the same values as its module. */
+        (
+          "1",
+          {|module A={let x=1} in module B=A in let m:{type P=proof_of B.x==1 end;let y:Int}={type P=proof_of A.x==1 end;let y=1} in m.y|},
+        ),
+        (
+          "2",
+          {|module A={module I={let x=true}} in let b=A.I in let m:{type P=proof_of A.I.x end;let y:Int}={type P=proof_of b.x end;let y=2} in m.y|},
+        ),
+        (
+          "3",
+          {|module A={let x=true} in module P={module I=A} in (({type T=proof_of P.I.x end;let y=3}:?):{type T=proof_of A.x end;let y:Int}).y|},
+        ),
         (
           "1",
           {|let x = true in ({ type T = proof_of x end; let a = 1 } : { type T = proof_of x end; let a : Int }).a|},
@@ -1432,6 +1483,18 @@ let test_names_in_items_that_do_not_run =
     () =>
     List.iter(
       [
+        (
+          "{ type P = proof_of(1:Int) == 1 end; let y = 1 }",
+          {|module A={type T=Int} in {type P=proof_of (1:A.T)==1 end;let y=1}|},
+        ),
+        (
+          "{ type P = proof_of(true:Bool) end }",
+          {|type U=Bool in {type P=proof_of (true:U) end}|},
+        ),
+        (
+          "{ type P = proof_of(1:Int) == 1 end }",
+          {|module A={module I={type T=Int}} in module B=A in {type P=proof_of (1:B.I.T)==1 end}|},
+        ),
         (
           "{ type T = proof_of y == 1 end; let y = 2; let (a, b) = ?; let c = 2 }",
           {|{ type T = proof_of y == 1 end; let y = 2; let (a, b) = ?; let c = y }|},

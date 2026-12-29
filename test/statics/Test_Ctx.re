@@ -53,7 +53,10 @@ let tests = (
               term:
                 Asc(
                   _,
-                  { term: ProdProjection({ term: Var(x), _ }, _), _ },
+                  {
+                    term: Path(Select({ term: Var(x), _ }, TypeStep, _)),
+                    _,
+                  },
                 ),
               _,
             }) => x

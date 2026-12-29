@@ -193,6 +193,15 @@ let same_names = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2: Typ.t): bool =>
   | (Disagree(_), Names(_)) => false
   };
 
+let same_quoted = (a: IdTagged.IdTag.quoted, b: IdTagged.IdTag.quoted) =>
+  switch (a, b) {
+  | (FreeName(x), FreeName(y)) => TyVar.equal(x, y)
+  | (ModulePath(p), ModulePath(q)) =>
+    Grammar.equal_typ_t((_, _) => true, p, q)
+  | (FreeName(_), ModulePath(_))
+  | (ModulePath(_), FreeName(_)) => false
+  };
+
 let has_leading_plus = (t: Typ.t): bool =>
   switch (t.term) {
   | Sum(variants) =>
@@ -204,6 +213,7 @@ let has_leading_plus = (t: Typ.t): bool =>
 /* With `memory`, each two expressions or types are compared once. */
 let equality_with =
     (
+      ~same_type: option((Typ.t, Typ.t) => bool)=?,
       memory: option(memory),
       {
         type_alpha,
@@ -316,6 +326,23 @@ let equality_with =
     | (_, Asc(x, _)) when ignore_ascriptions => exp'(e1, x)
     | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
     | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
+
+    /* A free module can have a second name, even a longer path.
+       Compare the checked paths literally. Comparing them as types
+       could identify different modules of the same signature. */
+    | _
+        when
+          !
+            Option.equal(
+              same_quoted,
+              e1.annotation.quoted,
+              e2.annotation.quoted,
+            ) =>
+      false
+    | _
+        when
+          Option.is_some(same_type) && Option.is_some(e1.annotation.quoted) =>
+      true
 
     // Expression Wildcards:
     | (Constructor("$v", _), _) when Option.is_some(use_expr_wildcards) =>
@@ -840,7 +867,7 @@ let equality_with =
       )
       : option(Alphas.t(string)) => {
     let pat' = pat_with(~exp_alpha, ~equal_to, alphas_exp, alphas_typ);
-    let typ' = typ_among(equal_to, alphas_exp, alphas_typ);
+    let typ' = annotation(equal_to, alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
     | _ when differs(p1, p2) => None
@@ -948,7 +975,10 @@ let equality_with =
     };
   }
   and typ = (alphas_exp, alphas_typ, t1, t2): bool =>
-    typ_among(TypWalk.visits(), alphas_exp, alphas_typ, t1, t2)
+    annotation(TypWalk.visits(), alphas_exp, alphas_typ, t1, t2)
+  and annotation = (equal_to, alphas_exp, alphas_typ, t1, t2) =>
+    typ_among(equal_to, alphas_exp, alphas_typ, t1, t2)
+    || Option.exists(same_type, ~f=same => same(t1, t2))
   /* [equal_to]: what each object was found to be equal to, by TypWalk.visits. */
   and typ_among =
       (
@@ -1070,10 +1100,7 @@ let equality_with =
       | NotEquiv => false
       }
     | (Var(_), _) => false
-    | (TypeMember(m1), TypeMember(m2)) =>
-      Int.equal(m1.up, m2.up)
-      && Grammar.equal_member_root(m1.root, m2.root)
-      && List.equal(String.equal, m1.path, m2.path)
+    | (TypeMember(m1), TypeMember(m2)) => Grammar.equal_member_ref(m1, m2)
     | (TypeMember(_), _) => false
 
     // Holes: equal if provenance is ignored
@@ -1139,6 +1166,15 @@ let equality_with =
     | (ProdProjection(t1, l1), ProdProjection(t2, l2)) =>
       typ'(t1, t2) && label(alphas_exp, alphas_typ, l1, l2)
     | (ProdProjection(_), _) => false
+    | (Path(Select(p, k, l)), Path(Select(q, j, m))) =>
+      Grammar.equal_selection(k, j)
+      && typ'(p, q)
+      && label(alphas_exp, alphas_typ, l, m)
+    | (Path(Literal(a)), Path(Literal(b))) => Atom.equal(a, b)
+    | (Path(Instantiate(p, a)), Path(Instantiate(q, b)))
+    | (Path(Narrow(p, a)), Path(Narrow(q, b))) =>
+      typ'(p, q) && typ'(a, b)
+    | (Path(_), _) => false
     | (ProdExtension(t1, t2), ProdExtension(t1', t2')) =>
       typ'(t1, t1') && typ'(t2, t2')
     | (ProdExtension(_), _) => false
@@ -1210,6 +1246,12 @@ let equality_with =
     | (MultiHole(xs1), MultiHole(xs2)) =>
       binds_nothing(List.equal(any', xs1, xs2))
     | (MultiHole(_), _) => None
+    | (SigHole(xs, a), SigHole(ys, b)) =>
+      binds_nothing(
+        List.equal(any', xs, ys)
+        && annotation(equal_to, alphas_exp, alphas_typ, a, b),
+      )
+    | (SigHole(_), _) => None
     | (SigLet(p1), SigLet(p2)) =>
       pat_with(~exp_alpha=false, ~equal_to, alphas_exp, alphas_typ, p1, p2)
       |> Option.is_some
@@ -1262,7 +1304,8 @@ let equality_with =
     | (Var(_), _) => None
     | (Asc(mp1, t1), Asc(mp2, t2)) =>
       switch (mpat(~exp_alpha, ~equal_to, alphas_exp, alphas_typ, mp1, mp2)) {
-      | Some(alphas) when typ_among(equal_to, alphas_exp, alphas_typ, t1, t2) =>
+      | Some(alphas)
+          when annotation(equal_to, alphas_exp, alphas_typ, t1, t2) =>
         Some(alphas)
       | _ => None
       }
@@ -1586,6 +1629,9 @@ let semantic_settings = {
 
 let semantic = equality(semantic_settings);
 
+let same_proposition = (~same_type, e1, e2) =>
+  equality_with(~same_type, None, semantic_settings).exp(e1, e2);
+
 let ignoring_ascriptions =
   equality({
     ...semantic_settings,
@@ -1598,6 +1644,7 @@ let is_of_types = (ty: Typ.t): bool =>
   switch (ty.term) {
   | Unknown(Hole(MultiHole(_)))
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | Rec(_)
   | Poly(_)

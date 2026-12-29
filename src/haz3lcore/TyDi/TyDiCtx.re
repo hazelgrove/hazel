@@ -228,6 +228,7 @@ let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
   | TypParamAp(_)
   | TypTuple(_)
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | TypeMember(_) => []
@@ -466,6 +467,7 @@ let suggest_lookahead_variable =
     | Rec(_)
     | Poly(_)
     | ProofOf(_)
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_)
@@ -503,6 +505,7 @@ let suggest_lookahead_variable =
     | Rec(_)
     | Poly(_)
     | ProofOf(_)
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sig(_)

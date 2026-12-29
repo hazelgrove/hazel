@@ -77,7 +77,6 @@ let signature_of_type = (n: int, leaf: Typ.t): Typ.t =>
           TypeMember({
             up: 0,
             root: TypeRoot("T"),
-            path: [],
           }),
         );
       let both = t(Prod([Unlabeled(own), Unlabeled(ty)]));
@@ -522,6 +521,7 @@ let hidden_paths = (n: int): (Ctx.t, Typ.t) => {
           id: Id.invalid,
           typ: module_of(ty()),
           custom_statics: None,
+          member_aliases: [],
           stands_for: List.nth(stands_for, i) |> Option.map(~f=path),
         }),
       )
@@ -533,7 +533,15 @@ let hidden_paths = (n: int): (Ctx.t, Typ.t) => {
     |> bind_all(int_ty, ~stands_for=hidden, names("M"))
     |> bind_all(() => t(Atom(Bool)), names("B"));
   let member = name =>
-    t(ProdProjection(path(name), IdTagged.FreshGrammar.Label.label("T")));
+    t(
+      Path(
+        Select(
+          path(name),
+          TypeStep,
+          IdTagged.FreshGrammar.Label.label("T"),
+        ),
+      ),
+    );
   (
     ctx,
     t(Prod(List.map(hidden, ~f=name => Grammar.Unlabeled(member(name))))),
@@ -646,7 +654,6 @@ let resolved =
             TypeMember({
               up: 0,
               root: TypeRoot("T"),
-              path: [],
             }),
           );
         let items = [
@@ -691,14 +698,18 @@ let resolved =
               id: Id.invalid,
               typ: m_sig,
               custom_statics: None,
+              member_aliases: [],
               stands_for: None,
             }),
           );
         let leaf =
           t(
-            ProdProjection(
-              t(Var(m)),
-              IdTagged.FreshGrammar.Label.label("T"),
+            Path(
+              Select(
+                t(Var(m)),
+                TypeStep,
+                IdTagged.FreshGrammar.Label.label("T"),
+              ),
             ),
           );
         ignore(Typ.leave_scope(~inner, ~outer=Ctx.empty, doubled(n, leaf)));
@@ -1301,6 +1312,7 @@ let shown_together = {
           ctx,
           VarEntry({
             name: TyVar.of_written("x" ++ Int.to_string(i)),
+            member_aliases: [],
             stands_for: None,
             id: Id.mk(),
             typ,

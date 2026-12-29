@@ -77,19 +77,34 @@ let definitions_in =
       | Some(s) =>
         ObjectTable.set(seen, s, ());
         let head = Typ.recursive_head(Typ.weak_head_normalize(ctx, typ));
-        switch (head) {
-        | Some(h) when List.exists(parents, ~f=Typ.fast_equal(h)) => []
-        | _ =>
-          let parents = Option.to_list(head) @ parents;
-          Typ.sig_members(s)
-          |> List.concat_map(~f=(member: Sig.member) => {
-               let at = label => Typ.project(path, [label]);
-               switch (member) {
-               | TypeManifest(label, def) => [(at(label), def)]
-               | Val(label, typ) => go(~parents, at(label), typ)
-               };
-             });
-        };
+        /* The very same signature was excluded above. The same recursive
+           head at new arguments can have new definitions. Read those
+           members once before stopping descent through its children. */
+        let repeated =
+          Option.exists(head, ~f=h =>
+            List.exists(parents, ~f=Typ.fast_equal(h))
+          );
+        let parents = Option.to_list(head) @ parents;
+        /* Prefer the owner's own name to a longer route to it. */
+        let (own, children) =
+          List.partition_map(
+            Typ.sig_members(~self=path, s),
+            ~f=
+              fun
+              | TypeManifest(label, def) =>
+                First((Typ.project(path, [label]), def))
+              | Val(label, typ) => Second((label, typ)),
+          );
+        repeated
+          ? own
+          : own
+            @ List.concat_map(children, ~f=((label, typ)) =>
+                go(
+                  ~parents,
+                  Typ.project(~last=ModuleStep, path, [label]),
+                  typ,
+                )
+              );
       };
     go(~parents=[], path, typ);
   };
@@ -121,78 +136,138 @@ let definitions_in =
      );
 };
 
-/* The labels that lead from the module [from] to [path], if it goes through
-   it. */
-let rec labels_after = (~from: Typ.t, path: Typ.t): option(list(string)) =>
-  Typ.equal(from, path)
-    ? Some([])
-    : (
-      switch (Typ.term_of(path)) {
-      | ProdProjection(left, { term: Label(label), _ }) =>
-        labels_after(~from, left)
-        |> Option.map(~f=labels => labels @ [label])
-      /* A path's root. */
-      | _ => None
-      }
+/* One step along an alias, including one at a prefix. Equivalence of
+   definitions does not introduce an edge. Only arguments to the same
+   written function are compared by type. */
+let other_names = (definitions, ctx: Ctx.t, called: IdTagged.IdTag.called) => {
+  let path = applied(called);
+  let via = (from, to_) => {
+    let (head, args) = Typ.head_and_args(from);
+    let matches = name =>
+      Typ.fast_equal(from, name)
+      || !List.is_empty(args)
+      && {
+        let (fn, given) = Typ.head_and_args(name);
+        Typ.fast_equal(head, fn) && List.equal(same_type(ctx), args, given);
+      };
+    Typ.rebase(~find=name => Option.some_if(matches(name), to_), path)
+    |> Option.bind(~f=written_name);
+  };
+  let canonical = Typ.canonical_path(ctx, called.name);
+  let first =
+    phys_equal(canonical, called.name)
+      ? []
+      : [
+        {
+          ...called,
+          name: canonical,
+        },
+      ];
+  let modules =
+    List.concat_map(
+      Ctx.type_scope(ctx),
+      ~f=
+        fun
+        | Ctx.VarEntry({ name, stands_for, member_aliases, _ }) =>
+          Option.bind(stands_for, ~f=from => via(from, Typ.temp(Var(name))))
+          |> Option.to_list
+          |> List.append(
+               List.filter_map(member_aliases, ~f=((alias, from)) =>
+                 via(from, alias)
+               ),
+             )
+        | TVarEntry(_)
+        | ConstructorEntry(_)
+        | LivelitEntry(_) => [],
     );
-
-/* [path] through each other name of the module it starts at, or of one it goes
-   through: `N.T` for `M.T` where `module N = M`. */
-let through_other_names = (ctx: Ctx.t, path: Typ.t): list(Typ.t) =>
-  switch (Typ.term_of(path)) {
-  | ProdProjection(_) =>
-    let canonical = Typ.canonical_path(ctx, path);
-    let others =
-      List.filter_map(
-        ctx.entries,
-        ~f=
-          fun
-          | Ctx.VarEntry({ name, stands_for: Some(module_), _ }) =>
-            labels_after(~from=module_, canonical)
-            |> Option.map(~f=Typ.project(Var(name) |> Typ.temp))
-          | VarEntry({ stands_for: None, _ })
-          | TVarEntry(_)
-          | ConstructorEntry(_)
-          | LivelitEntry(_) => None,
-      );
-    [canonical, ...others];
-  /* The name of an alias. */
-  | _ => []
-  };
-
-/* The names that stand for [called], which itself cannot be read here, whether
-   they can be read or not: the same through another name of the module, and by
-   their definitions, that name, or that name at those arguments. That two types
-   are equal does not make the name of one the name of the other. */
-let other_names =
-    (
-      definitions: Lazy.t(list((Typ.t, IdTagged.IdTag.called))),
-      ctx: Ctx.t,
-      { name, args }: IdTagged.IdTag.called,
+  let definitions = Lazy.force(definitions);
+  first
+  @ modules
+  @ List.filter_map(definitions, ~f=((alias, def)) =>
+      via(applied(def), alias)
     )
-    : list(IdTagged.IdTag.called) => {
-  let called = (name, args): IdTagged.IdTag.called => {
-    name,
-    args,
-  };
-  let canonical = Typ.canonical_path(ctx, name);
-  List.map(through_other_names(ctx, name), ~f=name => called(name, args))
-  @ List.filter_map(
-      Lazy.force(definitions), ~f=((other, { name: name', args: args' })) =>
-      if (Typ.fast_equal(canonical, name')) {
-        switch (args') {
-        | [] => Some(called(other, args))
-        | [_, ..._] =>
-          Option.some_if(
-            List.equal(same_type(ctx), args, args'),
-            called(other, []),
-          )
-        };
-      } else {
-        None;
-      }
+  @ List.filter_map(definitions, ~f=((alias, def)) =>
+      via(alias, applied(def))
     );
 };
+
+/* Try names in order of distance, including an unreadable intermediate
+   name only as a way to reach the next. Each spelling is tried once. */
+let choose_name = (~fuel, ~by_name, ~written_out, ~more, names) => {
+  let seen = ref([]);
+  let fresh = called => {
+    let name = applied(called);
+    if (List.exists(seen^, ~f=Typ.fast_equal(name))) {
+      false;
+    } else {
+      seen := [name, ...seen^];
+      true;
+    };
+  };
+  let rec choose = (remaining, names) =>
+    switch (by_name(names)) {
+    | Some(ty) => ty
+    | None when remaining <= 0 || List.is_empty(names) => written_out()
+    | None =>
+      let next = List.concat_map(names, ~f=more) |> List.filter(~f=fresh);
+      choose(remaining - 1, next);
+    };
+  choose(fuel, List.filter(names, ~f=fresh));
+};
+
+/* A free module in a proposition may need another name in the
+   display scope. Its second names are exactly the module edges
+   above. A type alias can never name a value. */
+let show_quoted = (~fuel, ctx, e: TermBase.Exp.t) =>
+  switch (e.annotation.quoted) {
+  | None
+  | Some(FreeName(_)) => e
+  | Some(ModulePath(path)) =>
+    let reads_as = exp =>
+      Typ.value_path(
+        ~root=
+          e =>
+            Option.map(Typ.value_binding(ctx, e), ~f=v =>
+              Typ.temp(Var(v.name))
+            ),
+        ~select=(_, p) => Typ.is_sig(Typ.projection_head(ctx, p)),
+        exp,
+      )
+      |> Option.exists(~f=p => Typ.equal(Typ.canonical_path(ctx, p), path));
+    let rec as_exp = ty =>
+      switch (Typ.term_of(ty)) {
+      | Var(x) => Some(TempGrammar.Exp.var(TyVar.written(x)))
+      | Path(Select(prefix, ModuleStep, label)) =>
+        Option.map(as_exp(prefix), ~f=p => TempGrammar.Exp.dot(p, label))
+      | _ => None
+      };
+    reads_as(e)
+      ? e
+      : choose_name(
+          ~fuel,
+          ~more=other_names(lazy([]), ctx),
+          ~by_name=
+            names =>
+              List.find_map(names, ~f=called =>
+                Option.bind(as_exp(applied(called)), ~f=exp =>
+                  Option.some_if(
+                    reads_as(exp),
+                    {
+                      ...exp,
+                      annotation: e.annotation,
+                    },
+                  )
+                )
+              ),
+          ~written_out=() => e,
+          [
+            {
+              IdTagged.IdTag.name: path,
+              args: [],
+            },
+          ],
+        );
+  };
 
 /* [arg] without the variables that cannot be read here and stand for no type,
    unless the type it is an argument of has them as well. */
@@ -290,11 +365,9 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     );
   let (term, rewrap) = Typ.unwrap(ty);
   /* By one of [names], if one can be read here and is this type. */
-  let by_name =
-      (~is_usable=can_read(ctx), names: list(IdTagged.IdTag.called))
-      : option(Typ.t) =>
+  let by_name = (names: list(IdTagged.IdTag.called)): option(Typ.t) =>
     List.find_map(names, ~f=({ name, args } as called) =>
-      if (is_usable(name)) {
+      if (can_read(ctx, name)) {
         let by = {
           ...called,
           args:
@@ -353,41 +426,17 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
              )
              |> Typ.apply_written_abs
        );
-  /* The names that a name is defined as, one by the other: `T` and `U` of `M.V`
-     where `type T = U; type V = T`. */
-  let rec names_behind = (~fuel, called): list(IdTagged.IdTag.called) =>
-    switch (Option.bind(defined_as(called), ~f=written_name)) {
-    | Some(next) when fuel > 0 => [
-        next,
-        ...names_behind(~fuel=fuel - 1, next),
-      ]
-    | Some(_)
-    | None => []
-    };
-  let is_recursive = name =>
-    Option.bind(definition_of(name), ~f=Typ.recursive_head) |> Option.is_some;
-  let otherwise = (~itself, ~written_out: unit => Typ.t): Typ.t => {
-    let names = itself @ Typ.names_of(ty);
-    switch (by_name(names)) {
-    | Some(ty) => ty
-    | None =>
-      switch (
-        by_name(List.concat_map(names, ~f=other_names(definitions, ctx)))
-      ) {
-      | Some(ty) => ty
-      | None =>
-        let behind = List.concat_map(names, ~f=names_behind(~fuel));
-        switch (by_name(behind)) {
-        | Some(ty) => ty
-        | None =>
-          /* Its definition has the type in it again, so a recursive type keeps
-             a name that is hidden here, which is shown with a tag. */
-          by_name(~is_usable=is_recursive, names @ behind)
-          |> Option.value_or_thunk(~default=written_out)
-        };
-      }
-    };
-  };
+  let otherwise = (~itself, ~written_out) =>
+    choose_name(
+      ~fuel,
+      ~by_name,
+      ~written_out,
+      ~more=
+        name =>
+          other_names(definitions, ctx, name)
+          @ Option.to_list(Option.bind(defined_as(name), ~f=written_name)),
+      itself @ Typ.names_of(ty),
+    );
   let structure = (): Typ.t =>
     switch (term) {
     | Var(_)
@@ -403,6 +452,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
         called(~fuel, ~definitions, new_scope(ctx), ty);
       ProofOf(
         Typ.map_types_in_exp(
+          ~value=show_quoted(~fuel),
           {
             f_typ: called_in,
             f_binder: (ctx, tp) =>
@@ -429,6 +479,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
     | List(ty) => List(go(ty)) |> rewrap
     | ProdProjection(ty, label) => ProdProjection(go(ty), label) |> rewrap
+    | Path(_) => TypWalk.map_parts(go, ty)
     | ProdExtension(t1, t2) => ProdExtension(go(t1), go(t2)) |> rewrap
     | Arrow(t1, t2) => Arrow(go(t1), go(t2)) |> rewrap
     | TypParamAp(fn, arg) =>
@@ -491,6 +542,7 @@ and closed_items =
     | SigModule(_) =>
       Sig.declared_value(item)
       |> Option.map(~f=((x, id)) => declared(ValueRoot(x), x, id))
+    | SigHole(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => None
@@ -576,6 +628,7 @@ and written_items = (~fuel, ~definitions, scope, items: list(Sig.t)) =>
         (ctx, Sig.map_typ(shown(inside), item));
       | SigLet(_)
       | SigModule(_)
+      | SigHole(_)
       | Invalid(_)
       | EmptyHole
       | MultiHole(_) => (

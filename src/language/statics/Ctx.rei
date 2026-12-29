@@ -17,6 +17,9 @@ type kind =
      (ImplicitQuantification.call_otherwise). */
   | Called(string);
 
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type module_aliases = list((TermBase.typ_t, TermBase.typ_t));
+
 type var_entry = {
   /* A value is named by its binding site (see Typ.bind_var), as a type
      variable is: a type's path root names its binder exactly (`m` in
@@ -31,6 +34,9 @@ type var_entry = {
      and for a value that is no module. Written by the module's first name
      (Typ.canonical_path), which is bound where this one is. */
   stands_for: option(TermBase.typ_t),
+  /* P.I -> A after module P = { module I = A }. Both sides are
+     checked module paths. An alias of P shares these through P. */
+  member_aliases: module_aliases,
 };
 
 type tvar_entry = {
@@ -63,6 +69,7 @@ type entry =
 module TyVarMap: {
   type t('a);
   let empty: t('a);
+  let update: (t('a), TyVar.t, ~f: option('a) => 'a) => t('a);
   let set: (t('a), ~key: TyVar.t, ~data: 'a) => t('a);
   let find: (t('a), TyVar.t) => option('a);
   let mem: (t('a), TyVar.t) => bool;
@@ -102,7 +109,8 @@ let add_ctrs_with_params:
 let set_use_mode: (t, option(Operators.mode)) => t;
 /* ctx where each of these names, the newest bound, is known to stand for that
    module. */
-let note_modules: (list((TyVar.t, TermBase.typ_t)), t) => t;
+let note_modules:
+  (TyVarMap.t((option(TermBase.typ_t), module_aliases)), t) => t;
 
 /* Whether a value of type [ty] may be a module, as far as the form of [ty]
    tells: a name may stand for the type of one. */

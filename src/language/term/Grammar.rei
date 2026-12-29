@@ -9,14 +9,9 @@ type deferral_position_t =
   /* Only in elaborations: it takes this one of the arguments left */
   | InApNth(int)
   | OutsideAp;
-/* A reference from an item of a closed signature to a member of a signature
-   around it, by where the member is: the one [root] names in the signature [up]
-   signatures out, 0 being the item's own, or, by [path], a type in that. For
-   the item of `y` in
-   `{ type T = Int; module I : { type U = Bool }; let y : (T, I.U) }` they are
-   `this.T` and `this.I.U`. A member is known by its label and by being a value
-   or a type, as those have names of their own, so it means the same in every
-   copy of the signature, and no name can capture it. */
+/* A closed signature binds only the root of a path. `up` counts enclosing
+   signatures, zero for the one containing the item. The surrounding
+   selections retain their own labels, kinds and source locations. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type member_root =
   | ValueRoot(string)
@@ -26,8 +21,15 @@ type member_root =
 type member_ref = {
   up: int,
   root: member_root,
-  path: list(string),
 };
+
+/* Along a module path the left side of each dot is a module.
+   A continuing dot selects a submodule, the last one a type.
+   A projection from a type (including a signature) is ProdProjection. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type selection =
+  | ModuleStep
+  | TypeStep;
 
 type any_t('a) =
   | Exp(exp_t('a))
@@ -154,6 +156,14 @@ and typ_term('a) =
   /* Inside a closed signature, a type that an item before this one declares.
      Only closing makes it; it is not written, and prints as its path. */
   | TypeMember(member_ref)
+  | Path(path_step('a))
+and path_step('a) =
+  | Select(typ_t('a), selection, label_t('a))
+  /* The other operands of applicative paths. Application itself is
+     TypParamAp, shared with type functions. */
+  | Literal(Atom.t)
+  | Instantiate(typ_t('a), typ_t('a))
+  | Narrow(typ_t('a), typ_t('a))
 and typ_t('a) = Annotated.t(typ_term('a), 'a)
 /* A signature type as written, its items scoping sequentially (a later item
    may mention an earlier type member), or closed (TypeDecl.close). */
@@ -195,6 +205,9 @@ and sig_term('a) =
   | Invalid(string)
   | EmptyHole
   | MultiHole(list(any_t('a)))
+  /* A whole item hole in a closed signature, and the type
+     arguments that a filling could mention. */
+  | SigHole(list(any_t('a)), typ_t('a))
   | SigLet(pat_t('a))
   | SigType(tpat_t('a), typ_t('a))
   /* `module M : S` declares a sub-module member (the MPat carries the
@@ -769,12 +782,7 @@ module Factory:
         ) =>
         tuple_entry(DefaultAnnotation.t, typ_t(DefaultAnnotation.t));
       let type_member:
-        (
-          ~ann: DefaultAnnotation.t=?,
-          ~up: int=?,
-          ~path: list(string)=?,
-          member_root
-        ) =>
+        (~ann: DefaultAnnotation.t=?, ~up: int=?, member_root) =>
         typ_t(DefaultAnnotation.t);
       let sig_:
         (~ann: DefaultAnnotation.t=?, list(sig_t(DefaultAnnotation.t))) =>
@@ -1148,9 +1156,7 @@ module UnitGrammar: {
     let labeled':
       (~ann: unit=?, label_t(unit), typ_t(unit)) =>
       tuple_entry(unit, typ_t(unit));
-    let type_member:
-      (~ann: unit=?, ~up: int=?, ~path: list(string)=?, member_root) =>
-      typ_t(unit);
+    let type_member: (~ann: unit=?, ~up: int=?, member_root) => typ_t(unit);
     let sig_: (~ann: unit=?, list(sig_t(unit))) => typ_t(unit);
     let prod_projection:
       (~ann: unit=?, typ_t(unit), label_t(unit)) => typ_t(unit);

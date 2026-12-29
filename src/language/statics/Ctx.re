@@ -19,6 +19,9 @@ type kind =
   | Called(string);
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type module_aliases = list((TermBase.typ_t, TermBase.typ_t));
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type var_entry = {
   /* A value is named by its binding site (see Typ.bind_var), as a type
      variable is: a type's path root names its binder exactly (`m` in
@@ -33,6 +36,9 @@ type var_entry = {
      and for a value that is no module. Written by the module's first name
      (Typ.canonical_path), which is bound where this one is. */
   stands_for: option(TermBase.typ_t),
+  /* P.I -> A after module P = { module I = A }. Both sides are
+     checked module paths. An alias of P shares these through P. */
+  member_aliases: module_aliases,
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -144,6 +150,7 @@ let rec may_be_module = (ty: TermBase.typ_t): bool =>
   | Var(_)
   | Sig(_)
   | TypParamAp(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | TypeMember(_) => true
@@ -546,6 +553,7 @@ let rec result_head_name_of = (ty: TermBase.Typ.t): option(TyVar.t) =>
   | TypTuple(_)
   | Label(_)
   | Deferral
+  | Path(_)
   | ProdProjection(_, _)
   | ProdExtension(_, _)
   | ProofOf(_)
@@ -711,6 +719,7 @@ let add_ctrs_with_params =
           id: List.hd_exn(ann.ids),
           typ: schema(typ),
           custom_statics: None,
+          member_aliases: [],
           stands_for: None,
         }),
       )
@@ -719,35 +728,24 @@ let add_ctrs_with_params =
   );
 };
 
-let note_modules = (notes: list((TyVar.t, TermBase.typ_t)), ctx: t): t => {
+let note_modules = (notes, ctx: t): t => {
   let rec go = (notes, entries) =>
-    switch (notes, entries) {
-    | ([], _)
-    | (_, []) => entries
-    | ([_, ..._], [VarEntry(entry), ...rest]) =>
-      switch (List.Assoc.find(notes, entry.name, ~equal=TyVar.equal)) {
-      | Some(module_) => [
+    switch (entries) {
+    | [] => []
+    | _ when TyVarMap.is_empty(notes) => entries
+    | [VarEntry(entry), ...rest] =>
+      switch (TyVarMap.find(notes, entry.name)) {
+      | Some((stands_for, member_aliases)) => [
           VarEntry({
             ...entry,
-            stands_for: Some(module_),
+            stands_for,
+            member_aliases,
           }),
-          ...go(
-               List.Assoc.remove(notes, entry.name, ~equal=TyVar.equal),
-               rest,
-             ),
+          ...go(TyVarMap.remove(notes, entry.name), rest),
         ]
       | None => [VarEntry(entry), ...go(notes, rest)]
       }
-    | (
-        [_, ..._],
-        [
-          (ConstructorEntry(_) | TVarEntry(_) | LivelitEntry(_)) as entry,
-          ...rest,
-        ],
-      ) => [
-        entry,
-        ...go(notes, rest),
-      ]
+    | [entry, ...rest] => [entry, ...go(notes, rest)]
     };
   {
     ...ctx,
