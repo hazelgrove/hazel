@@ -26,10 +26,8 @@ let step_kinds = (s: string): list(Transition.step_kind) => {
   kinds^;
 };
 
-let popup_matches_label = kind => {
-  let Transition.{ label, popup } = Transition.stepper_justification(kind);
+let popup_matches_label = (Transition.{ label, popup }) =>
   Bool.equal(String.is_suffix(label, ~suffix="..."), !List.is_empty(popup));
-};
 
 /* Stepping `s` takes a step of exactly this kind, which the stepper shows
    like this. */
@@ -39,7 +37,9 @@ let check_step = (s: string, ~kind, ~justification, ~hover_vars) => {
     list(step_kind),
     "steps with a missing or unexpected popup",
     [],
-    List.filter(kinds, ~f=kind => !popup_matches_label(kind)),
+    List.filter(kinds, ~f=kind =>
+      !popup_matches_label(Transition.stepper_justification(kind))
+    ),
   );
   if (!List.mem(kinds, kind, ~equal=Poly.equal)) {
     check(list(step_kind), "no such step", [kind], kinds);
@@ -97,25 +97,46 @@ let names_shown_once =
 
 /* A user can choose between substituting the whole right-hand side and
    stepping inside it. Only an abbreviated label should offer a popup. */
-let offered_labels = rhs => {
-  open IdTagged.FreshGrammar;
-  let name = "value_before_rounding";
-  let program = Exp.let_(Pat.var(name), rhs, Exp.var(name));
-  Test_Stepper.offered_steps(~env=Builtins.env_init, elaborate(program))
-  |> List.for_all(~f=step =>
-       popup_matches_label(EvaluatorStep.get_step_kind(step))
-     );
+let offered_labels = {
+  let compared = QuickAndSlow.aim("programs offering a step");
+  let plain = QuickAndSlow.aim(~minimum=1, "labels without a popup");
+  let abbreviated = QuickAndSlow.aim(~minimum=1, "labels with a popup");
+  QuickAndSlow.law(
+    ~quick=120,
+    ~count=1000,
+    ~aims=[compared, plain, abbreviated],
+    "A step offers a popup exactly when its label elides names",
+    QCheck_Util.arb_exp(~minimal_idents=true, 5),
+    rhs => {
+      open IdTagged.FreshGrammar;
+      let name = "value_before_rounding";
+      let program = Exp.let_(Pat.var(name), rhs, Exp.var(name));
+      let steps =
+        Test_Stepper.offered_steps(
+          ~env=Builtins.env_init,
+          elaborate(program),
+        );
+      if (!List.is_empty(steps)) {
+        QuickAndSlow.reach(compared);
+      };
+      List.for_all(
+        steps,
+        ~f=step => {
+          let kind = EvaluatorStep.get_step_kind(step);
+          let shown = Transition.stepper_justification(kind);
+          QuickAndSlow.reach(
+            List.is_empty(shown.popup) ? plain : abbreviated,
+          );
+          popup_matches_label(shown);
+        },
+      );
+    },
+  );
 };
 
 let tests = (
   "Evaluator.StepSubstitution",
-  QuickAndSlow.law(
-    ~quick=120,
-    ~count=1000,
-    "A step offers a popup exactly when its label elides names",
-    QCheck_Util.arb_exp(~minimal_idents=true, 5),
-    offered_labels,
-  )
+  offered_labels
   @ [
     QCheck_alcotest.to_alcotest(~speed_level=`Quick, names_shown_once),
     test_case("Short names stand in the line, however many", `Quick, () =>
