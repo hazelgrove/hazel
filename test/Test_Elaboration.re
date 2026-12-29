@@ -1126,7 +1126,7 @@ in 1|},
       )
     ),
     test_case(
-      "A module binding's signature is stripped, also under an ascription (2955/F24)",
+      "An equal module signature adds no cast under an ascription (2955/F24)",
       `Quick,
       () => {
         /* The body, `true`, is checked against `B.T` where `B` is the inner
@@ -1247,7 +1247,7 @@ module MenhirElaborationTests = {
       Grammar.map_exp_annotation(
         _ => IdTagged.IdTag.fresh(),
         MenhirParser.Conversion.Exp.of_menhir_ast(
-          MenhirParser.Interface.parse_program(dhexp),
+          Haz3lcore.FastParse.parse_program(dhexp),
         ),
       ),
       dhexp_of_uexp(uexp),

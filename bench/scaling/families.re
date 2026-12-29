@@ -14,6 +14,8 @@ type t = {
   /* Whether to evaluate with a probe on every expression and pattern, as the
      setting "probe all" does. */
   probed: bool,
+  /* Exercise the typing reader even if Menhir accepts the text. */
+  by_typing: bool,
 };
 
 let repeat = (n: int, f: int => string): string =>
@@ -64,6 +66,26 @@ let module_chain = (n: int): string =>
     )
   )
   ++ Printf.sprintf("M%d.a", n - 1);
+
+let module_of = (n, member) =>
+  "module M = {\n"
+  ++ String.concat(";\n", List.init(n, member))
+  ++ "\n} in M.x0";
+
+let module_members = (n: int): string =>
+  module_of(n, i =>
+    switch (i mod 8) {
+    | 0
+    | 2
+    | 4 => Printf.sprintf("let (x%d, y%d) = (%s, 1)", i, i, lit(i))
+    | 1 => "let _ = " ++ lit(i)
+    | 3 => "test " ++ lit(i) ++ " > 0 end"
+    /* The first binding is shadowed before any use. */
+    | 5
+    | 6 => Printf.sprintf("let r%d = %s", i / 8, lit(i))
+    | _ => Printf.sprintf("let x%d = %s", i, lit(i))
+    }
+  );
 
 /* A sum type of n constructors, and a match with a rule for each. */
 let sum_type = (n: int): string =>
@@ -410,13 +432,57 @@ let nested_mistakes = (n: int): string => {
 
 /* The slowest first: run.js starts them in this order, and a slow one started
    last would finish alone. */
-let all: list(t) = [
+let typed_open = ((name, opening)): t => {
+  name: "typed open " ++ name,
+  text: n =>
+    opening ++ repeat(n, i => Printf.sprintf("let x = %s in\n", lit(i))),
+  edit_after: middle_lit,
+  largest: 256,
+  by_typing: true,
+  probed: false,
+};
+
+let editor_families: list(t) = [
+  {
+    name: "typed let chain",
+    text: n => "let change=-5 in\n" ++ EditorWork.let_chain(n),
+    edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
+    largest: 32,
+    by_typing: true,
+    probed: false,
+  },
+  {
+    name: "typed module",
+    text: n =>
+      "let change=-5 in\nmodule M = {\n"
+      ++ String.concat(
+           ";\n",
+           List.init(n, i => Printf.sprintf("let x%d = %s", i, lit(i))),
+         )
+      ++ "\n} in M.x0",
+    edit_after: middle_lit,
+    largest: 32,
+    by_typing: true,
+    probed: false,
+  },
+  {
+    name: "typed case",
+    text: n =>
+      "let change=-5 in\ncase change\n"
+      ++ repeat(n, i => Printf.sprintf("| %d => %s\n", i, lit(i)))
+      ++ "| _ => 0\nend",
+    edit_after: middle_lit,
+    largest: 64,
+    by_typing: true,
+    probed: false,
+  },
   {
     /* Grow both dimensions so a walk per binder is quadratic. */
     name: "poly placement",
     text: n => EditorWork.poly_placement(~leaves=32 * n, n),
     edit_after: _ => "1",
     largest: 16,
+    by_typing: false,
     probed: false,
   },
   {
@@ -425,14 +491,15 @@ let all: list(t) = [
     edit_after: middle_lit,
     /* Its slow parse (see `known`) leaves no time for more. */
     largest: 8,
+    by_typing: false,
     probed: false,
   },
   {
-    name: "nested proof types",
-    text: nested_proof_types,
+    name: "nested type holes",
+    text: nested_type_holes,
     edit_after: middle_lit,
-    /* Its slow parse (see `known`) leaves no time for more. */
-    largest: 4,
+    largest: 16,
+    by_typing: false,
     probed: false,
   },
   {
@@ -440,6 +507,7 @@ let all: list(t) = [
     text: sum_type,
     edit_after: middle_lit,
     largest: 64,
+    by_typing: false,
     probed: false,
   },
   {
@@ -447,6 +515,7 @@ let all: list(t) = [
     text: sum_type_values,
     edit_after: n => lit(2 * n),
     largest: 16,
+    by_typing: false,
     probed: false,
   },
   {
@@ -454,6 +523,7 @@ let all: list(t) = [
     text: growing_list,
     edit_after: _ => "n - 1",
     largest: 64,
+    by_typing: false,
     probed: false,
   },
   {
@@ -461,6 +531,7 @@ let all: list(t) = [
     text: growing_tree,
     edit_after: _ => "n - 1",
     largest: 16,
+    by_typing: false,
     probed: false,
   },
   {
@@ -468,6 +539,7 @@ let all: list(t) = [
     text: function_chain,
     edit_after: middle_lit,
     largest: 32,
+    by_typing: false,
     probed: false,
   },
   {
@@ -475,6 +547,7 @@ let all: list(t) = [
     text: EditorWork.let_chain,
     edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
     largest: 64,
+    by_typing: false,
     probed: false,
   },
   {
@@ -484,6 +557,7 @@ let all: list(t) = [
     text: EditorWork.let_chain,
     edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
     largest: 64,
+    by_typing: false,
     probed: true,
   },
   {
@@ -491,6 +565,7 @@ let all: list(t) = [
     text: test_chain,
     edit_after: middle_lit,
     largest: 64,
+    by_typing: false,
     probed: false,
   },
   {
@@ -498,6 +573,30 @@ let all: list(t) = [
     text: type_chain,
     edit_after: middle_lit,
     largest: 32,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    /* The tuple of exports reads every member, so each nested let depends
+       on the earlier exports. Edit a member halfway through. */
+    name: "module members",
+    text: module_members,
+    edit_after: middle_lit,
+    largest: 64,
+    by_typing: false,
+    probed: false,
+  },
+  {
+    /* Each item extends the exports but shadows r. Earlier bindings
+       of r are outside the shared tail of free names. */
+    name: "module shadowing",
+    text: n =>
+      module_of(n, i =>
+        Printf.sprintf("let (x%d, y%d, r) = (%s, 1, 2)", i, i, lit(i))
+      ),
+    edit_after: middle_lit,
+    largest: 64,
+    by_typing: false,
     probed: false,
   },
   {
@@ -505,6 +604,7 @@ let all: list(t) = [
     text: module_chain,
     edit_after: middle_lit,
     largest: 32,
+    by_typing: false,
     probed: false,
   },
   {
@@ -512,6 +612,7 @@ let all: list(t) = [
     text: nested_lets,
     edit_after: middle_lit,
     largest: 64,
+    by_typing: false,
     probed: false,
   },
   {
@@ -519,6 +620,7 @@ let all: list(t) = [
     text: EditorWork.nested_functions(~name=Printf.sprintf("f%d")),
     edit_after: n => Printf.sprintf("in f%d(x", n / 2),
     largest: 32,
+    by_typing: false,
     probed: false,
   },
   {
@@ -526,6 +628,7 @@ let all: list(t) = [
     text: nested_parens,
     edit_after: middle_lit,
     largest: 64,
+    by_typing: false,
     probed: false,
   },
   {
@@ -533,6 +636,7 @@ let all: list(t) = [
     text: EditorWork.items("[", "]"),
     edit_after: n => Printf.sprintf(", %d", n / 2),
     largest: 64,
+    by_typing: false,
     probed: false,
   },
   {
@@ -540,6 +644,7 @@ let all: list(t) = [
     text: EditorWork.items("(", ")"),
     edit_after: n => Printf.sprintf(", %d", n / 2),
     largest: 64,
+    by_typing: false,
     probed: false,
   },
   {
@@ -547,6 +652,7 @@ let all: list(t) = [
     text: labeled_tuple,
     edit_after: middle_lit,
     largest: 256,
+    by_typing: false,
     probed: false,
   },
   {
@@ -554,6 +660,7 @@ let all: list(t) = [
     text: nested_recursive,
     edit_after: middle_lit,
     largest: 16,
+    by_typing: false,
     probed: false,
   },
   {
@@ -561,6 +668,7 @@ let all: list(t) = [
     text: nested_shadowed,
     edit_after: middle_lit,
     largest: 16,
+    by_typing: false,
     probed: false,
   },
   {
@@ -568,22 +676,23 @@ let all: list(t) = [
     text: nested_ascribed,
     edit_after: middle_lit,
     largest: 16,
+    by_typing: false,
     probed: false,
   },
   {
     name: "nested proof types with types",
     text: nested_proof_types_with_types,
     edit_after: middle_lit,
-    /* Its slow parse (see `statics_only`) leaves no time for more. */
-    largest: 4,
+    largest: 16,
+    by_typing: false,
     probed: false,
   },
   {
-    name: "nested type holes",
-    text: nested_type_holes,
+    name: "nested proof types",
+    text: nested_proof_types,
     edit_after: middle_lit,
-    /* Its slow parse (see `statics_only`) leaves no time for more. */
-    largest: 4,
+    largest: 16,
+    by_typing: false,
     probed: false,
   },
   {
@@ -591,6 +700,7 @@ let all: list(t) = [
     text: nested_labeled_result,
     edit_after: middle_lit,
     largest: 16,
+    by_typing: false,
     probed: false,
   },
   {
@@ -598,6 +708,7 @@ let all: list(t) = [
     text: nested_labeled_parameter,
     edit_after: middle_lit,
     largest: 16,
+    by_typing: false,
     probed: false,
   },
   {
@@ -605,6 +716,7 @@ let all: list(t) = [
     text: nested_annotated_functions,
     edit_after: n => Printf.sprintf("in f%d(1", n / 2),
     largest: 32,
+    by_typing: false,
     probed: false,
   },
   {
@@ -612,6 +724,7 @@ let all: list(t) = [
     text: nested_annotated_lets,
     edit_after: middle_lit,
     largest: 32,
+    by_typing: false,
     probed: false,
   },
   {
@@ -619,6 +732,7 @@ let all: list(t) = [
     text: nested_labeled_arguments,
     edit_after: middle_lit,
     largest: 32,
+    by_typing: false,
     probed: false,
   },
   {
@@ -626,6 +740,7 @@ let all: list(t) = [
     text: nested_labeled_definition,
     edit_after: middle_lit,
     largest: 16,
+    by_typing: false,
     probed: false,
   },
   {
@@ -633,6 +748,7 @@ let all: list(t) = [
     text: nested_signatures,
     edit_after: middle_lit,
     largest: 16,
+    by_typing: false,
     probed: false,
   },
   {
@@ -640,6 +756,7 @@ let all: list(t) = [
     text: doubled_entries("Int"),
     edit_after: _ => "in 1",
     largest: 64,
+    by_typing: false,
     probed: false,
   },
   {
@@ -647,6 +764,7 @@ let all: list(t) = [
     text: doubled_entries("?"),
     edit_after: _ => "in 1",
     largest: 64,
+    by_typing: false,
     probed: false,
   },
   {
@@ -654,6 +772,7 @@ let all: list(t) = [
     text: n => "typfun q -> " ++ doubled_entries("q", n),
     edit_after: _ => "in 1",
     largest: 64,
+    by_typing: false,
     probed: false,
   },
   {
@@ -661,6 +780,7 @@ let all: list(t) = [
     text: mutual_entries(~family=false),
     edit_after: _ => "in 1",
     largest: 32,
+    by_typing: false,
     probed: false,
   },
   {
@@ -668,6 +788,7 @@ let all: list(t) = [
     text: mutual_entries(~family=true),
     edit_after: _ => "in 1",
     largest: 32,
+    by_typing: false,
     probed: false,
   },
   {
@@ -675,6 +796,7 @@ let all: list(t) = [
     text: nested_entries,
     edit_after: _ => "in 1",
     largest: 32,
+    by_typing: false,
     probed: false,
   },
   {
@@ -682,6 +804,7 @@ let all: list(t) = [
     text: entry_circle(~family=false),
     edit_after: _ => "in 1",
     largest: 32,
+    by_typing: false,
     probed: false,
   },
   {
@@ -689,6 +812,7 @@ let all: list(t) = [
     text: entry_circle(~family=true),
     edit_after: _ => "in 1",
     largest: 32,
+    by_typing: false,
     probed: false,
   },
   {
@@ -696,6 +820,27 @@ let all: list(t) = [
     text: nested_mistakes,
     edit_after: _ => "in 1",
     largest: 32,
+    by_typing: false,
     probed: false,
   },
 ];
+
+/* Long chains exercise the checks at each ⧖ reduction in Menhir. */
+let hole_chain = (name, operand, prefix, suffix): t => {
+  name,
+  text: n =>
+    prefix ++ String.concat(" ⧖ ", List.init(n, _ => operand)) ++ suffix,
+  edit_after: _ => operand,
+  largest: 2048,
+  by_typing: false,
+  probed: false,
+};
+
+let menhir_only = [
+  hole_chain("expression holes", "1", "", ""),
+  hole_chain("pattern holes", "x", "let ", " = 1 in x"),
+  hole_chain("binder holes", "a", "typfun ", " -> 1"),
+];
+
+let all =
+  List.map(typed_open, EditorWork.open_forms) @ editor_families @ menhir_only;

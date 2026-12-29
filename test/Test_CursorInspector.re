@@ -1806,9 +1806,19 @@ let tests = (
             "let x : (a=Int, b=Bool) = (b=1,¦ a=2) in x",
             "( a = Int , b = Int ) inconsistent with expected type ( a = Int , b = Bool ) after reordering by labels",
           ),
+          /* At the function the label has yet to be added, also inside
+             an implicit type function. */
+          (
+            "let g : (l=Int -> ?) = fun¦ x -> x in g",
+            "Int -> Int consistent with expected type Int -> ? lifted to ( l = Int -> Int ) by automatically adding label l",
+          ),
           (
             "let g : (l=a -> ?) = fun¦ x -> x in g",
-            "( l = a -> a ) consistent with expected type ( l = a -> ? ) lifted to ( l = a -> a ) by automatically adding label l",
+            "a -> a consistent with expected type a -> ? lifted to ( l = a -> a ) by automatically adding label l",
+          ),
+          (
+            "let v : (poly p -> (x=Int)) = 1¦ in v",
+            "Int equals expected type lifted to ( x = Int ) by automatically adding label x",
           ),
           /* An expression says it. */
           ("let x : Int = 5¦ in x", "Int equals expected type"),
@@ -2407,7 +2417,7 @@ let tests = (
             ),
             (
               "module M : { let x : (l = poly a -> a -> a) } = { let x = fun y : a -> y } in M.x",
-              words("a -> a ( l = ( poly a -> a -> a ) ) l"),
+              words("a -> a ( l = poly a -> a -> a ) l"),
             ),
             /* the pair's own labels are not lifted into */
             (
@@ -2520,6 +2530,95 @@ let tests = (
               Haz3lcore.ErrorPrint.all(statics(parse_exp(code))),
             ),
           )
+        );
+      },
+    ),
+    test_case(
+      "Dynamic unmatched-value mark renders rejected value message",
+      `Quick,
+      () => {
+        let render_unmatched = code => {
+          let (_, elab) =
+            StandaloneProgram.statics_and_elab(parse_exp(code));
+          let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+          let cs =
+            Haz3lcore.CachedStatics.init_from_term(
+              ~settings=CoreSettings.on,
+              ~is_dynamic_term=true,
+              result,
+            );
+          let marked =
+            List.filter_map(cs.error_ids, ~f=id =>
+              switch (Id.Map.find(cs.info_map, id)) {
+              | Some(InfoExp({ marks, _ }) as info)
+                  when
+                    List.exists(
+                      marks,
+                      ~f=
+                        fun
+                        | InexhaustiveMatch(_, _, Exp(_)) => true
+                        | _ => false,
+                    ) =>
+                Some(info)
+              | _ => None
+              }
+            );
+          switch (marked) {
+          | [info] =>
+            view_of(~inject_global=_ => Ui_effect.Ignore, info)
+            |> H.inner_text
+          | found =>
+            failf(
+              "expected one dynamic unmatched mark in %s, got %d",
+              code,
+              List.length(found),
+            )
+          };
+        };
+        /* A match on A is complete for the sum + A, so the source has no
+           error, and only the value that is left over is reported. */
+        let tag = "type S = + A + B in type T = + C(?) in ";
+        let plain_msg = render_unmatched(tag ++ "let C(A) = C(B) in 0");
+        check(
+          bool,
+          "plain dynamic unmatched message: " ++ plain_msg,
+          true,
+          String.is_substring(
+            plain_msg,
+            ~substring="No pattern matches the value",
+          )
+          && String.is_substring(plain_msg, ~substring="B"),
+        );
+        let ctr_msg = render_unmatched(tag ++ "case C(B) | C(A) => 0 end");
+        check(
+          bool,
+          "constructor dynamic unmatched message: " ++ ctr_msg,
+          true,
+          String.is_substring(
+            ctr_msg,
+            ~substring="No pattern matches the value",
+          )
+          && String.is_substring(ctr_msg, ~substring="C"),
+        );
+        let static_nomeet =
+          find(
+            infos("case 1 | 2 => 0 | 3 => true end"),
+            ~f=
+              fun
+              | InfoExp({ cls: Exp(Match), _ }) => true
+              | _ => false,
+          )
+          |> view_of(~inject_global=_ => Ui_effect.Ignore)
+          |> H.inner_text;
+        check(
+          bool,
+          "static inexhaustive with NoMeet: " ++ static_nomeet,
+          true,
+          String.is_substring(
+            static_nomeet,
+            ~substring=
+              ". Case expression is inexhaustive. An example of a missing pattern is",
+          ),
         );
       },
     ),

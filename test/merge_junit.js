@@ -154,11 +154,14 @@ function reportLaws(parts, expectComplete) {
     // have only part of a law. A complete CI matrix must account for it all.
     const incomplete = law.ran !== law.parts;
     if (law.failed || (incomplete && !expectComplete)) continue;
-    const missed = aims.find(a => a.reached * count < a.minimum * tried);
+    const below = a => a.reached * count < a.minimum * tried;
+    const above = a => a.maximum != null && a.reached * count > a.maximum * tried;
+    const missed = aims.find(a => below(a) || above(a));
     if (!incomplete && !missed) continue;
     const message = incomplete
       ? `received totals for ${law.ran} of ${law.parts} parts`
-      : `${missed.reached} of ${tried} ${missed.what}, expected at least ${missed.minimum} in ${count}`;
+      : `${missed.reached} of ${tried} ${missed.what}, expected at ` +
+        `${below(missed) ? `least ${missed.minimum}` : `most ${missed.maximum}`} in ${count}`;
     console.error(`FAILED ${title}: ${case_name}: ${message}\n  ${rerun}`);
     failures.push(failingEntry(message, rerun, case_name, 'HazelTests.' + title,
       incomplete ? 'incomplete law' : 'missed aim'));
