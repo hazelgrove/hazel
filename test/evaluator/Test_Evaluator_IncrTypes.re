@@ -63,6 +63,7 @@ let check_runs =
 
 let edit_law =
     (~check_entries=true, ~quick, ~count, ~require_comparison, programs, name) => {
+  let compared = QuickAndSlow.aim("compared at least one edit or replay");
   let changed = QuickAndSlow.aim(~minimum=10, "edited");
   let reused = QuickAndSlow.aim(~minimum=1, "reused a result");
   /* Arbitrary expressions need not elaborate, let alone exercise these. */
@@ -75,7 +76,16 @@ let edit_law =
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~aims=[changed, reused, left_out, no_rules, tested, hinted, repeated],
+    ~aims=[
+      compared,
+      changed,
+      reused,
+      left_out,
+      no_rules,
+      tested,
+      hinted,
+      repeated,
+    ],
     "Incremental eval agrees with fresh eval after each of a few edits: "
     ++ name,
     QCheck.(
@@ -143,6 +153,7 @@ let edit_law =
           ~f=((_, reports)) =>
           is_one(reports)
         );
+      reach_if(compared, _ => true);
       reach_if(changed, ((edited, _, _, _)) => edited);
       reach_if(reused, ((edited, _, _, state)) =>
         edited && !Id.Map.is_empty(state.incr_eval.reused)

@@ -406,9 +406,7 @@ let rec any_to_info_map =
   | Sig(s_term) =>
     sig_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, s_term, m)
   | MPat(mp_term) =>
-    let (_, m) =
-      mpat_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, mp_term, m);
-    (CoCtx.empty, any, m);
+    mpat_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, mp_term, m)
   | Label(l) =>
     let (co_ctx, l, m) =
       label_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, l, m);
@@ -3820,15 +3818,16 @@ and uexp_to_info_map_core =
     | ModuleExp(mp, def, body) =>
       /* Expand module M = def in body → let M = def in body.
          Process the MPat for cursor info, then expand to Let and type-check. */
-      let (pat, m) =
-        mpat_to_info_map(
+      let (_, _, m) =
+        any_to_info_map(
           ~only_type,
           ~ctx,
           ~ancestors=ancestors_inclusive,
           ~probe_ids,
-          mp,
+          MPat(mp),
           m,
         );
+      let pat = MPat.to_pat(mp);
       let expanded =
         IdTagged.fast_copy(
           Exp.rep_id(uexp),
@@ -6488,61 +6487,54 @@ and mpat_to_info_map =
       mp_term: MPat.t,
       m: Map.t,
     )
-    : (Pat.t, Map.t) => {
-  /* The expansion of a module binding uses this same pattern, including
-     the implicit id that distinguishes a module name. */
-  let pat = MPat.to_pat(mp_term);
-  if (only_type) {
-    (pat, m);
-  } else {
-    let (_, _, m) =
-      upat_to_info_map(
-        ~only_type,
-        ~is_synswitch=false,
-        ~co_ctx=
-          CoCtx.singleton(
-            "$hole",
-            IdTagged.rep_id(mp_term),
-            Unknown(Internal) |> Typ.temp,
-          ),
-        ~ancestors,
-        ~ctx,
-        ~probe_ids,
-        pat,
-        m,
-      );
-    let rec show_as_name = (~ancestors, mp: MPat.t, m) => {
-      let m =
-        switch (mp.term) {
-        | Asc(inner, _) =>
-          show_as_name(
-            ~ancestors=[IdTagged.rep_id(mp), ...ancestors],
-            inner,
-            m,
-          )
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_)
-        | Var(_) => m
-        };
-      add_info(
-        IdTagged.ids(mp),
-        InfoMPat({
-          id: IdTagged.rep_id(mp),
-          user_term: mp,
-          cls: MPat(MPat.cls_of_term(mp.term)),
-          sort: MPat,
-          ctx,
-          ancestors,
-          marks:
-            Id.Map.find(m, IdTagged.rep_id(mp))
-            |> Option.value_map(~default=[], ~f=Info.marks_of),
-        }),
-        m,
-      );
-    };
-    (pat, show_as_name(~ancestors, mp_term, m));
+    : (CoCtx.t, Any.t, Map.t) => {
+  let (_, _, m) =
+    upat_to_info_map(
+      ~only_type,
+      ~is_synswitch=false,
+      ~co_ctx=
+        CoCtx.singleton(
+          "$hole",
+          IdTagged.rep_id(mp_term),
+          Unknown(Internal) |> Typ.temp,
+        ),
+      ~ancestors,
+      ~ctx,
+      ~probe_ids,
+      MPat.to_pat(mp_term),
+      m,
+    );
+  let rec show_as_name = (~ancestors, mp: MPat.t, m) => {
+    let m =
+      switch (mp.term) {
+      | Asc(inner, _) =>
+        show_as_name(
+          ~ancestors=[IdTagged.rep_id(mp), ...ancestors],
+          inner,
+          m,
+        )
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | Var(_) => m
+      };
+    add_info(
+      IdTagged.ids(mp),
+      InfoMPat({
+        id: IdTagged.rep_id(mp),
+        user_term: mp,
+        cls: MPat(MPat.cls_of_term(mp.term)),
+        sort: MPat,
+        ctx,
+        ancestors,
+        marks:
+          Id.Map.find(m, IdTagged.rep_id(mp))
+          |> Option.value_map(~default=[], ~f=Info.marks_of),
+      }),
+      m,
+    );
   };
+  (CoCtx.empty, MPat(mp_term), show_as_name(~ancestors, mp_term, m));
 }
 /* The label of a tuple's entry, with the error that only its tuple can see
    (LabeledTupleStaticsHelpers.check_label) */
