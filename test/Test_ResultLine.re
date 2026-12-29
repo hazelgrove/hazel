@@ -6,8 +6,7 @@ module M = Web.EvalResult.Model;
 /* the results' status line and the ⇓ drawer show the last finished run,
    and keep it while the next one goes */
 let settles = () => {
-  let settle =
-    M.settle(~last_expression=lazy(None), ~targets=Sample.no_targets);
+  let settle = M.settle(~last_expression=None, ~targets=Sample.no_targets);
   let v = Exp.fresh(EmptyHole);
   let ok: ProgramResult.t(ProgramResult.inner) =
     ResultOk({
@@ -243,7 +242,7 @@ let tests = (
               M.settle(
                 None,
                 ResultFail(error),
-                ~last_expression=lazy(None),
+                ~last_expression=None,
                 ~targets=Sample.no_targets,
                 Sample.Map.empty,
               ),

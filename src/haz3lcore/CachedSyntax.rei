@@ -27,7 +27,7 @@ type t = {
   measured: Measured.t,
   selection_ids: list(Id.t),
   term_data: TermData.t,
-  last_expression: Lazy.t(option(Id.t)),
+  last_expression: option(Id.t),
   terms: TermMap.t,
   projector_list: list(Id.t),
   projectors: Id.Map.t(Base.projector),

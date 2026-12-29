@@ -16,6 +16,7 @@ type unsorted =
   | Bin(Language.Any.t, tiles, Language.Any.t);
 type t = {
   term: Language.Exp.t,
+  last_expression: option(Language.Id.t),
   terms: TermMap.t,
   term_data: TermData.t,
   projectors: Language.Id.Map.t(Piece.projector),

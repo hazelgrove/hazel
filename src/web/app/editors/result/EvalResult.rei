@@ -43,7 +43,7 @@ module Model: {
     (
       option(settled),
       Language.ProgramResult.t(Language.ProgramResult.inner),
-      ~last_expression: Lazy.t(option(Language.Id.t)),
+      ~last_expression: option(Language.Id.t),
       ~targets: Language.Sample.targets,
       Language.Sample.Map.t
     ) =>
@@ -94,7 +94,7 @@ module Update: {
       ~settings: Language.CoreSettings.t,
       ~queue_worker: option(WorkerServer.Request.value => unit),
       ~result_row: bool=?,
-      ~last_expression: Lazy.t(option(Language.Id.t))=?,
+      ~last_expression: option(Language.Id.t)=?,
       ~tail: option(Language.Id.t)=?,
       ~stepping: option(Language.Sample.span_ref)=?,
       ~is_edited: bool,

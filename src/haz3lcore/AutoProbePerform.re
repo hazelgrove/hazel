@@ -299,7 +299,7 @@ let update_autoprobe =
   };
 };
 
-let tail_id = (syntax: CachedSyntax.t) => Lazy.force(syntax.last_expression);
+let tail_id = (syntax: CachedSyntax.t) => syntax.last_expression;
 
 /* the ⇓ toggle: one probe on the last expression, an open drawer with no
    marks on the code. it follows the expression as it changes; a previous

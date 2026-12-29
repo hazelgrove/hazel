@@ -90,7 +90,7 @@ module Model = {
          including those it reused from an earlier run. */
       let stopped_early =
         Option.is_some(Exp.value_rest(result))
-        && Option.exists(Lazy.force(last_expression), ~f=id =>
+        && Option.exists(last_expression, ~f=id =>
              !has_samples(id, probes)
              && !Id.Map.mem(state.incr_eval.entries, id)
            );
@@ -370,7 +370,7 @@ module Update = {
         ~settings: CoreSettings.t,
         ~queue_worker: option(WorkerServer.Request.value => unit),
         ~result_row=true,
-        ~last_expression=lazy(None),
+        ~last_expression=None,
         ~tail=None,
         ~stepping=None,
         ~is_edited: bool,
