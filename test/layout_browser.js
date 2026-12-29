@@ -26,6 +26,14 @@ function audit() {
   function tick() { ++frame; requestAnimationFrame(tick); }
   requestAnimationFrame(tick);
   window.layout = {owner: 0, calls: [], outside: 0, displays: 0, duplicate: 0};
+  // Wait for typing to reach the evaluator. A short pause of four
+  // frames can charge a delayed evaluation to the following key.
+  layout.acknowledged = 0;
+  const post = Worker.prototype.postMessage;
+  Worker.prototype.postMessage = function(...args) {
+    this.addEventListener("message", () => ++layout.acknowledged, {once: true});
+    return post.apply(this, args);
+  };
   window.ResizeObserver = class extends ResizeObserver {
     constructor(callback) {
       const id = ++observer;
@@ -132,9 +140,11 @@ async function harness(browser, url, check) {
   const total = async () => (await session.send("Performance.getMetrics")).metrics
     .find(m => m.name === "LayoutCount").value;
   const counts = {};
-  async function key(group, name) {
+  async function key(group, name, evaluates = false) {
+    const done = evaluates && await page.evaluate(() => layout.acknowledged);
     const before = await total();
     await page.keyboard.press(name);
+    if (evaluates) await page.waitForFunction(n => layout.acknowledged > n, done);
     await settle(page);
     (counts[group] ??= []).push(await total() - before);
     return position(page);
@@ -163,7 +173,8 @@ async function editing({page, key, scrolls}) {
   const up = await key("move", "ArrowUp");
   assert(up.visible && up.top > last.top, "follow in the smaller pane");
   for (const action of ["2", "Backspace", "ArrowLeft", "Delete"]) {
-    assert((await key("edit", action)).visible, action);
+    const evaluates = action === "2" || action === "Backspace";
+    assert((await key("edit", action, evaluates)).visible, action);
   }
   scrolls.typing = [last.top, smaller.top, up.top];
 }
