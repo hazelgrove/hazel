@@ -66,24 +66,20 @@ let note_failure = (title, (index, (name, speed, run))) => (
     | QuickAndSlow.Missed_aim(command, message) =>
       reruns := [command, ...reruns^];
       Alcotest.fail(message);
+    /* Any other exception is a failure, whatever its type: note how to rerun
+       the case and re-raise it unchanged for Alcotest to report. */
     | exn =>
-      let command =
-        SuiteShard.rerun_command(
-          ~getenv=Stdlib.Sys.getenv_opt,
-          ~title,
-          ~index,
-        )
-        ++ (QuickAndSlow.is_quick_run ? " -q" : "");
-      /* Alcotest normally shows just the first failing case. Keep
-         each law's replay with its command, outside the captured log. */
-      switch (exn) {
-      | QuickAndSlow.Counterexample(replay, message) =>
-        reruns := [command ++ "\n" ++ replay, ...reruns^];
-        Alcotest.fail(message);
-      | _ =>
-        reruns := [command, ...reruns^];
-        raise(exn);
-      };
+      reruns :=
+        [
+          SuiteShard.rerun_command(
+            ~getenv=Stdlib.Sys.getenv_opt,
+            ~title,
+            ~index,
+          )
+          ++ (QuickAndSlow.is_quick_run ? " -q" : ""),
+          ...reruns^,
+        ];
+      raise(exn);
     };
   },
 );

@@ -100,7 +100,8 @@ let uncomment = (z: t, ~root): option(t) =>
 let select_blank_comment_row = (z: t): t =>
   switch (z.selection.content, z.caret, Zipper.caret_token(z)) {
   | ([], Inner(_), Some(token)) when Token.is_comment(token) =>
-    Select.whole_piece(z) |> Option.value(~default=z)
+    Zipper.select(Right, Zipper.Caret.set(Outer, z))
+    |> Option.value(~default=z)
   | _ => z
   };
 

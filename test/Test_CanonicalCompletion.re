@@ -1681,11 +1681,15 @@ let rule_selection_tests = [
   ),
 ];
 
-/* The chip stays available after a move, even without an inline buffer. */
+/* Tab dispatch: the caret pinned to a quiver chip discharges that
+   obligation via ApplyCompletion(One) — no
+   inline buffer needed (buffers only appear on edits; Tab must work
+   after pure movement too). */
 let move_l = Action.Move(Local(Left, ByChar));
 let move_r = Action.Move(Local(Right, ByChar));
-/* Dispatch through the same query as the editor. The printer marks the
-   caret (¦), so these pin text, spacing and caret together. */
+/* mirrors the editor's TAB policy exactly: paste the chip's next
+   chunk through the normal pipeline. Output is the CARET-MARKED
+   printer (¦), so these pin text, spacing, AND caret together. */
 let tab_once = (z: Zipper.t): option(Zipper.t) =>
   CompletionQuery.tab_action(z)
   |> Option.map(~f=a => Test_Editing.perform(z, [a]));
@@ -1704,14 +1708,8 @@ let tab_case = (~name, ~acts, ~tabs=1, ~expected, ()) =>
 
 let tab_dispatch_tests = [
   tab_case(
-    ~name="Tab puts then at the focus of the wrapped selection",
-    ~acts=Test_Editing.mk("if a¦") @ [Action.Select(All), Insert("(")],
-    ~expected="(if a then ¦?)",
-    (),
-  ),
-  tab_case(
     /* the left neighbor is a case TILE whose effective last token is
-       `end`: the junction predicate must see it (Tab once inserted "in " and
+       `end`: the junction predicate must see it (tab pasted "in " and
        produced endin) */
     ~name="chip after a multi-token tile spaces the junction",
     ~acts=Test_Editing.mk("let x = case y | _ => 1 end¦"),

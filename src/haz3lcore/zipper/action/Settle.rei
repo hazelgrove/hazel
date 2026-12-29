@@ -44,8 +44,6 @@ let type_text:
     ~loading: bool=?,
     ~was: Zipper.t=?,
     ~auto_indent: bool=?,
-    /* Leave expansion to Perform while holes are temporarily marked. */
-    ~defer_triggers: bool=?,
     list(string),
     Zipper.t,
     ~root: Sort.t

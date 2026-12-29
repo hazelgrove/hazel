@@ -304,12 +304,13 @@ let preserve_grout_id = (char: string, z: t): (Id.t, t) => {
    a newline or comment splits one word into two. Restore any typed space
    before the separator and leave a new comment next to the caret. */
 let insert_at_caret = (~auto_indent, ~id, char, z: t, ~root) => {
-  /* Pair an opening quote only when inserting it. Rereading the pieces
-     left by a split must not supply partners for existing delimiters. */
-  let token = Token.is_string_or_comment_delim(char) ? char ++ char : char;
+  /* Only typing # opens a comment. A lone # left by splitting an existing
+     comment has no partner to insert or to unwrap on deletion. */
+  let opens_comment = Token.is_comment_delim(char);
+  let token = opens_comment ? "##" : char;
   let put = insert_shard(~auto_indent, ~id, ~d=Left, token, _, ~root);
   let gap =
-    char == Token.linebreak || Token.is_comment_delim(char)
+    char == Token.linebreak || opens_comment
       ? Siblings.neighbor(Left, z.relatives.siblings) : None;
   switch (gap) {
   | Some(Grout({ shape: Concave, _ })) =>
@@ -399,18 +400,7 @@ let read_on = (z: t, ~root): t => {
       | None => seg
       }
     };
-  let (l, r) = z.relatives.siblings;
-  let tokens = go(apart(r));
-  let z = Zipper.update_siblings(_ => (l, tokens), z);
-  /* A cut can leave a fragment that reads as several tokens. Its text
-     is unchanged, so count from its start to put the caret back. */
-  switch (z.caret) {
-  | Inner(n) when !phys_equal(r, tokens) =>
-    let z = Caret.set(Outer, z);
-    Zipper.move_over(Right, n + 1, z) |> Option.value(~default=z);
-  | Inner(_)
-  | Outer => z
-  };
+  Zipper.update_siblings(((l, r)) => (l, go(apart(r))), z);
 };
 
 /* Split the existing token at idx around the typed character. If the
@@ -633,9 +623,6 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   /* A char-level selection holds whole boundary pieces; only the selected
    * characters go inside the new tile, the rest stay outside it. */
   let (left_rem, content, right_rem) = Zipper.split_char_selection(z, ~root);
-  /* The offsets have been consumed by the split. The outside and
-     the wrapped content are both read from a token boundary. */
-  let z = Caret.set(Outer, z);
   /* Taking the selection out takes forms and tokens apart, and lets others
    * come together around it: the `let` and `in` that had the `=` between. And
    * what is left of a word can be a delimiter that a form there waits for: the
@@ -759,22 +746,6 @@ let is_valid_quote_content = (delim: string, text: string): bool =>
   (Token.is_comment_delim(delim) || !String.contains(text, '\n'))
   && !String.contains(text, delim.[0]);
 
-/* Inserting a wrapped selection follows the same rule as typing at an
-   inner caret. In particular, #b# inside "ac" is still one string. */
-let insert_inside = (~auto_indent, z, text, idx, t, ~root) => {
-  let (before, after) = Token.split_nth(t, idx);
-  let prefix = before ++ text;
-  let new_token = prefix ++ after;
-  if (Form.is_potential_token(new_token)) {
-    /* A leading combining mark merges into the preceding cluster. */
-    z
-    |> Caret.set(Inner(max(0, Token.length(prefix) - 1)))
-    |> replace_shard_inplace(Right, new_token, ~root);
-  } else {
-    split(~auto_indent, z, text, idx, t, ~root);
-  };
-};
-
 /* Wrap selection in a quote delimiter (string, label, or comment).
  * Returns None if the text contains invalid characters, causing
  * fallthrough to normal insert behavior (selection replacement). */
@@ -794,10 +765,13 @@ let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
         /* Whole-piece selection: an Inner caret left over from the destroyed
          * selection would be misread against whatever ends up on the right. */
         : destroy_selection(z) |> Caret.set(Outer);
-    let token = char ++ text ++ char;
+    let token =
+      Token.is_comment_delim(char)
+        ? "#" ++ text ++ "#" : char ++ text ++ char;
     switch (z.caret, Zipper.neighbor_tokens(z)) {
     | (Inner(idx), (_, Some(t))) =>
-      insert_inside(~auto_indent, z, token, idx + 1, t, ~root)
+      /* Seam inside a surviving token: split it around the new one. */
+      split(~auto_indent, z, token, idx + 1, t, ~root)
     | _ =>
       let piece =
         if (Token.is_comment_delim(char)) {
@@ -876,7 +850,15 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
         } else {
           char;
         };
-      insert_inside(~auto_indent, z, char, idx, t, ~root);
+      /* A leading combining mark merges into the cluster before idx, so the
+         inner caret position must be measured on the combined prefix. */
+      let (before, after) = Token.split_nth(t, idx);
+      let prefix = before ++ char;
+      let new_token = prefix ++ after;
+      let z = Caret.set(Inner(max(0, Token.length(prefix) - 1)), z);
+      Form.is_potential_token(new_token)
+        ? z |> replace_shard_inplace(Right, new_token, ~root)
+        : split(~auto_indent, z, char, idx, t, ~root);
     | (Inner(_), (_, None)) => None
     | (Outer, _) => insert_or_append(~auto_indent, char, z, ~root)
     };

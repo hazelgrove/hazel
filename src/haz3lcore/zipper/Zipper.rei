@@ -51,8 +51,6 @@ type neighbors = (option(Piece.t), option(Piece.t));
 let generalized_neighbors: t => neighbors;
 let neighbor_token: (Util.Direction.t, t) => option(Token.t);
 let neighbor_tokens: t => (option(Token.t), option(Token.t));
-/* From a token boundary, travel by graphemes of the touching tokens. */
-let move_over: (Util.Direction.t, int, t) => option(t);
 let do_until_piece: (t => option(t), neighbors => bool, t) => option(t);
 let do_until: (t => option(t), neighbors => bool, t) => option(t);
 let do_to_extreme: (t => option(t), t) => t;
