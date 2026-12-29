@@ -589,6 +589,17 @@ let examples = [
         "let f = fun (x : Int) -> Some@<Int>(x) in { module Some = 1; let g = f }",
         "type S = + M in let f = fun (x : Int) -> M in { module M = 1; let g = f }",
         "let f = fun (x : Int) -> Some(x) in { type S = + Some(Bool); let g = f }",
+      ],
+      ~f=source =>
+      check_result(~use=client("Q.g(5)"), source)
+    )
+  ),
+  test_case(
+    "A constructor behind a module in recursive and parameterized sums",
+    `Slow,
+    () =>
+    List.iter(
+      [
         "type R = + M + N(R) in let f = fun (x:Int) -> M in { module M=1; let g=f }",
         "type S(a) = + None + Some([a]) in let f = fun (x:Int) -> Some@<Int>([x]) in {let g=f}",
         "type S(a,b) = + M + N(a,b,S(a,b)) in let f = fun (x:Int) -> N@<Int,Bool>(x,true,M@<Int,Bool>) in { module N=1; let g=f }",

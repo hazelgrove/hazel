@@ -285,7 +285,7 @@ let law = {
     true;
   };
   QuickAndSlow.law(
-    ~quick=2,
+    ~quick=1,
     ~count=60,
     ~parts=12,
     ~aims=[values, types, constructors, departing, stepped, sampled],

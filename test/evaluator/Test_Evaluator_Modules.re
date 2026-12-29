@@ -1378,58 +1378,81 @@ let test_nested_modules_through_unknown =
         ~x="1",
         {|type R = { module A : { module Inner : { let x : Int; ? } }; let self : () -> R } in let mk : () -> R = fun () -> { module A = { module Inner = { let x = 1; ? } }; let self = mk } in let f = fun (n : { module A : ?; let self : ? }) -> (n.A.Inner : { let x : Int }).x in f(mk())|},
       );
-      /* A missing T is assumed from the signature. Test the assumption
-         and both of its fillings, including a later cast through ?. */
-      List.iter(
-        [
-          (
-            "({ type T = ?; let x = 1 }:{ ? }:{ type T = Int; let x:Int }).x",
-            {|let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
-          ),
-          (
-            "({ ?; let x = 1; type T = ? }:{ ? }:{ type T = Int; let x:Int }).x",
-            {|let m : { type T = ?; let x : Int; ? } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
-          ),
-          (
-            "1",
-            {|let m : { type T = ?; let x : Int } = { ?; let x = 1 } in m.x|},
-          ),
-          (
-            "1",
-            {|let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = ?; let x : Int }).x|},
-          ),
-          (
-            "1",
-            {|let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { let x : Int }).x|},
-          ),
-          (
-            "1",
-            {|let m : { type T = Int; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
-          ),
-          (
-            "({ type T = Bool; let x = 1 }:{ type T = Int; let x:Int }).x",
-            {|let m : { type T = ?; let x : Int } = { type T=Bool; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
-          ),
-          (
-            "({ type T = (Int, ?); let x = 1 }:{ ? }:{ type T = (Int, Bool); let x:Int }).x",
-            {|let m : { type T = (Int, ?); let x : Int } = { type ? = Bool; let x = 1 } in ((m : ?) : { type T = (Int, Bool); let x : Int }).x|},
-          ),
-          (
-            "1",
-            {|let m : { type T = (Int, ?); let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = (?, ?); let x : Int }).x|},
-          ),
-          (
-            "({ type T = ?; let x = 1 }:{ ? }:{ type T = Bool; let x:Int }).x",
-            {|let m : { type T = ?; let x : Int } = { ?; let x=1 } in let n : {type T=?;let x:Int} = m in ((n:?) : {type T=Bool;let x:Int}).x|},
-          ),
-          (
-            "1",
-            {|let m : { type T = ?; let x : Int } = { type T=Int; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
-          ),
-        ],
-        ~f=((expected, program)) =>
-        check_results(~expected, program)
+      /* A guard on p leaves the surrounding hole in place. */
+      check_results(
+        ~expected=
+          "(({ let a = 1; let p = { let x = 2 }; ? }:{ let a:Int; ? }).p:{ let x:Int }).x",
+        {|let m : { let a : Int; ? } = { let a = 1; let p = { let x = 2 }; ? } in (m.p : { let x : Int }).x|},
       );
+      check_results(
+        ~expected="2",
+        {|let m : { let a : Int; ? } = { let a = 1; let p = { ?; let x = 2 } } in (m.p : { let x : Int }).x|},
+      );
+    },
+  );
+
+let test_assumed_type_fillings =
+  test_case(
+    "A missing type and its fillings keep the guard across unknowns", `Slow, () => {
+    /* A missing T is assumed from the signature. Test the assumption
+       and both of its fillings, including a later cast through ?. */
+    List.iter(
+      [
+        (
+          "({ type T = ?; let x = 1 }:{ ? }:{ type T = Int; let x:Int }).x",
+          {|let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
+        ),
+        (
+          "({ ?; let x = 1; type T = ? }:{ ? }:{ type T = Int; let x:Int }).x",
+          {|let m : { type T = ?; let x : Int; ? } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
+        ),
+        (
+          "1",
+          {|let m : { type T = ?; let x : Int } = { ?; let x = 1 } in m.x|},
+        ),
+        (
+          "1",
+          {|let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = ?; let x : Int }).x|},
+        ),
+        (
+          "1",
+          {|let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { let x : Int }).x|},
+        ),
+        (
+          "1",
+          {|let m : { type T = Int; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
+        ),
+        (
+          "({ type T = Bool; let x = 1 }:{ type T = Int; let x:Int }).x",
+          {|let m : { type T = ?; let x : Int } = { type T=Bool; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
+        ),
+        (
+          "({ type T = (Int, ?); let x = 1 }:{ ? }:{ type T = (Int, Bool); let x:Int }).x",
+          {|let m : { type T = (Int, ?); let x : Int } = { type ? = Bool; let x = 1 } in ((m : ?) : { type T = (Int, Bool); let x : Int }).x|},
+        ),
+        (
+          "1",
+          {|let m : { type T = (Int, ?); let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = (?, ?); let x : Int }).x|},
+        ),
+        (
+          "({ type T = ?; let x = 1 }:{ ? }:{ type T = Bool; let x:Int }).x",
+          {|let m : { type T = ?; let x : Int } = { ?; let x=1 } in let n : {type T=?;let x:Int} = m in ((n:?) : {type T=Bool;let x:Int}).x|},
+        ),
+        (
+          "1",
+          {|let m : { type T = ?; let x : Int } = { type T=Int; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x|},
+        ),
+      ],
+      ~f=((expected, program)) =>
+      check_results(~expected, program)
+    )
+  });
+
+let test_guarded_arguments =
+  test_case(
+    "Arguments of functions and their fillings keep the guard in both directions",
+    `Slow,
+    () => {
       /* A function's argument travels through the written types in the
          opposite direction. Only an actual ? on the way forgets x. */
       List.iter(
@@ -1477,16 +1500,6 @@ let test_nested_modules_through_unknown =
         ~expected=
           "({ let x = 1; ? }:{ ? }:{ let x:Int; ? }:{ let x:Int }).x:Int",
         {|let f : ({ let x : Int; ? } -> Int) -> Int = ((fun (g : { let x : Int; ? } -> Int) -> g({ let x = 1; ? })) : ?) in f(fun (m : { let x : Int }) -> m.x)|},
-      );
-      /* A guard on p leaves the surrounding hole in place. */
-      check_results(
-        ~expected=
-          "(({ let a = 1; let p = { let x = 2 }; ? }:{ let a:Int; ? }).p:{ let x:Int }).x",
-        {|let m : { let a : Int; ? } = { let a = 1; let p = { let x = 2 }; ? } in (m.p : { let x : Int }).x|},
-      );
-      check_results(
-        ~expected="2",
-        {|let m : { let a : Int; ? } = { let a = 1; let p = { ?; let x = 2 } } in (m.p : { let x : Int }).x|},
       );
     },
   );
@@ -2150,6 +2163,8 @@ let tests = (
     test_signature_name_holes,
     test_hole_items_through_unknown,
     test_nested_modules_through_unknown,
+    test_assumed_type_fillings,
+    test_guarded_arguments,
     test_case(
       "The result type supplies the family at an explicit type application",
       `Quick,

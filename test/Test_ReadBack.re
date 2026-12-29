@@ -1480,7 +1480,7 @@ let delete_separator = (left, right) => {
 
 /* Deleting the semicolon preserves every item, both in the editor and
    when the edited text is read afresh. Compare even the unprojected items. */
-let same_items = ((left, right)) => {
+let same_items = (~print=false, (left, right)) => {
   let (z, edited) = delete_separator(left, right);
   let term = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let expected = term(z);
@@ -1492,8 +1492,10 @@ let same_items = ((left, right)) => {
          defensive_print(expected),
          defensive_print(actual),
        );
+  let reread = Option.value_exn(Typed.read(left ++ right));
   same("backspace", term(edited))
-  && same("reread", Option.value_exn(Typed.read(left ++ right)));
+  && same("reread", reread)
+  && (!print || print_reads_back(reread));
 };
 
 let module_definition = (i, (kind, value)) => {
@@ -1559,8 +1561,26 @@ let semicolon_cases = {
 
 let missing_semicolon =
   [
+    /* Keep examples of both separators in a quick run. Exercise the
+       Cartesian products of declarations and following forms below. */
     test_case(
-      "A declaration begins a signature item on the same line", `Quick, () =>
+      "Neighboring declarations and fresh lines preserve the printed items",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("type S = { type T", " let y : Bool } in 1"),
+          ("type S = { module M : {}", " type U } in 1"),
+          ("1 : { type T = w", "\nrec u -> Int }"),
+          ("1 : { module M : w", "\n{ let x : Int } }"),
+          ("{ type T = w", "\nabs u -> u }"),
+        ],
+        ~f=((left, right) as pair) =>
+        check(bool, left ++ right, true, same_items(~print=true, pair))
+      )
+    ),
+    test_case(
+      "A declaration begins a signature item on the same line", `Slow, () =>
       List.iter(
         [
           "let x : Int",
@@ -1582,7 +1602,7 @@ let missing_semicolon =
       )
     ),
     test_case(
-      "A fresh line has the same forms as after a semicolon", `Quick, () =>
+      "A fresh line has the same forms as after a semicolon", `Slow, () =>
       List.iter(
         [
           "rec u -> Int",
@@ -1601,13 +1621,11 @@ let missing_semicolon =
           ],
           ~f=left => {
             let right = "\n" ++ rhs ++ " }";
-            check(bool, left ++ right, true, same_items((left, right)));
-            let term = Option.value_exn(Typed.read(left ++ right));
             check(
               bool,
-              "prints as the same items",
+              left ++ right,
               true,
-              print_reads_back(term),
+              same_items(~print=true, (left, right)),
             );
           },
         )
@@ -1619,7 +1637,8 @@ let missing_semicolon =
       ~count=150,
       "deleting a semicolon preserves module and signature items",
       QCheck.make(~print=((l, r)) => l ++ ";¦" ++ r, semicolon_cases),
-      same_items,
+      pair =>
+      same_items(pair)
     );
 
 /* Where an operator is missing between two operands of an item of a module or a

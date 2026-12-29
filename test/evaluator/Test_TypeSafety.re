@@ -1694,9 +1694,12 @@ let cast_mark = (~expected, ~actual, src) => {
   };
 };
 
-let calls_of = (~before="", body) =>
+/* Rechecking after each step is the costly part. Keep the basic
+   sharing, substitution and scope-exit cases quick and try the full
+   combinations of owners and calls in the slow run. */
+let calls_of = (~speed=`Slow, ~before="", body) =>
   holds_of(
-    ~speed=`Quick,
+    ~speed,
     ~require_complete=true,
     before
     ++ {|type C = { type T; let v : T; let read : T -> Int } in
@@ -1971,10 +1974,12 @@ let tests = (
       {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { let (k, m)=(A.v,A) }) in p.m.rd(p.k)|},
     ),
     calls_of(
+      ~speed=`Quick,
       {|let a = (type N = Int in mk@<N>(1)) in
 a.read(mk@<Int>(1).v)|},
     ),
     calls_of(
+      ~speed=`Quick,
       {|module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
 let r = (module B = A in mk@<B.T>(1)) in r.read(mk@<A.T>(1).v)|},
     ),
@@ -1986,6 +1991,7 @@ let r = (module B = A in mk@<B.T>(1)) in r.read(mk@<A.T>(1).v)|},
       {|let r = { type N = Int; module A = mk@<N>(1); module B = mk@<Int>(1) } in r.A.read(r.B.v)|},
     ),
     calls_of(
+      ~speed=`Quick,
       {|let f : C -> C = fun x -> x in let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
 { module P=f(B);module A=mk@<f(B).T>(1) }) in r.A.read(mk@<r.P.T>(1).v)|},
     ),
@@ -2004,6 +2010,7 @@ module D = f(f(f(B))) in type V=D.T in { module A=mk@<V>(1);module P=f(f(f(B))) 
     /* One step leaves the whole maker and its client to be
        rechecked with the temporary ids of elaborated arguments. */
     calls_of(
+      ~speed=`Quick,
       ~before="let _ = 0 in ",
       {|let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
 { module H = B; let y = mk@<B.T>(1).v }) in mk@<r.H.T>(1).read(r.y)|},
@@ -2023,6 +2030,7 @@ module D = f(f(f(B))) in type V=D.T in { module A=mk@<V>(1);module P=f(f(f(B))) 
     /* The maker can be substituted before either call runs.
        The two names still select at the same hidden type. */
     calls_of(
+      ~speed=`Quick,
       {|let r={module A=mk@<Int>(1); module B=mk@<Int>(1)} in r.A.read(r.B.v)|},
     ),
     calls_of({|let (a,b)=(mk@<Int>(1),mk@<Int>(1)) in a.read(b.v)|}),

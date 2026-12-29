@@ -3434,8 +3434,9 @@ let type_shown =
    then. */
 let second_names =
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=2,
     ~count=1000,
+    ~parts=40,
     "A module by a second name is the same module",
     QCheck.make(gen_second_names, ~print=by_names(~at=0, ~value=0)),
     drawn => {

@@ -350,31 +350,33 @@ let tests = (
         let reuse = Equality.syntactic_with_annotations_remembering();
         let pairs = [("a", "b"), ("b", "a"), ("b", "c"), ("a", "a")];
         let names = ["a", "b", "c"];
-        List.iter(pairs, ~f=((x, y)) =>
-          List.iter(names, ~f=p =>
-            List.iter(pairs, ~f=((z, w)) =>
-              List.iter(
-                names,
-                ~f=q => {
-                  let equal = (eq, by_type) =>
-                    eq(term(x, y, p, by_type), term(z, w, q, by_type));
-                  check(
-                    bool,
-                    "same correspondence",
-                    equal(Equality.semantic.exp, false),
-                    equal(Equality.semantic.exp, true),
-                  );
-                  check(
-                    bool,
-                    "evaluation reuse compares the written roots",
-                    String.equal(x, z)
-                    && String.equal(y, w)
-                    && String.equal(p, q),
-                    equal(reuse.exp, true),
-                  );
-                },
-              )
+        /* Parse once on each side so the two terms have independent
+           annotations, even when their spellings are identical. */
+        let examples = () =>
+          List.concat_map(pairs, ~f=((x, y)) =>
+            List.map(names, ~f=p =>
+              ((x, y, p), term(x, y, p, false), term(x, y, p, true))
             )
+          );
+        let left = examples();
+        let right = examples();
+        List.iter(left, ~f=((names, value, ty)) =>
+          List.iter(
+            right,
+            ~f=((other, value', ty')) => {
+              check(
+                bool,
+                "same correspondence",
+                Equality.semantic.exp(value, value'),
+                Equality.semantic.exp(ty, ty'),
+              );
+              check(
+                bool,
+                "evaluation reuse compares the written roots",
+                Poly.equal(names, other),
+                reuse.exp(ty, ty'),
+              );
+            },
           )
         );
       },

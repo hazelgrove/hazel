@@ -867,6 +867,18 @@ let check_elaboration_has_type = (exp: Language.Exp.t): unit =>
     check_elaboration_preserves_type(~exactly=true, exp),
   );
 
+let member_types = (speed, name, programs) =>
+  Alcotest.test_case(name, speed, () =>
+    List.iter(programs, ~f=program =>
+      check_no_violations(
+        ~violations=(info_map, exp) => differing_subs(info_map, exp),
+        ~show=show_syn_disagreement,
+        ~msg=program,
+        parse_exp(program),
+      )
+    )
+  );
+
 let tests = (
   "Statics.Properties",
   [
@@ -1057,80 +1069,88 @@ f|},
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     QCheck_alcotest.to_alcotest(qcheck_statics_outputs_closed_signatures),
-    Alcotest.test_case(
-      "Each member recovers its type without the enclosing signature",
+    member_types(
       `Quick,
-      () =>
-      List.iter(
-        [
-          {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M = A; let k = A.v }) in p.M.rd(p.k)|},
-          {|type S = {type T; let v:T} in
+      "Each member recovers its type without the enclosing signature",
+      [
+        {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M = A; let k = A.v }) in p.M.rd(p.k)|},
+        {|type S = {type T; let v:T} in
 let f : {let n:Int} -> S = fun _ -> {type T=Bool;let v=true} in
 let p = (module A = {let n=1} in {let f=f;let k=f(A).v}) in p.k+1|},
-          {|type S = {type T; let v:T} in
-let f : {let n:Int} -> S = fun _ -> {type T=Bool;let v=true} in
-let p = (module A = {let n=1} in {module P={let g=f; let k=g(A).v; module K=A}}) in p.P.k|},
-          {|type C = { type T; let v : T; let read : T -> Int } in
+        {|type C = { type T; let v : T; let read : T -> Int } in
 let mk(x : Float) : C = { type T = Int; let v = 1; let read(n) = n } in
 use Float in let t : mk(1).T = mk(1.0).v in mk(1.0).read(t)|},
-          {|type C = { type T; let v : T; let read : T -> Int } in
-type S = { let f : Float -> C; let v : f(1).T } in
-module M:S = { let f(x:Float):C = {type T=Int; let v=1; let read(n)=n}; let v=f(1.0).v } in
-M.f(1.0).read(M.v)|},
-          {|let p = (let f : Int -> { type T; let v : T; let rd : T -> Int } = fun _ -> { type T = Int; let v = 1; let rd(x : T) = x } in { let f = f; let k = f(1).v }) in p.f(1).rd(p.k)|},
-          {|type C = { type T; let v : T; let read : T -> Int } in
+        {|type C = { type T; let v : T; let read : T -> Int } in
 let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
 let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
 { module H = B; let y = mk@<B.T>(1).v }) in mk@<r.H.T>(1).read(r.y)|},
-          {|type C = { type T; let v : T; let read : T -> Int } in
+        {|module A : { let a : Int } = { let a = (1 : ?) } in A|},
+        {|let m : { module Sub : { let u : Int } } = { let h = 99; module Sub = { let u = 3 } } in m|},
+      ],
+    ),
+    member_types(
+      `Slow,
+      "Members checked alone retain their owner across calls and sibling order",
+      [
+        {|type S = {type T; let v:T} in
+let f : {let n:Int} -> S = fun _ -> {type T=Bool;let v=true} in
+let p = (module A = {let n=1} in {module P={let g=f; let k=g(A).v; module K=A}}) in p.P.k|},
+        {|type C = { type T; let v : T; let read : T -> Int } in
+type S = { let f : Float -> C; let v : f(1).T } in
+module M:S = { let f(x:Float):C = {type T=Int; let v=1; let read(n)=n}; let v=f(1.0).v } in
+M.f(1.0).read(M.v)|},
+        {|let p = (let f : Int -> { type T; let v : T; let rd : T -> Int } = fun _ -> { type T = Int; let v = 1; let rd(x : T) = x } in { let f = f; let k = f(1).v }) in p.f(1).rd(p.k)|},
+        {|type C = { type T; let v : T; let read : T -> Int } in
 let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
 let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
 {  let y = mk@<B.T>(1).v; module H=B }) in mk@<r.H.T>(1).read(r.y)|},
-          {|type C = { type T; let v : T; let read : T -> Int } in
+        {|type C = { type T; let v : T; let read : T -> Int } in
 let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
 let r = (let b : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
 { module H = b; let y = mk@<b.T>(1).v }) in mk@<r.H.T>(1).read(r.y)|},
-          {|type C = { type T; let v : T; let read : T -> Int } in
+        {|type C = { type T; let v : T; let read : T -> Int } in
 let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
 let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
 if true then {module H=B; let y=mk@<B.T>(1).v} else {module H=B; let y=mk@<B.T>(1).v}) in mk@<r.H.T>(1).read(r.y)|},
-          {|type C = { type T; let v : T; let read : T -> Int } in
+        {|type C = { type T; let v : T; let read : T -> Int } in
 let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in
 let r = (module B : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in
 { module H = B; let y = mk@<B.T>(1).v }) in r.y|},
-          {|module A : { let a : Int } = { let a = (1 : ?) } in A|},
-          /* The annotation in the elaboration uses the local meaning
-             of a disputed submodule member. */
-          {|module M:{module I:{type T=Int}; let y:I.T}={module I={type T=Bool}; let y:I.T=true} in M|},
-          {|module M:{module I:{type T=Int};let y:I.T}={module I={type T=Bool};let y=(true:I.T)} in M|},
-          {|module M:{module I:{type T=Int};type U=I.T}={module I={type T=Bool};type U=I.T} in M|},
-          {|module M:{module I:{type T=Int};let f:I.T->I.T}={module I={type T=Bool};let f(x:I.T)=x} in M|},
-          /* A cast leaving out h keeps the other members' full types. */
-          {|let p : ({ module Sub : { let u : Int } }, Int) = ({ let h = 99; module Sub = { let u = 3 } }, 1) in p|},
-          {|let m : { module Sub : { let u : Int } } = { let h = 99; module Sub = { let u = 3 } } in m|},
-          {|let m : { let pair : ({ let u : Int }, Int) } = { let h = 99; let pair = ({ let u = 3 },1) } in m|},
-          {|let m : { module Sub : { let u : Int } } = { let h = 99; module Sub = { let u = 3; ? } } in m.Sub.u|},
-          {|let m : { module Sub : { let u : Int; ? } } = { let h = 99; module Sub = { let u = 3; ? } } in m.Sub.u|},
-          {|let m : { let f : Int -> { let u:Int } } = { let h = 99; let f = fun i -> { let u=i; ? } } in m.f(3).u|},
-          {|let m : { let f : { let u:Int } -> Int } = { let h = 99; let f = fun i -> i.u } in m.f({let u=3; ?})|},
-          {|let m : { module P : {let x:Int} } = { module P = { let h = 1; let x = 2; let ? = 0 }; let k = 3 } in m.P|},
-          {|({ let a = ? } : { let a:Int })|},
-          {|let m:{let a:Int;let b:Bool}={let (a,b)=((true:?), (1:?))} in (m.a,m.b)|},
-          {|module M:{module P:{let a:Int}}={module P={let a=("hi":?)}} in M.P.a|},
-          {|let xs : [{let a:Int}] = [{let a=?}] in xs|},
-          {|type U = + K({let a:Int}) in case K({let a=("hi":?)}) | K(m)=>m.a + 1 end|},
-          {|module M:{let a:Int; let b:String}={let (a,c)=(("hi", 1):?); let b=(a:?)++"!"} in M.b|},
-          {|module M:{let f:Int -> Int; let b:String}={let f(x)=("hi":?); let b=(f(0):?)++"!"} in M.b|},
-          {|module M:{let a:Int; let b:String}={let a:?=("hi":?); let b=(a:?)++"!"} in M.b|},
-        ],
-        ~f=program =>
-        check_no_violations(
-          ~violations=(info_map, exp) => differing_subs(info_map, exp),
-          ~show=show_syn_disagreement,
-          ~msg=program,
-          parse_exp(program),
-        )
-      )
+      ],
+    ),
+    member_types(
+      `Quick,
+      "Members checked alone keep the local type of a disputed definition",
+      [
+        /* The annotation in the elaboration uses the local meaning
+           of a disputed submodule member. */
+        {|module M:{module I:{type T=Int}; let y:I.T}={module I={type T=Bool}; let y:I.T=true} in M|},
+        {|module M:{module I:{type T=Int};let y:I.T}={module I={type T=Bool};let y=(true:I.T)} in M|},
+        {|module M:{module I:{type T=Int};type U=I.T}={module I={type T=Bool};type U=I.T} in M|},
+        {|module M:{module I:{type T=Int};let f:I.T->I.T}={module I={type T=Bool};let f(x:I.T)=x} in M|},
+      ],
+    ),
+    member_types(
+      `Slow,
+      "Members checked alone keep the type of a cast in each container",
+      [
+        /* A cast leaving out h keeps the other members' full types. */
+        {|let p : ({ module Sub : { let u : Int } }, Int) = ({ let h = 99; module Sub = { let u = 3 } }, 1) in p|},
+        {|let m : { let pair : ({ let u : Int }, Int) } = { let h = 99; let pair = ({ let u = 3 },1) } in m|},
+        {|let m : { module Sub : { let u : Int } } = { let h = 99; module Sub = { let u = 3; ? } } in m.Sub.u|},
+        {|let m : { module Sub : { let u : Int; ? } } = { let h = 99; module Sub = { let u = 3; ? } } in m.Sub.u|},
+        {|let m : { let f : Int -> { let u:Int } } = { let h = 99; let f = fun i -> { let u=i; ? } } in m.f(3).u|},
+        {|let m : { let f : { let u:Int } -> Int } = { let h = 99; let f = fun i -> i.u } in m.f({let u=3; ?})|},
+        {|let m : { module P : {let x:Int} } = { module P = { let h = 1; let x = 2; let ? = 0 }; let k = 3 } in m.P|},
+        {|({ let a = ? } : { let a:Int })|},
+        {|let m:{let a:Int;let b:Bool}={let (a,b)=((true:?), (1:?))} in (m.a,m.b)|},
+        {|module M:{module P:{let a:Int}}={module P={let a=("hi":?)}} in M.P.a|},
+        {|let xs : [{let a:Int}] = [{let a=?}] in xs|},
+        {|type U = + K({let a:Int}) in case K({let a=("hi":?)}) | K(m)=>m.a + 1 end|},
+        {|module M:{let a:Int; let b:String}={let (a,c)=(("hi", 1):?); let b=(a:?)++"!"} in M.b|},
+        {|module M:{let f:Int -> Int; let b:String}={let f(x)=("hi":?); let b=(f(0):?)++"!"} in M.b|},
+        {|module M:{let a:Int; let b:String}={let a:?=("hi":?); let b=(a:?)++"!"} in M.b|},
+      ],
     ),
     qcheck_elab_term_ids_in_user_term_disabled,
   ]

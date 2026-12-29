@@ -1639,20 +1639,9 @@ let before_a_signature =
     },
   );
 
-let restored_item =
-  Alcotest.test_case(
-    "retyping the opener recovers its in before offering a brace", `Quick, () => {
-    List.iter(
-      [
-        "{",
-        "{let a=1;",
-        "{#c#",
-        "{1;\n",
-        "{let a=1\n  ",
-        "{module N=1\n  ",
-        "{type A=Int\n  ",
-      ],
-      ~f=prefix =>
+let restored_item = (speed, name, prefixes) =>
+  Alcotest.test_case(name, speed, () =>
+    List.iter(prefixes, ~f=prefix =>
       List.iter(
         [
           "let x=1 in x",
@@ -1677,7 +1666,7 @@ let restored_item =
         },
       )
     )
-  });
+  );
 
 let separate_lines =
   Alcotest.test_case(
@@ -2164,7 +2153,22 @@ let tests = [
       separate_lines,
       implied_brace,
       before_a_signature,
-      restored_item,
+      restored_item(
+        `Quick,
+        "retyping the opener recovers its in before offering a brace",
+        ["{", "{let a=1;"],
+      ),
+      restored_item(
+        `Slow,
+        "retyping the opener also works after a comment or a line break",
+        [
+          "{#c#",
+          "{1;\n",
+          "{let a=1\n  ",
+          "{module N=1\n  ",
+          "{type A=Int\n  ",
+        ],
+      ),
       paste_before_form,
       rule_in_definition,
       member_offered,

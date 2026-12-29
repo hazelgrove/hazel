@@ -1646,7 +1646,9 @@ let family_paths = d => {
   );
 };
 
-let law = (~more=[], ~paths=true, ~count=120, ~quick=4, ~parts=3, name, holds) => {
+/* A single draw runs a whole family of clients. Keep one in the
+   quick suite and all draws and coverage goals in the slow parts. */
+let law = (~more=[], ~paths=true, ~count=120, ~parts=3, name, holds) => {
   let dimensions = [
     ("nested", (d: draw) => !List.is_empty(d.inside)),
     ("signature after application", d => Poly.(d.head == Member)),
@@ -1688,7 +1690,7 @@ let law = (~more=[], ~paths=true, ~count=120, ~quick=4, ~parts=3, name, holds) =
       (QuickAndSlow.aim(~minimum=count / 32, what), reached)
     );
   QuickAndSlow.law(
-    ~quick,
+    ~quick=1,
     ~count,
     ~parts,
     ~aims=List.map(goals, ~f=fst),
@@ -1849,7 +1851,6 @@ let visible =
       disputed,
     ),
     law(
-      ~quick=1,
       ~parts=2,
       ~count=64,
       ~more=[
@@ -1871,7 +1872,6 @@ let visible =
 
 let entries = [
   law(
-    ~quick=2,
     ~count=48,
     ~parts=2,
     ~paths=false,
@@ -1885,7 +1885,6 @@ let entries = [
     folded,
   ),
   law(
-    ~quick=2,
     ~count=48,
     ~parts=2,
     ~paths=false,
@@ -1897,7 +1896,6 @@ let entries = [
     recursive_comparison,
   ),
   law(
-    ~quick=2,
     ~count=96,
     ~parts=3,
     ~more=aliases_used,
@@ -1905,7 +1903,6 @@ let entries = [
     chain,
   ),
   law(
-    ~quick=2,
     ~count=48,
     ~parts=2,
     ~paths=false,
@@ -1918,7 +1915,6 @@ let entries = [
     instantiated_hole,
   ),
   law(
-    ~quick=2,
     ~count=48,
     ~parts=2,
     ~paths=false,
@@ -1939,7 +1935,6 @@ let entries = [
     dispute_result,
   ),
   law(
-    ~quick=2,
     ~count=48,
     ~parts=2,
     ~more=[
@@ -1950,7 +1945,6 @@ let entries = [
     pending_selection,
   ),
   law(
-    ~quick=2,
     ~count=48,
     ~parts=2,
     ~paths=false,
@@ -1963,7 +1957,6 @@ let entries = [
     recursive_precision,
   ),
   law(
-    ~quick=2,
     ~count=48,
     ~parts=2,
     ~paths=false,
@@ -1976,7 +1969,6 @@ let entries = [
     printed_local,
   ),
   law(
-    ~quick=2,
     ~count=48,
     ~parts=2,
     ~paths=false,
@@ -3396,14 +3388,14 @@ module Abstract = {
     ignore(reject(bad));
   };
 
-  let law = (~aims=[], ~quick=3, ~count=72, name, holds) => {
+  let law = (~aims=[], ~count=72, name, holds) => {
     let goals =
       List.map(aims, ~f=((title, used)) =>
         (QuickAndSlow.aim(~minimum=count / 24, title), used)
       );
     let print = e => scope(e, e.repr, true) ++ fst(client(e));
     QuickAndSlow.law(
-      ~quick,
+      ~quick=1,
       ~count,
       ~parts=2,
       ~aims=List.map(goals, ~f=fst),
@@ -3447,7 +3439,6 @@ module Abstract = {
     );
   let hidden_laws = [
     law(
-      ~quick=2,
       ~aims=[
         representation,
         ("alias argument", e => e.d.shadow),
@@ -3555,7 +3546,6 @@ module Abstract = {
       equality,
     ),
     law(
-      ~quick=1,
       ~count=24,
       ~aims=[("inequalities", e => !e.d.other_first)],
       "abbreviations cannot enable comparison at a hidden type",
@@ -3568,7 +3558,6 @@ module Abstract = {
     ),
     law(
       ~aims=[representation],
-      ~quick=1,
       ~count=32,
       "a hidden value cast back through unknown makes progress",
       round_trip,

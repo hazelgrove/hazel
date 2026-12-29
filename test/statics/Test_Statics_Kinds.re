@@ -1727,8 +1727,8 @@ let through_a_type_function =
     )
   );
 
-let check_type_errors = (name, programs) =>
-  Alcotest.test_case(name, `Quick, () =>
+let check_type_errors = (~speed=`Quick, name, programs) =>
+  Alcotest.test_case(name, speed, () =>
     List.iter(programs, ~f=((program, errors)) =>
       Alcotest.(check(list(string)))(
         program,
@@ -1972,22 +1972,28 @@ let tests = (
         ++ chain(~explicit, ~project, n)
         ++ " in 1";
       check_type_errors(
+        ~speed=`Slow,
         "Nested signatures keep each self reference at the kind of its own binder",
         [
           (nested(17), []),
           (nested(~explicit=true, 17), []),
           (nested(~project=true, 12), []),
-          (
-            "type R = { type U(a) = {let n:a; let m:R(a)} }..U in fun (m:R(Int)) -> (m.n:Bool)",
-            ["Module projection: ExpectationMismatch"],
-          ),
-          (
-            "type R = rec R -> {type U(a) = {let n:a; let m:R}}..U in 1",
-            ["Type variable: TypKindMismatch"],
-          ),
         ],
       );
     },
+    check_type_errors(
+      "Recursive projections check both the result and the kind of the binder",
+      [
+        (
+          "type R = { type U(a) = {let n:a; let m:R(a)} }..U in fun (m:R(Int)) -> (m.n:Bool)",
+          ["Module projection: ExpectationMismatch"],
+        ),
+        (
+          "type R = rec R -> {type U(a) = {let n:a; let m:R}}..U in 1",
+          ["Type variable: TypKindMismatch"],
+        ),
+      ],
+    ),
     check_type_errors(
       "A signature sees its enclosing binder at its kind and keeps recursive entries",
       [
