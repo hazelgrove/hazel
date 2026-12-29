@@ -671,7 +671,7 @@ let can_statics = (id: Id.t, info_map: Statics.Map.t): bool => {
   let typable = id => Info.is_typable_term(Statics.Map.lookup(id, info_map));
   switch (Statics.Map.lookup(id, info_map)) {
   | Some(InfoMod(_)) =>
-    switch (target_subterm_ids(id, info_map)) {
+    switch (statics_targets(id, info_map)) {
     | [] => false
     | targets => List.for_all(~f=typable, targets)
     }
@@ -686,7 +686,7 @@ let toggle_statics =
   if (!can_statics(id, info_map)) {
     z;
   } else {
-    let target_ids = target_subterm_ids(id, info_map);
+    let target_ids = statics_targets(id, info_map);
     let add_statics = z =>
       List.fold_left(
         ~f=(z, id) => Zipper.add_manual(id, Statics, z),
@@ -710,7 +710,7 @@ let place_statics_at =
   if (!can_statics(id, info_map)) {
     z;
   } else {
-    let target_ids = target_subterm_ids(id, info_map);
+    let target_ids = statics_targets(id, info_map);
     let add_statics = z =>
       List.fold_left(
         ~f=(z, tid) => Zipper.add_manual(tid, Statics, z),
@@ -730,7 +730,7 @@ let place_statics_at =
 /** Remove only statics manual entries for targets of this path; leaves probes intact. */
 let remove_statics_at =
     (id: Id.t, info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
-  let target_ids = target_subterm_ids(id, info_map);
+  let target_ids = statics_targets(id, info_map);
   Zipper.update_manuals(
     manuals =>
       List.filter(

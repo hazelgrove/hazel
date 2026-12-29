@@ -591,6 +591,75 @@ m.x # no probe #|},
  * the definition expression, not the signature or the body. */
 let module_sig_tests = [
   test_case(
+    "A signature pattern has a type probe but no value probe",
+    `Quick,
+    () => {
+      let run = source => {
+        let z = Option.value_exn(Parser.to_zipper(~root=Exp, source));
+        let MakeTerm.{ term, _ } = MakeTerm.go(Zipper.unselect_and_zip(z));
+        let (info_map, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+        let syntax =
+          CachedSyntax.mk(
+            ~show_implicit_quantifiers=true,
+            z,
+            ~info_map,
+            ~dyn_map=Id.Map.empty,
+          );
+        let ids =
+          Id.Map.to_alist(info_map)
+          |> List.filter_map(~f=((id, i: Info.t)) =>
+               switch (i) {
+               | InfoPat(_) when !MultiProbe.can_sample(info_map, Some(i)) =>
+                 Some(id)
+               | _ => None
+               }
+             );
+        check(bool, source, true, !List.is_empty(ids));
+        List.iter(
+          ids,
+          ~f=id => {
+            check(
+              bool,
+              "no value",
+              false,
+              ProbePerform.can_probe(id, info_map),
+            );
+            check(
+              bool,
+              "a type",
+              true,
+              ProbePerform.can_statics(id, info_map),
+            );
+            let check_visible = (expected, z: Zipper.t) =>
+              check(
+                bool,
+                source,
+                expected,
+                switch (ProbeTargets.probe_status(id, info_map, z.refractors)) {
+                | Statics([_]) => true
+                | _ => false
+                },
+              );
+            let toggle = ProbePerform.toggle_statics(~syntax, id, info_map);
+            let shown = toggle(z);
+            check_visible(true, shown);
+            check_visible(false, toggle(shown));
+            let place = ProbePerform.place_statics_at(~syntax, id, info_map);
+            let placed = place(place(z));
+            check_visible(true, placed);
+            check_visible(
+              false,
+              ProbePerform.remove_statics_at(id, info_map, placed),
+            );
+          },
+        );
+      };
+      run("module M : { let x : Int } = { let x = 1 } in M.x");
+      run("type S = { module N : { let f : Bool } } in 0");
+    },
+  ),
+  test_case(
     "Signature patterns have no sample, including under an ascription",
     `Quick,
     () => {
