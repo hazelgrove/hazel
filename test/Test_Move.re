@@ -205,13 +205,18 @@ let extreme_matches_walk = (z: Zipper.t): option(string) =>
       if (Poly.equal(direct, expected)) {
         None;
       } else {
+        let show_z = (z: Zipper.t) =>
+          Zipper.show({
+            ...z,
+            refractors: Refractors.init,
+          });
         Some(
           Printf.sprintf(
             "extreme_matches_walk (%s): `%s`\n direct: %s\n walked: %s",
             Action.show(action),
             Test_Editing.printer(z),
-            Zipper.show(direct),
-            Zipper.show(expected),
+            show_z(direct),
+            show_z(expected),
           ),
         );
       };
@@ -328,6 +333,24 @@ let inner_end_reassembles = () => {
       [Action.Move(Local(Right, ByChar))]
       @ List.init(8, ~f=_ => Action.Select(Resize(Local(Right, ByChar)))),
     ),
+  );
+  /* Inner-anchored selections keep the anchor shard disassembled when
+     extending to the start or end (seed 11 caught this on `else`). */
+  List.iter(
+    [
+      "if x then 1 e¦l§se 2",
+      "if x then 1 e§l¦se 2",
+      "a§b¦c + 1",
+      "a¦b§c + 1",
+      "ab§c 1¦ + 2",
+    ],
+    ~f=src => {
+      let z = Test_Editing.parse_zipper(src);
+      switch (extreme_matches_walk(z)) {
+      | None => ()
+      | Some(msg) => fail(msg)
+      };
+    },
   );
 };
 

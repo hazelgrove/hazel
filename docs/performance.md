@@ -273,7 +273,10 @@ The edit types a digit in the middle of an open program through
 `Editor.Update` with the previous state. Re-evaluation uses the cache from
 the cold run. Families outside the fast parser can measure just statics
 (`statics_only`). Families that grow a value while keeping the text size
-fixed can measure just evaluation (`eval_only`).
+fixed can measure just evaluation (`eval_only`). Families in `actions_only`
+count whole-program navigation and selection actions instead: Select All,
+and taking the caret or a selection to the start or the end of the program
+from the other end.
 
 The runner uses the [same V8 counter](#what-each-line-measures) as the
 report. It runs each family in its own process after checking that the

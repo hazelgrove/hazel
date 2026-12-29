@@ -1013,47 +1013,103 @@ let out_of_ancestors = ({ siblings, ancestors }: Relatives.t): Siblings.t =>
        ),
   ]);
 
+/* Flatten every multi-shard tile into its shards and children, left to right,
+   as stepping through them with Siblings.pop does. Iterative for long lists. */
+let disassemble_all = (seg: Segment.t): Segment.t => {
+  let rec go = (pending: list(Segment.t), acc: Segment.t): Segment.t =>
+    switch (pending) {
+    | [] => List.rev(acc)
+    | [[], ...rest] => go(rest, acc)
+    | [[Piece.Tile(t), ...tl], ...rest] when List.length(t.shards) > 1 =>
+      go([Tile.disassemble(t), tl, ...rest], acc)
+    | [[p, ...tl], ...rest] => go([tl, ...rest], [p, ...acc])
+    };
+  go([seg], []);
+};
+
 /* The selection taken to the start (Left) or end (Right) of the program: the
    zipper that selecting a token at a time until it gets there ends at, built
    outright. Walking is worse than quadratic, as each step puts the selection's
    tiles back together. Test_Move checks the two agree. */
 let rec to_extreme = (d: Direction.t, z: t): t =>
   switch (z.caret) {
-  /* Leaving a token treats a selection in ways of its own. It takes a step or
-     two, so take them. */
+  /* Leaving a token treats a selection in ways of its own. local(d, z)
+     always lands at Outer (or None), so at most one step is taken here. */
   | Inner(_) =>
     switch (local(d, z)) {
     | None => z
-    | Some(z) =>
-      switch (Zipper.generalized_neighbors(z)) {
-      | (None, _)
-      | (_, None) => z
-      | _ => to_extreme(d, z)
-      }
+    | Some(z) => to_extreme(d, z)
     }
   | Outer =>
     let sel = z.selection;
+    let inner = !sel.smart_rounded && sel.anchor_caret != Outer;
     let growing = Selection.is_empty(sel) || sel.focus == d;
-    let { siblings, ancestors }: Relatives.t = z.relatives;
-    if (growing
-        && List.is_empty(ancestors)
-        && List.is_empty((d == Left ? fst : snd)(siblings))) {
-      z;
-    } else {
-      /* A selection that faces away is first given up, a piece at a time,
-         back to its anchor. */
-      let (relatives, selected) =
-        growing
-          ? (z.relatives, sel.content)
-          : (
+    /* A selection that faces away is first given up back to its anchor.
+       When anchored inside a token (inner), walking stops shrinking once
+       only that anchor token remains, flips focus to d, and keeps growing
+       without reassembling (matching Select.local). */
+    let (relatives, selected, keep_anchor) =
+      if (growing) {
+        (z.relatives, sel.content, true);
+      } else if (inner) {
+        let split_anchor =
+          switch (
+            sel.focus,
+            sel.content,
+            ListUtil.split_last_opt(sel.content),
+          ) {
+          | (Right, [p, ...rest], _) =>
+            let (anchor, after) = Piece.pop_l(p);
+            Some((anchor, after @ rest));
+          | (Left, _, Some((init, p))) =>
+            let (before, anchor) = Piece.pop_r(p);
+            Some((anchor, init @ before));
+          | _ => None
+          };
+        switch (split_anchor) {
+        | Some((anchor, released))
+            when Option.is_some(Piece.token_of(anchor)) =>
+          let relatives =
+            List.is_empty(released)
+              ? z.relatives
+              : z.relatives
+                |> Relatives.prepend(sel.focus, released)
+                |> Relatives.reassemble;
+          (relatives, [anchor], true);
+        | _ => (
             z.relatives
             |> Relatives.prepend(sel.focus, sel.content)
             |> Relatives.reassemble,
             [],
-          );
-      let (l, r) = out_of_ancestors(relatives);
-      /* The anchor may already be there, which leaves nothing selected. */
-      if (!growing && List.is_empty(d == Left ? l : r)) {
+            false,
+          )
+        };
+      } else {
+        (
+          z.relatives
+          |> Relatives.prepend(sel.focus, sel.content)
+          |> Relatives.reassemble,
+          [],
+          false,
+        );
+      };
+    let (l, r) = out_of_ancestors(relatives);
+    let nothing_ahead = List.is_empty(d == Left ? l : r);
+    if (nothing_ahead) {
+      if (growing) {
+        z;
+      } else if (keep_anchor) {
+        {
+          ...z,
+          relatives,
+          selection: {
+            ...sel,
+            focus: d,
+            content: selected,
+            smart_rounded: false,
+          },
+        };
+      } else {
         {
           ...z,
           relatives,
@@ -1064,26 +1120,31 @@ let rec to_extreme = (d: Direction.t, z: t): t =>
             smart_rounded: false,
           },
         };
-      } else {
-        let (content, siblings) =
-          switch (d) {
-          | Left => (l @ selected, ([], r))
-          | Right => (selected @ r, (l, []))
-          };
-        {
-          ...z,
-          selection: {
-            ...sel,
-            focus: d,
-            content: Segment.reassemble(content),
-            anchor_caret: growing ? sel.anchor_caret : Outer,
-            smart_rounded: growing && sel.smart_rounded,
-          },
-          relatives: {
-            siblings,
-            ancestors: [],
-          },
+      };
+    } else {
+      let keep_raw = inner && keep_anchor;
+      let (content, siblings) =
+        switch (d) {
+        | Left =>
+          let prefix = keep_raw ? disassemble_all(l) : l;
+          (prefix @ selected, ([], r));
+        | Right =>
+          let suffix = keep_raw ? disassemble_all(r) : r;
+          (selected @ suffix, (l, []));
         };
+      {
+        ...z,
+        selection: {
+          ...sel,
+          focus: d,
+          content: keep_raw ? content : Segment.reassemble(content),
+          anchor_caret: keep_anchor ? sel.anchor_caret : Outer,
+          smart_rounded: growing && sel.smart_rounded,
+        },
+        relatives: {
+          siblings,
+          ancestors: [],
+        },
       };
     };
   };
@@ -1092,7 +1153,19 @@ let to_start: t => t = to_extreme(Left);
 
 let to_end: t => t = to_extreme(Right);
 
-let all = (z: t): t => z |> Move.to_start |> to_end;
+/* As extending from the start to the end, but put the pieces back together
+   once. Growing the selection a token at a time reassembles every prefix.
+   Unselect first to join any shards split by a selection. That leaves apart
+   those of unfinished forms outside of the one the caret is in. */
+let all = (z: t): t => {
+  ...Zipper.unzip([]),
+  selection:
+    Selection.mk(
+      ~focus=Right,
+      Segment.reassemble(Zipper.unselect_and_zip(z)),
+    ),
+  refractors: z.refractors,
+};
 
 let to_linebreak = (d: Direction.t, z: t): option(t) =>
   Zipper.do_until_text_linebreak(

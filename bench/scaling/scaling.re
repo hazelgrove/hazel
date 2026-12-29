@@ -42,7 +42,14 @@ type stage =
      editor recomputes (CodeWithStatics.Update.calculate) */
   | Edit
   /* evaluating the edited program with the cache of the evaluation before */
-  | Reeval;
+  | Reeval
+  /* Select All, Move(Start | End) and Select(Resize(Start | End)) across the
+     whole program */
+  | SelectAll
+  | MoveStart
+  | MoveEnd
+  | SelectToStart
+  | SelectToEnd;
 
 let stage_name = (stage: stage): string =>
   switch (stage) {
@@ -53,6 +60,11 @@ let stage_name = (stage: stage): string =>
   | Eval => "eval"
   | Edit => "edit"
   | Reeval => "re-eval"
+  | SelectAll => "select all"
+  | MoveStart => "move to start"
+  | MoveEnd => "move to end"
+  | SelectToStart => "select to start"
+  | SelectToEnd => "select to end"
   };
 
 /* The exponent k a stage should have, work growing like n^k. */
@@ -62,7 +74,12 @@ let expected = (stage: stage): float =>
   | MakeTerm
   | Statics
   | Syntax
-  | Eval => 1.
+  | Eval
+  | SelectAll
+  | MoveStart
+  | MoveEnd
+  | SelectToStart
+  | SelectToEnd => 1.
   /* KNOWN EXCEPTION for every family. An edit should cost about the same
      whatever the size of the program (0, in #2771), but the editor redoes
      statics and the syntax cache for the whole program after each one. Lower
@@ -218,6 +235,10 @@ let statics_only = [
    every size, and grows nothing but a value. */
 let eval_only = ["growing list", "growing tree"];
 
+/* Families of which whole-program navigation and selection actions are
+   measured instead of the parse-to-edit pipeline. */
+let actions_only = ["actions on a long list"];
+
 /* --- Fitting --- */
 
 /* The k for which work = a + b * n^k passes through the last three points,
@@ -310,93 +331,174 @@ let with_caret_at =
   };
 };
 
+/* The work of selecting all of a program and of taking the caret or a
+   selection from one end of it to the other. Caret starts inside the list
+   so every action traverses all n elements rather than a single outer tile. */
+let measure_actions = (n: int, text: string): list((stage, float)) => {
+  let at_end = EditorWork.zipper_of(text);
+  let inside_end =
+    Option.value(Move.local(ByToken, Left, at_end), ~default=at_end);
+  let inside_start =
+    at_end
+    |> Zipper.caret_to_start
+    |> (z => Option.value(Move.local(ByToken, Right, z), ~default=z));
+  let expected_ids = Segment.ids(Zipper.zip(at_end));
+  let perform = (action: Action.t, zipper: Zipper.t): (Zipper.t, float) => {
+    let settings = EditorWork.settings;
+    let statics = CachedStatics.empty;
+    let syntax = CachedSyntax.init(zipper);
+    skip_uncounted();
+    switch (
+      count(() =>
+        Perform.go(
+          ~settings,
+          ~statics,
+          ~syntax,
+          ~root=Exp,
+          action,
+          {
+            zipper,
+            col_target: None,
+          },
+        )
+      )
+    ) {
+    | (Ok(z), work) => (z, work)
+    | (Error(e), _) => failwith("scaling: " ++ Action.Failure.show(e))
+    };
+  };
+  let (selected, select_all) = {
+    let settings = EditorWork.settings;
+    let statics = CachedStatics.empty;
+    let syntax = CachedSyntax.init(inside_end);
+    skip_uncounted();
+    switch (
+      count(() =>
+        switch (
+          Perform.go(
+            ~settings,
+            ~statics,
+            ~syntax,
+            ~root=Exp,
+            Select(All),
+            {
+              zipper: inside_end,
+              col_target: None,
+            },
+          )
+        ) {
+        | Ok(z) => (z, Selection.selection_ids(z.selection))
+        | Error(e) => failwith("scaling: " ++ Action.Failure.show(e))
+        }
+      )
+    ) {
+    | ((z, ids), work) =>
+      if (List.length(ids) < n || !List.equal(Id.equal, ids, expected_ids)) {
+        failwith("scaling: Select All missed part of the program");
+      };
+      (z, work);
+    };
+  };
+  ignore(selected);
+  [
+    (SelectAll, select_all),
+    (MoveStart, snd(perform(Move(Start), inside_end))),
+    (MoveEnd, snd(perform(Move(End), inside_start))),
+    (SelectToStart, snd(perform(Select(Resize(Start)), inside_end))),
+    (SelectToEnd, snd(perform(Select(Resize(End)), inside_start))),
+  ];
+};
+
 /* The work of each stage on the family's program of size n, or of statics
    alone (`statics_only`). */
-let measure = (family: Families.t, n: int): list((stage, float)) => {
-  let settings = {
-    ...EditorWork.settings,
-    probe_all: family.probed,
-  };
-  /* As for a program: what is dynamic (a result, a step) gets no probes. */
-  let statics_of = EditorWork.statics(~settings, ~is_dynamic_term=false);
-  let eval_info = (cached: CachedStatics.t) => {
-    if (family.probed && Id.Map.is_empty(cached.targets)) {
-      failwith("scaling: nothing is probed in " ++ family.name);
-    };
-    EvalInfo.of_info_map(
-      ~probe_all=family.probed,
-      ~targets=cached.targets,
-      cached.info_map,
-    );
-  };
-  let evaluate = (~prev=IncrEval.empty, eval_info, cached: CachedStatics.t) =>
-    snd(
-      Evaluator.evaluate(
-        ~prev,
-        ~eval_info,
-        ~env=Builtins.env_init,
-        cached.elaborated,
-      ),
-    );
-  let text = family.text(n);
-  skip_uncounted();
-  let (zipper, parse) =
-    count(() =>
-      PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
-    );
-  let zipper = Option.get(zipper);
-  let (_, make_term) =
-    count(() => MakeTerm.from_zip_for_sem(zipper, ~root=Exp));
-  /* EditorWork.statics makes the term again, which the memo table answers. */
-  let ((cached, info), statics) =
-    count(() => {
-      let cached = statics_of(zipper);
-      (cached, eval_info(cached));
-    });
-  if (List.mem(family.name, statics_only)) {
-    [(Statics, statics)];
+let measure = (family: Families.t, n: int): list((stage, float)) =>
+  if (List.mem(family.name, actions_only)) {
+    measure_actions(n, family.text(n));
   } else {
-    let (state, eval) = count(() => evaluate(info, cached));
-    if (List.mem(family.name, eval_only)) {
-      [(Eval, eval)];
-    } else {
-      let (syntax_cache, syntax) =
-        count(() => EditorWork.syntax(zipper, cached));
-
-      let caret = point_after(~sub=family.edit_after(n), text);
-      let model: Editor.Model.t = {
-        root: Exp,
-        state: {
-          zipper: with_caret_at(caret, syntax_cache.measured, zipper),
-          col_target: None,
-        },
-        syntax: syntax_cache,
+    let settings = {
+      ...EditorWork.settings,
+      probe_all: family.probed,
+    };
+    /* As for a program: what is dynamic (a result, a step) gets no probes. */
+    let statics_of = EditorWork.statics(~settings, ~is_dynamic_term=false);
+    let eval_info = (cached: CachedStatics.t) => {
+      if (family.probed && Id.Map.is_empty(cached.targets)) {
+        failwith("scaling: nothing is probed in " ++ family.name);
       };
-      let model = calculate(~settings, ~is_edited=false, cached, model);
-      skip_uncounted();
-      let (edited, edit) =
-        count(() => {
-          let model = update(~settings, Insert("1"), cached, model);
-          let statics = statics_of(model.state.zipper);
-          ignore(calculate(~settings, ~is_edited=true, statics, model));
-          statics;
-        });
-      let edited_info = eval_info(edited);
-      skip_uncounted();
-      let (_, reeval) =
-        count(() => evaluate(~prev=state.incr_eval, edited_info, edited));
-      [
-        (Parse, parse),
-        (MakeTerm, make_term),
-        (Statics, statics),
-        (Syntax, syntax),
-        (Eval, eval),
-        (Edit, edit),
-        (Reeval, reeval),
-      ];
+      EvalInfo.of_info_map(
+        ~probe_all=family.probed,
+        ~targets=cached.targets,
+        cached.info_map,
+      );
+    };
+    let evaluate = (~prev=IncrEval.empty, eval_info, cached: CachedStatics.t) =>
+      snd(
+        Evaluator.evaluate(
+          ~prev,
+          ~eval_info,
+          ~env=Builtins.env_init,
+          cached.elaborated,
+        ),
+      );
+    let text = family.text(n);
+    skip_uncounted();
+    let (zipper, parse) =
+      count(() =>
+        PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
+      );
+    let zipper = Option.get(zipper);
+    let (_, make_term) =
+      count(() => MakeTerm.from_zip_for_sem(zipper, ~root=Exp));
+    /* EditorWork.statics makes the term again, which the memo table answers. */
+    let ((cached, info), statics) =
+      count(() => {
+        let cached = statics_of(zipper);
+        (cached, eval_info(cached));
+      });
+    if (List.mem(family.name, statics_only)) {
+      [(Statics, statics)];
+    } else {
+      let (state, eval) = count(() => evaluate(info, cached));
+      if (List.mem(family.name, eval_only)) {
+        [(Eval, eval)];
+      } else {
+        let (syntax_cache, syntax) =
+          count(() => EditorWork.syntax(zipper, cached));
+
+        let caret = point_after(~sub=family.edit_after(n), text);
+        let model: Editor.Model.t = {
+          root: Exp,
+          state: {
+            zipper: with_caret_at(caret, syntax_cache.measured, zipper),
+            col_target: None,
+          },
+          syntax: syntax_cache,
+        };
+        let model = calculate(~settings, ~is_edited=false, cached, model);
+        skip_uncounted();
+        let (edited, edit) =
+          count(() => {
+            let model = update(~settings, Insert("1"), cached, model);
+            let statics = statics_of(model.state.zipper);
+            ignore(calculate(~settings, ~is_edited=true, statics, model));
+            statics;
+          });
+        let edited_info = eval_info(edited);
+        skip_uncounted();
+        let (_, reeval) =
+          count(() => evaluate(~prev=state.incr_eval, edited_info, edited));
+        [
+          (Parse, parse),
+          (MakeTerm, make_term),
+          (Statics, statics),
+          (Syntax, syntax),
+          (Eval, eval),
+          (Edit, edit),
+          (Reeval, reeval),
+        ];
+      };
     };
   };
-};
 
 /* --- Checking --- */
 

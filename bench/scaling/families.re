@@ -690,4 +690,19 @@ let all: list(t) = [
     largest: 32,
     probed: false,
   },
+  {
+    /* Select All makes a selection of the whole program, and Home and End,
+       with or without Shift, take the caret or a selection across it. Getting
+       there a token at a time grew as n^2 or worse: 41 s to select all of
+       1,500 items, 130 s to move to the start of 3,000, 140 s to select to
+       the start. One number per line exercises line breaks too. */
+    name: "actions on a long list",
+    text: n =>
+      "[\n"
+      ++ String.concat(",\n", List.init(n, i => "  " ++ lit(i)))
+      ++ "\n]",
+    edit_after: _ => "",
+    largest: 1024,
+    probed: false,
+  },
 ];
