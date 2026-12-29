@@ -81,14 +81,32 @@ let paint = (~globals, ~statics, editor: Editor.t, syntax) =>
   |> H.unsafe_convert_exn
   |> visible;
 
-/* A whole measurement has no reusable lines. It forces fresh code,
-   decorations, caret, line numbers, selections and probe placement. */
-let same_picture = (~globals, ~statics, editor, s: CachedSyntax.t, whole) => {
+/* Read the display source again from the current zipper. The two
+   pictures share the supplied fold sizes and probe heights. The whole
+   measurement has no reusable lines and the read has no saved operands. */
+let same_picture =
+    (~globals, ~statics, editor: Editor.t, s: CachedSyntax.t, whole) => {
+  let z = editor.state.zipper;
+  let segment = Zipper.unselect_and_zip(z);
+  let selection_ids = Selection.selection_ids(z.selection);
+  require("current display source", Poly.equal(segment, s.segment));
+  require(
+    "current selection",
+    List.equal(Id.equal, selection_ids, s.selection_ids),
+  );
+  let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
+    MakeTerm.go_impl(segment);
   let draw = paint(~globals, ~statics, editor);
   Poly.equal(
     draw(s),
     draw({
       ...s,
+      segment,
+      selection_ids,
+      terms,
+      term_data,
+      projectors,
+      projector_list,
       measured: whole,
     }),
   );
