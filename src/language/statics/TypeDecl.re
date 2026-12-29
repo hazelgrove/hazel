@@ -164,6 +164,25 @@ let closed_of_scopes = (scopes: list(sig_item_scope)): ClosedSig.t(Sig.t) =>
      )
   |> ClosedSig.of_items;
 
+/* Usually reading ahead across values needs nothing from them. If a
+   later type actually refers to an intervening module, its path is only
+   known at that line. Use the bindings found at each line to finish
+   the type group, without making those values visible any earlier. */
+let with_values = (make, check) => {
+  let extra = ref([]);
+  let seen = (name, entries) => extra := [(name, entries), ...extra^];
+  let first = check(make(Ctx.TyVarMap.empty, seen));
+  switch (extra^) {
+  | [] => first
+  | entries =>
+    let at =
+      List.fold(entries, ~init=Ctx.TyVarMap.empty, ~f=(at, (key, data)) =>
+        Ctx.TyVarMap.set(at, ~key, ~data)
+      );
+    check(make(at, (_, _) => ()));
+  };
+};
+
 /* While a recursive definition is being closed its name is abstract,
    like a parameter. Unlike a parameter it can have entries. Carry these
    names through a signature, including into each member's definition,
@@ -264,7 +283,7 @@ let rec resolve_in =
    definitions it needs, once, leaving values and constructors to the
    ordinary pass through the items. Previous declarations already have
    their meanings there. */
-and resolve_items_in = (~own, outer, defs) => {
+and resolve_items_in = (~own, outer, defs, earlier, seen) => {
   let (items, forward) = TypeItems.heads(outer, defs);
   let siblings =
     List.fold_right(
@@ -286,16 +305,26 @@ and resolve_items_in = (~own, outer, defs) => {
     )
     |> snd;
   let definitions = Hashtbl.create((module TyVar));
+  let values = name =>
+    Ctx.TyVarMap.find(earlier, name) |> Option.value(~default=[]);
   ignore(
     List.fold(
       items,
       ~init=forward,
       ~f=(scope, item) => {
         let scope = TypeItems.add(scope, item);
+        /* An intervening module may itself use a sibling type. */
+        let through =
+          List.concat_map(values(item.name), ~f=(entry: Ctx.var_entry) =>
+            List.filter_map(
+              Typ.free_vars(entry.typ),
+              ~f=Ctx.TyVarMap.find(scope),
+            )
+          );
         Hashtbl.set(
           definitions,
           ~key=item.name,
-          ~data=(item, TypeItems.dependencies(scope, item)),
+          ~data=(item, TypeItems.dependencies(scope, item) @ through),
         );
         scope;
       },
@@ -303,6 +332,10 @@ and resolve_items_in = (~own, outer, defs) => {
   );
   let read = Hashtbl.create((module TyVar));
   let definition = name => Hashtbl.find_exn(definitions, name);
+  let at_line = (ctx, name) =>
+    List.fold(values(name), ~init=ctx, ~f=(ctx, entry) =>
+      Ctx.extend(ctx, VarEntry(entry))
+    );
   let resolve = (ctx, name) => {
     let bound = x => Option.is_some(Ctx.lookup_tvar(ctx, x));
     let needs = name =>
@@ -329,7 +362,8 @@ and resolve_items_in = (~own, outer, defs) => {
       let one = name => {
         let (item, _) = definition(name);
         let peers = List.map(needs(name), ~f=binding);
-        let inside = List.fold(peers, ~init=ctx, ~f=Ctx.extend_tvar);
+        let at = at_line(ctx, name);
+        let inside = List.fold(peers, ~init=at, ~f=Ctx.extend_tvar);
         let decl =
           resolve_in(~own, ~together=recursive, inside, item.tp, item.def)
           |> Option.value_exn;
@@ -344,10 +378,16 @@ and resolve_items_in = (~own, outer, defs) => {
             | Called(_) => ty
             }
           );
-        let typ = close(decl.typ);
+        let typ =
+          (
+            phys_equal(ctx, at)
+              ? decl.typ
+              : Typ.leave_scope(~inner=inside, ~outer=ctx, decl.typ)
+          )
+          |> close;
         {
           ...decl,
-          at: ctx,
+          at,
           group: List.is_empty(peers) ? None : Some(bind(inside, decl)),
           equation:
             List.for_all(peers, ~f=(e: Ctx.tvar_entry) =>
@@ -426,7 +466,7 @@ and resolve_items_in = (~own, outer, defs) => {
             let decl = Hashtbl.find_exn(read, name);
             save({
               ...decl,
-              group: Some(group),
+              group: Some(at_line(group, name)),
             });
           },
         );
@@ -439,7 +479,23 @@ and resolve_items_in = (~own, outer, defs) => {
     switch (TPat.alias_head(tp)) {
     | Some((x, head, _))
         when Hashtbl.mem(definitions, TyVar.named_at(x, TPat.rep_id(head))) =>
-      Some(resolve(ctx, TyVar.named_at(x, TPat.rep_id(head))))
+      let name = TyVar.named_at(x, TPat.rep_id(head));
+      let decl = resolve(ctx, name);
+      if (!phys_equal(decl.at, ctx)) {
+        let extra =
+          Typ.free_vars(def)
+          |> List.filter_map(~f=var => {
+               let root = TyVar.written(var);
+               Option.bind(Ctx.lookup_var(ctx, root), ~f=entry =>
+                 Option.is_some(Ctx.lookup_var_named(decl.at, entry.name))
+                   ? None : Some(entry)
+               );
+             });
+        if (!List.is_empty(extra)) {
+          seen(name, extra);
+        };
+      };
+      Some(decl);
     | _ => resolve_in(~own, ctx, tp, def)
     };
   let ctx =
@@ -522,8 +578,12 @@ and close_in = (~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
    them by where they are ([refer]). */
 and sig_item_scopes_in =
     (~own, ~known=?, ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => {
-  let { resolve, ctx, siblings } =
-    resolve_items_in(~own, ctx, TypeItems.of_signature(items));
+  with_values(
+    resolve_items_in(~own, ctx, TypeItems.of_signature(items)),
+    read_lines(~own, ~known?, items),
+  );
+}
+and read_lines = (~own, ~known=?, items, { resolve, ctx, siblings }: items) =>
   List.folding_map(
     Sig.declarations(items),
     ~init=(ctx, siblings),
@@ -630,10 +690,10 @@ and sig_item_scopes_in =
       };
     },
   );
-};
 
 let resolve = resolve_in(~own=[], ~together=false);
-let resolve_items = resolve_items_in(~own=[]);
+let with_items = (ctx, defs, check) =>
+  with_values(resolve_items_in(~own=[], ctx, defs), check);
 let close = close_in(~own=[]);
 let sig_item_scopes = sig_item_scopes_in(~own=[]);
 

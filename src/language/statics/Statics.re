@@ -4449,9 +4449,9 @@ and uexp_to_info_map_core =
           m,
         );
       };
-      let types = TypeDecl.resolve_items(ctx, TypeItems.of_module(items));
       let rec go_items =
               (
+                ~types: TypeDecl.items,
                 ~ctx,
                 /* The members the items before these export: the name each is
                    bound as, and its label. */
@@ -4477,7 +4477,7 @@ and uexp_to_info_map_core =
           )
         | [item, ...rest] =>
           let go_rest = (~redefined=redefined, ~ctx, ~siblings, m) =>
-            go_items(~ctx, ~siblings, ~redefined, rest, m);
+            go_items(~types, ~ctx, ~siblings, ~redefined, rest, m);
           let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
           let item = Mod.token_as_exp(item);
           switch (item.term) {
@@ -4826,7 +4826,9 @@ and uexp_to_info_map_core =
           };
         };
       let (c, m) =
-        go_items(~ctx=types.ctx, ~siblings=types.siblings, items, m);
+        TypeDecl.with_items(ctx, TypeItems.of_module(items), types =>
+          go_items(~types, ~ctx=types.ctx, ~siblings=types.siblings, items, m)
+        );
       let have_items = c.members;
       let as_sig = items =>
         Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;

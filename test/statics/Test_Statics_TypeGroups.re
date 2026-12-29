@@ -313,6 +313,47 @@ let examples = {
       "A hidden member in the group is closed",
       "module M = { type A = + Z + X(B); type B = + Y(A); type B = Bool } in ((X(Y(Z)) : M.A), (true : M.B))",
     ),
+    good(
+      "A type can depend on a later type which uses a previous module",
+      "module M = { type First = Last; module P = {type T = Int}; type Last = P.T } in (2 : M.First)",
+    ),
+    good(
+      "The same in a signature",
+      "type S = { type First = Last; module P : {type T = Int}; type Last = P.T } in fun (m : S) -> (2 : m.First)",
+    ),
+    single_mark_test(
+      "The earlier type has its final meaning before the module",
+      "{ type A = B; let x : A = false; module P = { type T = Int }; type B = P.T }",
+      fun
+      | ExpectationMismatch(_) => true
+      | _ => false,
+    ),
+    single_mark_test(
+      "An intervening module may itself refer to an earlier type",
+      "{ type A = B; let x : A = false; type C = Int; module P = {type T = C}; type B = P.T }",
+      fun
+      | ExpectationMismatch(_) => true
+      | _ => false,
+    ),
+    single_mark_test(
+      "Forward chains through more than one earlier module",
+      "{ type A = B; let x : A = false; type C = D; module P = {type T = C}; type B = P.T; module Q = {type T = Int}; type D = Q.T }",
+      fun
+      | ExpectationMismatch(_) => true
+      | _ => false,
+    ),
+    good(
+      "Intervening module shadows a path only on the later line",
+      "module P = { type T = Bool } in { type A = (P.T,B); let x : A = (true,2); module P = {type T = Int}; type B = P.T }",
+    ),
+    good(
+      "Intervening value is the second name of a module",
+      "module P = {type T = Int} in { type A = B; let m = P; type B = m.T; let x : A = 1 }",
+    ),
+    good(
+      "A recursive group can contain a path rooted between two declarations",
+      "module M = { type A = + X + Y(B); module P = { type T = Int }; type B = + Z(P.T,A) } in (Y(Z(1,X)) : M.A)",
+    ),
     single_mark_test(
       "An occurrence of self beside a sibling",
       "module M = { type A = + X + Y(B); type B = + N + S(A, B) } in (Y(S(X, false)) : M.A)",

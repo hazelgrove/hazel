@@ -42,7 +42,7 @@ type items = {
 let resolve: (Ctx.t, TPat.t, Typ.t) => option(t);
 
 /* As [resolve], with the other type definitions of this module. */
-let resolve_items: (Ctx.t, TypeItems.definitions) => items;
+let with_items: (Ctx.t, TypeItems.definitions, items => 'a) => 'a;
 
 /* The name is abstract in ctx while its definition is checked. */
 let needs_entries_of_itself: (Ctx.t, TyVar.t, Typ.t) => list((Typ.t, Typ.t));
