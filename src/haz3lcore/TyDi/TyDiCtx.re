@@ -5,6 +5,32 @@ open Language;
  * [scope], the whole ctx of the place, as statics does: a type in it can
  * mention a shadowed name. */
 
+/* The entries of [ctx] with a name that can start a suggestion the caller will
+   keep. The only caller, TyDi.set_buffer, keeps a suggestion only if it starts
+   with [prefix], the token left of the caret, and each suggestion below is an
+   entry's name with something after it (`(`, `.label`, `::`) or nothing. So the
+   token and the name must be prefixes one of the other. This comes before any
+   type is looked at: comparing types is the cost here, for every entry in scope
+   on every keystroke. No prefix: keep everything. */
+let could_start = (~prefix: option(string), ctx: Ctx.t): Ctx.t =>
+  switch (prefix) {
+  | None => ctx
+  | Some(tok) =>
+    let fits = name =>
+      String.is_prefix(name, ~prefix=tok)
+      || String.is_prefix(tok, ~prefix=name);
+    ctx.entries
+    |> List.filter(
+         ~f=
+           fun
+           | Ctx.VarEntry({ name, _ })
+           | ConstructorEntry({ name, _ }) => fits(name)
+           | LivelitEntry({ name, _ }) => fits("^" ++ name)
+           | TVarEntry({ name, _ }) => fits(TyVar.written(name)),
+       )
+    |> Ctx.of_entries(~use_mode=ctx.use_mode);
+  };
+
 /* For suggestions in patterns, suggest variables which
  * occur free in that pattern's scope. */
 let free_variables =
@@ -181,21 +207,6 @@ let bound_constructor_aps =
  * require recursive expansion. See also: List(Prod) types could generate
  * qualified suggestions where field types are wrapped in List(...). */
 
-/* Whether `name.` can start a suggestion the caller will keep. The only
- * caller, TyDi.set_buffer, keeps a suggestion only if it starts with the
- * token left of the caret; a qualified one is `name.label...`, so that
- * needs the token and `name.` to be prefixes one of the other. Checked
- * before the entry's type is normalized, which is the cost here, for every
- * variable in scope on every keystroke. No prefix: keep everything. */
-let could_qualify = (~prefix: option(string), name: string): bool =>
-  switch (prefix) {
-  | None => true
-  | Some(tok) =>
-    let head = name ++ ".";
-    String.is_prefix(head, ~prefix=tok)
-    || String.is_prefix(tok, ~prefix=head);
-  };
-
 /* The labels of a module or labeled tuple of type [typ], with their types. */
 let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
   switch (Typ.normalize(scope, typ) |> Typ.term_of) {
@@ -223,12 +234,11 @@ let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
   };
 
 let bound_qualified =
-    (~scope: Ctx.t, ~prefix=?, ty_expect: Typ.t, ctx: Ctx.t)
-    : list(TyDiSuggestion.t) =>
+    (~scope: Ctx.t, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.concat_map(
     ~f=
       fun
-      | Ctx.VarEntry({ typ, name, _ }) when could_qualify(~prefix, name) =>
+      | Ctx.VarEntry({ typ, name, _ }) =>
         List.filter_map(members(scope, typ), ~f=((label, field_ty)) =>
           Typ.is_consistent(scope, ty_expect, field_ty)
             ? Some({
@@ -250,12 +260,11 @@ let bound_qualified =
  * E.g., if String has (length=String->Int) and we expect Int,
  * suggest "String.length(". */
 let bound_qualified_aps =
-    (~scope: Ctx.t, ~prefix=?, ty_expect: Typ.t, ctx: Ctx.t)
-    : list(TyDiSuggestion.t) =>
+    (~scope: Ctx.t, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.concat_map(
     ~f=
       fun
-      | Ctx.VarEntry({ typ, name, _ }) when could_qualify(~prefix, name) =>
+      | Ctx.VarEntry({ typ, name, _ }) =>
         List.filter_map(
           members(scope, typ),
           ~f=
@@ -332,7 +341,7 @@ let bound_types =
 let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
   let ctx = Info.ctx_of(ci);
   let scope = ctx;
-  let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
+  let ctx = Ctx.filter_shadowed(ctx) |> could_start(~prefix);
   switch (ci) {
   | InfoExp({ ana, _ }) =>
     /* A constructor, applied or not, is checked under the implicit typfuns
@@ -343,8 +352,8 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
     bound_variables(~scope, ana, ctx)
     @ bound_livelits(~scope, ana, ctx)
     @ bound_aps(~scope, ana, ctx)
-    @ bound_qualified(~scope, ~prefix?, ana, ctx)
-    @ bound_qualified_aps(~scope, ~prefix?, ana, ctx)
+    @ bound_qualified(~scope, ana, ctx)
+    @ bound_qualified_aps(~scope, ana, ctx)
     @ bound_constructors(exp_position(scope_intro), ana_intro, ctx)
     @ bound_constructor_aps(exp_position(scope_intro), ana_intro, ctx);
   | InfoPat({ ana, co_ctx, _ }) =>
@@ -392,21 +401,24 @@ let suggest_lookahead_variable =
   };
   let ctx = Info.ctx_of(ci);
   let scope = ctx;
-  let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
+  let ctx = Ctx.filter_shadowed(ctx) |> could_start(~prefix);
   switch (ci) {
   | InfoExp({ ana, _ }) =>
     /* A list or a tuple literal is checked under implicit typfuns, as in
        suggest_variable; a comparison is not. */
     let (scope_intro, ana_intro) =
       ImplicitQuantification.under_typfuns(scope, ana);
-    let intro = (scope_intro, Ctx.filter_shadowed(scope_intro));
+    let intro = (
+      scope_intro,
+      Ctx.filter_shadowed(scope_intro) |> could_start(~prefix),
+    );
     let exp_refs = (~within as (scope, ctx)=(scope, ctx), ty) =>
       bound_variables(~scope, ty, ctx)
-      @ bound_qualified(~scope, ~prefix?, ty, ctx)
+      @ bound_qualified(~scope, ty, ctx)
       @ bound_constructors(exp_position(scope), ty, ctx);
     let exp_aps = (~within as (scope, ctx)=(scope, ctx), ty) =>
       bound_aps(~scope, ty, ctx)
-      @ bound_qualified_aps(~scope, ~prefix?, ty, ctx)
+      @ bound_qualified_aps(~scope, ty, ctx)
       @ bound_constructor_aps(exp_position(scope), ty, ctx);
     /* Under a `poly`, a tuple type keeps its written parentheses. */
     switch (Typ.strip_wrappers(ana_intro) |> Typ.term_of) {
