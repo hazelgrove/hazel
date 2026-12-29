@@ -383,6 +383,25 @@ let alias_cycle_tests = {
     "Typ alias cycles",
     [
       test_case(
+        "the same spelling at two binding sites is not a cycle",
+        `Quick,
+        () => {
+          let bind = (ctx, ty) => {
+            let id = Id.mk();
+            let x = TyVar.at("A", Binder(id));
+            (Ctx.extend_alias(ctx, x, id, ty), Typ.temp(Var(x)));
+          };
+          let (ctx, a) = bind(Ctx.empty, Typ.temp(Unknown(Internal)));
+          let (ctx, b) = bind(ctx, a);
+          check(
+            bool,
+            "a guard sees the hole through both aliases",
+            true,
+            StaticsBase.holds_of_definitions(ctx, ~holds=Typ.has_unknown, b),
+          );
+        },
+      ),
+      test_case(
         "a raw alias cycle normalizes to a stuck alias rather than throwing",
         `Quick,
         () => {
@@ -400,6 +419,16 @@ let alias_cycle_tests = {
                  Var(TyVar.of_written("A")) |> Typ.temp,
                );
           let var_a = Var(TyVar.of_written("A")) |> Typ.temp;
+          check(
+            bool,
+            "a cycle with no hole reaches no hole",
+            false,
+            StaticsBase.holds_of_definitions(
+              ctx,
+              ~holds=Typ.has_unknown,
+              var_a,
+            ),
+          );
           check_stuck("normalize", Typ.normalize(ctx, var_a));
           check_stuck(
             "weak_head_normalize",
