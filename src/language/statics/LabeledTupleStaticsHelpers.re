@@ -269,13 +269,10 @@ let sole_labeled_field = {
   );
 };
 
-/* Whether a tuple whose only entry is of type `entry` has the wrong label for
-   a tuple type whose only field is of type `field`, as (a=1) has for (b=Int).
-   It is not the value of that field with its label left out, as (a=1) is for
-   (b=(a=Int)): no tuple is of type `field`. */
-let mislabels_sole_field =
-    (ctx: Ctx.t, ~field: Typ.t, entry: TupleEntry.t(Typ.t)): bool =>
-  Option.is_some(Typ.match_tup_label(entry)) && is_no_tuple(ctx, field);
+/* Naming a tuple does not turn its labels into an omitted outer one.
+   Apply this to the surviving entries (after taking repeated labels). */
+let has_labels = entries =>
+  List.exists(entries, ~f=entry => Option.is_some(TupleEntry.known_label_name(entry)));
 
 /* The parts of `e` that give its value, and so are expected to be of the type
    that `e` is: the branches of an if or a case, the end of a let. */
@@ -378,18 +375,7 @@ let literal_entries = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
   | Projector(_) => None
   };
 
-/* The entries of `e` if it is a tuple literal with labels of its own. Where a
-   tuple type of one label is expected, such a literal must have that label. Any
-   other expression whose value is not of the type is put into the tuple
-   instead, whatever labels its value has:
-
-     let y : (c=(a=Int, b=Int)) = (a=1, b=2) in y                    error
-     let x = (a=1, b=2) in let y : (c=(a=Int, b=Int)) = x in y       (c=x)
-
-   Labels are inferred for literals where a type is expected. This is not stable
-   under giving the value a name, as constructor inference for sum types is not
-   either.
-
+/* A tuple literal with labels must be read at the expected tuple itself.
    An entry has a label of its own only if it has a name: `(1, 2)` has none, and
    neither has `(_=1)`, whose `_` says so. A label that is still a hole may yet
    be filled with `_`. A repeated label counts as none here too, and the entries
@@ -399,12 +385,7 @@ let with_own_labels =
   let entries =
     TupleEntry.take_repeated_labels(entries)
     |> List.map(~f=TupleEntry.map(snd));
-  Option.some_if(
-    List.exists(entries, ~f=entry =>
-      Option.is_some(TupleEntry.known_label_name(entry))
-    ),
-    entries,
-  );
+  Option.some_if(has_labels(entries), entries);
 };
 let labeled_literal = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
   literal_entries(Exp.strip_wrappers(e)) |> Option.bind(~f=with_own_labels);
@@ -565,31 +546,10 @@ let rec labels_missing_around =
   };
 };
 
-/* A join may take labels around the whole value. Its branches have
-   their own facts. A literal with its own labels must be read as written.
-   Keep the missing labels for statics to mark the offending entries. */
-let literal_type = (ctx, ~joined, ana, entries) =>
-  switch (labels_missing_around(ctx, ana, entries)) {
-  | Some(([l, ...ls], inner)) when !joined && Option.is_some(with_own_labels(entries)) =>
-    Error((l, ls, inner))
-  | Some((_, ty)) => Ok(Some(ty))
-  | None => Ok(None)
-  };
-
-/* Only a refused lift needs a special mark. Mismatches of individual
-   entries are reported by match_entries when the literal is checked. */
-let refused_labels = (ctx, ana, e) =>
-  labeled_literal(e)
-  |> Option.bind(~f=entries =>
-       literal_type(ctx, ~joined=false, ana, entries)
-       |> Result.error
-       |> Option.map(~f=missing => (entries, missing))
-     );
-
-let match_literal = (ctx, ~joined, ana, entries) => {
+let match_literal = (ctx, ana, entries) => {
   open Util.OptUtil.Syntax;
-  let* ty =
-    literal_type(ctx, ~joined, ana, entries) |> Result.ok |> Option.join;
+  let* (missing, ty) = labels_missing_around(ctx, ana, entries);
+  let* () = Option.some_if(List.is_empty(missing) || !has_labels(entries), ());
   let (entries, fields) =
     MatchedTyp.prod_strict(ctx, entries, TupleEntry.term_claim, ty);
   let* fields = fields;
@@ -704,6 +664,13 @@ let shape_mismatch_message =
       Some([
         Message.Text(sizes ++ "; missing "),
         ...named_labels_parts(missing),
+      ])
+    | (None, [name]) when expected_size == 1 =>
+      Some([
+        Message.Text("Unexpected label "),
+        Label(List.hd_exn(actual_names)),
+        Text("; expecting label "),
+        Label(name),
       ])
     | (None, [_, ..._]) =>
       Some(
@@ -1029,8 +996,19 @@ let match_entries =
     | []
     | [_, _, ..._] => None
     };
+  /* In (b=1) checked against (a=(b=Int)), b names a field of
+     this tuple. Reporting its unexpected label should not also
+     check 1 as if the user had written (a=1). */
+  let wrong_outer_label =
+    has_labels(entries)
+    && Option.exists(labels_missing_around(ctx, ana, entries), ~f=((missing, _)) =>
+         !List.is_empty(missing)
+       );
   let (matched, tys, fits_without_unexpected) =
     switch (sole_value_type, List.exists(entries, ~f=unexpected)) {
+    | (_, bad_label) when wrong_outer_label =>
+      (List.map(entries, ~f=entry => (None, entry)), None, bad_label)
+
     | (Some(ty), _) => (
         List.map(entries, ~f=entry => (None, entry)),
         Some([Grammar.Unlabeled(ty)]),

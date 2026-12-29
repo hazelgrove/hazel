@@ -521,7 +521,7 @@ let tests = [
       marked(
         "a variable whose tuple has another label",
         "let t = (a=1) in let p : (b=Int) = ⟦t⟧ in p",
-        "Missing label b; expecting label b",
+        "Unexpected label a; expecting label b",
       ),
       marked(
         "an inconsistent expression lifted into a singleton label",
@@ -551,9 +551,10 @@ let tests = [
         "a label left out beside a written one of the same name as its variable",
         "let (x, x=y) : (x=Int, y=Int) = (x=1, y=2) in x + y",
       ),
-      unmarked(
-        "a single label left out around a variable's tuple",
-        "let t = (a=1) in let p : (b=(a=Int)) = t in p",
+      marked(
+        "a named tuple cannot be lifted into another field",
+        "let t = (a=1) in let p : (b=(a=Int)) = ⟦t⟧ in p",
+        "Unexpected label a; expecting label b",
       ),
       unmarked(
         "a label where an unknown entry may take it",

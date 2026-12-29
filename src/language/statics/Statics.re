@@ -1908,10 +1908,8 @@ and uexp_to_info_map_core =
 
      The premise is the only analysis of [e] at [ty], and all that is known of
      the lifted value comes from it. To analyze [e] a second time inside the
-     tuple would double the work at each level of a nested value.
-     [inner_labels] are those of further such tuples within it, outermost
-     first. */
-  let lift_into_singleton = (~inner_labels=[], l, entry_ty, m) => {
+     tuple would double the work at each level of a nested value. */
+  let lift_into_singleton = (~check_labels=false, l, entry_ty, m) => {
     /* The tuple takes the ids of [e], so [e] in it needs an id of its own: the
        same at each walk, as what is found at [e] is kept by it. */
     let original =
@@ -1937,17 +1935,16 @@ and uexp_to_info_map_core =
       ...entry,
       user_term: uexp,
     };
-    let value =
-      List.fold_right(inner_labels, ~init=entry_elab, ~f=(l, value) =>
-        Tuple([TupleEntry.labeled(l, value)]) |> Exp.fresh
-      );
-    let singleton_type = value_ty =>
-      List.fold_right([l, ...inner_labels], ~init=value_ty, ~f=(l, ty) =>
-        Prod([Typ.labeled_entry(l, ty)]) |> Typ.temp
-      );
+    let singleton_type = ty => Prod([Typ.labeled_entry(l, ty)]) |> Typ.temp;
     let (info, elab, m) =
       add(
-        ~elab_term=Tuple([TupleEntry.labeled(l, value)]) |> rewrap,
+        ~elab_term=
+          /* An open entry of a tuple type, as in (?, ?), can hide a
+             label. Let the cast see the actual value before lifting. */
+          (check_labels
+             ? Asc(entry_elab, embedded_typ(ctx, singleton_type(entry.elab_syn_ty)))
+             : Tuple([TupleEntry.labeled(l, entry_elab)]))
+          |> rewrap,
         ~elab_syn_ty=singleton_type(entry.elab_syn_ty),
         ~syn_ty=singleton_type(entry.syn_ty),
         ~disputed=
@@ -1957,7 +1954,7 @@ and uexp_to_info_map_core =
         ~probe_targets=entry.probe_targets,
         ~label_inference=
           Info.singleton_label_inferences(
-            [l, ...inner_labels],
+            [l],
             ~within=entry.label_inference,
             ~entry=label_inference =>
             {
@@ -1982,59 +1979,6 @@ and uexp_to_info_map_core =
       label_inference: info.label_inference,
     };
     (info, elab, Map.replace_exp(Exp.rep_id(uexp), written, m));
-  };
-
-  /* A tuple literal with labels of its own where one other label, `l`, is
-     expected. That is the error, on each label that is not `l`, or on the tuple
-     if there is none, as in (a=1, 2) for (a=(a=Int, Int)). The rest is checked,
-     and runs, as if the missing labels were around it. */
-  let refused_literal = (entries, inner_ty, l, ~inner_labels, m) => {
-    let (info, elab, m) = lift_into_singleton(~inner_labels, l, inner_ty, m);
-    let unexpected =
-      List.filter_map(entries, ~f=entry =>
-        switch (entry) {
-        | Grammar.Labeled(_, { term: Label(name), _ } as label, _)
-            when !LabeledTuple.equal_label(name, l) =>
-          Some((name, label))
-        | Labeled(
-            _,
-            {
-              term:
-                Label(_) | ExplicitNonlabel | EmptyHole | Invalid(_) |
-                MultiHole(_),
-              _,
-            },
-            _,
-          )
-        | Unlabeled(_) => None
-        }
-      );
-    let m =
-      switch (unexpected) {
-      | [] =>
-        let tuple = Exp.strip_wrappers(uexp);
-        let syn =
-          switch (Map.lookup_exp(Exp.rep_id(tuple), m)) {
-          | Some({ syn_ty, _ }) => syn_ty
-          | None => Unknown(Internal) |> Typ.temp
-          };
-        append_mark_exp(
-          m,
-          tuple,
-          [
-            ExpectationMismatch({
-              ana,
-              syn,
-              written_size: Some(List.length(entries)),
-            }),
-          ],
-        );
-      | [_, ..._] =>
-        List.fold(unexpected, ~init=m, ~f=(m, (name, label)) =>
-          set_marks_label(m, label, [InvalidLabel(name, [l])])
-        )
-      };
-    (info, elab, m);
   };
 
   // HACK: we use the co-context to check for unused variables in surrounding
@@ -5534,15 +5478,10 @@ and uexp_to_info_map_core =
   // This is for lifting single values into a singleton labeled tuple when the label is not present
 
   switch (LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ana)) {
-  /* A literal with labels of its own is not lifted, nor a module that is
-     written out: ana goes down to it, and any other branch is lifted by
-     itself. */
+  /* A literal with labels must be read as written. In a branch,
+     let each expression decide for itself. */
   | Some(_) when LabeledTupleStaticsHelpers.gives_labeled_literal(uexp) =>
-    switch (LabeledTupleStaticsHelpers.refused_labels(ctx, ana, uexp)) {
-    | Some((entries, (l, inner_labels, inner_ty))) =>
-      refused_literal(entries, inner_ty, l, ~inner_labels, m)
-    | None => default_case()
-    }
+    default_case()
   | Some((_, l1, ana_ty))
       when LabeledTupleStaticsHelpers.is_constructed_exp(ctx, uexp) =>
     lift_into_singleton(l1, ana_ty, m)
@@ -5553,16 +5492,11 @@ and uexp_to_info_map_core =
        branches. */
     let (e, _, m_types) = go(~ana=syn, ~only_type=true, uexp, Map.empty);
 
-    switch (Typ.tuple_type(MatchedTyp.head(ctx, e.elab_syn_ty))) {
-    | Entries([entry])
-        when
-          Typ.may_line_up(ana_entry, entry)
-          || LabeledTupleStaticsHelpers.mislabels_sole_field(
-               ctx,
-               ~field=ana_ty,
-               entry,
-             ) =>
+    let head = MatchedTyp.head(ctx, e.elab_syn_ty);
+    switch (Typ.tuple_type(head)) {
+    | Entries(entries) when LabeledTupleStaticsHelpers.has_labels(entries) =>
       default_case()
+    | Entries([entry]) when Typ.may_line_up(ana_entry, entry) => default_case()
     /* Only the value tells whether it is the one-entry tuple or that entry's
        value, so a cast decides as the program runs
        (Ascriptions.is_value_of_field). */
@@ -5572,8 +5506,22 @@ and uexp_to_info_map_core =
     | Entries(_)
     | NoTuple when has_branch_of_unknown_type(ctx, m_types, uexp) =>
       default_case()
-    | Entries(_)
-    | NoTuple => lift_into_singleton(l1, ana_ty, m)
+    | Entries(entries) =>
+      lift_into_singleton(
+        ~check_labels=List.exists(entries, ~f=entry =>
+          Poly.equal(Typ.label_claim(entry), TupleEntry.Open)
+        ),
+        l1, ana_ty, m,
+      )
+    | NoTuple =>
+      switch (head.term) {
+      /* A type variable can later stand for a labeled tuple. A
+         polymorphic definition must write the label in this case. */
+      | Var(_)
+      | Path(_)
+      | TypParamAp(_) => default_case()
+      | _ => lift_into_singleton(l1, ana_ty, m)
+      }
     };
   // So for performance reasons we'll just do it here.
   | None =>
@@ -5920,7 +5868,7 @@ and upat_to_info_map =
     (entry, lifted);
   };
 
-  /* refused_literal for a tuple pattern with labels of its own. Such a rule may
+  /* Recovery for a tuple pattern with labels of its own. Such a rule may
      not match, as any other with an error. */
   let refused_pattern = (entries, inner_ty, l, ~inner_labels, m) => {
     let (entry, (info, elab, m)) =
@@ -6724,15 +6672,9 @@ and upat_to_info_map =
         let (e, _, _) = go(~only_type=true, ~ana=syn, ~ctx, upat, Map.empty);
 
         switch (Typ.tuple_type(MatchedTyp.head(ctx, e.ty))) {
-        | Entries([entry])
-            when
-              Typ.may_line_up(ana_entry, entry)
-              || LabeledTupleStaticsHelpers.mislabels_sole_field(
-                   ctx,
-                   ~field=ana_ty,
-                   entry,
-                 ) =>
+        | Entries(entries) when LabeledTupleStaticsHelpers.has_labels(entries) =>
           default_case()
+        | Entries([entry]) when Typ.may_line_up(ana_entry, entry) => default_case()
         | MayBeTuple =>
           switch (Pat.strip_wrappers(upat).term) {
           /* A parameter that is called as the label takes what the entry holds:

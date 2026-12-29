@@ -35,35 +35,17 @@ let is_no_tuple: (Ctx.t, Typ.t) => bool;
    `type R = (x=R)`. */
 let sole_labeled_field:
   (Ctx.t, Typ.t) => option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t));
-/* Whether a tuple whose only entry is of type `entry` has the wrong label for
-   a tuple type whose only field is of type `field`, rather than being that
-   field's value with its label left out */
-let mislabels_sole_field: (Ctx.t, ~field: Typ.t, TupleEntry.t(Typ.t)) => bool;
+/* A tuple with any named entry never takes an implicit outer label. */
+let has_labels: list(TupleEntry.t('e)) => bool;
 /* The entries of a tuple literal; None for any other expression, also for one in
    parentheses */
 let literal_entries: Exp.t => option(list(TupleEntry.t(Exp.t)));
 /* The branches of an if or a case, the end of a let, and any other part of an
    expression that gives its value and is of its type */
 let value_positions: Exp.t => list(Exp.t);
-/* The entries of a tuple literal with labels of its own, also in parentheses,
-   without the labels that it repeats.
-   Where a tuple of one label is expected, it is not put into one, as any other
-   expression may be. */
-let labeled_literal: Exp.t => option(list(TupleEntry.t(Exp.t)));
-/* The same for a tuple pattern with labels of its own */
-/* A labeled literal refused a lift, its missing labels and the type within. */
-let refused_labels:
-  (Ctx.t, Typ.t, Exp.t) =>
-  option(
-    (
-      list(TupleEntry.t(Exp.t)),
-      (LabeledTuple.label, list(LabeledTuple.label), Typ.t),
-    ),
-  );
 /* The entries of a tuple pattern with labels of its own */
 let labeled_pattern: Pat.t => option(list(TupleEntry.t(Pat.t)));
-/* Whether an expression is such a literal or a module that is written out, or
-   has one in a value position */
+/* Whether a tuple literal with labels occurs in a value position. */
 let gives_labeled_literal: Exp.t => bool;
 /* The labels that are missing around such a literal for it to be of a type,
    outermost first, and the type expected within them. None if its own labels are
@@ -72,10 +54,9 @@ let labels_missing_around:
   (Ctx.t, Typ.t, list(TupleEntry.t('e))) =>
   option((list(LabeledTuple.label), Typ.t));
 /* The entries in field order and the types to check them against.
-   A join may be lifted even when it has labels, as its branches are
-   checked separately. None for a mismatch or an unknown with no fields. */
+   None for a mismatch or an unknown with no fields. */
 let match_literal:
-  (Ctx.t, ~joined: bool, Typ.t, list(TupleEntry.t('e))) =>
+  (Ctx.t, Typ.t, list(TupleEntry.t('e))) =>
   option((list(TupleEntry.t('e)), list(TupleEntry.t(Typ.t))));
 let infer_labels:
   (list(TupleEntry.t('e)), list(TupleEntry.t(Typ.t))) =>

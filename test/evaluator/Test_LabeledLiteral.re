@@ -1,7 +1,5 @@
-/* Which expressions and patterns are put into a tuple of one label where one is
-   expected.
-   A tuple literal with labels of its own is not: its labels are read as they
-   are written. Any other expression is, whatever labels its value has. */
+/* A value with labels of its own never takes another label around it.
+   This applies to the literal, to a value given a name and to casts at ?. */
 open Alcotest;
 open Language;
 open Test_Statics_Prelude;
@@ -10,7 +8,7 @@ module Gen = QCheck.Gen;
 let parse_exp = AtOnce.exp;
 
 /* The errors and the result of a program, which runs also with errors */
-let outcome = (src: string): (list(string), string) => {
+let evaluate = (src: string): (list(string), Exp.t) => {
   let (map, elab) =
     Statics.mk(
       CoreSettings.on,
@@ -20,9 +18,21 @@ let outcome = (src: string): (list(string), string) => {
   let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
   (
     List.sort(messages(map), ~compare=String.compare),
-    Test_LabelSoundness.show(result),
+    result,
   );
 };
+let outcome = src => {
+  let (errors, result) = evaluate(src);
+  (errors, Test_LabelSoundness.show(result));
+};
+
+/* A failed check may leave casts around the tuple. Compare the value at
+   the cast, including its labels, without relying on the printed type. */
+let rec under_cast = (e: Exp.t) =>
+  switch (Exp.strip_wrappers(e).term) {
+  | Asc(v, _) => under_cast(v)
+  | _ => e
+  };
 
 let gives = (name, programs) =>
   test_case(name, `Quick, () =>
@@ -164,34 +174,41 @@ let label_errors = ({ entries, label, _ }: literal): (bool, list(string)) => {
   (fits, expected);
 };
 
-/* A literal with a name for a label is refused, unless it is the one entry
-   that is expected. The value has the type of the field, so there is no other
-   error, and it runs as if the label were written around it. */
-let refused_with = (literal, src, ~result as expected_result): bool => {
-  let (errors, result) = outcome(src);
+/* Check a refused literal both statically and at the cast where it
+   stops. The value underneath must still be the given tuple. */
+let check_entries = (~named, literal, src, ~result as expected_result) => {
+  let (errors, v) = evaluate(src);
   let (fits, expected) = label_errors(literal);
-  if (!List.equal(String.equal, errors, expected)) {
+  let refused = !List.is_empty(expected);
+  if (named ? Bool.equal(refused, List.is_empty(errors))
+            : !List.equal(String.equal, errors, expected)) {
     QCheck.Test.fail_reportf(
-      "`%s` has the errors [%s], not [%s]",
+      "`%s` has the errors [%s], expected [%s]",
       src,
       String.concat(~sep="; ", errors),
       String.concat(~sep="; ", expected),
     );
   };
-  if (!fits && !String.equal(result, expected_result)) {
-    QCheck.Test.fail_reportf(
-      "`%s` gives %s, not %s",
-      src,
-      result,
-      expected_result,
-    );
+  let result = Test_LabelSoundness.show(v);
+  if (!fits) {
+    let correct =
+      if (refused) {
+        let original = snd(evaluate(written(literal.entries)));
+        Test_LabelSoundness.shows_why(v)
+        && Alcotest.equal(Test_Evaluator_Prelude.testable_exp(), original, under_cast(v));
+      } else {
+        String.equal(result, expected_result);
+      };
+    if (!correct) {
+      QCheck.Test.fail_reportf("`%s` gives %s", src, result);
+    };
   };
   true;
 };
 let as_field = ({ label, field, _ }) =>
   "(" ++ label ++ "=" ++ snd(field) ++ ")";
 let refused_if_labels_do_not_fit = literal =>
-  refused_with(literal, print(literal), ~result=as_field(literal));
+  check_entries(~named=false, literal, print(literal), ~result=as_field(literal));
 
 /* The same of a pattern that is written as the literal is, for a function's
    parameter: each variable gets its value. */
@@ -206,35 +223,23 @@ let pattern_program = ({ entries, label, field, _ } as literal) => {
     as_field(literal),
   );
 };
-let pattern_refused_if_labels_do_not_fit = ({ entries, _ } as literal) =>
-  refused_with(
-    literal,
-    pattern_program(literal),
-    ~result=
-      "[" ++ String.concat(~sep=", ", List.map(entries, ~f=snd)) ++ "]",
-  );
+let pattern_refused_if_labels_do_not_fit = ({ entries, _ } as literal) => {
+  let src = pattern_program(literal);
+  let (errors, result) = outcome(src);
+  let (fits, expected) = label_errors(literal);
+  let values = "[" ++ String.concat(~sep=", ", List.map(entries, ~f=snd)) ++ "]";
+  List.equal(String.equal, errors, expected)
+  && (fits || String.equal(result, values))
+  || QCheck.Test.fail_reportf("`%s` gives %s with [%s]", src, result, String.concat(~sep="; ", errors));
+};
 
-/* The same value through a variable is put into the tuple whatever its labels
-   are, unless it has the one that is expected. */
-let accepted_by_name = (literal): bool => {
-  let { entries, label, field, _ } = literal;
-  let src =
-    "let x = " ++ written(entries) ++ " in " ++ program(literal, "x");
-  let as_field = "(" ++ label ++ "=" ++ snd(field) ++ ")";
-  switch (entries) {
-  | [(l, _)] when String.equal(l, label ++ "=") => true
-  | _ =>
-    let (errors, result) = outcome(src);
-    List.is_empty(errors)
-    && String.equal(result, as_field)
-    || QCheck.Test.fail_reportf(
-         "`%s` gives %s, not %s, with the errors [%s]",
-         src,
-         result,
-         as_field,
-         String.concat(~sep="; ", errors),
-       );
-  };
+let by_name = literal =>
+  "let x = " ++ written(literal.entries) ++ " in " ++ program(literal, "x");
+let refused_also_by_name = literal => {
+  let (fits, _) = label_errors(literal);
+  /* A tuple with the right label is checked field by field as a
+     literal. Its value already has its field type when named. */
+  fits || check_entries(~named=true, literal, by_name(literal), ~result=as_field(literal));
 };
 
 let law = (~print=print, name, holds) =>
@@ -280,90 +285,84 @@ let tests = (
       "let t : (d=(c=(a=Int, b=Int))) = (⟦c⟧=(a=1, b=2)) in t",
       unexpected("c", "d"),
     ),
-    gives(
-      "A literal is refused, and runs as if the label were around it",
-      [
-        (
-          "let t : (a=(b=Int)) = (b=1) in t.a.b",
-          [unexpected("b", "a")],
-          "1",
-        ),
-        (f ++ "f(a=1, b=2)", a_and_b, a_b),
-        (f ++ "f((a=1, b=2))", a_and_b, a_b),
-        (f ++ "(a=1, b=2) |> f", a_and_b, a_b),
-        (y ++ a_b ++ " in y.c", a_and_b, a_b),
-        (y ++ "((a=1, b=2)) in y.c", a_and_b, a_b),
-        (a_b ++ " : (c=(a=Int, b=Int))", a_and_b, "(c=(a=1, b=2))"),
-        (
-          "type T = +A(c=(a=Int, b=Int)) in A(a=1, b=2)",
-          a_and_b,
-          "A(c=(a=1, b=2))",
-        ),
-        (
+    test_case(
+      "A wrong label leaves the value intact under a failed cast",
+      `Quick,
+      () => {
+        let refused = (src, labels) => {
+          let (errors, v) = evaluate(src);
+          check(list(string), src, labels, errors);
+          check(bool, src ++ " gives " ++ Test_LabelSoundness.show(v), true, Test_LabelSoundness.shows_why(v));
+        };
+        List.iter(
+          [
+            "let t : (a=(b=Int)) = (b=1) in t.a.b",
+            "let t : (a=(b=Int)) = (b=1) in t",
+          ],
+          ~f=src => refused(src, [unexpected("b", "a")]),
+        );
+        List.iter(
+          [
+            f ++ "f(a=1, b=2)",
+            f ++ "f((a=1, b=2))",
+            f ++ "(a=1, b=2) |> f",
+            y ++ a_b ++ " in y.c",
+            y ++ "((a=1, b=2)) in y.c",
+            a_b ++ " : (c=(a=Int, b=Int))",
+            "type T = +A(c=(a=Int, b=Int)) in A(a=1, b=2)",
+            "let (t : (c=(a=Int, b=Int))) = (a=1, b=2) in t.c",
+            "let f = fun (t : (c=(a=Int, b=Int))) -> t.c in f(a=1, b=2)",
+            "let f = fun ((c=p), z : Int) : ((c=(a=Int, b=Int)), Int) -> p in f((a=1, b=2), 3)",
+            y ++ "case 1 | 1 => (a=1, b=2) | _ => (3, 4) end in y.c",
+            y ++ "let z = 1 in (a=z, b=2) in y.c",
+            y ++ "(let z = 1 in z; (a=z, b=2)) in y.c",
+          ],
+          ~f=src => refused(src, a_and_b),
+        );
+        refused(
           "let t : (a=(a=Int, Int)) = (a=1, 2) in t",
           ["Expecting a tuple of 1 element but got 2 elements"],
-          "(a=(a=1, 2))",
-        ),
-      ],
+        );
+      },
+    ),
+    test_case(
+      "Labels survive variables, calls, extension, branches and casts",
+      `Quick,
+      () => {
+        let check_value = (~hidden=false, expr) => {
+          let src = "let x = (a=1, b=2) in " ++ y ++ expr ++ " in y";
+          let (errors, v) = evaluate(src);
+          check(bool, src, hidden, List.is_empty(errors));
+          check(bool, src, true, Test_LabelSoundness.shows_why(v));
+          check(string, src, a_b, Test_LabelSoundness.show(under_cast(v)));
+        };
+        List.iter(
+          [
+            "x",
+            "(fun z -> (a=z, b=2))(1)",
+            "(x : (a=Int, b=Int))",
+            "((a=1) ... (b=2))",
+            "(case 1 | 1 => x | _ => (3, 4) end)",
+            "if false then (a=3, b=4) else x",
+          ],
+          ~f=expr => check_value(expr),
+        );
+        List.iter(["(x : ?)", "(x : (?, ?))"], ~f=check_value(~hidden=true));
+        let fn = "let f : a -> (c=a) = fun p -> p in ";
+        List.iter(["f(x)", "f@<(a=Int, b=Int)>(x)"], ~f=call => check_value("(" ++ fn ++ call ++ ")"));
+      },
     ),
     gives(
-      "A pattern's annotation expects the label too",
+      "An existing field must be supplied explicitly",
       [
-        ("let (t : (c=(a=Int, b=Int))) = (a=1, b=2) in t.c", a_and_b, a_b),
-        (
-          "let f = fun (t : (c=(a=Int, b=Int))) -> t.c in f(a=1, b=2)",
-          a_and_b,
-          a_b,
-        ),
-        (
-          "let f = fun ((c=p), z : Int) : ((c=(a=Int, b=Int)), Int) -> p in f((a=1, b=2), 3)",
-          a_and_b,
-          a_b,
-        ),
-      ],
-    ),
-    /* Each branch by itself: only the literal is refused. */
-    gives(
-      "A literal in a branch, or at the end of a let",
-      [
-        (
-          y ++ "case 1 | 1 => (a=1, b=2) | _ => (3, 4) end in y.c",
-          a_and_b,
-          a_b,
-        ),
-        (
-          "let x = (a=1, b=2) in "
-          ++ y
-          ++ "case 2 | 1 => (a=3, b=4) | _ => x end in y.c",
-          a_and_b,
-          a_b,
-        ),
-        (
-          "let x : ? = (a=1, b=2) in "
-          ++ y
-          ++ "if true then x else (a=3, b=4) in y.c",
-          a_and_b,
-          a_b,
-        ),
-        (y ++ "let z = 1 in (a=z, b=2) in y.c", a_and_b, a_b),
-        (y ++ "(let z = 1 in z; (a=z, b=2)) in y.c", a_and_b, a_b),
+        ("let p = (a=1) in p : (b=?)", [unexpected("a", "b")], "(a=1):(b=?)"),
+        ("let x : ? = (b=1) in let t : (a=(b=Int)) = x in t", [], "(b=1):(a=(b=Int))"),
+        ("let x = (b=1) in let t : (a=(b=Int)) = (a=x) in t", [], "(a=(b=1))"),
       ],
     ),
     accepted(
-      "Any other expression is put into the tuple",
+      "An unlabeled value takes the missing label",
       [
-        ("let x = (a=1, b=2) in " ++ y ++ "x in y.c", a_b),
-        ("let x = (a=1, b=2) in " ++ f ++ "f(x)", a_b),
-        ("let g = fun z -> (a=z, b=2) in " ++ f ++ "f(g(1))", a_b),
-        (f ++ "f(((a=1, b=2) : (a=Int, b=Int)))", a_b),
-        (f ++ "f((a=1) ... (b=2))", a_b),
-        (
-          "let x = (a=1, b=2) in "
-          ++ y
-          ++ "case 1 | 1 => x | _ => (3, 4) end in y.c",
-          a_b,
-        ),
-        ("let x : ? = (b=1) in let t : (a=(b=Int)) = x in t", "(a=(b=1))"),
         ("let t : (a=Int) = 1 in t", "(a=1)"),
         (y ++ "(1, 2) in y.c", a_b),
         (f ++ "f(1, 2)", a_b),
@@ -441,5 +440,5 @@ let tests = (
       ],
     ),
   ]
-  @ law("The same value with a name is accepted", accepted_by_name),
+  @ law(~print=by_name, "The same rule holds of a named tuple", refused_also_by_name),
 );

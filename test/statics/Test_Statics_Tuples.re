@@ -100,7 +100,12 @@ module LetPatternLabels = {
     marks(
       "A module is not a labeled tuple in the value of a field",
       "let v = (n={ let a = 1 }) in let x : (m={ let a : Int }) = v in x",
-      ["Missing label m; expecting label m"],
+      ["Unexpected label n; expecting label m"],
+    ),
+    marks(
+      "A named field is not a missing outer one",
+      {|let v = (b=?) in let x : (a=b=c=?) = v in x|},
+      ["Unexpected label b; expecting label a"],
     ),
     marks(
       "A field checked against a signature checks its value",
@@ -1444,8 +1449,8 @@ let tests = (
       ),
     ),
     fully_consistent_typecheck(
-      "nested different singleton labeled arguments",
-      {|let v = (b=?) in let x : (a=b=c=?) = v in x|},
+      "A named tuple in a written singleton field",
+      {|let v = (b=?) in let x : (a=b=c=?) = (a=v) in x|},
       Some(
         prod_entries([
           labeled(

@@ -528,7 +528,6 @@ let solve =
             );
           LabeledTupleStaticsHelpers.match_literal(
             ctx,
-            ~joined=Poly.equal(origin, Joined),
             expected,
             entries,
           )
@@ -542,15 +541,20 @@ let solve =
                  },
                )
              );
-        /* Only tuple literals have entries to arrange. A value of any
-           shape can be the contents of one labeled field. */
+        /* Only a literal can be arranged. A value with labels of its
+           own must fit the outer tuple as it stands. */
         | term =>
           switch (
             LabeledTupleStaticsHelpers.sole_labeled_field(ctx, expected)
           ) {
           | Some((_, _, inner)) =>
             Typ.is_consistent(ctx, expected, given)
-            || fits(~origin, inner, given)
+            || (
+              switch (Typ.tuple_type(MatchedTyp.head(ctx, given))) {
+              | Entries(es) when LabeledTupleStaticsHelpers.has_labels(es) => false
+              | _ => fits(~origin, inner, given)
+              }
+            )
           | None =>
             switch (term) {
             | List(elem) when literal =>

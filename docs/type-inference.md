@@ -62,6 +62,14 @@ values disagree, a list can still have element type `?`. For example,
 `id([p,true])` is `id@<[?]>([p,true])`. At `[?]` the elements keep
 their own labels.
 
+An expected type of one named field can put that label around a
+value only when the value has no labels of its own. With
+`p = (a=1,2)` and `q = (b=p)`, `id([p,q])` keeps both entries as they
+are, in either order. Naming the tuple, returning it from a call or
+casting it through `?` never adds `b` around `p`. Write `(b=p)` to
+construct that tuple. A module has members, so it can be the value
+of a field just as a number can.
+
 Where one part of a type does not fit, the others still say what they have
 (`Typ.unknown_parts`): with `f : (a, Int) -> a` and `p : (Int, Bool)`, `f(p)` is
 `f@<Int>(p)`, and the error is at `p`.

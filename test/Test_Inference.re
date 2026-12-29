@@ -744,10 +744,21 @@ let tuple_examples = {
   let points = "id@<[" ++ point ++ "]>";
   let keep = "let keep : [a] -> [a] = fun xs -> xs in ";
   let mixed = "id@<[?]>";
+  let fields = "let p = (a=1,2) in let q = (b=p) in ";
   [
     (
       id ++ "id@<[Option(Int)]>([None@<Int>,Some@<Int>(1)])",
       Ok("[None@<Int>,Some@<Int>(1)]"),
+    ),
+    /* The singleton type of q cannot put a label around p. */
+    (id ++ fields ++ mixed ++ "([p,q])", Ok("[(a=1,2),(b=(a=1,2))]")),
+    (id ++ fields ++ mixed ++ "([q,p])", Ok("[(b=(a=1,2)),(a=1,2)]")),
+    (fields ++ "Some@<[?]>([p,q])", Ok("Some@<[?]>([(a=1,2),(b=(a=1,2))])")),
+    (fields ++ "Some@<[?]>([q,p])", Ok("Some@<[?]>([(b=(a=1,2)),(a=1,2)])")),
+    /* A module has members and no tuple labels. */
+    (
+      id ++ "let q = (b={}) in id@<[(b={})]>([{},q])",
+      Ok("[(b={}), (b={})]"),
     ),
     /* Seed 101. An outer use can get its argument from the payload,
        or give it one when the payload is absent or needs labels. */
@@ -801,7 +812,8 @@ let tuple_examples = {
       apply ++ deep ++ "apply@<(a=(b=Int)),Int>((b=1),deep)",
       Error("Label: InvalidLabel"),
     ),
-    (apply ++ deep ++ q ++ "apply@<(a=(b=Int)),Int>(q,deep)", Ok("1")),
+    (apply ++ deep ++ q ++ "apply@<(a=(b=Int)),Int>(q,deep)", Error("Variable reference: ExpectationMismatch")),
+    (apply ++ deep ++ q ++ "apply@<(a=(b=Int)),Int>((a=q),deep)", Ok("1")),
     ("(a=1,b=2) :: [(10,3)]", Ok("[(a=1,b=2),(a=10,b=3)]")),
     (
       sub
@@ -892,6 +904,10 @@ let tuple_examples = {
     ),
     (
       map_def ++ deep ++ q ++ "map@<(a=(b=Int)),Int>([q,(a=(b=2))],deep)",
+      Error("Variable reference: ExpectationMismatch"),
+    ),
+    (
+      map_def ++ deep ++ q ++ "map@<(a=(b=Int)),Int>([(a=q),(a=(b=2))],deep)",
       Ok("[1,2]"),
     ),
     (apply ++ deep ++ "apply@<(a=(b=Int)),Int>(1,deep)", Ok("1")),
@@ -1005,11 +1021,7 @@ let nested_examples = {
     id ++ p ++ "let w = (a=p) in id@<[?]>([(w,0),((b=4,a=3),1)])",
     id ++ p ++ "let w = (a=p) in id@<[?]>([(3,b=4),w])",
     id ++ p ++ "let w = (a=p) in id@<[(a=" ++ point ++ ")]>([(3,4),w])",
-    id
-    ++ p
-    ++ "let w = (a=p) in id@<[(a="
-    ++ point
-    ++ ")]>([(if true then p else p),w])",
+    id ++ p ++ "let w = (a=p) in id@<[?]>([(if true then p else p),w])",
     id ++ p ++ "id@<[?]>([p,(true,3)])",
     id ++ p ++ "id@<[?]>([p,(1,2,3)])",
     id ++ p ++ "let t = (p,0) in let u = (1,2) in id@<[?]>([(u,1),t])",

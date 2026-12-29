@@ -52,9 +52,6 @@
    - Precision: `let x : (b=Int, a=Int) = (a=1, b=2) in fst(x)` gives 2, and 1 with
      x : ?. Nor does an unknown type give it another order. With the tuple
      written as the type has it, precision holds in both.
-   - Precision: `let v = (b=1) in let t : (a=(b=Int)) = v in
-     case t | (a=x) => 0 | (b=y) => y end` gives 0, and 1 with t : ?. Only a type
-     that is known says that v is not the tuple, but the entry a of it.
    - Casts: `((a=1, b=2) : ?) : (b=Int, a=Int)` is (b=2, a=1), though
      `let v = (a=1, b=2) in let y : (b=Int, a=Int) = v in y` is an error: a type
      that is known has another order, and says so. Of a value of unknown type
@@ -65,9 +62,8 @@
      So two that are written alike are taken to have the same one, as a type has
      where it is used twice: `let x : O((?=Int)) = N in x` would wait otherwise.
      The other entries are judged as they are beside a known label.
-   - Filling also exposes two known faults below. A label put in a fixpoint
-     pattern can leave a cast stuck, and a label given to a constructor's
-     payload by its type can leave equality stuck against a bare payload.
+   - Filling also exposes a known fault below. A label put in a fixpoint
+     pattern can leave a cast stuck.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
      says that a is a parameter, and not a label of the value.
 
@@ -636,13 +632,7 @@ let ascription = ((program, tuple): (string, string)): verdict => {
 /* Only a failure at the corresponding operation is excused. Keep checking
    the other fills of this very program, including any change of value. */
 let known_filling_fault = (src, filled: Exp.t) =>
-  switch (Exp.strip_wrappers(filled).term) {
-  | BinOp(Poly(Equals), _, _) =>
-    String.is_substring(src, ~substring="type O(t)")
-    && String.is_substring(src, ~substring="y == ")
-  /* Other uses of x can stop too when the fixpoint's cast fails. */
-  | _ => String.is_substring(src, ~substring="fix (") && shows_why(filled)
-  };
+  String.is_substring(src, ~substring="fix (") && shows_why(filled);
 
 let filling_fault = (name, src) =>
   Test_Evaluator_Prelude.known_fault(
@@ -2272,6 +2262,11 @@ let repeated_say_nothing = (marked: string): verdict => {
   } else {
     let v = evaluate(elab);
     switch (same_value(~holes=false, v, v)) {
+    /* The label that remains can be unexpected. In that case the
+       same failed cast must protect the tuple with or without repeats. */
+    | None when shows_why(v) =>
+      let v' = evaluate(elab');
+      String.equal(show(v), show(v')) ? Holds : differ("Failed casts", show(v), show(v'))
     | None => SaysNothing
     | Some(_) =>
       switch (soundness(~stops=true, src')) {
@@ -3623,33 +3618,12 @@ let tests = (
         gives("1", "let x : ? = (a=1, b=2) in fst(x)");
       },
     ),
-    /* 2782/F96: a second exception to Precision. A type may put a value with a
-       label into an entry of another, and with the type unknown the value is
-       still what is written. All that is said of this is here. */
-    test_case(
-      "A value with a label is put into an entry only by a type", `Quick, () =>
-      List.iter(
-        [("0", "(a=(b=Int))"), ("1", "(b=Int)"), ("1", "?")],
-        ~f=((expected, ty)) =>
-        check(
-          string,
-          ty,
-          expected,
-          show(
-            evaluate(
-              snd(
-                statics(
-                  parse_exp(
-                    "let v = (b=1) in let t : "
-                    ++ ty
-                    ++ " = v in case t | (a=x) => 0 | (b=y) => y end",
-                  ),
-                ),
-              ),
-            ),
-          ),
-        )
-      )
+    /* 2782/F96: a value with a label already has that field. */
+    gives("1", "let v = (b=1) in let t : (b=Int) = v in t.b"),
+    gives("1", "let v = (b=1) in let t : ? = v in case t | (a=x) => 0 | (b=y) => y end"),
+    waits(
+      "A named tuple cannot supply another label through ?",
+      "let v : ? = (b=1) in let t : (a=(b=Int)) = v in t.a.b",
     ),
     holds("One that has them, in the type's order, does not depend on it", () =>
       precision(
@@ -3983,8 +3957,8 @@ let tests = (
     /* The programs of the review that had F115 taken out again: one did not
        end, one gave a value for `: ?` alone, and in the others the value was
        cast to what a rule asked that was not for it. */
-    stops(
-      "A function cast to another field stops at its own",
+    waits(
+      "A function cast to another field stops at the argument cast",
       "let f = fun (a=_) -> 0 in ((f : ?) : (b=?) -> Int)((b=1))",
     ),
     waits(
@@ -4234,9 +4208,10 @@ let tests = (
       "a label filled in a fixpoint pattern can stop a cast",
       "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
     ),
-    filling_fault(
-      "equality with a constructor whose argument gains a label",
-      "type O(t) = + N + S(t) in let x : O((?=Int, ?, ?)) = S((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == S((1, 2, true)))",
+    holds("Filling a constructor's label keeps equality", () =>
+      /* Fill the same label on both sides. Different fillings
+         deliberately fail the cast through ?, as tested below. */
+      filling(~one_hole=true, "type O(t) = + N + S(t) in let x : O((?=Int, ?, ?)) = S((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == S((1, 2, true)))")
     ),
     /* The exception to filling */
     gives(
@@ -4394,10 +4369,14 @@ let tests = (
     ),
     /* 2782/F147: these stopped without a word, as a tuple of one entry, or one
        without labels around those asked for, was not cast */
-    holds("A cast at a call gives the labels asked for further in", () =>
+    waits(
+      "A dynamic call cannot add a label around a labeled tuple",
+      "let f = fun (a=(b=x : Int)) -> x in case map([(b=1)], f) | [x] => x | _ => 0 end",
+    ),
+    holds("The same call succeeds with its label written", () =>
       gives_the_same(
         "1",
-        "let f = fun (a=(b=x : Int)) -> x in case map([(b=1)], f) | [x] => x | _ => 0 end",
+        "let f = fun (a=(b=x : Int)) -> x in case map([(a=(b=1))], f) | [x] => x | _ => 0 end",
       )
     ),
     holds("Also in a tuple without labels", () =>

@@ -369,27 +369,14 @@ let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
   | None => false
   };
 
-/* Whether a value cast to a tuple type of one labeled entry, `field`, is that
-   entry's value: 1 at (a=Int) is (a=1). Statics lifts a value by its type; one
-   whose type it did not know is lifted here, by the same rule
-   (Statics.uexp_to_info_map): any value but a tuple of one entry that is, or
-   may yet be, the field itself, or that only has the wrong label for it. A
-   term that is no value yet may still turn out to be the tuple, so it waits. A
-   function goes into the tuple with its closure and its type. */
+/* A dynamic value can take an omitted outer label only if it has
+   none of its own. As in statics, a possible match for the field
+   itself takes precedence. Wait for non-values. */
 let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
+  | Tuple(entries) when LabeledTupleStaticsHelpers.has_labels(entries) => false
   | Tuple([entry]) =>
-    !
-      TupleEntry.may_line_up(
-        Typ.label_claim(field),
-        TupleEntry.value_claim(entry),
-      )
-    && !
-         LabeledTupleStaticsHelpers.is_no_tuple(
-           Ctx.empty,
-           TupleEntry.value(field),
-         )
-  /* any other form */
+    !TupleEntry.may_line_up(Typ.label_claim(field), TupleEntry.value_claim(entry))
   | _ => Option.is_some(parts_of_value(d))
   };
 
