@@ -171,13 +171,22 @@ def die(msg, code=2):
     sys.exit(code)
 
 
-def find_indexes():
-    out = []
-    for root, _dirs, files in os.walk(DEFAULT):
-        for fn in files:
-            if fn.endswith(".ocaml-index"):
-                out.append(os.path.join(root, fn))
-    return sorted(out)
+def find_indexes(profile):
+    """Read only targets of the current alias. Old builds can leave other
+    indexes under _build/default, including references from deleted clients."""
+    try:
+        result = subprocess.run(
+            ["dune", "rules", "--format=json", "--profile", profile, "@ocaml-index"],
+            cwd=REPO, encoding="utf-8", stdout=subprocess.PIPE, check=True,
+        )
+        return sorted({
+            os.path.join(REPO, path)
+            for rule in json.loads(result.stdout)
+            for path in rule["targets"]["files"]
+            if path.startswith("_build/default/") and path.endswith(".ocaml-index")
+        })
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as e:
+        die(f"cannot list @ocaml-index targets ({e})")
 
 
 def check_freshness():
@@ -244,7 +253,7 @@ def load_occurrences(indexes):
             proc = subprocess.run(
                 ["ocaml-index", "dump", idx],
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
                 check=True,
             )
         except FileNotFoundError:
@@ -646,6 +655,7 @@ class Analyzer:
                 )
             )
         self.check_files(indexed_files)
+        rows.sort(key=lambda r: (r["file"], r["line"], r["qual"], r["uid"]))
         return rows, skipped
 
     def check_files(self, indexed_files):
@@ -680,7 +690,7 @@ def read_marks(paths):
     try:
         result = subprocess.run(
             [os.path.join(DEFAULT, "scripts/dead_code_marks.exe"), *sorted(paths)],
-            cwd=REPO, text=True, stdout=subprocess.PIPE, check=True,
+            cwd=REPO, encoding="utf-8", stdout=subprocess.PIPE, check=True,
         )
     except (OSError, subprocess.CalledProcessError) as e:
         die(f"could not read definition attributes ({e}). Run make check-dead-code.")
@@ -830,17 +840,19 @@ and the blank exercise templates. See the module docstring for details.""",
     )
     args = ap.parse_args()
 
+    profile = "release" if args.check else "dev"
     if not args.no_build:
         subprocess.run(
-            ["dune", "build", "@ocaml-index", "scripts/dead_code_marks.exe", "--profile", "dev"],
+            ["dune", "build", "@ocaml-index", "scripts/dead_code_marks.exe", "--profile", profile],
             cwd=REPO,
             check=True,
         )
 
-    indexes = find_indexes()
+    indexes = find_indexes(profile)
     if not indexes:
         die("no .ocaml-index files under _build/; run `dune build @ocaml-index`")
-    check_freshness()
+    if args.no_build and not args.check:
+        check_freshness()
 
     analyzer = Analyzer(load_occurrences(indexes), build_module_map())
     rows, skipped = analyzer.run()
@@ -849,7 +861,9 @@ and the blank exercise templates. See the module docstring for details.""",
     if args.check:
         errors.extend(unmarked(rows))
         if errors:
-            die("\n" + "\n".join(sorted(errors)), 1)
+            die("\n".join(sorted(errors)) +
+                "\nPut marks on the implementation let, then rerun make check-dead-code "
+                "(see CONTRIBUTING.md).", 1)
         print(f"Checked {analyzer.counts['src']} source and {analyzer.counts['test']} test "
               f"bindings including {analyzer.counts['exports']} explicit exports.")
         return

@@ -838,6 +838,7 @@ let create_type_alias =
     name: TyVar.of_written(name),
     in_term: TyVar.of_written(name),
     id: Id.invalid,
+    written_at: None,
     kind: Ctx.Singleton(typ),
     typ_kind: TypKind.of_param_count(List.length(params)),
   });

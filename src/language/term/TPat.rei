@@ -23,6 +23,10 @@ let to_written: t => t;
 /* [tp] with any enclosing parentheses removed. */
 let unwrap_parens: t => t;
 
+/* Where the program writes the name that a binder binds (IdTagged.place): in
+   any parentheses around it, as in `poly (a), b -> …`. */
+let place_of_name: t => option(Id.t);
+
 /* The name a (possibly parameterized, possibly parenthesized) alias head
    binds: `T` for `T`, `T(a, b)` and `(T)`; None for holes and tuples. */
 let head_name_of: t => option(TyVar.t);

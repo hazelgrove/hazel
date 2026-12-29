@@ -3,6 +3,7 @@
 
 import contextlib
 import io
+import json
 import os
 import sys
 import unittest
@@ -243,6 +244,33 @@ class Marks(unittest.TestCase):
 
 
 class IndexHealth(unittest.TestCase):
+    def test_only_current_targets_in_stable_order(self):
+        paths = ["_build/default/" + name + ".ocaml-index" for name in ("a", "b")]
+        rules = [{"targets": {"files": [path]}} for path in reversed(paths)]
+        with mock.patch.object(dead.subprocess, "run", return_value=mock.Mock(stdout=json.dumps(rules))), \
+             mock.patch.object(dead.os, "walk", return_value=[(dead.DEFAULT, [], ["old.ocaml-index"])]):
+            self.assertEqual(dead.find_indexes("release"), [os.path.join(dead.REPO, p) for p in paths])
+
+    def test_check_explains_a_failure_in_two_lines(self):
+        path = "src/A.re"
+        analyzer = dead.Analyzer({"A.1": {dead.Occurrence(path, 1, 4, 1, 5, "x")}}, {"A": [path]})
+        analyzer._src = {path: ["let x = 1;"]}
+        analyzer._contracted = set()
+        with contextlib.ExitStack() as stack:
+            for name in ("find_indexes", "load_occurrences", "build_module_map", "check_coverage", "read_marks"):
+                stack.enter_context(mock.patch.object(dead, name))
+            stack.enter_context(mock.patch.object(dead, "Analyzer", return_value=analyzer))
+            stack.enter_context(mock.patch.object(sys, "argv", ["check", "--check", "--no-build"]))
+            with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit) as failure:
+                dead.main()
+        self.assertEqual(failure.exception.code, 1)
+        finding, advice = err.getvalue().splitlines()
+        self.assertIn("src/A.re:1 x", finding)
+        self.assertIn("[@keep", finding)
+        self.assertIn("implementation", advice)
+        self.assertIn("make check-dead-code", advice)
+
+
     def test_dump_must_be_readable_and_complete(self):
         for text in ["", "0 uids:\n{}\nand related uids:{}", "1 uids:\n{uid: A.1; locs:",
                      "20 uids:\n{}\nand related uids:{}"]:

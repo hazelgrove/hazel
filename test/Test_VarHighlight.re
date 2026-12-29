@@ -737,7 +737,7 @@ let test_qualified_type_label_highlight_parameterized =
   );
 
 /* Regression: hovering on the `T` part of a qualified type access
-   `M.T` must highlight the corresponding `type T = …` declaration
+   `M.T` must highlight the corresponding `type T = …` definition
    inside the module. The `T` is a label (it isn't a tvar reference in
    the outer ctx — the binding lives inside the module's exports).
    The fix records the alias's tile id on the synthesized `Label` in
@@ -745,7 +745,7 @@ let test_qualified_type_label_highlight_parameterized =
    the parent `ProdProjection` to recover it. */
 let test_qualified_type_label_highlight =
   test_case(
-    "Type: qualified-access label highlights inside-module declaration",
+    "Type: qualified-access label highlights inside-module definition",
     `Quick,
     () => {
       let exp = parse_exp("let m = { type T = Int } in let x : m.T = 5 in x");
@@ -770,7 +770,7 @@ let test_qualified_type_label_highlight =
       let (def_id, _) = Option.value_exn(find_tvar_binding(info_map, "T"));
       check(
         bool,
-        "label use highlights the alias declaration",
+        "label use highlights the alias definition",
         true,
         has_id(highlight_ids(info_map, use_info), def_id),
       );
@@ -958,6 +958,59 @@ let test_ctr_and_module_of_one_name =
     },
   );
 
+let recursive_label =
+  test_case(
+    "A projection points to the same field through a recursive type and an alias",
+    `Quick,
+    () => {
+      let use_sites = (same, program) => {
+        let m = statics(parse_exp(program));
+        let uses =
+          Id.Map.fold(
+            nodes(m), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+            switch (info) {
+            | InfoTyp({
+                user_term:
+                  {
+                    term: ProdProjection(_, { term: Label("item"), _ }),
+                    _,
+                  },
+                _,
+              }) => [
+                Statics.Map.binding_site_of(m, info),
+                ...acc,
+              ]
+            /* Only the two uses of item, not the declaring label. */
+            | _ => acc
+            }
+          );
+        switch (uses) {
+        | [Some(a), Some(b)] =>
+          check(bool, program, same, Id.equal(a, b));
+          List.iter([a, b], ~f=id =>
+            switch (Id.Map.find(m, id)) {
+            | Some(InfoLabel({ user_term: { term: Label("item"), _ }, _ })) =>
+              ()
+            /* Only the label item in the record declares the field. */
+            | _ => fail("missing declaring label")
+            }
+          );
+        /* Both uses must have a binding site. */
+        | _ => fail("missing field")
+        };
+      };
+      use_sites(
+        true,
+        "type T(a) = (item=a, more=[T(a)]) in type A = T(Int) in let u : T(Int).item = 1 in let v : A.item = u in v",
+      );
+      /* These applications offer the same labels, each declared at its own site. */
+      use_sites(
+        false,
+        "type Id(a) = a in let v : (Id((item=Int)).item, Id((item=Int)).item) = (1,2) in v",
+      );
+    },
+  );
+
 let tests = (
   "VarHighlight",
   [
@@ -980,6 +1033,7 @@ let tests = (
     test_ctr_type_directed_disambiguation,
     test_ctr_use_from_outside_module,
     test_ctr_through_alias,
+    recursive_label,
     test_qualified_type_label_highlight,
     test_qualified_type_label_highlight_parameterized,
     test_ctr_def_named_like_its_type,

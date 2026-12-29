@@ -16,7 +16,7 @@ let single: Simple.t = {
     ],
     [],
   ),
-  explanation: "A type declaration in a signature defines a type alias that the items below it can use. Note: whether the module declares the type too is not checked. See the Modules documentation for details.",
+  explanation: "A type declaration in a signature declares a type that the items below it can use. Note: whether the module defines the type too is not checked. See the Modules documentation for details.",
   examples: [
     {
       sub_id: SigType1,

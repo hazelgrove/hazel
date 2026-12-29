@@ -37,6 +37,11 @@ type tvar_entry = {
      gave it, or a renaming. */
   in_term: TyVar.t,
   id: Id.t,
+  /* Where the program writes the name: a written binder itself, and for one that
+     was inserted, the first place in the annotation it was inserted for
+     (IdTagged.place). None for a builtin. It is for showing the variable, and
+     says nothing of what it is. */
+  written_at: option(Id.t),
   kind,
   typ_kind: TypKind.t,
 };
@@ -249,6 +254,7 @@ let extend_alias =
       name,
       in_term: name,
       id,
+      written_at: IdTagged.place_of_id(id),
       kind: Singleton(ty),
       typ_kind,
     },

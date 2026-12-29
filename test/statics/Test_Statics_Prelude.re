@@ -104,6 +104,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (Redundant, Redundant) => true
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
   | (ExpectedConstructor, ExpectedConstructor) => true
+  | (ExpectedSignatureName, ExpectedSignatureName) => true
   | (ExpectedStringLiteral, ExpectedStringLiteral) => true
   | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
   | (
@@ -122,6 +123,8 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     Constructor.equal(c1, c2)
   | (TypWantTypeFoundAp, TypWantTypeFoundAp) => true
   | (TypWantProduct(t1), TypWantProduct(t2)) => typ_equal(t1, t2)
+  | (TypEntryDependsOnItself(t1), TypEntryDependsOnItself(t2)) =>
+    typ_equal(t1, t2)
   | (TypWantConstructorFoundType(t1), TypWantConstructorFoundType(t2)) =>
     typ_equal(t1, t2)
   | (TypWantConstructorFoundAp, TypWantConstructorFoundAp) => true
@@ -182,6 +185,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TypDuplicateConstructor(_) |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
+      TypEntryDependsOnItself(_) |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
       TypParseFailure |
@@ -192,6 +196,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
+      ExpectedSignatureName |
       ExpectedStringLiteral |
       IsMulti |
       DuplicateLabel(_) |
@@ -370,6 +375,11 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
     },
   );
 };
+
+/* The result of a case identifies the first arm taken, starting at zero. */
+let numbered_arms = arms =>
+  List.mapi(arms, ~f=(i, p) => Printf.sprintf("| %s => %d", p, i))
+  |> String.concat(~sep=" ");
 
 /* Statics without the check for unresolved types, which is worth its time once
    for a program: for laws that draw from the programs of another, and for tests
