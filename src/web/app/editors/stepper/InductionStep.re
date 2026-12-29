@@ -278,7 +278,8 @@ module F =
         let.calc pattern_infos = Calc.combine_list(pattern_infos)
         and.calc ctx = ctx
         and.calc scrut_ty = scrut_ty;
-        let ctx = SemanticCtx.get_ctx(ctx);
+        /* as the patterns were read (InductionCase), a `3` as a Float too */
+        let ctx = SemanticCtx.ctx_for_new_term(ctx);
         Poly.equal(
           Statics.check_coverage(
             ~ctx,

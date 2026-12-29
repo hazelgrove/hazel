@@ -1460,11 +1460,13 @@ module Said = {
     | (Leaf(_) | Nil | Cons(_) | Tuple(_) | Ctr(_), _) => false
     };
 
-  /* Whether [p] matches some value that the example [e] stands for */
-  let rec can_match = (p: pat, e: Pat.t): bool =>
+  /* Whether [p] matches some value that the example [e] stands for, or without
+     [~some] all of them */
+  let rec can_match = (~some=true, p: pat, e: Pat.t): bool => {
+    let can_match = can_match(~some);
     switch (p, e.term) {
+    | (_, Wild) when some => true
     | (Silent(_), _)
-    | (_, Wild)
     | (Leaf("Bool", "(_ : Bool)"), Atom(Bool(_)))
     | (Nil, ListLit([])) => true
     | (Leaf(_, text), Atom(Int(n))) =>
@@ -1490,6 +1492,30 @@ module Said = {
       String.equal(c, d) && can_match(p, e)
     /* An example of any other form is of other values. */
     | (Leaf(_) | Nil | Cons(_) | Tuple(_) | Ctr(_), _) => false
+    };
+  };
+
+  /* Whether the example has `_` wherever nothing is said, or no one thing */
+  let rec is_open_where_unsaid = (t: typ, e: Pat.t): bool =>
+    switch (t, e.term) {
+    | (_, Wild)
+    | (Only(_), Atom(_))
+    | (List_of(_), ListLit([]))
+    | (Sum_of(_), Constructor(_)) => true
+    | (List_of(elem), Cons(hd, tl)) =>
+      is_open_where_unsaid(elem, hd) && is_open_where_unsaid(t, tl)
+    | (Tuple_of(ts), Tuple(es)) =>
+      List.length(ts) == List.length(es)
+      && List.for_all2_exn(ts, es, ~f=((label, t), e) =>
+           TupleEntry.known_label_name(e) == label
+           && is_open_where_unsaid(t, TupleEntry.value(e))
+         )
+    | (Sum_of(_, variants), Ap({ term: Constructor(c, _), _ }, e)) =>
+      Option.bind(variants, ~f=List.Assoc.find(_, c, ~equal=String.equal))
+      |> Option.join
+      |> Option.for_all(~f=is_open_where_unsaid(_, e))
+    /* An example of any other form is of another type, or says too much. */
+    | (Unsaid | Only(_) | List_of(_) | Tuple_of(_) | Sum_of(_), _) => false
     };
 
   /* Mostly of one form at each place, so that the arms agree. [shape] is what
@@ -1653,7 +1679,7 @@ module Said = {
 
   let first = QuickAndSlow.aim(~minimum=100, "of what the first arm says");
   let later = QuickAndSlow.aim(~minimum=10, "of what a later arm says");
-  let none = QuickAndSlow.aim("of no arm's type");
+  let none = QuickAndSlow.aim(~minimum=1, "of no arm's type");
 
   /* Where arms contradict each other, the example of a missing case is one of the
      same case at what the first of them says, or the second if that is complete,
@@ -1672,8 +1698,8 @@ module Said = {
     /* Only a pattern is an example of a case. */
     | _ => false
     };
-  let is_matched_by_none = (ps, shown) =>
-    switch (List.find(ps, ~f=can_match(_, shown))) {
+  let is_matched_by_none = (~some=true, ps, shown) =>
+    switch (List.find(ps, ~f=can_match(~some, _, shown))) {
     | None => true
     | Some(arm) =>
       QCheck.Test.fail_reportf("%s matches %s", print(arm), Pat.show(shown))
@@ -1714,7 +1740,14 @@ module Said = {
         switch (expected) {
         | None =>
           QuickAndSlow.reach(none);
-          true;
+          is_matched_by_none(~some=false, ps, shown)
+          && (
+            is_open_where_unsaid(all, shown)
+            || QCheck.Test.fail_reportf(
+                 "every type named is complete, and shown is %s",
+                 Pat.show(shown),
+               )
+          );
         | Some((i, example)) =>
           QuickAndSlow.reach(i == 0 ? first : later);
           is_matched_by_none(ps, shown)

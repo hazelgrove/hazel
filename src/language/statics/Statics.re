@@ -5052,7 +5052,7 @@ and check_coverage =
     if (Typ.fast_equal(known, ty)) {
       p.constraint_;
     } else {
-      let (p, _, _) =
+      let (again, _, _) =
         upat_to_info_map(
           ~only_type=true,
           ~is_synswitch=false,
@@ -5064,7 +5064,11 @@ and check_coverage =
           p.user_term,
           Map.empty,
         );
-      Info.pat_constraint(p);
+      /* A hole covers everything, so a pattern gets none by being read again. */
+      Coverage.Constraint.(
+        may_miss(again.constraint_) && !may_miss(p.constraint_)
+      )
+        ? p.constraint_ : again.constraint_;
     };
   let check_at = known =>
     Coverage.check(List.map(pats, ~f=constraint_at(known)), known);
