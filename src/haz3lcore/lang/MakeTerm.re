@@ -322,8 +322,7 @@ let kids_of_tiles = (tiles: tiles) =>
   |> List.concat;
 /* Shard provenance from canonical completion: tile id -> shard mask
  * (physically present indices + partially-typed prefixes). Empty
- * unless parsing a canonically completed segment. Written only by
- * go_impl; read via get_incomplete. */
+ * unless parsing a canonically completed segment. Read via get_incomplete. */
 let shard_masks: ref(Id.Map.t(IdTagged.IdTag.incomplete_mask)) =
   ref(Id.Map.empty);
 
@@ -429,10 +428,60 @@ let kids_of_unsorted =
   | Post(l, tiles) => [l] @ kids_of_tiles(tiles)
   | Bin(l, tiles, r) => [l] @ kids_of_tiles(tiles) @ [r];
 
-// Need this map to collect all structural terms,
-// not just the ones recognized in Statics.
-// TODO unhack
-let map: ref(TermMap.t) = ref(Id.Map.empty);
+/* The parse or its indexes may hold a whole program,
+   so only a few large ones are kept. Many small ones are asked for at once:
+   the code blocks of a lesson at every draw, an exercise's cells at every key. */
+let memo_by_size = (~hash=?, ~is_large, f) =>
+  BoundedMemo.by_size(~hash?, ~small=64, ~large=8, ~is_large, f);
+
+let is_large_seg = Segment.has_more_pieces(~than=1000);
+
+/* An edit often changes the values written to an index but leaves
+   the sequence of ids alone. Keep the position of the last write to
+   each id. Reuse that order only for the very same sequence of ids.
+   The values, including positions of old terms, are always current.
+   The reference pass sets its entries one by one. */
+module Index = {
+  let positions =
+    memo_by_size(
+      ~is_large=(keys, _) => Array.length(keys) > 1000,
+      keys => {
+        let table = Hashtbl.create(~size=Array.length(keys), (module Id));
+        /* Most recent write first. */
+        Array.iteri(keys, ~f=(i, id) =>
+          ignore(Hashtbl.find_or_add(table, id, ~default=() => i))
+        );
+        Id.Map.of_table(table);
+      },
+    );
+  type state('a) =
+    | Pending(list((Id.t, 'a)))
+    | Ready(Id.Map.t('a));
+  type t('a) = ref(state('a));
+  let create = () => ref(Ready(Id.Map.empty));
+  let clear = (~batch=false, t) =>
+    t := batch ? Pending([]) : Ready(Id.Map.empty);
+  let put = (t, key, data) =>
+    t :=
+      (
+        switch (t^) {
+        | Ready(map) => Ready(Id.Map.set(map, ~key, ~data))
+        | Pending(xs) => Pending([(key, data), ...xs])
+        }
+      );
+  let finish = t =>
+    switch (t^) {
+    | Ready(map) => map
+    | Pending(xs) =>
+      let writes = Array.of_list(xs);
+      let indices = positions(Array.map(writes, ~f=fst));
+      let map = Id.Map.map(indices, ~f=i => snd(writes[i]));
+      t := Ready(map);
+      map;
+    };
+};
+
+let terms: Index.t(Any.t) = Index.create();
 
 /* A read also populates the indexes below. Remember those writes in order.
    A nested read contributes one replay to its parent, so no parent copies
@@ -462,7 +511,7 @@ module Writes = {
 };
 
 let register = (ids, term) =>
-  Writes.put(() => map := TermMap.set_all(ids, term, map^));
+  Writes.put(() => List.iter(ids, ~f=id => Index.put(terms, id, term)));
 
 /* The segment a skeleton was made from. The skeleton names its pieces by
  * index, and List.nth for each of them would be quadratic, so they are in an
@@ -470,7 +519,7 @@ let register = (ids, term) =>
 type level = Segment.SecondaryCollection.level;
 
 /* The levels that collecting the secondary of this parse has read, so that the
- * parse need not make their arrays and skeletons again. Empty outside go_impl. */
+ * parse need not make their arrays and skeletons again. Cleared at the end of a read. */
 let levels: ref(Segment.SecondaryCollection.levels) =
   ref(Stdlib.Hashtbl.create(1));
 
@@ -518,7 +567,7 @@ let skel_of = (~sort: Sort.t, level: level): Skel.t => {
 let sort_of = (skel: Skel.t, level: level): Sort.t =>
   fst(Piece.sort(level.pieces[Aba.first_a(Skel.root(skel))]));
 
-let term_data: ref(TermData.t) = ref(Id.Map.empty);
+let term_data: Index.t(TermData.data) = Index.create();
 let record_term_data = (sort: Sort.t, level: level, skel: Skel.t): unit =>
   List.iter(
     Aba.get_as(Skel.root(skel)),
@@ -526,7 +575,7 @@ let record_term_data = (sort: Sort.t, level: level, skel: Skel.t): unit =>
       let p = level.pieces[i];
       let key = Piece.id(p);
       let data = TermData.mk(p, sort, skel, level.seg);
-      Writes.put(() => term_data := Id.Map.set(term_data^, ~key, ~data));
+      Writes.put(() => Index.put(term_data, key, data));
     },
   );
 
@@ -833,8 +882,10 @@ let rec is_comma_piece = (p: Piece.t): bool =>
   | Secondary(_) => false
   };
 
+/* This can ask for positions before all the writes are in.
+   Finish the prefix here and append later writes directly. */
 let is_comma_tpat_list = (tp: TPat.t): bool =>
-  switch (TermData.root_piece(IdTagged.rep_id(tp), term_data^)) {
+  switch (TermData.root_piece(IdTagged.rep_id(tp), Index.finish(term_data))) {
   | Some(p) => is_comma_piece(p)
   | None => false
   };
@@ -2944,43 +2995,34 @@ let unsorted = (sort, skel, seg) => unsorted_at(sort, skel, level_of(seg));
  * sort: the tile's own sort context (e.g. Mod for semicolons inside Module body),
  * needed by Code.re's sort-consistency check.
  * Only skel and base_seg should be updated to match the outer term. */
-let consolidate_adopted = (): unit => {
-  adopted_ids^
-  |> List.iter(~f=id => {
-       switch (Id.Map.find(map^, id)) {
-       | None => ()
-       | Some(term) =>
-         let rep = Language.Any.rep_id(term);
-         switch (Id.Map.find(term_data^, rep), Id.Map.find(term_data^, id)) {
-         | (Some(rep_data), Some(old_data)) =>
-           /* Preserve the original root_piece and sort while updating skel/base_seg.
-              root_piece: identifies the actual tile for shard decoration.
-              sort: the adopted tile's own sort context (e.g. Mod for semicolons
-              inside a Module body), not the outer expression's sort. */
-           term_data :=
-             Id.Map.set(
-               term_data^,
-               ~key=id,
-               ~data={
-                 ...rep_data,
-                 root_piece: old_data.root_piece,
-                 sort: old_data.sort,
-               },
-             )
-         | (Some(rep_data), None) =>
-           /* Fallback: if no old entry, use rep_data as-is (shouldn't happen normally) */
-           term_data := Id.Map.set(term_data^, ~key=id, ~data=rep_data)
-         | (None, _) => ()
-         };
-       }
-     });
-};
+let consolidate_adopted = (terms, positions: TermData.t) =>
+  List.fold(adopted_ids^, ~init=positions, ~f=(data, id) =>
+    switch (Id.Map.find(terms, id)) {
+    | None => data
+    | Some(term) =>
+      let rep = Language.Any.rep_id(term);
+      switch (Id.Map.find(data, rep), Id.Map.find(data, id)) {
+      | (Some(outer), Some(own)) =>
+        Id.Map.set(
+          data,
+          ~key=id,
+          ~data={
+            ...outer,
+            root_piece: own.root_piece,
+            sort: own.sort,
+          },
+        )
+      | (Some(outer), None) => Id.Map.set(data, ~key=id, ~data=outer)
+      | (None, _) => data
+      };
+    }
+  );
 
 /* Every parse leaves these empty, even if it raises: the next must not see
  * them, and they would keep the parsed syntax alive. */
-let reset = (~masks=Id.Map.empty, ()) => {
-  map := TermMap.empty;
-  term_data := Id.Map.empty;
+let reset = (~batch=false, ~masks=Id.Map.empty, ()) => {
+  Index.clear(~batch, terms);
+  Index.clear(~batch, term_data);
   projectors := Id.Map.empty;
   projector_list := [];
   adopted_ids := [];
@@ -3003,7 +3045,7 @@ let parse =
       ~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty,
       seg,
     ) => {
-  reset(~masks, ());
+  reset(~batch=reuse, ~masks, ());
   reusing := reuse;
   Fun.protect(
     ~finally=() => reset(),
@@ -3014,14 +3056,15 @@ let parse =
       };
       let level = enter(seg);
       let term = exp(unsorted_at(Exp, skel_of(~sort=Exp, level), level));
-      consolidate_adopted();
+      let terms = Index.finish(terms);
+      let term_data = consolidate_adopted(terms, Index.finish(term_data));
       if (reuse) {
-        previous := (term_data^, levels^);
+        previous := (term_data, levels^);
       };
       {
         term,
-        term_data: term_data^,
-        terms: map^,
+        term_data,
+        terms,
         projectors: projectors^,
         projector_list: projector_list^,
       };
@@ -3033,14 +3076,6 @@ let parse =
    consults or updates the saved operands. */
 let go_impl = (~masks=?, seg) => parse(~reuse=false, ~masks?, seg);
 let read = (~masks=?, seg) => parse(~reuse=true, ~masks?, seg);
-
-/* An entry holds a program and its parse, and every edit makes a new program,
-   so only a few large ones are kept. Many small ones are asked for at once:
-   the code blocks of a lesson at every draw, an exercise's cells at every key. */
-let memo_by_size = (~hash=?, ~is_large, f) =>
-  BoundedMemo.by_size(~hash?, ~small=64, ~large=8, ~is_large, f);
-
-let is_large_seg = Segment.has_more_pieces(~than=1000);
 
 let go =
   memo_by_size(
