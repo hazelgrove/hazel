@@ -1374,9 +1374,8 @@ let law_tells_calls_apart =
 
 let unit_parameter_spellings =
   test_case("a module keeps the spelling of a unit parameter", `Quick, () =>
-    List.iter(
-      ["module M() = 1 in 1", "module M(()) = 1 in 1"],
-      ~f=text => check(string, text, text, Law.show(read(text))),
+    List.iter(["module M() = 1 in 1", "module M(()) = 1 in 1"], ~f=text =>
+      check(string, text, text, Law.show(read(text)))
     )
   );
 

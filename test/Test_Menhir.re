@@ -4226,7 +4226,10 @@ let found_read_back = [
     AST.(
       Asc(
         Var("x"),
-        ProdProjection(PathInst(TypVar("F"), TypVar("A")), LabelType("x")),
+        ProdProjection(
+          PathInst(TypVar("F"), TypVar("A")),
+          LabelType("x"),
+        ),
       )
     ),
   ),
