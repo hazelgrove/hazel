@@ -3072,6 +3072,26 @@ module Abstract = {
       ++ (Poly.(e.d.alias == Match) ? " end" : "");
     ignore(reject(use(other)));
     public_result(use("m"), "0");
+    /* A second name only carries the types that can still be
+       selected through it. Try both orders of two names, and a
+       selection below the module which is being narrowed. */
+    let (local, owner) =
+      e.d.shadow ? (pre ++ "module M={module I=A} in ", "M.I") : (pre, "A");
+    let m = e.d.shadow ? "M" : "A";
+    let kept = "module C=" ++ m;
+    let dropped = "module B=(" ++ m ++ ":{})";
+    let bundle = names =>
+      fmt("module Q=(%s{%s;let v=%s.x}) in ", local, names, owner);
+    marked(
+      bundle(dropped) ++ "Q.v",
+      "the only surviving name has lost the hidden member",
+      text =>
+      String.is_substring(text, ~substring="hidden")
+    );
+    let names =
+      e.d.other_first ? dropped ++ ";" ++ kept : kept ++ ";" ++ dropped;
+    let caller = e.d.shadow ? "Q.C.I" : "Q.C";
+    public_result(bundle(names) ++ caller ++ ".read(Q.v)", "0");
     let escaped = "let z=(" ++ pre ++ "A.x) in z";
     ignore(reject(escaped));
     /* The type of the result can be learned in the body, even when
@@ -3114,6 +3134,18 @@ module Abstract = {
     let (t, x, _, _) = encoding(e.repr);
     let wrap = s => e.d.int_ ? s : "[" ++ s ++ "]";
     let view = fmt("{type T; type V=%s; let x:T; let n:Int}", wrap("T"));
+    /* Replacing a forbidden dependent parameter by a visible
+       equation for it must still mark the written annotation. */
+    let (prefix, binding, root) =
+      e.d.shadow
+        ? ("let mk:Int -> C=fun _ -> A in ", "k:Int", "mk(k)")
+        : ("", "a:C", "a");
+    let annotated = root ++ ".V";
+    let binder = fmt("(%s, b:%s)", binding, annotated);
+    let fn =
+      e.d.other_first
+        ? "fun " ++ binder ++ " -> b"
+        : "fix " ++ binder ++ " -> (" ++ (e.d.shadow ? "0" : "a") ++ ", b)";
     let program = (v, body) => {
       let (tdef, vdef) = ("type T=" ++ t, "type V=" ++ wrap(v));
       let defs = e.d.other_first ? vdef ++ "; " ++ tdef : tdef ++ "; " ++ vdef;
@@ -3131,6 +3163,17 @@ module Abstract = {
     let rhs = e.d.shadow || e.d.other_first ? t : "T";
     let see =
       fmt("let v:A.V=%s in let _=(v:%s) in A.n", wrap("A.x"), wrap("A.T"));
+    marked(
+      ~at=
+        fun
+        | Info.InfoTyp({ user_term, _ }) =>
+          String.equal(Typ.pretty_print(user_term), annotated)
+        | _ => false,
+      "type C=" ++ view ++ " in " ++ program(rhs, prefix ++ fn),
+      "the hidden owner must be marked at " ++ annotated,
+      text =>
+      String.is_substring(text, ~substring="hidden")
+    );
     public_result(program(rhs, see), "1");
     ignore(reject(program(rhs, fmt("let v:A.V=%s in 1", wrap(x)))));
     let wrong = Poly.(e.repr == Ints) ? "Bool" : "Int";
@@ -3492,6 +3535,12 @@ module Abstract = {
         ? ("module C=f(A)", "p.C")
         : (saved_maker ++ ";" ++ saved_key, "p.make(p.K)");
     public_result(package("", mk ++ key, kept) ++ path ++ ".read(p.k)", "0");
+    let dropped = "module Short=(A:{})";
+    ignore(reject(package(mk, key, dropped) ++ "p.k"));
+    public_result(
+      package(mk, key, dropped ++ ";" ++ saved_key) ++ "f(p.K).read(p.k)",
+      "0",
+    );
   };
 
   /* Inside a signature a sibling's call can determine a member's
