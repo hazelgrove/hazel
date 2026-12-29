@@ -143,16 +143,18 @@ let known: list(exception_) = {
     /* CoCtx.union looks up each name in the growing association list
        of a module's members (VarMap.contains). */
     hold(2., Statics, ["typed module"]),
-    /* IncrEval.restrict_to_co_ctx projects the growing set of module
-       dependencies at each binding until the separate cache change lands. */
-    hold(2., Eval, ["typed module"]),
-    hold(2., Reeval, ["typed module"]),
     /* Two proof types are compared by the whole expressions in them, at each
        level again: Equality remembers no type that holds an expression. */
     hold(1.5, Statics, ["nested proof types"]),
     /* A type declared inside the proof also makes Typ.resolve_vars_in_exp
        resolve the inner expressions in each enclosing scope. */
     hold(2., Statics, ["nested proof types with types"]),
+    /* The largest cost is TupleEntry.without_repeated_labels scanning
+       the export labels. Statics also combines growing co-contexts
+       (CoCtx.union) and checks their keys along the module path
+       (CoCtx.program_names). The editor repeats statics. */
+    hold(2., Statics, ["module members", "module shadowing"]),
+    hold(2., Edit, ["module members", "module shadowing"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),

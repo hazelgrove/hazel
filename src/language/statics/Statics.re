@@ -3838,16 +3838,13 @@ and uexp_to_info_map_core =
          has the module's id (module_elab): it reads the members. And a probe
          on the module samples there, with what the module reads from around
          it: both count for the items too, which the tuple is inside of. */
+      /* record_program collects distinct keys. The closing tuple
+         needs just the export names, with no synthetic use sites. */
       let members =
-        value_exports
-        |> List.map(~f=({ name, pat, _ }: ModuleHelpers.value_export) =>
-             CoCtx.singleton(
-               name,
-               Pat.rep_id(pat),
-               Unknown(Internal) |> Typ.temp,
-             )
-           )
-        |> CoCtx.union;
+        List.rev_map(
+          value_exports, ~f=({ name, _ }: ModuleHelpers.value_export) =>
+          (name, [])
+        );
       let m =
         m
         |> record_program(

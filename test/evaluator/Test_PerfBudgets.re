@@ -53,6 +53,7 @@ let work = (~prev=?, exp: Exp.t): (Exp.t, EvaluatorState.incr_eval, int) => {
 type work_kind =
   | Steps
   | Nodes
+  | Bytes
   | Tiles
   | Printed
   | Calls
@@ -65,6 +66,7 @@ let within_budget =
     switch (what) {
     | Steps => "steps"
     | Nodes => "nodes"
+    | Bytes => "bytes"
     | Tiles => "tiles remolded"
     | Printed => "pieces printed"
     | Calls => "calls"
@@ -1469,6 +1471,41 @@ let other_memos_among_others_test = () => {
   check_table("Statics.mk", statics);
 };
 
+/* After its last read, the first a is no longer a dependency of
+   the intervening members. Only that first definition contains 1. */
+let shadowed_member_test = () => {
+  let members =
+    List.init(40, ~f=i => Printf.sprintf("let b%d = %d; ", i, 100 + i))
+    |> String.concat;
+  let exp =
+    AtOnce.exp(
+      "module M = { let a = 1; let _ = a; " ++ members ++ "let a = 5 } in M.b0",
+    );
+  let (_, prev, _) = work(exp);
+  let edited = replace_int_lit(~from=1, ~to_=71, exp);
+  check(bool, "changed the first a", false, Exp.fast_equal(exp, edited));
+  let (result, _, steps) = work(~prev, edited);
+  check(dhexp_typ, "unchanged b0", parse_exp("100"), result);
+  within_budget("edit before a shadowing binding", ~budget=120, steps);
+};
+
+/* Each successive member depends on the earlier exports. Marshal
+   counts the shared parts of their projected maps only once. */
+let module_cache_test = () => {
+  let members =
+    List.init(64, ~f=i => Printf.sprintf("let x%d = %d", i, i))
+    |> String.concat(~sep="; ");
+  let (result, cache, _) =
+    work(AtOnce.exp("module M = { " ++ members ++ " } in M.x0"));
+  check(dhexp_typ, "first export", parse_exp("0"), result);
+  within_budget(
+    "Cache for 64 module members",
+    ~what=Bytes,
+    ~budget=33500,
+    String.length(Stdlib.Marshal.to_string(cache, [])),
+  );
+};
+
 let tests = (
   "PerfBudgets",
   /* Measure a cold parse before other tests fill MakeTerm's program
@@ -1477,6 +1514,8 @@ let tests = (
   cold_editor_tests
   @ [
     test_case("Probe candidates stay small", `Quick, probe_test),
+    test_case("Module cache size", `Quick, module_cache_test),
+    test_case("Edit of a shadowed member", `Quick, shadowed_member_test),
     test_case(
       "Typing in an unfinished form: tiles remolded within budget",
       `Quick,

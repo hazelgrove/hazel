@@ -1525,17 +1525,41 @@ and gen_module_definition = (scope, fuel, st) => {
       ],
     );
   | `Thrown_away =>
-    let value = gen_exp(scope, t, 1, st);
-    let thrown_away = gen_thrown_away(scope, st);
+    /* With shadowing, a member can go out of use before being bound again,
+       and a name can be bound from itself (possibly unbound when stuck). */
+    let has_prefix = scope.options.shadows && percent(50, st);
+    let inner = has_prefix ? hide([member, "b"], scope) : scope;
+    let prefix =
+      has_prefix
+        ? Printf.sprintf(
+            "let (%s, b) = (1, 2); let _ = %s; ",
+            member,
+            member,
+          )
+        : "";
+    let value = gen_exp(inner, t, 1, st);
+    let thrown_away = gen_thrown_away(inner, st);
+    let rebind = "let r = r + 5; let c = r";
+    let (extra_vars, suffix) =
+      if (scope.options.shadows) {
+        let choices =
+          ["let c = 0", "let r = 1; " ++ rebind]
+          @ (scope.options.stuck ? [rebind] : []);
+        ([(m ++ ".c", Int)], "; " ++ pick(choices, st));
+      } else {
+        ([], "");
+      };
     (
-      add_vars(after(scope, []), [(m ++ "." ++ member, t)]),
+      add_vars(after(scope, []), [(m ++ "." ++ member, t), ...extra_vars]),
       [
         Printf.sprintf(
-          "module %s = { %s; let %s = %s }",
+          "module %s = { %s%s; let %s = %s%s }",
           m,
+          prefix,
           thrown_away,
           member,
           value,
+          suffix,
         ),
       ],
     );
