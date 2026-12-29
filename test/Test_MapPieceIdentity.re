@@ -365,7 +365,13 @@ module Case = {
     | 1 => try_(Move.by_char(k mod 2 == 0 ? Left : Right), z)
     | 2 => try_(Move.by_token(k mod 2 == 0 ? Left : Right), z)
     | 3
-    | 4 => try_(Zipper.delete(k mod 2 == 0 ? Left : Right), z)
+    | 4 =>
+      /* Zipper.delete can leave a missing operand ungrouted. The next edit
+         reads the term there, so settle the deletion as the editor does. */
+      Test_RoundtripFuzz.apply(
+        z,
+        Destruct(Local(k mod 2 == 0 ? Left : Right, ByToken)),
+      )
     | _ => Test_RoundtripFuzz.apply(z, Test_RoundtripFuzz.action_of(k))
     };
   };
@@ -712,6 +718,17 @@ let tests = (
   "MapPieceIdentity",
   [
     law,
+    test_case(
+      "delete the only operand and move",
+      `Quick,
+      () => {
+        /* In the walk, 3 deletes the token to the left. The next editor
+           action needs the hole that took its place. */
+        let z = Case.edit(Test_Editing.parse_zipper("1¦"), 3);
+        let z = Test_RoundtripFuzz.apply(z, Move(Local(Left, ByChar)));
+        check(string, "the empty program", "¦?", Test_Editing.printer(z));
+      },
+    ),
     test_case(
       "one tile changed: only the piece holding it changes",
       `Quick,

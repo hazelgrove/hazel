@@ -2253,24 +2253,16 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     ret(Poly(binder_of_tpat(tpat), t))
   | Pre(([(_id, (F(Compound(Rec)), [TPat(tpat)]))], []), Typ(t)) =>
     ret(Rec(tpat, t))
-  /* `Void` is the empty sum as an atom, not a `+ A + B` tail to splice:
-     `+ Void` is one bad entry, as Menhir reads it. */
-  | Pre(
-      tiles,
-      Typ({ term: Sum([_, ..._] as t0), annotation: { ids, _ } }),
-    ) as tm =>
-    /* Case for leading prefix + preceeding a sum */
-    switch (tiles) {
-    | ([(_, (F(Compound(SumSingle)), []))], []) =>
+  /* A leading + takes the entries of a bare A + B. A sum that already
+     has its own leading + is one bad entry, as is Void. Splicing either
+     would lose a token (and in + + A would accept a missing entry). */
+  | Pre(([(_, (F(Compound(SumSingle)), []))], []), Typ(t)) =>
+    switch (t) {
+    | { term: Sum(entries), annotation: { ids, _ } }
+        when !ConstructorMap.has_leading_plus(~ids, entries) =>
       adopted_ids := ids @ adopted_ids^;
-      (Sum(t0), ids);
-    | _ => ret(hole(tm))
-    }
-  | Pre(tiles, Typ(t)) as tm =>
-    switch (tiles) {
-    | ([(_, (F(Compound(SumSingle)), []))], []) =>
-      ret(Sum([parse_sum_term(t)]))
-    | _ => ret(hole(tm))
+      (Sum(entries), ids);
+    | _ => ret(Sum([parse_sum_term(t)]))
     }
   | Bin(Label(l), ([(id, (F(Compound(TupleLabeled)), []))], []), Typ(r)) =>
     /* as in exp_term */

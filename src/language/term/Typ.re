@@ -6589,11 +6589,10 @@ and meet_terms =
           | None => met
           };
         };
-        let met =
-          as_both
-            ? go(~as_both, ~is1=yes, ~is2=yes)
-            : go(~as_both, ~is1=no, ~is2=no);
-        let+ met = met;
+        /* Rebuilding the text of the meet only rules out reusing a side
+           as written. Each new pair still gets its own equality hypothesis.
+           Its answer can be kept for a later sibling. */
+        let+ met = go(~as_both, ~is1=yes, ~is2=yes);
         note(met);
         whole(met.ty);
       };
