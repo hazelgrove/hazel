@@ -225,13 +225,18 @@ module M: Projector = {
             };
           };
 
-          let list_contents = ll.view(model, action_callback);
+          let list_contents =
+            switch (ll.view(model, action_callback)) {
+            | LivelitCtx.Vdom(node) => node
+            /* An HTML value's handlers make actions. */
+            | LivelitCtx.Html(html) =>
+              HazelDOM.render({ HazelDOM.inject: action_callback }, html)
+            };
           Node.div(
             ~attrs=[
               Attr.class_(ll_name),
               Attr.id(Id.cls(info.id)),
-              /* keep keys typed into the livelit's own controls out of the editor */
-              Attr.on_keydown(_ => Effect.Stop_propagation),
+              HazelDOM.keep_keys,
             ],
             [list_contents],
           );
