@@ -258,6 +258,28 @@ let leaving = (~inner, ~outer, ~siblings=Ctx.TyVarMap.empty, ~body=?, m, ty) => 
   };
 };
 
+/* A written view applies at the fields statics matched, including
+   a lifted singleton. A field that hides a type gets a new owner
+   whether the annotation is on that field or on the whole pattern. */
+let rec ascribed = (ctx, ty, named) =>
+  switch (named) {
+  | Parts(parts) =>
+    switch (Typ.term_of(MatchedTyp.head(ctx, ty))) {
+    | Prod(fields) when List.length(fields) == List.length(parts) =>
+      Parts(
+        List.map2_exn(fields, parts, ~f=(field, part) =>
+          ascribed(ctx, TupleEntry.value(field), part)
+        ),
+      )
+    | _ => named
+    }
+  | Value(_)
+  | Members(_) when Typ.hides_members(ctx, ty) => Nothing
+  | Value(path, inside) => Value(Typ.value_view(ctx, path, ty), inside)
+  | Members(_)
+  | Nothing => named
+  };
+
 /* The path each variable of [pat] is bound to, in the order they are bound. By
    its place, as a pattern can have two of one name. [m] has what the parts of
    [pat] were found to be. */
@@ -291,15 +313,8 @@ let rec paths_of_vars =
     };
   | (Asc(p, _), _) =>
     switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
-    | Some({ syn_ty: ty, ctx, marks: [], _ })
-        when !Typ.hides_members(ctx, ty) =>
-      let named =
-        switch (named) {
-        | Value(path, inside) =>
-          Value(Typ.value_view(ctx, path, ty), inside)
-        | _ => named
-        };
-      paths_of_vars(m, p, named);
+    | Some({ syn_ty: ty, ctx, marks: [], _ }) =>
+      paths_of_vars(m, p, ascribed(ctx, ty, named))
     | _ => []
     }
   | (Var(_) | Tuple(_), _)
