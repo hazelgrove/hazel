@@ -17,16 +17,20 @@ let path_root = (ctx: Ctx.t, e: Exp.t): option(Ctx.var_entry) =>
   | _ => None
   };
 
-let rec path_of = (~root: Exp.t => option(Typ.t), e: Exp.t): option(Typ.t) =>
+/* Only a checked module selection extends a path. A dot through a tuple
+   can yield another module, but its fields do not name submodules. */
+let rec path_of =
+        (~root: Exp.t => option(Typ.t), m: StaticsBase.Map.t, e: Exp.t)
+        : option(Typ.t) =>
   switch (Exp.term_of(e)) {
   | Parens(e)
-  | Projector(_, e) => path_of(~root, e)
+  | Projector(_, e) => path_of(~root, m, e)
   | Dot(left, field) =>
-    /* An unfinished projection is neither a path nor a new root.
-       Asking ModuleNames about this same dot would come straight back here. */
-    Option.bind(Label.name(field), ~f=label =>
-      path_of(~root, left) |> Option.map(~f=Typ.project(_, [label]))
-    )
+    switch (StaticsBase.Map.lookup_exp(Exp.rep_id(e), m), Label.name(field)) {
+    | (Some({ cls: Exp(ModuleProjection), _ }), Some(label)) =>
+      path_of(~root, m, left) |> Option.map(~f=Typ.project(_, [label]))
+    | _ => None
+    }
   /* Any other form is what a path starts at, if there is one. */
   | _ => root(e)
   };

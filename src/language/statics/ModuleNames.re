@@ -58,7 +58,7 @@ and named_at = (m, e: Exp.t, analyzed: option(Info.exp)): named =>
       | Parts(_)
       | Nothing => None
       };
-    ModuleHelpers.path_of(~root, e)
+    ModuleHelpers.path_of(~root, m, e)
     |> Option.value_map(~default=Nothing, ~f=path => Module(path));
   | (
       Parens(e) | Projector(_, e) | Let(_, _, e) | TyAlias(_, _, e) |

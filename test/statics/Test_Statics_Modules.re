@@ -5686,7 +5686,21 @@ let module_and_let_report_the_same = (expected: Language.Typ.t): bool => {
 
 let tests = (
   "Statics.Modules",
-  closed_output_tests
+  [
+    inconsistent_typecheck(
+      "A tuple field between modules does not name a type path",
+      {|module M = { let p = (a = { type T = Bool; let x : T = true }); type p = (a = {}) } in M.p.a.x + 1|},
+    ),
+    inconsistent_typecheck(
+      "A module reached through a tuple has its own name when bound",
+      {|module M = { let p = (a = { type T = Bool; let x : T = true }) } in let y = (let n = M.p.a in n.x) in y + 1|},
+    ),
+    no_marks_test(
+      "A module reached through a tuple keeps its field type",
+      {|module M = { let p = (a = { type T = Bool; let x : T = true }); type p = (a = { type T = Int }) } in (M.p.a.x : Bool)|},
+    ),
+  ]
+  @ closed_output_tests
   @ test_projection_carriers
   @ [
     /* Well-typed tests */
