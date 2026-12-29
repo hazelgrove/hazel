@@ -1505,7 +1505,11 @@ let edit_of = (~was: Segment.t, z: t): edit => {
   };
   switch (differences(was, Zipper.zip(z))) {
   | (before, ([Token(a)], [Token(b)]), after)
-      when separate(before) && separate(after) && same_word(a, b) =>
+      when
+        TypingWork.incremental()
+        && separate(before)
+        && separate(after)
+        && same_word(a, b) =>
     Of_no_form
   | (_, (a, b), _)
       when

@@ -2,7 +2,10 @@ open Haz3lcore;
 open Language;
 open MenhirParser;
 
-let typed_zipper = Test_TypingOrder.typed_zipper;
+let typed_zipper = (~loading=false, ~was=?, ~zipper_init=?, text, ~root) =>
+  TypingWork.from_scratch(() =>
+    Test_TypingOrder.typed_zipper(~loading, ~was?, ~zipper_init?, text, ~root)
+  );
 
 /* Parser reads a text with its finished pieces put aside. What it promises, each
    a definition below under its own name:
@@ -20,8 +23,10 @@ let typed_zipper = Test_TypingOrder.typed_zipper;
 
 /* Compare the entire saved zipper, including the side of the caret, spaces
    owed by holes, and sharing between shards and refractors. Number the fresh
-   ids by first occurrence. The generated text has no UUID literals. */
-let canonical = z => {
+   ids by first occurrence. For two readings of an edit, count the old
+   ones first so changing the owner of any old id fails the comparison.
+   The generated text has no UUID literals. */
+let canonical = (~before=?, z) => {
   let ids = Hashtbl.create((module String));
   let rec go = (s: Sexp.t): Sexp.t =>
     switch (s) {
@@ -34,14 +39,15 @@ let canonical = z => {
     | Atom(_) => s
     | List(xs) => List(List.map(xs, ~f=go))
     };
+  Option.iter(before, ~f=z => ignore(go(Zipper.sexp_of_t(z))));
   go(Zipper.sexp_of_t(z));
 };
 
 let same_state = (typed, read) =>
   Option.equal(
     Sexp.equal,
-    Option.map(typed, ~f=canonical),
-    Option.map(read, ~f=canonical),
+    Option.map(typed, ~f=z => canonical(z)),
+    Option.map(read, ~f=z => canonical(z)),
   );
 
 /* Reading a text at any place of a program gives the editor state that typing

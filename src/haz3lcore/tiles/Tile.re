@@ -136,7 +136,10 @@ let compute_nibs = (t: t) => {
    a new key, even when it keeps the same id. */
 let nibs = {
   let memo = PhysMemo.create();
-  t => PhysMemo.find_or_add(memo, t, ~compute=() => compute_nibs(t));
+  t =>
+    TypingWork.incremental()
+      ? PhysMemo.find_or_add(memo, t, ~compute=() => compute_nibs(t))
+      : compute_nibs(t);
 };
 
 let shapes = (t: t) => {

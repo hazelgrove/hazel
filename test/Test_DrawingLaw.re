@@ -108,7 +108,7 @@ let same_picture =
     "current selection",
     List.equal(Id.equal, selection_ids, s.selection_ids),
   );
-  let fresh = MakeTerm.go_impl(segment);
+  let fresh = TypingWork.from_scratch(() => MakeTerm.go_impl(segment));
   Edit.check_indexes(
     ~check=require,
     ~terms=s.terms,
@@ -161,7 +161,7 @@ let sequence = ((root, text, actions)) => {
       actions,
       ~init=(z, observe(~root, z, [], CachedSyntax.init(z))),
       ~f=((z, syntax), a) => {
-        let next = Order.perform_at(~root, ~syntax, z, a);
+        let next = Edit.perform(~root, ~syntax, z, a);
         let fresh =
           CachedSyntax.calculate(
             ~show_implicit_quantifiers=false,
