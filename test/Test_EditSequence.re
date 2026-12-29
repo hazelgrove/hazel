@@ -24,7 +24,127 @@ let show = keys => String.concat(~sep="; ", List.map(keys, ~f=show_key));
 let zipper = (m: History.Model.t) =>
   Page.Update.get_editor(m.current).editor.state.zipper;
 
-let step = (clipboard, m: History.Model.t, key) => {
+let empty_log_model: LogSidebar.Model.t = {
+  messages: [],
+  is_playing: false,
+  current_step: 0,
+  total_steps: 0,
+  show_details: false,
+};
+
+let with_fake_dom = f => {
+  module Js = Js_of_ocaml.Js;
+  FakePage.with_props(
+    FakePage.document(),
+    [
+      (
+        "getElementById",
+        Js.Unsafe.inject(
+          Js.wrap_callback(id =>
+            if (String.equal(Js.to_string(id), "ninja-keys")) {
+              Js.Unsafe.obj([||]);
+            } else {
+              Js.Unsafe.inject(Js.null);
+            }
+          ),
+        ),
+      ),
+    ],
+    f,
+  );
+};
+
+let view_page = (m: History.Model.t): unit =>
+  with_fake_dom(() =>
+    ignore(
+      Page.View.view(
+        ~log_model=empty_log_model,
+        ~get_log_and=_ => (),
+        ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+        m.current,
+      ),
+    )
+  );
+
+let eval_result_of_scratch =
+    (m: History.Model.t)
+    : option(Language.ProgramResult.t(Language.ProgramResult.inner)) =>
+  switch (m.current.editors) {
+  | Scratch(sm)
+  | Documentation(sm) =>
+    switch (List.nth(sm.scratchpads, sm.current)) {
+    | Some({ kind: Code({ editor: cell, _ }), _ }) =>
+      let settings = m.current.globals.settings.core;
+      let statics = CodeEditable.Model.get_statics(cell.editor);
+      let prev =
+        cell.result.incr_eval |> Util.Calc.get_saved(Language.IncrEval.empty);
+      let eval_info_map =
+        Language.EvalInfo.of_info_map(
+          ~targets=statics.targets,
+          ~probe_all=settings.probe_all,
+          statics.info_map,
+        );
+      Some(
+        switch (
+          Language.Evaluator.evaluate_and_limit(
+            ~step_limit=20_000,
+            ~prev,
+            ~eval_info=eval_info_map,
+            ~env=Language.Builtins.env_init,
+            statics.elaborated,
+          )
+        ) {
+        | LimitedCompleted((result, state)) =>
+          ResultOk({
+            result,
+            state: Language.EvaluatorState.clear_transient(state),
+          })
+        | StepLimitExceeded => ResultFail(Timeout)
+        | exception (Language.EvaluatorError.Exception(reason)) =>
+          ResultFail(EvaulatorError(reason))
+        },
+      );
+    | Some({ kind: Drv(_), _ })
+    | None => None
+    }
+  | Exercises(_)
+  | Config(_)
+  | Tutorial(_) => None
+  };
+
+let evaluate_scratch = (m: History.Model.t): History.Model.t =>
+  switch (eval_result_of_scratch(m)) {
+  | Some(res) =>
+    let action =
+      Page.Update.Editors(
+        Scratch(CellAction(ResultAction(UpdateResult(res)))),
+      );
+    let u =
+      History.Update.update(
+        ~import_log=_ => (),
+        ~get_log_and=_ => (),
+        ~schedule_action=_ => (),
+        action,
+        m,
+      );
+    History.Update.calculate(
+      ~schedule_action=_ => (),
+      ~is_edited=false,
+      ~dynamics=false,
+      u.model,
+    );
+  | None => m
+  };
+
+let step =
+    (
+      ~eval=false,
+      ~view=false,
+      ~force_statics=true,
+      clipboard,
+      m: History.Model.t,
+      key,
+    ) => {
   let paste = text =>
     Action.Paste(Parser.prepare_clipboard(zipper(m), text));
   let active = a => Page.Update.Globals(ActiveEditor(a));
@@ -40,30 +160,40 @@ let step = (clipboard, m: History.Model.t, key) => {
       active(a);
     | Edit(a) => active(a)
     };
-  switch (
-    History.Update.update(
-      ~import_log=_ => (),
-      ~get_log_and=_ => (),
-      ~schedule_action=_ => (),
-      action,
-      m,
-    )
-  ) {
-  /* The UI's two ways of declining an action (e.g. no undo left). */
-  | exception (Action.Failure.Exception(_) | Updated.InvalidAction) => m
-  | u when u.recalculate =>
-    CodeWithStatics.StaticsDebounce.force_on_next := true;
-    History.Update.calculate(
-      ~schedule_action=_ => (),
-      ~is_edited=u.is_edit,
-      ~dynamics=false,
-      u.model,
-    );
-  | u => u.model
+  let m' =
+    switch (
+      History.Update.update(
+        ~import_log=_ => (),
+        ~get_log_and=_ => (),
+        ~schedule_action=_ => (),
+        action,
+        m,
+      )
+    ) {
+    /* The UI's two ways of declining an action (e.g. no undo left). */
+    | exception (Action.Failure.Exception(_) | Updated.InvalidAction) => m
+    | u when u.recalculate =>
+      if (force_statics) {
+        CodeWithStatics.StaticsDebounce.force_on_next := true;
+      };
+      let calculated =
+        History.Update.calculate(
+          ~schedule_action=_ => (),
+          ~is_edited=u.is_edit,
+          ~dynamics=false,
+          u.model,
+        );
+      eval ? evaluate_scratch(calculated) : calculated;
+    | u => u.model
+    };
+  if (view) {
+    view_page(m');
   };
+  m';
 };
 
-let run = (~observe, ~attempt, keys) => {
+let run =
+    (~eval=false, ~view=false, ~force_statics=true, ~observe, ~attempt, keys) => {
   let cache = Parser.segment_cache^;
   let force = CodeWithStatics.StaticsDebounce.force_on_next^;
   Exn.protect(
@@ -79,7 +209,8 @@ let run = (~observe, ~attempt, keys) => {
         let edit = (before, key) => {
           attempt(key);
           let text = clipboard^;
-          let after = step(clipboard, before, key);
+          let after =
+            step(~eval, ~view, ~force_statics, clipboard, before, key);
           observe(before, key, text, after);
           after;
         };
@@ -103,6 +234,12 @@ let starts = [
   "f(",
   "case|(=",
   "^^fold(1 + 2",
+  "^^fold(1 + 2)",
+  "let f = fun x -> ^^statics(x + 1) in f(^^slider(3))",
+  "let p = (name=\"Ada\", age=36) in\n^^probe(p).name",
+  "let ^^probe(pow) = ^^slider(54) ** 2 in pow",
+  "let (a, b) = (^^check(true), ^^slider(28)) in (a, b)",
+  "^^text(\"hello\")",
   "1 + 2",
   "foo(bar)",
   "1 :: [2, 3]",
@@ -120,6 +257,10 @@ let starts = [
   "",
 ];
 
+let slide_texts: list(string) =
+  Docslides.Slides.all_slides
+  |> List.map(~f=((_, pz: PersistentZipper.t)) => pz.backup_text);
+
 let fragments = [
   "x",
   "a",
@@ -136,6 +277,7 @@ let fragments = [
   ",",
   "|",
   ":",
+  "::",
   ";",
   "->",
   ".",
@@ -156,9 +298,31 @@ let fragments = [
   "case",
   "end",
   "fun",
+  "^^probe(1)",
+  "^^statics(1)",
+  "^^slider(3)",
+  "^^fold(1)",
 ];
 
-let source = {
+let slide_slice = (~max_lines) => {
+  open QCheck.Gen;
+  let* text = oneof_list(slide_texts);
+  let lines = String.split(text, ~on='\n');
+  let n = List.length(lines);
+  let* start = int_bound(max(0, n - 1));
+  let* len = int_range(1, min(max_lines, max(1, n - start)));
+  return(lines |> List.sub(~pos=start, ~len) |> String.concat(~sep="\n"));
+};
+
+let slide_source =
+  QCheck.Gen.(
+    oneof_weighted([
+      (2, oneof_list(slide_texts)),
+      (3, slide_slice(~max_lines=25)),
+    ])
+  );
+
+let source_with = slide => {
   open QCheck.Gen;
   let intact = oneof_list(starts);
   let damaged = {
@@ -171,8 +335,11 @@ let source = {
   let pieces =
     list_size(int_range(1, 10), oneof_list(fragments))
     >|= String.concat(~sep="");
-  oneof_weighted([(5, intact), (3, damaged), (2, pieces)]);
+  oneof_weighted([(4, intact), (3, slide), (2, damaged), (2, pieces)]);
 };
+
+let quick_source = source_with(slide_slice(~max_lines=6));
+let source = source_with(slide_source);
 
 /* A point anywhere in a row, including inside a token. It can also
    end up past the new end of a line the user just shortened. */
@@ -280,6 +447,12 @@ let block = s => {
       3,
       one([
         Edit(Project(SetIndicated(Specific(Fold)))),
+        Edit(Project(SetIndicated(Specific(Slider)))),
+        Edit(Project(SetIndicated(Specific(Checkbox)))),
+        Edit(Project(SetIndicated(Specific(TextArea)))),
+        Edit(Project(NewlineInString)),
+        Edit(Project(Focus(0, TextArea, Some(Left)))),
+        Edit(Project(Focus(0, TextArea, Some(Right)))),
         Edit(Project(RemoveIndicated)),
       ]),
     ),
@@ -300,7 +473,12 @@ let block = s => {
         Edit(Format(Indent)),
         Edit(AdjustIndent(Left, Always)),
         Edit(AdjustIndent(Right, Always)),
+        Edit(AdjustIndent(Left, AtBoundary)),
         Edit(ToggleLineComment),
+        Edit(Buffer(Set(TyDi))),
+        Edit(Move(Goal(NextProblem(Left)))),
+        Edit(Move(Goal(NextProblem(Right)))),
+        Edit(Introduce),
       ]),
     ),
     (
@@ -347,19 +525,26 @@ let gestures = {
   ]);
 };
 
-let histories = {
+let histories_of = (~max_blocks, src) => {
   open QCheck.Gen;
-  let* s = source;
+  let* s = src;
   let* initial =
-    oneof_weighted([
-      (9, return(type_keys(s))),
-      (9, return([Edit(Paste(s))])),
-      (1, gestures),
-    ]);
+    if (String.length(s) > 100) {
+      return([Edit(Paste(s))]);
+    } else {
+      oneof_weighted([
+        (9, return(type_keys(s))),
+        (9, return([Edit(Paste(s))])),
+        (1, gestures),
+      ]);
+    };
   let* p = point(s);
-  let+ steps = list_size(int_range(6, 21), block(s));
+  let+ steps = list_size(int_range(6, max_blocks), block(s));
   initial @ [click(p), ...List.concat(steps)];
 };
+
+let quick_histories = histories_of(~max_blocks=10, quick_source);
+let histories = histories_of(~max_blocks=21, source);
 
 let stack = exn =>
   Js_of_ocaml.Js_error.of_exn(exn)
@@ -398,7 +583,15 @@ let check = (~attempt, keys) => {
     attempt();
     prefix := [key, ...prefix^];
   };
-  switch (run(~observe=(_, _, _, _) => (), ~attempt=record, keys)) {
+  switch (
+    run(
+      ~eval=true,
+      ~view=true,
+      ~observe=(_, _, _, _) => (),
+      ~attempt=record,
+      keys,
+    )
+  ) {
   | () => None
   | exception e => Some((location(e), List.rev(prefix^), e))
   };
@@ -449,12 +642,21 @@ let rec shorten = ((where, keys, _) as fault) => {
   };
 };
 
+/* Applying a sequence of editor actions, evaluating, and rendering the page
+   never raises an unexpected exception. */
+let no_edit_sequence_raises = (~attempt, keys) => check(~attempt, keys);
+
 let law = {
   let actions = QuickAndSlow.aim("actions tried");
   let crashes = QuickAndSlow.aim("crashes");
   let faults = ref([]);
   let trial = keys => {
-    switch (check(~attempt=() => QuickAndSlow.reach(actions), keys)) {
+    switch (
+      no_edit_sequence_raises(
+        ~attempt=() => QuickAndSlow.reach(actions),
+        keys,
+      )
+    ) {
     | None => ()
     | Some((where, prefix, _) as found) =>
       QuickAndSlow.reach(crashes);
@@ -474,11 +676,13 @@ let law = {
     true;
   };
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=2,
     ~count=500,
+    ~parts=20,
+    ~slow_cases=QCheck.make(~print=show, histories),
     ~aims=[actions, crashes],
     "No sequence of edits raises",
-    QCheck.make(~print=show, histories),
+    QCheck.make(~print=show, quick_histories),
     trial,
   )
   |> List.map(~f=((name, speed, draw)) => {
