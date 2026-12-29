@@ -409,7 +409,7 @@ module A : { let i:S;let n:Int } = { let (a=i,b=n) = (b=1,a={ type F(a) = a; let
         "a result of the argument's type",
         a ++ "let first = fun (m : Counter) -> m.start in\nA.read(first(A))",
         Errors([
-          "m.start: Type m.T is hidden and m goes out of scope here. Return it in a module together with m",
+          "m.start: Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
         ]),
       ),
       row(
@@ -421,7 +421,7 @@ module A : { let i:S;let n:Int } = { let (a=i,b=n) = (b=1,a={ type F(a) = a; let
         "a set of an ordering's type",
         ordering ++ "let s = makeSet(Up) in\ns.size(s.add(Up.one, s.empty))",
         Errors([
-          "S: Type o.T is hidden and o goes out of scope here. Return it in a module together with o",
+          "S: Type o.T is hidden and o goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
         ]),
       ),
       row(
@@ -432,7 +432,9 @@ module A : { let i:S;let n:Int } = { let (a=i,b=n) = (b=1,a={ type F(a) = a; let
           }),
         "arguments of the argument's type",
         "type Ord = { type T; let less : (T, T) -> Bool; let one : T } in\nmodule Up : Ord = { type T = Int; let less(x, y) = x < y; let one = 1 } in\nlet larger = fun (o : Ord, x : o.T, y : o.T) -> if o.less(x, y) then y else x in\nlarger(Up, Up.one, Up.one)",
-        Errors(["o.T: Type o.T is hidden and o goes out of scope here"]),
+        Errors([
+          "o.T: Type o.T is hidden and o goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
+        ]),
       ),
     ],
   ),
@@ -761,7 +763,7 @@ module M : S = { type T = Int; let x = 1 } in M.x|},
         "a result of another argument's type",
         two ++ "let first = fun (m : Counter) -> m.start in\nA.read(first(O))",
         Errors([
-          "m.start: Type m.T is hidden and m goes out of scope here. Return it in a module together with m",
+          "m.start: Type m.T is hidden and m goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
         ]),
       ),
       row(
@@ -772,7 +774,7 @@ module M : S = { type T = Int; let x = 1 } in M.x|},
         "a set of an ordering's type, a wrong element",
         ordering ++ "let s = makeSet(Up) in\ns.size(s.add(true, s.empty))",
         Errors([
-          "S: Type o.T is hidden and o goes out of scope here. Return it in a module together with o",
+          "S: Type o.T is hidden and o goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
         ]),
       ),
       row(
@@ -862,7 +864,9 @@ module M : S = { type T = Int; let x = 1 } in M.x|},
           ]),
         "arguments of the argument's type, a wrong one",
         "type Ord = { type T; let less : (T, T) -> Bool; let one : T } in\nmodule Up : Ord = { type T = Int; let less(x, y) = x < y; let one = 1 } in\nlet larger = fun (o : Ord, x : o.T, y : o.T) -> if o.less(x, y) then y else x in\nlarger(Up, Up.one, true)",
-        Errors(["o.T: Type o.T is hidden and o goes out of scope here"]),
+        Errors([
+          "o.T: Type o.T is hidden and o goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
+        ]),
       ),
     ],
   ),

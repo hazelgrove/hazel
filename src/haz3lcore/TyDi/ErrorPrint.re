@@ -490,7 +490,11 @@ let hidden_type = (error: Mark.hidden_error) =>
       owner,
     )
   | Dependent(path, owner) =>
-    prn("Type %s is hidden and %s goes out of scope here", path, owner)
+    prn(
+      "Type %s is hidden and %s goes out of scope here. Share the type through a type parameter, as in poly a -> { type T = a; let x : a } -> a",
+      path,
+      owner,
+    )
   };
 
 let core_mark_string =

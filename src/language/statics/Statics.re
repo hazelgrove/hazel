@@ -1255,15 +1255,20 @@ and uexp_to_info_map_core =
     let m =
       switch (lost) {
       | Some((path, root)) when !final =>
+        /* A parameter's own member can be shared by quantifying its
+           type. A call's result still needs an owner of its own. */
+        let name = Typ.pretty_print(path);
+        let owner = TyVar.written(root);
+        let error =
+          switch (term) {
+          | Fun(_) when !Typ.has_call(path) => Mark.Dependent(name, owner)
+          | _ => Mark.Escapes(name, owner)
+          };
         append_mark_exp(
           m,
           ModuleNames.result_of(body),
-          [
-            HiddenType(
-              Escapes(Typ.pretty_print(path), TyVar.written(root)),
-            ),
-          ],
-        )
+          [HiddenType(error)],
+        );
       | _ => m
       };
     (ty, m);

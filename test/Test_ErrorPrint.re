@@ -1225,6 +1225,24 @@ let tests = [
           );
         },
       ),
+      test_case(
+        "a result that needs the parameter's type",
+        `Quick,
+        () => {
+          reports(
+            "fun (m : { type T; let x : T }) -> { type T = m.T; let x = m.x }",
+            "Type m.T is hidden.*poly a -> { type T = a; let x : a } -> a",
+          );
+          let first = "let first : poly a -> { type T = a; let x : a } -> a = typfun a -> fun m -> m.x in ";
+          let copy = "type S(a) = { type T = a; let x : a } in let copy : poly a -> S(a) -> S(a) = typfun a -> fun m -> { type T = m.T; let x = m.x } in ";
+          let program =
+            "module A : { type T; let x : T } = { type T = Int; let x = 1 } in "
+            ++ first
+            ++ copy
+            ++ "first@<A.T>(copy@<A.T>(A))";
+          check(list(string), program, [], errors_of(program));
+        },
+      ),
       /* The missing member is reported on the module. The mismatch
          belongs to the binder in the pattern. */
       hint_case(

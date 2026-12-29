@@ -442,6 +442,8 @@ let head_and_params: TPat.t => (TPat.t, list(TPat.t));
 
 /* The variable a type path (`m.T`, `m.P.T`) is rooted at. */
 let long_path_root: t => option(TyVar.t);
+/* Whether a path in this type applies a function. */
+let has_call: t => bool;
 /* A path (`B.I.T`) by the first name of the module it starts at: `A.I.T` where
    `module B = A` (Ctx.var_entry's stands_for). Two paths to one member of a
    module are one path then. */
