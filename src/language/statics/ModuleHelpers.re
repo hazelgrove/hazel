@@ -300,7 +300,7 @@ let left_in =
    declared arity, even if no other declaration mentions it. */
 let realize = (~owner=?, ctx, items, by) => {
   let visits = TypWalk.visits();
-  let rec fill = (~owner=?, items, by) => {
+  let rec fill = (~owner=?, ~opened=[], items, by) => {
     let items =
       Sig.realize(items, ~by=(name, params) =>
         switch (Sig.lookup(~owner?, by, TypeRoot(name))) {
@@ -334,6 +334,16 @@ let realize = (~owner=?, ctx, items, by) => {
             open Util.OptUtil.Syntax;
             let* () = Option.some_if(Typ.abstract_signature(ty), ());
             let* supplied = Sig.find_value(by, x);
+            /* Realize the declarations of a recursive signature once.
+               Its self references retain the recursive signature, even
+               when a family returns at changed arguments. */
+            let* opened =
+              switch (Typ.recursive_head(ty)) {
+              | Some(head) when List.mem(opened, head, ~equal=Typ.fast_equal) =>
+                None
+              | Some(head) => Some([head, ...opened])
+              | None => Some(opened)
+              };
             TypWalk.visit_pair(
               visits,
               ty,
@@ -346,7 +356,12 @@ let realize = (~owner=?, ctx, items, by) => {
                     Typ.project(~last=ModuleStep, p, [x])
                   );
                 let inner =
-                  fill(~owner?, Sig.items(signature), Typ.sig_members(own));
+                  fill(
+                    ~owner?,
+                    ~opened,
+                    Sig.items(signature),
+                    Typ.sig_members(own),
+                  );
                 Typ.temp(Sig(Closed(ClosedSig.of_items(inner))));
               },
             );
@@ -378,6 +393,13 @@ let argument_type = (ctx, m, e, ~ana, ty) =>
     ? Option.map(path_of(ctx, m, e), ~f=path => named_type(ctx, path, ty))
     : None;
 
+/* Narrowing and the cast that implements it follow the same finite
+   signature. Leave recursive references folded in its members. */
+let sig_inside = (ctx, ty) =>
+  switch (Typ.weak_head_normalize(ctx, ty).term) {
+  | Sig(s) => Some(s)
+  | _ => None
+  };
 let narrowed =
     (
       ~self=?,
@@ -406,6 +428,13 @@ let narrowed =
       let filled = realized(ctx, written, ~by=own);
       let ana_items = Typ.resolved_items(signature(filled));
       let expected = Sig.members(ana_items);
+      /* Narrowing and the cast that implements it follow the same finite
+         signature. Leave recursive references folded in its members. */
+      let sig_inside = (ctx, ty) =>
+        switch (Typ.weak_head_normalize(ctx, ty).term) {
+        | Sig(s) => Some(s)
+        | _ => None
+        };
       let narrowed =
         List.filter_map(own, ~f=(m: Sig.member) =>
           switch (m) {
@@ -417,7 +446,7 @@ let narrowed =
                    Option.map(self, ~f=p =>
                      Typ.project(~last=ModuleStep, p, [x])
                    );
-                 (x, go(~self?, ~sig_of=sig_inside, ana, ty));
+                 (x, go(~self?, ~sig_of=sig_inside(ctx), ana, ty));
                })
           | TypeAbstract(_)
           | TypeManifest(_) => None
@@ -458,17 +487,11 @@ let narrowed =
         ? ana : kept;
     | (None, _)
     | (_, None) => ty
-    }
-  and sig_inside = ty =>
-    switch (Typ.weak_head_normalize(ctx, ty).term) {
-    | Sig(s) => Some(s)
-    /* No other type is a signature. */
-    | _ => None
     };
   go(
     ~self?,
     ~holes,
-    ~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx),
+    ~sig_of=is_inside ? sig_inside(ctx) : Typ.head_sig(ctx),
     ana,
     ty,
   );
@@ -481,8 +504,8 @@ let at_written_signature =
 };
 
 let leave_out = (ctx: Ctx.t, ~kept: Typ.t, d: Exp.t, ty: Typ.t): Exp.t => {
-  let rec cast = (~kept, ty) =>
-    switch (Typ.head_sig(ctx, kept), Typ.head_sig(ctx, ty)) {
+  let rec cast = (~sig_of, ~kept, ty) =>
+    switch (sig_of(kept), sig_of(ty)) {
     | (Some(kept), Some(s)) =>
       let own = Typ.sig_members(s);
       let unchanged = ref([]);
@@ -491,7 +514,7 @@ let leave_out = (ctx: Ctx.t, ~kept: Typ.t, d: Exp.t, ty: Typ.t): Exp.t => {
         |> Sig.map_values(~f=(x, kept) =>
              switch (Sig.find_value(own, x)) {
              | Some(ty) when !Typ.fast_equal(kept, ty) =>
-               Some(cast(~kept, ty))
+               Some(cast(~sig_of=sig_inside(ctx), ~kept, ty))
              | Some(ty)
                  when
                    StaticsBase.holds_of_definitions(
@@ -511,7 +534,12 @@ let leave_out = (ctx: Ctx.t, ~kept: Typ.t, d: Exp.t, ty: Typ.t): Exp.t => {
     | (None, _)
     | (_, None) => kept
     };
-  StaticsBase.ascribe(ctx, Some(cast(~kept, ty)), d, ty);
+  StaticsBase.ascribe(
+    ctx,
+    Some(cast(~sig_of=Typ.head_sig(ctx), ~kept, ty)),
+    d,
+    ty,
+  );
 };
 
 /* The module's type under the signature it is checked against: each

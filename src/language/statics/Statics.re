@@ -8060,7 +8060,7 @@ and resolved_utyp_to_info_map_once =
         };
       let signature = info.syn_ty;
       let marks =
-        switch (Typ.weak_head_normalize(ctx, signature).term) {
+        switch (MatchedTyp.head(ctx, signature).term) {
         | Unknown(_)
         | Sig(_) => info.marks
         | _ when List.is_empty(info.marks) => [
