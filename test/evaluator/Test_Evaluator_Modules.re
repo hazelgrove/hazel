@@ -686,7 +686,8 @@ let test_quoted_alias =
         "let f={let x=true;let y=type S=proof_of x end in fun (x:Bool) -> ({type P=S}:?)} in (f.x,f.y(false))",
       );
       check_results(
-        ~expected="{ type P = proof_of { let x = true }.x end }",
+        ~expected=
+          "module A = { let x = true } in { type P = proof_of A.x end }",
         "module A={let x=true} in module B=A in type S=proof_of B.x end in module B={let x=false} in ({type P=S}:?)",
       );
     },
@@ -697,6 +698,23 @@ let test_manifest_holes =
     "A cast can rely on one signature hole shared by both types",
     `Quick,
     () => {
+      /* A filling can quote the parameter of f. The two copies of
+         its signature agree only under the same substitution. */
+      let f = "let f=fun (x:Bool) -> type S={?} in (({type T=S;let y=1}:?),";
+      let k = "fun (v:?) -> (v:{type T=S;let y:Int}).y) in ";
+      check_results(
+        ~expected=
+          "({ type T = { ? }; let y = 1 }:{ type T = { ? }; let y:Int }).y",
+        f ++ k ++ "let (v,_)=f(true) in let (_,k)=f(false) in k(v)",
+      );
+      check_results(
+        ~expected="1",
+        f ++ k ++ "let (v,_)=f(true) in let (_,k)=f(true) in k(v)",
+      );
+      check_results(
+        ~expected="1",
+        f ++ "fun x -> " ++ k ++ "let (v,k)=f(true) in k(false)(v)",
+      );
       let project = (a, b) =>
         "(({ type T="
         ++ a

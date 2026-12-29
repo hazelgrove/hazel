@@ -8717,6 +8717,9 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
       ty =>
         switch (Typ.term_of(ty)) {
         | ProofOf(_) => may_quote := true
+        /* A whole item hole closes over the values a filling can quote. */
+        | Sig(Open(items)) when List.exists(items, ~f=Sig.is_hole) =>
+          may_quote := true
         | _ => ()
         },
     ({ ids, _ }) =>
