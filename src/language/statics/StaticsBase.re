@@ -1471,6 +1471,16 @@ let without_modules = () => {
               Sig(Closed(ClosedSig.of_items(keeping_items(items))))
               |> Typ.temp;
             }
+        | Sig(s) =>
+          /* A module coming out of ? can have functions whose own
+             arguments need guards. Only values cross the boundary.
+             In particular an equation T = S -> Int must not become
+             T = { ? } -> Int in the intervening signature. */
+          let guarded =
+            Sig.map_values(Typ.resolved_items(s), ~f=(_, ty) =>
+              Some(go(~argument, ~level, ty))
+            );
+          Typ.temp(Sig(Closed(ClosedSig.of_items(guarded))));
         | _ => TypWalk.map_parts(go(~argument, ~level), ty)
         };
       }
