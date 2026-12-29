@@ -190,15 +190,14 @@ let rec hungry_delete = (z: t, seen_linebreak: bool): option(t) =>
 let word_char =
   StringUtil.(unicode_match(unicode_regexp({|^[\p{L}\p{M}\p{N}_]|})));
 
-let text_word_edge = (d: Direction.t, token, pos) => {
-  let chars = Unicode.to_array(token);
-  let step = d == Left ? (-1) : 1;
-  let rec skip = (words, i) => {
-    let j = d == Left ? i - 1 : i;
-    j > 0 && j < Array.length(chars) - 1 && word_char(chars[j]) == words
-      ? skip(words, i + step) : i;
-  };
-  skip(true, skip(false, pos));
+let cut_text = (d: Direction.t, content) => {
+  let orient = cs => d == Left ? List.rev(cs) : cs;
+  Token.to_list(content)
+  |> orient
+  |> List.drop_while(~f=c => !word_char(c))
+  |> List.drop_while(~f=word_char)
+  |> orient
+  |> Token.of_list;
 };
 
 /* An Inner caret belongs to the token on the right. Replace it from
@@ -210,15 +209,21 @@ let delete_token = (d: Direction.t, z: t, ~root): option(t) =>
   | Inner(idx) =>
     let* token = Zipper.caret_token(z);
     let pos = idx + 1;
+    let (before, after) = Token.split_nth(token, pos);
     if (Token.is_string_or_comment(token)) {
-      let edge = text_word_edge(d, token, pos);
-      let lo = min(pos, edge);
-      let (before, _) = Token.split_nth(token, lo);
-      let (_, after) = Token.split_nth(token, max(pos, edge));
-      Insert.replace_shard_inplace(Right, before ++ after, z, ~root)
-      |> Option.map(~f=Caret.set(Inner(lo - 1)));
+      /* Each delimiter is one byte, even if it shares a grapheme with
+         the content. The cut can also join the prefix to the closer. */
+      let (l, r) = Token.delims(token);
+      let (before, after) =
+        switch (d) {
+        | Left => (l ++ cut_text(d, String.drop_prefix(before, 1)), after)
+        | Right => (before, cut_text(d, String.drop_suffix(after, 1)) ++ r)
+        };
+      let next = before ++ after;
+      let+ z = Insert.replace_shard_inplace(Right, next, z, ~root);
+      let pos = min(Token.length(before), Token.length(next) - 1);
+      Caret.set(Inner(pos - 1), z);
     } else {
-      let (before, after) = Token.split_nth(token, pos);
       let z = Caret.set(Outer, z);
       switch (d) {
       | Left when split_operator(after) =>

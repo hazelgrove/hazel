@@ -191,4 +191,55 @@ let wrapped_name =
     },
   );
 
-let tests = ("Editing.DeleteWord", [wrapped_name, ...law]);
+/* Enter a combining mark separately, as with a keyboard. Parsing a
+   complete grapheme that spans a delimiter need not see that delimiter. */
+let attached = (delim, body) =>
+  Test_Editing.(
+    perform(Zipper.init(), [Insert(delim), ...string_to_ltr_actions(body)])
+  );
+
+let unicode_cases = {
+  open Action;
+  open Test_Editing;
+  let example = (init, d, goal, setup) =>
+    Alcotest.test_case(
+      init,
+      `Quick,
+      () => {
+        let z = setup();
+        Alcotest.(check(string))("before", init, text_at_caret(z));
+        let z = perform(z, [Destruct(Local(d, ByToken))]);
+        Alcotest.(check(option(string)))(
+          "valid caret",
+          None,
+          Test_SelectionEdits.caret_fault(z),
+        );
+        Alcotest.(check(string))("after", goal, text_at_caret(z));
+        ignore(perform(z, [Destruct(Local(Right, ByChar))]));
+      },
+    );
+  let prepend = tail =>
+    example(
+      "#\xd8\x80¦\n" ++ tail ++ "#", Right, "#¦\xd8\x80" ++ tail ++ "#", () =>
+      perform(
+        attached("#", "x\n" ++ tail),
+        [Move(Start), ...mv_r(2)]
+        @ [
+          Insert("\xd8\x80"),
+          Move(Local(Left, ByChar)),
+          Destruct(Local(Left, ByChar)),
+          Move(Local(Right, ByChar)),
+        ],
+      )
+    );
+  let leading = delim =>
+    example(delim ++ "\xcc\x81abc¦" ++ delim, Left, delim ++ "¦" ++ delim, () =>
+      perform(
+        attached(delim, "abc"),
+        mv_l(3) @ [Insert("\xcc\x81"), ...mv_r(2)],
+      )
+    );
+  [prepend(""), leading("\""), leading("#"), leading("`")];
+};
+
+let tests = ("Editing.DeleteWord", [wrapped_name, ...unicode_cases] @ law);
