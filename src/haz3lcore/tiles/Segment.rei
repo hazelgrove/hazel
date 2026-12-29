@@ -18,6 +18,9 @@ let tiles_remolded: ref(int);
 /* How many pieces `rescan` has looked at, other than each once, to find what a
    form waits for: also for the tests. */
 let pieces_searched: ref(int);
+/* The hole that a slice needs at its end to stand alone, if it ends in an
+   `in`, a `;` or an operator, whose operand is in the next slice. */
+let end_hole: (~id: unit => Util.Id.t, t) => option(Piece.t);
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
 let remold_deep: (t, Sort.t) => t;
 let last_unclosed: t => option((t, Tile.t, t));

@@ -74,6 +74,7 @@ let suites =
       Test_NestedTypes.tests,
       Test_CodeScroll.tests,
       Test_BinderName.tests,
+      Test_SegmentEndHole.tests,
     ]
     @ Test_Menhir.tests
     @ Test_Unicode.tests

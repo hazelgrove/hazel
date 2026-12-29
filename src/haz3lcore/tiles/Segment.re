@@ -162,6 +162,12 @@ let shape_affix = (d: Direction.t, affix: t, r: Nib.Shape.t): Nib.Shape.t =>
     }
   );
 
+let end_hole = (~id: unit => Id.t, seg: t): option(Piece.t) =>
+  switch (shape_affix(Left, seg, Nib.Shape.concave())) {
+  | Convex => None
+  | Concave(_) => Some(Piece.mk_grout(~id=id(), Convex))
+  };
+
 /* Whether no sort has a form for the tile (`===`, `^w^`). Such a tile has
    no say in which sort's run it sits in: the run goes on past it, so what
    follows `===` in a type is still read as a type, as what follows a `?`
