@@ -1749,6 +1749,14 @@ let test_hole_inputs =
       let prefix = "let f=fun (x:Int) -> let u={type T={?}} in let x=0 in ({type A={?}}:?) in f(1)==";
       check_results(~expected="true", prefix ++ "f(1)");
       check_incomparable(prefix ++ "f(2)");
+      /* A filling can name the first m. Expanding S beneath the
+         second must keep that binding, also when m is a module. */
+      let prefix = "let f = fun (m:{let x:Bool}) -> type S={?} in fun (m:{let x:Bool}) -> ({type V=S}:?) in f({let x=true})({let x=true}) == ";
+      check_incomparable(prefix ++ "f({let x=false})({let x=true})");
+      check_results(
+        ~expected="true",
+        prefix ++ "f({let x=true})({let x=false})",
+      );
     },
   );
 
