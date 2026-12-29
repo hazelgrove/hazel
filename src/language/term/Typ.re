@@ -7196,50 +7196,46 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
     || phys_equal(x.annotation, y.annotation)
     && equal(x, y);
   /* An object in many places is gone through once: [visits] has the answers. A
-     type that holds one of [seen], or is too deep, is taken to have no function
-     in it, as the type around it will show if that has one. That is so only
-     inside it, and is kept in [resting]; [rested] counts these. */
+     recursive call already in [seen], or an alias on the current path, adds
+     nothing to the enclosing search. That answer holds only inside the same
+     unfolding. Keep those answers in [resting], counted by [rested]. */
   let rested = ref(0);
   let rec go =
-          (~depth, ~seen, ~known, ~visits, ~resting, ctx: Ctx.t, ty: t)
-          : option(fun_in) =>
-    if (depth > 256) {
-      incr(rested);
-      None;
-    } else {
-      on_visit(ty);
-      let is_long = TypWalk.is_long(visits);
-      let inspect = () =>
-        inspect(~depth, ~seen, ~known, ~visits, ~resting, ctx, ty);
-      switch (List.Assoc.find(known, ty, ~equal=same_arg)) {
+          (~aliases, ~seen, ~known, ~visits, ~resting, ctx: Ctx.t, ty: t)
+          : option(fun_in) => {
+    on_visit(ty);
+    let is_long = TypWalk.is_long(visits);
+    let inspect = () =>
+      inspect(~aliases, ~seen, ~known, ~visits, ~resting, ctx, ty);
+    switch (List.Assoc.find(known, ty, ~equal=same_arg)) {
+    | Some(found) => found
+    | None when !is_long => inspect()
+    | None =>
+      let table = TypWalk.table_for([ty], visits);
+      switch (ObjectTable.find(table, ty)) {
       | Some(found) => found
-      | None when !is_long => inspect()
       | None =>
-        let table = TypWalk.table_for([ty], visits);
-        switch (ObjectTable.find(table, ty)) {
+        switch (ObjectTable.find(resting, ty)) {
         | Some(found) => found
         | None =>
-          switch (ObjectTable.find(resting, ty)) {
-          | Some(found) => found
-          | None =>
-            let before = rested^;
-            let found = inspect();
-            ObjectTable.set(
-              Option.is_some(found) || rested^ == before ? table : resting,
-              ty,
-              found,
-            );
-            found;
-          }
-        };
+          let before = rested^;
+          let found = inspect();
+          ObjectTable.set(
+            Option.is_some(found) || rested^ == before ? table : resting,
+            ty,
+            found,
+          );
+          found;
+        }
       };
-    }
-  and inspect = (~depth, ~seen, ~known, ~visits, ~resting, ctx, ty) => {
-    let visit = go(~depth=depth + 1, ~seen, ~known, ~visits, ~resting, ctx);
+    };
+  }
+  and inspect = (~aliases, ~seen, ~known, ~visits, ~resting, ctx, ty) => {
+    let visit = go(~aliases, ~seen, ~known, ~visits, ~resting, ctx);
     let under = (tp, t) => {
       let (ctx, tp, t) = under_binder(ctx, tp, t);
       go(
-        ~depth=depth + 1,
+        ~aliases,
         ~seen,
         ~known=[],
         ~visits=TypWalk.under(TPat.tyvars_of(tp), visits),
@@ -7264,7 +7260,23 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
        exposes every possible function and keeps shared bodies shared. */
     | Rec(tp, t) when !has_projection(t) => under(tp, t)
     | TypAbs(tp, t) => under(tp, t)
-    | Var(x) => Option.bind(Ctx.lookup_alias(ctx, x), ~f=visit)
+    | Var(x) =>
+      Option.bind(Ctx.lookup_alias(ctx, x), ~f=def =>
+        if (Ctx.TyVarMap.mem(aliases, x)) {
+          incr(rested);
+          None;
+        } else {
+          go(
+            ~aliases=Ctx.TyVarMap.set(aliases, ~key=x, ~data=()),
+            ~seen,
+            ~known,
+            ~visits,
+            ~resting,
+            ctx,
+            def,
+          );
+        }
+      )
     /* What the projection names and the extension leaves, not the fields
        either drops. */
     | Rec(_)
@@ -7277,7 +7289,8 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
       | Path(_)
       | Rec(_)
       | TypParamAp(_)
-      | ProdProjection(_) =>
+      | ProdProjection(_)
+      | ProdExtension(_) =>
         /* A self selection in the body needs the definition, just as
            one in a recursive family does. Keep the same cycle guard. */
         let stuck = () => List.find_map(parts(app), ~f=visit);
@@ -7305,7 +7318,7 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
                  in the body counts, so phantom parameters stay harmless.
                  Entering a binder above clears these context-local facts. */
               go(
-                ~depth=depth + 1,
+                ~aliases,
                 ~seen=[(head, flags), ...seen],
                 ~known=List.zip_exn(params, found) @ known,
                 ~visits,
@@ -7331,7 +7344,6 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
       | Projector(_)
       | Poly(_)
       | ProofOf(_)
-      | ProdExtension(_)
       | TypAbs(_)
       | TypTuple(_)
       | Sig(_)
@@ -7373,7 +7385,7 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
     };
   };
   go(
-    ~depth=0,
+    ~aliases=Ctx.TyVarMap.empty,
     ~seen=[],
     ~known=[],
     ~visits=TypWalk.visits(),
