@@ -82,6 +82,20 @@ let gen_member_read: QCheck.Gen.t(string);
 /* Return an Int after matching a recursive signature projection. */
 let projected: (~family: bool, ~nested: bool, string) => string;
 
+/* How the inner module of Box(s) gets its signature. The parameter can
+   be hidden behind a previous declaration of the same signature. */
+type box_path =
+  | Direct
+  | Alias
+  | Identity
+  | Member
+  | AppliedMember
+  | Projection;
+let gen_box: QCheck.Gen.t(box_path);
+/* A declaration of Box, the instance, and an implementation containing I. */
+let box:
+  (~argument: string, ~body: string, box_path) => (string, string, string);
+
 /* A law over complete clients using a hidden type through two names. */
 let hidden_law:
   (~quick: int, ~count: int, string, string => bool) =>

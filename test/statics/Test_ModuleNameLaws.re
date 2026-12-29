@@ -2290,18 +2290,62 @@ module Abstract = {
     String.concat(~sep="\n", names);
   };
 
+  let box_path = (e: example): Programs.box_path =>
+    switch (e.d.head) {
+    | Simple => Direct
+    | Apply => Identity
+    | Field => Projection
+    | Family => Alias
+    | Member => Member
+    | Both => AppliedMember
+    };
+
+  /* The argument determines which hidden type the next two declarations
+     share. Losing that dependency would also admit the String, which no
+     chosen representation can pass to read. */
+  let sibling_cast = e => {
+    let (ty, x, y, read) = encoding(e.repr);
+    let (pre, argument) =
+      e.d.shadow ? ("type H={type T} in ", "H") : ("", "{type T}");
+    let (box, view, body) =
+      Programs.box(~argument, ~body=fmt("{type T=%s}", ty), box_path(e));
+    let source = value =>
+      pre
+      ++ box
+      ++ fmt(
+           "module B:{module M:%s; let x:M.I.T; let read:M.I.T -> Int}={module M=%s; let x=%s; let read(z:%s)=%s} in module N=B in N.read(B.x)",
+           view,
+           body,
+           value,
+           ty,
+           read,
+         );
+    public_result(source(e.d.int_ ? x : y), number(!e.d.int_));
+    read_mismatch("String", source({|"wrong"|}));
+  };
+
   let observed = (e, repr, swap) => {
     let (body, i) = client(e);
     let selected =
       by(e.d, "A", b => fmt("%s.read(p@<%s.T>(A.x,%s.y,A.step))", b, b, b));
     let pre =
-      e.d.shadow
-        ? fmt(
-            "type Id=%s in type Box(s)={module I:s} in module B:Box(Id)={module I=%s} in module A=B.I in ",
-            hidden,
-            implementation(e, repr, swap),
-          )
-        : scope(e, repr, swap);
+      if (e.d.shadow) {
+        let (box, view, body) =
+          Programs.box(
+            ~argument="Id",
+            ~body=implementation(e, repr, swap),
+            box_path(e),
+          );
+        fmt(
+          "type Id=%s in %smodule B:%s=%s in module A=B.I in ",
+          hidden,
+          box,
+          view,
+          body,
+        );
+      } else {
+        scope(e, repr, swap);
+      };
     let selected =
       e.d.int_
         ? Programs.projected(
@@ -3500,6 +3544,16 @@ module Abstract = {
     );
   let hidden_laws = [
     law(
+      ~count=48,
+      ~aims=[
+        ("through sibling", e => Poly.(box_path(e) != Programs.Direct)),
+        ("by name", e => e.d.shadow),
+        representation,
+      ],
+      "later members share a type hidden by the signature argument",
+      sibling_cast,
+    ),
+    law(
       ~aims=[
         representation,
         ("alias argument", e => e.d.shadow),
@@ -3573,6 +3627,10 @@ module Abstract = {
       ~aims=[
         representation,
         ("Box of a hidden signature", e => e.d.shadow),
+        (
+          "Box through a sibling",
+          e => e.d.shadow && Poly.(box_path(e) != Programs.Direct),
+        ),
         ("recursive projection", e => e.d.int_),
         ...transitions,
       ],

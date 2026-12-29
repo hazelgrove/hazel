@@ -1980,6 +1980,44 @@ let projected = (~family, ~nested, result) => {
   );
 };
 
+/* How the inner module of Box(s) gets its signature. The parameter can
+   be hidden behind a previous declaration of the same signature. */
+type box_path =
+  | Direct
+  | Alias
+  | Identity
+  | Member
+  | AppliedMember
+  | Projection;
+let box_paths = [
+  (Direct, "direct parameter"),
+  (Alias, "sibling alias S"),
+  (Identity, "sibling identity F(s)"),
+  (Member, "sibling path K.S"),
+  (AppliedMember, "sibling path K.S via F(s)"),
+  (Projection, "sibling projection F(s)..S"),
+];
+let gen_box = QCheck.Gen.oneof_list(List.map(box_paths, ~f=fst));
+let box = (~argument, ~body, path: box_path) => {
+  let fmt = Printf.sprintf;
+  let family = "type F(a)={type S=a}; ";
+  let nested = fmt("module K={type S=%s}; ", argument);
+  let (declared, supplied, view) =
+    switch (path) {
+    | Direct => ("", "", "s")
+    | Alias => ("type S=s; ", fmt("type S=%s; ", argument), "S")
+    | Identity => ("type F(a)=a; ", "type F(a)=a; ", "F(s)")
+    | Member => ("module K:{type S=s}; ", nested, "K.S")
+    | AppliedMember => (family ++ "module K:F(s); ", family ++ nested, "K.S")
+    | Projection => (family, family, "F(s)..S")
+    };
+  (
+    fmt("type Box(s)={%smodule I:%s} in ", declared, view),
+    fmt("Box(%s)", argument),
+    fmt("{%smodule I=%s}", supplied, body),
+  );
+};
+
 /* A complete client of a module with one hidden type. The selection
    and the annotation may take different paths to the same owner. The
    generator needs no casts through unknown to inhabit the type. */
@@ -1991,6 +2029,11 @@ let hidden_law = (~quick, ~count, name, holds) => {
   let wrapped = QuickAndSlow.aim(~minimum=1, "Box of a hidden signature");
   let named =
     QuickAndSlow.aim(~minimum=1, "Box of a hidden signature by name");
+  let siblings = QuickAndSlow.aim(~minimum=1, "signature through a sibling");
+  let routes =
+    List.map(box_paths, ~f=((route, name)) =>
+      (route, QuickAndSlow.aim(name))
+    );
   let gen = st => {
     let fmt = Printf.sprintf;
     let (rep, value, read) =
@@ -2033,17 +2076,17 @@ let hidden_law = (~quick, ~count, name, holds) => {
       );
     let alias = percent(50, st);
     let (pre, view) =
-      alias ? ("type S = " ++ sig_ ++ " in ", "S") : ("", sig_);
+      alias ? ("type H = " ++ sig_ ++ " in ", "H") : ("", sig_);
     let (decl, m, features) =
-      if (percent(40, st)) {
+      if (percent(60, st)) {
+        let (route, goal) = pick(routes, st);
+        let (intro, box_ty, impl) = box(~argument=view, ~body, route);
+        let features = [wrapped, goal, ...features];
+        let features = alias ? [named, ...features] : features;
         (
-          fmt(
-            "type Box(s) = {module B:s} in module A : Box(%s) = {module B=%s} in ",
-            view,
-            body,
-          ),
-          "A.B",
-          alias ? [wrapped, named, ...features] : [wrapped, ...features],
+          intro ++ fmt("module A : %s = %s in ", box_ty, impl),
+          "A.I",
+          Poly.(route == Direct) ? features : [siblings, ...features],
         );
       } else if (percent(50, st)) {
         (fmt("module A : %s = %s in ", view, body), "A", features);
@@ -2109,7 +2152,16 @@ let hidden_law = (~quick, ~count, name, holds) => {
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~aims=[plain, inner, applied, both, wrapped, named],
+    ~aims=[
+      plain,
+      inner,
+      applied,
+      both,
+      wrapped,
+      named,
+      siblings,
+      ...List.map(routes, ~f=snd),
+    ],
     name,
     QCheck.make(~print=fst, gen),
     ((src, features)) => {

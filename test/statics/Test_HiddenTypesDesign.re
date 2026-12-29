@@ -1398,7 +1398,7 @@ let draw = {
 let client = {
   open QCheck.Gen;
   let+ base = draw
-  and+ wrap = bool
+  and+ wrap = option(Programs.gen_box)
   and+ projection = option(pair(bool, bool));
   (base, wrap, projection);
 };
@@ -1432,14 +1432,12 @@ let program =
     )
     ++ " }";
   let (pre, view, body, suffix) =
-    wrap
-      ? (
-        "type H=" ++ signature ++ " in type Box(s)={module I:s} in ",
-        "Box(H)",
-        "{module I=" ++ body ++ "}",
-        ".I",
-      )
-      : ("", signature, body, "");
+    switch (wrap) {
+    | None => ("", signature, body, "")
+    | Some(path) =>
+      let (pre, view, impl) = Programs.box(~argument="H", ~body, path);
+      ("type H=" ++ signature ++ " in " ++ pre, view, impl, ".I");
+    };
   pre
   ++ with_names(
        names,
