@@ -1964,25 +1964,11 @@ let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t =>
 /* After a missing semicolon, a type or pattern can have taken the
    following item as its own (even the word module as a type name).
    Remold each run at its own sort before completion regrouts it. */
-let item_lines = (~only_tile, sort, seg: Segment.t) => {
-  let first = seg =>
-    Sort.equal(sort, Mod)
-      ? module_items(~only_tile, ~sort, ~after_gap=false, seg) : seg;
-  if (!List.exists(seg, ~f=Piece.is_grout)) {
-    first(seg);
-  } else {
-    let pieces = Array.of_list(seg);
-    let split = (i, p) =>
-      Segment.is_item_gap(pieces, i) ? Either.Second(p) : Either.First(p);
-    let (lines, gaps) = Util.Aba.split(Fn.id, List.mapi(seg, ~f=split));
-    let (head, tail) = Util.ListUtil.split_first(lines);
-    let rest =
-      List.map2_exn(gaps, tail, ~f=(gap, line) =>
-        [gap, ...module_items(~only_tile, ~sort, ~after_gap=true, line)]
-      );
-    first(head) @ List.concat(rest);
-  };
-};
+let item_lines = (~only_tile, sort, seg: Segment.t) =>
+  Segment.map_item_lines(seg, ~f=(after_gap, line) =>
+    after_gap || Sort.equal(sort, Mod)
+      ? module_items(~only_tile, ~sort, ~after_gap, line) : line
+  );
 
 /* SEQUENTIAL MATERIALIZATION: complete ONE tile per partition per
    pass — strongest evidence first (witness > junction > fallback),
@@ -2563,16 +2549,40 @@ and complete_segment_deep =
   let seg =
     Sort.equal(sort, Mod) || Sort.equal(sort, Sig)
       ? item_lines(~only_tile, sort, seg) : seg;
+  /* A missing delimiter beside a brace may decide whether the
+     brace encloses definitions or declarations. Do not add delimiters
+     inside it until the enclosing form has taken its place. A child
+     left unfinished here is completed by the next pass. */
+  let outer_first =
+    Option.is_none(only_tile)
+    && List.exists(seg, ~f=p => !Piece.is_complete(p));
+  let has_unfinished_item =
+    Segment.exists_deep(
+      ~f=
+        fun
+        | Piece.Tile(t) =>
+          (Sort.equal(t.sort, Mod) || Sort.equal(t.sort, Sig))
+          && !Tile.is_complete(t)
+        | _ => false,
+    );
   let complete_children = (t: Tile.t): list(completion_result) =>
     Tile.sorted_children(t)
     |> List.map(~f=((sort, child)) =>
-         complete_segment_deep(
-           ~use_indent_heuristic,
-           ~only_tile,
-           ~completed,
-           ~sort,
-           child,
-         )
+         if (outer_first && has_unfinished_item(child)) {
+           {
+             completed_seg: child,
+             insertions: [],
+             shard_records: [],
+           };
+         } else {
+           complete_segment_deep(
+             ~use_indent_heuristic,
+             ~only_tile,
+             ~completed,
+             ~sort,
+             child,
+           );
+         }
        );
 
   let (seg_with_completed_children, child_results) =
@@ -2706,7 +2716,12 @@ let derive_insertions =
   /* A whole token that became a delimiter is still visible at its
      original id. It anchors other insertions and needs none itself. */
   let shard_original = (t: Tile.t, i: int): bool =>
-    List.mem(originals_of(t), i, ~equal=Int.equal)
+    /* Completion supplies missing parts of forms, never a single-token
+       form. A written delimiter can become one on its own, as the '='
+       of a definition re-read in a signature. Its new id cannot anchor
+       anything in the original buffer. */
+    !Tile.is_multidelimiter(t)
+    || List.mem(originals_of(t), i, ~equal=Int.equal)
     || Option.exists(prefix_of(t, i), ~f=sp =>
          sp.len == Token.length(Tile.token(t, i))
        );

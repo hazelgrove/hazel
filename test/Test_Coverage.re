@@ -2135,6 +2135,38 @@ let tests = (
       "Distinct tuples ascribed `?` in a Bool match",
       "case true | ((1, 2) : ?) => 1 | ((1, 3) : ?) => 2 | _ => 3 end",
     ),
+    no_errors(
+      "A hole alone can stand for a variant that reaches the wildcard",
+      "module M : { let x : + ? } = { type T = + B; let x = B } in case M.x | _ => 1 end",
+    ),
+    no_errors(
+      "A value passed through a sum hole reaches the arm after the named variants",
+      "module M : { type T = + A + ?; let x : T } = { type T = + A + B; let x = B } in case M.x | A => 0 | _ => 1 end",
+    ),
+    no_errors(
+      "Naming the sum locally keeps its open remainder",
+      "type U = + A + B in let x : (+ A + ?) = B in case x | A => 0 | _ => 1 end",
+    ),
+    no_errors(
+      "The remaining column distinguishes arms reached through a sum hole",
+      "type T = + A + ? in fun x : (T, Bool) -> case x | (A, _) => 0 | (_, true) => 1 | (_, false) => 2 end",
+    ),
+    no_errors(
+      "A sum hole adds no witness to the declared tags",
+      "type T = + A + ? in fun x : (T, Bool) -> case x | (A, _) => 0 | (_, true) => 1 end",
+    ),
+    has_errors(
+      "A wildcard covers a sum hole and makes the next wildcard redundant",
+      "type T = + A + ? in fun x : T -> case x | A => 0 | _ => 1 | {{{_}}} => 2 end",
+      [Marks([Redundant])],
+    ),
+    inexhaustive_witnesses(
+      "A sum hole leaves missing payloads of its known tags visible",
+      "type T = + A(Bool) + ? in fun x : T -> case x | A(true) => 1 end",
+      [
+        IdTagged.FreshGrammar.Pat.(ap(constructor("A", None), bool(false))),
+      ],
+    ),
     unknown_scrutinee_exhaustive,
     no_errors(
       "One constructor cannot exhaust an unknown type",

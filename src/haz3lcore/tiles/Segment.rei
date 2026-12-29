@@ -28,6 +28,12 @@ let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
    to its left */
 let label_fits_after: Nib.Shape.t => bool;
 let is_item_gap: (array(Piece.t), int) => bool;
+/* Apply f to each run between implicit item separators, flagging the runs after the first. */
+let map_item_lines: (t, ~f: (bool, t) => t) => t;
+/* Whether the next token starts another item. The pieces preceding
+   it, most recent first, can have a line break on either side of
+   a missing semicolon. */
+let after_item_gap: (Form.Expansion.place, t) => bool;
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {
   type seg = t;

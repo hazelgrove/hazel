@@ -435,6 +435,7 @@ let is_constructed_exp = (ctx: Ctx.t, e: Exp.t): bool => {
   let name =
     switch (Exp.strip_wrappers(e).term) {
     | Constructor(name, _) => Some(name)
+    | TypAp(fn, _)
     | Ap(_, fn, _)
     | DeferredAp(fn, _) => Exp.ctr_name(fn)
     | Invalid(_)
@@ -460,7 +461,6 @@ let is_constructed_exp = (ctx: Ctx.t, e: Exp.t): bool => {
     | FixF(_)
     | TyAlias(_)
     | Use(_)
-    | TypAp(_)
     | If(_)
     | Seq(_)
     | Test(_)

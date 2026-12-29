@@ -251,6 +251,11 @@ let subst: (t, TPat.t, t) => t;
    callers check the arity first. */
 let subst_many: (list(t), list(TPat.t), t) => t;
 
+/* An unknown that can still tell a constructor where it was declared.
+   Its declaration supplies the payload type without constraining the
+   type of the whole expression. */
+let unknown_with_constructors: t => t;
+
 /* The `?` that statics checks against in place of an ill-kinded type
    (Kinding.erase_kind_errors). It holds the type function that was written,
    at unknown arguments: any type is consistent with it, but the function
@@ -862,6 +867,10 @@ let unfold_recursive: (Ctx.t, t) => option(t);
 /* Unfold until reaching the family [owner]. Its name stands for it,
    including where a different name or its definition was written. */
 let unfold_to_family: (Ctx.t, ~owner: TyVar.t, t) => t;
+
+/* The first family encountered while unfolding whose definition [f]
+   recognizes, before its parameters are replaced by the arguments. */
+let find_family: (Ctx.t, t, ~f: t => option('a)) => option('a);
 
 /* Whether [ty] is certain, by its form alone, to be its own weak head normal
    form and not recursive, so that there is nothing to unfold. False for a

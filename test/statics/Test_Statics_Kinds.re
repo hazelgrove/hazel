@@ -2387,6 +2387,51 @@ let tests = (
         ),
       ],
     ),
+    check_type_errors(
+      "A deferred slot in a recursive member survives until its owner is known",
+      [
+        (
+          "type R={type F(a,b)=[R.F(_,b)(a)]} in let x:R.F(Int,Bool)=[] in (x:[R.F(Int,Bool)])",
+          [],
+        ),
+        (
+          "type R={type F(a,b)=[R.F(_,_)(_,b)(a)]} in let x:R.F(Int,Bool)=[] in (x:[R.F(Int,Bool)])",
+          [],
+        ),
+        (
+          "type R={type F(a,b)=[(a,b,R.F(_,a)(b))]} in let x:R.F(Int,Bool)=[] in (x:[(Int,Bool,R.F(Bool,Int))])",
+          [],
+        ),
+        (
+          "type R={type F(a,b)=[(a,b,R.F(_,a)(b))]} in let x:R.F(Int,Bool)=[] in (x:[(Int,Bool,R.F(Int,Bool))])",
+          ["Variable reference: ExpectationMismatch"],
+        ),
+        (
+          "type R={module Self:R;type F(a,b)=[Self.F(_,b)(a)]} in let x:R.F(Int,Bool)=[] in (x:[R.F(Int,Bool)])",
+          [],
+        ),
+        (
+          "type R={type Self=R;type F(a,b)=[Self.F(_,b)(a)]} in let x:R.F(Int,Bool)=[] in (x:[R.F(Int,Bool)])",
+          [],
+        ),
+        (
+          "type R(t)={type F(a,b)=[R(t).F(_,b)(a)]} in let x:R(Int).F(Int,Bool)=[] in (x:[R(Int).F(Int,Bool)])",
+          [],
+        ),
+        (
+          "type R={type F(a,b)=[R.F(_,b)(a,b)]} in 1",
+          ["Type parameter application: TypParamApplyArityMismatch"],
+        ),
+        (
+          "type R={type F(a,b)=[R.F(_,b)]} in 1",
+          ["Type parameter application: TypKindMismatch"],
+        ),
+        (
+          "type R={type F(a,b)=R.F(_,b)(a)} in let x:R.F(Int,Bool)=1 in x",
+          ["Number literal: ExpectationMismatch"],
+        ),
+      ],
+    ),
     through_a_fold,
     through_a_type_function,
     from_an_unknown_type,

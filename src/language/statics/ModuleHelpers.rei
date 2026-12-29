@@ -78,3 +78,21 @@ let sealed:
     list(Sig.t)
   ) =>
   list(Sig.t);
+
+/* A disputed member as locally defined and as seen by later items.
+   Map both out of a scope or through a container, and combine the
+   disagreements from branches at the type of their common result. */
+let disputed_type: (Ctx.t, ~declared: Typ.t, Typ.t) => Typ.t;
+let supplied:
+  (~at_binding: bool=?, Ctx.t, ~ana: Typ.t, Typ.t) => option((Typ.t, Typ.t));
+let tuple_disputes:
+  (
+    list(TupleEntry.t(Typ.t)),
+    list('v),
+    ~of_entry: 'v => option((Typ.t, Typ.t))
+  ) =>
+  option((Typ.t, Typ.t));
+let map_dispute:
+  (option((Typ.t, Typ.t)), ~f: Typ.t => Typ.t) => option((Typ.t, Typ.t));
+let join_disputes:
+  (Ctx.t, list(option((Typ.t, Typ.t))), Typ.t) => option((Typ.t, Typ.t));

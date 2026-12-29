@@ -424,6 +424,31 @@ let module_elaboration = (~show_ascriptions=true, name, src) =>
   );
 
 let examples = [
+  test_case("Hole spellings in module and signature items", `Quick, () =>
+    List.iter(
+      [
+        "{??}",
+        "{?a}",
+        "module M:{??}={?a} in M",
+        "{ ?; let x:?a=??; type S={??}; ?a }",
+        "{ let x = ?a |> ?? }",
+      ],
+      ~f=src => {
+        let typed = Option.value_exn(Test_MenhirFuzz.make_term_parse(src));
+        let checked = StandaloneProgram.statics_and_elab(typed);
+        let e = snd(checked);
+        let result = Option.value_exn(at(Finished, checked));
+        List.iter(
+          [false, true],
+          ~f=casts => {
+            let display = shown_with(~casts, ());
+            ignore(reads_back(display, e));
+            ignore(reads_back(display, result));
+          },
+        );
+      },
+    )
+  ),
   module_elaboration("a whole signature item hole", "{}:{?}"),
   module_elaboration(
     "a signature hole beside a member",

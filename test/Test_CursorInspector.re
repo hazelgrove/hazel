@@ -496,6 +496,104 @@ let broken_signature_items =
     )
   );
 
+let binding_spellings =
+  test_case("a definition shows the names in its binding", `Quick, () =>
+    List.iter(
+      [
+        (
+          "module M = { type Point = (Int, Int); le¦t origin : Point = (0, 0) } in M.origin",
+          "origin : Point",
+        ),
+        (
+          "module M = { type Point = (Int, Int); le¦t (x : Point, y) = ((0, 0), true) } in M",
+          "( Point , Bool )",
+        ),
+        (
+          "type I = Int in type J = Int in module M = { le¦t x : I = (1:J) } in M",
+          "x : I",
+        ),
+        (
+          "module M = { type I = Int; mo¦dule N : {let x:I} = {let x=1} } in M",
+          "N : { let x : I }",
+        ),
+        ("module M : {let x:Int} = {le¦t x = ?} in M", "x : Int"),
+      ],
+      ~f=((code, expected)) => {
+        let shown = at_caret(code);
+        check(
+          bool,
+          shown,
+          true,
+          String.is_substring(shown, ~substring=expected),
+        );
+      },
+    )
+  );
+
+let path_signature_spellings =
+  test_case(
+    "viewing a module path keeps the names within its signature", `Quick, () =>
+    List.iter(
+      [
+        "module M = { type Point = (Int, Int); let origin : Point = (0, 0) } in let p : M¦.Point = M.origin in p",
+        "module M = { module I = { type Point = (Int, Int); let origin : Point = (0, 0) } } in let p : M.I¦.Point = M.I.origin in p",
+        "type S = { type Point = (Int, Int); let origin : Point } in let p : S¦.Point = (0,0) in p",
+        "module M : {type Point = (Int, Int); let origin : Point} = {type Point=(Int,Int); let origin=(0,0)} in module N=M in let p : N¦.Point = N.origin in p",
+      ],
+      ~f=code => {
+        let shown = at_caret(code);
+        check(
+          bool,
+          shown,
+          true,
+          String.is_substring(shown, ~substring="let origin : Point"),
+        );
+      },
+    )
+  );
+
+let expected_member_labels =
+  test_case(
+    "a tuple pattern leaves its unwritten labels to the definition", `Quick, () =>
+    List.iter(
+      [
+        (
+          {|module P : {let a : Int; let b : Int} = {let (a, b) = ¦(1, "s")} in P|},
+          "( Int , Int )",
+        ),
+        (
+          "module P : {let a : Int; let b : Int} = {let (a, b) = ¦1} in P",
+          "( Int , Int )",
+        ),
+        (
+          "module P : {let a : Int; let b : Int} = {let (a,b)=¦(x=1,y=true)} in P",
+          "( x = Int , y = Int )",
+        ),
+        (
+          "module P : {let a : Int; let b : Int} = {let (?=a,b)=¦1} in P",
+          "( = Int , Int )",
+        ),
+        (
+          "module P : {let a : Int; let b : Int} = {let (_=a,b)=¦1} in P",
+          "( _ = Int , Int )",
+        ),
+        (
+          "module M : {let a : (?=Int, ?=Int); let b:Int}={let (a,b)=¦1} in M",
+          "( ( ? = Int , ? = Int ) , Int )",
+        ),
+      ],
+      ~f=((source, expected)) => {
+        let shown = at_caret(source);
+        check(
+          bool,
+          shown,
+          true,
+          String.is_substring(shown, ~substring="expected type " ++ expected),
+        );
+      },
+    )
+  );
+
 let module_member_views =
   test_case(
     "module and signature members render their types",
@@ -955,6 +1053,9 @@ let tests = (
   @ [
     module_path_links,
     module_member_views,
+    binding_spellings,
+    expected_member_labels,
+    path_signature_spellings,
     left_out_names,
     broken_signature_items,
     ...module_diagnostic_tests,

@@ -870,6 +870,51 @@ let test_casts_through_unknown =
           "\"hi\":Int + 1",
           {|type T = + A(?) in let xs:[{let x:Int}] = [{let A(x)=A(("hi":?))}] in case xs | [m]=>m.x+1 | _=>0 end|},
         ),
+        /* A recursive member has the same unfolding through a deferred slot. */
+        (
+          "[(1, true, [])]",
+          {|type R={type F(a,b)=[(a,b,R.F(_,b)(a))]} in let x:R.F(Int,Bool)=[(1,true,[])] in ((x:?):[(Int,Bool,R.F(Int,Bool))])|},
+        ),
+        /* Selection can reach a value before a pending pattern. The cast still checks the signature, including shadowing and type members. */
+        ("1", {|let m : { let x : Int } = { let x = 1; let ? = 0 } in m.x|}),
+        (
+          "1",
+          {|let m : { let x : Int } = { let x = 1; module ? = {} } in m.x|},
+        ),
+        (
+          "({ let ? = 0; let x = 1 }:{ let x:Int }).x",
+          {|let m : { let x : Int } = { let ? = 0; let x = 1 } in m.x|},
+        ),
+        (
+          "1",
+          {|let m : { let x : Int;let z:Int } = { let x = 1; let ? = 0; let z = 3 } in m.x|},
+        ),
+        (
+          "({ let x = 1; let ? = 0; let x = 2 }:{ let x:Int }).x",
+          {|let m : { let x : Int } = { let x = 1; let ? = 0; let x = 2 } in m.x|},
+        ),
+        (
+          "{ let x = 1; let ? = 0 }:{ let x:Int }",
+          {|let m : { let x : Int } = { let x = 1; let ? = 0 } in m|},
+        ),
+        ("1", {|let m:{let x:Int}={let x=1; let (y,?)=(3,2)} in m.x|}),
+        (
+          "({ let x = 1; let ? = 0 }:{ ? }:{ let x:Int }).x",
+          {|let m:{let x:Int}=({let x=1;let ?=0}:?) in m.x|},
+        ),
+        ("(a=1)", {|let m:{let x:(a=Int)}={let x=(1:?); let ?=0} in m.x|}),
+        (
+          "6",
+          {|let z=4 in let m:{let x:Int -> Int}={let x=fun w -> w+z; let ?=0} in m.x(2)|},
+        ),
+        (
+          "({ type T = Bool; let x = 1; let ? = 0 }:{ type T = Int; let x:Int }).x",
+          {|let m:{type T=Int;let x:Int}={type T=Bool;let x=1; let ?=0} in m.x|},
+        ),
+        (
+          "1",
+          {|module M:{module I:{let x:Int}}={module I={let x=1;let ?=0};let ?=0} in M.I.x|},
+        ),
         /* A member keeps its cast, as an entry does. */
         ("true:Int", {|module M = { let x : Int = (true : ?) } in M.x|}),
       ],
@@ -1890,6 +1935,24 @@ let tests = (
     test_signature_name_holes,
     test_hole_items_through_unknown,
     test_nested_modules_through_unknown,
+    test_case(
+      "The result type supplies the family at an explicit type application",
+      `Quick,
+      () => {
+        check_results(
+          ~expected="Box(5)",
+          {|module M = { type Box(a) = + Box(a) } in let x : M.Box(Int) = Box@<Int>(5) in x|},
+        );
+        check_results(
+          ~expected="Empty",
+          {|module M = { type Opt(a) = + Empty + Full(a) } in let x : M.Opt(Int) = Empty@<Int> in x|},
+        );
+        check_results(
+          ~expected="Node(Leaf(1), Leaf(2))",
+          {|module M = { type Tree(a) = + Leaf(a) + Node(Tree(a), Tree(a)) } in let x : M.Tree(Int) = Node@<Int>(Leaf(1), Leaf@<Int>(2)) in x|},
+        );
+      },
+    ),
     test_modules_in_sums,
     test_unknown_beside_modules_in_sums,
     test_functions_of_modules_through_unknown,
