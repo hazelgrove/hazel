@@ -459,6 +459,19 @@ let check_result = (~use=Fn.id, src) => {
 
 let client = (what, text) => "module Q = (" ++ text ++ ") in " ++ what;
 let examples = [
+  test_case("A constructor behind a module or a different sum", `Quick, () =>
+    List.iter(
+      [
+        "let f = fun (x : Int) -> None in { module None = { let x = 1 }; let g = f }",
+        "let f = fun (x : Int) -> Some(x) in { module Some = 1; let g = f }",
+        "let f = fun (x : Int) -> Some@<Int>(x) in { module Some = 1; let g = f }",
+        "type S = + M in let f = fun (x : Int) -> M in { module M = 1; let g = f }",
+        "let f = fun (x : Int) -> Some(x) in { type S = + Some(Bool); let g = f }",
+      ],
+      ~f=source =>
+      check_result(~use=client("Q.g(5)"), source)
+    )
+  ),
   test_case(
     "A module's fixpoint and parameter read as binders",
     `Quick,

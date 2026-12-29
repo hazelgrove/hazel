@@ -18,6 +18,7 @@ type binding = {
   site: option(TyVar.t),
   sibling: option(int),
   member: option(saved),
+  sum: option(T.t),
   change: ref(bool),
   label: string,
   text: string,
@@ -77,7 +78,7 @@ let apart = (~functions, any: TermBase.Any.t) => {
       if (!write) {
         variables := [x, ...variables^];
       };
-    let bind = (~member=?, ~sibling=?, ~site=?, ~label=?, name) => {
+    let bind = (~member=?, ~sibling=?, ~site=?, ~label=?, ~sum=?, name) => {
       note(name);
       Option.iter(site, ~f=note);
       let change =
@@ -110,6 +111,7 @@ let apart = (~functions, any: TermBase.Any.t) => {
         member,
         site,
         sibling,
+        sum,
         change,
         text,
       };
@@ -186,6 +188,34 @@ let apart = (~functions, any: TermBase.Any.t) => {
         values: String.equal(x, b.label) ? values : add(values, b.label),
       };
     };
+    let rec head = (ty: T.t) =>
+      switch (ty.term) {
+      | TypAbs(_, t)
+      | Rec(_, t)
+      | Parens(t)
+      | Projector(_, t) => head(t)
+      | _ => ty
+      };
+    let constructors = (scope, member, ty) => {
+      let sum = head(ty);
+      switch (sum.term) {
+      | Sum(entries) =>
+        List.fold(entries, ~init=scope, ~f=(scope, entry) =>
+          switch (entry) {
+          | Variant(x, _, _) =>
+            add_value(
+              scope,
+              bind(~member, ~label=x, ~sum, TyVar.at(x, Builtin)),
+            )
+          | BadEntry(_) => scope
+          }
+        )
+      | _ => scope
+      };
+    };
+    let visible = (scope: scope, x) =>
+      Map.find_multi(scope.values, x)
+      |> List.filter(~f=b => String.equal(b.label, x));
     let value = (~free=false, ~sibling=?, scope: scope, x) => {
       note(x);
       let written = TyVar.written(x);
@@ -198,9 +228,8 @@ let apart = (~functions, any: TermBase.Any.t) => {
             );
       let label = Option.value_map(target, ~default=written, ~f=b => b.label);
       let above =
-        Map.find_multi(scope.values, label)
-        |> List.take_while(~f=b => !Option.exists(target, ~f=phys_equal(b)))
-        |> List.filter(~f=b => String.equal(b.label, label));
+        visible(scope, label)
+        |> List.take_while(~f=b => !Option.exists(target, ~f=phys_equal(b)));
       resolve(above, target, label, save(~value=true));
     };
     /* A tuple, even a single labeled entry, can be the function
@@ -271,6 +300,15 @@ let apart = (~functions, any: TermBase.Any.t) => {
         | _ => (scope, scope, tp)
         };
       head(tp);
+    };
+    let outside = (member: saved, body) => {
+      let body =
+        List.fold(member.types, ~init=body, ~f=(body, (x, y)) =>
+          Make.Exp.ty_alias(Make.TPat.var(y), Make.Typ.var(x), body)
+        );
+      List.fold(member.values, ~init=body, ~f=(body, (x, y)) =>
+        Make.Exp.let_(Make.Pat.var(y), Make.Exp.var(x), body)
+      );
     };
     let rec typ = (scope, t) =>
       T.map_term(~f_exp=exp(scope), ~f_typ=in_type(scope), t)
@@ -450,10 +488,40 @@ let apart = (~functions, any: TermBase.Any.t) => {
         expr(recursive(Pat.get_num_of_vars(p), d) ? below : scope, d),
       );
     }
+    /* An elaborated constructor means its sum, even under a variable
+       of that name. Reintroduce the sum just around that use. The
+       payload arrow is the constructor's, not part of the declaration. */
+    and constructor = (scope, x, schema, body) => {
+      let rec result = (ty: T.t) =>
+        switch (ty.term) {
+        | Poly(p, t) => Make.Typ.typ_abs(p, result(t))
+        | Arrow(_, t) => t
+        | _ => ty
+        };
+      switch (visible(scope, x)) {
+      | [] => body
+      | [b, ..._] =>
+        let def = result(schema);
+        if (Option.exists(b.sum, ~f=Equality.semantic.typ(head(def)))) {
+          body;
+        } else {
+          let def = typ(scope, def);
+          if (write) {
+            Make.Exp.ty_alias(Make.TPat.var(fresh("t")), def, body);
+          } else {
+            changed := true;
+            body;
+          };
+        };
+      };
+    }
     and exp = (scope, go, e: E.t): E.t => {
       let (term, wrap): (E.term, E.term => E.t) = IdTagged.unwrap(e);
       switch (term) {
       | Var(x) => wrap(Var(value(scope, TyVar.of_written(x))))
+      | Constructor(x, Some(Some(ty))) => constructor(scope, x, ty, e)
+      | TypAp({ term: Constructor(x, Some(Some(ty))), _ } as fn, arg) =>
+        constructor(scope, x, ty, wrap(TypAp(fn, typ(scope, arg))))
       | BuiltinFun(x) =>
         let name = value(~free=true, scope, TyVar.of_written(x));
         String.equal(x, name) ? e : wrap(Var(name));
@@ -493,18 +561,16 @@ let apart = (~functions, any: TermBase.Any.t) => {
         wrap(TypFun(tp, expr(inside, body), n));
       | TyAlias(tp, def, body) =>
         let (below, inside, tp) = declaration(scope, tp);
-        wrap(TyAlias(tp, typ(inside, def), expr(below, body)));
+        let member = empty();
+        let below = constructors(below, member, def);
+        outside(
+          member,
+          wrap(TyAlias(tp, typ(inside, def), expr(below, body))),
+        );
       | Module(items) =>
         let member = empty();
         let items = List.folding_map(items, ~init=scope, ~f=item(~member));
-        let body =
-          List.fold(
-            member.types, ~init=wrap(Module(items)), ~f=(body, (x, y)) =>
-            Make.Exp.ty_alias(Make.TPat.var(y), Make.Typ.var(x), body)
-          );
-        List.fold(member.values, ~init=body, ~f=(body, (x, y)) =>
-          Make.Exp.let_(Make.Pat.var(y), Make.Exp.var(x), body)
-        );
+        outside(member, wrap(Module(items)));
       | _ => go(e)
       };
     }
@@ -540,6 +606,7 @@ let apart = (~functions, any: TermBase.Any.t) => {
         );
       | ModType(tp, def) =>
         let (below, inside, tp) = declaration(~member, scope, tp);
+        let below = constructors(below, member, def);
         (
           below,
           {
