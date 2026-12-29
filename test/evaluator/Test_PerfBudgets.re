@@ -1041,7 +1041,7 @@ let middle_key_test = () => {
   within_budget(
     "a digit beside a semicolon in 100 module lines",
     ~what=Calls,
-    ~budget=155000,
+    ~budget=100000,
     EditorWork.function_calls(() => ignore(perform(bare, Insert("1")))),
   );
   /* Opening the rest of the module may touch every following let.

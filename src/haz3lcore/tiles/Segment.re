@@ -2322,10 +2322,36 @@ let settle_reading =
     | (_, [Tile(_) | Projector(_) | Grout(_) | Secondary(_), ..._] | []) =>
       None
     };
+  /* The only change on this level is the spelling of one name
+     or number. Keep the sort the reader chose here, including a
+     label before '='. Even the gaps before and after must agree. */
+  let rec respelled = (rev, before: t, after: t): option(t) =>
+    switch (before, after) {
+    | ([p, ...ps], [q, ...qs]) when phys_equal(p, q) =>
+      respelled([q, ...rev], ps, qs)
+    | (
+        [Tile({ form: Tok(a), id, sort, shards: [0], children: [] }), ...ps],
+        [
+          Tile(
+            { form: Tok(b) as form, shards: [0], children: [], _ } as now,
+          ),
+          ...qs,
+        ],
+      )
+        when
+          Id.equal(id, now.id)
+          && Form.same_word_molds(a, b)
+          && (phys_equal(ps, qs) || List.equal(phys_equal, ps, qs)) =>
+      Some(
+        List.rev_append(rev, [Tile(with_form(now, form, sort)), ...qs]),
+      )
+    | _ => None
+    };
   let rec go =
           (
             ~was: option((t, Sort.t)),
             ~keep: bool,
+            ~keep_forms=_ => true,
             ~in_case: Lazy.t(bool),
             seg: t,
             s: Sort.t,
@@ -2335,15 +2361,23 @@ let settle_reading =
     | Some((before, sort))
         when phys_equal(before, seg) && Sort.equal(sort, s) => seg
     | Some((before, sort)) when Sort.equal(sort, s) =>
-      settle_from(
-        ~keep,
-        ~keep_forms=_ => true,
-        ~in_case,
-        [],
-        List.filter(before, ~f=p => !is_gap(p)),
-        seg,
-        s,
-      )
+      /* At Any, remold_onto makes no choice to remember. */
+      switch (
+        TypingWork.incremental() && !Sort.equal(s, Any)
+          ? respelled([], before, seg) : None
+      ) {
+      | Some(seg) => seg
+      | None =>
+        settle_from(
+          ~keep,
+          ~keep_forms,
+          ~in_case,
+          [],
+          List.filter(before, ~f=p => !is_gap(p)),
+          seg,
+          s,
+        )
+      }
     /* A change of sort, as from module to signature, changes what
        the same words open. A new parent can be temporary: pasting
        `rec a->` before `rec->->` first puts the old rec in the new
@@ -2591,12 +2625,11 @@ let settle_reading =
     };
   };
   let seg =
-    settle_from(
+    go(
+      ~was=Some((was, s)),
       ~keep=completing,
       ~keep_forms,
       ~in_case=lazy(false),
-      [],
-      List.filter(was, ~f=p => !is_gap(p)),
       seg,
       s,
     );
