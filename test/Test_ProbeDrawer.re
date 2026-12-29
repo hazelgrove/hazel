@@ -254,9 +254,37 @@ let with_keyboard = (f: keyboard => unit): unit => {
   );
 };
 
+/* A probe without information displays its empty state inline. */
+let absent = () => {
+  let entry = model_of("table");
+  let info = probe([table(1)]);
+  List.iter(
+    [
+      {
+        ...info,
+        dynamics: None,
+      },
+      {
+        ...info,
+        statics: None,
+      },
+    ],
+    ~f=missing => {
+      check(
+        bool,
+        "no drawer node",
+        true,
+        Option.is_none(view(missing, entry).below),
+      );
+      check(int, "no empty row", 0, drawer_rows(missing, entry));
+    },
+  );
+};
+
 let tests = (
   "ProbeDrawer",
   [
+    test_case("an absent drawer reserves no space", `Quick, absent),
     test_case(
       "viewing even a short table opens the drawer, and again hides it",
       `Quick,

@@ -2525,8 +2525,15 @@ module M: Projector = {
       keyboard: None,
     };
 
+  /* The inline empty view has no drawer. A filtered selection with
+     dynamics still shows its status in the drawer. */
+  let has_drawer = (model: model, info: info) =>
+    model.drawer_mode
+    && Option.is_some(info.statics)
+    && Option.is_some(info.dynamics);
+
   let placeholder = (model: model, info) =>
-    if (model.drawer_mode) {
+    if (has_drawer(model, info)) {
       let rows =
         switch (rich_drawer_rows(model, info)) {
         | Some(n) => min(DrawerHeight.max_rows, n)
@@ -2632,7 +2639,7 @@ module M: Projector = {
         ~model,
         ~editor_active=status.editor_active,
       );
-    let drawer = model.drawer_mode;
+    let drawer = has_drawer(model, info);
     let offside_main =
       switch (data_opt, drawer) {
       | (None, _) => empty_view(~id=info.id, ~settings)
