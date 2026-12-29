@@ -408,8 +408,12 @@ let type_text =
              /* A hash on a later line can close an earlier comment.
                 The next key must already see the new boundary. */
              let z' =
-               Token.is_comment_delim(c)
-                 ? Reassociate.comments(~root, ~d=Right, z') : z';
+               switch (Token.comment(c)) {
+               | Some(UnclosedComment(_)) =>
+                 Reassociate.comments(~root, ~d=Right, z')
+               | Some(Comment(_) | Whitespace(_))
+               | None => z'
+               };
              defer_triggers ? z' : trigger(~loading, z', ~root);
            }),
       cs,

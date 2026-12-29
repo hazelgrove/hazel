@@ -204,6 +204,219 @@ let cost = rows => {
   check(int, "the bytes of the two parts", String.length("#memo1 +"), bytes);
 };
 
+let open_keys = () => {
+  List.iter(
+    ["#", "#a", "1 + #a"],
+    ~f=s => {
+      let z = perform(load(s), [Move(End)]);
+      same(s ++ "x#", perform(z, type_keys("x#")));
+      same(s ++ "#", perform(z, [Insert("#")]));
+    },
+  );
+  let z = at("#abc\n1", 0, 2);
+  same("#a#bc\n1", perform(z, [Insert("#")]));
+  same("#a(xbc\n1", perform(z, type_keys("(x")));
+};
+
+let open_toggle = () =>
+  List.iter(
+    ["#", "#  ", "#123", "#x\n1", " #abc\n1", "1\n#left"],
+    ~f=text => {
+      let z = at(text, String.is_prefix(text, ~prefix="1") ? 1 : 0, 1);
+      same(text, perform(z, [ToggleLineComment, ToggleLineComment]));
+    },
+  );
+
+/* Generate the text on each side of the cut along with its expected
+   reading, without asking the editor where the clipboard starts. */
+let law = (name, cases) =>
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=60,
+    name,
+    QCheck.make(~print=fst, cases),
+    ((_, exercise)) => {
+      exercise();
+      true;
+    },
+  );
+
+let pastes = {
+  open QCheck.Gen;
+  let* left = oneof_list(["#", "# left ", "1 + #a", "let x = 1 in #note"]);
+  let* body = oneof_list(["", "123 ", "a\n  b", " ^^probe(1) ", "` \""]);
+  let* code =
+    oneof_list([
+      "\"#\"",
+      "`#`",
+      "\" # + 2 # \" # + 3",
+      "1 #x# + 2",
+      "\" #\n+ 2 # \"",
+    ]);
+  let* tail = oneof_list(["", " + 4", "\n+ 5"]);
+  let+ typing = bool;
+  let clip = body ++ "# " ++ code;
+  let text = left ++ tail;
+  (
+    Printf.sprintf("%S into %S at %d", clip, text, String.length(left)),
+    () => {
+      let z =
+        String.is_empty(tail)
+          ? perform(load(text), [Move(End)])
+          : at(text, 0, String.length(left));
+      let after =
+        typing
+          ? Parser.to_zipper(~loading=true, ~root=Exp, ~zipper_init=z, clip)
+            |> Option.value_exn
+          : perform(z, [Paste(Parser.prepare_clipboard(z, clip))]);
+      same(left ++ clip ++ tail, after);
+    },
+  );
+};
+
+let wraps = {
+  open QCheck.Gen;
+  let* prefix = oneof_list(["#", "let x = #", "1 + #"]);
+  let* part = oneof_list(["", "xy", " ( "]);
+  let* body = oneof_list(["a", "1 + 2", "^^probe(1)", "abc", "\"é\""]);
+  let* end_ = oneof_list(["", "a", " b c"]);
+  let* (l, r) = oneof_list([("(", ")"), ("[", "]"), ("{", "}")]);
+  let+ backwards = bool;
+  let left = prefix ++ part;
+  let right = end_ ++ "\n1";
+  let a = Token.length(left);
+  let b = a + Token.length(body);
+  let expected = left ++ l ++ body ++ r ++ right;
+  (
+    Printf.sprintf("%S backwards %b", expected, backwards),
+    () => {
+      let z =
+        select(
+          left ++ body ++ right,
+          (0, backwards ? b : a),
+          (0, backwards ? a : b),
+        );
+      let z = perform(z, [Insert(l)]);
+      same(expected, z);
+      check(
+        Alcotest.string,
+        "selected body",
+        body,
+        Test_Editing.copy_selection(z),
+      );
+    },
+  );
+};
+
+let toggles = {
+  open QCheck.Gen;
+  let* (head, closed) =
+    oneof_list([
+      ("1 #a", "1 #a#"),
+      ("1 #", "1 ##"),
+      ("1 #a#", "1 #a#"),
+      ("1", "1"),
+    ]);
+  let* lines =
+    list_size(int_range(1, 4), oneof_list(["+ 2", "+ 3", " + (4)", "+ x"]));
+  let* first = int_range(0, List.length(lines) - 1);
+  let* last = int_range(first, List.length(lines) - 1);
+  let+ dir = int_range(0, 2);
+  let text = String.concat([head, ...lines], ~sep="\n");
+  let lines' =
+    List.mapi(lines, ~f=(i, line) =>
+      i < first || i > last ? line : "#" ++ line ++ "#"
+    );
+  let expected = String.concat([closed, ...lines'], ~sep="\n");
+  (
+    Printf.sprintf("rows %d to %d of %S", first, last, text),
+    () => {
+      let a = (first + 1, 0);
+      let b = (last + 1, String.length(List.nth_exn(lines, last)));
+      let z =
+        first == last && dir == 0
+          ? at(text, first + 1, 1)
+          : dir == 1 ? select(text, b, a) : select(text, a, b);
+      let toggled = perform(z, [ToggleLineComment]);
+      same(expected, toggled);
+      same(text, perform(toggled, [ToggleLineComment]));
+    },
+  );
+};
+
+/* The edited comment is alone on its line. The operands stay
+   outside it both before and after removing either delimiter. */
+let neighbours = {
+  open QCheck.Gen;
+  let* code =
+    oneof_list([
+      "^^probe(1) + ^^fold(2)",
+      "^^fold(3) + ^^probe(4)",
+      "^^probe(x) + ^^fold(1 + 2)",
+    ]);
+  let* body = oneof_list(["", "a", " xx ", "1 + 2", "x\ny"]);
+  let* first = bool;
+  let* opening = bool;
+  let+ backwards = bool;
+  let join = s => first ? s ++ "\n" ++ code : code ++ "\n" ++ s;
+  let text = join("#" ++ body ++ "#");
+  (
+    Printf.sprintf("%S opening %b backspace %b", text, opening, backwards),
+    () => {
+      let start = load(text);
+      let id =
+        List.find_exn(Zipper.zip(start), ~f=p =>
+          Option.exists(Piece.token_of(p), ~f=Token.is_comment)
+        )
+        |> Piece.id;
+      let z =
+        Move.jump_to_side_of_id(opening ? Left : Right, start, id)
+        |> Option.value_exn;
+      let actions =
+        (opening, backwards)
+        |> (
+          fun
+          | (true, true) => [Move(Local(Right, ByChar)), back]
+          | (true, false) => [del]
+          | (false, true) => [back]
+          | (false, false) => [Move(Local(Left, ByChar)), del]
+        );
+      let cut = perform(z, actions);
+      let check_survives = (text, after) => {
+        check(Alcotest.string, "source", text, source(after));
+        let ids = Segment.IDs.all(Zipper.zip(after));
+        List.iter(Zipper.zip(start), ~f=p =>
+          switch (p) {
+          | Tile(_)
+          | Projector(_) =>
+            List.iter(Segment.IDs.all_piece(p), ~f=id =>
+              check(
+                Alcotest.bool,
+                "piece id",
+                true,
+                List.mem(ids, id, ~equal=Id.equal),
+              )
+            )
+          | Secondary(_)
+          | Grout(_) => ()
+          }
+        );
+        check(
+          Alcotest.bool,
+          "the original probe",
+          true,
+          !List.is_empty(start.refractors.manuals)
+          && Poly.equal(start.refractors.manuals, after.refractors.manuals),
+        );
+      };
+      check_survives(join(opening ? body ++ "#" : "#" ++ body), cut);
+      let back = perform(cut, [Insert("#")]);
+      check_survives(text, back);
+      same(text, back);
+    },
+  );
+};
+
 let tests = (
   "Comment Edits",
   [
@@ -216,5 +429,14 @@ let tests = (
     run("typing a comment keeps later probes and folds", outside),
     run("comment work in 100 lines", () => cost(100)),
     run("comment work in 1000 lines", () => cost(1000)),
-  ],
+    run("ordinary keys and closing a comment at End", open_keys),
+    run("toggle an open line twice", open_toggle),
+  ]
+  @ law("Loading and paste continue an open comment", pastes)
+  @ law("Cmd+/ chooses only these rows and reverses itself", toggles)
+  @ law("Brackets wrap exactly the chosen characters", wraps)
+  @ law(
+      "Probes, folds and ids survive a neighbouring cut and its inverse",
+      neighbours,
+    ),
 );

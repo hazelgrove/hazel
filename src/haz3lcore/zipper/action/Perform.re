@@ -844,7 +844,10 @@ let reformat =
       LocalReformat.snapshot_pieces(
         ~enabled=
           String.contains(clipboard, '\n')
-          && Zipper.equal_caret(z.caret, Outer),
+          && Zipper.equal_caret(z.caret, Outer)
+          /* A pasted continuation belongs to an existing comment,
+             even at its unfinished Outer edge. */
+          && Option.is_none(Zipper.in_comment(z)),
         z,
       );
     (
