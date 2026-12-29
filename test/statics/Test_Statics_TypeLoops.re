@@ -259,6 +259,26 @@ let tests = (
   "Statics.TypeLoops",
   [
     Alcotest.test_case(
+      "a path through a recursive sibling stays folded", `Quick, () =>
+      List.iter(
+        [
+          "type R = { module Self : R; type T = [Self.T] } in let x : R..T = ? in 0",
+          "type R = { type Self = Bool; module Self : R; type T = [Self.Self.T] } in let x : R..T = ? in 0",
+          "type R(a) = { module Self : R([a]); type T = (a, [Self.Self.T]) } in let x : R(Int)..T = ? in 0",
+        ],
+        ~f=src => {
+          has_no_errors(src);
+          let (ctx, ty) = annotation(src);
+          Alcotest.check(
+            Alcotest.bool,
+            src,
+            true,
+            Option.is_some(Typ.recursive_head(Typ.normalize(ctx, ty))),
+          );
+        },
+      )
+    ),
+    Alcotest.test_case(
       "a projection after applying a recursive member stays folded", `Quick, () =>
       List.iter(
         [

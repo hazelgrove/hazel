@@ -2868,6 +2868,47 @@ module Abstract = {
     check_maker(short, "Make");
   };
 
+  /* The recursive name may stand for arbitrarily many different
+     owners. Their manifest paths agree, their hidden paths do not. */
+  let recursive_sibling = e => {
+    let d = e.d;
+    let (binder, self, root) =
+      d.int_ ? ("R(a)", "R([a])", "R(Int)") : ("R", "R", "R");
+    let path =
+      String.concat(List.init(1 + List.length(d.inside), ~f=_ => "Self."));
+    let pre =
+      fmt(
+        "type %s={module Self:%s;%s type T;type U=Int;type P=%sU;type V=%sT;let x:V} in ",
+        binder,
+        self,
+        d.shadow ? "type Self=Bool;" : "",
+        path,
+        path,
+      );
+    let client = body => pre ++ fmt("fun (m:%s) -> %s", root, body);
+    let assign = ty => client(fmt("let y:%s=m.x in 1", ty));
+    ignore(closed(assign("m." ++ path ++ "T")));
+    ignore(reject(assign(d.other_first ? "m.T" : "Int")));
+    public_result(pre ++ fmt("(1:%s..P)", root), "1");
+    marked(
+      pre ++ fmt("fun (x:%s..V) -> x", root),
+      "missing hidden member of the recursive sibling",
+      text =>
+      String.is_substring(text, ~substring=path ++ "T")
+    );
+    let pair = (x, y) =>
+      d.other_first ? fmt("(%s,%s)", x, y) : fmt("(%s,%s)", y, x);
+    let folded = body =>
+      fmt(
+        "type R={type T;module Self:R;type V=%s;let x:V} in fun (m:R) -> module B=m in let y:%s=m.x in 1",
+        pair("T", "[" ++ path ++ "V]"),
+        body,
+      );
+    ignore(closed(folded(pair("B.T", "[B." ++ path ++ "V]"))));
+    ignore(reject(folded("B.Self.V")));
+    ignore(reject(folded(pair("Int", "[B." ++ path ++ "V]"))));
+  };
+
   /* A recursive module is still owned by the whole expression
      naming it, including its maker, argument and enclosing module. */
   let recursive_result = e => {
@@ -3235,6 +3276,15 @@ module Abstract = {
       ],
       "a recursive signature preserves the owner of each call",
       recursive_result,
+    ),
+    law(
+      ~aims=[
+        ("changing arguments", e => e.d.int_),
+        ("nested", e => !List.is_empty(e.d.inside)),
+        ("names collide", e => e.d.shadow),
+      ],
+      "a recursive sibling exposes the definition or keeps its owner",
+      recursive_sibling,
     ),
     law(
       ~aims=[

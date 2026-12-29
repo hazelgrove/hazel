@@ -478,8 +478,12 @@ let examples = [
     "A recursive signature projects a type with two dots",
     `Quick,
     () => {
-      check_result(
-        "type R = { module Self : R; type T = [Self.T] } in fun (x : R..T) -> x",
+      List.iter(["Self.T", "Self.Self.T", "Self.Self.Self.T"], ~f=path =>
+        check_result(
+          "type R = { module Self : R; type T = ["
+          ++ path
+          ++ "] } in fun (x : R..T) -> x",
+        )
       );
       /* Opening a sibling can put the recursive type in the middle of
          a projection. Exercise that path before normalization. */

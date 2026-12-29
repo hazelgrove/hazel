@@ -8326,16 +8326,37 @@ and resolved_utyp_to_info_map_once =
           ),
           Sig(Closed(TypeDecl.closed_of_scopes(scopes))) |> rewrap,
         );
-      | Closed(_) => (
-          /* A term from the evaluator already has a closed signature.
-             Check each item in the outer context with its references to
-             siblings resolved, but keep the signature itself intact. */
-          List.map(
-            ~f=item => (ctx, item, [], Sig.member_of_item(item), None),
-            Typ.resolved_items(s),
+      | Closed(items) =>
+        /* Recheck a closed path through the sibling it names. Its
+           signature alone cannot stand in for the value in I.T.
+           Inferred signatures can refer to a later value too. */
+        let siblings =
+          List.fold(
+            ClosedSig.items(items),
+            ~init=Ctx.TyVarMap.empty,
+            ~f=(siblings, item) =>
+            switch (Sig.declared_value(item)) {
+            | Some((name, id)) =>
+              Ctx.TyVarMap.set(
+                siblings,
+                ~key=TyVar.at(name, Binder(id)),
+                ~data=Grammar.ValueRoot(name),
+              )
+            | None => siblings
+            }
+          );
+        let as_vars = Typ.of_member_refs(~siblings);
+        let items =
+          Typ.resolved_items(
+            Closed(ClosedSig.map(Sig.map_typ(as_vars), items)),
+          );
+        let ctx = List.fold(items, ~init=ctx, ~f=Typ.bind_sig_item);
+        (
+          List.map(items, ~f=item =>
+            (ctx, item, [], Sig.member_of_item(item), None)
           ),
           utyp,
-        )
+        );
       };
     let (m, co_ctxs) =
       List.fold_map(
