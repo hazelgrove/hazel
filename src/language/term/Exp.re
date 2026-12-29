@@ -99,17 +99,6 @@ let rep_id: t => Id.t = IdTagged.rep_id;
 let term_of: t => term = IdTagged.term_of;
 let unwrap: t => (term, term => t) = IdTagged.unwrap;
 
-let strip_projectors =
-  map_term(
-    ~f_exp=
-      (continue, exp) =>
-        switch (term_of(exp)) {
-        | Projector(_, e) => continue(e)
-        | _ => continue(exp)
-        },
-    _,
-  );
-
 /* Parens and Projector are transparent: elaboration keeps both, so code
    that inspects the head or shape of an expression must look through them.
    Asc is NOT stripped here; whether an ascription is transparent depends on
