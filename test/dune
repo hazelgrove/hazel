@@ -87,6 +87,7 @@
   (env_var QCHECK_COUNT)
   (env_var QCHECK_LONG)
   (env_var QCHECK_LONG_FACTOR)
+  (env_var HAZEL_FRESH)
   (env_var UPDATE_COLOR_GOLDEN)
   (env_var UPDATE_CSS_DEFAULTS)
   ; Decides nothing in the tests: a value not used before makes them run. Dune's
@@ -124,6 +125,7 @@
   (env_var QCHECK_COUNT)
   (env_var QCHECK_LONG)
   (env_var QCHECK_LONG_FACTOR)
+  (env_var HAZEL_FRESH)
   (env_var UPDATE_COLOR_GOLDEN)
   (env_var UPDATE_CSS_DEFAULTS)
   ; Decides nothing in the tests: a value not used before makes them run. Dune's

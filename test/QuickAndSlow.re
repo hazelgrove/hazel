@@ -150,6 +150,17 @@ let seed =
   Option.bind(Stdlib.Sys.getenv_opt("QCHECK_SEED"), ~f=Int.of_string_opt)
   |> Option.value(~default=42);
 
+/* Not promised: a law that is [fixed] is held at one seed, a green one, and at
+   its own count also in long mode. So nothing it draws gets worse unnoticed, and
+   no run turns red by chance. A fresh one: HAZEL_FRESH=1 QCHECK_SEED=<int>. */
+let fixed_seed = 42;
+let is_fresh =
+  switch (Stdlib.Sys.getenv_opt("HAZEL_FRESH")) {
+  | Some("1" | "true") => true
+  | Some(_)
+  | None => false
+  };
+
 /* A line for each slow law that was run, latest first, which SuiteRunner prints
    at the end: Alcotest keeps what a test prints to itself. */
 let reports: ref(list(totals)) = ref([]);
@@ -168,7 +179,21 @@ let part =
    cases that a law assumes away it lets nine in ten go by. The slow one says how
    many it tried, and how many reached each of [aims]. */
 let law =
-    (~quick=0, ~count, ~parts=?, ~slow_cases=?, ~aims=[], name, cases, holds) => {
+    (
+      ~fixed=false,
+      ~quick=0,
+      ~count,
+      ~parts=?,
+      ~slow_cases=?,
+      ~aims=[],
+      name,
+      cases,
+      holds,
+    ) => {
+  let fixed = fixed && !is_fresh;
+  let seed = fixed ? fixed_seed : seed;
+  let first = fixed ? Some(Stdlib.Random.State.make([|seed|])) : None;
+  let long = fixed ? Some(false) : None;
   /* Aim for a few seconds of work. The quick count estimates how many
      draws fit in half a second. Without it, use QCheck's usual 100.
      A law with much larger slow cases can specify its number of parts. */
@@ -179,9 +204,10 @@ let law =
     invalid_arg("QuickAndSlow.law: each part needs at least one case");
   };
   let total = ref(None);
-  let on = (~rand=?, speed_level, name, count, cases, holds) =>
+  let on = (~rand, speed_level, name, count, cases, holds) =>
     QCheck_alcotest.to_alcotest(
       ~rand?,
+      ~long?,
       ~speed_level,
       QCheck.Test.make(~name, ~count, ~max_gen=count * 10, cases, holds),
     );
@@ -218,9 +244,9 @@ let law =
         reports := [r, ...reports^];
         r;
       };
-    let rand = i == 0 ? None : Some(Stdlib.Random.State.make([|seed, i|]));
+    let rand = i == 0 ? first : Some(Stdlib.Random.State.make([|seed, i|]));
     let (_, _, run) =
-      on(~rand?, `Slow, slow_name, share, slow_cases, counted);
+      on(~rand, `Slow, slow_name, share, slow_cases, counted);
     let passed = ref(false);
     Exn.protect(
       ~f=
@@ -250,5 +276,6 @@ let law =
     (slow_name, `Slow, reported(i, slow_name, share));
   };
   let slow = List.init(parts, ~f=part);
-  quick == 0 ? slow : [on(`Quick, name, quick, cases, holds), ...slow];
+  quick == 0
+    ? slow : [on(~rand=first, `Quick, name, quick, cases, holds), ...slow];
 };

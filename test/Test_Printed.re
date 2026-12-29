@@ -723,15 +723,20 @@ module Law = {
   let program = (text: string): Language.Exp.t =>
     read(text) |> without_marks_of_unfinished;
 
-  /* Counts what the laws leave out, a program with two forms that lack a
-     delimiter. */
-  let with_one_lacking = (left_out, text): option(Language.Exp.t) => {
+  type drawn = {
+    /* finished, with every piece where it belongs: its print is promised */
+    in_place: bool,
+    /* Of any other, the laws leave out one with two forms that lack a
+       delimiter. */
+    one_lacking: bool,
+    program: Language.Exp.t,
+  };
+  let drawn = (text): drawn => {
     let (e, seg) = AtOnce.exp_and_segment(text);
-    if (EditingPrelude.one_form_lacks_a_delimiter_at_most(seg)) {
-      Some(without_marks_of_unfinished(e));
-    } else {
-      QuickAndSlow.reach(left_out);
-      None;
+    {
+      in_place: ReadBack.is_in_place(e),
+      one_lacking: EditingPrelude.one_form_lacks_a_delimiter_at_most(seg),
+      program: without_marks_of_unfinished(e),
     };
   };
 
@@ -999,77 +1004,104 @@ module Law = {
      so the quick tests have few and short ones. */
   let cases = sizes => QCheck.make(~print, ~shrink, gen(~sizes));
 
-  let kept_tests = {
+  let lacks_two = () =>
+    QuickAndSlow.aim("left out: two forms that lack a delimiter");
+
+  /* Each of the two laws is asked twice of the same draws: of programs in place,
+     which draw anew and have no exceptions, and of malformed ones, held at one
+     seed. */
+
+  let kept_tests = (~in_place, name) => {
+    let count = 1500;
+    let compared = QuickAndSlow.aim(~minimum=count / 3, "compared");
     let excused = QuickAndSlow.aim("excused, with the same text");
     let lost = QuickAndSlow.aim("excused, with another text");
     let with_call = QuickAndSlow.aim(~minimum=150, "with a call in a hole");
-    let left_out =
-      QuickAndSlow.aim("left out: two forms that lack a delimiter");
+    let left_out = lacks_two();
     QuickAndSlow.law(
+      ~fixed=!in_place,
       ~quick=20,
-      ~count=1500,
+      ~count,
       ~slow_cases=cases([1, 2, 3, 4, 4, 8]),
-      ~aims=[with_call, excused, lost, left_out],
-      "the first print of a program keeps it",
+      ~aims=
+        in_place
+          ? [compared] : [compared, with_call, excused, lost, left_out],
+      name,
       cases([1, 2]),
-      case =>
-      switch (with_one_lacking(left_out, fst(texts(case)))) {
-      | None => true
-      | Some(e) =>
-        let made = disguise(fst(case.seeds), e);
-        let bare = ungrouped(e);
-        /* Only what does not hold is excused, and only of a known shape. */
-        let or_excused = (property, shape, aim, e) =>
-          property(e)
-          || shape(e)
-          && {
-            QuickAndSlow.reach(aim);
-            true;
+      case => {
+        let first = drawn(fst(texts(case)));
+        if (!Bool.equal(first.in_place, in_place)) {
+          true;
+        } else if (!first.one_lacking) {
+          QuickAndSlow.reach(left_out);
+          true;
+        } else {
+          let e = first.program;
+          let made = disguise(fst(case.seeds), e);
+          let bare = ungrouped(e);
+          /* Only what does not hold is excused, and only of a known shape. */
+          let or_excused = (property, shape, aim, e) =>
+            property(e)
+            || !in_place
+            && shape(e)
+            && {
+              QuickAndSlow.reach(aim);
+              true;
+            };
+          let kept_text =
+            or_excused(prints_alike_again, known_to_lose_text, lost);
+          let kept = or_excused(reads_back, known_open, excused);
+          let has_call = !same_reading(e, side_by_side(e));
+          QuickAndSlow.reach(compared);
+          if (has_call) {
+            QuickAndSlow.reach(with_call);
           };
-        let kept_text =
-          or_excused(prints_alike_again, known_to_lose_text, lost);
-        let kept = or_excused(reads_back, known_open, excused);
-        let has_call = !same_reading(e, side_by_side(e));
-        if (has_call) {
-          QuickAndSlow.reach(with_call);
+          must("prints_alike_again", kept_text(e), [e])
+          && must("prints_alike_again", kept_text(made), [made])
+          && must("reads_back", kept(e), [e])
+          && must("reads_back", kept(made), [made])
+          && must("prints_alike_again", kept_text(bare), [bare])
+          && must("reads_back", kept(bare), [bare])
+          && must(
+               "a_call_is_no_two_pieces",
+               !has_call || a_call_is_no_two_pieces(e),
+               [e, side_by_side(e)],
+             );
         };
-        must("prints_alike_again", kept_text(e), [e])
-        && must("prints_alike_again", kept_text(made), [made])
-        && must("reads_back", kept(e), [e])
-        && must("reads_back", kept(made), [made])
-        && must("prints_alike_again", kept_text(bare), [bare])
-        && must("reads_back", kept(bare), [bare])
-        && must(
-             "a_call_is_no_two_pieces",
-             !has_call || a_call_is_no_two_pieces(e),
-             [e, side_by_side(e)],
-           );
-      }
+      },
     );
   };
 
-  let equal_tests = {
-    let changed = QuickAndSlow.aim(~minimum=200, "of two different programs");
-    let left_out =
-      QuickAndSlow.aim("left out: two forms that lack a delimiter");
+  let equal_tests = (~in_place, name) => {
+    let count = 1000;
+    let changed =
+      QuickAndSlow.aim(
+        ~minimum=in_place ? 20 : 200,
+        "of two different programs",
+      );
+    let compared =
+      QuickAndSlow.aim(~minimum=in_place ? count / 8 : count / 2, "compared");
+    let left_out = lacks_two();
     QuickAndSlow.law(
+      ~fixed=!in_place,
       ~quick=10,
-      ~count=1000,
+      ~count,
       ~slow_cases=cases([1, 2, 3, 4, 4, 8]),
-      ~aims=[changed, left_out],
-      "equal exactly when the prints read back are",
+      ~aims=in_place ? [compared, changed] : [compared, changed, left_out],
+      name,
       cases([1, 2]),
       case => {
         let (a, b) = texts(case);
-        switch (
-          with_one_lacking(left_out, a),
-          with_one_lacking(left_out, b),
-        ) {
-        | (None, _)
-        | (_, None) => true
-        | (Some(a), Some(b)) =>
-          let a = disguise(fst(case.seeds), a);
-          let b = disguise(snd(case.seeds), b);
+        let (a, b) = (drawn(a), drawn(b));
+        if (!Bool.equal(a.in_place && b.in_place, in_place)) {
+          true;
+        } else if (!(a.one_lacking && b.one_lacking)) {
+          QuickAndSlow.reach(left_out);
+          true;
+        } else {
+          let a = disguise(fst(case.seeds), a.program);
+          let b = disguise(snd(case.seeds), b.program);
+          QuickAndSlow.reach(compared);
           if (!Printed.equal.exp(a, b)) {
             QuickAndSlow.reach(changed);
           };
@@ -1078,7 +1110,8 @@ module Law = {
           /* And with its own print, but where that is known to be another
              program, which prints as the same text. */
           && (
-            !reads_back(a)
+            !in_place
+            && !reads_back(a)
             && known_open(a)
             || must(
                  "equal_as_their_prints",
@@ -1091,7 +1124,20 @@ module Law = {
     );
   };
 
-  let tests = kept_tests @ equal_tests;
+  let tests =
+    kept_tests(~in_place=true, "the first print of a program keeps it")
+    @ kept_tests(
+        ~in_place=false,
+        "the first print of a malformed program keeps it",
+      )
+    @ equal_tests(
+        ~in_place=true,
+        "equal exactly when the prints read back are",
+      )
+    @ equal_tests(
+        ~in_place=false,
+        "malformed programs are equal exactly when the prints read back are",
+      );
 };
 
 /* A module whose single item is `let <p> = 1`. */

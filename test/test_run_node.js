@@ -349,7 +349,7 @@ test('dune reruns the suite when a setting that changes its result does', () => 
   for (const rule of rules) {
     const suite = rule.includes('(alias test-perf)')
       ? [] : ['HAZEL_TEST_SHARD', 'QCHECK_SEED', 'QCHECK_COUNT', 'QCHECK_LONG',
-        'QCHECK_LONG_FACTOR'];
+        'QCHECK_LONG_FACTOR', 'HAZEL_FRESH'];
     const names = [...suite, 'NODE_OPTIONS', 'ALCOTEST_QUICK_TESTS',
       'ALCOTEST_TAGS', 'ALCOTEST_BAIL', 'HAZEL_TEST_RERUN'];
     for (const name of names) {
@@ -556,6 +556,7 @@ function runLaw(shards, mode = '0', args = [], env = {}) {
     QCHECK_SEED: '2468',
     QCHECK_LONG: '0',
     QCHECK_LONG_FACTOR: '1',
+    HAZEL_FRESH: '',
     ...env,
   }, args);
 }
@@ -733,6 +734,23 @@ test('a failed part runs again alone at the original suite index', runner, () =>
   assert.notEqual(counterexample(failed), counterexample(anotherPart));
   const anotherSeed = runLaw(1, 'break', ['test', '^Laws$', '3'], { QCHECK_SEED: '2469' });
   assert.notEqual(counterexample(failed), counterexample(anotherSeed));
+});
+
+test('a fixed law draws the same at every seed, unless it is asked to draw anew', runner, () => {
+  const drawn = (env = {}) => {
+    const { status, stdout } = runLaw(1, 'fixed', [], env);
+    assert.equal(status, 0, stdout);
+    // How many it tried and their sum
+    return stdout.match(/^Law: .+$/m)[0];
+  };
+  const fixed = drawn();
+  assert.match(fixed, /: 10 tried, /);
+  const elsewhere = { QCHECK_SEED: '2469' };
+  assert.equal(drawn(elsewhere), fixed);
+  assert.equal(drawn({ QCHECK_LONG: '1', QCHECK_LONG_FACTOR: '3' }), fixed);
+  const fresh = drawn({ HAZEL_FRESH: '1' });
+  assert.notEqual(fresh, fixed);
+  assert.notEqual(drawn({ ...elsewhere, HAZEL_FRESH: '1' }), fresh);
 });
 
 function runProgram(js, args, env = {}) {

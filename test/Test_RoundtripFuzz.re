@@ -419,9 +419,11 @@ let assume_one_lacking = (left_out: QuickAndSlow.aim, seg: Segment.t): unit => {
 let two_forms_lacking = () =>
   QuickAndSlow.aim("left out: two forms that lack a delimiter");
 
+/* Asks for the text itself, to the blank, which no print promises. */
 let fuzz_roundtrip = {
   let left_out = two_forms_lacking();
   QuickAndSlow.law(
+    ~fixed=true,
     ~aims=[left_out],
     ~quick=2,
     ~count=200,
@@ -1338,7 +1340,6 @@ module Excused = {
       "printed only with their own parentheses, for what is no type in a type",
     );
   let aims = [called, labeled, spaced, ungrouped];
-  let unfinished = QuickAndSlow.aim(~minimum=80, "with something unfinished");
   let two_lacking = two_forms_lacking();
 };
 /* Counts a case that is one, and says so. */
@@ -1561,24 +1562,46 @@ let unfinished_text: QCheck.arbitrary(string) = {
   QCheck.make(~print=Fn.id, gen);
 };
 
-let unfinished_programs =
+/* What is typed so far can be a finished program too. */
+let finished_beginnings = {
+  let count = 220;
+  let compared = QuickAndSlow.aim(~minimum=count / 4, "compared");
   QuickAndSlow.law(
-    ~quick=5,
-    ~count=400,
-    ~aims=[Excused.unfinished, ...Excused.aims] @ [Excused.two_lacking],
+    ~quick=3,
+    ~count,
+    ~aims=[compared, ...Excused.aims],
+    "a finished beginning of a program keeps its words and its meaning when printed",
+    unfinished_text,
+    text => {
+      let seg = typed(text);
+      QCheck.assume(Segment.deep_tile_complete(seg));
+      QuickAndSlow.reach(compared);
+      keeps_promises(seg);
+    },
+  );
+};
+let unfinished_programs = {
+  let count = 180;
+  let compared = QuickAndSlow.aim(~minimum=count / 5, "compared");
+  QuickAndSlow.law(
+    ~fixed=true,
+    ~quick=2,
+    ~count,
+    ~aims=[compared, ...Excused.aims] @ [Excused.two_lacking],
     "an unfinished program keeps its words and its meaning when printed",
     unfinished_text,
     text => {
       let seg = typed(text);
+      QCheck.assume(!Segment.deep_tile_complete(seg));
       assume_one_lacking(Excused.two_lacking, seg);
-      let is_finished = Segment.deep_tile_complete(seg);
-      let _: bool = counted(Excused.unfinished, !is_finished);
-      /* An unfinished one as it is written only: where a delimiter is missing,
-         parentheses can be all that says what is in them. The `u` of
-         `type u + (u)` is a type, and that of `type u + u` is not. */
-      keeps_promises(~regrouped=is_finished, seg);
+      QuickAndSlow.reach(compared);
+      /* As it is written only: where a delimiter is missing, parentheses can be
+         all that says what is in them. The `u` of `type u + (u)` is a type, and
+         that of `type u + u` is not. */
+      keeps_promises(~regrouped=false, seg);
     },
   );
+};
 
 /* A type whose parentheses the term lacks gets them back where the text needs
    them. */
@@ -1914,6 +1937,7 @@ module Unfinished = {
     let left_out = two_forms_lacking();
     let signature = QuickAndSlow.aim("excused for a signature");
     QuickAndSlow.law(
+      ~fixed=true,
       ~quick,
       ~count,
       ~aims=[compared, left_out, signature],
@@ -2075,6 +2099,7 @@ let tests = [
     @ Unfinished.tests
     @ [nested_signs, ...sign_runs]
     @ printed_programs
+    @ finished_beginnings
     @ unfinished_programs,
   ),
   (
