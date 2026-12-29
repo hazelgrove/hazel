@@ -45,6 +45,7 @@ let suites =
       Test_Builtins_Float.tests,
       Test_CsvUtil.tests,
       Test_Grammar.tests,
+      Test_MapTerm.tests,
       Test_FormId.tests,
       Test_MakeTerm.invalid_text_tests,
       Test_Abbreviate.tests,
@@ -76,6 +77,8 @@ let suites =
       Test_TypWalk.tests,
       Test_NestedTypes.tests,
       Test_CodeScroll.tests,
+      Test_CaretReveal.tests,
+      Test_AfterLayout.tests,
     ]
     @ Test_Menhir.tests
     @ Test_Unicode.tests

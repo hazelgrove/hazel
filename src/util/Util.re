@@ -16,6 +16,7 @@ module Tree = Tree;
 module TimeUtil = TimeUtil;
 module WebUtil = WebUtil;
 module JsUtil = JsUtil;
+module AfterLayout = AfterLayout;
 module FloatingElement = FloatingElement;
 module SampleAnchor = SampleAnchor;
 module Menu = Menu;
