@@ -255,7 +255,7 @@ let after_delimiter =
     Option.bind(d.of_shard, ~f=((id, shard)) =>
       switch (
         Segment.find_ctx(
-          CanonicalCompletion.for_editor(seg).completed_seg,
+          CanonicalCompletion.for_query(seg).completed_seg,
           id,
         )
       ) {
@@ -357,14 +357,20 @@ let next_input = z => {
   let z = insertion_caret(z);
   let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
   let+ (d, rest) = next_delimiters(~seg, z);
-  let (protect_right, separator) = after_delimiter(seg, d, rest);
+  let plain =
+    Option.is_some(d.typed_len)
+    || fuses_empty(fst(z.relatives.siblings), d.text);
+  /* A lone prefix or empty pair has no holes or later separator to check. */
+  let (protect_right, separator) =
+    plain && List.is_empty(rest)
+      ? (false, None) : after_delimiter(seg, d, rest);
   let input =
     switch (d.typed_len) {
     | Some(n) => `Plain(String.drop_prefix(d.text, n))
     | None =>
       let (before, after) = padding(z, d);
       let text = before ++ d.text;
-      fuses_empty(fst(z.relatives.siblings), d.text)
+      plain
         ? `Plain(text ++ after) : `ProtectHoles((text, after, protect_right));
     };
   (z, input, separator);
