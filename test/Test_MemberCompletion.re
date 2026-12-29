@@ -165,9 +165,127 @@ let commit_separator = () => {
   Alcotest.(check(string))("committed", "{let a=;\nlet b=2}", text);
 };
 
+let indented = (~root, text) => {
+  let z = Test_CompletionLaw.loaded(~root, text);
+  switch (
+    Test_Editing.perform_one(
+      ~settings=CoreSettings.on,
+      ~statics=CachedStatics.empty,
+      ~syntax=CachedSyntax.init(z),
+      ~root,
+      Format(Indent),
+      z,
+    )
+  ) {
+  | Ok(z) => Order.print(MakeTerm.semantic_source(z))
+  | Error(_) => QCheck.Test.fail_reportf("Indent refused %S", text)
+  };
+};
+
+let layouts = {
+  open QCheck.Gen;
+  let* (root, first, next) =
+    oneof([
+      map2(
+        (a, b) => (Sort.Mod, a, b),
+        oneof_list([
+          "let a=1",
+          "let a=",
+          "let f=fun x ->\n  x",
+          "type T=Int",
+        ]),
+        map(
+          Test_ReadBack.module_definition(1),
+          pair(int_bound(7), int_bound(99)),
+        ),
+      ),
+      map2(
+        (a, b) => (Sort.Sig, a, b),
+        oneof_list(["let a:Int", "type T=Int", "module N:{}"]),
+        oneof_list(["let b:Int", "type B=Int", "module B:{}"]),
+      ),
+    ]);
+  let* n = int_bound(6);
+  let+ nested = bool;
+  let next = String.make(n, ' ') ++ next;
+  nested
+    ? (
+      Sort.Exp,
+      (Sort.equal(root, Mod) ? "{\n" : "1:{\n") ++ first,
+      next ++ "\n}",
+    )
+    : (root, first, next);
+};
+
+/* Removing a member separator at a line break leaves the indentation unchanged. */
+let same_indentation = ((root, left, right)) => {
+  let format = sep => indented(~root, left ++ sep ++ "\n" ++ right);
+  let missing = format("");
+  let written = format(";");
+  String.equal(
+    missing,
+    String.substr_replace_first(written, ~pattern=";\n", ~with_="\n"),
+  )
+  || QCheck.Test.fail_reportf(
+       "same_indentation at %s gave %S and %S",
+       Sort.show(root),
+       missing,
+       written,
+     );
+};
+
+/* With a written separator or without one, each member starts in
+   its body's column. A top-level module has no enclosing braces. */
+let indent_case = (root, left, right, expected) =>
+  Alcotest.test_case(String.escaped(left ++ "\n" ++ right), `Quick, () => {
+    List.iter(
+      ["", ";"],
+      ~f=sep => {
+        let text = left ++ sep ++ "\n" ++ right;
+        let output = indented(~root, text);
+        Alcotest.(check(string))("indent " ++ text, expected(sep), output);
+      },
+    )
+  });
+
+let newline = (root, text, expected) =>
+  Alcotest.test_case(
+    "Enter after " ++ String.escaped(text),
+    `Quick,
+    () => {
+      let actual =
+        List.fold(
+          Token.to_list(text ++ "\nlet"), ~init=Zipper.init(), ~f=(z, k) =>
+          Test_CompletionLaw.perform(~root, z, Insert(k))
+        );
+      Alcotest.(check(string))(
+        "entered",
+        expected,
+        Order.print(MakeTerm.semantic_source(actual)),
+      );
+    },
+  );
+
 let tests = (
   "MemberCompletion",
   [
+    indent_case(Mod, "let a=1", "let b=2", sep =>
+      "let a=1" ++ sep ++ "\nlet b=2"
+    ),
+    indent_case(Mod, "let f=fun x ->\n  x", "1+2", sep =>
+      "let f=fun x ->\n  x" ++ sep ++ "\n1+2"
+    ),
+    indent_case(Exp, "{\n  let a=", "let b=2\n}", sep =>
+      "{\n  let a=" ++ sep ++ "\n  let b=2\n}"
+    ),
+    indent_case(Exp, "1:{\n  let a:Int", "let b:Bool\n}", sep =>
+      "1:{\n  let a:Int" ++ sep ++ "\n  let b:Bool\n}"
+    ),
+    indent_case(Exp, "{\n  let f=fun x ->\n    x", "let b=2\n}", sep =>
+      "{\n  let f=fun x ->\n    x" ++ sep ++ "\n  let b=2\n}"
+    ),
+    newline(Mod, "let a=1;", "let a=1;\nlet"),
+    newline(Exp, "module N={\nlet a=1", "module N={\n  let a=1\n  let"),
     Alcotest.test_case(
       "commit the supplied separator",
       `Quick,
@@ -211,5 +329,12 @@ let tests = (
       "a new line typed above two members keeps both",
       QCheck.make(QCheck.Gen.oneof_list(unfinished)),
       add_above,
+    )
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=100,
+      "line-end separators leave member indentation unchanged",
+      QCheck.make(layouts),
+      same_indentation,
     ),
 );

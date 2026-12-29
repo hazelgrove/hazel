@@ -7,12 +7,13 @@
  * typing and corrected on Format, when following content is known. */
 
 open Poly;
-/* Remove non-contentful items (whitespace and concave grout) */
-let trim_non_content: Segment.t => Segment.t =
+/* Keep the operator gap beside a line break in a member list. */
+let trim_non_content = (~members, seg: Segment.t) =>
   List.filter_map(
+    seg,
     ~f=
       fun
-      | Piece.Grout({ shape: Concave, _ }) => None
+      | Piece.Grout({ shape: Concave, _ }) when !members => None
       | Secondary(s) when Secondary.is_space(s) => None
       | p => Some(p),
   );
@@ -130,16 +131,16 @@ let is_complete_case_rule_with_body = (p: Piece.t): bool =>
   | _ => false
   };
 
-/* Module members: `;`-separated ModLets have no `in` to exempt them from
-   the incrementor rule, so without a reset each member's body indent
-   compounds diagonally. A linebreak after a module semicolon returns to
-   member level (one step inside the braces). The Exp `;` (Seq) shares the
-   label but not the sort, and keeps its level as before. */
-let is_module_semi = (p: Piece.t): bool =>
-  switch (p) {
-  | Tile(t) when Tile.is_semi(t) => Tile.mold(t).out == Sort.Mod
-  | _ => false
-  };
+/* After a member, return to its own level. The operator gap of
+   a missing semicolon can be on either side of the line break. */
+let member_boundary = (prev, next) => {
+  let gap =
+    fun
+    | Piece.Grout({ shape: Concave, _ }) => true
+    | _ => false;
+  Option.exists(prev, ~f=p => Piece.is_semi(p) || gap(p))
+  || Option.exists(next, ~f=gap);
+};
 
 /* Linebreaks following these tiles should increment the indent. Basically
  * any non-infix-operator tiles which are concave on the right, except
@@ -187,12 +188,22 @@ let first_row_limit = (part: Segment.t): int => {
 let rec go =
         (
           ~not_top,
+          ~new_member=false,
+          ~root: Sort.t,
           ~target_id: option(Id.t)=?,
           ~into=Id.Map.empty,
           base: int,
           seg: Segment.t,
         )
         : Id.Map.t(int) => {
+  let members = root == Mod || root == Sig;
+  /* A let read in the previous member's body still waits for in.
+     Shallow completion alone would give it the rest of the module,
+     even the line that carries the closing brace. */
+  let seg =
+    members && List.exists(seg, ~f=p => !Piece.is_complete(p))
+      ? CanonicalCompletion.complete_items(~sort=root, seg).completed_seg
+      : seg;
   CanonicalCompletion.partition_segment(~absorb_empty_lines=true, seg)
   |> List.fold_left(
        ~init=(into, None),
@@ -201,6 +212,8 @@ let rec go =
          let (into, next) =
            go_part(
              ~not_top,
+             ~members,
+             ~new_member,
              ~target_id?,
              ~into,
              ~boundary,
@@ -216,6 +229,8 @@ let rec go =
 and go_part =
     (
       ~not_top,
+      ~members,
+      ~new_member,
       ~target_id=?,
       ~into,
       ~boundary,
@@ -226,7 +241,7 @@ and go_part =
   /* A flush sibling must stay no deeper than the first unfinished
      tile after indentation. Shallow completion preserves its id. */
   let next_boundary = ref(None);
-  let trimmed = trim_non_content(seg);
+  let trimmed = trim_non_content(~members, seg);
   let complete_trimmed_seg = shallow_complete_segment(trimmed);
   let context = compute_context(complete_trimmed_seg);
   /* Mark pieces whose immediate predecessor (in the trimmed segment)
@@ -261,9 +276,8 @@ and go_part =
               switch (prev, next) {
               | (_, Some(next)) when Piece.is_comma(next) => base + 2
               | (Some(prev), _) when Piece.is_comma(prev) => base + 2
-              /* module members: reset to member level, one step inside
-                 the braces (their `;` has no `in` to exempt it) */
-              | (Some(prev), _) when is_module_semi(prev) => base + 2
+              | _ when members && member_boundary(prev, effective_next) =>
+                not_top ? base + 2 : base
               /* Incomplete case rules (just `|`) shouldn't increment.
                * An incomplete `|` is Concave on right, so would match
                * is_incrementor without this check. */
@@ -282,6 +296,9 @@ and go_part =
                     Option.map(~f=Piece.is_case_rule, effective_next)
                     == Some(true) => base
               | (_, Some(next)) when Piece.is_case_rule(next) => base
+              /* Enter makes room for another member. Formatting a
+                 closing brace itself still brings it back to base. */
+              | (_, None) when members && not_top && new_member => base + 2
               | (_, None) => base
               /* If next is linebreak but eff_next is None, effectively at end */
               | _ when Option.is_none(effective_next) => base
@@ -323,25 +340,28 @@ and go_part =
               next_boundary := Some(blank ? base + 2 : level);
             | _ => ()
             };
-            switch (target_id) {
-            | Some(_) =>
-              /* target mode: just recurse, don't accumulate */
-              List.iter(
-                ~f=
-                  child =>
-                    ignore(go(~not_top=true, ~target_id?, level, child)),
+            let map =
+              List.foldi(
                 t.children,
+                ~init=map,
+                ~f=(i, into, child) => {
+                  let root =
+                    Mold.child_sort(
+                      Tile.mold(t),
+                      List.nth_exn(t.shards, i),
+                    );
+                  go(
+                    ~not_top=true,
+                    ~root,
+                    ~new_member,
+                    ~target_id?,
+                    ~into,
+                    level,
+                    child,
+                  );
+                },
               );
-              (level, map);
-            | None =>
-              let map =
-                List.fold_left(
-                  ~f=(into, child) => go(~not_top=true, ~into, level, child),
-                  ~init=map,
-                  t.children,
-                );
-              (level, map);
-            };
+            (level, map);
           };
         },
       ~init=(base, into),
@@ -351,15 +371,16 @@ and go_part =
   (map, next_boundary^);
 };
 
-let level_map = (seg: Segment.t): Id.Map.t(int) =>
-  go(~not_top=false, 0, seg);
+let level_map = (~root=Sort.Exp, seg: Segment.t): Id.Map.t(int) =>
+  go(~not_top=false, ~root, 0, seg);
 
 /* Look up indentation for a single linebreak by ID.
  * Uses exception-based short-circuit for efficiency. */
-let level_of = (~target_id: Id.t, seg: Segment.t): int =>
+let level_of =
+    (~root=Sort.Exp, ~new_member=false, ~target_id: Id.t, seg: Segment.t): int =>
   try(
     {
-      ignore(go(~not_top=false, ~target_id, 0, seg));
+      ignore(go(~not_top=false, ~root, ~new_member, ~target_id, 0, seg));
       0;
     }
   ) {

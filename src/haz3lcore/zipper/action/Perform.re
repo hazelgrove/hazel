@@ -325,8 +325,8 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
  * before spacing normalization in Format(Spacing)). Lives here, not in
  * Indentation.re: PrettySegment depends on Indentation, and Zipper's
  * dependency cone reaches PrettySegment through ProbeProj. */
-let reindent_zipper = (z: Zipper.t): Zipper.t => {
-  let indent_map = Indentation.level_map(Zipper.unselect_and_zip(z));
+let reindent_zipper = (~root=Sort.Exp, z: Zipper.t): Zipper.t => {
+  let indent_map = Indentation.level_map(~root, Zipper.unselect_and_zip(z));
   ZipperBase.MapSegment.go(
     Indentation.fix_indentation_in_segment(indent_map),
     z,
@@ -486,7 +486,7 @@ let act =
     /* Spacing can move the first unfinished opener. Check the final
        layout, including within-line spacing, against the original. */
     let render = z => {
-      let indented = reindent_zipper(z);
+      let indented = reindent_zipper(~root, z);
       if (kind == Indent) {
         indented;
       } else {
@@ -666,6 +666,7 @@ let act =
           /* width gate: see indent_join_run */
           let level =
             Indentation.level_of(
+              ~root,
               ~target_id=lb_id,
               Zipper.unselect_and_zip(z),
             );
@@ -730,7 +731,10 @@ let act =
       | None => destruct(d)
       };
     };
-  | Insert(char) => z |> Insert.go(char, ~root) |> return(Cant_insert)
+  | Insert(char) =>
+    z
+    |> Insert.go(~auto_reindent=settings.auto_reindent, char, ~root)
+    |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (
       CompletionQuery.chip_at_caret(z)
@@ -801,7 +805,7 @@ let act =
 /* The indentation to give what `a` completed or put in, from what the code is
    before. That changes only whitespace, in which no form or sort can change. */
 let reformat =
-    (~settings: Language.CoreSettings.t, a: Action.t, z: Zipper.t)
+    (~root, ~settings: Language.CoreSettings.t, a: Action.t, z: Zipper.t)
     : (Zipper.t => Zipper.t) => {
   let pieces_before = () =>
     LocalReformat.snapshot_pieces(~enabled=settings.auto_reindent, z);
@@ -809,6 +813,7 @@ let reformat =
      shards lets them come together. */
   let completed = () =>
     LocalReformat.go(
+      ~root,
       ~before=LocalReformat.snapshot(~enabled=settings.auto_reindent, z),
     );
   switch (a) {
@@ -839,14 +844,14 @@ let reformat =
              ~before_pieces=comment_pieces,
            )
         |> completed
-        |> LocalReformat.go_region(~before_pieces)
+        |> LocalReformat.go_region(~root, ~before_pieces)
     );
   /* agent edits funnel pasted code through introduce with indentation
      stripped; re-indent new lines like user Paste */
   | Structural(_) =>
     let completed = completed();
     let before_pieces = pieces_before();
-    (z => z |> completed |> LocalReformat.go_region(~before_pieces));
+    (z => z |> completed |> LocalReformat.go_region(~root, ~before_pieces));
   | Introduce
   | Reparse
   | Copy
@@ -982,7 +987,7 @@ let go =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
   let (a, z) = resolve(~settings, ~root, a, state.zipper);
-  let reformat = reformat(~settings, a, z);
+  let reformat = reformat(~root, ~settings, a, z);
   act(
     ~settings,
     ~statics,
