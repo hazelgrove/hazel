@@ -1,0 +1,457 @@
+open Haz3lcore;
+open OutlineHarness;
+module F = Test_RoundtripFuzz;
+module P = Program;
+
+/* No extra piece is necessary to recover a whole zipper, including its
+   selections, probes and partial tokens. Every piece is owned once. */
+let roundtrip = (z: Zipper.t, p) => {
+  let cs = P.cells(p);
+  let pieces = List.concat_map(cs, ~f=c => Zipper.zip(c.zipper));
+  let copies =
+    List.for_all(cs, ~f=c => Poly.equal(c.zipper.refractors, z.refractors));
+  if (!(
+        Poly.equal(P.join(p), z)
+        && Poly.equal(pieces, Zipper.zip(z))
+        && copies
+      )) {
+    QCheck.Test.fail_reportf(
+      "join or probes in %s",
+      Test_Editing.printer(z),
+    );
+  };
+  if (List.contains_dup(List.map(cs, ~f=c => c.id), ~compare=Id.compare)) {
+    QCheck.Test.fail_reportf(
+      "duplicate cell in %s",
+      Test_Editing.printer(z),
+    );
+  };
+  switch (z.caret) {
+  | Inner(_)
+      when
+        !
+          Option.equal(
+            String.equal,
+            Zipper.caret_token(z),
+            Zipper.caret_token(P.active(p).zipper),
+          ) =>
+    QCheck.Test.fail_reportf(
+      "caret in another token in %s",
+      Test_Editing.printer(z),
+    )
+  | _ => ()
+  };
+};
+
+/* Projecting a probed term attaches its probe to the new projector.
+   Compare fresh targets by their position and existing targets by id. */
+let probes = (old, ids, z: Zipper.t) => {
+  let target = id =>
+    switch (List.findi(ids, ~f=(_, key) => Id.equal(id, key))) {
+    | Some((i, _)) when !Id.Set.mem(old, id) => `Fresh(i)
+    | _ => `Existing(id)
+    };
+  let manuals =
+    List.map(z.refractors.manuals, ~f=((id, entry)) =>
+      (target(id), entry)
+    );
+  (
+    manuals,
+    {
+      ...z.refractors,
+      manuals: [],
+    },
+  );
+};
+
+/* Compare both executions. A fresh id may change, an old one may not.
+   The two ends and direction of a selection are observable. */
+let observed = (old, z: Zipper.t) => {
+  /* Measure the caret before converting projectors to text for the comparison. */
+  let syntax = CachedSyntax.init(z);
+  let ids = Segment.ids(Zipper.zip(z));
+  (
+    Printer.of_segment(
+      ~holes="?",
+      ~concave_holes="⋯",
+      ~refractors=z.refractors.manuals,
+      syntax.segment,
+    ),
+    Zipper.Caret.point(syntax.measured, z),
+    Zipper.selection_anchor_point(syntax.measured, z),
+    z.selection.focus,
+    z.caret,
+    List.filter(ids, ~f=Id.Set.mem(old)),
+    probes(old, ids, z),
+  );
+};
+
+let perform = (~root, a, z) =>
+  switch (Test_Editing.perform_one(~root, ~settings=F.settings, a, z)) {
+  | Ok(z) => z
+  | Error(e) =>
+    QCheck.Test.fail_reportf(
+      "required %s refused with %s in %s",
+      Action.show(a),
+      Action.Failure.show(e),
+      Test_Editing.printer(z),
+    )
+  };
+
+/* Independently aim at a column in the copy and the same line in the
+   whole program. Every generated edit must succeed and change the text. */
+let at_value = (row, anchor, focus, z) => {
+  /* The fragment can end in an in. Position it, never parse it alone. */
+  let measured =
+    Measured.of_segment(
+      Zipper.unselect_and_zip(z),
+      Id.Map.empty,
+      Id.Map.empty,
+    );
+  let goal = Util.Point.mk(~row, ~col=9 + anchor);
+  let z = Option.value_exn(Move.to_point(~measured, ~goal, z));
+  let dir = anchor < focus ? Util.Direction.Right : Left;
+  Fn.apply_n_times(
+    ~n=abs(focus - anchor),
+    z => Option.value_exn(Select.local_by_char(dir, z)),
+    z,
+  );
+};
+
+let outside = (except, p) =>
+  P.cells(p)
+  |> List.filter_map(~f=(c: P.cell) =>
+       Id.equal(c.id, except)
+         ? None : Some((c.id, MakeTerm.semantic_source(c.zipper)))
+     );
+
+let other_cell = ((members, above, below, (anchor, focus, op))) => {
+  let root = members ? Sort.Mod : Exp;
+  let sep = members ? ";\n" : " in\n";
+  let line = i => "let x" ++ Int.to_string(i) ++ " = 1234" ++ sep;
+  let row = above + 1;
+  let source =
+    seg(~root, String.concat(List.init(row + 1 + below, ~f=line)) ++ "0");
+  let original = Zipper.unzip(source);
+  let offered = below mod 2 == 0;
+  let start =
+    offered ? perform(~root, Buffer(Set(LLM("7"))), original) : original;
+  if (offered && !Selection.non_empty_parsed_buffer(start.selection)) {
+    QCheck.Test.fail_report("setup failed to offer 7");
+  };
+  let p = P.divide(~root, start);
+  roundtrip(start, p);
+  let c = List.nth_exn(P.cells(p), row);
+  /* The raw cell starts with the line break after its predecessor. */
+  let zipper = at_value(1, anchor, focus, c.zipper);
+  let here =
+    Option.value_exn(
+      P.place(
+        p,
+        {
+          ...c,
+          zipper,
+        },
+      ),
+    );
+  let control = at_value(row, anchor, focus, original);
+  let action: Action.t =
+    switch (op) {
+    | 0 => Insert("8")
+    | 1 => Paste("56")
+    | 2 => Destruct(Local(focus == 0 ? Right : Left, ByChar))
+    | _ => Destruct(Local(focus == 4 ? Left : Right, ByChar))
+    };
+  let observe = observed(Id.Set.of_list(Segment.ids(source)));
+  let edit = perform(~root, action);
+  let expected = edit(control);
+  let actual = edit(here);
+  let next = P.divide(~root, ~prefer=c.id, actual);
+  roundtrip(actual, next);
+  if (!Poly.equal(outside(c.id, p), outside(c.id, next))) {
+    QCheck.Test.fail_report("an edit in the value changed another cell");
+  };
+  Poly.equal(observe(here), observe(control))
+  && Poly.equal(observe(P.join(next)), observe(expected))
+  && !String.equal(text(source), text(Zipper.zip(actual)));
+};
+
+let elsewhere =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=100,
+    "an edit in another cell has the whole editor's site and surviving ids",
+    QCheck.(
+      quad(
+        bool,
+        int_bound(8),
+        int_bound(8),
+        triple(int_bound(4), int_bound(4), int_bound(3)),
+      )
+    ),
+    other_cell,
+  );
+
+/* The two independent runs share the program before each key. Compare
+   the edit site exactly and the outcome before taking the next step. */
+let edits = (~root) => {
+  let compared = QuickAndSlow.aim(~minimum=100, "accepted keys");
+  let refusals = QuickAndSlow.aim("refused by the whole editor");
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=100,
+    ~aims=[compared, refusals],
+    "dividing keeps the whole edit and selection at " ++ Sort.show(root),
+    EditorPrograms.edits(~root),
+    ((source, left, actions)) => {
+      let rec step = (z, p, actions) => {
+        roundtrip(z, p);
+        switch (actions) {
+        | [] => true
+        | [a, ...rest] =>
+          let c = P.active(p);
+          let here = Option.value_exn(P.place(p, c));
+          if (!Poly.equal(here, z)) {
+            QCheck.Test.fail_report("different edit site");
+          };
+          let run = Test_Editing.perform_one(~root, ~settings=F.settings, a);
+          switch (run(z), run(here)) {
+          | (Ok(expected), Ok(actual)) =>
+            let observe =
+              observed(Id.Set.of_list(Segment.ids(Zipper.zip(z))));
+            if (!Poly.equal(observe(expected), observe(actual))) {
+              QCheck.Test.fail_reportf(
+                "%s in %s, whole %s, cell %s",
+                Action.show(a),
+                Test_Editing.printer(z),
+                text(Zipper.zip(expected)),
+                text(Zipper.zip(actual)),
+              );
+            };
+            QuickAndSlow.reach(compared);
+            step(actual, P.divide(~root, ~prefer=c.id, actual), rest);
+          | (Error(e), Error(f)) when Poly.equal(e, f) =>
+            QuickAndSlow.reach(refusals);
+            step(z, p, rest);
+          | _ =>
+            QCheck.Test.fail_reportf(
+              "different refusals of %s",
+              Action.show(a),
+            )
+          };
+        };
+      };
+      let z = EditorPrograms.start(source, left);
+      step(z, P.divide(~root, z), actions);
+    },
+  );
+};
+
+let boundary = () => {
+  let z = Test_Editing.parse_with_caret("let x = 1 in¦\nlet y = 2 in y");
+  let p = P.divide(~root=Exp, z);
+  let cs = P.cells(p);
+  Alcotest.(check(int))("three cells", 3, List.length(cs));
+  let second = List.nth_exn(cs, 1).id;
+  Alcotest.(check(bool))(
+    "first by default",
+    true,
+    Id.equal(P.active(p).id, List.hd_exn(cs).id),
+  );
+  Alcotest.(check(bool))(
+    "or the requested one",
+    true,
+    Id.equal(P.active(P.divide(~root=Exp, ~prefer=second, z)).id, second),
+  );
+  Alcotest.(check(bool))(
+    "an old id is refused",
+    true,
+    Option.is_none(
+      P.place(
+        p,
+        {
+          ...P.active(p),
+          id: Id.mk(),
+        },
+      ),
+    ),
+  );
+};
+
+let comment = () => {
+  let z = Test_Editing.parse_with_caret("a + b¦");
+  let p =
+    List.fold(
+      [";", "#", "l"],
+      ~init=P.divide(~root=Exp, z),
+      ~f=(p, k) => {
+        let c = P.active(p);
+        let z =
+          perform(~root=Exp, Insert(k), Option.value_exn(P.place(p, c)));
+        let next = P.divide(~root=Exp, ~prefer=c.id, z);
+        roundtrip(z, next);
+        next;
+      },
+    );
+  Alcotest.(check(string))(
+    "inside the comment",
+    "a + b;#l¦#?",
+    Test_Editing.printer(P.join(p)),
+  );
+};
+let folded_probe = () => {
+  let z = Test_Editing.parse_with_caret("2¦");
+  let z = perform(~root=Exp, Probe(ToggleManual), z);
+  Alcotest.(check(int))(
+    "probe installed",
+    1,
+    List.length(z.refractors.manuals),
+  );
+  let p = P.divide(~root=Exp, z);
+  let fold = perform(~root=Exp, Project(SetIndicated(Specific(Fold))));
+  let whole = fold(z);
+  let cell = fold(Option.value_exn(P.place(p, P.active(p))));
+  let observe = observed(Id.Set.of_list(Segment.ids(Zipper.zip(z))));
+  Alcotest.(check(bool))(
+    "probe at same site",
+    true,
+    Poly.equal(observe(whole), observe(cell)),
+  );
+  let id = fst(List.hd_exn(cell.refractors.manuals));
+  Alcotest.(check(bool))(
+    "probe follows fold",
+    true,
+    Id.Map.mem(CachedSyntax.init(cell).projectors, id),
+  );
+};
+let cuts = () => {
+  let count = (~root, source, want) => {
+    let z = Zipper.unzip(seg(~root, source));
+    let p = P.divide(~root, z);
+    roundtrip(z, p);
+    Alcotest.(check(int))(source, want, List.length(P.cells(p)));
+  };
+  count(~root=Exp, "let x = 1 in let y = x + 2 in y", 3);
+  count(~root=Mod, "let x = let a = 1 in a; let y = x", 2);
+  count(~root=Mod, "let x = 1\nlet y = x", 2);
+  count(~root=Exp, "let x = 1\nlet y = 2 in y", 3);
+  count(~root=Exp, "module M = {\n let x = 1\n let y = x", 1);
+};
+/* The current cell contains exactly the original cells touched by the
+   selection. Read their ids before selecting, including nested pieces. */
+let selected_cells = (~root, before, z: Zipper.t) => {
+  let cut = P.divide(~root, z);
+  roundtrip(z, cut);
+  let selected = Id.Set.of_list(Segment.ids(z.selection.content));
+  let reached =
+    List.filter(before, ~f=(c: P.cell) =>
+      List.exists(
+        Segment.ids(Zipper.zip(c.zipper)),
+        ~f=Id.Set.mem(selected),
+      )
+    );
+  let pieces = cs =>
+    List.concat_map(cs, ~f=(c: P.cell) =>
+      MakeTerm.semantic_source(c.zipper)
+    );
+  if (List.is_empty(reached)
+      || !Poly.equal(pieces(reached), pieces([P.active(cut)]))) {
+    QCheck.Test.fail_reportf(
+      "selection %s, expected %s, got %s",
+      Test_Editing.printer(z),
+      text(pieces(reached)),
+      text(pieces([P.active(cut)])),
+    );
+  };
+  List.length(reached);
+};
+
+let selecting = (~root) => {
+  let joined = QuickAndSlow.aim(~minimum=1, "crossing a boundary");
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=120,
+    ~aims=[joined],
+    "the active cell covers exactly the items reached at " ++ Sort.show(root),
+    QCheck.(pair(EditorPrograms.edits(~root), int_range(1, 24))),
+    (((source, left, _), n)) => {
+      let initial = EditorPrograms.start(source, left);
+      let before = P.cells(P.divide(~root, initial));
+      let rec grow = (select, z, n) =>
+        switch (n == 0 ? None : select(z)) {
+        | None => z
+        | Some(z) => grow(select, z, n - 1)
+        };
+      List.iter([Util.Direction.Left, Right], ~f=d =>
+        List.iter(
+          [Zipper.select(d), Select.local_by_char(d)],
+          ~f=select => {
+            let z = grow(select, initial, n);
+            if (Selection.is_empty(z.selection)) {
+              roundtrip(z, P.divide(~root, z));
+            } else if (selected_cells(~root, before, z) > 1) {
+              QuickAndSlow.reach(joined);
+            };
+          },
+        )
+      );
+      true;
+    },
+  );
+};
+
+let offer = () => {
+  let initial = Test_Editing.parse_with_caret("¦let x = 1 in 0");
+  let keys = z => List.map(P.cells(P.divide(~root=Exp, z)), ~f=c => c.id);
+  let offered =
+    perform(~root=Exp, Buffer(Set(LLM("let y = 2 in "))), initial);
+  Alcotest.(check(bool))(
+    "offer present",
+    true,
+    Selection.non_empty_parsed_buffer(offered.selection),
+  );
+  Alcotest.(check(bool))(
+    "cell ids unchanged",
+    true,
+    List.equal(Id.equal, keys(initial), keys(offered)),
+  );
+  roundtrip(offered, P.divide(~root=Exp, offered));
+  let headings = z =>
+    show(Outline.build(Outline.create(), MakeTerm.semantic_source(z)));
+  Alcotest.(check(string))(
+    "no draft in outline",
+    "x, result",
+    headings(offered),
+  );
+  let accepted = perform(~root=Exp, Buffer(Accept), offered);
+  Alcotest.(check(string))(
+    "committed row",
+    "y, x, result",
+    headings(accepted),
+  );
+  Alcotest.(check(int))("committed cell", 3, List.length(keys(accepted)));
+};
+
+let tests = (
+  "Program cells",
+  [
+    Alcotest.test_case(
+      "a probe stays on the folded term",
+      `Quick,
+      folded_probe,
+    ),
+    Alcotest.test_case("a pending definition is not a cell", `Quick, offer),
+    Alcotest.test_case("item separators and local bindings", `Quick, cuts),
+    Alcotest.test_case(
+      "a shared edge follows the chosen pane",
+      `Quick,
+      boundary,
+    ),
+    Alcotest.test_case("a comment after a separator", `Quick, comment),
+  ]
+  @ elsewhere
+  @ selecting(~root=Exp)
+  @ selecting(~root=Mod)
+  @ edits(~root=Exp)
+  @ edits(~root=Mod),
+);

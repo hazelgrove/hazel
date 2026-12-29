@@ -14,7 +14,7 @@ let surround = (~root: Sort.t, n, exp) => {
   | (Mod, 0) =>
     switch (QCheck_Util.editable_segment(e)) {
     | [Tile({ form: Compound(ModBody), children: [body], _ })] => body
-    | seg => seg
+    | _ => OutlineHarness.seg(~root, QCheck_Util.show_core_exp(e))
     }
   | (Mod, 1) => OutlineHarness.seg(~root, m)
   | (Mod, _) => OutlineHarness.seg(~root, members)

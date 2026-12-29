@@ -43,7 +43,7 @@ let destination = (pieces: Segment.t) => {
 /* A module member may contain a local let ... in. It ends only at
    a member separator. An expression can also start with a directive
    (use, hide, ...), whose in ends the directive. */
-let items = (~root, seg: Segment.t) => {
+let partition = (~root, seg: Segment.t) => {
   let members = Sort.equal(root, Mod);
   let pieces = lazy(Array.of_list(seg));
   let ends = (i, p) =>
@@ -241,6 +241,40 @@ let written_ids = (source, program, masks) => {
     );
 };
 
+/* In let x = 1 followed by let y = 2 in y, completion supplies in.
+   In an unclosed module the same line break stays inside the body.
+   Cut at the written starts of completed items. Never insert the
+   inferred delimiters into a cell. */
+let items = (~root, source) =>
+  if (List.for_all(source, ~f=Piece.is_complete)) {
+    partition(~root, source);
+  } else {
+    let (_, completed, masks) = parse(~root, source);
+    let written = written_ids(source, completed, masks);
+    let outer = Id.Set.of_list(List.map(source, ~f=Piece.id));
+    let starts =
+      List.filter_map(partition(~root, completed), ~f=((_, part)) =>
+        List.find(written(Segment.ids(part)), ~f=Id.Set.mem(outer))
+      );
+    let rec cut = (rev, before, rest, ps) => {
+      let finish = () => {
+        let part = List.rev(before);
+        let id =
+          Option.value_or_thunk(destination(part), ~default=() =>
+            Piece.id(List.hd_exn(part))
+          );
+        [(id, part), ...rev];
+      };
+      switch (ps, rest) {
+      | ([], _) => List.rev(List.is_empty(before) ? rev : finish())
+      | ([p, ...ps], [id, ...rest]) when Id.equal(id, Piece.id(p)) =>
+        cut(List.is_empty(before) ? rev : finish(), [p], rest, ps)
+      | ([p, ...ps], _) => cut(rev, [p, ...before], rest, ps)
+      };
+    };
+    cut([], [], List.drop(starts, 1), source);
+  };
+
 type block = {
   rows: t,
   outside: list(Id.t),
@@ -316,7 +350,7 @@ let build = (~root=Sort.Exp, cache, source) =>
     let rec level = (~root, ~top, pieces) =>
       collect((add, _) =>
         List.iter(
-          items(~root, pieces),
+          partition(~root, pieces),
           ~f=((_, part)) => {
             let key = List.hd_exn(part);
             let slot =

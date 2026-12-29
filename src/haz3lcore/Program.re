@@ -1,0 +1,145 @@
+type cell = {
+  id: Id.t,
+  zipper: Zipper.t,
+};
+type t = {
+  left: list((Id.t, Segment.t)),
+  active: cell,
+  right: list((Id.t, Segment.t)),
+};
+let active = t => t.active;
+let cells = (~keep=_ => true, t) => {
+  let copy = ((id, seg)) =>
+    keep(id)
+      ? Some({
+          id,
+          zipper: {
+            ...Zipper.unzip(seg),
+            refractors: t.active.zipper.refractors,
+          },
+        })
+      : None;
+  let right = List.filter_map(t.right, ~f=copy);
+  List.filter_map(t.left, ~f=copy)
+  @ (keep(t.active.id) ? [t.active, ...right] : right);
+};
+
+/* A selection can reach inside a token. Leave everything down to both
+   ends intact, replacing only the siblings outside the outermost tile. */
+let outer = (z: Zipper.t) => {
+  let r = z.relatives;
+  let with_ = relatives => {
+    ...z,
+    relatives,
+  };
+  switch (List.rev(r.ancestors)) {
+  | [] => (
+      r.siblings,
+      (
+        siblings =>
+          with_({
+            ...r,
+            siblings,
+          })
+      ),
+    )
+  | [(a, pair), ...rest] => (
+      pair,
+      (
+        siblings =>
+          with_({
+            ...r,
+            ancestors: List.rev([(a, siblings), ...rest]),
+          })
+      ),
+    )
+  };
+};
+
+let attach = (before, cell, after) => {
+  let ((l, r), put) = outer(cell.zipper);
+  let pieces = List.concat_map(~f=snd);
+  put((pieces(before) @ l, r @ pieces(after)));
+};
+let join = p => attach(p.left, p.active, p.right);
+
+let place = (p, cell) =>
+  if (Id.equal(p.active.id, cell.id)) {
+    Some(attach(p.left, cell, p.right));
+  } else {
+    /* Leaving the active pane puts down the selection and discards
+       a suggestion. Neither can become a new part of the program. */
+    let old = (p.active.id, MakeTerm.semantic_source(p.active.zipper));
+    let (left, rest) =
+      List.split_while(p.left @ [old, ...p.right], ~f=((id, _)) =>
+        !Id.equal(id, cell.id)
+      );
+    switch (rest) {
+    | [] => None
+    | [_, ...right] => Some(attach(left, cell, right))
+    };
+  };
+
+/* How much of a cut is outside the caret or selection? Putting down the
+   selection can rejoin broken tiles on either side of it. */
+let rec common = (n, ps, qs) =>
+  switch (ps, qs) {
+  | ([p, ...ps], [q, ...qs]) when phys_equal(p, q) || Poly.equal(p, q) =>
+    common(n + 1, ps, qs)
+  | _ => n
+  };
+
+let divide = (~root, ~prefer=?, z) => {
+  let source = MakeTerm.semantic_source(z);
+  let ((l, r), put) = outer(z);
+  let start = common(0, l, source);
+  let suffix = common(0, List.rev(r), List.rev(source));
+  let stop = List.length(source) - suffix;
+  /* At a shared edge an inner caret belongs to the token on its
+     right. Otherwise keep the pane the user was editing. */
+  let follows = rest =>
+    switch (rest, z.caret, prefer) {
+    | ([], _, _) => false
+    | (_, Inner(_), _) => true
+    | ([(id, _), ..._], Outer, Some(wanted)) => Id.equal(id, wanted)
+    | _ => false
+    };
+  let rec through = (n, tail) =>
+    switch (tail) {
+    | [(_, more), ...tail] when n < stop =>
+      through(n + List.length(more), tail)
+    | _ => (n, tail)
+    };
+  let rec cut = (rev, pos, slices) =>
+    switch (slices) {
+    | [] => {
+        left: [],
+        active: {
+          id: Option.value_or_thunk(prefer, ~default=Id.mk),
+          zipper: z,
+        },
+        right: [],
+      }
+    | [(id, seg) as this, ...rest] =>
+      let next = pos + List.length(seg);
+      if (next < start || next == start && (start < stop || follows(rest))) {
+        cut([this, ...rev], next, rest);
+      } else {
+        let (end_, right) = through(next, rest);
+        let zipper =
+          put((
+            List.drop(l, pos),
+            List.take(r, List.length(r) - suffix + end_ - stop),
+          ));
+        {
+          left: List.rev(rev),
+          active: {
+            id,
+            zipper,
+          },
+          right,
+        };
+      };
+    };
+  cut([], 0, Outline.items(~root, source));
+};

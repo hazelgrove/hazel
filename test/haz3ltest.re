@@ -57,6 +57,7 @@ let suites =
       Test_ParserAgreement.tests,
       Test_OutlinePaths.tests,
       Test_EntryPath.tests,
+      Test_Program.tests,
       Test_LongSegments.tests,
       Test_Memo.tests,
       Test_ProjectorEdits.tests,
