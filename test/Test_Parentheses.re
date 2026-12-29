@@ -283,6 +283,7 @@ module Programs = {
     Pat,
     Typ,
     MPat,
+    Hyp,
     TPat,
     Mod,
     Sig,
@@ -340,6 +341,10 @@ module Programs = {
     switch (sort) {
     /* A pattern is applied only if it is a constructor. */
     | Pat when (family == Ap || family == ApEmpty) && i == 0 => []
+    /* Only an unapplied or already parameterized module name takes a
+       parameter. In M:A(x) it is A that takes x, as in appliedMPat. */
+    | MPat when family == Ap || family == ApEmpty || family == ApExpTyp =>
+      of_sort(MPat) |> List.filter(~f=((g, _): form) => g != TypeAsc)
     /* As an entry of a sum, an application is a constructor with its
        argument, which has no parentheses around it. */
     | Typ when family == Plus || family == SumSingle =>
@@ -716,10 +721,10 @@ let tests = (
             list(pair(string, int)),
             "counts",
             [
-              ("prints compared", 6839),
-              ("prints that Menhir gives up on", 282),
-              ("pairs needed", 2244),
-              ("a tuple or a labeled entry", 50),
+              ("prints compared", 6725),
+              ("prints that Menhir gives up on", 284),
+              ("pairs needed", 2261),
+              ("a tuple or a labeled entry", 56),
               ("a looser form in a tighter one", 558),
               ("the type of a pattern", 3),
               ("a sum type in another type", 18),
