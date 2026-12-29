@@ -2575,10 +2575,7 @@ let tests = (
             )
           };
         };
-        /* A match on A is complete for the sum + A, so the source has no
-           error, and only the value that is left over is reported. */
-        let tag = "type S = + A + B in type T = + C(?) in ";
-        let plain_msg = render_unmatched(tag ++ "let C(A) = C(B) in 0");
+        let plain_msg = render_unmatched("(fun 3 : ? -> 3)(2)");
         check(
           bool,
           "plain dynamic unmatched message: " ++ plain_msg,
@@ -2587,9 +2584,10 @@ let tests = (
             plain_msg,
             ~substring="No pattern matches the value",
           )
-          && String.is_substring(plain_msg, ~substring="B"),
+          && String.is_substring(plain_msg, ~substring="2"),
         );
-        let ctr_msg = render_unmatched(tag ++ "case C(B) | C(A) => 0 end");
+        let ctr_msg =
+          render_unmatched("type T = + C(?) in case C(2) | C(1) => 0 end");
         check(
           bool,
           "constructor dynamic unmatched message: " ++ ctr_msg,
