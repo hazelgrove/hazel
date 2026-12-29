@@ -10663,7 +10663,10 @@ let rec diff =
     | Sum(_) => !List.is_empty(parts(ty))
     };
   };
-  switch (term_of(ty), term_of(ty')) {
+  /* A tagged view has already written its projections. Its static
+     counterpart still has the selection that opened to a type. */
+  let printed = t => term_of(WrittenNames.projection(t));
+  switch (printed(ty), printed(ty')) {
   | (Parens(t1), _) => diff(~ctx?, ~expanded_aliases, t1, ty')
   | (_, Projector(_, t2)) => diff(~ctx?, ~expanded_aliases, ty, t2)
   | (Projector(_, t1), _) => diff(~ctx?, ~expanded_aliases, t1, ty')
