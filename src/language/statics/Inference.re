@@ -426,7 +426,7 @@ let at = (ctx, ty, groups) => {
 };
 
 let is_poly = (ctx, ty) =>
-  ConstructorStaticsHelpers.is_poly(Typ.weak_head_normalize(ctx, ty));
+  ConstructorStaticsHelpers.is_poly(MatchedTyp.head(ctx, ty));
 
 /* A bare constructor is an instance even without an expectation,
    unless it is the whole definition. A polymorphic sum can also

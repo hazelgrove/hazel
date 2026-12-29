@@ -56,22 +56,29 @@ let poly_pair_tolerant = (ctx, ty) =>
 let instantiate_polys =
     (ctx: Ctx.t, ty: Typ.t, ~args_of: (int, list(TPat.t)) => list(Typ.t))
     : (list(list(Typ.t)), Typ.t) => {
-  let rec go = (i, groups, ty) =>
-    switch (Typ.weak_head_normalize(ctx, ty).term) {
-    /* It has no variables to find an argument for. */
-    | Poly(tp, _) when TPat.binds_any_number(tp) => (List.rev(groups), ty)
+  /* As for an implicit typfun, unfold a recursive head only once
+     along a chain of polys. Its arguments can grow on every turn. */
+  let rec go = (i, groups, seen, ty) => {
+    let binder = Typ.recursive_binder(Typ.weak_head_normalize(ctx, ty))
+                 |> Option.map(~f=TPat.rep_id);
+    switch (head(ctx, ty).term) {
+    | Poly(tp, _) when TPat.binds_any_number(tp)
+                       || Option.exists(binder, ~f=List.mem(seen, ~equal=Id.equal)) =>
+      (List.rev(groups), ty)
     | Poly(tp, body) =>
       let binders = TPat.binders_of(tp);
       let args = args_of(i, binders);
       go(
         i + List.length(binders),
         [args, ...groups],
+        Option.to_list(binder) @ seen,
         Typ.subst_many(args, binders, body),
       );
     /* Only a `poly` takes type arguments. */
     | _ => (List.rev(groups), ty)
     };
-  go(0, [], ty);
+  };
+  go(0, [], [], ty);
 };
 
 /* The elements arranged as the product's fields are, by what each says about

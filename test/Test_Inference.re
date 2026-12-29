@@ -1016,6 +1016,9 @@ let inner_uses = [
 let nested_examples = {
   let f = "let f : [?] -> Int = fun x -> 1 in ";
   [
+    "let f : rec t -> poly a -> a -> [t] = fun x -> [] in f@<Int>(1)",
+    "type R = poly a -> a -> [R] in let f : R = fun x -> [] in 1 |> f@<Int>",
+    "type R = poly a -> a -> [R] in let f : R = typfun a -> fun (x:a) -> [] in f@<Bool>(true)",
     id
     ++ "let o : Option((a=Int,b=Int)) = id@<Option((a=Int,b=Int))>(Some(b=3,a=1)) in o",
     id
