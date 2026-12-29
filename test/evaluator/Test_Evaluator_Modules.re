@@ -1714,6 +1714,49 @@ let test_modules_in_sums =
     ],
   );
 
+let test_sealing_containers =
+  test_case(
+    "a list or constructor cast reaches modules with a hole item",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          {|let xs = [{ let a = 1; ? }] in
+(xs : [{ let a : Int }]) == [{ let a = 1 }]|},
+          {|type U = + A({ let x : Int }) in let v = A({ let x = 1; ? }) in let w : U = v in w == A({ let x = 1 })|},
+          {|let xs = [({ let a = 1; ? }, 2)] in (xs : [({ let a : Int }, Int)]) == [({ let a = 1 }, 2)]|},
+          {|type U = + A({let x:Int}) in let l=[A({let x=1;?})] in (l:[U]) == [A({ let x = 1 })]|},
+          {|let xs = [{let a=1; ?}] in let ys:[{let a:Int}]=xs in ys == [{let a=1}]|},
+        ],
+        ~f=check_results(~expected="true"),
+      );
+      List.iter(
+        [
+          {|type U = + A({ let x : Int }) in let v : U = A({ let x = 1; ? }) in let u : ? = v in let w : U = u in w|},
+          {|type U = + A({ let x : Int }) in let v : U = A({ let x = 1; ? }) in let u : ? = v in (u:U)|},
+        ],
+        ~f=check_results(~expected="A({ let x = 1 })"),
+      );
+      /* Without the first annotation the pending item goes through
+         the unknown. The later cast waits, wherever it is written. */
+      List.iter(
+        [
+          {|type U = + A({ let x : Int }) in let v = A({ let x = 1; ? }) in let u : ? = v in let w : U = u in w|},
+          {|type U = + A({ let x : Int }) in let v = A({ let x = 1; ? }) in let u : ? = v in (u:U)|},
+        ],
+        ~f=check_results(~expected="A({ let x = 1; ? }:{ ? }:{ let x:Int })"),
+      );
+      List.iter(
+        [
+          {|case ([{let x=1; ?}] @ []) | ((m :: _) : ?) => m.x | _ => 0 end|},
+          {|case [{let x=1; ?}] | ((m :: _) : ?) => m.x | _ => 0 end|},
+          {|case (({let x=2})::[{let x=1; ?}]) | ((_ :: m :: _) : ?) => m.x | _ => 0 end|},
+        ],
+        ~f=check_results(~expected="({ let x = 1; ? }:{ ? }).x:Int"),
+      );
+    },
+  );
+
 let test_unknown_beside_modules_in_sums =
   module_in_sum_case(
     "A ? beside a module does not mark the module",
@@ -2456,6 +2499,7 @@ let tests = (
     ),
     test_modules_in_sums,
     test_unknown_beside_modules_in_sums,
+    test_sealing_containers,
     test_functions_of_modules_through_unknown,
     test_names_in_items_that_do_not_run,
     test_module_item_prints_as_one,
