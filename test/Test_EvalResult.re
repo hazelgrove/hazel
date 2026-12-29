@@ -205,6 +205,13 @@ let test_unmatched = () => {
   open Language;
   let shown = (src, expected) => {
     let program = Test_Evaluator_Prelude.parse_exp(src);
+    let (info, _) = StandaloneProgram.statics_and_elab(program);
+    check(
+      int,
+      "no source error in " ++ src,
+      0,
+      List.length(Statics.Map.error_ids(info)),
+    );
     let model = calculate(Web.EvalResult.Model.init, program);
     let statics =
       switch (model.display) {
@@ -229,15 +236,18 @@ let test_unmatched = () => {
       List.sort(witnesses, ~compare=String.compare),
     );
   };
-  let tag = "type T = + C(?) in ";
-  shown("(fun 3 : ? -> 3)(2)", ["2"]);
-  shown("let f = fun 3 : ? -> 3 in (f(2), f(4))", ["2", "4"]);
-  shown(tag ++ "case C(2) | C(1) => 0 end", ["C(2)"]);
-  shown(tag ++ "let C(1) = C(2) in 0", ["C(2)"]);
-  shown(tag ++ "case C(2) | C(1) => 0 | _ => 1 end", []);
-  shown(tag ++ "case C(?) | C(1) => 0 | _ => 1 end", []);
-  shown("fun x -> (fun 3 : ? -> 3)(2)", []);
-  shown("if ? then (fun 3 : ? -> 3)(2) else 3", []);
+  /* Only A is matched at the ?, which is complete for the sum + A, so the
+     source has no error. Patterns that no type completes have their mark there,
+     and keep it in the result. */
+  let tag = "type S = + A + B + D in type T = + C(?) in ";
+  let f = "let f = fun x : T -> case x | C(A) => 3 end in ";
+  shown(tag ++ "case C(B) | C(A) => 0 end", ["C(B)"]);
+  shown(tag ++ "let C(A) = C(B) in 0", ["C(B)"]);
+  shown(tag ++ f ++ "(f(C(B)), f(C(D)))", ["C(B)", "C(D)"]);
+  shown(tag ++ "case C(B) | C(A) => 0 | _ => 1 end", []);
+  shown(tag ++ "case C(?) | C(A) => 0 | _ => 1 end", []);
+  shown(tag ++ f ++ "fun y -> f(C(B))", []);
+  shown(tag ++ f ++ "if ? then f(C(B)) else 3", []);
 };
 
 let test_after_empty_case = () => {
