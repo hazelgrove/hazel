@@ -1308,7 +1308,35 @@ let with_probes = (z: t, rest, n, parts) =>
     };
   };
 
+/* When the line break after an unfinished comment has gone, the
+   caret marks the join. Pop only to the next line break, including
+   any intervening shards of the forms around the caret. */
+let joined_row = (z: t) => {
+  open Util.OptUtil.Syntax;
+  let rec take = (rev, rs) =>
+    switch (Relatives.pop(Right, rs)) {
+    | None => (List.rev(rev), rs)
+    | Some((p, _)) when Piece.is_linebreak(p) => (List.rev(rev), rs)
+    | Some((p, rest)) =>
+      incr(comment_pieces);
+      take([p, ...rev], rest);
+    };
+  let* z = z.caret == Outer ? Zipper.in_comment(z) : None;
+  let+ (p, rs) = Relatives.pop(Left, z.relatives);
+  incr(comment_pieces);
+  take([p], rs);
+};
+
 let recut_comments = (~root, ~d, ~work, code, apart, z: t) => {
+  let (apart, index, frame) =
+    switch (work == `Row ? joined_row(z) : None) {
+    | Some((row, frame)) => (row, lazy(1), Some(frame))
+    | None => (
+        Lazy.force(apart),
+        lazy(Relatives.tokens_before(z.relatives)),
+        None,
+      )
+    };
   let rec find = (start, rest: Segment.t) =>
     switch (rest) {
     | [] => z
@@ -1352,7 +1380,7 @@ let recut_comments = (~root, ~d, ~work, code, apart, z: t) => {
       } else {
         let (z, parts) = with_probes(z, rest, n, parts);
         let words = Form.exposed_tokens(parts);
-        let caret = place_of(~index=Relatives.tokens_before(z.relatives), z);
+        let caret = place_of(~index=Lazy.force(index), z);
         let caret = recut_caret(caret, start, start + n, rest, words);
         let fresh =
           List.map(words, ~f=t =>
@@ -1360,15 +1388,23 @@ let recut_comments = (~root, ~d, ~work, code, apart, z: t) => {
           );
         let seg =
           Segment.reassemble(List.take(apart, start) @ fresh @ rest');
-        let siblings = Segment.split_tokens(caret.index, seg);
+        let (left, right) = Segment.split_tokens(caret.index, seg);
         {
           ...z,
           caret: caret_at(caret),
           relatives:
-            Relatives.reassemble({
-              siblings,
-              ancestors: [],
-            }),
+            Relatives.reassemble(
+              switch (frame) {
+              | None => {
+                  siblings: (left, right),
+                  ancestors: [],
+                }
+              | Some(frame) =>
+                frame
+                |> Relatives.prepend(Left, left)
+                |> Relatives.prepend(Right, right)
+              },
+            ),
         }
         |> Zipper.rescan
         |> Zipper.settle(~was=code, ~root, ~d);
@@ -1381,7 +1417,7 @@ let recut_comments = (~root, ~d, ~work, code, apart, z: t) => {
 /* A literal hash read on its own in a key stream. */
 let comments = (~root, ~d, z) => {
   let code = Zipper.zip(z);
-  recut_comments(~root, ~d, ~work=`Pair, code, taken_apart(code), z);
+  recut_comments(~root, ~d, ~work=`Pair, code, lazy(taken_apart(code)), z);
 };
 
 /* What is finished holds together as its text is read, not as its forms were
@@ -1546,6 +1582,15 @@ let comment_edit = ((before, (old, now), after)) => {
     fun
     | Token(_, t) => Token.is_quote_delim(t)
     | Whole(p) => Option.exists(Piece.token_of(p), ~f=Token.is_quote_delim);
+  /* An old unfinished end already matched to the end of its line.
+     Only new text between it and a line break can lengthen it. The
+     changed pieces are in reverse order. */
+  let row = changes =>
+    switch (Option.first_some(List.last(changes), after)) {
+    | None => None
+    | Some(Whole(p)) when Piece.is_linebreak(p) => None
+    | Some(_) => Some(`Row) /* Text follows the unfinished end. */
+    };
   switch (old, now) {
   | ([a], [b])
       when
@@ -1566,15 +1611,11 @@ let comment_edit = ((before, (old, now), after)) => {
   | _ when List.exists(now, ~f=closed) => Some(`Pair)
   /* A surviving open end with no new close can only grow on its row. */
   | _ when List.exists(now, ~f=unfinished) =>
-    Some(List.exists(old, ~f=unfinished) ? `Row : `Pair)
-  | _ when Option.exists(before, ~f=unfinished) =>
-    /* A deleted line break can expose the next row. Differences
-       reports the intervening pieces in reverse order. */
-    switch (Option.first_some(List.last(now), after)) {
-    | None => None
-    | Some(Whole(p)) when Piece.is_linebreak(p) => None
-    | Some(_) => Some(`Row) /* Text follows the unfinished end. */
-    }
+    List.exists(old, ~f=unfinished)
+      ? row(List.take_while(now, ~f=item => !unfinished(item)))
+      : Some(`Pair)
+  /* A deleted line break can expose the next row. */
+  | _ when Option.exists(before, ~f=unfinished) => row(now)
   | _ => None /* No comment in or immediately before this change. */
   };
 };
@@ -1727,8 +1768,7 @@ let go = (~was: Segment.t, ~join: bool, ~root, ~d: Direction.t=Right, z: t): t =
     switch (edit == Of_no_form ? None : comment_edit(changes)) {
     | None => (edit, changes, code, apart, z)
     | Some(work) =>
-      let read =
-        recut_comments(~root, ~d, ~work, code, Lazy.force(apart), z);
+      let read = recut_comments(~root, ~d, ~work, code, apart, z);
       if (phys_equal(read, z)) {
         (edit, changes, code, apart, z);
       } else {

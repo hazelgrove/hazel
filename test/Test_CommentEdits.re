@@ -221,9 +221,22 @@ let cost = rows => {
       bytes,
     ),
     true,
-    pieces <= 7,
+    /* At most two visits per piece, and the test of the opener. */
+    pieces <= 2 * 4 + 1,
   );
   check(int, "the bytes of the two parts", String.length("#memo1 +"), bytes);
+  /* Neither the prefix nor the suffix belongs to the joined row. */
+  let before = String.concat(List.init(rows - 3, ~f=_ => "1 +\n"));
+  let late = load(before ++ "#memo\n1 +\n12");
+  let within = at_point(late, rows - 3, 2);
+  none("splitting the body into code", within, "\n");
+  none("appending inside a late comment", within, "x");
+  check(
+    pair(int, int),
+    "the same join below other code",
+    (pieces, bytes),
+    count(at_point(late, rows - 3, 5), del),
+  );
 };
 
 let across = trigger => {
