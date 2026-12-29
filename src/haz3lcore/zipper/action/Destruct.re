@@ -123,9 +123,23 @@ let remove_edge = (~neighbor, ~keep: Direction.t, t, z, ~root) =>
       : z;
   };
 
-let outer = (d: Direction.t, z: t, ~root) =>
+let rec outer = (d: Direction.t, z: t, ~root) =>
   switch (Zipper.neighbor_token(d, z)) {
-  | None => remove_neighbor(d, z, ~root)
+  | None =>
+    /* The implicit operand in a comment-only program can be on
+       either side of the comment. It has no character to erase and
+       settling would only put it back, creating a spurious Undo. */
+    let* selected = select(d, z);
+    switch (selected.selection.content, selected.relatives) {
+    | ([Grout({ id, spaces: 0, _ })], { siblings, ancestors: [] })
+        when
+          !Zipper.has_manual(z, id)
+          && List.for_all(fst(siblings), ~f=Piece.is_secondary)
+          && List.for_all(snd(siblings), ~f=Piece.is_secondary) =>
+      let* next = Zipper.move(d, z);
+      outer(d, next, ~root);
+    | _ => delete_selection(selected, ~root) /* A real hole or projector. */
+    };
   | Some(t) when Token.is_string_or_comment(t) =>
     remove_edge(~neighbor=d, ~keep=d, t, z, ~root)
     |> Option.map(~f=without_id)

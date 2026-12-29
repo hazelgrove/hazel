@@ -625,6 +625,18 @@ let repair =
     "Delete just the hash under the caret",
     `Quick,
     () => {
+      let key = Edit(Insert("#"));
+      let del = Edit(Destruct(Local(Right, ByChar)));
+      List.iter(
+        [
+          type_keys("##x#") @ List.init(5, ~f=_ => backspace),
+          [Edit(Paste("#")), Edit(Move(End)), backspace],
+          [Edit(Paste("#abc#")), Edit(Move(End)), backspace, key],
+          [Edit(Paste("#abc#")), Edit(Move(Start)), del, key],
+        ],
+        ~f=keys =>
+        run(~observe=start(), ~attempt=_ => (), keys @ [Undo, Redo])
+      );
       let replay = (text, col, key) =>
         run(
           ~observe=start(),
@@ -648,7 +660,6 @@ let repair =
           backspace,
         ],
       );
-      let del = Edit(Destruct(Local(Right, ByChar)));
       List.iter(
         ["# a #3 b #\ny", "# a #3 b #", "# a #3#b#c#d#"],
         ~f=text => {
