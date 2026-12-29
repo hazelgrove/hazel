@@ -144,6 +144,19 @@ let outside = () => {
     true,
     Poly.equal(z.refractors.manuals, after.refractors.manuals),
   );
+  /* Removing a new pair one side at a time temporarily covers
+     both operands. Their printed invocations must come back. */
+  same(text, perform(z, [Insert("#"), back, del]));
+  same(text, perform(z, [Insert("#"), del, back]));
+  let joined = "#memo\n^^probe(1) + ^^fold(2)";
+  /* Jump by token so this model check needs no projector widths. */
+  same(
+    joined,
+    perform(
+      load(joined),
+      [Move(Local(Right, ByToken)), del, Insert("\n")],
+    ),
+  );
 };
 
 /* Count extra work by the comment repair itself, over the ordinary
