@@ -502,7 +502,15 @@ module Update = {
         probe_map: state |> EvaluatorState.get_probes |> Sample.Map.finalize,
         test_results:
           state |> EvaluatorState.get_tests |> TestResults.mk_results,
-        theorems: state |> EvaluatorState.get_theorems,
+        /* The worker records calls newest first. A source theorem has
+           one proof, in the first call's environment. Choose it before
+           computing either the list of proofs or any of their steps. */
+        theorems:
+          EvaluatorState.get_theorems(state)
+          |> List.rev
+          |> List.stable_dedup(~compare=((a, _, _, _), (b, _, _, _)) =>
+               Id.compare(a, b)
+             ),
       };
     let dynamics =
       dynamics

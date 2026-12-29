@@ -11,11 +11,11 @@ let zipper = (src: string): Zipper.t =>
   | None => Alcotest.fail("untypeable: " ++ src)
   };
 
-let calc = (~on=true, ce) =>
+let calc = (~on=true, ~edited=true, ce) =>
   Web.CellEditor.Update.calculate(
     ~settings=CoreSettings.on,
     ~drawers=on,
-    ~is_edited=true,
+    ~is_edited=edited,
     ~statics_mode=Force,
     ~queue_worker=None,
     ~stitch=x => x,
@@ -112,6 +112,62 @@ let step_focus = () => {
   );
 };
 
+let step = (id, c) =>
+  Web.CellEditor.Update.update(
+    ~settings=Web.Settings.Model.init,
+    ResultAction(TheoremsAction(TheoremUpdate(id, StepForward(0)))),
+    c,
+  ).
+    model
+  |> calc(~edited=false);
+
+/* The first call supplies the one proof. Its step must survive the next
+   calculation even when later calls bound x to a different value. */
+let step_at_first_call = (src, expected) => {
+  let c = cell(src);
+  let id = List.hd(Util.Calc.get_saved([], c.result.theorems.thms));
+  let root = (c: Web.CellEditor.Model.t) =>
+    Id.Map.find_exn(c.result.theorems.thm_map, id).stepper_view.root;
+  let stepped = step(id, c);
+  let check_step = c => {
+    let next =
+      Option.map(
+        (step: Web.StepperBase.step_model) =>
+          QCheck_Util.show_core_exp(Util.Calc.get_saved_exc(step.expr)),
+        root(c).next_step,
+      );
+    check(option(string), src, Some(expected), next);
+  };
+  check_step(stepped);
+  let idle = calc(~edited=false, stepped);
+  check_step(idle);
+  check(
+    bool,
+    "an idle frame reuses the proof analysis",
+    true,
+    Core.phys_equal(
+      Util.Calc.get_saved_exc(root(stepped).editor_info_map),
+      Util.Calc.get_saved_exc(root(idle).editor_info_map),
+    ),
+  );
+};
+
+/* Exactly one call of f satisfies its theorem. */
+let opposite_calls =
+  QCheck.Gen.map(
+    ((n, ops, holds)) => {
+      let goal = "x == " ++ string_of_int(holds ? n : n + 1);
+      (Test_RoundtripFuzz.call_twice(~goal, n, ops), string_of_bool(holds));
+    },
+    Test_RoundtripFuzz.drawer_call_inputs,
+  );
+
+/* Compare with the first argument, independently of the recorded environments. */
+let first_goal = ((src, expected)) => {
+  step_at_first_call(src, expected);
+  true;
+};
+
 let tests = (
   "ProofDrawers",
   [
@@ -136,6 +192,24 @@ let tests = (
       `Quick,
       placed("let f = fun x -> theorem a = 1 == 1 in x in\nf(1) + f(2)", 1),
     ),
+    test_case("the proof step keeps the first call's argument", `Quick, () =>
+      step_at_first_call(
+        "let f = fun x -> theorem t = x == x in x in (f(1), f(2))",
+        "true",
+      )
+    ),
+    test_case("the first call can disprove the goal", `Quick, () =>
+      step_at_first_call(
+        "let f = fun x -> theorem t = x == 1 in x in (f(2), f(1))",
+        "false",
+      )
+    ),
+    test_case("one call proves its own goal", `Quick, () =>
+      step_at_first_call(
+        "let f = fun x -> theorem t = x == 1 in x in f(1)",
+        "true",
+      )
+    ),
     test_case(
       "proofs sharing a line reserve their combined height",
       `Quick,
@@ -152,5 +226,12 @@ let tests = (
     ),
     test_case("a probe on a theorem", `Quick, probed),
     test_case("a proof step takes focus", `Quick, step_focus),
-  ],
+  ]
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=24,
+      "a proof step uses the first call and survives the next frame",
+      QCheck.make(~print=fst, opposite_calls),
+      first_goal,
+    ),
 );

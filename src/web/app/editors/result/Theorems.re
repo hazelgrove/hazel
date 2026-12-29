@@ -159,9 +159,7 @@ module Update = {
           | None => []
           | Some(d) => d.theorems
           };
-        /* A theorem in a function is met at every call; it has one proof. */
-        List.rev_map(~f=((id, _, _, _)) => id, theorems)
-        |> List.stable_dedup(~compare=Id.compare);
+        List.map(~f=((id, _, _, _)) => id, theorems);
       }
       |> Calc.old_if_same'(thms);
 

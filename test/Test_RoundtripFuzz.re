@@ -842,34 +842,45 @@ let tests = [
 /* Closed, terminating programs. Compose the body of a function called
    with different arguments, then vary its surroundings independently.
    Several subterms end at one token (the rightmost operand). */
-let drawer_calls =
+let drawer_call_inputs =
   QCheck.Gen.(
-    map(
-      ((n, ops, proof)) => {
-        let body =
-          List.fold(ops, ~init="x", ~f=(e, k) =>
-            switch (k mod 6) {
-            | 0 => "(" ++ e ++ ") * 2"
-            | 1 => "let x = x + 1 in " ++ e
-            | 2 => "if x == 0 then 3 else " ++ e
-            | 3 => "(" ++ e ++ " : Int)"
-            | 4 => "let h = fun y -> y + x in h(" ++ e ++ ")"
-            | _ => e ++ " - " ++ Int.to_string(k)
-            }
-          );
-        let inside = proof ? "theorem local = 1 == 1 in\n" : "";
-        "let f = fun x -> "
-        ++ inside
-        ++ body
-        ++ " + 1 in\n"
-        ++ "f("
-        ++ Int.to_string(n)
-        ++ ") + f("
-        ++ Int.to_string(n + 1)
-        ++ ")";
-      },
-      triple(int_bound(10), list_size(int_bound(2), int_bound(17)), bool),
-    )
+    triple(int_bound(10), list_size(int_bound(2), int_bound(17)), bool)
+  );
+
+let call_twice = (~goal=?, n, ops) => {
+  let body =
+    List.fold(ops, ~init="x", ~f=(e, k) =>
+      switch (k mod 6) {
+      | 0 => "(" ++ e ++ ") * 2"
+      | 1 => "let x = x + 1 in " ++ e
+      | 2 => "if x == 0 then 3 else " ++ e
+      | 3 => "(" ++ e ++ " : Int)"
+      | 4 => "let h = fun y -> y + x in h(" ++ e ++ ")"
+      | _ => e ++ " - " ++ Int.to_string(k)
+      }
+    );
+  let inside =
+    Option.value_map(goal, ~default="", ~f=g =>
+      "theorem local = " ++ g ++ " in\n"
+    );
+  "let f = fun x -> "
+  ++ inside
+  ++ body
+  ++ " + 1 in\n"
+  ++ "f("
+  ++ Int.to_string(n)
+  ++ ") + f("
+  ++ Int.to_string(n + 1)
+  ++ ")";
+};
+
+let drawer_calls =
+  QCheck.Gen.map(
+    ((n, ops, proof)) => {
+      let goal = proof ? Some(n mod 2 == 0 ? "1 == 1" : "x == x") : None;
+      call_twice(~goal?, n, ops);
+    },
+    drawer_call_inputs,
   );
 
 let drawer_programs =
