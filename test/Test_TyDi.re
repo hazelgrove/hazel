@@ -1120,6 +1120,30 @@ let qualified_tests = (
       ~code="module Mm = {let val = 1} in let n : Int = Mm¦",
       ~expect=Some(".val"),
     ),
+    tydi_test(
+      ~name="An abstract field belongs to the suggested module",
+      ~code=
+        "module Mm : { type T; let value : T } = { type T = Int; let value = 1 } in let x : Mm.T = Mm¦",
+      ~expect=Some(".value"),
+    ),
+    tydi_test(
+      ~name="An abstract result belongs to the module even by a second name",
+      ~code=
+        "type S={type T; let make:Int -> T} in module Mm:S={type T=Int;let make=fun n -> n} in module Nn=Mm in let x:Mm.T=Nn¦",
+      ~expect=Some(".make("),
+    ),
+    tydi_test(
+      ~name="A new seal cannot supply a field of the old abstract type",
+      ~code=
+        "type S={type T; let value:T} in module Mm:S={type T=Int;let value=1} in module Nn:S=Mm in let x:Mm.T=Nn¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="The representation stays hidden from completion",
+      ~code=
+        "module Mm : { type T; let value : T } = { type T = Int; let value = 1 } in let x : Int = Mm¦",
+      ~expect=None,
+    ),
     /* Module name that shadows a builtin type alias should not
      * cause the module itself to be suggested as an operand */
     tydi_test(

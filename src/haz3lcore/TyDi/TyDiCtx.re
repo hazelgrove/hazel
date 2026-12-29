@@ -219,12 +219,14 @@ let bound_constructor_aps =
  * require recursive expansion. See also: List(Prod) types could generate
  * qualified suggestions where field types are wrapped in List(...). */
 
-/* The labels of a module or labeled tuple of type [typ], with their types. */
-let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
+/* A module's fields have their types on the suggested path.
+   In particular a sibling abstract T means this module's T. */
+let members =
+    (scope: Ctx.t, name, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
   switch (Typ.normalize(scope, typ) |> Typ.term_of) {
   | Prod(ts) => List.filter_map(~f=Typ.match_tup_label, ts)
   | Sig(s) =>
-    Typ.sig_members(s)
+    Typ.sig_members(~self=Typ.temp(Var(name)), s)
     |> List.filter_map(~f=(m: Sig.member) =>
          switch (m) {
          | Val(label, field_ty) => Some((label, field_ty))
@@ -260,7 +262,7 @@ let bound_qualified =
     ~f=
       fun
       | Ctx.VarEntry({ typ, name, _ }) =>
-        List.filter_map(members(scope, typ), ~f=((label, field_ty)) =>
+        List.filter_map(members(scope, name, typ), ~f=((label, field_ty)) =>
           Typ.is_consistent(scope, ty_expect, field_ty)
             ? Some({
                 content:
@@ -289,7 +291,7 @@ let bound_qualified_aps =
       fun
       | Ctx.VarEntry({ typ, name, _ }) =>
         List.filter_map(
-          members(scope, typ),
+          members(scope, name, typ),
           ~f=
             fun
             | (label, { term: Arrow(_, ty_out), _ } as field_ty)
