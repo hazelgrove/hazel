@@ -566,7 +566,8 @@ let names_for_showing =
       "a signature with a member of an outer type's name",
       "type T = Bool in\nlet m : { type U = T; type T = Int; let y : U } = { type U = Bool; type T = Int; let y = true } in\n(m : Bool)",
       Errors([
-        "m: Expecting type Bool but got inconsistent type { type U = Bool; type T = Int; let y:U }",
+        "Bool: Type member U is defined as Bool but its signature declares Int",
+        "m: Expecting type Bool but got inconsistent type { type U = T; type T = Int; let y:U }",
       ]),
     ),
     (
