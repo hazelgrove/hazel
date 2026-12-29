@@ -2915,9 +2915,6 @@ let left_by = (example): (string, Zipper.t) =>
     )
   };
 
-let reversed = (left, right) =>
-  Pieces(example(leaf(E, left ++ right), [left, right], [2, 1]));
-
 /* Unfinished programs that are not as typed from left to right, with a word of the
    form that kept its partners, and its offset */
 let kept_partners: list((example, (string, int))) = [
