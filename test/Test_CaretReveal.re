@@ -308,51 +308,77 @@ let glide = () => {
   );
 };
 
-/* The scroll nearest the old one that fits the row inside both margins
-   is its projection onto the interval of acceptable scroll positions.
-   Change the destination and available height after requesting a reveal. */
+/* A key can be followed by more renders before paint. The browser decides
+   the pane and font sizes after the requests have already been made. */
+let histories =
+  QCheck.(
+    list_size(
+      Gen.int_range(2, 12),
+      quad(int_bound(65), int_range(120, 420), int_range(48, 108), bool),
+    )
+  );
+
+/* Of the scroll positions which fit the whole row between the two
+   margins, the one closest to the previous scroll is the right one. */
+let nearest = (~before, ~top, ~height, ~pane) => {
+  let first = top +. height -. 0.9 *. pane;
+  let last = top -. 0.1 *. pane;
+  Float.max(first, Float.min(last, before));
+};
+
+/* Neither render may read the old size. Measure exactly once at layout. */
+let draw = (main, caret, ~pane, ~top, ~height, ~again) => {
+  let reads = (): int => Js.Unsafe.get(main, "reads");
+  let scroll = (): float => Js.Unsafe.get(main, "scrollTop");
+  let n = reads();
+  let before = scroll();
+  render(~reveal=true, "here");
+  render(~reveal=again, "here");
+  let untouched = reads() == n && Float.equal(scroll(), before);
+  let px = v => Js.string(sprintf("%fpx", v));
+  let style = Js.Unsafe.get(caret, "style");
+  Js.Unsafe.set(style, "top", px(top));
+  Js.Unsafe.set(style, "height", px(height));
+  Js.Unsafe.set(main, "clientHeight", pane);
+  FakePage.layout();
+  if (!untouched || reads() != n + 1) {
+    QCheck.Test.fail_reportf(
+      "one read after layout, observed %d reads, early change %b",
+      reads() - n,
+      !untouched,
+    );
+  };
+  (before, scroll());
+};
+
+/* Every frame reveals its final row, at the new font and pane size. */
+let follows_row = (main, caret, (row, h, quarters, again)) => {
+  let pane = float_of_int(h);
+  let height = float_of_int(quarters) /. 4.;
+  let top = 100. +. float_of_int(row) *. height;
+  let (before, after) = draw(main, caret, ~pane, ~top, ~height, ~again);
+  let expected = nearest(~before, ~top, ~height, ~pane);
+  Float.(abs(after - expected) < 0.001)
+  || QCheck.Test.fail_reportf(
+       "row %d at %.2fpx, pane %.0f, scroll %.2f to %.2f, expected %.2f",
+       row,
+       height,
+       pane,
+       before,
+       after,
+       expected,
+     );
+};
+
 let law =
   QuickAndSlow.law(
     ~quick=20,
     ~count=400,
-    "use the last row and height of every frame",
-    QCheck.(
-      list_size(Gen.int_range(2, 12), pair(int_bound(65), int_bound(30)))
-    ),
+    "one measurement reveals the last row of each frame",
+    histories,
     frames =>
     on_page((main, _, caret) =>
-      List.for_all(
-        frames,
-        ~f=((row, size)) => {
-          let before: float = Js.Unsafe.get(main, "scrollTop");
-          let top = 100. +. float_of_int(row) *. rh;
-          let h = 120. +. 10. *. float_of_int(size);
-          let first = top +. rh -. 0.9 *. h;
-          let last = top -. 0.1 *. h;
-          let expected = Float.max(first, Float.min(last, before));
-          render(~reveal=true, "here");
-          Js.Unsafe.set(
-            Js.Unsafe.get(caret, "style"),
-            "top",
-            Js.string(sprintf("%fpx", top)),
-          );
-          Js.Unsafe.set(main, "clientHeight", h);
-          render(~reveal=true, "here");
-          let queued: float = Js.Unsafe.get(main, "scrollTop");
-          FakePage.layout();
-          let after: float = Js.Unsafe.get(main, "scrollTop");
-          Float.(queued == before && abs(after - expected) < 0.001)
-          || QCheck.Test.fail_reportf(
-               "top %.0f, height %.0f, scroll %.2f to %.2f to %.2f, expected %.2f",
-               top,
-               h,
-               before,
-               queued,
-               after,
-               expected,
-             );
-        },
-      )
+      List.for_all(frames, ~f=follows_row(main, caret))
     )
   );
 
