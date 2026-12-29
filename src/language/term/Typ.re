@@ -8763,42 +8763,67 @@ and meet_terms =
   let is_call = ty => Option.is_some(recursive_instance(ty));
   /* A side as it is compared: the head it reduces to, and whether that rests on
      a projection from a type variable (reduce_head). */
-  let side = (ty: t): (t, bool) =>
-    switch (term_of(ty)) {
-    /* As for an alias, a binder whose name is unused introduces no
-       recursion. See the call under it before comparing two families
-       at parameters, even as their arguments grow. */
-    | Rec(tp, body) when !recurs(tp, body) => (body, false)
-    | TypParamAp(_) when is_call(ty) => (ty, false)
-    | Path(_)
-    | ProdProjection(_)
-    | TypParamAp(_) =>
-      let (head, blocked) = reduce_head(ctx, ty);
-      /* One that is stuck, its callee a type variable, is its own head, and so is
-         an entry that is recursive. */
-      (same(head, ty) ? ty : head, blocked);
-    | Var(_)
-    | Parens(_)
-    | Projector(_)
-    | ProdExtension(_) => reduce_head(ctx, ty)
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Deferral
-    | Label(_)
-    | List(_)
-    | Arrow(_)
-    | Sum(_)
-    /* Its entries are gone through as they are reduced. */
-    | Prod(_)
-    | Rec(_)
-    | Poly(_)
-    | TypAbs(_)
-    | TypTuple(_)
-    | ProofOf(_)
-    /* And so are its members. */
-    | Sig(_)
-    | TypeMember(_) => (ty, false)
+  let rec side = (~depth=0, ty: t): (t, bool) =>
+    if (depth > 1000) {
+      (ty, false);
+    } else {
+      let reduced = (head, blocked, keep_same) =>
+        switch (term_of(head)) {
+        | Rec(tp, body) when !blocked && !recurs(tp, body) =>
+          side(~depth=depth + 1, body)
+        /* Any other head stands as reduced. */
+        | _ => (keep_same && same(head, ty) ? ty : head, blocked)
+        };
+      switch (term_of(ty)) {
+      /* As for an alias, a binder whose name is unused introduces no
+         recursion. Reduce all the way through it so both sides reach
+         the same head, including blocked projections under unused recs. */
+      | Rec(tp, body) when !recurs(tp, body) => side(~depth=depth + 1, body)
+      | TypParamAp(_) when is_call(ty) => (ty, false)
+      | Path(_)
+      | ProdProjection(_)
+      | TypParamAp(_) =>
+        let (head, blocked) = reduce_head(ctx, ty);
+        /* One that is stuck, its callee a type variable, is its own head, and so is
+           an entry that is recursive. */
+        reduced(head, blocked, true);
+      | Var(_)
+      | Parens(_)
+      | Projector(_)
+      | ProdExtension(_) =>
+        let (head, blocked) = reduce_head(ctx, ty);
+        reduced(head, blocked, false);
+      | Unknown(_)
+      | Atom(_)
+      | DrvQuoteTy(_)
+      | Deferral
+      | Label(_)
+      | List(_)
+      | Arrow(_)
+      | Sum(_)
+      /* Its entries are gone through as they are reduced. */
+      | Prod(_)
+      | Rec(_)
+      | Poly(_)
+      | TypAbs(_)
+      | TypTuple(_)
+      | ProofOf(_)
+      /* And so are its members. */
+      | Sig(_)
+      | TypeMember(_) => (ty, false)
+      };
+    };
+  let rec kept_head = (~depth=0, ty) =>
+    if (depth > 1000) {
+      ty;
+    } else {
+      let ty = with_entries_kept(ctx, ty);
+      switch (term_of(ty)) {
+      | Rec(tp, body) when !recurs(tp, body) =>
+        kept_head(~depth=depth + 1, body)
+      /* Any other form is its own kept head. */
+      | _ => ty
+      };
     };
   /* [ty] without what only wraps a type. */
   let rec unwrapped = ty =>
@@ -8829,10 +8854,7 @@ and meet_terms =
       None;
     } else if (blocked1
                && blocked2
-               && fast_equal(
-                    with_entries_kept(ctx, ty1),
-                    with_entries_kept(ctx, ty2),
-                  )) {
+               && fast_equal(kept_head(ty1), kept_head(ty2))) {
       Some(first);
     } else {
       switch (is_hole(head1, blocked1), is_hole(head2, blocked2)) {
@@ -9433,10 +9455,13 @@ let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   Option.is_some(meet(ctx, ty1, ty2));
 
 /* As types, and not as they are written: two can differ in an argument that does
-   not matter. */
+   not matter. A meet that rested on a blocked projection from a type variable
+   holds only until that variable is known, so it does not establish precision. */
 let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   found_meet(ctx, ty1, ty2)
-  |> Option.exists(~f=({ is1, _ }: met) => Lazy.force(is1));
+  |> Option.exists(~f=({ is1, blocked, _ }: met) =>
+       !blocked && Lazy.force(is1)
+     );
 
 /* Whether [ty] is its own head whatever the ctx: unfold_recursive and
    weak_head_normalize leave it as it is. */
