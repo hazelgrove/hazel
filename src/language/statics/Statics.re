@@ -1140,22 +1140,6 @@ and uexp_to_info_map_core =
   /* A qualified constructor elaborates just as the bare one at the
      same declaration. Its qualifier names a type, not a runtime field. */
   let constructor = (~qualified=?, ~co_ctx=CoCtx.empty, ctr, ty, m) => {
-    let ({ annotation, type_args, typ: syn_ty, marks }: ConstructorStaticsHelpers.resolved) =
-      ConstructorStaticsHelpers.resolve(
-        ~qualified?,
-        ~explicit=
-          switch (ap_head) {
-          | TypeArgument(_) => true
-          | BeforeDot
-          | Unapplied
-          | Direct(_)
-          | Deferred(_) => false
-          },
-        ctx,
-        ctr,
-        constructor_target(ap_head, ana),
-        ty,
-      );
     /* Where elaboration has recorded a type, the constructor is known. */
     let stands_for =
       switch (ty) {
@@ -1164,82 +1148,90 @@ and uexp_to_info_map_core =
       | Some(None)
       | None => Ctx.lookup_value(ctx, ctr)
       };
-    switch (marks, stands_for) {
-    /* A module, whose name is written as a constructor's is */
-    | (_, Some(Variable({ typ, _ }))) =>
-      let name = ctr;
-      let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
-      let (info, elab_term, m) =
+    switch (stands_for) {
+    /* A capitalized variable, in particular a module name, has
+       no constructor schema to resolve. */
+    | Some(Variable({ typ, _ })) =>
+      add(
+        ~cls=Exp(Var),
+        ~elab_term=Var(ctr) |> rewrap,
+        ~elab_syn_ty=typ,
+        ~co_ctx=CoCtx.singleton(ctr, Exp.rep_id(uexp), ana),
+        m,
+      )
+    | Some(Constructor(_))
+    | None =>
+      let ({ annotation, type_args, typ: syn_ty, marks }: ConstructorStaticsHelpers.resolved) =
+        ConstructorStaticsHelpers.resolve(
+          ~qualified?,
+          ~explicit=
+            switch (ap_head) {
+            | TypeArgument(_) => true
+            | BeforeDot
+            | Unapplied
+            | Direct(_)
+            | Deferred(_) => false
+            },
+          ctx,
+          ctr,
+          constructor_target(ap_head, ana),
+          ty,
+        );
+      switch (marks) {
+      | [FreeConstructor(_)] =>
+        let elab_term = Constructor(ctr, Some(None)) |> rewrap;
         add(
-          ~elab_term=Var(name) |> rewrap,
-          ~elab_syn_ty=typ,
-          ~marks=[],
+          ~elab_term,
+          ~elab_syn_ty=syn_ty,
+          ~marks,
+          ~mark_mismatch=false,
+          ~co_ctx=CoCtx.empty,
+          m,
+        );
+      | _ =>
+        /* Embed the selected schema once, even when this use supplies
+           its arguments implicitly. */
+        let annotation = embedded_typ(ctx, annotation) |> Typ.all_ids_temp;
+        let selected = e =>
+          Option.is_none(qualified) ? e : IdTagged.checked_selection(e);
+        let elab_term =
+          switch (type_args) {
+          | [] =>
+            Constructor(ctr, Some(Some(annotation))) |> rewrap |> selected
+          | [_, ..._] =>
+            let elab_type_args =
+              List.map(type_args, ~f=arg =>
+                Kinding.erase_kind_errors(ctx, arg)
+                |> embedded_typ(ctx)
+                |> Typ.all_ids_temp
+              );
+            ConstructorStaticsHelpers.wrap_typ_param_aps(
+              ~rewrap,
+              IdTagged.mk_internal(
+                [Id.derive_implicit(~salt="elab-ctor", Exp.rep_id(uexp))],
+                Constructor(ctr, Some(Some(annotation))): Exp.term,
+              )
+              |> selected,
+              elab_type_args,
+            );
+          };
+        /* The type the annotation gives it, at the type arguments. add refines it
+           by ana, which keeps names written there, `List(Int)`, for messages and
+           for the surrounding `Ap` to pass on to nested constructors. */
+        add(
+          ~elab_term,
+          ~casts=
+            d =>
+              directly_applied(ap_head)
+                ? [] : add_cast(ascribe_constructor, d, []),
+          ~elab_syn_ty=syn_ty,
+          ~refined_by_ana=true,
+          ~marks,
+          ~cls=Exp(Constructor),
           ~co_ctx,
           m,
         );
-      let m =
-        add_info(
-          ids,
-          Info.InfoExp({
-            ...info,
-            cls: Exp(Var),
-          }),
-          m,
-        );
-      (info, elab_term, m);
-    | ([FreeConstructor(_)], Some(Constructor(_)) | None) =>
-      let elab_term = Constructor(ctr, Some(None)) |> rewrap;
-      add(
-        ~elab_term,
-        ~elab_syn_ty=syn_ty,
-        ~marks,
-        ~mark_mismatch=false,
-        ~co_ctx=CoCtx.empty,
-        m,
-      );
-    | _ =>
-      /* Embed the selected schema once, even when this use supplies
-         its arguments implicitly. */
-      let annotation = embedded_typ(ctx, annotation) |> Typ.all_ids_temp;
-      let selected = e =>
-        Option.is_none(qualified) ? e : IdTagged.checked_selection(e);
-      let elab_term =
-        switch (type_args) {
-        | [] =>
-          Constructor(ctr, Some(Some(annotation))) |> rewrap |> selected
-        | [_, ..._] =>
-          let elab_type_args =
-            List.map(type_args, ~f=arg =>
-              Kinding.erase_kind_errors(ctx, arg)
-              |> embedded_typ(ctx)
-              |> Typ.all_ids_temp
-            );
-          ConstructorStaticsHelpers.wrap_typ_param_aps(
-            ~rewrap,
-            IdTagged.mk_internal(
-              [Id.derive_implicit(~salt="elab-ctor", Exp.rep_id(uexp))],
-              Constructor(ctr, Some(Some(annotation))): Exp.term,
-            )
-            |> selected,
-            elab_type_args,
-          );
-        };
-      /* The type the annotation gives it, at the type arguments. add refines it
-         by ana, which keeps names written there, `List(Int)`, for messages and
-         for the surrounding `Ap` to pass on to nested constructors. */
-      add(
-        ~elab_term,
-        ~casts=
-          d =>
-            directly_applied(ap_head)
-              ? [] : add_cast(ascribe_constructor, d, []),
-        ~elab_syn_ty=syn_ty,
-        ~refined_by_ana=true,
-        ~marks,
-        ~cls=Exp(Constructor),
-        ~co_ctx,
-        m,
-      );
+      };
     };
   };
   /* Whether [add] finds that an expression of type [ty] fits ana. */
