@@ -3447,12 +3447,9 @@ let written_apart_by =
   /* In an open signature the binder keeps its spelling but a mention
      can already be resolved to its declaration site. They must agree
      both when looking for free variables and when printing a use. */
-  let member_sites = (~types_only=false, ty: t) =>
+  let member_sites = (ty: t) =>
     switch (ty.term) {
-    | Sig(Open(items)) =>
-      List.filter_map(Sig.declarations(items), ~f=((item, decl)) =>
-        types_only && !Sig.declares_type(item) ? None : decl
-      )
+    | Sig(Open(items)) => List.filter_map(Sig.declarations(items), ~f=snd)
     | _ => []
     };
   /* The type variables free in a node: those no binder in the node binds
@@ -3502,8 +3499,8 @@ let written_apart_by =
          scope where [x] is read are not known here, and a number could
          make it one of them. */
       let scoped = ref([]);
-      let same = (x, (y, site, _)) =>
-        TyVar.equal(x, y) || Option.exists(site, ~f=TyVar.equal(x));
+      let same = (x, (y, sites, _)) =>
+        TyVar.equal(x, y) || List.mem(sites, x, ~equal=TyVar.equal);
       let printed = x =>
         List.find(scoped^, ~f=same(x))
         |> Option.value_map(~default=TyVar.written(x), ~f=((_, _, name)) =>
@@ -3588,10 +3585,15 @@ let written_apart_by =
                  );
             let name = !mem(members) && to_part() ? apart(x) : written;
             taken := [(x, name), ...taken^];
-            let site =
+            /* A module and a type may share a spelling. Both sites are
+               bound here and both must keep that spelling in the result. */
+            let here =
               mem(members)
-                ? List.Assoc.find(sites, written, ~equal=String.equal) : None;
-            scoped := [(x, site, name), ...scoped^];
+                ? List.filter_map(sites, ~f=((label, site)) =>
+                    Option.some_if(String.equal(label, written), site)
+                  )
+                : [];
+            scoped := [(x, here, name), ...scoped^];
           },
         );
         let walked = walk();
@@ -3639,7 +3641,7 @@ let written_apart_by =
               | None =>
                 within(
                   ~members=member_heads(ty),
-                  ~sites=member_sites(~types_only=true, ty),
+                  ~sites=member_sites(ty),
                   typ_binders(ty),
                   lazy(free_of_typ(ty)),
                   () =>

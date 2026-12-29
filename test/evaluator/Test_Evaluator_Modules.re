@@ -558,6 +558,14 @@ let test_sealed_value_reads_back_without_capture =
           check(int, what, 0, printed_value_errors(program)),
       [
         (
+          "a module beside a type with the same name",
+          {|fun (q:{ type M = Int; module M:{ type T = Bool }; let y:M.T }) -> q.y|},
+        ),
+        (
+          "the path goes through the module even in an inner signature",
+          {|fun (q:{ type M = Int; module M:{ type T = Bool }; module N:{let y:M.T} }) -> q.N.y|},
+        ),
+        (
           "two dropped items of the member's name",
           {|({ type B = String; type B = Int; let f = fun (y : B) -> y; type B = Bool } : { type B = Bool; let f : Int -> Int })|},
         ),
