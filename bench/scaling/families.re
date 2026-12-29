@@ -121,6 +121,18 @@ let labeled_tuple = (n: int): string =>
      )
   ++ ")";
 
+/* #3057. Without an expected type the labels are already in place.
+   Here every name has to be looked up, in reverse order. */
+let reordered_tuple = (n: int): string =>
+  "let r : ("
+  ++ String.concat(
+       ", ",
+       List.init(n, i => Printf.sprintf("l%d=Int", n - 1 - i)),
+     )
+  ++ ") = "
+  ++ labeled_tuple(n)
+  ++ " in r";
+
 /* let f0 = fun PARAM -> BODY in f0(1), where BODY(0, inner) holds the same for
    f1 as INNER, and so on, down to INNERMOST. DEF is given each function's
    text, and ANNOTATION is written after each name. */
@@ -537,6 +549,13 @@ let all: list(t) = [
   {
     name: "labeled tuple",
     text: labeled_tuple,
+    edit_after: middle_lit,
+    largest: 256,
+    probed: false,
+  },
+  {
+    name: "reordered tuple",
+    text: reordered_tuple,
     edit_after: middle_lit,
     largest: 256,
     probed: false,
