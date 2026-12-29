@@ -286,7 +286,7 @@ let with_caret_at =
     let* (id, _) =
       List.find_opt(
         ((_, shards)) => ends_there(shards),
-        Id.Map.to_alist(measured.tiles),
+        Measured.tile_positions(measured),
       );
     Move.jump_to_side_of_id(Right, zipper, id);
   };

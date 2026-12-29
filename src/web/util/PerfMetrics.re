@@ -233,7 +233,7 @@ let record_syntax_counts = (syntax: Haz3lcore.CachedSyntax.t): unit =>
       {
         ...current^,
         segment_tokens: List.length(syntax.segment),
-        tiles: Haz3lcore.Id.Map.length(syntax.measured.tiles),
+        tiles: Haz3lcore.Measured.tile_count(syntax.measured),
         rows: Haz3lcore.Measured.Rows.cardinal(syntax.measured.rows),
         projectors: List.length(syntax.projector_list),
       };

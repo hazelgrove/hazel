@@ -350,7 +350,7 @@ let term =
       open OptUtil.Syntax;
       let* t = TermData.root_tile(tile.id, term_data);
       /* not measured, e.g. inside a fold */
-      let+ shards = Id.Map.find(measured.tiles, t.id);
+      let+ shards = Measured.shards(t.id, measured);
       (t, shards);
     };
     switch (measured_root) {
@@ -526,7 +526,7 @@ module Errors = {
     switch (Id.Map.find(syntax.projectors, id)) {
     | Some(p) =>
       /* Special case for projectors as they are not in tile map */
-      switch (Id.Map.find(syntax.measured.projectors, id)) {
+      switch (Measured.projector(id, syntax.measured)) {
       | Some(measurement) => [
           ShardDec.simple(
             {

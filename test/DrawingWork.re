@@ -116,7 +116,12 @@ let count = (shape, n, label, m: History.Model.t, action) => {
   let z = model.editor.state.zipper;
   let pieces = Zipper.unselect_and_zip(z);
   let measure =
-    Measured.of_program_segment(pieces, Id.Map.empty, Id.Map.empty);
+    Measured.of_program_segment(
+      ~previous=initial.editor.syntax.measured,
+      pieces,
+      Id.Map.empty,
+      Id.Map.empty,
+    );
   let layout = EditorWork.take_work();
   let editor =
     Editor.Update.calculate(
