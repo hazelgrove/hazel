@@ -1760,6 +1760,36 @@ let printed_local = d => {
   ignore(read_result(d.shadow ? result(outer) : outer ++ result("")));
 };
 
+/* A type projection keeps its definition when it becomes the
+   operand of another one. Give the competing module the opposite
+   payload. Only the placement of the type alias varies. */
+let projected_prefix = d => {
+  let (decl, root, elt) =
+    d.other_first
+      ? ("S(a)", "S(" ++ ground(d) ++ ")", "a") : ("S", "S", ground(d));
+  let tuple = d.shadow;
+  let label = tuple ? "key" : "T";
+  let field = t => fmt("{type %s=%s}", label, t);
+  let def = tuple ? fmt("(key=%s,b=Bool)", elt) : field(elt);
+  let typ = "type M=" ++ def;
+  let mod_ = "module M:" ++ field(opposite(d));
+  let fields =
+    switch (d.alias) {
+    | Direct
+    | Parens
+    | Block => typ ++ ";" ++ mod_
+    | Pair
+    | Lift
+    | Match => mod_ ++ ";" ++ typ
+    };
+  let view = subviews(d, "{" ++ fields ++ "}");
+  let prefix = fmt("type %s=%s in ", decl, view);
+  let selected = from_type(d, root) ++ "M";
+  let at = p => fmt("(%s:%s%s%s)", witness(d), p, type_dot, label);
+  ignore(use(d, prefix ++ "type U=" ++ selected ++ " in ", at("U")));
+  ignore(use(d, prefix, at(selected)));
+};
+
 let law = (~more=[], ~paths=true, ~count=120, ~quick=4, ~parts=3, name, holds) => {
   let dimensions = [
     ("nested", (d: draw) => !List.is_empty(d.inside)),
@@ -2197,6 +2227,19 @@ let entries = [
     ],
     "freshening a quoted binder preserves its local type paths",
     printed_local,
+  ),
+  law(
+    ~quick=2,
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[
+      ("nested signatures", d => !List.is_empty(d.inside)),
+      ("tuple definitions", d => d.shadow),
+      ("signature applications", d => d.other_first),
+    ],
+    "naming an intermediate type projection preserves the next selection",
+    projected_prefix,
   ),
 ];
 
