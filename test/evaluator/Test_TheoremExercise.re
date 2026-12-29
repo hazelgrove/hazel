@@ -402,6 +402,175 @@ let goal_reads_the_prelude = {
   );
 };
 
+/* Reverse! Reverse! as a learner works on it: every action goes through the
+   mode, the pause after each one included, and evaluation answers at once. */
+module Session = {
+  module Mode = Web.TheoremExerciseMode;
+  let settings = Web.Settings.Model.init;
+
+  let calculate = (~is_edited, model) => {
+    Web.CodeWithStatics.StaticsDebounce.force_on_next := is_edited;
+    Mode.Update.calculate(
+      ~settings=settings.core,
+      ~autoprobe_mode=Off,
+      ~is_edited,
+      ~schedule_action=_ => (),
+      model,
+    );
+  };
+
+  let answered = model =>
+    switch (Web.WorkerClient.latest_request^) {
+    | None => model
+    | Some({ request: { batch, _ }, _ }) =>
+      Web.WorkerClient.cancel();
+      List.fold_left(
+        batch,
+        ~init=model,
+        ~f=(model, (key, value)) => {
+          let result: ProgramResult.t(ProgramResult.inner) =
+            switch (Web.WorkerServer.evaluate_sync(value)) {
+            | Ok((result, state)) =>
+              ResultOk({
+                result,
+                state,
+              })
+            | Error(e) => ResultFail(e)
+            };
+          let answer =
+            Web.CellEditor.Update.ResultAction(UpdateResult(result));
+          switch (key) {
+          | "theorem" =>
+            Mode.Update.update(~settings, Theorem(answer), model).model
+          | _ => model
+          };
+        },
+      )
+      |> calculate(~is_edited=false);
+    };
+
+  let act = (model, action) =>
+    Mode.Update.update(~settings, action, model).model
+    |> calculate(~is_edited=true)
+    |> answered;
+
+  let edit = (model, action) =>
+    act(model, Mode.Update.Lemmas(MainEditor(Perform(action))));
+
+  let spec = () =>
+    List.find_exn(theorem_exercises, ~f=spec =>
+      String.equal(spec.module_name, "Ex_ReverseReverse")
+    );
+
+  let steps = (model: Mode.Model.t) =>
+    model.cells.theorem.result.theorems
+    |> Web.Theorems.Model.persist
+    |> Web.Theorems.Model.sexp_of_persistent
+    |> Sexplib.Sexp.to_string_hum;
+
+  let score = (model: Mode.Model.t) =>
+    Web.Theorems.Model.get_score(model.cells.theorem.result.theorems);
+
+  /* A proof that cites a lemma and then takes a step of evaluation. The caret
+     is in the lemmas, after the name of a finished definition. */
+  let proof = name => {
+    let last = " = 1 in ?";
+    let lemmas =
+      "theorem assumed = forall l : [Int] -> rev(rev(l)) == l in let "
+      ++ name
+      ++ last;
+    let base = Mode.Model.of_spec(spec());
+    let model =
+      {
+        ...base,
+        cells: {
+          ...base.cells,
+          lemmas: Test_LineNumbers.cell(lemmas),
+        },
+      }
+      |> calculate(~is_edited=true)
+      |> answered;
+    let model =
+      Fn.apply_n_times(
+        ~n=String.length(last),
+        edit(_, Move(Local(Left, ByChar))),
+        model,
+      );
+    let id = Exp.rep_id(term(spec().theorem));
+    let step = (model: Mode.Model.t, action) => {
+      let theorems = model.cells.theorem.result.theorems;
+      let (n, _) =
+        Calc.get_saved([], theorems.thms)
+        |> List.findi_exn(~f=(_, x) => Id.equal(x, id));
+      act(
+        model,
+        Theorem(ResultAction(TheoremsAction(TheoremUpdate(n, action)))),
+      );
+    };
+    let goal =
+      Id.Map.find(model.cells.theorem.result.theorems.thm_map, id).
+        stepper_view.
+        root.
+        expr
+      |> Calc.get_saved_exc(~print="the goal");
+    let model =
+      step(model, AddAxiomStep("assumed", 0, lhs(goal), Right, "assumed"));
+    print_endline("AFTER CITING " ++ steps(model));
+    let model = step(model, NextStep(StepForward(0)));
+    print_endline("AFTER STEP " ++ steps(model));
+    model;
+  };
+
+  let refused = model => Option.is_some(Mode.Model.redefinitions(model));
+
+  let reload = model =>
+    Mode.Model.persist(model)
+    |> Mode.Model.sexp_of_persistent
+    |> Mode.Model.persistent_of_sexp
+    |> Mode.Model.unpersist(~settings=settings.core, spec());
+
+  /* `name` gets the letters of `typed`, one after the other. */
+  let keeps_the_proof = (~name, ~typed, ~refuses, ~reloads) => {
+    let model = proof(name);
+    let same = (what, later) => {
+      check(string, "steps, " ++ what, steps(model), steps(later));
+    };
+    check(
+      option(pair(float(0.), float(0.))),
+      "proved",
+      Some((1., 2.)),
+      score(model),
+    );
+    let last =
+      String.to_list(typed)
+      |> List.foldi(
+           ~init=model,
+           ~f=(i, model, c) => {
+             let model = edit(model, Insert(String.of_char(c)));
+             let what = "letter " ++ Int.to_string(i + 1);
+             check(bool, what ++ " refused", i == refuses, refused(model));
+             same(what, model);
+             if (reloads && refused(model)) {
+               let model =
+                 reload(model) |> calculate(~is_edited=true) |> answered;
+               check(bool, "refused after a reload", true, refused(model));
+               same("after a reload", model);
+               model;
+             } else {
+               model;
+             };
+           },
+         );
+    check(bool, "silent at the end", false, refused(last));
+    check(
+      option(pair(float(0.), float(0.))),
+      "score at the end",
+      score(model),
+      score(last),
+    );
+  };
+};
+
 let tests = (
   "TheoremExercise",
   goal_reads_the_prelude
@@ -686,6 +855,33 @@ k(false); h(true)|},
           |> List.sort(~compare=String.compare),
         );
       },
+    ),
+    test_case("a proof stays while a name is refused", `Quick, () =>
+      Session.keeps_the_proof(
+        ~name="re",
+        ~typed="vx",
+        ~refuses=0,
+        ~reloads=false,
+      )
+    ),
+    test_case(
+      "a proof stays when the page is loaded while a name is refused",
+      `Quick,
+      () =>
+      Session.keeps_the_proof(
+        ~name="re",
+        ~typed="vx",
+        ~refuses=0,
+        ~reloads=true,
+      )
+    ),
+    test_case("a proof stays while a lemma is renamed", `Quick, () =>
+      Session.keeps_the_proof(
+        ~name="zz",
+        ~typed="zx",
+        ~refuses=-1,
+        ~reloads=false,
+      )
     ),
   ],
 );
