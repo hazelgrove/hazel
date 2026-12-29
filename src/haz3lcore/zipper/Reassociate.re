@@ -86,65 +86,50 @@ let request_is_empty = (request: request): bool =>
   | _ => false
   };
 
-let request_changed = (a: request, b: request): bool =>
-  compare(a.left, b.left) != 0 || compare(a.right, b.right) != 0;
+/* Match a prefix of the pending delimiters in reading order. When
+   none is wanted on this side, leave its tiles together. */
+let rec consume = (needed, available: Segment.t) =>
+  switch (needed, available) {
+  | ([], _)
+  | (_, []) => needed
+  | (
+      [next, ...rest],
+      [Tile({ shards: [i], children: [], _ } as t), ...tl],
+    ) =>
+    consume(String.equal(Tile.token(t, i), next) ? rest : needed, tl)
+  | (_, [Tile(t), ...tl]) =>
+    consume(consume(needed, Tile.disassemble(t)), tl)
+  | (_, [Secondary(_) | Grout(_) | Projector(_), ...tl]) =>
+    consume(needed, tl)
+  };
 
-let consume_tokens_in_order =
-    (obligations: list(Token.t), available: list(Token.t)): list(Token.t) => {
-  let rec go = (obligations, available) =>
-    switch (obligations, available) {
-    | ([], _) => []
-    | (_, []) => obligations
-    | ([need, ...rest_need] as obligations, [tok, ...rest_available]) =>
-      need == tok
-        ? go(rest_need, rest_available) : go(obligations, rest_available)
+/* How many generations must be opened to supply these delimiters?
+   Stop at the first satisfying prefix. If only some are supplied,
+   use all the generations. If none are supplied, keep them all. */
+let request_depth = (request, ancestors: Ancestors.t) => {
+  let rec go = (n, pending, ancestors: Ancestors.t) =>
+    switch (ancestors) {
+    | [(ancestor, (pre, suf)), ...tl] when !request_is_empty(pending) =>
+      let (before, after) = Ancestor.disassemble(ancestor);
+      let left = consume(consume(pending.left, after), suf);
+      let right = consume(consume(pending.right, pre), before);
+      go(
+        n + 1,
+        {
+          left,
+          right,
+        },
+        tl,
+      );
+    | []
+    | [_, ..._] =>
+      /* consume only drops elements from the front. */
+      phys_equal(request.left, pending.left)
+      && phys_equal(request.right, pending.right)
+        ? 0 : n
     };
-  go(obligations, available);
+  go(0, request, ancestors);
 };
-
-let rec tokens_of_segment = (seg: Segment.t): list(Token.t) =>
-  List.concat_map(~f=tokens_of_piece, seg)
-
-and tokens_of_piece = (piece: Piece.t): list(Token.t) =>
-  switch (piece) {
-  | Piece.Tile(tile)
-      when List.length(tile.shards) == 1 && List.is_empty(tile.children) =>
-    tokens_of_shards([tile])
-  | Piece.Tile(tile) => tokens_of_segment(Tile.disassemble(tile))
-  | _ => []
-  };
-
-let consume_request =
-    (
-      ~left_available: list(Token.t),
-      ~right_available: list(Token.t),
-      request: request,
-    )
-    : request => {
-  left: consume_tokens_in_order(request.left, right_available),
-  right: consume_tokens_in_order(request.right, left_available),
-};
-
-let consume_request_by_generation =
-    (request: request, (ancestor, parent_sibs): Ancestors.generation)
-    : request => {
-  let (left_dis, right_dis) = Ancestor.disassemble(ancestor);
-  consume_request(
-    ~left_available=tokens_of_segment(fst(parent_sibs) @ left_dis),
-    ~right_available=tokens_of_segment(right_dis @ snd(parent_sibs)),
-    request,
-  );
-};
-
-let rec any_generation_consumes_request =
-        (request: request, ancestors: Ancestors.t): bool =>
-  switch (ancestors) {
-  | [] => false
-  | [generation, ...rest] =>
-    let next = consume_request_by_generation(request, generation);
-    request_changed(request, next)
-    || any_generation_consumes_request(next, rest);
-  };
 
 /* Candidate Construction */
 
@@ -242,39 +227,6 @@ let flatten_generation =
     fresh_map,
   );
 };
-
-/* Flatten ancestors into siblings until the current request has been
-   satisfied. Irrelevant generations may still be traversed to reach an
-   outer generation that can discharge the request, but once the request
-   is empty the remaining outer context is preserved. */
-let rec expand_scope =
-        (
-          request: request,
-          siblings: Siblings.t,
-          affected_rev: Ancestors.t,
-          ancestors: Ancestors.t,
-          fresh_map: Id.Map.t((Id.t, list(int))),
-        ) =>
-  switch (ancestors) {
-  | [] => (siblings, List.rev(affected_rev), [], fresh_map)
-  | _ when request_is_empty(request) => (
-      siblings,
-      List.rev(affected_rev),
-      ancestors,
-      fresh_map,
-    )
-  | [generation, ...rest] =>
-    let (siblings, fresh_map) =
-      flatten_generation(generation, siblings, fresh_map);
-    let request = consume_request_by_generation(request, generation);
-    expand_scope(
-      request,
-      siblings,
-      [generation, ...affected_rev],
-      rest,
-      fresh_map,
-    );
-  };
 
 /* Repair incidental breakage from freshening: if a freshened shard
    survived rescan (still has its fresh ID) and no other piece was
@@ -532,15 +484,10 @@ let go_request = (~root, z: t): t =>
   switch (request_of_relatives(z.relatives)) {
   | None => z
   | Some(request) =>
-    if (any_generation_consumes_request(request, z.relatives.ancestors)) {
+    let depth = request_depth(request, z.relatives.ancestors);
+    if (depth > 0) {
       let (siblings, affected_ancestors, outer_ancestors, fresh_map) =
-        expand_scope(
-          request,
-          z.relatives.siblings,
-          [],
-          z.relatives.ancestors,
-          Id.Map.empty,
-        );
+        flatten_to_depth(depth, z.relatives.siblings, z.relatives.ancestors);
       let candidate = crack_rescan_repair(~fresh_map, siblings);
       /* If the result still has incomplete multi-delimiter tiles and
          there are unflattened outer ancestors, flatten them all and
@@ -598,7 +545,7 @@ let go_request = (~root, z: t): t =>
           z,
         );
       };
-    }
+    };
   };
 
 /* A generous bound on how many ancestor generations the fallback will flatten
