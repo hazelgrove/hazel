@@ -8,20 +8,25 @@ open Haz3lcore;
    process, where the system's own limit is no higher. */
 let n = 12_500;
 
-/* Fourteen calls of 65,000 arguments leave about one megabyte of the
-   eight. Fifteen leave just over half a megabyte for the shorter inputs.
-   A quarter megabyte overflows under coverage even with tail calls. */
+/* Each call takes a quarter megabyte. Leave room for the native
+   frames and the temporary stack used by apply as well as the test.
+   Filling seven of eight MB can crash Node before it calls f.
+   Twenty-six calls leave about 1.5 MB for full inputs; twenty-eight
+   leave about 1 MB for the shorter quick inputs, still with room for
+   coverage instrumentation. */
 let on_limited_stack: (bool, unit => unit) => unit =
   Js_of_ocaml.Js.Unsafe.js_expr(
     {|(function (short, f) {
-        const args = new Array(65000).fill(0);
+        const args = new Array(32500).fill(0);
         const go = (calls) =>
           calls === 0
             ? f(0)
             : (function () { return go(calls - 1); }).apply(null, args);
-        return go(short ? 15 : 14);
+        return go(short ? 28 : 26);
       })|},
   );
+
+let on_a_browser_s_stack = f => on_limited_stack(false, f);
 
 let tile = (~sort=Sort.Exp, label) =>
   Piece.mk_tile(Form.classify_label(sort, label), []);
@@ -172,7 +177,7 @@ let tests = (
         },
       ),
     ),
-    safe("put unfinished forms together", () =>
+    safe(~speed=`Slow, "put unfinished forms together", () =>
       ignore(
         Relatives.reassemble({
           siblings: ([], Lazy.force(unfinished)),
@@ -180,7 +185,11 @@ let tests = (
         }),
       )
     ),
-    safe("rescan unfinished forms", on_each([unfinished], Segment.rescan)),
+    safe(
+      ~speed=`Slow,
+      "rescan unfinished forms",
+      on_each([unfinished], Segment.rescan),
+    ),
     Alcotest.test_case(
       "a form takes each delimiter once",
       `Quick,
@@ -232,11 +241,11 @@ let tests = (
         CanonicalCompletion.partition_segment(_),
       ),
     ),
-    /* No sort has a form for `!!!`, so what was before it says the sort. */
+    /* No sort has a form for `===`, so what was before it says the sort. */
     safe(
       "the sort at the caret, after unknown operators",
       on_each(
-        [lazy(repeat(() => [tile(["!!!"]), space()]))],
+        [lazy(repeat(() => [tile(["==="]), space()]))],
         seg => {
           let sort_in = root =>
             Relatives.sort(

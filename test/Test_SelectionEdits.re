@@ -219,6 +219,32 @@ let probe_follows_projector = () => {
   ignore(step(projected, Project(RemoveIndicated)));
 };
 
+/* Splitting a word with a space leaves a hole that owes that space.
+   Deleting the selected suffix has to settle it on the same side as Cut. */
+let delete_suffix =
+  Alcotest.test_case(
+    "Delete a selected suffix by a space",
+    `Quick,
+    () => {
+      let z = Option.value_exn(Parser.to_zipper(~root=Exp, "let x"));
+      let actions: list(Action.t) = [
+        Move(Local(Left, ByToken)),
+        Move(Local(Left, ByToken)),
+        Move(Local(Left, ByToken)),
+        Move(Local(Right, ByChar)),
+        Insert(" "),
+        Select(Resize(Local(Right, ByToken))),
+      ];
+      let z = List.fold_left(actions, ~init=z, ~f=Test_RoundtripFuzz.apply);
+      Alcotest.(check(bool))(
+        "suffix selected",
+        true,
+        !Selection.is_empty(z.selection),
+      );
+      Alcotest.(check(list(string)))("deletions agree", [], faults(z));
+    },
+  );
+
 let tests = (
   "Editing.Selections",
   [
@@ -227,6 +253,7 @@ let tests = (
       `Quick,
       probe_follows_projector,
     ),
+    delete_suffix,
     ...law,
   ]
   @ [

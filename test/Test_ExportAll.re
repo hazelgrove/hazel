@@ -427,7 +427,7 @@ let share_roundtrip =
     (((text, choices), lines)) => {
       open Haz3lcore;
       let text =
-        Test_MenhirFuzz.fuzz_whitespace(choices, text)
+        QCheck_Util.fuzz_whitespace(choices, text)
         ++ String.make(lines, '\n');
       let seg =
         FastParse.of_text(~root=Exp, text)

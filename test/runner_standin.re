@@ -14,10 +14,10 @@ let cases = [
   ),
 ];
 
-let law = mode => {
+let law = (~maximum=?, mode) => {
   let minimum = Option.value(Int.of_string_opt(mode), ~default=0);
   let accepted = QuickAndSlow.aim("accepted");
-  let even = QuickAndSlow.aim(~minimum, "even");
+  let even = QuickAndSlow.aim(~minimum, ~maximum?, "even");
   QuickAndSlow.law(
     ~quick=2,
     ~count=10,
@@ -55,10 +55,33 @@ let two_laws = () => {
   law(~count=11, ~parts=3) @ law(~count=13, ~parts=4);
 };
 
+/* Counts what it draws, so that two runs tell whether they drew the same. */
+let fixed_law = () => {
+  let sum = QuickAndSlow.aim("in sum");
+  QuickAndSlow.law(
+    ~fixed=true,
+    ~quick=2,
+    ~count=10,
+    ~parts=3,
+    ~aims=[sum],
+    "a fixed law",
+    QCheck.make(QCheck.Gen.int_bound(1000)),
+    n => {
+      for (_ in 1 to n) {
+        QuickAndSlow.reach(sum);
+      };
+      true;
+    },
+  );
+};
+
 let suites =
   switch (Stdlib.Sys.getenv_opt("STANDIN_LAW")) {
   | None => cases
   | Some("twice") => [("Laws", two_laws())]
+  | Some("at most 4") => [("Laws", law(~maximum=4, "0"))]
+  | Some("at most 5") => [("Laws", law(~maximum=5, "0"))]
+  | Some("fixed") => [("Laws", fixed_law())]
   | Some(mode) => [("Laws", law(mode))]
   };
 
