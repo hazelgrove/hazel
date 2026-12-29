@@ -2019,7 +2019,7 @@ type delivery = {
   stop: bool,
   messages: list(int),
 };
-let observe = html => {
+let observe = (~holes=false, html) => {
   let sent = ref([]);
   let inject = msg => {
     switch (Unboxing.unbox(Atom(Int), DHExp.strip_value_wrappers(msg))) {
@@ -2041,7 +2041,7 @@ let observe = html => {
         bool,
         "no marked hole",
         false,
-        H.has_class(node, ~cls="hazel-dom-error"),
+        !holes && H.has_class(node, ~cls="hazel-dom-error"),
       );
       let here =
         List.map(
@@ -2063,10 +2063,11 @@ let observe = html => {
               ],
             );
             /* Every form also prevents navigation without sending a message. */
-            if (!(
-                  String.Caseless.equal(el.tag_name, "form")
-                  && String.equal(name, "submit")
-                )) {
+            if (!holes
+                && !(
+                     String.Caseless.equal(el.tag_name, "form")
+                     && String.equal(name, "submit")
+                   )) {
               check(bool, name, false, List.is_empty(sent^));
             };
             {
@@ -2321,8 +2322,70 @@ let mapping_laws = {
       Exp.tuple([list([]), list([span(click), d])]),
     );
   };
+  /* Holes in place of some members of its lists: children, attributes,
+     keyed pairs, style pairs and classes, at any depth. */
+  let with_holes = (d, seed) => {
+    let state = Stdlib.Random.State.make([|seed|]);
+    let f_exp = (continue, e: Exp.t) =>
+      switch (e.term) {
+      | ListLit((items, ty)) =>
+        let items =
+          List.map(items, ~f=item =>
+            Stdlib.Random.State.int(state, 4) == 0 ? Exp.empty_hole() : item
+          );
+        continue(Exp.list_lit(~ty, items));
+      /* Only the members of lists are replaced. */
+      | _ => continue(e)
+      };
+    Language.Exp.map_term(~f_exp, d);
+  };
+  let around_holes = {
+    let plus = lazy(eval("fun n -> n + 3"));
+    let arb = arb =>
+      QCheck.(
+        map(((d, seed)) => with_holes(nested(d), seed), pair(arb, int))
+        |> set_print(QCheck_Util.show_core_exp)
+      );
+    QuickAndSlow.law(
+      ~quick=12,
+      ~count=200,
+      ~slow_cases=arb(arb_value(~shortest=1, BuiltinsADT.HTML.t)),
+      "html_map maps all that is drawn around a hole",
+      arb(arb_value(~fuel=1, ~shortest=1, BuiltinsADT.HTML.t)),
+      d => {
+        let seen = d => {
+          let (node, sent) = observe(~holes=true, d);
+          (shape(node), sent);
+        };
+        let (tree, sent) = seen(d);
+        let mapped =
+          Exp.ap(
+            Forward,
+            Exp.builtin_fun("html_map"),
+            Exp.tuple([d, Lazy.force(plus)]),
+          )
+          |> Test_Evaluator_Prelude.evaluate
+          |> seen;
+        let expected =
+          List.map(sent, ~f=delivery =>
+            {
+              ...delivery,
+              messages: List.map(delivery.messages, ~f=n => n + 3),
+            }
+          );
+        check(
+          bool,
+          "drawn alike",
+          true,
+          Poly.equal((tree, expected), mapped),
+        );
+        true;
+      },
+    );
+  };
   case("html_map", BuiltinsADT.HTML.t, nested, Fn.id)
-  @ case("attr_map", BuiltinsADT.HTML.attr, Fn.id, span);
+  @ case("attr_map", BuiltinsADT.HTML.attr, Fn.id, span)
+  @ around_holes;
 };
 
 let map_examples = {
@@ -2344,6 +2407,27 @@ let map_examples = {
       },
     );
   [
+    test_case("html_map stays only around what it cannot read", `Quick, () =>
+      List.iter(
+        [
+          (
+            {|html_map(Div([?, OnClick(1)], [Text("a"), ?, Div([], [?])]), fun n -> n + 1)|},
+            {|Div([attr_map(?, fun n -> n + 1), OnClick(2)], [Text("a"), html_map(?, fun n -> n + 1), Div([], [html_map(?, fun n -> n + 1)])])|},
+          ),
+          (
+            {|html_map(Keyed("p", [], [("a", ?), ("b", Button([OnClick(1)], []))]), fun n -> n + 1)|},
+            {|Keyed("p", [], [("a", html_map(?, fun n -> n + 1)), ("b", Button([OnClick(2)], []))])|},
+          ),
+        ],
+        ~f=((mapped, expected)) =>
+        check(
+          string,
+          mapped,
+          QCheck_Util.show_core_exp(eval(expected)),
+          QCheck_Util.show_core_exp(eval(mapped)),
+        )
+      )
+    ),
     send(
       {|let v : Html(Int) = Button([OnClick(3)], [Br, Text("three")]) in html_map(v, fun n -> n == 3) : Html(Bool)|},
       "click",
