@@ -1628,8 +1628,19 @@ let resolved_items = (~self: option(t)=?, s) =>
 let supplied_members = (~by, s) =>
   Sig.members(read_items(~owner=`Supplied(by), s));
 
-let sig_members = (~self: option(t)=?, s): list(Sig.member) =>
-  Sig.members(resolved_items(~self?, s));
+/* Only the owner-free view is shared. It depends on the signature
+   itself, including when several paths supply that same signature. */
+let sig_members = {
+  let table = ObjectTable.create();
+  (~self: option(t)=?, s) => (
+    switch (self) {
+    | None =>
+      ObjectTable.find_or_add(table, s, () => Sig.members(resolved_items(s)))
+    | Some(self) => Sig.members(resolved_items(~self, s))
+    }:
+      list(Sig.member)
+  );
+};
 
 /* With an owner every sibling has a name on that path, so open just
    the requested declaration. Without one share the prefix reading. */
@@ -4108,17 +4119,11 @@ let may_project: t => bool =
     }
   );
 
-/* The members of the signature [ty], each read on its own (resolved_items),
-   found once for each signature. */
-let members_of: t => list(Sig.member) = {
-  let table = ObjectTable.create();
-  ty =>
-    switch (term_of(ty)) {
-    | Sig(s) => ObjectTable.find_or_add(table, ty, () => sig_members(s))
-    /* Only a signature has members. */
-    | _ => []
-    };
-};
+let members_of = ty =>
+  switch (term_of(ty)) {
+  | Sig(s) => sig_members(s)
+  | _ => []
+  };
 
 /* Resolve siblings before following a projection. Only an abstract
    dependency needs the path of the owner. For example, read V=[T]
@@ -4136,13 +4141,18 @@ let member_at = (~owner=?, kind, s, name) => {
 /* Fold a recursive selection at its owner, just as an entry of
    a recursive type stays folded. One unfolding can name another
    owner, so expanding that path cannot give a normal form. */
-let recursive_path = (s, name) =>
-  switch (Sig.find_type_def(sig_members(s), name)) {
-  | Some(def) when has_member_ref(def) =>
-    let (hidden, recursive) = path_dependencies(temp(Sig(s)), [name]);
-    hidden && recursive;
-  | _ => false
-  };
+let recursive_path = (signature, name) =>
+  /* Only an abstract declaration can keep a recursive path folded.
+     Test that once per signature before looking up any member again. */
+  abstract_signature(signature)
+  && (
+    switch (Sig.find_type_def(members_of(signature), name)) {
+    | Some(def) when has_member_ref(def) =>
+      let (hidden, recursive) = path_dependencies(signature, [name]);
+      hidden && recursive;
+    | _ => false
+    }
+  );
 
 /* What a name stands for, past every name on the way. As in
    weak_head_normalize, names in a raw ctx can stand for each other. */
@@ -4571,6 +4581,7 @@ let rec weak_head_normalize =
     );
   | Var(x) when within_path =>
     switch (Ctx.lookup_var_named(ctx, x)) {
+    | Some({ typ, _ }) when is_sig(typ) => typ
     | Some({ typ, _ }) =>
       let head =
         weak_head_normalize(~rec_counter=rec_counter + 1, ~forms?, ctx, typ);
@@ -4834,7 +4845,11 @@ let rec weak_head_normalize =
             | Sig(s) => s
             | _ => assert(false)
             };
-          let step = signature_selection(kind, members_of(tuple), name);
+          let step =
+            switch (kind) {
+            | Some(step) => step
+            | None => signature_selection(kind, sig_members(signature), name)
+            };
           let owner = Option.map(kind, ~f=_ => written);
           switch (member_at(~owner?, step, signature, name)) {
           | Abstract(Some(_), _, _) =>
@@ -4847,7 +4862,7 @@ let rec weak_head_normalize =
               when
                 Option.is_some(owner)
                 && Poly.(step == TypeStep)
-                && recursive_path(signature, name) => ty
+                && recursive_path(tuple, name) => ty
           | Manifest(definition) =>
             let definition =
               switch (step) {
@@ -5816,8 +5831,9 @@ and normalize_term =
             strip_wrappers(tuple),
           );
         switch (operand.term) {
-        | Sig(s)
-            when Option.is_some(selection(ty)) && recursive_path(s, name) =>
+        | Sig(_)
+            when
+              Option.is_some(selection(ty)) && recursive_path(operand, name) =>
           Some(`Fold)
         | Sig(s) =>
           let owner = Option.map(selection(ty), ~f=_ => tuple);
@@ -6200,10 +6216,11 @@ let unroll = (ctx: Ctx.t, ty: t): option(t) =>
 let folded_path = (ctx, ty) =>
   switch (term_of(ty)) {
   | Path(Select(owner, TypeStep, { term: Label(label), _ })) =>
-    switch (term_of(in_path(ctx, strip_wrappers(owner)))) {
-    | Sig(s) when recursive_path(s, label) => Some((owner, s, label))
+    let signature = in_path(ctx, strip_wrappers(owner));
+    switch (term_of(signature)) {
+    | Sig(s) when recursive_path(signature, label) => Some((owner, s, label))
     | _ => None
-    }
+    };
   | _ => None
   };
 
