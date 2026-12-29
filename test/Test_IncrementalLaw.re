@@ -134,28 +134,26 @@ let projectors = () => {
   require("first row changed", !Poly.equal(before.term, after.term));
 };
 
-/* A change inside a tuple cannot regroup the surrounding list. */
-let same_grouping = () => {
-  let z = loaded(~root=Exp, "[(1,2),(3,4)]");
+/* A new digit changes the operand, but cannot regroup its siblings. */
+let same_grouping = (~interleave=false, text, witness, expected) => {
+  let z = loaded(~root=Exp, text);
   let row =
-    Test_Editing.find_tiles_by_label(
-      ["(", ")"],
-      MakeTerm.semantic_source(z),
-    )
+    Test_Editing.find_tiles_by_label(witness, MakeTerm.semantic_source(z))
     |> List.last_exn;
   let grouping = z => Id.Map.find_exn(checked(z).term_data, row.id).skel;
   let before = grouping(z);
   let at = perform(~root=Exp, z, Move(Point(before_token(z, "3"), None)));
+  /* Setting up another empty editor reads a single hole. */
+  if (interleave) {
+    ignore(MakeTerm.go(Zipper.zip(Zipper.init())));
+  };
   let after = perform(~root=Exp, at, Insert("2"));
   require(
     "the digit landed",
-    String.equal(
-      Order.print(MakeTerm.semantic_source(after)),
-      "[(1,2),(23,4)]",
-    ),
+    String.equal(Order.print(MakeTerm.semantic_source(after)), expected),
   );
   require(
-    "the enclosing list kept its grouping",
+    "the unchanged level kept its grouping in " ++ text,
     phys_equal(before, grouping(after)),
   );
 };
@@ -225,6 +223,23 @@ let many = n => {
   (Sort.Exp, text, MemberWork.name(i), after, input);
 };
 
+/* The same numbers as the typing benchmark, including the bare
+   operands that share a level with their surrounding definitions. */
+let number = n => {
+  open QCheck.Gen;
+  let* size = int_range(3, n);
+  let* shape = oneof_list(["chain", "module", "table", "case", "locals"]);
+  let* brackets = bool;
+  let* after = bool;
+  let+ digit = int_range(0, 9);
+  let (target, text) =
+    EditorWork.drawing_program(~brackets, shape, size + 2);
+  (Sort.Exp, text, target, after, [Action.Insert(Int.to_string(digit))]);
+};
+
+let definitions = n =>
+  QCheck.Gen.oneof_weighted([(4, many(n)), (1, number(n))]);
+
 /* A new opener can make every following member wait for an “in”.
    Mix expressions, declarations and nested members on either side
    of explicit and implicit separators. */
@@ -283,7 +298,7 @@ let inside = ((root, text, target, after, input)) => {
   let z = perform(~root, z, Move(Point(point, None)));
   after_key(~root, z);
   require(
-    "moved to the intended side of the selected name",
+    "moved to the intended side of the selected token",
     Order.offset(z) >= skip
     && String.is_prefix(
          String.drop_prefix(Order.print(source), Order.offset(z) - skip),
@@ -375,9 +390,18 @@ let tests = (
       projectors,
     ),
     Alcotest.test_case(
-      "an edit in a row keeps the list grouping",
+      "an edit in a row keeps the surrounding grouping",
       `Quick,
-      same_grouping,
+      () => {
+        same_grouping("[(1,2),(3,4)]", ["(", ")"], "[(1,2),(23,4)]");
+        same_grouping("[1,3]", ["1"], "[1,23]");
+        same_grouping(
+          ~interleave=true,
+          "module M = {let a=1;let b=3} in 0",
+          ["1"],
+          "module M = {let a=1;let b=23} in 0",
+        );
+      },
     ),
     Alcotest.test_case(
       "changing a single operator regroups the program",
@@ -391,10 +415,10 @@ let tests = (
   ]
   @ QuickAndSlow.law(
       ~quick=1,
-      ~count=80,
-      ~slow_cases=cases(many(16)),
+      ~count=100,
+      ~slow_cases=cases(definitions(16)),
       "every key in a definition agrees with reading it from scratch",
-      cases(many(3)),
+      cases(definitions(3)),
       inside,
     )
   @ QuickAndSlow.law(

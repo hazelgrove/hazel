@@ -3121,20 +3121,6 @@ module SecondaryCollection = {
   };
   type levels = Stdlib.Hashtbl.t(Id.t, level);
 
-  /* Skel.mk sees the positions of the non-secondary pieces and
-     their shapes and chaining. For tiles both are determined by
-     form, sort and shards alone. Always read the current pieces and
-     whitespace, even when the skeleton is the same. */
-  let same_input = (a: Piece.t, b: Piece.t) =>
-    phys_equal(a, b)
-    || (
-      switch (a, b) {
-      | (Tile(a), Tile(b)) => Tile.same_header(a, b)
-      | (Secondary(_), Secondary(_)) => true
-      | _ => false
-      }
-    );
-
   let read = (~previous=?, levels: levels, seg: t): level => {
     let pieces = Array.of_list(seg);
     let last =
@@ -3145,7 +3131,8 @@ module SecondaryCollection = {
       };
     let skel =
       switch (last) {
-      | Some(earlier) when Array.equal(same_input, pieces, earlier.pieces) =>
+      | Some(earlier)
+          when Array.equal(Skel.same_input, pieces, earlier.pieces) =>
         earlier.skel
       | _ =>
         switch (skel(seg)) {

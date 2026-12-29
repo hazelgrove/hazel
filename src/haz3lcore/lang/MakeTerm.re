@@ -1358,7 +1358,8 @@ let reusing = ref(false);
    together without changing the source. On a new object consult the
    preceding read's index. Use the id only to find a candidate and
    compare the entire tile, including all its descendants' ids.
-   The index is replaced on every successful incremental parse. */
+   Keep the last successful incremental parse with syntax to
+   reuse. A blank editor contributes no tile or projector. */
 let previous = ref((TermData.empty, Stdlib.Hashtbl.create(1)));
 /* A changed leaf invalidates each enclosing tile. Compare that path
    once in this read, even when we next ask about each child in turn.
@@ -3095,7 +3096,7 @@ let parse =
       let term = exp(unsorted_at(Exp, skel_of(~sort=Exp, level), level));
       let terms = Index.finish(terms);
       let term_data = consolidate_adopted(terms, Index.finish(term_data));
-      if (reuse) {
+      if (reuse && !List.for_all(seg, ~f=Segment.skip_secondary_and_grout)) {
         previous := (term_data, levels^);
       };
       {
