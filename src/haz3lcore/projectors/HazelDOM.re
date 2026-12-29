@@ -140,12 +140,14 @@ let is_value = (d: DHExp.t): bool =>
    are not at hand here: for now a handler that uses a name only the
    program defines fails, though the statics, which see the program,
    accept it. */
-let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
+let msg_of =
+    (~env=Builtins.env_init, handler: DHExp.t, payload: DHExp.t)
+    : result(DHExp.t, string) =>
   try(
     switch (
       Evaluator.evaluate_and_limit(
         ~step_limit=handler_step_limit,
-        ~env=Builtins.env_init,
+        ~env,
         Exp.ap(Forward, handler, payload),
       )
     ) {

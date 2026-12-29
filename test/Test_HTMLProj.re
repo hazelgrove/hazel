@@ -401,6 +401,25 @@ let message_tests = [
 
 let program_name_tests = [
   test_case(
+    "a computed label leaves an independent button usable",
+    `Quick,
+    () => {
+      let src = {|Div([], [Text("a" ++ "b"), Button([OnClick(fun h -> Text("ok"))], [Text("go")]), Button([OnClick(fun h -> Text(string_of_int(1)))], [Text("other")])])|};
+      let (_, info) =
+        Test_LivelitProj.info_of_first_projector(
+          {|let string_of_int = fun n -> "mine" in ^^html(|} ++ src ++ ")",
+        );
+      let (writes, _) =
+        fire_in(
+          ~info,
+          ~selector="button",
+          node => H.User_actions.click_on(node),
+          src,
+        );
+      check(list(string), "independent button", [{|Text("ok")|}], writes);
+    },
+  ),
+  test_case(
     "an identity message cannot evaluate a label under a different binding",
     `Quick,
     () => {

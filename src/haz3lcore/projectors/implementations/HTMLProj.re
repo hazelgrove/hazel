@@ -90,8 +90,37 @@ let check_handler = (info: info, handler: Exp.t) =>
     }
   );
 
-let commit = (msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
-  switch (HazelDOM.msg_of(msg, html)) {
+/* A computed label runs while the page argument is evaluated. Remove
+   shadowed builtins from that environment. A dormant handler may refer
+   to one without reading it, so its neighbour can still fire. */
+let page_env = (statics, html) => {
+  let hidden =
+    List.filter(Exp.free_vars(html), ~f=name =>
+      Option.is_some(Environment.lookup(Builtins.env_init, name))
+      && (
+        switch (
+          Option.bind(statics, ~f=ci =>
+            Ctx.lookup_var(Info.ctx_of(ci), name)
+          )
+        ) {
+        | Some(entry) => !Ctx.is_builtin(entry)
+        | None => true
+        }
+      )
+    );
+  switch (hidden) {
+  | [] => Builtins.env_init
+  | _ =>
+    Environment.to_list(Builtins.env_init)
+    |> List.filter(~f=((name, _)) =>
+         !List.mem(hidden, name, ~equal=String.equal)
+       )
+    |> Environment.of_list
+  };
+};
+
+let commit = (~statics=?, msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
+  switch (HazelDOM.msg_of(~env=page_env(statics, html), msg, html)) {
   | Ok(result) when is_html(result) =>
     /* Through the projector this never refuses: a msg is text inside the
        HTML it is applied to, and nothing in that HTML's syntax above a
@@ -201,16 +230,7 @@ module M: Projector = {
       let refuse = why =>
         local(Refused("The handler put nothing in the program: " ++ why));
       let inject = msg => {
-        /* Applying the message also evaluates the page argument. A page
-           already made of values needs no evaluation of its other handlers. */
-        let issue =
-          ValueChecker.is_value(html) ? None : check_handler(info, html);
-        let result =
-          switch (issue) {
-          | Some(reason) => Error(reason)
-          | None => commit(msg, html)
-          };
-        switch (result) {
+        switch (commit(~statics=?info.statics, msg, html)) {
         | Ok(new_html) =>
           let write =
             parent(
