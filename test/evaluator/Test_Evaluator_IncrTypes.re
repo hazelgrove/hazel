@@ -167,6 +167,33 @@ let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
   );
 };
 
+/* x occurs in the closed annotation even where the source says only
+   T or ?. A stale value in a signature hole prints exactly the same. */
+let test_quoted_inputs = () =>
+  List.iter(
+    [
+      "let x = 1 in type T = proof_of x == 2 end in fun (a:T) -> a",
+      "let x = 1 in type T = { ? } in fun (a:T) -> a",
+      "{ let x = 1; let f = fun (a:{ 0 @@ 2 }) -> a }",
+      "{ let x = 1; type T = { ? }; let x = 5; let f = fun (a:T) -> a }",
+      "module A = { let v = 1 } in module B = A in { let y = 0; type T = { ? } }",
+    ],
+    ~f=src => {
+      let exp = Test_Evaluator_Prelude.parse_exp(src);
+      let edited =
+        Test_Evaluator_Incremental.replace_int_lit(~from=1, ~to_=7, exp);
+      let probes: Test_Evaluator_Prelude.probes = {
+        all: true,
+        own: [],
+      };
+      check_runs(
+        ~require_comparison=true,
+        ~may_diverge=false,
+        [(probes, exp), (probes, edited)],
+      );
+    },
+  );
+
 /* An edit under a module and a fixpoint, with and without probes. */
 let test_other_term_at_id = () =>
   List.iter(
@@ -538,6 +565,11 @@ let tests = (
       "any expressions",
     )
   @ [
+    Alcotest.test_case(
+      "An edit to a value quoted by an annotation",
+      `Quick,
+      test_quoted_inputs,
+    ),
     Alcotest.test_case(
       "Editing the pattern can change which arm matches",
       `Quick,

@@ -8844,16 +8844,68 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
   };
   let (changed, elab) =
     may_quote^ ? Exp.protect_quoted(~binding, elab) : ([], elab);
-  if (!List.is_empty(changed)) {
-    /* As in in_program, the incremental evaluator must see what the
-       program now has at each of its ids, including the new names. */
-    let co_ctx = CoCtx.of_bindings(changed);
-    let record = (continue, e) => {
-      let result = continue(e);
-      m_ref := record_program(~co_ctx, Exp.value_path(e), m_ref^);
-      result;
+  if (may_quote^) {
+    /* A type alias can bring a quotation to an expression with no
+       written use of its inputs. A whole signature hole quotes every
+       value a filling can mention. Count these for reuse, leaving the
+       written uses (in particular, the probes' captures) alone. */
+    let renamed = CoCtx.of_bindings(changed);
+    let inputs = ref(String.Set.empty);
+    let dependencies = () =>
+      List.map(Set.to_list(inputs^), ~f=x => (x, [])) @ renamed;
+    let f_typ = (_, ty) => {
+      if (Typ.has_proof(ty)) {
+        TypWalk.each(
+          ty =>
+            switch (Typ.term_of(ty)) {
+            | ProofOf(e) =>
+              List.iter(Exp.free_vars(e), ~f=x =>
+                inputs := Set.add(inputs^, x)
+              )
+            | _ => ()
+            },
+          ty,
+        );
+      };
+      ty;
     };
-    ignore(Exp.map_term(~f_exp=record, ~f_typ=(_, ty) => ty, elab));
+    let rec record = (continue, e: Exp.t) => {
+      let outer = inputs^;
+      inputs := String.Set.empty;
+      switch (e.term) {
+      | Module(items) =>
+        /* Each remaining module reads those of its first item and
+           of the suffix after it, exactly as in record_suffixes. */
+        List.iter(
+          List.rev(items),
+          ~f=item => {
+            ignore(Mod.map_term(~f_exp=record, ~f_typ, item));
+            switch (dependencies(), Map.lookup(Mod.rep_id(item), m_ref^)) {
+            | ([_, ..._] as more, Some(InfoMod(info))) =>
+              let co_ctx = CoCtx.union([info.co_ctx, more]);
+              m_ref :=
+                add_info(
+                  IdTagged.ids(info.user_term),
+                  InfoMod({
+                    ...info,
+                    co_ctx,
+                  }),
+                  m_ref^,
+                );
+            | _ => ()
+            };
+          },
+        )
+      | _ => ignore(continue(e))
+      };
+      switch (dependencies()) {
+      | [] => ()
+      | co_ctx => m_ref := record_program(~co_ctx, Exp.value_path(e), m_ref^)
+      };
+      inputs := Set.union(outer, inputs^);
+      e;
+    };
+    ignore(Exp.map_term(~f_exp=record, ~f_typ, elab));
   };
   (m_ref^, elab);
 };

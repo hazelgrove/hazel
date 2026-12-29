@@ -213,6 +213,8 @@ let forms = () =>
       "hint `x` (_=_) test true end",
       "(module M = () in _) : (x=())",
       "let y = 1 in proof_object y == 3 end",
+      "let y = 1 in type P = proof_of y == 3 end in fun (p:P) -> p",
+      "{ let x = 1; let f = fun (p:{ ? }) -> p; type S = { ? } }",
       "let f = ((fun x -> x) : Int -> Int) in f",
       "let f : ? = (fun n -> f(n)) in f",
       "((1 : ?)) : Int",

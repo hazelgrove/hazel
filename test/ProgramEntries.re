@@ -64,8 +64,23 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
     (here, result);
   };
   /* Whether the walk is at what evaluation runs. The expressions in a pattern
-     or a malformed label are not run. Nor are those in a type: the walk leaves
-     types out, whose parts can be shared so often that it would not end. */
+     or a malformed label are not run. Nor are those in a type, but
+     a type can quote a variable of the program. Keep each proposition
+     for free_vars, once, even if the type is shared many times. */
+  let quotations = (_, ty) => {
+    let proofs = ref([]);
+    if (Typ.has_proof(ty)) {
+      TypWalk.each(
+        t =>
+          switch (Typ.term_of(t)) {
+          | ProofOf(_) => proofs := [t, ...proofs^]
+          | _ => ()
+          },
+        ty,
+      );
+    };
+    Typ.temp(TypTuple(proofs^));
+  };
   let run = ref(true);
   let not_run = (continue, t) => {
     let outside = run^;
@@ -180,7 +195,7 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
       ~f_exp,
       ~f_pat,
       ~f_mod,
-      ~f_typ=(_, _) => Typ.temp(Unknown(Internal)),
+      ~f_typ=quotations,
       ~f_label=not_run,
       elab,
     ),
