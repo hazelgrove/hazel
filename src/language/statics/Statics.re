@@ -2021,16 +2021,39 @@ and uexp_to_info_map_core =
     (exp_co_ctxs, exp_probe_targets, exp_elabs, m);
   };
 
-  /* A proof carries the same free names as its proposition in a
-     proof type. Resolve them before checking its parts so the evaluator
-     sees the same paths at their individual ids and in the whole. */
-  let proposition = (e, m) =>
-    go(
-      ~ctx,
-      ~ana=Atom(Bool) |> Typ.temp,
-      Typ.resolve_vars_in_exp(ctx, e),
-      m,
-    );
+  /* Check the proposition as a Boolean, but quote it as written in
+     both the proof value and its type. Running a module binding would
+     turn it into a let, and checking a signature can insert casts.
+     Neither transformation belongs in the proposition. Close external
+     type names just as for the type in a cast. */
+  let proposition = (e, m) => {
+    let quoted =
+      Typ.resolve_vars_in_exp(ctx, without_inserted_ascription(e));
+    let (info, _, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, quoted, m);
+    let proof = Typ.fresh(ProofOf(quoted));
+    let goal =
+      switch (embedded_typ(ctx, proof).term) {
+      | ProofOf(goal) => goal
+      | _ => assert(false)
+      };
+    /* The program carries the quote, including all its subexpressions.
+       Keep each incremental entry paired with its actual syntax. */
+    let entries = ref(m);
+    if (!only_type) {
+      ignore(
+        Exp.map_term(
+          ~f_typ=(_, t) => t,
+          ~f_exp=
+            (continue, e) => {
+              entries := record_program([e], entries^);
+              continue(e);
+            },
+          goal,
+        ),
+      );
+    };
+    (info, proof, goal, entries^);
+  };
 
   // This is the case where we aren't a singleton labeled tuple
   let default_case = () => {
@@ -4010,18 +4033,8 @@ and uexp_to_info_map_core =
         m,
       );
     | Theorem({ term: Var(_), _ } as p, e1, e2) =>
-      let (e1', e1_elab, m) = proposition(e1, m);
-      let p' =
-        binder_info(
-          ~ana=
-            ImplicitQuantification.resolve_written(
-              ctx,
-              /* Quote the proposition as written, even when rechecking
-                 the elaboration that checks it against Bool. */
-              Typ.fresh(ProofOf(without_inserted_ascription(e1))),
-            ),
-          p,
-        );
+      let (e1', proof, goal, m) = proposition(e1, m);
+      let p' = binder_info(~ana=proof, p);
       let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
       let (p, p_elab, m) =
         go_pat(
@@ -4034,7 +4047,7 @@ and uexp_to_info_map_core =
         );
       let leave = Typ.leave_scope(~inner=p'.ctx, ~outer=ctx);
       add(
-        ~elab_term=Theorem(p_elab, e1_elab, e2_elab) |> rewrap,
+        ~elab_term=Theorem(p_elab, goal, e2_elab) |> rewrap,
         ~disputed=_ => ModuleHelpers.map_dispute(e2.disputed, ~f=leave),
         ~elab_syn_ty=e2.elab_syn_ty,
         ~marks=[],
@@ -4053,7 +4066,7 @@ and uexp_to_info_map_core =
         m,
       );
     | Theorem(p, e1, e2) =>
-      let (e1', e1_elab, m) = proposition(e1, m);
+      let (e1', _, goal, m) = proposition(e1, m);
       let p' = binder_info(~ana=syn, p);
       let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
       let (p, p_elab, m) =
@@ -4068,7 +4081,7 @@ and uexp_to_info_map_core =
       let leave = Typ.leave_scope(~inner=p'.ctx, ~outer=ctx);
       let elab_syn_ty = leave(e2.elab_syn_ty);
       add(
-        ~elab_term=Theorem(p_elab, e1_elab, e2_elab) |> rewrap,
+        ~elab_term=Theorem(p_elab, goal, e2_elab) |> rewrap,
         ~disputed=_ => ModuleHelpers.map_dispute(e2.disputed, ~f=leave),
         ~elab_syn_ty,
         ~syn_ty=leave(e2.syn_ty),
@@ -4088,14 +4101,10 @@ and uexp_to_info_map_core =
         m,
       );
     | ProofObject(e) =>
-      let (info, e_elab, m) = proposition(e, m);
+      let (info, proof, goal, m) = proposition(e, m);
       add(
-        ~elab_term=ProofObject(e_elab) |> rewrap,
-        ~elab_syn_ty=
-          ImplicitQuantification.resolve_written(
-            ctx,
-            Typ.temp(ProofOf(without_inserted_ascription(e))),
-          ),
+        ~elab_term=ProofObject(goal) |> rewrap,
+        ~elab_syn_ty=proof,
         ~marks=[],
         /* Evaluation records the theorem with its variables' values. */
         ~co_ctx=info.co_ctx,

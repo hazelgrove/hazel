@@ -1799,6 +1799,10 @@ let proof_casts =
     List.iter(
       [
         {|module M = { let x = 1 } in theorem t = M.x == 1 in (((t : ?) : proof_of M.x == 1 end) : ?)|},
+        {|theorem t = (module M = { let x = 1 } in M.x == 1) in (((t : ?) : proof_of (module M = { let x = 1 } in M.x == 1) end) : ?)|},
+        {|module M={let x=2} in let t=proof_object {module M={let x=1}; let y=M.x}.y==1 end in (((t:?):proof_of {module M={let x=1}; let y=M.x}.y==1 end):?)|},
+        {|let m=1 in theorem t=(let m:{let x:Int}={let h=0;let x=1} in m.x==1) in (((t:?):proof_of (let m:{let x:Int}={let h=0;let x=1} in m.x==1) end):?)|},
+        {|theorem t=(let f=fun (x:Int) -> x in f(1)==1) in (((t:?):proof_of (let g=fun (x:Int) -> x in g(1)==1) end):?)|},
         {|let m = (x=1) in theorem t = m.x == 1 in (((t : ?) : proof_of m.x == 1 end) : ?)|},
         {|module M = { let x = 1 } in module N=M in let t=proof_object M.x == 1 end in (((t : ?) : proof_of N.x == 1 end) : ?)|},
         {|module M = { let x = 1 } in theorem t = M.x == 1 in let a : { let p : proof_of M.x == 1 end } = ({ let p = t } : ?) in (a.p : ?)|},

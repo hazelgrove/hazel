@@ -901,7 +901,7 @@ let proof_alias = d => {
   let target = path(d, copy);
   /* The proof value must close over the same owner as the type
      witnessing it, even when the type was forgotten through ?. */
-  let cast = name => {
+  let cast = (~proposition=proposition, name) => {
     let (a, b) = d.other_first ? (owner, name) : (name, owner);
     let bind =
       d.shadow
@@ -924,8 +924,25 @@ let proof_alias = d => {
     | LimitedCompleted((v, _)) => check(v)
     };
   };
-  verify(pre ++ by(d, owner, cast), true);
+  verify(pre ++ by(d, owner, name => cast(name)), true);
   verify(independent ++ cast(target), false);
+  /* The same quotation can itself bind a module. Checking such
+     a binding may drop a member or rewrite the binding as a let. */
+  let local = name => {
+    let rhs = fmt("{let x=%s.x;let h=0}", name);
+    let view = fmt("{let x:%s}", ground(d));
+    let test = proposition("J");
+    switch (d.head) {
+    | Simple
+    | Member => fmt("(module J=%s in %s)", rhs, test)
+    | Apply
+    | Both => fmt("({module J=%s;let ok=%s}.ok)", rhs, test)
+    | Field
+    | Family => fmt("(let j:%s=%s in %s)", view, rhs, proposition("j"))
+    };
+  };
+  verify(pre ++ by(d, owner, cast(~proposition=local)), true);
+  verify(independent ++ cast(~proposition=local, target), false);
   marked(independent ++ compare(target), "expected two distinct owners", text =>
     word(text, "P")
   );
