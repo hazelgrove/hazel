@@ -668,8 +668,7 @@ let test_cancel_drops_in_flight = () =>
  * large or its previous evaluation was expensive. Uses id-preserving edits —
  * re-parsing would mint fresh ids and nothing could be reused regardless of
  * the gate. */
-let run = (~prev=IncrEval.empty, exp: Exp.t) => {
-  let (_, value) = request(exp);
+let run_request = (~prev=IncrEval.empty, value) => {
   switch (WorkerServer.start_evaluation(~prev, value)) {
   | CompletedImmediately(_) => fail("evaluation failed")
   | Yielding(evaluation) =>
@@ -682,6 +681,9 @@ let run = (~prev=IncrEval.empty, exp: Exp.t) => {
   };
 };
 
+let run = (~prev=?, exp) => run_request(~prev?, snd(request(exp)));
+
+/* Id of the fib(17) call after elaboration. */
 let fib_17_id = (elab: Exp.t): Id.t => {
   let found = ref(None);
   let rec strip = (e: Exp.t) =>
@@ -712,10 +714,12 @@ let fib_17_id = (elab: Exp.t): Id.t => {
    threshold. */
 let fib_src = "let fib = fun x -> if x < 1 then 1 else fib(x-1) + fib(x-2) in\nfib(17) + 1";
 
+/* Crossing 100,000 steps for real takes over half a second. The quick test
+   below gives the same edit costs on both sides of that boundary. */
 let test_expensive_small_program_reuses = (): test_case(_) =>
   test_case(
     "an expensive small program reuses its last evaluation",
-    `Quick,
+    `Slow,
     () => {
       let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
       let (_, req1) = request(exp1);
@@ -726,7 +730,7 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
         Id.Map.length(req1.eval_info_map.statics)
         < WorkerServer.incremental_min_statics,
       );
-      let incr1 = run(exp1);
+      let incr1 = run_request(req1);
       check(
         bool,
         "cold run has nothing to reuse",
@@ -748,7 +752,7 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
       let exp2 = set_addend(2, exp1);
       let (_, req2) = request(exp2);
       let fib_id = fib_17_id(req2.expr);
-      let incr2 = run(~prev=incr1, exp2);
+      let incr2 = run_request(~prev=incr1, req2);
       check(
         bool,
         "the edit reuses fib(17)",
@@ -794,13 +798,33 @@ let test_cheap_small_program_skips_reuse = (): test_case(_) =>
           Test_Evaluator_Incremental.rerun(~prev=incr1, exp2),
         ),
       );
-      let incr2 = run(~prev=incr1, exp2);
+      let run_at = steps =>
+        run(
+          ~prev={
+            ...incr1,
+            steps,
+          },
+          exp2,
+        );
+      let reused = steps => !Id.Map.is_empty(run_at(steps).reused);
       check(
         bool,
         "the worker evaluates it all anyway",
-        true,
-        Id.Map.is_empty(incr2.reused),
+        false,
+        reused(incr1.steps),
       );
+      let threshold = WorkerServer.incremental_min_prev_steps;
+      check(bool, "just below the threshold", false, reused(threshold - 1));
+      let incr_at = run_at(threshold);
+      check(
+        bool,
+        "at the threshold",
+        true,
+        !Id.Map.is_empty(incr_at.reused),
+      );
+      check(bool, "cold run recorded steps", true, incr1.steps > 0);
+      /* Replayed entries carry their steps, so the gate stays on. */
+      check(int, "cost survives reuse", incr1.steps, incr_at.steps);
     },
   );
 

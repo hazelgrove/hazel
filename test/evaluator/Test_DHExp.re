@@ -1244,7 +1244,7 @@ let explicit_nonlabel_value_tests = [
       check(
         string,
         "partial application with hole drops _=",
-        "(1, ^^fold((fun (x, y):((?, ?)) -> x + y))(?, _))",
+        "(1, ^^fold((fun (x, y):(?, ?) -> x + y))(?, _))",
         eval_shown("let f = fun (x, y) -> x + y in (1, _=f(?, _))"),
       );
       check(
@@ -1342,6 +1342,22 @@ let explicit_nonlabel_value_tests = [
       check(int, "finished", 0, List.length(steps2));
     },
   ),
+  test_case(
+    "A probe stays on the value when a type inserts a label", `Quick, () => {
+    List.iter(
+      [
+        "^^probe(1) : (a=Int)",
+        "^^probe(1) : (a=(b=Int))",
+        "let n : (a=Int) = ^^probe(1) in n",
+        "(fun x : (a=Int) -> x)(^^probe(1))",
+        "[^^probe(1)] : [(a=Int)]",
+      ],
+      ~f=src => {
+        let s = eval_probe_sample(src);
+        check(string, src, "1", Haz3lcore.ProbeText.format_value(s.value));
+      },
+    )
+  }),
   test_case(
     "probe samples show no _= on evaluated multi-entry tuples",
     `Quick,

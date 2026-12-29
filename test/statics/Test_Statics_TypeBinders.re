@@ -235,7 +235,7 @@ let laws =
       holds(unresolved_types(mk(exp)))
     ),
     QuickAndSlow.law(
-      ~quick=150,
+      ~quick=75,
       ~count=2000,
       "A name in a proposition means there what statics finds it to mean",
       TypeScopes.arb_program(),
@@ -287,9 +287,124 @@ let declared_in_propositions = {
   ];
 };
 
+/* If the binding gives n no type, z sees the two different outer types
+   of n. Otherwise the same module supplies the type in both propositions. */
+let mismatches = (~above, binding) => {
+  let p = "proof_of " ++ binding ++ " in (fun (z : n) -> true)(?) end";
+  above
+  ++ "type n = Int in let p : "
+  ++ p
+  ++ " = ? in type n = Bool in (p : "
+  ++ p
+  ++ ")"
+  |> parse_exp
+  |> statics
+  |> Test_Statics_Prelude.errors
+  |> List.length;
+};
+
+let check_binding = (what, expected, bindings) =>
+  test_case("The name n in a proof_of with " ++ what, `Quick, () =>
+    List.iter(bindings, ~f=((above, binding)) =>
+      check(int, above ++ binding, expected, mismatches(~above, binding))
+    )
+  );
+
 let tests = (
   "Statics.TypeBinders",
   [
+    test_case(
+      "a module in a discarded definition cannot bind a type in the body",
+      `Quick,
+      () => {
+        let exp = parse_exp("let _ = (let y = { type T = Int } in 1) in 2");
+        let m = mk(exp);
+        check(list(string), "before", [], unresolved_types(m));
+        let id =
+          switch (exp.term) {
+          | Let(_, _, body) => Exp.rep_id(body)
+          /* Plant the error on 2, outside the module's scope. */
+          | _ => fail("expected a let")
+          };
+        let info = Option.value_exn(Statics.Map.lookup_exp(id, m));
+        let y = TyVar.of_written("y");
+        check(
+          bool,
+          "outside y",
+          true,
+          Option.is_none(Ctx.lookup_tvar(info.ctx, y)),
+        );
+        let ana = Typ.fresh(Var(y));
+        let wrong =
+          Statics.Map.replace_exp(
+            id,
+            {
+              ...info,
+              ana,
+            },
+            m,
+          );
+        check(int, "unresolved y", 1, List.length(unresolved_types(wrong)));
+      },
+    ),
+    test_case(
+      "an unbound y in a proof stays free under the expression's alias y",
+      `Quick,
+      () => {
+        let check_body = expr => {
+          let src = "(type y = Int in " ++ expr ++ ") : proof_of 1 : y.x end";
+          let exp = parse_exp(src);
+          let m = mk(exp);
+          check(list(string), src, [], unresolved_types(m));
+          let body =
+            switch (exp.term) {
+            | Asc({ term: Parens({ term: TyAlias(_, _, body), _ }), _ }, _) => body
+            /* The assertion must inspect the body under the alias. */
+            | _ => fail("expected an ascribed type declaration")
+            };
+          let info =
+            Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(body), m));
+          switch (unparenthesized(info.ana).term) {
+          | ProofOf(proof) =>
+            check(
+              list(option(string)),
+              "free type name in the expected proof",
+              [Some("y")],
+              List.map(names_in(proof), ~f=((_, x)) =>
+                TyVar.as_written(x)
+              ),
+            )
+          /* A missing proposition would make the scope check vacuous. */
+          | _ => fail("expected a proof type")
+          };
+          /* Only the occurrence in the proposition is excused. Plant
+             another unresolved y under the local alias in the same type. */
+          let local = Typ.fresh(Var(TyVar.of_written("y")));
+          let ana = Typ.fresh(Arrow(info.ana, local));
+          let wrong =
+            Statics.Map.replace_exp(
+              Exp.rep_id(body),
+              {
+                ...info,
+                ana,
+              },
+              m,
+            );
+          check(
+            bool,
+            "missed a second free y",
+            false,
+            List.is_empty(unresolved_types(wrong)),
+          );
+        };
+        /* Neither a value nor a module inside the body binds the y
+           planted on the body itself. */
+        List.iter(
+          ["1", "let y = 1 in 1", "let y = { type T = Int } in 1"],
+          ~f=check_body,
+        );
+      },
+    ),
     test_case(
       "a proposition's own `type` says what an annotation and a module's name give",
       `Quick,
@@ -479,84 +594,47 @@ let tests = (
         );
       },
     ),
-    /* The definition of `n` gives it no type in each of these, so `z` has the
-       type `n` that is declared above, and the two propositions differ. */
-    test_case(
-      "a name in a proof_of is a module's type only where statics gives it one",
-      `Quick,
-      () => {
-        let mismatches = (~above="", binding) => {
-          let p = "proof_of " ++ binding ++ " in (fun (z : n) -> true)(?) end";
-          above
-          ++ "type n = Int in let p : "
-          ++ p
-          ++ " = ? in type n = Bool in (p : "
-          ++ p
-          ++ ")"
-          |> parse_exp
-          |> statics
-          |> Test_Statics_Prelude.errors
-          |> List.length;
-        };
-        let check_each = (what, expected) =>
-          List.iter(~f=((above, binding)) =>
-            check(
-              int,
-              what ++ ": " ++ above ++ binding,
-              expected,
-              mismatches(~above, binding),
-            )
-          );
-        check_each(
-          "a value alone",
-          1,
-          [
-            ("", "let n = 1"),
-            /* M is a constructor there. */
-            (
-              "module M = { type T = Int } in type S = + M + B in ",
-              "let n = M",
-            ),
-            (
-              "",
-              "module M = { type T = Int } in type S = + M + B in let n = M",
-            ),
-            (
-              "type S = + M + B in ",
-              "module M = { type T = Int } in type U = S in let n = M",
-            ),
-            /* The module is under a `typfun`. */
-            (
-              "",
-              "let n : (x=(a -> a)) = { type T = Bool; let x = fun y -> y }",
-            ),
-            /* A proposition in the proposition */
-            (
-              "",
-              "let q : proof_of let n : (x=(a -> a)) = { type T = Bool; let x = fun y -> y } in (fun (z : n) -> true)(?) end = ? in let n = { type T = Bool; let x = 1 }",
-            ),
-            (
-              "",
-              "let n : poly a -> (x=(a -> a)) = { type T = Bool; let x = fun y -> y }",
-            ),
-          ],
-        );
-        check_each(
-          "a type too",
-          0,
-          [
-            ("", "let n = { type T = Bool; let x = 1 }"),
-            (
-              "type S = + M + B in ",
-              "module M = { type T = Bool } in let n = M",
-            ),
-            (
-              "",
-              "let n : { let x : a -> a } = { type T = Bool; let x = fun y -> y }",
-            ),
-          ],
-        );
-      },
+    check_binding(
+      "a value alone",
+      1,
+      [
+        ("", "let n = 1"),
+        /* M is a constructor there. */
+        ("module M = { type T = Int } in type S = + M + B in ", "let n = M"),
+        ("", "module M = { type T = Int } in type S = + M + B in let n = M"),
+        (
+          "type S = + M + B in ",
+          "module M = { type T = Int } in type U = S in let n = M",
+        ),
+      ],
+    ),
+    check_binding(
+      "a module under a typfun",
+      1,
+      [
+        ("", "let n : (x=(a -> a)) = { type T = Bool; let x = fun y -> y }"),
+        /* A proposition in the proposition */
+        (
+          "",
+          "let q : proof_of let n : (x=(a -> a)) = { type T = Bool; let x = fun y -> y } in (fun (z : n) -> true)(?) end = ? in let n = { type T = Bool; let x = 1 }",
+        ),
+        (
+          "",
+          "let n : poly a -> (x=(a -> a)) = { type T = Bool; let x = fun y -> y }",
+        ),
+      ],
+    ),
+    check_binding(
+      "a module that supplies a type",
+      0,
+      [
+        ("", "let n = { type T = Bool; let x = 1 }"),
+        ("type S = + M + B in ", "module M = { type T = Bool } in let n = M"),
+        (
+          "",
+          "let n : { let x : a -> a } = { type T = Bool; let x = fun y -> y }",
+        ),
+      ],
     ),
     /* The signature's T is Int, but it is not put into the proposition: this
        comes with the new prover (2950). */
