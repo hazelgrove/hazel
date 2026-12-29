@@ -137,6 +137,7 @@ let view =
       segment: Segment.t,
     ) => {
   module DeferredLinebreaks = Measured.MkDeferredLinebreaks();
+  let has_drawers = !Id.Map.is_empty(refractor_rows);
 
   let g_convex = EmptyHoleDec.view((font_metrics, Convex));
   let g_concave = EmptyHoleDec.view((font_metrics, Concave));
@@ -301,7 +302,9 @@ let view =
                 )
               | Projector(pr) => (false, [[of_projector(pr)], ...acc])
               };
-            DeferredLinebreaks.after_piece(refractor_rows, piece);
+            if (has_drawers) {
+              DeferredLinebreaks.after_piece(refractor_rows, piece);
+            };
             next;
           },
         seg,

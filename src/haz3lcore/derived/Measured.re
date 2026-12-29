@@ -324,11 +324,9 @@ module MkDeferredLinebreaks = () => {
   /* Defer until after a whole piece, including its children. A probed
      expression can end on a hole or a projector as well as a tile. */
   let after_piece = (rows, piece) =>
-    if (!Id.Map.is_empty(rows)) {
-      Option.iter(Id.Map.find(rows, Piece.id(piece)), ~f=n =>
-        drawers := max(n, drawers^)
-      );
-    };
+    Option.iter(Id.Map.find(rows, Piece.id(piece)), ~f=n =>
+      drawers := max(n, drawers^)
+    );
 
   let of_projector =
       (p: Base.projector, shape_map: Id.Map.t(ProjectorShape.t)): Point.t => {
@@ -364,6 +362,7 @@ let of_segment_inner =
     )
     : t => {
   module DeferredLinebreaks = MkDeferredLinebreaks();
+  let has_drawers = !Id.Map.is_empty(refractor_rows);
 
   /* Only a projector can push a drawer away from the next row. Record
      the displacement here, where we know the whole line's height. */
@@ -579,7 +578,9 @@ let of_segment_inner =
     | [] => add_top_level(~top_level, acc)
     | [hd, ...tl] =>
       let acc = of_piece(acc, hd);
-      DeferredLinebreaks.after_piece(refractor_rows, hd);
+      if (has_drawers) {
+        DeferredLinebreaks.after_piece(refractor_rows, hd);
+      };
       go(~top_level, acc, tl);
     }
   and of_piece = (acc: measure_acc, p: Piece.t): measure_acc =>
