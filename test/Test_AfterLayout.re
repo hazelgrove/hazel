@@ -608,7 +608,7 @@ let sample_step = (~remount=false, ()) => {
     Js.Unsafe.eval_string(
       {|((p,c) => {
         const {main,menu,data} = p, sample=menu.parentNode, box=sample.parentNode;
-        const bar = {height:0, reads:0,
+        const bar = {height:0, clientWidth:830, reads:0,
           getBoundingClientRect(){this.reads++;return {height:this.height}}};
         const code = {isConnected:true, shift:0, reads:0,
           getBoundingClientRect(){this.reads++;return {top:200+bar.height+this.shift-main.scrollTop}}};
@@ -733,6 +733,12 @@ let sample_step = (~remount=false, ()) => {
       "bar measured once",
       bar_reads + 1,
       Js.Unsafe.get(prop("bar"), "reads"),
+    );
+    check(
+      int,
+      "breadcrumb budget follows the bar",
+      830,
+      JsUtil.focus_bar_width(),
     );
     check(
       int,
@@ -1032,9 +1038,7 @@ module Display = {
 };
 
 /* After every change the mounted displays match a fresh layout, clear
-   the code and each other, and read exactly the newly sized boxes.
-   The breadcrumb width is outside this law. SampleFocusBar.view
-   reads it during render to choose the calls to show. */
+   the code and each other, and read exactly the newly sized boxes. */
 let display_law =
   QuickAndSlow.law(
     ~quick=12,
