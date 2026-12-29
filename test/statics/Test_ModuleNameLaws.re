@@ -787,6 +787,46 @@ let dispute_result = d => {
       2,
     )
   };
+
+  /* In the disputed sum, A still binds the payload it was given
+     locally, even after the outer expectation has been elaborated. */
+  let (alias, t) = d.shadow ? ("type U=T;", "U") : ("", "T");
+  let (t, x, arm) =
+    d.other_first
+      ? (
+        "[" ++ t ++ "]",
+        "[A(" ++ witness(d) ++ ")]",
+        "[A(s)] => s | _ => " ++ witness(d),
+      )
+      : (t, "A(" ++ witness(d) ++ ")", "A(s) => s");
+  let bad = fmt("{type T= + A(%s);%slet x=%s}", ground(d), alias, x);
+  let rhs =
+    switch (d.alias) {
+    | Direct => bad
+    | Block
+    | Lift => "(fun () -> bad)()"
+    | Pair
+    | Match
+    | Parens => "bad"
+    };
+  let source =
+    fmt(
+      "type S={type T= + A(%s);%slet x:%s} in let bad=%s in let o:{module M:S;let z:%s}={module M=%s;let z=case M.x | %s end} in o.z",
+      opposite(d),
+      alias,
+      t,
+      bad,
+      ground(d),
+      rhs,
+      arm,
+    );
+  let c = check(source);
+  if (List.length(c.errors) != 1) {
+    fail(source, String.concat(~sep="\n", c.errors));
+  };
+  if (!List.is_empty(Test_Statics_Properties.differing_subs(c.infos, c.exp))) {
+    fail(source, "rechecking changed the payload type");
+  };
 };
 
 /* A local value, unlike a visible type, has no definition the checker
@@ -1369,6 +1409,50 @@ let folded = d => {
   let use = fmt("(([]:%s):[%s])", at, at);
   let good = program(family(call), use);
   expect(good, "folded occurrence at kind Type", "[]", value(clean(good)));
+  /* Instantiating a constructor, with or without the arguments written,
+     must use the closed family, including through an alias. */
+  let variant = fmt("type F(%s)=+Nil+Cons(a,%s(%s))", params, f, params);
+  let make = explicit => {
+    let (pre, family) =
+      d.shadow
+        ? (fmt("type G(%s)=%s(%s) in ", params, f, params), "G") : ("", f);
+    let args = explicit ? fmt("@<%s>", actuals) : "";
+    let source =
+      program(
+        variant,
+        pre
+        ++ fmt(
+             "let x:%s(%s)=Cons%s(%s,Nil%s) in x",
+             family,
+             actuals,
+             args,
+             witness(d),
+             d.other_first ? args : "",
+           ),
+      );
+    let c = clean(source);
+    switch (Test_Statics_Prelude.unresolved_types(c.infos)) {
+    | [] => ()
+    | unbound => fail(source, String.concat(~sep="\n", unbound))
+    };
+    expect(
+      source,
+      "closed constructor",
+      fmt("Cons(%s, Nil)", witness(d)),
+      value(c),
+    );
+  };
+  make(true);
+  make(false);
+  /* Going out of an alias's scope must not unfold a signature
+     forever trying to spell its recursive projection. */
+  let recursive = "type F=(" ++ f ++ ",Int)";
+  let alias = fmt("type A = R in fun (x:%sF) -> x", from_type(d, "A"));
+  ignore(
+    clean(
+      program(recursive, d.shadow ? "let f=(" ++ alias ++ ") in 1" : alias),
+    ),
+  );
   marked(
     program(family(""), "1"),
     "expected a kind error for an unapplied type function",

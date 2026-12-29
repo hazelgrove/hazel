@@ -1509,6 +1509,7 @@ let read_items = {
     switch (owner) {
     | `Alone =>
       ObjectTable.find_or_add(cache, closed, () => read(owner, closed))
+    | `Supplied(_)
     | `Signature(_)
     | `Module(_) => read(owner, closed)
     };
@@ -1517,6 +1518,11 @@ let read_items = {
     Sig.read_in_order(
       ClosedSig.items(closed),
       ~f=(lookup, item) => {
+        let lookup =
+          switch (owner) {
+          | `Supplied(members) => Sig.lookup(members)
+          | _ => lookup
+          };
         let read = ({ root, _ }: Grammar.member_ref, source: t) =>
           switch (owner, root) {
           | (`Module(self), ValueRoot(name)) =>
@@ -1525,7 +1531,7 @@ let read_items = {
           | (`Signature(self), TypeRoot(name)) =>
             ProdProjection(self, Label.temp(Label(name))) |> temp
           | (`Signature(_), ValueRoot(_))
-          | (`Alone, _) =>
+          | (`Alone | `Supplied(_), _) =>
             switch (lookup(root)) {
             | Abstract(_) => source
             /* An inferred signature can return an owner after the
@@ -1573,6 +1579,7 @@ let read_items = {
               switch (owner) {
               | `Module(_) => false
               | `Alone
+              | `Supplied(_)
               | `Signature(_) => true
               },
             ~after,
@@ -1591,6 +1598,9 @@ let resolved_items = (~self: option(t)=?, s) =>
     ~owner=Option.value_map(self, ~default=`Alone, ~f=x => `Module(x)),
     s,
   );
+
+let supplied_members = (~by, s) =>
+  Sig.members(read_items(~owner=`Supplied(by), s));
 
 let sig_members = (~self: option(t)=?, s): list(Sig.member) =>
   Sig.members(resolved_items(~self?, s));
@@ -9952,7 +9962,11 @@ let find_family = (ctx, ty, ~f) => {
   let found = ref(None);
   let forms =
     for_family(fn => {
-      if (Option.is_none(found^)) {
+      /* Looking up a recursive entry passes through an open family
+         over the entry's temporary self and parameters. Only a family
+         closed back in the calling scope can declare the constructor. */
+      if (Option.is_none(found^)
+          && List.for_all(free_vars(fn), ~f=is_bound(ctx))) {
         found := f(fn);
       };
       fn;
