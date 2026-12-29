@@ -10,6 +10,7 @@ let next_input:
   option(
     (
       Zipper.t,
+      option(Util.Id.t),
       [
         | `Plain(string)
         /* Text through the delimiter, then the preview's trailing space. */
