@@ -576,11 +576,6 @@ let breadcrumbs = () => {
     Js.Unsafe.eval_string(
       {|({clientWidth:900,getBoundingClientRect(){return {height:32}}})|},
     );
-  let redraw = () =>
-    switch (Web.Page.View.follow_rows(page)) {
-    | Some(Globals(Redraw)) => true
-    | _ => false
-    };
   let calls = List.concat(List.init(4, ~f=_ => Test_Undo.call_stack));
   FakePage.with_props(
     FakePage.document(),
@@ -591,10 +586,18 @@ let breadcrumbs = () => {
       show(calls);
       Js.Unsafe.set(bar, "clientWidth", 540);
       FakePage.layout(~resized=[bar], ());
-      check(bool, "fit the stack to the new width", true, redraw());
+      switch (Web.Page.View.follow_rows(page)) {
+      | Some(Globals(Redraw)) => ()
+      | _ => fail("a changed width must redraw the call path")
+      };
       show(calls);
       FakePage.layout(~resized=[bar], ());
-      check(bool, "one redraw suffices", false, redraw());
+      check(
+        bool,
+        "a fitted stack requests no further action",
+        true,
+        Option.is_none(Web.Page.View.follow_rows(page)),
+      );
       show([]);
     },
   );
