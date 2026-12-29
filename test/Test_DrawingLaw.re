@@ -251,6 +251,8 @@ let same_ancestors = (~info_map, measured, whole) =>
     info_map,
     ~f=(~key as id, ~data as info) => {
       let parents = Language.Info.ancestors_of(info);
+      let past_parent = id =>
+        !Option.exists(List.hd(parents), ~f=Id.equal(id));
       let shown =
         List.find([id, ...parents], ~f=id =>
           Option.is_some(Measured.find_opt_by_id(id, whole))
@@ -260,6 +262,11 @@ let same_ancestors = (~info_map, measured, whole) =>
         Language.Info.parent_id_of(info),
         List.hd(parents),
       )
+      && Option.equal(
+           Id.equal,
+           Language.Info.find_ancestor(~within=2, ~f=past_parent, info),
+           List.find(List.take(parents, 2), ~f=past_parent),
+         )
       && Option.equal(
            Id.equal,
            ErrorSites.located(~info_map, ~measured, id),

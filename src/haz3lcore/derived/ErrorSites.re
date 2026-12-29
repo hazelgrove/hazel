@@ -31,9 +31,8 @@ let located =
     switch (body) {
     | Some(_) as site => site
     | None =>
-      Option.bind(
-        Statics.Map.lookup(id, info_map),
-        ~f=Info.find_ancestor(~f=is_measured),
+      Option.bind(Statics.Map.lookup(id, info_map), ~f=info =>
+        Info.find_ancestor(~f=is_measured, info)
       )
     };
   };
@@ -116,7 +115,7 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
         }),
       )
         when is_projection_label(id, label) =>
-      Some(parent)
+      true
     | Some(
         InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoDrv(_) | InfoTPat(_) |
         InfoMod(_) |
@@ -125,22 +124,14 @@ let enclosing_projection = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
         InfoLabel(_) |
         Secondary(_),
       )
-    | None => None
+    | None => false
     };
-  switch (Statics.Map.ancestors_of(id, info_map)) {
-  | [parent, ...rest] =>
-    switch (projection_at(parent)) {
-    | Some(_) as found => found
-    | None =>
-      /* A MultiHole label shares its ids with its child terms, so their
-         ancestors begin with the MultiHole id before the enclosing Dot. */
-      switch (rest) {
-      | [grandparent, ..._] => projection_at(grandparent)
-      | [] => None
-      }
-    }
-  | [] => None
-  };
+  /* A MultiHole label can put its id before the enclosing dot.
+     Neither case needs the rest of the path to the root. */
+  Option.bind(
+    Statics.Map.lookup(id, info_map),
+    ~f=Info.find_ancestor(~within=2, ~f=projection_at),
+  );
 };
 
 /* The terms whose syntax draws the marks on `ids`, each once. */

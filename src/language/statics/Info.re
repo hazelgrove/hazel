@@ -543,10 +543,18 @@ let ancestors_of = (info: t): ancestors =>
 
 /* A warning at each let in a chain must not walk up the whole
    chain at each step to find its immediate written parent. */
-let find_ancestor = (~f, info) =>
-  List.find(all_ancestors_of(info), ~f=id => written(id) && f(id));
+let find_ancestor = (~within=Int.max_value, ~f, info) => {
+  let rec go = (n, ids) =>
+    switch (ids) {
+    | [] => None
+    | [_, ..._] when n <= 0 => None
+    | [id, ...rest] when !written(id) => go(n, rest)
+    | [id, ...rest] => f(id) ? Some(id) : go(n - 1, rest)
+    };
+  go(within, all_ancestors_of(info));
+};
 
-let parent_id_of = find_ancestor(~f=_ => true);
+let parent_id_of = info => find_ancestor(~f=_ => true, info);
 
 let id_of: t => Id.t =
   fun
