@@ -1,251 +1,230 @@
 # Pattern Matching, Coverage, and Pattern Statics: Test Reading and Survey
 
-Status: initial reading, function inventory, real faults probed, and input counts complete; planted-mistake experiment and hole-closing commits follow.
+Base commit: `origin/dev` at `862454e091`. Branch: `finish/tests-patterns`.
+Every claim below marks whether it was **tried** (run with `haz3ltest`, `./hazel`, or `bench/perf-compare.sh`) or **read** (from source code).
 
 ## Page for the Maintainer
 
-Worst first. Every program below was tried on `origin/dev` (`862454e091`) via `./hazel analyze` and `./hazel run` (or `haz3ltest`).
+Worst first. Every fault below was tried on `862454e091`.
 
 ### Real Faults Found on `dev`
 
-1. **`Cons` pattern short-circuits on an indeterminate head before seeing a mismatching tail (`PatternMatch.re:39-43`).**
-   - Program:
+1. **`Cons` pattern short-circuits on an indeterminate head before seeing a mismatching tail (`src/language/dynamics/transition/PatternMatch.re:39-43`) — repaired in `7e3084fdf8`, tests in `1843b5acce`.**
+   - Programs:
      ```hazel
      case [?, 2] | 1 :: [] => "a" | _ => "b" end
-     ```
-     and
-     ```hazel
      case [?, 2] | 1 :: 3 :: [] => "a" | _ => "b" end
      ```
-   - On `dev`: both evaluate to stuck `case` expressions (`IndetMatch`), even though `[1]` and `[1, 3]` on `[?, 2]` both evaluate to `"b"` (`DoesNotMatch`), and `(1, 3)` on `(?, 2)` evaluates to `"b"`.
-   - Cause: `PatternMatch.match_pattern` uses monadic `let*` for `Cons(x, xs)` instead of `combine_result(recur(x, x'), recur(xs, xs'))`. `ListLit` and `Tuple` use `combine_result` (where `IndetMatch ∧ DoesNotMatch = DoesNotMatch`); `Cons` does not.
-   - Design rule questioned: `[p1, ..., pn]` and `p1 :: ... :: pn :: []` must have the same matching semantics, and conjunction of pattern matching over sub-patterns must be symmetric in `IndetMatch` vs `DoesNotMatch` (Kleene 3-valued logic).
+   - On `dev` (`862454e091`): both evaluate to stuck `case` expressions (`IndetMatch`), whereas `[1]` and `[1, 3]` on `[?, 2]` evaluate to `"b"` (`DoesNotMatch`), and `(1, 3)` on `(?, 2)` evaluates to `"b"`.
+   - Cause: `PatternMatch.match_pattern` used monadic `let*` for `Cons(x, xs)` instead of `combine_result(recur(x, x'), recur(xs, xs'))`.
+   - Design rule questioned: `[p1, ..., pn]` and `p1 :: ... :: pn :: []` must have identical matching semantics, and conjunction across sub-patterns must be symmetric in `IndetMatch` vs `DoesNotMatch` (Kleene 3-valued logic).
+   - Proof of failure before repair: `Test_PatternMatch` (`mismatch_beats_indet` test 8 and `list_lit_matches_like_cons` test 13) both fail at `QCHECK_SEED=42` on `862454e091` (e.g., `Cons: (-0., 1)` against `(true, 2)` and `[(B)(true), A]` vs `(B)(true) :: A :: []` against `[-0., 2, 1]`).
 
-2. **`ListLit` pattern against an indeterminate `Cons` short-circuits on tail length before checking known prefix elements (`PatternMatch.re:35-38`, `Unboxing.re:132-135`).**
-   - Program:
+2. **`ListLit` pattern against an indeterminate `Cons` short-circuits on tail length before comparing known prefix elements (`PatternMatch.re:35-38`, `Unboxing.re:132-135`) — repaired in `7e3084fdf8`, tests in `1843b5acce`.**
+   - Programs:
      ```hazel
      case (1 :: ?) | [2] => "a" | _ => "b" end
-     ```
-     and
-     ```hazel
      case (1 :: 2 :: ?) | [1, 3] => "a" | _ => "b" end
      ```
-   - On `dev`: both evaluate to stuck `case` expressions (`IndetMatch`), whereas `2 :: []` on `1 :: ?` and `1 :: 3 :: []` on `1 :: 2 :: ?` both evaluate to `"b"` (`DoesNotMatch`).
-   - Cause: `PatternMatch` calls `Unboxing.unbox(ListLitn(n), d)` first; `unbox(ListLitn(n), Cons(x, xs, _))` recurses to the `?` tail via `let*` and returns `IndetMatch` before any prefix element is compared against the pattern.
-   - Design rule questioned: same `[p1, ..., pn] ≡ p1 :: ... :: pn :: []` equivalence and definite-mismatch-wins semantics.
+   - On `dev` (`862454e091`): both evaluate to stuck `case` expressions (`IndetMatch`), whereas `2 :: []` on `1 :: ?` and `1 :: 3 :: []` on `1 :: 2 :: ?` both evaluate to `"b"` (`DoesNotMatch`).
+   - Cause: `PatternMatch` delegated `ListLit(xs)` directly to `Unboxing.unbox(ListLitn(n), d)`, which recurses to the `?` tail via `let*` and returns `IndetMatch` before comparing any prefix element.
+   - Repair (`7e3084fdf8`): `match_list_lit` peels `Cons(x', xs', _)` element-by-element via `combine_result`, returning `DoesNotMatch` on `([], Cons(_))` and keeping the `Unboxing.unbox(ListLitn _)` path for `ListLit` and other scrutinees.
 
-3. **Sum types with a hole (`BadEntry`) are treated as closed `Finite` sums in coverage, falsely marking reachable arms `Redundant` (`Coverage.re:162-174`).**
+3. **Sum types with a hole (`BadEntry`) are treated as closed `Finite` sums in coverage, collapsing `+ ?` to `Void` and falsely marking reachable arms `Redundant` (`src/language/statics/Coverage.re:162-174`) — repaired in `6304cd15e8`, tests in `cd13c929d6`.**
    - Programs:
      ```hazel
      type T = + ? in fun (x : T) -> case x | y => 1 end
-     ```
-     and
-     ```hazel
      type T = + A + ? in fun (x : T) -> case x | A => 1 | _ => 2 end
+     type T = + ? in fun (x : (T, Bool)) -> case x | (_, true) => 1 end
      ```
-   - On `dev`: `y` in the first program and `_` in the second are marked `Redundant`. Filling `?` with `B` makes both reachable, violating hole-filling soundness.
-   - Cause: `Ctr.all_ctrs_of_typ` filters out `BadEntry(_)` and wraps the remaining variants in `Finite(...)`. `+ ?` becomes `Finite(empty)` (indistinguishable from `Void`, so every arm is marked `Redundant`), and `+ A + ?` becomes `Finite({A})` (so `A` sets `seen_all_ctrs = true` and marks `_` `Redundant`).
-   - Design rule questioned: gradual/Peanut coverage — an incomplete sum type with a hole (`+ ?`, `+ A + ?`) is open and can be filled with further constructors, so no finite set of constructors can make a subsequent wildcard or variable arm necessarily redundant.
+   - On `dev` (`862454e091`): `y` in the first program and `_` in the second are marked `Redundant`; the third is falsely marked exhaustive (missing `(_, false)` unreported). Filling `?` with `B` makes all three verdicts wrong.
+   - Cause: `Ctr.all_ctrs_of_typ` stripped `BadEntry(_)` and wrapped the remaining variants in `Finite(...)`, turning `+ ?` into `Finite(empty)` (same as `Void`) and `+ A + ?` into closed `Finite({A})`.
+   - Design rule questioned: gradual (Peanut) coverage — a sum type containing a hole is open and can be filled with more constructors, so no finite set of constructors makes a later wildcard/variable arm necessarily redundant, while missing known variants are still reported.
+   - Proof of failure before repair: `open_sum_never_makes_wildcard_redundant` (`Pattern Coverage Laws` test 16 at `QCHECK_SEED=42`) and 3 of 5 new unit tests in `Pattern Coverage Checker` fail on `862454e091`.
 
-4. **Asymmetric list-element type refinement between `Cons` and `ListLit` patterns (`Statics.re:4490-4555`).**
+4. **Asymmetric list-element type refinement between `Cons` and `ListLit` patterns (`src/language/statics/Statics.re:4490-4555`) — not repaired (design question).**
    - Programs:
      ```hazel
      fun (x :: [1]) -> x && true
      let f = fun (x :: [1]) -> x in f([true, 1])
      ```
-   - On `dev`: `x` gets type `?` (no type error on `x && true`; `f` synthesizes `[?] -> ?` and `f([true, 1])` evaluates to `true`), whereas `fun ([x, 1]) -> x && true` refines `x` to `Int` and reports `Expecting type Bool but got inconsistent type Int`.
-   - Cause: `Cons(hd, tl)` refines the element type from `hd` into `tl`, never from `tl` into `hd`, and sets `~rule_ty=List(hd.ty)` ignoring `tl.ty`.
-   - Verdict: design question / asymmetry worth recording (a 2-pass refinement for `Cons` would match `ListLit`, with a small cost if nested deeply without care).
+   - On `dev` (`862454e091`, tried): `x` gets type `?` (no error on `x && true`; `f` synthesizes `[?] -> ?` and `f([true, 1])` evaluates to `true`), whereas `fun ([x, 1]) -> x && true` refines `x` to `Int` and reports `Expecting type Bool but got inconsistent type Int`.
+   - Cause: `Cons(hd, tl)` refines from `hd` into `tl`, never from `tl` into `hd`, and sets `~rule_ty=List(hd.ty)`. Fixing it cleanly requires two-pass refinement over right-nested `Cons` chains without quadratic re-traversal.
 
-5. **Latent `failwith` trap for unreduced `ProdProjection`/`ProdExtension` in `Coverage.re` (`Coverage.re:204-216` vs `:380, :489, :536`).**
-   - Read in code, probed with 8 recursive/parametric projection & extension programs on `dev` (none crashed because `Kinding` erases variable-headed projections/extensions and `Typ.unfold_recursive` maps cycles to `Unknown`). However, `Ctr.all_ctrs_of_typ` classifies `ProdProjection(_)` and `ProdExtension(_)` as `Infinite`, while `UnseenPatternList.value_of_ctr`, `cons_from_type`, and `cons_type_default` call `failwith("... called with a non-normalized type")` on them. Any future type-level relaxation allowing a blocked `ProdProjection`/`ProdExtension` to survive `Typ.normalize` and `Typ.unfold_recursive` will crash `Coverage.check`.
+5. **Latent `failwith` trap (`ProdProjection`/`ProdExtension` in `UnseenPatternList`) and latent constructor-ordering dependency (`extend_empty_unseen_pat` in `CheckMatrix.check_matrix`) — hardened in `6304cd15e8`.**
+   - Read in code (`Coverage.re:204-216` vs `:435, :555, :605` and `:1118-1126`). `all_ctrs_of_typ` accepted `ProdProjection`/`ProdExtension` as `Infinite` while `UnseenPatternList` threw `failwith` on them; `check_matrix` unconditionally overwrote `unseen_pattern` on 0-arg submatrices, relying on `Ctr.mk`'s `num_args ~ ctr` key order. Both are now hardened in `6304cd15e8`.
 
-6. **Latent ordering invariant in `CheckMatrix.check_matrix` (`Coverage.re:1118-1126`).**
-   - Read in code: when `col_tys_of(ctr)` is `[]`, `check_matrix` unconditionally overwrites `unseen_pattern` with `extend_empty_unseen_pat(...)` without checking `is_exhaustive`. Today this avoids corrupting a witness only because `Ctr.mk` keys constructors as `string_of_int(num_args) ++ "~" ++ ctr`, so all 0-arg constructors sort before all `>= 1`-arg constructors.
+6. **Maranget column-by-column incompleteness on inhabited `Void`-containing sums (`+ A + B(Void)`).**
+   - Tried while narrowing `Test_CoverageLaws`: on `( (?=(a=Bool)), l1=(+ A + B(Void)), l2=Nat )` with arms `((a=true), A, 1)` and `((a=true), ?, 0)`, `Coverage.check` reports witness `((a=true), _, 1)` whose only inhabited instance `((a=true), A, 1)` is already covered by arm 0; on `(Bool, + A + B(Void))` with `(false, A)` and `(true, A)`, a trailing `_` is not marked redundant because `B(Void)` is treated as inhabited until column 1 is entered. Documented in `Test_CoverageLaws.re`; not repaired (inherent to standard column-by-column Maranget without global type inhabitation).
 
-### Major Testing Holes Identified (Before Planting)
+### Holes Found and Closed (20 Planted Mistakes, 3 Seeds)
 
-1. **No property test checks pattern bindings ("a match binds what it should").**
-   - `Test_PatternMatch.re` has 4 unit tests (all labeled tuples). `Test_Evaluator_Match.re` has 12 unit tests. `Test_CoverageLaws.re` uses only `_` wildcards in whole-program arms (zero `Var` bindings).
-2. **No property test evaluates inexhaustive matches or missing-case witnesses.**
-   - `an_accepted_match_takes_an_arm` skips all 29/60 (48.3%) inexhaustive cases without running the evaluator. Neither witnesses nor redundant arms on inexhaustive matches are checked against Hazel's evaluator.
-3. **Whole-program coverage laws (`Test_CoverageLaws.re`) never draw:**
-   - Variables (`Var`), holes (`?`), foreign constructors, `SInt`/`Nat`/`Float`/`String`, `Void`, general finite sums, `ListLit` (`[a, b]`), `Parens`/`Projector`/`Asc`, labeled or reordered tuple patterns, empty `case` (0 arms), or `let`/`fun` refutable patterns.
-4. **No property test checks `PatternMatch` on indeterminate scrutinees or `[p1, ..., pn] ≡ p1 :: ... :: pn :: []`.**
-   - That is why both real `PatternMatch` faults (#1 and #2 above) went unnoticed.
-5. **No property test checks `Fun` or `Let` coverage checking or `PatternMatch` in `Fun`/`Let` calls.**
-   - Only 2 unit tests (`rank_let_inexhaustive`, `rank_fun_inexhaustive` in `Test_Coverage.re`) check `let`/`fun` exhaustiveness, and neither tests a refutable tuple pattern (`Constraint.is_irrefutable`).
-6. **`Test_CoverageLaws.re` exceptions (`has_void(ty)`)**:
-   - Verdict: **too wide** on `example_can_miss_all_arms` (29/3000) and `redundant_arms_are_surely_covered` (361/3000 = 12.0%). `has_void` excuses any type containing `Void` anywhere (including inhabited types like `List(Void)` or `+ A + B(Void)`). Even for uninhabited products like `(Bool, Void)`, the exception hides the known column-by-column Maranget gap where `(Bool, Void)` with arm `(true, _)` reports missing `(false, _)` and fails to mark `(true, _)` redundant.
+- **Before (`862454e091`, tried):** Out of 20 planted mistakes across `PatternMatch`, `Unboxing`, `Coverage`, `Statics`, and `StaticsBase`:
+  - **2 of 20 (`PM1`, `PM4`) survived ALL 10,486 tests of the entire quick suite at all 3 seeds (42, 101, 202).**
+  - **4 more (`PM2`, `PM7`, `PAT2`, `PAT4` — 6 of 20 total) survived ALL 13 pattern/coverage/match/statics/label/type-safety suites at all 3 seeds** (and `PM3` hung `LabelSoundness` rather than failing a pattern test; `COV1` was caught only by `Statics.Tuples`).
+- **After (`finish/tests-patterns`, tried):** **20 of 20 killed at all 3 seeds (42, 101, 202)** in the area quick suites (0 survivors). 16 of 20 are killed at all 3 seeds by `PatternMatch` + `Pattern Coverage Laws` alone (17 of 20 at seed 42), and the remaining 3–4 (`COV2`, `COV3`, `COV7`, `PAT6`) are killed deterministically by `Pattern Coverage Checker` and `Statics.Binders`.
+
+### Exception Verdicts
+
+| Exception | File:Line (Before) | Excused (Seed 42) | Verdict | Action Taken |
+|---|---|---:|---|---|
+| `an_accepted_match_takes_an_arm`: `\| Some(_) => true` | `Test_CoverageLaws.re:920` | 29 / 60 (48.3%) | **Not justified** | **Removed** (`ad70e2e69a`): all 60/60 cases are now evaluated (42 accepted + 18 inexhaustive, checking witness miss & redundant arms). |
+| `example_can_miss_all_arms`: `has_void(ty) \|\| ...` | `Test_CoverageLaws.re:457` | 29 / 3000 | **Too wide** | **Narrowed** (`ad70e2e69a`): `has_shape_of(ty, example)` now ALWAYS runs; only the witness-miss check is skipped on `has_void(ty)` due to finding #6 above. |
+| `redundant_arms_are_surely_covered`: `has_void(ty) \|\| ...` | `Test_CoverageLaws.re:477` | 361 / 3000 (12.0%) | **Not justified** (symptom of `instances` returning foreign values at uninhabited types) | **Removed completely**: `instances` now returns `[]` for uninhabited types (`!is_inhabited(t)`), so `redundant_arms_are_surely_covered` has **no exception at all**. |
+| `surely_covered_arms_are_redundant`: `ty != void && (List.is_empty(vs) \|\| ...)` | `Test_CoverageLaws.re:491` | 361 / 3000 (12.0%) | **Justified** (Maranget does not check inhabitation across columns or inside `B(Void)`) | Kept as `has_void(ty)` for finding #6 (`+ A + B(Void)`). |
+| `Test_Statics_Binders.re:121, 133`: `QCheck.assume(binds_its_names(recursive))` | `Test_Statics_Binders.re:121` | Read only | **Justified** (law's precondition for recursive `let`) | Left alone. |
+| `Test_LabelSoundness.re:38-75` (9 gradual-label exceptions) | `Test_LabelSoundness.re:38` | Read only | Out of pure pattern-matching scope | Left alone. |
 
 ---
 
 ## 1. The Approach
 
 ### What the Area Promises
-- **Coverage (`Coverage.re` + `Statics.re`):** Given the patterns of a `case`, `fun`, or `let` and the normalized scrutinee/parameter type, a match is marked inexhaustive iff some value of that type can miss every arm (with a witness pattern of the right shape and labels that misses every arm), and an arm is marked `Redundant` iff every value matching that arm is already surely matched by earlier hole-free arms; spelling a type differently (aliases, parameters, recursive entries, extensions) does not change the verdict.
-- **Pattern matching (`PatternMatch.re` + `Unboxing.re` + `Transition.re`):** Matching a value against a pattern returns `Matches(env)` binding each pattern variable to its corresponding sub-value (with casts applied), `DoesNotMatch` when no hole-filling can make it match, and `IndetMatch` when matching depends on holes or unknown labels/types; matching is consistent with coverage and with `ListLit`/`Cons`, `Parens`/`Projector`, and labeled-tuple rules.
-- **Pattern statics (`Statics.re:upat_to_info_map`, `StaticsBase.re`, `ConstructorStaticsHelpers.re`, `LabeledTupleStaticsHelpers.re`, `Pat.re`):** Assigns types and bindings (`ctx`, `co_ctx`) to pattern variables, inserts runtime casts where needed (`ascribe_pat`, `cast_param`), checks constructor arities/labels/duplicate variables, and computes a `Coverage.Constraint.t` that accurately reflects when a pattern or sub-pattern is ill-fitting or may miss (wrapping it in `Hole`).
+- **Coverage (`Coverage.re` + `Statics.re`):** Given the patterns of a `case`, `fun`, or `let` and the normalized scrutinee/parameter type, a match is marked inexhaustive iff some value of that type can miss every arm (with a witness pattern of the right shape and labels), an arm is marked `Redundant` iff every value matching it is already surely matched by earlier hole-free arms, open sums (`+ ?`) stay open, and spelling a type differently does not change the verdict.
+- **Pattern matching (`PatternMatch.re` + `Unboxing.re` + `Transition.re`):** Matching a value against a pattern returns `Matches(env)` binding each variable to its sub-value (with casts applied), `DoesNotMatch` when no hole filling can make it match, and `IndetMatch` when matching depends on holes or unknown labels/types; `[p1, ..., pn]` and `p1 :: ... :: pn :: []` agree everywhere.
+- **Pattern statics (`Statics.re:upat_to_info_map`, `StaticsBase.re`, `ConstructorStaticsHelpers.re`, `LabeledTupleStaticsHelpers.re`, `Pat.re`):** Computes pattern types, variable bindings (`ctx`, `co_ctx`), runtime casts (`ascribe_pat`, `cast_param`), and `Coverage.Constraint.t` (wrapping ill-fitting or potentially missing sub-patterns in `Hole`).
 
-### Properties That Would Justify Trust vs. What Exists
+### Properties Needed vs. Before vs. After
 
-| Property Needed | Status Today | Independent Judge? |
-|---|---|---|
-| Exhaustive match always takes an arm on evaluated values | `Test_CoverageLaws.an_accepted_match_takes_an_arm` (31/60 slow, 3 quick; clean `Bool`/`Int`/`Chain`/`List`/`Tuple` only, no `Var`, no `Float`/`String`/`SInt`/`Nat`, no labeled pat, no `ListLit`, no holes) | Yes (Hazel evaluator) |
-| Missing-case witness fails to match all arms when evaluated | **Missing** (only checked against local OCaml `Test_CoverageLaws.matches`, never evaluated in Hazel) | Local model only |
-| Redundant arm is never taken when evaluated (including on inexhaustive matches & with holes) | Partial: only exhaustive clean cases in `Test_CoverageLaws`; labeled-tuple subset in `Test_LabelSoundness.coverage` | Yes (Hazel evaluator) |
-| Non-redundant arm has an evaluated value that reaches it | Partial: only exhaustive clean cases in `Test_CoverageLaws` | Yes (Hazel evaluator) |
-| A match binds every variable to the exact sub-value it should (in `case`, `let`, `fun`) | **Missing** (only 4 unit tests in `Test_PatternMatch` and 12 in `Test_Evaluator_Match`) | None |
-| `[p1, ..., pn]` and `p1 :: ... :: pn :: []` agree in `PatternMatch` (including with holes) | **Missing** (would have caught faults #1 and #2) | Self-consistency / model |
-| `PatternMatch` monotonicity under hole filling (if `Matches` or `DoesNotMatch` with holes, every fill gives the same) | **Missing** (except `Test_LabelSoundness.filling` for label holes only) | Evaluator |
-| Coverage agrees across `case`, `let`, and `fun` (including refutable tuples and `is_irrefutable`) | **Missing** (only 2 unit tests) | None |
-| Pattern statics: ill-typed / duplicate-var / missing-arg / unknown-label patterns produce `Hole` constraints and never make later arms redundant | **Missing** (unit tests only in `Test_Coverage.re`) | None |
-| Coverage invariance under type spelling | `Test_CoverageLaws.coverage_depends_on_what_the_type_is` (300 slow, 9 quick; clean arms only) | Differential (plain vs written) + local model |
-| Direct `Coverage.check` laws (exhaustiveness, witness, labels, redundancy, repeated arms, fresh literals) | 7 laws in `Test_CoverageLaws.re` (3000/500 slow, 60/50 quick) | Local OCaml matcher (`Test_CoverageLaws.matches`) — independent of `Coverage.re`, though shares `Constraint.t` |
-
----
-
-## 2. The Inputs (Measured at `QCHECK_SEED=42`)
-
-Measured by running the full `Pattern Coverage Laws` suite at `QCHECK_SEED=42` with `QuickAndSlow.aim` counters on every branch (tried and observed; instrumentation patch reverted cleanly afterwards).
-
-| Law (`Test_CoverageLaws.re`) | Quick / Full | Really Compared | Passed Early / Vacuous | Excused | Share Really Compared |
-|---|---:|---:|---:|---:|---:|
-| `coverage_depends_on_what_the_type_is` | 9 / 300 | 300 | 0 | 0 | 100.0% |
-| `an_accepted_match_takes_an_arm` | 3 / 60 | 31 accepted (22 w/ red.) | 29 inexhaustive (not evaluated) | 0 | 51.7% |
-| `literal_arms_leave_a_fresh_literal` | 50 / 500 | 500 | 0 | 0 | 100.0% |
-| `every_value_has_a_possible_arm` | 60 / 3000 | 2408 exhaustive | 592 inexhaustive | 0 | 80.3% |
-| `example_can_miss_all_arms` | 60 / 3000 | 563 | 2408 exhaustive | 29 `has_void` | 18.8% |
-| `example_has_the_right_shape_and_labels` | 60 / 3000 | 592 | 2408 exhaustive | 0 | 19.7% |
-| `redundant_arms_are_surely_covered` | 60 / 3000 | 1338 (has red. arm) | 1301 (no red. arm) | 361 `has_void` | 44.6% |
-| `surely_covered_arms_are_redundant` | 60 / 3000 | 1338 (has cov. arm) | 1301 (no cov. arm) | 32 `ty==void` + 329 void-part | 44.6% |
-| `repeated_hole_free_arms_are_redundant` | 60 / 3000 | 741 (has dup. arm) | 2259 (no dup. arm) | 0 | 24.7% |
-
-### What Existing Generators Never or Hardly Draw
-1. **In `Test_CoverageLaws.re` whole-program generators (`gen_programs`, `source`):**
-   - Never drawn: `Var` patterns (bindings), `Hole` (`?`), `ListLit` (`[a, b]`), `SInt`, `Nat`, `Float` (incl. `-0.0`), `String`, `Void`, general `Sum` types (only 2-variant `Chain`), `Unknown` (`?`) scrutinee, `Sum` with `BadEntry`, `Parens`, `Projector`, `Asc`, labeled tuple patterns (`(b=p, a=q)`, `(_=p)`, `(?=p)`), 0-arm `case`, 1-element tuples `(a=p)`, `let` and `fun` patterns, and ill-typed/foreign arms.
-   - In quick mode (`arb_programs(true)`): `an_accepted_match_takes_an_arm` NEVER draws `List` or `Tuple` types at all (`small = true` draws only `Bool`, `Int`, `Chain`).
-2. **In `Test_CoverageLaws.re` direct generator (`gen_type`, `gen_arm`):**
-   - Never drawn: `Unknown` scrutinee type, `Prod([])` (unit), 1-element `Prod([(Named("a"), _)])`, `Sum` with `BadEntry`, non-sum recursive types (e.g. `type R = (Bool, [R])` or `type R = [R]`), empty arm list `[]` (`int_range(1, 6)`), `Arrow`/`Poly`/`Label` types, or `Hole(Some(p))` with non-`true_` payload.
-   - 80.3% of generated matches are exhaustive, leaving only 18.8% of `example_can_miss_all_arms` cases actually testing a witness.
-3. **In `Test_PatternMatch.re` / `Test_Evaluator_Match.re` / `Test_Unboxing.re`:**
-   - Zero property-based generators. `Test_PatternMatch.re` covers only labeled tuples; `Test_Unboxing.re` has zero `SumNoArg`/`SumWithArg`/`Label`/`Float`/`SInt`/`Nat`/`Bool`/`String` tests.
+| Property | Before (`862454e091`) | After (`finish/tests-patterns`) | Independent Judge? |
+|---|---|---|---|
+| Exhaustive match always takes an arm on evaluated values | `an_accepted_match_takes_an_arm` (31/60 slow, 3 quick; clean `Bool`/`Int`/`Chain`/`List`/`Tuple` only) | Same law widened (`Float` incl. `-0.0`, `String`, finite `Sum`, `ListLit`, `(C)(p)`, labeled/reordered tuples), 60/60 evaluated | Yes (Hazel evaluator) |
+| Missing-case witness fails to match all arms when evaluated | **Missing** | `a_missing_case_takes_no_arm` inside `an_accepted_match_takes_an_arm` (18/60 slow, quick too) | Yes (Hazel evaluator) |
+| Redundant arms never taken (incl. inexhaustive matches) | Exhaustive clean cases only | `redundant_arms_are_exactly_the_untaken_ones` on all 60/60 cases | Yes (Hazel evaluator) |
+| A match binds every variable to the sub-value it should (`case`, `let`, `fun`) | **Missing** | `Test_PatternMatch`: `match_binds_what_it_should` (`~quick=25`, `~count=300`) | Yes (independent OCaml `ref_match` + Hazel evaluator) |
+| Definite mismatch overrides `IndetMatch`; definite results survive hole filling | **Missing** | `Test_PatternMatch`: `mismatch_beats_indet` (`~quick=100`, `~count=2000`) | Yes (`ref_atom` + hole-filling law) |
+| `[p1, ..., pn]` and `p1 :: ... :: pn :: []` agree (incl. indeterminate `Cons`) | **Missing** | `Test_PatternMatch`: `list_lit_matches_like_cons` (`~quick=100`, `~count=2000`) | Differential (`ListLit` vs `Cons`) + tail-binding oracle |
+| `let` and `fun` coverage matches 1-arm `case` (incl. refutable tuples) | 2 unit tests only | `Test_CoverageLaws`: `let_and_fun_match_single_arm_case` (`~quick=20`, `~count=200`) | Differential (`let`/`fun` vs `case`) |
+| Ill-fitting / hole / unbound-ctr-ap / unknown-label arms never silence later arms | Unit tests only | `Test_CoverageLaws`: `ill_fitting_arm_never_silences_a_later_arm` (`~quick=30`, `~count=100`) | Statics invariant |
+| Open sum (`+ ?`) never marks trailing wildcard redundant while reporting missing known variants | **Missing** | `Test_CoverageLaws`: `open_sum_never_makes_wildcard_redundant` (`~quick=25`, `~count=100`) + 5 unit tests in `Test_Coverage` | Statics invariant |
+| Bound variables under `?` keep runtime casts | **Missing** | `Test_CoverageLaws`: `bound_variables_keep_their_cast_under_unknown` (`~quick=25`, `~count=50`) | Yes (Hazel evaluator) |
 
 ---
 
-## 3. Function-by-Function Inventory
+## 2. The Inputs (Measured Before vs. After at `QCHECK_SEED=42`)
+
+All counts below were **tried** in full runs at `QCHECK_SEED=42`.
+
+| Law | Quick / Full | Before (`862454e091`) Really Compared | After (`cd13c929d6`) Really Compared | Change |
+|---|---:|---|---|---|
+| `coverage_depends_on_what_the_type_is` | 9 / 300 | 300 / 300 (100%) | 300 / 300 (100%) — now also draws `Float`, `String`, `Sum`, `ListLit`, `(C)(p)`, labeled/reordered tuples | Generator widened |
+| `an_accepted_match_takes_an_arm` | 3->6 / 60 | 31 / 60 (51.7%; 29 skipped) | **60 / 60 (100%)**: 42 accepted + 18 inexhaustive, 41 w/ redundancy | Skip eliminated (+48.3 pp) |
+| `literal_arms_leave_a_fresh_literal` | 50 / 500 | 500 / 500 (100%) | 500 / 500 (100%) | Preserved |
+| `every_value_has_a_possible_arm` | 60 / 3000 | 2408 / 3000 (80.3% exh.) | 1635 / 3000 (54.5% exh., 45.5% inexh.) | Better balance (more inexh. witnesses!) |
+| `example_can_miss_all_arms` | 60 / 3000 | 563 / 3000 (18.8%) | **1098 / 3000 (36.6%)** (+ `has_shape_of` on all 1365) | Nearly doubled (1.95x) |
+| `example_has_the_right_shape_and_labels` | 60 / 3000 | 592 / 3000 (19.7%) | **1365 / 3000 (45.5%)** | 2.31x more witnesses checked |
+| `redundant_arms_are_surely_covered` | 60 / 3000 | 1338 / 3000 (44.6%, 361 excused) | 100% unexcused (0 excused; `instances` returns `[]` for uninhabited types) | Exception eliminated completely |
+| `surely_covered_arms_are_redundant` | 60 / 3000 | 1338 / 3000 | 795 / 3000 w/ covered arm | Includes 0-arm, unit, singleton tuple |
+| `repeated_hole_free_arms_are_redundant` | 60 / 3000 | 741 / 3000 | 628 / 3000 w/ repeated arm | Includes 0-arm, unit, singleton tuple |
+| `let_and_fun_match_single_arm_case` *(new)* | 20 / 200 | — | 200 / 200 (100%) | New |
+| `ill_fitting_arm_never_silences_a_later_arm` *(new)* | 30 / 100 | — | 100 / 100 (100%) | New |
+| `open_sum_never_makes_wildcard_redundant` *(new)* | 25 / 100 | — | 100 / 100 (100%) | New |
+| `bound_variables_keep_their_cast_under_unknown` *(new)* | 25 / 50 | — | 50 / 50 (100%) | New |
+| `match_binds_what_it_should` *(new)* | 25 / 300 | — | 300 / 300 (100%) | New |
+| `mismatch_beats_indet` *(new)* | 100 / 2000 | — | 2000 / 2000 (100%) | New |
+| `list_lit_matches_like_cons` *(new)* | 100 / 2000 | — | 2000 / 2000 (100%) | New |
+
+### Quick-Suite Time Added (Measured)
+- `PatternMatch` quick: `0.999s` (4 tests) -> `1.533s` (7 tests) = **+0.53s** across 3 new laws (each ≤ 0.45s).
+- `Pattern Coverage Checker` + `Pattern Coverage Laws` quick: baseline `Pattern Coverage Checker` `2.480s` (150 tests) + `Pattern Coverage Laws` `1.752s` (9 tests) vs combined after `3.808s` (168 tests; including ~1.0s Node/Alcotest startup once) = **~+0.6s** across 4 new laws + 5 new unit tests (each ≤ 0.25s).
+- Total added to quick suite: **~1.15s** across 7 new quick laws and 5 unit tests; every individual quick test stays under the 0.5s budget.
+
+---
+
+## 3. The Holes: 20 Planted Mistakes (Before vs. After at Seeds 42, 101, 202)
+
+All 20 mistakes were **tried** in one build via `HAZEL_MUTANT` switches (reverted cleanly after each round). `NONE` passed all suites at all seeds.
+
+| ID | Planted Mistake (`file:line`) | Before (`862454e091`) — 13 Area Suites (s42 / s101 / s202) & Whole Quick | After (`cd13c929d6`) — Quick Area Suites (s42 / s101 / s202) |
+|---|---|---|---|
+| `PM1` | `combine_result` checks `IndetMatch` before `DoesNotMatch` (`PatternMatch.re:11`) | **SURVIVED ALL 10,486 tests + all 3 seeds** | **KILLED s42/s101/s202** by `PatternMatch 8` (`mismatch_beats_indet`) |
+| `PM2` | Float `Atom` uses `Float.equal` (`-0.0 == 0.0`) (`PatternMatch.re:33`) | **SURVIVED 13 area suites (all 3 seeds)**; whole quick: `Evaluator.Poly_Equal 5` | **KILLED s42/s101/s202** by `PatternMatch 4, 8` (`match_binds_what_it_should` / `mismatch_beats_indet`) |
+| `PM3` | `Cons` drops tail bindings `m_xs` (`PatternMatch.re:42`) | Hung `LabelSoundness 420` (timeout); **missed by PatternMatch/Coverage** | **KILLED s42/s101/s202** by `PatternMatch 4, 13` (`list_lit_matches_like_cons` / `match_binds_what_it_should`) |
+| `PM4` | `Ap` matches `c.term` directly instead of `Pat.ctr_name(c)` (`PatternMatch.re:48`) | **SURVIVED ALL 10,486 tests + all 3 seeds** | **KILLED s42/s101/s202** by `PatternMatch 4` (`match_binds_what_it_should`) |
+| `PM5` | `Tuple` skips `in_order_of_names` (`PatternMatch.re:76`) | Killed s42: `PatternMatch 2` | **KILLED s42/s101/s202** by `PatternMatch 2` |
+| `PM6` | `Asc` skips `Ascriptions.cast` (`PatternMatch.re:130`) | Killed s42: `Evaluator.Case 0` | **KILLED s42/s101/s202** by `Pattern Coverage Laws 18` (`bound_variables_keep_their_cast_under_unknown`) |
+| `PM7` | `unbox(SumWithArg(_), Constructor(_)) => IndetMatch` (`Unboxing.re:158`) | **SURVIVED 13 area suites (all 3 seeds)**; whole quick: `Evaluator.ListBuiltins 57` | **KILLED s42/s101/s202** by `PatternMatch 4, 8` (`mismatch_beats_indet` / `match_binds_what_it_should`) |
+| `COV1` | `is_irrefutable` returns `true` for any `Tuple` (`Coverage.re:28`) | Killed ONLY by `Statics.Tuples 63` (missed by Coverage suites) | **KILLED s42/s101/s202** by `Pattern Coverage Laws 11` (`let_and_fun_match_single_arm_case`) |
+| `COV2` | `may_miss` returns `false` for `Ap` (`Coverage.re:41`) | Killed s42: `Pattern Coverage Checker 55` | **KILLED s42/s101/s202** by `Pattern Coverage Checker 55` (+ `Pattern Coverage Laws 56` at s42) |
+| `COV3` | `Ctr.mk` keys as `ctr ~ num_args` (`Coverage.re:73`) | Killed s42: `Pattern Coverage Checker 11` | **KILLED s42/s101/s202** by `Pattern Coverage Checker 20` |
+| `COV4` | `Ctr.of_float` uses `string_of_float` (`Coverage.re:99`) | Killed s42: `Pattern Coverage Checker 31`, `Coverage Laws 13` | **KILLED s42/s101/s202** by `Pattern Coverage Laws 0, 20` |
+| `COV5` | `check_matrix` skips `Typ.unfold_recursive` (`Coverage.re:1083`) | Killed s42: `Pattern Coverage Checker 8`, `Coverage Laws 0` | **KILLED s42/s101/s202** by `Pattern Coverage Laws 0, 8` |
+| `COV6` | `Submatrices.seen` updates `surely_seen` for `may_miss` (`Coverage.re:776`) | Killed s42: `Pattern Coverage Checker 55` | **KILLED s42/s101/s202** by `Pattern Coverage Laws 56` |
+| `COV7` | `check_matrix` skips `foreign_ctrs` fold (`Coverage.re:1158`) | Killed s42: `Pattern Coverage Checker 56` | **KILLED s42/s101/s202** by `Pattern Coverage Checker 56` |
+| `PAT1` | `upat_to_info_map` `add` skips `Hole` on `ill_fitting` (`Statics.re:4076`) | Killed s42: `Statics.Tuples 65` | **KILLED s42/s101/s202** by `Pattern Coverage Laws 14` (`ill_fitting_arm_never_silences_a_later_arm`) |
+| `PAT2` | `Var` skips `ascribe_pat` when `cast_variables` (`Statics.re:4585`) | **SURVIVED 13 area suites (all 3 seeds)**; whole quick: `Evaluator.List` | **KILLED s42/s101/s202** by `Pattern Coverage Laws 18` (`bound_variables_keep_their_cast_under_unknown`) |
+| `PAT3` | `Tuple` entry skips `may_miss` hole wrap (`Statics.re:4706`) | Killed s42: `Pattern Coverage Checker 72` | **KILLED s42/s101/s202** by `Pattern Coverage Laws 14` (`ill_fitting_arm_never_silences_a_later_arm`) |
+| `PAT4` | `Ap` ignores `fn'.constraint_` being `Hole(_)` (`Statics.re:4870`) | **SURVIVED 13 area suites (all 3 seeds)**; whole quick: `Statics.Settling 14` | **KILLED s42/s101/s202** by `Pattern Coverage Laws 14` (`ill_fitting_arm_never_silences_a_later_arm`) |
+| `PAT5` | `Let` skips `Coverage.check` (`Statics.re:3227`) | Killed s42: `Statics.Tuples 143` | **KILLED s42/s101/s202** by `Pattern Coverage Laws 11` (`let_and_fun_match_single_arm_case`) |
+| `PAT6` | `StaticsBase.cast_param` skips `ascribe_pat` (`StaticsBase.re:1347`) | Killed s42: `Statics.Binders 0` | **KILLED s42/s101/s202** by `Statics.Binders 0` |
+
+---
+
+## 4. Function-by-Function Inventory
 
 ### A. `PatternMatch` (`src/language/dynamics/transition/PatternMatch.re`) and `Unboxing` (`src/language/dynamics/transition/Unboxing.re`)
 
-| Function (`file:line`) | Promise | Callers | What Would Notice If Wrong |
+| Function (`file:line`) | Promise | Callers | Tested By |
 |---|---|---|---|
-| `combine_result` (`PatternMatch.re:9`) | Kleene 3-valued conjunction: `DoesNotMatch` dominates `IndetMatch`; two `Matches` concatenate bindings. | `match_pattern` (`ListLit`, `Tuple`; missing from `Cons` — **Fault #1**). | **HOLE**: no test checks `IndetMatch` + `DoesNotMatch` order. |
-| `match_pattern` (`PatternMatch.re:23`) | Matches all 16 `Pat.term` constructors against unboxed values, collecting variable bindings and applying pattern casts (`Asc`). | `matches_inner`. | `Tuple` labels tested by `Test_PatternMatch` & `Test_LabelSoundness`; `Cons`/`ListLit`/`Atom`/`Var`/`Ap`/`Parens`/`Projector`/`Asc` have **no systematic property tests**. |
-| `record_sample` (`PatternMatch.re:134`) | Appends a probe `Sample.t` closure iff pattern id is in `targets` and `result` is `Matches(env)`. Note: sub-pattern matches still append closures even if an enclosing pattern returns `DoesNotMatch` (callers discard `samples` on non-match). | `matches_inner`. | Probe tests (`Test_Autoprobe`, `Test_MultiProbe`), not tested in `Test_PatternMatch`. |
-| `matches_inner` (`PatternMatch.re:155`) | Runs `Ascriptions.transition_multiple(d)` before matching, recurses, records sample. | `matches`. | `Test_PatternMatch` ("Labeled Tuple with casts"), `Test_Evaluator_Match`. |
-| `matches` (`PatternMatch.re:171`) | Entry point returning `{ matches, samples }`. | `Transition.re`: `Let` (`:678`), `Ap`/`FunEnv` (`:1071`), `Ap`/`FunNoEnv` (`:1094`), `Match` (`:1493`); `Test_LabelSoundness`. | Callers in `Transition.re` tested indirectly by evaluator suites; no binding property law. |
-| `Unboxing.unbox` (`Unboxing.re:80`) | Unboxes final forms for `Atom`, `Label`, `ListLitn`, `Cons`, `TupleEntriesN`, `SumNoArg`, `SumWithArg` (and non-pattern requests `Tuple`, `ListLit`, `Fun`, `TypFun`, `TupleElementPivot`, `LabeledTupleProjection`, `TupleEntries`). | `PatternMatch.re`, `Transition.re`. | `Test_Unboxing` covers `ListLit`/`ListLitn`/`Cons`/`Tuple`/`Pivot`/`Projection` only; `SumNoArg`/`SumWithArg`/`Atom`/`Label`/`TupleEntriesN` untested directly. `ListLitn` on `Cons` causes **Fault #2**. |
-| `Transition.Match` / `Let` / `Ap` (`Transition.re:673, 1070, 1485`) | `Match` steps to first matching arm, skipping `DoesNotMatch` and stopping on `IndetMatch`; `Let`/`Ap` step on `Matches` and return `Indet` otherwise. | Evaluator & Stepper. | `Test_CoverageLaws.evaluator_law` (exhaustive `case` only), `Test_Evaluator_Match`, `Test_Evaluator_Properties`. |
+| `combine_result` (`PatternMatch.re:9`) | Kleene 3-valued conjunction: `DoesNotMatch` dominates `IndetMatch`; `Matches` concatenates bindings. | `match_list_lit`, `match_pattern` (`Cons`, `Tuple`). | `Test_PatternMatch.mismatch_beats_indet` (kills `PM1`). |
+| `match_list_lit` (`PatternMatch.re:26`, added in `7e3084fdf8`) | Peels `Cons` scrutinees element-by-element via `combine_result`, falling back to `Unboxing.unbox(ListLitn _)` for `ListLit` and other forms. | `match_pattern` (`ListLit`). | `Test_PatternMatch.list_lit_matches_like_cons` (caught Fault #2 on `dev`). |
+| `match_pattern` (`PatternMatch.re:48`) | Matches all 16 `Pat.term` forms, collecting bindings and applying `Asc` casts. | `matches_inner`. | `Test_PatternMatch` (`match_binds_what_it_should`, `mismatch_beats_indet`, `list_lit_matches_like_cons`, labeled-tuple unit tests), `Test_CoverageLaws` (`an_accepted_match_takes_an_arm`, `bound_variables_keep_their_cast_under_unknown`). |
+| `record_sample` (`PatternMatch.re:154`) | Appends a probe `Sample.t` closure iff pattern id is targeted and `Matches(env)`. | `matches_inner`. | `Test_Autoprobe`, `Test_MultiProbe` (read; not mutated). |
+| `matches_inner` / `matches` (`PatternMatch.re:175, 191`) | Runs `Ascriptions.transition_multiple(d)` before matching and returns `{ matches, samples }`. | `Transition.re` (`Let`, `Ap`, `Match`), `Test_PatternMatch`, `Test_LabelSoundness`. | All `PatternMatch` and `Evaluator.Case` tests. |
+| `Unboxing.unbox` (`Unboxing.re:80`) | Unboxes final forms for `Atom`, `Label`, `ListLitn`, `Cons`, `TupleEntriesN`, `SumNoArg`, `SumWithArg`, plus non-pattern requests. | `PatternMatch.re`, `Transition.re`. | `Test_Unboxing`, `Test_PatternMatch` (now kills `PM7`). |
 
 ### B. `Coverage` (`src/language/statics/Coverage.re`)
 
-| Function (`file:line`) | Promise | Callers | What Would Notice If Wrong |
+| Function (`file:line`) | Promise | Callers | Tested By |
 |---|---|---|---|
-| `Constraint.is_irrefutable` (`Coverage.re:26`) | True iff constraint matches every value of its type (`Truth` or `Tuple` of irrefutable), allowing `Fun`/`Let` to skip `Coverage.check`. | `Statics.re:2776` (`Fun`), `:3227` (`Let`). | **HOLE**: no test checks a refutable tuple pattern in `let` or `fun`. |
-| `Constraint.may_miss` (`Coverage.re:37`) | True iff constraint contains `Hole` anywhere (row counts for exhaustiveness but makes no later row redundant). | `CheckMatrix.check` (`:1185`). | `Test_Coverage` (`Graded(?)`, `peanut_3a`), `Test_CoverageLaws` direct laws. |
-| `Ctr.mk` / `compare` / `num_args_of` (`Coverage.re:54-83`) | Encodes `(ctr, num_args)` as `num_args ~ ctr` for map/set keys. Sorting 0-arg before `>= 1`-arg is a hidden invariant relied on by `CheckMatrix` (`:1118`). | Throughout `Coverage.re`. | `Test_Coverage`, `Test_CoverageLaws` (testing whether `COV3` is caught in next step). |
-| `Ctr.of_int`, `of_sint`, `of_float_bits`, `of_float`, `of_string` & `*_of_ctr` (`Coverage.re:88-117`) | Disjoint canonical encodings of primitive literals (`FloatUtil.bits` for floats) and exact partial inverses (`invert`, `after`). | `Submatrices`, `UnseenPatternList`, `Test_Coverage` (`float_ctr_decoding_tests`). | `Test_Coverage` (`floats_signed_zeros*`, `float_ctr_decoding_tests`, `literal_named_ctr_with_arg_tests`), `Test_CoverageLaws` (`literal_arms_leave_a_fresh_literal`). |
-| `Ctr.arity_of` (`Coverage.re:146`) | Returns argument types for `ctr` under `all_ctrs`, falling back to `num_args` copies of `Unknown(Internal)`. | `CheckMatrix.check_matrix` (`:1100`). | `Test_Coverage`, `Test_CoverageLaws`. |
-| `Ctr.all_ctrs_of_typ` (`Coverage.re:159`) | Classifies a normalized unfolded type as `Unknown`, `Infinite`, or `Finite(map)`. **Fault #3**: strips `BadEntry` in `Sum` and still returns `Finite`. | `CheckMatrix.check_matrix` (`:1086`). | `Test_Coverage`, `Test_CoverageLaws` (neither tests `Sum` with `BadEntry`). |
-| `Ctr.seen_all_ctrs` (`Coverage.re:221`) | True iff `all_ctrs` is `Finite(map)` and every key is in `seen_ctrs`. | `Submatrices.seen` (`:731, 748`). | `Test_Coverage`, `Test_CoverageLaws`. |
-| `Matrix.of_constraints` / `contains_row` (`Coverage.re:245-256`) | Builds 1-column matrix with row indices; checks row membership. | `CheckMatrix`. | Any coverage test. |
-| `UnseenPatternList.value_of_ctr` / `ctr_belongs` / `cons_ctr` (`Coverage.re:306-409`) | Renders a constructor + argument witnesses as a `Pat.t` with known tuple labels, or `None` for foreign constructors. Fails on `ProdProjection`/`ProdExtension` despite `all_ctrs_of_typ` accepting them. | `Submatrices.of_matrix`, `UnseenPatternList`, `CheckMatrix`. | `Test_Coverage` (`labels_in_example_tests`, `foreign_ctr_tests`), `Test_CoverageLaws`. |
-| `UnseenPatternList.first_unused` / `find_first_unseen_ctr` / `cons_from_type` / `cons_type_default` / `to_pat` (`Coverage.re:418-626`) | Picks an unseen constructor or fresh literal (`0`, `1`, `""`, `"*"`, `0.0`, ...), or default constructor, and converts 1-column list to `Grammar.Pat`. | `CheckMatrix`. | `Test_Coverage`, `Test_CoverageLaws` (`literal_arms_leave_a_fresh_literal`, `example_can_miss_all_arms`). |
-| `Submatrices.seen` (`Coverage.re:677`) | Single-column pass tracking `seen` (for exhaustiveness) and `surely_seen` (excluding `may_miss` rows, for redundancy). | `Submatrices.of_matrix`. | `Test_Coverage`, `Test_CoverageLaws`. |
-| `Submatrices.of_matrix` (`Coverage.re:817`) | Specializes matrix by first column into `ctrs` (native) and `foreign_ctrs`, duplicating `Truth`/`Hole` rows into all seen constructors plus `default_ctr` (when `!seen_all_ctrs`). | `CheckMatrix.check_matrix`. | `Test_Coverage`, `Test_CoverageLaws`. |
-| `CheckMatrix.extend_empty_unseen_pat` / `extend_unseen_pat` / `check_matrix` / `check` (`Coverage.re:1005-1199`) | Unfolds recursive head, handles empty `Finite` (`Void`), folds over `ctrs` and `foreign_ctrs`, combines exhaustiveness, witness, and redundancy. | `Statics.re` (`Fun`, `Let`, `Match`), `InductionStep.re` (proofs, out of scope). | `Test_Coverage`, `Test_CoverageLaws`. |
+| `Constraint.is_irrefutable` (`Coverage.re:26`) | True iff constraint matches every value of its type (`Truth` or irrefutable `Tuple`). | `Statics.re` (`Fun`, `Let`). | `Test_CoverageLaws.let_and_fun_match_single_arm_case` (kills `COV1`), `Statics.Tuples`. |
+| `Constraint.may_miss` (`Coverage.re:37`) | True iff constraint contains `Hole` anywhere. | `CheckMatrix.check`. | `Test_Coverage`, `Test_CoverageLaws` (kills `COV2`, `COV6`). |
+| `Ctr.mk` / `compare` / `num_args_of` (`Coverage.re:54-83`) | Encodes `(ctr, num_args)` as `num_args ~ ctr`. | Throughout `Coverage.re`. | `Test_Coverage` (kills `COV3`). |
+| `Ctr.of_int`/`of_sint`/`of_float*`/`of_string` & inverses (`Coverage.re:88-117`) | Disjoint canonical primitive keys (`FloatUtil.bits` for floats) and exact partial inverses. | `Submatrices`, `UnseenPatternList`. | `Test_Coverage`, `Test_CoverageLaws` (kills `COV4`). |
+| `Ctr.arity_of` / `all_ctrs_of_typ` / `seen_all_in_map` / `seen_all_ctrs` (`Coverage.re:140-243`) | Classifies normalized unfolded type into `Unknown`, `Infinite`, `Partial(map)` (open sums with `BadEntry`, added in `6304cd15e8`), or `Finite(map)`. | `Submatrices`, `CheckMatrix`. | `Test_Coverage` (`open_sum_tests`), `Test_CoverageLaws` (`open_sum_never_makes_wildcard_redundant`, direct laws). |
+| `Matrix.of_constraints` / `contains_row` (`Coverage.re:257-268`) | Builds 1-column matrix with original row indices. | `CheckMatrix`. | All coverage tests. |
+| `UnseenPatternList.*` (`Coverage.re:338-648`) | Renders constructor + argument witnesses with known labels, rejects foreign constructors, picks fresh literals/unseen constructors (`Partial` falls back safely to `_`; `ProdProjection`/`ProdExtension` handled like `Var`). | `Submatrices`, `CheckMatrix`. | `Test_Coverage`, `Test_CoverageLaws`. |
+| `Submatrices.seen` / `of_matrix` (`Coverage.re:677-965`) | Tracks `seen` (exhaustiveness) and `surely_seen` (redundancy), specializes into `ctrs` + `foreign_ctrs`, checks `first_col_exhaustive` (`Partial` requires all known variants). | `CheckMatrix`. | `Test_Coverage`, `Test_CoverageLaws` (kills `COV6`). |
+| `CheckMatrix.check_matrix` / `check` (`Coverage.re:1010-1235`) | Unfolds recursive head, handles `Void`, folds `ctrs` (now guarding `extend_empty_unseen_pat` with `is_exhaustive`) and `foreign_ctrs`. | `Statics.re` (`Fun`, `Let`, `Match`), `InductionStep.re` (proofs, out of scope). | `Test_Coverage`, `Test_CoverageLaws` (kills `COV5`, `COV7`). |
 
 ### C. Statics of Patterns (`Statics.re`, `StaticsBase.re`, `ConstructorStaticsHelpers.re`, `LabeledTupleStaticsHelpers.re`, `Pat.re`)
 
-| Function (`file:line`) | Promise | Callers | What Would Notice If Wrong |
+| Function (`file:line`) | Promise | Callers | Tested By |
 |---|---|---|---|
-| `Statics.upat_to_info_map` (`Statics.re:3962-5020`) | Type-checks and elaborates all 16 `Pat.term` forms, computes `Info.pat` (`ty`, `syn_ty`, `marks`, `warnings`, `ctx`, `constraint_`, `elab_term`), handles singleton labeled tuple lifting (`lift_into_singleton`, `refused_pattern`). | `Statics.re`: `Fun`, `Let`, `Match`, `FixF`, `Forall`, `Theorem`, `mpat_to_info_map`, `binder_info`. | Partial unit tests in `Test_Statics_*` and `Test_Coverage`; **no property test for pattern constraints on ill-fitting/hole/duplicate/labeled patterns, nor for `Var` bindings & casts**. |
-| `upat_to_info_map` -> `add` (`Statics.re:4007`) | Computes `ExpectationMismatch`, `settled_typ`, unused-var warning, and wraps `constraint_` in `Hole(Some(_))` when `ill_fitting`. | Every branch of `upat_to_info_map`. | **Hole candidate (`PAT1`)**: `Test_CoverageLaws` whole-program laws only draw well-typed arms. |
-| `upat_to_info_map` -> `constraint_of_elab` (`Statics.re:4153`) | Re-computes list element/tail constraint at unrefined `known` type when sibling refinement added labels. | `ListLit`, `Cons` in `upat_to_info_map`. | Unit tests in `Test_Statics_Lists` / `Test_LabelSoundness`? Likely weak coverage. |
-| `upat_to_info_map` -> `ListLit` / `Cons` (`Statics.re:4387-4556`) | Two-pass sibling refinement for `ListLit`; head-to-tail refinement for `Cons` (**Fault #4**: tail does not refine head). | `upat_to_info_map`. | `Test_Statics_Lists` (5 unit tests). |
-| `upat_to_info_map` -> `Var` (`Statics.re:4570-4595`) | Binds `name` at `ctx_typ`, inserts `ascribe_pat` when `cast_variables && !is_unknown`, marks `DuplicateVar`. | `upat_to_info_map`. | `Test_Statics_Sums` (dup vars), `Test_TypeSafety`; **Hole candidate (`PAT2`)**. |
-| `upat_to_info_map` -> `Tuple` (`Statics.re:4597-4758`) | Strips repeated labels, aligns via `match_entries`, infers labels, wraps entry constraint in `Hole` when `TupleEntry.line_up` is not `Agree`. | `upat_to_info_map`. | `Test_Coverage` (`unknown_label_*`), `Test_LabelSoundness`. |
-| `upat_to_info_map` -> `Constructor` / `Ap` (`Statics.re:4794-4888`) | Resolves constructor via `ConstructorStaticsHelpers.pat_typ`, marks `ExpectedConstructor` for non-ctr head, propagates head `Hole` into `Ap` constraint, sets `cast_variables` when `ana` doesn't supply payload type. | `upat_to_info_map`. | `Test_Statics_Sums` (`ctr_pat_missing_arg`), `Test_Coverage`; **Hole candidate (`PAT4`)**. |
-| `upat_to_info_map` -> `Asc` (`Statics.re:4889-4932`) | Checks inner pattern against `ann_ty` (`under_ascription=true`, `cast_variables=false`), marks misfit via `MisfitAscription.mark`, embeds `ann_ty` in `Asc(p_elab, _)`. | `upat_to_info_map`. | `Test_Statics_Binders`, `Test_Evaluator_Match`. |
-| `Statics.Fun` / `Let` / `Match` coverage sites (`Statics.re:2774, 3225, 3523`) | Runs `Coverage.check` (skipping via `is_irrefutable` in `Fun`/`Let`), attaches `InexhaustiveMatch` and `Redundant` marks (`add_pattern_redundancy`). Note: `FixF` (`:3422`) does not run coverage checking. | `uexp_to_info_map`. | `Test_Coverage`, `Test_CoverageLaws` (`Match` only; `Fun`/`Let` have only 2 unit tests). |
-| `StaticsBase.prepend_pat_mark` (`StaticsBase.re:1126`) | Prepends a mark (e.g. `Redundant`, `ExpectedConstructor`) and wraps `constraint_` in `Hole(Some(_))`. | `Statics.re:3542, 4267, 4850`. | `Test_CoverageLaws.is_redundant`, `Test_Coverage`. |
-| `StaticsBase.casts_to` / `cast_param` / `ascribe_pat` (`StaticsBase.re:1316-1348`) | Wraps a function's parameter pattern in `Asc(p, ty)` unless every bound variable is already cast to `ty`. | `Statics.re:2789` (`Fun`), `:4586` (`Var`). | `Test_TypeSafety`, `Test_Statics_ElabTypes`; **Hole candidate (`PAT6`)**. |
-| `ConstructorStaticsHelpers.pat_typ` (`ConstructorStaticsHelpers.re:272`) | Resolves constructor with `~allow_poly=false` and marks `CtrPatMissingArg` when `!is_ap_head` and head is `Arrow`. | `Statics.re:4796`. | `Test_Statics_Sums` (`ctr_pat_missing_arg`, 6 unit tests). |
-| `LabeledTupleStaticsHelpers.labeled_pattern`, `is_constructed_pat`, `match_entries`, `apply_inferred_label_pat` (`LabeledTupleStaticsHelpers.re`) | Supports singleton lifting and label alignment/inference for tuple patterns. | `Statics.re:4610, 4944`. | `Test_LabelSoundness`, `Test_Statics_Tuples`, `Test_Statics_Sums`. |
-| `Pat.strip_wrappers`, `ctr_name`, `unannotated`, `bindings`, `bound_vars`, `get_duplicate_bindings`, `info_ids` (`Pat.re`) | Structural queries on `Pat.t` looking through `Parens`/`Projector`. | `Statics.re`, `PatternMatch.re`, `StaticsBase.re`. | Unit tests across `Test_Statics_*`. |
+| `Statics.upat_to_info_map` (`Statics.re:3962-5020`) | Type-checks/elaborates all 16 `Pat.term` forms, wraps `ill_fitting` constraints in `Hole` (`add`), refines lists (`ListLit` 2-pass, `Cons` 1-pass — Fault #4), casts variables under unknown (`Var`), aligns labeled tuples and marks `may_miss`, propagates head `Hole` in `Ap`. | `Statics.re` (`Fun`, `Let`, `Match`, `FixF`, `Forall`, `Theorem`, `mpat_to_info_map`, `binder_info`). | `Test_CoverageLaws` (`ill_fitting_arm_never_silences_a_later_arm`, `bound_variables_keep_their_cast_under_unknown`, `let_and_fun_match_single_arm_case` — kills `PAT1..PAT5`), `Test_PatternMatch`, `Test_Statics_*`. |
+| `Statics.Fun` / `Let` / `Match` coverage sites (`Statics.re:2774, 3225, 3523`) | Calls `Coverage.check` (skipping via `is_irrefutable` in `Fun`/`Let`) and marks `InexhaustiveMatch` / `Redundant`. (`FixF` does not run coverage.) | `uexp_to_info_map`. | `Test_CoverageLaws` (kills `COV1`, `PAT5`), `Test_Coverage`. |
+| `StaticsBase.prepend_pat_mark` / `casts_to` / `cast_param` / `ascribe_pat` (`StaticsBase.re:1126, 1316-1348`) | Marks patterns (wrapping constraint in `Hole`) and inserts runtime casts on `Fun`/`Var` patterns. | `Statics.re`. | `Test_Statics_Binders` (kills `PAT6`), `Test_CoverageLaws`. |
+| `ConstructorStaticsHelpers.pat_typ` (`ConstructorStaticsHelpers.re:272`) | Resolves constructor patterns (`~allow_poly=false`) and marks `CtrPatMissingArg`. | `Statics.re:4796`. | `Test_Statics_Sums`, `Test_CoverageLaws`. |
+| `LabeledTupleStaticsHelpers.*` (`LabeledTupleStaticsHelpers.re`) | Singleton lifting, label alignment, and label inference for tuple patterns. | `Statics.re:4610, 4944`. | `Test_LabelSoundness`, `Test_Statics_Tuples`, `Test_PatternMatch`. |
+| `Pat.strip_wrappers`, `ctr_name`, `unannotated`, `bindings`, `bound_vars`, `get_duplicate_bindings`, `info_ids` (`Pat.re`) | Structural pattern queries looking through `Parens`/`Projector`. | `Statics.re`, `PatternMatch.re`, `StaticsBase.re`. | `Test_PatternMatch` (kills `PM4`), `Test_Statics_*`. |
 
 ---
 
-## 4. The Exceptions in Existing Tests
+## 5. Reuse, Maintenance, and Verification
 
-1. **`Test_CoverageLaws.re:457` (`example_can_miss_all_arms`) — `has_void(ty) || ...`**
-   - **Text:** `has_void(ty) || has_shape_of(ty, example) && List.exists(instances(Some(ty), of_example(example)), ~f=v => !covered(~holes=true, arms, v))`
-   - **Cases excused (seed 42, full run):** 29 of 3000 (4.9% of the 592 inexhaustive cases).
-   - **What else it excuses:** Any bug in witness generation, label placement, or freshness on *any* type containing `Void` anywhere — including inhabited types like `List(Void)` (which has value `[]`) or `+ A + B(Void)` (which has value `A`), and even `has_shape_of(ty, example)` is bypassed when `has_void(ty)` is true!
-   - **User judgement:** For uninhabited products like `(Bool, Void)`, reporting a missing case `(false, _)` is tolerable (standard Maranget column-by-column behavior) or a known weakness, though `has_shape_of` should still hold. For inhabited types containing `Void` (e.g. `List(Void)`), skipping the witness check is unjustified.
-   - **Verdict:** **Too wide.** Narrow to `!is_inhabited(ty)` (only types with no values at all — `Void`, `Chain(Void)`, or `Tuple` with an uninhabited field — not `List(Void)` or a `Sum` with an inhabited variant), and never bypass `has_shape_of(ty, example)`.
+### Reuse Justification for New Helpers > 30 Lines
+1. **`BindingLaw` in `test/Test_PatternMatch.re` (~380 lines):** Nearest existing generator is `Test_CoverageLaws.re:690-900` (`source`/`pattern_source`/`gen_programs`). It could not be reused directly because `Test_CoverageLaws` generates `Coverage.Constraint.t` (which carries no variable names, no `Parens`/`Projector`/`Asc` nodes, and no `ListLit`-vs-`Cons` surface distinction in the AST) and tests only wildcard arms in `case`. `BindingLaw` requires bound variable names, constructor head wrappers (`(B)`, `^^fold(B)`), an independent binding-returning reference matcher (`ref_match`), and evaluation across `case`, `let`, `fun`, and unknown-scrutinee reordered tuples.
+2. **`HoleMatchLaw` in `test/Test_PatternMatch.re` (~300 lines):** Nearest existing tests are the 4 labeled-tuple unit tests in `test/Test_PatternMatch.re:730-980` and `Test_LabelSoundness.re` (`filling`, for label holes only). No existing generator builds arbitrary atomic/compound patterns and scrutinees containing `EmptyHole` and indeterminate `Cons` tails (`v1 :: ?`) to test `PatternMatch.matches` directly against hole filling and `ListLit`/`Cons` equivalence.
+3. **`Test_CoverageLaws.re` additions:** Extended `Test_CoverageLaws.re` in place, reusing `gen_pat`, `values`, `instances`, `of_example`, `has_shape_of`, `StandaloneProgram.statics_and_elab`, and `Test_Evaluator_Prelude.evaluate`.
+4. **`match_list_lit` (`PatternMatch.re:26`, 20 lines):** Kept local in `PatternMatch.re` beside `match_pattern` rather than altering `Unboxing.unbox(ListLitn _)` so non-pattern callers of `Unboxing` retain their existing length-unboxing contract.
 
-2. **`Test_CoverageLaws.re:477` (`redundant_arms_are_surely_covered`) — `has_void(ty) || ...`**
-   - **Text:** `has_void(ty) || List.for_all(check((ty, arms)).redundant_rows, ~f=idx => ...)`
-   - **Cases excused (seed 42, full run):** 361 of 3000 (12.0% of the full run!).
-   - **What else it excuses:** Any false `Redundant` mark on any type containing `Void`, including `List(Void)` (`case xs | [] => 1 | _ => 2 end` — wait: `[]` covers `List(Void)`? No, `List(Void)` only has `[]`, so `_` IS unreachable, whereas on `Sum([("A", None), ("B", Some(Void))])`, `A` is reachable and must not be marked redundant!). Even on `(Bool, Void)`, `instances` is empty so `List.for_all([], ...)` is ALREADY `true` without needing `has_void(ty)` at all!!
-   - **Wait — check that!** In `redundant_arms_are_surely_covered`, `surely_covered(arms, idx, instances(Some(ty), arm))` calls `List.for_all(vs, ...)`. When `ty` is uninhabited, `instances(Some(ty), arm)` is `[]`, so `List.for_all([], ...)` is vacuously `true` (unless `arm` is a foreign constructor whose `instances` returns `[arm]`, where `has_void(ty)` really was hiding the foreign-arm case!).
-   - **Verdict:** **Too wide.** Replace `has_void(ty)` with `!is_inhabited(ty)` (or handle foreign arms on `Void` explicitly).
+### Performance Comparison (`bench/perf-compare.sh` vs `862454e091`)
+Tried via `bench/perf-compare.sh 862454e091` (comparing `cd13c929d6` against merge-base `862454e091`). Reading **counts only**:
+- `perf_work` calls & evaluation steps across all programs (`hazel-programs`, `bench/eval-bench.hz`): **0 changes** (byte-for-byte identical JSON).
+- Stage work (V8 block counts): **No significant change** (`+0.0%` on every stage).
+  - `let100/*`, `let500/*`, `paste/*`: identical block counts.
+  - `rich/cold/statics`: `172,995` -> `173,010` (+15 blocks, `+0.009%`).
+  - `eval-bench/plain`: `59,410,208` -> `59,429,468` (+19,260 blocks, `+0.032%`).
+  - `eval-bench/incr`: `59,978,058` -> `59,997,318` (+19,260 blocks, `+0.032%`).
 
-3. **`Test_CoverageLaws.re:491` (`surely_covered_arms_are_redundant`) — `ty != void && (List.is_empty(vs) || ...)`**
-   - **Text:** `List.mem(redundant_rows, idx, ~equal=Int.equal) || ty != void && { let vs = instances(Some(ty), arm); List.is_empty(vs) || !surely_covered(arms, idx, vs); }`
-   - **Cases excused (seed 42, full run):** 32 `ty == void` + 329 `has_void(ty)` (empty instances) = 361 of 3000 (12.0%).
-   - **What else it excuses:** On `(Bool, Void)` with `| (true, _) => 1 | (true, _) => 2`, `instances` is `[]`, so `List.is_empty(vs)` excuses even a literal repeated arm if `Coverage` failed to mark arm 1 redundant (covered separately by `repeated_hole_free_arms_are_redundant`, though not for non-identical covered arms like `(true, _)` after `(_, _)`).
-   - **Verdict:** **Justified** for uninhabited types (Maranget does not check inhabitation across columns), **except** `List(Void)` has `vs = [nil]` (non-empty) and `Sum([("A", None), ("B", Some(Void))])` has `vs = [A]` (non-empty), which are already handled cleanly by `List.is_empty(vs)`.
+### Final Verification Runs
+All tried and passed:
+- **20 fresh seeds (`QCHECK_SEED=1001..1020`)** on `^(PatternMatch|Pattern Coverage Laws)$` (full mode, 107 tests each): **20/20 passed, 0 failed**.
+- **20 planted mistakes (`PM1..PM7`, `COV1..COV7`, `PAT1..PAT6`)** across 3 seeds (`42`, `101`, `202`): **20/20 killed at all 3 seeds** (before: 2/20 survived all 10,486 quick tests at all 3 seeds, 6/20 survived all 13 pattern/coverage/statics suites at all 3 seeds).
+- **Formatting & strict release check**: `dune build @src/fmt @test/fmt` and `make ci-check` (`scripts/check_ppx_fuse_fun.sh` + `dune build @check --profile release`) — **pass**.
+- **Performance budgets & scaling**: `make ci-test-perf` — **pass**.
+- **Whole quick suite (`HAZEL_TEST_SHARDS=16`)**: **10,514 tests, 0 failed, 16 skipped**.
 
-4. **`Test_CoverageLaws.re:920` (`an_accepted_match_takes_an_arm`) — `| Some(_) => true`**
-   - **Text:** `switch (v.missing) { | Some(_) => true | None => ... }`
-   - **Cases skipped (seed 42, full run):** 29 of 60 (48.3% of the slow run!).
-   - **What else it skips:** Never evaluates inexhaustive matches at all — neither checking that the missing-case witness actually misses all arms when evaluated, nor checking that arms marked `Redundant` in an inexhaustive match are never taken!
-   - **Verdict:** **Not justified.** On `Some(example)`, evaluate both the witness (must get stuck / match no arm) and the sample values (any arm marked `Redundant` must never be taken; any value that takes an arm must take the first matching arm).
-
-5. **`Test_Statics_Binders.re:121, 133` (`idle_recursion_is_a_let`, `unrolls`) — `QCheck.assume(binds_its_names(recursive))`**
-   - Read in code (not measured yet): skips non-recursive `let` cases where tuple size disagrees with binder type. Justified by the law's precondition ("A recursive `let` ..."), though the generator could avoid drawing non-recursive sizes.
-
-6. **`Test_LabelSoundness.re` exceptions (lines 38-75)**
-   - Read in code: 9 documented exceptions for gradual label soundness/precision/filling (mostly outside pure pattern matching, except the `let t : (a=Int, ?) = (a=1, c=2) in let (a=_, b=x : Int) = t in x` open-entry cast exception and `coverage` skipping `has_errors(map)`).
-
----
-
-## 5. Planned Planted-Mistake Experiment (20 Mistakes)
-
-Next step: build once with an environment-variable switch `HAZEL_MUTANT` selecting each of 20 realistic mistakes across the three sub-areas, run against the pattern/coverage test suites in parallel (1 seed first; survivors at 2 more seeds + full relevant suites):
-
-- **PatternMatch & Unboxing (7):**
-  - `PM1`: `combine_result` checks `IndetMatch` before `DoesNotMatch` (`PatternMatch.re:11`)
-  - `PM2`: `Atom` float match uses `Float.equal` (`-0.0 == 0.0`) instead of `Atom.equal` (`PatternMatch.re:33`)
-  - `PM3`: `Cons` drops tail bindings `m_xs` (`PatternMatch.re:42`)
-  - `PM4`: `Ap` matches `c.term` directly instead of `Pat.ctr_name(c)` (`PatternMatch.re:48`)
-  - `PM5`: `Tuple` returns `IndetMatch` on `(Misfit, Some(_))`, skipping `in_order_of_names` (`PatternMatch.re:76`)
-  - `PM6`: `Asc(p, t1)` skips `Ascriptions.cast(d, t1)` (`PatternMatch.re:130`)
-  - `PM7`: `Unboxing.unbox(SumWithArg(_), Constructor(_))` returns `IndetMatch` instead of `DoesNotMatch` (`Unboxing.re:158`)
-- **Coverage (7):**
-  - `COV1`: `Constraint.is_irrefutable` returns `true` for any `Tuple(_)` (`Coverage.re:28`)
-  - `COV2`: `Constraint.may_miss` returns `false` for `Ap(_, _)` (`Coverage.re:41`)
-  - `COV3`: `Ctr.mk` keys as `ctr ++ "~" ++ string_of_int(num_args)` (`Coverage.re:73`)
-  - `COV4`: `Ctr.of_float` uses `string_of_float` instead of `FloatUtil.bits` (`Coverage.re:99`)
-  - `COV5`: `CheckMatrix.check_matrix` skips `Typ.unfold_recursive` (`Coverage.re:1083`)
-  - `COV6`: `Submatrices.seen` updates `surely_seen` even for `may_miss` rows (`Coverage.re:776`)
-  - `COV7`: `CheckMatrix.check_matrix` omits `foreign_ctrs` redundancy fold (`Coverage.re:1158`)
-- **Statics of Patterns (6):**
-  - `PAT1`: `upat_to_info_map` `add` skips `Hole` wrapping when `ill_fitting` (`Statics.re:4076`)
-  - `PAT2`: `Var` skips `ascribe_pat` when `cast_variables` (`Statics.re:4585`)
-  - `PAT3`: `Tuple` entry skips `may_miss` hole wrapping (`Statics.re:4706`)
-  - `PAT4`: `Ap` ignores `fn'.constraint_` being `Hole(_)` (`Statics.re:4870`)
-  - `PAT5`: `Let` skips `Coverage.check` (`Statics.re:3227`)
-  - `PAT6`: `StaticsBase.cast_param` skips `ascribe_pat` (`StaticsBase.re:1347`)
+### What Was Not Looked At
+- Out of scope per brief: Reassociate, Settle and printing of unfinished programs (#2888), modules and signatures (#3705), long-program measuring/cells/outline/worker, proofs and derivations (`InductionStep.re`, `Forall`/`Theorem` pattern calls).
+- Probe recording (`PatternMatch.record_sample`) and `Test_LabelSoundness`'s 9 gradual-label exceptions were read but not mutated or altered.
