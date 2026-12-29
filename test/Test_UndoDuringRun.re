@@ -168,10 +168,13 @@ let with_page = f =>
               "on_worker_request",
               Js.Unsafe.inject(Js.undefined),
             );
-            Option.iter(CodeWithStatics.StaticsDebounce.timer_id^,
-              ~f=id => Dom_html.window##clearTimeout(id));
-            CodeWithStatics.StaticsDebounce.timer_id := None;
-            CodeWithStatics.StaticsDebounce.force_on_next := false;
+            CodeWithStatics.StaticsDebounce.force_on_next := true;
+            ignore(
+              CodeWithStatics.StaticsDebounce.consume(
+                ~is_edited=false, ~schedule_refresh=() =>
+                ()
+              ),
+            );
           },
       );
     },
