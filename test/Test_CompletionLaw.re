@@ -85,10 +85,14 @@ let at_sort = (~sort, source) => {
 let after_key = (~root, z) => {
   let source = MakeTerm.semantic_source(z);
   at_sort(~sort=root, source);
-  /* Decorations ask for an expression preview even at other roots.
-     They keep a parsed suggestion where the semantic read clears it. */
+  /* Both callers ask for an expression preview even at other roots
+     (MakeTerm.from_zip_for_sem_with_completion). Decorations can keep
+     a parsed suggestion where the semantic read clears it. */
+  if (!Sort.equal(root, Exp)) {
+    at_sort(~sort=Exp, source);
+  };
   let shown = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  if (!Sort.equal(root, Exp) || !Poly.equal(shown, source)) {
+  if (!Poly.equal(shown, source)) {
     at_sort(~sort=Exp, shown);
   };
 };

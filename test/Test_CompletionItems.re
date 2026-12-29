@@ -190,9 +190,39 @@ let changed_sort = () => {
   check(int, "the rule needs a case", 1, count(Exp));
 };
 
+/* A parsed suggestion in a module or signature changes the display
+   without changing the input to the semantic read. Check both. */
+let suggested = () =>
+  List.iter(
+    [Sort.Mod, Sig],
+    ~f=root => {
+      let z =
+        Test_CompletionLaw.perform(
+          ~root,
+          Zipper.init(),
+          Buffer(Set(LLM(")"))),
+        );
+      let text = Test_TypingOrder.print;
+      check(
+        string,
+        "the suggestion is visible",
+        ")",
+        text(Zipper.unselect_and_zip(~erase_buffer=true, z)),
+      );
+      check(
+        string,
+        "it was not accepted",
+        "",
+        text(MakeTerm.semantic_source(z)),
+      );
+      Test_CompletionLaw.after_key(~root, z);
+    },
+  );
+
 let tests = (
   "CompletionItems",
   [
+    test_case("two previews at a non-expression root", `Quick, suggested),
     test_case("a saved module has its own intact member", `Quick, saved_copy),
     test_case(
       "a repair preserves a following break and hole",
