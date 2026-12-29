@@ -25,7 +25,7 @@ let suites =
       Test_SlideErrors.tests,
       Test_FastParse.tests,
       Test_SignatureTyping.tests,
-      Test_MultilineComments.tests,
+      Test_MultilineComments.tests, Test_ZzTry.tests,
       Test_CommentAgreement.tests,
       Test_CommentEdits.tests,
       Test_StringEnterProjector.tests,
