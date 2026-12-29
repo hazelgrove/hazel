@@ -489,6 +489,61 @@ th ?     # ? #|},
  * and have no runtime value, so multi-probe skips them in favor of
  * their definition subexpressions. */
 let module_tests = [
+  test_case(
+    "A probe on a binding stops at its definition or the test result",
+    `Quick,
+    () => {
+      let check_target = code => {
+        let e = AtOnce.exp(code);
+        let (info, _) = StandaloneProgram.statics_and_elab(e);
+        let (anchor, expected) =
+          switch (e.term) {
+          | Let(_, def, _)
+          | ModuleExp(_, def, _) => (Exp.rep_id(e), def)
+          | Module([
+              { term: ModuleMod(_, def) | ModLet(_, def), _ } as item,
+            ]) => (
+              Mod.rep_id(item),
+              def,
+            )
+          | Test(body)
+          | HintedTest(body, _) => (Exp.rep_id(body), body)
+          | _ => fail(code)
+          };
+        check(
+          bool,
+          code,
+          true,
+          ProbePerform.is_definition_form(anchor, info),
+        );
+        check(
+          list(string),
+          code,
+          [Id.to_string(Exp.rep_id(expected))],
+          List.map(
+            ProbeTargets.target_subterm_ids(anchor, info),
+            ~f=Id.to_string,
+          ),
+        );
+      };
+      List.iter(
+        [
+          "{ module M = let a = 1 in { let x = a } }",
+          "{ let x = module M = { let x = 1 } in M.x }",
+          "let r = module M = { let x = 1 } in M.x in r",
+          "module M = let a = 1 in { let x = a } in M.x",
+          "module M = module N = {} in N in M",
+          "test module M = { let x = 1 } in M.x == 1 end",
+          "test let x = 1 in x == 1 end",
+        ],
+        ~f=check_target,
+      );
+    },
+  ),
+  test_probe_placement(
+    ~name="A module before a hole probes the value bound",
+    ~code={|module M = { let x = 1 + 2 } in ? # { let x = 1 + 2 } #|},
+  ),
   test_probe_placement(
     ~name="Single-line module - probe module expression",
     ~code={|let m = { let x = 1 } in # { let x = 1 } #

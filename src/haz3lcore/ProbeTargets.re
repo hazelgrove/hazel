@@ -25,62 +25,48 @@ let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t => {
 let rec target_subterm_ids =
         (~drill_let=true, id: Id.t, info_map: Statics.Map.t) => {
   let id = entry_to_value(id, info_map);
+  /* Stop at the bound value, even if it starts with another binding.
+     A function written with arguments on its binder also probes them. */
+  let definition = (~pat=?, def) => {
+    let ids =
+      target_subterm_ids(~drill_let=false, Exp.rep_id(def), info_map);
+    switch (Option.bind(pat, ~f=SugaredLet.detect)) {
+    | Some((_, args, _)) => ids @ List.map(args, ~f=Pat.rep_id)
+    | None => ids
+    };
+  };
+  let binding = (~pat=?, binding, def) =>
+    switch (Statics.Map.parent_term_of(info_map, Exp.rep_id(binding))) {
+    /* A test probes its result. */
+    | Some(Exp({ term: Test(_) | HintedTest(_, _), _ })) => [
+        Exp.rep_id(binding),
+      ]
+    | _ => definition(~pat?, def)
+    };
   switch (Statics.Map.lookup(id, info_map)) {
   | Some(InfoExp({ user_term: { term: Fun(pat, body, _, _), _ }, _ })) => [
       IdTagged.rep_id(body),
       IdTagged.rep_id(pat),
     ]
-  | Some(
-      InfoExp({ user_term: { term: Let(pat, def, _), _ } as let_term, _ }),
-    )
+  | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ } as e, _ }))
       when drill_let =>
-    /* Probe the def (drill_let=false: a nested let chain anchors whole); a test-body let probes itself to show the test result. */
-    let is_test_body =
-      switch (
-        Statics.Map.parent_term_of(info_map, IdTagged.rep_id(let_term))
-      ) {
-      | Some(Exp({ term: Test(_) | HintedTest(_, _), _ })) => true
-      | _ => false
-      };
-    if (is_test_body) {
-      [IdTagged.rep_id(let_term)];
-    } else {
-      let def_targets =
-        target_subterm_ids(~drill_let=false, IdTagged.rep_id(def), info_map);
-      /* Function-sugar keeps params in the binder, so anchor the args pattern too. */
-      switch (SugaredLet.detect(pat)) {
-      | Some((_f_name, args, _ret_ty)) =>
-        def_targets @ List.map(args, ~f=Pat.rep_id)
-      | None => def_targets
-      };
-    };
-  | Some(InfoExp({ user_term: { term: ModuleExp(_, def, _), _ }, _ })) =>
-    target_subterm_ids(IdTagged.rep_id(def), info_map)
+    binding(~pat, e, def)
+  | Some(InfoExp({ user_term: { term: ModuleExp(_, def, _), _ } as e, _ }))
+      when drill_let =>
+    binding(e, def)
   | Some(InfoMod({ user_term: item, _ })) =>
     switch (Mod.def(item)) {
     | Some(Exp(def)) =>
       switch (item.term) {
-      | ModLet(pat, _) =>
-        /* As a `let`: the def, and the args pattern of the function sugar. */
-        let def_targets =
-          target_subterm_ids(
-            ~drill_let=false,
-            IdTagged.rep_id(def),
-            info_map,
-          );
-        switch (SugaredLet.detect(pat)) {
-        | Some((_f_name, args, _ret_ty)) =>
-          def_targets @ List.map(~f=Pat.rep_id, args)
-        | None => def_targets
-        };
+      | ModLet(pat, _) => definition(~pat, def)
+      | ModuleMod(_)
+      | ModRenamed(_)
+      | ModVal(_) => definition(def)
+      | ModExp(_) => target_subterm_ids(Exp.rep_id(def), info_map)
       | Invalid(_)
       | EmptyHole
       | MultiHole(_)
-      | ModType(_)
-      | ModExp(_)
-      | ModuleMod(_)
-      | ModRenamed(_)
-      | ModVal(_) => target_subterm_ids(IdTagged.rep_id(def), info_map)
+      | ModType(_) => []
       }
     | Some(
         Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
