@@ -4310,20 +4310,14 @@ and prefix_name = (ty: t): option(t) =>
 
 /* Replace a checked prefix. The suffix keeps its own steps and
    arguments, including any change of namespace. */
-let rebase = (~find, path: t): option(t) => {
-  let changed = ref(false);
-  let path =
+let rebase = (~find, ~in_type=Fn.id, path: t): option(t) => {
+  let rebased =
     TypWalk.map_value_path(
-      (below, p) =>
-        switch (find(p)) {
-        | Some(q) =>
-          changed := true;
-          q;
-        | None => below(p)
-        },
+      ~in_type,
+      (below, p) => Option.value_or_thunk(find(p), ~default=() => below(p)),
       path,
     );
-  Option.some_if(changed^, path);
+  Option.some_if(!phys_equal(path, rebased), rebased);
 };
 
 /* What a type is called that is written as [name] where ctx is in scope: that,

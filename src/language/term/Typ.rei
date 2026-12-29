@@ -473,8 +473,9 @@ let long_path_root: t => option(TyVar.t);
 let canonical_path: (Ctx.t, t) => t;
 let same_path: (~same_type: (t, t) => bool, t, t) => bool;
 
-/* Change a prefix without changing the interpretation of any later step. */
-let rebase: (~find: t => option(t), t) => option(t);
+/* Change a prefix. A caller closing a path over local bindings
+   can close the types inside its remaining steps at the same time. */
+let rebase: (~find: t => option(t), ~in_type: t => t=?, t) => option(t);
 let member_aliases: (Ctx.t, t) => Ctx.module_aliases;
 
 /* A name or a path as written (`T`, `M.T`), without its tokens; None for any

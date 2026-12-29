@@ -3982,6 +3982,28 @@ module Abstract = {
        must itself be canonicalized before its root disappears. */
     let v = by(e.d, "A", b => fmt("let temp=f@<Int>(%s) in temp.x", b));
     public_result(declarations ++ fmt("let v=(%s) in m.read(v)", v), "0");
+    /* A second name outlives the scope of a type argument too.
+       A local definition can be spelled out. A hidden argument
+       needs another route to its owner among the exports. */
+    let local = pre ++ "let n=(type Age=Int in f@<Age>(A)) in ";
+    public_result(local ++ fmt("n.read(%s.x)", path), "0");
+    ignore(reject(local ++ "n.read(f@<Bool>(A).x)"));
+    let (owner, via) =
+      e.d.shadow
+        ? ("module Inner={module P=B}", "r.Inner.P.T")
+        : ("module P=B", "r.P.T");
+    let call = "module R=f@<B.T>(A)";
+    let members =
+      e.d.other_first ? owner ++ ";" ++ call : call ++ ";" ++ owner;
+    let pair =
+      pre
+      ++ fmt(
+           "let r=(module B:Id=%s in {%s}) in ",
+           implementation(e, e.repr, true),
+           members,
+         );
+    public_result(pair ++ fmt("r.R.read(%s@<%s>(A).x)", make, via), "0");
+    ignore(reject(pair ++ fmt("r.R.read(%s.x)", path)));
     let different =
       e.d.shadow
         ? maker ++ fmt("let z=%s@<Int>(A) in z.read(m.x)", make)
