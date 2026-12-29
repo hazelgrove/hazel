@@ -1343,6 +1343,36 @@ let operations = () => {
   );
 };
 
+/* The error of one wrong name is no reason for another theorem to stop. */
+let theorem_names = () => {
+  let exp =
+    Test_Evaluator_Prelude.parse_exp(
+      "((theorem 3 = true in 1), (theorem (a, b) = true in 1), (theorem (c, d) = true in 1))",
+    );
+  let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+  let result = Test_Evaluator_Prelude.evaluate(elab);
+  let explained = info =>
+    switch (Final.classify(Final.observe(info, result))) {
+    | Value
+    | Indeterminate(_) => true
+    | Unexplained(_) => false
+    };
+  Alcotest.(check(bool))("each has its error", true, explained(info));
+  let names =
+    List.filter(Statics.Map.error_ids(info), ~f=id =>
+      switch (Id.Map.find_exn(info, id)) {
+      | InfoHyp(_) => true
+      /* No other error is on the name itself. */
+      | _ => false
+      }
+    );
+  Alcotest.(check(list(bool)))(
+    "with the error of one name missing",
+    [false, false, false],
+    List.map(names, ~f=id => explained(Id.Map.remove(info, id))),
+  );
+};
+
 /* Ask about the proposed stop before requiring a visible mark. A missing
    mark would otherwise make even a failed cast look like a missed step. */
 let check_cast = (~steps, e) => {
@@ -1725,12 +1755,21 @@ let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun
 let tests = (
   "TypeSafety",
   [
+    Alcotest.test_case(
+      "each wrong name of a theorem needs its own error",
+      `Quick,
+      theorem_names,
+    ),
     holds_of(~speed=`Quick, "let x = 2 in theorem t = x + x == 4 in t"),
     holds_of(
       ~speed=`Quick,
       ~require_complete=true,
       "let t = 2 in theorem t = t + t == 4 in t",
     ),
+    /* What names no theorem stops the program, with an error. */
+    holds_of(~speed=`Quick, "theorem 3 = true in 1 + 1"),
+    holds_of(~speed=`Quick, "theorem (a, b) = true in 1 + 1"),
+    holds_of(~speed=`Quick, "(fun x -> theorem (t) = x in 1)(true)"),
     holds_of(
       ~speed=`Quick,
       ~require_complete=true,
@@ -2299,6 +2338,7 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
       List.iter(
         [
           "theorem ? = true in 1",
+          "theorem (?) = true in 1",
           "let f : poly ? -> Int = typfun (a, b) -> 1 in f@<Int>",
           "module M : { ?; let x : Int } = { let x = 1 } in M",
           "of_alfa_exp ? + 1 end",

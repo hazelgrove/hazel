@@ -25,6 +25,33 @@ let name = (h: t): option(Var.t) =>
   | MultiHole(_) => None
   };
 
+let is_unfinished = (h: t): bool =>
+  switch (h.term) {
+  | EmptyHole => true
+  | MultiHole([Pat(p)]) =>
+    switch (Pat.unannotated(p).term) {
+    | EmptyHole
+    | Invalid(_)
+    | MultiHole(_) => true
+    | Var(_)
+    | Wild
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Cons(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Ap(_)
+    | Parens(_)
+    | Projector(_)
+    | Asc(_) => false
+    }
+  /* The reader puts any other pattern into a hole as its only guest. */
+  | MultiHole(_)
+  | Invalid(_)
+  | Var(_) => false
+  };
+
 let cls_of_term: Grammar.hyp_term('a) => cls =
   fun
   | Invalid(_) => Invalid
