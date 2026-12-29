@@ -94,16 +94,71 @@ let rm_multi =
 };
 
 let rm_manual = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
-  Zipper.update_manuals(
-    map =>
-      List.filter(
-        ~f=((id, _)) => !List.mem(ids, id, ~equal=Id.equal),
-        map,
-      ),
-    z,
-  )
-  |> maybe_rm_pin(ids)
-  |> maybe_reset_cursor;
+  List.is_empty(ids)
+    ? z
+    : Zipper.update_manuals(
+        map =>
+          List.filter(
+            ~f=((id, _)) => !List.mem(ids, id, ~equal=Id.equal),
+            map,
+          ),
+        z,
+      )
+      |> maybe_rm_pin(ids)
+      |> maybe_reset_cursor;
+
+/* Drop refractor ids whose syntax has been deleted or commented out.
+ * Checks syntax.term_data first (O(probes)); only walks Segment.IDs.all
+ * when an id is absent from term_data, so probes inside folded projectors
+ * (which live in Projector.syntax) survive without paying a segment walk
+ * on ordinary frames. */
+let remove_orphaned_probes = (~syntax: CachedSyntax.t, z: Zipper.t): Zipper.t => {
+  let manuals = z.refractors.manuals;
+  let multi_ids = z.refractors.multis.ids;
+  let all_in_term_data =
+    List.for_all(manuals, ~f=((id, _)) => Id.Map.mem(syntax.term_data, id))
+    && Id.Map.for_alli(multi_ids, ~f=(~key as id, ~data as _) =>
+         Id.Map.mem(syntax.term_data, id)
+       );
+  if (all_in_term_data) {
+    z;
+  } else {
+    let seg_ids = Segment.IDs.all(syntax.segment) |> Id.Set.of_list;
+    let is_live = id =>
+      Id.Map.mem(syntax.term_data, id) || Id.Set.mem(seg_ids, id);
+    let dead_manuals =
+      List.filter_map(manuals, ~f=((id, _)) =>
+        is_live(id) ? None : Some(id)
+      );
+    let dead_multis =
+      Id.Map.keys(multi_ids) |> List.filter(~f=id => !is_live(id));
+    if (List.is_empty(dead_manuals) && List.is_empty(dead_multis)) {
+      z;
+    } else {
+      let z = rm_manual(dead_manuals, z);
+      if (List.is_empty(dead_multis)) {
+        z;
+      } else {
+        Zipper.update_refractors(z, r =>
+          {
+            ...r,
+            multis: {
+              ...r.multis,
+              ids:
+                Id.Map.filteri(r.multis.ids, ~f=(~key as id, ~data as _) =>
+                  !List.mem(dead_multis, id, ~equal=Id.equal)
+                ),
+            },
+            autoprobe_target:
+              List.filter(r.autoprobe_target, ~f=id =>
+                !List.mem(dead_multis, id, ~equal=Id.equal)
+              ),
+          }
+        );
+      };
+    };
+  };
+};
 
 /* A saved program can have a probe on a labeled entry: put it on the value. */
 let move_probes_to_values = (~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
@@ -219,10 +274,19 @@ let add_manual_targets =
   set_pending_probe(sorted_ids, z);
 };
 
+/* Only probe ids that exist in the surface syntax (syntax.term_data):
+ * info_map is computed on the canonically completed segment and may
+ * contain synthetic grout ids for missing operands/shards, which could
+ * never be rendered or removed if stored in refractors. */
+let live_target_ids =
+    (~syntax: CachedSyntax.t, id: Id.t, info_map: Statics.Map.t): list(Id.t) =>
+  target_subterm_ids(id, info_map)
+  |> List.filter(~f=Id.Map.mem(syntax.term_data));
+
 let add_manual =
     (~syntax: CachedSyntax.t, id: Id.t, info_map: Statics.Map.t, z: Zipper.t)
     : Zipper.t =>
-  switch (target_subterm_ids(id, info_map)) {
+  switch (live_target_ids(~syntax, id, info_map)) {
   | [] =>
     /* Not probeable: a pending_probe_cursor that never resolves would suppress alignment and force CellEditor's double-calculate pass. */
     z
@@ -350,32 +414,39 @@ let add_multi =
     )
     : Zipper.t => {
   /* drill=false probes the id directly, no subterm drilling (auto probe stays on the top-level def). */
-  let target_ids = drill ? target_subterm_ids(id, info_map) : [id];
-  let z =
-    Zipper.update_refractors(z, refractors =>
-      {
-        ...refractors,
-        multis: {
-          ...refractors.multis,
-          ids:
-            List.fold_left(
-              ~f=(map, id) => Id.Map.set(map, ~key=id, ~data=()),
-              ~init=z.refractors.multis.ids,
-              target_ids,
-            ),
-        },
-      }
-    )
-    |> add_ids_from_multi_term(~syntax, ~info_map);
-
-  if (set_pending_cursor) {
-    /* same target_ids as multis.ids, so ephemeral ids match for sample lookup */
-    let ephemeral_ids =
-      List.concat_map(~f=ids_from_term(~syntax, ~info_map), target_ids);
-    let sorted_ids = sort_ids_lexically(~syntax, ephemeral_ids);
-    set_pending_probe(sorted_ids, z);
-  } else {
+  let target_ids =
+    drill
+      ? live_target_ids(~syntax, id, info_map)
+      : Id.Map.mem(syntax.term_data, id) ? [id] : [];
+  if (List.is_empty(target_ids)) {
     z;
+  } else {
+    let z =
+      Zipper.update_refractors(z, refractors =>
+        {
+          ...refractors,
+          multis: {
+            ...refractors.multis,
+            ids:
+              List.fold_left(
+                ~f=(map, id) => Id.Map.set(map, ~key=id, ~data=()),
+                ~init=z.refractors.multis.ids,
+                target_ids,
+              ),
+          },
+        }
+      )
+      |> add_ids_from_multi_term(~syntax, ~info_map);
+
+    if (set_pending_cursor) {
+      /* same target_ids as multis.ids, so ephemeral ids match for sample lookup */
+      let ephemeral_ids =
+        List.concat_map(~f=ids_from_term(~syntax, ~info_map), target_ids);
+      let sorted_ids = sort_ids_lexically(~syntax, ephemeral_ids);
+      set_pending_probe(sorted_ids, z);
+    } else {
+      z;
+    };
   };
 };
 
@@ -651,7 +722,7 @@ let toggle_statics =
   if (!can_statics(id, info_map)) {
     z;
   } else {
-    let target_ids = target_subterm_ids(id, info_map);
+    let target_ids = live_target_ids(~syntax, id, info_map);
     let add_statics = z =>
       List.fold_left(
         ~f=(z, id) => Zipper.add_manual(id, Statics, z),
@@ -675,7 +746,7 @@ let place_statics_at =
   if (!can_statics(id, info_map)) {
     z;
   } else {
-    let target_ids = target_subterm_ids(id, info_map);
+    let target_ids = live_target_ids(~syntax, id, info_map);
     let add_statics = z =>
       List.fold_left(
         ~f=(z, tid) => Zipper.add_manual(tid, Statics, z),

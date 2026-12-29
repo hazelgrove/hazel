@@ -888,9 +888,119 @@ let clear_autoprobe_tests = [
   ),
 ];
 
+/* Manual/multi refractors must never point to dead ids absent from both
+   syntax.term_data and Segment.IDs.all (which recurses into Fold projectors). */
+let orphan_probe_tests = [
+  test_case(
+    "deleting a probed expression prunes its manual probe",
+    `Quick,
+    () => {
+      let probed =
+        cell_of("let x = 1 + ¦2 in x")
+        |> calculate_cell(~probe_all=false, ~is_edited=true)
+        |> perform_cell(~probe_all=false, Probe(ToggleManual))
+        |> calculate_cell(~probe_all=false, ~is_edited=true);
+      check(
+        int,
+        "manual probe placed",
+        1,
+        List.length(probed.editor.editor.state.zipper.refractors.manuals),
+      );
+      let deleted =
+        probed
+        |> perform_cell(~probe_all=false, Select(All))
+        |> perform_cell(~probe_all=false, Destruct(Local(Left, ByChar)))
+        |> calculate_cell(~probe_all=false, ~is_edited=true);
+      check(
+        int,
+        "manual probe pruned after deletion",
+        0,
+        List.length(deleted.editor.editor.state.zipper.refractors.manuals),
+      );
+    },
+  ),
+  test_case(
+    "commenting out a probed line prunes its manual probe",
+    `Quick,
+    () => {
+      let probed =
+        cell_of("let x = ¦1 in\nx")
+        |> calculate_cell(~probe_all=false, ~is_edited=true)
+        |> perform_cell(~probe_all=false, Probe(ToggleManual))
+        |> calculate_cell(~probe_all=false, ~is_edited=true);
+      check(
+        int,
+        "manual probe placed",
+        1,
+        List.length(probed.editor.editor.state.zipper.refractors.manuals),
+      );
+      let commented =
+        probed
+        |> perform_cell(~probe_all=false, ToggleLineComment)
+        |> calculate_cell(~probe_all=false, ~is_edited=true);
+      check(
+        int,
+        "manual probe pruned after commenting line",
+        0,
+        List.length(commented.editor.editor.state.zipper.refractors.manuals),
+      );
+    },
+  ),
+  test_case(
+    "toggling a probe on an incomplete let does not add a synthetic orphan",
+    `Quick,
+    () => {
+      let toggled =
+        cell_of("¦let x = ")
+        |> calculate_cell(~probe_all=false, ~is_edited=true)
+        |> perform_cell(~probe_all=false, Probe(ToggleManual))
+        |> calculate_cell(~probe_all=false, ~is_edited=true);
+      let z = toggled.editor.editor.state.zipper;
+      let syntax = toggled.editor.editor.syntax;
+      let seg_ids = Segment.IDs.all(syntax.segment) |> Id.Set.of_list;
+      let orphans =
+        List.filter(z.refractors.manuals, ~f=((id, _)) =>
+          !Id.Map.mem(syntax.term_data, id) && !Id.Set.mem(seg_ids, id)
+        );
+      check(int, "zero orphaned manual probes", 0, List.length(orphans));
+    },
+  ),
+  test_case(
+    "folding a probed expression preserves its manual probe until unfolded",
+    `Quick,
+    () => {
+      let probed =
+        cell_of("let x = ¦1 in x")
+        |> calculate_cell(~probe_all=false, ~is_edited=true)
+        |> perform_cell(~probe_all=false, Probe(ToggleManual))
+        |> calculate_cell(~probe_all=false, ~is_edited=true);
+      check(
+        int,
+        "manual probe placed",
+        1,
+        List.length(probed.editor.editor.state.zipper.refractors.manuals),
+      );
+      let folded =
+        probed
+        |> perform_cell(
+             ~probe_all=false,
+             Project(SetIndicated(Specific(Fold))),
+           )
+        |> calculate_cell(~probe_all=false, ~is_edited=true);
+      check(
+        int,
+        "manual probe preserved inside fold projector",
+        1,
+        List.length(folded.editor.editor.state.zipper.refractors.manuals),
+      );
+    },
+  ),
+];
+
 let tests = [
   ("Autoprobe.All", all_mode_tests),
   ("Autoprobe.Clear", clear_autoprobe_tests),
+  ("Autoprobe.Orphans", orphan_probe_tests),
   ("Autoprobe.ProbeAll", probe_all_tests),
   ("Autoprobe.Pause", pause_tests),
   ("Autoprobe.BasicLet", basic_let_tests),

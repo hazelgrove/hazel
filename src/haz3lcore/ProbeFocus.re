@@ -275,6 +275,7 @@ let editor_effects =
     : Zipper.t =>
   z
   |> ProbePerform.move_probes_to_values(~info_map)
+  |> ProbePerform.remove_orphaned_probes(~syntax)
   |> ProbePerform.remove_colliding_probes(~syntax)
   |> drop_dead_pin(~dynamics)
   |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
