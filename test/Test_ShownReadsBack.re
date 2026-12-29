@@ -882,6 +882,11 @@ let examples = [
       );
     },
   ),
+  module_elaboration(
+    ~show_ascriptions=false,
+    "A partially ascribed tuple hides the same fixpoint on both prints",
+    "let (f, g : Int -> Int) = (fun n -> if n <= 0 then 0 else g(n-1), fun n -> f(n)) in f",
+  ),
   /* A step puts the definition into the body, and its binder there differs
      from the fixpoint's in what no print shows. */
   test_case(
