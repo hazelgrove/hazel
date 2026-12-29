@@ -161,17 +161,18 @@ let copy_descendant_entries =
     (~root_id: Id.t, ~root: Exp.t, ~prev: t('state), incr: t('state))
     : t('state) => {
   let acc = ref(incr);
-  let f_exp = (continue, e: Exp.t): Exp.t => {
-    let sub_id = Exp.rep_id(e);
-    if (!Id.equal(sub_id, root_id)) {
-      switch (Id.Map.find(prev.entries, sub_id)) {
-      | Some(sub_entry) => acc := add_entry(sub_id, sub_entry, acc^)
-      | None => ()
+  Exp.iter_ids(
+    root,
+    ~f=ids => {
+      let sub_id = List.hd_exn(ids);
+      if (!Id.equal(sub_id, root_id)) {
+        switch (Id.Map.find(prev.entries, sub_id)) {
+        | Some(sub_entry) => acc := add_entry(sub_id, sub_entry, acc^)
+        | None => ()
+        };
       };
-    };
-    continue(e);
-  };
-  let _ = TermBase.Exp.map_term(~f_exp, root);
+    },
+  );
   acc^;
 };
 
@@ -184,17 +185,26 @@ let copy_descendant_entries =
 let ids_under =
     (~finished=empty, entries: Id.Map.t(entry('state))): list(Id.t) => {
   let acc = ref([]);
-  Id.Map.iteri(
+  Id.Map.iter(
     entries,
-    ~f=(~key as root_id, ~data as entry) => {
-      let f_exp = (continue, e: Exp.t): Exp.t => {
+    ~f=entry => {
+      let root = entry.prev_program_term;
+      /* Marshal preserves sharing within a batch. A wrapper under its body's
+         id can cover more than that body. Across batches only program ids
+         survive, so use ProgramEntries' guarantee of one term per entry id. */
+      let skip_exp = e => {
         let id = Exp.rep_id(e);
-        acc := [id, ...acc^];
-        Id.equal(id, root_id)
-        || !(Id.Map.mem(entries, id) || Id.Map.mem(finished.entries, id))
-          ? continue(e) : e;
+        !phys_equal(root, e)
+        && (
+          switch (Id.Map.find(entries, id)) {
+          | Some(other) => phys_equal(other.prev_program_term, e)
+          | None => Id.Map.mem(finished.entries, id)
+          }
+        );
       };
-      ignore(TermBase.Exp.map_term(~f_exp, entry.prev_program_term));
+      Exp.iter_ids(root, ~skip_exp, ~f=ids =>
+        acc := [List.hd_exn(ids), ...acc^]
+      );
     },
   );
   acc^;

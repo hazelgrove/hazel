@@ -97,6 +97,48 @@ let rep_id: t => Id.t = IdTagged.rep_id;
 let term_of: t => term = IdTagged.term_of;
 let unwrap: t => (term, term => t) = IdTagged.unwrap;
 
+/* [f] on the ids of each expression and module item in [root], outermost
+   first, and with [~patterns] on those of each pattern too. [~skip_exp]
+   cuts off an expression subtree without visiting it.
+
+   A program is as deep as it is long: the rest of it is the body of a `let`.
+   A frame for each on the way down is more than a browser's stack has at a
+   thousand of them, so what map_term would go into next waits in a list. */
+let iter_ids =
+    (~patterns=false, ~skip_exp=_ => false, ~f: list(Id.t) => unit, root: t)
+    : unit => {
+  let inside = ref([]);
+  let later = (continue, tagged) => {
+    let visit = () => {
+      f(IdTagged.ids(tagged));
+      ignore(continue(tagged));
+    };
+    inside := [visit, ...inside^];
+    tagged;
+  };
+  let exp = (continue, e) => skip_exp(e) ? e : later(continue, e);
+  let now = (continue, tagged) => {
+    if (patterns) {
+      f(IdTagged.ids(tagged));
+    };
+    continue(tagged);
+  };
+  let rec go = waiting =>
+    switch (waiting) {
+    | [] => ()
+    | [visit, ...waiting] =>
+      inside := [];
+      visit();
+      go(List.rev_append(inside^, waiting));
+    };
+  go([
+    () =>
+      ignore(
+        map_term(~f_exp=exp, ~f_mod=later, ~f_pat=now, ~f_mpat=now, root),
+      ),
+  ]);
+};
+
 let strip_projectors =
   map_term(
     ~f_exp=
