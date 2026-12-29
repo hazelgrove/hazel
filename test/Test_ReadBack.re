@@ -1271,6 +1271,8 @@ let invalid_input_tests = (
           "module x:() {let x=1} in x",
           "module x:() {module x=?} in x",
           "module x:() {let `x` === = ()} in x",
+          "module:a{let x == b = 1}",
+          "module:a{let x == b = 1 in b}",
         ],
         ~f=text =>
         check(
@@ -1412,6 +1414,8 @@ let invalid_input_tests = (
           "x:{module M rec a -> b}",
           "x:{module x !}",
           "x:{let x !}",
+          "1 : { let x == b = 1 }",
+          "1 : { let x == b = 1; let y : Int }",
           "x:{type t=x !}",
           {|let x : { let a : Int  1 * "a" } = {} in x|},
         ],
