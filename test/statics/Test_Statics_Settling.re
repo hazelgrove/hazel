@@ -335,6 +335,7 @@ let other_marks_on_a_typ =
               Haz3lcore.ErrorPrint.string_of_marks(info, [mark]),
             ),
         Mark.[
+          DynamicError(DivideByZero),
           BuiltinError(ArgumentMustBeTuple),
           Free("x"),
           IsBadPartialAp(NoDeferredArgs),

@@ -194,15 +194,16 @@ let float_op = (fn, d) => {
   Some(Fresh.Exp.float(fn(f)));
 };
 
-/* An off-domain atom builtin application (e.g. int_of_string("abc"), or
-   int_of_float(nan)) must not become an anonymous stuck term: surface the
-   InvalidOperationError from Atom.convert as a DynamicErrorHole attributing
-   the failed application, mirroring the mod builtins in BuiltinsBase. */
-let atom_builtin_error =
-    (name: string, d: DHExp.t, err: InvalidOperationError.t): DHExp.t =>
-  Fresh.Exp.dynamic_error_hole(
-    Fresh.Exp.ap(Operators.Forward, Fresh.Exp.builtin_fun(name), d),
-    err,
+/* What a call to a builtin gives that has no result for this argument, as
+   int_of_string("abc"): an error hole that names the call. None would leave a
+   stuck term that does not say why, as for an argument with a hole. */
+let undefined =
+    (name: string, d: DHExp.t, err: InvalidOperationError.t): option(DHExp.t) =>
+  Some(
+    Fresh.Exp.dynamic_error_hole(
+      Fresh.Exp.ap(Operators.Forward, Fresh.Exp.builtin_fun(name), d),
+      err,
+    ),
   );
 
 let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
@@ -216,7 +217,7 @@ let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
         let-unbox x = (Atom(k1), d);
         switch (f(x)) {
         | Ok(x) => Some(Atom(Atom.repack(k2, x)) |> Exp.fresh)
-        | Error(err) => Some(atom_builtin_error(name, d, err))
+        | Error(err) => undefined(name, d, err)
         };
       },
       custom_statics: None,
@@ -239,7 +240,7 @@ let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
             let-unbox y = (Atom(k2), y);
             switch (f(x, y)) {
             | Ok(x) => Some(Atom(Atom.repack(k3, x)) |> Exp.fresh)
-            | Error(err) => Some(atom_builtin_error(name, d, err))
+            | Error(err) => undefined(name, d, err)
             };
           }
         ),

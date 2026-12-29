@@ -1271,11 +1271,25 @@ module Transition = (EV: EV_MODE) => {
       switch (Operators.semantics_of_bin_op(op)) {
       | Undefined(_) => Indet
       | DefinedPoly(poly_op) =>
+        /* What has a hole may be comparable once that is filled. */
+        let incomparable = () =>
+          Ascriptions.is_finished(d1) && Ascriptions.is_finished(d2)
+            ? Step({
+                expr:
+                  dynamic_error_hole(
+                    BinOp(op, d1, d2) |> rewrap,
+                    Incomparable,
+                  ),
+                side_effects: [],
+                kind: BinOp(op),
+                is_value: true,
+              })
+            : Indet;
         if (!DHExp.ty_comparable(d1, d2)) {
-          Indet;
+          incomparable();
         } else {
           switch (DHExp.poly_equal(d1, d2)) {
-          | None => Indet
+          | None => incomparable()
           | Some(true) =>
             Step({
               expr:
@@ -1297,7 +1311,7 @@ module Transition = (EV: EV_MODE) => {
               is_value: false,
             })
           };
-        }
+        };
       | Defined(in_ty1, in_ty2, out_ty, f) =>
         let-unbox n1 = (Atom(in_ty1), d1);
         let-unbox n2 = (Atom(in_ty2), d2);

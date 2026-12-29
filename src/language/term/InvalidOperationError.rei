@@ -1,6 +1,9 @@
 [@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type t =
   | InvalidOfString
+  | InvalidBoolOfString
+  | InvalidEscape
+  | InvalidPattern
   | IndexOutOfBounds
   | DivideByZero
   | NegativeExponent

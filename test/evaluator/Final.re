@@ -15,11 +15,14 @@ type reason =
   | Failed_cast
   | Marked
   | Unbound
-  | Undefined_operation;
+  | Undefined_operation
+  | Proposition;
 
 type evidence =
   | Rejected(Exp.t)
-  | Failed_ascription;
+  | Failed_ascription
+  | No_operator
+  | No_result(InvalidOperationError.t);
 
 exception Not_final(Exp.t);
 
@@ -28,7 +31,7 @@ exception Not_final(Exp.t);
 let both = (left, right) =>
   switch (left) {
   /* A partial operation must never hide a failed cast in a sibling. */
-  | Some(Undefined_operation) => Option.first_some(right, left)
+  | Some(Undefined_operation | Proposition) => Option.first_some(right, left)
   | Some(Hole | Failed_cast | Marked | Unbound)
   | None => Option.first_some(left, right)
   };
@@ -396,7 +399,9 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     | (Some(_), _) => why
     | (None, Ready) => stuck()
     | (None, Wrong_shape) => failed
-    | (None, Undefined) => Some(Undefined_operation)
+    | (None, No_operator) =>
+      require_mark(e, No_operator);
+      Some(Marked);
     };
   let bool = (v: Exp.t) =>
     switch (go(v), v.term) {
@@ -428,6 +433,16 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
       | _ => false,
     )
       ? Some(Unbound) : stuck()
+  /* An operation without a result must have become an error hole. The
+     error must be the one that its operands explain. [observe] asks for
+     the marks of all error holes. */
+  | DynamicErrorHole({ term: BinOp(Poly(_), a, b), _ }, Incomparable) =>
+    /* A hole in either side could still settle it. */
+    switch (both(go(a), go(b))) {
+    | None when !FinalOps.comparable(a, b) => Some(Undefined_operation)
+    | None
+    | Some(_) => stuck()
+    }
   | DynamicErrorHole(op, err) =>
     if (FinalOps.domain_error(op, err)) {
       Some(Undefined_operation);
@@ -436,7 +451,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     }
   /* A universal proposition has no computational interpretation.
      It is a proof obligation. */
-  | Forall(_) => Some(Undefined_operation)
+  | Forall(_) => Some(Proposition)
   /* Every abbreviation must have been replaced, even beside a hole.
      A missing or ill-sorted abbreviation leaves a hole of its own. */
   | DrvQuote(drv, _) =>
@@ -478,7 +493,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
   | If(v, _, _)
   | BinOp(Bool(And | Or), v, _) => bool(v)
   /* Other operators need all operands. On values they must step
-     unless unboxing fails or the operation is undefined. */
+     unless unboxing fails or the type has no such operator. */
   | UnOp(op, v) => operation(go(v), FinalOps.unary(op, v))
   | BinOp(op, a, b) =>
     operation(both(go(a), go(b)), FinalOps.binary(op, a, b))
@@ -496,9 +511,8 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
     | BuiltinFun(name) =>
       if (!FinalOps.builtin(name, v)) {
         Option.first_some(why, failed);
-      } else if (FinalOps.outside_domain(name, v)) {
-        Some(Undefined_operation);
       } else {
+        /* Outside its domain it must step too, to an error hole. */
         stuck();
       }
     | DeferredAp(_, es) =>
@@ -606,6 +620,23 @@ type observation = {
   required: list((Exp.t, evidence)),
 };
 
+/* Every error hole of a term, also in the body of a function, which is a
+   value whatever is in it. A user sees none of them but by their marks. */
+let error_holes = (e: Exp.t) => {
+  let found = ref([]);
+  let f_exp = (continue, e: Exp.t) => {
+    switch (e.term) {
+    | DynamicErrorHole(op, err) =>
+      found := [(op, No_result(err)), ...found^]
+    /* No other form is an error of the evaluation. */
+    | _ => ()
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, e));
+  found^;
+};
+
 let observe = (~probe=false, info, e): observation => {
   let required = ref([]);
   let require_mark = (site, evidence) =>
@@ -621,12 +652,13 @@ let observe = (~probe=false, info, e): observation => {
     };
   {
     status,
-    required: required^,
+    required: required^ @ error_holes(e),
   };
 };
 
 /* A failed cast marks the operand or the offending label itself. A
-   missing case marks the match, with a pattern or the rejected value.
+   missing case marks the match, with a pattern or the rejected value. An
+   operation without a result is marked itself, with the error that it had.
    A mark on another field or a different failure cannot explain either. */
 let classify = (~shown=Statics.Map.empty, { status, required }) => {
   let at = (id, f) =>
@@ -668,6 +700,18 @@ let classify = (~shown=Statics.Map.empty, { status, required }) => {
         | _ => false,
       )
       || wrong_label(site)
+    | No_operator =>
+      here(
+        fun
+        | BadOperator(_) => true
+        | _ => false,
+      )
+    | No_result(err) =>
+      here(
+        fun
+        | DynamicError(shown) => InvalidOperationError.equal(shown, err)
+        | _ => false,
+      )
     };
   };
   switch (List.find(required, ~f=x => !covered(x))) {

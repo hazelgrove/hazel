@@ -16,6 +16,7 @@ let hole_any = (): Any.t => Exp(Language.Exp.fresh(EmptyHole));
 /* One mark per constructor family we rely on, listed in declaration
    order, i.e. from highest to lowest priority. */
 let ordered = (): list(Mark.t) => [
+  DynamicError(DivideByZero),
   BuiltinError(ArgumentMustBeTuple),
   Free("x"),
   IsBadPartialAp(NoDeferredArgs),
