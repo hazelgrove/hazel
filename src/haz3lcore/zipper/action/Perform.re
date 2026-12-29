@@ -975,7 +975,10 @@ let settle =
     | Put_down
     | Destruct(_)
     | Cut
-    | ApplyCompletion(_) => trigger(z)
+    | ApplyCompletion(Next) => trigger(z)
+    /* A plan restores the caret beside an existing piece. Landing
+       after a call there does not mean its close was typed there. */
+    | ApplyCompletion(All | One(_))
     | Reparse
     | Buffer(_)
     | Paste(_)

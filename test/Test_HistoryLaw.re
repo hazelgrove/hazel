@@ -158,11 +158,80 @@ let restored_offer =
     },
   );
 
+let probe_cursor =
+  Alcotest.test_case(
+    "Undo and redo restore the probe cursor around a projector",
+    `Quick,
+    () => {
+      let play = (setup, kind) => {
+        let observe = start();
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (before, key, clipboard, after) => {
+              let z = zipper(after);
+              switch (key) {
+              | Edit(Project(_)) =>
+                Alcotest.(check(bool))(
+                  "projected with an automatic probe",
+                  true,
+                  !phys_equal(before, after)
+                  && !Util.Id.Map.is_empty(z.refractors.multis.ephemerals),
+                )
+              | _ => ()
+              };
+              observe(before, key, clipboard, after);
+            },
+          setup
+          @ [
+            Edit(Project(SetIndicated(Specific(kind)))),
+            Edit(Insert("[")),
+            Undo,
+            Redo,
+            Undo,
+            Undo,
+            Redo,
+            Redo,
+          ],
+        );
+      };
+      let literal = (text, kind) => {
+        let len = Token.length(text);
+        play(
+          [
+            Edit(Paste(text ++ " +\n 2")),
+            click(at(len + 1)),
+            Edit(Probe(ToggleAuto)),
+            Edit(Select(PointToPoint((at(len), at(0))))),
+          ],
+          kind,
+        );
+      };
+      literal("1", Slider);
+      literal("true", Checkbox);
+      literal("\"a\"", TextArea);
+      play(
+        [
+          Edit(Paste("1 :#")),
+          Edit(Probe(ToggleAuto)),
+          Edit(Select(All)),
+          Edit(Copy),
+          left,
+          PasteClipboard,
+          click(at(2)),
+          Edit(Insert("\n")),
+        ],
+        Fold,
+      );
+    },
+  );
+
 let tests = (
   "History Law",
   [
     restores,
     restored_offer,
+    probe_cursor,
     ...law(
          ~start,
          ~kinds=["history"],
