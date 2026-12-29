@@ -2,21 +2,25 @@
  * ~ everything below the main panel, but above the code
  * display in the hierarchy */
 
+/* Each editor sets its own gutter. A rewrite box sits inside a proof
+ * line and shouldn't inherit that line's space. */
+.code-editor {
+  --editor-gutter: 0px;
+}
+
+.code-editor.with-gutter {
+  --editor-gutter: 1em;
+}
+
 #main .code-editor {
   /* Only code in primary editor is selectable atm */
   cursor: text;
   flex-direction: row;
   /* Override the padding on children of .cell and .code-scroll below. */
-  padding-left: 0;
+  padding-left: var(--editor-gutter);
   /* Suppress browser focus outline — editors use tabindex for keyboard
    * focus but have their own visual selection indicators */
   outline: none;
-}
-
-/* Where line numbers would be, while there are none. Only for an editor whose
- * view asks for it: a cell's code, results, stepper lines. */
-#main .code-editor.with-gutter {
-  padding-left: 1em;
 }
 
 

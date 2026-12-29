@@ -759,6 +759,9 @@ body.sample-resizing * {
    * so min-width is the outer width (padding included) */
   min-width: var(--code-box-stripe-width, 100%);
   width: max-content;
+  /* Extend the stripe across the editor's gutter without moving its contents. */
+  margin-left: calc(-1 * var(--editor-gutter, 0px));
+  padding-left: var(--editor-gutter, 0px);
   padding-right: 1em;
   /* The probed term's hooked underline dips about a pixel below its line, so
    * the stripe starts one pixel lower: a transparent top border keeps the
@@ -771,13 +774,6 @@ body.sample-resizing * {
    * that a card takes (below) */
   max-height: calc(15 * var(--row-height-px) + 3px);
   overflow: hidden auto;
-}
-
-/* Negative margin + padding take the stripe back over the editor's gutter
- * (cell.css), flush to the cell's edge */
-.code-editor.with-gutter .below-wrapper {
-  margin-left: -1em;
-  padding-left: 1em;
 }
 
 /* Persistent-when-overflowing scrollbar (Chromium/Safari). NB: setting
