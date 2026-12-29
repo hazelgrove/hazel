@@ -308,6 +308,26 @@ let error_says = (source, phrase) => {
 
 let shown_tests = [
   shows(
+    "A chain of sibling aliases agrees at the first name",
+    "module M={type A=Int;type B=A;type C=B} in let it=[(1:M.A),(1:M.C)] in it",
+    "[M.A]",
+  ),
+  shows(
+    "A second module name keeps all the earlier sibling names",
+    "module M={module X={type A=Int;type B=A;type C=B}} in module N=M in let it=[(1:N.X.C),(1:M.X.A)] in it",
+    "[M.X.A]",
+  ),
+  shows(
+    "A chain of type functions retains the argument of the shared name",
+    "module M={type A(a)=[a];type B=A;type C=B} in let it=[([]:M.A(Int)),([]:M.C(Int))] in it",
+    "[M.A(Int)]",
+  ),
+  shows(
+    "An applied sibling is another name of the application",
+    "module M={type A(a)=[a];type B=A(Int);type C=B} in let it=[([]:M.A(Int)),([]:M.C)] in it",
+    "[M.A(Int)]",
+  ),
+  shows(
     "A submodule is a second name after its enclosing module leaves",
     "module M={type T=Int;let x:T=1} in let it=(module P={module N=M} in P.N.x) in it",
     "M.T",

@@ -1203,25 +1203,24 @@ let of_member_refs =
   });
 };
 
-/* Read each member through [self], or on its own against the closed prefix.
-   Only replace the reference. Its projections, applications, and their
-   arguments are already present in the type. */
-let rec resolved_items =
-        (~self: option(t)=?, s: Grammar.signature(IdTagged.IdTag.t))
-        : list(Sig.t) => {
+/* Read each member through its owner, or on its own against the closed
+   prefix. A signature names types but supplies no module value. */
+let rec read_items =
+        (~owner, s: Grammar.signature(IdTagged.IdTag.t)): list(Sig.t) => {
   let (_, items) =
     List.fold_map(
       ClosedSig.items(Sig.closed(s)),
       ~init=[],
       ~f=(members, item) => {
         let read = ({ root, _ }: Grammar.member_ref, source: t) =>
-          switch (self) {
-          | Some(self) =>
-            switch (root) {
-            | ValueRoot(name) => project(~last=ModuleStep, self, [name])
-            | TypeRoot(name) => project(self, [name])
-            }
-          | None =>
+          switch (owner, root) {
+          | (`Module(self), ValueRoot(name)) =>
+            project(~last=ModuleStep, self, [name])
+          | (`Module(self), TypeRoot(name)) => project(self, [name])
+          | (`Signature(self), TypeRoot(name)) =>
+            ProdProjection(self, Label.temp(Label(name))) |> temp
+          | (`Signature(_), ValueRoot(_))
+          | (`Alone, _) =>
             let definition =
               switch (root) {
               | ValueRoot(name) => Sig.find_value(members, name)
@@ -1250,7 +1249,7 @@ let rec resolved_items =
                 { term: Label(name), _ },
               ),
             ) =>
-            selected(kind, Sig.members(resolved_items(s)), name)
+            selected(kind, Sig.members(read_items(~owner=`Alone, s)), name)
             |> Option.value(~default=Unknown(Internal) |> temp)
           | _ => ty
           };
@@ -1271,6 +1270,12 @@ let rec resolved_items =
     );
   items;
 };
+
+let resolved_items = (~self: option(t)=?, s) =>
+  read_items(
+    ~owner=Option.value_map(self, ~default=`Alone, ~f=x => `Module(x)),
+    s,
+  );
 
 let sig_members = (~self: option(t)=?, s): list(Sig.member) =>
   Sig.members(resolved_items(~self?, s));
@@ -4624,6 +4629,41 @@ let called_by = (ctx: Ctx.t, name: t): list(IdTagged.IdTag.called) => {
 let at_args = (fn, args) =>
   List.fold(args, ~init=fn, ~f=(fn, arg) => TypParamAp(fn, arg) |> temp);
 
+/* An alias of a sibling has every name on the way to its definition.
+   Only follow another type member of this same owner. A recursive
+   signature can otherwise keep adding projections to that owner. */
+let sibling_names = (ctx, selection, owner, signature, label) => {
+  let through =
+    Option.is_some(selection) ? `Module(owner) : `Signature(owner);
+  let members = Sig.members(read_items(~owner=through, signature));
+  let rec follow = (seen, label, args) =>
+    switch (Sig.find_type_def(members, label)) {
+    | Some(def) when !Set.mem(seen, label) =>
+      let (head, given) = head_and_args(def);
+      let args = given @ args;
+      let names =
+        name_of(head)
+        |> Option.value_map(~default=[], ~f=name =>
+             List.map(called_by(ctx, name), ~f=called =>
+               {
+                 ...called,
+                 args,
+               }
+             )
+           );
+      switch (term_of(head)) {
+      | Path(Select(left, TypeStep, { term: Label(next), _ }))
+      | ProdProjection(left, { term: Label(next), _ })
+          when fast_equal(left, owner) =>
+        names @ follow(Set.add(seen, label), next, args)
+      | _ => names
+      };
+    | Some(_)
+    | None => []
+    };
+  follow(Set.empty((module String)), label, []);
+};
+
 let position_label = (i: int): Label.t =>
   Label.temp(Label(position_mark ++ Int.to_string(i)));
 let entry_at = (tys: list(TupleEntry.t(t)), label: string): option(t) =>
@@ -6043,10 +6083,7 @@ and normalize_term =
         switch (operand.term) {
         | Sig(s) =>
           let* definition = Sig.find_type_def(members_of(operand), name);
-          let written = Sig.find_type_def(sig_members(~self=tuple, s), name);
-          let names =
-            Option.bind(written, ~f=name_of)
-            |> Option.value_map(~default=[], ~f=called_by(ctx));
+          let names = sibling_names(ctx, selection(ty), tuple, s, name);
           Some((definition, names));
         | _ => None
         };
