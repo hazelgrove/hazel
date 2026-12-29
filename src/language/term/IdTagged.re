@@ -77,7 +77,9 @@ module IdTag = {
   }
   and quoted =
     | FreeName(TyVar.t)
-    | ModulePath(Grammar.typ_t(t))
+    /* The binder of the spelling in the quotation, for substitution,
+       and its canonical path, for comparison across second names. */
+    | ModulePath(Id.t, Grammar.typ_t(t))
     /* The variable a signature hole can quote. Once supplied, its
        value is shared, like a closure's environment. It is never
        displayed, renamed, or evaluated as part of this syntax. */

@@ -49,29 +49,6 @@ let assign_name_if_none = (t, name) =>
     t,
   );
 
-/* The type stored on a constructor, which `Exp.map_term` does not visit:
-   [f_typ] does not see it, so callers that rewrite types must handle it. */
-let map_constructor_typ = (f: Typ.t => Typ.t, exp: t): t =>
-  switch (term_of(exp)) {
-  | Constructor(c, Some(Some(ty))) =>
-    let (_, rewrap) = IdTagged.unwrap(exp);
-    (Constructor(c, Some(Some(f(ty)))): term) |> rewrap;
-  /* Any other expression stores no constructor type for [f] to rewrite: its
-     embedded types, if any, are reached by [f_typ], and its subterms by the
-     traversal that calls this helper on each of them. */
-  | _ => exp
-  };
-
-/* The same for the type stored on a constructor in a pattern. */
-let map_constructor_pat_typ = (f: Typ.t => Typ.t, pat: Pat.t): Pat.t =>
-  switch (Pat.term_of(pat)) {
-  | Constructor(c, Some(Some(ty))) =>
-    let (_, rewrap) = IdTagged.unwrap(pat);
-    (Constructor(c, Some(Some(f(ty)))): Pat.term) |> rewrap;
-  /* As in [map_constructor_typ]. */
-  | _ => pat
-  };
-
 /* The type variables free in some type embedded in [exp], including the
    types stored on constructors. Those bound by a `TypFun` in [exp] are
    included, which is harmless when picking a name apart from all of them. */

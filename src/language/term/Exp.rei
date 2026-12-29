@@ -76,6 +76,9 @@ let info_ids: t => list(Id.t);
 let is_fun: t => bool;
 /* Whether the term is itself a module (not looking through parens). */
 let is_module: t => bool;
+/* Constructor evidence is outside the ordinary syntax traversal. */
+let map_constructor_typ: (Typ.t => Typ.t, t) => t;
+let map_constructor_pat_typ: (Typ.t => Typ.t, Pat.t) => Pat.t;
 let ctr_name: t => option(Constructor.t);
 let is_deferral: t => bool;
 /* Which of the arguments left it takes; None if it is no deferral or is not

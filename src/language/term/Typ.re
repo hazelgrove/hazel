@@ -6389,15 +6389,15 @@ let quoted_value = (ctx, e: TermBase.Exp.t) => {
       quoted: Some(binding),
     },
   };
-  let module_path = (term, path) =>
-    bound(term, ModulePath(canonical_path(ctx, path)));
+  let module_path = (term, id, path) =>
+    bound(term, ModulePath(id, canonical_path(ctx, path)));
   let rec prefix = (e: TermBase.Exp.t) =>
     switch (e.term) {
     | Parens(e)
     | Projector(_, e) => prefix(e)
     | _ =>
       switch (e.annotation.quoted) {
-      | Some(ModulePath(p)) => Some(p)
+      | Some(ModulePath(id, p)) => Some((id, p))
       | Some(FreeName(_) | HoleInput(_))
       | None => None
       }
@@ -6407,8 +6407,13 @@ let quoted_value = (ctx, e: TermBase.Exp.t) => {
   | (None, Dot(left, label)) =>
     let select = (_, path) => is_sig(projection_head(ctx, path));
     let path =
-      Option.bind(prefix(left), ~f=p => value_step(~select, e, p, label));
-    Option.value_map(path, ~default=e, ~f=module_path(e.term));
+      Option.bind(prefix(left), ~f=((id, p)) =>
+        Option.map(
+          value_step(~select, e, p, label),
+          ~f=module_path(e.term, id),
+        )
+      );
+    Option.value(path, ~default=e);
   | (None, _) =>
     switch (referenced_value(ctx, e)) {
     | Some(Variable(v)) when Option.is_some(TyVar.site(v.name)) =>
@@ -6416,7 +6421,7 @@ let quoted_value = (ctx, e: TermBase.Exp.t) => {
          Substitution must see the resolved variable too. */
       let term: TermBase.Exp.term = Var(TyVar.written(v.name));
       is_sig(head_type(ctx, v.typ))
-        ? module_path(term, temp(Var(v.name)))
+        ? module_path(term, v.id, temp(Var(v.name)))
         : bound(term, FreeName(v.name));
     | Some(Constructor(v)) => bound(e.term, FreeName(v.name))
     /* A missing binding is a result too. An annotation can next be

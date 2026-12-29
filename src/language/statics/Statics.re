@@ -86,6 +86,35 @@ let map_proofs = (ty, f) =>
     Typ.map_term(~f_typ, ty);
   };
 
+/* Constructors carry a schema even when the source supplies no
+   annotation. A quotation in that schema reads the same values as
+   one in a written annotation, including for incremental evaluation. */
+let constructor_uses = ty =>
+  if (!Typ.has_proof(ty)) {
+    CoCtx.empty;
+  } else {
+    let uses = ref([]);
+    ignore(
+      map_proofs(
+        ty,
+        (ty, e) => {
+          List.iter(Exp.free_vars(e), ~f=name =>
+            uses :=
+              [
+                {
+                  Binding.name,
+                  id: Exp.rep_id(e),
+                },
+                ...uses^,
+              ]
+          );
+          ty;
+        },
+      ),
+    );
+    CoCtx.of_bindings(uses^);
+  };
+
 /* The definition is outside the pattern. Its expectation cannot
    quote an earlier binder of that pattern: only after matching the
    definition do we know which module that binder might name. Check
@@ -3503,7 +3532,7 @@ and uexp_to_info_map_core =
           ~elab_syn_ty=syn_ty,
           ~refined_by_ana=true,
           ~marks,
-          ~co_ctx=CoCtx.empty,
+          ~co_ctx=constructor_uses(annotation),
           m,
         );
       };
@@ -6672,7 +6701,13 @@ and upat_to_info_map =
            type */
         | _ => Some(embedded_typ(ctx, syn_ctr) |> Typ.all_ids_temp)
         };
-      leaf(
+      add(
+        ~typ_co_ctx=
+          Option.value_map(
+            elab_ty,
+            ~default=CoCtx.empty,
+            ~f=constructor_uses,
+          ),
         ~elab_term=Constructor(ctr, Some(elab_ty)) |> rewrap,
         ~rule_ty=syn_ctr,
         ~marks=cms_ctr,

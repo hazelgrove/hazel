@@ -243,7 +243,7 @@ let show_quoted = (~fuel, ~missing, ctx, e: TermBase.Exp.t) =>
     | _ => missing := true
     };
     e;
-  | Some(ModulePath(path)) =>
+  | Some(ModulePath(_, path)) =>
     let reads_as = exp =>
       Typ.value_path(
         ~root=
@@ -837,7 +837,7 @@ let captured_modules = exp => {
     };
   let capture = (continue, value: TermBase.Exp.t) =>
     switch (value.annotation.quoted) {
-    | Some(ModulePath(path)) when module_value(value) =>
+    | Some(ModulePath(_, path)) when module_value(value) =>
       let name =
         switch (
           List.find(bindings^, ~f=((v, _, _)) =>

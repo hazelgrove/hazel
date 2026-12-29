@@ -257,6 +257,8 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
           Forall(pat', go(avoid, env', e)) |> rewrap;
         | Module(items) => Module(go_mod_items(avoid, env, items)) |> rewrap
 
+        | Constructor(_) =>
+          Exp.map_constructor_typ(in_evidence(avoid, env), e)
         // Other cases: recurse
         | Invalid(_)
         | EmptyHole
@@ -265,7 +267,6 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Deferral(_)
         | Atom(_)
         | ListLit(_)
-        | Constructor(_)
         | TypFun(_)
         | Tuple(_)
         | TupleExtension(_)
@@ -454,7 +455,10 @@ and in_pat =
   | Invalid(_) => (env_acc, p)
   | EmptyHole => (env_acc, p)
   | MultiHole(_) => (env_acc, p)
-  | Constructor(_, _) => (env_acc, p)
+  | Constructor(_, _) => (
+      env_acc,
+      Exp.map_constructor_pat_typ(in_evidence(avoid, env_outer), p),
+    )
   | LabelLit(_) => (env_acc, p)
 
   // Containers: recurse one at a time
@@ -507,6 +511,9 @@ and in_pat =
     );
   };
 }
+
+and in_evidence = (avoid, env, ty) =>
+  Typ.has_proof(ty) ? in_typ(avoid, env, ty) : ty
 
 /* An expression in a proof can still bind the root of a written
    module path. Only a renaming can go in a name position. */

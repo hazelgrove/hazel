@@ -693,6 +693,60 @@ let test_quoted_alias =
     },
   );
 
+let test_quoted_evidence =
+  test_case(
+    "Constructors, list elements and type arguments close proofs where they occur",
+    `Quick,
+    () => {
+      List.iter(
+        ["", "let x=2 in "],
+        ~f=outer => {
+          let local = "let x=1 in theorem t=x==1 in ";
+          let arg = "proof_of x==1 end";
+          let apply = "let f:poly a -> a -> a=typfun a -> fun y -> y in ";
+          check_results(
+            ~expected="proof_object 1 == 1 end",
+            outer ++ apply ++ local ++ "(f@<" ++ arg ++ ">(t):?)",
+          );
+          check_results(
+            ~expected="Empty",
+            outer
+            ++ "type S(a)= + Just(a) + Empty in "
+            ++ local
+            ++ "(((Empty@<"
+            ++ arg
+            ++ ">:?):S("
+            ++ arg
+            ++ ")):?)",
+          );
+          let prefix =
+            outer
+            ++ local
+            ++ "let xs:[proof_of x==1 end]=([t]:[proof_of x==1 end]) in ";
+          List.iter(["t::xs", "xs@xs", "[t,t]"], ~f=list =>
+            check_results(
+              ~expected="[proof_object 1 == 1 end, proof_object 1 == 1 end]",
+              prefix ++ "((" ++ list ++ "):?)",
+            )
+          );
+        },
+      );
+      List.iter(
+        [
+          "let x=1 in type S= + A(proof_of x==1 end) + B in ",
+          "module M={let x=1} in type S= + A(proof_of M.x==1 end) + B in ",
+        ],
+        ~f=outer =>
+        List.iter(["", "let x=2 in module M={let x=2} in "], ~f=inner =>
+          check_results(
+            ~expected="B",
+            outer ++ inner ++ "let b:S=B in (((b:?):S):?)",
+          )
+        )
+      );
+    },
+  );
+
 let test_manifest_holes =
   test_case(
     "A cast can rely on one signature hole shared by both types",
@@ -2245,6 +2299,7 @@ let tests = (
     test_member_before_stuck_item,
     test_hole_item_stays,
     test_quoted_alias,
+    test_quoted_evidence,
     test_manifest_holes,
     test_casts_through_unknown,
     test_signature_name_holes,

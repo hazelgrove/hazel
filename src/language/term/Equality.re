@@ -196,7 +196,7 @@ let same_names = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2: Typ.t): bool =>
 let same_quoted = (~input, a: IdTagged.IdTag.quoted, b: IdTagged.IdTag.quoted) =>
   switch (a, b) {
   | (FreeName(x), FreeName(y)) => TyVar.equal(x, y)
-  | (ModulePath(p), ModulePath(q)) =>
+  | (ModulePath(_, p), ModulePath(_, q)) =>
     Grammar.equal_typ_t((_, _) => true, p, q)
   | (HoleInput(x, v), HoleInput(y, w)) =>
     TyVar.equal(x, y)
