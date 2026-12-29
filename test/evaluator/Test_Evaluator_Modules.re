@@ -614,6 +614,36 @@ let check_results = (~expected: string, program: string) => {
   };
 };
 
+let pending_views =
+  test_case(
+    "A pending module projects through each view in turn",
+    `Quick,
+    () => {
+      let pending = "let m : { let x:Int; let y:Int } = {let x=1; let y=2; let ? = 0} in ";
+      List.iter(
+        [
+          ("2", "(m : {let x:Int; ?}).y"),
+          ("2", "((m : {let x:Int; ?}):{let y:Int}).y"),
+          ("2", "(m : {let x:Int; let ? : Bool}).y"),
+          (
+            "({ let x = 1; let y = 2; let ? = 0 }:{ let x:Int; let y:Int }:{ let x:Int; type ? = Int }).y",
+            "(m : {let x:Int; type ? = Int}).y",
+          ),
+        ],
+        ~f=((expected, body)) =>
+        check_results(~expected, pending ++ body)
+      );
+      check_results(
+        ~expected="2",
+        {|type Big = { type T; let v : T; let f : T -> Int; let extra : Int } in
+type Small = { type T; let v : T; let f : T -> Int } in
+let m : Big = { type T = Int; let v = 1; let f = fun x -> x + 1; let extra = 9; let ? = 0 } in
+let n : Small = (m : Small) in
+n.f(n.v)|},
+      );
+    },
+  );
+
 let recursive_argument =
   test_case("A member can take its own recursive module through ?", `Quick, () =>
     check_results(
@@ -2043,6 +2073,7 @@ let tests = (
     test_member_rebound_after_stuck_item,
     test_member_before_stuck_item,
     test_hole_item_stays,
+    pending_views,
     recursive_argument,
     test_guard_equations,
     test_cast_sequence,
