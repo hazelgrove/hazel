@@ -1511,6 +1511,57 @@ let pending_selection = d => {
   run(~through=true, ~ready=false, earlier);
 };
 
+/* Two invocations share the site of the parameter. They do not
+   share its value. The reader returned with a module can open that
+   module, but not one whose proposition names the other argument. */
+let proof_call = d => {
+  let view = wrap(d, ~declared=true, fmt("{let x:%s}", ground(d)));
+  let input = x => wrap(d, ~declared=false, fmt("{let x=%s}", x));
+  let other = d.int_ ? "2" : "false";
+  let (x, y) = d.other_first ? (witness(d), other) : (other, witness(d));
+  let (x, y) = (input(x), input(y));
+  let prop = path(d, "m") ++ ".x" ++ (d.int_ ? "==1" : "");
+  let item = fmt("type P=proof_of %s end", prop);
+  let prefix =
+    fmt(
+      "let f=fun (m:%s) -> (({%s;let y=1}:?),fun (v:?) -> (v:{%s;let y:Int}).y) in let (p,k)=f(%s) in ",
+      view,
+      item,
+      item,
+      x,
+    );
+  let run = (~same, source) => {
+    let c = clean(source);
+    let check_result = (v: Exp.t) => {
+      let answer = Eval.printed_with_ascriptions(v);
+      if (same) {
+        expect(source, "the two halves from one call", "1", answer);
+      } else {
+        switch (v.term) {
+        | Dot(_) when !d.shadow => ()
+        | BinOp(Poly(_), _, _) when d.shadow => ()
+        | _ =>
+          fail(
+            source,
+            "the propositions name different arguments, got " ++ answer,
+          )
+        };
+      };
+    };
+    check_result(Eval.evaluate(c.elab));
+    switch (Eval.full_small_step_reduction(~step_limit=200, c.elab)) {
+    | StepLimitExceeded => fail(source, "the observation did not settle")
+    | LimitedCompleted((v, _)) => check_result(v)
+    };
+  };
+  run(~same=true, prefix ++ "k(p)");
+  let different =
+    d.shadow
+      ? fmt("let f=fun (m:%s) -> ({%s}:?) in f(%s)==f(%s)", view, item, x, y)
+      : prefix ++ fmt("let (_,read)=f(%s) in read(p)", y);
+  run(~same=false, different);
+};
+
 let law = (~more=[], ~paths=true, ~count=120, ~quick=4, ~parts=3, name, holds) => {
   let dimensions = [
     ("nested", (d: draw) => !List.is_empty(d.inside)),
@@ -1865,6 +1916,19 @@ let entries = [
     ],
     "a pending pattern respects the view through a second name",
     pending_selection,
+  ),
+  law(
+    ~quick=2,
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[
+      ("nested modules", d => !List.is_empty(d.inside)),
+      ("module comparisons", d => d.shadow),
+      ("captured casts", d => !d.shadow),
+    ],
+    "a quoted parameter denotes the argument of this call",
+    proof_call,
   ),
 ];
 
