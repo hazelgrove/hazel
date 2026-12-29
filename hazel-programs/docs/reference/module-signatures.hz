@@ -5,8 +5,9 @@
 
 # C. MODULE SIGNATURES #
 
-# Signatures use curly-brace syntax in type position: #
-# { let name : Type; type T = Type; module Name : Signature } #
+# Write a signature in curly braces in type position. #
+# { let name : Type; type T = Type; module Name : Type } #
+# Name can have any type, including another signature. #
 
 # 12. Module matching its signature #
 module M : {let x : Int} = {let x = 42} in

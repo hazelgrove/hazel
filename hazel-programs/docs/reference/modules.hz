@@ -1,7 +1,8 @@
 # MODULES #
 
 # Modules use curly-brace syntax with semicolon-separated items. #
-# The `module` keyword supports capitalized module names. #
+# Use `module` for capitalized names. In ordinary patterns, #
+# including function parameters, use a lowercase name. #
 # Modules are first-class values; their types are signatures. #
 
 
