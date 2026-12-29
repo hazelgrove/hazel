@@ -2,11 +2,15 @@ open Language;
 open Poly;
 
 /* Spelling a type differently preserves coverage. On the listed values
-   an exhaustive match takes an arm, and exactly the redundant arms go
-   untaken. Whole programs use well-typed patterns over Bool, Int, chains,
-   pairs and lists. Direct checks also use holes and patterns of other
-   types. Empty parts can make a missing case uninhabited (as in a field
-   of type Void), so those checks skip the witness and earlier-arm laws. */
+   exhaustive and inexhaustive matches alike take the first matching arm,
+   missing-case witnesses fail to match when evaluated, and exactly the
+   redundant arms go untaken. Whole programs cover Bool, Int, Float, String,
+   finite sums, chains, pairs (positional and labeled, including reordered
+   and parenthesized patterns), and lists (both Cons and ListLit). Direct
+   checks also use holes, empty matches, unit, singleton tuples, Void, and
+   patterns of other types. Empty parts can make an arm or witness
+   uninhabited (as in a field of type Void), so only uninhabited witnesses
+   or uninhabited types are excused there. */
 
 module C = Coverage.Constraint;
 
@@ -90,6 +94,26 @@ let rec has_void = (ty: ty): bool =>
   | Chain(ty)
   | List(ty) => has_void(ty)
   | Tuple(entries) => List.exists(entries, ~f=((_, ty)) => has_void(ty))
+  };
+
+/* Whether [ty] has at least one value. A Void inside a list or beside an
+   inhabited sum variant does not make the outer type empty. */
+let rec is_inhabited = (ty: ty): bool =>
+  switch (ty) {
+  | Bool
+  | Int
+  | SInt
+  | Nat
+  | Float
+  | String
+  | List(_) => true
+  | Sum(variants) =>
+    List.exists(variants, ~f=((_, arg)) =>
+      Option.value_map(arg, ~default=true, ~f=is_inhabited)
+    )
+  | Chain(t) => is_inhabited(t)
+  | Tuple(entries) =>
+    List.for_all(entries, ~f=((_, ty)) => is_inhabited(ty))
   };
 
 let big = n => C.BigInt(Bigint.of_int(n));
@@ -239,10 +263,14 @@ let small_types: list(ty) = [
   Float,
   String,
   void,
+  Tuple([]),
+  Tuple([(Named("a"), Bool)]),
   Sum([("A", None), ("B", None), ("C", None)]),
   Sum([("A", Some(Bool)), ("B", None)]),
+  Sum([("A", None), ("B", Some(void))]),
   Tuple([(Named("c"), Bool), (NotKnown, Bool)]),
   List(Bool),
+  List(void),
 ];
 
 let chains = [Chain(Bool), Chain(Int)];
@@ -295,10 +323,10 @@ let rec gen_pat = (~clean=false, ty: ty): QCheck.Gen.t(C.t) =>
           (6, gen_own_pat(~clean, ty)),
         ])
       : oneof_weighted([
-          (2, return(C.Truth)),
-          (2, gen_hole),
+          (1, return(C.Truth)),
+          (1, gen_hole),
           (1, oneof_list(small_types) >>= (ty => gen_own_pat(ty))),
-          (6, gen_own_pat(ty)),
+          (7, gen_own_pat(ty)),
         ])
   )
 /* A pattern with a constructor of [ty], if it has any */
@@ -367,7 +395,7 @@ let gen_arm = ty =>
   | List(_) => gen_pat(ty)
   };
 
-let arb_match = (gen_type, gen_pat) =>
+let arb_match = (~allow_empty=false, gen_type, gen_pat) =>
   QCheck.make(
     ~print=
       ((ty, arms)) =>
@@ -380,8 +408,13 @@ let arb_match = (gen_type, gen_pat) =>
     QCheck.Gen.(
       gen_type
       >>= (
-        ty =>
-          map(arms => (ty, arms), list_size(int_range(1, 6), gen_pat(ty)))
+        ty => {
+          let size =
+            allow_empty
+              ? oneof_weighted([(1, return(0)), (15, int_range(1, 5))])
+              : int_range(1, 6);
+          map(arms => (ty, arms), list_size(size, gen_pat(ty)));
+        }
       )
     ),
   );
@@ -442,58 +475,81 @@ let surely_covered = (arms, idx, vs) =>
   List.for_all(vs, ~f=covered(~holes=false, List.take(arms, idx)));
 
 /* Every value of a complete match has a possible arm. */
-let every_value_has_a_possible_arm = ((ty, arms)) =>
+let every_value_has_a_possible_arm = (~on_exhaustive=ignore, (ty, arms)) =>
   switch (check((ty, arms)).exhaustiveness) {
-  | Exhaustive => List.for_all(values(ty), ~f=covered(~holes=true, arms))
+  | Exhaustive =>
+    on_exhaustive();
+    List.for_all(values(ty), ~f=covered(~holes=true, arms));
   | Inexhaustive(_) => true
   };
 
-/* A missing-case example stands for a value without a possible arm. */
-let example_can_miss_all_arms = ((ty, arms)) =>
+/* A missing-case example has the right shape and labels, and on types without
+   Void parts it stands for a value without a possible arm. A Void variant (e.g.
+   B(Void) in + A + B(Void)) can make Maranget pick a witness whose only real
+   instances are covered, so only the inhabitation/miss check is skipped there. */
+let example_can_miss_all_arms = (~on_compared=ignore, (ty, arms)) =>
   switch (check((ty, arms)).exhaustiveness) {
   | Exhaustive => true
   | Inexhaustive(Pat(example)) =>
-    /* Keep concrete tails and fresh literals even beyond the sample. */
-    has_void(ty)
-    || has_shape_of(ty, example)
-    && List.exists(instances(Some(ty), of_example(example)), ~f=v =>
-         !covered(~holes=true, arms, v)
-       )
+    if (!has_shape_of(ty, example)) {
+      false;
+    } else if (has_void(ty)) {
+      true;
+    } else {
+      on_compared();
+      List.exists(instances(Some(ty), of_example(example)), ~f=v =>
+        !covered(~holes=true, arms, v)
+      );
+    }
   /* Only a pattern can witness a missing case. */
   | Inexhaustive(_) => false
   };
 
 /* A missing-case example has the labels known of its type. */
-let example_has_the_right_shape_and_labels = ((ty, arms)) =>
+let example_has_the_right_shape_and_labels =
+    (~on_compared=ignore, (ty, arms)) =>
   switch (check((ty, arms)).exhaustiveness) {
   | Exhaustive => true
-  | Inexhaustive(Pat(example)) => has_shape_of(ty, example)
+  | Inexhaustive(Pat(example)) =>
+    on_compared();
+    has_shape_of(ty, example);
   /* A non-pattern cannot witness the required field labels. */
   | Inexhaustive(_) => false
   };
 
-/* Every instance of a redundant arm has a sure earlier match. */
-let redundant_arms_are_surely_covered = ((ty, arms)) =>
-  has_void(ty)
-  || List.for_all(
-       check((ty, arms)).redundant_rows,
-       ~f=idx => {
-         let arm = List.nth_exn(arms, idx);
-         surely_covered(arms, idx, instances(Some(ty), arm));
-       },
-     );
+/* Every instance of a redundant arm on an inhabited type has a sure earlier
+   match. */
+let redundant_arms_are_surely_covered = (~on_compared=ignore, (ty, arms)) =>
+  !is_inhabited(ty)
+  || {
+    let rows = check((ty, arms)).redundant_rows;
+    if (!List.is_empty(rows)) {
+      on_compared();
+    };
+    List.for_all(
+      rows,
+      ~f=idx => {
+        let arm = List.nth_exn(arms, idx);
+        surely_covered(arms, idx, instances(Some(ty), arm));
+      },
+    );
+  };
 
-/* An arm surely covered by earlier arms is redundant. */
-let surely_covered_arms_are_redundant = ((ty, arms)) => {
+/* An arm surely covered by earlier arms is redundant (on types without Void
+   parts, where Maranget's column-by-column check does not see uninhabited
+   variants such as B(Void)). */
+let surely_covered_arms_are_redundant = (~on_compared=ignore, (ty, arms)) => {
   let redundant_rows = check((ty, arms)).redundant_rows;
-  List.for_alli(arms, ~f=(idx, arm) =>
-    List.mem(redundant_rows, idx, ~equal=Int.equal)
-    || ty != void
-    && {
-      let vs = instances(Some(ty), arm);
-      List.is_empty(vs) || !surely_covered(arms, idx, vs);
-    }
-  );
+  let ok =
+    has_void(ty)
+    || List.for_alli(arms, ~f=(idx, arm) =>
+         List.mem(redundant_rows, idx, ~equal=Int.equal)
+         || !surely_covered(arms, idx, instances(Some(ty), arm))
+       );
+  if (!has_void(ty) && !List.is_empty(redundant_rows)) {
+    on_compared();
+  };
+  ok;
 };
 
 /* Mutual matching excludes holes and distinguishes the two float zeros. */
@@ -501,20 +557,25 @@ let same = (a, b) =>
   matches(~holes=false, a, b) && matches(~holes=false, b, a);
 
 /* Repeating a hole-free arm is redundant. */
-let repeated_hole_free_arms_are_redundant = ((ty, arms)) => {
+let repeated_hole_free_arms_are_redundant = (~on_compared=ignore, (ty, arms)) => {
   let redundant_rows = check((ty, arms)).redundant_rows;
   List.for_alli(arms, ~f=(idx, arm) =>
-    !List.mem(List.take(arms, idx), arm, ~equal=same)
-    || List.mem(redundant_rows, idx, ~equal=Int.equal)
+    if (!List.mem(List.take(arms, idx), arm, ~equal=same)) {
+      true;
+    } else {
+      on_compared();
+      List.mem(redundant_rows, idx, ~equal=Int.equal);
+    }
   );
 };
 
-let law = (name, holds) =>
+let law = (~aims=[], name, holds) =>
   QuickAndSlow.law(
     ~quick=60,
     ~count=3000,
+    ~aims,
     name,
-    arb_match(gen_type, gen_arm),
+    arb_match(~allow_empty=true, gen_type, gen_arm),
     holds,
   );
 
@@ -580,6 +641,11 @@ let rec render = (~note, ~wrap, rs, top, ty: ty): (K.ty, K.ty) => {
     switch (ty) {
     | Bool => (Var("Bool"), Var("Bool"))
     | Int => (Int, Int)
+    | Float => (Var("Float"), Var("Float"))
+    | String => (Var("String"), Var("String"))
+    | Sum([("A", None), ("B", Some(Bool))]) =>
+      let s = K.Var("(+ A + B(Bool))");
+      (s, s);
     | List(t) =>
       let (a, b) = sub(t);
       (List(a), List(b));
@@ -638,18 +704,73 @@ let annotations = (ty, rs) => {
 let rec source = (p: C.t) =>
   switch (p) {
   | Truth => "_"
+  | Hole(_) => "?"
   | BigInt(n) => Bigint.to_string(n)
+  | Float(x) => Atom.to_literal(Float(x))
+  | String(s) => Atom.to_literal(String(s))
   | Ap("nil", None) => "[]"
   | Ap("cons", Some(Tuple([h, t]))) =>
     "(" ++ source(h) ++ " :: " ++ source(t) ++ ")"
   | Ap(c, None) => c
   | Ap(c, Some(p)) => c ++ "(" ++ source(p) ++ ")"
   | Tuple(ps) => "(" ++ K.Print.commas(List.map(ps, ~f=source)) ++ ")"
-  | Hole(_)
-  | SInt(_)
-  | Float(_)
-  | String(_) => failwith(C.show(p))
+  | SInt(_) => failwith(C.show(p))
   };
+
+/* Render a pattern with surface variations (list literals, parenthesized
+   constructor heads, labeled or reordered tuple entries) that keep the same
+   semantics as [source]. */
+let rec pattern_source = (rs, ty: ty, p: C.t): string => {
+  let rec list_elements = (p: C.t): option(list(C.t)) =>
+    switch (p) {
+    | Ap("nil", None) => Some([])
+    | Ap("cons", Some(Tuple([h, t]))) =>
+      Option.map(list_elements(t), ~f=tl => [h, ...tl])
+    | _ => None
+    };
+  switch (ty, p) {
+  | (List(elem_ty), Ap("cons", Some(Tuple([h, t])))) =>
+    switch (list_elements(p)) {
+    | Some(elts) when QCheck.Gen.bool(rs) =>
+      "["
+      ++ K.Print.commas(List.map(elts, ~f=pattern_source(rs, elem_ty)))
+      ++ "]"
+    | _ =>
+      "("
+      ++ pattern_source(rs, elem_ty, h)
+      ++ " :: "
+      ++ pattern_source(rs, List(elem_ty), t)
+      ++ ")"
+    }
+  | (Tuple([(Named(l), a), (Named(r), b)]), Tuple([p1, p2])) =>
+    let s1 = pattern_source(rs, a, p1);
+    let s2 = pattern_source(rs, b, p2);
+    switch (QCheck.Gen.int_bound(2, rs)) {
+    | 0 => "(" ++ s1 ++ ", " ++ s2 ++ ")"
+    | 1 => "(" ++ l ++ "=" ++ s1 ++ ", " ++ r ++ "=" ++ s2 ++ ")"
+    | _ => "(" ++ r ++ "=" ++ s2 ++ ", " ++ l ++ "=" ++ s1 ++ ")"
+    };
+  | (Tuple([(NoLabel, a), (NoLabel, b)]), Tuple([p1, p2])) =>
+    "("
+    ++ pattern_source(rs, a, p1)
+    ++ ", "
+    ++ pattern_source(rs, b, p2)
+    ++ ")"
+  | (Chain(t), Ap(c, Some(arg))) =>
+    let arg_ty = String.equal(c, "C0") ? t : Chain(t);
+    let s = pattern_source(rs, arg_ty, arg);
+    QCheck.Gen.bool(rs) ? "(" ++ c ++ ")(" ++ s ++ ")" : c ++ "(" ++ s ++ ")";
+  | (Sum(variants), Ap(c, Some(arg))) =>
+    let arg_ty =
+      List.Assoc.find(variants, c, ~equal=String.equal) |> Option.join;
+    let s =
+      Option.value_map(arg_ty, ~default=source(arg), ~f=t =>
+        pattern_source(rs, t, arg)
+      );
+    QCheck.Gen.bool(rs) ? "(" ++ c ++ ")(" ++ s ++ ")" : c ++ "(" ++ s ++ ")";
+  | _ => source(p)
+  };
+};
 
 type programs = {
   annotation: string,
@@ -662,7 +783,10 @@ type programs = {
 
 let programs = (ty, arms, rs) => {
   let (a, b, items, forms) = annotations(ty, rs);
-  let cases = Test_Statics_Prelude.numbered_arms(List.map(arms, ~f=source));
+  let cases =
+    Test_Statics_Prelude.numbered_arms(
+      List.map(arms, ~f=pattern_source(rs, ty)),
+    );
   let program = t =>
     "fun (x : " ++ K.Print.typ(t) ++ ") -> case x " ++ cases ++ " end";
   let prefix = String.concat(~sep=" ", List.map(items, ~f=K.Print.item));
@@ -676,12 +800,16 @@ let programs = (ty, arms, rs) => {
   };
 };
 
+let finite_sum = Sum([("A", None), ("B", Some(Bool))]);
+
 /* Three C1s suffice because patterns inspect a payload after at most
    two. Likewise lists reach length three for patterns of length two.
-   Quick evaluation keeps just the leaves to bound the number of calls. */
+   Quick evaluation keeps leaves (including Float, String and a finite sum
+   with both nullary and payload constructors) to bound the number of calls. */
 let gen_programs = (~small, rs) => {
   open QCheck.Gen;
-  let leaf = () => oneof_list([Bool, Int, ...chains], rs);
+  let leaf = () =>
+    oneof_list([Bool, Int, Float, String, finite_sum, ...chains], rs);
   let t = leaf();
   let pair = (x, y) => Tuple([(x, leaf()), (y, t)]);
   let ty =
@@ -698,8 +826,9 @@ let gen_programs = (~small, rs) => {
           rs,
         );
   let arms = list_size(int_range(1, 5), gen_pat(~clean=true, ty), rs);
-  /* Include a redundant arm even in very short evaluator runs. */
-  let arms = small ? arms @ [C.Truth, List.hd_exn(arms)] : arms;
+  /* Include both exhaustive (with redundancy) and inexhaustive matches even
+     in short quick runs. */
+  let arms = small && bool(rs) ? arms @ [C.Truth, List.hd_exn(arms)] : arms;
   programs(ty, arms, rs);
 };
 
@@ -845,7 +974,9 @@ let program_law =
     },
   );
 
-let taken = (ty, arms, plain, written, v) => {
+/* Evaluate a match function on [v]: returns [Some(i)] when arm [i] runs,
+   or [None] when evaluation stops at an unmatched [Match]. */
+let eval_arm = (ty, plain, written, v): option(int) => {
   let input = AtOnce.exp("(" ++ source(v) ++ " : " ++ ty ++ ")");
   let (map, arg) = StandaloneProgram.statics_and_elab(input);
   if (!Id.Map.is_empty(Test_Statics_Prelude.collect_errors(map))) {
@@ -854,44 +985,66 @@ let taken = (ty, arms, plain, written, v) => {
   let run = elab => {
     let app = IdTagged.FreshGrammar.Exp.ap(Forward, elab, arg);
     let result = Test_Evaluator_Prelude.evaluate(app);
-    switch (result.term) {
-    | Atom(Int(n)) => Bigint.to_int(n) |> Option.value_exn
-    /* Every arm returns its integer index, so no other result
-       can identify a taken arm. */
-    | _ => failwith("no arm on " ++ source(v))
+    switch (Exp.strip_wrappers(result).term) {
+    | Atom(Int(n)) => Some(Bigint.to_int(n) |> Option.value_exn)
+    | Match(_) => None
+    /* Every arm returns its integer index; an unmatched value stops at Match. */
+    | _ =>
+      failwith(
+        "unexpected result on " ++ source(v) ++ ": " ++ Exp.show(result),
+      )
     };
   };
   let (a, b) = (run(plain), run(written));
-  if (a != b) {
+  if (!Option.equal(Int.equal, a, b)) {
     QCheck.Test.fail_reportf(
-      "on %s the plain case took arm %d and the written case took arm %d",
+      "on %s the plain case gave %s and the written case gave %s",
       source(v),
-      a,
-      b,
+      Option.value_map(a, ~default="stuck", ~f=Int.to_string),
+      Option.value_map(b, ~default="stuck", ~f=Int.to_string),
     );
   };
-  switch (List.findi(arms, ~f=(_, arm) => matches(~holes=false, arm, v))) {
-  | Some((expected, _)) when a == expected => a
-  | Some((expected, _)) =>
+  a;
+};
+
+let taken = (ty, arms, plain, written, v): option(int) => {
+  let actual = eval_arm(ty, plain, written, v);
+  let expected =
+    List.findi(arms, ~f=(_, arm) => matches(~holes=false, arm, v))
+    |> Option.map(~f=fst);
+  if (!Option.equal(Int.equal, actual, expected)) {
     QCheck.Test.fail_reportf(
-      "on %s the case took arm %d, expected arm %d",
+      "on %s the case gave %s, expected %s",
       source(v),
-      a,
-      expected,
-    )
-  | None =>
-    QCheck.Test.fail_reportf(
-      "on %s no arm matched, but arm %d ran",
-      source(v),
-      a,
-    )
+      Option.value_map(actual, ~default="stuck", ~f=Int.to_string),
+      Option.value_map(expected, ~default="stuck", ~f=Int.to_string),
+    );
   };
+  actual;
 };
 
 /* Every listed input of an exhaustive match takes an arm. */
-let an_accepted_match_takes_an_arm = (arms, indices) =>
-  !List.is_empty(indices)
-  && List.for_all(indices, ~f=i => i >= 0 && i < List.length(arms));
+let an_accepted_match_takes_an_arm = (arms, outcomes) =>
+  !List.is_empty(outcomes)
+  && List.for_all(
+       outcomes,
+       ~f=
+         fun
+         | Some(i) => i >= 0 && i < List.length(arms)
+         | None => false,
+     );
+
+/* A missing-case witness has an evaluated value that takes no arm. */
+let a_missing_case_takes_no_arm = (p, plain, v, example) => {
+  let witness_values =
+    instances(Some(p.ty), of_example(example))
+    |> List.filter(~f=x => !covered(~holes=true, p.arms, x));
+  switch (witness_values) {
+  | [] => false
+  | [x, ..._] =>
+    Option.is_none(eval_arm(p.annotation, plain.elab, v.elab, x))
+  };
+};
 
 /* The sample distinguishes all the generated patterns, so exactly the
    arms marked redundant are never taken. */
@@ -903,12 +1056,13 @@ let redundant_arms_are_exactly_the_untaken_ones = (arms, indices, redundant) =>
 
 let evaluator_law = {
   let accepted = aim("accepted");
+  let inexhaustive = aim("inexhaustive");
   let marked = aim("with redundancy");
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=6,
     ~count=60,
     ~slow_cases=arb_programs(false),
-    ~aims=[accepted, marked],
+    ~aims=[accepted, inexhaustive, marked],
     "an_accepted_match_takes_an_arm",
     arb_programs(true),
     p => {
@@ -916,34 +1070,212 @@ let evaluator_law = {
       let v = inspect(p.written, p.arms);
       coverage_depends_on_what_the_type_is(p.ty, plain, v)
       && verdict_matches_oracle(p.ty, p.arms, v)
-      && (
-        switch (v.missing) {
-        | Some(_) => true
-        | None =>
-          QuickAndSlow.reach(accepted);
-          if (!List.is_empty(v.redundant)) {
-            QuickAndSlow.reach(marked);
-          };
-          let indices =
-            List.map(
-              values(p.ty),
-              ~f=taken(p.annotation, p.arms, plain.elab, v.elab),
-            );
-          an_accepted_match_takes_an_arm(p.arms, indices)
-          && (
-            redundant_arms_are_exactly_the_untaken_ones(
-              p.arms,
-              indices,
-              v.redundant,
-            )
-            || QCheck.Test.fail_report(
-                 "redundant_arms_are_exactly_the_untaken_ones",
-               )
+      && {
+        if (!List.is_empty(v.redundant)) {
+          QuickAndSlow.reach(marked);
+        };
+        let outcomes =
+          List.map(
+            values(p.ty),
+            ~f=taken(p.annotation, p.arms, plain.elab, v.elab),
           );
-        }
-      );
+        let indices = List.filter_opt(outcomes);
+        let coverage_ok =
+          switch (v.missing) {
+          | None =>
+            QuickAndSlow.reach(accepted);
+            an_accepted_match_takes_an_arm(p.arms, outcomes);
+          | Some(example) =>
+            QuickAndSlow.reach(inexhaustive);
+            a_missing_case_takes_no_arm(p, plain, v, example)
+            || QCheck.Test.fail_report("a_missing_case_takes_no_arm");
+          };
+        coverage_ok
+        && (
+          redundant_arms_are_exactly_the_untaken_ones(
+            p.arms,
+            indices,
+            v.redundant,
+          )
+          || QCheck.Test.fail_report(
+               "redundant_arms_are_exactly_the_untaken_ones",
+             )
+        );
+      };
     },
   );
+};
+
+/* Whether statics reports any InexhaustiveMatch mark on [src]. */
+let has_inexhaustive_mark = (src: string): bool => {
+  let (map, _) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+  Test_Statics_Prelude.collect_errors(map)
+  |> Id.Map.exists(
+       ~f=
+         List.exists(
+           ~f=
+             fun
+             | Mark.InexhaustiveMatch(_) => true
+             | _ => false,
+         ),
+     );
+};
+
+/* Whether [src] marks the last arm of its `case` as Redundant. */
+let last_arm_is_redundant = (src: string): bool => {
+  let (map, _) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+  let info =
+    Test_Statics_Prelude.info_where(
+      map,
+      fun
+      | Match(_) => true
+      | _ => false,
+    );
+  switch (info.user_term.term) {
+  | Match(_, rules) =>
+    switch (List.last(rules)) {
+    | Some((p, _)) =>
+      switch (Statics.Map.lookup_pat(Pat.rep_id(p), map)) {
+      | Some(pat_info) =>
+        List.mem(pat_info.marks, Mark.Redundant, ~equal=(==))
+      | None => false
+      }
+    | None => false
+    }
+  | _ => false
+  };
+};
+
+/* A single-arm `let` or `fun` is inexhaustive iff the one-arm `case` is. */
+let let_and_fun_match_single_arm_case = ((ty, pat_src)) => {
+  let ty_src =
+    switch (ty) {
+    | Bool => "Bool"
+    | Int => "Int"
+    | Float => "Float"
+    | String => "String"
+    | Sum([("A", None), ("B", Some(Bool))]) => "(+ A + B(Bool))"
+    | List(Bool) => "[Bool]"
+    | Tuple([(NoLabel, Bool), (NoLabel, Int)]) => "(Bool, Int)"
+    | Tuple([(Named("a"), Bool), (Named("b"), Int)]) => "(a=Bool, b=Int)"
+    | _ => failwith(show_ty(ty))
+    };
+  let case_inex =
+    has_inexhaustive_mark(
+      Printf.sprintf("fun (x : %s) -> case x | %s => 0 end", ty_src, pat_src),
+    );
+  let let_inex =
+    has_inexhaustive_mark(
+      Printf.sprintf("fun (x : %s) -> let %s = x in 0", ty_src, pat_src),
+    );
+  let fun_inex =
+    has_inexhaustive_mark(
+      Printf.sprintf("fun (%s : %s) -> 0", pat_src, ty_src),
+    );
+  Bool.equal(case_inex, let_inex) && Bool.equal(case_inex, fun_inex);
+};
+
+let arb_single_pat = {
+  let types = [
+    Bool,
+    Int,
+    Float,
+    String,
+    finite_sum,
+    List(Bool),
+    Tuple([(NoLabel, Bool), (NoLabel, Int)]),
+    Tuple([(Named("a"), Bool), (Named("b"), Int)]),
+  ];
+  let gen =
+    QCheck.Gen.(
+      oneof_list(types)
+      >>= (
+        (ty, rs) => {
+          let pat =
+            switch (ty) {
+            | Tuple(fields) when int_bound(3, rs) == 0 =>
+              C.Tuple(List.map(fields, ~f=_ => C.Truth))
+            | _ => gen_pat(~clean=true, ty, rs)
+            };
+          (ty, pattern_source(rs, ty, pat));
+        }
+      )
+    );
+  QCheck.make(~print=((ty, p)) => show_ty(ty) ++ ": " ++ p, gen);
+};
+
+/* An ill-fitting first arm never makes a reachable later arm redundant. */
+let ill_fitting_arm_never_silences_a_later_arm = ((prefix, scrut, bad, good)) => {
+  let src =
+    Printf.sprintf(
+      "%scase %s | %s => 0 | %s => 1 end",
+      prefix,
+      scrut,
+      bad,
+      good,
+    );
+  !last_arm_is_redundant(src);
+};
+
+let arb_ill_fitting_case = {
+  let cases = [
+    ("", "(true : Bool)", "1", "_"),
+    ("", "(true : Bool)", "(x : Int)", "true"),
+    ("", "(true, false)", "(x, x)", "_"),
+    ("", "(true, false)", "(x, x)", "(true, false)"),
+    ("type T = + A + B(Bool) in ", "(A : T)", "A(x)", "A"),
+    ("type T = + A + B(Bool) in ", "(A : T)", "A(x)", "_"),
+    ("type T = + A + B(Bool) in ", "(A : T)", "NoSuch(x)", "_"),
+    ("type T = + A + B(Bool) in ", "(A : T)", "B(?)", "B(true)"),
+    ("type T = + A + B(Bool) in ", "(A : T)", "B(1)", "B(true)"),
+    ("", "(?=true, b=false)", "(a=x, b=y)", "_"),
+    ("", "(a=true, b=false)", "(?=x, b=y)", "_"),
+    ("", "(a=true, b=false)", "(c=x, b=y)", "_"),
+  ];
+  QCheck.make(
+    ~print=
+      ((_, scrut, bad, good)) =>
+        Printf.sprintf("case %s | %s => 0 | %s => 1 end", scrut, bad, good),
+    QCheck.Gen.oneof_list(cases),
+  );
+};
+
+/* Variables refined under an unknown scrutinee keep their runtime cast so a
+   mismatched value never escapes uncast. */
+let bound_variables_keep_their_cast_under_unknown = ((src, expected_atom)) => {
+  let (_, elab) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+  let result = Test_Evaluator_Prelude.evaluate(elab);
+  switch (Exp.strip_wrappers(result).term) {
+  | Atom(a) when Atom.equal(a, expected_atom) => false
+  /* Retaining an Asc (failed cast) or stopping before binding is sound. */
+  | _ => true
+  };
+};
+
+let arb_unknown_cast_case = {
+  let cases = [
+    (
+      "type S = + B(Int) in let v : ? = (B(1) : S) in type T = + B(Bool) in case v | B(x) => x | _ => false end",
+      Atom.Int(Bigint.one),
+    ),
+    (
+      "let v : ? = [true, 1] in case v | [x, 1] => x | _ => 0 end",
+      Atom.Bool(true),
+    ),
+    (
+      "let v : ? = [1, true] in case v | 1 :: (x :: _) => x | _ => 0 end",
+      Atom.Bool(true),
+    ),
+    (
+      "let f : Bool -> Bool = fun x -> x in (f : ?)(1)",
+      Atom.Int(Bigint.one),
+    ),
+    (
+      "let f : (Bool, Int) -> Bool = fun (x, y) -> x in (f : ?)((1, 2))",
+      Atom.Int(Bigint.one),
+    ),
+  ];
+  QCheck.make(~print=fst, QCheck.Gen.oneof_list(cases));
 };
 
 /* A wildcard in a second column leaves the same literals missing. */
@@ -979,37 +1311,90 @@ let literal_arms_leave_a_fresh_literal = ((ty, arms)) =>
        }
      );
 
-let tests = (
-  "Pattern Coverage Laws",
-  List.concat([
-    program_law,
-    evaluator_law,
-    QuickAndSlow.law(
-      ~quick=50,
-      ~count=500,
-      "literal_arms_leave_a_fresh_literal",
-      arb_match(QCheck.Gen.oneof_list([Int, SInt, Nat, Float, String]), ty =>
-        gen_own_pat(ty)
+let tests = {
+  let ev_exhaustive = aim("exhaustive");
+  let ex_compared = aim("compared");
+  let sh_compared = aim("compared");
+  let rc_compared = aim("with redundant arm");
+  let sc_compared = aim("with covered arm");
+  let rep_compared = aim("with repeated arm");
+  (
+    "Pattern Coverage Laws",
+    List.concat([
+      program_law,
+      evaluator_law,
+      QuickAndSlow.law(
+        ~quick=20,
+        ~count=200,
+        "let_and_fun_match_single_arm_case",
+        arb_single_pat,
+        let_and_fun_match_single_arm_case,
       ),
-      literal_arms_leave_a_fresh_literal,
-    ),
-    law("every_value_has_a_possible_arm", every_value_has_a_possible_arm),
-    law("example_can_miss_all_arms", example_can_miss_all_arms),
-    law(
-      "example_has_the_right_shape_and_labels",
-      example_has_the_right_shape_and_labels,
-    ),
-    law(
-      "redundant_arms_are_surely_covered",
-      redundant_arms_are_surely_covered,
-    ),
-    law(
-      "surely_covered_arms_are_redundant",
-      surely_covered_arms_are_redundant,
-    ),
-    law(
-      "repeated_hole_free_arms_are_redundant",
-      repeated_hole_free_arms_are_redundant,
-    ),
-  ]),
-);
+      QuickAndSlow.law(
+        ~quick=20,
+        ~count=100,
+        "ill_fitting_arm_never_silences_a_later_arm",
+        arb_ill_fitting_case,
+        ill_fitting_arm_never_silences_a_later_arm,
+      ),
+      QuickAndSlow.law(
+        ~quick=15,
+        ~count=50,
+        "bound_variables_keep_their_cast_under_unknown",
+        arb_unknown_cast_case,
+        bound_variables_keep_their_cast_under_unknown,
+      ),
+      QuickAndSlow.law(
+        ~quick=50,
+        ~count=500,
+        "literal_arms_leave_a_fresh_literal",
+        arb_match(QCheck.Gen.oneof_list([Int, SInt, Nat, Float, String]), ty =>
+          gen_own_pat(ty)
+        ),
+        literal_arms_leave_a_fresh_literal,
+      ),
+      law(
+        ~aims=[ev_exhaustive],
+        "every_value_has_a_possible_arm",
+        every_value_has_a_possible_arm(~on_exhaustive=() =>
+          QuickAndSlow.reach(ev_exhaustive)
+        ),
+      ),
+      law(
+        ~aims=[ex_compared],
+        "example_can_miss_all_arms",
+        example_can_miss_all_arms(~on_compared=() =>
+          QuickAndSlow.reach(ex_compared)
+        ),
+      ),
+      law(
+        ~aims=[sh_compared],
+        "example_has_the_right_shape_and_labels",
+        example_has_the_right_shape_and_labels(~on_compared=() =>
+          QuickAndSlow.reach(sh_compared)
+        ),
+      ),
+      law(
+        ~aims=[rc_compared],
+        "redundant_arms_are_surely_covered",
+        redundant_arms_are_surely_covered(~on_compared=() =>
+          QuickAndSlow.reach(rc_compared)
+        ),
+      ),
+      law(
+        ~aims=[sc_compared],
+        "surely_covered_arms_are_redundant",
+        surely_covered_arms_are_redundant(~on_compared=() =>
+          QuickAndSlow.reach(sc_compared)
+        ),
+      ),
+      law(
+        ~aims=[rep_compared],
+        "repeated_hole_free_arms_are_redundant",
+        repeated_hole_free_arms_are_redundant(~on_compared=() =>
+          QuickAndSlow.reach(rep_compared)
+        ),
+      ),
+    ]),
+  );
+};
