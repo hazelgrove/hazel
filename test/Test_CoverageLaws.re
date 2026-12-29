@@ -424,52 +424,58 @@ let check = ((ty, arms)) => Coverage.check(arms, to_typ(ty));
 let covered = (~holes, arms: list(C.t), v: C.t): bool =>
   List.exists(arms, ~f=matches(~holes, _, v));
 
-/* Keep foreign constructors. Their arguments have unknown types, where
-   one fresh string stands for everything no generated literal names. */
-let rec instances = (ty: option(ty), p: C.t): list(C.t) => {
-  let exposed =
-    Option.map(
-      ty,
-      ~f=
-        fun
-        | Chain(t) => unroll(t)
-        | (
-            Bool | Int | SInt | Nat | Float | String | Sum(_) | List(_) |
-            Tuple(_)
-          ) as t => t,
-    );
-  switch (p) {
-  | Truth
-  | Hole(_) => Option.value_map(ty, ~default=[C.String("fresh")], ~f=values)
-  | Tuple(ps) =>
-    let types =
-      switch (ty) {
-      | Some(Tuple(ts)) when List.length(ts) == List.length(ps) =>
-        List.map(ts, ~f=((_, t)) => Some(t))
-      /* A foreign tuple has no known field types. */
-      | _ => List.map(ps, ~f=_ => None)
-      };
-    List.map2_exn(types, ps, ~f=instances)
-    |> product
-    |> List.map(~f=vs => C.Tuple(vs));
-  | Ap(c, Some(arg)) =>
-    let arg_ty =
-      switch (exposed) {
-      | Some(Sum(ts)) =>
-        List.Assoc.find(ts, c, ~equal=String.equal) |> Option.join
-      | Some(List(t)) when c == "cons" =>
-        Some(Tuple([(NoLabel, t), (NoLabel, List(t))]))
-      /* No other type gives this constructor an argument type. */
-      | _ => None
-      };
-    List.map(instances(arg_ty, arg), ~f=v => C.Ap(c, Some(v)));
-  | BigInt(_)
-  | SInt(_)
-  | Float(_)
-  | String(_)
-  | Ap(_, None) => [p]
+/* Keep foreign constructors at inhabited types; an uninhabited type (e.g.
+   Void, (Bool, Void), or the payload of B(Void)) has no values at all.
+   Arguments of foreign constructors have unknown types, where one fresh
+   string stands for everything no generated literal names. */
+let rec instances = (ty: option(ty), p: C.t): list(C.t) =>
+  if (Option.exists(ty, ~f=t => !is_inhabited(t))) {
+    [];
+  } else {
+    let exposed =
+      Option.map(
+        ty,
+        ~f=
+          fun
+          | Chain(t) => unroll(t)
+          | (
+              Bool | Int | SInt | Nat | Float | String | Sum(_) | List(_) |
+              Tuple(_)
+            ) as t => t,
+      );
+    switch (p) {
+    | Truth
+    | Hole(_) =>
+      Option.value_map(ty, ~default=[C.String("fresh")], ~f=values)
+    | Tuple(ps) =>
+      let types =
+        switch (ty) {
+        | Some(Tuple(ts)) when List.length(ts) == List.length(ps) =>
+          List.map(ts, ~f=((_, t)) => Some(t))
+        /* A foreign tuple has no known field types. */
+        | _ => List.map(ps, ~f=_ => None)
+        };
+      List.map2_exn(types, ps, ~f=instances)
+      |> product
+      |> List.map(~f=vs => C.Tuple(vs));
+    | Ap(c, Some(arg)) =>
+      let arg_ty =
+        switch (exposed) {
+        | Some(Sum(ts)) =>
+          List.Assoc.find(ts, c, ~equal=String.equal) |> Option.join
+        | Some(List(t)) when c == "cons" =>
+          Some(Tuple([(NoLabel, t), (NoLabel, List(t))]))
+        /* No other type gives this constructor an argument type. */
+        | _ => None
+        };
+      List.map(instances(arg_ty, arg), ~f=v => C.Ap(c, Some(v)));
+    | BigInt(_)
+    | SInt(_)
+    | Float(_)
+    | String(_)
+    | Ap(_, None) => [p]
+    };
   };
-};
 
 let surely_covered = (arms, idx, vs) =>
   List.for_all(vs, ~f=covered(~holes=false, List.take(arms, idx)));
@@ -517,23 +523,20 @@ let example_has_the_right_shape_and_labels =
   | Inexhaustive(_) => false
   };
 
-/* Every instance of a redundant arm on an inhabited type has a sure earlier
-   match. */
-let redundant_arms_are_surely_covered = (~on_compared=ignore, (ty, arms)) =>
-  !is_inhabited(ty)
-  || {
-    let rows = check((ty, arms)).redundant_rows;
-    if (!List.is_empty(rows)) {
-      on_compared();
-    };
-    List.for_all(
-      rows,
-      ~f=idx => {
-        let arm = List.nth_exn(arms, idx);
-        surely_covered(arms, idx, instances(Some(ty), arm));
-      },
-    );
+/* Every instance of a redundant arm has a sure earlier match. */
+let redundant_arms_are_surely_covered = (~on_compared=ignore, (ty, arms)) => {
+  let rows = check((ty, arms)).redundant_rows;
+  if (!List.is_empty(rows)) {
+    on_compared();
   };
+  List.for_all(
+    rows,
+    ~f=idx => {
+      let arm = List.nth_exn(arms, idx);
+      surely_covered(arms, idx, instances(Some(ty), arm));
+    },
+  );
+};
 
 /* An arm surely covered by earlier arms is redundant (on types without Void
    parts, where Maranget's column-by-column check does not see uninhabited
