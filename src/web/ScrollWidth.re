@@ -64,16 +64,17 @@ let displays_size = (~shift, box: Js.t(Dom_html.element)) =>
             bottom -. Js.to_float(rect##.top),
           )
         );
-      /* The first column stays the same distance from the editor's
-         edge when the box scrolls. The line numbers themselves move. */
+      /* The drawer layer starts at the first column even when the
+         gutter sticks. Measure it here and leave the code container
+         for culling, which needs its position after scrolling. */
       let bounds = selector =>
         box##querySelector(Js.string(selector))
         |> Js.Opt.to_option
         |> Option.map(~f=Util.AfterLayout.bounds);
       let origin =
-        bounds(":scope > .code-editor > .code-container")
-        |> Option.value_map(~default=0., ~f=code =>
-             Js.to_float(code##.left) -. Js.to_float(rect##.left)
+        bounds(":scope > .code-editor > .code-container > .refractors")
+        |> Option.value_map(~default=0., ~f=layer =>
+             Js.to_float(layer##.left) -. Js.to_float(rect##.left)
            );
       let (width, height) = width_and_height(~shift, ".offside-wrapper");
       /* The program value follows the text. Measuring it back into

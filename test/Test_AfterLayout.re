@@ -213,8 +213,8 @@ let make_box: Js.Unsafe.any =
   Js.Unsafe.eval_string(
     {|((right, bottom) => {
       const box = {present:true, clientWidth:640, log:'', props:{}};
-      const element = (name,rect) => ({getBoundingClientRect() {
-        box.log += name; return rect
+      const element = (name,rect) => ({reads:0,getBoundingClientRect() {
+        ++this.reads; box.log += name; return rect
       }});
       const editor=element("E",{left:20,top:10,right:500});
       const offside=element('O',{right,bottom});
@@ -225,11 +225,13 @@ let make_box: Js.Unsafe.any =
         setProperty(k,v) {box.log+='W'; box.props[k]=v}
       };
       box.getElementsByClassName = () => ({length:box.present?1:0});
-      const code = element('L',{left:75});
+      box.code = element('L',{left:75});
+      const layer = element('L',{left:75});
       const value = element('V',{width:640, right:1020});
       box.querySelector = s => {
         if(s===":scope > .code-editor") return editor;
-        if(s.includes(".code-container")) return code;
+        if(s.endsWith(".refractors")) return layer;
+        if(s.endsWith(".code-container")) return box.code;
         return box.value && s.includes(".program-value") ? value : null;
       };
       box.querySelectorAll = s => {
@@ -347,8 +349,22 @@ let box_size = () => {
       /* A sticky value moves across the code as the box scrolls. Reserve
          its width from the first column, independent of its current x. */
       Js.Unsafe.set(a, "value", Js._true);
+      /* The viewport needs the position after placement and scrolling.
+         Sizing the drawer must not read that same container a second time. */
+      let code = Js.Unsafe.get(a, "code");
+      let reads = Js.Unsafe.get(code, "reads");
       Web.ProbeStagger.update(~font_metrics=Web.FontMetrics.init);
+      AfterLayout.schedule(() => {
+        ignore(AfterLayout.bounds(code));
+        () => ();
+      });
       layout();
+      check(
+        int,
+        "one code rectangle including the viewport",
+        reads + 1,
+        Js.Unsafe.get(code, "reads"),
+      );
       check(
         string,
         "first column beside the gutter",
