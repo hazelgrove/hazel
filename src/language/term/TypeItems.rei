@@ -11,6 +11,7 @@ type item =
 
 type scope = Ctx.TyVarMap.t(item);
 type definitions = list((TPat.t, TermBase.Typ.t));
+let of_pair: ((TPat.t, TermBase.Typ.t)) => option(item);
 let of_signature: list(Sig.t) => definitions;
 let of_module: list(TermBase.Mod.t) => definitions;
 let heads: (Ctx.t, definitions) => (list(item), scope);

@@ -563,6 +563,10 @@ let under_binder: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t);
    ([non_contractive]). */
 let unroll: (Ctx.t, t) => option(t);
 
+/* A tied member as an equation when the module being shown still
+   binds its siblings. */
+let item_as_written: (~forward: TypeItems.scope, Ctx.t, TPat.t, t) => t;
+
 /* Beta-reduce the type-level application `fn(arg)` when `fn` is a type
    function (looking through parens). */
 let beta: (t, t) => option(t);

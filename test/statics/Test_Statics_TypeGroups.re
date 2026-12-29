@@ -404,6 +404,62 @@ let examples = {
       ++ ") : M.A)",
     ),
     Alcotest.test_case(
+      "A returned group prints as definitions that read back",
+      `Quick,
+      () => {
+        let readable = (~whole, src) => {
+          let (map, elab) =
+            StandaloneProgram.statics_and_elab(parse_exp(src));
+          Alcotest.(check(list(string)))(
+            src,
+            [],
+            Haz3lcore.ErrorPrint.all(map),
+          );
+          let value = Test_Evaluator_Prelude.evaluate(elab);
+          let printed = QCheck_Util.show_core_exp(value);
+          if (whole) {
+            Alcotest.(check(bool))(
+              printed,
+              false,
+              String.is_substring(printed, ~substring="rec Group"),
+            );
+          };
+          let reread = "if true then (" ++ src ++ ") else " ++ printed;
+          let map = statics(parse_exp(reread));
+          Alcotest.(check(list(string)))(
+            reread,
+            [],
+            Haz3lcore.ErrorPrint.all(map),
+          );
+        };
+        List.iter(
+          [
+            two,
+            "{ type Tree = + Node(Int, Forest); type Forest = + Nil + Cons(Tree, Forest) }",
+            "{ type A = [B]; type B = [A] }",
+            "{ type A(a) = [B(a)]; type B(b) = (b, [A(b)]) }",
+            "{ type A = [B(Int)]; type B(b) = (b, [A]) }",
+            "{ type A(a,b) = [B(a)]; type B(b) = (b, [A(b, Int)]) }",
+            "{ type A = B; type B = [A] }",
+            "{ type A(a) = + Done(a) + Step(B([a])); type B(b) = + Less(A(b)) }",
+            "{ type a0(a) = [B(a)]; type B(a) = (a, [a0(a)]) }",
+            "{ type B = Int; type A = [B]; type B = [C]; type C = (Int, [B]) }",
+          ],
+          ~f=readable(~whole=true),
+        );
+        /* Once a member is hidden or specialized its short name
+           might stand for another type, or for no type at all. */
+        List.iter(
+          [
+            "{ type A = [B]; type B = (A, Int); type B = Bool }",
+            "module M = { type A(a) = (a, [B([a])]); type B(b) = (b, [A(b)]) } in { type A = M.A(Int); type B = M.B(Int) }",
+            "module M = { type A = [B]; type B = (A, Int) } in { type A = M.A; type B = Bool }",
+          ],
+          ~f=readable(~whole=false),
+        );
+      },
+    ),
+    Alcotest.test_case(
       "A module returned as a value does not show the order of the equations",
       `Quick,
       () => {

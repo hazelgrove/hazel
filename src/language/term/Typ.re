@@ -1128,7 +1128,7 @@ let tie = (equations: list((TyVar.t, t))): list(t) => {
     List.fold(members, ~init=0, ~f=(n, (_, _, _, m)) => max(n, m));
   let label = TyVar.written_apart(List.map(equations, ~f=fst));
   let fresh = x => TyVar.at(x, Binder(Id.mk()));
-  let group = fresh("Group");
+  let group = TyVar.at("Group", Binder(Id.mk_implicit()));
   let parameters = List.init(arity, ~f=i => fresh("a" ++ Int.to_string(i)));
   let variable = x => temp(Var(x));
   let binder = x => TPat.temp(Var(x));
@@ -2260,7 +2260,26 @@ let map_types_in_exp =
       (Match(scrut, List.map(rules, ~f=rule)): TermBase.Exp.term) |> rewrap;
     | Module(items) =>
       let (_, forward) = TypeItems.heads(ctx, TypeItems.of_module(items));
-      let (_, items) = List.fold_map(items, ~init=ctx, ~f=item(~forward));
+      /* A later binding with the same label takes over at its line. */
+      let (_, items) =
+        List.fold_map(
+          items,
+          ~init=(ctx, forward),
+          ~f=((ctx, forward), line: TermBase.Mod.t) => {
+            let forward =
+              switch (line.term) {
+              | ModType(tp, def) =>
+                Option.value_map(
+                  TypeItems.of_pair((tp, def)),
+                  ~default=forward,
+                  ~f=TypeItems.add(forward),
+                )
+              | _ => forward
+              };
+            let (ctx, line) = item(~forward, ctx, line);
+            ((ctx, forward), line);
+          },
+        );
       (Module(items): TermBase.Exp.term) |> rewrap;
     /* The forms above are the ones that bind type variables or values. */
     | _ => continue(exp)
@@ -9093,6 +9112,71 @@ let found_meet =
    precision. Identical syntax up to binder names needs no reduction. */
 let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool =>
   fast_equal(a, b) || Option.exists(found_meet(ctx, a, b), ~f=is_both);
+
+/* Display a returned type item by its equation. Its recursive product
+   has been closed for evaluation. A member can now be missing, hidden
+   or specialized. A name at these arguments must still be this type. */
+let item_as_written = (~forward: TypeItems.scope, ctx, tp, def) => {
+  let use = (name, args, ty) => {
+    let x = TyVar.of_written(name);
+    let* item = Ctx.TyVarMap.find(forward, x);
+    /* Regroup the arguments as the member takes them, omitting the
+       padding. Check the application before printing it. */
+    let rec apply = (fn: t, called, args) =>
+      switch (fn.term) {
+      | TypAbs(p, _) when !List.is_empty(args) =>
+        let (here, rest) =
+          List.split_n(args, List.length(TPat.binders_of(p)));
+        let arg = argument_group(here);
+        let* applied = beta(fn, arg);
+        apply(applied, temp(TypParamAp(called, arg)), rest);
+      | _ => Option.some_if(equal_up_to_aliases(ctx, fn, ty), called)
+      };
+    apply(
+      item.def,
+      temp(Var(x)),
+      List.concat_map(args, ~f=TypDeferral.slots),
+    );
+  };
+  let rec show = (ty: t) =>
+    switch (ty.term) {
+    | TypAbs(p, body) =>
+      Option.map(show(body), ~f=rhs => temp(TypAbs(p, rhs)))
+    | ProdProjection(_, { term: Label(name), _ }) =>
+      let* x = TPat.head_name_of(tp);
+      let* _ = Ctx.TyVarMap.find(forward, x);
+      let* { binder, args, _ } = recursive_spine(ty);
+      let* group = TPat.tyvar_of_utpat(binder);
+      switch (TyVar.site(group)) {
+      | Some(Binder(id)) when Id.is_implicit(id) =>
+        if (!String.equal(name, TyVar.written(x))) {
+          use(name, args, ty);
+        } else {
+          let* body = unroll(ctx, ty);
+          let rec named = (ty: t) =>
+            switch (recursive_spine(ty)) {
+            | Some({
+                binder,
+                args,
+                path: [(_, { term: Label(name), _ })],
+                _,
+              })
+                when
+                  Option.exists(
+                    TPat.tyvar_of_utpat(binder),
+                    ~f=TyVar.equal(group),
+                  ) =>
+              Option.value(use(name, args, ty), ~default=ty)
+            | _ => TypWalk.map_parts(named, ty)
+            };
+          Some(named(body));
+        }
+      | _ => None
+      };
+    | _ => None
+    };
+  Option.value(show(def), ~default=def);
+};
 
 let meet = (~labels_known=?, ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
   switch (found_meet(~labels_known?, ctx, ty1, ty2)) {

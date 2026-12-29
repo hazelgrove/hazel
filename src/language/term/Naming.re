@@ -687,6 +687,7 @@ let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
       f_typ,
       f_binder: (ctx, tp) => Typ.bind_binders(ctx, TPat.binders_of(tp)),
       f_decl: (~forward, ctx, tp, def) => {
+        let def = Typ.item_as_written(~forward, ctx, tp, def);
         let (inside, ctx) = Typ.bind_alias(~forward, ctx, tp, def);
         (ctx, tp, called_here(inside, def));
       },
