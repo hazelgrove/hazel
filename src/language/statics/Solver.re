@@ -680,7 +680,10 @@ let solve =
       [
         List.exists(parameters, ~f=single) ? parameters : [],
         List.is_empty(parameters) ? List.filter(types, ~f=single) : [],
+        /* A label may be inferred around a scalar. A supplied ?
+           is already an answer and might hide a labeled tuple. */
         List.is_empty(parameters)
+        && !List.exists(types, ~f=((_, (_, ty))) => Typ.is_unknown(ty))
           ? List.filter(of_kind(givens, Expected), ~f=single) : [],
         types,
         of_kind(givens, Expected),

@@ -2158,6 +2158,28 @@ let tests = (
         },
       ),
       test_case(
+        "a neighboring field cannot specialize a supplied unknown",
+        `Quick,
+        () => {
+          let prefix = id ++ "let q = Some(b=(a=1)) in ";
+          List.iter([
+            "Some@<?>((a=1):?) == q",
+            "q == Some@<?>((a=1):?)",
+            "[Some@<?>((a=1):?),q]",
+            "[q,Some@<?>((a=1):?)]",
+            "Some@<?>((a=1):?) :: [q]",
+            "[q] @ [Some@<?>((a=1):?)]",
+            "if true then Some@<?>((a=1):?) else q",
+            "let v : ? = (a=1) in Some@<?>(v) == q",
+            "Some@<?>(id@<?>((a=1):?)) == q",
+            "id@<?>((a=1):?) == (b=(a=1))",
+          ], ~f=body => {
+            let src = prefix ++ body;
+            check(bool, src, true, means_the_same(src));
+          });
+        },
+      ),
+      test_case(
         "repeated labels leave each entry in place when instantiated",
         `Quick,
         () => {
