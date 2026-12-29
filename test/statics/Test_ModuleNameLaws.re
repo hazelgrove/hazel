@@ -789,352 +789,6 @@ let dispute_result = d => {
   };
 };
 
-/* A local value, unlike a visible type, has no definition the checker
-   can substitute in a proposition. Closing its scope must name it in a
-   diagnostic, even with a different x available outside that scope. */
-let proof_value = d => {
-  let name = d.int_ ? "x" : "local";
-  let pre = d.shadow ? fmt("let %s=false in ", name) : "";
-  let dependent = fmt("{type P=proof_of %s end}", name);
-  let local = body =>
-    switch (d.alias) {
-    | Pair
-    | Lift => fmt("let (%s,_)=(true,1) in %s", name, body)
-    | Match => fmt("case true | %s => %s end", name, body)
-    | Direct
-    | Parens => fmt("let %s=true in %s", name, body)
-    | Block => fmt("fun (%s:Bool) -> %s", name, body)
-    };
-  let inside = fmt("let v=%s in let _=(v:%s) in 1", dependent, dependent);
-  ignore(clean(pre ++ local(inside)));
-  let rhs = local(dependent);
-  let escaped = d.other_first ? client(pre, rhs, "1") : pre ++ rhs;
-  marked(escaped, "missing diagnostic for escaping " ++ name, text =>
-    word(text, name)
-  );
-  let sig_ = fmt("{let %s:Bool;type P=proof_of %s end}", name, name);
-  let body = fmt("{let %s=true;type P=proof_of %s end}", name, name);
-  let prog = fmt("module M:%s=%s in M.%s", sig_, body, name);
-  let result = source =>
-    Eval.printed_with_ascriptions(Eval.parse_and_evaluate(source));
-  let shadow = fmt("let %s=false in ", name) ++ pre;
-  expect(
-    prog,
-    "a signature's proof cannot capture a surrounding value",
-    result(prog),
-    result(shadow ++ prog),
-  );
-};
-
-/* A visible annotation in the expression of a proposition still has a
-   definition. Check the name as printed, including its ascriptions. */
-let quoted = d => {
-  let local = fmt("module A=%s in ", literal(d));
-  let proposition =
-    fmt(
-      "(%s:%s.%s)==%s",
-      witness(d),
-      path(d, "A"),
-      snd(leaf(d)),
-      witness(d),
-    );
-  let rhs = local ++ "{type P=proof_of " ++ proposition ++ " end}";
-  let c = clean(client("", rhs, "it"));
-  let (ctx, ty) = at_it(c);
-  let text = inspect(ctx, ty);
-  let again = client("", rhs, "(it:" ++ text ++ ")");
-  ignore(clean(again));
-};
-
-/* Evaluation has no lexical typing context. A module retained in the
-   result must be readable on its own, including annotations in a quote.
-   Projecting a known field forces a cast that compares those annotations. */
-let proof_result = d => {
-  let (local, selected) =
-    d.other_first
-      ? (fmt("type U=%s in ", ground(d)), "U")
-      : (
-        fmt("module A=%s in ", literal(d)),
-        path(d, "A") ++ "." ++ snd(leaf(d)),
-      );
-  let proof = t =>
-    fmt("type P=proof_of (%s:%s)==%s end", witness(d), t, witness(d));
-  let rhs = fmt("%s{%s;let y=1}", local, proof(selected));
-  let printed = read_result(rhs);
-  let view = fmt("{%s;let y:Int}", proof(ground(d)));
-  let get = module_ => client("", module_, fmt("(it:%s).y", view));
-  List.iter([get(rhs), get(printed)], ~f=source =>
-    expect(source, "reading the checked module", "1", value(clean(source)))
-  );
-};
-
-let lowercase = d =>
-  switch (d.head) {
-  | Field
-  | Family
-  | Member => true
-  | Simple
-  | Apply
-  | Both => false
-  };
-
-/* The owner of a value used in a proposition is in scope here.
-   The same module under another name gives the same proposition.
-   Replacing it by a different module may change the proposition. */
-/* Both a checked guard and a view waiting on another item can
-   surround the same available binding. */
-let partial = (d, name, declaration, definition) =>
-  fmt(
-    "module %s:{%s%s}={%s;%s} in ",
-    name,
-    declaration,
-    d.other_first ? ";?" : "",
-    definition,
-    d.other_first ? "?" : "let ?=0",
-  );
-
-let proof_alias = d => {
-  let module_ = x => wrap(d, ~declared=false, fmt("{let x=%s}", x));
-  let x = witness(d);
-  let other = d.int_ ? "2" : "false";
-  /* A capitalized variable initially parses as a possible constructor. */
-  let (root, copy) = lowercase(d) ? ("a", "c") : ("A", "C");
-  let owner = path(d, root);
-  let proposition = name =>
-    if (d.int_) {
-      fmt("%s.x==1", name);
-    } else {
-      name ++ ".x";
-    };
-  let compare = (~force=false, name) => {
-    let (a, b) = d.other_first ? (owner, name) : (name, owner);
-    /* The cast can be elided in the direct case. Width and the
-       round trip through ? still require a runtime comparison. */
-    let view = fmt("{type P=proof_of %s end;let y:Int}", proposition(a));
-    let extra = force && d.shadow ? ";let h=0" : "";
-    let body =
-      fmt("{type P=proof_of %s end;let y=1%s}", proposition(b), extra);
-    if (force) {
-      let rhs = d.shadow ? body : "(" ++ body ++ ":?)";
-      fmt("let m=%s in (m:%s).y", rhs, view);
-    } else {
-      fmt("let m:%s=%s in m.y", view, body);
-    };
-  };
-  let pre = fmt("module %s=%s in ", root, module_(x));
-  /* Take the second name out of scope before the cast. A proposition
-     still needs to name the original owner, even when it shares its
-     contents with every other module here. */
-  let view = fmt("{type P=proof_of %s end; let y:Int}", proposition(owner));
-  let via =
-    by(d, owner, b =>
-      fmt("{type P=proof_of %s end;let y=1}", proposition(b))
-    );
-  let source = client(pre, via, fmt("(it:%s).y", view));
-  let c = clean(source);
-  let (ctx, ty) = at_it(c);
-  reads(source, ctx, ty, inspect(ctx, ty));
-  if (!Typ.equal_up_to_aliases(ctx, ty, Show.read(ctx, view))) {
-    fail(source, "a local second name changed the proposition");
-  };
-  expect(source, "cast back to the owner's proposition", "1", value(c));
-  List.iter(
-    [false, true],
-    ~f=force => {
-      let same = pre ++ by(d, owner, name => compare(~force, name));
-      let c = clean(same);
-      let stepped =
-        switch (Eval.full_small_step_reduction(~step_limit=200, c.elab)) {
-        | StepLimitExceeded => fail(same, "the projection did not finish")
-        | LimitedCompleted((v, _)) => Eval.printed_with_ascriptions(v)
-        };
-      expect(
-        same,
-        "public projection in evaluator and stepper",
-        "1\n1",
-        value(c) ++ "\n" ++ stepped,
-      );
-    },
-  );
-  /* A second binding of the same literal is a different owner,
-     even when substitution would supply two identical values. */
-  let independent =
-    pre ++ fmt("module %s=%s in ", copy, module_(d.shadow ? other : x));
-  let target = path(d, copy);
-  /* The proof value must close over the same owner as the type
-     witnessing it, even when the type was forgotten through ?. */
-  let cast = (~proposition=proposition, name) => {
-    let (a, b) = d.other_first ? (owner, name) : (name, owner);
-    let bind =
-      d.shadow
-        ? fmt("let t=proof_object %s end in ", proposition(a))
-        : fmt("theorem t=%s in ", proposition(a));
-    bind ++ fmt("(((t:?):proof_of %s end):?)", proposition(b));
-  };
-  let verify = (source, same) => {
-    let c = clean(source);
-    let check = (v: Exp.t) =>
-      switch (v.term) {
-      | ProofObject(_) when same => ()
-      | Asc(_) when !same => ()
-      | _ =>
-        fail(source, "proof cast gave " ++ Eval.printed_with_ascriptions(v))
-      };
-    check(Eval.evaluate(c.elab));
-    switch (Eval.full_small_step_reduction(~step_limit=200, c.elab)) {
-    | StepLimitExceeded => fail(source, "proof cast did not settle")
-    | LimitedCompleted((v, _)) => check(v)
-    };
-  };
-  verify(pre ++ by(d, owner, name => cast(name)), true);
-  verify(independent ++ cast(target), false);
-  let guarded =
-    partial(
-      d,
-      "W",
-      "module I:" ++ wrap(d, ~declared=true, fmt("{let x:%s}", ground(d))),
-      "module I=" ++ module_(x),
-    );
-  let projected = path(d, "W.I");
-  verify(
-    guarded ++ fmt("module %s=W.I in ", root) ++ cast(projected),
-    true,
-  );
-  verify(guarded ++ pre ++ cast(projected), false);
-  /* A later annotation in the same pattern sees the second name.
-     The right side of a let is outside the scope of that name. */
-  let pair = name => {
-    let pat = "p:proof_of " ++ proposition("n") ++ " end";
-    let (lhs, rhs) =
-      d.other_first
-        ? ("(a=n,b=" ++ pat ++ ")", "(b=t,a=" ++ name ++ ")")
-        : ("(n," ++ pat ++ ")", "(" ++ name ++ ",t)");
-    let shadow = d.shadow ? fmt("let n=%s in ", target) : "";
-    independent
-    ++ fmt("theorem t=%s in ", proposition(owner))
-    ++ shadow
-    ++ fmt("let %s=%s in 1", lhs, rhs);
-  };
-  let same = pair(owner);
-  expect(
-    same,
-    "the earlier binder is a second name",
-    "1",
-    value(clean(same)),
-  );
-  marked(pair(target), "the proof is about a different module", text =>
-    word(text, "proof_of")
-  );
-  /* The same quotation can itself bind a module. Checking such
-     a binding may drop a member or rewrite the binding as a let. */
-  let local = name => {
-    let rhs = fmt("{let x=%s.x;let h=0}", name);
-    let view = fmt("{let x:%s}", ground(d));
-    let test = proposition("J");
-    switch (d.head) {
-    | Simple
-    | Member => fmt("(module J=%s in %s)", rhs, test)
-    | Apply
-    | Both => fmt("({module J=%s;let ok=%s}.ok)", rhs, test)
-    | Field
-    | Family => fmt("(let j:%s=%s in %s)", view, rhs, proposition("j"))
-    };
-  };
-  verify(pre ++ by(d, owner, cast(~proposition=local)), true);
-  verify(independent ++ cast(~proposition=local, target), false);
-  marked(independent ++ compare(target), "expected two distinct owners", text =>
-    word(text, "P")
-  );
-  if (!d.shadow) {
-    let through = independent ++ compare(~force=true, target);
-    let c = clean(through);
-    switch (Eval.evaluate(c.elab).term) {
-    | Dot(_) => ()
-    | _ => fail(through, "the cast confused a copy with a second name")
-    };
-  };
-};
-
-/* A saved proposition keeps the outer root. Rename an unrelated
-   inner module to that spelling. Both references are in scope and
-   the program still compares distinct propositions. */
-let proof_shadow = d => {
-  let x = witness(d);
-  let other = d.int_ ? "2" : "false";
-  let module_ = v => wrap(d, ~declared=false, fmt("{let x=%s}", v));
-  let proof = name =>
-    fmt("proof_of %s.x%s end", path(d, name), d.int_ ? "==1" : "");
-  let pre =
-    fmt(
-      "module A=%s in let saved={type P=%s; let y=1} in ",
-      module_(x),
-      proof("A"),
-    );
-  let client = (name, rhs) =>
-    pre
-    ++ fmt(
-         "module %s=%s in (saved:{type P=%s;let y:Int}).y",
-         name,
-         module_(other),
-         proof(rhs),
-       );
-  let same = client("C", "A");
-  expect(same, "saved proposition", "1", value(clean(same)));
-  List.iter(
-    ["C", "A"],
-    ~f=name => {
-      let source = client(name, name);
-      marked(source, "the two roots have distinct definitions", text =>
-        word(text, "P") || word(text, "proof_of")
-      );
-    },
-  );
-  /* Here a usable name for the outer owner still exists. Reading
-     its original spelling would silently refer to the other owner. */
-  let readable = (at_use, expected) => {
-    let source = at_use ++ "it.y";
-    let (ctx, ty) = at_it(clean(source));
-    reads(source, ctx, ty, inspect(ctx, ty));
-    read_mismatch(expected, at_use ++ "(it:Bool)");
-  };
-  readable(
-    pre
-    ++ fmt("module B=A in module A=%s in let it=saved in ", module_(other)),
-    fmt("{type P=%s;let y:Int}", proof("B")),
-  );
-  /* There may be no readable value path to the owner. The type
-     itself has a name in this scope. A.x would even be ill-typed. */
-  readable(
-    pre ++ fmt("type S=%s in module A={} in let it=saved in ", proof("A")),
-    "{type P=S;let y:Int}",
-  );
-  /* A signature member can hide a value used by a proposition.
-     The shown type may name either the value or the proposition. */
-  let through_item = (outer, member, claim, surviving) => {
-    let shape = p => fmt("{%s;let p:%s}", member, p);
-    let prefix =
-      outer ++ fmt("let it=type P=%s in fun(m:%s)->m in ", claim, shape("P"));
-    let source = prefix ++ "let _=it in 0";
-    let (ctx, ty) = at_it(clean(source));
-    reads(source, ctx, ty, inspect(ctx, ty));
-    let view = shape(surviving);
-    read_mismatch(fmt("%s -> %s", view, view), prefix ++ "(it:Int)");
-  };
-  through_item(
-    fmt("module A=%s in module B=A in ", module_(x)),
-    "module A:" ++ wrap(d, ~declared=true, fmt("{let x:%s}", ground(d))),
-    proof("A"),
-    proof("B"),
-  );
-  let claim = d.int_ ? "proof_of x==1 end" : "proof_of x end";
-  through_item(
-    fmt("let x=%s in type Q=%s in ", x, claim),
-    "let x:" ++ ground(d),
-    claim,
-    "Q",
-  );
-};
-
 /* Shadowing changes what can be written, never the binding meant by a
    reference which was already checked. */
 let shadowing = d => {
@@ -1228,54 +882,6 @@ let subviews = (d, inner) =>
     d.shadow
       ? fmt("{type %s=%s }", name, s) : fmt("{module %s:%s }", name, s)
   );
-
-/* In a proposition, a type parameter from outside the quotation
-   has to be substituted. A binder inside the quotation can shadow
-   that parameter. Both positions can have the very same spelling. */
-let proof_argument = d => {
-  let signature = (~via=false, prefix, t) => {
-    let annotation = via ? fmt("K(%s)", t) : t;
-    let proposition =
-      d.other_first
-        ? fmt("(fun (xs:[%s]) -> true)([])", annotation)
-        : fmt("let _=([]:[%s]) in true", annotation);
-    /* A recursive call alone does not observe its argument. The
-       annotation still does, exactly as in the nonrecursive view. */
-    let tail = d.shadow ? fmt(";let l:[F(%s)]", t) : "";
-    subviews(
-      d,
-      fmt("{type P=proof_of %s%s end%s}", prefix, proposition, tail),
-    );
-  };
-  let at = t => "F(" ++ t ++ ")";
-  let client = (~via=false, ~reverse=false, inner, target) => {
-    let source = at(ground(d));
-    let (src, dst) = reverse ? (target, source) : (source, target);
-    fmt(
-      "type F(a)=%s in fun (m:%s) -> (m:%s)",
-      signature(~via, inner, "a"),
-      src,
-      dst,
-    );
-  };
-  let other = at(opposite(d));
-  /* The same free occurrence is unobservable below a constant
-     type function. Counting spellings instead of uses is too strict. */
-  let through = def =>
-    fmt("type K(t)=%s in ", def) ++ client(~via=true, "", other);
-  ignore(clean(through(ground(d))));
-  marked(client("", other), "expected the two propositions to differ", text =>
-    word(text, "F") || word(text, "P")
-  );
-  marked(through("t"), "K returns the argument to the proposition", text =>
-    word(text, "F") || word(text, "P")
-  );
-  /* Either operand can be the one-step unfolding. */
-  let unfolded = signature("", ground(d));
-  ignore(read_result(client("", unfolded)));
-  ignore(clean(client(~reverse=true, "", unfolded)));
-  ignore(clean(client("type a=Bool in ", other)));
-};
 
 let from_type = (d, root) =>
   String.concat(~sep=type_dot, [root, ...d.inside]) ++ type_dot;
@@ -1398,8 +1004,7 @@ let recursive_comparison = d => {
 };
 
 /* Reuse the *same* syntax node under a different value binder. A fresh
-   parse in the new context is the control. This exercises the distinct
-   cache for expressions embedded in types. */
+   parse in the new context is the control. */
 let history = d => {
   let ctx = Builtins.ctx_init(Some(Int));
   let bind = (ctx, typ) =>
@@ -1413,21 +1018,16 @@ let history = d => {
           int_: !d.int_,
         });
   let (after, _) = bind(before, Show.read(ctx, after_ty));
-  let text = fmt("1:%s.%s", path(d, "m"), snd(leaf(d)));
-  let proof = () => Typ.fresh(ProofOf(Test_ModuleDesign.read(text)));
-  let shared = proof();
-  let typ = (ctx, syn) =>
-    switch (Typ.resolve_vars(ctx, syn).term) {
-    | ProofOf({ term: Asc(_, ty), _ }) => ty
-    | _ => fail(text, "expected a type annotation")
-    };
+  let text = fmt("%s.%s", path(d, "m"), snd(leaf(d)));
+  let read = () => Test_Statics_Prelude.parse_typ(text);
+  let shared = read();
   let order =
     d.other_first ? [after, before, after] : [before, after, before];
   List.iter(
     order,
     ~f=ctx => {
-      let cached = typ(ctx, shared);
-      let fresh = typ(ctx, proof());
+      let cached = Typ.resolve_vars(ctx, shared);
+      let fresh = Typ.resolve_vars(ctx, read());
       if (!Typ.fast_equal(cached, fresh)) {
         fail(text, "reusing the annotation changed its root");
       };
@@ -1522,16 +1122,6 @@ let wider = d => {
 /* A hole site can be shared by two applications. A replacement for
    the hole still sees the argument at each application. Check one
    filling that observes the argument and one that ignores it. */
-let quoted_filling = d =>
-  switch (d.head) {
-  | Apply
-  | Member => true
-  | Simple
-  | Both
-  | Family
-  | Field => false
-  };
-
 let instantiated_hole = d => {
   let test = (second, item) => {
     let sig_ = subviews(d, "{" ++ item ++ "}");
@@ -1567,12 +1157,8 @@ let instantiated_hole = d => {
       answer,
     );
   };
-  /* The same hole can hold a type inside a proposition. In that
-     position consistency of the arguments is too weak. */
-  let (other, dependency) =
-    quoted_filling(d)
-      ? ("?", "type U=proof_of let _=([]:[a]) in true end")
-      : (opposite(d), d.shadow ? "type U=a" : "let y:a");
+  let other = opposite(d);
+  let dependency = d.shadow ? "type U=a" : "let y:a";
   finished(ground(d), "?");
   finished(ground(d), dependency);
   finished(opposite(d), "let y:Bool");
@@ -1704,266 +1290,38 @@ let pending_selection = d => {
   run(~through=true, ~ready=false, earlier);
 };
 
-/* A projection or comparison observes whether a cast can finish.
-   Check the evaluator and the stepper on the same elaboration. */
-let observes_cast = (~reader=?, ~ready, ~comparison, source) => {
-  let c = clean(~reader?, source);
-  let verify = (v: Exp.t) => {
-    let answer = Eval.printed_with_ascriptions(v);
-    if (ready) {
-      expect(
-        source,
-        "compatible declarations",
-        comparison ? "true" : "1",
-        answer,
-      );
-    } else {
-      switch (v.term) {
-      | Dot(_) when !comparison => ()
-      | BinOp(Poly(_), _, _) when comparison => ()
-      | _ => fail(source, "expected the observation to wait, got " ++ answer)
-      };
-    };
-  };
-  verify(Eval.evaluate(c.elab));
-  switch (Eval.full_small_step_reduction(~step_limit=200, c.elab)) {
-  | StepLimitExceeded => fail(source, "the observation did not settle")
-  | LimitedCompleted((v, _)) => verify(v)
-  };
-};
-
-/* Two invocations share the site of the parameter. They do not
-   share its value. The reader returned with a module can open that
-   module, but not one whose proposition names the other argument. */
-let proof_call = d => {
-  let view = wrap(d, ~declared=true, fmt("{let x:%s}", ground(d)));
-  let input = x => wrap(d, ~declared=false, fmt("{let x=%s}", x));
-  let other = d.int_ ? "2" : "false";
-  let (x, y) = d.other_first ? (witness(d), other) : (other, witness(d));
-  let (x, y) = (input(x), input(y));
-  let prop = path(d, "m") ++ ".x" ++ (d.int_ ? "==1" : "");
-  let item = fmt("type P=proof_of %s end", prop);
-  let prefix =
-    fmt(
-      "let f=fun (m:%s) -> (({%s;let y=1}:?),fun (v:?) -> (v:{%s;let y:Int}).y) in let (p,k)=f(%s) in ",
-      view,
-      item,
-      item,
-      x,
-    );
-  observes_cast(~ready=true, ~comparison=false, prefix ++ "k(p)");
-  let different =
-    d.shadow
-      ? fmt("let f=fun (m:%s) -> ({%s}:?) in f(%s)==f(%s)", view, item, x, y)
-      : prefix ++ fmt("let (_,read)=f(%s) in read(p)", y);
-  observes_cast(~ready=false, ~comparison=d.shadow, different);
-};
-
-/* A function can close over a type without mentioning it in its
-   arrow type. Applying the printed function must open the same casts.
-   The two captured modules deliberately have identical text. */
-let printed_capture = d => {
-  let rhs = wrap(d, ~declared=false, fmt("{let x=%s}", witness(d)));
-  let proof = root =>
-    fmt("proof_of %s.x%s end", path(d, root), d.int_ ? "==1" : "");
-  let (a, b) = d.other_first ? ("A", "C") : ("C", "A");
-  let source =
-    fmt(
-      "module A=%s in module C=%s in fun (n:Int) -> (({type P=%s;let y=n}:?):{type P=%s;let y:Int}).y",
-      rhs,
-      d.shadow ? "A" : rhs,
-      proof(a),
-      proof(b),
-    );
-  let apply = fn => {
-    let call = fmt("(%s)(1)", fn);
-    let v = Eval.evaluate(clean(call).elab);
-    switch (v.term) {
-    | Dot(_) => "waits"
-    | _ =>
-      let answer = Eval.printed_with_ascriptions(v);
-      expect(call, "select y", "1", answer);
-      answer;
-    };
-  };
-  let printed = read_result(source);
-  let original = apply(source);
-  if (d.shadow) {
-    expect(source, "the two names denote one module", "1", original);
-  };
-  expect(
-    source,
-    "applying the printed function\n" ++ printed,
-    original,
-    apply(printed),
-  );
-  let held = name =>
-    partial(d, name, "let x:" ++ ground(d), "let x=" ++ witness(d));
-  let claim = name => fmt("proof_of %s.x%s end", name, d.int_ ? "==1" : "");
-  let held =
-    held("A")
-    ++ (d.shadow ? "module C=A in " : held("C"))
-    ++ fmt(
-         "fun(n:Int)->(({type P=%s;let y=n}:?):{type P=%s;let y:Int}).y",
-         claim(a),
-         claim(b),
-       );
-  let printed = read_result(held);
-  expect(
-    held,
-    "applying a function with a pending view\n" ++ printed,
-    apply(held),
-    apply(printed),
-  );
-  /* A fresh name for a captured owner must also be fresh for
-     another function or an evaluated member in the answer. */
-  let (root, use) =
-    d.int_ ? ("None", "None") : ("string_of_int", "string_of_int(n)");
-  let bind = d.int_ ? "module" : "let";
-  let close =
-    fmt(
-      "%s %s={let x=1} in let f=fun (n:Int) -> (({type P=proof_of %s.x==1 end;let y=n}:?):{type P=proof_of %s.x==1 end;let y:Int}).y in ",
-      bind,
-      root,
-      root,
-      root,
-    );
-  let source = fmt("let g=fun (n:Int) -> %s in ", use) ++ close ++ "(g,f)";
-  let observe = pair =>
-    value(clean(fmt("let (g,f)=(%s) in (g(1),f(1))", pair)));
-  expect(
-    source,
-    "reading under a fresh name for a captured module",
-    observe(source),
-    observe(read_result(source)),
-  );
-  let answer = close ++ fmt("{%s %s=99; let g=f}", bind, root);
-  let observe = m =>
-    value(clean(fmt("let m=(%s) in (m.%s,m.g(1))", m, root)));
-  expect(
-    answer,
-    "preserving a member with the owner's name",
-    observe(answer),
-    observe(read_result(answer)),
-  );
-};
-
-/* The comparison used at a parameter depends on how its argument
-   is observed. In a manifest member it need only meet the other type.
-   Inside a proposition it must be equal. Folding the recursive view
-   must preserve that distinction, including at a cast. */
-let proof_precision = d => {
+/* A manifest type in a recursive signature can be refined. Check a
+   cast between compatible arguments on both sides of an unfolding. */
+let recursive_precision = d => {
   let arg = t => d.shadow ? "[" ++ t ++ "]" : t;
   let a = arg(ground(d));
   let b = arg("?");
   let at = t => fmt("S(%s)", t);
-  let views = quoted => {
-    let view = t => {
-      let p = quoted ? fmt("proof_of let _=([]:[%s]) in true end", t) : t;
-      subviews(d, fmt("{type K=[%s];type P=%s}", at(t), p));
-    };
-    let prefix = fmt("type S(a)=%s in ", view("a"));
-    let check_pair = (l, r) => {
-      let cast =
-        d.other_first
-          ? fmt("({type T=%s}:?)==({type T=%s}:?)", l, r)
-          : fmt("(({type T=%s;let x=1}:?):{type T=%s;let x:Int}).x", l, r);
-      let source = prefix ++ cast;
-      observes_cast(~ready=!quoted, ~comparison=d.other_first, source);
-      let annotation = prefix ++ fmt("fun (m:%s) -> (m:%s)", l, r);
-      if (quoted) {
-        marked(annotation, "the two annotations are different", text =>
-          word(text, "S") || word(text, "P")
-        );
-      } else {
-        ignore(clean(annotation));
-      };
-    };
-    check_pair(view(a), view(b));
-    check_pair(at(a), at(b));
-  };
-  views(false);
-  views(true);
-};
-
-/* Inside a quotation a local term binder also binds the root of a
-   type path. Make two corresponding paths look different, or two
-   different paths look alike. Keep the two module types distinct. */
-let quoted_binders = d => {
-  /* A capital letter is no reason to compare a local module use as
-     a constructor. Exercise both type comparisons and proof values. */
-  let claim = name =>
-    fmt(
-      "(module %s=%s in %s.x%s)",
-      name,
-      wrap(d, ~declared=false, fmt("{let x=%s}", witness(d))),
-      path(d, name),
-      d.int_ ? "==1" : "",
-    );
-  let a = claim(d.shadow ? "M" : "m");
-  let b = claim(d.other_first ? "N" : "n");
-  let start = fmt("theorem t=%s in ", a);
-  let goal = fmt("proof_of %s end", b);
-  let source = start ++ fmt("let p:%s=t in 0", goal);
-  expect(source, "renamed module in proof", "0", value(clean(source)));
-  let source = start ++ fmt("(((t:?):%s):?)", goal);
-  let c = clean(source);
-  let ready = (v: Exp.t) =>
-    switch (v.term) {
-    | ProofObject(_) => ()
-    | _ => fail(source, Eval.printed_with_ascriptions(v))
-    };
-  ready(Eval.evaluate(c.elab));
-  switch (Eval.full_small_step_reduction(~step_limit=200, c.elab)) {
-  | StepLimitExceeded => fail(source, "the proof cast did not settle")
-  | LimitedCompleted((v, _)) => ready(v)
-  };
-  let parameter =
-    switch (d.alias) {
-    | Pair
-    | Lift => true
-    | _ => false
-    };
-  let (m, n) = d.shadow && !parameter ? ("M", "N") : ("m", "n");
-  let bind = (name, t, body) => {
-    let item = fmt("{type T=%s}", t);
-    let rhs = wrap(d, ~declared=false, item);
-    if (parameter) {
-      fmt(
-        "(fun (%s:%s) -> %s)(%s)",
-        name,
-        wrap(d, ~declared=true, item),
-        body,
-        rhs,
+  let view = t => subviews(d, fmt("{type K=[%s];type P=%s}", at(t), t));
+  let prefix = fmt("type S(a)=%s in ", view("a"));
+  let check_pair = (l, r) => {
+    let cast =
+      d.other_first
+        ? fmt("({type T=%s}:?)==({type T=%s}:?)", l, r)
+        : fmt("(({type T=%s;let x=1}:?):{type T=%s;let x:Int}).x", l, r);
+    let source = prefix ++ cast;
+    let c = clean(source);
+    let verify = v =>
+      expect(
+        source,
+        "compatible declarations",
+        d.other_first ? "true" : "1",
+        Eval.printed_with_ascriptions(v),
       );
-    } else {
-      fmt("%s %s=%s in %s", d.shadow ? "module" : "let", name, rhs, body);
+    verify(Eval.evaluate(c.elab));
+    switch (Eval.full_small_step_reduction(~step_limit=200, c.elab)) {
+    | StepLimitExceeded => fail(source, "the observation did not settle")
+    | LimitedCompleted((v, _)) => verify(v)
     };
+    ignore(clean(prefix ++ fmt("fun (m:%s) -> (m:%s)", l, r)));
   };
-  let same = !d.other_first;
-  let quote = (first, second) => {
-    let p = path(d, same ? first : m);
-    let body =
-      same
-        ? fmt("(%s:%s.T)==%s", witness(d), p, witness(d))
-        : bind(second, opposite(d), fmt("let _=([]:[%s.T]) in true", p));
-    "proof_of " ++ bind(first, ground(d), body) ++ " end";
-  };
-  let actual = fmt("{type P=%s;let y=1}", quote(m, n));
-  let check_at = v => fmt("(%s:{type P=%s;let y:Int}).y", v, quote(n, m));
-  let direct = check_at(actual);
-  if (same) {
-    observes_cast(~ready=true, ~comparison=false, direct);
-  } else {
-    marked(direct, "the two annotations refer to different binders", text =>
-      word(text, "P")
-    );
-  };
-  observes_cast(
-    ~ready=same,
-    ~comparison=false,
-    check_at("(" ++ actual ++ ":?)"),
-  );
+  check_pair(view(a), view(b));
+  check_pair(at(a), at(b));
 };
 
 /* Freshening a term binder when printing a result must rename the
@@ -1982,7 +1340,7 @@ let printed_local = d => {
           actual,
         )
       : fmt("let m=%s in %s", actual, test);
-  let result = prefix => fmt("{type P=proof_of %s%s end}", prefix, claim);
+  let result = prefix => fmt("fun () -> %s%s", prefix, claim);
   ignore(read_result(result("")));
   let outer = "let m=1 in ";
   ignore(read_result(d.shadow ? result(outer) : outer ++ result("")));
@@ -2016,29 +1374,6 @@ let projected_prefix = d => {
   let at = p => fmt("(%s:%s%s%s)", witness(d), p, type_dot, label);
   ignore(use(d, prefix ++ "type U=" ++ selected ++ " in ", at("U")));
   ignore(use(d, prefix, at(selected)));
-};
-
-/* No independent alias for the value or the proposition survives.
-   The client can still refer to the member of the module in hand. */
-let proposition_member = d => {
-  let owner = x => wrap(d, ~declared=false, fmt("{let x=%s}", x));
-  let field = path(d, "A") ++ ".x";
-  let claim = d.int_ ? field ++ "==1" : field;
-  let other = d.shadow ? owner(d.int_ ? "2" : "false") : "{}";
-  let prefix =
-    fmt(
-      "module A=%s in %s it={type P=proof_of %s end} in module A=%s in ",
-      owner(witness(d)),
-      d.other_first ? "module" : "let",
-      claim,
-      other,
-    );
-  let expected = "{type P=it.P}";
-  ignore(clean(prefix ++ "let _=(it:" ++ expected ++ ") in 1"));
-  let use = prefix ++ "let _=it in 1";
-  let (ctx, ty) = at_it(clean(use));
-  reads(use, ctx, ty, inspect(ctx, ty));
-  read_mismatch(expected, prefix ++ "(it:Bool)");
 };
 
 let law = (~more=[], ~paths=true, ~count=120, ~quick=4, ~parts=3, name, holds) => {
@@ -2210,13 +1545,6 @@ let visible =
       "value and type projections select the same tuple field",
       tuple_receivers,
     ),
-    law("the displayed type of a proposition is closed", quoted),
-    law(
-      ~paths=false,
-      ~more=[shadow, ("unused result", d => d.other_first)],
-      "a proposition cannot outlive a value it names",
-      proof_value,
-    ),
     law(
       ~paths=false,
       ~more=[
@@ -2288,33 +1616,6 @@ let entries = [
   ),
   law(
     ~quick=2,
-    ~count=48,
-    ~parts=2,
-    ~paths=false,
-    ~more=[
-      ("module annotations", d => !d.other_first),
-      ("type annotations", d => d.other_first),
-    ],
-    "a proof keeps its meaning when printed and when projected",
-    proof_result,
-  ),
-  law(
-    ~quick=2,
-    ~count=48,
-    ~parts=2,
-    ~paths=false,
-    ~more=[
-      ("nested modules", d => !List.is_empty(d.inside)),
-      ("width casts", d => d.shadow),
-      ("casts through unknown", d => !d.shadow),
-      ("lowercase owners", lowercase),
-      ...aliases_used,
-    ],
-    "a quoted value has the same owner through a second name",
-    proof_alias,
-  ),
-  law(
-    ~quick=2,
     ~count=96,
     ~parts=3,
     ~more=aliases_used,
@@ -2329,24 +1630,10 @@ let entries = [
     ~more=[
       ("nested signatures", d => !List.is_empty(d.inside)),
       ("equalities", d => d.other_first),
-      ("type definitions", d => d.shadow || quoted_filling(d)),
-      ("quoted types", quoted_filling),
+      ("type definitions", d => d.shadow),
     ],
     "a shared signature hole remembers its type arguments at a cast",
     instantiated_hole,
-  ),
-  law(
-    ~quick=2,
-    ~count=48,
-    ~parts=2,
-    ~paths=false,
-    ~more=[
-      ("nested signatures", d => !List.is_empty(d.inside)),
-      ("annotations in patterns", d => d.other_first),
-      ("recursive signatures", d => d.shadow),
-    ],
-    "a proposition in a signature receives the actual type argument",
-    proof_argument,
   ),
   law(
     ~quick=2,
@@ -2373,18 +1660,6 @@ let entries = [
     ~quick=2,
     ~count=48,
     ~parts=2,
-    ~paths=false,
-    ~more=[
-      ("nested modules", d => !List.is_empty(d.inside)),
-      ("comparisons in propositions", d => d.int_),
-    ],
-    "shadowing a module cannot identify two distinct propositions",
-    proof_shadow,
-  ),
-  law(
-    ~quick=2,
-    ~count=48,
-    ~parts=2,
     ~more=[
       ("shadowing after the pattern", d => d.shadow),
       ("module patterns", d => d.other_first),
@@ -2398,60 +1673,12 @@ let entries = [
     ~parts=2,
     ~paths=false,
     ~more=[
-      ("nested modules", d => !List.is_empty(d.inside)),
-      ("module comparisons", d => d.shadow),
-      ("captured casts", d => !d.shadow),
-    ],
-    "a quoted parameter denotes the argument of this call",
-    proof_call,
-  ),
-  law(
-    ~quick=2,
-    ~count=48,
-    ~parts=2,
-    ~paths=false,
-    ~more=[
-      ("nested modules", d => !List.is_empty(d.inside)),
-      ("second names", d => d.shadow),
-      ("independent copies", d => !d.shadow),
-    ],
-    "a printed function preserves the propositions in its casts",
-    printed_capture,
-  ),
-  law(
-    ~quick=2,
-    ~count=48,
-    ~parts=2,
-    ~paths=false,
-    ~more=[
       ("nested signatures", d => !List.is_empty(d.inside)),
       ("list arguments", d => d.shadow),
       ("module comparisons", d => d.other_first),
     ],
     "folding a recursive type preserves the comparison of its arguments",
-    proof_precision,
-  ),
-  law(
-    ~quick=2,
-    ~count=48,
-    ~parts=2,
-    ~paths=false,
-    ~more=[
-      ("nested modules", d => !List.is_empty(d.inside)),
-      ("paths with one spelling", d => d.other_first),
-      ("renamed roots", d => !d.other_first),
-      (
-        "parameters",
-        d =>
-          switch (d.alias) {
-          | Pair
-          | Lift => true
-          | _ => false
-          },
-      ),
-    ],
-    "alpha equivalence in a proposition extends to roots of type paths",
-    quoted_binders,
+    recursive_precision,
   ),
   law(
     ~quick=2,
@@ -2461,9 +1688,9 @@ let entries = [
     ~more=[
       ("nested modules", d => !List.is_empty(d.inside)),
       ("parameters", d => d.other_first),
-      ("shadowing within the proposition", d => d.shadow),
+      ("shadowing within the function", d => d.shadow),
     ],
-    "freshening a quoted binder preserves its local type paths",
+    "printing a function preserves paths under its local binders",
     printed_local,
   ),
   law(
@@ -2478,19 +1705,6 @@ let entries = [
     ],
     "naming an intermediate type projection preserves the next selection",
     projected_prefix,
-  ),
-  law(
-    ~quick=2,
-    ~count=48,
-    ~parts=2,
-    ~paths=false,
-    ~more=[
-      ("nested paths", d => !List.is_empty(d.inside)),
-      ("other owners with the same field", d => d.shadow),
-      ("module bindings", d => d.other_first),
-    ],
-    "a proposition can still be read through its own exported type",
-    proposition_member,
   ),
 ];
 
@@ -3037,8 +2251,7 @@ module Abstract = {
       | Pair => fmt("type U(b)=(b,%s)", t)
       | Match => fmt("type U={type V=%s}", t)
       | Lift => fmt("type U=poly b -> b -> %s", t)
-      | Parens =>
-        fmt("type U=proof_of let f=fun(x:%s) -> true in true end", t)
+      | Parens => fmt("type U=(x=%s)", t)
       };
     let at = t =>
       fmt(

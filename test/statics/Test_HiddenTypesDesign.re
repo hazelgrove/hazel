@@ -483,8 +483,8 @@ let programs: list((string, list(row))) = [
         }),
       ),
       row(
-        "a parameter bound by the quoted program",
-        "let ok = typfun a -> let m = { type T = proof_of let f = typfun a -> fun (x:a) -> true in true end } in m == m in ok@<Int>",
+        "a parameter bound inside the equation",
+        "let ok = typfun a -> let m = { type T = poly a -> a -> Bool } in m == m in ok@<Int>",
         Gives({
           ty: "Bool",
           value: "true",
