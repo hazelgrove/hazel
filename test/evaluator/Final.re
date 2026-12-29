@@ -58,6 +58,26 @@ let marked_projection = (info, name) =>
     }
   );
 
+/* A result has ids of its own, so the error is found by the name it is on, as
+   it is written: any two holes are the same to the other comparisons. */
+let marked_theorem = (info, name: Hyp.t) => {
+  let written =
+    Equality.equality({
+      ...Equality.semantic_settings,
+      exp_alpha: false,
+      ignore_ascriptions: true,
+      ignore_constructor_types: true,
+      ignore_unknown_provenance: false,
+    });
+  List.exists(Statics.Map.error_ids(info), ~f=id =>
+    switch (Id.Map.find_exn(info, id)) {
+    | InfoHyp({ user_term, _ }) => written.any(Hyp(user_term), Hyp(name))
+    /* The mark must be on a theorem's name. */
+    | _ => false
+    }
+  );
+};
+
 let arrow = t =>
   switch (Types.head(t)) {
   | Arrow(_) => true
@@ -733,13 +753,21 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
       may_hide(left, right) || may_hide(right, left) ? Some(Hole) : stuck()
     | _ => Option.first_some(why, failed)
     };
-  /* An unfinished name is a hole. With a name the theorem must step. */
+  /* With a name the theorem must step. What is written in its place has an
+     error of its own, or is a hole. */
   | Theorem(h, _, _) =>
     switch (h.term) {
-    | EmptyHole
-    | MultiHole(_)
-    | Invalid(_) => Some(Hole)
     | Var(_) => stuck()
+    | EmptyHole => Some(Hole)
+    | MultiHole(_)
+    | Invalid(_) =>
+      if (marked_theorem(info, h)) {
+        Some(Marked);
+      } else if (Hyp.is_unfinished(h)) {
+        Some(Hole);
+      } else {
+        stuck();
+      }
     }
   | Parens(_)
   | Projector(_)

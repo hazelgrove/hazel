@@ -519,6 +519,7 @@ let core_mark_string =
   | DuplicateLabel(_, _) => "Duplicate label"
   | DuplicateVar(_, _) => "Duplicate variable"
   | ExpectedSignatureName => "Expected a variable name in a signature"
+  | ExpectedTheoremName => "Not a valid theorem name"
   | UnexpectedLabelSort(_) => "Unexpected label sort"
   | BadToken(token) => prn("\"%s\" isn't a valid token", token)
   | IsMulti => "Broken expression"
@@ -711,6 +712,7 @@ let exp_mark_to_string =
   | ExpectedConstructor
   | ExpectedSignatureName
   | CtrPatMissingArg(_) => "(internal)"
+  | ExpectedTheoremName
   | FreeConstructor(_)
   | BadToken(_)
   | BadLabel(_)
@@ -855,6 +857,7 @@ let typ_mark_string =
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | ExpectedStringLiteral
   | IsMulti
   | ModuleMissingMembers(_)
@@ -931,6 +934,7 @@ let sig_mark_string: Mark.t => string =
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | DuplicateLabel(_)
   | DuplicateVar(_) => "(static error)";
 
@@ -993,6 +997,7 @@ let tpat_mark_string: Mark.t => string =
   | Redundant
   | ExpectedConstructor
   | ExpectedSignatureName
+  | ExpectedTheoremName
   | ExpectedStringLiteral
   | IsMulti
   | DuplicateLabel(_) => "(static error)";

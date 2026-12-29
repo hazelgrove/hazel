@@ -1233,6 +1233,12 @@ let bind_tvar_tests = {
         `Quick,
         () => {
           module E = IdTagged.FreshGrammar.Exp;
+          /* Typ.fast_equal takes all holes for equal. */
+          let typ =
+            testable(
+              Fmt.using(Typ.show, Fmt.string),
+              Equality.syntactic.typ,
+            );
           let around = ty =>
             Typ.fresh(
               Unknown(Hole(MultiHole([Exp(E.asc(E.int(1), ty))]))),
