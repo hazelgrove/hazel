@@ -314,5 +314,9 @@ let view =
      one row short (caret overhanging into the result area). The
      zero-width space forces the line box and is invisible (and
      harmless mid-line) otherwise. */
-  of_segment(segment) @ [Node.text("\xe2\x80\x8b")];
+  let nodes = of_segment(segment);
+  /* A drawer under the last line has no following newline to take its
+     space. Finish the text layer where Measured.add_top_level ends. */
+  let gap = DeferredLinebreaks.consume();
+  nodes @ [Node.text(String.make(gap, '\n') ++ "\xe2\x80\x8b")];
 };

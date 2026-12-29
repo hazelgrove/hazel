@@ -573,6 +573,30 @@ async function resizeDrawers({page, scrolls}) {
   scrolls.proof = paints[0];
 }
 
+// A trailing blank line and a proof on the last line both take space
+// before the program value, even without a following source token.
+async function afterCode(page) {
+  for (const source of ["1\n\n", "theorem a = true in 1"]) {
+    await scratch(page, source, "1");
+    const value = page.locator(".program-value .sample .value").first();
+    await value.waitFor();
+    if (source.includes("theorem")) await page.locator(".proof-drawer .step-output").first().waitFor();
+    await settle(page);
+    const {end, start, proof, text} = await value.evaluate(el => {
+      const drawer = el.closest(".program-value");
+      const area = drawer.closest(".code-container");
+      return {
+        end: area.querySelector(":scope > .code").getBoundingClientRect().bottom,
+        start: drawer.getBoundingClientRect().top,
+        proof: area.querySelector(".proof-drawer")?.getBoundingClientRect().bottom,
+        text: el.getBoundingClientRect().top
+      };
+    });
+    near(start, end, "the last value follows the code");
+    if (source.includes("theorem")) assert(text >= proof, "the last value clears the proof");
+  }
+}
+
 async function slides({page, check, scrolls}) {
   await page.setViewportSize({width: 980, height: 245});
   await page.locator(".mode-name select").selectOption("Tutorial");
@@ -669,6 +693,7 @@ async function run(url, check) {
       await h.page.setViewportSize({width: 900, height: 700});
       await switchCalls(h.page);
       await resizeDrawers(h);
+      await afterCode(h.page);
       await breadcrumbs(h.page);
       await firstFit(h, true);
       await tinyPane(h);

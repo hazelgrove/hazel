@@ -115,6 +115,16 @@ module Drawn = {
             })
        );
 
+  /* Count real line boxes, including space for drawers on the final line. */
+  let code_rows = node =>
+    1
+    + breaks(
+        H.select_first_exn(
+          node,
+          ~selector=".code-editor > .code-container > .code",
+        ),
+      );
+
   let inspect = (~step=0, ~proof=0, ~node=?, ce: C.Model.t) => {
     let node = Option.value_or_thunk(node, ~default=() => view(ce));
     let m = ce.editor.editor.syntax.measured;
@@ -172,6 +182,14 @@ module Drawn = {
         check(r + actual + 1, rest);
       };
     check(0, numbers);
+    Alcotest.(
+      check(
+        int,
+        "drawn rows including the last gap",
+        List.length(numbers),
+        code_rows(node),
+      )
+    );
     let syntax = ce.editor.editor.syntax;
     layout_agrees(
       "whole layout",
@@ -207,14 +225,19 @@ module Drawn = {
   let check_value = (~node=?, src, ce: C.Model.t) => {
     let node = Option.value_or_thunk(node, ~default=() => view(ce));
     let (expected, _) = Test_TailProbe.evaluate(Test_TailProbe.zipper(src));
-    let drawn = mounted(node, ".below-wrapper.program-value");
+    let drawn =
+      H.select(
+        node,
+        ~selector=
+          ".code-container > .code ~ .refractors > .base > .projector.after-code > .below-wrapper.program-value",
+      );
     let numbers = Measured.line_numbers(ce.editor.editor.syntax.measured);
     let values =
-      List.concat_map(drawn, ~f=((row, wrapper)) =>
+      List.concat_map(drawn, ~f=wrapper =>
         H.select(wrapper, ~selector=".value")
         |> List.map(~f=v =>
              (
-               row + 1,
+               code_rows(node),
                tokens(
                  String.chop_suffix_if_exists(
                    H.inner_text(v),
@@ -226,7 +249,15 @@ module Drawn = {
       );
     let last = 1 + String.count(src, ~f=Char.equal('\n'));
     Alcotest.(
-      check(int, "one program drawer", 1, List.length(drawn));
+      check(
+        int,
+        "one value in the editor",
+        1,
+        List.length(
+          H.select(node, ~selector=".below-wrapper.program-value"),
+        ),
+      );
+      check(int, "one program drawer after the code", 1, List.length(drawn));
       /* A proof can occupy the gap after the final source line.
          The program value must follow that gap too. */
       check(
@@ -577,7 +608,7 @@ module Drawn = {
   let under_line = (ce: C.Model.t, selector, line) => {
     let numbers = Measured.line_numbers(ce.editor.editor.syntax.measured);
     let rows =
-      mounted(view(ce), ".below-wrapper")
+      mounted(view(ce), ".below-wrapper:not(.program-value)")
       |> List.filter_map(~f=((row, wrapper)) =>
            H.select_first(wrapper, ~selector)
            |> Option.map(~f=_ => List.nth_exn(numbers, row))

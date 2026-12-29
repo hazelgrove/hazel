@@ -62,8 +62,8 @@ let mk_data =
   |> List.filter_map(~f=((id, entry: Refractors.entry)) =>
        (
          if (ProjectorInfo.is_program_value(~tail, id, entry.kind, entry.model)) {
-           /* After any trailing lines. The code box already includes the
-              extent of a display beyond its end (ScrollWidth). */
+           /* For culling, including when only the value is visible.
+              The value itself follows the text in normal flow. */
            let last =
              Util.Point.{
                row: max(0, Measured.total_rows(measured) - 1),

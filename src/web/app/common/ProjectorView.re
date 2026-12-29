@@ -275,6 +275,7 @@ let view_wrapper =
       ~idx: int,
       ~kind: ProjectorCore.Kind.t,
       ~id: Id.t,
+      ~after_code=false,
       views: list(Node.t),
     ) =>
   div(
@@ -296,7 +297,9 @@ let view_wrapper =
           ])
         }
       ),
-      DecUtil.abs_style(measurement, ~font_metrics),
+      after_code
+        ? Attr.class_("after-code")
+        : DecUtil.abs_style(measurement, ~font_metrics),
     ],
     views,
   );
@@ -363,14 +366,16 @@ let below_wrapper =
         JsUtil.sync_at_bottom_class(evt);
         Effect.Ignore;
       }),
-      Attr.create(
-        "style",
-        Printf.sprintf(
-          "position: absolute; top: %fpx; left: %fpx;",
-          font_metrics.row_height,
-          -. (font_metrics.col_width *. float_of_int(origin_col)),
-        ),
-      ),
+      program_value
+        ? Attr.empty
+        : Attr.create(
+            "style",
+            Printf.sprintf(
+              "position: absolute; top: %fpx; left: %fpx;",
+              font_metrics.row_height,
+              -. (font_metrics.col_width *. float_of_int(origin_col)),
+            ),
+          ),
     ],
     [v],
   );
@@ -623,8 +628,9 @@ let split_views =
       }
     | None => views
     };
+  let program_value = projector_data.info.program_value;
   let views =
-    projector_data.info.program_value
+    program_value
       ? {
         ...views,
         offside: None,
@@ -646,7 +652,6 @@ let split_views =
     let below_view =
       views.below
       |> Option.map(~f=node => {
-           let program_value = projector_data.info.program_value;
            below_wrapper(
              font_metrics,
              measurement.origin.col,
@@ -654,10 +659,11 @@ let split_views =
              ~shared=
                !program_value && share_with_proof(measurement.origin.row),
              node,
-           );
+           )
          })
       |> Option.to_list;
     wrapper(
+      ~after_code=program_value,
       (skip_inline ? [] : [views.inline])
       @ [backing_deco(~font_metrics, ~measurement, p)]
       @ offside_view

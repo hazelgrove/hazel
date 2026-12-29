@@ -65,6 +65,7 @@ module MkDeferredLinebreaks:
     let of_projector:
       (Base.projector, Util.Id.Map.t(Util.ProjectorShape.t)) => Point.t;
     let of_secondary: unit => int;
+    let consume: unit => int;
   };
 let small_cache_bound: int;
 let program_cache_bound: int;

@@ -66,7 +66,10 @@ let displays_size =
           )
         );
       let (width, height) = width_and_height(~shift, ".offside-wrapper");
-      let (_, stripe_height) = width_and_height(".below-wrapper");
+      /* The program value follows the text. Measuring it back into
+         min-height would force a second layout on every Enter. */
+      let (_, stripe_height) =
+        width_and_height(".below-wrapper:not(.program-value)");
       let (stripe_width, _) =
         width_and_height(
           ".below-wrapper > .rich-drawer, .below-wrapper > .live-offside > *",

@@ -1197,6 +1197,16 @@ body.sample-resizing * {
   display: inline-block;
 }
 
+/* Only the last value follows the text layer. Its height belongs
+   to the editor even while the program grows. */
+.projector.after-code {
+  position: relative;
+  display: block;
+}
+.below-wrapper.program-value {
+  position: relative;
+}
+
 /* Following the caret to the end of a wide line should not leave
    the value off the left of the pane. A capped drawer still needs
    its own vertical scrollport. */
