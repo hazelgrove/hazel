@@ -417,11 +417,12 @@ let gen_tpat = {
 };
 /* Keep the existing sample of the rest of the grammar (Test_Grammar).
    Draw this independent choice on a branch of the same stream. */
-let gen_alias_head = (head, rs) => {
+let sometimes = (change, gen, rs) => {
   let local = Stdlib.Random.State.split(Stdlib.Random.State.copy(rs));
-  let tp = head(rs);
-  QCheck.Gen.int_bound(4, local) == 0 ? NonrecTPat(tp) : tp;
+  let x = gen(rs);
+  QCheck.Gen.int_bound(4, local) == 0 ? change(x) : x;
 };
+let gen_alias_head = sometimes(tp => NonrecTPat(tp));
 let gen_ppx_binders = {
   open QCheck.Gen;
   let binders = map(tps => TupleTPat(tps), gen_ppx_list(~min=2, gen_tpat));
@@ -688,14 +689,34 @@ let gen_full =
 };
 let gen_typ_full = gen_full(gen_typ_sized);
 let gen_pat_full = gen_full(gen_pat_sized);
+/* A pair with a real cycle. Arbitrary type names almost never give
+   two definitions that mention each other. */
+let module_group = items => [
+  ModItemType(VarTPat("Even"), ArrayType(TypVar("Odd"))),
+  ModItemType(VarTPat("Odd"), ArrayType(TypVar("Even"))),
+  ...items,
+];
+let signature_group = items => [
+  SigItemType(VarTPat("Odd"), ArrayType(TypVar("Even"))),
+  SigItemType(VarTPat("Even"), ArrayType(TypVar("Odd"))),
+  ...items,
+];
 /* Exercise both sorts of item without spending the first level of
    fuel reaching the enclosing module or signature. */
-let gen_module_member =
-  gen_full(n =>
-    QCheck.Gen.map(item => Module([item]), gen_mod_item_sized(n))
+let gen_member = n =>
+  sometimes(
+    module_group,
+    QCheck.Gen.map(item => [item], gen_mod_item_sized(n)),
   );
+let gen_sig_member = n =>
+  sometimes(
+    signature_group,
+    QCheck.Gen.map(item => [item], gen_sig_item_sized(n)),
+  );
+let gen_module_member =
+  gen_full(n => QCheck.Gen.map(items => Module(items), gen_member(n)));
 let gen_signature_member =
-  gen_full(n => QCheck.Gen.map(item => Sig([item]), gen_sig_item_sized(n)));
+  gen_full(n => QCheck.Gen.map(items => Sig(items), gen_sig_member(n)));
 /* A closing angle immediately before a dot or equals can become a
    comparison. Draw the pair together, including in shallow programs. */
 let after_angle = (~allow_sum=true, name, label) => {
@@ -755,10 +776,10 @@ let gen_item_exp_full =
   gen_full(fuel =>
     QCheck.Gen.(
       oneof([
-        map(item => Module([item]), gen_mod_item_sized(fuel)),
+        map(items => Module(items), gen_member(fuel)),
         map(
-          item => TyAlias(VarTPat("S"), Sig([item]), TupleExp([])),
-          gen_sig_item_sized(fuel),
+          items => TyAlias(VarTPat("S"), Sig(items), TupleExp([])),
+          gen_sig_member(fuel),
         ),
       ])
     )
@@ -1297,14 +1318,7 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
                 | _ => (earlier, item)
                 }
               );
-            let items =
-              group == 0
-                ? [
-                  ModItemType(VarTPat("Even"), ArrayType(TypVar("Odd"))),
-                  ModItemType(VarTPat("Odd"), ArrayType(TypVar("Even"))),
-                  ...items,
-                ]
-                : items;
+            let items = group == 0 ? module_group(items) : items;
             Let(VarPat(name), Module(items), body);
           },
           {
@@ -1484,15 +1498,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                   ),
                 );
               let items = Array.to_list(items);
-              Sig(
-                group == 0
-                  ? [
-                    SigItemType(VarTPat("Odd"), ArrayType(TypVar("Even"))),
-                    SigItemType(VarTPat("Even"), ArrayType(TypVar("Odd"))),
-                    ...items,
-                  ]
-                  : items,
-              );
+              Sig(group == 0 ? signature_group(items) : items);
             },
           ])
         },
