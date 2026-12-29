@@ -216,6 +216,38 @@ let gaps =
     )
   );
 
+let comments_at_gaps =
+  Alcotest.test_case(
+    "Standalone comments and the following member stay at member level",
+    `Quick,
+    () => {
+      let gap = " " ++ Token.concave_hole_marker;
+      let check = (before, after) =>
+        Alcotest.check(Alcotest.string, before, after, format_twice(before));
+      List.iter(
+        [
+          "let x = 1",
+          "type T = Int",
+          "module M = {let x = 1}",
+          "let x = 1 # first #",
+        ],
+        ~f=first => {
+          let left = "{\n  " ++ first ++ "\n  # c #";
+          let right = "\n  let y = x + 1\n}";
+          check(left ++ right, left ++ gap ++ right);
+          check(
+            left ++ "\n  # d #" ++ right,
+            left ++ "\n  # d #" ++ gap ++ right,
+          );
+        },
+      );
+      check(
+        "type S = { type T\n# c #\nlet x : T } in 1",
+        "type S = {\n  type T\n  # c #" ++ gap ++ "\n  let x : T\n} in\n1",
+      );
+    },
+  );
+
 let unfinished =
   Alcotest.test_case(
     "An unfinished member ends before its sibling and the closing brace",
@@ -275,6 +307,7 @@ let tests = (
   [
     missing_braces,
     gaps,
+    comments_at_gaps,
     unfinished,
     reads_back_law("print and read back", `Quick, quick_programs),
     reads_back_law(
