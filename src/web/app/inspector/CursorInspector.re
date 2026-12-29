@@ -403,6 +403,7 @@ let core_mark_err_view =
     | DotOperatorRequiresTuple
     | TupleExtensionRequiresTuples
     | LabelNotFound(_)
+    | ProofEscapes(_)
     | ModuleMissingMembers(_)
     | ModuleMemberNotFound(_)
     | ModuleMemberIsType(_)
@@ -826,6 +827,7 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
         not_found,
       ),
     )
+  | ProofEscapes(name) => [text(Haz3lcore.ErrorPrint.proof_escapes(name))]
   | TypWantModule({ name, typ }) =>
     parts_view(~view_type, Haz3lcore.ErrorPrint.want_module_parts(name, typ))
   | BadLabel(label) => [
@@ -941,6 +943,7 @@ let exp_mark_err_view =
           DotOperatorRequiresTuple |
           TupleExtensionRequiresTuples |
           LabelNotFound(_) |
+          ProofEscapes(_) |
           ModuleMissingMembers(_) |
           ModuleMemberNotFound(_) |
           ModuleMemberIsType(_) |
@@ -1099,6 +1102,8 @@ let exp_mark_err_view =
   | BadOperator(msg) => div_err([text("Invalid operator: "), text(msg)])
   | LabelNotFound(name, labels) =>
     div_err(label_not_found_view(~view_type, name, labels))
+  | ProofEscapes(name) =>
+    div_err([text(Haz3lcore.ErrorPrint.proof_escapes(name))])
   | ModuleMissingMembers(names) =>
     div_err(
       parts_view(
@@ -1362,6 +1367,7 @@ let mod_view =
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
+      ProofEscapes(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
@@ -1560,6 +1566,7 @@ let tpat_view =
       | ExpectedSignatureName
       | ExpectedStringLiteral
       | IsMulti
+      | ProofEscapes(_)
       | ModuleMissingMembers(_)
       | ModuleMemberNotFound(_)
       | ModuleMemberIsType(_)
@@ -1681,6 +1688,7 @@ let label_info_view =
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       TypWantModule(_) |
+      ProofEscapes(_) |
       ModuleMissingMembers(_) |
       ModuleTypeMemberMismatch(_) |
       SigDuplicateMember(_) |
@@ -1748,6 +1756,7 @@ let sig_view =
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
+      ProofEscapes(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
@@ -1813,6 +1822,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
+      ProofEscapes(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |

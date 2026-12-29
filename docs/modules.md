@@ -53,6 +53,11 @@ declares:
 - A hole that could still be a member, `?` or `let ? = 1`, stands in for the
   missing ones, so they are not reported.
 
+A type such as `proof_of x end` can only be used where the value `x` is in scope.
+For example, in `let x = true in { type T = proof_of x end }` the module's type
+would still mention `x` after the `let` ends. Hazel marks the `let`. The same
+rule applies to a value bound inside the module or its signature.
+
 ### Members a signature does not list
 
 A module may have more members than the signature in two cases. The others are then
