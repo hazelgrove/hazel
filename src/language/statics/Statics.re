@@ -5461,10 +5461,11 @@ and uexp_to_info_map_core =
                any other binding's of it. Only a path of types, `x.T`, still
                starts at it. */
             let (ctx_rest, name) =
-              Typ.bind_path_root(
+              Typ.bind_local(
                 ctx,
                 ~name=x,
-                ~id=Mod.rep_id(item),
+                ~binder=item,
+                ~path_only=true,
                 ~typ=e.elab_syn_ty,
               );
             let exported = !List.is_empty(exports.values);
@@ -6631,7 +6632,13 @@ and upat_to_info_map =
           );
         };
       let (ctx_bound, bound) =
-        Typ.bind_var(ctx, ~name, ~id=Pat.rep_id(upat), ~typ=ctx_typ, ());
+        Typ.bind_local(
+          ctx,
+          ~name,
+          ~binder=upat,
+          ~path_only=false,
+          ~typ=ctx_typ,
+        );
       let ctx_bound = ModuleNames.at_binder(modules, bound, ctx_bound);
 
       leaf(
@@ -8153,11 +8160,11 @@ and resolved_utyp_to_info_map_once =
         m,
       );
     switch (expects, ModuleHelpers.as_expression(ctx, utyp)) {
-    | (ProjectionExpected, Ok((e, invalid_dot))) =>
+    | (ProjectionExpected, Ok((in_path, e, invalid_dot))) =>
       let (info, _, m) =
         uexp_to_info_map(
           ~only_type,
-          ~ctx,
+          ~ctx=in_path,
           ~ancestors=ancestors_inclusive,
           e,
           m,

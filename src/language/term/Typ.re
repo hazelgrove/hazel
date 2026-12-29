@@ -1684,14 +1684,25 @@ let bind_sig_item = (ctx: Ctx.t, item: Sig.t) =>
   | MultiHole(_) => ctx
   };
 
-let bind_path_root = (ctx: Ctx.t, ~name: string, ~id: Id.t, ~typ: t) =>
+let bind_local =
+    (ctx: Ctx.t, ~name: string, ~binder: IdTagged.t('a), ~path_only, ~typ: t) => {
+  /* An evaluated member and a pattern copied by the evaluator keep
+     the original binding beside their fresh occurrence. A dependent
+     path in a later annotation may still name that original. */
+  let (id, source) =
+    switch (IdTagged.ids(binder)) {
+    | [id] => (id, id)
+    | [id, ..._] => (id, Option.value(IdTagged.place(binder), ~default=id))
+    | [] => assert(false)
+    };
   bind_value(
     ctx,
-    ~name=TyVar.at(name, PathRoot(id)),
-    ~id,
+    ~name=TyVar.at(name, path_only ? PathRoot(id) : Binder(id)),
+    ~id=source,
     ~typ,
     ~custom_statics=None,
   );
+};
 
 let equal = (t1: t, t2: t): bool => Equality.syntactic.typ(t1, t2);
 
@@ -6566,13 +6577,9 @@ let rec resolve_vars =
           switch (module_root_name(term)) {
           | None => resolve_vars(~in_hole, ~on_line, ctx, p)
           | Some(x) =>
-            switch (TyVar.as_written(x)) {
-            | Some(written) =>
-              Ctx.lookup_module_root(ctx, written)
-              |> Option.value_map(~default=p, ~f=(v: Ctx.var_entry) =>
-                   Var(v.name) |> wrap
-                 )
-            | None => p
+            switch (Ctx.lookup_root_in_term(ctx, x)) {
+            | Some(name) when !TyVar.equal(x, name) => Var(name) |> wrap
+            | _ => p
             }
           }
         };

@@ -356,10 +356,17 @@ let bind_value:
    after it. A manifest type gets its binding from its definition. */
 let bind_sig_item: (Ctx.t, Sig.t) => Ctx.t;
 
-/* Bind [name] only as what a type's path starts at: an expression does not find
-   it. */
-let bind_path_root:
-  (Ctx.t, ~name: string, ~id: Id.t, ~typ: t) => (Ctx.t, TyVar.t);
+/* Bind a pattern or an evaluated member, keeping the original site of
+   a copy. With [path_only], only a type path can use the binding. */
+let bind_local:
+  (
+    Ctx.t,
+    ~name: string,
+    ~binder: IdTagged.t('a),
+    ~path_only: bool,
+    ~typ: t
+  ) =>
+  (Ctx.t, TyVar.t);
 
 /* One binder list to compare the bodies of two binding forms under where ctx is
    in scope, each form given as its binder and body, with both bodies renamed to

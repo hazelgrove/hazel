@@ -2536,6 +2536,36 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     holds_of(
       ~speed=`Quick,
       ~require_complete=true,
+      {|{let m={};let p=fun (v:{module f:{} -> {type T};let x:f(m).T}) -> 1}|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|{module M={};let p=fun (v:{module f:{} -> {type T};let x:f(M).T}) -> 1}|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|{let (m,n)=({},{});let p=fun (v:{module f:{} -> {type T};let x:f(m).T;let y:f(n).T}) -> 1}|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|{let f=fun (m:{}) -> ({type T=Int}:{type T});let p=fun (v:{module M:{};let x:f(M).T}) -> 1}|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|{module M={module N={}};let p=fun (v:{module f:{} -> {type T};let x:f(M.N).T}) -> 1}|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|let m=1 in {let m={};let p=fun (v:{module f:{} -> {type T};let x:f(m).T}) -> 1}|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
       "module A:{type T}={type T=Int} in let f:{type T=A.T}->Int=fun _ -> 1 in f(A)",
     ),
     holds_of(

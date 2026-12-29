@@ -36,6 +36,8 @@ type var_entry = {
      `m.T`), so a later `m` cannot capture it. An expression looks a value
      up by its written name. */
   name: TyVar.t,
+  /* The binder in the term. A copy has its own [name] but keeps this
+     site for paths resolved before substitution. */
   id: Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
@@ -419,6 +421,26 @@ let lookup_module_root = (ctx: t, written: string): option(var_entry) =>
     ctx,
     written,
   );
+
+/* A path already resolved before evaluation must follow its own
+   binder into a copy, even past a different binder spelled the same. */
+let lookup_root_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) =>
+  switch (TyVar.site(x)) {
+  | None =>
+    Option.bind(TyVar.as_written(x), ~f=written =>
+      Option.map(lookup_module_root(ctx, written), ~f=v => v.name)
+    )
+  | Some(Binder(id)) =>
+    newest_root(
+      ~entry=
+        fun
+        | VarEntry(v) when Id.equal(id, v.id) => Some(v.name)
+        | _ => None,
+      ctx,
+      TyVar.written(x),
+    )
+  | Some(PathRoot(_) | Builtin) => None
+  };
 
 /* The value bound exactly as [name], as a resolved type names it. */
 let lookup_var_named = (ctx: t, name: TyVar.t): option(var_entry) => {

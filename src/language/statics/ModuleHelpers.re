@@ -73,8 +73,35 @@ let as_expression = (ctx, path: Typ.t) => {
   let dots = ref([]);
   let dot = p => dots := [p, ...dots^];
   let view = t => !Typ.hides_members(ctx, TypeDecl.close(ctx, t));
-  Result.map(TypWalk.as_expression(~dot, ~view, path), ~f=e =>
-    (e, m => List.find(dots^, ~f=t => !is_module_dot(m, Typ.rep_id(t))))
+  /* After a module has stepped, an earlier item binds a path root
+     only. Make it available to the expression checker just for this
+     path, including a call's argument as well as its function. */
+  let in_path = ref(ctx);
+  let root = x => {
+    let written = TyVar.written(x);
+    switch (TyVar.site(x)) {
+    | Some(PathRoot(id)) =>
+      Option.iter(Ctx.lookup_var_named(ctx, x), ~f=v =>
+        in_path :=
+          Ctx.extend(
+            in_path^,
+            VarEntry({
+              ...v,
+              name: TyVar.at(written, Binder(id)),
+              stands_for: Some(Typ.temp(Var(x))),
+            }),
+          )
+      )
+    | _ => ()
+    };
+    written;
+  };
+  Result.map(TypWalk.as_expression(~root, ~dot, ~view, path), ~f=e =>
+    (
+      in_path^,
+      e,
+      m => List.find(dots^, ~f=t => !is_module_dot(m, Typ.rep_id(t))),
+    )
   );
 };
 

@@ -130,13 +130,45 @@ let tests = (
             ~typ=Typ.fresh_atom(Int),
             (),
           );
-        let (ctx, _) =
-          Typ.bind_path_root(
+        let source = Id.mk();
+        let (ctx, root) =
+          Typ.bind_local(
             ctx,
             ~name="m",
-            ~id=Id.mk(),
+            ~path_only=true,
+            ~binder=IdTagged.mk_internal([Id.mk_implicit(), source], ()),
             ~typ=Typ.fresh(Sig(Closed(ClosedSig.of_items([])))),
           );
+        let written = TyVar.at("m", Binder(id));
+        check(
+          bool,
+          "the outer path is still its own",
+          true,
+          Option.exists(
+            Ctx.lookup_root_in_term(ctx, written),
+            ~f=TyVar.equal(written),
+          ),
+        );
+        check(
+          bool,
+          "an earlier path follows its member",
+          true,
+          Option.exists(
+            Ctx.lookup_root_in_term(ctx, TyVar.at("m", Binder(source))),
+            ~f=TyVar.equal(root),
+          ),
+        );
+        let renamed =
+          TyVar.fresh(
+            ~taken=x => Option.is_some(TyVar.as_written(x)),
+            TyVar.of_written("m"),
+          );
+        check(
+          bool,
+          "a renaming is not written m",
+          true,
+          Option.is_none(Ctx.lookup_root_in_term(ctx, renamed)),
+        );
         let visible = Ctx.lookup_var(Ctx.filter_shadowed(ctx), "m");
         check(
           bool,

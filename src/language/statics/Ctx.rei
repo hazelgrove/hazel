@@ -33,6 +33,8 @@ type var_entry = {
      `m.T`), so a later `m` cannot capture it. An expression looks a value
      up by its written name. */
   name: TyVar.t,
+  /* The binder in the term. A copy has its own [name] but keeps this
+     site for paths resolved before substitution. */
   id: Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
@@ -159,6 +161,7 @@ let lookup_ctr: (t, string) => option(var_entry);
 let lookup_var: (t, string) => option(var_entry);
 /* A written module path can also refer to an evaluated item (PathRoot). */
 let lookup_module_root: (t, string) => option(var_entry);
+let lookup_root_in_term: (t, TyVar.t) => option(TyVar.t);
 let lookup_var_named: (t, TyVar.t) => option(var_entry);
 /* What a name stands for in an expression: its newest binding. Variables and
    constructors are one namespace there, as a module's name is written as a

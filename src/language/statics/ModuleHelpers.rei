@@ -8,7 +8,7 @@ let argument_type:
   (Ctx.t, StaticsBase.Map.t, Exp.t, ~ana: Typ.t, Typ.t) => option(Typ.t);
 let as_expression:
   (Ctx.t, Typ.t) =>
-  result((Exp.t, StaticsBase.Map.t => option(Typ.t)), Typ.t);
+  result((Ctx.t, Exp.t, StaticsBase.Map.t => option(Typ.t)), Typ.t);
 
 /* What the root of a type path, [x] in `x.T`, uses: the module it names, if it
    names one and not a type. */
