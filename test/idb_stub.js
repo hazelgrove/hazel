@@ -48,7 +48,7 @@ if (typeof document === "undefined") {
   };
 }
 // The page's evaluation worker, which js_of_ocaml also looks up when the bundle
-// loads. It says nothing unless a test answers for it (Test_UndoDuringRun).
+// loads. It says nothing unless a test answers for it (PlayedWorker).
 globalThis.Worker ??= class Worker {
   postMessage(message) {
     globalThis.on_worker_request?.(this, message);
