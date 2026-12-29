@@ -1629,6 +1629,37 @@ let printed_capture = d => {
     original,
     apply(printed),
   );
+  /* A fresh name for a captured owner must also be fresh for
+     another function or an evaluated member in the answer. */
+  let (root, use) =
+    d.int_ ? ("None", "None") : ("string_of_int", "string_of_int(n)");
+  let bind = d.int_ ? "module" : "let";
+  let close =
+    fmt(
+      "%s %s={let x=1} in let f=fun (n:Int) -> (({type P=proof_of %s.x==1 end;let y=n}:?):{type P=proof_of %s.x==1 end;let y:Int}).y in ",
+      bind,
+      root,
+      root,
+      root,
+    );
+  let source = fmt("let g=fun (n:Int) -> %s in ", use) ++ close ++ "(g,f)";
+  let observe = pair =>
+    value(clean(fmt("let (g,f)=(%s) in (g(1),f(1))", pair)));
+  expect(
+    source,
+    "reading under a fresh name for a captured module",
+    observe(source),
+    observe(read_result(source)),
+  );
+  let answer = close ++ fmt("{%s %s=99; let g=f}", bind, root);
+  let observe = m =>
+    value(clean(fmt("let m=(%s) in (m.%s,m.g(1))", m, root)));
+  expect(
+    answer,
+    "preserving a member with the owner's name",
+    observe(answer),
+    observe(read_result(answer)),
+  );
 };
 
 /* The comparison used at a parameter depends on how its argument
