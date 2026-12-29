@@ -373,16 +373,25 @@ let prefix_of_witness =
   | _ => None
   };
 
-/* A delimiter added in a previous pass keeps its owner. */
-let has_completed = (completed, seg) =>
+/* An added delimiter can hold a form together. When the only
+   forms with partners here are brackets, their partners cannot
+   change. Read the words around them at the new sort. */
+let has_completed = (completed, seg) => {
+  let contains = f =>
+    Segment.exists_deep(
+      seg,
+      ~f=
+        fun
+        | Piece.Tile(t) => f(t)
+        | _ => false,
+    );
   !Id.Set.is_empty(completed)
-  && Segment.exists_deep(
-       seg,
-       ~f=
-         fun
-         | Piece.Tile(t) => Id.Set.mem(completed, t.id)
-         | _ => false,
+  && contains(t => Id.Set.mem(completed, t.id))
+  && contains(t =>
+       Tile.is_multidelimiter(t)
+       && !Token.is_opening_bracket(Tile.token(t, 0))
      );
+};
 
 /* Would the brackets that change sort across this split still read
    the way completion uses them? In a type the `let` of `type{let`
@@ -476,30 +485,34 @@ let keeps_forms =
       check(owner, place, before, rest)
     | [piece, ...rest] => check(owner, place, [piece, ...before], rest)
     };
-  let fits = (p: Piece.t, q: Piece.t) =>
-    switch (p, q) {
-    | (Tile(t), Tile(u))
-        when !List.is_empty(t.children) && !Sort.equal(t.sort, u.sort) =>
-      List.for_alli(
-        t.children,
-        ~f=(i, child) => {
-          let inside =
-            Segment.place_inside(
-              ~in_case=lazy(false),
-              u,
-              List.nth_exn(t.shards, i),
-            );
-          let moved =
-            Segment.settle(
-              ~was=[],
-              ~keep_tokens=
-                seg => !reads_again && has_completed(completed, seg),
-              child,
-              inside.local,
-            );
-          check(t.id, inside, [], moved);
-        },
-      )
+  let open_bracket = (t: Tile.t) =>
+    !Tile.has_end(Right, t) && Token.is_opening_bracket(Tile.token(t, 0));
+  let rec fits = (before: Segment.t, after: Segment.t) =>
+    switch (before, after) {
+    | ([Tile(t), ...rest], [Tile(u), ...tail])
+        when !Sort.equal(t.sort, u.sort) =>
+      let moves = (i, child) => {
+        let inside =
+          Segment.place_inside(
+            ~in_case=lazy(false),
+            u,
+            List.nth_exn(t.shards, i),
+          );
+        let moved =
+          Segment.settle(
+            ~was=[],
+            ~keep_tokens=seg => !reads_again && has_completed(completed, seg),
+            child,
+            inside.local,
+          );
+        check(t.id, inside, [], moved);
+      };
+      /* Until a bracket gets its closer the tokens to its right are
+         still its peers. They can become its child on a split. */
+      open_bracket(t)
+        ? moves(0, rest)
+        : List.for_alli(t.children, ~f=moves) && fits(rest, tail);
+    | ([_, ...rest], [_, ...tail]) => fits(rest, tail)
     | _ => true
     };
   !
@@ -507,10 +520,10 @@ let keeps_forms =
       seg,
       ~f=
         fun
-        | Piece.Tile(t) => !List.is_empty(t.children)
+        | Piece.Tile(t) => open_bracket(t) || !List.is_empty(t.children)
         | _ => false,
     )
-  || List.for_all2_exn(seg, Segment.remold(seg, sort), ~f=fits);
+  || fits(seg, Segment.remold(seg, sort));
 };
 
 /* A whole span can inhabit a slot if the frontier scan never fires */
