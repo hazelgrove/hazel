@@ -112,6 +112,7 @@ let suites =
     /* Pending #3565: [Test_Prep3565.tests] */
     /* Pending #3567: [Test_Prep3567.tests] */
     /* Pending #3607: [Test_Prep3607.tests] */
+    /* Pending #3609: [Test_TypesByDefinition.tests] */
     @ Test_DynamicTypInfer.tests
     @ Test_CanonicalCompletion.tests
     @ Test_CompletionScoreboard.tests
