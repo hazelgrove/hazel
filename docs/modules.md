@@ -58,6 +58,23 @@ For example, in `let x = true in { type T = proof_of x end }` the module's type
 would still mention `x` after the `let` ends. Hazel marks the `let`. The same
 rule applies to a value bound inside the module or its signature.
 
+### Type variables that a signature's line leaves free
+
+A written type is quantified where its names are resolved, line by line, and
+closed only after that (`ImplicitQuantification.resolve_written`, then
+`TypeDecl.close`). So a name that a line of a signature quantifies is that
+line's own binder, and closing never sees it as a free name:
+
+```
+module M : { let id : a -> a } = { let id = fun x -> x } in M.id@<Int>(1)
+```
+
+`M.id` has the type `poly a -> a -> a`. A `module` quantifies nothing, neither
+an item nor a line `module N : S(a)`: there `a` is not found, and a polymorphic
+module is written `module N : poly a -> S(a)`. A free name in a `type` line is
+unbound too, and an item cannot name the type variables of its line (see *Implicit
+quantification* in `parameterized-types.md`).
+
 ### Members a signature does not list
 
 A module may have more members than the signature in two cases. The others are then
@@ -155,9 +172,20 @@ result**:
 let m : { let x : Int } = { let x = 1; ? } in m.x   -- 1: nothing goes through ?
 ```
 
-A `let` or `module` item that binds a hole does not run, as its value may not match,
-and the items after it wait for it, as after `let ? = 0 in`. So the second program
-above waits with `let ? = 0` in the place of its `?`, but not with `type ? = Int`.
+A `let` or `module` item that binds a hole evaluates its definition, then
+waits because the pattern might fail to match. The items after it wait too.
+Earlier values are still available unless a later item binds the same name.
+A selection checks the signature and casts the selected value as usual.
+
+```
+let m : { let x : Int } = { let x = 1; let ? = 0 } in m.x   -- 1
+let m : { let x : Int } = { let ? = 0; let x = 1 } in m.x   -- waits
+({ let x = 1; let ? = 0 } : ?).x                           -- waits
+```
+
+In the last program the module goes through `?`, so the unfinished pattern
+might itself bind `x`. A type declaration such as `type ? = Int` can never
+bind a value.
 
 A hole can supply a missing type member. If the signature gives only part of
 its definition, a cast that asks for more has to wait. For example, in
@@ -165,25 +193,9 @@ its definition, a cast that asks for more has to wait. For example, in
 is 1. Replacing `m.x` with `((m : ?) : { type T = Int; let x : Int }).x` waits
 because the missing definition could be `type T = Bool`.
 
-A module without a hole never waits, and neither does one that goes where the type
-has no `?`, whatever else in it is `?`.
-
-### Type variables that a signature's line leaves free
-
-A written type is quantified where its names are resolved, line by line, and
-closed only after that (`ImplicitQuantification.resolve_written`, then
-`TypeDecl.close`). So a name that a line of a signature quantifies is that
-line's own binder, and closing never sees it as a free name:
-
-```
-module M : { let id : a -> a } = { let id = fun x -> x } in M.id@<Int>(1)
-```
-
-`M.id` has the type `poly a -> a -> a`. A `module` quantifies nothing, neither
-an item nor a line `module N : S(a)`: there `a` is not found, and a polymorphic
-module is written `module N : poly a -> S(a)`. A free name in a `type` line is
-unbound too, and an item cannot name the type variables of its line (see *Implicit
-quantification* in `parameterized-types.md`).
+With no hole in the module, these checks never make it wait. At a concrete
+signature, checking the members never has to wait for a whole item hole.
+A pattern still has to match before its bindings become available.
 
 The types show which modules go through `?`, and nothing is recorded at run time.
 So there are limits: these go through and do not wait, and filling the hole can
