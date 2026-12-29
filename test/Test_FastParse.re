@@ -256,6 +256,14 @@ let tests = (
       )
     ),
     verbatim("hole", "let x = ? in x"),
+    semantic("whole signature item hole", "{} : { ? }"),
+    semantic(
+      "item and name holes",
+      "type S = { let ?; ?; type T = Int; module ? } in 1",
+    ),
+    hole_pieces("a signature item hole keeps its spelling", hole =>
+      "type S = { let x : Int; " ++ hole ++ " } in 1"
+    ),
     test_case(
       "float spellings match by the float they spell",
       `Quick,

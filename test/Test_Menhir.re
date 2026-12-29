@@ -460,10 +460,10 @@ let rare_or = (rare, others) =>
 /* Test_Grammar replays the quick sample: with those of Test_Printed it has
    every form at the seed of CI. The stream is split off for that: which one has
    the rarest operators is chance. */
-let quick_count = 90;
+let quick_count = 150;
 let quick_cases = {
   let cases = rare_or(3, AST.arb_exp_full(~fuel=2, ~size=5, ()));
-  let split = Fn.apply_n_times(~n=7, Stdlib.Random.State.split);
+  let split = Fn.apply_n_times(~n=2, Stdlib.Random.State.split);
   QCheck.set_gen(state => cases.gen(split(state)), cases);
 };
 
@@ -2431,6 +2431,10 @@ let ex5 = list_of_mylist(x) in
           {|type S = { type T = Int; let x : Int } in 1|},
         ),
         menhir_maketerm_equivalent_test(
+          "Sig with a whole item hole and holes for names",
+          {|type S = { ?; let ?; type ? = Bool; module ?; ? } in 0|},
+        ),
+        menhir_maketerm_equivalent_test(
           "Sig with module members",
           {|type S = { module N : { let x : Int }; module m : (x=Int); let y : Int } in 1|},
         ),
@@ -2837,6 +2841,8 @@ let signature_keeps_member_types = (t: AST.typ): bool => {
   let members = t =>
     AST.(
       Sig([
+        SigItemHole,
+        SigItemLet(EmptyHolePat),
         SigItemLet(AscPat(VarPat("x"), t)),
         SigItemType(VarTPat("T"), t),
         SigItemModule(AscMPat(VarMPat("M"), t)),

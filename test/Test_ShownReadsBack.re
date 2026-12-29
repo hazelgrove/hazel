@@ -424,6 +424,15 @@ let module_elaboration = (~show_ascriptions=true, name, src) =>
   );
 
 let examples = [
+  module_elaboration("a whole signature item hole", "{}:{?}"),
+  module_elaboration(
+    "a signature hole beside a member",
+    "let m:{let x:Int;?}={let x=1} in m",
+  ),
+  module_elaboration(
+    "a cast on an unannotated submodule",
+    "module M : { module X } = { module X = {let y=1} } in M",
+  ),
   test_case(
     "A module part way through evaluation and its result",
     `Quick,
