@@ -395,6 +395,12 @@ let apart =
       } else if (outside) {
         keep(~exposed=true, p);
       };
+    /* An unfinished module name binds nothing. Walk its annotations
+       in the current scope. Taking it through a value pattern and back
+       would lose the new spelling when there is no name to convert. */
+    let module_binder = mp =>
+      Option.is_some(MPat.name(mp))
+      && Option.is_none(SugaredLet.detect(MPat.to_pat(mp)));
     let rec typ = (scope, t) =>
       T.map_term(~f_exp=exp(scope), ~f_typ=in_type(scope), t)
     and in_type = (scope, go, t: T.t): T.t =>
@@ -802,8 +808,7 @@ let apart =
       | Let(p, d, body) when Option.is_none(SugaredLet.detect(p)) =>
         let (below, p, d) = definition(scope, p, d);
         wrap(Let(p, d, expr(below, body)));
-      | ModuleExp(mp, d, body)
-          when Option.is_none(SugaredLet.detect(MPat.to_pat(mp))) =>
+      | ModuleExp(mp, d, body) when module_binder(mp) =>
         module_present := true;
         let (below, p, d) = definition(scope, MPat.to_pat(mp), d);
         wrap(
@@ -883,8 +888,7 @@ let apart =
             term: ModLet(p, d),
           }: Mod.t,
         );
-      | ModuleMod(mp, d)
-          when Option.is_none(SugaredLet.detect(MPat.to_pat(mp))) =>
+      | ModuleMod(mp, d) when module_binder(mp) =>
         let (below, p, d) =
           definition(~item, ~member, scope, MPat.to_pat(mp), d);
         (

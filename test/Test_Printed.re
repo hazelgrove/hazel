@@ -1714,6 +1714,44 @@ let tests = (
   "Printed",
   [
     test_case(
+      "An annotation on an unfinished module name keeps its outer type",
+      `Quick,
+      () => {
+        let outer = Language.Typ.fresh(Var(TyVar_Util.renamed("T", 1)));
+        let inner = Mod.mod_type(TPat.var("T"), Typ.int());
+        List.iter(
+          [
+            mp => Mod.module_mod(mp, Exp.module_([])),
+            mp =>
+              Mod.mod_exp(Exp.module_exp(mp, Exp.module_([]), Exp.int(1))),
+          ],
+          ~f=item => {
+            let with_type = t =>
+              Exp.module_([inner, item(MPat.asc(MPat.empty_hole(), t))]);
+            let program = with_type(outer);
+            let saved =
+              Exp.ty_alias(
+                TPat.var("T'"),
+                Typ.var("T"),
+                with_type(Typ.var("T'")),
+              );
+            check(
+              bool,
+              "outer T saved",
+              true,
+              Printed.equal.exp(program, saved),
+            );
+            check(
+              bool,
+              "one print settles the name",
+              true,
+              is_normal_form(Exp(program)),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
       "Bad sum entries and a singleton tuple have normal forms",
       `Quick,
       () => {
