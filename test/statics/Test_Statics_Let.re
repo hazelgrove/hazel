@@ -3,14 +3,27 @@ open Test_Statics_Prelude;
 open FTemp;
 open Typ;
 
-let checks_as_int =
-    (~well_typed=true, ~speed=`Quick, name, program: unit => Exp.t) =>
+let checks_bounded_work =
+    (
+      ~well_typed=true,
+      ~speed=`Quick,
+      ~depth=5,
+      ~growth=5,
+      name,
+      program: int => Exp.t,
+    ) =>
   Alcotest.test_case(
     name,
     speed,
     () => {
-      let exp = program();
-      let s = statics_unchecked(exp);
+      let work = d => {
+        let exp = program(d);
+        let before = IdTagged.built^;
+        let s = statics_unchecked(exp);
+        (s, exp, IdTagged.built^ - before);
+      };
+      let (_, _, small) = work(depth);
+      let (s, exp, large) = work(2 * depth);
       Alcotest.check(
         Alcotest.bool,
         "no static errors",
@@ -23,18 +36,31 @@ let checks_as_int =
         Some(int()),
         synthesized_type(s, exp),
       );
+      Alcotest.check(
+        Alcotest.bool,
+        Printf.sprintf(
+          "nodes at depth %d and %d: %d and %d",
+          depth,
+          2 * depth,
+          small,
+          large,
+        ),
+        true,
+        small > 0 && large <= growth * small,
+      );
     },
   );
 
-/* Twelve let-bound functions, each holding the next
+/* Nested let-bound functions, each holding the next
    (EditorWork.nested_functions, which the scaling check in bench/scaling
-   counts at several depths). Every let used to analyze its definition up to
-   four times, so this took 4^n passes, over 300 s. NAME names the i-th
-   function: helpers that all shadow one another (`go`) or a builtin
-   (`length`) are as fast. */
+   also counts at several depths). Every let used to analyze its definition up
+   to four times, so this took 4^n passes. NAME names the i-th function:
+   helpers that all shadow one another (`go`) or a builtin (`length`) must
+   avoid exponential blowup too. */
 let nested_lets = (~name=Printf.sprintf("f%d"), what) =>
-  checks_as_int(Printf.sprintf("twelve nested %s synthesize Int", what), () =>
-    AtOnce.exp(EditorWork.nested_functions(~name, 12))
+  checks_bounded_work(
+    Printf.sprintf("nested %s stay within node growth limit", what), d =>
+    AtOnce.exp(EditorWork.nested_functions(~name, d))
   );
 
 /* LEVEL(i, inner) is the i-th let of DEPTH, holding INNER, and the last holds
@@ -71,15 +97,18 @@ let nested = (~depth, level): Exp.t => {
   );
 };
 
-/* The same for functions that call themselves, which took 3^n passes: over
-   a minute. The most expensive ones are left to the full run. */
-let nested_recursive_lets = (~well_typed=?, ~speed=?, ~depth=12, what, level) =>
-  checks_as_int(
+/* The same for functions that call themselves, which took 2^n or 3^n passes.
+   Under ~only_type, nested recursive lets take at most quadratic work (<= 4x
+   when depth doubles), whereas 2^n multiplies nodes by 2^depth (32x from 5
+   to 10). The most expensive shapes to parse are left to the full run. */
+let nested_recursive_lets = (~well_typed=?, ~speed=?, ~depth=5, what, level) =>
+  checks_bounded_work(
     ~well_typed?,
     ~speed?,
-    Printf.sprintf("%d nested %s synthesize Int", depth, what),
-    () =>
-    nested(~depth, level)
+    ~depth,
+    Printf.sprintf("nested %s stay within node growth limit", what),
+    d =>
+    nested(~depth=d, level)
   );
 
 /* Programs of let-bound functions that call themselves, each other and the
@@ -797,7 +826,7 @@ let tests = (
        there is asked for first. */
   ]
   @ List.map(
-      ~f=((what, level)) => nested_recursive_lets(~depth=20, what, level),
+      ~f=((what, level)) => nested_recursive_lets(what, level),
       [
         (
           "functions annotated to return a labeled tuple",
@@ -877,8 +906,6 @@ let tests = (
       )
     ),
     nested_recursive_lets(
-      /* 2^n passes, not 3^n */
-      ~depth=16,
       "recursive functions whose name is also a helper's parameter",
       (i, inner) =>
       Printf.sprintf(
@@ -936,8 +963,6 @@ let tests = (
       )
     ),
     nested_recursive_lets(
-      /* 2^n passes, not 3^n */
-      ~depth=16,
       ~speed=`Slow,
       "recursive functions in a proof type under unary negation",
       (i, inner) =>
@@ -951,8 +976,6 @@ let tests = (
     ),
     nested_recursive_lets(
       ~well_typed=false,
-      /* 2^n passes, not 3^n */
-      ~depth=20,
       "functions annotated with a type that is not a function's",
       (i, inner) =>
       Printf.sprintf(
@@ -965,7 +988,6 @@ let tests = (
     ),
     nested_recursive_lets(
       ~well_typed=false,
-      ~depth=20,
       "functions ascribed a type that is not a function's",
       (i, inner) =>
       Printf.sprintf(
@@ -1008,7 +1030,6 @@ let tests = (
     ),
     nested_recursive_lets(
       ~well_typed=false,
-      ~depth=20,
       "functions with a derivation, annotated with a type that is not a function's",
       (_, inner) =>
       Printf.sprintf(
@@ -1017,7 +1038,7 @@ let tests = (
       )
     ),
     nested_recursive_lets(
-      ~depth=20, ~speed=`Slow, "functions with a derivation", (_, inner) =>
+      ~speed=`Slow, "functions with a derivation", (_, inner) =>
       Printf.sprintf(
         "let f = fun x : Int -> let d = of_alfa_exp 1 end in (%s) in f(1)",
         inner,
