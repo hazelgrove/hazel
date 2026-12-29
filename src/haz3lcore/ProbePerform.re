@@ -310,7 +310,9 @@ let add_ids_from_multi_term =
              ),
       ids,
     );
-  let ids =
+  /* Showing the program value adds a display. Only newly probed terms
+     can replace a pending choice of call, even on the same check. */
+  let displays =
     ids @ List.filter(tail, ~f=id => !List.mem(ids, id, ~equal=Id.equal));
   let old_ephemerals = z.refractors.multis.ephemerals;
   /* Preserve surviving ephemeral entries; a fresh mk_entry per id would wipe per-probe state (e.g. drawer_mode). */
@@ -332,7 +334,7 @@ let add_ids_from_multi_term =
             );
           },
       ~init=Id.Map.empty,
-      ids,
+      displays,
     );
   /* Keep the previous ephemerals ref when unchanged: a fresh map makes CachedSyntax rebuild Measured (O(program)) every frame (gates on `multis.ephemerals !==`). */
   let z =

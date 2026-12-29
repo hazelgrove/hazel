@@ -273,6 +273,8 @@ async function samples({page, key, scrolls, check}) {
   await probeBox.focus();
   await settle(page);
   const first = await position(page);
+  assert.equal(await page.locator(".breadcrumb-entry.focused").textContent(), "f",
+    "focus the first call before moving between samples");
   const second = await key("sample", "ArrowRight");
   const third = await key("sample", "ArrowRight");
   assert(first.sample && second.sample && third.sample, "each selected sample fits");

@@ -315,6 +315,40 @@ module Drawn = {
       },
     );
 
+  /* Probing a function body before the first check must focus its call
+     even when that same check also opens the program value. */
+  let probe_after_paste = () => {
+    open Test_Autoprobe;
+    let calc =
+      calculate_cell(~probe_all=false, ~tail_probe=true, ~statics_mode=Defer);
+    let pasted =
+      cell_of("let f = fun x -> x¦ in f(1)") |> calc(~is_edited=true);
+    require(
+      "the paste is awaiting a check",
+      Option.is_some(pasted.editor.statics.catch_up),
+    );
+    let shown =
+      pasted
+      |> perform_cell(~probe_all=false, Probe(ToggleManual))
+      |> calc(~is_edited=true);
+    let z = shown.editor.editor.state.zipper;
+    let call = Option.value_exn(sample(shown, Test_ProbeSteps.probe_id(z)));
+    require("the probe captured a call", !List.is_empty(call.stack));
+    check_value("let f = fun x -> x in f(1)", shown);
+    require(
+      "the probe owns the focus",
+      Option.equal(
+        Language.Sample.equal_span_ref,
+        z.refractors.sample_focus.anchor,
+        Some(call),
+      )
+      && Language.CallStack.equal(
+           z.refractors.sample_focus.call_stack,
+           call.stack,
+         ),
+    );
+  };
+
   let displayed_value = src => {
     let ce =
       C.Model.mk(Editor.Model.mk(Test_TailProbe.zipper(src), ~root=Exp))
@@ -1373,6 +1407,11 @@ let reopened_proof = () => {
 let tests = (
   "LiveDrawers",
   [
+    Alcotest.test_case(
+      "focus the x of f(1) while the paste still awaits checking",
+      `Quick,
+      Drawn.probe_after_paste,
+    ),
     Alcotest.test_case(
       "12 cannot arrive while typing 123",
       `Quick,
