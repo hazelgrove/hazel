@@ -810,6 +810,22 @@ let tests = (
         check(pick, Left);
       },
     ),
+    Alcotest.test_case(
+      "an intermediate keyword moves the hole across a space",
+      `Quick,
+      () => {
+        /* Backspace through ithen briefly exposes the infix delimiter in. */
+        let z =
+          Test_Editing.(
+            perform(parse_with_caret("if x ¦then y else z"), [Insert("i")])
+          );
+        let pick =
+          List.find_exn(interiors(z), ~f=((_, t, i)) =>
+            t == "ithen" && i == 4
+          );
+        check(pick, Left);
+      },
+    ),
     literal_bar,
     wrapped_name,
     nested_end,

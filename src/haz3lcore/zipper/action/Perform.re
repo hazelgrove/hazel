@@ -855,6 +855,51 @@ let reformat =
   };
 };
 
+/* A word can pass through a delimiter on the way to its new spelling.
+   Settle its characters in order, but keep the direct cut if that
+   would absorb or split the operand. */
+let settle_cut = (~was: Zipper.t, ~root, d, cut) => {
+  let side = Direction.toggle(d);
+  let rec steps = (n, z: Zipper.t) =>
+    switch (z.caret, Zipper.caret_token(z)) {
+    | (Inner(i), Some(t)) when i + 1 < Token.length(t) =>
+      open OptUtil.Syntax;
+      let* (next, _) = Destruct.go(Local(d, ByChar), z, ~root);
+      let dir = next.caret == Outer ? d : side;
+      let next = Settle.go(~was=z, ~deleted=true, ~d=dir, next, ~root);
+      n == 1 ? Some(next) : steps(n - 1, next);
+    /* A character edit already split the token. */
+    | (Outer, _)
+    | (Inner(_), _) => None
+    };
+  let n =
+    switch (was.caret, Zipper.caret_token(was)) {
+    | (Inner(i), Some(t)) => d == Left ? i + 1 : Token.length(t) - i - 1
+    | _ => 1
+    };
+  let settled =
+    n <= 1
+      ? Some(Settle.go(~was, ~deleted=true, ~d, cut, ~root)) : steps(n, was);
+  let local = () => Zipper.settle(~was=Zipper.zip(was), ~root, ~d, cut);
+  switch (
+    settled,
+    Zipper.adjacent_monotile_id(Right, was),
+    Zipper.neighbor_token(side, cut),
+  ) {
+  | (None, _, _) => local()
+  | (Some(z), Some(id), Some(t))
+      when
+        Zipper.adjacent_monotile_id(side, cut) == Some(id)
+        && !(Token.is_potential_operator(t) && !Form.is_potential_token(t))
+        && (
+          Zipper.adjacent_monotile_id(side, z) != Some(id)
+          || Zipper.neighbor_token(side, z) != Some(t)
+        ) =>
+    local()
+  | (Some(z), _, _) => z
+  };
+};
+
 /* What `a` made of the settled `was`, settled */
 let settle =
     (
@@ -889,30 +934,11 @@ let settle =
     /* What is pasted stands before the caret now, and is settled in itself,
        whichever way it was read. */
     Settle.go(~was, ~settled=fst(z.relatives.siblings), z, ~root) |> trigger
-  /* Let ordinary repair settle the surroundings. If it absorbed the
-     operand, keep the token boundary instead. A delimiter can join
-     its form and a run of operators may need more than one piece. */
-  | Destruct(Local(d, key)) when inner && z.caret == Outer =>
-    let settled = repair(~deleted=true, d);
-    let side = Direction.toggle(d);
-    switch (
-      key,
-      Zipper.adjacent_monotile_id(Right, was),
-      Zipper.neighbor_token(side, z),
-    ) {
-    | (ByToken, Some(id), Some(t))
-        when
-          Zipper.adjacent_monotile_id(side, z) == Some(id)
-          && !(
-               Token.is_potential_operator(t) && !Form.is_potential_token(t)
-             )
-          && (
-            Zipper.adjacent_monotile_id(side, settled) != Some(id)
-            || Zipper.neighbor_token(side, settled) != Some(t)
-          ) =>
-      Zipper.settle(~was=Zipper.zip(was), ~root, ~d, z)
-    | _ => trigger(settled)
-    };
+  | Destruct(Local(d, ByToken)) when inner && z.caret == Outer =>
+    let settled = settle_cut(~was, ~root, d, z);
+    trigger(settled);
+  | Destruct(Local(d, ByChar | BySmart)) when inner && z.caret == Outer =>
+    repair(~deleted=true, d) |> trigger
   /* Put new holes where text will come next. */
   | Destruct(Local(Right, _)) => repair(~deleted=true, Left) |> trigger
   | Destruct(Local(Left, _) | Line(_))
@@ -940,56 +966,24 @@ let settle =
   };
 };
 
-/* A compound delimiter or an unfinished delimiter prefix can
-   release shards and holes at each step. Operators with their own
-   id can also be incomplete operands, so keep those whole. */
-let delimiter_steps = (d, i, z) =>
-  switch (Zipper.generalized_neighbor(Right, z)) {
-  | Some(Tile(tile) as piece) when !Piece.is_term(piece) =>
-    let t = Tile.token(tile, Tile.l_shard(tile));
-    if (Tile.is_multidelimiter(tile) || !Token.is_potential_operator(t)) {
-      d == Direction.Left ? i + 1 : Token.length(t) - i - 1;
-    } else {
-      1;
-    };
-  | Some(_)
-  | None => 1
-  };
-
 let go =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
   let (a, z) = resolve(~settings, ~root, a, state.zipper);
   let reformat = reformat(~settings, a, z);
-  /* All the steps belong to one history action. */
-  let (key, count) =
-    switch (a, z.caret, z.selection.content) {
-    | (Destruct(Local(d, ByToken)), Inner(i), []) =>
-      let n = delimiter_steps(d, i, z);
-      n > 1 ? (Action.Destruct(Local(d, ByChar)), n) : (a, 1);
-    | _ => (a, 1)
-    };
-  let rec run = (n, was, z) =>
-    act(
-      ~settings,
-      ~statics,
-      ~syntax,
-      ~root,
-      key,
-      {
-        ...state,
-        zipper: z,
-      },
-    )
-    |> Result.bind(~f=((next, grout_id)) => {
-         let next = settle(~grout_id, ~statics, ~was, ~root, key, next);
-         if (n == 1) {
-           Ok(reformat(next));
-         } else if (next.caret == Outer) {
-           Error(Action.Failure.Cant_destruct);
-         } else {
-           run(n - 1, next, next);
-         };
-       });
-  run(count, state.zipper, z);
+  act(
+    ~settings,
+    ~statics,
+    ~syntax,
+    ~root,
+    a,
+    {
+      ...state,
+      zipper: z,
+    },
+  )
+  |> Result.map(~f=((z', grout_id)) =>
+       settle(~grout_id, ~statics, ~was=state.zipper, ~root, a, z')
+       |> reformat
+     );
 };
