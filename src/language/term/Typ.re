@@ -9664,20 +9664,11 @@ let tuple_elements = (ty: t): option(list(TupleEntry.t(t))) =>
   | TypeMember(_) => None
   };
 
-let arg_of_entry = (entry: TupleEntry.t(t)): t =>
-  switch (entry) {
-  | Labeled(eq, _, _) => {
-      term: Prod([entry]),
-      annotation: eq,
-    }
-  | Unlabeled(ty) => ty
-  };
-
 let entry_of_arg = (ty: t): TupleEntry.t(t) =>
   switch (ty) {
   | { term: Prod([Labeled(_, l, value)]), annotation } =>
     Labeled(annotation, l, value)
-  /* Only the shape above comes from a labeled entry (`arg_of_entry`). */
+  /* Only the shape above comes from a labeled entry. */
   | _ => Unlabeled(ty)
   };
 
@@ -10378,21 +10369,33 @@ let rec diff =
     };
   | (Sum(_), _) => get_ids()
   | (Sig(before), Sig(after)) =>
-    /* A signature lists members by name in two namespaces. Matching
-       by position would mark known members as new after reordering.
-       Compare the types as displayed, including sibling references. */
-    let known = Sig.members(Sig.items(before));
+    /* Compare the displayed types by name and namespace, so reordering
+       members leaves them unchanged. A signature being edited can repeat
+       a name. Adding from the right puts its first occurrence on top,
+       and removing it reveals the next. */
+    module Index = Stdlib.Hashtbl;
+    let field = (m: Sig.member) =>
+      switch (m) {
+      | Val(name, ty) => (Grammar.ValueRoot(name), ty)
+      | TypeManifest(name, ty) => (Grammar.TypeRoot(name), ty)
+      };
+    let known = Index.create(8);
+    List.iter(
+      List.rev(Sig.members(Sig.items(before))),
+      ~f=m => {
+        let (key, ty) = field(m);
+        Index.add(known, key, ty);
+      },
+    );
     List.concat_map(Sig.items(after), ~f=item =>
       switch (Sig.member_of_item(item)) {
       | None => []
       | Some(member) =>
-        let (previous, shown) =
-          switch (member) {
-          | Val(name, ty) => (Sig.find_value(known, name), ty)
-          | TypeManifest(name, ty) => (Sig.find_type_def(known, name), ty)
-          };
-        switch (previous) {
-        | Some(ty) => diff(~ctx?, ty, shown)
+        let (key, shown) = field(member);
+        switch (Index.find_opt(known, key)) {
+        | Some(ty) =>
+          Index.remove(known, key);
+          diff(~ctx?, ty, shown);
         | None =>
           all_ids({
             annotation: item.annotation,

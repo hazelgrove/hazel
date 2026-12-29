@@ -783,6 +783,21 @@ let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t =
       | _ => continue(p)
       }
     );
+  /* Elaboration can insert the same fixpoint at a module item as at
+     a let. Substitution can also rename the binder of that item. */
+  let hides_fix = (p, bound) =>
+    display.hide_fixpoints
+    && Printed.equal.pat(without_types(p), without_types(bound));
+  let f_mod = (continue, item: Mod.t) => {
+    let item: Mod.t = continue(item);
+    switch (item.term) {
+    | ModLet(p, { term: FixF(bound, def, _), _ })
+    | ModRenamed(_, p, { term: FixF(bound, def, _), _ })
+        when hides_fix(p, bound) =>
+      Mod.with_def(item, def)
+    | _ => item
+    };
+  };
   let f_exp = (continue, e: Exp.t) => {
     let e: Exp.t = continue(e);
     switch (e.term) {
@@ -793,9 +808,7 @@ let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t =
         term: Fun(p, body, None, name),
       }
     | Let(p, { term: FixF(bound, def, _), _ }, body)
-        when
-          display.hide_fixpoints
-          && Printed.equal.pat(without_types(p), without_types(bound)) => {
+        when hides_fix(p, bound) => {
         ...e,
         term: Let(p, def, body),
       }
@@ -828,7 +841,7 @@ let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t =
   |> (e => Any.written_apart(Exp(e)))
   |> Any.is_exp
   |> Option.value_exn
-  |> Exp.map_term(~f_exp, ~f_pat)
+  |> Exp.map_term(~f_exp, ~f_pat, ~f_mod)
   |> as_read;
 };
 
@@ -839,8 +852,26 @@ let hides_only_what_is_switched_off = (display, program) => {
     ExpToSegment.Settings.cut_types: false,
   };
   let shown = shown_program(display, program);
+  /* Judge what the cast adds while the constructor and the cast
+     still carry their full types. Giving just the latter its name
+     (e.g. Option) can make the same type look different. Count only
+     the type arguments of the constructor that will be visible. */
+  let visible = x =>
+    display.show_implicit_quantifiers
+      ? x : ImplicitQuantification.strip_exp_head(x);
+  let f_exp = (continue, e: Exp.t) =>
+    switch (e.term) {
+    | Asc(x, t) when Ascriptions.says_nothing_new(visible(x), t) =>
+      continue(x)
+    | _ => continue(e)
+    };
+  /* Even a hidden binder can name part of a shown type argument. */
+  let named =
+    program
+    |> Exp.map_term(~f_exp)
+    |> Naming.exp(ExpToSegment.in_scope_everywhere);
   Printed.equal.exp(
-    without_hidden(display, program),
+    without_hidden(display, named),
     without_hidden(display, shown),
   )
   || QCheck.Test.fail_reportf(

@@ -74,28 +74,54 @@ let add_missing_info = Map.add_missing_info;
    proposition is read back from a value. Keep the constructor the
    checker chose at this occurrence, including its type arguments.
    A second sum can declare the same name and a module can hide it. */
-let checked_constructors = (m, ty) =>
-  if (!Typ.has_proof(ty)) {
+let quoted_constructor = (e: Exp.t) =>
+  switch (e.term, e.annotation.quoted) {
+  | (Constructor(_, None), Some(FreeName(_))) => true
+  | _ => false
+  };
+
+/* Keep a proposition without such a constructor, including all the
+   types it carries. Rebuilding it at every enclosing proof would also
+   make the scope checks walk the same inner types again. Only the
+   presence of a constructor is independent of the checker's map. */
+let has_quoted_constructor =
+  TypWalk.somewhere(~in_proofs=true, ty =>
+    switch (Typ.term_of(ty)) {
+    | ProofOf(e) =>
+      let found = ref(false);
+      let f_exp = (continue, e) => {
+        found := found^ || quoted_constructor(e);
+        found^ ? e : continue(e);
+      };
+      ignore(Exp.map_term(~f_exp, ~f_typ=(_, t) => t, e): Exp.t);
+      found^;
+    | _ => false
+    }
+  );
+
+let checked_constructors = (m, ty) => {
+  let f_exp = (continue, e) =>
+    if (quoted_constructor(e)) {
+      switch (Map.lookup_exp(Exp.rep_id(e), m)) {
+      | Some(info) => info.elab_term
+      | None => e
+      };
+    } else {
+      continue(e);
+    };
+  if (!Typ.has_proof(ty) || !has_quoted_constructor(ty)) {
     ty;
   } else {
-    let f_exp = (continue, e: Exp.t) =>
-      switch (e.term, e.annotation.quoted) {
-      | (Constructor(_, None), Some(FreeName(_))) =>
-        switch (Map.lookup_exp(Exp.rep_id(e), m)) {
-        | Some(info) => info.elab_term
-        | None => e
-        }
-      | _ => continue(e)
-      };
     Typ.map_term(
       ~f_exp,
       ~f_typ=
         TypWalk.once((continue, ty) =>
-          Typ.has_proof(ty) ? continue(ty) : ty
+          has_quoted_constructor(ty) ? continue(ty) : ty
         ),
       ty,
     );
   };
+};
 
 /* A proof quotes its proposition. A result type cannot keep referring
    to one of the values bound here once that binding is out of scope.
@@ -946,7 +972,7 @@ and uexp_to_info_map =
       uexp,
     )
   ) {
-  | None => go(~ctx, ~ana, ~ap_head, uexp, m)
+  | None => go(~ctx, ~ana, ~ap_head, ~chain, uexp, m)
   | Some((wrapped, chain)) =>
     /* The user sees the body of an implicit typfun. Lifting it into a
        singleton returns the tuple's types to the caller, but records the
@@ -1008,7 +1034,7 @@ and uexp_to_info_map_core =
       ~ancestors,
       ~probe_ids: Id.Map.t(unit),
       ~scope,
-      ~chain=ImplicitQuantification.empty_chain,
+      ~chain,
       uexp: Exp.t,
       m: Map.t,
     )
@@ -1959,10 +1985,11 @@ and uexp_to_info_map_core =
      [inner_labels] are those of further such tuples within it, outermost
      first. */
   let lift_into_singleton = (~inner_labels=[], l, entry_ty, m) => {
-    /* The label belongs to the inserted tuple. The written value keeps
-       its ids, so its probes and test reports stay at the source site. */
+    /* The written value keeps its ids for probes and test reports.
+       Its implicit typfuns continue those around the inserted tuple,
+       or the two wrappers would get the same id. */
     let (entry, entry_elab, m) =
-      go(~ana=entry_ty, ~ancestors=outer_ancestors, uexp, m);
+      go(~ana=entry_ty, ~ancestors=outer_ancestors, ~chain, uexp, m);
     /* As for casts, each inserted tuple needs a stable id and a
        program entry so that an edit can reuse the whole result. */
     let labels = [l, ...inner_labels];
@@ -4039,14 +4066,14 @@ and uexp_to_info_map_core =
         };
       /* Only an inserted TypFun passes its chain through to the same
          source expression. A written TypFun starts with an empty chain. */
+      let implicit = ImplicitQuantification.is_implicit_tpat(utpat);
       let (body, body_elab, m) =
         go(
           ~ctx=ctx_body,
           ~ana=mode_body,
           /* What stands under an added `typfun` is written at the signature. */
-          ~ana_written=
-            ana_written && ImplicitQuantification.is_implicit_tpat(utpat),
-          ~chain,
+          ~ana_written=ana_written && implicit,
+          ~chain=implicit ? chain : ImplicitQuantification.empty_chain,
           body,
           m,
         );
@@ -5446,6 +5473,7 @@ and uexp_to_info_map_core =
           ~ancestors=outer_ancestors,
           ~probe_ids,
           ~scope,
+          ~chain,
           expanded,
           m,
         );
@@ -8876,6 +8904,9 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
   let m_ref = ref(m);
   let may_quote = ref(Typ.has_proof(ana));
   Exp.each_tag(
+    /* A theorem or proof object can give another expression a proof
+       type without writing one, as in proof_object x end :: []. */
+    ~on_statement=_ => may_quote := true,
     ~on_typ=
       ty =>
         switch (Typ.term_of(ty)) {
