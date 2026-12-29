@@ -590,17 +590,12 @@ let test_ctr_use_from_outside_module =
     },
   );
 
-let test_ctr_through_alias =
+let test_ctr_at_result_type = (name, program) =>
   test_case(
-    "Constructor: a sum given a local name keeps its constructors' definitions",
+    name,
     `Quick,
     () => {
-      let info_map =
-        statics(
-          parse_exp(
-            "module M = { type T = + A + B(Int) } in type T = M.T in case B(0) | B(_) => 1 | A => 2 end",
-          ),
-        );
+      let info_map = statics(parse_exp(program));
       let (def_id, _) = Option.value_exn(find_ctr_def(info_map, "B"));
       let uses = find_ctr_refs(info_map, "B");
       check(int, "B is used twice", 2, List.length(uses));
@@ -741,7 +736,7 @@ let test_qualified_type_label_highlight_parameterized =
    inside the module. The `T` is a label (it isn't a tvar reference in
    the outer ctx — the binding lives inside the module). The module's
    signature keeps the id of the alias's binder, and `var_highlight_ids`
-   walks up to the parent `ProdProjection` to find it. */
+   walks up to the parent `Path` to find it. */
 let test_qualified_type_label_highlight =
   test_case(
     "Type: qualified-access label highlights inside-module definition",
@@ -963,7 +958,7 @@ let test_sig_literal_projection_label_highlight =
     `Quick,
     () => {
       let info_map =
-        statics(parse_exp("let x : { type T = Int }.T = 1 in x"));
+        statics(parse_exp("let x : { type T = Int }..T = 1 in x"));
       let label_info =
         Id.Map.fold(
           info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
@@ -1106,7 +1101,7 @@ let test_sig_module_binder_highlights_projection_label =
       let info_map =
         statics(
           parse_exp(
-            "type S = { module M : { type T = Int } } in fun (x : S.M.T) -> x",
+            "type S = { module M : { type T = Int } } in fun (x : S..M..T) -> x",
           ),
         );
       let (mpat_id, mpat_info) =
@@ -1139,7 +1134,7 @@ let test_sig_module_binder_highlights_projection_label =
         |> Option.value_exn;
       let ids = highlight_ids(info_map, mpat_info);
       check(bool, "highlights module M binder", true, has_id(ids, mpat_id));
-      check(bool, "highlights S.M.T label M", true, has_id(ids, label_id));
+      check(bool, "highlights S..M..T label M", true, has_id(ids, label_id));
     },
   );
 
@@ -1334,12 +1329,12 @@ let recursive_label =
       };
       use_sites(
         true,
-        "type T(a) = (item=a, more=[T(a)]) in type A = T(Int) in let u : T(Int).item = 1 in let v : A.item = u in v",
+        "type T(a) = (item=a, more=[T(a)]) in type A = T(Int) in let u : T(Int)..item = 1 in let v : A..item = u in v",
       );
       /* These applications offer the same labels, each declared at its own site. */
       use_sites(
         false,
-        "type Id(a) = a in let v : (Id((item=Int)).item, Id((item=Int)).item) = (1,2) in v",
+        "type Id(a) = a in let v : (Id((item=Int))..item, Id((item=Int))..item) = (1,2) in v",
       );
     },
   );
@@ -1367,7 +1362,18 @@ let tests = (
     test_tvar_does_not_conflate_with_ctr,
     test_ctr_type_directed_disambiguation,
     test_ctr_use_from_outside_module,
-    test_ctr_through_alias,
+    test_ctr_at_result_type(
+      "Constructor: a sum given a local name keeps its constructors' definitions",
+      "module M = { type T = + A + B(Int) } in type T = M.T in case B(0) | B(_) => 1 | A => 2 end",
+    ),
+    test_ctr_at_result_type(
+      "Constructor: explicit and implicit uses select the same module declaration",
+      "module M = { type T(a) = + B(a) } in let x : M.T(Int) = B@<Int>(1) in case x | B(_) => 2 end",
+    ),
+    test_ctr_at_result_type(
+      "Constructor: an extra argument keeps the declaration in the result type",
+      "module M = { type T = + B } in let x : M.T = B(1) in case x | B(_) => 2 end",
+    ),
     recursive_label,
     test_qualified_type_label_highlight,
     test_qualified_type_label_highlight_parameterized,

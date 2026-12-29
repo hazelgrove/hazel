@@ -103,7 +103,10 @@ let form_ids = (any: t): list(Id.t) =>
   (
     switch (any) {
     | Exp({ term: Dot(_, label), _ })
-    | Typ({ term: ProdProjection(_, label), _ }) =>
+    | Typ({
+        term: ProdProjection(_, label) | Path(Select(_, _, label)),
+        _,
+      }) =>
       ids(any) @ Label.ids(label)
     | Exp(tm) => Exp.info_ids(tm)
     | Pat(tm) => Pat.info_ids(tm)

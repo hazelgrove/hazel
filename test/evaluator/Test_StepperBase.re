@@ -715,6 +715,7 @@ let tests = (
             id: Id.invalid,
             typ: List(Atom(Int) |> Typ.temp) |> Typ.temp,
             custom_statics: None,
+            member_aliases: [],
             stands_for: None,
           });
         let ctx_with_xs =

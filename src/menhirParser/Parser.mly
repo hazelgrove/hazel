@@ -61,6 +61,7 @@ let rec open_for_colon = function
   | BinHoleTyp (_, _) -> true
   | ArrowType (t1, t2)
   | ProdExtension (t1, t2)
+  | ModuleProjection (t1, t2)
   | ProdProjection (t1, t2) -> open_for_colon t1 || open_for_colon t2
   | TypParamAp (t, _) -> open_for_colon t
   | TypTuple _
@@ -92,7 +93,7 @@ type typ_end =
 
 let rec typ_end = function
   | InvalidTyp _ -> InvalidToken
-  | ArrowType (_, t) | ProdExtension (_, t) | ProdProjection (_, t)
+  | ArrowType (_, t) | ProdExtension (_, t) | ProdProjection (_, t) | ModuleProjection (_, t)
   | BinHoleTyp (_, t) | PolyType (_, t) | TypAbsType (_, t) | RecType (_, t) ->
       typ_end t
   | SumTyp entries -> (
@@ -127,7 +128,7 @@ let rec typ_proj_rhs = function
     | ArrayType _ | ArrowType (_, _) | BinHoleTyp (_, _) | TypVar _
     | InvalidTyp _ | TypParamAp (_, _) | TypTuple _ | PolyType (_, _)
     | TypAbsType (_, _) | RecType (_, _) | LabelType _
-    | ExplicitNonlabelType | TupLabelType (_, _) | ProdProjection (_, _)
+    | ExplicitNonlabelType | TupLabelType (_, _) | ProdProjection (_, _) | ModuleProjection (_, _)
     | ProdExtension (_, _) | Sig _ ) as t -> t
 
 (* A sum with no leading `+`. *)
@@ -312,7 +313,7 @@ let mod_exp e =
 %token SINGLE_EQUAL
 %token TURNSTILE
 %token TUPLE_EXTENSION
-%token DOT
+%token DOT DOUBLE_DOT
 
 (* Poly ops *)
 %token DOUBLE_EQUAL
@@ -623,12 +624,12 @@ typ_no_hole:
     | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
     | OPEN_CURLY; items = separated_list(MOD_SEMI, sigItem); CLOSE_CURLY { Sig(items) }
 
-(* A field of a type, and a type function applied. The editor's `.` is the
-   tightest type operator, and then the application: `A -> M.T(Int)` is
-   `A -> ((M.T)(Int))`. *)
+(* Module paths and type projections bind more tightly than application.
+   `A -> M.T(Int)` is `A -> ((M.T)(Int))`. *)
 typ_proj:
     | t = typ_operand { t }
-    | t1 = typ_proj; DOT; t2 = typ_operand { ProdProjection(left_typ t1, typ_proj_rhs t2) }
+    | t1 = typ_proj; DOT; t2 = typ_operand { ModuleProjection(left_typ t1, typ_proj_rhs t2) }
+    | t1 = typ_proj; DOUBLE_DOT; t2 = typ_operand { ProdProjection(left_typ t1, typ_proj_rhs t2) }
     | t = typ_proj; OPEN_PAREN; arg = typArgs; CLOSE_PAREN { TypParamAp(left_typ t, arg) }
 
 (* A binder type. `body` is the type sort its body is of. *)
@@ -978,6 +979,7 @@ modItem:
     | e = exp { mod_exp e }
 
 sigItem:
+    | QUESTION { SigItemHole }
     | LET; p = pat { SigItemLet p }
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { SigItemType(tp, ty) }
     | MODULE; mp = mpat { SigItemModule(mp) }

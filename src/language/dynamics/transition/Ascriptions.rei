@@ -1,10 +1,9 @@
 let transition:
   (~recursive: bool=?, DHExp.t) => option(Grammar.exp_t(IdTagged.IdTag.t));
 let transition_multiple: DHExp.t => DHExp.t;
-/* The items as seen by a selection on a guarded module. Declared
-   members are known even before a hole. At `{ ? }` only the items
-   after the holes are known. */
-let through_unknown: DHExp.t => option(list(Mod.t));
+/* A declared or guarded member of an ascribed module. */
+let ascribed_member:
+  (DHExp.t, list(Mod.t), Typ.t, string) => option(DHExp.t);
 let cast: (DHExp.t, Typ.t) => DHExp.t;
 let cast_elements: (list(DHExp.t), ~from: Typ.t, Typ.t) => list(DHExp.t);
 /* The argument of a call of `fn` that is stuck, cast to the type that `fn` takes
@@ -15,8 +14,8 @@ let cast_to_labels: (~fn: DHExp.t, DHExp.t) => option(DHExp.t);
    (Typ.unfold_recursive); None for a self-loop. */
 let unroll: Typ.t => option(Typ.t);
 
-/* Whether [ty_rec], unrolled, meets [ty] for good. A self-loop has no
-   unrolling and meets nothing. */
+/* Constructor compatibility, directly after unrolling the first
+   type or remembered by hash. A payload checks its own signature. */
 let unrolled_consistent: (Typ.t, Typ.t) => bool;
 let consistent_by_hash: (Typ.t, Typ.t) => bool;
 

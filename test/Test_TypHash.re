@@ -222,6 +222,16 @@ let family = arg => {
 let tests = (
   "TypHash",
   [
+    differ(
+      "a type and a module with the same label select different slots",
+      Typ.project(variable("M"), ["T"]),
+      Typ.project(~last=ModuleStep, variable("M"), ["T"]),
+    ),
+    differ(
+      "a projection from a type and a projection from a module",
+      t(ProdProjection(variable("M"), Label.temp(Label("T")))),
+      Typ.project(variable("M"), ["T"]),
+    ),
     same("type abstraction", abs(binder("a")), abs(binder("a"))),
     differ("application argument", applied(ty_int()), applied(ty_bool())),
     differ(
@@ -284,6 +294,34 @@ let tests = (
             )
           )
         );
+      },
+    ),
+    test_case(
+      "signature holes defer to the payload's cast in both checks",
+      `Quick,
+      () => {
+        let signature = items => t(Sig(Closed(ClosedSig.of_items(items))));
+        let empty = signature([]);
+        let hole = signature([Sig.fresh(EmptyHole)]);
+        let required = signature([Sig.val_item(~id=Id.mk(), "x", ty_int())]);
+        let con = ty => sum([("A", Some(ty)), ("B", None)]);
+        let check_both = (a, b, expected) =>
+          List.iter(
+            [(a, b), (b, a)],
+            ~f=((x, y)) => {
+              check(bool, "direct", expected, consistent_directly(x, y));
+              check(
+                bool,
+                "remembered",
+                expected,
+                Ascriptions.consistent_by_hash(x, y),
+              );
+            },
+          );
+        check_both(empty, hole, true);
+        check_both(con(empty), con(hole), true);
+        check_both(con(required), con(hole), true);
+        check_both(con(required), con(empty), false);
       },
     ),
     test_case(

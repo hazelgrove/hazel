@@ -495,6 +495,7 @@ type typ =
       typ,
     )
   | IndicationTyp(typ)
+  | ModuleProjection(typ, typ)
   | ProdProjection(typ, typ)
   | ProdExtension(typ, typ)
   | Sig([@gen gen_ppx_list(gen_sig_item_sized(n / 2))] list(sig_item))
@@ -660,6 +661,7 @@ and mpat =
   | [@weight 8] AscMPat(mpat, typ)
 
 and sig_item =
+  | SigItemHole
   | SigItemLet(pat)
   | SigItemType(tpat, typ)
   | SigItemModule(mpat);
@@ -1431,8 +1433,11 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
             },
             {
               let* t1 = self(n - 1);
-              let+ l = gen_label;
-              ProdProjection(t1, LabelType(l));
+              let* l = gen_label;
+              let+ from_module = bool;
+              from_module
+                ? ModuleProjection(t1, LabelType(l))
+                : ProdProjection(t1, LabelType(l));
             },
             {
               let* t1 = self((n - 1) / 2);
@@ -1447,6 +1452,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                     ~f=
                       (size: int) =>
                         oneof([
+                          return(SigItemHole),
                           {
                             let+ p = gen_pat_sized(~minimal_idents, size);
                             SigItemLet(p);
@@ -1612,6 +1618,7 @@ let rec standalone_typs = (t: typ): list(typ) =>
   | ProofOfType(_)
   | LabelType(_)
   | IndicationTyp(_)
+  | ModuleProjection(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => [t]
@@ -2368,6 +2375,16 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             let* shrunk2 = shrink_typ(t2);
             return(TupLabelType(t1, shrunk2));
           }
+        | ModuleProjection(t1, t2) =>
+          return(t1)
+          <+> {
+            let* shrunk1 = shrink_typ(t1);
+            return(ModuleProjection(shrunk1, t2));
+          }
+          <+> {
+            let* shrunk2 = shrink_typ(t2);
+            return(ModuleProjection(t1, shrunk2));
+          }
         | ProdProjection(t1, t2) =>
           return(t1)
           <+> {
@@ -2409,6 +2426,7 @@ and shrink_sig_item: QCheck.Shrink.t(sig_item) =
     (item: sig_item) =>
       Iter.(
         switch (item) {
+        | SigItemHole => Iter.empty
         | SigItemLet(p) => shrink_pat(p) >|= ((p: pat) => SigItemLet(p))
         | SigItemType(tpat, t) =>
           shrink_typ(t) >|= ((t: typ) => SigItemType(tpat, t))

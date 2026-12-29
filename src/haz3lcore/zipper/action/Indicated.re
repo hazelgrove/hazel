@@ -275,7 +275,14 @@ let presented =
     Id.Map.find(info_map, Language.Exp.rep_id(tuple))
   | Some(
       InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) |
-      InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }),
+      InfoTyp({
+        user_term:
+          {
+            term: ProdProjection(_, label) | Path(Select(_, _, label)),
+            _,
+          },
+        _,
+      }),
     ) as ci =>
     switch (Id.Map.find(info_map, Language.Label.rep_id(label))) {
     | Some(InfoLabel({ marks, _ })) as label_ci
@@ -332,7 +339,7 @@ let complete_type_path = (info_map, id, label: Language.Info.label) => {
   open Language;
   let paths =
     switch (Statics.Map.parent_ci_of(info_map, id)) {
-    | Some(InfoTyp({ ty: { term: ProdProjection(carrier, _), _ }, _ })) =>
+    | Some(InfoTyp({ ty: { term: Path(Select(carrier, _, _)), _ }, _ })) =>
       Option.value_map(
         Typ.path_sig(label.ctx, carrier), ~default=[], ~f=items =>
         Typ.sig_module_member_names(

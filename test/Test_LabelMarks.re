@@ -479,17 +479,17 @@ let tests = [
       ),
       marked(
         "a label a projection does not find",
-        "type T = (a=Int, b=Int) in let x : T.⟦c⟧ = ? in x",
+        "type T = (a=Int, b=Int) in let x : T..⟦c⟧ = ? in x",
         "Unexpected label c; expecting labels a, b",
       ),
       marked(
         "a token that is no label in a projection",
-        "type T = (a=Int, b=Int) in let x : T.⟦1⟧ = ? in x",
+        "type T = (a=Int, b=Int) in let x : T..⟦1⟧ = ? in x",
         "\"1\" isn't a valid token",
       ),
       marked(
         "a projection of no label",
-        "type T = (a=Int, b=Int) in let x : T.⟦_⟧ = ? in x",
+        "type T = (a=Int, b=Int) in let x : T..⟦_⟧ = ? in x",
         "Invalid label",
       ),
       marked(

@@ -242,6 +242,7 @@ let rec flatten_sig = (~separator, s: TermBase.Sig.t): list(TermBase.Sig.t) =>
     )
   | SigLet(_)
   | SigType(_, _)
+  | SigHole(_)
   | SigModule(_)
   | EmptyHole
   | Invalid(_) => [s]
@@ -612,6 +613,7 @@ let split_sig = (body: Sig.t) => {
       List.iter(kids, ~f=kid => register(Any.ids(kid), kid))
     | SigLet(_)
     | SigType(_, _)
+    | SigHole(_)
     | SigModule(_)
     | EmptyHole
     | Invalid(_) => ()
@@ -2165,6 +2167,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
                 secondary: ([], []),
                 incomplete: [],
                 lexeme: None,
+                quoted: None,
                 called: Names([]),
               },
               term: Tuple([]),
@@ -2297,6 +2300,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
         (Sig(Open(items)), ids);
       | SigLet(_)
       | SigType(_)
+      | SigHole(_)
       | SigModule(_)
       | Invalid(_)
       | EmptyHole => ret(Sig(Open([body])))
@@ -2418,6 +2422,8 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     /* as in exp_term */
     ret(Prod([Labeled(IdTagged.IdTag.mk_internal([id]), l, r)]))
   | Bin(Typ(l), ([(_id, (F(Compound(Dot)), []))], []), Label(r)) =>
+    ret(Path(Select(l, TypeStep, r)))
+  | Bin(Typ(l), ([(_id, (F(Compound(DoubleDot)), []))], []), Label(r)) =>
     ret(ProdProjection(l, r))
   | Bin(Typ(l), tiles, Typ(r)) as tm =>
     switch (is_typ_bsum(tiles)) {

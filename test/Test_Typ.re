@@ -1250,20 +1250,37 @@ let bind_tvar_tests = {
               VarEntry({
                 name: TyVar.of_written("x"),
                 id: Id.mk(),
-                /* A module's would be in the types' scope. */
+                /* This proof has no paths, so only its type scope matters. */
                 typ: Typ.fresh(Atom(Int)),
                 custom_statics: None,
+                member_aliases: [],
                 stands_for: None,
               }),
             );
-          List.iter([written, resolved], ~f=ty =>
-            check(
-              bool,
-              "again, below a variable: the same object",
-              true,
-              same_exp(resolved, Typ.resolve_vars(with_variable, ty)),
-            )
+          let reused = (ctx, resolved) =>
+            List.iter([written, resolved], ~f=ty =>
+              check(
+                bool,
+                "again in the same scope: the same object",
+                true,
+                same_exp(resolved, Typ.resolve_vars(ctx, ty)),
+              )
+            );
+          reused(ctx1, resolved);
+          let below = Typ.resolve_vars(with_variable, written);
+          check(
+            typ,
+            "an unrelated value leaves T/1 in scope",
+            proof(t1),
+            below,
           );
+          check(
+            bool,
+            "shared below a value",
+            true,
+            same_exp(resolved, below),
+          );
+          reused(with_variable, below);
           check(
             typ,
             "under T/2",
@@ -1524,14 +1541,18 @@ let bind_tvar_tests = {
                 id: m,
                 typ: Unknown(Internal) |> Typ.temp,
                 custom_statics: None,
+                member_aliases: [],
                 stands_for: None,
               }),
             );
           let root = Id.mk();
           let ty =
-            ProdProjection(
-              var_at(root, written("m")),
-              Label.temp(Label("T")),
+            Path(
+              Select(
+                var_at(root, written("m")),
+                TypeStep,
+                Label.temp(Label("T")),
+              ),
             )
             |> Typ.temp;
           check(
@@ -1716,6 +1737,7 @@ let bind_tvar_tests = {
           | Parens(_)
           | Projector(_)
           | List(_)
+          | Path(_)
           | ProdProjection(_)
           | ProdExtension(_)
           | Arrow(_)
@@ -1966,6 +1988,7 @@ let references = (ty: Typ.t): list(reference) => {
     | Parens(_)
     | Projector(_)
     | List(_)
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | Sum(_)
@@ -2771,6 +2794,16 @@ let sig_tests = {
     "Typ.Sig",
     [
       test_case(
+        "A projection from a sibling's application waits for the signature",
+        `Quick,
+        () => {
+          let fn = Typ.project(F.Typ.type_member(ValueRoot("M")), ["F"]);
+          let result = Typ.temp(TypParamAp(fn, ti));
+          let ty = Typ.temp(ProdProjection(result, F.Label.label("t")));
+          check(typ, "keep this.M.F(Int)..t", ty, Typ.normalize(ctx, ty));
+        },
+      ),
+      test_case(
         "the names shown in a signature are its members",
         `Quick,
         () => {
@@ -3051,14 +3084,24 @@ let sig_tests = {
         () => {
           let sm = (x, ty) =>
             F.Sig.sig_module(F.MPat.asc(F.MPat.var(x), ty));
-          let p_u =
-            F.Typ.prod_projection(F.Typ.var("P"), F.Label.label("U"));
+          let p_u = Typ.project(F.Typ.var("P"), ["U"]);
           check(
             typ,
             "closed",
             cs([
               sm("P", cs([st("U", ti)])),
-              sv("y", F.Typ.type_member(~path=["U"], ValueRoot("P"))),
+              sv(
+                "y",
+                Typ.temp(
+                  Path(
+                    Select(
+                      F.Typ.type_member(ValueRoot("P")),
+                      TypeStep,
+                      F.Label.label("U"),
+                    ),
+                  ),
+                ),
+              ),
             ]),
             close(ctx, sg([sm("P", sg([st("U", ti)])), sv("y", p_u)])),
           );
@@ -3178,8 +3221,7 @@ let sig_tests = {
         "free_vars scopes an open signature's items sequentially",
         `Quick,
         () => {
-          let p_t =
-            F.Typ.prod_projection(F.Typ.var("P"), F.Label.label("T"));
+          let p_t = Typ.project(F.Typ.var("P"), ["T"]);
           check(
             list(string),
             "an outer path root and an outer alias; sibling-bound names are not free",
@@ -4040,15 +4082,15 @@ let type_function_tests = {
             "(poly a -> a)(Int)",
             "(rec t -> t)(Int)",
             "(Int -> Int)(Int)",
-            "(abs a -> a).l",
+            "(abs a -> a)..l",
             "F(Int)",
             "F(Int)(Bool)",
             "F(Int, Bool)",
             "F((Int, Bool))",
             "M.T(Int)",
             "M.N.T",
-            "F(Int).l",
-            "(l=Int, m=Bool).l",
+            "F(Int)..l",
+            "(l=Int, m=Bool)..l",
             "((?), ?, _=?, l=?)",
             "{ module M }",
             "{ type T = Int; module M : { let x : T } }",
@@ -4277,7 +4319,7 @@ let id_refresh_tests = {
     let ids = ids_of_typ(ty);
     List.filter(ids, ~f=id => List.count(ids, ~f=Id.equal(id)) > 1);
   };
-  /* (a=Int, b=Int).a, its labels and their `=` tiles having ids */
+  /* (a=Int, b=Int)..a, its labels and their `=` tiles having ids */
   let labeled = () =>
     F.Typ.prod_projection(
       F.Typ.prod_entries([
@@ -4780,7 +4822,10 @@ let binder_property_tests = {
     | Poly(_, body)
     | Rec(_, body)
     | List(body)
+    | Path(Select(body, _, _))
     | ProdProjection(body, _) => [body]
+    | Path(Instantiate(p, t) | Narrow(p, t)) => [p, t]
+    | Path(Literal(_)) => []
     | Arrow(a, b) => [a, b]
     | Prod(entries) => List.map(~f=TupleEntry.value, entries)
     | Sig(s) =>
@@ -4890,6 +4935,7 @@ let binder_property_tests = {
       | Parens(_)
       | Projector(_)
       | Sum(_)
+      | Path(_)
       | ProdProjection(_)
       | ProdExtension(_)
       | List(_)
@@ -4996,6 +5042,7 @@ let binder_property_tests = {
       | Parens(_)
       | Projector(_)
       | Sum(_)
+      | Path(_)
       | ProdProjection(_)
       | ProdExtension(_)
       | TypAbs(_)

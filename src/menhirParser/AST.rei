@@ -126,6 +126,7 @@ type typ =
   | ExplicitNonlabelType
   | TupLabelType(typ, typ)
   | IndicationTyp(typ)
+  | ModuleProjection(typ, typ)
   | ProdProjection(typ, typ)
   | ProdExtension(typ, typ)
   | Sig(list(sig_item))
@@ -209,6 +210,7 @@ and mpat =
   | AscMPat(mpat, typ)
 [@deriving (show({ with_path: false }), sexp, eq)]
 and sig_item =
+  | SigItemHole
   | SigItemLet(pat)
   | SigItemType(tpat, typ)
   | SigItemModule(mpat);

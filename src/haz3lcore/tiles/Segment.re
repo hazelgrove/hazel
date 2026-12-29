@@ -241,13 +241,82 @@ let can_be_label = (t: Tile.t): bool =>
 let tiles_remolded = ref(0);
 let pieces_searched = ref(0);
 
+/* A missing semicolon can sit on either side of the line break, with
+   spaces and comments between them. Look only at this gap's secondary. */
+let is_item_gap = (pieces: array(Piece.t), gap) => {
+  let rec scan = (i, step) =>
+    i >= 0
+    && i < Array.length(pieces)
+    && Piece.is_secondary(pieces[i])
+    && (Piece.is_linebreak(pieces[i]) || scan(i + step, step));
+  switch (pieces[gap]) {
+  | Grout({ shape: Concave, _ }) => scan(gap - 1, -1) || scan(gap + 1, 1)
+  | _ => false
+  };
+};
+
+/* The same test while reading from left to right, just before
+   the first token on the next line. */
+let after_item_gap = (place: Form.Expansion.place, before: t) => {
+  let rec scan = (gap, line, ps: t) =>
+    switch (ps) {
+    | [Secondary(_) as p, ...ps] =>
+      scan(gap, line || Piece.is_linebreak(p), ps)
+    | [Grout({ shape: Concave, _ }), ...ps] when !gap =>
+      scan(true, line, ps)
+    | _ => gap && line
+    };
+  (Sort.equal(place.parent, Mod) || Sort.equal(place.parent, Sig))
+  && scan(false, false, before);
+};
+
+/* At module or signature sort, give each run of items between
+   implicit semicolons the same start as after a written semicolon.
+   Keep all the original pieces, including the gaps themselves. */
+let map_item_lines = (seg: t, ~f) =>
+  if (List.exists(seg, ~f=Piece.is_grout)
+      && List.exists(seg, ~f=Piece.is_linebreak)) {
+    let pieces = Array.of_list(seg);
+    /* Past an opener with no partner the rest belongs to its child.
+       A gap in the child cannot separate items of the parent. */
+    let open_at =
+      List.findi(seg, ~f=(_, p) =>
+        switch (p) {
+        | Tile(t) => !Tile.has_end(Right, t)
+        | _ => false
+        }
+      )
+      |> Option.value_map(~default=Array.length(pieces), ~f=fst);
+    let split = (i, p) =>
+      i < open_at && is_item_gap(pieces, i)
+        ? Either.Second(p) : Either.First(p);
+    let (lines, gaps) = Util.Aba.split(Fn.id, List.mapi(seg, ~f=split));
+    let (head, tail) = Util.ListUtil.split_first(lines);
+    let rest =
+      List.map2_exn(gaps, tail, ~f=(gap, line) => [gap, ...f(true, line)]);
+    f(false, head) @ List.concat(rest);
+  } else {
+    f(false, seg);
+  };
+
 /* The [remold_*] functions go over a segment with [acc], what is already
    remolded, last piece first. Each recursion along the segment is a tail call:
    a segment can have tens of thousands of pieces, and a browser's stack does
    not take that many frames. A [_uni] function stops at the first tile that
    another sort's run has, and also returns the shape there and the rest. */
 let rec remold = (~shape=Nib.Shape.concave(), seg: t, s: Sort.t): t =>
-  List.rev(remold_onto([], shape, seg, s))
+  if (Sort.equal(s, Mod) || Sort.equal(s, Sig)) {
+    /* The sort restarts, but there is still an operand on the
+       left. If the next token can continue it, as in 1 followed
+       by (2), that reading removes the gap when regrouted. */
+    map_item_lines(seg, ~f=(after_gap, line) =>
+      List.rev(
+        remold_onto([], after_gap ? Nib.Shape.Convex : shape, line, s),
+      )
+    );
+  } else {
+    List.rev(remold_onto([], shape, seg, s));
+  }
 and remold_onto = (acc: t, shape, seg: t, s: Sort.t): t =>
   switch (s) {
   | Drv(_) => remold_template(s, acc, shape, seg)
@@ -958,6 +1027,10 @@ and remold_exp = (acc: t, shape, seg: t): t =>
    just as it is before one. */
 and remold_item = (sort, shape: Nib.Shape.t, t: Tile.t, tl: t) =>
   switch (t.form) {
+  /* The word of a declaration still introduces a pattern if the
+     enclosing signature is temporarily in expression position. Leave
+     its delimiters to settle: an '=' can already follow the pattern. */
+  | Compound(SigLet | SigModule) when sort == Sort.Mod => Some(t)
   /* On the way out of a module, an unfinished definition in a
      signature is a whole declaration again. */
   | Compound(ModLet | ModuleMod) when sort == Sort.Sig && t.shards == [0] =>
@@ -1253,20 +1326,6 @@ let remold_after = (pre: t, seg: t, s: Sort.t): t => {
   let shape = shape_affix(Left, before, shape);
   let remolded = remold(~shape, from @ seg, s);
   List.drop(remolded, List.length(from));
-};
-
-/* A missing semicolon can sit on either side of the line break, with
-   spaces and comments between them. Look only at this gap's secondary. */
-let is_item_gap = (pieces: array(Piece.t), gap) => {
-  let rec scan = (i, step) =>
-    i >= 0
-    && i < Array.length(pieces)
-    && Piece.is_secondary(pieces[i])
-    && (Piece.is_linebreak(pieces[i]) || scan(i + step, step));
-  switch (pieces[gap]) {
-  | Grout({ shape: Concave, _ }) => scan(gap - 1, -1) || scan(gap + 1, 1)
-  | _ => false
-  };
 };
 
 /* Note: This was previously memoized via Core.Memo.general(~cache_size_bound=10000, ...).
@@ -1587,6 +1646,67 @@ let waiting_after =
     ? waiting : [(t.id, Tile.right_missing_shards(t)), ...waiting];
 };
 
+/* A module definition can still acquire an `in` after its right hand side. */
+let can_take_in = (t: Tile.t) =>
+  Sort.equal(t.sort, Mod) && Tile.is_multidelimiter(t);
+
+let member_as_expression = (t: Tile.t): Tile.t => {
+  let (form, sort) = Form.classify_label(Exp, Tile.label(t) @ ["in"]);
+  {
+    ...t,
+    form,
+    sort,
+  };
+};
+
+let member_in = t => Tile.shard_of(member_as_expression(t), 2);
+
+/* In a module an `in` that no form waits for makes the definition before it an
+   expression: `let a = 1 in 2`. Of the pieces before it, the last one first, with
+   their forms put together or not: that `in`, and the pieces with the expression.
+   None if a written or implied `;` ended the definition, or a form in it is open. */
+let take_in = (before: t): option((Tile.t, t)) => {
+  let rec convert = (id, passed, before) =>
+    switch (before) {
+    | [Piece.Tile(t), ...before] when Id.equal(t.id, id) =>
+      let passed = [Piece.Tile(member_as_expression(t)), ...passed];
+      Tile.has_end(Left, t)
+        ? List.rev_append(passed, before) : convert(id, passed, before);
+    | [p, ...before] => convert(id, [p, ...passed], before)
+    | [] => List.rev(passed)
+    };
+  let rec line = (pieces: t) =>
+    switch (pieces) {
+    | [Secondary(_) as p, ...ps] => Piece.is_linebreak(p) || line(ps)
+    | _ => false
+    };
+  /* `inside` is the form that is passed, from its last delimiter to its first. */
+  let rec go = (~inside=None, passed, before) =>
+    switch (before, inside) {
+    | ([Piece.Tile(t) as p, ...before], Some(id)) =>
+      let is_first = Id.equal(t.id, id) && Tile.has_end(Left, t);
+      go(~inside=is_first ? None : inside, [p, ...passed], before);
+    | ([Tile(t), ..._], None) when can_take_in(t) =>
+      Some((
+        member_in(t),
+        List.rev_append(passed, convert(t.id, [], before)),
+      ))
+    | ([Tile(t), ..._], None)
+        when !Tile.has_end(Right, t) || Tile.label(t) == [";"] =>
+      None
+    | ([Tile(t) as p, ...before], None) =>
+      let inside = Tile.has_end(Left, t) ? None : Some(t.id);
+      go(~inside, [p, ...passed], before);
+    | ([Grout({ shape: Concave, _ }), ...before], None)
+        when line(passed) || line(before) =>
+      None
+    | ([(Grout(_) | Secondary(_) | Projector(_)) as p, ...before], _) =>
+      go(~inside, [p, ...passed], before)
+    | ([], _) => None
+    };
+  go([], before);
+};
+
 let rescan_recording = (~joined, seg: t): t => {
   let has_incomplete =
     List.exists(
@@ -1651,13 +1771,28 @@ let rescan_recording = (~joined, seg: t): t => {
       | [(Secondary(_) | Grout(_) | Projector(_)) as p, ...tl] =>
         go(waiting, [p, ...acc], tl, changed)
       | [Tile(t) as p, ...tl] =>
-        switch (match_(waiting, t, tl)) {
-        | Some(u) when !Poly.equal(t, u) =>
+        let matched =
+          switch (match_(waiting, t, tl)) {
+          | Some(u) when !Poly.equal(t, u) => Some((u, acc))
+          /* Retyping the opener of a definition in a module can
+             leave its 'in' loose. As when typing 'in' last, change
+             the item to an expression. An 'in' that still has an
+             opener belongs to it. */
+          | None
+              when
+                !Tile.has_end(Left, t)
+                && Tile.effective_label(t) == ["in"]
+                && !List.Assoc.mem(waiting, t.id, ~equal=Id.equal) =>
+            take_in(acc)
+          | Some(_)
+          | None => None
+          };
+        switch (matched) {
+        | Some((u, acc)) =>
           joined(t, u);
           go(waiting_after(u, waiting), [Tile(u), ...acc], tl, true);
-        | Some(_)
         | None => go(waiting_after(t, waiting), [p, ...acc], tl, changed)
-        }
+        };
       };
     go([], [], seg, false);
   };
@@ -1696,59 +1831,6 @@ let opens_as_typed = (place: Form.Expansion.place, t: Tile.t): bool => {
   && Sort.equal(t.sort, Exp)
   && Tile.has_end(Right, t)
   && Form.is_compound(Tile.label(t), sort);
-};
-
-/* A module definition can still acquire an `in` after its right hand side. */
-let can_take_in = (t: Tile.t) =>
-  Sort.equal(t.sort, Mod) && Tile.is_multidelimiter(t);
-
-let member_as_expression = (t: Tile.t): Tile.t => {
-  let (form, sort) = Form.classify_label(Exp, Tile.label(t) @ ["in"]);
-  {
-    ...t,
-    form,
-    sort,
-  };
-};
-
-let member_in = t => Tile.shard_of(member_as_expression(t), 2);
-
-/* In a module an `in` that no form waits for makes the definition before it an
-   expression: `let a = 1 in 2`. Of the pieces before it, the last one first, with
-   their forms put together or not: that `in`, and the pieces with the expression.
-   None if a `;` ended the definition, or a form in it is open. */
-let take_in = (before: t): option((Tile.t, t)) => {
-  let rec convert = (id, passed, before) =>
-    switch (before) {
-    | [Piece.Tile(t), ...before] when Id.equal(t.id, id) =>
-      let passed = [Piece.Tile(member_as_expression(t)), ...passed];
-      Tile.has_end(Left, t)
-        ? List.rev_append(passed, before) : convert(id, passed, before);
-    | [p, ...before] => convert(id, [p, ...passed], before)
-    | [] => List.rev(passed)
-    };
-  /* `inside` is the form that is passed, from its last delimiter to its first. */
-  let rec go = (~inside=None, passed, before) =>
-    switch (before, inside) {
-    | ([Piece.Tile(t) as p, ...before], Some(id)) =>
-      let is_first = Id.equal(t.id, id) && Tile.has_end(Left, t);
-      go(~inside=is_first ? None : inside, [p, ...passed], before);
-    | ([Tile(t), ..._], None) when can_take_in(t) =>
-      Some((
-        member_in(t),
-        List.rev_append(passed, convert(t.id, [], before)),
-      ))
-    | ([Tile(t), ..._], None)
-        when !Tile.has_end(Right, t) || Tile.label(t) == [";"] =>
-      None
-    | ([Tile(t) as p, ...before], None) =>
-      let inside = Tile.has_end(Left, t) ? None : Some(t.id);
-      go(~inside, [p, ...passed], before);
-    | ([(Grout(_) | Secondary(_) | Projector(_)) as p, ...before], _) =>
-      go(~inside, [p, ...passed], before)
-    | ([], _) => None
-    };
-  go([], before);
 };
 
 /* How many tokens there are, with those inside of others, and gaps. */
@@ -1830,6 +1912,12 @@ let can_continue_or_open: Token.t => bool = {
   token => Set.mem(later, token) && Form.Expansion.is_leading(token);
 };
 
+/* Completion can recognize the former owner of a freed delimiter
+   without adding a field to every tile. Its index distinguishes two
+   delimiters from the same form. */
+let freed_id = (t: Tile.t) =>
+  Id.derive(~salt="freed-shard-" ++ Int.to_string(Tile.l_shard(t)), t.id);
+
 /* The molded `seg` as typing its tokens at `place`, from left to right, would
    read them: a form that its first token does not open there is taken apart, that
    token opens the one it does open, and the forms find their delimiters again
@@ -1889,6 +1977,13 @@ let reopen_forms =
       go(~is_open, [p, ...seen], waiting, place, [p, ...acc], tl)
     | [Tile(t) as p, ...tl] =>
       incr(pieces_searched);
+      let place =
+        after_item_gap(place, acc)
+          ? {
+            ...place,
+            local: place.parent,
+          }
+          : place;
       let is_open = is_open || !Tile.has_end(Right, t);
       /* The rest is inside an open form even before its last delimiter
          arrives. A stray operator can change the local sort without
@@ -1909,6 +2004,13 @@ let reopen_forms =
                 || keep_forms(t)
                 && Tile.is_multidelimiter(t)
                 && !opens_one(place, t)
+                /* In a signature a declaration opens on its own.
+                   The equals sign of the former definition is still
+                   written and must be read in its pattern. */
+                && !(
+                     Sort.equal(place.local, Sig)
+                     && Form.is_compound([Tile.token(t, 0)], Sig)
+                   )
               )
             : !opens_one(place, t) || has_opener(waiting, t)
         )
@@ -1947,7 +2049,7 @@ let reopen_forms =
               child
               @ [
                 Piece.Tile({
-                  id: Id.mk(),
+                  id: freed_id(Tile.shard_of(t, shard)),
                   form,
                   sort,
                   shards: [0],
@@ -2257,21 +2359,27 @@ let settle_reading =
         };
       let n_same = same_end(0, List.rev(seg), List.rev(before));
       let (changed, same) = List.split_n(seg, List.length(seg) - n_same);
-      let seg = label @ List.map(changed, ~f=inside) @ same;
-      let seg =
-        List.map2_exn(seg, remold_after(pre, seg, s), ~f=(p, q) =>
-          switch (p, q) {
-          | (Tile(t), Tile(u))
-              when Poly.equal(t.form, u.form) && Sort.equal(t.sort, u.sort) =>
-            /* Remolding changes only form, sort and the children whose
-               expected sort changed. Keep the original piece when it did
-               none of the three, including beyond a written separator. */
-            List.equal(phys_equal, t.children, u.children) ? p : q
-          /* Its children can have other sorts now. */
-          | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) =>
-            inside(q)
-          }
+      /* An enclosing delimiter can change what its children open.
+         Settle the children at the sort of the remolded parent, so
+         that a temporary sort cannot take their delimiters first. */
+      let prefix = label @ changed;
+      let (prefix, tail) =
+        List.split_n(
+          remold_after(pre, prefix @ same, s),
+          List.length(prefix),
         );
+      let seg =
+        List.map(prefix, ~f=inside)
+        @ List.map2_exn(same, tail, ~f=(p, q) =>
+            switch (p, q) {
+            | (Tile(t), Tile(u))
+                when Poly.equal(t.form, u.form) && Sort.equal(t.sort, u.sort) =>
+              /* A remolded suffix with the same form, sort and children
+                 can keep the input pieces for the next preview. */
+              List.equal(phys_equal, t.children, u.children) ? p : q
+            | _ => inside(q)
+            }
+          );
       /* Completion can move signature items into a module body. A
          single-token `let` or `module` then opens a definition, even
          if another item already has a supplied delimiter. */
@@ -2371,12 +2479,6 @@ let settle_reading =
 };
 let settle = (~was, ~settled=?, ~keep_tokens=?, ~joined=?, seg, s) =>
   fst(settle_reading(~was, ~settled?, ~keep_tokens?, ~joined?, seg, s));
-
-/* Completion can recognize the former owner of a freed delimiter
-   without adding a field to every tile. Its index distinguishes two
-   delimiters from the same form. */
-let freed_id = (t: Tile.t) =>
-  Id.derive(~salt="freed-shard-" ++ Int.to_string(Tile.l_shard(t)), t.id);
 
 /* A delimiter whose form has lost its first token, and which is a form by
  * itself where it stands (the `=` of a label, the `->` in a type, `>`), is that

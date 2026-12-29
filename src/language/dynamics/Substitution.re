@@ -61,6 +61,16 @@ let bind_name = (~renames=?, avoid, env_acc, x) => {
   };
 };
 
+/* A proposition keeps a module's checked path alongside its value.
+   Two spellings (B and A.I) must close to the same pair. */
+let with_path = (occurrence: Exp.t, value: Exp.t): Exp.t => {
+  ...value,
+  annotation: {
+    ...value.annotation,
+    quoted: occurrence.annotation.quoted,
+  },
+};
+
 let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
   let free = Exp.free_vars(exp);
   go(free, prepare(env, free), exp);
@@ -112,12 +122,53 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Var(x) =>
           switch (Environment.lookup(env, x)) {
           | Some({ term: Var(y), _ }) when String.equal(y, x) => e
-          /* Each copy gets its own ids. `prepare` has already expanded the
-             value's closures, so re-iding here reaches what they held
-             (#2493/F31) */
-          | Some(e) => Exp.replace_all_ids(e)
+          | Some(value) =>
+            switch (e.annotation.quoted) {
+            /* An item hole can depend on many preceding modules with
+               holes of their own. Copy only their reference. Copying
+               their syntax would double its size at each binding. */
+            | Some(HoleInput(name, _)) =>
+              switch (value.term) {
+              | Var(y) => rewrap(Var(y))
+              | _ =>
+                let input =
+                  Environment.extend(
+                    Environment.empty,
+                    (TyVar.written(name), value),
+                  );
+                {
+                  term: EmptyHole,
+                  annotation: {
+                    ...e.annotation,
+                    quoted: Some(HoleInput(name, input)),
+                  },
+                };
+              }
+            /* Each syntax copy gets its own ids, including those
+               of the closures `prepare` expanded (#2493/F31). */
+            | Some(ModulePath(_)) =>
+              with_path(e, Exp.replace_all_ids(value))
+            | Some(FreeName(_))
+            | None => Exp.replace_all_ids(value)
+            }
           | None => e
           }
+
+        | Dot(_) when Option.is_some(e.annotation.quoted) =>
+          let closed = cont(e);
+          switch (closed.term) {
+          | Dot(receiver, { term: Label(name), _ }) =>
+            switch (Exp.strip_wrappers(receiver).term) {
+            | Module(items) =>
+              Option.value_map(
+                Mod.member(items, name),
+                ~default=closed,
+                ~f=with_path(e),
+              )
+            | _ => closed
+            }
+          | _ => closed
+          };
 
         | DrvQuote(drv, sort) => DrvQuote(in_drv(env, drv), sort) |> rewrap
 
@@ -459,8 +510,18 @@ and in_pat =
   };
 }
 
-/* Elaboration wrote each type out (Statics.embedded_typ), so a type mentions no
-   value, but for a proof's expression. The only patterns outside one are those
-   of a signature's items, which name its members and bind nothing here. */
+/* An expression in a proof can still bind the root of a written
+   module path. Only a renaming can go in a name position. */
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
-  Typ.map_term(~f_exp=_ => go(avoid, env), typ);
+  Typ.map_values(
+    ~bind=(env, x) => Environment.extend(env, (x, Exp.fresh(Var(x)))),
+    ~root=
+      (env, x) =>
+        switch (Environment.lookup(env, x)) {
+        | Some({ term: Var(y), _ }) => y
+        | _ => x
+        },
+    ~expression=(env, e) => go(avoid, env, e),
+    env,
+    typ,
+  );

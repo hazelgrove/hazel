@@ -330,18 +330,18 @@ let agreement_tests = [
   ),
   check(
     "A path through an earlier type member, in a module",
-    "module M = { type S = { type U = Int }; let y : S.U = 1 } in M.y",
-    [("M.y", "M.S.U")],
+    "module M = { type S = { type U = Int }; let y : S..U = 1 } in M.y",
+    [("M.y", "M.S..U")],
   ),
   check(
     "A path through an earlier type member, in a signature",
-    "fun (m : { type A = Int; type S = { type U = [A] }; let x : S.U }) -> m.x",
-    [("m.x", "m.S.U")],
+    "fun (m : { type A = Int; type S = { type U = [A] }; let x : S..U }) -> m.x",
+    [("m.x", "m.S..U")],
   ),
   check(
     "A field of an earlier type member",
-    "fun (m : { type R = (a=Int, b=Bool); let x : R.a }) -> m.x",
-    [("m.x", "m.R.a")],
+    "fun (m : { type R = (a=Int, b=Bool); let x : R..a }) -> m.x",
+    [("m.x", "m.R..a")],
   ),
   check(
     "An extension of an earlier type member",

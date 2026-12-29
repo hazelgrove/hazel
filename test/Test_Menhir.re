@@ -460,10 +460,10 @@ let rare_or = (rare, others) =>
 /* Test_Grammar replays the quick sample: with those of Test_Printed it has
    every form at the seed of CI. The stream is split off for that: which one has
    the rarest operators is chance. */
-let quick_count = 90;
+let quick_count = 150;
 let quick_cases = {
   let cases = rare_or(3, AST.arb_exp_full(~fuel=2, ~size=5, ()));
-  let split = Fn.apply_n_times(~n=7, Stdlib.Random.State.split);
+  let split = Fn.apply_n_times(~n=11, Stdlib.Random.State.split);
   QCheck.set_gen(state => cases.gen(split(state)), cases);
 };
 
@@ -857,7 +857,7 @@ let label_tests =
     ),
     menhir_maketerm_equivalent_test(
       "A base type name projected from a type is a label",
-      {|let x : ((a=Int, b=Int).Int) = ? in x|},
+      {|let x : ((a=Int, b=Int)..Int) = ? in x|},
     ),
     test_case(
       "Invalid labels survive of_core",
@@ -1787,7 +1787,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
           [
             "x : a(y, z)",
             "x : A -> B(c) -> D",
-            "x : M.T(y).z",
+            "x : M.T(y)..z",
             "let x : Int(y) = 1 in 2",
             "case 1 | x : Int(y) => 2 end",
             "fun (x : Int(y, z)) -> 2",
@@ -1930,7 +1930,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
             check(
               Alcotest.string,
               "projection",
-              "type R = A.b.c in 1",
+              "type R = A..b..c in 1",
               print_exp(e),
             );
             check_printed_term(e);
@@ -2431,6 +2431,10 @@ let ex5 = list_of_mylist(x) in
           {|type S = { type T = Int; let x : Int } in 1|},
         ),
         menhir_maketerm_equivalent_test(
+          "Sig with a whole item hole and holes for names",
+          {|type S = { ?; let ?; type ? = Bool; module ?; ? } in 0|},
+        ),
+        menhir_maketerm_equivalent_test(
           "Sig with module members",
           {|type S = { module N : { let x : Int }; module m : (x=Int); let y : Int } in 1|},
         ),
@@ -2837,6 +2841,8 @@ let signature_keeps_member_types = (t: AST.typ): bool => {
   let members = t =>
     AST.(
       Sig([
+        SigItemHole,
+        SigItemLet(EmptyHolePat),
         SigItemLet(AscPat(VarPat("x"), t)),
         SigItemType(VarTPat("T"), t),
         SigItemModule(AscMPat(VarMPat("M"), t)),
@@ -3719,6 +3725,7 @@ let found_parse = [
             let field =
               switch (term.term) {
               | Dot(_, field)
+              | TypAp(_, { term: Path(Select(_, _, field)), _ })
               | TypAp(_, { term: ProdProjection(_, field), _ }) => field
               | _ => fail(show_exp(e))
               };
@@ -3736,6 +3743,10 @@ let found_parse = [
           Dot(
             Var("x"),
             IndicationExp(DynamicErrorHole(Var("y"), "DivideByZero")),
+          ),
+          TypAp(
+            Var("x"),
+            ModuleProjection(TypVar("A"), IndicationTyp(TypVar("b"))),
           ),
           TypAp(
             Var("x"),

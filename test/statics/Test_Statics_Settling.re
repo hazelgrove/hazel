@@ -783,13 +783,13 @@ let tests = (
     ),
     one_mark_on_typ(
       "A projected tuple type that is expected is stepped into to find the part that does not fit",
-      "type P = (a=(Int, Int), b=Int) in let x : P.a = (? : (Int, String)) in x",
+      "type P = (a=(Int, Int), b=Int) in let x : P..a = (? : (Int, String)) in x",
       ~on="String",
       "Expecting type Int but got inconsistent type String",
     ),
     marks_by_sort(
       "A tuple is matched with a projected type whose field is an alias",
-      {|type I = (Int, Bool) in type P = (a=I, b=Int) in let x : P.a = (1, "no") in x|},
+      {|type I = (Int, Bool) in type P = (a=I, b=Int) in let x : P..a = (1, "no") in x|},
       ["Exp: Expecting type Bool but got inconsistent type String"],
     ),
     one_mark_on_typ(
@@ -1186,9 +1186,9 @@ let tests = (
     ),
     one_mark_on_typ(
       "A type projection that does not fit is marked whole",
-      "let x : Int = (? : (a=String, b=Int).a) in x",
-      ~on="(a=String, b=Int).a",
-      "Expecting type Int but got inconsistent type (a=String, b=Int).a",
+      "let x : Int = (? : (a=String, b=Int)..a) in x",
+      ~on="(a=String, b=Int)..a",
+      "Expecting type Int but got inconsistent type (a=String, b=Int)..a",
     ),
     marked_with(
       "A tuple pattern with an unexpected entry is marked for its size, the entry for its label",
@@ -1302,6 +1302,31 @@ let tests = (
       "An applied nullary constructor pattern is marked on its head and matches as a hole",
       "type T = A(Int) + B in case B | B(x) => 1 | A(y) => y end",
       ["Pat: Expecting type ? -> ? but got inconsistent type T"],
+    ),
+    marks_by_sort(
+      "A constructor in the scrutinee's module is known even with an extra argument",
+      "module M = { type T = + B } in case (? : M.T) | B(_) => 1 end",
+      ["Pat: Expecting type ? -> ? but got inconsistent type M.T"],
+    ),
+    marks_by_sort(
+      "An outer constructor with a payload cannot take a nullary pattern's place",
+      "type U = + B(Int) in module M = { type T = + B } in case (? : M.T) | (B)(_) => 1 end",
+      ["Pat: Expecting type ? -> ? but got inconsistent type M.T"],
+    ),
+    marks_by_sort(
+      "An outer constructor with a payload cannot take a nullary expression's place",
+      "type U = + B(Int) in module M = { type T = + B } in let x : M.T = B(1) in x",
+      ["Exp: Expecting type ? -> ? but got inconsistent type M.T"],
+    ),
+    marks_by_sort(
+      "A folded constructor of an anonymous sum is known even with an extra argument",
+      "case (? : (+ B)) | ^^fold(B)(_) => 1 end",
+      ["Pat: Expecting type ? -> ? but got inconsistent type (+ B)"],
+    ),
+    marks_by_sort(
+      "A nullary constructor in an expected result type is known even at an arrow",
+      "module M = { type T = + B } in let f : Int -> M.T = B in f",
+      ["Exp: Expecting type Int -> M.T but got inconsistent type M.T"],
     ),
     marks_by_sort(
       "An applied free constructor pattern is marked on its head and matches as a hole",
@@ -1554,7 +1579,7 @@ let tests = (
     ),
     marks_by_sort(
       "A fix binder where a projected tuple type is expected keeps ana for the rest",
-      {|type P = (a=(Int, Bool), b=Int) in let x : P.a = fix (x : (String, ?)) -> ("s", "no") in x|},
+      {|type P = (a=(Int, Bool), b=Int) in let x : P..a = fix (x : (String, ?)) -> ("s", "no") in x|},
       [
         "Exp: Expecting type Bool but got inconsistent type String",
         "Typ: Expecting type Int but got inconsistent type String",

@@ -107,6 +107,7 @@ let rec type_unknown = (ty: TermBase.Typ.t): option(TermBase.type_provenance) =>
   | TypTuple(_)
   | Deferral
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | TypeMember(_)

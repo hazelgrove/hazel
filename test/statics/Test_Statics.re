@@ -19,6 +19,7 @@ let tests =
     Test_Statics_TypeNames.tests,
     Test_Statics_Naming.tests,
     Test_Statics_ModuleNames.tests,
+    Test_ModuleNameLaws.tests,
     Test_Statics_TypeBinders.tests,
     Test_Ctx.tests,
     Test_StaticsBase.tests,

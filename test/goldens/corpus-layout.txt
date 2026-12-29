@@ -4957,12 +4957,192 @@ let slider_val = ^^livelit(^slider(85)) in
 # Internal Model: Int                                           #
 let current_mood = ^^livelit(^emotion(0)) in
 
+=== module-signatures.hz
+# MODULE SIGNATURES #
+
+# Continues the Modules slide: signature types and their errors. #
+
+# C. MODULE SIGNATURES #
+
+# Signatures use curly-brace syntax in type position: #
+# { let name : Type; type T = Type; module Name : Signature } #
+
+# 12. Module matching its signature #
+module M : {let x : Int} = {let x = 42} in
+
+# 13. Empty signature #
+module M : {} = {} in
+
+# 14. Type members in a signature are checked #
+module M : {
+  type T = Int;
+  let x : T
+} = {
+  type T = Int;
+  let x = 4
+} in
+
+# 15. Nested module declared in a signature #
+module Outer : {
+  module Inner : {let x : Int};
+  let y : Int
+} = {
+  module Inner = {let x = 1};
+  let y = 2
+} in
+let v = Outer.Inner.x + Outer.y in
+
+# 16. Lowercase nested module in a signature #
+let outer : {let inner : {let x : Int}} = {let inner = {let x = 1}} in
+
+# 17. Signature bound to a type alias #
+type MT = {let x : Int} in
+let m : MT = {let x = 4} in
+
+# D. SIGNATURE ERRORS #
+
+# 18. Error: member type doesn't match signature #
+module M : {let x : Int} = {let x = true} in
+
+# 19. Error: one matching, one non-matching member #
+module M : {
+  let x : Int;
+  let y : Bool
+} = {
+  let x = 1;
+  let y = 2
+} in
+
+# 20. Error: module is missing a required member #
+module M : {
+  let x : Int;
+  let y : Bool;
+  let z : String
+} = {
+  let x = 1;
+  let y = true
+} in
+
+# 20a. Error: a nested module missing a member #
+module Outer : {
+  module Inner : {
+    let x : Int;
+    let y : Int
+  }
+} = {module Inner = {let x = 1}} in
+
+# 20b. Error: a destructured member with the wrong type #
+module P : {
+  let a : Int;
+  let b : Int
+} = {let (a, b) = (1, "s")} in
+
+# 20c. A hole binder may still bind the missing member: nothing is reported #
+module M : {
+  let x : Int;
+  let y : Int
+} = {
+  let x = 1;
+  let ? = 2
+} in
+
+# 21. Error: empty module missing all members #
+module M : {
+  let x : Int;
+  let y : Bool
+} =
+  {} in
+
+# 22. Error: type member differs from the signature's #
+module M : {
+  type T = Int;
+  let x : T
+} = {
+  type T = Bool;
+  let x = true
+} in
+
+# 23. Error: a member declared twice in a signature #
+let d : {
+  let x : Int;
+  let x : Bool
+} = {let x = 1} in
+
+# 24. Error: a signature declares a member by name #
+let e : {let (a, b) : (Int, Int)} = {} in
+
+# 25. Error: a hole-typed member is still required #
+let m : {let x : ?} = {let y = 1} in
+
+# 26. A type variable passed into a signature that declares a type member #
+# of the same name keeps its meaning: the member does not capture it. #
+let f
+  : poly a -> {
+    type X = Int;
+    let v : a -> Int
+  } =
+  typfun a -> {
+    type X = Int;
+    let v = fun x -> 1
+  } in
+let g = typfun X -> f@<X> in
+
+# E. MEMBERS A SIGNATURE DOES NOT LIST #
+
+# 27. A module that is written out may have more members than its #
+# signature lists, such as helpers. They are left out. #
+module Stack : {
+  let empty : [Int];
+  let push : (Int, [Int]) -> [Int];
+  let top : [Int] -> Int
+} = {
+  let default = 0;
+  let empty = [];
+  let push = fun (x, s) -> x :: s;
+  let top =
+    fun s ->
+      case s
+      | h :: _ => h
+      | [] => default
+      end
+} in
+let t = Stack.top(Stack.push(1, Stack.empty)) in
+
+# 28. Error: a member that is left out is not in the module #
+let hidden = Stack.default in
+
+# 29. So may one that is written out as an argument #
+let greet = fun (m : {let name : String}) -> "hello " ++ m.name in
+let g1 =
+  greet(
+    {
+      let first = "Ada";
+      let name = first ++ "!"
+    }
+  ) in
+
+# 30. Error: a variable must have exactly the members, so that none is #
+# dropped unseen #
+module Bob = {
+  let name = "Bob";
+  let email = "bob@example.com"
+} in
+let g2 = greet(Bob) in
+
+# 31. Writing the signature at the module leaves out the others #
+let g3 = greet((Bob : {let name : String})) in
+module Named : {let name : String} = Bob in
+let g4 = greet(Named) in
+
+# 32. Bob keeps all of its own #
+let e = Bob.email in
+
 === modules.hz
 # MODULES #
 
 # Modules use curly-brace syntax with semicolon-separated items. #
 # The `module` keyword supports capitalized module names. #
-# Modules are syntactic sugar for labeled tuples. #
+# Modules are first-class values; their types are signatures. #
 
 # A. MODULE CONSTRUCTION AND ACCESS #
 
@@ -5040,129 +5220,40 @@ module M = {type T = Int} in
 let n = M in
 let x : n.T = 5 in
 
+# 10a. The expected type tells Hazel where to find Red. #
+# Color exports the type T. Color.Red would ask for a value member. #
+module Color = {type T = + Red + Blue} in
+let warm : Color.T = Red in
+
+# 10b. A local name for the sum lets us use Blue without an annotation. #
+type Shade = Color.T in
+let cool = Blue in
+
+# 10c. In a pattern Red still matches the constructor. #
+# In Red.code the newer module binding supplies the value. #
+module Red = {let code = 1} in
+let code =
+  case warm
+  | Red => Red.code
+  | Blue => 0
+  end in
+
 # 11. Error: nonexistent type member #
 module M = {type Real = Int} in
 let bad : M.Fake = 1 in
 
-# C. MODULE SIGNATURES #
+# 11a. Error: a type member is not a value #
+let bad2 = M.Real in
 
-# Signatures use curly-brace syntax in type position: #
-# { let name : Type; type T = Type; module Name : Signature } #
+# 11b. Error: this module has no type members #
+let bad3 : Empty.T = 1 in
 
-# 12. Module matching its signature #
-module M : {let x : Int} = {let x = 42} in
+# 11c. Error: only modules and tuples have members #
+let n = 1 in
+let bad4 = n.x in
 
-# 13. Empty signature #
-module M : {} = {} in
-
-# A module declared in a signature #
-module Outer : {
-  module Inner : {let x : Int};
-  let y : Int
-} = {
-  module Inner = {let x = 1};
-  let y = 2
-} in
-let v = Outer.Inner.x + Outer.y in
-
-# 14. Error: member type doesn't match signature #
-module M : {let x : Int} = {let x = true} in
-
-# 15. Error: one matching, one non-matching member #
-module M : {
-  let x : Int;
-  let y : Bool
-} = {
-  let x = 1;
-  let y = 2
-} in
-
-# 16. Error: module is missing a required member #
-module M : {
-  let x : Int;
-  let y : Bool;
-  let z : String
-} = {
-  let x = 1;
-  let y = true
-} in
-
-# 17. Error: empty module missing all members #
-module M : {
-  let x : Int;
-  let y : Bool
-} =
-  {} in
-
-# Module sig as alias #
-type MT = {let x : Int} in
-let _ : MT = {let x = 4} in
-
-# D. SUGAR & LIMITATIONS #
-
-# Modules are syntactic sugar for labeled tuples. #
-# Module signatures are sugar for labeled tuple types. #
-
-# 18. Module values are labeled tuples #
-test () == {} end;
-test (x = 1) == {let x = 1} end;
-test
-  (
-    x = 1,
-    y = true
-  ) == {
-    let x = 1;
-    let y = true
-  } end;
-
-# 19. Signatures and tuple types are interchangeable #
-module Mm : {let x : Int} = {let x = 1} in
-let mt : {let x : Int} = (x = 1) in
-let tm : (x = Int) = {let x = 1} in
-let tt : (x = Int) = (x = 1) in
-
-# 20. Type errors work regardless of which sugar is used #
-module Mm : {let x : Int} = {let x = true} in
-let mt : {let x : Int} = (x = true) in
-let tm : (x = Int) = {let x = true} in
-let tt : (x = Int) = (x = true) in
-
-# No width subtyping yet: signatures must be precise. #
-
-# 21. Error: extra member not allowed by signature #
-module M : {
-  let x
-  : Int
-} = {
-  let x = 1;
-  let y = 2
-} in
-
-# 22. Error: extra member not allowed by empty signature #
-module M : {} = {let x = 1} in
-
-# 23. Items of a signature can name the types declared above them. #
-# Error: y is no Int #
-module M : {
-  type T = Int;
-  let x : T;
-  let y : T
-} = {
-  let x = 4;
-  let y = true
-} in
-
-# Limitation: the module is not checked to define the signature's types #
-module M : {
-  type T = Int;
-  let x : T
-} = {let x = 4} in
-
-# 24. Error: a member of another name than the signature's #
-let m : {let x : ?} = {let y = 1} in
-
-# 25. Error: a tuple written with another label than the expected one #
-let m : (x = ?) = (y = 1) in
+# 11d. Error: a value that is not a module cannot start a type path #
+let bad5 : n.T = 1 in
 
 === polymorphism.hz
 # POLYMORPHISM #

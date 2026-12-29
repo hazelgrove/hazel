@@ -300,10 +300,11 @@ let suggest_form =
     let typ_delims =
       switch (expects) {
       | ConstructorExpected(_)
-      | VariantExpected(_) => []
+      | VariantExpected(_)
+      | ProjectionExpected => []
       | TypeExpected
       | ProductExpected
-      | ProjectionExpected =>
+      | EntryExpected =>
         List.filter(delims, ~f=d =>
           !String.equal(d, "abs" ++ leading_expander)
         )

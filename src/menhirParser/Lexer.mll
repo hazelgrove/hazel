@@ -235,6 +235,7 @@ rule raw_token =
     | "=>" { EQUAL_ARROW }
     | "=" { SINGLE_EQUAL }
     | "..." { TUPLE_EXTENSION }
+    | ".." { DOUBLE_DOT }
     | "." { DOT }
     (* Poly ops*)
     | "==" { DOUBLE_EQUAL }
@@ -296,7 +297,7 @@ rule raw_token =
     | "::" { CONS }
     | "@<" {TYP_AP_SYMBOL}
     | "@" {AT_SYMBOL}
-    | "?" {QUESTION}
+    | "?" | "??" | "?a" {QUESTION}
     | "\xc2\xbf" {QUESTION} (* ¿ implicit-hole marker (TextRoundtrip) *)
     | "\xe2\xa7\x96" {CONCAVE_HOLE} (* ⧖ concave-grout marker: an OPERATOR hole *)
     | "_" {WILD}

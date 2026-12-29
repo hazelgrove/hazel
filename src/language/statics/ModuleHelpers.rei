@@ -3,9 +3,9 @@
 /* The variable that [e] is, if it can be the root of a path. */
 let path_root: (Ctx.t, Exp.t) => option(Ctx.var_entry);
 
-/* The type path that [e] is, if it is one: what [root] says of the expression it
-   starts at, or a member of that, `M.P`. */
-let path_of: (~root: Exp.t => option(Typ.t), Exp.t) => option(Typ.t);
+/* Extend [root] along dots checked as module selections. */
+let path_of:
+  (~root: Exp.t => option(Typ.t), StaticsBase.Map.t, Exp.t) => option(Typ.t);
 
 /* What the root of a type path, [x] in `x.T`, uses: the module it names, if it
    names one and not a type. */
@@ -78,3 +78,21 @@ let sealed:
     list(Sig.t)
   ) =>
   list(Sig.t);
+
+/* A disputed member as locally defined and as seen by later items.
+   Map both out of a scope or through a container, and combine the
+   disagreements from branches at the type of their common result. */
+let disputed_type: (Ctx.t, ~declared: Typ.t, Typ.t) => Typ.t;
+let supplied:
+  (~at_binding: bool=?, Ctx.t, ~ana: Typ.t, Typ.t) => option((Typ.t, Typ.t));
+let tuple_disputes:
+  (
+    list(TupleEntry.t(Typ.t)),
+    list('v),
+    ~of_entry: 'v => option((Typ.t, Typ.t))
+  ) =>
+  option((Typ.t, Typ.t));
+let map_dispute:
+  (option((Typ.t, Typ.t)), ~f: Typ.t => Typ.t) => option((Typ.t, Typ.t));
+let join_disputes:
+  (Ctx.t, list(option((Typ.t, Typ.t))), Typ.t) => option((Typ.t, Typ.t));

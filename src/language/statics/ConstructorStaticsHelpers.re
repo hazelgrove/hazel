@@ -67,6 +67,7 @@ let rec schema_arrows = (ty: Typ.t): int =>
   | Rec(_)
   | TypeMember(_)
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => 0
@@ -105,6 +106,7 @@ let rec result_of_arrow_to_owner =
   | Poly(_)
   | TypeMember(_)
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => ty
@@ -131,6 +133,7 @@ let is_poly = (ty: Typ.t): bool =>
   | Rec(_)
   | TypeMember(_)
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => false
@@ -170,6 +173,127 @@ let instantiation_args_for = (~allow_poly, ctx: Ctx.t, typ: Typ.t, ana: Typ.t) =
   };
 };
 
+/* The constructors, each with its argument type, and the groups of
+   parameters that quantify them. Every binder on the way is abstract in ctx,
+   so a definition that leads back to itself ends at a variable. */
+let constructors =
+    (~own=?, ctx: Ctx.t, typ: Typ.t)
+    : option((list(list(TPat.t)), Typ.sum_map)) => {
+  let rec go = (ctx: Ctx.t, ty: Typ.t) => {
+    let ty = Typ.weak_head_normalize(~apply=false, ctx, ty);
+    switch (Typ.term_of(ty)) {
+    | Sum(ctrs) => Some(([], ctrs))
+    /* A disputed member keeps its variants under its parameters. */
+    | Unknown(Hole(MultiHole([Typ({ term: Sum(ctrs), _ })])))
+        when Option.is_none(own) =>
+      Some(([], ctrs))
+    | TypAbs(params, body) =>
+      let (ctx, params, body) = Typ.under_binder(ctx, params, body);
+      go(ctx, body)
+      |> Option.map(~f=((groups, ctrs)) =>
+           ([TPat.binders_of(params), ...groups], ctrs)
+         );
+    | Rec(binder, body) =>
+      let (ctx, binder, body) = Typ.under_binder(ctx, binder, body);
+      go(ctx, body)
+      |> Option.map(~f=((groups, ctrs)) => {
+           /* A family's own constructors refer to it by its name, which is
+              in scope wherever they are. */
+           let by_name =
+             !List.is_empty(groups)
+             && Option.exists(own, ~f=Id.equal(TPat.rep_id(binder)));
+           (
+             groups,
+             by_name
+               ? ctrs
+               : ConstructorMap.map_preserving(Typ.subst(ty, binder), ctrs),
+           );
+         });
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | Deferral
+    | Var(_)
+    | Parens(_)
+    | Projector(_)
+    | Path(_)
+    | ProdProjection(_)
+    | List(_)
+    | Arrow(_)
+    | ProdExtension(_)
+    | Prod(_)
+    | Poly(_)
+    | ProofOf(_)
+    | Sig(_)
+    | TypeMember(_)
+    | TypTuple(_)
+    /* Not reached for Parens and Projector: normalizing has gone through
+       them. */
+    | TypParamAp(_) => None
+    };
+  };
+  go(ctx, typ);
+};
+
+/* A type application does not introduce constructors in the context.
+   It can still say which family declared one. Prefer its written name,
+   M.T in M.T(Int). An alias may apply that family indirectly. */
+let constructor_schema = (ctx, ~id, name, result) => {
+  let at = head =>
+    switch (constructors(ctx, head)) {
+    | Some(([_, ..._] as groups, ctrs)) =>
+      List.find_map(
+        ctrs,
+        ~f=
+          fun
+          | ConstructorMap.Variant(c, ann, payload)
+              when
+                Constructor.equal(c, name)
+                && Option.for_all(id, ~f=id =>
+                     Option.exists(List.hd(ann.ids), ~f=Id.equal(id))
+                   ) =>
+            Some(Ctx.constructor_schema(head, groups, payload))
+          | ConstructorMap.Variant(_)
+          | BadEntry(_) => None,
+      )
+    | Some(([], _))
+    | None => None
+    };
+  switch (
+    at(Typ.callee(Typ.weak_head_normalize(~apply=false, ctx, result)))
+  ) {
+  | Some(_) as found => found
+  | None => Typ.find_family(ctx, result, ~f=at)
+  };
+};
+
+/* Explicit type arguments already instantiate a polymorphic constructor
+   in scope, even at a structural result such as (+ None + Some(Int)).
+   Where there is none, the result can supply its declaration. */
+let explicit_type = (ctx, name, ana) =>
+  switch (Ctx.lookup_ctr(ctx, name)) {
+  | Some({ typ, _ }) when is_poly(typ) => Some(typ)
+  | visible =>
+    switch (MatchedTyp.constructor(ctx, name, ana)) {
+    | (DeclaredInAna(id), Some(typ)) =>
+      let result =
+        switch (typ.term) {
+        | Arrow(_, result) => result
+        /* A nullary constructor already has the result type. */
+        | _ => typ
+        };
+      Some(
+        Option.value(
+          constructor_schema(ctx, ~id, name, result),
+          ~default=typ,
+        ),
+      );
+    | (DeclaredInAna(_), None)
+    | (NotInAna, _) => Option.map(visible, ~f=entry => entry.typ)
+    }
+  };
+
 type resolved = {
   annotation: Typ.t,
   type_args: list(Typ.t),
@@ -182,7 +306,14 @@ type resolved = {
    supply a type with no declaration in scope, even when another sum
    declares the same name. */
 let resolve =
-    (~allow_poly=true, ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty)
+    (
+      ~allow_poly=true,
+      ~explicit=false,
+      ctx: Ctx.t,
+      name: Constructor.t,
+      ana: Typ.t,
+      ty,
+    )
     : resolved => {
   let at = (typ, marks) => {
     annotation: typ,
@@ -196,6 +327,11 @@ let resolve =
   /* Elaboration already recorded which constructor this was. */
   | Some(Some(typ)) => at(Typ.resolve_vars(ctx, typ), [])
   | Some(None) => free()
+  | None when explicit =>
+    switch (explicit_type(ctx, name, ana)) {
+    | Some(typ) => at(typ, [])
+    | None => free()
+    }
   | None =>
     let (decl, expected) = MatchedTyp.constructor(ctx, name, ana);
     let entry =

@@ -316,21 +316,12 @@ module type EV_MODE = {
   let otherwise: (Environment.t(Exp.t), 'a) => requirements(unit, 'a);
 };
 
-let has_proof =
-  TypWalk.somewhere(ty =>
-    switch (ty.term) {
-    | ProofOf(_) => true
-    /* No other type holds an expression. */
-    | _ => false
-    }
-  );
-
 /* Whether an item that does not run has an expression in it: a hole item what
    was written there, and a type item a `proof_of`. */
 let holds_expression: Mod.t => bool = (item: Mod.t) =>
   switch (item.term) {
   | MultiHole(_) => true
-  | ModType(_, ty) => has_proof(ty)
+  | ModType(_, ty) => Typ.has_proof(ty)
   | Invalid(_)
   | EmptyHole
   | ModLet(_)
@@ -683,7 +674,7 @@ module Transition = (EV: EV_MODE) => {
        A parameter pattern belongs to the function's defining environment. */
     let close_type = (env, ty) =>
       switch (mode) {
-      | `Environment when has_proof(ty) =>
+      | `Environment when Typ.has_proof(ty) =>
         Typ.map_term(~f_exp=_ => Substitution.in_exp(env), ty)
       | `Substitution
       | `Environment => ty
@@ -1419,14 +1410,17 @@ module Transition = (EV: EV_MODE) => {
           })
         | None => Indet
         }
-      | (Label(name), _)
-          when Option.is_some(Ascriptions.through_unknown(d1')) =>
-        switch (
-          Option.bind(
-            Ascriptions.through_unknown(d1'),
-            ~f=Mod.member_through_unknown(_, name),
-          )
-        ) {
+      | (
+          Label(name),
+          Asc(
+            {
+              term: Module(items) | Closure(_, { term: Module(items), _ }),
+              _,
+            } as e,
+            ty,
+          ),
+        ) =>
+        switch (Ascriptions.ascribed_member(e, items, ty, name)) {
         | Some(v) =>
           Step({
             expr: v,

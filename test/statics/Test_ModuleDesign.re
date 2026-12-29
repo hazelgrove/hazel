@@ -274,7 +274,7 @@ let variable_or_module = (binder, t) =>
   ++ ")) in same in f@<Bool>(true)";
 let variable_is_used = [
   "same: same has type b -> b; it needs a type argument, e.g. same@<Int>",
-  "u: Expected a module or tuple type, found type a",
+  "u: Expected a signature or tuple type, found type a",
 ];
 
 /* Types used through a path. */
@@ -351,7 +351,7 @@ let paths =
         "Bool: Type member U is defined as Bool but its signature declares A.T",
       ]),
     ),
-    ("the signature", a ++ "let x : Counter.T = A.start in\nx", Runs("0")),
+    ("the signature", a ++ "let x : Counter..T = A.start in\nx", Runs("0")),
     (
       "a module shadowed by another",
       a
@@ -384,7 +384,7 @@ let paths =
     (
       "a name that is not bound",
       a ++ "let x : B.T = 1 in\nx",
-      Errors(["B: Module or type B is not bound"]),
+      Errors(["B: Module B is not bound"]),
     ),
     (
       "a value that is no module",
@@ -404,17 +404,17 @@ let paths =
     ),
     (
       "a module's name for a type, by another name",
-      "module M = { type T = Int; let x = 1 } in type U = M in (1 : U.T)",
+      "module M = { type T = Int; let x = 1 } in type U = M in (1 : U..T)",
       Errors(["M: M is a module, not a type; its types are M.T"]),
     ),
     (
       "a module named as a type variable around it, and the variable",
-      variable_or_module("module a", "u.t"),
+      variable_or_module("module a", "u..t"),
       Errors(variable_is_used),
     ),
     (
       "a module of another name, and the variable",
-      variable_or_module("module m", "u.t"),
+      variable_or_module("module m", "u..t"),
       Errors(variable_is_used),
     ),
     (
@@ -424,14 +424,14 @@ let paths =
     ),
     (
       "a type function that is not applied",
-      "type M(a) = { type T = a } in (1 : M.T)",
+      "type M(a) = { type T = a } in (1 : M..T)",
       Errors([
         "M: Expected a type, but found a type function of kind Type -> Type; apply it to type arguments, e.g. T(Int)",
       ]),
     ),
     (
       "a type function of tuples that is not applied",
-      "type M(a) = (b=a) in (1 : M.b)",
+      "type M(a) = (b=a) in (1 : M..b)",
       Errors([
         "M: Expected a type, but found a type function of kind Type -> Type; apply it to type arguments, e.g. T(Int)",
       ]),
@@ -508,12 +508,16 @@ let names_for_showing =
     (
       "a recursive type that is hidden",
       "type Tree(a) = + L + N(a, Tree(a)) in\nlet t : Tree(Int) = L in\ntype Tree = Int in\n(t : Bool)",
-      Errors(["t: Expecting type Bool but got inconsistent type Tree~(Int)"]),
+      Errors([
+        "t: Expecting type Bool but got inconsistent type (rec Tree -> abs a -> (+ L + N(a, Tree(a))))(Int)",
+      ]),
     ),
     (
       "one without parameters, and a type of it",
       "type Expr = + Num(Int) + Neg(Expr) in\ntype Many = [Expr] in\nlet e : Many = [] in\ntype Many = Int in\ntype Expr = Int in\n(e : Bool)",
-      Errors(["e: Expecting type Bool but got inconsistent type [Expr~]"]),
+      Errors([
+        "e: Expecting type Bool but got inconsistent type [rec Expr -> (+ Num(Int) + Neg(Expr))]",
+      ]),
     ),
     (
       "a recursive type that is hidden and has another name",
@@ -988,6 +992,204 @@ let values_that_differ = [
   ),
 ];
 
+/* If the result is checked against the same signature, enclosing it in
+   a scope or joining it with another branch cannot add a second error
+   at a use of the disputed member. */
+let nested_disagreements = {
+  let named = term =>
+    term
+    ++ ": Expecting type { type T = Int } but got inconsistent type { type T = Bool }";
+  let bool = "Bool: Type member T is defined as Bool but its signature declares Int";
+  let string = {|"s": Expecting type Int but got inconsistent type String|};
+  let definition = (name, wrap) => [
+    line(
+      "a disputed type through " ++ name,
+      "module M:{module I:{type T=Int};let y:I.T}={module I=("
+      ++ wrap("{type T=Bool}", "{type T=Int}")
+      ++ ");let y=true} in M.y",
+      Errors([bool]),
+    ),
+    line(
+      "a disputed value through " ++ name,
+      "module M:{module I:{let x:Int};let y:String}={module I=("
+      ++ wrap({|{let x="s"}|}, "{let x=1}")
+      ++ ");let y=I.x} in M.y",
+      Errors([string]),
+    ),
+  ];
+  List.concat([
+    definition("a let", (m, _) => "let _=0 in " ++ m),
+    definition("a type", (m, _) => "type D=Int in " ++ m),
+    definition("a module", (m, _) => "module J={} in " ++ m),
+    definition("use", (m, _) => "use Int in " ++ m),
+    definition("a theorem", (m, _) => "theorem h=true in " ++ m),
+    definition("a sequence", (m, _) => "1; " ++ m),
+    definition("a fixpoint", (m, _) => "fix self -> " ++ m),
+    definition("both branches", (m, _) =>
+      "if true then " ++ m ++ " else " ++ m
+    ),
+    definition("the first branch", (m, n) =>
+      "if true then " ++ m ++ " else " ++ n
+    ),
+    definition("the second branch", (m, n) =>
+      "if true then " ++ n ++ " else " ++ m
+    ),
+    definition("a case", (m, n) =>
+      "case true | false => " ++ n ++ " | true => " ++ m ++ " end"
+    ),
+    [
+      line(
+        "a named definition keeps its type in the next item",
+        {|module M:{module I:{type T=Int};let y:I.T}={module I=(module J={type T=Bool} in J);let y=true} in M.y|},
+        Errors([named("J")]),
+      ),
+      line(
+        "a call supplies a conflicting definition",
+        {|module M:{module I:{type T=Int};let y:I.T}={module I=(let f = fun u -> {type T=Bool} in f(1));let y=true} in M.y|},
+        Errors([named("f(1)")]),
+      ),
+      line(
+        "a projection supplies a conflicting definition",
+        {|module M:{module I:{type T=Int};let y:I.T}={module I=({module J={type T=Bool}}).J;let y=true} in M.y|},
+        Errors([named("({ module J = { type T = Bool } }).J")]),
+      ),
+      line(
+        "one branch supplies a name",
+        {|module M:{module I:{type T=Int};let y:I.T}={module I=(module J={type T=Bool} in if true then J else {type T=Int});let y=true} in M.y|},
+        Errors([named("J")]),
+      ),
+      line(
+        "a name checked at the same written signature",
+        {|module J={type T=Bool} in module M:{module I:{type T=Int};let y:I.T}={module I=(J:{type T=Int});let y=true} in M.y|},
+        Errors([named("J")]),
+      ),
+      line(
+        "neither definition fits after a name",
+        {|module M:{module I:{type T=Int};let y:I.T}={module I=(module J={type T=Bool} in J);let y="s"} in M.y|},
+        Errors([string, named("J")]),
+      ),
+      line(
+        "only the declared type escapes after a name",
+        {|module J={type T=Bool} in module M:{module I:{type T=Int}; let y:I.T}={module I=J;let y=true} in (M.y:Bool)|},
+        Errors([
+          named("J"),
+          "M.y: Expecting type Bool but got inconsistent type M.I.T",
+        ]),
+      ),
+      line(
+        "a second member of the named module still has its type",
+        {|module M:{module I:{type T=Int; let b:Bool}; let y:Int}={module I=(let j={type T=Bool;let b=true} in j);let y=I.b} in M.y|},
+        Errors([
+          "I.b: Expecting type Int but got inconsistent type Bool",
+          "j: Expecting type { type T = Int; let b:Bool } but got inconsistent type { type T = Bool; let b:Bool }",
+        ]),
+      ),
+      line(
+        "both sides resolve their own siblings",
+        {|module J={type T=Bool;type U=T} in module M:{module I:{type T=Int;type U=T};let y:I.U}={module I=J;let y=true} in M.y|},
+        Errors([
+          "J: Expecting type { type T = Int; type U = T } but got inconsistent type { type T = Bool; type U = T }",
+        ]),
+      ),
+      line(
+        "a labeled pair supplies a module by name",
+        {|module J={type T=Bool} in module M:{let i:{type T=Int};let y:i.T}={let (a=i,b=_)=(let p=(b=1,a=J) in p);let y=true} in M.y|},
+        Errors([
+          "p: Expecting type (a={ type T = Int }, b=?) but got inconsistent type (b=Int, a={ type T = Bool })",
+        ]),
+      ),
+      line(
+        "an element of a named list",
+        {|module J={type T=Bool} in module M:{let i:{type T=Int};let y:i.T}={let [i]=(let p=[J] in p);let y=true} in M.y|},
+        Errors([
+          "let [i] = (let p = [J] in p): Match is not exhaustive",
+          "p: Expecting type [{ type T = Int }] but got inconsistent type [{ type T = Bool }]",
+        ]),
+      ),
+      line(
+        "a module in a payload disagrees on just one member",
+        {|type B=+Box({type T=Bool;let z:Int}) in module M:{let i:{type T=Int;let z:Int};let y:i.T}={let Box(i)=Box({type T=Bool;let z=1});let y=true;let a:Bool=i.z} in M.y|},
+        Errors([
+          "i.z: Expecting type Bool but got inconsistent type Int",
+          "i: Expecting type { type T = Int; let z:Int } but got inconsistent type { type T = Bool; let z:Int }",
+        ]),
+      ),
+      line(
+        "a dispute on a wider signature leaves its other members in scope",
+        {|module J={type T=Bool;let z=1} in module M:{module I:{type T=Int};let y:I.T}={module I=(J:{type T=Bool;let z:Int}); let z:Bool=I.z; let y=true} in M.y|},
+        Errors([
+          "I.z: Expecting type Bool but got inconsistent type Int",
+          "{ type T = Bool; let z:Int }: Expecting type { type T = Int } but got inconsistent type { type T = Bool; let z:Int }",
+        ]),
+      ),
+      line(
+        "a local definition leaves scope and is known only inside",
+        {|module M:{module I:{type T=Int};let y:I.T}={module I=(type B=Bool in {type T=B});let y=true} in (M.y:Bool)|},
+        Errors([
+          "B: Type member T is defined as B but its signature declares Int",
+          "M.y: Expecting type Bool but got inconsistent type M.I.T",
+        ]),
+      ),
+      line(
+        "neither reading fits after a local module leaves scope",
+        {|module M:{module I:{type T=Int};let y:I.T}={module I=(module J={type B=Bool} in {type T=J.B});let y="s"} in M.y|},
+        Errors([
+          string,
+          "J.B: Type member T is defined as J.B but its signature declares Int",
+        ]),
+      ),
+      line(
+        "a different dispute in each branch",
+        {|module M:{module I:{type T=Int; type U=String}; let a:I.T; let b:I.U}={module I=(if true then {type T=Bool;type U=String} else {type T=Int;type U=Bool});let a=true;let b=true} in M|},
+        Errors([
+          bool,
+          "Bool: Type member U is defined as Bool but its signature declares String",
+        ]),
+      ),
+      line(
+        "a third member agrees in both branches",
+        {|module M:{module I:{let x:Int; let y:Bool;let z:Int};let a:String}={module I=(if true then {let x="s";let y=true;let z=1} else {let x=1;let y="s";let z=1});let a=I.x++I.y++I.z} in M|},
+        Errors([
+          {|"s": Expecting type Bool but got inconsistent type String|},
+          string,
+          "I.z: Expecting type String but got inconsistent type Int",
+        ]),
+      ),
+      line(
+        "a dispute in a list",
+        {|module M:{let i:{type T=Int};let y:i.T}={let [i]=[{type T=Bool}];let y=true} in M|},
+        Errors([
+          bool,
+          "let [i] = [{ type T = Bool }]: Match is not exhaustive",
+        ]),
+      ),
+      line(
+        "the same dispute in both components of a pair of branches",
+        {|module M:{let i:{type T=Int};let y:i.T}={let (i,_)=(if true then ({type T=Bool},1) else ({type T=Bool},2));let y=true} in M|},
+        Errors([bool]),
+      ),
+      line(
+        "two branches returning nested modules, each disagreeing elsewhere",
+        {|module M:{module I:{module J:{type T=Int; type U=String}}; let a:I.J.T; let b:I.J.U}={module I=(if true then {module J={type T=Bool;type U=String}} else {module J={type T=Int;type U=Bool}});let a=true;let b=true} in M|},
+        Errors([
+          bool,
+          "Bool: Type member U is defined as Bool but its signature declares String",
+        ]),
+      ),
+      line(
+        "a branch returning a pair",
+        {|module M:{let i:{type T=Int};let y:i.T}={let (i,_)=(if true then ({type T=Bool},1) else ({type T=Int},2));let y=true} in M|},
+        Errors([bool]),
+      ),
+      line(
+        "branches returning a nested module",
+        {|module M:{module J:{module I:{type T=Int}};let y:J.I.T}={module J=(if true then {module I={type T=Bool}} else {module I={type T=Int}});let y=true} in M|},
+        Errors([bool]),
+      ),
+    ],
+  ]);
+};
+
 /* A type that the module defines otherwise than its signature is marked once, at
    its definition. The members after it may be of either type, and only one that
    is of neither is marked too. */
@@ -1016,6 +1218,22 @@ let type_members_that_differ = {
   let wrong_a = differs(~name="A", "Int");
   let wrong_b = differs(~at="Int", ~name="B", "Bool");
   [
+    (
+      "an error only at the value of neither type in a pattern",
+      m(~signature="let a:T; let b:T", {|let (a,b)=(true,"s")|}),
+      Errors([
+        {|"s": Expecting type Int but got inconsistent type String|},
+        differs("Int"),
+      ]),
+    ),
+    (
+      "members in nested patterns with permuted labels",
+      m(
+        ~signature="let a:T; let b:T",
+        "let (x=(a,_), y=b)=(y=true, x=(1,0))",
+      ),
+      Errors([differs("Int")]),
+    ),
     (
       "two names, each fitting a different reading",
       pair("let (a,b) = (true,true)"),
@@ -1082,6 +1300,73 @@ let type_members_that_differ = {
       Errors([
         "Bool: Type member T is defined as abs a -> Bool but its signature declares abs a -> Int",
       ]),
+    ),
+    (
+      "a constructor pattern declared in the signature",
+      {|module M : { type T = + B; let f : T -> Int } = { type T = Int; let f = fun B -> 1 } in M.f|},
+      Errors([differs(~at="Int", "+ B")]),
+    ),
+    (
+      "a constructor in a case on a parameter",
+      {|module M : { type T = + B; let f : T -> Int } = { type T = Int; let f = fun x -> case x | B => 1 end } in M.f|},
+      Errors([differs(~at="Int", "+ B")]),
+    ),
+    (
+      "a constructor supplied by the signature",
+      {|module M : { type T = + B; let x : T } = { type T = Int; let x = B } in M.x|},
+      Errors([differs(~at="Int", "+ B")]),
+    ),
+    (
+      "an unrelated constructor remains unbound",
+      {|module M : { type T = + B; let f : T -> Int } = { type T = Int; let f = fun D -> 1 } in M.f|},
+      Errors(["D: Constructor is not defined", differs(~at="Int", "+ B")]),
+    ),
+    (
+      "a constructor carrying a value in a parameter pattern",
+      {|module M : { type T = + B(Int); let f : T -> Int } = { type T = Int; let f = fun B(x) -> x } in M.f|},
+      Errors([differs(~at="Int", "+ B(Int)")]),
+    ),
+    (
+      "a different item with no expected sum",
+      {|module M : { type T = + B; let x:T } = { type T = Int; let x=B; let y=B } in M.x|},
+      Errors(["B: Constructor is not defined", differs(~at="Int", "+ B")]),
+    ),
+    (
+      "a constructor of a type with parameters",
+      {|module M:{type T(a)= + B(a);let x:T(Int)}={type T(a)=a;let x=B(1)} in M.x|},
+      Errors([
+        "a: Type member T is defined as abs a -> a but its signature declares abs a -> (+ B(a))",
+      ]),
+    ),
+    (
+      "the declared payload checked at the supplied type argument",
+      {|module M:{type T(a)= + B(a);let x:T(Int)}={type T(a)=a;let x=B(true)} in M.x|},
+      Errors([
+        "a: Type member T is defined as abs a -> a but its signature declares abs a -> (+ B(a))",
+        "true: Expecting type Int but got inconsistent type Bool",
+      ]),
+    ),
+    (
+      "the local constructor in both declarations",
+      {|module M:{type T= + B(Bool);let x:T}={type T= + B(Int);let x=B(1)} in M.x|},
+      Errors([differs(~at="+ B(Int)", "+ B(Bool)")]),
+    ),
+    (
+      "a constructor supplied by a named submodule",
+      {|module J={type T=Int} in module M:{module I:{type T= + B}; let x:I.T}={module I=J;let x=B} in M.x|},
+      Errors([
+        "J: Expecting type { type T = + B } but got inconsistent type { type T = Int }",
+      ]),
+    ),
+    (
+      "a constructor of a submodule returned by two branches",
+      {|module M:{module I:{type T= + B}; let x:I.T}={module I=if true then {type T=Int} else {type T=Int};let x=B} in M.x|},
+      Errors([differs(~at="Int", "+ B")]),
+    ),
+    (
+      "the declared constructor at the member's own annotation",
+      {|module M:{type T= + B; let x:T}={type T=Int;let x=B; let y:T=B} in M.x|},
+      Errors([differs(~at="Int", "+ B")]),
     ),
     (
       "a value of the module's type",
@@ -3028,12 +3313,17 @@ let rec without_faults = (members: list(member)): list(member) =>
   );
 
 /* A right module, and a value of it at a type of it: as often as not its own. */
+type alias_route =
+  | Direct
+  | Projected
+  | Together;
 type second_names = {
   members: list(member),
   ty: string,
   x: string,
   bind: (string, string, string => string) => string,
   place: int,
+  route: alias_route,
   binders: (string, string),
 };
 let gen_second_names: QCheck.Gen.t(second_names) = {
@@ -3044,6 +3334,7 @@ let gen_second_names: QCheck.Gen.t(second_names) = {
   and+ x = int_range(0, 9)
   and+ (_, bind) = oneof_list(binders)
   and+ place = int_range(0, 4)
+  and+ route = oneof_list([Direct, Projected, Together])
   and+ first = oneof_list(["module B", "let b"])
   and+ second = oneof_list(["module C", "let c"]);
   let members = [
@@ -3075,7 +3366,41 @@ let gen_second_names: QCheck.Gen.t(second_names) = {
     x: own ? "s" : nth(values, x),
     bind,
     place,
+    route,
     binders: (first, second),
+  };
+};
+
+let with_alias = (binder, name, body) => {
+  let alias = List.last_exn(String.split(binder, ~on=' '));
+  binder ++ " = " ++ name ++ " in " ++ body(alias);
+};
+
+/* Two names may leave the original name's scope together. The module
+   that carries them has no signature of its own. */
+let with_names = (drawn: second_names, signature, body, use) => {
+  let (first, _) = drawn.binders;
+  switch (drawn.route) {
+  | Together =>
+    "module P = (module Local : "
+    ++ signature
+    ++ " = "
+    ++ body
+    ++ " in { module I = Local; module J = Local }) in "
+    ++ with_alias(first, "P.J", use("P.I", _))
+  | Direct
+  | Projected =>
+    drawn.bind(signature, body, name =>
+      switch (drawn.route) {
+      | Projected =>
+        "module P = { module Inner = "
+        ++ name
+        ++ " } in "
+        ++ with_alias(first, "P.Inner", use(name, _))
+      | Direct
+      | Together => with_alias(first, name, use(name, _))
+      }
+    )
   };
 };
 
@@ -3083,53 +3408,41 @@ let gen_second_names: QCheck.Gen.t(second_names) = {
    value by the [value]th name at the type by the [at]th. */
 let by_names =
     (
-      { members, ty, x, bind, place, binders: (first, second) },
+      { members, ty, x, place, binders: (_, second), _ } as drawn,
       ~at: int,
       ~value: int,
     )
     : string => {
   let signature = signature_text(members);
-  let bound = binder => List.last_exn(String.split(binder, ~on=' '));
-  bind(
-    signature,
-    module_text([], members),
-    name => {
-      let names = [name, bound(first), bound(second)];
-      Printf.sprintf(
-        "%s = %s in %s = %s in %s",
-        first,
-        name,
-        second,
-        bound(first),
+  with_names(drawn, signature, module_text([], members), (name, b) =>
+    with_alias(
+      second,
+      b,
+      c => {
+        let names = [name, b, c];
         List.nth_exn(
           used_at(~signature, ~ty, ~x),
           place,
           ~at=List.nth_exn(names, at),
           ~value=List.nth_exn(names, value),
-        ),
-      );
-    },
+        );
+      },
+    )
   );
 };
 
 /* What is said of the member [x], taken by the second name or by the first, where
    the second name is hidden. */
 let type_shown =
-    ({ members, x, bind, binders: (second, _), _ }, ~by_second): outcome =>
-  bind(
-    signature_text(members),
-    module_text([], members),
-    name => {
-      let bound = List.last_exn(String.split(second, ~on=' '));
-      Printf.sprintf(
-        "%s = %s in let r = %s.%s in %s = { let z = 1 } in (r : { let q : Int })",
-        second,
-        name,
-        by_second ? bound : name,
-        x,
-        second,
-      );
-    },
+    ({ members, x, binders: (second, _), _ } as drawn, ~by_second): outcome =>
+  with_names(
+    drawn, signature_text(members), module_text([], members), (name, bound) =>
+    Printf.sprintf(
+      "let r = %s.%s in %s = { let z = 1 } in (r : { let q : Int })",
+      by_second ? bound : name,
+      x,
+      second,
+    )
   )
   |> read
   |> outcome_of(~around_a_hole=false);
@@ -3638,8 +3951,8 @@ let nested_definitions =
   );
 
 let paired_entries = {
-  let decl = "type T = (a = + X + Y(T.b), b = + Z(T.a))";
-  let def = "let v : T.a = Y(Z(X))";
+  let decl = "type T = (a = + X + Y(T..b), b = + Z(T..a))";
+  let def = "let v : T..a = Y(Z(X))";
   List.concat_map(
     [
       (decl ++ " in " ++ def ++ " in ", "v"),
@@ -3715,6 +4028,7 @@ let tests = (
   @ names_left_out
   @ second_names_left_out
   @ values_that_differ
+  @ nested_disagreements
   @ type_members_that_differ
   @ wide_literals
   @ wide_modules

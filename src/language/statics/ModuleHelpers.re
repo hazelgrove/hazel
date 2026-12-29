@@ -2,43 +2,28 @@
    signature expects of its items, what the body exports, and how the two
    compare. Signature types are closed (TypeDecl.close). */
 
-/* The variable that [e] is, as the root of a path. A capitalized one is parsed as
-   a constructor. */
-let path_root = (ctx: Ctx.t, e: Exp.t): option(Ctx.var_entry) =>
-  switch (Exp.term_of(e)) {
-  | Var(x)
-  | Constructor(x, _) =>
-    switch (Ctx.lookup_value(ctx, x)) {
-    | Some(Variable(entry)) => Some(entry)
-    | Some(Constructor(_))
-    | None => None
-    }
-  /* No other form is a variable. */
-  | _ => None
-  };
+let path_root = Typ.value_binding;
 
-let rec path_of = (~root: Exp.t => option(Typ.t), e: Exp.t): option(Typ.t) =>
-  switch (Exp.term_of(e)) {
-  | Parens(e)
-  | Projector(_, e) => path_of(~root, e)
-  | Dot(left, field) =>
-    /* An unfinished projection is neither a path nor a new root.
-       Asking ModuleNames about this same dot would come straight back here. */
-    Option.bind(Label.name(field), ~f=label =>
-      path_of(~root, left) |> Option.map(~f=Typ.project(_, [label]))
-    )
-  /* Any other form is what a path starts at, if there is one. */
-  | _ => root(e)
-  };
+/* Only a checked module selection extends a path. A dot through a tuple
+   can yield another module, but its fields do not name submodules. */
+let path_of = (~root, m, e) =>
+  Typ.value_path(
+    ~root,
+    ~select=
+      (dot, _) =>
+        switch (StaticsBase.Map.lookup_exp(Exp.rep_id(dot), m)) {
+        | Some({ cls: Exp(ModuleProjection), _ }) => true
+        | _ => false
+        },
+    e,
+  );
 
 let root_co_ctx = (ctx: Ctx.t, ~id: Id.t, x: TyVar.t): CoCtx.t =>
-  switch (Ctx.newest_tvar_or_var(ctx, x)) {
-  /* A member that has run is no variable. */
-  | Some(`Var({ name, _ }))
-      when Option.is_none(Ctx.lookup_var(ctx, TyVar.written(name))) => CoCtx.empty
-  | Some(`Var(_)) =>
+  switch (Ctx.lookup_var_named(ctx, x)) {
+  | Some({ name, _ })
+      when Option.is_some(Ctx.lookup_var(ctx, TyVar.written(name))) =>
     CoCtx.singleton(TyVar.written(x), id, Unknown(Internal) |> Typ.temp)
-  | Some(`TVar(_))
+  | Some(_)
   | None => CoCtx.empty
   };
 
@@ -97,21 +82,7 @@ let exported_type =
     )
     : Typ.t => {
   let keep = Ctx.TyVarMap.mem(siblings);
-  let leave = Typ.leave_scope(~keep, ~inner, ~outer);
-  Typ.spell_out(leave(ty), ~def=x =>
-    keep(x) || Option.is_some(Ctx.lookup_tvar(outer, x))
-      ? None
-      /* Not Ctx.lookup_alias, for which a module that roots a path is
-         an unbound type. */
-      : (
-        switch (Ctx.lookup_tvar(inner, x)) {
-        | Some(Singleton(def)) => Some(leave(def))
-        | Some(Abstract | Called(_))
-        | None => None
-        }
-      )
-  )
-  |> Typ.to_member_refs(~siblings);
+  Typ.leave_scope(~keep, ~inner, ~outer, ty) |> Typ.to_member_refs(~siblings);
 };
 
 /* An expectation on a binder pattern and the names it holds to it. */
@@ -192,7 +163,11 @@ let rec expected_pat_type =
                   /* The signature fixes the member's type, but a variable
                      without a label can still take the definition's. */
                   | Unlabeled(p) when Option.is_some(Pat.is_var(p)) =>
-                    Labeled(IdTagged.IdTag.temp(), Label.temp(EmptyHole), ty)
+                    let id =
+                      Id.derive_implicit(~salt="open-label", Pat.rep_id(p));
+                    let label =
+                      IdTagged.mk_internal([id], EmptyHole: Label.term);
+                    Labeled(IdTagged.IdTag.temp(), label, ty);
                   | Unlabeled(_) => Unlabeled(ty)
                   };
                 },
@@ -427,4 +402,246 @@ let sealed =
     | None => item
     }
   );
+};
+
+/* When a module inside a module disagrees with its signature, its
+   definition and its signature with that member left unknown must
+   both make it to the enclosing binder. They pass through the same
+   scopes and containers as the result of the expression. */
+let map_dispute = (d, ~f) =>
+  Option.map(d, ~f=((actual, later)) => (f(actual), f(later)));
+
+let both = (parts, make) => {
+  let (a, b) = List.unzip(parts);
+  (make(a), make(b));
+};
+
+let tuple_disputes = (es, vs, ~of_entry) =>
+  if (List.exists(vs, ~f=v => Option.is_some(of_entry(v)))) {
+    let parts =
+      List.map2_exn(
+        es,
+        vs,
+        ~f=(e, v) => {
+          let t = TupleEntry.value(e);
+          Option.value(of_entry(v), ~default=(t, t));
+        },
+      );
+    Some(
+      both(parts, ts => Typ.temp(Prod(TupleEntry.with_values(es, ts)))),
+    );
+  } else {
+    None;
+  };
+
+/* A disagreement at an item, found by name and namespace. */
+let at_members = (items, ~below) => {
+  let at_member = (item: Sig.t) =>
+    switch (Sig.member_of_item(item)) {
+    | None => (item, item)
+    | Some(member) =>
+      let (name, declared, find, is_value) =
+        switch (member) {
+        | Sig.Val(x, t) => (x, t, Sig.find_value, true)
+        | TypeManifest(x, t) => (x, t, Sig.find_type_def, false)
+        };
+      let (a, b) =
+        below(~is_value, declared, members => find(members, name));
+      (Sig.map_typ(_ => a, item), Sig.map_typ(_ => b, item));
+    };
+
+  both(List.map(items, ~f=at_member), items =>
+    Typ.temp(Sig(Closed(ClosedSig.of_items(items))))
+  );
+};
+
+/* A disputed type is unknown, but a constructor that belongs to it
+   still has a declaration. Keep its payload type for checking a use
+   or a pattern. A constructor defined locally keeps its meaning. */
+let disputed_type = (ctx, ~declared, actual) => {
+  let rec recover = (ctx, declared: Typ.t, actual: Typ.t) => {
+    Util.OptUtil.Syntax.(
+      switch (declared.term, actual.term) {
+      | (TypAbs(p, t), TypAbs(q, u)) =>
+        let* (p, t, u) = Typ.shared_binders(ctx, p, t, q, u);
+        /* As in narrowed, never unroll a recursive type again inside. */
+        let ctx = Typ.bind_apart(ctx, p);
+        let+ body =
+          recover(
+            ctx,
+            Typ.weak_head_normalize(ctx, t),
+            Typ.weak_head_normalize(ctx, u),
+          );
+        Typ.temp(TypAbs(p, body));
+      | _ =>
+        let variants = t =>
+          Typ.get_sum_constructors(ctx, t) |> Option.value(~default=[]);
+        let local = variants(actual);
+        let (_, others, _) =
+          ConstructorMap.venn_regions(
+            ConstructorMap.same_constructor(Typ.fast_equal),
+            variants(declared),
+            local,
+          );
+        switch (local @ others) {
+        | [] => None
+        | variants =>
+          Some(Typ.unknown_with_constructors(Typ.temp(Sum(variants))))
+        };
+      }
+    );
+  };
+  Option.value(
+    recover(
+      ctx,
+      MatchedTyp.head(ctx, declared),
+      MatchedTyp.head(ctx, actual),
+    ),
+    ~default=Typ.temp(Unknown(Internal)),
+  );
+};
+
+/* A nonliteral, such as an application or a name, can fail at the
+   whole signature. Recover each member just as for a literal. Read
+   both signatures on their own, while their siblings are in scope.
+   As in narrowed, do not unfold a recursive type again inside. */
+let supplied = (~at_binding=false, ctx, ~ana, actual) => {
+  let rec compare = (visits, expected, ty) =>
+    TypWalk.visit_pair(visits, expected, ty, () =>
+      parts(
+        visits,
+        Typ.weak_head_normalize(ctx, expected),
+        Typ.weak_head_normalize(ctx, ty),
+      )
+    )
+  and parts = (visits, expected, ty) =>
+    switch (Typ.term_of(expected), Typ.term_of(ty)) {
+    | (Sig(declared), Sig(provided)) =>
+      let want = Typ.resolved_items(declared);
+      let own = Typ.resolved_items(provided);
+      let have = Sig.members(own);
+      /* The binding can have a wider signature inside the literal.
+         A mismatch on one of its other members does not hide those. */
+      let items =
+        at_binding ? want @ missing_items(~ana_items=own, want) : want;
+      let unknown = Typ.temp(Unknown(Internal));
+      Some(
+        at_members(items, ~below=(~is_value, expected, find) =>
+          switch (find(have)) {
+          | None => (expected, unknown)
+          | Some(ty) when Typ.is_consistent(ctx, expected, ty) => (
+              expected,
+              expected,
+            )
+          | Some(ty) when !is_value => (
+              ty,
+              disputed_type(ctx, ~declared=expected, ty),
+            )
+          | Some(ty) =>
+            Option.value(
+              compare(visits, expected, ty),
+              ~default=(ty, unknown),
+            )
+          }
+        ),
+      );
+    /* Recover at the places of the binding pattern, even if the
+       supplied tuple failed to meet its type in that order. */
+    | (Prod(es), Prod(ts)) when List.length(es) == List.length(ts) =>
+      let ts =
+        TupleEntry.arrange(
+          ~place=Typ.label_claim,
+          ~entry=Typ.label_claim,
+          es,
+          ts,
+        );
+      let ds =
+        List.map2_exn(es, ts, ~f=(e, t) =>
+          compare(visits, TupleEntry.value(e), TupleEntry.value(t))
+        );
+      tuple_disputes(es, ds, ~of_entry=Fn.id);
+    | (List(e), List(t)) =>
+      map_dispute(compare(visits, e, t), ~f=ty => Typ.temp(List(ty)))
+    | _ => None
+    };
+  parts(
+    TypWalk.visits(),
+    MatchedTyp.head(ctx, ana),
+    MatchedTyp.head(ctx, actual),
+  );
+};
+
+/* A disagreement in either branch counts. Combine them at the members
+   where they arose: a correct declaration in one branch doesn't settle
+   a disagreement in another. If even the local definitions disagree
+   there is no common alternative to the declared type. */
+let join_disputes = (ctx, ds, ty) => {
+  let rec join = (~is_value=true, ty, pairs) =>
+    switch (List.filter(pairs, ~f=((a, b)) => !Typ.fast_equal(a, b))) {
+    | [] => (ty, ty)
+    | [d] => d
+    | pairs =>
+      let below = (~is_value=true, declared, project) =>
+        join(
+          ~is_value,
+          declared,
+          List.filter_map(pairs, ~f=((a, b)) =>
+            Option.both(project(a), project(b))
+          ),
+        );
+      if (!is_value || List.exists(pairs, ~f=((_, b)) => Typ.is_unknown(b))) {
+        let actual =
+          Typ.meet_all(
+            ~empty=Typ.temp(Unknown(Internal)),
+            ctx,
+            List.map(pairs, ~f=fst),
+          )
+          |> Option.value(~default=ty);
+        (
+          actual,
+          is_value
+            ? Typ.temp(Unknown(Internal))
+            : disputed_type(ctx, ~declared=ty, actual),
+        );
+      } else {
+        switch (MatchedTyp.head(ctx, ty).term) {
+        | Sig(s) =>
+          at_members(Sig.items(s), ~below=(~is_value, declared, find) =>
+            below(~is_value, declared, t =>
+              switch (Typ.term_of(t)) {
+              | Sig(s) => find(Sig.members(Sig.items(s)))
+              | _ => None
+              }
+            )
+          )
+        | Prod(ts) =>
+          let parts =
+            List.mapi(ts, ~f=(i, entry) =>
+              below(TupleEntry.value(entry), t =>
+                switch (Typ.term_of(t)) {
+                | Prod(es) =>
+                  Option.map(List.nth(es, i), ~f=TupleEntry.value)
+                | _ => None
+                }
+              )
+            );
+          both(parts, vs => Typ.temp(Prod(TupleEntry.with_values(ts, vs))));
+        | List(t) =>
+          let (a, b) =
+            below(t, t =>
+              switch (Typ.term_of(t)) {
+              | List(elem) => Some(elem)
+              | _ => None
+              }
+            );
+          (Typ.temp(List(a)), Typ.temp(List(b)));
+        | _ => (ty, ty)
+        };
+      };
+    };
+  switch (List.filter_map(ds, ~f=x => x)) {
+  | [] => None
+  | [d] => Some(d)
+  | pairs => Some(join(ty, pairs))
+  };
 };

@@ -442,6 +442,7 @@ let rec stays_type = (typ: Typ.t): bool =>
   | ProofOf(_)
   | List(_)
   | Prod(_)
+  | Path(_)
   | ProdProjection(_)
   | Sum(_)
   | TypParamAp(_)
@@ -560,6 +561,10 @@ let rec sides = (piece: Any.t): sides => {
     }
   | Typ(t) =>
     switch (t.term) {
+    | Path(Literal(_)) => closed
+    | Path(Instantiate(_)) => postfix(Precedence.type_dot)
+    | Path(Narrow(_, t)) => before_type(Precedence.asc, t)
+    | Path(Select(_, _, l))
     | ProdProjection(_, l) => before_field(Precedence.type_dot, l)
     | ProdExtension(_, t) => before_type(Precedence.ap, t)
     | Prod([]) => closed
@@ -710,6 +715,9 @@ let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
   | TypAbs(_, t) => holds_other_sort(~in_binder=true, t)
   | Prod(entries) =>
     List.exists(entries, ~f=entry => holds(TupleEntry.value(entry)))
+  | Path(Literal(_)) => false
+  | Path(Instantiate(t1, t2) | Narrow(t1, t2)) => holds(t1) || holds(t2)
+  | Path(Select(t, _, _))
   | ProdProjection(t, _)
   | TypParamAp(t, _) => holds(t)
   | Arrow(t1, t2)
@@ -2069,19 +2077,22 @@ and parenthesize_typ =
       |> rewrap;
     enclosed(inner);
   | Label(_) => typ
+  | Path(Literal(_)) => typ
+  | Path(Instantiate(p, t)) =>
+    Path(Instantiate(parenthesize_typ(p), parenthesize_typ(t))) |> rewrap
+  | Path(Narrow(p, t)) =>
+    Path(Narrow(parenthesize_typ(p), parenthesize_typ(t))) |> rewrap
+  | Path(Select(t, _, l))
   | ProdProjection(t, l) =>
-    /* Left-associative: `a.b.T` is `(a.b).T`, so the path on the left
-       needs no parentheses. */
-    ProdProjection(
+    let t =
       parenthesize_typ(t)
       |> paren_typ_beside(
            ~side=Left,
            ~parens=paren_typ_assoc_at(Precedence.type_sum_ap),
            Precedence.type_dot,
-         ),
-      parenthesize_label(~beside=Precedence.type_dot, l),
-    )
-    |> rewrap
+         );
+    let l = parenthesize_label(~beside=Precedence.type_dot, l);
+    Typ.reproject(typ, t, l);
   | ProdExtension(t1, t2) =>
     /* Both parsers group extensions to the right. */
     ProdExtension(
@@ -2323,6 +2334,16 @@ and parenthesize_sig_item =
       ...item,
       term: (SigModule(mp): Sig.term),
     };
+  | SigHole(xs, _) =>
+    parenthesize_sig_item(
+      ~parenthesization,
+      ~show_filters,
+      ~show_ascriptions,
+      {
+        ...item,
+        term: Sig.hole(xs),
+      },
+    )
   | SigType(tp, t) =>
     let t =
       parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions, t)
@@ -2808,14 +2829,14 @@ let should_add_space = (~left_sort: Sort.t=Sort.Exp, s1, s2) =>
     false
   | _
       when
-        String.equal(s1, ".")
+        (String.equal(s1, ".") || String.equal(s1, ".."))
         && (
           Token.is_quoted_label(s2) || Token.is_var(s2) || Token.is_ctr(s2)
         ) =>
     false
   | _
       when
-        String.equal(s2, ".")
+        (String.equal(s2, ".") || String.equal(s2, ".."))
         && (
           Token.is_quoted_label(s1)
           || Token.is_var(s1)
@@ -4866,12 +4887,31 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
         quoted_label_lexeme(~settings, typ.annotation, l),
       ),
     )
+  | Path(Literal(a)) =>
+    wrap(
+      typ,
+      text_to_pretty(Typ.rep_id(typ), Sort.Typ, Atom.to_literal(a)),
+    )
+  | Path(Instantiate(p, t)) =>
+    let+ p = go(p)
+    and+ t = go(t);
+    wrap(typ, p @ [mk_form(ApExpTyp, Typ.rep_id(typ), [t])]);
+  | Path(Narrow(p, t)) =>
+    let+ p = go(p)
+    and+ t = go(t);
+    wrap(typ, p @ [mk_form(~sort=Exp, TypeAsc, Typ.rep_id(typ), [])] @ t);
+  | Path(Select(t, _, l))
   | ProdProjection(t, l) =>
+    let form: Form.family =
+      switch (typ.term) {
+      | ProdProjection(_) => DoubleDot
+      | _ => Dot
+      };
     let+ t = go(t);
     wrap(
       typ,
       t
-      @ [mk_form(Dot, typ |> Typ.rep_id, [])]
+      @ [mk_form(form, typ |> Typ.rep_id, [])]
       @ label_to_seg(~settings, ~around=Sort.Typ, l),
     );
   | ProdExtension(t1, t2) =>
@@ -5204,6 +5244,14 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
         [mk_form(SigModule, item |> Sig.rep_id, [])]
         @ mpat_to_seg(~settings, mp),
       ),
+    )
+  | SigHole(xs, _) =>
+    sig_to_pretty(
+      ~settings,
+      {
+        ...item,
+        term: Sig.hole(xs),
+      },
     )
   | EmptyHole => item_hole_to_pretty(~settings, Sort.Sig, item)
   | Invalid(s) =>
@@ -6696,6 +6744,7 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
         ~f_typ=(_, t) => Typ.map_term(~f_exp, ~f_pat, ~f_mod, ~f_sig, t),
         item,
       )
+    | SigHole(_)
     | SigModule(_)
     | SigType(_)
     | Invalid(_)

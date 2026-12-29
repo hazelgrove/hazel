@@ -2001,7 +2001,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           "type Box(t) = + Wrap(t) in type X = + Wrap(Bool) in let f : rec R -> Int -> Box(Int) = Wrap in 1",
         );
         accepts(
-          "type A = (f=rec R -> R -> (+ Wrap(R)), rest=[A]) in let f : A.f = Wrap in 1",
+          "type A = (f=rec R -> R -> (+ Wrap(R)), rest=[A]) in let f : A..f = Wrap in 1",
         );
         let loop = "type Box(t) = + Wrap(t) in let f : rec R -> Int -> R = Wrap in 1";
         check(int, loop, 1, List.length(static_errors(loop)));
@@ -2066,8 +2066,8 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           [
             "B(Int)",
             "Box(Int)",
-            "(rec R -> (a=Box(Int), b=R)).a",
-            "((rec R -> (a=Box(Int), b=R)) ... (c=Bool)).a",
+            "(rec R -> (a=Box(Int), b=R))..a",
+            "((rec R -> (a=Box(Int), b=R)) ... (c=Bool))..a",
           ],
           ~f=annotation =>
           gets(
@@ -2080,7 +2080,7 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           "Wrap",
           ["Int -> B(Int)"],
           box
-          ++ "type T(a) = (x=Box(a), y=T(a).x) in let v : T(Int).y = Wrap(1) in v",
+          ++ "type T(a) = (x=Box(a), y=T(a)..x) in let v : T(Int)..y = Wrap(1) in v",
         );
         /* The type is named otherwise than by the constructors' owner. */
         gets(

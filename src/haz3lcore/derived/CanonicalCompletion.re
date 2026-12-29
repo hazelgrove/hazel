@@ -2029,25 +2029,15 @@ let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t =>
 /* After a missing semicolon, a type or pattern can have taken the
    following item as its own (even the word module as a type name).
    Remold each run at its own sort before completion regrouts it. */
-let item_lines = (~only_tile, ~after_gap, sort, seg: Segment.t) => {
-  let first = seg =>
-    after_gap || Sort.equal(sort, Mod)
-      ? module_items(~only_tile, ~sort, ~after_gap, seg) : seg;
-  if (!List.exists(seg, ~f=Piece.is_grout)) {
-    first(seg);
-  } else {
-    let pieces = Array.of_list(seg);
-    let split = (i, p) =>
-      Segment.is_item_gap(pieces, i) ? Either.Second(p) : Either.First(p);
-    let (lines, gaps) = Util.Aba.split(Fn.id, List.mapi(seg, ~f=split));
-    let (head, tail) = Util.ListUtil.split_first(lines);
-    let rest =
-      List.map2_exn(gaps, tail, ~f=(gap, line) =>
-        [gap, ...module_items(~only_tile, ~sort, ~after_gap=true, line)]
-      );
-    first(head) @ List.concat(rest);
-  };
-};
+let item_lines = (~only_tile, ~after_gap, sort, seg: Segment.t) =>
+  Segment.map_item_lines(
+    seg,
+    ~f=(gap, line) => {
+      let after_gap = after_gap || gap;
+      after_gap || Sort.equal(sort, Mod)
+        ? module_items(~only_tile, ~sort, ~after_gap, line) : line;
+    },
+  );
 
 let join_items = (seg, results) => {
   let made = List.concat_map(results, ~f=r => r.completed_seg);
@@ -2184,7 +2174,33 @@ let complete_level = (~only_tile, ~completed, ~complete, ~finish, sort, seg) => 
   let members = Sort.equal(sort, Mod) || Sort.equal(sort, Sig);
   let read = (~after_gap, seg) => {
     let seg = members ? item_lines(~only_tile, ~after_gap, sort, seg) : seg;
-    let (pieces, results) = complete_children(~complete, seg);
+    /* A missing delimiter beside a brace may decide whether the
+       brace encloses definitions or declarations. Do not add delimiters
+       inside it until the enclosing form has taken its place. A child
+       left unfinished here is completed by the next pass. */
+    let outer_first =
+      Option.is_none(only_tile)
+      && List.exists(seg, ~f=p => !Piece.is_complete(p));
+    let has_unfinished_item =
+      Segment.exists_deep(
+        ~f=
+          fun
+          | Piece.Tile(t) =>
+            (Sort.equal(t.sort, Mod) || Sort.equal(t.sort, Sig))
+            && !Tile.is_complete(t)
+          | _ => false,
+      );
+    let child = (~sort, seg) =>
+      if (outer_first && has_unfinished_item(seg)) {
+        {
+          completed_seg: seg,
+          insertions: [],
+          shard_records: [],
+        };
+      } else {
+        complete(~sort, seg);
+      };
+    let (pieces, results) = complete_children(~complete=child, seg);
     let records = List.concat_map(results, ~f=r => r.shard_records);
     let completed =
       List.fold(records, ~init=completed, ~f=(ids, r: shard_record) =>
@@ -2886,7 +2902,11 @@ let derive_insertions =
   /* A whole token that became a delimiter is still visible at its
      original id. It anchors other insertions and needs none itself. */
   let shard_original = (t: Tile.t, i: int): bool =>
-    List.mem(originals_of(t), i, ~equal=Int.equal)
+    /* A delimiter read on its own can get a new id. Only an explicit
+       repair record makes a single token (a supplied separator) new. */
+    !Tile.is_multidelimiter(t)
+    && Option.is_none(rec_of(t.id))
+    || List.mem(originals_of(t), i, ~equal=Int.equal)
     || Option.exists(prefix_of(t, i), ~f=sp =>
          sp.len == Token.length(Tile.token(t, i))
        );
