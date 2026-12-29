@@ -2240,32 +2240,32 @@ module Abstract = {
         ? "typfun a -> fun (x:a) -> " ++ test("a", "x")
         : scope(e, e.repr, false) ++ test("A.T", "A.x");
     forbidden(~variable, with_box ++ bad);
-    /* Expanding a transparent type abbreviation may put the carrier
-       far below the outer constructor. A limited search that stops
-       before reaching it cannot grant permission to compare. */
-    if (e.d.shadow) {
-      let layers = n => String.make(n, '[') ++ "a" ++ String.make(n, ']');
-      let width = e.d.int_ ? 16 : 8;
-      let depth = 17 + List.length(e.d.inside);
-      let uses = List.init(depth, ~f=_ => "D(");
-      let ty =
-        String.concat(uses)
-        ++ (variable ? "t" : "A.T")
-        ++ String.make(depth, ')');
-      let pre =
-        variable ? "typfun t -> " : "module A:{type T}={type T=Int} in ";
-      let op = e.d.other_first ? "==" : "!=";
-      forbidden(
-        ~variable,
-        fmt(
-          "type D(a)=%s in %sfun (x:%s) -> x %s x",
-          layers(width),
-          pre,
-          ty,
-          op,
-        ),
+  };
+
+  /* Check depth separately. A bad message for a shallow carrier must
+     not hide a missing check for one behind type abbreviations. */
+  let deep_equality = (~variable, e) => {
+    let width = e.d.int_ ? 16 : 17;
+    let layers = String.make(width, '[') ++ "a" ++ String.make(width, ']');
+    let depth = 17 + List.length(e.d.inside);
+    let uses = String.concat(List.init(depth, ~f=_ => "D("));
+    let op = e.d.other_first ? "==" : "!=";
+    let source = (pre, base) =>
+      fmt(
+        "type D(a)=%s in %sfun (x:%s%s%s) -> x %s x",
+        layers,
+        pre,
+        uses,
+        base,
+        String.make(depth, ')'),
+        op,
       );
-    };
+    ignore(closed(source("", "Int")));
+    let bad =
+      variable
+        ? source("typfun t -> ", "t")
+        : source("module A:{type T}={type T=Int} in ", "A.T");
+    forbidden(~variable, bad);
   };
 
   /* The member's owner is also an operand. Opening {type T;let x:T}
@@ -2533,6 +2533,16 @@ module Abstract = {
       "changing the encoding commutes with a polymorphic client",
       parametric,
     );
+  let below_aliases = variable =>
+    law(
+      ~quick=1,
+      ~count=24,
+      ~aims=[("inequalities", e => !e.d.other_first)],
+      variable
+        ? "abbreviations cannot enable comparison at a type variable"
+        : "abbreviations cannot enable comparison at a hidden type",
+      deep_equality(~variable),
+    );
   let hidden_laws = [
     law(
       ~aims=[representation, ...transitions],
@@ -2557,10 +2567,11 @@ module Abstract = {
       fresh,
     ),
     law(
-      ~aims=[("nested applications", e => e.d.shadow), ...operators],
+      ~aims=operators,
       "hidden components have no public equality",
       equality(~variable=false),
     ),
+    below_aliases(false),
     law(
       ~aims=operators,
       "a module cannot expose a hidden value through equality",
@@ -2608,7 +2619,7 @@ module Abstract = {
   ];
   let variable_law =
     law(
-      ~aims=[("nested applications", e => e.d.shadow), ...operators],
+      ~aims=operators,
       "polymorphic components have no equality",
       equality(~variable=true),
     );
@@ -2671,7 +2682,7 @@ let tests = {
       @ [reynolds]
       @ entries
       @ extra
-      @ (variable_equality ? [variable_law] : []),
+      @ (variable_equality ? [variable_law, below_aliases(true)] : []),
     ),
   );
 };
