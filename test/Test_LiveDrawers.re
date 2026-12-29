@@ -688,25 +688,34 @@ module Replay = {
         WorkerClient.latest_request^,
         ~message="the shown program needs a worker request",
       );
-    let complete = () => {
+    let receive = ack => {
       let job = latest();
+      if (ack) {
+        job.callbacks.on_ack(job.request.batch);
+      };
       let reply =
         List.map(job.request.batch, ~f=((key, input)) =>
           (key, WorkerServer.evaluate_sync(input))
         );
-      WorkerClient.cancel();
+      /* The real worker clears this before dispatching a final answer.
+         A cancellation would mean no answer is coming. */
+      WorkerClient.latest_request := None;
       job.callbacks.on_result(reply);
-      List.hd_exn(take());
+      take();
     };
+    let complete = () => List.hd_exn(receive(false));
     with_props(window, [("replayWorker", Js.Unsafe.inject(Js._true))], () =>
-      Exn.protect(~f=() => f(calc, complete), ~finally=WorkerClient.cancel)
+      Exn.protect(
+        ~f=() => f(calc, complete, receive),
+        ~finally=WorkerClient.cancel,
+      )
     );
   };
 
   /* The value in the current drawer must agree with a whole unprobed
      evaluation, even after applying an answer scheduled on another slide. */
   let delayed_value = () =>
-    with_worker((calc, complete) => {
+    with_worker((calc, complete, _) => {
       let calc = calc(~edited=false);
       let waiting = calc(two(bare("1"), bare("2")));
       let late = complete();
@@ -719,7 +728,7 @@ module Replay = {
 
   /* Returning to a slide whose request was cancelled must restart it. */
   let cancelled = () =>
-    with_worker((calc, complete) => {
+    with_worker((calc, complete, _) => {
       let calc = calc(~edited=false);
       let start = calc(two(bare("1"), bare("2")));
       let other = calc(Test_Undo.apply(start, switch_to(1)));
@@ -727,6 +736,37 @@ module Replay = {
       let ready = calc(Test_Undo.apply(back, complete()));
       Drawn.check_value("1", cell(ready));
     });
+  /* A fast worker can answer before the page has processed its
+     acknowledgement. Neither action can cause a second evaluation. */
+  let queued = () =>
+    with_worker((calc, _, receive) => {
+      let calc = calc(~edited=false);
+      let start = calc(two(bare("1"), bare("2")));
+      switch (receive(true)) {
+      | [ack, answer] =>
+        let waiting = calc(Test_Undo.apply(start, ack));
+        require(
+          "a queued result needs no retry",
+          Option.is_none(WorkerClient.latest_request^),
+        );
+        let shown = calc(Test_Undo.apply(waiting, answer));
+        Drawn.check_value("1", cell(shown));
+        require(
+          "one request for the whole run",
+          Option.is_none(WorkerClient.latest_request^),
+        );
+        /* Undo can restore the same pending page after that result
+           has already been consumed. Now it needs another request. */
+        ignore(calc(start));
+        require(
+          "a consumed result is no longer queued",
+          Option.is_some(WorkerClient.latest_request^),
+        );
+      | _ =>
+        Alcotest.fail("expected exactly one acknowledgement and one answer")
+      };
+    });
+
   let repeated = src => {
     let z = Test_TailProbe.zipper(src);
     let (id, a, b) = Drawn.repeated_sample(z);
@@ -816,7 +856,7 @@ module Replay = {
   /* With two live cells, neither switching calls nor editing and undoing
      can transfer an answer, a step, or a reservation between drawers. */
   let history = ((source, second, k)) =>
-    with_worker((calc, complete) => {
+    with_worker((calc, complete, _) => {
       let (x, a, b) = repeated(source);
       let (y, c, d) = repeated(second);
       let perform = run(calc, complete);
@@ -954,6 +994,11 @@ let reopened_proof = () => {
 let tests = (
   "LiveDrawers",
   [
+    Alcotest.test_case(
+      "one run when the acknowledgement and result arrive together",
+      `Quick,
+      Replay.queued,
+    ),
     Alcotest.test_case(
       "1 after switching to 2 stays out of the new drawer",
       `Quick,

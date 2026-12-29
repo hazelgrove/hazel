@@ -328,6 +328,7 @@ module Update = {
         theorems,
       };
     | (UpdateResult(result), _) =>
+      Option.iter(model.asked, ~f=WorkerClient.applied);
       {
         ...model,
         result: Calc.NewValue(result),
@@ -339,7 +340,7 @@ module Update = {
           | ProgramResult.ResultFail(_) => Id.Map.empty
           },
       }
-      |> Updated.return_quiet
+      |> Updated.return_quiet;
     | (StartStreamingEval, _) =>
       {
         ...model,
@@ -404,14 +405,7 @@ module Update = {
       Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab);
     /* Returning to a pending evaluation after cancellation has the same
        inputs, but no worker will finish it. Request it again. */
-    let abandoned =
-      Model.eval_is_pending(model)
-      && Option.exists(asked, ~f=id =>
-           !
-             Option.exists(WorkerClient.latest_request^, ~f=req =>
-               req.request.request_id == id
-             )
-         );
+    let abandoned = Option.exists(asked, ~f=WorkerClient.abandoned);
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
