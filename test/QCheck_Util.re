@@ -31,14 +31,17 @@ let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
   | _ => continue(e)
   };
 
-let print_generated = (~settings, e: AST.exp): string =>
+let generated_segment = (~settings, e: AST.exp): Segment.t =>
   Conversion.Exp.of_menhir_ast(e)
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
   |> Exp.map_term(~f_exp=strip_error_hole)
   |> ExpToSegment.exp_to_segment(
        ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings,
-     )
+     );
+
+let print_generated = (~settings, e: AST.exp): string =>
+  generated_segment(~settings, e)
   |> Printer.of_segment(~holes="?", ~refractors=[]);
 
 /* Core expressions from Menhir ones: with fresh ids, shrunk as Menhir terms
