@@ -5828,6 +5828,120 @@ let module_and_let_report_the_same = (expected: Language.Typ.t): bool => {
      );
 };
 
+/* Waiting on #3589's statics repairs (5432a17301, 15714e5af9, 552f2562e3):
+   compiled here, left out of tests until #3589 lands on modules-solid. */
+let _lifted_name_tests_for_3589 = {
+  let lifted_name = (~older=false, ~valid=false, name, program) =>
+    Alcotest.test_case(
+      name,
+      `Quick,
+      () => {
+        open Language;
+        open Haz3lcore;
+        let seg =
+          Parser.to_zipper(~root=Exp, program)
+          |> Option.value_exn
+          |> Zipper.unselect_and_zip;
+        let infos = statics_unchecked(MakeTerm.go(seg).term);
+        if (valid) {
+          Alcotest.(check(int))(
+            "no errors",
+            0,
+            List.length(Statics.Map.error_ids(infos)),
+          );
+        };
+        let tiles =
+          EditingPrelude.find_tiles(t => Tile.has_label(t, ["N"]), seg);
+        switch (tiles) {
+        | [first, last, use] =>
+          let binder = older ? first : last;
+          let same_site = info =>
+            Alcotest.(check(bool))(
+              "every copy of the use points to the chosen N",
+              true,
+              Option.equal(
+                Id.equal,
+                Some(binder.id),
+                Info.get_binding_site(info),
+              ),
+            );
+          same_site(Option.value_exn(Id.Map.find(infos, use.id)));
+          Id.Map.iteri(infos, ~f=(~key, ~data as info) =>
+            switch ((info: Info.t)) {
+            | InfoPat({ user_term: { term: Constructor("N", _), _ }, _ })
+            | InfoExp({ user_term: { term: Constructor("N", _), _ }, _ })
+                when !Id.equal(key, use.id) =>
+              same_site(info)
+            /* Only constructor expressions/patterns are checked here. */
+            | _ => ()
+            }
+          );
+        | _ => Alcotest.fail("expected three occurrences of N")
+        };
+      },
+    );
+  [
+    lifted_name(
+      "an inferred label preserves the module",
+      "type T = +N in module N = {} in let (y=z) = N in z",
+    ),
+    lifted_name(
+      "a label with a wrong field type preserves the module",
+      "type T = +N in module N = {} in (N : (a=Int))",
+    ),
+    lifted_name(
+      "two labels preserve the module",
+      "type T = +N in module N = {} in (N : (a=(b={})))",
+    ),
+    lifted_name(
+      "a label preserves a shadowing constructor",
+      "module N = {} in type T = +N in (N : (a=T))",
+    ),
+    lifted_name(
+      "two inferred labels preserve all references to a module",
+      "type T = +N in module N = {} in let (a=(a=q)) = N in q",
+    ),
+    lifted_name(
+      "three inferred labels preserve all references to a module",
+      "type T = +N in module N = {} in (N : (a=(b=(c={}))))",
+    ),
+    lifted_name(
+      "two inferred labels preserve the shadowing constructor",
+      "module N = {} in type T = +N in (N : (a=(b=T)))",
+    ),
+    lifted_name(
+      ~older=true,
+      "two inferred labels preserve the constructor picked by the annotation",
+      "type T = +N in type S = +N in (N : (a=(b=T)))",
+    ),
+    lifted_name(
+      ~older=true,
+      "an inferred pattern label preserves the constructor chosen by T",
+      "type T = +N in type S = +N in case (? : (a=T)) | N => 1 end",
+    ),
+    lifted_name(
+      ~older=true,
+      "two inferred pattern labels preserve the constructor chosen by T",
+      "type T = +N in type S = +N in case (? : (a=(b=T))) | N => 1 end",
+    ),
+    lifted_name(
+      ~older=true,
+      "pattern control without a label",
+      "type T = +N in type S = +N in case (? : T) | N => 1 end",
+    ),
+    lifted_name(
+      "a pattern picks the constructor after the module",
+      "module N = {} in type T = +N in case (? : (a=T)) | N => 1 end",
+    ),
+    lifted_name(
+      ~older=true,
+      ~valid=true,
+      "an unannotated match finds the constructor through the field",
+      "type T = +N in case (a=N) | N => 1 end",
+    ),
+  ];
+};
+
 let tests = (
   "Statics.Modules",
   [

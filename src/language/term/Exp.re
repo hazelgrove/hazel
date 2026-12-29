@@ -692,19 +692,14 @@ let rec get_num_of_functions = (e: t) =>
     };
   };
 
-let (replace_all_ids, replace_all_ids_typ) = {
+let (replace_all_ids, replace_all_ids_typ, derive_all_ids) = {
   /* fresh ids, implicit nodes staying implicit (Id.derive_implicit);
      keep the lexeme (hole flavor, unknown-op tokens) and a type's names,
      so re-idded results still display faithfully. Secondary and
      shard provenance stay dropped: display of results is
      AutoFormat and the tile-id references are invalidated. */
-  let fresh = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
-    let id =
-      switch (tag.ids) {
-      | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
-      | [_, ..._]
-      | [] => Id.mk()
-      };
+  let retag = (next_id, tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
+    let id = next_id(tag.ids);
     {
       ...IdTagged.IdTag.mk_internal(MPat.renamed_ids(tag.ids, id)),
       lexeme: tag.lexeme,
@@ -712,7 +707,70 @@ let (replace_all_ids, replace_all_ids_typ) = {
       called: tag.called,
     };
   };
-  let f
+  let next_fresh =
+    fun
+    | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
+    | [_, ..._]
+    | [] => Id.mk();
+  let next_derive = (~salt) =>
+    fun
+    | [id, ..._] when Id.is_implicit(id) => Id.derive_implicit(~salt, id)
+    | [id, ..._] => Id.derive(~salt, id)
+    | [] => Id.mk();
+  let fresh = retag(next_fresh);
+  let walk = (next_id, e) => {
+    let tag_fn = retag(next_id);
+    let f
+        :
+            'a.
+            (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+            IdTagged.t('a)
+           =
+        (continue, exp) =>
+      {
+        ...exp,
+        annotation: tag_fn(exp.annotation),
+      }
+      |> continue;
+    let fresh_pat = (continue, original) =>
+      Pat.keep_inserted_cast(~original, f(continue, original));
+    /* A cast can rely on two holes being copies of the same written
+       item. As for an inserted binder, keep its place beside its new id,
+       even if the two copies are made in different steps. */
+    let fresh_item = (continue, item: Sig.t) =>
+      switch (Sig.is_hole(item) ? IdTagged.place(item) : None) {
+      | None => f(continue, item)
+      | Some(place) =>
+        let new_id =
+          switch (item.annotation.ids) {
+          | [id, ..._] when Id.is_implicit(id) => next_id([id])
+          | [_, ..._]
+          | [] => next_id([Id.mk_implicit()])
+          };
+        let annotation = {
+          ...IdTagged.IdTag.mk_internal([new_id, place]),
+          lexeme: item.annotation.lexeme,
+        };
+        continue({
+          ...item,
+          annotation,
+        });
+      };
+    map_term(
+      ~f_exp=f,
+      ~f_pat=fresh_pat,
+      ~f_typ=TypWalk.once_in_term(f),
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_mod=f,
+      ~f_sig=fresh_item,
+      ~f_mpat=f,
+      ~f_label=f,
+      ~f_eq=tag_fn,
+      e,
+    );
+  };
+  let f_fresh
       :
           'a.
           (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
@@ -725,55 +783,27 @@ let (replace_all_ids, replace_all_ids_typ) = {
     }
     |> continue;
   let fresh_pat = (continue, original) =>
-    Pat.keep_inserted_cast(~original, f(continue, original));
-  /* A cast can rely on two holes being copies of the same written
-     item. As for an inserted binder, keep its place beside its new id,
-     even if the two copies are made in different steps. */
-  let fresh_item = (continue, item: Sig.t) =>
-    switch (Sig.is_hole(item) ? IdTagged.place(item) : None) {
-    | None => f(continue, item)
-    | Some(place) =>
-      let annotation = {
-        ...IdTagged.IdTag.mk_internal([Id.mk_implicit(), place]),
-        lexeme: item.annotation.lexeme,
-      };
-      continue({
-        ...item,
-        annotation,
-      });
-    };
+    Pat.keep_inserted_cast(~original, f_fresh(continue, original));
   /* A type object gets new ids once, wherever it is. The ids are the nodes'
      own: a type variable is named by the site that bound it, whatever ids the
      copies of that binder have. */
   (
-    e =>
-      map_term(
-        ~f_exp=f,
-        ~f_pat=fresh_pat,
-        ~f_typ=TypWalk.once_in_term(f),
-        ~f_tpat=f,
-        ~f_rul=f,
-        ~f_mod=f,
-        ~f_sig=fresh_item,
-        ~f_mpat=f,
-        ~f_label=f,
-        ~f_eq=fresh,
-        e,
-      ),
+    walk(next_fresh),
     ty =>
       Typ.map_term(
-        ~f_exp=f,
+        ~f_exp=f_fresh,
         ~f_pat=fresh_pat,
-        ~f_typ=TypWalk.once(f),
-        ~f_tpat=f,
-        ~f_rul=f,
-        ~f_mod=f,
-        ~f_sig=f,
-        ~f_mpat=f,
-        ~f_label=f,
+        ~f_typ=TypWalk.once(f_fresh),
+        ~f_tpat=f_fresh,
+        ~f_rul=f_fresh,
+        ~f_mod=f_fresh,
+        ~f_sig=f_fresh,
+        ~f_mpat=f_fresh,
+        ~f_label=f_fresh,
         ~f_eq=fresh,
         ty,
       ),
+    (~salt, e) => walk(next_derive(~salt), e),
   );
 };
 

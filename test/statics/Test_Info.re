@@ -919,6 +919,58 @@ let binding_tests = [
   ),
 ];
 
+/* Waiting on #3589's Info.re get_binding_site updates ($e/$v filter
+   metavariables and Constructor(_, Some(None))): compiled here, left out of
+   binding_tests until #3589 lands on modules-solid. */
+let _filter_and_ctor_binding_tests_for_3589 = [
+  test_case("get_binding_site: filter metavariables have none", `Quick, () =>
+    check(
+      option(id),
+      "a filter's metavariable",
+      None,
+      Info.get_binding_site(
+        exp_where(infos("let $v = 0 in pause $v in 1"), is_var("$v")),
+      ),
+    )
+  ),
+  test_case(
+    "get_binding_site: a module hides C but not C~T",
+    `Quick,
+    () => {
+      /* MakeTerm drops constructor annotations, so read these with Menhir. */
+      let is =
+        MenhirParser.Interface.parse_program(
+          ~is_potential_token=Haz3lcore.Form.is_potential_token,
+          "type T = +C +D in module C = { let x = 1 } in (C, C~T, C/~ , D/~ )",
+        )
+        |> MenhirParser.Conversion.Exp.of_menhir_ast
+        |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
+        |> infos_of_term;
+      let site = (name, written) =>
+        exp_where(
+          is,
+          fun
+          | Constructor(n, ty) => String.equal(n, name) && written(ty)
+          /* Only constructor expressions. */
+          | _ => false,
+        )
+        |> Info.get_binding_site;
+      let m = Some(Info.id_of(pat_where(is, is_pat_var("C"))));
+      let c = Some(Info.id_of(typ_where(is, is_tyvar("C"))));
+      let free = ty => Option.exists(ty, ~f=Option.is_none);
+      check(option(id), "C", m, site("C", Option.is_none));
+      check(
+        option(id),
+        "C~T",
+        c,
+        site("C", ty => Option.is_some(Option.join(ty))),
+      );
+      check(option(id), "C/~", m, site("C", free));
+      check(option(id), "D/~", None, site("D", free));
+    },
+  ),
+];
+
 let typ_expectation_tests = [
   test_case(
     "typ_is_constructor_expected inside a sum definition",

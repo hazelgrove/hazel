@@ -1339,6 +1339,105 @@ let recursive_label =
     },
   );
 
+/* Waiting on #3589 (DrvInfo.quotes in 5a55eab0dd and ~binding_id through
+   singleton label lift in d69eb0b974): compiled here, left out of tests
+   until #3589 lands on modules-solid. */
+let _highlight_tests_for_3589 = [
+  test_case(
+    "Derivation: a quoted variable is highlighted with its binding",
+    `Quick,
+    () => {
+      let editor =
+        Test_ProblemCollection.editor_of_src(
+          "let $f = 1 in of_alfa_exp $f end + $f",
+        );
+      let info_map =
+        Test_ProblemCollection.statics_of_editor(editor).info_map;
+      let highlighted = column =>
+        Test_Indication.(
+          perform(
+            editor.state.zipper,
+            [Haz3lcore.Action.Move(Start)] @ mv_r(column),
+          )
+        )
+        |> Haz3lcore.Indicated.ci_of(_, info_map)
+        |> Option.value_map(~default=[], ~f=highlight_ids(info_map))
+        |> List.length;
+      check(
+        list(int),
+        "number highlighted",
+        [3, 3, 3],
+        List.map([5, 27, 36], ~f=highlighted),
+      );
+    },
+  ),
+  test_case(
+    "inferred-label parameter highlights binder and use",
+    `Quick,
+    () => {
+      let z0 =
+        Haz3lcore.Parser.to_zipper(
+          ~root=Exp,
+          "let f : (x=Int) -> Int = fun x -> x in f(1)",
+        )
+        |> Option.value_exn;
+      let syntax = Haz3lcore.CachedSyntax.init(z0);
+      let (info_map, _) =
+        Statics.mk(
+          CoreSettings.on,
+          Builtins.ctx_init(Some(Int)),
+          Haz3lcore.MakeTerm.from_zip_for_sem(z0, ~root=Exp).term,
+        );
+      let x_use_id =
+        Id.Map.fold(info_map, ~init=None, ~f=(~key as _, ~data as info, acc) =>
+          switch (acc, info) {
+          | (Some(_), _) => acc
+          | (None, InfoExp({ user_term: { term: Var("x"), _ }, _ })) =>
+            Some(Info.id_of(info))
+          | (
+              None,
+              InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
+              InfoSig(_) |
+              InfoMPat(_) |
+              InfoLabel(_) |
+              InfoDrv(_) |
+              Secondary(_),
+            ) =>
+            None
+          }
+        )
+        |> Option.value_exn;
+      let z_on_use =
+        Option.value_exn(Haz3lcore.Move.jump_to_tile(z0, x_use_id));
+      let count = z =>
+        switch (
+          Web.VarHighlight.view(
+            ~measured=syntax.measured,
+            ~font_metrics=Web.FontMetrics.init,
+            ~info_map,
+            z,
+          )
+          |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+        ) {
+        | Element({ children, _ }) => List.length(children)
+        | Text(_)
+        | Widget => fail("expected var-highlights container div")
+        };
+      check(int, "highlight binder from use", 1, count(z_on_use));
+      let binder_id =
+        Option.value_exn(
+          Statics.Map.binding_site_of(
+            info_map,
+            Id.Map.find_exn(info_map, x_use_id),
+          ),
+        );
+      let z_on_binder =
+        Option.value_exn(Haz3lcore.Move.jump_to_tile(z0, binder_id));
+      check(int, "highlight use from binder", 1, count(z_on_binder));
+    },
+  ),
+];
+
 let tests = (
   "VarHighlight",
   [

@@ -101,6 +101,19 @@ let tests = (
           ids_of_exp(e),
           ids_of_exp(Exp.replace_all_ids(e)),
         );
+        let derived1 = Exp.derive_all_ids(~salt="theorem-prelude", e);
+        let derived2 = Exp.derive_all_ids(~salt="theorem-prelude", e);
+        check_disjoint(
+          "derived ids disjoint from original",
+          ids_of_exp(e),
+          ids_of_exp(derived1),
+        );
+        check(
+          bool,
+          "derive_all_ids is deterministic for the same salt",
+          true,
+          List.equal(Id.equal, ids_of_exp(derived1), ids_of_exp(derived2)),
+        );
       },
     ),
     test_case(
@@ -136,6 +149,19 @@ let tests = (
           "no ids shared with the original",
           ids_of_exp(e),
           ids_of_exp(Exp.replace_all_ids(e)),
+        );
+        let derived1 = Exp.derive_all_ids(~salt="theorem-prelude", e);
+        let derived2 = Exp.derive_all_ids(~salt="theorem-prelude", e);
+        check_disjoint(
+          "derived ids disjoint from original",
+          ids_of_exp(e),
+          ids_of_exp(derived1),
+        );
+        check(
+          bool,
+          "derive_all_ids is deterministic for the same salt",
+          true,
+          List.equal(Id.equal, ids_of_exp(derived1), ids_of_exp(derived2)),
         );
       },
     ),

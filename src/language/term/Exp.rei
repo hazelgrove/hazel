@@ -87,6 +87,9 @@ let number_deferrals: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 let get_num_of_functions: t => option(int);
 let replace_all_ids: t => t;
 let replace_all_ids_typ: Typ.t => Typ.t;
+/* Deterministic variant of [replace_all_ids] for stitched duplicates
+   whose ids must stay stable across edits (e.g. rename verification). */
+let derive_all_ids: (~salt: string, t) => t;
 let value_path: t => list(t);
 let get_fn_name: t => option(Var.t);
 let map_fn_name: (option(Var.t) => option(Var.t), t) => t;
