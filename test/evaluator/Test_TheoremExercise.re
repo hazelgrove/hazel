@@ -278,6 +278,23 @@ k(false); h(true)|},
         );
       },
     ),
+    test_case(
+      "restoring one name leaves a lemma about another available",
+      `Quick,
+      () => {
+        let prelude =
+          AtOnce.exp(
+            "let x = 1 in let x = 2 in let f = fun (n : Int) -> n in let y = 0 in ?",
+          );
+        let goal = AtOnce.exp("theorem g = forall n : Int -> f(n) == n in ()");
+        let (_, _, exp) as proof =
+          enter(
+            (prelude, goal),
+            "theorem h = forall n : Int -> f(n) == n in let y = 1 in ?",
+          );
+        ignore(rewrite(proof, "h", lhs(exp)));
+      },
+    ),
     test_case("a type declared by the instructor is protected too", `Quick, () =>
       same_goal(
         (
