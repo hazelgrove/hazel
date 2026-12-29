@@ -1694,6 +1694,11 @@ let kept_promises =
       "{ let x = 1 y }",
       "{ let ( x = test 1 end x.a",
       "{ let x : (  ) ; type t = (  ) ; x }",
+      /* The last = belongs to a piece read outside the type. */
+      "{ type == && = () }",
+      "{ type t = a = && = () }",
+      "x:{ type t = = :: = () }",
+      "{ type == = && = () }",
       /* The pieces of an item's hole group as those of any other. */
       "{ type t = 1 = ( Int a.b ) ; x }",
       /* What completes it adds no word. */
