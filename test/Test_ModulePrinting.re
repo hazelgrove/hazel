@@ -235,9 +235,39 @@ let unfinished =
     },
   );
 
+let missing_braces =
+  Alcotest.test_case(
+    "An unclosed body keeps each operand in its item", `Quick, () =>
+    List.iter(
+      [
+        "{{\n.",
+        "{ {\n.x",
+        "{{\n: Int",
+        "{{\n+ 4",
+        "module M = { module N : {} 1 2",
+        "let m = { module N : {} 1 2",
+        "module M = { module N : {} 1\n2",
+        "module M = { module N : {} 1 2\n3",
+        "{ 1 z = 2",
+        "{ 1 z=2 }",
+        "{ 1 z=2, b=3",
+        "{ 1; 2 z=3",
+        "{ 1 (z=2)",
+        "{ let x = 1 z=2",
+      ],
+      ~f=text =>
+      Alcotest.check(
+        Alcotest.option(Alcotest.string),
+        text,
+        None,
+        Test_PrintReadsBack.refuted(AtOnce.exp(text)),
+      )
+    )
+  );
 let tests = (
   "ModulePrinting",
   [
+    missing_braces,
     gaps,
     unfinished,
     reads_back_law("print and read back", `Quick, quick_programs),

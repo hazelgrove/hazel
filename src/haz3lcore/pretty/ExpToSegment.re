@@ -329,6 +329,7 @@ let hole_precedence =
   | _ when is_hole_application(pieces) => Precedence.ap
   | (Some(op), [_]) => prefix_operator_precedence(sort, op)
   | (Some(op), _) => operator_precedence(hole_infix(sort, pieces, op))
+  | (None, _) when Sort.equal(sort, Mod) => Precedence.mod_gap
   | (None, _) => Precedence.concave_grout
   };
 
@@ -1344,14 +1345,17 @@ let rec is_float_by_form = (exp: Exp.t): bool =>
   | ModuleExp(_) => false
   };
 
-/* With the outer equals missing, `module M:S {let x=1} in e` can have a bare
-   keyword and a labeled expression as one item. Parens around either make the
-   keyword start a new binding. */
-let is_keyword_and_operand = (e: Exp.t): bool =>
+/* A gap joining expressions in an item binds with mod_gap. Putting
+   parens around the run would make it bind as expression grout.
+   In particular, the right piece of `{ 1 z=2` is the whole tuple,
+   just as it is after a stranded keyword in `module M:S {let x=1} in e`. */
+let item_gap = (e: Exp.t): bool =>
   switch (e.term) {
-  | MultiHole([Exp({ term: Var("let" | "module" | "type"), _ }), Exp(_)]) =>
+  | MultiHole([_, _, ..._] as pieces) =>
     Option.is_none(op_lexeme(e.annotation))
-  /* any other expression reads the same in parens */
+    && List.for_all(pieces, ~f=p =>
+         Option.is_some(Any.is_exp(p)) && !is_postfix_piece(p)
+       )
   | _ => false
   };
 
@@ -1780,13 +1784,30 @@ and parenthesize_mod_item =
         ),
         parenthesize(e),
       )
-    | ModExp({ term: MultiHole([word, Exp(rhs)]), _ } as e)
-        when is_keyword_and_operand(e) =>
+    | ModExp({ term: MultiHole(xs), _ } as e) when item_gap(e) =>
+      let pieces =
+        List.map(
+          xs,
+          ~f=
+            parenthesize_any(
+              ~parenthesization,
+              ~already_paren=true,
+              ~show_ascriptions,
+              ~show_filters,
+            ),
+        );
       ModExp({
         ...e,
         term:
-          MultiHole([word, Exp(parenthesize(~already_paren=true, rhs))]),
-      })
+          MultiHole(
+            paren_juxtaposed(
+              ~parenthesization,
+              ~sort=Mod,
+              e.annotation,
+              pieces,
+            ),
+          ),
+      });
     | ModExp(e) => ModExp(parenthesize(e))
     | ModType(tp, t) =>
       ModType(
@@ -5240,7 +5261,7 @@ and item_exp_to_pretty =
     | _ => false
     };
   if (settings.parenthesization == Defensive
-      && !(at_start && is_keyword_and_operand(e))
+      && !(at_start && item_gap(e) && !has_exposed_semi(seg))
       && (needs_item_parens || reads_as_items_printed(seg))) {
     let id = Id.derive(~salt="module-item-parens", Exp.rep_id(e));
     [
@@ -6087,6 +6108,7 @@ let rec strip_synthesized_shards =
         acc: Segment.t,
         ~form: Tile.t,
         ~takes_operand: bool,
+        ~after: Segment.t,
         ~has_prefix: bool,
         rest: Segment.t,
       ) => {
@@ -6152,6 +6174,34 @@ let rec strip_synthesized_shards =
           && List.exists(next, ~f=lacks_end(~is_item=false)) => (
         acc,
         without_line_break(rest),
+      )
+    /* A line can be the only thing that closes a nested brace.
+       Conversely, adding one after an unfinished member can move its
+       operand into the body of the enclosing definition. */
+    | [_, ..._]
+        when
+          Tile.has_label_of(form, ModBody) && Id.Map.mem(line_ends, form.id) => (
+        newlines(~on_one_line=false, ~blank=blank_after(form.id), ()) @ acc,
+        next,
+      )
+    | [_, ..._]
+        when
+          takes_operand
+          && !starts_line(next)
+          && !Id.Map.mem(line_ends, form.id)
+          && List.exists(after, ~f=(p: Piece.t) =>
+               switch (p) {
+               | Tile(t) =>
+                 (Sort.equal(t.sort, Mod) || Sort.equal(t.sort, Sig))
+                 && !Tile.has_end(Right, t)
+               | _ => false
+               }
+             ) => (
+        acc,
+        List.concat_map(without_line_break(rest), ~f=p =>
+          Id.Set.mem(line_starts, Piece.id(p))
+            ? [Secondary(mk_newline(Id.mk())), p] : [p]
+        ),
       )
     | [_, ..._] when takes_operand =>
       on_next_line(~blank=goes_on(next), next)
@@ -6483,6 +6533,7 @@ let rec strip_synthesized_shards =
             : after_missing_end(
                 acc,
                 ~form=kept_tile,
+                ~after,
                 ~takes_operand,
                 ~has_prefix=!List.is_empty(tok(last_shard)),
                 rest,
