@@ -257,7 +257,30 @@ let probed_type_binder = (text: string): bool => {
   go(false, tokens_of(text));
 };
 
-let exceptions = [
+/* Menhir erases an invocation as soon as it sees the parentheses.
+   The editor first asks the projector whether it can take that term.
+   A refusal (even a space at the edge of the argument suffices) leaves
+   the invocation itself in the program. In that case the fast
+   loader must give up. The grammar cannot predict the refusal. */
+let rec unexpanded = seg =>
+  Segment.exists_deep(
+    seg,
+    ~f=
+      fun
+      | Projector(p) => unexpanded(Piece.unparenthesize(p.syntax))
+      | Tile(_) as p =>
+        Option.is_some(
+          Option.bind(Piece.token_of(p), ~f=Token.of_projector_invoke),
+        )
+      | Grout(_)
+      | Secondary(_) => false,
+  );
+
+let exceptions = (~editor, ~fast) => [
+  (
+    "parses_the_program",
+    _ => Result.is_error(fast) && unexpanded(segment(editor)),
+  ),
   ("parses_the_program", hole_after_a_type_or_in_braces),
   ("parses_the_program", folded_entry_or_label),
   ("parses_the_program", probe_around_an_operator),
@@ -318,7 +341,7 @@ let outcome = (text: string): outcome => {
          holds ? None : Some(property)
        )
     |> List.partition_tf(~f=property =>
-         List.exists(exceptions, ~f=((excused, applies)) =>
+         List.exists(exceptions(~editor, ~fast), ~f=((excused, applies)) =>
            String.equal(excused, property) && applies(text)
          )
        );
@@ -561,6 +584,10 @@ let random_texts = {
 /* What the law found, or a review did, by the reason in Parser.mly or
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
+  (
+    "the editor keeps an invocation the projector refuses",
+    ["^^fold( x)", "fun ^^fold(x ) -> ^©", "x:^^fold(#c#T)", "^^slider(x)"],
+  ),
   ("A wildcard module binder", ["x : {module _ : Int}"]),
   (
     "An invalid module name agrees when accepted",
@@ -810,6 +837,7 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  ("a livelit name outside ASCII", ["^©"]),
   (
     "a saved trigger separates its argument from the preceding keyword",
     [
