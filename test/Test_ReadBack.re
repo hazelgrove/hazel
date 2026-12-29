@@ -1310,28 +1310,23 @@ let invalid_input_tests = (
         reprint("type T { let x; let y } in 1"),
       )
     ),
-    /* The print leaves out a space. */
     test_case(
-      "Known to fail: grouped otherwise without a delimiter", `Quick, () =>
+      "A missing opener keeps the form word apart from its child", `Quick, () =>
       List.iter(
-        [("theorem x ) = 1 in 2", "theoremx) = 1 in\n2")],
-        ~f=((typed, printed)) => {
-          let term = Option.value_exn(Typed.read(typed));
-          check(
-            string,
-            "the print of " ++ typed,
-            printed,
-            ExpToSegment.exp_to_segment(
-              ~settings=ExpToSegment.Settings.editable(~inline=false),
-              term,
-            )
-            |> EditingPrelude.print_seg,
-          );
+        [
+          "theorem x ) = 1 in 2",
+          "theorem w _ )(x):Int = (_ @ ^_^) @< Nat > in\n_\n+\n( ===h)",
+          "let x ) = 1 in 2",
+          "proof_object x ) end",
+          "x : proof_of y ) end",
+        ],
+        ~f=typed => {
+          check(bool, typed, true, check_words(typed));
           check(
             bool,
             "the same term over lines: " ++ typed,
-            false,
-            same_term_over_lines(term),
+            true,
+            same_term_over_lines(Option.value_exn(Typed.read(typed))),
           );
         },
       )

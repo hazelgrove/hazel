@@ -2735,8 +2735,10 @@ and parenthesize_entry
 let run_together = (s1, s2) =>
   Token.is_potential_operator(s1) && Token.begins_with_potential_operator(s2);
 
-/* [left_sort] is the sort of the form that [s1] opens. */
-let should_add_space = (~left_sort: Sort.t=Sort.Exp, s1, s2) =>
+/* A child after a form delimiter is never a call. Keep the space even
+   before a parenthesis that completion supplied, or removing it joins
+   the two words in `theorem x ) = 1 in 2`. */
+let should_add_space = (~after_delimiter=false, s1, s2) =>
   switch () {
   | _ when String.is_suffix(s1, ~suffix="(") => false
   | _ when String.is_suffix(s1, ~suffix="[") => false
@@ -2764,7 +2766,8 @@ let should_add_space = (~left_sort: Sort.t=Sort.Exp, s1, s2) =>
   | _
       when
         Token.is_potential_operand(s1)
-        && !Token.is_keyword_for_sort(left_sort, s1)
+        && !after_delimiter
+        && !Token.is_keyword(s1)
         && String.is_prefix(s2, ~prefix="(") =>
     false
   | _
@@ -2881,9 +2884,9 @@ let invalid_to_pretty = (~around=?, id, sort, str): pretty => {
 };
 
 /* A child between two delimiters, spaced from them. */
-let pad_child =
-    (~left_sort: Sort.t, l: Token.t, child: Segment.t, r: Token.t): Segment.t => {
-  let lspace = should_add_space(~left_sort, l, child |> Segment.first_string);
+let pad_child = (l: Token.t, child: Segment.t, r: Token.t): Segment.t => {
+  let lspace =
+    should_add_space(~after_delimiter=true, l, child |> Segment.first_string);
   let rspace = should_add_space(child |> Segment.last_string, r);
   (lspace ? [Secondary(mk_space(Id.mk()))] : [])
   @ (rspace ? child @ [Secondary(mk_space(Id.mk()))] : child);
@@ -2924,7 +2927,7 @@ let mk_form =
       children
     | AutoFormat =>
       Aba.map_abas(
-        ((l, child, r)) => pad_child(~left_sort=sort, l, child, r),
+        ((l, child, r)) => pad_child(l, child, r),
         Aba.mk(form.label, children),
       )
       |> Aba.get_bs
@@ -6123,7 +6126,6 @@ let rec strip_synthesized_shards =
           is_exact || b == a + 1
             ? span(~end_tok=false, a, b)
             : pad_child(
-                ~left_sort=Tile.mold(t).out,
                 Tile.token(t, a),
                 span(~end_tok=false, a, b),
                 Tile.token(t, b),
