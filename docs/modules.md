@@ -45,6 +45,8 @@ An item can have any of these forms.
 An item sees the items before it. Where several bind one name the last is the
 member, and the items between them see the earlier one.
 
+In `{ let y = theorem t = true in 1 }`, the module exports `y` and the fact `t` stays local to the theorem’s body.
+
 ### Using constructors outside a module
 
 ```hazel
