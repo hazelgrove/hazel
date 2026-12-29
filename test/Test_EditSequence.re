@@ -10,7 +10,8 @@ type key =
   | Tab
   | Undo
   | Redo
-  | PasteClipboard;
+  | PasteClipboard
+  | SetAutoprobe(AutoProbe.t);
 
 let show_key =
   fun
@@ -18,7 +19,8 @@ let show_key =
   | Tab => "Tab"
   | Undo => "Undo"
   | Redo => "Redo"
-  | PasteClipboard => "Paste clipboard";
+  | PasteClipboard => "Paste clipboard"
+  | SetAutoprobe(m) => "SetAutoprobe(" ++ AutoProbe.show(m) ++ ")";
 
 let show = keys => String.concat(~sep="; ", List.map(keys, ~f=show_key));
 let zipper = (m: History.Model.t) =>
@@ -33,6 +35,7 @@ let step = (clipboard, m: History.Model.t, key) => {
     | Undo => Globals(Undo)
     | Redo => Globals(Redo)
     | Tab => Editors(Scratch(CellAction(MainEditor(TAB))))
+    | SetAutoprobe(mode) => Globals(Set(SetAutoprobe(mode)))
     | PasteClipboard => active(paste(clipboard^))
     | Edit(Paste(text)) => active(paste(text))
     | Edit((Copy | Cut) as a) =>
@@ -290,6 +293,9 @@ let block = s => {
         Edit(Probe(ToggleAuto)),
         Edit(Probe(ToggleStatics)),
         Edit(Probe(RemoveAll)),
+        SetAutoprobe(Off),
+        SetAutoprobe(Caret),
+        SetAutoprobe(All),
       ]),
     ),
     (
@@ -654,7 +660,174 @@ let split_comment =
     },
   );
 
+/* Every manual probe and multi-probe anchor belongs to a live piece in the
+   segment or term map. */
+let no_orphan_probes = (m: History.Model.t): bool => {
+  let ed = Page.Update.get_editor(m.current).editor;
+  let z = ed.state.zipper;
+  let term_data = ed.syntax.term_data;
+  let seg_ids =
+    lazy(
+      Zipper.unselect_and_zip(~erase_buffer=true, z)
+      |> Segment.IDs.all
+      |> Language.Id.Set.of_list
+    );
+  let live = id =>
+    Language.Id.Map.mem(term_data, id)
+    || Language.Id.Set.mem(Lazy.force(seg_ids), id);
+  List.for_all(z.refractors.manuals, ~f=((id, _)) => live(id))
+  && List.for_all(Language.Id.Map.keys(z.refractors.multis.ids), ~f=live);
+};
+
+/* When autoprobe is off and no multi-probe anchors exist, no ephemeral probes
+   remain. */
+let no_stale_ephemerals = (m: History.Model.t): bool => {
+  let z = zipper(m);
+  !(
+    Poly.equal(m.current.globals.settings.autoprobe_mode, AutoProbe.Off)
+    && Language.Id.Map.is_empty(z.refractors.multis.ids)
+    && !Language.Id.Map.is_empty(z.refractors.multis.ephemerals)
+  );
+};
+
+/* Cursor motion leaves no completion buffer open, and undo/redo holds a buffer
+   only if it matches a fresh TyDi completion at the restored caret. */
+let no_stale_completion_buffer = (key: key, m: History.Model.t): bool => {
+  let ed = Page.Update.get_editor(m.current);
+  let z = ed.editor.state.zipper;
+  if (!Selection.is_buffer(z.selection)) {
+    true;
+  } else {
+    switch (key) {
+    | Edit(Move(_) | Unselect) => false
+    | Undo
+    | Redo =>
+      let clean = Buffer.buffer_clear(z);
+      let expected =
+        m.current.globals.settings.core.assist
+        && m.current.globals.settings.core.statics
+          ? Buffer.set_tydi_buffer(
+              Indicated.ci_for_completion(clean, ed.statics.info_map),
+              clean,
+            )
+          : clean;
+      Selection.is_buffer(expected.selection)
+      && String.equal(
+           Printer.of_segment(~holes="?", z.selection.content),
+           Printer.of_segment(~holes="?", expected.selection.content),
+         );
+    | _ => true
+    };
+  };
+};
+
+/* Whenever no call stack is pinned, no pinned span remains. */
+let pinned_span_matches_pinned_stack = (m: History.Model.t): bool => {
+  let sf = zipper(m).refractors.sample_focus;
+  Option.is_some(sf.pinned_stack) || Option.is_none(sf.pinned_span);
+};
+
+/* The measured caret point lies within the document's measured row range. */
+let caret_within_measured_rows = (m: History.Model.t): bool => {
+  let ed = Page.Update.get_editor(m.current).editor;
+  let pt = Zipper.Caret.point(ed.syntax.measured, ed.state.zipper);
+  pt.row >= 0
+  && pt.row <= Measured.total_rows(ed.syntax.measured)
+  && pt.col >= 0;
+};
+
+/* Tab has a completion action if and only if the caret owns a quiver chip. */
+let tab_matches_owned_quiver = (m: History.Model.t): bool => {
+  let z = zipper(m);
+  let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  Bool.equal(
+    Option.is_some(CompletionQuery.tab_action(z)),
+    !List.is_empty(CompletionQuery.chips_at_caret(~seg, z)),
+  );
+};
+
+/* First violated session invariant at the current step, if any. */
+let first_invariant_violation =
+    (key: key, m: History.Model.t): option(string) =>
+  List.find_map(
+    [
+      ("no_orphan_probes", () => no_orphan_probes(m)),
+      ("no_stale_ephemerals", () => no_stale_ephemerals(m)),
+      (
+        "no_stale_completion_buffer",
+        () => no_stale_completion_buffer(key, m),
+      ),
+      (
+        "pinned_span_matches_pinned_stack",
+        () => pinned_span_matches_pinned_stack(m),
+      ),
+      ("caret_within_measured_rows", () => caret_within_measured_rows(m)),
+      ("tab_matches_owned_quiver", () => tab_matches_owned_quiver(m)),
+    ],
+    ~f=((name, holds)) =>
+    holds() ? None : Some(name)
+  );
+
+let check_invariants = (~attempt, keys): option((string, list(key))) => {
+  let prefix = ref([]);
+  let failed = ref(None);
+  let record = key => {
+    attempt();
+    prefix := [key, ...prefix^];
+  };
+  let observe = (_, key, _, after) =>
+    if (Option.is_none(failed^)) {
+      switch (first_invariant_violation(key, after)) {
+      | Some(prop) => failed := Some((prop, List.rev(prefix^)))
+      | None => ()
+      };
+    };
+  run(~observe, ~attempt=record, keys);
+  failed^;
+};
+
+let rec shorten_invariant = ((prop, keys) as fault) => {
+  let same = smaller =>
+    check_invariants(~attempt=() => (), smaller)
+    |> Option.filter(~f=((p, _)) => String.equal(prop, p));
+  switch (
+    shrink(keys)
+    |> QCheck.Iter.map(same)
+    |> QCheck.Iter.find(Option.is_some)
+    |> Option.join
+  ) {
+  | None => fault
+  | Some(found) => shorten_invariant(found)
+  };
+};
+
+let session_invariants_law = {
+  let actions = QuickAndSlow.aim("actions checked");
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=250,
+    ~aims=[actions],
+    "Edit sequences preserve session invariants",
+    QCheck.make(~print=show, histories),
+    keys =>
+    switch (
+      check_invariants(~attempt=() => QuickAndSlow.reach(actions), keys)
+    ) {
+    | None => true
+    | Some(fault) =>
+      let (prop, minimal) = shorten_invariant(fault);
+      QCheck.Test.fail_reportf(
+        "Property `%s` failed after:\n%s",
+        prop,
+        show(minimal),
+      );
+    }
+  );
+};
+
 let tests = (
   "Edit Sequence",
-  [no_rules, across_forms, multiline, split_comment, ...law],
+  [no_rules, across_forms, multiline, split_comment]
+  @ law
+  @ session_invariants_law,
 );
