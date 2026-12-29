@@ -828,23 +828,39 @@ let proof_alias = d => {
     } else {
       name ++ ".x";
     };
-  let compare = name => {
+  let compare = (~force=false, name) => {
     let (a, b) = d.other_first ? (owner, name) : (name, owner);
-    /* Selecting y forces the seal on P, even in an otherwise unused
-       module. Agreement in the empty runtime context matters too. */
-    fmt(
-      "let m:{type P=proof_of %s end;let y:Int}={type P=proof_of %s end;let y=1} in m.y",
-      proposition(a),
-      proposition(b),
-    );
+    /* The cast can be elided in the direct case. Width and the
+       round trip through ? still require a runtime comparison. */
+    let view = fmt("{type P=proof_of %s end;let y:Int}", proposition(a));
+    let extra = force && d.shadow ? ";let h=0" : "";
+    let body =
+      fmt("{type P=proof_of %s end;let y=1%s}", proposition(b), extra);
+    if (force) {
+      let rhs = d.shadow ? body : "(" ++ body ++ ":?)";
+      fmt("let m=%s in (m:%s).y", rhs, view);
+    } else {
+      fmt("let m:%s=%s in m.y", view, body);
+    };
   };
   let pre = fmt("module A=%s in ", module_(x));
-  let same = pre ++ by(d, owner, compare);
-  expect(
-    same,
-    "proposition through a second name",
-    "1",
-    value(clean(same)),
+  List.iter(
+    [false, true],
+    ~f=force => {
+      let same = pre ++ by(d, owner, name => compare(~force, name));
+      let c = clean(same);
+      let stepped =
+        switch (Eval.full_small_step_reduction(~step_limit=200, c.elab)) {
+        | StepLimitExceeded => fail(same, "the projection did not finish")
+        | LimitedCompleted((v, _)) => Eval.printed_with_ascriptions(v)
+        };
+      expect(
+        same,
+        "public projection in evaluator and stepper",
+        "1\n1",
+        value(c) ++ "\n" ++ stepped,
+      );
+    },
   );
   let different =
     pre ++ fmt("module C=%s in ", module_(other)) ++ compare(path(d, "C"));
@@ -1620,6 +1636,8 @@ let entries = [
     ~paths=false,
     ~more=[
       ("nested modules", d => !List.is_empty(d.inside)),
+      ("width casts", d => d.shadow),
+      ("casts through unknown", d => !d.shadow),
       ...aliases_used,
     ],
     "a quoted value has the same owner through a second name",
