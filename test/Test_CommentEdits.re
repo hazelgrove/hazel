@@ -443,6 +443,34 @@ let neighbours = {
   );
 };
 
+let edges = () => {
+  let text = "#abc#";
+  let key = perform(_, [Insert("#")]);
+  List.iter(
+    [0, 2, 4, 5],
+    ~f=i => {
+      let z = key(at(text, 0, i));
+      check(string, "the existing comment", text, source(z));
+      check_point(0, 5, z);
+    },
+  );
+  List.iter([(0, 1), (1, 0), (4, 5), (5, 4)], ~f=((a, b)) =>
+    List.iter(
+      [back, del, Cut],
+      ~f=d => {
+        let z = perform(select(text, (0, a), (0, b)), [d]);
+        check(
+          string,
+          "one selected hash",
+          min(a, b) == 0 ? "abc#" : "#abc",
+          source(z),
+        );
+        same(text, key(z));
+      },
+    )
+  );
+};
+
 let tests = (
   "Comment Edits",
   [
@@ -481,6 +509,7 @@ let tests = (
     ),
     run("ordinary keys and closing a comment at End", open_keys),
     run("toggle an open line twice", open_toggle),
+    run("a comment at either side and a selected delimiter", edges),
   ]
   @ law("Loading and paste continue an open comment", pastes)
   @ law("Cmd+/ chooses only these rows and reverses itself", toggles)

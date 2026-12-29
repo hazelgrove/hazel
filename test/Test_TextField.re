@@ -133,7 +133,14 @@ module Field = {
     if (retype) {
       replace(f, "#");
     } else if (!in_comment(s, i)) {
-      pair();
+      let closing =
+        i < String.length(s) && s.[i] == '#'
+          ? String.index_from(s, i + 1, '#') : None;
+      switch (closing) {
+      | Some(j) => at(s, j + 1)
+      | None when i > 0 && s.[i - 1] == '#' => f
+      | None => pair()
+      };
     } else {
       switch (String.index_from(s, i, '#')) {
       | Some(j) => at(s, j + 1)
@@ -584,7 +591,34 @@ let inside = {
   @ [Undo, Redo];
 };
 
-let hashes = QCheck.Gen.oneof([erase_hashes, inside]);
+/* Replacing the deleted delimiter is a single literal key, even
+   after selecting it or when it became part of a different pair. */
+let retype_hash = {
+  open QCheck.Gen;
+  /* A screen column is a source offset up to the first operand.
+     Between two operands Hazel can display a missing operator with
+     no corresponding character in the field. Aim at a delimiter in
+     the leading comments, with arbitrary fragments to its right. */
+  let* pairs =
+    list_size(int_range(0, 3), oneof_list(["##", "#a# ", "#123#"]));
+  let* partial = oneof_list(["", "#", "# a ", "#123"]);
+  let before = String.concat(pairs) ++ partial;
+  let* rest = CommentExamples.fragments_with(["a "]);
+  let text = before ++ rest;
+  let i = String.length(before);
+  let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
+  let del = Edit(Destruct(Local(Right, ByChar)));
+  let+ erase =
+    oneof_list([
+      [click(at(i)), del],
+      [click(at(i + 1)), backspace],
+      [select(i, i + 1), backspace],
+      [select(i + 1, i), del],
+    ]);
+  [Edit(Paste(text)), ...erase] @ [Edit(Insert("#")), Undo, Redo];
+};
+
+let hashes = QCheck.Gen.oneof([erase_hashes, inside, retype_hash]);
 
 let repair =
   Alcotest.test_case(

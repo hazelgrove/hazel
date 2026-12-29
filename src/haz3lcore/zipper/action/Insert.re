@@ -953,25 +953,34 @@ let go = (~auto_indent: bool=true, char: string, z: t, ~root): option(t) => {
 /* Keyboard pairing is a gesture. Pasting, loading, completing and
    putting back a deleted delimiter all insert the literal text. */
 let key = (~retype_hash, char, z: t, ~root) => {
-  let literal = () => go(char, z, ~root);
-  if (!Token.is_comment_delim(char)
-      || retype_hash
-      || !Selection.is_empty(z.selection)) {
-    literal();
-  } else {
-    switch (Zipper.in_comment(z)) {
-    | Some({ caret: Inner(_), _ } as z)
-        when
-          Option.exists(Siblings.neighbor(Right, z.relatives.siblings), ~f=p =>
-            !Piece.is_unclosed_comment(p)
-          ) =>
+  let insert = (z: t) => {
+    switch (z.caret, Siblings.neighbors(z.relatives.siblings)) {
+    /* Keep the keyboard's step past an existing comment, including
+       when the caret is already just outside either delimiter. */
+    | (Inner(_) | Outer, (_, Some(Secondary({ content: Comment(_), _ })))) =>
       z |> Caret.set(Outer) |> Zipper.move(Right)
-    | Some(z) => go(char, z, ~root)
-    | None when Zipper.within_string_or_label(z) => literal()
-    | None =>
-      let* z = go(char ++ char, z, ~root);
-      let+ z = Zipper.move(Left, z);
-      Caret.set(Inner(0), z);
+    | (Outer, (Some(Secondary({ content: Comment(_), _ })), _)) => Some(z)
+    | (Inner(_) | Outer, _) =>
+      /* Everywhere else a new comment starts with a pair, unless
+         the key is text inside an existing literal. */
+      switch (Zipper.in_comment(z)) {
+      | Some(z) => go(char, z, ~root)
+      | None when Zipper.within_string_or_label(z) => go(char, z, ~root)
+      | None =>
+        let* z = go(char ++ char, z, ~root);
+        let+ z = Zipper.move(Left, z);
+        Caret.set(Inner(0), z);
+      }
+    };
+  };
+  if (!Token.is_comment_delim(char) || retype_hash) {
+    go(char, z, ~root);
+  } else if (Selection.is_empty(z.selection)) {
+    insert(z);
+  } else {
+    switch (try_wrap_selection(char, z, ~root)) {
+    | Some(z) => Some(z)
+    | None => insert(Zipper.normalize_and_destroy_selection(z, ~root))
     };
   };
 };

@@ -37,8 +37,25 @@ let delete_selection = (z: t, ~root) =>
   | ([_, ..._], _) =>
     /* Normalizing a range within one token can consume the entire
        selection, leaving only the characters that are to be kept. */
+    let erased_hash =
+      switch (z.selection.content) {
+      | [Secondary(s)] when Secondary.is_comment(s) =>
+        Token.is_comment_delim(
+          Zipper.trim_selected_text(z, Secondary.get_string(s.content)),
+        )
+      | _ => false /* One delimiter belongs to just one comment. */
+      };
     let z = Zipper.normalize_char_selection(z, ~root);
-    Some(remove_selection(z));
+    Some(
+      remove_selection(
+        erased_hash
+          ? {
+            ...z,
+            comment_edit: Some(DeletedHash),
+          }
+          : z,
+      ),
+    );
   };
 
 /* Caret sits in a line's leading whitespace: only spaces between it
