@@ -71,7 +71,7 @@ let union = (co_ctxs: list(t)): t =>
     List.map(names^, ~f=((name, uses)) =>
       switch (uses^) {
       | [entries] => (name, entries)
-      | many => (name, List.concat(List.rev(many)))
+      | ([] | [_, _, ..._]) as many => (name, List.concat(List.rev(many)))
       }
     );
   };
