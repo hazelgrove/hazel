@@ -299,41 +299,92 @@ let neighbours_test =
     },
   );
 
+/* A worker response can contain a closure and the result of sealing
+   it, with both value bindings and theorem statements in scope. */
+let different_environments = () => {
+  let name = Util.Id.mk();
+  let statement = t => Exp.asc(Exp.int(1), t);
+  let original =
+    Environment.extend(Environment.empty, ("v", statement(ty_a())));
+  let with_fact =
+    Environment.extend_fact(original, (name, statement(ty_a())));
+  let closure = env => Exp.closure(env, Exp.var("v"));
+  let env_of = (e: Language.Exp.t) =>
+    switch (e.term) {
+    | Closure(env, _)
+    | FixF(_, _, Some(env)) => env
+    | _ => fail("lost a captured environment")
+    };
+  let seal = e => DHExp.ty_subst(~into_closures=true, Typ.int(), tp_a(), e);
+  let pair =
+    Exp.tuple([
+      closure(with_fact),
+      Language.Exp.fresh(
+        FixF(Pat.var("f"), Exp.var("v"), Some(with_fact)),
+      ),
+    ]);
+  let (sealed, via_fix) =
+    switch (seal(pair).term) {
+    | Tuple([left, right]) => (
+        TupleEntry.value(left),
+        TupleEntry.value(right),
+      )
+    | _ => fail("lost a pair of closures")
+    };
+  let mapped = Environment.map(_ => statement(Typ.bool()), with_fact);
+  let (send, receive) =
+    Util.StructureShareSexp.structure_share_in(
+      Language.Exp.sexp_of_t,
+      Language.Exp.t_of_sexp,
+    );
+  let contents = (t, env) => {
+    let expected = Some(statement(t));
+    check(option(exp), "value", expected, Environment.lookup(env, "v"));
+    check(
+      option(exp),
+      "fact",
+      expected,
+      Environment.lookup_fact(env, name),
+    );
+  };
+  let original = closure(with_fact);
+  contents(
+    ty_a(),
+    env_of(
+      DHExp.ty_subst(~into_closures=false, Typ.int(), tp_a(), original),
+    ),
+  );
+  contents(Typ.int(), env_of(sealed));
+  let batch = Exp.tuple([original, sealed, via_fix, closure(mapped)]);
+  switch (batch |> send |> receive |> Language.Exp.term_of) {
+  | Tuple([old, after, fixed, copied]) =>
+    let sent = item => env_of(TupleEntry.value(item));
+    contents(ty_a(), sent(old));
+    contents(Typ.int(), sent(after));
+    contents(Typ.int(), sent(fixed));
+    contents(Typ.bool(), sent(copied));
+  | _ => fail("lost closure batch")
+  };
+  check(
+    bool,
+    "both captured the same rewritten prefix",
+    true,
+    phys_equal(env_of(sealed), env_of(via_fix)),
+  );
+  check(
+    bool,
+    "changed evidence distinguishes the closure",
+    false,
+    Equality.semantic.exp(original, sealed),
+  );
+};
 let ty_subst_tests = [
-  neighbours_test,
   test_case(
-    "Sealing a closure substitutes in the facts of the same run",
+    "A worker keeps both the original and the sealed environment",
     `Quick,
-    () => {
-      let name = Util.Id.mk();
-      let statement = t => Exp.asc(Exp.int(1), t);
-      let env =
-        Environment.extend(Environment.empty, ("v", statement(ty_a())));
-      let env = Environment.extend_fact(env, (name, statement(ty_a())));
-      let closure = Language.Exp.fresh(Closure(env, Exp.var("v")));
-      List.iter([true, false], ~f=into_closures =>
-        switch (
-          DHExp.ty_subst(~into_closures, Typ.int(), tp_a(), closure).term
-        ) {
-        | Closure(env, _) =>
-          let expected = Some(statement(into_closures ? Typ.int() : ty_a()));
-          check(
-            option(exp),
-            "fact",
-            expected,
-            Environment.lookup_fact(env, name),
-          );
-          check(
-            option(exp),
-            "value",
-            expected,
-            Environment.lookup(env, "v"),
-          );
-        | _ => fail("lost the closure")
-        }
-      );
-    },
+    different_environments,
   ),
+  neighbours_test,
   test_case("ty_subst replaces the type variable in ascriptions", `Quick, () =>
     check(
       exp,

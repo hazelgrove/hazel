@@ -106,24 +106,8 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
         envs := Id.Map.set(envs^, ~key=id, ~data=env);
         env;
       };
-    let rec go_env = (env: Environment.t(t)): Environment.t(t) =>
-      switch (env) {
-      | Empty => Empty
-      | E({ id, binding: (name, value), prev_env, _ }) =>
-        once(id, () =>
-          Environment.extend(~id, go_env(prev_env), (name, go(value)))
-        )
-      /* A fact shares the run's types, but never binds a value. */
-      | Fact({ id, fact: (name, statement), prev_env, _ }) =>
-        once(id, () =>
-          Environment.extend_fact(
-            ~id,
-            go_env(prev_env),
-            (name, go(statement)),
-          )
-        )
-      }
-    and in_env = env => into_closures ? go_env(env) : env
+    let rec in_env = env =>
+      into_closures ? Environment.map(~once, go, env) : env
     and go = exp =>
       Exp.map_term(
         ~f_typ=(_, typ) => subst(typ),

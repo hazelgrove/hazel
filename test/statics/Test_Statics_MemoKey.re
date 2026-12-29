@@ -260,20 +260,22 @@ let closure_chain_signed_zero =
     },
   );
 
-/* Sharing is by physical identity, not by env id: `Environment.map` keeps
-   ids, so a mapped copy with a different float is still walked. */
+/* FloatLitBits uses physical sharing. Give the copies the same
+   id deliberately, as in the reuse-index test below. */
 let same_id_copy_walked =
   test_case(
     "an env copy reusing ids is still walked",
     `Quick,
     () => {
-      let env =
+      let id = Id.mk();
+      let node = x =>
         Environment.extend(
+          ~id,
           Environment.empty,
-          ("x", IdTagged.FreshGrammar.Exp.float(0.0)),
+          ("x", IdTagged.FreshGrammar.Exp.float(x)),
         );
-      let copy =
-        Environment.map(_ => IdTagged.FreshGrammar.Exp.float(-0.0), env);
+      let env = node(0.0);
+      let copy = node(-0.0);
       let { FloatLitBits.bits, envs: _ } =
         key_bits(
           IdTagged.FreshGrammar.Exp.(
