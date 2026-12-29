@@ -453,6 +453,52 @@ let comment_indent =
     },
   );
 
+let exposed_spaces =
+  Alcotest.test_case(
+    "Spaces exposed by splitting a quoted token stay spaces through completion",
+    `Quick,
+    () => {
+      let select = (a, b) => Edit(Select(PointToPoint((at(a), at(b)))));
+      let play = (q, accept) =>
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (before, key, clipboard, after) => {
+              start((), before, key, clipboard, after);
+              switch (key) {
+              | Edit(Insert(_)) =>
+                Alcotest.(check(bool))(
+                  "no space becomes a code token",
+                  false,
+                  List.mem(
+                    words(segment(zipper(after))),
+                    " ",
+                    ~equal=String.equal,
+                  ),
+                )
+              | _ => ()
+              };
+            },
+          [
+            Edit(Paste(q ++ "x + y>=]")),
+            select(8, 6),
+            Edit(Insert(q)),
+            select(5, 2),
+            Edit(Destruct(Line(Left))),
+            select(3, 2),
+            accept,
+          ],
+        );
+      List.iter(
+        quotes,
+        ~f=q => {
+          play(q, Tab);
+          play(q, Edit(ApplyCompletion(All)));
+        },
+      );
+    },
+  );
+
 let tests = (
   "Completion Law",
   [
@@ -460,6 +506,7 @@ let tests = (
     repeated_prefix,
     probe,
     comment_indent,
+    exposed_spaces,
     ...law(
          ~cases,
          ~start,
