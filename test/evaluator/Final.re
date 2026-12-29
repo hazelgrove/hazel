@@ -556,8 +556,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
       may_hide(left, right) || may_hide(right, left) ? Some(Hole) : stuck()
     | _ => Option.first_some(why, failed)
     };
-  /* A theorem can be blocked by a marked binder. Every remaining
-     form must step or have disappeared during elaboration. */
+  /* An unfinished name is a hole. With a name the theorem must step. */
   | Theorem(h, _, _) =>
     switch (h.term) {
     | EmptyHole

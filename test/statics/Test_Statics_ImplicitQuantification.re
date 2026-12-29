@@ -2090,7 +2090,7 @@ let y : O.I.T = ? in y|},
               "let x : (abs a -> Int)(Bool) = 1 + (let _ = ([] : [a]) in 0)",
             ),
             used(
-              "let _ : proof_of (type a = Int in true) end = (fun (_ : [a]) -> proof_object (type a = Int in true) end)([])",
+              "theorem t = (type a = Int in true) in let _ = (fun (_ : [a]) -> true)([])",
             ),
             used("let g : [poly a -> a -> a] = (fun (_ : [a]) -> [])([])"),
             used(
@@ -2123,10 +2123,10 @@ let y : O.I.T = ? in y|},
             used(
               "let _ = (module a = { module P = { let x = 1 } } in ([] : [a]))",
             ),
-            /* Uses in the types of signatures and in propositions count. */
+            /* Uses in signatures and theorem statements count. */
             used("type S = { type T = a; let x : T }"),
             used("let m : { type T = a; let x : Int } = { let x = 1 }"),
-            used("type T = proof_of ([] : [a]) == [] end"),
+            used("theorem t = ([] : [a]) == []"),
             id
             ++ {|let f : a -> a = let m : { type a = Int; let x : a } = { type a = Int; let x = 1 } in id in f@<Bool>(true)|},
             /* A `poly` further inside gets its `typfun`, if it is not named. */

@@ -6671,7 +6671,7 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
 /* Polymorphic compare and hash take 0.0 and -0.0 as equal, so a key holding
    a zero float literal (in `ana`, `ctx` or `e`) must also be told apart by
    `FloatLitBits.of_key`, the bits of every float literal: else an
-   id-preserving edit 0.0 -> -0.0 (in the program, or in a proof type or
+   id-preserving edit 0.0 -> -0.0 (in the program, or in a hole or
    context binding) would hit the cache and return the old elaboration.
 
    `of_key` walks the whole key, builtins ctx included, so running it on

@@ -879,7 +879,7 @@ let equality_with =
     | None => typ_within(equal_to, alphas_exp, alphas_typ, t1, t2)
     }
   and typ_within = (equal_to, alphas_exp, alphas_typ, t1, t2) => {
-    // This function takes alphas_exp for the theorem keyword branches which have expressions in types.
+    /* A type hole can contain expressions. */
     let any' = any(alphas_exp, alphas_typ);
     let typ' = typ_among(equal_to, alphas_exp, alphas_typ);
     let under = (bound: Alphas.t(TyVar.t), t1, t2) => {

@@ -212,8 +212,8 @@ let unbound_to_unknown: (Ctx.t, t) => t;
    as (an unbound type name, or an invalid one) made an unknown that keeps
    none. Displayed, the token would read as a type of that name, which a
    bound type shown beside it may be. One that stands for an ill-kinded
-   type (ill_kinded) no longer says for which. Terms held as the user wrote
-   them (a multihole's, a proof type's) keep theirs. */
+   type (ill_kinded) no longer says for which. Terms held in a multi-hole as the user
+   wrote them keep theirs. */
 let forget_tokens: t => t;
 
 /* Bind the type variable [tp], a pattern naming [name], over a scope, as

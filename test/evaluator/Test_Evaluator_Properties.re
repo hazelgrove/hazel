@@ -763,8 +763,6 @@ let kinds_decided = (exp: Exp.t): list(string) => {
           };
           continue(p);
         },
-      /* a type quotes the program's own expressions, in a `proof_of` */
-      ~f_typ=(_, ty) => ty,
       exp,
     );
   List.rev(found^);

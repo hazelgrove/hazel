@@ -7823,7 +7823,7 @@ let all_ids = (ty: t): list(Id.t) => {
       ty: t,
     );
   /* The annotations of a sum's variants are not terms', wherever the sum is:
-     also inside a malformed label, a hole, a proposition or a signature. */
+     also inside a malformed label, a hole or a signature. */
   let _: t =
     map_term(
       ~f_typ=
