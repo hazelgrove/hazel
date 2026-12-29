@@ -1,0 +1,172 @@
+/* A model of the undo and redo stacks. Save the actual state before
+   an action. On navigation check the restored state, including the
+   identity of every piece, offsets at both ends of the selection,
+   spaces held by holes, goal column, folds and probes. */
+open Haz3lcore;
+open Web;
+open Test_EditSequence;
+
+let state = (m: History.Model.t) =>
+  Page.Update.get_editor(m.current).editor.state;
+
+/* The inline suggestion is a comment with a generated id. Compare the
+   text a Tab would take. Recalculation can allocate a fresh id. */
+let snapshot = m => {
+  let s = state(m);
+  let suggestion = TyDi.get_unparsed_buffer(s.zipper);
+  let code = {
+    ...s,
+    zipper: Zipper.clear_unparsed_buffer(s.zipper),
+  };
+  (suggestion, Perform.sexp_of_state(code));
+};
+
+let expect = (which, expected, actual) => {
+  let (offer, before) = snapshot(expected);
+  let (restored, after) = snapshot(actual);
+  if (!Sexp.equal(before, after)) {
+    wrong(
+      "history",
+      which ++ " state",
+      Printf.sprintf(
+        "before %s\nafter %s",
+        Sexp.to_string(before),
+        Sexp.to_string(after),
+      ),
+    );
+  };
+  if (!Option.equal(String.equal, offer, restored)) {
+    wrong(
+      "history",
+      which ++ " suggestion",
+      Printf.sprintf(
+        "before %s\nafter %s",
+        Option.value(offer, ~default="(none)"),
+        Option.value(restored, ~default="(none)"),
+      ),
+    );
+  };
+};
+
+let historic = (before, key) =>
+  switch (key) {
+  | Edit(Copy | Move(_) | Select(_) | Unselect)
+  | Undo
+  | Redo => false
+  | Tab =>
+    let z = zipper(before);
+    Selection.is_buffer(z.selection)
+    || Option.is_some(CompletionQuery.tab_action(z))
+    || Zipper.can_put_down(z);
+  | Edit(_)
+  | PasteClipboard => true
+  };
+
+let start = () => {
+  let past = ref([]);
+  let future = ref([]);
+  let restore = (which, from, dest, before, after) =>
+    switch (from^) {
+    | [] => expect(which ++ " at the end", before, after)
+    | [saved, ...rest] =>
+      expect(which, saved, after);
+      from := rest;
+      dest := [before, ...dest^];
+    };
+  (before, key, _clipboard, after) => {
+    switch (key) {
+    | Undo => restore("undo", past, future, before, after)
+    | Redo => restore("redo", future, past, before, after)
+    | Edit(_)
+    | Tab
+    | PasteClipboard =>
+      if (!phys_equal(before, after) && historic(before, key)) {
+        past := [before, ...past^];
+        future := [];
+      }
+    };
+    let length = (which, expected, actual) =>
+      if (List.length(expected) != List.length(actual)) {
+        wrong(
+          "history",
+          which ++ " depth",
+          Printf.sprintf(
+            "expected %d, got %d",
+            List.length(expected),
+            List.length(actual),
+          ),
+        );
+      };
+    length("undo", past^, after.undo_stack);
+    length("redo", future^, after.redo_stack);
+  };
+};
+
+let restores =
+  Alcotest.test_case(
+    "History around Tab, accept-all, a probe and a fold",
+    `Quick,
+    () => {
+      let replay = keys => run(~observe=start(), ~attempt=_ => (), keys);
+      let wrap =
+        type_keys("if a") @ [Edit(Select(All)), Edit(Insert("("))];
+      List.iter([Tab, Edit(ApplyCompletion(All))], ~f=accept =>
+        replay(wrap @ [accept, Undo, Redo, Undo, backspace, Undo, accept])
+      );
+      replay([
+        Edit(Paste("1 + 2")),
+        Edit(Select(All)),
+        Edit(Probe(ToggleManual)),
+        Edit(Project(SetIndicated(Specific(Fold)))),
+        Undo,
+        Undo,
+        Redo,
+        Redo,
+      ]);
+    },
+  );
+
+let restored_offer =
+  Alcotest.test_case(
+    "Undo and redo restore the suggestion that Tab would take",
+    `Quick,
+    () => {
+      let word = type_keys("th");
+      let dismissed = word @ [left, Edit(Move(Local(Right, ByChar)))];
+      let play = (keys, expected) => {
+        let observe = start();
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (before, key, clipboard, after) => {
+              observe(before, key, clipboard, after);
+              if (Poly.equal(key, Tab)) {
+                let z = Zipper.clear_buffer(zipper(after));
+                Alcotest.(check(string))(
+                  "text after Tab",
+                  expected,
+                  Printer.of_zipper(~holes="", ~concave_holes="", z),
+                );
+              };
+            },
+          keys,
+        );
+      };
+      play(word @ [Tab, Undo, Tab], "theorem ");
+      play(dismissed @ [Edit(Insert("x")), Undo, Tab], "th");
+      play(dismissed @ [Undo, Redo, Tab], "th");
+    },
+  );
+
+let tests = (
+  "History Law",
+  [
+    restores,
+    restored_offer,
+    ...law(
+         ~start,
+         ~kinds=["history"],
+         "Undo and redo restore every editor state",
+       ),
+  ],
+);

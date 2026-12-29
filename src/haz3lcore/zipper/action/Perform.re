@@ -725,13 +725,12 @@ let act =
     };
   | Insert(char) => z |> Insert.go(char, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
-    let z = z |> Zipper.clear_unparsed_buffer |> Move.unselect_at_focus;
-    switch (
-      CompletionQuery.chip_at_caret(z)
-      |> Option.bind(_, ~f=CompletionQuery.tab_text(z))
-    ) {
+    switch (CompletionQuery.next_input(z)) {
     | None => Error(Cant_put_down)
-    | Some(text) =>
+    | Some((z, `Plain(text))) =>
+      Settle.type_text(Token.to_list(text), z, ~root)
+      |> return(Cant_put_down)
+    | Some((z, `ProtectHoles(text, after))) =>
       /* Parse the short completion with its leading hole as a marker TILE:
          ordinary regrouting would move an implicit hole ahead of the user's
          spaces. Restore protected holes and the new marker after all shards
@@ -768,10 +767,26 @@ let act =
           siblings: (protect(l), protect_right ? protect(r) : r),
         },
       };
-      Parser.to_zipper(~root, ~was=z, ~zipper_init=protected_z, text)
-      |> Option.map(~f=restore)
+      let type_part = (text, z) =>
+        Settle.type_text(
+          ~auto_indent=false,
+          ~defer_triggers=true,
+          Token.to_list(text),
+          z,
+          ~root,
+        );
+      /* A trigger reads the syntax immediately left of the caret.
+         Restore the holes before it runs, and let it see the delimiter
+         before typing any padding that would hide it. Without padding
+         Perform.settle already runs the trigger at the delimiter. */
+      type_part(text, Settle.step(~was=z, protected_z, ~root))
+      |> Option.bind(~f=z => {
+           let z = restore(z);
+           after == ""
+             ? Some(z) : type_part(after, Settle.trigger(z, ~root));
+         })
       |> return(Cant_put_down);
-    };
+    }
   | ApplyCompletion(All) => ok(Materialize.all(z, ~root))
   | ApplyCompletion(One(id)) =>
     Materialize.one(z, ~root, id) |> return(Cant_put_down)

@@ -433,6 +433,31 @@ let operator_tests = (
       ~code={|let x : String = "a" ++¦|},
       ~expect=None,
     ),
+    test_case(
+      "A comma can introduce fields with labels",
+      `Quick,
+      () => {
+        let offered = (src, expected) => {
+          let ci =
+            ci_at_caret(Test_Editing.parse_zipper(src)) |> Option.value_exn;
+          check(
+            bool,
+            src,
+            expected,
+            List.exists(
+              TyDiForms.suggest_operator(ci), ~f=(s: TyDiSuggestion.t) =>
+              String.equal(s.content, ",")
+            ),
+          );
+        };
+        offered("let t : (a=Int, b=Bool) = v¦", true);
+        offered("let t : (Int, b=Bool) = v¦", true);
+        offered("let t : (Int, Bool) = v¦", true);
+        offered("let t : Int = v¦", false);
+        offered("let v¦ : (a=Int, b=Bool) = ? in v", true);
+        offered("let v¦ : Int = ? in v", false);
+      },
+    ),
   ],
 );
 

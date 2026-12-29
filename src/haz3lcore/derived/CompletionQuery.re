@@ -299,50 +299,41 @@ let padding =
   (before ++ hole, after);
 };
 
-let tab_text =
-    (z: Zipper.t, ins: CanonicalCompletion.insertion): option(string) =>
-  switch (ins.delimiters) {
-  | [] => None
-  | [d, ..._] =>
+let next_delimiter = (~seg=?, z) =>
+  switch (chip_at_caret(~seg?, z)) {
+  | None
+  | Some({ delimiters: [], _ }) => None
+  | Some({ delimiters: [{ typed_len: Some(n), text, _ }, ..._], _ })
+      when n >= String.length(text) =>
+    None
+  | Some({ delimiters: [d, ..._], _ }) => Some(d)
+  };
+
+/* Type only the rest of a witnessed delimiter. For an empty pair, the
+   placeholder disappears as its brackets join. All other insertions
+   keep any intervening holes and spaces in place. */
+let next_input = z => {
+  open OptUtil.Syntax;
+  let z = insertion_caret(z);
+  let+ d = next_delimiter(z);
+  let input =
     switch (d.typed_len) {
-    | Some(n) when n < String.length(d.text) =>
-      Some(String.sub(d.text, ~pos=n, ~len=String.length(d.text) - n))
-    | Some(_) => None
+    | Some(n) => `Plain(String.drop_prefix(d.text, n))
     | None =>
       let (before, after) = padding(z, d);
-      Some(before ++ d.text ++ after);
-    }
-  };
+      let text = before ++ d.text;
+      fuses_empty(fst(z.relatives.siblings), d.text)
+        ? `Plain(text ++ after) : `ProtectHoles((text, after));
+    };
+  (z, input);
+};
 
-/* An opener: the tile's LEADING shard, not a witness in progress */
-let is_opener = (ins: CanonicalCompletion.insertion): bool =>
-  switch (ins.delimiters) {
-  | [{ of_shard: Some((_, 0)), typed_len: None, _ }, ..._] => true
-  | _ => false
-  };
-
-/* What Tab does at this caret — THE dispatch, shared by the editor
-   and the tests. Witness remainders use Paste; whole trailing/middle
-   delimiters use Next to preserve hole and whitespace positions while
-   parsing the shared payload at the caret. Atomic empty forms use Paste
-   so their placeholder hole can disappear. An OPENER is
-   materialized by the engine instead: typing `(` pairs it with the
-   most recently stranded `)` (backpack order), not with the closer
-   the bubble shows it paired with — at `¦?) x ⏎ a)` a typed ( closed
-   the outer ), the bubble promised the inner. ApplyCompletion(One)
-   lands the engine's own placement. */
 let tab_action = (~seg: option(Segment.t)=?, z: Zipper.t): option(Action.t) =>
-  switch (chip_at_caret(~seg?, z)) {
+  switch (next_delimiter(~seg?, z)) {
   | None => None
-  | Some(ins) when is_opener(ins) =>
-    switch (ins.delimiters) {
-    | [{ of_shard: Some((tid, _)), _ }, ..._] =>
-      Some(Action.ApplyCompletion(One(tid)))
-    | _ => None
-    }
-  | Some({ delimiters: [{ text, typed_len: None, _ }, ..._], _ })
-      when !fuses_empty(fst(z.relatives.siblings), text) =>
-    Some(Action.ApplyCompletion(Next))
-  | Some(ins) =>
-    tab_text(z, ins) |> Option.map(~f=text => Action.Paste(text))
+  /* A missing opener follows the plan for the whole form. Typing it
+     could pair it with a different closer from the one shown. */
+  | Some({ of_shard: Some((tid, 0)), typed_len: None, _ }) =>
+    Some(Action.ApplyCompletion(One(tid)))
+  | Some(_) => Some(Action.ApplyCompletion(Next))
   };

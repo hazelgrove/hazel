@@ -460,15 +460,7 @@ let middle_split_plan =
  * original left shard; newly created slots get a convex grout (a hole),
  * so `let x in 2` completes to `let x = ? in 2`. Grout ids derive
  * deterministically from the tile id. */
-/* Derive a deterministic ID from [seed] that does not collide with any
-   piece already in [used] (e.g. a previously materialized wrap whose closer
-   was later deleted across a blank line). */
-let rec next_fresh_id = (used: Id.Set.t, seed: Id.t): Id.t => {
-  let id = Id.next(seed);
-  Id.Set.mem(used, id) ? next_fresh_id(used, id) : id;
-};
-
-let complete_middle_shards = (~alloc_id, t: Tile.t): Tile.t => {
+let complete_middle_shards = (~hole_id, t: Tile.t): Tile.t => {
   let lo = Tile.l_shard(t);
   let hi = Tile.r_shard(t);
   if (List.length(t.shards) == hi - lo + 1) {
@@ -500,7 +492,7 @@ let complete_middle_shards = (~alloc_id, t: Tile.t): Tile.t => {
             | Some(k) when k < List.length(t.children) =>
               List.nth_exn(t.children, k)
             | _ =>
-              slot_id := alloc_id(slot_id^);
+              slot_id := hole_id(slot_id^);
               [Piece.Grout(Grout.mk(~id=slot_id^, Convex))];
             }
           };
@@ -1330,7 +1322,7 @@ let rec skel_rightmost = (sk: Skel.t): int =>
   };
 
 let rule_chain_spans =
-    (~alloc_id, subseg: Segment.t, sk: Skel.t): list((int, int, Id.t)) => {
+    (~case_id, subseg: Segment.t, sk: Skel.t): list((int, int, Id.t)) => {
   let pieces = Array.of_list(subseg);
   let root_rule_id = (r: Skel.root): option(Id.t) =>
     switch (Aba.get_as(r) |> List.map(~f=i => pieces[i])) {
@@ -1346,7 +1338,7 @@ let rule_chain_spans =
            );
       all_rules
         ? switch (List.hd_exn(ps)) {
-          | Piece.Tile(t) => Some(alloc_id(t.id))
+          | Piece.Tile(t) => Some(case_id(t.id))
           | _ => None
           }
         : None;
@@ -1935,26 +1927,14 @@ let verify_holes =
    incomplete-tile count; recursion continues exactly while it does. */
 let rec complete_segment =
         (
-          ~use_indent_heuristic=true,
-          ~only_tile: option(Id.t)=None,
+          ~case_id,
+          ~use_indent_heuristic,
+          ~only_tile,
           sort: Sort.t,
           seg: Segment.t,
         )
         : completion_result => {
   let n_incomplete_in = List.length(Segment.incomplete_tiles_deep(seg));
-  /* Build the used-ID set lazily so complete segments and passes that
-     allocate no synthetic wrap/slot IDs pay zero traversal overhead. */
-  let used_ids = ref(None);
-  let alloc_id = (seed: Id.t): Id.t => {
-    let used =
-      switch (used_ids^) {
-      | Some(s) => s
-      | None => Id.Set.of_list(Segment.IDs.all(seg))
-      };
-    let id = next_fresh_id(used, seed);
-    used_ids := Some(Id.Set.add(used, id));
-    id;
-  };
   let partitioned = partition_segment(~use_indent_heuristic, seg);
   /* boundary sanitation only matters once a split actually happened */
   let partitioned =
@@ -1973,7 +1953,7 @@ let rec complete_segment =
     | Any =>
       switch (Segment.skel(subseg)) {
       | exception _ => []
-      | skel => rule_chain_spans(~alloc_id, subseg, skel)
+      | skel => rule_chain_spans(~case_id, subseg, skel)
       }
     | _ => []
     };
@@ -2171,7 +2151,7 @@ let rec complete_segment =
                       when
                         !Tile.is_complete(t)
                         && Option.equal(Id.equal, chosen_id, Some(t.id)) =>
-                    Piece.Tile(complete_middle_shards(~alloc_id, t))
+                    Piece.Tile(complete_middle_shards(~hole_id=case_id, t))
                   | pc => pc
                   }
                 );
@@ -2275,7 +2255,13 @@ let rec complete_segment =
         && !List.is_empty(remaining)
         && List.length(remaining) < n_incomplete_in) {
       let rest =
-        complete_segment_deep(~use_indent_heuristic, ~sort, completed_seg);
+        complete_deep(
+          ~case_id,
+          ~use_indent_heuristic,
+          ~only_tile,
+          ~sort,
+          completed_seg,
+        );
       /* later-pass anchors reference intermediate material the buffer
          can't measure: project onto the nearest measurable piece
          (post-order backward for Right, pre-order forward for Left) */
@@ -2403,19 +2389,15 @@ let rec complete_segment =
 
 /* Complete a segment recursively (descends into tile children).
  * Collects insertions from all levels for visualization. */
-and complete_segment_deep =
-    (
-      ~use_indent_heuristic=true,
-      ~only_tile: option(Id.t)=None,
-      ~sort,
-      seg: Segment.t,
-    )
+and complete_deep =
+    (~case_id, ~use_indent_heuristic, ~only_tile, ~sort, seg: Segment.t)
     : completion_result => {
   let seg = Segment.take_back(seg);
   let complete_children = (t: Tile.t): list(completion_result) =>
     Tile.sorted_children(t)
     |> List.map(~f=((sort, child)) =>
-         complete_segment_deep(
+         complete_deep(
+           ~case_id,
            ~use_indent_heuristic,
            ~only_tile,
            ~sort,
@@ -2447,6 +2429,7 @@ and complete_segment_deep =
 
   let top_result =
     complete_segment(
+      ~case_id,
       ~use_indent_heuristic,
       ~only_tile,
       sort,
@@ -2462,6 +2445,26 @@ and complete_segment_deep =
       List.concat_map(~f=r => r.shard_records, child_results)
       @ top_result.shard_records,
   };
+};
+
+let complete_segment_deep =
+    (~use_indent_heuristic=true, ~only_tile=None, ~sort, seg) => {
+  /* Accept-all can make a synthesized case or a middle hole permanent.
+     A later edit can leave the old piece in another partition or child.
+     Reserve IDs across the whole input and all passes, but only scan it
+     if we need a wrapper or a hole. */
+  let used = lazy(Hash_set.of_list((module Id.Key), Segment.IDs.all(seg)));
+  let rec case_id = base => {
+    let id = Id.next(base);
+    let ids = Lazy.force(used);
+    if (Hash_set.mem(ids, id)) {
+      case_id(id);
+    } else {
+      Hash_set.add(ids, id);
+      id;
+    };
+  };
+  complete_deep(~case_id, ~use_indent_heuristic, ~only_tile, ~sort, seg);
 };
 
 /* Materialization: the virtual reading, committed. ALL = the joint

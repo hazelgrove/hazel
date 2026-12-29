@@ -1200,6 +1200,48 @@ let nth_crash_tests = [
     },
   ),
   test_case(
+    "a middle hole avoids IDs held outside the incomplete tile",
+    `Quick,
+    () => {
+      /* A materialized hole can outlive the delimiter that introduced it.
+         Give its ID to the enclosing piece, outside this recursive call. */
+      let play = text => {
+        let child = must_parse(text);
+        let tile = List.hd_exn(Segment.incomplete_tiles_deep(child));
+        let taken = Id.next(tile.id);
+        let seg = [
+          Piece.Tile({
+            id: taken,
+            form: Form.Compound(Parens),
+            sort: Sort.Exp,
+            shards: [0, 1],
+            children: [child],
+          }),
+        ];
+        let ids = () =>
+          CanonicalCompletion.complete_segment_deep(~sort=Exp, seg).
+            completed_seg
+          |> Segment.IDs.all;
+        let completed = ids();
+        check(int, text, 1, List.count(completed, ~f=Id.equal(taken)));
+        check(
+          bool,
+          "fresh hole",
+          true,
+          List.mem(completed, Id.next(taken), ~equal=Id.equal),
+        );
+        check(
+          bool,
+          "stable hole",
+          true,
+          List.equal(Id.equal, completed, ids()),
+        );
+      };
+      play("let x in 2");
+      play("if true else 2");
+    },
+  ),
+  test_case(
     "case wrap avoids colliding with an existing materialized case ID",
     `Quick,
     () => {
@@ -1741,15 +1783,11 @@ let rule_selection_tests = [
   ),
 ];
 
-/* Tab dispatch: the caret pinned to a quiver chip discharges that
-   obligation via ApplyCompletion(One) — no
-   inline buffer needed (buffers only appear on edits; Tab must work
-   after pure movement too). */
+/* The chip stays available after a move, even without an inline buffer. */
 let move_l = Action.Move(Local(Left, ByChar));
 let move_r = Action.Move(Local(Right, ByChar));
-/* mirrors the editor's TAB policy exactly: paste the chip's next
-   chunk through the normal pipeline. Output is the CARET-MARKED
-   printer (¦), so these pin text, spacing, AND caret together. */
+/* Dispatch through the same query as the editor. The printer marks the
+   caret (¦), so these pin text, spacing and caret together. */
 let tab_once = (z: Zipper.t): option(Zipper.t) =>
   CompletionQuery.tab_action(z)
   |> Option.map(~f=a => Test_Editing.perform(z, [a]));
@@ -1768,8 +1806,14 @@ let tab_case = (~name, ~acts, ~tabs=1, ~expected, ()) =>
 
 let tab_dispatch_tests = [
   tab_case(
+    ~name="Tab puts then at the focus of the wrapped selection",
+    ~acts=Test_Editing.mk("if a¦") @ [Action.Select(All), Insert("(")],
+    ~expected="(if a then ¦?)",
+    (),
+  ),
+  tab_case(
     /* the left neighbor is a case TILE whose effective last token is
-       `end`: the junction predicate must see it (tab pasted "in " and
+       `end`: the junction predicate must see it (Tab once inserted "in " and
        produced endin) */
     ~name="chip after a multi-token tile spaces the junction",
     ~acts=Test_Editing.mk("let x = case y | _ => 1 end¦"),
