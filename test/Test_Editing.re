@@ -5185,6 +5185,29 @@ let sel_r = (n: int): list(Action.t) =>
 let sel_l = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Select(Resize(Local(Left, ByChar))));
 
+/* Waiting on #3575's Insert.re closes_selection fix (needs reconciliation with
+   #2888's !apart check in Insert.re): compiled here, left out of
+   char_selection_tests until #3575 lands on modules-solid. */
+let _comment_close_tests_for_3575 = [
+  /* The selection takes a comment delimiter and the operand beside it.
+     Retyping # steps over the surviving comment. The operand needs a
+     hole even though no new token was inserted. */
+  test(
+    ~name="Close a comment after selecting through the following hole",
+    ~acts=
+      mk({|x=¦|})
+      @ [Insert("#")]
+      @ sel_r(1)
+      @ [Select(Resize(Line(Right))), Insert("#")],
+    ~goal={|x=##¦?|},
+  ),
+  test(
+    ~name="Close a comment after selecting back through the operand",
+    ~acts=mk({|x=1¦|}) @ [Insert("#")] @ sel_l(2) @ [Insert("#")],
+    ~goal={|x=##¦?|},
+  ),
+];
+
 let char_selection_tests = [
   test_case(
     "a new point range starts afresh, even from inside another token",

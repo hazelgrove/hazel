@@ -73,6 +73,7 @@ let suites =
       Test_TypWalk.tests,
       Test_NestedTypes.tests,
       Test_CodeScroll.tests,
+      Test_BinderName.tests,
     ]
     @ Test_Menhir.tests
     @ Test_Unicode.tests
