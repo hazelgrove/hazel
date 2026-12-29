@@ -1396,6 +1396,18 @@ let test_names_in_items_that_do_not_run =
     List.iter(
       [
         (
+          "{ type P = proof_of(1:Int) == 1 end; let y = 1 }",
+          {|module A={type T=Int} in {type P=proof_of (1:A.T)==1 end;let y=1}|},
+        ),
+        (
+          "{ type P = proof_of(true:Bool) end }",
+          {|type U=Bool in {type P=proof_of (true:U) end}|},
+        ),
+        (
+          "{ type P = proof_of(1:Int) == 1 end }",
+          {|module A={module I={type T=Int}} in module B=A in {type P=proof_of (1:B.I.T)==1 end}|},
+        ),
+        (
           "{ type T = proof_of y == 1 end; let y = 2; let (a, b) = ?; let c = 2 }",
           {|{ type T = proof_of y == 1 end; let y = 2; let (a, b) = ?; let c = y }|},
         ),

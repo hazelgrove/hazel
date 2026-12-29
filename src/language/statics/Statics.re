@@ -73,16 +73,8 @@ let add_missing_info = Map.add_missing_info;
 /* A proof quotes its proposition. A result type cannot keep referring
    to one of the values bound here once that binding is out of scope.
    Use the context of the proposition to distinguish shadowed names. */
-let has_proof =
-  TypWalk.somewhere(ty =>
-    switch (ty.term) {
-    | ProofOf(_) => true
-    | _ => false
-    }
-  );
-
 let proof_scope_marks = (m, ty, bound): list(Mark.t) =>
-  if (!has_proof(ty)) {
+  if (!Typ.has_proof(ty)) {
     [];
   } else {
     let leaving = Id.Set.of_list(bound());
@@ -109,7 +101,7 @@ let proof_scope_marks = (m, ty, bound): list(Mark.t) =>
             )
           );
           ty;
-        | _ => has_proof(ty) ? continue(ty) : ty
+        | _ => Typ.has_proof(ty) ? continue(ty) : ty
         }
       );
     ignore(Typ.map_term(~f_typ, ty));
@@ -4131,13 +4123,7 @@ and uexp_to_info_map_core =
       /* Make sure types don't escape their scope. The elaborated body
          mentions no alias: a type is written out where it goes into an
          elaborated term (embedded_typ). */
-      let escape = ty =>
-        switch (d.bound) {
-        | Some(decl) =>
-          Typ.leave_scope(~inner=d.ctx_scope, ~outer=ctx, ty)
-          |> Typ.subst(decl.typ, decl.binder)
-        | None => ty
-        };
+      let escape = Typ.leave_scope(~inner=d.ctx_scope, ~outer=ctx);
       add(
         ~elab_term=body_elab,
         ~elab_syn_ty=escape(ty_body),

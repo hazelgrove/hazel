@@ -105,21 +105,7 @@ let exported_type =
     )
     : Typ.t => {
   let keep = Ctx.TyVarMap.mem(siblings);
-  let leave = Typ.leave_scope(~keep, ~inner, ~outer);
-  Typ.spell_out(leave(ty), ~def=x =>
-    keep(x) || Option.is_some(Ctx.lookup_tvar(outer, x))
-      ? None
-      /* Not Ctx.lookup_alias, for which a module that roots a path is
-         an unbound type. */
-      : (
-        switch (Ctx.lookup_tvar(inner, x)) {
-        | Some(Singleton(def)) => Some(leave(def))
-        | Some(Abstract | Called(_))
-        | None => None
-        }
-      )
-  )
-  |> Typ.to_member_refs(~siblings);
+  Typ.leave_scope(~keep, ~inner, ~outer, ty) |> Typ.to_member_refs(~siblings);
 };
 
 /* An expectation on a binder pattern and the names it holds to it. */

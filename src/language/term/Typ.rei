@@ -108,6 +108,9 @@ let has_fun: t => bool;
 
 let is_sig: t => bool;
 
+/* Whether a type contains a quoted expression. */
+let has_proof: t => bool;
+
 /* Whether a signature that is not closed yet is anywhere in the type
    (TypeDecl.close). */
 let has_open_sig: t => bool;
@@ -757,16 +760,11 @@ let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
    at one of those (`m` in `m.T`) is replaced by the path of the module it is
    another name for, if that is in scope in [outer], or else by what it denotes
    in [inner], `?` where it denotes nothing there, so no type names a value
-   outside its scope. A bare alias or a recursive one stays, for the caller
-   to substitute as a whole.
+   outside its scope. A bare alias or a recursive one leaving scope
+   is substituted as a whole.
    Those that [keep] holds of may stay named. */
 let leave_scope:
   (~keep: TyVar.t => bool=?, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
-
-/* [ty] with each free name that [def] defines replaced by its definition, and
-   the names in that in turn. Aliases, each defined by older ones, come to an
-   end. */
-let spell_out: (~def: TyVar.t => option(t), t) => t;
 
 /* Members of a signature a type-level path may continue through
    (`M.P.T`), as a path is read: value members whose type is a

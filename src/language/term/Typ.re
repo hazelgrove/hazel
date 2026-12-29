@@ -849,6 +849,15 @@ let rec avoid_capture
   };
 };
 
+let has_proof =
+  TypWalk.somewhere(ty =>
+    switch (ty.term) {
+    | ProofOf(_) => true
+    /* No other type holds an expression. */
+    | _ => false
+    }
+  );
+
 let has_member_ref: t => bool =
   TypWalk.somewhere(~in_names=true, ~in_proofs=true, ty =>
     switch (term_of(ty)) {
@@ -6159,7 +6168,9 @@ and normalize_term =
   | TypAbs(tpat, ty) =>
     let (tpat, ty) = under(ctx, tpat, ty);
     TypAbs(tpat, ty) |> rewrap;
-  | ProofOf(_) => ty // Todo: should we normalize this?
+  /* A proposition retains the written expression. At elaboration its
+     outer type references leave their scope with the surrounding type. */
+  | ProofOf(_) => ty
   | Sig(s) =>
     /* An item that declares no member is dropped from the normal form,
        except a hole, which could declare any. A reference to a sibling
@@ -6734,9 +6745,8 @@ let has_projection: t => bool = {
     };
 };
 
-let leave_scope =
-    (~keep: TyVar.t => bool=_ => false, ~inner: Ctx.t, ~outer: Ctx.t, ty: t)
-    : t =>
+let close_paths =
+    (~keep: TyVar.t => bool, ~inner: Ctx.t, ~outer: Ctx.t, ty: t): t =>
   if (!has_projection(ty)) {
     ty;
   } else {
@@ -6782,7 +6792,7 @@ let leave_scope =
               visits,
               ty,
               () => {
-                let ty = map_names(~f=go, ty);
+                let ty = map_names(~paths=true, ~f=go, ty);
                 switch (term_of(ty)) {
                 /* What a type function gives, and not its definition applied: that
                    would hold the definitions of all that it mentions. */
@@ -6872,6 +6882,39 @@ let rec spell_out = (~def: TyVar.t => option(t), ty: t): t =>
     spell_out(~def, subst(defined, Var(x) |> TPat.fresh, ty))
   | None => ty
   };
+
+/* Every scope exit first rebases the paths. A bare or recursive
+   alias that leaves is then substituted as a whole. A value binder
+   alone does not require a walk of the type's free variables. */
+let leave_scope =
+    (~keep: TyVar.t => bool=_ => false, ~inner: Ctx.t, ~outer: Ctx.t, ty: t) => {
+  let leave = close_paths(~keep, ~inner, ~outer);
+  let ty = leave(ty);
+  let rec has_alias = entries =>
+    !phys_equal(entries, outer.entries)
+    && (
+      switch (entries) {
+      | [Ctx.TVarEntry({ kind: Singleton(_), _ }), ..._] => true
+      | [_, ...rest] => has_alias(rest)
+      | [] => false
+      }
+    );
+  if (has_alias(inner.entries)) {
+    spell_out(ty, ~def=x =>
+      keep(x) || Option.is_some(Ctx.lookup_tvar(outer, x))
+        ? None
+        : (
+          switch (Ctx.lookup_tvar(inner, x)) {
+          | Some(Singleton(def)) => Some(leave(def))
+          | Some(Abstract | Called(_))
+          | None => None
+          }
+        )
+    );
+  } else {
+    ty;
+  };
+};
 
 /* Where in a type a function is: under the value members [members], at [ty]. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]

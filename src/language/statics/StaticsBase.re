@@ -1281,8 +1281,13 @@ let prepend_pat_mark =
    Every cast and every list holds its whole type, so a type embedded many
    times, a large sum say, is one object at all of them. What goes through an
    elaboration then takes it once (TypWalk). */
-let embedded_typ = (ctx, ty) =>
-  Typ.normal_form(~forms=Typ.normal_forms_in(ctx), ctx, ty);
+let embedded_typ = (ctx, ty) => {
+  let normal = Typ.normal_form(~forms=Typ.normal_forms_in(ctx), ctx, ty);
+  /* Normalization keeps a quoted expression as written. Its external
+     type annotations must be readable after evaluation too. */
+  Typ.has_proof(normal)
+    ? Typ.leave_scope(~inner=ctx, ~outer=Ctx.empty, normal) : normal;
+};
 
 /* Whether [holds] is true of [ty], or of what a name in it stands for. */
 let holds_of_definitions =
