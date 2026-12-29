@@ -179,6 +179,7 @@ let note = (answers: ref(list(('a, bool))), b: 'a, answer: bool): bool => {
   answers := [(b, answer), ...answers^];
   answer;
 };
+
 let has_leading_plus = (t: Typ.t): bool =>
   switch (t.term) {
   | Sum(variants) =>

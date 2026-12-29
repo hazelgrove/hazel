@@ -992,6 +992,14 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
         zipper: f(m.state.zipper),
       },
     });
+  let value_samples = m =>
+    Id.Map.filter_keys(ed.dynamics, ~f=id =>
+      Poly.equal(kind_at(m, id), Some(ProjectorCore.Kind.Probe))
+    );
+  /* The stack of the selected sample excludes any deeper calls the
+     bar remembers for going back down. */
+  let stack = (focus: Sample.Focus.t) =>
+    List.drop(focus.calls, List.length(focus.calls) - focus.index - 1);
   let click = (m: Editor.Model.t, id, kind: ProjectorCore.Kind.t) => {
     let idx =
       ProjectorPerform.refractor_list(m.state.zipper)
@@ -999,6 +1007,7 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
       |> Option.value_exn
       |> fst;
     let before = focus_of(m);
+    let shown = Shown.of_run(before, value_samples(m));
     let m = act(m, Project(Focus(idx, kind, None)));
     switch (kind, samples_of(ed, id)) {
     | (Statics, _) =>
@@ -1008,16 +1017,40 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
       };
       m;
     | (_, []) => m
-    | (_, [first, ..._]) =>
-      switch (focus_of(m).probe) {
-      /* Among autoprobe's probes, Focus alone may take one around this. */
-      | Some(probe_id) when auto || Id.equal(probe_id, id) => ()
-      | _ => fail("a click on a value probe selected no call of it")
+    | (_, [_, ..._]) =>
+      let line = Option.value_exn(Shown.line(id, shown));
+      switch (line.goes_to) {
+      | None =>
+        /* A pin hides all samples on this line. Its star unpins,
+           so there is no sample the user can click. */
+        if (Option.is_none(before.pinned)
+            || !List.is_empty(line.samples)
+            || !Sample.Focus.equal(before, focus_of(m))) {
+          fail("focus moved to a hidden sample");
+        };
+        let m = act(m, Project(SampleFocus(Reset)));
+        if (Option.is_some(focus_of(m).pinned)) {
+          fail("clicking the star did not unpin");
+        };
+        m;
+      | Some(sample) =>
+        switch (focus_of(m).probe) {
+        /* Among autoprobe's probes, Focus alone may take one around this. */
+        | Some(probe_id) when auto || Id.equal(probe_id, id) => ()
+        | _ => fail("a click on a value probe selected no call of it")
+        };
+        let m =
+          act(
+            m,
+            Project(
+              SampleFocus(Capture(Sample.capture_of_sample(sample))),
+            ),
+          );
+        if (!Option.exists(focus_of(m).probe, ~f=Id.equal(id))) {
+          fail("the sample did not select its own probe");
+        };
+        m;
       };
-      act(
-        m,
-        Project(SampleFocus(Capture(Sample.capture_of_sample(first)))),
-      );
     };
   };
   let take = (m: Editor.Model.t, step) => {
@@ -1088,7 +1121,10 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
       switch (after.probe) {
       | Some(probe_id)
           when
-            !Option.equal(Id.equal, before.probe, after.probe)
+            (
+              !Option.equal(Id.equal, before.probe, after.probe)
+              || !List.equal(Id.equal, stack(before), stack(after))
+            )
             && !
                  Poly.equal(
                    kind_at(m, probe_id),
@@ -1097,17 +1133,20 @@ let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
         failf("%s selected a call no value probe shows", show_step(step))
       | _ => ()
       };
-      let value_dynamics =
-        Id.Map.filter_keys(ed.dynamics, ~f=id =>
-          Poly.equal(kind_at(m, id), Some(ProjectorCore.Kind.Probe))
-        );
+      let value_dynamics = value_samples(m);
       let has_value_samples =
         Id.Map.exists(value_dynamics, ~f=samples => !List.is_empty(samples));
       if (!List.is_empty(after.calls)
           && Option.is_none(after.pinned)
-          && has_value_samples
-          && !Shown.of_run(after, value_dynamics).is_on_something) {
-        failf("%s left a call that no value probe shows", show_step(step));
+          && has_value_samples) {
+        let shown = Shown.of_run(after, value_dynamics);
+        if (!shown.is_on_something) {
+          failf("%s left a call that did not run", show_step(step));
+        };
+        /* A call can have run even when every line shows a gap. */
+        if (!Id.Map.exists(shown.lines, ~f=line => Option.is_some(line.index))) {
+          failf("%s left a call that no value probe shows", show_step(step));
+        };
       };
       let has_value_probe =
         !Id.Map.is_empty(m.state.zipper.refractors.multis.ids)
@@ -5193,9 +5232,16 @@ run(early, [30, 40, 50])|},
         );
       },
     ),
-    test_case("Only value probes choose the call: two programs", `Quick, () =>
+    test_case(
+      "Only value probes choose the call, including under a pin", `Quick, () =>
       List.iter(
         [
+          {
+            code: calls,
+            kinds: [(1, Probe), (2, Probe), (4, Probe), (5, Probe)],
+            auto: false,
+            steps: [Click(4), Pin, Click(5)],
+          },
           {
             code: calls,
             kinds: [(2, Statics), (4, Probe)],

@@ -1150,7 +1150,7 @@ let targets_of = (exp: Exp.t): Sample.targets => {
 };
 
 let check_runs_with_pins =
-    (~probe_all: bool, exp: Exp.t, steps: list(pin_step)): unit => {
+    (~probe_all: bool, exp: Exp.t, steps: list(pin_step)): bool => {
   let run = (~prev=?, ~probe_all, ~pinned, exp, (info_map, elab)) => {
     let targets = probe_all ? targets_of(exp) : Sample.no_targets;
     let eval_info =
@@ -1185,47 +1185,34 @@ let check_runs_with_pins =
            ),
          )
        );
-  let statics_of = exp =>
-    statics_with_probes(
-      ~check_entries=false,
-      {
-        all: probe_all,
-        own: [],
-      },
-      exp,
-    );
   let nth = (l, n) => List.nth(l, n mod max(1, List.length(l)));
   let rec go = (~prev=?, ~pinned, exp, steps) =>
     switch (steps) {
-    | [] => ()
+    | [] => true
     | [step, ...steps] =>
-      let (exp, pinned) =
+      /* Pins affect evaluation only. Check and elaborate the edited
+         program once, also when finding a call to pin. */
+      let exp =
         switch (step) {
-        | Pin(n) =>
-          let all_statics =
-            statics_with_probes(
-              ~check_entries=false,
-              {
-                all: true,
-                own: [],
-              },
-              exp,
-            );
-          (exp, nth(calls_of(exp, all_statics), n));
-        | Unpin => (exp, None)
+        | Pin(_)
+        | Unpin => exp
         | Bump_literal(n) =>
           let (target, value) =
             Option.value_exn(nth(collect_int_lits(exp), n));
           let to_ = Bigint.(value + of_int(1));
-          (replace_int_lit_by_id(~target, ~to_, exp), pinned);
+          replace_int_lit_by_id(~target, ~to_, exp);
         | Retype_call(n) =>
           let call = nth(Option.value(pinned, ~default=[]), n);
-          (
-            Option.fold(call, ~init=exp, ~f=(exp, id) => retype(id, exp)),
-            pinned,
-          );
+          Option.fold(call, ~init=exp, ~f=(exp, id) => retype(id, exp));
         };
-      let program = statics_of(exp);
+      let program = statics_with_probes(no_probes, exp);
+      let pinned =
+        switch (step) {
+        | Pin(n) => nth(calls_of(exp, program), n)
+        | Unpin => None
+        | Bump_literal(_)
+        | Retype_call(_) => pinned
+        };
       switch (
         run(~probe_all, ~pinned, exp, program),
         run(~prev?, ~probe_all, ~pinned, exp, program),
@@ -1240,13 +1227,14 @@ let check_runs_with_pins =
         go(~prev=incremental.incr_eval, ~pinned, exp, steps);
       /* an edit can make a recursion endless */
       | (None, _)
-      | (_, None) => ()
+      | (_, None) => false
       };
     };
   go(~pinned=None, exp, steps);
 };
 
 let incremental_matches_fresh_under_a_pin = {
+  let complete = QuickAndSlow.aim(~minimum=300, "compared every step");
   open QCheck.Gen;
   let index = int_range(0, 999);
   let pin = map(n => Pin(n), index);
@@ -1272,6 +1260,7 @@ let incremental_matches_fresh_under_a_pin = {
   QuickAndSlow.law(
     ~quick=8,
     ~count=500,
+    ~aims=[complete],
     "Incremental eval has the samples of fresh eval, whatever is pinned",
     QCheck.make(
       ~print=
@@ -1295,7 +1284,9 @@ let incremental_matches_fresh_under_a_pin = {
       ),
     ),
     ((src, probe_all, steps)) => {
-      check_runs_with_pins(~probe_all, parse_exp(src), steps);
+      if (check_runs_with_pins(~probe_all, parse_exp(src), steps)) {
+        QuickAndSlow.reach(complete);
+      };
       true;
     },
   );
