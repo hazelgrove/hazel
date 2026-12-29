@@ -186,6 +186,17 @@ type mpat = {
   marks: list(Mark.t),
 };
 
+/* The name of a fact has no type. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type hyp = {
+  id: Id.t,
+  user_term: Hyp.t,
+  cls: Cls.t,
+  ctx: Ctx.t,
+  ancestors,
+  marks: list(Mark.t),
+};
+
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type label = {
   user_term: Label.t,
@@ -218,6 +229,7 @@ type t =
   | InfoTPat(tpat)
   | InfoMod(mod_)
   | InfoSig(sig_)
+  | InfoHyp(hyp)
   | InfoMPat(mpat)
   | InfoLabel(label)
   | Secondary(secondary);
@@ -234,6 +246,7 @@ let sort_of: t => Sort.t =
   | InfoTPat(_) => TPat
   | InfoMod(_) => Mod
   | InfoSig(_) => Sig
+  | InfoHyp(_) => Hyp
   | InfoMPat(_) => MPat
   | InfoLabel(_) => Label
   | Secondary(s) => s.sort;
@@ -253,6 +266,7 @@ let refine_sort_from_mold =
     | Some(
         InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         InfoLabel(_) |
         Secondary(_),
@@ -268,6 +282,7 @@ let refine_sort_from_mold =
   | Mod
   | Sig
   | MPat
+  | Hyp
   | Label => mold_out
   };
 
@@ -277,6 +292,7 @@ let class_of: t => string =
   | (
       InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
       InfoSig(_) |
+      InfoHyp(_) |
       InfoMPat(_) |
       InfoLabel(_) |
       Secondary(_)
@@ -292,6 +308,7 @@ let cls_of: t => Cls.t =
   | InfoTPat({ cls, _ })
   | InfoMod({ cls, _ })
   | InfoSig({ cls, _ })
+  | InfoHyp({ cls, _ })
   | InfoMPat({ cls, _ })
   | InfoLabel({ cls, _ })
   | Secondary({ cls, _ }) => cls;
@@ -358,6 +375,7 @@ let any_of: t => option(Any.t) =
   | InfoTPat({ user_term, _ }) => Some(TPat(user_term))
   | InfoMod({ user_term, _ }) => Some(Mod(user_term))
   | InfoSig({ user_term, _ }) => Some(Sig(user_term))
+  | InfoHyp({ user_term, _ }) => Some(Hyp(user_term))
   | InfoMPat({ user_term, _ }) => Some(MPat(user_term))
   | InfoLabel({ user_term, _ }) => Some(Label(user_term))
   | Secondary(_) => None;
@@ -371,6 +389,7 @@ let ctx_of: t => Ctx.t =
   | InfoTPat({ ctx, _ })
   | InfoMod({ ctx, _ })
   | InfoSig({ ctx, _ })
+  | InfoHyp({ ctx, _ })
   | InfoMPat({ ctx, _ })
   | InfoLabel({ ctx, _ })
   | Secondary({ ctx, _ }) => ctx;
@@ -395,6 +414,7 @@ let typ_ctx_of = (info: t): Ctx.t =>
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => ctx_of(info)
@@ -483,6 +503,12 @@ let map_ctx = (f: Ctx.t => option(Ctx.t), info: t): option(t) => {
       ...i,
       ctx,
     });
+  | InfoHyp(i) =>
+    let+ ctx = f(i.ctx);
+    InfoHyp({
+      ...i,
+      ctx,
+    });
   | InfoMPat(i) =>
     let+ ctx = f(i.ctx);
     InfoMPat({
@@ -513,6 +539,7 @@ let all_ancestors_of: t => ancestors =
   | InfoTPat({ ancestors, _ })
   | InfoMod({ ancestors, _ })
   | InfoSig({ ancestors, _ })
+  | InfoHyp({ ancestors, _ })
   | InfoMPat({ ancestors, _ })
   | InfoLabel({ ancestors, _ }) => ancestors
   | Secondary(_) => []; //TODO
@@ -531,6 +558,7 @@ let id_of: t => Id.t =
   | InfoTPat(i) => TPat.rep_id(i.user_term)
   | InfoMod({ id, _ })
   | InfoSig({ id, _ })
+  | InfoHyp({ id, _ }) => id
   | InfoMPat({ id, _ }) => id
   | InfoLabel(i) => Label.rep_id(i.user_term)
   | Secondary(s) => s.id;
@@ -542,6 +570,7 @@ let marks_of: t => list(Mark.t) =
   | InfoTyp({ marks, _ })
   | InfoTPat({ marks, _ })
   | InfoSig({ marks, _ })
+  | InfoHyp({ marks, _ })
   | InfoMPat({ marks, _ })
   | InfoLabel({ marks, _ }) => marks
   | InfoDrv(_) /* Drv errors are tracked separately via DrvInfo.error_of. */
@@ -559,6 +588,7 @@ let is_error = (ci: t): bool =>
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => !List.is_empty(marks_of(ci))
@@ -573,6 +603,7 @@ let warnings_of: t => list(Warning.list_item) =
   | InfoDrv(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => [];
@@ -593,7 +624,8 @@ let is_typable_term: option(t) => bool =
     ) =>
     false
   | Some(
-      InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) | InfoMPat(_) |
+      InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) | InfoHyp(_) |
+      InfoMPat(_) |
       InfoLabel(_) |
       InfoDrv(_) |
       Secondary(_),
@@ -625,6 +657,7 @@ let is_label = (info: t): bool =>
   | InfoTPat(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | Secondary(_) => false
   };

@@ -35,6 +35,15 @@ module Model: {
   let get_problem_editors:
     t => list((option(string), list(CodeEditable.Model.t)));
 };
+/* The programs for the lemmas cell and the instructor's goal. */
+let stitch:
+  (
+    ~prelude: Language.Exp.t,
+    ~lemmas: Language.Exp.t,
+    ~theorem: Language.Exp.t
+  ) =>
+  (Language.Exp.t, Language.Exp.t);
+
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type instructor =

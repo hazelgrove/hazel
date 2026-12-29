@@ -225,8 +225,6 @@ let rows_of: family => list(row) =
   | ApExpTyp => [mk_post_c(L, P.ap, Exp, [Typ])]
   | Case => [mk_op_c(L, Exp, [Rul]), mk_op_c(L, Drv(Exp), [Drv(Exp)])]
   | Test => [mk_op_c(L, Exp, [Exp])]
-  | ProofOf => [mk_op_c(L, Typ, [Exp])]
-  | ProofObject => [mk_op_c(L, Exp, [Exp])]
   | HintedTest => [mk_op_c(L, Exp, [Exp, Exp])]
   | Fun => [
       mk_pre_c(L, P.fun_, Exp, [Pat]),
@@ -306,7 +304,7 @@ let rows_of: family => list(row) =
       mk_pre_c(L, P.let_, Drv(Exp), [Drv(Pat), Drv(Exp)]),
       mk_pre_c(L, P.let_, Exp, [Pat, Exp]),
     ]
-  | Theorem => [mk_pre_c(L, P.let_, Exp, [Pat, Exp])]
+  | Theorem => [mk_pre_c(L, P.let_, Exp, [Hyp, Exp])]
   | TypeAlias => [mk_pre_c(L, P.let_, Exp, [TPat, Typ])]
   | ModBody => [mk_op_c(LT, Exp, [Mod]), mk_op_c(LT, Typ, [Sig])]
   | ModLet => [mk_pre_c'(L, P.let_, Mod, [Pat], Exp)]
@@ -600,7 +598,7 @@ let is_ambiguous_polymorph: Token.t => bool = {
 
 let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
   fun
-  | Var => (Token.is_var, [op(Exp), op(Pat)])
+  | Var => (Token.is_var, [op(Exp), op(Pat), op(Hyp)])
   | InfixDelimiterPrefix => (
       is_infix_delimiter_op_prefix,
       infix_delimiter_prefix_molds,
@@ -615,6 +613,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
         op(Drv(Typ)),
         op(Label),
         op(MPat),
+        op(Hyp),
       ],
     )
   | ImplicitHoleMarker => (
@@ -627,6 +626,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
         op(Drv(Typ)),
         op(Label),
         op(MPat),
+        op(Hyp),
       ],
     )
   /* the concave-grout marker is an OPERATOR hole: it molds as a bin

@@ -54,7 +54,6 @@ type t =
   | LabelNotFound(label_holder, LabeledTuple.label, list(LabeledTuple.label))
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
-  | BadTheorem(Typ.t)
   | IsLivelitName({
       name: string,
       exp_t: Typ.t,
