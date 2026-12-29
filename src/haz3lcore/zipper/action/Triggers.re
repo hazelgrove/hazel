@@ -242,6 +242,7 @@ let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
         Language.UserLivelitEval.definition(~statics_at, ~binder=ll.id, def)
         |> Result.bind(~f=Language.UserLivelitEval.init)
         |> Result.ok
+        |> Option.filter(~f=Language.UserLivelit.model_value)
       /* Not a module expression: no init to run. */
       | Defined(None) => None
       };

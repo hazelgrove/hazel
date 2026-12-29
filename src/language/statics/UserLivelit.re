@@ -237,3 +237,5 @@ let pattern_var =
     )
   | _ => ([], ctx)
   };
+
+let closed_model_message = "Expected a closed model value for this livelit";

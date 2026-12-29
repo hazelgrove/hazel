@@ -505,6 +505,20 @@ let init_tests = {
         );
       },
     ),
+    test_case(
+      "an initial model containing a hole leaves the name as typed",
+      `Quick,
+      () => {
+        let src =
+          def(
+            ~name="ctr",
+            ~init="Pure(?)",
+            ~view={|fun m -> Pure(Text("n"))|},
+            "^^livelit(^ctr(3))",
+          );
+        check(string, "typed", "^ctr", String.strip(started(src, "ctr")));
+      },
+    ),
     test_case("init that can't run here leaves the name as typed", `Quick, () =>
       check(
         string,

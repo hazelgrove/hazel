@@ -46,3 +46,5 @@ let expansion: (~name: string, Exp.t) => Exp.t;
 
 /* Closed model data as written at a use. */
 let model_value: Exp.t => bool;
+
+let closed_model_message: string;

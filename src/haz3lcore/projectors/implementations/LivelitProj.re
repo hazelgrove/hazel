@@ -176,7 +176,7 @@ module M: Projector = {
       let (words, code) = UserLivelit.not_module_message;
       Error(words ++ code);
     | Some(_) when !UserLivelit.model_value(model) =>
-      Error("Expected a closed model value for this livelit")
+      Error(Language.UserLivelit.closed_model_message)
     | Some(def) =>
       switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
       | Some(model_elab) =>
