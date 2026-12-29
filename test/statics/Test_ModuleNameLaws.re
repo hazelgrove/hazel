@@ -1108,10 +1108,31 @@ let folded = d => {
   let f = from_type(d, "R") ++ "F";
   let program = (member, body) =>
     fmt("type R=%s in %s", subviews(d, "{" ++ member ++ "}"), body);
-  let family = arg => fmt("type F(a)=[%s%s]", f, arg);
-  let at = fmt("%s(%s)", f, ground(d));
+  /* Every slot in the recursive call is supplied. Deferring a slot to
+     the very next group must preserve the slots already filled. */
+  let (params, call, actuals) =
+    if (d.other_first) {
+      let deferred =
+        switch (d.alias) {
+        | Direct
+        | Block
+        | Pair => "(_,b)(a)"
+        | Parens
+        | Lift
+        | Match => "(a,_)(b)"
+        };
+      (
+        "a,b",
+        d.shadow ? deferred : "(a,b)",
+        ground(d) ++ "," ++ opposite(d),
+      );
+    } else {
+      ("a", d.shadow ? "(_)(a)" : "(a)", ground(d));
+    };
+  let family = arg => fmt("type F(%s)=[%s%s]", params, f, arg);
+  let at = fmt("%s(%s)", f, actuals);
   let use = fmt("(([]:%s):[%s])", at, at);
-  let good = program(family("(a)"), use);
+  let good = program(family(call), use);
   expect(good, "folded occurrence at kind Type", "[]", value(clean(good)));
   marked(
     program(family(""), "1"),
@@ -1601,7 +1622,12 @@ let entries = [
     ~count=48,
     ~parts=2,
     ~paths=false,
-    ~more=[("nested signatures", d => !List.is_empty(d.inside))],
+    ~more=[
+      ("nested signatures", d => !List.is_empty(d.inside)),
+      ("two slots", d => d.other_first),
+      ("deferred slots", d => d.shadow),
+      ("mixed groups", d => d.other_first && d.shadow),
+    ],
     "folded entries keep their kind and require a guard",
     folded,
   ),
