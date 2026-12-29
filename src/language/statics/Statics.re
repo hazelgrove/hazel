@@ -5001,8 +5001,8 @@ and upat_to_info_map =
 /* Coverage of the values of a type, normalized, by patterns that were analyzed at
    it. A case is missing if one is where each `?` in the type is what the patterns
    say of it (CoverageTyp), at which they are analyzed again for their labels. An
-   arm is redundant only if it is at `?` too: a value can be of another type, and
-   then a later arm runs. */
+   arm is redundant only if it is so at the type itself: at `?` a value can be of
+   another type than the patterns say, and then a later arm runs. */
 and check_coverage =
     (~ctx, ty: Typ.t, pats: list(Info.pat)): Coverage.CheckMatrix.t => {
   let known =
