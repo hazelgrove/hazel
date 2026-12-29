@@ -23,7 +23,13 @@ inconsistent with each other. The reference slides `modules.hz` and
 {}                                     -- the empty module
 ```
 
-An item is one of:
+Put `;` between items. A trailing `;` leaves a hole for one more item.
+In `{ let x = 1; }`, the hole can supply a missing member. A cast through
+`?` may have to wait for that item. In the signature `{ let x : Int; }`,
+the hole can declare more members, so the signature keeps them. Write
+`{ let x : Int }` to keep only `x`.
+
+An item can have any of these forms.
 
 - `let pat = exp`. Each variable of the pattern is a member.
 - `type T = typ`. A type member may have parameters: `type Box(a) = (a, a)` is
@@ -276,13 +282,14 @@ Two rules hold across the code:
 - **A label is not a binder.** Substitution may rename what an item binds, and the
   member keeps its label (`ModRenamed` in `Grammar.re`).
 
-In a module, a missing operator binds more tightly than a semicolon
-(`mod_gap` in `Skel`). `MakeTerm.module_body` groups adjacent operands of the
-definition's sort back into its body. In `{ let x = 1 2; let y = 3 }` the gap
-belongs to the definition of `x`. In a signature a gap has the precedence of
-a semicolon (`mod_seq`). If the next operand starts a definition that
-would need an `in`, `CanonicalCompletion.module_items` first reads its opener
-as a module item. This keeps both definitions in `{ let x = 10 let y = 3 }`.
+In both modules and signatures, a missing operator (`mod_gap` in
+`Skel`) binds more tightly than a semicolon (`mod_seq`).
+`MakeTerm.item_body` groups operands of the definition's sort on the
+same line. In `{ let x = 1 2; let y = 3 }` the gap belongs to the
+definition of `x`. In `{ let x = 10 let y = 3 }`, completion recognizes
+both definitions and keeps the missing separator visible as a gap.
+`CanonicalCompletion.module_items` recognizes the openers and
+`CompositionGo.normalize_runs` handles whitespace between items.
 
 Start with `Sig.re` for the members of a signature. `TypeDecl.close` reads a written
 one, and `Typ.path_sig` follows a path. The checker's cases are `Module`, `ModuleExp`

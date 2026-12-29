@@ -4967,6 +4967,8 @@ let current_mood = ^^livelit(^emotion(0)) in
 # Write a signature in curly braces in type position. #
 # { let name : Type; type T = Type; module Name : Type } #
 # Name can have any type, including another signature. #
+# A final `;` leaves a hole that can declare more members. #
+# To keep only x, write { let x : Int } with no final `;`. #
 
 # 12. Module matching its signature #
 module M : {let x : Int} = {let x = 42} in
@@ -5141,7 +5143,8 @@ let e = Bob.email in
 === modules.hz
 # MODULES #
 
-# Modules use curly-brace syntax with semicolon-separated items. #
+# Separate items inside braces with semicolons. A final `;` #
+# leaves a hole for another item, as in { let x = 1; }. #
 # Use `module` for capitalized names. In ordinary patterns, #
 # including function parameters, use a lowercase name. #
 # Modules are first-class values; their types are signatures. #
