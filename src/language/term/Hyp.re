@@ -7,15 +7,10 @@ type cls =
 
 include TermBase.Hyp;
 
+[@for_tests]
 let fresh: term => t = IdTagged.fresh;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
-
-let hole = (tms: list(TermBase.Any.t)): term =>
-  switch (tms) {
-  | [] => EmptyHole
-  | [_, ..._] => MultiHole(tms)
-  };
 
 let name = (h: t): option(Var.t) =>
   switch (h.term) {
