@@ -750,7 +750,9 @@ let equality_with =
         e1,
         e2,
       );
-    switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
+    let term = (m: TermBase.Mod.t) =>
+      (exp_alpha ? SugaredLet.desugar_item(m) : m).term;
+    switch (term(m1), term(m2)) {
     | _ when differs(m1, m2) => None
     | (EmptyHole, EmptyHole) => binds_nothing(true)
     | (EmptyHole, _) => None

@@ -295,7 +295,7 @@ and go_mod_items =
       ~init=(env, []),
       ~f=((env, acc), item: Mod.t) => {
         let (env', item') =
-          switch (item.term) {
+          switch (SugaredLet.desugar_item(item).term) {
           | ModLet(p, e)
           | ModRenamed(_, p, e) =>
             binding(env, item, p, e, (p, e) => ModLet(p, e))

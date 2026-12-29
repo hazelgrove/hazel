@@ -138,3 +138,19 @@ let desugar =
       );
     (f_name, fun_exp);
   };
+
+/* In a module only the function name binds in later items. Its parameters
+   bind in the definition, including the return annotation. */
+let desugar_item = (item: TermBase.Mod.t): TermBase.Mod.t =>
+  switch (item.term) {
+  | ModLet(p, e) =>
+    let (binder, def) = desugar(p, e);
+    phys_equal(binder, p)
+      ? item
+      : {
+        ...item,
+        term: ModLet(binder, def),
+      };
+  /* Only a written let item can carry this shorthand. */
+  | _ => item
+  };
