@@ -1064,6 +1064,8 @@ and uexp_to_info_map_core =
            the rule's own marks already say why it does not fit; it settles
            on ana either way. */
         ~mark_mismatch=true,
+        /* A written annotation, with its references resolved by statics. */
+        ~annotation: option(Typ.t)=?,
         /* Whether the node settles on what ana says beyond [elab_syn_ty], as a
            constructor does. */
         ~refined_by_ana=false,
@@ -1152,8 +1154,8 @@ and uexp_to_info_map_core =
     /* An ascribed value may itself supply the requested instance. Put
        a mismatch on its written type only if one remains afterwards. */
     let (marked_in_type, m) =
-      switch (mismatch, user_term.term) {
-      | (Some(ExpectationMismatch(_)), Asc(_, ann)) when mark_mismatch =>
+      switch (mismatch, annotation) {
+      | (Some(ExpectationMismatch(_)), Some(ann)) when mark_mismatch =>
         MisfitAscription.mark(ctx, ~ann, ~ana, m)
       | _ => (false, m)
       };
@@ -2206,6 +2208,7 @@ and uexp_to_info_map_core =
       let (e_elab, m) = in_program(without_inserted_ascription, e_elab, m);
       let misfit = !fits(t_ty);
       add(
+        ~annotation=t.user_term,
         ~elab_term=Asc(e_elab, embedded_typ(ctx, t_ty)) |> rewrap,
         ~elab_syn_ty=t_ty,
         /* Writing the same signature here or on the binding gives
@@ -3570,7 +3573,7 @@ and uexp_to_info_map_core =
                let uexp_to_info_map =
                    (~ctx, ~ana=?, ~is_in_filter=?, ~ancestors=?, exp, m) =>
                  go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
-               let add = add(~disputed=?None);
+               let add = add(~disputed=?None, ~annotation=?None);
              }),
             m,
             arg,
@@ -3766,7 +3769,7 @@ and uexp_to_info_map_core =
                let uexp_to_info_map =
                    (~ctx, ~ana=?, ~is_in_filter=?, ~ancestors=?, exp, m) =>
                  go(~ctx, ~ana?, ~is_in_filter?, ~ancestors?, exp, m);
-               let add = add(~disputed=?None);
+               let add = add(~disputed=?None, ~annotation=?None);
              }),
             m,
             ~as_written,
