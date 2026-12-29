@@ -186,10 +186,8 @@ let value_comparison = (): value_comparison => {
   /* What each name in `resolved` stands for: an environment and a name in it */
   let read = Stdlib.Hashtbl.create(256);
   /* `e` without environments, where each name that a function reads from one says
-     from which: that of the closest closure around it. So a function directly
-     under a closure is the same with one of its own and without, if both have
-     the same values (`omitted_closure` in the evaluator leaves it out there).
-     Substitution knows which names are free, and gets for each its new name. */
+     from which: that of the closest closure around it. Substitution knows which
+     names are free, and gets for each its new name. */
   let resolved = (e: Exp.t): Exp.t => {
     let names_in = (env, body: Exp.t): Environment.t(Exp.t) =>
       switch (env) {

@@ -24,14 +24,6 @@ module ValueCheckerEVMode: {
   let otherwise: (Environment.t(Exp.t), 'a) => requirements(unit, 'a);
 };
 module CV: {
-  let wrap_closure_when_done:
-    (
-      ~in_closure: option(unit => unit),
-      Grammar.exp_t(IdTagged.IdTag.t),
-      Environment.t(Grammar.exp_t(IdTagged.IdTag.t)),
-      Transition.rule
-    ) =>
-    Transition.rule;
   let get_fn_name_from_expr: DHExp.t => option(string);
   let get_fn_def_id_from_expr: DHExp.t => option(Util.Id.t);
   let drv_transition:
@@ -39,22 +31,19 @@ module CV: {
     IdTagged.FreshGrammar.Exp.t;
   let transition:
     (
-      (~in_closure: unit => unit=?, Environment.t(Exp.t), DHExp.t) =>
-      ValueCheckerEVMode.inner_result,
+      (Environment.t(Exp.t), DHExp.t) => ValueCheckerEVMode.inner_result,
       ~mode: [
         | `Environment
         | `Substitution
       ],
       ~targets: Sample.targets=?,
-      ~in_closure: unit => unit=?,
       Environment.t(Exp.t),
       DHExp.t
     ) =>
     ValueCheckerEVMode.result;
 };
 let check_value:
-  (~in_closure: unit => unit=?, Environment.t(Exp.t), DHExp.t) =>
-  ValueCheckerEVMode.inner_result;
+  (Environment.t(Exp.t), DHExp.t) => ValueCheckerEVMode.inner_result;
 /* Whether a result is evaluated to the end: nothing in it is stuck but in the
    body of a function. */
 let is_value: Exp.t => bool;

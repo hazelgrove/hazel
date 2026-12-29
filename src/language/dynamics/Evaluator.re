@@ -91,26 +91,6 @@ let continues_delegation =
     delegations,
   );
 
-/* Whether a value was left without its environment (see `omitted_closure`),
- * and that value with it, once something has asked for it. */
-type omitted_closure =
-  | Not_omitted
-  | Omitted
-  | Put_back(DHExp.t);
-
-/* `value` with the closure that was left out, if one was: the same object for
- * the probe sample and the cache entry of one expression. */
-let with_omitted_closure =
-    (omitted: ref(omitted_closure), env, value: DHExp.t): DHExp.t =>
-  switch (omitted^) {
-  | Not_omitted => value
-  | Put_back(closed) => closed
-  | Omitted =>
-    let closed = IdTagged.FreshGrammar.Exp.closure(env, value);
-    omitted := Put_back(closed);
-    closed;
-  };
-
 let rec evaluate =
         // Constants
         (
@@ -125,7 +105,6 @@ let rec evaluate =
           ~cache: ref(EvaluatorState.incr_eval),
           ~eval_info: EvalInfo.t,
           // Call Stack
-          ~in_closure=?,
           ~call_stack: CallStack.t,
           /* Whether `exp` is evaluated in its place in the program
              (Transition.stays_in_place): the incremental cache works only
@@ -152,21 +131,6 @@ let rec evaluate =
   let evaluate =
     evaluate(~same, ~prev, ~track_reuse, ~cache, ~eval_info, ~outbox);
   let expr_id = DHExp.rep_id(exp);
-  /* Directly under a `Closure`, a value that needs an environment (a
-   * function, a hole, ...) is left unwrapped, since the enclosing `Closure`
-   * supplies it. Note when that happens, so the probe sample and the cache
-   * entry recorded for this id can carry the environment themselves: a sample
-   * is read, and an entry replayed wherever its id is reached again, where no
-   * enclosing `Closure` will supply it. */
-  let omitted_closure = ref(Not_omitted);
-  let in_closure =
-    Option.map(
-      in_closure,
-      ~f=(f, ()) => {
-        omitted_closure := Omitted;
-        f();
-      },
-    );
   /* What the program has here, if this is one of its expressions, evaluated in
    * its place (EvalInfo.find_opt). */
   let program = in_place ? EvalInfo.find_opt(expr_id, eval_info) : None;
@@ -195,21 +159,12 @@ let rec evaluate =
 
   // Fully evaluate all children and take this expression one step forward
   let eval_0_main =
-      (
-        ~reuse_map,
-        ~in_closure=?,
-        ~call_stack,
-        ~delegations,
-        ~state,
-        env,
-        exp: DHExp.t,
-      )
+      (~reuse_map, ~call_stack, ~delegations, ~state, env, exp: DHExp.t)
       : EvaluatorEVMode.result => {
     Eval.transition(
-      (~in_closure=?, env, child) =>
+      (env, child) =>
         evaluate(
           ~reuse_map,
-          ~in_closure?,
           ~call_stack,
           ~in_place,
           ~delegations,
@@ -220,7 +175,6 @@ let rec evaluate =
         ),
       ~mode=`Environment,
       ~targets=eval_info.targets,
-      ~in_closure?,
       env,
       exp,
     );
@@ -229,25 +183,9 @@ let rec evaluate =
   /* Run the effects of every transition, including the last. Prepare
      the continuation only when there is another step. */
   let eval_2_until_final =
-      (
-        ~reuse_map,
-        ~in_closure=?,
-        ~call_stack,
-        ~delegations,
-        ~state,
-        env,
-        exp: DHExp.t,
-      ) => {
+      (~reuse_map, ~call_stack, ~delegations, ~state, env, exp: DHExp.t) => {
     let.trampoline (status, effects, next) =
-      eval_0_main(
-        ~reuse_map,
-        ~in_closure?,
-        ~call_stack,
-        ~delegations,
-        ~state,
-        env,
-        exp,
-      );
+      eval_0_main(~reuse_map, ~call_stack, ~delegations, ~state, env, exp);
 
     let (call_stack, new_state) =
       EvaluatorState.update(eval_info, state^, call_stack, env, exp, effects);
@@ -258,6 +196,21 @@ let rec evaluate =
     switch (status) {
     | Final => Trampoline.return(next)
     | Uneval(kind, items) =>
+      let env =
+        List.fold(
+          ~f=
+            (env, effect) =>
+              switch (effect) {
+              | EvaluatorState.SetEnv(new_env) => new_env
+              | RecordTest(_)
+              | RecordStackFrame(_)
+              | RecordPatMatch(_)
+              | RecordTheorem(_)
+              | RecordPrint(_) => env
+              },
+          ~init=env,
+          effects,
+        );
       let in_place = in_place && stays_in_place(kind);
       /* Out of place there is no incremental cache, so nothing downstream
        * consumes the map: skip the update. */
@@ -300,7 +253,6 @@ let rec evaluate =
           () =>
             evaluate(
               ~reuse_map=body_reuse_map,
-              ~in_closure?,
               ~call_stack,
               ~in_place,
               ~ascribed,
@@ -360,7 +312,6 @@ let rec evaluate =
       let.trampoline final_value =
         eval_2_until_final(
           ~reuse_map,
-          ~in_closure?,
           ~call_stack,
           ~delegations,
           ~state,
@@ -376,7 +327,7 @@ let rec evaluate =
           state^,
           ObsTrace.SpanClose({
             syntax_id: expr_id,
-            value: with_omitted_closure(omitted_closure, env, final_value),
+            value: final_value,
             env,
             spec: probe,
             step: state^.step_count - 1,
@@ -392,7 +343,6 @@ let rec evaluate =
          every node) */
       eval_2_until_final(
         ~reuse_map,
-        ~in_closure?,
         ~call_stack,
         ~delegations,
         ~state,
@@ -485,7 +435,7 @@ let rec evaluate =
                 IncrEval.restrict_to_co_ctx(reuse_map, co_ctx),
               ),
             prev_probe_targets,
-            value: with_omitted_closure(omitted_closure, env, final_value),
+            value: final_value,
             state: EvaluatorState.clear_transient(state^),
           };
 

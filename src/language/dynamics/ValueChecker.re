@@ -49,13 +49,14 @@ module ValueCheckerEVMode: {
 
 module CV = Transition(ValueCheckerEVMode);
 
-let rec check = (~mode, ~in_closure=?, env, d) =>
-  CV.transition(check(~mode), ~mode, ~in_closure?, env, d);
+let rec check = (~mode, env, d) =>
+  CV.transition(check(~mode), ~mode, env, d);
 
-let check_value = (~in_closure=?, env, d) =>
-  check(~mode=`Environment, ~in_closure?, env, d);
+let check_value = (env, d) => check(~mode=`Environment, env, d);
 
-/* In a result a function has no closure around it, which it would still get
-   where variables are kept in environments. */
+/* Whether an expression is a fully-evaluated value. It asks in substitution
+   mode, which answers for the form itself rather than re-wrapping it: a
+   bare `Fun`, as Evaluator.finish leaves it, answers `Value`, and a closure
+   answers by the form it holds. */
 let is_value = (exp: Exp.t): bool =>
   Poly.equal(check(~mode=`Substitution, Environment.empty, exp), Value);
