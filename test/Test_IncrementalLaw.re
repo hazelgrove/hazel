@@ -402,6 +402,29 @@ let cases = draw =>
     )
   );
 
+/* An editable annotation may still contain an open signature. The next
+   key sees the source program, even when the value looks like a result. */
+let edit_ascription = text => {
+  let before = loaded(~root=Exp, text);
+  let step = () =>
+    Test_Editing.perform(
+      ~settings=Language.CoreSettings.on,
+      before,
+      [Insert("=")],
+    );
+  let after = step();
+  let whole = TypingWork.from_scratch(step);
+  require(
+    "same_editor after a signature",
+    same_editor(~before, after, whole),
+  );
+  require(
+    "typed = after a signature",
+    String.equal(Order.print(MakeTerm.semantic_source(after)), text ++ "="),
+  );
+  after_key(~root=Exp, after);
+};
+
 let tests = (
   "IncrementalLaw",
   [
@@ -471,6 +494,10 @@ let tests = (
         regroup("2+3+4", "+", "2*3+4", "10");
         regroup("2+3-4", "-", "2+3*4", "14");
       },
+    ),
+    Alcotest.test_case(
+      "editing source after a signature or a projection from one", `Quick, () =>
+      List.iter(["{}:{}", ":{}.x", "let s:{}={} in s"], ~f=edit_ascription)
     ),
   ]
   @ QuickAndSlow.law(
