@@ -2137,6 +2137,20 @@ let stray_operators =
     },
   );
 
+/* Two independently editable member lists with a common free name. */
+let two_modules = (~root) => {
+  let sep = Sort.equal(root, Mod) ? "; " : " in ";
+  String.concat(
+    ~sep,
+    [
+      "let a = 1",
+      "module A = {let x = a; let y = x}",
+      "module B = {let z = a}",
+      "A.y + B.z",
+    ],
+  );
+};
+
 let tests = [
   typed_regressions,
   replay_regressions,

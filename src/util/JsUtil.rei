@@ -113,3 +113,6 @@ let navigate_probes:
     ]
   ) =>
   option(Id.t);
+
+let query_all:
+  string => list(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
