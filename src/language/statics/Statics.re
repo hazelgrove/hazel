@@ -7307,16 +7307,11 @@ and resolved_utyp_to_info_map_once =
     Option.equal(Grammar.equal_selection, step, Some(ModuleStep));
   let path_member: TypExpectation.module_member =
     path_is_module ? SubModule : TypeMember;
-  /* On the way to R..B..U the enclosing signature may still bind
-     other members of B. Only the selection taken as a type must
-     be independent of any such owner. */
-  let owner_needed = (members, name) =>
-    switch (Typ.signature_selection(step, members, name)) {
-    | TypeStep => Typ.hidden_dependency(members, name)
-    | ModuleStep when !TypExpectation.equal(expects, EntryExpected) =>
-      Option.bind(Sig.find_value(members, name), ~f=Typ.dependency)
-    | ModuleStep => None
-    };
+  let owner_needed =
+    Typ.projection_dependency(
+      ~through=TypExpectation.equal(expects, EntryExpected),
+      step,
+    );
   let path_members = (items: list(Sig.t)): list(Var.t) =>
     switch (step) {
     | Some(ModuleStep) => Typ.sig_module_member_names(ctx, items)
@@ -7325,12 +7320,12 @@ and resolved_utyp_to_info_map_once =
       let members = Sig.members(items);
       let types = Sig.type_names(members);
       List.filter(types, ~f=name =>
-        Option.is_none(Typ.hidden_dependency(members, name))
+        Option.is_none(owner_needed(members, name))
       )
       @ List.filter(
           Typ.sig_module_member_names(~allow_unknown=false, ctx, items),
           ~f=name =>
-          !List.mem(types, name, ~equal=String.equal)
+          !Sig.has_type(members, name)
           && Option.is_none(owner_needed(members, name))
         );
     };
@@ -7462,7 +7457,7 @@ and resolved_utyp_to_info_map_once =
       | (Some(s), Label(l)) =>
         let items = Typ.resolved_items(s);
         let members = Sig.members(items);
-        switch (Typ.hidden_dependency(members, l), step) {
+        switch (owner_needed(members, l), step) {
         | (Some(_), Some(TypeStep)) => ok_of_kind(Message.Type(ty))
         | (Some(_), None) => ok(Message.Default)
         | _ =>

@@ -1551,11 +1551,18 @@ let sig_members = (~self: option(t)=?, s): list(Sig.member) =>
 
 /* A type selection through a signature has no owner to give to
    an abstract member, even indirectly through a visible definition. */
-let hidden_dependency = (members, name) =>
-  switch (Sig.lookup(members, TypeRoot(name))) {
-  | Abstract(_, label, _) => Some(label)
-  | Manifest(def) => dependency(def)
-  | Missing => None
+let projection_dependency = (~through=false, step, members, name) =>
+  switch (signature_selection(step, members, name)) {
+  | TypeStep =>
+    switch (Sig.lookup(members, TypeRoot(name))) {
+    | Abstract(_, label, _) => Some(label)
+    | Manifest(def) => dependency(def)
+    | Missing => None
+    }
+  /* On the way to R..B..U the enclosing signature can still bind
+     other members of B. Only a final selection must stand alone. */
+  | ModuleStep when through => None
+  | ModuleStep => Option.bind(Sig.find_value(members, name), ~f=dependency)
   };
 
 /* Whether `name` is bound in ctx: as a type, or as a value, which roots

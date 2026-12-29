@@ -762,7 +762,9 @@ let signature_member: (Ctx.t, t) => t;
 let map_dependencies:
   (~f: (~out: int, ~call: bool, list(string), t) => t, t) => t;
 let dependency: t => option(string);
-let hidden_dependency: (list(Sig.member), string) => option(string);
+let projection_dependency:
+  (~through: bool=?, option(Grammar.selection), list(Sig.member), string) =>
+  option(string);
 let erase_hidden: (Ctx.t, t) => t;
 let hidden_path: (Ctx.t, t) => option((t, string, list(TPat.t)));
 

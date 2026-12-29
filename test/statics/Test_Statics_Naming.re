@@ -288,7 +288,7 @@ let shows_hidden = (name, source, expected) =>
     },
   );
 
-let error_says = (source, phrase) => {
+let error_says = (~absent=false, source, phrase) => {
   let (infos, _) =
     Statics.mk(
       CoreSettings.on,
@@ -296,10 +296,14 @@ let error_says = (source, phrase) => {
       AtOnce.exp(source),
     );
   let msgs = Haz3lcore.ErrorPrint.all(infos) |> List.map(~f=one_line);
-  if (!List.exists(msgs, ~f=String.is_substring(_, ~substring=phrase))) {
+  if (Bool.equal(
+        absent,
+        List.exists(msgs, ~f=String.is_substring(_, ~substring=phrase)),
+      )) {
     Alcotest.failf(
-      "%s\nexpected %s in %s",
+      "%s\nexpected %s%s in %s",
       source,
+      absent ? "no " : "",
       phrase,
       String.concat(~sep="\n", msgs),
     );
@@ -400,6 +404,21 @@ let shown_tests = [
       error_says(src, "S is a signature");
       error_says(src, "for example m.T");
       error_says(src, "use S..T");
+      error_says(
+        "type S={module P:{type T=Int}} in let y:S.P={type T=Int} in y",
+        "use S..P",
+      );
+      List.iter(
+        [
+          "type S={type T;type V=[T]} in let x:S.V=[] in x",
+          "type S={type T;module V:{type U=T}} in fun(x:S.V) -> x",
+          "type S={module V:{};type V} in fun(x:S.V) -> x",
+        ],
+        ~f=source => {
+          error_says(source, "hides type");
+          error_says(~absent=true, source, "S..V");
+        },
+      );
       error_says("module M={type T=Int} in (1:M..T)", "M is a module");
     },
   ),
