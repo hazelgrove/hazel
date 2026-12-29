@@ -672,12 +672,17 @@ module Replay = {
       scheduled := [];
       actions;
     };
-    let calc =
+    let calc = (~edited, m) => {
+      if (edited) {
+        CodeWithStatics.StaticsDebounce.force_on_next := true;
+      };
       History.Update.calculate(
-        ~is_edited=false,
+        ~is_edited=edited,
         ~dynamics=true,
         ~schedule_action,
+        m,
       );
+    };
     let latest = () =>
       Option.value_exn(
         WorkerClient.latest_request^,
@@ -702,6 +707,7 @@ module Replay = {
      evaluation, even after applying an answer scheduled on another slide. */
   let delayed_value = () =>
     with_worker((calc, complete) => {
+      let calc = calc(~edited=false);
       let waiting = calc(two(bare("1"), bare("2")));
       let late = complete();
       let second = calc(Test_Undo.apply(waiting, switch_to(1)));
@@ -714,11 +720,124 @@ module Replay = {
   /* Returning to a slide whose request was cancelled must restart it. */
   let cancelled = () =>
     with_worker((calc, complete) => {
+      let calc = calc(~edited=false);
       let start = calc(two(bare("1"), bare("2")));
       let other = calc(Test_Undo.apply(start, switch_to(1)));
       let back = calc(Test_Undo.apply(other, switch_to(0)));
       let ready = calc(Test_Undo.apply(back, complete()));
       Drawn.check_value("1", cell(ready));
+    });
+  let repeated = src => {
+    let z = Test_TailProbe.zipper(src);
+    let (id, a, b) = Drawn.repeated_sample(z);
+    let ce =
+      Drawn.C.Model.mk(Editor.Model.mk(Fuzz.probes(z, [id]), ~root=Exp));
+    (ce, a, b);
+  };
+  let open_call = (sample: Language.Sample.t): Page.Update.t =>
+    Test_Undo.edit(
+      Probe(ShowSteps(Language.Sample.ref_of_sample(sample))),
+    );
+  let rows = (m, n): Page.Update.t =>
+    Editors(Scratch(CellAction(Drawn.report(cell(m), n))));
+  /* Read the mounted page as well as the current step's starting
+     expression. A closed expression must still compute this call. */
+  let displays = (m, sample: Language.Sample.t, measured) => {
+    let ce = cell(m);
+    let span = Language.Sample.ref_of_sample(sample);
+    require(
+      "the chosen call keeps its own height",
+      Drawn.height(ce, span) == measured,
+    );
+    let ps = Option.value_exn(ce.result.probe_steps);
+    require(
+      "the displayed step belongs to this call",
+      Language.Sample.equal_span_ref(ps.span, span),
+    );
+    let e = Option.value_exn(ps.exp);
+    let (v, _) =
+      Language.Evaluator.evaluate(~env=Language.Builtins.env_init, e);
+    require(
+      "the displayed step computes this call's value",
+      Language.Equality.ignoring_ascriptions.exp(v, sample.value),
+    );
+    Drawn.check_value(Test_Undo.text_of(m), ce);
+    Drawn.inspect(~step=measured, ce);
+  };
+
+  /* Deliver real answers synchronously, preserving the page history
+     and the exact dispatch route the browser uses. */
+  let run = (calc, complete, m, action) => {
+    let edited =
+      History.Update.update(
+        ~import_log=_ => (),
+        ~get_log_and=_ => (),
+        ~schedule_action=_ => (),
+        action,
+        m,
+      );
+    let m = calc(~edited=edited.is_edit, edited.model);
+    switch (WorkerClient.latest_request^) {
+    | None => m
+    | Some(_) => calc(~edited=false, Test_Undo.apply(m, complete()))
+    };
+  };
+  let exercise = (perform, measured, expected, m) => {
+    let open_ = perform(m, open_call(expected));
+    let tall = perform(open_, rows(open_, measured));
+    displays(tall, expected, measured);
+    tall;
+  };
+  let edit_undo = (perform, digit, sample, measured, m) => {
+    let end_ = perform(m, Test_Undo.edit(Move(End)));
+    let at = perform(end_, Test_Undo.edit(Move(Local(Left, ByChar))));
+    let edit = perform(at, Test_Undo.insert(Int.to_string(digit)));
+    require(
+      "edit changed the program",
+      !String.equal(Test_Undo.text_of(at), Test_Undo.text_of(edit)),
+    );
+    let late = perform(edit, rows(at, measured + 7));
+    let next = cell(late);
+    require(
+      "edit closes the stepper",
+      Option.is_none(next.editor.editor.syntax.drawers.steps),
+    );
+    Drawn.check_value(Test_Undo.text_of(late), next);
+    Drawn.inspect(next);
+    let back = perform(late, Test_Undo.undo);
+    require(
+      "undo restores the program",
+      String.equal(Test_Undo.text_of(at), Test_Undo.text_of(back)),
+    );
+    displays(back, sample, measured);
+    back;
+  };
+
+  /* With two live cells, neither switching calls nor editing and undoing
+     can transfer an answer, a step, or a reservation between drawers. */
+  let history = ((source, second, k)) =>
+    with_worker((calc, complete) => {
+      let (x, a, b) = repeated(source);
+      let (y, c, d) = repeated(second);
+      let perform = run(calc, complete);
+      let open_ = exercise(perform);
+      let start = run(calc, complete, two(x, y), switch_to(0));
+      let (a, b) = k mod 2 == 0 ? (a, b) : (b, a);
+      let other = k mod 4 < 2 ? c : d;
+      let first = open_(6, a, start);
+      let shown = open_(9, other, perform(first, switch_to(1)));
+      let foreign = perform(shown, rows(first, 21));
+      displays(foreign, other, 9);
+      let undo = edit_undo(perform, k mod 10);
+      let here = k mod 8 < 4 ? undo(other, 9, foreign) : foreign;
+      let again = perform(here, switch_to(0));
+      displays(again, a, 6);
+      let next = open_(7, b, again);
+      let late = perform(next, rows(first, 17));
+      displays(late, b, 7);
+      let back = undo(b, 7, late);
+      displays(perform(back, switch_to(1)), other, 9);
+      true;
     });
 };
 
@@ -857,6 +976,19 @@ let tests = (
     ),
   ]
   @ drawn
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=12,
+      "editing, undo and switching calls and cells keep each drawer with its run",
+      QCheck.(
+        triple(
+          make(~print=x => x, Fuzz.drawer_calls),
+          make(~print=x => x, Fuzz.drawer_calls),
+          int_bound(255),
+        )
+      ),
+      Replay.history,
+    )
   @ [
     Alcotest.test_case(
       "no drawer for the filter in hide $e in 1",
@@ -896,7 +1028,7 @@ let tests = (
       ~quick=1,
       ~count=20,
       "steps ignore a delayed height from a different call of the same probe",
-      QCheck.make(~print=Fn.id, Fuzz.drawer_calls),
+      QCheck.make(~print=x => x, Fuzz.drawer_calls),
       Drawn.delayed_resize,
     )
   @ QuickAndSlow.law(
