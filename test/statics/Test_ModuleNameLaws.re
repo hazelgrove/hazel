@@ -3055,6 +3055,15 @@ module Abstract = {
     ignore(reject(both ++ "A.read(B.x)"));
     let escaped = "let z=(" ++ pre ++ "A.x) in z";
     ignore(reject(escaped));
+    /* The type of the result can be learned in the body, even when
+       the recursive binding left that entry unannotated. */
+    let fix = body =>
+      pre ++ fmt("let (_,g)=fix (m:Id,f) -> (A,fun () -> %s) in g()+1", body);
+    let x = e.d.int_ ? "m.x" : "m.step(m.y)";
+    marked(fix(x), "missing hidden owner of the recursive result", text =>
+      String.is_substring(text, ~substring="m.T is hidden")
+    );
+    ignore(clean(fix("m.read(" ++ x ++ ")")));
     /* These exports read only A. A usable path to its hidden type
        must survive in both orders, without moving either evaluation. */
     let owner = "module B=" ++ wrap(e.d, ~declared=false, "A");
