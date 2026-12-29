@@ -1012,8 +1012,41 @@ let literal_named_ctr_with_arg_tests =
   );
 
 /* An exhaustive column still has its part in the witness. */
-let exhaustive_column_tests =
+let exhaustive_column_tests = {
+  let abstract =
+    Typ.project(
+      Typ.temp(
+        TypeMember({
+          up: 0,
+          root: ValueRoot("B"),
+        }),
+      ),
+      ["T"],
+    );
   IdTagged.FreshGrammar.Pat.[
+    test_case(
+      "An abstract type in a sibling module",
+      `Quick,
+      () => {
+        let column = IdTagged.FreshGrammar.Typ.(prod([abstract, bool()]));
+        let witness =
+          Coverage.check(
+            Coverage.Constraint.[Tuple([Truth, true_])],
+            column,
+          ).
+            exhaustiveness;
+        switch (witness) {
+        | Inexhaustive(Pat(p)) =>
+          check(
+            Alcotest.bool,
+            "no constructor of B.T",
+            true,
+            Any.fast_equal(Pat(p), Pat(tuple([wild(), bool(false)]))),
+          )
+        | _ => fail("Missing a pair with false")
+        };
+      },
+    ),
     inexhaustive_witnesses(
       "Exhaustive column of unknown type",
       "case (true, (1 : ?)) | (true, _) => () end",
@@ -1025,6 +1058,7 @@ let exhaustive_column_tests =
       [tuple([bool(false), wild()])],
     ),
   ];
+};
 
 /* Under `use SInt`, `1 : ?` is an SInt, so its arm matches no Int and does not
    make the later 1 redundant. */

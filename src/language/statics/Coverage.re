@@ -359,6 +359,10 @@ module UnseenPatternList: UnseenPatternList = {
     pat: List.drop(unseen_pat.pat, Ctr.num_args_of(ctr)),
   };
 
+  /* An abstract type, including a type selected through a sibling
+     module, is already in normal form. Like a type variable it has
+     no visible constructors. */
+
   /* How a value of [col_type] with the constructor [ctr] is written, given one
      pattern for each of its arguments, or `None` if no value of the type has
      it. Only a type whose constructors are known, or one of literals, can lack
@@ -441,6 +445,7 @@ module UnseenPatternList: UnseenPatternList = {
       | DrvQuoteTy(_)
       | Deferral
       | Sig(_)
+      | Path(Select(_, TypeStep, _))
       | TypeMember(_)
       | Var(_)
       | Label(_) => hidden
@@ -563,6 +568,7 @@ module UnseenPatternList: UnseenPatternList = {
     | DrvQuoteTy(_)
     | Deferral
     | Sig(_)
+    | Path(Select(_, TypeStep, _))
     | TypeMember(_)
     | Var(_)
     | Label(_) => cons_wild(rest)
@@ -615,6 +621,7 @@ module UnseenPatternList: UnseenPatternList = {
     | DrvQuoteTy(_)
     | Deferral
     | Sig(_)
+    | Path(Select(_, TypeStep, _))
     | TypeMember(_)
     | Var(_)
     | Label(_) => cons_wild(rest)
