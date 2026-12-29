@@ -2731,11 +2731,9 @@ and parenthesize_entry
   };
 
 /* Whether two tokens side by side would read as one operator and what is left
-   (`1 !: -2`, `1: -2`). `…` is no token of a program: Abbreviate writes it. */
+   (`1 !: -2`, `1: -2`) */
 let run_together = (s1, s2) =>
-  Token.is_potential_operator(s1)
-  && Token.begins_with_potential_operator(s2)
-  && !String.is_prefix(s2, ~prefix="…");
+  Token.is_potential_operator(s1) && Token.begins_with_potential_operator(s2);
 
 /* [left_sort] is the sort of the form that [s1] opens. */
 let should_add_space = (~left_sort: Sort.t=Sort.Exp, s1, s2) =>
