@@ -1967,7 +1967,6 @@ and parenthesize_typ =
   let paren_typ_at = paren_typ_at(~parenthesization);
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
   let paren_typ_beside = paren_typ_beside(~parenthesization);
-  let paren_at = paren_at(~parenthesization);
   /* A bare product can hold pieces read as expressions or patterns.
      In { type t = a = && = () } wrapping the product would read the
      final = as introducing another labeled type. Check the fields
