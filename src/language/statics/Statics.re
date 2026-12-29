@@ -294,7 +294,7 @@ type let_binding = {
    signature from outside, so compare the type again there, without running
    another first pass at every level (see binding_item). */
 type trial = {
-  checked_ty: option(Typ.t),
+  bindings: list((string, Typ.t)),
   fits: bool,
 };
 type settling =
@@ -4321,82 +4321,120 @@ and uexp_to_info_map_core =
           |> List.filter(~f=((_, label)) =>
                List.mem(exported_by(item).values, label, ~equal=String.equal)
              );
-        let expectation_of = expected =>
-          List.concat_map(
-            ~f=
-              (m: Sig.member) =>
-                switch (m) {
-                | Val(l, ty) =>
-                  List.filter_map(exported, ~f=((x, label)) =>
-                    String.equal(l, label) ? Some(Sig.Val(x, ty)) : None
-                  )
-                | TypeManifest(_) => [m]
-                },
-            expected,
-          )
-          |> ModuleHelpers.expected_pat_type(~ctx, _, p);
+        /* A pattern's names, with their declared types. Check them
+           together where that is a type on the whole pattern. Others
+           are checked at the name, as in A(x), where the constructor
+           determines the type of the payload. */
+        let by_name = expected =>
+          List.filter_map(exported, ~f=((name, label)) =>
+            Option.map(Sig.find_value(expected, label), ~f=ty => (name, ty))
+          );
+        let expectation_of = bindings =>
+          ModuleHelpers.expected_pat_type(
+            ~ctx,
+            List.map(bindings, ~f=((name, ty)) => Sig.Val(name, ty)),
+            p,
+          );
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
-        let expectation = expectation_of(expected);
-        /* Some expectations cannot be expressed as a type on the
-           whole pattern. In A(x), the sum determines A's payload, so
-           compare x itself with the signature where it is bound. */
+        let declared = by_name(expected);
+        let expectation = expectation_of(declared);
         let reached =
           Option.value_map(expectation, ~default=[], ~f=e => e.names);
-        let at_binder =
-          List.filter_map(exported, ~f=((x, label)) =>
-            List.mem(reached, x, ~equal=String.equal)
-              ? None
-              : Option.map(Sig.find_value(expected, label), ~f=ty => (x, ty))
-          );
-        let bind = (~settling=settling, against) =>
+        let bind = (~settling=settling, bindings) =>
           let_binding(
             ~ctx,
             ~ancestors,
             ~settling,
-            ~expectation=against,
+            ~expectation=
+              phys_equal(bindings, declared)
+                ? expectation : expectation_of(bindings),
             ~signature=expectation,
-            ~at_binder,
+            ~at_binder=
+              List.filter(bindings, ~f=((name, _)) =>
+                !List.mem(reached, name, ~equal=String.equal)
+              ),
             p,
             def,
             m,
           );
         let (b, m) =
           switch (redefined) {
-          | [] => bind(expectation)
+          | [] => bind(declared)
           | [_, ..._] =>
-            /* A disputed type is marked at its definition. A value may
-               be meant to be of either type, so check it against the
-               declared one only if it fits neither. */
-            let as_ = as_ => expectation_of(expected_with(~as_, redefined));
-            let of_either = as_(_ => Unknown(Internal) |> Typ.temp);
+            /* Each member can have the type given by either reading.
+               Two members of one pattern make that choice separately.
+               A single member that happens to be a tuple still has to
+               fit one reading as a whole. */
+            let either =
+              by_name(
+                expected_with(
+                  ~as_=_ => Unknown(Internal) |> Typ.temp,
+                  redefined,
+                ),
+              );
+            let actual = lazy(by_name(expected_with(~as_=Fn.id, redefined)));
             let id = Mod.rep_id(item);
-            let fits_either =
-              Option.for_all(~f=own_ty => {
-                let fits =
-                  Option.for_all(~f=(e: ModuleHelpers.pat_expectation) =>
-                    Typ.is_consistent(ctx, e.ty, own_ty)
-                  );
-                fits(expectation) || fits(as_(Fn.id));
-              });
+            let against = bindings => {
+              let neither =
+                List.filter(declared, ~f=((x, expected)) =>
+                  List.Assoc.find(bindings, x, ~equal=String.equal)
+                  |> Option.exists(~f=own =>
+                       !Typ.is_consistent(ctx, expected, own)
+                       && Option.exists(
+                            List.Assoc.find(
+                              Lazy.force(actual),
+                              x,
+                              ~equal=String.equal,
+                            ),
+                            ~f=ty =>
+                            !Typ.is_consistent(ctx, ty, own)
+                          )
+                     )
+                );
+              let select = ((x, _) as open_) =>
+                Option.value_map(
+                  List.Assoc.find(neither, x, ~equal=String.equal),
+                  ~default=open_,
+                  ~f=ty =>
+                  (x, ty)
+                );
+              List.is_empty(neither)
+                ? (true, either) : (false, List.map(either, ~f=select));
+            };
             let try_ = found => {
-              let (b, m) = bind(~settling=Trying(found), of_either);
-              let checked_ty = Option.map(b.checked_at, ~f=_ => b.own_ty);
-              let fits = fits_either(checked_ty);
+              let (b, m) = bind(~settling=Trying(found), either);
+              let bindings =
+                if (Option.is_none(b.checked_at)
+                    && List.is_empty(b.at_binder)) {
+                  [];
+                } else {
+                  let own =
+                    binder_info(~ctx, ~ancestors, ~ana=b.own_ty, b.p).ctx;
+                  List.filter_map(declared, ~f=((x, _)) =>
+                    Ctx.lookup_var(own, x)
+                    |> Option.map(~f=(v: Ctx.var_entry) => (x, v.typ))
+                  );
+                };
+              let (fits, selected) = against(bindings);
               found :=
                 Id.Map.set(
                   found^,
                   ~key=id,
                   ~data={
-                    checked_ty,
+                    bindings,
                     fits,
                   },
                 );
-              /* A value of neither type exports the declared one. */
+              /* A member of neither type exports the declared one. */
               let ctx_scope =
-                switch (expectation) {
-                | Some({ ty, _ }) when !fits => b.ctx_scope_at(ty)
-                | Some(_)
-                | None => b.ctx_scope
+                if (fits) {
+                  b.ctx_scope;
+                } else {
+                  switch (expectation_of(selected)) {
+                  | Some({ ty, _ }) =>
+                    b.ctx_scope_at(refined_where_consistent(ctx, b.ty_p, ty))
+                  | None => b.ctx_scope
+                  };
                 };
               (
                 {
@@ -4409,8 +4447,7 @@ and uexp_to_info_map_core =
             let settle = found =>
               bind(
                 ~settling=Settled(found),
-                fits_either(Id.Map.find_exn(found, id).checked_ty)
-                  ? of_either : expectation,
+                snd(against(Id.Map.find_exn(found, id).bindings)),
               );
             switch (settling) {
             | Trying(found) => try_(found)
@@ -4424,14 +4461,9 @@ and uexp_to_info_map_core =
             };
           };
         let checked =
-          expectation
-          |> Option.filter(~f=_ => Option.is_some(b.checked_at))
-          |> Option.value_map(
-               ~default=[], ~f=(e: ModuleHelpers.pat_expectation) =>
-               List.map(~f=Mod.label(item), e.names)
-             );
-        let checked =
-          checked @ List.map(at_binder, ~f=((x, _)) => Mod.label(item, x));
+          (Option.is_some(b.checked_at) ? reached : [])
+          @ List.map(b.at_binder, ~f=fst)
+          |> List.map(~f=Mod.label(item));
         let with_these =
           List.fold(exported, ~init=siblings, ~f=(siblings, (x, label)) =>
             Ctx.lookup_var(b.ctx_scope, x)
@@ -4447,7 +4479,7 @@ and uexp_to_info_map_core =
            Compare the member types before the definition settled on its
            expectation. A tuple's other bindings keep their own types. */
         let ctx_rest =
-          if (!List.is_empty(at_binder)
+          if (!List.is_empty(b.at_binder)
               || Option.exists(b.checked_at, ~f=ty =>
                    !Typ.is_consistent(ctx, ty, b.own_ty)
                    || !Typ.is_consistent(ctx, ty, b.def.syn_ty)

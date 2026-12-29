@@ -913,7 +913,71 @@ let type_members_that_differ = {
     ++ " } =\n{ type T = Bool; "
     ++ def
     ++ " } in\nM";
+  let pair = (~members="let a:A; let b:B", def) =>
+    "let m : { type A=Int; type B=Bool; "
+    ++ members
+    ++ " } = "
+    ++ "{ type A=Bool; type B=Int; "
+    ++ def
+    ++ " } in m";
+  let wrong_a = differs(~name="A", "Int");
+  let wrong_b = differs(~at="Int", ~name="B", "Bool");
   [
+    (
+      "two names, each fitting a different reading",
+      pair("let (a,b) = (true,true)"),
+      Errors([wrong_a, wrong_b]),
+    ),
+    (
+      "reordered labels and a nested pair",
+      pair("let (p=(a,_), q=b) = (q=1, p=(2,0))"),
+      Errors([wrong_a, wrong_b]),
+    ),
+    (
+      "an error beside a name that fits",
+      pair("let (a,b) = (true,\"x\")"),
+      Errors([
+        "\"x\": Expecting type Bool but got inconsistent type String",
+        wrong_a,
+        wrong_b,
+      ]),
+    ),
+    (
+      "the other name fits",
+      pair("let (a,b) = (\"x\",1)"),
+      Errors([
+        "\"x\": Expecting type Int but got inconsistent type String",
+        wrong_a,
+        wrong_b,
+      ]),
+    ),
+    (
+      "a single member must fit as a whole",
+      pair(~members="let a:(A,B)", "let a = (true,true)"),
+      Errors([
+        wrong_a,
+        wrong_b,
+        "true: Expecting type Int but got inconsistent type Bool",
+      ]),
+    ),
+    (
+      "two names using the same disputed type",
+      m(~signature="let a:T;let b:T", "let (a,b) = (true,1)"),
+      Errors([differs("Int")]),
+    ),
+    (
+      "a name in a constructor pattern",
+      "type U = + A(Bool) in " ++ m("let A(y) = A(true)"),
+      Errors([differs("Int")]),
+    ),
+    (
+      "an independent error in a constructor pattern",
+      "type U = + A(String) in " ++ m("let A(y) = A(\"s\")"),
+      Errors([
+        differs("Int"),
+        "y: Expecting type Int but got inconsistent type String",
+      ]),
+    ),
     (
       "an annotation in a later item naming the disputed type",
       "module M : { type T = Int } = { type T = Bool; let y : T = 1 } in M",
