@@ -995,6 +995,9 @@ mpat:
        MakeTerm. Reject a second `:` after a type with an unparenthesized
        form looser than `:` in the editor. */
     | mp = mpat; COLON; t = typ {
+        (* A missing operator ends a module annotation. Only parentheses
+           can keep the hole inside its type, as in M : (A ⧖ B). *)
+        (match t with BinHoleTyp _ -> give_up () | _ -> ());
         match mp with
         | AscMPat (_, t1) when open_for_colon t1 -> give_up ()
         | ArgumentsMPat _ | TypeParamsMPat _

@@ -224,14 +224,14 @@ module Exceptions = {
    gives up. */
 let reads_back = (program: Exp.t): bool => {
   let printed = text(print(program));
-  same(program, AtOnce.exp(printed))
+  same(program, Test_Printed.read(printed))
   && Option.for_all(menhir(printed), ~f=same(program));
 };
 
 /* The print, read and printed again, is the same text. */
 let second_print_is_the_same = (program: Exp.t): bool => {
   let printed = text(print(program));
-  String.equal(printed, text(print(AtOnce.exp(printed))));
+  String.equal(printed, text(print(Test_Printed.read(printed))));
 };
 
 /* The pairs of parentheses that a print can do without: without that one pair,
@@ -242,7 +242,7 @@ let needless = (program: Exp.t): list(pair) =>
     ~f=((pair, without)) => {
       let printed = text(without);
       Option.exists(menhir(printed), ~f=same(program))
-      && same(program, AtOnce.exp(printed))
+      && same(program, Test_Printed.read(printed))
         ? Some(pair) : None;
     },
   );
@@ -626,6 +626,17 @@ let read_by_menhir =
 let tests = (
   "ExpToSegment: Parentheses",
   [
+    Alcotest.test_case("a unit after a module annotation", `Quick, () =>
+      List.iter(
+        [
+          "module M:A () = x in x",
+          "{ module M:(A -> A) () = x }",
+          "type t = { module M:A ()(x) } in x",
+        ],
+        ~f=src =>
+        ignore(holds(src, Programs.read(src)))
+      )
+    ),
     Alcotest.test_case("examples", `Quick, () =>
       List.iter(examples, ~f=prints_as)
     ),

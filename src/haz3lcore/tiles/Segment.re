@@ -762,8 +762,19 @@ and remold_typ_uni =
       | Some(t)
           when
             parent_sorts == [Sort.MPat, Sig]
-            && shape == Convex
-            && Tile.is_empty_tuple_shaped(t) => (
+            && Tile.is_empty_tuple_shaped(t)
+            && (
+              shape == Convex
+              || (
+                /* The marker of a missing separator is still a tile
+                   while loading. It becomes grout after this pass. */
+                switch (List.drop_while(acc, ~f=Piece.is_secondary)) {
+                | [Tile(prev), ..._] =>
+                  Tile.has_label(prev, [Token.concave_hole_marker])
+                | _ => false
+                }
+              )
+            ) => (
           acc,
           Nib.Shape.concave(),
           seg,
