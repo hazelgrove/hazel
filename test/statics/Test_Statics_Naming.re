@@ -346,7 +346,8 @@ let shown_tests = [
       "(n, k, [a:n.T, b:k.T, c])",
       "n.T",
     );
-    check(whole, "(n:{type T=Int}, [a:n.T, b:M.T, c])", "Int");
+    /* A view that leaves T manifest preserves the identity of M. */
+    check(whole, "(n:{type T=Int}, [a:n.T, b:M.T, c])", "M.T");
     check("({type T=Int}, [?,?,?])", "(n, [a:n.T, b:M.T, c])", "Int");
   }),
   test("An anonymous field keeps its name beside a named projection", () => {
@@ -838,7 +839,8 @@ let shown_tests = [
       })
       |> Typ.temp;
     let type_ = (x, def): Sig.t =>
-      SigType(Var(TyVar.of_written(x)) |> TPat.fresh, def) |> Sig.temp;
+      SigType(Var(TyVar.of_written(x)) |> TPat.fresh, Some(def))
+      |> Sig.temp;
     let value = (x, typ): Sig.t =>
       SigLet(Asc(Var(x) |> Pat.fresh, typ) |> Pat.fresh) |> Sig.temp;
     let sig_ = (items): Typ.t =>
@@ -1932,9 +1934,10 @@ let has_type_member = (ty: Typ.t, name: string): bool => {
       ~f_sig=
         (continue, item) => {
           switch (Sig.member_of_item(item)) {
-          | Some(TypeManifest(label, _)) when String.equal(label, name) =>
+          | Some(TypeManifest(label, _) | TypeAbstract(label, _))
+              when String.equal(label, name) =>
             found := true
-          | Some(TypeManifest(_) | Val(_))
+          | Some(TypeManifest(_) | TypeAbstract(_) | Val(_))
           | None => ()
           };
           continue(item);

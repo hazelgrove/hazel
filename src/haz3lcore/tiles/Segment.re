@@ -241,19 +241,41 @@ let can_be_label = (t: Tile.t): bool =>
 let tiles_remolded = ref(0);
 let pieces_searched = ref(0);
 
+/* A declaration recovered after a missing separator also starts
+   a new item on the same line. It cannot continue a type. */
+let starts_declaration = (p: Piece.t) =>
+  switch (p) {
+  | Tile({
+      form: Compound(SigLet | SigModule | SigTypeAbstract | ModType),
+      sort: Sig,
+      _,
+    }) =>
+    true
+  | _ => false
+  };
+
 /* A missing semicolon can sit on either side of the line break, with
-   spaces and comments between them. Look only at this gap's secondary. */
-let is_item_gap = (pieces: array(Piece.t), gap) => {
+   spaces and comments between them. Look only at the adjacent pieces. */
+let starts_item = (~declarations, pieces: array(Piece.t), gap) => {
   let rec scan = (i, step) =>
     i >= 0
     && i < Array.length(pieces)
-    && Piece.is_secondary(pieces[i])
-    && (Piece.is_linebreak(pieces[i]) || scan(i + step, step));
+    && (
+      declarations
+      && step == 1
+      && starts_declaration(pieces[i])
+      || Piece.is_secondary(pieces[i])
+      && (Piece.is_linebreak(pieces[i]) || scan(i + step, step))
+    );
   switch (pieces[gap]) {
   | Grout({ shape: Concave, _ }) => scan(gap - 1, -1) || scan(gap + 1, 1)
   | _ => false
   };
 };
+
+/* Only a line break implies a semicolon in the printed program.
+   Remolding can restart at a declaration without supplying one. */
+let is_item_gap = starts_item(~declarations=false);
 
 /* The same test while reading from left to right, just before
    the first token on the next line. */
@@ -275,7 +297,9 @@ let after_item_gap = (place: Form.Expansion.place, before: t) => {
    Keep all the original pieces, including the gaps themselves. */
 let map_item_lines = (seg: t, ~f) =>
   if (List.exists(seg, ~f=Piece.is_grout)
-      && List.exists(seg, ~f=Piece.is_linebreak)) {
+      && List.exists(seg, ~f=p =>
+           Piece.is_linebreak(p) || starts_declaration(p)
+         )) {
     let pieces = Array.of_list(seg);
     /* Past an opener with no partner the rest belongs to its child.
        A gap in the child cannot separate items of the parent. */
@@ -288,7 +312,7 @@ let map_item_lines = (seg: t, ~f) =>
       )
       |> Option.value_map(~default=Array.length(pieces), ~f=fst);
     let split = (i, p) =>
-      i < open_at && is_item_gap(pieces, i)
+      i < open_at && starts_item(~declarations=true, pieces, i)
         ? Either.Second(p) : Either.First(p);
     let (lines, gaps) = Util.Aba.split(Fn.id, List.mapi(seg, ~f=split));
     let (head, tail) = Util.ListUtil.split_first(lines);
@@ -542,7 +566,8 @@ and remold_stray = (~in_drv=false, shape, t: Tile.t): Tile.t =>
 /* An open form takes what follows as its child. A stray prefix still
    expects its operand at the sort of its right nib: the parentheses
    after `!` in a type enclose an expression. */
-and remold_after_tile = (s: Sort.t, acc: t, t: Tile.t, tl: t): t => {
+and remold_after_tile =
+    (~item=Sort.TPat, s: Sort.t, acc: t, t: Tile.t, tl: t): t => {
   let r = snd(Tile.nibs(t));
   let acc = [Piece.Tile(t), ...acc];
   if (!Tile.has_end(Right, t)) {
@@ -559,7 +584,12 @@ and remold_after_tile = (s: Sort.t, acc: t, t: Tile.t, tl: t): t => {
       | Concave(_)
       | Convex => (acc, r.shape, tl)
       };
-    remold_onto(acc, shape, rest, s);
+    /* A stray operand does not end the surrounding type member.
+       Its next semicolon still belongs to that module or signature. */
+    switch (s) {
+    | TPat => remold_tpat(~item, acc, shape, rest)
+    | _ => remold_onto(acc, shape, rest, s)
+    };
   };
 }
 and remold_template = (sort: Sort.t, acc: t, shape, seg: t): t => {
@@ -839,7 +869,8 @@ and remold_tpat = (~item=Sort.TPat, acc: t, shape, seg: t): t =>
       remold_onto(acc, shape, seg, item)
     | Tile(t) =>
       switch (remold_tile(TPat, shape, t)) {
-      | None => remold_after_tile(TPat, acc, remold_stray(shape, t), tl)
+      | None =>
+        remold_after_tile(~item, TPat, acc, remold_stray(shape, t), tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         remold_after_tile(TPat, acc, t, tl)
       | Some(t) =>
@@ -1022,6 +1053,24 @@ and remold_exp = (acc: t, shape, seg: t): t =>
       }
     }
   }
+/* A brace in the place of a type is the right hand side of a
+   definition, even with its equals sign still missing. Like a written
+   equals sign, it may follow the head and parameters of a type pattern. */
+and has_type_definition = (seg: t) =>
+  switch (seg) {
+  | [Grout(_) | Secondary(_), ...rest] => has_type_definition(rest)
+  | [Tile(t), ...rest] =>
+    if (Tile.effective_label(t) == ["="] || t.form == Compound(ModBody)) {
+      true;
+    } else {
+      Tile.is_complete(t)
+      && !Tile.is_semi(t)
+      && (t.sort == TPat || t.sort == Any || Tile.is_paren_shaped(t))
+      && has_type_definition(rest);
+    }
+  | [Projector(_), ..._]
+  | [] => false
+  }
 /* A hole is a whole item only between item boundaries. After
    a stray operator such as `->` it is still that operator's operand,
    just as it is before one. */
@@ -1030,10 +1079,18 @@ and remold_item = (sort, shape: Nib.Shape.t, t: Tile.t, tl: t) =>
   /* The word of a declaration still introduces a pattern if the
      enclosing signature is temporarily in expression position. Leave
      its delimiters to settle: an '=' can already follow the pattern. */
-  | Compound(SigLet | SigModule) when sort == Sort.Mod => Some(t)
+  | Compound(SigLet | SigModule | SigTypeAbstract) when sort == Sort.Mod =>
+    Some(t)
   /* On the way out of a module, an unfinished definition in a
      signature is a whole declaration again. */
-  | Compound(ModLet | ModuleMod) when sort == Sort.Sig && t.shards == [0] =>
+  | Compound(ModType)
+      when sort == Sort.Sig && t.shards == [0] && has_type_definition(tl) =>
+    Some({
+      ...t,
+      sort,
+    })
+  | Compound(ModLet | ModuleMod | ModType)
+      when sort == Sort.Sig && t.shards == [0] =>
     let (form, sort) = Form.classify_label(Sig, [Tile.token(t, 0)]);
     Some({
       ...t,
@@ -1139,10 +1196,9 @@ and remold_sig = (acc: t, shape, seg: t): t =>
           let (acc, shape, rest) =
             remold_mpat_uni([Tile(t), ...acc], shape, tl, [Sig]);
           remold_sig(acc, shape, rest);
-        | (
-            _,
-            { sort: Drv(_) | Any | Rul | Exp | TPat | Mod | Sig | Label, _ },
-          ) =>
+        | (_, { shape, sort: TPat }) =>
+          remold_tpat(~item=Sig, [Tile(t), ...acc], shape, tl)
+        | (_, { sort: Drv(_) | Any | Rul | Exp | Mod | Sig | Label, _ }) =>
           remold_sig([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
         }
       }
@@ -1825,12 +1881,34 @@ let is_open_case = (p: Piece.t): bool =>
 let opens_as_typed = (place: Form.Expansion.place, t: Tile.t): bool => {
   let (sort, label, _) = Form.Expansion.typed(place, Tile.token(t, 0));
   List.equal(String.equal, label, Tile.label(t))
+  /* A signature's bare `type` took an equals sign after its pattern. */
+  || sort == Sig
+  && t.form == Compound(ModType)
   /* After a type, the parent can be what opens the member. Its
      final `in` decides this even when the `=` is missing. */
   || Sort.equal(sort, Mod)
   && Sort.equal(t.sort, Exp)
   && Tile.has_end(Right, t)
   && Form.is_compound(Tile.label(t), sort);
+};
+
+/* Whether a form that has all its delimiters is cut if it comes to stand at
+   `place`, because one that ends earlier opens there. In a module the `=` of
+   `let x =` is its last delimiter, and so takes the first half of the `==` in
+   `let x == y = 1 in x`. */
+let is_cut_at = (place: Form.Expansion.place, t: Tile.t): bool => {
+  let (_, label, _) = Form.Expansion.typed(place, Tile.token(t, 0));
+  let last = List.length(label) - 1;
+  last > 0
+  && Tile.is_complete(t)
+  && List.length(label) < Tile.arity(t)
+  && List.is_prefix(Tile.label(t), ~prefix=label, ~equal=String.equal)
+  && List.exists(List.nth_exn(t.children, last - 1), ~f=p =>
+       Option.exists(
+         Piece.token_of(p),
+         ~f=Token.operator_extends(~delimiter=List.nth_exn(label, last)),
+       )
+     );
 };
 
 /* How many tokens there are, with those inside of others, and gaps. */
@@ -1995,6 +2073,10 @@ let reopen_forms =
             local: next_sort(place.local, t),
           }
           : place_inside(~in_case=place.in_case, t, Tile.r_shard(t));
+      let definition =
+        t.form == Compound(SigTypeAbstract)
+        && place.local == Sig
+        && has_type_definition(tl);
       let stays =
         (
           Tile.has_end(Left, t)
@@ -2015,7 +2097,7 @@ let reopen_forms =
             : !opens_one(place, t) || has_opener(waiting, t)
         )
         || count_tokens(seen) < Lazy.force(from);
-      if (stays) {
+      if (stays && !definition) {
         let waiting =
           Tile.is_complete(t)
             ? waiting : (lazy(waiting_after(t, Lazy.force(waiting))));
@@ -2025,7 +2107,9 @@ let reopen_forms =
           first := Some(count_tokens(seen) + 1);
         };
         let (sort, label, d) =
-          Form.Expansion.typed(place, Tile.token(t, Tile.l_shard(t)));
+          definition
+            ? (Sort.Sig, Form.label_of(Compound(ModType)), Direction.Left)
+            : Form.Expansion.typed(place, Tile.token(t, Tile.l_shard(t)));
         let (form, sort) = Form.classify_label(sort, label);
         let opener = {
           ...t,
@@ -2889,23 +2973,33 @@ let is_padded = (seg: t): bool =>
   };
 
 module IDs = {
+  let fresh = (~make=Id.mk, ~renaming, id) =>
+    switch (Id.Map.find(renaming^, id)) {
+    | Some(id) => id
+    | None =>
+      let new_id = make();
+      renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
+      new_id;
+    };
+
   /* Assign new ids for every piece in segment, one new id for each old one:
      pieces that shared an id (the shards of an unfinished form, a projector
      and its syntax) still do. Also returns the renaming. */
-  let replace = (~make=Id.mk, seg: t): (t, Id.Map.t(Id.t)) => {
-    let renaming = ref(Id.Map.empty);
+  let replace =
+      (~make=Id.mk, ~renaming=ref(Id.Map.empty), seg: t)
+      : (t, Id.Map.t(Id.t)) => {
     /* Visit the owner before the delimiters it can take back. Only
        enter a derived id in renaming if that delimiter really exists. */
     let released = ref(Id.Map.empty);
     let fresh = id =>
-      switch (Id.Map.find(renaming^, id)) {
-      | Some(id) => id
-      | None =>
-        let new_id =
-          Id.Map.find(released^, id) |> Option.value_or_thunk(~default=make);
-        renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
-        new_id;
-      };
+      fresh(
+        ~make=
+          () =>
+            Id.Map.find(released^, id)
+            |> Option.value_or_thunk(~default=make),
+        ~renaming,
+        id,
+      );
     let rec segment = (seg: t): t =>
       fold_right((p, rest) => [piece(p), ...rest], seg, [])
     and piece = (p: Piece.t): Piece.t =>

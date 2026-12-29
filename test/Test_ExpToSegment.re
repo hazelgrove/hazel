@@ -36,14 +36,7 @@ let type_equivalent_to_make_term = (type_serialized: string) => {
 module TempGrammar =
   Grammar.Factory({
     type t = IdTagged.IdTag.t;
-    let default_value: unit => IdTagged.IdTag.t = () => {
-      ids: [Id.invalid],
-      secondary: IdTagged.IdTag.empty_secondary,
-      incomplete: [],
-      lexeme: None,
-      quoted: None,
-      called: Names([]),
-    };
+    let default_value: unit => IdTagged.IdTag.t = () => IdTagged.IdTag.temp();
   });
 /* What the result of [program] prints as. */
 let shown_result = (program: string): string =>
@@ -3078,6 +3071,10 @@ end|}),
       {|let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m|},
     ),
     roundtrip_test(
+      {|Sig: abstract type member|},
+      {|type S = { type T(a); let x : T(Int); type U } in 1|},
+    ),
+    roundtrip_test(
       {|Sig: module member|},
       {|let m : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } } in m|},
     ),
@@ -3584,9 +3581,12 @@ let roundtrip_incomplete_tests = (
       {|Module: type item missing = keeps every token|},
       {|{ type ? x Nat w }|},
     ),
+    /* A signature's `type ?` is an item as it is, so what comes after is
+       items of their own, here of a sort no item has. */
     roundtrip_incomplete_test(
-      {|Sig: type item missing = keeps every token|},
-      {|1 : { type ? x Nat w }|},
+      ~mold_sorts=false,
+      {|Sig: what follows a hidden type keeps every token|},
+      {|1 : { type ? ;x ;Nat ;w }|},
     ),
     /* a stranded prefix operator in the type-pattern position */
     roundtrip_incomplete_test(
@@ -3599,10 +3599,7 @@ let roundtrip_incomplete_tests = (
       {|Sig: type item with prefix op and definition|},
       {|1 : { type !x = Nat }|},
     ),
-    roundtrip_incomplete_test(
-      {|Sig: incomplete SigType|},
-      {|1 : { type T }|},
-    ),
+    roundtrip_incomplete_test({|Sig: hidden type|}, {|1 : { type T }|}),
     roundtrip_incomplete_test(
       {|Sig: module, no signature after its colon|},
       {|1 : { module M : ; let x : Int }|},
@@ -4561,6 +4558,43 @@ let prints_as = (expected, exp) =>
     print_seg(exp_to_segment(parse_renaming([], expected))),
     print_seg(exp_to_segment(exp)),
   );
+
+/* A result shows a function as a fold that has the function's id. The hidden
+   function is parsed, too, but is not on the page: the marks and the arms of a
+   term look for the piece that is. */
+let folded_function_tests = (
+  "ExpToSegment.FoldedFunction",
+  [
+    test_case("a folded function's id leads to the fold", `Quick, () =>
+      List.iter(
+        ["fun x -> x", "typfun a -> 1"],
+        ~f=code => {
+          let exp = Option.value_exn(Parser.to_term(code, ~root=Exp));
+          let folded =
+            ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
+              ~settings={
+                ...exp_to_segment_settings,
+                fold_fn_bodies: `Fold,
+              },
+              exp,
+            );
+          let term_data = MakeTerm.go_impl(folded).term_data;
+          check(int, code ++ " is one piece", 1, List.length(folded));
+          List.iter(folded, ~f=fold =>
+            check(
+              option(segment),
+              code,
+              Some([fold]),
+              TermData.root_piece(Piece.id(fold), term_data)
+              |> Option.map(~f=piece => [piece]),
+            )
+          );
+        },
+      )
+    ),
+  ],
+);
 
 let renamed_binder_tests = (
   "ExpToSegment.RenamedBinder",
@@ -6953,6 +6987,7 @@ let all = [
   idempotence_tests,
   operator_hole_operand_tests,
   renamed_binder_tests,
+  folded_function_tests,
   tests,
   pad_ids_tests,
   roundtrip_tests,

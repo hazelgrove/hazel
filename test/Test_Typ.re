@@ -2025,7 +2025,8 @@ let references = (ty: Typ.t): list(reference) => {
     | Poly(tp, body)
     | Rec(tp, body) => under(tp, body)
     | Unknown(
-        Hole(Invalid(_) | EmptyHole | MultiHole(_)) | SynSwitch | Internal,
+        Hole(Invalid(_) | EmptyHole | MultiHole(_)) | SynSwitch | Erased(_) |
+        Internal,
       )
     | Atom(_)
     | DrvQuoteTy(_)
@@ -3327,6 +3328,59 @@ let fun_in_tests = {
           None,
           members(Typ.fun_in(ctx, F.Typ.prod([ti, F.Typ.list(ti)]))),
         )
+      ),
+      test_case(
+        "nesting does not hide a function",
+        `Quick,
+        () => {
+          let rec layers = (n, ty) =>
+            n == 0 ? ty : layers(n - 1, F.Typ.list(ty));
+          List.iter(
+            [255, 256, 257, 512],
+            ~f=n => {
+              let at = t =>
+                members(Typ.fun_in(ctx, cs([sv("x", layers(n, t))])));
+              check(
+                option(list(string)),
+                "function",
+                Some(["x"]),
+                at(to_int),
+              );
+              check(option(list(string)), "data", None, at(ti));
+            },
+          );
+        },
+      ),
+      test_case(
+        "a loop in the raw context cannot mask a function beside it",
+        `Quick,
+        () => {
+          let alias = (ctx, name, def) =>
+            Ctx.extend_alias(ctx, TyVar.of_written(name), Id.mk(), def);
+          let at = tail => {
+            let ctx =
+              alias(ctx, "L", F.Typ.var("R"))
+              |> alias(_, "R", F.Typ.prod([F.Typ.var("L"), tail]));
+            members(Typ.fun_in(ctx, F.Typ.var("L")));
+          };
+          check(option(list(string)), "function", Some([]), at(to_int));
+          check(option(list(string)), "data", None, at(ti));
+        },
+      ),
+      test_case(
+        "an extension waiting for a sibling type",
+        `Quick,
+        () => {
+          let left = F.Typ.type_member(TypeRoot("T"));
+          let extension =
+            F.Typ.prod_extension(left, F.Typ.prod([ti, to_int]));
+          check(
+            option(list(string)),
+            "function beside the blocked operand",
+            Some([]),
+            members(Typ.fun_in(ctx, extension)),
+          );
+        },
       ),
       test_case("a function in a tuple is under no member", `Quick, () =>
         check(
@@ -4909,7 +4963,7 @@ let binder_property_tests = {
     | List(body)
     | Path(Select(body, _, _))
     | ProdProjection(body, _) => [body]
-    | Path(Instantiate(p, t) | Narrow(p, t)) => [p, t]
+    | Path(Call(p, t) | Instantiate(p, t) | Narrow(p, t)) => [p, t]
     | Path(Literal(_)) => []
     | Arrow(a, b) => [a, b]
     | Prod(entries) => List.map(~f=TupleEntry.value, entries)
@@ -4917,6 +4971,7 @@ let binder_property_tests = {
       List.filter_map(Sig.items(s), ~f=item =>
         switch (Sig.member_of_item(item)) {
         | Some(Val(_, ty) | TypeManifest(_, ty)) => Some(ty)
+        | Some(TypeAbstract(_))
         | None => None
         }
       )
@@ -5093,7 +5148,10 @@ let binder_property_tests = {
                 };
               let (bound, own) =
                 switch (item.term, Sig.member_of_item(item)) {
-                | (SigType(tp, _), Some(TypeManifest(label, _))) =>
+                | (
+                    SigType(tp, _),
+                    Some(TypeManifest(label, _) | TypeAbstract(label, _)),
+                  ) =>
                   let n = number();
                   (
                     [(TPat.tyvar_of_utpat(tp), n), ...bound],

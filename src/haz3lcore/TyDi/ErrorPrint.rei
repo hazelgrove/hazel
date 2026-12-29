@@ -1,3 +1,4 @@
+let want_path: string;
 type part = Language.Message.part;
 /* [what] names the sort of member, e.g. "type member". */
 let member_not_found_parts:
@@ -10,6 +11,7 @@ let module_missing_members_parts: list(string) => list(part);
 let fits_at_written_signature:
   (Language.Ctx.t, ~ana: Language.Typ.t, ~syn: Language.Typ.t) => bool;
 let write_signature: string;
+let hidden_type: Language.Mark.hidden_error => string;
 let proof_escapes: string => string;
 /* A labeled tuple, in a term or a type, lacking the label projected. */
 /* The first few of [names], and how many more there are. */

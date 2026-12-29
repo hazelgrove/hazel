@@ -898,6 +898,7 @@ let decide =
   | Some(InfoSig({ cls, _ })) =>
     switch (cls) {
     | Sig(SigLet) => message_single(SigLetDecl.single)
+    | Sig(SigTypeAbstract) => message_single(SigTypeAbstractDecl.single)
     | Sig(SigType) => message_single(SigTypeDecl.single)
     | Sig(SigModule) => message_single(SigModuleDecl.single)
     | Sig(Invalid | EmptyHole | MultiHole)
@@ -1703,7 +1704,7 @@ let decide =
     switch (typ.term) {
     | _ when Typ.is_void(typ) => get_message(TerminalTyp.void)
     | Unknown(SynSwitch)
-    | Unknown(Internal)
+    | Unknown(Erased(_) | Internal)
     | Unknown(Hole(EmptyHole)) => get_message(HoleTyp.empty_hole)
     | Unknown(Hole(MultiHole(_))) => get_message(HoleTyp.multi_hole)
     | Atom(Int) => get_message(TerminalTyp.int)

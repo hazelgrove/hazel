@@ -1259,6 +1259,7 @@ let sorts_of_holes = (sort: Sort.t, seg: Segment.t): Id.Map.t(Sort.t) => {
 let rec go_s =
         (
           ~holes: Lazy.t(Id.Map.t(Sort.t)),
+          ~inside=`Other,
           s: Sort.t,
           skel: Skel.t,
           level: level,
@@ -1280,7 +1281,13 @@ let rec go_s =
     )
   | Pat => Pat(pat(unsorted(Pat, skel, level)))
   | TPat => TPat(tpat(unsorted(TPat, skel, level)))
-  | Typ => Typ(typ(unsorted(Typ, skel, level)))
+  | Typ =>
+    Typ(
+      typ(
+        ~in_argument=inside == `Argument,
+        unsorted(~inside, Typ, skel, level),
+      ),
+    )
   | Exp => Exp(exp(unsorted(Exp, skel, level)))
   | Rul => Rul(rul(unsorted(Rul, skel, level)))
   | Mod => Mod(mod_(unsorted(Mod, skel, level)))
@@ -2041,14 +2048,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
           Ap(
             l,
             {
-              annotation: {
-                ids: [Id.nullary_ap_flag],
-                secondary: ([], []),
-                incomplete: [],
-                lexeme: None,
-                quoted: None,
-                called: Names([]),
-              },
+              annotation: IdTagged.IdTag.mk_internal([Id.nullary_ap_flag]),
               term: Tuple([]),
             },
           )
@@ -2139,8 +2139,27 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
     }
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
 }
-and typ = unsorted => {
-  let (term, inner_ids) = typ_term(unsorted);
+and typ = (~in_argument=false, unsorted) => {
+  /* A literal argument is the complete operand of a call. Reading
+     literals as types everywhere would change the holes around a
+     misplaced expression, for instance `Int -> 2.5 = ?`. */
+  let (term, inner_ids): (Typ.term, list(Id.t)) =
+    switch (unsorted) {
+    | Op(([(_, (F(Tok(t)), []))], []))
+        when
+          in_argument
+          && (
+            Token.is_bool(t)
+            || Token.is_int(t)
+            || Token.is_float(t)
+            || Token.is_string(t)
+          ) =>
+      switch (fst(exp_term(unsorted))) {
+      | Atom(a) => (Path(Literal(a)), [])
+      | _ => typ_term(unsorted)
+      }
+    | _ => typ_term(unsorted)
+    };
   let lexeme = take_lexeme();
   let ids = ids(unsorted) @ inner_ids;
   /* The delimiters of a constructor application belong to the sum.
@@ -2233,6 +2252,11 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     }
   | Post(l, tiles) as tm =>
     switch (tiles) {
+    | ([(_, (F(Compound(ApExpTyp)), [Typ(arg)]))], []) =>
+      switch (l) {
+      | Typ(p) => ret(Path(Instantiate(p, typ_args(arg))))
+      | _ => ret(hole(tm))
+      }
     /* `T(a)` / `T(a, b)`: type-level application. In a sum,
        `parse_sum_term` reads a constructor-headed application back as
        a variant with a payload. One whose `)` is still to be typed is the
@@ -2300,6 +2324,8 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   | Bin(Label(l), ([(id, (F(Compound(TupleLabeled)), []))], []), Typ(r)) =>
     /* as in exp_term */
     ret(Prod([Labeled(IdTagged.IdTag.mk_internal([id]), l, r)]))
+  | Bin(Typ(p), ([(_, (F(Compound(TypeAsc)), []))], []), Typ(t)) =>
+    ret(Path(Narrow(p, t)))
   | Bin(Typ(l), ([(_id, (F(Compound(Dot)), []))], []), Label(r)) =>
     ret(Path(Select(l, TypeStep, r)))
   | Bin(Typ(l), ([(_id, (F(Compound(DoubleDot)), []))], []), Label(r)) =>
@@ -2553,7 +2579,10 @@ and sig_term: unsorted => TermBase.Sig.term = {
     ret(SigLet(p))
   /* SigType: type t = T - the tpat is inside the tile, type is the body */
   | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
-    ret(SigType(tp, ty))
+    ret(SigType(tp, Some(ty)))
+  /* SigTypeAbstract: type T - an abstract type member */
+  | Pre(([(_id, (F(Compound(SigTypeAbstract)), []))], []), TPat(tp)) =>
+    ret(SigType(tp, None))
   /* SigModule: module m : S - the module name pattern is the body */
   | Pre(([(_id, (F(Compound(SigModule)), []))], []), MPat(mp)) =>
     ret(SigModule(mp))
@@ -2668,7 +2697,9 @@ and rul = (unsorted): Rul.t => {
   };
 }
 
-and unsorted = (~holes, sort: Sort.t, skel: Skel.t, level: level): unsorted => {
+and unsorted =
+    (~holes, ~inside=`Other, sort: Sort.t, skel: Skel.t, level: level)
+    : unsorted => {
   /* Remove projectors. We do this here as opposed to removing
    * them in an external call to save a whole-syntax pass. */
   let tile_kids = (p: Piece.t): list(Any.t) =>
@@ -2733,20 +2764,31 @@ and unsorted = (~holes, sort: Sort.t, skel: Skel.t, level: level): unsorted => {
            let s = l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
            let level = level_of(kid);
            let holes = lazy(sorts_of_holes(s == Any ? Exp : s, kid));
-           go_s(~holes, s, skel_of(~sort=s, level), level);
+           /* A grouping pair cannot by itself turn a literal into
+              a call argument. The unfinished postfix can still be
+              molded as Parens. */
+           let inside =
+             switch (t.form, skel) {
+             | (Compound(Ap | Parens), Post(_)) => `Argument
+             | (Compound(Parens), _) when inside == `Argument => `Argument
+             | (Compound(Parens), _) => `Parens
+             | _ => `Other
+             };
+           go_s(~holes, ~inside, s, skel_of(~sort=s, level), level);
          })
     };
 
   let (skel, between_lines) = item_body(sort, skel, level);
-  /* Capture term ranges */
-  record_term_data(sort, level, skel);
-
   let root: Aba.t(Piece.t, Skel.t) =
     Skel.root(skel) |> Aba.map_a(i => level.pieces[i]);
 
   let operand_sort = (s: Sort.t, operand: Skel.t): Sort.t =>
     switch (Aba.first_a(root), s) {
     | (Grout(_), _) when between_lines => sort
+    /* The left of a signature view in a call, `F((M : S))`, is a path. */
+    | (Tile({ form: Compound(TypeAsc), _ }), _)
+        when inside != `Other && sort == Typ =>
+      Typ
     /* A bare labeled entry beside a signature gap belongs to the signature,
        just as after a semicolon. As a singleton tuple it would gain parens
        and turn the preceding piece into a call. */
@@ -2780,6 +2822,12 @@ and unsorted = (~holes, sort: Sort.t, skel: Skel.t, level: level): unsorted => {
     |> Aba.map_a(p
          // TODO throw proper exception
          => (Piece.id(p), (head(p), tile_kids(p))));
+
+  /* Capture term ranges. After the parse of what is inside the projectors:
+     the fold that a result shows for a function has the id of the hidden
+     `fun` (ExpToSegment.fold_fun_if), and the piece on screen is the one to
+     look up. */
+  record_term_data(sort, level, skel);
 
   let (l_sort, r_sort) = {
     let p_l = Aba.first_a(root);
@@ -2894,31 +2942,9 @@ let go_impl =
 
 /* An entry holds a program and its parse, and every edit makes a new program,
    so only a few large ones are kept. Many small ones are asked for at once:
-   the code blocks of a lesson at every draw, an exercise's cells at every key.
-   Every table of whole programs is made here, so all obey the same bounds.
-   [is_large] is asked of a new entry's key and value, never on a hit. */
-let memo_by_size = (~is_large: ('a, 'b) => bool, f: 'a => 'b): ('a => 'b) => {
-  open Core.Hash_queue;
-  let table = () => create(Core.Hashtbl.Hashable.poly);
-  let (small, large) = (table(), table());
-  key =>
-    switch (lookup_and_move_to_back(small, key)) {
-    | Some(value) => value
-    | None =>
-      switch (lookup_and_move_to_back(large, key)) {
-      | Some(value) => value
-      | None =>
-        let value = f(key);
-        let (table, bound) =
-          is_large(key, value) ? (large, 8) : (small, 64);
-        if (length(table) >= bound) {
-          ignore(dequeue_front(table));
-        };
-        ignore(enqueue_back(table, key, value));
-        value;
-      }
-    };
-};
+   the code blocks of a lesson at every draw, an exercise's cells at every key. */
+let memo_by_size = (~hash=?, ~is_large, f) =>
+  BoundedMemo.by_size(~hash?, ~small=64, ~large=8, ~is_large, f);
 
 let is_large_seg = Segment.has_more_pieces(~than=1000);
 
@@ -3053,6 +3079,24 @@ let of_semantic_source =
     },
   );
 
+/* Give each neighbor its own hash budget so both ids are reached.
+   The left neighbor takes a walk along the list, but distinguishes edits
+   near its end. Select All can leave only the selection, and an empty
+   level only its parent. */
+let zipper_hash = (z: Zipper.t) => {
+  let (left, right) = Siblings.neighbors(z.relatives.siblings);
+  let parent = Ancestors.parent(z.relatives.ancestors);
+  Stdlib.Hashtbl.(
+    hash((
+      z.caret,
+      hash(left),
+      hash(right),
+      Option.map(List.hd(z.selection.content), ~f=Piece.id),
+      Option.map(parent, ~f=a => a.id),
+    ))
+  );
+};
+
 /* Keyed on the zipper. Memoizing the curried function on the zipper alone
    cached only its partial application, so every call reran completion and
    MakeTerm (Tutorial's stitch does, on every calculate). This outer memo
@@ -3064,6 +3108,7 @@ let of_semantic_source =
 let from_zip_for_sem_with_completion = {
   let of_zipper =
     memo_by_size(
+      ~hash=zipper_hash,
       ~is_large=(_, (is_large, _)) => is_large,
       z => of_semantic_source(semantic_source(z)),
     );

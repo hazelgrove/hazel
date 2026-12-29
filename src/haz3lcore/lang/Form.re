@@ -218,7 +218,10 @@ let rows_of: family => list(row) =
       mk_post_c(LT, P.ap, Drv(Exp), [Drv(Exp)]),
       mk_post_c(LT, P.ap, Drv(Pat), [Drv(Pat)]),
     ]
-  | ApExpTyp => [mk_post_c(L, P.ap, Exp, [Typ])]
+  | ApExpTyp => [
+      mk_post_c(L, P.ap, Exp, [Typ]),
+      mk_post_c(L, P.type_sum_ap, Typ, [Typ]),
+    ]
   | Case => [mk_op_c(L, Exp, [Rul]), mk_op_c(L, Drv(Exp), [Drv(Exp)])]
   | Test => [mk_op_c(L, Exp, [Exp])]
   | ProofOf => [mk_op_c(L, Typ, [Exp])]
@@ -313,6 +316,7 @@ let rows_of: family => list(row) =
   | ModuleExp => [mk_pre_c'(L, P.let_, Exp, [MPat, Exp], Exp)]
   | ModuleMod => [mk_pre_c'(L, P.let_, Mod, [MPat], Exp)]
   | SigLet => [mk_pre_c'(L, P.let_, Sig, [], Pat)]
+  | SigTypeAbstract => [mk_pre_c'(L, P.let_, Sig, [], TPat)]
   | SigModule => [mk_pre_c'(L, P.let_, Sig, [], MPat)];
 
 /* Join a family's rows with its label (FormId.label_of_family, the
@@ -852,9 +856,6 @@ module Expansion = {
     let sort = effective_sort(~expansions, place, t);
     let (label, d) =
       switch (t) {
-      | _ when Token.is_string_delim(t) || Token.is_quoted_label_delim(t) =>
-        /* Special case for constructing string/label literals. */
-        ([t ++ t], Direction.Left)
       | "|" when Lazy.force(place.in_case) =>
         /* SPECIAL CASE: Case rule delimiter.
            Inside a case, always expand | to Rule form regardless of local sort.
@@ -868,7 +869,7 @@ module Expansion = {
            This bypasses `get` entirely for | inside case expressions, forcing
            the Rule form label. A more principled fix might register | for
            multiple sorts (Exp, Typ, etc.). */
-        (label_of(Compound(Rule)), Left)
+        (label_of(Compound(Rule)), Direction.Left)
       | "|" =>
         /* Outside case: | has no meaning, don't expand */
         ([t], Left)

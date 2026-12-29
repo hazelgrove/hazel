@@ -1703,6 +1703,48 @@ module EmbeddedTypes = {
       true,
       phys_equal(given, StaticsBase.embedded_typ(first, path)),
     );
+    let hidden = Sig.item_of_member(TypeAbstract("T", []));
+    let abstract =
+      bind(
+        first,
+        "m",
+        Typ.fresh(Sig(Closed(ClosedSig.of_items([hidden])))),
+      );
+    let list = Typ.fresh(List(path));
+    let erased = StaticsBase.embedded_typ(abstract, list);
+    check(
+      typ,
+      "the hidden selection is erased",
+      Typ.fresh(List(Typ.fresh(Unknown(Erased(path))))),
+      erased,
+    );
+    check(
+      typ,
+      "checking the elaboration again with its owner recovers the selection",
+      list,
+      Typ.resolve_vars(abstract, erased),
+    );
+    check(
+      typ,
+      "a visible declaration of the same name cannot open the erased type",
+      erased,
+      Typ.resolve_vars(first, erased),
+    );
+    check(
+      bool,
+      "the erased type is shared too",
+      true,
+      phys_equal(
+        erased,
+        StaticsBase.embedded_typ(bind(abstract, "x", int), list),
+      ),
+    );
+    check(
+      typ,
+      "a visible use of the same path",
+      Typ.fresh(List(int)),
+      StaticsBase.embedded_typ(first, list),
+    );
   };
   /* `L` mentions `a`, which has no meaning outside of the binder. */
   let under_binder = () => {
@@ -1801,6 +1843,17 @@ module RuntimeSafeElaboration = {
         ~f_exp=
           (continue, e) =>
             switch (e.term) {
+            /* Statics stores a theorem's statement as written. Like
+               its proof object, it only needs its outer names closed.
+               The pattern and the continuation are elaborated as usual. */
+            | Theorem(p, goal, body) =>
+              continue({
+                ...e,
+                term: Theorem(p, Exp.temp(ProofObject(goal)), body),
+              })
+            | ProofObject(goal) =>
+              ignore(note(~bound, Typ.temp(ProofOf(goal))));
+              e;
             | TypFun(tp, body, _) =>
               let bound = TPat.tyvars_of(tp) @ bound;
               let _ = visit(~bound, body);
@@ -1933,6 +1986,10 @@ module RuntimeSafeElaboration = {
     );
 
   let alias_tests = [
+    erroneous_names_no_alias(
+      "a free name in a theorem statement",
+      "theorem _ = use x in () in ()",
+    ),
     erroneous_names_no_alias(
       "a sum with an entry that is no constructor",
       "type T = Int in () @<(+ [T])>",

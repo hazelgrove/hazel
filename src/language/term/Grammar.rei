@@ -159,8 +159,9 @@ and typ_term('a) =
   | Path(path_step('a))
 and path_step('a) =
   | Select(typ_t('a), selection, label_t('a))
-  /* The other operands of applicative paths. Application itself is
-     TypParamAp, shared with type functions. */
+  /* The parser reads f(x) as TypParamAp. Before a module dot it is
+     a value call. Record that once, like the namespace of each dot. */
+  | Call(typ_t('a), typ_t('a))
   | Literal(Atom.t)
   | Instantiate(typ_t('a), typ_t('a))
   | Narrow(typ_t('a), typ_t('a))
@@ -209,7 +210,7 @@ and sig_term('a) =
      arguments and quoted values a filling could mention. */
   | SigHole(list(any_t('a)), typ_t('a))
   | SigLet(pat_t('a))
-  | SigType(tpat_t('a), typ_t('a))
+  | SigType(tpat_t('a), option(typ_t('a)))
   /* `module M : S` declares a sub-module member (the MPat carries the
      optional signature). */
   | SigModule(mpat_t('a))
@@ -231,6 +232,10 @@ and type_hole('a) =
 and type_provenance('a) =
   | SynSwitch
   | Hole(type_hole('a))
+  /* A hidden type makes no runtime demand. Retain its checked
+     path, or at its declaration the public signature of the seal,
+     to typecheck an elaborated part or a displayed step. */
+  | Erased(typ_t('a))
   | Internal
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 and filter('a) = {

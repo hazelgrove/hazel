@@ -303,7 +303,7 @@ let spell_out_type = (index, exp: Exp.t): option(Exp.t) => {
   /* For a signed module the path refers to its declaration. */
   let f_sig = (continue, item: Sig.t) => {
     switch (item.term) {
-    | SigType(p, t) => remember(p, t)
+    | SigType(p, Some(t)) => remember(p, t)
     | _ => ()
     };
     continue(item);

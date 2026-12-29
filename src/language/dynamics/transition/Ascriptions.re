@@ -29,13 +29,63 @@ let with_variables = (tys: list(Typ.t)): Ctx.t =>
     )
   );
 
+/* The private name of a cast belongs to its evidence. Keep it when
+   two checks combine, even if the other check says the same thing. */
+let private_name = (ty: Typ.t) =>
+  List.find(IdTagged.called(ty), ~f=({ name, _ }) =>
+    switch (name.term) {
+    | TypeMember(_) => true
+    | Path(Select(_, TypeStep, _)) => Option.is_some(Typ.dependency(name))
+    | _ => false
+    }
+  );
+let keep_private_name = (from, ty) =>
+  switch (private_name(from)) {
+  | Some(name) => IdTagged.with_called([name], ty)
+  | None => ty
+  };
+
+/* A manifest equation can itself mention an abstract type. Its
+   private instance is evidence for checking the implementation,
+   never a definition that can leave the seal. Erase applications
+   as a whole, retaining the member's spelling where it is bound. */
+let published = (declared, checked) =>
+  Option.is_none(Typ.dependency(declared))
+    ? checked
+    : Typ.map_term(
+        ~f_typ=
+          TypWalk.once((continue, ty) => {
+            let (head, args) = Typ.head_and_args(ty);
+            switch (private_name(head)) {
+            | None => continue(ty)
+            | Some(
+                { name: { term: TypeMember({ up: 0, _ }), _ }, _ } as called,
+              ) =>
+              IdTagged.with_called(
+                [
+                  {
+                    ...called,
+                    args: called.args @ List.map(args, ~f=continue),
+                  },
+                ],
+                Typ.temp(Unknown(Internal)),
+              )
+            | Some(_) => Typ.temp(Unknown(Internal))
+            };
+          }),
+        declared,
+      );
+
 /* What two types say together, which has to hold however the label holes of the
    program are filled, and whatever its type variables stand for: a cast that goes
    through must still go through then. So types that differ in a label hole do not
    meet yet, and a cast between them waits. The same hole on both sides is no
    difference. */
-let meet_for_good = (ty1: Typ.t, ty2: Typ.t): option(Typ.t) =>
-  Typ.meet(~labels_known=true, with_variables([ty1, ty2]), ty1, ty2);
+let meet_for_good = (ty1: Typ.t, ty2: Typ.t): option(Typ.t) => {
+  let+ met =
+    Typ.meet(~labels_known=true, with_variables([ty1, ty2]), ty1, ty2);
+  met |> keep_private_name(ty1) |> keep_private_name(ty2);
+};
 
 /* Whether [ty1] says all that [ty2] does, whatever their variables stand for. */
 let says_all = (ty1: Typ.t, ty2: Typ.t): bool =>
@@ -116,8 +166,8 @@ let by_hashes = (answer: (Typ.t, Typ.t) => 'a): ((Typ.t, Typ.t) => 'a) => {
    at `Option(Int -> Int)` holds functions from there on, which `==` looks at.
    So the two have to meet for good, also in a part that the constructor does not
    use: `None` has the labels of its type, as `Some` has. An argument is cast to
-   what the constructor then takes. Where that is the same there is nothing to
-   cast: the argument is of that type already (Grammar's Constructor). */
+   what the constructor then takes. Even at the same sum a module may
+   have to pass through a guard. */
 type refinement =
   | Same
   | To(Typ.t);
@@ -460,11 +510,13 @@ let seal =
       s: TermBase.signature,
     )
     : option(DHExp.t) => {
+  let declarations = Typ.sig_members(s);
   let members =
-    Typ.sig_members(s)
+    declarations
     |> List.filter_map(~f=(m: Sig.member) =>
          switch (m) {
          | Val(x, ty) => Some((x, ty))
+         | TypeAbstract(_)
          | TypeManifest(_) => None
          }
        );
@@ -480,14 +532,49 @@ let seal =
      replaced in later items by its definition, so the sealed module
      mentions no type it does not bind, and a member of the same name
      placed first cannot capture a mention. */
-  let is_type_member = name =>
-    List.exists(Typ.sig_members(s), ~f=(m: Sig.member) =>
-      switch (m) {
-      | TypeManifest(member, _) => String.equal(member, name)
-      | Val(_) => false
-      }
-    );
+  let is_type_member = name => Sig.has_type(declarations, name);
   let own_types = Mod.type_bindings(items);
+  /* Check even a selection from an unfinished module at the module's
+     own representation. What remains relative after reading each
+     member on its own is exactly the abstract part of the signature. */
+  let rec representation = (members, path) =>
+    switch (path) {
+    | [] => None
+    | [name] =>
+      let types =
+        phys_equal(members, items) ? own_types : Mod.type_bindings(members);
+      Option.map(Map.find(types, name), ~f=snd);
+    | [first, ...rest] =>
+      let* m = Mod.member(members, first);
+      switch (DHExp.term_of(m)) {
+      | Module(inner)
+      | Closure(_, { term: Module(inner), _ }) =>
+        representation(inner, rest)
+      | _ => None
+      };
+    };
+  let private_cast =
+    Typ.map_dependencies(~f=(~out, ~call, path, reference) =>
+      out != 0
+        ? reference
+        : (
+          /* A call's result is not a field to look up. No application
+             is evaluated for a cast at its abstract type. */
+          switch (call ? None : representation(items, path)) {
+          | Some(own) =>
+            IdTagged.with_called(
+              [
+                {
+                  name: reference,
+                  args: [],
+                },
+              ],
+              own,
+            )
+          | None => Typ.temp(Unknown(Internal))
+          }
+        )
+    );
   let is_last_of_name = (i, name) =>
     Option.exists(Map.find(own_types, name), ~f=((j, _)) => i == j);
   let is_declared = x =>
@@ -577,12 +664,16 @@ let seal =
      but not what fills the unknowns in it. A later cast demanding
      more has to wait for the missing definition. */
   let assumed_type = name => List.mem(assumed, name, ~equal=String.equal);
-  let type_member = (name, ty) =>
-    switch (Map.find(own_types, name)) {
-    | Some((_, own)) when assumed_type(name) && !says_all(own, ty) => None
-    | Some((_, own)) => meet_for_good(own, ty)
-    | None => holes.types ? Some(ty) : None
-    };
+  let type_member = (name, ty) => {
+    let ty = private_cast(ty);
+    let+ checked =
+      switch (Map.find(own_types, name)) {
+      | Some((_, own)) when assumed_type(name) && !says_all(own, ty) => None
+      | Some((_, own)) => meet_for_good(own, ty)
+      | None => holes.types ? Some(ty) : None
+      };
+    published(ty, checked);
+  };
   let after_holes =
     lazy(
       List.drop(items, last_hole(Mod.is_value_hole) + 1)
@@ -592,26 +683,29 @@ let seal =
   let after = (m: Sig.member) =>
     switch (m) {
     | Val(x, _) => Set.mem(Lazy.force(after_holes), x)
-    | TypeManifest(name, _) =>
+    | TypeManifest(name, _)
+    | TypeAbstract(name, _) =>
       Option.exists(Map.find(own_types, name), ~f=((i, _)) =>
         i > last_type_hole
       )
     };
   let fits = labels => {
     let names = String.Set.of_list(labels);
-    List.for_all(Typ.sig_members(s), ~f=(m: Sig.member) =>
+    List.for_all(declarations, ~f=(m: Sig.member) =>
       Option.for_all(known, ~f=known =>
         after(m) || List.exists(known, ~f=Sig.same_kind(m))
       )
       && (
         switch (m) {
         | Val(x, _) => holes.values || Set.mem(names, x)
+        | TypeAbstract(name, _) => Map.mem(own_types, name) || holes.types
         | TypeManifest(name, ty) => Option.is_some(type_member(name, ty))
         }
       )
     );
   };
-  let cast_member = cast_member(~recur, s);
+  let cast_member = (x, ty, v) =>
+    cast_member(~recur, s, x, private_cast(ty), v);
   /* Substitution keeps each item's kind. Only visit the contents of
      a pending module if a selection asks for an earlier binding. */
   let bindings = Mod.value_bindings(items);
@@ -633,7 +727,10 @@ let seal =
                     ) {
                     | Some(v) => cast_member(x, ty, v)
                     | None =>
-                      recur(Asc(DHExp.fresh(EmptyHole), ty) |> DHExp.fresh)
+                      recur(
+                        Asc(DHExp.fresh(EmptyHole), private_cast(ty))
+                        |> DHExp.fresh,
+                      )
                     };
                   Mod.fresh(ModVal(x, d));
                 });
@@ -643,7 +740,7 @@ let seal =
                  |> List.map(~f=((x, v)) => Mod.fresh(ModVal(x, v)))
                : [];
            let type_members =
-             Typ.sig_members(s)
+             declarations
              |> List.filter_map(~f=(m: Sig.member) =>
                   switch (m) {
                   | TypeManifest(name, ty) =>
@@ -656,6 +753,21 @@ let seal =
                            ),
                          )
                        )
+                  | TypeAbstract(name, _) =>
+                    Some(
+                      Mod.fresh(
+                        ModType(
+                          TPat.fresh(Var(TyVar.of_written(name))),
+                          /* No representation leaves the seal. A step
+                             checked again must still give the module
+                             its public signature, including equations
+                             between this member and its siblings. */
+                          Typ.temp(
+                            Unknown(Erased(guard_type(~assumed, s))),
+                          ),
+                        ),
+                      ),
+                    )
                   | Val(_) => None
                   }
                 );
@@ -887,12 +999,21 @@ let as_one_cast = (~first: Typ.t, ~last: Typ.t): option(Typ.t) => {
   overrides(~first, ~last) ? None : Some(met);
 };
 
+/* Two equal-looking signatures can contain independently fillable
+   holes. Omit a cast only when they also agree at the hole sites and
+   the arguments visible there, as for an explicit sequence of casts. */
+let same_cast = (a, b) =>
+  phys_equal(a, b)
+  || Typ.fast_equal(a, b)
+  && (!Typ.has_hole_item(a) || Option.is_some(meet_for_good(a, b)));
+
 /* Whether a cast to `ty` leaves every value as it is that a cast to `from` has
    left as it is: the elements of a list that carries `from`, for which nobody
    then has to go through them. `from` says all that `ty` does, whatever fills
-   the label holes, and no list in an element would carry less from there on. A
-   module is asked itself: one with a hole item goes into a cast to `{ ? }`, and
-   its type does not say that it has one. */
+   the label holes, and no list in an element would carry less from there on.
+   A cast at a label hole can stick even at the same type. A module is
+   asked itself: one with a hole item goes into a cast to `{ ? }`, and its
+   type does not say that it has one. */
 let leaves_as_is = {
   let compare =
     by_hashes((from, ty) =>
@@ -900,11 +1021,14 @@ let leaves_as_is = {
       && says_all(from, ty)
       && !overrides(~first=from, ~last=ty)
     );
-  (~from: Typ.t, ty: Typ.t) => (
-    Typ.fast_equal(from, ty)
-    || !Typ.knows_a_module(from)
-    && (Typ.is_unknown(ty) || compare(from, ty)): bool
-  );
+  (~from: Typ.t, ty: Typ.t) =>
+    if (has_label_hole(ty)) {
+      false;
+    } else {
+      same_cast(from, ty)
+      || !Typ.knows_a_module(from)
+      && (Typ.is_unknown(ty) || compare(from, ty));
+    };
 };
 
 /* `d` under one more cast, where `d` is not evaluated yet and may be never:
@@ -930,7 +1054,7 @@ let add_cast =
     : 'd => {
   let rec has = (t, d) =>
     switch (split(d)) {
-    | Some((d, t')) => Typ.fast_equal(t', t) || !may_lift(t') && has(t, d)
+    | Some((d, t')) => same_cast(t', t) || !may_lift(t') && has(t, d)
     | None => false
     };
   let rec without_middle = (t, d) =>
@@ -941,7 +1065,7 @@ let add_cast =
       | Some((_, t')) when may_lift(t') => d
       | Some((d', t')) when has(t, d') =>
         let rest = without_middle(t, d');
-        if (Typ.fast_equal(t', t)) {
+        if (same_cast(t', t)) {
           rest;
         } else if (phys_equal(rest, d')) {
           d;
@@ -959,17 +1083,25 @@ let add_cast =
   | Some((d', t')) =>
     let (first, last) = inner_first ? (t', t) : (t, t');
     switch (
-      Typ.fast_equal(first, last) ? Some(t') : as_one_cast(~first, ~last)
+      same_cast(first, last)
+        ? Some(keep_private_name(t, t')) : as_one_cast(~first, ~last)
     ) {
     | Some(one) =>
       let rec without_repeats = d =>
         switch (split(d)) {
-        | Some((d, t')) when Typ.fast_equal(t', one) => without_repeats(d)
+        | Some((d, t')) when same_cast(t', one) => without_repeats(d)
         | Some(_)
         | None => d
         };
       let rest = without_middle(one, without_repeats(d'));
-      Typ.fast_equal(one, t') && phys_equal(rest, d')
+      /* Even a cast at the same type can hide its name at a
+         signature boundary, for instance on a function parameter. */
+      phys_equal(rest, d')
+      && (
+        phys_equal(one, t')
+        || same_cast(one, t')
+        && Option.is_none(private_name(one))
+      )
         ? d : recast(d, rest, one);
     | None => apart()
     };
@@ -1041,7 +1173,7 @@ let rec has_failed = (d: DHExp.t): bool =>
 /* What `d`, stuck under casts, was before it was cast on from `t`. */
 let rec back_to = (t: Typ.t, d: DHExp.t): option(DHExp.t) =>
   switch (DHExp.term_of(d)) {
-  | Asc(_, t') when Typ.fast_equal(t', t) => Some(d)
+  | Asc(_, t') when same_cast(t', t) => Some(d)
   | Asc(d, _) => back_to(t, d)
   /* Never cast to `t`. */
   | _ => None
@@ -1066,7 +1198,8 @@ let cast_on = (t: Typ.t, d: DHExp.t): option(DHExp.t) => {
 let has_type = (d: DHExp.t, t: Typ.t): bool =>
   switch (DHExp.term_of(d), Typ.term_of(t)) {
   | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
-  | (ListLit((_, ty0)), List(ty)) => Typ.fast_equal(ty0, ty)
+  | (ListLit((_, ty0)), List(ty)) =>
+    same_cast(ty0, ty) && !has_label_hole(ty)
   | (
       Ap(
         _,
@@ -1078,7 +1211,7 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
       ),
       _,
     ) =>
-    Typ.fast_equal(sumt, t)
+    same_cast(sumt, t)
   /* Not plain. */
   | _ => false
   };
@@ -1130,6 +1263,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Asc(_, t'), _) when Typ.has_hole_item(t') =>
       switch (Typ.term_of(t_unrolled)) {
       | Unknown(_) => Some(e)
+      /* Repeating precisely the same view waits on the same filling. */
+      | _ when same_cast(t', t) => Some(e)
       /* Any other type says something of what the inner one gives. */
       | _ => None
       }
@@ -1271,7 +1406,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Cons(d1, d2, ty0), List(ty)) =>
       let d1' = cast_part(d1, ty);
       let d2' = cast_part(d2, t);
-      phys_equal(d1', d1) && phys_equal(d2', d2) && Typ.fast_equal(ty0, ty)
+      phys_equal(d1', d1) && phys_equal(d2', d2) && same_cast(ty0, ty)
         ? Some(e)
         : Some(
             IdTagged.fast_copy(
@@ -1324,7 +1459,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         Ap(
           dir,
           {
-            term: Constructor(c, Some(Some({ term: Arrow(_, sumt), _ }))),
+            term:
+              Constructor(c, Some(Some({ term: Arrow(input, sumt), _ }))),
             _,
           } as con,
           payload,
@@ -1340,21 +1476,15 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       | Same
       | To(_) =>
         let* ascribed = Typ.get_sum_constructors(Ctx.empty, t);
-        let* m =
+        let* (result, m) =
           switch (refinement) {
-          | Same => Some(ascribed)
-          | To(ty) => Typ.get_sum_constructors(Ctx.empty, ty)
+          | Same => Some((sumt, ascribed))
+          | To(ty) =>
+            let+ constructors = Typ.get_sum_constructors(Ctx.empty, ty);
+            (ty, constructors);
           };
         switch (ConstructorMap.get_entry(c, m)) {
         | Some(Some(t')) =>
-          let con' =
-            switch (refinement) {
-            | Same => con
-            | To(ty) =>
-              let (_, rewrap) = DHExp.unwrap(con);
-              Constructor(c, Some(Some(Arrow(t', ty) |> Typ.temp)))
-              |> rewrap;
-            };
           /* A module that goes through a signature with a hole item is cast to
              that one: what it says together with the constructor's no longer has
              the hole. */
@@ -1363,6 +1493,20 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             | Some(Some(ty)) when Typ.has_hole_item(ty) => ty
             | Some(_)
             | None => t'
+            };
+          /* The result keeps all the evidence from the two sums.
+             The input records the cast the stored argument actually
+             went through, including a guard that forgot a member. */
+          let con' =
+            if (phys_equal(result, sumt) && Typ.fast_equal(input, ty_payload)) {
+              con;
+            } else {
+              let (_, rewrap) = DHExp.unwrap(con);
+              Constructor(
+                c,
+                Some(Some(Arrow(ty_payload, result) |> Typ.temp)),
+              )
+              |> rewrap;
             };
           let payload' = cast_part(payload, ty_payload);
           phys_equal(payload', payload) && phys_equal(con', con)
@@ -1396,8 +1540,15 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           Constructor(c, Some(Some(ty))) |> rewrap;
         };
       }
-    | (ProofObject(e1), ProofOf(e2))
-        when Exp.fast_equal_ignoring_list_types(e1, e2) =>
+    /* Substitution can rename a binder on just one side. Use the same
+       equality of propositions as a proof type uses during checking. */
+    | (ProofObject(e1), ProofOf(_))
+        when
+          Typ.equal_up_to_aliases(
+            Ctx.empty,
+            Typ.temp(ProofOf(e1)),
+            t_unrolled,
+          ) =>
       Some(
         IdTagged.fast_copy(DHExp.rep_id(e), ProofObject(e1) |> DHExp.fresh),
       )
@@ -1557,6 +1708,7 @@ let module_member = (d: DHExp.t, name) => {
       let available = (item: Sig.member) =>
         switch (item) {
         | Val(x, _) => Option.is_some(Sig.find_value(visible, x))
+        | TypeAbstract(x, _) => Sig.has_type(visible, x)
         | TypeManifest(x, ty) =>
           Option.exists(Sig.find_type_def(visible, x), ~f=from =>
             says_all(from, ty)

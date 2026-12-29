@@ -106,29 +106,6 @@ let rec touching = (d: Direction.t, z: Zipper.t): list(Token.t) =>
     };
   };
 
-/* Move the caret over `n` characters of the tokens that touch it, to between
- * two tokens or into one. */
-let rec move_over = (d: Direction.t, n: int, z: Zipper.t): option(Zipper.t) =>
-  if (n < 0) {
-    move_over(Direction.toggle(d), - n, z);
-  } else if (n == 0) {
-    Some(z);
-  } else {
-    let length =
-      Zipper.neighbor_token(d, z)
-      |> Option.value_map(~default=0, ~f=Token.length);
-    if (length <= n) {
-      Option.bind(Zipper.move(d, z), ~f=move_over(d, n - length));
-    } else {
-      switch (d) {
-      | Right => Some(Zipper.Caret.set(Inner(n - 1), z))
-      | Left =>
-        Zipper.move(Left, z)
-        |> Option.map(~f=Zipper.Caret.set(Inner(length - n - 1)))
-      };
-    };
-  };
-
 /* Delete the next `n` tokens and the holes before each. */
 let rec delete_tokens = (n: int, z: Zipper.t): option(Zipper.t) =>
   if (n == 0) {
@@ -201,7 +178,7 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
     let recut = {
       open OptUtil.Syntax;
       let* start =
-        move_over(
+        Zipper.move_over(
           Left,
           length(left) - kept,
           {
@@ -219,7 +196,7 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
           (program(z), start),
         );
       let+ z =
-        move_over(
+        Zipper.move_over(
           Left,
           kept + length(news) - length(left) - into_token,
           typed,
@@ -419,6 +396,7 @@ let type_text =
       ~was: option(Zipper.t)=?,
       ~auto_indent=true,
       ~apart=false,
+      ~defer_triggers=false,
       cs,
       z: Zipper.t,
       ~root,
@@ -428,9 +406,10 @@ let type_text =
     OptUtil.fold_left_opt(
       (z, c) =>
         Insert.go(~auto_indent, ~apart, c, z, ~root)
-        |> Option.map(~f=z' =>
-             trigger(~loading, step(~was=z, z', ~root), ~root)
-           ),
+        |> Option.map(~f=z' => {
+             let z' = step(~was=z, z', ~root);
+             defer_triggers ? z' : trigger(~loading, z', ~root);
+           }),
       cs,
       Option.value_map(was, ~default=z, ~f=was => step(~was, z, ~root)),
     );

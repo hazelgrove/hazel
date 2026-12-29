@@ -125,7 +125,13 @@ let keep_pair =
    back as the same object when [f] gives all its segments back as the same
    objects. */
 let map_segments_with_sort =
-    (~root: Sort.t, f: (Sort.t, Segment.t) => Segment.t, z: t): t => {
+    (
+      ~ancestor_id=Fun.id,
+      ~root: Sort.t,
+      f: (Sort.t, Segment.t) => Segment.t,
+      z: t,
+    )
+    : t => {
   let of_siblings = sort => keep_pair(f(sort), f(sort));
   let map_kids = (mold, shards, kids) => {
     let rec go = (shards, kids) =>
@@ -150,10 +156,12 @@ let map_segments_with_sort =
         map_kids(mold, shards_r),
         ancestor.children,
       );
-    phys_equal(children, ancestor.children)
+    let id = ancestor_id(ancestor.id);
+    phys_equal(id, ancestor.id) && phys_equal(children, ancestor.children)
       ? ancestor
       : {
         ...ancestor,
+        id,
         children,
       };
   };
@@ -197,8 +205,13 @@ let map_segments_with_sort =
     };
 };
 
-let map_segments = (f: Segment.t => Segment.t, z: t): t =>
-  map_segments_with_sort(~root=Sort.Exp, (_, seg) => f(seg), z);
+let map_segments = (~ancestor_id=Fun.id, f: Segment.t => Segment.t, z: t): t =>
+  map_segments_with_sort(
+    ~ancestor_id,
+    ~root=Sort.Exp,
+    (_, seg) => f(seg),
+    z,
+  );
 
 module MapPiece = {
   type updater = Piece.t => Segment.t;

@@ -460,7 +460,9 @@ let rare_or = (rare, others) =>
 /* Test_Grammar replays the quick sample: with those of Test_Printed it has
    every form at the seed of CI. The stream is split off for that: which one has
    the rarest operators is chance. */
-let quick_count = 150;
+/* Include all enabled constructors after adding the second form of a
+   signature type declaration (Test_Grammar replays these draws). */
+let quick_count = 175;
 let quick_cases = {
   let cases = rare_or(3, AST.arb_exp_full(~fuel=2, ~size=5, ()));
   let split = Fn.apply_n_times(~n=11, Stdlib.Random.State.split);
@@ -1615,27 +1617,33 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "if a then b else x : A - 1",
           ],
         ),
-        /* The editor reads each of these as part of the type. */
-        gives_up_on_each_test(
-          "an argument after an expression's bare ascription",
+        /* The application belongs to the ascribed type. A path can
+           still be missing its final dot and type member. */
+        agrees_on_each_test(
+          "path arguments in a bare ascription",
           [
             "x : A(1)",
             "x : Int(1)",
-            "x : A(a=1)",
-            "x : A(_=1)",
-            "x : A()",
             "x : A@<B>",
             "x : A -> B(1)",
-            "x : A -> B()",
             "x : A -> B@<C>",
             "x : A : B(1)",
             "1 + x : A(1)",
             "fun y -> x : A(1)",
+            "let x : Int(1) = 1 in 2",
+            "let x : F(A).T = 1 in 2",
+            "fun y : F@<B>(A).T -> y",
           ],
         ),
         gives_up_on_each_test(
-          "an argument after a pattern's bare ascription",
-          ["let x : A() = 1 in 2", "let x : Int(1) = 1 in 2"],
+          "an expression argument after a bare ascription",
+          [
+            "x : A(a=1)",
+            "x : A(_=1)",
+            "x : A()",
+            "x : A -> B()",
+            "let x : A() = 1 in 2",
+          ],
         ),
         gives_up_on_each_test(
           "an operator after an ascription's binder type or leading-plus sum",
@@ -2437,6 +2445,18 @@ let ex5 = list_of_mylist(x) in
         menhir_maketerm_equivalent_test(
           "Sig with module members",
           {|type S = { module N : { let x : Int }; module m : (x=Int); let y : Int } in 1|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Sig abstract type member",
+          {|module M : { type T; let x : T } = { type T = Int; let x = 1 } in M.x|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Sig with only an abstract type member",
+          {|type S = { type T } in 1|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Sig abstract type member after a value member",
+          {|let m : { let x : Int; type T } = { let x = 1; type T = Int } in m|},
         ),
         menhir_maketerm_equivalent_test(
           "Sig with an unannotated module member",

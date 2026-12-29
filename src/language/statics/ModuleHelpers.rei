@@ -1,11 +1,13 @@
 /* Module exports and the expectations supplied by a closed signature. */
 
-/* The variable that [e] is, if it can be the root of a path. */
-let path_root: (Ctx.t, Exp.t) => option(Ctx.var_entry);
-
-/* Extend [root] along dots checked as module selections. */
-let path_of:
-  (~root: Exp.t => option(Typ.t), StaticsBase.Map.t, Exp.t) => option(Typ.t);
+/* Checked value paths and the expression spelling of a call in a type. */
+let path_of: (Ctx.t, StaticsBase.Map.t, Exp.t) => option(Typ.t);
+let named_type: (Ctx.t, Typ.t, Typ.t) => Typ.t;
+let argument_type:
+  (Ctx.t, StaticsBase.Map.t, Exp.t, ~ana: Typ.t, Typ.t) => option(Typ.t);
+let as_expression:
+  (Ctx.t, Typ.t) =>
+  result((Exp.t, StaticsBase.Map.t => option(Typ.t)), Typ.t);
 
 /* What the root of a type path, [x] in `x.T`, uses: the module it names, if it
    names one and not a type. */
@@ -44,6 +46,7 @@ type pat_expectation =
 let expected_pat_type:
   (~ctx: Ctx.t, list(Sig.member), Pat.t) => option(pat_expectation);
 
+let realized: (Ctx.t, list(Sig.t), ~by: list(Sig.member)) => list(Sig.t);
 let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
 /* A module may have more members than the signature it is checked against in two
    cases, and the others are then left out, values and types alike: one that is
@@ -56,10 +59,25 @@ let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
    that it lacks. [~is_inside]: as a module in another is asked about, whose
    recursive type is not unfolded. */
 let narrowed:
-  (~is_inside: bool=?, ~holes: Sig.holes=?, Ctx.t, ~ana: Typ.t, Typ.t) => Typ.t;
+  (
+    ~self: Typ.t=?,
+    ~is_inside: bool=?,
+    ~holes: Sig.holes=?,
+    Ctx.t,
+    ~ana: Typ.t,
+    Typ.t
+  ) =>
+  Typ.t;
 /* The same if it then fits the signature. */
 let at_written_signature:
-  (~is_inside: bool=?, ~holes: Sig.holes=?, Ctx.t, ~ana: Typ.t, Typ.t) =>
+  (
+    ~self: Typ.t=?,
+    ~is_inside: bool=?,
+    ~holes: Sig.holes=?,
+    Ctx.t,
+    ~ana: Typ.t,
+    Typ.t
+  ) =>
   option(Typ.t);
 
 /* An expression of type [ty] cast to [kept], which is [ty] without some members.

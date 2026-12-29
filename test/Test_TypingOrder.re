@@ -304,7 +304,7 @@ let print =
   );
 
 /* How many characters of the text are left of the caret. */
-let offset = (z: Zipper.t): int => {
+let offset_with = (~print, z: Zipper.t): int => {
   let left_of = ((a, (pre, _)): Ancestors.generation): Segment.t =>
     pre
     @ [
@@ -327,6 +327,8 @@ let offset = (z: Zipper.t): int => {
     };
   String.length(print(whole)) + inner;
 };
+
+let offset = offset_with(~print);
 
 /* Stand before a zero-width hole to reach the preceding character,
    or after it for forward Delete. */
@@ -2296,7 +2298,7 @@ let digit_edits =
     edit_digit_reads_whole,
   );
 
-/* Draw the caret on either side of a blank, or replace the blank.
+/* Draw the caret on either side of a blank, or select the blank.
    The word being put down needs a boundary on both sides. Brackets
    can meet and form one token. */
 let put_down_text = {
@@ -2329,7 +2331,7 @@ let put_down_text = {
       drop(at + 1, at + 1),
       drop(at, at + 1),
       (l ++ ")", String.length(l), String.length(l), l ++ "()", None),
-      ("(" ++ l, 1, 1 + String.length(l), "()", None),
+      ("(" ++ l, 1, 1 + String.length(l), "(" ++ l ++ ")", None),
     ]);
   };
   let show = ((text, from, until, expected, _)) =>
@@ -2955,9 +2957,6 @@ let left_by = (example): (string, Zipper.t) =>
       ),
     )
   };
-
-let reversed = (left, right) =>
-  Pieces(example(leaf(E, left ++ right), [left, right], [2, 1]));
 
 /* Unfinished programs that are not as typed from left to right, with a word of the
    form that kept its partners, and its offset */
@@ -4531,6 +4530,8 @@ let cached_copy = {
 };
 
 let retyped = [
+  "let m : {type t; type u(a) = (a,t); let x:u(t)} = c in m",
+  "1 : {type T(a); module M : {type U = T(Int)}}",
   "let m = {let a = 1; case a | b => c end; let d = 2} in m",
   "let m = {let f = if a then b else c; type t = Int} in m",
   "let m = {let f = fun x -> x; test f end; let d = 2} in m",
@@ -4554,6 +4555,9 @@ let typed_last = [
   ["", "1 : { x >", " y }"],
   ["{ ", "let ", "x = 1; x }"],
   ["1 : { ", "type ", "T = Int; type U = Int }"],
+  ["1 : { ", "type ", "T(a); let x : T(Int) }"],
+  ["1 : { type T(a)", " = a", "; let x : T(Int) }"],
+  ["1 : { type T(a)", " = ", "a; let x : T(Int) }"],
   ["case 1 ", "| ", "x => f(x) end"],
   ["", "let ", "x = f(1) in x"],
   ["(1 : a", ")", " -> (b)"],
