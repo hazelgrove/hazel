@@ -159,9 +159,71 @@ let same_goal = (exercise, sources) => {
   );
 };
 
+/* Whatever the learner defines, the goal reads what the instructor wrote.
+   Names repeat in both cells, and definitions read earlier ones. */
+let goal_reads_the_prelude = {
+  let define = (name, def, body) =>
+    Printf.sprintf("let %s = %s in %s", name, def, body);
+  let gen = {
+    open QCheck.Gen;
+    let name = oneof_list(["a", "b", "c"]);
+    let def =
+      oneof([
+        map(Int.to_string, int_range(1, 9)),
+        map2(Printf.sprintf("%s + %d"), name, int_range(1, 9)),
+        map2(Printf.sprintf("(fun z -> z + %s)(%s)"), name, name),
+        map2((x, y) => define(x, "5", x ++ " + " ++ y), name, name),
+      ]);
+    let cell = sizes => list_size(sizes, pair(name, def));
+    pair(cell(int_range(1, 6)), cell(int_range(1, 3)));
+  };
+  let text = definitions =>
+    List.fold_right(definitions, ~init="()", ~f=((x, def), body) =>
+      define(x, def, body)
+    );
+  let prelude = definitions =>
+    text([("a", "1"), ("b", "2"), ("c", "3"), ...definitions]);
+  let changed = QuickAndSlow.aim("learners who change what a name means");
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=1000,
+    ~aims=[changed],
+    "the goal reads the instructor's definitions",
+    QCheck.make(
+      ~print=
+        ((ours, theirs)) => prelude(ours) ++ "\nlearner: " ++ text(theirs),
+      gen,
+    ),
+    ((ours, theirs)) => {
+      let result = whole => {
+        let (_, elab) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), whole);
+        let (value, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+        QCheck_Util.show_core_exp(value);
+      };
+      let after = lemmas =>
+        Web.TheoremExerciseMode.stitch(
+          ~prelude=AtOnce.exp(prelude(ours)),
+          ~lemmas=AtOnce.exp(lemmas),
+          ~theorem=AtOnce.exp("(a, b, c)"),
+        );
+      let expected = result(snd(after("()")));
+      let (scratch, whole) = after(text(theirs));
+      let unprotected =
+        Web.EditorUtil.append_exp(scratch, AtOnce.exp("(a, b, c)"));
+      if (!String.equal(result(unprotected), expected)) {
+        QuickAndSlow.reach(changed);
+      };
+      String.equal(result(whole), expected)
+      || QCheck.Test.fail_reportf("%s, not %s", result(whole), expected);
+    },
+  );
+};
+
 let tests = (
   "TheoremExercise",
-  [
+  goal_reads_the_prelude
+  @ [
     test_case(
       "Reverse! Reverse! uses unfold_rev and rev_nil",
       `Quick,
@@ -286,7 +348,8 @@ k(false); h(true)|},
           AtOnce.exp(
             "let x = 1 in let x = 2 in let f = fun (n : Int) -> n in let y = 0 in ?",
           );
-        let goal = AtOnce.exp("theorem g = forall n : Int -> f(n) == n in ()");
+        let goal =
+          AtOnce.exp("theorem g = forall n : Int -> f(n) == n in ()");
         let (_, _, exp) as proof =
           enter(
             (prelude, goal),
