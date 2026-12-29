@@ -53,7 +53,7 @@ let typ_constructors = {
   nullary:
     words(
       "IntType SIntType StringType FloatType BoolType NatType VoidType "
-      ++ "EmptyHoleMPat "
+      ++ "EmptyHoleMPat SigItemHole "
       ++ "ExplicitNonlabelType EmptyHoleTPat EmptyHolePat WildPat "
       ++ "ExplicitNonlabelPat",
     ),
