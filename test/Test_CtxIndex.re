@@ -252,6 +252,19 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
     oneof_weighted([
       (3, map2((x, ty) => Ctx.VarEntry(var(x, ty)), gen_name, typ)),
       (
+        2,
+        map2(
+          (name, truth) =>
+            Ctx.TheoremEntry({
+              name,
+              id: Id.mk(),
+              prop: IdTagged.FreshGrammar.Exp.bool(truth),
+            }),
+          gen_name,
+          bool,
+        ),
+      ),
+      (
         3,
         map2((c, ty) => Ctx.ConstructorEntry(var(c, ty)), gen_name, typ),
       ),

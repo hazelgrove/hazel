@@ -5553,6 +5553,7 @@ let iter_annotations =
       ~f_mod=f,
       ~f_sig=f,
       ~f_mpat=f,
+      ~f_hyp=f,
       ~f_label=f,
       ~f_any,
       any,

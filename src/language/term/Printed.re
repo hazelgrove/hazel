@@ -398,6 +398,18 @@ let form = (any: Any.t): Any.t => {
       })
     };
 
+  let hyp = (continue, h: Hyp.t): Hyp.t => {
+    let formed: Hyp.t = continue(h);
+    switch (h.term, formed.term) {
+    | (MultiHole(written), MultiHole(pieces)) => {
+        ...formed,
+        term: MultiHole(with_postfixes(written, pieces)),
+      }
+    /* Only a hole can have a postfix among its pieces. */
+    | _ => formed
+    };
+  };
+
   let mpat = (continue, mp: MPat.t): MPat.t => {
     let formed: MPat.t = continue(mp);
     switch (mp.term, formed.term) {
@@ -454,6 +466,7 @@ let form = (any: Any.t): Any.t => {
        ~f_typ=typ,
        ~f_tpat=tpat,
        ~f_mpat=mpat,
+       ~f_hyp=hyp,
        ~f_mod=mod_,
        ~f_sig=sig_,
        ~f_rul=rul,

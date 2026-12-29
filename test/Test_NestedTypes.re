@@ -856,7 +856,7 @@ let walks = [
       List.iter(
         [
           "case ? | (Some(x) : + Some(Int)) => (x : {let a : Int}) end",
-          "type T = + A(Int) + B in fun (x : T, (y : [proof(1 == 1)])) -> ?",
+          "type T = + A(Int) + B in fun (x : T, (y : [test 1 == 1 end])) -> theorem h = true in x",
           "fun (a=x : (b=Int, ?=(c=Bool, _=Int)), ?=y) -> (a=x.b, ?=`l`, _=y)",
           "fun (f : (a=Int, b=Bool) -> Int, x : (a=Int)..a) -> f(b=_, a=1)",
         ],

@@ -7,13 +7,14 @@ open Test_Statics_Prelude;
    so binders shadow each other and types meet bindings of their names
    made later, or apart. Both sides must report the same errors.
 
-   Types and values are bound in one scope, as in a context, but a
+   Types, values and facts are bound in one scope, as in a context, but a
    variable names the newest binder of its own sort, so a type and a value
    can share a name: their pools overlap. A type name may be capitalized;
    a value's may not, as an upper-case name in an expression is a
    possible constructor. In an expression the newest module or constructor
    of that name wins. In a type the root of `m.T` names the newest value
    of its name, independently of type and constructor bindings.
+   Facts have no references in expressions.
 
    Aliases and `rec` types may be recursive. A `let` is recursive only
    when it defines a function, as statics reads it.
@@ -88,6 +89,7 @@ type exp =
   /* `let x : t = d in e`: [d] is not a function, so [x] is not in scope
      in it. */
   | Let(names, typ, exp, exp)
+  | Theorem(names, exp, exp)
   /* `let f : (t1 -> t2) = fun (x : t1) -> d in e`: [f] is in scope in
      [d]. */
   | LetFun(names, typ, typ, names, exp, exp)
@@ -120,6 +122,7 @@ let rec is_fun: exp => bool =
   | TypAp(_)
   | Alias(_)
   | Let(_)
+  | Theorem(_)
   | LetFun(_)
   | Module(_)
   | Rebind(_) => false;
@@ -226,6 +229,7 @@ module Print = {
           exp(e),
         ),
       )
+    | Theorem(x, d, e) => ParenExp(Theorem(var(x), exp(d), exp(e)))
     | Let(x, t, d, e) =>
       ParenExp(Let(AscPat(var(x), typ(t)), exp(d), exp(e)))
     | LetFun(f, t1, t2, x, d, e) =>
@@ -276,13 +280,17 @@ type members = {
 type sort =
   | Type(list(string))
   | Value(option(members))
-  | Ctor;
+  | Ctor
+  | Fact;
 
 let same_sort = (a: sort, b: sort): bool =>
   switch (a, b) {
   | (Type(_), Type(_))
   | (Value(_), Value(_))
+  | (Fact, Fact)
   | (Ctor, Ctor) => true
+  | (Fact, Type(_) | Value(_) | Ctor)
+  | (Type(_) | Value(_) | Ctor, Fact)
   | (Type(_), Value(_) | Ctor)
   | (Value(_), Type(_) | Ctor)
   | (Ctor, Type(_) | Value(_)) => false
@@ -296,6 +304,7 @@ let ctrs = ["A", "B", "T"];
 let pool =
   fun
   | Type(_) => types
+  | Fact
   | Value(_) => values
   | Ctor => ctrs;
 /* A module's value and module labels: see the top. */
@@ -334,6 +343,7 @@ let in_exp = (b: bound): bool =>
   switch (b.sort) {
   | Value(_)
   | Ctor => true
+  | Fact
   | Type(_) => false
   };
 
@@ -341,6 +351,7 @@ let in_exp = (b: bound): bool =>
 let in_typ = (b: bound): bool =>
   switch (b.sort) {
   | Value(_) => true
+  | Fact
   | Type(_)
   | Ctor => false
   };
@@ -428,6 +439,7 @@ let label = (sort, l): bound => {
 let reference = (sort, scope): choice(names) => {
   let visible =
     switch (sort) {
+    | Fact => []
     | Type(_) => seen(sort, scope)
     | Value(_)
     | Ctor => List.filter(scope, ~f=in_exp)
@@ -452,7 +464,7 @@ let constructor = (scope): choice(string) =>
       ) {
       | None
       | Some({ sort: Ctor, _ }) => true
-      | Some({ sort: Type(_) | Value(_), _ }) => false
+      | Some({ sort: Type(_) | Value(_) | Fact, _ }) => false
       }
     ),
   );
@@ -466,6 +478,7 @@ let unbound = (sort, scope): choice(names) =>
     let available = (side, n) =>
       !List.exists(seen, ~f=b => String.equal(on(side, b.names), n));
     switch (sort) {
+    | Fact => None
     | Type(_) =>
       let pool = ["free", "a", "b"];
       let pool =
@@ -508,6 +521,7 @@ let path = (scope, ~root, ~want): choice((names, list(string))) =>
       | Value(Some(ms)) => List.map(paths(ms, ~want), ~f=p => (b.names, p))
       | Type(_)
       | Value(None)
+      | Fact
       | Ctor => []
       }
     ),
@@ -550,13 +564,13 @@ let rec ctrs_of = (scope, t: typ): list(string) => {
   | Var(a) =>
     switch (List.find(seen(Type([]), scope), ~f=named(a))) {
     | Some({ sort: Type(cs), _ }) => cs
-    | Some({ sort: Value(_) | Ctor, _ })
+    | Some({ sort: Value(_) | Ctor | Fact, _ })
     | None => []
     }
   | Path(m, path) =>
     switch (List.find(List.filter(scope, ~f=in_typ), ~f=named(m))) {
     | Some({ sort: Value(Some(ms)), _ }) => member_ctrs(ms, path)
-    | Some({ sort: Type(_) | Value(None) | Ctor, _ })
+    | Some({ sort: Type(_) | Value(None) | Ctor | Fact, _ })
     | None => []
     }
   | Int
@@ -740,6 +754,23 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
       let d = sub(~fn=false, rs);
       Let(x.names, t, d, body(under([x]), rs));
     });
+  let theorem =
+    some(rs => {
+      let h = binder(counter, Fact, rs);
+      /* Static errors must survive a change of fact name too. For semantic
+         equality keep it fixed: the prover sees a rule by that name. */
+      let h =
+        closed
+          ? {
+            ...h,
+            names: {
+              ...h.names,
+              right: h.names.left,
+            },
+          }
+          : h;
+      Theorem(h.names, sub(rs), body(under([h]), rs));
+    });
   /* The second `t1`, in the definition, is in [f]'s scope, so neither
      roots a path at a module [f] shadows. */
   let let_fun =
@@ -768,6 +799,7 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
           | Value(Some(ms)) => Some((b.names, ms))
           | Type(_)
           | Value(None)
+          | Fact
           | Ctor => None
           }
         ),
@@ -798,6 +830,7 @@ let rec exp = (~closed, counter, scope, fuel, ~fn=true, rs): exp => {
           alias,
           let_,
           let_,
+          theorem,
         ]
         @ (closed ? [] : [let_fun, module_, module_, rebind])
         @ (fn ? [typfun, typfun, fun_] : []),
@@ -987,6 +1020,10 @@ module Shrink = {
       return(One)
       <+> (definition(t) >|= (t => Alias(a, ps, t, e)))
       <+> (exp(e) >|= (e => Alias(a, ps, t, e)))
+    | Theorem(h, d, e) =>
+      of_list([One, d, e])
+      <+> (exp(d) >|= (d => Theorem(h, d, e)))
+      <+> (exp(e) >|= (e => Theorem(h, d, e)))
     | Let(x, t, d, e) =>
       of_list([One, d])
       <+> (typ(t) >|= (t => Let(x, t, d, e)))

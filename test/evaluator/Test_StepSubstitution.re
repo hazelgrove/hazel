@@ -3,9 +3,8 @@ open Language;
 open Test_Evaluator_Prelude;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
-/* Steps that substitute into a body (let, module item, theorem, function
-   and type application, fixpoint unrolling, case selection) record which names they
-   substitute, so the stepper can show them next to the step. */
+/* A step records which names it substitutes, so the stepper can show
+   them next to the step. A theorem step records the name of its fact. */
 
 let step_kind =
   testable(Fmt.using(Transition.show_step_kind, Fmt.string), Poly.equal);

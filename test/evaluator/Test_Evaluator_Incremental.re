@@ -2696,6 +2696,7 @@ let qcheck_remembering_equality_agrees = {
         ~f_mod=of_kind(`Mod),
         ~f_sig=of_kind(`Sig),
         ~f_mpat=of_kind(`MPat),
+        ~f_hyp=of_kind(`Hyp),
         ~f_label=of_kind(`Label),
         e,
       );
@@ -2720,6 +2721,7 @@ let qcheck_remembering_equality_agrees = {
             `Mod,
             `Sig,
             `MPat,
+            `Hyp,
             `Label,
           ],
           ~f=kind =>

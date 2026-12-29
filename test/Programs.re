@@ -572,12 +572,15 @@ let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
       ++ body
       ++ ")";
     | `Before =>
-      switch (pick([`Type, `Use, `Test, `Projector], st)) {
+      switch (pick([`Type, `Use, `Test, `Theorem, `Projector], st)) {
       | `Type =>
         let (scope, alias) = gen_alias(scope, gen_ty(scope, 1, st), st);
         Printf.sprintf("(%s in\n%s)", alias, exp(~scope, t));
       | `Projector => Printf.sprintf("^^fold(%s)", exp(t))
       | `Use => Printf.sprintf("(use Int in\n%s)", exp(t))
+      | `Theorem =>
+        let fact = new_name(scope, "t", ["x", "y", "t"], st);
+        Printf.sprintf("(theorem %s = %s in\n%s)", fact, exp(Bool), exp(t));
       | `Test =>
         let test = gen_test(exp(Bool), st);
         Printf.sprintf("(%s;\n%s)", test, exp(t));
@@ -2023,6 +2026,13 @@ let has_empty_case =
     fun
     | Match(_, []) => true
     /* No other form is a `case`. */
+    | _ => false,
+  );
+let has_theorem =
+  has(
+    fun
+    | Theorem(_) => true
+    /* Only a theorem names a fact. */
     | _ => false,
   );
 let has_test =

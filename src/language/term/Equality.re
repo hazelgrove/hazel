@@ -1388,6 +1388,7 @@ let equality_with =
       )
       : bool =>
     switch (h1 |> Annotated.term_of, h2 |> Annotated.term_of) {
+    | _ when differs(h1, h2) => false
     | (Invalid(i), Invalid(j)) => String.equal(i, j)
     | (Invalid(_), _) => false
     | (EmptyHole, EmptyHole) => true
@@ -1753,6 +1754,7 @@ let annotations_to_types =
       ~f_mod=f,
       ~f_sig=f,
       ~f_mpat=f,
+      ~f_hyp=f,
       ~f_label=f,
       ~f_any,
       any,
