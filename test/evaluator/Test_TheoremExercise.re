@@ -505,7 +505,7 @@ module Session = {
   let proof = name => {
     let last = " = 1 in ?";
     let lemmas =
-      "theorem assumed = forall l : [Int] -> rev(rev(l)) == l in let "
+      "theorem assumed = forall xs : [Int] -> forall ys : [Int] -> (xs == ys) == true in let "
       ++ name
       ++ last;
     let base = Mode.Model.of_spec(spec());
@@ -536,16 +536,23 @@ module Session = {
         Theorem(ResultAction(TheoremsAction(TheoremUpdate(n, action)))),
       );
     };
+    let model = step(model, StepForward(0));
+    print_endline("STEP " ++ kinds(model));
     let thm =
       Id.Map.find(model.cells.theorem.result.theorems.thm_map, id)
       |> Option.value_exn;
     let goal =
-      thm.stepper_view.root.expr |> Calc.get_saved_exc(~print="the goal");
+      switch (thm.stepper_view.root.next_step) {
+      | Some({ expr: Calculated(goal), _ }) => goal
+      | Some({ expr: Pending, _ })
+      | None => fail("no step was taken")
+      };
     let model =
-      step(model, AddAxiomStep("assumed", 0, lhs(goal), Right, "assumed"));
+      step(
+        model,
+        NextStep(AddAxiomStep("assumed", 0, goal, Right, "assumed")),
+      );
     print_endline("CITED " ++ kinds(model));
-    let model = step(model, NextStep(StepForward(0)));
-    print_endline("STEP " ++ kinds(model));
     model;
   };
 
