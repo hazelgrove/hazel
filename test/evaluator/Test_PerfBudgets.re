@@ -1030,13 +1030,24 @@ let middle_key_test = () => {
   let unfinished =
     List.fold(typed("("), ~init=beside(Left, "zz", finished), ~f=perform);
   let delete: Haz3lcore.Action.t = Destruct(Local(Right, ByChar));
+  /* Without parentheses, every other member is a sibling of the
+     number. A digit must not take those siblings apart. */
+  let at_number = brackets => {
+    let (number, code) =
+      EditorWork.drawing_program(~brackets, "module", 100);
+    beside(Right, number, perform(Haz3lcore.Zipper.init(), Paste(code)));
+  };
+  let bare = at_number(false);
+  within_budget(
+    "a digit beside a semicolon in 100 module lines",
+    ~what=Calls,
+    ~budget=155000,
+    EditorWork.function_calls(() => ignore(perform(bare, Insert("1")))),
+  );
   /* Opening the rest of the module may touch every following let.
      Count the prefix up to the first change and look for later shards
      once, however many of those members need a new opener. */
-  let (number, code) =
-    EditorWork.drawing_program(~brackets=true, "module", 100);
-  let in_module = perform(Haz3lcore.Zipper.init(), Paste(code));
-  let before = beside(Right, number, in_module);
+  let before = at_number(true);
   let after = perform(before, Move(Local(Right, ByChar)));
   let remove = (key, z, action) =>
     within_budget(
@@ -1058,7 +1069,7 @@ let middle_key_test = () => {
   within_budget(
     "opening a bracket before the old closer in 100 module lines",
     ~what=Calls,
-    ~budget=900000,
+    ~budget=780000,
     EditorWork.function_calls(() => ignore(perform(before, Insert("(")))),
   );
   /* Three runs per line: f(1, and (2 and 3)). An edit that completes

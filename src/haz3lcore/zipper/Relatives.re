@@ -249,7 +249,7 @@ let reassemble_parent = (rs: t): t =>
 /* Put together what belongs together around the caret. No molds or holes change:
  * after a move none has to, and what an edit changes is settled as the action
  * ends (Settle). */
-let reassemble = (rs: t): t => {
+let reassemble = (~rescan=false, rs: t): t => {
   /* Each side is put together by now: what is left is a form with parts on
    * both sides, which is around the caret. */
   let around_caret = ((l, r): Siblings.t): option(Tile.t) =>
@@ -290,12 +290,34 @@ let reassemble = (rs: t): t => {
         };
       }
     };
-  {
-    ...rs,
-    siblings: Siblings.reassemble(rs.siblings),
-  }
-  |> reassemble_parent
-  |> go;
+  /* Without a loose shard there is nothing to split, join or move
+     to the parent. A whole tile can still supply a missing ancestor
+     delimiter. Zipper.rescan checks those separately. */
+  let whole = (p: Piece.t) => {
+    TypingWork.add(1);
+    switch (p, rs.ancestors) {
+    | (Tile(t), [(parent, _), ..._]) =>
+      Tile.is_complete(t) && !Id.equal(t.id, parent.id)
+    | _ => Piece.is_complete(p)
+    };
+  };
+  let (l, r) = rs.siblings;
+  if (TypingWork.incremental()
+      && List.for_all(l, ~f=whole)
+      && List.for_all(r, ~f=whole)) {
+    rs;
+  } else {
+    let siblings =
+      rescan
+        ? Siblings.rescan(rs.siblings) |> Option.value(~default=rs.siblings)
+        : rs.siblings;
+    {
+      ...rs,
+      siblings: Siblings.reassemble(siblings),
+    }
+    |> reassemble_parent
+    |> go;
+  };
 };
 
 let tokens_before = ({ siblings: (pre, _), ancestors }: t): int =>
