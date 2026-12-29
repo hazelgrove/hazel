@@ -59,26 +59,47 @@ let should_probe = (info: Info.t): bool =>
   | _ => false
   };
 
-/* Collect all expression and pattern IDs from info_map that pass the should_probe predicate. */
-let all_probeable_ids = (info_map: Statics.Map.t): Id.Map.t(unit) =>
-  Id.Map.fold(
-    info_map, ~init=Id.Map.empty, ~f=(~key as id, ~data as info, acc) =>
-    should_probe(info) ? Id.Map.set(acc, ~key=id, ~data=()) : acc
+/* The ids in `term` whose info passes should_probe. info_map also has ids that
+ * statics made, as for what a module stands for. They are other ones each
+ * time and nothing shows their samples, but as targets they would keep the
+ * incremental evaluator from reusing what is around them. */
+let all_probeable_ids =
+    (term: Exp.t, info_map: Statics.Map.t): Id.Map.t(unit) => {
+  let found = ref(Id.Map.empty);
+  let visit = (continue, t: IdTagged.t(_)) => {
+    List.iter(IdTagged.ids(t), ~f=id =>
+      if (Option.exists(Id.Map.find(info_map, id), ~f=should_probe)) {
+        found := Id.Map.set(found^, ~key=id, ~data=());
+      }
+    );
+    continue(t);
+  };
+  ignore(
+    Exp.map_term(
+      ~f_exp=visit,
+      ~f_pat=visit,
+      ~f_mod=visit,
+      ~f_mpat=visit,
+      term,
+    ),
   );
+  found^;
+};
 
 /* Compute targets from probe_ids. For each ID, determine whether it's
  * an expression or pattern target, then look up the appropriate refs to capture.
- * When probe_all is enabled, we target everything in info_map that passes
+ * When probe_all is enabled, we target everything in `term` that passes
  * should_probe, ignoring the passed probe_ids (which are a subset anyway). */
 let compute_targets =
     (
       ~settings: CoreSettings.t,
+      ~term: Exp.t,
       ~info_map: Statics.Map.t,
       ~probe_ids: Id.Map.t(unit),
     )
     : Sample.targets => {
   let effective_probe_ids =
-    settings.probe_all ? all_probeable_ids(info_map) : probe_ids;
+    settings.probe_all ? all_probeable_ids(term, info_map) : probe_ids;
   /* AMBIENT sites (probe_all, not an explicit probe) capture no
      environment: only the probe context menu displays it, and a
      sample's env copy of the enclosing bindings was ~80% of the
@@ -142,7 +163,12 @@ let init_from_term =
       dh_err("Dynamics & Elaboration disabled")
     | _ => elaborated
     };
-  let targets = compute_targets(~settings, ~info_map, ~probe_ids);
+  /* A result or a step is shown, not evaluated, so nothing samples it: with
+     every probe on, this would walk it at every key. */
+  let targets =
+    is_dynamic_term
+      ? Sample.no_targets
+      : compute_targets(~settings, ~term, ~info_map, ~probe_ids);
   {
     term,
     elaborated,
@@ -171,7 +197,13 @@ let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
   } else {
     {
       ...s,
-      targets: compute_targets(~settings, ~info_map=s.info_map, ~probe_ids),
+      targets:
+        compute_targets(
+          ~settings,
+          ~term=s.term,
+          ~info_map=s.info_map,
+          ~probe_ids,
+        ),
       probe_ids,
       probe_all: settings.probe_all,
     };

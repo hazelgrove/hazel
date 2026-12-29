@@ -95,7 +95,7 @@ let stops = (editor: Haz3lcore.Editor.Model.t): list(Id.t) => {
   go(start, []);
 };
 
-/* [written] has one error, marked where it says, with this message. */
+/* [written] has an error at each place that it says, all with this message. */
 let marked = (name: string, written: string, expected: string) =>
   test_case(
     name,
@@ -112,7 +112,7 @@ let marked = (name: string, written: string, expected: string) =>
       check(
         list(string),
         "messages",
-        [expected],
+        List.map(places, ~f=_ => expected),
         List.map(errors, ~f=message),
       );
       check(
@@ -125,7 +125,7 @@ let marked = (name: string, written: string, expected: string) =>
       check(
         int,
         "errors the problems panel lists",
-        1,
+        List.length(places),
         List.count(problems, ~f=(p: Haz3lcore.ProblemCollection.problem) =>
           switch (p.category) {
           | Syntax
@@ -147,8 +147,8 @@ let marked = (name: string, written: string, expected: string) =>
         );
       check(
         int,
-        "stops at the error when jumping to the next problem",
-        1,
+        "stops at the errors when jumping to the next problem",
+        List.length(places),
         List.count(stops(editor), ~f=stop =>
           List.mem(shown_at, stop, ~equal=Id.equal)
         ),
@@ -273,8 +273,8 @@ let tests = [
         none_expected,
       ),
       marked(
-        "a repeated label, where it is repeated",
-        "(a=1, b=2, ⟦a⟧=3)",
+        "a repeated label, at each of its entries",
+        "(⟦a⟧=1, b=2, ⟦a⟧=3)",
         "Duplicate label",
       ),
       marked(
@@ -320,7 +320,7 @@ let tests = [
       ),
       marked(
         "a label select_labels repeats",
-        "select_labels((a=1, b=2), `a`, ⟦`a`⟧)",
+        "select_labels((a=1, b=2), ⟦`a`⟧, ⟦`a`⟧)",
         "Duplicate label",
       ),
       marked(
@@ -399,8 +399,8 @@ let tests = [
         none_expected,
       ),
       marked(
-        "a repeated label, where it is repeated",
-        "fun (a=x, ⟦a⟧=y) -> 1",
+        "a repeated label, at each of its entries",
+        "fun (⟦a⟧=x, ⟦a⟧=y) -> 1",
         "Duplicate label",
       ),
       marked(
@@ -454,13 +454,13 @@ let tests = [
         none_expected,
       ),
       marked(
-        "a repeated label, where it is repeated",
-        "let p : (a=Int, ⟦a⟧=Int) = ? in p",
+        "a repeated label, at each of its entries",
+        "let p : (⟦a⟧=Int, ⟦a⟧=Int) = ? in p",
         "Duplicate label",
       ),
       marked(
         "a repeated label where another is expected",
-        "let p : (a=Int, b=Int) = (? : (a=Int, ⟦a⟧=Int)) in p",
+        "let p : (a=Int, b=Int) = (? : (⟦a⟧=Int, ⟦a⟧=Int)) in p",
         "Duplicate label",
       ),
       marked(
@@ -518,6 +518,21 @@ let tests = [
         "a variable whose tuple has another label",
         "let t = (a=1) in let p : (b=Int) = ⟦t⟧ in p",
         "Missing label b; expecting label b",
+      ),
+      marked(
+        "an inconsistent expression lifted into a singleton label",
+        "let x : (a=Int) = ⟦true⟧ in x",
+        "Expecting type Int but got inconsistent type Bool",
+      ),
+      marked(
+        "an undefined constructor lifted into a singleton label",
+        "let x : (a=Int) = ⟦Foo⟧ in x",
+        "Constructor is not defined",
+      ),
+      marked(
+        "an inconsistent argument lifted into a parameterized singleton label",
+        "let x : Option(a=Int) = Some(⟦true⟧) in x",
+        "Expecting type Int but got inconsistent type Bool",
       ),
       /* A label left out is the one its place has, so is never wrong. */
       unmarked(

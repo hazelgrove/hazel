@@ -24,7 +24,7 @@ module M: Projector = {
 
   let init = (a: Language.Any.t): option(model) => {
     switch (a) {
-    | Exp({ term: ListLit([]), _ }) => Some(NoFile) // No file selected
+    | Exp({ term: ListLit(([], _)), _ }) => Some(NoFile) // No file selected
     | _ => None
     };
   };
@@ -32,7 +32,7 @@ module M: Projector = {
     let exp: Language.Exp.term =
       switch (rows) {
       | CsvUtil.WithHeaders(rows) =>
-        ListLit(
+        ListLit((
           List.map(rows, ~f=(row: list((string, string))) =>
             Language.IdTagged.FreshGrammar.(
               Exp.tuple_entries(
@@ -50,9 +50,10 @@ module M: Projector = {
               )
             )
           ),
-        )
+          Language.Typ.unsettled,
+        ))
       | CsvUtil.WithoutHeaders(rows) =>
-        ListLit(
+        ListLit((
           List.map(
             ~f=
               (row: list(string)) =>
@@ -70,7 +71,8 @@ module M: Projector = {
                 ),
             rows,
           ),
-        )
+          Language.Typ.unsettled,
+        ))
       };
 
     switch (

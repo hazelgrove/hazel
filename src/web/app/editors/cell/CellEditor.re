@@ -227,7 +227,7 @@ module View = {
         ~caption: option(Node.t)=?,
         ~result_kind=?,
         ~locked=false,
-        ~lines=false,
+        ~lines: bool,
         /* opt out for cells that are not the viewport-culling scope */
         ~cull=true,
         /* opt out for cells that are as wide as their code, which then has
@@ -269,6 +269,7 @@ module View = {
     let editor =
       CodeEditable.View.view(
         ~globals,
+        ~shown=false,
         ~signal=
           locked
             ? _ => Ui_effect.Ignore
@@ -287,7 +288,7 @@ module View = {
         ~lines,
         ~cull,
         ~dynamics=EvalResult.Model.dynamics(model.result),
-        ~predicted_reuse=EvalResult.Model.predicted_reuse(model.result),
+        ~incr_eval=EvalResult.Model.latest_incr_eval(model.result),
         ~pending_eval_ids=EvalResult.Model.pending_eval_ids(model.result),
         ~show_active_eval=EvalResult.Model.eval_is_pending(model.result),
         model.editor,

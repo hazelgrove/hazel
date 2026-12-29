@@ -24,6 +24,11 @@ let right_associative = (level: t) => {
 
 let max: t = 0;
 
+// `M.T` qualified access (and expression-level `m.x` field access)
+// must bind tighter than the type-level postfix application `T(Int)`,
+// so `M.T(Int)` parses as `(M.T)(Int)` rather than `M.(T(Int))`.
+let dot = 10 |> left_associative;
+
 // ========== TYPES ==========
 // _____.a
 let type_dot = 10 |> left_associative;
@@ -44,7 +49,6 @@ let type_binder = 15;
 // ======= EXPRESSIONS =======
 
 // $_____
-let dot = 22 |> left_associative;
 let ap = 23;
 // _____(x)
 // 5 : _____

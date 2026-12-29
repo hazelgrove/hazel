@@ -7,9 +7,6 @@ open Util.OptUtil.Syntax;
 open Util.WebUtil;
 open Poly;
 
-/* Re-export visible_rows type from Globals for convenience */
-type visible_rows = Globals.VisibleRows.t;
-
 let offside_offset = 4; /* Num characters offset to the right of the end of the line */
 
 /* Cache projector view results to avoid expensive P.view() calls
@@ -22,7 +19,9 @@ module ViewCache = {
     dynamics_map: Language.Dynamics.Map.t,
     sample_focus: Language.Sample.Focus.t,
     elaborated: option(Language.Exp.t),
+    /* Code.view reads these even when history restores the settings. */
     core_settings: Language.CoreSettings.t,
+    secondary_icons: bool,
     settings_version: int,
     open_menu: option((string, Menu.state)),
     status: View.status,
@@ -39,7 +38,7 @@ module ViewCache = {
         ~dynamics_map,
         ~sample_focus,
         ~elaborated,
-        ~core_settings,
+        ~settings: Settings.Model.t,
         ~status,
         ~model,
       )
@@ -51,7 +50,8 @@ module ViewCache = {
           && phys_equal(e.dynamics_map, dynamics_map)
           && Language.Sample.Focus.equal(e.sample_focus, sample_focus)
           && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
-          && Poly.equal(e.core_settings, core_settings)
+          && Poly.equal(e.core_settings, settings.core)
+          && e.secondary_icons == settings.secondary_icons
           && e.settings_version == ProbeProj.Settings.version^
           && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
           && Poly.equal(e.status, status)
@@ -67,7 +67,7 @@ module ViewCache = {
         ~dynamics_map,
         ~sample_focus,
         ~elaborated,
-        ~core_settings,
+        ~settings: Settings.Model.t,
         ~status,
         ~model,
         ~view,
@@ -80,7 +80,8 @@ module ViewCache = {
         dynamics_map,
         sample_focus,
         elaborated,
-        core_settings,
+        core_settings: settings.core,
+        secondary_icons: settings.secondary_icons,
         settings_version: ProbeProj.Settings.version^,
         open_menu: OpenMenu.of_probe(id),
         status,
@@ -98,32 +99,6 @@ module ViewCache = {
     misses := 0;
   };
 };
-
-/* Filter projector data to only include items in visible row range.
- * For multi-line projectors (like large text areas), we check if ANY part
- * of the projector overlaps with the visible range, not just the origin. */
-let filter_by_visibility =
-    (
-      visible: option(visible_rows),
-      data: list('a),
-      get_row_range: 'a => (int, int),
-    )
-    : list('a) =>
-  switch (visible) {
-  | None => data
-  | Some({ first, last }) =>
-    List.filter(
-      ~f=
-        item => {
-          let (origin_row, last_row) = get_row_range(item);
-          /* Projector is visible if it overlaps with visible range:
-           * - Starts before visible area ends: origin_row <= last
-           * - Ends after visible area starts: last_row >= first */
-          origin_row <= last && last_row >= first;
-        },
-      data,
-    )
-  };
 
 module Model = {
   type status = ProjectorBase.View.status;
@@ -214,7 +189,10 @@ module Model = {
           let* p = Id.Map.find(projectors, id);
           let+ measurement = Measured.find_pr_opt(p, measured);
           let info =
+            /* as the shapes were computed */
             ProjectorInfo.mk_info(
+              ~show_implicit_quantifiers=
+                syntax.shape_show_implicit_quantifiers,
               p,
               ~sample_focus,
               ~statics,
@@ -387,16 +365,28 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
   );
 
 let simple_code =
-    (~background=false, ~bare=false, ~classes=?, font_metrics, _sort, segment)
+    (
+      ~core_settings: Language.CoreSettings.t=Settings.Model.init.core,
+      ~background=false,
+      ~bare=false,
+      ~classes=?,
+      font_metrics,
+      _sort,
+      segment,
+    )
     : Node.t => {
   let shape_map = ProjectorCore.Shape.Map.empty; /* Assume this doesn't contain projectors */
   let refractor_rows = Id.Map.empty; /* Assume this doesn't contain refractors (probes) */
   let measured = Measured.of_segment(segment, shape_map, Id.Map.empty);
+  let settings = {
+    ...Settings.Model.init,
+    core: core_settings,
+  };
   let code =
     Code.view(
       ~classes?,
       ~measured,
-      ~settings=Settings.Model.init,
+      ~settings,
       ~shape_map,
       ~refractor_rows,
       ~font_metrics,
@@ -448,6 +438,7 @@ let text_code = (segment): Node.t =>
 
 let flex_code =
     (
+      ~core_settings: Language.CoreSettings.t,
       ~font_metrics,
       ~background=?,
       ~text_only=false,
@@ -459,6 +450,7 @@ let flex_code =
   text_only
     ? text_code(segment)
     : simple_code(
+        ~core_settings,
         ~background?,
         ~bare?,
         ~classes?,
@@ -473,8 +465,7 @@ let mk_view =
     (
       inject: Action.t => Ui_effect.t(unit),
       make_active,
-      font_metrics: FontMetrics.t,
-      ~core_settings: Language.CoreSettings.t,
+      ~globals: Globals.t,
       {
         p,
         info,
@@ -488,6 +479,8 @@ let mk_view =
       projector_list: list(Id.t),
     )
     : View.t => {
+  let core_settings = globals.settings.core;
+  let font_metrics = globals.live.font_metrics;
   /* A cached view keeps the same properties, which the vdom differ skips,
    * hooks included. A checkbox needs its hook run at every patch. */
   let cached: option(View.t) =
@@ -500,7 +493,7 @@ let mk_view =
         ~dynamics_map,
         ~sample_focus,
         ~elaborated,
-        ~core_settings,
+        ~settings=globals.settings,
         ~status,
         ~model=p.model,
       )
@@ -540,9 +533,16 @@ let mk_view =
             };
           | a => inject(handle(idx, p.kind, a))
           },
+        view_typ:
+          CodeViewable.view_linked_typ(
+            ~globals,
+            ~settings=CodeViewable.code_view_settings,
+            ~before_jump=make_active,
+          ),
         view_seg:
           (~background=?, ~classes=?, ~text_only=?, ~bare=?, sort, segment) =>
           flex_code(
+            ~core_settings,
             ~font_metrics,
             ~background?,
             ~classes?,
@@ -560,7 +560,7 @@ let mk_view =
       ~dynamics_map,
       ~sample_focus,
       ~elaborated,
-      ~core_settings,
+      ~settings=globals.settings,
       ~status,
       ~model=p.model,
       ~view,
@@ -575,8 +575,7 @@ let split_views =
     (
       inject: Action.t => Ui_effect.t(unit),
       make_active,
-      font_metrics: FontMetrics.t,
-      ~core_settings: Language.CoreSettings.t,
+      ~globals: Globals.t,
       ~skip_inline: bool,
       { p, offside_base, measurement, status, _ } as projector_data: Model.projector_data,
       projector_list: list(Id.t),
@@ -586,15 +585,9 @@ let split_views =
     List.findi(projector_list, ~f=(_, x) => Id.equal(x, p.id))
     |> Option.map(~f=fst)
     |> Option.value_exn;
+  let font_metrics = globals.live.font_metrics;
   let views =
-    mk_view(
-      inject,
-      make_active,
-      font_metrics,
-      ~core_settings,
-      projector_data,
-      projector_list,
-    );
+    mk_view(inject, make_active, ~globals, projector_data, projector_list);
   let wrapper =
     view_wrapper(
       ~inject,
@@ -644,9 +637,8 @@ let all =
     (
       inject: Action.t => Ui_effect.t(unit),
       make_active,
-      font_metrics: FontMetrics.t,
-      ~core_settings: Language.CoreSettings.t,
-      ~visible: option(visible_rows)=?,
+      ~globals: Globals.t,
+      ~visible: option(Globals.VisibleRows.t)=?,
       projector_data: list(Model.projector_data),
       projector_list: list(Id.t),
     ) => {
@@ -662,16 +654,15 @@ let all =
   );
   let (base_views, overlay_views) =
     projector_data
-    |> filter_by_visibility(visible, _, get_row_range)
+    |> Globals.VisibleRows.filter(visible, _, get_row_range)
     |> List.sort(~compare=by_measurement)
     |> List.map(
          ~f=
            split_views(
              ~skip_inline=false,
-             ~core_settings,
+             ~globals,
              inject,
              make_active,
-             font_metrics,
              _,
              projector_list,
            ),
@@ -711,39 +702,46 @@ let move_dir = (key: Key.t): option(Direction.t) =>
   | _ => None
   };
 
-/* When the caret is directly adjacent to a projector, keyboard commands
- * can be overidden here. Right now, trying to move into the projector,
- * that is, pressing left when it's to the right or vice-versa, without
- * holding down a modifier, will give the projector focus (if its can_focus)
- * flag is set. Be conservative about these kind of overloads; you need
- * to consider how they interact with all the editor keyboard commands.
- * For example, without the modifiers check, this would break selection
- * around a projector. */
+/* When a bare caret (the caller checks that nothing is selected) is
+ * directly adjacent to a projector, keyboard commands can be overridden
+ * here. Right now, trying to move into the projector, that is, pressing
+ * left when it's to the left or right when it's to the right, without
+ * holding down a modifier, will give the projector focus if its
+ * focusable.keyboard is set. Be conservative about these kind of
+ * overloads; you need to consider how they interact with all the editor
+ * keyboard commands. */
 let key_handoff =
     (editor: Editor.t, key: Key.t, projector_list: list(Id.t))
     : option(Action.project) => {
   let z = editor.state.zipper;
-  switch (
-    move_dir(key),
-    Siblings.neighbors(editor.state.zipper.relatives.siblings),
-  ) {
-  | _ when z.caret != Outer => None
-  | (Some(Left), (Some(Projector({ id, kind, _ })), _)) =>
+  let focus_projector =
+      (id: Id.t, kind: ProjectorCore.Kind.t, dir: Direction.t) => {
     let (module P) = ProjectorInit.to_module(kind);
     let idx =
       List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
       |> Option.map(~f=fst)
       |> Option.value_exn;
     Option.is_some(P.focusable.keyboard)
-      ? Some(Focus(idx, kind, Some(Right))) : None;
-  | (Some(Right), (_, Some(Projector({ id, kind, _ })))) =>
-    let (module P) = ProjectorInit.to_module(kind);
-    let idx =
-      List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
-      |> Option.map(~f=fst)
-      |> Option.value_exn;
-    Option.is_some(P.focusable.keyboard)
-      ? Some(Focus(idx, kind, Some(Left))) : None;
-  | _ => None
+      ? Some(Action.Focus(idx, kind, Some(dir))) : None;
+  };
+  if (z.caret != Outer) {
+    None;
+  } else {
+    let (l, r) = Siblings.neighbors(z.relatives.siblings);
+    switch (move_dir(key)) {
+    | None => None
+    | Some(Left) =>
+      switch (l) {
+      | Some(Projector({ id, kind, _ })) => focus_projector(id, kind, Right)
+      | Some(Tile(_) | Grout(_) | Secondary(_))
+      | None => None
+      }
+    | Some(Right) =>
+      switch (r) {
+      | Some(Projector({ id, kind, _ })) => focus_projector(id, kind, Left)
+      | Some(Tile(_) | Grout(_) | Secondary(_))
+      | None => None
+      }
+    };
   };
 };
