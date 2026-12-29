@@ -559,9 +559,89 @@ let reversed = () => {
   ignore(visible(H.unsafe_convert_exn(List.hd_exn(marks))));
 };
 
+/* When an opening bracket wraps part of a delimiter, every frame
+   agrees with a fresh reading and drawing, even before types catch up. */
+let wrap = ((text, col, left, bracket)) => {
+  let z = Test_Memo.parse_zipper(text);
+  let statics = EditorWork.statics(~is_dynamic_term=false, z);
+  let step = (model, action) => {
+    let next = Edit.history_step(model, Edit.edit(action));
+    frame(next, statics);
+    next;
+  };
+  let at = Util.Point.mk(~row=0, ~col);
+  let start = step(DrawingWork.from_zipper(z), Move(Point(at, None)));
+  let selected =
+    List.fold(
+      List.init(left, ~f=_ => Action.Select(Resize(Local(Left, ByChar)))),
+      ~init=start,
+      ~f=step,
+    );
+  let zipper = (m: Web.History.Model.t) =>
+    Web.Page.Update.get_editor(m.current).editor.state.zipper;
+  let before = zipper(selected);
+  let expected = String.slice(text, col - left, col);
+  require(
+    "selected " ++ expected ++ ", got " ++ Order.selected(before),
+    String.equal(Order.selected(before), expected),
+  );
+  let wrapped = step(selected, Insert(bracket));
+  let after = zipper(wrapped);
+  Order.check_selection(before, Insert(bracket), after);
+  let openings = m =>
+    String.count(Edit.history_source(m), ~f=Char.equal(bracket.[0]));
+  require(
+    "inserted the bracket",
+    openings(wrapped) == openings(selected) + 1,
+  );
+  frame(wrapped, EditorWork.statics(~is_dynamic_term=false, after));
+  true;
+};
+
+let partial = {
+  open QCheck.Gen;
+  let keywords =
+    Order.forms(E)
+    |> List.filter_map(~f=form =>
+         switch (String.lsplit2(form, ~on=' ')) {
+         | Some((word, _))
+             when
+               String.length(word) > 1
+               && String.for_all(word, ~f=Char.is_alpha) =>
+           Some((form, String.length(word) + 1))
+         | _ => None
+         }
+       );
+  let* (form, col) = oneof_list(keywords);
+  let+ tree = Order.gen_tree(~forms=_ => [form], E, 1)
+  and+ left = int_range(2, col - 1)
+  and+ bracket = oneof_list(["(", "[", "{"]);
+  (Order.text_of(tree), col, left, bracket);
+};
+
+let wrapped_delimiters =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=50,
+    "wrap a selection starting inside the first keyword",
+    QCheck.make(partial, ~print=((text, col, left, bracket)) =>
+      Printf.sprintf(
+        "%S at %d shift-left %d type %s",
+        text,
+        col,
+        left,
+        bracket,
+      )
+    ),
+    wrap,
+  );
+
 let tests = (
   "DrawingLaw",
   [
+    Alcotest.test_case("brace over part or all of let", `Quick, () =>
+      List.iter([2, 4], ~f=n => ignore(wrap(("let y = 1 in y", 4, n, "{"))))
+    ),
     Alcotest.test_case("one mark with its ends reversed", `Quick, reversed),
     Alcotest.test_case("two ids exchange lines", `Quick, exchange),
     Alcotest.test_case("a mark belongs to this frame", `Quick, marks),
@@ -574,5 +654,6 @@ let tests = (
     ),
   ]
   @ law
-  @ pages,
+  @ pages
+  @ wrapped_delimiters,
 );

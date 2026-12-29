@@ -5,10 +5,7 @@ open Haz3lcore;
 open Web;
 module Node = Virtual_dom.Vdom.Node;
 
-let model = (z, token) => {
-  let open_tile =
-    Test_HighlightProjector.tile(token, Zipper.zip(z)) |> Option.value_exn;
-  let z = Move.jump_to_side_of_id(Right, z, open_tile) |> Option.value_exn;
+let from_zipper = z => {
   let cell = Editor.Model.mk(~root=Exp, z) |> CellEditor.Model.mk;
   let pad = ScratchMode.Scratchpad.mk_code(~name="cost", ~editor=cell, ());
   let m = Test_Undo.mk_model();
@@ -25,6 +22,13 @@ let model = (z, token) => {
       selection: Editors.Selection.default_selection(editors),
     },
   };
+};
+
+let model = (z, token) => {
+  let open_tile =
+    Test_HighlightProjector.tile(token, Zipper.zip(z)) |> Option.value_exn;
+  let z = Move.jump_to_side_of_id(Right, z, open_tile) |> Option.value_exn;
+  from_zipper(z);
 };
 
 let view = (~globals, model: CodeEditable.Model.t) =>
