@@ -2127,14 +2127,17 @@ let module_items =
   let ((_, changed), items) =
     List.fold_map(
       seg,
-      ~init=(Some(after_gap), false),
+      ~init=(after_gap ? `Item : `Operand, false),
       ~f=((at_item, changed), p: Piece.t) =>
       switch (at_item, p) {
-      | (None, _)
+      | (`Open, _)
       | (_, Secondary(_)) => ((at_item, changed), [p])
-      | (_, Grout(_)) => ((Some(false), changed), [p])
-      | (_, Tile(t)) when Tile.is_semi(t) => ((Some(true), changed), [p])
-      | (Some(true), Tile(t))
+      /* On one line a missing operator between declarations can be
+         a deleted semicolon. Within an expression, as in `1 module`,
+         the same gap does not start a new item. */
+      | (`Member, Grout({ shape: Concave, _ })) => ((`Gap, changed), [p])
+      | (_, Tile(t)) when Tile.is_semi(t) => ((`Item, changed), [p])
+      | (`Item | `Gap, Tile(t))
           when
             Option.for_all(only_tile, ~f=Id.equal(t.id))
             && Tile.is_definition_form(t)
@@ -2157,7 +2160,7 @@ let module_items =
               : (t, []);
           let (form, sort) = Form.classify_label(sort, label);
           (
-            (Some(false), true),
+            (`Member, true),
             [
               Piece.Tile({
                 ...first,
@@ -2167,16 +2170,24 @@ let module_items =
               ...rest,
             ],
           );
-        | None => ((Some(false), changed), [p])
+        | None => ((`Operand, changed), [p])
         }
       /* A semicolon in an open expression may belong to the
          expression. Revisit it when that form has its end. */
       | (_, Tile(t)) when Sort.equal(t.sort, Exp) && !Tile.is_complete(t) => (
-          (None, changed),
+          (`Open, changed),
           [p],
         )
-      | (_, Tile(_))
-      | (_, Projector(_)) => ((Some(false), changed), [p])
+      | (_, Tile(t))
+          when Sort.equal(t.sort, Mod) && Tile.is_multidelimiter(t) => (
+          (`Member, changed),
+          [p],
+        )
+      | (`Member | `Gap, _) => ((`Member, changed), [p])
+      | (_, Tile(_) | Grout(_) | Projector(_)) => (
+          (`Operand, changed),
+          [p],
+        )
       }
     );
   after_gap || changed ? Segment.remold(List.concat(items), sort) : seg;
