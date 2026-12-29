@@ -283,7 +283,7 @@ let remade_drawer = () => {
 
 /* the ⇓ probe's projector is told so, whichever way it's held */
 let projector_flag = () => {
-  let flag = ((z: Zipper.t, id: Id.t)): bool => {
+  let data = (~visible=?, (z: Zipper.t, id: Id.t)) => {
     let (info_map, syntax) = analysed(z);
     Web.RefractorView.mk_data(
       ~refractors=CachedSyntax.refractor_entries(z.refractors),
@@ -294,15 +294,37 @@ let projector_flag = () => {
       ~sample_focus=z.refractors.sample_focus,
       ~editor_active=false,
       ~tail=z.refractors.tail_target,
+      ~visible?,
       (),
     )
-    |> List.exists((d: Web.ProjectorView.Model.projector_data) =>
-         d.p.id == id && d.info.program_value
+    |> List.find_opt((d: Web.ProjectorView.Model.projector_data) =>
+         d.p.id == id
        );
+  };
+  let flag = site => Option.get(data(site)).info.program_value;
+  let below = site => {
+    let rows =
+      Web.Globals.VisibleRows.{
+        first: 3,
+        last: 5,
+      };
+    Option.is_some(data(~visible=rows, site));
   };
   check(bool, "the ⇓ probe", true, flag(tail_on("let x = 1 in\nx + 1")));
   check(bool, "made manual", true, flag(promoted()));
   check(bool, "a manual probe already there", false, flag(manual_first()));
+  check(
+    bool,
+    "the value can extend below the source",
+    true,
+    below(promoted()),
+  );
+  check(
+    bool,
+    "a regular probe stays on its own line",
+    false,
+    below(manual_first()),
+  );
 };
 
 /* the ⇓ probe draws no arms on the code, whichever way it's held */

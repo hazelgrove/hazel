@@ -796,7 +796,7 @@ module View = {
            turns on the browser's text selection beside Hazel's own */
         ~read_only: bool=false,
         ~dynamics: Language.Dynamics.Map.t,
-        ~drawer: Id.t => option(Node.t)=_ => None,
+        ~drawer: ProjectorBase.info => option(Node.t)=_ => None,
         ~proofs=[],
         ~incr_eval: option(Language.EvaluatorState.incr_eval)=?,
         ~pending_eval_ids: Language.EvalWorklist.t=Id.Map.empty,

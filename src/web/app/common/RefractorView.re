@@ -59,9 +59,11 @@ let mk_data =
   /* measure + cull BEFORE building per-refractor data: in All mode there are
    * hundreds of refractors but few on screen, so building all then discarding dominated cost */
   Id.Map.to_alist(refractors)
-  |> List.filter_map(~f=((id, entry: Refractors.entry)) =>
+  |> List.filter_map(~f=((id, entry: Refractors.entry)) => {
+       let program_value =
+         ProjectorInfo.is_program_value(~tail, id, entry.kind, entry.model);
        (
-         if (ProjectorInfo.is_program_value(~tail, id, entry.kind, entry.model)) {
+         if (program_value) {
            /* For culling, including when only the value is visible.
               The value itself follows the text in normal flow. */
            let last =
@@ -79,10 +81,13 @@ let mk_data =
            measurement_of_term(id, term_data, measured);
          }
        )
-       |> Option.map(~f=measurement => (id, entry, measurement))
-     )
-  |> Globals.VisibleRows.filter(visible, _, ((id, _, measurement)) =>
-       Option.equal(Id.equal, tail, Some(id))
+       |> Option.map(~f=measurement =>
+            (id, entry, measurement, program_value)
+          );
+     })
+  |> Globals.VisibleRows.filter(
+       visible, _, ((id, _, measurement, program_value)) =>
+       program_value
          ? (measurement.origin.row, Int.max_value)
          : row_range(
              ~refractor_rows,
@@ -90,7 +95,7 @@ let mk_data =
              measurement,
            )
      )
-  |> List.map(~f=((id, entry, measurement)) => {
+  |> List.map(~f=((id, entry, measurement, _)) => {
        let syntax_piece = CachedSyntax.refractor_syntax_piece(id, term_data);
        let p = Refractors.to_projector(syntax_piece, id, entry);
        let info =

@@ -77,7 +77,7 @@ let split_views:
     Haz3lcore.Action.t => Ui_effect.t(unit),
     Virtual_dom.Vdom.Effect.t(unit),
     ~globals: Globals.t,
-    ~drawer: Util.Id.t => option(Util.WebUtil.Node.t)=?,
+    ~drawer: Haz3lcore.ProjectorBase.info => option(Util.WebUtil.Node.t)=?,
     ~share_with_proof: int => bool=?,
     ~skip_inline: bool,
     Model.projector_data,

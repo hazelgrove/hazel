@@ -1189,6 +1189,43 @@ module Replay = {
     Test_Undo.edit(
       Probe(ShowSteps(Language.Sample.ref_of_sample(sample))),
     );
+  /* A regular probe wins over the program drawer. A stop must not
+     put a second result in the space reserved for that probe. */
+  let manual_tail = ce => {
+    let node = Drawn.view(ce);
+    Drawn.inspect(~node, ce);
+    require(
+      "no program drawer at a manual probe",
+      List.is_empty(Drawn.H.select(node, ~selector=".value-stopped")),
+    );
+    require(
+      "one manual probe still owns the site",
+      List.length(ce.editor.editor.state.zipper.refractors.manuals) == 1,
+    );
+  };
+
+  let stuck_manual = () => {
+    let src = "let (a, b) = ? in\n^^probe(a)\n# comment below #";
+    let ce = bare(src) |> Drawn.calc(~tail_probe=true);
+    Test_ResultLine.bar("Stopped early", ce.result);
+    manual_tail(ce);
+  };
+
+  let timeout_manual = () =>
+    with_worker((calc, complete, receive) => {
+      let src = "let f = fun x -> x + 1 in\n^^probe(f(2))";
+      let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
+      let start = calc(~edited=false, two(bare(src), bare("2")));
+      let ready = next(start, complete());
+      let ce = cell(ready);
+      let id = Test_ProbeSteps.probe_id(ce.editor.editor.state.zipper);
+      let span = Option.value_exn(Drawn.sample(ce, id));
+      let sent = next(ready, Test_Undo.edit(Probe(ShowSteps(span))));
+      let failed = next(sent, List.hd_exn(receive(~timeout=true, false)));
+      Test_ResultLine.bar("Evaluation timed out", cell(failed).result);
+      manual_tail(cell(failed));
+    });
+
   let rows = (m, n): Page.Update.t =>
     Editors(Scratch(CellAction(Drawn.report(cell(m), n))));
   /* Waiting for a function binding must leave the visible sample in
@@ -1528,6 +1565,16 @@ let tests = (
       "redo after the answer for 12 arrived on 1",
       `Quick,
       Replay.redo_after_answer,
+    ),
+    Alcotest.test_case(
+      "a stuck let before a manual probe leaves the comment clear",
+      `Quick,
+      Replay.stuck_manual,
+    ),
+    Alcotest.test_case(
+      "a timeout while opening steps at a manual probe",
+      `Quick,
+      Replay.timeout_manual,
     ),
     Alcotest.test_case(
       "1+2 waits for a pause before moving the last probe",

@@ -592,7 +592,7 @@ let split_views =
       inject: Action.t => Ui_effect.t(unit),
       make_active,
       ~globals: Globals.t,
-      ~drawer: Id.t => option(Node.t)=_ => None,
+      ~drawer: ProjectorBase.info => option(Node.t)=_ => None,
       ~share_with_proof=_ => false,
       ~skip_inline: bool,
       { p, offside_base, measurement, status, _ } as projector_data: Model.projector_data,
@@ -621,7 +621,7 @@ let split_views =
   /* The web editor owns interactive drawer contents. Compose them after
      the cached projector view so a new step needs no global invalidation. */
   let views =
-    switch (drawer(p.id)) {
+    switch (drawer(projector_data.info)) {
     | Some(node) => {
         ...views,
         below: Some(node),

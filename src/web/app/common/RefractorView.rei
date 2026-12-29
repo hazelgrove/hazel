@@ -17,7 +17,7 @@ let all:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),
     Virtual_dom.Vdom.Effect.t(unit),
-    ~drawer: Util.Id.t => option(Util.WebUtil.Node.t),
+    ~drawer: Haz3lcore.ProjectorBase.info => option(Util.WebUtil.Node.t),
     ~proofs: list((Util.Id.t, Util.WebUtil.Node.t)),
     ~measured: Haz3lcore.Measured.t,
     ~globals: Globals.t,

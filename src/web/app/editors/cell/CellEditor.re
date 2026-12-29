@@ -336,16 +336,9 @@ module View = {
         model.result,
       );
     let tail = model.editor.editor.state.zipper.refractors.tail_target;
-    let stopped = id =>
-      Option.bind(tail, ~f=target =>
-        Id.equal(id, target)
-          ? EvalResult.Model.stopped(~tail, model.result)
-            |> Option.map(~f=EvalResult.View.stopped_view(~globals))
-          : None
-      );
     let steps_inject = a => inject(ResultAction(a));
     let syntax = model.editor.editor.syntax;
-    let drawer = id =>
+    let drawer = ({ id, program_value, _ }: ProjectorBase.info) =>
       switch (syntax.drawers.steps, model.result.probe_steps) {
       | (Some({ content: span, owner, _ }), Some(ps))
           when Id.equal(span.probe_id, id) =>
@@ -391,7 +384,12 @@ module View = {
             node,
           ),
         );
-      | _ => stopped(id)
+      /* A regular probe at the last expression owns its own rows.
+         Only the program drawer can show a stop after the code. */
+      | _ when program_value =>
+        EvalResult.Model.stopped(~tail, model.result)
+        |> Option.map(~f=EvalResult.View.stopped_view(~globals))
+      | _ => None
       };
     let proofs =
       Id.Map.to_alist(syntax.drawers.proofs)
