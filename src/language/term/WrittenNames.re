@@ -403,6 +403,11 @@ let apart =
                 switch (p.term) {
                 /* A dot in the middle has the same spelling. Statics
                    resolves its role after all selections have been read. */
+                | Path(Call(fn, arg)) =>
+                  go({
+                    ...p,
+                    term: TypParamAp(fn, arg),
+                  })
                 | Path(Select(left, ModuleStep, label)) =>
                   go({
                     ...p,
