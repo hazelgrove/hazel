@@ -312,7 +312,31 @@ and gen_items = (~sep="; ", ~depth, scope): Gen.t((string, list(entry))) => {
       go(n - 1, [text, ...texts], added @ entries);
     };
   let* n = int_range(1, QuickAndSlow.is_quick_run ? 2 : 5);
-  go(n, [], []);
+  let* group = String.equal(sep, "; ") ? int_bound(3) : return(1);
+  if (group == 0) {
+    let* ty = oneof_list([Int, Bool]);
+    let text = ty_value(ty);
+    let ty = ty_text(ty);
+    let pair =
+      "type Link = (item=" ++ ty ++ ", more=Links); type Links = [Link]";
+    let use = "let first = ((item=" ++ text ++ ", more=[]) : Link).item";
+    go(
+      n,
+      [use, pair],
+      [
+        Value(
+          "first",
+          Leaf({
+            text,
+            ty,
+            called: false,
+          }),
+        ),
+      ],
+    );
+  } else {
+    go(n, [], []);
+  };
 };
 
 /* A module among other bindings, and the leaves that it has. */
@@ -1070,9 +1094,9 @@ let first_types = List.take(own_types, 5);
 type declaration =
   | A_module(string)
   | A_type(string);
-/* An alias [outer] to all of them can have the name of one: a type among them
-   means the alias before that one, and the declared type after it. With [faulty],
-   some are wrong. */
+/* An outer alias may have the same name as a type inside. Where the
+   declarations are a group this can change the meaning of a type line.
+   With [faulty], some declarations are wrong. */
 type declarations = {
   outer: list(declaration),
   declared: list(declaration),
@@ -1127,6 +1151,11 @@ let gen_declarations = (~from=0, ~faulty=false, ()): Gen.t(declarations) => {
     from > 0 && List.is_empty(outer) && String.equal(first, "B = M")
       ? [A_type("M = " ++ type_T(3))] : outer;
   let* rest = flatten_list(List.map(List.range(0, n), ~f=gen));
+  let* grouped = int_bound(3);
+  let rest =
+    grouped == 0
+      ? [A_type("Linked = [Next]"), ...rest] @ [A_type("Next = [Linked]")]
+      : rest;
   let* asked =
     oneof_list(
       String.is_prefix(first, ~prefix="B") ? ["B.T", "M.T"] : ["M.T"],
@@ -1164,6 +1193,41 @@ let are_members = ds =>
       ),
       ~compare=String.compare,
     );
+/* Only a reference to a name first declared later can distinguish
+   sequential aliases from type items. Compute that condition from the
+   source, without asking the checker how it resolved a name. */
+let same_scope = declared => {
+  let defs =
+    switch (parse_exp("{ " ++ as_items(declared) ++ "0 }").term) {
+    | Module(items) =>
+      List.filter_map(items, ~f=(item: Mod.t) =>
+        switch (item.term) {
+        | ModType(tp, ty) =>
+          Option.map(TPat.alias_head(tp), ~f=((name, _, params)) =>
+            (
+              name,
+              Typ.free_vars(
+                ~bound=[name, ...List.concat_map(params, ~f=TPat.tyvars_of)],
+                ty,
+              ),
+            )
+          )
+        | _ => None
+        }
+      )
+    | _ => fail("expected a module")
+    };
+  let names = List.map(defs, ~f=fst);
+  let has = (names, x) => List.mem(names, x, ~equal=TyVar.equal);
+  let rec go = (before, defs) =>
+    switch (defs) {
+    | [] => true
+    | [(name, uses), ...rest] =>
+      List.for_all(uses, ~f=x => has(before, x) || !has(names, x))
+      && go([name, ...before], rest)
+    };
+  go([], defs);
+};
 let means_the_same_everywhere = (checked, { outer, declared, asked } as ds) => {
   /* The types that [asked] is, of those there are. */
   let meanings = program =>
@@ -1177,20 +1241,31 @@ let means_the_same_everywhere = (checked, { outer, declared, asked } as ds) => {
   if (!List.is_empty(expected)) {
     QuickAndSlow.reach(checked);
   };
-  let same = (what, program) => {
-    let program = (ty, v) => in_program(outer) ++ program(ty, v);
+  let same = (expected, what, program) =>
     check(
       list(string),
       what ++ " " ++ program("$", "$"),
       expected,
       meanings(program),
     );
-  };
-  same("in a module", (_, v) =>
-    "{ " ++ as_items(declared) ++ "let r : " ++ asked ++ " = " ++ v ++ " }"
+  let block = v =>
+    "{ " ++ as_items(declared) ++ "let r : " ++ asked ++ " = " ++ v ++ " }";
+  let module_ = (_, v) => in_program(outer) ++ block(v);
+  let group = meanings(module_);
+  same(group, "in a module inside a proof", (_, v) =>
+    in_program(outer)
+    ++ "type P = proof_of "
+    ++ block(v)
+    ++ ".r == "
+    ++ v
+    ++ " end in 0"
   );
-  same("in a type's expression", (_, v) =>
-    "type P = proof_of "
+  if (same_scope(declared)) {
+    check(list(string), module_("$", "$"), expected, group);
+  };
+  same(expected, "in a type's expression", (_, v) =>
+    in_program(outer)
+    ++ "type P = proof_of "
     ++ in_program(declared)
     ++ "(("
     ++ v
@@ -1201,8 +1276,9 @@ let means_the_same_everywhere = (checked, { outer, declared, asked } as ds) => {
     ++ ", 0) end in 0"
   );
   if (are_members(declared)) {
-    same("in a signature", (ty, _) =>
-      "type S = { "
+    same(group, "in a signature", (ty, _) =>
+      in_program(outer)
+      ++ "type S = { "
       ++ as_members(declared)
       ++ "let r : "
       ++ asked
@@ -1253,8 +1329,8 @@ let shown_type = (program: (string => string) => string): option(string) =>
     },
   );
 
-/* The types that a signature, as shown, names before it declares a member of that
-   name: they are others, which nobody can see. */
+/* Type definitions are allowed to name a later member. The value
+   annotations drawn here only use preceding members. */
 let names_of_later_members = (shown: string): list(string) =>
   switch (parse_exp("(? : " ++ shown ++ ")") |> Exp.strip_wrappers) {
   | { term: Asc(_, { term: Sig(s), _ }), _ } =>
@@ -1269,7 +1345,9 @@ let names_of_later_members = (shown: string): list(string) =>
     List.concat_mapi(
       items,
       ~f=(i, item) => {
-        let later = List.filter_map(List.drop(items, i + 1), ~f=declares);
+        let later =
+          Sig.declares_type(item)
+            ? [] : List.filter_map(List.drop(items, i + 1), ~f=declares);
         Sig.typ_of_item(item)
         |> Option.value_map(~default=[], ~f=Typ.free_vars)
         |> List.map(~f=TyVar.written)
@@ -1286,21 +1364,24 @@ let is_reported_the_same = (checked, { outer, declared, _ } as ds) => {
   if (!List.is_empty(expected)) {
     QuickAndSlow.reach(checked);
   };
-  let same = (what, body) => {
-    let program = in_program(outer) ++ body;
-    check(
-      list(string),
-      what ++ " " ++ program,
-      expected,
-      reported(program),
-    );
+  let module_ = in_program(outer) ++ "{ " ++ as_items(declared) ++ "0 }";
+  let group = reported(module_);
+  let proof =
+    in_program(outer)
+    ++ "type P = proof_of { "
+    ++ as_items(declared)
+    ++ "let r = 0 }.r == 0 end in 0";
+  check(list(string), proof, group, reported(proof));
+  if (same_scope(declared)) {
+    check(list(string), module_, expected, group);
   };
-  same("in a module", "{ " ++ as_items(declared) ++ "0 }");
   if (are_members(declared)) {
-    same(
-      "in a signature",
-      "fun (m : { " ++ as_members(declared) ++ "let r : Int }) -> 0",
-    );
+    let signature =
+      in_program(outer)
+      ++ "fun (m : { "
+      ++ as_members(declared)
+      ++ "let r : Int }) -> 0";
+    check(list(string), signature, group, reported(signature));
     let shown =
       shown_type(around =>
         in_program(outer)
@@ -1463,6 +1544,7 @@ let gen_wide: Gen.t(wide) = {
           oneof_weighted([
             (4, return(`Value)),
             (2, return(`Type)),
+            (1, return(`Group)),
             (depth > 0 ? 2 : 0, return(`Module)),
             /* A name bound again: the last counts. */
             (1, return(`Twice)),
@@ -1497,6 +1579,16 @@ let gen_wide: Gen.t(wide) = {
               ),
               ...own,
             ],
+          );
+        | `Group =>
+          let (a, b) = (name("Even"), name("Odd"));
+          let line = (x, y) => "type " ++ x ++ " = [" ++ y ++ "]";
+          let pair = (x, y) => line(x, y) ++ "; " ++ line(y, x);
+          go(
+            i + 1,
+            values,
+            types,
+            [item(pair(a, b), pair(b, a), pair(a, b)), ...own],
           );
         | `Type =>
           let t = name("T");
