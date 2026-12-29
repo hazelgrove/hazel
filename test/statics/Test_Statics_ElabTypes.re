@@ -972,9 +972,13 @@ let fresh = (scope: scope): string =>
 
 /* [ty], or what is like it. */
 let like = (ty: typ, rs): typ =>
-  switch (below(4, rs)) {
-  | 0 => with_holes(ty, rs)
-  | 1 => with_one_hole(ty, rs)
+  switch (below(4, rs), ty) {
+  | (0, _) => with_holes(ty, rs)
+  | (1, _) => with_one_hole(ty, rs)
+  /* Repeat a written label so neither entry keeps it. */
+  | (2, Tuple([(Name(l), a), (Name(_), b)])) =>
+    Tuple([(Name(l), a), (Name(l), b)])
+  /* Any type is like itself. */
   | _ => ty
   };
 let payload_of = (scope, ty: typ, c): option(typ) =>
@@ -2015,6 +2019,7 @@ let label_from_the_type =
     test_case("a label that the tuple does not have", `Quick, () =>
       List.iter(
         [
+          "1 : (x=Int)",
           "let t : (z=Int, x=Int) = (1, ?=2) in t",
           "type P(s, t) = (z=s, x=t) in let t : P(Int, Int) = (1, ?=2) in t",
         ],
