@@ -1177,11 +1177,67 @@ let should_emit_nomeet_mark =
   Typ.is_syn_switch(ana) || Option.is_none(Typ.meet(ctx, ana, syn_no_meet));
 };
 
+/* The check of a tuple pattern leaves each unlabelled variable's
+   label open so that it can take the definition's. In messages show
+   the labels the definition gave those entries, if any. A written
+   label, even a hole, stays as it is. */
+let expected_in_message = {
+  let unknown = Unknown(Internal) |> Typ.temp;
+  let implicit = (entry: TupleEntry.t(Typ.t)) =>
+    switch (entry) {
+    | Labeled(_, { term: EmptyHole, _ } as l, _) =>
+      Id.is_implicit(Label.rep_id(l))
+    | _ => false
+    };
+  let has_implicit =
+    Typ.somewhere(ty =>
+      switch (ty.term) {
+      | Prod(ts) => List.exists(ts, ~f=implicit)
+      | _ => false
+      }
+    );
+  let rec show = (ana: Typ.t, syn: Typ.t): Typ.t =>
+    switch (ana.term) {
+    | Prod(ts) when has_implicit(ana) =>
+      let actual =
+        switch (Typ.strip_wrappers(syn).term) {
+        | Prod(es) when List.length(es) == List.length(ts) => es
+        | _ => List.map(ts, ~f=_ => Grammar.Unlabeled(unknown))
+        };
+      let entries =
+        List.map2_exn(
+          ts,
+          actual,
+          ~f=(t, e) => {
+            let ty = show(TupleEntry.value(t), TupleEntry.value(e));
+            TupleEntry.map(_ => ty, implicit(t) ? e : t);
+          },
+        );
+      {
+        ...ana,
+        term: Prod(entries),
+      };
+    | List(t) when has_implicit(ana) =>
+      let elem =
+        switch (Typ.strip_wrappers(syn).term) {
+        | List(elem) => elem
+        | _ => unknown
+        };
+      {
+        ...ana,
+        term: List(show(t, elem)),
+      };
+    | _ => ana
+    };
+  show;
+};
+
 let syn_ana_ok_common =
     (~met: option(Typ.t), ana: Typ.t, syn_ty: Typ.t): Message.ok_common =>
   if (Typ.is_syn_switch(ana)) {
     Message.Syn(syn_ty);
   } else {
+    let ana = expected_in_message(ana, syn_ty);
     switch (met) {
     | None =>
       Message.Ana(
@@ -1209,7 +1265,7 @@ let expectation_mismatch_mark =
   | None =>
     Some(
       Mark.ExpectationMismatch({
-        ana,
+        ana: expected_in_message(ana, elab_syn_ty),
         syn: elab_syn_ty,
         written_size,
       }),

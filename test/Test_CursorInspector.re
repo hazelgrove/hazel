@@ -552,6 +552,48 @@ let path_signature_spellings =
     )
   );
 
+let expected_member_labels =
+  test_case(
+    "a tuple pattern leaves its unwritten labels to the definition", `Quick, () =>
+    List.iter(
+      [
+        (
+          {|module P : {let a : Int; let b : Int} = {let (a, b) = ¦(1, "s")} in P|},
+          "( Int , Int )",
+        ),
+        (
+          "module P : {let a : Int; let b : Int} = {let (a, b) = ¦1} in P",
+          "( Int , Int )",
+        ),
+        (
+          "module P : {let a : Int; let b : Int} = {let (a,b)=¦(x=1,y=true)} in P",
+          "( x = Int , y = Int )",
+        ),
+        (
+          "module P : {let a : Int; let b : Int} = {let (?=a,b)=¦1} in P",
+          "( = Int , Int )",
+        ),
+        (
+          "module P : {let a : Int; let b : Int} = {let (_=a,b)=¦1} in P",
+          "( _ = Int , Int )",
+        ),
+        (
+          "module M : {let a : (?=Int, ?=Int); let b:Int}={let (a,b)=¦1} in M",
+          "( ( ? = Int , ? = Int ) , Int )",
+        ),
+      ],
+      ~f=((source, expected)) => {
+        let shown = at_caret(source);
+        check(
+          bool,
+          shown,
+          true,
+          String.is_substring(shown, ~substring="expected type " ++ expected),
+        );
+      },
+    )
+  );
+
 let module_member_views =
   test_case(
     "module and signature members render their types",
@@ -1012,6 +1054,7 @@ let tests = (
     module_path_links,
     module_member_views,
     binding_spellings,
+    expected_member_labels,
     path_signature_spellings,
     left_out_names,
     broken_signature_items,
