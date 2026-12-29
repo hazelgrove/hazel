@@ -237,6 +237,8 @@ type attr =
   | Str(string => Attr.t)
   /* present when true, absent when false */
   | Flag(Attr.t)
+  /* A controlled field must also receive false. */
+  | BoolProp(string)
   /* an Int, drawn as the named attribute */
   | Num(string)
   | Strs(list(string) => Attr.t)
@@ -257,8 +259,8 @@ let attrs: list((string, attr)) = [
      input, the browser stops showing the attribute, so an update made by
      the attribute cannot reset the field. */
   ("Value", Str(s => Attr.string_property("value", s))),
-  ("Checked", Flag(Attr.checked)),
-  ("Selected", Flag(Attr.create("selected", "selected"))),
+  ("Checked", BoolProp("checked")),
+  ("Selected", BoolProp("selected")),
   ("ReadOnly", Flag(Attr.create("readonly", "readonly"))),
   ("Required", Flag(Attr.create("required", "required"))),
   ("AutoFocus", Flag(Attr.autofocus(true))),
@@ -359,6 +361,9 @@ let read_attr = (dom: t, d: DHExp.t): option(Attr.t) => {
   | Flag(attr) =>
     let+ b = unbox(Atom(Bool), arg);
     b ? attr : Attr.empty;
+  | BoolProp(prop) =>
+    let+ b = unbox(Atom(Bool), arg);
+    WebUtil.bool_property(prop, b);
   | Num(html_name) =>
     let+ n = unbox(Atom(Int), arg);
     Attr.create(html_name, Bigint.to_string(n));
