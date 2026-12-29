@@ -845,12 +845,38 @@ let wrap_quote = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   };
 };
 
+/* Brackets within an unfinished comment are text, as they would
+   be if typed separately. Preserve the two selection endpoints in
+   that same secondary, including a selection up to the end of line. */
+let wrap_brackets = (char, z: t, ~root) =>
+  switch (z.selection.content, Zipper.char_selection_offsets(z)) {
+  | (
+      [Secondary({ id, content: UnclosedComment(text) })],
+      (Some(left), right),
+    ) =>
+    let lo = left + 1;
+    let hi =
+      Option.value_map(right, ~default=Token.length(text), ~f=i => i + 1);
+    let (before, rest) = Token.split_nth(text, lo);
+    let (body, after) = Token.split_nth(rest, hi - lo);
+    let close = List.last_exn(delimiter_label(char));
+    let wrapped =
+      Piece.mk_secondary(id, before ++ char ++ body ++ close ++ after);
+    {
+      ...z,
+      selection:
+        Selection.mk(~focus=Right, ~anchor_caret=Inner(lo), [wrapped]),
+      caret: Inner(hi),
+    };
+  | _ => wrap_balanced(char, z, ~root) /* A selection of code wraps as a form. */
+  };
+
 /* Try to wrap selection in a delimiter. Returns Some if wrapping
  * occurred, None to fall through to normal insert behavior. */
 let try_wrap_selection =
     (~auto_indent: bool=true, char: string, z: t, ~root): option(t) =>
   if (is_opening_delimiter(char)) {
-    Some(wrap_balanced(char, z, ~root));
+    Some(wrap_brackets(char, z, ~root));
   } else if (Token.is_string_or_comment_delim(char)) {
     wrap_quote(~auto_indent, char, z, ~root);
   } else {

@@ -110,6 +110,19 @@ let wrap = () => {
   same("(1 #abc)", perform(z, [Insert("(")]));
 };
 
+let inside = () =>
+  List.iter([("(", ")"), ("[", "]"), ("{", "}")], ~f=((l, r)) =>
+    List.iter(
+      [(1, 3), (3, 1)],
+      ~f=((i, j)) => {
+        let z = select("#abc\n1", (0, i), (0, j));
+        let z = perform(z, [Insert(l)]);
+        same("#" ++ l ++ "ab" ++ r ++ "c\n1", z);
+        check(string, "selection", "ab", Test_Editing.copy_selection(z));
+      },
+    )
+  );
+
 let indent = () =>
   List.iter(
     [
@@ -529,6 +542,40 @@ let wraps = {
   );
 };
 
+let inside_open = {
+  open QCheck.Gen;
+  let* prefix = oneof_list(["#", "let x = #", "1 + #"]);
+  let* part = oneof_list(["", "xy", " ( "]);
+  let* body = oneof_list(["a", "1 + 2", "^^probe(1)", "abc", "\"é\""]);
+  let* end_ = oneof_list(["", "a", " b c"]);
+  let* (l, r) = oneof_list([("(", ")"), ("[", "]"), ("{", "}")]);
+  let+ backwards = bool;
+  let left = prefix ++ part;
+  let right = end_ ++ "\n1";
+  let a = Token.length(left);
+  let b = a + Token.length(body);
+  let expected = left ++ l ++ body ++ r ++ right;
+  (
+    Printf.sprintf("%S backwards %b", expected, backwards),
+    () => {
+      let z =
+        select(
+          left ++ body ++ right,
+          (0, backwards ? b : a),
+          (0, backwards ? a : b),
+        );
+      let z = perform(z, [Insert(l)]);
+      same(expected, z);
+      check(
+        Alcotest.string,
+        "selected body",
+        body,
+        Test_Editing.copy_selection(z),
+      );
+    },
+  );
+};
+
 let toggles = {
   open QCheck.Gen;
   let* (head, open_) =
@@ -725,6 +772,7 @@ let tests = (
     run("paste starts in the unfinished comment", paste),
     run("Cmd+/ respects a preceding unfinished comment", toggle),
     run("wrap a selection ending in an unfinished comment", wrap),
+    run("wrap just the selected part of an open comment", inside),
     run("a joined row retains its indent when split", indent),
     run("typing a comment keeps later probes and folds", outside),
     run("comment work in 100 lines", () => cost(100)),
@@ -762,6 +810,10 @@ let tests = (
   @ law("Loading and paste continue an open comment", pastes)
   @ law("Cmd+/ chooses only these rows and reverses itself", toggles)
   @ law("Brackets keep the spelling across an unfinished comment", wraps)
+  @ law(
+      "Brackets wrap just the selected characters of an open comment",
+      inside_open,
+    )
   @ law(
       "Probes, folds and ids survive a neighbouring cut and its inverse",
       neighbours,
