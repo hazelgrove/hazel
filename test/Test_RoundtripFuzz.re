@@ -886,6 +886,7 @@ let drawer_programs =
             | 3 => "let n = " ++ calls ++ " in\n[n, n + 1]"
             | 4 => "let n = " ++ calls ++ " in\nn < 2"
             | 5 => "let n = " ++ calls ++ " in\nif n < 2 then \"a\" else \"b\""
+            | 6 => "let n = " ++ calls ++ " in\ntheorem a =\n n == n in n"
             | _ => calls
             };
           switch (prefix) {

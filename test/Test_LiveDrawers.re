@@ -213,7 +213,7 @@ module Drawn = {
         H.select(wrapper, ~selector=".value")
         |> List.map(~f=v =>
              (
-               List.nth_exn(numbers, row),
+               row + 1,
                tokens(
                  String.chop_suffix_if_exists(
                    H.inner_text(v),
@@ -226,10 +226,23 @@ module Drawn = {
     let last = 1 + String.count(src, ~f=Char.equal('\n'));
     Alcotest.(
       check(int, "one program drawer", 1, List.length(drawn));
+      /* A proof can occupy the gap after the final source line.
+         The program value must follow that gap too. */
       check(
-        list(pair(option(int), list(string))),
-        "value and last line",
-        [(Some(last), tokens(QCheck_Util.show_core_exp(expected)))],
+        list(int),
+        "all lines of the source",
+        List.init(last, ~f=i => i + 1),
+        List.filter_map(numbers, ~f=Fn.id),
+      );
+      check(
+        list(pair(int, list(string))),
+        "value at the bottom of the last line and its drawers",
+        [
+          (
+            last + List.count(numbers, ~f=Option.is_none),
+            tokens(QCheck_Util.show_core_exp(expected)),
+          ),
+        ],
         values,
       );
     );
@@ -558,27 +571,58 @@ module Drawn = {
     inspect(~proof=8, late);
   };
 
-  let columns = () => {
-    let z =
-      Test_TailProbe.zipper(
-        "let a = 2 + 3 in theorem two = 1 + 1 == 2 in\na",
-      );
+  /* Count source lines up to the end of each construct, independently
+     of the editor's choice of anchor or the height of preceding drawers. */
+  let under_line = (ce: C.Model.t, selector, line) => {
+    let numbers = Measured.line_numbers(ce.editor.editor.syntax.measured);
+    let rows =
+      mounted(view(ce), ".below-wrapper")
+      |> List.filter_map(~f=((row, wrapper)) =>
+           H.select_first(wrapper, ~selector)
+           |> Option.map(~f=_ => List.nth_exn(numbers, row))
+         );
+    Alcotest.(check(list(option(int)), selector, [Some(line)], rows));
+  };
+
+  /* Break the expression and theorem across lines independently. */
+  let columns = ((sum, between, goal)) => {
+    let space = n => n == 0 ? " " : String.make(n, '\n');
+    let plus = "2 +" ++ space(sum) ++ "3";
+    let src =
+      "let a = "
+      ++ plus
+      ++ " in"
+      ++ space(between)
+      ++ "theorem two ="
+      ++ space(goal)
+      ++ "1 + 1 == 2 in\na";
+    let z = Test_TailProbe.zipper(src);
     let syntax = CachedSyntax.init(z);
     let id =
       List.find_exn(Fuzz.drawer_sites(z), ~f=id =>
-        String.equal(Test_TailProbe.text(syntax, id), "2 + 3")
+        String.equal(Test_TailProbe.text(syntax, id), plus)
       );
     let ce = start(Fuzz.probes(z, [id]));
     let span = Option.value_exn(sample(ce, id));
     let open_ = show(span, ce);
-    let columns = ce =>
-      H.select(view(ce), ~selector=".below-wrapper.shared-line")
-      |> List.length;
-    Alcotest.(check(int, "steps and proof side by side", 2, columns(open_)));
+    let columns =
+      H.select(view(open_), ~selector=".below-wrapper.shared-line");
+    under_line(open_, ".steps-drawer", 1 + sum);
+    under_line(open_, ".proof-drawer", 1 + sum + between + goal);
+    Alcotest.(
+      check(
+        int,
+        "columns exactly on a shared line",
+        between + goal == 0 ? 2 : 0,
+        List.length(columns),
+      )
+    );
     inspect(open_);
     let closed = act(Probe(HideSteps), open_);
     inspect(update(report(open_, 12), closed));
+    true;
   };
+
   let moving = n => {
     let z =
       Test_TailProbe.zipper(
@@ -969,6 +1013,13 @@ let drawn =
   )
   @ QuickAndSlow.law(
       ~quick=1,
+      ~count=15,
+      "steps and proofs sit under the line that ends each one",
+      QCheck.(triple(int_bound(3), int_bound(3), int_bound(3))),
+      Drawn.columns,
+    )
+  @ QuickAndSlow.law(
+      ~quick=1,
       ~count=8,
       "steps and proofs sharing a term or end tile",
       QCheck.(pair(int_bound(9), int_bound(99))),
@@ -1173,7 +1224,17 @@ let tests = (
       `Quick,
       delete_operand,
     ),
-    Alcotest.test_case("steps and proof on one line", `Quick, Drawn.columns),
+    Alcotest.test_case("steps and proof on one line", `Quick, () =>
+      ignore(Drawn.columns((0, 0, 0)))
+    ),
+    Alcotest.test_case(
+      "steps and proof under the last piece of each", `Quick, () =>
+      ignore(Drawn.columns((1, 1, 1)))
+    ),
+    Alcotest.test_case(
+      "the last value follows a proof on its line", `Quick, () =>
+      ignore(Drawn.displayed_value("theorem a = true in 1"))
+    ),
     Alcotest.test_case(
       "a late height after editing with steps and a proof",
       `Quick,
