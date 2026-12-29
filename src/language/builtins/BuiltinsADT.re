@@ -259,8 +259,11 @@ module HTML = {
   let params = [var_tpat("m")];
   let msg = () => var_typ("m");
   let items = name => list(TypParamAp(var_typ(name), msg()) |> Typ.fresh);
-  let attrs_only = () => items("Attr");
-  let elem_body = () => prod([attrs_only(), items("Html")]);
+  /* The many occurrences in the sum share one type, so that expanding
+     Html in an elaborated term only visits the payload once. */
+  let attrs_only = items("Attr");
+  let children = items("Html");
+  let elem_body = prod([attrs_only, children]);
 
   /* One table for the type and the renderer. Most elements only differ
      in their tag. A select and its options share the selected value. */
@@ -308,11 +311,11 @@ module HTML = {
           | Text => Some(string())
           | Break => None
           | Parent(_)
-          | Select => Some(elem_body())
-          | Leaf(_) => Some(attrs_only())
+          | Select => Some(elem_body)
+          | Leaf(_) => Some(attrs_only)
           | TextArea
-          | Option => Some(prod([attrs_only(), string()]))
-          | Custom => Some(prod([string(), attrs_only(), items("Html")]))
+          | Option => Some(prod([attrs_only, string()]))
+          | Custom => Some(prod([string(), attrs_only, children]))
           },
         )
       ),
