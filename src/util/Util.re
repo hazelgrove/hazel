@@ -7,11 +7,9 @@ module IntUtil = IntUtil;
 module FloatUtil = FloatUtil;
 module ListUtil = ListUtil;
 module MapUtil = MapUtil;
-module Monads = Monads;
 module OptUtil = OptUtil;
 module CsvUtil = CsvUtil;
 module Result = Result;
-module StateMonad = StateMonad;
 module StringUtil = StringUtil;
 module AgentPulse = AgentPulse;
 module Tree = Tree;
@@ -24,6 +22,7 @@ module SampleAnchor = SampleAnchor;
 module Menu = Menu;
 module OpenMenu = OpenMenu;
 module PhysMemo = PhysMemo;
+module BoundedMemo = BoundedMemo;
 module MenuListener = MenuListener;
 module ContextMenuListener = ContextMenuListener;
 module ColumnMenuListener = ColumnMenuListener;
@@ -42,7 +41,6 @@ module VarMap = VarMap;
 module ProjectorShape = ProjectorShape;
 module API = API;
 module OpenRouter = OpenRouter;
-module SafeTriangle = SafeTriangle;
 module SvgUtil = SvgUtil;
 
 // Used by [@deriving yojson]

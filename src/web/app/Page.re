@@ -834,7 +834,7 @@ module View = {
         Bool.equal(model.globals.live.meta_down, meta_down)
           ? [] : [inject(Globals(SetMetaDown(meta_down)))];
       /* Page-level keys only. Editor-specific keys are handled by
-       * each editor's own Key.handler and won't bubble here
+       * each editor's own Key.listener and won't bubble here
        * (they call Stop_propagation). */
       let page_action =
         switch (key) {
@@ -1183,6 +1183,7 @@ module View = {
         ~inject: Update.t => Ui_effect.t(unit),
         model: Model.t,
       ) => {
+    ProjectorView.ViewCache.new_frame();
     /* projector views can only dispatch external_actions, so toggles that
      * update global Settings call out through these refs */
     Haz3lcore.ProbeProj.Settings.on_sticky_toggle :=

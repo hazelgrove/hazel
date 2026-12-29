@@ -377,14 +377,24 @@ let box_size = () => {
   );
 };
 
-/* A client size is a layout read just like the rectangle. Route it
-   through the same counter, even when the caller ignores the size. */
+/* Reading a size, offset or scroll position can force layout just
+   like a rectangle. Count the same getters as layout_browser.js. */
 let counted: Js.Unsafe.any =
   Js.Unsafe.eval_string(
-    {|el => Object.defineProperties(el, {
-      clientWidth: {get() {return this.getBoundingClientRect().width ?? 0}},
-      clientHeight: {get() {return this.getBoundingClientRect().height ?? 0}}
-    })|},
+    {|el => {
+      for (const key of ["clientHeight", "clientWidth", "clientLeft", "clientTop",
+        "scrollHeight", "scrollWidth", "scrollLeft", "scrollTop",
+        "offsetHeight", "offsetWidth", "offsetLeft", "offsetTop", "offsetParent"]) {
+        Object.defineProperty(el, key, {get() {
+          const rect = this.getBoundingClientRect();
+          if (key === "offsetParent") return null;
+          if (key.endsWith("Width")) return rect.width ?? 0;
+          if (key.endsWith("Height")) return rect.height ?? 0;
+          return 0;
+        }});
+      }
+      return el;
+    }|},
   );
 
 let make_container: Js.Unsafe.any =

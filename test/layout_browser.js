@@ -77,13 +77,17 @@ function audit() {
     read(this, "bounds");
     return bounds.call(this);
   };
-  for (const key of ["clientHeight", "clientWidth"]) {
-    const d = Object.getOwnPropertyDescriptor(Element.prototype, key);
+  // Keep the measured properties in sync with Test_AfterLayout.counted.
+  for (const key of ["clientHeight", "clientWidth", "clientLeft", "clientTop",
+    "scrollHeight", "scrollWidth", "scrollLeft", "scrollTop",
+    "offsetHeight", "offsetWidth", "offsetLeft", "offsetTop", "offsetParent"]) {
+    const proto = key.startsWith("offset") ? HTMLElement.prototype : Element.prototype;
+    const d = Object.getOwnPropertyDescriptor(proto, key);
     function size() {
       read(this, key, size);
       return d.get.call(this);
     }
-    Object.defineProperty(Element.prototype, key, {...d, get: size});
+    Object.defineProperty(proto, key, {...d, get: size});
   }
 }
 
@@ -252,7 +256,7 @@ async function firstFit({page, scrolls}, numbered = false) {
     await gear.dispatchEvent("mousedown", {button: 0});
     await page.locator(".settings-filter").fill("Line numbers");
     await page.getByText("Line numbers", {exact: true}).first().evaluate(e => e.click());
-    await page.locator(".code-editor.has-line-numbers").first().waitFor();
+    await page.locator(".code-editor:not(.with-gutter) > .line-numbers").first().waitFor();
     await gear.dispatchEvent("mousedown", {button: 0});
     await settle(page);
   }
@@ -280,7 +284,7 @@ async function firstFit({page, scrolls}, numbered = false) {
   const edges = await page.evaluate(() => drawerEdges());
   assert(edges.length, "editor resized on opening the drawer");
   for (const edge of edges) near(edge, 0, "drawer fits from its first layout");
-  if (numbered) assert(await page.locator(".code-editor.selected.has-line-numbers").count());
+  if (numbered) assert(await page.locator(".code-editor.selected:not(.with-gutter) > .line-numbers").count());
   scrolls[numbered ? "numbered" : "firstFit"] = edges;
 }
 

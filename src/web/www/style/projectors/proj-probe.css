@@ -751,7 +751,7 @@ body.sample-resizing * {
   background-color: var(--live-env-bkg);
 }
 
-/* below-line drawer stripe; negative margin + padding align it flush to the cell edges */
+/* below-line drawer stripe */
 .below-wrapper {
   pointer-events: auto;
   background-color: var(--surface-raised);
@@ -759,8 +759,9 @@ body.sample-resizing * {
    * so min-width is the outer width (padding included) */
   min-width: var(--code-box-stripe-width, 100%);
   width: max-content;
-  margin-left: calc(-1 * var(--code-left-padding, 1em));
-  padding-left: var(--code-left-padding, 1em);
+  /* Extend the stripe across the editor's gutter without moving its contents. */
+  margin-left: calc(-1 * var(--editor-gutter, 0px));
+  padding-left: var(--editor-gutter, 0px);
   padding-right: 1em;
   /* The probed term's hooked underline dips about a pixel below its line, so
    * the stripe starts one pixel lower: a transparent top border keeps the
