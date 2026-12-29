@@ -2371,7 +2371,7 @@ and tpat_term: unsorted => TPat.term = {
     | ([(_id, tile)], []) =>
       ret(
         switch (tile) {
-        | (F(Tok(t)), []) when Token.is_typ_var(t) =>
+        | (F(Tok(t)), []) when Token.is_tpat_var(t) =>
           Var(TyVar.of_written(t))
         | (F(Tok(t)), []) when is_hole_label(t) =>
           set_lexeme(t);

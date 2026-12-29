@@ -677,10 +677,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
   | EmptyModule => (Token.is_empty_module, [op(Exp), op(Typ)])
   | Deferral => (Token.is_wild, [op(Exp)])
   | TyVar => (Token.is_typ_var, [op(Typ)])
-  | TyVarP => (
-      (t => Token.is_typ_var(t) && !Token.is_keyword_for_sort(TPat, t)),
-      [op(TPat)],
-    )
+  | TyVarP => (Token.is_tpat_var, [op(TPat)])
   | Ctr => (Token.is_ctr, [op(Exp), op(Pat)])
   | MPatName => ((t => Token.is_var(t) || Token.is_ctr(t)), [op(MPat)])
   | LabelName => (Token.is_label_name, [op(Label)])

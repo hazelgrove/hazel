@@ -2087,8 +2087,11 @@ let clippable_guard_tests = {
            value-level `typfun` (Exp) from the type-level `abs` (now Typ),
            and gave tpats comma and application molds (`T(a, b)`).
            89 -> 90 labels, one more at each sort but Rul: a signature's
-           `module M`, whose bare `module` is an identifier's token too. */
-        "Exp 68/90 | Pat 10/90 | Typ 17/90 | TPat 6/90 | Rul 1/90",
+           `module M`, whose bare `module` is an identifier's token too.
+           90 -> 91: nonrec is a TPat prefix and still an identifier
+           in Exp, Pat and Typ. At 7/91 TPat remains selective, and
+           the same frontiers still warrant clipping. */
+        "Exp 69/91 | Pat 11/91 | Typ 18/91 | TPat 7/91 | Rul 1/91",
         table,
       )
     ),
