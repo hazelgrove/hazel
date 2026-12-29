@@ -145,6 +145,8 @@ let rec one_more_part = (shown: Exp.t, whole: Exp.t): list(Exp.t) => {
    number is written (`1.2…e19`), which the number tests of Test_Abbreviate
    have. The number's digits do count. */
 let comparable = (text: string): string => {
+  let is_spelled_out = token =>
+    String.is_prefix(token, ~prefix="\"") || Token.is_var(token);
   let replace = (pattern, by) =>
     Str.global_replace(Str.regexp(pattern), by);
   /* Before removing spaces, so the dot in `1 .x` cannot become a
@@ -154,11 +156,21 @@ let comparable = (text: string): string => {
        Token.is_float(token)
          ? String.filter(token, ~f=c => !Char.equal(c, '.')) : token
      )
+  /* A string or a name can have the text of a size in it: `"1e3"`. */
+  |> List.group(~break=(a, b) => is_spelled_out(a) || is_spelled_out(b))
+  |> List.map(~f=tokens => {
+       let text = String.concat(tokens);
+       switch (tokens) {
+       | [token] when is_spelled_out(token) => text
+       | _ =>
+         text
+         |> replace({|\([0-9]+\)\(…\)?e-[0-9]+|}, "…\\1…")
+         |> replace({|\([0-9]\)\(…\)?e[0-9]+|}, "\\1…")
+       };
+     })
   |> String.concat
   |> String.filter(~f=c => !String.mem(" `", c))
-  |> replace({|\(^\|[(,=>:;{[]\)\+…|}, "\\1…")
-  |> replace({|\([0-9]+\)\(…\)?e-[0-9]+|}, "…\\1…")
-  |> replace({|\([0-9]\)\(…\)?e[0-9]+|}, "\\1…");
+  |> replace({|\(^\|[(,=>:;{[]\)\+…|}, "\\1…");
 };
 
 /* The first [n] characters, and the mark. Whole if they are all of them. */
@@ -938,7 +950,8 @@ let room_test =
   );
 
 let projection_test =
-  Alcotest.test_case("a cut needs a mark to lose a projection dot", `Quick, () =>
+  Alcotest.test_case(
+    "a cut needs a mark to lose a dot, or another character", `Quick, () =>
     List.iter(
       [
         ("tabc", "t.abc"),
@@ -948,6 +961,8 @@ let projection_test =
         ("1.23abc", "1.23.abc"),
         ("a + b", "a +. b"),
         ({|"123"|}, {|"1.23"|}),
+        ({|"1e4"|}, {|"1e3"|}),
+        ("x1e4", "x1e3"),
       ],
       ~f=((shown, whole)) =>
       Alcotest.check(Alcotest.bool, whole, false, is_a_cut_of(~shown, whole))
