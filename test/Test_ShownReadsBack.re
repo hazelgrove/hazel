@@ -516,18 +516,17 @@ let examples = [
     `Quick,
     () => {
       let display = shown_with(~casts=true, ());
-      let program = result_of("{ ? }");
-      check(string, "a single item", "{?}", shown_text(display, program));
-      ignore(reads_back(~well_typed=false, display, program));
-      /* A hole for a type name must still read back as a type item. */
-      let unnamed = result_of("{ type ? = (Float) }");
-      check(
-        string,
-        "a type item",
+      let shown = (what, source, expected) => {
+        let program = result_of(source);
+        check(string, what, expected, shown_text(display, program));
+        ignore(reads_back(~well_typed=false, display, program));
+      };
+      shown("a single item", "{ ? }", "{?}");
+      shown(
+        "a type item with a missing name",
+        "{ type ? = (Float) }",
         "{type ? = Float}",
-        shown_text(display, unnamed),
       );
-      ignore(reads_back(~well_typed=false, display, unnamed));
       ignore(
         reads_back(~well_typed=false, display, result_of("[] @ (x <=. q)")),
       );
@@ -575,6 +574,37 @@ let examples = [
         result_of("let $a = of_alfa_exp 6 + 4 end in of_alfa_exp $a * 2 end"),
       ),
     )
+  ),
+  test_case(
+    "Only its grouping is excused in a quotation, not what a `!` takes",
+    `Quick,
+    () => {
+      let is_excused = (shown, read) =>
+        Printed.equal.exp(
+          ReadBack.quotations_as_text(shown),
+          ReadBack.quotations_as_text(AtOnce.exp(read)),
+        );
+      check(
+        bool,
+        "another grouping",
+        true,
+        is_excused(
+          result_of(
+            "let $a = of_alfa_exp 6 + 4 end in of_alfa_exp $a * 2 end",
+          ),
+          "of_alfa_exp 6 + 4 * 2 end",
+        ),
+      );
+      check(
+        bool,
+        "a `!` that takes less",
+        false,
+        is_excused(
+          AtOnce.exp("of_prop A /\\ B ==> Falsity end"),
+          "of_prop !A /\\ B end",
+        ),
+      );
+    },
   ),
   /* TODO: after `^^fold(` the `()` is taken for an empty argument list, and is
      no term when the last `)` comes (Triggers.expand_projector). A text that

@@ -723,6 +723,40 @@ let has_hole_item =
     }
   );
 
+/* Two occurrences of one signature hole have the same possible
+   fillings. Two separately written holes can be filled independently.
+   Only casts need to distinguish the sites. Their memoized comparisons
+   must make the same distinction, even inside another type. */
+let item_holes = items => List.filter(items, ~f=Sig.is_hole);
+
+let hole_site = item =>
+  Option.value(IdTagged.place(item), ~default=Sig.rep_id(item));
+
+let hash_for_cast = {
+  let table = ObjectTable.create();
+  let rec go = (ty: t) =>
+    !has_hole_item(ty)
+      ? TypHash.hash(ty)
+      : ObjectTable.find_or_add(
+          table,
+          ty,
+          () => {
+            let* h = TypHash.hash(ty);
+            let sites =
+              switch (ty.term) {
+              | Sig(s) =>
+                List.map(item_holes(Sig.items(s)), ~f=item =>
+                  TypHash.of_string(Id.to_string(hole_site(item)))
+                )
+              | _ => []
+              };
+            let+ parts = Option.all(List.map(TypWalk.parts(ty), ~f=go));
+            TypHash.combine(38, [h, ...sites @ parts]);
+          },
+        );
+  go;
+};
+
 let hole_signatures_to_unknown = (ty: t): t => {
   let visits = TypWalk.visits();
   let rec go = ty =>
@@ -6544,15 +6578,30 @@ let head_type = (ctx: Ctx.t, ty: t): t =>
 /* Resolve and display paths with the same test for a possible root.
    An open signature may not be reduced until its items are closed. */
 let root_head_with = (~close, ctx, ty) => {
-  /* A written signature can contain a value of a type such as X.A
-     with X declared on an earlier line. At a choice of roots, read
-     any such signature before taking an entry from it. */
-  let open_values =
-    List.filter_map(free_vars(ty), ~f=name =>
-      Option.filter(Ctx.lookup_var_named(ctx, name), ~f=entry =>
-        has_open_sig(entry.typ)
-      )
-    );
+  /* The root can itself depend on earlier values whose signatures
+     are still open. In Q.T with T = P.A, close P before reading Q.
+     Follow binding sites, once each, in dependency order. */
+  let open_values = {
+    let seen = ref(Ctx.TyVarMap.empty);
+    let rec dependencies = (values, ty) =>
+      List.fold(free_vars(ty), ~init=values, ~f=(values, name) =>
+        if (Ctx.TyVarMap.mem(seen^, name)) {
+          values;
+        } else {
+          seen := Ctx.TyVarMap.set(seen^, ~key=name, ~data=());
+          switch (Ctx.newest_tvar_or_var(ctx, name)) {
+          | Some(`Var(entry)) =>
+            let values = dependencies(values, entry.typ);
+            has_open_sig(entry.typ) ? [entry, ...values] : values;
+          | Some(`TVar({ kind: Singleton(def), _ })) =>
+            dependencies(values, def)
+          | Some(`TVar(_))
+          | None => values
+          };
+        }
+      );
+    List.rev(dependencies([], ty));
+  };
   switch (close) {
   | _ when List.is_empty(open_values) && !has_open_sig(ty) =>
     head_type(ctx, ty)
@@ -7962,9 +8011,9 @@ and meet_terms =
     None;
   };
   /* The answer to a question, if it was not settled before, and settled now. */
+  let hash = known.labels_known ? hash_for_cast : TypHash.hash;
   let settle = (question, (ty1, ty2), answer) => {
-    let hashed =
-      !long ? None : Option.both(TypHash.hash(ty1), TypHash.hash(ty2));
+    let hashed = !long ? None : Option.both(hash(ty1), hash(ty2));
     switch (hashed) {
     | None => answer()
     | Some(hashes) =>
@@ -8045,7 +8094,7 @@ and meet_terms =
       /* A parameter idle in one entry can still matter to a sibling. */
       (used, List.is_empty(path) ? without_idle_calls(used, fn) : fn);
     };
-    switch (TypHash.hash(fn)) {
+    switch (hash(fn)) {
     | Some(hash) =>
       let key = (
         hash,
@@ -8739,24 +8788,49 @@ and meet_terms =
   let of_signatures = (xs, ys): option(met) => {
     let items1 = ClosedSig.items(xs);
     let holes1 = Sig.holes(items1);
-    let holes2 = Sig.holes(ClosedSig.items(ys));
+    let items2 = ClosedSig.items(ys);
+    let holes2 = Sig.holes(items2);
     let read1 = resolved_items(Closed(xs));
     let members1 = Sig.members(read1);
-    let members2 = sig_members(Closed(ys));
+    let read2 = resolved_items(Closed(ys));
+    let members2 = Sig.members(read2);
     let lacks = members =>
       List.filter(~f=m => !List.exists(members, ~f=Sig.same_kind(m)));
     let only1 = lacks(members2, members1);
     let only2 = lacks(members1, members2);
     if (!List.for_all(only1, ~f=Sig.covers_member(holes2))
         || !List.for_all(only2, ~f=Sig.covers_member(holes1))
-        /* A hole can be filled by a member that the other lacks. */
         || known.labels_known
-        && (
-          !Sig.equal_holes(holes1, Sig.no_holes)
-          || !Sig.equal_holes(holes2, Sig.no_holes)
-        )) {
+        && (!List.is_empty(only1) || !List.is_empty(only2))) {
       None;
     } else {
+      /* A cast can rely on one shared hole. Even then, the declaration
+         with a missing name can say different things at two arguments
+         of a type, as in S(a) = { let ?:a }. */
+      let shared = (a, b) =>
+        if (!Id.equal(hole_site(a), hole_site(b))) {
+          None;
+        } else {
+          switch (Sig.typ_of_item(a), Sig.typ_of_item(b)) {
+          | (Some(t), Some(u)) =>
+            let+ ty = part(t, u);
+            Sig.map_typ(_ => ty, a);
+          | (None, None) => Some(a)
+          | (None, Some(_))
+          | (Some(_), None) => None
+          };
+        };
+      let* hole =
+        if (!known.labels_known) {
+          Some(Sig.common_holes(holes1, holes2));
+        } else {
+          switch (
+            List.map2(item_holes(read1), item_holes(read2), ~f=shared)
+          ) {
+          | Ok(items) => Option.all(items)
+          | Unequal_lengths => None
+          };
+        };
       /* Each item of the first as written, read on its own, and its type's
          meet, if it declares a member. */
       let compare_item = (written, item) => {
@@ -8806,7 +8880,6 @@ and meet_terms =
           },
         );
       let items = List.filter_opt(items);
-      let hole = Sig.common_holes(holes1, holes2);
       whole(
         Sig(
           Closed(
@@ -8831,7 +8904,8 @@ and meet_terms =
         when
           long
             ? same(ty1, ty2) && !has_unknown(ty1)
-            : Equality.syntactic.typ(ty1, ty2) => first
+            : Equality.syntactic.typ(ty1, ty2)
+              && !(known.labels_known && has_hole_item(ty1)) => first
     | (Unknown(p1), Unknown(p2)) =>
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
       left := equal(ty, ty1);

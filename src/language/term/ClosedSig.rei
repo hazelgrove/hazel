@@ -20,6 +20,7 @@ let filter: ('item => bool, t('item)) => t('item);
 
 /* A cast may have checked the module but still protect it against
    uses that depend on an unfinished item. Such a cast carries the
-   checked signature unchanged and must not check its operand again. */
-let sealed: t('a) => t('a);
-let is_sealed: t('a) => bool;
+   checked signature unchanged and must not check its operand again.
+   It remembers which type members a hole supplied incompletely. */
+let sealed: (~assumed: list(string), t('a)) => t('a);
+let guard: t('a) => option(list(string));

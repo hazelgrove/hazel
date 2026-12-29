@@ -2781,11 +2781,9 @@ and parenthesize_entry
   };
 
 /* Whether two tokens side by side would read as one operator and what is left
-   (`1 !: -2`, `1: -2`). `…` is no token of a program: Abbreviate writes it. */
+   (`1 !: -2`, `1: -2`) */
 let run_together = (s1, s2) =>
-  Token.is_potential_operator(s1)
-  && Token.begins_with_potential_operator(s2)
-  && !String.is_prefix(s2, ~prefix="…");
+  Token.is_potential_operator(s1) && Token.begins_with_potential_operator(s2);
 
 /* [left_sort] is the sort of the form that [s1] opens. */
 let should_add_space = (~left_sort: Sort.t=Sort.Exp, s1, s2) =>
@@ -2818,9 +2816,6 @@ let should_add_space = (~left_sort: Sort.t=Sort.Exp, s1, s2) =>
         Token.is_potential_operand(s1)
         && !Token.is_keyword_for_sort(left_sort, s1)
         && String.is_prefix(s2, ~prefix="(") =>
-    false
-  | _ when String.is_suffix(s1, ~suffix="…") =>
-    /* Hack case for probe projector abbreviations */
     false
   | _
       when
@@ -3199,9 +3194,17 @@ let rec drv_exp_to_pretty =
       let+ l = go(l, ~sort=Prop)
       and+ r = go(r, ~sort=Prop);
       l @ [mk_form(LogicalOrLegacy, id, [])] @ r;
-    | Impl(l, { term: Falsity, _ }) =>
-      let+ l = go(l, ~sort=Prop);
-      [mk_form(Not, id, [])] @ l;
+    | Impl(l, { term: Falsity, _ } as falsity) =>
+      let+ l = go(l, ~sort=Prop)
+      and+ falsity = go(falsity, ~sort=Prop);
+      /* `!l` is another way to write it, where the `!` takes all of `l`. */
+      let negated = [mk_form(Not, id, [])] @ l;
+      switch (Segment.skel(negated)) {
+      | Pre(_) => negated
+      | Op(_)
+      | Post(_)
+      | Bin(_) => l @ [mk_form(Impl, id, [])] @ falsity
+      };
     | Impl(l, r) =>
       let+ l = go(l, ~sort=Prop)
       and+ r = go(r, ~sort=Prop);
@@ -6029,7 +6032,8 @@ let rec strip_synthesized_shards =
           is_added(t)
           && List.exists(child, ~f=(p: Piece.t) =>
                switch (p) {
-               | Tile(t) => Tile.is_comma(t)
+               | Tile(t) =>
+                 Tile.is_comma(t) || Tile.has_label_of(t, TupleLabeled)
                | Grout({ shape: Concave, _ }) => true
                | Grout({ shape: Convex, _ })
                | Secondary(_)

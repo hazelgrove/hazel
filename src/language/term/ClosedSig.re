@@ -3,19 +3,19 @@ open Util;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t('a) = {
   items: list('a),
-  sealed: bool,
+  guard: option(list(string)),
 };
 
 let of_items = items => {
   items,
-  sealed: false,
+  guard: None,
 };
 let items = s => s.items;
-let sealed = s => {
+let sealed = (~assumed, s) => {
   ...s,
-  sealed: true,
+  guard: Some(assumed),
 };
-let is_sealed = s => s.sealed;
+let guard = s => s.guard;
 
 let map = (f, s) => {
   ...s,
