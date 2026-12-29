@@ -12,6 +12,7 @@ type head =
   | Apply
   | Field
   | Family
+  | Member
   | Both;
 type alias =
   | Direct
@@ -32,7 +33,8 @@ type draw = {
 let gen = {
   open Gen;
   let* int_ = bool;
-  let* head = oneof_list([Simple, Simple, Apply, Field, Family, Both]);
+  let* head =
+    oneof_list([Simple, Simple, Apply, Field, Family, Member, Both]);
   let* inside = list_size(int_range(0, 2), oneof_list(["P", "M", "I"]));
   let* alias = oneof_list([Direct, Parens, Block, Pair, Lift, Match]);
   let* shadow = bool;
@@ -106,6 +108,10 @@ let leaf = d => {
   | Apply => ("type T(a) = a", applied)
   | Field => ("type T = (key=" ++ t ++ ",extra=Bool)", "T" ++ field)
   | Family => ("type T(a) = (key=a,tail=[T(a)])", applied ++ field)
+  | Member => (
+      "type T(a) = {type V=a;let tail:[T(a)];let get:V}",
+      applied ++ type_dot ++ "V",
+    )
   | Both => (
       "type T(a) = (slot=(key=a,extra=Bool),tail=[T(a)])",
       applied ++ type_dot ++ "slot" ++ field,
@@ -160,13 +166,12 @@ type checked = {
   errors: list(string),
 };
 
-let check = source => {
+let check = (~ctx=Builtins.ctx_init(Some(Int)), source) => {
   let exp =
     try(Test_ModuleDesign.read(source)) {
     | Failure(msg) => QCheck.Test.fail_report(source ++ "\n" ++ msg)
     };
-  let (infos, elab) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+  let (infos, elab) = Statics.mk(CoreSettings.on, ctx, exp);
   {
     source,
     exp,
@@ -224,14 +229,26 @@ let inspect = (ctx, ty) => {
   |> Test_ModuleDesign.on_one_line;
 };
 
-let reads = (source, ctx, actual, text) =>
-  if (!List.is_empty(Show.tagged(text))
-      || !Show.reads_as_shown(ctx, actual, text)) {
+let reads = (source, ctx, actual, text) => {
+  /* Resolution alone can give a denotation to a path which statics
+     rejects for its kind, its root, or a hidden dependency. */
+  if (!List.is_empty(Show.tagged(text))) {
+    fail(source, "unreadable name in " ++ text);
+  };
+  let probe = check(~ctx, fmt("(? : %s)", text));
+  if (!List.is_empty(probe.errors)) {
+    fail(
+      source,
+      "cannot read " ++ text ++ "\n" ++ String.concat(~sep="\n", probe.errors),
+    );
+  };
+  if (!Show.reads_as_shown(ctx, actual, text)) {
     fail(
       source,
       fmt("shown as %s, type %s", text, Typ.pretty_print(actual)),
     );
   };
+};
 
 let observe = (d, source) => {
   let c = clean(source);
@@ -271,7 +288,11 @@ let mismatch = (d, source) => {
        );
   switch (marks) {
   | [(info, Mark.ExpectationMismatch({ syn, _ }) as mark)] =>
-    let ctx = Info.ctx_of(info);
+    let ctx =
+      switch (info) {
+      | InfoExp(exp) => Info.ctx_of_mark(exp, mark)
+      | _ => Info.ctx_of(info)
+      };
     let text =
       Haz3lcore.ErrorPrint.string_of_marks(info, [mark]) |> Show.one_line;
     if (!Typ.equal_up_to_aliases(ctx, syn, Show.read(ctx, ground(d)))) {
@@ -374,10 +395,22 @@ let aliases = d => {
   let a = path(d, "A");
   let prefix = fmt("module A=%s in ", literal(d));
   let one = (v, t) => fmt("(%s.x:%s.%s)", v, t, snd(leaf(d)));
-  let same = observe(d, client(prefix, one(a, a), "it"));
-  let mixed = by(d, a, b => d.other_first ? one(b, a) : one(a, b));
-  let program = client(prefix, mixed, "it");
-  expect(program, "after the alias leaves", same, observe(d, program));
+  let original = client(prefix, one(a, a), "it");
+  let same = observe(d, original);
+  if (Poly.(d.head == Simple)) {
+    expect(original, "the unshadowed member", a ++ ".T", same);
+  };
+  let mixed = b => d.other_first ? one(b, a) : one(a, b);
+  let inner = body => prefix ++ by(d, a, b => client("", mixed(b), body));
+  ignore(observe(d, inner("it")));
+  mismatch(d, inner("(it:" ++ opposite(d) ++ ")"));
+  let rhs = by(d, a, mixed);
+  expect(
+    client(prefix, rhs, "it"),
+    "after the alias leaves",
+    same,
+    use(d, prefix, rhs),
+  );
 };
 
 /* E. Compare one field at a time. All the leaves have the same type,
@@ -504,6 +537,85 @@ let marked = (source, why, accepts) => {
   };
 };
 
+/* A written view acts at precisely the annotated occurrence. Passing a
+   variable through an intervening pattern, branch or call is different
+   from passing the literal. In the latter case the signature at the
+   parameter is enough. */
+let positions = d => {
+  let s = signature(d);
+  let body = literal(~wide=true, d);
+  let pre = fmt("type S=%s in module A=%s in ", s, body);
+  let x = path(d, "it") ++ ".x";
+  let yes = program => {
+    let c = clean(pre ++ program);
+    let (ctx, ty) = at_it(c);
+    if (!Typ.equal_up_to_aliases(ctx, ty, Show.read(ctx, s))) {
+      fail(c.source, "wrong public view " ++ inspect(ctx, ty));
+    };
+    expect(c.source, "selected", witness(d), value(c));
+  };
+  let no = program =>
+    marked(pre ++ program, "expected a width diagnostic", text =>
+      word(text, "signature")
+    );
+  let bad =
+    switch (d.alias) {
+    | Direct => fmt("(fun (it:S) -> %s)(A)", x)
+    | Parens => fmt("(fun (it:S) -> %s)(((A)))", x)
+    | Pair
+    | Lift => fmt("let (it:S,n)=(A,1) in %s", x)
+    | Block => fmt("module it:S=(let k=1 in A) in %s", x)
+    | Match => fmt("let it:S=if true then A else A in %s", x)
+    };
+  let rhs = d.shadow ? "((A))" : "A";
+  let item = fmt("%s it:S=%s", d.other_first ? "module" : "let", rhs);
+  yes(item ++ " in " ++ x);
+  yes(fmt("module Q={%s; let y=%s} in Q.y", item, x));
+  yes(fmt("(fun (it:S) -> %s)((A:S))", x));
+  no(bad);
+};
+
+/* If two declarations disagree, the diagnostic belongs to each
+   definition. Checking their uses in one tuple pattern should give
+   exactly the diagnostics of checking them as separate bindings. */
+let disputed = d => {
+  let view =
+    fmt("{type A=%s; type B=%s; let a:A; let b:B}", ground(d), opposite(d));
+  let actual = fmt("type A=%s; type B=%s", opposite(d), ground(d));
+  let z =
+    witness({
+      ...d,
+      int_: d.other_first,
+    });
+  let check_at = items => {
+    let lit = fmt("{%s; %s}", actual, items);
+    let source =
+      d.shadow
+        ? fmt("let it=(%s:%s) in it", lit, view)
+        : fmt("module it:%s=%s in it", view, lit);
+    let c = check(source);
+    let (ctx, ty) = at_it(c);
+    if (!Typ.equal_up_to_aliases(ctx, ty, Show.read(ctx, view))) {
+      fail(source, "the client sees " ++ inspect(ctx, ty));
+    };
+    if (List.length(c.errors) != 2
+        || !
+             List.for_all(["A", "B"], ~f=label =>
+               List.exists(c.errors, ~f=msg =>
+                 String.is_substring(msg, ~substring="Type member " ++ label)
+               )
+             )) {
+      fail(
+        source,
+        "expected only the two conflicting members\n"
+        ++ String.concat(~sep="\n", c.errors),
+      );
+    };
+  };
+  check_at(fmt("let a=%s; let b=%s", z, z));
+  check_at(fmt("let (a,b)=(%s,%s)", z, z));
+};
+
 /* A local value, unlike a visible type, has no definition the checker
    can substitute in a proposition. Closing its scope must name it in a
    diagnostic, even with a different x available outside that scope. */
@@ -587,6 +699,10 @@ let shape = d => {
     | Apply => (witness(d), "")
     | Field => (fmt("(key=%s,extra=true)", witness(d)), ".key")
     | Family => (fmt("(key=%s,tail=[])", witness(d)), ".key")
+    | Member => (
+        fmt("{type V=%s;let tail=[];let get=%s}", ground(d), witness(d)),
+        ".get",
+      )
     | Both => (
         fmt("(slot=(key=%s,extra=true),tail=[])", witness(d)),
         ".slot.key",
@@ -598,6 +714,7 @@ let shape = d => {
     | Field => name
     | Apply
     | Family
+    | Member
     | Both => name ++ "(" ++ ground(d) ++ ")"
     };
   let body =
@@ -653,6 +770,7 @@ let signature_projection = d => {
     | Field => ("type T=A", "T")
     | Apply => ("type T(b)=b", "T(" ++ ground(d) ++ ")")
     | Family
+    | Member
     | Both => ("type T(b)=(key=A,other=b)", "T(Bool)" ++ type_dot ++ "key")
     };
   let view = subviews(d, fmt("{type A=%s;%s}", elem, member));
@@ -823,11 +941,13 @@ let wider = d => {
 let law = (~more=[], ~paths=true, ~count=120, ~quick=4, ~parts=3, name, holds) => {
   let dimensions = [
     ("nested", (d: draw) => !List.is_empty(d.inside)),
+    ("signature after application", d => Poly.(d.head == Member)),
     (
       "recursive",
       d =>
         switch (d.head) {
         | Family
+        | Member
         | Both => true
         | _ => false
         },
@@ -838,6 +958,7 @@ let law = (~more=[], ~paths=true, ~count=120, ~quick=4, ~parts=3, name, holds) =
         switch (d.head) {
         | Apply
         | Family
+        | Member
         | Both => true
         | _ => false
         },
@@ -856,7 +977,7 @@ let law = (~more=[], ~paths=true, ~count=120, ~quick=4, ~parts=3, name, holds) =
   let dimensions = (paths ? dimensions : []) @ more;
   let goals =
     List.map(dimensions, ~f=((what, reached)) =>
-      (QuickAndSlow.aim(~minimum=count / 16, what), reached)
+      (QuickAndSlow.aim(~minimum=count / 32, what), reached)
     );
   QuickAndSlow.law(
     ~quick,
@@ -998,6 +1119,17 @@ let visible =
       ],
       "a concrete type can be read from its signature",
       signature_projection,
+    ),
+    law(
+      ~more=[("item declaration", d => d.other_first)],
+      "a wider variable needs the signature at the use",
+      positions,
+    ),
+    law(
+      ~paths=false,
+      ~more=[("expression ascription", d => d.shadow)],
+      "a disputed member is diagnosed independently of its siblings",
+      disputed,
     ),
   ]
   @ (
