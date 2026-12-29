@@ -5027,10 +5027,13 @@ let rec weak_head_normalize =
           | None => unknown()
           | Some(definition) =>
             let head = go(definition);
-            switch (term_of(head), name_of(ty)) {
-            | (Rec(_), Some(name))
-                when List.is_empty(IdTagged.called(head)) =>
-              also_called(called_by(ctx, name), head)
+            /* Only an unnamed recursive head keeps this path. Avoid
+               rebuilding every name on a chain of transparent members. */
+            switch (term_of(head)) {
+            | Rec(_) when List.is_empty(IdTagged.called(head)) =>
+              Option.value_map(name_of(ty), ~default=head, ~f=name =>
+                also_called(called_by(ctx, name), head)
+              )
             | _ => head
             };
           };
