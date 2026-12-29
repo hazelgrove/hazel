@@ -102,24 +102,16 @@ let rec piece_width = (p: Piece.t): int =>
        For complete tiles this is the full label; for single-shard
        pieces from decomposition it's just the shard's token. */
     let label_w =
-      List.fold_left(
-        ~f=(acc, s) => acc + Token.length(s),
-        ~init=0,
-        Tile.effective_label(t),
-      );
+      List.sum((module Int), Tile.effective_label(t), ~f=Token.length);
     let children_w =
-      List.fold_left(
-        ~f=(acc, child) => acc + segment_flat_width(child),
-        ~init=0,
-        t.children,
-      );
+      List.sum((module Int), t.children, ~f=segment_flat_width);
     label_w + children_w;
   | Grout(_) => 1
   | Secondary(s) => Secondary.length(s)
   | Projector(_) => 10
   }
 and segment_flat_width = (seg: Segment.t): int =>
-  List.fold_left(~f=(acc, p) => acc + piece_width(p), ~init=0, seg);
+  List.sum((module Int), seg, ~f=piece_width);
 
 /* === Greedy layout algorithm (Lindig-style for strict evaluation) === */
 
@@ -208,18 +200,37 @@ let layout =
   go([], col, cmds);
 };
 
-/* Convert layout output to segment (rev_map/rev to stay stack-safe) */
-let output_to_segment = (outputs: list(output)): Segment.t =>
-  List.rev(
-    List.rev_map(
-      ~f=
-        fun
-        | OPiece(p) => p
-        | OSpace => Piece.secondary(Secondary.mk_space(Id.mk()))
-        | ONewline => Piece.secondary(Secondary.mk_newline(Id.mk())),
-      outputs,
-    ),
-  );
+/* Layout may bring two tokens together even across a hole with no
+   text. Keep a space where typing would make them one token, as
+   in a call with a missing argument or a number before a dot.
+   Only keep a space that was there. A displayed hole in `Some(?)`
+   has no text of its own, but the brackets were never spaced apart. */
+let output_to_segment = (~was_apart, outputs: list(output)): Segment.t => {
+  let rec go = (prev, acc, outputs) =>
+    switch (outputs) {
+    | [] => List.rev(acc)
+    | [OSpace, ...rest] => go(None, [SpaceNormalize.space(), ...acc], rest)
+    | [ONewline, ...rest] =>
+      go(
+        None,
+        [Piece.secondary(Secondary.mk_newline(Id.mk())), ...acc],
+        rest,
+      )
+    | [OPiece(p), ...rest] when Piece.is_gap(p) =>
+      go(prev, [p, ...acc], rest)
+    | [OPiece(p), ...rest] =>
+      let acc =
+        switch (prev, SpaceNormalize.first_token(p)) {
+        | (Some(a), Some(b)) =>
+          SpaceNormalize.joins(a, b) && was_apart(p)
+            ? [SpaceNormalize.space(), ...acc] : acc
+        | (None, _)
+        | (Some(_), None) => acc
+        };
+      go(SpaceNormalize.last_token(p), [p, ...acc], rest);
+    };
+  go(None, [], outputs);
+};
 
 /* === Segment analysis helpers === */
 
@@ -237,6 +248,49 @@ let is_linebreak = (p: Piece.t): bool =>
 
 let strip_whitespace = (seg: Segment.t): list(Piece.t) =>
   List.filter(~f=p => !is_whitespace(p), seg);
+
+let shard_index = (p: Piece.t) =>
+  switch (p) {
+  | Tile(t) => Tile.l_shard(t)
+  | Secondary(_)
+  | Grout(_)
+  | Projector(_) => 0
+  };
+
+/* The shards with whitespace between them and the token before, also across a
+   hole with no text */
+let shards_apart = (seg: Segment.t): Id.Map.t(list(int)) => {
+  let rec go = (apart, seg: Segment.t) =>
+    List.fold(seg, ~init=(apart, false), ~f=((apart, is_apart), p) =>
+      if (Piece.is_whitespace(p)) {
+        (apart, true);
+      } else if (Piece.is_gap(p)) {
+        (apart, is_apart);
+      } else {
+        let add = (apart, is_apart, shard) =>
+          is_apart
+            ? Id.Map.add_multi(apart, ~key=Piece.id(p), ~data=shard) : apart;
+        let apart = add(apart, is_apart, shard_index(p));
+        let apart =
+          switch (p) {
+          | Tile(t) =>
+            List.foldi(
+              t.children,
+              ~init=apart,
+              ~f=(i, apart, child) => {
+                let (apart, is_apart) = go(apart, child);
+                add(apart, is_apart, List.nth_exn(t.shards, i + 1));
+              },
+            )
+          | Secondary(_)
+          | Grout(_)
+          | Projector(_) => apart
+          };
+        (apart, false);
+      }
+    );
+  fst(go(Id.Map.empty, seg));
+};
 
 /* Detect blank lines in original segment.
    Returns a set of piece IDs that had a blank line (2+ newlines) before them.
@@ -384,17 +438,8 @@ let piece_precedence = (p: Piece.t): option(int) =>
 
 /* Find the loosest (highest int) precedence among operators in pieces */
 let find_loosest_prec = (pieces: list(Piece.t)): option(int) =>
-  List.fold_left(
-    ~f=
-      (best, p) =>
-        switch (piece_precedence(p), best) {
-        | (Some(prec), None) => Some(prec)
-        | (Some(prec), Some(best_prec)) when prec > best_prec => Some(prec)
-        | _ => best
-        },
-    ~init=None,
-    pieces,
-  );
+  List.filter_map(pieces, ~f=piece_precedence)
+  |> List.max_elt(~compare=Int.compare);
 
 /* Split pieces into operands at operators matching the given precedence.
    Returns (operands, operators) where len(operands) == len(operators) + 1. */
@@ -449,7 +494,7 @@ let is_compound_prefix = (p: Piece.t): bool =>
    a HardBreak before it so it lands on its own line. */
 let is_trailing_hole = (p: Piece.t): bool =>
   switch (p) {
-  | Grout({shape: Convex, _}) => true
+  | Grout({ shape: Convex, _ }) => true
   | Tile(t) when Tile.is_explicit_hole(t) => true
   | _ => false
   };
@@ -497,13 +542,6 @@ let is_paren_or_bracket = (p: Piece.t): bool =>
   | _ => false
   };
 
-/* Does the segment start with a prefix-arrow form (fun/typfun/...)? */
-let starts_with_arrow_prefix = (seg: list(Piece.t)): bool =>
-  switch (seg) {
-  | [Tile(t), ..._] => Tile.is_prefix_arrow_form(t)
-  | _ => false
-  };
-
 let is_right_convex = (p: Piece.t): bool =>
   switch (p) {
   | Tile(t) =>
@@ -511,7 +549,7 @@ let is_right_convex = (p: Piece.t): bool =>
     | (_, Convex) => true
     | _ => false
     }
-  | Grout({shape: Convex, _}) => true
+  | Grout({ shape: Convex, _ }) => true
   | Projector(_) => true
   | _ => false
   };
@@ -636,7 +674,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
     switch (content) {
     | [
         Tile(
-          {form: Form.Compound(Parens | Ap | ListLit | ModBody), _} as dt,
+          { form: Form.Compound(Parens | Ap | ListLit | ModBody), _ } as dt,
         ),
       ]
         when s.hanging_delimiters && !List.is_empty(dt.children) =>
@@ -645,7 +683,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
       switch (Tile.contained_children(dt)) {
       | [(_, inner_child, _)] =>
         /* Group so the hanging content goes flat when it fits */
-        let {edge, soft_semis} = delimited_breaks(dt, inner_child);
+        let { edge, soft_semis } = delimited_breaks(dt, inner_child);
         let inner =
           child_doc(
             {
@@ -859,7 +897,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
   | Form.Compound(Parens | Ap | ListLit | ModBody) =>
     switch (triples) {
     | [(_, content_child, _)] =>
-      let {edge, soft_semis} = delimited_breaks(t, content_child);
+      let { edge, soft_semis } = delimited_breaks(t, content_child);
       let inner =
         child_doc(
           {
@@ -1320,16 +1358,10 @@ and build_infix_chain_doc =
       );
     let is_comma_chain = List.exists(~f=no_fill, operators);
     let chain_w =
-      List.fold_left(
-        ~f=(acc, seg) => acc + segment_flat_width(seg) + 1,
-        ~init=
-          List.fold_left(
-            ~f=(acc, op) => acc + piece_width(op) + 1,
-            ~init=0,
-            operators,
-          ),
-        operands,
-      );
+      List.sum((module Int), operators, ~f=op => piece_width(op) + 1)
+      + List.sum((module Int), operands, ~f=seg =>
+          segment_flat_width(seg) + 1
+        );
     let budget = s.width - 8;
     if (!is_comma_chain && chain_w > budget) {
       let steps = List.zip_exn(operators, rest_operands);
@@ -1376,7 +1408,7 @@ and build_infix_chain_doc =
              `... == {` ... `} end`) */
           let hangable =
             switch (actual_operand) {
-            | [Tile({form: Form.Compound(ModBody), children, _})]
+            | [Tile({ form: Form.Compound(ModBody), children, _ })]
                 when !List.is_empty(children) =>
               true
             | _ => false
@@ -1464,7 +1496,14 @@ let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
     /* Step 4: Post-process (tight application) */
     let outputs = tighten_applications(outputs);
     /* Step 5: Convert to segment */
-    let seg = output_to_segment(outputs);
+    let apart = lazy(shards_apart(seg));
+    let was_apart = p =>
+      List.mem(
+        Id.Map.find_multi(Lazy.force(apart), Piece.id(p)),
+        shard_index(p),
+        ~equal=Int.equal,
+      );
+    let seg = output_to_segment(~was_apart, outputs);
     /* Step 6: Re-insert blank lines from original */
     let seg = reinsert_blank_lines(blank_lines, seg);
     /* Step 7: Reassemble tiles from single-shard pieces */
@@ -1492,7 +1531,8 @@ let prettify =
      editor's single indentation authority, so pretty output is a
      fixpoint of Format (Indentation.level_map) for every caller */
   let indent_map = Indentation.level_map(out);
-  Indentation.fix_indentation_in_segment(indent_map, out);
+  Indentation.fix_indentation_in_segment(indent_map, out)
+  |> Indentation.follow_comments(~before=Indentation.comment_columns(seg));
 };
 
 /* === Legacy API (used by ExpToSegment.re) === */

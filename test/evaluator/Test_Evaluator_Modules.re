@@ -128,6 +128,47 @@ let test_module_keyword_sig_annotated =
     )
   });
 
+let test_module_in_sig =
+  test_case("Module in a signature", `Quick, () => {
+    parse_and_evaluate_test(
+      "42",
+      {|module M : { module N : { let x : Int } } = { module N = { let x = 42 } } in M.N.x|},
+    )
+  });
+
+/* Its one value is `x`, not a tuple to be labeled `x`. */
+let test_module_of_one_value =
+  test_case(
+    "Module of one value, bound with its signature",
+    `Quick,
+    () => {
+      parse_and_evaluate_test(
+        "42",
+        {|let m : { let x : Int } = { let x = 42 } in m.x|},
+      );
+      parse_and_evaluate_test(
+        "42",
+        {|let m : { let n : { let x : Int }; let y : Int } = { let n = { let x = 42 }; let y = 1 } in m.n.x|},
+      );
+      parse_and_evaluate_test(
+        "42",
+        {|let m = { let x = 42 } in let n : { let x : Int } = m in n.x|},
+      );
+      parse_and_evaluate_test(
+        "42",
+        {|let n : { let x : Int } = if true then { let x = 42 } else { let x = 0 } in n.x|},
+      );
+      parse_and_evaluate_test(
+        "1",
+        {|let x : (a=(y=Int)) = (a={ let y = 1 }) in x.a.y|},
+      );
+      parse_and_evaluate_test(
+        "1",
+        {|let x : (a=(y=Int), b=Int) = ({ let y = 1 }, 2) in x.a.y|},
+      );
+    },
+  );
+
 let tests = (
   "Evaluator.Modules",
   [
@@ -141,6 +182,23 @@ let tests = (
     test_module_with_function,
     test_sequential_bindings,
     test_type_alias,
+    /* Elaborated at the later `B`'s type, the value would be cast to it. */
+    test_case(
+      "Constructors of a sum named again after they are reused", `Quick, () =>
+      parse_and_evaluate_test(
+        "3",
+        {|module M = { type T = + A + B(Int) } in type V = + B(Bool) in type U = M.T in case B(3) | A => 0 | B(n) => n end|},
+      )
+    ),
+    test_case(
+      "The definition of an item keeps the casts of its annotations",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "(true : Int)",
+        {|module M = { let y = let x : Int = (true : ?) in x } in M.y|},
+      )
+    ),
     test_case("Nested modules", `Quick, () => {
       parse_and_evaluate_test("(m=(y=1))", {|{ let m = { let y = 1 } }|})
     }),
@@ -151,5 +209,7 @@ let tests = (
     test_nested_module_keyword,
     test_module_keyword_annotated,
     test_module_keyword_sig_annotated,
+    test_module_in_sig,
+    test_module_of_one_value,
   ],
 );

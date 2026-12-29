@@ -1,0 +1,37 @@
+; The scaling check (docs/performance.md, "Scaling benchmarks"). Its own
+; process rather than a case in haz3ltest: counting has to start before the
+; bundle loads, and other tests would fill the memo tables that the counts
+; depend on.
+;
+; In its own directory, not bench/, because the performance report copies
+; bench/dune between checkouts along with a fixed list of files, and dune
+; rejects a stanza whose modules are missing.
+
+; As in bench/dune: do not link the bundle on a plain `dune build`.
+
+(rule
+ (alias default)
+ (action (progn)))
+
+(executable
+ (name scaling)
+ (libraries editorWork haz3lcore js_of_ocaml)
+ (modes js)
+ ; The source map is half the bundle, and every family's process reads it.
+ (js_of_ocaml
+  (link_flags
+   (:standard --no-source-map))))
+
+(rule
+ (alias scaling)
+ (deps
+  count_work.js
+  (env_var NODE_OPTIONS)
+  (env_var HAZEL_TEST_RERUN))
+ (action
+  (run node %{dep:run.js} %{dep:scaling.bc.js})))
+
+(alias
+ (name test-perf)
+ (deps
+  (alias scaling)))

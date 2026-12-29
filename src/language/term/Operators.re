@@ -1,7 +1,7 @@
 open Util;
 open Poly;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type mode =
   | Nat
   | Int
@@ -12,20 +12,20 @@ let default_mode = Int;
 
 /* ========== DEFINITIONS ========== */
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_un_bool =
   | Not;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_un_num =
   | Minus;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_bool =
   | And
   | Or;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_num =
   | Plus
   | Minus
@@ -42,7 +42,7 @@ type op_bin_num =
    (e.g. NaN != NaN) and we want the type checker/evaluator to distinguish
    it from polymorphic equality. Int/Nat/SInt equality goes through
    op_bin_poly below. */
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_float =
   | Plus
   | Minus
@@ -68,16 +68,16 @@ let op_bin_float_of_num: op_bin_num => op_bin_float =
   | GreaterThan => GreaterThan
   | GreaterThanOrEqual => GreaterThanOrEqual;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_string =
   | Concat;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin_poly =
   | Equals
   | NotEquals;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_un =
   | Int(op_un_num)
   | Nat(op_un_num)
@@ -85,7 +85,7 @@ type op_un =
   | Float(op_un_num)
   | Bool(op_un_bool);
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type op_bin =
   | Int(op_bin_num)
   | SInt(op_bin_num)
@@ -107,7 +107,7 @@ let numeric_bin_op = (cls: Atom.cls, op: op_bin_num): option(op_bin) =>
   | String => None
   };
 
-[@deriving (show({with_path: false}), sexp, yojson, eq, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type ap_direction =
   | Forward
   | Reverse;
@@ -121,7 +121,8 @@ let replace_literal =
     (lit: Atom.t, ana: option(Atom.cls), use_mode: option(mode))
     : result(Atom.t, bad_literal) => {
   switch (lit, ana, use_mode) {
-  | (_, None, None) => Ok(lit)
+  /* Already elaborated: its kind was decided when the program was written. */
+  | (_, _, None) => Ok(lit)
   | (Int(n), Some(Int), _) => Ok(Int(n))
   | (Int(n), Some(Nat), _) => Ok(Nat(n))
   | (Int(n), Some(Float), _) => Ok(Float(Bigint.to_float(n)))
@@ -138,7 +139,6 @@ let replace_literal =
     | Some(i) => Ok(SInt(i))
     | None => Error(BadInt(Bigint.to_string(n)))
     }
-  | (Int(n), Some(Bool | String), None) => Ok(Int(n))
   | (SInt(n), _, _) => Ok(SInt(n))
   | (Float(n), _, _) => Ok(Float(n))
   | (Bool(b), _, _) => Ok(Bool(b))

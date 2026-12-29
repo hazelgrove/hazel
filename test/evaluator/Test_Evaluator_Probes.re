@@ -43,6 +43,7 @@ let format_sample_value = (value: Exp.t): string => {
         show_unknown_as_hole: false,
         use_literal_lexemes: true,
         hole_tiles: false,
+        show_implicit_quantifiers: true,
       },
       value |> DHExp.strip_ascriptions,
     );
@@ -58,7 +59,7 @@ let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
   switch (Parser.to_zipper(~root=Exp, code)) {
   | None => IntMap.empty
   | Some(z) =>
-    let MakeTerm.{term, term_data, _} =
+    let MakeTerm.{ term, term_data, _ } =
       MakeTerm.from_zip_for_sem(z, ~root=Exp);
     let (info_map, elaborated) =
       Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
@@ -737,6 +738,18 @@ f(5)|},
 
 let ascription_tests = [
   /* Basic ascriptions with unknown type (?) */
+  /* The tuple a value is lifted into has the value's id: there is one sample,
+     also when the value does not have the entry's type. */
+  probe_line_test(
+    "Probe on a value lifted into a labeled tuple",
+    "let y = 1 in let r : (a=Int) = ^^probe(y + 1) in r",
+    [(0, ["(a=2)"])],
+  ),
+  probe_line_test(
+    "Probe on a value of the wrong type lifted into a labeled tuple",
+    "let y = 1 in let r : (a=String) = ^^probe(y + 1) in r",
+    [(0, ["(a=2)"])],
+  ),
   probe_line_test(
     "Probe with unknown type ascription",
     {|^^probe(1 + 2) : ?|},
@@ -1330,6 +1343,44 @@ in f((a=5, b=6))|},
   ),
 ];
 
+let polymorphic_constructor_tests = [
+  probe_line_test(
+    "Probe on polymorphic nullary constructor (None)",
+    {|let x : Option(Int) = ^^probe(None) in x|},
+    [(0, ["None"])],
+  ),
+  probe_line_test(
+    "Probe on polymorphic payload constructor (Some)",
+    {|let x : Option(Int) = ^^probe(Some)(1) in x|},
+    [(0, ["Some"])],
+  ),
+  probe_line_test(
+    "Probe on polymorphic constructor application (Some(1))",
+    {|let x : Option(Int) = ^^probe(Some(1)) in x|},
+    [(0, ["Some(1)"])],
+  ),
+  probe_line_test(
+    "Probe on multi-parameter polymorphic constructor (L)",
+    {|let x : Either(Int, Bool) = ^^probe(L)(1) in x|},
+    [(0, ["L"])],
+  ),
+  probe_line_test(
+    "Probe on synthetic polymorphic constructor (None)",
+    {|let x = ^^probe(None) in x|},
+    [(0, ["None"])],
+  ),
+  probe_line_test(
+    "Probe on explicit type application of constructor (None@<Int>)",
+    {|let x : Option(Int) = ^^probe(None@<Int>) in x|},
+    [(0, ["None"])],
+  ),
+  probe_line_test(
+    "Probe on constructor before explicit type application (Some@<Int>)",
+    {|let x : Option(Int) = ^^probe(Some)@<Int>(1) in x|},
+    [(0, ["Some"])],
+  ),
+];
+
 let tests = [
   ("Evaluator.Probes.Basic", basic_tests),
   ("Evaluator.Probes.Operators", operator_tests),
@@ -1342,4 +1393,5 @@ let tests = [
   ("Evaluator.Probes.Modules", module_tests),
   ("Evaluator.Probes.Spread", spread_tests),
   ("Evaluator.Probes.CustomStaticsTupleOps", custom_statics_tuple_op_tests),
+  ("Evaluator.Probes.PolymorphicConstructors", polymorphic_constructor_tests),
 ];

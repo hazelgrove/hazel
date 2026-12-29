@@ -50,35 +50,7 @@ let corpus_roots = [
   "../../hazel-programs",
 ];
 
-let rec find_hz = (dir: string): list(string) =>
-  switch (Stdlib.Sys.readdir(dir)) {
-  | entries =>
-    entries
-    |> Array.to_list
-    |> List.concat_map(~f=entry => {
-         let path = Filename.concat(dir, entry);
-         switch (Stdlib.Sys.is_directory(path)) {
-         | true => find_hz(path)
-         | false => Filename.check_suffix(entry, ".hz") ? [path] : []
-         | exception _ => []
-         };
-       })
-  | exception _ => []
-  };
-
-let read_file = (path: string): string => {
-  let ic = Stdlib.open_in_bin(path);
-  let n = Stdlib.in_channel_length(ic);
-  let s = Stdlib.really_input_string(ic, n);
-  Stdlib.close_in(ic);
-  s;
-};
-
-/* Strict on parens: the two parsers agree on Parens placement (verified
-   corpus-wide — every previous loose-mode reliance was actually the
-   Projector-unwrap half of the old bundled flag). ignore_projectors
-   because the menhir grammar erases ^^triggers, so its terms never carry
-   the Projector wrappers MakeTerm produces for them. */
+/* Menhir erases projector wrappers. Keep ordinary parentheses significant. */
 let equal_terms =
   Equality.(
     equality({
@@ -92,12 +64,7 @@ let check_file = (path: string): unit => {
   /* Normalize as the load path does, rather than String.trim: that is the
      form the editor ever sees, and it lets ParsedCorpus share the parse with
      DocSlides.ReparseBackuptext, which checks the same programs. */
-  let txt = read_file(path) |> ParsedCorpus.normalize;
-  let mk =
-    switch (ParsedCorpus.to_segment(~root=Exp, txt)) {
-    | Some(seg) => Some(MakeTerm.go(seg).term)
-    | None => None
-    };
+  let txt = In_channel.read_all(path) |> ParsedCorpus.normalize;
   let mh =
     switch (MenhirParser.Interface.parse_program(txt)) {
     | ast =>
@@ -111,13 +78,33 @@ let check_file = (path: string): unit => {
     };
   let gap =
     List.Assoc.find(known_gaps, path |> Filename.basename, ~equal=Poly.equal);
-  switch (mk, mh, gap) {
-  | (_, _, Some(_reason)) => () /* known gap: tolerated, tracked above */
-  | (Some(mk), Ok(mh), None) =>
-    check(bool, "menhir == maketerm: " ++ path, true, equal_terms(mk, mh))
-  | (Some(_), Error(err), None) =>
-    fail("menhir rejects " ++ path ++ ": " ++ err)
-  | (None, _, None) => () /* editor parser rejects it too; out of scope */
+  let typed = () => ParsedCorpus.to_segment(~root=Exp, txt);
+  switch (mh, gap) {
+  | (_, Some(_reason)) => ()
+  | (Ok(mh), None) =>
+    let loaded =
+      PersistentZipper.parse_text(~source=path, ~root=Exp, txt)
+      |> Option.value_exn;
+    check(
+      bool,
+      "menhir == loaded: " ++ path,
+      true,
+      equal_terms(MakeTerm.from_zip_for_sem(loaded, ~root=Exp).term, mh),
+    );
+    switch (typed()) {
+    | None => fail("typing rejects " ++ path)
+    | Some(seg) =>
+      check(
+        bool,
+        "menhir == maketerm: " ++ path,
+        true,
+        equal_terms(MakeTerm.go(seg).term, mh),
+      )
+    };
+  | (Error(err), None) =>
+    if (Option.is_some(typed())) {
+      fail("menhir rejects " ++ path ++ ": " ++ err);
+    }
   };
 };
 
@@ -126,11 +113,13 @@ let tests = (
   {
     let files =
       corpus_roots
-      |> List.concat_map(~f=find_hz)
+      |> List.concat_map(~f=ParsedCorpus.find_hz)
       |> List.dedup_and_sort(~compare=Poly.compare);
     switch (files) {
     | [] => [
-        test_case("corpus unavailable (sandboxed run)", `Quick, () => ()),
+        test_case("corpus unavailable", `Quick, () =>
+          fail("no .hz file under hazel-programs")
+        ),
       ]
     | files =>
       List.map(

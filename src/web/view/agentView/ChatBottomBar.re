@@ -1,3 +1,6 @@
+/* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
+[@alert "-deprecated"];
+
 open Virtual_dom.Vdom;
 open Node;
 open Util.WebUtil;
@@ -251,11 +254,7 @@ let view =
       };
     };
     let formatted_text =
-      List.fold_left(
-        ~f=(acc, msg) => acc ++ format_message(msg),
-        ~init="",
-        user_facing_messages,
-      );
+      String.concat(List.map(user_facing_messages, ~f=format_message));
     JsUtil.copy_text(formatted_text);
     JsUtil.show_copy_toast();
     Effect.Stop_propagation;
@@ -309,7 +308,7 @@ let view =
     switch (last_prompt_tokens_opt, context_limit_opt) {
     | (Some(n), Some(m)) when m > 0 =>
       let frac = float_of_int(n) /. float_of_int(m);
-      let bar_pct = min(100, int_of_float(Stdlib.ceil(frac *. 100.0)));
+      let bar_pct = min(100, int_of_float(Float.round_up(frac *. 100.0)));
       let pct_line = "(" ++ sprintf("%.1f%%", frac *. 100.0) ++ ")";
       (
         base_label,
@@ -331,12 +330,9 @@ let view =
            },
       ],
       [
-        div(
-          ~attrs=[clss(["token-context-meter-label"])],
-          [text(meter_base_label)],
-        ),
-        div(
-          ~attrs=[clss(["context-meter-track"])],
+        div_c("token-context-meter-label", [text(meter_base_label)]),
+        div_c(
+          "context-meter-track",
           [
             div(
               ~attrs=[
@@ -362,8 +358,7 @@ let view =
           ],
         ),
         switch (meter_pct_line_opt) {
-        | Some(line) =>
-          div(~attrs=[clss(["token-context-meter-pct"])], [text(line)])
+        | Some(line) => div_c("token-context-meter-pct", [text(line)])
         | None => div(~attrs=[], [])
         },
       ],
@@ -404,7 +399,7 @@ let view =
     div(
       ~attrs=[
         clss(["change-model-button"]),
-        Attr.on_click(switch_to_main_menu),
+        Attr.on_click_js_of_ocaml(switch_to_main_menu),
         Attr.title("Choose a different model"),
       ],
       [text("change model")],
@@ -412,16 +407,9 @@ let view =
 
   let model_name_label: option(Node.t) = {
     let agent_globals = globals.settings.agent_globals;
-    switch (agent_globals.active_llm) {
-    | None => None
-    | Some(llm) =>
-      Some(
-        div(
-          ~attrs=[clss(["change-model-current-name"])],
-          [text(pretty_model_name(llm.id))],
-        ),
-      )
-    };
+    Option.map(agent_globals.active_llm, ~f=llm =>
+      div_c("change-model-current-name", [text(pretty_model_name(llm.id))])
+    );
   };
 
   /* Cache indicator: lit when the most recent assistant turn reported
@@ -439,14 +427,14 @@ let view =
             | Agent(Some(u)) => Some(u)
             | _ => acc
             },
-        ~init=Stdlib.Option.none,
+        ~init=None: option(_),
         Chat.Utils.get(current_chat),
       );
     let (lit, tooltip) =
       switch (last_usage, active_id) {
       | (
           Some(
-            {cache_read_input_tokens: Some(n), model_id: Some(mid), _}: OpenRouter.Reply.Model.usage,
+            { cache_read_input_tokens: Some(n), model_id: Some(mid), _ }: OpenRouter.Reply.Model.usage,
           ),
           Some(aid),
         )
@@ -508,7 +496,7 @@ let view =
         div(
           ~attrs=[
             clss(["reasoning-effort-menu-item"] @ selected),
-            Attr.on_mousedown(set_effort(e)),
+            Attr.on_mousedown_js_of_ocaml(set_effort(e)),
           ],
           [text(label)],
         );
@@ -528,8 +516,8 @@ let view =
             ],
             [text("\xE2\x8C\x83 " ++ current_label)],
           ),
-          div(
-            ~attrs=[clss(["reasoning-effort-menu"])],
+          div_c(
+            "reasoning-effort-menu",
             [
               menu_item("Off", None),
               menu_item("Low", Some(Low)),
@@ -558,7 +546,7 @@ let view =
     div(
       ~attrs=[
         clss(["top-bar-collapse-toggle"]),
-        Attr.on_click(toggle_top_bar),
+        Attr.on_click_js_of_ocaml(toggle_top_bar),
         Attr.title(
           top_bar_collapsed
             ? "Show context meter and chat tools"
@@ -569,25 +557,25 @@ let view =
     );
 
   // Input area at bottom with buttons above
-  div(
-    ~attrs=[clss(["chat-input-container"])],
+  div_c(
+    "chat-input-container",
     [
       // Action buttons row - above input, left side buttons and right side export
       top_bar_collapsed
         ? Node.none
-        : div(
-            ~attrs=[clss(["chat-action-buttons-row"])],
+        : div_c(
+            "chat-action-buttons-row",
             [
               // Left side buttons
-              div(
-                ~attrs=[clss(["chat-action-buttons-left"])],
+              div_c(
+                "chat-action-buttons-left",
                 [
                   // Prompt button
                   if (!String.equal(chunked_chat.prompt, "")) {
                     div(
                       ~attrs=[
                         clss(["chat-action-button", "icon"]),
-                        Attr.on_click(switch_to_prompt),
+                        Attr.on_click_js_of_ocaml(switch_to_prompt),
                         Attr.title("View System Prompt"),
                       ],
                       [Icons.prompt],
@@ -599,7 +587,7 @@ let view =
                   div(
                     ~attrs=[
                       clss(["chat-action-button", "icon"]),
-                      Attr.on_click(switch_to_tools),
+                      Attr.on_click_js_of_ocaml(switch_to_tools),
                       Attr.title("Configure Agent Tools"),
                     ],
                     [Icons.wrench],
@@ -609,7 +597,7 @@ let view =
                     div(
                       ~attrs=[
                         clss(["chat-action-button", "icon"]),
-                        Attr.on_click(switch_to_context_view),
+                        Attr.on_click_js_of_ocaml(switch_to_context_view),
                         Attr.title("View Agent Context"),
                       ],
                       [Icons.agent_view],
@@ -621,13 +609,13 @@ let view =
               ),
               token_context_meter_node,
               // Right side export and copy buttons
-              div(
-                ~attrs=[clss(["chat-action-buttons-right"])],
+              div_c(
+                "chat-action-buttons-right",
                 [
                   div(
                     ~attrs=[
                       clss(["chat-action-button", "icon"]),
-                      Attr.on_click(export_chat),
+                      Attr.on_click_js_of_ocaml(export_chat),
                       Attr.title("Export Messages (JSON)"),
                     ],
                     [Icons.export],
@@ -635,7 +623,7 @@ let view =
                   div(
                     ~attrs=[
                       clss(["chat-action-button", "icon"]),
-                      Attr.on_click(copy_chat),
+                      Attr.on_click_js_of_ocaml(copy_chat),
                       Attr.title("Copy Chat (Human-readable)"),
                     ],
                     [Icons.copy],
@@ -645,15 +633,12 @@ let view =
             ],
           ),
       if (current_chat.pending_send_queue != []) {
-        div(
-          ~attrs=[clss(["chat-send-queue-panel"])],
+        div_c(
+          "chat-send-queue-panel",
           [
-            div(
-              ~attrs=[clss(["chat-send-queue-header"])],
-              [text("Queue")],
-            ),
-            div(
-              ~attrs=[clss(["chat-send-queue-body"])],
+            div_c("chat-send-queue-header", [text("Queue")]),
+            div_c(
+              "chat-send-queue-body",
               [
                 text(
                   String.concat(~sep="\n\n", current_chat.pending_send_queue),
@@ -689,22 +674,19 @@ let view =
             ),
             Effect.Stop_propagation,
           ]);
-        div(
-          ~attrs=[clss(["chat-input-top-bar"])],
+        div_c(
+          "chat-input-top-bar",
           [
-            div(
-              ~attrs=[clss(["chat-input-top-bar-left"])],
+            div_c(
+              "chat-input-top-bar-left",
               [
                 top_bar_toggle_button,
-                span(
-                  ~attrs=[clss(["session-mode-info"])],
+                span_c(
+                  "session-mode-info",
                   [
-                    span(
-                      ~attrs=[clss(["session-mode-info-icon"])],
-                      [Icons.info],
-                    ),
-                    div(
-                      ~attrs=[clss(["session-mode-info-tooltip"])],
+                    span_c("session-mode-info-icon", [Icons.info]),
+                    div_c(
+                      "session-mode-info-tooltip",
                       [text(mode_explanation)],
                     ),
                   ],
@@ -712,7 +694,7 @@ let view =
                 span(
                   ~attrs=[
                     clss(["session-mode-toggle", mode_class]),
-                    Attr.on_click(cycle),
+                    Attr.on_click_js_of_ocaml(cycle),
                     Attr.title(
                       "Click to cycle session mode (edit → converse → plan)",
                     ),
@@ -721,25 +703,22 @@ let view =
                 ),
               ],
             ),
-            div(
-              ~attrs=[clss(["chat-input-top-bar-right"])],
-              List.filter_map(
-                ~f=x => x,
-                [cache_indicator_label, model_name_label],
-              ),
+            div_c(
+              "chat-input-top-bar-right",
+              List.filter_opt([cache_indicator_label, model_name_label]),
             ),
           ],
         );
       },
-      div(
-        ~attrs=[clss(["chat-message-input-container"])],
+      div_c(
+        "chat-message-input-container",
         [
           switch (slash_menu) {
           | None => div(~attrs=[], [])
           | Some(sm) =>
             let cmds = ChatSlashCommands.filtered(sm.filter);
-            div(
-              ~attrs=[clss(["chat-slash-menu"])],
+            div_c(
+              "chat-slash-menu",
               List.mapi(
                 ~f=
                   (i, (name, desc)) =>
@@ -749,7 +728,7 @@ let view =
                           ["chat-slash-menu-item"]
                           @ (sm.selected_index == i ? ["selected"] : []),
                         ),
-                        Attr.on_mousedown(_ =>
+                        Attr.on_mousedown_js_of_ocaml(_ =>
                           Effect.Many([
                             effect_run_slash_command(name),
                             Effect.Prevent_default,
@@ -757,14 +736,8 @@ let view =
                         ),
                       ],
                       [
-                        span(
-                          ~attrs=[clss(["chat-slash-cmd"])],
-                          [text("/" ++ name)],
-                        ),
-                        span(
-                          ~attrs=[clss(["chat-slash-desc"])],
-                          [text(desc)],
-                        ),
+                        span_c("chat-slash-cmd", [text("/" ++ name)]),
+                        span_c("chat-slash-desc", [text(desc)]),
                       ],
                     ),
                 cmds,
@@ -783,7 +756,7 @@ let view =
                       : "Type your message...",
               ),
               Attr.property("autocomplete", Js.Unsafe.inject("off")),
-              Attr.on_focus(_ => {
+              Attr.on_focus_js_of_ocaml(_ => {
                 Js.Opt.iter(
                   Dom_html.document##getElementById(
                     Js.string("chat-message-input"),
@@ -803,14 +776,14 @@ let view =
                   Effect.Stop_propagation,
                 ]);
               }),
-              Attr.on_blur(_ => {
+              Attr.on_blur_js_of_ocaml(_ => {
                 JsUtil.delay(0.0, () =>
                   autosize_textarea("chat-message-input")
                 );
                 Effect.Stop_propagation;
               }),
-              Attr.on_input(handle_textarea_input),
-              Attr.on_keydown(event => {
+              Attr.on_input_js_of_ocaml(handle_textarea_input),
+              Attr.on_keydown_js_of_ocaml(event => {
                 let key = Js.Optdef.to_option(Js.Unsafe.get(event, "key"));
                 let shift_pressed = Key.shift_held(event);
                 switch (key) {
@@ -916,14 +889,14 @@ let view =
                 | _ => Effect.Stop_propagation
                 };
               }),
-              Attr.on_copy(_ => Effect.Stop_propagation),
-              Attr.on_paste(_ => {
+              Attr.on_copy_js_of_ocaml(_ => Effect.Stop_propagation),
+              Attr.on_paste_js_of_ocaml(_ => {
                 JsUtil.delay(0.0, () =>
                   autosize_textarea("chat-message-input")
                 );
                 Effect.Stop_propagation;
               }),
-              Attr.on_cut(_ => Effect.Stop_propagation),
+              Attr.on_cut_js_of_ocaml(_ => Effect.Stop_propagation),
               Attr.string_property("value", current_text),
             ],
             [text(current_text)],
@@ -939,7 +912,7 @@ let view =
                       "icon",
                       "chat-message-queue-send-button",
                     ]),
-                    Attr.on_click(send_message),
+                    Attr.on_click_js_of_ocaml(send_message),
                     Attr.title("Add to queue (same as Enter)"),
                   ],
                   [Icons.send],
@@ -952,7 +925,7 @@ let view =
                 div(
                   ~attrs=[
                     clss(["send-button", "icon", "chat-message-stop-button"]),
-                    Attr.on_click(stop_agent),
+                    Attr.on_click_js_of_ocaml(stop_agent),
                     Attr.title(
                       "Stop — ignore the in-flight response (click only; no keyboard shortcut)",
                     ),
@@ -963,7 +936,7 @@ let view =
                 div(
                   ~attrs=[
                     clss(["send-button", "icon", "chat-message-send-button"]),
-                    Attr.on_click(send_message),
+                    Attr.on_click_js_of_ocaml(send_message),
                     Attr.title("Send Message"),
                   ],
                   [Icons.send],
@@ -981,15 +954,15 @@ let view =
                   [Icons.send],
                 );
               };
-            div(
-              ~attrs=[clss(["chat-input-bottom-bar"])],
+            div_c(
+              "chat-input-bottom-bar",
               [
-                div(
-                  ~attrs=[clss(["chat-input-bottom-bar-left"])],
+                div_c(
+                  "chat-input-bottom-bar-left",
                   [reasoning_effort_dropup, change_model_button],
                 ),
-                div(
-                  ~attrs=[clss(["chat-input-bottom-bar-right"])],
+                div_c(
+                  "chat-input-bottom-bar-right",
                   [queue_button, primary_button],
                 ),
               ],

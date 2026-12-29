@@ -3,88 +3,201 @@ open Virtual_dom.Vdom;
 open ProjectorBase;
 open Language;
 
-module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
-  type model = unit;
-  [@deriving (show({with_path: false}), sexp, yojson)]
-  type action = unit;
+/* The term-shape helpers are in their own unsealed module so tests can
+   reach them; M below is sealed by the Projector signature. */
+module Shape = {
+  /* The one definition of what a livelit application looks like: its name,
+     its model, and how to rebuild the term around another model.
 
-  let get_model = (info: info) =>
-    switch (info.statics) {
-    | Some(
-        InfoExp({
-          user_term:
-            {term: Ap(_dir, {term: LivelitName(llname), _}, model), _},
-          _,
-        }),
-      ) =>
-      Some((llname, model))
-    | _ => None
-    };
-
-  let init = (any: Language.Any.t) =>
-    switch (any) {
-    | Exp({term: Ap(_dir, {term: LivelitName(_), _}, _), _})
-    | Exp({
-        term: Parens({term: Ap(_dir, {term: LivelitName(_), _}, _), _}),
-        _,
-      }) =>
-      Some()
-    | _ => None
-    };
-
-  let placeholder = (_model, info) => {
-    switch (get_model(info), info.statics) {
-    | (Some((llname, _)), Some(InfoExp(exp))) =>
-      /* Get the livelit size */
-      switch (Ctx.lookup_livelit(exp.ctx, llname)) {
-      | Some(ll) => ll.size
-      | None =>
-        /* Default size */
-        ProjectorCore.Shape.inline(32)
-      }
-    | _ =>
-      /* Default size */
-      ProjectorCore.Shape.inline(32)
+     The statics at the projector's id describe the Projector node itself,
+     and a slide's ^^livelit(...) invoke adds a Parens layer, so look
+     through both (Exp.split_wrappers) and put them back when rebuilding. */
+  let split_livelit_app =
+      (e: Exp.t): option((string, Exp.t, Exp.t => Exp.t)) => {
+    let (core, rewrap) = Exp.split_wrappers(e);
+    switch (core.term) {
+    | Ap(dir, { term: LivelitName(llname), _ } as name, model) =>
+      let with_model = new_model =>
+        rewrap({
+          ...core,
+          term: Ap(dir, name, new_model),
+        });
+      Some((llname, model, with_model));
+    | Ap(_)
+    /* The peel above never leaves a Parens or a Projector on top; they are
+       listed only so the match is exhaustive. */
+    | Parens(_)
+    | Projector(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => None
     };
   };
+
+  let livelit_app = (e: Exp.t): option((string, Exp.t)) =>
+    Option.map(split_livelit_app(e), ~f=((llname, model, _)) =>
+      (llname, model)
+    );
+
+  let replace_in_exp =
+      (updated_model_term: TermBase.Exp.t, exp: TermBase.Exp.t)
+      : option(TermBase.Exp.t) =>
+    Option.map(split_livelit_app(exp), ~f=((_, _, with_model)) =>
+      with_model(updated_model_term)
+    );
 
   let replace_model_term =
       (updated_model_term: TermBase.Exp.t, start_term: TermBase.Any.t)
       : TermBase.Any.t =>
     switch (start_term) {
-    | Exp({term: Ap(Forward, name, _model), _} as rest) =>
-      Exp({
-        ...rest,
-        term: Ap(Forward, name, updated_model_term),
-      })
-    | _ =>
-      print_endline("Warning - LivelitProj.replace_model_term: not an Ap");
+    | Exp(exp) =>
+      switch (replace_in_exp(updated_model_term, exp)) {
+      | Some(exp) => Exp(exp)
+      | None =>
+        print_endline(
+          "Warning - LivelitProj.replace_model_term: not a livelit application",
+        );
+        start_term;
+      }
+    | Pat(_)
+    | Typ(_)
+    | Rul(_)
+    | TPat(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Label(_)
+    | Drv(_)
+    | Any () =>
+      print_endline("Warning - LivelitProj.replace_model_term: not an Exp");
       start_term;
     };
+};
+
+module M: Projector = {
+  open Shape;
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type model = unit;
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type action = unit;
+
+  /* The statics at the projector, if they are an expression's. */
+  let exp_info = (info: info): option(Info.exp) =>
+    switch (info.statics) {
+    | Some(InfoExp(exp)) => Some(exp)
+    | Some(InfoDrv(_))
+    | Some(InfoPat(_))
+    | Some(InfoTyp(_))
+    | Some(InfoTPat(_))
+    | Some(InfoMod(_))
+    | Some(InfoSig(_))
+    | Some(InfoMPat(_))
+    | Some(InfoLabel(_))
+    | Some(Secondary(_))
+    | None => None
+    };
+
+  let get_model = (info: info) =>
+    switch (exp_info(info)) {
+    | Some({ user_term, _ }) => livelit_app(user_term)
+    | None => None
+    };
+
+  let init = (any: Language.Any.t) =>
+    switch (any) {
+    | Exp(e) =>
+      switch (livelit_app(e)) {
+      | Some(_) => Some()
+      | None => None
+      }
+    | Pat(_)
+    | Typ(_)
+    | Rul(_)
+    | TPat(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Label(_)
+    | Drv(_)
+    | Any () => None
+    };
+
+  let placeholder = (_model, info) => {
+    let livelit =
+      switch (exp_info(info)) {
+      | Some({ ctx, user_term, _ }) =>
+        switch (livelit_app(user_term)) {
+        | Some((llname, _)) => Ctx.lookup_livelit(ctx, llname)
+        | None => None
+        }
+      | None => None
+      };
+    switch (livelit) {
+    | Some(ll) => ll.size
+    | None =>
+      /* Default size */
+      ProjectorCore.Shape.inline(32)
+    };
+  };
+
   let update = (_model, _info, action) =>
     switch (action) {
     | _ => print_endline("Warning - LivelitProj.update: No action")
     };
 
-  let focus_pointer = (id: Id.t) => {
-    JsUtil.get_elem_by_id(Id.cls(id))##focus;
-  };
-
   let focusable =
     Focusable.{
-      pointer: Some(focus_pointer),
+      pointer: Some(FocusEffect.schedule),
       keyboard: None,
     };
 
   let elaborate_syntax = false;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({info, parent, _}: View.args(model, action)) => {
+  let view = ({ info, parent, _ }: View.args(model, action)) => {
     let ctx =
-      switch (info.statics) {
-      | Some(InfoExp(exp)) => exp.ctx
-      | _ => Ctx.empty
+      switch (exp_info(info)) {
+      | Some(exp) => exp.ctx
+      | None => Ctx.empty
       };
 
     let node =
@@ -114,7 +227,12 @@ module M: Projector = {
 
           let list_contents = ll.view(model, action_callback);
           Node.div(
-            ~attrs=[Attr.class_(ll_name), Attr.id(Id.cls(info.id))],
+            ~attrs=[
+              Attr.class_(ll_name),
+              Attr.id(Id.cls(info.id)),
+              /* keep keys typed into the livelit's own controls out of the editor */
+              Attr.on_keydown(_ => Effect.Stop_propagation),
+            ],
             [list_contents],
           );
         | None =>

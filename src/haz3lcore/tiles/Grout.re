@@ -1,15 +1,25 @@
 open Util;
 open Poly;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type shape =
   | Convex
   | Concave;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+/* `spaces` are the user's spaces that the hole stands in for: a space typed
+ * where a hole belongs becomes the hole. When the hole goes, because the code
+ * around it no longer needs it or because it is filled, they come back
+ * (`owed_spaces`). When it is deleted, they go with it. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   id: Id.t,
   shape,
+  spaces: int,
+};
+let mk = (~id=?, ~spaces=0, shape: shape): t => {
+  id: Option.value_or_thunk(id, ~default=Id.mk),
+  shape,
+  spaces,
 };
 let equal = (a: t, b: t) => a.shape == b.shape;
 let id = g => g.id;
@@ -20,30 +30,15 @@ let shapes = g =>
   | Concave => Nib.Shape.(Concave(Precedence.min), Concave(Precedence.min))
   };
 
-let grout_cache: ref(option(Id.t)) = ref(None);
-
-let cache_id = (id: option(Id.t)) => {
-  grout_cache := id;
-};
-
-let get_cached_id = () =>
-  switch (grout_cache.contents) {
-  | Some(id) =>
-    grout_cache := None;
-    id;
-  | None =>
-    grout_cache := None;
-    Id.mk();
+/* The shape of grout that fits beside a nib of shape `s`. */
+let shape_fitting = (s: Nib.Shape.t): shape =>
+  switch (s) {
+  | Convex => Concave
+  | Concave(_) => Convex
   };
 
-let mk_fits_shape = (s: Nib.Shape.t): t => {
-  id: get_cached_id(),
-  shape:
-    switch (s) {
-    | Convex => Concave
-    | Concave(_) => Convex
-    },
-};
+let mk_fits_shape = (~id=?, s: Nib.Shape.t): t =>
+  mk(~id?, shape_fitting(s));
 
 let fits_shape = (g: t, s: Nib.Shape.t) =>
   switch (g.shape, s) {
@@ -53,48 +48,20 @@ let fits_shape = (g: t, s: Nib.Shape.t) =>
   | (Concave, Convex) => true
   };
 
-let fits = (g: t, g': t) =>
-  switch (g.shape, g'.shape) {
-  | (Convex, Convex)
-  | (Concave, Concave) => false
-  | (Convex, Concave)
-  | (Concave, Convex) => true
-  };
+/* The spaces to put where the hole was. */
+let owed_spaces = (g: t): list(Secondary.t) =>
+  List.init(g.spaces, ~f=_ => Secondary.mk_space(Id.mk()));
 
-/* Tracks a grout inserted in lieu of a user-typed space.
- * When consumed, a space should be emitted in its place. */
-let suppressed_space: ref(option(Id.t)) = ref(None);
-
-let mark_space_owed = (id: Id.t): unit => suppressed_space := Some(id);
-
-/* Check if grout ID owes a space. Clears ref on match. */
-let redeem_space = (id: Id.t): option(Secondary.t) =>
-  switch (suppressed_space^) {
-  | Some(owed_id) when owed_id == id =>
-    suppressed_space := None;
-    Some(Secondary.mk_space(Id.mk()));
-  | _ => None
-  };
-
-/* Check a list of grout for any that owe a space. */
-let redeem_space_from = (gs: list(t)): option(Secondary.t) =>
-  switch (suppressed_space^) {
-  | None => None
-  | Some(owed_id) =>
-    if (List.exists(~f=(g: t) => g.id == owed_id, gs)) {
-      suppressed_space := None;
-      Some(Secondary.mk_space(Id.mk()));
-    } else {
-      None;
-    }
-  };
-
+/* One hole for several, which owes what they owed. */
 let merge = (gs: list(t)): option(t) =>
   switch (gs) {
   | [] => None
   | [hd, ...tl] =>
-    switch (ListUtil.split_last_opt(tl)) {
-    | None => Some(hd)
-    | Some((_, ft)) => hd.shape == ft.shape ? Some(hd) : None
-    }
+    let ft = List.last(tl) |> Option.value(~default=hd);
+    hd.shape == ft.shape
+      ? Some({
+          ...hd,
+          spaces: List.sum((module Int), gs, ~f=g => g.spaces),
+        })
+      : None;
   };
