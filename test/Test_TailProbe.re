@@ -175,6 +175,34 @@ let toggles = () => {
   );
 };
 
+/* The manual probe wins even when it is added after the program drawer. */
+let toggle_existing = () => {
+  let (z, id) = tail_on("1");
+  let (info_map, syntax) = analysed(z);
+  let toggle = z =>
+    ProbePerform.toggle_manual(~syntax, id, ~info_map, z) |> update(~on=true);
+  let manual = toggle(z);
+  check(
+    bool,
+    "there is a manual probe",
+    true,
+    List.mem_assoc(id, manual.refractors.manuals),
+  );
+  check(
+    bool,
+    "only one entry",
+    false,
+    Id.Map.mem(manual.refractors.multis.ephemerals, id),
+  );
+  check(bool, "manual control", false, is_program_value(manual, id));
+  check(
+    bool,
+    "back under the program",
+    true,
+    is_program_value(toggle(manual), id),
+  );
+};
+
 /* a steady program keeps its entry (and the drawer state in it) */
 let steady = () => {
   let z = update(~on=true, zipper("let x = 1 in\nx + 1"));
@@ -426,13 +454,14 @@ let agrees = src => {
 
 let tests = (
   "TailProbe",
-  QuickAndSlow.law(
-    ~quick=2,
-    ~count=80,
-    "the tail sample is the evaluated program",
-    Test_RoundtripFuzz.drawer_programs,
-    agrees,
-  )
+  [test_case("toggle over the visible value of 1", `Quick, toggle_existing)]
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=80,
+      "the tail sample is the evaluated program",
+      Test_RoundtripFuzz.drawer_programs,
+      agrees,
+    )
   @ [
     test_case(
       "the program's drawer reserves no rows",

@@ -328,8 +328,13 @@ let update_tail =
   let placed =
     switch (target) {
     | Some(id) =>
-      Id.Map.mem(z.refractors.multis.ephemerals, id)
-      || List.Assoc.mem(z.refractors.manuals, ~equal=Id.equal, id)
+      /* A manual probe takes precedence. Rebuild if adding one left
+         both entries at this site, or removing it left neither. */
+      !
+        Bool.equal(
+          Id.Map.mem(z.refractors.multis.ephemerals, id),
+          List.Assoc.mem(z.refractors.manuals, ~equal=Id.equal, id),
+        )
     | None => true
     };
   if (Option.equal(Id.equal, target, prev) && placed) {
