@@ -980,7 +980,8 @@ let reads_back =
    - quantifiers: what implicit quantification adds.
    Hidden in any display is a constructor's cast to its own type. This is
    written apart from ExpToSegment.displayed, which it judges. */
-let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t => {
+let without_hidden =
+    (~shown, display: ExpToSegment.Settings.t, program: Exp.t): Exp.t => {
   /* Two patterns that differ only in their types bind the same. */
   let without_types =
     Pat.map_term(~f_pat=(continue, p: Pat.t) =>
@@ -1046,19 +1047,23 @@ let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t =
     | _ => p
     };
   };
+  /* Decide which implicit binders are needed once, in their original
+     scope. The display has made that choice already. After it hides an
+     outer binder a second pass could hide the inner one it protected. */
+  let quantifiers = e =>
+    shown
+      ? e
+      : ImplicitQuantification.as_written(
+          ~ctx=ExpToSegment.in_scope_everywhere,
+          ~show_ascriptions=display.show_ascriptions,
+          ~show_implicit_quantifiers=display.show_implicit_quantifiers,
+          Exp(e),
+        )
+        |> Any.is_exp
+        |> Option.value_exn;
   program
   |> Exp.map_term(~f_exp=definition, ~f_mod)
-  |> (
-    e =>
-      ImplicitQuantification.as_written(
-        ~ctx=ExpToSegment.in_scope_everywhere,
-        ~show_ascriptions=display.show_ascriptions,
-        ~show_implicit_quantifiers=display.show_implicit_quantifiers,
-        Exp(e),
-      )
-  )
-  |> Any.is_exp
-  |> Option.value_exn
+  |> quantifiers
   |> Exp.map_term(~f_exp, ~f_pat)
   |> as_read;
 };
@@ -1089,8 +1094,8 @@ let hides_only_what_is_switched_off = (display, program) => {
     |> Exp.map_term(~f_exp)
     |> Naming.exp(ExpToSegment.in_scope_everywhere);
   Printed.equal.exp(
-    without_hidden(display, named),
-    without_hidden(display, shown),
+    without_hidden(~shown=false, display, named),
+    without_hidden(~shown=true, display, shown),
   )
   || QCheck.Test.fail_reportf(
        "More than the switches say is hidden in:\n%s\nof:\n%s",
