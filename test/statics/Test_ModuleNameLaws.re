@@ -1445,6 +1445,55 @@ let steps_at_view = d => {
   ignore(recheck(Eval.evaluate(elab)));
 };
 
+/* A pending pattern blocks later items. At a concrete signature,
+   a declared value before it can still be selected through either
+   name. Passing through ? needs evidence that a filling of the
+   same pattern cannot shadow that value. */
+let pending_selection = d => {
+  let (definition, ty) = leaf(d);
+  let x = fmt("let x:%s=%s", ty, witness(d));
+  let hole = d.other_first ? "module ?={}" : "let ?=0";
+  let later = (d.shadow ? x ++ ";" : "") ++ hole ++ ";" ++ x;
+  let earlier = x ++ ";" ++ hole;
+  let run = (~through=false, ~ready, items) => {
+    let body = fmt("{%s;%s}", definition, items);
+    let rhs = through ? "(" ++ body ++ ":?)" : body;
+    let prefix =
+      fmt(
+        "module A:%s=%s in ",
+        signature(d),
+        wrap(d, ~declared=false, rhs),
+      );
+    let alias = d.shadow ? "module B=A in " : "let b=A in ";
+    let name = d.shadow ? "B" : "b";
+    let select = root => path(d, root) ++ ".x";
+    let same = prefix ++ alias ++ select(name);
+    let verify = source => {
+      let c = clean(~reader=Eval.parse_exp, source);
+      let result = Eval.evaluate(c.elab);
+      let answer = Eval.printed_with_ascriptions(result);
+      if (ready) {
+        expect(
+          source,
+          "selected before the pending binding",
+          witness(d),
+          answer,
+        );
+      } else {
+        switch (result.term) {
+        | Dot(_) => ()
+        | _ => fail(source, "the selection should wait, got " ++ answer)
+        };
+      };
+    };
+    verify(prefix ++ select("A"));
+    verify(same);
+  };
+  run(~ready=true, earlier);
+  run(~ready=false, later);
+  run(~through=true, ~ready=false, earlier);
+};
+
 let law = (~more=[], ~paths=true, ~count=120, ~quick=4, ~parts=3, name, holds) => {
   let dimensions = [
     ("nested", (d: draw) => !List.is_empty(d.inside)),
@@ -1787,6 +1836,17 @@ let entries = [
     ],
     "shadowing a module cannot identify two distinct propositions",
     proof_shadow,
+  ),
+  law(
+    ~quick=2,
+    ~count=48,
+    ~parts=2,
+    ~more=[
+      ("shadowing after the pattern", d => d.shadow),
+      ("module patterns", d => d.other_first),
+    ],
+    "a pending pattern respects the view through a second name",
+    pending_selection,
   ),
 ];
 
