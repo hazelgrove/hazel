@@ -3003,7 +3003,9 @@ let to_string = Base.segment_to_string;
    Collects (before, after) secondary runs for each term based on skeleton structure. */
 module SecondaryCollection = {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
-  type secondary_map = Id.Map.t(secondary_runs);
+  /* Private to one read, including any secondary adopted by a minus.
+     No intermediate version is observed or kept with the result. */
+  type secondary_map = Stdlib.Hashtbl.t(Id.t, secondary_runs);
 
   /* A segment as an array, since a skeleton names its pieces by index:
      List.nth for each of them would be quadratic. */
@@ -3098,11 +3100,11 @@ module SecondaryCollection = {
 
   /* Recursively collect secondary from a segment (for compound tile children). */
   let rec collect_from_seg =
-          (levels: levels, child_seg: t, acc: secondary_map): secondary_map => {
+          (levels: levels, child_seg: t, acc: secondary_map): unit => {
     let level = read(levels, child_seg);
     switch (level.skel) {
     | Some(skel) => collect_from_skel(Some(levels), level.pieces, skel, acc)
-    | None => acc
+    | None => ()
     };
   }
   /* Recursively collect secondary for all terms in the skeleton.
@@ -3124,7 +3126,7 @@ module SecondaryCollection = {
      down the skeleton for its range. */
   and collect_from_skel =
       (levels: option(levels), seg: pieces, skel: Skel.t, acc: secondary_map)
-      : secondary_map => {
+      : unit => {
     let root = Skel.root(skel);
 
     /* Determine which boundaries this node "owns" based on skeleton type */
@@ -3142,62 +3144,39 @@ module SecondaryCollection = {
       collect_after_boundary ? collect_after(seg, Aba.last_a(root)) : [];
 
     /* Add secondary for the root pieces of this skeleton node */
-    let acc =
-      Id.Map.set(
-        acc,
-        ~key=Piece.id(seg[Aba.first_a(root)]),
-        ~data=(before, after),
-      );
+    Stdlib.Hashtbl.replace(
+      acc,
+      Piece.id(seg[Aba.first_a(root)]),
+      (before, after),
+    );
 
     /* Process children segments of compound tiles.
        For tiles like Let, Fun, etc., the children are in separate segments
        inside the tile's `children` field. We need to collect secondary from
        those segments too. */
-    let acc =
-      switch (levels) {
-      | None => acc
-      | Some(levels) =>
-        List.fold_left(
-          ~f=
-            (acc, idx) =>
-              switch (seg[idx]) {
-              | Tile({ children, _ }) =>
-                List.fold_left(
-                  ~f=
-                    (acc, child_seg) =>
-                      collect_from_seg(levels, child_seg, acc),
-                  ~init=acc,
-                  children,
-                )
-              | Projector({ syntax, _ }) =>
-                /* Projectors wrap their content in parentheses. Extract the inner
-                   segment and recursively collect secondary from it. */
-                let inner_seg = Piece.unparenthesize(syntax);
-                collect_from_seg(levels, inner_seg, acc);
-              | Grout(_)
-              | Secondary(_) => acc
-              },
-          ~init=acc,
-          Aba.get_as(root),
-        )
-      };
+    Option.iter(levels, ~f=levels =>
+      List.iter(Aba.get_as(root), ~f=idx =>
+        switch (seg[idx]) {
+        | Tile({ children, _ }) =>
+          List.iter(children, ~f=child =>
+            collect_from_seg(levels, child, acc)
+          )
+        | Projector({ syntax, _ }) =>
+          collect_from_seg(levels, Piece.unparenthesize(syntax), acc)
+        | Grout(_)
+        | Secondary(_) => ()
+        }
+      )
+    );
 
-    /* Process children of this skeleton node (operands between operators) */
-    let children = Aba.get_bs(root);
-    let acc =
-      List.fold_left(
-        ~f=(acc, child) => collect_from_skel(levels, seg, child, acc),
-        ~init=acc,
-        children,
-      );
-
-    /* Process left/right sub-skeletons for Pre/Post/Bin */
+    let visit = child => collect_from_skel(levels, seg, child, acc);
+    List.iter(Aba.get_bs(root), ~f=visit);
     switch (skel) {
-    | Skel.Op(_) => acc
-    | Skel.Pre(_, right) => collect_from_skel(levels, seg, right, acc)
-    | Skel.Post(left, _) => collect_from_skel(levels, seg, left, acc)
+    | Skel.Op(_) => ()
+    | Skel.Pre(_, child)
+    | Skel.Post(child, _) => collect_from_skel(levels, seg, child, acc)
     | Skel.Bin(left, _, right) =>
-      let acc = collect_from_skel(levels, seg, left, acc);
+      visit(left);
       collect_from_skel(levels, seg, right, acc);
     };
   };
@@ -3205,15 +3184,15 @@ module SecondaryCollection = {
   /* The incremental reader enters children itself on a miss. */
   let one_level = (~previous, ~levels, seg, acc) => {
     let level = read(~previous, levels, seg);
-    let acc =
-      switch (level.skel) {
-      | Some(skel) => collect_from_skel(None, level.pieces, skel, acc)
-      | None => acc
-      };
-    (level, acc);
+    Option.iter(level.skel, ~f=skel =>
+      collect_from_skel(None, level.pieces, skel, acc)
+    );
+    level;
   };
 
-  /* Main entry point: collect outer secondary for all terms in segment */
-  let collect = (~levels: levels, seg: t): secondary_map =>
-    collect_from_seg(levels, seg, Id.Map.empty);
+  let collect = (~levels: levels, seg: t): secondary_map => {
+    let acc = Stdlib.Hashtbl.create(16);
+    collect_from_seg(levels, seg, acc);
+    acc;
+  };
 };
