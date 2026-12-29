@@ -4534,9 +4534,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     /* Non-empty module: { item1; item2; ... } */
     let id = exp |> Exp.rep_id;
     let+ items_pretty =
-      items
-      |> List.map(~f=mod_to_pretty(~settings))
-      |> all;
+      items |> List.map(~f=mod_to_pretty(~settings)) |> all;
     /* Join items with semicolons and wrap in braces */
     let ids =
       IdTagged.ids(exp)
@@ -6700,13 +6698,6 @@ let unless_idle = (~show_implicit, continue, e: Exp.t): Exp.t => {
   | _ => continue(e)
   };
 };
-let any_without_idle_casts = (~settings: Settings.t, any: Any.t): Any.t =>
-  settings.show_ascriptions
-    ? Any.map_term(
-        ~f_exp=unless_idle(~show_implicit=settings.show_implicit_quantifiers),
-        any,
-      )
-    : any;
 /* Whether a literal has a spelling of its own that does not print: its value is
    printed instead. */
 let hides_spelling = (~settings: Settings.t, ann: IdTagged.IdTag.t) =>
@@ -6797,9 +6788,6 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
         ...e,
         term: BinOp(Float(Minus), zero, x),
       };
-    /* The fixpoint added by elaboration binds the same pattern, possibly
-       with a cast inserted by cast_param. Compare before adding parens. */
-    | Let(_) when settings.hide_fixpoints => hide_matching_fixpoint(e)
     | Let(_)
     | Asc(_)
     | Filter(Filter(_), _)
@@ -6884,8 +6872,8 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
        these types is as in any other. */
     | SigLet(_) =>
       Sig.map_term(
-        ~f_exp=(_, e) => Exp.map_term(~f_exp, ~f_pat, ~f_mod, ~f_sig, e),
-        ~f_typ=(_, t) => Typ.map_term(~f_exp, ~f_pat, ~f_mod, ~f_sig, t),
+        ~f_exp=(_, e) => Exp.map_term(~f_exp, ~f_pat, ~f_sig, e),
+        ~f_typ=(_, t) => Typ.map_term(~f_exp, ~f_pat, ~f_sig, t),
         item,
       )
     | SigHole(_)
@@ -6895,11 +6883,30 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
     | EmptyHole
     | MultiHole(_) => continue(item)
     };
+  /* Compare a definition with its fixpoint before choosing spellings.
+     A capital module name can never be the name we print in a fix. */
+  let prepare = any =>
+    if (settings.show_ascriptions || settings.hide_fixpoints) {
+      let f_exp = (go, e) => {
+        let e =
+          settings.show_ascriptions
+            ? unless_idle(
+                ~show_implicit=settings.show_implicit_quantifiers,
+                go,
+                e,
+              )
+            : go(e);
+        settings.hide_fixpoints ? hide_matching_fixpoint(e) : e;
+      };
+      Any.map_term(~f_exp, ~f_mod, any);
+    } else {
+      any;
+    };
   /* Even a hidden quantifier binds the names printed in its body.
      In particular an alias in Option(X) can stand for such a name.
      Cut types before visiting the term place by place. */
   any
-  |> any_without_idle_casts(~settings)
+  |> prepare
   |> Naming.any(ctx)
   |> (
     any =>
@@ -6908,7 +6915,7 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
   )
   |> (any => settings.cut_types ? Any.with_types_cut(any) : any)
   |> Any.written_apart
-  |> Any.map_term(~f_exp, ~f_pat, ~f_mod, ~f_sig);
+  |> Any.map_term(~f_exp, ~f_pat, ~f_sig);
 };
 let displayed = (~settings, any) =>
   displayed_by(~ctx=in_scope_everywhere, ~settings, any);

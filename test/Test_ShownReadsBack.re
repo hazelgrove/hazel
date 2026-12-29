@@ -460,6 +460,24 @@ let check_result = (~use=Fn.id, src) => {
 let client = (what, text) => "module Q = (" ++ text ++ ") in " ++ what;
 let examples = [
   test_case(
+    "A module's fixpoint and parameter read as binders",
+    `Quick,
+    () => {
+      check_result(
+        ~use=client("Q(3)"),
+        "module F = fun (n : Int) -> if n <= 0 then 0 else F(n - 1) in F",
+      );
+      check_result(
+        ~use=client("Q({type T=Int; let x=3})"),
+        "module F(X : {type T = Int; let x : T}) = X.x in F",
+      );
+      check_result(
+        ~use=client("Q(3)"),
+        "module F = fun (f : Int) -> if f <= 0 then 0 else F(f - 1) in F",
+      );
+    },
+  ),
+  test_case(
     "A pending item keeps its label, including a module name",
     `Quick,
     () => {

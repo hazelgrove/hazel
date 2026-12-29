@@ -94,7 +94,16 @@ let apart = (~functions, any: TermBase.Any.t) => {
         ! change^
           ? original
           : Option.is_some(label)
-              ? fresh(Var.next_name(original)) : number(name);
+              ? {
+                let base = Stdlib.String.uncapitalize_ascii(original);
+                Token.is_ctr(original)
+                  ? fresh(
+                      Token.is_var(base) && !Token.is_keyword(base)
+                        ? base : "m" ++ original,
+                    )
+                  : fresh(Var.next_name(original));
+              }
+              : number(name);
       {
         name,
         label: original,
@@ -390,7 +399,7 @@ let apart = (~functions, any: TermBase.Any.t) => {
           Sig.map_term(~f_exp=exp(scope), ~f_typ=in_type(scope), item),
         );
       }
-    and pattern = (~item=?, ~member=?, scope, p: Pat.t) => {
+    and pattern = (~ordinary=false, ~item=?, ~member=?, scope, p: Pat.t) => {
       let bs =
         List.map(
           Pat.bindings(p),
@@ -400,12 +409,19 @@ let apart = (~functions, any: TermBase.Any.t) => {
                 Mod.label(item, name)
               );
             note(TyVar.of_written(label));
-            bind(
-              ~member?,
-              ~label,
-              ~site=TyVar.at(name, Binder(id)),
-              TyVar.of_written(name),
-            );
+            let b =
+              bind(
+                ~member?,
+                ~label,
+                ~site=TyVar.at(name, Binder(id)),
+                TyVar.of_written(name),
+              );
+            /* Only a module binder can bind a capital name. In a
+               parameter or fixpoint it would be a constructor pattern. */
+            if (ordinary && Token.is_ctr(label) && !write) {
+              mark(b);
+            };
+            b;
           },
         );
       let below = List.fold(bs, ~init=scope, ~f=add_value);
@@ -442,12 +458,12 @@ let apart = (~functions, any: TermBase.Any.t) => {
         let name = value(~free=true, scope, TyVar.of_written(x));
         String.equal(x, name) ? e : wrap(Var(name));
       | Fun(p, body, ty, n) =>
-        let (inside, p) = pattern(scope, p);
+        let (inside, p) = pattern(~ordinary=true, scope, p);
         wrap(
           Fun(p, expr(inside, body), Option.map(ty, ~f=typ(scope)), n),
         );
       | FixF(p, body, env) =>
-        let (inside, p) = pattern(scope, p);
+        let (inside, p) = pattern(~ordinary=true, scope, p);
         wrap(FixF(p, expr(inside, body), env));
       | Let(p, d, body) when Option.is_none(SugaredLet.detect(p)) =>
         let (below, p, d) = definition(scope, p, d);
@@ -467,7 +483,7 @@ let apart = (~functions, any: TermBase.Any.t) => {
           List.map(
             cases,
             ~f=((p, body)) => {
-              let (inside, p) = pattern(scope, p);
+              let (inside, p) = pattern(~ordinary=true, scope, p);
               (p, expr(inside, body));
             },
           );

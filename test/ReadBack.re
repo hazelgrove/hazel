@@ -798,6 +798,17 @@ let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t =
     | _ => item
     };
   };
+  let definition = (continue, e: Exp.t): Exp.t => {
+    let e: Exp.t = continue(e);
+    switch (e.term) {
+    | Let(p, { term: FixF(bound, def, _), _ }, body)
+        when hides_fix(p, bound) => {
+        ...e,
+        term: Let(p, def, body),
+      }
+    | _ => e
+    };
+  };
   let f_exp = (continue, e: Exp.t) => {
     let e: Exp.t = continue(e);
     switch (e.term) {
@@ -806,11 +817,6 @@ let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t =
     | Fun(p, body, Some(_), name) when !display.show_ascriptions => {
         ...e,
         term: Fun(p, body, None, name),
-      }
-    | Let(p, { term: FixF(bound, def, _), _ }, body)
-        when hides_fix(p, bound) => {
-        ...e,
-        term: Let(p, def, body),
       }
     | Filter(Filter(_), x) when !display.show_filters => x
     /* -. x can be shown as -0.0 -. x, the same number. */
@@ -838,10 +844,11 @@ let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t =
     display.show_implicit_quantifiers
       ? program : ImplicitQuantification.strip_exp(program)
   )
+  |> Exp.map_term(~f_exp=definition, ~f_mod)
   |> (e => Any.written_apart(Exp(e)))
   |> Any.is_exp
   |> Option.value_exn
-  |> Exp.map_term(~f_exp, ~f_pat, ~f_mod)
+  |> Exp.map_term(~f_exp, ~f_pat)
   |> as_read;
 };
 
