@@ -1250,20 +1250,26 @@ let bind_tvar_tests = {
               VarEntry({
                 name: TyVar.of_written("x"),
                 id: Id.mk(),
-                /* A module's would be in the types' scope. */
+                /* Even a scalar can hide the module at a path's root.
+                   A value binding therefore starts a new scope. */
                 typ: Typ.fresh(Atom(Int)),
                 custom_statics: None,
                 stands_for: None,
               }),
             );
-          List.iter([written, resolved], ~f=ty =>
-            check(
-              bool,
-              "again, below a variable: the same object",
-              true,
-              same_exp(resolved, Typ.resolve_vars(with_variable, ty)),
-            )
-          );
+          let reused = (ctx, resolved) =>
+            List.iter([written, resolved], ~f=ty =>
+              check(
+                bool,
+                "again in the same scope: the same object",
+                true,
+                same_exp(resolved, Typ.resolve_vars(ctx, ty)),
+              )
+            );
+          reused(ctx1, resolved);
+          let below = Typ.resolve_vars(with_variable, written);
+          check(typ, "an unrelated value leaves T/1 in scope", proof(t1), below);
+          reused(with_variable, below);
           check(
             typ,
             "under T/2",
