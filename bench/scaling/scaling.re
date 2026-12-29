@@ -860,6 +860,53 @@ let check = (~verbose: bool, name: string) => {
   };
 };
 
+/* Isolate export collection and assigning each pattern its expected
+   type. A module now has a signature and no intermediate tuple of lets. */
+let export_work = (~signed, n) => {
+  module F = IdTagged.FreshGrammar;
+  let name = i => "x" ++ string_of_int(i);
+  let items =
+    List.init(n, i => F.Mod.mod_let(F.Pat.var(name(i)), F.Exp.int(i)));
+  let members = List.init(n, i => Sig.Val(name(i), F.Typ.int()));
+  let ctx = Builtins.ctx_init(Some(Int));
+  let collect = () => {
+    let by_item = ModuleHelpers.exported_names(items);
+    let lookup = ModuleHelpers.value_lookup(signed ? members : []);
+    List.concat_map(
+      ((item, exports: ModuleHelpers.exported)) =>
+        if (signed) {
+          let expected =
+            List.map(
+              ((x, label)) => Sig.Val(x, Option.get(lookup(label))),
+              exports.values,
+            );
+          let exp =
+            ModuleHelpers.expected_pat_type(
+              ~ctx,
+              expected,
+              Option.get(Mod.binder(item)),
+            );
+          Option.get(exp).names;
+        } else {
+          List.map(fst, exports.values);
+        },
+      by_item,
+    );
+  };
+  skip_uncounted();
+  let (exports, work) = count(collect);
+  if (List.length(exports) != n) {
+    Printf.eprintf(
+      "exported_names (n=%d): expected %d exports, got %d\n",
+      n,
+      n,
+      List.length(exports),
+    );
+    exit(1);
+  };
+  work;
+};
+
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--list"] =>
@@ -874,6 +921,25 @@ let () =
       );
       exit(1);
     };
+    /* For four times the input allow 4^1.5 for the set of exports.
+       With a signature most work is linear, so even a quadratic scan
+       of remaining labels can hide under that limit. */
+    List.iter(
+      ((label, signed, limit)) => {
+        let small = export_work(~signed, 32);
+        let large = export_work(~signed, 128);
+        if (large > limit *. small) {
+          Printf.eprintf(
+            "%s: grew from %.0f blocks (32 items) to %.0f (128)\n",
+            label,
+            small,
+            large,
+          );
+          exit(1);
+        };
+      },
+      [("exported_names", false, 8.), ("pattern expectations", true, 5.)],
+    );
     check_read(
       "unfinished definitions",
       open_definitions,

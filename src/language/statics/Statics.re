@@ -368,11 +368,7 @@ let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
   let is_unknown = (branch: Exp.t) =>
     switch (Map.lookup_exp(Exp.rep_id(branch), m)) {
     | Some({ elab_syn_ty, ctx, _ }) =>
-      switch (Typ.tuple_type(MatchedTyp.head(ctx, elab_syn_ty))) {
-      | MayBeTuple => true
-      | Entries(_)
-      | NoTuple => false
-      }
+      Typ.is_unknown(MatchedTyp.head(ctx, elab_syn_ty))
     | None => false
     };
   List.exists(LabeledTupleStaticsHelpers.value_positions(e), ~f=branch =>
@@ -4718,11 +4714,17 @@ and uexp_to_info_map_core =
             | TypeAbstract(_) => true,
         );
       };
-      let view = (
-        written,
-        Option.value_map(ana_items, ~default=[], ~f=available),
+      let view_of = (signature, members) => (
+        signature,
+        members,
+        ModuleHelpers.value_lookup(members),
       );
-      let supply = ((signature, members) as view, label, decl: TypeDecl.t) =>
+      let view =
+        view_of(
+          written,
+          Option.value_map(ana_items, ~default=[], ~f=available),
+        );
+      let supply = ((signature, members, _) as view, label, decl: TypeDecl.t) =>
         switch (signature, Sig.hidden_params(members, label)) {
         | (Some(s), Some(params))
             when TypKind.consistent(Sig.hidden_kind(params), decl.kind) =>
@@ -4731,7 +4733,7 @@ and uexp_to_info_map_core =
               Option.some_if(String.equal(label, x), decl.typ)
             );
           let s: TermBase.signature = Closed(ClosedSig.of_items(items));
-          (Some(s), available(Typ.resolved_items(s)));
+          view_of(Some(s), available(Typ.resolved_items(s)));
         | _ => view
         };
       /* Read the declarations again under the local definitions of
@@ -4761,7 +4763,7 @@ and uexp_to_info_map_core =
              }
            )
         |> ClosedSig.of_items;
-      let expected_with = ((signature, expected), side, redefined) =>
+      let expected_with = ((signature, expected, _), side, redefined) =>
         switch (redefined, signature) {
         | ([], _)
         | (_, None) => expected
@@ -4770,12 +4772,6 @@ and uexp_to_info_map_core =
             Typ.resolved_items(Closed(replacing(side, redefined, s))),
           )
         };
-      /* What each item exports: the names it binds, values and a type, that no
-         later item rebinds. */
-      let exports = ModuleHelpers.exported_names(items);
-      let exported_by = (item: Mod.t): ModuleHelpers.exported =>
-        Id.Map.find(exports, Mod.rep_id(item))
-        |> Option.value(~default=ModuleHelpers.exports_nothing);
       let export = (~siblings, inner, ty) =>
         ModuleHelpers.exported_type(~inner, ~outer=ctx, ~siblings, ty);
       let add_item =
@@ -4822,6 +4818,7 @@ and uexp_to_info_map_core =
          being exported. */
       let binding_item =
           (
+            ~exported,
             ~view,
             ~ctx,
             ~siblings,
@@ -4836,22 +4833,13 @@ and uexp_to_info_map_core =
           : (let_finished, checked_items, Map.t) => {
         let user_pat = p;
         let (p, def) = SugaredLet.desugar(p, def);
-        /* The names of the members it exports, each with its label. A pattern
-           that binds a name twice has its error there. */
-        let exported =
-          Pat.bound_vars(p)
-          |> List.stable_dedup(~compare=String.compare)
-          |> List.map(~f=x => (x, Mod.label(item, x)))
-          |> List.filter(~f=((_, label)) =>
-               List.mem(exported_by(item).values, label, ~equal=String.equal)
-             );
         /* A pattern's names, with their declared types. Check them
            together where that is a type on the whole pattern. Others
            are checked at the name, as in A(x), where the constructor
            determines the type of the payload. */
-        let by_name = expected =>
+        let by_name = lookup =>
           List.filter_map(exported, ~f=((name, label)) =>
-            Option.map(Sig.find_value(expected, label), ~f=ty => (name, ty))
+            Option.map(lookup(label), ~f=ty => (name, ty))
           );
         let expectation_of = bindings =>
           ModuleHelpers.expected_pat_type(
@@ -4860,8 +4848,8 @@ and uexp_to_info_map_core =
             p,
           );
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
-        let expected = snd(view);
-        let declared = by_name(expected);
+        let (_, _, lookup) = view;
+        let declared = by_name(lookup);
         let expectation = expectation_of(declared);
         let reached =
           Option.value_map(expectation, ~default=[], ~f=e => e.names);
@@ -4890,8 +4878,10 @@ and uexp_to_info_map_core =
                Two members of one pattern make that choice separately.
                A single member that happens to be a tuple still has to
                fit one reading as a whole. */
-            let either = by_name(expected_with(view, snd, redefined));
-            let actual = lazy(by_name(expected_with(view, fst, redefined)));
+            let read = side =>
+              by_name(Sig.find_value(expected_with(view, side, redefined)));
+            let either = read(snd);
+            let actual = lazy(read(fst));
             let id = Mod.rep_id(item);
             let against = bindings => {
               let neither =
@@ -5018,7 +5008,7 @@ and uexp_to_info_map_core =
                   List.mem(checked, label, ~equal=String.equal),
                   (),
                 );
-              let* typ = Sig.find_value(expected, label);
+              let* typ = lookup(label);
               let projected = scope =>
                 Option.map(
                   Ctx.lookup_var_named(scope, v.name),
@@ -5212,7 +5202,7 @@ and uexp_to_info_map_core =
                 /* The earlier members that can change how a later
                    declaration is read. */
                 ~redefined: list((Grammar.member_root, (Typ.t, Typ.t)))=[],
-                items: list(Mod.t),
+                items: list((Mod.t, ModuleHelpers.exported)),
                 m,
               )
               : (checked_items, Map.t) =>
@@ -5228,7 +5218,7 @@ and uexp_to_info_map_core =
             },
             m,
           )
-        | [item, ...rest] =>
+        | [(item, exports), ...rest] =>
           let go_rest = (~view=view, ~changes=?, ~ctx, ~siblings, m) =>
             switch (changes) {
             | None
@@ -5270,6 +5260,7 @@ and uexp_to_info_map_core =
           | ModLet(p, def) =>
             let (f, c, m) =
               binding_item(
+                ~exported=exports.values,
                 ~view,
                 ~ctx,
                 ~siblings,
@@ -5287,6 +5278,7 @@ and uexp_to_info_map_core =
           | ModRenamed(labels, p, def) =>
             let (f, c, m) =
               binding_item(
+                ~exported=exports.values,
                 ~view,
                 ~ctx,
                 ~siblings,
@@ -5307,6 +5299,7 @@ and uexp_to_info_map_core =
           | ModuleMod(mp, def) =>
             let (f, c, m) =
               binding_item(
+                ~exported=exports.values,
                 ~view,
                 ~ctx,
                 ~siblings,
@@ -5336,7 +5329,7 @@ and uexp_to_info_map_core =
             /* Bound as a `type` alias is. The member is named by its label. */
             | Some(decl) =>
               let label = TyVar.written(decl.written);
-              let exported = Option.is_some(exported_by(item).type_);
+              let exported = Option.is_some(exports.type_);
               /* The last declaration of the name is the member the signature
                  sees. */
               let differs_from = expected =>
@@ -5345,7 +5338,8 @@ and uexp_to_info_map_core =
                      exported
                      && !Typ.is_consistent(d.ctx_scope, decl.typ, expected)
                    );
-              let differs = differs_from(snd(view));
+              let (_, expected, _) = view;
+              let differs = differs_from(expected);
               /* Marked on the definition, unless it fits what the signature
                  says of the types that the module defines. */
               let m =
@@ -5531,8 +5525,7 @@ and uexp_to_info_map_core =
                 ~id=Mod.rep_id(item),
                 ~typ=e.elab_syn_ty,
               );
-            let exported =
-              List.mem(exported_by(item).values, x, ~equal=String.equal);
+            let exported = !List.is_empty(exports.values);
             let (c, m) =
               go_rest(
                 ~ctx=ctx_rest,
@@ -5632,7 +5625,13 @@ and uexp_to_info_map_core =
           };
         };
       let (c, m) =
-        go_items(~view, ~ctx, ~siblings=Ctx.TyVarMap.empty, items, m);
+        go_items(
+          ~view,
+          ~ctx,
+          ~siblings=Ctx.TyVarMap.empty,
+          ModuleHelpers.exported_names(items),
+          m,
+        );
       /* After a step the module itself can stand in place of a
          variable. A sealed type is then erased, not a manifest
          definition of ?. Read the public view left by the seal. */
@@ -5689,7 +5688,9 @@ and uexp_to_info_map_core =
               available(
                 Typ.resolved_items(Closed(ClosedSig.of_items(filled))),
               );
-            | _ => snd(view)
+            | _ =>
+              let (_, expected, _) = view;
+              expected;
             };
           let sealed =
             ModuleHelpers.sealed(
@@ -5784,11 +5785,15 @@ and uexp_to_info_map_core =
 
   /* An expression whose type is not known, cast to ana, which then is the type
      its elaboration synthesizes. The `_` of a partial application stays bare:
-     it takes a value that has been cast. [only_if] is asked last, as it may go
-     through all of ana. */
+     it takes a value that has been cast. Elsewhere a stray `_` has already
+     become a hole in [elab] and needs the same cast as `?`.
+     The caller skips this check when ana is unknown and asks for no labels.
+     Otherwise check the result first because only an unknown result needs
+     a cast and [only_if] may walk all of ana. */
   let cast_unknown = (~only_if=() => true, (info: Info.exp, elab, m)) =>
-    switch (Typ.tuple_type(MatchedTyp.head(ctx, info.elab_syn_ty))) {
-    | MayBeTuple when !Exp.is_deferral(uexp) && only_if() =>
+    if (Typ.is_unknown(MatchedTyp.head(ctx, info.elab_syn_ty))
+        && !Exp.is_deferral(elab)
+        && only_if()) {
       let ty = Typ.synswitch_to_internal(ana);
       let (elab, m) =
         in_program(ascribe(ctx, Some(ty), _, info.elab_syn_ty), elab, m);
@@ -5798,9 +5803,8 @@ and uexp_to_info_map_core =
         elab_term: elab,
       };
       (info, elab, Map.replace_exp(Exp.rep_id(uexp), info, m));
-    | MayBeTuple
-    | Entries(_)
-    | NoTuple => (info, elab, m)
+    } else {
+      (info, elab, m);
     };
 
   // This is for lifting single values into a singleton labeled tuple when the label is not present
@@ -5856,7 +5860,8 @@ and uexp_to_info_map_core =
     | Entries(_)
     | NoTuple => lift_into_singleton(l1, ana_ty, m)
     };
-  // So for performance reasons we'll just do it here.
+  /* Avoid opening the type of a module's exports at every enclosing let. */
+  | None when Typ.is_unknown(ana) => default_case()
   | None =>
     /* The value does not get the labels of ana as the program runs. If it does
        not have them, or has one where ana says that there is none, the cast

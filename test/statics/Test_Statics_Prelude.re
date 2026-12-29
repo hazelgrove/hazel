@@ -299,41 +299,28 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
   /* In the proposition of a proof type, a name with an error that nothing binds
      it is left as written. That matches no binder, but resolving it again below
      a binder of its name, as is done here, would. */
-  let unbound =
-    Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
-      switch (info) {
-      | InfoTyp({
-          user_term: { term: Var(x), _ },
-          marks: [TypFreeTypeVariable(_), ..._],
-          _,
-        }) => [
-          x,
-          ...acc,
-        ]
-      | InfoTyp(_)
-      | InfoPat(_)
-      | InfoExp(_)
-      | InfoDrv(_)
-      | InfoTPat(_)
-      | InfoMod(_)
-      | InfoSig(_)
-      | InfoMPat(_)
-      | InfoLabel(_)
-      | Secondary(_) => acc
-      }
-    );
-  let has_unbound = (ty: Typ.t): bool => {
-    let found = ref(false);
-    let f_typ = (continue, ty: Typ.t) => {
+  let without_unbound = ty => {
+    let f_typ = (continue, ty: Typ.t) =>
       switch (ty.term) {
-      | Var(x) when List.mem(unbound, x, ~equal=TyVar.equal) => found := true
-      /* The names of any other form are in a type inside. */
-      | _ => ()
+      | Var(x) =>
+        /* Only excuse this occurrence. Another name in the same proof
+           might really have been captured. A bound name before a dot can
+           also have TypWantProduct, so check the original scope. */
+        switch (Statics.Map.lookup_typ(Typ.rep_id(ty), map)) {
+        | Some({
+            marks: [TypFreeTypeVariable(_) | TypWantProduct(_), ..._],
+            ctx,
+            _,
+          })
+            when Option.is_none(Ctx.lookup_tvar(ctx, x)) =>
+          Typ.temp(Unknown(Internal))
+        | Some(_)
+        | None => ty
+        }
+      /* Other forms can contain names in their parts. */
+      | _ => continue(ty)
       };
-      continue(ty);
-    };
-    ignore(Typ.map_term(~f_typ, ty));
-    found^;
+    Typ.map_term(~f_typ=TypWalk.once(f_typ), ty);
   };
   /* A final result and a diagnosed escape can have a local
      owner's abstract type. Check every such path against the exact
@@ -383,7 +370,10 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
              && needs_binding(ty, x)
            )
            || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
-           && !has_unbound(ty);
+           && {
+             let checked = without_unbound(ty);
+             !Typ.fast_equal(Typ.resolve_vars(ctx, checked), checked);
+           };
          },
        );
   Id.Map.fold(

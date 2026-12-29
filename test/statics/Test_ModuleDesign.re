@@ -2088,6 +2088,11 @@ let at_signatures = [
         Errors(["true: Expecting type Int but got inconsistent type Bool"]),
       ),
       (
+        "a tuple pattern takes the signature field from an earlier binding",
+        "{ let x = true; let (x, _) = (2, 3) }",
+        Runs("2"),
+      ),
+      (
         "a missing member",
         "{ let z = 1 }",
         Errors([
