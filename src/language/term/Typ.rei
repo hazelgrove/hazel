@@ -452,6 +452,9 @@ let value_binding: (Ctx.t, TermBase.Exp.t) => option(Ctx.var_entry);
    of a value path. The latter can be needed to check its spelling. */
 let hides_members: (Ctx.t, t) => bool;
 let value_view: (Ctx.t, t, t) => t;
+/* The type of a stable value, including the maker in an application.
+   This need not itself be a module. */
+let path_value_type: (Ctx.t, t) => option(t);
 /* Extend a value path only where [select] confirms a module step. */
 let value_path:
   (

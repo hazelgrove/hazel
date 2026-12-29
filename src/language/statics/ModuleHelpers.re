@@ -23,9 +23,21 @@ let path_of = (ctx, m, e) => {
   Typ.value_path(
     ~root=
       e =>
-        Option.map(Typ.value_binding(ctx, e), ~f=v =>
-          Typ.temp(Var(v.name))
-        ),
+        switch (Exp.term_of(e)) {
+        | Atom(written) =>
+          /* The parameter or a [use] may have decided its numeric kind. */
+          let a =
+            switch (StaticsBase.Map.lookup_exp(Exp.rep_id(e), m)) {
+            | Some({ elab_term: { term: Atom(value), _ }, _ })
+                when !IdTagged.is_temp(e) => value
+            | _ => written
+            };
+          Some(Typ.temp(Path(Literal(a))));
+        | _ =>
+          Option.map(Typ.value_binding(ctx, e), ~f=v =>
+            Typ.temp(Var(v.name))
+          )
+        },
     ~select=(dot, _) => is_module_dot(m, Exp.rep_id(dot)),
     ~checked=(ctx, read),
     e,

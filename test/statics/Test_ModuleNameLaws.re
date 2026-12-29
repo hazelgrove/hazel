@@ -3909,6 +3909,22 @@ module Abstract = {
       pre ++ fmt("let other=make(%s) in other.read((m.x:make(%s).T))", arg, n);
     public_result(call(second), "0");
     ignore(reject(call(e.d.int_ ? "0" : "1")));
+    /* A path records the number passed. Its spelling can lose the
+       surrounding use and an alias while the argument stays a Float. */
+    let source =
+      fmt(
+        "type Id=%s in let make(k:Float):Id=%s in let it=(use Float in let key=%s in make(%s).x) in make(%s.0).read((it:make(%s).T))",
+        hidden,
+        implementation(e, e.repr, e.d.shadow),
+        n,
+        second,
+        n,
+        n,
+      );
+    let c = closed(source);
+    let (ctx, ty) = at_it(c);
+    reads(source, ctx, ty, inspect(ctx, ty));
+    public_observation(c, "0");
   };
 
   /* Applied paths compare the operator and every argument. Two copies

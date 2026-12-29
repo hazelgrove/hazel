@@ -1120,6 +1120,13 @@ f|},
       List.iter(
         [
           {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M = A; let k = A.v }) in p.M.rd(p.k)|},
+          {|type C = { type T; let v : T; let read : T -> Int } in
+let mk(x : Float) : C = { type T = Int; let v = 1; let read(n) = n } in
+use Float in let t : mk(1).T = mk(1.0).v in mk(1.0).read(t)|},
+          {|type C = { type T; let v : T; let read : T -> Int } in
+type S = { let f : Float -> C; let v : f(1).T } in
+module M:S = { let f(x:Float):C = {type T=Int; let v=1; let read(n)=n}; let v=f(1.0).v } in
+M.f(1.0).read(M.v)|},
           {|let p = (let f : Int -> { type T; let v : T; let rd : T -> Int } = fun _ -> { type T = Int; let v = 1; let rd(x : T) = x } in { let f = f; let k = f(1).v }) in p.f(1).rd(p.k)|},
           {|type C = { type T; let v : T; let read : T -> Int } in
 let mk = typfun a -> fun (x : Int) -> ({ type T = Int; let v = x; let read = fun y -> y + 1 } : C) in

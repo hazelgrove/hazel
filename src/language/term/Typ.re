@@ -4771,45 +4771,10 @@ let rec weak_head_normalize =
       }
     };
   | Path(Call(_) | Instantiate(_) | Narrow(_)) =>
-    /* Never execute a call to find its signature. Read the arrow or
-       polymorphic result declared by the maker. The expression checker
-       has checked each argument at the written occurrence. */
-    let rec result = p =>
-      switch (term_of(strip_wrappers(p))) {
-      | Var(x) => Option.map(Ctx.lookup_var_named(ctx, x), ~f=v => v.typ)
-      | Path(Narrow(_, s)) => Some(s)
-      | Path(Select(m, ModuleStep, { term: Label(name), _ })) =>
-        let head =
-          weak_head_normalize(
-            ~within_path=true,
-            ~rec_counter=rec_counter + 1,
-            ~forms?,
-            ctx,
-            strip_wrappers(m),
-          );
-        let* signature = module_head(~rec_counter, ~forms?, ctx, head);
-        switch (term_of(signature)) {
-        | Sig(s) => member_at(~owner=m, ModuleStep, s, name) |> Sig.definition
-        | _ => None
-        };
-      | Path(Call(f, _)) =>
-        let* fn = result(f);
-        switch (term_of(go(fn))) {
-        | Arrow(_, out) => Some(out)
-        | _ => None
-        };
-      | Path(Instantiate(f, arg)) =>
-        let* fn = result(f);
-        switch (term_of(go(fn))) {
-        | Poly(tp, body) => beta(temp(TypAbs(tp, body)), arg)
-        | _ => None
-        };
-      | _ => None
-      };
-    switch (result(ty)) {
+    switch (path_value_type(~rec_counter, ~forms?, ~go, ctx, ty)) {
     | Some(out) => go(out)
     | None => ty
-    };
+    }
   | Path(Literal(_)) => ty
   | Path(Select(_))
   | ProdProjection(_)
@@ -5581,6 +5546,44 @@ and as_path_module = (~rec_counter, forms, ctx, value) => {
     );
   let+ _ = module_head(~rec_counter, ~forms, ctx, value);
   value;
+}
+and path_value_type = (~rec_counter=0, ~forms=?, ~go, ctx, path) => {
+  /* Never execute a call to find its signature. Read the arrow or
+     polymorphic result declared by the maker. The expression checker
+     checks each argument at the written occurrence. */
+  let rec result = p =>
+    switch (term_of(strip_wrappers(p))) {
+    | Var(x) => Option.map(Ctx.lookup_var_named(ctx, x), ~f=v => v.typ)
+    | Path(Narrow(_, s)) => Some(s)
+    | Path(Select(m, ModuleStep, { term: Label(name), _ })) =>
+      let head =
+        weak_head_normalize(
+          ~within_path=true,
+          ~rec_counter=rec_counter + 1,
+          ~forms?,
+          ctx,
+          strip_wrappers(m),
+        );
+      let* signature = module_head(~rec_counter, ~forms?, ctx, head);
+      switch (term_of(signature)) {
+      | Sig(s) => member_at(~owner=m, ModuleStep, s, name) |> Sig.definition
+      | _ => None
+      };
+    | Path(Call(f, _)) =>
+      let* fn = result(f);
+      switch (term_of(go(fn))) {
+      | Arrow(_, out) => Some(out)
+      | _ => None
+      };
+    | Path(Instantiate(f, arg)) =>
+      let* fn = result(f);
+      switch (term_of(go(fn))) {
+      | Poly(tp, body) => beta(temp(TypAbs(tp, body)), arg)
+      | _ => None
+      };
+    | _ => None
+    };
+  result(path);
 }
 /* A value at the root or in the middle of a path must expose a
    signature. find_entry may return another recursive type, for
@@ -6447,6 +6450,9 @@ let head_type = (ctx: Ctx.t, ty: t): t =>
   unfold_recursive(ctx, ty)
   |> Option.value_or_thunk(~default=() => weak_head_normalize(ctx, ty));
 
+let path_value_type = (ctx, p) =>
+  path_value_type(~go=head_type(ctx), ctx, p);
+
 /* At a module root [in_path] reads the value's signature. */
 let projection_head = (ctx: Ctx.t, path: t): t =>
   head_type(ctx, in_path(ctx, strip_wrappers(path)));
@@ -6985,7 +6991,6 @@ let value_path = (~root, ~select, ~checked=?, e: TermBase.Exp.t): option(t) => {
     | (Dot(left, label), _) =>
       let* prefix = go(left);
       value_step(~select, e, prefix, label);
-    | (Atom(a), Some(_)) => Some(temp(Path(Literal(a))))
     | (Ap(_, f, x), Some(_)) =>
       let* fn = go(f);
       let+ arg = go(x);
