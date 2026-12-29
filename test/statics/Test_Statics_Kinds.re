@@ -1885,6 +1885,47 @@ let tests = (
   @ qcheck_one_mark
   @ taking_from_a_parameter
   @ [
+    {
+      /* Each level uses its own binder. Closing the next signature twice
+         per binder makes even these short definitions impractical. */
+      let rec chain = (~project, ~explicit, i) => {
+        let r = "R" ++ Int.to_string(i);
+        let next =
+          i == 0
+            ? ""
+            : (
+                explicit
+                  ? "; let rest : "
+                  : "; type R" ++ Int.to_string(i - 1) ++ " = "
+              )
+              ++ chain(~project, ~explicit, i - 1);
+        let body = "{ let r : " ++ r ++ next ++ " }";
+        (explicit ? "rec " ++ r ++ " -> " : "")
+        ++ (project ? "{ type P = " ++ body ++ " }..P" : body);
+      };
+      let nested = (~explicit=false, ~project=false, n) =>
+        "type R"
+        ++ Int.to_string(n)
+        ++ " = "
+        ++ chain(~explicit, ~project, n)
+        ++ " in 1";
+      check_type_errors(
+        "Nested signatures keep each self reference at the kind of its own binder",
+        [
+          (nested(17), []),
+          (nested(~explicit=true, 17), []),
+          (nested(~project=true, 12), []),
+          (
+            "type R = { type U(a) = {let n:a; let m:R(a)} }..U in fun (m:R(Int)) -> (m.n:Bool)",
+            ["Module projection: ExpectationMismatch"],
+          ),
+          (
+            "type R = rec R -> {type U(a) = {let n:a; let m:R}}..U in 1",
+            ["Type variable: TypKindMismatch"],
+          ),
+        ],
+      );
+    },
     check_type_errors(
       "A signature sees its enclosing binder at its kind and keeps recursive entries",
       [
