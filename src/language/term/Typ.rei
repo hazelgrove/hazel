@@ -441,7 +441,14 @@ type in_exp = {
   f_binder: (Ctx.t, TPat.t) => Ctx.t,
   f_decl: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
 };
-let map_types_in_exp: (in_exp, Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
+let map_types_in_exp:
+  (
+    ~value: (Ctx.t, TermBase.Exp.t) => TermBase.Exp.t=?,
+    in_exp,
+    Ctx.t,
+    TermBase.Exp.t
+  ) =>
+  TermBase.Exp.t;
 
 /* A variable (including a capitalized one parsed as a constructor). */
 let value_binding: (Ctx.t, TermBase.Exp.t) => option(Ctx.var_entry);

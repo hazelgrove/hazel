@@ -191,6 +191,84 @@ let other_names = (definitions, ctx: Ctx.t, called: IdTagged.IdTag.called) => {
     );
 };
 
+/* Try names in order of distance, including an unreadable intermediate
+   name only as a way to reach the next. Each spelling is tried once. */
+let choose_name = (~fuel, ~by_name, ~written_out, ~more, names) => {
+  let seen = ref([]);
+  let fresh = called => {
+    let name = applied(called);
+    if (List.exists(seen^, ~f=Typ.fast_equal(name))) {
+      false;
+    } else {
+      seen := [name, ...seen^];
+      true;
+    };
+  };
+  let rec choose = (remaining, names) =>
+    switch (by_name(names)) {
+    | Some(ty) => ty
+    | None when remaining <= 0 || List.is_empty(names) => written_out()
+    | None =>
+      let next = List.concat_map(names, ~f=more) |> List.filter(~f=fresh);
+      choose(remaining - 1, next);
+    };
+  choose(fuel, List.filter(names, ~f=fresh));
+};
+
+/* A free module in a proposition may need another name in the
+   display scope. Its second names are exactly the module edges
+   above. A type alias can never name a value. */
+let show_quoted = (~fuel, ctx, e: TermBase.Exp.t) =>
+  switch (e.annotation.quoted) {
+  | None
+  | Some(FreeName(_)) => e
+  | Some(ModulePath(path)) =>
+    let reads_as = exp =>
+      Typ.value_path(
+        ~root=
+          e =>
+            Option.map(Typ.value_binding(ctx, e), ~f=v =>
+              Typ.temp(Var(v.name))
+            ),
+        ~select=(_, p) => Typ.is_sig(Typ.projection_head(ctx, p)),
+        exp,
+      )
+      |> Option.exists(~f=p => Typ.equal(Typ.canonical_path(ctx, p), path));
+    let rec as_exp = ty =>
+      switch (Typ.term_of(ty)) {
+      | Var(x) => Some(TempGrammar.Exp.var(TyVar.written(x)))
+      | Path(Select(prefix, ModuleStep, label)) =>
+        Option.map(as_exp(prefix), ~f=p => TempGrammar.Exp.dot(p, label))
+      | _ => None
+      };
+    reads_as(e)
+      ? e
+      : choose_name(
+          ~fuel,
+          ~more=other_names(lazy([]), ctx),
+          ~by_name=
+            names =>
+              List.find_map(names, ~f=called =>
+                Option.bind(as_exp(applied(called)), ~f=exp =>
+                  Option.some_if(
+                    reads_as(exp),
+                    {
+                      ...exp,
+                      annotation: e.annotation,
+                    },
+                  )
+                )
+              ),
+          ~written_out=() => e,
+          [
+            {
+              IdTagged.IdTag.name: path,
+              args: [],
+            },
+          ],
+        );
+  };
+
 /* [arg] without the variables that cannot be read here and stand for no type,
    unless the type it is an argument of has them as well. */
 let nameable_arg =
@@ -348,34 +426,17 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
              )
              |> Typ.apply_written_abs
        );
-  /* Try names in order of distance, including an unreadable intermediate
-     name only as a way to reach the next. Each spelling is tried once. */
-  let otherwise = (~itself, ~written_out: unit => Typ.t): Typ.t => {
-    let seen = ref([]);
-    let fresh = called => {
-      let name = applied(called);
-      if (List.exists(seen^, ~f=Typ.fast_equal(name))) {
-        false;
-      } else {
-        seen := [name, ...seen^];
-        true;
-      };
-    };
-    let rec choose = (remaining, names) =>
-      switch (by_name(names)) {
-      | Some(ty) => ty
-      | None when remaining <= 0 || List.is_empty(names) => written_out()
-      | None =>
-        let next =
-          List.concat_map(names, ~f=name =>
-            other_names(definitions, ctx, name)
-            @ Option.to_list(Option.bind(defined_as(name), ~f=written_name))
-          )
-          |> List.filter(~f=fresh);
-        choose(remaining - 1, next);
-      };
-    choose(fuel, List.filter(itself @ Typ.names_of(ty), ~f=fresh));
-  };
+  let otherwise = (~itself, ~written_out) =>
+    choose_name(
+      ~fuel,
+      ~by_name,
+      ~written_out,
+      ~more=
+        name =>
+          other_names(definitions, ctx, name)
+          @ Option.to_list(Option.bind(defined_as(name), ~f=written_name)),
+      itself @ Typ.names_of(ty),
+    );
   let structure = (): Typ.t =>
     switch (term) {
     | Var(_)
@@ -391,6 +452,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
         called(~fuel, ~definitions, new_scope(ctx), ty);
       ProofOf(
         Typ.map_types_in_exp(
+          ~value=show_quoted(~fuel),
           {
             f_typ: called_in,
             f_binder: (ctx, tp) =>

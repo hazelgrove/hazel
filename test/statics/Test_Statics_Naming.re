@@ -378,6 +378,26 @@ let shown_tests = [
     "[P.I.T]",
   ),
   shows(
+    "A proposition uses the name still in scope after a shadow",
+    "module A={let x=true} in let saved:proof_of A.x end=? in module B=A in module A={let x=false} in let it=saved in it",
+    "proof_of B.x end",
+  ),
+  shows(
+    "A second name for a whole quoted prefix",
+    "module A={module I={let x=true}} in let saved:proof_of A.I.x end=? in let b=A.I in module A={} in let it=saved in it",
+    "proof_of b.x end",
+  ),
+  shows(
+    "A quoted alias can be longer than the original name",
+    "module A={let x=true} in let saved:proof_of A.x end=? in module P={module J=A} in module A={} in let it=saved in it",
+    "proof_of P.J.x end",
+  ),
+  shows(
+    "A binder in a quotation can hide one of two aliases",
+    "module A={let x=true} in let saved:proof_of let b=false in A.x end=? in module C=A in let b=A in module A={} in let it=saved in it",
+    "proof_of let b = false in C.x end",
+  ),
+  shows(
     "A sibling type in a proposition gets its module's name",
     "module M={type T=Bool;let x=proof_object (true:T) end} in let it=M.x in it",
     "proof_of(true:M.T) end",

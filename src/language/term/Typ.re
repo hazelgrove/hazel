@@ -1988,9 +1988,9 @@ type in_exp = {
 };
 /* The names are in scope where statics has them: a variable of a pattern in
    the parts of the pattern after it too, and a function's in the function. */
-let map_with_values =
+let map_types_in_exp =
     (
-      ~value,
+      ~value=(_, e) => e,
       { f_typ, f_binder, f_decl }: in_exp,
       ctx: Ctx.t,
       exp: TermBase.Exp.t,
@@ -2184,8 +2184,6 @@ let map_with_values =
   };
   go(ctx, exp);
 };
-
-let map_types_in_exp = map_with_values(~value=(_, e) => e);
 
 /* Whether a path may go on from [ty], or, if [is_value], from a value of that type:
    from a module, or from a type with members or entries. */
@@ -2810,7 +2808,7 @@ and resolve_vars_in_exp =
     | Some(_)
     | None =>
       let resolved =
-        map_with_values(
+        map_types_in_exp(
           ~value=quoted_value(~reduce),
           {
             f_typ: (ctx, ty) => resolve_vars(~reduce, ctx, ty),
