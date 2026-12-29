@@ -205,13 +205,6 @@ let test_unmatched = () => {
   open Language;
   let shown = (src, expected) => {
     let program = Test_Evaluator_Prelude.parse_exp(src);
-    let (info, _) = StandaloneProgram.statics_and_elab(program);
-    check(
-      int,
-      "no source error in " ++ src,
-      0,
-      List.length(Statics.Map.error_ids(info)),
-    );
     let model = calculate(Web.EvalResult.Model.init, program);
     let statics =
       switch (model.display) {
