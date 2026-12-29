@@ -4837,7 +4837,21 @@ and uexp_to_info_map_core =
             );
           };
         };
-      let (c, m) = go_items(~ctx, ~siblings=Ctx.TyVarMap.empty, items, m);
+      let type_names =
+        List.filter_map(items, ~f=(item: Mod.t) =>
+          switch (item.term) {
+          | ModType(tp, _) =>
+            Option.map(TPat.head_name_of(tp), ~f=TyVar.written)
+          | _ => None
+          }
+        );
+      let (c, m) =
+        go_items(
+          ~ctx=Ctx.with_type_items(ctx, type_names),
+          ~siblings=Ctx.TyVarMap.empty,
+          items,
+          m,
+        );
       let have_items = c.members;
       let as_sig = items =>
         Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
@@ -7344,7 +7358,16 @@ and resolved_utyp_to_info_map_once =
     let (scoped, ty) =
       switch (s) {
       | Open(items) =>
-        let scopes = TypeDecl.sig_item_scopes(ctx, items);
+        let names =
+          List.filter_map(items, ~f=(item: Sig.t) =>
+            switch (item.term) {
+            | SigType(tp, _) =>
+              Option.map(TPat.head_name_of(tp), ~f=TyVar.written)
+            | _ => None
+            }
+          );
+        let scopes =
+          TypeDecl.sig_item_scopes(Ctx.with_type_items(ctx, names), items);
         (
           List.map(
             ~f=
