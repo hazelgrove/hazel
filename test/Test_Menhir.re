@@ -3086,6 +3086,32 @@ let shrink_and_convert_group = {
         },
       ),
       test_case(
+        "A signature view owns one pair of parentheses on every trip",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let view = PathAsc(TypVar("M"), TypVar("S"));
+          let convert = t => Conversion.Typ.(of_core(of_menhir_ast(t)));
+          List.iter(
+            [view, ParenTyp(view), ParenTyp(ParenTyp(view))],
+            ~f=p => {
+              let call = TypParamAp(TypVar("F"), p);
+              List.iter(
+                [
+                  p,
+                  ModuleProjection(p, LabelType("T")),
+                  ModuleProjection(call, LabelType("T")),
+                ],
+                ~f=t => {
+                  check(typ, show_typ(t), t, convert(t));
+                  check(typ, "a second trip", t, convert(convert(t)));
+                },
+              );
+            },
+          );
+        },
+      ),
+      test_case(
         "Shrinking a type application keeps argument tuples in place",
         `Quick,
         () => {

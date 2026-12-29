@@ -1088,6 +1088,8 @@ and Typ: {
     switch (typ.term) {
     | Path(Literal(a)) => PathLiteral(a)
     | Path(Instantiate(p, t)) => PathInst(of_core(p), of_core(t))
+    /* PathAsc supplies its own parentheses. Keep any further grouping. */
+    | Parens({ term: Path(Narrow(p, t)), _ })
     | Path(Narrow(p, t)) => PathAsc(of_core(p), of_core(t))
     | Atom(Int) => IntType
     | Atom(SInt) => SIntType
