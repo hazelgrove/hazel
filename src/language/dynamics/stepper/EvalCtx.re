@@ -8,7 +8,7 @@ type term =
   | Seq2(DHExp.t, t)
   | Let1(Pat.t, t, DHExp.t)
   | Let2(Pat.t, DHExp.t, t)
-  | Theorem(Pat.t, DHExp.t, t)
+  | Theorem(Pat.t, DHExp.t, Proof.t, t)
   | Fun(Pat.t, t, option(Typ.t), option(Var.t))
   | FixF(Pat.t, t, option(Environment.t(Exp.t)))
   | TypAp(t, Typ.t)
@@ -20,6 +20,7 @@ type term =
   | If2(DHExp.t, t, DHExp.t)
   | If3(DHExp.t, DHExp.t, t)
   | UnOp(Operators.op_un, t)
+  | Standard(t)
   | BinOp1(Operators.op_bin, t, DHExp.t)
   | BinOp2(Operators.op_bin, DHExp.t, t)
   | TupleExtension1(t, DHExp.t)
@@ -103,6 +104,9 @@ let rec compose = (ctx: t, d: DHExp.t): DHExp.t => {
     | UnOp(op, ctx) =>
       let d1 = compose(ctx, d);
       UnOp(op, d1) |> wrap;
+    | Standard(ctx) =>
+      let d1 = compose(ctx, d);
+      Standard(d1) |> wrap;
     | BinOp1(op, ctx, d2) =>
       let d1 = compose(ctx, d);
       BinOp(op, d1, d2) |> wrap;
@@ -151,9 +155,9 @@ let rec compose = (ctx: t, d: DHExp.t): DHExp.t => {
     | Let2(dp, d1, ctx) =>
       let d = compose(ctx, d);
       Let(dp, d1, d) |> wrap;
-    | Theorem(dp, d1, ctx) =>
+    | Theorem(dp, d1, pf, ctx) =>
       let d = compose(ctx, d);
-      Theorem(dp, d1, d) |> wrap;
+      Theorem(dp, d1, pf, d) |> wrap;
     | Fun(dp, ctx, typ, v) =>
       let d = compose(ctx, d);
       Fun(dp, d, typ, v) |> wrap;

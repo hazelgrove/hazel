@@ -121,9 +121,9 @@ and go = (env: Environment.t(Exp.t), exp: Exp.t) =>
         | FixF(p, e, None) =>
           let (env', p') = in_pat(env, env, p);
           FixF(p', go(env', e), None) |> rewrap;
-        | Theorem(p, e1, e2) =>
-          let (env', p') = in_pat(env, env, p);
-          Theorem(p', go(env, e1), go(env', e2)) |> rewrap;
+        // A theorem's name is in the theorem namespace and binds no variable
+        | Theorem(p, e1, pf, e2) =>
+          Theorem(p, go(env, e1), pf, go(env, e2)) |> rewrap
         | Forall(pat, e) =>
           let (env', pat') = in_pat(env, env, pat);
           Forall(pat', go(env', e)) |> rewrap;
@@ -160,11 +160,11 @@ and go = (env: Environment.t(Exp.t), exp: Exp.t) =>
         | Cons(_)
         | ListConcat(_)
         | UnOp(_)
+        | Standard(_)
         | BinOp(_)
         | BuiltinFun(_)
         | Asc(_)
         | LivelitName(_)
-        | ProofObject(_)
         | Undefined
         | Module(_)
         | ModuleExp(_) => cont(e)
@@ -241,6 +241,10 @@ and in_pat =
     let (env', p1') = in_pat(env_outer, env_acc, p1);
     let (env'', p2') = in_pat(env_outer, env', p2);
     (env'', Cons(p1', p2') |> Pat.fresh);
+  | Add(p1, p2) =>
+    let (env', p1') = in_pat(env_outer, env_acc, p1);
+    let (env'', p2') = in_pat(env_outer, env', p2);
+    (env'', Add(p1', p2') |> Pat.fresh);
   | Ap(p1, p2) =>
     let (env', p1') = in_pat(env_outer, env_acc, p1);
     let (env'', p2') = in_pat(env_outer, env', p2);
@@ -253,6 +257,9 @@ and in_pat =
     let t' = in_typ(env_outer, t);
     let (env', p1') = in_pat(env_outer, env_acc, p1);
     (env', Asc(p1', t') |> Pat.fresh);
+  | Standard(p1, fact) =>
+    let (env', p1') = in_pat(env_outer, env_acc, p1);
+    (env', Standard(p1', fact) |> Pat.fresh);
   };
 }
 
@@ -283,7 +290,6 @@ and in_typ = (env: Environment.t(Exp.t), typ: Typ.t) =>
         | Poly(_, _)
         | ProdProjection(_, _)
         | ProdExtension(_, _)
-        | ProofOf(_)
         | Sig(_)
         | DrvQuoteTy(_) => cont(t)
         };

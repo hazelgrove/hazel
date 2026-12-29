@@ -37,7 +37,8 @@ type fun_examples =
   | Tuple2
   | Tuple3
   | Ctr
-  | Ap;
+  | Ap
+  | Add;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type let_examples =
@@ -57,7 +58,8 @@ type let_examples =
   | Tuple2
   | Tuple3
   | Ctr
-  | Ap;
+  | Ap
+  | Add;
 
 [@deriving (show({with_path: false}), sexp, yojson)]
 type numeric_bin_op_examples =
@@ -101,7 +103,6 @@ type example_id =
   | TupleExtension3
   | Let(let_examples)
   | Theorem
-  | ProofOf
   | Forall
   | Yes
   | UseExp1
@@ -156,7 +157,26 @@ type example_id =
   | SigLet1
   | SigType1
   | ModuleKeyword1
-  | ModuleKeywordDecl1;
+  | ModuleKeywordDecl1
+  /* Prover forms */
+  | ProofSeq1
+  | ProofAxiom1
+  | ProofAxiomWith1
+  | ProofAxiomRev1
+  | ProofAxiomRevWith1
+  | ProofRewrite1
+  | ProofEval1
+  | ProofFocus1
+  | ProofFocus2
+  | ProofCases1
+  | ProofInduction1
+  | ProofForall1
+  | ProofAssume1
+  | ProofGeneralize1
+  | ProofRevert1
+  | ProofRevertWith1
+  | ProofHave1
+  | ProofAlias1;
 
 /* No deriving: nothing serializes an `example`, `form` or `group`. Only the id
    enums need serializers, because `ExplainThisModel.t` is what `Store`
@@ -190,7 +210,8 @@ type pat_sub_form_id =
   | Tuple3
   | Ctr
   | ApFunc
-  | ApCons;
+  | ApCons
+  | Add;
 
 /* `enumerate` gives all_of_form_id, which the characterization test uses to
    tell "this doc is not covered by the corpus" apart from "this doc cannot be
@@ -224,7 +245,6 @@ type form_id =
   | LetExp(pat_sub_form_id)
   | FixExp(pat_sub_form_id)
   | TheoremExp
-  | ProofObjectExp
   | TypFunApExp
   | FunApExp
   | ConApExp
@@ -255,6 +275,7 @@ type form_id =
   | ListNilPat
   | ConsPat
   | Cons2Pat
+  | AddPat
   | LabeledPat
   | TuplePat
   | Tuple2Pat
@@ -285,7 +306,6 @@ type form_id =
   | DotTyp
   | Label
   | ForallExp
-  | ProofOfTyp
   | LabelledSumTyp
   | SumTypUnaryConstructorDef
   | SumTypNullaryConstructorDef
@@ -307,7 +327,26 @@ type form_id =
   | SigLetDecl
   | SigTypeDecl
   | ModuleKeywordExp
-  | ModuleKeywordDecl;
+  | ModuleKeywordDecl
+  /* Prover forms: the Proof sort's own steps. */
+  | ProofEmptyHole
+  | ProofMultiHole
+  | ProofInvalid
+  | ProofSeqStep
+  | ProofAxiomStep
+  | ProofAxiomRevStep
+  | ProofRewriteStep
+  | ProofEvalStep
+  | ProofFocusStep
+  | ProofCasesStep
+  | ProofInductionStep
+  | ProofForallStep
+  | ProofAssumeStep
+  | ProofGeneralizeStep
+  | ProofRevertStep
+  | ProofHaveStep
+  /* Hypothesis naming: `alias`. */
+  | ProofAliasStep;
 
 type form = {
   id: form_id,

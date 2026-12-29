@@ -21,7 +21,6 @@ type cls =
   | Var
   | Let
   | Theorem
-  | ProofObject
   | Forall
   | FixF
   | TyAlias
@@ -39,6 +38,7 @@ type cls =
   | Projector
   | Cons
   | UnOp(Operators.op_un)
+  | Standard
   | BinOp(Operators.op_bin)
   | BuiltinFun
   | Match
@@ -131,7 +131,6 @@ let rec strip_wrappers = (e: t): t =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -148,6 +147,7 @@ let rec strip_wrappers = (e: t): t =>
   | Cons(_)
   | ListConcat(_)
   | UnOp(_)
+  | Standard(_)
   | BinOp(_)
   | BuiltinFun(_)
   | Match(_)
@@ -180,7 +180,6 @@ let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   | Var(_) => Var
   | Let(_) => Let
   | Theorem(_) => Theorem
-  | ProofObject(_) => ProofObject
   | Forall(_) => Forall
   | FixF(_) => FixF
   | TyAlias(_) => TyAlias
@@ -205,6 +204,7 @@ let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   | Cons(_) => Cons
   | ListConcat(_) => ListConcat
   | UnOp(op, _) => UnOp(op)
+  | Standard(_) => Standard
   | BinOp(op, _, _) => BinOp(op)
   | BuiltinFun(_) => BuiltinFun
   | Match(_) => Match
@@ -241,7 +241,6 @@ let show_cls: cls => string =
   | Var => "Variable reference"
   | Let => "Let expression"
   | Theorem => "Theorem expression"
-  | ProofObject => "Proof placeholder"
   | Forall => "Forall expression"
   | FixF => "Fixpoint operator"
   | TyAlias => "Type Alias definition"
@@ -260,6 +259,7 @@ let show_cls: cls => string =
   | ListConcat => "List Concatenation"
   | BinOp(op) => Operators.show_binop(op)
   | UnOp(op) => Operators.show_unop(op)
+  | Standard => "Standardness"
   | BuiltinFun => "Built-in Function"
   | Match => "Case expression"
   | LivelitName => "Livelit name"
@@ -300,7 +300,6 @@ let rec match_tup_label: t => option((LabeledTuple.label, t)) = {
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -317,6 +316,7 @@ let rec match_tup_label: t => option((LabeledTuple.label, t)) = {
     | Cons(_)
     | ListConcat(_)
     | UnOp(_)
+    | Standard(_)
     | BinOp(_)
     | BuiltinFun(_)
     | Match(_)
@@ -371,7 +371,6 @@ let rec is_fun = (e: t) => {
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -388,6 +387,7 @@ let rec is_fun = (e: t) => {
   | ListConcat(_)
   | Closure(_)
   | UnOp(_)
+  | Standard(_)
   | BinOp(_)
   | Match(_)
   | LivelitName(_)
@@ -430,7 +430,6 @@ let rec is_tuple_of_functions = (e: t) =>
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -446,6 +445,7 @@ let rec is_tuple_of_functions = (e: t) =>
     | Cons(_)
     | ListConcat(_)
     | UnOp(_)
+    | Standard(_)
     | BinOp(_)
     | Match(_)
     | LivelitName(_)
@@ -480,7 +480,6 @@ let rec ctr_name = (e: t): option(Constructor.t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -497,6 +496,7 @@ let rec ctr_name = (e: t): option(Constructor.t) =>
   | Cons(_)
   | ListConcat(_)
   | UnOp(_)
+  | Standard(_)
   | BinOp(_)
   | BuiltinFun(_)
   | Match(_)
@@ -543,7 +543,6 @@ let rec get_num_of_functions = (e: t) =>
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | Filter(_)
     | TyAlias(_)
@@ -558,6 +557,7 @@ let rec get_num_of_functions = (e: t) =>
     | Cons(_)
     | ListConcat(_)
     | UnOp(_)
+    | Standard(_)
     | BinOp(_)
     | Match(_)
     | LivelitName(_)
@@ -631,7 +631,6 @@ let rec get_fn_name = (e: t) => {
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | TyAlias(_)
   | Use(_)
@@ -647,6 +646,7 @@ let rec get_fn_name = (e: t) => {
   | Cons(_)
   | ListConcat(_)
   | UnOp(_)
+  | Standard(_)
   | BinOp(_)
   | BuiltinFun(_)
   | Match(_)
@@ -687,7 +687,6 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | TyAlias(_)
   | Use(_)
@@ -703,6 +702,7 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | Cons(_)
   | ListConcat(_)
   | UnOp(_)
+  | Standard(_)
   | BinOp(_)
   | BuiltinFun(_)
   | Match(_)
@@ -779,8 +779,8 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
+  | Standard(_)
   | FixF(_)
   | Use(_)
   | Ap(_)
@@ -814,11 +814,67 @@ let written_apart =
     map_term(~f_exp, ~f_typ, ~f_tpat, exp)
   );
 
-/* Does any name in `vs` occur free in `e`?
+/* Read a pattern as an expression, so that the statics and the checker
+ * build a split's case equation `scrut == pat` the same way. It lives here because `Pat` can't depend on `Exp`.
+ *
+ * `Wild` has no expression counterpart; it becomes `true`. A split never
+ * reads a pattern with a wildcard this way (`Pat.has_wild`). */
+let rec of_pat = (pat: Pat.t): t => {
+  let term = pat |> Pat.term_of;
+  let rewrap: term => t =
+    term => {
+      term,
+      annotation: pat.annotation,
+    };
+  switch (term) {
+  | Invalid(x) => rewrap(Invalid(x))
+  | EmptyHole => rewrap(EmptyHole)
+  | MultiHole(xs) => rewrap(MultiHole(xs))
+  | Wild => rewrap(Atom(Bool(true)))
+  | Atom(a) => rewrap(Atom(a))
+  | ListLit(xs) => rewrap(ListLit(List.map(~f=of_pat, xs)))
+  | Constructor(c, t) => rewrap(Constructor(c, t))
+  | Cons(e1, e2) => rewrap(Cons(of_pat(e1), of_pat(e2)))
+  | Add(p1, p2) =>
+    let op: Operators.op_bin =
+      switch (Pat.Addition.split(p1, p2)) {
+      | Some((_, Nat(_))) => Nat(Plus)
+      | Some((_, SInt(_))) => SInt(Plus)
+      | Some((_, Int(_) | Float(_) | Bool(_) | String(_)))
+      | None => Int(Plus)
+      };
+    rewrap(BinOp(op, of_pat(p1), of_pat(p2)));
+  | Var(x) => rewrap(Var(x))
+  | Tuple(xs) => rewrap(Tuple(List.map(~f=of_pat, xs)))
+  | Parens(e) => rewrap(Parens(of_pat(e)))
+  | Projector(data, e) => rewrap(Projector(data, of_pat(e)))
+  | Ap(e1, e2) => rewrap(Ap(Forward, of_pat(e1), of_pat(e2)))
+  | Asc(e, t1) => rewrap(Asc(of_pat(e), t1))
+  | Label(l) => rewrap(Label(l))
+  | ExplicitNonlabel => rewrap(ExplicitNonlabel)
+  | TupLabel(l, e) => rewrap(TupLabel(of_pat(l), of_pat(e)))
+  | Standard(p, _) => of_pat(p)
+  };
+};
+
+/* `!!e`, the fact a binder `p !! h` names, with `e` the binder read as an
+ * expression without its ascriptions, as goals mention it. */
+let standard_fact = (p: Pat.t): t => {
+  let bare =
+    map_term(~f_exp=(continue, e) =>
+      switch (term_of(e)) {
+      | Asc(inner, _) => continue(inner)
+      | _ => continue(e)
+      }
+    );
+  fresh(Standard(bare(of_pat(p))));
+};
+
+/* Does any name in `vs` occur free in `e`, given `bound` already in scope?
  *
  * Binding structure follows the statics: a `let`'s binder scopes over its
  * body only (a recursive definition is elaborated to a `FixF`, which binds
- * the name itself), and a theorem's name scopes over its body. As in the
+ * the name itself), and a theorem's name binds no variable. As in the
  * statics, `Closure(env, body)` looks only at `body`: expanding `env`
  * would inline the whole environment, the blow-up this walk exists to
  * avoid.
@@ -828,7 +884,7 @@ let written_apart =
  * enclosing scope. Forms whose binders aren't tracked here (type binders,
  * module items) fall through too, which can only report a bound name as
  * free. */
-let occurs_free_any = (vs: list(Var.t), e: t): bool => {
+let occurs_free_any = (~bound: list(Var.t)=[], vs: list(Var.t), e: t): bool => {
   let found = ref(false);
   let rec f_exp = (bound: list(Var.t), cont, e: t): t => {
     if (! found^) {
@@ -850,10 +906,9 @@ let occurs_free_any = (vs: list(Var.t), e: t): bool => {
         go_pat(bound, p);
         go(bound, def);
         under(Pat.bound_vars(p) @ bound, [body]);
-      | Theorem(p, stmt, body) =>
+      | Theorem(p, stmt, _, body) =>
         go_pat(bound, p);
-        go(bound, stmt);
-        under(Pat.bound_vars(p) @ bound, [body]);
+        under(bound, [stmt, body]);
       | Forall(p, body) =>
         go_pat(bound, p);
         under(Pat.bound_vars(p) @ bound, [body]);
@@ -886,7 +941,6 @@ let occurs_free_any = (vs: list(Var.t), e: t): bool => {
       | TupLabel(_)
       | Dot(_)
       | LivelitName(_)
-      | ProofObject(_)
       | TyAlias(_)
       | Use(_)
       | Ap(_)
@@ -907,6 +961,7 @@ let occurs_free_any = (vs: list(Var.t), e: t): bool => {
       | TupleExtension(_)
       | Asc(_)
       | Module(_)
+      | Standard(_)
       | ModuleExp(_) => ignore(cont(e))
       };
     };
@@ -915,6 +970,6 @@ let occurs_free_any = (vs: list(Var.t), e: t): bool => {
   and go = (bound, e) => ignore(map_term(~f_exp=f_exp(bound), e))
   and go_pat = (bound, p) => ignore(Pat.map_term(~f_exp=f_exp(bound), p))
   and go_typ = (bound, t) => ignore(Typ.map_term(~f_exp=f_exp(bound), t));
-  go([], e);
+  go(bound, e);
   found^;
 };

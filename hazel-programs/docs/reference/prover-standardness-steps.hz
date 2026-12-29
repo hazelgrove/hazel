@@ -1,0 +1,68 @@
+# STANDARDNESS: WHICH STEPS ASK #
+
+# count(n) has a value only for n >= 0: below that it never #
+# reaches 0. So the checker can't show count(n) standard for every #
+# Int n, and each theorem from by_rule to by_cases reads #
+# incomplete, 1 open. Every step still goes through: click a red #
+# !! circle to read what its step asks. #
+let count = fun (n: Int) -> if n == 0 then 0 else 1 + count(n - 1) in
+
+theorem add_zero = forall a: Int -> a + 0 == a proof
+  at a + 0 do algebra a end end;
+  rewrite refl end
+in
+
+# A rule's variables stand for standard values, so the value each #
+# is set to has to be standard. Here add_zero's a is count(n). #
+theorem by_rule = forall n: Int -> count(n) + 0 == count(n) proof
+  at count(n) + 0 do rewrite add_zero end end;
+  rewrite refl end
+in
+
+# algebra reads a call as an unknown number. #
+theorem by_algebra = forall n: Int -> count(n) + 0 == count(n) proof
+  at count(n) + 0 do algebra count(n) end end;
+  rewrite refl end
+in
+
+# assume makes its antecedent a fact, so that has to be standard. #
+theorem by_assume = forall n: Int -> count(n) > 0 ==> count(n) > 0 proof
+  assume h = count(n) > 0 =>
+  rewrite h end
+in
+
+# cases and induction split on the values of a computed expression. #
+theorem by_cases = forall n: Int -> (if count(n) > 0 then 1 else 1) == 1 proof
+  cases count(n) > 0
+  | true => at if true then 1 else 1 do step end; step
+  | false => at if false then 1 else 1 do step end; step
+  end
+in
+
+# refl asks for nothing: e == e holds whatever e is. #
+theorem by_refl = forall n: Int -> count(n) == count(n) proof
+  rewrite refl end
+in
+
+# Nor does step: it hands a function its argument as it is, a #
+# value or not. #
+theorem by_step = forall n: Int -> (fun (x: Int) -> x - x)(count(n)) == count(n) - count(n) proof
+  at (fun (x: Int) -> x - x)(count(n)) do step end;
+  rewrite refl end
+in
+
+# So inside a function's body, the parameter isn't known to be #
+# standard. A rule cited at x there leaves !!x open, and nothing #
+# closes it: in_body reads incomplete, 1 open. Apply the function #
+# first, as in_body_ok does. #
+theorem in_body = (fun (x: Int) -> x + 0)(2) == 2 proof
+  at x + 0 do rewrite add_zero end end;
+  at (fun (x: Int) -> x)(2) do step end;
+  step
+in
+theorem in_body_ok = (fun (x: Int) -> x + 0)(2) == 2 proof
+  at (fun (x: Int) -> x + 0)(2) do step end;
+  at 2 + 0 do rewrite add_zero end end;
+  step
+in
+¿

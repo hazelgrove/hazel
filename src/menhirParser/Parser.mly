@@ -93,6 +93,7 @@ open AST
 %token L_AND
 %token L_OR
 %token L_NOT
+%token STANDARD
 (*bitwise ops*)
 %token COMMA
 %token COLON
@@ -118,7 +119,25 @@ open AST
 
 %token SEMI_COLON
 
+(* Prover forms *)
 %token IMPLIES
+%token FORALL
+%token THEOREM
+%token PROOF
+%token ASSUME
+%token GENERALIZE
+%token HAVE
+%token REVERT
+%token INDUCTION
+%token CASES
+%token ALIAS
+%token REWRITE
+%token REWRITELEFT
+%token ALGEBRA
+%token WITH
+%token AT
+%token INDEX
+%token DO
 
 
 
@@ -131,6 +150,12 @@ open AST
 %nonassoc BINDER_BODY
 %right SUM_TYP
 %nonassoc IF_EXP
+
+/* Proof prefix forms (`forall p =>`, `assume h = e =>`, `revert e =>`,
+   `generalize e =>`) bind at Precedence.fun_, which is looser than the
+   proof-sequence `;` (Precedence.semi) — so `assume h = e => a; b` puts the
+   whole sequence in the body, matching the segment parser. */
+%nonassoc PROOF_PRE
 
 /* Flat sequences - tighter than structural forms */
 %right SEMI_COLON
@@ -178,7 +203,7 @@ open AST
 %right  CONS
 
 %left PLUS MINUS PLUS_FLOAT MINUS_FLOAT TUPLE_EXTENSION
-%left DIVIDE TIMES TIMES_FLOAT DIVIDE_FLOAT L_NOT
+%left DIVIDE TIMES TIMES_FLOAT DIVIDE_FLOAT L_NOT STANDARD
 
 %right POWER POWER_FLOAT
 %nonassoc UMINUS   /* Unary minus (prefix) */
@@ -255,8 +280,31 @@ binExp:
     | e1 = exp; b = binOp; e2 = exp { BinExp (e1, b, e2) }
     | e1 = exp; CONCAVE_HOLE; e2 = exp { BinHole (e1, e2) }
 
+(* Proof keywords are tokens so that proof syntax can see them, but anywhere
+   a name goes they are ordinary names, as in the editor. Each needs an arm
+   here and an entry in the lexer's prover_keywords. `theorem` and `forall`
+   stay reserved: they open expression forms, so as names they would clash
+   with those forms on `(`, and the editor reserves them too. *)
+name:
+    | i = IDENT { i }
+    | PROOF { "proof" }
+    | ASSUME { "assume" }
+    | GENERALIZE { "generalize" }
+    | HAVE { "have" }
+    | REVERT { "revert" }
+    | CASES { "cases" }
+    | INDUCTION { "induction" }
+    | ALIAS { "alias" }
+    | REWRITE { "rewrite" }
+    | REWRITELEFT { "rewriteleft" }
+    | ALGEBRA { "algebra" }
+    | WITH { "with" }
+    | AT { "at" }
+    | INDEX { "index" }
+    | DO { "do" }
+
 label:
-    | l = IDENT { l }
+    | l = name { l }
     | l = QUOTED_LABEL { l }
     (* Ill-sorted labels appear in error-demo slides: (1="hello") *)
     | i = INT { Bigint.to_string(i) }
@@ -284,7 +332,7 @@ sumTyp:
     
 typ:
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
-    | c = IDENT { TypVar(c) }
+    | c = name { TypVar(c) }
     | T_TYP; s = STRING { InvalidTyp(s) }
     | PROJECTOR_INVOKE; OPEN_PAREN; t = typ; CLOSE_PAREN; { t }
     | INT_TYPE { IntType }
@@ -349,7 +397,7 @@ nonAscriptingPat:
     | FLOAT_TYPE { ConstructorPat("Float", None) }
     | BOOL_TYPE { ConstructorPat("Bool", None) }
     | STRING_TYPE { ConstructorPat("String", None) }
-    | p = IDENT { VarPat(p) }
+    | p = name { VarPat(p) }
     | i = INT { AtomPat (Int i) }
     | f = FLOAT { AtomPat (Float f) }
     | s = STRING { AtomPat (String s)}
@@ -387,15 +435,15 @@ funAscAtom:
     | UNIT; COLON; t = ascTyp; { AscPat(TuplePat([]), t) } %prec PAT_ASC
     | UNIT; COLON; t = ascTyp; CONCAVE_HOLE; q = patOnlyAtom; { BinHolePat(AscPat(TuplePat([]), t), q) }
 
-(* KNOWN CONFLICT FAMILIES: 58 shift/reduce states and 2 reduce/reduce
+(* KNOWN CONFLICT FAMILIES: 58 shift/reduce states and 3 reduce/reduce
    states, all resolved by menhir's defaults and pinned by the
    MenhirParser/MenhirFuzz/MenhirCorpus differential suites.
-   1. Fun parameters (2 states). After `FUN nonAscriptingPat`, CONS
-      shifts (s/r), and COLON/CONCAVE_HOLE reduce to funConsPat rather
-      than to a generic `pat` (r/r: funConsPat comes first in the
-      grammar), so all three stay parameter-level. After `FUN UNIT`,
-      COLON shifts into the ascribed-unit parameter (s/r). MakeTerm
-      parity.
+   1. Fun parameters (3 states). After `FUN nonAscriptingPat` or a
+      parameter-level `p +`, PLUS/CONS/COLON/CONCAVE_HOLE reduce to
+      funAddPat/funConsPat rather than to a generic `pat` (r/r: those
+      come first in the grammar), so all four stay parameter-level.
+      After `FUN UNIT`, COLON shifts into the ascribed-unit parameter
+      (s/r). MakeTerm parity.
    2. 52 s/r states on UNIT after a complete exp or pat: `()` could be
       a nullary application of what came before. Shift continues the
       inner exp, which is MakeTerm parity. The `exp ⧖ exp` and
@@ -407,8 +455,13 @@ funAscAtom:
       either wins.
    Adding grammar rules? Rerun the three suites; do not trust silence. *)
 funConsPat:
+    | p = funAddPat; { p }
+    | p = funAddPat; CONS; rest = funConsPat; { ConsPat(p, rest) }
+
+(* `+` binds tighter than `::` and associates left, as in `pat`. *)
+funAddPat:
     | p = nonAscriptingPat; { p }
-    | p = nonAscriptingPat; CONS; rest = funConsPat; { ConsPat(p, rest) }
+    | p = funAddPat; PLUS; q = nonAscriptingPat; { AddPat(p, q) }
 
 funPat:
     | p = funAscElem; { p }
@@ -419,9 +472,11 @@ funPat:
 pat:
     | p1 = pat; COLON; t1 = typ;  { AscPat(p1, t1) } %prec PAT_ASC
     | p1 = pat; COLON; t1 = typ; CONCAVE_HOLE; q = patOnlyAtom { BinHolePat(AscPat(p1, t1), q) }
+    | p1 = pat; STANDARD; h = pat;  { StandardPat(p1, h) }
     (* | p1 = pat; AS; p2 = pat; { AsPat(p1, p2) } *)
     | p1 = pat; CONS; p2 = pat { ConsPat(p1, p2) } 
     | p1 = pat; CONCAVE_HOLE; p2 = pat { BinHolePat(p1, p2) }
+    | p1 = pat; PLUS; p2 = pat { AddPat(p1, p2) }
     | p = nonAscriptingPat; { p }
 
 
@@ -456,7 +511,7 @@ ascTyp:
     | POLY; a = tpat; DASH_ARROW; t = ascTyp { PolyType(a, t) } %prec BINDER_BODY
     | REC; c = tpat; DASH_ARROW; t = ascTyp { RecType(c, t) } %prec BINDER_BODY
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
-    | c = IDENT { TypVar(c) }
+    | c = name { TypVar(c) }
     | INT_TYPE { IntType }
     | SINT_TYPE { SIntType }
     | NAT_TYPE { NatType }
@@ -476,7 +531,36 @@ ascTyp:
    production consumes. *)
 funExp: 
     | FUN; p = funPat; DASH_ARROW; e1 = exp; { Fun (p, e1, None) } %prec BINDER_BODY
-    | NAMED_FUN; name = IDENT; p = funPat; DASH_ARROW; e1 = exp { Fun (p, e1, Some(name)) } %prec BINDER_BODY
+    | NAMED_FUN; n = name; p = funPat; DASH_ARROW; e1 = exp { Fun (p, e1, Some(n)) } %prec BINDER_BODY
+
+forallExp:
+    | FORALL; p = funPat; DASH_ARROW; e = exp; { ForallExp (p, e) }
+
+(* Proof case: `| <pat> => <proof>`, the PRul analogue of `rul`. *)
+prul:
+    | TURNSTILE; p = pat; EQUAL_ARROW; pf = proof; { (p, pf) }
+
+proof:
+    | QUESTION { EmptyHoleProof }
+    | pf1 = proof; SEMI_COLON; pf2 = proof { ProofSeq(pf1, pf2) }
+    | OPEN_PAREN; pf = proof; CLOSE_PAREN { ParenProof(pf) }
+    | FORALL; p = pat; EQUAL_ARROW; pf = proof { ProofForall(p, pf) } %prec PROOF_PRE
+    | ASSUME; x = name; SINGLE_EQUAL; e = exp; EQUAL_ARROW; pf = proof { ProofAssumeNamed(VarPat(x), e, pf) } %prec PROOF_PRE
+    | ALIAS; x = pat; SINGLE_EQUAL; e = exp; EQUAL_ARROW; pf = proof { ProofAlias(x, e, pf) } %prec PROOF_PRE
+    | GENERALIZE; e = exp; EQUAL_ARROW; pf = proof { ProofGeneralize(e, pf) } %prec PROOF_PRE
+    | HAVE; x = name; SINGLE_EQUAL; e = exp; PROOF; sub = proof; EQUAL_ARROW; pf = proof { ProofHaveNamed(VarPat(x), e, sub, pf) } %prec PROOF_PRE
+    | REVERT; e = exp; EQUAL_ARROW; pf = proof { ProofRevert(e, pf) } %prec PROOF_PRE
+    | REVERT; e = exp; WITH; v = exp; SINGLE_EQUAL; i = exp; EQUAL_ARROW; pf = proof { ProofRevertWith(e, v, i, pf) } %prec PROOF_PRE
+    | REWRITE; eq = exp; END { ProofAxiom(eq) }
+    | REWRITELEFT; eq = exp; END { ProofAxiomRev(eq) }
+    | REWRITE; eq = exp; WITH; v = exp; SINGLE_EQUAL; i = exp; END { ProofAxiomWith(eq, v, i) }
+    | REWRITELEFT; eq = exp; WITH; v = exp; SINGLE_EQUAL; i = exp; END { ProofAxiomRevWith(eq, v, i) }
+    | ALGEBRA; e = exp; END { ProofAlgebrite(e) }
+    | x = IDENT { if String.equal x "step" then ProofEval else failwith ("Parse error: not a proof step: " ^ x) }
+    | AT; sel = exp; DO; pf = proof; END { ProofFocus(None, sel, pf) }
+    | AT; sel = exp; INDEX; n = INT; DO; pf = proof; END { ProofFocus(Some(Bigint.to_int_exn n), sel, pf) }
+    | CASES; e = exp; cases = list(prul); END { ProofCases(e, cases) }
+    | INDUCTION; e = exp; cases = list(prul); END { ProofInduction(e, cases) }
 
 
 %inline ifExp:
@@ -492,13 +576,14 @@ tpat:
     | TP_TPAT; s = STRING {InvalidTPat(s)}
     | p = PROJECTOR_INVOKE {InvalidTPat(p)}
     | QUESTION {EmptyHoleTPat}
-    | v = IDENT {VarTPat v}
+    | v = name {VarTPat v}
     | v = CONSTRUCTOR_IDENT {VarTPat v}
     | t1 = tpat; CONCAVE_HOLE; t2 = tpat {BinHoleTPat(t1, t2)}
 
 unExp:
     | MINUS; e = exp {UnOp(Int(Minus), e)} %prec UMINUS
     | L_NOT; e = exp {UnOp(Bool(Not), e)}
+    | STANDARD; e = exp {Standard(e)}
 
 tupExpEntry:
     | e = exp {e}
@@ -509,7 +594,7 @@ exp:
     | b = binExp { b }
     | i = INT { Atom (Int i) }
     | f = FLOAT { Atom (Float f) }
-    | v = IDENT { Var v }
+    | v = name { Var v }
     | l = LIVELIT_IDENT { LivelitName l }
     (* Base-type keywords are ordinary constructors in exp position
        (HTML's Int/Float/Bool/String nodes) — MakeTerm parity. *)
@@ -545,13 +630,15 @@ exp:
     | LET; p1 = pat; COMMA; ps = separated_nonempty_list(COMMA, pat); SINGLE_EQUAL; e1 = exp; IN; e2 = exp { Let (TuplePat(p1 :: ps), e1, e2) } %prec LET_EXP
     | LET; i = pat; SINGLE_EQUAL; e1 = exp; COMMA; es = separated_nonempty_list(COMMA, exp); IN; e2 = exp { Let (i, TupleExp(e1 :: es), e2) } %prec LET_EXP
     | LET; p1 = pat; COMMA; ps = separated_nonempty_list(COMMA, pat); SINGLE_EQUAL; e1 = exp; COMMA; es = separated_nonempty_list(COMMA, exp); IN; e2 = exp { Let (TuplePat(p1 :: ps), TupleExp(e1 :: es), e2) } %prec LET_EXP
-    | MODULE; i = IDENT; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { ModuleExp(VarPat(i), e1, e2) } %prec LET_EXP
+    | MODULE; i = name; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { ModuleExp(VarPat(i), e1, e2) } %prec LET_EXP
     | MODULE; c = CONSTRUCTOR_IDENT; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { ModuleExp(VarPat(c), e1, e2) } %prec LET_EXP
-    | MODULE; i = IDENT; COLON; t = typ; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { ModuleExp(AscPat(VarPat(i), t), e1, e2) } %prec LET_EXP
+    | MODULE; i = name; COLON; t = typ; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { ModuleExp(AscPat(VarPat(i), t), e1, e2) } %prec LET_EXP
     | MODULE; c = CONSTRUCTOR_IDENT; COLON; t = typ; SINGLE_EQUAL; e1 = exp; IN; e2 = exp { ModuleExp(AscPat(VarPat(c), t), e1, e2) } %prec LET_EXP
     | i = ifExp { i }
     | TRUE { Atom (Bool true) }
     | f = funExp {f}
+    | f = forallExp {f}
+    | THEOREM; p = pat; SINGLE_EQUAL; e1 = exp; PROOF; pf = proof; IN; e2 = exp { Theorem (p, e1, pf, e2) } %prec LET_EXP
     | FALSE { Atom (Bool false) }
     | FIX;  p = funPat; DASH_ARROW; e = exp { FixF(p, e) } %prec BINDER_BODY
     | TYP_FUN; t = tpat; DASH_ARROW; e = exp {TypFun(t, e)} %prec BINDER_BODY
@@ -582,9 +669,9 @@ modItemExp:
 
 modItem:
     | LET; i = pat; SINGLE_EQUAL; e = modItemExp { ModItemLet(i, e) }
-    | MODULE; i = IDENT; SINGLE_EQUAL; e = modItemExp { ModItemModule(VarPat(i), e) }
+    | MODULE; i = name; SINGLE_EQUAL; e = modItemExp { ModItemModule(VarPat(i), e) }
     | MODULE; c = CONSTRUCTOR_IDENT; SINGLE_EQUAL; e = modItemExp { ModItemModule(VarPat(c), e) }
-    | MODULE; i = IDENT; COLON; t = typ; SINGLE_EQUAL; e = modItemExp { ModItemModule(AscPat(VarPat(i), t), e) }
+    | MODULE; i = name; COLON; t = typ; SINGLE_EQUAL; e = modItemExp { ModItemModule(AscPat(VarPat(i), t), e) }
     | MODULE; c = CONSTRUCTOR_IDENT; COLON; t = typ; SINGLE_EQUAL; e = modItemExp { ModItemModule(AscPat(VarPat(c), t), e) }
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { ModItemType(tp, ty) }
     | e = modItemExp { ModItemExp(e) }

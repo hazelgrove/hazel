@@ -1,0 +1,50 @@
+# STANDARDNESS: A LEMMA BY INDUCTION #
+
+# A condition about a variable, such as !!last(x :: xs), has no #
+# value to step to. State it as a theorem, for the arguments the #
+# function is defined on, and prove it by induction. #
+
+theorem add_zero = forall a: Int -> a + 0 == a proof
+  at a + 0 do algebra a end end;
+  rewrite refl end
+in
+
+# last is defined on every list with a first element. generalize #
+# keeps x a forall, so the hypothesis ih_t holds for every x: #
+#   ih_t : forall x: Int -> !!last(x :: t) #
+# In the [] case, last([x]) steps to x, and standard closes !!x. #
+# In the other, last steps to its call on y :: t, an instance of #
+# ih_t. #
+let last = fun xs -> case xs | [x] => x | _ :: t => last(t) end in
+theorem last_std = forall x: Int -> forall xs: [Int] -> !!last(x :: xs) proof
+  generalize x =>
+  induction xs
+  | [] => forall x =>
+    at x :: [] do step end;
+    at last([x]) do step end;
+    rewrite standard end
+  | y :: t => forall x =>
+    at last(x :: y :: t) do step end;
+    rewrite ih_t end
+  end
+in
+
+# A proven theorem forall ... -> !!e is a fact in scope: a condition #
+# that is an instance of it closes by itself. Click the !! circle #
+# on the first step: it holds as an instance of last_std. #
+theorem last_ok = forall x: Int -> forall xs: [Int] -> 2 * last(x :: xs) - last(x :: xs) == last(x :: xs) proof
+  at 2 * last(x :: xs) - last(x :: xs) do algebra last(x :: xs) end end;
+  rewrite refl end
+in
+
+# Your turn. penult gives the element before the last, on a list #
+# of two or more. Its use below reads incomplete, 1 open, until #
+# penult_std is proven: an unfinished theorem closes nothing. Prove #
+# it as last_std is proven, with both x and y generalized. #
+let penult = fun xs -> case xs | [x, _] => x | _ :: t => penult(t) end in
+theorem penult_std = forall x: Int -> forall y: Int -> forall xs: [Int] -> !!penult(x :: y :: xs) proof ¿ in
+theorem penult_ok = forall x: Int -> forall y: Int -> forall xs: [Int] -> penult(x :: y :: xs) + 0 == penult(x :: y :: xs) proof
+  at penult(x :: y :: xs) + 0 do rewrite add_zero end end;
+  rewrite refl end
+in
+¿

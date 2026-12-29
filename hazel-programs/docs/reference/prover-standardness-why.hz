@@ -1,0 +1,36 @@
+# STANDARDNESS: WHY IT MATTERS #
+
+# A proven equation can say more than running the program does. #
+# loop(0) never finishes, and still the theorem below is proven: #
+# step hands the function its argument as it is, and the body #
+# doesn't use it. That is intended. What the prover must never do #
+# is prove one term equal to two different values. Standardness #
+# conditions prevent that. #
+let loop = fun (x: Int) -> loop(x) + 1 in
+theorem beyond = (fun (_: Int) -> 0)(loop(0)) == 0 proof
+  at (fun (_: Int) -> 0)(loop(0)) do step end;
+  step
+in
+
+# Here is how one term would get two values. Unfolding a call is #
+# sound for any term, so step and refl prove the fact h below. Read #
+# as a fact about a number, h is absurd: algebra turns it into #
+# 0 == -1. #
+theorem bad = 0 == -1 proof
+  have h = loop(0) == loop(0) + 1 proof
+    at loop(0) do step end;
+    rewrite refl end
+  =>
+  at 0 do algebra loop(0) - loop(0) end end;
+  at loop(0) index 1 do rewrite h end end;
+  at loop(0) - (loop(0) + 1) do algebra -1 end end;
+  rewrite refl end
+in
+
+# Every step applies, but each algebra step treats loop(0) as a #
+# number, and so rests on !!loop(0). Nothing can show that, so bad #
+# reads incomplete, 2 open: it isn't proven. #
+
+# Try it: click a red circle and choose Prove here. The goal #
+# !!loop(0) only unfolds, however many times you press Tab. #
+¿

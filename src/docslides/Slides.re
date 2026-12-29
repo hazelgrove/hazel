@@ -16,6 +16,33 @@ let all_slides: list((string, Haz3lcore.PersistentZipper.t)) =
     ("Cards", [%blob "cards.hz"]),
     ("Probes", [%blob "probes.hz"]),
     ("Livelits / Builtins", [%blob "livelits-builtins.hz"]),
+    ("Prover / Theorems", [%blob "prover-theorems.hz"]),
+    ("Prover / The Stepper", [%blob "prover-stepper.hz"]),
+    ("Prover / Variables and Lemmas", [%blob "prover-lemmas.hz"]),
+    ("Prover / Cases and Induction", [%blob "prover-induction.hz"]),
+    ("Prover / Side Conditions", [%blob "prover-side-conditions.hz"]),
+    ("Prover / Standardness", [%blob "prover-standardness.hz"]),
+    (
+      "Prover / Standardness: Which Steps Ask",
+      [%blob "prover-standardness-steps.hz"],
+    ),
+    (
+      "Prover / Standardness: What the Checker Shows",
+      [%blob "prover-standardness-shown.hz"],
+    ),
+    (
+      "Prover / Standardness: Proving It Yourself",
+      [%blob "prover-standardness-proving.hz"],
+    ),
+    (
+      "Prover / Standardness: A Lemma by Induction",
+      [%blob "prover-standardness-induction.hz"],
+    ),
+    (
+      "Prover / Standardness: Why It Matters",
+      [%blob "prover-standardness-why.hz"],
+    ),
+    ("Prover / Every Step", [%blob "prover-reference.hz"]),
   ]
   |> List.map(~f=((name, text)) =>
        (name, Haz3lcore.PersistentZipper.of_slide_text(text))
