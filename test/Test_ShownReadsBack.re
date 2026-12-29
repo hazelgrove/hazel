@@ -562,6 +562,8 @@ let examples = [
         "type S = + M in let f = fun (x : Int) -> M in { module M = 1; let g = f }",
         "let f = fun (x : Int) -> Some(x) in { type S = + Some(Bool); let g = f }",
         "type R = + M + N(R) in let f = fun (x:Int) -> M in { module M=1; let g=f }",
+        "type S(a) = + None + Some([a]) in let f = fun (x:Int) -> Some@<Int>([x]) in {let g=f}",
+        "type S(a,b) = + M + N(a,b,S(a,b)) in let f = fun (x:Int) -> N@<Int,Bool>(x,true,M@<Int,Bool>) in { module N=1; let g=f }",
         "type S(a) = + M + N(a) in let f = fun (x:Int) -> N@<Int>(x) in { module N=1; let g=f }",
         "type S(a) = + M + N(a,S(a)) in let f = fun (x:Int) -> N@<Int>(x,M@<Int>) in { module N=1; let g=f }",
       ],

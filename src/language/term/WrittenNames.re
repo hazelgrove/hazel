@@ -634,8 +634,10 @@ let apart =
       | ([b, ..._], _) => Option.exists(b.sum, ~f=same) ? body : restore()
       | ([], None) => body
       | ([], Some(ctx)) =>
-        /* A builtin's payloads can already be specialized. A different
-           set of variants belongs to another sum of the same name. */
+        /* Compare the family while it is still polymorphic. Two
+           families can have all the same tags yet use a parameter
+           differently, e.g. Some(a) and Some([a]). Only an evaluated
+           constructor can already have specialized a payload. */
         let known =
           switch (Ctx.lookup_value(ctx, x)) {
           | Some(Constructor(v)) =>
@@ -644,11 +646,21 @@ let apart =
                 Ctx.result_head_name_of(v.typ),
                 ~f=Ctx.lookup_alias(ctx),
               )
-              |> Option.value(~default=fst(family(v.typ)));
-            switch (sum.term, head(declared).term) {
-            | (Sum(entries), Sum(known)) =>
-              ConstructorMap.equal((_, _) => true, entries, known)
-            | _ => false
+              |> Option.value_or_thunk(~default=() => fst(family(v.typ)));
+            switch (def.term, declared.term) {
+            | (Sum(entries), TypAbs(p, { term: Sum(known), _ })) =>
+              let parameters = TPat.tyvars_of(p);
+              ConstructorMap.equal(
+                (payload, formal: T.t) =>
+                  switch (formal.term) {
+                  | Var(x) when List.mem(parameters, x, ~equal=TyVar.equal) =>
+                    true
+                  | _ => Equality.semantic.typ(payload, formal)
+                  },
+                entries,
+                known,
+              );
+            | _ => Equality.semantic.typ(def, declared)
             };
           | _ => false
           };
