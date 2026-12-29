@@ -8376,30 +8376,6 @@ let word_deletion_tests = {
         );
       },
     );
-  /* A word cut keeps .23 whole so the next digit can complete the float.
-     Character Backspace on dev instead reads . and 23 as separate tokens. */
-  let operand = init =>
-    test_case(
-      init ++ " keeps its operand",
-      `Quick,
-      () => {
-        let z = at(init);
-        let token = Option.value_exn(Zipper.caret_token(z));
-        let word = perform(z, [Destruct(Local(Left, ByToken))]);
-        check(
-          option(string),
-          "whole remainder",
-          Some(snd(Token.split_nth(token, 1))),
-          Zipper.neighbor_token(Right, word),
-        );
-        check(
-          EditingPrelude.segment,
-          "typing the digit back restores the enclosing form",
-          pieces(z),
-          pieces(perform(word, [Insert("1")])),
-        );
-      },
-    );
   [
     probe_survives(
       "Probe on the previous number stays on that number",
@@ -8448,55 +8424,29 @@ let word_deletion_tests = {
     reads_as(Left, "test 1 x¦end", "test 1 end"),
     reads_as(Right, "test 1 end¦x", "test 1 end"),
     reads_as(Right, "let x = 1 in¦ner x", "let x = 1 in x"),
-    reads_as(Left, "(¦)", ")"),
-    reads_as(Right, "(¦)", "("),
-    reads_as(Left, "1 =¦>> 2", "1 >> 2"),
-    operand("1¦.23"),
-    operand("fun x ->1¦."),
-    operand("let a =1¦. in a"),
-    operand("(a=1¦.)"),
-    operand("x+1¦.23"),
-    operand("let a =1¦.2 in a"),
-    operand("fun x ->1¦.2"),
-    operand("case x | 1 =>1¦.2 end"),
-    operand("(a=1¦.2)"),
-    operand("1 :1¦.2"),
-    operand("{ 1¦.let x = 1 }"),
-    operand("1 : 1¦.poly a -> a"),
-    continues(Left, "x+1¦.23", "0", "x+0.23"),
+    /* A bare bracket, >> and .23 fail Form.is_potential_token.
+       The word key removes the whole tile, as at its outer edge. */
+    word(Left, "1 =¦>> 2", "1 ¦ 2"),
+    word(Left, "1¦.23", "¦"),
+    word(Left, "x+1¦.23", "x+¦"),
+    word(Left, "let a =1¦.2 in a", "let a =¦ in a"),
+    word(Left, "fun x ->1¦.2", "fun x ->¦"),
+    word(Left, "case x | 1 =>1¦.2 end", "case x | 1 =>¦ end"),
+    word(Left, "(a=1¦.2)", "(a=¦)"),
+    word(Left, "1 :1¦.2", "1 :¦"),
+    word(Left, "{ 1¦.let x = 1 }", "{ ¦ x = 1 }"),
+    word(Left, "1 : 1¦.poly a -> a", "1 : ¦ a -> a"),
+    word(Right, "1.2¦34", "1.2¦"),
+    continues(Left, "x+1¦.23", "0", "x+0"),
     probe_survives(
-      "A second word cut leaves the probe on the shorter fraction",
-      ~start="let a =1.23¦ in a",
+      "Two cuts keep a valid float and its probe",
+      ~start="let a =11.23¦ in a",
       ~edit=
-        mv_l(3)
+        mv_l(4)
         @ [Destruct(Local(Left, ByToken))]
-        @ mv_r(2)
+        @ mv_r(3)
         @ [Destruct(Local(Right, ByToken))],
-      ~expected="let a =⟦.2⟧ in a",
-    ),
-    test_case(
-      "cutting both ends of a float preserves the same form as a single cut",
-      `Quick,
-      () => {
-        let left = Action.Destruct(Local(Left, ByToken));
-        let right = Action.Destruct(Local(Right, ByToken));
-        let once = perform(at("let a =1¦.2 in a"), [left]);
-        let twice =
-          perform(at("let a =1¦.23 in a"), [left] @ mv_r(2) @ [right]);
-        check(
-          EditingPrelude.segment,
-          "same let",
-          pieces(once),
-          pieces(twice),
-        );
-        check(string, "caret", "let a =.2¦ in a", text_at_caret(twice));
-      },
-    ),
-    probe_survives(
-      "A probe stays on the fractional part",
-      ~start="1.23¦",
-      ~edit=mv_l(3) @ [Destruct(Local(Left, ByToken))],
-      ~expected="⟦.23⟧",
+      ~expected="let a =⟦1.2⟧ in a",
     ),
     test_case(
       "re-reading >> after an open type application leaves the caret before both",
@@ -8522,13 +8472,12 @@ let word_deletion_tests = {
     ),
     continues(Right, "f¦un x -> x", "u", "fu x -> x"),
     continues(Right, "l¦et x = 1 in x", "e", "le x = 1 in x"),
-    continues(Right, "(¦)", ")", "()"),
-    continues(Left, "(¦)", "(", "()"),
-    continues(Right, "[¦]", "]", "[]"),
-    continues(Left, "[¦]", "[", "[]"),
-    continues(Right, "{¦}", "}", "{}"),
-    continues(Left, "{¦}", "{", "{}"),
-    word(Left, "x+1¦.23", "x+¦.23"),
+    word(Left, "(¦)", "¦"),
+    word(Right, "(¦)", "¦"),
+    word(Left, "[¦]", "¦"),
+    word(Right, "[¦]", "¦"),
+    word(Left, "{¦}", "¦"),
+    word(Right, "{¦}", "¦"),
     reads_as(Right, "1 >=¦. 2", "1 >= 2"),
   ];
 };

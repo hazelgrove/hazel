@@ -76,21 +76,6 @@ let model = (token, pos, d: Direction.t) => {
   (String.length(l), kept, boundary(0, Unicode.to_list(kept)), n);
 };
 
-/* Character keys are a reference only while each step removes the
-   intended grapheme. Deleting the space in 🇦 🇧 joins the indicators. */
-let replayable = (token, pos, d: Direction.t, n, kept) => {
-  let chars = Unicode.to_list(token);
-  List.for_all(
-    List.init(n, ~f=i => i + 1),
-    ~f=k => {
-      let start = d == Left ? pos - k : pos;
-      let rest = List.take(chars, start) @ List.drop(chars, start + k);
-      let text = String.concat(rest);
-      Unicode.to_list(text) == rest && (k < n || text == kept);
-    },
-  );
-};
-
 /* Reach a caret as an arrow key would, including in a shard or after
    a projector. Draw from the interiors so both directions get a cut. */
 let interiors = z => {
@@ -123,7 +108,17 @@ let pieces = z => {
         Option.value_or_thunk(Piece.token_of(p), ~default=() =>
           Printer.of_segment(~holes="", ~concave_holes="", [p])
         );
-      [(at, Piece.id(p), text), ...walk(at + String.length(text), next)];
+      let compound =
+        switch (p) {
+        | Tile(t) => Tile.arity(t) > 1
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => false
+        };
+      [
+        (at, Piece.id(p), text, compound),
+        ...walk(at + String.length(text), next),
+      ];
     | (None, None) => []
     | (Some(_), None) => failwith("cannot move over a visible piece")
     | (None, Some(_)) => failwith("moved without a right neighbor")
@@ -132,17 +127,15 @@ let pieces = z => {
 };
 
 let compared = QuickAndSlow.aim(~minimum=900, "word cuts checked");
-let replayed = QuickAndSlow.aim(~minimum=500, "compared to character keys");
-let joined = QuickAndSlow.aim("grapheme changes");
-let splits = QuickAndSlow.aim("operator splits");
+let whole = QuickAndSlow.aim(~minimum=10, "whole tokens");
 let empty = QuickAndSlow.aim("empty cuts");
-let fragments = QuickAndSlow.aim("fragment cuts");
-let repeated = QuickAndSlow.aim(~minimum=10, "second-cut positions");
-let dots = QuickAndSlow.aim("all-dot cuts");
+let retained = QuickAndSlow.aim(~minimum=500, "retained IDs");
 let forms = QuickAndSlow.aim("form and hole comparisons");
 
 let check = ((z: Zipper.t, token, pos), d: Direction.t) => {
-  let (prefix, remainder, caret, n) = model(token, pos, d);
+  let (prefix, candidate, caret, n) = model(token, pos, d);
+  let (remainder, caret) =
+    Form.is_potential_token(candidate) ? (candidate, caret) : ("", 0);
   let (text, offset) as before = Test_Editing.text_and_caret(z);
   let at = offset - prefix;
   let expected = (
@@ -178,83 +171,96 @@ let check = ((z: Zipper.t, token, pos), d: Direction.t) => {
   QuickAndSlow.reach(compared);
   let original = pieces(z);
   let result = pieces(after);
-  /* A keyword exposed by the cut can take its opener's ID. Check
-     the pairing against character deletion, including the old closer. */
-  let delimiter =
-    Token.is_potential_operand(remainder)
-    && List.mem(Form.delims, remainder, ~equal=String.equal);
-  /* When only dots remain, character deletion can join the last dot to the preceding operator too. */
-  let all_dots = String.for_all(token, ~f=c => c == '.');
-  if (all_dots) {
-    QuickAndSlow.reach(dots);
-  };
-  /* A character edit may split a fractional operand and lose its probe.
-     At a grapheme join the next key could remove different characters.
-     In both cases require each original piece, shifted by the cut. */
-  let fragment =
-    token.[0] == '.'
-    && !Token.is_potential_operator(token)
-    && !delimiter
-    || Token.is_potential_operand(token)
-    && !Token.is_potential_operand(remainder);
-  let (manuals, wanted) =
-    if (fragment || !replayable(token, pos, d, n, remainder)) {
-      QuickAndSlow.reach(fragment ? fragments : joined);
-      let delta = String.length(remainder) - String.length(token);
-      let shifted = ((i, id, t)) =>
-        i == at ? (i, id, remainder) : (i > at ? i + delta : i, id, t);
-      (z.refractors.manuals, List.map(original, ~f=shifted));
-    } else {
+  let (_, cut, _, was_delimiter) =
+    List.find_exn(original, ~f=((i, _, _, _)) => i == at);
+  let at_cut = ((i, _, t, _)) =>
+    i < at + String.length(remainder) && i + String.length(t) > at;
+  /* The candidate must be one token by itself. Normal joins can
+     divide it again, as when > and .. become >. and a single dot. */
+  let touched = List.filter(result, ~f=at_cut);
+  let tokens = List.map(touched, ~f=((_, _, t, _)) => t);
+  let merged = remainder != "" && tokens != [remainder];
+  /* Retyping a run may also replace a neighbor, like 2 in 1<=¦.=2.
+     Compare that run to ordinary keys. For a newly exposed keyword
+     compare one key only, to avoid unrelated intermediate pairings. */
+  let reference =
+    if (merged
+        || n == 1
+        && remainder != ""
+        && (
+          Token.is_potential_operator(token)
+          || List.mem(Form.delims, remainder, ~equal=String.equal)
+        )) {
       let by_char =
         Test_Editing.perform(
           z,
           List.init(n, ~f=_ => Action.Destruct(Local(d, ByChar))),
         );
-      let split =
-        Token.is_potential_operator(remainder)
-        && !Form.is_potential_token(remainder);
-      if (n == 0) {
-        QuickAndSlow.reach(empty);
-      } else if (split) {
-        QuickAndSlow.reach(splits);
-      } else {
-        QuickAndSlow.reach(replayed);
-        if (delimiter || Token.is_potential_operator(token)) {
-          QuickAndSlow.reach(forms);
-          if (!
-                EditingPrelude.equal_segment(
-                  Zipper.zip(by_char),
-                  Zipper.zip(after),
-                )) {
-            fail("character keys gave different forms or holes");
-          };
-        };
-        if (Test_Editing.text_and_caret(by_char) != actual) {
-          fail("by character gave " ++ Test_Editing.text_at_caret(by_char));
-        };
+      if (!
+            EditingPrelude.equal_segment(
+              Zipper.zip(by_char),
+              Zipper.zip(after),
+            )) {
+        fail("character keys gave different forms or holes");
       };
-      /* In lxl¦et the character keys briefly spell let, which can
-         reassign = and in. Compare surviving pieces, not fresh shards. */
-      let cut =
-        Piece.id(Option.value_exn(Zipper.generalized_neighbor(Right, z)));
-      let survives = ((_, id, t)) =>
-        List.exists(original, ~f=((_, old, text)) => id == old && t == text)
-        || id == cut
-        && !split
-        && (t == remainder || Token.is_potential_operator(token));
-      (
-        by_char.refractors.manuals,
-        List.filter(pieces(by_char), ~f=survives),
-      );
+      QuickAndSlow.reach(forms);
+      Some(pieces(by_char));
+    } else {
+      None;
     };
-  if (manuals != after.refractors.manuals) {
+  if (n == 0) {
+    QuickAndSlow.reach(empty);
+  } else if (remainder == "") {
+    QuickAndSlow.reach(whole);
+  } else {
+    if (List.is_empty(tokens)
+        || !List.for_all(tokens, ~f=Form.is_potential_token)) {
+      fail("invalid remaining token");
+    };
+    let owns = ps =>
+      List.exists(ps, ~f=((_, id, _, _) as p) => at_cut(p) && id == cut);
+    /* A compound owns its delimiters, even when only its opener is present. */
+    let standalone =
+      !was_delimiter
+      && List.for_all(touched, ~f=((_, _, _, compound)) => !compound);
+    let keep =
+      standalone
+      && (!merged || Zipper.has_manual(z, cut))
+      || Option.exists(reference, ~f=owns);
+    let dots = String.for_all(remainder, ~f=c => c == '.');
+    let absorbed = dots && tokens == ["=" ++ remainder]; /* = can take the dots and retire their ID. */
+    if (keep && !absorbed) {
+      if (!owns(result)
+          || Zipper.has_manual(z, cut) != Zipper.has_manual(after, cut)) {
+        fail("lost the remainder, its ID or its probe");
+      };
+      QuickAndSlow.reach(retained);
+    };
+  };
+  if (z.refractors.manuals != after.refractors.manuals) {
     fail("changed probes");
   };
-  /* A hole can release an owed space as a new piece. */
-  List.iter(wanted, ~f=((at, _, text) as piece) =>
-    if (!List.mem(result, piece, ~equal=Poly.equal)) {
-      fail(Printf.sprintf("lost %s or its id at %d", text, at));
-    }
+  /* Track independent neighbors through the splice. Retokenization
+     can join their text and delimiter pairing can change ownership. */
+  let delta = String.length(remainder) - String.length(token);
+  List.iter(
+    original,
+    ~f=((i, id, t, compound)) => {
+      let index = i > at ? i + delta : i;
+      let survives =
+        switch (reference) {
+        | None => true
+        | Some(ps) =>
+          List.mem(ps, (index, id, t, compound), ~equal=Poly.equal)
+        };
+      if (i != at && !compound && survives && String.strip(t) != "") {
+        switch (List.find(result, ~f=((j, _, s, _)) => j == index && s == t)) {
+        | Some((_, now, _, false)) when id != now => fail("lost ID of " ++ t)
+        | Some(_)
+        | None => ()
+        };
+      };
+    },
   );
   after;
 };
@@ -306,7 +312,16 @@ let programs = [|
   "^^probe(12.34)",
   "let a =1. in a",
   "fun x ->1.",
-  "lxlet x = 1 in x",
+  "^^probe(lxlet) x = 1 in x",
+  "let a =^^probe(1.234) in a",
+  "test 1 1.22end",
+  "test 1.xend",
+  "test 1 1...end",
+  "let a =^^probe(1..23) in a",
+  "let a =^^probe(..) in a",
+  "let a =-. in a",
+  "1.234",
+  "1..",
   "x+1.23",
   "fun x -> x",
   "let x = 1 in x",
@@ -332,49 +347,11 @@ let loaded = [|
   "\"a¦b\"",
 |];
 
-/* Reach the fraction by editing, since loading .23 would split it. */
-let decimals = [|
-  "let a =^^probe(1.23) in a",
-  "test 1 1.end",
-  "test 1 1...end",
-  "let a = 1 1.in x",
-  "let a =^^probe(1..23) in a",
-  "let a =^^probe(1..) in a",
-  "let a =1.23 in a",
-  "fun x ->1.234",
-  "case x | 1 =>1.23 end",
-  "(a=1.2345)",
-  "1 :1.23",
-|];
-let fraction = text => {
-  let z = Test_Editing.parse_text(text);
-  let (z, _, _) =
-    List.find_exn(interiors(z), ~f=((_, t, i)) =>
-      i == 1 && String.is_prefix(t, ~prefix="1.")
-    );
-  let z = Test_Editing.perform(z, [Destruct(Local(Left, ByToken))]);
-  let choices = interiors(z) |> List.filter(~f=((_, t, _)) => t.[0] == '.');
-  if (List.is_empty(choices)) {
-    failwith("missing fractional remainder in " ++ text);
-  };
-  choices;
-};
-
 let law =
   QuickAndSlow.law(
     ~quick=40,
     ~count=600,
-    ~aims=[
-      compared,
-      replayed,
-      empty,
-      splits,
-      joined,
-      fragments,
-      repeated,
-      dots,
-      forms,
-    ],
+    ~aims=[compared, whole, empty, retained, forms],
     "word deletion takes the modeled range and preserves surviving pieces and probes",
     QCheck.pair(
       Test_RoundtripFuzz.edits_of(programs),
@@ -383,13 +360,11 @@ let law =
     (((start, _, _) as edits, n)) => {
       let choices =
         switch (n mod 8) {
-        | 0 =>
-          QuickAndSlow.reach(repeated);
-          fraction(decimals[start mod Array.length(decimals)]);
         | 1 =>
           interiors(
             Test_Editing.parse_text(loaded[start mod Array.length(loaded)]),
           )
+        | 0
         | 2
         | 4
         | 6 => interiors(Test_Editing.parse_text(programs[start]))
@@ -539,8 +514,7 @@ let literal_bar =
     },
   );
 
-/* Walk real intermediate states. Parsing .end or .. from scratch would
-   start with different pieces. Each step must find its own inner caret. */
+/* Each cut must find its own interior position. */
 let successive = (start, steps) =>
   Alcotest.test_case(start, `Quick, () =>
     ignore(
@@ -558,36 +532,86 @@ let successive = (start, steps) =>
     )
   );
 
+/* Drive real page history. A key declined at the edge leaves the
+   previous caret in place and must not stop the rest of the sequence. */
+let after_word = (~observe, text, distance, d, follow) => {
+  open Test_EditSequence;
+  let cut = Edit(Destruct(Local(d, ByToken)));
+  run(
+    ~attempt=ignore,
+    ~observe=
+      (before, key, _, m) => {
+        let z = zipper(m);
+        if (!Test_SelectionEdits.caret_is_in_a_token(z)) {
+          QCheck.Test.fail_reportf(
+            "invalid caret after %s in %s",
+            show_key(key),
+            text,
+          );
+        };
+        if (key == cut) {
+          if (zipper(before).caret == Outer) {
+            QCheck.Test.fail_reportf("missed the interior of %s", text);
+          };
+          observe(z);
+        };
+      },
+    [Edit(Paste(text))]
+    @ List.init(distance, ~f=_ => Edit(Move(Local(Left, ByChar))))
+    @ [cut, ...follow],
+  );
+};
+
+let whole_float =
+  Alcotest.test_case(
+    "1¦.234, word Backspace, three Rights, two Backspaces",
+    `Quick,
+    () => {
+      open Test_EditSequence;
+      let right = Edit(Move(Local(Right, ByChar)));
+      let back = Edit(Destruct(Local(Left, ByChar)));
+      after_word(
+        ~observe=
+          z =>
+            Alcotest.(check(string))(
+              "whole float removed",
+              "¦",
+              Test_Editing.text_at_caret(z),
+            ),
+        "1.234",
+        4,
+        Left,
+        [right, right, right, back, back],
+      );
+    },
+  );
+
 let tests = (
   "Editing.DeleteWord",
   [
-    Alcotest.test_case("cut the fractional remainder again", `Quick, () =>
-      Array.iter(decimals, ~f=text => List.iter(fraction(text), ~f=both))
-    ),
+    whole_float,
     Alcotest.test_case("loaded quotes and joined graphemes", `Quick, () =>
       Array.iter(loaded, ~f=s =>
         List.iter(interiors(Test_Editing.parse_text(s)), ~f=both)
       )
     ),
-    successive("test 1 1.end", [("1.end", 1, Left), (".end", 1, Left)]),
+    successive("^^probe(lxlet) x = 1 in x", [("lxlet", 3, Left)]),
+    successive("test 1 1.end", [("1.end", 1, Left)]),
+    successive("test 1 1...end", [("1...end", 2, Left)]),
+    successive("test 1 1.22end", [("1.22end", 1, Left)]),
+    successive("test 1 1.22end", [("1.22end", 4, Left)]),
+    successive("test 1.xend", [("1.xend", 1, Left)]),
+    successive("let a = 1 1.in x", [("1.in", 1, Left)]),
+    successive("let a =^^probe(1..23) in a", [("1..23", 1, Left)]),
+    successive("let a =^^probe(..) in a", [("..", 1, Right)]),
+    successive("let a =1.. in a", [("1..", 1, Left)]),
+    successive("let a =-. in a", [("-.", 1, Left)]),
     successive(
-      "test 1 1...end",
-      [("1...end", 2, Left), ("..end", 2, Left)],
+      "let a =^^probe(11.2345) in a",
+      [("11.2345", 1, Left), ("1.2345", 5, Right), ("1.234", 4, Right)],
     ),
-    successive("let a = 1 1.in x", [("1.in", 1, Left), (".in", 1, Left)]),
-    successive(
-      "let a =^^probe(1..23) in a",
-      [
-        ("1..23", 1, Left),
-        ("..23", 3, Right),
-        ("..2", 2, Right),
-        ("..", 1, Right),
-      ],
-    ),
-    successive(
-      "let a =^^probe(1.2345) in a",
-      [("1.2345", 1, Left), (".2345", 4, Right), (".234", 3, Right)],
-    ),
+    successive("1<=.=2", [("<=.=", 2, Left)]),
+    successive(">1..", [("1..", 1, Left)]),
     successive("1 <!= 2", [("!=", 1, Left)]),
     successive("1. +-. 2.", [("-.", 1, Left)]),
     successive("f@<Int**->", [("->", 1, Left)]),

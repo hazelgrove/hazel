@@ -126,26 +126,38 @@ let cut_quoted = (d: Direction.t, token, pos, z, ~root) => {
    reaches the edge in code, a character cut only sometimes. */
 let inner = (~word, d: Direction.t, i, z, ~root) =>
   switch (Zipper.caret_token(z)) {
-  | None => z |> Caret.set(Outer) |> delete(Direction.toggle(d))
+  | None =>
+    z
+    |> Caret.set(Outer)
+    |> delete(Direction.toggle(d))
+    |> Option.map(~f=without_id)
   | Some(t) when word && Token.is_string_or_comment(t) =>
-    cut_quoted(d, t, i + 1, z, ~root)
+    cut_quoted(d, t, i + 1, z, ~root) |> Option.map(~f=without_id)
   | Some(t) =>
     let left = d == Left;
     let edge = word || (left ? i == 0 : Token.length(t) == i + 2);
     if (edge && Token.is_string_or_comment(t)) {
-      unwrap_quote(Right, t, Caret.set(Outer, z), ~root);
+      unwrap_quote(Right, t, Caret.set(Outer, z), ~root)
+      |> Option.map(~f=without_id);
     } else {
       let kept =
         word
           ? (left ? snd : fst)(Token.split_nth(t, i + 1))
           : Token.rm_nth(t, left ? i : i + 1);
-      let z = left ? Caret.set(edge ? Outer : Inner(i - 1), z) : z;
-      let* z = Insert.replace_shard(Right, kept, z, ~root);
-      !left && edge
-        ? move(Right, Caret.set(Outer, z))
-        /* A single character already takes the character path. Only
-           longer left cuts bypass the earlier repairs of the form. */
-        : Some(word && i > 0 ? Zipper.rescan(z) : z);
+      /* A suffix such as .234 would split on the next edit, leaving
+         the caret in the wrong piece. Delete the entire token instead. */
+      if (word && !Form.is_potential_token(kept)) {
+        remove_neighbor(Right, Caret.set(Outer, z));
+      } else {
+        let z = left ? Caret.set(edge ? Outer : Inner(i - 1), z) : z;
+        let* z = Insert.replace_shard(Right, kept, z, ~root);
+        let+ z =
+          !left && edge
+            ? move(Right, Caret.set(Outer, z))
+            /* Longer left cuts bypass intermediate repairs of the form. */
+            : Some(word && i > 0 ? Zipper.rescan(z) : z);
+        without_id(z);
+      };
     };
   };
 
@@ -155,8 +167,7 @@ let destruct = (d: Direction.t, z: t, ~root) =>
     let z = Zipper.normalize_char_selection(z, ~root);
     Some(remove_selection(z));
   | Outer => outer(d, z, ~root)
-  | Inner(idx) =>
-    inner(~word=false, d, idx, z, ~root) |> Option.map(~f=without_id)
+  | Inner(idx) => inner(~word=false, d, idx, z, ~root)
   };
 
 /* Delete multiple spaces (for indent-level backspace) */
@@ -264,8 +275,7 @@ let go_local = (d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
       }
     | Action.ByToken =>
       switch (z.caret) {
-      | Inner(i) =>
-        inner(~word=true, d, i, z, ~root) |> Option.map(~f=without_id)
+      | Inner(i) => inner(~word=true, d, i, z, ~root)
       | Outer =>
         d == Left && left_neighbor_is_whitespace(z)
           ? hungry_delete(z, false) |> Option.map(~f=without_id)

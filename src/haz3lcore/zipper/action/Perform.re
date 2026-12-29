@@ -903,50 +903,51 @@ let settle =
     /* New holes go where text will come next. That is after the caret, but
        not where the edit works from left to right through what is there:
        deletes forward, or splits or encloses it. */
-    let repair = (~deleted=false, ~merge_tokens=true, d) =>
-      Settle.go(~was, ~d, ~grout_id?, ~deleted, ~merge_tokens, z, ~root);
-    let inner = was.caret != Outer && was.selection.content == [];
-    let z =
-      switch (a) {
-      | Destruct(Local(d, key)) when inner && z.caret == Outer =>
-        /* A word cut may split an operator. Keep an unfinished operand
-           whole, even on a second cut from .23 to .2 or just the dot. */
-        let original = Zipper.caret_token(was);
-        let kept = Zipper.neighbor_token(Direction.toggle(d), z);
-        let merge_tokens =
-          key != ByToken
-          || Option.exists(original, ~f=Token.is_potential_operator)
-          || Option.exists(kept, ~f=Token.is_potential_operand);
-        repair(~deleted=true, ~merge_tokens, d);
-      | Destruct(Local(Right, _)) => repair(~deleted=true, Left)
-      | Destruct(Local(Left, _) | Line(_))
-      | Cut => repair(~deleted=true, Right)
-      | Insert(c) =>
-        let before =
-          switch (was.caret, was.selection.content) {
-          | (Inner(_), []) => true
-          | (_, [_, ..._]) => Token.is_string_or_comment_delim(c)
-          | (Outer, []) => false
-          };
-        repair(before ? Left : Right);
-      /* The hole that is introduced, as in B(?), is to be filled. */
-      | Introduce => repair(~merge_tokens=false, Right)
-      | Reparse
-      | Buffer(_)
-      | Paste(_)
-      | Copy
-      | Project(_)
-      | Move(_)
-      | Select(_)
-      | Unselect
-      | Put_down
-      | ApplyCompletion(_)
-      | Probe(_)
-      | Format(_)
-      | AdjustIndent(_)
-      | ToggleLineComment
-      | Structural(_) => repair(Right)
+    let d: Direction.t =
+      switch (a, was.caret, was.selection.content) {
+      /* Deleting from inside to the edge leaves the rest of the token
+         behind the key. Put a new hole on the side just deleted.
+         A whole token offers its ID to the hole and uses the usual side. */
+      | (Destruct(Local(d, _)), Inner(_), [])
+          when z.caret == Outer && grout_id == None => d
+      | (Destruct(Local(Right, _)), _, _)
+      | (Insert(_), Inner(_), []) => Left
+      | (Insert(c), _, [_, ..._]) when Token.is_string_or_comment_delim(c) =>
+        Left
+      | _ => Right
       };
+    let z =
+      Settle.go(
+        ~was,
+        ~d,
+        ~grout_id?,
+        ~deleted=
+          switch (a) {
+          | Destruct(_)
+          | Cut => true
+          | Reparse
+          | Buffer(_)
+          | Paste(_)
+          | Copy
+          | Project(_)
+          | Move(_)
+          | Select(_)
+          | Unselect
+          | Insert(_)
+          | Put_down
+          | ApplyCompletion(_)
+          | Introduce
+          | Probe(_)
+          | Format(_)
+          | AdjustIndent(_)
+          | ToggleLineComment
+          | Structural(_) => false
+          },
+        /* The hole that is introduced, as in `B(?)`, is to be filled. */
+        ~merge_tokens=a != Introduce,
+        z,
+        ~root,
+      );
     switch (a) {
     | Insert(_)
     | Put_down
