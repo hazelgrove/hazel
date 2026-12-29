@@ -255,7 +255,7 @@ let paths =
 let shards =
     (
       ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
-      ~attr: option(list(Attr.t))=?,
+      ~paint,
       ~font_metrics: FontMetrics.t,
       ~base_clss: option(string),
       tiles: tile_data,
@@ -268,9 +268,8 @@ let shards =
         List.map(
           ~f=
             ((index: int, measurement: Measured.measurement)) =>
-              ShardDec.simple(
-                ~attr?,
-                {
+              paint(
+                ShardDec.{
                   font_metrics,
                   measurement,
                   tips:
@@ -290,7 +289,7 @@ let shards =
 let term =
     (
       ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
-      ~attr: option(list(Attr.t))=?,
+      ~paint,
       ~font_metrics: FontMetrics.t,
       ~rows: Rows.t,
       ~tiles: tile_data,
@@ -299,7 +298,7 @@ let term =
       range: (Point.t, Point.t),
     )
     : list(Node.t) =>
-  shards(~refine_sort, ~attr?, ~font_metrics, ~base_clss, tiles)
+  shards(~refine_sort, ~paint, ~font_metrics, ~base_clss, tiles)
   @ paths(~refine_sort, tiles, line_clss, font_metrics, rows, range);
 
 let tiles_data =
@@ -328,7 +327,7 @@ let term =
       ~terms: TermMap.t,
       ~measured: Measured.t,
       ~font_metrics: FontMetrics.t,
-      ~attr: option(list(Attr.t))=?,
+      ~paint,
       ~clip_right: option(Point.t)=None,
       tile: Tile.t,
     )
@@ -357,7 +356,7 @@ let term =
     | Some((t, tile_shards)) =>
       shards(
         ~refine_sort,
-        ~attr?,
+        ~paint,
         ~font_metrics,
         ~base_clss=None,
         [(tile.id, Tile.mold(t), tile_shards)],
@@ -377,12 +376,30 @@ let term =
         ~rows=measured.rows,
         ~tiles,
         (l, r),
-        ~attr?,
+        ~paint,
       );
     | None => []
     };
   };
 };
+
+/* The SVG under a delimiter is a pure function of its dimensions
+   and classes. Keep callbacks out of this cache, including on a hit.
+   Place the position first so many like warnings hash separately. */
+let still_shard =
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=4096,
+    ((measurement, font_metrics, tips, classes)) =>
+    ShardDec.simple(
+      {
+        measurement,
+        font_metrics,
+        tips,
+      },
+      classes,
+    )
+  );
 
 let term =
     (
@@ -390,15 +407,32 @@ let term =
       ~syntax: CachedSyntax.t,
       ~font_metrics: FontMetrics.t,
       ~clip_right: option(Point.t)=None,
-    ) =>
+      ~attr: option(list(Attr.t))=?,
+      tile,
+    ) => {
+  let paint = (dims: ShardDec.shard_dims, classes) =>
+    switch (attr) {
+    | None
+        when
+          Measured.for_display(
+            syntax.measured,
+            syntax.shape_map,
+            syntax.refractor_rows,
+          ) =>
+      still_shard((dims.measurement, dims.font_metrics, dims.tips, classes))
+    | _ => ShardDec.simple(~attr?, dims, classes)
+    };
   term(
     ~refine_sort,
     ~term_data=syntax.term_data,
     ~terms=syntax.terms,
     ~measured=syntax.measured,
     ~font_metrics,
+    ~paint,
     ~clip_right,
+    tile,
   );
+};
 
 /* Completion-curtailed extent: an incomplete tile's raw term runs to
    wherever the parse absorbed material, but the semantic reading

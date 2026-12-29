@@ -398,9 +398,55 @@ let recolour = () => {
   );
 };
 
+/* A mark shared between frames cannot carry a previous caller's
+   attributes. Its class, font and position are part of the drawing. */
+let marks = () => {
+  let z = Test_Memo.parse_zipper("let x = 0 in\n1 +\nx");
+  let s = CachedSyntax.init(z);
+  let tile =
+    Test_Editing.find_tiles_by_label(["1"], s.segment) |> List.hd_exn;
+  let fresh = {
+    ...s,
+    measured: Measured.of_segment(s.segment, s.shape_map, s.refractor_rows),
+  };
+  let mark =
+      (~attr=?, ~refine_sort=?, ~font_metrics=Web.FontMetrics.init, syntax) =>
+    Web.Arms.term(~syntax, ~attr?, ~refine_sort?, ~font_metrics, tile)
+    |> List.hd_exn;
+  let first = mark(s);
+  Alcotest.(
+    check(bool, "reused the mark", true, phys_equal(first, mark(s)))
+  );
+  let compare = (claim, draw) => {
+    let actual = H.unsafe_convert_exn(draw(s));
+    require(
+      claim ++ " visibly changed the mark",
+      !Poly.equal(actual, H.unsafe_convert_exn(first)),
+    );
+    require(claim, Poly.equal(actual, H.unsafe_convert_exn(draw(fresh))));
+  };
+  compare("font size", s =>
+    mark(
+      ~font_metrics={
+        ...Web.FontMetrics.init,
+        col_width: 21.0,
+      },
+      s,
+    )
+  );
+  compare("sort", s => mark(~refine_sort=(_, _) => Sort.Pat, s));
+  compare("custom attribute", s =>
+    mark(
+      ~attr=[Virtual_dom.Vdom.Attr.create("data-test", "only this mark")],
+      s,
+    )
+  );
+};
+
 let tests = (
   "DrawingLaw",
   [
+    Alcotest.test_case("a mark belongs to this frame", `Quick, marks),
     Alcotest.test_case("the same line can change colour", `Quick, recolour),
     Alcotest.test_case("a shifted line is measured once", `Quick, shifted),
     Alcotest.test_case(
