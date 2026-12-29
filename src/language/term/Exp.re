@@ -698,7 +698,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
       ...IdTagged.IdTag.mk_internal(MPat.renamed_ids(tag.ids, id)),
       lexeme: tag.lexeme,
       quoted: tag.quoted,
-      checked_selection: tag.checked_selection,
+      checked: tag.checked,
       called: tag.called,
     };
   };

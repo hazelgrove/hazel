@@ -743,6 +743,11 @@ let seal =
       )
     );
   };
+  let checked = (x, ty, term) => {
+    let raw = Mod.fresh(term);
+    Typ.has_projection(ty) && Option.is_some(Typ.dependency(ty))
+      ? Mod.with_exports([(x, ty)], raw) : raw;
+  };
   let cast_member = (x, ty, v) =>
     cast_member(~recur, s, x, private_cast(ty), v);
   /* Substitution keeps each item's kind. Only visit the contents of
@@ -770,7 +775,7 @@ let seal =
                         |> DHExp.fresh,
                       )
                     };
-                  Mod.fresh(ModVal(x, d));
+                  checked(x, ty, ModVal(x, d));
                 });
            let undeclared =
              keeps.values
@@ -783,11 +788,13 @@ let seal =
                   switch (m) {
                   | TypeManifest(name, ty) =>
                     type_member(name, ty)
-                    |> Option.map(~f=ty =>
-                         Mod.fresh(
+                    |> Option.map(~f=def =>
+                         checked(
+                           name,
+                           ty,
                            ModType(
                              TPat.fresh(Var(TyVar.of_written(name))),
-                             ty,
+                             def,
                            ),
                          )
                        )

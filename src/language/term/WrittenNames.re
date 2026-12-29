@@ -707,7 +707,8 @@ let apart =
           }
         );
       };
-      let selected = fn.annotation.checked_selection ? selection() : None;
+      let selected =
+        IdTagged.IdTag.selected(fn.annotation) ? selection() : None;
       switch (selected) {
       | Some(e) => e
       | None =>

@@ -173,6 +173,25 @@ let label = (item: t, name: Var.t): Var.t =>
 let labels = (item: t): list(Var.t) =>
   List.map(~f=label(item), bound_names(item));
 
+let exported = (item: t) =>
+  switch (item.annotation.checked) {
+  | Exports(entries) => entries
+  | Unchecked
+  | Selected => []
+  };
+
+let with_exports = (entries, item: t) =>
+  switch (entries) {
+  | [] => item
+  | _ => {
+      ...item,
+      annotation: {
+        ...item.annotation,
+        checked: Exports(entries),
+      },
+    }
+  };
+
 /* The item on its own, e.g. a piece in a hole. In a module
    WrittenNames also maps the occurrences in the following items. */
 let renamed_as_written = (labels, p, e): term =>
@@ -458,7 +477,12 @@ let member_through_unknown =
 
 /* Record an evaluated binding at the end, replacing any earlier binding of
    [name]. */
-let add_modval = (items: list(t), name: Var.t, d: TermBase.Exp.t): list(t) =>
+let add_modval =
+    (~item=?, items: list(t), name: Var.t, d: TermBase.Exp.t): list(t) => {
+  let checked =
+    Option.value_map(item, ~default=[], ~f=source =>
+      List.filter(exported(source), ~f=((x, _)) => String.equal(x, name))
+    );
   List.filter(
     ~f=
       (item: t) =>
@@ -475,7 +499,8 @@ let add_modval = (items: list(t), name: Var.t, d: TermBase.Exp.t): list(t) =>
         },
     items,
   )
-  @ [fresh(ModVal(name, d))];
+  @ [with_exports(checked, fresh(ModVal(name, d)))];
+};
 
 /* The names of the evaluated bindings among [items]. */
 let run_names: list(t) => String.Set.t = {

@@ -745,6 +745,7 @@ let dependency: t => option(string);
 let projection_dependency:
   (~through: bool=?, option(Grammar.selection), list(Sig.member), string) =>
   option(string);
+let has_projection: t => bool;
 let erase_hidden: (Ctx.t, t) => t;
 let hidden_path: (Ctx.t, t) => option((t, string, list(TPat.t)));
 

@@ -27,12 +27,23 @@ module IdTag: {
        module aliases in scope here. Constructors keep their name. */
     [@default None]
     quoted: option(quoted),
-    /* On an elaborated selection, the receiver checked as a path.
-       Substitution can replace any part of it with a value. */
-    [@default false]
-    checked_selection: bool,
+    /* Evidence from checking module paths. No runtime test or
+       representation is attached to the value itself. */
+    [@default Unchecked]
+    checked,
+    /* The names a type was written by, before they were written out, for
+       showing it. Comparison and hashing do not see them. */
+    [@equal (_, _) => true]
     called: names,
   }
+  and checked =
+    | Unchecked
+    /* A selection's receiver was a path before substitution. A
+       constructor also needs its qualified spelling for display. */
+    | Selected
+    /* A binding can export one or more values at types relative to
+       another member, e.g. x : I.T. Stepping x to 1 loses that path. */
+    | Exports(list((string, Grammar.typ_t(t))))
   and quoted =
     | FreeName(TyVar.t)
     /* The binder of the spelling in the quotation, for substitution,
@@ -52,6 +63,7 @@ module IdTag: {
     name: Grammar.typ_t(t),
     args: list(Grammar.typ_t(t)),
   };
+  let selected: t => bool;
   let fresh: unit => t;
   let temp: unit => t;
   let mk_internal: list(Util.Id.t) => t;
@@ -74,7 +86,7 @@ module IdTag: {
     lexeme: option(string),
     masks: list((list(int), list((int, int)))),
     leading_plus: bool,
-    qualified: bool,
+    evidence: checked,
   };
   let annotation_entry_of: (~leading_plus: bool, t) => annotation_entry;
 };

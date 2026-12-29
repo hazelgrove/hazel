@@ -1385,7 +1385,7 @@ and uexp_to_info_map_core =
             ...e,
             annotation: {
               ...e.annotation,
-              checked_selection: true,
+              checked: Selected,
             },
           };
       let elab_term =
@@ -3473,7 +3473,7 @@ and uexp_to_info_map_core =
               ...l_elab,
               annotation: {
                 ...l_elab.annotation,
-                checked_selection: true,
+                checked: Selected,
               },
             }
             : l_elab;
@@ -3510,7 +3510,7 @@ and uexp_to_info_map_core =
         let exported = ConstructorStaticsHelpers.exports(ctx, s);
         let labels = exported.labels;
         let before_dot =
-          l.annotation.checked_selection
+          IdTagged.IdTag.selected(l.annotation)
           || (
             switch (ap_head) {
             | BeforeDot => true
@@ -3556,7 +3556,7 @@ and uexp_to_info_map_core =
           /* After substitution there is no longer a path to the
              sealed value. Its selections have already been checked
              at the abstract type and now run at its erasure. */
-          | (None, Some(_)) when l.annotation.checked_selection => (
+          | (None, Some(_)) when IdTagged.IdTag.selected(l.annotation) => (
               Typ.map_dependencies(elab_syn_ty, ~f=(~out, ~call as _, _, ty) =>
                 out == 0 ? unknown : ty
               ),
@@ -5732,11 +5732,11 @@ and uexp_to_info_map_core =
           m,
           as_sig(c.members),
         );
-      let have_items =
-        switch (published, closed.term) {
-        | (Some(s), _) => ClosedSig.items(s)
-        | (None, Sig(Closed(s))) => ClosedSig.items(s)
-        | (None, _) => assert(false)
+      let (checked, have_items) =
+        switch (published) {
+        | Some(s) => (c.items, ClosedSig.items(s))
+        | None =>
+          ModuleNames.checked_exports(~ctx, ~body=uexp, m, closed, c.items)
         };
       let full = items =>
         switch (published) {
@@ -5822,7 +5822,7 @@ and uexp_to_info_map_core =
         | None => marks
         };
       add(
-        ~elab_term=Module(c.items) |> rewrap,
+        ~elab_term=Module(checked) |> rewrap,
         ~elab_syn_ty=full(have_items),
         ~syn_ty=full(syn_items),
         ~disputed=

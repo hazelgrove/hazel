@@ -555,3 +555,84 @@ let note =
     };
   bind([], Ctx.TyVarMap.empty, paths);
 };
+
+/* A checked binding can export a value together with the owner
+   of its type. The value may step to a bare 1 before the binding
+   runs. Keep only the equations needing a sibling in the result.
+   As long as the expression still establishes that equation, use
+   the type it supplies in scope, e.g. A.T where M is another A. */
+let checked_exports = (~ctx, ~body, m, closed, items) => {
+  let own =
+    switch (Typ.term_of(closed)) {
+    | Sig(s) => Sig.items(s)
+    | _ => assert(false)
+    };
+  let paths = Typ.has_projection(closed);
+  let lookup =
+    if (paths) {
+      let (view, _) =
+        leaving(~inner=ctx, ~outer=Ctx.empty, ~body, m, closed);
+      switch (Typ.term_of(view)) {
+      | Sig(s) => Sig.lookup(Typ.sig_members(s))
+      | _ => assert(false)
+      };
+    } else {
+      _ => Sig.Missing;
+    };
+  let lost = item =>
+    List.filter_map(
+      Mod.exported(item),
+      ~f=((x, ty)) => {
+        let entry =
+          Option.is_some(Mod.type_name(item))
+            ? Sig.TypeManifest(x, ty) : Sig.Val(x, ty);
+        let present = Sig.definition(lookup(Sig.key(entry)));
+        Option.some_if(
+          !Option.exists(present, ~f=Typ.fast_equal(ty)),
+          entry,
+        );
+      },
+    );
+  let equations = List.concat_map(items, ~f=lost);
+  let members =
+    if (List.is_empty(equations)) {
+      own;
+    } else {
+      List.map(
+        own,
+        ~f=item => {
+          let restored = {
+            open Util.OptUtil.Syntax;
+            let* entry = Sig.member_of_item(item);
+            let+ ty = Sig.definition(Sig.lookup(equations, Sig.key(entry)));
+            Sig.map_typ(_ => ty, item);
+          };
+          Option.value(restored, ~default=item);
+        },
+      );
+    };
+  let items =
+    if (!paths) {
+      items;
+    } else {
+      let read = (x, key) =>
+        switch (lookup(key)) {
+        | Manifest(ty) when Option.is_some(Typ.dependency(ty)) =>
+          Some((x, Typ.erase_hidden(ctx, ty)))
+        | _ => None
+        };
+      ModuleHelpers.exported_names(items)
+      |> List.map(~f=((item, exported: ModuleHelpers.exported)) => {
+           let entries =
+             switch (exported.type_) {
+             | Some(x) => Option.to_list(read(x, TypeRoot(x)))
+             | None =>
+               List.filter_map(exported.values, ~f=((_, x)) =>
+                 read(x, ValueRoot(x))
+               )
+             };
+           Mod.with_exports(entries, item);
+         });
+    };
+  (items, members);
+};

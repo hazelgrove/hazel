@@ -48,3 +48,9 @@ let leaving:
     Typ.t
   ) =>
   (Typ.t, option((Typ.t, TyVar.t)));
+
+/* Bind the equations that still need an owner on the elaborated
+   items. Recover such an equation when rechecking a step. */
+let checked_exports:
+  (~ctx: Ctx.t, ~body: Exp.t, StaticsBase.Map.t, Typ.t, list(Mod.t)) =>
+  (list(Mod.t), list(Sig.t));

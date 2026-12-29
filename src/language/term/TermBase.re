@@ -1642,8 +1642,19 @@ and Mod: {
         ~f_eq,
         ~f_any,
       );
-    let rec_call = ({ term, _ } as m: t) => {
-      ...m,
+    let rec_call = ({ term, annotation }: t): t => {
+      annotation:
+        switch (annotation.checked) {
+        | Exports(entries) => {
+            ...annotation,
+            checked:
+              Exports(
+                List.map(entries, ~f=((x, ty)) => (x, typ_map_term(ty))),
+              ),
+          }
+        | Unchecked
+        | Selected => annotation
+        },
       term:
         switch (term) {
         | EmptyHole

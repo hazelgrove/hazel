@@ -947,12 +947,12 @@ module Transition = (EV: EV_MODE) => {
       /* Specialization replaces the type application, preserving the
          chosen constructor's qualified spelling in its result. */
       let specialize = (fn: DHExp.t, e: DHExp.t) =>
-        fn.annotation.checked_selection
+        IdTagged.IdTag.selected(fn.annotation)
           ? {
             ...e,
             annotation: {
               ...e.annotation,
-              checked_selection: true,
+              checked: Selected,
             },
           }
           : e;
@@ -1875,7 +1875,7 @@ module Transition = (EV: EV_MODE) => {
               List.fold_left(
                 ~f=
                   (prefix, (x, v)) =>
-                    Mod.add_modval(prefix, Mod.label(item, x), v),
+                    Mod.add_modval(~item, prefix, Mod.label(item, x), v),
                 ~init=prefix,
                 env',
               );
