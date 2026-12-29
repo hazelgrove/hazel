@@ -300,6 +300,40 @@ let tests = (
   "Statics.TypeBinders",
   [
     test_case(
+      "a module in a discarded definition cannot bind a type in the body",
+      `Quick,
+      () => {
+        let exp = parse_exp("let _ = (let y = { type T = Int } in 1) in 2");
+        let m = mk(exp);
+        check(list(string), "before", [], unresolved_types(m));
+        let id =
+          switch (exp.term) {
+          | Let(_, _, body) => Exp.rep_id(body)
+          /* Plant the error on 2, outside the module's scope. */
+          | _ => fail("expected a let")
+          };
+        let info = Option.value_exn(Statics.Map.lookup_exp(id, m));
+        let y = TyVar.of_written("y");
+        check(
+          bool,
+          "outside y",
+          true,
+          Option.is_none(Ctx.lookup_tvar(info.ctx, y)),
+        );
+        let ana = Typ.fresh(Var(y));
+        let wrong =
+          Statics.Map.replace_exp(
+            id,
+            {
+              ...info,
+              ana,
+            },
+            m,
+          );
+        check(int, "unresolved y", 1, List.length(unresolved_types(wrong)));
+      },
+    ),
+    test_case(
       "an alias is in scope in its definition where its recursion is not seen",
       `Quick,
       () =>

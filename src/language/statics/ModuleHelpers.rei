@@ -13,15 +13,17 @@ let as_expression:
    names one and not a type. */
 let root_co_ctx: (Ctx.t, ~id: Id.t, TyVar.t) => CoCtx.t;
 
-/* The names an item of a module exports: those it binds that no later item
-   binds again. */
+/* Each item alongside the bindings that it exports. A value has
+   its bound name and its label, distinct after renaming. */
 type exported =
   pri {
-    values: list(Var.t),
+    values: list((Var.t, Var.t)),
     type_: option(Var.t),
   };
-let exports_nothing: exported;
-let exported_names: list(Mod.t) => Id.Map.t(exported);
+let exported_names: list(Mod.t) => list((Mod.t, exported));
+
+/* Sig.find_value for many lookups at one signature. */
+let value_lookup: (list(Sig.member), Var.t) => option(Typ.t);
 
 /* [ty], the type of an item of a module's body, as the module's signature
    states it. [inner] is in scope at the item and [outer] at the module. A

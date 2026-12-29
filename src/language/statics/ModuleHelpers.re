@@ -98,51 +98,80 @@ let root_co_ctx = (ctx: Ctx.t, ~id: Id.t, x: TyVar.t): CoCtx.t =>
   | None => CoCtx.empty
   };
 
-/* What an item exports, by its labels. */
+/* Visit items from the right, and names within an item from the left.
+   Each label is exported once. Keep the binder alongside its label so
+   rechecking after substitution uses exactly the same exports. */
 type exported = {
-  values: list(Var.t),
+  values: list((Var.t, Var.t)),
   type_: option(Var.t),
 };
 
-let exports_nothing = {
-  values: [],
-  type_: None,
-};
-
-let exported_names = (items: list(Mod.t)): Id.Map.t(exported) =>
+let exported_names = (items: list(Mod.t)) => {
+  module Index = Stdlib.Hashtbl;
+  let seen = Index.create(List.length(items));
+  let first = key =>
+    if (Index.mem(seen, key)) {
+      false;
+    } else {
+      Index.add(seen, key, ());
+      true;
+    };
   List.fold_right(
     items,
-    ~init=(Id.Map.empty, String.Set.empty, String.Set.empty),
-    ~f=(item: Mod.t, (by_item, values_after, types_after)) => {
-      let values = Mod.labels(item);
+    ~init=[],
+    ~f=(item: Mod.t, rest) => {
+      let values =
+        List.filter_map(
+          Mod.bound_names(item),
+          ~f=name => {
+            let label = Mod.label(item, name);
+            Option.some_if(first(Grammar.ValueRoot(label)), (name, label));
+          },
+        );
       let type_ =
         switch (item.term) {
         | ModType(tpat, _) =>
-          TPat.head_name_of(tpat) |> Option.map(~f=TyVar.written)
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_)
-        | ModLet(_)
-        | ModRenamed(_)
-        | ModExp(_)
-        | ModuleMod(_)
-        | ModVal(_) => None
+          TPat.head_name_of(tpat)
+          |> Option.map(~f=TyVar.written)
+          |> Option.filter(~f=name => first(Grammar.TypeRoot(name)))
+        | _ => None
         };
-      (
-        Id.Map.set(
-          by_item,
-          ~key=Mod.rep_id(item),
-          ~data={
-            values: List.filter(~f=x => !Set.mem(values_after, x), values),
-            type_: Option.filter(~f=x => !Set.mem(types_after, x), type_),
+      [
+        (
+          item,
+          {
+            values,
+            type_,
           },
         ),
-        Set.union(values_after, String.Set.of_list(values)),
-        Option.fold(type_, ~init=types_after, ~f=Set.add),
-      );
+        ...rest,
+      ];
     },
-  )
-  |> (((by_item, _, _)) => by_item);
+  );
+};
+
+/* Read each value declaration once, at its first occurrence. Many
+   items can be checked against the same signature before an equation
+   supplies a new meaning for one of its abstract types. */
+let value_lookup = (members: list(Sig.member)): (Var.t => option(Typ.t)) =>
+  switch (members) {
+  | [] => (_ => None)
+  | [_] => Sig.find_value(members)
+  | [_, _, ..._] =>
+    module Index = Stdlib.Hashtbl;
+    let values = Index.create(List.length(members));
+    List.iter(
+      members,
+      ~f=
+        fun
+        | Val(name, ty) when !Index.mem(values, name) =>
+          Index.add(values, name, ty)
+        | Val(_)
+        | TypeManifest(_)
+        | TypeAbstract(_) => (),
+    );
+    Index.find_opt(values);
+  };
 
 let exported_type =
     (

@@ -1188,6 +1188,87 @@ let test_shadowing =
     Some(sig_([val_("x", string())])),
   );
 
+/* The signature exports each name once, from its last binding.
+   Even in a duplicate pattern the value comes from the last occurrence. */
+let last_bindings = {
+  /* Draw each item with the type of every binding, including occurrences
+     of the same name with different types. */
+  let integer = int();
+  let boolean = bool();
+  let arg = unknown(Internal);
+  let fn = arrow(arg, integer);
+  let nested = sig_([val_("a", integer)]);
+  let item =
+    QCheck.Gen.(
+      let name = oneof_list(Test_Statics_TypeEquality.labels);
+      let single = (ty, text) => map(x => (text(x), [(x, ty)]), name);
+      oneof([
+        map(
+          ((x, y)) =>
+            (
+              Printf.sprintf("let (%s: Int, %s: Bool) = (1, true)", x, y),
+              String.equal(x, y)
+                ? [(x, boolean)] : [(x, integer), (y, boolean)],
+            ),
+          pair(name, name),
+        ),
+        single(nested, x => "module " ++ x ++ " = { let a = 1 }"),
+        single(fn, f => "let " ++ f ++ "(a) = a + 1"),
+        single(arrow(arg, fn), f =>
+          Printf.sprintf("let %s(a)(%s) = %s + 1", f, f, f)
+        ),
+        /* The head of an application pattern binds nothing. */
+        single(integer, x => Printf.sprintf("let (%s(%s: Int)) = 1", x, x)),
+      ])
+    );
+  let program = items =>
+    "{ " ++ String.concat(~sep="; ", List.map(items, ~f=fst)) ++ " }";
+  QuickAndSlow.law(
+    ~quick=24,
+    ~count=100,
+    "exports keep their types and order until a later item shadows them",
+    QCheck.make(~print=program, QCheck.Gen.(list_size(1 -- 5, item))),
+    items => {
+      let bindings = List.map(items, ~f=snd);
+      let expected =
+        List.concat_mapi(
+          bindings,
+          ~f=(i, fields) => {
+            let later = List.concat(List.drop(bindings, i + 1));
+            List.filter(fields, ~f=((name, _)) =>
+              !List.Assoc.mem(later, name, ~equal=String.equal)
+            );
+          },
+        );
+      let expected =
+        expected_typ(
+          sig_(
+            List.map(expected, ~f=((name, ty: Language.Typ.t)) =>
+              switch (ty.term) {
+              | Sig(_) => mod_(name, ty)
+              | _ => val_(name, ty)
+              }
+            ),
+          ),
+        );
+      switch (type_of(parse_exp(program(items)))) {
+      | Some(actual) when typ_equal(expected, actual) => true
+      | (Some(_) | None) as actual =>
+        QCheck.Test.fail_report(
+          "expected "
+          ++ Language.Typ.pretty_print(expected)
+          ++ ", got "
+          ++ Option.value_map(
+               actual,
+               ~default="no type",
+               ~f=Language.Typ.pretty_print,
+             ),
+        )
+      };
+    },
+  );
+};
+
 /* Test type alias in module: the member keeps referring to the exported
    type member, which the signature binds. */
 let test_type_alias =
@@ -5678,7 +5759,8 @@ let module_and_let_report_the_same = (expected: Language.Typ.t): bool => {
 
 let tests = (
   "Statics.Modules",
-  [
+  last_bindings
+  @ [
     no_marks_test(
       "One dot selects from a module even under a type of the same name",
       "module S={type A=Bool} in type S={type A=Int} in ((true:S.A),(1:S..A))",

@@ -394,6 +394,47 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
     ])
   );
 
+/* Compare the temporary index in CoCtx.union with reading off all uses
+   of each name, including repeated names within a single input. */
+let union_keeps_uses = {
+  let cases =
+    QCheck.Gen.(
+      let use =
+        map(
+          cls =>
+            CoCtx.{
+              id: Id.mk(),
+              expected_ty: Typ.fresh_atom(cls),
+            },
+          oneof_list([(Int: Atom.cls), Bool]),
+        );
+      let binding = pair(gen_name, list_size(0 -- 3, use));
+      list_size(0 -- 6, list_size(0 -- 5, binding))
+    );
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=500,
+    "a co-context union keeps names and all their uses in order",
+    QCheck.make(~print=QCheck.Print.list(CoCtx.show), cases),
+    ctxs => {
+      let bindings = List.concat(ctxs);
+      let names =
+        List.map(bindings, ~f=fst)
+        |> List.stable_dedup(~compare=String.compare)
+        |> List.rev;
+      let uses = name =>
+        List.concat_map(bindings, ~f=((n, entries)) =>
+          String.equal(name, n) ? entries : []
+        );
+      let merged = CoCtx.union(ctxs);
+      List.equal(String.equal, names, List.map(merged, ~f=fst))
+      && List.for_all(merged, ~f=((n, entries)) =>
+           List.equal(phys_equal, uses(n), entries)
+         );
+    },
+  );
+};
+
 /* Every name of [extra] and [local] appears once, with an empty use list. */
 let has_exact_program_names =
     (extra: CoCtx.t, local: CoCtx.t, result: CoCtx.t) => {
@@ -588,6 +629,7 @@ let sample = ctxs => {
 let tests = (
   "Ctx.Index",
   random_ctxs
+  @ union_keeps_uses
   @ program_names_law
   @ [
     test_case("Probes slide: index is the scan", `Quick, () =>

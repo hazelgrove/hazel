@@ -37,6 +37,8 @@ let get_num_of_vars: t => option(int);
 /* The ids p's statics info is stored under: a tuple also owns its
    entries' `=` tiles, as it owns its commas */
 let info_ids: t => list(Util.Id.t);
+/* In binding order, with the name and its Var pattern at each occurrence. */
+let map_bindings: (t, ~f: (Var.t, t) => 'a) => list('a);
 let bindings: Grammar.pat_t(IdTagged.IdTag.t) => Binding.s;
 let bound_vars: t => list(Var.t);
 let get_duplicate_bindings: t => list(Var.t);

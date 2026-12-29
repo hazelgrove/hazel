@@ -1196,6 +1196,123 @@ let nth_crash_tests = [
       );
     },
   ),
+  test_case(
+    "a middle hole avoids IDs held outside the incomplete tile",
+    `Quick,
+    () => {
+      /* A materialized hole can outlive the delimiter that introduced it.
+         Give its ID to the enclosing piece, outside this recursive call. */
+      let play = text => {
+        let child = must_parse(text);
+        let tile = List.hd_exn(Segment.incomplete_tiles_deep(child));
+        let taken = Id.next(tile.id);
+        let seg = [
+          Piece.Tile({
+            id: taken,
+            form: Form.Compound(Parens),
+            sort: Sort.Exp,
+            shards: [0, 1],
+            children: [child],
+          }),
+        ];
+        let ids = () =>
+          CanonicalCompletion.complete_segment_deep(~sort=Exp, seg).
+            completed_seg
+          |> Segment.IDs.all;
+        let completed = ids();
+        check(int, text, 1, List.count(completed, ~f=Id.equal(taken)));
+        check(
+          bool,
+          "fresh hole",
+          true,
+          List.mem(completed, Id.next(taken), ~equal=Id.equal),
+        );
+        check(
+          bool,
+          "stable hole",
+          true,
+          List.equal(Id.equal, completed, ids()),
+        );
+      };
+      play("let x in 2");
+      play("if true else 2");
+    },
+  ),
+  test_case(
+    "case wrap avoids colliding with an existing materialized case ID",
+    `Quick,
+    () => {
+      /* Regression: Materialize.all keeps the synthetic case wrap ID
+         Id.next(rule.id). If a later edit separates the case opener from
+         its rule across a blank line and breaks `end`, partition 1 completes
+         the original case while partition 2 wraps the rule — reusing
+         Id.next(rule.id) caused Segment.reassemble -> Tile.reassemble to
+         fail with shards=[0;1;0;1]. */
+      let rule_id = Id.mk();
+      let wrap_id = Id.next(rule_id);
+      let rule_tile =
+        Piece.Tile({
+          id: rule_id,
+          form: Form.Compound(Rule),
+          sort: Sort.Rul,
+          shards: [0, 1],
+          children: [
+            [Piece.mk_tile(Form.classify_label(Sort.Pat, ["1"]), [])],
+          ],
+        });
+      let broken_case =
+        Piece.Tile({
+          id: wrap_id,
+          form: Form.Compound(Case),
+          sort: Sort.Exp,
+          shards: [0],
+          children: [],
+        });
+      let nl = () => Piece.mk_secondary(Id.mk(), Token.linebreak);
+      let seg = [
+        broken_case,
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["x"]), []),
+        nl(),
+        nl(),
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["y"]), []),
+        rule_tile,
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["2"]), []),
+      ];
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+      /* A case that was not there before has no shards of its own. */
+      check(
+        list(bool),
+        "one new case, with an ID of its own",
+        [true],
+        List.filter(
+          result.shard_records, ~f=(r: CanonicalCompletion.shard_record) =>
+          List.is_empty(r.original_shards)
+        )
+        |> List.map(~f=(r: CanonicalCompletion.shard_record) =>
+             !Id.equal(r.tile_id, wrap_id)
+           ),
+      );
+      check(
+        Alcotest.bool,
+        "no incomplete tiles remain",
+        true,
+        List.is_empty(Segment.incomplete_tiles_deep(result.completed_seg)),
+      );
+      let result2 =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+      check(
+        bool,
+        "the same cases in a second completion",
+        true,
+        List.equal(
+          Id.equal,
+          List.map(result.shard_records, ~f=r => r.tile_id),
+          List.map(result2.shard_records, ~f=r => r.tile_id),
+        ),
+      );
+    },
+  ),
 ];
 
 let case_repair_tests = [
