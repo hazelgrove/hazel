@@ -91,7 +91,7 @@ def migrate(text, examples):
 if __name__ == '__main__':
     for name, examples in EXAMPLES.items():
         path = Path(name)
-        before = path.read_text()
+        before = path.read_text(encoding='utf-8')
         after = migrate(before, examples)
         if after != before:
-            path.write_text(after)
+            path.write_text(after, encoding='utf-8')
