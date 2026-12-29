@@ -181,8 +181,31 @@ let for_index = (z: ZipperBase.t): option(piece) =>
 let direction = (z: ZipperBase.t): option(Direction.t) =>
   Option.map(for_index(z), ~f=({ side, _ }) => side);
 
+let is_partial = (pr: Base.projector, z: ZipperBase.t): bool => {
+  let (left, right) = z.relatives.siblings;
+  Id.Set.mem(
+    FoldRegion.not_terms(left @ z.selection.content @ right),
+    pr.id,
+  );
+};
+
 let index = (z: ZipperBase.t): option(Id.t) =>
-  Option.map(for_index(z), ~f=({ piece, _ }) => Piece.id(piece));
+  switch (for_index(z)) {
+  | None => None
+  | Some({ piece: Projector(pr), _ }) =>
+    Some(
+      FoldRegion.is_open(pr) || FoldRegion.is_span(pr) && is_partial(pr, z)
+        ? FoldRegion.head(pr) |> Option.value(~default=pr.id) : pr.id,
+    )
+  | Some({ piece, _ }) => Some(Piece.id(piece))
+  };
+
+let info_of_piece = (piece: Piece.t, info_map: Language.Statics.Map.t) =>
+  switch (Id.Map.find(info_map, Piece.id(piece)), piece) {
+  | (None, Projector({ kind: Fold, _ } as pr)) =>
+    Option.bind(FoldRegion.head(pr), ~f=Id.Map.find(info_map))
+  | (info, _) => info
+  };
 
 let ci_of =
     (z: ZipperBase.t, info_map: Language.Statics.Map.t)
@@ -192,7 +215,7 @@ let ci_of =
    * create a 'virtual' info map entry for the secondary notation,
    * borrowing semantic context from a nearby 'proxy' term. */
   switch (for_decoration(z)) {
-  | Some({ piece, _ }) => Id.Map.find(info_map, Piece.id(piece))
+  | Some({ piece, _ }) => info_of_piece(piece, info_map)
   | None =>
     let sibs = ZipperBase.sibs_with_sel(z);
     let* cls =
@@ -208,13 +231,14 @@ let ci_of =
       | (Some(Secondary(s)), _) => Some(Language.Secondary.cls_of(s))
       | _ => None
       };
-    let* proxy_id =
+    let* proxy =
       switch (Siblings.neighbors(Siblings.trim_secondary(sibs))) {
       | (_, Some(p))
-      | (Some(p), _) => Some(Piece.id(p))
+      | (Some(p), _) => Some(p)
       | _ => None
       };
-    let+ ci = Id.Map.find(info_map, proxy_id);
+    let proxy_id = Piece.id(proxy);
+    let+ ci = info_of_piece(proxy, info_map);
     Language.Statics.Info.Secondary({
       id: proxy_id,
       cls: Secondary(cls),

@@ -602,7 +602,7 @@ module Errors = {
           ShardDec.simple(
             {
               font_metrics,
-              tips: p |> ProjectorCore.shapes |> ShardDec.tips_of_shapes,
+              tips: p |> Piece.projector_shapes |> ShardDec.tips_of_shapes,
               measurement,
             },
             [is_warning ? "warning" : "error"],
@@ -709,7 +709,7 @@ module Indicated = {
             {
               font_metrics,
               measurement,
-              tips: p |> ProjectorCore.shapes |> ShardDec.tips_of_shapes,
+              tips: p |> Piece.projector_shapes |> ShardDec.tips_of_shapes,
             },
             [
               p.syntax |> Piece.sort |> fst |> Sort.to_string,

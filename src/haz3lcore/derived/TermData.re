@@ -6,6 +6,7 @@ type data = {
   skel: Skel.t,
   sort: Sort.t,
   base_seg: Segment.t,
+  code: Segment.t,
   root_piece: Piece.t,
 };
 
@@ -18,6 +19,7 @@ let mk = (p: Piece.t, sort: Sort.t, skel: Skel.t, base_seg: Segment.t): data => 
   skel,
   sort,
   base_seg,
+  code: base_seg,
   root_piece: p,
 };
 
@@ -63,6 +65,11 @@ let extreme_ids = (id: Id.t, data: t): option((Id.t, Id.t)) =>
 
 let extreme_measures = (id: Id.t, data: t, measured: Measured.t) =>
   switch (extremes_opt(id, data)) {
+  | Some((l, r))
+      when
+        !Measured.is_laid_out(l, measured)
+        || !Measured.is_laid_out(r, measured) =>
+    None
   | Some((l, r)) =>
     switch (
       Measured.find_p(l, measured).origin,
@@ -74,11 +81,24 @@ let extreme_measures = (id: Id.t, data: t, measured: Measured.t) =>
   | None => None
   };
 
+let within = (skel: Skel.t, seg: Segment.t): option(Segment.t) => {
+  let (l, r) = Skel.range(skel);
+  l >= 0 && l <= r && r < List.length(seg)
+    ? Some(ListUtil.sublist((l, r + 1), seg)) : None;
+};
+
 /* The segment corresponding to the `id` term */
 let segment = (id: Id.t, data: t): option(Segment.t) => {
-  let+ { base_seg, skel, _ } = Id.Map.find(data, id);
-  let (l, r) = Skel.range(skel);
-  ListUtil.sublist((l, r + 1), base_seg);
+  let* { base_seg, skel, _ } = Id.Map.find(data, id);
+  let+ seg = within(skel, base_seg);
+  List.remove_consecutive_duplicates(seg, ~equal=(a, b) =>
+    Id.equal(Piece.id(a), Piece.id(b))
+  );
+};
+
+let code = (id: Id.t, data: t): option(Segment.t) => {
+  let* { code, skel, _ } = Id.Map.find(data, id);
+  within(skel, code);
 };
 
 let get_term_rows =

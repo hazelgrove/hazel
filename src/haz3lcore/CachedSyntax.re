@@ -59,7 +59,7 @@ let t_of_yojson = _ => failwith("Editor.Meta.t_of_yojson");
  * segment yet (early frames before MakeTerm has populated term_data). */
 let refractor_syntax_piece = (id: Id.t, term_data: TermData.t): Base.piece =>
   Option.value(
-    TermData.segment(id, term_data)
+    TermData.code(id, term_data)
     |> Option.map(~f=Segment.trim_secondary(Left))
     |> Option.map(~f=Segment.trim_secondary(Right))
     |> Option.map(~f=Segment.parenthesize),
@@ -274,4 +274,12 @@ let calculate =
         selection_ids,
       };
   };
+};
+
+let fold_of_term = (id: Id.t, syntax: t): option(Base.projector) => {
+  open Util.OptUtil.Syntax;
+  let* fold = Id.Map.find(syntax.measured.folded, id);
+  let* pr = Id.Map.find(syntax.projectors, fold);
+  let* root = Segment.root_id_opt(Piece.unparenthesize(pr.syntax));
+  Id.equal(root, id) ? Some(pr) : None;
 };
