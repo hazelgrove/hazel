@@ -246,7 +246,7 @@ let stitch = (~prelude, ~lemmas, ~theorem) => {
     [
       `Mode,
       ...List.concat_map(written^, ~f=x =>
-           [`Value(x), `Constructor(x), `Type(x)]
+           [`Constructor(x), `Type(x)] @ (List.mem(Exp.free_vars(def), x, ~equal=String.equal) ? [`Value(x)] : [])
          ),
     ];
   };
@@ -265,7 +265,7 @@ let stitch = (~prelude, ~lemmas, ~theorem) => {
           ~last=_ => [],
           ~f=
             (e, put, later) =>
-              [(names(e), uses(put(Exp.fresh(EmptyHole)))), ...later],
+              [((switch (e.term) { | Let(_) => List.filter(names(e), ~f=fun | `Type(_) => false | _ => true) | _ => names(e) }), uses(put(Exp.fresh(EmptyHole)))), ...later],
           prelude,
         )
         |> Array.of_list;
