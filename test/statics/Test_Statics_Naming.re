@@ -2045,8 +2045,9 @@ let read_back = {
     );
   List.map(laws, ~f=((name, speed, run)) =>
     switch (speed) {
-    /* Else it says nothing of the message that was not there. */
-    | `Slow => (
+    /* All seven forms must occur on a full run. A HAZEL_LAW_PART
+       partition can own as few as zero of this law's draws. */
+    | `Slow when Option.is_none(QuickAndSlow.part) => (
         name,
         speed,
         (
@@ -2056,7 +2057,7 @@ let read_back = {
           }
         ),
       )
-    /* Few programs do not have every message. */
+    /* Quick samples and partitions need not contain every message. */
     | _ => (name, speed, run)
     }
   );
