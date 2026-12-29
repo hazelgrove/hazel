@@ -2439,16 +2439,25 @@ let tests = (
       )
     ),
     test_case(
-      "a builtin under a binder of its name equals the variable",
+      "a builtin stays free under a binder of its name",
       `Quick,
       () => {
-        /* Both print as `fun x -> x`. */
+        /* The local binder moves only where it would capture the
+           builtin. A print may no longer identify the two uses. */
         let fun_x = body => Exp.fn(Pat.var("x"), body, None, None);
-        printing_loses("fun x -> <builtin x> ≈ fun x -> x", eq =>
-          eq.exp(fun_x(Exp.builtin_fun("x")), fun_x(Exp.var("x")))
+        let builtin = fun_x(Exp.builtin_fun("x"));
+        let bound = fun_x(Exp.var("x"));
+        printing_keeps("free builtin and bound variable", eq =>
+          eq.exp(builtin, bound)
         );
-        printing_loses("fun x -> x ≈ fun x -> <builtin x>", eq =>
-          eq.exp(fun_x(Exp.var("x")), fun_x(Exp.builtin_fun("x")))
+        check(
+          bool,
+          "printed as a free variable",
+          true,
+          Printed.equal.exp(
+            builtin,
+            Exp.fn(Pat.var("x'"), Exp.var("x"), None, None),
+          ),
         );
       },
     ),
