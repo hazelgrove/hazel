@@ -127,7 +127,7 @@ let types_in = (scope): list((string, ty)) => {
       switch (newest_named(scope, name)) {
       | Some(Value(_, Module(entries))) =>
         named(~prefix=name ++ ".", entries)
-      | Some(Type(_, Has_T(ty))) => [(name ++ ".T", ty)]
+      | Some(Type(_, Has_T(ty))) => [(name ++ "..T", ty)]
       | Some(Value(_, Leaf(_)) | Type(_, Is(_)))
       | None => []
       }

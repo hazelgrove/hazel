@@ -2359,7 +2359,7 @@ let tests = (
         [
           ("{ let x = 1 }.x", "{ let x = 1 }.x"),
           ("{}.x", "{}.x"),
-          ("1 : { type T = Int }.T", "1:{ type T = Int }.T"),
+          ("1 : { type T = Int }..T", "1:{ type T = Int }..T"),
         ],
       )
     ),

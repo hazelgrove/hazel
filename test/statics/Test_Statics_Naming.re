@@ -334,8 +334,8 @@ let shown_tests = [
   ),
   shows(
     "A type alias can replace the prefix of a recursive entry",
-    "module M={type T=(a=+X+Y(T.a));let x:T.a=X} in type U=M.T in let it=M.x in module M={} in it",
-    "U.a",
+    "module M={type T=(a=+X+Y(T..a));let x:T..a=X} in type U=M.T in let it=M.x in module M={} in it",
+    "U..a",
   ),
   shows(
     "A second name can be an exported submodule",
@@ -344,8 +344,8 @@ let shown_tests = [
   ),
   shows(
     "A second name can be under an application",
-    "module M={type F(a)={type T=a}} in module N=M in let it=(1:M.F(Int).T) in module M={} in it",
-    "N.F(Int).T",
+    "module M={type F(a)={type T=a}} in module N=M in let it=(1:M.F(Int)..T) in module M={} in it",
+    "N.F(Int)..T",
   ),
   shows(
     "A readable name at the next argument of a recursive family",
@@ -439,13 +439,13 @@ let shown_tests = [
   ),
   shows(
     "A second name under a type application can leave a block",
-    "module M={type F(a)={type T=a}} in let it=(module N=M in (1:N.F(Int).T)) in it",
-    "M.F(Int).T",
+    "module M={type F(a)={type T=a}} in let it=(module N=M in (1:N.F(Int)..T)) in it",
+    "M.F(Int)..T",
   ),
   shows(
     "Rebasing the callee still closes over the argument",
-    "module M={type F(a)=(t=a)} in let it=(module N=M in module Q={type T=Int} in (1:N.F(Q.T).t)) in it",
-    "M.F(Int).t",
+    "module M={type F(a)=(t=a)} in let it=(module N=M in module Q={type T=Int} in (1:N.F(Q.T)..t)) in it",
+    "M.F(Int)..t",
   ),
   shows(
     "A value cannot inherit the name of a reordered type member",
@@ -459,19 +459,19 @@ let shown_tests = [
   ),
   test("An applied type member can tell us a later value is scalar", () => {
     error_says(
-      "type p=(t=Bool) in let it:{type I(a)=a;let p:I(Int);let y:p.t}=? in (it:Bool)",
-      "let y:p.t",
+      "type p=(t=Bool) in let it:{type I(a)=a;let p:I(Int);let y:p..t}=? in (it:Bool)",
+      "let y:p..t",
     );
     error_says(
-      "type p=(t=Bool) in let it={type I(a)=a;let p:I(Int)=1;let y:p.t=true} in (it:Bool)",
-      "let y:p.t",
+      "type p=(t=Bool) in let it={type I(a)=a;let p:I(Int)=1;let y:p..t=true} in (it:Bool)",
+      "let y:p..t",
     );
   }),
   Alcotest.test_case(
     "A recursive entry can be read at its binder beside a module", `Quick, () =>
     error_says(
-      "module T = { type a = Bool } in (true : (rec T -> (a=Int, b=T.a)).b)",
-      "rec T -> (a=Int, b=T.a)",
+      "module T = { type a = Bool } in (true : (rec T -> (a=Int, b=T..a))..b)",
+      "rec T -> (a=Int, b=T..a)",
     )
   ),
   test(
@@ -872,8 +872,8 @@ let shown_tests = [
   ),
   shows(
     "A type member path hidden by a later module member of the same name",
-    "module it = { type T = (a=Int, b=Bool); let v : T.a = 1; module T = { type a = String }; let w = v } in it",
-    "{ type T = (a=Int, b=Bool); let v:T.a; module T:{ type a = String }; let w:Int }",
+    "module it = { type T = (a=Int, b=Bool); let v : T..a = 1; module T = { type a = String }; let w = v } in it",
+    "{ type T = (a=Int, b=Bool); let v:T..a; module T:{ type a = String }; let w:Int }",
   ),
   shows(
     "A module member path hidden by a later type member of the same name",

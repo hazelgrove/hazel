@@ -857,7 +857,7 @@ let label_tests =
     ),
     menhir_maketerm_equivalent_test(
       "A base type name projected from a type is a label",
-      {|let x : ((a=Int, b=Int).Int) = ? in x|},
+      {|let x : ((a=Int, b=Int)..Int) = ? in x|},
     ),
     test_case(
       "Invalid labels survive of_core",
@@ -1787,7 +1787,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
           [
             "x : a(y, z)",
             "x : A -> B(c) -> D",
-            "x : M.T(y).z",
+            "x : M.T(y)..z",
             "let x : Int(y) = 1 in 2",
             "case 1 | x : Int(y) => 2 end",
             "fun (x : Int(y, z)) -> 2",

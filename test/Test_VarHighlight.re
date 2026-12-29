@@ -958,7 +958,7 @@ let test_sig_literal_projection_label_highlight =
     `Quick,
     () => {
       let info_map =
-        statics(parse_exp("let x : { type T = Int }.T = 1 in x"));
+        statics(parse_exp("let x : { type T = Int }..T = 1 in x"));
       let label_info =
         Id.Map.fold(
           info_map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
@@ -1101,7 +1101,7 @@ let test_sig_module_binder_highlights_projection_label =
       let info_map =
         statics(
           parse_exp(
-            "type S = { module M : { type T = Int } } in fun (x : S.M.T) -> x",
+            "type S = { module M : { type T = Int } } in fun (x : S..M..T) -> x",
           ),
         );
       let (mpat_id, mpat_info) =
@@ -1134,7 +1134,7 @@ let test_sig_module_binder_highlights_projection_label =
         |> Option.value_exn;
       let ids = highlight_ids(info_map, mpat_info);
       check(bool, "highlights module M binder", true, has_id(ids, mpat_id));
-      check(bool, "highlights S.M.T label M", true, has_id(ids, label_id));
+      check(bool, "highlights S..M..T label M", true, has_id(ids, label_id));
     },
   );
 
@@ -1329,12 +1329,12 @@ let recursive_label =
       };
       use_sites(
         true,
-        "type T(a) = (item=a, more=[T(a)]) in type A = T(Int) in let u : T(Int).item = 1 in let v : A.item = u in v",
+        "type T(a) = (item=a, more=[T(a)]) in type A = T(Int) in let u : T(Int)..item = 1 in let v : A..item = u in v",
       );
       /* These applications offer the same labels, each declared at its own site. */
       use_sites(
         false,
-        "type Id(a) = a in let v : (Id((item=Int)).item, Id((item=Int)).item) = (1,2) in v",
+        "type Id(a) = a in let v : (Id((item=Int))..item, Id((item=Int))..item) = (1,2) in v",
       );
     },
   );

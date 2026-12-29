@@ -2797,7 +2797,7 @@ let sig_tests = {
           let fn = Typ.project(F.Typ.type_member(ValueRoot("M")), ["F"]);
           let result = Typ.temp(TypParamAp(fn, ti));
           let ty = Typ.temp(ProdProjection(result, F.Label.label("t")));
-          check(typ, "keep this.M.F(Int).t", ty, Typ.normalize(ctx, ty));
+          check(typ, "keep this.M.F(Int)..t", ty, Typ.normalize(ctx, ty));
         },
       ),
       test_case(
@@ -4081,15 +4081,15 @@ let type_function_tests = {
             "(poly a -> a)(Int)",
             "(rec t -> t)(Int)",
             "(Int -> Int)(Int)",
-            "(abs a -> a).l",
+            "(abs a -> a)..l",
             "F(Int)",
             "F(Int)(Bool)",
             "F(Int, Bool)",
             "F((Int, Bool))",
             "M.T(Int)",
             "M.N.T",
-            "F(Int).l",
-            "(l=Int, m=Bool).l",
+            "F(Int)..l",
+            "(l=Int, m=Bool)..l",
             "((?), ?, _=?, l=?)",
             "{ module M }",
             "{ type T = Int; module M : { let x : T } }",
@@ -4318,7 +4318,7 @@ let id_refresh_tests = {
     let ids = ids_of_typ(ty);
     List.filter(ids, ~f=id => List.count(ids, ~f=Id.equal(id)) > 1);
   };
-  /* (a=Int, b=Int).a, its labels and their `=` tiles having ids */
+  /* (a=Int, b=Int)..a, its labels and their `=` tiles having ids */
   let labeled = () =>
     F.Typ.prod_projection(
       F.Typ.prod_entries([

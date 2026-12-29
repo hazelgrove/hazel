@@ -503,27 +503,27 @@ let shown_paths = [
             type_of(parse_exp(program)) |> Option.map(~f=Typ.pretty_print),
           ),
       [
-        ("type S = { type T = [Int] } in fun x : S.T -> x", "[Int] -> [Int]"),
-        ("type P = (a=Int, b=Bool) in fun x : P.a -> x", "Int -> Int"),
+        ("type S = { type T = [Int] } in fun x : S..T -> x", "[Int] -> [Int]"),
+        ("type P = (a=Int, b=Bool) in fun x : P..a -> x", "Int -> Int"),
         (
-          "type S = { module M : { type T = Int } } in fun x : [S.M.T] -> x",
+          "type S = { module M : { type T = Int } } in fun x : [S..M..T] -> x",
           "[Int] -> [Int]",
         ),
         (
-          "type S = { type T = Int } in type R = { type U = [S.T] } in fun x : R.U -> x",
+          "type S = { type T = Int } in type R = { type U = [S..T] } in fun x : R..U -> x",
           "[Int] -> [Int]",
         ),
         (
-          "type S(a) = { type T = [a] } in fun x : S(Int).T -> x",
+          "type S(a) = { type T = [a] } in fun x : S(Int)..T -> x",
           "[Int] -> [Int]",
         ),
         (
-          "{ type S = { type T = [Int] }; let f = fun x : S.T -> x; type S = Int }",
+          "{ type S = { type T = [Int] }; let f = fun x : S..T -> x; type S = Int }",
           "{ let f : [Int] -> [Int]; type S = Int }",
         ),
         (
-          "{ type S = { type T = [Int] }; let f = fun x : S.T -> x }",
-          "{ type S = { type T = [Int] }; let f : (S.T) -> S.T }",
+          "{ type S = { type T = [Int] }; let f = fun x : S..T -> x }",
+          "{ type S = { type T = [Int] }; let f : (S..T) -> S..T }",
         ),
       ],
     )
