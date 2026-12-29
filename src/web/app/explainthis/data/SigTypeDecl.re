@@ -16,7 +16,7 @@ let single: Simple.t = {
     ],
     [],
   ),
-  explanation: "A type declaration in a signature declares a type that the items below it can use. Note: whether the module defines the type too is not checked. See the Modules documentation for details.",
+  explanation: "The module must define T with the type given here. Later members of the signature can use the name T. If the module gives T a different definition, the error appears at that definition.",
   examples: [
     {
       sub_id: SigType1,
