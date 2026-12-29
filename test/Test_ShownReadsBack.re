@@ -516,9 +516,18 @@ let examples = [
     `Quick,
     () => {
       let display = shown_with(~casts=true, ());
-      let program = result_of("{ type ? = (Float) }");
+      let program = result_of("{ ? }");
       check(string, "a single item", "{?}", shown_text(display, program));
       ignore(reads_back(~well_typed=false, display, program));
+      /* A hole for a type name must still read back as a type item. */
+      let unnamed = result_of("{ type ? = (Float) }");
+      check(
+        string,
+        "a type item",
+        "{type ? = Float}",
+        shown_text(display, unnamed),
+      );
+      ignore(reads_back(~well_typed=false, display, unnamed));
       ignore(
         reads_back(~well_typed=false, display, result_of("[] @ (x <=. q)")),
       );
