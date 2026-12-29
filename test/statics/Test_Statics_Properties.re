@@ -1003,6 +1003,12 @@ f|},
       List.iter(
         [
           {|module A : { let a : Int } = { let a = (1 : ?) } in A|},
+          /* The annotation in the elaboration uses the local meaning
+             of a disputed submodule member. */
+          {|module M:{module I:{type T=Int}; let y:I.T}={module I={type T=Bool}; let y:I.T=true} in M|},
+          {|module M:{module I:{type T=Int};let y:I.T}={module I={type T=Bool};let y=(true:I.T)} in M|},
+          {|module M:{module I:{type T=Int};type U=I.T}={module I={type T=Bool};type U=I.T} in M|},
+          {|module M:{module I:{type T=Int};let f:I.T->I.T}={module I={type T=Bool};let f(x:I.T)=x} in M|},
           /* A cast leaving out h keeps the other members' full types. */
           {|let p : ({ module Sub : { let u : Int } }, Int) = ({ let h = 99; module Sub = { let u = 3 } }, 1) in p|},
           {|let m : { module Sub : { let u : Int } } = { let h = 99; module Sub = { let u = 3 } } in m|},

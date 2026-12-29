@@ -1446,6 +1446,7 @@ and SigItem: {
   open IndicatedG.Sig;
   let of_menhir_ast = (item: AST.sig_item): Language.Grammar.sig_t(bool) => {
     switch (item) {
+    | SigItemHole => empty_hole()
     | SigItemLet(p) => sig_let(Pat.of_menhir_ast(p))
     | SigItemType(tp, t) =>
       sig_type(TPat.of_menhir_ast(tp), Typ.of_menhir_ast(t))
@@ -1460,7 +1461,7 @@ and SigItem: {
     | SigModule(mp) => SigItemModule(MPat.of_core(mp))
     | Invalid(_)
     | EmptyHole
-    | MultiHole(_) => SigItemLet(EmptyHolePat)
+    | MultiHole(_) => SigItemHole
     };
   };
 };

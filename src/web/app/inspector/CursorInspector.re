@@ -1416,32 +1416,29 @@ let mod_view =
     ) =>
     div_err([text("Type error")])
   | None =>
-    /* The member the item declares, `x : Int` or `T = Bool`; an item
-       binding a pattern that is not a name shows its class instead (the
-       term view already names the class). */
+    /* The badge already names the class. A value item carries its
+       member's name directly, even once the binder has gone. */
     let subject =
-      switch (user_term.term) {
-      | ModType(tp, _) =>
-        switch (TPat.alias_head(tp)) {
-        | Some((name, _, _)) => code(TyVar.written(name))
-        | None => text(Cls.show(cls))
+      (
+        switch (user_term.term) {
+        | ModType(tp, _) =>
+          Option.map(TPat.alias_head(tp), ~f=((name, _, _)) =>
+            TyVar.written(name)
+          )
+        | ModVal(x, _) => Some(x)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_)
+        | ModLet(_)
+        | ModRenamed(_)
+        | ModExp(_)
+        | ModuleMod(_) => Option.bind(Mod.binder(user_term), ~f=Pat.is_var)
         }
-      | Invalid(_)
-      | EmptyHole
-      | MultiHole(_)
-      | ModLet(_)
-      | ModRenamed(_)
-      | ModExp(_)
-      | ModuleMod(_)
-      | ModVal(_) =>
-        switch (Option.bind(Mod.binder(user_term), ~f=Pat.is_var)) {
-        | Some(name) => code(name)
-        | None => text(Cls.show(cls))
-        }
-      };
+      )
+      |> Option.value_map(~default=[], ~f=x => [code(x)]);
     switch (user_term.term, ty) {
     | (EmptyHole, _) => div_ok([text("Fillable by any module item")])
-    | (_, None) => div_ok([subject])
+    | (_, None) => div_ok(subject)
     | (_, Some(ty)) =>
       /* A type item gives its definition, the others their type. */
       let sep =
@@ -1456,7 +1453,7 @@ let mod_view =
         | ModuleMod(_)
         | ModVal(_) => ":"
         };
-      div_ok([subject, text(sep), view_type(~globals, ~ctx, ty)]);
+      div_ok(subject @ [text(sep), view_type(~globals, ~ctx, ty)]);
     };
   };
 
