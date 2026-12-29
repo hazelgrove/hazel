@@ -905,7 +905,12 @@ let two_with_closed_holes = (rs): case => {
     List.init(List.last_exn(defs).arity, ~f=_ =>
       typ(~params=0, ~arities=[], 1, rs)
     );
-  let at = () => List.map(args, ~f=with_closed_holes(~self=-1, _, rs));
+  let at = () =>
+    List.map(args, ~f=ty =>
+      below(5, rs) == 0
+        ? typ(~params=0, ~arities=[], 1, rs)
+        : with_closed_holes(~self=-1, ty, rs)
+    );
   let case = {
     defs: copy(~name=Fn.id) @ copy(~name=i => i + n),
     left: Use(n - 1, at()),
