@@ -747,6 +747,49 @@ let test_quoted_evidence =
     },
   );
 
+let test_cast_sequence =
+  test_case(
+    "Casts through signature holes agree in a function and one by one",
+    `Quick,
+    () => {
+      let pre = "type S1={let x:Int;?} in type S2={let x:Int;?} in ";
+      let item = "{ let x = 1; ? }:{ ? }:{ let x:Int; ? }";
+      let both = item ++ ":{ let x:Int; ? }";
+      let run = (expected, program) =>
+        check_results(~expected, pre ++ program);
+      List.iter([("S1", item), ("S2", both)], ~f=((name, view)) =>
+        List.iter(
+          [Fn.id, x => "[" ++ x ++ "]"],
+          ~f=wrap => {
+            let source = wrap("{let x=1;?}");
+            let (first, last) = (wrap("S1"), wrap(name));
+            let check = run(wrap(view));
+            check(
+              Printf.sprintf(
+                "let u:?=%s in ((u:%s):%s)",
+                source,
+                first,
+                last,
+              ),
+            );
+            check(
+              Printf.sprintf(
+                "let f:? -> %s=fun u -> u in let g:? -> %s=f in g(%s)",
+                first,
+                last,
+                source,
+              ),
+            );
+          },
+        )
+      );
+      /* On a parameter the casts run from the outside in. */
+      let check = run(both ++ ":{ ? }");
+      check("let u:?={let x=1;?} in (((u:S2):S1):?)");
+      check("let f:S1->?=fun u->u in let g:S2->?=f in g(({let x=1;?}:?))");
+    },
+  );
+
 let test_manifest_holes =
   test_case(
     "A cast can rely on one signature hole shared by both types",
@@ -2300,6 +2343,7 @@ let tests = (
     test_hole_item_stays,
     test_quoted_alias,
     test_quoted_evidence,
+    test_cast_sequence,
     test_manifest_holes,
     test_casts_through_unknown,
     test_signature_name_holes,

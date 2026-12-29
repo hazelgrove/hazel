@@ -941,6 +941,14 @@ let as_one_cast = (~first: Typ.t, ~last: Typ.t): option(Typ.t) => {
   overrides(~first, ~last) ? None : Some(met);
 };
 
+/* Two equal-looking signatures can contain independently fillable
+   holes. Omit a cast only when they also agree at the hole sites and
+   the arguments visible there, as for an explicit sequence of casts. */
+let same_cast = (a, b) =>
+  phys_equal(a, b)
+  || Typ.fast_equal(a, b)
+  && (!Typ.has_hole_item(a) || Option.is_some(meet_for_good(a, b)));
+
 /* Whether a cast to `ty` leaves every value as it is that a cast to `from` has
    left as it is: the elements of a list that carries `from`, for which nobody
    then has to go through them. `from` says all that `ty` does, whatever fills
@@ -955,7 +963,7 @@ let leaves_as_is = {
       && !overrides(~first=from, ~last=ty)
     );
   (~from: Typ.t, ty: Typ.t) => (
-    Typ.fast_equal(from, ty)
+    same_cast(from, ty)
     || !Typ.knows_a_module(from)
     && (Typ.is_unknown(ty) || compare(from, ty)): bool
   );
@@ -984,7 +992,7 @@ let add_cast =
     : 'd => {
   let rec has = (t, d) =>
     switch (split(d)) {
-    | Some((d, t')) => Typ.fast_equal(t', t) || !may_lift(t') && has(t, d)
+    | Some((d, t')) => same_cast(t', t) || !may_lift(t') && has(t, d)
     | None => false
     };
   let rec without_middle = (t, d) =>
@@ -995,7 +1003,7 @@ let add_cast =
       | Some((_, t')) when may_lift(t') => d
       | Some((d', t')) when has(t, d') =>
         let rest = without_middle(t, d');
-        if (Typ.fast_equal(t', t)) {
+        if (same_cast(t', t)) {
           rest;
         } else if (phys_equal(rest, d')) {
           d;
@@ -1013,13 +1021,13 @@ let add_cast =
   | Some((d', t')) =>
     let (first, last) = inner_first ? (t', t) : (t, t');
     switch (
-      Typ.fast_equal(first, last)
+      same_cast(first, last)
         ? Some(keep_private_name(t, t')) : as_one_cast(~first, ~last)
     ) {
     | Some(one) =>
       let rec without_repeats = d =>
         switch (split(d)) {
-        | Some((d, t')) when Typ.fast_equal(t', one) => without_repeats(d)
+        | Some((d, t')) when same_cast(t', one) => without_repeats(d)
         | Some(_)
         | None => d
         };
@@ -1029,7 +1037,7 @@ let add_cast =
       phys_equal(rest, d')
       && (
         phys_equal(one, t')
-        || Typ.fast_equal(one, t')
+        || same_cast(one, t')
         && Option.is_none(private_name(one))
       )
         ? d : recast(d, rest, one);
@@ -1103,7 +1111,7 @@ let rec has_failed = (d: DHExp.t): bool =>
 /* What `d`, stuck under casts, was before it was cast on from `t`. */
 let rec back_to = (t: Typ.t, d: DHExp.t): option(DHExp.t) =>
   switch (DHExp.term_of(d)) {
-  | Asc(_, t') when Typ.fast_equal(t', t) => Some(d)
+  | Asc(_, t') when same_cast(t', t) => Some(d)
   | Asc(d, _) => back_to(t, d)
   /* Never cast to `t`. */
   | _ => None
@@ -1128,7 +1136,7 @@ let cast_on = (t: Typ.t, d: DHExp.t): option(DHExp.t) => {
 let has_type = (d: DHExp.t, t: Typ.t): bool =>
   switch (DHExp.term_of(d), Typ.term_of(t)) {
   | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
-  | (ListLit((_, ty0)), List(ty)) => Typ.fast_equal(ty0, ty)
+  | (ListLit((_, ty0)), List(ty)) => same_cast(ty0, ty)
   | (
       Ap(
         _,
@@ -1140,7 +1148,7 @@ let has_type = (d: DHExp.t, t: Typ.t): bool =>
       ),
       _,
     ) =>
-    Typ.fast_equal(sumt, t)
+    same_cast(sumt, t)
   /* Not plain. */
   | _ => false
   };
@@ -1192,6 +1200,8 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Asc(_, t'), _) when Typ.has_hole_item(t') =>
       switch (Typ.term_of(t_unrolled)) {
       | Unknown(_) => Some(e)
+      /* Repeating precisely the same view waits on the same filling. */
+      | _ when same_cast(t', t) => Some(e)
       /* Any other type says something of what the inner one gives. */
       | _ => None
       }
@@ -1333,7 +1343,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Cons(d1, d2, ty0), List(ty)) =>
       let d1' = cast_part(d1, ty);
       let d2' = cast_part(d2, t);
-      phys_equal(d1', d1) && phys_equal(d2', d2) && Typ.fast_equal(ty0, ty)
+      phys_equal(d1', d1) && phys_equal(d2', d2) && same_cast(ty0, ty)
         ? Some(e)
         : Some(
             IdTagged.fast_copy(
