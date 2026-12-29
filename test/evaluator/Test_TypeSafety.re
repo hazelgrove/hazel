@@ -144,10 +144,25 @@ let cast_fits = (e: Exp.t, from, to_) => {
               | Missing => holes.types
               }
             | TypeManifest(x, ty) =>
-              Option.value_map(
-                Sig.find_type_def(have, x), ~default=holes.types, ~f=own =>
-                Typ.is_consistent(ctx, own, instance(ty))
-              )
+              switch (Sig.lookup(have, TypeRoot(x))) {
+              | Manifest(own) => Typ.is_consistent(ctx, own, instance(ty))
+              | Abstract(_, _, params) =>
+                /* When a named module witnesses its own equation,
+                   elaboration erases the selected type in the cast.
+                   A concrete representation is never that witness. */
+                let erased =
+                  Typ.type_function(params, Typ.temp(Unknown(Internal)));
+                Typ.somewhere(
+                  ty =>
+                    switch (ty.term) {
+                    | Unknown(Erased(_)) => true
+                    | _ => false
+                    },
+                  ty,
+                )
+                && Typ.equal_up_to_aliases(ctx, ty, erased);
+              | Missing => holes.types
+              }
             }
           );
         };
@@ -246,7 +261,13 @@ let has_no_static_error = (e: Exp.t): verdict => {
       e,
       Statics.Map.empty,
     );
-  has_static_error(info_map) ? fails(e, "it has a static error") : Holds;
+  has_static_error(info_map)
+    ? fails(
+        e,
+        "it has a static error\n"
+        ++ String.concat(~sep="\n", Haz3lcore.ErrorPrint.all(info_map)),
+      )
+    : Holds;
 };
 
 /* What makes a term incomplete: a hole, and a type that is `?` as written or as
@@ -1417,6 +1438,14 @@ let module_casts = () => {
   };
   fits("hiding a definition", value, both, sealed, true);
   fits("a missing abstract member", value, own, sealed, false);
+  fits("a seal does not disclose its type", value, sealed, both, false);
+  fits(
+    "a plain unknown is no sharing witness",
+    value,
+    sealed,
+    signature([t(Typ.temp(Unknown(Internal))), x]),
+    false,
+  );
   let recursive =
     Test_Statics_Prelude.parse_typ(
       "rec R -> { type T; let x:T; let back:[R] }",
@@ -2504,6 +2533,26 @@ module A : C = {type T = Bool;let v=true;let read(b)=if b then 1 else 0} in modu
     ),
     Alcotest.test_case("adjacent casts", `Quick, nested_casts),
     Alcotest.test_case("sealing and selecting members", `Quick, module_casts),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "module A:{type T}={type T=Int} in let f:{type T=A.T}->Int=fun _ -> 1 in f(A)",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "type Box(s)={type P=s;module I:P} in type H={type T;let x:T} in module A:Box(H)={type P=H;module I={type T=Int;let x=3}} in let f:{type P=H;module I:{type T=A.I.T;let x:A.I.T}}->Int=fun _ -> 0 in f(A)",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "module A:{module I:{type T(b);let x:T(Int)}}={module I={type T(b)=Int;let x=1}} in let f:{module I:{type T(b)=A.I.T(b);let x:A.I.T(Int)}}->Int=fun _ -> 0 in f(A)",
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "module A:{let y:Int;type T(a,b)}={let y=0;type T(a,b)=Int} in let f:{let y:Int;type T=A.T}->Int=fun _ -> 0 in f(A)",
+    ),
     Alcotest.test_case(
       "sealing preserves the arity of a member",
       `Quick,

@@ -536,6 +536,24 @@ let narrowed =
             path,
             source,
           )
+        | None when Option.is_some(ClosedSig.guard(Sig.closed(ty_sig))) =>
+          /* Once substitution replaces the path with its sealed module,
+             the sharing equation in the cast is erased. An explicit ?
+             or a concrete definition cannot be that witness. */
+          let expected = Typ.sig_members(~ctx, ana_sig);
+          Sig.realize(source, ~by=(name, params) =>
+            switch (Sig.lookup(expected, TypeRoot(name))) {
+            | Manifest({ term: Unknown(Erased(_)), _ } as ty)
+                when List.is_empty(params) =>
+              Some(ty)
+            | Manifest(
+                { term: TypAbs(p, { term: Unknown(Erased(_)), _ }), _ } as ty,
+              )
+                when List.length(TPat.binders_of(p)) == List.length(params) =>
+              Some(ty)
+            | _ => None
+            }
+          );
         | None => source
         };
       let own = Typ.sig_members(~ctx, signature(ty_items));

@@ -6948,6 +6948,24 @@ let erase_hidden = {
                   | TypParamAp(_) =>
                     let (head, args) = head_and_args(t);
                     switch (hidden_path(ctx, head)) {
+                    | Some((_, _, [_, ..._] as params))
+                        when List.is_empty(args) =>
+                      /* A sharing equation can name a whole family.
+                         Erase A.T(a) under its binders so both the arity
+                         and the selection can be recovered on rechecking. */
+                      let slots =
+                        List.map(params, ~f=param =>
+                          switch (TPat.tyvar_of_utpat(param)) {
+                          | Some(x) => temp(Var(x))
+                          | None => temp(Unknown(Internal))
+                          }
+                        );
+                      let applied =
+                        temp(TypParamAp(t, argument_group(slots)));
+                      type_function(
+                        params,
+                        temp(Unknown(Erased(applied))),
+                      );
                     | Some(_) => temp(Unknown(Erased(t)))
                     | None =>
                       switch (folded_path(ctx, head)) {
