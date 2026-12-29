@@ -592,6 +592,42 @@ let rec at_join = (t, ctx, m, sites, tys) => {
     | None => ()
     };
   } else {
+    /* A list value such as z : [poly p -> ?] needs an element of
+       [7] to be a type abstraction in z :: [[7]]. The value cannot
+       itself be instantiated at this site. Recheck the literal at
+       the common list type in either order. */
+    let list_literal = (e: Exp.t) =>
+      switch (Exp.strip_wrappers(e).term) {
+      | ListLit(_) | Cons(_) | ListConcat(_) => true
+      /* Other values have no elements here to recheck. */
+      | _ => false
+      };
+    let (literals, values) =
+      List.partition_tf(List.zip_exn(sites, tys), ~f=((e: Info.exp, _)) =>
+        list_literal(e.user_term));
+    if (!List.is_empty(literals) && !List.is_empty(values)) {
+      let rec needs_poly = (ty, e: Exp.t) =>
+        switch (Exp.strip_wrappers(e).term) {
+        | ListLit((es, _)) =>
+          let elem = MatchedTyp.list_tolerant(ctx, ty);
+          poly(elem) || List.exists(es, ~f=needs_poly(elem))
+        | Cons(hd, tl, _) =>
+          let elem = MatchedTyp.list_tolerant(ctx, ty);
+          poly(elem) || needs_poly(elem, hd) || needs_poly(ty, tl)
+        | ListConcat(l, r, _) => needs_poly(ty, l) || needs_poly(ty, r)
+        | _ => false
+        };
+      switch (Typ.meet_all(~empty=Typ.unsettled, ctx, List.map(values, ~f=snd))) {
+      | Some(ana) when !Typ.is_open(ana) =>
+        List.iter(literals, ~f=((e, _)) => {
+          let id = Exp.rep_id(e.user_term);
+          if (!Id.Map.mem(t.joined, id) && needs_poly(ana, e.user_term)) {
+            t.joined = Id.Map.set(t.joined, ~key=id, ~data=Some(ana));
+          };
+        })
+      | Some(_) | None => ()
+      }
+    };
     /* The same join inside tuple literals, in the field order that
        statics recorded. Only fields already lined up may agree. */
     let entries = (e: Info.exp, ty: Typ.t) => {

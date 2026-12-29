@@ -80,14 +80,24 @@ let tests = (
         ),
       ])
     ),
-    test_case("a literal in a list of polymorphic values", `Quick, () =>
-      have_values([
+    test_case("a literal in a list of polymorphic values", `Quick, () => {
+      let example = (lists, literal) =>
         (
           "8",
-          "let z : [poly p -> ?] = [7] in case z :: [[7]] | _ :: x2 :: _ => (case x2 | [f] => f@<Int> + 1 | _ => 0 end) | _ => 0 end",
-        ),
+          "let z : [poly p -> ?] = [0] in case " ++ lists
+          ++ " | " ++ literal ++ " => (case xs | [f] => f@<Int> + 1 | _ => 0 end) | _ => 0 end",
+        );
+      let first = "xs :: _";
+      let second = "_ :: xs :: _";
+      have_values([
+        example("z :: [[7]]", second),
+        example("[7] :: [z]", first),
+        example("[z,[7]]", second),
+        example("[[7],z]", first),
+        example("[z] @ [[7]]", second),
+        example("[[7]] @ [z]", first),
       ])
-    ),
+    }),
     test_case(
       "a value lifted into a tuple of one label with a quantified type",
       `Quick,
