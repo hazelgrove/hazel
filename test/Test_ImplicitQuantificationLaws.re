@@ -1485,12 +1485,14 @@ type binder =
 
 /* The variables in a type, each where it is used and where it is bound, with the
    innermost binder of the type that has it, if any does. */
-let vars_in = (ty: Typ.t): list((Id.t, TyVar.t, option(binder))) => {
+let vars_in = (ty: Typ.t) => {
   let found = ref([]);
   let around = ref([]);
-  let note = (id, x) =>
-    found :=
-      [(id, x, List.Assoc.find(around^, x, ~equal=TyVar.equal)), ...found^];
+  let note = (~as_root=false, id, x) => {
+    let binder =
+      as_root ? None : List.Assoc.find(around^, x, ~equal=TyVar.equal);
+    found := [(id, x, binder, as_root), ...found^];
+  };
   let under = (tp, binder: TPat.t => binder, go) => {
     let outside = around^;
     around :=
@@ -1510,6 +1512,16 @@ let vars_in = (ty: Typ.t): list((Id.t, TyVar.t, option(binder))) => {
           | Var(x) =>
             note(Typ.rep_id(t), x);
             t;
+          /* The leftmost single dot reads a value name. A type
+             binder cannot bind it, even with the same spelling. */
+          | Path(Select(left, _, _)) =>
+            let root = Typ.strip_wrappers(left);
+            switch (root.term) {
+            | Var(x) =>
+              note(~as_root=true, Typ.rep_id(root), x);
+              t;
+            | _ => continue(t)
+            };
           /* The generic map turns a tag into a Var for id changes.
              In a sum only the payloads and unfinished entries can
              contain type variables. */
@@ -1546,8 +1558,10 @@ let vars_in = (ty: Typ.t): list((Id.t, TyVar.t, option(binder))) => {
 let first_use =
     (order: Id.Map.t(int), x: string, tys: list(Typ.t)): option(Id.t) =>
   List.concat_map(tys, ~f=vars_in)
-  |> List.filter_map(~f=((id, y, binder)) =>
-       String.equal(TyVar.written(y), x) && Option.is_none(binder)
+  |> List.filter_map(~f=((id, y, binder, as_root)) =>
+       !as_root
+       && String.equal(TyVar.written(y), x)
+       && Option.is_none(binder)
          ? Id.Map.find(order, id) |> Option.map(~f=nth => (nth, id)) : None
      )
   |> List.min_elt(~compare=((n, _), (m, _)) => Int.compare(n, m))
@@ -1709,6 +1723,7 @@ type bound_by =
 /* A variable where it is shown, [nth] being the type. */
 type shown_use = {
   nth: int,
+  as_root: bool,
   bound_by,
   shown: Typ.shown_var,
 };
@@ -1727,10 +1742,11 @@ let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
        let (ty, shown) = show(ty);
        let is_in = List.mem(~equal=TyVar.equal);
        let free = Typ.free_vars(ty);
-       List.map(vars_in(ty), ~f=((id, x, binder)) =>
+       List.map(vars_in(ty), ~f=((id, x, binder, as_root)) =>
          switch (Id.Map.find(shown, id)) {
          | Some(shown) => {
              nth,
+             as_root,
              bound_by:
                switch (binder) {
                | Some(Quantifier) => Poly
@@ -1741,14 +1757,18 @@ let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
                    when TyVar.equal(x, TyVar.at(TyVar.written(x), Builtin)) =>
                  Builtin
                | None =>
-                 /* A path starts at a type or a module. Its name
-                    includes the site picked when it was read. */
-                 switch (Ctx.newest_tvar_or_var(ctx, x)) {
-                 | Some(`TVar({ id, _ }) | `Var({ id, _ })) =>
-                   Program(Some(id))
+                 let site =
+                   as_root
+                     ? Option.map(
+                         Ctx.lookup_var_named(ctx, x), ~f=(v: Ctx.var_entry) =>
+                         v.id
+                       )
+                     : Ctx.lookup_tvar_id(ctx, x);
+                 switch (site) {
+                 | Some(id) => Program(Some(id))
                  | None =>
                    Option.is_none(TyVar.site(x)) ? Nothing : Program(None)
-                 }
+                 };
                },
              shown,
            }
@@ -1762,8 +1782,13 @@ let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
      });
 };
 
-let text_of_var = ({ written, tag, _ }: Typ.shown_var): string =>
-  written ++ Option.value(tag, ~default="");
+/* Compare spellings as they are read. In (t, t.T, t..T), only
+   the second t names a value. The single dot distinguishes it.
+   Two value roots still need distinct spellings even if different
+   members follow them. */
+let text_of_var =
+    ({ shown: { written, tag, _ }, as_root, _ }: shown_use): string =>
+  written ++ Option.value(tag, ~default="") ++ (as_root ? "." : "");
 
 /* A shown type variable leads to where the program writes its name, unless a
    `poly` of the type binds it: that name stands for no place. */
@@ -1801,7 +1826,7 @@ let look_apart = (a: shown_use, b: shown_use): bool =>
   | (_, Poly | Inside(_)) => true
   | (Program(_) | Builtin | Nothing, Program(_) | Builtin | Nothing) =>
     TyVar.equal(a.shown.var, b.shown.var)
-    || !String.equal(text_of_var(a.shown), text_of_var(b.shown))
+    || !String.equal(text_of_var(a), text_of_var(b))
   };
 
 /* No primed name is free in the shown type: a prime is for a variable that the
@@ -1887,7 +1912,7 @@ let shows_its_variables = (text: string): bool => {
     || QCheck.Test.fail_reportf(
          "%s: %s (%s)",
          property,
-         text_of_var(use.shown),
+         text_of_var(use),
          TyVar.show(use.shown.var),
        );
   List.for_all(
@@ -1896,9 +1921,7 @@ let shows_its_variables = (text: string): bool => {
       /* One of each look, to compare the others with. */
       let looks = Hashtbl.create((module String));
       let first_alike = use =>
-        Hashtbl.find_or_add(looks, text_of_var(use.shown), ~default=() =>
-          use
-        );
+        Hashtbl.find_or_add(looks, text_of_var(use), ~default=() => use);
       List.for_all(
         uses_in(ctx, tys),
         ~f=use => {
@@ -2058,6 +2081,10 @@ let tests = (
         List.iter(
           [
             "let f : a -> Int = fun x -> let g : poly a -> a -> Int = fun y -> type a = Bool in let z = (x, y) in 1 in 1 in f",
+            "typfun t -> fun (p:t) -> module t={type T=Int} in (p, (1:t.T))",
+            "module t={type T=Int} in typfun t -> fun (p:t) -> (p, (1:t.T))",
+            "module t={type T=Int} in type t={type T=Bool} in ((true:t..T),(1:t.T))",
+            "module t={type T=Bool} in let a=(true:t.T) in module t={type T=Int} in (a,(1:t.T))",
             /* One place for both. */
             "type P = poly a -> a -> Int in let f : P = fun x -> let g : P = fun y -> type a = Bool in let z = (x, y) in 1 in 1 in f",
             /* One that the type binds itself, and that has a place. */
