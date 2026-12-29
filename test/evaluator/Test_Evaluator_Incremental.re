@@ -2063,6 +2063,26 @@ let test_toplevel_cast_edit = () => {
   );
 };
 
+/* Reuse the tuple as a whole. Its child still owns the written id. */
+let test_reuse_lifted_value = () =>
+  List.iter(
+    [
+      "let a : (l=Int) = 1 in 2",
+      "let a : (l=(l=Int)) = 1 in 2",
+      "let a : (l=()) = test true end in 2",
+    ],
+    ~f=src => {
+      let exp = parse_exp(src);
+      let (_, _, prev) = eval_incr(exp);
+      let edited = replace_int_lit(~from=2, ~to_=3, exp);
+      let tuple = nth_top_level_rhs(0, snd(statics_and_elab(edited)));
+      let (actual, _, incr) = eval_incr(~prev, edited);
+      let (expected, _, _) = eval_incr(edited);
+      check(dhexp_typ, src, expected, actual);
+      check(bool, src, true, directly_reused(Exp.rep_id(tuple), incr));
+    },
+  );
+
 /* A partial application that takes a label is cast to its type, and what is
  * bound is the cast. It has an entry of its own, or everything that uses the
  * function would run again. */
@@ -2528,6 +2548,82 @@ let test_malformed_type_pattern_edit = () => {
       exp,
     );
   check_shown_edit(exp, edited);
+};
+
+/* Filter the whole scope independently, so even a mistake shared by
+   fresh and extended projections has to agree with the definition. */
+let matches_scope = (names, scope, projected) => {
+  open IncrEval;
+  module M = Util.Maps.StringMap;
+  let used =
+    M.filter_keys(scope, ~f=name =>
+      List.Assoc.mem(names, name, ~equal=String.equal)
+    );
+  let dirty =
+    M.exists(used, ~f=(p: provenance) => Poly.equal(p.flag, Dirty));
+  let expected =
+    M.map(used, ~f=(p: provenance) =>
+      {
+        ...p,
+        flag: Clean,
+      }
+    );
+  Bool.equal(dirty, is_dirty(projected))
+  && M.equal(Poly.equal, expected, bindings(projected));
+};
+
+let qcheck_dependencies = {
+  open IncrEval;
+  let vars =
+    QCheck.(list_size(Gen.int_bound(6), pair(int_bound(3), bool)));
+  let apply = (init, vars) =>
+    List.fold(vars, ~init, ~f=(map, (n, dirty)) =>
+      Util.Maps.StringMap.set(
+        map,
+        ~key=Int.to_string(n),
+        ~data={
+          source: Id.mk(),
+          path: [],
+          flag: dirty ? Dirty : Clean,
+        },
+      )
+    );
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=1000,
+    "A parent projection does not change the dependencies",
+    QCheck.(triple(vars, vars, list_size(Gen.int_bound(6), int_bound(3)))),
+    ((a, b, keys)) => {
+      let before = apply(empty_reuse_map, a);
+      let next_scopes = [
+        apply(empty_reuse_map, b),
+        apply(before, b),
+        Util.Maps.StringMap.remove(before, "0"),
+      ];
+      let names = List.map(keys, ~f=n => (Int.to_string(n), []));
+      let check = matches_scope(names);
+      /* A name missing through one extension may be bound at the next. */
+      List.for_all(
+        [0, 1, 2],
+        ~f=n => {
+          let tail = project(~parent=None, before, List.drop(names, n));
+          let extended = project(~parent=Some(tail), before, names);
+          check(before, extended)
+          && List.for_all(
+               next_scopes,
+               ~f=now => {
+                 let fresh = project(~parent=None, now, names);
+                 let after = parent =>
+                   project(~parent=Some(parent), now, names);
+                 check(now, fresh)
+                 && check(now, after(tail))
+                 && check(now, after(extended));
+               },
+             );
+        },
+      );
+    },
+  );
 };
 
 /* A comparison that remembers answers what `with_annotations(syntactic)` does,
@@ -4787,6 +4883,11 @@ let tests = (
       test_cast_has_the_entry_of_its_term,
     ),
     test_case(
+      "An edit beside a lifted value reuses the whole tuple",
+      `Quick,
+      test_reuse_lifted_value,
+    ),
+    test_case(
       "What uses a partial application that is cast is reused",
       `Quick,
       test_cast_partial_application_reuse,
@@ -4945,5 +5046,6 @@ let m = { type T = proof_of x == 0 end; let a = 1 } in
     )
   @ qcheck_append_keeps_the_order_of_tests
   @ qcheck_remembering_equality_agrees
+  @ qcheck_dependencies
   @ Waiting.law,
 );

@@ -890,9 +890,10 @@ let as_one_cast = (~first: Typ.t, ~last: Typ.t): option(Typ.t) => {
 /* Whether a cast to `ty` leaves every value as it is that a cast to `from` has
    left as it is: the elements of a list that carries `from`, for which nobody
    then has to go through them. `from` says all that `ty` does, whatever fills
-   the label holes, and no list in an element would carry less from there on. A
-   module is asked itself: one with a hole item goes into a cast to `{ ? }`, and
-   its type does not say that it has one. */
+   the label holes, and no list in an element would carry less from there on.
+   A cast at a label hole can stick even at the same type. A module is
+   asked itself: one with a hole item goes into a cast to `{ ? }`, and its
+   type does not say that it has one. */
 let leaves_as_is = {
   let compare =
     by_hashes((from, ty) =>
@@ -900,11 +901,14 @@ let leaves_as_is = {
       && says_all(from, ty)
       && !overrides(~first=from, ~last=ty)
     );
-  (~from: Typ.t, ty: Typ.t) => (
-    Typ.fast_equal(from, ty)
-    || !Typ.knows_a_module(from)
-    && (Typ.is_unknown(ty) || compare(from, ty)): bool
-  );
+  (~from: Typ.t, ty: Typ.t) =>
+    if (has_label_hole(ty)) {
+      false;
+    } else {
+      Typ.fast_equal(from, ty)
+      || !Typ.knows_a_module(from)
+      && (Typ.is_unknown(ty) || compare(from, ty));
+    };
 };
 
 /* `d` under one more cast, where `d` is not evaluated yet and may be never:
@@ -1066,7 +1070,8 @@ let cast_on = (t: Typ.t, d: DHExp.t): option(DHExp.t) => {
 let has_type = (d: DHExp.t, t: Typ.t): bool =>
   switch (DHExp.term_of(d), Typ.term_of(t)) {
   | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
-  | (ListLit((_, ty0)), List(ty)) => Typ.fast_equal(ty0, ty)
+  | (ListLit((_, ty0)), List(ty)) =>
+    Typ.fast_equal(ty0, ty) && !has_label_hole(ty)
   | (
       Ap(
         _,

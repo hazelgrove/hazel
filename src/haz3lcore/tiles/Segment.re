@@ -1833,6 +1833,25 @@ let opens_as_typed = (place: Form.Expansion.place, t: Tile.t): bool => {
   && Form.is_compound(Tile.label(t), sort);
 };
 
+/* Whether a form that has all its delimiters is cut if it comes to stand at
+   `place`, because one that ends earlier opens there. In a module the `=` of
+   `let x =` is its last delimiter, and so takes the first half of the `==` in
+   `let x == y = 1 in x`. */
+let is_cut_at = (place: Form.Expansion.place, t: Tile.t): bool => {
+  let (_, label, _) = Form.Expansion.typed(place, Tile.token(t, 0));
+  let last = List.length(label) - 1;
+  last > 0
+  && Tile.is_complete(t)
+  && List.length(label) < Tile.arity(t)
+  && List.is_prefix(Tile.label(t), ~prefix=label, ~equal=String.equal)
+  && List.exists(List.nth_exn(t.children, last - 1), ~f=p =>
+       Option.exists(
+         Piece.token_of(p),
+         ~f=Token.operator_extends(~delimiter=List.nth_exn(label, last)),
+       )
+     );
+};
+
 /* How many tokens there are, with those inside of others, and gaps. */
 let rec count_tokens = (seg: t): int =>
   List.sum((module Int), seg, ~f=(p: Piece.t) =>
@@ -2886,23 +2905,33 @@ let is_padded = (seg: t): bool =>
   };
 
 module IDs = {
+  let fresh = (~make=Id.mk, ~renaming, id) =>
+    switch (Id.Map.find(renaming^, id)) {
+    | Some(id) => id
+    | None =>
+      let new_id = make();
+      renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
+      new_id;
+    };
+
   /* Assign new ids for every piece in segment, one new id for each old one:
      pieces that shared an id (the shards of an unfinished form, a projector
      and its syntax) still do. Also returns the renaming. */
-  let replace = (~make=Id.mk, seg: t): (t, Id.Map.t(Id.t)) => {
-    let renaming = ref(Id.Map.empty);
+  let replace =
+      (~make=Id.mk, ~renaming=ref(Id.Map.empty), seg: t)
+      : (t, Id.Map.t(Id.t)) => {
     /* Visit the owner before the delimiters it can take back. Only
        enter a derived id in renaming if that delimiter really exists. */
     let released = ref(Id.Map.empty);
     let fresh = id =>
-      switch (Id.Map.find(renaming^, id)) {
-      | Some(id) => id
-      | None =>
-        let new_id =
-          Id.Map.find(released^, id) |> Option.value_or_thunk(~default=make);
-        renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
-        new_id;
-      };
+      fresh(
+        ~make=
+          () =>
+            Id.Map.find(released^, id)
+            |> Option.value_or_thunk(~default=make),
+        ~renaming,
+        id,
+      );
     let rec segment = (seg: t): t =>
       fold_right((p, rest) => [piece(p), ...rest], seg, [])
     and piece = (p: Piece.t): Piece.t =>
