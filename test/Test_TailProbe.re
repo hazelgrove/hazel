@@ -477,9 +477,36 @@ let agrees = src => {
   };
 };
 
+/* A slide can outlive its parse in MakeTerm's small-program cache.
+   Looking up its last value must leave every more recent parse alone. */
+let retained_tail = () => {
+  let (_, syntax) = analysed(zipper("let x = 1 in x"));
+  /* Fill all 64 slots (MakeTerm.memo_by_size) with the other cells. */
+  let segments = Test_MakeTerm.small_segments(64);
+  let hot = List.map(MakeTerm.go, segments);
+  let id = Option.get(AutoProbePerform.tail_id(syntax));
+  check(string, "the last expression", "x", text(syntax, id));
+  /* Filling the cache with one extra parse would evict the oldest.
+     Read newest first so a miss cannot evict another unchecked entry. */
+  let hits =
+    List.fold_left2(
+      (n, seg, saved) =>
+        n + (Core.phys_equal(MakeTerm.go(seg), saved) ? 1 : 0),
+      0,
+      List.rev(segments),
+      List.rev(hot),
+    );
+  check(int, "recent parses retained", List.length(segments), hits);
+};
+
 let tests = (
   "TailProbe",
   [
+    test_case(
+      "finding the last value never re-parses the slide",
+      `Quick,
+      retained_tail,
+    ),
     test_case("Ctrl+E three times over the visible value of 1", `Quick, () =>
       toggle_existing((_, z) =>
         Test_Editing.perform(z, [Probe(ToggleManual)])

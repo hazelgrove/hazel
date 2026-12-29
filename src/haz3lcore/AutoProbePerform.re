@@ -299,17 +299,7 @@ let update_autoprobe =
   };
 };
 
-/* Use the program MakeTerm already read. A module is itself a value:
-   its last binding is not the result of evaluating it. */
-let tail_id = (syntax: CachedSyntax.t): option(Id.t) => {
-  let rec tail = (e: Exp.t) =>
-    switch (Exp.value_rest(e)) {
-    | Some(rest) => tail(rest)
-    | None => Exp.rep_id(e)
-    };
-  List.is_empty(syntax.segment)
-    ? None : Some(tail(MakeTerm.go(syntax.segment).term));
-};
+let tail_id = (syntax: CachedSyntax.t) => Lazy.force(syntax.last_expression);
 
 /* the ⇓ toggle: one probe on the last expression, an open drawer with no
    marks on the code. it follows the expression as it changes; a previous

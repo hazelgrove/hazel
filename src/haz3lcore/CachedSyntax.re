@@ -32,6 +32,9 @@ type t = {
    * (CanonicalCompletion.for_make_term), so ids may be present/absent
    * between the two views. */
   term_data: TermData.t,
+  /* The source's last expression, even when its drawer is off. The
+     cached_tail below is the probe last used to compute the layout. */
+  last_expression: Lazy.t(option(Id.t)),
   terms: TermMap.t,
   /* A list of projector IDs in the order they appear in the segment
    * (allows actions to refer to projectors by index) */
@@ -184,8 +187,15 @@ let mk =
     )
     : t => {
   let segment = Zipper.unselect_and_zip(z);
-  let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
+  let MakeTerm.{ term, terms, projectors, projector_list, term_data } =
     MakeTerm.go(segment);
+  /* Wait until this syntax is checked and the drawer is wanted. A module
+     is itself a value, so its last binding stays inside it. */
+  let rec last = e =>
+    switch (Language.Exp.value_rest(e)) {
+    | Some(rest) => last(rest)
+    | None => Language.Exp.rep_id(e)
+    };
   let (projector_shapes, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
       ~show_implicit_quantifiers,
@@ -212,6 +222,7 @@ let mk =
     old: false,
     segment,
     term_data,
+    last_expression: lazy(List.is_empty(segment) ? None : Some(last(term))),
     measured,
     selection_ids: Selection.selection_ids(z.selection),
     terms,
