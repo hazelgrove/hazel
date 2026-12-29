@@ -49,8 +49,8 @@ let written = () => {
 };
 
 /* A label's children can have new ids without its printed text changing. */
-let new_ids = () => {
-  let z = loaded(~root=Exp, "1+(x=2, y=3)");
+let new_ids = text => {
+  let z = loaded(~root=Exp, text);
   let before = checked(z);
   let replace = (p: Piece.t) =>
     switch (p) {
@@ -228,7 +228,15 @@ let tests = (
       `Quick,
       written,
     ),
-    Alcotest.test_case("new ids inside an unchanged label", `Quick, new_ids),
+    /* A space has its own id. Without it only tile ids change. */
+    Alcotest.test_case(
+      "new ids inside an unchanged label",
+      `Quick,
+      () => {
+        new_ids("1+(x=2, y=3)");
+        new_ids("1+(x=2,y=3)");
+      },
+    ),
     Alcotest.test_case(
       "projectors in an unchanged row stay in order",
       `Quick,
