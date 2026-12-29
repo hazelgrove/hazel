@@ -46,7 +46,12 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
       ids := Id.Set.add(ids^, id);
       Sexplib.Sexp.Atom("");
     };
-    ignore(MerkleSet.sexp_of_t(note, targets.own.probe_ids));
+    switch (targets) {
+    | ProbeAll({ probe_ids })
+    | Stepping(_, { probe_ids }, _)
+    | ProbeTargets({ probe_ids }) =>
+      ignore(MerkleSet.sexp_of_t(note, probe_ids))
+    };
     ids^;
   };
   /* The probes inside the expression being walked, so far */

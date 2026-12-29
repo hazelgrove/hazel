@@ -2,16 +2,11 @@ open Util;
 
 /* Reuse observations only with the same sites and the same captures.
    A stepper needs the functions that an ordinary value can omit. */
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type probe_targets = {
-  all: bool,
-  own: SubexpProbeTargets.t,
-  full: list(Util.Id.t),
-};
-let equal_probe_targets = (a: probe_targets, b: probe_targets): bool =>
-  Bool.equal(a.all, b.all)
-  && List.equal(Id.equal, a.full, b.full)
-  && SubexpProbeTargets.equal(a.own, b.own);
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type probe_targets =
+  | ProbeAll(SubexpProbeTargets.t)
+  | ProbeTargets(SubexpProbeTargets.t)
+  | Stepping(bool, SubexpProbeTargets.t, list(Util.Id.t));
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
@@ -73,11 +68,16 @@ let of_info_map =
   let entry_of = (program: Info.program, program_term) => {
     program_term,
     co_ctx: program.co_ctx,
-    probe_targets: {
-      all: probe_all,
-      own: program.probe_targets,
-      full: Id.Map.find_multi(full, Exp.rep_id(program.program_term)),
-    },
+    /* These keys travel back in every worker answer. Only an entry
+       around a stepped site needs extra information. */
+    probe_targets:
+      switch (Id.Map.find(full, Exp.rep_id(program.program_term))) {
+      | Some(ids) => Stepping(probe_all, program.probe_targets, ids)
+      | None =>
+        probe_all
+          ? ProbeAll(program.probe_targets)
+          : ProbeTargets(program.probe_targets)
+      },
   };
   let with_inserted = ref([]);
   let statics =
