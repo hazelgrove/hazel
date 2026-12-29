@@ -1294,20 +1294,6 @@ let is_offered = (words, before, after) => offered(words, before, after) > 0;
 
 let wrong_offers = [
   {
-    name: "a definition whose first word is gone",
-    covers: is_offered(["let", "module", "theorem", "type", "use"]),
-    example: {
-      let typed = typed_in_order(["type", " t = Int = 1 in 1"]);
-      (
-        All_at_once,
-        {
-          ...typed,
-          edits: typed.edits @ [Remove(Cut, [0])],
-        },
-      );
-    },
-  },
-  {
     name: "a form that is held as it was before the edits, in an unfinished text",
     covers: (before, _) => {
       let text = text_in(before);
@@ -1469,6 +1455,8 @@ let accepted_examples =
       ("let a = (1 + 2\nlet b = 3 in\na + b", []),
       ("case x |", []),
       ("let:B| |{let=}in", [Remove(Cut, [1])]),
+      ("type| t = Int = 1 in 1", [Remove(Cut, [0])]),
+      ("type| T = { let x : Int } in 1", [Remove(Cut, [0])]),
     ],
   );
 
