@@ -220,8 +220,10 @@ let delete_token = (d: Direction.t, z: t, ~root): option(t) =>
       switch (d) {
       | Left
           when
-            Form.is_potential_token(token) && !Form.is_potential_token(after) =>
-        /* A suffix like >> or .23 needs more than one piece. Read only
+            Form.is_potential_token(token)
+            && Token.is_potential_operator(after)
+            && !Form.is_potential_token(after) =>
+        /* A suffix like >> needs more than one piece. Read only
            that suffix so partially typed pieces cannot absorb a neighbor. */
         let* z = Zipper.delete(Right, z);
         let+ typed = type_chars(Token.to_list(after), Zipper.init(), ~root);

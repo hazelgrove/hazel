@@ -8301,6 +8301,38 @@ let word_deletion_tests = {
         );
       },
     );
+  let continues = (d, init, char, goal) =>
+    test_case(
+      init ++ " then type " ++ char,
+      `Quick,
+      () => {
+        let z =
+          perform(at(init), [Destruct(Local(d, ByToken)), Insert(char)]);
+        check(
+          EditingPrelude.segment,
+          "continued typing",
+          Zipper.zip(parse_text(goal)),
+          Zipper.zip(z),
+        );
+      },
+    );
+  /* A cut operand stays whole like a character edit so typing 0 before
+     .23 can complete the float without disturbing its enclosing form. */
+  let operand = init =>
+    test_case(
+      init ++ " keeps its operand",
+      `Quick,
+      () => {
+        let z = at(init);
+        let cut = chunk => perform(z, [Destruct(Local(Left, chunk))]);
+        check(
+          EditingPrelude.segment,
+          "same as Backspace",
+          Zipper.zip(cut(ByChar)),
+          Zipper.zip(cut(ByToken)),
+        );
+      },
+    );
   [
     probe_survives(
       "Probe on the previous number stays on that number",
@@ -8336,8 +8368,22 @@ let word_deletion_tests = {
     reads_as(Left, "(¦)", ")"),
     reads_as(Right, "(¦)", "("),
     reads_as(Left, "1 =¦>> 2", "1 >> 2"),
-    reads_as(Left, "1¦.23", ".23"),
-    reads_as(Left, "x+1¦.23", "x+.23"),
+    operand("1¦.23"),
+    operand("x+1¦.23"),
+    operand("let a =1¦.2 in a"),
+    operand("fun x ->1¦.2"),
+    operand("case x | 1 =>1¦.2 end"),
+    operand("(a=1¦.2)"),
+    operand("1 :1¦.2"),
+    operand("{ 1¦.let x = 1 }"),
+    operand("1 : 1¦.poly a -> a"),
+    continues(Left, "x+1¦.23", "0", "x+0.23"),
+    probe_survives(
+      "A probe stays on the fractional part",
+      ~start="1.23¦",
+      ~edit=mv_l(3) @ [Destruct(Local(Left, ByToken))],
+      ~expected="⟦.23⟧",
+    ),
     word(Left, "x+1¦.23", "x+¦.23"),
     reads_as(Right, "1 >=¦. 2", "1 >= 2"),
   ];
