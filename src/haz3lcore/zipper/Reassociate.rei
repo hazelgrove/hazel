@@ -1,5 +1,8 @@
 /* Touching runs examined, for the editing budgets. */
 let runs_cut: ref(int);
+/* Extra pieces visited and bytes supplied to the comment lexer. */
+let comment_pieces: ref(int);
+let comment_bytes: ref(int);
 type t = ZipperBase.t;
 
 /* Lexical repair can also be needed between the keys of a paste. */

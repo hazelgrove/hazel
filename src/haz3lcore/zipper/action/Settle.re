@@ -408,7 +408,7 @@ let type_text =
              /* A hash on a later line can close an earlier comment.
                 The next key must already see the new boundary. */
              let z' =
-               Token.is_comment(c)
+               Token.is_comment_delim(c)
                  ? Reassociate.comments(~root, ~d=Right, z') : z';
              defer_triggers ? z' : trigger(~loading, z', ~root);
            }),

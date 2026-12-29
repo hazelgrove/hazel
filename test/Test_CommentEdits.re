@@ -109,6 +109,64 @@ let outside = () => {
   );
 };
 
+/* Count extra work by the comment repair itself, over the ordinary
+   edit of the same program. Do not include initial document loading. */
+let cost = rows => {
+  let syntax = CachedSyntax.init(Zipper.init());
+  let at_point = (z, row, col) =>
+    Move.to_point(
+      ~measured=measure(z),
+      ~goal=
+        Point.{
+          row,
+          col,
+        },
+      z,
+    )
+    |> Option.value(~default=z);
+  let count = (z, action) => {
+    let (p, b) = (Reassociate.comment_pieces^, Reassociate.comment_bytes^);
+    switch (
+      Test_Editing.perform_one(
+        ~syntax,
+        ~statics=CachedStatics.empty,
+        action,
+        z,
+      )
+    ) {
+    | Ok(_) => (
+        Reassociate.comment_pieces^ - p,
+        Reassociate.comment_bytes^ - b,
+      )
+    | Error(_) => fail("the measured key must succeed")
+    };
+  };
+  let none = (label, z, key) =>
+    check(pair(int, int), label, (0, 0), count(z, Insert(key)));
+  let program = (line, n) =>
+    String.concat(List.init(n, ~f=_ => line)) ++ "12";
+  let z = load(program("1 + #memo#\n", rows - 1));
+  none("number", at_point(z, rows - 1, 1), "3");
+  none("closed body", at_point(z, 0, 6), "x");
+  none("ordinary space", z, " ");
+  none("opening pair before code", z, "#");
+  let z = load("#memo\n" ++ program("1 +\n", rows - 2));
+  none("open body", at_point(z, 0, 2), "x");
+  none("after unrelated code", at_point(z, rows - 1, 2), " ");
+  let (pieces, bytes) = count(at_point(z, 0, 5), del);
+  check(
+    bool,
+    Printf.sprintf(
+      "only the joined row (%d visits, %d bytes)",
+      pieces,
+      bytes,
+    ),
+    true,
+    pieces <= 7,
+  );
+  check(int, "the bytes of the two parts", String.length("#memo1 +"), bytes);
+};
+
 let tests = (
   "Comment Edits",
   [
@@ -117,5 +175,7 @@ let tests = (
     run("wrap just the selected part of an open comment", wrap),
     run("a joined row retains its indent when split", indent),
     run("typing a comment keeps later probes and folds", outside),
+    run("comment work in 100 lines", () => cost(100)),
+    run("comment work in 1000 lines", () => cost(1000)),
   ],
 );
