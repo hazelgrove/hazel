@@ -862,7 +862,16 @@ module Display = {
           ),
         ),
       )
-    );
+    )
+    /* list_size alone shrinks down to []. Keep a choice of displays,
+       a later frame and all eight line ends in a counterexample. */
+    |> QCheck.add_shrink_invariant(((displays, frames)) =>
+         List.length(displays) >= 2
+         && List.length(frames) >= 2
+         && List.for_all(frames, ~f=((_, _, _, ends)) =>
+              List.length(ends) == 8
+            )
+       );
 
   let grid: Js.Unsafe.any =
     Js.Unsafe.eval_string(
