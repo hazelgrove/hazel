@@ -1211,6 +1211,35 @@ let operations = () => {
   );
 };
 
+/* The error of one wrong name is no reason for another theorem to stop. */
+let theorem_names = () => {
+  let exp =
+    Test_Evaluator_Prelude.parse_exp(
+      "(theorem 3 = true in 1, theorem (a, b) = true in 1, theorem (c, d) = true in 1)",
+    );
+  let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+  let explained = info =>
+    switch (Final.classify(Final.observe(info, elab))) {
+    | Value
+    | Indeterminate(_) => true
+    | Unexplained(_) => false
+    };
+  Alcotest.(check(bool))("each has its error", true, explained(info));
+  let names =
+    List.filter(Statics.Map.error_ids(info), ~f=id =>
+      switch (Id.Map.find_exn(info, id)) {
+      | InfoHyp(_) => true
+      /* No other error is on the name itself. */
+      | _ => false
+      }
+    );
+  Alcotest.(check(list(bool)))(
+    "with the error of one name missing",
+    [false, false, false],
+    List.map(names, ~f=id => explained(Id.Map.remove(info, id))),
+  );
+};
+
 /* Ask about the proposed stop before requiring a visible mark. A missing
    mark would otherwise make even a failed cast look like a missed step. */
 let check_cast = (~steps, e) => {
@@ -1479,6 +1508,11 @@ let cast_mark = (~expected, ~actual, src) => {
 let tests = (
   "TypeSafety",
   [
+    Alcotest.test_case(
+      "each wrong name of a theorem needs its own error",
+      `Quick,
+      theorem_names,
+    ),
     holds_of(~speed=`Quick, "let x = 2 in theorem t = x + x == 4 in t"),
     holds_of(
       ~speed=`Quick,
