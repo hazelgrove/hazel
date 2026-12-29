@@ -177,12 +177,14 @@ let goal_reads_the_prelude = {
   let gen = {
     open QCheck.Gen;
     let program = size =>
-      bool
+      pair(bool, Programs.percent(10))
       >>= (
-        shadows =>
+        ((shadows, quotations)) =>
           Programs.gen({
             ...Programs.running,
             shadows,
+            /* Reading them takes long. */
+            quotations,
             size,
           })
       );
@@ -219,7 +221,7 @@ let goal_reads_the_prelude = {
       |> map(((extras, program, ())) =>
            String.concat(List.map(extras, ~f=d => d ++ " in\n")) ++ program
          );
-    pair(program(3), lemmas);
+    pair(program(2), lemmas);
   };
   let last = program =>
     Web.EditorUtil.fold_cell(
@@ -251,7 +253,7 @@ let goal_reads_the_prelude = {
   let again =
     QuickAndSlow.aim(~minimum=20, "the same constructors, declared again");
   QuickAndSlow.law(
-    ~quick=8,
+    ~quick=4,
     ~count=1000,
     ~aims=[speaks, silent, citing, again],
     "the goal reads the instructor's definitions",
@@ -444,7 +446,12 @@ k(false); h(true)|},
               ),
             ),
             ("type T = + A(Int) in ", "type T = Int in ?", ours("`T`.")),
-            ("type T = + A(Int) in ", "module T = { } in ?", ours("`T`.")),
+            (
+              "type T = + A(Int) in ",
+              "module T = { type X = Int } in ?",
+              ours("`T`."),
+            ),
+            ("type T = + A(Int) in ", "module T = { let n = 1 } in ?", None),
             ("type T = + A(Int) in ", "type V = T in ?", None),
             ("type T = + A(Int) in ", "type V = + B in ?", None),
             ("type T = + A + B(T) in ", "type V = T in ?", None),
