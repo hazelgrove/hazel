@@ -179,9 +179,10 @@ module Shape = {
 module M: Projector = {
   open Shape;
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type model = unit;
+  /* The last failed write belongs to this box, not the program. */
+  type model = option(string);
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type action = unit;
+  type action = option(string);
 
   /* The statics at the projector, if they are an expression's. */
   let exp_info = (info: info): option(Info.exp) =>
@@ -212,7 +213,7 @@ module M: Projector = {
             String.equal(ll.name, name)
           );
         let override = builtin ? None : splice_parens(seg);
-        Some(((), Option.map(override, ~f=s => Syntax(s))));
+        Some((None, Option.map(override, ~f=s => Syntax(s))));
       | None => None
       }
     | Pat(_)
@@ -428,6 +429,8 @@ module M: Projector = {
       (
         info: info,
         ~binder: Id.t,
+        ~ctx,
+        ~model_t,
         ~elab_term: Exp.t,
         def: option(Exp.t),
         model: Exp.t,
@@ -439,6 +442,8 @@ module M: Projector = {
     | None =>
       let (words, code) = UserLivelit.not_module_message;
       Error(words ++ code);
+    | Some(_) when !UserLivelit.closed_model(~ctx, ~model_t, model) =>
+      Error(Language.UserLivelit.closed_model_message)
     | Some(def) =>
       switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
       | Some(model_elab) =>
@@ -509,7 +514,7 @@ module M: Projector = {
   let splice_rows = (_, _, _) => Util.Id.Map.empty;
   /* Has no splices to give a context menu items for. */
   let context_actions = (_, _, ~splice as _) => [];
-  let placeholder = (_model, info, _): ProjectorCore.Shape.t => {
+  let placeholder = (failure, info, _): ProjectorCore.Shape.t => {
     /* Default size */
     let default = ProjectorCore.Shape.inline(32);
     switch (exp_info(info)) {
@@ -521,9 +526,40 @@ module M: Projector = {
         switch (Ctx.lookup_livelit(ctx, llname)) {
         | None => default
         | Some({ impl: LivelitCtx.Builtin(_), size, _ }) => size
-        | Some({ impl: LivelitCtx.Defined(def), id: binder, size, _ }) =>
-          switch (defined_drawing(info, ~binder, ~elab_term, def, model)) {
-          | Ok(_) => size
+        | Some({
+            impl: LivelitCtx.Defined(def),
+            model_t,
+            id: binder,
+            size,
+            _,
+          }) =>
+          switch (
+            defined_drawing(
+              info,
+              ~binder,
+              ~ctx,
+              ~model_t,
+              ~elab_term,
+              def,
+              model,
+            )
+          ) {
+          | Ok(_) =>
+            switch (failure) {
+            | None => size
+            | Some(reason) =>
+              let message = error_shape(reason);
+              let rows = (s: ProjectorCore.Shape.t) =>
+                switch (s.vertical) {
+                | Inline => 1
+                | Tab(n)
+                | Block(n) => n + 1
+                };
+              ProjectorCore.Shape.{
+                horizontal: max(size.horizontal, message.horizontal),
+                vertical: Block(rows(size) + rows(message) - 1),
+              };
+            }
           | Error(err) => error_shape(err)
           }
         }
@@ -531,9 +567,23 @@ module M: Projector = {
     };
   };
 
-  let update = (_model, _info, action) =>
-    switch (action) {
-    | _ => print_endline("Warning - LivelitProj.update: No action")
+  let update = (_, _, failure: action): model => failure;
+
+  /* Evaluation substitutes captured values into returned functions. Check
+     what would actually be written, including names inside those functions. */
+  let writable = (value: Exp.t) =>
+    switch (
+      List.find(Exp.free_vars(value), ~f=name =>
+        Option.is_none(Environment.lookup(Builtins.env_init, name))
+      )
+    ) {
+    | Some(name) =>
+      Error(
+        "The model still refers to " ++ name ++ ". It needs a closed value.",
+      )
+    | None when !UserLivelit.model_value(value) =>
+      Error("The update did not return a value.")
+    | None => Ok(value)
     };
 
   let focusable =
@@ -545,33 +595,6 @@ module M: Projector = {
   let elaborate_syntax = false;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  /* An update that fails changes nothing in the program, so nothing draws
-     the box again to say so: its message goes in the box itself, under the
-     drawing, in place of the last one, until the box is next drawn. */
-  let show_update_error = (id: Id.t, err: string): Ui_effect.t(unit) =>
-    Effect.of_sync_fun(
-      () =>
-        switch (JsUtil.get_elem_in_selected_cell(Id.cls(id))) {
-        | Some(box) =>
-          open Js_of_ocaml;
-          switch (
-            Js.Opt.to_option(
-              box##querySelector(Js.string(".livelit-update-error")),
-            )
-          ) {
-          | Some(last) => Dom.removeChild(box, last)
-          | None => ()
-          };
-          let note = Dom_html.createDiv(Dom_html.document);
-          note##.className := Js.string("livelit-error livelit-update-error");
-          note##.title := Js.string(err);
-          note##.textContent := Js.some(Js.string(err));
-          Dom.appendChild(box, note);
-        | None => ()
-        },
-      (),
-    );
-
   let error_view = (err: string): Node.t =>
     Node.div(
       ~attrs=[Attr.classes(["livelit-error"]), Attr.title(err)],
@@ -580,7 +603,16 @@ module M: Projector = {
 
   let view =
       (
-        { info, parent, view_seg, splice_view, splices, _ }:
+        {
+          model: failure,
+          info,
+          parent,
+          local,
+          view_seg,
+          splice_view,
+          splices,
+          _,
+        }:
           View.args(model, action),
       )
       : View.t =>
@@ -591,28 +623,38 @@ module M: Projector = {
       | None => View.mk(Node.text("No livelit found"))
       | Some((ll_name, model)) =>
         /* Writes a new model into the program in place of the use's. */
-        let write = (new_model: Exp.t) =>
-          switch (
-            info.utility.lift_syntax(
-              ~inline=true,
-              replace_model_term(new_model),
-              info.syntax,
-            )
-          ) {
-          | Some(s) => parent(SetSyntax(s))
-          | None =>
-            print_endline("Warning - LivelitProj.view: lift_syntax failed");
-            Ui_effect.Ignore;
+        let refuse = reason => local(Some("Model unchanged. " ++ reason));
+        let write = (new_model: Exp.t) => {
+          let syntax =
+            try(
+              info.utility.lift_syntax(
+                ~inline=true,
+                replace_model_term(new_model),
+                info.syntax,
+              )
+            ) {
+            | _ => None
+            };
+          switch (syntax) {
+          | Some(s) =>
+            let send = parent(SetSyntax(s));
+            switch (failure) {
+            | None => send
+            | Some(_) => Effect.Many([local(None), send])
+            };
+          | None => refuse("The new model could not be converted to code.")
           };
+        };
         /* Writes a new model into the use as a term, which keeps the code of
            each splice the use already has (SetTerm). */
         let write_term = (new_model: Exp.t) =>
           switch (info.utility.seg_to_term(info.syntax)) {
           | Some(term) =>
-            parent(SetTerm(replace_model_term(new_model, term), true))
-          | None =>
-            print_endline("Warning - LivelitProj.view: seg_to_term failed");
-            Ui_effect.Ignore;
+            Effect.Many([
+              local(None),
+              parent(SetTerm(replace_model_term(new_model, term), true)),
+            ])
+          | None => refuse("The model could not be read.")
           };
         /* A splice of this use, by the id its ref names: its sub-editor, or
            the value it had, drawn as the projector draws a term. */
@@ -645,15 +687,23 @@ module M: Projector = {
                   {
                     HazelDOM.inject: send,
                     /* on_payload has logged why. */
-                    no_msg: (_, _) => Effect.Ignore,
+                    no_msg: (_, err) => refuse(err),
                     splice_view: HazelDOM.no_splices,
                   },
                   html,
                 ),
               ))
             };
-          | Some({ impl: LivelitCtx.Defined(def), id: binder, _ }) =>
-            defined_drawing(info, ~binder, ~elab_term, def, model)
+          | Some({ impl: LivelitCtx.Defined(def), model_t, id: binder, _ }) =>
+            defined_drawing(
+              info,
+              ~binder,
+              ~ctx,
+              ~model_t,
+              ~elab_term,
+              def,
+              model,
+            )
             |> Result.map(~f=((value, model_elab, html)) => {
                  /* The model an update answers, with the splices it makes
                     or sets written into the use (SpliceStore). */
@@ -676,19 +726,24 @@ module M: Projector = {
                    /* A use with no splices before or after is written as a
                       built-in's is. */
                    | Ok((new_model, [])) when List.is_empty(existing) =>
-                     write(new_model)
+                     switch (writable(new_model)) {
+                     | Ok(model) => write(model)
+                     | Error(err) => refuse(err)
+                     }
                    | Ok((new_model, effects)) =>
-                     write_term(
+                     let written =
                        SpliceStore.write_model(
                          ~parse=info.utility.string_to_exp,
                          ~effects,
                          ~existing,
                          new_model,
-                       ),
-                     )
-                   | Error(err) =>
-                     prerr_endline("LivelitProj: " ++ err);
-                     show_update_error(info.id, "update: " ++ err);
+                       );
+                     UserLivelit.closed_model(~ctx, ~model_t, written)
+                       ? write_term(written)
+                       : refuse(
+                           "The update did not return closed model data.",
+                         );
+                   | Error(err) => refuse(err)
                    };
                  };
                  (
@@ -697,7 +752,7 @@ module M: Projector = {
                      {
                        HazelDOM.inject,
                        /* on_payload has logged why. */
-                       no_msg: (_, _) => Effect.Ignore,
+                       no_msg: (_, err) => refuse(err),
                        splice_view: render_splice,
                      },
                      html,
@@ -707,7 +762,7 @@ module M: Projector = {
           };
         switch (drawn) {
         | Ok((cls, node)) =>
-          View.mk(
+          let drawing =
             Node.div(
               ~attrs=[
                 Attr.class_(cls),
@@ -715,8 +770,18 @@ module M: Projector = {
                 HazelDOM.keep_keys,
               ],
               [node],
-            ),
-          )
+            );
+          switch (failure) {
+          | None => View.mk(drawing)
+          | Some(reason) =>
+            View.mk(
+              ~error=true,
+              Node.div(
+                ~attrs=[Attr.class_("livelit-refused")],
+                [error_view(reason), drawing],
+              ),
+            )
+          };
         | Error(err) => View.mk(~error=true, error_view(err))
         };
       }

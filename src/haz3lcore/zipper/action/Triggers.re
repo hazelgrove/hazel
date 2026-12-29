@@ -254,6 +254,9 @@ let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
              )
            )
         |> Result.ok
+        |> Option.filter(
+             ~f=Language.UserLivelit.closed_model(~ctx, ~model_t=ll.model_t),
+           )
       /* Not a module expression: no init to run. */
       | Defined(None) => None
       };

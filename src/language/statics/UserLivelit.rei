@@ -48,3 +48,12 @@ let splice_ref: (string, Exp.t) => Exp.t;
    where Model says SpliceRef read as `SpliceRef(("<id>", <the code>))`, so
    the code is typed and run in the client's scope as the ref's value. */
 let expose_splice_refs: (~ctx: Ctx.t, ~model_t: Typ.t, Exp.t) => Exp.t;
+
+/* A defined use calls the expand member of its binding. */
+let expansion: (~name: string, Exp.t) => Exp.t;
+
+/* Closed model data as written at a use. */
+let model_value: Exp.t => bool;
+
+let closed_model: (~ctx: Ctx.t, ~model_t: Typ.t, Exp.t) => bool;
+let closed_model_message: string;

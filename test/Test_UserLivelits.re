@@ -86,6 +86,11 @@ let errors = (program: string): list(string) =>
   |> List.dedup_and_sort(~compare=String.compare);
 
 let statics_cases = [
+  (
+    "a closed value a builtin cannot decode",
+    "^slider((3))",
+    ["^slider((3)): This built-in livelit cannot read the model as written"],
+  ),
   ("a well-formed definition and a use", def("^dbl(3)"), []),
   (
     "a helper member, allowed as the definition is a module expression",
@@ -233,11 +238,7 @@ let evaluation_cases = [
       "^dbl(4) + 1",
     ),
   ),
-  (
-    "a model is code in the client's scope",
-    "10",
-    "let x = 5 in " ++ def("^dbl(x)"),
-  ),
+  ("a negative model is a signed literal", "0", def("^dbl(-5) + 10")),
   ("a use of an inner definition is its expansion", "\"a!\"", shadowing),
   (
     "a splice's code runs in the client's scope",
@@ -263,13 +264,171 @@ let evaluation_cases = [
 
 let all_statics_cases = statics_cases @ not_module @ misplaced_binders;
 
+/* The fixture is a single let with a use as its entire body. */
+let fixture = () => {
+  let term = AtOnce.exp(def("^dbl(3)"));
+  switch (term.term) {
+  | Let(_, definition, body) => (
+      term,
+      definition,
+      Language.Exp.rep_id(body),
+    )
+  | _ => fail("expected the fixture to bind a livelit")
+  };
+};
+
 let tests = (
   "UserLivelits",
-  List.map(all_statics_cases, ~f=((name, program, expected)) =>
-    test_case(name, `Quick, () =>
-      check(list(string), program, expected, errors(program))
+  List.map(["x", "2 + 3", "f(3)", "?"], ~f=model =>
+    test_case(
+      "a model cannot be " ++ model,
+      `Quick,
+      () => {
+        let program =
+          "let x = 5 in let f = fun n -> n in "
+          ++ def("^dbl(" ++ model ++ ")");
+        check(
+          bool,
+          "closed model required",
+          true,
+          List.exists(
+            errors(program),
+            ~f=
+              String.is_suffix(
+                ~suffix="Expected a closed model value for this livelit",
+              ),
+          ),
+        );
+      },
     )
   )
+  @ [
+    test_case("nested model data is closed all the way down", `Quick, () => {
+      List.iter(
+        [
+          ("fun n -> n + 1", true),
+          ("fun n -> n + x", false),
+          ("Some((1, [2, 3]))", true),
+          ("Some((1, [2, x]))", false),
+          ("Some((1, [2, ?]))", false),
+          ("Some((1, [2, f(3)]))", false),
+        ],
+        ~f=((src, expected)) =>
+        check(
+          bool,
+          src,
+          expected,
+          Language.UserLivelit.model_value(AtOnce.exp(src)),
+        )
+      )
+    }),
+    test_case(
+      "an invalid model does not run expand",
+      `Quick,
+      () => {
+        open Language;
+        let program = AtOnce.exp("let x = 5 in " ++ def("^dbl(x)"));
+        let result =
+          Test_Evaluator_Prelude.evaluate(
+            Test_Evaluator_Prelude.elaborate(program),
+          );
+        check(
+          bool,
+          "no expansion value",
+          false,
+          ValueChecker.is_value(result),
+        );
+      },
+    ),
+    test_case(
+      "a probe follows a use when only expand changes",
+      `Quick,
+      () => {
+        open Language;
+        open Test_Evaluator_Prelude;
+        let (term, _, id) = fixture();
+        let probes: probes = {
+          all: false,
+          own: [id],
+        };
+        let run = (~prev=IncrEval.empty, e) => {
+          let (map, elab) = statics_with_probes(probes, e);
+          let (result, state) =
+            Evaluator.evaluate(
+              ~prev,
+              ~eval_info=eval_info_with_probes(probes, e, map),
+              ~env=Builtins.env_init,
+              elab,
+            );
+          let samples =
+            Sample.Map.lookup(id, state.probes) |> Option.value(~default=[]);
+          check(
+            list(dhexp_typ),
+            "sample at use",
+            [result],
+            List.map(samples, ~f=(s: Sample.t) => s.value),
+          );
+          (result, state.incr_eval);
+        };
+        let (first, prev) = run(term);
+        check(dhexp_typ, "before", parse_exp("6"), first);
+        let edited =
+          Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=4, term);
+        let (fresh, _) = run(edited);
+        check(dhexp_typ, "after", parse_exp("12"), fresh);
+        check(
+          dhexp_typ,
+          "reused evaluation",
+          fresh,
+          fst(run(~prev, edited)),
+        );
+      },
+    ),
+    test_case(
+      "an expansion keeps the use id and reads its definition",
+      `Quick,
+      () => {
+        open Language;
+        let (term, _, id) = fixture();
+        let (m, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+        let use = Statics.Map.lookup_exp(id, m) |> Option.value_exn;
+        check(
+          bool,
+          "id of use",
+          true,
+          Util.Id.equal(id, Exp.rep_id(use.elab_term)),
+        );
+        check(
+          bool,
+          "definition dependency",
+          true,
+          CoCtx.has_any(use.co_ctx, ["^dbl"]),
+        );
+      },
+    ),
+    test_case(
+      "a definition compares across statics runs",
+      `Quick,
+      () => {
+        open Language;
+        let id = Util.Id.mk();
+        let ctx = Builtins.ctx_init(Some(Int));
+        let (_, definition, _) = fixture();
+        let signature =
+          Option.map(UserLivelit.signature(ctx, definition), ~f=s =>
+            (s, definition)
+          );
+        let entry = () => UserLivelit.entry(ctx, ~name="dbl", ~id, signature);
+        check(int, "same binding", 0, Poly.compare(entry(), entry()));
+      },
+    ),
+  ]
+  @ List.map(all_statics_cases, ~f=((name, program, expected)) =>
+      test_case(name, `Quick, () =>
+        check(list(string), program, expected, errors(program))
+      )
+    )
   @ List.map(evaluation_cases, ~f=((name, expected, program)) =>
       test_case(name, `Quick, () =>
         Test_Evaluator_Prelude.parse_and_evaluate_test(expected, program)

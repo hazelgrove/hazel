@@ -23,6 +23,7 @@ type view =
 type impl =
   | Builtin({
       model_default: model_exp,
+      expand: model_exp => option(expansion_exp),
       update: (action_exp, model_exp) => model_exp,
       view: (model_exp, send_action) => view,
     })
@@ -35,8 +36,6 @@ type raw_livelit = {
   use_var: string,
   model_t: TermBase.Typ.t,
   expansion_t: TermBase.Typ.t,
-  /* A use's expansion, of its model as written and as elaborated. */
-  expand: (~written: model_exp, ~elab: model_exp) => option(expansion_exp),
   action_t: TermBase.Typ.t,
   size: Util.ProjectorShape.t,
   impl,
