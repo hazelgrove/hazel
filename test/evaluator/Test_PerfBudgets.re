@@ -1200,10 +1200,33 @@ let function_calls = (run: unit => unit): int => {
   calls;
 };
 
+/* Keep ids shared between edits, but fresh between rounds. */
+let edit_versions = (prefix, length) => {
+  open Haz3lcore;
+  let edit: list(Action.t) = [Destruct(Local(Left, ByChar)), Insert("1")];
+  let apply_all = (z, actions) => List.fold(actions, ~init=z, ~f=perform);
+  let program = EditorWork.zipper_of(EditorWork.let_chain(length));
+  let edited = apply_all(program, edit);
+  let twice = apply_all(edited, edit @ [Insert("2")]);
+  let thrice = apply_all(twice, [Insert("3")]);
+  round => {
+    let n = ref(0);
+    let make = () => {
+      incr(n);
+      Util.Id.mk_str(Printf.sprintf("%s%d/%d", prefix, round, n^));
+    };
+    let renaming = ref(Util.Id.Map.empty);
+    List.map(
+      [program, edited, twice, thrice],
+      ~f=EditorWork.fresh_copy(~make, ~renaming),
+    );
+  };
+};
+
 /* The work of parsing a program after an edit, and again without one, is the
    same whichever other programs the memo tables hold, and repeat hits on the
    newest version do not slow down as earlier versions collect in the same
-   bucket (3617/F2). Every round is the same program with other ids, edited
+   bucket. Every round is the same program with other ids, edited
    three times: ids decide which programs share a bucket of a hash table, so a
    lookup that may compare the program with its old versions, or not, shows as
    rounds that differ or later repeat hits that grow. The ids are made from
@@ -1214,24 +1237,7 @@ let edit_among_others_test = () => {
     ignore(MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp));
     ignore(MakeTerm.go(Zipper.unselect_and_zip(z)));
   };
-  let edit: list(Action.t) = [Destruct(Local(Left, ByChar)), Insert("1")];
-  let apply_all = (z, actions) => List.fold(actions, ~init=z, ~f=perform);
-  let program = EditorWork.zipper_of(EditorWork.let_chain(100));
-  let edited = apply_all(program, edit);
-  let twice = apply_all(edited, edit @ [Insert("2")]);
-  let thrice = apply_all(twice, [Insert("3")]);
-  let versions = round => {
-    let n = ref(0);
-    let make = () => {
-      incr(n);
-      Util.Id.mk_str(Printf.sprintf("%d/%d", round, n^));
-    };
-    let renaming = ref(Util.Id.Map.empty);
-    List.map(
-      [program, edited, twice, thrice],
-      ~f=EditorWork.fresh_copy(~make, ~renaming),
-    );
-  };
+  let versions = edit_versions("", 100);
   let round = (i: int): list(int) => {
     let versions = versions(i);
     parse(List.hd_exn(versions));
@@ -1298,34 +1304,20 @@ let edit_among_others_test = () => {
 /* The other whole-program memo tables (Measured.of_program_segment,
    CanonicalCompletion.for_editor, Statics.mk) also share BoundedMemo so
    repeat lookups on the newest version stay constant as versions and
-   unrelated programs accumulate (3617/F2, 3617/F4). */
+   unrelated programs accumulate. */
 let other_memos_among_others_test = () => {
   open Haz3lcore;
-  let edit: list(Action.t) = [Destruct(Local(Left, ByChar)), Insert("1")];
-  let apply_all = (z, actions) => List.fold(actions, ~init=z, ~f=perform);
-  let program = EditorWork.zipper_of(EditorWork.let_chain(20));
-  let edited = apply_all(program, edit);
-  let twice = apply_all(edited, edit @ [Insert("2")]);
-  let thrice = apply_all(twice, [Insert("3")]);
   let ctx =
     Language.Builtins.ctx_init(Some(Language.Operators.default_mode));
-  let versions = round => {
-    let n = ref(0);
-    let make = () => {
-      incr(n);
-      Util.Id.mk_str(Printf.sprintf("m%d/%d", round, n^));
-    };
-    let renaming = ref(Util.Id.Map.empty);
+  let edits = edit_versions("m", 20);
+  let versions = round =>
     List.map(
-      [program, edited, twice, thrice],
+      edits(round),
       ~f=z => {
-        let z = EditorWork.fresh_copy(~make, ~renaming, z);
         let seg = Zipper.unselect_and_zip(z);
-        let exp = MakeTerm.go(seg).term;
-        (seg, exp);
+        (seg, MakeTerm.go(seg).term);
       },
     );
-  };
   let measure = ((seg, _)) =>
     ignore(Measured.of_program_segment(seg, Id.Map.empty, Id.Map.empty));
   let complete = ((seg, _)) => ignore(CanonicalCompletion.for_editor(seg));
@@ -1334,21 +1326,36 @@ let other_memos_among_others_test = () => {
   let check_table = (name, run) => {
     /* Seed unrelated programs and earlier versions first. */
     List.iter([1, 2], ~f=i => List.iter(versions(i), ~f=run));
+    let other = List.hd_exn(versions(2));
     let hits =
       List.concat_map([3, 4], ~f=i =>
         List.map(
           versions(i),
           ~f=v => {
             run(v);
-            function_calls(() => run(v));
+            let immediate = function_calls(() => run(v));
+            /* A single last-result cache would miss when two editors alternate. */
+            run(other);
+            (immediate, function_calls(() => run(v)));
           },
         )
       );
-    let least = List.reduce_exn(hits, ~f=min);
-    let most = List.reduce_exn(hits, ~f=max);
-    let counts = Printf.sprintf("%s hits: %d to %d calls", name, least, most);
-    Printf.printf("PERF among others, %s\n", counts);
-    check(bool, counts ++ ", within 5%", true, (most - least) * 20 <= least);
+    let check_hits = (name, hits) => {
+      let least = List.reduce_exn(hits, ~f=min);
+      let most = List.reduce_exn(hits, ~f=max);
+      let counts =
+        Printf.sprintf("%s hits: %d to %d calls", name, least, most);
+      Printf.printf("PERF among others, %s\n", counts);
+      check(
+        bool,
+        counts ++ ", within 5%",
+        true,
+        (most - least) * 20 <= least,
+      );
+    };
+    let (immediate, alternating) = List.unzip(hits);
+    check_hits(name, immediate);
+    check_hits(name ++ " alternating", alternating);
   };
   check_table("Measured.of_program_segment", measure);
   check_table("CanonicalCompletion.for_editor", complete);

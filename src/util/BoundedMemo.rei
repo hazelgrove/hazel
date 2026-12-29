@@ -1,6 +1,7 @@
 /* Bounded LRU memo tables for structural keys such as whole programs.
-   [hash], as cheap as Stdlib.Hashtbl.hash and equal for equal keys, is for
-   keys of which the default sees too little. */
+   The hash must agree on keys equal under Poly.compare. Use a custom hash
+   for keys of which the default sees too little. A zero bound disables storage.
+   [general] caches exceptions as Core.Memo.general does. */
 
 let general: (~hash: 'a => int=?, ~bound: int, 'a => 'b, 'a) => 'b;
 

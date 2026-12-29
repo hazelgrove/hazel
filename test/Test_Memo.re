@@ -169,7 +169,47 @@ let bounded_memo_reentrant_and_nan_test = () => {
   check(int, "reentrant cached newest hits", r3, memo(3));
   check(int, "reentrant cached parent hits", memo(2), memo(2));
   check(int, "no recomputation on hits", c_after, calls^);
-  /* NaN keys use Poly.compare equality consistently across MRU and AVL tree. */
+  /* Even a nested miss for the same key must leave just one entry. */
+  let nested = ref(false);
+  let reenter = ref(_ => 0);
+  let shared =
+    Util.BoundedMemo.general(
+      ~bound=2,
+      k => {
+        incr(calls);
+        if (k == 1 && ! nested^) {
+          nested := true;
+          ignore(reenter^(k));
+        };
+        k;
+      },
+    );
+  reenter := shared;
+  ignore(shared(0));
+  ignore(shared(1));
+  let before = calls^;
+  ignore(shared(0));
+  check(
+    int,
+    "same-key reentry does not displace another key",
+    before,
+    calls^,
+  );
+  /* Like Core.Memo.general, remember a failure until eviction. */
+  let failed =
+    Util.BoundedMemo.general(
+      ~bound=1,
+      k => {
+        incr(calls);
+        failwith(k);
+      },
+    );
+  let raises = () =>
+    check_raises("failure", Failure("bad"), () => failed("bad"));
+  raises();
+  raises();
+  check(int, "cached exception", before + 1, calls^);
+  /* NaN keys use Poly.compare equality in both positions. */
   let nan_calls = ref(0);
   let nan_memo =
     Util.BoundedMemo.general(

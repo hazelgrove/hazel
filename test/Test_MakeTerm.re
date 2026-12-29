@@ -78,6 +78,7 @@ let programs =
       "of_ctx [A] end",
     |],
   );
+
 /* The memo uses structural comparison (including ids). Replaying one
    renaming makes equal keys without relying on physical sharing. A single
    accidental collision is possible, so retry with independent ids. */
@@ -95,7 +96,7 @@ let check_zipper_hash = (z: Haz3lcore.Zipper.t) => {
   );
 };
 
-/* Compare a single insertion or forward deletion with its starting state.
+/* Compare a single insertion or deletion with its starting state.
    Require changed text and a different adjacent piece id or token.
    Caret moves and edits that restore the text are exempt. */
 let edit_changes_hash = (z: Haz3lcore.Zipper.t, action) => {
@@ -134,6 +135,7 @@ let inner_caret_changes_hash = (z: Haz3lcore.Zipper.t) => {
   let after = apply(before, Move(Local(Left, ByChar)));
   let distinct = (a, b) =>
     MakeTerm.zipper_hash(a) != MakeTerm.zipper_hash(b);
+  /* In incomplete code the insertions need not form a single token. */
   Poly.equal(before.caret, after.caret)
   || distinct(before, after)
   /* Retry an accidental collision, keeping shared ids shared. */
@@ -538,6 +540,34 @@ let tests =
   Fresh.(
     "MakeTerm",
     Exp.[
+      test_case(
+        "Two inner offsets in 123 hash differently",
+        `Quick,
+        () => {
+          open Haz3lcore;
+          let move = z =>
+            Test_RoundtripFuzz.apply(z, Move(Local(Left, ByChar)));
+          let before = move(EditorWork.zipper_of("123"));
+          let after = move(before);
+          let moved = {
+            ...before,
+            caret: after.caret,
+          };
+          check(
+            Alcotest.bool,
+            "only the caret moved",
+            true,
+            Poly.equal(moved, after),
+          );
+          let hash = MakeTerm.zipper_hash;
+          check(
+            Alcotest.bool,
+            "hash sees the move",
+            false,
+            hash(before) == hash(after),
+          );
+        },
+      ),
       test_case(
         "An unknown operator starts an expression item",
         `Quick,
