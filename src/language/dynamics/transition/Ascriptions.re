@@ -79,11 +79,12 @@ let unchanged = (ds: list('a), ds': list('a)): bool =>
 let unroll = (ty: Typ.t): option(Typ.t) =>
   Typ.unfold_recursive(with_variables([ty]), ty);
 
-/* Whether [ty_rec], unrolled, meets [ty] for good. A self-loop has no
-   unrolling and meets nothing. */
+/* Direct counterpart to the constructor check in [refinement]. A
+   signature in a payload can defer a check to that payload's cast.
+   A self-loop has no unrolling and meets nothing. */
 let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
   Option.exists(unroll(ty_rec), ~f=ty_rec =>
-    Option.is_some(meet_for_good(ty_rec, ty))
+    Option.is_some(meet_with_payload(ty_rec, ty))
   );
 
 /* The answer to a question about two types in the empty context, remembered by
