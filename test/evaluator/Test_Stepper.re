@@ -1191,7 +1191,7 @@ m.two@<Int>(4)|},
              as type patterns, as `$a` is. */
           (
             "let $a = of_alfa_tpat a end in of_alfa_typ rec $a is Num end",
-            "of_alfa_typ rec a is Num -> end",
+            "of_alfa_typ rec a is Num -> ? end",
           ),
           (
             "let $p = of_prop Truth end in of_prop $p $p end",
