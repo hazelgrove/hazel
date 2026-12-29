@@ -6473,17 +6473,31 @@ let hidden_path = (ctx: Ctx.t, ty: t) =>
   | _ => None
   };
 
-/* Only paths in annotations can read a value name. A nested hole may
-   itself contain an expression with such an annotation. */
-let may_read_root =
-  TypWalk.somewhere((ty: t) =>
-    switch (ty.term) {
-    | Path(_)
-    | Unknown(Erased(_))
-    | Unknown(Hole(MultiHole(_))) => true
-    | _ => false
-    }
-  );
+/* Only paths in annotations can read a value name. Look through nested
+   holes, which can contain expressions with annotations of their own.
+   VALID for good: this depends only on the written type. */
+let may_read_root = {
+  let table = ObjectTable.create();
+  ty => {
+    let found = ref(false);
+    let visit = (continue, t: t) => {
+      found :=
+        found^
+        || ObjectTable.find_or_add(table, t, () =>
+             switch (t.term) {
+             | Path(_)
+             | Unknown(Erased(_)) => true
+             | _ =>
+               ignore(continue(t));
+               found^;
+             }
+           );
+      t;
+    };
+    ignore(map_term(~f_typ=visit, ty));
+    found^;
+  };
+};
 
 let annotation_scope = (ctx, paths) => {
   let scope = Ctx.type_scope(ctx);

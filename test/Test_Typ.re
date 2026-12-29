@@ -1233,10 +1233,11 @@ let bind_tvar_tests = {
         `Quick,
         () => {
           module E = IdTagged.FreshGrammar.Exp;
-          let hole = x =>
+          let around = ty =>
             Typ.fresh(
-              Unknown(Hole(MultiHole([Exp(E.asc(E.int(1), var(x)))]))),
+              Unknown(Hole(MultiHole([Exp(E.asc(E.int(1), ty))]))),
             );
+          let hole = x => around(var(x));
           let same_exp = (t1: Typ.t, t2: Typ.t) =>
             switch (t1.term, t2.term) {
             | (
@@ -1288,6 +1289,41 @@ let bind_tvar_tests = {
             same_exp(resolved, below),
           );
           reused(with_variable, below);
+          let nested = around(written);
+          let resolved = Typ.resolve_vars(ctx1, nested);
+          check(
+            bool,
+            "shared through nested holes without paths",
+            true,
+            same_exp(resolved, Typ.resolve_vars(with_variable, nested)),
+          );
+          /* The same two holes with m.T depend on the particular m. */
+          let path =
+            around(
+              around(Typ.project(var(TyVar.of_written("m")), ["T"])),
+            );
+          let bind = ctx =>
+            Typ.bind_var(
+              ctx,
+              ~name="m",
+              ~id=Id.mk(),
+              ~typ=Typ.temp(Atom(Int)),
+              (),
+            );
+          let (first, m1) = bind(ctx1);
+          let (second, m2) = bind(first);
+          let inside = (ty: Typ.t) =>
+            switch (ty.term) {
+            | Unknown(Hole(MultiHole([Exp({ term: Asc(_, t), _ })]))) => t
+            | _ => fail("lost the annotation inside the hole")
+            };
+          let root = ctx =>
+            Typ.resolve_vars(ctx, path)
+            |> inside
+            |> inside
+            |> Typ.long_path_root;
+          check(option(tyvar), "first m", Some(m1), root(first));
+          check(option(tyvar), "second m", Some(m2), root(second));
           check(
             typ,
             "under T/2",
