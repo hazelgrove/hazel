@@ -160,10 +160,11 @@ let same_goal = (exercise, sources) => {
 };
 
 /* Whatever the learner defines, the goal reads what the instructor wrote.
-   Names repeat in both cells, and definitions read earlier ones. */
+   Names repeat in both cells, and definitions read earlier ones. A module and a
+   constructor can have the same name. */
 let goal_reads_the_prelude = {
   let define = (name, def, body) =>
-    Printf.sprintf("let %s = %s in %s", name, def, body);
+    Printf.sprintf("%s = %s in %s", name, def, body);
   let gen = {
     open QCheck.Gen;
     let name = oneof_list(["a", "b", "c"]);
@@ -172,9 +173,26 @@ let goal_reads_the_prelude = {
         map(Int.to_string, int_range(1, 9)),
         map2(Printf.sprintf("%s + %d"), name, int_range(1, 9)),
         map2(Printf.sprintf("(fun z -> z + %s)(%s)"), name, name),
-        map2((x, y) => define(x, "5", x ++ " + " ++ y), name, name),
+        map2(
+          (x, y) => define("let " ++ x, "5", x ++ " + " ++ y),
+          name,
+          name,
+        ),
       ]);
-    let cell = sizes => list_size(sizes, pair(name, def));
+    let types = oneof_list(["+ A", "+ A(Int) + B", "T", "U", "Int"]);
+    let definition =
+      oneof_weighted([
+        (3, pair(map(x => "let " ++ x, name), def)),
+        (
+          1,
+          pair(
+            oneof_list(["module A", "module B"]),
+            map(Printf.sprintf("{ let n = %s }"), def),
+          ),
+        ),
+        (1, pair(oneof_list(["type T", "type U"]), types)),
+      ]);
+    let cell = sizes => list_size(sizes, definition);
     pair(cell(int_range(1, 6)), cell(int_range(1, 3)));
   };
   let text = definitions =>
@@ -182,7 +200,15 @@ let goal_reads_the_prelude = {
       define(x, def, body)
     );
   let prelude = definitions =>
-    text([("a", "1"), ("b", "2"), ("c", "3"), ...definitions]);
+    text([
+      ("let a", "1"),
+      ("let b", "2"),
+      ("let c", "3"),
+      ("type U", "Bool"),
+      ("type T", "+ A + B"),
+      ...definitions,
+    ]);
+  let goal = AtOnce.exp("(a, b, c, A, B, (? : T), (? : U))");
   let changed = QuickAndSlow.aim("learners who change what a name means");
   QuickAndSlow.law(
     ~quick=40,
@@ -196,21 +222,24 @@ let goal_reads_the_prelude = {
     ),
     ((ours, theirs)) => {
       let result = whole => {
-        let (_, elab) =
+        let (info, elab) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), whole);
         let (value, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
-        QCheck_Util.show_core_exp(value);
+        QCheck_Util.show_core_exp(value)
+        ++ " : "
+        ++ Typ.pretty_print(
+             Test_Evaluator_Prelude.elaborated_type(info, whole),
+           );
       };
       let after = lemmas =>
         Web.TheoremExerciseMode.stitch(
           ~prelude=AtOnce.exp(prelude(ours)),
           ~lemmas=AtOnce.exp(lemmas),
-          ~theorem=AtOnce.exp("(a, b, c)"),
+          ~theorem=goal,
         );
       let expected = result(snd(after("()")));
       let (scratch, whole) = after(text(theirs));
-      let unprotected =
-        Web.EditorUtil.append_exp(scratch, AtOnce.exp("(a, b, c)"));
+      let unprotected = Web.EditorUtil.append_exp(scratch, goal);
       if (!String.equal(result(unprotected), expected)) {
         QuickAndSlow.reach(changed);
       };
@@ -385,6 +414,16 @@ k(false); h(true)|},
             "type S = + A(Int) in type T = S in type U = + A(Bool) in ?",
             "theorem g = A(true) == A(true) in ()",
             ["type T = Int in ?", "type V = T in ?", "type V = + A in ?"],
+          ),
+          (
+            "type S = + A(Int) in type T = S in ?",
+            "theorem g = A(1) == A(1) in ()",
+            ["module A = { let n = 0 } in ?"],
+          ),
+          (
+            "module A = { let n = 1 } in ?",
+            "theorem g = A.n == 1 in ()",
+            ["type U = + A in ?", "type S = + A in type U = S in ?"],
           ),
         ],
         ~f=((prelude, goal, sources)) =>
