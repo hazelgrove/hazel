@@ -1271,6 +1271,14 @@ let test_hole_items_through_unknown =
           "({ let y = 1; ?; let z = 2; let a = 3; ?; let w = 4 }:{ let a:Int; ? }, 4)",
           {|let m : { let a : Int; ? } = { let y = 1; ?; let z = 2; let a = 3; ?; let w = 4 } in (m, m.w)|},
         ),
+        /* An unannotated fixpoint asks for no cast. A written
+           unknown on its binder does. */
+        ("{ let ? = () }", {|let y = { let ? = () } in fix ? -> y|}),
+        ("{ ? }", {|let y = { ? } in fix z -> y|}),
+        (
+          "{ let ? = () }:{ ? }",
+          {|let y = { let ? = () } in fix (z : ?) -> y|},
+        ),
         /* However the module comes to the `?`: by its name, as an argument, as a
            result, in a list, in a tuple. */
         (

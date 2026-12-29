@@ -1267,6 +1267,10 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   let cast_part = (d: DHExp.t, t: Typ.t): DHExp.t =>
     recursive && has_type(d, t) ? d : recur(Asc(d, t) |> DHExp.fresh);
   switch (DHExp.term_of(d)) {
+  /* A fixpoint can carry the marker for synthesis on its body.
+     It requests no cast, even if substitution has already exposed a
+     module. Only a real unknown can make the module forget members. */
+  | Asc(e, { term: Unknown(SynSwitch), _ }) => Some(e)
   | Asc(e, t) =>
     /* A self-loop ascribes nothing, so the ascription is stuck. */
     let* t_unrolled = unroll(t);
