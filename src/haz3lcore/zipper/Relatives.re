@@ -246,6 +246,30 @@ let reassemble_parent = (rs: t): t =>
     }
   };
 
+/* Removing the selection, inserting and reading the result can ask
+   several times about the same side. A different parent can absorb
+   even a whole tile, so the owner is part of the question. */
+let whole = {
+  let checked = PhysMemo.create();
+  (parent, side: Segment.t) => {
+    let check = () =>
+      List.for_all(
+        side,
+        ~f=p => {
+          TypingWork.add(1);
+          switch (p, parent) {
+          | (Tile(t), Some(id)) =>
+            Tile.is_complete(t) && !Id.equal(t.id, id)
+          | _ => Piece.is_complete(p)
+          };
+        },
+      );
+    let (owner, result) =
+      PhysMemo.find_or_add(checked, side, ~compute=() => (parent, check()));
+    Option.equal(Id.equal, parent, owner) ? result : check();
+  };
+};
+
 /* Put together what belongs together around the caret. No molds or holes change:
  * after a move none has to, and what an edit changes is settled as the action
  * ends (Settle). */
@@ -293,18 +317,10 @@ let reassemble = (~rescan=false, rs: t): t => {
   /* Without a loose shard there is nothing to split, join or move
      to the parent. A whole tile can still supply a missing ancestor
      delimiter. Zipper.rescan checks those separately. */
-  let whole = (p: Piece.t) => {
-    TypingWork.add(1);
-    switch (p, rs.ancestors) {
-    | (Tile(t), [(parent, _), ..._]) =>
-      Tile.is_complete(t) && !Id.equal(t.id, parent.id)
-    | _ => Piece.is_complete(p)
-    };
-  };
+  let parent =
+    Option.map(List.hd(rs.ancestors), ~f=((a: Ancestor.t, _)) => a.id);
   let (l, r) = rs.siblings;
-  if (TypingWork.incremental()
-      && List.for_all(l, ~f=whole)
-      && List.for_all(r, ~f=whole)) {
+  if (TypingWork.incremental() && whole(parent, l) && whole(parent, r)) {
     rs;
   } else {
     let siblings =

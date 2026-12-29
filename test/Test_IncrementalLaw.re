@@ -158,6 +158,37 @@ let same_grouping = (~interleave=false, text, witness, expected) => {
   );
 };
 
+/* During reassembly a shard with its parent's id belongs to the
+   parent. The very same list can first have been read on its own. */
+let beside_parent = () => {
+  let z = loaded(~root=Exp, "(x)");
+  let z = perform(~root=Exp, z, Move(Point(before_token(z, "x"), None)));
+  let rs = z.relatives;
+  let (parent, outer) = List.hd_exn(rs.ancestors);
+  let child =
+    Test_Editing.find_tiles_by_label(["x"], Siblings.zip(rs.siblings))
+    |> List.hd_exn;
+  ignore(Relatives.reassemble(rs));
+  /* Supply the parent's id as a shard match would, without copying
+     either side of the caret. */
+  let changed = {
+    ...rs,
+    ancestors: [
+      (
+        {
+          ...parent,
+          id: child.id,
+        },
+        outer,
+      ),
+    ],
+  };
+  let read = () => Relatives.reassemble(changed);
+  let whole = TypingWork.from_scratch(read);
+  require("the parent took a shard", !Poly.equal(whole, changed));
+  require("reassembled under the new parent", Poly.equal(whole, read()));
+};
+
 /* A replacement of the same width can change precedence. */
 let regroup = (text, token, expected, value) => {
   let z = loaded(~root=Exp, text);
@@ -383,6 +414,7 @@ let tests = (
         new_ids("1+(x=2,y=3)");
       },
     ),
+    Alcotest.test_case("a sibling gets a new parent", `Quick, beside_parent),
     Alcotest.test_case("only a new hole takes a new id", `Quick, grout_ids),
     Alcotest.test_case(
       "projectors in an unchanged row stay in order",
