@@ -380,7 +380,7 @@ let forms: list((family, def)) =
 /* Prefixes of the grammar's operator delimiters, the operators included.
  * Outside a derivation, operators that exist only in derivations (such as
  * `|-`) do not count, so `case x|-1 =>` splits `|` from `-1`. */
-let is_operator_prefix: (~sort: Sort.t=?, Token.t) => bool = {
+let (is_operator_prefix, has_drv_only_operator) = {
   let table = (~drv) =>
     forms
     |> List.filter_map(~f=((_, { label, mold, _ }: def)) =>
@@ -392,8 +392,14 @@ let is_operator_prefix: (~sort: Sort.t=?, Token.t) => bool = {
     |> Hash_set.of_list((module String));
   let outside = table(~drv=false);
   let inside = table(~drv=true);
-  (~sort=Sort.Exp, t) =>
+  let drv_only =
+    Hash_set.to_list(inside)
+    |> List.filter(~f=t => !Hash_set.mem(outside, t));
+  let is_operator_prefix = (~sort=Sort.Exp, t) =>
     Hash_set.mem(Sort.is_drv(sort) ? inside : outside, t);
+  let has_drv_only_operator = (text: string): bool =>
+    List.exists(drv_only, ~f=op => String.is_substring(text, ~substring=op));
+  (is_operator_prefix, has_drv_only_operator);
 };
 
 /* The symbols that can begin an operand: `-` of a negative number, `!`, `+` of

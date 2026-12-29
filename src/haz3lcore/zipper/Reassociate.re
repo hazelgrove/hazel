@@ -894,16 +894,19 @@ let cut_runs =
     | Secondary(_)
     | Projector(_) => false;
   let word = t => Tile.token(t, Tile.l_shard(t));
-  let enclosing_drv = Sort.is_drv(sort);
   let next_sort = (sort, seg) =>
-    track_sort && !enclosing_drv
+    track_sort && !Sort.is_drv(sort)
       ? List.fold(seg, ~init=sort, ~f=(sort, p) =>
-          switch (p) {
-          | Piece.Tile(t) => Segment.next_sort(sort, t)
-          | Grout(_)
-          | Secondary(_)
-          | Projector(_) => sort
-          }
+          Sort.is_drv(sort)
+            ? sort
+            : (
+              switch (p) {
+              | Piece.Tile(t) => Segment.next_sort(sort, t)
+              | Grout(_)
+              | Secondary(_)
+              | Projector(_) => sort
+              }
+            )
         )
       : sort;
   let rec go = (sort, start, before, caret: place, changed, rest: Segment.t) =>
@@ -1639,7 +1642,13 @@ let go = (~was: Segment.t, ~join: bool, ~root, z: t): t => {
          finished, as when `_...` is held as two tokens. */
       let repaired =
         Option.value_or_thunk(Lazy.force(original), ~default=repair);
-      join ? join_loose(~root, ~deep, repaired) : repaired;
+      join
+        ? join_loose(
+            ~root,
+            ~deep=deep || !phys_equal(repaired, z),
+            repaired,
+          )
+        : repaired;
     };
   switch (edit_of(~was, z)) {
   | Of_no_form => z

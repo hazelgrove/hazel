@@ -265,11 +265,14 @@ module Local = {
           List.nth(Ancestor.label(a), shard);
         };
       };
-      let sort = Relatives.token_sort(~root=Exp, z.relatives);
       let fuses = (l: option(Token.t), r: option(Token.t)): bool =>
         switch (l, r) {
         | (Some(l), Some(r)) =>
-          Form.is_potential_token(~sort, Token.append(l, r))
+          let joined = Token.append(l, r);
+          Form.is_potential_token(
+            ~sort=Relatives.token_sort(~root=Exp, ~text=joined, z.relatives),
+            joined,
+          );
         | _ => false
         };
       let space = () =>
