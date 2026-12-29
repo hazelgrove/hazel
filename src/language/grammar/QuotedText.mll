@@ -8,8 +8,9 @@ rule after_hash = parse
 
 and next = parse
   | ('#' body
-  | '"' [^ '"']* '"'?
-  | '`' [^ '`']* '`'?
+  | '"' [^ '"']* '"'
+  | '`' [^ '`']* '`'
+  | ['"' '`']
   | [' ' '\t' '\n' '\r']
   | [^ '#' '"' '`' ' ' '\t' '\n' '\r']+)
     { Lexing.lexeme lexbuf }
@@ -21,6 +22,12 @@ let split text =
   let rec go rev =
     match next lexbuf with
     | "" -> List.rev rev
+    (* The editor keeps a bare quote on its own when cutting an
+       existing run. On input it opens a literal for the remaining
+       keystrokes, so keep that text together as before. *)
+    | "\"" | "`" ->
+        let i = Lexing.lexeme_start lexbuf in
+        List.rev (String.drop_prefix text i :: rev)
     | piece -> go (piece :: rev)
   in
   go []

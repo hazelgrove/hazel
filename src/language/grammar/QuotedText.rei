@@ -1,6 +1,6 @@
 /* From just past the opening # through a possible closing #. */
 let after_hash: Lexing.lexbuf => string;
-/* One such span at a time. Empty at end of input. */
+/* One span at a time. A quote with no mate stands alone. Empty at EOF. */
 let next: Lexing.lexbuf => string;
-/* Quoted texts, individual blanks and the intervening runs of code. */
+/* For loading, a final unmatched quote takes the rest of the input. */
 let split: string => list(string);
