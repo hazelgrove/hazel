@@ -1594,7 +1594,7 @@ let undefined_marks = {
     /* The function is folded, and the fold is marked. */
     check(
       "let x = 1 / 0 in fun y -> x + y",
-      [("fun y:(?) -> 1 / 0 + y", "")],
+      [("fun y:? -> 1 / 0 + y", "")],
     ),
     check("int_mod(1, 0)", [("int_mod(1, 0)", zero)]),
     check("[1 / 2, 3]", []),
