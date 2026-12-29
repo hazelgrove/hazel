@@ -60,7 +60,8 @@ module HTML: {
     | TextArea
     | Select
     | Option
-    | Custom;
+    | Custom
+    | Keyed;
   let elements: list((string, element));
   let t: Typ.t;
   let attr: Typ.t;

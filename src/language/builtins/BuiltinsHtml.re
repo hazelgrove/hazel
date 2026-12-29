@@ -98,7 +98,7 @@ let rec map_html = (f, d) => {
   let* ctor = constructor(name);
   let attrs = map_list(fst(Lazy.force(attr)), map_attr(f));
   let children = map_list(ty, map_html(f));
-  let node = (prefix, a, k) => {
+  let node = (children, prefix, a, k) => {
     let+ a = attrs(a)
     and+ k = children(k);
     E.tuple(prefix @ [a, k]);
@@ -113,8 +113,19 @@ let rec map_html = (f, d) => {
   | Text => Option.map(arg, ~f=call(ctor))
   | Leaf(_) => with_arg(attrs)
   | Parent(_)
-  | Select => with_arg(binary(node([])))
-  | Custom => with_arg(ternary((tag, a, k) => node([tag], a, k)))
+  | Select => with_arg(binary(node(children, [])))
+  | Custom => with_arg(ternary((tag, a, k) => node(children, [tag], a, k)))
+  | Keyed =>
+    let pair = Fresh.Typ.prod([Fresh.Typ.string(), ty]);
+    let keyed =
+      map_list(
+        pair,
+        binary((key, child) => {
+          let+ child = map_html(f, child);
+          E.tuple([key, child]);
+        }),
+      );
+    with_arg(ternary((tag, a, k) => node(keyed, [tag], a, k)));
   | Option
   | TextArea =>
     with_arg(

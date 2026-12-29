@@ -473,41 +473,119 @@ let kids_namespace = (ns: namespace, tag: string): namespace =>
   | Html => ns
   };
 
-/* virtual_dom offers creation only in HTML and SVG. Create a MathML
-   element ourselves, then let the usual patcher put on its attributes
-   and children, update them and take them off (including listeners). */
-let math_element = {
+/* A keyed move in virtual_dom removes the child, then reinserts the
+   same object. Removal can leave focus on the body. Give it back only
+   if the old field survived and nothing else took focus. */
+let patch_with_focus =
+    (patch, el: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)) => {
   open Js_of_ocaml;
-  let id = Type_equal.Id.create(~name="MathML", sexp_of_opaque);
-  let patch = (previous, current, el) =>
-    Node.Patch.apply_js_of_ocaml(Node.Patch.create(~previous, ~current), el);
-  let destroy = ((tag, node), el) =>
-    ignore(patch(node, Node.create(tag, []), el));
-  (tag, attrs, children) => {
-    let node = Node.create(tag, ~attrs, children);
-    let init = () => {
-      let el =
-        Dom_html.document##createElementNS(
-          Js.string("http://www.w3.org/1998/Math/MathML"),
-          Js.string(tag),
+  let active = () => Js.Opt.to_option(Dom_html.document##.activeElement);
+  let before = active();
+  let el = Node.Patch.apply_js_of_ocaml(patch, el);
+  Option.iter(
+    before,
+    ~f=field => {
+      let vacant =
+        switch (active()) {
+        | None => true
+        | Some(now) =>
+          phys_equal(
+            now,
+            (Dom_html.document##.body :> Js.t(Dom_html.element)),
+          )
+        };
+      if (vacant && Js.to_bool(el##contains((field :> Js.t(Dom.node))))) {
+        Js.Unsafe.coerce(field)##focus(
+          Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
         );
-      ((tag, node), patch(Node.create(tag, []), node, el));
+      };
+    },
+  );
+  el;
+};
+
+/* MathML needs createElementNS, and a keyed list needs to preserve
+   focus across the patch. In both cases virtual_dom still reconciles all
+   attributes, listeners and children. */
+let element = {
+  open Js_of_ocaml;
+  let id = Type_equal.Id.create(~name="HazelDOM", sexp_of_opaque);
+  let empty = (ns, tag) =>
+    switch (ns) {
+    | Html
+    | MathML => Node.create(tag, [])
+    | Svg => Node.create_svg(tag, [])
     };
-    Node.widget_js_of_ocaml(
-      ~id,
-      ~vdom_for_testing=lazy(node),
-      ~init,
-      ~update=
-        ((old_tag, old) as state, el) =>
-          if (String.equal(old_tag, tag)) {
-            ((tag, node), patch(old, node, el));
-          } else {
-            destroy(state, el);
-            init();
-          },
-      ~destroy,
-      (),
+  let destroy = ((ns, tag, node), el) =>
+    ignore(
+      Node.Patch.apply_js_of_ocaml(
+        Node.Patch.create(~previous=node, ~current=empty(ns, tag)),
+        el,
+      ),
     );
+  (~keyed=false, ns, tag, attrs, children) => {
+    let node =
+      switch (ns) {
+      | Html => html_element(tag, attrs, children)
+      | Svg => Node.create_svg(tag, ~attrs, children)
+      | MathML => Node.create(tag, ~attrs, children)
+      };
+    if (!keyed && !Poly.equal(ns, MathML)) {
+      node;
+    } else {
+      let state = (ns, tag, node);
+      let init = () => {
+        let el =
+          switch (ns) {
+          | MathML =>
+            let el =
+              Dom_html.document##createElementNS(
+                Js.string("http://www.w3.org/1998/Math/MathML"),
+                Js.string(tag),
+              );
+            Node.Patch.apply_js_of_ocaml(
+              Node.Patch.create(~previous=empty(ns, tag), ~current=node),
+              el,
+            );
+          | Html
+          | Svg => Node.to_dom_js_of_ocaml(node)
+          };
+        (state, el);
+      };
+      Node.widget_js_of_ocaml(
+        ~id,
+        ~vdom_for_testing=lazy(node),
+        ~init,
+        ~update=
+          ((old_ns, old_tag, previous) as old, el) =>
+            if (Poly.equal(old_ns, ns) && String.equal(old_tag, tag)) {
+              let patch = Node.Patch.create(~previous, ~current=node);
+              let apply =
+                keyed ? patch_with_focus : Node.Patch.apply_js_of_ocaml;
+              (state, apply(patch, el));
+            } else {
+              destroy(old, el);
+              init();
+            },
+        ~destroy,
+        (),
+      );
+    };
+  };
+};
+
+/* Prefix keys, including "" and "__proto__", for virtual_dom's JS
+   object index. A thunk can carry a key for a text node or a widget
+   without introducing a wrapper element. */
+let with_key = (key, node: Node.t): Node.t => {
+  let key = ":" ++ key;
+  switch (node) {
+  | Element(el) => Element(Node.Element.with_key(el, key))
+  | Text(_)
+  | Widget(_)
+  | Lazy(_)
+  | None
+  | Fragment(_) => Node.lazy_(~key, lazy(node))
   };
 };
 
@@ -524,7 +602,8 @@ let error_node = (~parent: namespace): Node.t =>
       [Node.text("?")],
     )
   | MathML =>
-    math_element(
+    element(
+      MathML,
       "mtext",
       [Attr.class_("hazel-dom-error")],
       [Node.text("?")],
@@ -656,11 +735,29 @@ let rec read_elem =
         );
       },
     );
-  let kids_of = (~parent, ~chosen, ~label=label, d) =>
-    Option.map(
-      items(d),
-      ~f=List.map(~f=render_in(dom, ~parent, ~chosen, ~label)),
-    );
+  let kids_of = (~keyed=false, ~parent, ~chosen, ~label=label, d) => {
+    let render = render_in(dom, ~parent, ~chosen, ~label);
+    let+ kids = items(d);
+    if (!keyed) {
+      List.map(kids, ~f=render);
+    } else {
+      let seen = String.Hash_set.create();
+      List.map(kids, ~f=pair =>
+        switch (unbox(Tuple(2), pair)) {
+        | Some([k, child]) =>
+          switch (str(k)) {
+          | None => error_node(~parent)
+          /* Only the first sibling with a given key owns that key. */
+          | Some(key) when Hash_set.mem(seen, key) => render(child)
+          | Some(key) =>
+            Hash_set.add(seen, key);
+            with_key(key, render(child));
+          }
+        | _ => error_node(~parent)
+        }
+      );
+    };
+  };
   let* (name, arg) = constructor_of(d);
   let* kind = lookup(elements, name);
   switch (kind, arg) {
@@ -679,7 +776,7 @@ let rec read_elem =
       let math = String.equal(tag, "math");
       let+ a = attrs_of(~tag, a)
       and+ k = kids_of(~parent=math ? MathML : Html, ~chosen, k);
-      math ? math_element(tag, a, k) : html_element(tag, a, k);
+      element(math ? MathML : Html, tag, a, k);
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
@@ -721,7 +818,8 @@ let rec read_elem =
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
-  | (Custom, Some(arg)) =>
+  | ((Custom | Keyed) as kind, Some(arg)) =>
+    let keyed = Poly.equal(kind, Keyed);
     let* parts = unbox(Tuple(3), arg);
     switch (parts) {
     | [tag, a, k] =>
@@ -733,12 +831,14 @@ let rec read_elem =
       let chosen = select ? Option.map(value_in(a), ~f=first_match) : chosen;
       let* attrs =
         attrs_of(~without_value=select && Option.is_some(chosen), ~tag, a);
-      let kids = kids_of(~parent=kids_namespace(ns, tag), ~chosen);
+      let kids = kids_of(~keyed, ~parent=kids_namespace(ns, tag), ~chosen);
       switch (ns, chosen) {
       | (Html, Some(_)) when String.Caseless.equal(tag, "option") =>
         let text = Stdlib.Buffer.create(32);
         let+ nodes = kids(~label=Some(text), k);
-        html_element(
+        element(
+          ~keyed,
+          ns,
           tag,
           option_attrs(chosen, a, () => Stdlib.Buffer.contents(text), attrs),
           nodes,
@@ -749,18 +849,18 @@ let rec read_elem =
             ~label=String.Caseless.equal(tag, "script") ? None : label,
             k,
           );
-        html_element(tag, attrs, nodes);
-      | (MathML, _) =>
+        element(~keyed, ns, tag, attrs, nodes);
+      | (MathML | Svg, _) =>
         let+ nodes = kids(k);
-        math_element(tag, attrs, nodes);
-      | (Svg, _) =>
-        let+ nodes = kids(k);
-        Node.create_svg(tag, ~attrs, nodes);
+        element(~keyed, ns, tag, attrs, nodes);
       };
     /* Tuple(3) unboxes only to three parts. */
     | _ => None
     };
-  | (Text | Leaf(_) | Parent(_) | Select | Option | TextArea | Custom, None)
+  | (
+      Text | Leaf(_) | Parent(_) | Select | Option | TextArea | Custom | Keyed,
+      None,
+    )
   | (Break, Some(_)) => None
   };
 }

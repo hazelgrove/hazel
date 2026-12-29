@@ -162,6 +162,7 @@ let rec shape = (node: H.t): string => {
   | Text(s) => "'" ++ s ++ "'"
   | Element({
       tag_name,
+      key,
       attributes,
       string_properties,
       bool_properties,
@@ -169,6 +170,7 @@ let rec shape = (node: H.t): string => {
       _,
     }) =>
     tag_name
+    ++ Option.value(key, ~default="")
     ++ group(List.map(attributes, ~f=((k, v)) => k ++ "=" ++ v), "[", "]")
     ++ group(
          List.map(string_properties, ~f=((k, v)) => k ++ "=" ++ v)
@@ -643,8 +645,23 @@ let with_page = f => {
             if (this["on" + e.type]) this["on" + e.type](e);
             if (this.listeners.has(e.type)) this.listeners.get(e.type)(e);
           },
-          appendChild(n) { this.childNodes.push(n); n.parentNode = this; },
-          removeChild(n) { this.childNodes.splice(this.childNodes.indexOf(n), 1); n.parentNode = null; },
+          focus() { document.activeElement = this; },
+          contains(n) {
+            for (; n; n = n.parentNode) if (this === n) return true;
+            return false;
+          },
+          insertBefore(n, next) {
+            this.childNodes.splice(next ? this.childNodes.indexOf(next) : this.childNodes.length, 0, n);
+            n.parentNode = this;
+          },
+          appendChild(n) { this.insertBefore(n, null); },
+          removeChild(n) {
+            for (let p = document.activeElement; p; p = p.parentNode) {
+              if (p === n) { document.activeElement = document.body; break; }
+            }
+            this.childNodes.splice(this.childNodes.indexOf(n), 1);
+            n.parentNode = null;
+          },
           replaceChild(n, old) { this.childNodes[this.childNodes.indexOf(old)] = n; n.parentNode = this; },
           setAttribute(k,v) { this[k] = v; },
           removeAttribute(k) { delete this[k]; }
@@ -655,6 +672,8 @@ let with_page = f => {
   FakePage.with_props(
     FakePage.document(),
     [
+      ("activeElement", Js.Unsafe.inject(Js.null)),
+      ("body", Js.Unsafe.inject(Js.Unsafe.obj([||]))),
       ("createElementNS", Js.Unsafe.inject(make)),
       (
         "createTextNode",
@@ -2330,3 +2349,121 @@ let map_examples = {
   ];
 };
 let tests = (fst(tests), snd(tests) @ map_examples @ mapping_laws);
+
+/* Keep references to the actual page objects. The new order, DOM
+   identities, out-of-band edits and focus must all agree. */
+let keyed_laws = {
+  open IdTagged.FreshGrammar;
+  module Node = Virtual_dom.Vdom.Node;
+  let key = n =>
+    switch (n) {
+    | 0 => ""
+    | 1 => "__proto__"
+    | 2 => "constructor"
+    | 3 => "hasOwnProperty"
+    | n => "k" ++ Int.to_string(n)
+    };
+  let list = Exp.list_lit(~ty=Typ.unknown(Internal));
+  let view = order => {
+    let row = n =>
+      Exp.tuple([
+        Exp.string(key(n)),
+        Exp.ap(Forward, Exp.constructor("Input", None), list([])),
+      ]);
+    HazelDOM.render(
+      ignore_msgs,
+      Exp.ap(
+        Forward,
+        Exp.constructor("Keyed", None),
+        Exp.tuple([
+          Exp.string("div"),
+          list([]),
+          list(List.map(order, ~f=row)),
+        ]),
+      ),
+    );
+  };
+  let child = (el, i) => Js.Unsafe.get(Js.Unsafe.get(el, "childNodes"), i);
+  let reordering = ((order, focus)) =>
+    with_page(() => {
+      let n = List.length(order);
+      let previous = view(List.range(0, n));
+      let root = Node.to_dom_js_of_ocaml(previous);
+      let old =
+        Array.init(
+          n,
+          ~f=i => {
+            let field = child(root, i);
+            Js.Unsafe.set(field, "value", Js.string("typed " ++ key(i)));
+            field;
+          },
+        );
+      Js.Unsafe.set(FakePage.document(), "activeElement", old[focus]);
+      let patch = Node.Patch.create(~previous, ~current=view(order));
+      let next = Node.Patch.apply_js_of_ocaml(patch, root);
+      List.iteri(
+        order,
+        ~f=(i, k) => {
+          let field = child(next, i);
+          check(
+            bool,
+            "same field for " ++ key(k),
+            true,
+            phys_equal(old[k], field),
+          );
+          check(
+            string,
+            "typed text",
+            "typed " ++ key(k),
+            Js.to_string(Js.Unsafe.get(field, "value")),
+          );
+        },
+      );
+      check(
+        bool,
+        "focus",
+        true,
+        phys_equal(
+          old[focus],
+          Js.Unsafe.get(FakePage.document(), "activeElement"),
+        ),
+      );
+      true;
+    });
+  let cases = {
+    open QCheck.Gen;
+    let* n = int_range(2, 15);
+    pair(shuffle_list(List.range(0, n)), int_bound(n - 1));
+  };
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=300,
+    "every permutation keeps the page object of each key, text and focus",
+    QCheck.make(~print=QCheck.Print.(pair(list(int), int)), cases),
+    reordering,
+  )
+  @ [
+    test_case("a swap keeps focus on either field", `Quick, () =>
+      List.iter([0, 1], ~f=i => ignore(reordering(([1, 0], i))))
+    ),
+    test_case(
+      "html_map preserves keys while changing nested messages",
+      `Quick,
+      () => {
+        let html =
+          Test_Evaluator_Prelude.parse_and_evaluate(
+            {|html_map(Keyed("div", [], [("a", Button([OnClick(4)], [])), ("b", Br)]), fun x -> x + 1) : Html(Int)|},
+          );
+        let (root, events) = observe(html);
+        check(string, "keys", "div(button:a br:b)", shape(root));
+        check(
+          Alcotest.list(int),
+          "messages",
+          [5],
+          List.concat_map(events, ~f=e => e.messages),
+        );
+      },
+    ),
+  ];
+};
+let tests = (fst(tests), snd(tests) @ keyed_laws);

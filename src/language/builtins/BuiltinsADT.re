@@ -425,11 +425,11 @@ module HTML = {
   /* Children and attributes all dispatch the enclosing view's message. */
   let params = [var_tpat("m")];
   let msg = () => var_typ("m");
-  let items = name => list(TypParamAp(var_typ(name), msg()) |> Typ.fresh);
+  let item = name => TypParamAp(var_typ(name), msg()) |> Typ.fresh;
   /* The many occurrences in the sum share one type, so that expanding
      Html in an elaborated term only visits the payload once. */
-  let attrs_only = items("Attr");
-  let children = items("Html");
+  let attrs_only = list(item("Attr"));
+  let children = list(item("Html"));
   let elem_body = prod([attrs_only, children]);
 
   /* One table for the type and the renderer. Most elements only differ
@@ -442,7 +442,8 @@ module HTML = {
     | TextArea
     | Select
     | Option
-    | Custom;
+    | Custom
+    | Keyed;
 
   let elements = {
     let tags = (kind, names) =>
@@ -457,6 +458,7 @@ module HTML = {
       ("Option", Option),
       ("Anchor", Parent("a")),
       ("Node", Custom),
+      ("Keyed", Keyed),
     ]
     @ tags(tag => Leaf(tag), "Input Img Hr Wbr Col Source Track")
     @ parents("Div Span P Pre Code Blockquote H1 H2 H3 H4 H5 H6")
@@ -483,6 +485,14 @@ module HTML = {
           | TextArea
           | Option => Some(prod([attrs_only, string()]))
           | Custom => Some(prod([string(), attrs_only, children]))
+          | Keyed =>
+            Some(
+              prod([
+                string(),
+                attrs_only,
+                list(prod([string(), item("Html")])),
+              ]),
+            )
           },
         )
       ),
