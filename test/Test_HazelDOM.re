@@ -326,10 +326,10 @@ let render_table: list((string, string)) = [
     {|Select([Value("B")], [Option([], "a"), Option([BoolAttr("value", false)], "B")])|},
     "select(option{selected=false}('a') option{selected=true}('B'))",
   ),
-  /* A refused script contributes no text to the option value. */
+  /* A refused child draws a question mark. Only the last option reads ab. */
   (
-    {|Select([Value("ab")], [Option([], "a"), Node("option", [], [Text("a"), Node("script", [], [Text("0")]), Text("b")])])|},
-    "select(option{selected=false}('a') option{selected=true}('a' span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?') 'b'))",
+    {|Select([Value("ab")], [Option([], "a"), Node("option", [], [Text("a"), Node("script", [], [Text("0")]), Text("b")]), Option([], "ab")])|},
+    "select(option{selected=false}('a') option{selected=false}('a' span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?') 'b') option{selected=true}('ab'))",
   ),
   /* In an optgroup too. */
   (

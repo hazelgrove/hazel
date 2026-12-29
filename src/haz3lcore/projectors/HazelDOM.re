@@ -448,6 +448,8 @@ let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
     let+ (k, b) = named_flag(arg);
     b ? Attr.create(k, k) : Attr.empty;
   | Handler(name, kind) => Some(named_event(name, kind, dom, arg))
+  /* A general handler is a pair. A successful Tuple(2) read always
+     has exactly two parts. */
   | General(custom) =>
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
@@ -679,7 +681,9 @@ let with_key = (key, node: Node.t): Node.t => {
 
 /* Where a node is not a value of type Html(m): a marked hole, rather than
    the term, which would swamp the widget. */
-let error_node = (~parent: namespace): Node.t =>
+let error_node = (~parent: namespace, ~label): Node.t => {
+  /* The browser includes the visible hole in an option's text. */
+  Option.iter(label, ~f=buf => Stdlib.Buffer.add_char(buf, '?'));
   switch (parent) {
   | Html =>
     Node.span(
@@ -712,6 +716,7 @@ let error_node = (~parent: namespace): Node.t =>
       ],
     )
   };
+};
 
 /* Whether an attribute is a Value: it is set last, after the attributes
    that bound it (a range's Type, Min, Max, Step), which would otherwise
@@ -834,14 +839,16 @@ let rec read_elem =
         switch (unbox(Tuple(2), pair)) {
         | Some([k, child]) =>
           switch (str(k)) {
-          | None => error_node(~parent)
+          | None => error_node(~parent, ~label)
           /* Only the first sibling with a given key owns that key. */
           | Some(key) when Hash_set.mem(seen, key) => render(child)
           | Some(key) =>
             Hash_set.add(seen, key);
             with_key(key, render(child));
           }
-        | _ => error_node(~parent)
+        /* A successfully unboxed pair always has a key and a child. */
+        | Some(_)
+        | None => error_node(~parent, ~label)
         }
       );
     };
@@ -933,11 +940,7 @@ let rec read_elem =
           nodes,
         );
       | (Html, _) =>
-        let+ nodes =
-          kids(
-            ~label=String.Caseless.equal(tag, "script") ? None : label,
-            k,
-          );
+        let+ nodes = kids(k);
         element(~keyed, ns, tag, attrs, nodes);
       | (MathML | Svg, _) =>
         let+ nodes = kids(k);
@@ -964,7 +967,7 @@ and render_in =
     : Node.t =>
   switch (read_elem(dom, ~parent, ~chosen, ~label, d)) {
   | Some(node) => node
-  | None => error_node(~parent)
+  | None => error_node(~parent, ~label)
   };
 
 /* What a livelit draws goes in an HTML element, its box. */
