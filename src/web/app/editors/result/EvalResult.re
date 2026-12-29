@@ -527,7 +527,24 @@ module Update = {
         and.calc streaming_state = streaming_state;
         switch (result, streaming_state) {
         | (ProgramResult.ResultPending(_), Some(state)) =>
-          Some(dynamics_of_state(state))
+          let partial = dynamics_of_state(state);
+          /* The stream starts empty and can visit theorems in pieces.
+             A drawer, like the proof count, belongs to the last finished
+             run until its replacement arrives. The page still filters
+             out theorems whose source line no longer exists. */
+          if (result_row) {
+            Some(partial);
+          } else {
+            let theorems =
+              Calc.get_saved(None, dynamics)
+              |> Option.value_map(~default=[], ~f=(d: Dynamics.t) =>
+                   d.theorems
+                 );
+            Some({
+              ...partial,
+              theorems,
+            });
+          };
         | (ProgramResult.ResultPending(_), None)
         | (ProgramResult.ResultFail(_), _) =>
           dynamics |> Calc.get_saved(None)

@@ -476,6 +476,27 @@ async function resizeDrawers({page, scrolls}) {
   const last = page.locator(".code-scroll > .code-editor > .code-container > .code")
     .first().getByText("1", {exact: true}).last();
   scrolls.proofHeight = await withWidths(page, proof, "proof", last);
+  // The worker's acknowledgement can arrive a paint before its result.
+  // Read every frame, including the ones a final screenshot would miss.
+  await focus(page, "1");
+  await page.evaluate(() => {
+    const positions = [];
+    let frame;
+    const mark = () => {
+      const box = document.querySelector(".proof-drawer")?.getBoundingClientRect();
+      positions.push([box?.top, box?.height, document.querySelector("#caret")?.getBoundingClientRect().top]);
+      frame = requestAnimationFrame(mark);
+    };
+    mark();
+    window.proofFrames = () => { cancelAnimationFrame(frame); return positions; };
+  });
+  await page.keyboard.press("2");
+  await page.locator(".program-value .sample .value").filter({hasText: "12"}).first().waitFor();
+  await settle(page);
+  const paints = await page.evaluate(() => proofFrames());
+  assert(paints.length > 1 && paints[0].every(Number.isFinite), "measure the proof and caret");
+  for (const paint of paints) assert.deepEqual(paint, paints[0], "proof and caret stay put while typing");
+  scrolls.proof = paints[0];
 }
 
 async function run(url, check) {

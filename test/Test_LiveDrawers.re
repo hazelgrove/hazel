@@ -767,6 +767,51 @@ module Replay = {
       };
     });
 
+  /* An acknowledgement after editing the body is no evidence that
+     the unchanged theorem has gone away. Its measured gap must stay. */
+  let pending_proof = () =>
+    with_worker((calc, complete, receive) => {
+      let next = (m, a) => calc(~edited=false, Test_Undo.apply(m, a));
+      let start =
+        calc(
+          ~edited=false,
+          two(bare("theorem a = true in\n1"), bare("2")),
+        );
+      let ready = next(start, complete());
+      let proof = m =>
+        List.hd_exn(
+          Id.Map.data(cell(m).editor.editor.syntax.drawers.proofs),
+        );
+      let owner = proof(ready).owner;
+      let tall =
+        next(ready, Editors(Scratch(CellAction(DrawerRows(owner, 6)))));
+      let check = m => {
+        require(
+          "one proof throughout the edit",
+          Id.Map.length(cell(m).editor.editor.syntax.drawers.proofs) == 1,
+        );
+        require(
+          "the proof keeps its measured height",
+          proof(m).measured_rows == 6,
+        );
+        Drawn.inspect(~proof=6, cell(m));
+      };
+      check(tall);
+      let at = next(tall, Test_Undo.edit(Move(End)));
+      let edit =
+        calc(~edited=true, Test_Undo.apply(at, Test_Undo.insert("2")));
+      check(edit);
+      switch (receive(true)) {
+      | [ack, answer] =>
+        let pending = next(edit, ack);
+        check(pending);
+        let shown = next(pending, answer);
+        check(shown);
+        Drawn.check_value("theorem a = true in\n12", cell(shown));
+      | _ => Alcotest.fail("expected an acknowledgement and an answer")
+      };
+    });
+
   let repeated = src => {
     let z = Test_TailProbe.zipper(src);
     let (id, a, b) = Drawn.repeated_sample(z);
@@ -994,6 +1039,11 @@ let reopened_proof = () => {
 let tests = (
   "LiveDrawers",
   [
+    Alcotest.test_case(
+      "a proof above 1 stays put while evaluating 12",
+      `Quick,
+      Replay.pending_proof,
+    ),
     Alcotest.test_case(
       "one run when the acknowledgement and result arrive together",
       `Quick,
