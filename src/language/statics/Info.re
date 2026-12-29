@@ -697,9 +697,17 @@ let get_binding_site = (info: t): option(Id.t) => {
   /* Use the declaration selected by statics, including through aliases
      and module projections. Capitalized module names bind as variables. */
   let ctr_binding_id = (~ctx, ~ana, ~syn_ty, name) => {
-    /* A synthetic arrow demands an argument but says nothing about
-       which declaration the application found in the result type. */
-    let target = Typ.is_arrow(ana) && Typ.is_syn_plus(ana) ? syn_ty : ana;
+    /* A synthetic arrow or poly demands an argument but says nothing
+       about which declaration the application found in the result type. */
+    let (ctx, target) =
+      switch ((ana: Typ.t).term, (syn_ty: Typ.t).term) {
+      | (Poly(_), Poly(binder, body)) when Typ.is_syn_plus(ana) =>
+        let (ctx, _, body) = Typ.under_binder(ctx, binder, body);
+        (ctx, body);
+      | (Arrow(_) | Poly(_), _) when Typ.is_syn_plus(ana) => (ctx, syn_ty)
+      /* A written type selects the declaration. */
+      | _ => (ctx, ana)
+      };
     switch (MatchedTyp.ana_ctr_decl(ctx, name, target)) {
     | DeclaredInAna(id) => id
     | NotInAna =>

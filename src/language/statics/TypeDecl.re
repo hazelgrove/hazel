@@ -426,65 +426,14 @@ let annotation = (~any_kind=false, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
 let read = (~any_kind=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   annotation(~any_kind?, ~known?, ctx, ty) |> Typ.unbound_to_unknown(ctx);
 
-/* The constructors, each with its argument type, and the groups of
-   parameters that quantify them. Every binder on the way is abstract in ctx,
-   so a definition that leads back to itself ends at a variable. */
-let constructors =
-    (ctx: Ctx.t, decl: t): option((list(list(TPat.t)), Typ.sum_map)) => {
-  let rec go = (ctx: Ctx.t, ty: Typ.t) => {
-    let ty = Typ.weak_head_normalize(~apply=false, ctx, ty);
-    switch (Typ.term_of(ty)) {
-    | Sum(ctrs) => Some(([], ctrs))
-    | TypAbs(params, body) =>
-      let (ctx, params, body) = Typ.under_binder(ctx, params, body);
-      go(ctx, body)
-      |> Option.map(~f=((groups, ctrs)) =>
-           ([TPat.binders_of(params), ...groups], ctrs)
-         );
-    | Rec(binder, body) =>
-      let (ctx, binder, body) = Typ.under_binder(ctx, binder, body);
-      go(ctx, body)
-      |> Option.map(~f=((groups, ctrs)) => {
-           /* A family's own constructors refer to it by its name, which is
-              in scope wherever they are. */
-           let by_name =
-             !List.is_empty(groups)
-             && Id.equal(TPat.rep_id(binder), TPat.rep_id(decl.binder));
-           (
-             groups,
-             by_name
-               ? ctrs
-               : ConstructorMap.map_preserving(Typ.subst(ty, binder), ctrs),
-           );
-         });
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Label(_)
-    | Deferral
-    | Var(_)
-    | Parens(_)
-    | Projector(_)
-    | ProdProjection(_)
-    | List(_)
-    | Arrow(_)
-    | ProdExtension(_)
-    | Prod(_)
-    | Poly(_)
-    | ProofOf(_)
-    | Sig(_)
-    | TypeMember(_)
-    | TypTuple(_)
-    /* Not reached for Parens and Projector: normalizing has gone through
-       them. */
-    | TypParamAp(_) => None
-    };
-  };
-  go(ctx, decl.typ);
-};
-
 let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
-  switch (constructors(ctx, decl)) {
+  switch (
+    ConstructorStaticsHelpers.constructors(
+      ~own=TPat.rep_id(decl.binder),
+      ctx,
+      decl.typ,
+    )
+  ) {
   | Some((param_groups, ctrs)) =>
     Ctx.add_ctrs_with_params(ctx, decl.name, param_groups, ctrs)
   | None => ctx

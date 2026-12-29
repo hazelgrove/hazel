@@ -552,6 +552,7 @@ let rec is_tuple_of_functions = (e: t) =>
 let rec ctr_name = (e: t): option(Constructor.t) =>
   switch (e.term) {
   | Constructor(name, _) => Some(name)
+  | TypAp(e, _)
   | Parens(e)
   | Projector(_, e) => ctr_name(e)
   | Invalid(_)
@@ -578,7 +579,6 @@ let rec ctr_name = (e: t): option(Constructor.t) =>
   | TyAlias(_)
   | Use(_)
   | Ap(_)
-  | TypAp(_)
   | DeferredAp(_)
   | If(_)
   | Seq(_)

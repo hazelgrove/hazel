@@ -339,11 +339,13 @@ type checked_items = {
    its remaining arguments arrive (ascribe_constructor). */
 type application =
   | Unapplied
+  | TypeArgument(Typ.t)
   | Direct(Typ.t)
   | Deferred(Typ.t);
 
 let directly_applied =
   fun
+  | TypeArgument(_)
   | Direct(_) => true
   | Unapplied
   | Deferred(_) => false;
@@ -351,6 +353,7 @@ let directly_applied =
 let constructor_target = (head, ana) =>
   switch (head) {
   | Unapplied => ana
+  | TypeArgument(target)
   | Direct(target)
   | Deferred(target) => target
   };
@@ -373,11 +376,14 @@ let fn_ana = (ctx: Ctx.t, ana: Typ.t, fn: Exp.t) => {
     | Some(Constructor(_))
     | None => false
     };
-  switch (Exp.ctr_name(fn)) {
-  | Some(name) when !names_variable(name) =>
+  switch (Exp.strip_wrappers(fn).term) {
+  | Constructor(name, _) when !names_variable(name) =>
     constructor_head(ctx, ana, name)
-  | Some(_)
-  | None => (any_fn, any_fn)
+  /* C@<T> needs the result to find C's family. The type arguments
+     themselves determine which instance is applied here. */
+  | TypAp(_) => (any_fn, ana)
+  /* Any other function synthesizes its type. */
+  | _ => (any_fn, any_fn)
   };
 };
 
@@ -3226,6 +3232,13 @@ and uexp_to_info_map_core =
     | Constructor(ctr, ty) =>
       let ({ annotation, type_args, typ: syn_ty, marks }: ConstructorStaticsHelpers.resolved) =
         ConstructorStaticsHelpers.resolve(
+          ~explicit=
+            switch (ap_head) {
+            | TypeArgument(_) => true
+            | Unapplied
+            | Direct(_)
+            | Deferred(_) => false
+            },
           ctx,
           ctr,
           constructor_target(ap_head, ana),
@@ -3440,7 +3453,12 @@ and uexp_to_info_map_core =
     | TypAp(fn, utyp) =>
       let typfn_ana = Poly(EmptyHole |> TPat.fresh, syn) |> Typ.temp;
       let (fn, fn_elab, m) =
-        go(~ana=typfn_ana, ~ap_head=Direct(typfn_ana), fn, m);
+        go(
+          ~ana=typfn_ana,
+          ~ap_head=TypeArgument(constructor_target(ap_head, ana)),
+          fn,
+          m,
+        );
       let (arg, arg_ty, m) =
         utyp_to_ty_and_info_map(
           ~only_type,
