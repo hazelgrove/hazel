@@ -1259,6 +1259,9 @@ module View = {
               Effect.Prevent_default,
               Effect.Stop_propagation,
             ])
+          /* CodeSelectable drops TAB. Let it reach the next control,
+           * including an abbreviated step label. */
+          | Action(TAB) when read_only => Effect.Ignore
           | Action(action) =>
             Effect.Many([
               Effect.Prevent_default,
