@@ -11,7 +11,8 @@
      `: ?`, it gives the same value without the ascription.
    - Filling: with the labels in fixpoint binders held fixed, if a program
      with a label hole gives a finished value, every valid fill gives the
-     same value, up to the filled label.
+     same value, up to the filled label. An equality compares payloads
+     receiving their labels from the same type.
    - Precision: keep the labels and order a type gives a tuple or its
      binder. If a program gives a finished value, it has no errors with
      some of its types made unknown either, and gives the same value or
@@ -72,9 +73,9 @@
      The other entries are judged as they are beside a known label.
    - Filling: a fixpoint's pattern and its annotation supply the expected
      type for its body. Filling a label there can add or reorder fields, or
-     leave a cast stuck. The examples below also show how a label given to
-     a constructor's payload by its type can leave equality stuck against a
-     bare payload.
+     leave a cast stuck. Similarly, filling a label in just one of two
+     constructor payloads can change their equality. A bare payload
+     receives no such label.
    - In part: `f(_, 2)(a=1)` where f is of unknown type is f((a=1), 2). Nothing
      says that a is a parameter, and not a label of the value.
 
@@ -480,8 +481,7 @@ let result = (src: string): option(Exp.t) => {
 
 /* If the first program gives a finished value, so does the second, and the
    same one. */
-let gives_the_same =
-    (~holes=false, ~except=_ => false, src: string, src': string): verdict =>
+let gives_the_same = (~holes=false, src: string, src': string): verdict =>
   switch (result(src)) {
   | None => SaysNothing
   | Some(v) =>
@@ -494,7 +494,6 @@ let gives_the_same =
         switch (same_value(~holes, v, v')) {
         | None
         | Some(true) => Holds
-        | Some(false) when except(v') => SaysNothing
         | Some(false) =>
           Fails(
             Printf.sprintf(
@@ -639,30 +638,6 @@ let ascription = ((program, tuple): (string, string)): verdict => {
   gives_the_same(with_tuple("(" ++ tuple ++ " : ?)"), with_tuple(tuple));
 };
 
-/* Only a failure at the corresponding operation is excused. Keep checking
-   the other fills of this very program, including any change of value. */
-let known_filling_fault = (src, filled: Exp.t) =>
-  switch (Exp.strip_wrappers(filled).term) {
-  | BinOp(Poly(Equals), _, _) =>
-    String.is_substring(src, ~substring="type O(t)")
-    && String.is_substring(src, ~substring="y == ")
-  /* Only the equality on constructor payloads can be excused here. */
-  | _ => false
-  };
-
-let filling_fault = (name, src) =>
-  Test_Evaluator_Prelude.known_fault(
-    name,
-    () => {
-      let filled = String.substr_replace_all(src, ~pattern="?=", ~with_="a=");
-      switch (gives_the_same(~holes=true, src, filled)) {
-      | Fails(_) => false
-      | Holds => true
-      | SaysNothing => fail("expected a well-typed pair and a finished value")
-      };
-    },
-  );
-
 /* Every way to fill the label holes of a program, or, if they are [~one_hole], to
    fill that. A fill that repeats a label leaves a mark, so what is said of it is
    nothing. */
@@ -681,11 +656,7 @@ let filling = (~one_hole=false, src: string): verdict => {
   let verdicts =
     switch (result(src)) {
     | Some(v) when Option.is_some(same_value(~holes=true, v, v)) =>
-      List.map(
-        fills(src),
-        ~f=
-          gives_the_same(~holes=true, ~except=known_filling_fault(src), src),
-      )
+      List.map(fills(src), ~f=gives_the_same(~holes=true, src))
     | Some(_)
     | None => []
     };
@@ -2930,6 +2901,18 @@ let program_with_hole: Gen.t(string) = {
   go(20);
 };
 
+/* Both operands get their labels from the same annotation. Give that
+   type a name so there is still just one hole to fill in it. Only one
+   operand goes through the cast. */
+let compare_through_unknown = (from, to_, v, other) =>
+  Printf.sprintf(
+    "type T = %s in let x : T = %s in let u : ? = x in let y : %s = u in let z : T = %s in y == z",
+    from,
+    v,
+    to_,
+    other,
+  );
+
 /* A value of a sum type, or a constructor that is still a function, cast through
    `?` to the sum with another label, or compared with a value of that. One of the
    labels is a hole, or both types have one at the same place, which is one hole,
@@ -2999,7 +2982,7 @@ let sums_with_hole: Gen.t((bool, string)) = {
       );
     pick([
       through_unknown ++ "y",
-      through_unknown ++ "(y == " ++ v' ++ ")",
+      compare_through_unknown(type_(from), type_(to_), v, v'),
       through_unknown ++ "((x : ?) == (y : ?))",
       through_unknown ++ "case y | " ++ first ++ " => 1 | _ => 2 end",
       Printf.sprintf(
@@ -4308,14 +4291,30 @@ let tests = (
       sums
       ++ "let x : O((?=Int, ?)) = N in let y : O((?, a=Int)) = (x : ?) in y",
     ),
-    filling_fault(
-      "a label filled in a fixpoint pattern can stop a cast",
+    gives(
+      "true",
       "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
     ),
-    filling_fault(
-      "equality with a constructor whose argument gains a label",
-      "type O(t) = + N + S(t) in let x : O((?=Int, ?, ?)) = S((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == S((1, 2, true)))",
+    waits(
+      "a label filled in a fixpoint pattern can stop a cast",
+      "let x : (b=?, ?) = fix (p0, a=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
     ),
+    gives(
+      "true",
+      "type O(t) = + S(t) in let x : O((?=Int, Int)) = S((1, 2)) in x == S((1, 2))",
+    ),
+    waits(
+      "only one of two payloads gains a label",
+      "type O(t) = + S(t) in let x : O((a=Int, Int)) = S((1, 2)) in x == S((1, 2))",
+    ),
+    holds("fill the same label on both sides of equality", () => {
+      let ty = "O((?=Int, Int))";
+      let v = "S((1, 2))";
+      filling(
+        ~one_hole=true,
+        "type O(t) = + S(t) in " ++ compare_through_unknown(ty, ty, v, v),
+      );
+    }),
     holds("a fixpoint's pattern keeps the order the type gave it", () => {
       let es = [("b=", "1"), ("a=", "true")];
       let ty = at_fix(es, unknown_type_of(es));
