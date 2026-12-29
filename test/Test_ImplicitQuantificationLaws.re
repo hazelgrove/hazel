@@ -23,8 +23,8 @@
    The generator tells its variables apart by more than the name (`typ`), and
    writes one only where its name means it (`writable`).
 
-   Not generated: recursive types and calls that recur, which
-   Statics.ImplicitQuantification covers by example.
+   A module and its signature can have mutually recursive type items.
+   Calls that recur are covered by example in Statics.ImplicitQuantification.
 
    `Programs` puts such definitions among its own, with the quantifiers left
    out: the laws about running programs see them there. */
@@ -1732,7 +1732,7 @@ let uses_in = (ctx: Ctx.t, tys: list(Typ.t)): list(shown_use) => {
       |> Option.value_map(~default=[], ~f=fst)
     );
   let tys = List.map(tys, ~f=ImplicitQuantification.shown_type(ctx));
-  let show = Typ.show_vars_in(~ctx, tys);
+  let show = Naming.show(~ctx, tys);
   List.map2_exn(tys, left_out, ~f=(ty, left_out) => (ty, left_out))
   |> List.concat_mapi(~f=(nth, (ty, left_out)) => {
        let (ty, shown) = show(ty);
@@ -1781,7 +1781,7 @@ let text_of_var = ({ written, tag, _ }: Typ.shown_var): string =>
 let leads_to_its_name =
     (
       places: Id.Map.t((Id.t, string)),
-      { bound_by, shown: { site, written, _ }, _ },
+      { bound_by, shown: { site, written, var, _ }, _ },
     )
     : bool => {
   let place = binder => Option.map(Id.Map.find(places, binder), ~f=fst);
@@ -1791,11 +1791,15 @@ let leads_to_its_name =
     Option.is_some(site)
     && Option.equal(Id.equal, site, Option.bind(binder, ~f=place))
   | Inside(binder) =>
-    switch (Option.bind(binder, ~f=place)) {
-    | Some(place) => Option.equal(Id.equal, site, Some(place))
+    switch (Option.bind(binder, ~f=place), TyVar.site(var)) {
+    | (Some(place), _) => Option.equal(Id.equal, site, Some(place))
+    /* A type that has escaped its module can need binders that
+       statics introduced. There is no place in the program for them. */
+    | (None, Some(Binder(id))) when Id.is_implicit(id) =>
+      Option.is_none(site)
     /* One that is there twice has an id of its own the second time: it leads to
        a binder of its name. */
-    | None =>
+    | (None, _) =>
       Option.bind(site, ~f=Id.Map.find(places))
       |> Option.exists(~f=((_, x)) => String.equal(x, written))
     }
@@ -2068,6 +2072,9 @@ let tests = (
             "let x : rec t -> [t] = ? in x",
             "let f : a -> a = module a = {type T=Int} in let y : a.T=1 in fun x -> x in f",
             "type T = + C(Int) in C(1)",
+            /* A constructor is a name in a sum. Its argument can use
+               the surrounding variable, even through the other member. */
+            "module M = {type A(a) = + L(a) + R(B(a)); type B(b) = [A(b)]; let f : a -> A(a) = fun x -> L(x)} in M.f",
           ],
           ~f=text =>
           check(bool, text, true, shows_its_variables(text))

@@ -1168,7 +1168,7 @@ let tie = (equations: list((TyVar.t, t))): list(t) => {
     List.exists(equations, ~f=((name, _)) =>
       String.equal(TyVar.written(name), x)
     )
-      ? fresh("a" ++ x) : TyVar.at(x, Binder(Id.mk()));
+      ? fresh("a" ++ x) : TyVar.at(x, Binder(Id.mk_implicit()));
   let group = TyVar.at("Group", Binder(Id.mk_implicit()));
   let parameters = List.init(arity, ~f=i => fresh("a" ++ Int.to_string(i)));
   let variable = x => temp(Var(x));
