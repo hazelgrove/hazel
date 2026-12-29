@@ -13,6 +13,15 @@ let abbreviate:
 let abbreviated_seg_of:
   (ProjectorBase.utility, int, Language.Exp.t) => (Segment.t, int);
 
+/** The classes for the tokens of a value that was printed: those of an
+    operation without a result are drawn as an error. */
+let error_classes: (Language.Exp.t, Language.Id.t) => list(string);
+
+/** The abbreviated value printed, its columns and these classes. */
+let marked_seg_of:
+  (ProjectorBase.utility, int, Language.Exp.t) =>
+  (Segment.t, int, Language.Id.t => list(string));
+
 /** A budget at which the value takes at most `~width`
     columns. */
 let budget_for_width:

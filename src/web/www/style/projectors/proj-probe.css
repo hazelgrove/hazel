@@ -608,6 +608,14 @@ body.sample-resizing * {
   color: var(--frame-2) !important;
 } */
 
+/* An operation without a result, colored as an error whatever the place of its
+   sample is among the others. */
+.projector .code .runtime-error > .token {
+  color: var(--text-error-strong) !important;
+  background-color: var(--error-hole-fill);
+  text-shadow: none;
+}
+
 /* A bare `…` also has this class. A sample's own color overrides this one, so
    it shows only in a table, whose cells are on a light ground. */
 .live-offside .value .token.explicit-hole {

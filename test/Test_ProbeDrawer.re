@@ -111,8 +111,24 @@ let in_window = (window: Sample.Window.mode, f: unit => 'a): 'a => {
 };
 
 /* What the probe draws, inline and in its drawer. Embedded code is its text. */
+let text_seg: ProjectorBase.View.seg =
+    (
+      ~background as _=?,
+      ~classes as _=?,
+      ~text_only as _=?,
+      ~bare as _=?,
+      _,
+      seg,
+    ) =>
+  Virtual_dom.Vdom.Node.text(Printer.of_segment(~holes="?", seg));
 let view =
-    (~parent=_ => Ui_effect.Ignore, ~indication=None, info, model)
+    (
+      ~parent=_ => Ui_effect.Ignore,
+      ~indication=None,
+      ~view_seg=text_seg,
+      info,
+      model,
+    )
     : ProjectorBase.View.t =>
   ProbeProj.M.view({
     model,
@@ -120,16 +136,7 @@ let view =
     local: _ => Ui_effect.Ignore,
     parent,
     view_typ: ProjectorStubs.view_typ,
-    view_seg:
-      (
-        ~background as _=?,
-        ~classes as _=?,
-        ~text_only as _=?,
-        ~bare as _=?,
-        _,
-        seg,
-      ) =>
-      Virtual_dom.Vdom.Node.text(Printer.of_segment(~holes="?", seg)),
+    view_seg,
     status: {
       kind: Probe,
       sort: Exp,
@@ -253,9 +260,122 @@ let with_keyboard = (f: keyboard => unit): unit => {
   );
 };
 
+/* Code as the page draws it, with its classes */
+let drawn_seg: ProjectorBase.View.seg =
+    (
+      ~background as _=?,
+      ~classes=?,
+      ~text_only as _=?,
+      ~bare as _=?,
+      sort,
+      seg,
+    ) =>
+  Web.ProjectorView.simple_code(~classes?, Web.FontMetrics.init, sort, seg);
+
+let result_of = (src: string): Exp.t => {
+  let (_, elab) =
+    StandaloneProgram.statics_and_elab(
+      Test_Evaluator_Prelude.parse_exp(src),
+    );
+  Test_Evaluator_Prelude.evaluate(elab);
+};
+
+let text_of = (nodes: list(H.t)): string =>
+  nodes
+  |> List.map(~f=H.inner_text)
+  |> String.concat
+  |> String.filter(~f=c => !Char.is_whitespace(c));
+
+/* A sample's text, and what of it is drawn as an error, without the spaces */
+let marked = (node: H.t): (string, string) => (
+  text_of([node]),
+  text_of(H.select(node, ~selector=".runtime-error")),
+);
+let sample = pair(string, string);
+
+let failed_operations = [
+  test_case(
+    "a failed operation in a sample is shown and marked, or says why",
+    `Quick,
+    () => {
+      let at = (width, src, expected) => {
+        let (seg, w, classes) =
+          ProbeUtil.marked_seg_of(
+            ProjectorInfo.utility_shown,
+            width,
+            result_of(src),
+          );
+        let msg = Printf.sprintf("%s in %d columns", src, width);
+        let node = H.unsafe_convert_exn(drawn_seg(~classes, Exp, seg));
+        check(sample, msg, expected, marked(node));
+        check(bool, msg ++ " fits", true, w <= width);
+      };
+      at(12, "10 / 0", ("10/0", "10/0"));
+      at(6, "10 / 0", ("10/0", "10/0"));
+      at(5, "10 / 0", ("divi…", "divi…"));
+      /* The words are shorter than the call. */
+      let call = {|string_sub("a long text", 5, 99)|};
+      at(
+        50,
+        call,
+        ({|string_sub("alongtext",5,99)|}, {|string_sub("alongtext",5,99)|}),
+      );
+      at(12, call, ("outofrange", "outofrange"));
+      /* Nothing else is marked, also not the same 0 before it. */
+      at(12, "let n = 0 in (n, 1 / n)", ("(0,1/0)", "1/0"));
+      at(12, "[1 / 0]", ("[1/0]", "1/0"));
+      at(12, "10 / 2", ("5", ""));
+    },
+  ),
+  test_case(
+    "among the samples of a call the failed one is marked",
+    `Quick,
+    () => {
+      let info = probe([result_of("10 / 2"), result_of("10 / 0")]);
+      let samples = node =>
+        H.select(H.unsafe_convert_exn(node), ~selector=".value")
+        |> List.map(~f=marked);
+      let expected = [("5", ""), ("10/0", "10/0")];
+      in_window(
+        Many,
+        () => {
+          let view = model => view(~view_seg=drawn_seg, info, model);
+          check(
+            list(sample),
+            "beside the code",
+            expected,
+            samples(Option.value_exn(view(plain).offside)),
+          );
+          check(
+            list(sample),
+            "in the drawer",
+            expected,
+            samples(
+              Option.value_exn(
+                view(update(info, SetDrawerMode(true), plain)).below,
+              ),
+            ),
+          );
+        },
+      );
+      in_window(Single, () =>
+        check(
+          list(sample),
+          "the first alone",
+          [("5", "")],
+          samples(
+            Option.value_exn(view(~view_seg=drawn_seg, info, plain).offside),
+          ),
+        )
+      );
+    },
+  ),
+];
+
 let tests = (
   "ProbeDrawer",
-  [
+  failed_operations
+  @ [
     test_case(
       "viewing even a short table opens the drawer, and again hides it",
       `Quick,

@@ -27,3 +27,19 @@ let err_msg = (err: t): string =>
   | NonFiniteFloat => "nan and the infinities are not whole numbers"
   | Incomparable => "These values cannot be compared with each other"
   };
+
+/* The same where there is little room, as in a probe that is narrow. */
+let short_msg = (err: t): string =>
+  switch (err) {
+  | InvalidOfString => "not a number"
+  | InvalidBoolOfString => "not a Bool"
+  | InvalidEscape => "bad escape"
+  | InvalidPattern => "bad pattern"
+  | IndexOutOfBounds => "out of range"
+  | DivideByZero => "division by 0"
+  | NegativeExponent => "negative power"
+  | NegativeNat => "negative Nat"
+  | IntegerTooBig => "out of range"
+  | NonFiniteFloat => "not a whole number"
+  | Incomparable => "not comparable"
+  };

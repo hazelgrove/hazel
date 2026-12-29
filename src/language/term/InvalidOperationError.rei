@@ -13,3 +13,4 @@ type t =
   | Incomparable;
 
 let err_msg: t => string;
+let short_msg: t => string;
