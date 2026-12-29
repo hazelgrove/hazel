@@ -1370,8 +1370,7 @@ let recut_comments = (~root, ~d, work, code, z: t) => {
       let words = Form.exposed_tokens(parts);
       let caret =
         recut_caret(place_of(~index, z), start, start + n, rest, words);
-      let fresh =
-        List.map(words, ~f=t => Zipper.typed_piece(~id=Id.mk(), t, z, ~root));
+      let fresh = Zipper.exposed_pieces(words, z, ~root);
       let seg = Segment.reassemble(List.take(apart, start) @ fresh @ old);
       let (left, right) = Segment.split_tokens(caret.index, seg);
       let relatives =

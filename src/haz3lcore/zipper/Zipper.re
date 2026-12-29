@@ -392,10 +392,16 @@ let typed_piece = (~id, t: Token.t, z: t, ~root): Piece.t => {
 
 /* What remains on either side of a cut through a comment. The caret
    stays at the cut. Reassociate joins any comments extending beyond it. */
+let exposed_pieces = (words, z, ~root) =>
+  List.map(words, ~f=t => typed_piece(~id=Id.mk(), t, z, ~root))
+  |> Segment.rescan(~fresh=true);
+
 let exposed = (text, z, ~root) =>
-  Language.QuotedText.split(text)
-  |> Form.exposed_tokens
-  |> List.map(~f=t => typed_piece(~id=Id.mk(), t, z, ~root));
+  exposed_pieces(
+    Form.exposed_tokens(Language.QuotedText.split(text)),
+    z,
+    ~root,
+  );
 
 let destroy_selection = (z: t): t =>
   unselect({

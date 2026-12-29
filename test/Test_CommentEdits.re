@@ -409,6 +409,21 @@ let law = (name, cases) =>
     },
   );
 
+/* A newly exposed bracket can enclose an incomplete form. The inner
+   form must not intercept the close that would be taken on loading. */
+let released_forms = () =>
+  List.iter(
+    ["[let x]", "(if x) y", "{let x : T}", "[(let x)]", "(let x) (y)"],
+    ~f=body => {
+      let comment = "#" ++ body ++ "#";
+      let text = "#a#\n" ++ comment;
+      let expected = "#a\n" ++ comment;
+      same(expected, perform(at(text, 0, 2), [del]));
+      same(expected, perform(at(text, 0, 3), [back]));
+      same(body ++ "#", perform(at(comment, 0, 0), [del]));
+    },
+  );
+
 let check_saved = z => {
   let saved = PersistentZipper.persist(z);
   let shared = PersistentZipper.to_string(z);
@@ -769,6 +784,7 @@ let tests = (
       typed_pair,
     ),
     run("a string exposed again is the original literal", quoted),
+    run("exposed brackets enclose unfinished forms", released_forms),
     run("paste starts in the unfinished comment", paste),
     run("Cmd+/ respects a preceding unfinished comment", toggle),
     run("wrap a selection ending in an unfinished comment", wrap),
