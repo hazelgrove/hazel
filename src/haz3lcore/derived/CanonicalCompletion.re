@@ -460,7 +460,28 @@ let middle_split_plan =
  * original left shard; newly created slots get a convex grout (a hole),
  * so `let x in 2` completes to `let x = ? in 2`. Grout ids derive
  * deterministically from the tile id. */
-let complete_middle_shards = (t: Tile.t): Tile.t => {
+let rec ids_deep = (sg: Segment.t): list(Id.t) =>
+  List.concat_map(
+    ~f=
+      (p: Piece.t) =>
+        switch (p) {
+        | Tile(t) => [t.id, ...List.concat_map(~f=ids_deep, t.children)]
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => [Piece.id(p)]
+        },
+    sg,
+  );
+
+/* Derive a deterministic ID from [seed] that does not collide with any
+   piece already in [used] (e.g. a previously materialized wrap whose closer
+   was later deleted across a blank line). */
+let rec next_fresh_id = (used: Id.Set.t, seed: Id.t): Id.t => {
+  let id = Id.next(seed);
+  Id.Set.mem(used, id) ? next_fresh_id(used, id) : id;
+};
+
+let complete_middle_shards = (~alloc_id, t: Tile.t): Tile.t => {
   let lo = Tile.l_shard(t);
   let hi = Tile.r_shard(t);
   if (List.length(t.shards) == hi - lo + 1) {
@@ -492,7 +513,7 @@ let complete_middle_shards = (t: Tile.t): Tile.t => {
             | Some(k) when k < List.length(t.children) =>
               List.nth_exn(t.children, k)
             | _ =>
-              slot_id := Id.next(slot_id^);
+              slot_id := alloc_id(slot_id^);
               [Piece.Grout(Grout.mk(~id=slot_id^, Convex))];
             }
           };
@@ -1322,7 +1343,7 @@ let rec skel_rightmost = (sk: Skel.t): int =>
   };
 
 let rule_chain_spans =
-    (subseg: Segment.t, sk: Skel.t): list((int, int, Id.t)) => {
+    (~alloc_id, subseg: Segment.t, sk: Skel.t): list((int, int, Id.t)) => {
   let pieces = Array.of_list(subseg);
   let root_rule_id = (r: Skel.root): option(Id.t) =>
     switch (Aba.get_as(r) |> List.map(~f=i => pieces[i])) {
@@ -1338,7 +1359,7 @@ let rule_chain_spans =
            );
       all_rules
         ? switch (List.hd_exn(ps)) {
-          | Piece.Tile(t) => Some(Id.next(t.id))
+          | Piece.Tile(t) => Some(alloc_id(t.id))
           | _ => None
           }
         : None;
@@ -1934,6 +1955,12 @@ let rec complete_segment =
         )
         : completion_result => {
   let n_incomplete_in = List.length(Segment.incomplete_tiles_deep(seg));
+  let used_ids = ref(Id.Set.of_list(ids_deep(seg)));
+  let alloc_id = (seed: Id.t): Id.t => {
+    let id = next_fresh_id(used_ids^, seed);
+    used_ids := Id.Set.add(used_ids^, id);
+    id;
+  };
   let partitioned = partition_segment(~use_indent_heuristic, seg);
   /* boundary sanitation only matters once a split actually happened */
   let partitioned =
@@ -1952,7 +1979,7 @@ let rec complete_segment =
     | Any =>
       switch (Segment.skel(subseg)) {
       | exception _ => []
-      | skel => rule_chain_spans(subseg, skel)
+      | skel => rule_chain_spans(~alloc_id, subseg, skel)
       }
     | _ => []
     };
@@ -2150,7 +2177,7 @@ let rec complete_segment =
                       when
                         !Tile.is_complete(t)
                         && Option.equal(Id.equal, chosen_id, Some(t.id)) =>
-                    Piece.Tile(complete_middle_shards(t))
+                    Piece.Tile(complete_middle_shards(~alloc_id, t))
                   | pc => pc
                   }
                 );
@@ -2259,19 +2286,6 @@ let rec complete_segment =
          can't measure: project onto the nearest measurable piece
          (post-order backward for Right, pre-order forward for Left) */
       let rest_insertions = {
-        let rec ids_deep = (sg: Segment.t) =>
-          List.concat_map(
-            ~f=
-              (p: Piece.t) =>
-                switch (p) {
-                | Tile(t) => [
-                    t.id,
-                    ...List.concat_map(~f=ids_deep, t.children),
-                  ]
-                | p => [Piece.id(p)]
-                },
-            sg,
-          );
         /* a completed tile measures as its visible remnant: anchor
            from it only on the side where its visible shard sits */
         let was_incomplete = Segment.incomplete_tiles_deep(seg);

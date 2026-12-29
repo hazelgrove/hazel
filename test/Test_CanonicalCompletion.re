@@ -1199,6 +1199,63 @@ let nth_crash_tests = [
       );
     },
   ),
+  test_case(
+    "case wrap avoids colliding with an existing materialized case ID",
+    `Quick,
+    () => {
+      /* Regression: Materialize.all keeps the synthetic case wrap ID
+         Id.next(rule.id). If a later edit separates the case opener from
+         its rule across a blank line and breaks `end`, partition 1 completes
+         the original case while partition 2 wraps the rule — reusing
+         Id.next(rule.id) caused Segment.reassemble -> Tile.reassemble to
+         fail with shards=[0;1;0;1]. */
+      let rule_id = Id.mk();
+      let wrap_id = Id.next(rule_id);
+      let rule_tile =
+        Piece.Tile({
+          id: rule_id,
+          form: Form.Compound(Rule),
+          sort: Sort.Rul,
+          shards: [0, 1],
+          children: [
+            [Piece.mk_tile(Form.classify_label(Sort.Pat, ["1"]), [])],
+          ],
+        });
+      let broken_case =
+        Piece.Tile({
+          id: wrap_id,
+          form: Form.Compound(Case),
+          sort: Sort.Exp,
+          shards: [0],
+          children: [],
+        });
+      let nl = () => Piece.mk_secondary(Id.mk(), Token.linebreak);
+      let seg = [
+        broken_case,
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["x"]), []),
+        nl(),
+        nl(),
+        rule_tile,
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["2"]), []),
+      ];
+      let result =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+      check(
+        Alcotest.bool,
+        "no incomplete tiles remain",
+        true,
+        List.is_empty(Segment.incomplete_tiles_deep(result.completed_seg)),
+      );
+      let result2 =
+        CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+      check(
+        string_testable,
+        "deterministic completion",
+        print_seg(result.completed_seg),
+        print_seg(result2.completed_seg),
+      );
+    },
+  ),
 ];
 
 let case_repair_tests = [
