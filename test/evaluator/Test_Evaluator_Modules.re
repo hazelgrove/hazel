@@ -989,6 +989,17 @@ let test_casts_through_unknown =
           "[(1, true, [])]",
           {|type R={type F(a,b)=[(a,b,R..F(_,b)(a))]} in let x:R..F(Int,Bool)=[(1,true,[])] in ((x:?):[(Int,Bool,R..F(Int,Bool))])|},
         ),
+        /* A proof mentioning a signature member cannot escape. A
+           surrounding value with the same name cannot fill its place.
+           An ordinary type alias can still name that surrounding value. */
+        (
+          "({ let x = 1; type T = proof_of 1 == 1 end }:{ let x:Int; type T = proof_of x == 1 end }).x",
+          {|let x = true in module M : { let x : Int; type T = proof_of x == 1 end } = { let x = 1; type T = proof_of x == 1 end } in M.x|},
+        ),
+        (
+          "1",
+          {|let x=true in type P=proof_of x end in module M:{let x:Int;type T=P}={let x=1;type T=P} in M.x|},
+        ),
         /* Selection can reach a value before a pending pattern. The cast still checks the signature, including shadowing and type members. */
         ("1", {|let m : { let x : Int } = { let x = 1; let ? = 0 } in m.x|}),
         (

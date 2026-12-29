@@ -778,6 +778,18 @@ let proof_value = d => {
   marked(escaped, "missing diagnostic for escaping " ++ name, text =>
     word(text, name)
   );
+  let sig_ = fmt("{let %s:Bool;type P=proof_of %s end}", name, name);
+  let body = fmt("{let %s=true;type P=proof_of %s end}", name, name);
+  let prog = fmt("module M:%s=%s in M.%s", sig_, body, name);
+  let result = source =>
+    Eval.printed_with_ascriptions(Eval.parse_and_evaluate(source));
+  let shadow = fmt("let %s=false in ", name) ++ pre;
+  expect(
+    prog,
+    "a signature's proof cannot capture a surrounding value",
+    result(prog),
+    result(shadow ++ prog),
+  );
 };
 
 /* A visible annotation in the expression of a proposition still has a
