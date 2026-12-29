@@ -1342,13 +1342,17 @@ let skel = (~sort=Sort.Exp, seg) => {
 
 module Trim = {
   type seg = t;
-  type t = Aba.t(list(Secondary.t), Grout.t);
+  /* Carry a space or newline as the piece we were given. Rewrapping a
+     whole affix would make the next item look edited on every key. */
+  type t = Aba.t(seg, Grout.t);
+
+  let grouts = snd;
 
   let empty = Aba.mk([[]], []);
 
   let rev = Aba.rev(List.rev, Fn.id);
 
-  let cons_w = (w: Secondary.t, (wss, gs)) => {
+  let cons_w = (w: Piece.t, (wss, gs)) => {
     // safe bc Aba always has at least one A element
     let (ws, wss) = ListUtil.split_first(wss);
     Aba.mk([[w, ...ws], ...wss], gs);
@@ -1357,17 +1361,18 @@ module Trim = {
     Aba.mk([[], ...wss], [g, ...gs]);
 
   /* The trim without its grout, which gives back the spaces it owes. */
-  let secondaries = (trim: t): list(Secondary.t) =>
-    trim |> Aba.join(Fn.id, Grout.owed_spaces) |> List.concat;
-
   let ws = (trim: t): seg =>
-    List.map(secondaries(trim), ~f=Piece.secondary);
+    trim
+    |> Aba.join(Fn.id, g =>
+         List.map(Grout.owed_spaces(g), ~f=Piece.secondary)
+       )
+    |> List.concat;
 
   /* Like ws, but keeps the result a trim (for re-adding grout). */
   let strip_grout = (trim: t): t =>
     switch (trim) {
     | (_, []) => trim
-    | _ => Aba.mk([secondaries(trim)], [])
+    | _ => Aba.mk([ws(trim)], [])
     };
 
   // postcond: result is either <ws> or <ws,g,ws'>
@@ -1414,15 +1419,12 @@ module Trim = {
      one run of secondary, with no spaces to redeem or runs to join. */
   let to_seg = (trim: t) =>
     switch (trim) {
-    | ([ws], []) => List.map(ws, ~f=Piece.secondary)
-    | _ =>
-      trim
-      |> Aba.join(List.map(~f=Piece.secondary), g => [Piece.Grout(g)])
-      |> List.concat
+    | ([ws], []) => ws
+    | _ => trim |> Aba.join(Fn.id, g => [Piece.Grout(g)]) |> List.concat
     };
 };
 
-/* Rebuilding trim wraps the original secondary or grout again. */
+/* Grout and restored spaces can have fresh wrappers. */
 let shared_piece = (p: Piece.t, q: Piece.t) =>
   phys_equal(p, q)
   || (
@@ -1451,7 +1453,7 @@ and regrout_affix =
     fold_right(
       (p: Piece.t, (trim, r, tl)) => {
         switch (p) {
-        | Secondary(w) => (Trim.cons_w(w, trim), r, tl)
+        | Secondary(_) => (Trim.cons_w(p, trim), r, tl)
         | Grout(g) => (Trim.(merge(cons_g(g, trim))), r, tl)
         | Projector(pr) =>
           let (l', r') =

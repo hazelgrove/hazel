@@ -150,6 +150,24 @@ let edit_cost = (~root, text, token, sibling) => {
 };
 
 let siblings = () => {
+  edit_cost(
+    ~root=Exp,
+    "module M = {\n  let a = (1);\n  let b = (2)\n} in M.a",
+    "1",
+    ";\n  let b = (2)",
+  );
+  edit_cost(
+    ~root=Exp,
+    "let a = (1) in\n  let b = (2) in\n  a",
+    "1",
+    "\n  let b = (2) in",
+  );
+  edit_cost(
+    ~root=Sig,
+    "module M : {\n  let a : Int;\n  let b : Int\n}",
+    "a",
+    ";\n  let b : Int",
+  );
   edit_cost(~root=Mod, "let a={1;2}", "1", ";2");
   edit_cost(~root=Mod, "let a={1; 2;\n 3; 4}", "1", "; 2;\n 3; 4");
   edit_cost(~root=Exp, "module M={let a=1;let b=2} in M.a", "a", ";let b=2");
