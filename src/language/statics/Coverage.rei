@@ -14,6 +14,7 @@ module Constraint: {
   let true_: t;
   let false_: t;
   let is_irrefutable: t => bool;
+  let may_miss: t => bool;
 };
 module Ctr: {
   type t;
