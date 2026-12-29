@@ -30,10 +30,11 @@ type focus'('step) =
 /* A step's label. Names too long for it pop up over the steps below, on hover
    or keyboard focus. */
 let justification_view = (kind: Transition.step_kind) => {
-  let text = WebUtil.Node.text(Transition.stepper_justification(kind));
-  switch (Transition.stepper_justification_vars(kind)) {
+  let Transition.{ label, popup } = Transition.stepper_justification(kind);
+  let text = WebUtil.Node.text(label);
+  switch (popup) {
   | [] => text
-  | vars =>
+  | [_, ..._] =>
     WebUtil.(
       Node.div(
         ~attrs=[clss(["stepper-justification"]), Attr.tabindex(0)],
@@ -45,7 +46,7 @@ let justification_view = (kind: Transition.step_kind) => {
               div_c("substitutions-label", [Node.text("substituted")]),
               ...List.map(
                    ~f=x => div_c("substituted-var", [Node.text(x)]),
-                   vars,
+                   popup,
                  ),
             ],
           ),

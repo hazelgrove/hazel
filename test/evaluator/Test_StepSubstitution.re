@@ -26,11 +26,10 @@ let step_kinds = (s: string): list(Transition.step_kind) => {
   kinds^;
 };
 
-let popup_matches_label = kind =>
-  Bool.equal(
-    String.is_suffix(Transition.stepper_justification(kind), ~suffix="..."),
-    !List.is_empty(Transition.stepper_justification_vars(kind)),
-  );
+let popup_matches_label = kind => {
+  let Transition.{ label, popup } = Transition.stepper_justification(kind);
+  Bool.equal(String.is_suffix(label, ~suffix="..."), !List.is_empty(popup));
+};
 
 /* Stepping `s` takes a step of exactly this kind, which the stepper shows
    like this. */
@@ -45,18 +44,9 @@ let check_step = (s: string, ~kind, ~justification, ~hover_vars) => {
   if (!List.mem(kinds, kind, ~equal=Poly.equal)) {
     check(list(step_kind), "no such step", [kind], kinds);
   };
-  check(
-    string,
-    "justification",
-    justification,
-    Transition.stepper_justification(kind),
-  );
-  check(
-    list(string),
-    "hover vars",
-    hover_vars,
-    Transition.stepper_justification_vars(kind),
-  );
+  let Transition.{ label, popup } = Transition.stepper_justification(kind);
+  check(string, "justification", justification, label);
+  check(list(string), "hover vars", hover_vars, popup);
 };
 
 /* Every name is shown exactly once: in the line, or else in the popup that the
@@ -136,13 +126,24 @@ let tests = (
         ~hover_vars=[],
       )
     ),
-    test_case("Long names go in the popup, however few", `Quick, () =>
-      check_step(
-        "let (first_total, second_total) = (1, 2) in first_total",
-        ~kind=LetBind(["first_total", "second_total"]),
-        ~justification="substitution for ...",
-        ~hover_vars=["first_total", "second_total"],
-      )
+    test_case(
+      "The names fit up to twenty columns, including the separator",
+      `Quick,
+      () => {
+        /* 税 takes two columns, one character and three bytes. */
+        check_step(
+          "let (starting_balance, 税) = (8, 2) in starting_balance - 税",
+          ~kind=LetBind(["starting_balance", "税"]),
+          ~justification="substitution for starting_balance, 税",
+          ~hover_vars=[],
+        );
+        check_step(
+          "let (remaining_balance, 税) = (8, 2) in remaining_balance - 税",
+          ~kind=LetBind(["remaining_balance", "税"]),
+          ~justification="substitution for ...",
+          ~hover_vars=["remaining_balance", "税"],
+        );
+      },
     ),
     test_case("Let binding no variables", `Quick, () =>
       check_step(
@@ -283,20 +284,24 @@ let tests = (
         ~hover_vars=[],
       )
     ),
-    test_case("A cast can supply a sibling's type name", `Quick, () => {
-      check_step(
-        "let f : ? = typfun ?, b -> 1 in let g : poly b, c -> ? = f in g@<Int, Bool>",
-        ~kind=TypFunAp(["b", "b1"]),
-        ~justification="apply type function, substituting b, b1",
-        ~hover_vars=[],
-      );
-      check_step(
-        "let f : ? = typfun b, ? -> 1 in let g : poly a, b -> ? = f in g@<Int, Bool>",
-        ~kind=TypFunAp(["b1", "b"]),
-        ~justification="apply type function, substituting b1, b",
-        ~hover_vars=[],
-      );
-    }),
+    test_case(
+      "A cast can supply a sibling's type name",
+      `Quick,
+      () => {
+        check_step(
+          "let f : ? = typfun ?, b -> 1 in let g : poly b, c -> ? = f in g@<Int, Bool>",
+          ~kind=TypFunAp(["b", "b1"]),
+          ~justification="apply type function, substituting b, b1",
+          ~hover_vars=[],
+        );
+        check_step(
+          "let f : ? = typfun b, ? -> 1 in let g : poly a, b -> ? = f in g@<Int, Bool>",
+          ~kind=TypFunAp(["b1", "b"]),
+          ~justification="apply type function, substituting b1, b",
+          ~hover_vars=[],
+        );
+      },
+    ),
     test_case(
       "Type application without a type variable names nothing", `Quick, () =>
       check_step(

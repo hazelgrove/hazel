@@ -587,11 +587,9 @@ m.two@<Int>(4)|},
             List.find(
               ~f=
                 (step: EvaluatorStep.step) =>
-                  String.equal(
-                    Transition.stepper_justification(
-                      EvaluatorStep.get_step_kind(step),
-                    ),
-                    Transition.stepper_justification(LetBind(["x"])),
+                  Poly.equal(
+                    EvaluatorStep.get_step_kind(step),
+                    LetBind(["x"]),
                   ),
               offered_steps(exp),
             )

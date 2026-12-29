@@ -106,7 +106,9 @@ module Transition:
   };
 let should_hide_step_kind:
   (~settings: CoreSettings.Evaluation.t, step_kind) => bool;
-/* The step's label, including the names it substitutes. A list too long for
-   the line is elided there, and stepper_justification_vars returns it. */
-let stepper_justification: step_kind => string;
-let stepper_justification_vars: step_kind => list(string);
+/* A step names its substitutions in the label or, if abbreviated, in the popup. */
+type justification = {
+  label: string,
+  popup: list(string),
+};
+let stepper_justification: step_kind => justification;

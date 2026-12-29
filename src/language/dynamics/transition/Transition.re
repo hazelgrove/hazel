@@ -933,7 +933,7 @@ module Transition = (EV: EV_MODE) => {
             ],
             kind: typ_fun_ap(shown),
             is_value: false,
-          })
+          });
         };
       };
     | DeferredAp(d1, ds) =>
@@ -1691,75 +1691,51 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | RemoveParens
   | RemoveExplicitNonlabel => true;
 
-/* Names that are too long together go in a popup instead of the line. The
-   limit is on their width, as a few long names can fill the line. */
-let fits_in_line = (vars: list(string)): bool =>
-  Util.Unicode.Width.columns_of_string(String.concat(~sep=", ", vars)) <= 20;
+type justification = {
+  label: string,
+  popup: list(string),
+};
 
-/* A step's label followed by the names it substitutes. */
-let naming = (label: string, link: string, vars: list(string)): string =>
+let plain = label => {
+  label,
+  popup: [],
+};
+
+/* Measure the names together, including the separators. A few long names
+   can fill the line, while many short ones can still fit. */
+let naming = (label, link, vars) =>
   if (List.is_empty(vars)) {
-    label;
+    plain(label);
   } else {
-    label
-    ++ link
-    ++ (fits_in_line(vars) ? String.concat(~sep=", ", vars) : "...");
+    let names = String.concat(~sep=", ", vars);
+    if (Unicode.Width.columns_of_string(names) <= 20) {
+      plain(label ++ link ++ names);
+    } else {
+      {
+        label: label ++ link ++ "...",
+        popup: vars,
+      };
+    };
   };
 
-let substituted_vars: step_kind => list(string) =
-  fun
-  | LetBind(xs)
-  | TheoremBind(xs)
-  | FixUnwrap(xs)
-  | TypFunAp(xs)
-  | FunAp(xs)
-  | CaseApply(xs) => xs
-  | InvalidStep
-  | VarLookup
-  | Seq
-  | RecordTheorem
-  | WrapClosure
-  | FixClosure
-  | UpdateTest
-  | DeferredAp
-  | AscriptionAp
-  | BuiltinWrap
-  | BuiltinAp(_)
-  | UnOp(_)
-  | BinOp(_)
-  | MarkIncomparable
-  | Dot
-  | Conditional(_)
-  | Projection
-  | TupleExtension
-  | ListCons
-  | ListConcat
-  | CompleteClosure
-  | CompleteFilter
-  | Ascription
-  | RemoveTypeAlias
-  | RemoveUse
-  | RemoveParens
-  | RemoveExplicitNonlabel => [];
-
-let stepper_justification: step_kind => string =
+let stepper_justification: step_kind => justification =
   fun
   | LetBind(xs) => naming("substitution", " for ", xs)
   | TheoremBind(xs) => naming("theorem substitution", " for ", xs)
-  | RecordTheorem => "record theorem"
-  | Seq => "sequence"
+  | RecordTheorem => plain("record theorem")
+  | Seq => plain("sequence")
   | FixUnwrap(xs) => naming("unroll fixpoint", ", substituting ", xs)
-  | UpdateTest => "update test"
+  | UpdateTest => plain("update test")
   | TypFunAp(xs) => naming("apply type function", ", substituting ", xs)
   | FunAp(xs) => naming("apply function", ", substituting ", xs)
-  | DeferredAp => "deferred application"
-  | BuiltinWrap => "wrap builtin"
-  | BuiltinAp(s) => "evaluate " ++ s
+  | DeferredAp => plain("deferred application")
+  | BuiltinWrap => plain("wrap builtin")
+  | BuiltinAp(s) => plain("evaluate " ++ s)
   | UnOp(Int(Minus) | Nat(Minus) | Float(Minus) | SInt(Minus))
   | BinOp(SInt(Plus | Minus | Times | Power | Divide))
   | BinOp(Nat(Plus | Minus | Times | Power | Divide))
   | BinOp(Float(Plus | Minus | Times | Power | Divide))
-  | BinOp(Int(Plus | Minus | Times | Power | Divide)) => "arithmetic"
+  | BinOp(Int(Plus | Minus | Times | Power | Divide)) => plain("arithmetic")
   | BinOp(Nat(LessThan | LessThanOrEqual | GreaterThan | GreaterThanOrEqual))
   | BinOp(Int(LessThan | LessThanOrEqual | GreaterThan | GreaterThanOrEqual))
   | BinOp(
@@ -1767,36 +1743,30 @@ let stepper_justification: step_kind => string =
     )
   | BinOp(
       Float(LessThan | LessThanOrEqual | GreaterThan | GreaterThanOrEqual),
-    ) => "comparison"
+    ) =>
+    plain("comparison")
   | BinOp(Float(Equals | NotEquals))
-  | BinOp(Poly(Equals | NotEquals)) => "check equality"
-  | BinOp(String(Concat)) => "string manipulation"
+  | BinOp(Poly(Equals | NotEquals)) => plain("check equality")
+  | BinOp(String(Concat)) => plain("string manipulation")
   | UnOp(Bool(Not))
-  | BinOp(Bool(_)) => "boolean logic"
-  | Conditional(_) => "conditional"
-  | ListCons => "list manipulation"
-  | ListConcat => "list manipulation"
+  | BinOp(Bool(_)) => plain("boolean logic")
+  | Conditional(_) => plain("conditional")
+  | ListCons => plain("list manipulation")
+  | ListConcat => plain("list manipulation")
   | CaseApply(xs) => naming("case selection", ", substituting ", xs)
-  | Projection => "projection" // TODO(Matt): We don't want to show projection to the user
-  | InvalidStep => "error"
-  | VarLookup => "variable lookup"
+  | Projection => plain("projection") // TODO(Matt): We don't want to show projection to the user
+  | InvalidStep => plain("error")
+  | VarLookup => plain("variable lookup")
   | AscriptionAp
-  | Ascription => "ascription transition"
-  | FixClosure => "fixpoint closure"
-  | CompleteFilter => "complete filter"
-  | CompleteClosure => "complete closure"
-  | WrapClosure => "wrap closure"
-  | RemoveTypeAlias => "define type"
-  | RemoveUse => "set use type"
-  | RemoveParens => "remove parentheses"
-  | RemoveExplicitNonlabel => "drop explicit non-label"
-  | Dot => "Labeled tuple access"
-  | TupleExtension => "Tuple extension"
-  | MarkIncomparable => "mark equality as incomparable";
-
-/* The names to list in a popup: all of them, when there are too many for the
-   line. */
-let stepper_justification_vars = (kind: step_kind): list(string) => {
-  let vars = substituted_vars(kind);
-  fits_in_line(vars) ? [] : vars;
-};
+  | Ascription => plain("ascription transition")
+  | FixClosure => plain("fixpoint closure")
+  | CompleteFilter => plain("complete filter")
+  | CompleteClosure => plain("complete closure")
+  | WrapClosure => plain("wrap closure")
+  | RemoveTypeAlias => plain("define type")
+  | RemoveUse => plain("set use type")
+  | RemoveParens => plain("remove parentheses")
+  | RemoveExplicitNonlabel => plain("drop explicit non-label")
+  | Dot => plain("Labeled tuple access")
+  | TupleExtension => plain("Tuple extension")
+  | MarkIncomparable => plain("mark equality as incomparable");
