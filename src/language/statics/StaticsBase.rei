@@ -116,6 +116,8 @@ let ascribe_argument_of: (Ctx.t, ~fn: Exp.t, Typ.t, Exp.t, Typ.t) => Exp.t;
 let ascribe_element: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
 let ascribe_constructor: Exp.t => Exp.t;
 let ascribe_pat: (Ctx.t, Pat.t, Typ.t) => Pat.t;
+/* The guards of at_unknown, as applied by a pattern to the incoming value. */
+let guard_pattern: (Ctx.t, ~ana: Typ.t, Pat.t, Typ.t) => Pat.t;
 let cast_param: (Ctx.t, Pat.t, Typ.t) => Pat.t;
 let fixpoint:
   (

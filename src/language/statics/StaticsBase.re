@@ -1436,20 +1436,16 @@ let without_modules = () => {
   go;
 };
 
-/* An expression [d] of type [ty] where [ana] is expected, if that leaves unknown
-   what the members of a module are: with `{ ? }` for each module where [ana] has
-   `?`, the type it has there, and [d] cast to it. Whether such a module has a hole
-   item is not in its type, and evaluation has to know which of those went through
-   `?` (Ascriptions.ascribed_member); of any other module it drops the cast. A
-   module in another is cast first, as the cast to `{ ? }` says nothing of it. The
-   cast is not one that `ascribe` inserted, as a written `: ?` does not repeat it. */
-let at_unknown =
-    (ctx: Ctx.t, ~ana: Typ.t, d: Exp.t, ty: Typ.t): option((Typ.t, Exp.t)) => {
+/* The types a value of type [ty] passes through on the way to [ana],
+   in order. A module going through an unknown gets a guard at `{ ? }`.
+   Protect modules inside it first, as that guard says nothing of them.
+   The same casts apply at an expression and at a pattern boundary. */
+let guards_at_unknown = (ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): list(Typ.t) => {
   /* No cast for synthesis or a scalar. Do this before building the
      tables for a walk, since this is asked at every expression. */
   switch (ana.term, ty.term) {
   | (Unknown(SynSwitch), _)
-  | (_, Atom(_) | Label(_) | Deferral) => None
+  | (_, Atom(_) | Label(_) | Deferral) => []
   | _
       when
         !(
@@ -1460,7 +1456,7 @@ let at_unknown =
              holds_of_definitions(ctx, ~holds=Typ.knows_a_module, ana)
              && holds_of_definitions(ctx, ~holds=Typ.has_unknown, ty)
            ) =>
-    None
+    []
   | _ =>
     let ana = Typ.normalize(ctx, ana);
     let ty = Typ.normalize(ctx, ty);
@@ -1623,22 +1619,29 @@ let at_unknown =
     |> List.rev
     |> List.filter_map(~f=level =>
          go(~visits=(TypWalk.visits(), TypWalk.visits()), ~level, ~ana, ty)
-       )
-    |> List.fold(
-         ~init=None,
-         ~f=(cast, ty) => {
-           let d = Option.value_map(cast, ~default=d, ~f=snd);
-           Some((
-             ty,
-             IdTagged.derived(
-               ~salt="went-through-unknown",
-               Exp.rep_id(d),
-               Asc(d, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Exp.term,
-             ),
-           ));
-         },
        );
   };
+};
+
+/* Expression casts run from the inside out. Keep the guard distinct
+   from an inserted ascription, which a written `: ?` does not repeat. */
+let at_unknown =
+    (ctx: Ctx.t, ~ana: Typ.t, d: Exp.t, ty: Typ.t): option((Typ.t, Exp.t)) => {
+  guards_at_unknown(ctx, ~ana, ty)
+  |> List.fold(
+       ~init=None,
+       ~f=(cast, ty) => {
+         let d = Option.value_map(cast, ~default=d, ~f=snd);
+         Some((
+           ty,
+           IdTagged.derived(
+             ~salt="went-through-unknown",
+             Exp.rep_id(d),
+             Asc(d, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Exp.term,
+           ),
+         ));
+       },
+     );
 };
 
 /* Casts to `ty`: `d`, of type `t`, cast to it unless the two are equal up to
@@ -1794,6 +1797,12 @@ let ascribe_pat = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
   IdTagged.elab_ascription(
     p,
     Asc(p, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Pat.term,
+  );
+
+/* Matching casts the value at the outermost pattern first. */
+let guard_pattern = (ctx: Ctx.t, ~ana: Typ.t, p: Pat.t, ty: Typ.t): Pat.t =>
+  List.fold_right(guards_at_unknown(ctx, ~ana, ty), ~init=p, ~f=(guard, p) =>
+    ascribe_pat(ctx, p, guard)
   );
 
 /* Whether each variable of the elaborated `p` is bound to a value cast to `ty`,

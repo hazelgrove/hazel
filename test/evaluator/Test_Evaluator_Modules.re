@@ -1029,6 +1029,38 @@ let test_casts_through_unknown =
           "1",
           {|module M:{module I:{let x:Int}}={module I={let x=1;let ?=0};let ?=0} in M.I.x|},
         ),
+        /* Ascribing the pattern crosses the same unknown as ascribing the input. */
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|case ({let x=1;?},0) | ((m,_): ?) => m.x end|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|case ({let x=1;?},0) | ((m,_): (?,Int)) => m.x end|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|case { let a={let x=1;?} } | (m:{let a:?}) => m.a.x end|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }).x:Int",
+          {|case [{let x=1;?}] | ((m :: _) : ?) => m.x | _ => 0 end|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }).x:Int",
+          {|case (fun (m:?) -> m.x) | (h:{let x:Int;?} -> Int) => h({let x=1;?}) end|},
+        ),
+        ("2", {|case ({let x=1;let x=2},0) | ((m,_) : ?) => m.x end|}),
+        ("1", {|case ({?;let x=1},0) | ((m,_) : ?) => m.x end|}),
+        /* The outer parameter already has the argument's cast. Its parts can cross another unknown. */
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|(fun ((m:?) : {let x:Int;?}) -> m.x)({let x=1;?})|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|type A=+K({let x:Int;?}) in (fun K(m:?) -> m.x)(K({let x=1;?}))|},
+        ),
         /* A member keeps its cast, as an entry does. */
         ("true:Int", {|module M = { let x : Int = (true : ?) } in M.x|}),
       ],

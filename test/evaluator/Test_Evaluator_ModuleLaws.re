@@ -740,6 +740,7 @@ let through_unknown_around = [
   "(let f = fun m -> * in f($))",
   "(case ([$] : [?]) | [m] => * | _ => (0 : ?) end)",
   "(case ((0, $) : ?) | (_, m) => * end)",
+  "(case (0, $) | ((_, m) : ?) => * end)",
   "(type S = + A(?) + B in case (A($) : S) | A(m) => * | B => (0 : ?) end)",
   "(type S = + A(?) + B(Int) in let s : S = A($) in case s | A(m) => * | B(_) => (0 : ?) end)",
   "(type S = + A(?) + B(?) in let s : ? = (A($) : S) in case (s : S) | A(m) => * | B(_) => (0 : ?) end)",
