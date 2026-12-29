@@ -1382,6 +1382,10 @@ let known_open_tests =
 let first_print_tests =
   List.map(
     [
+      /* The invalid piece after an ascription can be in the label
+         of a type. Closing the ascription makes an expression of it. */
+      (": A 1x =", "?:A ⧖1x = ?"),
+      ("module M = : A 1x = in 0", "module M = ?:A ⧖1x = ? in 0"),
       /* Two prefix operators are no one operator. */
       ("let - - x = 1 in 1", "let - -x = 1 in 1"),
       ("let ! - x = 1 in 1", "let ! - x = 1 in 1"),

@@ -1149,9 +1149,12 @@ let rec starts_in_type = (piece: Any.t): bool =>
     | Use(_)
     | Filter(_)
     | ModuleExp(_) => true
+    /* A token with no mold in either sort can be recovered as
+       an invalid expression in a label even after an ascription.
+       Closing that ascription can turn a type's = into a tuple. */
+    | Invalid(_) => true
     | MultiHole([])
     | ListLit(_)
-    | Invalid(_)
     | EmptyHole
     | Deferral(_)
     | Constructor(_)
