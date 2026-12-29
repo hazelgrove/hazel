@@ -1537,6 +1537,134 @@ let offer_around_middle =
     },
   );
 
+/* Before an enclosing brace is supplied the inner brace can be
+   read temporarily as a module. Its written equals sign belongs to
+   the final signature, also in the preview. */
+let implied_brace =
+  Alcotest.test_case(
+    "a signature stays a signature inside an offered brace",
+    `Quick,
+    () => {
+      let check = (accept, z) =>
+        switch (accepted_is_running(~accept, z)) {
+        | Same => ()
+        | Not_finished =>
+          Alcotest.fail("nothing completed in " ++ text_in(z))
+        | Another(msg) => Alcotest.fail(msg)
+        };
+      List.iter(
+        [
+          "m:{let x=1}}",
+          "m:{module I=B}}",
+          "m:{let x#c#=1}}",
+          "m:{let x=1}\n}",
+          "m:{let x}}",
+          "m:{type T=I}}",
+        ],
+        ~f=text =>
+        List.iter(
+          [Order.Typed, Pasted],
+          ~f=entry => {
+            check(accept_all, Order.enter(entry, Zipper.init(), text));
+            let z = Order.enter(entry, Zipper.init(), "{" ++ text);
+            let missing =
+              Order.perform(
+                Order.move_to(~side=Right, 0, z),
+                Destruct(Local(Right, ByChar)),
+              );
+            check(z => accept_by_tab(z), missing);
+          },
+        )
+      );
+    },
+  );
+
+let separate_lines =
+  Alcotest.test_case(
+    "a new line between items keeps its place after an edit",
+    `Quick,
+    () => {
+      let check = (expected, z) => {
+        let text = text_in(z);
+        let whole = Order.read_whole(text);
+        switch (Order.against_whole(text, whole, z)) {
+        | Alike => ()
+        | Hysteresis => Alcotest.fail("kept a delimiter in " ++ text)
+        | Otherwise(why) => Alcotest.fail(text ++ " " ++ why)
+        };
+        switch (judge(z)) {
+        | Held(_) => ()
+        | Other_program(_) => Alcotest.fail("another program in " ++ text)
+        | Unfinished => Alcotest.fail("unfinished " ++ text)
+        };
+        Alcotest.(check(bool))(
+          text,
+          true,
+          holds(term_of(Order.read_whole(expected)), z),
+        );
+      };
+      List.iter(
+        [Order.Typed, Pasted],
+        ~f=entry => {
+          List.iter(
+            [
+              ("module M = {", "let x = 1", "let y = 2 } in M.y"),
+              ("let m = {", "let x = 1", "let y = 2 } in m.y"),
+              ("module M = {", "let x = 1", "type T = Int } in M"),
+              ("module M = {", "type T = Int", "module I = {} } in M"),
+              ("module M = {", "let x = 1", "let y = 2 in y } in M"),
+              ("1:{", "let x", "let y}"),
+              ("1:{", "type T=Int", "let y:T}"),
+            ],
+            ~f=((prefix, first, last)) => {
+              let z =
+                Order.enter(entry, Zipper.init(), first ++ "\n" ++ last);
+              check(
+                prefix ++ first ++ ";" ++ last,
+                Order.enter(entry, Order.move_to(0, z), prefix),
+              );
+            },
+          );
+          List.iter(
+            [("(2)", "1(2)"), ("-2", "1-2")],
+            ~f=((suffix, body)) => {
+              let z =
+                Order.enter(
+                  entry,
+                  Zipper.init(),
+                  "let x=1\n" ++ suffix ++ "} in M.x",
+                );
+              check(
+                "module M={let x=" ++ body ++ "} in M.x",
+                Order.enter(entry, Order.move_to(0, z), "module M={"),
+              );
+            },
+          );
+          List.iter(
+            ["{1;\n  2}", "{1;#c#\n  2}", "1:{let x;\n  let y}"],
+            ~f=text => {
+              let z = Order.enter(entry, Zipper.init(), text);
+              let at = String.index_exn(text, ';');
+              let erase = (side, i) =>
+                Order.perform(
+                  Order.move_to(~side, i, z),
+                  Destruct(Local(side, ByChar)),
+                );
+              check(text, erase(Right, at));
+              check(text, erase(Left, at + 1));
+            },
+          );
+        },
+      );
+      List.iter(["{1 2}", "{1\n  (2 3)}", "1\n2"], ~f=text =>
+        switch (judge(Order.enter(Typed, Zipper.init(), text))) {
+        | Unfinished => ()
+        | _ => Alcotest.fail("missing operator in " ++ text)
+        }
+      );
+    },
+  );
+
 /* The `in` makes the definition an expression even while the
    middle delimiter is only offered, also when the braces came last. */
 let member_with_in =
@@ -1889,6 +2017,8 @@ let tests = [
       )
     @ [
       member_with_in,
+      separate_lines,
+      implied_brace,
       paste_before_form,
       rule_in_definition,
       member_offered,
