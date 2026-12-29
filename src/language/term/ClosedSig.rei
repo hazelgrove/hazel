@@ -18,6 +18,11 @@ let map: ('a => 'b, t('a)) => t('b);
 
 let filter: ('item => bool, t('item)) => t('item);
 
+/* A cast that only drops other members need not recast a value that
+   is already of the type declared. Keep the type on the cast either way. */
+let keeping: (~unchanged: list(string), list('a)) => t('a);
+let keeps: (t('a), string) => bool;
+
 /* A cast may have checked the module but still protect it against
    uses that depend on an unfinished item. Such a cast carries the
    checked signature unchanged and must not check its operand again.
