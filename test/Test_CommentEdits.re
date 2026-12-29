@@ -916,7 +916,8 @@ let tests = (
     run("a joined row retains its indent when split", indent),
     run("typing a comment keeps later probes and folds", outside),
     run("comment work in 100 lines", () => cost(100)),
-    run("comment work in 1000 lines", () => cost(1000)),
+    /* The same counts as in 100 lines, but loading this takes ten seconds. */
+    test_case("comment work in 1000 lines", `Slow, () => cost(1000)),
     run("expose a fold again", () =>
       List.iter(
         [
