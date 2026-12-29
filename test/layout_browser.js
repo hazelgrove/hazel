@@ -26,8 +26,8 @@ function audit() {
   function tick() { ++frame; requestAnimationFrame(tick); }
   requestAnimationFrame(tick);
   window.layout = {owner: 0, calls: [], outside: 0, displays: 0, duplicate: 0};
-  // Wait for typing to reach the evaluator. A short pause of four
-  // frames can charge a delayed evaluation to the following key.
+  // The old and new program can have the same value. Use the first reply
+  // to distinguish a new evaluation from the idle cell before typing.
   layout.acknowledged = 0;
   const post = Worker.prototype.postMessage;
   Worker.prototype.postMessage = function(...args) {
@@ -145,7 +145,13 @@ async function harness(browser, url, check) {
     const done = evaluates && await page.evaluate(() => layout.acknowledged);
     const before = await total();
     await page.keyboard.press(name);
-    if (evaluates) await page.waitForFunction(n => layout.acknowledged > n, done);
+    if (evaluates) {
+      // The first message can be the liveness ping. Wait until this cell
+      // has applied the result, then include the layouts of its rendering.
+      await page.waitForFunction(n => layout.acknowledged > n &&
+        document.querySelector(".code-editor.selected")?.closest(".cell")
+          ?.querySelector(".cell-result .result.ok"), done);
+    }
     await settle(page);
     (counts[group] ??= []).push(await total() - before);
     return position(page);
