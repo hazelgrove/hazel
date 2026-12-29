@@ -136,18 +136,11 @@ module Field = {
           | Local(d, ByChar | BySmart) => to_(chars(s, d, i))
           | Line(d) => to_(edge(s, d, i))
           | Local(d, ByToken) =>
-            let l = scan(s, Left, i, Char.is_alphanum);
-            let r = scan(s, Right, i, Char.is_alphanum);
-            /* Today word deletion inside a token takes the whole token,
-               and backward deletion consumes spaces and at most one newline. */
-            if (l < i && i < r) {
-              range(s, l, r);
-            } else {
-              let spaces = j => scan(s, Left, j, c => c == ' ');
-              let j = spaces(i);
-              let k = j > 0 && s.[j - 1] == '\n' ? spaces(j - 1) : j;
-              to_(d == Left && k < i ? k : word(s, d, i));
-            };
+            /* Backward deletion consumes spaces and at most one newline. */
+            let spaces = j => scan(s, Left, j, c => c == ' ');
+            let j = spaces(i);
+            let k = j > 0 && s.[j - 1] == '\n' ? spaces(j - 1) : j;
+            to_(d == Left && k < i ? k : word(s, d, i));
           }
         );
     /* On a continuation line, delete the row prefix except for the
@@ -318,28 +311,78 @@ let at_boundary =
       );
       replay(inside @ [Edit(Destruct(Line(Left))), Undo, Redo]);
       replay(inside @ [shift(Start), select, backspace, Undo, Redo]);
+      /* Issue #3520: word deletion inside a word removes only up to caret. */
+      replay([
+        Edit(Paste("x+abc")),
+        click(at(3)),
+        Edit(Destruct(Local(Left, ByToken))),
+        Undo,
+        Redo,
+      ]);
+      replay([
+        Edit(Paste("x+abc")),
+        click(at(3)),
+        Edit(Destruct(Local(Right, ByToken))),
+        Undo,
+        Redo,
+      ]);
     },
   );
 
 let empty_delete =
   Alcotest.test_case(
-    "Deleting nothing preserves both history stacks", `Quick, () => {
-    List.iter(
-      Action.[
-        Line(Left),
-        Local(Left, ByChar),
-        Local(Right, ByChar),
-        Local(Left, ByToken),
-        Local(Right, ByToken),
-      ],
-      ~f=a => {
-        let replay = keys => run(~observe=start(), ~attempt=_ => (), keys);
-        let delete = Edit(Destruct(a));
-        replay([Edit(Insert("x")), Undo, delete, Redo]);
-        replay([Edit(Insert("x")), backspace, delete, Undo, Redo]);
-      },
-    )
-  });
+    "Deleting nothing preserves both history stacks",
+    `Quick,
+    () => {
+      List.iter(
+        Action.[
+          Line(Left),
+          Local(Left, ByChar),
+          Local(Right, ByChar),
+          Local(Left, ByToken),
+          Local(Right, ByToken),
+        ],
+        ~f=a => {
+          let replay = keys => run(~observe=start(), ~attempt=_ => (), keys);
+          let delete = Edit(Destruct(a));
+          replay([Edit(Insert("x")), Undo, delete, Redo]);
+          replay([Edit(Insert("x")), backspace, delete, Undo, Redo]);
+        },
+      );
+      /* An empty word cut at a quote boundary leaves Redo intact. */
+      let check_redo = keys =>
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (_, key, _, m) =>
+              if (key == Redo) {
+                Alcotest.(check(string))(
+                  "redo reapplies the undone backspace",
+                  "\"\"",
+                  code(Zipper.unselect_and_zip(zipper(m))),
+                );
+              },
+          keys,
+        );
+      check_redo([
+        Edit(Paste("\"a\"")),
+        click(at(2)),
+        backspace,
+        Undo,
+        Edit(Destruct(Local(Right, ByToken))),
+        Redo,
+      ]);
+      check_redo([
+        Edit(Paste("\"a\"")),
+        click(at(2)),
+        backspace,
+        Undo,
+        click(at(1)),
+        Edit(Destruct(Local(Left, ByToken))),
+        Redo,
+      ]);
+    },
+  );
 
 let plain = {
   open QCheck.Gen;
@@ -461,6 +504,7 @@ let gestures = {
       ],
       [click(at(a)), Edit(Destruct(Line(Left)))],
       [click(at(a)), Edit(Destruct(Local(Left, ByToken)))],
+      [click(at(a)), Edit(Destruct(Local(Right, ByToken)))],
     ]);
   [Edit(Paste(s)), ...edits] @ [Undo, Redo];
 };

@@ -8470,15 +8470,110 @@ let fold_tests = [
           ),
         ),
       );
-      /* The caret is in &&. Removing that token leaves an operator
-         hole (printed as a space) between the intact fold and u. */
+      /* The caret is in &&. Word-backspace removes only the & before
+         the caret, keeping the fold closed and the second & intact. */
       check(
         string,
-        "by word, both ampersands go and the fold stays closed",
-        "^^fold(t) u",
+        "by word, only the first ampersand goes and the fold stays closed",
+        "^^fold(t)&u",
         Printer.of_segment(
           Zipper.unselect_and_zip(
             perform(folded, mv_l(2) @ [Destruct(Local(Left, ByToken))]),
+          ),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Issue #3520: word deletion inside a word removes only the side of the caret",
+    `Quick,
+    () => {
+      let check_word = (name, start, acts, expected) =>
+        check(
+          string,
+          name,
+          expected,
+          printer(perform(mk_zipper(start), acts)),
+        );
+      let back = Action.Destruct(Local(Left, ByToken));
+      let fwd = Action.Destruct(Local(Right, ByToken));
+      check_word("x+a|bc left", "x+a¦bc", [back], "x+¦bc");
+      check_word("x+a|bc right", "x+a¦bc", [fwd], "x+a¦");
+      check_word("x a|bc left", "x a¦bc", [back], "x ~¦bc");
+      check_word("x a|bc right", "x a¦bc", [fwd], "x ~a¦");
+      check_word("string left", "\"one tw¦o!\"", [back], "\"one ¦o!\"");
+      check_word("string right", "\"one tw¦o!\"", [fwd], "\"one tw¦!\"");
+      check_word(
+        "string trailing space left",
+        "\"one ¦two\"",
+        [back],
+        "\"¦two\"",
+      );
+      check_word(
+        "string multiple spaces left",
+        "\"one  ¦two\"",
+        [back],
+        "\"one¦two\"",
+      );
+      /* Two consecutive word cuts on a float keep `let` and the probe intact. */
+      let probed =
+        perform(
+          mk_zipper("let a =1.23¦ in a"),
+          [
+            Probe(ToggleManual),
+            Move(Local(Left, ByChar)),
+            Move(Local(Left, ByChar)),
+            Move(Local(Left, ByChar)),
+          ],
+        );
+      let after_first = perform(probed, [back]);
+      let plain_printer = z =>
+        printer({
+          ...z,
+          refractors: Refractors.init,
+        });
+      check(
+        string,
+        "first cut leaves .23 intact",
+        "let a =¦.23 in a",
+        plain_printer(after_first),
+      );
+      check(
+        string,
+        "first cut keeps probe on .23",
+        "let a =^^probe(.23) in a",
+        Printer.of_segment(
+          ~refractors=after_first.refractors.manuals,
+          Zipper.unselect_and_zip(after_first),
+        ),
+      );
+      let after_second =
+        perform(
+          after_first,
+          [Move(Local(Right, ByChar)), Move(Local(Right, ByChar)), fwd],
+        );
+      check(
+        string,
+        "second cut leaves .2 intact without breaking let",
+        "let a =.2¦ in a",
+        plain_printer(after_second),
+      );
+      check(
+        string,
+        "second cut keeps probe on .2",
+        "let a =^^probe(.2) in a",
+        Printer.of_segment(
+          ~refractors=after_second.refractors.manuals,
+          Zipper.unselect_and_zip(after_second),
+        ),
+      );
+      check(
+        int,
+        "let stays complete",
+        0,
+        List.length(
+          Segment.incomplete_tiles_deep(
+            Zipper.unselect_and_zip(after_second),
           ),
         ),
       );
