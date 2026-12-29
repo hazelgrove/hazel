@@ -982,6 +982,13 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
           Poly.(cleanup != Syntax) ? Pat(pattern(p)) : original,
         )
       | Mod(item) => (cleanup, Mod(Mod.module_item_as_written(item)))
+      /* Choose names at the boundary of a type. A signature may need
+         a binder to keep an outer T distinct from its own T, even
+         when the member using the outer T is about to be cut. */
+      | Typ(t) when Poly.(cleanup != Syntax) && TermBase.holds_other_terms(t) => (
+          Syntax,
+          Typ(Typ.written_apart(Typ.cut_to_show(t))),
+        )
       | Typ(_) => (Syntax, original)
       | TPat(_)
       | Rul(_)
