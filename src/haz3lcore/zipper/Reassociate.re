@@ -1527,6 +1527,9 @@ let comment_edit = ((before, (old, now), after)) => {
   | (_, [b]) when Option.is_none(before) && closed(b) => None
   | _ when List.exists(old, ~f=closed) && List.exists(now, ~f=quote) =>
     Some(`Quotes)
+  /* Closing a known unfinished end exposes its tail as code.
+     No later delimiter existed, so the tail cannot contain another. */
+  | ([a], _) when unfinished(a) && !List.exists(now, ~f=unfinished) => None
   | _ when List.exists(now, ~f=closed) => Some(`Pair)
   | _ when List.exists(now, ~f=unfinished) =>
     Some(List.exists(old, ~f=unfinished) ? `Row : `Pair)

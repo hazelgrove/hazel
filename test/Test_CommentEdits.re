@@ -190,6 +190,9 @@ let cost = rows => {
   let z = load("#memo\n" ++ program("1 +\n", rows - 2));
   none("open body", at_point(z, 0, 2), "x");
   none("after unrelated code", at_point(z, rows - 1, 2), " ");
+  none("closing the body at its end", at_point(z, 0, 5), "#");
+  none("closing the body mid-line", at_point(z, 0, 2), "#");
+  none("appending to the open body", at_point(z, 0, 5), "x");
   let (pieces, bytes) = count(at_point(z, 0, 5), del);
   check(
     bool,
