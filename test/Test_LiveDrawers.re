@@ -280,6 +280,41 @@ module Drawn = {
     );
   };
 
+  /* The automatic probe follows the checked program once, after
+     typing pauses. It must not force statics or evaluation per key. */
+  let typing = () =>
+    List.iter(
+      [false, true],
+      ~f=probe_all => {
+        let sent = ref(0);
+        let (before, waiting) =
+          Test_Autoprobe.typed_and_waiting(
+            ~probe_all,
+            ~tail_probe=true,
+            ~queue_worker=Some(_ => incr(sent)),
+            "1¦",
+            ["+", "2"],
+          );
+        require(
+          "no statics while typing",
+          phys_equal(
+            before.editor.statics.info_map,
+            waiting.editor.statics.info_map,
+          ),
+        );
+        Alcotest.(check(int, "no worker request while typing", 0, sent^));
+        let done_ =
+          Test_Autoprobe.calculate_cell(
+            ~probe_all,
+            ~tail_probe=true,
+            ~statics_mode=Force,
+            ~is_edited=false,
+            waiting,
+          );
+        check_value("1+2", done_);
+      },
+    );
+
   let displayed_value = src => {
     let ce =
       C.Model.mk(Editor.Model.mk(Test_TailProbe.zipper(src), ~root=Exp))
@@ -1295,6 +1330,11 @@ let reopened_proof = () => {
 let tests = (
   "LiveDrawers",
   [
+    Alcotest.test_case(
+      "1+2 waits for a pause before moving the last probe",
+      `Quick,
+      Drawn.typing,
+    ),
     Alcotest.test_case(
       "the final reply for 1 contains only the sample",
       `Quick,

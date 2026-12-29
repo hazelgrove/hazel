@@ -288,13 +288,19 @@ module Update = {
         );
       };
 
+    /* Follow the last expression of the checked program. Moving its
+       probe to an unchecked id would force a check and a worker request
+       on each key. Turning the drawer off still removes it at once. */
+    let on = tail_probe && settings.dynamics;
     let zipper =
-      AutoProbePerform.update_tail(
-        ~on=tail_probe && settings.dynamics,
-        ~syntax,
-        ~info_map=statics.info_map,
-        zipper,
-      );
+      on && Option.is_some(statics.catch_up)
+        ? zipper
+        : AutoProbePerform.update_tail(
+            ~on,
+            ~syntax,
+            ~info_map=statics.info_map,
+            zipper,
+          );
 
     /* A stepper closes with its probe, which auto-probe and the program's
        drawer remove here, and any other action before. */
