@@ -161,7 +161,7 @@ all failed tests are printed; each run keeps all its logs in a directory under
 `_build/haz3ltest-shards/`.
 Alcotest numbers the cases of each shard separately, so to rerun a failure use
 the `./run_tests` command printed after it, which includes any `QCHECK_SEED`,
-`QCHECK_LONG`, `QCHECK_LONG_FACTOR` and `QCHECK_COUNT` in effect. With
+`QCHECK_LONG`, `QCHECK_LONG_FACTOR`, `QCHECK_COUNT` and `HAZEL_FRESH` in effect. With
 `--show-skips`, the `[SKIP]` lines of passing shards are printed too, with each
 shard's own numbering.
 
@@ -233,6 +233,9 @@ Other useful QCheck env vars:
 - `QCHECK_SEED=<int>` — reproduce a previous run by reusing its random seed.
   `run_node.sh` sets it to 42 if it is unset, so local runs and CI's Full tests
   draw the same cases every time. Each process prints the seed when it starts.
+- `HAZEL_FRESH=1` — draw from `QCHECK_SEED` also for the laws that are
+  `~fixed` (`QuickAndSlow.law`). Those say what is not promised, as of the prints
+  of unfinished programs. They are held at one seed and count, whatever the run's.
 - `QCHECK_VERBOSE=1` — print each generated case.
 - `HAZEL_LAW_PART=i/n` — check only this part of a slow law's cases
   (`QuickAndSlow.law`), so that `n` processes share what one would check.
@@ -255,7 +258,7 @@ four new seeds, at factor 25, and at factor 100 on Sundays. This is where new
 counterexamples are looked for, since Full tests keeps the fixed seed.
 
 Be aware of what the factor does *not* touch when you size it. Only the QCheck
-properties scale; the other `Slow`-tagged tests and the three "stats only"
+properties scale, but for the `~fixed` laws; the other `Slow`-tagged tests and the three "stats only"
 harnesses in `Test_Statics_Properties` are a fixed floor. Runtime is linear in
 the factor on top of that constant, and so falls well short of N times the
 normal suite at factor N. To size a factor against a time budget, time the
@@ -297,7 +300,7 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   on all of them in the full ones (`QuickAndSlow.law`).
 - Read a long or a random program with `AtOnce.exp`, unless the test is about
   typing it. `Parser.to_term` types it one character after another, which is
-  quadratic, and often most of a test's time.
+  slow, and often most of a test's time.
 - `QuickAndSlow.law` tries a law on a few random cases in the quick run and on
   all in the slow one, which can also draw cases of its own (`~slow_cases`).
   The full run ends with a line for each law showing how many cases it tried
@@ -358,6 +361,12 @@ without `probe_all`: work at every key that nothing needs.
 
 The editor budgets also bound tiles remolded per key independently of
 surrounding code size and pieces searched linearly in unfinished forms.
+
+The budgets use `EditorWork.function_calls` to count the editor's calls in
+MakeTerm and in the syntax pass after statics on fresh 100-binding programs,
+and when pasting a 64-item list. These budgets catch extra passes that leave
+the number of remolded tiles unchanged. They allow some variation in hash
+table work with fresh ids.
 
 Each budget is a ratchet, and the failure message says which way it tripped:
 

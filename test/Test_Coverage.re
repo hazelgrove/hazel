@@ -48,7 +48,7 @@ let statics = term =>
 
 let parse_menhir = (s: string) => {
   MenhirParser.Conversion.Exp.of_menhir_ast(
-    MenhirParser.Interface.parse_program(s),
+    Haz3lcore.FastParse.parse_program(s),
   );
 };
 
