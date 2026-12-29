@@ -1334,10 +1334,22 @@ let wider = d => {
 /* A hole site can be shared by two applications. A replacement for
    the hole still sees the argument at each application. Check one
    filling that observes the argument and one that ignores it. */
+let quoted_filling = d =>
+  switch (d.head) {
+  | Apply
+  | Member => true
+  | Simple
+  | Both
+  | Family
+  | Field => false
+  };
+
 let instantiated_hole = d => {
   let test = (second, item) => {
     let sig_ = subviews(d, "{" ++ item ++ "}");
-    let first = ground(d);
+    let arg = t => Poly.(d.head == Member) ? "[" ++ t ++ "]" : t;
+    let first = arg(ground(d));
+    let second = arg(second);
     let body =
       d.other_first
         ? fmt("({type T=S(%s)}:?)==({type T=S(%s)}:?)", first, second)
@@ -1367,15 +1379,20 @@ let instantiated_hole = d => {
       answer,
     );
   };
-  let dependency = d.shadow ? "type U=a" : "let y:a";
+  /* The same hole can hold a type inside a proposition. In that
+     position consistency of the arguments is too weak. */
+  let (other, dependency) =
+    quoted_filling(d)
+      ? ("?", "type U=proof_of let _=([]:[a]) in true end")
+      : (opposite(d), d.shadow ? "type U=a" : "let y:a");
   finished(ground(d), "?");
   finished(ground(d), dependency);
   finished(opposite(d), "let y:Bool");
-  let (after, y, stopped) = test(opposite(d), dependency);
+  let (after, y, stopped) = test(other, dependency);
   if (!stopped) {
     fail(after, "the differing members should prevent reduction, got " ++ y);
   };
-  let (before, x, waiting) = test(opposite(d), "?");
+  let (before, x, waiting) = test(other, "?");
   if (!waiting) {
     fail(
       before,
@@ -1786,7 +1803,8 @@ let entries = [
     ~more=[
       ("nested signatures", d => !List.is_empty(d.inside)),
       ("equalities", d => d.other_first),
-      ("type definitions", d => d.shadow),
+      ("type definitions", d => d.shadow || quoted_filling(d)),
+      ("quoted types", quoted_filling),
     ],
     "a shared signature hole remembers its type arguments at a cast",
     instantiated_hole,
