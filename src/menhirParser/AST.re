@@ -1261,6 +1261,7 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
               );
             let* name_earlier =
               array_size(return(Array.length(items)), bool);
+            let* group = int_bound(3);
             let+ body = self((n - 1) / 2);
             let rec name_of =
               fun
@@ -1287,6 +1288,14 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
                 | _ => (earlier, item)
                 }
               );
+            let items =
+              group == 0
+                ? [
+                  ModItemType(VarTPat("Even"), ArrayType(TypVar("Odd"))),
+                  ModItemType(VarTPat("Odd"), ArrayType(TypVar("Even"))),
+                  ...items,
+                ]
+                : items;
             Let(VarPat(name), Module(items), body);
           },
           {
@@ -1441,6 +1450,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
             },
             {
               let* sizes = gen_non_empty_array(n - 1);
+              let* group = int_bound(3);
               let+ items =
                 flatten_array(
                   Array.map(
@@ -1464,7 +1474,16 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                     sizes,
                   ),
                 );
-              Sig(Array.to_list(items));
+              let items = Array.to_list(items);
+              Sig(
+                group == 0
+                  ? [
+                    SigItemType(VarTPat("Odd"), ArrayType(TypVar("Even"))),
+                    SigItemType(VarTPat("Even"), ArrayType(TypVar("Odd"))),
+                    ...items,
+                  ]
+                  : items,
+              );
             },
           ])
         },

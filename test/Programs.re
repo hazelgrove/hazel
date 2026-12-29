@@ -420,11 +420,14 @@ let named = (scope, t: ty, st): string => {
 let written = (scope, t: ty, st): string =>
   scope.options.unknowns && percent(10, st) ? "?" : named(scope, t, st);
 
-/* An alias of `t` and the scope after it. It does not see an outer alias of
-   its own name: `type T = T` is a recursive type. */
+/* An alias of `t` and the scope after it. Only an exact re-export
+   may use a previous alias of this name. */
 let gen_alias = (scope, t: ty, st): (scope, string) => {
   let alias = alias_name(scope, st);
-  let definition = named(hide([alias], scope), t, st);
+  let definition =
+    List.mem(aliases(scope), (alias, t), ~equal=Poly.equal)
+    && percent(40, st)
+      ? alias : named(hide([alias], scope), t, st);
   (
     add_alias(scope, alias, t),
     Printf.sprintf("type %s = %s", alias, definition),
@@ -1459,8 +1462,29 @@ and gen_module_definition = (scope, fuel, st) => {
     /* The type member is in scope in the following definition and
        shadows an outer T there, including inside a local annotation. */
     let value = gen_exp(add_alias(scope, "T", t), t, 1, st);
-    let signature = "{ type T = " ++ show(t) ++ "; let a : T }";
-    let body = "{ type T = " ++ show(t) ++ "; let a = " ++ value ++ " }";
+    let (signature, body) =
+      if (scope.options.module_types && percent(35, st)) {
+        /* Read the same value through mutually recursive type members.
+           The signature deliberately reverses their order. */
+        let element = "type T = " ++ show(t) ++ "; ";
+        let link = "type Link = (item=T, more=Links); ";
+        let links = "type Links = [Link]; ";
+        (
+          "{ " ++ links ++ link ++ element ++ "let a : T }",
+          "{ "
+          ++ element
+          ++ link
+          ++ links
+          ++ "let a = ((item=("
+          ++ value
+          ++ "), more=[]) : Link).item }",
+        );
+      } else {
+        (
+          "{ type T = " ++ show(t) ++ "; let a : T }",
+          "{ type T = " ++ show(t) ++ "; let a = " ++ value ++ " }",
+        );
+      };
     let x = name(scope, t, st);
     let def =
       if (!scope.options.module_types || percent(40, st)) {
