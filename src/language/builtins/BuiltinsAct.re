@@ -336,17 +336,18 @@ let parts = (d: DHExp.t): list(DHExp.t) =>
 let unit = (): DHExp.t => Fresh.Exp.tuple([]);
 /* (Matthew and Cyrus, 12-24) A JS(T) runs only in a livelit's mutation context, its init and update: the livelit
    runner (UserLivelitEval.walk) runs it by this builtin, which no program can name (`%` is not lexable), so a JS value
-   anywhere else is just a value. run_in's scoped ST runs are pure and run through it too. */
+   anywhere else is just a value. run_in uses the private store in scoped_step below. */
 let run_js_name = "%run_js";
 let run = (d: DHExp.t): DHExp.t =>
   Fresh.Exp.ap(Forward, Fresh.Exp.builtin_fun(run_js_name), d);
 let ap = (f: DHExp.t, x: DHExp.t): DHExp.t => Fresh.Exp.ap(Forward, f, x);
 
-let read = (c: DHExp.t): option(DHExp.t) =>
+let read = (~resolve, c: DHExp.t): option(DHExp.t) =>
   switch (sum_of(c)) {
   | Some(("%Cell", t)) =>
     switch (parts(t)) {
     | [a, i] =>
+      let a = resolve(false, a);
       switch (at(a, i)) {
       | Some((k, xs, i)) => Some(elem(k, xs[i]))
       | None =>
@@ -355,16 +356,17 @@ let read = (c: DHExp.t): option(DHExp.t) =>
         | Some((fs, j)) => Some(snd(fs[j]))
         | None => None
         }
-      }
+      };
     | _ => None
     }
   | _ => None
   };
-let write = (c: DHExp.t, v: DHExp.t): bool =>
+let write = (~resolve, c: DHExp.t, v: DHExp.t): bool =>
   switch (sum_of(c)) {
   | Some(("%Cell", t)) =>
     switch (parts(t)) {
     | [a, i] =>
+      let a = resolve(true, a);
       switch (at(a, i)) {
       | Some((k, xs, i)) =>
         switch (num(k, v)) {
@@ -383,7 +385,7 @@ let write = (c: DHExp.t, v: DHExp.t): bool =>
           true;
         | None => false
         }
-      }
+      };
     | _ => false
     }
   | _ => false
@@ -410,15 +412,16 @@ let each_turn = (i: int, j: DHExp.t, f: DHExp.t): DHExp.t =>
     ]),
   );
 
-/* %run_js(m): m done, a step at a time: the next term is the answer, or %run_js of what is left */
-let rec run_step = (m: DHExp.t): option(DHExp.t) =>
+/* Each step returns the answer or calls run with the remaining action.
+   Both runners keep their own store policy through nested binds. */
+let rec run_step = (~run, ~resolve, m: DHExp.t): option(DHExp.t) =>
   switch (sum_of(m)) {
   | Some(("%Pure", v)) => Some(v)
-  | Some(("%Get", c)) => read(c)
+  | Some(("%Get", c)) => read(~resolve, c)
   /* an object's fields, read; an array made in a run with a scope */
   | Some(("%Fields", o)) =>
     incr(touches);
-    switch (obj_handle_of(o)) {
+    switch (obj_handle_of(resolve(false, o))) {
     | Some(h) =>
       Option.map(Stdlib.Hashtbl.find_opt(objects, h), ~f=record_of)
     | None => None
@@ -426,7 +429,7 @@ let rec run_step = (m: DHExp.t): option(DHExp.t) =>
   | Some(("%New", n)) => new_of(F32, n)
   | Some(("%Set", t)) =>
     switch (parts(t)) {
-    | [c, v] => write(c, v) ? Some(unit()) : None
+    | [c, v] => write(~resolve, c, v) ? Some(unit()) : None
     | _ => None
     }
   | Some(("%Each", t)) =>
@@ -445,17 +448,17 @@ let rec run_step = (m: DHExp.t): option(DHExp.t) =>
       switch (sum_of(m1)) {
       | Some(("%Pure", v)) => Some(run(ap(k, v)))
       | Some(("%Get", c)) =>
-        switch (read(c)) {
+        switch (read(~resolve, c)) {
         | Some(v) => Some(run(ap(k, v)))
         | None => None
         }
       | Some(("%Set", _)) =>
-        switch (run_step(m1)) {
+        switch (run_step(~run, ~resolve, m1)) {
         | Some(_) => Some(run(ap(k, unit())))
         | None => None
         }
       | Some(("%Fields" | "%New", _)) =>
-        switch (run_step(m1)) {
+        switch (run_step(~run, ~resolve, m1)) {
         | Some(v) => Some(run(ap(k, v)))
         | None => None
         }
@@ -504,6 +507,58 @@ let rec run_step = (m: DHExp.t): option(DHExp.t) =>
       }
     | _ => None
     }
+  | _ => None
+  };
+
+/* A lifted action can refer to an array or object from outside run_in.
+   Give the run a private copy on its first write. Carry the original and
+   private handles in the next step, so aliases see the same writes, and
+   stopping or suspending the evaluator cannot expose a partial write. */
+let scoped_name = "%run_scoped";
+let scoped = (copies, m) =>
+  Fresh.Exp.ap(
+    Forward,
+    Fresh.Exp.builtin_fun(scoped_name),
+    Fresh.Exp.tuple([m, Fresh.Exp.tuple(copies)]),
+  );
+let scoped_step = d =>
+  switch (parts(d)) {
+  | [m, saved] =>
+    let copies = ref(parts(saved));
+    let resolve = (writing, a) => {
+      let found =
+        List.find_map(copies^, ~f=pair =>
+          switch (parts(pair)) {
+          | [original, private_handle] when Exp.fast_equal(original, a) =>
+            Some(private_handle)
+          | _ => None
+          }
+        );
+      switch (found) {
+      | Some(copy) => copy
+      | None when !writing => a
+      | None =>
+        let copy =
+          switch (handle_of(a), obj_handle_of(a)) {
+          | (Some(h), _) =>
+            Option.map(Stdlib.Hashtbl.find_opt(arrays, h), ~f=((kind, xs)) =>
+              snd(adopt(kind, Array.copy(xs)))
+            )
+          | (_, Some(h)) =>
+            Option.map(Stdlib.Hashtbl.find_opt(objects, h), ~f=fs =>
+              snd(adopt_obj(Array.to_list(fs)))
+            )
+          | _ => None
+          };
+        switch (copy) {
+        | None => a
+        | Some(handle) =>
+          copies := [Fresh.Exp.tuple([a, handle]), ...copies^];
+          handle;
+        };
+      };
+    };
+    run_step(~run=next => scoped(copies^, next), ~resolve, m);
   | _ => None
   };
 
@@ -606,13 +661,20 @@ let fns: list(fn) = [
     custom_statics: None,
   },
   {
+    name: scoped_name,
+    arg: Unknown(Internal),
+    ret: Unknown(Internal),
+    imp: scoped_step,
+    custom_statics: None,
+  },
+  {
     name: run_js_name,
     arg: Named("JS", [q()]),
     ret: Unknown(Internal),
     /* a run that cannot take its next step has stopped: the transaction it is in undoes its
        writes when it ends */
     imp: m =>
-      switch (run_step(m)) {
+      switch (run_step(~run, ~resolve=(_, a) => a, m)) {
       | None =>
         note_stop();
         None;
@@ -759,7 +821,7 @@ let fns: list(fn) = [
     arg: Poly(Fresh.TPat.var("s"), st_of(var("s"), var("a"))),
     ret: Var(TyVar.of_written("a")),
     /* the action for some scope (types are erased when run), run */
-    imp: m => Some(run(Fresh.Exp.typ_ap(m, q()))),
+    imp: m => Some(scoped([], Fresh.Exp.typ_ap(m, q()))),
     custom_statics: None,
   },
   {

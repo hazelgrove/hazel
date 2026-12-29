@@ -211,6 +211,21 @@ let objects = [
    types are erased when it runs */
 let scoped = [
   evaluates_to(
+    "fields sees the scoped object while the caller sees the original",
+    {|let o = obj((x = 1, y = 2)) in let r = run_in@<(x = Int, y = Int)>(typfun s -> bind_in@<s>@<()>@<(x = Int, y = Int)>(lift_in@<s>@<()>(set(field(o, "x"), 9)), fun _ -> lift_in@<s>@<(x = Int, y = Int)>(fields(o)))) in (r.x, run_act(get(field(o, "x"))))|},
+    "(9, 1)",
+  ),
+  evaluates_to(
+    "run_in leaves an outside array unchanged",
+    "let a = ints32(1) in let _ = run_in@<()>(typfun s -> lift_in@<s>@<()>(set(cell(a, 0), 7))) in peek(a, 0)",
+    "0",
+  ),
+  evaluates_to(
+    "a scoped write through an alias is private",
+    "let a = ints32(1) in let b = a in let x = run_in@<Int>(typfun s -> bind_in@<s>@<()>@<Int>(lift_in@<s>@<()>(set(cell(a, 0), 7)), fun _ -> lift_in@<s>@<Int>(get(cell(b, 0))))) in (x, peek(a, 0))",
+    "(7, 0)",
+  ),
+  evaluates_to(
     "a run with a scope: an array made, written and read in it",
     "run_in@<Float>(typfun s -> bind_in@<s>@<Floats32In(s)>@<Float>(floats32_in@<s>(2), fun a -> bind_in@<s>@<()>@<Float>(lift_in@<s>@<()>(set(cell(a, 1), 2.5)), fun _ -> lift_in@<s>@<Float>(get(cell(a, 1))))))",
     "2.5",
