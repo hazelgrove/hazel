@@ -37,6 +37,16 @@ let ids = PhysMemo.create();
 let ids_of = (el: Js.t(Dom_html.element)): ref(list(int)) =>
   PhysMemo.find_or_add(ids, el, ~compute=() => ref([]));
 
+/* Positioning a display, sizing its code box and measuring the drawer
+   can all need the same rectangle. Share it until the first write. */
+let rectangles = ref(None);
+let bounds = (el: Js.t(Dom_html.element)) =>
+  switch (rectangles^) {
+  | None => el##getBoundingClientRect
+  | Some(memo) =>
+    PhysMemo.find_or_add(memo, el, ~compute=() => el##getBoundingClientRect)
+  };
+
 let pass =
     (
       entries: Js.t(Js.js_array(Js.t(ResizeObserver.resizeObserverEntry))),
@@ -81,10 +91,16 @@ let pass =
           },
       List.init(Array.length(changed), ~f=Fun.id),
     );
-  let batch = reads => {
-    let writes = List.map(reads, ~f=f => guard("read", f, () => ()));
-    List.iter(writes, ~f=f => guard("write", f, ()));
-  };
+  let batch = reads =>
+    if (!List.is_empty(reads)) {
+      rectangles := Some(PhysMemo.create());
+      let writes =
+        Exn.protect(
+          ~f=() => List.map(reads, ~f=f => guard("read", f, () => ())),
+          ~finally=() => rectangles := None,
+        );
+      List.iter(writes, ~f=f => guard("write", f, ()));
+    };
   let (moves, corrections) =
     List.partition_map(
       watched @ placements,

@@ -60,6 +60,64 @@ let ordering = () => {
   check(list(string), "no deliveries left", [], events^);
 };
 
+/* Two clients see one box. Each later batch sees the position that
+   the previous batch left, through the scroll and into the next pass. */
+let fresh_bounds = () => {
+  let el =
+    Js.Unsafe.eval_string(
+      {|({x:1,reads:0,getBoundingClientRect(){
+        ++this.reads;return {left:this.x}
+      }})|},
+    );
+  let observed = ref([]);
+  let see = () => {
+    let r = AfterLayout.bounds(el);
+    observed := [Js.Unsafe.get(r, "left"), ...observed^];
+  };
+  let read = () => {
+    see();
+    () => ();
+  };
+  let move = x => Js.Unsafe.set(el, "x", x);
+  let phase = (kind, x) => {
+    AfterLayout.prepare(
+      kind,
+      () => {
+        see();
+        () => move(x);
+      },
+      (),
+    );
+    AfterLayout.prepare(kind, read, ());
+  };
+  phase(Place, 2);
+  phase(Compensate, 3);
+  AfterLayout.scroll(
+    () => {
+      see();
+      move(4);
+    },
+    (),
+  );
+  AfterLayout.schedule(read);
+  layout();
+  move(5);
+  AfterLayout.schedule(read);
+  layout();
+  check(
+    list(float(0.)),
+    "fresh after writes",
+    [5., 4., 3., 2., 2., 1., 1.],
+    observed^,
+  );
+  check(
+    int,
+    "once in each batch and once in the scroll",
+    5,
+    Js.Unsafe.get(el, "reads"),
+  );
+};
+
 /* Constant-size elements report once per observation, independently of the root. */
 let initial_reports = () => {
   let el = Js.Unsafe.eval_string("({constantSize:true})");
@@ -155,10 +213,12 @@ let make_box: Js.Unsafe.any =
   Js.Unsafe.eval_string(
     {|((right, bottom) => {
       const box = {present:true, log:'', props:{}};
-      const element = rect => ({getBoundingClientRect() {box.log+='R'; return rect}});
-      const editor=element({left:20,top:10,right:500});
-      const offside=element({right,bottom});
-      const stripe=element({left:30,right:500,bottom:80});
+      const element = (name,rect) => ({getBoundingClientRect() {
+        box.log += name; return rect
+      }});
+      const editor=element("E",{left:20,top:10,right:500});
+      const offside=element('O',{right,bottom});
+      const stripe=element('S',{left:30,right:500,bottom:80});
       box.style={
         getPropertyValue: k => box.props[k] || '',
         setProperty(k,v) {box.log+='W'; box.props[k]=v}
@@ -235,12 +295,31 @@ let box_size = () => {
         "470.00px",
         prop(b, "stripe-width"),
       );
-      check(
-        bool,
-        "no stripe read after a write",
-        false,
-        String.is_substring(trace(a), ~substring="WR"),
-      );
+      /* E is the editor, O the display, S its stripe. The same three
+         bounds serve sizing the editor and sizing the stripe. */
+      let once = box => {
+        let reads =
+          List.take_while(String.to_list(trace(box)), ~f=c =>
+            !Char.equal(c, 'W')
+          );
+        check(
+          string,
+          "one read per element before writing",
+          "EOS",
+          String.of_char_list(List.sort(reads, ~compare=Char.compare)),
+        );
+        check(
+          bool,
+          "all reads precede writes",
+          true,
+          List.for_all(
+            List.drop(String.to_list(trace(box)), List.length(reads)),
+            ~f=Char.equal('W'),
+          ),
+        );
+      };
+      once(a);
+      once(b);
       Js.Unsafe.set(a, "present", Js._false);
       Js.Unsafe.set(b, "log", Js.string(""));
       Web.ScrollWidth.fit_code_boxes();
@@ -477,7 +556,8 @@ let sample_step = () => {
         box.getElementsByClassName=c.getElementsByClassName;
         c.ends="13,120";
         delete data.flip;
-        display.getBoundingClientRect=sample.getBoundingClientRect=()=>{
+        display.getBoundingClientRect=sample.getBoundingClientRect=function(){
+          if(this===display) this.reads++;
           const left=x()-box.scrollLeft;
           return {left,right:left+40,top:top(),bottom:top()+display.height,
                   width:40,height:display.height}
@@ -525,6 +605,7 @@ let sample_step = () => {
     );
     let reads: int = Js.Unsafe.get(prop("code"), "reads");
     let bar_reads: int = Js.Unsafe.get(prop("bar"), "reads");
+    let display_reads: int = Js.Unsafe.get(display, "reads");
     let left: float = Js.Unsafe.get(prop("box"), "scrollLeft");
     Js.Unsafe.set(display, "height", height);
     Js.Unsafe.set(prop("code"), "shift", shift);
@@ -550,6 +631,12 @@ let sample_step = () => {
       Js.Unsafe.get(prop("box"), "scrollLeft"),
     );
     layout(~resized=[display, prop("bar")], ());
+    check(
+      int,
+      "placement and scroll width share the display bounds",
+      display_reads + 1,
+      Js.Unsafe.get(display, "reads"),
+    );
     check(
       int,
       "bar measured once",
@@ -828,5 +915,6 @@ let tests = (
       probes,
     ),
   ]
-  @ display_law,
+  @ display_law
+  @ [test_case("bounds shared until the next write", `Quick, fresh_bounds)],
 );
