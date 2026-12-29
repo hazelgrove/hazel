@@ -223,14 +223,12 @@ ordinary monomorphic function whose type is computed by applying `IdA` to
 kind error, and applying a `poly` type to arguments (`IdP(Int)`) is an
 error: only type functions take type arguments.
 
-Constructors of parameterized types bridge the two levels: `Some` has the
-schema `poly a -> a -> Option(a)`. Hazel instantiates it from the expected
-type (`let x : Option(Int) = Some(3)`), or at `?` when the expected type
-says nothing, and it can also be instantiated explicitly: `Some@<Int>(3)`.
-An unknown type says nothing, so `Some` is instantiated at `?` there and
-takes no type argument afterwards: `let f : ? = Some in f@<Int>(3)` has no
-error but gets stuck, while it runs with `f : poly a -> a -> Option(a)`, so a
-less precise annotation can stop a working program.
+The constructor `Some` has the schema `poly a -> a -> Option(a)`.
+You can supply the argument in `Some@<Int>(3)` or leave it out in
+`Some(3)`. The [inference rules](type-inference.md) also use an
+expected type or the other elements of a list. As the whole of a
+definition, `Some` keeps its schema even where a `?` is expected.
+For example, `let f : ? = Some in f@<Int>(3)` returns `Some(3)`.
 
 ### Implicit quantification
 

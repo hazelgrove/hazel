@@ -1,82 +1,62 @@
 # Type arguments of constructors
 
-The type and value are for both spellings unless a difference is given below.
-A local type is shown by its name while it is in scope. The last column
-shows what the evaluator returned, even when statics marked the program.
-A stuck expression is shown at the point evaluation stopped.
+The solver treats a constructor use like a function use. The expected
+sum can also say which declaration owns the constructor. See
+[how the arguments are found](type-inference.md) and the executable
+examples in [Test_Inference.re](../test/Test_Inference.re). The tests
+start with the written program, remove its type applications and compare
+the types, marks, elaboration and result.
 
-Prefix each pair with the declaration in its second column. A dash means
-no declaration.
+## Supplying the arguments
 
-| Key | Declaration |
-| --- | --- |
-| R | `type Result(e,a) = + Error(e) + Ok(a) in` |
-| E | `type Choice(a,b) = + Left(a) + Right(b) in` |
-| G | `type Ghost(a) = + Tag(Int) in` |
-| L | `type Chain(a) = + Nil + Cons(a, Chain(a)) in` |
-| T | `type Tree(a) = + Leaf + Node(Tree(a),a,Tree(a)) in` |
-| P | `let p : Option((a=Int,b=Int)) = Some@<(a=Int,b=Int)>(a=1,b=2) in` |
-| B | `type Pair(a) = + Box(x=a,y=a) in` |
-| M | `module M = { type T(a) = + Pack(a) } in type Box = M.T in` |
-| F | `let map : ([a],a -> b) -> [b] = fun (xs,f) -> case xs \| [] => [] \| x :: ys => f(x) :: map@<a,b>(ys,f) end in` |
-| D | `type First(a) = + Shared(a) + One in type Second(a) = + Shared(a) + Two in` |
+| Use | Written | Result type |
+| --- | --- | --- |
+| `Some(3)` | `Some@<Int>(3)` | `Option(Int)` |
+| `[None,Some(3)]` | `[None@<Int>,Some@<Int>(3)]` | `[Option(Int)]` |
+| `Some(?)` | `Some@<?>(?)` | `Option(?)` |
+| `[None,?,Some(3)]` | `[None@<Int>,?,Some@<Int>(3)]` | `[Option(Int)]` |
 
-| # | Key | Left out | Written | Type | Error | Value |
-|---|---|---|---|---|---|---|
-| 1 | - | `Some(3)` | `Some@<Int>(3)` | `Option(Int)` | — | `Some(3)` |
-| 2 | - | `Some(3) + 1` | `Some@<Int>(3) + 1` | `Int` | expected Int, got Option(Int) | `stuck at Some(3):Int + 1` |
-| 3 | - | `None` | `None@<Int>` | `poly a -> Option(a)` | — | `None` |
-| 4 | - | `[None, Some(3)]` | `[None@<Int>, Some@<Int>(3)]` | `[Option(Int)]` | — | `[None,Some(3)]` |
-| 5 | - | `[Some(3), None]` | `[Some@<Int>(3), None@<Int>]` | `[Option(Int)]` | — | `[Some(3),None]` |
-| 6 | - | `if true then None else Some(3)` | `if true then None@<Int> else Some@<Int>(3)` | `Option(Int)` | — | `None` |
-| 7 | - | `let f : Option(Int) -> Int = fun _ -> 1 in f(None)` | `let f : Option(Int) -> Int = fun _ -> 1 in f(None@<Int>)` | `Int` | — | `1` |
-| 8 | - | `let x : Option(Int) = None in x` | `let x : Option(Int) = None@<Int> in x` | `Option(Int)` | — | `None` |
-| 9 | - | `case None \| None => 0 \| Some(x) => x end` | `case None@<Int> \| None => 0 \| Some(x) => x end` | `Int` | — | `0` |
-| 10 | - | `case Some(3) \| None => 0 \| Some(x) => x end` | `case Some@<Int>(3) \| None => 0 \| Some(x) => x end` | `Int` | — | `3` |
-| 11 | R | `Error(true)` | `Error@<Bool,?>(true)` | `Result(Bool,?)` | — | `Error(true)` |
-| 12 | R | `[Error(true), Ok(1)]` | `[Error@<Bool,Int>(true), Ok@<Bool,Int>(1)]` | `[Result(Bool,Int)]` | — | `[Error(true),Ok(1)]` |
-| 13 | R | `if false then Error(true) else Ok(1)` | `if false then Error@<Bool,Int>(true) else Ok@<Bool,Int>(1)` | `Result(Bool,Int)` | — | `Ok(1)` |
-| 14 | R | `let f : Result(Bool,Int) -> Int = fun _ -> 1 in f(Error(true))` | `let f : Result(Bool,Int) -> Int = fun _ -> 1 in f(Error@<Bool,Int>(true))` | `Int` | — | `1` |
-| 15 | R | `let x : Result(Bool,Int) = Error(true) in x` | `let x : Result(Bool,Int) = Error@<Bool,Int>(true) in x` | `Result(Bool,Int)` | — | `Error(true)` |
-| 16 | R | `case Error(true) \| Error(b) => b \| Ok(_) => false end` | `case Error@<Bool,?>(true) \| Error(b) => b \| Ok(_) => false end` | `Bool` | — | `true` |
-| 17 | E | `Left(1)` | `Left@<Int,?>(1)` | `Choice(Int,?)` | — | `Left(1)` |
-| 18 | E | `[Right(true),Left(1)]` | `[Right@<Int,Bool>(true),Left@<Int,Bool>(1)]` | `[Choice(Int,Bool)]` | — | `[Right(true),Left(1)]` |
-| 19 | E | `let x : Choice(Int,?) = Left(1) in x` | `let x : Choice(Int,?) = Left@<Int,?>(1) in x` | `Choice(Int,?)` | — | `Left(1)` |
-| 20 | G | `Tag(1)` | `Tag@<?>(1)` | `Ghost(?)` | — | `Tag(1)` |
-| 21 | G | `let x : Ghost(Bool) = Tag(1) in x` | `let x : Ghost(Bool) = Tag@<Bool>(1) in x` | `Ghost(Bool)` | — | `Tag(1)` |
-| 22 | L | `Cons(1,Nil)` | `Cons@<Int>(1,Nil@<Int>)` | `Chain(Int)` | — | `Cons(1,Nil)` |
-| 23 | L | `Cons(1,Cons(2,Nil))` | `Cons@<Int>(1,Cons@<Int>(2,Nil@<Int>))` | `Chain(Int)` | — | `Cons(1,Cons(2,Nil))` |
-| 24 | L | `[Nil,Cons(1,Nil)]` | `[Nil@<Int>,Cons@<Int>(1,Nil@<Int>)]` | `[Chain(Int)]` | — | `[Nil,Cons(1,Nil)]` |
-| 25 | T | `Node(Leaf,1,Leaf)` | `Node@<Int>(Leaf@<Int>,1,Leaf@<Int>)` | `Tree(Int)` | — | `Node(Leaf,1,Leaf)` |
-| 26 | T | `Node(Node(Leaf,2,Leaf),1,Leaf)` | `Node@<Int>(Node@<Int>(Leaf@<Int>,2,Leaf@<Int>),1,Leaf@<Int>)` | `Tree(Int)` | — | `Node(Node(Leaf,2,Leaf),1,Leaf)` |
-| 27 | P | `p == Some((1,2))` | `p == Some@<(a=Int,b=Int)>((1,2))` | `Bool` | — | `true` |
-| 28 | P | `Some((1,2)) == p` | `Some@<(a=Int,b=Int)>((1,2)) == p` | `Bool` | — | `true` |
-| 29 | P | `[p,Some((1,2))]` | `[p,Some@<(a=Int,b=Int)>((1,2))]` | `[Option((a=Int,b=Int))]` | — | `[Some(a=1,b=2),Some(a=1,b=2)]` |
-| 30 | B | `Box(1,2)` | `Box@<Int>(1,2)` | `Pair(Int)` | — | `Box(x=1,y=2)` |
-| 31 | B | `Box(y=2,x=1)` | `Box@<Int>(y=2,x=1)` | `Pair(Int)` | — | `Box(x=1,y=2)` |
-| 32 | M | `Pack(3)` | `Pack@<Int>(3)` | `Box(Int)` | — | `Pack(3)` |
-| 33 | M | `let x : M.T(Int) = Pack(3) in x` | `let x : M.T(Int) = Pack@<Int>(3) in x` | `M.T(Int)` | — | `Pack(3)` |
-| 34 | - | `map([1,2],Some)` | `map([1,2],Some@<?>)` | `[?]` | — | `[Some(1),Some(2)]` |
-| 35 | F | `map@<Int,Option(Int)>([1,2],Some)` | `map@<Int,Option(Int)>([1,2],Some@<Int>)` | `[Option(Int)]` | — | `[Some(1),Some(2)]` |
-| 36 | D | `Shared(1)` | `Shared@<Int>(1)` | `Second(Int)` | — | `Shared(1)` |
-| 37 | D | `let x : First(Int) = Shared(1) in x` | `let x : First(Int) = Shared@<Int>(1) in x` | `First(Int)` | — | `Shared(1)` |
-| 38 | - | `Some(?)` | `Some@<?>(?)` | `Option(?)` | — | `Some(?)` |
-| 39 | - | `[None,?,Some(3)]` | `[None@<Int>,?,Some@<Int>(3)]` | `[Option(Int)]` | — | `[None,?:Option(Int),Some(3)]` |
-| 40 | - | `let f : ? = Some in f@<Int>(3)` | `let f : ? = typfun a -> Some@<a> in f@<Int>(3)` | `?` | — | `Some(3)` |
+For `type Choice(a,b) = + Left(a) + Right(b)`, `Left(1)` supplies
+only the first argument. It runs as `Left@<Int,?>(1)`. In
+`[Left(1),Right(true)]` each constructor supplies the other's missing
+argument. Reversing the elements keeps both at `Choice(Int,Bool)`.
 
-* 3 and 9. A bare definition of `None` keeps its schema. The written
-  instance in 3 has type `Option(Int)`. A scrutinee is a use. In 9
-  the two branch results tell us that `x` is an `Int`.
-* 11, 16, 17 and 20. As with `let mk : a -> [b] = fun _ -> [] in mk(1)`,
-  an argument with no evidence runs at `?`. The other argument keeps
-  the type given by the payload. In 19 a written `?` supplies evidence.
-* 29. Both lists print as `[Option((a=Int,b=Int))]`. The element
-  `p` supplies the name and the tuple labels in either order.
-* 34. Builtin `map` leaves its input type unknown here (try `map([1],id)`).
-  Both versions use `Some@<?>`. Row 35 gives the callback
-  a concrete type.
-* 37. The expected type selects the first declaration in both spellings.
-  The same rule applies to a constructor reached through a module.
-* 40. The written version abstracts over the parameter before passing the
-  constructor through `?`. The base leaves the left version stuck at the
-  type application. Both now return `Some(3)`.
+A constructor may have the same payload at every type argument.
+
+```hazel
+type Ghost(a) = + Tag(Int) in
+let x : Ghost(Bool) = Tag(1) in [Tag(2),x]
+```
+
+The annotation supplies `Bool` to the first `Tag`. The name in the type
+of `x` supplies it to the second. Both constructors are `Tag@<Bool>`.
+
+## Choosing a declaration
+
+```hazel
+type First(a) = + Shared(a) + One in
+type Second(a) = + Shared(a) + Two in
+let x : First(Int) = Shared(1) in x
+```
+
+With no expected sum, `Shared(1)` would use the second declaration.
+The annotation picks the first in both `Shared(1)` and
+`Shared@<Int>(1)`. A checked path works too.
+
+```hazel
+module M = { type T(a) = + Pack(a) } in
+let x : M.T(Int) = Pack(3) in x
+```
+
+Here `M.T(Int)` identifies the family that provides `Pack@<Int>`.
+
+## Keeping a polymorphic constructor
+
+A bare definition of `None` keeps `poly a -> Option(a)`. When matched,
+it is used at an instance. In
+`let n = None in case n | None => 0 | Some(x) => x end`, the other
+branch gives `Int` for the payload. The result is `0`.
+
+An annotation of `?` can carry a polymorphic value. In
+`let f : ? = Some in f@<Int>(3)`, the type application runs and the
+result is `Some(3)`.
