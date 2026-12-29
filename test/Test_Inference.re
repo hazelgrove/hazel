@@ -994,6 +994,8 @@ let tuple_examples = {
 };
 /* The written programs serve as the reference for the omitted calls. */
 let local_aliases = [
+  "let f : (a -> Int) -> Int = fun _ -> 1 in f@<Int>(fun x -> type T = Int in (x : T))",
+  "let f : (a -> Int) -> Int = fun _ -> 1 in f@<Int>(fun x -> module M = { type T = Int } in type U = M.T in (x : U))",
   id ++ "id@<Int>((type T = Int in (1 : T)))",
   map_def ++ "map@<Int,Int>([1], (type T = Int in fun (x : T) -> x))",
   id ++ "id@<(+ A(Int))>((type T = + A(Int) in (A(1) : T)))",
@@ -1831,6 +1833,23 @@ let named_arguments = rs => {
     oneof_list(
       [
         prefix ++ binding ++ "add@<" ++ ty ++ ">(" ++ arg ++ ")",
+        "module M = { type Q(u) = Int } in let f : M.Q(a) -> [a] = fun _ -> [] in f@<"
+        ++ ty ++ ">(1:M.Q(" ++ ty ++ "))",
+        "module M = { type Q(u) = Int } in module N = M in let f : M.Q(a) -> [a] = fun _ -> [] in f@<"
+        ++ ty ++ ">(1:N.Q(" ++ ty ++ "))",
+        "type S = { type Q(u) = Int } in let f : S..Q(a) -> [a] = fun _ -> [] in f@<"
+        ++ ty ++ ">(1:S..Q(" ++ ty ++ "))",
+        "module M = { type Q(u) = Int } in type P(u) = M.Q("
+        ++ formal ++ ") in let f : P(u) -> [u] = fun _ -> [] in f@<"
+        ++ ty ++ ">(1:M.Q(" ++ actual ++ "))",
+        "module M = { type Q(u) = + Q(Int); let x:Q(" ++ ty
+        ++ ") = Q(1) } in let f : M.Q(a) -> [a] = fun _ -> [] in f@<"
+        ++ ty ++ ">(M.x)",
+        /* Equal bodies do not give one declaration the other's arguments. */
+        "module M = { type Q(u) = Int } in module N = { type Q(u) = Int } in let f : M.Q(a) -> [a] = fun _ -> [] in f@<?>(1:N.Q("
+        ++ ty ++ "))",
+        "module M = { type Q(u) = Int } in let f : M.Q(a) -> [a] = fun _ -> [] in module M = { type Q(u) = Int } in f@<?>(1:M.Q("
+        ++ ty ++ "))",
         "type Q(u) = + Q(Int) in let useq : [Q("
         ++ formal
         ++ ")] -> Int = fun _ -> 1 in let a : Q("

@@ -124,28 +124,30 @@ let args_of_owner =
   );
 };
 
-/* A name can still say what its arguments were when its definition
-   discards them, as in type Q(u) = + Q(Int). Either type can be the one
-   written by an alias of the other's name, as in type P(u) = Q(u). */
-let shared_arguments = (ctx, ty, other) =>
-  applications(ty)
-  @ applications(other)
-  |> List.filter_map(~f=({ IdTagged.IdTag.name, _ }) => Typ.var_of(name))
-  |> List.stable_dedup(~compare=TyVar.compare)
-  |> List.concat_map(~f=owner =>
-       switch (args_of_owner(ctx, ~owner, ty)) {
-       | Some(args) when List.exists(args, ~f=Typ.is_open) =>
-         switch (
-           Option.map(args_of_owner(ctx, ~owner, other), ~f=List.zip(args))
-         ) {
-         | Some(Ok(pairs)) => pairs
-         | Some(Unequal_lengths)
-         | None => []
-         }
-       | Some(_)
-       | None => []
-       }
-     );
+/* Normalization records each name with the arguments at that point
+   in the expansion. For P(u) = Q([u]), P(Int) is called Q([Int]),
+   even when Q ignores its argument. Compare the checked paths, not
+   the bodies of the two type functions, which can be identical. */
+let shared_arguments = (ctx, ty, other) => {
+  let names = ty => Typ.names_of(Typ.normalize(ctx, ty));
+  let given = names(other);
+  List.concat_map(names(ty), ~f=({IdTagged.IdTag.name, args}) =>
+    if (!List.exists(args, ~f=Typ.is_open)) {
+      [];
+    } else {
+      List.find_map(given, ~f=({IdTagged.IdTag.name: other, args: actual}) =>
+        if (Typ.fast_equal(name, other)) {
+          switch (List.zip(slots(args), slots(actual))) {
+          | Ok(pairs) => Some(pairs)
+          | Unequal_lengths => None
+          };
+        } else {
+          None;
+        }
+      ) |> Option.value(~default=[])
+    }
+  );
+};
 
 /* A matching result can supply an instance. Otherwise an expression
    keeps the schema until its arguments are inferred. A pattern projects
