@@ -85,15 +85,10 @@ let follow_code = z => {
   comments^;
 };
 
-/* How much text stands before the caret. No program has an id's text. */
-let caret_place = {
-  let caret = Id.to_string(Id.mk());
-  z => {
-    let text = Printer.of_zipper(~caret, z);
-    String.prefix(text, String.substr_index_exn(text, ~pattern=caret))
-    |> String.count(~f=c => !Char.is_whitespace(c));
-  };
-};
+let caret_place = z =>
+  String.lsplit2_exn(Printer.of_zipper(~caret="\xc2\xa6", z), ~on='\194')
+  |> fst
+  |> String.count(~f=c => !Char.is_whitespace(c));
 
 /* === What formatting promises, of a program z and the formatted one === */
 
