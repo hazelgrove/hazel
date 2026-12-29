@@ -379,6 +379,28 @@ async function taller(page) {
     await page.locator("#main").evaluate((el, y) => { el.scrollTop = y; }, top);
     await settle(page);
   };
+  // A scroll in the resize handler needs the new height on the first paint.
+  await scroll(420);
+  const oldLast = await last();
+  await page.evaluate(() => {
+    const main = document.querySelector("#main");
+    layout.firstRows = new Promise(resolve => {
+      window.addEventListener("resize", () => {
+        main.scrollTop += 10;
+        requestAnimationFrame(() => resolve(Array.from(
+          document.querySelectorAll(".offside-wrapper"), n => Number(n.dataset.row))));
+      }, {once: true});
+    });
+  });
+  await page.setViewportSize({width: 820, height: 900});
+  const first = await page.evaluate(() => layout.firstRows);
+  await settle(page);
+  near(await page.locator("#main").evaluate(el => el.scrollTop), 430, "scroll while growing");
+  assert(first.at(-1) >= oldLast + 15, "new rows on the first paint");
+  assert.deepEqual(first, await page.locator(".offside-wrapper").evaluateAll(
+    nodes => nodes.map(n => Number(n.dataset.row))), "first larger frame has all the probes");
+
+  await page.setViewportSize({width: 820, height: 400});
   await scroll(0);
   const before = await last();
   await page.setViewportSize({width: 820, height: 900});

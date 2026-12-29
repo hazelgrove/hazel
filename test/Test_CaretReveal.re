@@ -351,6 +351,13 @@ let viewport = () =>
       Some((65., 300.)),
       scroll(),
     );
+    Js.Unsafe.set(main, "clientHeight", 800);
+    check(
+      option(pair(float(0.), float(0.))),
+      "scroll into a taller pane before the next layout pass",
+      Some((65., 800.)),
+      scroll(),
+    );
     check(int, "scroll reads no rectangle", 1, Js.Unsafe.get(main, "reads"));
     Js.Unsafe.set(main, "inset", 40.);
     Js.Unsafe.set(main, "clientHeight", 240);

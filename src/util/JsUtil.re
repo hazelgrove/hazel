@@ -401,15 +401,18 @@ let code_viewport_geometry =
   ) {
   | None => None
   | Some(code) =>
-    /* A scroll event precedes the render that needs its rows. Apply
-       scrollTop to the last measured origin of this code in this pane.
-       The layout pass measures the new origin and height unconditionally. */
+    /* A scroll can arrive in the resize frame. Only the origin is
+       reused until the layout pass. Read the scrolling pane's current
+       height along with its scroll position for the first paint. */
+    let viewport = (pane, top) => (
+      Float.max(0., top),
+      float_of_int(pane##.clientHeight),
+    );
     let last =
       PhysMemo.find_or_add(viewports, code, ~compute=() => ref(None));
     switch (scrolled, last^) {
-    | (Some(pane), Some((owner, origin, height)))
-        when phys_equal(pane, owner) =>
-      Some((Float.max(0., Js.to_float(pane##.scrollTop) -. origin), height))
+    | (Some(pane), Some((owner, origin))) when phys_equal(pane, owner) =>
+      Some(viewport(pane, Js.to_float(pane##.scrollTop) -. origin))
     | (Some(_), Some(_))
     | (Some(_), None)
     | (None, Some(_))
@@ -423,14 +426,9 @@ let code_viewport_geometry =
           let top =
             Js.to_float(pane##.top)
             -. Js.to_float(AfterLayout.bounds(code)##.top);
-          let height = Js.to_float(pane##.height);
           last :=
-            Some((
-              container,
-              Js.to_float(container##.scrollTop) -. top,
-              height,
-            ));
-          (Float.max(0., top), height);
+            Some((container, Js.to_float(container##.scrollTop) -. top));
+          viewport(container, top);
         },
       );
     };
