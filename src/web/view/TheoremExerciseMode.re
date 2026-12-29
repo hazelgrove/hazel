@@ -131,9 +131,190 @@ module Model = {
 };
 
 let stitch = (~prelude, ~lemmas, ~theorem) => {
+  open Language;
+  /* A type declaration binds its constructors too. Those of a type declared
+     as another one are not written there. */
+  let rec constructors = (ty: Typ.t) =>
+    switch (ty.term) {
+    | Sum(entries) =>
+      List.filter_map(
+        entries,
+        ~f=
+          fun
+          | ConstructorMap.Variant(c, _, _) => Some(`Constructor(c))
+          | BadEntry(_) => None,
+      )
+    | Parens(ty)
+    | Projector(_, ty)
+    | Rec(_, ty)
+    | TypAbs(_, ty) => constructors(ty)
+    | Var(_)
+    | TypParamAp(_)
+    | ProdProjection(_) => [`Some_constructors]
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | List(_)
+    | Arrow(_)
+    | Prod(_)
+    | ProdExtension(_)
+    | Label(_)
+    | TypTuple(_)
+    | Deferral
+    | Poly(_)
+    | Sig(_) => []
+    };
+  let names = (e: Exp.t) =>
+    switch (e.term) {
+    | Let(p, _, _) =>
+      List.map(Pat.bound_vars(SugaredLet.binder(p)), ~f=x => `Value(x))
+    | ModuleExp(mp, _, _) =>
+      switch (MPat.name(mp)) {
+      | None => []
+      | Some(x) => [`Value(x), `Type(x)]
+      }
+    | TyAlias(tp, def, _) =>
+      (
+        TPat.head_name_of(tp)
+        |> Option.to_list
+        |> List.map(~f=x => `Type(TyVar.written(x)))
+      )
+      @ constructors(def)
+    | Use(_) => [`Mode]
+    /* Facts have their own scope. A sequence or filter binds no name. */
+    | _ => []
+    };
+  let bound =
+    EditorUtil.fold_cell(
+      ~modules=true,
+      ~last=_ => [],
+      ~f=(e, _, found) => names(e) @ found,
+    );
+  let same = (x, y) =>
+    switch (x, y) {
+    | (`Some_constructors, `Constructor(_) | `Some_constructors)
+    | (`Constructor(_), `Some_constructors) => true
+    /* A module and a constructor of one name hide each other. */
+    | (`Constructor(c), `Value(x))
+    | (`Value(x), `Constructor(c)) => String.equal(c, x)
+    | (`Some_constructors, `Value(x))
+    | (`Value(x), `Some_constructors) => Token.is_ctr(x)
+    /* Any other two are the same only if they are equal. */
+    | _ => Poly.equal(x, y)
+    };
+  let among = (names, x) => List.exists(names, ~f=same(x));
+  /* What a definition reads, or may read: a capital letter can be a
+     constructor's or a module's. */
+  let uses = (def: Exp.t) => {
+    let found =
+      ref([`Mode, ...List.map(Exp.free_vars(def), ~f=x => `Value(x))]);
+    let see = names => found := names @ found^;
+    let constructor = c => see([`Constructor(c), `Value(c), `Type(c)]);
+    let _: Exp.t =
+      Exp.map_term(
+        ~f_exp=
+          (continue, e) => {
+            switch (e.term) {
+            | Constructor(c, _) => constructor(c)
+            /* free_vars has the variables. */
+            | _ => ()
+            };
+            continue(e);
+          },
+        ~f_pat=
+          (continue, p) => {
+            switch (p.term) {
+            | Constructor(c, _) => constructor(c)
+            /* No other pattern reads a name. */
+            | _ => ()
+            };
+            continue(p);
+          },
+        ~f_typ=
+          (continue, t) => {
+            switch (t.term) {
+            | Var(x) => see([`Type(TyVar.written(x))])
+            /* No other type is a name. */
+            | _ => ()
+            };
+            continue(t);
+          },
+        def,
+      );
+    found^;
+  };
+  let shadowed = List.filter(bound(lemmas), ~f=among(bound(prelude)));
   let append = EditorUtil.append_exp(~modules=true);
   let scratch = append(prelude, lemmas);
-  (scratch, append(scratch, theorem));
+  let goal =
+    if (List.is_empty(shadowed)) {
+      theorem;
+    } else {
+      let prelude =
+        prelude |> ProofHacks.strip_theorems |> Exp.replace_all_ids;
+      let definitions =
+        EditorUtil.fold_cell(
+          ~modules=true,
+          ~last=_ => [],
+          ~f=
+            (e, put, later) =>
+              [(names(e), uses(put(Exp.fresh(EmptyHole)))), ...later],
+          prelude,
+        )
+        |> Array.of_list;
+      /* The definitions that `name` can mean after the first `count`. */
+      let rec meant = (count, name) =>
+        if (count == 0) {
+          [];
+        } else {
+          let i = count - 1;
+          let (names, _) = definitions[i];
+          if (!among(names, name)) {
+            meant(i, name);
+          } else if (Poly.equal(name, `Some_constructors)
+                     || !List.mem(names, name, ~equal=Poly.equal)) {
+            [i, ...meant(i, name)];
+          } else {
+            [i];
+          };
+        };
+      let at_the_end = meant(Array.length(definitions));
+      /* What is put back comes with the definitions that it was written under,
+         unless it sees them from there too. It hides the later ones of its
+         names, so they are put back after it. */
+      let rec restore = restored =>
+        fun
+        | [] => restored
+        | [i, ...todo] when List.mem(restored, i, ~equal=Int.equal) =>
+          restore(restored, todo)
+        | [i, ...todo] => {
+            let (names, uses) = definitions[i];
+            let written_under = name => {
+              let own = meant(i, name);
+              !among(shadowed, name)
+              && List.equal(Int.equal, own, at_the_end(name))
+                ? [] : own;
+            };
+            restore(
+              [i, ...restored],
+              List.concat_map(names, ~f=at_the_end)
+              @ List.concat_map(uses, ~f=written_under)
+              @ todo,
+            );
+          };
+      let restored = restore([], List.concat_map(shadowed, ~f=at_the_end));
+      EditorUtil.fold_cell(
+        ~modules=true,
+        ~last=(_, _) => theorem,
+        ~f=
+          (_, put, later, i) =>
+            List.mem(restored, i, ~equal=Int.equal)
+              ? put(later(i + 1)) : later(i + 1),
+        prelude,
+        0,
+      );
+    };
+  (scratch, append(scratch, goal));
 };
 
 module Update = {
