@@ -111,8 +111,7 @@ let finish:
     Segment.t
   ) =>
   Segment.t;
-let uniquify_repeated_pieces: Segment.t => Segment.t;
-/* As an editor needs it, with a hole for every missing operand */
+let uniquify_repeated_tiles: Segment.t => Segment.t;
 let with_operand_holes: Segment.t => Segment.t;
 let exp_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Exp.t) => Segment.t;

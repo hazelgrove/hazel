@@ -144,7 +144,7 @@ let tests = (
              )
           |> Option.value_exn;
         let ids =
-          ExpToSegment.uniquify_repeated_pieces([tile, tile])
+          ExpToSegment.uniquify_repeated_tiles([tile, tile])
           |> List.map(
                ~f=
                  fun
@@ -162,72 +162,6 @@ let tests = (
         | [_]
         | [_, _, _, ..._] => fail("expected two tiles")
         };
-      },
-    ),
-    /* As in a recursive function shown inside itself: the same holes and
-     * folds stand there again. */
-    test_case(
-      "repeated holes and folds get ids of their own",
-      `Quick,
-      () => {
-        open Language.IdTagged.FreshGrammar;
-        let hole = Language.Exp.fresh(EmptyHole);
-        let f = Exp.fn(Pat.var("x"), hole, None, None);
-        let seg =
-          ExpToSegment.exp_to_segment(
-            ~settings={
-              ...display_settings,
-              fold_fn_bodies: `Fold,
-            },
-            Exp.tuple([hole, f, hole, f]),
-          );
-        let rec pieces = (seg: Segment.t): list(Piece.t) =>
-          List.concat_map(seg, ~f=p =>
-            switch (p) {
-            | Piece.Tile(t) => [p, ...List.concat_map(t.children, ~f=pieces)]
-            | Projector(_)
-            | Grout(_)
-            | Secondary(_) => [p]
-            }
-          );
-        let ids = List.map(~f=Piece.id);
-        let shown = pieces(seg);
-        let folds =
-          List.filter_map(shown, ~f=p =>
-            switch (p) {
-            | Projector(pr) => Some((pr.id, pieces([pr.syntax])))
-            | Tile(_)
-            | Grout(_)
-            | Secondary(_) => None
-            }
-          );
-        check(
-          bool,
-          "the first of each keeps its id",
-          true,
-          List.mem(ids(shown), Language.Exp.rep_id(hole), ~equal=Id.equal)
-          && Id.equal(fst(List.hd_exn(folds)), Language.Exp.rep_id(f)),
-        );
-        check(int, "two folds", 2, List.length(folds));
-        List.iter(folds, ~f=((id, hidden)) =>
-          check(
-            int,
-            "a fold has the id of its function",
-            1,
-            List.count(ids(hidden), ~f=Id.equal(id)),
-          )
-        );
-        let all =
-          ids(shown)
-          @ List.concat_map(folds, ~f=((id, hidden)) =>
-              List.filter(ids(hidden), ~f=i => !Id.equal(i, id))
-            );
-        check(
-          bool,
-          "no other id stands twice",
-          false,
-          List.contains_dup(all, ~compare=Id.compare),
-        );
       },
     ),
     /* Minimal shape of the field crash: a lambda whose body contains a

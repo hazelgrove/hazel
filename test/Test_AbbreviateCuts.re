@@ -437,7 +437,7 @@ let no_shard_twice = (seg: Segment.t): bool =>
 
 /* Only a repeated piece gets a new id. */
 let repeats_no_shard = (seg: Segment.t): bool => {
-  let printed = ExpToSegment.uniquify_repeated_pieces(seg);
+  let printed = ExpToSegment.uniquify_repeated_tiles(seg);
   no_shard_twice(printed)
   && (!no_shard_twice(seg) || Poly.equal(printed, seg));
 };
