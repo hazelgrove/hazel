@@ -131,11 +131,11 @@ let args_of_owner =
 let shared_arguments = (ctx, ty, other) => {
   let names = ty => Typ.names_of(Typ.normalize(ctx, ty));
   let given = names(other);
-  List.concat_map(names(ty), ~f=({IdTagged.IdTag.name, args}) =>
+  List.concat_map(names(ty), ~f=({ IdTagged.IdTag.name, args }) =>
     if (!List.exists(args, ~f=Typ.is_open)) {
       [];
     } else {
-      List.find_map(given, ~f=({IdTagged.IdTag.name: other, args: actual}) =>
+      List.find_map(given, ~f=({ IdTagged.IdTag.name: other, args: actual }) =>
         if (Typ.fast_equal(name, other)) {
           switch (List.zip(slots(args), slots(actual))) {
           | Ok(pairs) => Some(pairs)
@@ -144,7 +144,8 @@ let shared_arguments = (ctx, ty, other) => {
         } else {
           None;
         }
-      ) |> Option.value(~default=[])
+      )
+      |> Option.value(~default=[]);
     }
   );
 };
@@ -156,18 +157,23 @@ let instantiation_args_for = (~allow_poly, ctx, typ, binder, ana) => {
   let binders = TPat.binders_of(binder);
   let owner = Ctx.result_head_name_of(typ);
   let arrows = schema_arrows(typ);
-  switch (Option.bind(owner, ~f=owner => args_of_owner(~arrows, ctx, ~owner, ana))) {
-  | Some(args) when List.length(args) == List.length(binders)
-                    && !(allow_poly && List.exists(args, ~f=Typ.is_open)) => args
+  switch (
+    Option.bind(owner, ~f=owner => args_of_owner(~arrows, ctx, ~owner, ana))
+  ) {
+  | Some(args)
+      when
+        List.length(args) == List.length(binders)
+        && !(allow_poly && List.exists(args, ~f=Typ.is_open)) => args
   | _ when allow_poly => []
   | _ =>
-    let result = arrows == 0 ? ana : snd(MatchedTyp.arrow_tolerant(ctx, ana));
+    let result =
+      arrows == 0 ? ana : snd(MatchedTyp.arrow_tolerant(ctx, ana));
     List.mapi(binders, ~f=(i, _) =>
       switch (owner) {
       | Some(owner) => Typ.part_of_unknown(Argument(owner, i), result)
       | None => Unknown(Internal) |> Typ.temp
       }
-    )
+    );
   };
 };
 
@@ -198,14 +204,15 @@ let constructors =
            let head = Option.value_map(own, ~default=typ, ~f=snd);
            let by_name =
              !List.is_empty(groups)
-             && Option.exists(own, ~f=((id, _)) => Id.equal(id, TPat.rep_id(binder)));
+             && Option.exists(own, ~f=((id, _)) =>
+                  Id.equal(id, TPat.rep_id(binder))
+                );
            /* In T = rec R -> abs a -> rec S -> ... , R stands for T
               and S for T(a). Keep the arguments even when they occur
               only in recursive calls. */
            let self =
              List.is_empty(groups)
-               ? ty
-               : Ctx.result_type_for_params(head, List.rev(above));
+               ? ty : Ctx.result_type_for_params(head, List.rev(above));
            (
              groups,
              by_name
@@ -272,7 +279,9 @@ let constructor_schema = (ctx, ~id, name, result) => {
   switch (List.find_map(applications(direct), ~f=from)) {
   | Some(_) as found => found
   | None =>
-    switch (List.find_map(Typ.names_of(Typ.normalize(ctx, result)), ~f=from)) {
+    switch (
+      List.find_map(Typ.names_of(Typ.normalize(ctx, result)), ~f=from)
+    ) {
     | Some(_) as found => found
     | None =>
       Typ.find_family(ctx, result, ~f=at)
@@ -338,7 +347,7 @@ let resolve =
           /* A nullary constructor already has the result type. */
           | _ => typ
           };
-        constructor_schema(ctx, ~id, name, result)
+        constructor_schema(ctx, ~id, name, result);
       | _ => None
       };
     switch (family, expected) {
@@ -404,7 +413,8 @@ let typ_if_unsaid = (info: Info.t) =>
     /* A bare constructor has its schema. For an instance the arguments
        can come from the payload as well as from the expected result. */
     is_poly(syn_ty)
-      ? Some(syn_ty) : declaration_if_unsaid(~allow_poly=true, ctx, name, syn_ty)
+      ? Some(syn_ty)
+      : declaration_if_unsaid(~allow_poly=true, ctx, name, syn_ty)
   | InfoPat({
       cls: Pat(Constructor),
       user_term: { term: Constructor(name, _), _ },

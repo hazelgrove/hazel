@@ -231,7 +231,7 @@ let mark_dynamic_errors = (term, info_map) => {
       /* Only the next pending definition is strict. */
       | None
       | Some(_) => m
-      }
+      };
     /* No match is attempted inside a function, suspended term, or leaf value. */
     | Invalid(_)
     | EmptyHole

@@ -604,7 +604,9 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
       same(")"),
     ]);
   };
-  switch (fuel <= 1 ? 9 : Gen.int_bound(is_closed && env.with_helpers ? 13 : 9, rs)) {
+  switch (
+    fuel <= 1 ? 9 : Gen.int_bound(is_closed && env.with_helpers ? 13 : 9, rs)
+  ) {
   | 0 => cat([same("("), gen(t, rs), same(")")])
   | 1 =>
     let e1 = gen(t, rs);
@@ -642,7 +644,8 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
 
 /* A definition, up to its `in`, a use of what it defines, and the type of
    the use, which is [want] if that can be. */
-and gen_definition = (~want=?, ~ill, counter, env, fuel, rs): (src, Gen.t((src,typ))) => {
+and gen_definition =
+    (~want=?, ~ill, counter, env, fuel, rs): (src, Gen.t((src, typ))) => {
   let form =
     Gen.oneof_list(
       [Annotated, PolyAnnotated, Half, Sugar, Literal, Aliased],
@@ -716,7 +719,7 @@ and gen_definition = (~want=?, ~ill, counter, env, fuel, rs): (src, Gen.t((src,t
       instantiate(args, result),
     );
   };
-  (cat([definition, copy]),gen_use);
+  (cat([definition, copy]), gen_use);
 }
 
 /* [use], maybe where the name of a variable that it instantiates means another
@@ -1661,7 +1664,11 @@ let gen_constructor_tuple = (~ill, rs) => {
     if (Gen.bool(rs)) {
       x ++ " == " ++ y;
     } else {
-      let zs = Gen.oneof_list([[], [some], ["None@<" ++ (ill ? "?" : typ) ++ ">"]], rs);
+      let zs =
+        Gen.oneof_list(
+          [[], [some], ["None@<" ++ (ill ? "?" : typ) ++ ">"]],
+          rs,
+        );
       "["
       ++ String.concat(~sep=",", Gen.shuffle_list([x, y, ...zs], rs))
       ++ "]";
@@ -1708,7 +1715,10 @@ let gen_unknown_constructor = rs => {
        [
          dynamic("Some@<?>(u)", value),
          "case Some@<[?]>(([] : [?])) | Some(xs) => "
-         ++ (Gen.bool(rs) ? "(" ++ n ++ "::xs,true::xs)" : "(true::xs," ++ n ++ "::xs)")
+         ++ (
+           Gen.bool(rs)
+             ? "(" ++ n ++ "::xs,true::xs)" : "(true::xs," ++ n ++ "::xs)"
+         )
          ++ " | _ => ([],[]) end",
          "let o : ? = Some@<?>((x="
          ++ n
@@ -1977,7 +1987,6 @@ let gen_program = (~ill, ~is_said): Gen.t(src) =>
         "(a -> b, a) -> b",
         "fun (f, x) -> f(x)",
       ),
-
       definition,
       same("("),
       sep_by(", ", List.map(uses, ~f=fst) @ [same("0")]),
@@ -2121,7 +2130,14 @@ let same_lines = (left_out: list(string), written: list(string)): bool =>
 
 /* [quick]: as many programs as take up to half a second. */
 let law = (~quick, ~aims=[], ~is_said=false, ~count=1000, name, ~ill, holds) =>
-  QuickAndSlow.law(~quick, ~count, ~aims, name, programs(~ill, ~is_said), holds);
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~aims,
+    name,
+    programs(~ill, ~is_said),
+    holds,
+  );
 
 /* Every `let` of [e]: its pattern and its definition. */
 let lets = (e: Exp.t): list((Pat.t, Exp.t)) => {

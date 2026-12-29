@@ -152,8 +152,11 @@ let may_reorder = (~open_slot, ps, es) => {
 let product = (~lifts, ts, fields, whole) => {
   let order =
     Option.value_map(fields, ~default=Different, ~f=type_order(ts));
-  let already_named = Option.exists(fields, ~f=List.exists(~f=e =>
-    Option.is_some(TupleEntry.known_label_name(e))));
+  let already_named =
+    Option.exists(
+      fields,
+      ~f=List.exists(~f=e => Option.is_some(TupleEntry.known_label_name(e))),
+    );
   switch (order, ts) {
   | (Different, [Labeled(_, { term: Label(name), _ }, inner)])
       when !already_named && lifts(inner) =>

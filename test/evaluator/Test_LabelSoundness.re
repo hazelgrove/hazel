@@ -2269,7 +2269,8 @@ let repeated_say_nothing = (marked: string): verdict => {
        same failed cast must protect the tuple with or without repeats. */
     | None when shows_why(v) =>
       let v' = evaluate(elab');
-      String.equal(show(v), show(v')) ? Holds : differ("Failed casts", show(v), show(v'))
+      String.equal(show(v), show(v'))
+        ? Holds : differ("Failed casts", show(v), show(v'));
     | None => SaysNothing
     | Some(_) =>
       switch (soundness(~stops=true, src')) {
@@ -3672,7 +3673,10 @@ let tests = (
     ),
     /* 2782/F96: a value with a label already has that field. */
     gives("1", "let v = (b=1) in let t : (b=Int) = v in t.b"),
-    gives("1", "let v = (b=1) in let t : ? = v in case t | (a=x) => 0 | (b=y) => y end"),
+    gives(
+      "1",
+      "let v = (b=1) in let t : ? = v in case t | (a=x) => 0 | (b=y) => y end",
+    ),
     waits(
       "A named tuple cannot supply another label through ?",
       "let v : ? = (b=1) in let t : (a=(b=Int)) = v in t.a.b",
@@ -4270,11 +4274,15 @@ let tests = (
       "a label filled in a fixpoint pattern can stop a cast",
       "let x : (b=?, ?) = fix (p0, ?=p1) -> ((b=true, true) : ?) in ((a=1) ... x).b",
     ),
-    holds("Filling a constructor's label keeps equality", () =>
+    holds("Filling a constructor's label keeps equality", ()
       /* Fill the same label on both sides. Different fillings
          deliberately fail the cast through ?, as tested below. */
-      filling(~one_hole=true, "type O(t) = + N + S(t) in let x : O((?=Int, ?, ?)) = S((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == S((1, 2, true)))")
-    ),
+      =>
+        filling(
+          ~one_hole=true,
+          "type O(t) = + N + S(t) in let x : O((?=Int, ?, ?)) = S((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == S((1, 2, true)))",
+        )
+      ),
     /* The exception to filling */
     gives(
       "N",

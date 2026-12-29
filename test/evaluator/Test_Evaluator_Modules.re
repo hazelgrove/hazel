@@ -2330,11 +2330,7 @@ let tests = (
         let name = Pat.fresh(Var("x"));
         List.iter(
           [
-            (
-              "a module's name",
-              true,
-              MPat.to_pat(MPat.temp(Var("x"))),
-            ),
+            ("a module's name", true, MPat.to_pat(MPat.temp(Var("x")))),
             ("any other name", false, name),
           ],
           ~f=((what, expected, p)) => {

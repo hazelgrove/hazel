@@ -1319,11 +1319,7 @@ let observations = () => {
   let fits = Exp.fresh(Let(lit, one, zero));
   let mark = (site, value) => {
     let (m, _) = StandaloneProgram.statics_and_elab(site);
-    Statics.set_marks_exp(
-      m,
-      site,
-      [InexhaustiveMatch([], Exp(value))],
-    );
+    Statics.set_marks_exp(m, site, [InexhaustiveMatch([], Exp(value))]);
   };
   let check = (msg, expected, shown, e) =>
     Alcotest.(check(bool))(

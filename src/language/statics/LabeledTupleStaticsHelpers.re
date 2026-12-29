@@ -272,7 +272,9 @@ let sole_labeled_field = {
 /* Naming a tuple does not turn its labels into an omitted outer one.
    Apply this to the surviving entries (after taking repeated labels). */
 let has_labels = entries =>
-  List.exists(entries, ~f=entry => Option.is_some(TupleEntry.known_label_name(entry)));
+  List.exists(entries, ~f=entry =>
+    Option.is_some(TupleEntry.known_label_name(entry))
+  );
 
 /* The parts of `e` that give its value, and so are expected to be of the type
    that `e` is: the branches of an if or a case, the end of a let. */
@@ -551,7 +553,8 @@ let rec labels_missing_around =
 let match_literal = (ctx, ana, entries) => {
   open Util.OptUtil.Syntax;
   let* (missing, ty) = labels_missing_around(ctx, ana, entries);
-  let* () = Option.some_if(List.is_empty(missing) || !has_labels(entries), ());
+  let* () =
+    Option.some_if(List.is_empty(missing) || !has_labels(entries), ());
   let (entries, fields) =
     MatchedTyp.prod_strict(ctx, entries, TupleEntry.term_claim, ty);
   let* fields = fields;
@@ -1003,13 +1006,17 @@ let match_entries =
      check 1 as if the user had written (a=1). */
   let wrong_outer_label =
     has_labels(entries)
-    && Option.exists(labels_missing_around(ctx, ana, entries), ~f=((missing, _)) =>
+    && Option.exists(
+         labels_missing_around(ctx, ana, entries), ~f=((missing, _)) =>
          !List.is_empty(missing)
        );
   let (matched, tys, fits_without_unexpected) =
     switch (sole_value_type, List.exists(entries, ~f=unexpected)) {
-    | (_, bad_label) when wrong_outer_label =>
-      (List.map(entries, ~f=entry => (None, entry)), None, bad_label)
+    | (_, bad_label) when wrong_outer_label => (
+        List.map(entries, ~f=entry => (None, entry)),
+        None,
+        bad_label,
+      )
 
     | (Some(ty), _) => (
         List.map(entries, ~f=entry => (None, entry)),

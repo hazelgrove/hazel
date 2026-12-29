@@ -55,17 +55,28 @@ let poly_pair_tolerant = (ctx, ty) =>
    its binders and the number of those before. Keep the rest when
    [stop] accepts the type at a group boundary. */
 let instantiate_polys =
-    (ctx: Ctx.t, ty: Typ.t, ~stop, ~args_of: (int, list(TPat.t)) => list(Typ.t))
+    (
+      ctx: Ctx.t,
+      ty: Typ.t,
+      ~stop,
+      ~args_of: (int, list(TPat.t)) => list(Typ.t),
+    )
     : (list(list(Typ.t)), Typ.t) => {
   /* As for an implicit typfun, unfold a recursive head only once
      along a chain of polys. Its arguments can grow on every turn. */
   let rec go = (i, groups, seen, ty) => {
-    let binder = Typ.recursive_binder(Typ.weak_head_normalize(ctx, ty))
-                 |> Option.map(~f=TPat.rep_id);
+    let binder =
+      Typ.recursive_binder(Typ.weak_head_normalize(ctx, ty))
+      |> Option.map(~f=TPat.rep_id);
     switch (head(ctx, ty).term) {
-    | Poly(tp, _) when stop(i, ty) || TPat.binds_any_number(tp)
-                       || Option.exists(binder, ~f=List.mem(seen, ~equal=Id.equal)) =>
-      (List.rev(groups), ty)
+    | Poly(tp, _)
+        when
+          stop(i, ty)
+          || TPat.binds_any_number(tp)
+          || Option.exists(binder, ~f=List.mem(seen, ~equal=Id.equal)) => (
+        List.rev(groups),
+        ty,
+      )
     | Poly(tp, body) =>
       let binders = TPat.binders_of(tp);
       let args = args_of(i, binders);

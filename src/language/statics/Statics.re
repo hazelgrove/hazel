@@ -315,11 +315,9 @@ type checked_items = {
   probe_targets: SubexpProbeTargets.t,
 };
 
-type application = Inference.application =
-  | Unapplied
-  | TypeArgument(Typ.t)
-  | Direct(Typ.t)
-  | Deferred(Typ.t);
+type application =
+  Inference.application =
+    | Unapplied | TypeArgument(Typ.t) | Direct(Typ.t) | Deferred(Typ.t);
 
 let directly_applied =
   fun
@@ -937,7 +935,8 @@ and uexp_to_info_map =
          entry's types, marks and inferred labels on the wrapper. */
       let (info, elab, m) = go(~ctx, ~ana, ~chain, wrapped, m);
       let entry =
-        Map.lookup_exp(Exp.rep_id(wrapped), m) |> Option.value(~default=info);
+        Map.lookup_exp(Exp.rep_id(wrapped), m)
+        |> Option.value(~default=info);
       let m = set_marks_exp(m, wrapped, []);
       switch (Map.lookup_exp(Exp.rep_id(uexp), m)) {
       | Some(inner) =>
@@ -1108,7 +1107,14 @@ and uexp_to_info_map_core =
        literal alone the power to choose the order of both. */
     switch (segment, user_term.term) {
     | (true, ListLit(_) | Cons(_) | ListConcat(_)) => ()
-    | _ => Inference.fits(definition, ctx, user_term, ~expected=ana, ~given=elab_syn_ty)
+    | _ =>
+      Inference.fits(
+        definition,
+        ctx,
+        user_term,
+        ~expected=ana,
+        ~given=elab_syn_ty,
+      )
     };
     let coerced =
       Option.is_none(met)
@@ -1296,9 +1302,9 @@ and uexp_to_info_map_core =
       if (!phys_equal(parent, uexp) && Typ.is_unknown(ana)) {
         Inference.requested(definition, uexp)
         |> Option.join
-        |> Option.value(~default=ana)
+        |> Option.value(~default=ana);
       } else {
-        ana
+        ana;
       };
     List.exists(ignored, ~f=phys_equal(uexp))
     && !Inference.is_needed(definition, ctx, ~ana, uexp)
@@ -1320,7 +1326,7 @@ and uexp_to_info_map_core =
           ~place,
           uexp,
           m,
-        )
+        );
   };
   /* The scope of a binding, whose type is that of the whole. */
   let in_scope = Inference.scope(definition, uexp);
@@ -1790,7 +1796,7 @@ and uexp_to_info_map_core =
           | Some(reused) => reused
           | None =>
             before_def();
-            go_def(~ctx, ~ana=def_ana, def, m)
+            go_def(~ctx, ~ana=def_ana, def, m);
           };
         (def, def_elab, def.elab_syn_ty, m);
       } else {
@@ -2066,11 +2072,19 @@ and uexp_to_info_map_core =
        label. Let the cast see the actual value before lifting. */
     let lifted: Exp.term =
       check_labels
-        ? Asc(entry_elab, embedded_typ(ctx, singleton_type(entry.elab_syn_ty)))
+        ? Asc(
+            entry_elab,
+            embedded_typ(ctx, singleton_type(entry.elab_syn_ty)),
+          )
         : Tuple([TupleEntry.labeled(l, entry_elab)]);
     let (info, elab, _) =
       add(
-        ~elab_term=IdTagged.derived(~salt="singleton-label", Exp.rep_id(entry_elab), lifted),
+        ~elab_term=
+          IdTagged.derived(
+            ~salt="singleton-label",
+            Exp.rep_id(entry_elab),
+            lifted,
+          ),
         ~elab_syn_ty=singleton_type(entry.elab_syn_ty),
         ~syn_ty=singleton_type(entry.syn_ty),
         ~disputed=
@@ -2080,9 +2094,7 @@ and uexp_to_info_map_core =
         ~probe_targets=entry.probe_targets,
         ~label_inference=
           Info.singleton_label_inferences(
-            [l],
-            ~within=entry.label_inference,
-            ~entry=label_inference =>
+            [l], ~within=entry.label_inference, ~entry=label_inference =>
             {
               ...entry,
               label_inference,
@@ -2354,7 +2366,15 @@ and uexp_to_info_map_core =
         switch (carried_elem_typ(ctx, elem_ty, syn_tys)) {
         | Some(_) as carried => carried
         | None =>
-          Inference.meet_all(~segment, definition, ctx, m, ~empty=Unknown(Internal) |> Typ.temp, es, syn_tys)
+          Inference.meet_all(
+            ~segment,
+            definition,
+            ctx,
+            m,
+            ~empty=Unknown(Internal) |> Typ.temp,
+            es,
+            syn_tys,
+          )
         };
       /* Checked against `[t]`, a literal is a list of `t` where it is
          written: its elements are cast to `t` and it carries `t`. Elements
@@ -2466,27 +2486,35 @@ and uexp_to_info_map_core =
       let expected = MatchedTyp.list_tolerant(ctx, ana);
       let list = elem => List(elem) |> Typ.temp;
       let first = ty => cons ? ty : MatchedTyp.list_tolerant(ctx, ty);
-      let (a, ad, m) = go(~segment=(!cons), ~ana=(cons ? expected : list(expected)), left, m);
+      let (a, ad, m) =
+        go(~segment=!cons, ~ana=cons ? expected : list(expected), left, m);
       let x = first(a.elab_syn_ty);
       /* Where a pattern has left entries to be filled in, the head
          still gives their types. A value with a settled tuple type
          can likewise label the elements of the tail. */
-      let partial = !Typ.is_syn_switch(expected) && Typ.has_synswitch(expected);
+      let partial =
+        !Typ.is_syn_switch(expected) && Typ.has_synswitch(expected);
       let tail =
-        if (cons && !Typ.is_open(x)
-            && !ConstructorStaticsHelpers.is_poly(MatchedTyp.head(ctx,x))
-            && (partial
-                || (switch (Exp.strip_wrappers(left).term) {
-                   | Tuple(_) => false
-                   /* Only the tuple itself gives its field order. In
-                      particular Some(a=1,2) does not determine the
-                      argument of Some(3,4) beside it. */
-                   | _ => switch (Typ.tuple_type(MatchedTyp.head(ctx, x))) {
-                     | Entries(es) => LabeledTupleStaticsHelpers.has_labels(es)
-                     | MayBeTuple
-                     | NoTuple => false
-                     }
-                   }))) {
+        if (cons
+            && !Typ.is_open(x)
+            && !ConstructorStaticsHelpers.is_poly(MatchedTyp.head(ctx, x))
+            && (
+              partial
+              || (
+                switch (Exp.strip_wrappers(left).term) {
+                | Tuple(_) => false
+                /* Only the tuple itself gives its field order. In
+                   particular Some(a=1,2) does not determine the
+                   argument of Some(3,4) beside it. */
+                | _ =>
+                  switch (Typ.tuple_type(MatchedTyp.head(ctx, x))) {
+                  | Entries(es) => LabeledTupleStaticsHelpers.has_labels(es)
+                  | MayBeTuple
+                  | NoTuple => false
+                  }
+                }
+              )
+            )) {
           Typ.match_synswitch(ana, list(x));
         } else {
           list(expected);
@@ -2494,21 +2522,39 @@ and uexp_to_info_map_core =
       let (b, bd, m) = go(~segment=true, ~ana=tail, right, m);
       let y = MatchedTyp.list_tolerant(ctx, b.elab_syn_ty);
       let failed =
-        Option.first_some(cons ? None : Inference.list_conflict(definition, left),
-                          Inference.list_conflict(definition, right));
-      let met = Inference.meet_elements(~segment, ~cons, ~failed=Option.is_some(failed), definition, ctx, m, (a, x), (b, y));
-      let met = Option.first_some(carried_elem_typ(ctx, elem_ty, [x, y]), met);
-      let conflict = lazy(Option.value_or_thunk(failed, ~default=() =>
-        Typ.add_source([Exp.rep_id(left), Exp.rep_id(right)],
-           cons ? [x,y] : [a.elab_syn_ty,b.elab_syn_ty])
-      ));
+        Option.first_some(
+          cons ? None : Inference.list_conflict(definition, left),
+          Inference.list_conflict(definition, right),
+        );
+      let met =
+        Inference.meet_elements(
+          ~segment,
+          ~cons,
+          ~failed=Option.is_some(failed),
+          definition,
+          ctx,
+          m,
+          (a, x),
+          (b, y),
+        );
+      let met =
+        Option.first_some(carried_elem_typ(ctx, elem_ty, [x, y]), met);
+      let conflict =
+        lazy(
+          Option.value_or_thunk(failed, ~default=() =>
+            Typ.add_source(
+              [Exp.rep_id(left), Exp.rep_id(right)],
+              cons ? [x, y] : [a.elab_syn_ty, b.elab_syn_ty],
+            )
+          )
+        );
       Inference.record_list(definition, uexp, met, ~conflict);
       let elem = Option.value(met, ~default=Unknown(Internal) |> Typ.temp);
       /* When the pattern left slots to fill, keep the shape of the
          head that filled them, e.g. (Int, Int) at (_=x, _=y). */
       let elem =
         cons && partial && Typ.equal_up_to_aliases(ctx, x, elem)
-        ? Typ.called_as(ctx, x, elem) : elem;
+          ? Typ.called_as(ctx, x, elem) : elem;
       let ty = list(elem);
       let cast = cast_unless_equal(ctx, ty);
       let bd = cast(bd, b.elab_syn_ty);
@@ -2524,31 +2570,44 @@ and uexp_to_info_map_core =
             | None => cast_unless_equal(ctx, elem)
             };
           let (ad, m) = cast_in_program(head, ad, x, m);
-          ((Cons(ad, bd, carried): Exp.term), m)
+          (Cons(ad, bd, carried): Exp.term, m);
         } else {
-          (ListConcat(cast(ad, a.elab_syn_ty), bd, carried), m)
+          (ListConcat(cast(ad, a.elab_syn_ty), bd, carried), m);
         };
-      let syn_ty = switch (met) {
-      | None => ty
-      | Some(_) =>
-        list(meet_syn_types(~sites=[a, b], ctx, ~settled=elem,
-             [first(a.syn_ty), MatchedTyp.list_tolerant(ctx, b.syn_ty)]))
-      };
+      let syn_ty =
+        switch (met) {
+        | None => ty
+        | Some(_) =>
+          list(
+            meet_syn_types(
+              ~sites=[a, b],
+              ctx,
+              ~settled=elem,
+              [first(a.syn_ty), MatchedTyp.list_tolerant(ctx, b.syn_ty)],
+            ),
+          )
+        };
       add(
         ~elab_term=term |> rewrap,
         ~elab_syn_ty=ty,
         ~syn_ty,
-        ~disputed=ModuleHelpers.join_disputes(ctx, [
-          cons ? ModuleHelpers.map_dispute(a.disputed, ~f=list) : a.disputed,
-          b.disputed,
-        ]),
+        ~disputed=
+          ModuleHelpers.join_disputes(
+            ctx,
+            [
+              cons
+                ? ModuleHelpers.map_dispute(a.disputed, ~f=list) : a.disputed,
+              b.disputed,
+            ],
+          ),
         ~marks=
           Option.is_none(met) && should_emit_nomeet_mark(ctx, ana, ty)
-          ? [NoMeet(List, Lazy.force(conflict))] : [],
+            ? [NoMeet(List, Lazy.force(conflict))] : [],
         ~co_ctx=CoCtx.union([a.co_ctx, b.co_ctx]),
-        ~probe_targets=SubexpProbeTargets.union_all([a.probe_targets,b.probe_targets]),
+        ~probe_targets=
+          SubexpProbeTargets.union_all([a.probe_targets, b.probe_targets]),
         m,
-      )
+      );
     | Var(("$e" | "$v") as name) when is_in_filter =>
       /* Inside a filter, the meta-variables `$e` and `$v` stand for any
          expression/value, so we synthesize to `?` without consulting the ctx. */
@@ -3447,8 +3506,7 @@ and uexp_to_info_map_core =
         let elab_term = Constructor(ctr, Some(Some(annotation))) |> rewrap;
         let elab_term =
           List.is_empty(type_args)
-            ? elab_term
-            : apply_instance(ctx, uexp, elab_term, [type_args]);
+            ? elab_term : apply_instance(ctx, uexp, elab_term, [type_args]);
         add(
           ~elab_term,
           ~casts=
@@ -3456,7 +3514,10 @@ and uexp_to_info_map_core =
               directly_applied(ap_head)
                 ? [] : add_cast(ascribe_constructor, d, []),
           ~elab_syn_ty=syn_ty,
-          ~refined_by_ana=!directly_applied(ap_head) || List.is_empty(type_args) && !Typ.is_open(ana),
+          ~refined_by_ana=
+            !directly_applied(ap_head)
+            || List.is_empty(type_args)
+            && !Typ.is_open(ana),
           ~marks,
           ~co_ctx=CoCtx.empty,
           m,
@@ -4042,7 +4103,8 @@ and uexp_to_info_map_core =
         m,
       );
     | Theorem({ term: Var(_), _ } as p, e1, e2) =>
-      let (e1', e1_elab, m) = proposition(~place=Inference.definition(definition, uexp), e1, m);
+      let (e1', e1_elab, m) =
+        proposition(~place=Inference.definition(definition, uexp), e1, m);
       let p' =
         binder_info(
           ~ana=
@@ -4085,7 +4147,8 @@ and uexp_to_info_map_core =
         m,
       );
     | Theorem(p, e1, e2) =>
-      let (e1', e1_elab, m) = proposition(~place=Inference.definition(definition, uexp), e1, m);
+      let (e1', e1_elab, m) =
+        proposition(~place=Inference.definition(definition, uexp), e1, m);
       let p' = binder_info(~ana=syn, p);
       let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, ~place=in_scope, e2, m);
       let (p, p_elab, m) =
@@ -5498,7 +5561,8 @@ and uexp_to_info_map_core =
     switch (Typ.tuple_type(head)) {
     | Entries(entries) when LabeledTupleStaticsHelpers.has_labels(entries) =>
       default_case()
-    | Entries([entry]) when Typ.may_line_up(ana_entry, entry) => default_case()
+    | Entries([entry]) when Typ.may_line_up(ana_entry, entry) =>
+      default_case()
     /* Only the value tells whether it is the one-entry tuple or that entry's
        value, so a cast decides as the program runs
        (Ascriptions.is_value_of_field). */
@@ -5510,10 +5574,13 @@ and uexp_to_info_map_core =
       default_case()
     | Entries(entries) =>
       lift_into_singleton(
-        ~check_labels=List.exists(entries, ~f=entry =>
-          Poly.equal(Typ.label_claim(entry), TupleEntry.Open)
-        ),
-        l1, ana_ty, m,
+        ~check_labels=
+          List.exists(entries, ~f=entry =>
+            Poly.equal(Typ.label_claim(entry), TupleEntry.Open)
+          ),
+        l1,
+        ana_ty,
+        m,
       )
     | NoTuple =>
       switch (head.term) {
@@ -6680,9 +6747,11 @@ and upat_to_info_map =
         let (e, _, _) = go(~only_type=true, ~ana=syn, ~ctx, upat, Map.empty);
 
         switch (Typ.tuple_type(MatchedTyp.head(ctx, e.ty))) {
-        | Entries(entries) when LabeledTupleStaticsHelpers.has_labels(entries) =>
+        | Entries(entries)
+            when LabeledTupleStaticsHelpers.has_labels(entries) =>
           default_case()
-        | Entries([entry]) when Typ.may_line_up(ana_entry, entry) => default_case()
+        | Entries([entry]) when Typ.may_line_up(ana_entry, entry) =>
+          default_case()
         | MayBeTuple =>
           switch (Pat.strip_wrappers(upat).term) {
           /* A parameter that is called as the label takes what the entry holds:

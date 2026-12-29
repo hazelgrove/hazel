@@ -374,9 +374,14 @@ let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
    itself takes precedence. Wait for non-values. */
 let is_value_of_field = (field: TupleEntry.t(Typ.t), d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
-  | Tuple(entries) when LabeledTupleStaticsHelpers.has_labels(entries) => false
+  | Tuple(entries) when LabeledTupleStaticsHelpers.has_labels(entries) =>
+    false
   | Tuple([entry]) =>
-    !TupleEntry.may_line_up(Typ.label_claim(field), TupleEntry.value_claim(entry))
+    !
+      TupleEntry.may_line_up(
+        Typ.label_claim(field),
+        TupleEntry.value_claim(entry),
+      )
   | _ => Option.is_some(parts_of_value(d))
   };
 
@@ -897,9 +902,10 @@ let leaves_as_is = {
       && !overrides(~first=from, ~last=ty)
     );
   (~from: Typ.t, ty: Typ.t) => (
-    !has_label_hole(ty) && Typ.fast_equal(from, ty)
+    !has_label_hole(ty)
+    && Typ.fast_equal(from, ty)
     || !Typ.knows_a_module(from)
-       && (Typ.is_unknown(ty) || !has_label_hole(ty) && compare(from, ty)): bool
+    && (Typ.is_unknown(ty) || !has_label_hole(ty) && compare(from, ty)): bool
   );
 };
 

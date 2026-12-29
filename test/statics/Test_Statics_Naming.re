@@ -1273,7 +1273,12 @@ let together_tests = [
   together(
     "A name for an application is at home in it",
     "type Found = Option(Int) in let f : Found = None in",
-    ["[f, None@<Int>]", "[None@<Int>, f]", "[f, Some@<Int>(1)]", "[Some@<Int>(1), f]"],
+    [
+      "[f, None@<Int>]",
+      "[None@<Int>, f]",
+      "[f, Some@<Int>(1)]",
+      "[Some@<Int>(1), f]",
+    ],
     "[Option(Int)]",
   ),
   together(

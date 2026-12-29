@@ -145,7 +145,8 @@ let lifts = (v: Exp.t, inner) => {
     | ListLit(_)
     | Cons(_)
     | Constructor(_, Some(Some(_))) => true
-    | Module(items) => !Mod.has_hole_item(items) && Option.is_some(Mod.value_bindings(items))
+    | Module(items) =>
+      !Mod.has_hole_item(items) && Option.is_some(Mod.value_bindings(items))
     | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, _) => arrow(t)
     | Asc(_) => callable(v) || Option.is_some(parameters(v))
     /* An indeterminate term may still turn out to have the label. */
@@ -167,12 +168,14 @@ let reveals = (v: Exp.t, t: Typ.t, ty: Typ.term) =>
   | (Atom(a), Atom(cls)) => Atom.equal_cls(cls, Atom.cls_of_t(a))
   | (Module(items), Sig(s)) =>
     /* A complete module exposing all requested members should step. */
-    Option.is_some(Mod.value_bindings(items)) && !Mod.has_hole_item(items)
+    Option.is_some(Mod.value_bindings(items))
+    && !Mod.has_hole_item(items)
     && List.for_all(Typ.sig_members(s), ~f=member =>
-      switch (member) {
-      | Sig.Val(x, _) => Option.is_some(Mod.member(items, x))
-      | _ => true
-      })
+         switch (member) {
+         | Sig.Val(x, _) => Option.is_some(Mod.member(items, x))
+         | _ => true
+         }
+       )
   | (LabelLit(a), Label(b)) => String.equal(a, b)
   | (DrvQuote(_, a), DrvQuoteTy(b)) => DrvSort.equal(a, b)
   | (ProofObject(a), ProofOf(b)) => Exp.fast_equal_ignoring_list_types(a, b)
@@ -618,7 +621,7 @@ let rec check = (~probe=false, ~require_mark, info, e: Exp.t): option(reason) =>
         | Invalid(_) => stuck()
         }
       };
-    members(items)
+    members(items);
   };
 };
 

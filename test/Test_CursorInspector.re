@@ -3273,10 +3273,14 @@ let tests = (
               code,
               true,
               List.exists(found, ~f=info =>
-                List.exists(Info.marks_of(info), ~f=fun
-                  | InvalidLabel("c", _) => true
-                  /* Only the label itself explains this mismatch. */
-                  | _ => false)
+                List.exists(
+                  Info.marks_of(info),
+                  ~f=
+                    fun
+                    | InvalidLabel("c", _) => true
+                    /* Only the label itself explains this mismatch. */
+                    | _ => false,
+                )
               ),
             );
           },

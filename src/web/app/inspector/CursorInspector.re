@@ -1205,7 +1205,11 @@ let exp_mark_err_view =
   | ExpectationMismatch(_) => common_from_core()
   | TypeArgumentsNotFound(arguments) =>
     let (why, advice) =
-      Haz3lcore.ErrorPrint.type_arguments_not_found_parts(~ctx, info.user_term, arguments);
+      Haz3lcore.ErrorPrint.type_arguments_not_found_parts(
+        ~ctx,
+        info.user_term,
+        arguments,
+      );
     div_err(
       parts_view(~view_type, why)
       @ parts_view(
@@ -1215,7 +1219,7 @@ let exp_mark_err_view =
         )
       @ lifted_view(~view_type, ~lifted_ty, ~introduced_labels)
       @ for_label_view(inferred_label),
-    )
+    );
   };
 };
 

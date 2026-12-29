@@ -9317,7 +9317,9 @@ let found_meet =
 let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool =>
   fast_equal(a, b) || Option.exists(found_meet(ctx, a, b), ~f=is_both);
 
-let meet = (~labels_known=?, ~reorder_payload=?, ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
+let meet =
+    (~labels_known=?, ~reorder_payload=?, ctx: Ctx.t, ty1: t, ty2: t)
+    : option(t) =>
   switch (found_meet(~labels_known?, ~reorder_payload?, ctx, ty1, ty2)) {
   | None => None
   | Some({ ty, _ }) =>
@@ -9388,7 +9390,8 @@ let rec unknown_parts =
         | Some((_, None))
         | None => None
         }
-      ) |> all
+      )
+      |> all;
     /* Two recursive types, whose arguments say what they have; two of other
        forms, which have no parts in common; or a form that binds a variable. */
     | _ =>

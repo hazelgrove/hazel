@@ -312,14 +312,15 @@ let solve =
                Compare against all the settled types together. */
             let (open_, closed) =
               List.partition_tf(List.map(entries, ~f=snd), ~f=Typ.is_open);
-            let all = switch (closed) {
-            | [] => open_
-            | _ =>
-              switch (Typ.meet_all(~empty=unknown_type, ctx, closed)) {
-              | None => []
-              | Some(ty) => [ty, ...open_]
-              }
-            };
+            let all =
+              switch (closed) {
+              | [] => open_
+              | _ =>
+                switch (Typ.meet_all(~empty=unknown_type, ctx, closed)) {
+                | None => []
+                | Some(ty) => [ty, ...open_]
+                }
+              };
             switch (all) {
             | [] => []
             | [first, ...rest] =>
@@ -328,8 +329,9 @@ let solve =
                   Typ.meet(ctx, before, ty) |> Option.value(~default=before),
                   parts(~on_pair=record(hints), ctx, before, ty),
                 )
-              ) |> List.concat
-            }
+              )
+              |> List.concat
+            };
           };
         (fact, compared, hints^);
       },
@@ -446,11 +448,7 @@ let solve =
               TupleEntry.paths(entries), entries, ~f=(part, entry) =>
               TupleEntry.map(ty => (part, ty), entry)
             );
-          LabeledTupleStaticsHelpers.match_literal(
-            ctx,
-            expected,
-            entries,
-          )
+          LabeledTupleStaticsHelpers.match_literal(ctx, expected, entries)
           |> Option.exists(~f=((entries, fields)) =>
                List.for_all2_exn(
                  entries,
@@ -471,7 +469,8 @@ let solve =
             Typ.is_consistent(ctx, expected, given)
             || (
               switch (Typ.tuple_type(MatchedTyp.head(ctx, given))) {
-              | Entries(es) when LabeledTupleStaticsHelpers.has_labels(es) => false
+              | Entries(es) when LabeledTupleStaticsHelpers.has_labels(es) =>
+                false
               | _ => fits(~origin, inner, given)
               }
             )
@@ -504,7 +503,7 @@ let solve =
   let values = ref(Id.Map.empty);
   let rec value = (outer, id, path) =>
     switch (path, find(id)) {
-    | ([], Some((_, {ctx, _}))) =>
+    | ([], Some((_, { ctx, _ }))) =>
       let ty =
         switch (Id.Map.find(values^, id)) {
         | Some(ty) => ty
@@ -512,18 +511,29 @@ let solve =
           /* A cycle is not evidence of an order. */
           values := Id.Map.set(values^, ~key=id, ~data=None);
           let supplied =
-            List.filter_map(Id.Map.find_multi(given_to, id), ~f=fun
-              | ([], (origin, (inner, ty))) when is_value(origin) =>
-                taken_out(~inner, ~outer=ctx, replace_opens(value(inner), ty))
-              | _ => None);
+            List.filter_map(
+              Id.Map.find_multi(given_to, id),
+              ~f=
+                fun
+                | ([], (origin, (inner, ty))) when is_value(origin) =>
+                  taken_out(
+                    ~inner,
+                    ~outer=ctx,
+                    replace_opens(value(inner), ty),
+                  )
+                | _ => None,
+            );
           let ty =
-            List.is_empty(supplied) ? None
-            : Typ.meet_all(~empty=unknown_type, ctx, supplied)
-              |> Option.filter(~f=LabeledTupleStaticsHelpers.asks_for_labels(ctx));
+            List.is_empty(supplied)
+              ? None
+              : Typ.meet_all(~empty=unknown_type, ctx, supplied)
+                |> Option.filter(
+                     ~f=LabeledTupleStaticsHelpers.asks_for_labels(ctx),
+                   );
           values := Id.Map.set(values^, ~key=id, ~data=ty);
           ty;
         };
-      Option.bind(ty, ~f=taken_out(~inner=ctx, ~outer))
+      Option.bind(ty, ~f=taken_out(~inner=ctx, ~outer));
     /* Only a whole argument of this definition has values here. */
     | _ => None
     };
@@ -533,27 +543,40 @@ let solve =
       | Fits(_) => offers
       | Alike(ctx, entries) =>
         let given =
-          List.filter_map(entries, ~f=fun
-            | (Value, ty) => Some(replace_opens(value(ctx), ty))
-            | (Literal | Together, _) => None);
+          List.filter_map(
+            entries,
+            ~f=
+              fun
+              | (Value, ty) => Some(replace_opens(value(ctx), ty))
+              | (Literal | Together, _) => None,
+          );
         switch (Typ.meet_all(~empty=unknown_type, ctx, given)) {
         | Some(ty) when LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty) =>
           let proposed =
             List.concat_map(entries, ~f=((_, other)) =>
               List.concat_map(parts(ctx, ty, other), ~f=((ctx, a, b)) =>
-                labels(ctx, a, b)));
+                labels(ctx, a, b)
+              )
+            );
           /* A label from a neighbour can fill in a literal, or name
              a scalar. It cannot hide the literal's own fields. */
           if (List.for_all(proposed, ~f=((id, (_, (_, (ctx, ty))))) =>
-                fits_all((_, ty) => ty, ctx, Id.Map.find_multi(given_to, id), ty))) {
+                fits_all(
+                  (_, ty) => ty,
+                  ctx,
+                  Id.Map.find_multi(given_to, id),
+                  ty,
+                )
+              )) {
             List.fold(proposed, ~init=offers, ~f=(offers, (key, data)) =>
-              Id.Map.add_multi(offers, ~key, ~data))
+              Id.Map.add_multi(offers, ~key, ~data)
+            );
           } else {
-            offers
-          }
+            offers;
+          };
         | Some(_)
         | None => offers
-        }
+        };
       }
     );
   /* In id(Some((b=2,a=1))) the expectation first meets the open
@@ -588,8 +611,9 @@ let solve =
               labels(ctx, a, b),
               ~init=offers,
               ~f=(offers, (key, data) as offer) =>
-              Id.Set.mem(seen, key) ? offers :
-                forward(seen, Id.Map.add_multi(offers, ~key, ~data), offer)
+              Id.Set.mem(seen, key)
+                ? offers
+                : forward(seen, Id.Map.add_multi(offers, ~key, ~data), offer)
             )
           );
         } else {
@@ -620,23 +644,25 @@ let solve =
       );
     let types =
       List.filter(givens, ~f=((origin, (_, ty: Typ.t))) =>
-        !(has_shape && is_unsought(ty)) &&
-        switch (origin) {
-        /* A parameter without any argument of its own, as in
-           f(None, (1,2)), cannot outrank the tuple literal. */
-        | InType =>
-          switch (ty.term) {
-          | Unknown(Open(id, [])) => Id.Map.mem(given_to, id)
-          /* All other types carry evidence of their own. */
-          | _ => true
+        !(has_shape && is_unsought(ty))
+        && (
+          switch (origin) {
+          /* A parameter without any argument of its own, as in
+             f(None, (1,2)), cannot outrank the tuple literal. */
+          | InType =>
+            switch (ty.term) {
+            | Unknown(Open(id, [])) => Id.Map.mem(given_to, id)
+            /* All other types carry evidence of their own. */
+            | _ => true
+            }
+          | Supplied => true
+          | Joined => !tuple
+          /* A part of an unknown has no type yet to outrank a literal. */
+          | PartOfUnknown
+          | Expected
+          | FromLiteral => false
           }
-        | Supplied => true
-        | Joined => !tuple
-        /* A part of an unknown has no type yet to outrank a literal. */
-        | PartOfUnknown
-        | Expected
-        | FromLiteral => false
-        }
+        )
       );
     /* In each([(1,true)], fun (x=a,y=b) -> b) the pattern supplies
        the field order but needs the types of the entries. Arrange the
@@ -644,32 +670,47 @@ let solve =
        variable with a tuple type cannot be rearranged this way. */
     let types =
       List.map(types, ~f=((origin, (ctx, ty)) as given) =>
-        if (Poly.equal(origin, InType) && Typ.is_open(ty) && !Typ.is_unknown(ty)) {
+        if (Poly.equal(origin, InType)
+            && Typ.is_open(ty)
+            && !Typ.is_unknown(ty)) {
           let literal = ((source, (inner, actual))) =>
             if (!Poly.equal(source, FromLiteral) || Typ.is_open(actual)) {
               None;
             } else {
               Option.bind(taken_out(~inner, ~outer=ctx, actual), ~f=actual =>
                 switch (Typ.strip_wrappers(actual).term) {
-                | Prod(_) when Typ.is_consistent(ctx, ty, actual) => Some(actual)
+                | Prod(_) when Typ.is_consistent(ctx, ty, actual) =>
+                  Some(actual)
                 | Prod(entries) =>
                   LabeledTupleStaticsHelpers.match_literal(ctx, ty, entries)
                   |> Option.map(~f=((matched, fields)) =>
-                       Typ.temp(Prod(TupleEntry.with_values(fields, List.map(matched, ~f=TupleEntry.value)))))
+                       Typ.temp(
+                         Prod(
+                           TupleEntry.with_values(
+                             fields,
+                             List.map(matched, ~f=TupleEntry.value),
+                           ),
+                         ),
+                       )
+                     )
                 /* Only tuples have fields to line up. */
                 | _ => None
-                })
+                }
+              );
             };
           let parts = List.filter_map(givens, ~f=literal);
           switch (parts) {
           | [] => given
           | _ =>
             Typ.meet_all(~empty=ty, ctx, [ty, ...parts])
-            |> Option.value_map(~default=given, ~f=typ => (origin, (ctx, typ)))
+            |> Option.value_map(~default=given, ~f=typ =>
+                 (origin, (ctx, typ))
+               )
           };
         } else {
-          given
-        });
+          given;
+        }
+      );
     let single = ((_, (ctx, ty))) =>
       Option.is_some(LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ty));
     let parameters = of_kind(types, InType);
@@ -879,12 +920,13 @@ let solve =
              even in a list or tuple literal. A missing element type
              in [] is internal and can still take the expectation.
              In both cases pass on equations for open parts. */
-          let supplied = List.exists(parts, ~f=((_, given: Typ.t, _)) =>
-            switch (given.term) {
-            | Unknown(Hole(_)) => true
-            | _ => false
-            }
-          );
+          let supplied =
+            List.exists(parts, ~f=((_, given: Typ.t, _)) =>
+              switch (given.term) {
+              | Unknown(Hole(_)) => true
+              | _ => false
+              }
+            );
           if (!supplied) {
             set_state(id, cell, Bound(ty));
           };
@@ -950,7 +992,9 @@ let solve =
       /* Once the uses have been given their arguments the siblings
          may disagree. Then none of them sets another use's type. */
       let met =
-        List.map(entries, ~f=((_, ty)) => replace_opens(known(~outer=ctx), ty))
+        List.map(entries, ~f=((_, ty)) =>
+          replace_opens(known(~outer=ctx), ty)
+        )
         |> Typ.meet_all(~empty=unknown_type, ctx);
       let compared =
         switch (met) {

@@ -628,11 +628,13 @@ let tests = (
         let env = Environment.of_list([("x", Exp.int(1))]);
         let sig_typ = value =>
           Language.Typ.fresh(
-            Sig(Open([
-              Language.Sig.fresh(
-                SigLet(Pat.asc(Pat.var("x"), Typ.proof_of(value))),
-              ),
-            ])),
+            Sig(
+              Open([
+                Language.Sig.fresh(
+                  SigLet(Pat.asc(Pat.var("x"), Typ.proof_of(value))),
+                ),
+              ]),
+            ),
           );
         let fn_with = ty =>
           Exp.fn(Pat.asc(Pat.var("m"), ty), Exp.var("m"), None, None);

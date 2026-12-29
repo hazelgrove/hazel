@@ -16,10 +16,7 @@ let evaluate = (src: string): (list(string), Exp.t) => {
       parse_exp(src),
     );
   let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
-  (
-    List.sort(messages(map), ~compare=String.compare),
-    result,
-  );
+  (List.sort(messages(map), ~compare=String.compare), result);
 };
 let outcome = src => {
   let (errors, result) = evaluate(src);
@@ -180,8 +177,9 @@ let check_entries = (~named, literal, src, ~result as expected_result) => {
   let (errors, v) = evaluate(src);
   let (fits, expected) = label_errors(literal);
   let refused = !List.is_empty(expected);
-  if (named ? Bool.equal(refused, List.is_empty(errors))
-            : !List.equal(String.equal, errors, expected)) {
+  if (named
+        ? Bool.equal(refused, List.is_empty(errors))
+        : !List.equal(String.equal, errors, expected)) {
     QCheck.Test.fail_reportf(
       "`%s` has the errors [%s], expected [%s]",
       src,
@@ -195,7 +193,11 @@ let check_entries = (~named, literal, src, ~result as expected_result) => {
       if (refused) {
         let original = snd(evaluate(written(literal.entries)));
         Test_LabelSoundness.shows_why(v)
-        && Alcotest.equal(Test_Evaluator_Prelude.testable_exp(), original, under_cast(v));
+        && Alcotest.equal(
+             Test_Evaluator_Prelude.testable_exp(),
+             original,
+             under_cast(v),
+           );
       } else {
         String.equal(result, expected_result);
       };
@@ -208,7 +210,12 @@ let check_entries = (~named, literal, src, ~result as expected_result) => {
 let as_field = ({ label, field, _ }) =>
   "(" ++ label ++ "=" ++ snd(field) ++ ")";
 let refused_if_labels_do_not_fit = literal =>
-  check_entries(~named=false, literal, print(literal), ~result=as_field(literal));
+  check_entries(
+    ~named=false,
+    literal,
+    print(literal),
+    ~result=as_field(literal),
+  );
 
 /* The same of a pattern that is written as the literal is, for a function's
    parameter: each variable gets its value. */
@@ -227,10 +234,16 @@ let pattern_refused_if_labels_do_not_fit = ({ entries, _ } as literal) => {
   let src = pattern_program(literal);
   let (errors, result) = outcome(src);
   let (fits, expected) = label_errors(literal);
-  let values = "[" ++ String.concat(~sep=", ", List.map(entries, ~f=snd)) ++ "]";
+  let values =
+    "[" ++ String.concat(~sep=", ", List.map(entries, ~f=snd)) ++ "]";
   List.equal(String.equal, errors, expected)
   && (fits || String.equal(result, values))
-  || QCheck.Test.fail_reportf("`%s` gives %s with [%s]", src, result, String.concat(~sep="; ", errors));
+  || QCheck.Test.fail_reportf(
+       "`%s` gives %s with [%s]",
+       src,
+       result,
+       String.concat(~sep="; ", errors),
+     );
 };
 
 let by_name = literal =>
@@ -239,7 +252,13 @@ let refused_also_by_name = literal => {
   let (fits, _) = label_errors(literal);
   /* A tuple with the right label is checked field by field as a
      literal. Its value already has its field type when named. */
-  fits || check_entries(~named=true, literal, by_name(literal), ~result=as_field(literal));
+  fits
+  || check_entries(
+       ~named=true,
+       literal,
+       by_name(literal),
+       ~result=as_field(literal),
+     );
 };
 
 let law = (~print=print, name, holds) =>
@@ -292,14 +311,20 @@ let tests = (
         let refused = (src, labels) => {
           let (errors, v) = evaluate(src);
           check(list(string), src, labels, errors);
-          check(bool, src ++ " gives " ++ Test_LabelSoundness.show(v), true, Test_LabelSoundness.shows_why(v));
+          check(
+            bool,
+            src ++ " gives " ++ Test_LabelSoundness.show(v),
+            true,
+            Test_LabelSoundness.shows_why(v),
+          );
         };
         List.iter(
           [
             "let t : (a=(b=Int)) = (b=1) in t.a.b",
             "let t : (a=(b=Int)) = (b=1) in t",
           ],
-          ~f=src => refused(src, [unexpected("b", "a")]),
+          ~f=src =>
+          refused(src, [unexpected("b", "a")])
         );
         List.iter(
           [
@@ -317,7 +342,8 @@ let tests = (
             y ++ "let z = 1 in (a=z, b=2) in y.c",
             y ++ "(let z = 1 in z; (a=z, b=2)) in y.c",
           ],
-          ~f=src => refused(src, a_and_b),
+          ~f=src =>
+          refused(src, a_and_b)
         );
         refused(
           "let t : (a=(a=Int, Int)) = (a=1, 2) in t",
@@ -345,19 +371,37 @@ let tests = (
             "(case 1 | 1 => x | _ => (3, 4) end)",
             "if false then (a=3, b=4) else x",
           ],
-          ~f=expr => check_value(expr),
+          ~f=expr =>
+          check_value(expr)
         );
-        List.iter(["(x : ?)", "(x : (?, ?))"], ~f=check_value(~hidden=true));
+        List.iter(
+          ["(x : ?)", "(x : (?, ?))"],
+          ~f=check_value(~hidden=true),
+        );
         let fn = "let f : a -> (c=a) = fun p -> p in ";
-        List.iter(["f(x)", "f@<(a=Int, b=Int)>(x)"], ~f=call => check_value("(" ++ fn ++ call ++ ")"));
+        List.iter(["f(x)", "f@<(a=Int, b=Int)>(x)"], ~f=call =>
+          check_value("(" ++ fn ++ call ++ ")")
+        );
       },
     ),
     gives(
       "An existing field must be supplied explicitly",
       [
-        ("let p = (a=1) in p : (b=?)", [unexpected("a", "b")], "(a=1):(b=?)"),
-        ("let x : ? = (b=1) in let t : (a=(b=Int)) = x in t", [], "(b=1):(a=(b=Int))"),
-        ("let x = (b=1) in let t : (a=(b=Int)) = (a=x) in t", [], "(a=(b=1))"),
+        (
+          "let p = (a=1) in p : (b=?)",
+          [unexpected("a", "b")],
+          "(a=1):(b=?)",
+        ),
+        (
+          "let x : ? = (b=1) in let t : (a=(b=Int)) = x in t",
+          [],
+          "(b=1):(a=(b=Int))",
+        ),
+        (
+          "let x = (b=1) in let t : (a=(b=Int)) = (a=x) in t",
+          [],
+          "(a=(b=1))",
+        ),
       ],
     ),
     accepted(
@@ -440,5 +484,9 @@ let tests = (
       ],
     ),
   ]
-  @ law(~print=by_name, "The same rule holds of a named tuple", refused_also_by_name),
+  @ law(
+      ~print=by_name,
+      "The same rule holds of a named tuple",
+      refused_also_by_name,
+    ),
 );

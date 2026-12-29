@@ -481,9 +481,20 @@ let applications = {
           ++ " in t"
         | 5 => def ++ q ++ "@<Int>(1)"
         | _ =>
-          let pair = "let " ++ q ++ " : (" ++ a ++ ", " ++ a ++ ") -> [" ++ a
-                     ++ "] = fun (x, y) -> [x, y] in ";
-          pair ++ (use == 6 ? shadow : "") ++ q ++ (use == 7 ? "(true, 1)" : "(2, false)")
+          let pair =
+            "let "
+            ++ q
+            ++ " : ("
+            ++ a
+            ++ ", "
+            ++ a
+            ++ ") -> ["
+            ++ a
+            ++ "] = fun (x, y) -> [x, y] in ";
+          pair
+          ++ (use == 6 ? shadow : "")
+          ++ q
+          ++ (use == 7 ? "(true, 1)" : "(2, false)");
         };
       },
       pair(int_bound(99), int_bound(8)),

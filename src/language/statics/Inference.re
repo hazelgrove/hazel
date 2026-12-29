@@ -178,7 +178,8 @@ let source = (e: Exp.t): Solver.source =>
 let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
   /* A deferred slot supplies no value. It can receive its argument
      later, so it must not count as an argument of type ?. */
-  if (is_looking(t) && !Exp.is_deferral(e)
+  if (is_looking(t)
+      && !Exp.is_deferral(e)
       && (Typ.is_open(expected) || Typ.is_open(given))) {
     /* A wrapper and what gives it its value have the same expectation. */
     switch (LabeledTupleStaticsHelpers.value_positions(e)) {
@@ -201,7 +202,9 @@ let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
 let alike = (t, ctx, sites, tys) =>
   if (is_looking(t) && List.exists(tys, ~f=Typ.is_open)) {
     let entries =
-      List.map2_exn(sites, tys, ~f=(e: Info.exp, ty) => (source(Exp.strip_wrappers(e.user_term)), ty));
+      List.map2_exn(sites, tys, ~f=(e: Info.exp, ty) =>
+        (source(Exp.strip_wrappers(e.user_term)), ty)
+      );
     switch (entries) {
     | []
     | [_] => ()
@@ -440,11 +443,16 @@ let solve = (~around, given, m, walk) =>
 let at = (ctx, ty, groups) => {
   let args = List.concat(groups);
   snd(
-    MatchedTyp.instantiate_polys(ctx, ty, ~stop=(i, _) => i >= List.length(args), ~args_of=(i, binders) =>
-      List.mapi(binders, ~f=(j, _) =>
-        List.nth(args, i + j)
-        |> Option.value(~default=Unknown(Internal) |> Typ.temp)
-      )
+    MatchedTyp.instantiate_polys(
+      ctx,
+      ty,
+      ~stop=(i, _) => i >= List.length(args),
+      ~args_of=
+        (i, binders) =>
+          List.mapi(binders, ~f=(j, _) =>
+            List.nth(args, i + j)
+            |> Option.value(~default=Unknown(Internal) |> Typ.temp)
+          ),
     ),
   );
 };
@@ -598,35 +606,44 @@ let rec at_join = (t, ctx, m, sites, tys) => {
        the common list type in either order. */
     let list_literal = (e: Exp.t) =>
       switch (Exp.strip_wrappers(e).term) {
-      | ListLit(_) | Cons(_) | ListConcat(_) => true
+      | ListLit(_)
+      | Cons(_)
+      | ListConcat(_) => true
       /* Other values have no elements here to recheck. */
       | _ => false
       };
     let (literals, values) =
       List.partition_tf(List.zip_exn(sites, tys), ~f=((e: Info.exp, _)) =>
-        list_literal(e.user_term));
+        list_literal(e.user_term)
+      );
     if (!List.is_empty(literals) && !List.is_empty(values)) {
       let rec needs_poly = (ty, e: Exp.t) =>
         switch (Exp.strip_wrappers(e).term) {
         | ListLit((es, _)) =>
           let elem = MatchedTyp.list_tolerant(ctx, ty);
-          poly(elem) || List.exists(es, ~f=needs_poly(elem))
+          poly(elem) || List.exists(es, ~f=needs_poly(elem));
         | Cons(hd, tl, _) =>
           let elem = MatchedTyp.list_tolerant(ctx, ty);
-          poly(elem) || needs_poly(elem, hd) || needs_poly(ty, tl)
+          poly(elem) || needs_poly(elem, hd) || needs_poly(ty, tl);
         | ListConcat(l, r, _) => needs_poly(ty, l) || needs_poly(ty, r)
         | _ => false
         };
-      switch (Typ.meet_all(~empty=Typ.unsettled, ctx, List.map(values, ~f=snd))) {
+      switch (
+        Typ.meet_all(~empty=Typ.unsettled, ctx, List.map(values, ~f=snd))
+      ) {
       | Some(ana) when !Typ.is_open(ana) =>
-        List.iter(literals, ~f=((e, _)) => {
-          let id = Exp.rep_id(e.user_term);
-          if (!Id.Map.mem(t.joined, id) && needs_poly(ana, e.user_term)) {
-            t.joined = Id.Map.set(t.joined, ~key=id, ~data=Some(ana));
-          };
-        })
-      | Some(_) | None => ()
-      }
+        List.iter(
+          literals,
+          ~f=((e, _)) => {
+            let id = Exp.rep_id(e.user_term);
+            if (!Id.Map.mem(t.joined, id) && needs_poly(ana, e.user_term)) {
+              t.joined = Id.Map.set(t.joined, ~key=id, ~data=Some(ana));
+            };
+          },
+        )
+      | Some(_)
+      | None => ()
+      };
     };
     /* The same join inside tuple literals, in the field order that
        statics recorded. Only fields already lined up may agree. */
@@ -676,7 +693,8 @@ let meet_named = (~sites=[], ~empty, ctx, tys) => {
     switch (Exp.strip_wrappers(e)) {
     | { term: Ap(_, fn, _), _ } =>
       ImplicitQuantification.is_implicit_typap(Exp.strip_wrappers(fn))
-    | { term: ListLit((elements, _)), _ } => List.for_all(elements, ~f=inferred)
+    | { term: ListLit((elements, _)), _ } =>
+      List.for_all(elements, ~f=inferred)
     | { term: Cons(a, b, _) | ListConcat(a, b, _), _ } =>
       inferred(a) && inferred(b)
     | e => ImplicitQuantification.is_implicit_typap(e)
@@ -721,7 +739,8 @@ let record_list = (t, e, ty, ~conflict) => {
   let key = Exp.rep_id(e);
   switch (ty) {
   | Some(_) => t.disagreed = Id.Map.remove(t.disagreed, key)
-  | None => t.disagreed = Id.Map.set(t.disagreed, ~key, ~data=Lazy.force(conflict))
+  | None =>
+    t.disagreed = Id.Map.set(t.disagreed, ~key, ~data=Lazy.force(conflict))
   };
 };
 
@@ -731,11 +750,27 @@ let record_list = (t, e, ty, ~conflict) => {
    decide the instance of None. Stop at a variable or annotation, whose
    elements already have a type. A polymorphic element of such a list
    has no site here at which to instantiate it. */
-let meet_elements = (~segment, ~cons, ~failed, t, ctx, m, (a: Info.exp, x), (b: Info.exp, y)) => {
-  let met = failed ? None :
-    meet_named(~sites=[a,b], ~empty=Typ.temp(Unknown(Internal)), ctx, [x, y]);
-  if (!segment && !t.is_last
-      && (Option.is_none(met) || is_looking(t))) {
+let meet_elements =
+    (
+      ~segment,
+      ~cons,
+      ~failed,
+      t,
+      ctx,
+      m,
+      (a: Info.exp, x),
+      (b: Info.exp, y),
+    ) => {
+  let met =
+    failed
+      ? None
+      : meet_named(
+          ~sites=[a, b],
+          ~empty=Typ.temp(Unknown(Internal)),
+          ctx,
+          [x, y],
+        );
+  if (!segment && !t.is_last && (Option.is_none(met) || is_looking(t))) {
     let info = e => StaticsBase.Map.lookup_exp(Exp.rep_id(e), m);
     let entry = (acc, e) =>
       switch (info(e)) {
@@ -750,12 +785,12 @@ let meet_elements = (~segment, ~cons, ~failed, t, ctx, m, (a: Info.exp, x), (b: 
       /* A list already checked at a type contributes its element type. */
       | _ =>
         let ty = MatchedTyp.list_tolerant(ctx, e.elab_syn_ty);
-        is_poly(ctx, ty) ? acc : [(e, ty), ...acc]
+        is_poly(ctx, ty) ? acc : [(e, ty), ...acc];
       }
     and operand = (acc, e) =>
       Option.value_map(info(e), ~default=acc, ~f=elements(acc));
-    let first = cons ? [(a,x)] : elements([], a);
-    let (sites, tys) = List.unzip(List.rev(elements(first,b)));
+    let first = cons ? [(a, x)] : elements([], a);
+    let (sites, tys) = List.unzip(List.rev(elements(first, b)));
     compare_at_join(t, ctx, m, sites, tys, met);
   };
   met;

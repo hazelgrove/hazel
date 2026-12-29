@@ -464,9 +464,13 @@ let tests = (
               "let f : poly a, b -> (b, a) -> (a, b) = fun (x, y) -> (y, x) in let h : (b, a) -> (a, b) = f in h",
               ": poly a , b -> ( b , a ) -> ( a , b ) inconsistent with expected type poly b, a -> ( b , a ) -> ( a , b )",
             ),
-            (dropped ++ "[f, fun (x : Int) -> x, true]", "Elements" ++ numbers),
             (
-              dropped ++ "case 1 | 1 => f | 2 => fun (x : Int) -> x | _ => true end",
+              dropped ++ "[f, fun (x : Int) -> x, true]",
+              "Elements" ++ numbers,
+            ),
+            (
+              dropped
+              ++ "case 1 | 1 => f | 2 => fun (x : Int) -> x | _ => true end",
               "Branches" ++ numbers,
             ),
             (
@@ -954,10 +958,7 @@ let g : b -> a -> ? = f in g|},
         let pair = "let pair : (a, a) -> [a] = fun (x, y) -> [x, y] in ";
         let conflict = "Type argument a would be both Bool and Int ; apply it to type arguments, e.g. pair@<Bool>";
         List.iter(
-          [
-            pair ++ "pair(true, 1)",
-            pair ++ "type a = Int in pair(true, 1)",
-          ],
+          [pair ++ "pair(true, 1)", pair ++ "type a = Int in pair(true, 1)"],
           ~f=src => {
             let node = message(src, is_var("pair"));
             check(string, src, conflict, words(node));
@@ -973,7 +974,12 @@ let g : b -> a -> ? = f in g|},
             | Text(_)
             | Widget => fail("expected a suggestion")
             };
-            check(int, "blocks in the line: " ++ src, 0, blocks(~inside=false, node));
+            check(
+              int,
+              "blocks in the line: " ++ src,
+              0,
+              blocks(~inside=false, node),
+            );
             check(
               string,
               "a row of the problems sidebar",
@@ -985,17 +991,27 @@ let g : b -> a -> ? = f in g|},
         List.iter(
           [
             (id ++ "id(1)", ": Int -> Int"),
-            (id ++ "let t : (f=Int -> Int) = id in t",
-             ": Int -> Int equals expected type lifted to ( f = Int -> Int ) by automatically adding label f"),
+            (
+              id ++ "let t : (f=Int -> Int) = id in t",
+              ": Int -> Int equals expected type lifted to ( f = Int -> Int ) by automatically adding label f",
+            ),
             (id ++ "type a = Int in id(1)", ": Int -> Int"),
-            (id ++ "let t : (f=Int -> Int, n=Int) = (id, 1) in t",
-             ": Int -> Int equals expected type for label f"),
-            (id ++ "let g : a -> Int = fun x -> let t : (f=a -> a) = id in 1 in g",
-             ": a -> a equals expected type lifted to ( f = a -> a ) by automatically adding label f"),
-            ("let id : a -> ? = ? in type a = Int in let t : (f=Int -> (poly a' -> a')) = id in t",
-             ": Int -> ? consistent with expected type Int -> ( poly a' -> a' ) lifted to ( f = Int -> ( poly a' -> a' ) ) by automatically adding label f"),
+            (
+              id ++ "let t : (f=Int -> Int, n=Int) = (id, 1) in t",
+              ": Int -> Int equals expected type for label f",
+            ),
+            (
+              id
+              ++ "let g : a -> Int = fun x -> let t : (f=a -> a) = id in 1 in g",
+              ": a -> a equals expected type lifted to ( f = a -> a ) by automatically adding label f",
+            ),
+            (
+              "let id : a -> ? = ? in type a = Int in let t : (f=Int -> (poly a' -> a')) = id in t",
+              ": Int -> ? consistent with expected type Int -> ( poly a' -> a' ) lifted to ( f = Int -> ( poly a' -> a' ) ) by automatically adding label f",
+            ),
           ],
-          ~f=((src, expected)) => check(string, src, expected, words(message(src, is_var("id")))),
+          ~f=((src, expected)) =>
+          check(string, src, expected, words(message(src, is_var("id"))))
         );
         let is_lifted = (info: Info.exp) =>
           switch (info.label_inference) {

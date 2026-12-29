@@ -766,7 +766,8 @@ let tests = [
               "(typfun a -> fun (x : a) -> x)(1)",
               "type R = poly a -> a -> R in let r : R = ? in r(1)",
             ],
-            ~f=src => check(list(string), src, [], errors_of(src)),
+            ~f=src =>
+            check(list(string), src, [], errors_of(src))
           );
           says(
             "let pair : (a, a) -> [a] = fun (x, y) -> [x, y] in pair(true, 1)",

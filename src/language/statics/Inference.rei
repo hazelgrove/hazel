@@ -32,7 +32,7 @@ let definition: (t, Exp.t) => place;
 let scope: (t, Exp.t) => place;
 
 /* Discard the facts of a preliminary check when it is repeated. */
-let checkpoint: place => (unit => unit);
+let checkpoint: (place, unit) => unit;
 
 /* What a walk over an expression is given, but for the infos so far. */
 type given = {
@@ -81,9 +81,19 @@ let apply: (~user_term: Exp.t, Exp.t, list(list(Typ.t))) => Exp.t;
 let fits: (t, Ctx.t, Exp.t, ~expected: Typ.t, ~given: Typ.t) => unit;
 /* A list disagreement survives :: and @, up to an ascription. */
 let list_conflict: (t, Exp.t) => option(list(Typ.source));
-let record_list: (t, Exp.t, option(Typ.t), ~conflict: Lazy.t(list(Typ.source))) => unit;
+let record_list:
+  (t, Exp.t, option(Typ.t), ~conflict: Lazy.t(list(Typ.source))) => unit;
 let meet_elements:
-  (~segment: bool, ~cons: bool, ~failed: bool, t, Ctx.t, StaticsBase.Map.t, (Info.exp, Typ.t), (Info.exp, Typ.t)) =>
+  (
+    ~segment: bool,
+    ~cons: bool,
+    ~failed: bool,
+    t,
+    Ctx.t,
+    StaticsBase.Map.t,
+    (Info.exp, Typ.t),
+    (Info.exp, Typ.t)
+  ) =>
   option(Typ.t);
 
 let meet_named:

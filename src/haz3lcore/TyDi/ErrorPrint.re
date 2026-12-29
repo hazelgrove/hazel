@@ -62,11 +62,7 @@ module Print = {
     let show = Naming.show(~ctx, ~shown_type, together);
     ty => {
       let (segment, shown) =
-        TypToSegment.typ_to_segment_shown(
-          ~settings=typ_settings,
-          ~show,
-          ty,
-        );
+        TypToSegment.typ_to_segment_shown(~settings=typ_settings, ~show, ty);
       let tagged: ZipperBase.MapPiece.updater =
         fun
         | Tile(t) as piece =>
@@ -280,8 +276,10 @@ let type_arguments_not_found_parts =
   )
   |> List.concat
   |> (
-    parts =>
-      (parts, [Text("; apply it to type arguments, e.g. "), Code(example)])
+    parts => (
+      parts,
+      [Text("; apply it to type arguments, e.g. "), Code(example)],
+    )
   );
 };
 
@@ -480,10 +478,12 @@ let expectation_message =
 let what_helps = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): string =>
   if (Option.is_some(ModuleHelpers.at_written_signature(ctx, ~ana, syn))) {
     "; to leave out its other members, write the signature at the module, e.g. (m : S)";
-  } else if ((switch (Typ.weak_head_normalize(ctx, ana).term) {
+  } else if ((
+               switch (Typ.weak_head_normalize(ctx, ana).term) {
                | Poly(tp, _) => TPat.binds_any_number(tp)
                | _ => false
-             })
+               }
+             )
              && Typ.is_arrow(Typ.weak_head_normalize(ctx, syn))) {
     "; a function is polymorphic only where its type is written, e.g. f : a -> a";
   } else {
@@ -730,8 +730,9 @@ let exp_mark_to_string =
   | TypeArgumentsNotFound(arguments) =>
     switch (term) {
     | Some(term) =>
-      let (why, advice) = type_arguments_not_found_parts(~ctx, term, arguments);
-      string_of_parts(ctx, why @ advice)
+      let (why, advice) =
+        type_arguments_not_found_parts(~ctx, term, arguments);
+      string_of_parts(ctx, why @ advice);
     | None => "(internal)"
     }
   };
