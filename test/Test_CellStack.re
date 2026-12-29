@@ -50,7 +50,7 @@ let site = m => {
   );
 };
 
-let page = (~doc=false, ~assist=false, source) => {
+let page = (~root=Sort.Exp, ~doc=false, ~assist=false, source) => {
   let globals = Globals.Model.init();
   let settings = {
     ...globals.settings,
@@ -61,7 +61,7 @@ let page = (~doc=false, ~assist=false, source) => {
     },
   };
   let editor =
-    CellEditor.Model.mk(Editor.Model.mk(~root=Exp, Zipper.unzip(source)));
+    CellEditor.Model.mk(Editor.Model.mk(~root, Zipper.unzip(source)));
   let slide = ScratchMode.Scratchpad.mk_code(~name="Cells", ~editor, ());
   let deck: ScratchMode.Model.t = {
     scratchpads: [slide],
@@ -220,24 +220,42 @@ let pane_pieces =
 
 let displayed = (~borders, m) => {
   let s = stack(m);
+  let cuts =
+    switch (s.zoom) {
+    | None =>
+      Program.divide(
+        ~root=editor(m).editor.root,
+        ~prefer=?List.hd(s.ids),
+        zipper(m),
+      )
+    | Some(id) =>
+      let (body, _) = Option.value_exn(Program.within(id, zipper(m)));
+      CellStack.active(s, id)
+        ? Program.single(id, body)
+        : Program.divide(~root=Mod, ~prefer=?List.hd(s.ids), body);
+    };
   let raw =
-    Program.divide(~root=Exp, ~prefer=?List.hd(s.ids), zipper(m))
-    |> Program.cells
+    Program.cells(cuts)
     |> List.filter_mapi(~f=(i, c: Program.cell) =>
          List.mem(s.ids, c.id, ~equal=Id.equal) ? Some((i, c)) : None
        );
   if (List.length(raw) != List.length(s.panes)) {
     QCheck.Test.fail_report("the open ids and displayed panes disagree");
   };
-  List.map2_exn(raw, s.panes, ~f=((i, c), pane) =>
-    pane_pieces(~borders, ~first=i == 0, c, pane)
-  )
-  |> List.concat
-  |> Id.Set.of_list;
+  if (List.is_empty(s.ids)) {
+    Segment.ids(editor(m).editor.syntax.segment) |> Id.Set.of_list;
+  } else {
+    List.map2_exn(raw, s.panes, ~f=((i, c), pane) =>
+      pane_pieces(~borders, ~first=i == 0, c, pane)
+    )
+    |> List.concat
+    |> Id.Set.of_list;
+  };
 };
 
-/* Every piece still in the program from a visible pane, and every
-   new piece, remains on screen. No pane can retain deleted text. */
+/* Every formerly visible piece that survives anywhere, and every
+   new piece of the displayed scope, must still be on screen. Formatting
+   can insert whitespace outside a zoom, where it belongs to the slide. */
 let contents = (m: History.Model.t) =>
   List.concat_map(stack(m).panes, ~f=((_, pane)) =>
     MakeTerm.semantic_source(pane.editor.state.zipper)
@@ -250,16 +268,21 @@ let retained = (before, after) => {
   let visible = displayed(~borders=false, before);
   let now = displayed(~borders=true, after);
   let whole = program(after);
-  let missing =
-    Segment.exists_deep(
-      whole,
-      ~f=p => {
-        let id = Piece.id(p);
-        (Id.Set.mem(visible, id) || !Id.Set.mem(was, id))
-        && !Id.Set.mem(now, id);
-      },
+  let scope =
+    switch (stack(after).zoom) {
+    | None => whole
+    | Some(id) =>
+      switch (Segment.find_ctx(whole, id)) {
+      | Some((_, _, Tile({ children, _ }))) => List.concat(children)
+      | _ => QCheck.Test.fail_report("missing zoom body")
+      }
+    };
+  let missing = (pieces, wanted) =>
+    List.exists(Segment.ids(pieces), ~f=id =>
+      wanted(id) && !Id.Set.mem(now, id)
     );
-  if (missing) {
+  if (missing(whole, Id.Set.mem(visible))
+      || missing(scope, id => !Id.Set.mem(was, id))) {
     QCheck.Test.fail_reportf(
       "visible text before %s, now %s in %s",
       OutlineHarness.text(contents(before)),
@@ -619,6 +642,44 @@ let same_editor = (label, source, whole, cell) => {
   };
 };
 
+let required_edit = (source, whole, here, (anchor, focus, op)) => {
+  let drag = m =>
+    Fn.apply_n_times(
+      ~n=abs(focus - anchor),
+      m =>
+        key(
+          m,
+          Select(Resize(Local(anchor < focus ? Right : Left, ByChar))),
+        ),
+      m,
+    );
+  let here = drag(here);
+  let whole = drag(whole);
+  same_editor("start of edit", source, whole, here);
+  let a: Action.t =
+    switch (op) {
+    | 0 => Insert("8")
+    | 1 => Paste("56")
+    | 2 => Destruct(Local(focus == 0 ? Right : Left, ByChar))
+    | _ => Destruct(Local(focus == 4 ? Left : Right, ByChar))
+    };
+  let expected = key(whole, a);
+  let actual = key(here, a);
+  same_editor(Action.show(a), source, expected, actual);
+  retained(here, actual);
+  if (String.equal(U.text_of(actual), U.text_of(whole))) {
+    QCheck.Test.fail_reportf("unchanged after %s", Action.show(a));
+  };
+  let undo = m => step(m, Globals(Undo));
+  let redo = m => step(m, Globals(Redo));
+  let undone = undo(actual);
+  let redone = redo(undone);
+  same_editor("undo", source, whole, undone);
+  same_editor("redo", source, expected, redone);
+  (actual, undone, redone);
+};
+
+/* The result remains part of the program even with an unclosed tail. */
 let targeted = ((members, above, below, (anchor, focus, op))) => {
   let gap = "let a = 1 in\n";
   let name =
@@ -639,51 +700,21 @@ let targeted = ((members, above, below, (anchor, focus, op))) => {
   let id = List.nth_exn(rows, row).id;
   let col = String.length(name) + anchor;
   let opened = show(m, id);
-  let drag = m =>
-    Fn.apply_n_times(
-      ~n=abs(focus - anchor),
-      m =>
-        key(
-          m,
-          Select(Resize(Local(anchor < focus ? Right : Left, ByChar))),
-        ),
-      m,
-    );
-  let here = drag(click(opened, id, 0, col));
   let whole =
-    drag(
-      key(
-        m,
-        Move(
-          Point(
-            {
-              row,
-              col,
-            },
-            None,
-          ),
+    key(
+      m,
+      Move(
+        Point(
+          {
+            row,
+            col,
+          },
+          None,
         ),
       ),
     );
-  same_editor("start of edit", source, whole, here);
-  let a: Action.t =
-    switch (op) {
-    | 0 => Insert("8")
-    | 1 => Paste("56")
-    | 2 => Destruct(Local(focus == 0 ? Right : Left, ByChar))
-    | _ => Destruct(Local(focus == 4 ? Left : Right, ByChar))
-    };
-  let expected = key(whole, a);
-  let actual = key(here, a);
-  same_editor(Action.show(a), source, expected, actual);
-  retained(here, actual);
-  if (String.equal(U.text_of(actual), U.text_of(m))) {
-    QCheck.Test.fail_reportf("unchanged after %s", Action.show(a));
-  };
-  let undo = m => step(m, Globals(Undo));
-  let redo = m => step(m, Globals(Redo));
-  same_editor("undo", source, whole, undo(actual));
-  same_editor("redo", source, expected, redo(undo(actual)));
+  let here = click(opened, id, 0, col);
+  ignore(required_edit(source, whole, here, (anchor, focus, op)));
   true;
 };
 
@@ -713,7 +744,7 @@ let attempt = (m, a) =>
   };
 
 let compare = (accepted, refused, action, m) => {
-  let whole = step(m, act(Join));
+  let whole = step(m, act(Option.is_some(stack(m).zoom) ? ZoomOut : Join));
   switch (attempt(whole, action), attempt(m, action)) {
   | (Ok(expected), Ok(actual)) =>
     same_editor(

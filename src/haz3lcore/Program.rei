@@ -18,3 +18,7 @@ let place: (t, cell) => option(Zipper.t);
 
 /* Leave a leading break to the border, and restore it before a whole edit. */
 let editor: (t, cell) => (Zipper.t, Zipper.t => cell);
+
+/* Cut just inside the given module literal, with a way back to its place. */
+let within: (Id.t, Zipper.t) => option((Zipper.t, Zipper.t => Zipper.t));
+let single: (Id.t, Zipper.t) => t;

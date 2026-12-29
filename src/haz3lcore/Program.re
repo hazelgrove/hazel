@@ -187,3 +187,55 @@ let editor = (p, c) => {
     )
   };
 };
+
+/* Zoom is one cut in the path to the caret. A signature has the
+   same delimiters but the child of its braces has sort Sig. */
+let within = (body, z: Zipper.t) => {
+  let (inside, outer) =
+    List.split_while(z.relatives.ancestors, ~f=((a: Ancestor.t, _)) =>
+      !Id.equal(a.id, body)
+    );
+  let path = (z: Zipper.t, ancestors) => {
+    ...z,
+    relatives: {
+      ...z.relatives,
+      ancestors,
+    },
+  };
+  switch (outer) {
+  | [(a, _), ..._]
+      when
+        Poly.equal(a.form, Compound(ModBody))
+        && Tile.is_complete(Ancestor.zip([], a))
+        && Sort.equal(Ancestor.sort(a), Mod) =>
+    Some((
+      path(z, inside),
+      (
+        (edited: Zipper.t) => path(edited, edited.relatives.ancestors @ outer)
+      ),
+    ))
+  | _ =>
+    /* The empty pair is a single token. Its gap is a caret inside
+       that token. Ordinary insertion at this caret reopens the pair. */
+    switch (z.caret, Zipper.generalized_neighbor(Right, z)) {
+    | (Inner(0), Some(Tile({ id, form: Tok(t), sort: Exp, _ })))
+        when Id.equal(id, body) && Token.is_empty_module(t) =>
+      Some((
+        {
+          ...Zipper.unzip([]),
+          refractors: z.refractors,
+        },
+        (_ => z),
+      ))
+    | _ => None
+    }
+  };
+};
+let single = (id, zipper) => {
+  left: [],
+  active: {
+    id,
+    zipper,
+  },
+  right: [],
+};

@@ -2,19 +2,23 @@ open Haz3lcore;
 open Util;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
+  zoom: option(Id.t),
   ids: list(Id.t),
   panes: list((Id.t, CodeEditable.Model.t)),
   /* Borrow the whole layout from the frame that produced the panes.
      An undo already comes with the layout of the restored program. */
   layout: [@opaque] [@sexp.opaque] [@yojson.opaque] Measured.t,
 };
-let restore: list(Id.t) => t;
+let restore: (~zoom: Id.t=?, list(Id.t)) => t;
+let keep_zoom: (t, CellEditor.Model.t) => CellEditor.Model.t;
 let empty: t;
 let active: (t, Id.t) => bool;
 let current: t => option(CodeEditable.Model.t);
 let refresh: (t, CellEditor.Model.t) => t;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
+  | Zoom(Id.t)
+  | ZoomOut
   | Open(Id.t)
   | Join
   | Close(Id.t)

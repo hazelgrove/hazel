@@ -48,11 +48,11 @@ module Scratchpad = {
     kind: kind_persistent,
   };
 
-  let new_code = (~folded=[], ~opened=[], editor, agent) =>
+  let new_code = (~folded=[], ~opened=[], ~zoom=?, editor, agent) =>
     Code({
       editor,
       agent,
-      stack: CellStack.restore(opened),
+      stack: CellStack.restore(~zoom?, opened),
       outline: lazy(OutlineControl.create(~folded, ())),
     });
 
@@ -119,7 +119,9 @@ module Model = {
      <prefix>:_meta         → slide_meta (current_index, names)
      <prefix>:<name>        → CellEditor.Model.persistent
      <prefix>:<name>:agent  → Agent.Persistent.t
-     outline:<prefix>:<name> → ids of folded rows */
+     outline:<prefix>:<name> → ids of folded rows
+     cells:<prefix>:<name> → open cells, most recent first
+     zoom:<prefix>:<name> → implementation brace, if any */
 module Persist = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type slide_meta = {
@@ -138,6 +140,7 @@ module Persist = {
   [@deriving sexp]
   type ids = list(Id.t);
   let fold_key = (prefix, name) => "outline:" ++ slide_key(prefix, name);
+  let zoom_key = (prefix, name) => "zoom:" ++ slide_key(prefix, name);
   let cells_key = (prefix, name) => "cells:" ++ slide_key(prefix, name);
   let save_ids = (key, ids) =>
     if (!List.is_empty(ids) || Option.is_some(HazelDB.kv_get(key))) {
@@ -248,6 +251,7 @@ module Persist = {
         OutlineControl.folded(Lazy.force(outline)),
       );
       save_ids(cells_key(prefix, sp.name), stack.ids);
+      save_ids(zoom_key(prefix, sp.name), Option.to_list(stack.zoom));
       switch (CellEditor.Model.persist(editor)) {
       | e =>
         /* The slide blob carries the editor only; the conversation
@@ -367,6 +371,7 @@ module Persist = {
           new_code(
             ~folded=load_ids(fold_key(prefix, name)),
             ~opened=load_ids(cells_key(prefix, name)),
+            ~zoom=?List.hd(load_ids(zoom_key(prefix, name))),
             editor,
             Agent.Persistent.unpersist(agent),
           ),
@@ -526,6 +531,7 @@ module Persist = {
         ~f=
           (sp: Scratchpad.persistent) => {
             save_ids(cells_key(prefix, sp.name), []);
+            save_ids(zoom_key(prefix, sp.name), []);
             save_ids(fold_key(prefix, sp.name), []);
             switch (sp.kind) {
             | CodePersist({ editor, agent }) =>

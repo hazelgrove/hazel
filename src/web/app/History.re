@@ -71,6 +71,7 @@ module Update = {
                   Code({
                     ...code,
                     stack,
+                    editor: CellStack.keep_zoom(stack, code.editor),
                   }),
               };
             | _ => old

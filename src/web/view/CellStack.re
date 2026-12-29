@@ -6,13 +6,15 @@ open Util;
    in ids. A temporarily swallowed item retains its place in ids. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
+  zoom: option(Id.t),
   ids: list(Id.t),
   panes: list((Id.t, CodeEditable.Model.t)),
   /* Borrow the whole layout from the frame that produced the panes.
      An undo already comes with the layout of the restored program. */
   layout: [@opaque] [@sexp.opaque] [@yojson.opaque] Measured.t,
 };
-let restore = ids => {
+let restore = (~zoom=?, ids) => {
+  zoom,
   ids,
   panes: [],
   layout: Measured.empty,
@@ -78,7 +80,7 @@ let local_statics = (measured, syntax: CachedSyntax.t, st: CachedStatics.t) => {
   };
 };
 
-let project = (w: CodeEditable.Model.t, p, s, c: Program.cell) => {
+let project = (w: CodeEditable.Model.t, root, p, s, c: Program.cell) => {
   let prior = pane(s, c.id);
   let (zipper, _) = Program.editor(p, c);
   let prev = Option.value(prior, ~default=w);
@@ -111,6 +113,7 @@ let project = (w: CodeEditable.Model.t, p, s, c: Program.cell) => {
       ...w,
       editor: {
         ...w.editor,
+        root,
         state,
         syntax,
       },
@@ -144,15 +147,40 @@ let visible = (s, ids) => {
          },
        );
 };
+/* The same item cuts apply inside a module. Leaving it, for example
+   by following a reference to an outer definition, shows the slide. */
+let scope = (s, e: Editor.t) => {
+  let z = e.state.zipper;
+  switch (s.zoom) {
+  | None => Some((e.root, z, Fn.id))
+  | Some(body) =>
+    Program.within(body, z)
+    |> Option.map(~f=((members, put)) => (Sort.Mod, members, put))
+  };
+};
 let divide = (s, e: Editor.t) =>
-  Program.divide(~root=e.root, ~prefer=?List.hd(s.ids), e.state.zipper);
+  Option.map(
+    scope(s, e),
+    ~f=((root, z, put)) => {
+      let p =
+        switch (s.zoom) {
+        | Some(body) when active(s, body) || List.is_empty(Zipper.zip(z)) =>
+          Program.single(body, z)
+        | _ => Program.divide(~root, ~prefer=?List.hd(s.ids), z)
+        };
+      (root, p, put);
+    },
+  );
 
-let refresh = (s, whole: CellEditor.Model.t) =>
-  switch (s.ids) {
-  | [] => empty
-  | _ =>
-    let w = whole.editor;
-    let p = divide(s, w.editor);
+let refresh = (s, whole: CellEditor.Model.t) => {
+  let w = whole.editor;
+  switch (List.is_empty(s.ids) ? None : divide(s, w.editor)) {
+  | None =>
+    if (Option.is_some(s.zoom)) {
+      focus();
+    };
+    empty;
+  | Some((root, p, _)) =>
     let id = Program.active(p).id;
     if (!active(s, id)) {
       focus();
@@ -163,16 +191,20 @@ let refresh = (s, whole: CellEditor.Model.t) =>
       List.filter_map(cells, ~f=(c: Program.cell) =>
         List.mem(wanted.ids, c.id, ~equal=Id.equal) ? None : Some(c.id)
       );
-    let panes = List.map(cells, ~f=project(w, p, wanted));
+    let panes = List.map(cells, ~f=project(w, root, p, wanted));
     {
       layout: w.editor.syntax.measured,
+      zoom: s.zoom,
       ids: wanted.ids @ extra,
       panes,
     };
   };
+};
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
+  | Zoom(Id.t)
+  | ZoomOut
   | Open(Id.t)
   | Join
   | Close(Id.t)
@@ -197,27 +229,70 @@ let moved = (whole: CellEditor.Model.t, state: Editor.Model.state) => {
   };
 };
 
-let place = (s, whole: CellEditor.Model.t, id, model: CodeEditable.Model.t) => {
-  let p = divide(s, whole.editor.editor);
-  let state = model.editor.state;
-  List.find(
-    Program.cells(~keep=(i, _) => Id.equal(i, id), p), ~f=(c: Program.cell) =>
-    Id.equal(id, c.id)
-  )
-  |> Option.bind(~f=c => {
-       let (_, put) = Program.editor(p, c);
-       Program.place(p, put(state.zipper));
-     })
+/* Validate the destination before publishing the new caret. A stale
+   button may name an unfinished brace, a signature or another form. */
+let enter = (~prefer=?, body, whole: CellEditor.Model.t) => {
+  let z = Zipper.clear_buffer(whole.editor.editor.state.zipper);
+  let within = z => Option.is_some(Program.within(body, z));
+  let at =
+    prefer
+    |> Option.bind(~f=Move.jump_to_tile(z, _))
+    |> Option.filter(~f=within);
+  let start = () =>
+    Move.jump_to_side_of_id(Left, z, body)
+    |> Option.bind(~f=Move.by_char(Right))
+    |> Option.filter(~f=within);
+  (Option.is_some(at) ? at : start())
   |> Option.map(~f=zipper =>
        moved(
          whole,
          {
-           ...state,
            zipper,
+           col_target: None,
          },
        )
      );
 };
+
+/* Undo can restore a caret outside the module that is open now. */
+let keep_zoom = (s, whole: CellEditor.Model.t) =>
+  switch (s.zoom) {
+  | Some(body)
+      when
+        Option.is_none(
+          Program.within(body, whole.editor.editor.state.zipper),
+        ) =>
+    Option.value(
+      enter(~prefer=?List.hd(s.ids), body, whole),
+      ~default=whole,
+    )
+  | _ => whole
+  };
+let place = (s, whole: CellEditor.Model.t, id, model: CodeEditable.Model.t) =>
+  Option.bind(
+    divide(s, whole.editor.editor),
+    ~f=((_, p, restore)) => {
+      let state = model.editor.state;
+      List.find(
+        Program.cells(~keep=(i, _) => Id.equal(i, id), p),
+        ~f=(c: Program.cell) =>
+        Id.equal(id, c.id)
+      )
+      |> Option.bind(~f=c => {
+           let (_, put) = Program.editor(p, c);
+           Program.place(p, put(state.zipper));
+         })
+      |> Option.map(~f=zipper =>
+           moved(
+             whole,
+             {
+               ...state,
+               zipper: restore(zipper),
+             },
+           )
+         );
+    },
+  );
 
 let focus_view = (s, whole) => {
   focus();
@@ -337,6 +412,104 @@ let navigate =
   };
 };
 
+/* Commands that delete up to a line edge must stop at an invisible
+   brace if it shares that line. A member boundary is never a brace. */
+let limit = (action: Action.t, z: Zipper.t) => {
+  let edge = CodeEditable.View.at_edge;
+  let touches = d => {
+    let at = Move.unselect_at_focus(Zipper.set_focus(z, d));
+    Option.exists(Move.to_linebreak_raw(d, at), ~f=edge(d));
+  };
+  let stop = (d, z) => edge(d, z) ? `Stop : `Whole;
+  switch (action) {
+  | ToggleLineComment => touches(Left) || touches(Right) ? `Body : `Whole
+  | _ when !Selection.is_empty(z.selection) => `Whole
+  /* Inside the first token even a word deletion takes that token. */
+  | Destruct(Local(d, _)) => stop(d, z)
+  | AdjustIndent(_, AtBoundary)
+  | Cut => stop(Left, z)
+  | Destruct(Line(Left)) =>
+    edge(Left, z) ? `Stop : touches(Left) ? `Body : `Whole
+  | _ => `Whole
+  };
+};
+
+let protected = (s, a: CodeEditable.Update.t, whole: CellEditor.Model.t, run) => {
+  open Updated;
+  let w = whole.editor;
+  let e = w.editor;
+  let in_editor = editor => {
+    ...whole,
+    editor: {
+      ...w,
+      editor,
+    },
+  };
+  switch (s.zoom, a) {
+  | (
+      Some(body),
+      Perform(
+        (Destruct(_) | AdjustIndent(_, AtBoundary) | Cut | ToggleLineComment) as key,
+      ),
+    ) =>
+    let zipper = Zipper.clear_buffer(e.state.zipper);
+    switch (Program.within(body, zipper)) {
+    | None => run(whole)
+    | Some((members, put)) =>
+      switch (limit(key, members)) {
+      | `Whole => run(whole)
+      | `Stop =>
+        return_quiet(
+          ~recalculate=true,
+          (
+            s,
+            moved(
+              whole,
+              {
+                ...e.state,
+                zipper,
+              },
+            ),
+          ),
+        )
+      | `Body =>
+        let syntax = layout(e.syntax, members, None);
+        let editor: Editor.t = {
+          ...e,
+          root: Mod,
+          state: {
+            ...e.state,
+            zipper: members,
+          },
+          syntax,
+        };
+        let* (s, changed: CellEditor.Model.t) = run(in_editor(editor));
+        let state = changed.editor.editor.state;
+        let editor = {
+          ...changed.editor.editor,
+          root: e.root,
+          state: {
+            ...state,
+            zipper: put(state.zipper),
+          },
+          syntax: CachedSyntax.mark_old(e.syntax),
+        };
+        (
+          s,
+          {
+            ...changed,
+            editor: {
+              ...changed.editor,
+              editor,
+            },
+          },
+        );
+      }
+    };
+  | _ => run(whole)
+  };
+};
+
 let in_cell =
     (
       ~settings,
@@ -356,18 +529,26 @@ let in_cell =
     switch (target) {
     | None => stay()
     | Some(w) =>
-      let* edited = CellEditor.Update.update(~settings, MainEditor(a), w);
-      (
-        use(
-          s,
-          id,
-          {
-            ...local,
-            context_menu: None,
-          },
-        ),
-        edited,
-      );
+      protected(
+        s,
+        a,
+        w,
+        w => {
+          let* edited =
+            CellEditor.Update.update(~settings, MainEditor(a), w);
+          (
+            use(
+              s,
+              id,
+              {
+                ...local,
+                context_menu: None,
+              },
+            ),
+            edited,
+          );
+        },
+      )
     };
   };
   switch (a) {
@@ -418,7 +599,11 @@ let in_cell =
 let update = (~settings, action, s, whole: CellEditor.Model.t) => {
   open Updated;
   let stay = () => return_quiet((s, whole));
-  let join = () => focus_view(empty, whole);
+  let join = () =>
+    switch (s.zoom) {
+    | None => focus_view(empty, whole)
+    | Some(body) => focus_view(restore(~zoom=body, [body]), whole)
+    };
   let here = a =>
     switch (List.hd(s.ids), current(s)) {
     | (Some(id), Some(local)) => in_cell(~settings, s, whole, id, a, local)
@@ -451,6 +636,12 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
     };
   };
   switch (action) {
+  | Zoom(body) =>
+    switch (enter(body, whole)) {
+    | None => stay()
+    | Some(w) => focus_view(restore(~zoom=body, [body]), w)
+    }
+  | ZoomOut => focus_view(empty, whole)
   | Join => join()
   | Close(id) => close(id)
   | Open(id) =>
@@ -460,6 +651,12 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
         MainEditor(Perform(Move(Goal(TileId(id))))),
         whole,
       );
+    let s =
+      switch (s.zoom) {
+      | Some(_) when Option.is_none(scope(s, result.model.editor.editor)) => empty
+      | Some(body) when active(s, body) => restore(~zoom=body, [])
+      | _ => s
+      };
     focus_view(select(s, id), result.model);
   | Here(a) => here(a)
   | In(id, a) =>
@@ -498,7 +695,15 @@ module View = {
       let toolbar =
         Node.div(
           ~attrs=[Attr.class_("cell-toolbar")],
-          [button("Show whole program", "Whole program", Join)],
+          switch (s.zoom) {
+          | None => [button("Show whole program", "Whole program", Join)]
+          | Some(body) => [
+              button("Zoom out to program", "Zoom out", ZoomOut),
+              active(s, body)
+                ? Node.none
+                : button("Show whole module", "Whole module", Join),
+            ]
+          },
         );
       let cell = (i, (id, local)) => {
         let current = active(s, id);
@@ -518,7 +723,8 @@ module View = {
           ~key=Id.to_string(id),
           ~attrs=[Attr.classes(["program-cell", current ? "current" : ""])],
           [
-            button("Close cell", {js|×|js}, Close(id)),
+            Option.exists(s.zoom, ~f=Id.equal(id))
+              ? Node.none : button("Close cell", {js|×|js}, Close(id)),
             draw(
               ~inject=send,
               ~selected,

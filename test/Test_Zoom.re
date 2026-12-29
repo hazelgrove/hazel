@@ -1,0 +1,873 @@
+open Web;
+open Haz3lcore;
+open Alcotest;
+open Test_CellStack;
+
+/* A zoom goes to the implementation and keeps the slide as the owner
+   of the program, even when only one member is open. */
+let inside = (m, id) => Option.exists(stack(m).zoom, ~f=Id.equal(id));
+let enter = (m, entry: Outline.entry) => {
+  let body = Option.value_exn(entry.body);
+  let z = step(m, act(Zoom(body)));
+  visible(z, [body]);
+  check(bool, "entered the module", true, inside(z, body));
+  (body, z);
+};
+let leave = m => step(m, act(ZoomOut));
+let open_one = (z, entry: Outline.entry) => {
+  let x = List.hd_exn(entry.children).id;
+  let only = show(z, x);
+  visible(only, [x]);
+  (x, only);
+};
+
+let edit = () =>
+  with_slide(
+    "let a = 1 in\nmodule M = {let x = a + 2; let y = x} in\nM.y", (m, rows) => {
+    let entry = List.nth_exn(rows, 1);
+    let (body, z) = enter(m, entry);
+    check(
+      string,
+      "members",
+      "let x = a + 2; let y = x",
+      OutlineHarness.text(contents(z)),
+    );
+    check(
+      bool,
+      "a from outside the module",
+      true,
+      List.is_empty(pane(z, body).statics.error_ids),
+    );
+    let (x, only) = open_one(z, entry);
+    visible(step(only, act(Close(x))), [body]);
+    let typed = key(click(only, x, 0, 13), Insert("3"));
+    let joined = step(typed, act(Join));
+    visible(joined, [body]);
+    let out = leave(joined);
+    visible(out, []);
+    check(
+      string,
+      "changed just the 2",
+      "let a = 1 in\nmodule M = {let x = a + 23; let y = x} in\nM.y",
+      U.text_of(out),
+    );
+    check(
+      string,
+      "undo from outside",
+      U.text_of(m),
+      U.text_of(step(out, Globals(Undo))),
+    );
+    let jump =
+      key(click(only, x, 0, 9), Move(Goal(BindingSiteOfIndicatedVar)));
+    visible(jump, []);
+    check(int, "reached a", 0, fst(site(jump)).row);
+  });
+let signature = () =>
+  with_slide("module M : { let x : Int } = { let x = 1 } in M.x", (m, rows) => {
+    let (body, z) = enter(m, List.hd_exn(rows));
+    check(
+      string,
+      "second pair of braces",
+      " let x = 1 ",
+      OutlineHarness.text(contents(z)),
+    );
+    let changed = key(click(z, body, 0, 10), Insert("7"));
+    check(
+      string,
+      "implementation only",
+      "module M : { let x : Int } = { let x = 17 } in M.x",
+      U.text_of(changed),
+    );
+    check(bool, "same body", true, inside(changed, body));
+  });
+
+/* A click queued before a change must validate the target on arrival. */
+let stale = () => {
+  let same = (m, id) => {
+    let at = key(m, Move(End));
+    let after = step(at, act(Zoom(id)));
+    check(bool, "same caret", true, Poly.equal(zipper(at), zipper(after)));
+    visible(after, []);
+  };
+  List.iter(["(1)", "let a = 1 in a"], ~f=text =>
+    with_slide(text, (m, _) =>
+      same(m, Piece.id(List.hd_exn(Zipper.zip(zipper(m)))))
+    )
+  );
+  let source =
+    Test_Editing.mk_zipper("module M = {\n  let x = 1¦")
+    |> MakeTerm.semantic_source;
+  let rows = Outline.build(Outline.create(), source);
+  let entry = List.hd_exn(rows);
+  check(bool, "unfinished", true, Option.is_none(entry.body));
+  let m = page(source);
+  let brace =
+    List.find_exn(editor(m).editor.syntax.missing_shards, ~f=t =>
+      Poly.equal(t.form, Compound(ModBody))
+    );
+  same(m, brace.id);
+  let done_ = key(key(m, Move(End)), Insert("}"));
+  let rows =
+    Outline.build(
+      Outline.create(),
+      MakeTerm.semantic_source(zipper(done_)),
+    );
+  ignore(enter(done_, List.hd_exn(rows)));
+};
+
+/* Reuse the same row through a change to just its body. */
+let button = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  let panel = OutlineSidebar.create();
+  let source = OutlineHarness.seg("module M = {} in 0");
+  let md = List.hd_exn(Outline.build(Outline.create(), source));
+  let show = body =>
+    OutlineSidebar.view(
+      ~jump=_ => Ui_effect.Ignore,
+      ~toggle=_ => Ui_effect.Ignore,
+      ~marks=OutlineTree.empty,
+      ~path=[],
+      panel,
+      [
+        {
+          ...md,
+          body,
+        },
+      ],
+    )
+    |> H.unsafe_convert_exn
+    |> H.select(~selector=".outline-row .open-cell")
+    |> List.length;
+  check(int, "unfinished", 1, show(None));
+  check(int, "closed", 2, show(md.body));
+  check(int, "reopened", 1, show(None));
+};
+
+/* At an actual edge, clear an outstanding offer and leave the
+   written brace and caret alone, also in an individual member. */
+let both = (program, test) =>
+  with_slide(
+    program,
+    (m, rows) => {
+      let entry = List.hd_exn(rows);
+      let (body, z) = enter(m, entry);
+      test(body, z);
+      test(body, snd(open_one(z, entry)));
+    },
+  );
+let edges = () =>
+  both("module M = {let x = 1} in M.x", (body, z) => {
+    let stop = (m, a) => {
+      let after = key(m, a);
+      check(
+        bool,
+        Action.show(a),
+        true,
+        inside(after, body) && Poly.equal(zipper(m), zipper(after)),
+      );
+    };
+    let at = key(z, Move(Start));
+    let end_ = key(at, Move(End));
+    List.iter(
+      [Action.ByChar, BySmart, ByToken],
+      ~f=by => {
+        stop(at, Destruct(Local(Left, by)));
+        stop(end_, Destruct(Local(Right, by)));
+      },
+    );
+    stop(at, AdjustIndent(Left, AtBoundary));
+    stop(at, Destruct(Line(Left)));
+    stop(at, Cut);
+  });
+let inner = () =>
+  both("module M = {let x = 1} in M.x", (_, z) => {
+    let at = key(key(z, Move(Start)), Move(Local(Right, ByChar)));
+    let whole = leave(at);
+    List.iter(
+      [Util.Direction.Right, Left],
+      ~f=d => {
+        let a = Action.Destruct(Local(d, ByToken));
+        let control = key(whole, a);
+        check(
+          bool,
+          "the token under the caret can be deleted",
+          false,
+          String.equal(U.text_of(control), U.text_of(z)),
+        );
+        same_editor(
+          "token inside the body",
+          MakeTerm.semantic_source(zipper(at)),
+          control,
+          key(at, a),
+        );
+      },
+    );
+  });
+let offer = () =>
+  both("module M = {1} in 0", (body, z) => {
+    List.iter(
+      [
+        Action.Destruct(Local(Left, ByChar)),
+        Destruct(Local(Right, ByChar)),
+        Cut,
+      ],
+      ~f=a => {
+        let at =
+          key(
+            z,
+            Move(
+              switch (a) {
+              | Destruct(Local(Right, _)) => End
+              | _ => Start
+              },
+            ),
+          );
+        let offered = key(at, Buffer(Set(LLM("7"))));
+        check(
+          bool,
+          "7 offered",
+          true,
+          Selection.non_empty_parsed_buffer(zipper(offered).selection),
+        );
+        let result = key(offered, a);
+        check(string, "braces", U.text_of(at), U.text_of(result));
+        check(
+          bool,
+          "same site, no offer",
+          true,
+          inside(result, body)
+          && Poly.equal(site(at), site(result))
+          && !Selection.is_buffer(zipper(result).selection)
+          && List.for_all(stack(result).panes, ~f=((_, p)) =>
+               !Selection.is_buffer(p.editor.state.zipper.selection)
+             ),
+        );
+      },
+    )
+  });
+let line = () =>
+  both("module M = { let x = 1 } in M.x", (body, z) => {
+    let at = click(z, List.hd_exn(ids(z)), 0, 5);
+    let changed = key(at, Destruct(Line(Left)));
+    check(
+      string,
+      "bounded prefix",
+      "module M = {x = 1 } in M.x",
+      U.text_of(changed),
+    );
+    check(bool, "still zoomed", true, inside(changed, body));
+    check(
+      string,
+      "undo returns the prefix",
+      U.text_of(z),
+      U.text_of(step(changed, Globals(Undo))),
+    );
+  });
+let line_comment = () =>
+  both("module M = {let x = 1} in M.x", (body, z) => {
+    let raw =
+      OutlineHarness.seg(~root=Mod, "let x = 1")
+      |> Zipper.unzip(~direction=Left);
+    let control =
+      Test_Program.perform(~root=Mod, ToggleLineComment, raw) |> Zipper.zip;
+    check(
+      string,
+      "comment inside braces",
+      "#let x = 1#",
+      Printer.of_segment(~holes="", ~refractors=[], control),
+    );
+    let changed = key(z, ToggleLineComment);
+    check(
+      string,
+      "the same comment in context",
+      "module M = {" ++ OutlineHarness.text(control) ++ "} in M.x",
+      U.text_of(changed),
+    );
+    check(bool, "still zoomed", true, inside(changed, body));
+    check(
+      string,
+      "uncomment",
+      U.text_of(z),
+      U.text_of(key(changed, ToggleLineComment)),
+    );
+  });
+
+/* Invoke the actual contextual action installed in the command palette. */
+let palette_select_all = (m: History.Model.t) => {
+  let captured = ref(None);
+  let cursor =
+    Page.Selection.get_cursor_info(
+      ~inject=a => Ui_effect.of_sync_fun(() => captured := Some(a), ()),
+      ~selection=m.current.selection,
+      m.current,
+    );
+  let command =
+    List.find_exn(cursor.contextual_actions, ~f=(a: ContextualAction.t) =>
+      Poly.equal(a.id, ShortcutAction.SelectAll)
+    );
+  Ui_effect.Expert.handle(
+    ~on_exn=raise,
+    Option.value_exn(command.update_action),
+  );
+  Option.value_exn(captured^);
+};
+
+/* Both the palette and the global action select exactly the text
+   between the braces, not the full program named by the editor. */
+let select_all = () =>
+  both("module M = {let x = 1} in 2", (body, z) => {
+    List.iter(
+      [
+        Page.Update.Globals(ActiveEditor(Select(All))),
+        palette_select_all(z),
+      ],
+      ~f=a => {
+        let chosen = step(z, a);
+        let at = fst(site(chosen));
+        let other =
+          Zipper.selection_anchor_point(
+            editor(chosen).editor.syntax.measured,
+            zipper(chosen),
+          )
+          |> Option.value_exn;
+        check(
+          pair(int, int),
+          "selected columns",
+          (12, 21),
+          (min(at.col, other.col), max(at.col, other.col)),
+        );
+        let erased = key(chosen, Destruct(Local(Left, ByChar)));
+        check(
+          string,
+          "only the members",
+          "module M = {} in 2",
+          U.text_of(erased),
+        );
+        check(bool, "same module", true, inside(erased, body));
+        let restored = step(erased, Globals(Undo));
+        check(string, "one undo", U.text_of(z), U.text_of(restored));
+        check(bool, "still zoomed", true, inside(restored, body));
+        let filled = key(erased, Insert("7"));
+        check(string, "refill", "module M = {7} in 2", U.text_of(filled));
+        check(bool, "still zoomed on refill", true, inside(filled, body));
+      },
+    )
+  });
+let empty = () =>
+  with_slide("module M = {} in 2", (m, rows) => {
+    let (body, z) = enter(m, List.hd_exn(rows));
+    let filled = key(z, Insert("7"));
+    check(string, "after typing", "module M = {7} in 2", U.text_of(filled));
+    check(bool, "kept the opening brace", true, inside(filled, body));
+    let back = step(filled, Globals(Undo));
+    check(string, "after undo", U.text_of(m), U.text_of(back));
+    check(bool, "zoom restored", true, inside(back, body));
+  });
+
+/* Compare with positions measured on the original program, without
+   cutting the zipper. The two braces remain outside the selection. */
+let span = (m, body) =>
+  Option.value_exn(
+    Measured.find_opt_by_id(body, editor(m).editor.syntax.measured),
+  );
+let selected_body = (m, body) => {
+  let span = span(m, body);
+  let start = {
+    ...span.origin,
+    col: span.origin.col + 1,
+  };
+  let stop = {
+    ...span.last,
+    col: span.last.col - 1,
+  };
+  let chosen = key(m, Select(All));
+  let focus = fst(site(chosen));
+  let anchor =
+    Zipper.selection_anchor_point(
+      editor(chosen).editor.syntax.measured,
+      zipper(chosen),
+    )
+    |> Option.value(~default=focus);
+  if (!Poly.equal((start, stop), (anchor, focus))
+      && !Poly.equal((stop, start), (anchor, focus))) {
+    QCheck.Test.fail_reportf(
+      "selected outside the members of %s",
+      U.text_of(m),
+    );
+  };
+};
+
+/* A required edit inside the literal changes the written operand,
+   with the same undo and redo in the program, literal and member. */
+let direct = {
+  let check =
+      (
+        (
+          (at_mod, nested, signed, member),
+          (multi, unfinished),
+          (anchor, focus, op),
+        ),
+      ) => {
+    let root = at_mod ? Sort.Mod : Exp;
+    let outer = nested ? "module A = {" : "";
+    let header = signed ? "module B : {let x : Int} = {" : "module B = {";
+    let prefix = outer ++ header;
+    let line = multi ? "let a = 0;\n" : "";
+    let tail = unfinished ? "module C = {let t = " : "0";
+    let text =
+      prefix
+      ++ line
+      ++ "let x = 1234;let y = x}"
+      ++ (nested ? "}" : "")
+      ++ (at_mod ? "; " : " in ")
+      ++ tail;
+    let source = OutlineHarness.seg(~root, text);
+    let m = page(~root, source);
+    let item = List.hd_exn(Outline.build(~root, Outline.create(), source));
+    let entry = nested ? List.hd_exn(item.children) : item;
+    let (body, z) = enter(m, entry);
+    if (!
+          Poly.equal(
+            span(m, body).origin,
+            Util.Point.mk(~row=0, ~col=String.length(prefix) - 1),
+          )) {
+      QCheck.Test.fail_reportf("wrong brace in %s", text);
+    };
+    selected_body(z, body);
+    let x = List.nth_exn(entry.children, multi ? 1 : 0).id;
+    let row = multi ? 1 : 0;
+    let col = 8 + anchor;
+    let site =
+      Util.Point.mk(~row, ~col=col + (multi ? 0 : String.length(prefix)));
+    let there = key(m, Move(Point(site, None)));
+    let here =
+      member ? click(show(z, x), x, 0, col) : click(z, body, row, col);
+    let (actual, undone, redone) =
+      required_edit(source, there, here, (anchor, focus, op));
+    List.iter(
+      [actual, undone, redone],
+      ~f=after => {
+        if (!inside(after, body)) {
+          QCheck.Test.fail_reportf("lost zoom in %s", text);
+        };
+        visible(after, [member ? x : body]);
+      },
+    );
+    true;
+  };
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=100,
+    "an edit in the implementation matches the same written point in the program",
+    QCheck.(
+      triple(
+        quad(bool, bool, bool, bool),
+        pair(bool, bool),
+        triple(int_bound(4), int_bound(4), int_bound(3)),
+      )
+    ),
+    check,
+  );
+};
+
+/* A zoomed key must not build or check its term a second time. */
+let key_work = () => {
+  let run = (suffix, view) =>
+    with_slide(
+      "module M = {let x = 1" ++ suffix ++ "} in M.x",
+      (m, rows) => {
+        let entry = List.hd_exn(rows);
+        let at =
+          switch (view) {
+          | `Whole =>
+            key(m, Move(Point(Util.Point.mk(~row=0, ~col=21), None)))
+          | `Body =>
+            let (body, z) = enter(m, entry);
+            click(z, body, 0, 9);
+          | `Member =>
+            let (x, z) = open_one(snd(enter(m, entry)), entry);
+            click(z, x, 0, 9);
+          };
+        let (after, cost) = work(() => key(at, Insert("2")));
+        check(
+          bool,
+          "edited x",
+          true,
+          String.is_substring(U.text_of(after), ~substring="x = 12"),
+        );
+        cost;
+      },
+    );
+  List.iter(
+    [";let y = 2", "\nlet y = 2"],
+    ~f=suffix => {
+      let whole = run(suffix, `Whole);
+      check(list(int), "zoomed body" ++ suffix, whole, run(suffix, `Body));
+      check(list(int), "member" ++ suffix, whole, run(suffix, `Member));
+      Stdio.printf(
+        "counts %s\n",
+        String.concat(~sep=",", List.map(whole, ~f=Int.to_string)),
+      );
+    },
+  );
+};
+
+/* A complete pair of written braces encloses the caret exactly when
+   its zoom survives. Check the enclosing path and its inverse too. */
+let scope = (body, m) => {
+  let syntax = editor(m).editor.syntax;
+  let here = fst(site(m));
+  let expected =
+    !List.exists(syntax.missing_shards, ~f=t => Id.equal(t.id, body))
+    && Id.Map.mem(syntax.measured.tiles, body)
+    && Option.exists(Measured.find_opt_by_id(body, syntax.measured), ~f=span =>
+         Util.Point.compare(span.origin, here) < 0
+         && Util.Point.compare(here, span.last) < 0
+       );
+  if (!Bool.equal(expected, inside(m, body))
+      || !expected
+      && !List.is_empty(ids(m))) {
+    QCheck.Test.fail_reportf(
+      "expected inside=%b at %d,%d in %s",
+      expected,
+      here.row,
+      here.col,
+      U.text_of(m),
+    );
+  };
+  switch (Program.within(body, zipper(m))) {
+  | Some((members, put))
+      when expected && Poly.equal(put(members), zipper(m)) =>
+    ()
+  | None when !expected => ()
+  | _ =>
+    QCheck.Test.fail_reportf(
+      "the cut disagrees with the measured program %s",
+      U.text_of(m),
+    )
+  };
+};
+
+/* Protect a brace only when the deletion reaches that very piece. For comments a line
+   meeting either brace ends there, just as in the standalone body. */
+let reference = (m, a: Action.t) =>
+  switch (stack(m).zoom) {
+  | None => `Program
+  | Some(body) =>
+    let span = span(m, body);
+    let z = zipper(m);
+    let here = fst(site(m));
+    let from =
+      Zipper.selection_anchor_point(editor(m).editor.syntax.measured, z)
+      |> Option.value(~default=here);
+    /* A projector can occupy zero columns. Its neighbour on the
+       deletion side, not just the column, decides which piece goes. */
+    let edge = d =>
+      switch (z.caret) {
+      | Outer =>
+        Option.exists(Zipper.generalized_neighbor(d, z), ~f=p =>
+          Id.equal(Piece.id(p), body)
+        )
+      | Inner(_) =>
+        span.origin.row == span.last.row
+        && span.origin.col
+        + 2 == span.last.col
+        && Option.exists(Zipper.caret_token(z), ~f=Token.is_empty_module)
+      };
+    switch (a) {
+    | ToggleLineComment
+        when
+          min(here.row, from.row) == span.origin.row
+          || max(here.row, from.row) == span.last.row =>
+      `Members(body)
+    | _ when !Selection.is_empty(z.selection) => `Program
+    | Destruct(Local(d, _)) when edge(d) => `Stop
+    | Cut when edge(Left) => `Stop
+    | _ => `Program
+    };
+  };
+
+/* Judge line commands on the visible members and put the result
+   back in the original context to compare the entire written source. */
+let on_members = (m, body, a) => {
+  let (members, put) = Option.value_exn(Program.within(body, zipper(m)));
+  let actual = attempt(m, Globals(ActiveEditor(a)));
+  switch (Comment.go(members, ~root=Mod), actual) {
+  | (Some(changed), Ok(next)) =>
+    let expected = put(changed);
+    let text = z => MakeTerm.semantic_source(z) |> OutlineHarness.text;
+    let location = z => {
+      let measured = CachedSyntax.init(z).measured;
+      (
+        text(z),
+        Zipper.Caret.point(measured, z),
+        Zipper.selection_anchor_point(measured, z),
+        z.selection.mode,
+        z.selection.focus,
+      );
+    };
+    if (!Poly.equal(location(expected), location(zipper(next)))) {
+      QCheck.Test.fail_reportf(
+        "bounded %s gave %s instead of %s",
+        Action.show(a),
+        text(zipper(next)),
+        text(expected),
+      );
+    };
+    retained(m, next);
+    next;
+  | (None, Error(msg))
+      when String.equal(Action.Failure.show(Cant_destruct), msg) => m
+  | _ =>
+    QCheck.Test.fail_reportf(
+      "different refusal of bounded %s",
+      Action.show(a),
+    )
+  };
+};
+let start = (source, offset) => {
+  let entry = List.hd_exn(Outline.build(Outline.create(), source));
+  let md = offset mod 2 == 0 ? entry : List.last_exn(entry.children);
+  let (_, z) = enter(page(source), md);
+  let z = offset mod 4 < 2 ? z : snd(open_one(z, md));
+  let move = m =>
+    switch (attempt(m, Globals(ActiveEditor(Move(Local(Left, ByToken)))))) {
+    | Ok(next) => next
+    | Error(_) => m
+    };
+  offset mod 3 == 0
+    ? z : Fn.apply_n_times(~n=offset mod 7, move, key(z, Move(End)));
+};
+
+/* Apply every edit or exact refusal to a second editor outside the
+   zoom. Use the measured limits above for the two bounded commands. */
+let histories = {
+  let accepted = QuickAndSlow.aim(~minimum=50, "accepted whole edits");
+  let refused = QuickAndSlow.aim("paired refusals");
+  let stops = QuickAndSlow.aim("brace stops");
+  let comments = QuickAndSlow.aim("bounded comments");
+  let moves = QuickAndSlow.aim("moves and selections");
+  let compare = Test_CellStack.compare(accepted, refused);
+  let single = (m, a: Action.t) => {
+    let action = Page.Update.Globals(ActiveEditor(a));
+    let next =
+      switch (a) {
+      | Move(_)
+      | Select(_)
+      | Unselect =>
+        QuickAndSlow.reach(moves);
+        switch (attempt(m, action)) {
+        | Ok(next) => next
+        | Error(_) => m
+        };
+      | _ =>
+        switch (reference(m, a)) {
+        | `Program => compare(action, m)
+        | `Stop =>
+          QuickAndSlow.reach(stops);
+          let after = key(m, a);
+          if (!Poly.equal(zipper(m), zipper(after))) {
+            QCheck.Test.fail_reportf(
+              "crossed a brace with %s in %s to %s, left %s, right %s",
+              Action.show(a),
+              U.text_of(m),
+              U.text_of(after),
+              Option.value(
+                Zipper.neighbor_token(Left, zipper(m)),
+                ~default="none",
+              ),
+              Option.value(
+                Zipper.neighbor_token(Right, zipper(m)),
+                ~default="none",
+              ),
+            );
+          };
+          after;
+        | `Members(body) =>
+          QuickAndSlow.reach(comments);
+          on_members(m, body, a);
+        }
+      };
+    Option.iter(stack(m).zoom, ~f=body => scope(body, next));
+    next;
+  };
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=100,
+    ~aims=[accepted, refused, stops, comments, moves],
+    "mixed edits agree with the full program up to each measured brace",
+    EditorPrograms.in_module(),
+    ((source, offset, actions)) => {
+      let first = start(source, offset);
+      let last = List.fold(actions, ~init=first, ~f=single);
+      if (!List.is_empty(last.undo_stack)) {
+        let back = compare(Globals(Undo), last);
+        ignore(compare(Globals(Redo), back));
+      };
+      true;
+    },
+  );
+};
+
+/* Undo an edit made outside the zoom. Keep the member the user has
+   since opened, including its module and the caret inside that module. */
+let restore = () =>
+  Test_SaveLeft.with_clean_store(
+    () =>
+      with_slide(
+        "let a = 1 in\nmodule M = {module N = {let x = a; let y = x}} in M.N.y",
+        (m, rows) => {
+        let inner = List.hd_exn(List.nth_exn(rows, 1).children);
+        let y = List.nth_exn(inner.children, 1).id;
+        let changed =
+          key(
+            key(m, Move(Point(Util.Point.mk(~row=0, ~col=9), None))),
+            Insert("2"),
+          );
+        let (body, z) = enter(changed, inner);
+        let opened = show(z, y);
+        let before = step(opened, Globals(Undo));
+        check(string, "outer edit undone", U.text_of(m), U.text_of(before));
+        let again = step(before, Globals(Redo));
+        check(
+          string,
+          "outer edit redone",
+          U.text_of(changed),
+          U.text_of(again),
+        );
+        Editors.Store.save(~autosave=false, again.current.editors);
+        let reloaded = Frames.finish(Updated.return(History.Model.load()));
+        List.iter(
+          [before, again, reloaded],
+          ~f=after => {
+            check(bool, "same inner module", true, inside(after, body));
+            visible(after, [y]);
+            scope(body, after);
+          },
+        );
+      }),
+    (),
+  );
+
+/* A typed closing brace can move the next member outside the
+   module. Compare at both keys, including the one sent afterwards. */
+let closer =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=40,
+    "typing a closer between members and continuing agrees with the whole",
+    QCheck.(quad(bool, int_bound(5), int_bound(5), int_bound(8))),
+    ((mod_root, above, below, n)) => {
+      let root = mod_root ? Sort.Mod : Exp;
+      let lines = (start, count) =>
+        List.init(count, ~f=i =>
+          "let x" ++ Int.to_string(start + i) ++ " = 0;\n"
+        )
+        |> String.concat;
+      let text =
+        "module M = {\n"
+        ++ lines(0, above + 1)
+        ++ lines(above + 1, below)
+        ++ "let a = 1\n}"
+        ++ (mod_root ? "" : " in M.a");
+      let source = OutlineHarness.seg(~root, text);
+      let m = page(~root, source);
+      let entry =
+        List.hd_exn(Outline.build(~root, Outline.create(), source));
+      let (body, z) = enter(m, entry);
+      let row = above + 2;
+      let here = click(z, body, row, 0);
+      let whole = key(m, Move(Point(Util.Point.mk(~row, ~col=0), None)));
+      same_editor("before the closer", source, whole, here);
+      let run = ((here, whole), a) => {
+        let expected = key(whole, a);
+        let actual = key(here, a);
+        same_editor(Action.show(a), source, expected, actual);
+        retained(here, actual);
+        if (inside(here, body)) {
+          scope(body, actual);
+        };
+        (actual, expected);
+      };
+      let (after, _) =
+        List.fold(
+          [Action.Insert("}"), Insert(Int.to_string(n))],
+          ~init=(here, whole),
+          ~f=run,
+        );
+      if (String.equal(U.text_of(after), U.text_of(m))) {
+        QCheck.Test.fail_report("no closing brace was typed");
+      };
+      true;
+    },
+  );
+
+let empty_comment = () =>
+  with_slide("module M = {} in 0", (m, rows) => {
+    let (body, z) = enter(m, List.hd_exn(rows));
+    let after = key(z, ToggleLineComment);
+    check(string, "empty module", U.text_of(m), U.text_of(after));
+    check(bool, "same zoom", true, inside(after, body));
+  });
+let probe_delete = () =>
+  with_slide("module M = {1} in 0", (m, rows) => {
+    let (body, z) = enter(m, List.hd_exn(rows));
+    let at = key(key(z, Select(All)), Paste("^^probe()"));
+    let a = Action.Destruct(Local(Left, ByChar));
+    let expected = key(leave(at), a);
+    let after = key(at, a);
+    check(
+      int,
+      "same column as the opening edge",
+      span(at, body).origin.col + 1,
+      fst(site(at)).col,
+    );
+    check(
+      string,
+      "the probe goes and the braces stay",
+      "module M = {} in 0",
+      U.text_of(after),
+    );
+    same_editor(
+      "backspace after a probe",
+      MakeTerm.semantic_source(zipper(at)),
+      expected,
+      after,
+    );
+  });
+
+let tests = (
+  "Module zoom",
+  [
+    test_case("edit a member and jump out to a", `Quick, edit),
+    test_case("skip the signature", `Quick, signature),
+    test_case("stale or unfinished destinations", `Quick, stale),
+    test_case("a real brace enables zoom at once", `Quick, button),
+    test_case("the stop at both hidden braces", `Quick, edges),
+    test_case("delete the token under an inner caret", `Quick, inner),
+    test_case("dismiss an offer at either brace", `Quick, offer),
+    test_case("delete to the opening brace", `Quick, line),
+    test_case("comment only the visible line", `Quick, line_comment),
+    test_case(
+      "select the visible body with either command",
+      `Quick,
+      select_all,
+    ),
+    test_case("type in an empty module and undo", `Quick, empty),
+    test_case("one edit inside a module costs one check", `Slow, key_work),
+  ]
+  @ direct
+  @ histories
+  @ [
+    test_case(
+      "keep the inner member through undo, redo and reload",
+      `Quick,
+      restore,
+    ),
+  ]
+  @ closer
+  @ [
+    test_case("empty comment", `Quick, empty_comment),
+    test_case("backspace after a probe", `Quick, probe_delete),
+  ],
+);

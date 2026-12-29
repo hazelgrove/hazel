@@ -28,7 +28,7 @@ let surround = (~root: Sort.t, n, exp) => {
   };
 };
 
-let edits = (~root) => {
+let histories = (~root, shape) => {
   open QCheck;
   let exp = n => QCheck_Util.arb_exp_full(~items=n, ~size=5, ~fuel=4, ());
   let draw =
@@ -51,7 +51,7 @@ let edits = (~root) => {
   map(
     ((e, (n, left, ns))) =>
       (
-        surround(~root, n, e),
+        surround(~root, shape(n), e),
         left,
         List.map(ns, ~f=i => Test_RoundtripFuzz.wide_action_of(i)),
       ),
@@ -59,6 +59,8 @@ let edits = (~root) => {
   )
   |> set_print(print);
 };
+let edits = (~root) => histories(~root, Fn.id);
+let in_module = () => histories(~root=Exp, _ => 2);
 let start = (seg, left) =>
   Fn.apply_n_times(
     ~n=left,
