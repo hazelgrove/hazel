@@ -742,6 +742,31 @@ let examples = [
       );
     },
   ),
+  test_case(
+    "Float infinity in a pattern or under shadowing stays a literal",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "case 0. | 1e309 => 1 | _ => 2 end",
+        "case 0. | -1e309 => 1 | _ => 2 end",
+        "let infinity = 0. in 1e309",
+        "(\"^^fold(())\", of_prop Truth end, case 0. | 1e309 => 1 | _ => 2 end)",
+      ],
+      ~f=source =>
+      List.iter(
+        [true, false],
+        ~f=inline => {
+          let display = {
+            ...shown_with(),
+            inline,
+          };
+          ignore(reads_back(display, AtOnce.exp(source)));
+          ignore(reads_back(display, elaborated(source)));
+        },
+      )
+    )
+  ),
 ];
 
 let tests = [("Shown programs read back", examples @ laws)];

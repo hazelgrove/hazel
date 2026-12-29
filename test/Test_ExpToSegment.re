@@ -6484,6 +6484,42 @@ let float_contexts: list((string, (float, float) => (Exp.t, float))) =
         -. f,
       ),
     ),
+    /* NaN has no float literal syntax, so pattern and shadowing contexts
+       substitute 0.0 for NaN while still covering both infinities. */
+    (
+      "in a case pattern",
+      (f, _) => {
+        let f = Float.is_nan(f) ? 0.0 : f;
+        (
+          Exp.match(
+            Exp.float(0.0),
+            [
+              (Pat.float(f), Exp.float(1.0)),
+              (Pat.wild(), Exp.float(2.0)),
+            ],
+          ),
+          Util.FloatUtil.same(f, 0.0) ? 1.0 : 2.0,
+        );
+      },
+    ),
+    (
+      "under a shadowing binder",
+      (f, _) => {
+        let f = Float.is_nan(f) ? 0.0 : f;
+        (
+          Exp.let_(
+            Pat.var("infinity"),
+            Exp.float(0.0),
+            Exp.let_(
+              Pat.var("neg_infinity"),
+              Exp.float(0.0),
+              Exp.float(f),
+            ),
+          ),
+          f,
+        );
+      },
+    ),
   ];
 
 /* `text` parsed and elaborated, as a program is read */
