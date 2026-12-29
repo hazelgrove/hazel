@@ -863,7 +863,7 @@ let fast_paste =
     | Error(why) => Error("parse bailed — " ++ why)
     | Ok({ segment, refractors }) =>
       switch (FastParse.as_typed(~place=Insert.place(z, ~root), segment)) {
-      | None => Error("typed, it has other tokens")
+      | None => Error("typed, it opens other forms")
       | Some(segment) =>
         Ok(splice(z, segment) |> Triggers.apply_refractors(refractors))
       }
