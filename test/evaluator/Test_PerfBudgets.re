@@ -1238,7 +1238,7 @@ let cold_editor_tests = {
     ),
     budget(
       "Cold syntax after statics",
-      ~budget=350000,
+      ~budget=251500,
       () => {
         let z = program();
         let st = statics(z);

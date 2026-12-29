@@ -768,7 +768,7 @@ let same_ids = (a: local, b: local) => {
 };
 
 let index_lines = (old, places, retained, added) => {
-  let owners = ref(retained == 0 ? Id.Map.empty : old.owners);
+  let owners = ref(old.owners);
   let drop = line =>
     each_id(line.local, id => owners := Id.Map.remove(owners^, id));
   /* Release all former owners before installing any new ones: a piece
@@ -794,15 +794,28 @@ let index_lines = (old, places, retained, added) => {
         }
       );
     };
-  List.iter(changed, ~f=((key, line)) =>
-    each_id(line.local, id =>
+  let install = add =>
+    List.iter(changed, ~f=((key, line)) =>
+      each_id(line.local, id => add(id, key))
+    );
+  if (retained == 0) {
+    /* With no surviving row there is no old index to share. Build
+       the new one once, rejecting shared ids as on an update. */
+    let fresh = ref([]);
+    install((id, key) => fresh := [(id, key), ...fresh^]);
+    switch (Id.Map.of_unique_keys(fresh^)) {
+    | Some(index) => index
+    | None => raise(Shared_id)
+    };
+  } else {
+    install((id, key) =>
       switch (Id.Map.add(owners^, ~key=id, ~data=key)) {
       | `Ok(index) => owners := index
       | `Duplicate => raise(Shared_id)
       }
-    )
-  );
-  owners^;
+    );
+    owners^;
+  };
 };
 
 /* One origin per measured run. Keep the owning run for each id, so

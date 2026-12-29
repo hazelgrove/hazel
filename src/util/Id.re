@@ -240,8 +240,8 @@ module Map = {
   /* Id.compare compares the sixteen bytes lexicographically. Splitting
      by a byte at a time bounds the number of visits to each id even
      for large tables. Compare small buckets directly. */
-  let of_table = table => {
-    let pairs = Array.of_list(Hashtbl.to_alist(table));
+  let ordered = bindings => {
+    let pairs = Array.of_list(bindings);
     let rec order = (i, pos, n) =>
       if (n <= 1 || i == 16) {
         ();
@@ -274,8 +274,14 @@ module Map = {
         );
       };
     order(0, 0, Array.length(pairs));
-    of_sorted_array_unchecked(pairs);
+    pairs;
   };
+
+  let of_table = table =>
+    of_sorted_array_unchecked(ordered(Hashtbl.to_alist(table)));
+
+  let of_unique_keys = bindings =>
+    of_sorted_array(ordered(bindings)) |> Result.ok;
 
   /* Outputs valid OCaml code for empty maps only.
    * Non-empty maps will fail - this is intentional. Currently only empty maps
