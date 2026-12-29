@@ -10306,7 +10306,11 @@ let find_family = (ctx, ty, ~f) => {
   let found = ref(None);
   let forms =
     for_family(fn => {
-      if (Option.is_none(found^)) {
+      /* Looking up a recursive entry passes through an open family
+         over the entry's temporary self and parameters. Only a family
+         closed back in the calling scope can declare the constructor. */
+      if (Option.is_none(found^)
+          && List.for_all(free_vars(fn), ~f=is_bound(ctx))) {
         found := f(fn);
       };
       fn;

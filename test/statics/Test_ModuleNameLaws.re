@@ -1369,6 +1369,50 @@ let folded = d => {
   let use = fmt("(([]:%s):[%s])", at, at);
   let good = program(family(call), use);
   expect(good, "folded occurrence at kind Type", "[]", value(clean(good)));
+  /* Instantiating a constructor, with or without the arguments written,
+     must use the closed family, including through an alias. */
+  let variant = fmt("type F(%s)=+Nil+Cons(a,%s(%s))", params, f, params);
+  let make = explicit => {
+    let (pre, family) =
+      d.shadow
+        ? (fmt("type G(%s)=%s(%s) in ", params, f, params), "G") : ("", f);
+    let args = explicit ? fmt("@<%s>", actuals) : "";
+    let source =
+      program(
+        variant,
+        pre
+        ++ fmt(
+             "let x:%s(%s)=Cons%s(%s,Nil%s) in x",
+             family,
+             actuals,
+             args,
+             witness(d),
+             d.other_first ? args : "",
+           ),
+      );
+    let c = clean(source);
+    switch (Test_Statics_Prelude.unresolved_types(c.infos)) {
+    | [] => ()
+    | unbound => fail(source, String.concat(~sep="\n", unbound))
+    };
+    expect(
+      source,
+      "closed constructor",
+      fmt("Cons(%s, Nil)", witness(d)),
+      value(c),
+    );
+  };
+  make(true);
+  make(false);
+  /* Going out of an alias's scope must not unfold a signature
+     forever trying to spell its recursive projection. */
+  let recursive = "type F=(" ++ f ++ ",Int)";
+  let alias = fmt("type A = R in fun (x:%sF) -> x", from_type(d, "A"));
+  ignore(
+    clean(
+      program(recursive, d.shadow ? "let f=(" ++ alias ++ ") in 1" : alias),
+    ),
+  );
   marked(
     program(family(""), "1"),
     "expected a kind error for an unapplied type function",
