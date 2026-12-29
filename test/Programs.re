@@ -790,7 +790,22 @@ and gen_stuck = (t: ty, st): string => {
     /* For other types use the failing cast or the parameter hole above. */
     | _ => miscast
     };
-  pick(["?", "nope", partial, miscast], st);
+  pick(
+    [
+      "?",
+      "nope",
+      partial,
+      miscast,
+      "(let t = (a=1, b=2) in t.c)",
+      "(module M = { let x = 1 } in M.y)",
+      "(let t = (a=(b=1)) in t.a.c)",
+      "(let n = 1 in n.b)",
+      "(type A = (a=Int, b=Int) in (? : A.c))",
+      "(type A = (a=A.b, b=A.a) in 0)",
+      "(a=1, a=2)",
+    ],
+    st,
+  );
 }
 /* An operator, which may leave out one of its parts. Division and powers have no
    value for some numbers on the right, so those are written here. Not Nat and
