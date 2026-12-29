@@ -22,7 +22,10 @@ let measure = elements => {
       | Some({ owner, height, report }: Input.t)
           when JsUtil.connected(el) && Float.(height > 0.) =>
         let h = Js.to_float(AfterLayout.bounds(el)##.height);
-        let rows = max(1, Float.iround_up_exn(h /. height -. 0.05));
+        /* At 133% zoom two rows can measure 2.00000002. Allow one
+           hundredth of a CSS pixel, the precision of ScrollWidth,
+           independent of font size. A whole extra pixel needs room. */
+        let rows = max(1, Float.iround_up_exn((h -. 0.01) /. height));
         Some(
           () => Ui_effect.Expert.handle(~on_exn=raise, report(owner, rows)),
         );

@@ -1107,7 +1107,7 @@ let drawer = () => {
         let prior = writes^;
         /* Reserving room for this drawer uses the same rectangle. */
         let box = AfterLayout.bounds(el);
-        check(int, "box height", n, Js.Unsafe.get(box, "height"));
+        check(float(0.), "box height", n, Js.Unsafe.get(box, "height"));
         () =>
           check(
             int,
@@ -1120,13 +1120,16 @@ let drawer = () => {
     );
     layout(~resized=[Js.Unsafe.inject(el)], ());
   };
-  resize(50);
-  resize(93);
-  resize(25);
+  resize(50.);
+  resize(51.);
+  /* Two exact rows can measure a little above two at fractional zoom. */
+  resize(50.000001);
+  resize(93.);
+  resize(25.);
   Web.Drawer.unwatch(el);
   layout(~resized=[Js.Unsafe.inject(el)], ());
-  check(list(int), "grow, shrink and detach", [1, 4, 2], writes^);
-  check(int, "one read per live drawer size", 3, Js.Unsafe.get(el, "reads"));
+  check(list(int), "grow, shrink and detach", [1, 4, 2, 3, 2], writes^);
+  check(int, "one read per live drawer size", 5, Js.Unsafe.get(el, "reads"));
 };
 
 /* Switching samples in one box must measure the new owner even at the same size. */
