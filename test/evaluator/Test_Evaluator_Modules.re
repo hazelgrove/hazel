@@ -844,6 +844,40 @@ let test_casts_through_unknown =
           "9",
           {|let x = true in {let m : {type T=proof_of x end;let a:Int} = {type T=proof_of x end;let a=9}}.m.a|},
         ),
+        /* Each member already has the declared type where it is bound. */
+        (
+          "\"hi\":Int + 1",
+          {|let xs : [{ let a : Int }] = [{ let a = ("hi" : ?) }] in case xs | [m] => m.a + 1 | _ => 0 end|},
+        ),
+        (
+          "\"hi\":Int ++ \"!\"",
+          {|let m : { let a : Int; let b : String } = { let a = ("hi" : ?); let b = (a : ?) ++ "!" } in m.b|},
+        ),
+        (
+          "\"hi\":Int + 1",
+          {|type U = + K({let a:Int}) in case K({let a=("hi":?)}) | K(m)=>m.a + 1 end|},
+        ),
+        (
+          "\"hi\":Int ++ \"!\"",
+          {|module M:{let a:Int; let b:String}={let (a,c)=(("hi", 1):?); let b=(a:?)++"!"} in M.b|},
+        ),
+        (
+          "\"hi\":Int ++ \"!\"",
+          {|module M:{let f:Int -> Int; let b:String}={let f(x)=("hi":?); let b=(f(0):?)++"!"} in M.b|},
+        ),
+        (
+          "\"hi!\"",
+          {|module M:{let a:Int; let b:String}={let a:?=("hi":?); let b=(a:?)++"!"} in M.b|},
+        ),
+        /* The signature also casts a value taken from a constructor. */
+        (
+          "\"hi\":Int + 1",
+          {|type T = + A(?) in module M:{let x:Int; let y:Int}={let A(x) = A(("hi":?)); let y=x+1} in M.y|},
+        ),
+        (
+          "\"hi\":Int + 1",
+          {|type T = + A(?) in let xs:[{let x:Int}] = [{let A(x)=A(("hi":?))}] in case xs | [m]=>m.x+1 | _=>0 end|},
+        ),
         /* A member keeps its cast, as an entry does. */
         ("true:Int", {|module M = { let x : Int = (true : ?) } in M.x|}),
       ],

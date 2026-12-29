@@ -64,9 +64,8 @@ let at_written_signature:
 
 /* An expression of type [ty] cast to [kept], which is [ty] without some members.
    The cast says nothing new of a member that stays as it is. One with a module in
-   it has the type Unknown(SynSwitch) there, at which `seal` leaves it alone: at its
-   own type a hole item would be gone, which that type does not tell of, and with it
-   what the hole may still become. */
+   it keeps its full type, but `seal` passes its value through unchanged.
+   Casting it again could close a hole that its type does not mention. */
 let leave_out: (Ctx.t, ~kept: Typ.t, Exp.t, Typ.t) => Exp.t;
 
 /* Use the expected type for disagreements already reported on an item. */
