@@ -401,3 +401,97 @@ let sealed =
     }
   );
 };
+
+/* When a module inside a module disagrees with its signature, its
+   definition and its signature with that member left unknown must
+   both make it to the enclosing binder. They pass through the same
+   scopes and containers as the result of the expression. */
+let map_dispute = (d, ~f) =>
+  Option.map(d, ~f=((actual, later)) => (f(actual), f(later)));
+
+/* A disagreement in either branch counts. Combine them at the members
+   where they arose: a correct declaration in one branch doesn't settle
+   a disagreement in another. If even the local definitions disagree
+   there is no common alternative to the declared type. */
+let join_disputes = (ctx, ds, ty) => {
+  let rec join = (ty, pairs) =>
+    switch (List.filter(pairs, ~f=((a, b)) => !Typ.fast_equal(a, b))) {
+    | [] => (ty, ty)
+    | [d] => d
+    | pairs =>
+      let below = (declared, project) =>
+        join(
+          declared,
+          List.filter_map(pairs, ~f=((a, b)) =>
+            Option.both(project(a), project(b))
+          ),
+        );
+      let at_member = (item: Sig.t) =>
+        switch (Sig.member_of_item(item)) {
+        | None => (item, item)
+        | Some(member) =>
+          let (name, declared, find) =
+            switch (member) {
+            | Sig.Val(x, t) => (x, t, Sig.find_value)
+            | TypeManifest(x, t) => (x, t, Sig.find_type_def)
+            };
+          let (a, b) =
+            below(declared, t =>
+              switch (Typ.term_of(t)) {
+              | Sig(s) => find(Sig.members(Sig.items(s)), name)
+              | _ => None
+              }
+            );
+          (Sig.map_typ(_ => a, item), Sig.map_typ(_ => b, item));
+        };
+      let both = (parts, make) => {
+        let (a, b) = List.unzip(parts);
+        (make(a), make(b));
+      };
+      if (List.exists(pairs, ~f=((_, b)) => Typ.is_unknown(b))) {
+        (
+          Typ.meet_all(
+            ~empty=Typ.temp(Unknown(Internal)),
+            ctx,
+            List.map(pairs, ~f=fst),
+          )
+          |> Option.value(~default=ty),
+          Typ.temp(Unknown(Internal)),
+        );
+      } else {
+        switch (MatchedTyp.head(ctx, ty).term) {
+        | Sig(s) =>
+          both(List.map(Sig.items(s), ~f=at_member), items =>
+            Typ.temp(Sig(Closed(ClosedSig.of_items(items))))
+          )
+        | Prod(ts) =>
+          let parts =
+            List.mapi(ts, ~f=(i, entry) =>
+              below(TupleEntry.value(entry), t =>
+                switch (Typ.term_of(t)) {
+                | Prod(es) =>
+                  Option.map(List.nth(es, i), ~f=TupleEntry.value)
+                | _ => None
+                }
+              )
+            );
+          both(parts, vs => Typ.temp(Prod(TupleEntry.with_values(ts, vs))));
+        | List(t) =>
+          let (a, b) =
+            below(t, t =>
+              switch (Typ.term_of(t)) {
+              | List(elem) => Some(elem)
+              | _ => None
+              }
+            );
+          (Typ.temp(List(a)), Typ.temp(List(b)));
+        | _ => (ty, ty)
+        };
+      };
+    };
+  switch (List.filter_map(ds, ~f=x => x)) {
+  | [] => None
+  | [d] => Some(d)
+  | pairs => Some(join(ty, pairs))
+  };
+};
