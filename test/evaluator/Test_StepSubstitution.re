@@ -321,6 +321,14 @@ let tests = (
           ~justification="apply type function, substituting b1, b",
           ~hover_vars=[],
         );
+        /* Mentioning the renamed parameter must not also displace
+           its sibling. */
+        check_step(
+          "let f : ? = typfun b, ? -> fun (x : b) -> x in let g : poly a, b -> ? = f in g@<Int, Bool>",
+          ~kind=TypFunAp(["b1", "b"]),
+          ~justification="apply type function, substituting b1, b",
+          ~hover_vars=[],
+        );
       },
     ),
     test_case(

@@ -20,6 +20,7 @@ type binding = {
   member: option(saved),
   sum: option(T.t),
   change: ref(bool),
+  mutable mentioned: bool,
   label: string,
   text: string,
 };
@@ -146,6 +147,7 @@ let apart =
         sibling,
         sum,
         change,
+        mentioned: false,
         text,
       };
     };
@@ -160,6 +162,8 @@ let apart =
       let movable = b => Option.is_none(b.member);
       let (outer, rest) = List.split_while(List.rev(above), ~f=movable);
       switch (rest, target) {
+      /* The chosen fresh name is distinct from every sibling. */
+      | (_, Some(b)) when b.change^ => b.text
       | ([], _) =>
         if (!write) {
           List.iter(outer, ~f=mark);
@@ -225,6 +229,7 @@ let apart =
       let name = TyVar.written(x);
       let same = Map.find_multi(scope.types, name);
       let target = lookup(sibling, x, same);
+      Option.iter(target, ~f=b => b.mentioned = true);
       let above =
         List.take_while(same, ~f=b =>
           !Option.exists(target, ~f=phys_equal(b))
@@ -298,7 +303,7 @@ let apart =
       | (Some(n), Some(m)) => n != 0 && n == m
       | _ => false
       };
-    let binders = (scope, p: TPat.t) => {
+    let parameters = (scope, p: TPat.t) => {
       let bs = List.map(TPat.tyvars_of(p), ~f=x => bind(x));
       /* A list of parameters must itself read as distinct names. */
       if (!write) {
@@ -318,12 +323,21 @@ let apart =
           ~f_tpat=
             (go, p) =>
               switch (p.term) {
-              | Var(x) => TPat.rename(TyVar.of_written(use(scope, x)), p)
+              /* A declaration is not a use under its later siblings. */
+              | Var(x) =>
+                List.find(bs, ~f=b => TyVar.equal(b.name, x))
+                |> Option.value_map(~default=p, ~f=b =>
+                     TPat.rename(TyVar.of_written(b.text), p)
+                   )
               | _ => go(p)
               },
           p,
         );
-      (scope, p);
+      (scope, p, bs);
+    };
+    let binders = (scope, tp) => {
+      let (inside, p, _) = parameters(scope, tp);
+      (inside, p);
     };
     /* The head is in scope in the definition and below the item. The
        parameters belong to the definition alone. */
@@ -768,13 +782,16 @@ let apart =
           );
         wrap(Match(expr(scope, scrut), cases));
       | TypFun(tp, body, n) =>
-        let (inside, tp) = binders(scope, tp);
+        let (inside, tp, bs) = parameters(scope, tp);
+        let body = expr(inside, body);
         quantifier(
-          ~outside=!Option.exists(let_rhs, ~f=phys_equal(e)),
+          ~outside=
+            !Option.exists(let_rhs, ~f=phys_equal(e))
+            && List.exists(bs, ~f=b => b.mentioned),
           scope,
           tp,
         );
-        wrap(TypFun(tp, expr(inside, body), n));
+        wrap(TypFun(tp, body, n));
       | TyAlias(tp, def, body) =>
         let (below, inside, tp) = declaration(scope, tp);
         let member = empty();
