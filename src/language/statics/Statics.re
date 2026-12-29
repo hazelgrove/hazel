@@ -2556,9 +2556,26 @@ and uexp_to_info_map_core =
         cons && partial && Typ.equal_up_to_aliases(ctx, x, elem)
           ? Typ.called_as(ctx, x, elem) : elem;
       let ty = list(elem);
-      let cast = cast_unless_equal(ctx, ty);
-      let bd = cast(bd, b.elab_syn_ty);
       let carried = embedded_typ(ctx, elem) |> Typ.all_ids_temp;
+      /* An empty operand contributes no elements to cast. It can carry
+         the common type directly, just as [] checked at that type does. */
+      let cast = {
+        let ascribe = cast_unless_equal(ctx, ty);
+        (
+          (operand, typ) => {
+            let (e, wrap) = Exp.split_wrappers(operand);
+            switch (e.term) {
+            | ListLit(([], _)) =>
+              wrap({
+                ...e,
+                term: ListLit(([], carried)),
+              })
+            | _ => ascribe(operand, typ)
+            };
+          }
+        );
+      };
+      let bd = cast(bd, b.elab_syn_ty);
       /* A disagreement leaves a list of ?. As for a literal, both
          operands must have the type carried by the list. The ordinary
          element check omits a cast to an internal unknown. */

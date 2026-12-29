@@ -2053,7 +2053,14 @@ let tests = (
         );
         /* A list carries its element type in addition to any written cast. */
         List.iter(
-          ["[1]", "1 :: []", "[1] @ [2]"],
+          [
+            "[1]",
+            "1 :: []",
+            "[1] @ [2]",
+            "[1] @ []",
+            "[] @ [1]",
+            "1 :: ([])",
+          ],
           ~f=src => {
             let written = read(src);
             let (_, elab) = StandaloneProgram.statics_and_elab(written);
