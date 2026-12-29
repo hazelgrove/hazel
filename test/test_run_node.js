@@ -830,6 +830,9 @@ test('a long list waits for a slow reader of its pipe', built(REAL_IDB_STUB), as
     }
   };
   child.stdout.once('readable', () => setImmediate(drain));
+  // When a child exits, Node throws away what is left in a stream that has no
+  // such listener just then.
+  child.stdout.on('readable', () => {});
   const status = await new Promise((resolve, reject) => {
     child.on('error', reject);
     child.on('close', resolve);
