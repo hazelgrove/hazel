@@ -11,6 +11,7 @@
  * typing it makes (Reassociate). */
 let go:
   (
+    ~writes_hash: bool=?,
     ~was: Zipper.t,
     ~settled: Segment.t=?,
     ~d: Util.Direction.t=?,
@@ -44,6 +45,8 @@ let type_text:
     ~loading: bool=?,
     ~was: Zipper.t=?,
     ~auto_indent: bool=?,
+    /* Keep the preceding token separate. */
+    ~apart: bool=?,
     /* Leave expansion to Perform while holes are temporarily marked. */
     ~defer_triggers: bool=?,
     list(string),

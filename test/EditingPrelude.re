@@ -5,11 +5,27 @@ open Poly;
 
 let print_seg = Printer.of_segment(~holes="?", ~refractors=[]);
 
+/* The tokens of a text and where they start, as Menhir's lexer has them, and a
+   character of which it makes none as it is. */
+let tokens_at = (text: string): list((int, string)) => {
+  open MenhirParser;
+  Lexer.reset();
+  let lexbuf = Lexing.from_string(text);
+  let rec go = tokens =>
+    switch (Lexer.raw_token(lexbuf)) {
+    | EOF => List.rev(tokens)
+    /* Every other token, one added later too, is kept as its text. */
+    | _
+    | exception (Failure(_)) =>
+      go([(Lexing.lexeme_start(lexbuf), Lexing.lexeme(lexbuf)), ...tokens])
+    };
+  go([]);
+};
+
 /* Where a hole stands among spaces is not part of what was typed, nor is
    whether it stands in for one of them: a space typed between two operators
    makes the hole there, and one typed before the second does not. */
-let rec holes_first = (seg: Segment.t): Segment.t => {
-  let boundary = p => !(Piece.is_space(p) || Piece.is_grout(p));
+let rec holes_before = (~boundary, seg: Segment.t): Segment.t => {
   seg
   |> List.concat_map(~f=(p: Piece.t) =>
        switch (p) {
@@ -28,24 +44,32 @@ let rec holes_first = (seg: Segment.t): Segment.t => {
   |> List.group(~break=(p, q) => boundary(p) || boundary(q))
   |> List.concat_map(~f=run => {
        let (holes, rest) = List.partition_tf(run, ~f=Piece.is_grout);
-       holes @ List.map(rest, ~f=normalize_piece);
+       holes @ List.map(rest, ~f=normalize_piece(~boundary));
      });
 }
-and normalize_piece = (p: Piece.t) =>
+and normalize_piece = (~boundary, p: Piece.t) =>
   switch (p) {
   | Tile(t) =>
     Piece.Tile({
       ...t,
-      children: List.map(t.children, ~f=holes_first),
+      children: List.map(t.children, ~f=holes_before(~boundary)),
     })
   | Projector(pr) =>
     Piece.Projector({
       ...pr,
-      syntax: normalize_piece(pr.syntax),
+      syntax: normalize_piece(~boundary, pr.syntax),
     })
   | Grout(_)
   | Secondary(_) => p
   };
+
+let holes_first =
+  holes_before(~boundary=p => !(Piece.is_space(p) || Piece.is_grout(p)));
+
+/* A hole may stand on either side of a comment or line break in the
+   same gap. Keep every secondary, in order, including its exact kind. */
+let holes_before_layout =
+  holes_before(~boundary=p => !Segment.skip_secondary_and_grout(p));
 
 // Id ignoring equality for tiles
 let rec equal_segment = (a: segment, b: segment) => {
@@ -86,6 +110,13 @@ let rec find_tiles = (pred: Tile.t => bool, seg: Segment.t): list(Tile.t) =>
       | _ => [],
     seg,
   );
+
+/* What the laws about unfinished programs ask for: operands, names and at most
+   one form's ending may be missing. Where two forms lack a delimiter at once, no
+   print can say which goes where: on one line, `test case 1 => ()` does not tell
+   whether the `case` ends before the `()`. */
+let one_form_lacks_a_delimiter_at_most = (seg: Segment.t): bool =>
+  List.length(find_tiles(t => !Tile.is_complete(t), seg)) <= 1;
 
 /* The invariant of the Label sort, after any edit: a tile molded as a label is
    read as one, and the tiles molded as labels are those that molding the

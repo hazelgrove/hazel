@@ -1205,9 +1205,9 @@ let insertion_tests = [
 let destruct_tests = [
   /* DESTRUCTION: BASIC */
   test(
-    ~name="Delete comment",
+    ~name="Backspace just the closing hash",
     ~acts=mk({|##¦|}) @ [Destruct(Local(Left, ByChar))],
-    ~goal={|¦?|},
+    ~goal={|#¦?|},
   ),
   test(
     ~name="Delete string",
@@ -1215,9 +1215,9 @@ let destruct_tests = [
     ~goal={|¦?|},
   ),
   test(
-    ~name="Deleting comment delimiter deletes comment",
+    ~name="Backspace just the opening hash",
     ~acts=mk({|#¦#|}) @ [Destruct(Local(Left, ByChar))],
-    ~goal={|¦?|},
+    ~goal={|¦#?|},
   ),
   test(
     ~name="Deleting string delimiter deletes string",
@@ -4488,11 +4488,11 @@ let unwrap_quote_tests = [
     ~acts=mk({|`abc`¦|}) @ [Action.Destruct(Local(Left, ByChar))],
     ~goal={|abc¦|},
   ),
-  /* --- Comment unwrapping --- */
+  /* --- Comments have no automatic partner. --- */
   test(
-    ~name="Delete comment from left unwraps",
+    ~name="Delete just the opening hash",
     ~acts=mk({|¦#stuff#|}) @ [Action.Destruct(Local(Right, ByChar))],
-    ~goal={|stuff¦|},
+    ~goal={|¦stuff#|},
   ),
   /* --- Context preservation --- */
   test(
@@ -5529,7 +5529,12 @@ let char_selection_tests = [
    cached as a segment when nothing was trimmed */
 let copy_selection = (z: Zipper.t): string => {
   let Printer.{ segment, text, is_whole } = Printer.copied(~shown=false, z);
-  if (is_whole && List.is_empty(z.refractors.manuals)) {
+  let ids = Segment.ids(segment);
+  let has_probe =
+    List.exists(z.refractors.manuals, ~f=((id, _)) =>
+      List.mem(ids, id, ~equal=Id.equal)
+    );
+  if (is_whole && !has_probe) {
     Parser.set_segment_cache(Some(segment), text);
   };
   text;
@@ -6240,24 +6245,24 @@ let cross_boundary_tests = [
   /* --- Comment delimiter edge cases --- */
   test_destruct_char(
     ~name="Delete selection including opening comment hash",
-    ~init={|§#he¦llo#?|},
-    ~goal={|#¦llo#?|},
+    ~init={|§#he¦llo#1|},
+    ~goal={|¦llo#1|},
   ),
   test_destruct_char(
     ~name="Delete selection including closing comment hash",
-    ~init={|#hel§lo#¦?|},
-    ~goal={|#hel¦#?|},
+    ~init={|#hel§lo#¦1|},
+    ~goal={|?#hel¦1|},
   ),
-  /* --- Selection leaving a comment/string keeps its far delimiter (#2984) --- */
+  /* --- Only quotes are restored around a partial selection (#2984). --- */
   test_destruct_char(
-    ~name="Delete selection leaving a comment keeps its closing hash",
+    ~name="Delete selection leaving a comment takes its closing hash",
     ~init={|1 #a§bc# + 2¦|},
-    ~goal={|1 #a#¦|},
+    ~goal={|1 #a¦|},
   ),
   test_destruct_char(
-    ~name="Delete selection entering a comment keeps its opening hash",
+    ~name="Delete selection entering a comment takes its opening hash",
     ~init={|§1 + #ab¦c# 2|},
-    ~goal={|¦#c# 2|},
+    ~goal={|¦c# 2|},
   ),
   test_destruct_char(
     ~name="Delete selection leaving a string keeps its closing quote",
@@ -6282,15 +6287,15 @@ let cross_boundary_tests = [
   ),
   test_destruct_char(
     ~name=
-      "Delete selection from comment into string keeps both outer delimiters",
+      "Delete selection from comment into string restores the opening quote",
     ~init={|1 #a§b# ++ "c¦d"|},
-    ~goal={|1 #a#¦~"d"|},
+    ~goal={|1 #a¦"d"|},
   ),
   test_destruct_char(
     ~name=
-      "Delete selection from string into comment keeps both outer delimiters",
+      "Delete selection from string into comment restores the closing quote",
     ~init={|"a§b" ++ #c¦d#|},
-    ~goal={|"a"¦#d#|},
+    ~goal={|"a"¦~d#|},
   ),
   test_destruct_char(
     ~name="Delete selection of only an opening quote leaves the string intact",
@@ -6309,13 +6314,13 @@ let cross_boundary_tests = [
     ~goal={|"a"~X¦|},
   ),
   test_insert_char(
-    ~name="Insert over selection leaving a comment keeps its closing hash",
+    ~name="Insert over selection leaving a comment takes its closing hash",
     ~init={|1 #a§bc# + 2¦|},
     ~insert="X",
-    ~goal={|1 #a#~X¦|},
+    ~goal={|1 #aX¦|},
   ),
   test_case(
-    "Delete selection entering a string/comment/quoted label with a leading combining mark restores only the delimiter",
+    "Leading combining marks on delimiters in partial selections",
     `Quick,
     () => {
       let ins = s => Action.Insert(s);
@@ -6371,13 +6376,15 @@ let cross_boundary_tests = [
           ins("#"),
           ins("a"),
           ins("b"),
+          ins("#"),
+          left,
           left,
           left,
           ins("\xCC\x81"),
         ],
         ~from_col=0,
         ~to_col=6,
-        ~expected={|¦#b#?|},
+        ~expected={|¦b#|},
       );
       check_case(
         ~name="multi-piece quoted label",
@@ -7742,6 +7749,33 @@ let glued_sign_test = {
 };
 
 let token_splitting_tests = [
+  test_case(
+    "After a closing quote or probe a pasted word joins its right neighbor",
+    `Quick,
+    () => {
+      let was = parse_with_caret("¦x");
+      List.iter(
+        [
+          ({|"a"y|}, [{|"a"|}, "yx"]),
+          ({|"a"let|}, [{|"a"|}, "letx"]),
+          ("`a`y", ["`a`", "yx"]),
+          ("^^probe(1)y", ["1", "yx"]),
+        ],
+        ~f=((text, expected)) => {
+          let z =
+            Parser.to_zipper(~root=Exp, ~zipper_init=was, text)
+            |> Option.value_exn;
+          check(list(string), text, expected, tokens_of(z));
+          check(
+            list(string),
+            "settled " ++ text,
+            expected,
+            tokens_of(Settle.go(~was, z, ~root=Exp)),
+          );
+        },
+      );
+    },
+  ),
   glued_sign_test,
   /* annotating `f` in `map(f, xs)` */
   test_tokens(
@@ -8525,6 +8559,56 @@ let fold_tests = [
     },
   ),
 ];
+/* The parens a hole keeps for a postfix `(…)` take an id of their own,
+   derived from the paren tile's, and carry that tile's incomplete mask
+   under it: the term's ids stay distinct (statics keys its info by id),
+   and a `)` not yet typed isn't printed. */
+let hole_parens_tests = {
+  let term_of = acts =>
+    MakeTerm.from_zip_for_sem(perform(Zipper.init(), acts), ~root=Exp).term;
+  let distinct_ids = text =>
+    test_case(
+      "Distinct ids: " ++ text,
+      `Quick,
+      () => {
+        let ids = Test_Exp.ids_of_exp(term_of(mk(text ++ "¦")));
+        check(
+          int,
+          "distinct ids",
+          List.length(ids),
+          List.length(List.dedup_and_sort(ids, ~compare=Id.compare)),
+        );
+      },
+    );
+  [
+    distinct_ids("1:A(Int)"),
+    distinct_ids("1:a(b)"),
+    distinct_ids("x:a b(c"),
+    test_case(
+      "A `)` not yet typed isn't printed",
+      `Quick,
+      () => {
+        let term =
+          term_of(mk("x:a b(c)¦") @ [Destruct(Local(Left, ByChar))]);
+        let printed =
+          ExpToSegment.exp_to_segment(
+            ~settings=ExpToSegment.Settings.editable(~inline=true),
+            term,
+          )
+          |> Printer.of_segment(~holes="?", ~refractors=[]);
+        /* Parens printing adds come in pairs; `x:a b(c` has one open. */
+        check(
+          int,
+          "unclosed parens in " ++ printed,
+          1,
+          String.count(printed, ~f=Char.equal('('))
+          - String.count(printed, ~f=Char.equal(')')),
+        );
+      },
+    ),
+  ];
+};
+
 let tests = [
   ("Editing.TokenSplitting", token_splitting_tests),
   ("Editing.Fold", fold_tests),
@@ -8567,6 +8651,7 @@ let tests = [
   ("Editing.CrossBoundary", cross_boundary_tests),
   ("Editing.InnerDestruct", inner_destruct_tests),
   ("Editing.Grapheme", grapheme_tests),
+  ("Editing.HoleParens", hole_parens_tests),
   ("Editing.EntryProbes", entry_probe_tests),
   ("Editing.TypeProbes", type_probe_tests),
   ("Editing.ShardMerge", shard_merge_tests),

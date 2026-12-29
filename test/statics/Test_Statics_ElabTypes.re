@@ -618,7 +618,19 @@ let rec type_of =
     | Ap(_, fn, arg) =>
       let arg_ty = go(arg);
       let* fn_ty = go(fn);
-      switch (head(fn_ty)) {
+      /* A model that could not expand leaves the application in the
+         program. The name has its expansion type, not an arrow. Its
+         model still has to supply the input declared by the widget. */
+      let demand: Typ.term =
+        switch (Exp.strip_wrappers(fn).term) {
+        | LivelitName(name) =>
+          switch (Ctx.lookup_livelit(Builtins.ctx_init(None), name)) {
+          | Some(lit) => Arrow(lit.model_t, lit.expansion_t)
+          | None => head(fn_ty)
+          }
+        | _ => head(fn_ty)
+        };
+      switch (demand) {
       /* What the parameter is taken to be. It can be more. */
       | Arrow(ty_in, out) =>
         Option.iter(arg_ty, ~f=ty => check_arg(fn, ty, ty_in));
@@ -926,9 +938,13 @@ let fresh = (scope: scope): string =>
 
 /* [ty], or what is like it. */
 let like = (ty: typ, rs): typ =>
-  switch (below(4, rs)) {
-  | 0 => with_holes(ty, rs)
-  | 1 => with_one_hole(ty, rs)
+  switch (below(4, rs), ty) {
+  | (0, _) => with_holes(ty, rs)
+  | (1, _) => with_one_hole(ty, rs)
+  /* Repeat a written label so neither entry keeps it. */
+  | (2, Tuple([(Name(l), a), (Name(_), b)])) =>
+    Tuple([(Name(l), a), (Name(l), b)])
+  /* Any type is like itself. */
   | _ => ty
   };
 let payload_of = (scope, ty: typ, c): option(typ) =>
@@ -1970,6 +1986,7 @@ let label_from_the_type =
     test_case("a label that the tuple does not have", `Quick, () =>
       List.iter(
         [
+          "1 : (x=Int)",
           "let t : (z=Int, x=Int) = (1, ?=2) in t",
           "type P(s, t) = (z=s, x=t) in let t : P(Int, Int) = (1, ?=2) in t",
         ],

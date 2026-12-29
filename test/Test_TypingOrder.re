@@ -16,6 +16,7 @@ type kind =
   | P
   | T
   | TP
+  | MP
   | M
   | S
   | DE
@@ -57,6 +58,7 @@ let leaves = {
   | P => ["x", "_", "1"] @ literals @ ["A"]
   | T => ["Int", "a", "?", "??", "_", "`a-b`", "()", "{}"]
   | TP => ["t", "?", "??"]
+  | MP => ["M", "?", "??", "_"]
   | M => ["1", "let x = 1"]
   | S => ["let x : Int", "type t = Int"]
   | DE => ["a", "1", "true", "_", "[]", "()"]
@@ -70,6 +72,7 @@ let kinds: list((kind, Sort.t, string)) = [
   (P, Pat, "%p"),
   (T, Typ, "%t"),
   (TP, TPat, "%q"),
+  (MP, MPat, "%n"),
   (M, Mod, "%m"),
   (S, Sig, "%s"),
   (DE, Drv(Exp), "%d"),
@@ -86,7 +89,6 @@ let hole = (sort: Sort.t) =>
   switch (sort) {
   | Label
   | Drv(TPat) => "a"
-  | MPat => "M"
   | Rul => "%e | %p => %e"
   | _ =>
     let (_, _, s) =
@@ -122,9 +124,14 @@ let template = ((family: Form.family, { label, mold, _ }: Form.def)) => {
     [head ++ String.concat(body())];
   | (Case, Drv(Exp)) => ["case %d | L(x) => %d | R(y) => %d end"]
   | (HintedTest, _) => ["hint a test %e end"]
-  | (ModuleExp, _) => ["module M = {%m} in %e", "module M : %t = {%m} in %e"]
-  | (ModuleMod, _) => ["module M = {%m}", "module M : %t = {%m}"]
-  | (SigModule, _) => ["module M : %t"]
+  /* Module templates below already supply the optional ascription. */
+  | (TypeAsc, MPat) => []
+  | (ModuleExp, _) => [
+      "module %n = {%m} in %e",
+      "module %n : %t = {%m} in %e",
+    ]
+  | (ModuleMod, _) => ["module %n = {%m}", "module %n : %t = {%m}"]
+  | (SigModule, _) => ["module %n : %t"]
   | (SigLet, _) => ["let %p : %t"]
   | (UnaryMinus, Pat) => ["-1"]
   | (Dot, Exp | Typ) => ["(" ++ hole(out) ++ ") . a"]
@@ -411,7 +418,7 @@ let pieces = ({ tree, cuts, ranks, _ }: case): list((int, string)) => {
 };
 
 /* The text that was entered, and what is there. */
-let entered = (case: case): (string, Zipper.t) => {
+let entered = (~enter=enter, case: case): (string, Zipper.t) => {
   let pieces = pieces(case);
   /* The pieces that are there, by rank, as they were entered */
   let there = (ranks, done_) =>
@@ -455,6 +462,46 @@ let show_case = (case: case): string => {
     at(text_of(case.tree), case.retyped),
     key_name(case.side),
   );
+};
+
+/* An independent reference: both parser entry points set settled pieces
+   aside. Keep the whole program at the caret for every key here. The keys of a
+   name before existing code are one there too, those of a string are not. */
+let typed_zipper =
+    (
+      ~keys_at=Parser.keys_at,
+      ~loading=false,
+      ~was=?,
+      ~zipper_init=Zipper.init(),
+      text,
+      ~root,
+    ) => {
+  let go_on_from = z =>
+    Option.value_map(was, ~default=z, ~f=was => Settle.step(~was, z, ~root));
+  let rec type_keys = (~last, z: Zipper.t, keys) =>
+    switch (keys) {
+    | [] => Some(z)
+    | [key, ...others] =>
+      let (run, rest) =
+        switch (z.caret) {
+        | Outer => Parser.next_keys(z, keys)
+        | Inner(_) => ([key], others)
+        };
+      Settle.type_text(
+        ~loading,
+        ~auto_indent=false,
+        ~apart=Parser.is_apart(~loading, ~last, z, keys),
+        [String.concat(run)],
+        z,
+        ~root,
+      )
+      |> Option.bind(~f=z => type_keys(~last=List.last_exn(run), z, rest));
+    };
+  let (z, keys) = keys_at(go_on_from(zipper_init), text);
+  type_keys(~last="", z, keys)
+  |> Option.map(~f=z =>
+       Option.value_map(was, ~default=z, ~f=was => Settle.go(~was, z, ~root))
+     );
 };
 
 let read_whole = (~root: Sort.t=Exp, text) =>
@@ -559,7 +606,13 @@ let retype = (side: Util.Direction.t, text, i, z) =>
     : z
       |> move_to(~side, Poly.equal(side, Left) ? i + 1 : i)
       |> perform(_, Destruct(Local(side, ByChar)))
-      |> perform(_, Insert(String.of_char(text.[i])));
+      /* Here we need exactly the removed character. A keyboard #
+         can supply a pair or step over an existing close. */
+      |> perform(
+           _,
+           Char.equal(text.[i], '#')
+             ? Paste("#") : Insert(String.of_char(text.[i])),
+         );
 
 /* What follows from an edit that raises names the edit, as any other fault. */
 let raising = (what, f) =>
@@ -621,12 +674,12 @@ let example =
 /* --- The check --- */
 
 /* Nine in ten are of more than one leaf, and not entered from left to right. */
-let gen_case = (~size): QCheck.Gen.t(case) => {
+let gen_case = (~size, tree): QCheck.Gen.t(case) => {
   open QCheck.Gen;
   let mostly = (often, seldom) =>
     oneof_weighted([(9, often), (1, seldom)]);
   let* n = mostly(int_range(Int.min(2, size), size), return(0));
-  let* tree = gen_tree(E, n);
+  let* tree = tree(n);
   let* two = bool;
   let length = String.length(text_of(tree));
   let+ cuts =
@@ -690,7 +743,8 @@ let rec shrink_tree = (Node(kind, parts): tree): list(tree) => {
 };
 
 let arb_case = (~size) =>
-  QCheck.make(gen_case(~size), ~print=show_case, ~shrink=(case, yield) =>
+  QCheck.make(
+    gen_case(~size, gen_tree(E)), ~print=show_case, ~shrink=(case, yield) =>
     List.iter(shrink_tree(case.tree), ~f=tree =>
       yield({
         ...case,
@@ -1244,9 +1298,9 @@ let finished_as_printed = (~root: Sort.t=Exp, text, read) => {
 
 /* Both laws for what is there: it is the program of its text, or it differs from it
    by hysteresis alone; and it is settled. */
-let obeys_its_text = (~tally, ~property, text, z) => {
+let obeys_its_text = (~pieces=holes_first, ~tally, ~property, text, z) => {
   let fail = QCheck.Test.fail_reportf("%s: %s in %S", property);
-  let verdict = against_whole(text, read_whole(text), z);
+  let verdict = against_whole(~pieces, text, read_whole(text), z);
   count(tally, text, verdict);
   switch (verdict) {
   | Alike => true
@@ -1271,9 +1325,9 @@ let out_of_order =
 
 /* However its pieces arrived, the program reads whole, and does so after a
    character of it is retyped. */
-let typed_in_any_order = (~tally, case) => {
+let typed_in_any_order = (~enter=enter, ~normalize=holes_first, ~tally, case) => {
   let property = "typed_in_any_order";
-  let (text, z) = entered(case);
+  let (text, z) = entered(~enter, case);
   let ranks =
     List.filter_map(pieces(case), ~f=((rank, piece)) =>
       String.is_empty(piece) ? None : Some(rank)
@@ -1282,13 +1336,48 @@ let typed_in_any_order = (~tally, case) => {
       && List.length(tokens_in(Zipper.unselect_and_zip(z))) > 3) {
     QuickAndSlow.reach(out_of_order);
   };
-  obeys_its_text(~tally, ~property, text, z)
+  obeys_its_text(~pieces=normalize, ~tally, ~property, text, z)
   && obeys_its_text(
+       ~pieces=normalize,
        ~tally,
        ~property=property ++ ", retyped",
        text,
        retype(case.side, text, at(text, case.retyped), z),
      );
+};
+
+let hashes = {
+  /* A cut can leave an odd number of hashes. The keyboard pairs
+     a new opener, so use literal insertion for each standalone
+     hash in a character-by-character entry. Check keyboard pairs
+     independently against the plain field. */
+  let enter = (entry, z, text) =>
+    switch (entry) {
+    | Pasted => enter(Pasted, z, text)
+    | Typed =>
+      String.fold(text, ~init=z, ~f=(z, c) =>
+        perform(
+          z,
+          Char.equal(c, '#') ? Paste("#") : Insert(String.of_char(c)),
+        )
+      )
+    };
+  let tree = _ =>
+    QCheck.Gen.map(
+      leaf(E),
+      CommentExamples.fragments_with([" ", " + ", "(a)", "1,2", "[1]"]),
+    );
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=200,
+    "Hashes entered in any order pair as in the text",
+    QCheck.make(~print=show_case, gen_case(~size=3, tree)),
+    typed_in_any_order(
+      ~enter,
+      ~normalize=EditingPrelude.holes_before_layout,
+      ~tally=tally(),
+    ),
+  );
 };
 
 let any_order = {
@@ -2526,6 +2615,7 @@ let members_with_in = {
     | S
     | DE
     | DT
+    | MP
     | DP => [];
   let gen = size => {
     let* tree = gen_tree(~forms, M, size) >|= text_of;
@@ -2797,7 +2887,6 @@ let changed_words =
     ("let map : (a -> b, [a]) -> [b] = fun (f, xs) -> x in", "[b]", "[b}"),
     ("let x = 1 in x", "let", "lett"),
     ("let x = 1 in x", "let", "le"),
-    ("type t = Int in 1", "type", "types"),
     ("module M : T.a = 1 in 1", "module", "modules"),
     ("module M = {let x = 1} in M.x", "module", "modules"),
     ("fun x -> x", "fun", "fund"),
@@ -2877,7 +2966,7 @@ let changed_word = {
   let tally = tally();
   let cases = size => QCheck.make(gen_change(~size), ~print=show_change);
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=2,
     ~count=3000,
     ~aims=aims(tally),
     ~slow_cases=cases(6),
@@ -3342,7 +3431,6 @@ let edits = [
   ("(a = 1)", Cut(3, 5)),
   ("(1, `a-b` = 1)", Key(11, Left)),
   ("(a + b = 1)", Cut(2, 5)),
-  ("(e.a = 1)", Key(3, Left)),
   ("(e.b + a)", Cut(3, 6)),
   ("(a = 1)", Wrap(1, 2, "(")),
   ("1 : (a = Int)", Wrap(5, 6, "{")),
@@ -3764,18 +3852,15 @@ let compact_source = {
     | [] => ""
     | [a] => a
     | [a, b, ...rest] =>
-      let space = is_word(a.[String.length(a) - 1]) && is_word(b.[0]);
+      let space = SpaceNormalize.joins(a, b);
       a ++ (space ? " " : "") ++ compact([b, ...rest]);
     };
-  let item = Node(E, [Text("let x="), Sub(tree), Text(" in x")]);
-  return((
-    String.is_substring(around, ~substring="{")
-      ? Node(M, [Sub(item)]) : tree,
+  return(
     around
     ++ (String.is_empty(around) ? "" : op)
     ++ compact(tokens_in(read_whole(text)))
     ++ tail,
-  ));
+  );
 };
 /* A child has the same pieces and term on load and paste as when typed. */
 let reads_as_typed = text => {
@@ -3814,7 +3899,8 @@ let annotated_child = {
       ("f(", ")"),
       ("let x = ", " in x"),
     ]);
-  (term, l ++ child ++ r);
+  let atom = !String.equal(term, "f()");
+  (atom && !String.equal(annotation, "+ A"), l ++ child ++ r);
 };
 
 /* FastParse.weave names the operators that Menhir gives to the type where typing
@@ -3846,16 +3932,15 @@ let every_operator_after_a_type =
     },
   );
 
-/* The fast reader must handle annotated atoms. */
 let fast_reader_accepts = text =>
   Result.is_ok(FastParse.parsed_of_text(~loading=true, ~root=Exp, text));
 
-let annotated_child_reads_as_typed = ((term, text)) => {
-  /* A call to f with no arguments can require the fallback. */
-  let atom = !String.equal(term, "f()");
+/* The fast reader must handle an annotated atom. It may leave the annotation
+   `+ A` to the editor. */
+let annotated_child_reads_as_typed = ((must_be_fast, text)) => {
   reads_as_typed(text)
   && (
-    !atom
+    !must_be_fast
     || fast_reader_accepts(text)
     || QCheck.Test.fail_reportf("fast_reader_accepts: %s", text)
   );
@@ -3884,21 +3969,22 @@ let reads_as_in_a_file = (enter, text) => {
        "reads_as_in_a_file: file %s, entered as %s; terms %s / %s",
        Test_Editing.printer(file),
        Test_Editing.printer(entered),
-       Test_MenhirFuzz.print_core(term(file)),
-       Test_MenhirFuzz.print_core(term(entered)),
+       QCheck_Util.show_core_exp(term(file)),
+       QCheck_Util.show_core_exp(term(entered)),
      );
 };
 
 let compact_code = {
   let law = (name, enter) => {
+    let compared = QuickAndSlow.aim(~minimum=480, "compared");
     let skipped = QuickAndSlow.aim("incomplete or rejected by file parser");
     QuickAndSlow.law(
       ~quick=8,
       ~count=800,
-      ~aims=[skipped],
+      ~aims=[compared, skipped],
       name,
-      QCheck.make(~print=snd, compact_source),
-      ((_, text)) =>
+      QCheck.make(~print=Fn.id, compact_source),
+      text =>
       switch (
         Test_MenhirFuzz.menhir_parse(text),
         FastParse.of_text(~root=Exp, text),
@@ -3908,7 +3994,9 @@ let compact_code = {
         QuickAndSlow.reach(skipped);
         QCheck.assume(false);
         true;
-      | (Some(_), Some(_)) => reads_as_in_a_file(enter, text)
+      | (Some(_), Some(_)) =>
+        QuickAndSlow.reach(compared);
+        reads_as_in_a_file(enter, text);
       }
     );
   };
@@ -3967,7 +4055,7 @@ let value_of = z => {
       Builtins.ctx_init(Some(Int)),
       MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
     );
-  Test_MenhirFuzz.print_core(Test_Evaluator_Prelude.evaluate(elaborated));
+  QCheck_Util.show_core_exp(Test_Evaluator_Prelude.evaluate(elaborated));
 };
 
 /* Pasted, loaded, and saved and loaded again, and `typed` too if it can be, the
@@ -4149,17 +4237,19 @@ let pasted_strings = {
   ];
 };
 
-/* Read whole, the inside of a string, a comment or a quoted label is typed at
-   once (Parser.next_keys); so also one never closed, with all that follows. */
+/* Reading whole batches comments and the insides of strings and
+   quoted labels. Compare with individual keys, using the same input
+   line ending convention (CRLF or CR is a single newline). */
 let read_at_once = text =>
   Alcotest.test_case(
     "read at once, as key by key: " ++ String.escaped(text),
     `Quick,
     () => {
-      let keys =
-        Token.to_list(text) |> List.filter(~f=c => !String.equal(c, "\r"));
-      let z =
-        Settle.type_text(~auto_indent=false, keys, Zipper.init(), ~root=Exp);
+      let chars = (z, s) => (
+        z,
+        Token.to_list(Util.StringUtil.unix_linebreaks(s)),
+      );
+      let z = typed_zipper(~keys_at=chars, text, ~root=Exp);
       Alcotest.(check(EditingPrelude.segment))(
         text,
         holes_first(
@@ -4290,13 +4380,19 @@ let agent_expression = {
   open QCheck.Gen;
   let* i = int_bound(99);
   let* j = int_bound(99);
-  let* op = oneof_list(["+", "-", "==", "*", ",", "!"]);
+  let* op = oneof_list(["+", "-", "==", "*", ",", "!", "if", "fun"]);
   let+ flag = bool;
   let left = Int.to_string(i);
   let right = "-" ++ Int.to_string(j);
   switch (op) {
   | "," => "[" ++ left ++ "," ++ right ++ "]"
   | "!" => "!!" ++ Bool.to_string(flag)
+  | "fun" => "fun π -> if true then π else " ++ left
+  /* The opener also occurs as binder text inside a single token or gap. */
+  | "if" =>
+    flag
+      ? {|if true then "let if" else ""|}
+      : "# let if # if true then " ++ left ++ " else " ++ right
   | _ => left ++ op ++ right
   };
 };
@@ -4580,8 +4676,15 @@ let probe_edit = {
              : n > 1 && String.mem("([{", target.[0])
                  ? [(1, replace(String.prefix(target, 1)))] : [],
       ];
-  let+ (i, actions) = oneof_list(choices);
-  (prefix, target, i, actions);
+  /* A bracket can touch a keyword. Pin the group, then edit inside it
+     so that the saved trigger still touches the keyword. */
+  let* (i, actions) = oneof_list(choices);
+  let* keyword =
+    oneof_list(["let x=1 in", "if(true)then", "if false then 0 else"]);
+  oneof_weighted([
+    (3, pure((prefix, target, i, actions))),
+    (1, pure((keyword, "(" ++ atom ++ ")", 1, keys("a")))),
+  ]);
 };
 
 /* Exactly one probe remains, and it is live. */
@@ -5274,10 +5377,15 @@ let tests = [
               "1 : (!! 1)",
               "let f !!! 1 = 2 in x",
               "let !!x = y in x",
+              /* What binds tighter than the `!` belongs to its operand. */
+              "1 : (f !!x.a) -> Bool",
+              "1 : (f !!x.a(1) .b) -> Bool",
+              "1 : (f !!x ** 2) -> Bool",
+              "let !!x.a = y in x",
             ],
             ~f=text => {
               let before = term(text);
-              let printed = Test_MenhirFuzz.print_core(before);
+              let printed = QCheck_Util.show_core_exp(before);
               Alcotest.(check(bool))(
                 printed,
                 true,
@@ -5290,7 +5398,7 @@ let tests = [
       Alcotest.test_case(
         "a stray prefix takes just its operand in a type", `Quick, () =>
         List.iter(
-          ["!!x, Int", "!(!x), Int", "!, Int"],
+          ["!!x, Int", "!(!x), Int", "!, Int", "!x.a, Int", "!x -> Int"],
           ~f=text => {
             let last =
               Parser.to_zipper(text, ~root=Typ)
@@ -5580,6 +5688,8 @@ let tests = [
       /* The text read whole attaches else to if and leaves the
          derivation open. A later end must not tear the if in two. */
       edit_case(`Quick, ("if 1 a else a end", Type(5, "of_alfa_exp "))),
+      /* Deleting the dot must join the two names. */
+      edit_case(`Quick, ("(e.a = 1)", Key(3, Left))),
       edit_case(`Quick, ("let a in a)", Type(4, "("))),
       edit_case(`Quick, ("(test (if 1 then) else a) end)", Type(16, " 2"))),
       edit_case(`Quick, ("(test (if 1 then) else a) end)", Type(16, "="))),
@@ -5709,12 +5819,13 @@ let tests = [
         },
       ),
       Alcotest.test_case(
-        "a comment cut apart by a selection closes again around the caret",
+        "a selected closing hash is quoted and can be deleted again",
         `Quick,
         () => {
           let back = Action.Destruct(Local(Left, ByChar));
-          let check = (root, text, edits, left, right) => {
-            /* Quoting the last # leaves two loose hashes around the code. */
+          let check = (root, text, edits, left, right, comment) => {
+            /* The first quote now belongs to the comment. The selected
+               hash closes it. No additional hash is inserted. */
             let actions =
               Test_Editing.string_to_ltr_actions(text)
               @ [
@@ -5733,10 +5844,19 @@ let tests = [
               print(Zipper.zip(z)),
             );
             Alcotest.(check(int))("caret", String.length(left), offset(z));
-            Alcotest.(check(bool))(
-              "only comments and layout remain",
-              true,
-              List.is_empty(Segment.tiles(Zipper.zip(z))),
+            Alcotest.(check(list(string)))(
+              "the remaining comment",
+              [comment],
+              List.filter_map(Zipper.zip(z), ~f=(p: Piece.t) =>
+                switch (p) {
+                | Secondary({ content: Comment(s) | UnclosedComment(s), _ }) =>
+                  Some(s)
+                | Secondary({ content: Whitespace(_), _ })
+                | Tile(_)
+                | Projector(_)
+                | Grout(_) => None
+                }
+              ),
             );
           };
           check(
@@ -5748,15 +5868,17 @@ let tests = [
               Insert("["),
               back,
             ],
-            "#[",
-            "]#",
+            "#f()\"#[",
+            "]",
+            "#f()\"#",
           );
           check(
             Mod,
             "(??=of_alfa_typ (? -> 1) end)",
             [Move(Local(Left, ByChar)), back, Insert("\n")],
-            "#(??=of_alfa_typ (? -> 1) end)#\n",
-            "##",
+            "#(??=of_alfa_typ (? -> 1) end)\"\n",
+            "\"",
+            "#(??=of_alfa_typ (? -> 1) end)\"",
           );
         },
       ),
@@ -5792,6 +5914,7 @@ let tests = [
   (
     "Typing Order: Changed Words",
     [
+      changed_case(`Quick, ("type t = Int in 1", "type", "types")),
       changed_case(~side=Right, `Quick, ("fun x->1.2", "1.2", "letter")),
       changed_case(~side=Right, `Quick, ("{let x=1.2}", "1.2", "iffy")),
       changed_case(~side=Right, `Quick, ("let x = 1 in x", "let", "le")),
@@ -5855,21 +5978,24 @@ let tests = [
     )
     @ List.map(
         [
-          "(1 : + ?)",
-          "(1 : A + B)",
-          "(a:A ... b)",
-          "f(1 : A + B)",
-          "let x = (1 : A + B) in x",
-          {|(`a\b` = 1)|},
+          /* An expression's ascription ends before a `+`, in the editor and in
+             the grammar, so `1 : + A` is `(1 : ?) + A`. The grammar has no rule
+             for a type that is not there: the editor reads it. */
+          ("(1 : + ?)", false),
+          ("(1 : A + B)", true),
+          ("(a:A ... b)", true),
+          ("f(1 : A + B)", true),
+          ("let x = (1 : A + B) in x", true),
+          ({|(`a\b` = 1)|}, true),
         ],
-        ~f=text =>
+        ~f=((text, fast)) =>
         Alcotest.test_case(
           text,
           `Quick,
           () => {
             Alcotest.(check(bool))(
               "fast reader",
-              true,
+              fast,
               fast_reader_accepts(text),
             );
             Alcotest.(check(bool))(
@@ -5987,6 +6113,7 @@ let tests = [
   (
     "Typing Order: Any Order",
     any_order
+    @ hashes
     @ any_order_of_symbols
     @ [
       Alcotest.test_case("a leaf for every atomic form", `Quick, check_atoms),

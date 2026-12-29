@@ -8,6 +8,7 @@ let programs = [|
   "^^fold(tu) + 25",
   "^^fold(t)&&uv",
   "f(abc, \"st\")",
+  "x #abc# + #a #3#b\ny",
   "let y = ^^fold(ab) in\n(y, 12)",
   "fun xy -> [xy, 10]",
 |];
@@ -30,7 +31,7 @@ let print = Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
 let text = z => print(Zipper.zip(z));
 
 /* Splice the unselected characters into the original text. A partially
-   selected string or comment keeps its enclosing delimiters. */
+   selected string or quoted label keeps its enclosing delimiters. */
 let without_selection = (z: Zipper.t) => {
   let (left, right) = Zipper.char_selection_offsets(z);
   let content = z.selection.content;
@@ -40,8 +41,7 @@ let without_selection = (z: Zipper.t) => {
     switch (token, offset) {
     | (Some(tok), Some(i)) =>
       let chars = keep(Token.split_nth(tok, i + 1));
-      Token.is_string_or_comment(tok)
-        ? close(chars, Token.delims(tok)) : chars;
+      Token.is_quoted(tok) ? close(chars, Token.delims(tok)) : chars;
     | _ => ""
     };
   };
@@ -184,9 +184,35 @@ let law =
     selection_edits,
   );
 
+/* Splitting a word with a space leaves a hole that owes that space.
+   Deleting the selected suffix has to settle it on the same side as Cut. */
+let delete_suffix =
+  Alcotest.test_case(
+    "Delete a selected suffix by a space",
+    `Quick,
+    () => {
+      let z = Option.value_exn(Parser.to_zipper(~root=Exp, "let x"));
+      let actions: list(Action.t) = [
+        Move(Local(Left, ByToken)),
+        Move(Local(Left, ByToken)),
+        Move(Local(Left, ByToken)),
+        Move(Local(Right, ByChar)),
+        Insert(" "),
+        Select(Resize(Local(Right, ByToken))),
+      ];
+      let z = List.fold_left(actions, ~init=z, ~f=Test_RoundtripFuzz.apply);
+      Alcotest.(check(bool))(
+        "suffix selected",
+        true,
+        !Selection.is_empty(z.selection),
+      );
+      Alcotest.(check(list(string)))("deletions agree", [], faults(z));
+    },
+  );
+
 let tests = (
   "Editing.Selections",
-  law
+  [delete_suffix, ...law]
   @ [
     Alcotest.test_case("select by token past an inner anchor", `Quick, () =>
       List.iter(

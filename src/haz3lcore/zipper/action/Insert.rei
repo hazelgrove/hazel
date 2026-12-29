@@ -24,7 +24,8 @@ let place: (Zipper.t, ~root: Language.Sort.t) => Form.Expansion.place;
 type appendability = option((Util.Direction.t, Token.t));
 let parens_edge_case: (string, Zipper.t) => bool;
 let take_grout:
-  (~accept: Util.Id.t => bool, Zipper.t) => option((Util.Id.t, Zipper.t));
+  (~apart: bool=?, ~accept: Util.Id.t => bool, Zipper.t) =>
+  option((Util.Id.t, Zipper.t));
 let symbolic_edge: (Util.Direction.t, Token.t, Zipper.t) => bool;
 let will_merge: Zipper.t => option((Token.t, Token.t));
 let read_on: (Zipper.t, ~root: Sort.t) => Zipper.t;
@@ -33,9 +34,15 @@ let merge_or_noop: (Zipper.t, ~root: Sort.t) => Zipper.t;
  * boundary pieces in `selection.content`, so trim their unselected parts.
  * As it goes between the given quotes. */
 let selected_text: (string, ZipperBase.t) => string;
+/* Also take out the manual probes now written into a comment. */
+let quote_selection: (string, Zipper.t) => (string, Zipper.t);
 let is_valid_quote_content: (string, string) => bool;
 let try_wrap_selection:
   (~auto_indent: bool=?, string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
-/* What it leaves is not settled: see Settle. */
+/* What it leaves is not settled: see Settle. With [apart] the character joins
+ * no token before it and fills no hole there. */
 let go:
-  (~auto_indent: bool=?, string, Zipper.t, ~root: Sort.t) => option(Zipper.t);
+  (~auto_indent: bool=?, ~apart: bool=?, string, Zipper.t, ~root: Sort.t) =>
+  option(Zipper.t);
+/* Only the keyboard pairs a new # or steps over a closing one. */
+let key: (string, Zipper.t, ~root: Sort.t) => option(Zipper.t);

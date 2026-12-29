@@ -42,12 +42,25 @@ let of_list = Unicode.of_list;
 let empty = ""; /* This is invalid for view */
 let space = " ";
 let linebreak = "\n";
-let comment_regexp = regexp("^#[^#]*#$");
-/* JS regex `$` also matches before a final newline. Do not absorb the
-   newline typed AFTER a closed comment into that comment. */
-let is_comment = t =>
-  String.is_suffix(~suffix="#", t) && match(comment_regexp, t);
-let is_comment_delim = t => String.equal(t, "#");
+let comment_delim = "#";
+let is_comment_delim = t => String.equal(t, comment_delim);
+/* Both kinds store exactly what is in the source, including delimiters.
+   A final newline belongs to neither. */
+let comment = (t: t): option(Secondary.secondary_content) =>
+  if (!String.is_prefix(t, ~prefix=comment_delim)) {
+    None;
+  } else {
+    let rest = String.drop_prefix(t, 1);
+    let body = QuotedText.after_hash(Lexing.from_string(rest));
+    if (!String.equal(rest, body)) {
+      None;
+    } else if (String.is_suffix(body, ~suffix=comment_delim)) {
+      Some(Comment(t));
+    } else {
+      Some(UnclosedComment(t));
+    };
+  };
+let is_comment = t => Option.is_some(comment(t));
 let is_secondary = t =>
   List.mem([space, linebreak], t, ~equal) || is_comment(t);
 
@@ -107,18 +120,29 @@ let label_delim = "`";
 let is_quoted_label_delim = y => String.equal(label_delim, y);
 let label_quote = s => label_delim ++ s ++ label_delim;
 
-let closing_stringlit_or_comment = (char, t: t): bool =>
+let is_quoted = t => is_string(t) || is_quoted_label(t);
+let closing_quote = (char, t: t): bool =>
   is_string(t)
   && is_string_delim(char)
-  || is_comment(t)
-  && is_comment_delim(char)
   || is_quoted_label(t)
   && is_quoted_label_delim(char);
 
+/* Asked of every token when code is read again, and nearly none is one: the
+   first character settles it. */
 let is_string_or_comment = t =>
-  is_string(t) || is_comment(t) || is_quoted_label(t);
+  !String.is_empty(t)
+  && (
+    switch (t.[0]) {
+    | '"' => is_string(t)
+    | '#' => is_comment(t)
+    | '`' => is_quoted_label(t)
+    /* Each of the three begins with its delimiter. */
+    | _ => false
+    }
+  );
+let is_quote_delim = t => is_string_delim(t) || is_quoted_label_delim(t);
 let is_string_or_comment_delim = t =>
-  is_string_delim(t) || is_comment_delim(t) || is_quoted_label_delim(t);
+  is_quote_delim(t) || is_comment_delim(t);
 
 /* Number of leading ASCII spaces in one line of a token's text. */
 let leading_spaces = (line: string): int => {
@@ -190,47 +214,34 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
 let trim_leading_code_whitespace = (s: string): string => {
   let s = StringUtil.unix_linebreaks(s);
   let result = Buffer.create(String.length(s));
-  let quote = ref(None);
   let line_start = ref(true);
-  /* columns dropped from the current line, and from the line the open
-     comment started on */
   let line_cut = ref(0);
-  let comment_cut = ref(0);
-  String.iter(
-    ~f=
-      c =>
+  List.iter(
+    QuotedText.split(s),
+    ~f=part => {
+      let cut =
+        if (is_comment(part)) {
+          line_cut^;
+        } else if (String.equal(part, " ") || String.equal(part, "\t")) {
+          Int.max_value;
+        } else {
+          0;
+        };
+      String.iter(part, ~f=c =>
         if (Char.equal(c, '\n')) {
           Buffer.add_char(result, c);
           line_start := true;
           line_cut := 0;
         } else if (line_start^
-                   && (Char.equal(c, ' ') || Char.equal(c, '\t'))
-                   && (
-                     switch (quote^) {
-                     | None => true
-                     | Some('#') => line_cut^ < comment_cut^
-                     | Some(_) => false
-                     }
-                   )) {
+                   && line_cut^ < cut
+                   && (Char.equal(c, ' ') || Char.equal(c, '\t'))) {
           incr(line_cut);
         } else {
           Buffer.add_char(result, c);
           line_start := false;
-          switch (quote^) {
-          | Some(q) =>
-            if (Char.equal(c, q)) {
-              quote := None;
-            }
-          | None =>
-            if (Char.equal(c, '#')
-                || Char.equal(c, '"')
-                || Char.equal(c, '`')) {
-              quote := Some(c);
-              comment_cut := line_cut^;
-            }
-          };
-        },
-    s,
+        }
+      );
+    },
   );
   Buffer.contents(result);
 };
@@ -342,16 +353,25 @@ let excluded_chars = {|"`#¿⧖\s\x00-\x1F\x7F\[\]\(\)\{\}|};
  * as before; the var/ctr regexps below drop all but `_` and `'`. */
 let non_name_chars = operator_chars ++ excluded_chars;
 
+/* A mark that joins the character before it, also a space, as a combining
+ * accent does. So it begins no token: after a space the text would be another.
+ * Within a name it is a character like any other. */
+let begins_token = {|(?![\p{M}\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D\u0E33\u0EB3])|};
+
 /* UTF-8-aware rather than StringUtil.match: Js_of_ocaml.Regexp is
  * byte-oriented, so `¿` in a class excludes its two bytes independently --
  * rejecting `¢ £ ± ¬` and anything ending 0xBF -- and `\s` rejects anything
  * containing byte 0xA0. */
+/* A name, or a number with a `.` in it. The number starts with a digit, as
+ * Menhir's does: `_.a` is a projection from `_`, not one token. */
 let is_potential_operand =
   unicode_match(
     unicode_regexp(
-      "^([^"
+      "^"
+      ++ begins_token
+      ++ "([^"
       ++ non_name_chars
-      ++ "]+)$|^([0-9_]+\\.(?:[^"
+      ++ "]+)$|^([0-9][0-9_]*\\.(?:[^"
       ++ non_name_chars
       ++ {|\^\$]|\.)*)$|},
     ),
@@ -409,7 +429,8 @@ let uppercase_chars = {|\p{Lu}\p{Lt}|};
  * modifier-ish ones, which only ever prefix or suffix a token. `'` is
  * allowed in vars and capitalized names but may not start a name. What
  * may START a name additionally excludes digits, so `1abc` is not a name. */
-let name_start_class = "[^" ++ non_name_chars ++ {|0-9'?\^\$]|};
+let name_start_class =
+  begins_token ++ "[^" ++ non_name_chars ++ {|0-9'?\^\$]|};
 let name_rest_class = "[^" ++ non_name_chars ++ {|'?\^\$]|};
 let var_rest_class = "[^" ++ non_name_chars ++ {|?\^\$]|};
 
@@ -591,7 +612,7 @@ let is_implicit_hole_marker = t => String.equal(t, implicit_hole_marker);
  * OPERATOR hole (`1 <grout> 2`) that no operand marker can spell --
  * printing both shapes as `¿` made persisted text ambiguous AND
  * unparseable by the fast path (`1 ¿ 2` lexes as three operands),
- * dropping every reload of such a document into the quadratic
+ * dropping every reload of such a document into the slower
  * recovering parser. Same atomic-token character requirements as the
  * ¿ marker above. */
 let concave_hole_marker = "\xe2\xa7\x96"; /* ⧖ U+29D6 WHITE HOURGLASS */

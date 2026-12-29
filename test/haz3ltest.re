@@ -26,6 +26,8 @@ let suites =
       Test_FastParse.tests,
       Test_SignatureTyping.tests,
       Test_MultilineComments.tests,
+      Test_CommentAgreement.tests,
+      Test_CommentEdits.tests,
       Test_StringEnterProjector.tests,
       Test_MenhirFuzz.tests,
       Test_MenhirCorpus.tests,
@@ -44,16 +46,18 @@ let suites =
       Test_CsvUtil.tests,
       Test_Grammar.tests,
       Test_FormId.tests,
+      Test_MakeTerm.invalid_text_tests,
       Test_Abbreviate.tests,
+      Test_AbbreviateCuts.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
       Test_CardSyntax.tests,
       Test_SyntaxTest.tests,
       Test_ProbeProj.tests,
       Test_ParserPieces.tests,
+      Test_ParserAgreement.tests,
       Test_LongSegments.tests,
       Test_Memo.tests,
-      Test_Menhir.tests,
       Test_ProjectorEdits.tests,
       Test_Menhir.concave_marker_group,
       Test_Menhir.shrink_and_convert_group,
@@ -72,7 +76,10 @@ let suites =
       Test_TypWalk.tests,
       Test_NestedTypes.tests,
       Test_CodeScroll.tests,
+      Test_CaretReveal.tests,
+      Test_AfterLayout.tests,
     ]
+    @ Test_Menhir.tests
     @ Test_Unicode.tests
     @ Test_WorkerServer.tests
     @ [Test_AgentPersist.tests, Test_AgentHardening.tests]
@@ -81,7 +88,12 @@ let suites =
     @ Test_AgentControlFlow.tests
     @ [Test_AgentUX.tests]
     @ Test_ExpToSegment.all
+    @ [Test_ModulePrinting.tests]
+    @ [Test_Parentheses.tests]
     @ [Test_TyVar.tests]
+    @ [Test_PrintReadsBack.tests]
+    @ Test_ReadBack.tests
+    @ Test_ShownReadsBack.tests
     @ Test_Typ.tests
     @ Test_TypForms.tests
     @ Test_Statics.tests
@@ -105,6 +117,7 @@ let suites =
     @ [Test_SelectionEdits.tests]
     @ Test_ImpliedHole.tests
     @ Test_CaretPreserving.tests
+    @ Test_FormatReading.tests
     @ [Test_Coverage.tests, Test_CoverageLaws.tests, Test_Unboxing.tests]
     @ [Test_ExhaustiveEditorCore.tests]
     @ [Test_ExhaustiveLanguage.tests]

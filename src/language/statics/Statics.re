@@ -186,11 +186,7 @@ let rec has_branch_of_unknown_type = (ctx: Ctx.t, m: Map.t, e: Exp.t): bool => {
   let is_unknown = (branch: Exp.t) =>
     switch (Map.lookup_exp(Exp.rep_id(branch), m)) {
     | Some({ elab_syn_ty, ctx, _ }) =>
-      switch (Typ.tuple_type(MatchedTyp.head(ctx, elab_syn_ty))) {
-      | MayBeTuple => true
-      | Entries(_)
-      | NoTuple => false
-      }
+      Typ.is_unknown(MatchedTyp.head(ctx, elab_syn_ty))
     | None => false
     };
   List.exists(LabeledTupleStaticsHelpers.value_positions(e), ~f=branch =>
@@ -1299,7 +1295,8 @@ and uexp_to_info_map_core =
         ~elab_term=LivelitName(name) |> rewrap,
         ~elab_syn_ty=syn_lit,
         ~marks=marks_lit,
-        ~co_ctx=CoCtx.singleton(name, Exp.rep_id(uexp), ana),
+        /* Livelits have names of their own: this reads no variable. */
+        ~co_ctx=CoCtx.empty,
         m,
       );
     | ListLit((es, elem_ty)) =>
@@ -2175,13 +2172,15 @@ and uexp_to_info_map_core =
                  List.is_empty(info.marks)
                );
           let (hint_elab, m) =
+            /* Discard any inserted casts along with the rejected hint.
+               Its own id is the one with the program entry. */
             in_program(
-              hint_elab =>
+              e =>
                 {
-                  ...hint_elab,
+                  ...e,
                   term: EmptyHole,
                 },
-              hint_elab,
+              hint.user_term,
               m,
             );
           (
@@ -2322,68 +2321,38 @@ and uexp_to_info_map_core =
     | Ap(dir, fn, arg) =>
       switch (fn.term) {
       | LivelitName(s) =>
-        // refer to livelit context to find types
-        switch (Ctx.lookup_livelit(ctx, s)) {
-        | Some({ expansion_t, model_t, expand, _ }) =>
-          let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
-          let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
-
-          // try to expand
-          switch (expand(arg.user_term)) {
-          | Some(expanded) =>
-            let (info, elab, m) =
-              add(
-                ~elab_term=expanded,
-                ~elab_syn_ty=expansion_t,
-                ~marks=[],
-                ~co_ctx=CoCtx.union([fn.co_ctx, arg.co_ctx]),
-                ~probe_targets=
-                  SubexpProbeTargets.union_all([
-                    fn.probe_targets,
-                    arg.probe_targets,
-                  ]),
-                m,
-              );
-            (
-              info,
-              elab,
-              IdTagged.ids(expanded)
-              |> add_missing_info(_, Info.InfoExp(info), m),
-            );
-          | None =>
-            // if we can't expand, flag as improper model
-            add(
-              ~elab_term=Ap(dir, fn_elab, arg_elab) |> rewrap,
-              ~elab_syn_ty=expansion_t,
-              ~marks=[BadLivelitModel(expansion_t)],
-              ~co_ctx=CoCtx.union([fn.co_ctx, arg.co_ctx]),
-              ~probe_targets=
-                SubexpProbeTargets.union_all([
-                  fn.probe_targets,
-                  arg.probe_targets,
-                ]),
-              m,
-            )
+        let livelit = Ctx.lookup_livelit(ctx, s);
+        let (expansion_t, model_t) =
+          switch (livelit) {
+          | Some({ expansion_t, model_t, _ }) => (expansion_t, model_t)
+          | None => (SynTy.unknown_internal(), SynTy.unknown_internal())
           };
-
-        | None =>
-          let (fn, fn_elab, m) =
-            go(~ana=Unknown(Internal) |> Typ.temp, fn, m);
-          let (arg, arg_elab, m) =
-            go(~ana=Unknown(Internal) |> Typ.temp, arg, m);
-          add(
-            ~elab_term=Ap(dir, fn_elab, arg_elab) |> rewrap,
-            ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-            ~marks=[],
-            ~co_ctx=CoCtx.union([fn.co_ctx, arg.co_ctx]),
-            ~probe_targets=
-              SubexpProbeTargets.union_all([
-                fn.probe_targets,
-                arg.probe_targets,
-              ]),
-            m,
-          );
-        }
+        let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
+        let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
+        let application: Exp.term = Ap(dir, fn_elab, arg_elab);
+        let (term, marks) =
+          switch (livelit) {
+          | None => (application, [])
+          | Some({ expand, _ }) =>
+            switch (expand(arg.user_term)) {
+            | Some(expanded) => (expanded.term, [])
+            | None => (application, [Mark.BadLivelitModel(expansion_t)])
+            }
+          };
+        /* The expansion takes the application's id. Only the model
+           reads variables, whether or not expansion succeeded. */
+        add(
+          ~elab_term=rewrap(term),
+          ~elab_syn_ty=expansion_t,
+          ~marks,
+          ~co_ctx=arg.co_ctx,
+          ~probe_targets=
+            SubexpProbeTargets.union_all([
+              fn.probe_targets,
+              arg.probe_targets,
+            ]),
+          m,
+        );
       | _ =>
         /* If this is a builtin with custom statics */
         let custom_statics = custom_statics_of_head(ctx, fn);
@@ -3836,16 +3805,13 @@ and uexp_to_info_map_core =
          has the module's id (module_elab): it reads the members. And a probe
          on the module samples there, with what the module reads from around
          it: both count for the items too, which the tuple is inside of. */
+      /* record_program collects distinct keys. The closing tuple
+         needs just the export names, with no synthetic use sites. */
       let members =
-        value_exports
-        |> List.map(~f=({ name, pat, _ }: ModuleHelpers.value_export) =>
-             CoCtx.singleton(
-               name,
-               Pat.rep_id(pat),
-               Unknown(Internal) |> Typ.temp,
-             )
-           )
-        |> CoCtx.union;
+        List.rev_map(
+          value_exports, ~f=({ name, _ }: ModuleHelpers.value_export) =>
+          (name, [])
+        );
       let m =
         m
         |> record_program(
@@ -3885,25 +3851,16 @@ and uexp_to_info_map_core =
           expanded,
           m,
         );
-      /* Override cls to show "Module binding" */
-      let m =
-        switch (Id.Map.find(m, Exp.rep_id(uexp))) {
-        | Some(Info.InfoExp(info)) =>
-          add_info(
-            ids,
-            Info.InfoExp({
-              ...info,
-              cls: Exp(ModuleExp),
-            }),
-            m,
-          )
-        | _ => m
-        };
+      /* The expanded let can already have casts. The binding's id
+         belongs to the let inside them, as in the program itself. */
+      let path = Exp.value_path(expanded_elab);
       add(
-        ~elab_term=expanded_elab,
+        ~elab_term=List.last_exn(path),
+        ~casts=_ => List.drop_last_exn(path),
         ~elab_syn_ty=expanded_info.elab_syn_ty,
         ~syn_ty=expanded_info.syn_ty,
-        ~marks=[],
+        ~marks=expanded_info.marks,
+        ~mark_mismatch=false,
         ~co_ctx=expanded_info.co_ctx,
         ~probe_targets=expanded_info.probe_targets,
         m,
@@ -3913,11 +3870,15 @@ and uexp_to_info_map_core =
 
   /* An expression whose type is not known, cast to ana, which then is the type
      its elaboration synthesizes. The `_` of a partial application stays bare:
-     it takes a value that has been cast. [only_if] is asked last, as it may go
-     through all of ana. */
+     it takes a value that has been cast. Elsewhere a stray `_` has already
+     become a hole in [elab] and needs the same cast as `?`.
+     The caller skips this check when ana is unknown and asks for no labels.
+     Otherwise check the result first because only an unknown result needs
+     a cast and [only_if] may walk all of ana. */
   let cast_unknown = (~only_if=() => true, (info: Info.exp, elab, m)) =>
-    switch (Typ.tuple_type(MatchedTyp.head(ctx, info.elab_syn_ty))) {
-    | MayBeTuple when !Exp.is_deferral(uexp) && only_if() =>
+    if (Typ.is_unknown(MatchedTyp.head(ctx, info.elab_syn_ty))
+        && !Exp.is_deferral(elab)
+        && only_if()) {
       let ty = Typ.synswitch_to_internal(ana);
       let (elab, m) =
         in_program(ascribe(ctx, Some(ty), _, info.elab_syn_ty), elab, m);
@@ -3927,9 +3888,8 @@ and uexp_to_info_map_core =
         elab_term: elab,
       };
       (info, elab, Map.replace_exp(Exp.rep_id(uexp), info, m));
-    | MayBeTuple
-    | Entries(_)
-    | NoTuple => (info, elab, m)
+    } else {
+      (info, elab, m);
     };
 
   // This is for lifting single values into a singleton labeled tuple when the label is not present
@@ -3985,7 +3945,8 @@ and uexp_to_info_map_core =
     | Entries(_)
     | NoTuple => lift_into_singleton(l1, ana_ty, m)
     };
-  // So for performance reasons we'll just do it here.
+  /* Avoid opening the type of a module's exports at every enclosing let. */
+  | None when Typ.is_unknown(ana) => default_case()
   | None =>
     /* The value does not get the labels of ana as the program runs. If it does
        not have them, or has one where ana says that there is none, the cast

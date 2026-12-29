@@ -14,8 +14,12 @@ open Test_Evaluator_Prelude;
    to run, too much to fail a build on. What a count cannot see is a step
    that got slower; timings are left to reports.
 
-   One budget is the editor's: the tiles it remolds for a key typed
-   (Segment.tiles_remolded).
+   Probe budgets count every piece the printer builds, including failed
+   trials. This catches both too many trials and a single enormous one.
+
+   The editor budgets include the tiles remolded for a key typed and
+   function calls on cold parses and paste. Allow some headroom for
+   hash table lookups, which depend on the random part of fresh ids.
 
    Each budget is a ratchet. Over it is a regression: find it, or raise the
    budget with the reason in the commit. Well under it (by more than a
@@ -49,7 +53,10 @@ let work = (~prev=?, exp: Exp.t): (Exp.t, EvaluatorState.incr_eval, int) => {
 type work_kind =
   | Steps
   | Nodes
+  | Bytes
   | Tiles
+  | Printed
+  | Calls
   | Searched
   | Runs;
 
@@ -59,7 +66,10 @@ let within_budget =
     switch (what) {
     | Steps => "steps"
     | Nodes => "nodes"
+    | Bytes => "bytes"
     | Tiles => "tiles remolded"
+    | Printed => "pieces printed"
+    | Calls => "calls"
     | Searched => "pieces searched"
     | Runs => "touching runs"
     };
@@ -162,6 +172,38 @@ let edit_test = () => {
     ),
     true,
     steps * 20 < cold,
+  );
+};
+
+/* The slider is unchanged. Even a variable called slider is independent
+   of ^slider, so editing it must not force fib to run again. */
+let livelit_edit_test = () => {
+  let rerun = (name, body) => {
+    let exp =
+      parse_exp(
+        {|let fib : Int -> Int =
+            fun n -> if n < 2 then n else fib(n - 1) + fib(n - 2) in |}
+        ++ body,
+      );
+    let (_, prev, _) = work(exp);
+    check(
+      bool,
+      Printf.sprintf("cold run qualifies for reuse (%d steps)", prev.steps),
+      true,
+      prev.steps >= WorkerServer.incremental_min_prev_steps,
+    );
+    let edited = replace_int_lit(~from=777, ~to_=778, exp);
+    let (result, _, steps) = work(~prev, edited);
+    check(dhexp_typ, name, parse_exp("(2584, 778)"), result);
+    within_budget(name, ~budget=168, steps);
+  };
+  rerun(
+    "edit after a slider",
+    "let l = ^slider(18) in let r = fib(l) in let knob = 777 in (r, knob)",
+  );
+  rerun(
+    "edit a variable named slider",
+    "let slider = 777 in let l = ^slider(18) in let r = fib(l) in (r, slider)",
   );
 };
 
@@ -1119,6 +1161,105 @@ let pasted_tests = {
   ];
 };
 
+let probe_test = () => {
+  open Haz3lcore;
+  module E = IdTagged.FreshGrammar.Exp;
+  let display = (name, ~budget, ~nodes=?, width, value) => {
+    let pieces = ref(0);
+    let utility = ProjectorInfo.utility_shown;
+    let meter = {
+      ...utility,
+      exp_to_seg: (~inline, x) => {
+        let seg = utility.exp_to_seg(~inline, x);
+        pieces := pieces^ + List.length(Segment.ids(seg));
+        seg;
+      },
+    };
+    let built = IdTagged.built^;
+    ignore(ProbeUtil.abbreviated_seg_of(meter, width, value));
+    within_budget(name, ~what=Printed, ~budget, pieces^);
+    Option.iter(nodes, ~f=budget =>
+      within_budget(name, ~what=Nodes, ~budget, IdTagged.built^ - built)
+    );
+  };
+  let list = xs => E.list_lit(~ty=Typ.unsettled, xs);
+  let rows =
+    List.init(3, ~f=i =>
+      E.tuple_entries([
+        E.labeled("id", E.int(i)),
+        E.labeled("name", E.string("Alexandria")),
+      ])
+    );
+  display("three records", ~budget=29, 12, list(rows));
+  /* A short list of options costs what a long one does. */
+  let some = x => E.ap(Forward, E.constructor("Some", None), x);
+  let none = E.constructor("None", None);
+  let options = list([some(E.int(1)), none, some(E.int(3)), none]);
+  display("four options in 12 columns", ~budget=49, 12, options);
+  display("four options in 20 columns", ~budget=32, 20, options);
+  /* The outer list is short enough to try whole. Neither inner list
+     should reach the printer whole, even in a rejected candidate, or be
+     walked: the nodes count the walk (`guard` in Abbreviate.re). */
+  let big = () => list(List.init(20000, ~f=E.int));
+  display(
+    "two large lists",
+    ~budget=29,
+    ~nodes=220,
+    20,
+    list([big(), big()]),
+  );
+};
+
+/* As in hazel_bench, give each pass fresh ids. After statics the
+   syntax pass on a complete program should reuse the semantic parse.
+   Count the passes separately so a saving in one cannot hide a second
+   parse or print in another. */
+let cold_editor_tests = {
+  open Haz3lcore;
+  open EditorWork;
+  let budget = (name, ~budget, setup) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let calls = function_calls(setup());
+        within_budget(name, ~what=Calls, ~budget, calls);
+      },
+    );
+  let program = () => fresh_copy(zipper_of(let_chain(100)));
+  [
+    budget(
+      "Cold MakeTerm",
+      ~budget=800000,
+      () => {
+        let z = program();
+        () => ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
+      },
+    ),
+    budget(
+      "Cold syntax after statics",
+      ~budget=350000,
+      () => {
+        let z = program();
+        let st = statics(z);
+        () => ignore(syntax(z, st));
+      },
+    ),
+    budget(
+      "Paste a list of 64 items",
+      ~budget=363000,
+      () => {
+        let z = Zipper.init();
+        let paste = [Action.Paste(items("[", "]", 64))];
+        /* Prime Form's per-token tables even when this test runs alone.
+           The measured paste builds a new program with fresh ids. */
+        ignore(perform(Zipper.init(), paste));
+        () => ignore(perform(z, paste));
+      },
+    ),
+  ];
+};
+
 /* What the page walks to find which code still waits, while an evaluation of a
    chain of n definitions runs: over all batches of results, each part of the
    program once, when it is finished. Walking the rest of the chain again for
@@ -1393,9 +1534,51 @@ let other_memos_among_others_test = () => {
   check_table("Statics.mk", statics);
 };
 
+/* After its last read, the first a is no longer a dependency of
+   the intervening members. Only that first definition contains 1. */
+let shadowed_member_test = () => {
+  let members =
+    List.init(40, ~f=i => Printf.sprintf("let b%d = %d; ", i, 100 + i))
+    |> String.concat;
+  let exp =
+    AtOnce.exp(
+      "module M = { let a = 1; let _ = a; " ++ members ++ "let a = 5 } in M.b0",
+    );
+  let (_, prev, _) = work(exp);
+  let edited = replace_int_lit(~from=1, ~to_=71, exp);
+  check(bool, "changed the first a", false, Exp.fast_equal(exp, edited));
+  let (result, _, steps) = work(~prev, edited);
+  check(dhexp_typ, "unchanged b0", parse_exp("100"), result);
+  within_budget("edit before a shadowing binding", ~budget=120, steps);
+};
+
+/* Each successive member depends on the earlier exports. Marshal
+   counts the shared parts of their projected maps only once. */
+let module_cache_test = () => {
+  let members =
+    List.init(64, ~f=i => Printf.sprintf("let x%d = %d", i, i))
+    |> String.concat(~sep="; ");
+  let (result, cache, _) =
+    work(AtOnce.exp("module M = { " ++ members ++ " } in M.x0"));
+  check(dhexp_typ, "first export", parse_exp("0"), result);
+  within_budget(
+    "Cache for 64 module members",
+    ~what=Bytes,
+    ~budget=33500,
+    String.length(Stdlib.Marshal.to_string(cache, [])),
+  );
+};
+
 let tests = (
   "PerfBudgets",
-  [
+  /* Measure a cold parse before other tests fill MakeTerm's program
+     caches. Fresh ids force a miss, but evicting two earlier edits of a
+     large program can charge their comparison to this unrelated parse. */
+  cold_editor_tests
+  @ [
+    test_case("Probe candidates stay small", `Quick, probe_test),
+    test_case("Module cache size", `Quick, module_cache_test),
+    test_case("Edit of a shadowed member", `Quick, shadowed_member_test),
     test_case(
       "Typing in an unfinished form: tiles remolded within budget",
       `Quick,
@@ -1419,6 +1602,7 @@ let tests = (
     ),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
+    test_case("Reuse after a livelit", `Quick, livelit_edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),
     test_case(
       "Reads of an annotated variable: nodes within budget",

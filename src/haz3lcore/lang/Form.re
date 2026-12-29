@@ -443,9 +443,7 @@ let is_potential_token = (t: Token.t): bool =>
     || Token.is_implicit_hole_marker(t)
     || Token.is_concave_hole_marker(t)
     || Token.is_potential_operand(t)
-    || Token.is_string(t)
-    || Token.is_comment(t)
-    || Token.is_quoted_label(t);
+    || Token.is_string_or_comment(t);
   };
 
 /* What symbols and words that touch come apart into, typed from left to right:
@@ -474,6 +472,13 @@ let tokens_of_run = (run: string): list(Token.t) =>
        }
      )
   |> List.rev;
+
+/* Text exposed by cutting a comment can contain any number of tokens.
+   Keep the same quoted texts whole as the file reader does. */
+let exposed_tokens = parts =>
+  List.concat_map(parts, ~f=part =>
+    Token.is_string_or_comment(part) ? [part] : tokens_of_run(part)
+  );
 
 /* These are tokens that have proven annoying as TyDi suggestions.
  * This category is doubly nominative in that it has proven hard
@@ -546,6 +551,12 @@ let is_infix_delimiter_op_prefix: Token.t => bool = {
   t => Hash_set.mem(tbl, t);
 };
 
+/* A lexeme the printer writes back as an operator tile: a hole that
+   records one (MakeTerm.lone_op) prints it between or before its
+   operands (ExpToSegment), where any other lexeme is dropped. */
+let is_op_lexeme = (t: Token.t): bool =>
+  Token.is_potential_operator(t) || is_infix_delimiter_op_prefix(t);
+
 /* Backup molds handed to delimiter prefixes in operator position. Mold
    identity, not token, is what tells a backup-molded `-` (pending `->`)
    from real infix minus or a labeled-tuple `=`. */
@@ -601,11 +612,27 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
     )
   | ExplicitHole => (
       Token.is_explicit_hole,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ)), op(Label)],
+      [
+        op(Exp),
+        op(Pat),
+        op(Typ),
+        op(TPat),
+        op(Drv(Typ)),
+        op(Label),
+        op(MPat),
+      ],
     )
   | ImplicitHoleMarker => (
       Token.is_implicit_hole_marker,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ)), op(Label)],
+      [
+        op(Exp),
+        op(Pat),
+        op(Typ),
+        op(TPat),
+        op(Drv(Typ)),
+        op(Label),
+        op(MPat),
+      ],
     )
   /* the concave-grout marker is an OPERATOR hole: it molds as a bin
      at grout precedence, so the typing parse of `1 ⧖ 2` needs no
@@ -619,9 +646,12 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
     )
   | LLMHole => (
       Token.is_llm_hole,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Label)],
+      [op(Exp), op(Pat), op(Typ), op(TPat), op(Label), op(MPat)],
     )
-  | Wild => (Token.is_wild, [op(Pat), op(Typ), op(Drv(Exp)), op(Label)])
+  | Wild => (
+      Token.is_wild,
+      [op(Pat), op(Typ), op(Drv(Exp)), op(Label), op(MPat)],
+    )
   | String => (Token.is_string, [op(Exp), op(Pat)])
   | QuotedLabel => (
       Token.is_quoted_label,

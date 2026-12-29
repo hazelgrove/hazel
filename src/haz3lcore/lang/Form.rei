@@ -23,6 +23,8 @@ let forms: list((family, def));
  * place that says where a run of symbols comes apart. */
 let is_potential_token: Token.t => bool;
 let tokens_of_run: string => list(Token.t);
+/* The quoted texts and runs from Language.QuotedText.split, as tokens. */
+let exposed_tokens: list(string) => list(Token.t);
 let is_annoying_delim: string => bool;
 /* Returns a list of all strings which are proper prefixes of
  * a non-leading alphanumeric concave delimiter of a compount form.
@@ -33,6 +35,7 @@ let is_annoying_delim: string => bool;
 let infix_delimiter_ops_prefixes: list(string);
 let symbolic_delim_prefixes: list(Token.t);
 let is_infix_delimiter_op_prefix: Token.t => bool;
+let is_op_lexeme: Token.t => bool;
 let is_infix_delimiter_prefix_mold: Mold.t => bool;
 let is_ambiguous_polymorph: Token.t => bool;
 let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t));

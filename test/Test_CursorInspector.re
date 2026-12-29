@@ -2417,7 +2417,7 @@ let tests = (
             ),
             (
               "module M : { let x : (l = poly a -> a -> a) } = { let x = fun y : a -> y } in M.x",
-              words("a -> a ( l = ( poly a -> a -> a ) ) l"),
+              words("a -> a ( l = poly a -> a -> a ) l"),
             ),
             /* the pair's own labels are not lifted into */
             (

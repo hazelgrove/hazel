@@ -1,5 +1,6 @@
 open Haz3lcore;
 let settings: Language.CoreSettings.t;
+let open_forms: list((string, string));
 let let_chain: int => string;
 let items: (string, string, int) => string;
 let nested_functions: (~name: int => string, int) => string;
@@ -16,3 +17,5 @@ let statics:
   CachedStatics.t;
 let syntax: (Zipper.t, CachedStatics.t) => CachedSyntax.t;
 let take_work: unit => float;
+let perform: (Zipper.t, list(Action.t)) => Zipper.t;
+let function_calls: (unit => unit) => int;
