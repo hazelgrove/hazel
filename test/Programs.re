@@ -327,7 +327,8 @@ let labeled_members = (scope: scope) =>
    times one that is in scope, and often one of a few */
 let name = (~avoid="", scope: scope, t: ty, st): string => {
   let quotable = Poly.equal(t, Quoted);
-  let few = quotable ? ["$x", "$y"] : ["x", "y", "f"];
+  let few =
+    quotable ? ["$x", "$y"] : ["x", "y", "f", "slider", "emotion", "js"];
   let few = List.filter(few, ~f=x => String.(x != avoid));
   /* Of a parameter's type there is no value but in variables. */
   let is_free = x =>
@@ -620,8 +621,21 @@ let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
 /* What a value of type `t` is written as */
 and gen_intro = (scope, t, fuel, st): string => {
   let exp = (~scope=scope, t) => gen_exp(scope, t, fuel - 1, st);
+  /* A model of the right type need not expand unless it is literal. */
+  let model = (t, literal) =>
+    scope.options.stuck && fuel > 0 && percent(50, st) ? exp(t) : literal;
   switch (t) {
+  | Int when percent(25, st) =>
+    Printf.sprintf("^slider(%s)", model(Int, digit(st)))
   | Int => digit(st)
+  | String when percent(25, st) =>
+    percent(50, st)
+      ? Printf.sprintf(
+          "^js(%s, %s)",
+          model(String, {|"1"|}),
+          model(String, {|"1"|}),
+        )
+      : Printf.sprintf("^emotion(%s)", model(Int, "50"))
   | String => pick(["\"s\"", "\"t\""], st)
   | Bool => pick(["true", "false"], st)
   | Float => float(st)

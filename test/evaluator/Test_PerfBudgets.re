@@ -175,6 +175,38 @@ let edit_test = () => {
   );
 };
 
+/* The slider is unchanged. Even a variable called slider is independent
+   of ^slider, so editing it must not force fib to run again. */
+let livelit_edit_test = () => {
+  let rerun = (name, body) => {
+    let exp =
+      parse_exp(
+        {|let fib : Int -> Int =
+            fun n -> if n < 2 then n else fib(n - 1) + fib(n - 2) in |}
+        ++ body,
+      );
+    let (_, prev, _) = work(exp);
+    check(
+      bool,
+      Printf.sprintf("cold run qualifies for reuse (%d steps)", prev.steps),
+      true,
+      prev.steps >= WorkerServer.incremental_min_prev_steps,
+    );
+    let edited = replace_int_lit(~from=777, ~to_=778, exp);
+    let (result, _, steps) = work(~prev, edited);
+    check(dhexp_typ, name, parse_exp("(2584, 778)"), result);
+    within_budget(name, ~budget=168, steps);
+  };
+  rerun(
+    "edit after a slider",
+    "let l = ^slider(18) in let r = fib(l) in let knob = 777 in (r, knob)",
+  );
+  rerun(
+    "edit a variable named slider",
+    "let slider = 777 in let l = ^slider(18) in let r = fib(l) in (r, slider)",
+  );
+};
+
 /* The nodes a cold run and a re-run build: what the step budgets above
    count, counted as nodes */
 let nodes_test = () => {
@@ -1539,6 +1571,7 @@ let tests = (
     ),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
+    test_case("Reuse after a livelit", `Quick, livelit_edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),
     test_case(
       "Reads of an annotated variable: nodes within budget",
