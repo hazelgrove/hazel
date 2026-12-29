@@ -733,6 +733,9 @@ let dispute_result = d => {
     };
   };
   check_at(inner, 1);
+  /* Naming the very same module moves the first mark to its use.
+     Its definition is still the one the later item agrees with. */
+  check_at(fmt("module J=%s in J", inner), 1);
   switch (d.alias) {
   | Direct
   | Parens => check_at("let _=0 in " ++ inner, 1)
