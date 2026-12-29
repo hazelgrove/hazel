@@ -347,10 +347,35 @@ let doc_packs_clean = () =>
     DocPacks.all,
   );
 
+let split_members = () => {
+  let split = CompositionGo.Local.PerformUtils.split_members;
+  List.iter(
+    [
+      "let x = 1 # note\na; b #",
+      "let x = \"a;b\"",
+      "let `a;b` = 1",
+      "let x = 1 # ; still here\n+ 2",
+      "let x = (1; 2)",
+    ],
+    ~f=member =>
+    check(
+      list(string),
+      "member boundaries",
+      [member, "let y = 2"],
+      split(member ++ "; let y = 2"),
+    )
+  );
+};
+
 let tests = [
   (
     "PromptFactory",
     [
+      test_case(
+        "module separators outside quoted text",
+        `Quick,
+        split_members,
+      ),
       test_case("reserved words are unusable", `Quick, check_reserved),
       test_case("non-reserved near-misses are usable", `Quick, check_usable),
       test_case("type-position keywords", `Quick, check_typ_position),
