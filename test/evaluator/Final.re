@@ -66,7 +66,7 @@ let marked_theorem = (info, name: Hyp.t) => {
       exp_alpha: false,
       ignore_ascriptions: true,
       ignore_constructor_types: true,
-      ignore_unknown_provenance: false,
+      ignore_unknown_provenance: true,
     });
   List.exists(Statics.Map.error_ids(info), ~f=id =>
     switch (Id.Map.find_exn(info, id)) {
