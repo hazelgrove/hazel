@@ -647,12 +647,22 @@ module Local = {
     let reserved = token =>
       List.mem(reserved_words, token, ~equal=String.equal);
 
+    /* Bound the input to Parser.recover as well as the work it
+       does. The 1,000-line function can exceed 25,000 bytes. */
+    let max_chunk_chars = 30000;
+    /* Even the diagnostic must be cheap on a rejected paste. The typing
+       tokenizer tries each longer prefix of a run. On oversized input only
+       consider complete runs in the first KiB, so cutting evalStep after
+       eval cannot turn it into a reserved name. */
+    let note_bytes = 1024;
+
     /* Split [code] into Hazel tokens for diagnostics without requiring Menhir
        to accept every token (so an unrelated unknown operator like `===` never
        hides a reserved-binder note). Comments `#...#` are gaps; `"..."` and
        `` `...` `` stay single tokens; other runs use Form.tokens_of_run. */
     let tokens_of_code = (code: string): list(Token.t) => {
-      let n = String.length(code);
+      let oversized = String.length(code) > max_chunk_chars;
+      let n = oversized ? note_bytes : String.length(code);
       let is_ws = c => c == ' ' || c == '\t' || c == '\n' || c == '\r';
       let is_delim = c => c == '#' || c == '"' || c == '`';
       let flush_run = (start, stop, acc) =>
@@ -674,7 +684,7 @@ module Local = {
         };
       let rec go = (i, run_start, acc) =>
         if (i >= n) {
-          List.rev(flush_run(run_start, n, acc));
+          List.rev(oversized ? acc : flush_run(run_start, n, acc));
         } else {
           let c = code.[i];
           if (is_ws(c)) {
@@ -683,7 +693,7 @@ module Local = {
             let acc = flush_run(run_start, i, acc);
             let next = scan_delim(c, i + 1);
             let acc =
-              Char.equal(c, '#')
+              Char.equal(c, '#') || oversized && next == n
                 ? acc : [String.sub(code, ~pos=i, ~len=next - i), ...acc];
             go(next, next, acc);
           } else {
@@ -704,7 +714,8 @@ module Local = {
             ? Some(text) : scan(binder_follows(binder, text), rest)
         };
       switch (tokens_of_code(code)) {
-      | [text] when reserved(text) => Some(text)
+      | [text] when String.length(code) <= max_chunk_chars && reserved(text) =>
+        Some(text)
       | tokens => scan(false, tokens)
       };
     };
@@ -726,9 +737,6 @@ module Local = {
        re-indents structurally on render), then parse to a segment and
        paste it. Safe: Hazel strings and comments are single-line, so
        no token can span a linebreak. */
-    /* Bound the input to Parser.recover as well as the work it
-       does. The 1,000-line function can exceed 25,000 bytes. */
-    let max_chunk_chars = 30000;
     /* When the batch parser rejected the chunk, its position-bearing
        message is far more useful than term-level static-error soup;
        attach it to rejections. */

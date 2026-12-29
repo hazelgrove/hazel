@@ -4766,6 +4766,50 @@ let paste_funnel_tests = (
       )
     ),
     test_case(
+      "oversized diagnostics use only complete runs at the start",
+      `Quick,
+      () => {
+        module U = CompositionGo.Local.PerformUtils;
+        let long = String.make(120000, 'a');
+        let code = "let x = " ++ long ++ " ===";
+        switch (U.introduce_slow(~root=Exp, Zipper.init(), code)) {
+        | Error(Action.Failure.Composition_action_failure(msg)) =>
+          check(
+            bool,
+            "the rejection explains the limit",
+            true,
+            contains_str(~needle="too large", msg),
+          )
+        | _ => fail("expected oversized edit to fail")
+        };
+        let pad = String.make(1024 - String.length("let eval"), ' ');
+        check(
+          option(string),
+          "an unbounded suffix is skipped",
+          None,
+          U.find_reserved_binder(long ++ " let eval = "),
+        );
+        check(
+          option(string),
+          "partial name",
+          None,
+          U.find_reserved_binder(pad ++ "let evalStep = " ++ long),
+        );
+        check(
+          option(string),
+          "first word is not a binder",
+          None,
+          U.find_reserved_binder("eval " ++ long),
+        );
+        check(
+          option(string),
+          "complete name",
+          Some("eval"),
+          U.find_reserved_binder("let eval = " ++ long),
+        );
+      },
+    ),
+    test_case(
       "reserved binder note survives unrecognized tokens in oversized edits",
       `Quick,
       () => {
