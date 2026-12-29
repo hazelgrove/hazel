@@ -83,6 +83,7 @@ type t = {
   secondary: Id.Map.t(measurement),
   projectors: Id.Map.t(measurement),
   rows: Rows.t,
+  drawer_shifts: IntMap.t(int),
   piece_rows: list(list(Piece.t)) /* NOTE: sublists are reversed */
 };
 
@@ -92,8 +93,12 @@ let empty = {
   secondary: Id.Map.empty,
   projectors: Id.Map.empty,
   rows: Rows.empty,
+  drawer_shifts: IntMap.empty,
   piece_rows: [],
 };
+
+let drawer_shift = (row, m) =>
+  IntMap.find_opt(row, m.drawer_shifts) |> Option.value(~default=0);
 
 let add_s = (id: Id.t, i: int, m, map) => {
   ...map,
@@ -301,25 +306,28 @@ let shape_of_row_content_ = (rc: row_content_, max_col: int): Rows.shape => {
 };
 
 module MkDeferredLinebreaks = () => {
-  /* Tab projectors add linebreaks after the end of the line
-     the begin on. This keeps track of these deffered linebreaks
-     until the next (real) linebreak is reached */
-
-  let lbs: ref(int) = ref(0);
+  /* A tall projector belongs to the source. A drawer goes below it.
+     Keep the tallest of each on a row. A block continues the text on
+     its last row, so earlier rows' drawers must wait for the newline. */
+  let tabs = ref(0);
+  let drawers = ref(0);
+  let before_blocks = ref(0);
 
   let consume = (): int => {
-    let ret = lbs^;
-    lbs := 0;
+    let ret = tabs^ + before_blocks^ + drawers^;
+    tabs := 0;
+    before_blocks := 0;
+    drawers := 0;
     ret;
   };
-
-  let update = (num_lb: int): unit => lbs := max(num_lb, lbs^);
 
   /* Defer until after a whole piece, including its children. A probed
      expression can end on a hole or a projector as well as a tile. */
   let after_piece = (rows, piece) =>
     if (!Id.Map.is_empty(rows)) {
-      Option.iter(Id.Map.find(rows, Piece.id(piece)), ~f=update);
+      Option.iter(Id.Map.find(rows, Piece.id(piece)), ~f=n =>
+        drawers := max(n, drawers^)
+      );
     };
 
   let of_projector =
@@ -330,9 +338,14 @@ module MkDeferredLinebreaks = () => {
       | Inline
       | Block(0) => 0
       | Tab(num_lb) =>
-        update(num_lb);
+        tabs := max(num_lb, tabs^);
         0;
-      | Block(num_lb) => max(num_lb, consume())
+      | Block(num_lb) =>
+        let span = max(num_lb, tabs^);
+        tabs := 0;
+        before_blocks := before_blocks^ + drawers^;
+        drawers := 0;
+        span;
       };
     {
       col: shape.horizontal,
@@ -351,6 +364,24 @@ let of_segment_inner =
     )
     : t => {
   module DeferredLinebreaks = MkDeferredLinebreaks();
+
+  /* Only a projector can push a drawer away from the next row. Record
+     the displacement here, where we know the whole line's height. */
+  let shifts = ref(IntMap.empty);
+  let pending = ref([]);
+  let finish_line = row => {
+    open DeferredLinebreaks;
+    if (tabs^ > 0 || before_blocks^ > 0) {
+      let shift = (origin, earlier) =>
+        shifts := IntMap.add(origin, row - origin + tabs^ + earlier, shifts^);
+      if (drawers^ > 0) {
+        shift(row, before_blocks^);
+      };
+      List.iter(pending^, ~f=((origin, earlier)) => shift(origin, earlier));
+      pending := [];
+    };
+    of_secondary();
+  };
 
   let shardify = (t: Tile.t, idx: int): Tile.t => {
     {
@@ -394,7 +425,7 @@ let of_segment_inner =
             seg,
           }
         | _ =>
-          let num_rows = DeferredLinebreaks.of_secondary();
+          let num_rows = finish_line(pos.row);
           let shape = shape_of_row_content_(row_content, pos.col);
           let map =
             acc.map
@@ -449,7 +480,11 @@ let of_segment_inner =
   };
 
   let add_projector = (acc: measure_acc, pr: Base.projector): measure_acc => {
+    let earlier = DeferredLinebreaks.before_blocks^;
     let size = DeferredLinebreaks.of_projector(pr, shape_map);
+    if (earlier < DeferredLinebreaks.before_blocks^) {
+      pending := [(acc.pos.row, earlier), ...pending^];
+    };
     if (size.row == 0) {
       /* Inline projector - stays on current row */
       let (measure, map) = calc_inline(acc.pos, acc.map, size);
@@ -479,7 +514,7 @@ let of_segment_inner =
   let add_secondary = (acc: measure_acc, w: Secondary.t): measure_acc =>
     if (Secondary.is_linebreak(w)) {
       /* Linebreak: finish current row with its shape, start new row */
-      let num_rows = DeferredLinebreaks.of_secondary();
+      let num_rows = finish_line(acc.pos.row);
       let row_shape = shape_of_row_content_(acc.row_content, acc.pos.col);
       let size = Point.mk(~row=num_rows, ~col=0 - acc.pos.col);
       let (measure, map) =
@@ -521,7 +556,7 @@ let of_segment_inner =
     let map =
       top_level
         ? {
-          let g = DeferredLinebreaks.of_secondary();
+          let g = finish_line(acc.pos.row);
           let row_shape = shape_of_row_content_(acc.row_content, acc.pos.col);
           add_n_rows(acc.pos, row_shape, g, acc.map)
           |> add_piece_row(
@@ -565,7 +600,13 @@ let of_segment_inner =
     map: empty,
     row_content: empty_row_content_,
   };
-  go(~top_level=true, initial_acc, seg).map;
+  let map = go(~top_level=true, initial_acc, seg).map;
+  IntMap.is_empty(shifts^)
+    ? map
+    : {
+      ...map,
+      drawer_shifts: shifts^,
+    };
 };
 
 /* Separate LRU caches so small, high-churn callers (ProbeProj sample

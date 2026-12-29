@@ -78,7 +78,7 @@ let split_views:
     Virtual_dom.Vdom.Effect.t(unit),
     ~globals: Globals.t,
     ~drawer: Haz3lcore.ProjectorBase.info => option(Util.WebUtil.Node.t)=?,
-    ~share_with_proof: int => bool=?,
+    ~below_line: int => (int, bool)=?,
     ~skip_inline: bool,
     Model.projector_data,
     list(Util.Id.t)
@@ -104,7 +104,8 @@ let below_wrapper:
     FontMetrics.t,
     int,
     ~program_value: bool,
-    ~shared: bool=?,
+    ~shift: int,
+    ~shared: bool,
     Util.WebUtil.Node.t
   ) =>
   Util.WebUtil.Node.t;

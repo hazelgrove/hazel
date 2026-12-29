@@ -94,7 +94,7 @@ function audit() {
 // A line number or a sample can have the same text as a source token.
 const code = page => page.locator(".code-editor.selected > .code-container > .code").first();
 
-async function scratch(page, source, token) {
+async function scratch(page, source, token, visible = source) {
   await page.locator(".mode-name select").selectOption("Scratch");
   await page.locator("#page").focus();
   await frames(page);
@@ -111,7 +111,7 @@ async function scratch(page, source, token) {
   await settle(page);
   const pasted = await code(page).innerText();
   const tokens = text => text.replaceAll(/\s|\u200b/g, "");
-  assert.equal(tokens(pasted), tokens(source), "Scratch contains only the requested program");
+  assert.equal(tokens(pasted), tokens(visible), "Scratch contains only the requested program");
 }
 
 const focus = (page, name, nth = 0) =>
@@ -746,6 +746,53 @@ async function afterCode(page) {
   }
 }
 
+// A card hangs into the row below the text. A drawer needs its own rows.
+async function underCard(page) {
+  const card = "^^card((Spades, Jack))";
+  const main = page.locator(".code-scroll > .code-editor").first();
+  const wrapper = main.locator(".below-wrapper:not(.program-value)");
+  const next = main.locator(":scope > .code-container > .code").getByText("42", {exact: true});
+  const check = async (name, selector = ".card-scene") => {
+    await wrapper.waitFor();
+    await settle(page);
+    const c = await main.locator(selector).first().boundingBox();
+    const {y} = await wrapper.boundingBox();
+    // Only the content reserves rows. The wrapper adds a 2px transparent border.
+    const {height} = await wrapper.locator(":scope > *").first().boundingBox();
+    assert(c.y + c.height <= y, name + " must clear the projector");
+    assert(y + height <= (await next.boundingBox()).y, name + " must leave the next line clear");
+  };
+  const paste = async (prefix, syntax = card) => {
+    const text = prefix + " in\n42";
+    await scratch(page, text, "42", text.replace(syntax, ""));
+  };
+  const box = '^^text("one\ntwo")';
+  await paste("theorem a = true in let _ = " + box, box);
+  await check("proof over two lines", ".projector.text");
+  await paste("theorem a = true in let _ = " + card);
+  await check("proof");
+  await paste("let _ = " + card + " in let n = 1 + 2");
+  const display = await probe(page, "+", 0);
+  await display.focus();
+  await settle(page);
+  const before = await next.boundingBox();
+  await page.keyboard.press("Control+ArrowDown");
+  await check("probe");
+  await wrapper.locator(".sample").first().click({button: "right"});
+  await page.getByText("Show steps", {exact: true}).click();
+  await wrapper.locator(".steps-drawer").waitFor();
+  await check("steps");
+  await focus(page, "42");
+  await page.keyboard.press("Escape");
+  await settle(page);
+  await wrapper.locator(".live-offside").focus();
+  await settle(page);
+  await page.keyboard.press("Control+ArrowUp");
+  await settle(page);
+  assert.equal(await wrapper.count(), 0, "all drawers closed");
+  near((await next.boundingBox()).y, before.y, "card still reserves its own row");
+}
+
 // A proof two lines high keeps exactly two lines reserved, even on the first new font.
 async function drawerFont(page) {
   await scratch(page, "theorem a = true in\n1", "theorem");
@@ -909,6 +956,7 @@ async function run(url, check) {
       await switchCalls(h.page);
       await escapeSteps(h.page);
       await stepSettings(h.page);
+      await underCard(h.page);
       await resizeDrawers(h);
       await afterCode(h.page);
       await drawerFont(h.page);

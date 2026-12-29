@@ -351,7 +351,8 @@ let below_wrapper =
       font_metrics: FontMetrics.t,
       origin_col: int,
       ~program_value,
-      ~shared=false,
+      ~shift,
+      ~shared,
       v: Node.t,
     ) =>
   div(
@@ -372,7 +373,7 @@ let below_wrapper =
             "style",
             Printf.sprintf(
               "position: absolute; top: %fpx; left: %fpx;",
-              font_metrics.row_height,
+              font_metrics.row_height *. float_of_int(1 + shift),
               -. (font_metrics.col_width *. float_of_int(origin_col)),
             ),
           ),
@@ -593,7 +594,7 @@ let split_views =
       make_active,
       ~globals: Globals.t,
       ~drawer: ProjectorBase.info => option(Node.t)=_ => None,
-      ~share_with_proof=_ => false,
+      ~below_line=_ => (0, false),
       ~skip_inline: bool,
       { p, offside_base, measurement, status, _ } as projector_data: Model.projector_data,
       projector_list: list(Id.t),
@@ -652,14 +653,16 @@ let split_views =
     let below_view =
       views.below
       |> Option.map(~f=node => {
+           let (shift, shared) =
+             program_value ? (0, false) : below_line(measurement.origin.row);
            below_wrapper(
              font_metrics,
              measurement.origin.col,
              ~program_value,
-             ~shared=
-               !program_value && share_with_proof(measurement.origin.row),
+             ~shift,
+             ~shared,
              node,
-           )
+           );
          })
       |> Option.to_list;
     wrapper(

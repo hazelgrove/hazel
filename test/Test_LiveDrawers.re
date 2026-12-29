@@ -17,6 +17,10 @@ let layout_agrees = (msg, a: Measured.t, b: Measured.t) => {
     msg ++ " projectors",
     Id.Map.equal(Poly.equal, a.projectors, b.projectors),
   );
+  require(
+    msg ++ " drawer offsets",
+    Util.IntMap.equal(Int.equal, a.drawer_shifts, b.drawer_shifts),
+  );
   require(msg ++ " rows", Util.IntMap.equal(Poly.equal, a.rows, b.rows));
   /* The end of every measured line is a synthetic break with a fresh id.
      The map above still checks every real break by its id and position. */
@@ -55,18 +59,26 @@ module Drawn = {
       ~edited=Action.is_edit(a),
       update(MainEditor(Perform(a)), ce),
     );
-  let view = ce =>
+  let view = (~visible=?, ce) => {
+    let g = Web.Globals.Model.init(~settings, ());
     C.View.view(
-      ~globals=Web.Globals.Model.init(~settings, ()),
+      ~globals={
+        ...g,
+        live: {
+          ...g.live,
+          visible_rows: visible,
+        },
+      },
       ~signal=_ => Ui_effect.Ignore,
       ~inject=_ => Ui_effect.Ignore,
       ~selected=Some(MainEditor),
       ~lines=true,
-      ~cull=false,
+      ~cull=Option.is_some(visible),
       ~result_kind=`StatusLine,
       ce,
     )
     |> H.unsafe_convert_exn;
+  };
   let style = node =>
     Test_ProbeDrawer.attribute(node, "style") |> Option.value_exn;
   /* inner_text normalizes whitespace, including the newlines whose
@@ -92,14 +104,14 @@ module Drawn = {
     row;
   };
 
-  /* A drawer starts one row below its source line, including any
-     intervening space that the preceding drawers already occupy. */
-  let mounted = (node, selector) =>
+  /* A drawer starts below the full height of its source line. */
+  let mounted = (~offset=_ => 1, node, selector) =>
     H.select(node, ~selector=".refractors .projector")
     |> List.concat_map(~f=p =>
          H.select(p, ~selector)
          |> List.map(~f=d => {
-              let offset =
+              let row = projector_row(p);
+              let top =
                 Stdlib.Scanf.sscanf(
                   style(d),
                   "position: absolute; top: %fpx;",
@@ -108,10 +120,15 @@ module Drawn = {
               require(
                 "immediately below its owner",
                 Float.(
-                  abs(offset -. Web.FontMetrics.init.row_height) < 0.001
+                  abs(
+                    top
+                    -. of_int(offset(row))
+                    *. Web.FontMetrics.init.row_height,
+                  )
+                  < 0.001
                 ),
               );
-              (projector_row(p), d);
+              (row, d);
             })
        );
 
@@ -679,6 +696,79 @@ module Drawn = {
            |> Option.map(~f=_ => List.nth_exn(numbers, row))
          );
     Alcotest.(check(list(option(int)), selector, [Some(line)], rows));
+  };
+
+  let card = "^^card((Spades, Jack))";
+
+  /* A card needs a second row. The text after a text box continues on
+     its last row. Start the proof below both, including at end of file. */
+  let after_projectors = ((lines, cards, last)) => {
+    let box = n => "let _ = ^^text(\"a" ++ String.make(n, '\n') ++ "b\") in ";
+    let hand = List.init(cards, ~f=_ => "let _ = " ++ card ++ " in ");
+    let src =
+      "theorem a = true in "
+      ++ String.concat(List.map(lines, ~f=box) @ hand)
+      ++ "1"
+      ++ (last ? "" : "\n42");
+    let node = start(Test_TailProbe.zipper(src)) |> view;
+    let offset =
+      1 + List.sum((module Int), lines, ~f=Fn.id) + (cards > 0 ? 1 : 0);
+    let mounted =
+      mounted(
+        ~offset=_ => offset,
+        node,
+        ".below-wrapper:not(.program-value)",
+      );
+    Alcotest.(check(int, "proof present", 1, List.length(mounted)));
+    Alcotest.(
+      check(
+        int,
+        "space for two proof rows",
+        offset + 2 + (last ? 0 : 1),
+        code_rows(node),
+      )
+    );
+    true;
+  };
+
+  /* Proofs anchored on opposite sides of a text box occupy consecutive bands. */
+  let around_box = () => {
+    let src = "theorem a = true in let _ = ^^text(\"a\nb\") in theorem b = true in\n1";
+    let node = start(Test_TailProbe.zipper(src)) |> view;
+    let rows =
+      mounted(~offset=row => row == 0 ? 2 : 3, node, ".below-wrapper")
+      |> List.map(~f=fst)
+      |> List.sort(~compare=Int.compare);
+    Alcotest.(check(list(int), "proof anchors", [0, 1], rows));
+    Alcotest.(
+      check(
+        int,
+        "two lines of text, four of proof and the result",
+        7,
+        code_rows(node),
+      )
+    );
+  };
+
+  /* The bottom row of a probe is still visible after clearing a card. */
+  let card_viewport = () => {
+    let z = Test_TailProbe.zipper("let _ = " ++ card ++ " in 1");
+    let id =
+      Option.value_exn(AutoProbePerform.tail_id(CachedSyntax.init(z)));
+    let ce = start(Fuzz.probes(z, [id]));
+    let shown = row =>
+      view(
+        ~visible=
+          Web.Globals.VisibleRows.{
+            first: row,
+            last: row,
+          },
+        ce,
+      )
+      |> H.select(~selector=".below-wrapper .sample")
+      |> List.length;
+    Alcotest.(check(int, "visible last row", 1, shown(2)));
+    Alcotest.(check(int, "past the last row", 0, shown(3)));
   };
 
   /* Break the expression and theorem across lines independently. */
@@ -1835,6 +1925,22 @@ let tests = (
       `Quick,
       delete_operand,
     ),
+    Alcotest.test_case("a proof clears a card", `Quick, () =>
+      ignore(Drawn.after_projectors(([], 1, true)))
+    ),
+    Alcotest.test_case("a proof clears a text box", `Quick, () =>
+      ignore(Drawn.after_projectors(([1], 0, false)))
+    ),
+    Alcotest.test_case(
+      "the last row of a probe below a card",
+      `Quick,
+      Drawn.card_viewport,
+    ),
+    Alcotest.test_case(
+      "a proof on each side of a text box",
+      `Quick,
+      Drawn.around_box,
+    ),
     Alcotest.test_case("steps and proof on one line", `Quick, () =>
       ignore(Drawn.columns((0, 0, 0)))
     ),
@@ -1865,6 +1971,18 @@ let tests = (
       Drawn.split_proofs,
     ),
   ]
+  @ QuickAndSlow.law(
+      ~count=20,
+      "a proof clears the text boxes and cards on its line",
+      QCheck.(
+        triple(
+          list_size(Gen.int_bound(2), int_range(1, 3)),
+          int_bound(2),
+          bool,
+        )
+      ),
+      Drawn.after_projectors,
+    )
   @ QuickAndSlow.law(
       ~quick=1,
       ~count=20,

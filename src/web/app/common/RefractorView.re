@@ -26,10 +26,11 @@ let measurement_of_term =
 /* Build refractor data from editor state.
  * This is analogous to ProjectorView.Model.mk but specialized for refractors.
  */
-/* visible rows of a refractor: anchor rows extended down by drawer height
- * (Tab(n) in refractor_rows), so a partially-visible drawer isn't culled early */
+/* Keep a probe mounted until the last row of its drawer has left the
+   viewport, including the space that a projector takes above it. */
 let row_range =
     (
+      ~measured,
       ~refractor_rows: Id.Map.t(int),
       id: Id.t,
       measurement: Measured.measurement,
@@ -37,7 +38,10 @@ let row_range =
     : (int, int) => {
   let drawer_rows =
     Id.Map.find(refractor_rows, id) |> Option.value(~default=0);
-  (measurement.origin.row, measurement.last.row + drawer_rows);
+  let extra =
+    drawer_rows == 0
+      ? 0 : Measured.drawer_shift(measurement.last.row, measured);
+  (measurement.origin.row, measurement.last.row + extra + drawer_rows);
 };
 
 let mk_data =
@@ -90,6 +94,7 @@ let mk_data =
        program_value
          ? (measurement.origin.row, Int.max_value)
          : row_range(
+             ~measured,
              ~refractor_rows,
              CachedSyntax.rows_key(id, term_data),
              measurement,
@@ -171,6 +176,7 @@ let all =
       ~f=(map, (_, pt: Util.Point.t, _, shared)) =>
       Util.IntMap.add(pt.row, shared, map)
     );
+  let shift = row => Measured.drawer_shift(row, measured);
   let share_with_proof = row =>
     switch (Util.IntMap.find_opt(row, by_row)) {
     | Some(shared) =>
@@ -187,7 +193,7 @@ let all =
            make_active,
            ~globals,
            ~drawer,
-           ~share_with_proof,
+           ~below_line=row => (shift(row), share_with_proof(row)),
            ~skip_inline=true,
            data,
            refractor_list,
@@ -214,6 +220,7 @@ let all =
               font_metrics,
               last.col,
               ~program_value=false,
+              ~shift=shift(last.row),
               ~shared=shared^,
               node,
             ),
