@@ -579,15 +579,19 @@ let of_segment_inner =
 /* Generous bound for small callers: a probe-heavy program can render
    dozens of distinct sample values and snippets on screen at once, so
    a 16-entry cache thrashes every render. 256 keeps typical screens
-   warm while bounding memory across long editing sessions. */
+   warm while routing whole-program segments (from Printer, Perform,
+   Insert, etc.) to a tiny 8-entry tier so they don't pin 256 full
+   Measured.t maps across a long editing session. */
 let small_cache_bound = 256;
+let large_cache_bound = 8;
 
 let of_segment_memo =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=small_cache_bound,
+  MemoUtil.by_size(
+    ~small_bound=small_cache_bound,
+    ~large_bound=large_cache_bound,
+    ~is_large=((seg, _, _), _) => Segment.has_more_pieces(~than=500, seg),
     ((seg, shape_map, refractor_rows)) =>
-    of_segment_inner(seg, shape_map, refractor_rows)
+      of_segment_inner(seg, shape_map, refractor_rows),
   );
 
 /* Dedicated small bound for whole-program measurements (CachedSyntax):

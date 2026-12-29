@@ -1993,6 +1993,42 @@ x",
           };
         },
       ),
+      test_case(
+        "Measured.of_segment routes large segments through the bounded large tier",
+        `Quick,
+        () => {
+          let mk_large = n =>
+            List.init(510, ~f=i =>
+              Haz3lcore.Piece.mk_secondary(
+                Util.Id.mk(),
+                i == 0 ? Printf.sprintf("#%d#", n) : " ",
+              )
+            );
+          let measure = seg =>
+            Haz3lcore.Measured.of_segment(
+              seg,
+              Haz3lcore.ProjectorCore.Shape.Map.empty,
+              Language.Id.Map.empty,
+            );
+          let s0 = mk_large(0);
+          let m0 = measure(s0);
+          check(
+            Alcotest.bool,
+            "immediate repeat hits large tier",
+            true,
+            phys_equal(m0, measure(s0)),
+          );
+          for (i in 1 to 12) {
+            ignore(measure(mk_large(i)));
+          };
+          check(
+            Alcotest.bool,
+            "large tier evicts after 8 distinct whole-program segments",
+            false,
+            phys_equal(m0, measure(s0)),
+          );
+        },
+      ),
     ]
     @ fuzz_parse,
   );
