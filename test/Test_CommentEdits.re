@@ -44,6 +44,23 @@ let typed_pair = () => {
   );
 };
 
+let indent = () =>
+  List.iter(
+    [
+      ("[1, #abc", "2]"),
+      ("let x = #abc", "2 in x"),
+      ("type T = #abc", "Int in 1"),
+      ("module M = #abc", "{} in 1"),
+    ],
+    ~f=((first, last)) => {
+      let text = first ++ "\n  " ++ last;
+      let z = at(text, 0, String.length(first));
+      let z = perform(z, [del]);
+      check(string, "join", first ++ "  " ++ last, source(z));
+      same(text, perform(z, [Insert("\n")]));
+    },
+  );
+
 let outside = () => {
   let text = "^^probe(1) + ^^fold(2)\n#ok#";
   let z = load(text);
@@ -66,6 +83,7 @@ let tests = (
   "Comment Edits",
   [
     run("typing pairs, continues a line and steps over the close", typed_pair),
+    run("a joined row retains its indent when split", indent),
     run("typing a comment keeps later probes and folds", outside),
   ],
 );

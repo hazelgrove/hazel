@@ -5,10 +5,11 @@ open Poly;
 
 let place = Zipper.place;
 
-let insert_indentation_spaces = (~linebreak_id: Id.t, z: t): t => {
+let insert_indentation_spaces = (~present=0, ~linebreak_id: Id.t, z: t): t => {
   let seg = Zipper.unselect_and_zip(z);
   let indent_level = Indentation.level_of(~target_id=linebreak_id, seg);
-  let spaces = Indentation.make_indent_spaces(indent_level);
+  let spaces =
+    Indentation.make_indent_spaces(max(0, indent_level - present));
   if (List.is_empty(spaces)) {
     z;
   } else {
@@ -778,7 +779,13 @@ let insert_inside = (~auto_indent, z, text, idx, t, ~root) => {
     switch (Siblings.neighbor(Left, z.relatives.siblings)) {
     | Some(p)
         when auto_indent && text == Token.linebreak && Piece.is_linebreak(p) =>
-      insert_indentation_spaces(~linebreak_id=Piece.id(p), z)
+      /* Releasing the rest of a comment may already have put the
+         row's indentation back, for example after a forward Delete. */
+      insert_indentation_spaces(
+        ~present=Token.leading_spaces(after),
+        ~linebreak_id=Piece.id(p),
+        z,
+      )
     | None
     | Some(_) => z /* Other cuts keep the literal text on both sides. */
     };
