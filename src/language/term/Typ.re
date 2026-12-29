@@ -1162,7 +1162,13 @@ let tie = (equations: list((TyVar.t, t))): list(t) => {
   let arity =
     List.fold(members, ~init=0, ~f=(n, (_, _, _, m)) => max(n, m));
   let label = TyVar.written_apart(List.map(equations, ~f=fst));
-  let fresh = x => TyVar.at(x, Binder(Id.mk()));
+  /* A parameter in a displayed equation must leave every sibling
+     name available, including a member actually called a0. */
+  let rec fresh = x =>
+    List.exists(equations, ~f=((name, _)) =>
+      String.equal(TyVar.written(name), x)
+    )
+      ? fresh("a" ++ x) : TyVar.at(x, Binder(Id.mk()));
   let group = TyVar.at("Group", Binder(Id.mk_implicit()));
   let parameters = List.init(arity, ~f=i => fresh("a" ++ Int.to_string(i)));
   let variable = x => temp(Var(x));
@@ -9209,44 +9215,71 @@ let item_as_written = (~forward: TypeItems.scope, ctx, tp, def) => {
       List.concat_map(args, ~f=TypDeferral.slots),
     );
   };
-  let rec show = (ty: t) =>
-    switch (ty.term) {
-    | TypAbs(p, body) =>
-      Option.map(show(body), ~f=rhs => temp(TypAbs(p, rhs)))
-    | ProdProjection(_, { term: Label(name), _ }) =>
-      let* x = TPat.head_name_of(tp);
-      let* _ = Ctx.TyVarMap.find(forward, x);
-      let* { binder, args, _ } = recursive_spine(ty);
+  let entry = ty =>
+    switch (recursive_spine(ty)) {
+    | Some({ binder, args, path: [(_, { term: Label(name), _ })], _ }) =>
       let* group = TPat.tyvar_of_utpat(binder);
       switch (TyVar.site(group)) {
-      | Some(Binder(id)) when Id.is_implicit(id) =>
-        if (!String.equal(name, TyVar.written(x))) {
-          use(name, args, ty);
-        } else {
-          let* body = unroll(ctx, ty);
-          let rec named = (ty: t) =>
-            switch (recursive_spine(ty)) {
-            | Some({
-                binder,
-                args,
-                path: [(_, { term: Label(name), _ })],
-                _,
-              })
-                when
-                  Option.exists(
-                    TPat.tyvar_of_utpat(binder),
-                    ~f=TyVar.equal(group),
-                  ) =>
-              Option.value(use(name, args, ty), ~default=ty)
-            | _ => TypWalk.map_parts(named, ty)
-            };
-          Some(named(body));
-        }
+      | Some(Binder(id)) when Id.is_implicit(id) => Some((name, args))
       | _ => None
       };
     | _ => None
     };
-  Option.value(show(def), ~default=def);
+  /* Only the head of the defining item unfolds. Every use, even one
+     nested in another definition, can use a visible member's name.
+     A binder between here and the use can hide that name. */
+  let rec show = (~head, visits, hidden, ty: t) =>
+    TypWalk.visit(
+      visits,
+      ty,
+      () => {
+        let sub = show(~head=None, visits, hidden);
+        let under = (~head=None, names) => {
+          let hidden =
+            List.fold(names, ~init=hidden, ~f=(set, x) =>
+              Set.add(set, TyVar.written(x))
+            );
+          TypWalk.map_parts(
+            show(~head, TypWalk.beside(visits), hidden),
+            ty,
+          );
+        };
+        switch (ty.term) {
+        | TypAbs(p, _) => under(~head, TPat.tyvars_of(p))
+        | Poly(p, _)
+        | Rec(p, _) => under(TPat.tyvars_of(p))
+        | Sig(s) =>
+          under(
+            List.filter_map(
+              TypeItems.of_signature(Sig.items(s)), ~f=((tp, _)) =>
+              TPat.head_name_of(tp)
+            ),
+          )
+        | ProdProjection(_) =>
+          switch (entry(ty)) {
+          | Some((name, _)) when Option.exists(head, ~f=String.equal(name)) =>
+            Option.value_map(unroll(ctx, ty), ~default=ty, ~f=body =>
+              sub(apply_written_abs(body))
+            )
+          | Some((name, args)) =>
+            Set.mem(hidden, name)
+              ? ty : Option.value(use(name, args, ty), ~default=ty)
+          | None => TypWalk.map_parts(sub, ty)
+          }
+        | _ => TypWalk.map_parts(sub, ty)
+        };
+      },
+    );
+  switch (TPat.head_name_of(tp)) {
+  | Some(x) when Ctx.TyVarMap.mem(forward, x) =>
+    show(
+      ~head=Some(TyVar.written(x)),
+      TypWalk.visits(),
+      String.Set.empty,
+      def,
+    )
+  | _ => def
+  };
 };
 
 let meet = (~labels_known=?, ctx: Ctx.t, ty1: t, ty2: t): option(t) =>

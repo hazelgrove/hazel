@@ -601,6 +601,10 @@ let examples = {
             "typfun T -> {type T = T}",
             "{ type Tree = + Node(Int, Forest); type Forest = + Nil + Cons(Tree, Forest) }",
             "{ type A = [B]; type B = [A] }",
+            "{ type Even = [Odd]; type Odd = [Even]; type U = [Odd] }",
+            "{ type U = (Int,A); type A = [B]; type B = [A] }",
+            "{ type A(a) = [B(a)]; type B(a) = [A(a)]; type U = [A(Int)] }",
+            "{ type A = (Int,[B]); type B = [A]; type U = {type V = B} }",
             "{ type A(a) = [B(a)]; type B(b) = (b, [A(b)]) }",
             "{ type A = [B(Int)]; type B(b) = (b, [A]) }",
             "{ type A(a,b) = [B(a)]; type B(b) = (b, [A(b, Int)]) }",
@@ -616,6 +620,8 @@ let examples = {
         List.iter(
           [
             "{ type A = [B]; type B = (A, Int); type B = Bool }",
+            "{ type A = [B]; type B = (A, Int); type Old = B; type U = poly B -> (Old, B) }",
+            "{ type A = [B]; type B = (A, Int); type Old = B; type U = {type B = Int; type V = Old} }",
             "module M = { type A(a) = (a, [B([a])]); type B(b) = (b, [A(b)]) } in { type A = M.A(Int); type B = M.B(Int) }",
             "module M = { type A = [B]; type B = (A, Int) } in { type A = M.A; type B = Bool }",
           ],
