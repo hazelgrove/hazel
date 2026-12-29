@@ -386,7 +386,10 @@ let measure = (family: Families.t, n: int) =>
       )) {
     let text = family.text(n);
     skip_uncounted();
-    let (_, work) = count(() => MenhirParser.Interface.parse_program(text));
+    /* Require a tree even though we keep only the count. A partially
+       applied parser would otherwise count as a constant-time parse. */
+    let (_, work) =
+      count(() => (FastParse.parse_program(text): MenhirParser.AST.exp));
     [(Parse, work)];
   } else {
     measure_editor(family, n);
