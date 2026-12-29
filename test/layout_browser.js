@@ -432,6 +432,38 @@ async function cells({page, scrolls}) {
   }
 }
 
+async function slides({page, check, scrolls}) {
+  await page.setViewportSize({width: 980, height: 245});
+  await page.locator(".mode-name select").selectOption("Tutorial");
+  await settle(page);
+  const select = page.locator("#slide-navigation select").last();
+  const scroll = async top => {
+    await page.locator("#main").evaluate((m, y) => { m.scrollTop = y; }, top);
+    await settle(page);
+  };
+  const change = async (...indices) => {
+    await select.evaluate((s, values) => {
+      for (const i of values) {
+        s.selectedIndex = i;
+        s.dispatchEvent(new Event("change", {bubbles: true}));
+      }
+    }, indices);
+    await settle(page);
+    assert.equal(await select.evaluate(s => s.selectedIndex), indices.at(-1));
+    return page.locator("#main").evaluate(m => m.scrollTop);
+  };
+  await change(0);
+  await scroll(130);
+  await change(1);
+  await scroll(60);
+  assert.equal(await change(0), 130);
+  const kept = await change(1, 0);
+  assert.equal(kept, 130);
+  const restored = await change(1);
+  scrolls.slides = [kept, restored];
+  if (check) near(restored, 60, "a slide skipped before paint keeps its own scroll");
+}
+
 async function undoDrawer({page, check}) {
   // The hand is open. Closing it and undoing retains keyboard focus.
   for (const key of ["ArrowRight", "ArrowLeft", "Control+ArrowUp", "Control+z", "Control+Shift+z"]) {
@@ -488,6 +520,7 @@ async function run(url, check) {
     await cells(h);
     await firstFit(h);
     await undoDrawer(h);
+    await slides(h);
     if (check) {
       await breadcrumbs(h.page);
       await firstFit(h, true);

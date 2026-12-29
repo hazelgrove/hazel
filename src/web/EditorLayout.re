@@ -51,7 +51,7 @@ let after_display =
   scroll(
     editor_key,
     switch (restore) {
-    | Some(top) => Some(() => JsUtil.set_main_scroll_top(top))
+    | Some(_) => restore
     | None => reveal ? Some(JsUtil.scroll_cursor_into_view_if_needed) : None
     },
   );
