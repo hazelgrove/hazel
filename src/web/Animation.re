@@ -166,18 +166,18 @@ let filter_visible_elements = (tracked_elems: list(transition_internal)) => {
 /* The request captured the old screen position before the edit. Read
    the destination after the caret reveal scrolls both axes, then play
    the animation once the other clients have measured their anchors. */
-let play =
-  AfterLayout.once(() => {
-    let requested = tracked_elems^;
-    tracked_elems := [];
-    let visible = filter_visible_elements(requested);
-    () => List.iter(visible, ~f=animate_elem);
-  });
-
-let go = (): unit =>
-  if (!List.is_empty(tracked_elems^)) {
-    play();
-  };
+let take = () => {
+  let requested = tracked_elems^;
+  tracked_elems := [];
+  List.is_empty(requested)
+    ? None
+    : Some(
+        () => {
+          let visible = filter_visible_elements(requested);
+          () => List.iter(visible, ~f=animate_elem);
+        },
+      );
+};
 
 /* the caret glide is 125ms (Actions.move); a new request while the
    previous glide is still in flight reads as decoration lag */

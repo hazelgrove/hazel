@@ -64,9 +64,7 @@ let reveal_delta:
   (~viewport: (float, float), ~element: (float, float)) => float;
 let caret_in_view: unit => bool;
 let connected: Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => bool;
-let find_scroll_container:
-  Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) =>
-  option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
+let scroll_cursor_into_view_if_needed: unit => unit;
 let by_class:
   (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), string) =>
   Js_of_ocaml.Js.t(Js_of_ocaml.Dom.nodeList(Js_of_ocaml.Dom_html.element));

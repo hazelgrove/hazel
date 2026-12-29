@@ -189,7 +189,7 @@ let focus_active_editor = () =>
 let active_cell_id = "active-code-editor";
 
 /* Focus the active cell without scrolling it into view — scroll is handled
-   separately (CaretReveal), and the browser's default
+   separately (scroll_cursor_into_view_if_needed), and the browser's default
    focus scroll would fight it. */
 let focus_active_cell = (): bool =>
   switch (get_elem_by_id_opt(active_cell_id)) {
@@ -554,6 +554,59 @@ let caret_in_view = (): bool =>
     )
     && in_code_scroll;
   };
+
+/* During a glide the caret's rect is between rows. DecUtil.position puts
+   the destination, in pixels relative to the code container, on the caret
+   itself. Its inline position and size are unaffected by the transform. */
+let reveal_caret =
+    (caret: Js.t(Dom_html.element), code: Js.t(Dom_html.element)) => {
+  let origin = code##getBoundingClientRect;
+  let style = caret##.style;
+  let span = (start, offset, size) => {
+    let first = Js.to_float(start) +. Js.to_float(Js.parseFloat(offset));
+    (first, first +. Js.to_float(Js.parseFloat(size)));
+  };
+  Option.iter(CodeScroll.containing(caret), ~f=scroller =>
+    CodeScroll.scroll_by(
+      scroller,
+      reveal_delta(
+        ~viewport=CodeScroll.visible_x(scroller),
+        ~element=span(origin##.left, style##.left, style##.width),
+      ),
+    )
+  );
+  Option.iter(
+    find_scroll_container(caret),
+    ~f=container => {
+      let bounds = container##getBoundingClientRect;
+      adjust_scroll(
+        container,
+        reveal_delta(
+          ~viewport=(
+            Js.to_float(bounds##.top),
+            Js.to_float(bounds##.bottom),
+          ),
+          ~element=span(origin##.top, style##.top, style##.height),
+        ),
+      );
+    },
+  );
+};
+
+/* Resolve the caret in the selected cell after layout. */
+let scroll_cursor_into_view_if_needed = () => {
+  let caret =
+    switch (get_elem_in_selected_cell("caret")) {
+    | Some(_) as el => el
+    | None => get_elem_by_id_opt("caret")
+    };
+  Option.iter(caret, ~f=caret =>
+    Option.iter(
+      find_ancestor_with_class(caret, "code-container"),
+      ~f=reveal_caret(caret),
+    )
+  );
+};
 
 /* main editor container scrollTop (read/write) — tutorial per-slide scroll memory */
 let main_scroll_top = (): float =>

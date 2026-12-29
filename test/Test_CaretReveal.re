@@ -52,10 +52,13 @@ let page: Js.Unsafe.any =
           classList: {contains: c => c === name}, overflowY,
           scrollTop: 0, scrollLeft: 0});
       const main = view(null, 'main', 500, 'auto');
+      main.addEventListener=()=>{};
       const box = view(main, 'code-scroll', 120, 'hidden');
       const code = view(box, 'code-container', 2000, 'visible');
       const caret = view(code, 'caret', 20, 'visible');
       caret.style = {top:'400px',height:'20px',left:'480px',width:'10px'};
+      const sample = view(box, 'sample', 20, 'visible');
+      sample.getBoundingClientRect = () => ({left:800-box.scrollLeft,right:830-box.scrollLeft});
       main.reads = 0;
       main.getBoundingClientRect = () => {
         ++main.reads;
@@ -78,7 +81,7 @@ let page: Js.Unsafe.any =
           ++caret.plays;
         };
       }
-      return {main, box, caret};
+      return {main, box, caret, sample};
     })|},
   );
 
@@ -88,8 +91,30 @@ let on_page = (~glide=false, f) => {
   FakePage.with_props(
     FakePage.document(),
     [
-      ("getElementById", Js.Unsafe.inject(Js.wrap_callback(_ => caret))),
-      ("querySelector", Js.Unsafe.inject(Js.wrap_callback(_ => caret))),
+      (
+        "getElementById",
+        Js.Unsafe.inject(
+          Js.wrap_callback(id =>
+            switch (Js.to_string(id)) {
+            | "main" => Js.Unsafe.get(p, "main")
+            | "caret" => caret
+            | _ => Js.Unsafe.inject(Js.null)
+            }
+          ),
+        ),
+      ),
+      (
+        "querySelector",
+        Js.Unsafe.inject(
+          Js.wrap_callback(selector =>
+            String.is_substring(
+              Js.to_string(selector),
+              ~substring="indicated-sample",
+            )
+              ? Js.Unsafe.get(p, "sample") : caret
+          ),
+        ),
+      ),
     ],
     () =>
     FakePage.with_props(
@@ -104,10 +129,99 @@ let on_page = (~glide=false, f) => {
   );
 };
 
+/* Give the real display hook one small editor. The page, independently,
+   decides the size, scroll offset and position of what it draws. */
+let editor =
+  lazy(
+    Haz3lcore.Editor.Model.mk(
+      ~root=Exp,
+      Haz3lcore.Parser.to_zipper(~root=Exp, "1") |> Option.value_exn,
+    )
+  );
+
+let render = (~reveal=false, ~restore=?, ~animate=false, key) =>
+  Web.EditorLayout.after_display(
+    ~editor_key=key,
+    ~font_metrics=
+      Web.FontMetrics.{
+        row_height: rh,
+        col_width: 10.,
+      },
+    ~cells=[],
+    ~editor=Lazy.force(editor),
+    ~reveal,
+    ~restore,
+    ~animate,
+  );
+
+/* A request is for the cell which issued it, even if two cells share ids. */
+let switch_cells = request =>
+  on_page((main, box, _) => {
+    Js.Unsafe.set(main, "scrollTop", 97.);
+    Js.Unsafe.set(box, "scrollLeft", 14.);
+    request("first");
+    render("second");
+    FakePage.layout();
+    close(
+      "vertical position of second cell",
+      97.,
+      Js.Unsafe.get(main, "scrollTop"),
+    );
+    close(
+      "horizontal position of second cell",
+      14.,
+      Js.Unsafe.get(box, "scrollLeft"),
+    );
+  });
+
+let issue_sample = key => {
+  SampleAnchor.capture();
+  render(key);
+};
+
+/* A second render may supersede a request or just update the same page. */
+let requests_in_one_cell = () =>
+  on_page((main, _, _) => {
+    render(~restore=78., "here");
+    render(~restore=97., "here");
+    render("here");
+    FakePage.layout();
+    close(
+      "last restore survives a redraw",
+      97.,
+      Js.Unsafe.get(main, "scrollTop"),
+    );
+    render(~restore=300., "here");
+    render(~reveal=true, "here");
+    FakePage.layout();
+    close(
+      "typing supersedes restore",
+      97.,
+      Js.Unsafe.get(main, "scrollTop"),
+    );
+  });
+
+let switch_glide = () =>
+  on_page(
+    ~glide=true,
+    (_, _, caret) => {
+      Web.Animation.request([Web.Animation.Actions.move("caret")]);
+      render(~animate=true, "first");
+      render(~animate=true, "second");
+      FakePage.layout();
+      check(
+        int,
+        "a new editor owns no previous glide",
+        0,
+        Js.Unsafe.get(caret, "plays"),
+      );
+    },
+  );
+
 let frame = () =>
   on_page((main, box, caret) => {
-    CaretReveal.reveal();
-    CaretReveal.reveal();
+    render(~reveal=true, "here");
+    render(~reveal=true, "here");
     check(int, "no read at render", 0, Js.Unsafe.get(main, "reads"));
     FakePage.layout();
     check(int, "one read before paint", 1, Js.Unsafe.get(main, "reads"));
@@ -124,13 +238,13 @@ let frame = () =>
       menu_top := Js.Unsafe.get(main, "scrollTop");
       () => ();
     });
-    CaretReveal.reveal();
+    render(~reveal=true, "here");
     close("no synchronous scroll", 0., Js.Unsafe.get(main, "scrollTop"));
     FakePage.layout();
     close("shorter viewport", 150., Js.Unsafe.get(main, "scrollTop"));
     close("a menu scheduled earlier sees the scroll", 150., menu_top^);
     Js.Unsafe.set(box, "overflowY", Js.string("auto"));
-    CaretReveal.reveal();
+    render(~reveal=true, "here");
     FakePage.layout();
     close("nearer scroller", 312., Js.Unsafe.get(box, "scrollTop"));
     close("outer one stands still", 150., Js.Unsafe.get(main, "scrollTop"));
@@ -141,9 +255,19 @@ let frame = () =>
     let other = Js.Unsafe.get(Js.Unsafe.fun_call(page, [||]), "caret");
     FakePage.with_props(
       FakePage.document(),
-      [("getElementById", Js.Unsafe.inject(Js.wrap_callback(_ => other)))],
+      [
+        (
+          "getElementById",
+          Js.Unsafe.inject(
+            Js.wrap_callback(id =>
+              String.equal(Js.to_string(id), "caret")
+                ? other : Js.Unsafe.inject(Js.null)
+            ),
+          ),
+        ),
+      ],
       () => {
-        CaretReveal.reveal();
+        render(~reveal=true, "here");
         FakePage.layout();
       },
     );
@@ -155,7 +279,7 @@ let glide = () => {
   /* A hidden page can request an entrance before the caret exists and
      a move when it does, with no layout in between. */
   Web.Animation.request([Web.Animation.Actions.move("caret")]);
-  Web.Animation.go();
+  render(~animate=true, "here");
   on_page(
     ~glide=true,
     (_, _, caret) => {
@@ -166,8 +290,7 @@ let glide = () => {
         "top",
         Js.string("500px"),
       );
-      CaretReveal.reveal();
-      Web.Animation.go();
+      render(~reveal=true, ~animate=true, "here");
       let during_reads = ref(None);
       AfterLayout.schedule(() => {
         during_reads := Some(from());
@@ -207,14 +330,14 @@ let law =
           let first = top +. rh -. 0.9 *. h;
           let last = top -. 0.1 *. h;
           let expected = Float.max(first, Float.min(last, before));
-          CaretReveal.reveal();
+          render(~reveal=true, "here");
           Js.Unsafe.set(
             Js.Unsafe.get(caret, "style"),
             "top",
             Js.string(sprintf("%fpx", top)),
           );
           Js.Unsafe.set(main, "clientHeight", h);
-          CaretReveal.reveal();
+          render(~reveal=true, "here");
           let queued: float = Js.Unsafe.get(main, "scrollTop");
           FakePage.layout();
           let after: float = Js.Unsafe.get(main, "scrollTop");
@@ -239,6 +362,21 @@ let tests = (
     test_case("the margin band", `Quick, band),
     test_case("a burst of new lines", `Quick, burst),
     test_case("a reveal before paint, after layout", `Quick, frame),
+    test_case("only the requesting cell follows the caret", `Quick, () =>
+      switch_cells(key => render(~reveal=true, key))
+    ),
+    test_case("only the requesting slide restores its scroll", `Quick, () =>
+      switch_cells(key => render(~restore=300., key))
+    ),
+    test_case("only the requesting cell follows a sample", `Quick, () =>
+      switch_cells(issue_sample)
+    ),
+    test_case(
+      "one cell keeps only its last request",
+      `Quick,
+      requests_in_one_cell,
+    ),
+    test_case("a glide belongs to one cell", `Quick, switch_glide),
     test_case("glide to the revealed position", `Quick, glide),
   ]
   @ law,

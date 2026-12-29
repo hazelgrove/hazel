@@ -95,16 +95,10 @@ let scroll_horizontally = (el: Js.t(Dom_html.element)): unit =>
 
 /* Resolve the selector only once the display has its new position.
    Several steps before a paint follow just the last target. */
-let follow =
-  AfterLayout.scroll(() => {
-    let target = pending^;
-    pending := None;
-    Option.iter(target, ~f=a =>
-      Option.iter(~f=scroll_horizontally, find_anchor(a))
-    );
-  });
-
-let consume = () =>
-  if (Option.is_some(pending^)) {
-    follow();
-  };
+let take = () => {
+  let target = pending^;
+  pending := None;
+  Option.map(target, ~f=(a, ()) =>
+    Option.iter(~f=scroll_horizontally, find_anchor(a))
+  );
+};

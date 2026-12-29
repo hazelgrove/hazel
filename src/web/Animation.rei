@@ -44,7 +44,8 @@ type transition_internal = {
   animate: change => Js.animation,
   box: option(Js.box),
 };
-let go: unit => unit;
+/* Take this render's requests for the final layout batch. */
+let take: unit => option(Util.AfterLayout.read);
 let caret_glide_available: unit => bool;
 let request: list(transition) => unit;
 module Keyframes: {

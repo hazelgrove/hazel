@@ -97,11 +97,11 @@ from mouse position — do not scroll.** Everything else does:
 
 ### How scroll-to-caret works
 
-After rendering, `Main.re` calls `EditorLayout.after_display`. It requests
-`CaretReveal.reveal` when the caret should be brought into view. In the
+After rendering, `Main.re` calls `EditorLayout.after_display`. It schedules
+`JsUtil.scroll_cursor_into_view_if_needed` when the caret should be brought into view. In the
 layout pass, display placement and corrections for drawer and focus bar
 movement come first. Before menus and the caret glide measure their
-destinations, `CaretReveal` takes these steps.
+destinations, the scroll request takes these steps.
 
 1. Finds the `#caret` SVG element in the selected cell
 2. Scrolls the caret's code box sideways, if it has one, by the least that
@@ -123,8 +123,7 @@ and doesn't continuously track.
 **Key files:**
 - `CodeEditable.re` — `scroll_active` in `Updated.return`
 - `Main.re` — `scroll_to_caret` ref, `after_display` hook
-- `CaretReveal.re` — finds the caret and scrolls to it
-- `EditorLayout.re` — registers the clients for the current frame
+- `EditorLayout.re` — keeps the requests for the selected cell until layout
 - `AfterLayout.re` — places displays, scrolls, then measures and writes the final positions
 - `JsUtil.re` — `find_scroll_container`, `adjust_scroll`, `reveal_delta`
 

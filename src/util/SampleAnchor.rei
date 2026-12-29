@@ -1,6 +1,6 @@
 /* Gesture-keyed one-shot horizontal scroll for Left/Right sample navigation:
-   `capture` records the target sample at keydown, and `consume` after the
-   next render requests a scroll after the displays have been placed and
+   `capture` records the target sample at keydown, and `take` gives that render
+   its scroll to run after the displays have been placed and
    before the menu anchors are read. It never fires on unrelated
    re-renders. Vertical shifts are RefractorShift's.
 
@@ -8,7 +8,7 @@
    navigation passes `~scope` (the probe's DOM id) and `~sample_id`, since
    that probe need not be beside the caret. */
 let capture: (~scope: string=?, ~sample_id: int=?, unit) => unit;
-let consume: unit => unit;
+let take: unit => option(unit => unit);
 
 /* How far to scroll sideways to bring a sample spanning [el_left, el_right]
    into a comfort band of the viewport [vp_left, vp_right], with minimal
