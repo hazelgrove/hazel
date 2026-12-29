@@ -10399,9 +10399,11 @@ let ordered_signature = s => {
     };
   let key = item =>
     switch (item_root(item)) {
-    | Some(TypeRoot(x) as root) => (- rank(root), 0, x)
-    | Some(ValueRoot(x) as root) => (- rank(root), 1, x)
-    | None => (0, 2, "")
+    /* Names are the visible key. Resolve a tie in keyword order
+       (let or module before type). Leave incomplete items last. */
+    | Some(ValueRoot(x) as root) => (- rank(root), x, 0)
+    | Some(TypeRoot(x) as root) => (- rank(root), x, 1)
+    | None => (1, "", 0)
     };
   ClosedSig.stable_sort(s, ~compare=(a, b) =>
     Poly.compare(key(a), key(b))

@@ -2933,6 +2933,9 @@ let sig_tests = {
           };
           compare([sv("x", ti), y], [y, sv("x", ti)]);
           compare([z, a, x, y], [y, z, a, x]);
+          let m = Sig.item_of_member(Val("M", cs([st("T", ti)])));
+          let t = st("M", tb);
+          compare([m, t, y], [y, t, m]);
         },
       ),
       test_case("meet of identical signatures", `Quick, () =>
