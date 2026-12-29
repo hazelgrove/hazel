@@ -488,22 +488,12 @@ module Session = {
       )
       ++ " "
       ++ (step.next_step |> Option.value_map(~default="", ~f=go));
-    Id.Map.bindings(model.cells.theorem.result.theorems.thm_map)
-    |> List.map(~f=((_, t: Web.Theorems.Model.theorem)) =>
-         go(t.stepper_view.root)
-         ++ (
-           t.stepper_view.root.expr
-           |> Calc.get_saved_opt
-           |> Option.value_map(~default="", ~f=e =>
-                " @ "
-                ++ StringUtil.replace(
-                     StringUtil.regexp("[ \n]+"),
-                     Exp.show(e) |> String.length |> Int.to_string,
-                     " ",
-                   )
-              )
-         )
-       )
+    Id.Map.fold(
+      (_, t: Web.Theorems.Model.theorem, acc) =>
+        [go(t.stepper_view.root), ...acc],
+      model.cells.theorem.result.theorems.thm_map,
+      [],
+    )
     |> String.concat(~sep="; ");
   };
 
