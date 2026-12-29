@@ -139,16 +139,18 @@ computed module before selecting a member whose type depends on it.
 
 If two implementations agree on the public operations and translate
 hidden values consistently, a checked client gets the same public result
-from either one **without unknown types or built-in equality**. This
-excludes inferred unknowns as well as written `?`. A cast through `?` can
-reveal or forge a representation. For example, `((key : ?) : Int)` can
-give `7` in this implementation.
+from either one **without unknown types or comparison through type
+variables**. This excludes inferred unknowns as well as written `?`.
+A cast through `?` can reveal or forge a representation. For example,
+`((key : ?) : Int)` can give `7` in this implementation.
 
-A client can compare two values of the same hidden type with `==` and
-`!=`, including through a polymorphic function. For example,
-`key == A.make(7)` compares the underlying values. Such a comparison can
-distinguish implementations. Results and probes also show the ordinary
-value of a hidden type.
+Hazel marks `key == A.make(7)` because the module hides the type of
+`key`. The same rule applies to `!=` and to hidden types inside lists,
+tuples, sums and modules. To compare keys, use an operation that the
+module provides. Comparing through a type variable or `?`, including
+with `mem` or `unique`, can still tell two hidden representations apart
+([#3785](https://github.com/hazelgrove/hazel/issues/3785)).
+Results and probes show the ordinary value of a hidden type.
 
 ### Type variables that a signature's line leaves free
 
@@ -291,8 +293,10 @@ Its values keep their ordinary representations.
 
 `==` and `!=` compare the values of members by name. The modules must have the
 same type members with consistent definitions. If `?` hid a missing member or
-a conflicting definition, the comparison waits. A function in a value member
-makes comparison an error. A type declaration alone can mention a function.
+a conflicting definition, the comparison waits. A hidden type or a function
+in a value member makes comparison an error. A manifest type declaration
+alone can mention a function, but it cannot expose a hidden representation
+to comparison.
 
 ### Modules with holes
 
