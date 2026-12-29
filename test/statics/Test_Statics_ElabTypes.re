@@ -2267,6 +2267,16 @@ let large_types =
 let tests = (
   "Statics.ElabTypes",
   [
+    Alcotest.test_case("a list with conflicting entries carries their common type", `Quick, () =>
+      List.iter(
+        ["1 :: [true]", "(1 :: [true]) : [?]", "0 :: [1,true]", "Some(1) :: [Some(true)]"],
+        ~f=src => {
+          let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+          let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+          Alcotest.(check(list(string), src, [], differing(info_map, elab)));
+        },
+      )
+    ),
     large_types,
     parameter_binding_nothing,
     label_twice_in_fix,

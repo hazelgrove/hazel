@@ -2506,10 +2506,21 @@ and uexp_to_info_map_core =
       let cast = cast_unless_equal(ctx, ty);
       let bd = cast(bd, b.elab_syn_ty);
       let carried = embedded_typ(ctx, elem) |> Typ.all_ids_temp;
-      let term: Exp.term =
-        cons
-          ? Cons(ascribe_element(ctx, elem, ad, x), bd, carried)
-          : ListConcat(cast(ad, a.elab_syn_ty), bd, carried);
+      /* A disagreement leaves a list of ?. As for a literal, both
+         operands must have the type carried by the list. The ordinary
+         element check omits a cast to an internal unknown. */
+      let (term, m) =
+        if (cons) {
+          let head =
+            switch (met) {
+            | Some(_) => ascribe_element(ctx, elem)
+            | None => cast_unless_equal(ctx, elem)
+            };
+          let (ad, m) = cast_in_program(head, ad, x, m);
+          ((Cons(ad, bd, carried): Exp.term), m)
+        } else {
+          (ListConcat(cast(ad, a.elab_syn_ty), bd, carried), m)
+        };
       let syn_ty = switch (met) {
       | None => ty
       | Some(_) =>
