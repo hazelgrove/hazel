@@ -42,6 +42,30 @@ let tests = (
   "Substitution",
   [
     named_case(
+      "renaming a module changes its type paths and leaves the type namespace alone",
+      [("y", "m")],
+      "module m={type T=Bool} in type m=(T=Int) in ((true:m.T),(1:m..T),y)",
+      "module m'={type T=Bool} in type m=(T=Int) in ((true:m'.T),(1:m..T),m)",
+    ),
+    named_case(
+      "a path free in an inserted term cannot be captured",
+      [("y", "(1:m.T)")],
+      "fun m -> ((true:m.T), y)",
+      "fun m' -> ((true:m'.T), (1:m.T))",
+    ),
+    named_case(
+      "freshening avoids a name used only as a path root",
+      [("y", "m")],
+      "fun m -> ((true:m'.T), y)",
+      "fun m'' -> ((true:m'.T), m)",
+    ),
+    named_case(
+      "a signature member shields the path after it",
+      [("m", "n")],
+      "let v : {let x:m.T;module m:{type T=Bool};let y:m.T} = ? in v.y",
+      "let v : {let x:n.T;module m:{type T=Bool};let y:m.T} = ? in v.y",
+    ),
+    named_case(
       "a module binder avoids capturing an inserted name",
       [("y", "a")],
       "module a = { let x = 1 } in a.x + y",

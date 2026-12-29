@@ -48,6 +48,19 @@ let term_of: t => term;
 
 let unwrap: t => (term, term => t);
 
+/* Walk the value occurrences of a type. In addition to expressions a
+   written module path has a value for its root. An earlier signature
+   member can bind a root. Resolved names are already bound by site. */
+let map_values:
+  (
+    ~bind: ('s, string) => 's,
+    ~root: ('s, string) => string,
+    ~expression: ('s, TermBase.Exp.t) => TermBase.Exp.t,
+    's,
+    t
+  ) =>
+  t;
+
 let rep_id: t => Id.t;
 
 let fresh: term => t;

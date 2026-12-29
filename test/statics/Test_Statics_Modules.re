@@ -5817,6 +5817,21 @@ let tests = (
       {|module Int = {type T=Bool;let x:T=true} in (Int.x:Int)|},
     ),
     no_marks_test(
+      "A quoted module path follows the local value binder",
+      {|({type P=proof_of let m={type T=Bool} in (true:m.T) end;let y=1}:{type P=proof_of let n={type T=Bool} in (true:n.T) end;let y:Int}).y|},
+    ),
+    no_marks_test(
+      "A local path and a type projection can have different binders",
+      {|({type P=proof_of let m={type T=Bool} in type m=(T=Int) in let _=(1:m..T) in (true:m.T) end;let y=1}:{type P=proof_of let k={type T=Bool} in type m=(T=Int) in let _=(1:m..T) in (true:k.T) end;let y:Int}).y|},
+    ),
+    single_mark_test(
+      "Exchanging two binders changes the meaning of a quoted module path",
+      {|({type P=proof_of let a={type T=Bool} in let b={type T=Int} in let _=([]:[a.T]) in true end;let y=1}:{type P=proof_of let b={type T=Bool} in let a={type T=Int} in let _=([]:[a.T]) in true end;let y:Int}).y|},
+      fun
+      | Language.Mark.ModuleTypeMemberMismatch({ name: "P", _ }) => true
+      | _ => false,
+    ),
+    no_marks_test(
       "A proposition sees another name of the same module",
       {|module A={let x=1} in module B=A in let m:{type P=proof_of B.x==1 end}={type P=proof_of A.x==1 end} in 1|},
     ),

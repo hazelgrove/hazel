@@ -413,6 +413,64 @@ let module_root_name = (term: term) =>
   | _ => None
   };
 
+/* A quotation can still contain paths rooted at its own binders.
+   They are written value occurrences, just as in the expression. */
+let rec map_values = (~bind, ~root, ~expression, scope, ty: t): t => {
+  let below = map_values(~bind, ~root, ~expression);
+  let f_exp = (_, e) => expression(scope, e);
+  if (!TypWalk.has_module_path(ty)) {
+    map_term(~f_exp, ty);
+  } else {
+    let f_typ =
+      TypWalk.once((continue, ty: t) => {
+        let (term, wrap) = unwrap(ty);
+        switch (term) {
+        | Path(Select(p, step, l)) =>
+          let rec rename = p => {
+            let (term, rewrap) = unwrap(p);
+            switch (term) {
+            | Parens(t) => Parens(rename(t)) |> rewrap
+            | Projector(d, t) => Projector(d, rename(t)) |> rewrap
+            | _ =>
+              switch (
+                Option.bind(module_root_name(term), ~f=TyVar.as_written)
+              ) {
+              | Some(x) =>
+                let y = root(scope, x);
+                String.equal(x, y) ? p : Var(TyVar.of_written(y)) |> rewrap;
+              | None => p
+              }
+            };
+          };
+          continue(Path(Select(rename(p), step, l)) |> wrap);
+        | Sig(Open(items)) =>
+          let items =
+            List.folding_map(
+              items,
+              ~init=scope,
+              ~f=(scope, item) => {
+                let item =
+                  TermBase.Sig.map_term(
+                    ~f_typ=(_, ty) => below(scope, ty),
+                    ~f_exp=(_, e) => expression(scope, e),
+                    item,
+                  );
+                let scope =
+                  switch (Sig.declared_value(item)) {
+                  | Some((x, _)) => bind(scope, x)
+                  | None => scope
+                  };
+                (scope, item);
+              },
+            );
+          Sig(Open(items)) |> wrap;
+        | _ => continue(ty)
+        };
+      });
+    map_term(~f_typ, ~f_exp, ty);
+  };
+};
+
 let entry_unknown = TupleEntry.type_unknown;
 let label_claim = TupleEntry.type_claim;
 
@@ -6283,7 +6341,8 @@ let resolved_exps:
   ObjectTable.t(TermBase.Exp.t, (list(Ctx.entry), TermBase.Exp.t)) =
   ObjectTable.create();
 
-let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
+let rec resolve_vars =
+        (~quoted=false, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
   /* Only a value can root a module path. All selections in its
      receiver are submodules, whether parenthesized or bare. */
   let rec module_prefix = (p: t): t => {
@@ -6295,7 +6354,7 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
       Path(Select(module_prefix(q), ModuleStep, l)) |> wrap
     | _ =>
       switch (module_root_name(term)) {
-      | None => resolve_vars(~on_line, ctx, p)
+      | None => resolve_vars(~quoted, ~on_line, ctx, p)
       | Some(x) =>
         switch (TyVar.as_written(x)) {
         | Some(written) =>
@@ -6312,7 +6371,7 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
     /* Across a quotation, leave written names to the expression's
        own binders. A reference across it has a site. */
     let (ctx, tp) = bind_tpat_abstract(~site=has_proof(body), ctx, tp);
-    (tp, resolve_vars(~on_line, ctx, body));
+    (tp, resolve_vars(~quoted, ~on_line, ctx, body));
   };
   map_term(
     /* An expression in a type hole: it binds names, as a proof type's does. */
@@ -6340,13 +6399,14 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
           let (tp, body) = under(tp, body);
           Rec(tp, body) |> rewrap;
         | Sig(Open(items)) =>
-          Sig(Open(resolve_vars_in_items(~on_line, ctx, items))) |> rewrap
+          Sig(Open(resolve_vars_in_items(~quoted, ~on_line, ctx, items)))
+          |> rewrap
         /* No item of a closed signature is in scope in another. */
         | Sig(Closed(items)) =>
           Sig(
             Closed(
               ClosedSig.map(
-                Sig.map_typ(resolve_vars(~on_line, ctx)),
+                Sig.map_typ(resolve_vars(~quoted, ~on_line, ctx)),
                 items,
               ),
             ),
@@ -6392,7 +6452,7 @@ and resolve_vars_in_decl =
     List.fold_map(params, ~init=bound_as(Abstract), ~f=(ctx, p) =>
       bind_tpat_abstract(~site=false, ctx, p)
     );
-  let def = resolve_vars(~on_line, def_ctx, def);
+  let def = resolve_vars(~quoted=true, ~on_line, def_ctx, def);
   let rec with_params = (tp: TPat.t): TPat.t =>
     switch (tp.term) {
     | Parens(inner) => {
@@ -6422,12 +6482,23 @@ and resolve_vars_in_decl =
 /* Written items scope sequentially. A type member is in scope in its own
    definition; a value member roots the paths after it. Each is bound by its
    site, as a declaration in the program is, which is how closing the
-   signature knows its mentions (to_member_refs). */
+   signature knows its mentions (to_member_refs). In a quotation the
+   signature is still source. Like the other local binders, its items
+   must still work when a step copies them with fresh ids. */
 and resolve_vars_in_items =
-    (~on_line, ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) =>
+    (~quoted, ~on_line, ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) =>
   Sig.declarations(items)
   |> List.folding_map(~init=ctx, ~f=(ctx, (item: Sig.t, declares)) =>
        switch (item.term) {
+       | SigType(tp, def) when quoted && Option.is_some(declares) =>
+         let (ctx, tp, def) = resolve_vars_in_decl(~on_line, ctx, tp, def);
+         (
+           ctx,
+           {
+             ...item,
+             term: SigType(tp, def),
+           }: Sig.t,
+         );
        | SigType(tp, def) =>
          let outer =
            switch (declares) {
@@ -6435,7 +6506,7 @@ and resolve_vars_in_items =
            | None => ctx
            };
          let (ctx_def, tp') = bind_member_params(outer, tp);
-         let def = resolve_vars(~on_line, ctx_def, def);
+         let def = resolve_vars(~quoted, ~on_line, ctx_def, def);
          let item: Sig.t = {
            ...item,
            term: SigType(tp', def),
@@ -6462,7 +6533,7 @@ and resolve_vars_in_items =
            };
          let item' =
            TermBase.Sig.map_term(
-             ~f_typ=(_, ty) => resolve_vars(~on_line, ctx, ty),
+             ~f_typ=(_, ty) => resolve_vars(~quoted, ~on_line, ctx, ty),
              item,
            );
          /* Only the binding site is needed for the rest of this
@@ -6470,6 +6541,8 @@ and resolve_vars_in_items =
             including a value selection in a proposition, can inspect it. */
          let below =
            switch (declares, Sig.declared_value(item')) {
+           | (Some(_), Some((name, _))) when quoted =>
+             keep_values_written(ctx, [name])
            | (Some(_), Some((name, id))) =>
              bind_var(ctx, ~name, ~id, ~typ=temp(Unknown(Internal)), ())
              |> fst
@@ -6499,7 +6572,7 @@ and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
         map_types_in_exp(
           ~value=quoted_value,
           {
-            f_typ: (ctx, ty) => resolve_vars(ctx, ty),
+            f_typ: (ctx, ty) => resolve_vars(~quoted=true, ctx, ty),
             f_binder: (ctx, tp) => keep_written(ctx, tp),
             f_decl: (ctx, tp, def) => resolve_vars_in_decl(ctx, tp, def),
           },
@@ -6511,6 +6584,8 @@ and resolve_vars_in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
       resolved;
     };
   };
+
+let resolve_vars = (~on_line=?, ctx, ty) => resolve_vars(~on_line?, ctx, ty);
 
 let is_module = (ctx, ty) => is_sig(head_type(ctx, ty));
 

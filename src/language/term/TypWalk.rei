@@ -77,6 +77,10 @@ let map_parts: (t => t, t) => t;
    good: apply it to [holds] once, and not at each use. */
 let somewhere: (~in_names: bool=?, ~in_proofs: bool=?, t => bool, t) => bool;
 
+/* A variable, with any number of parentheses or projectors. */
+let is_name: t => bool;
+let has_module_path: t => bool;
+
 /* The free variables of [ty], each once, in the order in which they first occur:
    type variables, and the values that root its paths (`m` in `m.T`). A binding is
    named by its site, so one name never means both. The items of a signature as

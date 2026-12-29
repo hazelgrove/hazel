@@ -253,12 +253,20 @@ let equality_with =
   let found_equal: ObjectTable.t(Typ.t, Typ.t) = ObjectTable.create();
   /* `compare()`, which says whether two types are equal, unless they are one
      object or were found equal before. That must not depend on where they are:
-     to a type that holds no other terms no `alphas_exp` or environment matters,
-     and `alphas_typ` does not where it pairs each name with itself. */
+     both expressions and module paths can refer to a term binder. */
+  let independent = (alphas_exp, t) =>
+    !TermBase.holds_other_terms(t)
+    && (List.is_empty(alphas_exp) || !TypWalk.has_module_path(t));
   let equal_objects =
-      (alphas_typ: Alphas.t(TyVar.t), t1: Typ.t, t2: Typ.t, compare) =>
+      (
+        alphas_exp,
+        alphas_typ: Alphas.t(TyVar.t),
+        t1: Typ.t,
+        t2: Typ.t,
+        compare,
+      ) =>
     if (List.for_all(alphas_typ, ~f=((x, y)) => TyVar.equal(x, y))
-        && !TermBase.holds_other_terms(t1)) {
+        && independent(alphas_exp, t1)) {
       phys_equal(t1, t2)
       || Option.exists(
            ObjectTable.find(found_equal, t1),
@@ -1036,6 +1044,19 @@ let equality_with =
     let any' = any(alphas_exp, alphas_typ);
     let exp' = exp(alphas_exp, alphas_typ);
     let typ' = typ_among(equal_to, alphas_exp, alphas_typ);
+    /* The name before a single dot is a value, even in a type. A
+       quotation leaves its own binders written. Use their correspondence
+       at the root only. Members are labels and type arguments are types. */
+    let receiver = (p, q) =>
+      if (TypWalk.is_name(p) && TypWalk.is_name(q)) {
+        let names =
+          List.map(alphas_exp, ~f=((x, y)) =>
+            (TyVar.of_written(x), TyVar.of_written(y))
+          );
+        typ_among(TypWalk.visits(), alphas_exp, names, p, q);
+      } else {
+        typ'(p, q);
+      };
     let under = (bound, t1, t2) =>
       typ_under(equal_to, bound, alphas_exp, alphas_typ, t1, t2);
     let tpat' = tpat(~type_alpha);
@@ -1048,7 +1069,7 @@ let equality_with =
         when
           phys_equal(t1, t2)
           && List.is_empty(alphas_typ)
-          && !TermBase.holds_other_terms(t1) =>
+          && independent(alphas_exp, t1) =>
       true
     | _ when differs(t1, t2) || differently_called(typ', t1, t2) => false
     // Deferred type applications: compare the type functions they are.
@@ -1155,7 +1176,7 @@ let equality_with =
       /* Does not normalize the types. */
       let equal_entries =
         sums_as_maps ? ConstructorMap.equal : ConstructorMap.equal_ordered;
-      equal_objects(alphas_typ, t1, t2, () =>
+      equal_objects(alphas_exp, alphas_typ, t1, t2, () =>
         (
           !compare_annotations
           || Bool.equal(has_leading_plus(t1), has_leading_plus(t2))
@@ -1168,12 +1189,12 @@ let equality_with =
     | (ProdProjection(_), _) => false
     | (Path(Select(p, k, l)), Path(Select(q, j, m))) =>
       Grammar.equal_selection(k, j)
-      && typ'(p, q)
+      && receiver(p, q)
       && label(alphas_exp, alphas_typ, l, m)
     | (Path(Literal(a)), Path(Literal(b))) => Atom.equal(a, b)
     | (Path(Instantiate(p, a)), Path(Instantiate(q, b)))
     | (Path(Narrow(p, a)), Path(Narrow(q, b))) =>
-      typ'(p, q) && typ'(a, b)
+      receiver(p, q) && typ'(a, b)
     | (Path(_), _) => false
     | (ProdExtension(t1, t2), ProdExtension(t1', t2')) =>
       typ'(t1, t1') && typ'(t2, t2')
@@ -1210,20 +1231,25 @@ let equality_with =
     | ([s1, ...items1], [s2, ...items2]) =>
       switch (sig_item(~equal_to, alphas_exp, alphas_typ, s1, s2)) {
       | Some(bound) =>
+        let alphas_exp =
+          switch (Sig.declared_value(s1)) {
+          | Some((x, _)) => [(x, x), ...alphas_exp]
+          | None => alphas_exp
+          };
         sig_items(
           List.is_empty(bound) ? equal_to : equal_under(bound, equal_to),
           alphas_exp,
           Alphas.combine(bound, alphas_typ),
           items1,
           items2,
-        )
+        );
       | None => false
       }
     | ([], [_, ..._])
     | ([_, ..._], []) => false
     }
-  /* As [mod_item]; a `let` or `module` item binds nothing that a type can refer
-     to. A row `(C(_), _)` is for two different forms, which are never equal; a
+  /* As [mod_item]. A value member keeps its label and can root a
+     later module path. A row `(C(_), _)` is for two different forms, which are never equal; a
      new form is in no row until it has its own two. The names it binds to each
      other. */
   and sig_item =
