@@ -28,7 +28,8 @@ let suggestible = (~prefix: option(string), ctx: Ctx.t): Ctx.t =>
        ~f=
          fun
          | Ctx.VarEntry({ name, _ })
-         | ConstructorEntry({ name, _ }) => could_start(~prefix, name)
+         | ConstructorEntry({ name, _ })
+         | TheoremEntry({ name, _ }) => could_start(~prefix, name)
          | LivelitEntry({ name, _ }) => could_start(~prefix, "^" ++ name)
          | TVarEntry({ name, _ }) =>
            could_start(~prefix, TyVar.written(name)),
