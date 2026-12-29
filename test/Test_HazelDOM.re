@@ -2109,7 +2109,26 @@ let leaves_a_trace = attr => {
    handler when the event arrives. */
 let attribute_laws = {
   open IdTagged.FreshGrammar;
-  let try_each = (~may_be_empty, arg) =>
+  /* The only arguments that can specify absence are a false flag,
+     a named false flag and an empty list. */
+  let off = d =>
+    Option.equal(
+      Bool.equal,
+      Some(false),
+      Unboxing.read_data(Atom(Bool), d),
+    );
+  let inactive = arg =>
+    off(arg)
+    || Option.exists(Unboxing.read_data(ListLit, arg), ~f=((items, _)) =>
+         List.is_empty(items)
+       )
+    || (
+      switch (Unboxing.read_data(Tuple(2), arg)) {
+      | Some([_, b]) => off(b)
+      | _ => false
+      }
+    );
+  let try_each = arg =>
     List.for_all(
       variant_names(BuiltinsADT.HTML.attr),
       ~f=name => {
@@ -2124,7 +2143,7 @@ let attribute_laws = {
         if (refused^) {
           !on_page;
         } else {
-          may_be_empty || on_page;
+          on_page || inactive(arg);
         };
       },
     );
@@ -2143,20 +2162,18 @@ let attribute_laws = {
               Exp.list_lit(~ty=Typ.unknown(Internal), [bad]),
             ],
             ~f=arg =>
-            check(bool, src, true, try_each(~may_be_empty=false, arg))
+            check(bool, src, true, try_each(arg))
           );
         },
       )
     ),
   ]
-  /* Arbitrary syntax also includes false flags and empty lists which
-     rightly do nothing. Drawing them must still be total. */
   @ QuickAndSlow.law(
       ~quick=12,
       ~count=300,
-      "no Attr raises on arbitrary arguments",
+      "every Attr draws or logs a refusal on arbitrary arguments",
       QCheck_Util.arb_exp_full(~size=6, ~fuel=2, ()),
-      try_each(~may_be_empty=true),
+      try_each,
     );
 };
 
