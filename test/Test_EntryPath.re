@@ -494,10 +494,68 @@ let stream_law =
     streamed,
   );
 
+/* A key rebuilds the item it changes and just its ancestors. Compare
+   the kept entries to an independent fresh outline as well as counting. */
+let rebuilt = (want, z) => {
+  let cache = Outline.create();
+  let views = Web.OutlineSidebar.create();
+  let draw = (index, z) => {
+    let rows = Outline.build(cache, MakeTerm.semantic_source(z));
+    let index = EntryPath.update(index, rows);
+    ignore(
+      Web.OutlineSidebar.view(
+        ~jump=_ => Ui_effect.Ignore,
+        ~toggle=_ => Ui_effect.Ignore,
+        ~marks=Tree.empty,
+        ~path=EntryPath.at_caret(index, z),
+        views,
+        rows,
+      ),
+    );
+    (index, rows);
+  };
+  let (index, _) = draw(EntryPath.empty, z);
+  let entries = Outline.built(cache);
+  let n = Web.OutlineSidebar.built(views);
+  let after = Option.value_exn(Insert.go("1", z, ~root=Exp));
+  let (_, rows) = draw(index, after);
+  let fresh =
+    Outline.build(Outline.create(), MakeTerm.semantic_source(after));
+  check(bool, "fresh rows", true, Poly.equal(rows, fresh));
+  check(
+    int,
+    "changed item and parents",
+    want,
+    Outline.built(cache) - entries,
+  );
+  check(int, "same titles", 0, Web.OutlineSidebar.built(views) - n);
+  entries;
+};
+let nested_edit = () => {
+  let z =
+    Test_Editing.parse_with_caret(
+      "module M = { let a = 1; module N = { let b = 2¦; let c = 4 }} in M.a",
+    );
+  check(int, "three members, two modules, result", 6, rebuilt(3, z));
+};
+let long_edit = () => {
+  let program =
+    List.init(3999, ~f=i => "let x" ++ Int.to_string(i) ++ " = 1 in\n")
+    |> String.concat;
+  check(
+    int,
+    "one row per item",
+    4000,
+    rebuilt(1, Zipper.unzip(seg(program ++ "0"))),
+  );
+};
+
 let tests = (
   "EntryPath",
   stream_law
   @ [
+    test_case("one key on line 4000", `Slow, long_edit),
+    test_case("one key in a submodule", `Quick, nested_edit),
     test_case("old signs and a timeout after an edit", `Quick, late),
     test_case("errors round a semicolon", `Quick, owners),
     test_case("non-exhaustive function parameters", `Quick, parameters),

@@ -181,8 +181,11 @@ let parse = (~root, source) => {
     members
       ? [Piece.mk_tile((Compound(ModBody), Exp), [source])] : source;
   let ((terms, c), masks) = MakeTerm.from_segment_for_sem(seg);
+  /* A memo hit may return equal pieces from an earlier zipper. When
+     completion did nothing, keep sharing the current unchanged children. */
+  let completed = phys_equal(c.source, c.completed) ? seg : c.completed;
   let program =
-    switch (members, c.completed) {
+    switch (members, completed) {
     | (true, [Tile({ children: [body], _ })]) => body
     | (true, _) => source
     | (false, seg) => seg
