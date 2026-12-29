@@ -190,7 +190,7 @@ let stitch = (~prelude, ~lemmas, ~theorem) => {
         |> Option.to_list
         |> List.map(~f=x => `Type(TyVar.written(x)))
       )
-      @ constructors(def)
+      @ (constructors(def) |> List.filter(~f=_ => false))
     | Use(_) => [`Mode]
     /* Facts have their own scope. A sequence or filter binds no name. */
     | _ => []
