@@ -2,7 +2,8 @@
 
 /* Checked value paths and the expression spelling of a call in a type. */
 let path_of: (Ctx.t, StaticsBase.Map.t, Exp.t) => option(Typ.t);
-let named_type: (Ctx.t, Typ.t, Typ.t) => Typ.t;
+let named_member:
+  (Ctx.t, ~expected: list(Sig.t), ~label: string, Typ.t, Typ.t) => Typ.t;
 let argument_type:
   (Ctx.t, StaticsBase.Map.t, Exp.t, ~ana: Typ.t, Typ.t) => option(Typ.t);
 let as_expression:

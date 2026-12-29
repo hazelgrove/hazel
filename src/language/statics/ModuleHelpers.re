@@ -310,11 +310,66 @@ let left_in =
      );
 };
 
+/* Narrowing and the cast that implements it follow the same finite
+   signature. Leave recursive references folded in its members. */
+let sig_inside = (ctx, ty) =>
+  switch (Typ.weak_head_normalize(ctx, ty).term) {
+  | Sig(s) => Some(s)
+  | _ => None
+  };
+
+/* A sibling can ask for a particular owner at a finite depth even
+   when neither side has written the intervening declarations.
+   In {module M:R; let x:M.Next.Next.I.T}, keep those four selections
+   along with M's signature. */
+let selections = {
+  let seen = ObjectTable.create();
+  let read = members => {
+    let paths = Hashtbl.create((module String));
+    let visit =
+      Typ.map_dependencies(~f=(~out, ~call, path, ty) => {
+        switch (path) {
+        | [x, ...tail] when out == 0 && !call && !List.is_empty(tail) =>
+          Hashtbl.add_multi(paths, ~key=x, ~data=tail)
+        | _ => ()
+        };
+        ty;
+      });
+    List.iter(members, ~f=(member: Sig.member) =>
+      switch (member) {
+      | Val(_, ty)
+      | TypeManifest(_, ty) => ignore(visit(ty))
+      | TypeAbstract(_) => ()
+      }
+    );
+    paths;
+  };
+  (members, x) =>
+    switch (members) {
+    | [] => []
+    | _ =>
+      Hashtbl.find_multi(
+        ObjectTable.find_or_add(seen, members, () => read(members)),
+        x,
+      )
+    };
+};
+let through_member = (members, paths, x) =>
+  List.filter_map(
+    paths,
+    ~f=
+      fun
+      | [root, ...tail] when String.equal(root, x) && !List.is_empty(tail) =>
+        Some(tail)
+      | _ => None,
+  )
+  @ selections(members, x);
+
 /* A representation can stand for an abstract type only at the
    declared arity, even if no other declaration mentions it. */
-let realize = (~owner=?, ctx, items, by) => {
+let realize = (~owner=?, ~against=?, ~paths=[], ctx, items, by) => {
   let visits = TypWalk.visits();
-  let rec fill = (~owner=?, ~opened=[], items, by) => {
+  let rec fill = (~owner=?, ~opened=[], ~against, ~paths, items, by) => {
     let items =
       Sig.realize(items, ~by=(name, params) =>
         switch (Sig.lookup(~owner?, by, TypeRoot(name))) {
@@ -350,13 +405,20 @@ let realize = (~owner=?, ctx, items, by) => {
             let* ty = Sig.find_value(members, x);
             let* () = Option.some_if(Typ.abstract_signature(ty), ());
             let* supplied = Sig.find_value(by, x);
-            /* Realize the declarations of a recursive signature once.
-               Its self references retain the recursive signature, even
-               when a family returns at changed arguments. */
+            /* The written counterpart can be finite even when this
+               declaration is an instance of the very same family.
+               Follow explicit children as far as written. Only fold
+               an unrequested recursive reference. */
+            let requested =
+              Option.bind(Sig.find_value(against, x), ~f=sig_inside(ctx));
+            let paths = through_member(against, paths, x);
             let* opened =
               switch (Typ.recursive_head(ty)) {
               | Some(head) when List.mem(opened, head, ~equal=Typ.fast_equal) =>
-                None
+                Option.some_if(
+                  Option.is_some(requested) || !List.is_empty(paths),
+                  opened,
+                )
               | Some(head) => Some([head, ...opened])
               | None => Some(opened)
               };
@@ -375,6 +437,11 @@ let realize = (~owner=?, ctx, items, by) => {
                   fill(
                     ~owner?,
                     ~opened,
+                    ~paths,
+                    ~against=
+                      Option.value_map(requested, ~default=[], ~f=s =>
+                        Typ.sig_members(s)
+                      ),
                     Sig.items(signature),
                     Typ.sig_members(own),
                   );
@@ -384,43 +451,62 @@ let realize = (~owner=?, ctx, items, by) => {
           },
         );
   };
-  fill(~owner?, items, by);
+  fill(
+    ~owner?,
+    ~paths,
+    ~against=Option.value(against, ~default=by),
+    items,
+    by,
+  );
 };
 let realized = (ctx, items, ~by) => realize(ctx, items, by);
 
 /* A module can supply its own abstract members by name. This
    witnesses sharing without changing the set of members or revealing
    any definition. Also used before an explicit narrowing. */
-let named_items = (ctx, path, items) =>
+let named_items = (~against, ~paths=[], ctx, path, items) =>
   realize(
+    ~against,
+    ~paths,
     ~owner=path,
     ctx,
     items,
     Typ.sig_members(Closed(ClosedSig.of_items(items))),
   );
 
-let named_type = (ctx, path, ty) =>
+let named_type = (~ana, ~paths=[], ctx, path, ty) =>
   switch (Typ.head_sig(ctx, ty)) {
   | Some(s) when Typ.abstract_signature(Typ.temp(Sig(s))) =>
-    Typ.temp(
-      Sig(
-        Closed(ClosedSig.of_items(named_items(ctx, path, Sig.items(s)))),
-      ),
+    let against =
+      Option.value_map(Typ.head_sig(ctx, ana), ~default=[], ~f=s =>
+        Typ.sig_members(s)
+      );
+    let items = named_items(~against, ~paths, ctx, path, Sig.items(s));
+    Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
+  | _ => ty
+  };
+
+let named_member = (ctx, ~expected, ~label, path, ty) => {
+  let members = Sig.members(expected);
+  switch (Sig.find_value(members, label)) {
+  | Some(ana) when Typ.hides_members(ctx, ana) =>
+    named_type(
+      ~ana,
+      ~paths=through_member(members, [], label),
+      ctx,
+      path,
+      ty,
     )
   | _ => ty
   };
+};
 let argument_type = (ctx, m, e, ~ana, ty) =>
   Typ.hides_members(ctx, ty) && Typ.is_module(ctx, ana)
-    ? Option.map(path_of(ctx, m, e), ~f=path => named_type(ctx, path, ty))
+    ? Option.map(path_of(ctx, m, e), ~f=path =>
+        named_type(~ana, ctx, path, ty)
+      )
     : None;
 
-/* Narrowing and the cast that implements it follow the same finite
-   signature. Leave recursive references folded in its members. */
-let sig_inside = (ctx, ty) =>
-  switch (Typ.weak_head_normalize(ctx, ty).term) {
-  | Sig(s) => Some(s)
-  | _ => None
-  };
 let narrowed =
     (
       ~self=?,
@@ -442,20 +528,14 @@ let narrowed =
          using its own abstract member. This opens no definition. */
       let ty_items =
         switch (self) {
-        | Some(path) => named_items(ctx, path, source)
+        | Some(path) =>
+          named_items(~against=Typ.sig_members(ana_sig), ctx, path, source)
         | None => source
         };
       let own = Typ.sig_members(signature(ty_items));
       let filled = realized(ctx, written, ~by=own);
       let ana_items = Typ.resolved_items(signature(filled));
       let expected = Sig.members(ana_items);
-      /* Narrowing and the cast that implements it follow the same finite
-         signature. Leave recursive references folded in its members. */
-      let sig_inside = (ctx, ty) =>
-        switch (Typ.weak_head_normalize(ctx, ty).term) {
-        | Sig(s) => Some(s)
-        | _ => None
-        };
       let narrowed =
         List.filter_map(own, ~f=(m: Sig.member) =>
           switch (m) {

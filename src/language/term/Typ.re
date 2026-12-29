@@ -1421,33 +1421,40 @@ let through = self =>
     }
   );
 
+let at_args = (fn, args) =>
+  List.fold(args, ~init=fn, ~f=(fn, arg) => TypParamAp(fn, arg) |> temp);
+
 /* Read the declarations once without unfolding recursive references.
    In a family R(s) = {module I:s; let children:[R(s)]}, I can supply
    a representation when the argument is a signature. Instantiate
    parameters on the way to a signature, leaving back edges as binders. */
 let declarations = {
   let seen = ObjectTable.create();
-  let rec collect = (~read, binders, args, ty: t): (list(TPat.t), t) =>
+  let rec collect =
+          (~read, ~fold, binders, args, ty: t)
+          : (list((TPat.t, t)), t, list(t)) =>
     switch (ty.term) {
     | Parens(body)
-    | Projector(_, body) => collect(~read, binders, args, body)
-    | TypParamAp(fn, arg) => collect(~read, binders, [arg, ...args], fn)
+    | Projector(_, body) => collect(~read, ~fold, binders, args, body)
+    | TypParamAp(fn, arg) =>
+      collect(~read, ~fold, binders, [arg, ...args], fn)
     | TypAbs(tp, body) =>
       switch (args) {
-      | [] => collect(~read, binders, [], body)
+      | [] => collect(~read, ~fold, binders, [], body)
       | [arg, ...args] =>
         let names = TPat.binders_of(tp);
         let values = TypDeferral.slots(arg);
         let body =
           List.length(names) == List.length(values)
             ? subst_many(values, names, body) : body;
-        collect(~read, binders, args, body);
+        collect(~read, ~fold, binders, args, body);
       }
-    | Rec(tp, body) => collect(~read, [tp, ...binders], args, body)
+    | Rec(tp, body) when !fold =>
+      collect(~read, ~fold, [(tp, ty), ...binders], args, body)
     | ProdProjection(left, { term: Label(name), _ })
     | Path(Select(left, ModuleStep, { term: Label(name), _ })) =>
-      switch (collect(~read, binders, [], left)) {
-      | (binders, { term: Sig(Closed(_) as s), _ }) =>
+      switch (collect(~read, ~fold=false, binders, [], left)) {
+      | (binders, { term: Sig(Closed(_) as s), _ }, _) =>
         let members = Sig.members(read(s));
         let step =
           switch (ty.term) {
@@ -1455,34 +1462,43 @@ let declarations = {
           | _ => ModuleStep
           };
         switch (selected(step, members, name)) {
-        | Manifest(body) => collect(~read, binders, args, body)
+        | Manifest(body) => collect(~read, ~fold, binders, args, body)
         | Abstract(_)
-        | Missing => (binders, ty)
+        | Missing => (binders, ty, args)
         };
-      | _ => (binders, ty)
+      | _ => (binders, ty, args)
       }
-    | _ => (binders, ty)
+    | _ => (binders, ty, args)
     };
-  (~read, ty: t) =>
+  let folded = ObjectTable.create();
+  (~read, ~fold=false, ty: t) =>
     switch (ty.term) {
     | TypParamAp(_) =>
-      ObjectTable.find_or_add(seen, ty, () => collect(~read, [], [], ty))
-    | _ => collect(~read, [], [], ty)
+      ObjectTable.find_or_add(fold ? folded : seen, ty, () =>
+        collect(~read, ~fold, [], [], ty)
+      )
+    | _ => collect(~read, ~fold, [], [], ty)
     };
 };
 
-/* Only declarations in the module and its submodules can supply
-   a representation. A function taking an abstract signature cannot. */
-let contains_declaration = (~hidden, ~unresolved) => {
+/* Only value declarations can supply a module. A type definition
+   can name a signature, but cannot supply its representations. */
+let has_name = {
   let seen = ObjectTable.create();
   let rec check = (~read, ty) =>
-    switch (term_of(snd(declarations(~read, ty)))) {
-    | Sig(Closed(items)) =>
+    switch (declarations(~read, ty)) {
+    | (_, { term: Sig(Closed(items)), _ }, _) =>
       ObjectTable.find_or_add(seen, items, () =>
         List.exists(read(Grammar.Closed(items)), ~f=item =>
           switch (Sig.member_of_item(item)) {
-          | Some(TypeAbstract(_)) => hidden
-          | Some(Val(_, inner)) => unresolved(inner) || check(~read, inner)
+          | Some(Val(_, inner)) =>
+            switch (term_of(strip_wrappers(inner))) {
+            | Var(_)
+            | Path(_)
+            | ProdProjection(_)
+            | TypParamAp(_) => true
+            | _ => check(~read, inner)
+            }
           | _ => false
           }
         )
@@ -1491,17 +1507,100 @@ let contains_declaration = (~hidden, ~unresolved) => {
     };
   check;
 };
-let has_abstract = contains_declaration(~hidden=true, ~unresolved=_ => false);
-let has_name =
-  contains_declaration(~hidden=false, ~unresolved=ty =>
+
+/* A recursive family can move an argument to another slot before
+   it becomes a module. In R(a,b) = {module I:a;module Next:R(b,H)}
+   I uses a, so Next uses b, and its Next reaches H. Find the least
+   set of parameters that can supply an abstract member. The set can
+   only grow, even when the calls themselves grow without bound.
+   Arguments used only in a list, a function, or a type declaration
+   cannot supply an abstract member. */
+type abstract_source =
+  | Declared
+  | From(list(TyVar.t));
+
+let has_abstract = {
+  let cache = () => (ObjectTable.create(), ObjectTable.create());
+  let seen = cache();
+  let combine = (a, b) =>
+    switch (a, b) {
+    | (From(xs), From(ys)) => From(union(xs, ys))
+    | _ => Declared
+    };
+  let rec parameters = (ps, ty) =>
     switch (term_of(strip_wrappers(ty))) {
-    | Var(_)
-    | Path(_)
-    | ProdProjection(_)
-    | TypParamAp(_) => true
-    | _ => false
-    }
-  );
+    | TypAbs(tp, body) => parameters(ps @ TPat.tyvars_of(tp), body)
+    | _ => (ps, ty)
+    };
+  let rec check = (~read, seen, defs, ty) => {
+    let (_, head, args) = declarations(~read, ~fold=true, ty);
+    let apply = (params, used) => {
+      let args = List.concat_map(args, ~f=TypDeferral.slots);
+      List.fold(used, ~init=From([]), ~f=(from, x) =>
+        switch (List.findi(params, ~f=(_, p) => TyVar.equal(p, x))) {
+        | Some((index, _)) =>
+          switch (List.nth(args, index)) {
+          | Some(arg) => combine(from, check(~read, seen, defs, arg))
+          | None => from
+          }
+        | None => combine(from, From([x]))
+        }
+      );
+    };
+    switch (head.term) {
+    | Rec(tp, body) =>
+      let (params, body) = parameters([], body);
+      let rec solve = used => {
+        let below =
+          switch (TPat.tyvar_of_utpat(tp)) {
+          | Some(x) => [(x, (params, used)), ...defs]
+          | None => defs
+          };
+        switch (check(~read, cache(), below, body)) {
+        | Declared => Declared
+        | From(vars) =>
+          let next = union(vars, used);
+          List.length(next) == List.length(used)
+            ? From(used) : solve(next);
+        };
+      };
+      /* The summary is independent of the actual arguments. A new
+         approximation inside the binder has its own memo tables. */
+      switch (ObjectTable.find_or_add(fst(seen), head, () => solve([]))) {
+      | Declared => Declared
+      | From(used) => apply(params, used)
+      };
+    | Var(x) =>
+      switch (List.Assoc.find(defs, x, ~equal=TyVar.equal)) {
+      | Some((params, used)) => apply(params, used)
+      | None => From(List.is_empty(defs) ? [] : [x])
+      }
+    | Sig(Closed(items)) =>
+      let rec visit = (used, items) =>
+        switch (items) {
+        | [] => From(used)
+        | [item, ...rest] =>
+          switch (Sig.member_of_item(item)) {
+          | Some(TypeAbstract(_)) => Declared
+          | Some(Val(_, inner)) =>
+            switch (check(~read, seen, defs, inner)) {
+            | Declared => Declared
+            | From(xs) => visit(union(xs, used), rest)
+            }
+          | _ => visit(used, rest)
+          }
+        };
+      let scan = () => visit([], read(Grammar.Closed(items)));
+      ObjectTable.find_or_add(snd(seen), items, scan);
+    | _ => From([])
+    };
+  };
+  (~read, ty) =>
+    switch (check(~read, seen, [], ty)) {
+    | Declared => true
+    | From(_) => false
+    };
+};
 
 /* Does a selection through a recursive sibling reach an abstract
    declaration? Follow declaration edges, stopping at the recursive binder.
@@ -1513,15 +1612,15 @@ let dependencies = (~read, left, path) => {
   let recursive = ref(false);
   let rec follow = (defs, ty, path) =>
     switch (declarations(~read, ty)) {
-    | (_, { term: Var(x), _ }) =>
+    | (_, { term: Var(x), _ }, args) =>
       Option.exists(List.Assoc.find(defs, x, ~equal=TyVar.equal), ~f=body =>
-        follow(defs, body, path)
+        follow(defs, at_args(body, args), path)
       )
-    | (binders, { term: Sig(Closed(items)), _ } as owner) =>
+    | (binders, { term: Sig(Closed(items)), _ } as owner, _) =>
       let defs =
-        List.fold(binders, ~init=defs, ~f=(defs, tp) =>
+        List.fold(binders, ~init=defs, ~f=(defs, (tp, body)) =>
           switch (TPat.tyvar_of_utpat(tp)) {
-          | Some(x) => [(x, owner), ...defs]
+          | Some(x) => [(x, body), ...defs]
           | None => defs
           }
         );
@@ -1533,7 +1632,10 @@ let dependencies = (~read, left, path) => {
         let members = Sig.members(ClosedSig.items(items));
         switch (Sig.lookup(members, TypeRoot(name))) {
         | Abstract(_) => true
-        | Manifest(def) => inspect(defs, owner, def)
+        | Manifest(def) =>
+          let origin =
+            Option.value_map(List.hd(binders), ~default=owner, ~f=snd);
+          inspect(defs, origin, name, owner, def);
         | Missing => false
         };
       | [name, ...path] =>
@@ -1544,8 +1646,8 @@ let dependencies = (~read, left, path) => {
       };
     | _ => false
     }
-  and inspect = (defs, owner, def) => {
-    let seen = ((s, t)) => phys_equal(owner, s) && phys_equal(t, def);
+  and inspect = (defs, origin, name, owner, def) => {
+    let seen = ((s, t)) => phys_equal(origin, s) && String.equal(name, t);
     if (!has_member_ref(def)) {
       false;
     } else if (List.exists(active^, ~f=seen)) {
@@ -1555,13 +1657,13 @@ let dependencies = (~read, left, path) => {
       false;
     } else {
       let before = active^;
-      active := [(owner, def), ...before];
+      active := [(origin, name), ...before];
       let needs =
         find_dependency(def, ~f=(~out, ~call, path) =>
           Option.some_if(out > 0 || call || follow(defs, owner, path), ())
         );
       active := before;
-      visited := [(owner, def), ...visited^];
+      visited := [(origin, name), ...visited^];
       Option.is_some(needs);
     };
   };
@@ -3873,9 +3975,6 @@ let recursive_instance = ty => {
     };
   go(ty, []);
 };
-
-let at_args = (fn, args) =>
-  List.fold(args, ~init=fn, ~f=(fn, arg) => TypParamAp(fn, arg) |> temp);
 
 let entry_after = (fn, after) =>
   List.fold(after, ~init=fn, ~f=(ty, (args, path)) =>

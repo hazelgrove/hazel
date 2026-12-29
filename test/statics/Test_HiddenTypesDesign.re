@@ -59,6 +59,154 @@ let programs: list((string, list(row))) = [
     "hiding at all",
     [
       row(
+        "a changed argument supplies the representation of a sibling",
+        {|type H = { type T } in
+type R(a) = { module I : a; module Next : R(H) } in
+let bad = fun (m : R({})) ->
+  module B : { module M : R({}); let x : M.Next.I.T; let f : M.Next.I.T -> Int } = {
+    module M = m;
+    let x = "a";
+    let f(n) = n + 1
+  } in B.f(B.x)
+in 0|},
+        Errors([
+          "\"a\": Expecting type M.Next.I.T but got inconsistent type String",
+          "n: Expecting type Int but got inconsistent type M.Next.I.T",
+        ]),
+      ),
+      row(
+        "a recursive call passes the argument on through three parameters",
+        {|type H = { type T } in
+type R(a,b,c) = { module I : a; module Next : R(b,c,H) } in
+let bad = fun (m : R({},{},{})) ->
+  module B : { module M : R({},{},{}); let x : M.Next.Next.Next.I.T; let f : M.Next.Next.Next.I.T -> Int } = {
+    module M = m;
+    let x = "a";
+    let f(n) = n + 1
+  } in B.f(B.x)
+in 0|},
+        Errors([
+          "\"a\": Expecting type M.Next.Next.Next.I.T but got inconsistent type String",
+          "n: Expecting type Int but got inconsistent type M.Next.Next.Next.I.T",
+        ]),
+      ),
+      row(
+        "a new seal applies after two recursive calls",
+        {|type H = { type T; let x : T } in
+type R(a, b) = { module I : a; module Next : R(b, H) } in
+let f = fun (a : R({}, {})) ->
+  module B : R({}, {}) = a in
+  let v : a.Next.Next.I.T = B.Next.Next.I.x in 0
+in 0|},
+        Errors([
+          "B.Next.Next.I.x: Expecting type a.Next.Next.I.T but got inconsistent type B.Next.Next.I.T",
+        ]),
+      ),
+      row(
+        "a second name keeps the owner through changing parameters",
+        {|type H = { type T; let x : T } in
+type R(a, b) = { module I : a; module Next : R(b, H) } in
+let f = fun (a : R({}, {})) ->
+  module B = a in
+  let v : a.Next.Next.I.T = B.Next.Next.I.x in 0
+in 0|},
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a sibling asks for sharing beyond the first recursive call",
+        {|type H={type T;let x:T} in type R(a,b)={module I:a;module Next:R(b,H)} in let f=fun(m:R({},{})) -> module B:{module M:R({},{});let y:M.Next.Next.Next.Next.I.T}={module M=m;let y=m.Next.Next.Next.Next.I.x} in 1 in 0|},
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a sibling at a changing recursive argument",
+        {|type H={type T;let x:T} in type R(a,b)={module I:a;module Next:R(H,[b])} in let f=fun(m:R({},Int)) -> module B:{module M:R({},Int);let y:M.Next.Next.Next.Next.I.T}={module M=m;let y=m.Next.Next.Next.Next.I.x} in 1 in 0|},
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a recursive family keeps a discarded signature argument unused",
+        {|type H = { type T; let x : T } in
+type R(a, b) = { module I : a; module Next : R(a, H) } in
+let f = fun (a : R({type T=Int;let x:Int}, {})) ->
+  module B : R({type T=Int;let x:Int}, {}) = a in
+  let v : a.Next.Next.I.T = B.Next.Next.I.x in 0
+in 0|},
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "sharing at the first abstract member of a recursive family",
+        {|type H = { type T } in
+type R(a, b) = { module I : a; module Next : R(b, H) } in
+let f = fun (a : R({}, {})) ->
+  let g : { module I : {}; module Next : { module I : {}; module Next : { module I : { type T = a.Next.Next.I.T }; module Next : R(H, H) } } } -> Int = fun _ -> 0 in
+  g(a)
+in 0|},
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "a second use of the same family supplies a representation",
+        {|type H = { type T } in
+type Node(a, b) = { module I : a; module Next : b; let xs : [Node(a, b)] } in
+module B : { module M : Node({}, Node(H, {})); let y : M.Next.I.T } = {
+  module M = {
+    module I = {};
+    module Next = { module I = { type T = Int }; module Next = {}; let xs = [] };
+    let xs = []
+  };
+  let y = 1
+} in 0|},
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
+        "an explicit equation inside a third use of the same family",
+        {|type H = { type T; let x : T } in
+type Node(a, b) = { module I : a; module Next : b; let xs : [Node(a, b)] } in
+module A : Node({}, Node({}, Node(H, {}))) = {
+  module I = {};
+  module Next = {
+    module I = {};
+    module Next = { module I = { type T = Int; let x = 1 }; module Next = {}; let xs = [] };
+    let xs = []
+  };
+  let xs = []
+} in
+let g : {
+  module I : {};
+  module Next : {
+    module I : {};
+    module Next : {
+      module I : { type T = A.Next.Next.I.T; let x : A.Next.Next.I.T };
+      module Next : {};
+      let xs : [Node(H, {})]
+    };
+    let xs : [Node({}, Node(H, {}))]
+  };
+  let xs : [Node({}, Node({}, Node(H, {})))]
+} -> Int = fun _ -> 0 in
+g(A)|},
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
         "a sibling alias denotes the signature argument",
         {|type Box(s) = { type S = s; module I : S } in
 module B : { module M : Box({ type T }); let x : M.I.T; let f : M.I.T -> Int } = {

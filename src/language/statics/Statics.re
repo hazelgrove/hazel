@@ -5049,13 +5049,14 @@ and uexp_to_info_map_core =
                  earlier sibling can use that same module's value. */
               let ty =
                 switch (entry.stands_for, ana_items) {
-                | (Some(path), Some(expected))
-                    when
-                      Option.exists(
-                        Sig.find_value(Sig.members(expected), label),
-                        ~f=Typ.hides_members(ctx),
-                      ) =>
-                  ModuleHelpers.named_type(ctx, path, entry.typ)
+                | (Some(path), Some(expected)) =>
+                  ModuleHelpers.named_member(
+                    ctx,
+                    ~expected,
+                    ~label,
+                    path,
+                    entry.typ,
+                  )
                 | _ => entry.typ
                 };
               member(
