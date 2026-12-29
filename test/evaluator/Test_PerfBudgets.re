@@ -1047,6 +1047,14 @@ let middle_key_test = () => {
     );
   remove("Delete", before, delete);
   remove("Backspace", after, Destruct(Local(Left, ByChar)));
+  /* The new opener can take the old closer. Count the repair too,
+     including its checks for crossing forms and preserved ids. */
+  within_budget(
+    "opening a bracket before the old closer in 100 module lines",
+    ~what=Calls,
+    ~budget=900000,
+    EditorWork.function_calls(() => ignore(perform(before, Insert("(")))),
+  );
   /* Three runs per line: f(1, and (2 and 3)). An edit that completes
      a form visits each of them once, including unchanged ones. */
   within_budget(

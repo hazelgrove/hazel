@@ -16,12 +16,6 @@ type request = {
   right: list(Token.t),
 };
 
-type repair_stats = {
-  complete_multitiles: int,
-  incomplete_multitiles: int,
-  preserved_anchors: int,
-};
-
 /* Requests */
 
 let token_of_shard = (shard: Tile.t): option(Token.t) =>
@@ -304,34 +298,45 @@ let repair_fresh_ids =
     let scope = Array.of_list(pre @ suf);
     /* Whether the shards of `id` are in order in the scope */
     let in_order = (id: Id.t): bool =>
-      scope
-      |> Array.to_list
-      |> List.concat_map(~f=(p: Piece.t) =>
-           switch (p) {
-           | Tile(t) when Id.equal(t.id, id) => t.shards
-           | Tile(_)
-           | Grout(_)
-           | Secondary(_)
-           | Projector(_) => []
-           }
-         )
+      Array.fold_right(scope, ~init=[], ~f=(p: Piece.t, rest) =>
+        switch (p) {
+        | Tile(t) when Id.equal(t.id, id) => t.shards @ rest
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => rest
+        }
+      )
       |> List.is_sorted_strictly(~compare=Int.compare);
-    /* Whether each other tile is between the same two shards of `id`, or
-       outside of all */
+    /* For each other id remember the gap of its first piece. Before the
+       first and after the last shard are the same gap. With a single
+       shard that is the only possible gap. */
     let crosses_none = (id: Id.t): bool => {
       let count = Array.count(scope, ~f=p => Id.equal(Piece.id(p), id));
-      let (_, places) =
-        Array.fold(scope, ~init=(0, Id.Map.empty), ~f=((n, places), p) =>
-          Id.equal(Piece.id(p), id)
-            ? (n + 1, places)
-            : (
-              n,
-              Id.Map.add_multi(places, ~key=Piece.id(p), ~data=n % count),
-            )
+      count == 1
+      && TypingWork.incremental()
+      || {
+        let places = Stdlib.Hashtbl.create(16);
+        let n = ref(0);
+        Array.for_all(
+          scope,
+          ~f=p => {
+            let key = Piece.id(p);
+            if (Id.equal(key, id)) {
+              incr(n);
+              true;
+            } else {
+              let gap = n^ % count;
+              switch (Stdlib.Hashtbl.find_opt(places, key)) {
+              | Some(old) => gap == old
+              | None =>
+                Stdlib.Hashtbl.add(places, key, gap);
+                true;
+              };
+            };
+          },
         );
-      Id.Map.for_all(places, ~f=ns =>
-        List.for_all(ns, ~f=n => n == List.hd_exn(ns))
-      );
+      };
     };
     Array.iteri(scope, ~f=(i, p) =>
       switch (p) {
@@ -411,24 +416,20 @@ let rec collect_multitiles = (seg: Segment.t): (list(Id.t), int) =>
     seg,
   );
 
-/* Score a segment's multi-delimiter tiles, counting how many complete ones are
-   anchors (ids present in `anchors`). */
-let stats_of = (~anchors: Id.Map.t(unit), seg: Segment.t): repair_stats => {
-  let (complete_ids, incomplete_multitiles) = collect_multitiles(seg);
-  {
-    complete_multitiles: List.length(complete_ids),
-    incomplete_multitiles,
-    preserved_anchors:
-      List.count(complete_ids, ~f=id => Id.Map.mem(anchors, id)),
+/* Prefer more complete forms. At equal counts accept fewer
+   incomplete forms only if each complete id was complete before.
+   Only that tie needs a set of anchors. */
+let should_accept_repair = ((base, missing), (candidate, remaining)) => {
+  let n = List.length(base);
+  let m = List.length(candidate);
+  m > n
+  || m == n
+  && remaining < missing
+  && {
+    let anchors = Hash_set.of_list((module Id.Key), base);
+    List.for_all(candidate, ~f=Hash_set.mem(anchors));
   };
 };
-
-let should_accept_repair =
-    (base_stats: repair_stats, candidate_stats: repair_stats): bool =>
-  candidate_stats.complete_multitiles > base_stats.complete_multitiles
-  || candidate_stats.complete_multitiles == base_stats.complete_multitiles
-  && candidate_stats.preserved_anchors == base_stats.preserved_anchors
-  && candidate_stats.incomplete_multitiles < base_stats.incomplete_multitiles;
 
 let accept_candidate =
     (
@@ -439,29 +440,15 @@ let accept_candidate =
       z: t,
     )
     : t => {
-  let (base_complete_ids, base_incomplete) =
-    collect_multitiles(Relatives.zip(base_scope));
-  /* The base's complete multi-delimiter tiles are the anchors; all of them are
-     trivially preserved in the base itself. */
-  let anchors =
-    List.fold_left(
-      ~f=(m, id) => Id.Map.set(m, ~key=id, ~data=()),
-      ~init=Id.Map.empty,
-      base_complete_ids,
-    );
-  let base_stats = {
-    complete_multitiles: List.length(base_complete_ids),
-    incomplete_multitiles: base_incomplete,
-    preserved_anchors: List.length(base_complete_ids),
-  };
+  let base = collect_multitiles(Relatives.zip(base_scope));
   let local_relatives =
     {
       Relatives.siblings: candidate_siblings,
       ancestors: [],
     }
     |> Relatives.reassemble;
-  let candidate_stats = stats_of(~anchors, Relatives.zip(local_relatives));
-  if (should_accept_repair(base_stats, candidate_stats)) {
+  let candidate = collect_multitiles(Relatives.zip(local_relatives));
+  if (should_accept_repair(base, candidate)) {
     Zipper.settle(
       ~was=Zipper.zip(z),
       ~root,
