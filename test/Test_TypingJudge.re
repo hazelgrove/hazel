@@ -1632,7 +1632,17 @@ let before_a_signature =
 let restored_item =
   Alcotest.test_case(
     "retyping the opener recovers its in before offering a brace", `Quick, () => {
-    List.iter(["{", "{let a=1;", "{#c#", "{1;\n"], ~f=prefix =>
+    List.iter(
+      [
+        "{",
+        "{let a=1;",
+        "{#c#",
+        "{1;\n",
+        "{let a=1\n  ",
+        "{module N=1\n  ",
+        "{type A=Int\n  ",
+      ],
+      ~f=prefix =>
       List.iter(
         [
           "let x=1 in x",
