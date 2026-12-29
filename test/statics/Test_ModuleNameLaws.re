@@ -826,11 +826,15 @@ let proof_alias = d => {
     } else {
       name ++ ".x";
     };
-  let declaration = name =>
-    fmt("{type P=proof_of %s end}", proposition(name));
   let compare = name => {
     let (a, b) = d.other_first ? (owner, name) : (name, owner);
-    fmt("let m:%s=%s in 1", declaration(a), declaration(b));
+    /* Selecting y forces the seal on P, even in an otherwise unused
+       module. Agreement in the empty runtime context matters too. */
+    fmt(
+      "let m:{type P=proof_of %s end;let y:Int}={type P=proof_of %s end;let y=1} in m.y",
+      proposition(a),
+      proposition(b),
+    );
   };
   let pre = fmt("module A=%s in ", module_(x));
   let same = pre ++ by(d, owner, compare);
