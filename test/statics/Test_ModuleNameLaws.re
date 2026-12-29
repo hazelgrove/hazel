@@ -1460,7 +1460,13 @@ module Abstract = {
       );
     let rhs =
       by(d, at, b =>
-        fmt("let it:%s.%s=original in %s.read((it:Shape))", b, name, b)
+        fmt(
+          "let it:%s.%s=(original:%s) in %s.read((it:Shape))",
+          b,
+          name,
+          sel,
+          b,
+        )
       );
     let c = closed(pre ++ rhs);
     let (ctx, ty) = at_it(c);
@@ -1498,9 +1504,9 @@ module Abstract = {
   };
   /* Equality is forbidden by the type, including under a constructor.
      The concrete control rules out a parser or shape error. */
-  let equality = (~variable, e) => {
-    let wrap = (ty, v) =>
-      switch (e.d.alias) {
+  let compare = (d, ty, x, y) => {
+    let wrap = v =>
+      switch (d.alias) {
       | Direct => v
       | Pair => fmt("(%s,1)", v)
       | Lift => fmt("(item=%s)", v)
@@ -1508,27 +1514,54 @@ module Abstract = {
       | Match => fmt("(Pack(%s):Box(%s))", v, ty)
       | Parens => fmt("{let item=%s}", v)
       };
-    let test = (ty, v) => {
-      let side = wrap(ty, v);
-      fmt("%s %s %s", side, e.d.other_first ? "==" : "!=", side);
-    };
-    let pre = "type Box(t)= + Pack(t) in ";
-    ignore(closed(pre ++ test("Int", "1")));
+    fmt("%s %s %s", wrap(x), d.other_first ? "==" : "!=", wrap(y));
+  };
+  let with_box = "type Box(t)= + Pack(t) in ";
+  let forbidden = (~variable, source) =>
+    marked(
+      source,
+      "expected an equality diagnostic",
+      text => {
+        let t = String.lowercase(text);
+        let says = sub => String.is_substring(t, ~substring=sub);
+        (says("compar") || says("equal"))
+        && (variable || says("function") || says("operation"));
+      },
+    );
+
+  let equality = (~variable, e) => {
+    let test = (ty, v) => compare(e.d, ty, v, v);
+    ignore(closed(with_box ++ test("Int", "1")));
     let bad =
       variable
         ? "typfun a -> fun (x:a) -> " ++ test("a", "x")
         : scope(e, e.repr, false) ++ test("A.T", "A.x");
-    let c = reject(pre ++ bad);
-    if (!
-          List.exists(c.errors, ~f=text =>
-            String.is_substring(String.lowercase(text), ~substring="compar")
-          )) {
-      fail(
-        c.source,
-        "expected an equality diagnostic\n"
-        ++ String.concat(~sep="\n", c.errors),
-      );
-    };
+    forbidden(~variable, with_box ++ bad);
+  };
+
+  /* The member's owner is also an operand. Opening {type T;let x:T}
+     without a module path must not turn T into a comparable unknown.
+     Both choices for x implement the same observable interface. */
+  let packages = e => {
+    let source = (definition, v) =>
+      with_box
+      ++ fmt(
+           "type S={type T%s;let x:T} in module A:S={type T=Int;let x=0} in module B:S={type T=Int;let x=%s} in ",
+           definition,
+           v,
+         )
+      ++ compare(e.d, "S", "A", "B");
+    ignore(closed(source("=Int", "1")));
+    List.iter(["0", "1"], ~f=v =>
+      forbidden(~variable=false, source("", v))
+    );
+    /* Even when no value mentions T, comparing run-time manifest
+       evidence could distinguish an Int seal from a Bool seal. */
+    let no_value =
+      with_box
+      ++ "type S={type T} in module A:S={type T=Int} in module B:S={type T=Bool} in "
+      ++ compare(e.d, "S", "A", "B");
+    forbidden(~variable=false, no_value);
   };
 
   /* Only the selected definition and its dependencies need to be
@@ -1605,6 +1638,64 @@ module Abstract = {
     steps(300, c.elab);
   };
 
+  /* The surface form introduces exactly the same binders as an explicit
+     type abstraction and function. The body reads its module parameter
+     at a path, through an optional outer binder of the same spelling. */
+  let short_visible = e => {
+    let d = e.d;
+    let member = fmt("{type T=%s;let x:T=%s}", ground(d), witness(d));
+    let sig_ = wrap(d, ~declared=true, "{type T=a;let x:T}");
+    let input = wrap(d, ~declared=false, member);
+    let rival = d.shadow ? "module X={let x=2} in " : "";
+    let pre = fmt("type K(a)=%s in module A=%s in %s", sig_, input, rival);
+    let output = x =>
+      wrap(d, ~declared=false, fmt("{type T=a;let x:T=%s.x}", path(d, x)));
+    let short = fmt("module Make@<a>(X:K(a)):K(a)=%s", output("X"));
+    let long =
+      fmt(
+        "let make:poly a -> K(a) -> K(a)=typfun a -> fun arg -> %s",
+        output("arg"),
+      );
+    let check_maker = (definition, fn) => {
+      let (def, name) =
+        d.other_first
+          ? (fmt("module Q={%s } in ", definition), "Q." ++ fn)
+          : (definition ++ " in ", fn);
+      let at = t =>
+        pre
+        ++ def
+        ++ fmt("let it=%s.x in it", path(d, fmt("%s@<%s>(A)", name, t)));
+      let c = closed(at(ground(d)));
+      let (ctx, ty) = at_it(c);
+      if (!Typ.equal_up_to_aliases(ctx, ty, Show.read(ctx, ground(d)))) {
+        fail(c.source, "unexpected result " ++ inspect(ctx, ty));
+      };
+      expect(c.source, "read through a parameter", witness(d), value(c));
+      ignore(reject(at(opposite(d))));
+    };
+    check_maker(long, "make");
+    check_maker(short, "Make");
+  };
+
+  /* Constants have paths too. A let naming a constant and the literal
+     itself denote the same argument. */
+  let constants = e => {
+    let n = e.d.int_ ? "1" : "0";
+    let second = e.d.other_first ? "key" : n;
+    let pre =
+      fmt(
+        "type Id=%s in let make:Int -> Id=fun (arg:Int) -> %s in let key=%s in let m=make(%s) in ",
+        hidden,
+        implementation(e, e.repr, e.d.shadow),
+        n,
+        n,
+      );
+    let call = arg =>
+      pre ++ fmt("let other=make(%s) in other.read((m.x:make(%s).T))", arg, n);
+    public_result(call(second), "0");
+    ignore(reject(call(e.d.int_ ? "0" : "1")));
+  };
+
   /* Applied paths compare the operator and every argument. Two copies
      of exactly the same module literal are different arguments. */
   let applicative = (~short, e) => {
@@ -1613,7 +1704,7 @@ module Abstract = {
         ? (
           "Make",
           fmt(
-            "module Make@<a>(Arg:Key)=(%s:Id) in ",
+            "module Make@<a>(Arg:Key):Id=%s in ",
             implementation(e, e.repr, false),
           ),
         )
@@ -1635,13 +1726,27 @@ module Abstract = {
     let declarations = pre ++ "let m=" ++ path ++ " in ";
     let arg = e.d.other_first ? "N" : "Int";
     let same =
-      by(e.d, "A", b =>
-        fmt("let n=f@<%s>(%s) in n.read((m.x:%s.T))", arg, b, path)
+      by(
+        e.d,
+        "A",
+        b => {
+          let name = e.d.int_ ? b : "(" ++ b ++ ":Key)";
+          fmt("let n=f@<%s>(%s) in n.read((m.x:%s.T))", arg, name, path);
+        },
       );
     public_result(declarations ++ same, "0");
     ignore(
       reject(declarations ++ fmt("let c=%s@<Int>(C) in c.read(m.x)", make)),
     );
+    /* The argument of a call that escapes through its second name
+       must itself be canonicalized before its root disappears. */
+    let v = by(e.d, "A", b => fmt("let temp=f@<Int>(%s) in temp.x", b));
+    public_result(declarations ++ fmt("let v=(%s) in m.read(v)", v), "0");
+    let different =
+      e.d.shadow
+        ? maker ++ fmt("let z=%s@<Int>(A) in z.read(m.x)", make)
+        : fmt("let z=%s@<Bool>(A) in z.read(m.x)", make);
+    ignore(reject(declarations ++ different));
     let unstable = make ++ "@<Int>(if true then A else C)";
     ignore(reject(pre ++ unstable ++ ".read(" ++ unstable ++ ".x)"));
     public_result(
@@ -1724,6 +1829,11 @@ module Abstract = {
       equality(~variable=false),
     ),
     law(
+      ~aims=operators,
+      "a module cannot expose a hidden value through equality",
+      packages,
+    ),
+    law(
       ~aims=[representation],
       ~quick=1,
       ~count=32,
@@ -1744,9 +1854,28 @@ module Abstract = {
     );
   let calls =
     law(
-      ~aims=[representation],
+      ~aims=[
+        representation,
+        ("rebound functions", e => e.d.shadow),
+        ("transparent argument views", e => !e.d.int_),
+      ],
       "the same function on the same path denotes one type",
       applicative(~short=false),
+    );
+  let constant_law =
+    law(
+      ~aims=[representation, ("named constants", e => e.d.other_first)],
+      "equal constant arguments agree and unequal ones differ",
+      constants,
+    );
+  let short_visible_law =
+    law(
+      ~aims=[
+        ("nested module", e => e.d.other_first),
+        ("shadowing", e => e.d.shadow),
+      ],
+      "short parameters bind as ordinary abstractions do",
+      short_visible,
     );
   let short_calls =
     law(
@@ -1771,8 +1900,9 @@ let tests = {
     switch (stage) {
     | Visible => []
     | Hidden => hidden_laws
-    | Calls => hidden_laws @ [calls]
-    | Short => hidden_laws @ [calls, short_calls]
+    | Calls => hidden_laws @ [calls, constant_law]
+    | Short =>
+      hidden_laws @ [calls, constant_law, short_visible_law, short_calls]
     };
   (
     "Module name laws",
