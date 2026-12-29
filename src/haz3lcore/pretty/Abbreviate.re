@@ -171,10 +171,30 @@ let cleanup_for = show => show ? ShowImplicit : HideImplicit;
 let own_error_ids = (e: Exp.t): Exp.t => {
   let f_exp = (continue, e: Exp.t) =>
     switch (e.term) {
-    | DynamicErrorHole(operation, error) => {
+    | DynamicErrorHole(operation, error) =>
+      let operation = Exp.replace_all_ids(operation);
+      let operation =
+        switch (operation.term) {
+        /* A call is written with the builtin's name, not as a function value. */
+        | Ap(way, { term: BuiltinFun(name), _ } as fn, arg) => {
+            ...operation,
+            term:
+              Ap(
+                way,
+                {
+                  ...fn,
+                  term: Var(name),
+                },
+                arg,
+              ),
+          }
+        /* An operator has no name to print. */
+        | _ => operation
+        };
+      {
         ...e,
-        term: DynamicErrorHole(Exp.replace_all_ids(operation), error),
-      }
+        term: DynamicErrorHole(operation, error),
+      };
     /* Nothing else is such an operation. */
     | _ => continue(e)
     };
