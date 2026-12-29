@@ -5339,7 +5339,7 @@ and uexp_to_info_map_core =
      through all of ana. */
   let cast_unknown = (~only_if=() => true, (info: Info.exp, elab, m)) =>
     switch (Typ.tuple_type(MatchedTyp.head(ctx, info.elab_syn_ty))) {
-    | MayBeTuple when !Exp.is_deferral(uexp) && only_if() =>
+    | MayBeTuple when !Exp.is_deferral(elab) && only_if() =>
       let ty = Typ.synswitch_to_internal(ana);
       let (elab, m) =
         in_program(ascribe(ctx, Some(ty), _, info.elab_syn_ty), elab, m);

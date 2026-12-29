@@ -1009,6 +1009,17 @@ f|},
         ),
       )
     ),
+    Alcotest.test_case(
+      "A stray deferral under a labeled expectation rechecks at the same type",
+      `Quick,
+      () =>
+      check_no_violations(
+        ~violations=differing_subs_in_domain,
+        ~show=show_syn_disagreement,
+        ~msg="rechecking under the recorded expectation preserves elab_syn_ty",
+        parse_exp("fix (x=_) -> _"),
+      )
+    ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     QCheck_alcotest.to_alcotest(qcheck_statics_outputs_closed_signatures),
