@@ -471,7 +471,7 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
       );
     };
     let unknowns = List.rev(unknowns^);
-    if (List.is_empty(groups)) {
+    if (List.is_empty(groups) || is_poly(ctx, ana) && !is_poly(ctx, ty)) {
       None;
     } else {
       let not_found = missing => {
