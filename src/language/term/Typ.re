@@ -590,8 +590,9 @@ let info_ids = (ty: t): list(Id.t) =>
 let labeled_entry = (name: LabeledTuple.label, ty: t): TupleEntry.t(t) =>
   Labeled(IdTagged.IdTag.temp(), Label.temp(Label(name)), ty);
 
-let ill_kinded = (at_unknown_args: t): t =>
-  Unknown(Hole(MultiHole([Typ(at_unknown_args)]))) |> temp;
+let unknown_with_constructors = (ty: t): t =>
+  Unknown(Hole(MultiHole([Typ(ty)]))) |> temp;
+let ill_kinded = unknown_with_constructors;
 
 let parts = TypWalk.parts;
 let somewhere = (~in_names=?, holds) => TypWalk.somewhere(~in_names?, holds);
@@ -9563,14 +9564,15 @@ let unfold_recursive = (ctx, ty) => unfold_recursive(ctx, ty);
    (`type T(a) = Id(T(a))`) has no constructors. The `?` in place of an
    ill-kinded type has those of the type function it holds, so that
    `Done(3)` at `M.Res(Int)`, which lacks an argument, is no unknown name:
-   `M`'s constructors are found by the expected type alone. Only once, as
+   `M`'s constructors are found by the expected type alone. A disputed
+   type member holds its constructors in the same way. Only once, as
    `type T(a) = T(a, a)` holds itself. */
 let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
   let unfolded =
     switch (unfold_recursive(ctx, ty)) {
     | Some({ term: Unknown(Hole(MultiHole([Typ(held)]))), _ }) =>
       unfold_recursive(ctx, held)
-    /* Only an ill-kinded application holds another type. */
+    /* Only unknown_with_constructors holds another type. */
     | other => other
     };
   Option.bind(unfolded, ~f=ty =>

@@ -926,6 +926,46 @@ let test_casts_through_unknown =
           "[(1, true, [])]",
           {|type R={type F(a,b)=[(a,b,R.F(_,b)(a))]} in let x:R.F(Int,Bool)=[(1,true,[])] in ((x:?):[(Int,Bool,R.F(Int,Bool))])|},
         ),
+        /* Selection can reach a value before a pending pattern. The cast still checks the signature, including shadowing and type members. */
+        ("1", {|let m : { let x : Int } = { let x = 1; let ? = 0 } in m.x|}),
+        (
+          "1",
+          {|let m : { let x : Int } = { let x = 1; module ? = {} } in m.x|},
+        ),
+        (
+          "({ let ? = 0; let x = 1 }:{ let x:Int }).x",
+          {|let m : { let x : Int } = { let ? = 0; let x = 1 } in m.x|},
+        ),
+        (
+          "1",
+          {|let m : { let x : Int;let z:Int } = { let x = 1; let ? = 0; let z = 3 } in m.x|},
+        ),
+        (
+          "({ let x = 1; let ? = 0; let x = 2 }:{ let x:Int }).x",
+          {|let m : { let x : Int } = { let x = 1; let ? = 0; let x = 2 } in m.x|},
+        ),
+        (
+          "{ let x = 1; let ? = 0 }:{ let x:Int }",
+          {|let m : { let x : Int } = { let x = 1; let ? = 0 } in m|},
+        ),
+        ("1", {|let m:{let x:Int}={let x=1; let (y,?)=(3,2)} in m.x|}),
+        (
+          "({ let x = 1; let ? = 0 }:{ ? }:{ let x:Int }).x",
+          {|let m:{let x:Int}=({let x=1;let ?=0}:?) in m.x|},
+        ),
+        ("(a=1)", {|let m:{let x:(a=Int)}={let x=(1:?); let ?=0} in m.x|}),
+        (
+          "6",
+          {|let z=4 in let m:{let x:Int -> Int}={let x=fun w -> w+z; let ?=0} in m.x(2)|},
+        ),
+        (
+          "({ type T = Bool; let x = 1; let ? = 0 }:{ type T = Int; let x:Int }).x",
+          {|let m:{type T=Int;let x:Int}={type T=Bool;let x=1; let ?=0} in m.x|},
+        ),
+        (
+          "1",
+          {|module M:{module I:{let x:Int}}={module I={let x=1;let ?=0};let ?=0} in M.I.x|},
+        ),
         /* A member keeps its cast, as an entry does. */
         ("true:Int", {|module M = { let x : Int = (true : ?) } in M.x|}),
       ],

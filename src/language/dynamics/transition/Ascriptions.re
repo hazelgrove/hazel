@@ -421,23 +421,8 @@ let guarded = (d: DHExp.t) =>
   | _ => None
   };
 
-/* A selection sees a declared value as if it came after all the holes. */
-let through_unknown = (d: DHExp.t): option(list(Mod.t)) => {
-  let+ (_, items, known, _) = guarded(d);
-  if (List.is_empty(known)) {
-    items;
-  } else {
-    let (declared, others) =
-      List.partition_tf(items, ~f=item =>
-        List.exists(Mod.labels(item), ~f=x =>
-          Option.is_some(Sig.find_value(known, x))
-        )
-      );
-    others @ declared;
-  };
-};
-
-/* The module of [items], which is [e], at the signature [s].
+/* The module of [items], which is [e], at the signature [s], or
+   just its [select] member while a later item is still pending.
 
    Sealing: keep the signature's type members, then the module's other type items
    a hole item in the signature lets it keep, then the signature's value members,
@@ -465,6 +450,7 @@ let seal =
       ~recur: DHExp.t => DHExp.t,
       ~known: option(list(Sig.member)),
       ~assumed=[],
+      ~select: option(string)=?,
       e: DHExp.t,
       items: list(Mod.t),
       s: TermBase.signature,
@@ -607,8 +593,8 @@ let seal =
         i > last_type_hole
       )
     };
-  let fits = bindings => {
-    let names = String.Set.of_list(List.map(bindings, ~f=fst));
+  let fits = labels => {
+    let names = String.Set.of_list(labels);
     List.for_all(Typ.sig_members(s), ~f=(m: Sig.member) =>
       Option.for_all(known, ~f=known =>
         after(m) || List.exists(known, ~f=Sig.same_kind(m))
@@ -621,12 +607,18 @@ let seal =
       )
     );
   };
-  /* Substitution keeps each item's kind, so whether the module is a
-     value is read before it: a module still evaluating is not walked. */
+  let cast_member = (x, ty, v) =>
+    /* A cast that only leaves out other members (ModuleHelpers.leave_out). */
+    ClosedSig.keeps(Sig.closed(s), x)
+      ? v : recur(Asc(v, ty) |> DHExp.fresh);
+  /* Substitution keeps each item's kind. Only visit the contents of
+     a pending module if a selection asks for an earlier binding. */
+  let bindings = Mod.value_bindings(items);
   let picked =
-    switch (Mod.value_bindings(items)) {
+    switch (bindings) {
     | None => None
-    | Some(bindings) when !fits(bindings) => None
+    | Some(_) when Option.is_some(select) => None
+    | Some(bindings) when !fits(List.map(bindings, ~f=fst)) => None
     | Some(_) =>
       let items = substituted();
       Mod.value_bindings(items)
@@ -638,10 +630,7 @@ let seal =
                     switch (
                       Util.ListUtil.assoc_opt_by(String.equal, x, bindings)
                     ) {
-                    /* A cast that only leaves out other members
-                       (ModuleHelpers.leave_out). */
-                    | Some(v) when ClosedSig.keeps(Sig.closed(s), x) => v
-                    | Some(v) => recur(Asc(v, ty) |> DHExp.fresh)
+                    | Some(v) => cast_member(x, ty, v)
                     | None =>
                       recur(Asc(DHExp.fresh(EmptyHole), ty) |> DHExp.fresh)
                     };
@@ -708,31 +697,41 @@ let seal =
            };
          });
     };
-  Option.map(
-    picked,
-    ~f=items => {
-      let sealed =
-        IdTagged.fast_copy(DHExp.rep_id(e), Module(items) |> DHExp.fresh);
-      let assumed =
-        !holes.types && List.is_empty(assumed)
-          ? []
-          : List.filter_map(items, ~f=(item: Mod.t) =>
-              switch (item.term, Mod.type_name(item)) {
-              | (ModType(_, def), Some(name))
-                  when
-                    (assumed_type(name) || !Map.mem(own_types, name))
-                    && Typ.has_unknown(def) =>
-                Some(name)
-              | _ => None
-              }
-            );
-      if (keeps_holes || !List.is_empty(assumed)) {
-        Asc(sealed, guard_type(~assumed, s)) |> DHExp.fresh;
-      } else {
-        sealed;
-      };
-    },
-  );
+  let wrap = items => {
+    let sealed =
+      IdTagged.fast_copy(DHExp.rep_id(e), Module(items) |> DHExp.fresh);
+    let assumed =
+      !holes.types && List.is_empty(assumed)
+        ? []
+        : List.filter_map(items, ~f=(item: Mod.t) =>
+            switch (item.term, Mod.type_name(item)) {
+            | (ModType(_, def), Some(name))
+                when
+                  (assumed_type(name) || !Map.mem(own_types, name))
+                  && Typ.has_unknown(def) =>
+              Some(name)
+            | _ => None
+            }
+          );
+    if (keeps_holes || !List.is_empty(assumed)) {
+      Asc(sealed, guard_type(~assumed, s)) |> DHExp.fresh;
+    } else {
+      sealed;
+    };
+  };
+  switch (select, bindings) {
+  | (Some(name), None) =>
+    /* A binding may be ready even if a later pattern cannot match.
+       Project only a declared member, with its usual cast and all the
+       signature's checks. Mod.member rules out a later redefinition. */
+    let* ty = List.Assoc.find(members, name, ~equal=String.equal);
+    let* () =
+      Option.some_if(fits(List.concat_map(items, ~f=Mod.labels)), ());
+    let+ v = Mod.member(substituted(), name);
+    cast_member(name, ty, v);
+  | (Some(_), Some(_)) => None
+  | (None, _) => Option.map(picked, ~f=wrap)
+  };
 };
 /* Whether a value cast to [ty] would be lifted into a tuple of one label. */
 let is_lifted_at = (ty: Typ.t): bool =>
@@ -1521,6 +1520,20 @@ let rec transition_multiple = (d: DHExp.t): DHExp.t => {
   switch (transition(~recursive=true, d)) {
   | Some(d'') => transition_multiple(d'')
   | None => d
+  };
+};
+
+/* A guard already cast its declared values. A hole can still bind
+   any of the others. An ordinary signature may be waiting on an item. */
+let ascribed_member = (e, items, ty, name) => {
+  let* t = unroll(ty);
+  switch (Typ.term_of(t)) {
+  | Sig(s) when Option.is_some(guard(t)) =>
+    Option.is_some(Sig.find_value(Sig.members(Sig.items(s)), name))
+      ? Mod.member(items, name) : Mod.member_through_unknown(items, name)
+  | Sig(s) =>
+    seal(~select=name, ~recur=transition_multiple, ~known=None, e, items, s)
+  | _ => None
   };
 };
 
