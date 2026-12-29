@@ -51,6 +51,7 @@ let terms_have_right_sorts =
     | Drv(_) => "Drv"
     | Mod(_) => "Mod"
     | Sig(_) => "Sig"
+    | Hyp(_) => "Hyp"
     | MPat(_) => "MPat"
     | Label(_) => "Label"
     | Any(_) => "Any";
@@ -69,6 +70,7 @@ let terms_have_right_sorts =
       ~f_tpat=see(tp => Grammar.TPat(tp)),
       ~f_mod=see(m => Grammar.Mod(m)),
       ~f_sig=see(s => Grammar.Sig(s)),
+      ~f_hyp=see(h => Grammar.Hyp(h)),
       ~f_mpat=see(mp => Grammar.MPat(mp)),
       ~f_label=see(l => Grammar.Label(l)),
       term,
@@ -615,6 +617,7 @@ let any_sort_tag = (a: Language.Any.t): string =>
   | Drv(_) => "Drv"
   | Mod(_) => "Mod"
   | Sig(_) => "Sig"
+  | Hyp(_) => "Hyp"
   | MPat(_) => "MPat"
   | Label(_) => "Label"
   | Any(_) => "Any"
@@ -629,6 +632,7 @@ let concrete_sorts: list((Haz3lcore.Sort.t, string)) = [
   (Mod, "Mod"),
   (Sig, "Sig"),
   (MPat, "MPat"),
+  (Hyp, "Hyp"),
   (Label, "Label"),
 ];
 
@@ -656,6 +660,38 @@ let tests =
   Fresh.(
     "MakeTerm",
     Exp.[
+      test_case(
+        "A copy of a program that lost its `let` is read as the original",
+        `Quick,
+        () => {
+          open Haz3lcore;
+          let step = (action, z) => Test_RoundtripFuzz.apply(z, action);
+          let read = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+          let z =
+            EditorWork.zipper_of("let x = 1 in x")
+            |> step(Move(Start))
+            |> Fn.apply_n_times(~n=4, step(Destruct(Local(Right, ByChar))));
+          /* The caret in turn before, between and after the `=` and `in`. */
+          ignore(
+            List.fold(
+              List.range(0, 10),
+              ~init=z,
+              ~f=(z, i) => {
+                check(
+                  Alcotest.bool,
+                  Printf.sprintf("%d steps from the start", i),
+                  true,
+                  Language.Exp.fast_equal(
+                    read(z),
+                    read(EditorWork.fresh_copy(z)),
+                  ),
+                );
+                step(Move(Local(Right, ByChar)), z);
+              },
+            ),
+          );
+        },
+      ),
       test_case(
         "Two inner offsets in 123 hash differently",
         `Quick,

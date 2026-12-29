@@ -119,6 +119,57 @@ module Model = {
   ];
 };
 
+/* The goal must see the instructor's definitions. Repeating the entire
+   prelude would also rebind names the learner left alone, so the stepper
+   would withhold every lemma that used one of them. Follow exactly the
+   scopes through which the next cell is appended. */
+let stitch = (~prelude, ~lemmas, ~theorem) => {
+  open Language;
+  let names = (e: Exp.t) =>
+    switch (e.term) {
+    | Let(p, _, _) =>
+      List.map(Pat.bound_vars(SugaredLet.binder(p)), ~f=x => `Value(x))
+    | ModuleExp(mp, _, _) =>
+      switch (MPat.name(mp)) {
+      | None => []
+      | Some(x) => [`Value(x), `Type(x)]
+      }
+    | TyAlias(tp, _, _) =>
+      TPat.head_name_of(tp)
+      |> Option.to_list
+      |> List.map(~f=x => `Type(TyVar.written(x)))
+    | Use(_) => [`Mode]
+    /* Facts have their own scope. A sequence or filter binds no name. */
+    | _ => []
+    };
+  let shadowed =
+    EditorUtil.fold_cell(
+      ~modules=true,
+      ~last=_ => Set.Poly.empty,
+      ~f=(e, _, found) => List.fold(names(e), ~init=found, ~f=Set.add),
+      lemmas,
+    );
+  let append = EditorUtil.append_exp(~modules=true);
+  let scratch = append(prelude, lemmas);
+  let goal =
+    if (Set.is_empty(shadowed)) {
+      theorem;
+    } else {
+      prelude
+      |> ProofHacks.strip_theorems
+      |> Exp.replace_all_ids
+      |> EditorUtil.fold_cell(
+           ~modules=true,
+           ~last=_ => theorem,
+           ~f=
+             (e, put, body) =>
+               List.exists(names(e), ~f=Set.mem(shadowed))
+                 ? put(body) : body,
+         );
+    };
+  (scratch, append(scratch, goal));
+};
+
 module Update = {
   open Updated;
 
@@ -196,24 +247,18 @@ module Update = {
   let update = (~settings: Settings.t, action: t, model: Model.t) => {
     switch (action) {
     | Instructor(action) => instructor_update(~settings, action, model)
-    | Prelude(action) when settings.instructor_mode =>
+    | Prelude(action)
+        when
+          settings.instructor_mode
+          || (
+            switch (action) {
+            | MainEditor(a) =>
+              Option.is_some(CodeSelectable.Update.convert_action(a))
+            | ResultAction(a) => EvalResult.Update.applies_to_read_only(a)
+            }
+          ) =>
       let* new_cell =
         CellEditor.Update.update(~settings, action, model.cells.prelude);
-      {
-        ...model,
-        cells: {
-          ...model.cells,
-          prelude: new_cell,
-        },
-      };
-    | Prelude(MainEditor(action))
-        when Option.is_some(CodeSelectable.Update.convert_action(action)) =>
-      let* new_cell =
-        CellEditor.Update.update(
-          ~settings,
-          MainEditor(action),
-          model.cells.prelude,
-        );
       {
         ...model,
         cells: {
@@ -316,24 +361,15 @@ module Update = {
       ).
         term;
 
-    let stitched_scratch =
-      EditorUtil.append_exp(just_prelude_term, just_lemmas_term);
-    let stitched_theorem =
-      stitched_scratch
-      |> EditorUtil.append_exp(
-           _,
-           just_prelude_term
-           |> Language.ProofHacks.strip_theorems
-           |> Language.Exp.replace_all_ids,
-         )
-      |> EditorUtil.append_exp(_, just_theorem_term);
+    let (stitched_scratch, stitched_theorem) =
+      stitch(
+        ~prelude=just_prelude_term,
+        ~lemmas=just_lemmas_term,
+        ~theorem=just_theorem_term,
+      );
 
     // Worker Setup
-    let worker_request: ref(list((string, WorkerServer.Request.value))) =
-      ref([]);
-    let queue_worker = (pos, req_value: WorkerServer.Request.value) => {
-      worker_request := worker_request^ @ [(pos, req_value)];
-    };
+    let requests = EvalRequest.mk();
 
     // Calculate each cell
     let cells: Model.cells =
@@ -345,7 +381,7 @@ module Update = {
                ~autoprobe_mode,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=Some(queue_worker("prelude")),
+               ~queue_worker=Some(EvalRequest.queue(requests, "prelude")),
                ~stitch=_ =>
                just_prelude_term
              ),
@@ -356,7 +392,7 @@ module Update = {
                ~autoprobe_mode,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=Some(queue_worker("lemmas")),
+               ~queue_worker=Some(EvalRequest.queue(requests, "lemmas")),
                ~stitch=_ =>
                stitched_scratch
              ),
@@ -367,7 +403,7 @@ module Update = {
                ~autoprobe_mode,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=Some(queue_worker("theorem")),
+               ~queue_worker=Some(EvalRequest.queue(requests, "theorem")),
                ~stitch=_ =>
                stitched_theorem
              ),
@@ -377,21 +413,12 @@ module Update = {
 
     let dispatch = (key, action) =>
       switch (key) {
-      | "lemmas" =>
-        schedule_action(Prelude(ResultAction(action)));
-        schedule_action(Lemmas(ResultAction(action)));
+      | "prelude" => schedule_action(Prelude(ResultAction(action)))
+      | "lemmas" => schedule_action(Lemmas(ResultAction(action)))
       | "theorem" => schedule_action(Theorem(ResultAction(action)))
-      | _ => ()
+      | _ => failwith("invalid key")
       };
-    EvalRequest.request(
-      worker_request^,
-      ~pos_of_key=Fn.id,
-      ~dispatch,
-      ~on_timeout=
-        List.iter(~f=((key, _)) =>
-          dispatch(key, UpdateResult(ResultFail(Timeout)))
-        ),
-    );
+    EvalRequest.send(requests, ~pos_of_key=Fn.id, ~dispatch);
 
     {
       ...model,

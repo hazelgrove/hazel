@@ -19,7 +19,6 @@ type cls =
   | Var
   | Let
   | Theorem
-  | ProofObject
   | Forall
   | FixF
   | TyAlias

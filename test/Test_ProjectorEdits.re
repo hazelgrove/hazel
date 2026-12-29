@@ -331,9 +331,132 @@ let reload_law =
     },
   );
 
+/* Elaboration can change the term that a projector stands on: beside `-.` an Int
+   literal is read as a Float. What is printed must be drawable, whatever each
+   kind of projector finds. */
+let on_any_term =
+  test_case(
+    "a projector is printed only on a term that it can draw",
+    `Quick,
+    () => {
+      let terms =
+        List.map(
+          [
+            "3",
+            "3.",
+            "true",
+            "\"a\"",
+            "x",
+            "(1, 2)",
+            "(Hearts, Two)",
+            "[]",
+            "[(a=1), (a=2)]",
+            "Rgb(1, 2, 3)",
+            "Unbound",
+            "^slider(3)",
+          ],
+          ~f=text =>
+          (text, Option.value_exn(Parser.to_term(text, ~root=Exp)))
+        );
+      let print = (kind, model, term: Exp.t) =>
+        ExpToSegment.exp_to_segment(
+          ~settings=ExpToSegment.Settings.editable(~inline=true),
+          Projector(
+            {
+              kind,
+              model,
+            },
+            term,
+          )
+          |> Exp.fresh,
+        );
+      let drawn = (seg: Segment.t) =>
+        switch (seg) {
+        | [Projector(p)] =>
+          let (module P) = ProjectorInit.to_module(p.kind);
+          ignore((
+            P.placeholder(p.model, info(p)),
+            P.error(p.model, info(p)),
+          ));
+          ignore(
+            P.view({
+              model: p.model,
+              info: info(p),
+              local: _ => Ui_effect.Ignore,
+              parent: _ => Ui_effect.Ignore,
+              view_seg:
+                (
+                  ~background as _=?,
+                  ~classes as _=?,
+                  ~text_only as _=?,
+                  ~bare as _=?,
+                  _,
+                  _,
+                ) => Virtual_dom.Vdom.Node.none,
+              view_typ:
+                (
+                  ~against as _=?,
+                  ~ctx as _,
+                  ~together as _=?,
+                  ~of_constructor as _=?,
+                  _,
+                ) => Virtual_dom.Vdom.Node.none,
+              status: {
+                kind: p.kind,
+                sort: Exp,
+                editor_active: true,
+                indication: None,
+                selected: false,
+                error: false,
+                warning: false,
+              },
+              core_settings: CoreSettings.on,
+            }),
+          );
+          true;
+        | _ => false
+        };
+      let table = [
+        (ProjectorCore.Kind.Fold, 12),
+        (Slider, 1),
+        (SliderF, 1),
+        (Checkbox, 1),
+        (TextArea, 1),
+        (Card, 2), /* one card, and an empty hand */
+        (Keybinding, 1),
+        (Color, 1),
+        (Livelit, 1),
+        /* These two draw something on any term. */
+        (Csv, 12),
+        (Table, 12),
+      ];
+      List.iter(
+        table,
+        ~f=((kind, expected)) => {
+          let (module P) = ProjectorInit.to_module(kind);
+          let model =
+            List.find_map(terms, ~f=((_, term)) => P.init(Exp(term)));
+          switch (model) {
+          | None =>
+            fail(ProjectorCore.Kind.name(kind) ++ " takes none of the terms")
+          | Some(model) =>
+            check(
+              int,
+              ProjectorCore.Kind.name(kind),
+              expected,
+              List.count(terms, ~f=((_, term)) =>
+                drawn(print(kind, model, term))
+              ),
+            )
+          };
+        },
+      );
+    },
+  );
+
 let tests = (
   "Projector edits",
-  reload_law
+  [on_any_term, ...reload_law]
   @ [
     case_(
       "single card can be changed repeatedly",

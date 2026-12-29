@@ -57,6 +57,44 @@ let nested_functions = (~name: int => string, n: int): string => {
   );
 };
 
+/* The last binder is used after a balanced expression. Walking that
+   expression for each variable at each poly layer costs k^2 * leaves. */
+let poly_placement = (~leaves, k) => {
+  let rec tree = n =>
+    n <= 1
+      ? "1"
+      : {
+        let sub = tree(n / 2);
+        "(" ++ sub ++ " + " ++ sub ++ ")";
+      };
+  let polys =
+    List.init(k, i => Printf.sprintf("poly a%d", i + 1))
+    |> String.concat(" -> ");
+  Printf.sprintf(
+    "let f : %s -> Int -> Int = (%s + (let _ : [a%d] = [] in 1)); fun x -> x in f",
+    polys,
+    tree(leaves),
+    k,
+  );
+};
+
+/* A module chunk, the realistic agent insert: type members, annotated values
+   and functions with a multi-line case. */
+let graph_module = {|module Graph = {
+  type Model = ([(Int, Int)], Int);
+  type Action = + Down(Int, Int) + Clear;
+  let init : Model = ([(40, 40), (150, 40)], -1);
+  let len : [(Int, Int)] -> Int = fun xs -> case xs | [] => 0 | _ :: tl => 1 + len(tl) end;
+  let update = fun (m, a) : (Model, Action) ->
+    let (nodes, sel) = m in
+    case a
+    | Clear => ([], -1)
+    | Down(x, y) => (nodes @ [(x, y)], len(nodes))
+    end;
+  let view = fun m : Model -> Text("graph");
+  let expand = fun m : Model -> m
+} in ?|};
+
 /* A zipper with the caret after the whole program, as if just typed. */
 let zipper_of = (text: string): Zipper.t =>
   switch (FastParse.of_text(~root=Exp, text)) {
@@ -71,12 +109,16 @@ let zipper_of = (text: string): Zipper.t =>
    none of them has seen, without clearing anything. */
 let fresh_copy =
     (~make=Util.Id.mk, ~renaming=ref(Util.Id.Map.empty), z: Zipper.t)
-    : Zipper.t =>
+    : Zipper.t => {
+  /* Name the pieces of the whole program first, whatever the caret splits:
+     the id of a delimiter that a form can take back comes from the form's. */
+  ignore(Segment.IDs.replace(~make, ~renaming, Zipper.zip(z)));
   ZipperBase.map_segments(
     ~ancestor_id=Segment.IDs.fresh(~make, ~renaming),
     seg => fst(Segment.IDs.replace(~make, ~renaming, seg)),
     z,
   );
+};
 
 /* --- The pipeline --- */
 

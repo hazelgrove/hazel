@@ -40,14 +40,11 @@ let sumterm_of_typ (t : typ) : sumterm =
   | TypParamAp (TypVar name, t) when is_free name -> Variant (name, Some t)
   | t -> BadEntry t
 
-(* A sum with a leading plus, from what follows the plus: one entry, or a sum
-   without the plus, which this then is. A parenthesized sum is a ParenTyp, so
-   it stays one entry. *)
-let led_by_plus t =
-  match sumterm_of_typ t with
-  | BadEntry (SumTyp _ as sum) -> sum
-  (* Only a bare inner sum has entries to give; anything else is one entry. *)
-  | entry -> SumTyp [entry]
+(* Only a bare sum gives its entries to the leading plus. Keep that
+   distinction until the enclosing plus, since SumTyp alone has lost it.
+   In + + A the inner + A is a bad entry, just as (+ A) would be. *)
+let led_by_plus (t, bare_sum) =
+  if bare_sum then t else SumTyp [sumterm_of_typ t]
 
 (* Whether a type contains an unparenthesized form looser than `:` in the
    editor (leading `+`, bare `+` sums, `poly`, `abs`, `rec`, or `⧖`) at its edge
@@ -77,7 +74,6 @@ let rec open_for_colon = function
   | ArrayType _
   | TypVar _
   | InvalidTyp _
-  | ProofOfType _
   | LabelType _
   | ExplicitNonlabelType
   | TupLabelType (_, _)
@@ -101,7 +97,7 @@ let rec typ_end = function
       | Some (Variant _) | None -> OtherTyp)
   | ParenTyp _ | IntType | SIntType | StringType | FloatType | BoolType
   | NatType | VoidType | UnknownType _ | TupleType _ | ArrayType _ | TypVar _
-  | TypParamAp (_, _) | TypTuple _ | ProofOfType _ | LabelType _ | ExplicitNonlabelType | TupLabelType (_, _)
+  | TypParamAp (_, _) | TypTuple _ | LabelType _ | ExplicitNonlabelType | TupLabelType (_, _)
   | IndicationTyp _ | Sig _ -> OtherTyp
 
 (* A type left of an infix operator. The editor reads an invalid token there as
@@ -114,11 +110,9 @@ let left_typ t =
 (* Types around a `⧖`, likewise. *)
 let hole_typ t1 t2 = BinHoleTyp (left_typ t1, left_typ t2)
 
-(* A type after `.`. The editor reads `A . proof_of 1 end` and
-   `A . Unknown Internal` as projecting the first word (`proof_of` or
-   `Unknown`), not the whole multi-token type operand. *)
+(* After `.` the editor reads only the first word of `Unknown Internal`. *)
 let rec typ_proj_rhs = function
-  | ProofOfType _ | UnknownType Internal -> give_up ()
+  | UnknownType Internal -> give_up ()
   | IndicationTyp t ->
       ignore (typ_proj_rhs t : typ);
       IndicationTyp t
@@ -197,7 +191,7 @@ let rec exp_end = function
   | Dot (_, e) | If (_, _, e) | Fun (_, e, _) | ForallExp (_, e) | FixF (_, e)
   | TypFun (_, e) | TupLabel (_, e) -> exp_end e
   | ParenExp _ | Atom _ | Var _ | LivelitName _ | Constructor (_, _)
-  | ListExp _ | TupleExp _ | ProofObject _ | CaseExp (_, _) | Label _
+  | ListExp _ | TupleExp _ | CaseExp (_, _) | Label _
   | ExplicitNonlabel | ApExp (_, _) | EmptyHole | BuiltinFun _ | Undefined
   | Test _ | HintedTest (_, _) | Deferral | TypAp (_, _)
   | InvalidExp _ | DynamicErrorHole (_, _) | IndicationExp _ | Module _ -> OtherExp
@@ -238,7 +232,7 @@ let mod_exp e =
   | Let (_, _, _) | TyAlias (_, _, _) | ModuleExp (_, _, _) -> give_up ()
   | Asc (_, _) | ParenExp _ | Atom _ | Var _ | LivelitName _ | Constructor (_, _)
   | ListExp _ | TupleExp _ | BinExp (_, _, _) | UnOp (_, _)
-  | Theorem (_, _, _) | ProofObject _ | Fun (_, _, _) | ForallExp (_, _)
+  | Theorem (_, _, _) | Fun (_, _, _) | ForallExp (_, _)
   | CaseExp (_, _) | Label _ | ExplicitNonlabel | TupLabel (_, _) | Dot (_, _)
   | ApExp (_, _) | PipelineExp (_, _) | FixF (_, _) | EmptyHole
   | BinHole (_, _) | Filter (_, _, _) | BuiltinFun _ | Undefined | Seq (_, _)
@@ -262,8 +256,6 @@ let mod_exp e =
 %token UNDEF
 %token THEOREM
 %token FORALL
-%token PROOF_OBJECT
-%token PROOF_OF
 %token <string> PROJECTOR_INVOKE
 %token <string> LIVELIT_IDENT
 %token MOD_SEMI
@@ -608,9 +600,12 @@ typ:
     | t1 = typ; CONCAVE_HOLE; t2 = typ_no_hole { hole_typ t1 t2 }
 
 /* ProdExtension (`...`) looser than arrow/projection/sum. */
-typ_no_hole:
-    | t1 = typ_inner; TUPLE_EXTENSION; t2 = typ_no_hole { ProdExtension(left_typ t1, t2) }
-    | t = typ_inner { t } %prec TYP_END
+%inline typ_no_hole:
+    | t = typ_with_sum { fst t }
+
+typ_with_sum:
+    | t1 = typ_inner; TUPLE_EXTENSION; t2 = typ_no_hole { ProdExtension(left_typ t1, t2), false }
+    | t = typ_inner_with_sum { t } %prec TYP_END
 
 (* A type with no infix operator, sum or binder at its top. *)
 %inline typ_operand:
@@ -618,7 +613,6 @@ typ_no_hole:
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
     | PROJECTOR_INVOKE; OPEN_PAREN; t = typ; CLOSE_PAREN; { t }
-    | PROOF_OF; e = exp; END { ProofOfType(e) }
     | t = tupleType { t }
     | OPEN_TRIPLE_CURLY; t = typ; CLOSE_TRIPLE_CURLY { IndicationTyp(t) }
     | OPEN_CURLY; items = separated_list(MOD_SEMI, sigItem); CLOSE_CURLY { Sig(items) }
@@ -660,14 +654,17 @@ noLeadSumRest:
     | t = binderTyp(outer) { t }
     | t1 = self; DASH_ARROW; t2 = self { ArrowType(left_typ t1, t2) }
 
-typ_inner:
-    | t = typ_core(typ_inner, typ) { t }
+%inline typ_inner:
+    | t = typ_inner_with_sum { fst t }
+
+typ_inner_with_sum:
+    | t = typ_core(typ_inner, typ) { t, false }
     (* A leading plus. What follows is one entry, or a sum without it, whose
        entries are then this one's: `+ A + B -> C` is `+ ((A + B) -> C)`. *)
-    | PLUS; t = typ_no_hole { led_by_plus t }
+    | PLUS; t = typ_with_sum { led_by_plus t, false }
     (* Sums without the leading plus: `Nil + Cons(Int, T)`. LR tells the head
        from a plain typ on the PLUS lookahead. *)
-    | h = noLeadSumTerm; PLUS; rest = noLeadSumRest { sum_of h rest }
+    | h = noLeadSumTerm; PLUS; rest = noLeadSumRest { sum_of h rest, true }
 
 (* An expression ascription's type: typ without a top-level sum.
    MakeTerm ends an expression ascription before `+` (`x : SInt + 1` is
@@ -918,7 +915,6 @@ exp:
     | TEST; e = exp; END { Test(e) }
     (* HINT_TEST: see open_hints in the lexer. *)
     | HINT; hint = exp; HINT_TEST; e = exp; END { HintedTest(e, hint) }
-    | PROOF_OBJECT; e = exp; END { ProofObject(e) }
     | e1 = exp; AT_SYMBOL; e2 = exp { ListConcat(left_exp e1, e2) }
     | e1 = exp; CONS; e2 = exp { Cons(left_exp e1, e2) }
     | e1 = exp; SEMI_COLON; e2 = exp { Seq(left_exp e1, e2) }

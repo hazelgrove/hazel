@@ -30,8 +30,9 @@ The specialized generators keep inputs or relationships that these laws need.
   fit or fail them, using `Test_Statics_TypeEquality`.
 - `Test_Stepper_TypeNames` forces type variables and aliases to compete
   for the names `a` and `b`. `TypeScopes` tracks what a type name refers to,
-  including in propositions. `Test_Statics_AlphaRenaming` draws paired
-  renamings and free type names at risk of capture.
+  including in theorem statements and type holes. `Test_Statics_AlphaRenaming`
+  draws paired renamings of values, types and facts. `Test_ProofCtx` checks
+  which facts and variables survive shadowing inside functions and modules.
 - `Test_Statics_Let` draws recursive groups and partly annotated labeled
   programs, including ill-typed ones, to compare passes of the checker.
   `Test_Statics_FunctionSugar` pairs each definition with its desugaring.
@@ -152,6 +153,31 @@ when you need to filter tests by group or number:
     ```
 
 - For more CLI options, refer to the [Alcotest documentation](https://github.com/mirage/alcotest).
+
+### Replaying one late-result history
+
+```sh
+QCHECK_SEED=42 ./run_tests test '^Late results$' 0 -q
+```
+
+Case 0 plays just that number's history. For the full law, omit `0 -q`.
+Each random case of the law prints its own **history seed** on failure.
+Use that number in the command above to replay the original history. The
+failure also shows the shorter list of steps found by shrinking.
+
+`LateHistory` draws both the edits and the schedule. `PlayedWorker` intercepts
+the actual requests sent to `postMessage` and plays the evaluator's answers
+through the worker client. `Hear` receives a message, `Apply` runs the actions
+it scheduled, and `Again` repeats a delivery. Indices start at the newest
+entry and wrap. The deadline fires if the live worker never answers.
+`Drain` fires any outstanding check and delivers the remaining answers.
+`FreshPage` starts with the same source zippers (including probe targets)
+and empty caches. A scripted failure is checked on both pages before retry.
+
+The counts are per cell message. A late message arrives after an edit, a
+crossed one after a reply to a newer request. A message can count in both.
+`twice` counts repeated deliveries, `never` counts withheld replies, and
+`after deletion` counts deliveries whose slide or exercise cell is gone.
 
 ### 3. Running in Parallel
 

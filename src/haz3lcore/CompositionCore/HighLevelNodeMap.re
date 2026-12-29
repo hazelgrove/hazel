@@ -60,7 +60,6 @@ module Utils = {
     | LivelitName(_)
     | TyAlias(_)
     | Theorem(_, _, _)
-    | ProofObject(_)
     | Forall(_, _)
     | Projector(_, _)
     | Var(_)

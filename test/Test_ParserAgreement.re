@@ -62,23 +62,7 @@ let same_term: (Exp.t, Exp.t) => bool =
   ).
     exp;
 
-/* The tokens of a text and where they start, as Menhir's lexer has them, and a
-   character of which it makes none as it is. */
-let tokens_at = (text: string): list((int, string)) => {
-  Lexer.reset();
-  let lexbuf = Lexing.from_string(text);
-  let rec go = tokens =>
-    switch (Lexer.raw_token(lexbuf)) {
-    | EOF => List.rev(tokens)
-    /* Every other token, one added later too, is kept as its text. */
-    | _
-    | exception (Failure(_)) =>
-      go([(Lexing.lexeme_start(lexbuf), Lexing.lexeme(lexbuf)), ...tokens])
-    };
-  go([]);
-};
-
-let tokens_of = text => List.map(tokens_at(text), ~f=snd);
+let tokens_of = text => List.map(EditingPrelude.tokens_at(text), ~f=snd);
 
 /* THE PROPERTIES */
 
@@ -255,7 +239,30 @@ let probed_type_binder = (text: string): bool => {
   go(false, tokens_of(text));
 };
 
-let exceptions = [
+/* Menhir erases an invocation as soon as it sees the parentheses.
+   The editor first asks the projector whether it can take that term.
+   A refusal (even a space at the edge of the argument suffices) leaves
+   the invocation itself in the program. In that case the fast
+   loader must give up. The grammar cannot predict the refusal. */
+let rec unexpanded = seg =>
+  Segment.exists_deep(
+    seg,
+    ~f=
+      fun
+      | Projector(p) => unexpanded(Piece.unparenthesize(p.syntax))
+      | Tile(_) as p =>
+        Option.is_some(
+          Option.bind(Piece.token_of(p), ~f=Token.of_projector_invoke),
+        )
+      | Grout(_)
+      | Secondary(_) => false,
+  );
+
+let exceptions = (~editor, ~fast) => [
+  (
+    "parses_the_program",
+    _ => Result.is_error(fast) && unexpanded(segment(editor)),
+  ),
   ("parses_the_program", hole_after_a_type_or_in_braces),
   ("parses_the_program", folded_entry_or_label),
   ("parses_the_program", probe_around_an_operator),
@@ -316,7 +323,7 @@ let outcome = (text: string): outcome => {
          holds ? None : Some(property)
        )
     |> List.partition_tf(~f=property =>
-         List.exists(exceptions, ~f=((excused, applies)) =>
+         List.exists(exceptions(~editor, ~fast), ~f=((excused, applies)) =>
            String.equal(excused, property) && applies(text)
          )
        );
@@ -564,6 +571,36 @@ let random_texts = {
 /* What the law found, or a review did, by the reason in Parser.mly or
    Lexer.mll. Giving up is as good as agreeing, so either passes. */
 let found = [
+  (
+    "unfinished fact names",
+    [
+      "theorem 1 = true in 0",
+      "theorem _ = true in 0",
+      "theorem (x, y) = true in 0",
+      "theorem (t) = true in 0",
+      "theorem t : Bool = true in 0",
+      "theorem ^^fold(x) = 1 in x",
+      "( A :: theorem ^^fold(x) = 1 in x )",
+      "{let x=1 ; theorem ^^fold(x) = 1 in x }",
+      "theorem ^^fold(?) = true in ()",
+      "theorem ^^fold(^o^) = true in ()",
+      "theorem ^^fold(^^fold(x)) = true in ()",
+      "theorem ^^probe(^^fold(x)) = true in ()",
+    ],
+  ),
+  (
+    "the editor keeps an invocation the projector refuses",
+    ["^^fold( x)", "fun ^^fold(x ) -> ^©", "x:^^fold(#c#T)", "^^slider(x)"],
+  ),
+  (
+    "type binders as names in a case",
+    [
+      "case poly end",
+      "case let x = 1 in rec | abs => poly end",
+      "case abs@<Int> | _ => rec end",
+      "case x : poly a -> a | _ => abs end",
+    ],
+  ),
   ("A wildcard module binder", ["x : {module _ : Int}"]),
   (
     "An invalid module name agrees when accepted",
@@ -576,6 +613,12 @@ let found = [
       "let y = 1+-1 in let x = ^^probe(1)in x",
       "let y = 1+-1 in let x = ^^probe()in x",
       "^^probe(x)y",
+      "^^probe(1).",
+      "^^probe(1)... ",
+      "^^probe(1).x",
+      "^^statics(23)...2",
+      "^^probe(a+1)...",
+      "^^probe(a*2).x",
       "^^probe(1)^^probe(2)",
       "\"a\"\"b\"",
       "`a``b`",
@@ -676,6 +719,9 @@ let found = [
       "type t = + A(Int).b in 1",
       "type t = A -> + B(Int) -> C in 1",
       "type t = [+ Void] in 1",
+      "type t = + + A in 1",
+      "type t = + + A + B in 1",
+      "type t = [+ #c# + + A(Int)] in 1",
     ],
   ),
   (
@@ -769,9 +815,9 @@ let found = [
   (
     "multi-token type operand after a dot",
     [
-      "type t = A . proof_of 1 end in 1",
-      "type t = (A . proof_of 1 end) in 1",
-      "x : A . proof_of 1 end",
+      "type t = A . poly a -> a in 1",
+      "type t = (A . poly a -> a) in 1",
+      "x : A . poly a -> a",
       "type t = A . Unknown Internal in 1",
       "x : A . Unknown Internal",
     ],
@@ -813,6 +859,18 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  ("a livelit name outside ASCII", ["^©"]),
+  (
+    "fact names and ordinary identifiers",
+    [
+      "theorem t = true in t",
+      "theorem ? = false in ()",
+      "theorem ^^probe(t) = true in t",
+      "theorem ^^statics(t) = true in t",
+      "theorem (^^fold(t)) = true in ()",
+      "let proof_of = 1 in let proof_object = 2 in proof_of + proof_object",
+    ],
+  ),
   (
     "a saved trigger separates its argument from the preceding keyword",
     [

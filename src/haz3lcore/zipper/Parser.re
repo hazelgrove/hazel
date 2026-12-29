@@ -164,23 +164,6 @@ let next_keys = (z: Zipper.t, cs: list(string)) => {
   };
 };
 
-/* Whether the key typed last ended an operand that the next one would go on
-   with, or be taken for the end of. A `)` did if it is gone from the left of the
-   caret, with the `^^probe` that it completed: the `in` of `^^probe(1)in` is no
-   part of the `1`. A quote did if the caret is not between quotes: another one
-   opens the `"b"` of `"a""b"`. */
-let ended = (~last: string, z: Zipper.t): bool =>
-  z.caret == Outer
-  && (
-    Token.is_quote_delim(last)
-    || String.equal(last, ")")
-    && !
-         Option.exists(
-           Zipper.neighbor_token(Left, z),
-           ~f=String.is_suffix(~suffix=")"),
-         )
-  );
-
 /* On disk a trigger also separates its argument on the left (Lexer.gap_matters).
    Look ahead before the first caret can join a name, as in `in^^probe((x))`. */
 let starts_trigger = cs =>
@@ -198,9 +181,10 @@ let starts_trigger = cs =>
 
 /* Whether the first of `cs`, after `last`, is typed apart from what is before */
 let is_apart = (~loading, ~last, z: Zipper.t, cs) =>
-  /* An unfinished comment also has an Outer caret. A quote or trigger
-     there is still ordinary text on that line. */
-  (ended(~last, z) || loading && z.caret == Outer && starts_trigger(cs))
+  Settle.ended_operand(~last, z)
+  || loading
+  && z.caret == Outer
+  && starts_trigger(cs)
   && Option.is_none(Zipper.in_comment(z));
 
 /* Type the first of `cs`, after `last`, without auto_indent, so that the input
@@ -249,7 +233,8 @@ let type_keys =
      fills the hole there or takes it away, which can join two tokens. A blank
      or a comment stays where it is, so nothing is done past one: there is one
      between the cut and the caret. A blank that a hole took the place of, and
-     owes, is none.
+     owes, is none. A # can close a comment on an earlier line, in which
+     case the reader restores what it set aside before typing it.
    - Each key is settled (Settle): remolded from the first tile that it changed,
      and regrouted. Both go left to right, with a sort and a shape, and where
      they start makes no difference to what they give. A piece is read from the
@@ -627,8 +612,50 @@ type read_error =
 let is_blank = c =>
   List.mem([Token.space, Token.linebreak], c, ~equal=String.equal);
 
-/* Keep settled pieces in reverse order. Outer pieces stay aside until
-   the end. Inner cuts last as long as their opener is unchanged. Restore
+/* A cut was made at the top level. Put the pieces back there, even if
+   typing has since taken the caret inside a form. Zipping and unzipping
+   would lose that place, including which side of a hole the caret is on. */
+let restore = ((settled, z: Zipper.t)) =>
+  switch (settled) {
+  | [] => z
+  | [_, ..._] =>
+    let prepend = ((l, r)) => (
+      List.fold(settled, ~init=l, ~f=(l, piece) => piece @ l),
+      r,
+    );
+    let { siblings, ancestors }: Relatives.t = z.relatives;
+    switch (Util.ListUtil.split_last_opt(ancestors)) {
+    | None => Zipper.update_siblings(prepend, z)
+    | Some((inner, (a, outer))) =>
+      let ancestors = inner @ [(a, prepend(outer))];
+      {
+        ...z,
+        relatives: {
+          siblings,
+          ancestors,
+        },
+      };
+    };
+  };
+
+/* Only an unfinished comment key searches back for a partner
+   (Settle.type_text). A nested cut can hide the opener or lie
+   between it and the key. A top-level prefix lies entirely before
+   this edit unless it holds the opener. */
+let closes_across_cut = (settled, cuts, key) =>
+  switch (Token.comment(key)) {
+  | Some(UnclosedComment(_)) =>
+    !List.is_empty(cuts)
+    || List.exists(
+         settled,
+         ~f=Segment.exists_deep(~f=Piece.is_unclosed_comment),
+       )
+  | Some(Comment(_) | Whitespace(_))
+  | None => false
+  };
+
+/* Keep settled pieces in reverse order. Outside of a comment edit,
+   inner cuts last as long as their opener is unchanged. Restore
    newest first so each offset refers to the zipper that made the cut. */
 let read =
     (
@@ -644,6 +671,8 @@ let read =
     switch (cs) {
     | _ when !within_budget() => Error(Budget_exceeded)
     | [] => Ok((settled, put_back(z, cuts)))
+    | [key, ..._] when closes_across_cut(settled, cuts, key) =>
+      go(~last, [], [], chars, restore((settled, put_back(z, cuts))), cs)
     | [_, ..._] =>
       switch (type_keys(~loading, ~name, ~root, ~last, z, cs)) {
       | None => Error(Typing_failed)
@@ -687,32 +716,6 @@ let read =
   let (z, keys) = keys_at(z, str);
   go(~last="", [], [], 0, z, keys);
 };
-
-/* A cut was made at the top level. Put the pieces back there, even if
-   typing has since taken the caret inside a form. Zipping and unzipping
-   would lose that place, including which side of a hole the caret is on. */
-let restore = ((settled, z: Zipper.t)) =>
-  switch (settled) {
-  | [] => z
-  | [_, ..._] =>
-    let prepend = ((l, r)) => (
-      List.fold(settled, ~init=l, ~f=(l, piece) => piece @ l),
-      r,
-    );
-    let { siblings, ancestors }: Relatives.t = z.relatives;
-    switch (Util.ListUtil.split_last_opt(ancestors)) {
-    | None => Zipper.update_siblings(prepend, z)
-    | Some((inner, (a, outer))) =>
-      let ancestors = inner @ [(a, prepend(outer))];
-      {
-        ...z,
-        relatives: {
-          siblings,
-          ancestors,
-        },
-      };
-    };
-  };
 
 /* Insert characters one-by-one into a zipper. Used for paste and
    other operations that start from an existing zipper state. `was` is the

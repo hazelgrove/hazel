@@ -225,8 +225,6 @@ let rows_of: family => list(row) =
   | ApExpTyp => [mk_post_c(L, P.ap, Exp, [Typ])]
   | Case => [mk_op_c(L, Exp, [Rul]), mk_op_c(L, Drv(Exp), [Drv(Exp)])]
   | Test => [mk_op_c(L, Exp, [Exp])]
-  | ProofOf => [mk_op_c(L, Typ, [Exp])]
-  | ProofObject => [mk_op_c(L, Exp, [Exp])]
   | HintedTest => [mk_op_c(L, Exp, [Exp, Exp])]
   | Fun => [
       mk_pre_c(L, P.fun_, Exp, [Pat]),
@@ -306,7 +304,7 @@ let rows_of: family => list(row) =
       mk_pre_c(L, P.let_, Drv(Exp), [Drv(Pat), Drv(Exp)]),
       mk_pre_c(L, P.let_, Exp, [Pat, Exp]),
     ]
-  | Theorem => [mk_pre_c(L, P.let_, Exp, [Pat, Exp])]
+  | Theorem => [mk_pre_c(L, P.let_, Exp, [Hyp, Exp])]
   | TypeAlias => [mk_pre_c(L, P.let_, Exp, [TPat, Typ])]
   | ModBody => [mk_op_c(LT, Exp, [Mod]), mk_op_c(LT, Typ, [Sig])]
   | ModLet => [mk_pre_c'(L, P.let_, Mod, [Pat], Exp)]
@@ -605,7 +603,7 @@ let is_ambiguous_polymorph: Token.t => bool = {
 
 let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
   fun
-  | Var => (Token.is_var, [op(Exp), op(Pat)])
+  | Var => (Token.is_var, [op(Exp), op(Pat), op(Hyp)])
   | InfixDelimiterPrefix => (
       is_infix_delimiter_op_prefix,
       infix_delimiter_prefix_molds,
@@ -620,6 +618,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
         op(Drv(Typ)),
         op(Label),
         op(MPat),
+        op(Hyp),
       ],
     )
   | ImplicitHoleMarker => (
@@ -632,6 +631,7 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
         op(Drv(Typ)),
         op(Label),
         op(MPat),
+        op(Hyp),
       ],
     )
   /* the concave-grout marker is an OPERATOR hole: it molds as a bin
@@ -761,27 +761,16 @@ module Expansion = {
       (sort: Sort.t, t: Token.t): option((FormLabel.t, Direction.t)) =>
     in_sort(sort, expansions_of(t));
 
-  /* Get expansion for a token in a specific sort context.
-     Returns monotile if no expansion exists for this sort.
-     Exception: Rul context is permissive - falls back to any expansion.
-     This is because Rul (case rules) contains Exp/Pat operands but has no
-     direct forms for things like parens. Other sorts remain strict. */
+  /* The scrutinee and each rule body are expressions. A rule's
+     pattern and an ascribed type have their own local sorts. Taking
+     an expansion of any sort would open a type binder for the name
+     in `case poly end`. */
   let choose =
       (expansions: sorted_expansions, sort: Sort.t, t: Token.t)
       : (FormLabel.t, Direction.t) =>
-    switch (in_sort(sort, expansions)) {
+    switch (in_sort(sort == Rul ? Exp : sort, expansions)) {
     | Some(expansion) => expansion
-    | None =>
-      switch (sort) {
-      | Rul =>
-        /* Rul context: fall back to any expansion since rules contain
-           Exp/Pat operands but have no direct operand forms. */
-        switch (List.hd(expansions)) {
-        | Some((_, _, lbl, dir)) => (lbl, dir)
-        | None => ([t], Right)
-        }
-      | _ => ([t], Right)
-      }
+    | None => ([t], Right)
     };
   let get = (sort, t) => choose(expansions_of(t), sort, t);
 

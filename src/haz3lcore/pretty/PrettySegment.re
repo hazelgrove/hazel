@@ -513,12 +513,15 @@ let joins_dot = p =>
 
 /* The minus of a number: the two print as `-5`. Before another sign the
    space stays, since two adjacent minuses form a single operator. */
-let is_sign_of = (minus: Piece.t, number: Piece.t): bool =>
-  switch (minus, number) {
-  | (
-      Tile({ form: Form.Compound(UnaryMinus), _ }),
-      Tile({ form: Form.Tok(n), _ }),
-    ) =>
+let is_unary_minus = (p: Piece.t): bool =>
+  switch (p) {
+  | Tile({ form: Form.Compound(UnaryMinus), _ }) => true
+  | _ => false
+  };
+
+let is_unsigned_number = (p: Piece.t): bool =>
+  switch (p) {
+  | Tile({ form: Form.Tok(n), _ }) =>
     !Token.begins_with_potential_operator(n)
     && (Token.is_int(n) || Token.is_float(n))
   | _ => false
@@ -618,7 +621,7 @@ let is_trailing_hole = (p: Piece.t): bool =>
 
 /* A "block form" is a compound expression whose layout naturally spans
    multiple lines: compound prefixes (let/fun/if/...) and compound operand
-   forms ending in "end" (case/end, test/end, proof_of/end, ...). We use
+   forms ending in "end" (case/end, test/end, ...). We use
    this to decide when to force a HardBreak before an expression so that
    block-like expressions always land on their own line. */
 let is_block_form = (p: Piece.t): bool =>
@@ -1200,8 +1203,8 @@ and build_tile_doc = (s: doc_context, t: Tile.t, rest: list(Piece.t)): doc => {
     | _ => fallback()
     }
 
-  /* Other operand forms ending in "end": proof_of/end, proof_object/end.
-     Same treatment as case/end (Space after keyword, Break before end). */
+  /* Other operand forms ending in "end". Same treatment as case/end
+     (Space after keyword, Break before end). */
   | _ when Tile.ends_with_end(t) =>
     switch (triples) {
     | [(_, body_child, _)] =>
@@ -1478,7 +1481,8 @@ and seg_loop =
     seg_finish(acc_rev, build_tile_doc(s, t, rest))
 
   /* The sign hugs the digits in a number. */
-  | [minus, number, ...rest] when is_sign_of(minus, number) =>
+  | [minus, number, ...rest]
+      when is_unary_minus(minus) && is_unsigned_number(number) =>
     seg_loop(s, [piece_doc(minus), ...acc_rev], [number, ...rest])
 
   /* Single-token prefix (leading +): keep attached via Space */
@@ -1702,16 +1706,15 @@ let keep_items = (s: doc_context, outputs: list(output)): list(output) => {
    next Format measure less than this one and break lines elsewhere. */
 let hug_signs: Segment.t => Segment.t =
   Segment.map_deep(seg =>
-    List.fold_right(
-      seg,
-      ~init=[],
-      ~f=(p, after) => {
-        let next = List.drop_while(after, ~f=Piece.is_whitespace);
-        switch (next) {
-        | [n, ..._] when is_sign_of(p, n) => [p, ...next]
+    List.fold_right(seg, ~init=[], ~f=(p, after) =>
+      if (is_unary_minus(p)) {
+        switch (List.drop_while(after, ~f=Piece.is_whitespace)) {
+        | [n, ..._] as next when is_unsigned_number(n) => [p, ...next]
         | _ => [p, ...after]
         };
-      },
+      } else {
+        [p, ...after];
+      }
     )
   );
 

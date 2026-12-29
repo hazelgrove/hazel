@@ -31,6 +31,7 @@ type stage =
   | Parse
   /* zipper to term */
   | MakeTerm
+  | Format
   /* term to info map and elaboration */
   | Statics
   /* zipper to CachedSyntax */
@@ -51,6 +52,7 @@ let stage_name = (stage: stage): string =>
   switch (stage) {
   | Parse => "parse"
   | MakeTerm => "make term"
+  | Format => "format"
   | Statics => "statics"
   | Syntax => "syntax"
   | Eval => "eval"
@@ -66,6 +68,7 @@ let expected = (stage: stage): float =>
   switch (stage) {
   | Parse
   | MakeTerm
+  | Format
   | Statics
   | Syntax
   | Eval => 1.
@@ -137,12 +140,6 @@ let known: list(exception_) = {
     hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
-    /* Two proof types are compared by the whole expressions in them, at each
-       level again: Equality remembers no type that holds an expression. */
-    hold(1.5, Statics, ["nested proof types"]),
-    /* A type declared inside the proof also makes Typ.resolve_vars_in_exp
-       resolve the inner expressions in each enclosing scope. */
-    hold(2., Statics, ["nested proof types with types"]),
     /* Each enclosing let visits a growing list of uses in CoCtx.union
        and of names in CoCtx.program_names, quadratic over the module. */
     hold(2., Statics, ["module members", "module shadowing"]),
@@ -169,13 +166,14 @@ let known: list(exception_) = {
   ]);
 };
 
-/* Families of which only the statics is measured. The fast parser reads no
-   type hole with an expression in it, so each program is typed in a character at a time,
-   which takes far longer than what is measured; and it is statics alone that
-   goes into a type hole. And those that are one type, and a use of it. */
+/* Families of which only the statics is measured: poly placement; programs
+   whose type hole holds an expression (the fast parser reads no type hole with
+   an expression in it, so each program is typed in a character at a time, which
+   takes far longer than what is measured; and it is statics alone that goes
+   into a type hole); and those that are one type, and a use of it. */
 let statics_only = [
+  "poly placement",
   "nested type holes",
-  "nested proof types with types",
   "doubled entries",
   "doubled entries, of a hole",
   "doubled entries, of a variable",
@@ -383,7 +381,10 @@ let measure = (family: Families.t, n: int) =>
       )) {
     let text = family.text(n);
     skip_uncounted();
-    let (_, work) = count(() => MenhirParser.Interface.parse_program(text));
+    /* Require a tree even though we keep only the count. A partially
+       applied parser would otherwise count as a constant-time parse. */
+    let (_, work): (MenhirParser.AST.exp, float) =
+      count(() => FastParse.parse_program(text));
     [(Parse, work)];
   } else {
     measure_editor(family, n);
@@ -561,7 +562,7 @@ let problem = (row: row): option(string) => {
 };
 
 let probe = "probe display";
-let probe_row = (stage, sizes, measure) => {
+let measure_row = (family, stage, sizes, measure) => {
   let rec next = (row, sizes) =>
     switch (sizes) {
     | [] => row
@@ -574,7 +575,7 @@ let probe_row = (stage, sizes, measure) => {
     };
   next(
     {
-      family: probe,
+      family,
       stage,
       points: [],
     },
@@ -708,7 +709,8 @@ let self_test = () => {
     exit(2);
   };
   /* Stop on the first runaway doubling even if later counts would flatten. */
-  let jump = probe_row(ProbeValue, [1, 2, 4], n => n == 1 ? 100. : 800.);
+  let jump =
+    measure_row(probe, ProbeValue, [1, 2, 4], n => n == 1 ? 100. : 800.);
   if (List.length(jump.points) != 2 || Option.is_none(problem(jump))) {
     prerr_endline("scaling: probe row missed a runaway doubling");
     exit(2);
@@ -757,7 +759,8 @@ let probe_rows = () => {
   let show = (w, x) =>
     ignore(ProbeUtil.abbreviated_seg_of(ProjectorInfo.utility_shown, w, x));
   let row = (stage, sizes, prepare) =>
-    probe_row(
+    measure_row(
+      probe,
       stage,
       sizes,
       n => {
@@ -806,10 +809,25 @@ let probe_rows = () => {
   ];
 };
 
+/* A gap is one secondary piece per space. Looking past it from each
+   piece instead of just a sign used to cost the square of its length. */
+let spaces = "spaces before an operator";
+let format_spaces = n => {
+  let seg =
+    EditorWork.zipper_of("1" ++ String.make(n, ' ') ++ "+2")
+    |> Zipper.unselect_and_zip;
+  skip_uncounted();
+  let (_, work): (Segment.t, float) =
+    count(() => PrettySegment.prettify(seg));
+  work;
+};
+
 let check = (~verbose: bool, name: string) => {
   let rows =
     if (name == probe) {
       probe_rows();
+    } else if (name == spaces) {
+      [measure_row(spaces, Format, [1000, 2000, 4000], format_spaces)];
     } else {
       let family =
         switch (
@@ -886,6 +904,23 @@ let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--list"] =>
     self_test();
+    /* The graph module must take the batch path. Typing its characters
+       one at a time can still reproduce the text verbatim (Test_FastParse). */
+    skip_uncounted();
+    let (segment, blocks) =
+      count(() => FastParse.of_text(~root=Exp, EditorWork.graph_module));
+    if (Option.is_none(segment)) {
+      failwith("FastParse rejected the graph module");
+    };
+    let budget = 380000.;
+    if (blocks > budget || blocks < 0.75 *. budget) {
+      Printf.eprintf(
+        "FastParse: graph module took %.0f blocks (budget %.0f). Check for a regression or lower a stale budget.\n",
+        blocks,
+        budget,
+      );
+      exit(1);
+    };
     let small = caret_work(50);
     let large = caret_work(500);
     if (large > 2. *. small) {
@@ -922,6 +957,7 @@ let () =
     );
     check_read("nested module expressions", nested_members, [128, 256, 512]);
     print_endline(probe);
+    print_endline(spaces);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)

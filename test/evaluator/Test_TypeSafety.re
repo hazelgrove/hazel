@@ -73,11 +73,55 @@ let with_inferred_labels = (info, e: Exp.t, from: Typ.t) =>
   | _ => from
   };
 
+/* Wrong arity is marked on the call. Its check of the argument list
+   can put an ascription around the whole list or on its tuple entries.
+   Count just that inserted cast at the marked call. In particular,
+   f() and g() have the same dummy id for their empty arguments. */
+let checks_arity = (info, cast: Exp.t) => {
+  let rec checks = arg =>
+    switch (Exp.strip_wrappers(arg)) {
+    | { term: Tuple(entries), _ } =>
+      List.exists(entries, ~f=entry => checks(TupleEntry.value(entry)))
+    | arg => phys_equal(arg, cast)
+    };
+  switch (cast.term) {
+  | Asc(v, _) when IdTagged.is_elab_ascription(cast, v) =>
+    List.exists(Statics.Map.error_ids(info), ~f=id =>
+      switch (Statics.Map.lookup_exp(id, info)) {
+      | Some({ elab_term: { term: Ap(_, _, arg), _ }, marks, _ }) =>
+        List.exists(
+          marks,
+          ~f=
+            fun
+            | BadTrivAp(_)
+            | BuiltinError(Exactly2Arguments | AtLeast2Arguments) => true
+            | _ => false,
+        )
+        && checks(arg)
+      | _ => false
+      }
+    )
+  | _ => false
+  };
+};
+
+/* A recovery cast may surround the error. Walk its own syntax only,
+   including the operand of a cast that has no source id of its own. */
+let covers_error = (info, e) => {
+  let marked = id =>
+    !Id.equal(id, Id.invalid)
+    && !Id.equal(id, Id.nullary_ap_flag)
+    && Option.exists(Statics.Map.lookup(id, info), ~f=Info.is_error);
+  let found = ref(false);
+  Exp.each_tag(
+    ({ ids, _ }) =>
+      found := found^ || List.exists(IdTagged.own_ids(ids), ~f=marked),
+    e,
+  );
+  found^ || checks_arity(info, e);
+};
+
 let read = (~source=?, ~complete=false, e: Exp.t): said => {
-  let unmarked =
-    Option.filter(source, ~f=info =>
-      List.is_empty(Statics.Map.error_ids(info))
-    );
   let misfit = ref(None);
   let note = why =>
     if (Option.is_none(misfit^)) {
@@ -98,13 +142,14 @@ let read = (~source=?, ~complete=false, e: Exp.t): said => {
     | Cast(from, to_) =>
       /* Only recovery from an error can introduce an inconsistent
          cast. Consistency already allows an unknown label. */
-      if (Option.exists(unmarked, ~f=info =>
+      if (Option.exists(source, ~f=info =>
             !
               Typ.is_consistent(
                 Final.variables(from, to_),
                 with_inferred_labels(info, e, from),
                 to_,
               )
+            && !covers_error(info, e)
           )) {
         note(() =>
           Printf.sprintf(
@@ -204,6 +249,7 @@ let gaps = (e: Exp.t): gaps => {
     | Label({ term: EmptyHole | MultiHole(_) | Invalid(_), _ })
     | Sig({ term: EmptyHole | MultiHole(_) | Invalid(_), _ })
     | Mod({ term: EmptyHole | MultiHole(_) | Invalid(_), _ })
+    | Hyp({ term: EmptyHole | MultiHole(_) | Invalid(_), _ })
     | MPat({ term: EmptyHole | MultiHole(_) | Invalid(_), _ }) => hole := true
     /* Other forms in these sorts are not holes. */
     | _ => ()
@@ -226,6 +272,7 @@ let gaps = (e: Exp.t): gaps => {
       ~f_label=check_hole(l => Label(l)),
       ~f_sig=check_hole(s => Sig(s)),
       ~f_mod=check_hole(m => Mod(m)),
+      ~f_hyp=check_hole(h => Hyp(h)),
       ~f_mpat=check_hole(p => MPat(p)),
       e,
     ),
@@ -768,6 +815,7 @@ let coverage = (~original) => {
   let at_two_types = aim("with a type function at two types");
   let at_labels = aim("with one at a type with labels");
   let no_rules = aim("with a case without rules");
+  let theorem = aim("with a theorem");
   let tested = aim(~minimum=1, "with a test");
   let with_error = aim("with an error");
 
@@ -784,6 +832,7 @@ let coverage = (~original) => {
       at_two_types,
       at_labels,
       no_rules,
+      theorem,
       tested,
       with_error,
       edited,
@@ -812,6 +861,7 @@ let coverage = (~original) => {
           (at_two_types, applied.at_two_types),
           (at_labels, applied.at_labels),
           (no_rules, Programs.has_empty_case(exp)),
+          (theorem, Programs.has_theorem(exp)),
           (tested, Programs.has_test(exp)),
         ],
         ~f=((aim, is_reached)) =>
@@ -1471,9 +1521,64 @@ let cast_mark = (~expected, ~actual, src) => {
   };
 };
 
+/* A cast through Bool and back through ? keeps the pair's reported
+   type. Only the consistency check can catch the first cast. */
+let recovery_casts = () => {
+  let boolean = Typ.temp(Atom(Bool));
+  let cast = (v, ty) => IdTagged.elab_ascription(v, Asc(v, ty): Exp.term);
+  let bad = v =>
+    cast(cast(cast(v, boolean), Types.unknown), Typ.temp(Atom(Int)));
+  let check = (src, marked) => {
+    let exp = Programs.parse(src);
+    let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+    let typ = Test_Evaluator_Prelude.elaborated_type(info, exp);
+    let pair = Exp.strip_wrappers(elab);
+    let wrong: Exp.t =
+      switch (pair.term) {
+      | Tuple([left, right]) => {
+          ...pair,
+          term: Tuple([left, TupleEntry.map(bad, right)]),
+        }
+      | _ => Alcotest.fail("expected a pair")
+      };
+    let accepted = (e, ty) =>
+      switch (elaboration_keeps_type(info, e, ty)) {
+      | Holds => true
+      | Fails({ why, _ })
+          when String.is_substring(why, ~substring="unmarked cast") =>
+        false
+      | Fails({ why, _ }) => Alcotest.fail(why)
+      };
+    Alcotest.(check(bool))(
+      src ++ " in the second field",
+      false,
+      accepted(wrong, typ),
+    );
+    Alcotest.(check(bool))(
+      src ++ " around the pair",
+      marked,
+      accepted(cast(elab, boolean), boolean),
+    );
+  };
+  check("(1, 1)", false);
+  check("(nope, 1)", true);
+  check("(group_by_label(), 1)", true);
+};
+
 let tests = (
   "TypeSafety",
   [
+    Alcotest.test_case(
+      "Recovery excuses a cast only over a mark",
+      `Quick,
+      recovery_casts,
+    ),
+    holds_of(~speed=`Quick, "let x = 2 in theorem t = x + x == 4 in t"),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "let t = 2 in theorem t = t + t == 4 in t",
+    ),
     holds_of(
       ~speed=`Quick,
       ~require_complete=true,
@@ -1696,6 +1801,7 @@ let tests = (
       "holes in binders, signatures and quotations", `Slow, () =>
       List.iter(
         [
+          "theorem ? = true in 1",
           "let f : poly ? -> Int = typfun (a, b) -> 1 in f@<Int>",
           "module M : { ?; let x : Int } = { let x = 1 } in M",
           "of_alfa_exp ? + 1 end",
@@ -1836,6 +1942,13 @@ let tests = (
     holds_of("group_by_label(?,`a`)"),
     holds_of("group_by_label(5,`a`)"),
     holds_of("group_by_label()"),
+    holds_of("group_by_label(1)"),
+    holds_of("group_by_label(1,2,3)"),
+    holds_of("group_by_label((1,2))"),
+    holds_of("(int_of_string(), (fun x:() -> x)())"),
+    holds_of("(group_by_label(), (fun x:() -> x)())"),
+    holds_of("group_by_label(5,_)"),
+    holds_of("group_by_label(5,_)(`a`)"),
     holds_of("group_by_label((1:?),_)(`a`)"),
     holds_of({|let t : ? = [(a="x",b=2)] in group_by_label(t,`a`)|}),
     holds_of("let t : (a=Int,b=Bool) = (1, ?=true) in t"),

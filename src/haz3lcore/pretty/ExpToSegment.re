@@ -412,7 +412,8 @@ let rec stays_type = (typ: Typ.t): bool =>
     switch (List.last(pieces)) {
     | Some(Typ(t)) => stays_type(t)
     | Some(
-        Exp(_) | Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+        Exp(_) | Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | Hyp(_) |
+        MPat(_) |
         Label(_) |
         Any(_),
       )
@@ -431,7 +432,6 @@ let rec stays_type = (typ: Typ.t): bool =>
   | Deferral
   | Parens(_)
   | Projector(_)
-  | ProofOf(_)
   | List(_)
   | Prod(_)
   | ProdProjection(_)
@@ -523,7 +523,6 @@ let rec sides = (piece: Any.t): sides => {
     | ListLit(_)
     | Test(_)
     | HintedTest(_)
-    | ProofObject(_)
     | Module(_)
     | Match(_) => closed
 
@@ -576,7 +575,6 @@ let rec sides = (piece: Any.t): sides => {
     | Label(_)
     | Parens(_)
     | Projector(_)
-    | ProofOf(_)
     | List(_)
     | Sig(_) => closed
     | Unknown(Hole(MultiHole(pieces))) =>
@@ -606,6 +604,7 @@ let rec sides = (piece: Any.t): sides => {
   | Drv(_)
   | Mod(_)
   | Sig(_)
+  | Hyp(_)
   | MPat(_)
   | Any(_) => closed
   };
@@ -691,6 +690,7 @@ let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
         | Drv(_)
         | Mod(_)
         | Sig(_)
+        | Hyp(_)
         | MPat(_)
         | Label(_)
         | Any(_) => false,
@@ -702,6 +702,7 @@ let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
   | TypParamAp(t, _) => holds(t)
   | Arrow(t1, t2)
   | ProdExtension(t1, t2) => holds(t1) || holds(t2)
+  | Prod(ts) => List.exists(ts, ~f=e => holds(TupleEntry.value(e)))
   | Sum(variants) =>
     List.exists(
       variants,
@@ -719,9 +720,7 @@ let rec holds_other_sort = (~in_binder=false, typ: Typ.t): bool => {
   | Label(_)
   | Parens(_)
   | Projector(_)
-  | ProofOf(_)
   | List(_)
-  | Prod(_)
   | TypTuple(_)
   | Sig(_) => false
   };
@@ -878,6 +877,7 @@ let enclose = (piece: Any.t): Any.t =>
   | Drv(_)
   | Mod(_)
   | Sig(_)
+  | Hyp(_)
   | MPat(_)
   | Label(_)
   | Any(_) => piece
@@ -1094,7 +1094,6 @@ let rec starts_in_type = (piece: Any.t): bool =>
     | Undefined
     | LivelitName(_)
     | DrvQuote(_)
-    | ProofObject(_)
     | Test(_)
     | HintedTest(_)
     | Match(_)
@@ -1162,6 +1161,7 @@ let rec starts_in_type = (piece: Any.t): bool =>
   | Drv(_)
   | Mod(_)
   | Sig(_)
+  | Hyp(_)
   | MPat(_)
   | Any(_) => false
   };
@@ -1279,7 +1279,6 @@ let rec is_float_by_form = (exp: Exp.t): bool =>
   | ListLit(_)
   | Test(_)
   | HintedTest(_)
-  | ProofObject(_)
   | Module(_)
   | Match(_)
   | Asc(_)
@@ -1485,15 +1484,18 @@ let rec parenthesize =
       parenthesize(e2) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
-  | Theorem(p, thm, e) =>
+  | Theorem(name, thm, e) =>
     Theorem(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+      parenthesize_hyp(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        name,
+      ),
       parenthesize(thm) |> paren_at(Precedence.min),
       parenthesize(e) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
-  | ProofObject(t) =>
-    ProofObject(parenthesize(t) |> paren_at(Precedence.min)) |> rewrap
   | FixF(p, e, c) =>
     FixF(
       parenthesize_pat(p) |> paren_param(~parenthesization),
@@ -1965,11 +1967,16 @@ and parenthesize_typ =
   let paren_typ_at = paren_typ_at(~parenthesization);
   let paren_typ_assoc_at = paren_typ_assoc_at(~parenthesization);
   let paren_typ_beside = paren_typ_beside(~parenthesization);
-  let paren_at = paren_at(~parenthesization);
-  let should_auto_wrap_tuple = parenthesization != Structural;
-  /* As for expressions. */
+  /* A bare product can hold pieces read as expressions or patterns.
+     In { type t = a = && = () } wrapping the product would read the
+     final = as introducing another labeled type. Check the fields
+     after giving them their own parentheses, as the next reading
+     will see them. */
   let enclosed = inner =>
-    already_paren || !should_auto_wrap_tuple
+    already_paren
+    || parenthesization == Structural
+    || parenthesization == Defensive
+    && holds_other_sort(inner)
       ? inner : Parens(inner) |> Typ.fresh;
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
@@ -2087,12 +2094,6 @@ and parenthesize_typ =
            ~parens=paren_typ_assoc_at(Precedence.fun_),
            Precedence.fun_,
          ),
-    )
-    |> rewrap
-  | ProofOf(e) =>
-    ProofOf(
-      parenthesize(~parenthesization, ~show_ascriptions, ~show_filters, e)
-      |> paren_at(Precedence.min),
     )
     |> rewrap
   | Arrow(t1, t2) =>
@@ -2338,6 +2339,28 @@ and parenthesize_sig_item =
   | EmptyHole => item
   }
 
+and parenthesize_hyp =
+    (~parenthesization, ~show_filters, ~show_ascriptions, name: Hyp.t): Hyp.t =>
+  switch (name.term) {
+  | Var(_)
+  | Invalid(_)
+  | EmptyHole => name
+  | MultiHole(kids) => {
+      ...name,
+      term:
+        MultiHole(
+          List.map(
+            kids,
+            ~f=
+              parenthesize_any(
+                ~parenthesization,
+                ~show_filters,
+                ~show_ascriptions,
+              ),
+          ),
+        ),
+    }
+  }
 and parenthesize_mpat =
     (
       ~parenthesization: Settings.parenthesization,
@@ -2626,6 +2649,15 @@ and parenthesize_any =
         ~show_ascriptions,
         ~show_filters,
         l,
+      ),
+    )
+  | Hyp(h) =>
+    Hyp(
+      parenthesize_hyp(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        h,
       ),
     )
   | Any(_) => any
@@ -3002,6 +3034,21 @@ let labeled_segment =
 /* Default @ uses AutoFormat for backward compatibility */
 let (@) = (seg1: Segment.t, seg2: Segment.t): Segment.t =>
   concat_segment(~secondary=AutoFormat, seg1, seg2);
+
+/* The projector of a term over the term as printed. Elaboration can have changed
+   what it stands on: beside `-.`, a slider's 3 is the Float 3. here. A kind
+   that does not take the new term cannot draw it, so it is printed plainly. */
+let project = (~id, kind, ~model, inner: Segment.t): Segment.t => {
+  let syntax = Segment.parenthesize(inner);
+  /* As the projector will read it. Some kinds take what is no term by itself,
+     such as a bare tuple. */
+  let any = Option.value(MakeTerm.for_projection(inner), ~default=Any());
+  if (ProjectorInit.takes(kind, any)) {
+    [Projector(ProjectorCore.mk(~id, kind, syntax, model))];
+  } else {
+    List.length(inner) == 1 ? inner : [syntax];
+  };
+};
 
 let fold_if = (condition, pieces) =>
   if (condition) {
@@ -4162,18 +4209,14 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
       wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
     }
-  | Theorem(p, thm, e) =>
+  | Theorem(name, thm, e) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
-    let+ p = pat_to_pretty(~settings: Settings.t, p)
+    let+ p = hyp_to_pretty(~settings: Settings.t, name)
     and+ thm = go(thm)
     and+ e = go(e);
     let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
     wrap(exp, [mk_form(Theorem, id, [p, thm])] @ e);
-  | ProofObject(t) =>
-    let id = exp |> Exp.rep_id;
-    let+ t = exp_to_pretty(~settings: Settings.t, t);
-    wrap(exp, [mk_form(ProofObject, id, [t])]);
   | FixF(p, e, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -4336,11 +4379,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       | _ => seg
       };
     let+ inner_seg = go(e);
-    let syntax = Segment.parenthesize(unprojected(inner_seg));
-    wrap(
-      exp,
-      [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
-    );
+    wrap(exp, project(~id, kind, ~model, unprojected(inner_seg)));
   | Cons(e1, e2, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -4671,11 +4710,7 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
   | Projector({ kind, model }, p) =>
     let id = pat |> Pat.rep_id;
     let+ inner_seg = go(p);
-    let syntax = Segment.parenthesize(inner_seg);
-    wrap(
-      pat,
-      [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
-    );
+    wrap(pat, project(~id, kind, ~model, inner_seg));
   | MultiHole(pieces) =>
     let (piece_settings, pieces) =
       switch (settings.secondary, op_lexeme(pat.annotation), pieces) {
@@ -4882,11 +4917,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Projector({ kind, model }, t) =>
     let id = typ |> Typ.rep_id;
     let+ inner_seg = go(t);
-    let syntax = Segment.parenthesize(inner_seg);
-    wrap(
-      typ,
-      [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
-    );
+    wrap(typ, project(~id, kind, ~model, inner_seg));
   | Rec(tp, t) =>
     let id = typ |> Typ.rep_id;
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
@@ -4901,10 +4932,6 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
     and+ t = go(t);
     wrap(typ, [mk_form(Poly, id, [tp])] @ t);
-  | ProofOf(e) =>
-    let id = typ |> Typ.rep_id;
-    let+ e = exp_to_pretty(~settings, e);
-    wrap(typ, [mk_form(ProofOf, id, [e])]);
   | Arrow(t1, t2) =>
     let id = typ |> Typ.rep_id;
     let+ t1 = go(t1)
@@ -5257,6 +5284,32 @@ and label_to_seg =
     };
   wrap(l, content);
 }
+and hyp_to_pretty = (~settings: Settings.t, h: Hyp.t): pretty => {
+  let id = Hyp.rep_id(h);
+  let content =
+    switch (h.term) {
+    | Var(v) => text_to_pretty(id, Sort.Hyp, v)
+    | Invalid(t) => invalid_to_pretty(id, Sort.Hyp, t)
+    | EmptyHole =>
+      switch (hole_lexeme(h.annotation)) {
+      | Some(tok) => text_to_pretty(id, Sort.Hyp, tok)
+      | None =>
+        settings.hole_tiles
+          ? text_to_pretty(id, Sort.Hyp, "?")
+          : p_just([Grout(Grout.mk(~id, Convex))])
+      }
+    | MultiHole(pieces) =>
+      hole_pieces(
+        ~secondary=settings.secondary,
+        Sort.Hyp,
+        id,
+        h.annotation,
+        pieces,
+        List.map(~f=any_to_pretty(~settings), pieces),
+      )
+    };
+  wrap_with_secondary(~secondary=settings.secondary, h, content);
+}
 and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   switch (any) {
   | Exp(e) => exp_to_pretty(~settings: Settings.t, e)
@@ -5268,6 +5321,7 @@ and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   | Sig(s) => sig_to_pretty(~settings, s)
   | MPat(mp) => mpat_to_pretty(~settings, mp)
   | Label(l) => p_just(label_to_seg(~settings, l))
+  | Hyp(h) => hyp_to_pretty(~settings, h)
   | Rul(r) => rul_to_pretty(~settings, r)
   | Any(_) =>
     let id = any |> Any.rep_id;
@@ -5393,6 +5447,7 @@ let iter_annotations =
       ~f_mod=f,
       ~f_sig=f,
       ~f_mpat=f,
+      ~f_hyp=f,
       ~f_label=f,
       ~f_any,
       any,
@@ -6006,18 +6061,36 @@ let rec strip_synthesized_shards =
       let children = (~flattened_definition, ~is_outside) =>
         List.mapi(
           ~f=
-            (i, child) =>
-              strip_synthesized_shards(
-                ~flattened_definition=flattened_definition && i == 1,
-                ~on_one_line=is_outside(i),
-                ~secondary,
-                ~written,
-                ~written_holes,
-                ~line_starts,
-                ~line_ends,
-                masks,
-                child,
-              ),
+            (i, child) => {
+              let stripped =
+                strip_synthesized_shards(
+                  ~flattened_definition=flattened_definition && i == 1,
+                  ~on_one_line=is_outside(i),
+                  ~secondary,
+                  ~written,
+                  ~written_holes,
+                  ~line_starts,
+                  ~line_ends,
+                  masks,
+                  child,
+                );
+              /* Removing an opener can expose a word where a `(` needed
+                 no space. Recheck the spacing against the delimiters
+                 that stay, lest `theorem x ) = 1 in 2` print `theoremx)`. */
+              is_exact
+              || is_outside(i)
+              || String.equal(
+                   Segment.first_string(child),
+                   Segment.first_string(stripped),
+                 )
+                ? stripped
+                : pad_child(
+                    ~left_sort=Tile.mold(t).out,
+                    Tile.token(t, i),
+                    stripped,
+                    Tile.token(t, i + 1),
+                  );
+            },
           t.children,
         );
       let rec is_subsequence = (xs: list(int), ys: list(int)) =>
@@ -6296,6 +6369,7 @@ let sort_of_any: Any.t => Sort.t =
   | Rul(_) => Rul
   | Mod(_) => Mod
   | Sig(_) => Sig
+  | Hyp(_) => Hyp
   | MPat(_) => MPat
   | Label(_) => Label
   /* a derivation prints with the molds it has */
@@ -6393,65 +6467,121 @@ let finish =
   };
 };
 
-/* Display segments must never contain two tile pieces claiming the same
-   (id, shard): Segment.reassemble (run by PrettySegment.format during
-   drawer layout, and by editor init on result views) groups tile pieces
-   BY ID, and duplicated complete tiles make it die with
-   "Tile.reassemble: out-of-order shards [0,1,2,0,1,2,...]" — the study
+/* Printed as text, an unfinished term has no holes that nobody wrote (finish).
+   An editor needs one wherever an operand is missing: Skel.mk fails without.
+   That includes what a projector stands for, such as the folded body of a
+   function, which regrouting leaves alone. */
+let rec with_operand_holes = (seg: Segment.t): Segment.t =>
+  seg
+  |> heeding_grout(
+       Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave())),
+     )
+  |> Segment.map_deep(
+       List.map(~f=(p: Piece.t) =>
+         switch (p) {
+         | Projector(pr) =>
+           Piece.Projector({
+             ...pr,
+             syntax: piece_with_operand_holes(pr.syntax),
+           })
+         | Grout(_)
+         | Secondary(_)
+         | Tile(_) => p
+         }
+       ),
+     )
+and piece_with_operand_holes = (p: Piece.t): Piece.t =>
+  switch (p) {
+  | Tile(t) => Tile(Tile.map_children(with_operand_holes, t))
+  | Projector(pr) =>
+    Projector({
+      ...pr,
+      syntax: piece_with_operand_holes(pr.syntax),
+    })
+  | Grout(_)
+  | Secondary(_) => p
+  };
+
+/* No id may stand twice in a displayed segment. Segment.reassemble (run by
+   PrettySegment.format during drawer layout, and by editor init on result
+   views) groups tile pieces BY ID, and duplicated complete tiles make it die
+   with "Tile.reassemble: out-of-order shards [0,1,2,0,1,2,...]" — the study
    tile-shard crash ("Exception during Calculate"; see
-   test/Test_ShardCrashRepro.re and the study's bug dossier).
+   test/Test_ShardCrashRepro.re and the study's bug dossier). Decorations and
+   the cursor look up holes and projectors by id, too.
 
    Printed VALUES can legitimately embed the same source subterm more than
    once (shared substructure in captured probe samples, stale worker
-   results displayed against a newer program, adoption/absorption paths —
-   cf. the pad_ids HACK note above, which only de-dupes ids WITHIN one
-   term's id list, not across sibling subterms). The printer is not the
-   place to enforce evaluator invariants: after printing, freshen every
-   tile whose (id, shard) was already emitted, keeping the FIRST
-   occurrence's id so sample→source linking still works.
+   results displayed against a newer program, adoption/absorption paths, a
+   recursive function shown inside itself — cf. the pad_ids HACK note above,
+   which only de-dupes ids WITHIN one term's id list, not across sibling
+   subterms). The printer is not the place to enforce evaluator invariants:
+   after printing, freshen every piece whose id was already emitted, keeping
+   the FIRST occurrence's id so sample→source linking and marks still work.
 
-   Keying on (id, shard) repeats — not bare id repeats — means a logical
-   tile legitimately split across pieces (distinct shard indices) is never
-   touched; only true duplicates are freshened. */
-let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
-  /* Most tiles are complete. Hash the id just once for all their shards. */
+   Two things may share an id. A logical tile can be split across pieces with
+   distinct shard indices: only a repeated (id, shard) is a repeat. And a
+   function's fold has the id of the `fun` that it hides (fold_fun_if): the two
+   are renewed together, so that the one still leads to the other. */
+let uniquify_repeated_pieces = (seg: Segment.t): Segment.t => {
+  /* The shards that an id stands on: none for a hole or a projector.
+     Most tiles are complete. Hash the id just once for all their shards. */
   let seen = Hashtbl.create((module Id.Key));
-  let rec go_seg = (seg: Segment.t): Segment.t => List.map(~f=go_piece, seg)
-  and go_piece = (p: Piece.t): Piece.t =>
+  let renew = (~is_folded=false, ~shards, id) =>
+    switch (Hashtbl.add(seen, ~key=id, ~data=shards)) {
+    | `Ok => id
+    | `Duplicate =>
+      let previous = Hashtbl.find_exn(seen, id);
+      let is_apart =
+        switch (previous, shards) {
+        | ([], _) => is_folded
+        | (_, []) => false
+        | ([_, ..._], [_, ..._]) =>
+          !List.exists(shards, ~f=List.mem(previous, ~equal=Int.equal))
+        };
+      if (is_apart) {
+        Hashtbl.set(seen, ~key=id, ~data=List.append(shards, previous));
+        id;
+      } else {
+        let id = Id.is_implicit(id) ? Id.mk_implicit() : Id.mk();
+        Hashtbl.set(seen, ~key=id, ~data=shards);
+        id;
+      };
+    };
+  /* ~fold: the id of the projector around the piece, before and now */
+  let rec go_seg = (~fold, seg: Segment.t): Segment.t =>
+    List.map(~f=go_piece(~fold), seg)
+  and go_piece = (~fold, p: Piece.t): Piece.t =>
     switch (p) {
     | Tile(t) =>
-      let id =
-        switch (Hashtbl.add(seen, ~key=t.id, ~data=t.shards)) {
-        | `Ok => t.id
-        | `Duplicate =>
-          let previous = Hashtbl.find_exn(seen, t.id);
-          if (List.exists(t.shards, ~f=List.mem(previous, ~equal=Int.equal))) {
-            let id = Id.is_implicit(t.id) ? Id.mk_implicit() : Id.mk();
-            Hashtbl.set(seen, ~key=id, ~data=t.shards);
-            id;
-          } else {
-            Hashtbl.set(
-              seen,
-              ~key=t.id,
-              ~data=List.append(t.shards, previous),
-            );
-            t.id;
-          };
+      let (is_folded, id) =
+        switch (fold) {
+        | Some((before, now)) when Id.equal(t.id, before) => (true, now)
+        | Some(_)
+        | None => (false, t.id)
         };
       Tile({
         ...t,
-        id,
-        children: List.map(~f=go_seg, t.children),
+        id: renew(~is_folded, ~shards=t.shards, id),
+        children: List.map(~f=go_seg(~fold), t.children),
       });
     | Projector(pr) =>
+      let id = renew(~shards=[], pr.id);
       Projector({
         ...pr,
-        syntax: go_piece(pr.syntax),
+        id,
+        syntax: go_piece(~fold=Some((pr.id, id)), pr.syntax),
+      });
+    | Grout(g) =>
+      Grout({
+        ...g,
+        id: renew(~shards=[], g.id),
       })
-    | Grout(_)
+    /* Blanks stand once: they are made as a value is printed, or are those
+       of a program that was just parsed (FastParse). */
     | Secondary(_) => p
     };
-  go_seg(seg);
+  go_seg(~fold=None, seg);
 };
 
 /* Whether a literal has a spelling of its own that does not print: its value is
@@ -6554,7 +6684,6 @@ let displayed = (~settings: Settings.t, any: Any.t): Any.t => {
     | TypFun(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -6641,7 +6770,7 @@ let any_to_segment =
       written,
     );
   let seg = any_to_pretty(~settings, any) |> PrettySegment.select;
-  uniquify_repeated_tiles(
+  uniquify_repeated_pieces(
     ready ? seg : finish(~settings, ~written, any, seg),
   );
 };

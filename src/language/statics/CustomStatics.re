@@ -99,7 +99,6 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
         | Projector(_)
         | Rec(_)
         | Poly(_)
-        | ProofOf(_)
         | ProdProjection(_)
         | ProdExtension(_)
         | Sig(_) => Failure
@@ -124,7 +123,6 @@ let is_malformed_label = (label: Exp.t): bool =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -839,12 +837,14 @@ let custom_statics_deferred_ap =
 
   let (elab_syn_ty, marks, m) =
     switch (kind, args) {
-    | (ProjectLabels | SelectLabels | OmitLabels, [_, label, ...labels]) =>
+    | (ProjectLabels | SelectLabels | OmitLabels, [tuple, label, ...labels]) =>
+      let (_, _, m) = analyze_tuple_argument((module S), ~ctx, m, tuple);
       let (_, m) =
         labels_to_info_map((module S), ~ctx, [label, ...labels], m);
       (Arrow(partial.left, unknown) |> Typ.temp, [], m);
 
-    | (GroupByLabel, [_, pivot_label]) =>
+    | (GroupByLabel, [table, pivot_label]) =>
+      let (_, _, m) = analyze_table_argument((module S), ~ctx, m, table);
       let (_, m) = labels_to_info_map((module S), ~ctx, [pivot_label], m);
       (Arrow(partial.left, unknown) |> Typ.temp, [], m);
 

@@ -51,6 +51,11 @@ let is_sig: t => option(TermBase.Sig.t) =
   | Sig(s) => Some(s)
   | _ => None;
 
+let is_hyp: t => option(TermBase.Hyp.t) =
+  fun
+  | Hyp(h) => Some(h)
+  | _ => None;
+
 let is_mpat: t => option(TermBase.MPat.t) =
   fun
   | MPat(x) => Some(x)
@@ -80,6 +85,7 @@ let is_module_or_sig: t => bool =
   | Sig(_)
   | MPat(_)
   | Label(_)
+  | Hyp(_)
   | Any () => false;
 
 let rec ids: TermBase.any_t => list(Id.t) =
@@ -94,6 +100,7 @@ let rec ids: TermBase.any_t => list(Id.t) =
   | Sig(tm) => IdTagged.ids(tm)
   | MPat(tm) => IdTagged.ids(tm)
   | Label(tm) => IdTagged.ids(tm)
+  | Hyp(tm) => IdTagged.ids(tm)
   | Any () => [];
 
 /* The ids of the tiles of any's form, which are drawn together when the caret
@@ -114,6 +121,7 @@ let form_ids = (any: t): list(Id.t) =>
     | Drv(_)
     | Mod(_)
     | Sig(_)
+    | Hyp(_)
     | MPat(_)
     | Label(_)
     | Any () => ids(any)
@@ -144,6 +152,7 @@ let rep_id =
   | Sig(tm) => IdTagged.rep_id(tm)
   | MPat(tm) => IdTagged.rep_id(tm)
   | Label(tm) => IdTagged.rep_id(tm)
+  | Hyp(tm) => IdTagged.rep_id(tm)
   | Any () => raise(Invalid_argument("Term.rep_id"));
 
 let value_at_label = (id: Id.t, any: t): option(t) =>
