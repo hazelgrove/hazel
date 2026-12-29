@@ -855,51 +855,6 @@ let reformat =
   };
 };
 
-/* A word can pass through a delimiter on the way to its new spelling.
-   Settle its characters in order, but keep the direct cut if that
-   would absorb or split the operand. */
-let settle_cut = (~was: Zipper.t, ~root, d, cut) => {
-  let side = Direction.toggle(d);
-  let rec steps = (n, z: Zipper.t) =>
-    switch (z.caret, Zipper.caret_token(z)) {
-    | (Inner(i), Some(t)) when i + 1 < Token.length(t) =>
-      open OptUtil.Syntax;
-      let* (next, _) = Destruct.go(Local(d, ByChar), z, ~root);
-      let dir = next.caret == Outer ? d : side;
-      let next = Settle.go(~was=z, ~deleted=true, ~d=dir, next, ~root);
-      n == 1 ? Some(next) : steps(n - 1, next);
-    /* A character edit already split the token. */
-    | (Outer, _)
-    | (Inner(_), _) => None
-    };
-  let n =
-    switch (was.caret, Zipper.caret_token(was)) {
-    | (Inner(i), Some(t)) => d == Left ? i + 1 : Token.length(t) - i - 1
-    | _ => 1
-    };
-  let settled =
-    n <= 1
-      ? Some(Settle.go(~was, ~deleted=true, ~d, cut, ~root)) : steps(n, was);
-  let local = () => Zipper.settle(~was=Zipper.zip(was), ~root, ~d, cut);
-  switch (
-    settled,
-    Zipper.adjacent_monotile_id(Right, was),
-    Zipper.neighbor_token(side, cut),
-  ) {
-  | (None, _, _) => local()
-  | (Some(z), Some(id), Some(t))
-      when
-        Zipper.adjacent_monotile_id(side, cut) == Some(id)
-        && !(Token.is_potential_operator(t) && !Form.is_potential_token(t))
-        && (
-          Zipper.adjacent_monotile_id(side, z) != Some(id)
-          || Zipper.neighbor_token(side, z) != Some(t)
-        ) =>
-    local()
-  | (Some(z), _, _) => z
-  };
-};
-
 /* What `a` made of the settled `was`, settled */
 let settle =
     (
@@ -913,9 +868,6 @@ let settle =
     : Zipper.t => {
   let trigger = z =>
     Settle.trigger(~ci=Indicated.ci_of(was, statics.info_map), z, ~root);
-  let repair = (~deleted=false, ~merge_tokens=true, d) =>
-    Settle.go(~was, ~d, ~grout_id?, ~deleted, ~merge_tokens, z, ~root);
-  let inner = was.caret != Outer && was.selection.content == [];
   switch (a) {
   /* Layout keeps the code. Structural edits and comments settle before
      computing statics or reselecting lines. A selection can cut through
@@ -934,35 +886,88 @@ let settle =
     /* What is pasted stands before the caret now, and is settled in itself,
        whichever way it was read. */
     Settle.go(~was, ~settled=fst(z.relatives.siblings), z, ~root) |> trigger
-  | Destruct(Local(d, ByToken)) when inner && z.caret == Outer =>
-    let settled = settle_cut(~was, ~root, d, z);
-    trigger(settled);
-  | Destruct(Local(d, ByChar | BySmart)) when inner && z.caret == Outer =>
-    repair(~deleted=true, d) |> trigger
-  /* Put new holes where text will come next. */
-  | Destruct(Local(Right, _)) => repair(~deleted=true, Left) |> trigger
-  | Destruct(Local(Left, _) | Line(_))
-  | Cut => repair(~deleted=true, Right) |> trigger
-  | Insert(c) =>
-    let before =
-      switch (was.caret, was.selection.content) {
-      | (Inner(_), []) => true
-      | (_, [_, ..._]) => Token.is_string_or_comment_delim(c)
-      | (Outer, []) => false
-      };
-    repair(before ? Left : Right) |> trigger;
-  | Put_down
-  | ApplyCompletion(_) => repair(Right) |> trigger
-  /* The hole that is introduced, as in B(?), is to be filled. */
-  | Introduce => repair(~merge_tokens=false, Right)
   | Reparse
   | Buffer(_)
   | Copy
+  | Cut
   | Project(_)
   | Move(_)
   | Select(_)
   | Unselect
-  | Probe(_) => repair(Right)
+  | Destruct(_)
+  | Insert(_)
+  | Put_down
+  | ApplyCompletion(_)
+  | Introduce
+  | Probe(_) =>
+    /* New holes go where text will come next. That is after the caret, but
+       not where the edit works from left to right through what is there:
+       deletes forward, or splits or encloses it. */
+    let repair = (~deleted=false, ~merge_tokens=true, d) =>
+      Settle.go(~was, ~d, ~grout_id?, ~deleted, ~merge_tokens, z, ~root);
+    let inner = was.caret != Outer && was.selection.content == [];
+    let z =
+      switch (a) {
+      | Destruct(Local(d, key)) when inner && z.caret == Outer =>
+        /* A word cut may split an operator. Keep an unfinished operand
+           whole, even on a second cut from .23 to .2 or just the dot. */
+        let original = Zipper.caret_token(was);
+        let kept = Zipper.neighbor_token(Direction.toggle(d), z);
+        let merge_tokens =
+          key != ByToken
+          || Option.exists(original, ~f=Token.is_potential_operator)
+          || Option.exists(kept, ~f=Token.is_potential_operand);
+        repair(~deleted=true, ~merge_tokens, d);
+      | Destruct(Local(Right, _)) => repair(~deleted=true, Left)
+      | Destruct(Local(Left, _) | Line(_))
+      | Cut => repair(~deleted=true, Right)
+      | Insert(c) =>
+        let before =
+          switch (was.caret, was.selection.content) {
+          | (Inner(_), []) => true
+          | (_, [_, ..._]) => Token.is_string_or_comment_delim(c)
+          | (Outer, []) => false
+          };
+        repair(before ? Left : Right);
+      /* The hole that is introduced, as in B(?), is to be filled. */
+      | Introduce => repair(~merge_tokens=false, Right)
+      | Reparse
+      | Buffer(_)
+      | Paste(_)
+      | Copy
+      | Project(_)
+      | Move(_)
+      | Select(_)
+      | Unselect
+      | Put_down
+      | ApplyCompletion(_)
+      | Probe(_)
+      | Format(_)
+      | AdjustIndent(_)
+      | ToggleLineComment
+      | Structural(_) => repair(Right)
+      };
+    switch (a) {
+    | Insert(_)
+    | Put_down
+    | Destruct(_)
+    | Cut
+    | ApplyCompletion(_) => trigger(z)
+    | Reparse
+    | Buffer(_)
+    | Paste(_)
+    | Copy
+    | Project(_)
+    | Move(_)
+    | Select(_)
+    | Unselect
+    | Introduce
+    | Probe(_)
+    | Format(_)
+    | AdjustIndent(_)
+    | ToggleLineComment
+    | Structural(_) => z
+    };
   };
 };
 

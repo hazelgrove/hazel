@@ -141,7 +141,11 @@ let inner = (~word, d: Direction.t, i, z, ~root) =>
           : Token.rm_nth(t, left ? i : i + 1);
       let z = left ? Caret.set(edge ? Outer : Inner(i - 1), z) : z;
       let* z = Insert.replace_shard(Right, kept, z, ~root);
-      !left && edge ? move(Right, Caret.set(Outer, z)) : Some(z);
+      !left && edge
+        ? move(Right, Caret.set(Outer, z))
+        /* A single character already takes the character path. Only
+           longer left cuts bypass the earlier repairs of the form. */
+        : Some(word && i > 0 ? Zipper.rescan(z) : z);
     };
   };
 

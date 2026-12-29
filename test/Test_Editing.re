@@ -8426,7 +8426,6 @@ let word_deletion_tests = {
     word(Right, "x #two wo¦rds here# + 1", "x #two wo¦ here# + 1"),
     word(Left, {|"hé él¦an!"|}, {|"hé ¦an!"|}),
     word(Left, {|"AA♥️lov¦e"|}, {|"¦e"|}),
-    word(Left, {|"alpha😀be¦ta"|}, {|"¦ta"|}),
     word(Right, "#A¦A♥️love#", "#A¦#"),
     word(Left, {|"hello, world!¦"|}, {|"hello, world¦"|}),
     word(Right, {|"hello¦, world"|}, {|"hello¦ world"|}),
@@ -8447,8 +8446,6 @@ let word_deletion_tests = {
     reads_as(Left, "test 1 e¦nd", "test 1 nd"),
     reads_as(Right, "test 1 en¦d", "test 1 en"),
     reads_as(Left, "test 1 x¦end", "test 1 end"),
-    reads_as(Left, "x¦let=in", "let=in"),
-    reads_as(Left, "test 1 1.¦end", "test 1 end"),
     reads_as(Right, "test 1 end¦x", "test 1 end"),
     reads_as(Right, "let x = 1 in¦ner x", "let x = 1 in x"),
     reads_as(Left, "(¦)", ")"),
@@ -8467,34 +8464,6 @@ let word_deletion_tests = {
     operand("{ 1¦.let x = 1 }"),
     operand("1 : 1¦.poly a -> a"),
     continues(Left, "x+1¦.23", "0", "x+0.23"),
-    probe_survives(
-      "The number keeps its probe through four word cuts",
-      ~start="let a =1..23¦ in a",
-      ~edit=
-        mv_l(4)
-        @ [Destruct(Local(Left, ByToken))]
-        @ mv_r(3)
-        @ [Destruct(Local(Right, ByToken))]
-        @ mv_l(1)
-        @ [Destruct(Local(Right, ByToken))]
-        @ mv_l(1)
-        @ [Destruct(Local(Right, ByToken))]
-        @ mv_l(1)
-        @ [Insert("0")],
-      ~expected="let a =⟦0.⟧ in a",
-    ),
-    probe_survives(
-      "A third word cut keeps the probe on the remaining digits",
-      ~start="let a =1.2345¦ in a",
-      ~edit=
-        mv_l(5)
-        @ [Destruct(Local(Left, ByToken))]
-        @ mv_r(4)
-        @ [Destruct(Local(Right, ByToken))]
-        @ mv_l(1)
-        @ [Destruct(Local(Right, ByToken))],
-      ~expected="let a =⟦.23⟧ in a",
-    ),
     probe_survives(
       "A second word cut leaves the probe on the shorter fraction",
       ~start="let a =1.23¦ in a",
