@@ -3048,6 +3048,44 @@ let shrink_and_convert_group = {
         },
       ),
       test_case(
+        "Dropping a path operator cannot leave a bare path fragment",
+        `Quick,
+        () => {
+          open MenhirParser.AST;
+          let m = TypVar("M");
+          let inst = PathInst(m, IntType);
+          let view = PathAsc(m, TypVar("S"));
+          let label = LabelType("T");
+          let project = t => ModuleProjection(t, label);
+          List.iter(
+            [
+              project(inst),
+              ProdProjection(inst, label),
+              TypParamAp(inst, view),
+              project(view),
+              ParenTyp(view),
+              IndicationTyp(inst),
+            ],
+            ~f=t =>
+            List.iter(shrinks(shrink_typ, t), ~f=candidate =>
+              switch (candidate) {
+              | PathInst(_)
+              | PathAsc(_)
+              | PathLiteral(_) =>
+                failf("%s shrank to %s", show_typ(t), show_typ(candidate))
+              | _ => ()
+              }
+            )
+          );
+          check(
+            bool,
+            "a plain name still stands on its own",
+            true,
+            List.mem(shrinks(shrink_typ, project(m)), m, ~equal=equal_typ),
+          );
+        },
+      ),
+      test_case(
         "Shrinking a type application keeps argument tuples in place",
         `Quick,
         () => {

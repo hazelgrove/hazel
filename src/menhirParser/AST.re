@@ -1662,8 +1662,8 @@ let pat_typ_opt = (p: pat): option(typ) =>
 
 /* Unwrap forms that cannot stand alone as a surface type (a labeled tuple
    entry or a multi-argument type-application group) when shrinking drops
-   their enclosing tuple or application. A deferred argument slot `_` has
-   no standalone form at all. */
+   their enclosing tuple or application. A deferred argument slot `_` and
+   path fragments such as M@<Int> cannot be types on their own. */
 let rec standalone_typs = (t: typ): list(typ) =>
   switch (t) {
   | TupLabelType(_, inner) => standalone_typs(inner)
@@ -2331,9 +2331,11 @@ and shrink_typ: QCheck.Shrink.t(typ) =
       Iter.(
         switch (typ) {
         | ParenTyp(t) =>
-          return(t) <+> (shrink_typ(t) >|= ((t: typ) => ParenTyp(t)))
+          of_list(standalone_typs(t))
+          <+> (shrink_typ(t) >|= ((t: typ) => ParenTyp(t)))
         | IndicationTyp(t) =>
-          return(t) <+> (shrink_typ(t) >|= ((t: typ) => IndicationTyp(t)))
+          of_list(standalone_typs(t))
+          <+> (shrink_typ(t) >|= ((t: typ) => IndicationTyp(t)))
         | SumTyp(l) =>
           let payloads =
             List.filter_map(
@@ -2405,7 +2407,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
         | PathAsc(_)
         | PathInst(_) => Iter.empty
         | TypParamAp(t1, t2) =>
-          of_list([t1, ...standalone_typs(t2)])
+          of_list(standalone_typs(t1) @ standalone_typs(t2))
           <+> {
             let* shrunk1 = shrink_typ(t1);
             return(TypParamAp(shrunk1, t2));
@@ -2453,7 +2455,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             return(TupLabelType(t1, shrunk2));
           }
         | ModuleProjection(t1, t2) =>
-          return(t1)
+          of_list(standalone_typs(t1))
           <+> {
             let* shrunk1 = shrink_typ(t1);
             return(ModuleProjection(shrunk1, t2));
@@ -2463,7 +2465,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             return(ModuleProjection(t1, shrunk2));
           }
         | ProdProjection(t1, t2) =>
-          return(t1)
+          of_list(standalone_typs(t1))
           <+> {
             let* shrunk1 = shrink_typ(t1);
             return(ProdProjection(shrunk1, t2));
@@ -2473,7 +2475,7 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             return(ProdProjection(t1, shrunk2));
           }
         | ProdExtension(t1, t2) =>
-          return(t1)
+          of_list(standalone_typs(t1))
           <+> {
             let* shrunk1 = shrink_typ(t1);
             return(ProdExtension(shrunk1, t2));
