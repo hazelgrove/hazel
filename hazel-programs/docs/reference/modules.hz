@@ -87,6 +87,23 @@ module M = {
 let n = M in
 let x : n.T = 5 in
 
+# 10a. The expected type tells Hazel where to find Red. #
+# Color exports the type T. Color.Red would ask for a value member. #
+module Color = { type T = + Red + Blue } in
+let warm : Color.T = Red in
+
+# 10b. A local name for the sum lets us use Blue without an annotation. #
+type Shade = Color.T in
+let cool = Blue in
+
+# 10c. In a pattern Red still matches the constructor. #
+# In Red.code the newer module binding supplies the value. #
+module Red = { let code = 1 } in
+let code = case warm
+  | Red => Red.code
+  | Blue => 0
+end in
+
 # 11. Error: nonexistent type member #
 module M = {
   type Real = Int
