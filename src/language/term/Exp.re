@@ -1033,6 +1033,7 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
         items,
         ~init=bound,
         ~f=(bound, item: Mod.t) => {
+          let item = SugaredLet.desugar_item(item);
           ignore(TermBase.Mod.map_term(~f_exp=f_exp(bound), item));
           switch (item.term) {
           | ModVal(_, _) => bound

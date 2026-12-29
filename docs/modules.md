@@ -53,6 +53,11 @@ declares:
 - A hole that could still be a member, `?` or `let ? = 1`, stands in for the
   missing ones, so they are not reported.
 
+A type such as `proof_of x end` can only be used where the value `x` is in scope.
+For example, in `let x = true in { type T = proof_of x end }` the module's type
+would still mention `x` after the `let` ends. Hazel marks the `let`. The same
+rule applies to a value bound inside the module or its signature.
+
 ### Members a signature does not list
 
 A module may have more members than the signature in two cases. The others are then
@@ -132,8 +137,10 @@ members the signature declares, each cast to its declared type. A cast makes a
 value forget nothing it knows of its types: `type T = Int` at `type T = ?` stays
 `Int`, and a cast to `type T = Bool` is stuck from then on.
 
-`==` compares modules member by member. It is an error if a member has a function
-in it.
+`==` and `!=` compare the values of members by name. The modules must have the
+same type members with consistent definitions. If `?` hid a missing member or
+a conflicting definition, the comparison waits. A function in a value member
+makes comparison an error. A type declaration alone can mention a function.
 
 ### Modules with holes
 
@@ -151,6 +158,12 @@ let m : { let x : Int } = { let x = 1; ? } in m.x   -- 1: nothing goes through ?
 A `let` or `module` item that binds a hole does not run, as its value may not match,
 and the items after it wait for it, as after `let ? = 0 in`. So the second program
 above waits with `let ? = 0` in the place of its `?`, but not with `type ? = Int`.
+
+A hole can supply a missing type member. If the signature gives only part of
+its definition, a cast that asks for more has to wait. For example, in
+`let m : { type T = ?; let x : Int } = { ?; let x = 1 } in m.x` the answer
+is 1. Replacing `m.x` with `((m : ?) : { type T = Int; let x : Int }).x` waits
+because the missing definition could be `type T = Bool`.
 
 A module without a hole never waits, and neither does one that goes where the type
 has no `?`, whatever else in it is `?`.

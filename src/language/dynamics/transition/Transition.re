@@ -316,30 +316,29 @@ module type EV_MODE = {
   let otherwise: (Environment.t(Exp.t), 'a) => requirements(unit, 'a);
 };
 
+let has_proof =
+  TypWalk.somewhere(ty =>
+    switch (ty.term) {
+    | ProofOf(_) => true
+    /* No other type holds an expression. */
+    | _ => false
+    }
+  );
+
 /* Whether an item that does not run has an expression in it: a hole item what
    was written there, and a type item a `proof_of`. */
-let holds_expression: Mod.t => bool = {
-  let has_proof =
-    TypWalk.somewhere(ty =>
-      switch (ty.term) {
-      | ProofOf(_) => true
-      /* No other type holds an expression. */
-      | _ => false
-      }
-    );
-  (item: Mod.t) =>
-    switch (item.term) {
-    | MultiHole(_) => true
-    | ModType(_, ty) => has_proof(ty)
-    | Invalid(_)
-    | EmptyHole
-    | ModLet(_)
-    | ModRenamed(_)
-    | ModuleMod(_)
-    | ModExp(_)
-    | ModVal(_) => false
-    };
-};
+let holds_expression: Mod.t => bool = (item: Mod.t) =>
+  switch (item.term) {
+  | MultiHole(_) => true
+  | ModType(_, ty) => has_proof(ty)
+  | Invalid(_)
+  | EmptyHole
+  | ModLet(_)
+  | ModRenamed(_)
+  | ModuleMod(_)
+  | ModExp(_)
+  | ModVal(_) => false
+  };
 
 /* The environment in which a closed fixpoint's body runs: the same at every
    recursive call. Kept for the FixF node, as each lookup of the fixpoint's
@@ -679,6 +678,19 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution => d |> Substitution.in_exp(env)
       };
 
+    /* A signature and the module it checks must agree on the values of
+       names in proof_of. The stepper has already substituted those values.
+       A parameter pattern belongs to the function's defining environment. */
+    let close_type = (env, ty) =>
+      switch (mode) {
+      | `Environment when has_proof(ty) =>
+        Typ.map_term(~f_exp=_ => Substitution.in_exp(env), ty)
+      | `Substitution
+      | `Environment => ty
+      };
+    let match_in = (env, pat, value) =>
+      matches(~close_type=close_type(env), targets, pat, value);
+
     /* Expressions inside a malformed label are not evaluated. Close just
        those expressions where the label occurs. Closing the whole projection
        could capture names in its receiver, and a closure around a tuple would
@@ -736,7 +748,7 @@ module Transition = (EV: EV_MODE) => {
       and. d1' =
         req_final(req(env), d1 => Let1(dp, d1, d2) |> wrap_ctx, d1);
       let.wrap_closure _ = (env, Let(dp, d1', d2) |> rewrap);
-      let { matches, samples } = matches(targets, dp, d1');
+      let { matches, samples } = match_in(env, dp, d1');
       let matches_str = {
         switch (matches) {
         | IndetMatch
@@ -1141,7 +1153,7 @@ module Transition = (EV: EV_MODE) => {
         /* One that takes no argument is no function. */
         | Constructor(_) => Ascriptions.is_nullary(d1') ? Indet : Constructor
         | FunEnv(dp, d3, replacement_env) =>
-          let matches = matches(targets, dp, d2');
+          let matches = match_in(replacement_env, dp, d2');
           switch (matches.matches) {
           | IndetMatch
           | DoesNotMatch => Indet
@@ -1165,7 +1177,7 @@ module Transition = (EV: EV_MODE) => {
             });
           };
         | FunNoEnv(dp, d3) when Poly.equal(mode, `Substitution) =>
-          let matches = matches(targets, dp, d2');
+          let matches = match_in(env, dp, d2');
           switch (matches.matches) {
           | IndetMatch
           | DoesNotMatch => Indet
@@ -1627,7 +1639,7 @@ module Transition = (EV: EV_MODE) => {
         fun
         | [] => None
         | [(dp, d2), ...rules] => {
-            let matches = matches(targets, dp, d1');
+            let matches = match_in(env, dp, d1');
             switch (matches.matches) {
             | Matches(env') => Some((dp, env', d2, matches.samples))
             | DoesNotMatch => next_rule(rules)
@@ -1696,7 +1708,9 @@ module Transition = (EV: EV_MODE) => {
     | DynamicErrorHole(_) =>
       let. _ = otherwise(env, d);
       Indet;
-    | Asc(d', t) =>
+    | Asc(d', annotation) =>
+      let t = close_type(env, annotation);
+      let d = phys_equal(t, annotation) ? d : Asc(d', t) |> rewrap;
       switch (Ascriptions.transition(d)) {
       | Some(d') =>
         let. _ = otherwise(env, d);
@@ -1732,7 +1746,7 @@ module Transition = (EV: EV_MODE) => {
           })
         | None => Constructor
         };
-      }
+      };
     | Undefined =>
       let. _ = otherwise(env, d);
       Indet;
@@ -1817,18 +1831,35 @@ module Transition = (EV: EV_MODE) => {
            follow, so once it is done the module is a value. A probed literal
            keeps its id, so re-traversing the module would sample it twice. */
         let is_last = Option.is_none(snd(Mod.split_pending(suffix)));
-        /* A binding item: its definition evaluated, then matched against
-           the pattern, the bindings scoping over the items after it. */
-        let bind = (dp: Pat.t, d1) => {
-          let. _ = otherwise(env, d1 => rebuild(Mod.with_def(item, d1)))
+        /* An early binding in the stepper may leave steps in a ModVal.
+           They remain available even while a later item cannot match. The
+           evaluator has already run those definitions, including probes. */
+        let (let.definition) = (d1, rule) => {
+          let. _ =
+            otherwise(env, (_, d1) => rebuild(Mod.with_def(item, d1)))
+          and. _ =
+            req_all_final(
+              req(env),
+              (ctx, ds) => ModuleVal(items, ctx, ds) |> wrap_ctx,
+              switch (mode) {
+              | `Environment => []
+              | `Substitution => Mod.modval_defs(prefix)
+              },
+            )
           and. d1' =
             req_final(
               req(env),
               d1 => ModuleItem(prefix, item, d1, suffix) |> wrap_ctx,
               d1,
             );
+          rule(d1');
+        };
+        /* A binding item: its definition evaluated, then matched against
+           the pattern, the bindings scoping over the items after it. */
+        let bind = (dp: Pat.t, d1) => {
+          let.definition d1' = d1;
           let.wrap_closure _ = (env, rebuild(Mod.with_def(item, d1')));
-          let { matches, samples } = matches(targets, dp, d1');
+          let { matches, samples } = match_in(env, dp, d1');
           switch (matches) {
           | IndetMatch
           | DoesNotMatch => Indet
@@ -1922,14 +1953,8 @@ module Transition = (EV: EV_MODE) => {
           };
         switch (item.term) {
         | ModExp(d1) =>
-          let. _ = otherwise(env, d1 => rebuild(Mod.with_def(item, d1)))
-          and. d1' =
-            req_final(
-              req(env),
-              d1 => ModuleItem(prefix, item, d1, suffix) |> wrap_ctx,
-              d1,
-            );
           /* The item is rendered as its expression. */
+          let.definition d1' = d1;
           discard(DHExp.rep_id(d1'));
         | ModLet(dp, d1)
         | ModRenamed(_, dp, d1) => bind(dp, d1)

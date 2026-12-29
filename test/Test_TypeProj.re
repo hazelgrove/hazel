@@ -618,51 +618,60 @@ let sampled_readings =
     ),
     ((left, (arg, ty))) => {
       let tuple = x => left ? "(" ++ x ++ ", 1)" : "(1, " ++ x ++ ")";
-      let (probes, statics) =
-        Test_DynamicTypInfer.evaluate_probes(
-          "let f = fun x -> ^^statics("
-          ++ tuple("x")
-          ++ ") in f("
-          ++ arg
-          ++ ")",
+      let observe_parts = wrap => {
+        let (probes, statics) =
+          Test_DynamicTypInfer.evaluate_probes(
+            "let f = fun x -> ^^statics("
+            ++ wrap("x")
+            ++ ") in f("
+            ++ arg
+            ++ ")",
+          );
+        let (id, samples) =
+          switch (Id.Map.to_alist(probes)) {
+          | [(id, [_] as samples)] => (id, samples)
+          /* Each generated program has one probe evaluated once. */
+          | _ => fail("expected a single probe with one sample")
+          };
+        let info = Statics.Map.lookup(id, statics) |> Option.value_exn;
+        let term = AtOnce.exp(wrap(arg));
+        let value =
+          Statics.Map.lookup(
+            Exp.rep_id(term),
+            Test_Statics_Prelude.statics(term),
+          )
+          |> Option.value_exn;
+        let (globals, read) = observe(globals);
+        let view =
+          offside(
+            ~globals,
+            ~model="Dynamic",
+            ~dynamics={
+              samples,
+              sample_focus: Sample.Focus.init,
+              pinned_interval: None,
+            },
+            info,
+          );
+        let shown = H.select_first_exn(view, ~selector=".type-cell") |> read;
+        let learned =
+          H.select(view, ~selector=".dynamic > .token")
+          |> List.map(~f=H.inner_text);
+        check(
+          list(string),
+          "type of the value",
+          at_cursor(~globals, read, value),
+          [shown],
         );
-      let (id, samples) =
-        switch (Id.Map.to_alist(probes)) {
-        | [(id, [_] as samples)] => (id, samples)
-        /* Each generated program has one probe evaluated once. */
-        | _ => fail("expected a single probe with one sample")
-        };
-      let info = Statics.Map.lookup(id, statics) |> Option.value_exn;
-      let term = AtOnce.exp(tuple(arg));
-      let value =
-        Statics.Map.lookup(
-          Exp.rep_id(term),
-          Test_Statics_Prelude.statics(term),
-        )
-        |> Option.value_exn;
-      let (globals, read) = observe(globals);
-      let view =
-        offside(
-          ~globals,
-          ~model="Dynamic",
-          ~dynamics={
-            samples,
-            sample_focus: Sample.Focus.init,
-            pinned_interval: None,
-          },
-          info,
-        );
-      let shown = H.select_first_exn(view, ~selector=".type-cell") |> read;
-      let learned =
-        H.select(view, ~selector=".dynamic > .token")
-        |> List.map(~f=H.inner_text);
-      check(
-        list(string),
-        "type of the value",
-        at_cursor(~globals, read, value),
-        [shown],
+        check(list(string), "runtime tokens", [ty], learned);
+      };
+      observe_parts(tuple);
+      /* Keep the same single runtime contribution when a module
+         supplies the surrounding structure. */
+      observe_parts(x =>
+        left ? "{let a=" ++ x ++ "; let b=1}" : "{let b=1; let a=" ++ x ++ "}"
       );
-      check(list(string), "runtime tokens", [ty], learned);
+      observe_parts(x => "{module M={let p=" ++ tuple(x) ++ "}; let b=1}");
       true;
     },
   );

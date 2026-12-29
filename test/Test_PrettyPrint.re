@@ -1545,20 +1545,33 @@ let respace_tests = [
     "Formatting a displayed type leaves no space after its hole",
     `Quick,
     () => {
-      let source = "fun x -> if x then (if false then Some(true) else None) else x";
-      let (_, program) =
-        Language.StandaloneProgram.statics_and_elab(AtOnce.exp(source));
-      let text =
-        segmentize(program)
-        |> PrettySegment.prettify(~width=56)
-        |> Printer.of_segment(~holes="?");
-      check(
-        bool,
-        text,
-        true,
-        String.is_substring(text, ~substring="Some(?)"),
+      let displayed = (source, expected) => {
+        let (_, program) =
+          Language.StandaloneProgram.statics_and_elab(AtOnce.exp(source));
+        let text =
+          segmentize(program)
+          |> PrettySegment.prettify(~width=56)
+          |> Printer.of_segment(~holes="?");
+        check(
+          bool,
+          text,
+          true,
+          String.is_substring(text, ~substring=expected),
+        );
+        check(
+          bool,
+          text,
+          false,
+          String.is_substring(text, ~substring="(? )"),
+        );
+      };
+      /* The inferred type keeps its name. Also exercise the constructor
+         directly, where the same hole sits in a sum. */
+      displayed(
+        "fun x -> if x then (if false then Some(true) else None) else x",
+        "Option(?)",
       );
-      check(bool, text, false, String.is_substring(text, ~substring="(? )"));
+      displayed("fun (x : (+ None + Some(?))) -> x", "Some(?)");
     },
   ),
   test_case(

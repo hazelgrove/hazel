@@ -1,12 +1,28 @@
 open Util;
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
-type t('a) = list('a);
+type t('a) = {
+  items: list('a),
+  guard: option(list(string)),
+};
 
-let of_items = items => items;
+let of_items = items => {
+  items,
+  guard: None,
+};
+let items = s => s.items;
+let sealed = (~assumed, s) => {
+  ...s,
+  guard: Some(assumed),
+};
+let guard = s => s.guard;
 
-let items = closed => closed;
+let map = (f, s) => {
+  ...s,
+  items: List.map(s.items, ~f),
+};
 
-let map = (f, items) => List.map(items, ~f);
-
-let filter = (f, items) => List.filter(items, ~f);
+let filter = (f, s) => {
+  ...s,
+  items: List.filter(s.items, ~f),
+};

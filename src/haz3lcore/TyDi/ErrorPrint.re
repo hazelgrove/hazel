@@ -369,6 +369,13 @@ let fits_at_written_signature = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): bool =>
   Option.is_some(ModuleHelpers.at_written_signature(ctx, ~ana, syn));
 let write_signature = "; to leave out its other members, write the signature at the module, e.g. (m : S)";
 
+let proof_escapes = name =>
+  "This type mentions "
+  ++ name
+  ++ " in a proof, but "
+  ++ name
+  ++ " goes out of scope here";
+
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   switch (m) {
@@ -433,6 +440,7 @@ let core_mark_string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
+  | ProofEscapes(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
@@ -541,6 +549,7 @@ let exp_mark_to_string =
     )
   | LabelNotFound(name, labels) =>
     string_of_parts(ctx, label_not_found_parts(name, labels))
+  | ProofEscapes(name) => proof_escapes(name)
   | ModuleMissingMembers(names) =>
     string_of_parts(ctx, module_missing_members_parts(names))
   | ModuleMemberNotFound(not_found) =>
@@ -662,6 +671,7 @@ let typ_mark_string =
   | TypParseFailure => "Parse failure"
   | TypEntryDependsOnItself(ty) =>
     prn("The type of entry %s depends on itself", Print.typ_in(ctx, ty))
+  | ProofEscapes(name) => proof_escapes(name)
   | TypWantProduct(ty) =>
     string_of_parts(ctx, want_product_parts(~projection, ty))
   | ModuleTypeMemberNotFound(member, not_found) =>
@@ -761,6 +771,7 @@ let sig_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
+  | ProofEscapes(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
@@ -823,6 +834,7 @@ let tpat_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
+  | ProofEscapes(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)

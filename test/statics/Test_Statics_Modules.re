@@ -5265,6 +5265,77 @@ let test_sig_base_type_item_not_exported =
     },
   );
 
+let test_proof_escape =
+  Alcotest.test_case(
+    "A proof in a result type cannot outlive the value it names",
+    `Quick,
+    () => {
+      let escapes = (name, source) => {
+        let names =
+          marks_of(source)
+          |> List.filter_map(
+               ~f=
+                 fun
+                 | Language.Mark.ProofEscapes(x) => Some(x)
+                 | _ => None,
+             )
+          |> List.dedup_and_sort(~compare=String.compare);
+        Alcotest.(check(list(string)))(source, [name], names);
+      };
+      List.iter(
+        [
+          "let x=true in {type T=proof_of x end}",
+          "fun (x : Int, p : proof_of (let g(y) = 1 in x) == 1 end) -> p",
+          "let m = (let x=true in { type T = proof_of x end;let a=1}) in let x=false in (m : {type T=proof_of x end;let a:Int}).a",
+          "fun (x:Bool) -> {type T=proof_of x end}",
+          "case true | x => {type T=proof_of x end} end",
+          "{let x=true;type T=proof_of x end}",
+          "{let x=true;module I={type T=proof_of x end}}",
+          "({let x=true;type T=proof_of x end}:{let x:Bool;type T=proof_of x end}).x",
+          "type S = { let x : Bool; type P = proof_of x end } in 1",
+          "let x=true in type P=proof_of x end in (?:P)",
+          "let x=true in theorem p=x in p",
+          "module x={let y=true} in {type T=proof_of x.y end}",
+          "let (x,y)=(true,1) in [{type T=proof_of x end}]",
+          "let x=true in (fun (a:proof_of x end) -> a)",
+          "let x=true in type P=proof_of x end in fun x -> (?:P)",
+        ],
+        ~f=escapes("x"),
+      );
+      List.iter(
+        [
+          "module M = { let y = true } in { type T = proof_of M.y end }",
+          "module M = { type T = Bool } in type N = Int in let p : proof_of module N = M in (true : N.T) == true end = ? in p",
+          "{ module M = { let y = true }; type T = proof_of M.y end }",
+          "type S = { module M : { let y : Bool }; type P = proof_of M.y end } in 1",
+          "module M = { let y = true } in (?:proof_of M.y end)",
+          "module M = { let y = true } in let f=fun v -> (?:proof_of M.y end) in f",
+        ],
+        ~f=escapes("M"),
+      );
+      escapes(
+        "N",
+        "module M = { let y = true } in module N=M in {type T=proof_of N.y end}",
+      );
+      List.iter(
+        [
+          "module M = { let y = true } in {type T=proof_of (module M={let y=false} in M.y) end}",
+          "module M = { type T = Bool } in {type P = proof_of (true : M.T) end}",
+          "let m = { type T = Bool } in {type P = proof_of (true : m.T) end}",
+          "module M = { let y = true } in type S=+M in {type P = proof_of M==M end}",
+          "let x = true in ({ type T = proof_of x end; let a = 1 } : { type T = proof_of x end; let a : Int }).a",
+          "let x = true in let n = {type P=proof_of x end;let a=5} in let f = fun (m : {type P = proof_of x end; let a:Int}) -> m.a in let x = false in f(n)",
+          "let x=true in let m = {type T=proof_of x end} in let n = (let x=false in m) in 1",
+          "let x=true in {type T=proof_of (let x=false in x) end}",
+          "let x=true in ({let f=fun (y:proof_of x end) -> y;let z=3}).z",
+          "let x=true in type P=proof_of x end in let f=fun x -> (?:P) in 0",
+        ],
+        ~f=source =>
+        Alcotest.(check(int))(source, 0, List.length(marks_of(source)))
+      );
+    },
+  );
+
 let test_proof_of_binding_scoping =
   Alcotest.test_case(
     "proof_of types resolve pattern, function-sugar, ModuleExp, and unit-tuple bindings like statics",
@@ -5978,6 +6049,67 @@ let tests = (
     test_member_typed_through_substituted_member,
     test_shadowed_alias_closes_members_without_capture,
     test_sub_module_path_function_cannot_be_compared,
+    Alcotest.test_case(
+      "A recursive signature compares only functions reached through values",
+      `Quick,
+      () => {
+      List.iter(
+        [
+          (
+            "type R = {type F = Int -> Int; let f : R.F} in let m : R = {type F = Int -> Int; let f = fun x -> x} in m == m",
+            true,
+          ),
+          (
+            "type R = {type F = Int -> Int; let f : R.F} in fun (m : R) -> m != m",
+            true,
+          ),
+          (
+            "type R(a) = {type F(b) = b -> a; let f : R(a).F(a)} in fun (m : R(Int)) -> m == m",
+            true,
+          ),
+          (
+            "type R = {type F = Int -> Int; let tag : Int; let next : [R]} in fun (m:R) -> m == m",
+            false,
+          ),
+          (
+            "type R = {type F = Int -> Int; let next : [R]; let f : R.F} in fun (m:R) -> m == m",
+            true,
+          ),
+          (
+            "type R = {type F(a)=Int; let f : R.F(Int->Int)} in fun (m:R) -> m == m",
+            false,
+          ),
+          (
+            "type R = {type F(a)=+X(R.F(a))+Y(a); let f : R.F(Int->Int)} in fun (m:R) -> m == m",
+            true,
+          ),
+          (
+            "type R = {type F(a)=+X(R.F(a))+Y; let f : R.F(Int->Int)} in fun (m:R) -> m == m",
+            false,
+          ),
+        ],
+        ~f=((source, has_function)) => {
+          let marks = marks_of(source);
+          Alcotest.(check(bool))(
+            source,
+            true,
+            switch (marks, has_function) {
+            | (
+                [
+                  Language.Mark.CompareFun({
+                    found: { members: ["f"], _ },
+                    _,
+                  }),
+                ],
+                true,
+              )
+            | ([], false) => true
+            | _ => false
+            },
+          );
+        },
+      )
+    }),
     test_rec_signature_binder_is_closed,
     test_annotated_member_checked_against_signature,
     test_annotated_member_checked_alongside_type_member,
@@ -6248,6 +6380,7 @@ let tests = (
       {|module m = { type T = Bool } in let (_, y) = fix (m : { type T = Int }, x : m.T) -> ({ type T = Int }, 1) in y+1|},
       Some(int()),
     ),
+    test_proof_escape,
     test_proof_of_binding_scoping,
     test_sig_base_type_item_not_exported,
     test_type_hole_head_stands_for_missing_members,
