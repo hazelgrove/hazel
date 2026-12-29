@@ -5253,29 +5253,38 @@ and module_head = (~rec_counter, ~forms=?, ctx, head) => {
       None;
     } else {
       let forms = Option.value_or_thunk(forms, ~default=() => in_scope(ctx));
-      switch (operand_of(forms.within, ctx, head)) {
-      | Own(_)
-      | Recursive =>
-        let* found = Result.ok(find_entry(forms, ctx, head));
-        /* An entry's head is known before applying its arguments.
-           In particular a tuple stays a tuple. Instantiating all its
-           fields to ask this at every projection repeats the whole
-           definition at each step of a recursive family. */
-        let* () = Option.some_if(Ctx.may_be_module(found.head), ());
-        let next =
-          weak_head_normalize(
-            ~rec_counter=rec_counter + 1,
-            ~forms,
-            ~entries=Kept,
-            ~recursive_names=true,
-            ctx,
-            defined(found),
-          );
-        go(Some(forms), left - 1, next);
-      | Tuple(_)
-      | NoEntries
-      | Variable(_) => None
-      };
+      let* (entry, after) =
+        switch (operand_of(forms.within, ctx, head)) {
+        | Own(_)
+        | Recursive => Some((head, []))
+        | Variable(None) =>
+          /* R..F(Int) first selects F. Its application and any
+             following projections belong to the entry, not to R. */
+          let+ ({ head, args, path, _ }, after) = recursive_instance(head);
+          (take_path(at_args(head, args), path), after);
+        | Variable(Some(_))
+        | Tuple(_)
+        | NoEntries => None
+        };
+      let* found = Result.ok(find_entry(forms, ctx, entry));
+      /* An entry's head is known before applying its arguments.
+         In particular a tuple stays a tuple. Instantiate its fields
+         only if a further selection asks for one. */
+      let* () =
+        Option.some_if(
+          !List.is_empty(after) || Ctx.may_be_module(found.head),
+          (),
+        );
+      let next =
+        weak_head_normalize(
+          ~rec_counter=rec_counter + 1,
+          ~forms,
+          ~entries=Kept,
+          ~recursive_names=true,
+          ctx,
+          entry_after(defined(found), after),
+        );
+      go(Some(forms), left - 1, next);
     };
   go(forms, max_family_unfoldings, head);
 }

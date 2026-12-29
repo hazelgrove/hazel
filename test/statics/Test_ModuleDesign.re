@@ -912,6 +912,19 @@ let m : R = { type F(a) = (a, Option(R..F([a]))); let x = (1, None) } in m.x|},
     Runs("(1, None)"),
   ),
   line(
+    "a module parameter at an applied recursive member",
+    {|type R = { type F(a) = { type T = (a, Option(R..F(a)..T)); let x : T } } in
+let f = fun (m : R..F(Int)) -> m.x in 1|},
+    Runs("1"),
+  ),
+  line(
+    "a second seal at a recursive entry with arguments on either side",
+    {|type R(b) = { type F(a) = { type T; let x : T; let back : [R(b)..F(a)] } } in
+fun (m : R(Bool)..F(Int)) ->
+  module N : R(Bool)..F(Int) = m in let x : m.T = N.x in 1|},
+    Errors(["N.x: Expecting type m.T but got inconsistent type N.T"]),
+  ),
+  line(
     "a later application of a recursive member still checks the argument",
     {|type R = { type F(a) = { type T = (a, Option(R..F([a])..T)) } } in
 let x : R..F(Int)..T = (1, Some([true], None)) in x|},
