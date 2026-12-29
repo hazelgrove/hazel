@@ -375,4 +375,6 @@ async function main() {
     assert.deepEqual(branch.scroll[group], base.scroll[group], group + " scrolled place");
   }
 }
-main().catch(e => { console.error(e); process.exitCode = 1; });
+if (require.main === module) main().catch(e => { console.error(e); process.exitCode = 1; });
+
+module.exports = {cards, harness, position, probe, scratch, settle};
