@@ -54,6 +54,17 @@ let zipper_of = (text: string): Zipper.t =>
   | None => failwith("editorWork: cannot parse a generated program")
   };
 
+/* The same program with every id fresh. Every memo table along the
+   pipeline is keyed on syntax that includes ids, so this is a program
+   none of them has seen, without clearing anything. */
+let fresh_copy =
+    (~make=Util.Id.mk, ~renaming=ref(Util.Id.Map.empty), z: Zipper.t)
+    : Zipper.t =>
+  ZipperBase.map_segments(
+    ~ancestor_id=Segment.IDs.fresh(~make, ~renaming),
+    seg => fst(Segment.IDs.replace(~make, ~renaming, seg)),
+    z,
+  );
 /* --- The pipeline --- */
 
 let statics =
