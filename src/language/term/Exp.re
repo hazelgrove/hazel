@@ -718,7 +718,7 @@ let (replace_all_ids, replace_all_ids_typ, derive_all_ids) = {
     | [id, ..._] => Id.derive(~salt, id)
     | [] => Id.mk();
   let fresh = retag(next_fresh);
-  let walk = (next_id, e) => {
+  let walk = (~next_id, ~next_implicit, e) => {
     let tag_fn = retag(next_id);
     let f
         :
@@ -741,12 +741,7 @@ let (replace_all_ids, replace_all_ids_typ, derive_all_ids) = {
       switch (Sig.is_hole(item) ? IdTagged.place(item) : None) {
       | None => f(continue, item)
       | Some(place) =>
-        let new_id =
-          switch (item.annotation.ids) {
-          | [id, ..._] when Id.is_implicit(id) => next_id([id])
-          | [_, ..._]
-          | [] => next_id([Id.mk_implicit()])
-          };
+        let new_id = next_implicit(item.annotation.ids);
         let annotation = {
           ...IdTagged.IdTag.mk_internal([new_id, place]),
           lexeme: item.annotation.lexeme,
@@ -788,7 +783,7 @@ let (replace_all_ids, replace_all_ids_typ, derive_all_ids) = {
      own: a type variable is named by the site that bound it, whatever ids the
      copies of that binder have. */
   (
-    walk(next_fresh),
+    walk(~next_id=next_fresh, ~next_implicit=_ => Id.mk_implicit()),
     ty =>
       Typ.map_term(
         ~f_exp=f_fresh,
@@ -803,7 +798,15 @@ let (replace_all_ids, replace_all_ids_typ, derive_all_ids) = {
         ~f_eq=fresh,
         ty,
       ),
-    (~salt, e) => walk(next_derive(~salt), e),
+    (~salt, e) =>
+      walk(
+        ~next_id=next_derive(~salt),
+        ~next_implicit=
+          fun
+          | [id, ..._] => Id.derive_implicit(~salt, id)
+          | [] => Id.mk_implicit(),
+        e,
+      ),
   );
 };
 
