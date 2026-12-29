@@ -178,7 +178,7 @@ let own_error_ids = (e: Exp.t): Exp.t => {
         /* A call is written with the builtin's name, not as a function value. */
         | Ap(way, { term: BuiltinFun(name), _ } as fn, arg) => {
             ...operation,
-            term:
+            term: (
               Ap(
                 way,
                 {
@@ -186,7 +186,8 @@ let own_error_ids = (e: Exp.t): Exp.t => {
                   term: Var(name),
                 },
                 arg,
-              ),
+              ): Exp.term
+            ),
           }
         /* An operator has no name to print. */
         | _ => operation
