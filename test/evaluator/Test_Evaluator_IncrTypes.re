@@ -167,8 +167,7 @@ let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
   );
 };
 
-/* Where the program has another term at an id than what the user wrote there:
-   the tuple that closes a module, and a fixpoint. */
+/* An edit under a module and a fixpoint, with and without probes. */
 let test_other_term_at_id = () =>
   List.iter(
     [

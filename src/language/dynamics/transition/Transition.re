@@ -1879,14 +1879,14 @@ module Transition = (EV: EV_MODE) => {
                 at: Some(Mod.rep_id(item)),
               });
             } else {
-              /* Fresh id: a probe on the module samples its value once, at
-                 this level. The new bindings scope over the items after
-                 this one, not the members already evaluated before it. */
+              /* The module's probe samples its value once at this level.
+                 The items after this binding run in its scope. EvalInfo
+                 records that suffix at the first item in it. */
               switch (mode) {
               | `Environment =>
                 ModuleStep({
                   items: prefix',
-                  rest: subst_env(env'', Module(suffix) |> DHExp.fresh),
+                  rest: subst_env(env'', Mod.suffix(suffix)),
                   side_effects,
                   kind,
                 })
@@ -1914,7 +1914,7 @@ module Transition = (EV: EV_MODE) => {
           | `Environment when !is_last =>
             ModuleStep({
               items: prefix,
-              rest: Module(suffix) |> DHExp.fresh,
+              rest: Mod.suffix(suffix),
               side_effects: [],
               kind: ModuleDiscardExp,
             })

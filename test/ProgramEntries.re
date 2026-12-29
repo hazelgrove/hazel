@@ -74,25 +74,8 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
     run := outside;
     t;
   };
-  /* Gives the expression back with a read of each name that a probe in it
-     captures, so that free_vars counts those too, but for the ones bound
-     between. */
-  let f_run = (continue, e: Exp.t): Exp.t => {
+  let check_entry = (e, probes, with_captures) => {
     let id = Exp.rep_id(e);
-    let (probes, with_captures) = within(id, () => continue(e));
-    let with_captures =
-      Id.Map.mem(probe_ids, id)
-        ? Exp.fresh(
-            Tuple(
-              [with_captures]
-              @ List.map(
-                  Statics.Map.refs_in(info_map, id), ~f=(b: Binding.t) =>
-                  Exp.fresh(Var(b.name))
-                )
-              |> List.map(~f=e => Grammar.Unlabeled(e)),
-            ),
-          )
-        : with_captures;
     switch (EvalInfo.find_opt(id, eval_info)) {
     | None => ()
     | Some({ program_term, co_ctx, probe_targets }) =>
@@ -130,6 +113,57 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
         );
       };
     };
+  };
+  /* A suffix shares the program items and runs with earlier bindings
+     already in scope. Each such entry must cover just as much as a
+     source expression, measured independently of its enclosing module. */
+  let item_probes = ref(Id.Map.empty);
+  let f_mod = (continue, item: Mod.t) => {
+    let id = Mod.rep_id(item);
+    let (probes, item) = within(id, () => continue(item));
+    item_probes := Id.Map.set(item_probes^, ~key=id, ~data=probes);
+    item;
+  };
+  let rec suffixes = (items: list(Mod.t), captured) =>
+    switch (items, captured) {
+    | ([item, ...rest], [_, ...tail]) =>
+      let probes =
+        List.fold(
+          Id.Set.to_list(Id.Map.find_exn(item_probes^, Mod.rep_id(item))),
+          ~init=suffixes(rest, tail),
+          ~f=Id.Set.add,
+        );
+      if (Option.is_some(Mod.suffix_id(item))) {
+        check_entry(Mod.suffix(items), probes, Mod.suffix(captured));
+      };
+      probes;
+    | _ => Id.Set.empty
+    };
+  /* Gives the expression back with a read of each name that a probe in it
+     captures, so that free_vars counts those too, but for the ones bound
+     between. */
+  let f_run = (continue, e: Exp.t): Exp.t => {
+    let id = Exp.rep_id(e);
+    let (probes, with_captures: Exp.t) = within(id, () => continue(e));
+    switch (e.term, with_captures.term) {
+    | (Module([_, ...items]), Module([_, ...captured])) =>
+      ignore(suffixes(items, captured))
+    | _ => ()
+    };
+    let with_captures =
+      Id.Map.mem(probe_ids, id)
+        ? Exp.fresh(
+            Tuple(
+              [with_captures]
+              @ List.map(
+                  Statics.Map.refs_in(info_map, id), ~f=(b: Binding.t) =>
+                  Exp.fresh(Var(b.name))
+                )
+              |> List.map(~f=e => Grammar.Unlabeled(e)),
+            ),
+          )
+        : with_captures;
+    check_entry(e, probes, with_captures);
     with_captures;
   };
   let f_exp = (continue, e) =>
@@ -145,6 +179,7 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
     Exp.map_term(
       ~f_exp,
       ~f_pat,
+      ~f_mod,
       ~f_typ=(_, _) => Typ.temp(Unknown(Internal)),
       ~f_label=not_run,
       elab,

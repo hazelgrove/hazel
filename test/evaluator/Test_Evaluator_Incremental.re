@@ -3681,12 +3681,60 @@ let test_same_value = () => {
   expect("closures within closures", true, nested(60), nested(60));
 };
 
-/* A module's id is on the tuple of its members, whose names are bound inside
- * the module, so what is at that id reads names that the module does not. */
+/* Later items see the changed binding, as does the exported member. */
 let test_module_member_edit = () => {
   let exp =
     parse_exp("module M = { let a = 1; let b = a + 2 } in (M.a, M.b)");
   check_edit(~expected="(5, 7)", exp, replace_int_lit(~from=1, ~to_=5, exp));
+};
+
+/* The later A does not replace what B names. After the last use of B
+   the suffix can be taken from the cache, even after a whole-module hit. */
+let test_module_suffix = () => {
+  let exp =
+    parse_exp(
+      "{ module A = { type T = Int; let x = 1 }; module B = A; module A = { let x = 7 }; let both = ((B.x : B.T), A.x); let last = 42 }",
+    );
+  let (both, last) =
+    switch (exp.term) {
+    | Module([_, _, _, both, last]) => (Mod.rep_id(both), Mod.rep_id(last))
+    | _ => fail("expected five members")
+    };
+  let (_, _, prev) = eval_incr(exp);
+  let prev = rerun(~prev, exp);
+  check(
+    bool,
+    "the unchanged module was reused",
+    true,
+    directly_reused(Exp.rep_id(exp), prev),
+  );
+  let edited = replace_int_lit(~from=1, ~to_=5, exp);
+  let (value, _, cache) = eval_incr(~prev, edited);
+  let (fresh, _, _) = eval_incr(edited);
+  check(dhexp_typ, "both names have their current values", fresh, value);
+  check(bool, "B was read again", false, directly_reused(both, cache));
+  check(
+    bool,
+    "the suffix after the last read was reused",
+    true,
+    directly_reused(last, cache),
+  );
+  let frozen = IncrEval.frozen_ids(cache);
+  let marked = id => List.mem(frozen, id, ~equal=Id.equal);
+  check(bool, "the changed item is not frozen", false, marked(both));
+  check(bool, "the reused item is frozen", true, marked(last));
+  List.iter(
+    [
+      "module A = { let x = 1 } in module B = A in { let n = 0; module C = B; let y = C.x }",
+      "module M = { module A = { let x = 1 }; let (b,z) = (A,0); module C = b; let y = C.x } in M.y",
+      "module M = { module A = { let x = 1 }; module B = A; 0; type P = proof_of B.x == 2 end } in M",
+      "let a = 1 in { let x = a; let (y,z) = ?; let w = x }",
+    ],
+    ~f=src => {
+      let exp = parse_exp(src);
+      check_shown_edit(exp, replace_int_lit(~from=1, ~to_=5, exp));
+    },
+  );
 };
 
 /* The meta-variables of a filter's pattern are not in the environment. */
@@ -3943,8 +3991,8 @@ let test_quoted_variables_are_free = () => {
 
 /* An explicit probe captures bindings listed in its `refs_in` (from `co_ctx`),
  * which may include names absent from the elaborated expression's own free
- * variables (module type projections like `M.T`, or outer names discarded
- * inside a module whose id sits on its lowered export tuple). Editing such a
+ * variables (for example, a module type projection such as `M.T` that
+ * elaboration has resolved to Int). Editing such a
  * binding must invalidate the probe's entry so its captured environment stays
  * fresh, while probe-only refs absent from the environment (like an unshadowed
  * recursive binder name) must not block reuse. */
@@ -3991,6 +4039,12 @@ let test_explicit_probe_captured_bindings_stay_fresh = () => {
     fun
     | Asc(_) => true
     /* Only the ascription is the probe target, whatever other forms exist. */
+    | _ => false,
+  );
+  check_probed_edit(
+    "module M = { let x = 1; type T = Int } in module N = M in { let a = 0; let b = (2 : N.T) }",
+    fun
+    | Asc(_) => true
     | _ => false,
   );
   check_probed_edit(
@@ -4958,6 +5012,11 @@ let m = { type T = proof_of x == 0 end; let a = 1 } in
       "an edited member of a module changes the module",
       `Quick,
       test_module_member_edit,
+    ),
+    test_case(
+      "A module suffix after the last read of an alias",
+      `Quick,
+      test_module_suffix,
     ),
     test_case(
       "a program with a filter is reused",

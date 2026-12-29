@@ -1521,8 +1521,8 @@ let shadowed_member_test = () => {
   within_budget("edit before a shadowing binding", ~budget=120, steps);
 };
 
-/* Each successive member depends on the earlier exports. Marshal
-   counts the shared parts of their projected maps only once. */
+/* Each entry shares its remaining items with the enclosing module.
+   Marshal counts the shared parts of the program and values once. */
 let module_cache_test = () => {
   let members =
     List.init(64, ~f=i => Printf.sprintf("let x%d = %d", i, i))
@@ -1533,7 +1533,7 @@ let module_cache_test = () => {
   within_budget(
     "Cache for 64 module members",
     ~what=Bytes,
-    ~budget=33500,
+    ~budget=25400,
     String.length(Stdlib.Marshal.to_string(cache, [])),
   );
 };
