@@ -925,6 +925,16 @@ fun (m : R(Bool)..F(Int)) ->
     Errors(["N.x: Expecting type m.T but got inconsistent type N.T"]),
   ),
   line(
+    "an applied recursive member in the middle of a value path",
+    {|type H = { type T; let x : T } in
+type R = { type F(a) = { module J : a; let back : [R..F(a)] } } in
+module Q : { module A : R..F(H) } = { module A = { module J = { type T = Int; let x = 1 }; let back = [] } } in
+(Q.A.J.x : String)|},
+    Errors([
+      "Q.A.J.x: Expecting type String but got inconsistent type Q.A.J.T",
+    ]),
+  ),
+  line(
     "a later application of a recursive member still checks the argument",
     {|type R = { type F(a) = { type T = (a, Option(R..F([a])..T)) } } in
 let x : R..F(Int)..T = (1, Some([true], None)) in x|},

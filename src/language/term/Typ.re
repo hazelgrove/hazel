@@ -5260,7 +5260,17 @@ and module_head = (~rec_counter, ~forms=?, ctx, head) => {
         | Variable(None) =>
           /* R..F(Int) first selects F. Its application and any
              following projections belong to the entry, not to R. */
-          let+ ({ head, args, path, _ }, after) = recursive_instance(head);
+          /* In the middle of Q.A.J the recursive callee can
+             still be the name R. Resolve it before finding its entry. */
+          let closed =
+            weak_head_normalize(
+              ~forms,
+              ~rec_counter=rec_counter + 1,
+              ctx,
+              head,
+            );
+          let+ ({ head, args, path, _ }, after) =
+            recursive_instance(closed);
           (take_path(at_args(head, args), path), after);
         | Variable(Some(_))
         | Tuple(_)
