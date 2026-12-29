@@ -192,7 +192,7 @@ let goal_reads_the_prelude = {
         Str.regexp({|\b\(\(x\|T\|M\|f\|m\)[0-9]+\|[A-Z]\)\b|}),
         {|\1_0|},
       );
-    let name = oneof_list(["x0", "x1", "x2", "x3", "f", "abs"]);
+    let name = oneof_list(["x0", "x1", "x2", "x3", "f", "length"]);
     let typ = oneof_list(["S", "R", "T0", "T1", "T2", "T3", "Option"]);
     let extra =
       oneof([
@@ -424,9 +424,9 @@ k(false); h(true)|},
             ),
             (
               "",
-              "type Option = Int in let abs = 1 in ?",
+              "type Option = Int in let length = 1 in ?",
               Some(
-                "`Option`, `abs` are already defined. Choose other names.",
+                "`Option`, `length` are already defined. Choose other names.",
               ),
             ),
             ("type T = + A(Int) in ", "type T = Int in ?", ours("`T`.")),
@@ -499,7 +499,7 @@ k(false); h(true)|},
         let model = lemmas => {
           let base = Web.TheoremExerciseMode.Model.of_spec(spec);
           let cell = Test_LineNumbers.cell(lemmas);
-          let (scratch, _) =
+          let (scratch, whole) =
             Web.TheoremExerciseMode.stitch(
               ~prelude=term(spec.prelude),
               ~lemmas=term(cell.editor.editor.state.zipper),
@@ -516,9 +516,9 @@ k(false); h(true)|},
           {
             ...base,
             cells: {
-              ...base.cells,
               prelude: calculate(base.cells.prelude, term(spec.prelude)),
               lemmas: calculate(cell, scratch),
+              theorem: calculate(base.cells.theorem, whole),
             },
           };
         };
