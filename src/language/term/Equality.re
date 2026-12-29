@@ -1796,7 +1796,8 @@ let annotations_to_types =
      recorded in its result. They must survive an incremental edit. */
   let f_exp = (go, e: Exp.t) => {
     switch (e.term) {
-    | Constructor(_, Some(Some(schema))) when e.annotation.checked_selection =>
+    | Constructor(_, Some(Some(schema)))
+        when IdTagged.IdTag.selected(e.annotation) =>
       types := [schema, ...types^]
     | _ => ()
     };

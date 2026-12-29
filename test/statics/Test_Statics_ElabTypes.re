@@ -775,6 +775,15 @@ let rec type_of =
     /* An item is read with the names of those before it; a member is the last
        item of its name. */
     | Module(items) =>
+      /* An exported equation survives a step of the value that
+         supplied it. Check the visible shape against the value before
+         using the equation. Hidden paths impose no runtime demand. */
+      let checked = (item, x, actual) =>
+        switch (List.Assoc.find(Mod.exported(item), x, ~equal=String.equal)) {
+        | Some(ty) when at_least(actual, instance(_ => None, ty)) => ty
+        | _ => actual
+        };
+      let field = (item, x, actual) => Sig.Val(x, checked(item, x, actual));
       let (_, members) =
         List.fold(items, ~init=(env, []), ~f=((env, members), item: Mod.t) =>
           switch (item.term) {
@@ -782,7 +791,12 @@ let rec type_of =
               env,
               switch (TPat.tyvar_of_utpat(tp)) {
               | Some(name) => [
-                  Some(Sig.TypeManifest(TyVar.written(name), ty)),
+                  Some(
+                    Sig.TypeManifest(
+                      TyVar.written(name),
+                      checked(item, TyVar.written(name), ty),
+                    ),
+                  ),
                   ...members,
                 ]
               /* A hole in the name defines no named member yet. */
@@ -792,7 +806,7 @@ let rec type_of =
           | ModVal(x, value) =>
             /* A completed binding has already been substituted in later items. */
             let ty = type_of(~at, env, value);
-            (env, [Option.map(ty, ~f=ty => Sig.Val(x, ty)), ...members]);
+            (env, [Option.map(ty, ~f=field(item, x)), ...members]);
           | ModRenamed(_, _, def)
           | ModLet(_, def)
           | ModuleMod(_, def) =>
@@ -806,7 +820,7 @@ let rec type_of =
             (
               vars @ env,
               List.map(vars, ~f=((x, ty)) =>
-                Option.map(ty, ~f=ty => Sig.Val(Mod.label(item, x), ty))
+                Option.map(ty, ~f=field(item, Mod.label(item, x)))
               )
               @ members,
             );
@@ -943,15 +957,32 @@ let differing =
   Id.Map.iter(
     ~f=
       fun
-      | Info.InfoExp({ elab_term, elab_syn_ty, ctx, _ }) =>
+      | Info.InfoExp({ user_term, elab_term, elab_syn_ty, ctx, _ }) =>
         switch (Hashtbl.find(said, Exp.rep_id(elab_term))) {
         | None => ()
         /* An ascription that is written takes the place of the one that was
            put under it, and then the node is not as recorded, nor needs to
            be. */
         | Some((e, ty)) =>
+          /* Read the recorded type where evaluation does, after the
+             surrounding names have gone. A sibling may still name the
+             owner. Its equation is part of the exact comparison. */
           let recorded =
-            Typ.normalize(ctx, elab_syn_ty) |> Typ.erase_hidden(ctx);
+            (
+              switch (Typ.normalize(ctx, elab_syn_ty)) {
+              | { term: Sig(_), _ } as ty when Typ.has_projection(ty) =>
+                ModuleNames.leaving(
+                  ~inner=ctx,
+                  ~outer=Ctx.empty,
+                  ~body=user_term,
+                  info_map,
+                  ty,
+                )
+                |> fst
+              | ty => ty
+              }
+            )
+            |> Typ.erase_hidden(ctx);
           if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))
               && Exp.fast_equal(e, elab_term)) {
             differences :=
@@ -2345,6 +2376,19 @@ let tests = (
     partial_application_labels,
     labels_of_the_type_only,
     members_left_out,
+    Alcotest.test_case(
+      "a module exports its owner and value together", `Quick, () =>
+      List.iter(
+        [
+          {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M = A; type U=A.T;let k:U=A.v }) in p.M.rd(p.k)|},
+          {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M = A; let k = A.v }) in p.M.rd(p.k)|},
+          {|let p = (let f : Int -> { type T; let v : T; let rd : T -> Int } = fun _ -> { type T = Int; let v = 1; let rd(x : T) = x } in { let k = f(1).v; let f = f }) in p.f(1).rd(p.k)|},
+          {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module I={ module M=A }; let k=A.v }) in p.I.M.rd(p.k)|},
+        ],
+        ~f=src =>
+        Alcotest.(check(bool))(src, true, holds(src))
+      )
+    ),
     repeated_constructor,
     slides(
       ~speed_level=`Quick,

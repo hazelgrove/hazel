@@ -22,12 +22,24 @@ module IdTag: {
     secondary: secondary_runs,
     incomplete: incomplete_tiles,
     lexeme: option(string),
-    /* On an elaborated selection, the receiver checked as a path.
-       Substitution can replace any part of it with a value. */
-    [@default false]
-    checked_selection: bool,
+    /* Evidence from checking module paths. No runtime test or
+       representation is attached to the value itself. */
+    [@default Unchecked]
+    checked,
+    /* The names a type was written by, before they were written out, for
+       showing it. Comparison and hashing do not see them. */
+    [@equal (_, _) => true]
     called: names,
   }
+  and checked =
+    | Unchecked
+    /* A selection's receiver was a path before substitution. A
+       constructor needs its qualified spelling for display. In a
+       type, opening a sibling can put a signature at the root. */
+    | Selected
+    /* A binding can export one or more values at types relative to
+       another member, e.g. x : I.T. Stepping x to 1 loses that path. */
+    | Exports(list((string, Grammar.typ_t(t))))
   /* What a type was written by: names, or two that disagree, where types of
      different names met. */
   and names =
@@ -38,6 +50,7 @@ module IdTag: {
     name: Grammar.typ_t(t),
     args: list(Grammar.typ_t(t)),
   };
+  let selected: t => bool;
   let fresh: unit => t;
   let temp: unit => t;
   let mk_internal: list(Util.Id.t) => t;
@@ -60,7 +73,7 @@ module IdTag: {
     lexeme: option(string),
     masks: list((list(int), list((int, int)))),
     leading_plus: bool,
-    qualified: bool,
+    evidence: checked,
   };
   let annotation_entry_of: (~leading_plus: bool, t) => annotation_entry;
 };

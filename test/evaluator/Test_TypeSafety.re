@@ -1882,6 +1882,81 @@ let tests = (
       ~require_complete=true,
       "type R={type T;module Self:R;type V=(T,[Self.V]);type W=(T,[Self.W]);let x:V} in fun (m:R) -> let y:m.W=m.x in 1",
     ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type Outer = { module I : { type T; let rd : T -> Int }; let x : I.T } in module A : Outer = { module I = { type T = Int; let rd(k : T) = k }; let x = 1 } in A.I.rd(A.x)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M = A; let k = A.v }) in p.M.rd(p.k)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|let p = (let f : Int -> { type T; let v : T; let rd : T -> Int } = fun _ -> { type T = Int; let v = 1; let rd(x : T) = x } in { let f = f; let k = f(1).v }) in p.f(1).rd(p.k)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type Outer = { module I : { type T; let rd : T -> Int }; let x : I.T } in module A : Outer = { module I = { type T = Int; let rd(k : T) = k }; let x = 1 } in A|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M = A; let k = A.v }) in p|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { let k=A.v; module M=A }) in p.M.rd(p.k)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M=A; let (k,h)=(A.v,A.v) }) in p.M.rd(p.k)+p.M.rd(p.h)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module I={ module M=A }; let k=A.v }) in p.I.M.rd(p.k)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|let p = (let f : Int -> { type T; let v : T; let rd : T -> Int } = fun _ -> { type T = Int; let v = 1; let rd(x : T) = x } in { let f = f; let k = f(1).v }) in p|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|let complex@<a>(z:a) = type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in {module M=A;let k=(z,A.v)}) in p in let p=complex@<Int>(3) in let (x,k)=p.k in p.M.rd(k)+x|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type Outer = { module I : { type T; let rd : T -> Int }; type U=I.T; let x : U } in module A : Outer = { module I = { type T = Int; let rd(k : T) = k }; type U=I.T; let x = 1 } in A.I.rd(A.x)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type Outer = { module I : { type T; let rd : T -> Int }; type U=I.T; let x : U } in module A : Outer = { module I = { type T = Int; let rd(k : T) = k }; type U=I.T; let x = 1 } in A|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M = A; type U=M.T;let k:U=M.v }) in p|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|let p = (let f : Int -> { type T; let v : T; let rd : T -> Int } = fun _ -> { type T = Int; let v = 1; let rd(x : T) = x } in { let f = f; type U=f(1).T;let k:U=f(1).v }) in p.f(1).rd(p.k)|},
+    ),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { let (k, m)=(A.v,A) }) in p.m.rd(p.k)|},
+    ),
     holds_of(~require_complete=true, "theorem x = use Int in true in 0"),
     holds_of("theorem x = type x = { ? } in () in []"),
     /* A constructor keeps its sum after its declaration leaves scope,

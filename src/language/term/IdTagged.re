@@ -64,18 +64,24 @@ module IdTag = {
        tokens). Printing uses it verbatim after validating it still
        matches the term's value; None for rebuilt/internal terms. */
     lexeme: option(string),
-    /* On an elaborated selection, the receiver checked as a path.
-       Substitution can replace any part of it with a value. A constructor
-       keeps this bit to print the path stored on its result type.
-       In a type, opening a sibling can put a signature at the root. */
-    [@default false]
-    checked_selection: bool,
+    /* Evidence from checking module paths. No runtime test or
+       representation is attached to the value itself. */
+    [@default Unchecked]
+    checked,
     /* The names a type was written by, before they were written out, for
-       showing it (Naming). No part of what the type is:
-       comparison and hashing do not see it. */
+       showing it. Comparison and hashing do not see them. */
     [@equal (_, _) => true]
     called: names,
   }
+  and checked =
+    | Unchecked
+    /* A selection's receiver was a path before substitution. A
+       constructor needs its qualified spelling for display. In a
+       type, opening a sibling can put a signature at the root. */
+    | Selected
+    /* A binding can export one or more values at types relative to
+       another member, e.g. x : I.T. Stepping x to 1 loses that path. */
+    | Exports(list((string, Grammar.typ_t(t))))
   and names =
     /* The outermost first, `U` before `T` in `type U = T`. Empty for any other
        term, and for a type that no name was given to. */
@@ -100,7 +106,7 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
-    checked_selection: false,
+    checked: Unchecked,
     called: Names([]),
   };
 
@@ -111,7 +117,7 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
-    checked_selection: false,
+    checked: Unchecked,
     called: Names([]),
   };
 
@@ -131,7 +137,7 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
-    checked_selection: false,
+    checked: Unchecked,
     called: Names([]),
   };
 
@@ -149,7 +155,7 @@ module IdTag = {
     secondary,
     incomplete,
     lexeme,
-    checked_selection: false,
+    checked: Unchecked,
     called: Names([]),
   };
 
@@ -169,6 +175,33 @@ module IdTag = {
   let is_hole_parens = (ann: t) =>
     Option.equal(String.equal, ann.lexeme, Some("("));
 
+  let selected = tag =>
+    switch (tag.checked) {
+    | Selected => true
+    | Unchecked
+    | Exports(_) => false
+    };
+
+  /* Copies of a checked binding have different occurrence ids. The
+     member names and equations still have to agree for cache reuse. */
+  let same_check = (a, b) =>
+    phys_equal(a, b)
+    || (
+      switch (a, b) {
+      | (Exports(xs), Exports(ys)) =>
+        List.equal(
+          ((x, t), (y, u)) =>
+            String.equal(x, y)
+            && (
+              phys_equal(t, u) || Grammar.equal_typ_t((_, _) => true, t, u)
+            ),
+          xs,
+          ys,
+        )
+      | _ => false
+      }
+    );
+
   /* Display-significant, id-free projection of an annotation: lexemes
      (editing an unknown operator @@ -> @@@ changes display and
      stuck-application semantics) and shard-provenance masks (typing the
@@ -185,7 +218,8 @@ module IdTag = {
     masks: list((list(int), list((int, int)))),
     /* a sum type written with one (ConstructorMap.has_leading_plus) */
     leading_plus: bool,
-    qualified: bool,
+    [@equal same_check]
+    evidence: checked,
   };
 
   let annotation_entry_of = (~leading_plus, ann: t): annotation_entry => {
@@ -198,7 +232,7 @@ module IdTag = {
         )
       ),
     leading_plus,
-    qualified: ann.checked_selection,
+    evidence: ann.checked,
   };
 };
 
@@ -323,7 +357,7 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
       secondary: IdTag.empty_secondary,
       incomplete: [],
       lexeme: annotation.lexeme,
-      checked_selection: annotation.checked_selection,
+      checked: annotation.checked,
       called: annotation.called,
     },
   };
@@ -358,7 +392,7 @@ let replace_temp = ({ term, annotation }: t('a)): t('a) => {
 };
 
 let checked_selection = (x: t('a)): t('a) =>
-  if (x.annotation.checked_selection) {
+  if (IdTag.selected(x.annotation)) {
     x;
   } else {
     incr(built);
@@ -366,7 +400,7 @@ let checked_selection = (x: t('a)): t('a) =>
       ...x,
       annotation: {
         ...x.annotation,
-        checked_selection: true,
+        checked: Selected,
       },
     };
   };
@@ -410,7 +444,7 @@ let trace_node =
   nodes: nodes + 1,
   annotated:
     switch (t.annotation) {
-    | { lexeme: None, incomplete: [], checked_selection: false, _ }
+    | { lexeme: None, incomplete: [], checked: Unchecked, _ }
         when !leading_plus => annotated
     | annotation => [
         (nodes, IdTag.annotation_entry_of(~leading_plus, annotation)),
@@ -429,7 +463,7 @@ let same_annotation_entry =
       { lexeme: None, incomplete: [], _ },
       { lexeme: None, incomplete: [], _ },
     ) =>
-    Bool.equal(a.checked_selection, b.checked_selection)
+    IdTag.same_check(a.checked, b.checked)
   | (
       { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },
       { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },

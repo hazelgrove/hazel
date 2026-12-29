@@ -1063,6 +1063,8 @@ f|},
       () =>
       List.iter(
         [
+          {|type S = { type T; let v : T; let rd : T -> Int } in let p = (module A : S = { type T = Int; let v = 1; let rd(x : T) = x } in { module M = A; let k = A.v }) in p.M.rd(p.k)|},
+          {|let p = (let f : Int -> { type T; let v : T; let rd : T -> Int } = fun _ -> { type T = Int; let v = 1; let rd(x : T) = x } in { let f = f; let k = f(1).v }) in p.f(1).rd(p.k)|},
           {|module A : { let a : Int } = { let a = (1 : ?) } in A|},
           /* The annotation in the elaboration uses the local meaning
              of a disputed submodule member. */

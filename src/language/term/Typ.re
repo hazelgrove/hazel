@@ -65,7 +65,7 @@ let all_ids_temp = {
       term: exp.term,
       annotation: {
         ...IdTagged.IdTag.temp(),
-        checked_selection: exp.annotation.checked_selection,
+        checked: exp.annotation.checked,
         called: IdTagged.names(exp),
       },
     }

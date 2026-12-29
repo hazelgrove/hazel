@@ -72,7 +72,7 @@ let projection = (t: T.t): T.t => {
     };
   switch (t.term) {
   | Path(Select(p, _, l))
-      when t.annotation.checked_selection && from_type(p) => {
+      when IdTagged.IdTag.selected(t.annotation) && from_type(p) => {
       ...t,
       term: ProdProjection(p, l),
     }
@@ -714,7 +714,8 @@ let apart =
           }
         );
       };
-      let selected = fn.annotation.checked_selection ? selection() : None;
+      let selected =
+        IdTagged.IdTag.selected(fn.annotation) ? selection() : None;
       switch (selected) {
       | Some(e) => e
       | None =>
