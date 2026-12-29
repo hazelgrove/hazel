@@ -1221,7 +1221,7 @@ let as_written_program =
 let tuples_as_written = (~well_typed=false, p) =>
   as_written_program(~well_typed, program_of(p));
 
-/* docs/constructor-inference.md, in order. Use the written program as
+/* See docs/constructor-inference.md. Use the written program as
    the reference for every term. Write ? for a parameter without evidence. */
 type outcome =
   | Same
@@ -2005,11 +2005,11 @@ let progress_and_preservation = (~order=?, exp) => {
 };
 
 let omitted = src => program_of(Written.same(src));
-let means_the_same = src => {
+let means_the_same = (~order=?, src) => {
   let p = omitted(src);
   !Id.Map.is_empty(p.instances)
   && as_written_program(~well_typed=true, p)
-  && progress_and_preservation(p.left_out);
+  && progress_and_preservation(~order?, p.left_out);
 };
 
 let tests = (
@@ -2019,8 +2019,11 @@ let tests = (
       ~quick=8,
       ~count=120,
       "module arguments agree at use, at a signature and after leaving scope",
-      QCheck.make(module_instance, ~print=Fn.id),
-      means_the_same,
+      QCheck.make(
+        rs => (QCheck.Gen.int_bound(1_000_000, rs), module_instance(rs)),
+        ~print=((order, src)) => Printf.sprintf("step choices from %d\n%s", order, src),
+      ),
+      ((order, src)) => means_the_same(~order, src),
     ),
     QuickAndSlow.law(
       ~quick=2,
