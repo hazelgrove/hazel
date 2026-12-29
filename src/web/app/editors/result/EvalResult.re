@@ -137,11 +137,11 @@ module Model = {
   let takes_answer = (request_id: int, model: t): bool =>
     Option.equal(Int.equal, Some(request_id), model.asked);
 
-  /* It waits for a request that will not be answered, as a state that undo
-     restores can. */
+  /* A deferred edit revoked its run, or undo brought back a state waiting
+     on a cancelled one. The checked program can be unchanged in both cases. */
   let must_ask_again = (model: t): bool =>
     eval_is_pending(model)
-    && Option.exists(model.asked, ~f=WorkerClient.is_abandoned);
+    && Option.value_map(model.asked, ~default=true, ~f=WorkerClient.is_abandoned);
 
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
@@ -306,9 +306,13 @@ module Update = {
     let settings =
       cached_settings
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
+    /* During the typing debounce, the old elaboration is still here. No
+       reply for it belongs to the editor now, even before the next request. */
+    let checked = Option.is_none(statics.catch_up);
+    let reask = checked && Calc.get_value(settings).dynamics && Model.must_ask_again(model);
     let elab =
       Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab)
-      |> (Model.must_ask_again(model) ? Calc.make_new : Fn.id);
+      |> (reask ? Calc.make_new : Fn.id);
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
@@ -334,7 +338,7 @@ module Update = {
           statics.info_map,
         )
       );
-    let asked = ref(asked);
+    let asked = ref(checked ? asked : None);
     let result =
       result
       |> {
@@ -343,8 +347,7 @@ module Update = {
         and.calc settings = settings
         and.calc _ = targets;
         switch (queue_worker) {
-        // Dynamics is off:
-        | _ when !settings.dynamics =>
+        | _ when !checked || !settings.dynamics =>
           asked := None;
           ProgramResult.awaiting_worker_ack;
         // Using the webworker:
