@@ -5661,7 +5661,7 @@ let drop_crossed_parens =
 let heeding_grout =
     (~added=?, remold: Segment.t => Segment.t, seg: Segment.t): Segment.t => {
   let grout = ref(Id.Map.empty);
-  let stand_in = (p: Piece.t): Piece.t =>
+  let stand_in = (p: Piece.t, rest: Segment.t): Piece.t =>
     switch (p) {
     | Grout(g) =>
       /* Elaboration may give several pieces the same id (including
@@ -5670,6 +5670,16 @@ let heeding_grout =
       grout := Id.Map.set(grout^, ~key=id, ~data=g);
       switch (g.shape) {
       | Convex => Projector(ProjectorCore.mk(~id, Fold, p, ""))
+      /* A declaration after a gap belongs to the signature. A
+         generic operator would make its keyword part of the
+         preceding type or pattern. */
+      | Concave
+          when
+            Option.exists(
+              List.find(rest, ~f=p => !Piece.is_secondary(p)),
+              ~f=Segment.starts_declaration,
+            ) =>
+        op_tile_of(id, (Form.Compound(CellJoin), Sort.Sig))
       | Concave => op_tile_of(id, (Form.Tok("==="), Sort.Any))
       };
     | Tile(_)
@@ -5714,7 +5724,16 @@ let heeding_grout =
   /* Most texts have no grout, and nothing to stand in for. */
   let has_grout = Segment.exists_deep(~f=Piece.is_grout, seg);
   let seg =
-    remold(has_grout ? Segment.map_deep(List.map(~f=stand_in), seg) : seg);
+    remold(
+      has_grout
+        ? Segment.map_deep(
+            List.fold_right(~init=[], ~f=(p, rest) =>
+              [stand_in(p, rest), ...rest]
+            ),
+            seg,
+          )
+        : seg,
+    );
   has_grout || Option.is_some(added)
     ? Segment.map_deep(restore_level, seg) : seg;
 };

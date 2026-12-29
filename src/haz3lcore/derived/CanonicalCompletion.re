@@ -1914,18 +1914,21 @@ let verify_holes =
    semicolons. Give the opener the same form it would have at the start
    of an item, before completing any missing delimiters. Keep the grout
    marking the gap, and leave complete expressions and operands alone. */
-let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t => {
+let module_items = (~only_tile, ~sort, seg: Segment.t) => {
   let ((_, changed), items) =
     List.fold_map(
-      seg, ~init=(after_gap, false), ~f=((at_item, changed), p: Piece.t) =>
-      switch (p) {
-      | Secondary(_) => ((at_item, changed), p)
-      | Grout(g) => ((Poly.equal(g.shape, Concave), changed), p)
-      | Tile(t) when Tile.is_semi(t) => ((true, changed), p)
-      | Tile(t)
+      seg, ~init=(`Operand, false), ~f=((place, changed), p: Piece.t) =>
+      switch (place, p) {
+      | (`Child, _)
+      | (_, Secondary(_)) => ((place, changed), p)
+      | (_, Grout(g)) => (
+          (Poly.equal(g.shape, Concave) ? `Item : `Operand, changed),
+          p,
+        )
+      | (_, Tile(t)) when Tile.is_semi(t) => ((`Item, changed), p)
+      | (`Item, Tile(t))
           when
-            at_item
-            && Option.for_all(only_tile, ~f=Id.equal(t.id))
+            Option.for_all(only_tile, ~f=Id.equal(t.id))
             && Tile.is_definition_form(t)
             && Tile.has_end(Left, t)
             && !Tile.has_end(Right, t) =>
@@ -1945,7 +1948,7 @@ let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t =>
         | Some(label) when Tile.r_shard(t) < List.length(label) =>
           let (form, sort) = Form.classify_label(sort, label);
           (
-            (false, true),
+            (`Operand, true),
             Piece.Tile({
               ...t,
               form,
@@ -1953,31 +1956,34 @@ let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t =>
             }),
           );
         | Some(_)
-        | None => ((false, changed), p)
+        | None => ((`Child, changed), p)
         };
-      | Tile(_)
-      | Projector(_) => ((false, changed), p)
+      /* Past an unclosed form the rest belongs to its child. A
+         semicolon in `(x; let y` cannot start a signature item. */
+      | (_, Tile(t)) when !Tile.has_end(Right, t) => ((`Child, changed), p)
+      | (_, Tile(_) | Projector(_)) => ((`Operand, changed), p)
       }
     );
-  if (after_gap) {
-    /* A line read in the preceding item's type can open forms of
-       its own. Read it as after a semicolon: in `type T = w` with
-       `rec x -> a` below, the second line no longer starts a type. */
-    fst(
-      Segment.settle_reading(~was=[], ~keep_forms=_ => false, items, sort),
-    );
-  } else {
-    changed ? Segment.remold(items, sort) : seg;
-  };
+  (changed, items);
 };
 
-/* After a missing semicolon, a type or pattern can have taken the
-   following item as its own (even the word module as a type name).
-   Remold each run at its own sort before completion regrouts it. */
-let item_lines = (~only_tile, sort, seg: Segment.t) =>
-  Segment.map_item_lines(seg, ~f=(after_gap, line) =>
-    module_items(~only_tile, ~sort, ~after_gap, line)
+/* Recognize declarations before splitting at the gaps. An opening
+   `let` that belongs to a signature has no `in` to wait for. Another
+   declaration may follow it on the same line. */
+let item_lines = (~only_tile, sort, seg: Segment.t) => {
+  let (changed, items) = module_items(~only_tile, ~sort, seg);
+  Segment.map_item_lines(items, ~f=(after_gap, line) =>
+    if (after_gap) {
+      /* Start as after a semicolon. A line such as `rec x -> a` may
+         otherwise have been read at the preceding item's type. */
+      fst(
+        Segment.settle_reading(~was=[], ~keep_forms=_ => false, line, sort),
+      );
+    } else {
+      changed ? Segment.remold(line, sort) : line;
+    }
   );
+};
 
 /* SEQUENTIAL MATERIALIZATION: complete ONE tile per partition per
    pass — strongest evidence first (witness > junction > fallback),

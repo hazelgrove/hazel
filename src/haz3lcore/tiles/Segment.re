@@ -256,12 +256,13 @@ let starts_declaration = (p: Piece.t) =>
 
 /* A missing semicolon can sit on either side of the line break, with
    spaces and comments between them. Look only at the adjacent pieces. */
-let is_item_gap = (pieces: array(Piece.t), gap) => {
+let starts_item = (~declarations, pieces: array(Piece.t), gap) => {
   let rec scan = (i, step) =>
     i >= 0
     && i < Array.length(pieces)
     && (
-      step == 1
+      declarations
+      && step == 1
       && starts_declaration(pieces[i])
       || Piece.is_secondary(pieces[i])
       && (Piece.is_linebreak(pieces[i]) || scan(i + step, step))
@@ -271,6 +272,10 @@ let is_item_gap = (pieces: array(Piece.t), gap) => {
   | _ => false
   };
 };
+
+/* Only a line break implies a semicolon in the printed program.
+   Remolding can restart at a declaration without supplying one. */
+let is_item_gap = starts_item(~declarations=false);
 
 /* The same test while reading from left to right, just before
    the first token on the next line. */
@@ -307,7 +312,7 @@ let map_item_lines = (seg: t, ~f) =>
       )
       |> Option.value_map(~default=Array.length(pieces), ~f=fst);
     let split = (i, p) =>
-      i < open_at && is_item_gap(pieces, i)
+      i < open_at && starts_item(~declarations=true, pieces, i)
         ? Either.Second(p) : Either.First(p);
     let (lines, gaps) = Util.Aba.split(Fn.id, List.mapi(seg, ~f=split));
     let (head, tail) = Util.ListUtil.split_first(lines);

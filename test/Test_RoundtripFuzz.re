@@ -1701,6 +1701,7 @@ let kept_promises =
       "1:{type T;module N:S}",
       "1:{x,(y;let z}",
       "1:{x,(y;module N}",
+      "1:{x,(y;type T}",
       /* Moving an item out of a signature can join its equals sign
          to it. Both pieces keep their ids, even after a missing one. */
       "use Int\n{ let x = 1",
@@ -1766,6 +1767,12 @@ let kept_promises =
       "{ type u = a |> rec u -> a }",
       "{ let x = 1 let y = 2 }",
       ": { type t = 1 b ; let x : Int let y : Int }",
+      "1:{let a let b}",
+      "1:{type T let x:T}",
+      "1:{let x:Int type U=Bool}",
+      "1:{let x:Int module M:{}}",
+      "1:{type T let x:T module N:{}}",
+      "1:{let a let b;let c let d}",
       /* The `in` that is missing leaves the braces an expression's, and `rec`
          takes them for a type. */
       "type t = Int ; rec {",

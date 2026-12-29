@@ -1881,9 +1881,11 @@ x",
             "let s : { let x : Int 1abc } = ? in s",
             [SigLet, MultiHole],
           );
+          /* A declaration can only begin another item. Keep the missing
+             separator as a hole between the two declarations. */
           check_sig(
             "let s : { let x : Int let y : Int } = ? in s",
-            [SigLet, MultiHole],
+            [SigLet, SigLet],
           );
           /* An operator keeps both operands in one broken item. */
           switch (sig_items("let s : { let x : Int; x + 1 } = ? in s")) {
@@ -2593,9 +2595,8 @@ module InvalidText = {
           },
         )
       ),
-      /* Inside the first declaration, the second `let` opens an expression.
-         The operator joins `a` and that unfinished expression in one broken
-         pattern. A space leaves `let a` an item of its own. */
+      /* An operator joins `a` and an unfinished expression in one
+         broken pattern. A space lets the second `let` start an item. */
       test_case(
         "An unknown operator after a declaration's name",
         `Quick,
@@ -2631,8 +2632,8 @@ module InvalidText = {
             "joined by a space",
             true,
             switch (items("1 : { let a let b }")) {
-            | [SigLet({ term: Var("a"), _ }), MultiHole([Exp(e)])] =>
-              unfinished_let_b(e)
+            | [SigLet({ term: Var("a"), _ }), SigLet({ term: Var("b"), _ })] =>
+              true
             | _ => false
             },
           );

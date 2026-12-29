@@ -1581,6 +1581,7 @@ let missing_semicolon =
           "module M : {}",
           "let z:Int; let x:Int",
           "type T",
+          "type T\nlet x:Int",
         ],
         ~f=before =>
         List.iter(
