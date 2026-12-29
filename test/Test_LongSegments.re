@@ -6,7 +6,7 @@ open Haz3lcore;
    stack (run_node.sh), so each case first fills it but for what a browser has:
    there a frame for each of the [n] pieces overflows. That may also end the
    process, where the system's own limit is no higher. */
-let n = 12_500;
+let n = 20_000;
 
 /* Each call takes a quarter megabyte. Leave room for the native
    frames and the temporary stack used by apply as well as the test.
@@ -22,6 +22,23 @@ let on_a_browser_s_stack: (unit => unit) => unit =
         return go(26);
       })|},
   );
+
+/* Whether a function with a frame for each item, and nothing else in it,
+   overflows there. In a process of its own, which that can end. */
+let overflows: int => bool = {
+  let run: (int, (unit => unit) => unit) => Js_of_ocaml.Js.t(bool) =
+    Js_of_ocaml.Js.Unsafe.js_expr(
+      {|(function (n, fill) {
+        const script =
+          "let list = 0; for (let i = 0; i < " + n + "; i++) list = [list];" +
+          "const length = (l) => l === 0 ? 0 : 1 + length(l[0]);" +
+          "(" + fill + ")(() => length(list));";
+        return require("node:child_process").spawnSync(
+          process.execPath, ["--stack-size=8192", "-e", script]).status !== 0;
+      })|},
+    );
+  n => Js_of_ocaml.Js.to_bool(run(n, on_a_browser_s_stack));
+};
 
 let tile = (~sort=Sort.Exp, label) =>
   Piece.mk_tile(Form.classify_label(sort, label), []);
@@ -106,7 +123,19 @@ let concave = Nib.Shape.(concave(), concave());
 
 let tests = (
   "Long segments",
-  remold_tests
+  [
+    Alcotest.test_case("a frame for each piece is too much", `Quick, () =>
+      Alcotest.(
+        check(
+          list(bool),
+          "overflows with ten pieces, and with all",
+          [false, true],
+          List.map(~f=overflows, [10, n]),
+        )
+      )
+    ),
+  ]
+  @ remold_tests
   @ [
     safe(
       "remold a pattern and a type inside an expression",
