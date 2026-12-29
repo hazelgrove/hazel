@@ -197,6 +197,7 @@ type sig_ = {
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type mpat = {
+  in_signature: bool,
   id: Id.t,
   user_term: MPat.t,
   cls: Cls.t,

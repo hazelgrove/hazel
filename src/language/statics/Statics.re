@@ -9213,7 +9213,15 @@ and sig_to_info_map =
     (d.co_ctx, Sig(s_term), add_sig_info(m));
   | SigModule(mp) =>
     let (co_ctx, _, m) =
-      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, MPat(mp), m);
+      mpat_to_info_map(
+        ~in_signature=true,
+        ~only_type,
+        ~ctx,
+        ~ancestors,
+        ~probe_ids,
+        mp,
+        m,
+      );
     (co_ctx, Sig(s_term), add_sig_info(m));
   };
 }
@@ -9241,6 +9249,7 @@ and signature_pattern = (~only_type, ~ctx, ~ancestors, ~probe_ids, ~id, p, m) =>
    (MPat.to_pat), and shown as a module's name, with that pattern's marks. */
 and mpat_to_info_map =
     (
+      ~in_signature=false,
       ~only_type,
       ~ctx,
       ~ancestors,
@@ -9278,6 +9287,7 @@ and mpat_to_info_map =
     add_info(
       IdTagged.ids(mp),
       InfoMPat({
+        in_signature,
         id: IdTagged.rep_id(mp),
         user_term: mp,
         cls: MPat(MPat.cls_of_term(mp.term)),

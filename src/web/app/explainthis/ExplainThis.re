@@ -916,22 +916,18 @@ let decide =
     | MPat(_)
     | Label(_) => Prose("Signature item")
     }
-  /* The name of `module M : S` in a signature. */
+  /* During recovery a definition can sit in a hole, without the enclosing
+     module that normally checks its name as a value pattern. */
   | Some(
       InfoMPat({
+        in_signature: true,
         user_term:
           { term: Arguments(_) | TypeParams(_) | Var(_) | Asc(_), _ },
         _,
       }),
     ) =>
     message_single(SigModuleDecl.single)
-  | Some(
-      InfoMPat({
-        user_term: { term: Invalid(_) | EmptyHole | MultiHole(_), _ },
-        _,
-      }),
-    ) =>
-    Prose("Module name")
+  | Some(InfoMPat(_)) => Prose("Module name")
   | Some(InfoHyp(_)) => Prose("Fact name")
   | Some(InfoLabel({ user_term, cls, _ })) =>
     switch (user_term.term, cls) {
