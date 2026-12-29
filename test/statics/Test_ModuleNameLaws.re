@@ -1016,11 +1016,12 @@ let subviews = (d, inner) =>
    has to be substituted. A binder inside the quotation can shadow
    that parameter. Both positions can have the very same spelling. */
 let proof_argument = d => {
-  let signature = (prefix, t) => {
+  let signature = (~via=false, prefix, t) => {
+    let annotation = via ? fmt("K(%s)", t) : t;
     let proposition =
       d.other_first
-        ? fmt("(fun (xs:[%s]) -> true)([])", t)
-        : fmt("let _=([]:[%s]) in true", t);
+        ? fmt("(fun (xs:[%s]) -> true)([])", annotation)
+        : fmt("let _=([]:[%s]) in true", annotation);
     /* A recursive call alone does not observe its argument. The
        annotation still does, exactly as in the nonrecursive view. */
     let tail = d.shadow ? fmt(";let l:[F(%s)]", t) : "";
@@ -1029,12 +1030,24 @@ let proof_argument = d => {
       fmt("{type P=proof_of %s%s end%s}", prefix, proposition, tail),
     );
   };
-  let family = inner => fmt("type F(a)=%s in ", signature(inner, "a"));
   let at = t => "F(" ++ t ++ ")";
-  let client = (inner, target) =>
-    family(inner) ++ fmt("fun (m:%s) -> (m:%s)", at(ground(d)), target);
+  let client = (~via=false, inner, target) =>
+    fmt(
+      "type F(a)=%s in fun (m:%s) -> (m:%s)",
+      signature(~via, inner, "a"),
+      at(ground(d)),
+      target,
+    );
   let other = at(opposite(d));
+  /* The same free occurrence is unobservable below a constant
+     type function. Counting spellings instead of uses is too strict. */
+  let through = def =>
+    fmt("type K(t)=%s in ", def) ++ client(~via=true, "", other);
+  ignore(clean(through(ground(d))));
   marked(client("", other), "expected the two propositions to differ", text =>
+    word(text, "F") || word(text, "P")
+  );
+  marked(through("t"), "K returns the argument to the proposition", text =>
     word(text, "F") || word(text, "P")
   );
   let source = client("", signature("", ground(d)));
