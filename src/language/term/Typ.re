@@ -2194,7 +2194,7 @@ let root_binding = (~reduce, ctx_def, ~params, def) => {
    that uses and binds no type names needs no resolution in any scope.
    Remember this for its inner expressions too, which will in turn be
    checked in their own scopes. VALID for good, by syntax alone. */
-let needs_resolution = {
+let needs_resolution = (~paths_only) => {
   let table = ObjectTable.create();
   (exp: TermBase.Exp.t) => {
     let found = ref(false);
@@ -2218,7 +2218,9 @@ let needs_resolution = {
     let f_typ =
       TypWalk.once((continue, ty) =>
         switch (term_of(ty)) {
-        | Var(_) => found_name(ty)
+        | Path(_)
+        | ProdProjection(_) => found_name(ty)
+        | Var(_) when !paths_only => found_name(ty)
         /* All other names occur in a part or a type pattern. */
         | _ => found^ ? ty : continue(ty)
         }
@@ -2227,7 +2229,8 @@ let needs_resolution = {
       TermBase.Exp.map_term(
         ~f_exp,
         ~f_typ,
-        ~f_tpat=(_, tp) => found_name(tp),
+        ~f_tpat=
+          (continue, tp) => paths_only ? continue(tp) : found_name(tp),
         exp,
       ),
     );
@@ -2235,9 +2238,28 @@ let needs_resolution = {
   };
 };
 
-/* Expressions in types as resolve_vars left them, each with the type names that
-   were in scope. VALID in that scope (Ctx.type_scope), which is all that
-   resolving asks of a ctx, and so only the newest is kept. */
+let reads_names = needs_resolution(~paths_only=false);
+let reads_paths = needs_resolution(~paths_only=true);
+
+/* A fresh value binder can hide the root of a path, even if it binds
+   an integer. Without a path only the type binders matter. */
+let resolution_scope = (ctx, exp) => {
+  let scope = Ctx.type_scope(ctx);
+  reads_paths(exp)
+    ? scope
+    : List.drop_while(
+        scope,
+        ~f=
+          fun
+          | Ctx.TVarEntry(_) => false
+          | VarEntry(_)
+          | LivelitEntry(_)
+          | ConstructorEntry(_) => true,
+      );
+};
+
+/* Expressions as resolve_vars left them. VALID in the scope used to
+   resolve their names, so only the latest answer is kept. */
 let resolved_exps:
   ObjectTable.t(TermBase.Exp.t, (list(Ctx.entry), TermBase.Exp.t)) =
   ObjectTable.create();
@@ -2532,10 +2554,10 @@ and resolve_vars_in_items =
    is taken as it is, so that this does not grow with the nesting. */
 and resolve_vars_in_exp =
     (~reduce, ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
-  if (!needs_resolution(exp)) {
+  if (!reads_names(exp)) {
     exp;
   } else {
-    let scope = Ctx.type_scope(ctx);
+    let scope = resolution_scope(ctx, exp);
     switch (ObjectTable.find(resolved_exps, exp)) {
     | Some((known, resolved)) when phys_equal(known, scope) => resolved
     | Some(_)

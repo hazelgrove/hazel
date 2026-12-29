@@ -808,13 +808,13 @@ let test_signature_name_holes =
           {|let m : { let ? : Int } = { let x = 1; type ? = Int } in m.x|},
         ),
         (
-          "({ let x = 1; ? }:{ ? }).x",
+          "({ let x = 1; ? }:{ let ?:Int }).x",
           {|let m : { let ? : Int } = { let x = 1; ? } in m.x|},
         ),
         /* Dropping a type in an intermediate cast must still let a
            value hole stand for a later x. */
         (
-          "({ let x = 1; ? }:{ ? }).x",
+          "({ let x = 1; ? }:{ let ?:Int }).x",
           {|let m : { let ? : Int } = { type T = Int; let x = 1; ? } in m.x|},
         ),
         (
@@ -826,7 +826,7 @@ let test_signature_name_holes =
           {|let m : { let ? : Int } = { type T = Int; ?; let x = 1 } in m.x|},
         ),
         (
-          "{ type T = Int; type ? = Int }:{ ? }:{ type T = Int }",
+          "{ type T = Int; type ? = Int }:{ type ? = Int }:{ type T = Int }",
           {|let m : { type ? = Int } = { let x = 1; type T = Int; type ? = Int } in (m : { type T = Int })|},
         ),
         (
@@ -927,7 +927,7 @@ let test_hole_items_through_unknown =
           {|let m : { let x : Int; ? } = { let x = 1; let y = 2; ? } in m.x|},
         ),
         (
-          "({ let x = 1; let y = 2; ? }:{ let x:?; ? }).y",
+          "({ let x = 1; let y = 2; ? }:{ let x:Int; ? }).y",
           {|let m : { let x : Int; ? } = { let x = 1; let y = 2; ? } in m.y|},
         ),
         (
@@ -937,7 +937,7 @@ let test_hole_items_through_unknown =
         /* An unlisted member can still be missing, even with nothing
            before the hole for it to shadow. */
         (
-          "({ ?; let x = 1 }:{ ? }:{ let y:Int; let x:Int }).x",
+          "({ ?; let x = 1 }:{ let x:Int; ? }:{ let y:Int; let x:Int }).x",
           {|let m : { let x : Int; ? } = { ?; let x = 1 } in (m : { let y : Int; let x : Int }).x|},
         ),
         (
@@ -945,7 +945,7 @@ let test_hole_items_through_unknown =
           {|let m : { let x : Int; ? } = { let z = 0; let x = 1 } in (m : { let y : Int; let x : Int }).x|},
         ),
         (
-          "({ ?; let x = 1 }:{ ? }:{ type T = Int; let x:Int }).x",
+          "({ ?; let x = 1 }:{ let x:Int; ? }:{ type T = Int; let x:Int }).x",
           {|let m : { let x : Int; ? } = { ?; let x = 1 } in (m : { type T = Int; let x : Int }).x|},
         ),
         /* The first signature knows x, but a later ? does not. */
@@ -971,7 +971,7 @@ let test_hole_items_through_unknown =
           {|let m : { let a : Int; ? } = { let y = 1; ?; type U = Int; let a = 3 } in (m : { type U = Int })|},
         ),
         (
-          "({ let y = 1; ?; let z = 2; let a = 3; ?; let w = 4 }:{ let a:?; ? }, 4)",
+          "({ let y = 1; ?; let z = 2; let a = 3; ?; let w = 4 }:{ let a:Int; ? }, 4)",
           {|let m : { let a : Int; ? } = { let y = 1; ?; let z = 2; let a = 3; ?; let w = 4 } in (m, m.w)|},
         ),
         /* However the module comes to the `?`: by its name, as an argument, as a
@@ -1067,10 +1067,58 @@ let test_nested_modules_through_unknown =
         ~x="1",
         {|type R = { module A : { module Inner : { let x : Int; ? } }; let self : () -> R } in let mk : () -> R = fun () -> { module A = { module Inner = { let x = 1; ? } }; let self = mk } in let f = fun (n : { module A : ?; let self : ? }) -> (n.A.Inner : { let x : Int }).x in f(mk())|},
       );
+      /* A function's argument travels through the written types in the
+         opposite direction. Only an actual ? on the way forgets x. */
+      List.iter(
+        [
+          {|let g : { let x : Int; ? } -> Int = ((fun (m : { let x : Int }) -> m.x) : ? -> Int) in g({ let x = 1; ? })|},
+          {|let g : { let x : Int; ? } -> Int = ((fun (m : { let x : Int }) -> m.x) : ?) in g({ let x = 1; ? })|},
+          {|(((fun (m : { let x : Int }) -> m.x) : ?) : { let x : Int; ? } -> Int)({ let x = 1; ? })|},
+          {|let g = fun (m : { let x : Int }) -> m.x in let f : ? = g in let h : { let x : Int; ? } -> Int = f in h({ let x = 1; ? })|},
+          {|let f = fun (g : { let x : Int; ? } -> Int) -> g({ let x = 1; ? }) in f((fun (m : { let x : Int }) -> m.x) : ? -> Int)|},
+          {|let g : ({ let x : Int; ? }, Int) -> Int = ((fun (m : { let x : Int }, n : Int) -> m.x) : ? -> Int) in g({ let x = 1; ? }, 2)|},
+          {|let g : { module M : { let x : Int; ? } } -> Int = ((fun (m : { module M : { let x : Int } }) -> m.M.x) : ?) in g({ module M = { let x = 1; ? } })|},
+          {|let g : { module M : { let x : Int; ? } } -> Int = ((fun (m : { module M : { let x : Int } }) -> m.M.x) : { module M : ? } -> Int) in g({ module M = { let x = 1; ? } })|},
+          {|let g : [{ let x : Int; ? }] -> Int = ((fun (l : [{ let x : Int }]) -> case l | m :: _ => m.x | [] => 0 end) : ? -> Int) in g([{ let x = 1; ? }])|},
+        ],
+        ~f=program => {
+          check_results(
+            ~expected="({ let x = 1; ? }:{ ? }:{ let x:Int }).x:Int",
+            program,
+          );
+          let filled =
+            String.substr_replace_all(
+              program,
+              ~pattern="let x = 1; ?",
+              ~with_="let x = 1; let x = 99",
+            );
+          check_results(~expected="99", filled);
+        },
+      );
+      List.iter(
+        [
+          {|let g : { let x : Int; ? } -> Int = ((fun (m : { let x : Int }) -> m.x) : ? -> Int) in g({ ?; let x = 1 })|},
+          {|let g : { let x : Int; ? } -> Int = fun (m : { let x : Int }) -> m.x in g({ let x = 1; ? })|},
+          {|let g = fun (m : { let x : Int }) -> m.x in let h : { let x : Int; ? } -> Int = (g : { let x : Int } -> ?) in h({ let x = 1; ? })|},
+          {|let f = fun (g : { let x : Int; ? } -> Int) -> g({ let x = 1; ? }) in f(fun (m : { let x : Int }) -> m.x)|},
+          {|let f = fun (g : Int -> { let x : Int; ? }) -> g(1).x in f(fun n -> { let x = 1; ? })|},
+        ],
+        ~f=check_results(~expected="1"),
+      );
+      check_results(
+        ~expected="({ let x = 1; ? }:{ ? }).x:Int",
+        {|let f : ? = fun m -> m.x in let h : { let x : Int; ? } -> Int = f in h({ let x = 1; ? })|},
+      );
+      /* In an argument of an argument the order reverses twice. */
+      check_results(
+        ~expected=
+          "({ let x = 1; ? }:{ ? }:{ let x:Int; ? }:{ let x:Int }).x:Int",
+        {|let f : ({ let x : Int; ? } -> Int) -> Int = ((fun (g : { let x : Int; ? } -> Int) -> g({ let x = 1; ? })) : ?) in f(fun (m : { let x : Int }) -> m.x)|},
+      );
       /* A guard on p leaves the surrounding hole in place. */
       check_results(
         ~expected=
-          "(({ let a = 1; let p = { let x = 2 }; ? }:{ let a:?; ? }).p:{ let x:Int }).x",
+          "(({ let a = 1; let p = { let x = 2 }; ? }:{ let a:Int; ? }).p:{ let x:Int }).x",
         {|let m : { let a : Int; ? } = { let a = 1; let p = { let x = 2 }; ? } in (m.p : { let x : Int }).x|},
       );
       check_results(
@@ -1294,6 +1342,110 @@ let test_hole_item_annotation_closed =
   );
 
 /* Polymorphic equality on module values compares members by name. */
+let check_incomparable = program => {
+  open Language;
+  let operand = elaborate(parse_exp(program));
+  let waits = (how, d) =>
+    check(
+      Alcotest.bool,
+      how ++ " " ++ program,
+      true,
+      switch (DHExp.term_of(d)) {
+      | BinOp(Poly(Equals | NotEquals), _, _) => true
+      | _ => false
+      },
+    );
+  waits("evaluated", evaluate(operand));
+  switch (full_small_step_reduction(operand)) {
+  | LimitedCompleted((result, _)) => waits("stepped", result)
+  | StepLimitExceeded => fail("step limit exceeded")
+  };
+};
+
+let test_type_member_equality =
+  test_case(
+    "Module equality needs matching type members, also through ?",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          {|({type T=Int}:?) == ({}:?)|},
+          {|({type T=Int}:?) == ({type T=Bool}:?)|},
+          {|({type T=Int}:?) != ({type T=Bool}:?)|},
+          {|({type U=Int;type T=U}:?) == ({type T=Int}:?)|},
+          {|(({type T=Int}:?):{type T=Bool}) == {type T=Bool}|},
+          {|(({} : ?) : {let x:Int}) == ({}:?)|},
+          {|[{type T=Int}:?] == [{type T=Bool}:?]|},
+          "{type T = Int; let x = 1} == {type T = Bool; let x = 1}",
+          "let a : { type T = ? } = { type T = Int } in let b : { type T = Bool } = a in b == { type T = Bool }",
+          "({module I = {type T = Int}} : ?) == ({module I = {type T = Bool}} : ?)",
+          "[({type T = ?} : ?), ({type T = Int} : ?)] == [({type T = ?} : ?), ({type T = Bool} : ?)]",
+          "({type F(a) = a} : ?) == ({type F(a) = Int} : ?)",
+          "({type F = Int} : ?) == ({type F(a) = Int} : ?)",
+          "({type T = Int} : ?) == ({type U = Int} : ?)",
+          "({} : ?) == (({} : ?) : { let x : Int })",
+        ],
+        ~f=check_incomparable,
+      );
+      List.iter(
+        [
+          {|let m = {type U=Int;type T=U} in (m:?) == ({type U=Int;type T=Int}:?)|},
+          {|({type T=Int;type T=Bool}:?) == ({type T=Bool}:?)|},
+          {|({type T(a)=a}:?) == ({type T(b)=b}:?)|},
+          {|({type T=Int}:?) == ({type T=?}:?)|},
+          {|let x = {type T=Int} in ((x : ?) : {type T=Int}) == x|},
+          {|({type T=Int;let x=1}:?) == ({type T=Int;let x=1}:?)|},
+          {|({type T=Int->Int;let x=1}:?) == ({type T=Int->Int;let x=1}:?)|},
+          "({type T = Int; type U = Bool} : ?) == ({type U = Bool; type T = Int} : ?)",
+        ],
+        ~f=check_results(~expected="true"),
+      );
+      check_results(
+        ~expected="false",
+        "({type T=Int;let x=1}:?) == ({type T=Int;let x=2}:?)",
+      );
+    },
+  );
+
+let test_payload_equality =
+  test_case(
+    "Equality checks the arguments of each constructor, even under ?",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          {|type S=+A(?) in A({type T=Int}) == A({type T=Bool})|},
+          {|type S=+A(?) in A(({}:?):{let x:Int}) == A({})|},
+          {|type S=+A(?) in [A({type T=Int})] == [A({type T=Bool})]|},
+          {|type S=+A(?) in { let v = A({type T=Int}) } == { let v = A({type T=Bool}) }|},
+          {|type S=+A(?) in A([{type T=Int}]) == A([{type T=Bool}])|},
+          {|type S=+A(?) + B in [A({type T=Int}),B] == [B,A({type T=Bool})]|},
+          {|type S=+A(?) + B in [(A({type T=Int}),3),(B,2)] == [(B,3),(A({type T=Bool}),2)]|},
+          {|type S=+A(?) in A((1,{type T=Int})) == A((1,{}))|},
+        ],
+        ~f=check_incomparable,
+      );
+      /* Differing lengths and tags can still settle a comparison
+         without inspecting ordinary arguments at an unknown type. */
+      check_results(
+        ~expected="false",
+        "type S=+A(?) in [A(1), A(true)] == []",
+      );
+      check_results(
+        ~expected="false",
+        "type S=+A(?) + B in [A(1),B] == [B,A(true)]",
+      );
+      check_results(
+        ~expected="true",
+        "type S=+A(?) in A({type T=Int}) == A({type T=Int})",
+      );
+      check_results(
+        ~expected="false",
+        "type S=+A(?) + B(?) in A({type T=Int}) == B({type T=Bool})",
+      );
+    },
+  );
+
 let test_equal_module_values =
   test_case("Equal module values are equal", `Quick, () =>
     parse_and_evaluate_test(
@@ -1371,6 +1523,11 @@ let check_module_steps = code => {
 let retained_module_interfaces =
   List.map(
     [
+      "{ ?; let x = 1 } : { let x : Int; ? }",
+      "{ let x = 1; ? } : { let x : Int; ? }",
+      "{ ?; type T = Int } : { type T = Int; ? }",
+      "{ type T = Int; ? } : { type T = Int; ? }",
+      "let m : { let x : Int; ? } = { ?; let x = 1 } in m.x",
       "{type T = Int; let x : T = 1 + 1}",
       "type A = Int in {type T = A; let x : T = 1 + 1}",
       "{type T = Int; type U = T; type T = Bool; let x : U = 1 + 1}",
@@ -1430,10 +1587,6 @@ let retained_type_visibility =
         "sealing hides unexported type",
         false,
         String.is_substring(sealed, ~substring="Hidden"),
-      );
-      parse_and_evaluate_test(
-        "true",
-        "{type T = Int; let x = 1} == {type T = Bool; let x = 1}",
       );
     },
   );
@@ -1534,6 +1687,8 @@ let tests = (
     retained_type_stepper_regression,
     retained_type_visibility,
     test_empty_module,
+    test_type_member_equality,
+    test_payload_equality,
     test_equal_module_values,
     test_module_equality_matches_members_by_name,
     test_differing_module_values,

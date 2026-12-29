@@ -1250,8 +1250,7 @@ let bind_tvar_tests = {
               VarEntry({
                 name: TyVar.of_written("x"),
                 id: Id.mk(),
-                /* Even a scalar can hide the module at a path's root.
-                   A value binding therefore starts a new scope. */
+                /* This proof has no paths, so only its type scope matters. */
                 typ: Typ.fresh(Atom(Int)),
                 custom_statics: None,
                 stands_for: None,
@@ -1274,6 +1273,7 @@ let bind_tvar_tests = {
             proof(t1),
             below,
           );
+          check(bool, "shared below a value", true, same_exp(resolved, below));
           reused(with_variable, below);
           check(
             typ,
