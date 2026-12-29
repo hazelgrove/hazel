@@ -224,9 +224,12 @@ let eval_incr_with =
     : (Language.Exp.t, Language.EvaluatorState.incr_eval) => {
   let (info_map, elab) = statics_and_elab_with(~settings, exp);
   let eval_info =
-    Language.EvalInfo.of_info_map(
-      ~targets=Id.Map.empty,
-      ~probe_all=false,
+    eval_info_with_probes(
+      {
+        all: settings.probe_all,
+        own: [],
+      },
+      exp,
       info_map,
     );
   let (result, state) =
@@ -403,9 +406,12 @@ let eval_incr_probes =
       ) => {
   let (info_map, elab) = statics_and_elab_with(~settings, exp);
   let eval_info =
-    Language.EvalInfo.of_info_map(
-      ~targets=Id.Map.empty,
-      ~probe_all=false,
+    eval_info_with_probes(
+      {
+        all: settings.probe_all,
+        own: [],
+      },
+      exp,
       info_map,
     );
   let (result, state) =
@@ -431,6 +437,7 @@ let incr_samples_case = (~passes: int, msg: string) => {
   let prog = "let row = 1 in let f = fun x -> if x == row then 1 else 2 in [f(1), f(2), f(3)]";
   let exp = parse_exp(prog);
   let (_, samples1, incr1) = eval_incr_probes(~settings, exp);
+  check(bool, "sampled", false, Id.Map.is_empty(samples1));
   check_sample_values(msg ++ " (pass 1 pristine)", samples1);
   let broken = replace_var(~from="row", ~to_="col", exp);
   let (_, samples2, incr2) =
@@ -780,15 +787,37 @@ let drawer_case = (~passes: int, ~prog: string, msg: string) => {
   };
 };
 
-/* ── THE RED TEST: duplicate-id value through the display path ──────────
- * All synchronous producers tested above freshen correctly, but the field
- * crash proves SOME producer delivers values with repeated ids (stale
- * worker results / adoption / any future producer). The display layer
- * must not die on them: it is a pretty-printer, not an invariant checker.
- * This grafts the same subterm twice into one value (ids shared — exactly
- * what the crash dumps show: out-of-order shards [0,1,2,0,1,2,...]) and
- * requires the display path to survive. RED until ExpToSegment de-dupes
- * repeated tile ids at its public exits. */
+/* A captured value can share a subtree even in one synchronous run.
+   Exercise both the actual probes and the shared value directly. */
+let shared_sample = (source, expected) =>
+  test_case(
+    "shared value in " ++ source,
+    `Quick,
+    () => {
+      let (_, expr, info_map, targets) = parse_with_probes(source);
+      let eval_info =
+        Language.EvalInfo.of_info_map(~probe_all=false, ~targets, info_map);
+      let (_, state) =
+        Language.Evaluator.evaluate(
+          ~eval_info,
+          ~env=Language.Builtins.env_init,
+          expr,
+        );
+      let samples = Language.EvaluatorState.get_probes(state);
+      switch (List.concat(Id.Map.data(samples))) {
+      | [sample] =>
+        check(
+          string,
+          "both occurrences",
+          expected,
+          print_seg(sample_to_seg(sample.value)),
+        );
+        check_sample_values("probe", samples);
+        check_sample_values_drawer("probe", samples);
+      | _ => fail("expected one sample")
+      };
+    },
+  );
 
 let grafted_dup_value = (): Language.Exp.t => {
   /* An if/then/else = a 3-shard tile, matching the field dump's
@@ -837,6 +866,11 @@ let dup_display_case = (msg: string) => {
 };
 
 let drawer_tests = [
+  shared_sample("let x = [1] in ^^probe((x,x))", "([1], [1])"),
+  shared_sample(
+    "let x = if y then 1 else 2 in ^^probe((x,x))",
+    "(if y then 1 else 2, if y then 1 else 2)",
+  ),
   test_case("drawer: recursive walk stuck on free col", `Quick, () =>
     drawer_case(~passes=2, ~prog=rec_stuck_prog, "drawer rec-stuck")
   ),
