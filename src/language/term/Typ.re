@@ -2278,7 +2278,7 @@ let root_binding = (~reduce, ctx_def, ~params, def) => {
    that uses and binds no type names needs no resolution in any scope.
    Remember this for its inner expressions too, which will in turn be
    checked in their own scopes. VALID for good, by syntax alone. */
-let needs_resolution = {
+let needs_resolution = (~paths_only) => {
   let table = ObjectTable.create();
   (exp: TermBase.Exp.t) => {
     let found = ref(false);
@@ -2302,7 +2302,8 @@ let needs_resolution = {
     let f_typ =
       TypWalk.once((continue, ty) =>
         switch (term_of(ty)) {
-        | Var(_) => found_name(ty)
+        | ProdProjection(_) => found_name(ty)
+        | Var(_) when !paths_only => found_name(ty)
         /* All other names occur in a part or a type pattern. */
         | _ => found^ ? ty : continue(ty)
         }
@@ -2311,7 +2312,8 @@ let needs_resolution = {
       TermBase.Exp.map_term(
         ~f_exp,
         ~f_typ,
-        ~f_tpat=(_, tp) => found_name(tp),
+        ~f_tpat=
+          (continue, tp) => paths_only ? continue(tp) : found_name(tp),
         exp,
       ),
     );
@@ -2319,9 +2321,28 @@ let needs_resolution = {
   };
 };
 
-/* Expressions in types as resolve_vars left them, each with the type names that
-   were in scope. VALID in that scope (Ctx.type_scope), which is all that
-   resolving asks of a ctx, and so only the newest is kept. */
+let reads_names = needs_resolution(~paths_only=false);
+let reads_paths = needs_resolution(~paths_only=true);
+
+/* A fresh value binder can hide the root of a path, even if it binds
+   an integer. Without a path only the type binders matter. */
+let resolution_scope = (ctx, exp) => {
+  let scope = Ctx.type_scope(ctx);
+  reads_paths(exp)
+    ? scope
+    : List.drop_while(
+        scope,
+        ~f=
+          fun
+          | Ctx.TVarEntry(_) => false
+          | VarEntry(_)
+          | LivelitEntry(_)
+          | ConstructorEntry(_) => true,
+      );
+};
+
+/* Expressions as resolve_vars left them. VALID in the scope used to
+   resolve their names, so only the latest answer is kept. */
 let resolved_exps:
   ObjectTable.t(TermBase.Exp.t, (list(Ctx.entry), TermBase.Exp.t)) =
   ObjectTable.create();
@@ -2554,10 +2575,10 @@ and resolve_vars_in_items =
    is taken as it is, so that this does not grow with the nesting. */
 and resolve_vars_in_exp =
     (~reduce, ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
-  if (!needs_resolution(exp)) {
+  if (!reads_names(exp)) {
     exp;
   } else {
-    let scope = Ctx.type_scope(ctx);
+    let scope = resolution_scope(ctx, exp);
     switch (ObjectTable.find(resolved_exps, exp)) {
     | Some((known, resolved)) when phys_equal(known, scope) => resolved
     | Some(_)
@@ -4109,6 +4130,21 @@ let recursive_spine = (ty: t): option(recursive_spine) => {
   | _ => None
   };
 };
+
+/* A recursive entry can itself be a family. In R(a).F(b) the
+   argument a belongs to the owner and b to the selected definition.
+   Keep the latter folded until a consumer asks for one unfolding. */
+let recursive_instance = ty =>
+  switch (recursive_spine(ty)) {
+  | Some(spine) => Some((spine, []))
+  | None =>
+    switch (head_and_args(ty)) {
+    | ({ term: ProdProjection(_), _ } as fn, [_, ..._] as args)
+        when !List.exists(args, ~f=TypDeferral.has_deferral) =>
+      Option.map(recursive_spine(fn), ~f=spine => (spine, args))
+    | _ => None
+    }
+  };
 
 let recursive_head = ty =>
   Option.map(recursive_spine(ty), ~f=s => take_path(s.head, s.path));
@@ -6259,16 +6295,23 @@ let unfold = (~forms=?, ~on_variable=?, ctx: Ctx.t, ty: t): unfolding => {
     let (operand, path) = operand_and_path(named);
     let name = callee(operand);
     /* Only a name is left to follow. */
-    let ty = Option.is_some(var_of(name)) ? head(ctx, named) : named;
-    switch (recursive_spine(ty)) {
+    let ty =
+      switch (term_of(name)) {
+      | Var(_)
+      | ProdProjection(_) => head(ctx, named)
+      | _ => named
+      };
+    switch (recursive_instance(ty)) {
     | None => NotRecursive(ty)
-    | Some({ head, _ }) when Option.is_some(non_contractive(ctx, head)) =>
+    | Some(({ head, _ }, _))
+        when Option.is_some(non_contractive(ctx, head)) =>
       Loop(ty)
-    | Some(spine) =>
+    | Some((spine, after)) =>
       /* The name can be that of an entry, and not of what it is of. */
       let self =
         List.length(path) == List.length(spine.path) ? name : spine.head;
-      Unfolded(by_definition(~forms?, ~self, ctx, spine) |> head(ctx));
+      let body = by_definition(~forms?, ~self, ctx, spine);
+      Unfolded(head(ctx, at_args(body, after)));
     };
   /* No other reduced head can be a recursive type or name one. */
   | _ => NotRecursive(named)
@@ -6639,6 +6682,18 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
     }
   and inspect = (~depth, ~seen, ~known, ~visits, ~resting, ctx, ty) => {
     let visit = go(~depth=depth + 1, ~seen, ~known, ~visits, ~resting, ctx);
+    let under = (tp, t) => {
+      let (ctx, tp, t) = under_binder(ctx, tp, t);
+      go(
+        ~depth=depth + 1,
+        ~seen,
+        ~known=[],
+        ~visits=TypWalk.under(TPat.tyvars_of(tp), visits),
+        ~resting=ObjectTable.create(),
+        ctx,
+        t,
+      );
+    };
     switch (term_of(ty)) {
     | Parens(t)
     | Projector(_, t)
@@ -6651,37 +6706,33 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
         members: [],
         ty: IdTagged.with_called([], ty),
       })
-    | Rec(tp, t)
-    | TypAbs(tp, t) =>
-      let (ctx, tp, t) = under_binder(ctx, tp, t);
-      go(
-        ~depth=depth + 1,
-        ~seen,
-        ~known=[],
-        ~visits=TypWalk.under(TPat.tyvars_of(tp), visits),
-        ~resting=ObjectTable.create(),
-        ctx,
-        t,
-      );
+    /* Without a selection, looking under a recursive binder once
+       exposes every possible function and keeps shared bodies shared. */
+    | Rec(tp, t) when !has_projection(t) => under(tp, t)
+    | TypAbs(tp, t) => under(tp, t)
     | Var(x) => Option.bind(Ctx.lookup_alias(ctx, x), ~f=visit)
     /* What the projection names and the extension leaves, not the fields
        either drops. */
+    | Rec(_)
     | TypParamAp(_)
     | ProdProjection(_)
     | ProdExtension(_) =>
       let app = head_for_traversal(ctx, ty);
       switch (term_of(app)) {
+      | Rec(_)
       | TypParamAp(_)
       | ProdProjection(_) =>
+        /* A self selection in the body needs the definition, just as
+           one in a recursive family does. Keep the same cycle guard. */
         let stuck = () => List.find_map(parts(app), ~f=visit);
-        switch (recursive_spine(app)) {
+        switch (recursive_instance(app)) {
         | None => stuck()
-        | Some({ head, args, path, _ }) =>
+        | Some(({ head, args, path, _ }, after)) =>
           let head = take_path(head, path);
           /* R([a]) can grow forever without changing these flags,
              while R(a -> a) can expose a function on the next unfolding. */
           /* One flag per parameter, however the parameters are grouped. */
-          let params = List.concat_map(args, ~f=TypDeferral.slots);
+          let params = List.concat_map(args @ after, ~f=TypDeferral.slots);
           let found = List.map(params, ~f=visit);
           let flags = List.map(found, ~f=Option.is_some);
           if (List.exists(seen, ~f=((r, previous)) =>
@@ -6722,7 +6773,6 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
       | Label(_)
       | Parens(_)
       | Projector(_)
-      | Rec(_)
       | Poly(_)
       | ProofOf(_)
       | ProdExtension(_)
@@ -7823,27 +7873,35 @@ and meet_terms =
 
   /* A pair with a recursive type in it. */
   let call_of = (ty: t): option(call) => {
-    let+ { head, args, path, _ } as call = recursive_spine(ty);
-    let used = lazy(usage_and_calls(call));
-    let fn = List.is_empty(args) ? head : snd(Lazy.force(used));
-    let (_, args) =
-      List.fold_map(
-        args,
-        ~init=0,
-        ~f=(i, arg) => {
-          let slots = TypDeferral.slots(arg);
-          let slots' =
-            List.mapi(slots, ~f=(j, slot) =>
-              parameter_matters(fst(Lazy.force(used)), i + j)
-                ? reduce_within(ctx, slot) : Unknown(Internal) |> temp
-            );
-          (i + List.length(slots), argument_group(slots'));
-        },
-      );
-    {
-      fn: take_path(fn, path),
-      at: take_path(at_args(fn, args), path),
-      with_args: !List.is_empty(args),
+    let+ ({ head, args, path, _ } as call, after) = recursive_instance(ty);
+    if (!List.is_empty(after)) {
+      {
+        fn: take_path(head, path),
+        at: ty,
+        with_args: true,
+      };
+    } else {
+      let used = lazy(usage_and_calls(call));
+      let fn = List.is_empty(args) ? head : snd(Lazy.force(used));
+      let (_, args) =
+        List.fold_map(
+          args,
+          ~init=0,
+          ~f=(i, arg) => {
+            let slots = TypDeferral.slots(arg);
+            let slots' =
+              List.mapi(slots, ~f=(j, slot) =>
+                parameter_matters(fst(Lazy.force(used)), i + j)
+                  ? reduce_within(ctx, slot) : Unknown(Internal) |> temp
+              );
+            (i + List.length(slots), argument_group(slots'));
+          },
+        );
+      {
+        fn: take_path(fn, path),
+        at: take_path(at_args(fn, args), path),
+        with_args: !List.is_empty(args),
+      };
     };
   };
   let at_variables = (fn, variables) =>
@@ -7919,7 +7977,15 @@ and meet_terms =
         /* As a [call], so that no argument grows for nothing. */
         let unfolded = (call, ty) =>
           switch (call) {
-          | Some({ at, _ }) => unfold_once(ctx, at)
+          | Some({ at, _ }) =>
+            /* An entry applied to arguments can itself have a cycle
+               before the first constructor, even though its enclosing
+               signature is contractive. Such a cycle is no evidence
+               for the coinductive hypothesis. */
+            switch (recursive_spine(at)) {
+            | Some(_) => unfold_once(ctx, at)
+            | None => unfold_recursive(ctx, at)
+            }
           | None => Some(ty)
           };
         let* ty1' = unfolded(fst(calls), ty1);
@@ -8354,7 +8420,7 @@ and meet_terms =
       }
     | None => through_recursion()
     };
-  let is_call = ty => Option.is_some(recursive_head(ty));
+  let is_call = ty => Option.is_some(recursive_instance(ty));
   /* A side as it is compared: the head it reduces to, and whether that rests on
      a projection from a type variable (reduce_head). */
   let side = (ty: t): (t, bool) =>
@@ -8586,9 +8652,10 @@ and meet_terms =
     /* A recursive application, including a recursive entry. */
     | (ProdProjection(_) | TypParamAp(_), ProdProjection(_) | TypParamAp(_))
         when is_call(ty1) && is_call(ty2) =>
-      let* call1 = recursive_spine(ty1);
-      let* call2 = recursive_spine(ty2);
-      of_calls(call1, call2);
+      switch (recursive_spine(ty1), recursive_spine(ty2)) {
+      | (Some(call1), Some(call2)) => of_calls(call1, call2)
+      | _ => through_recursion()
+      }
     | (ProdProjection(_), _) when is_call(ty1) => through_recursion()
     | (_, ProdProjection(_)) when is_call(ty2) => through_recursion()
     | (
@@ -9881,7 +9948,30 @@ let rec diff =
       matched_ids @ right_ids;
     };
   | (Sum(_), _) => get_ids()
-  | (Sig(_), Sig(_)) when fast_equal(ty, ty') => []
+  | (Sig(before), Sig(after)) =>
+    /* A signature lists members by name in two namespaces. Matching
+       by position would mark known members as new after reordering.
+       Compare the types as displayed, including sibling references. */
+    let known = Sig.members(Sig.items(before));
+    List.concat_map(Sig.items(after), ~f=item =>
+      switch (Sig.member_of_item(item)) {
+      | None => []
+      | Some(member) =>
+        let (previous, shown) =
+          switch (member) {
+          | Val(name, ty) => (Sig.find_value(known, name), ty)
+          | TypeManifest(name, ty) => (Sig.find_type_def(known, name), ty)
+          };
+        switch (previous) {
+        | Some(ty) => diff(~ctx?, ty, shown)
+        | None =>
+          all_ids({
+            annotation: item.annotation,
+            term: Sig(Open([item])),
+          })
+        };
+      }
+    );
   | (Sig(_), _) => get_ids()
   };
 };

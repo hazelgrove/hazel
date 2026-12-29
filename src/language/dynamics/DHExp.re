@@ -314,130 +314,193 @@ let rec constructor_type = (d: t): option(Typ.t) =>
 let same_atom_class = (t1: Atom.t, t2: Atom.t): bool =>
   Atom.equal_cls(Atom.cls_of_t(t1), Atom.cls_of_t(t2));
 
-/* A term that stands for both, if [==] can compare the two: its type is what
-   theirs say together, and its parts are any of theirs. */
-let rec comparable = (d1: t, d2: t): option(t) => {
-  switch (term_of(d1), term_of(d2)) {
-  | (Invalid(_), _)
-  | (EmptyHole, _)
-  | (MultiHole(_), _)
-  | (DynamicErrorHole(_), _)
-  | (Deferral(_), _)
-  | (DeferredAp(_), _)
-  | (Undefined, _)
-  | (Var(_), _)
-  | (Let(_), _)
-  | (Theorem(_), _)
-  | (ProofObject(_), _)
-  | (Forall(_), _)
-  | (FixF(_), _)
-  | (TyAlias(_), _)
-  | (TypAp(_), _)
-  | (If(_), _)
-  | (Seq(_), _)
-  | (Test(_), _)
-  | (HintedTest(_), _)
-  | (Filter(_), _)
-  | (Closure(_), _)
-  | (Cons(_), _)
-  | (ListConcat(_), _)
-  | (UnOp(_), _)
-  | (BinOp(_), _)
-  | (Match(_), _)
-  | (Use(_), _)
-  | (Dot(_), _)
-  | (LivelitName(_), _)
-  | (Fun(_), _)
-  | (BuiltinFun(_), _)
-  | (TypFun(_), _)
-  | (TupleExtension(_), _) => None
-  /* Wrapping forms are looked through on either side. The wildcards are safe:
-     whatever the other operand is, the recursive call classifies it. */
-  | (Parens(d1), _) => comparable(d1, d2)
-  | (_, Parens(d2)) => comparable(d1, d2)
-  | (Projector(_, d1), _) => comparable(d1, d2)
-  | (_, Projector(_, d2)) => comparable(d1, d2)
-  | (Asc(d1, _), _) => comparable(d1, d2)
-  | (_, Asc(d2, _)) => comparable(d1, d2)
-  | (Atom(t1), Atom(t2)) => same_atom_class(t1, t2) ? Some(d1) : None
-  | (Atom(_), _) => None
-  | (DrvQuote(_, t1), DrvQuote(_, t2)) =>
-    DrvSort.equal(t1, t2) ? Some(d1) : None
-  | (DrvQuote(_, _), _) => None
-  | (LabelLit(l1), LabelLit(l2)) => String.equal(l1, l2) ? Some(d1) : None
-  | (LabelLit(_), _) => None
-  /* The elements of both have one type, unlike those of a [Tuple] below: each is
-     compared with what those before it say together, and not with the first
-     alone, which may say less than the next. */
-  | (ListLit((ds1, t)), ListLit((ds2, _))) =>
-    switch (ds1 @ ds2) {
-    | [] => Some(d1)
-    | [hd, ...tl] =>
-      let+ d = OptUtil.fold_left_opt(comparable, tl, hd);
-      ListLit(([d], t)) |> temp;
-    }
-  | (ListLit(_), _) => None
-  | (Tuple(ds1), Tuple(ds2)) when List.length(ds1) == List.length(ds2) =>
-    let+ ds =
-      List.map2_exn(ds1, ds2, ~f=(e1, e2) =>
-        switch (TupleEntry.labels_agree(e1, e2)) {
-        | Some(true) =>
-          let+ d = comparable(TupleEntry.value(e1), TupleEntry.value(e2));
-          TupleEntry.map(_ => d, e1);
-        /* an unknown label could be filled to disagree, so no answer is
-           safe until it is known */
-        | Some(false)
-        | None => None
-        }
-      )
-      |> Option.all;
-    Tuple(ds) |> temp;
-  | (Tuple(_), _) => None
-  | (
-      Constructor(_, Some(Some(t1))) |
-      Ap(
-        _,
-        {
-          term: Constructor(_, Some(Some({ term: Arrow(_, t1), _ }))),
-          _,
-        },
-        _,
-      ),
-      Constructor(_, Some(Some(t2))) |
-      Ap(
-        _,
-        {
-          term: Constructor(_, Some(Some({ term: Arrow(_, t2), _ }))),
-          _,
-        },
-        _,
-      ),
-    ) =>
-    /* Both sides are checked: consistency does not make the types equal, so
-       `+A+B(?)` and `+A+B(Int -> Int)` are consistent while only the second
-       has a function, and the guard must not depend on operand order. As for
-       tuples above, a label hole on one side could be filled to disagree. */
-    let* ty =
-      Typ.meet(~labels_known=true, Ctx.empty_post_elaboration, t1, t2);
-    Typ.has_fun(t1) || Typ.has_fun(t2)
-      ? None : Some(Constructor("", Some(Some(ty))) |> temp);
-  | (Constructor(_), _) => None
-  | (Ap(_), _) => None
-  /* Members are matched by name. */
-  | (Module(items1), Module(items2)) =>
-    let* pairs = Mod.paired_bindings(items1, items2);
-    let+ vals =
-      List.map(pairs, ~f=((x, (d1, d2))) =>
-        comparable(d1, d2) |> Option.map(~f=d => Mod.fresh(ModVal(x, d)))
-      )
-      |> Option.all;
-    Module(vals) |> temp;
-  | (Module(_), _) => None
-  | (ModuleExp(_), _) => None
-  };
+let have_common_type = types =>
+  Option.is_some(
+    OptUtil.fold_left_opt(
+      Typ.meet(~labels_known=true, Ctx.empty_post_elaboration),
+      List.tl_exn(types),
+      List.hd_exn(types),
+    ),
+  );
+
+/* A module retains type evidence, which can be observed by a cast
+   after going through ?. Check it here, before comparing values. */
+let common_types = (items, others) => {
+  let first = Mod.type_bindings(items);
+  let rest = List.map(others, ~f=Mod.type_bindings);
+  List.for_all(rest, ~f=types => Map.length(first) == Map.length(types))
+  && Map.for_alli(
+       first,
+       ~f=(~key, ~data) => {
+         let (_, ty) = data;
+         Option.exists(
+           Option.all(List.map(rest, ~f=types => Map.find(types, key))),
+           ~f=defs =>
+           have_common_type([ty, ...List.map(defs, ~f=snd)])
+         );
+       },
+     );
 };
-let ty_comparable = (d1: t, d2: t): bool =>
-  Option.is_some(comparable(d1, d2));
+
+/* A comparison needs one common type for every set of values in the
+   same position. For lists all the elements share one position. For a
+   sum each tag has its own argument position, even across a list. */
+let rec comparison_term = (d: t): term =>
+  switch (d.term) {
+  | Parens(d)
+  | Projector(_, d) => comparison_term(d)
+  /* A successful seal has already yielded a module. A remaining cast
+     has not supplied a value of its signature. */
+  | Asc(d, ty) when !Typ.is_module(Ctx.empty_post_elaboration, ty) =>
+    comparison_term(d)
+  | term => term
+  };
+
+/* The stored sum already supplies its argument types. Only a module
+   carries a signature that can be missing there. Leave ordinary values
+   to poly_equal, which can decide unequal list lengths or tags without
+   comparing the payloads. */
+let carries_signature = {
+  let seen = ObjectTable.create();
+  let rec has = (d: t) =>
+    ObjectTable.find_or_add(seen, d, () =>
+      switch (comparison_term(d)) {
+      | Module(_)
+      | Asc(_) => true
+      | Tuple(entries) =>
+        List.exists(entries, ~f=e => has(TupleEntry.value(e)))
+      | ListLit((ds, _)) => List.exists(ds, ~f=has)
+      | Ap(_, { term: Constructor(_), _ }, arg) => has(arg)
+      /* Only the parts of data values can be compared. */
+      | _ => false
+      }
+    );
+  has;
+};
+
+let rec comparable = (values: list(t)): bool =>
+  switch (values) {
+  | []
+  | [_] => true
+  | [first, ...rest] =>
+    let first = comparison_term(first);
+    let others = List.map(rest, ~f=comparison_term);
+    let all = f => List.for_all(others, ~f);
+    let together = (read, check) =>
+      List.map(others, ~f=read) |> Option.all |> Option.exists(~f=check);
+    switch (first) {
+    | Atom(a) =>
+      all(
+        fun
+        | Atom(b) => same_atom_class(a, b)
+        | _ => false,
+      )
+    | DrvQuote(_, a) =>
+      all(
+        fun
+        | DrvQuote(_, b) => DrvSort.equal(a, b)
+        | _ => false,
+      )
+    | LabelLit(x) =>
+      all(
+        fun
+        | LabelLit(y) => String.equal(x, y)
+        | _ => false,
+      )
+    | ListLit((xs, _)) =>
+      together(
+        (
+          fun
+          | ListLit((ys, _)) => Some(ys)
+          | _ => None
+        ),
+        ys =>
+        comparable(List.concat([xs, ...ys]))
+      )
+    | Tuple(xs) =>
+      together(
+        (
+          fun
+          | Tuple(ys) => Some(ys)
+          | _ => None
+        ),
+        ys =>
+        Option.exists(
+          List.transpose([xs, ...ys]),
+          ~f=
+            List.for_all(~f=entries => {
+              let entry = List.hd_exn(entries);
+              List.for_all(entries, ~f=other =>
+                Option.value(
+                  TupleEntry.labels_agree(entry, other),
+                  ~default=false,
+                )
+              )
+              && comparable(List.map(entries, ~f=TupleEntry.value));
+            }),
+        )
+      )
+    | Ap(_)
+    | Constructor(_) =>
+      let read = (term: term) =>
+        switch (term) {
+        | Constructor(_, Some(Some(ty))) => Some((ty, None))
+        | Ap(
+            _,
+            {
+              term: Constructor(c, Some(Some({ term: Arrow(_, ty), _ }))),
+              _,
+            },
+            arg,
+          ) =>
+          Some((ty, Some((c, arg))))
+        | _ => None
+        };
+      Option.exists(
+        Option.all(List.map([first, ...others], ~f=read)),
+        ~f=sums => {
+          let (types, args) = List.unzip(sums);
+          /* Inspect each stored type, since consistency with an unknown
+             on the other side can hide a function. */
+          !List.exists(types, ~f=Typ.has_fun)
+          && have_common_type(types)
+          && List.filter_map(args, ~f=Fn.id)
+          |> String.Map.of_alist_multi
+          |> Map.for_all(~f=ds =>
+               !List.exists(ds, ~f=carries_signature) || comparable(ds)
+             );
+        },
+      );
+    | Module(items) =>
+      together(
+        (
+          fun
+          | Module(xs) => Some(xs)
+          | _ => None
+        ),
+        others =>
+        common_types(items, others)
+        && Option.exists(
+             Option.all(List.map(others, ~f=Mod.paired_bindings(items))),
+             ~f=rows =>
+             List.for_all(
+               List.transpose_exn(rows),
+               ~f=pairs => {
+                 let (_, (first, _)) = List.hd_exn(pairs);
+                 comparable([
+                   first,
+                   ...List.map(pairs, ~f=((_, (_, d))) => d),
+                 ]);
+               },
+             )
+           )
+      )
+    /* No other form is a comparable value. */
+    | _ => false
+    };
+  };
+
+let ty_comparable = (d1: t, d2: t): bool => comparable([d1, d2]);
 
 /* Returns Some(true) if they are definitely equal, Some(false) if they are definitely not equal, and None if either d1 or d2 is indet or incomparable.*/
 let rec poly_equal = (d1, d2): option(bool) => {
@@ -535,7 +598,8 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (Ap(_, { term: Constructor(_), _ }, _), Constructor(_)) => Some(false)
   | (Ap(_), _) => None
   | (Constructor(_), _) => None
-  /* Module values: members equal, matched by name. */
+  /* The type evidence was checked by comparable. This comparison of
+     values needs only the value members, matched by name. */
   | (Module(items1), Module(items2)) =>
     let* pairs = Mod.paired_bindings(items1, items2);
     List.fold_left(

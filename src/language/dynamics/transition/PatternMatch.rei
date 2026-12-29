@@ -7,4 +7,6 @@ type matches_and_samples = {
   matches: match_result,
   samples: sample_closures,
 };
-let matches: (Sample.targets, Pat.t, DHExp.t) => matches_and_samples;
+let matches:
+  (~close_type: Typ.t => Typ.t=?, Sample.targets, Pat.t, DHExp.t) =>
+  matches_and_samples;

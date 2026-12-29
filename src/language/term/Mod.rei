@@ -63,6 +63,9 @@ let with_modval_defs: (list(t), list(TermBase.Exp.t)) => list(t);
 /* The value bindings of a module: ignore retained type declarations, hole items and
    return None while any value item is still pending. */
 let value_bindings: list(t) => option(list((string, TermBase.Exp.t)));
+let type_name: t => option(string);
+/* Last declaration of each name, by position and definition. */
+let type_bindings: list(t) => Core.String.Map.t((int, TermBase.Typ.t));
 /* The bindings of two module values paired by name, with the name: None unless
    both are values binding the same names, and neither has a hole item. */
 let paired_bindings:

@@ -250,9 +250,8 @@ let should_hide_eval_obj =
     };
   };
 
-/* Whether the step at `d` puts something in place of a name that a derivation
-   term quotes. What is quoted has to be such a term by then: another expression
-   in its place would be an error for good, also one that still has steps. */
+/* A derivation or proof can quote a bound name. Substituting an unfinished
+   expression for that name freezes it there, since quoted terms do not step. */
 let binds_quoted = (d: DHExp.t): bool => {
   let quotes = (p, body) => {
     let quoted = ref([]);
@@ -265,7 +264,15 @@ let binds_quoted = (d: DHExp.t): bool => {
       };
       continue(e);
     };
-    ignore(Exp.map_term(~f_exp, body));
+    let f_typ = (continue, ty: Typ.t) =>
+      switch (ty.term) {
+      | ProofOf(e) =>
+        quoted := Exp.free_vars(e) @ quoted^;
+        ty;
+      /* Only proof types quote expressions. */
+      | _ => continue(ty)
+      };
+    ignore(Exp.map_term(~f_exp, ~f_typ, body));
     let has = (names, x) => List.mem(names, x, ~equal=String.equal);
     switch (List.filter(Pat.bound_vars(p), ~f=has(quoted^))) {
     | [] => false
@@ -377,12 +384,16 @@ module Decompose = {
       | Constructor => r
       | Value => List.is_empty(rq_steps) ? Result.BoxedValue : r
       | Indet => List.is_empty(rq_steps) ? Result.Indet : r
-      /* A user who takes the cast before the function is evaluated can lose a
-         failure of it, or a cast of a parameter that goes into the function. */
+      /* Taking the cast early can lose a failure or a parameter cast.
+         Discarding an item early would skip the steps of its expression. */
       | Step(s)
           when
             !List.is_empty(rq_steps)
-            && (Poly.equal(s.kind, AscriptionAp) || binds_quoted(undo)) => r
+            && (
+              Poly.equal(s.kind, AscriptionAp)
+              || Poly.equal(s.kind, ModuleDiscardExp)
+              || binds_quoted(undo)
+            ) => r
       | Step(s) =>
         Result.Step([
           EvalObj.mk(

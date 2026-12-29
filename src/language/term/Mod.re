@@ -362,6 +362,37 @@ let value_bindings =
     }
   );
 
+let type_name = (item: t) =>
+  switch (item.term) {
+  | ModType({ term: Var(n), _ }, _) => Some(TyVar.written(n))
+  | ModType(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | ModLet(_)
+  | ModRenamed(_)
+  | ModExp(_)
+  | ModuleMod(_)
+  | ModVal(_) => None
+  };
+
+/* The definition of each type member, by its last item. */
+let type_bindings = (items: list(t)) =>
+  List.foldi(items, ~init=String.Map.empty, ~f=(i, types, item) =>
+    switch (item.term, type_name(item)) {
+    | (ModType(_, ty), Some(name)) =>
+      Map.set(types, ~key=name, ~data=(i, ty))
+    | (ModType(_), None)
+    | (
+        Invalid(_) | EmptyHole | MultiHole(_) | ModLet(_) | ModVal(_) |
+        ModRenamed(_) |
+        ModExp(_) |
+        ModuleMod(_),
+        _,
+      ) => types
+    }
+  );
+
 /* The bindings of two module values paired by name, with the name: None unless both are
    values binding the same names, and neither has a hole item, which could bind
    others. */
