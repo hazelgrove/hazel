@@ -653,6 +653,45 @@ let check_results = (~expected: string, program: string) => {
   };
 };
 
+let test_quoted_alias =
+  test_case(
+    "Expanding a type keeps the binding of the value it quotes",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          "fun (x:Bool) -> ",
+          "fun (z:Bool) -> let x=z in ",
+          "fun (x:Bool) -> let x'=false in ",
+        ],
+        ~f=body => {
+          let before =
+            "let f=fun (x:Bool) -> type S={type P=proof_of x end} in "
+            ++ body
+            ++ "({type T=S}:?) in f(true)(true)==";
+          check_results(~expected="true", before ++ "f(true)(false)");
+          check_results(
+            ~expected=
+              "{ type T = { type P = proof_of true end } } == { type T = { type P = proof_of false end } }",
+            before ++ "f(false)(true)",
+          );
+        },
+      );
+      check_results(
+        ~expected="(false, true, { type P = proof_of true end })",
+        "let x=true in type S=proof_of x end in let z=x in let x=false in let p=({type P=S}:?) in (x,z,p)",
+      );
+      check_results(
+        ~expected="(true, { type P = proof_of true end })",
+        "let f={let x=true;let y=type S=proof_of x end in fun (x:Bool) -> ({type P=S}:?)} in (f.x,f.y(false))",
+      );
+      check_results(
+        ~expected="{ type P = proof_of { let x = true }.x end }",
+        "module A={let x=true} in module B=A in type S=proof_of B.x end in module B={let x=false} in ({type P=S}:?)",
+      );
+    },
+  );
+
 let test_manifest_holes =
   test_case(
     "A cast can rely on one signature hole shared by both types",
@@ -2005,6 +2044,7 @@ let tests = (
     test_member_rebound_after_stuck_item,
     test_member_before_stuck_item,
     test_hole_item_stays,
+    test_quoted_alias,
     test_manifest_holes,
     test_casts_through_unknown,
     test_signature_name_holes,

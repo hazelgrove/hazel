@@ -8711,7 +8711,14 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
   /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
      Ensure they all resolve to the same info entry for cursor features. */
   let m_ref = ref(m);
+  let may_quote = ref(Typ.has_proof(ana));
   Exp.each_tag(
+    ~on_typ=
+      ty =>
+        switch (Typ.term_of(ty)) {
+        | ProofOf(_) => may_quote := true
+        | _ => ()
+        },
     ({ ids, _ }) =>
       switch (ids) {
       | []
@@ -8724,6 +8731,25 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
       },
     e,
   );
+  let binding = (id, x) => {
+    open OptUtil.Syntax;
+    let* info = Map.lookup_exp(id, m_ref^);
+    let+ v = Ctx.lookup_var(info.ctx, x);
+    v.id;
+  };
+  let (changed, elab) =
+    may_quote^ ? Exp.protect_quoted(~binding, elab) : ([], elab);
+  if (!List.is_empty(changed)) {
+    /* As in in_program, the incremental evaluator must see what the
+       program now has at each of its ids, including the new names. */
+    let co_ctx = CoCtx.of_bindings(changed);
+    let record = (continue, e) => {
+      let result = continue(e);
+      m_ref := record_program(~co_ctx, Exp.value_path(e), m_ref^);
+      result;
+    };
+    ignore(Exp.map_term(~f_exp=record, ~f_typ=(_, ty) => ty, elab));
+  };
   (m_ref^, elab);
 };
 
