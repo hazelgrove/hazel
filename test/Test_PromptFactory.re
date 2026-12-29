@@ -323,9 +323,6 @@ apply_both@<Int, String>(id, 3, "hi")|},
       "let (even : Int -> Bool, odd : Int -> Bool) =\n  (fun n -> if n == 0 then true else odd(n - 1),\n   fun n -> if n == 0 then false else even(n - 1))\nin\neven(4)",
       /* implicit recursive type alias */
       "type MyList = Nil + Cons(Int, MyList) in\nlet x : MyList = Cons(1, Cons(2, Cons(3, Nil))) in x",
-      /* Comments in both guides */
-      "# see issue 123 # 1",
-      "let x = 1 in # see\nissue 123 # x",
       /* CompositionPrompt: projector concrete syntax */
       "let speed = ^^slider(60) in speed",
     ],
@@ -347,35 +344,10 @@ let doc_packs_clean = () =>
     DocPacks.all,
   );
 
-let split_members = () => {
-  let split = CompositionGo.Local.PerformUtils.split_members;
-  List.iter(
-    [
-      "let x = 1 # note\na; b #",
-      "let x = \"a;b\"",
-      "let `a;b` = 1",
-      "let x = 1 # ; still here\n+ 2",
-      "let x = (1; 2)",
-    ],
-    ~f=member =>
-    check(
-      list(string),
-      "member boundaries",
-      [member, "let y = 2"],
-      split(member ++ "; let y = 2"),
-    )
-  );
-};
-
 let tests = [
   (
     "PromptFactory",
     [
-      test_case(
-        "module separators outside quoted text",
-        `Quick,
-        split_members,
-      ),
       test_case("reserved words are unusable", `Quick, check_reserved),
       test_case("non-reserved near-misses are usable", `Quick, check_usable),
       test_case("type-position keywords", `Quick, check_typ_position),

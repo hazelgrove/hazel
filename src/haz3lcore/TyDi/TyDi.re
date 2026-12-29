@@ -236,7 +236,7 @@ let get_unparsed_buffer = (z: Zipper.t): option(Token.t) =>
   switch (z.selection.mode, z.selection.content) {
   | (Buffer(Unparsed), [Secondary({ content: Comment(completion), _ })]) =>
     Some(completion)
-  | _ => None /* Only the synthetic Comment above carries an unparsed suggestion. */
+  | _ => None
   };
 
 /* Populates the suggestion buffer with a type-directed suggestion */

@@ -354,7 +354,12 @@ let formatting_rules = [
   "",
   "### Comments",
   "",
-  HazelSyntaxNotes.comments,
+  "Hazel comments are enclosed by `#` symbols: `# This is a comment #`",
+  "- MUST have both opening AND closing `#`",
+  "- Cannot span multiple lines",
+  "- `# valid comment #` ← correct",
+  "- `# missing closer` ← INVALID (will cause parse error)",
+  "- `# multi\\nline #` ← INVALID (cannot span lines)",
   "",
 ];
 

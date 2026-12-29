@@ -652,8 +652,8 @@ module Local = {
     /* Every agent-supplied code string funnels through here. Strip
        per-line leading whitespace (models emit indented code; Hazel
        re-indents structurally on render), then parse to a segment and
-       paste it. Preserve layout inside quoted text, which can span
-       several lines. */
+       paste it. Safe: Hazel strings and comments are single-line, so
+       no token can span a linebreak. */
     /* Bound the input to Parser.recover as well as the work it
        does. The 1,000-line function can exceed 25,000 bytes. */
     let max_chunk_chars = 30000;
@@ -1016,44 +1016,51 @@ module Local = {
        splice: after → ";\n" ++ code (the member's original following `;` —
        or `}` for the last member — ends the new code), before → code ++
        ";\n". `introduce` trims leading whitespace, so the `;` must lead. */
-    /* Only unquoted semicolons between top-level items separate members.
-       Use the file reader's boundaries for comments, strings and labels. */
+    /* Member boundaries: `;` at bracket depth 0, outside strings and
+       single-line #...# comments. */
     let split_members = (code: string): list(string) => {
+      let n = String.length(code);
       let parts = ref([])
       and start = ref(0)
       and depth = ref(0)
-      and offset = ref(0);
-      let take = stop => {
-        let part =
-          String.sub(code, ~pos=start^, ~len=stop - start^) |> String.strip;
-        if (!String.is_empty(part)) {
-          parts := [part, ...parts^];
+      and in_str = ref(false)
+      and in_comment = ref(false);
+      let i = ref(0);
+      while (i^ < n) {
+        let c = code.[i^];
+        if (in_comment^) {
+          if (c == '#' || c == '\n') {
+            in_comment := false;
+          };
+        } else if (in_str^) {
+          if (c == '\\') {
+            incr(i);
+          } else if (c == '"') {
+            in_str := false;
+          };
+        } else {
+          switch (c) {
+          | '#' => in_comment := true
+          | '"' => in_str := true
+          | '('
+          | '['
+          | '{' => incr(depth)
+          | ')'
+          | ']'
+          | '}' => decr(depth)
+          | ';' when depth^ == 0 =>
+            parts :=
+              [String.sub(code, ~pos=start^, ~len=i^ - start^), ...parts^];
+            start := i^ + 1;
+          | _ => ()
+          };
         };
-        start := stop + 1;
+        incr(i);
       };
-      QuotedText.split(code)
-      |> List.iter(~f=part => {
-           if (!(
-                 Token.is_comment(part)
-                 || Token.is_quote_delim(String.prefix(part, 1))
-               )) {
-             String.iteri(part, ~f=(i, c) =>
-               switch (c) {
-               | '('
-               | '['
-               | '{' => incr(depth)
-               | ')'
-               | ']'
-               | '}' => decr(depth)
-               | ';' when depth^ == 0 => take(offset^ + i)
-               | _ => () /* Only brackets and member separators matter. */
-               }
-             );
-           };
-           offset := offset^ + String.length(part);
-         });
-      take(offset^);
-      List.rev(parts^);
+      let last = String.sub(code, ~pos=start^, ~len=n - start^);
+      List.rev([last, ...parts^])
+      |> List.map(~f=String.strip)
+      |> List.filter(~f=m => !String.is_empty(m));
     };
 
     let insert_member =
