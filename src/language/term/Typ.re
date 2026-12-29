@@ -5455,6 +5455,11 @@ and module_head = (~rec_counter, ~forms=?, ctx, head) => {
       | Own(_)
       | Recursive =>
         let* found = Result.ok(find_entry(forms, ctx, head));
+        /* An entry's head is known before applying its arguments.
+           In particular a tuple stays a tuple. Instantiating all its
+           fields to ask this at every projection repeats the whole
+           definition at each step of a recursive family. */
+        let* () = Option.some_if(Ctx.may_be_module(found.head), ());
         let next =
           weak_head_normalize(
             ~rec_counter=rec_counter + 1,
