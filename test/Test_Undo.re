@@ -6,7 +6,19 @@ open Web;
  * path the UI uses (Globals(ActiveEditor(_)) for edits, Globals(Undo/Redo)
  * for history navigation). */
 
-let mk_model = (~autoprobe=?, ~tail_probe=true, ()): History.Model.t => {
+let saved_scratch = settings => {
+  let (default_current, slides) = Lazy.force(Init.startup).scratch;
+  let default_names = List.map(~f=fst, slides);
+  ScratchMode.Persist.load_all(
+    "scratch",
+    ~settings,
+    ~default_names,
+    ~default_current,
+  );
+};
+
+let mk_model =
+    (~autoprobe=?, ~tail_probe=true, ~scratch=?, ()): History.Model.t => {
   let globals = Globals.Model.init();
   let globals = {
     ...globals,
@@ -17,14 +29,9 @@ let mk_model = (~autoprobe=?, ~tail_probe=true, ()): History.Model.t => {
       tail_probe,
     },
   };
-  let (default_current, slides) = Lazy.force(Init.startup).scratch;
-  let default_names = List.map(~f=fst, slides);
   let scratch =
-    ScratchMode.Persist.load_all(
-      "scratch",
-      ~settings=globals.settings.core,
-      ~default_names,
-      ~default_current,
+    Option.value_or_thunk(scratch, ~default=() =>
+      saved_scratch(globals.settings.core)
     );
   let editors: Editors.Model.t = Scratch(scratch);
   let page: Page.Model.t = {

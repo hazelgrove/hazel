@@ -221,6 +221,11 @@ module Drawn = {
     read([]);
   };
 
+  let value_tokens = v =>
+    tokens(
+      String.chop_suffix_if_exists(H.inner_text(v), ~suffix="\xe2\x80\x8b"),
+    );
+
   /* The last line has exactly one value, equal to an unprobed evaluation. */
   let check_value = (~node=?, src, ce: C.Model.t) => {
     let node = Option.value_or_thunk(node, ~default=() => view(ce));
@@ -235,17 +240,7 @@ module Drawn = {
     let values =
       List.concat_map(drawn, ~f=wrapper =>
         H.select(wrapper, ~selector=".value")
-        |> List.map(~f=v =>
-             (
-               code_rows(node),
-               tokens(
-                 String.chop_suffix_if_exists(
-                   H.inner_text(v),
-                   ~suffix="\xe2\x80\x8b",
-                 ),
-               ),
-             )
-           )
+        |> List.map(~f=v => (code_rows(node), value_tokens(v)))
       );
     let last = 1 + String.count(src, ~f=Char.equal('\n'));
     Alcotest.(
@@ -410,11 +405,12 @@ module Drawn = {
     );
     let late = update(old_report, current);
     require("ignore the previous call", height(late, second) == 8);
+    let node = view(late);
     require(
       "the second stepper is drawn",
-      List.length(H.select(view(late), ~selector=".steps-drawer")) == 1,
+      List.length(H.select(node, ~selector=".steps-drawer")) == 1,
     );
-    inspect(~step=8, late);
+    inspect(~node, ~step=8, late);
     true;
   };
 
@@ -674,10 +670,10 @@ module Drawn = {
 
   /* Count source lines up to the end of each construct, independently
      of the editor's choice of anchor or the height of preceding drawers. */
-  let under_line = (ce: C.Model.t, selector, line) => {
+  let under_line = (~node, ce: C.Model.t, selector, line) => {
     let numbers = Measured.line_numbers(ce.editor.editor.syntax.measured);
     let rows =
-      mounted(view(ce), ".below-wrapper:not(.program-value)")
+      mounted(node, ".below-wrapper:not(.program-value)")
       |> List.filter_map(~f=((row, wrapper)) =>
            H.select_first(wrapper, ~selector)
            |> Option.map(~f=_ => List.nth_exn(numbers, row))
@@ -706,10 +702,10 @@ module Drawn = {
     let ce = start(Fuzz.probes(z, [id]));
     let span = Option.value_exn(sample(ce, id));
     let open_ = show(span, ce);
-    let columns =
-      H.select(view(open_), ~selector=".below-wrapper.shared-line");
-    under_line(open_, ".steps-drawer", 1 + sum);
-    under_line(open_, ".proof-drawer", 1 + sum + between + goal);
+    let node = view(open_);
+    let columns = H.select(node, ~selector=".below-wrapper.shared-line");
+    under_line(~node, open_, ".steps-drawer", 1 + sum);
+    under_line(~node, open_, ".proof-drawer", 1 + sum + between + goal);
     Alcotest.(
       check(
         int,
@@ -718,7 +714,7 @@ module Drawn = {
         List.length(columns),
       )
     );
-    inspect(open_);
+    inspect(~node, open_);
     let closed = act(Probe(HideSteps), open_);
     inspect(update(report(open_, 12), closed));
     true;
@@ -748,13 +744,12 @@ module Drawn = {
       ce.editor.editor.state.zipper.refractors.multis.ephemerals |> Id.Map.keys;
     let span = List.find_map(auto(ce), ~f=sample(ce)) |> Option.value_exn;
     let shown = show(~mode=Caret, span, ce);
+    let node = view(shown);
     require(
       "an auto probe steps",
-      Option.is_some(
-        H.select_first(view(shown), ~selector=".steps-drawer"),
-      ),
+      Option.is_some(H.select_first(node, ~selector=".steps-drawer")),
     );
-    inspect(shown);
+    inspect(~node, shown);
     let moved = act(~mode=Caret, Move(End), shown);
     require(
       "probe moved",
@@ -773,23 +768,14 @@ module Drawn = {
 module Replay = {
   open Web;
   let two = (~tail_probe=true, a, b) => {
-    let m = Test_Undo.mk_model(~tail_probe, ~autoprobe=Off, ());
-    let editors: Editors.Model.t =
-      Scratch({
-        current: 0,
-        scratchpads: [
-          ScratchMode.Scratchpad.mk_code(~name="a", ~editor=a, ()),
-          ScratchMode.Scratchpad.mk_code(~name="b", ~editor=b, ()),
-        ],
-      });
-    {
-      ...m,
-      current: {
-        ...m.current,
-        editors,
-        selection: Editors.Selection.default_selection(editors),
-      },
+    let scratch: ScratchMode.Model.t = {
+      current: 0,
+      scratchpads: [
+        ScratchMode.Scratchpad.mk_code(~name="a", ~editor=a, ()),
+        ScratchMode.Scratchpad.mk_code(~name="b", ~editor=b, ()),
+      ],
     };
+    Test_Undo.mk_model(~tail_probe, ~autoprobe=Off, ~scratch, ());
   };
   let slide = (m: History.Model.t) =>
     switch (m.current.editors) {
@@ -1078,7 +1064,7 @@ module Replay = {
         count(".program-value .sample") == 0,
       );
       require("no proof of the previous run", count(".proof-drawer") == 0);
-      Drawn.inspect(cell(failed));
+      Drawn.inspect(~node=dom, cell(failed));
     });
 
   let repeated = src => {
@@ -1096,10 +1082,12 @@ module Replay = {
     Editors(Scratch(CellAction(Drawn.report(cell(m), n))));
   /* Waiting for a function binding must leave the visible sample in
      its drawer until the stepper can actually replace it. */
-  let wait_for_steps = () =>
+  let wait_for_steps = (binding, ()) =>
     with_worker((calc, complete, receive) => {
       let z =
-        Test_TailProbe.zipper("let f = fun x -> x in ^^probe(f(1)) + 1");
+        Test_TailProbe.zipper(
+          "let f = " ++ binding ++ " in ^^probe(f(1)) + 1",
+        );
       let id = Test_ProbeSteps.probe_id(z);
       let a =
         Drawn.C.Model.mk(Editor.Model.mk(Fuzz.probes(z, [id]), ~root=Exp));
@@ -1115,12 +1103,19 @@ module Replay = {
         );
       let check = (phase, m) => {
         let ce = cell(m);
+        let node = Drawn.view(ce);
         let selector = ".below-wrapper:not(.program-value) .sample .value";
-        require(
-          "the sample stays visible " ++ phase,
-          List.length(Drawn.H.select(Drawn.view(ce), ~selector)) == 1,
+        let values =
+          List.map(Drawn.H.select(node, ~selector), ~f=Drawn.value_tokens);
+        Alcotest.(
+          check(
+            list(list(string)),
+            "the sample stays visible " ++ phase,
+            [["1"]],
+            values,
+          )
         );
-        Drawn.inspect(ce);
+        Drawn.inspect(~node, ce);
       };
       check("before opening", ready);
       let request = next(ready, open_call(sample));
@@ -1132,8 +1127,9 @@ module Replay = {
         let sent = next(waiting, stream);
         check("while the worker has yet to reach the call", sent);
         let done_ = cell(next(sent, answer));
-        Drawn.under_line(done_, ".steps-drawer", 1);
-        Drawn.inspect(done_);
+        let node = Drawn.view(done_);
+        Drawn.under_line(~node, done_, ".steps-drawer", 1);
+        Drawn.inspect(~node, done_);
       | _ =>
         Alcotest.fail("expected acknowledgement, partial update and answer")
       };
@@ -1430,7 +1426,14 @@ let tests = (
     Alcotest.test_case(
       "f(1) stays until the function is available",
       `Quick,
-      Replay.wait_for_steps,
+      Replay.wait_for_steps("abs_int"),
+    ),
+    /* Sending the closure's environment through the worker can take
+       a full quick case on its own. Both bindings are opaque until opened. */
+    Alcotest.test_case(
+      "f(1) stays while the worker sends a user closure",
+      `Slow,
+      Replay.wait_for_steps("fun x -> x"),
     ),
     Alcotest.test_case(
       "showing the sample environment preserves the open stepper",
