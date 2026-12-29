@@ -4242,8 +4242,7 @@ and uexp_to_info_map_core =
           )
         | None => ctx
         };
-      let (e2, e2_elab, m) =
-        go(~result, ~guide, ~ctx=body_ctx, ~ana, e2, m);
+      let (e2, e2_elab, m) = go(~result, ~guide, ~ctx=body_ctx, ~ana, e2, m);
       add(
         ~elab_term=Theorem(name_elab, e1_elab, e2_elab) |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
