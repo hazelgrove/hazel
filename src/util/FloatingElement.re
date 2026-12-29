@@ -307,13 +307,13 @@ let setup_scroll_listener = (): unit =>
     | None => ()
     | Some(main) =>
       scroll_listener_attached := true;
-      let main_coerced = Js.Unsafe.coerce(main);
       let handler =
-        Js.wrap_callback(_ => {
+        Dom.handler(_ => {
           update_all();
-          ();
+          Js._true;
         });
-      let _ = main_coerced##addEventListener("scroll", handler, Js._true);
+      let _ =
+        Dom.addEventListener(main, Dom_html.Event.scroll, handler, Js._true);
       ();
     };
   };

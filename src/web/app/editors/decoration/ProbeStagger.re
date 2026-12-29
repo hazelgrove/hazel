@@ -78,9 +78,9 @@ let items_of_container = (container: Js.t(Dom_html.element)): list(item) => {
         );
       switch (attr("data-row"), attr("data-ocol")) {
       | (Some(row), Some(origin_col)) =>
-        let rect = Js.Unsafe.meth_call(el, "getBoundingClientRect", [||]);
-        let w_px: float = Js.Unsafe.coerce(rect)##.width;
-        let h_px: float = Js.Unsafe.coerce(rect)##.height;
+        let rect = el##getBoundingClientRect;
+        let w_px = Js.to_float(rect##.width);
+        let h_px = Js.to_float(rect##.height);
         items :=
           [
             {

@@ -243,7 +243,7 @@ module MkPage = () : Page => {
   let closes_on_scroll: ref(bool) = ref(false);
   let closes_on_other_keys: ref(bool) = ref(false);
 
-  let now = (): float => Js.Unsafe.global##.performance##now();
+  let now = JsUtil.precise_timestamp;
 
   let menu_in_dom = (): bool =>
     State.owner(state)

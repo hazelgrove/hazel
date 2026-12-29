@@ -162,7 +162,7 @@ module Page = {
       ({ probe, own_cell, grown, anchored, connected }: t): float => {
     let page = Js.Unsafe.fun_call(make, [||]);
     let get = name => Js.Unsafe.get(page, name);
-    let set = (name, v) => Js.Unsafe.set(page, name, v);
+    let set_px = (name, px) => Js.Unsafe.set(page, name, Js.float(px));
     /* a fresh editor, so that nothing carries over from another case */
     let editor_key = Id.to_string(Id.mk());
     /* a drawer on the row above the caret's */
@@ -213,11 +213,11 @@ module Page = {
         render(drawer(10), ());
         let after_render = render(drawer(10 + grown));
         let px = float_of_int(grown) *. row_height;
-        own_cell ? set("probe", 100. +. px) : set("cell", 700. +. px);
-        set("scroll", 300. +. anchored);
-        set("connected", Js.bool(connected));
+        own_cell ? set_px("probe", 100. +. px) : set_px("cell", 700. +. px);
+        set_px("scroll", 300. +. anchored);
+        Js.Unsafe.set(page, "connected", Js.bool(connected));
         after_render();
-        get("scroll") -. 300.;
+        Js.to_float(get("scroll")) -. 300.;
       },
     );
   };

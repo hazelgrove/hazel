@@ -169,17 +169,7 @@ module NinjaKeys: {
         Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => unit;
       let bind_event_handler_all: unit => bool;
       let bind_event_handler_search: unit => unit;
-      let from_rule:
-        Language.RuleImage.t =>
-        Js_of_ocaml.Js.t({
-          .
-          handler: Js_of_ocaml.Js.readonly_prop(unit => unit),
-          id: Js_of_ocaml.Js.readonly_prop(string),
-          keywords: Js_of_ocaml.Js.readonly_prop(string),
-          section:
-            Js_of_ocaml.Js.readonly_prop(Js_of_ocaml.Js.optdef(string)),
-          title: Js_of_ocaml.Js.readonly_prop(string),
-        });
+      let from_rule: Language.RuleImage.t => NinjaKeys.item;
       let set_data: unit => unit;
     };
   let open_command_palette:

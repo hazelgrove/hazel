@@ -157,12 +157,21 @@ module DirectEncoding: ENCODING = {
   let size_response = (r: response) => size(r);
 };
 
+/* The browser clones JS strings. Share the byte-preserving wire type
+   and size calculation between the two serialized encodings. */
+module WireString = {
+  type request = Js.t(Js.js_string);
+  type response = Js.t(Js.js_string);
+  let size_request = (w: request) =>
+    Core.Byte_units.of_bytes_int(w##.length);
+  let size_response = size_request;
+};
+
 /* Marshal is iterative, so a deep term survives structured clone (#2368).
  * Its bytes cross postMessage in a JS string in both directions. A Wasm
  * OCaml string is a GC array, which structured clone cannot copy. */
 module MarshalEncoding: ENCODING = {
-  type request = Js.t(Js.js_string);
-  type response = Js.t(Js.js_string);
+  include WireString;
   /* JS Zarith represents small Int/Nat values as OCaml ints. A number
      between the two engines' limits would be marshalled as an immediate
      and truncated on input. Give only those numbers Zarith's BigInt
@@ -214,30 +223,33 @@ module MarshalEncoding: ENCODING = {
     Js.bytestring(Marshal.to_string(resp, []));
   let decode_response = (w: response): ServerMessage.t =>
     Marshal.from_string(Js.to_bytestring(w), 0);
-  let size_request = (w: request) =>
-    Core.Byte_units.of_bytes_int(w##.length);
-  let size_response = (w: response) =>
-    Core.Byte_units.of_bytes_int(w##.length);
 };
 
 /* Serialize via the derived sexp converters; recurses per AST level, so deep
  * expressions overflow — a benchmark comparison only. */
 module SexpEncoding: ENCODING = {
-  type request = string;
-  type response = string;
+  include WireString;
   let encode_request = (req: ClientMessage.t): request =>
-    Sexplib.Sexp.to_string(ClientMessage.sexp_of_t(req));
+    Js.bytestring(Sexplib.Sexp.to_string(ClientMessage.sexp_of_t(req)));
   let decode_request = (w: request): ClientMessage.t =>
-    ClientMessage.t_of_sexp(Sexplib.Sexp.of_string(w));
+    ClientMessage.t_of_sexp(Sexplib.Sexp.of_string(Js.to_bytestring(w)));
   let encode_response = (resp: ServerMessage.t): response =>
-    Sexplib.Sexp.to_string(ServerMessage.sexp_of_t(resp));
+    Js.bytestring(Sexplib.Sexp.to_string(ServerMessage.sexp_of_t(resp)));
   let decode_response = (w: response): ServerMessage.t =>
-    ServerMessage.t_of_sexp(Sexplib.Sexp.of_string(w));
-  let size_request = (w: request) =>
-    Core.Byte_units.of_bytes_int(String.length(w));
-  let size_response = (w: response) =>
-    Core.Byte_units.of_bytes_int(String.length(w));
+    ServerMessage.t_of_sexp(Sexplib.Sexp.of_string(Js.to_bytestring(w)));
 };
+
+/* Direct passes live OCaml values to structuredClone. Wasm GC objects
+   cannot be cloned, even for tiny messages. Keep the setting portable,
+   but only offer and measure encodings the page can send. */
+let cloneable_encodings =
+  switch (Stdlib.Sys.backend_type) {
+  | Other("wasm_of_ocaml") =>
+    List.filter(all_of_encoding, ~f=e => !equal_encoding(e, Direct))
+  | Other(_)
+  | Native
+  | Bytecode => all_of_encoding
+  };
 
 /* Behavior for an encoding tag (exhaustive — a new variant must be added). */
 let module_of_encoding = (e: encoding): (module ENCODING) =>

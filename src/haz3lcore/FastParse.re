@@ -283,15 +283,14 @@ let weave =
     Option.exists(trigger_kind(trigger), ~f=kind =>
       !Language.ProjectorKind.is_refractor(kind)
     );
-  let rec weave_seg = (seg: Segment.t): Segment.t => {
+  /* Consume tokens left to right, stacking only nested segments. Even a
+     flat paste can have more pieces than the Wasm stack has frames. */
+  let rec weave_seg = (seg: Segment.t, acc: Segment.t): Segment.t => {
     switch (weave_trigger(seg)) {
-    | Some((head, rest)) =>
-      /* bind before recursing: token consumption must follow order */
-      let tail = weave_seg(rest);
-      head @ tail;
+    | Some((head, rest)) => weave_seg(rest, List.rev_append(head, acc))
     | None =>
       switch (seg) {
-      | [] => []
+      | [] => List.rev(acc)
       | [Tile(pt), ...rest]
           when
             Tile.has_label(pt, ["+"])
@@ -299,7 +298,7 @@ let weave =
             && peek(0) != Some("+") =>
         /* the printer emits a leading + on sums; the source may not have
            one (both spellings read as the same Sum) — skip the piece */
-        weave_seg(rest)
+        weave_seg(rest, acc)
       | [Tile(t), ..._] as seg
           when
             Tile.mold(t).out == Sort.Typ
@@ -310,12 +309,8 @@ let weave =
            evidence this branch's printer reads) — land the prefix tile
            the typing parser would make */
         let (gap, _) = expect("+");
-        let tail = weave_seg(seg);
-        gap_pieces(gap)
-        @ [
-          Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []),
-          ...tail,
-        ];
+        let plus = Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []);
+        weave_seg(seg, [plus, ...List.rev_append(gap_pieces(gap), acc)]);
       | [Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile), ...rest]
           when
             Tile.is_paren_shaped(ap_tile)
@@ -326,12 +321,10 @@ let weave =
            empty-ap tile (operand-molded unit would read as juxtaposition) */
         let (gap, _) = expect("()");
         let sort = Tile.mold(unit_tile).out == Sort.Pat ? Sort.Pat : Sort.Exp;
-        let tail = weave_seg(rest);
-        gap_pieces(gap)
-        @ [Piece.mk_tile((Form.Compound(ApEmpty), sort), []), ...tail];
+        let ap = Piece.mk_tile((Form.Compound(ApEmpty), sort), []);
+        weave_seg(rest, [ap, ...List.rev_append(gap_pieces(gap), acc)]);
       | [p, ...rest] =>
-        let head = weave_piece(p);
-        head @ weave_seg(rest);
+        weave_seg(rest, List.rev_append(weave_piece(p), acc))
       }
     };
   }
@@ -398,7 +391,7 @@ let weave =
             ((children_acc, label_acc), label_tok, child_seg) => {
               /* each child sits between consecutive shards; the gap
                  before the closing token belongs inside the child */
-              let child = weave_seg(child_seg);
+              let child = weave_seg(child_seg, []);
               let (gap, tok) = expect(label_tok);
               (
                 children_acc @ [child @ gap_pieces(gap)],
@@ -461,7 +454,7 @@ let weave =
     let (close_gap, _) = expect(")");
     (trigger, trig_gap, wrapped @ gap_pieces(close_gap), rest);
   };
-  let woven = weave_seg(seg);
+  let woven = weave_seg(seg, []);
   if (idx^ != Array.length(toks)) {
     note(
       "segment ended with "

@@ -16,6 +16,12 @@ open Language;
 let looks = ref(0);
 let t = (term: Typ.term): Typ.t => {
   open Js_of_ocaml;
+  /* A Wasm GC struct is opaque to Object.defineProperty. Only the tests
+     using this getter need JS. The whole programs use OCaml counters. */
+  switch (Stdlib.Sys.backend_type) {
+  | Other("wasm_of_ocaml") => Alcotest.skip()
+  | _ => ()
+  };
   let ty = Typ.temp(term);
   ignore(
     Js.Unsafe.meth_call(

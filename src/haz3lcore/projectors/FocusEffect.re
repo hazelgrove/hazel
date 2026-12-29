@@ -155,16 +155,7 @@ let restore = (snapshot: option(snapshot)): unit =>
   | None => ()
   };
 
-let focus_no_scroll = (elem: Js.t(Dom_html.element)): unit =>
-  Js.Unsafe.meth_call(
-    elem,
-    "focus",
-    [|
-      Js.Unsafe.inject(
-        Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
-      ),
-    |],
-  );
+let focus_no_scroll = JsUtil.focus_no_scroll;
 
 let execute = (): bool =>
   switch (scheduled^) {
@@ -221,7 +212,7 @@ let execute = (): bool =>
     scheduled := None;
     let active = Js.Opt.to_option(Dom_html.document##.activeElement);
     if (Js.to_bool(Js.Unsafe.get(el, "isConnected"))
-        && !Option.exists(active, ~f=phys_equal(el))) {
+        && !Option.exists(active, ~f=Js.strict_equals(el))) {
       focus_no_scroll(el);
       true;
     } else {
