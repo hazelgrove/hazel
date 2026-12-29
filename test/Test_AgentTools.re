@@ -1130,6 +1130,28 @@ let insert_tests = (
    8. DELETE — binding clause and body deletion
    ============================================================ */
 
+/* Waiting on #3595 (CompositionGo deletion delegating to EntryEdit/Outline
+   comment ownership): compiled here, left out of delete_tests until #3595
+   lands on modules-solid. */
+let _outline_comment_ownership_test_for_3595 =
+  test_case(
+    "deletion uses outline comment ownership",
+    `Quick,
+    () => {
+      let src = "let m = {\n  let x = 1; # keep #\n  # heading #\n\n  let y = 2 # remove #;\n  let z = 3\n} in m";
+      let out = apply_and_render(src, Delete(BindingClause, "m/y"));
+      check(
+        bool,
+        "keeps x's comment",
+        true,
+        String.is_substring(out, ~substring="keep"),
+      );
+      List.iter(["heading", "remove"], ~f=s =>
+        check(bool, s, false, String.is_substring(out, ~substring=s))
+      );
+    },
+  );
+
 let delete_tests = (
   "AgentTools.Delete",
   [
