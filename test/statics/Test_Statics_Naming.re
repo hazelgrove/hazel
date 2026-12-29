@@ -317,6 +317,16 @@ let shown_tests = [
     "module M={type F(a)=(t=a)} in let it=(module N=M in module Q={type T=Int} in (1:N.F(Q.T).t)) in it",
     "M.F(Int).t",
   ),
+  shows(
+    "A value cannot inherit the name of a reordered type member",
+    "type A=Int in let m=if true then {type X=A; let x=1} else {let x=1; type X=A} in let it=m.x in it",
+    "Int",
+  ),
+  shows(
+    "A nested field keeps its module path when a signature is reordered",
+    "module A={type T=Int; let x:T=1} in module B={type T=Int; let x:T=1} in let m=if true then {module N={let x=A.x; let y=B.x}} else {module N={let y=B.x; let x=A.x}} in let it=m.N.x in it",
+    "A.T",
+  ),
   test("An applied type member can tell us a later value is scalar", () => {
     error_says(
       "type p=(t=Bool) in let it:{type I(a)=a;let p:I(Int);let y:p.t}=? in (it:Bool)",
@@ -900,6 +910,16 @@ let age_or_size = "Age and Size";
 
 let nested = "module P = { module N = { type T = Int; let x : T = 1 } } in module Q = { module K = { type T = Int; let x : T = 2 } } in";
 let together_tests = [
+  together(
+    "Disagreement follows the member in either order of the branches",
+    ~said="Age and Size",
+    ages,
+    [
+      "(if true then {let x=a;let y=s} else {let y=a;let x=s}).x",
+      "(if false then {let y=a;let x=s} else {let x=a;let y=s}).x",
+    ],
+    "Int",
+  ),
   together(
     "the paths in a disagreement are relative to the signature",
     ~said="M.A and M.B",
