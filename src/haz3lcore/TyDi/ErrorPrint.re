@@ -303,6 +303,10 @@ let dot_on_type_parts = (~ctx, left, label): list(part) => {
   let name = Print.term(Typ(left));
   let field = Print.term(Label(label));
   let projected = Code(name ++ ".." ++ field);
+  let fallback = [
+    Code(name),
+    Text(" is a type. A single dot selects from a module value"),
+  ];
   /* A second dot helps only if this type supplies the requested
      entry. In particular a type variable need not be a tuple. */
   switch (Typ.unfold_recursive(ctx, left), Label.name(label)) {
@@ -312,35 +316,60 @@ let dot_on_type_parts = (~ctx, left, label): list(part) => {
       Text(" is a type. Use "),
       projected,
     ]
-  | (Some({ term: Sig(s), _ }), Some(x))
-      when Option.is_some(Sig.find_type_def(Typ.sig_members(s), x)) =>
-    let example =
-      List.find_map(
-        Ctx.get_var_entries(ctx),
-        ~f=(v: Ctx.var_entry) => {
-          let x = TyVar.written(v.name);
-          Option.exists(Ctx.lookup_var(ctx, x), ~f=here =>
-            Id.equal(v.id, here.id)
-          )
-          && Typ.is_module(ctx, v.typ)
-          && Typ.equal_up_to_aliases(ctx, left, v.typ)
-            ? Some(x ++ "." ++ field) : None;
-        },
+  | (Some({ term: Sig(s), _ }), Some(x)) =>
+    let members = Typ.sig_members(s);
+    let hidden = Typ.projection_dependency(None, members, x);
+    switch (Typ.signature_selection(None, members, x)) {
+    | TypeStep =>
+      let example =
+        List.find_map(
+          Ctx.get_var_entries(ctx),
+          ~f=(v: Ctx.var_entry) => {
+            let x = TyVar.written(v.name);
+            Option.exists(Ctx.lookup_var(ctx, x), ~f=here =>
+              Id.equal(v.id, here.id)
+            )
+            && Typ.is_module(ctx, v.typ)
+            && Typ.equal_up_to_aliases(ctx, left, v.typ)
+              ? Some(x ++ "." ++ field) : None;
+          },
+        );
+      [
+        Code(name),
+        Text(" is a signature. Take "),
+        Code(field),
+        Text(" from a module with this signature"),
+      ]
+      @ Option.value_map(example, ~default=[], ~f=path =>
+          [Text(", for example "), Code(path)]
+        )
+      @ (
+        switch (hidden) {
+        | None => [
+            Text(". For the definition in the signature, use "),
+            projected,
+          ]
+        | Some(t) => [Text(". The signature hides type "), Code(t)]
+        }
       );
-    [
-      Code(name),
-      Text(" is a signature. Take "),
-      Code(field),
-      Text(" from a module with this signature"),
-    ]
-    @ Option.value_map(example, ~default=[], ~f=path =>
-        [Text(", for example "), Code(path)]
-      )
-    @ [Text(". For the definition in the signature, use "), projected];
-  | _ => [
-      Code(name),
-      Text(" is a type. A single dot selects from a module value"),
-    ]
+    | ModuleStep
+        when
+          Option.exists(Sig.find_value(members, x), ~f=Typ.is_module(ctx)) =>
+      switch (hidden) {
+      | None => [
+          Code(name),
+          Text(" is a signature. For the submodule's signature, use "),
+          projected,
+        ]
+      | Some(t) => [
+          Code(name),
+          Text(" is a signature. It hides type "),
+          Code(t),
+        ]
+      }
+    | ModuleStep => fallback
+    };
+  | _ => fallback
   };
 };
 

@@ -105,6 +105,7 @@ type meaning =
   | Manifest(TermBase.Typ.t)
   | Abstract(option(TermBase.Typ.t), Var.t, list(TermBase.TPat.t))
   | Missing;
+let root: (Grammar.selection, string) => Grammar.member_root;
 let lookup:
   (~owner: TermBase.Typ.t=?, list(member), Grammar.member_root) => meaning;
 let definition: meaning => option(TermBase.Typ.t);

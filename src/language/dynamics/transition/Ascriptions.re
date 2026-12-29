@@ -608,8 +608,7 @@ let seal =
   let private_cast = member_cast_type(items, own_types);
   let is_last_of_name = (i, name) =>
     Option.exists(Map.find(own_types, name), ~f=((j, _)) => i == j);
-  let is_declared = x =>
-    List.exists(members, ~f=((y, _)) => String.equal(x, y));
+  let is_declared = x => Option.is_some(Sig.find_value(declarations, x));
   let keep_hole = item =>
     keeps.values
     && Mod.is_value_hole(item)
@@ -694,7 +693,7 @@ let seal =
   /* The signature can say what a missing definition has to be,
      but not what fills the unknowns in it. A later cast demanding
      more has to wait for the missing definition. */
-  let assumed_type = name => List.mem(assumed, name, ~equal=String.equal);
+  let assumed_type = Set.mem(String.Set.of_list(assumed));
   let type_member = (name, ty) => {
     let ty = private_cast(ty);
     let+ checked =
@@ -729,9 +728,7 @@ let seal =
   let fits = labels => {
     let names = String.Set.of_list(labels);
     List.for_all(declarations, ~f=(m: Sig.member) =>
-      Option.for_all(known, ~f=known =>
-        after(m) || List.exists(known, ~f=Sig.same_kind(m))
-      )
+      Option.for_all(known, ~f=known => after(m) || Sig.contains(known, m))
       && (
         switch (m) {
         | Val(x, _) => holes.values || Set.mem(names, x)
@@ -760,13 +757,12 @@ let seal =
       let items = substituted();
       Mod.value_bindings(items)
       |> Option.map(~f=bindings => {
+           let lookup = Mod.member(items);
            let declared =
              members
              |> List.map(~f=((x, ty: Typ.t)) => {
                   let d =
-                    switch (
-                      Util.ListUtil.assoc_opt_by(String.equal, x, bindings)
-                    ) {
+                    switch (lookup(x)) {
                     | Some(v) => cast_member(x, ty, v)
                     | None =>
                       recur(
@@ -829,24 +825,37 @@ let seal =
                  List.hd(Mod.labels(item))
                  |> Option.map(~f=label => (false, label))
                };
-             let same = (item, other) =>
-               Option.equal(Poly.equal, member(item), member(other));
+             /* The last occurrence in the source gets the first cast
+                member of that name and sort. Any unplaced declarations
+                still follow the written items, in signature order. */
              let cast = type_members @ extra_types @ declared @ undeclared;
-             let place = (i, item) =>
-               if (Mod.is_hole_item(item)) {
-                 keep_hole(item) ? Some(item) : None;
-               } else if (List.exists(
-                            List.drop(items, i + 1),
-                            ~f=same(item),
-                          )) {
-                 None;
-               } else {
-                 List.find(cast, ~f=same(item));
-               };
-             let placed = List.filter_mapi(items, ~f=place);
-             let is_missing = item =>
-               !List.exists(placed, ~f=other => phys_equal(other, item));
-             placed @ List.filter(cast, ~f=is_missing);
+             module Index = Stdlib.Hashtbl;
+             let count = List.length(cast);
+             let first = Index.create(count);
+             List.iteri(
+               cast,
+               ~f=(i, item) => {
+                 let key = member(item);
+                 if (!Index.mem(first, key)) {
+                   Index.add(first, key, (i, item));
+                 };
+               },
+             );
+             let taken = Array.create(~len=count, false);
+             let placed =
+               List.fold_right(items, ~init=[], ~f=(item, rest) =>
+                 if (Mod.is_hole_item(item)) {
+                   keep_hole(item) ? [item, ...rest] : rest;
+                 } else {
+                   switch (Index.find_opt(first, member(item))) {
+                   | Some((i, out)) when !taken[i] =>
+                     taken[i] = true;
+                     [out, ...rest];
+                   | _ => rest
+                   };
+                 }
+               );
+             placed @ List.filteri(cast, ~f=(i, _) => !taken[i]);
            } else {
              type_members @ extra_types @ declared @ undeclared;
            };
