@@ -292,7 +292,7 @@ let goal_reads_the_prelude = {
             );
           (
             info,
-            QCheck_Util.show_core_exp(value),
+            value,
             Test_Evaluator_Prelude.elaborated_type(info, shown),
             offers(proof, "fact", lhs(goal)),
           );
@@ -325,11 +325,11 @@ let goal_reads_the_prelude = {
         let show = (value, ty, cited) =>
           Printf.sprintf(
             "%s : %s, fact cited: %b",
-            value,
+            QCheck_Util.show_core_exp(value),
             Typ.pretty_print(ty),
             cited,
           );
-        String.equal(value, value')
+        Equality.semantic.exp(value, value')
         && Typ.equal_up_to_aliases(ctx, ty, ty')
         && Bool.equal(cited, cited')
         || QCheck.Test.fail_reportf(
