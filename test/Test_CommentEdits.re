@@ -396,6 +396,60 @@ let law = (name, cases) =>
     },
   );
 
+let check_saved = z => {
+  let saved = PersistentZipper.persist(z);
+  let shared = PersistentZipper.to_string(z);
+  check(string, "share and backup", shared ++ "\n", saved.backup_text);
+  if (!Test_ParserAgreement.quote_left_open(source(z))) {
+    let loaded =
+      PersistentZipper.from_backup_text(saved.backup_text, ~root=Exp);
+    check(
+      EditingPrelude.segment,
+      "saved pieces",
+      reading(z),
+      reading(loaded),
+    );
+  };
+};
+
+/* A hash in a literal on a later line can first close a comment
+   and then release the literal's opening quote. Check every state
+   with paired quotes in the source. Checking the tiles instead would
+   miss the very split we want to catch. Loading a genuinely unfinished
+   string or label may still supply its last quote (#3226). */
+let releases = {
+  open QCheck.Gen;
+  open Test_EditSequence;
+  let* (head, code) =
+    oneof_list([
+      ("#a", ""),
+      ("1 #a", "+ "),
+      ("#a# #", ""),
+      ("#a", "1 + "),
+    ]);
+  let* quote = oneof_list(["\"", "`"]);
+  let* body = oneof_list(["x", "a b", "é", "x + y", ""]);
+  let* pos = int_range(0, Token.length(body));
+  let* hash = oneof_list([Edit(Insert("#")), Edit(Paste("#"))]);
+  let+ remove =
+    oneof_list([
+      [backspace],
+      [left, Edit(Destruct(Local(Right, ByChar)))],
+    ]);
+  let text = head ++ "\n" ++ code ++ quote ++ body ++ quote;
+  let p = Point.mk(~row=1, ~col=Token.length(code) + 1 + pos);
+  let keys = [Edit(Paste(text)), click(p), hash] @ remove @ [Undo, Redo];
+  (
+    show(keys),
+    () =>
+      run(
+        ~attempt=_ => (),
+        ~observe=(_, _, _, after) => check_saved(zipper(after)),
+        keys,
+      ),
+  );
+};
+
 let at_open_comment = {
   open QCheck.Gen;
   let* left = oneof_list(["#", "# left ", "1 + #a", "let x = 1 in #note"]);
@@ -711,5 +765,9 @@ let tests = (
   @ law(
       "Probes, folds and ids survive a neighbouring cut and its inverse",
       neighbours,
+    )
+  @ law(
+      "After each edit saved and shared text reads as the same pieces",
+      releases,
     ),
 );

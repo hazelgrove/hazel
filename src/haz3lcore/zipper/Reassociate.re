@@ -1349,7 +1349,10 @@ let recut_comments = (~root, ~d, work, code, z: t) => {
     }
   and replace = (start, rest, (n, parts, old)) =>
     if (n <= 1) {
-      z;
+      /* An unchanged unfinished comment rules out a later hash.
+         It says nothing about a quote released on a later line.
+         Keep looking for its mate, advancing only on a nonempty cut. */
+      work == `Quotes && n == 1 ? find(start + 1, old) : z;
     } else {
       let covered = List.take(rest, n);
       let (refractors, z) = Zipper.take_manuals(covered, z);
