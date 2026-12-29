@@ -87,58 +87,74 @@ let cast_fits = (e: Exp.t, from, to_) => {
       }
     | _ => Sig.no_holes
     };
-  let rec fits = (holes, from, to_) =>
+  /* A seal checks a module at the signature it unfolds to. The
+     declaration can be a recursive entry even when the implementation
+     is a finite literal. Check the same members and kinds there. At a
+     repeated pair, only the same instantiations close the proof. */
+  let rec fits = (seen, holes, from, to_) =>
     Typ.is_consistent(ctx, from, to_)
     || (
-      switch (
-        Typ.weak_head_normalize(ctx, from).term,
-        Typ.weak_head_normalize(ctx, to_).term,
-      ) {
-      | (Sig(s), Sig(t)) =>
-        let have = Typ.sig_members(s);
-        let holes = Sig.holes(~init=holes, Sig.items(s));
-        let rec definition = (members, path) =>
-          switch (path) {
-          | [] => None
-          | [x] => Sig.find_type_def(members, x)
-          | [x, ...rest] =>
-            Option.bind(Sig.find_value(members, x), ~f=t =>
-              switch (Types.head(t)) {
-              | Sig(inner) => definition(Typ.sig_members(inner), rest)
-              | _ => None
-              }
-            )
-          };
-        let instance = Types.instance(definition(have));
-        List.for_all(Typ.sig_members(t), ~f=(m: Sig.member) =>
-          switch (m) {
-          | Val(x, ty) =>
-            Option.value_map(
-              Sig.find_value(have, x), ~default=holes.values, ~f=own =>
-              fits(Sig.no_holes, own, instance(ty))
-            )
-          | TypeAbstract(x, params) =>
-            switch (Sig.lookup(have, TypeRoot(x))) {
-            | Abstract(_, _, actual) =>
-              List.length(actual) == List.length(params)
-            | Manifest(actual) =>
-              TypKind.consistent(
-                Sig.hidden_kind(params),
-                Kinding.kind_of_typ(ctx, actual),
+      switch (Typ.head_sig(ctx, from), Typ.head_sig(ctx, to_)) {
+      | (Some(s), Some(t)) =>
+        let key = ty => {
+          let head = Typ.weak_head_normalize(ctx, ty);
+          Typ.recursive_head(head) |> Option.value(~default=head);
+        };
+        let left = key(from);
+        let right = key(to_);
+        switch (
+          List.find(seen, ~f=((a, b, _, _)) =>
+            Typ.fast_equal(a, left) && Typ.fast_equal(b, right)
+          )
+        ) {
+        | Some((_, _, a, b)) =>
+          Typ.fast_equal(a, from) && Typ.fast_equal(b, to_)
+        | None =>
+          let seen = [(left, right, from, to_), ...seen];
+          let have = Typ.sig_members(~ctx, s);
+          let holes = Sig.holes(~init=holes, Sig.items(s));
+          let rec definition = (members, path) =>
+            switch (path) {
+            | [] => None
+            | [x] => Sig.find_type_def(members, x)
+            | [x, ...rest] =>
+              Option.bind(Sig.find_value(members, x), ~f=t =>
+                Option.bind(Typ.head_sig(ctx, t), ~f=inner =>
+                  definition(Typ.sig_members(~ctx, inner), rest)
+                )
               )
-            | Missing => holes.types
+            };
+          let instance = Types.instance(definition(have));
+          List.for_all(Typ.sig_members(~ctx, t), ~f=(m: Sig.member) =>
+            switch (m) {
+            | Val(x, ty) =>
+              Option.value_map(
+                Sig.find_value(have, x), ~default=holes.values, ~f=own =>
+                fits(seen, Sig.no_holes, own, instance(ty))
+              )
+            | TypeAbstract(x, params) =>
+              switch (Sig.lookup(have, TypeRoot(x))) {
+              | Abstract(_, _, actual) =>
+                List.length(actual) == List.length(params)
+              | Manifest(actual) =>
+                TypKind.consistent(
+                  Sig.hidden_kind(params),
+                  Kinding.kind_of_typ(ctx, actual),
+                )
+              | Missing => holes.types
+              }
+            | TypeManifest(x, ty) =>
+              Option.value_map(
+                Sig.find_type_def(have, x), ~default=holes.types, ~f=own =>
+                Typ.is_consistent(ctx, own, instance(ty))
+              )
             }
-          | TypeManifest(x, ty) =>
-            Option.value_map(
-              Sig.find_type_def(have, x), ~default=holes.types, ~f=own =>
-              Typ.is_consistent(ctx, own, instance(ty))
-            )
-          }
-        );
+          );
+        };
       | _ => false
       }
     );
-  fits(holes, from, to_);
+  fits([], holes, from, to_);
 };
 
 let read = (~source=?, ~complete=false, e: Exp.t): said => {
@@ -1401,6 +1417,27 @@ let module_casts = () => {
   };
   fits("hiding a definition", value, both, sealed, true);
   fits("a missing abstract member", value, own, sealed, false);
+  let recursive =
+    Test_Statics_Prelude.parse_typ(
+      "rec R -> { type T; let x:T; let back:[R] }",
+    )
+    |> Typ.resolve_vars(Ctx.empty)
+    |> TypeDecl.close(Ctx.empty);
+  let back = Sig.val_item("back", Typ.temp(List(recursive)));
+  fits(
+    "a finite module at a recursive signature",
+    value,
+    signature([x, t(int), back]),
+    recursive,
+    true,
+  );
+  fits(
+    "a wrong representation at a recursive signature",
+    value,
+    signature([x, t(bool), back]),
+    recursive,
+    false,
+  );
   fits(
     "a value at the wrong representation",
     value,
