@@ -475,6 +475,30 @@ let string_tests = [
 
 let program_name_tests = [
   test_case(
+    "an identity message cannot evaluate a label under a different binding",
+    `Quick,
+    () => {
+      let src = {|Div([], [Text(string_of_int(1)), Button([OnClick(fun h -> h)], [Text("go")])])|};
+      let run = prefix => {
+        let (_, info) =
+          Test_LivelitProj.info_of_first_projector(
+            prefix ++ "^^html(" ++ src ++ ")",
+          );
+        fire_in(
+          ~info,
+          ~selector="button",
+          node => H.User_actions.click_on(node),
+          src,
+        );
+      };
+      let (writes, held) = run({|let string_of_int = fun n -> "mine" in |});
+      check(list(string), "no substituted builtin", [], writes);
+      check(bool, "refusal", true, snd(message_in(~holding=held, src)));
+      let (ok, _) = run("");
+      check(int, "ordinary computed label", 1, List.length(ok));
+    },
+  ),
+  test_case(
     "events refuse a program binding that shadows a builtin",
     `Quick,
     () => {
@@ -625,6 +649,41 @@ let failure_tests =
 /* commit's guard against HTML that uses a name nothing would bind once
    written back. */
 let commit_guard_tests = [
+  test_case(
+    "a handler cannot leak its local recursive function into the next button",
+    `Quick,
+    () => {
+      let src = {|Div([], [Button([OnClick(fun h -> let go: Int -> Int = fun n -> if n < 1 then 0 else go(n - 1) in Div([], [Button([OnClick(fun g -> Text(string_of_int(go(3))))], [Text("b")])]))], [Text("a")])])|};
+      check(
+        bool,
+        "valid before click",
+        true,
+        List.is_empty(
+          Test_Statics_Prelude.errors(
+            Test_Statics_Prelude.statics(parse(src)),
+          ),
+        ),
+      );
+      let (_, info) =
+        Test_LivelitProj.info_of_first_projector("^^html(" ++ src ++ ")");
+      let (writes, held) =
+        fire_in(
+          ~info,
+          ~selector="button",
+          node => H.User_actions.click_on(node),
+          src,
+        );
+      check(list(string), "leave the program intact", [], writes);
+      check(
+        option(string),
+        "name the escaped reference",
+        Some(
+          "The handler put nothing in the program: the HTML it made uses names nothing defines there: go",
+        ),
+        fst(message_in(~holding=held, src)),
+      );
+    },
+  ),
   /* The nearest case the projector meets: the HTML a msg makes uses a
      name only the program defines, inside a new handler. The name is free
      in the HTML the msg was given too, where the program binds it, so the
@@ -634,7 +693,17 @@ let commit_guard_tests = [
     `Quick,
     () => {
       let src = {|Button([OnClick(fun h -> Div([], [Button([OnClick(fun g -> helper(g))], [Text("y")])]))], [Text("x")])|};
-      let (rewrites, left) = click_in(src);
+      let (_, info) =
+        Test_LivelitProj.info_of_first_projector(
+          "let helper = fun x -> x in ^^html(" ++ src ++ ")",
+        );
+      let (rewrites, left) =
+        fire_in(
+          ~info,
+          ~selector="button",
+          node => H.User_actions.click_on(node),
+          src,
+        );
       check(
         pair(option(string), bool),
         "no message",

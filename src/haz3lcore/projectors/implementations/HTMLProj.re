@@ -30,15 +30,28 @@ let is_html = (e: Exp.t): bool =>
   | None => false
   };
 
-/* Names free in the HTML a msg made but not in the HTML it was given:
-   written back, nothing would bind them. A function in the made HTML keeps
-   the values it uses in its closure, which ExpToSegment drops; evaluation
-   writes the values in for their names (Substitution.in_exp), so this
-   refuses only a write that could not be made whole. */
-let unbound_names = (~before: Exp.t, after: Exp.t): list(string) => {
+/* A recursive let binds its name in its own definition only after
+   elaboration inserts FixF. A name in the raw syntax alone is therefore
+   insufficient evidence that a rewritten handler may capture it. */
+let unbound_names = (~statics, ~before: Exp.t, after: Exp.t): list(string) => {
   let free = Exp.free_vars(before);
+  let allowed =
+    switch (statics) {
+    | Some(Info.InfoExp({ elab_term, ctx, _ })) =>
+      let external_names = Exp.free_vars(elab_term);
+      (
+        name =>
+          List.mem(external_names, name, ~equal=String.equal)
+          && Option.is_some(Ctx.lookup_var(ctx, name))
+      );
+    /* Without expression statics only builtins can be verified. */
+    | None
+    | Some(_) => (_ => false)
+    };
   List.filter(Exp.free_vars(after), ~f=x =>
     !List.mem(free, x, ~equal=String.equal)
+    || Option.is_none(Environment.lookup(Builtins.env_init, x))
+    && !allowed(x)
   );
 };
 
@@ -128,15 +141,10 @@ let check_handler = (info: info, handler: Exp.t) =>
     }
   );
 
-let commit = (msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
+let commit = (~statics=?, msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
   switch (HazelDOM.msg_of(msg, html)) {
   | Ok(result) when is_html(result) =>
-    /* Through the projector this never refuses: a msg is text inside the
-       HTML it is applied to, and nothing in that HTML's syntax above a
-       handler binds a name, so a name free in what it makes was free in
-       the HTML already (Test_HTMLProj's commit_guard_tests). It guards
-       commit for a msg made elsewhere. */
-    switch (unbound_names(~before=html, result)) {
+    switch (unbound_names(~statics, ~before=html, result)) {
     | [] => writable_strings(result)
     | names =>
       Error(
@@ -242,8 +250,17 @@ module M: Projector = {
     | Some(html) =>
       let refuse = why =>
         local(Refused("The handler put nothing in the program: " ++ why));
-      let inject = msg =>
-        switch (commit(msg, html)) {
+      let inject = msg => {
+        /* Applying the message also evaluates the page argument. A page
+           already made of values needs no evaluation of its other handlers. */
+        let issue =
+          ValueChecker.is_value(html) ? None : check_handler(info, html);
+        let result =
+          switch (issue) {
+          | Some(reason) => Error(reason)
+          | None => commit(~statics=?info.statics, msg, html)
+          };
+        switch (result) {
         | Ok(new_html) =>
           let write =
             parent(
@@ -256,6 +273,7 @@ module M: Projector = {
           };
         | Error(why) => refuse(why)
         };
+      };
       /* A payload handler is applied before its msg is: one that fails
          there says why in the box too. */
       let dom = {
