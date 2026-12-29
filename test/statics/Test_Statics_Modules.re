@@ -5804,6 +5804,10 @@ let tests = (
     test_single_binding,
     test_multiple_bindings,
     test_shadowing,
+    no_marks_test(
+      "A theorem name shadows neither a module nor a type path",
+      "let m={type T=Bool; let x=true} in theorem m=m.x in (m.x:m.T)",
+    ),
     test_type_alias,
     test_bare_expression,
     test_module_access,

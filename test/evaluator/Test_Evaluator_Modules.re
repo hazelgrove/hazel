@@ -1959,6 +1959,13 @@ let tests = (
     test_single_binding,
     test_multiple_bindings,
     test_shadowing,
+    test_case("A theorem in an item contributes no value field", `Quick, () =>
+      parse_and_evaluate_test("{let y=1}", "{let y=theorem t=true in 1}")
+    ),
+    test_case("A fact cannot hide a module path", `Quick, () =>
+      parse_and_evaluate_test("true",
+        "let m={type T=Bool; let x=true} in theorem m=m.x in (m.x:m.T)")
+    ),
     test_shadowing_keeps_last_position,
     test_module_access,
     test_bound_module_member_access,
