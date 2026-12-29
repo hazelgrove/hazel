@@ -74,51 +74,9 @@ let rec collect_pat_type_refs = (ctx: Ctx.t, pat: Pat.t): CoCtx.t =>
   | Var(_) => CoCtx.empty
   };
 
-let rec pat_for_bound_name = (name: Var.t, pat: Pat.t): Pat.t =>
-  switch (pat.term) {
-  | Var(n) when String.equal(n, name) => pat
-  | Asc(inner, _) => pat_for_bound_name(name, inner)
-  | Tuple(entries) =>
-    entries
-    |> List.map(~f=TupleEntry.value)
-    |> List.find(~f=p =>
-         List.mem(Pat.bound_vars(p), name, ~equal=String.equal)
-       )
-    |> Option.map(~f=pat_for_bound_name(name))
-    |> Option.value(~default=pat)
-  | ListLit(ps) =>
-    ps
-    |> List.find(~f=p =>
-         List.mem(Pat.bound_vars(p), name, ~equal=String.equal)
-       )
-    |> Option.value_map(~default=pat, ~f=pat_for_bound_name(name))
-  | Cons(p1, p2)
-  | Ap(p1, p2) =>
-    if (List.mem(Pat.bound_vars(p1), name, ~equal=String.equal)) {
-      pat_for_bound_name(name, p1);
-    } else if (List.mem(Pat.bound_vars(p2), name, ~equal=String.equal)) {
-      pat_for_bound_name(name, p2);
-    } else {
-      pat;
-    }
-  | Parens(inner)
-  | Projector(_, inner) => pat_for_bound_name(name, inner)
-  | Var(_)
-  | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Invalid(_)
-  | Atom(_)
-  | LabelLit(_)
-  | Constructor(_) => pat
-  };
-
-let modlet_bound_vars = (pat: Pat.t): list(Var.t) =>
-  Pat.bound_vars(FunctionSugar.binder(pat));
-
 let item_bound_names = (item: Mod.t): list(Var.t) =>
   switch (item.term) {
-  | ModLet(pat, _) => modlet_bound_vars(pat)
+  | ModLet(pat, _) => Pat.bound_vars(FunctionSugar.binder(pat))
   | ModuleMod(mp, _) => Option.to_list(MPat.name(mp))
   | ModType(_, _)
   | ModExp(_)
@@ -127,65 +85,60 @@ let item_bound_names = (item: Mod.t): list(Var.t) =>
   | MultiHole(_) => []
   };
 
-let collect_later_names = (items: list(Mod.t)): list(Var.t) =>
-  List.concat_map(items, ~f=item_bound_names);
-
+/* A later item shadows a name. Within one pattern, a repeated name is
+   exported once (its first occurrence); the pattern carries the error. */
 let value_exports = (items: list(Mod.t)): list(value_export) => {
-  let rec go = (items: list(Mod.t)): list(value_export) =>
-    switch (items) {
-    | [] => []
-    | [item, ...rest] =>
-      let later_names = collect_later_names(rest);
-      let keep = name => !List.mem(later_names, name, ~equal=String.equal);
-      let exports =
-        switch (item.term) {
-        | ModLet(pat, _) =>
-          /* Funlet: the whole binder carries the function's type (see
-             FunctionSugar.add_binder_infos). Searching it by name could
-             land on a parameter that shadows the function, e.g.
-             `let g(x)(g) = …`. */
-          let funlet = FunctionSugar.detect(pat);
-          modlet_bound_vars(pat)
-          /* A pattern that binds a name twice has its error there. */
-          |> List.stable_dedup(~compare=String.compare)
-          |> List.filter(~f=keep)
-          |> List.map(~f=name =>
-               switch (funlet) {
-               | Some((f_name, _, _)) => {
-                   name,
-                   pat,
-                   name_pat: pat_for_bound_name(name, f_name),
-                 }
-               | None =>
-                 let pat = pat_for_bound_name(name, pat);
-                 {
-                   name,
-                   pat,
-                   name_pat: pat,
-                 };
-               }
-             );
-        | ModuleMod(mp, _) =>
-          let pat = MPat.to_pat(mp);
-          Option.to_list(MPat.name(mp))
-          |> List.filter(~f=keep)
-          |> List.map(~f=name => {
-               let pat = pat_for_bound_name(name, pat);
-               {
-                 name,
-                 pat,
-                 name_pat: pat,
-               };
-             });
-        | ModType(_, _)
-        | ModExp(_)
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_) => []
-        };
-      exports @ go(rest);
+  let export = (name, pat): value_export => {
+    name,
+    pat,
+    name_pat: pat,
+  };
+  let dedup_first = (bindings: list(value_export)): list(value_export) =>
+    switch (bindings) {
+    | []
+    | [_] => bindings
+    | _ =>
+      List.fold(
+        bindings, ~init=(String.Set.empty, []), ~f=((seen, acc), binding) =>
+        Set.mem(seen, binding.name)
+          ? (seen, acc) : (Set.add(seen, binding.name), [binding, ...acc])
+      )
+      |> snd
+      |> List.rev
     };
-  go(items);
+  let bindings = (item: Mod.t) =>
+    switch (item.term) {
+    | ModLet(pat, _) =>
+      /* The whole function binder carries its type. Its arguments may
+         bind the same name, as in let g(x)(g) = … */
+      (
+        switch (FunctionSugar.detect(pat)) {
+        | Some((fn, _, _)) =>
+          Pat.map_bindings(fn, ~f=(name, name_pat) =>
+            {
+              name,
+              pat,
+              name_pat,
+            }
+          )
+        | None => Pat.map_bindings(pat, ~f=export)
+        }
+      )
+      |> dedup_first
+    | ModuleMod(mp, _) => Pat.map_bindings(MPat.to_pat(mp), ~f=export)
+    | ModType(_, _)
+    | ModExp(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => []
+    };
+  let add_item = (item, acc) =>
+    List.fold_right(
+      bindings(item), ~init=acc, ~f=(binding, (seen, exports) as rest) =>
+      Set.mem(seen, binding.name)
+        ? rest : (Set.add(seen, binding.name), [binding, ...exports])
+    );
+  List.fold_right(items, ~init=(String.Set.empty, []), ~f=add_item) |> snd;
 };
 
 let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
@@ -231,9 +184,9 @@ let type_exports_type = (exports: list(type_export)): Typ.t => {
     List.fold_right(
       ~f=
         (export: type_export, (seen, acc)) =>
-          List.mem(seen, export.name, ~equal=String.equal)
-            ? (seen, acc) : ([export.name, ...seen], [export, ...acc]),
-      ~init=([], []),
+          Set.mem(seen, export.name)
+            ? (seen, acc) : (Set.add(seen, export.name), [export, ...acc]),
+      ~init=(String.Set.empty, []),
       exports,
     )
     |> snd;
@@ -590,7 +543,7 @@ let signature_label = (item: Sig.t): option((Label.t, Any.t)) => {
   | SigLet(pat) =>
     Typ.sig_let_field(pat)
     |> Option.map(~f=((name, _)) =>
-         (label(name), Grammar.Pat(pat_for_bound_name(name, pat)))
+         (label(name), Grammar.Pat(Pat.unannotated(pat)))
        )
   | SigModule(mp) =>
     let { name, name_pat, _ }: MPat.parts = MPat.parts(mp);

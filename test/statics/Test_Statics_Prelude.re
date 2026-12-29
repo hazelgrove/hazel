@@ -281,9 +281,13 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
       switch (info) {
       | InfoTyp({
           user_term: { term: Var(x), _ },
-          marks: [TypFreeTypeVariable(_), ..._],
+          /* A name before a dot is checked as a product. A bound name
+             can fail that check too, so check its original scope. */
+          marks: [TypFreeTypeVariable(_) | TypWantProduct(_), ..._],
+          ctx,
           _,
-        }) => [
+        })
+          when Option.is_none(Ctx.lookup_tvar(ctx, x)) => [
           x,
           ...acc,
         ]
