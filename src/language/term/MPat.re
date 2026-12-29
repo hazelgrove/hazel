@@ -67,24 +67,26 @@ let temp: term => t = term => {
   annotation: IdTagged.IdTag.temp(),
 };
 
-/* A second id on a pattern's name says how a module binds it. It is made from
-   the name's own id, and is nowhere in the program. */
-let module_name_id = Id.derive_implicit(~salt="module-name");
-let member_id = Id.derive_implicit(~salt="module-member");
-let has_mark = (mark_of: Id.t => Id.t, ids: list(Id.t)): bool =>
+/* A name owns only its first id (Pat.info_ids). The second says how a
+   module binds the name. It has no source position, so copies keep the
+   same mark even when the name gets a fresh id. */
+let module_name_id = Id.derive_implicit(~salt="module-name", Id.invalid);
+let member_id = Id.derive_implicit(~salt="module-member", Id.invalid);
+
+let has_mark = (marker, ids: list(Id.t)): bool =>
   switch (ids) {
-  | [id, mark, ..._] => Id.equal(mark, mark_of(id))
-  | [_]
-  | [] => false
+  | [_, mark, ..._] => Id.equal(mark, marker)
+  | _ => false
   };
+
 let renamed_ids = (ids: list(Id.t), id: Id.t): list(Id.t) =>
-  switch (
-    List.find([module_name_id, member_id], ~f=mark_of =>
-      has_mark(mark_of, ids)
-    )
-  ) {
-  | Some(mark_of) => [id, mark_of(id)]
-  | None => [id]
+  switch (ids) {
+  | [_, mark, ..._]
+      when Id.equal(mark, module_name_id) || Id.equal(mark, member_id) => [
+      id,
+      mark,
+    ]
+  | _ => [id]
   };
 
 /* The module name pattern as a value pattern, keeping its ids: a module
@@ -96,7 +98,7 @@ let rec to_pat = (mp: t): TermBase.Pat.t => {
   | Var(name) =>
     let id = rep_id(mp);
     IdTagged.mk_internal(
-      [id, module_name_id(id)],
+      [id, module_name_id],
       Var(name): TermBase.Pat.term,
     );
   | Asc(inner, typ) => at(Asc(to_pat(inner), typ))
@@ -120,7 +122,7 @@ let rec mark_member = (p: TermBase.Pat.t): TermBase.Pat.t => {
       ...p,
       annotation: {
         ...p.annotation,
-        ids: [id, member_id(id), ...List.tl_exn(p.annotation.ids)],
+        ids: [id, member_id, ...List.tl_exn(p.annotation.ids)],
       },
     };
   | Parens(inner) => Parens(mark_member(inner)) |> rewrap

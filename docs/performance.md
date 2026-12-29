@@ -275,6 +275,10 @@ the cold run. Families outside the fast parser can measure just statics
 (`statics_only`). Families that grow a value while keeping the text size
 fixed can measure just evaluation (`eval_only`).
 
+The `spaces before an operator` family measures formatting alone, with one
+piece per space between `1` and `+2`. The three hole chains (expression,
+pattern and binder) measure just the Menhir parse.
+
 The `probe display` family starts with values. It varies the number of
 samples at width 20 and the width of lists of numbers, strings and records.
 It also varies list length at width 20. That last check expects constant

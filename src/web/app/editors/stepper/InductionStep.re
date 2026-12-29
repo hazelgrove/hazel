@@ -51,7 +51,8 @@ let init = (~exp: option(Exp.t)=?, ()) => {
             ExpToSegment.exp_to_segment(
               ~settings=ExpToSegment.Settings.editable(~inline=true),
               e,
-            ),
+            )
+            |> ExpToSegment.with_operand_holes,
           ),
           ~root=Exp,
         ),
