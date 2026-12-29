@@ -190,6 +190,14 @@ let same = ({ use, _ } as sample) => {
   same_observation(programs, expected);
 };
 
+/* Compare diagnostics as well as successful programs. Put the
+   mistake at a payload, independently of the spelling of the type. */
+let payload = rs =>
+  QCheck.Gen.bool(rs) ? ("false", ["ExpectationMismatch"]) : ("2", []);
+let print_variants = ((_, programs)) => String.concat(~sep="\n", programs);
+let same_variants = ((expected, programs)) =>
+  same_observation(programs, expected);
+
 /* A re-export under an existing name is transparent. A module must
    keep the member for a client that selects it. There compare with a
    second name bound outside and the same export. */
@@ -199,6 +207,7 @@ let reexports = rs => {
   let parameters = family ? "(a)" : "";
   let arguments = family ? "(Int)" : "";
   let body = family ? "(a, [a])" : "(Int, [Int])";
+  let (value, expected) = payload(rs);
   let name = "T" ++ parameters;
   let prefix = "type " ++ name ++ " = " ++ body ++ " in ";
   let alias = "type " ++ name ++ " = ";
@@ -209,7 +218,9 @@ let reexports = rs => {
     ++ before
     ++ "let witness : "
     ++ typ
-    ++ " = (0,[2]) in let _ = witness in 1";
+    ++ " = (1,["
+    ++ value
+    ++ "]) in let (n, _) = witness in n";
   let items = rhs => "{ type Entry = " ++ at ++ "; " ++ rhs ++ " }";
   let export = line =>
     use("module M = " ++ items(line) ++ " in ", "M.Entry");
@@ -225,14 +236,17 @@ let reexports = rs => {
       ++ " in ",
       "M." ++ at,
     );
-  [
-    use("", at),
-    use(same ++ " in ", at),
-    export(same),
-    use(via ++ "module M = " ++ items(other) ++ " in ", "M.Entry"),
-    signed(same, other),
-    signed(other, same),
-  ];
+  (
+    expected,
+    [
+      use("", at),
+      use(same ++ " in ", at),
+      export(same),
+      use(via ++ "module M = " ++ items(other) ++ " in ", "M.Entry"),
+      signed(same, other),
+      signed(other, same),
+    ],
+  );
 };
 
 /* The name is fresh in this definition, and each type it reads is
@@ -249,7 +263,8 @@ let preceding = rs => {
       ~f=((t, e), _) =>
       ("[" ++ t ++ "]", "[" ++ e ++ "]")
     );
-  let (payload, value) = wrap("(T," ++ p ++ ")", "(true, 2)");
+  let (part, expected) = payload(rs);
+  let (payload, value) = wrap("(T," ++ p ++ ")", "(true, " ++ part ++ ")");
   let signature = modifier =>
     "{ type First = "
     ++ q
@@ -265,12 +280,15 @@ let preceding = rs => {
     prefix ++ "let witness : M.First = " ++ value ++ " in let _ = witness in 1";
   let signed = (s, m) =>
     use("type S = " ++ s ++ " in module M : S = " ++ m ++ " in ");
-  [
-    use("module M = " ++ empty ++ " in "),
-    use("module M = " ++ explicit ++ " in "),
-    signed(empty, explicit),
-    signed(explicit, empty),
-  ];
+  (
+    expected,
+    [
+      use("module M = " ++ empty ++ " in "),
+      use("module M = " ++ explicit ++ " in "),
+      signed(empty, explicit),
+      signed(explicit, empty),
+    ],
+  );
 };
 
 let rings = most =>
@@ -799,17 +817,15 @@ let tests = (
       ~quick=4,
       ~count=20,
       "Putting in a literal re-export preserves types, marks and values",
-      QCheck.make(reexports, ~print=String.concat(~sep="\n")),
-      programs =>
-      same_observation(programs, [])
+      QCheck.make(reexports, ~print=print_variants),
+      same_variants,
     )
   @ QuickAndSlow.law(
       ~quick=3,
       ~count=12,
       "A definition using only preceding names is the same with nonrec",
-      QCheck.make(preceding, ~print=String.concat(~sep="\n")),
-      programs =>
-      same_observation(programs, [])
+      QCheck.make(preceding, ~print=print_variants),
+      same_variants,
     )
   @ QuickAndSlow.law(
       ~quick=5,
