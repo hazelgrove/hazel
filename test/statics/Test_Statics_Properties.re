@@ -57,10 +57,8 @@ let elab_type_of =
 
 /* Property: running statics on the elaborated expression yields a type
    consistent with that of the original expression. It is often another, as one
-   of the two says `?` for a part that the other knows:
-   - `module M = { type T = Int } in (1 : M.T)`: `?`, as M is gone, and Int
-   - `{ let f : Int -> [Int] = fun x -> [] }`: `[Int]` and `[?]`
-   - `let f = fun x -> f in f`: `? -> ?` and `?`
+   of the two says `?` for a part that the other knows. For example,
+   `let f = fun x -> f in f` gives `? -> ?` and `?`.
 
    With `exactly` they are to be the same. Gives whether there were two types to
    compare. */
@@ -116,7 +114,6 @@ let elaboration_law = (~quick, ~count, name, programs) => {
 };
 
 let elaboration_laws =
-  /* Without what Test_Evaluator_Properties has as a known fault */
   elaboration_law(
     ~quick=2,
     ~count=1000,
@@ -124,7 +121,6 @@ let elaboration_laws =
     Programs.arb({
       ...Programs.running,
       shadows: true,
-      own_label: false,
     }),
   )
   @ elaboration_law(
@@ -163,13 +159,18 @@ let without_implicit_polys = (ctx: Ctx.t, typ_ctx: Ctx.t, ty: Typ.t): Typ.t =>
 
    What is compared:
    - `elab_term` is re-checked in `ctx` with `use_mode = None`, because
-     literals and operators in an elaborated term already have their kinds.
+     literals, operators, and unlabeled tuple entries in an elaborated term
+     already have their kinds and label status decided.
    - Types are normalized in their contexts and compared up to aliases and
      equi-recursive unfolding (`Typ.equal_up_to_aliases`).
 
    What is left out and why:
    - Programs containing a module (`{ … }` as a module, `module`, or a
      signature): modules are compared once #3705 has landed.
+   - An open unlabeled `?` tuple entry recorded before elaboration (`(?, 1)`)
+     may become closed (`((?), 1)`) when its elaboration is re-checked, never
+     the reverse: only an editable empty hole before elaboration can still
+     acquire a label.
    - Outer `poly` layers added by an implicit `typfun` around a term that
      does not write one (`() : (poly x -> x)`): statics records the `poly`
      wrapper's type on the term while keeping the body as `elab_term`, with
@@ -202,11 +203,25 @@ let has_proof_of =
     }
   );
 
+let close_open_entries =
+  Typ.map_term(~f_typ=(cont, ty) =>
+    switch (ty.term) {
+    | Prod(entries) =>
+      cont({
+        ...ty,
+        term: Prod(List.map(entries, ~f=TupleEntry.close_type_if(true))),
+      })
+    /* Only product entries can be open; every other type form is unchanged. */
+    | _ => cont(ty)
+    }
+  );
+
 /* Every sub-expression of `exp` whose recorded `elab_syn_ty` differs from a
    fresh synthesis of its `elab_term`. */
 let differing_subs =
     (
       ~on_compare=() => (),
+      ~on_closed_hole=() => (),
       ~on_implicit_poly=() => (),
       ~on_erased_proof=() => (),
       info_map: Statics.Map.t,
@@ -250,7 +265,21 @@ let differing_subs =
                 |> Typ.all_ids_temp;
               let fresh_ty =
                 fresh_norm |> QCheck_Util.erase_proof_props |> Typ.all_ids_temp;
-              if (!Typ.equal_up_to_aliases(ctx, parent_ty, fresh_ty)) {
+              let agrees =
+                if (Typ.equal_up_to_aliases(ctx, parent_ty, fresh_ty)) {
+                  true;
+                } else if (Typ.is_more_precise(ctx, fresh_ty, parent_ty)
+                           && Typ.equal_up_to_aliases(
+                                ctx,
+                                close_open_entries(parent_ty),
+                                close_open_entries(fresh_ty),
+                              )) {
+                  on_closed_hole();
+                  true;
+                } else {
+                  false;
+                };
+              if (!agrees) {
                 let disagreement = {
                   sub,
                   parent_ty,
@@ -270,6 +299,7 @@ let differing_subs =
 let check_subexp_synthesis_agrees =
     (
       ~on_compare=?,
+      ~on_closed_hole=?,
       ~on_implicit_poly=?,
       ~on_erased_proof=?,
       exp: Language.Exp.t,
@@ -284,6 +314,7 @@ let check_subexp_synthesis_agrees =
       [],
       differing_subs(
         ~on_compare?,
+        ~on_closed_hole?,
         ~on_implicit_poly?,
         ~on_erased_proof?,
         info_map,
@@ -321,13 +352,20 @@ let has_module = (exp: Language.Exp.t): bool => {
 let subexp_synthesis_laws = {
   let compared = QuickAndSlow.aim(~minimum=1500, "compared");
   let left_out_modules = QuickAndSlow.aim("left out for modules");
+  let closed_hole = QuickAndSlow.aim("with an open tuple hole closed");
   let implicit_poly = QuickAndSlow.aim("with an implicit poly");
   let erased_proof = QuickAndSlow.aim("with a proof_of erased");
   QuickAndSlow.law(
     ~quick=50,
     ~count=3000,
     ~slow_cases=QCheck_Util.arb_exp_full(),
-    ~aims=[compared, left_out_modules, implicit_poly, erased_proof],
+    ~aims=[
+      compared,
+      left_out_modules,
+      closed_hole,
+      implicit_poly,
+      erased_proof,
+    ],
     "Sub-expression synthesis agrees with a fresh run",
     QCheck_Util.arb_exp_full(~fuel=2, ()),
     exp => {
@@ -335,16 +373,21 @@ let subexp_synthesis_laws = {
         QuickAndSlow.reach(left_out_modules);
       } else {
         let did_compare = ref(false);
+        let did_closed_hole = ref(false);
         let did_poly = ref(false);
         let did_proof = ref(false);
         check_subexp_synthesis_agrees(
           ~on_compare=() => did_compare := true,
+          ~on_closed_hole=() => did_closed_hole := true,
           ~on_implicit_poly=() => did_poly := true,
           ~on_erased_proof=() => did_proof := true,
           exp,
         );
         if (did_compare^) {
           QuickAndSlow.reach(compared);
+        };
+        if (did_closed_hole^) {
+          QuickAndSlow.reach(closed_hole);
         };
         if (did_poly^) {
           QuickAndSlow.reach(implicit_poly);
@@ -674,11 +717,13 @@ f|},
       )
     ),
     Alcotest.test_case(
-      "An unlabeled tuple entry that elaborates to a hole leaves its slot open",
+      "An unlabeled tuple entry keeps its closed slot after elaboration",
       `Quick,
       () =>
       List.iter(
         [
+          "(?, 1)",
+          "(_=?, 1)",
           "((type x = A in ?), `x`)",
           "(use Int in ?, 1)",
           "(_, 1)",
