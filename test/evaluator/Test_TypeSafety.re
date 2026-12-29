@@ -1523,6 +1523,8 @@ let tests = (
     /* What names no theorem stops the program, with an error. */
     holds_of(~speed=`Quick, "theorem 3 = true in 1 + 1"),
     holds_of(~speed=`Quick, "theorem (a, b) = true in 1 + 1"),
+    /* The program has the label once. */
+    holds_of(~speed=`Quick, "theorem (a=x, a=y) = true in 1"),
     holds_of(~speed=`Quick, "(fun x -> theorem (t) = x in 1)(true)"),
     holds_of(
       ~speed=`Quick,

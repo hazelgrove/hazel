@@ -58,7 +58,7 @@ let marked_projection = (info, name) =>
   );
 
 /* A result has ids of its own, so the error is found by the name it is on, as
-   it is written: any two holes are the same to the other comparisons. */
+   it is in the program: any two holes are the same to the other comparisons. */
 let marked_theorem = (info, name: Hyp.t) => {
   let written =
     Equality.equality({
@@ -68,9 +68,14 @@ let marked_theorem = (info, name: Hyp.t) => {
       ignore_constructor_types: true,
       ignore_unknown_provenance: false,
     });
-  List.exists(Statics.Map.error_ids(info), ~f=id =>
-    switch (Id.Map.find_exn(info, id)) {
-    | InfoHyp({ user_term, _ }) => written.any(Hyp(user_term), Hyp(name))
+  Id.Map.exists(info, ~f=(i: Info.t) =>
+    switch (i) {
+    | InfoExp({
+        program: { program_term: { term: Theorem(h, _, _), _ }, _ },
+        _,
+      }) =>
+      Option.exists(Id.Map.find(info, Hyp.rep_id(h)), ~f=Info.is_error)
+      && written.any(Hyp(h), Hyp(name))
     /* The mark must be on a theorem's name. */
     | _ => false
     }

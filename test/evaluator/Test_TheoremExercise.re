@@ -171,7 +171,7 @@ let base_case = ((info, _, _) as proof) => {
 
 /* Whatever the learner writes, the lemmas cell says that a name is defined again,
    or the goal is what it is after the prelude alone, and a fact about all that
-   it names can be cited for it. Both cells are general programs. The goal is
+   it names can be cited for it as if it was the only lemma. Both cells are general programs. The goal is
    the prelude's own result, so it reads the names of the prelude. */
 let goal_reads_the_prelude = {
   let gen = {
@@ -246,13 +246,14 @@ let goal_reads_the_prelude = {
     Exp.fresh(Theorem(Hyp.fresh(Var(name)), Exp.fresh(statement), body));
   };
   let speaks = QuickAndSlow.aim(~minimum=200, "a name is defined again");
-  let silent = QuickAndSlow.aim(~minimum=200, "a fact is cited");
+  let silent = QuickAndSlow.aim(~minimum=200, "no name is defined again");
+  let citing = QuickAndSlow.aim(~minimum=100, "a fact is cited");
   let again =
     QuickAndSlow.aim(~minimum=20, "the same constructors, declared again");
   QuickAndSlow.law(
     ~quick=8,
     ~count=1000,
-    ~aims=[speaks, silent, again],
+    ~aims=[speaks, silent, citing, again],
     "the goal reads the instructor's definitions",
     QCheck.make(
       ~print=((prelude, lemmas)) => prelude ++ "\nlemmas:\n" ++ lemmas,
@@ -283,43 +284,56 @@ let goal_reads_the_prelude = {
           let (info, elab) = statics(whole);
           let (value, state) =
             Evaluator.evaluate(~env=Builtins.env_init, elab);
+          let (_, _, goal) as proof =
+            goal_in((info, state), ~is_goal=(_, name) =>
+              String.equal(name, "g")
+            );
           (
             info,
             QCheck_Util.show_core_exp(value),
             Test_Evaluator_Prelude.elaborated_type(info, shown),
-            goal_in((info, state), ~is_goal=(_, name) =>
-              String.equal(name, "g")
-            ),
+            offers(proof, "fact", lhs(goal)),
           );
         };
-        let (_, value, ty, _) = run(AtOnce.exp("()"));
-        let (info, value', ty', (_, _, goal) as proof) = run(lemmas);
-        let ctx =
-          Statics.Map.ctx_of(Exp.rep_id(shown), info) |> Option.value_exn;
-        QuickAndSlow.reach(silent);
-        let constructors =
-          List.filter_map(
-            ctx.entries,
-            ~f=
-              fun
-              | Ctx.ConstructorEntry({ name, _ }) => Some(name)
-              | VarEntry(_)
-              | TVarEntry(_)
-              | LivelitEntry(_)
-              | TheoremEntry(_) => None,
+        let (_, value, ty, cited) =
+          run(
+            theorem("fact", Exp.replace_all_ids(shown), AtOnce.exp("()")),
           );
-        if (List.contains_dup(constructors, ~compare=String.compare)) {
+        let (info, value', ty', cited') = run(lemmas);
+        let ctx_at = e =>
+          Statics.Map.ctx_of(Exp.rep_id(e), info) |> Option.value_exn;
+        let (given, ctx) = (ctx_at(last(prelude)), ctx_at(shown));
+        QuickAndSlow.reach(silent);
+        if (cited') {
+          QuickAndSlow.reach(citing);
+        };
+        if (List.exists(
+              Ctx.added_bindings(ctx, given).entries,
+              ~f=
+                fun
+                | ConstructorEntry({ name, _ }) =>
+                  Option.is_some(Ctx.lookup_ctr(given, name))
+                | VarEntry(_)
+                | TVarEntry(_)
+                | LivelitEntry(_)
+                | TheoremEntry(_) => false,
+            )) {
           QuickAndSlow.reach(again);
         };
+        let show = (value, ty, cited) =>
+          Printf.sprintf(
+            "%s : %s, fact cited: %b",
+            value,
+            Typ.pretty_print(ty),
+            cited,
+          );
         String.equal(value, value')
         && Typ.equal_up_to_aliases(ctx, ty, ty')
-        && offers(proof, "fact", fst(Test_ProofCtx.sides(goal)))
+        && Bool.equal(cited, cited')
         || QCheck.Test.fail_reportf(
-             "%s : %s, not %s : %s",
-             value',
-             Typ.pretty_print(ty'),
-             value,
-             Typ.pretty_print(ty),
+             "%s\nnot %s",
+             show(value', ty', cited'),
+             show(value, ty, cited),
            );
       };
     },
@@ -471,6 +485,19 @@ k(false); h(true)|},
             ),
           )
         );
+      },
+    ),
+    test_case(
+      "a lemma about a module is cited after an alias of a type",
+      `Quick,
+      () => {
+        let exercise = (
+          AtOnce.exp("type T = Int in module M = { let n = 1 } in ?"),
+          AtOnce.exp("theorem g = M.n == 1 in ()"),
+        );
+        let (_, _, goal) as proof =
+          enter(exercise, "theorem h = M.n == 1 in type U = T in ?");
+        ignore(rewrite(proof, "h", lhs(goal)));
       },
     ),
     test_case(
