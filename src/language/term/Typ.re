@@ -5406,58 +5406,26 @@ and work_out_entry =
     select([], before);
   };
 }
-/* A reference under a constructor is recursive just when it leads back.
-   Find the strongly connected components on demand (Tarjan). The entries
-   from [start] to the top of the stack are one component when none can
-   reach an earlier entry still on it. A singleton needs an edge to itself.
-   Every entry is then settled once, even if all the others name it. */
-and is_recursive = (of_: opened, key: list(string)): bool =>
-  switch (Hashtbl.find(of_.recursive, key)) {
-  | Some(answer) => answer
-  | None =>
-    let seen = Hashtbl.Poly.create();
-    let stack = ref([]);
-    let rec finish = (start, recursive) =>
-      switch (stack^) {
-      | [(i, key), ...rest] =>
-        stack := rest;
-        Hashtbl.set(of_.recursive, ~key, ~data=recursive || i != start);
-        if (i != start) {
-          finish(start, true);
-        };
-      | [] => failwith("Typ.is_recursive: missing component")
-      };
-    let rec visit = key => {
-      incr(TypWalk.work);
-      if (Hashtbl.mem(of_.recursive, key)) {
-        Int.max_value;
-      } else {
-        switch (Hashtbl.find(seen, key)) {
-        | Some(index) => index
-        | None =>
-          let start = Hashtbl.length(seen);
-          Hashtbl.set(seen, ~key, ~data=start);
-          stack := [(start, key), ...stack^];
-          let low = ref(start);
-          let self = ref(false);
-          references(of_, key, next =>
-            if (List.equal(String.equal, next, key)) {
-              self := true;
-            } else {
-              let other = visit(next);
-              low := min(low^, other);
-            }
-          );
-          if (low^ == start) {
-            finish(start, self^);
-          };
-          low^;
-        };
-      };
-    };
-    ignore(visit(key));
-    Hashtbl.find_exn(of_.recursive, key);
-  }
+/* A reference under a constructor is recursive just when it leads back. */
+and is_recursive = (of_: opened, key: list(string)): bool => {
+  if (!Hashtbl.mem(of_.recursive, key)) {
+    Components.visit(
+      ~known=
+        key => {
+          incr(TypWalk.work);
+          Hashtbl.mem(of_.recursive, key);
+        },
+      ~edges=references(of_),
+      ~finish=
+        (~recursive, keys) =>
+          List.iter(keys, ~f=key =>
+            Hashtbl.set(of_.recursive, ~key, ~data=recursive)
+          ),
+      key,
+    );
+  };
+  Hashtbl.find_exn(of_.recursive, key);
+}
 /* Visit the entries named by the reduced type in the definition's scope. */
 and references = (of_: opened, key: list(string), f) => {
   let refers = ty =>
