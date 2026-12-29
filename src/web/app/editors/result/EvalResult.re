@@ -94,6 +94,13 @@ module Model = {
     |> Calc.get_saved(None)
     |> Option.map(~f=(d: Dynamics.t) => d.test_results);
 
+  let runtime_errors = (model: t): Id.Map.t(InvalidOperationError.t) =>
+    model.dynamics
+    |> Calc.get_saved(None)
+    |> Option.value_map(~default=Id.Map.empty, ~f=(d: Dynamics.t) =>
+         d.runtime_errors
+       );
+
   let dynamics = (model: t): Dynamics.Map.t =>
     switch (probe_results(model)) {
     | Some(dynamics_map) => Dynamics.Map.mk(dynamics_map)
@@ -399,6 +406,7 @@ module Update = {
         probe_map: state |> EvaluatorState.get_probes |> Sample.Map.finalize,
         test_results:
           state |> EvaluatorState.get_tests |> TestResults.mk_results,
+        runtime_errors: state |> EvaluatorState.get_errors,
         theorems: state |> EvaluatorState.get_theorems,
       };
     let dynamics =

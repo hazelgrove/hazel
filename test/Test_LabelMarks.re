@@ -146,6 +146,7 @@ let marked = (name: string, written: string, expected: string) =>
           | Static => true
           | Hole
           | Warning
+          | Runtime
           | Projector => false
           }
         ),

@@ -112,10 +112,10 @@ module Model = {
      cells are always rendered (Prelude read-only, Theorem prove-only) and
      all are jumpable, so all are listed. */
   let get_problem_editors =
-      (model: t): list((option(string), list(CodeEditable.Model.t))) => [
-    (Some("Prelude"), [model.cells.prelude.editor]),
-    (Some("Lemmas"), [model.cells.lemmas.editor]),
-    (Some("Theorem"), [model.cells.theorem.editor]),
+      (model: t): list((option(string), list(CellEditor.Model.t))) => [
+    (Some("Prelude"), [model.cells.prelude]),
+    (Some("Lemmas"), [model.cells.lemmas]),
+    (Some("Theorem"), [model.cells.theorem]),
   ];
 };
 

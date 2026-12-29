@@ -1158,6 +1158,21 @@ module Transition = (EV: EV_MODE) => {
                 expr,
                 side_effects: [
                   RecordStackFrame(Some(ident), Some(d2'), None),
+                  ...switch (expr.term) {
+                     /* Another builtin, as fst, can pass on an older error. */
+                     | DynamicErrorHole(
+                         {
+                           term: Ap(_, { term: BuiltinFun(name), _ }, _),
+                           _,
+                         },
+                         err,
+                       )
+                         when String.equal(name, ident) => [
+                         RecordError(err),
+                       ]
+                     /* Any other result is none of its errors. */
+                     | _ => []
+                     },
                 ],
                 kind: BuiltinAp(ident),
                 is_value: false,
@@ -1212,19 +1227,24 @@ module Transition = (EV: EV_MODE) => {
       | Undefined(_) => Indet
       | Defined(in_ty, out_ty, f) =>
         let-unbox n = (Atom(in_ty), d1');
-        let expr =
+        let (expr, side_effects) =
           switch (f(n)) {
-          | Ok(return_value) =>
-            // operator was successful
-            generated(Atom(Atom.repack(out_ty, return_value)))
+          | Ok(return_value) => (
+              // operator was successful
+              generated(Atom(Atom.repack(out_ty, return_value))),
+              [],
+            )
           | Error(error) =>
             // e.g. divide by zero; d1' is a final value, so the hole's
             // contents are closed and never run again
-            dynamic_error_hole(UnOp(op, d1') |> rewrap, error)
+            (
+              dynamic_error_hole(UnOp(op, d1') |> rewrap, error),
+              [EvaluatorState.RecordError(error)],
+            )
           };
         Step({
           expr,
-          side_effects: [],
+          side_effects,
           kind: UnOp(op),
           is_value: true,
         });
@@ -1280,7 +1300,7 @@ module Transition = (EV: EV_MODE) => {
                     BinOp(op, d1, d2) |> rewrap,
                     Incomparable,
                   ),
-                side_effects: [],
+                side_effects: [RecordError(Incomparable)],
                 kind: BinOp(op),
                 is_value: true,
               })
@@ -1315,18 +1335,23 @@ module Transition = (EV: EV_MODE) => {
       | Defined(in_ty1, in_ty2, out_ty, f) =>
         let-unbox n1 = (Atom(in_ty1), d1);
         let-unbox n2 = (Atom(in_ty2), d2);
-        let expr =
+        let (expr, side_effects) =
           switch (f(n1, n2)) {
-          | Ok(return_value) =>
-            // operator was successful
-            generated(Atom(Atom.repack(out_ty, return_value)))
+          | Ok(return_value) => (
+              // operator was successful
+              generated(Atom(Atom.repack(out_ty, return_value))),
+              [],
+            )
           | Error(error) =>
             // e.g. divide by zero
-            dynamic_error_hole(BinOp(op, d1, d2) |> rewrap, error)
+            (
+              dynamic_error_hole(BinOp(op, d1, d2) |> rewrap, error),
+              [EvaluatorState.RecordError(error)],
+            )
           };
         Step({
           expr,
-          side_effects: [],
+          side_effects,
           kind: BinOp(op),
           is_value: true,
         });

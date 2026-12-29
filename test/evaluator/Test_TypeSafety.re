@@ -499,6 +499,25 @@ let nothing_stuck_inside = (~complete, info, state) =>
     &&& test_results(~complete, info, state),
   );
 
+/* The evaluator reports an operation without a result, for the list of the
+   problems, exactly if one was tried, also if its value is dropped. */
+let errors_are_reported = (e, state) => {
+  let tried =
+    List.exists(samples(state), ~f=s =>
+      !List.is_empty(Final.error_holes(sample_value(s)))
+    );
+  let reported = !Id.Map.is_empty(EvaluatorState.get_errors(state));
+  property(
+    "errors are reported",
+    Bool.equal(tried, reported)
+      ? Holds
+      : fails(
+          e,
+          tried ? "an error is not reported" : "there is no such error",
+        ),
+  );
+};
+
 /* A completed evaluation preserves the program's type. */
 let result_keeps_type = (~complete, v, typ) =>
   property("the evaluator preserves the type", has_type(~complete, v, typ));
@@ -600,6 +619,7 @@ let run = (~prev, ~order=?, ~max_steps, info, exp, elab) => {
         switch (
           final(~complete, info, v)
           &&& nothing_stuck_inside(~complete, info, state)
+          &&& errors_are_reported(elab, state)
           &&& result_keeps_type(~complete, v, typ)
         ) {
         | Fails(problem) => breaks(problem)
@@ -1574,7 +1594,10 @@ let undefined_marks = () => {
   check("? / 0", []);
   /* What each error says. */
   let says = (src, message) => check(src, [(src, message)]);
-  says("2 ** (-1)", "An integer cannot be raised to a negative power");
+  check(
+    "2 ** (-1)",
+    [("2 ** -1", "An integer cannot be raised to a negative power")],
+  );
   says(
     {|int_of_string("a")|},
     "This text cannot be read as a number of this type",
