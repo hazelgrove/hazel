@@ -231,11 +231,26 @@ let leaving = (~inner, ~outer, ~siblings=Ctx.TyVarMap.empty, ~body=?, m, ty) => 
           Option.value_map(body, ~default=[], ~f=carried(~same, ~up, m))
         );
       let find = List.Assoc.find(available, ~equal=same);
+      /* A call has more than one root. Naming its function alone
+         does not make its argument available, nor the reverse. */
       let alias = Typ.rebase(~find, Typ.canonical_path(inner, path));
-      if (Option.is_none(alias)) {
-        remaining := Some((path, root));
+      let lost =
+        switch (alias) {
+        | None => Some(root)
+        | Some(p) =>
+          TypWalk.find_root(p, ~f=x =>
+            !Ctx.TyVarMap.mem(siblings, x)
+            && Option.is_none(Ctx.lookup_var_named(outer, x))
+          )
+        };
+      switch (lost) {
+      | Some(x) =>
+        /* Keep the original owner for the diagnostic. A partially
+           rewritten path has no declaration in either scope. */
+        remaining := Some((path, x));
+        None;
+      | None => alias
       };
-      alias;
     };
     let ty = Typ.bind_paths(~siblings, ~on_path, ty);
     (ty, remaining^);

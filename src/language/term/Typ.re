@@ -1372,9 +1372,13 @@ let rec bind_members =
                   | _ => continue(ty)
                   }
                 | Path(Select(_, TypeStep, _)) when Option.is_some(on_path) =>
-                  Option.value_or_thunk(
-                    Option.value_exn(on_path, ~up, ty), ~default=() =>
-                    continue(ty)
+                  /* The surviving path may still mention a sibling
+                     that is being bound at this exit. */
+                  continue(
+                    Option.value(
+                      Option.value_exn(on_path, ~up, ty),
+                      ~default=ty,
+                    ),
                   )
                 /* A constructor is no type variable, though map_term walks it as
                    one. */
