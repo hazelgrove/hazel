@@ -712,8 +712,14 @@ def apply_marks(rows, marks):
             errors.append(f"{where}: use only one mark.")
         elif mark == "misplaced":
             errors.append(f"{where}: put the mark on a named let in the implementation.")
+        elif mark == "pr_keep":
+            errors.append(f"{where}: a pull request cannot justify [@keep]. "
+                          "Remove the mark and remove the definition if unused. "
+                          "The pull request that needs it can restore it from Git.")
+            if row and row["kind"] == "DEAD":
+                row["invalid_keep"] = True
         elif mark == "bad_keep":
-            errors.append(f'{where}: give a nonempty reason, e.g. [@keep "used by #123"].')
+            errors.append(f'{where}: give a nonempty reason, e.g. [@keep "for manual debugging"].')
         elif mark == "bad_for_tests":
             errors.append(f"{where}: use [@for_tests] without a payload.")
         elif not row:
@@ -730,14 +736,14 @@ def apply_marks(rows, marks):
 def unmarked(rows):
     errors = []
     for row in rows:
-        if row["sup"]:
+        if row["sup"] or row.get("invalid_keep"):
             continue
         where = f'{row["file"]}:{row["line"]} {row["qual"]}'
         if row["kind"] == "TEST-ONLY":
             errors.append(f"{where}: only tests use this. Remove it or mark it [@for_tests].")
         else:
             errors.append(f'{where}: unused. Remove it or explain why it stays, '
-                          'e.g. [@keep "used by #123"].')
+                          'e.g. [@keep "for manual debugging"].')
     return errors
 
 

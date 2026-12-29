@@ -65,7 +65,6 @@ module Map: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Util.Id.Map.t(list(sample));
   let empty: Util.Id.Map.t('c);
-  let lookup: (Util.Id.Key.t, Util.Id.Map.t(list('a))) => option(list('a));
   let fold: ((Util.Id.Key.t, list(sample), 'a) => 'a, t, 'a) => 'a;
   let extend: (Util.Id.Key.t, sample, t) => Util.Id.Map.t(list(sample));
   let finalize: t => t;

@@ -725,13 +725,6 @@ module Expansion = {
     |> List.find(~f=((_, s, _, _)) => s == sort)
     |> Option.map(~f=((_, _, lbl, dir)) => (lbl, dir));
 
-  /* Try to get expansion for a token in a specific sort context.
-     Returns None if no expansion exists for this sort. */
-  [@keep "used by #3702"]
-  let try_get =
-      (sort: Sort.t, t: Token.t): option((FormLabel.t, Direction.t)) =>
-    in_sort(sort, expansions_of(t));
-
   /* Get expansion for a token in a specific sort context.
      Returns monotile if no expansion exists for this sort.
      Exception: Rul context is permissive - falls back to any expansion.

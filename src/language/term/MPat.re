@@ -63,12 +63,6 @@ let show_cls: cls => string =
   | Var => "Module name"
   | Asc => "Annotated module name";
 
-[@keep "used by #2508"]
-let temp: term => t = term => {
-  term,
-  annotation: IdTagged.IdTag.temp(),
-};
-
 /* The module name pattern as a value pattern, keeping its ids: a module
    binding is a value binding, checked and matched as one. */
 let module_name_id = Id.derive_implicit(~salt="module-name");

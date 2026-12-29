@@ -185,11 +185,13 @@ let dump = model => print_endline(show(model));
 let work_count = state => state.steps;
 ```
 
-Use `[@keep "used by #123"]` if only the next PR in a stack uses the value.
-Replace it with `[@for_tests]` if only tests use it. Remove the mark when a
+A pull request cannot justify `[@keep]` (the check rejects `#` followed by
+digits or a pull request link), so remove the unused definition and let
+the PR that needs it restore it from Git.
+Use `[@for_tests]` if only tests use it. Remove the mark when a
 regular caller arrives. A missing or blank reason, the wrong mark, and a mark
 that is no longer needed all fail the check. Put the mark before `let rec`
-or on its own binding as in `and [@keep "used by #123"] helper = ...`.
+or on its own binding as in `and [@keep "for manual debugging"] helper = ...`.
 In OCaml use `let[@keep "reason"]` or `let[@for_tests]`.
 
 `make dead-code` prints the advisory report with the dev profile.

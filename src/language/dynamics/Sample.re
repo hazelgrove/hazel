@@ -162,9 +162,6 @@ module Map = {
 
   let empty = Id.Map.empty;
 
-  [@keep "used by #2115"]
-  let lookup = (id, map) => Id.Map.find(map, id) |> Option.map(~f=List.rev);
-
   [@for_tests]
   let fold = (f, map: t, init) =>
     Id.Map.fold(map, ~init, ~f=(~key as id, ~data as samples, acc) =>
