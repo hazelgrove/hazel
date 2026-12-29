@@ -410,7 +410,10 @@ let code_viewport_geometry =
     | (Some(pane), Some((owner, origin, height)))
         when phys_equal(pane, owner) =>
       Some((Float.max(0., Js.to_float(pane##.scrollTop) -. origin), height))
-    | _ =>
+    | (Some(_), Some(_))
+    | (Some(_), None)
+    | (None, Some(_))
+    | (None, None) =>
       let measured = find_scroll_container(code);
       last := None;
       Option.map(
