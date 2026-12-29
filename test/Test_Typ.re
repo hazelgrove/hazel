@@ -1233,6 +1233,12 @@ let bind_tvar_tests = {
         `Quick,
         () => {
           module E = IdTagged.FreshGrammar.Exp;
+          /* Typ.fast_equal takes all holes for equal. */
+          let typ =
+            testable(
+              Fmt.using(Typ.show, Fmt.string),
+              Equality.syntactic.typ,
+            );
           let around = ty =>
             Typ.fresh(
               Unknown(Hole(MultiHole([Exp(E.asc(E.int(1), ty))]))),
@@ -1252,6 +1258,12 @@ let bind_tvar_tests = {
           let written = hole(t);
           let resolved = Typ.resolve_vars(ctx1, written);
           check(typ, "under T/1", hole(t1), resolved);
+          check(
+            bool,
+            "T/1 inside the hole is distinguishable from T/2",
+            false,
+            Alcotest.equal(typ, resolved, hole(t2)),
+          );
           let with_variable =
             Ctx.extend(
               ctx1,
