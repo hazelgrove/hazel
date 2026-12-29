@@ -1495,5 +1495,33 @@ let tests = (
         );
       },
     ),
+    Alcotest.test_case(
+      "a pasted hash can close a comment across a cut", `Quick, () => {
+      /* The next hash can reach back over a cut to an earlier
+         line. Compare the caret and holes as well as the words. */
+      List.iter(
+        [
+          ("#\nx y", 2, "x #"),
+          ("(#\nx y)", 3, "x #"),
+          ("#\n`", 3, "` (##)"),
+        ],
+        ~f=((program, n, text)) => {
+          let was = with_caret(program, n);
+          List.iter([true, false], ~f=loading =>
+            Alcotest.(check(bool))(
+              "closing across an earlier line",
+              true,
+              reads_as_typed(
+                ~loading,
+                ~was,
+                ~zipper_init=was,
+                text,
+                ~root=Exp,
+              ),
+            )
+          );
+        },
+      )
+    }),
   ],
 );
