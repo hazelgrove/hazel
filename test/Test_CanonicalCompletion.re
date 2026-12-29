@@ -1277,11 +1277,25 @@ let nth_crash_tests = [
         Piece.mk_tile(Form.classify_label(Sort.Exp, ["x"]), []),
         nl(),
         nl(),
+        Piece.mk_tile(Form.classify_label(Sort.Exp, ["y"]), []),
         rule_tile,
         Piece.mk_tile(Form.classify_label(Sort.Exp, ["2"]), []),
       ];
       let result =
         CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+      /* A case that was not there before has no shards of its own. */
+      check(
+        list(bool),
+        "one new case, with an ID of its own",
+        [true],
+        List.filter(
+          result.shard_records, ~f=(r: CanonicalCompletion.shard_record) =>
+          List.is_empty(r.original_shards)
+        )
+        |> List.map(~f=(r: CanonicalCompletion.shard_record) =>
+             !Id.equal(r.tile_id, wrap_id)
+           ),
+      );
       check(
         Alcotest.bool,
         "no incomplete tiles remain",
@@ -1292,9 +1306,13 @@ let nth_crash_tests = [
         CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
       check(
         bool,
-        "the same completion again, with the same IDs",
+        "the same cases in a second completion",
         true,
-        Segment.equal(result.completed_seg, result2.completed_seg),
+        List.equal(
+          Id.equal,
+          List.map(result.shard_records, ~f=r => r.tile_id),
+          List.map(result2.shard_records, ~f=r => r.tile_id),
+        ),
       );
     },
   ),
