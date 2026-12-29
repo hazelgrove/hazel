@@ -442,6 +442,10 @@ and sig_item_scopes_in =
           switch (Sig.read_item(read), declares) {
           | (Member(member), None) => Duplicate(member)
           | (NotAName, _) => NotAName
+          | (Member(Val(_)), Some(_)) =>
+            Item(
+              Sig.map_typ(ty => refer(Typ.signature_member(ctx, ty)), read),
+            )
           | (Member(_), Some(_)) => Item(Sig.map_typ(refer, read))
           | (Incomplete, _) =>
             Item(
@@ -454,7 +458,7 @@ and sig_item_scopes_in =
             )
           };
         let ctx_after =
-          Option.is_some(declares) ? Typ.bind_sig_value(ctx, read) : ctx;
+          Option.is_some(declares) ? Typ.bind_sig_item(ctx, read) : ctx;
         (
           after(ctx_after),
           {
@@ -473,7 +477,22 @@ and sig_item_scopes_in =
         );
       };
       switch (written.term) {
-      | SigType(tp, def) =>
+      | SigType(tp, None)
+          when
+            Option.exists(TPat.alias_head(tp), ~f=((name, _, _)) =>
+              Ctx.is_base_typ(name)
+            ) => (
+          (ctx, siblings),
+          {
+            written,
+            closed: BaseType,
+            member: None,
+            decl: None,
+            ctx,
+          },
+        )
+      | SigType(_, None) => value()
+      | SigType(tp, Some(def)) =>
         switch (resolve_in(~scope, ~own, ctx, tp, def)) {
         | None => value()
         | Some(decl) when Ctx.is_base_typ(decl.written) => (
@@ -509,7 +528,8 @@ and sig_item_scopes_in =
                 Option.is_some(declares)
                   ? Item({
                       ...written,
-                      term: SigType(TPat.rename(label, decl.binder), typ),
+                      term:
+                        SigType(TPat.rename(label, decl.binder), Some(typ)),
                     })
                   : Duplicate(TypeManifest(TyVar.written(label), typ)),
               member:

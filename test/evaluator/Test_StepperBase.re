@@ -414,14 +414,33 @@ let tests = (
       () => {
         let exp = parse_exp("let x = 5 in x + 1");
         let elab = elaborate(exp);
-        let result =
-          run_single_step(
-            ~exp=elab,
-            ~step_kind=StepKindHelpers.mk_auto_single_step(elab),
+        let (model, result, _) =
+          run_step_chain(
+            ~initial_exp=elab,
+            ~step_kinds=[StepKindHelpers.mk_auto_single_step(elab)],
+            (),
           );
-        // After one step, should substitute x
         let expected = parse_exp("5 + 1");
         check(dhexp_typ, "let x = 5 in x + 1 -> 5 + 1", expected, result);
+        module H = Virtual_dom_test_helpers.Node_helpers;
+        let label =
+          StepperBase.StepKind.view_justification(
+            ~globals=
+              Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+            ~focus=None,
+            ~inject=_ => Ui_effect.Ignore,
+            ~take_focus=_ => Ui_effect.Ignore,
+            ~hide_stepper=Ui_effect.Ignore,
+            ~undo=None,
+            ~is_toplevel=true,
+            model.step_kind,
+          );
+        check(
+          string,
+          "the saved step explains what changed",
+          "substitution for x",
+          H.inner_text(H.unsafe_convert_exn(label)),
+        );
       },
     ),
     // ============================================================
@@ -599,6 +618,41 @@ let tests = (
           check(bool, "empty induction not exhaustive", false, is_exhaustive);
         | _ => failwith("Expected InductionStep")
         };
+      },
+    ),
+    test_case(
+      "induction on an unknown needs a complete set of cases",
+      `Quick,
+      () => {
+        let covers = (patterns, expected) => {
+          let cases =
+            List.map(patterns, ~f=pattern_str =>
+              InductionCaseHelpers.mk_case(~pattern_str, ())
+            );
+          let step_kind =
+            InductionCaseHelpers.mk_induction_with_cases(
+              ~scrut_str="(2 : ?)",
+              ~cases,
+            );
+          let (model, _, _) =
+            test_calculate(
+              ~exp=parse_exp("true"),
+              mk_test_step(~step_kind, ()),
+            );
+          switch (model.step_kind) {
+          | InductionStep({ is_exhaustive, _ }) =>
+            check(
+              bool,
+              String.concat(patterns, ~sep=" | "),
+              expected,
+              Calc.get_saved_exc(is_exhaustive),
+            )
+          | _ => fail("expected induction")
+          };
+        };
+        covers([], false);
+        covers(["3"], false);
+        covers(["true", "false"], true);
       },
     ),
     test_case(

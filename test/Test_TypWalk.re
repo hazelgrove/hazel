@@ -84,7 +84,10 @@ let signature_of_type = (n: int, leaf: Typ.t): Typ.t =>
         Sig.temp(SigLet(Pat.fresh(Asc(Pat.fresh(Var(x)), both))));
       let declared =
         Sig.temp(
-          SigType(Var(TyVar.of_written("T")) |> TPat.fresh, t(Atom(Int))),
+          SigType(
+            Var(TyVar.of_written("T")) |> TPat.fresh,
+            Some(t(Atom(Int))),
+          ),
         );
       t(
         Sig(
@@ -502,7 +505,9 @@ let hidden_paths = (n: int): (Ctx.t, Typ.t) => {
       Sig(
         Closed(
           ClosedSig.of_items([
-            Sig.temp(SigType(TPat.temp(Var(TyVar.of_written("T"))), ty)),
+            Sig.temp(
+              SigType(TPat.temp(Var(TyVar.of_written("T"))), Some(ty)),
+            ),
           ]),
         ),
       ),
@@ -658,7 +663,10 @@ let resolved =
           );
         let items = [
           Sig.temp(
-            SigType(TPat.temp(Var(TyVar.of_written("T"))), int_ty()),
+            SigType(
+              TPat.temp(Var(TyVar.of_written("T"))),
+              Some(int_ty()),
+            ),
           ),
           Sig.temp(
             SigLet(
@@ -683,7 +691,7 @@ let resolved =
                   Sig.temp(
                     SigType(
                       TPat.temp(Var(TyVar.of_written("T"))),
-                      int_ty(),
+                      Some(int_ty()),
                     ),
                   ),
                 ]),
@@ -907,6 +915,29 @@ let programs = [
     ++ chain(n, applied)
     ++ Printf.sprintf(
          "type T = (x = F(R%d, T)) in let f : T..x -> T..x = fun x -> x in 1",
+         n,
+       )
+  ),
+  /* Each of two independent chains doubles the previous argument.
+     Comparing their results needs each pair of owners only once. */
+  program(~n=16, "shared arguments of calls that make modules", n =>
+    "type S={type T;let x:T;let read:T -> Int} in "
+    ++ "let g:Int -> S=fun i -> {type T=Int;let x=i;let read=fun k->k} in "
+    ++ "let f=fun (x:Int) -> fun (y:Int) -> x in let a0=1 in let b0=1 in "
+    ++ chain(n, (i, j) =>
+         Printf.sprintf(
+           "let a%d=f(a%d)(a%d) in let b%d=f(b%d)(b%d)",
+           i,
+           j,
+           j,
+           i,
+           j,
+           j,
+         )
+       )
+    ++ Printf.sprintf(
+         "module P={let t=g(a%d);let z=g(b%d)} in P.t.read(P.z.x)",
+         n,
          n,
        )
   ),

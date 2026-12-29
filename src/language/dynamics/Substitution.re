@@ -158,15 +158,13 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
           let closed = cont(e);
           switch (closed.term) {
           | Dot(receiver, { term: Label(name), _ }) =>
-            switch (Exp.strip_wrappers(receiver).term) {
-            | Module(items) =>
-              Option.value_map(
-                Mod.member(items, name),
-                ~default=closed,
-                ~f=with_path(e),
-              )
-            | _ => closed
-            }
+            /* A quoted path sees the same ascriptions and guards as a
+               projection in the program, including a partially known view. */
+            Option.value_map(
+              Ascriptions.module_member(Exp.strip_wrappers(receiver), name),
+              ~default=closed,
+              ~f=with_path(e),
+            )
           | _ => closed
           };
 
@@ -258,7 +256,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
           let (env', pat') = in_pat(avoid, env, env, pat);
           Forall(pat', go(avoid, env', e)) |> rewrap;
         | Module(items) => Module(go_mod_items(avoid, env, items)) |> rewrap
-
+        | Constructor(_) => Exp.map_constructor_typ(in_stored(avoid, env), e)
         // Other cases: recurse
         | Invalid(_)
         | EmptyHole
@@ -267,7 +265,6 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | Deferral(_)
         | Atom(_)
         | ListLit(_)
-        | Constructor(_)
         | TypFun(_)
         | Tuple(_)
         | TupleExtension(_)
@@ -456,7 +453,10 @@ and in_pat =
   | Invalid(_) => (env_acc, p)
   | EmptyHole => (env_acc, p)
   | MultiHole(_) => (env_acc, p)
-  | Constructor(_, _) => (env_acc, p)
+  | Constructor(_, _) => (
+      env_acc,
+      Exp.map_constructor_pat_typ(in_stored(avoid, env_outer), p),
+    )
   | LabelLit(_) => (env_acc, p)
 
   // Containers: recurse one at a time
@@ -510,6 +510,11 @@ and in_pat =
   };
 }
 
+/* Constructor types are already elaborated. Only their quotations
+   can still contain values to substitute. */
+and in_stored = (avoid, env, ty) =>
+  Typ.has_proof(ty) ? in_typ(avoid, env, ty) : ty
+
 /* An expression in a proof can still bind the root of a written
    module path. Only a renaming can go in a name position. */
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
@@ -525,3 +530,17 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
     env,
     typ,
   );
+
+let rec with_items_in_front = (items: list(Mod.t), rest: Exp.t): Exp.t =>
+  switch (rest.term) {
+  | Module(rest_items) => {
+      ...rest,
+      term: Module(Mod.in_front(items, ~rest=rest_items)),
+    }
+  /* The environment is that of the later items of a module that is stuck, and has
+     names that [items] may mention otherwise: they ran before it. */
+  | Closure(env, d) => with_items_in_front(items, in_exp(env, d))
+  /* Transition.re gives it a module, or one in a closure, and the rules of those
+     two make nothing else of them. */
+  | _ => failwith("Substitution.with_items_in_front: not a module")
+  };

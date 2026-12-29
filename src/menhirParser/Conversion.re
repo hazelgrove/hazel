@@ -832,14 +832,7 @@ module rec Exp: {
           if (indicated) {
             Dynarray.add_last(indicated_ids, id);
           };
-          {
-            ids: [id],
-            secondary: IdTagged.IdTag.empty_secondary,
-            incomplete: [],
-            lexeme: None,
-            quoted: None,
-            called: Names([]),
-          };
+          IdTagged.IdTag.mk_internal([id]);
         },
         indicated_exp,
       );
@@ -909,6 +902,19 @@ and Typ: {
     | TupLabelType(_) => prod_entries([entry_of_menhir_ast(typ)])
     | ArrayType(t) => list(of_menhir_ast(t))
     | ArrowType(t1, t2) => arrow(of_menhir_ast(t1), of_menhir_ast(t2))
+    | PathLiteral(a) => {
+        term: Path(Literal(a)),
+        annotation: false,
+      }
+    | PathInst(p, t) => {
+        term: Path(Instantiate(of_menhir_ast(p), of_menhir_ast(t))),
+        annotation: false,
+      }
+    | PathAsc(p, t) =>
+      parens({
+        term: Path(Narrow(of_menhir_ast(p), of_menhir_ast(t))),
+        annotation: false,
+      })
     | TypParamAp(t1, t2) =>
       typ_param_ap(of_menhir_ast(t1), typ_args(~slot=param_slot, t2))
     | TypTuple(_) => typ_args(~slot=of_menhir_ast, typ)
@@ -1009,6 +1015,9 @@ and Typ: {
     | BinHoleTyp(_)
     | TypVar(_)
     | InvalidTyp(_)
+    | PathLiteral(_)
+    | PathAsc(_)
+    | PathInst(_)
     | TypParamAp(_)
     | TypTuple(_)
     | PolyType(_)
@@ -1062,6 +1071,9 @@ and Typ: {
     | TupleType(_)
     | ArrayType(_)
     | ArrowType(_)
+    | PathLiteral(_)
+    | PathAsc(_)
+    | PathInst(_)
     | TypParamAp(_)
     | TypTuple(_)
     | PolyType(_)
@@ -1079,6 +1091,9 @@ and Typ: {
 
   let rec of_core = (typ: IndicatedG.typ): AST.typ => {
     switch (typ.term) {
+    | Path(Literal(a)) => PathLiteral(a)
+    | Path(Instantiate(p, t)) => PathInst(of_core(p), of_core(t))
+    | Path(Narrow(p, t)) => PathAsc(of_core(p), of_core(t))
     | Atom(Int) => IntType
     | Atom(SInt) => SIntType
     | Atom(Float) => FloatType
@@ -1093,6 +1108,7 @@ and Typ: {
     | Prod(ts) => TupleType(List.map(~f=entry_of_core, ts))
     | List(t) => ArrayType(of_core(t))
     | Arrow(t1, t2) => ArrowType(of_core(t1), of_core(t2))
+    | Path(Call(t1, t2))
     | TypParamAp(t1, t2) => TypParamAp(of_core(t1), of_core(t2))
     /* `TypTuple` is the multi-argument bundle in a type-level
        application like `Either(a, b)`; round-trip it as the matching
@@ -1109,7 +1125,7 @@ and Typ: {
     /* Otherwise Menhir's AST has only Internal and EmptyHole unknowns (both
        print as `?`), plus InvalidTyp for invalid tokens. */
     | Unknown(Hole(Invalid(s))) => InvalidTyp(s)
-    | Unknown(Internal) => UnknownType(Internal)
+    | Unknown(Erased(_) | Internal) => UnknownType(Internal)
     | Unknown(Hole(EmptyHole) | SynSwitch) => UnknownType(EmptyHole)
     | Poly(tp, t) => PolyType(TPat.of_core(tp), of_core(t))
     | TypAbs(tp, t) => TypAbsType(TPat.of_core(tp), of_core(t))
@@ -1120,7 +1136,6 @@ and Typ: {
     | Path(Select(t, _, l)) =>
       ModuleProjection(of_core(t), label_of_core(l))
     | ProdProjection(t, l) => ProdProjection(of_core(t), label_of_core(l))
-    | Path(Literal(_) | Instantiate(_) | Narrow(_)) => UnknownType(Internal)
     | ProdExtension(t1, t2) => ProdExtension(of_core(t1), of_core(t2))
     | Sum([]) => VoidType
     | Sum(constructors) =>
@@ -1459,6 +1474,10 @@ and SigItem: {
     switch (item) {
     | SigItemHole => empty_hole()
     | SigItemLet(p) => sig_let(Pat.of_menhir_ast(p))
+    | SigItemTypeAbstract(tp) => {
+        term: SigType(TPat.of_menhir_ast(tp), None),
+        annotation: false,
+      }
     | SigItemType(tp, t) =>
       sig_type(TPat.of_menhir_ast(tp), Typ.of_menhir_ast(t))
     | SigItemModule(mp) => sig_module(MPat.of_menhir_ast(mp))
@@ -1468,7 +1487,8 @@ and SigItem: {
   let of_core = (sig_: Language.Grammar.sig_t(bool)): AST.sig_item => {
     switch (sig_.term) {
     | SigLet(p) => SigItemLet(Pat.of_core(p))
-    | SigType(tp, t) => SigItemType(TPat.of_core(tp), Typ.of_core(t))
+    | SigType(tp, None) => SigItemTypeAbstract(TPat.of_core(tp))
+    | SigType(tp, Some(t)) => SigItemType(TPat.of_core(tp), Typ.of_core(t))
     | SigModule(mp) => SigItemModule(MPat.of_core(mp))
     | Invalid(_)
     | EmptyHole

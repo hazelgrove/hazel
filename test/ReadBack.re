@@ -70,6 +70,148 @@ let is_incomplete =
     )
   );
 
+/* Whether a program is finished and every piece of it stands where it belongs:
+   no delimiter is missing, no hole holds pieces, no operand is missing and no
+   piece is a text that is no token, as one that begins with a combining accent. A
+   word that is no name, `1x`, is a token. An operator that Hazel lacks makes a hole that holds its operands. A
+   `?` that somebody wrote is an operand like any other, and a type error is no
+   matter of place. */
+let is_in_place = (e: Exp.t): bool => {
+  let found = ref(false);
+  let ask = (is_out_of_place, continue, x: IdTagged.t(_)) => {
+    if (is_out_of_place(x.term)) {
+      found := true;
+    };
+    continue(x);
+  };
+  let is_no_token = text => !Form.is_potential_token(text);
+  /* The holes that one writes in a derivation are `_` and a type's `?`, which
+     are terms of their own. A `Hole` there is something that has no place. */
+  let derivation = (d: Drv.Any.t) => {
+    let _: Drv.Any.t =
+      Drv.Any.map_term(
+        ~f_exp=
+          ask(
+            fun
+            | (Hole(_): DrvTermBase.exp_term) => true
+            | _ => false,
+          ),
+        ~f_pat=
+          ask(
+            fun
+            | (Hole(_): DrvTermBase.pat_term) => true
+            | _ => false,
+          ),
+        ~f_typ=
+          ask(
+            fun
+            | (Hole(_): DrvTermBase.typ_term) => true
+            | _ => false,
+          ),
+        ~f_tpat=
+          ask(
+            fun
+            | (Hole(_): DrvTermBase.tpat_term) => true
+            | _ => false,
+          ),
+        d,
+      );
+    ();
+  };
+  let _: Exp.t =
+    Exp.map_term(
+      /* Of all terms only a hole has parts of any sort, its pieces. */
+      ~f_any=
+        (_, piece) => {
+          found := true;
+          piece;
+        },
+      ~f_exp=
+        ask(
+          fun
+          | (DrvQuote(d, _): Exp.term) => {
+              derivation(d);
+              false;
+            }
+          | Invalid(text) => is_no_token(text)
+          /* The others have no derivation in them. */
+          | _ => false,
+        ),
+      ~f_pat=
+        ask(
+          fun
+          | (Invalid(text): Pat.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_typ=
+        ask(
+          fun
+          | (Unknown(Hole(Invalid(text))): Typ.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_tpat=
+        ask(
+          fun
+          | (Invalid(text): TPat.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_mpat=
+        ask(
+          fun
+          | (Invalid(text): MPat.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_mod=
+        ask(
+          fun
+          | (Invalid(text): Mod.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_label=
+        ask(
+          fun
+          | (Invalid(text): Label.term) => is_no_token(text)
+          | _ => false,
+        ),
+      ~f_sig=
+        ask(
+          fun
+          | (Invalid(text): Sig.term) => is_no_token(text)
+          | _ => false,
+        ),
+      e,
+    );
+  /* The token of a hole that nobody wrote: the space where an operand is
+     missing, or a mark for it */
+  let is_missing = token =>
+    String.equal(token, " ")
+    || Token.is_implicit_hole_marker(token)
+    || Token.is_concave_hole_marker(token);
+  ! found^
+  && !
+       some_annotation(e, ~f=ann =>
+         !List.is_empty(ann.incomplete)
+         || Option.exists(ann.lexeme, ~f=is_missing)
+       );
+};
+
+/* The same, asked of the types of a program only */
+let types_are_in_place = (e: Exp.t): bool => {
+  let in_place = ref(true);
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_typ=
+        (_, t) => {
+          if (!is_in_place(Exp.fresh(Asc(Exp.fresh(Tuple([])), t)))) {
+            in_place := false;
+          };
+          t;
+        },
+      e,
+    );
+  in_place^;
+};
+
 /* Load text through PersistentZipper, trying the fast parser first. */
 let reprint = (text: string): option(string) =>
   Typed.read(text) |> Option.map(~f=defensive_print);

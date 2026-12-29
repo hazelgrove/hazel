@@ -3,15 +3,15 @@ type step_kind =
   | InvalidStep
   | VarLookup
   | Seq
-  | LetBind(string)
-  | TheoremBind
+  | LetBind(list(string))
+  | TheoremBind(list(string))
   | RecordTheorem
   | WrapClosure
-  | FixUnwrap
+  | FixUnwrap(list(string))
   | FixClosure
   | UpdateTest
-  | TypFunAp
-  | FunAp
+  | TypFunAp(list(string))
+  | FunAp(list(string))
   | DeferredAp
   | AscriptionAp
   | BuiltinWrap
@@ -25,7 +25,7 @@ type step_kind =
   | TupleExtension
   | ListCons
   | ListConcat
-  | CaseApply
+  | CaseApply(list(string))
   | CompleteClosure
   | CompleteFilter
   | Ascription
@@ -33,7 +33,7 @@ type step_kind =
   | RemoveUse
   | RemoveParens
   | RemoveExplicitNonlabel
-  | ModuleBind(string)
+  | ModuleBind(list(string))
   | ModuleDiscardExp;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type provenance =
@@ -54,7 +54,7 @@ type rule =
     })
   /* A module's item is done, in `Environment mode: [rest] is the module of the
      items after it, still to be evaluated, and [items] go in front of what that
-     becomes (DHExp.with_items_in_front). No later step goes through them again,
+     becomes (Substitution.with_items_in_front). No later step goes through them again,
      so a module runs in time linear in its members. */
   | ModuleStep({
       items: list(Mod.t),
@@ -121,4 +121,9 @@ module Transition:
   };
 let should_hide_step_kind:
   (~settings: CoreSettings.Evaluation.t, step_kind) => bool;
-let stepper_justification: step_kind => string;
+/* A step names its substitutions in the label or, if abbreviated, in the popup. */
+type justification = {
+  label: string,
+  popup: list(string),
+};
+let stepper_justification: step_kind => justification;
