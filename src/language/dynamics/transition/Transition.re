@@ -794,7 +794,9 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution => Value
       | `Environment =>
         Step({
-          expr: d,
+          /* The proof value and the recorded goal close over the same
+             environment, just as for a named theorem. */
+          expr: ProofObject(e') |> rewrap,
           side_effects: [
             RecordTheorem(DHExp.rep_id(d), "<anon theorem>", env, e'),
           ],

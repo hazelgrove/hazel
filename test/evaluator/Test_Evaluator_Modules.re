@@ -1791,6 +1791,36 @@ let test_hole_inputs =
     },
   );
 
+let proof_casts =
+  test_case(
+    "A proof value and its type agree on the owner of a projected value",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        {|module M = { let x = 1 } in theorem t = M.x == 1 in (((t : ?) : proof_of M.x == 1 end) : ?)|},
+        {|let m = (x=1) in theorem t = m.x == 1 in (((t : ?) : proof_of m.x == 1 end) : ?)|},
+        {|module M = { let x = 1 } in module N=M in let t=proof_object M.x == 1 end in (((t : ?) : proof_of N.x == 1 end) : ?)|},
+        {|module M = { let x = 1 } in theorem t = M.x == 1 in let a : { let p : proof_of M.x == 1 end } = ({ let p = t } : ?) in (a.p : ?)|},
+        {|(fun (m : { let x : Int }) -> theorem t=m.x == 1 in (((t:?) : proof_of m.x == 1 end):?))({let x=1})|},
+        {|let x=true in let t=proof_object x end in (((t:?) : proof_of x end):?)|},
+        {|module A={let x=1} in module N=A in let t=proof_object N.x==1 end in module N={let x=2} in (((t:?) : proof_of A.x==1 end):?)|},
+      ],
+      ~f=source => {
+        let result = parse_and_evaluate(source);
+        check(
+          bool,
+          source ++ " gave " ++ printed_with_ascriptions(result),
+          true,
+          switch (result.term) {
+          | ProofObject(_) => true
+          | _ => false
+          },
+        );
+      },
+    )
+  );
+
 let printed_captures =
   test_case(
     "A printed closure distinguishes aliases from identical modules",
@@ -2170,6 +2200,7 @@ let tests = (
     test_payload_equality,
     test_equal_module_values,
     printed_captures,
+    proof_casts,
     test_hole_inputs,
     test_module_equality_matches_members_by_name,
     test_differing_module_values,

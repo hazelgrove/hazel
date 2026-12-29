@@ -6237,6 +6237,25 @@ let unfold_once = (ctx: Ctx.t, ty: t): option(t) =>
   | NotRecursive(_) => None
   };
 
+/* The head of a folded projection is already known. A constructor
+   remains a proper type at every argument. Reopening the whole family
+   to check the kind of each such field repeats its definition at every
+   reference. A type function or a head that depends on the arguments
+   can still need one unfolding. */
+let folded_function = (~forms, ctx, projection) => {
+  let* _ = recursive_spine(projection);
+  let* found = Result.ok(find_entry(for_one_call(forms), ctx, projection));
+  switch (term_of(found.head)) {
+  | Prod(_)
+  | Sum(_)
+  | Arrow(_)
+  | List(_)
+  | Poly(_)
+  | Sig(_) => None
+  | _ => unfold_once(ctx, projection)
+  };
+};
+
 let head_type = (ctx: Ctx.t, ty: t): t =>
   unfold_recursive(ctx, ty)
   |> Option.value_or_thunk(~default=() => weak_head_normalize(ctx, ty));
