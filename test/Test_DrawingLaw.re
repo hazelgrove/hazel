@@ -22,6 +22,10 @@ let same_places = (ids, m, whole) =>
       Measured.find_opt_by_id(id, m),
       Measured.find_opt_by_id(id, whole),
     )
+    && Bool.equal(
+         Measured.has_id(id, m),
+         Option.is_some(Measured.find_opt_by_id(id, whole)),
+       )
     && Poly.equal(Measured.shards(id, m), Measured.shards(id, whole))
     && Poly.equal(Measured.secondary(id, m), Measured.secondary(id, whole))
     && Poly.equal(Measured.projector(id, m), Measured.projector(id, whole))
@@ -121,16 +125,18 @@ let same_picture =
   let draw = paint(~globals, ~statics, editor);
   Poly.equal(
     draw(s),
-    draw({
-      ...s,
-      segment,
-      selection_ids,
-      terms,
-      term_data,
-      projectors,
-      projector_list,
-      measured: whole,
-    }),
+    TypingWork.from_scratch(() =>
+      draw({
+        ...s,
+        segment,
+        selection_ids,
+        terms,
+        term_data,
+        projectors,
+        projector_list,
+        measured: whole,
+      })
+    ),
   );
 };
 
@@ -532,6 +538,47 @@ let marks = () => {
   );
 };
 
+/* A label's mark follows its projection only while the dot is visible.
+   Reuse the list of marked ids through a new type check and a fold. */
+let visibility = () => {
+  let z = Test_Memo.parse_zipper("let t=(a=1) in t.c");
+  let s = CachedSyntax.init(z);
+  let info_map = EditorWork.statics(~is_dynamic_term=false, z).info_map;
+  let tile =
+    Test_Editing.find_tiles_by_label(["c"], s.segment) |> List.hd_exn;
+  let ids = [tile.id];
+  let require_sites = (info_map, measured, expected) => {
+    let draw = () => ErrorSites.drawn(~info_map, ~measured, ids);
+    let actual = draw();
+    require(
+      "sites match a fresh search",
+      List.equal(Id.equal, actual, TypingWork.from_scratch(draw)),
+    );
+    require(
+      "mark on the intended tile",
+      List.equal(Id.equal, actual, expected),
+    );
+  };
+  let dot =
+    Test_Editing.find_tiles_by_label(["."], s.segment) |> List.hd_exn;
+  require_sites(Id.Map.empty, s.measured, ids);
+  require_sites(info_map, s.measured, [dot.id]);
+  let show = measured => ErrorSites.drawn(~info_map, ~measured, ids);
+  let fresh = Measured.of_segment(s.segment, s.shape_map, s.refractor_rows);
+  require(
+    "the same sites survive a fresh layout",
+    phys_equal(show(s.measured), show(fresh)),
+  );
+  require_sites(
+    info_map,
+    Measured.of_segment([Tile(tile)], Id.Map.empty, Id.Map.empty),
+    ids,
+  );
+  require_sites(info_map, s.measured, [dot.id]);
+  require_sites(info_map, Measured.empty, []);
+  require_sites(info_map, s.measured, [dot.id]);
+};
+
 /* Swapping two equally wide tokens leaves every width and every line
    length unchanged. Their ids must resolve on their new lines. */
 let exchange = () => {
@@ -673,6 +720,11 @@ let tests = (
       List.iter([2, 4], ~f=n => ignore(wrap(("let y = 1 in y", 4, n, "{"))))
     ),
     Alcotest.test_case("one mark with its ends reversed", `Quick, reversed),
+    Alcotest.test_case(
+      "a projection disappears before its label",
+      `Quick,
+      visibility,
+    ),
     Alcotest.test_case("two ids exchange lines", `Quick, exchange),
     Alcotest.test_case("a mark belongs to this frame", `Quick, marks),
     Alcotest.test_case("the same line can change colour", `Quick, recolour),

@@ -339,6 +339,12 @@ let find_opt_by_id = (id, t) => {
   Option.map(find_local(id, map), ~f=at(start));
 };
 
+/* The line index already contains exactly the ids it placed.
+   Checking visibility needs neither their coordinates nor the line. */
+let has_id = (id, { index, _ }) =>
+  Id.Map.mem(index.owners, id)
+  || Option.is_some(find_local(id, index.outside));
+
 let find_by_id = (id: Id.t, map: t): option(measurement) => {
   let m = find_opt_by_id(id, map);
   if (Option.is_none(m)) {
