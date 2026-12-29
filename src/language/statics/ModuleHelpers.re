@@ -19,13 +19,11 @@ let path_of = (~root, m, e) =>
   );
 
 let root_co_ctx = (ctx: Ctx.t, ~id: Id.t, x: TyVar.t): CoCtx.t =>
-  switch (Ctx.newest_tvar_or_var(ctx, x)) {
-  /* A member that has run is no variable. */
-  | Some(`Var({ name, _ }))
-      when Option.is_none(Ctx.lookup_var(ctx, TyVar.written(name))) => CoCtx.empty
-  | Some(`Var(_)) =>
+  switch (Ctx.lookup_var_named(ctx, x)) {
+  | Some({ name, _ })
+      when Option.is_some(Ctx.lookup_var(ctx, TyVar.written(name))) =>
     CoCtx.singleton(TyVar.written(x), id, Unknown(Internal) |> Typ.temp)
-  | Some(`TVar(_))
+  | Some(_)
   | None => CoCtx.empty
   };
 

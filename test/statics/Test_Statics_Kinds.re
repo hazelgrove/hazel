@@ -1972,7 +1972,7 @@ let tests = (
         ),
         (
           "type R = { module M : {type T = Int}; type M = {type T = Bool}; let r : R } in let y : R..M..T = true in y",
-          ["Boolean literal: ExpectationMismatch"],
+          [],
         ),
         (
           "type R(a) = { module M : {type T = a}; let r : R(a) } in let y : R(Int)..M..T = true in y",
@@ -1984,7 +1984,7 @@ let tests = (
         ),
         (
           "type R = { module Self : R; type T = Int; type Self = Bool } in let y : R..Self..T = true in y",
-          ["Boolean literal: ExpectationMismatch"],
+          ["Module projection: TypWantProduct"],
         ),
         (
           "type R = { module M : {type T = Int}; type M = Bool; let r : R } in let y : R..M = true in y",

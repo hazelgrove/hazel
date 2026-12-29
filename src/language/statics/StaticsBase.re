@@ -96,11 +96,7 @@ module Map = {
     | _ => None
     };
 
-  /* Where the label of a projection in a type is declared: for `T` in `M.T`
-     the item of the module's signature, and for `x` in `R.x` the entry's own
-     label. The parent holds what is projected from. A label the path goes on
-     from is a module's if there is one, and the last one a type's
-     (Typ.projected_from). */
+  /* Follow the same step for go-to-definition as for reduction. */
   let label_binding_site = (m: t, info: Info.t): option(Id.t) => {
     let* (name, ctx) =
       switch (info) {
@@ -109,30 +105,17 @@ module Map = {
       /* Only the label of a projection names a declaration elsewhere. */
       | _ => None
       };
-    let* (carrier, goes_on) =
+    let* (carrier, step) =
       switch (parent_ci_of(m, Info.id_of(info))) {
-      | Some(
-          InfoTyp({
-            ty:
-              {
-                term:
-                  ProdProjection(carrier, _) | Path(Select(carrier, _, _)),
-                _,
-              },
-            expects,
-            _,
-          }),
-        ) =>
-        Some((
-          carrier,
-          TypExpectation.equal(expects, ProjectionExpected)
-          || TypExpectation.equal(expects, EntryExpected),
-        ))
-      /* A label beside no projection, as in `(x=Int)`, declares itself. */
+      | Some(InfoTyp({ ty: { term: Path(Select(t, kind, _)), _ }, _ })) =>
+        Some((t, Some(kind)))
+      | Some(InfoTyp({ ty: { term: ProdProjection(t, _), _ }, _ })) =>
+        Some((t, None))
       | _ => None
       };
+    let signature = Option.is_some(step) ? Typ.path_sig : Typ.as_sig;
     let* id =
-      switch (Typ.path_sig(ctx, carrier)) {
+      switch (signature(ctx, carrier)) {
       | Some(items) =>
         let resolved = Typ.resolved_items(Closed(items));
         let is_module_item = (item: Sig.t) =>
@@ -159,10 +142,11 @@ module Map = {
             | MultiHole(_) => None
             }
           );
-        Option.first_some(
-          goes_on ? declared(~as_module=true) : None,
-          declared(~as_module=false),
-        );
+        switch (Typ.signature_selection(step, Sig.members(resolved), name)) {
+        | TypeStep => declared(~as_module=false)
+        | ModuleStep => declared(~as_module=true)
+        };
+      | None when Option.is_some(step) => None
       | None =>
         let head =
           MatchedTyp.head(ctx, Kinding.erase_kind_errors(ctx, carrier));

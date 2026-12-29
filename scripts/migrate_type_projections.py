@@ -16,11 +16,11 @@ EXAMPLES = {
     'test/Test_CursorInspector.re': ['S¦..Point'],
     'test/Test_ErrorPrint.re': ['type M = { type T = Int } in let x : M..T', 'let v : m..T', 'let y:m..T'],
     'test/Test_ExpToSegment.re': ['}..T'],
-    'test/Test_MakeTerm.re': ['?..a'],
     'test/Test_Menhir.re': [')..Int', 'M.T(y)..z'],
     'test/Test_NestedTypes.re': [')..a'],
     'test/Test_RoundtripFuzz.re': ['T..a'],
     'test/Test_Typ.re': [')..l', 'this.M.F(Int)..t', '(a=Int, b=Int)..a,'],
+    'test/Test_TypWalk.re': [')..x', 'T..x', 'T..x0', 'T%d..x'],
     'test/Test_TypingOrder.re': [')..a'],
     'test/Test_VarHighlight.re': ['}..T', ')..item', 'A..item', 'S..M..T'],
     'test/evaluator/Test_Evaluator_ModuleLaws.re': ['name ++ "..T"'],
@@ -31,6 +31,8 @@ EXAMPLES = {
         'T..a', 'T..b', 'Counter..T', 'U..T', 'u..t', 'M..b', 'type M(a) = { type T = a } in (1 : M..T)',
     ],
     'test/statics/Test_Statics_AliasConstructors.re': ['P..t', ')..t', 'P..a', '"..t"'],
+    'test/statics/Test_Statics_AlphaRenaming.re': ['"..Element = 1 in "'],
+    'test/statics/Test_Statics_EntrySpellings.re': ['").." ++ E.label(index)'],
     'test/statics/Test_Statics_FamilyMeet.re': [')..x', ')..y'],
     'test/statics/Test_Statics_Kinds.re': """
         A..x x..a Self..x )..y S..x S..y )..z A..a S..a )..b S..b )..c )..a
@@ -50,9 +52,9 @@ EXAMPLES = {
         'type A=B};let p:X.A;let y:p..t', 'q = true in (true : t..x)', 'p=1) in (true : t..x)',
     ],
     'test/statics/Test_Statics_Modules.re': """
-        pt..x T..T }..T )..T MS..T S..U P..x T..b A..b S..T )..b MT..T }..G P..a R..F )..F
+        pt..x T..T }..T )..T MS..T S..U P..x T..b A..b S..T )..b MT..T }..G R..F )..F
     """.split() + [
-        'let a : m..T = m', 'type m = { type T = Bool } in let a : m..T',
+        'let a : m..T = m', 'type m = { type T = Bool } in let a : m..T', 'let x : P..a = 1',
         'let y : m..T = 42', 'type m = (T = Int) in fun (y : m..T)',
         'let m : R; let x : m..T', 'type M = { type T = Int }; let y : M..T',
         'type M = { type T = Int } in\nlet y : M..T', '(true : M..T) == true end in 1',

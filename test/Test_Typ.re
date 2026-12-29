@@ -1547,9 +1547,12 @@ let bind_tvar_tests = {
             );
           let root = Id.mk();
           let ty =
-            ProdProjection(
-              var_at(root, written("m")),
-              Label.temp(Label("T")),
+            Path(
+              Select(
+                var_at(root, written("m")),
+                TypeStep,
+                Label.temp(Label("T")),
+              ),
             )
             |> Typ.temp;
           check(
@@ -3081,10 +3084,7 @@ let sig_tests = {
         () => {
           let sm = (x, ty) =>
             F.Sig.sig_module(F.MPat.asc(F.MPat.var(x), ty));
-          let p_u =
-            Typ.fresh(
-              Path(Select(F.Typ.var("P"), TypeStep, F.Label.label("U"))),
-            );
+          let p_u = Typ.project(F.Typ.var("P"), ["U"]);
           check(
             typ,
             "closed",
@@ -3221,8 +3221,7 @@ let sig_tests = {
         "free_vars scopes an open signature's items sequentially",
         `Quick,
         () => {
-          let p_t =
-            F.Typ.prod_projection(F.Typ.var("P"), F.Label.label("T"));
+          let p_t = Typ.project(F.Typ.var("P"), ["T"]);
           check(
             list(string),
             "an outer path root and an outer alias; sibling-bound names are not free",

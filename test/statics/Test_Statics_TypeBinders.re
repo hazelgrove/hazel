@@ -129,8 +129,12 @@ let names_in = (exp: Exp.t): names_found => {
   let constructors = ref([]);
   let f_typ = (continue, ty: Typ.t) => {
     switch (ty.term) {
-    | Path(Select({ term: Var(_), _ } as root, _, _)) =>
-      roots := [Typ.rep_id(root), ...roots^]
+    | Path(Select(base, _, _)) =>
+      let root = Typ.strip_wrappers(base);
+      switch (root.term) {
+      | Var(_) => roots := [Typ.rep_id(root), ...roots^]
+      | _ => ()
+      };
     | Var(x) => found := [(Typ.rep_id(ty), x), ...found^]
     | Sum(ctrs) =>
       constructors :=
@@ -481,7 +485,7 @@ let tests = (
       )
     ),
     test_case(
-      "a module in a proof_of shadows an outer type of its name",
+      "a module in a proof_of can share its name with an outer type",
       `Quick,
       () => {
         let errors_of = src =>

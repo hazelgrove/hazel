@@ -680,8 +680,8 @@ let typ_is_constructor_expected = t =>
       expects:
         TypExpectation.TypeExpected | TypExpectation.AnyKindExpected |
         TypExpectation.ProductExpected |
-        TypExpectation.ProjectionExpected |
-        TypExpectation.EntryExpected,
+        TypExpectation.EntryExpected |
+        TypExpectation.ProjectionExpected,
       _,
     } =>
     false
@@ -760,20 +760,14 @@ let get_binding_site = (info: t): option(Id.t) => {
   | InfoTyp({ user_term: { term: Var(_), _ }, _ } as typ_info)
       when typ_is_constructor_expected(typ_info) =>
     None
-  /* A path's root (`N` in `N.T`) names the newest type or value of its
-     name, as statics reads it: a module is a value. */
+  /* At a single dot the root can only name a value. */
   | InfoTyp({
       user_term: { term: Var(name), _ },
       expects: ProjectionExpected,
       ctx,
       _,
     }) =>
-    let* id =
-      switch (Ctx.newest_tvar_or_var(ctx, name)) {
-      | Some(`TVar({ id, _ }))
-      | Some(`Var({ id, _ })) => Some(id)
-      | None => None
-      };
+    let* { id, _ } = Ctx.lookup_var_named(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
   | InfoTyp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
     let* id = Ctx.lookup_tvar_id(ctx, name);

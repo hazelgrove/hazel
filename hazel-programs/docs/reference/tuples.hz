@@ -77,7 +77,7 @@ let people : [(name=String, age=Int)] = [
 ^^probe(people.name);
 # --- Type-level operators for projection and extension --- #
 
-# Type-level projection mirrors expression-level projection #
+# Use two dots to select a type from Person, and one to select a value from alice #
 let name_only : Person..favorite_color = "Red" in
 let age_only : Person..age = 30 in
 

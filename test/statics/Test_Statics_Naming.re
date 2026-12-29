@@ -871,14 +871,14 @@ let shown_tests = [
     "{ type T = Int; let x:poly T -> Int }",
   ),
   shows(
-    "A type member path hidden by a later module member of the same name",
+    "A type member path stays readable beside a later module member",
     "module it = { type T = (a=Int, b=Bool); let v : T..a = 1; module T = { type a = String }; let w = v } in it",
-    "{ type T = (a=Int, b=Bool); let v:T..a; module T:{ type a = String }; let w:Int }",
+    "{ type T = (a=Int, b=Bool); let v:T..a; module T:{ type a = String }; let w:T..a }",
   ),
   shows(
-    "A module member path hidden by a later type member of the same name",
+    "A module member path stays readable beside a later type member",
     "module it = { module M = { type T = Int; let v : T = 1 }; let a = M.v; type M = { type T = Bool }; let b = a } in it",
-    "{ module M:{ type T = Int; let v:T }; let a:M.T; type M = { type T = Bool }; let b:Int }",
+    "{ module M:{ type T = Int; let v:T }; let a:M.T; type M = { type T = Bool }; let b:M.T }",
   ),
   test("A shadowed type function with a large DAG argument finishes fast", () => {
     let n = 20;

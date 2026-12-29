@@ -48,27 +48,6 @@ let term_of: t => term;
 
 let unwrap: t => (term, term => t);
 
-/* The variable that roots a path, such as `M` in `M.T`. */
-type path_root = {
-  name: TyVar.t,
-  /* the left of the path with a type, or another name, in its place */
-  replace: t => t,
-  rename: TyVar.t => t,
-};
-
-/* The root of the path that projects out of the type given, if that is a
-   variable, wrapped or not: `M` and `(M)` root `M.T` and `(M).T`. In a
-   longer path (`M.P.T`) the left is itself a projection, whose own left is
-   asked. Code that treats a path's root apart from a type asks here. */
-let path_root: t => option(path_root);
-/* Whether a path of types can go on from what the entry binds. */
-let is_path_root: (Ctx.t, Ctx.entry) => bool;
-
-/* For resolving names only, let a recursive type root paths in its
-   own definition where it has entries. */
-let recursive_root:
-  (~close: (Ctx.t, t) => t, ~params: list(TPat.t), Ctx.t, TyVar.t, t) => Ctx.t;
-
 let rep_id: t => Id.t;
 
 let fresh: term => t;
@@ -382,8 +361,7 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
 
 /* ty, part of a term where ctx is in scope, with each type variable named as
    the binding it refers to: the innermost whose binder the term calls by that
-   name (Ctx.lookup_in_term). The root of a module path (M.T) names
-   a value. Type projections (S..T) read S as a type. A binder inside ty whose name is bound is renamed
+   name (Ctx.lookup_in_term). Before a single dot the newest value of the name is used. A binder inside ty whose name is bound is renamed
    ([bind_tpat_abstract]). A mention of a member of a signature as written
    around it is named by the site that declares the member ([Sig.declarations]);
    the member itself keeps its name, which is its label. A name ctx does not
@@ -392,9 +370,7 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
    where the ctx is in scope that it is read in: a type that the user wrote is
    resolved by ImplicitQuantification.resolve_written. Resolving a resolved
    type changes nothing. */
-let resolve_vars:
-  (~close: (Ctx.t, t) => t=?, ~on_line: (Ctx.t, Pat.t) => Pat.t=?, Ctx.t, t) =>
-  t;
+let resolve_vars: (~on_line: (Ctx.t, Pat.t) => Pat.t=?, Ctx.t, t) => t;
 
 /* Whether a value checked at `poly tp -> body` is put under a `typfun` for it:
    each binder can be named, and the body says something. */
@@ -424,18 +400,16 @@ type shown_var = {
   site: option(Id.t),
 };
 
-/* The path of [labels] from [ty], the type of a module or a type: `ty.I.T`. */
+/* A module path ending at a type (`m.I.T`), or another module. */
 let project: (~last: Grammar.selection=?, t, list(string)) => t;
 
-/* The binding that the written name of a variable means where a ctx is in
-   scope: another than the variable's own, if a later one has its name. It is
-   the newest type of that name, or what a path that starts with it does
-   (resolve_vars). */
+/* Read a spelling in the value namespace at a module root, otherwise
+   in the type namespace. */
 let read_in: (~as_root: bool, Ctx.t, TyVar.t) => option(TyVar.t);
 
-/* The ctx of the definition [def] of the alias [tp], and that below the
+/* The ctx of the definition of the alias [tp], and that below the
    declaration, for reading the types there as they are. */
-let bind_alias: (Ctx.t, TPat.t, ~params: list(TPat.t), t) => (Ctx.t, Ctx.t);
+let bind_alias: (Ctx.t, TPat.t, ~params: list(TPat.t)) => (Ctx.t, Ctx.t);
 
 /* What is done with the types in an expression, each where ctx has the names
    that the expression itself binds above it: [f_binder] gives ctx in the scope
@@ -740,9 +714,7 @@ let member_as_written: (~id: Id.t=?, Grammar.member_ref) => t;
 /* Open signatures for display, giving each printed path a node per token. */
 let members_as_written: t => t;
 
-/* The signature items a module path denotes, if any, each read on its own. A
-   type alias whose expansion is a signature also counts, so `S.T` resolves on
-   `type S = { type T = Int }`. */
+/* The signature of a module path, its items read on their own. */
 let path_sig: (Ctx.t, t) => option(ClosedSig.t(Sig.t));
 
 /* Whether a value of type [ty] is a module: whether its type is a signature. */
@@ -791,11 +763,16 @@ let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
 let leave_scope:
   (~keep: TyVar.t => bool=?, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
 
-/* Members through which a path may continue. M.P.T needs a module P.
-   With [include_types], S..P..T can also use a type P defined as a
-   signature or a labeled tuple. Unknown types may continue. */
+/* In a signature, a module step selects a value and a type step
+   selects a manifest type. A type projection first looks for a
+   type then a module's signature. */
+let selection: t => option(Grammar.selection);
+let signature_selection:
+  (option(Grammar.selection), list(Sig.member), string) => Grammar.selection;
+
+/* Value members that a module path can continue through. */
 let sig_module_member_names:
-  (~include_types: bool=?, Ctx.t, list(Sig.t)) => list(Var.t);
+  (~allow_unknown: bool=?, Ctx.t, list(Sig.t)) => list(Var.t);
 
 /* A function inside a type: its type, and the signature members it is
    found under, outermost first (none when the type itself is a function,
