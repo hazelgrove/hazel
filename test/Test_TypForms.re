@@ -1001,6 +1001,42 @@ let abbreviate_tests =
   })
   @ [
     test_case(
+      "a distant reference may change the first visible binder",
+      `Quick,
+      () => {
+        let member = (x, ty) => sig_item(SigType(tvar(x), Some(ty)));
+        let middle =
+          List.init(100, ~f=i => member("A" ++ string_of_int(i), int_()));
+        let ty =
+          t(
+            Sig(
+              Closed(
+                ClosedSig.of_items(
+                  [member("T", int_()), ...middle]
+                  @ [member("U", var("T"))],
+                ),
+              ),
+            ),
+          );
+        let full = show_typ(ty);
+        List.iter(
+          [12, 24, 48, 96],
+          ~f=budget => {
+            let shown =
+              show_typ(
+                fst(Test_Abbreviate.abbreviate_typ(~available=budget, ty)),
+              );
+            check(
+              bool,
+              "a cut of the full spelling",
+              true,
+              Test_AbbreviateCuts.is_a_cut_of(~shown, full),
+            );
+          },
+        );
+      },
+    ),
+    test_case(
       "a cut still names an outer type apart",
       `Quick,
       () => {

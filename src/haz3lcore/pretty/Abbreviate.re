@@ -982,12 +982,16 @@ let shorten = (~show_implicit_quantifiers=true, ~render, available, root) => {
           Poly.(cleanup != Syntax) ? Pat(pattern(p)) : original,
         )
       | Mod(item) => (cleanup, Mod(Mod.module_item_as_written(item)))
-      /* Choose names at the boundary of a type. A signature may need
-         a binder to keep an outer T distinct from its own T, even
-         when the member using the outer T is about to be cut. */
+      /* The last member can force a binder around the whole signature
+         to name an outer T apart from its own T. Guard the scope before
+         choosing names. If it is too large even for this trial, mark
+         the scope as a whole instead of guessing the spelling of a prefix. */
       | Typ(t) when Poly.(cleanup != Syntax) && TermBase.holds_other_terms(t) => (
           Syntax,
-          Typ(Typ.written_apart(Typ.cut_to_show(t))),
+          switch (whole(~cleanup=Syntax, limit, original)) {
+          | None => hole(original)
+          | Some(_) => Typ(Typ.written_apart(Typ.cut_to_show(t)))
+          },
         )
       | Typ(_) => (Syntax, original)
       | TPat(_)

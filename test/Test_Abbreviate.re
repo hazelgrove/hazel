@@ -2573,6 +2573,34 @@ let item_tests = [
 
 let annotation_tests = [
   test_case(
+    "a short type trial does not name the entire signature",
+    `Quick,
+    () => {
+      let load = (size, closed) => {
+        let members =
+          List.init(size, ~f=i =>
+            Sig.val_item("v" ++ string_of_int(i), Typ.fresh(Atom(Int)))
+          );
+        let s: TermBase.signature =
+          closed ? Closed(ClosedSig.of_items(members)) : Open(members);
+        let t = Typ.fresh(Sig(s));
+        let before = IdTagged.built^;
+        let (_, width) = abbreviate_typ(~available=12, t);
+        let cost = IdTagged.built^ - before;
+        check(bool, "fits", true, width <= 12);
+        cost;
+      };
+      List.iter([false, true], ~f=closed =>
+        check(
+          int,
+          "no rebuilding past the trial budget",
+          load(64, closed),
+          load(1024, closed),
+        )
+      );
+    },
+  ),
+  test_case(
     "the type guard counts places without copying a shared arrow",
     `Quick,
     () => {
