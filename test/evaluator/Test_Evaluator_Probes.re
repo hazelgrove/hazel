@@ -53,9 +53,9 @@ let format_sample_value = (value: Exp.t): string => {
 };
 
 /* Get probe samples organized by line number.
- * Returns a map from line number to list of formatted sample values.
+ * Returns a map from line number to raw samples.
  * Uses TermData to look up probe positions. */
-let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
+let get_samples = (code: string): IntMap.t(list(Sample.t)) => {
   /* Parse to zipper */
   switch (Parser.to_zipper(~root=Exp, code)) {
   | None => IntMap.empty
@@ -89,14 +89,9 @@ let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
         switch (TermData.extreme_measures(probe_id, term_data, measured)) {
         | Some((start, _)) =>
           let line = start.row;
-          let formatted_values =
-            List.map(
-              ~f=(s: Sample.t) => format_sample_value(s.value),
-              samples,
-            );
           let existing =
             IntMap.find_opt(line, acc) |> Option.value(~default=[]);
-          IntMap.add(line, existing @ formatted_values, acc);
+          IntMap.add(line, existing @ samples, acc);
         | None => acc
         }
       },
@@ -105,6 +100,13 @@ let get_samples_by_line = (code: string): IntMap.t(list(string)) => {
     );
   };
 };
+
+/* Get probe samples organized by line number, formatted as strings. */
+let get_samples_by_line = (code: string): IntMap.t(list(string)) =>
+  IntMap.map(
+    List.map(~f=(s: Sample.t) => format_sample_value(s.value)),
+    get_samples(code),
+  );
 
 /* Main test function: check that probes on specified lines have expected values */
 let probe_line_test =
@@ -585,6 +587,110 @@ in ^^probe(b + 1)|},
   ),
 ];
 
+let probe_value_styling_test =
+    (name: string, code: string, expected: list((int, bool))) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let actual_by_line = get_samples(code);
+      List.iter(
+        ~f=
+          ((line, expected_is_value)) => {
+            let samples =
+              IntMap.find_opt(line, actual_by_line)
+              |> Option.value(~default=[]);
+            check(
+              bool,
+              Printf.sprintf("Line %d has samples", line),
+              true,
+              !List.is_empty(samples),
+            );
+            List.iter(
+              ~f=
+                (s: Sample.t) =>
+                  check(
+                    bool,
+                    Printf.sprintf("Line %d is_value", line),
+                    expected_is_value,
+                    ValueChecker.is_value(s.value),
+                  ),
+              samples,
+            );
+          },
+        expected,
+      );
+    },
+  );
+
+/* Whether a sample is a value decides the probe's indet styling. Environment
+   mode wraps a stuck result in a closure where it got stuck, and not the
+   container around it: `[if ? then 1 else 2]` samples
+   `ListLit([Closure(env, If ? then 1 else 2)])`. Asking only about the
+   sample's outermost form mistakes that for a finished list. */
+let value_styling_tests = [
+  probe_value_styling_test(
+    "a finished value is a value",
+    {|^^probe(1 + 2)|},
+    [(0, true)],
+  ),
+  probe_value_styling_test(
+    "a function is a value",
+    {|^^probe(fun x -> x)|},
+    [(0, true)],
+  ),
+  probe_value_styling_test(
+    "a list of finished values is a value",
+    {|^^probe([1, 2, 3])|},
+    [(0, true)],
+  ),
+  probe_value_styling_test(
+    "a tuple of finished values is a value",
+    {|^^probe((1, 2))|},
+    [(0, true)],
+  ),
+  probe_value_styling_test(
+    "a tuple holding a stuck case is not a value",
+    {|^^probe((1, case ? | 1 => 2 end))|},
+    [(0, false)],
+  ),
+  probe_value_styling_test(
+    "a list holding a stuck if is not a value",
+    {|^^probe([if ? then 1 else 2])|},
+    [(0, false)],
+  ),
+  probe_value_styling_test(
+    "a tuple holding a stuck if is not a value",
+    {|^^probe((1, (if ? then 1 else 2)))|},
+    [(0, false)],
+  ),
+  probe_value_styling_test(
+    "a nested list holding a stuck if is not a value",
+    {|^^probe([[if ? then 1 else 2]])|},
+    [(0, false)],
+  ),
+  probe_value_styling_test(
+    "a list of functions is a value",
+    {|^^probe([fun x -> x, fun y -> y])|},
+    [(0, true)],
+  ),
+  probe_value_styling_test(
+    "a recursive function is a value",
+    {|let f = fun x -> f(x) in ^^probe(f)|},
+    [(0, true)],
+  ),
+  probe_value_styling_test(
+    "a type function is a value",
+    {|^^probe(typfun a -> 1)|},
+    [(0, true)],
+  ),
+  probe_value_styling_test(
+    "a stuck if under a let is not a value",
+    {|let y = 1 in ^^probe(if ? then y else 2)|},
+    [(0, false)],
+  ),
+];
+
 let recursion_tests = [
   probe_line_test(
     "Factorial recursive probe",
@@ -1006,15 +1112,15 @@ g(f(x))|},
     {|^^probe(x)|},
     [(0, ["x"])],
   ),
-  /* Function value at top level: wrap_closure_when_done wraps Fun in
-   * Closure, causing re-evaluation of inner expression with same target ID */
+  /* Function value at top level: let.wrap_closure wraps Fun in Closure
+   * with is_value: true, avoiding re-evaluation with the same target ID */
   probe_line_test(
     "Probe on function value produces single sample",
     {|^^probe(fun x -> x)|},
     [(0, ["^^fold(fun x -> x)"])],
   ),
-  /* Indet case with no rules: wrap_closure_when_done wraps the indet
-   * Match in Closure, causing re-evaluation with same target ID */
+  /* Indet case with no rules: let.wrap_closure wraps the indet Match in
+   * Closure with is_value: true, avoiding re-evaluation with the same target ID */
   probe_line_test(
     "Probe on case with no rules produces single sample",
     {|^^probe(case 1 end)|},
@@ -1022,8 +1128,8 @@ g(f(x))|},
   ),
   /* wrap_closure re-evaluation bug: when a recursive function returns an
    * indeterminate value (e.g. if with hole condition), and the caller's
-   * let-destructuring fails (IndetMatch), wrap_closure_when_done wraps in
-   * Closure and re-evaluates. The re-evaluation traverses into the return
+   * let-destructuring fails (IndetMatch), let.wrap_closure wraps in
+   * Closure; if it re-evaluated, it would traverse into the return
    * value from the deeper call, re-evaluating probed sub-expressions at
    * the wrong call stack. This produces spurious samples.
    *
@@ -1411,6 +1517,7 @@ let tests = [
   ("Evaluator.Probes.Compound", compound_expression_tests),
   ("Evaluator.Probes.Patterns", pattern_probe_tests),
   ("Evaluator.Probes.Nested", nested_probe_tests),
+  ("Evaluator.Probes.ValueStyling", value_styling_tests),
   ("Evaluator.Probes.Recursion", recursion_tests),
   ("Evaluator.Probes.Ascription", ascription_tests),
   ("Evaluator.Probes.DuplicatePrevention", duplicate_prevention_tests),

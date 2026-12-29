@@ -19,7 +19,8 @@ type effect =
       samples: PatternMatch.sample_closures,
     })
   | RecordTheorem(Util.Id.t, string, Environment.t(Exp.t), Exp.t)
-  | RecordPrint(DHExp.t);
+  | RecordPrint(DHExp.t)
+  | SetEnv(Environment.t(Exp.t));
 let empty: t;
 let get_step_count: t => int;
 let append: (t, t) => t;
