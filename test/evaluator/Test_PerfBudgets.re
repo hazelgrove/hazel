@@ -1153,7 +1153,7 @@ let waiting_code_test = () =>
       within_budget(
         Printf.sprintf("waiting code: terms walked, %d definitions", n),
         ~what=Nodes,
-        ~budget=n * 9,
+        ~budget=n * 5,
         walked,
       );
     },

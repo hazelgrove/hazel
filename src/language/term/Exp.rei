@@ -58,6 +58,17 @@ let hole: list(TermBase.Any.t) => term;
 let rep_id: t => Id.t;
 let term_of: t => term;
 let unwrap: t => (term, term => t);
+/* Visit the ids of each expression and module item in a loop, outermost first
+   (and patterns when [~patterns] is set), skipping subtrees where [~skip_exp]
+   holds. */
+let iter_ids:
+  (
+    ~patterns: bool=?,
+    ~skip_exp: t => bool=?,
+    ~f: list(Util.Id.t) => unit,
+    t
+  ) =>
+  unit;
 let strip_projectors: t => t;
 /* What is under any Parens and Projector layers, and a function that puts
    those layers back around a replacement. */

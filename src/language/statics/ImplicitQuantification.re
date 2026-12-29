@@ -543,35 +543,151 @@ and names_from_module = (mp: MPat.t, def, after) => {
 and names_in = (part: Any.t): Names.t =>
   switch (part) {
   | Exp(e) =>
-    /* A definition can itself contain a whole program. Cache each suffix
-       and pass its answer directly to the enclosing line, also on backends
-       where ObjectTable remembers nothing. */
-    Grammar.fold_program(
-      ~body_of=Grammar.program_body,
-      ~find=ObjectTable.find(names_in_parts),
-      ~enter=Fn.id,
-      ~finish=
-        (e, visit) => {
-          let names = compute_names_in(~names_of=visit, Exp(e));
-          ObjectTable.set(names_in_parts, e, names);
-          names;
-        },
-      e,
-    )
+    switch (ObjectTable.find(names_in_parts, e)) {
+    | Some(names) => names
+    | None =>
+      switch (e.term) {
+      | Let(_)
+      | Theorem(_)
+      | TyAlias(_)
+      | Use(_)
+      | ModuleExp(_)
+      | Filter(Filter(_), _)
+      | Seq(_) =>
+        /* A definition can itself contain a whole program. Cache each suffix
+           and pass its answer directly to the enclosing line, also on backends
+           where ObjectTable remembers nothing. */
+        Grammar.fold_program(
+          ~body_of=Grammar.program_body,
+          ~find=ObjectTable.find(names_in_parts),
+          ~enter=Fn.id,
+          ~leaf=
+            e => {
+              let names = compute_names_in(Exp(e));
+              ObjectTable.set(names_in_parts, e, names);
+              names;
+            },
+          ~finish=
+            (e, body_names) => {
+              let names =
+                switch (e.term) {
+                | TyAlias(tp, def, _) => names_from_type(tp, def, body_names)
+                | Let(p, def, _) => names_from_let(p, def, body_names)
+                | ModuleExp(mp, def, _) =>
+                  names_from_module(mp, def, body_names)
+                | Theorem(p, def, _) =>
+                  Names.union(
+                    Names.union(names_in(Pat(p)), names_in(Exp(def))),
+                    body_names,
+                  )
+                | Use(t, _) => Names.union(names_in(Typ(t)), body_names)
+                | Seq(e1, _) => Names.union(names_in(Exp(e1)), body_names)
+                | Filter(Filter({ pat, _ }), _) =>
+                  Names.union(names_in(Exp(pat)), body_names)
+                | Invalid(_)
+                | EmptyHole
+                | MultiHole(_)
+                | DynamicErrorHole(_)
+                | Deferral(_)
+                | Undefined
+                | Atom(_)
+                | DrvQuote(_)
+                | ListLit(_)
+                | Constructor(_)
+                | Fun(_)
+                | TypFun(_)
+                | Tuple(_)
+                | LabelLit(_)
+                | Dot(_)
+                | LivelitName(_)
+                | Var(_)
+                | ProofObject(_)
+                | Forall(_)
+                | FixF(_)
+                | Ap(_)
+                | TypAp(_)
+                | DeferredAp(_)
+                | If(_)
+                | Test(_)
+                | HintedTest(_)
+                | Filter(Residue(_), _)
+                | Closure(_)
+                | Parens(_)
+                | Projector(_)
+                | Cons(_)
+                | ListConcat(_)
+                | UnOp(_)
+                | BinOp(_)
+                | BuiltinFun(_)
+                | Match(_)
+                | TupleExtension(_)
+                | Asc(_)
+                | Module(_) => assert(false)
+                };
+              ObjectTable.set(names_in_parts, e, names);
+              names;
+            },
+          e,
+        )
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Fun(_)
+      | TypFun(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | ProofObject(_)
+      | Forall(_)
+      | FixF(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(Residue(_), _)
+      | Closure(_)
+      | Parens(_)
+      | Projector(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | Match(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Module(_) =>
+        let names = compute_names_in(part);
+        ObjectTable.set(names_in_parts, e, names);
+        names;
+      }
+    }
   | _ => compute_names_in(part)
   }
-and compute_names_in =
-    (~names_of=e => names_in(Exp(e)), part: Any.t): Names.t => {
+and compute_names_in = (part: Any.t): Names.t => {
   let found = ref(Names.empty);
   let add = names => found := Names.union(found^, names);
-  let inspect = (continue, e: Exp.t) =>
+  let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
     | TypFun(tp, body, _) => add(names_under(tp, Exp(body)))
-    | TyAlias(tp, def, body) =>
-      add(names_from_type(tp, def, names_of(body)))
-    | Let(p, def, body) => add(names_from_let(p, def, names_of(body)))
-    | ModuleExp(mp, def, body) =>
-      add(names_from_module(mp, def, names_of(body)))
+    | TyAlias(_)
+    | Let(_)
+    | ModuleExp(_)
+    | Theorem(_)
+    | Use(_)
+    | Seq(_)
+    | Filter(Filter(_), _) => add(names_in(Exp(e)))
     | Asc(def, t) => add(names_from_def(Typ(t), [], t, def, Names.empty))
     | Module(items) =>
       List.fold_right(items, ~init=Names.empty, ~f=(item: Mod.t, after) =>
@@ -604,19 +720,16 @@ and compute_names_in =
     | Dot(_)
     | LivelitName(_)
     | Var(_)
-    | Theorem(_)
     | ProofObject(_)
     | Forall(_)
     | FixF(_)
-    | Use(_)
     | Ap(_)
     | TypAp(_)
     | DeferredAp(_)
     | If(_)
-    | Seq(_)
     | Test(_)
     | HintedTest(_)
-    | Filter(_)
+    | Filter(Residue(_), _)
     | Closure(_)
     | Cons(_)
     | ListConcat(_)
@@ -627,11 +740,6 @@ and compute_names_in =
     | TupleExtension(_)
     | Parens(_)
     | Projector(_) => ignore(continue(e): Exp.t)
-    };
-  let f_exp = (continue, e: Exp.t) => {
-    switch (part) {
-    | Exp(root) when phys_equal(root, e) => inspect(continue, e)
-    | _ => add(names_of(e))
     };
     e;
   };

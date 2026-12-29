@@ -389,7 +389,7 @@ let written_apart_by:
   (
     ~exp_binder: TermBase.Exp.t => option(TPat.t),
     (
-      ~enter: (TermBase.Exp.t, unit) => unit,
+      ~enter: (TermBase.Exp.t, unit) => unit=?,
       ~f_typ: (t => t, t) => t,
       ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t,
       'a

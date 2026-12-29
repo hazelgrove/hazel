@@ -2442,7 +2442,7 @@ let written_apart_by =
       ~exp_binder: TermBase.Exp.t => option(TPat.t),
       map:
         (
-          ~enter: (TermBase.Exp.t, unit) => unit,
+          ~enter: (TermBase.Exp.t, unit) => unit=?,
           ~f_typ: (t => t, t) => t,
           ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t,
           'a
@@ -2479,11 +2479,7 @@ let written_apart_by =
       );
     vars^;
   };
-  let all =
-    vars_by(
-      (~f_typ, ~f_tpat, x) => map(~enter=_ => Fn.id, ~f_typ, ~f_tpat, x),
-      x,
-    );
+  let all = vars_by((~f_typ, ~f_tpat, x) => map(~f_typ, ~f_tpat, x), x);
   /* The type binders a type scopes over all of itself. */
   let flatten_tpat = (tp: TPat.t): list(TPat.t) =>
     switch (TPat.unwrap_parens(tp).term) {
@@ -2669,8 +2665,11 @@ let written_apart_by =
 let written_apart =
   written_apart_by(
     ~exp_binder=_ => None,
-    (~enter, ~f_typ, ~f_tpat, ty) =>
-      map_term(~f_exp=within(enter), ~f_typ, ~f_tpat, ty),
+    (~enter=?, ~f_typ, ~f_tpat, ty) =>
+      switch (enter) {
+      | None => map_term(~f_typ, ~f_tpat, ty)
+      | Some(enter) => map_term(~f_exp=within(enter), ~f_typ, ~f_tpat, ty)
+      },
   );
 
 /* ctx extended with type variable `entry`, keeping type resolution

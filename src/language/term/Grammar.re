@@ -245,176 +245,383 @@ let program_body = (e: exp_t('a)) =>
   | TyAlias(_, _, body)
   | Use(_, body)
   | ModuleExp(_, _, body)
-  | Filter(_, body)
+  | Filter(Filter(_), body)
   | Seq(_, body) => Some(body)
-  | _ => None
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(Residue(_), _)
+  | Closure(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_) => None
   };
 
-let fold_program = (~body_of, ~find=_ => None, ~enter, ~finish, root) => {
-  let rec visit = root => {
-    /* The same node can have other children (e.g. the right-hand side).
-       Only the body has already been visited when the line is finished. */
-    let complete = (frames, result) =>
-      List.fold(frames, ~init=result, ~f=(answer, (frame, body)) =>
-        finish(frame, child =>
-          phys_equal(child, body) ? answer : visit(child)
-        )
-      );
+let fold_program = (~body_of, ~find=?, ~enter, ~leaf, ~finish, root) => {
+  let rec unwind = (frames, answer) =>
+    switch (frames) {
+    | [] => answer
+    | [frame, ...rest] => unwind(rest, finish(frame, answer))
+    };
+  switch (find) {
+  | None =>
+    let rec go = (pending, e) =>
+      switch (body_of(e)) {
+      | Some(body) => go([enter(e), ...pending], body)
+      | None => unwind(pending, leaf(e))
+      };
+    go([], root);
+  | Some(find) =>
     let rec go = (pending, e) =>
       switch (find(e)) {
-      | Some(answer) => complete(pending, answer)
+      | Some(answer) => unwind(pending, answer)
       | None =>
-        let frame = enter(e);
         switch (body_of(e)) {
-        | Some(body) => go([(frame, body), ...pending], body)
-        | None => complete(pending, finish(frame, visit))
-        };
+        | Some(body) => go([enter(e), ...pending], body)
+        | None => unwind(pending, leaf(e))
+        }
       };
     go([], root);
   };
-  visit(root);
 };
 
 let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
         (f, e) =>
-  fold_program(
-    ~body_of=program_body,
-    ~enter=e => (e.term, f(e.annotation)),
-    ~finish=map_exp_node(f),
-    e,
-  )
-and map_exp_node
-    : type a b.
-        (a => b, (exp_term(a), b), exp_t(a) => exp_t(b)) => exp_t(b) =
-    (f, (term, new_annotation), visit) => {
+  switch (e.term) {
+  | Let(_, _, body)
+  | Theorem(_, _, body)
+  | TyAlias(_, _, body)
+  | Use(_, body)
+  | ModuleExp(_, _, body)
+  | Filter(Filter(_), body)
+  | Seq(_, body) =>
+    switch (program_body(body)) {
+    | None =>
+      map_exp_chain(
+        f,
+        (e.term, f(e.annotation)),
+        map_exp_annotation(f, body),
+      )
+    | Some(_) =>
+      fold_program(
+        ~body_of=program_body,
+        ~enter=e => (e.term, f(e.annotation)),
+        ~leaf=map_exp_annotation(f),
+        ~finish=map_exp_chain(f),
+        e,
+      )
+    }
+  | Invalid(s) => {
+      annotation: f(e.annotation),
+      term: Invalid(s),
+    }
+  | EmptyHole => {
+      annotation: f(e.annotation),
+      term: EmptyHole,
+    }
+  | MultiHole(l) => {
+      annotation: f(e.annotation),
+      term: MultiHole(List.map(~f=x => map_any_annotation(f, x), l)),
+    }
+  | DynamicErrorHole(inner, err) => {
+      annotation: f(e.annotation),
+      term: DynamicErrorHole(map_exp_annotation(f, inner), err),
+    }
+  | Deferral(pos) => {
+      annotation: f(e.annotation),
+      term: Deferral(pos),
+    }
+  | Undefined => {
+      annotation: f(e.annotation),
+      term: Undefined,
+    }
+  | Atom(c) => {
+      annotation: f(e.annotation),
+      term: Atom(c),
+    }
+  | DrvQuote(d, s) => {
+      annotation: f(e.annotation),
+      term: DrvQuote(DrvGrammar.map_any_annotation(f, d), s),
+    }
+  | LivelitName(s) => {
+      annotation: f(e.annotation),
+      term: LivelitName(s),
+    }
+  | ListLit((l, t)) => {
+      annotation: f(e.annotation),
+      term:
+        ListLit((
+          List.map(~f=x => map_exp_annotation(f, x), l),
+          map_typ_annotation(f, t),
+        )),
+    }
+  | Constructor(s, t) => {
+      annotation: f(e.annotation),
+      term:
+        Constructor(
+          s,
+          Option.map(~f=Option.map(~f=map_typ_annotation(f)), t),
+        ),
+    }
+  | Fun(p, body, t, v) => {
+      annotation: f(e.annotation),
+      term:
+        Fun(
+          map_pat_annotation(f, p),
+          map_exp_annotation(f, body),
+          Option.map(~f=x => map_typ_annotation(f, x), t),
+          v,
+        ),
+    }
+  | TypFun(p, body, v) => {
+      annotation: f(e.annotation),
+      term:
+        TypFun(map_tpat_annotation(f, p), map_exp_annotation(f, body), v),
+    }
+  | Tuple(l) => {
+      annotation: f(e.annotation),
+      term:
+        Tuple(
+          List.map(~f=map_tuple_entry_annotation(f, map_exp_annotation), l),
+        ),
+    }
+  | LabelLit(l) => {
+      annotation: f(e.annotation),
+      term: LabelLit(l),
+    }
+  | Dot(inner, l) => {
+      annotation: f(e.annotation),
+      term: Dot(map_exp_annotation(f, inner), map_label_annotation(f, l)),
+    }
+  | Var(v) => {
+      annotation: f(e.annotation),
+      term: Var(v),
+    }
+  | ProofObject(t) => {
+      annotation: f(e.annotation),
+      term: ProofObject(map_exp_annotation(f, t)),
+    }
+  | Forall(p, body) => {
+      annotation: f(e.annotation),
+      term: Forall(map_pat_annotation(f, p), map_exp_annotation(f, body)),
+    }
+  | FixF(p, body, _) => {
+      annotation: f(e.annotation),
+      term:
+        FixF(map_pat_annotation(f, p), map_exp_annotation(f, body), None),
+    }
+  | Ap(d, e1, e2) => {
+      annotation: f(e.annotation),
+      term: Ap(d, map_exp_annotation(f, e1), map_exp_annotation(f, e2)),
+    }
+  | TypAp(inner, t) => {
+      annotation: f(e.annotation),
+      term: TypAp(map_exp_annotation(f, inner), map_typ_annotation(f, t)),
+    }
+  | DeferredAp(fn, l) => {
+      annotation: f(e.annotation),
+      term:
+        DeferredAp(
+          map_exp_annotation(f, fn),
+          List.map(~f=map_tuple_entry_annotation(f, map_exp_annotation), l),
+        ),
+    }
+  | If(e1, e2, e3) => {
+      annotation: f(e.annotation),
+      term:
+        If(
+          map_exp_annotation(f, e1),
+          map_exp_annotation(f, e2),
+          map_exp_annotation(f, e3),
+        ),
+    }
+  | Test(inner) => {
+      annotation: f(e.annotation),
+      term: Test(map_exp_annotation(f, inner)),
+    }
+  | HintedTest(e1, h) => {
+      annotation: f(e.annotation),
+      term: HintedTest(map_exp_annotation(f, e1), map_exp_annotation(f, h)),
+    }
+  | Filter(Residue(_) as k, inner) => {
+      annotation: f(e.annotation),
+      term:
+        Filter(
+          map_stepper_filter_kind_annotation(f, k),
+          map_exp_annotation(f, inner),
+        ),
+    }
+  | Closure(env, inner) => {
+      annotation: f(e.annotation),
+      term:
+        Closure(
+          Environment.map(map_exp_annotation(f), env),
+          map_exp_annotation(f, inner),
+        ),
+    }
+  | Parens(inner) => {
+      annotation: f(e.annotation),
+      term: Parens(map_exp_annotation(f, inner)),
+    }
+  | Projector(data, inner) => {
+      annotation: f(e.annotation),
+      term: Projector(data, map_exp_annotation(f, inner)),
+    }
+  | Cons(e1, e2, t) => {
+      annotation: f(e.annotation),
+      term:
+        Cons(
+          map_exp_annotation(f, e1),
+          map_exp_annotation(f, e2),
+          map_typ_annotation(f, t),
+        ),
+    }
+  | ListConcat(e1, e2, t) => {
+      annotation: f(e.annotation),
+      term:
+        ListConcat(
+          map_exp_annotation(f, e1),
+          map_exp_annotation(f, e2),
+          map_typ_annotation(f, t),
+        ),
+    }
+  | UnOp(op, inner) => {
+      annotation: f(e.annotation),
+      term: UnOp(op, map_exp_annotation(f, inner)),
+    }
+  | BinOp(op, e1, e2) => {
+      annotation: f(e.annotation),
+      term: BinOp(op, map_exp_annotation(f, e1), map_exp_annotation(f, e2)),
+    }
+  | BuiltinFun(s) => {
+      annotation: f(e.annotation),
+      term: BuiltinFun(s),
+    }
+  | Match(inner, l) => {
+      annotation: f(e.annotation),
+      term:
+        Match(
+          map_exp_annotation(f, inner),
+          List.map(
+            ~f=
+              ((p, branch)) =>
+                (map_pat_annotation(f, p), map_exp_annotation(f, branch)),
+            l,
+          ),
+        ),
+    }
+  | TupleExtension(e1, e2) => {
+      annotation: f(e.annotation),
+      term:
+        TupleExtension(
+          map_exp_annotation(f, e1),
+          map_exp_annotation(f, e2),
+        ),
+    }
+  | Asc(inner, t) => {
+      annotation: f(e.annotation),
+      term: Asc(map_exp_annotation(f, inner), map_typ_annotation(f, t)),
+    }
+  | Module(items) => {
+      annotation: f(e.annotation),
+      term: Module(List.map(~f=map_mod_annotation(f), items)),
+    }
+  }
+and map_exp_chain
+    : type a b. (a => b, (exp_term(a), b), exp_t(b)) => exp_t(b) =
+    (f, (term, annotation), body) => {
   let term: exp_term(b) =
     switch (term) {
-    | Invalid(s) => Invalid(s)
-    | EmptyHole => EmptyHole
-    | MultiHole(l) =>
-      MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
-    | DynamicErrorHole(e, err) =>
-      DynamicErrorHole(map_exp_annotation(f, e), err)
-    | Deferral(pos) => Deferral(pos)
-    | Undefined => Undefined
-    | Atom(c) => Atom(c)
-    | DrvQuote(d, s) => DrvQuote(DrvGrammar.map_any_annotation(f, d), s)
-    | LivelitName(s) => LivelitName(s)
-    | ListLit((l, t)) =>
-      ListLit((
-        List.map(~f=x => map_exp_annotation(f, x), l),
-        map_typ_annotation(f, t),
-      ))
-    | Constructor(s, t) =>
-      Constructor(
-        s,
-        Option.map(~f=Option.map(~f=map_typ_annotation(f)), t),
-      )
-    | Fun(p, e, t, v) =>
-      Fun(
-        map_pat_annotation(f, p),
-        map_exp_annotation(f, e),
-        Option.map(~f=x => map_typ_annotation(f, x), t),
-        v,
-      )
-    | TypFun(p, e, v) =>
-      TypFun(map_tpat_annotation(f, p), map_exp_annotation(f, e), v)
-    | Tuple(l) =>
-      Tuple(
-        List.map(~f=map_tuple_entry_annotation(f, map_exp_annotation), l),
-      )
-    | LabelLit(l) => LabelLit(l)
-    | Dot(e, l) =>
-      Dot(map_exp_annotation(f, e), map_label_annotation(f, l))
-    | Var(v) => Var(v)
-    | Let(p, e1, rest) =>
-      Let(map_pat_annotation(f, p), map_exp_annotation(f, e1), visit(rest))
-    | Theorem(p, e1, rest) =>
-      Theorem(
-        map_pat_annotation(f, p),
-        map_exp_annotation(f, e1),
-        visit(rest),
-      )
-    | ProofObject(t) => ProofObject(map_exp_annotation(f, t))
-    | Forall(p, e) =>
-      Forall(map_pat_annotation(f, p), map_exp_annotation(f, e))
-    | FixF(p, e, _) =>
-      FixF(map_pat_annotation(f, p), map_exp_annotation(f, e), None)
-    | TyAlias(p, t, rest) =>
-      TyAlias(
-        map_tpat_annotation(f, p),
-        map_typ_annotation(f, t),
-        visit(rest),
-      )
-    | Use(t, rest) => Use(map_typ_annotation(f, t), visit(rest))
-    | Ap(d, e1, e2) =>
-      Ap(d, map_exp_annotation(f, e1), map_exp_annotation(f, e2))
-    | TypAp(e, t) =>
-      TypAp(map_exp_annotation(f, e), map_typ_annotation(f, t))
-    | DeferredAp(e, l) =>
-      DeferredAp(
-        map_exp_annotation(f, e),
-        List.map(~f=map_tuple_entry_annotation(f, map_exp_annotation), l),
-      )
-    | If(e1, e2, e3) =>
-      If(
-        map_exp_annotation(f, e1),
-        map_exp_annotation(f, e2),
-        map_exp_annotation(f, e3),
-      )
-    | Seq(e1, rest) => Seq(map_exp_annotation(f, e1), visit(rest))
-    | Test(e) => Test(map_exp_annotation(f, e))
-    | HintedTest(e1, h) =>
-      HintedTest(map_exp_annotation(f, e1), map_exp_annotation(f, h))
-    | Filter(k, rest) =>
-      Filter(map_stepper_filter_kind_annotation(f, k), visit(rest))
-    | Closure(env, e) =>
-      Closure(
-        Environment.map(map_exp_annotation(f), env),
-        map_exp_annotation(f, e),
-      )
-    | Parens(e) => Parens(map_exp_annotation(f, e))
-    | Projector(data, e) => Projector(data, map_exp_annotation(f, e))
-    | Cons(e1, e2, t) =>
-      Cons(
-        map_exp_annotation(f, e1),
-        map_exp_annotation(f, e2),
-        map_typ_annotation(f, t),
-      )
-    | ListConcat(e1, e2, t) =>
-      ListConcat(
-        map_exp_annotation(f, e1),
-        map_exp_annotation(f, e2),
-        map_typ_annotation(f, t),
-      )
-    | UnOp(op, e) => UnOp(op, map_exp_annotation(f, e))
-    | BinOp(op, e1, e2) =>
-      BinOp(op, map_exp_annotation(f, e1), map_exp_annotation(f, e2))
-    | BuiltinFun(s) => BuiltinFun(s)
-    | Match(e, l) =>
-      Match(
-        map_exp_annotation(f, e),
-        List.map(
-          ~f=
-            ((p, e)) =>
-              (map_pat_annotation(f, p), map_exp_annotation(f, e)),
-          l,
-        ),
-      )
-    | TupleExtension(e1, e2) =>
-      TupleExtension(map_exp_annotation(f, e1), map_exp_annotation(f, e2))
-    | Asc(e, t) => Asc(map_exp_annotation(f, e), map_typ_annotation(f, t))
-    | Module(items) => Module(List.map(~f=map_mod_annotation(f), items))
-    | ModuleExp(mp, def, rest) =>
+    | Let(p, e1, _) =>
+      Let(map_pat_annotation(f, p), map_exp_annotation(f, e1), body)
+    | Theorem(p, e1, _) =>
+      Theorem(map_pat_annotation(f, p), map_exp_annotation(f, e1), body)
+    | TyAlias(p, t, _) =>
+      TyAlias(map_tpat_annotation(f, p), map_typ_annotation(f, t), body)
+    | Use(t, _) => Use(map_typ_annotation(f, t), body)
+    | Seq(e1, _) => Seq(map_exp_annotation(f, e1), body)
+    | Filter(Filter(_) as k, _) =>
+      Filter(map_stepper_filter_kind_annotation(f, k), body)
+    | ModuleExp(mp, def, _) =>
       ModuleExp(
         map_mpat_annotation(f, mp),
         map_exp_annotation(f, def),
-        visit(rest),
+        body,
       )
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(Residue(_), _)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_) => assert(false)
     };
   {
+    annotation,
     term,
-    annotation: new_annotation,
   };
 }
 

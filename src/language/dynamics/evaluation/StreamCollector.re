@@ -9,12 +9,22 @@ module CollectStreamEVMode =
 
 module CollectStreamTransition = Transition(CollectStreamEVMode);
 
+/* `before` has the states of the steps that led to `d`, the last one first.
+   They wait there, not on the stack, as each `let` of a program is a step. */
 let rec collect_stream_state_for =
-        (stream: IncrEval.outbox(EvaluatorState.t), d: DHExp.t)
+        (
+          ~before: list(EvaluatorState.t)=[],
+          stream: IncrEval.outbox(EvaluatorState.t),
+          d: DHExp.t,
+        )
         : EvaluatorState.t => {
+  let finish = state =>
+    List.fold(before, ~init=state, ~f=(state, req_state) =>
+      EvaluatorState.append(req_state, state)
+    );
   let id = DHExp.rep_id(d);
   switch (Id.Map.find(stream.completed.entries, id)) {
-  | Some(entry) => EvaluatorState.rebase(entry.state)
+  | Some(entry) => finish(EvaluatorState.rebase(entry.state))
   | None =>
     switch (stream.current) {
     /* Id.invalid is shared by all Exp.temp nodes (probes off). Matching it
@@ -22,31 +32,46 @@ let rec collect_stream_state_for =
      * collection — streamed results appear to go backwards. */
     | Some({ id: current_id, state })
         when Id.equal(id, current_id) && !Id.equal(current_id, Id.invalid) =>
-      EvaluatorState.rebase(state)
+      finish(EvaluatorState.rebase(state))
     | Some(_)
     | None =>
-      let (req_state, rule) =
-        CollectStreamTransition.transition(
-          (~in_closure=?, _env, child) => {
-            ignore(in_closure);
-            (collect_stream_state_for(stream, child), Indet);
-          },
-          ~mode=`Environment,
-          ~targets=Sample.no_targets,
-          Builtins.env_init,
-          d,
-        );
-      switch (rule) {
-      | Step({ expr, is_value: false, _ }) =>
-        EvaluatorState.append(
-          req_state,
-          collect_stream_state_for(stream, expr),
+      switch (d.term) {
+      /* What a `let` steps to is a closure around its body. All that its rule
+         (CompleteClosure) needs is the body, so go on with that. */
+      | Closure(_, body) =>
+        collect_stream_state_for(
+          ~before=[EvaluatorState.empty, ...before],
+          stream,
+          body,
         )
-      | Step({ is_value: true, _ })
-      | Constructor
-      | Value
-      | Indet => req_state
-      };
+      /* Every other expression form delegates to CollectStreamTransition for
+         its step rule; only Closure is unwrapped here to keep long let chains
+         off the stack. */
+      | _ =>
+        let (req_state, rule) =
+          CollectStreamTransition.transition(
+            (~in_closure=?, _env, child) => {
+              ignore(in_closure);
+              (collect_stream_state_for(stream, child), Indet);
+            },
+            ~mode=`Environment,
+            ~targets=Sample.no_targets,
+            Builtins.env_init,
+            d,
+          );
+        switch (rule) {
+        | Step({ expr, is_value: false, _ }) =>
+          collect_stream_state_for(
+            ~before=[req_state, ...before],
+            stream,
+            expr,
+          )
+        | Step({ is_value: true, _ })
+        | Constructor
+        | Value
+        | Indet => finish(req_state)
+        };
+      }
     }
   };
 };

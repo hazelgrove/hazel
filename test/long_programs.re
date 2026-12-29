@@ -1,5 +1,6 @@
 /* A page and a worker have different stacks (test/dune). Send the checked
-   program to the worker, including the information it gets for its cache. */
+   program and its post-edit version to the worker, including the information
+   it gets for its cache. */
 open Haz3lcore;
 open Language;
 module F = IdTagged.FreshGrammar;
@@ -35,12 +36,76 @@ let view = syntax => {
   );
 };
 
+/* Long `;` chains, lists, tuples and module bodies must parse on the page's
+   stack, and incomplete tiles / orphaned rules at the end of a long chain
+   must complete on it too. */
+let flat_and_incomplete = () => {
+  let check_parse = (what, text) =>
+    switch (FastParse.parsed_of_text(~root=Exp, text)) {
+    | Error(why) => failwith(what ++ ": fast parser gave up: " ++ why)
+    | Ok({ segment, _ }) =>
+      require(
+        what ++ ": read as written",
+        String.equal(text, print(segment)),
+      )
+    };
+  let seq_text =
+    String.concat(~sep="; ", List.init(lines + 1, ~f=Int.to_string));
+  check_parse("3,000-item semicolon chain", seq_text);
+  check_parse("3,000-element list", EditorWork.items("[", "]", lines));
+  check_parse("3,000-element tuple", EditorWork.items("(", ")", lines));
+  let mod_members =
+    String.concat(
+      ~sep="; ",
+      List.init(lines, ~f=i => "let x = " ++ Int.to_string(i)),
+    );
+  check_parse(
+    "3,000-member module",
+    "module M = { " ++ mod_members ++ "; let x = 0 } in M.x",
+  );
+  /* Incomplete let at the end of a 3,000-line chain exercises
+     CanonicalCompletion.rule_chain_spans across the full right-nested skel. */
+  let text = EditorWork.let_chain(lines);
+  let base_seg =
+    switch (FastParse.of_text(~root=Exp, text)) {
+    | Some(seg) => seg
+    | None => failwith("parse let_chain for completion")
+    };
+  let (form, sort) = Form.classify_label(Sort.Exp, ["let", "=", "in"]);
+  let open_let =
+    Piece.Tile(Tile.split_shards(Id.mk(), form, sort, [0]) |> List.hd_exn);
+  let completed =
+    CanonicalCompletion.complete_segment_deep(
+      ~sort=Sort.Exp,
+      base_seg @ [open_let],
+    );
+  require(
+    "completed 3,000-line chain with trailing incomplete let",
+    !List.is_empty(completed.completed_seg),
+  );
+};
+
 /* #2611, with an edit at the very end as in #1952. */
 let page = () => {
   let text = EditorWork.let_chain(lines);
   let zipper = EditorWork.zipper_of(text);
   let statics = EditorWork.statics(zipper);
   require("checking the chain", List.is_empty(statics.error_ids));
+  /* Live probing of every expression on the 984 KiB page stack. */
+  let all_targets =
+    CachedStatics.compute_targets(
+      ~settings={
+        ...CoreSettings.on,
+        probe_all: true,
+      },
+      ~term=statics.term,
+      ~info_map=statics.info_map,
+      ~probe_ids=Id.Map.empty,
+    );
+  require(
+    "probe_all targets every line",
+    Id.Map.length(all_targets) >= lines,
+  );
   let rec last = (e: Exp.t) =>
     switch (e.term) {
     | Let(_, _, body) => last(body)
@@ -70,6 +135,33 @@ let page = () => {
     ExpToSegment.exp_to_segment(~settings=display, statics.elaborated),
   );
   same("layout", PrettySegment.prettify(syntax.segment));
+  /* Edit in place at the end (`x2999 + 0` -> `x2999 + 01`), preserving
+     binding ids so the worker re-evaluates incrementally with ~prev. */
+  let edited_digit =
+    switch (
+      Perform.go(
+        ~settings=CoreSettings.on,
+        ~statics,
+        ~syntax,
+        ~root=Exp,
+        Insert("1"),
+        {
+          zipper,
+          col_target: None,
+        },
+      )
+    ) {
+    | Ok(z) => z
+    | Error(_) => failwith("typing 1 after the last line")
+    };
+  let after_digit = EditorWork.statics(edited_digit);
+  require("checking after typing 1", List.is_empty(after_digit.error_ids));
+  let syntax_digit = EditorWork.syntax(edited_digit, after_digit);
+  require(
+    "digit after the program",
+    String.equal(print(syntax_digit.segment), text ++ "1"),
+  );
+  view(syntax_digit);
   let edited =
     switch (
       Perform.go(
@@ -95,22 +187,60 @@ let page = () => {
     String.equal(print(syntax.segment), text ++ "\n"),
   );
   view(syntax);
-  let info =
+  let info1 =
     EvalInfo.of_info_map(
       ~probe_all=false,
       ~targets=statics.targets,
       statics.info_map,
     );
-  Marshal.to_channel(Stdlib.stdout, (statics.elaborated, info), []);
+  let info2 =
+    EvalInfo.of_info_map(
+      ~probe_all=false,
+      ~targets=after_digit.targets,
+      after_digit.info_map,
+    );
+  Marshal.to_channel(
+    Stdlib.stdout,
+    (statics.elaborated, info1, after_digit.elaborated, info2),
+    [],
+  );
 };
 
 let worker = () => {
-  let (term, eval_info) = Marshal.from_channel(Stdlib.stdin);
-  let (v, _) = Evaluator.evaluate(~env=Builtins.env_init, ~eval_info, term);
+  let (term1, info1, term2, info2) = Marshal.from_channel(Stdlib.stdin);
+  let (v1, state1) =
+    Evaluator.evaluate(~env=Builtins.env_init, ~eval_info=info1, term1);
   require(
     "the whole chain evaluated",
-    Equality.syntactic.exp(v, F.Exp.int(lines - 1)),
+    Equality.syntactic.exp(v1, F.Exp.int(lines - 1)),
   );
+  /* Incremental re-evaluation after editing the last literal on the 500 KiB
+     worker stack. */
+  let (v2, state2) =
+    Evaluator.evaluate(
+      ~prev=state1.incr_eval,
+      ~env=Builtins.env_init,
+      ~eval_info=info2,
+      term2,
+    );
+  require(
+    "edited chain re-evaluated incrementally",
+    Equality.syntactic.exp(v2, F.Exp.int(lines)),
+  );
+  require(
+    "unchanged bindings were reused",
+    Id.Map.length(state2.incr_eval.reused) >= lines,
+  );
+  /* StreamCollector walking the full 3,000-line chain on the 500 KiB stack. */
+  let _ =
+    StreamCollector.collect_stream_state(
+      {
+        completed: IncrEval.empty,
+        current: None,
+      },
+      term1,
+    );
+  ();
 };
 
 /* A single walk must also cope with changes of form along the way. */
@@ -210,6 +340,7 @@ let () =
   switch (Stdlib.Sys.argv[1]) {
   | "page" =>
     other_forms();
+    flat_and_incomplete();
     page();
   | "worker" => worker()
   | _ => failwith("expected page or worker")

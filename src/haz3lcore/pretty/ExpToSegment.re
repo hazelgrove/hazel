@@ -597,22 +597,6 @@ let rec parenthesize =
           exp: Exp.t,
         )
         : Exp.t => {
-  Grammar.fold_program(
-    ~body_of=Grammar.program_body,
-    ~enter=e => (e, already_paren && phys_equal(exp, e)),
-    ~finish=
-      parenthesize_node(~parenthesization, ~show_filters, ~show_ascriptions),
-    exp,
-  );
-}
-and parenthesize_node =
-    (
-      ~parenthesization,
-      ~show_filters,
-      ~show_ascriptions,
-      (exp, already_paren),
-      visit,
-    ) => {
   let parenthesize =
     parenthesize(~parenthesization, ~show_filters, ~show_ascriptions);
   let parenthesize_pat =
@@ -653,16 +637,113 @@ and parenthesize_node =
   // Forms that currently need to stripped before outputting
   | Closure(_, x)
   | DynamicErrorHole(x, _) => parenthesize(x)
-  | Filter(Filter({ pat, act }), rest) =>
-    Filter(
-      Filter({
-        pat: parenthesize(pat),
-        act,
-      }),
-      visit(rest),
-    )
-    |> rewrap
-  | Filter(Residue(_), rest) => visit(rest)
+  | Filter(Filter(_), body)
+  | Let(_, _, body)
+  | Theorem(_, _, body)
+  | TyAlias(_, _, body)
+  | Use(_, body)
+  | Seq(_, body)
+  | ModuleExp(_, _, body) =>
+    let parenthesize_chain = (exp, rest) => {
+      let (term, rewrap) = Exp.unwrap(exp);
+      switch (term) {
+      | Filter(Filter({ pat, act }), _) =>
+        Filter(
+          Filter({
+            pat: parenthesize(pat),
+            act,
+          }),
+          rest,
+        )
+        |> rewrap
+      | Let(p, e1, _) =>
+        Let(
+          parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+          parenthesize(e1) |> paren_at(Precedence.min),
+          rest |> paren_assoc_at(Precedence.let_),
+        )
+        |> rewrap
+      | Theorem(p, thm, _) =>
+        Theorem(
+          parenthesize_pat(p) |> paren_pat_at(Precedence.min),
+          parenthesize(thm) |> paren_at(Precedence.min),
+          rest |> paren_assoc_at(Precedence.let_),
+        )
+        |> rewrap
+      | TyAlias(tp, t, _) =>
+        TyAlias(
+          tp,
+          parenthesize_typ(t) |> paren_typ_at(Precedence.min),
+          rest |> paren_assoc_at(Precedence.let_),
+        )
+        |> rewrap
+      | Use(t, _) =>
+        Use(
+          parenthesize_typ(t) |> paren_typ_at(Precedence.min),
+          rest |> paren_assoc_at(Precedence.let_),
+        )
+        |> rewrap
+      | Seq(e1, _) =>
+        Seq(
+          parenthesize(e1) |> paren_at(Precedence.semi),
+          rest |> paren_assoc_at(Precedence.semi),
+        )
+        |> rewrap
+      | ModuleExp(mp, def, _) =>
+        ModuleExp(mp, parenthesize(def), rest) |> rewrap
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Fun(_)
+      | TypFun(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | ProofObject(_)
+      | Forall(_)
+      | FixF(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(Residue(_), _)
+      | Closure(_)
+      | Parens(_)
+      | Projector(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | Match(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Module(_) => assert(false)
+      };
+    };
+    switch (Grammar.program_body(body)) {
+    | None => parenthesize_chain(exp, parenthesize(body))
+    | Some(_) =>
+      Grammar.fold_program(
+        ~body_of=Grammar.program_body,
+        ~enter=Fn.id,
+        ~leaf=parenthesize,
+        ~finish=parenthesize_chain,
+        exp,
+      )
+    };
+  | Filter(Residue(_), rest) => parenthesize(rest)
   // Other forms
   | Constructor(c, t) =>
     Constructor(
@@ -761,20 +842,6 @@ and parenthesize_node =
       ty,
     ))
     |> rewrap
-  | Let(p, e1, rest) =>
-    Let(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
-      parenthesize(e1) |> paren_at(Precedence.min),
-      visit(rest) |> paren_assoc_at(Precedence.let_),
-    )
-    |> rewrap
-  | Theorem(p, thm, rest) =>
-    Theorem(
-      parenthesize_pat(p) |> paren_pat_at(Precedence.min),
-      parenthesize(thm) |> paren_at(Precedence.min),
-      visit(rest) |> paren_assoc_at(Precedence.let_),
-    )
-    |> rewrap
   | ProofObject(t) =>
     ProofObject(parenthesize(t) |> paren_at(Precedence.min)) |> rewrap
   | FixF(p, e, c) =>
@@ -782,19 +849,6 @@ and parenthesize_node =
       parenthesize_pat(p) |> paren_pat_at(Precedence.min),
       parenthesize(e) |> paren_assoc_at(Precedence.fun_),
       c // TODO: Parenthesize through closure
-    )
-    |> rewrap
-  | TyAlias(tp, t, rest) =>
-    TyAlias(
-      tp,
-      parenthesize_typ(t) |> paren_typ_at(Precedence.min),
-      visit(rest) |> paren_assoc_at(Precedence.let_),
-    )
-    |> rewrap
-  | Use(t, rest) =>
-    Use(
-      parenthesize_typ(t) |> paren_typ_at(Precedence.min),
-      visit(rest) |> paren_assoc_at(Precedence.let_),
     )
     |> rewrap
   | Ap(Forward, e1, e2) =>
@@ -834,12 +888,6 @@ and parenthesize_node =
       parenthesize(e1) |> paren_at(Precedence.min),
       parenthesize(e2) |> paren_at(Precedence.min),
       parenthesize(e3) |> paren_assoc_at(Precedence.if_),
-    )
-    |> rewrap
-  | Seq(e1, rest) =>
-    Seq(
-      parenthesize(e1) |> paren_at(Precedence.semi), // tempting to make this one assoc too
-      visit(rest) |> paren_assoc_at(Precedence.semi),
     )
     |> rewrap
   /* As a constructor's cast to its own type (StaticsBase.ascribe_constructor). */
@@ -968,8 +1016,6 @@ and parenthesize_node =
       ),
     )
     |> rewrap
-  | ModuleExp(mp, def, rest) =>
-    ModuleExp(mp, parenthesize(def), visit(rest)) |> rewrap
   };
 }
 and parenthesize_pat =
@@ -2340,14 +2386,6 @@ let item_hole_to_pretty =
       that the expression has no Closures or DynamicErrorHoles
    */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
-  Grammar.fold_program(
-    ~body_of=Grammar.program_body,
-    ~enter=Fn.id,
-    ~finish=exp_node_to_pretty(~settings),
-    exp,
-  );
-}
-and exp_node_to_pretty = (~settings: Settings.t, exp: Exp.t, visit): pretty => {
   let go = (~inline=settings.inline) =>
     exp_to_pretty(
       ~settings={
@@ -2365,25 +2403,141 @@ and exp_node_to_pretty = (~settings: Settings.t, exp: Exp.t, visit): pretty => {
   // Assume these have been removed by the parenthesizer
   | DynamicErrorHole(_)
   | Filter(Residue(_), _) => failwith("printing these not implemented yet")
-  | Filter(Filter({ pat, act }), rest) =>
-    let id = exp |> Exp.rep_id;
-    let* p = go(pat);
-    let+ e = visit(rest);
-    wrap(
-      exp,
-      settings.show_filters
-        ? {
-          let form: Form.family =
-            switch (act) {
-            | (Step, One) => FilterPause
-            | (Step, All) => FilterDebug
-            | (Eval, One) => FilterHide
-            | (Eval, All) => FilterEval
-            };
-          [mk_form(form, id, [p])] @ e;
-        }
-        : e,
-    );
+  | Filter(Filter(_), body)
+  | Let(_, _, body)
+  | Theorem(_, _, body)
+  | TyAlias(_, _, body)
+  | Use(_, body)
+  | Seq(_, body)
+  | ModuleExp(_, _, body) =>
+    /* parenthesize wraps a binding after `;` in Parens, so follow Parens on
+       the spine of a chain too rather than alternating recursion on every `;`. */
+    let chain_body = (e: Exp.t) =>
+      switch (e.term) {
+      | Parens(inner) => Some(inner)
+      /* Every other constructor delegates to the exhaustive Grammar.program_body,
+         which decides whether a form continues a program chain. */
+      | _ => Grammar.program_body(e)
+      };
+    let finish_chain = (exp, rest_pretty) =>
+      switch (exp |> Exp.term_of) {
+      | Parens(_) =>
+        let id = exp |> Exp.rep_id;
+        let+ e = rest_pretty;
+        wrap(exp, [mk_form(Parens, id, [e])]);
+      | Filter(Filter({ pat, act }), _) =>
+        let id = exp |> Exp.rep_id;
+        let* p = go(pat);
+        let+ e = rest_pretty;
+        wrap(
+          exp,
+          settings.show_filters
+            ? {
+              let form: Form.family =
+                switch (act) {
+                | (Step, One) => FilterPause
+                | (Step, All) => FilterDebug
+                | (Eval, One) => FilterHide
+                | (Eval, All) => FilterEval
+                };
+              [mk_form(form, id, [p])] @ e;
+            }
+            : e,
+        );
+      | Let(p, e1, _) =>
+        let id = exp |> Exp.rep_id;
+        let e1 = settings.hide_fixpoints ? Exp.unfix(e1, p) : e1;
+        let+ p = pat_to_pretty(~settings: Settings.t, p)
+        and+ e1 = go(e1)
+        and+ e2 = rest_pretty;
+        let e2 =
+          settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
+        wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
+      | Theorem(p, thm, _) =>
+        let id = exp |> Exp.rep_id;
+        let+ p = pat_to_pretty(~settings: Settings.t, p)
+        and+ thm = go(thm)
+        and+ e = rest_pretty;
+        let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
+        wrap(exp, [mk_form(Theorem, id, [p, thm])] @ e);
+      | TyAlias(tp, t, _) =>
+        let id = exp |> Exp.rep_id;
+        let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
+        and+ t = typ_to_pretty(~settings: Settings.t, t)
+        and+ e = rest_pretty;
+        let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
+        wrap(exp, [mk_form(TypeAlias, id, [tp, t])] @ e);
+      | Use(t, _) =>
+        let id = exp |> Exp.rep_id;
+        let+ t = typ_to_pretty(~settings: Settings.t, t)
+        and+ e = rest_pretty;
+        let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
+        wrap(exp, [mk_form(Use, id, [t])] @ e);
+      | Seq(e1, _) =>
+        let id = exp |> Exp.rep_id;
+        let+ e1 = go(e1)
+        and+ e2 = rest_pretty;
+        let e2 =
+          settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
+        wrap(exp, e1 @ [mk_form(CellJoin, id, [])] @ e2);
+      | ModuleExp(mp, def, _) =>
+        let id = exp |> Exp.rep_id;
+        let mp_seg = mpat_to_seg(~settings, mp);
+        let+ def = go(def)
+        and+ body = rest_pretty;
+        let body =
+          settings.inline ? body : [Secondary(mk_newline(Id.mk()))] @ body;
+        wrap(exp, [mk_form(ModuleExp, id, [mp_seg, def])] @ body);
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Fun(_)
+      | TypFun(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | ProofObject(_)
+      | Forall(_)
+      | FixF(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(Residue(_), _)
+      | Closure(_)
+      | Projector(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | Match(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Module(_) => assert(false)
+      };
+    switch (chain_body(body)) {
+    | None => finish_chain(exp, exp_to_pretty(~settings, body))
+    | Some(_) =>
+      Grammar.fold_program(
+        ~body_of=chain_body,
+        ~enter=Fn.id,
+        ~leaf=exp_to_pretty(~settings),
+        ~finish=finish_chain,
+        exp,
+      )
+    };
   // Forms which should be removed by substitute_closures
   | Closure(_, e) =>
     let+ e = go(e);
@@ -2644,24 +2798,6 @@ and exp_node_to_pretty = (~settings: Settings.t, exp: Exp.t, visit): pretty => {
       exp,
       e @ [mk_form(Dot, exp |> Exp.rep_id, [])] @ label_to_seg(~settings, l),
     );
-  | Let(p, e1, rest) =>
-    // TODO: Add optional newlines
-    let id = exp |> Exp.rep_id;
-    // This step undoes the adding of fixpoints that happens in elaboration.
-    let e1 = settings.hide_fixpoints ? Exp.unfix(e1, p) : e1;
-    let+ p = pat_to_pretty(~settings: Settings.t, p)
-    and+ e1 = go(e1)
-    and+ e2 = visit(rest);
-    let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
-    wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
-  | Theorem(p, thm, rest) =>
-    // TODO: Add optional newlines
-    let id = exp |> Exp.rep_id;
-    let+ p = pat_to_pretty(~settings: Settings.t, p)
-    and+ thm = go(thm)
-    and+ e = visit(rest);
-    let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
-    wrap(exp, [mk_form(Theorem, id, [p, thm])] @ e);
   | ProofObject(t) =>
     let id = exp |> Exp.rep_id;
     let+ t = exp_to_pretty(~settings: Settings.t, t);
@@ -2679,20 +2815,6 @@ and exp_node_to_pretty = (~settings: Settings.t, exp: Exp.t, visit): pretty => {
       @ e
       |> fold_fun_if(settings.fold_fn_bodies, name, _, exp),
     );
-  | TyAlias(tp, t, rest) =>
-    // TODO: Add optional newlines
-    let id = exp |> Exp.rep_id;
-    let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
-    and+ t = typ_to_pretty(~settings: Settings.t, t)
-    and+ e = visit(rest);
-    let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
-    wrap(exp, [mk_form(TypeAlias, id, [tp, t])] @ e);
-  | Use(t, rest) =>
-    let id = exp |> Exp.rep_id;
-    let+ t = typ_to_pretty(~settings: Settings.t, t)
-    and+ e = visit(rest);
-    let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
-    wrap(exp, [mk_form(Use, id, [t])] @ e);
   | Ap(Forward, e1, { term: Tuple([]), _ } as arg)
       when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
     /* f() — the flag id marks the empty argument tuple as coming from
@@ -2779,13 +2901,6 @@ and exp_node_to_pretty = (~settings: Settings.t, exp: Exp.t, visit): pretty => {
           @ [Secondary(mk_newline(Id.mk()))];
     let e3 = settings.inline ? e3 : [Secondary(mk_newline(Id.mk()))] @ e3;
     wrap(exp, [mk_form(If, id, [e1, e2])] @ e3);
-  | Seq(e1, rest) =>
-    // TODO: Make newline optional
-    let id = exp |> Exp.rep_id;
-    let+ e1 = go(e1)
-    and+ e2 = visit(rest);
-    let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
-    wrap(exp, e1 @ [mk_form(CellJoin, id, [])] @ e2);
   | Test(e) =>
     let id = exp |> Exp.rep_id;
     let+ e = go(e);
@@ -2971,14 +3086,6 @@ and exp_node_to_pretty = (~settings: Settings.t, exp: Exp.t, visit): pretty => {
           )
       };
     wrap(exp, [mk_form(ModBody, id, [body])]);
-  | ModuleExp(mp, def, rest) =>
-    let id = exp |> Exp.rep_id;
-    let mp_seg = mpat_to_seg(~settings, mp);
-    let+ def = go(def)
-    and+ body = visit(rest);
-    let body =
-      settings.inline ? body : [Secondary(mk_newline(Id.mk()))] @ body;
-    wrap(exp, [mk_form(ModuleExp, id, [mp_seg, def])] @ body);
   };
 }
 and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
@@ -3869,13 +3976,64 @@ let collect_shard_masks =
     record(t.annotation);
     continue(t);
   };
-  /* The continuation walks the children. Queue it instead of calling it
-     here, so each following definition is visited from the same depth. */
-  let pending = Stack.create();
-  let visit_exp = (continue, e) => {
-    Stack.push(pending, () => ignore(f(continue, e)));
-    e;
-  };
+  /* Queue chain nodes so each following definition is visited at constant
+     depth; non-chain expressions run directly without queue overhead. */
+  let pending = ref([]);
+  let visit_exp = (continue, e: Exp.t) =>
+    switch (e.term) {
+    | Let(_, _, body)
+    | Theorem(_, _, body)
+    | TyAlias(_, _, body)
+    | Use(_, body)
+    | ModuleExp(_, _, body)
+    | Filter(Filter(_), body)
+    | Seq(_, body) =>
+      switch (Grammar.program_body(body)) {
+      | None => f(continue, e)
+      | Some(_) =>
+        pending := [(() => ignore(f(continue, e))), ...pending^];
+        e;
+      }
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(Residue(_), _)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_) => f(continue, e)
+    };
   let _ =
     Any.map_term(
       ~f_exp=visit_exp,
@@ -3890,9 +4048,15 @@ let collect_shard_masks =
       ~f_label=f,
       any,
     );
-  while (!Stack.is_empty(pending)) {
-    Stack.pop_exn(pending, ());
-  };
+  let rec drain = () =>
+    switch (pending^) {
+    | [] => ()
+    | [step, ...rest] =>
+      pending := rest;
+      step();
+      drain();
+    };
+  drain();
   acc^;
 };
 
