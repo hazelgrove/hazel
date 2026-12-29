@@ -196,11 +196,16 @@ module Update = {
   let update = (~settings: Settings.t, action: t, model: Model.t) => {
     switch (action) {
     | Instructor(action) => instructor_update(~settings, action, model)
-    | Prelude(action) when settings.instructor_mode ||
-        (switch (action) {
-         | MainEditor(a) => Option.is_some(CodeSelectable.Update.convert_action(a))
-         | ResultAction(a) => EvalResult.Update.applies_to_read_only(a)
-         }) =>
+    | Prelude(action)
+        when
+          settings.instructor_mode
+          || (
+            switch (action) {
+            | MainEditor(a) =>
+              Option.is_some(CodeSelectable.Update.convert_action(a))
+            | ResultAction(a) => EvalResult.Update.applies_to_read_only(a)
+            }
+          ) =>
       let* new_cell =
         CellEditor.Update.update(~settings, action, model.cells.prelude);
       {

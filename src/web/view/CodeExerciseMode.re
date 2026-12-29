@@ -256,7 +256,7 @@ module Update = {
           hidden_bugs:
             List.filteri(~f=(j, _) => j != i, model.cells.hidden_bugs),
         },
-      })
+      });
     | UpdatePrompt(prompt) =>
       Updated.return({
         ...model,

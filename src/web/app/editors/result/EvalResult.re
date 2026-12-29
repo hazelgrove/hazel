@@ -152,7 +152,11 @@ module Model = {
      on a cancelled one. The checked program can be unchanged in both cases. */
   let must_ask_again = (model: t): bool =>
     eval_is_pending(model)
-    && Option.value_map(model.asked, ~default=true, ~f=WorkerClient.is_abandoned);
+    && Option.value_map(
+         model.asked,
+         ~default=true,
+         ~f=WorkerClient.is_abandoned,
+       );
 
   let get_elaboration = (model: t): option(Exp.t) =>
     model.elab |> Calc.get_saved_opt;
@@ -245,8 +249,10 @@ module Update = {
     | (UpdateResult(result), _) =>
       let (asked, pending_eval_ids) =
         switch (result) {
-        | ProgramResult.ResultPending(_) =>
-          (model.asked, model.pending_eval_ids)
+        | ProgramResult.ResultPending(_) => (
+            model.asked,
+            model.pending_eval_ids,
+          )
         | ProgramResult.ResultOk(_)
         | ProgramResult.ResultFail(_) => (None, Id.Map.empty)
         };
@@ -256,7 +262,7 @@ module Update = {
         asked,
         pending_eval_ids,
       }
-      |> Updated.return_quiet
+      |> Updated.return_quiet;
     /* A slice can reach the page first. Start the stream only once so
        a delayed or repeated acknowledgement cannot erase it. */
     | (StartStreamingEval, _)
@@ -322,7 +328,10 @@ module Update = {
     /* During the typing debounce, the old elaboration is still here. No
        reply for it belongs to the editor now, even before the next request. */
     let checked = Option.is_none(statics.catch_up);
-    let reask = checked && Calc.get_value(settings).dynamics && Model.must_ask_again(model);
+    let reask =
+      checked
+      && Calc.get_value(settings).dynamics
+      && Model.must_ask_again(model);
     let elab =
       Calc.set(~eq=same_program, statics.elaborated, elab)
       |> (reask ? Calc.make_new : Fn.id);
@@ -610,11 +619,7 @@ module Selection = {
           );
         Update.TheoremsAction(ci);
       };
-    switch (
-      Model.current(mr),
-      selection,
-      mr.display,
-    ) {
+    switch (Model.current(mr), selection, mr.display) {
     | (Nothing, _, _)
     | (Message(_), Evaluation(_), Evaluation(_)) => Cursor.empty
     | (Message(_) | Editor(_), _, _) => of_selection()

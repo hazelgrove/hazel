@@ -395,7 +395,9 @@ module Update = {
       let imported = Store.load();
       /* Only a successful import replaces the page. */
       WorkerClient.cancel();
-      imported |> Model.keep_environment(~live_rows=false, ~from=model) |> return;
+      imported
+      |> Model.keep_environment(~live_rows=false, ~from=model)
+      |> return;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
