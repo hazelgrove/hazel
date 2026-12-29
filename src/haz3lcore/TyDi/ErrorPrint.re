@@ -22,8 +22,7 @@ module Print = {
     ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
 
   /* An outermost implicit `poly` is left out before a type is printed
-     (typ_among). Those of the types in a proposition show, as they can be all
-     that two `proof_of` types differ in. */
+     (typ_among). */
   let typ_settings = {
     ...settings,
     show_ascriptions: true,
@@ -243,7 +242,6 @@ let core_mark_string =
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | TPatShadowsType(_)
   | TPatNotAVar(_)
@@ -334,11 +332,6 @@ let exp_mark_to_string =
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
-  | BadTheorem(typ) =>
-    prn(
-      "Theorem pattern is not of the form p : t, got %s",
-      Print.typ_in(ctx, typ),
-    )
   | LabelNotFound(_) => "Label not found"
   | IsLivelitName({ name, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
@@ -478,7 +471,6 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | UnexpectedLabelSort(_)
   | TPatShadowsType(_)
@@ -520,7 +512,6 @@ let tpat_mark_string: Mark.t => string =
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
   | BadToken(_)
@@ -603,6 +594,7 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
       exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
     | None => "(static error)"
     }
+  | InfoHyp(_)
   | InfoMod(_)
   | Secondary(_) => "(static error)"
   };
@@ -628,6 +620,7 @@ let term_string_of: Info.t => string =
   | InfoSig({ user_term, _ }) => Print.term(Sig(user_term))
   | InfoMPat({ user_term, _ }) => Print.term(MPat(user_term))
   | InfoLabel({ user_term, _ }) => Print.term(Label(user_term))
+  | InfoHyp({ user_term, _ }) => Print.term(Hyp(user_term))
   | Secondary(_) => failwith("ChatLSP: term_string_of: Secondary");
 
 let all = (info_map: Statics.Map.t): list(string) => {

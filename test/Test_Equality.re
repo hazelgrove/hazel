@@ -941,6 +941,21 @@ let tests = (
       },
     ),
     test_case(
+      "Changing a theorem name hole changes its spelling",
+      `Quick,
+      () => {
+        let a = parse("theorem ? = true in 1");
+        let b = parse("theorem ?? = true in 1");
+        check(bool, "same terms", true, Equality.syntactic.exp(a, b));
+        check(
+          bool,
+          "different annotations",
+          false,
+          Equality.syntactic_with_annotations_remembering().exp(a, b),
+        );
+      },
+    ),
+    test_case(
       "Semantic equality ignores how an unknown label was written",
       `Quick,
       () => {

@@ -3,9 +3,8 @@ open Language;
 open Test_Evaluator_Prelude;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
-/* Steps that substitute into a body (let, theorem, function and type
-   application, fixpoint unrolling, case selection) record which names they
-   substitute, so the stepper can show them next to the step. */
+/* A step records which names it substitutes, so the stepper can show
+   them next to the step. A theorem step records the name of its fact. */
 
 let step_kind =
   testable(Fmt.using(Transition.show_step_kind, Fmt.string), Poly.equal);
@@ -284,11 +283,11 @@ let tests = (
         ~hover_vars=[],
       )
     ),
-    test_case("Theorem substitution names the theorem", `Quick, () =>
+    test_case("The theorem step names the fact", `Quick, () =>
       check_step(
         "theorem p = 1 in 2",
         ~kind=TheoremBind(["p"]),
-        ~justification="theorem substitution for p",
+        ~justification="theorem p",
         ~hover_vars=[],
       )
     ),
