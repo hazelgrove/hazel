@@ -5771,8 +5771,22 @@ and normalize_term =
         take_path(normalize(ctx, operand), path);
       /* An application in it is left as it is. */
       | ProdExtension(_) => TypWalk.map_parts(normalize(ctx), reduct)
-      /* Reduced to another form, so normalizing it does not re-enter here. */
-      | _ => normalize(ctx, reduct) |> named(~by=by_itself())
+      /* Preserve a module name through an application and a tuple
+         selection, as in M.F(Int)..t. A plain tuple computation does
+         not introduce a name for the field. The same field may arise
+         by position in an extension or by label in its expansion. */
+      | _ =>
+        let rec from_module = ty =>
+          switch (term_of(ty)) {
+          | ProdProjection(left, _)
+          | TypParamAp(left, _)
+          | Parens(left)
+          | Projector(_, left) => from_module(left)
+          | Path(Select(_)) => true
+          | _ => false
+          };
+        let normal = normalize(ctx, reduct);
+        from_module(ty) ? named(~by=by_itself(), normal) : normal;
       };
     };
   | Sum(ts) =>
