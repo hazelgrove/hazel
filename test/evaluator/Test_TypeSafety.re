@@ -1020,6 +1020,7 @@ let operations_on_any_operands = {
         "(A, 1)",
         "(1, fun x -> x)",
         "fun x -> A",
+        "fun x -> A",
         "fun x -> B(1)",
         "string_length",
         "B",
@@ -1067,15 +1068,21 @@ let operations_on_any_operands = {
         )
       | `Arithmetic =>
         let (a, b) = (number(), number());
-        pick([a ++ " / " ++ b, a ++ " ** " ++ b, call("int_mod", [a, b])]);
+        pick([
+          a ++ " / " ++ b,
+          a ++ " ** " ++ b, /* By a negative number it raises: #2861 */
+          call("int_mod", [a, pick(["0", "1", "2", "?"])]),
+        ]);
       };
     let payload = pick(["?", "Int", "(a=Int)", "(?=Int)", "(?=Int)"]);
     Printf.sprintf("type T = + A + B(%s) in ", payload)
-    ++ (
+    ++ {
+      let operations =
+        List.init(4, ~f=_ => operation()) |> String.concat(~sep=", ");
       Programs.percent(30, st)
-        ? Printf.sprintf("let x = %s in fun y -> (x, y)", operation())
-        : operation()
-    );
+        ? "let x = (" ++ operations ++ ") in fun y -> (x, y)"
+        : "(" ++ operations ++ ")";
+    };
   };
   QuickAndSlow.law(
     ~quick=2,
@@ -2074,6 +2081,13 @@ let tests = (
     holds_of(
       ~require_complete=true,
       "use Nat in (1 ** (2 ** 31), nat_power(1, 2 ** 31))",
+    ),
+    Test_Evaluator_Prelude.known_fault(
+      "int_mod by a negative number raises (#2861)", () =>
+      switch (Test_Evaluator_Prelude.parse_and_evaluate("int_mod(7, -2)")) {
+      | _ => true
+      | exception (Failure(_)) => false
+      }
     ),
     holds_of("type T = + B(?) in B(1) == B(true)"),
     holds_of("type T = + A + B((?=Int)) in (fun x -> A) == (fun x -> A)"),
