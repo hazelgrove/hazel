@@ -5852,6 +5852,34 @@ let tests = [
           );
         },
       ),
+      Alcotest.test_case(
+        "deleting a selected delimiter remolds the exposed items",
+        `Quick,
+        () => {
+          let edit = (root, text, col, actions) => {
+            let at = Action.Move(Point(Util.Point.mk(~row=0, ~col), None));
+            ignore(action_sequence((root, text, [at, ...actions])));
+          };
+          edit(
+            Exp,
+            "1 : { type T; let x : T = }",
+            25,
+            [
+              Select(Resize(Local(Left, ByToken))),
+              Destruct(Local(Right, BySmart)),
+            ],
+          );
+          edit(
+            Exp,
+            "module M : { module N : { type T; let x : T = } }",
+            45,
+            [
+              Select(Resize(Local(Left, ByToken))),
+              Destruct(Local(Right, BySmart)),
+            ],
+          );
+        },
+      ),
       wrapped_blank,
     ]
     @ digit_edits,
