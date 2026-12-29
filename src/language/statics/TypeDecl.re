@@ -149,11 +149,11 @@ let closed_of_scopes = (scopes: list(sig_item_scope)): ClosedSig.t(Sig.t) =>
      )
   |> ClosedSig.of_items;
 
-/* What a filling of a whole item hole may refer to changes when
-   a type is instantiated. Keep those variables in the signature
-   so the usual substitution and comparison of item types see
-   them. An alias being defined is not a parameter. */
-let close_hole = (~own, ctx: Ctx.t, item: Sig.t) => {
+/* A filling of a whole item hole can mention a type parameter
+   or quote an in-scope value in a proposition. Carry these inputs
+   through ordinary substitution and comparison of item types.
+   An alias being defined is not a parameter. */
+let close_hole = (~own, ~values, ctx: Ctx.t, item: Sig.t) => {
   let hole = pieces => {
     let args =
       List.filter_map(
@@ -168,6 +168,21 @@ let close_hole = (~own, ctx: Ctx.t, item: Sig.t) => {
                      ~f=TyVar.equal(name),
                    ) =>
             Some(Typ.temp(Var(name)))
+          /* A preceding signature member can hide a value, but
+             cannot supply one. Only capture bindings of the program. */
+          | VarEntry({ name, _ }) =>
+            switch (TyVar.site(name)) {
+            | Some(Binder(_))
+                when Option.is_some(Ctx.lookup_var_named(values, name)) =>
+              let x = TyVar.written(name);
+              switch (Ctx.lookup_value(ctx, x)) {
+              | Some(Variable(v)) when TyVar.equal(v.name, name) =>
+                let e = TempGrammar.Exp.var(x);
+                Some(Typ.resolve_vars(ctx, Typ.temp(ProofOf(e))));
+              | _ => None
+              };
+            | _ => None
+            }
           | _ => None,
       );
     switch (args) {
@@ -189,7 +204,8 @@ let close_hole = (~own, ctx: Ctx.t, item: Sig.t) => {
    like a parameter. Unlike a parameter it can have entries. Carry these
    names through a signature, including into each member's definition,
    until the complete definition is available to Kinding. */
-let rec resolve_in = (~own, ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
+let rec resolve_in =
+        (~values, ~own, ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
   TPat.alias_head(tpat)
   |> Option.map(~f=((written, head, params)) => {
        /* The definition may refer to the alias itself and to the head's
@@ -217,7 +233,7 @@ let rec resolve_in = (~own, ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
        let def = ImplicitQuantification.resolve_written(ctx_def, def);
        /* What a line of a signature quantifies is that line's own binder by now,
           and no name that closing could mean by another. */
-       let close_def = close_in(~own=[name, ...own]);
+       let close_def = close_in(~values, ~own=[name, ...own]);
        let closed = close_def(ctx_def, def);
        let def_kind = Kinding.kind_of_typ(ctx_def, closed);
        let kind =
@@ -271,12 +287,12 @@ let rec resolve_in = (~own, ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
                ),
        };
      })
-and close_in = (~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
+and close_in = (~values, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   if (!Typ.has_open_sig(ty)) {
     ty;
   } else {
     let under = (tp, body) =>
-      close_in(~own, ~known?, Typ.bind_apart(ctx, tp), body);
+      close_in(~values, ~own, ~known?, Typ.bind_apart(ctx, tp), body);
     Typ.map_term(
       ~f_typ=
         (continue, ty) => {
@@ -286,7 +302,7 @@ and close_in = (~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
             Sig(
               Closed(
                 closed_of_scopes(
-                  sig_item_scopes_in(~own, ~known?, ctx, items),
+                  sig_item_scopes_in(~values, ~own, ~known?, ctx, items),
                 ),
               ),
             )
@@ -295,6 +311,7 @@ and close_in = (~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
             let names = TPat.tyvars_of(tp);
             let read = typ_kind =>
               close_in(
+                ~values,
                 ~own=names @ own,
                 ~known?,
                 Typ.bind_apart(~typ_kind, ctx, tp),
@@ -340,7 +357,8 @@ and close_in = (~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
    declarations are, and what it makes of their names is then made references to
    them by where they are ([refer]). */
 and sig_item_scopes_in =
-    (~own, ~known=?, ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => {
+    (~values, ~own, ~known=?, ctx: Ctx.t, items: list(Sig.t))
+    : list(sig_item_scope) => {
   List.folding_map(
     Sig.declarations(items),
     ~init=(ctx, Ctx.TyVarMap.empty),
@@ -359,7 +377,7 @@ and sig_item_scopes_in =
         let read =
           Sig.map_typ(
             ty =>
-              close_in(~own, ~known?, ctx, ty)
+              close_in(~values, ~own, ~known?, ctx, ty)
               |> Kinding.erase_kind_errors(~own, ~known?, ctx)
               |> Typ.unbound_to_unknown(ctx),
             declaration(written),
@@ -370,7 +388,7 @@ and sig_item_scopes_in =
           | (NotAName, _) => NotAName
           | (Member(_), Some(_)) => Item(Sig.map_typ(refer, read))
           | (Incomplete, _) =>
-            Item(close_hole(~own, ctx, Sig.map_typ(refer, read)))
+            Item(close_hole(~values, ~own, ctx, Sig.map_typ(refer, read)))
           };
         let ctx_after =
           Option.is_some(declares) ? Typ.bind_sig_value(ctx, read) : ctx;
@@ -393,7 +411,7 @@ and sig_item_scopes_in =
       };
       switch (written.term) {
       | SigType(tp, def) =>
-        switch (resolve_in(~own, ctx, tp, def)) {
+        switch (resolve_in(~values, ~own, ctx, tp, def)) {
         | None => value()
         | Some(decl) when Ctx.is_base_typ(decl.written) => (
             (ctx, siblings),
@@ -451,9 +469,12 @@ and sig_item_scopes_in =
   );
 };
 
-let resolve = resolve_in(~own=[]);
-let close = close_in(~own=[]);
-let sig_item_scopes = sig_item_scopes_in(~own=[]);
+let resolve = (ctx, tp, def) =>
+  resolve_in(~values=ctx, ~own=[], ctx, tp, def);
+let close = (~known=?, ctx, ty) =>
+  close_in(~values=ctx, ~own=[], ~known?, ctx, ty);
+let sig_item_scopes = (~known=?, ctx, items) =>
+  sig_item_scopes_in(~values=ctx, ~own=[], ~known?, ctx, items);
 
 let annotation = (~any_kind=false, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   close(~known?, ctx, ty)
