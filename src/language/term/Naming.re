@@ -499,7 +499,15 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
             | _ => None
             }
           );
-        Option.value(by_name(candidates), ~default=shown);
+        /* An independent alias says more than M.P in the type
+           of M. If the captured value is inaccessible, even M.P
+           is preferable to a proposition that no longer reads. */
+        let (names, members) =
+          List.partition_tf(
+            candidates, ~f=({ name, _ }: IdTagged.IdTag.called) =>
+            Option.is_some(Typ.var_of(name))
+          );
+        Option.value(by_name(names @ members), ~default=shown);
       };
     | Rec(tp, body) => Rec(tp, under(tp, body)) |> rewrap
     | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
@@ -697,16 +705,22 @@ let definitions_by_scope:
 let called_here = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   let definitions =
     lazy(
-      switch (signatures_in(ty)) {
-      | [] =>
-        Util.PhysMemo.find_or_add(
-          definitions_by_scope, Ctx.type_scope(ctx), ~compute=() =>
-          definitions_in(~within=[], ctx)
-        )
-      | within => definitions_in(~within, ctx)
-      }
+      Util.PhysMemo.find_or_add(
+        definitions_by_scope, Ctx.type_scope(ctx), ~compute=() =>
+        definitions_in(~within=[], ctx)
+      )
     );
-  let aliases = lazy(aliases_in(ctx, Lazy.force(definitions)));
+  /* Only an alias search excludes the members of the signature
+     being shown. A proposition can need the name of its own slot. */
+  let aliases =
+    lazy({
+      let visible =
+        switch (signatures_in(ty)) {
+        | [] => Lazy.force(definitions)
+        | within => definitions_in(~within, ctx)
+        };
+      aliases_in(ctx, visible);
+    });
   called(~definitions=(definitions, aliases), new_scope(ctx), ty);
 };
 

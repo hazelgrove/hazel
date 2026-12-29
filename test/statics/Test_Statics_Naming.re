@@ -425,6 +425,11 @@ let shown_tests = [
     "Int.T",
   ),
   shows(
+    "An exported proposition can be the only name for a hidden capture",
+    "module A={let x=true} in let it={type P=proof_of A.x end} in module A={} in it",
+    "{ type P = it.P }",
+  ),
+  shows(
     "A proposition uses the name still in scope after a shadow",
     "module A={let x=true} in let saved:proof_of A.x end=? in module B=A in module A={let x=false} in let it=saved in it",
     "proof_of B.x end",
