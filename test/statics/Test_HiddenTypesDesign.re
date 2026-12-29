@@ -59,6 +59,42 @@ let programs: list((string, list(row))) = [
     "hiding at all",
     [
       row(
+        "the sibling depends on a hidden type passed as a type argument",
+        {|type Box(s) = { module I : s } in
+type H = { type T } in
+module B : { module M : Box(H); let x : M.I.T; let f : M.I.T -> Int } = {
+  module M = { module I = { type T = Int } };
+  let x = "a";
+  let f(n) = n + 1
+} in B.f(B.x)|},
+        Errors([
+          {|"a": Expecting type M.I.T but got inconsistent type String|},
+        ]),
+      ),
+      row(
+        "sealing a signature argument gives its module a fresh owner",
+        {|type Box(s) = { module I : s } in
+type H = { type T; let x : T } in
+module A : Box(H) = { module I = { type T = Int; let x = 1 } } in
+module B : Box(H) = A in
+let v : A.I.T = B.I.x in v|},
+        Errors([
+          "B.I.x: Expecting type A.I.T but got inconsistent type B.I.T",
+        ]),
+      ),
+      row(
+        "a signature argument can witness its own equation",
+        {|type Box(s) = { module I : s } in
+type H = { type T } in
+module B : Box(H) = { module I = { type T = Int } } in
+let f : { module I : { type T = B.I.T } } -> Int = fun _ -> 0 in
+f(B)|},
+        Gives({
+          ty: "Int",
+          value: "0",
+        }),
+      ),
+      row(
         "a hidden type is not its definition",
         a ++ "A.start + 1",
         Errors(["A.start: Expecting type Int but got inconsistent type A.T"]),

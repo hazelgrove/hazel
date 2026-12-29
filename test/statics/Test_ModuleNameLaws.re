@@ -2443,6 +2443,54 @@ module Abstract = {
     ignore(reject(client ++ "A.read(Q.v)"));
   };
 
+  /* Passing a signature to a type function must preserve the seals
+     within it. A second name witnesses its own equation, a new
+     ascription creates a different owner. A sibling can use the
+     concrete representation only inside the implementation. */
+  let boxed = e => {
+    let d = e.d;
+    let (t, x, _, _) = encoding(e.repr);
+    let pre = fmt("type H=%s in type Box(s)={module I:s} in ", hidden);
+    let param = d.shadow ? "Box(H)" : "Box(" ++ hidden ++ ")";
+    let body = "{module I=" ++ implementation(e, e.repr, false) ++ "}";
+    let con = pre ++ fmt("module A:%s=%s in module B=A in ", param, body);
+    let spec =
+      String.substr_replace_all(
+        hidden,
+        ~pattern="type T;",
+        ~with_="type T=A.I.T;",
+      );
+    public_result(
+      con
+      ++ fmt(
+           "let f : {module I:%s} -> Int = fun p -> p.I.read(A.I.x) in f(B)",
+           spec,
+         ),
+      "0",
+    );
+    ignore(reject(con ++ fmt("module C:%s=B in A.I.read(C.I.x)", param)));
+    let (boxed, body) =
+      d.int_
+        ? ("Box(H)", body)
+        : (
+          "Tree(H)",
+          "{let children=[]; module I="
+          ++ implementation(e, e.repr, false)
+          ++ "}",
+        );
+    let header =
+      fmt(
+        "type Tree(s)={module I:s; let children:[Tree(s)]} in module R : { module M:%s; let v:M.I.T } = ",
+        boxed,
+      );
+    let use = v =>
+      pre
+      ++ header
+      ++ fmt("{module M=%s; let v=%s} in R.M.I.read(R.v)", body, v);
+    public_result(use(fmt("(%s:%s)", x, t)), "0");
+    ignore(reject(use({|"wrong"|})));
+  };
+
   /* Naming a hidden family supplies exactly its own type function.
      Check both forms of the sharing equation at a written signature
      and at a function call, including a path through submodules. */
@@ -3383,6 +3431,16 @@ module Abstract = {
       parametric,
     );
   let hidden_laws = [
+    law(
+      ~quick=2,
+      ~aims=[
+        representation,
+        ("alias argument", e => e.d.shadow),
+        ("recursive signature argument", e => !e.d.int_),
+      ],
+      "a signature parameter preserves fresh seals, sharing and sibling equations",
+      boxed,
+    ),
     law(
       ~aims=[
         ("visible equation", e => e.d.int_),
