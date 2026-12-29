@@ -3276,9 +3276,126 @@ let written_apart_by =
       x: 'a,
     )
     : 'a => {
+  /* List forms carry an elaborated element type that never prints; walking it
+     would count its type variables as free and spuriously rename printed
+     binders. Skip it during traversal while leaving it intact on the node. */
+  let without_list_types =
+      (
+        f_exp:
+          (TermBase.Exp.t => TermBase.Exp.t, TermBase.Exp.t) =>
+          TermBase.Exp.t,
+        continue: TermBase.Exp.t => TermBase.Exp.t,
+        exp: TermBase.Exp.t,
+      )
+      : TermBase.Exp.t =>
+    switch (exp.term) {
+    | ListLit((xs, ty)) =>
+      switch (
+        f_exp(
+          continue,
+          {
+            ...exp,
+            term: ListLit((xs, unsettled)),
+          },
+        ).
+          term
+      ) {
+      | ListLit((xs, _)) => {
+          ...exp,
+          term: ListLit((xs, ty)),
+        }
+      | term => {
+          ...exp,
+          term,
+        }
+      }
+    | Cons(x, xs, ty) =>
+      switch (
+        f_exp(
+          continue,
+          {
+            ...exp,
+            term: Cons(x, xs, unsettled),
+          },
+        ).
+          term
+      ) {
+      | Cons(x, xs, _) => {
+          ...exp,
+          term: Cons(x, xs, ty),
+        }
+      | term => {
+          ...exp,
+          term,
+        }
+      }
+    | ListConcat(xs, ys, ty) =>
+      switch (
+        f_exp(
+          continue,
+          {
+            ...exp,
+            term: ListConcat(xs, ys, unsettled),
+          },
+        ).
+          term
+      ) {
+      | ListConcat(xs, ys, _) => {
+          ...exp,
+          term: ListConcat(xs, ys, ty),
+        }
+      | term => {
+          ...exp,
+          term,
+        }
+      }
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => f_exp(continue, exp)
+    };
+  let id_exp = without_list_types((continue, exp) => continue(exp));
   let x =
     map(
-      ~f_exp=(continue, exp) => continue(exp),
+      ~f_exp=id_exp,
       ~f_typ=(_, ty) => members_as_vars(ty),
       ~f_tpat=(continue, tp) => continue(tp),
       x,
@@ -3299,7 +3416,7 @@ let written_apart_by =
       map(
         ~f_typ=
           past_ctrs(
-            ~f_exp=(continue, exp) => continue(exp),
+            ~f_exp=id_exp,
             ~f_tpat,
             if_vars((continue, ty) => {
               Option.iter(var_of(ty), ~f=note);
@@ -3313,8 +3430,7 @@ let written_apart_by =
   };
   let all =
     vars_by(
-      (~f_typ, ~f_tpat, x) =>
-        map(~f_exp=(continue, e) => continue(e), ~f_typ, ~f_tpat, x),
+      (~f_typ, ~f_tpat, x) => map(~f_exp=id_exp, ~f_typ, ~f_tpat, x),
       x,
     );
   let flatten_tpat = (tp: TPat.t): list(TPat.t) =>
@@ -3409,8 +3525,10 @@ let written_apart_by =
       bound := outside;
       walked;
     };
-    let f_exp = (continue, exp) =>
-      under(Option.to_list(exp_binder(exp)), () => continue(exp));
+    let f_exp =
+      without_list_types((continue, exp) =>
+        under(Option.to_list(exp_binder(exp)), () => continue(exp))
+      );
     let _ =
       map(
         ~f_exp,
@@ -3557,12 +3675,14 @@ let written_apart_by =
         | None => name
         };
       };
-      let f_exp = (continue, exp) =>
-        switch (exp_binder(exp)) {
-        | Some(tp) =>
-          within([tp], lazy(free_of_exp(exp)), () => continue(exp))
-        | None => continue(exp)
-        };
+      let f_exp =
+        without_list_types((continue, exp) =>
+          switch (exp_binder(exp)) {
+          | Some(tp) =>
+            within([tp], lazy(free_of_exp(exp)), () => continue(exp))
+          | None => continue(exp)
+          }
+        );
       let f_tpat = (continue, tp) =>
         continue(
           Option.value_map(TPat.tyvar_of_utpat(tp), ~default=tp, ~f=x =>

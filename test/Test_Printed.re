@@ -104,6 +104,50 @@ let quick_pat_typ = convert =>
     QCheck.int,
   );
 
+/* Attaching an unprinted element type to a list form changes neither
+   `Printed.equal` nor what the printer writes. */
+let list_type_is_unprinted = (e: Language.Exp.t, seed: int): bool => {
+  let rand = Stdlib.Random.State.make([|seed + 1|]);
+  let draw_typ = () =>
+    Language.Typ.fresh(
+      Var(
+        QCheck.Gen.generate1(
+          ~rand,
+          QCheck.Gen.oneof_list(Test_Typ.shadowing_pool),
+        ),
+      ),
+    );
+  let with_list_ty =
+    Language.Exp.map_term(
+      ~f_exp=
+        (continue, exp) => {
+          let exp = continue(exp);
+          switch (exp.term) {
+          | ListLit((xs, _)) => {
+              ...exp,
+              term: ListLit((xs, draw_typ())),
+            }
+          | Cons(x, xs, _) => {
+              ...exp,
+              term: Cons(x, xs, draw_typ()),
+            }
+          | ListConcat(xs, ys, _) => {
+              ...exp,
+              term: ListConcat(xs, ys, draw_typ()),
+            }
+          /* Only list forms carry an unprinted element type. */
+          | _ => exp
+          };
+        },
+      e,
+    );
+  Printed.equal.exp(e, with_list_ty)
+  && String.equal(
+       QCheck_Util.show_core_exp(e),
+       QCheck_Util.show_core_exp(with_list_ty),
+     );
+};
+
 let normal_form_tests =
   QuickAndSlow.law(
     ~quick=normal_form_count,
@@ -114,6 +158,33 @@ let normal_form_tests =
     ((e, seed)) =>
     is_normal_form(Exp(e)) && is_normal_form(with_shadowing(Exp(e), seed))
   )
+  @ QuickAndSlow.law(
+      ~quick=100,
+      ~count=300,
+      "an unprinted list element type changes neither form nor print",
+      quick_exp(QCheck_Util.core_exps),
+      ((e, seed)) => {
+        let a = Language.TyVar.of_written("a");
+        let wrapped =
+          Language.Exp.fresh(
+            TypFun(
+              Language.TPat.fresh(Var(a)),
+              Exp.tuple([
+                Exp.list_lit(~ty=Language.Typ.unsettled, [e]),
+                Exp.asc(Exp.int(1), Language.Typ.fresh(Var(a))),
+              ]),
+              None,
+            ),
+          );
+        let shadowed =
+          switch (with_shadowing(Exp(wrapped), seed)) {
+          | Exp(e') => e'
+          /* with_shadowing preserves the sort of its argument. */
+          | _ => wrapped
+          };
+        list_type_is_unprinted(shadowed, seed);
+      },
+    )
   /* Shallow expressions seldom contain a compound pattern or type. */
   @ QuickAndSlow.law(
       ~quick=normal_form_count,
@@ -2053,11 +2124,24 @@ let tests = (
         );
         /* A list carries its element type in addition to any written cast. */
         List.iter(
-          ["[1]", "1 :: []", "[1] @ [2]"],
+          [
+            "[1]",
+            "1 :: []",
+            "[1] @ [2]",
+            "typfun a -> let x : a = ? in typfun a -> ([x], (1 : a))",
+            "typfun a -> let x : a = ? in typfun a -> (x :: [], (1 : a))",
+            "typfun a -> let x : a = ? in typfun a -> ([x] @ [x], (1 : a))",
+          ],
           ~f=src => {
             let written = read(src);
             let (_, elab) = StandaloneProgram.statics_and_elab(written);
             check(bool, src, true, Printed.equal.exp(elab, written));
+            check(
+              string,
+              src ++ " prints identically",
+              QCheck_Util.show_core_exp(written),
+              QCheck_Util.show_core_exp(elab),
+            );
           },
         );
         printing_keeps("a cast on the list", eq =>
