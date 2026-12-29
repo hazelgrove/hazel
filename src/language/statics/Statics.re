@@ -2960,7 +2960,12 @@ and uexp_to_info_map_core =
             add(
               ~elab_term=Ap(dir, fn_elab, arg_elab) |> rewrap,
               ~elab_syn_ty=expansion_t,
-              ~marks=[BadLivelitModel(expansion_t)],
+              ~marks=[
+                switch (impl) {
+                | Defined(_) => Mark.OpenLivelitModel
+                | Builtin(_) => Mark.BadLivelitModel(expansion_t)
+                },
+              ],
               ~co_ctx=CoCtx.union([fn.co_ctx, arg.co_ctx]),
               ~probe_targets=
                 SubexpProbeTargets.union_all([

@@ -64,6 +64,11 @@ let errors = (program: string): list(string) =>
   |> List.dedup_and_sort(~compare=String.compare);
 
 let statics_cases = [
+  (
+    "a closed value a builtin cannot decode",
+    "^slider((3))",
+    ["^slider((3)): This built-in livelit cannot read the model as written"],
+  ),
   ("a well-formed definition and a use", def("^dbl(3)"), []),
   (
     "a helper member, allowed as the definition is a module expression",
@@ -212,6 +217,19 @@ let evaluation_cases = [
 
 let all_statics_cases = statics_cases @ not_module @ misplaced_binders;
 
+/* The fixture is a single let with a use as its entire body. */
+let fixture = () => {
+  let term = AtOnce.exp(def("^dbl(3)"));
+  switch (term.term) {
+  | Let(_, definition, body) => (
+      term,
+      definition,
+      Language.Exp.rep_id(body),
+    )
+  | _ => fail("expected the fixture to bind a livelit")
+  };
+};
+
 let tests = (
   "UserLivelits",
   List.map(["x", "2 + 3", "f(3)", "?"], ~f=model =>
@@ -281,12 +299,7 @@ let tests = (
       () => {
         open Language;
         open Test_Evaluator_Prelude;
-        let term = AtOnce.exp(def("^dbl(3)"));
-        let id =
-          switch (term.term) {
-          | Let(_, _, body) => Exp.rep_id(body)
-          | _ => fail("expected a let around the use")
-          };
+        let (term, _, id) = fixture();
         let probes: probes = {
           all: false,
           own: [id],
@@ -329,12 +342,7 @@ let tests = (
       `Quick,
       () => {
         open Language;
-        let term = AtOnce.exp(def("^dbl(3)"));
-        let id =
-          switch (term.term) {
-          | Let(_, _, body) => Exp.rep_id(body)
-          | _ => fail("expected a let around the use")
-          };
+        let (term, _, id) = fixture();
         let (m, _) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
         let use = Statics.Map.lookup_exp(id, m) |> Option.value_exn;
@@ -359,14 +367,11 @@ let tests = (
         open Language;
         let id = Util.Id.mk();
         let ctx = Builtins.ctx_init(Some(Int));
+        let (_, definition, _) = fixture();
         let signature =
-          switch (AtOnce.exp(def("^dbl(3)")).term) {
-          | Let(_, definition, _) =>
-            Option.map(UserLivelit.signature(ctx, definition), ~f=s =>
-              (s, definition)
-            )
-          | _ => fail("expected a definition")
-          };
+          Option.map(UserLivelit.signature(ctx, definition), ~f=s =>
+            (s, definition)
+          );
         let entry = () => UserLivelit.entry(ctx, ~name="dbl", ~id, signature);
         check(int, "same binding", 0, Poly.compare(entry(), entry()));
       },
