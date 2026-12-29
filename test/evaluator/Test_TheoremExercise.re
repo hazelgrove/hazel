@@ -73,7 +73,7 @@ let offers = ((info, sem, _), name, at) => {
     );
   Calc.get_saved([], box.filtered_rewrites)
   |> List.exists(~f=(a: Web.AssumptionBox.Model.t) =>
-       String.equal(a.ctx_entry.name, name)
+       String.equal(a.ctx_entry.name, name) && !a.ctx_entry.is_captured
      );
 };
 
