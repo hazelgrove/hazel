@@ -517,6 +517,12 @@ let init_tests = {
         let text = started(program, "two");
         check(
           bool,
+          "captured lo=(0) in " ++ text,
+          true,
+          String.is_substring(text, ~substring="lo=(0)"),
+        );
+        check(
+          bool,
           "hi=(9) in " ++ text,
           true,
           String.is_substring(text, ~substring="hi=(9)"),
@@ -534,10 +540,30 @@ let init_tests = {
         let text = started(program, "two");
         check(
           bool,
+          "captured lo=(0) in " ++ text,
+          true,
+          String.is_substring(text, ~substring="lo=(0)"),
+        );
+        check(
+          bool,
           "hi=(9) in " ++ text,
           true,
           String.is_substring(text, ~substring="hi=(9)"),
         );
+      },
+    ),
+    test_case(
+      "an initial model containing a hole leaves the name as typed",
+      `Quick,
+      () => {
+        let src =
+          def(
+            ~name="ctr",
+            ~init="Pure(?)",
+            ~view={|fun m -> Pure(Text("n"))|},
+            "^^livelit(^ctr(3))",
+          );
+        check(string, "typed", "^ctr", String.strip(started(src, "ctr")));
       },
     ),
     test_case("init that can't run here leaves the name as typed", `Quick, () =>
@@ -782,14 +808,23 @@ let splice_ref_type_tests = {
   };
   let use = counter("^^livelit(^ctr(3))");
   [
-    test_case("only a splice slot accepts client code", `Quick, () => {
-      let (_, info) = Test_LivelitProj.info_of_first_projector(use);
-      let ctx = Test_LivelitProj.exp_info(info).ctx;
-      let code = IdTagged.FreshGrammar.Exp.parens(AtOnce.exp("x + 1"));
-      let allowed = name => UserLivelit.closed_model(~ctx, ~model_t=IdTagged.FreshGrammar.Typ.var(name), code);
-      check(bool, "reference", true, allowed("SpliceRef"));
-      check(bool, "ordinary field", false, allowed("Int"));
-    }),
+    test_case(
+      "only a splice slot accepts client code",
+      `Quick,
+      () => {
+        let (_, info) = Test_LivelitProj.info_of_first_projector(use);
+        let ctx = Test_LivelitProj.exp_info(info).ctx;
+        let code = IdTagged.FreshGrammar.Exp.parens(AtOnce.exp("x + 1"));
+        let allowed = name =>
+          UserLivelit.closed_model(
+            ~ctx,
+            ~model_t=IdTagged.FreshGrammar.Typ.var(name),
+            code,
+          );
+        check(bool, "reference", true, allowed("SpliceRef"));
+        check(bool, "ordinary field", false, allowed("Int"));
+      },
+    ),
     test_case("the builtin SpliceRef makes a ref", `Quick, () =>
       check(bool, "a ref", true, exposed(use))
     ),
@@ -884,8 +919,12 @@ let write_tests = {
     let (p, info) = Test_LivelitProj.info_of_first_projector(src);
     let state =
       ref(
-        LivelitProj.M.init(Exp(Test_LivelitProj.exp_info(info).user_term), p.syntax)
-        |> Option.value_exn |> fst,
+        LivelitProj.M.init(
+          Exp(Test_LivelitProj.exp_info(info).user_term),
+          p.syntax,
+        )
+        |> Option.value_exn
+        |> fst,
       );
     let sent = ref(0);
     let draw = info =>

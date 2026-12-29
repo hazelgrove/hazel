@@ -56,3 +56,4 @@ let expansion: (~name: string, Exp.t) => Exp.t;
 let model_value: Exp.t => bool;
 
 let closed_model: (~ctx: Ctx.t, ~model_t: Typ.t, Exp.t) => bool;
+let closed_model_message: string;

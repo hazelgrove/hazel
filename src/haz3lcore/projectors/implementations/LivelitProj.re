@@ -313,7 +313,8 @@ module M: Projector = {
       (
         info: info,
         ~binder: Id.t,
-        ~ctx, ~model_t,
+        ~ctx,
+        ~model_t,
         ~elab_term: Exp.t,
         def: option(Exp.t),
         model: Exp.t,
@@ -326,7 +327,7 @@ module M: Projector = {
       let (words, code) = UserLivelit.not_module_message;
       Error(words ++ code);
     | Some(_) when !UserLivelit.closed_model(~ctx, ~model_t, model) =>
-      Error("Expected a closed model value for this livelit")
+      Error(Language.UserLivelit.closed_model_message)
     | Some(def) =>
       switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
       | Some(model_elab) =>
@@ -401,8 +402,24 @@ module M: Projector = {
         switch (Ctx.lookup_livelit(ctx, llname)) {
         | None => default
         | Some({ impl: LivelitCtx.Builtin(_), size, _ }) => size
-        | Some({ impl: LivelitCtx.Defined(def), model_t, id: binder, size, _ }) =>
-          switch (defined_drawing(info, ~binder, ~ctx, ~model_t, ~elab_term, def, model)) {
+        | Some({
+            impl: LivelitCtx.Defined(def),
+            model_t,
+            id: binder,
+            size,
+            _,
+          }) =>
+          switch (
+            defined_drawing(
+              info,
+              ~binder,
+              ~ctx,
+              ~model_t,
+              ~elab_term,
+              def,
+              model,
+            )
+          ) {
           | Ok(_) =>
             switch (failure) {
             | None => size
@@ -462,7 +479,16 @@ module M: Projector = {
 
   let view =
       (
-        { model: failure, info, parent, local, view_seg, splice_view, splices, _ }:
+        {
+          model: failure,
+          info,
+          parent,
+          local,
+          view_seg,
+          splice_view,
+          splices,
+          _,
+        }:
           View.args(model, action),
       )
       : View.t =>
@@ -500,9 +526,11 @@ module M: Projector = {
         let write_term = (new_model: Exp.t) =>
           switch (info.utility.seg_to_term(info.syntax)) {
           | Some(term) =>
-            Effect.Many([local(None),parent(SetTerm(replace_model_term(new_model, term), true))])
-          | None =>
-            refuse("The model could not be read.")
+            Effect.Many([
+              local(None),
+              parent(SetTerm(replace_model_term(new_model, term), true)),
+            ])
+          | None => refuse("The model could not be read.")
           };
         /* A splice of this use, by the id its ref names: its sub-editor, or
            the value it had, drawn as the projector draws a term. */
@@ -543,7 +571,15 @@ module M: Projector = {
               ))
             };
           | Some({ impl: LivelitCtx.Defined(def), model_t, id: binder, _ }) =>
-            defined_drawing(info, ~binder, ~ctx, ~model_t, ~elab_term, def, model)
+            defined_drawing(
+              info,
+              ~binder,
+              ~ctx,
+              ~model_t,
+              ~elab_term,
+              def,
+              model,
+            )
             |> Result.map(~f=((value, model_elab, html)) => {
                  /* The model an update answers, with the splices it makes
                     or sets written into the use (SpliceStore). */
@@ -564,12 +600,18 @@ module M: Projector = {
                      | Error(err) => refuse(err)
                      }
                    | Ok((new_model, effects)) =>
-                     let written = SpliceStore.write_model(
-                       ~parse=info.utility.string_to_exp,
-                       ~effects, ~existing, new_model);
+                     let written =
+                       SpliceStore.write_model(
+                         ~parse=info.utility.string_to_exp,
+                         ~effects,
+                         ~existing,
+                         new_model,
+                       );
                      UserLivelit.closed_model(~ctx, ~model_t, written)
                        ? write_term(written)
-                       : refuse("The update did not return closed model data.")
+                       : refuse(
+                           "The update did not return closed model data.",
+                         );
                    | Error(err) => refuse(err)
                    };
                  (

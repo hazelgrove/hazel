@@ -115,7 +115,8 @@ let projector_view =
     Option.value_or_thunk(state, ~default=() =>
       ref(
         LivelitProj.M.init(Exp(exp_info(info).user_term), p.syntax)
-        |> Option.value_exn |> fst,
+        |> Option.value_exn
+        |> fst,
       )
     );
   LivelitProj.M.view({

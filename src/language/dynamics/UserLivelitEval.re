@@ -543,9 +543,17 @@ let run =
   );
 };
 
+/* Keep continuations closed over their environments while commands run.
+   Only the final model crosses back into editable source. */
+let model_source = result =>
+  Result.map(result, ~f=((model, effects)) =>
+    (Substitution.in_exp(Environment.empty, model), effects)
+  );
+
 let init_effects =
     (value: Exp.t): result((Exp.t, list(splice_effect)), string) =>
-  run(~limit=update_step_limit, ~member="init", ~step=update_step, value, []);
+  run(~limit=update_step_limit, ~member="init", ~step=update_step, value, [])
+  |> model_source;
 
 let update_effects =
     (value: Exp.t, model: Exp.t, action: Exp.t)
@@ -556,7 +564,8 @@ let update_effects =
     ~step=update_step,
     value,
     [model, action],
-  );
+  )
+  |> model_source;
 
 /* The last answer of view per use, by the use's id: the definition's value
    and the model view was given, and what it answered. A redraw asks for a

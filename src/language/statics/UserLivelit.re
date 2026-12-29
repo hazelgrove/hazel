@@ -413,10 +413,16 @@ let map_splices = (~ctx: Ctx.t, ~model_t: Typ.t, ~mk_ref, arg: Exp.t): Exp.t => 
 };
 
 let expose_splice_refs = (~ctx, ~model_t, arg) =>
-  map_splices(~ctx, ~model_t, ~mk_ref=(id, code) => splice_ref(Id.to_string(id), code), arg);
+  map_splices(
+    ~ctx,
+    ~model_t,
+    ~mk_ref=(id, code) => splice_ref(Id.to_string(id), code),
+    arg,
+  );
 
 /* Only a slot typed as the builtin SpliceRef can hold client code.
    Check the surrounding data independently of the code in those slots. */
 let closed_model = (~ctx, ~model_t, arg) =>
   map_splices(~ctx, ~model_t, ~mk_ref=(_, _) => F.Exp.tuple([]), arg)
   |> model_value;
+let closed_model_message = "Expected a closed model value for this livelit";

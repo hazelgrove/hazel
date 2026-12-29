@@ -518,7 +518,7 @@ let exp_mark_to_string =
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "This built-in livelit cannot read the model as written"
-  | OpenLivelitModel => "Expected a closed model value for this livelit"
+  | OpenLivelitModel => Language.UserLivelit.closed_model_message
   | BadTheorem(typ) =>
     prn(
       "Theorem pattern is not of the form p : t, got %s",
