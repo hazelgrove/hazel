@@ -5277,19 +5277,35 @@ and label_to_seg =
 }
 and hyp_to_pretty = (~settings: Settings.t, h: Hyp.t): pretty => {
   let id = Hyp.rep_id(h);
-  let content =
-    switch (h.term) {
-    | Var(v) => text_to_pretty(id, Sort.Hyp, v)
-    | Invalid(t) => invalid_to_pretty(id, Sort.Hyp, t)
-    | EmptyHole =>
+  let wrap = wrap_with_secondary(~secondary=settings.secondary, h);
+  switch (h.term) {
+  | Var(v) => wrap(text_to_pretty(id, Sort.Hyp, v))
+  | Invalid(t) => wrap(invalid_to_pretty(id, Sort.Hyp, t))
+  | EmptyHole =>
+    wrap(
       switch (hole_lexeme(h.annotation)) {
       | Some(tok) => text_to_pretty(id, Sort.Hyp, tok)
       | None =>
         settings.hole_tiles
           ? text_to_pretty(id, Sort.Hyp, "?")
           : p_just([Grout(Grout.mk(~id, Convex))])
-      }
-    | MultiHole(pieces) =>
+      },
+    )
+  /* The name shares a misplaced pattern's ids and holds its whitespace, by
+     which a negative number finds its digits (negative_pat). */
+  | MultiHole([Pat(p)]) when Id.equal(Pat.rep_id(p), id) =>
+    pat_to_pretty(
+      ~settings,
+      {
+        ...p,
+        annotation: {
+          ...p.annotation,
+          secondary: h.annotation.secondary,
+        },
+      },
+    )
+  | MultiHole(pieces) =>
+    wrap(
       hole_pieces(
         ~secondary=settings.secondary,
         Sort.Hyp,
@@ -5297,9 +5313,9 @@ and hyp_to_pretty = (~settings: Settings.t, h: Hyp.t): pretty => {
         h.annotation,
         pieces,
         List.map(~f=any_to_pretty(~settings), pieces),
-      )
-    };
-  wrap_with_secondary(~secondary=settings.secondary, h, content);
+      ),
+    )
+  };
 }
 and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   switch (any) {
@@ -6051,18 +6067,36 @@ let rec strip_synthesized_shards =
       let children = (~flattened_definition, ~is_outside) =>
         List.mapi(
           ~f=
-            (i, child) =>
-              strip_synthesized_shards(
-                ~flattened_definition=flattened_definition && i == 1,
-                ~on_one_line=is_outside(i),
-                ~secondary,
-                ~written,
-                ~written_holes,
-                ~line_starts,
-                ~line_ends,
-                masks,
-                child,
-              ),
+            (i, child) => {
+              let stripped =
+                strip_synthesized_shards(
+                  ~flattened_definition=flattened_definition && i == 1,
+                  ~on_one_line=is_outside(i),
+                  ~secondary,
+                  ~written,
+                  ~written_holes,
+                  ~line_starts,
+                  ~line_ends,
+                  masks,
+                  child,
+                );
+              /* Removing an opener can expose a word where a `(` needed
+                 no space. Recheck the spacing against the delimiters
+                 that stay, lest `theorem x ) = 1 in 2` print `theoremx)`. */
+              is_exact
+              || is_outside(i)
+              || String.equal(
+                   Segment.first_string(child),
+                   Segment.first_string(stripped),
+                 )
+                ? stripped
+                : pad_child(
+                    ~left_sort=Tile.mold(t).out,
+                    Tile.token(t, i),
+                    stripped,
+                    Tile.token(t, i + 1),
+                  );
+            },
           t.children,
         );
       let rec is_subsequence = (xs: list(int), ys: list(int)) =>
@@ -6438,6 +6472,41 @@ let finish =
        );
   };
 };
+
+/* Printed as text, an unfinished term has no holes that nobody wrote (finish).
+   An editor needs one wherever an operand is missing: Skel.mk fails without.
+   That includes what a projector stands for, such as the folded body of a
+   function, which regrouting leaves alone. */
+let rec with_operand_holes = (seg: Segment.t): Segment.t =>
+  seg
+  |> heeding_grout(
+       Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave())),
+     )
+  |> Segment.map_deep(
+       List.map(~f=(p: Piece.t) =>
+         switch (p) {
+         | Projector(pr) =>
+           Piece.Projector({
+             ...pr,
+             syntax: piece_with_operand_holes(pr.syntax),
+           })
+         | Grout(_)
+         | Secondary(_)
+         | Tile(_) => p
+         }
+       ),
+     )
+and piece_with_operand_holes = (p: Piece.t): Piece.t =>
+  switch (p) {
+  | Tile(t) => Tile(Tile.map_children(with_operand_holes, t))
+  | Projector(pr) =>
+    Projector({
+      ...pr,
+      syntax: piece_with_operand_holes(pr.syntax),
+    })
+  | Grout(_)
+  | Secondary(_) => p
+  };
 
 /* Display segments must never contain two tile pieces claiming the same
    (id, shard): Segment.reassemble (run by PrettySegment.format during

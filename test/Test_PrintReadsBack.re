@@ -283,6 +283,56 @@ let law = {
 
 let read_exn = text => Option.value_exn(ReadBack.Typed.read(text));
 
+/* A result or a step is printed, and then an editor reads the print again,
+   also of a program that nobody finished. The print has no hole that nobody
+   wrote; the editor needs one wherever an operand is missing. */
+let becomes_an_editor = (e: Exp.t): bool => {
+  List.iter([true, false], ~f=inline =>
+    ignore(
+      Web.CodeWithStatics.Model.mk_from_exp(
+        ~settings=CoreSettings.on,
+        ~inline,
+        ~root=Exp,
+        e,
+      ),
+    )
+  );
+  true;
+};
+
+let shown_law =
+  QuickAndSlow.law(
+    ~quick=15,
+    ~count=2500,
+    ~slow_cases=drawn(~size=20, ()),
+    "the print of any program, finished or not, becomes an editor",
+    drawn(~size=5, ~fuel=2, ()),
+    drawn =>
+    switch (program(drawn)) {
+    | None => QCheck.Test.fail_reportf("Cannot be read: %s", text(drawn))
+    | Some(e) =>
+      /* A result shows the body of a function folded. */
+      let body = ReadBack.Typed.read("fun x -> " ++ text(drawn));
+      becomes_an_editor(e) && Option.for_all(body, ~f=becomes_an_editor);
+    }
+  );
+
+let shown_unfinished =
+  Alcotest.test_case("an unfinished form at the end of a result", `Quick, () =>
+    List.iter(
+      [
+        "[= {let]",
+        "let [s = {let]",
+        "} in let [= {let]",
+        "let c[s = { let] x",
+        /* The function is shown folded. */
+        "type = fun \"\" +in",
+      ],
+      ~f=text =>
+      Alcotest.(check(bool))(text, true, becomes_an_editor(read_exn(text)))
+    )
+  );
+
 /* What the sentence is about, and what it is not */
 let place_tests = {
   let test = (is_expected, what, texts) =>
@@ -478,5 +528,8 @@ let kept = [
 
 let tests = (
   "A finished program reads back from its print",
-  law @ place_tests @ [refuted_test, repaired, ...kept],
+  law
+  @ place_tests
+  @ [refuted_test, repaired, ...kept]
+  @ [shown_unfinished, ...shown_law],
 );

@@ -5,7 +5,6 @@ type step_kind =
   | Seq
   | LetBind(list(string))
   | TheoremBind(list(string))
-  | RecordTheorem
   | WrapClosure
   | FixUnwrap(list(string))
   | FixClosure
@@ -106,9 +105,11 @@ module Transition:
   };
 let should_hide_step_kind:
   (~settings: CoreSettings.Evaluation.t, step_kind) => bool;
-/* A step names its substitutions in the label or, if abbreviated, in the popup. */
+/* A step's label, the names it substitutes, to be shown after it, and whether
+   they fit in the line. */
 type justification = {
   label: string,
-  popup: list(string),
+  names: list(string),
+  names_fit: bool,
 };
 let stepper_justification: step_kind => justification;

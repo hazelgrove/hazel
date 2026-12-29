@@ -29,21 +29,6 @@ open Base;
 
 let default_implicit_hole = Token.implicit_hole_marker;
 
-/* A hole anywhere in the same gap between code tokens has the same
-   meaning. Its marker must precede an unfinished comment in the gap,
-   or it would become part of the comment on each read. */
-let markers_outside_comments = seg => {
-  let rec move = (acc, ps: Segment.t) =>
-    switch (ps) {
-    | [] => List.rev(acc)
-    | [comment, Grout(_) as hole, ...rest]
-        when Piece.is_unclosed_comment(comment) =>
-      move([comment, hole, ...acc], rest)
-    | [p, ...rest] => move([p, ...acc], rest)
-    };
-  Segment.map_deep(move([]), seg);
-};
-
 /* The PRINT half: parseable Hazel source with Grout rendered as the
    markers. Projectors are unfolded to trigger syntax (`^^fold(body)`)
    by `Triggers.projector_to_invoke`, which `Printer.of_segment` uses
@@ -63,7 +48,7 @@ let print =
     ~refractors,
     ~projector_to_segment?,
     ~refractor_seg_to_seg?,
-    markers_outside_comments(segment),
+    segment,
   );
 
 let seg_to_text = (~implicit_hole=?, ~refractors=?, segment) =>
@@ -89,26 +74,24 @@ let to_text =
    marker for a convex hole, the concave marker for an operator hole.
    A label check, not a form match: the convex marker is
    caller-configurable (CLI --implicit-hole), and a non-default marker
-   classifies as whatever form its token spells. Projector contents are
-   not entered: markers inside projector syntax (`^^fold(¿)`) are a
-   KNOWN GAP (#2455) — the fast path handles those (its weave maps
-   markers to Grout before materializing the projector), so only a
-   slow-path load of a projector-wrapped hole leaves a literal marker
-   tile inside. */
-let replace_markers = (~implicit_hole: string, seg: Segment.t): Segment.t =>
-  List.map(
-    ~f=
-      Base.map_piece(~f_piece=(rec_call, p: piece) =>
-        switch (p) {
-        | Tile(t) when Tile.has_label(t, [implicit_hole]) =>
-          Grout(Grout.mk(~id=t.id, Convex))
-        | Tile(t) when Tile.has_label(t, [Token.concave_hole_marker]) =>
-          Grout(Grout.mk(~id=t.id, Concave))
-        | _ => rec_call(p)
-        }
-      ),
-    seg,
-  );
+   classifies as whatever form its token spells. The typing parser has already
+   wrapped projectors, so enter their stored syntax as well as tile children. */
+let replace_markers = (~implicit_hole: string, seg: Segment.t): Segment.t => {
+  let rec replace = (descend, p: piece) =>
+    switch (p) {
+    | Tile(t) when Tile.has_label(t, [implicit_hole]) =>
+      Grout(Grout.mk(~id=t.id, Convex))
+    | Tile(t) when Tile.has_label(t, [Token.concave_hole_marker]) =>
+      Grout(Grout.mk(~id=t.id, Concave))
+    | Projector(pr) =>
+      Projector({
+        ...pr,
+        syntax: Base.map_piece(~f_piece=replace, pr.syntax),
+      })
+    | _ => descend(p)
+    };
+  List.map(seg, ~f=Base.map_piece(~f_piece=replace));
+};
 
 let strip_implicit_holes = (~implicit_hole: string, z: Zipper.t): Zipper.t =>
   Zipper.zip(z)

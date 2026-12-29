@@ -313,17 +313,52 @@ let prints = (term: Exp.t): prints => {
   };
 };
 
-/* The characters of a program that a print has to keep. It sets its own
-   whitespace, parentheses, marks of holes, `;` between items and backquotes of
-   labels, and a term holds no comments (`#c#` is the one that Mistyped
-   draws). */
+/* Menhir's lexer cuts a symbol that it doesn't know: `===` is `==` and `=`. */
+let whole_symbols = text =>
+  tokens_at(text)
+  |> List.fold(~init=[], ~f=(tokens, (start, token)) =>
+       switch (tokens) {
+       | [(prev_start, prev), ...rest]
+           when
+             prev_start
+             + String.length(prev) == start
+             && Token.is_potential_operator(prev)
+             && Token.is_potential_operator(prev ++ token) => [
+           (prev_start, prev ++ token),
+           ...rest,
+         ]
+       | _ => [(start, token), ...tokens]
+       }
+     )
+  |> List.rev_map(~f=snd);
+
+/* The lexer skips comments and whitespace. Ignore grouping and hole
+   markers only as tokens, keeping everything inside a string or label. */
+let ungrouped_tokens = text =>
+  whole_symbols(text)
+  |> List.concat_map(~f=token =>
+       switch (token) {
+       | "?"
+       | "¿"
+       | "⧖"
+       | "("
+       | ")"
+       | "()" => []
+       /* A run such as `===;` or a name containing a nonbreaking space
+          is several tokens to the editor. */
+       | _ =>
+         Form.is_potential_token(token)
+           ? [token] : Form.tokens_of_run(token)
+       }
+     );
+
+/* Printing can also add separators between items and quote labels. */
+let unquote_label = Token.strip_quotes(~quote=Token.label_delim);
 let characters = (text: string): string =>
-  List.fold(
-    ["#c#", "?", "¿", "⧖", "(", ")", ";", "`", " ", "\n", "\t", "\r"],
-    ~init=text,
-    ~f=(text, mark) =>
-    String.substr_replace_all(text, ~pattern=mark, ~with_="")
-  );
+  ungrouped_tokens(text)
+  |> List.filter(~f=token => !String.equal(token, ";"))
+  |> List.map(~f=unquote_label)
+  |> String.concat;
 
 /* The print has the characters that were typed, all of them and no others, in
    the same order. */
@@ -349,9 +384,7 @@ let holes_as_text = (e: Exp.t): Exp.t => {
     print_seg(
       ExpToSegment.any_to_segment(~settings=exp_to_segment_settings, hole),
     )
-    |> String.filter(~f=c => !Char.equal(c, '(') && !Char.equal(c, ')'))
-    |> String.split_on_chars(~on=[' ', '\n', '\r', '\t'])
-    |> List.filter(~f=w => !String.is_empty(w) && !String.equal(w, "?"))
+    |> ungrouped_tokens
     |> String.concat(~sep=" ");
   /* An item's hole may get parentheses (`{ x y }` prints as `{ (x y) }`). */
   let rec is_hole = (e: Exp.t): bool =>

@@ -1803,9 +1803,12 @@ let program = (~fuel, rs): string => {
       ty,
       rs,
     );
+  /* A constructor used as a function at a more precise argument type
+     needs a cast of its own. Even if left is a hole, [left] refines ?. */
   Printf.sprintf(
-    "type R = (x=Int, y=[R]) in type H(a) = + H(Int) + G(a, Bool) in %slet u : %s = %s in let v : %s = %s in %s",
+    "type R = (x=Int, y=[R]) in type H(a) = + H(Int) + G(a, Bool) in %stype Packed = + Pack(?) in let _ : %s -> Packed = Pack in let u : %s = %s in let v : %s = %s in %s",
     print_defs_for(defs, [left, right, Written(Applied, Int)]),
+    print(List(left)),
     print(left),
     value(left),
     print(right),

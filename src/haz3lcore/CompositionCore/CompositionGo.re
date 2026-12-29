@@ -225,7 +225,7 @@ module Local = {
     let pad_fusing_edges = (z: Zipper.t, seg: Segment.t): Segment.t => {
       let edge_token = (d: Direction.t, p: Piece.t): option(Token.t) =>
         switch (p) {
-        | Secondary(w) => Some(Secondary.get_string(w.content))
+        | Secondary({ content: Whitespace(s) | Comment(s), _ }) => Some(s)
         | Grout(_)
         | Projector(_) => None
         | Tile(t) =>

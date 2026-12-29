@@ -18,23 +18,16 @@ let reverse_reverse = () => {
   |> Option.value_exn(~message="Reverse! Reverse! is missing");
 };
 
-/* Enter the instructor's theorem just as Theorems.Update does, including
-   the variables bound by forall. A learner can also write a rev_rev. */
-let enter = ((prelude, theorem), source) => {
-  let (_, whole) =
-    Web.TheoremExerciseMode.stitch(
-      ~prelude,
-      ~lemmas=AtOnce.exp(source),
-      ~theorem,
-    );
+/* Enter a theorem just as Theorems.Update does, including the variables
+   bound by forall. */
+let enter_goal = (whole, source, ~is_goal) => {
   let (info, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), whole);
   check(int, source, 0, Id.Map.count(info, ~f=Info.is_error));
   let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
-  let id = Exp.rep_id(theorem);
-  let (_, _, env, goal) =
-    List.find_exn(EvaluatorState.get_theorems(state), ~f=((i, _, _, _)) =>
-      Id.equal(i, id)
+  let (id, _, env, goal) =
+    List.find_exn(EvaluatorState.get_theorems(state), ~f=((id, name, _, _)) =>
+      is_goal(id, name)
     );
   let rule =
     ProofRule.exp_to_rule(Substitution.in_exp(Environment.empty, goal));
@@ -48,6 +41,19 @@ let enter = ((prelude, theorem), source) => {
   );
 };
 
+/* A learner can also write a rev_rev. */
+let enter = ((prelude, theorem), source) => {
+  let (_, whole) =
+    Web.TheoremExerciseMode.stitch(
+      ~prelude,
+      ~lemmas=AtOnce.exp(source),
+      ~theorem,
+    );
+  enter_goal(whole, source, ~is_goal=(id, _) =>
+    Id.equal(id, Exp.rep_id(theorem))
+  );
+};
+
 let step = ((_, sem, goal), kind) =>
   StepperBase.Stepper.calculate(
     ~settings=NewValue(CoreSettings.on),
@@ -57,7 +63,7 @@ let step = ((_, sem, goal), kind) =>
     mk_test_step(~step_kind=kind, ()),
   );
 
-let rewrite = ((info, sem, _) as proof, name, at) => {
+let offers = ((info, sem, _), name, at) => {
   let box =
     Web.AxiomsBox.Update.calculate(
       ~info_map=NewValue(info),
@@ -65,15 +71,14 @@ let rewrite = ((info, sem, _) as proof, name, at) => {
       ~selected_exp=NewValue(Some(at)),
       Web.AxiomsBox.Model.init,
     );
-  let offered = Calc.get_saved([], box.filtered_rewrites);
-  check(
-    bool,
-    "offered " ++ name,
-    true,
-    List.exists(offered, ~f=(a: Web.AssumptionBox.Model.t) =>
-      String.equal(a.ctx_entry.name, name)
-    ),
-  );
+  Calc.get_saved([], box.filtered_rewrites)
+  |> List.exists(~f=(a: Web.AssumptionBox.Model.t) =>
+       String.equal(a.ctx_entry.name, name)
+     );
+};
+
+let rewrite = (proof, name, at) => {
+  check(bool, "offered " ++ name, true, offers(proof, name, at));
   let (_, result, _) =
     step(proof, StepKindHelpers.mk_axiom_step(~name, ~equality=name, at));
   Calc.get_value(result);
@@ -166,6 +171,54 @@ let tests = (
         base_case(proof);
       },
     ),
+    test_case(
+      "a fact is cited with the types it was applied to",
+      `Quick,
+      () => {
+        let at_goal = source =>
+          enter_goal(AtOnce.exp(source), source, ~is_goal=(_, name) =>
+            String.equal(name, "g")
+          );
+        List.iter(
+          [
+            {|(typfun a ->
+  theorem t = (None@<a> == None@<a>) == true in
+  theorem g = (None@<Int> == None@<Int>) == true in
+  ())@<Int>|},
+            /* Two calls, each with its own t. */
+            {|let f = typfun a ->
+  theorem t = (None@<a> == None@<a>) == true in
+  fun (u : Bool) ->
+    if u then (theorem g = (None@<Int> == None@<Int>) == true in ()) else () in
+let h = f@<Int> in
+let k = f@<Bool> in
+k(false); h(true)|},
+          ],
+          ~f=source => {
+            let (_, _, goal) as proof = at_goal(source);
+            check(
+              string,
+              source,
+              "true == true",
+              rewrite(proof, "t", lhs(goal)) |> QCheck_Util.show_core_exp,
+            );
+          },
+        );
+        let (_, _, goal) as proof =
+          at_goal(
+            {|(typfun a ->
+  theorem t = forall (x : a) -> x == (fun (z : a) -> z)(x) in
+  theorem g = true == false in
+  ())@<Int>|},
+          );
+        check(
+          bool,
+          "a rule for Int is not offered for a Bool",
+          false,
+          offers(proof, "t", lhs(goal)),
+        );
+      },
+    ),
     test_case("only the instructor can set the goal", `Quick, () =>
       same_goal(
         reverse_reverse(),
@@ -232,6 +285,51 @@ let tests = (
           AtOnce.exp("theorem g = (1 : T) == 1 in ()"),
         ),
         ["type T = Bool in ?", "module T = {type X = Int} in ?"],
+      )
+    ),
+    test_case("the instructor's constructors are protected too", `Quick, () =>
+      List.iter(
+        [
+          (
+            "type T = + A(Int) in ?",
+            "theorem g = A(1) == A(1) in ()",
+            [
+              "type U = + A(Bool) in ?",
+              "type U = + B + A(Bool) in ?",
+              "type U(a) = + A(a) in ?",
+              "type S = + A(Bool) in type U = S in ?",
+              "type T = Int in ?",
+            ],
+          ),
+          (
+            "type S = + A(Int) in type T = S in type U = + A(Bool) in ?",
+            "theorem g = A(true) == A(true) in ()",
+            ["type T = Int in ?", "type V = T in ?", "type V = + A in ?"],
+          ),
+        ],
+        ~f=((prelude, goal, sources)) =>
+        same_goal((AtOnce.exp(prelude), AtOnce.exp(goal)), sources)
+      )
+    ),
+    test_case(
+      "a definition is put back with the names it was written under",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          (
+            "let a = 1 in let f = fun x -> x + a in let a = true in ?",
+            "theorem g = f(1) == 2 in ()",
+            ["let f = 0 in ?", "let a = 0 in ?", "let (f, a) = (0, 0) in ?"],
+          ),
+          (
+            "type T = Int in let f = fun x : T -> x in type T = Bool in ?",
+            "theorem g = (f(1), true : T) == (1, true) in ()",
+            ["let f = 0 in ?", "type T = String in ?"],
+          ),
+        ],
+        ~f=((prelude, goal, sources)) =>
+        same_goal((AtOnce.exp(prelude), AtOnce.exp(goal)), sources)
       )
     ),
   ],

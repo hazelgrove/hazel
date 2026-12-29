@@ -10,20 +10,25 @@ open Language;
 let settings = CoreSettings.on;
 
 /* A refused action leaves the state alone. One that raises is a fault. */
-let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
-  switch (Test_Editing.perform_one(~settings, a, z)) {
-  | Ok(z) => z
-  | Error(_) => z
-  | exception e =>
-    failwith(
-      Printf.sprintf(
-        "%s raised %s at %s",
-        Action.show(a),
-        Exn.to_string(e),
-        Test_Editing.printer(z),
-      ),
-    )
-  };
+let apply_from = (z: Zipper.t) => {
+  let perform = lazy(Test_Editing.perform_from(~settings, z));
+  a =>
+    switch (Lazy.force(perform, a)) {
+    | Ok(z) => z
+    | Error(_) => z
+    | exception e =>
+      failwith(
+        Printf.sprintf(
+          "%s raised %s at %s",
+          Action.show(a),
+          Exn.to_string(e),
+          Test_Editing.printer(z),
+        ),
+      )
+    };
+};
+
+let apply = (z, a) => apply_from(z, a);
 
 let apply_all_exn = (name: string, actions: list(Action.t)): Zipper.t =>
   List.foldi(actions, ~init=Zipper.init(), ~f=(i, z, a) =>

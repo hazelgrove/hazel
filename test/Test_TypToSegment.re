@@ -199,7 +199,13 @@ and piece_fragments =
   switch (p) {
   | Tile(t) => tile_fragments(classes, t)
   | Grout(g) => [("?", classes(g.id))]
-  | Secondary(w) => [(Secondary.get_string(w.content), [])]
+  | Secondary(w) =>
+    let text =
+      switch (w.content) {
+      | Whitespace(s)
+      | Comment(s) => s
+      };
+    [(text, [])];
   | Projector(_) => []
   }
 and tile_fragments =

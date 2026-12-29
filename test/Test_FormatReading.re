@@ -27,7 +27,6 @@ let without_whitespace = z =>
              }),
            );
          | Secondary({ content: Whitespace(_), _ }) => None
-         | Secondary({ content: UnclosedComment(_), _ })
          | Tile(_)
          | Grout(_)
          | Projector(_) => Some(p)
@@ -66,7 +65,7 @@ let follow_code = z => {
     switch (p) {
     | Secondary({ content: Whitespace(_), _ }) =>
       after := after^ && !Piece.is_linebreak(p)
-    | Secondary({ content: Comment(_) | UnclosedComment(_), _ }) =>
+    | Secondary({ content: Comment(_), _ }) =>
       comments := [after^, ...comments^];
       after := true;
     | Tile({ children, _ }) =>

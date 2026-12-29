@@ -50,7 +50,8 @@ module Model = {
       ExpToSegment.exp_to_segment(
         term,
         ~settings=ExpToSegment.Settings.of_core(~inline, settings),
-      );
+      )
+      |> ExpToSegment.with_operand_holes;
     let seg = inline ? seg : PrettySegment.prettify(seg);
     seg |> Zipper.unzip |> Editor.Model.mk(~root) |> mk;
   };

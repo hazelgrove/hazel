@@ -8,7 +8,6 @@ let programs = [|
   "^^fold(tu) + 25",
   "^^fold(t)&&uv",
   "f(abc, \"st\")",
-  "x #abc# + #a #3#b\ny",
   "let y = ^^fold(ab) in\n(y, 12)",
   "fun xy -> [xy, 10]",
 |];
@@ -31,7 +30,7 @@ let print = Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
 let text = z => print(Zipper.zip(z));
 
 /* Splice the unselected characters into the original text. A partially
-   selected string or quoted label keeps its enclosing delimiters. */
+   selected string or comment keeps its enclosing delimiters. */
 let without_selection = (z: Zipper.t) => {
   let (left, right) = Zipper.char_selection_offsets(z);
   let content = z.selection.content;
@@ -41,7 +40,8 @@ let without_selection = (z: Zipper.t) => {
     switch (token, offset) {
     | (Some(tok), Some(i)) =>
       let chars = keep(Token.split_nth(tok, i + 1));
-      Token.is_quoted(tok) ? close(chars, Token.delims(tok)) : chars;
+      Token.is_string_or_comment(tok)
+        ? close(chars, Token.delims(tok)) : chars;
     | _ => ""
     };
   };
@@ -113,10 +113,11 @@ let preceding_projector = (z: Zipper.t, a) =>
 
 let faults = (z: Zipper.t) => {
   let selected = !Selection.is_empty(z.selection);
+  let apply = Test_RoundtripFuzz.apply_from(z);
   let expected = selected ? Some(without_selection(z)) : None;
   let keys = selected ? selection_deletions : deletions;
   let check = a => {
-    let after = Test_RoundtripFuzz.apply(z, a);
+    let after = apply(a);
     let fault = msg => Some(Action.show(a) ++ ": " ++ msg);
     if (!caret_is_in_a_token(after)) {
       fault("caret_is_in_a_token");
@@ -173,7 +174,7 @@ let selection_edits = (((start, _, _) as case, last)) => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=18,
     ~count=1000,
     ~aims=[completed_case],
     "inner carets stay in tokens and deletions remove the selection, keeping literal delimiters",
@@ -183,6 +184,40 @@ let law =
     ),
     selection_edits,
   );
+
+/* Random edits can change a projector and toggle a probe, but seldom
+   do both on the same term. The probe must stay on the visible piece. */
+let probe_follows_projector = () => {
+  let step = (z, action) => {
+    let z = Test_Editing.perform(z, [Select(All), action]);
+    switch (Zipper.zip(z), z.refractors.manuals) {
+    | ([piece], [(id, _)]) =>
+      Alcotest.check(
+        Alcotest.bool,
+        Action.show(action),
+        true,
+        Id.equal(id, Piece.id(piece)),
+      )
+    | _ =>
+      Alcotest.fail(
+        "expected one piece with one probe after " ++ Action.show(action),
+      )
+    };
+    z;
+  };
+  let start = AtOnce.zipper({|"a"|});
+  let projected =
+    List.fold_left(
+      [
+        Action.Probe(ToggleManual),
+        Project(SetIndicated(Specific(TextArea))),
+        Project(SetIndicated(Specific(Fold))),
+      ],
+      ~init=start,
+      ~f=step,
+    );
+  ignore(step(projected, Project(RemoveIndicated)));
+};
 
 /* Splitting a word with a space leaves a hole that owes that space.
    Deleting the selected suffix has to settle it on the same side as Cut. */
@@ -212,7 +247,15 @@ let delete_suffix =
 
 let tests = (
   "Editing.Selections",
-  [delete_suffix, ...law]
+  [
+    Alcotest.test_case(
+      "a probe follows a selected term into, between and out of projectors",
+      `Quick,
+      probe_follows_projector,
+    ),
+    delete_suffix,
+    ...law,
+  ]
   @ [
     Alcotest.test_case("select by token past an inner anchor", `Quick, () =>
       List.iter(
