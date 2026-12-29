@@ -204,9 +204,12 @@ let reshaped = () => {
   let tile = Test_HighlightProjector.tile("b", s.segment) |> Option.value_exn;
   Alcotest.(check(int, "one fold", 1, Id.Map.length(s.projectors)));
   let previous = ref(s.measured);
-  List.iter(
+  /* Walk the heights in alternating directions so only the fold
+     changes at a turn. Otherwise a new drawer hides a stale fold. */
+  let heights = [0, 3, 1];
+  List.iteri(
     ProjectorCore.Shape.[Inline, Block(2), Tab(2), Tab(1), Block(1)],
-    ~f=vertical => {
+    ~f=(i, vertical) => {
       let shapes =
         Id.Map.map(s.projectors, ~f=_ =>
           ProjectorCore.Shape.{
@@ -215,7 +218,7 @@ let reshaped = () => {
           }
         );
       List.iter(
-        [0, 3, 1],
+        i mod 2 == 0 ? heights : List.rev(heights),
         ~f=height => {
           let drawers = Id.Map.singleton(tile, height);
           let m =
