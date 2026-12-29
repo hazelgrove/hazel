@@ -723,11 +723,11 @@ module Law = {
   let program = (text: string): Language.Exp.t =>
     read(text) |> without_marks_of_unfinished;
 
-  /* Counts what the laws leave out, a program with a bracket that lacks its
-     partner. */
-  let with_matching_brackets = (left_out, text): option(Language.Exp.t) => {
+  /* Counts what the laws leave out, a program with two forms that lack a
+     delimiter. */
+  let with_one_lacking = (left_out, text): option(Language.Exp.t) => {
     let (e, seg) = AtOnce.exp_and_segment(text);
-    if (EditingPrelude.brackets_match(seg)) {
+    if (EditingPrelude.one_form_lacks_a_delimiter_at_most(seg)) {
       Some(without_marks_of_unfinished(e));
     } else {
       QuickAndSlow.reach(left_out);
@@ -995,7 +995,7 @@ module Law = {
     let lost = QuickAndSlow.aim("excused, with another text");
     let with_call = QuickAndSlow.aim(~minimum=150, "with a call in a hole");
     let left_out =
-      QuickAndSlow.aim("left out: a bracket without its partner");
+      QuickAndSlow.aim("left out: two forms that lack a delimiter");
     QuickAndSlow.law(
       ~quick=20,
       ~count=1500,
@@ -1004,7 +1004,7 @@ module Law = {
       "the first print of a program keeps it",
       cases([1, 2]),
       case =>
-      switch (with_matching_brackets(left_out, fst(texts(case)))) {
+      switch (with_one_lacking(left_out, fst(texts(case)))) {
       | None => true
       | Some(e) =>
         let made = disguise(fst(case.seeds), e);
@@ -1042,7 +1042,7 @@ module Law = {
   let equal_tests = {
     let changed = QuickAndSlow.aim(~minimum=200, "of two different programs");
     let left_out =
-      QuickAndSlow.aim("left out: a bracket without its partner");
+      QuickAndSlow.aim("left out: two forms that lack a delimiter");
     QuickAndSlow.law(
       ~quick=10,
       ~count=1000,
@@ -1053,8 +1053,8 @@ module Law = {
       case => {
         let (a, b) = texts(case);
         switch (
-          with_matching_brackets(left_out, a),
-          with_matching_brackets(left_out, b),
+          with_one_lacking(left_out, a),
+          with_one_lacking(left_out, b),
         ) {
         | (None, _)
         | (_, None) => true

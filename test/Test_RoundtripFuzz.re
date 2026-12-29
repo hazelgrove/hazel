@@ -407,45 +407,39 @@ let lost_in_walk = (seg: Segment.t): option(string) => {
   };
 };
 
-/* The laws about unfinished programs leave the others out, and count them. */
-let has_matching_brackets = (left_out: QuickAndSlow.aim, seg: Segment.t): bool =>
-  EditingPrelude.brackets_match(seg)
-  || {
+/* Leaves an unfinished program out of a law if more than one form of it lacks a
+   delimiter, and counts it. */
+let assume_one_lacking = (left_out: QuickAndSlow.aim, seg: Segment.t): unit => {
+  let is_asked = EditingPrelude.one_form_lacks_a_delimiter_at_most(seg);
+  if (!is_asked) {
     QuickAndSlow.reach(left_out);
-    false;
   };
+  QCheck.assume(is_asked);
+};
+let two_forms_lacking = () =>
+  QuickAndSlow.aim("left out: two forms that lack a delimiter");
 
 let fuzz_roundtrip = {
-  let left_out = QuickAndSlow.aim("ended with a bracket without its partner");
-  let compared = QuickAndSlow.aim(~minimum=60, "of five pieces or more");
+  let left_out = two_forms_lacking();
   QuickAndSlow.law(
+    ~aims=[left_out],
     ~quick=2,
     ~count=200,
-    ~aims=[compared, left_out],
-    "a random walk comes back from its term, as it last was with brackets that match",
+    "a random walk comes back from its term",
     QCheck.(
       list_size(Gen.int_range(10, 60), int_bound(1000000))
       |> set_shrink(Shrink.list)
       |> set_print(ns => show_actions(List.map(ns, ~f=action_of)))
     ),
     ns => {
-      let pieces = Zipper.unselect_and_zip(~erase_buffer=true);
-      let start = Zipper.init();
-      let (seg, last) =
+      let z =
         List.fold_left(
-          ~f=
-            ((seg, z), n) => {
-              let z = apply(z, action_of(n));
-              let now = pieces(z);
-              (EditingPrelude.brackets_match(now) ? now : seg, z);
-            },
-          ~init=(pieces(start), start),
+          ~f=(z, n) => apply(z, action_of(n)),
+          ~init=Zipper.init(),
           ns,
         );
-      let _: bool = has_matching_brackets(left_out, pieces(last));
-      if (List.length(seg) >= 5) {
-        QuickAndSlow.reach(compared);
-      };
+      let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+      assume_one_lacking(left_out, seg);
       switch (lost_in_walk(seg)) {
       | None => true
       | Some(what) => QCheck.Test.fail_reportf("%s", what)
@@ -1344,10 +1338,8 @@ module Excused = {
       "printed only with their own parentheses, for what is no type in a type",
     );
   let aims = [called, labeled, spaced, ungrouped];
-  /* Fewer than half: with its brackets closed many a cut text is finished. */
   let unfinished = QuickAndSlow.aim(~minimum=80, "with something unfinished");
-  let open_bracket =
-    QuickAndSlow.aim("left out: a bracket without its partner");
+  let two_lacking = two_forms_lacking();
 };
 /* Counts a case that is one, and says so. */
 let counted = (aim: QuickAndSlow.aim, is_one: bool): bool => {
@@ -1414,8 +1406,9 @@ let piece_promises = (~print, e, printed) => [
    printed for editing, also when the printer has to put back the parentheses
    that group. A finished program is printed on one line and on several. An
    unfinished one is printed on one: its line breaks say where what it lacks goes
-   (CanonicalCompletion). */
-let broken_promise = (~excusing=true, seg: Segment.t): option(string) => {
+   (CanonicalCompletion). [regrouped]: also without_parens. */
+let broken_promise =
+    (~excusing=true, ~regrouped=true, seg: Segment.t): option(string) => {
   let excused = (aim, is_excused) => excusing && counted(aim, is_excused);
   let e = program_of(seg);
   let is_finished = Segment.deep_tile_complete(seg);
@@ -1466,7 +1459,7 @@ let broken_promise = (~excusing=true, seg: Segment.t): option(string) => {
         );
   };
   let programs =
-    if (excused(Excused.ungrouped, has_no_type_in_type(e))) {
+    if (!regrouped || excused(Excused.ungrouped, has_no_type_in_type(e))) {
       [e];
     } else {
       [e, without_parens(seg, e)];
@@ -1481,8 +1474,8 @@ let broken_promise = (~excusing=true, seg: Segment.t): option(string) => {
   };
 };
 
-let keeps_promises = (seg: Segment.t): bool =>
-  switch (broken_promise(seg)) {
+let keeps_promises = (~regrouped=?, seg: Segment.t): bool =>
+  switch (broken_promise(~regrouped?, seg)) {
   | None => true
   | Some(promise) => QCheck.Test.fail_reportf("not so: %s", promise)
   };
@@ -1533,24 +1526,10 @@ let printed_programs =
     keeps_promises(typed(Written.text(program)))
   );
 
-/* A program of [Written] as it is while it is typed: up to one of its words, with
-   the brackets closed that are open there. */
+/* A program of [Written] as it is while it is typed: up to one of its words, or
+   without one of its closing brackets. */
 let unfinished_text: QCheck.arbitrary(string) = {
   open QCheck.Gen;
-  let brackets = [("(", ")"), ("[", "]"), ("{", "}"), ("@<", ">")];
-  let closer_of = word =>
-    List.find_map(brackets, ~f=((opener, closer)) =>
-      String.is_suffix(word, ~suffix=opener) ? Some(closer) : None
-    );
-  /* The closing brackets that some words still need, the innermost first */
-  let still_open =
-    List.fold(~init=[], ~f=(needed, word) =>
-      switch (needed, closer_of(word)) {
-      | (_, Some(closer)) => [closer, ...needed]
-      | ([closer, ...outer], None) when String.equal(closer, word) => outer
-      | (_, None) => needed
-      }
-    );
   /* A label cut off within its quotes gets the closing one, which is a word
      more: it is left out. */
   let without_cut_label = words =>
@@ -1559,9 +1538,25 @@ let unfinished_text: QCheck.arbitrary(string) = {
   let gen = {
     let* program = Written.gen;
     let words = String.split(Written.text(program), ~on=' ');
-    let+ n = int_range(1, Int.min(30, List.length(words)));
-    let words = without_cut_label(List.take(words, n));
-    String.concat(~sep=" ", words @ still_open(words));
+    let words = List.take(words, 30);
+    let closers =
+      List.filter_mapi(words, ~f=(i, w) =>
+        List.mem([")", "]"], w, ~equal=String.equal) ? Some(i) : None
+      );
+    let cut =
+      map(n => List.take(words, n), int_range(1, List.length(words)));
+    let+ words =
+      switch (closers) {
+      | [] => cut
+      | [_, ..._] =>
+        let without_closer =
+          map(
+            i => List.filteri(words, ~f=(j, _) => i != j),
+            oneof_list(closers),
+          );
+        oneof([cut, without_closer]);
+      };
+    String.concat(~sep=" ", without_cut_label(words));
   };
   QCheck.make(~print=Fn.id, gen);
 };
@@ -1570,17 +1565,18 @@ let unfinished_programs =
   QuickAndSlow.law(
     ~quick=5,
     ~count=400,
-    ~aims=[Excused.unfinished, ...Excused.aims] @ [Excused.open_bracket],
-    "an unfinished program whose brackets match keeps its words and its meaning when printed",
+    ~aims=[Excused.unfinished, ...Excused.aims] @ [Excused.two_lacking],
+    "an unfinished program keeps its words and its meaning when printed",
     unfinished_text,
     text => {
       let seg = typed(text);
-      !has_matching_brackets(Excused.open_bracket, seg)
-      || {
-        let _: bool =
-          counted(Excused.unfinished, !Segment.deep_tile_complete(seg));
-        keeps_promises(seg);
-      };
+      assume_one_lacking(Excused.two_lacking, seg);
+      let is_finished = Segment.deep_tile_complete(seg);
+      let _: bool = counted(Excused.unfinished, !is_finished);
+      /* An unfinished one as it is written only: where a delimiter is missing,
+         parentheses can be all that says what is in them. The `u` of
+         `type u + (u)` is a type, and that of `type u + u` is not. */
+      keeps_promises(~regrouped=is_finished, seg);
     },
   );
 
@@ -1776,10 +1772,8 @@ module Unfinished = {
       !(Sort.equal(sort, Exp) && String.is_prefix(atom, ~prefix="x."))
     );
 
-  let is_closer = List.mem([")", "]", "}", ">"], ~equal=String.equal);
-
-  /* One of the forms of [Written], those with brackets whole and the others up
-     to some delimiter and perhaps without one in the middle, with its operands: names and numbers, two of them with an
+  /* One of the forms of [Written] up to some delimiter and perhaps without one
+     in the middle, with its operands: names and numbers, two of them with an
      operator, or, [depth] deep, such forms again.
      A module has names and numbers only. Neither it nor a `case` is drawn
      without one in the middle: IncompleteLayout has some, and known_changes
@@ -1790,10 +1784,7 @@ module Unfinished = {
       oneof_array(Array.append(Written.closed(Exp), Written.prefix(Exp)));
     let starts = prefix => String.is_prefix(List.hd_exn(delims), ~prefix);
     let depth = starts("{") ? 0 : depth;
-    let whole = List.length(delims) - 1;
-    let* last =
-      is_closer(String.suffix(List.last_exn(delims), 1))
-        ? return(whole) : int_bound(whole);
+    let* last = int_bound(List.length(delims) - 1);
     let* missing =
       starts("{") || starts("case") || last < 2
         ? return(None)
@@ -1847,9 +1838,9 @@ module Unfinished = {
     first ++ String.concat(below);
   };
 
-  /* Without an arrow, a form can still be the body. Draw its first delimiter
-     and its expression, including projections, on the same line as the pattern
-     or below it, and its last one if that is a bracket. */
+  /* Without an arrow, a form can still be the body. Draw it with its
+     expression, including projections, on the same line as the pattern or
+     below it. */
   let lacks_arrow = {
     open QCheck.Gen;
     let* pattern = oneof_array(Written.atoms(Pat));
@@ -1859,8 +1850,7 @@ module Unfinished = {
       |> Array.filter_map(
            ~f=
              fun
-             | ([first, last], [Sort.Exp]) =>
-               Some((first, is_closer(last) ? " " ++ last : ""))
+             | ([first, last], [Sort.Exp]) => Some((first, last))
              | _ => None,
          )
       |> oneof_array;
@@ -1872,14 +1862,54 @@ module Unfinished = {
         ("case " ++ subject ++ " |", " end"),
       ]);
     let+ gap = oneof_weighted([(3, return(" ")), (1, line_break)]);
-    let body = opener ++ " " ++ inside ++ closer;
+    let body = String.concat(~sep=" ", [opener, inside, closer]);
     start ++ " " ++ pattern ++ gap ++ body ++ finish;
+  };
+
+  /* An operator below an unclosed list, which it takes for its operand. */
+  let operator_below = {
+    open QCheck.Gen;
+    let atom = oneof_array(atoms(Exp));
+    let+ inside = atom
+    and+ operator = oneof_list(["+", "*", "=="])
+    and+ operand = atom;
+    String.concat(["[", inside, "\n\n", operator, " ", operand]);
+  };
+
+  /* A bracket that lacks its opening one, alone or below another unfinished
+     form, and perhaps with an operator after it. Other forms cannot lack their
+     start: an `else` alone is a word like any other. No `}` stands below a
+     module, which it would close (known_changes has what goes wrong there). */
+  let lacks_start = {
+    open QCheck.Gen;
+    let closer = brackets =>
+      map3(
+        (inside, bracket, after) => inside ++ bracket ++ after,
+        oneof([return(""), operand(Exp, 0)]),
+        oneof_list(brackets),
+        oneof_weighted([(3, return("")), (1, return(" + 1"))]),
+      );
+    let any = closer([" )", " ]", " }"]);
+    let two = {
+      let* above = oneof([form(0), any]);
+      let* n = line_break;
+      let+ below = String.contains(above, '{') ? closer([" )", " ]"]) : any;
+      above ++ n ++ below;
+    };
+    /* The opener can belong in a definition that follows another form. */
+    let definition = {
+      let* first = operand(Exp, 0);
+      let* n = line_break;
+      let* value = operand(Exp, 0);
+      let+ body = closer([" )", " ]"]);
+      "( " ++ first ++ " )" ++ n ++ "let t = " ++ value ++ " in\n" ++ body;
+    };
+    oneof_weighted([(1, any), (3, two), (1, definition)]);
   };
 
   let law = (name, ~quick, ~count, programs) => {
     let compared = QuickAndSlow.aim(~minimum=count / 4, "compared");
-    let left_out =
-      QuickAndSlow.aim("left out: a bracket without its partner");
+    let left_out = two_forms_lacking();
     let signature = QuickAndSlow.aim("excused for a signature");
     QuickAndSlow.law(
       ~quick,
@@ -1891,9 +1921,8 @@ module Unfinished = {
         let seg = UnfinishedPrints.pieces(typed);
         /* a cut may take nothing */
         QCheck.assume(!Segment.deep_tile_complete(seg));
-        if (!has_matching_brackets(left_out, seg)) {
-          true;
-        } else if (has_signature(seg)) {
+        assume_one_lacking(left_out, seg);
+        if (has_signature(seg)) {
           QuickAndSlow.reach(signature);
           true;
         } else {
@@ -1914,8 +1943,8 @@ module Unfinished = {
   };
 
   /* KNOWN TO CHANGE: programs whose print still breaks a property, and that
-     print. Once one is repaired its test fails: then it belongs in
-     IncompleteLayout. */
+     print. The laws ask nothing of them, as two forms in each lack a delimiter.
+     Once one is repaired its test fails: then it belongs in IncompleteLayout. */
   let known_changes = [
     (
       "a line that starts with `-` in an unclosed bracket of a type's definition",
@@ -1926,11 +1955,6 @@ module Unfinished = {
       "parentheses below the last operand of an unfinished definition",
       "{ let x = ( fun ? ->\n( 1\n\n2",
       ("reads_back", "{ let x = (fun ? -> ? (1 \n2"),
-    ),
-    (
-      "a line that starts with `-` below three unfinished forms",
-      "hint let y = 2 test fun () ->\n- x, true",
-      ("reads_back", "hint let y = 2  test fun () -> ? - x, true"),
     ),
     (
       "a line that starts with `=` in an unclosed pattern",
@@ -1961,7 +1985,7 @@ module Unfinished = {
 
   let tests =
     law(
-      "an unfinished program whose brackets match prints as itself",
+      "an unfinished program prints as itself",
       ~quick=4,
       ~count=400,
       lacks_end,
@@ -1971,6 +1995,18 @@ module Unfinished = {
         ~quick=4,
         ~count=80,
         lacks_arrow,
+      )
+    @ law(
+        "so does one with an operator below it",
+        ~quick=2,
+        ~count=24,
+        operator_below,
+      )
+    @ law(
+        "so does one with a closing bracket that lacks its opening one",
+        ~quick=4,
+        ~count=400,
+        lacks_start,
       )
     @ List.map(known_changes, ~f=((name, typed, broken)) =>
         Alcotest.test_case("known to change: " ++ name, `Quick, () =>
