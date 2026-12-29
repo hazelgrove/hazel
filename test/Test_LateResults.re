@@ -275,6 +275,12 @@ let play = (~after=_ => (), { source, steps, _ }: LateHistory.t) =>
           ~f=wire => {
             page.request := None;
             let here = cells(page);
+            if (List.contains_dup(
+                  List.map(wire.batch, ~f=fst),
+                  ~compare=String.compare,
+                )) {
+              failwith("two programs for one cell in the worker request");
+            };
             let owners =
               List.map(wire.batch, ~f=((key, _)) =>
                 switch (lookup(here, key)) {
@@ -784,10 +790,55 @@ let reports = {
   ];
 };
 
+let select = (i, j) =>
+  Key(
+    Edit(
+      Select(
+        PointToPoint((
+          {
+            row: 0,
+            col: i,
+          },
+          {
+            row: 0,
+            col: j,
+          },
+        )),
+      ),
+    ),
+  );
+
+let example = (name, steps) =>
+  Alcotest.test_case(name, `Quick, () =>
+    ignore(
+      play({
+        source: Scratch,
+        seed: QuickAndSlow.seed,
+        steps,
+      }),
+    )
+  );
+
+let regressions = [
+  example(
+    "A pending cursor moves an automatic probe before dispatch",
+    [
+      paste("1;2"),
+      Check,
+      Auto(All),
+      select(0, 2),
+      paste("3;"),
+      Hear(Ack, 0),
+      Apply(0),
+    ],
+  ),
+];
+
 let tests = (
   "Late results",
   [replay("one history by QCHECK_SEED", `Quick, draw), ...examples]
   @ reports
+  @ regressions
   @ QuickAndSlow.law(
       ~quick=2,
       ~count=96,

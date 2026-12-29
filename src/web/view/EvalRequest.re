@@ -15,7 +15,8 @@ let queue = (t, key, value) => {
     | None => WorkerClient.new_request_id()
     };
   t.request_id = Some(request_id);
-  t.batch = t.batch @ [(key, value)];
+  /* The last pass over a cell owns its entry. */
+  t.batch = List.Assoc.add(t.batch, ~equal=String.equal, key, value);
   request_id;
 };
 
@@ -30,7 +31,7 @@ let send = (t, ~pos_of_key, ~dispatch) =>
       );
     WorkerClient.request(
       ~request_id,
-      t.batch,
+      List.rev(t.batch),
       ~on_result=
         List.iter(~f=((key, result)) =>
           answer(
