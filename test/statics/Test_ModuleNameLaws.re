@@ -2128,6 +2128,19 @@ module Abstract = {
     } else {
       ignore(reject(use));
     };
+    /* The same applies to a member projected from a larger type.
+       Selecting the other member really does need the owner. */
+    let local = keyword ++ " " ++ name ++ ":Id=A in ";
+    let (shown, hidden) =
+      e.d.shadow
+        ? ("(a=Int,b=" ++ name ++ ".T)..a", "(a=Int,b=" ++ name ++ ".T)..b")
+        : (
+          "{type K=Int; type U=" ++ name ++ ".T}..K",
+          "{type K=Int; type U=" ++ name ++ ".T}..U",
+        );
+    let leave = (v, t) => pre ++ fmt("let x=(%s(%s:%s)) in x", local, v, t);
+    public_result(leave("1", shown), "1");
+    ignore(reject(leave(name ++ ".x", hidden)));
   };
 
   /* Replacing an alias by the path it names on the inside of a seal
