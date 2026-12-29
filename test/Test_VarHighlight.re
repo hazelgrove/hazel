@@ -1408,6 +1408,7 @@ let tests = (
                 InfoTPat(_) |
                 InfoMod(_) |
                 InfoSig(_) |
+                InfoHyp(_) |
                 InfoMPat(_) |
                 InfoDrv(_) |
                 Secondary(_),

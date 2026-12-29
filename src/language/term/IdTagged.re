@@ -64,22 +64,12 @@ module IdTag = {
        tokens). Printing uses it verbatim after validating it still
        matches the term's value; None for rebuilt/internal terms. */
     lexeme: option(string),
-    /* The checked path of a free value in a proposition. It is kept
-       beside the expression, including when a cast outlives the
-       module aliases in scope here. Constructors keep their name. */
-    [@default None]
-    quoted: option(quoted),
     /* The names a type was written by, before they were written out, for
        showing it (Naming). No part of what the type is:
        comparison and hashing do not see it. */
     [@equal (_, _) => true]
     called: names,
   }
-  and quoted =
-    | FreeName(TyVar.t)
-    /* The binder of the spelling in the quotation, for substitution,
-       and its canonical path, for comparison across second names. */
-    | ModulePath(Id.t, Grammar.typ_t(t))
   and names =
     /* The outermost first, `U` before `T` in `type U = T`. Empty for any other
        term, and for a type that no name was given to. */
@@ -104,7 +94,6 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
-    quoted: None,
     called: Names([]),
   };
 
@@ -115,7 +104,6 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
-    quoted: None,
     called: Names([]),
   };
 
@@ -135,7 +123,6 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
-    quoted: None,
     called: Names([]),
   };
 
@@ -153,7 +140,6 @@ module IdTag = {
     secondary,
     incomplete,
     lexeme,
-    quoted: None,
     called: Names([]),
   };
 
@@ -325,7 +311,6 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
       secondary: IdTag.empty_secondary,
       incomplete: [],
       lexeme: annotation.lexeme,
-      quoted: annotation.quoted,
       called: annotation.called,
     },
   };

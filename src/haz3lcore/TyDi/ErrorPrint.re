@@ -22,8 +22,7 @@ module Print = {
     ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
 
   /* An outermost implicit `poly` is left out before a type is printed
-     (typ_among). Those of the types in a proposition show, as they can be all
-     that two `proof_of` types differ in. */
+     (typ_among). */
   let typ_settings = {
     ...settings,
     show_ascriptions: true,
@@ -360,26 +359,21 @@ let module_member_is_type_parts = (name: Var.t): list(part) => [
 let compare_fun_parts = ({ ty, found }: Mark.compare_fun): list(part) => {
   /* fun_in reports the offending type, even through an alias, tuple,
      sum or list. A member may contain it several levels down. */
-  let kind =
-    switch (Typ.term_of(found.ty)) {
-    | ProofOf(_) => "proof"
-    | _ => "function"
-    };
   [Text("Values of type "), Typ(ty), Text(" cannot be compared: ")]
   @ (
     switch (found.members) {
     | [] when Typ.fast_equal(ty, found.ty) => [
-        Text(kind ++ "s have no equality"),
+        Text("functions have no equality"),
       ]
     | [] => [
-        Text("the " ++ kind ++ " type "),
+        Text("the function type "),
         Typ(found.ty),
         Text(" has no equality"),
       ]
     | members => [
         Text("the type of member "),
         Code(String.concat(~sep=".", members)),
-        Text(" includes the " ++ kind ++ " type "),
+        Text(" includes the function type "),
         Typ(found.ty),
         Text(", which has no equality"),
       ]
@@ -523,7 +517,6 @@ let core_mark_string =
   | ModuleTypeMemberMismatch(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | TPatShadowsType(_)
   | TPatNotAVar(_)
@@ -619,11 +612,6 @@ let exp_mark_to_string =
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
-  | BadTheorem(typ) =>
-    prn(
-      "Theorem pattern is not of the form p : t, got %s",
-      Print.typ_in(ctx, typ),
-    )
   | LabelNotFound(name, labels) =>
     string_of_parts(ctx, label_not_found_parts(name, labels))
   | HiddenType(error) => hidden_type(error)
@@ -799,7 +787,6 @@ let typ_mark_string =
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | UnexpectedLabelSort(_)
   | TPatShadowsType(_)
@@ -854,7 +841,6 @@ let sig_mark_string: Mark.t => string =
   | ModuleMemberIsType(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
   | ModuleTypeMemberMismatch(_)
@@ -924,7 +910,6 @@ let tpat_mark_string: Mark.t => string =
   | SigDuplicateMember(_)
   | BadOperator(_)
   | BadLivelitModel(_)
-  | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
   | BadToken(_)
@@ -1030,6 +1015,7 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | Some(m) => sig_mark_string(m)
     | None => "(static error)"
     }
+  | InfoHyp(_)
   | Secondary(_) => "(static error)"
   };
 
@@ -1054,6 +1040,7 @@ let term_string_of: Info.t => string =
   | InfoSig({ user_term, _ }) => Print.term(Sig(user_term))
   | InfoMPat({ user_term, _ }) => Print.term(MPat(user_term))
   | InfoLabel({ user_term, _ }) => Print.term(Label(user_term))
+  | InfoHyp({ user_term, _ }) => Print.term(Hyp(user_term))
   | Secondary(_) => failwith("ChatLSP: term_string_of: Secondary");
 
 let all = (info_map: Statics.Map.t): list(string) => {

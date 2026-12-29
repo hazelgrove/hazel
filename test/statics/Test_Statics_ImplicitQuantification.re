@@ -190,8 +190,7 @@ let exp_forms: list((string, bool, Exp.term)) = {
     ("a sequence", false, Seq(e, e)),
     ("a test", false, Test(e)),
     ("a hinted test", false, HintedTest(e, e)),
-    ("a theorem", false, Theorem(p, e, e)),
-    ("a proof", true, ProofObject(e)),
+    ("a theorem", false, Theorem(Hyp.fresh(Var("t")), e, e)),
     ("a forall", true, Forall(p, e)),
     ("a fixpoint", false, FixF(p, e, None)),
     ("parentheses", false, Parens(one)),
@@ -303,11 +302,6 @@ let typ_forms: list((string, list(Typ.t), Typ.t)) = {
       "a variable free beside a binder of its name",
       [a],
       prod([Typ.fresh(Poly(tpat_var("a"), typ_var("a"))), a]),
-    ),
-    (
-      "a proof",
-      [],
-      Typ.fresh(ProofOf(Exp.fresh(Asc(Exp.fresh(EmptyHole), a)))),
     ),
   ];
 };
@@ -846,6 +840,7 @@ let tests = (
                   | Ctx.TVarEntry({ name, _ }) => Some(TyVar.written(name))
                   | VarEntry(_)
                   | ConstructorEntry(_)
+                  | TheoremEntry(_)
                   | LivelitEntry(_) => None,
               )
               @ acc

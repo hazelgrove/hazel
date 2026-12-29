@@ -126,7 +126,6 @@ and named_at = (m, e: Exp.t, analyzed: option(Info.exp)): named =>
       TypFun(_) |
       FixF(_) |
       Forall(_) |
-      ProofObject(_) |
       Test(_) |
       HintedTest(_) |
       UnOp(_) |
@@ -215,7 +214,7 @@ let rec paths_of_vars =
       | Some(
           InfoExp(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) | InfoMod(_) |
           InfoSig(_) |
-          InfoMPat(_) |
+          InfoHyp(_) | InfoMPat(_) |
           InfoLabel(_) |
           Secondary(_),
         )

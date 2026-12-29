@@ -16,6 +16,13 @@ type kind =
      `typfun` the definition writes calls by this name instead
      (ImplicitQuantification.call_otherwise). */
   | Called(string);
+/* A named fact. Its name shadows only other facts. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type theorem_entry = {
+  name: Var.t,
+  id: Util.Id.t,
+  prop: TermBase.exp_t,
+};
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type module_aliases = list((TermBase.typ_t, TermBase.typ_t));
@@ -63,7 +70,8 @@ type entry =
   | VarEntry(var_entry)
   | ConstructorEntry(var_entry)
   | TVarEntry(tvar_entry)
-  | LivelitEntry(LivelitCtx.raw_livelit);
+  | LivelitEntry(LivelitCtx.raw_livelit)
+  | TheoremEntry(theorem_entry);
 
 /* Maps by the name of a binding. */
 module TyVarMap: {
@@ -95,6 +103,7 @@ let empty_post_elaboration: t;
 
 /* Bind names already resolved to their sites by Typ.bind_tvar/bind_var. */
 let extend: (t, entry) => t;
+let extend_theorem: (t, theorem_entry) => t;
 let extend_tvar: (t, tvar_entry) => t;
 let extend_alias:
   (t, TyVar.t, Id.t, ~typ_kind: TypKind.t=?, TermBase.Typ.t) => t;
@@ -187,3 +196,4 @@ let filter_stepper_filter_variables: t => t;
 
 let pp_custom_statics: (Format.formatter, custom_statics) => unit;
 let pp_entry: (Format.formatter, entry) => unit;
+let get_theorem_entries: t => list(theorem_entry);

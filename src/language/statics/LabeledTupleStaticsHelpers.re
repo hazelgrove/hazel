@@ -75,7 +75,7 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
+
   | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -151,7 +151,6 @@ let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
     | Parens(_)
     | Projector(_)
     | Deferral
-    | ProofOf(_)
     | ProdExtension(_)
     | TypeMember(_)
     | Sig(_) => false
@@ -175,9 +174,8 @@ let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool => {
   | TypTuple(_)
   | Deferral
   | Label(_)
-  | Poly(_)
-  | Sig(_)
-  | ProofOf(_) => true
+    | Poly(_)
+    | Sig(_) => true
   /* An application that is still one is of a type variable, or of a recursive
      type with no unrolling. */
   | TypParamAp(_) => Option.is_none(Typ.recursive_head(head))
@@ -217,7 +215,7 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
   | Projector(_)
   | Rec(_)
   | Poly(_)
-  | ProofOf(_)
+
   | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
@@ -309,7 +307,6 @@ let value_positions = (e: Exp.t): list(Exp.t) =>
   | Dot(_)
   | LivelitName(_)
   | Var(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | Ap(_)
@@ -350,7 +347,6 @@ let literal_entries = (e: Exp.t): option(list(TupleEntry.t(Exp.t))) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -460,7 +456,6 @@ let is_constructed_exp = (ctx: Ctx.t, e: Exp.t): bool => {
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -628,7 +623,7 @@ let shape_mismatch_message =
     | Projector(_)
     | Rec(_)
     | Poly(_)
-    | ProofOf(_)
+
     | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
@@ -794,7 +789,7 @@ let repeats_explain_misfit =
     | Projector(_)
     | Rec(_)
     | Poly(_)
-    | ProofOf(_)
+
     | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)

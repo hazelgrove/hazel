@@ -22,9 +22,8 @@ open Grammar;
    per argument pattern. The `let` items of a module have the same sugar.
 
    The surface parser produces `Let(Ap(Var(f), args), def, body)` (optionally
-   wrapped in `Asc(_, ret_ty)`). Statics elaborates it away: its `Let` and
-   `ModLet` cases check the desugared binding. But terms that are not elaborated, such as
-   the proposition in a `proof_of` type, keep it, so whatever follows the
+   wrapped in `Asc(_, ret_ty)`). Statics elaborates it away in `Let`
+   and `ModLet`. Terms that have yet to be elaborated keep it, so whatever follows the
    binding structure of a `let` has to go through `desugar` (or `binder`) too:
    `f` is bound in the body, and the parameters in the definition. This file
    is below Pat and Exp so that all of them can; FunctionSugar has what statics

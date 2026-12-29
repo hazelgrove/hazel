@@ -2,8 +2,8 @@ open Language;
 module G = IdTagged.FreshGrammar;
 
 /* Programs about which type a name means: aliases, `typfun`s, constructors and
-   modules that shadow each other, drawn from few names, also in the propositions
-   of `proof_of` types. Each name used as a type is declared above its use, but
+   modules that shadow each other, drawn from few names, also in expressions
+   in type holes. Each name used as a type is declared above its use, but
    for [free], which an annotation quantifies and nothing declares: so a
    declaration of any of [names] above a program captures nothing in it. */
 
@@ -219,7 +219,11 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
             {
               let* e = sub(scope);
               let+ rest = rest(scope);
-              G.Exp.let_(annotated("p", G.Typ.proof_of(e)), hole(), rest);
+              G.Exp.let_(
+                annotated("p", G.Typ.unknown(Hole(MultiHole([Exp(e)])))),
+                hole(),
+                rest,
+              );
             },
           ),
           (

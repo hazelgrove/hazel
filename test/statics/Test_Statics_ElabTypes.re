@@ -14,7 +14,7 @@
    NOT LOOKED AT in the default (Exact) mode: what a builtin gives that has
    statics of its own (labels of tuples), names and
    constructors that are free, terms that did not parse, livelits,
-   theorems and proofs, a partial application that a labeled argument is still to
+   theorems, a partial application that a labeled argument is still to
    come for. */
 
 open Language;
@@ -68,13 +68,14 @@ let published = ty =>
 
 /* A cast to a bare unknown does not write a label on a tuple. A
    closed or unknown label on a field of type ? may be present only in
-   its type. Compare those entries as bare ? if needed, retaining every
-   known name and every actual field type. */
+   its type. Use the closed unlabeled entry of an elaborated tuple.
+   Opening it instead would disagree with a closed parameter field
+   such as _=b when unfolding a recursive application at b = ?. */
 let as_written = t => {
   let field = entry => {
     let ty = Typ.strip_wrappers(TupleEntry.value(entry));
     Typ.is_unknown(ty) && Option.is_none(TupleEntry.known_label_name(entry))
-      ? Grammar.Unlabeled(ty) : entry;
+      ? TupleEntry.close_type_if(true, Grammar.Unlabeled(ty)) : entry;
   };
   let f_typ = (continue, t: Typ.t) =>
     switch (t.term) {
@@ -219,6 +220,7 @@ let builtins: Lazy.t(list((Var.t, found))) =
           ))
         | ConstructorEntry(_)
         | TVarEntry(_)
+        | TheoremEntry(_)
         | LivelitEntry(_) => None,
     )
   );
@@ -489,17 +491,15 @@ let rec type_of =
     | LabelLit(name) => gradual ? Some(Label(name) |> temp) : None
     | LivelitName(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_) when !gradual => None
     | LivelitName(name) =>
       switch (Ctx.lookup_livelit(Builtins.ctx_init(None), name)) {
       | None => indet
       | Some(lit) => Some(lit.expansion_t)
       }
-    | Theorem(p, statement, body) =>
+    | Theorem(_, statement, body) =>
       ignore(go(statement));
-      type_of(~at, bound(p, Some(ProofOf(statement) |> temp)) @ env, body);
-    | ProofObject(statement) => Some(ProofOf(statement) |> temp)
+      go(body);
     | Forall(p, body) =>
       ignore(type_of(~at, bound(p, Some(unknown)) @ env, body));
       Some(Atom(Bool) |> temp);
@@ -949,6 +949,7 @@ let differing =
       | InfoTPat(_)
       | InfoMod(_)
       | InfoSig(_)
+      | InfoHyp(_)
       | InfoMPat(_)
       | Secondary(_) => (),
     info_map,
@@ -2095,6 +2096,8 @@ let labels_of_the_type_only =
     test_case("an entry whose type alone has a `_` or a hole", `Quick, () =>
       List.iter(
         [
+          "type T(a,b) = (_=T(a,b), _=b) in let u : T(Int, ?) = ? in case u | (x2, _) :: _ => (_=(_=(?, ?), _=(?, ?)), u) | _ => (((?, ?), _=u), _=u) end",
+          "type T(b) = (_=T(b), _=b) in let u : T(?) = (_=?, _=7) in case true | true => (_=(_=(?, ?), _=(?, ?)), u) | _ => (((?, ?), _=u), _=u) end",
           "type T(a) = + N + C((x=Int, _=a)) in C((true, (1 : ?)))",
           "type T(a) = + N + C((x=Int, _=a)) in C((1, (1 : ?)))",
           "let t : (Int, _=?) = (1, (true : ?)) in t",

@@ -87,6 +87,7 @@ module Local = {
       | InfoTyp(_)
       | InfoTPat(_)
       | InfoSig(_)
+      | InfoHyp(_)
       | InfoMPat(_)
       | InfoLabel(_)
       | Secondary(_) => false

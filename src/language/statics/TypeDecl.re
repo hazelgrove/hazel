@@ -76,7 +76,7 @@ let needs_entries_of_itself = (ctx, name, body) => {
     | Poly(_)
     | TypParamAp(_)
     | TypTuple(_)
-    | ProofOf(_)
+
     | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
@@ -358,8 +358,7 @@ and close_in = (~scope, ~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
           | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
           | TypAbs(tp, body) => TypAbs(tp, under(tp, body)) |> rewrap
           /* Terms as the user wrote them */
-          | Unknown(_)
-          | ProofOf(_) => ty
+          | Unknown(_) => ty
           | Sig(Closed(_))
           | Atom(_)
           | DrvQuoteTy(_)

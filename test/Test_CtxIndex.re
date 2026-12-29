@@ -94,6 +94,7 @@ let entry_name: Ctx.entry => string =
   | VarEntry({ name, _ })
   | ConstructorEntry({ name, _ })
   | TVarEntry({ name, _ }) => TyVar.written(name)
+  | TheoremEntry({ name, _ })
   | LivelitEntry({ name, _ }) => name;
 
 /* Every ctx statics records for a program. */
@@ -188,6 +189,7 @@ let disagreements = (ctx: Ctx.t): list(string) => {
         | TVarEntry({ name, in_term, _ }) => [name, in_term]
         | VarEntry({ name, _ }) => [name]
         | ConstructorEntry(_)
+        | TheoremEntry(_)
         | LivelitEntry(_) => []
         }
       )
@@ -196,7 +198,7 @@ let disagreements = (ctx: Ctx.t): list(string) => {
     switch (entries) {
     | []
     | [TVarEntry(_) | VarEntry(_), ..._] => entries
-    | [ConstructorEntry(_) | LivelitEntry(_), ...rest] => type_scope(rest)
+    | [ConstructorEntry(_) | TheoremEntry(_) | LivelitEntry(_), ...rest] => type_scope(rest)
     };
   (
     phys_equal(Ctx.type_scope(ctx), type_scope(ctx.entries))

@@ -60,8 +60,6 @@ let ident_or_keyword = function
   | "undefined" -> UNDEF
   | "theorem" -> THEOREM
   | "forall" -> FORALL
-  | "proof_object" -> PROOF_OBJECT
-  | "proof_of" -> PROOF_OF
   (* Menhir has no derivation syntax, and the editor expands these words as
      form openers rather than names or labels. *)
   | "of_prop" | "of_ctx" | "of_jdmt"

@@ -197,9 +197,9 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | FixF(p, e, None) =>
           let (env', p') = in_pat(avoid, env, env, p);
           FixF(p', go(avoid, env', e), None) |> rewrap;
+        // A theorem's name is in the theorem namespace and binds no variable
         | Theorem(p, e1, e2) =>
-          let (env', p') = in_pat(avoid, env, env, p);
-          Theorem(p', go(avoid, env, e1), go(avoid, env', e2)) |> rewrap;
+          Theorem(p, go(avoid, env, e1), go(avoid, env, e2)) |> rewrap
         | Forall(pat, e) =>
           let (env', pat') = in_pat(avoid, env, env, pat);
           Forall(pat', go(avoid, env', e)) |> rewrap;
@@ -237,7 +237,7 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | BuiltinFun(_)
         | Asc(_)
         | LivelitName(_)
-        | ProofObject(_)
+
         | Undefined => cont(e)
         };
       },
@@ -384,7 +384,7 @@ and in_pat =
     (
       ~renames: option(Var.t => bool)=?,
       avoid: avoid,
-      env_outer: Environment.t(Exp.t), // The environment outside the binding form, used in ProofOfs
+      env_outer: Environment.t(Exp.t), // The environment outside the binding form, for ascribed types
       env_acc: Environment.t(Exp.t), // The environment being built up to avoid capture
       p: Pat.t,
     )

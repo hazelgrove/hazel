@@ -154,7 +154,6 @@ let custom_statics_of_head =
   | LivelitName(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -477,7 +476,6 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
   | LivelitName(_)
   | Var(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -563,6 +561,8 @@ let rec any_to_info_map =
   | Pat(p) =>
     let (info, elab, m) =
       upat_to_info_map(
+        /* A pattern in a hole has no body in which to use its names. */
+        ~warn_unused=false,
         ~only_type,
         ~is_synswitch=false,
         ~co_ctx=CoCtx.empty,
@@ -593,6 +593,7 @@ let rec any_to_info_map =
     let (co_ctx, l, m) =
       label_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, l, m);
     (co_ctx, Label(l), m);
+  | Hyp(h) => hyp_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, h, m)
   | Any () => (CoCtx.empty, Any(), m)
   }
 and multi =
@@ -1498,7 +1499,7 @@ and uexp_to_info_map_core =
          which reuse_probe repairs. This is exact whatever the binders
          shadow (but for the id of a tuple definition's expected type, which
          the final pass would build afresh). The co_ctx does not record
-         every mention (it leaves out uses in proof_object, in proof_of
+         every mention (it leaves out uses
          types and in the labels of patterns and types), so names_binders,
          which looks at the definition itself, must find none either.
 
@@ -1551,6 +1552,7 @@ and uexp_to_info_map_core =
           | Rul(_)
           | Mod(_)
           | Sig(_)
+          | Hyp(_)
           | MPat(_)
           | Label(_)
           | Any(_) => ()
@@ -2038,6 +2040,7 @@ and uexp_to_info_map_core =
         | Drv(_)
         | Mod(_)
         | Sig(_)
+        | Hyp(_)
         | MPat(_)
         | Label(_)
         | Any(_) =>
@@ -3204,7 +3207,7 @@ and uexp_to_info_map_core =
           | Label(_)
           | Rec(_)
           | Poly(_)
-          | ProofOf(_)
+
           | Path(_)
           | ProdProjection(_)
           | ProdExtension(_)
@@ -3228,7 +3231,7 @@ and uexp_to_info_map_core =
         | Label(_)
         | Rec(_)
         | Poly(_)
-        | ProofOf(_)
+
         | Path(_)
         | ProdProjection(_)
         | ProdExtension(_)
@@ -4040,92 +4043,38 @@ and uexp_to_info_map_core =
           SubexpProbeTargets.union_all([f.probe_targets, body.probe_targets]),
         m,
       );
-    | Theorem({ term: Var(_), _ } as p, e1, e2) =>
-      let (e1', goal, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
-      let p' =
-        binder_info(
-          ~ana=
-            ImplicitQuantification.resolve_written(
-              ctx,
-              Typ.fresh(ProofOf(e1)),
-            ),
-          p,
-        );
-      let (e2, e2_elab, m) = go(~result, ~ctx=p'.ctx, ~ana, e2, m);
-      let (p, p_elab, m) =
-        go_pat(
-          ~is_synswitch=false,
-          ~warn_unused=false,
-          ~co_ctx=e2.co_ctx,
-          ~ana=p'.ty,
-          p,
+    | Theorem(name, e1, e2) =>
+      let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
+      let (name_co_ctx, _, m) =
+        hyp_to_info_map(
+          ~only_type,
+          ~probe_ids,
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          name,
           m,
         );
-      let leave = Typ.leave_scope(~inner=p'.ctx, ~outer=ctx);
+      let body_ctx =
+        switch (Hyp.name(name)) {
+        | Some(x) =>
+          Ctx.extend_theorem(
+            ctx,
+            {
+              name: x,
+              id: Hyp.rep_id(name),
+              prop: e1_elab,
+            },
+          )
+        | None => ctx
+        };
+      let (e2, e2_elab, m) = go(~result, ~ctx=body_ctx, ~ana, e2, m);
       add(
-        ~elab_term=Theorem(p_elab, goal, e2_elab) |> rewrap,
-        ~disputed=_ => ModuleHelpers.map_dispute(e2.disputed, ~f=leave),
+        ~elab_term=Theorem(name, e1_elab, e2_elab) |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
         ~marks=[],
-        ~co_ctx=
-          CoCtx.union([
-            p.typ_co_ctx,
-            e1'.co_ctx,
-            CoCtx.mk(ctx, p.ctx, e2.co_ctx),
-          ]),
+        ~co_ctx=CoCtx.union([name_co_ctx, e1'.co_ctx, e2.co_ctx]),
         ~probe_targets=
-          SubexpProbeTargets.union_all([
-            p.probe_targets,
-            e1'.probe_targets,
-            e2.probe_targets,
-          ]),
-        m,
-      );
-    | Theorem(p, e1, e2) =>
-      let (e1', goal, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
-      let p' = binder_info(~ana=syn, p);
-      let (e2, e2_elab, m) = go(~result, ~ctx=p'.ctx, ~ana, e2, m);
-      let (p, p_elab, m) =
-        go_pat(
-          ~is_synswitch=false,
-          ~warn_unused=false,
-          ~co_ctx=e2.co_ctx,
-          ~ana=syn,
-          p,
-          m,
-        );
-      let leave = Typ.leave_scope(~inner=p'.ctx, ~outer=ctx);
-      let elab_syn_ty = leave(e2.elab_syn_ty);
-      add(
-        ~elab_term=Theorem(p_elab, goal, e2_elab) |> rewrap,
-        ~disputed=_ => ModuleHelpers.map_dispute(e2.disputed, ~f=leave),
-        ~elab_syn_ty,
-        ~syn_ty=leave(e2.syn_ty),
-        ~marks=[BadTheorem(elab_syn_ty)],
-        ~co_ctx=
-          CoCtx.union([
-            p.typ_co_ctx,
-            e1'.co_ctx,
-            CoCtx.mk(ctx, p.ctx, e2.co_ctx),
-          ]),
-        ~probe_targets=
-          SubexpProbeTargets.union_all([
-            p.probe_targets,
-            e1'.probe_targets,
-            e2.probe_targets,
-          ]),
-        m,
-      );
-    | ProofObject(e) =>
-      let (info, goal, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
-      add(
-        ~elab_term=ProofObject(goal) |> rewrap,
-        ~elab_syn_ty=
-          ImplicitQuantification.resolve_written(ctx, Typ.temp(ProofOf(e))),
-        ~marks=[],
-        /* Evaluation records the theorem with its variables' values. */
-        ~co_ctx=info.co_ctx,
-        ~probe_targets=info.probe_targets,
+          SubexpProbeTargets.union_all([e1'.probe_targets, e2.probe_targets]),
         m,
       );
     | FixF(p, e, env) =>
@@ -4401,7 +4350,6 @@ and uexp_to_info_map_core =
         | Projector(_)
         | Rec(_)
         | Poly(_)
-        | ProofOf(_)
         | Path(_)
         | ProdProjection(_)
         | ProdExtension(_)
@@ -7927,17 +7875,6 @@ and resolved_utyp_to_info_map_once =
       ~ty=TypAbs(utpat, body.ty) |> rewrap,
       m,
     );
-  | ProofOf(e) =>
-    let (e, _, m) =
-      uexp_to_info_map(
-        ~only_type,
-        ~ctx,
-        ~ancestors=ancestors_inclusive,
-        ~ana=Atom(Bool) |> Typ.temp,
-        e,
-        publish(m),
-      );
-    add(~co_ctx=e.co_ctx, ~ty=utyp, m);
   | Rec(utpat, tbody) =>
     /* The body is read with the binder standing for the whole type, closed, so
        whatever it expands to is closed. */
@@ -8678,6 +8615,7 @@ and sig_to_info_map =
       | Rul(_)
       | Mod(_)
       | Sig(_)
+      | Hyp(_)
       | MPat(_)
       | Label(_)
       | Drv(_)
@@ -8929,6 +8867,43 @@ and label_to_info_map =
       Written.put(pending, IdTagged.ids(l), info, m),
     )
   };
+}
+and hyp_to_info_map =
+    (
+      ~only_type,
+      ~ctx,
+      ~ancestors,
+      ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
+      h: Hyp.t,
+      m: Map.t,
+    )
+    : (CoCtx.t, Any.t, Map.t) => {
+  let (co_ctx, m) =
+    switch (h.term) {
+    | Invalid(_)
+    | EmptyHole
+    | Var(_) => (CoCtx.empty, m)
+    | MultiHole(tms) =>
+      let (co_ctxs, _, m) =
+        multi(
+          ~only_type,
+          ~ctx,
+          ~ancestors=[Hyp.rep_id(h), ...ancestors],
+          ~probe_ids,
+          m,
+          tms,
+        );
+      (CoCtx.union(co_ctxs), m);
+    };
+  let info =
+    Info.InfoHyp({
+      id: Hyp.rep_id(h),
+      user_term: h,
+      cls: Hyp(Hyp.cls_of_term(h.term)),
+      ctx,
+      ancestors,
+    });
+  (co_ctx, Hyp(h), add_info(IdTagged.ids(h), info, m));
 };
 
 /* Only a rule knows that what it goes to is applied, or written at a type. */
@@ -8987,7 +8962,7 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
 /* Polymorphic compare and hash take 0.0 and -0.0 as equal, so a key holding
    a zero float literal (in `ana`, `ctx` or `e`) must also be told apart by
    `FloatLitBits.of_key`, the bits of every float literal: else an
-   id-preserving edit 0.0 -> -0.0 (in the program, or in a proof type or
+   id-preserving edit 0.0 -> -0.0 (in the program or
    context binding) would hit the cache and return the old elaboration.
 
    `of_key` walks the whole key, builtins ctx included, so running it on

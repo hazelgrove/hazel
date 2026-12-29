@@ -646,6 +646,7 @@ let binder_repaired_everywhere_inside = (name, code, kinds) =>
         | InfoSig(_) => [(info, "sig")]
         | InfoMPat(_) => [(info, "mpat")]
         | InfoLabel(_) => [(info, "label")]
+        | InfoHyp(_) => [(info, "hyp")]
         | Secondary(_) => [(info, "secondary")]
         | InfoDrv(_) => []
         };

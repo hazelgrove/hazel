@@ -1938,6 +1938,7 @@ let with_unnameable = (ctx: Ctx.t, ty: Typ.t): Ctx.t =>
             && Option.is_none(TyVar.as_written(in_term))
           | VarEntry(_)
           | ConstructorEntry(_)
+          | TheoremEntry(_)
           | LivelitEntry(_) => false
           }
         );

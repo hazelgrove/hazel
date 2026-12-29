@@ -98,7 +98,6 @@ let forms = (): list((string, Typ.t)) => [
       ),
     ),
   ),
-  ("proof", t(ProofOf(exp(Var("p"))))),
   (
     "projection",
     t(ProdProjection(record("x", int_()), label_of(Label("x")))),
@@ -225,7 +224,6 @@ let one_part_changed = (): list((string, Typ.t)) => [
       ),
     ),
   ),
-  ("proof", t(ProofOf(exp(Var("q"))))),
   (
     "projection",
     t(ProdProjection(record("x", bool_()), label_of(Label("x")))),
@@ -1625,6 +1623,7 @@ let coverage_tests =
             | Typ(ty) => sig_item(SigType(tvar("T"), Some(ty)))
             | Exp(_)
             | Mod(_)
+            | Hyp(_)
             | MPat(_)
             | Rul(_)
             | Drv(_)

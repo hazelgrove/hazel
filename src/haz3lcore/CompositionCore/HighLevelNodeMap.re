@@ -60,7 +60,6 @@ module Utils = {
     | LivelitName(_)
     | TyAlias(_)
     | Theorem(_, _, _)
-    | ProofObject(_)
     | Forall(_, _)
     | Projector(_, _)
     | Var(_)
@@ -468,7 +467,7 @@ let rec build_children =
                   | Some(Typ(typ)) => Some(typ_to_info(typ))
                   | Some(
                       Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
-                      MPat(_) |
+                      Hyp(_) | MPat(_) |
                       Label(_) |
                       Any(_),
                     )
@@ -662,6 +661,7 @@ let binding_id_to_syntax_projector_target_id =
     | InfoTyp(_)
     | InfoTPat(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | Secondary(_) => None

@@ -2087,7 +2087,7 @@ let clippable_guard_tests = {
            and gave tpats comma and application molds (`T(a, b)`).
            89 -> 90 labels, one more at each sort but Rul: a signature's
            `module M`, whose bare `module` is an identifier's token too. The same holds for the new single-token `type`. */
-        "Exp 69/92 | Pat 11/92 | Typ 19/92 | TPat 7/92 | Rul 1/92",
+        "Exp 68/90 | Pat 11/90 | Typ 18/90 | TPat 7/90 | Rul 1/90",
         table,
       )
     ),

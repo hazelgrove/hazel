@@ -131,6 +131,7 @@ let definitions_in =
       | VarEntry({ name, typ, _ }) => members_of(Var(name) |> Typ.temp, typ)
       | TVarEntry(_)
       | ConstructorEntry(_)
+      | TheoremEntry(_)
       | LivelitEntry(_) => [],
   );
 };
@@ -193,6 +194,7 @@ let other_names = (definitions, ctx: Ctx.t, called: IdTagged.IdTag.called) => {
              )
         | TVarEntry(_)
         | ConstructorEntry(_)
+        | TheoremEntry(_)
         | LivelitEntry(_) => [],
     );
   let definitions = Lazy.force(definitions);
@@ -427,7 +429,6 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     | DrvQuoteTy(_)
     | Deferral
     | Label(_) => ty
-    | ProofOf(_) => ty
     | Rec(tp, body) => Rec(tp, under(tp, body)) |> rewrap
     | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
     | TypAbs(tp, body) => TypAbs(tp, under(tp, body)) |> rewrap

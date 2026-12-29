@@ -69,7 +69,7 @@ let rec target_subterm_ids =
       | ModType(_) => []
       }
     | Some(
-        Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+        Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | Hyp(_) | MPat(_) |
         Label(_) |
         Any(_),
       )

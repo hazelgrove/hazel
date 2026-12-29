@@ -214,7 +214,6 @@ let form = (any: Any.t): Any.t => {
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | TyAlias(_)
     | Use(_)
@@ -366,7 +365,7 @@ let form = (any: Any.t): Any.t => {
     | Label(_)
     | Rec(_)
     | Poly(_)
-    | ProofOf(_)
+
     | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)

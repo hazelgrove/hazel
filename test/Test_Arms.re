@@ -199,6 +199,7 @@ let measured_projections = (editor: Editor.Model.t): list(projection) => {
            | Drv(_)
            | Mod(_)
            | Sig(_)
+           | Hyp(_)
            | MPat(_)
            | Label(_)
            | Any () => false
@@ -228,6 +229,7 @@ let measured_projections = (editor: Editor.Model.t): list(projection) => {
        | Drv(_)
        | Mod(_)
        | Sig(_)
+       | Hyp(_)
        | MPat(_)
        | Label(_)
        | Any () => None
@@ -464,6 +466,7 @@ let entry_label_error_stays_on_label =
         InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoDrv(_) | InfoTPat(_) |
         InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         InfoLabel(_) |
         Secondary(_),
@@ -569,6 +572,7 @@ let projection_drawing_law = {
               InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoDrv(_) | InfoTPat(_) |
               InfoMod(_) |
               InfoSig(_) |
+              InfoHyp(_) |
               InfoMPat(_) |
               Secondary(_),
             )

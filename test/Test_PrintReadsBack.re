@@ -54,6 +54,7 @@ module OfForms = {
     | Pat
     | Typ
     | TPat => Written.atoms(sort)
+    | Hyp => [|"t", "lemma", "?"|]
     | MPat => [|"M", "m", "?"|]
     | Label => [|"a", "`a b`", "_", "?"|]
     | Drv(Typ) => [|"Num", "Bool", "Unit", "a", "$t", "?"|]
@@ -141,6 +142,7 @@ module OfForms = {
     switch (sort) {
     /* These have no parentheses. */
     | Label
+    | Hyp
     | MPat
     | Drv(TPat) => atom(sort)
     | Exp

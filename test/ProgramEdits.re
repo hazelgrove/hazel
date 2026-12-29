@@ -247,7 +247,6 @@ let edit_type = (index, change, place: place, exp: Exp.t): option(Exp.t) => {
         let term: Exp.term =
           switch (e.term) {
           | Let(p, d, b) => Let(pat(p), d, b)
-          | Theorem(p, d, b) => Theorem(pat(p), d, b)
           | ModuleExp(p, d, b) =>
             ModuleExp(TermBase.MPat.map_term(~f_typ, p), d, b)
           | Parens(b) => Parens(definitions(b))

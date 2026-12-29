@@ -61,6 +61,7 @@ let ctx_entries = {
               name: at(e.name),
             })
           | ConstructorEntry(_)
+          | TheoremEntry(_)
           | LivelitEntry(_) => entry
           },
       ctx_entries,
@@ -86,6 +87,7 @@ let ctx_entries = {
             typ: resolve(e.typ),
           })
         | TVarEntry({ kind: Abstract | Called(_), _ })
+        | TheoremEntry(_)
         | LivelitEntry(_) => entry
         },
     named,

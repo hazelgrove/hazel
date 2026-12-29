@@ -22,18 +22,8 @@ module IdTag: {
     secondary: secondary_runs,
     incomplete: incomplete_tiles,
     lexeme: option(string),
-    /* The checked path of a free value in a proposition. It is kept
-       beside the expression, including when a cast outlives the
-       module aliases in scope here. Constructors keep their name. */
-    [@default None]
-    quoted: option(quoted),
     called: names,
   }
-  and quoted =
-    | FreeName(TyVar.t)
-    /* The binder of the spelling in the quotation, for substitution,
-       and its canonical path, for comparison across second names. */
-    | ModulePath(Id.t, Grammar.typ_t(t))
   /* What a type was written by: names, or two that disagree, where types of
      different names met. */
   and names =
@@ -253,13 +243,11 @@ module FreshGrammar: {
     let theorem:
       (
         ~ann: IdTag.t=?,
-        Grammar.pat_t(IdTag.t),
+        Grammar.hyp_t(IdTag.t),
         Grammar.exp_t(IdTag.t),
         Grammar.exp_t(IdTag.t)
       ) =>
       Grammar.exp_t(IdTag.t);
-    let proof_object:
-      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t)) => Grammar.exp_t(IdTag.t);
     let forall:
       (~ann: IdTag.t=?, Grammar.pat_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
       Grammar.exp_t(IdTag.t);
@@ -517,8 +505,6 @@ module FreshGrammar: {
     let poly:
       (~ann: IdTag.t=?, Grammar.tpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.typ_t(IdTag.t);
-    let proof_of:
-      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t)) => Grammar.typ_t(IdTag.t);
     let empty_hole: (~ann: IdTag.t=?, unit) => Grammar.typ_t(IdTag.t);
   };
   module TPat: {
@@ -596,6 +582,14 @@ module FreshGrammar: {
     let asc:
       (~ann: IdTag.t=?, Grammar.mpat_t(IdTag.t), Grammar.typ_t(IdTag.t)) =>
       Grammar.mpat_t(IdTag.t);
+  };
+  module Hyp: {
+    let invalid: (~ann: IdTag.t=?, string) => Grammar.hyp_t(IdTag.t);
+    let empty_hole: (~ann: IdTag.t=?, unit) => Grammar.hyp_t(IdTag.t);
+    let multi_hole:
+      (~ann: IdTag.t=?, list(Grammar.any_t(IdTag.t))) =>
+      Grammar.hyp_t(IdTag.t);
+    let var: (~ann: IdTag.t=?, Var.t) => Grammar.hyp_t(IdTag.t);
   };
   module StepperFilter: {
     let filter:

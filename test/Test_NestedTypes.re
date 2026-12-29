@@ -94,6 +94,7 @@ let hole_in = (infos: Statics.Map.t): Info.exp =>
          | InfoTPat(_)
          | InfoMod(_)
          | InfoSig(_)
+         | InfoHyp(_)
          | InfoMPat(_)
          | InfoLabel(_)
          | Secondary(_) => None,
@@ -944,6 +945,7 @@ let walks = [
         | Some(
             InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTPat(_) | InfoMod(_) |
             InfoSig(_) |
+            InfoHyp(_) |
             InfoMPat(_) |
             InfoLabel(_) |
             Secondary(_),
@@ -964,15 +966,23 @@ let walks = [
       );
     },
   ),
-  /* A DAG type whose leaves hold expressions (proof_of) is walked once per
+  /* A DAG type whose leaves hold expressions in holes is walked once per
      object by FloatLitBits, while still distinguishing 0.0 from -0.0. */
   test_case(
-    "FloatLitBits walks a DAG type with proof_of once per object",
+    "FloatLitBits walks a DAG type with holes once per object",
     `Quick,
     () => {
       let bits_of = z =>
         FloatLitBits.of_key(
-          ~ana=doubled(30, t(ProofOf(Exp.fresh(Atom(Float(z)))))),
+          ~ana=
+            doubled(
+              30,
+              t(
+                Unknown(
+                  Hole(MultiHole([Exp(Exp.fresh(Atom(Float(z))))])),
+                ),
+              ),
+            ),
           ~ctx=Ctx.empty,
           Exp.fresh(EmptyHole),
         );
@@ -981,7 +991,7 @@ let walks = [
       check(int, "one float literal", 1, List.length(b0.bits));
       check(
         bool,
-        "0.0 vs -0.0 in proof_of DAG",
+        "0.0 vs -0.0 in type holes",
         false,
         List.equal(Int64.equal, b0.bits, b1.bits),
       );
@@ -1027,10 +1037,10 @@ let walks = [
       );
     },
   ),
-  /* Types nested inside Sig, ProofOf, or MultiHole must be cut too, while a
+  /* Types nested inside Sig or MultiHole must be cut too, while a
      DAG whose leaves are Sig is cut on the outside. */
   test_case(
-    "cut_to_show cuts shared DAG types inside Sig and ProofOf",
+    "cut_to_show cuts shared DAG types inside Sig and MultiHole",
     `Quick,
     () => {
       let deep = doubled(25, int_ty());
@@ -1084,27 +1094,35 @@ let walks = [
           ),
         );
       check(bool, "ExpToSegment any Sig is cut", true, is_cut(any_s));
-      let proof_exp =
+      let hole_exp =
         Exp.fresh(
           Asc(
             Exp.fresh(EmptyHole),
-            t(ProofOf(Exp.fresh(Asc(Exp.fresh(EmptyHole), deep)))),
+            t(
+              Unknown(
+                Hole(
+                  MultiHole([
+                    Exp(Exp.fresh(Asc(Exp.fresh(EmptyHole), deep))),
+                  ]),
+                ),
+              ),
+            ),
           ),
         );
-      let proof_s =
+      let hole_s =
         text(
           ExpToSegment.exp_to_segment(
             ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=cut_settings,
-            proof_exp,
+            hole_exp,
           ),
         );
-      check(bool, "ExpToSegment ProofOf is cut", true, is_cut(proof_s));
+      check(bool, "ExpToSegment MultiHole is cut", true, is_cut(hole_s));
       check(
         bool,
-        "ExpToSegment ProofOf short",
+        "ExpToSegment MultiHole short",
         true,
-        String.length(proof_s) < 3000,
+        String.length(hole_s) < 3000,
       );
       let deep_of_sig =
         doubled(

@@ -23,6 +23,7 @@ let continue = x => x;
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
        ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -84,6 +85,10 @@ type label_t = Grammar.label_t(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type label_term = Grammar.label_term(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type hyp_t = Grammar.hyp_t(IdTagged.IdTag.t);
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type hyp_term = Grammar.hyp_term(IdTagged.IdTag.t);
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type stepper_filter_kind_t = Grammar.stepper_filter_kind_t(IdTagged.IdTag.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type type_hole = Grammar.type_hole(IdTagged.IdTag.t);
@@ -129,7 +134,7 @@ let typ_of_sig_item = (item: sig_t): option(typ_t) => {
 };
 
 /* The types [ty] is made of, those of a signature's items among them. A label
-   is no such part. A proof's annotations are inside the expression it quotes. */
+   is no such part. */
 let typ_parts = (ty: typ_t): list(typ_t) =>
   switch (ty.term) {
   /* The type an ill-kinded one is held as is used where the `?` is */
@@ -139,7 +144,7 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
   | DrvQuoteTy(_)
   | Label(_)
   | Deferral
-  | ProofOf(_)
+
   | TypeMember(_)
   | Var(_) => []
   | Sig(Open(items)) => List.filter_map(items, ~f=typ_of_sig_item)
@@ -204,7 +209,6 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
   let in_parts = (go, ty) => List.exists(typ_parts(ty), ~f=go);
   let rec go = (ty: typ_t) =>
     switch (ty.term) {
-    | ProofOf(_) => true
     | Sig(s) =>
       !through_signatures
       || ObjectTable.find_or_add(table, ty, () =>
@@ -330,6 +334,7 @@ module rec Any: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -350,6 +355,7 @@ module rec Any: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -368,6 +374,7 @@ module rec Any: {
             ~f_mod,
             ~f_sig,
             ~f_mpat,
+            ~f_hyp,
             ~f_label,
             ~f_eq,
             ~f_any,
@@ -385,6 +392,7 @@ module rec Any: {
             ~f_mod,
             ~f_sig,
             ~f_mpat,
+            ~f_hyp,
             ~f_label,
             ~f_eq,
             ~f_any,
@@ -402,6 +410,7 @@ module rec Any: {
             ~f_mod,
             ~f_sig,
             ~f_mpat,
+            ~f_hyp,
             ~f_label,
             ~f_eq,
             ~f_any,
@@ -419,6 +428,7 @@ module rec Any: {
             ~f_mod,
             ~f_sig,
             ~f_mpat,
+            ~f_hyp,
             ~f_label,
             ~f_eq,
             ~f_any,
@@ -436,6 +446,7 @@ module rec Any: {
             ~f_mod,
             ~f_sig,
             ~f_mpat,
+            ~f_hyp,
             ~f_label,
             ~f_eq,
             ~f_any,
@@ -456,6 +467,7 @@ module rec Any: {
             ~f_mod,
             ~f_sig,
             ~f_mpat,
+            ~f_hyp,
             ~f_label,
             ~f_eq,
             ~f_any,
@@ -473,6 +485,7 @@ module rec Any: {
             ~f_mod,
             ~f_sig,
             ~f_mpat,
+            ~f_hyp,
             ~f_label,
             ~f_eq,
             ~f_any,
@@ -490,6 +503,25 @@ module rec Any: {
             ~f_mod,
             ~f_sig,
             ~f_mpat,
+            ~f_hyp,
+            ~f_label,
+            ~f_eq,
+            ~f_any,
+            x,
+          ),
+        )
+      | Hyp(x) =>
+        Hyp(
+          Hyp.map_term(
+            ~f_exp,
+            ~f_pat,
+            ~f_typ,
+            ~f_tpat,
+            ~f_rul,
+            ~f_mod,
+            ~f_sig,
+            ~f_mpat,
+            ~f_hyp,
             ~f_label,
             ~f_eq,
             ~f_any,
@@ -507,6 +539,7 @@ module rec Any: {
             ~f_mod,
             ~f_sig,
             ~f_mpat,
+            ~f_hyp,
             ~f_label,
             ~f_eq,
             ~f_any,
@@ -535,6 +568,7 @@ and Exp: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -559,6 +593,7 @@ and Exp: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -574,6 +609,7 @@ and Exp: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -588,6 +624,7 @@ and Exp: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -602,6 +639,7 @@ and Exp: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -616,6 +654,7 @@ and Exp: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -630,6 +669,7 @@ and Exp: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -644,6 +684,22 @@ and Exp: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
+        ~f_label,
+        ~f_eq,
+        ~f_any,
+      );
+    let hyp_map_term =
+      Hyp.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -658,6 +714,7 @@ and Exp: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -672,6 +729,7 @@ and Exp: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -715,8 +773,7 @@ and Exp: {
         | Let(p, e1, e2) =>
           Let(pat_map_term(p), exp_map_term(e1), exp_map_term(e2))
         | Theorem(p, e1, e2) =>
-          Theorem(pat_map_term(p), exp_map_term(e1), exp_map_term(e2))
-        | ProofObject(t) => ProofObject(exp_map_term(t))
+          Theorem(hyp_map_term(p), exp_map_term(e1), exp_map_term(e2))
         | Forall(p, e) => Forall(pat_map_term(p), exp_map_term(e))
         | FixF(p, e, env) => FixF(pat_map_term(p), exp_map_term(e), env)
         | TyAlias(tp, t, e) =>
@@ -771,6 +828,7 @@ and Exp: {
                   ~f_mod,
                   ~f_sig,
                   ~f_mpat,
+                  ~f_hyp,
                   ~f_label,
                   ~f_eq,
                   ~f_any,
@@ -809,6 +867,7 @@ and Pat: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -831,6 +890,7 @@ and Pat: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -846,6 +906,7 @@ and Pat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -860,6 +921,7 @@ and Pat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -874,6 +936,7 @@ and Pat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -888,6 +951,7 @@ and Pat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -944,6 +1008,7 @@ and Typ: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -968,6 +1033,7 @@ and Typ: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -983,6 +1049,7 @@ and Typ: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -997,6 +1064,7 @@ and Typ: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1011,20 +1079,7 @@ and Typ: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
-        ~f_label,
-        ~f_eq,
-        ~f_any,
-      );
-    let exp_map_term =
-      Exp.map_term(
-        ~f_exp,
-        ~f_pat,
-        ~f_typ,
-        ~f_tpat,
-        ~f_rul,
-        ~f_mod,
-        ~f_sig,
-        ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1039,6 +1094,7 @@ and Typ: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1119,7 +1175,6 @@ and Typ: {
           ProdExtension(typ_map_term(t1), typ_map_term(t2))
         | Rec(tp, t) => Rec(tpat_map_term(tp), typ_map_term(t))
         | Poly(tp, t) => Poly(tpat_map_term(tp), typ_map_term(t))
-        | ProofOf(e) => ProofOf(exp_map_term(e))
         | Sig(s) =>
           let item_map_term =
             Sig.map_term(
@@ -1178,6 +1233,7 @@ and Typ: {
           ~f_mod,
           ~f_sig,
           ~f_mpat,
+          ~f_hyp,
           ~f_label,
           ~f_eq,
           ~f_any,
@@ -1205,6 +1261,7 @@ and TPat: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -1245,6 +1302,7 @@ and TPat: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -1260,6 +1318,7 @@ and TPat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1276,6 +1335,7 @@ and TPat: {
         ~f_mpat,
         ~f_label,
         ~f_eq,
+        ~f_hyp,
         ~f_any,
       );
     let rec_call = ({ term, _ } as exp: t) => {
@@ -1373,6 +1433,7 @@ and Rul: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -1395,6 +1456,7 @@ and Rul: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -1410,6 +1472,7 @@ and Rul: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1424,6 +1487,7 @@ and Rul: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1438,6 +1502,7 @@ and Rul: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1481,6 +1546,7 @@ and Mod: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -1503,6 +1569,7 @@ and Mod: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -1518,6 +1585,7 @@ and Mod: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1532,6 +1600,7 @@ and Mod: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1546,6 +1615,7 @@ and Mod: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1560,6 +1630,7 @@ and Mod: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1574,6 +1645,7 @@ and Mod: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1588,6 +1660,7 @@ and Mod: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1631,6 +1704,7 @@ and Sig: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -1653,6 +1727,7 @@ and Sig: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -1668,6 +1743,7 @@ and Sig: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1682,6 +1758,7 @@ and Sig: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1696,6 +1773,7 @@ and Sig: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1710,6 +1788,7 @@ and Sig: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1724,6 +1803,7 @@ and Sig: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1767,6 +1847,7 @@ and MPat: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -1789,6 +1870,7 @@ and MPat: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -1805,6 +1887,7 @@ and MPat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1819,6 +1902,7 @@ and MPat: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1857,6 +1941,7 @@ and Label: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -1879,6 +1964,7 @@ and Label: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -1894,6 +1980,7 @@ and Label: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,
@@ -1916,6 +2003,83 @@ and Label: {
     x |> f_label(rec_call);
   };
 }
+and Hyp: {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type term = hyp_term;
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type t = hyp_t;
+
+  let map_term:
+    (
+      ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t=?,
+      ~f_pat: (Pat.t => Pat.t, Pat.t) => Pat.t=?,
+      ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t=?,
+      ~f_tpat: (TPat.t => TPat.t, TPat.t) => TPat.t=?,
+      ~f_rul: (Rul.t => Rul.t, Rul.t) => Rul.t=?,
+      ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
+      ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
+      ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
+      ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
+      ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
+      ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
+      t
+    ) =>
+    t;
+} = {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type term = hyp_term;
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type t = hyp_t;
+
+  let map_term =
+      (
+        ~f_exp=continue,
+        ~f_pat=continue,
+        ~f_typ=continue,
+        ~f_tpat=continue,
+        ~f_rul=continue,
+        ~f_mod=continue,
+        ~f_sig=continue,
+        ~f_mpat=continue,
+        ~f_hyp=continue,
+        ~f_label=continue,
+        ~f_eq=continue,
+        ~f_any=continue,
+        x,
+      ) => {
+    let any_map_term =
+      Any.map_term(
+        ~f_exp,
+        ~f_pat,
+        ~f_typ,
+        ~f_tpat,
+        ~f_rul,
+        ~f_mod,
+        ~f_sig,
+        ~f_mpat,
+        ~f_hyp,
+        ~f_label,
+        ~f_eq,
+        ~f_any,
+      );
+    let rec rec_call = node => {
+      incr(IdTagged.built);
+      rebuild(node);
+    }
+    and rebuild = ({ term, _ } as l: t) => {
+      ...l,
+      term:
+        switch (term) {
+        | Invalid(_)
+        | EmptyHole
+        | Var(_) => term
+        | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
+        },
+    };
+    x |> f_hyp(rec_call);
+  };
+}
 and StepperFilterKind: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = stepper_filter_kind_t;
@@ -1930,6 +2094,7 @@ and StepperFilterKind: {
       ~f_mod: (Mod.t => Mod.t, Mod.t) => Mod.t=?,
       ~f_sig: (Sig.t => Sig.t, Sig.t) => Sig.t=?,
       ~f_mpat: (MPat.t => MPat.t, MPat.t) => MPat.t=?,
+      ~f_hyp: (Hyp.t => Hyp.t, Hyp.t) => Hyp.t=?,
       ~f_label: (Label.t => Label.t, Label.t) => Label.t=?,
       ~f_eq: IdTagged.IdTag.t => IdTagged.IdTag.t=?,
       ~f_any: (Any.t => Any.t, Any.t) => Any.t=?,
@@ -1963,6 +2128,7 @@ and StepperFilterKind: {
         ~f_mod=continue,
         ~f_sig=continue,
         ~f_mpat=continue,
+        ~f_hyp=continue,
         ~f_label=continue,
         ~f_eq=continue,
         ~f_any=continue,
@@ -1977,6 +2143,7 @@ and StepperFilterKind: {
         ~f_mod,
         ~f_sig,
         ~f_mpat,
+        ~f_hyp,
         ~f_label,
         ~f_eq,
         ~f_any,

@@ -265,11 +265,11 @@ let tests = (
         ~hover_vars=[],
       )
     ),
-    test_case("Theorem substitution names the theorem", `Quick, () =>
+    test_case("The theorem step names the fact", `Quick, () =>
       check_step(
         "theorem p = 1 in 2",
         ~kind=TheoremBind(["p"]),
-        ~justification="theorem substitution for p",
+        ~justification="theorem p",
         ~hover_vars=[],
       )
     ),

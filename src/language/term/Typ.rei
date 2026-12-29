@@ -34,7 +34,6 @@ type cls =
   | TypAbs
   | TypParamAp
   | TypTuple
-  | ProofOf
   | ProdProjection
   | ProdExtension
   | Sig
@@ -99,9 +98,6 @@ let is_arrow: (~under_polys: bool=?, t) => bool;
 let has_fun: t => bool;
 
 let is_sig: t => bool;
-
-/* Whether a type contains a quoted expression. */
-let has_proof: t => bool;
 
 /* Whether a signature that is not closed yet is anywhere in the type
    (TypeDecl.close). */
@@ -274,7 +270,7 @@ let names_of: t => list(IdTagged.IdTag.called);
    none. Displayed, the token would read as a type of that name, which a
    bound type shown beside it may be. One that stands for an ill-kinded
    type (ill_kinded) no longer says for which. Terms held as the user wrote
-   them (a multihole's, a proof type's) keep theirs. */
+   them (a multihole's) keep theirs. */
 let forget_tokens: t => t;
 
 /* [ty] without the projectors (a fold, say) wrapping any part of it: a
@@ -317,8 +313,7 @@ let bind_binders:
 
 /* Bind each variable in [tp] (single, parenthesized, or multi-binder
    tuple) as an abstract type parameter. With [site] it is a binder of
-   the program (a `typfun` or type declaration parameter) or crosses a
-   quotation. A quoted annotation can refer to such a binder by site.
+   the program (a `typfun` or type declaration parameter).
    A binder local to a type (`poly`, `rec`, `abs`) can keep its written
    name unless ctx binds it, in which case it gets a renaming.
    With [skip_base] a base type's name binds nothing. */
@@ -378,15 +373,11 @@ let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
    ([bind_tpat_abstract]). A mention of a member of a signature as written
    around it is named by the site that declares the member ([Sig.declarations]);
    the member itself keeps its name, which is its label. A name ctx does not
-   bind is left as written, as is one that the expression of a ProofOf type
-   binds itself. [on_line] is first given each `let` line of a signature,
+   bind is left as written. [on_line] is first given each `let` line of a signature,
    where the ctx is in scope that it is read in: a type that the user wrote is
    resolved by ImplicitQuantification.resolve_written. Resolving a resolved
    type changes nothing. */
 let resolve_vars: (~on_line: (Ctx.t, Pat.t) => Pat.t=?, Ctx.t, t) => t;
-/* Give a proposition the same free names and module paths
-   it has in a proof type, before it leaves its checking context. */
-let resolve_vars_in_exp: (Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
 
 /* Whether a value checked at `poly tp -> body` is put under a `typfun` for it:
    each binder can be named, and the body says something. */
@@ -438,7 +429,6 @@ type in_exp = {
 };
 let map_types_in_exp:
   (
-    ~value: (Ctx.t, TermBase.Exp.t) => TermBase.Exp.t=?,
     in_exp,
     Ctx.t,
     TermBase.Exp.t
