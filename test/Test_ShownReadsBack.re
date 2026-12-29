@@ -465,6 +465,17 @@ let examples = [
       )
     )
   ),
+  test_case("A type cannot rename a module in a path", `Quick, () =>
+    List.iter(
+      [
+        "fun (x : { module M : { type T = Int }; module N : { type M = Bool; let v : M.T; let w : M } }) -> x",
+        "fun (x : { module F : poly a -> Int -> { type T = a }; module N : { type F = Bool; let v : F@<F>(1).T; let w : F } }) -> x",
+        "fun (x : { module M : { type T = Int }; let f : {type T = Int} -> {type T = Int}; module N : { type M = Bool; let v : f(M).T; let w : M } }) -> x",
+      ],
+      ~f=src =>
+      check_result(src)
+    )
+  ),
   test_case("Hole spellings in module and signature items", `Quick, () =>
     List.iter(
       [

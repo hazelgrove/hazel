@@ -223,6 +223,26 @@ let apart = (any: TermBase.Any.t) => {
         | Poly(tp, body) => under(tp, body, (p, t) => Poly(p, t))
         /* A sum declares constructors. Only the payloads are types. */
         | Sum(_) => TypWalk.map_parts(typ(scope), t)
+        /* In F@<F>(M).T the function and argument are values. Only
+           the second F can be renamed by a type binder. */
+        | Path(_) =>
+          TypWalk.map_value_path(
+            ~written=true,
+            ~in_type=typ(scope),
+            (go, p) =>
+              switch (p.term) {
+              | Var(x) => {
+                  ...p,
+                  term: Var(TyVar.of_written(TyVar.written(x))),
+                }
+              | TypeMember({ root: ValueRoot(x), _ }) => {
+                  ...p,
+                  term: Var(TyVar.of_written(x)),
+                }
+              | _ => go(p)
+              },
+            t,
+          )
         | Sig(s) =>
           let member = empty();
           let result: TermBase.signature =
