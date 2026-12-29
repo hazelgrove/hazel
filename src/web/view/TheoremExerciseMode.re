@@ -240,7 +240,7 @@ let stitch = (~prelude, ~lemmas, ~theorem) => {
             };
             continue(p);
           },
-        ~f_typ=see_types(see),
+        ~f_typ=see_types(x => String.equal(x, "m") ? () : see(x)),
         def,
       );
     [
