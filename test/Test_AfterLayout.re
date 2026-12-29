@@ -397,6 +397,13 @@ let update_probes = () =>
       },
   );
 
+/* Removing the last display queues a final pass to release its width.
+   Run it on this page before handing the document to another test. */
+let release_probes = () => {
+  update_probes();
+  layout();
+};
+
 let probes = () => {
   let container = Js.Unsafe.fun_call(make_container, [||]);
   let current = ref(container);
@@ -491,7 +498,7 @@ let probes = () => {
         left(),
       );
       Js.Unsafe.set(el, "isConnected", Js._false);
-      update_probes();
+      release_probes();
       check(int, "visible subscription released", 0, count(el));
     },
   );
@@ -581,7 +588,7 @@ let overlapping = () => {
       );
       live := false;
       List.iter(els, ~f=el => Js.Unsafe.set(el, "isConnected", Js._false));
-      update_probes();
+      release_probes();
     },
   );
 };
@@ -812,7 +819,7 @@ let sample_step = (~remount=false, ()) => {
   );
   Js.Unsafe.set(display, "isConnected", Js._false);
   JsUtil.setup_focus_bar_scroll_compensation();
-  update_probes();
+  release_probes();
 };
 
 /* Heights known to occupy n rows, including both sides of the edge
@@ -1017,7 +1024,7 @@ module Display = {
             () => {
               List.iter(containers^, ~f=disconnect);
               containers := [];
-              update_probes();
+              release_probes();
             },
         ),
     );
