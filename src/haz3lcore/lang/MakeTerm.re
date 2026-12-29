@@ -2018,13 +2018,11 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
           ),
         )
       | (F(Compound(Ap)), [Exp(arg)]) =>
+        /* The underscore already owns its whitespace. Its segment may
+           have been read in a previous parse, outside this scratch map. */
         let use_deferral = (arg: Exp.t): Exp.t => {
-          let deferral_ids = IdTagged.ids(arg);
-          {
-            annotation:
-              IdTagged.IdTag.mk(deferral_ids, get_secondary(deferral_ids)),
-            term: Deferral(InAp),
-          };
+          ...arg,
+          term: Deferral(InAp),
         };
         switch (arg.term) {
         | Var(l) when Token.is_livelit(l) =>
