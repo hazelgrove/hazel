@@ -836,6 +836,46 @@ let probe_delete = () =>
     );
   });
 
+/* Reuse of the measured pieces must include a selection, where
+   assembling again would walk the neighbours a second time. */
+let visit_keys = (actions, ()) => {
+  let run = view =>
+    with_slide("module M = {let x = 1234; let y = 0} in M.x", (m, rows) => {
+      let entry = List.hd_exn(rows);
+      let at =
+        switch (view) {
+        | `Whole =>
+          key(m, Move(Point(Util.Point.mk(~row=0, ~col=21), None)))
+        | `Member =>
+          let (x, z) = open_one(snd(enter(m, entry)), entry);
+          click(z, x, 0, 9);
+        | `Body =>
+          let (id, z) = enter(m, entry);
+          click(z, id, 0, 9);
+        | `Slide => click(show(m, entry.id), entry.id, 0, 21)
+        };
+      per_key(at, actions);
+    });
+  let whole = run(`Whole);
+  List.iter(
+    [("body", `Body), ("member", `Member), ("top", `Slide)],
+    ~f=((name, view)) =>
+    no_extra_work(name, whole, run(view))
+  );
+};
+let select_one = Action.Select(Resize(Local(Right, ByChar)));
+let sequence =
+  visit_keys([
+    Insert("8"),
+    Destruct(Local(Left, ByChar)),
+    Destruct(Local(Right, ByChar)),
+    select_one,
+    Insert("7"),
+    Move(Local(Left, ByChar)),
+    Paste("99"),
+    Probe(ToggleManual),
+  ]);
+
 let tests = (
   "Module zoom",
   [
@@ -869,5 +909,11 @@ let tests = (
   @ [
     test_case("empty comment", `Quick, empty_comment),
     test_case("backspace after a probe", `Quick, probe_delete),
+    test_case(
+      "no second assembly for Shift+Right",
+      `Quick,
+      visit_keys([select_one]),
+    ),
+    test_case("compare key work at the same site", `Slow, sequence),
   ],
 );

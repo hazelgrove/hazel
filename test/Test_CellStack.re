@@ -422,6 +422,8 @@ let dismiss = () =>
         "n",
         OutlineHarness.text(zipper(offered).selection.content),
       );
+      let z = zipper(offered);
+      Test_Program.roundtrip(z, Program.divide(~root=Exp, z));
       retained(cut, offered);
       let whole = step(offered, act(Join));
       let after = key(offered, Move(Local(Right, ByChar)));
@@ -763,7 +765,7 @@ let compare = (accepted, refused, action, m) => {
     QCheck.Test.fail_reportf(
       "refusal of %s in %s",
       Page.Update.show(action),
-      Test_Editing.printer(zipper(m)),
+      OutlineHarness.text(Zipper.zip(zipper(m))),
     )
   };
 };
@@ -854,6 +856,67 @@ let work = f => {
   let out = f();
   (out, List.map2_exn(counts(), before, ~f=(a, b) => a - b));
 };
+/* An open pane can save visits. It may not read, construct or
+   check any more than the same key in an independently built slide. */
+let per_key = (start, actions) =>
+  List.fold_map(
+    actions,
+    ~init=start,
+    ~f=(before, a) => {
+      let (after, cost) = work(() => key(before, a));
+      let z = zipper(after);
+      let anchor =
+        Zipper.selection_anchor_point(
+          editor(after).editor.syntax.measured,
+          z,
+        );
+      (
+        after,
+        (
+          Action.show(a),
+          (U.text_of(after), site(after), anchor, z.selection.mode),
+          cost,
+        ),
+      );
+    },
+  )
+  |> snd;
+let no_extra_work = (name, whole, local) =>
+  List.iter2_exn(
+    whole,
+    local,
+    ~f=((a, expected, baseline), (_, actual, cost)) => {
+      let label = name ++ " " ++ a;
+      check(bool, label ++ " effect", true, Poly.equal(expected, actual));
+      if (!List.for_all2_exn(cost, baseline, ~f=(<=))) {
+        check(list(int), label ++ " work", baseline, cost);
+      };
+    },
+  );
+let offer_work = () => {
+  let run = opened =>
+    with_slide(
+      ~assist=true,
+      "let x = 1 in\nlet y = 2 in 0",
+      (m, rows) => {
+        let x = List.hd_exn(rows).id;
+        let at =
+          opened
+            ? click(show(m, x), x, 0, 12)
+            : key(m, Move(Point(Util.Point.mk(~row=0, ~col=12), None)));
+        per_key(
+          at,
+          [
+            Destruct(Local(Right, ByChar)),
+            Destruct(Local(Left, ByChar)),
+            Move(Local(Right, ByChar)),
+          ],
+        );
+      },
+    );
+  let whole = run(false);
+  no_extra_work("a suggested n", whole, run(true));
+};
 let key_work = () => {
   let definition = i => "let x" ++ Int.to_string(i) ++ " = 1 in\n";
   let program = String.concat(List.init(41, ~f=definition)) ++ "x20";
@@ -927,5 +990,6 @@ let tests = (
     test_case("a mark inside a fold", `Quick, mark),
     test_case("keep a probe in a sibling pane", `Quick, probe),
     test_case("undo a comment across a cell boundary", `Quick, comment),
+    test_case("work while suggesting and dropping n", `Quick, offer_work),
   ],
 );

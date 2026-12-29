@@ -38,8 +38,12 @@ let focus = () =>
 /* Layout is local. A name and its definition, or a projector and its
    index, still belong to the whole. Never parse or check the fragment. */
 let layout =
-    (whole: CachedSyntax.t, z: Zipper.t, prior: option(CodeEditable.Model.t)) => {
-  let segment = Program.pieces(z);
+    (
+      whole: CachedSyntax.t,
+      z: Zipper.t,
+      segment,
+      prior: option(CodeEditable.Model.t),
+    ) => {
   let selection_ids = Selection.selection_ids(z.selection);
   let measured =
     switch (prior) {
@@ -82,7 +86,7 @@ let local_statics = (measured, syntax: CachedSyntax.t, st: CachedStatics.t) => {
 
 let project = (w: CodeEditable.Model.t, root, p, s, c: Program.cell) => {
   let prior = pane(s, c.id);
-  let (zipper, _) = Program.editor(p, c);
+  let (zipper, segment, _) = Program.editor(p, c);
   let prev = Option.value(prior, ~default=w);
   let e = prev.editor;
   let state =
@@ -106,7 +110,7 @@ let project = (w: CodeEditable.Model.t, root, p, s, c: Program.cell) => {
         col_target: None,
       };
     };
-  let syntax = layout(w.editor.syntax, state.zipper, prior);
+  let syntax = layout(w.editor.syntax, state.zipper, segment, prior);
   (
     c.id,
     {
@@ -162,11 +166,25 @@ let divide = (s, e: Editor.t) =>
   Option.map(
     scope(s, e),
     ~f=((root, z, put)) => {
+      /* TermData has the same assembled pieces that the editor measured.
+         Reassembling a local selection a second time walks its neighbours. */
+      let assembled =
+        if (e.syntax.old) {
+          None;
+        } else {
+          switch (s.zoom) {
+          | None => Some(e.syntax.segment)
+          | Some(id) =>
+            Option.bind(TermData.root_tile(id, e.syntax.term_data), ~f=t =>
+              List.hd(t.children)
+            )
+          };
+        };
       let p =
         switch (s.zoom) {
         | Some(body) when active(s, body) || List.is_empty(Zipper.zip(z)) =>
-          Program.single(body, z)
-        | _ => Program.divide(~root, ~prefer=?List.hd(s.ids), z)
+          Program.single(~assembled?, body, z)
+        | _ => Program.divide(~root, ~prefer=?List.hd(s.ids), ~assembled?, z)
         };
       (root, p, put);
     },
@@ -279,7 +297,7 @@ let place = (s, whole: CellEditor.Model.t, id, model: CodeEditable.Model.t) =>
         Id.equal(id, c.id)
       )
       |> Option.bind(~f=c => {
-           let (_, put) = Program.editor(p, c);
+           let (_, _, put) = Program.editor(p, c);
            Program.place(p, put(state.zipper));
          })
       |> Option.map(~f=zipper =>
@@ -473,7 +491,8 @@ let protected = (s, a: CodeEditable.Update.t, whole: CellEditor.Model.t, run) =>
           ),
         )
       | `Body =>
-        let syntax = layout(e.syntax, members, None);
+        let syntax =
+          layout(e.syntax, members, Zipper.unselect_and_zip(members), None);
         let editor: Editor.t = {
           ...e,
           root: Mod,

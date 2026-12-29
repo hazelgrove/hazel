@@ -6,13 +6,31 @@ module P = Program;
 /* No extra piece is necessary to recover a whole zipper, including its
    selections, probes and partial tokens. Every piece is owned once. */
 let roundtrip = (z: Zipper.t, p) => {
-  if (!Poly.equal(P.pieces(z), Zipper.unselect_and_zip(z))) {
-    QCheck.Test.fail_reportf(
-      "a bare caret left disassembled shards in %s",
-      text(Zipper.zip(z)),
-    );
+  let keep = (id, pieces) => {
+    let c = P.active(p);
+    if (Id.equal(c.id, id)
+        && !Poly.equal(pieces, MakeTerm.semantic_source(c.zipper))) {
+      QCheck.Test.fail_reportf(
+        "different written pieces in %s",
+        text(Zipper.zip(z)),
+      );
+    };
+    true;
   };
-  let cs = P.cells(p);
+  let cs = P.cells(~keep, p);
+  List.iter(
+    cs,
+    ~f=c => {
+      let (local, segment, put) = P.editor(p, c);
+      if (!Poly.equal(segment, Zipper.unselect_and_zip(local))
+          || !Poly.equal(put(local), c)) {
+        QCheck.Test.fail_reportf(
+          "different assembled pane or border in %s",
+          text(Zipper.zip(z)),
+        );
+      };
+    },
+  );
   let pieces = List.concat_map(cs, ~f=c => Zipper.zip(c.zipper));
   let copies =
     List.for_all(cs, ~f=c => Poly.equal(c.zipper.refractors, z.refractors));
@@ -21,16 +39,10 @@ let roundtrip = (z: Zipper.t, p) => {
         && Poly.equal(pieces, Zipper.zip(z))
         && copies
       )) {
-    QCheck.Test.fail_reportf(
-      "join or probes in %s",
-      Test_Editing.printer(z),
-    );
+    QCheck.Test.fail_reportf("join or probes in %s", text(Zipper.zip(z)));
   };
   if (List.contains_dup(List.map(cs, ~f=c => c.id), ~compare=Id.compare)) {
-    QCheck.Test.fail_reportf(
-      "duplicate cell in %s",
-      Test_Editing.printer(z),
-    );
+    QCheck.Test.fail_reportf("duplicate cell in %s", text(Zipper.zip(z)));
   };
   switch (z.caret) {
   | Inner(_)
@@ -43,7 +55,7 @@ let roundtrip = (z: Zipper.t, p) => {
           ) =>
     QCheck.Test.fail_reportf(
       "caret in another token in %s",
-      Test_Editing.printer(z),
+      text(Zipper.zip(z)),
     )
   | _ => ()
   };
@@ -109,7 +121,7 @@ let perform = (~root, a, z) =>
       "required %s refused with %s in %s",
       Action.show(a),
       Action.Failure.show(e),
-      Test_Editing.printer(z),
+      text(Zipper.zip(z)),
     )
   };
 
@@ -238,7 +250,7 @@ let edits = (~root) => {
               QCheck.Test.fail_reportf(
                 "%s in %s, whole %s, cell %s",
                 Action.show(a),
-                Test_Editing.printer(z),
+                text(Zipper.zip(z)),
                 text(Zipper.zip(expected)),
                 text(Zipper.zip(actual)),
               );
@@ -265,12 +277,7 @@ let edits = (~root) => {
 let boundary = () => {
   let z = Test_Editing.parse_with_caret("let x = 1 in¦\nlet y = 2 in y");
   let p = P.divide(~root=Exp, z);
-  if (!Poly.equal(P.pieces(z), Zipper.unselect_and_zip(z))) {
-    QCheck.Test.fail_reportf(
-      "a bare caret left disassembled shards in %s",
-      text(Zipper.zip(z)),
-    );
-  };
+  roundtrip(z, p);
   let cs = P.cells(p);
   Alcotest.(check(int))("three cells", 3, List.length(cs));
   let second = List.nth_exn(cs, 1).id;
@@ -379,7 +386,7 @@ let selected_cells = (~root, before, z: Zipper.t) => {
       || !Poly.equal(pieces(reached), pieces([P.active(cut)]))) {
     QCheck.Test.fail_reportf(
       "selection %s, expected %s, got %s",
-      Test_Editing.printer(z),
+      text(Zipper.zip(z)),
       text(pieces(reached)),
       text(pieces([P.active(cut)])),
     );

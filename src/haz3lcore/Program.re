@@ -5,15 +5,24 @@ type cell = {
 type t = {
   left: list((Id.t, Segment.t)),
   active: cell,
+  /* The pieces of this cut before the selection was lifted. */
+  source: Segment.t,
   right: list((Id.t, Segment.t)),
 };
 let active = t => t.active;
 
-/* A move or edit puts the pieces on either side of a bare caret
-   back together. Only a selection can still span disassembled tiles. */
-let pieces = (z: Zipper.t) =>
-  List.is_empty(z.selection.content)
-    ? Zipper.zip(z) : Zipper.unselect_and_zip(z);
+/* The editor already has this assembly. It includes a suggestion
+   when there is one, which must never affect a cut. */
+let written = (assembled, z: Zipper.t) =>
+  if (Selection.is_buffer(z.selection)) {
+    /* An offer is installed at a bare caret. It did not take any
+       shards apart. Its two neighbours are the original pieces. */
+    z |> Zipper.clear_buffer |> Zipper.zip;
+  } else {
+    Option.value_or_thunk(assembled, ~default=() =>
+      Zipper.unselect_and_zip(z)
+    );
+  };
 let cells = (~keep=(_, _) => true, t) => {
   let copy = ((id, seg)) =>
     keep(id, seg)
@@ -27,10 +36,7 @@ let cells = (~keep=(_, _) => true, t) => {
       : None;
   let right = List.filter_map(t.right, ~f=copy);
   List.filter_map(t.left, ~f=copy)
-  @ (
-    keep(t.active.id, Zipper.zip(t.active.zipper))
-      ? [t.active, ...right] : right
-  );
+  @ (keep(t.active.id, t.source) ? [t.active, ...right] : right);
 };
 
 /* A selection can reach inside a token. Leave everything down to both
@@ -78,7 +84,7 @@ let place = (p, cell) =>
   } else {
     /* Leaving the active pane puts down the selection and discards
        a suggestion. Neither can become a new part of the program. */
-    let old = (p.active.id, MakeTerm.semantic_source(p.active.zipper));
+    let old = (p.active.id, p.source);
     let (left, rest) =
       List.split_while(p.left @ [old, ...p.right], ~f=((id, _)) =>
         !Id.equal(id, cell.id)
@@ -98,10 +104,8 @@ let rec common = (n, ps, qs) =>
   | _ => n
   };
 
-let divide = (~root, ~prefer=?, z: Zipper.t) => {
-  let source =
-    Selection.is_buffer(z.selection)
-      ? MakeTerm.semantic_source(z) : pieces(z);
+let divide = (~root, ~prefer=?, ~assembled=?, z: Zipper.t) => {
+  let source = written(assembled, z);
   let ((l, r), put) = outer(z);
   let start = common(0, l, source);
   let suffix = common(0, List.rev(r), List.rev(source));
@@ -125,6 +129,7 @@ let divide = (~root, ~prefer=?, z: Zipper.t) => {
     switch (slices) {
     | [] => {
         left: [],
+        source,
         active: {
           id: Option.value_or_thunk(prefer, ~default=Id.mk),
           zipper: z,
@@ -144,6 +149,9 @@ let divide = (~root, ~prefer=?, z: Zipper.t) => {
           ));
         {
           left: List.rev(rev),
+          source:
+            next == end_
+              ? seg : List.take(List.drop(source, pos), end_ - pos),
           active: {
             id,
             zipper,
@@ -157,6 +165,9 @@ let divide = (~root, ~prefer=?, z: Zipper.t) => {
 /* The break between two cells is supplied by their borders. Only
    remove it when the caret and the selection are both past it. */
 let editor = (p, c) => {
+  let segment =
+    Id.equal(c.id, p.active.id) && !Selection.is_buffer(c.zipper.selection)
+      ? p.source : Zipper.zip(c.zipper);
   let first =
     switch (p.left) {
     | [] => p.active.id
@@ -166,6 +177,7 @@ let editor = (p, c) => {
   switch (left) {
   | [br, ...rest] when !Id.equal(c.id, first) && Piece.is_linebreak(br) => (
       put((rest, right)),
+      List.drop(segment, 1),
       (
         z => {
           let ((l, r), put) = outer(z);
@@ -178,6 +190,7 @@ let editor = (p, c) => {
     )
   | _ => (
       c.zipper,
+      segment,
       (
         zipper => {
           ...c,
@@ -231,7 +244,8 @@ let within = (body, z: Zipper.t) => {
     }
   };
 };
-let single = (id, zipper) => {
+let single = (~assembled=?, id, zipper) => {
+  source: written(assembled, zipper),
   left: [],
   active: {
     id,
