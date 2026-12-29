@@ -405,21 +405,13 @@ let type_text =
       (z, c) =>
         Insert.go(~auto_indent, ~apart, c, z, ~root)
         |> Option.map(~f=z' => {
-             let z' = step(~was=z, z', ~root);
-             /* A hash on a later line can close an earlier comment.
-                The next key must already see the new boundary. */
+             /* A literal opener can meet a later close. Settle its
+                boundary before deciding where the next key belongs. */
              let z' =
                switch (Token.comment(c)) {
-               | Some(UnclosedComment(_)) =>
-                 /* A single closer can only finish the open comment.
-                    A grapheme can also carry text beyond that close. */
-                 Token.is_comment_delim(c)
-                 && Option.is_some(
-                      Zipper.in_comment(~unfinished_only=true, z),
-                    )
-                   ? z' : Reassociate.comments(~root, ~d=Right, z')
+               | Some(UnclosedComment(_)) => go(~was=z, z', ~root)
                | Some(Comment(_) | Whitespace(_))
-               | None => z'
+               | None => step(~was=z, z', ~root)
                };
              defer_triggers ? z' : trigger(~loading, z', ~root);
            }),

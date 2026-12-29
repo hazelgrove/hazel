@@ -1245,67 +1245,27 @@ let place_of = (~index, z: t): place => {
     },
 };
 
-/* Openers left by a cut may join a comment further on. A cut can
-   also expose the first quote of a string or label whose other end
-   was in a different comment. Read only until the new token
-   boundaries agree with the old ones. No intervening ids can be
-   retained, but those beyond that point still belong to their code. */
+/* Extra work done by the comment reader. */
 let comment_pieces = ref(0);
 let comment_bytes = ref(0);
 
-/* Give the shared lexer one piece at a time. Lexing needs lookahead
-   through the next close, possibly past a newline. If this is just
-   a line joined to an existing open comment, the previous reading
-   already established that there is no later close. */
-let comment_input = (~line_only, rest) => {
-  let input = ref(rest);
-  let part = ref("");
-  let offset = ref(0);
-  let rec refill = (buf, size) => {
-    let n = min(size, String.length(part^) - offset^);
-    if (n > 0) {
-      Stdlib.Bytes.blit_string(part^, offset^, buf, 0, n);
-      offset := offset^ + n;
-      comment_bytes := comment_bytes^ + n;
-      n;
-    } else {
-      switch (input^) {
-      | [] => 0
-      | [p, ..._] when line_only && Piece.is_linebreak(p) => 0
-      | [p, ...ps] =>
-        incr(comment_pieces);
-        input := ps;
-        part := run_text(p);
-        offset := 0;
-        refill(buf, size);
-      };
+/* A join to an unfinished comment already knows there is no later
+   close. In other cases the lexer can look ahead across lines. */
+let comment_input = (work, rest) => {
+  let out = Stdlib.Buffer.create(64);
+  let rec copy = pieces =>
+    switch (pieces) {
+    | [] => ()
+    | [p, ..._] when work == `Row && Piece.is_linebreak(p) => ()
+    | [p, ...ps] =>
+      incr(comment_pieces);
+      Stdlib.Buffer.add_string(out, run_text(p));
+      copy(ps);
     };
-  };
-  Lexing.from_function(refill);
+  copy(rest);
+  comment_bytes := comment_bytes^ + Stdlib.Buffer.length(out);
+  Lexing.from_string(Stdlib.Buffer.contents(out));
 };
-
-/* Manual probes have no tile of their own. If one is covered by
-   the new comment, print the affected pieces with the same trigger
-   syntax as copy and share. The wrapper itself adds no delimiter. */
-let with_probes = (z: t, rest, n, parts) =>
-  if (List.is_empty(z.refractors.manuals)) {
-    (z, parts);
-  } else {
-    let covered = List.take(rest, n);
-    let (printed, z) = Zipper.take_manuals(covered, z);
-    if (List.is_empty(printed)) {
-      (z, parts);
-    } else {
-      let text =
-        Printer.of_segment(
-          ~holes="",
-          ~concave_holes="",
-          ~refractors=printed,
-          Segment.reassemble(covered),
-        );
-      (z, Language.QuotedText.split(text));
-    };
-  };
 
 /* When the line break after an unfinished comment has gone, the
    caret marks the join. Pop only to the next line break, including
@@ -1326,14 +1286,35 @@ let joined_row = (z: t) => {
   take([p], rs);
 };
 
-let recut_comments = (~root, ~d, ~work, code, apart, z: t) => {
+/* Stop at the first common token boundary. An old close can
+   become an opener, so this need not be the first hash. Delta is
+   how many bytes the new reading is ahead of the old one. */
+let common_cut = (input, first, pieces) => {
+  let rec meet = (delta, n, rev, old) =>
+    switch (delta, old) {
+    | (0, _) => (n, List.rev(rev), old)
+    | (_, [p, ...tail]) when delta > 0 =>
+      meet(delta - String.length(run_text(p)), n + 1, rev, tail)
+    | (_, _) =>
+      /* The new token ended inside the old one. */
+      switch (Language.QuotedText.next(input)) {
+      | "" => (n, List.rev(rev), old)
+      | part => meet(delta + String.length(part), n, [part, ...rev], old)
+      }
+    };
+  meet(String.length(first), 0, [first], pieces);
+};
+
+/* Replace only the interval whose boundaries moved. A covered
+   probe is printed into the comment as it would be on copy. */
+let recut_comments = (~root, ~d, work, code, z: t) => {
   let (apart, index, frame) =
     switch (work == `Row ? joined_row(z) : None) {
-    | Some((row, frame)) => (row, lazy(1), Some(frame))
+    | Some((row, frame)) => (row, 1, frame)
     | None => (
-        Lazy.force(apart),
-        lazy(Relatives.tokens_before(z.relatives)),
-        None,
+        taken_apart(code),
+        Relatives.tokens_before(z.relatives),
+        Zipper.unzip([]).relatives,
       )
     };
   let rec find = (start, rest: Segment.t) =>
@@ -1344,79 +1325,53 @@ let recut_comments = (~root, ~d, ~work, code, apart, z: t) => {
       if (Piece.is_unclosed_comment(p)
           || work == `Quotes
           && Option.exists(Piece.token_of(p), ~f=Token.is_quote_delim)) {
-        read(start, rest, tail);
+        let input = comment_input(work, rest);
+        let first = Language.QuotedText.next(input);
+        /* An exposed quote without a partner remains a bare tile. */
+        Token.is_string_or_comment(first)
+          ? replace(start, rest, common_cut(input, first, rest))
+          : find(start + 1, tail);
       } else {
         find(start + 1, tail);
       };
     }
-  and read = (start, rest, tail) => {
-    let input = comment_input(~line_only=work == `Row, rest);
-    let next = () => Language.QuotedText.next(input);
-    /* How many more bytes the new cut covers than the old one. */
-    let rec meet = (delta, n, rev, old) =>
-      switch (delta, old) {
-      | (0, _) when n > 0 => (n, List.rev(rev), old)
-      | (_, [p, ...old]) when delta > 0 =>
-        meet(delta - String.length(run_text(p)), n + 1, rev, old)
-      | (_, _) =>
-        /* The next span crosses an old boundary. */
-        switch (next()) {
-        | "" => (n, List.rev(rev), old)
-        | part => meet(delta + String.length(part), n, [part, ...rev], old)
-        }
-      };
-    let first = next();
-    if (!Token.is_string_or_comment(first)) {
-      /* An exposed quote without a partner is still a bare tile. */
-      find(
-        start + 1,
-        tail,
-      );
+  and replace = (start, rest, (n, parts, old)) =>
+    if (n <= 1) {
+      z;
     } else {
-      let (n, parts, rest') = meet(String.length(first), 0, [first], rest);
-      if (n <= 1) {
-        z;
-      } else {
-        let (z, parts) = with_probes(z, rest, n, parts);
-        let words = Form.exposed_tokens(parts);
-        let caret = place_of(~index=Lazy.force(index), z);
-        let caret = recut_caret(caret, start, start + n, rest, words);
-        let fresh =
-          List.map(words, ~f=t =>
-            Zipper.typed_piece(~id=Id.mk(), t, z, ~root)
-          );
-        let seg =
-          Segment.reassemble(List.take(apart, start) @ fresh @ rest');
-        let (left, right) = Segment.split_tokens(caret.index, seg);
-        {
-          ...z,
-          caret: caret_at(caret),
-          relatives:
-            Relatives.reassemble(
-              switch (frame) {
-              | None => {
-                  siblings: (left, right),
-                  ancestors: [],
-                }
-              | Some(frame) =>
-                frame
-                |> Relatives.prepend(Left, left)
-                |> Relatives.prepend(Right, right)
-              },
-            ),
-        }
-        |> Zipper.rescan
-        |> Zipper.settle(~was=code, ~root, ~d);
-      };
+      let covered = List.take(rest, n);
+      let (refractors, z) = Zipper.take_manuals(covered, z);
+      let parts =
+        List.is_empty(refractors)
+          ? parts
+          : Printer.of_segment(
+              ~holes="",
+              ~concave_holes="",
+              ~refractors,
+              Segment.reassemble(covered),
+            )
+            |> Language.QuotedText.split;
+      let words = Form.exposed_tokens(parts);
+      let caret =
+        recut_caret(place_of(~index, z), start, start + n, rest, words);
+      let fresh =
+        List.map(words, ~f=t => Zipper.typed_piece(~id=Id.mk(), t, z, ~root));
+      let seg = Segment.reassemble(List.take(apart, start) @ fresh @ old);
+      let (left, right) = Segment.split_tokens(caret.index, seg);
+      let relatives =
+        frame
+        |> Relatives.prepend(Left, left)
+        |> Relatives.prepend(Right, right)
+        |> Relatives.reassemble;
+      {
+        ...z,
+        caret: caret_at(caret),
+        relatives,
+      }
+      |> Zipper.rescan
+      |> Zipper.settle(~was=code, ~root, ~d);
     };
-  };
   find(0, apart);
-};
-
-/* A literal hash read on its own in a key stream. */
-let comments = (~root, ~d, z) => {
-  let code = Zipper.zip(z);
-  recut_comments(~root, ~d, ~work=`Pair, code, lazy(taken_apart(code)), z);
 };
 
 /* What is finished holds together as its text is read, not as its forms were
@@ -1430,7 +1385,9 @@ let comments = (~root, ~d, z) => {
    unfinished as long as a form lacks a delimiter, or two operands an operator: the
    `->` of `fu x -> x` waits for the `n`, and the `let` of `xlet y = 1` for a space.
    `join` is whether tokens that touch become one. */
-let finish = (~join: bool, ~root, code, apart, z: t) => {
+let finish = (~join: bool, ~root, z: t) => {
+  let code = Zipper.zip(z);
+  let apart = taken_apart(code);
   let is_probed = id => !join || Zipper.has_manual(z, id);
   let { tokens, caret, is_changed } =
     cut_runs(
@@ -1559,31 +1516,24 @@ let differences = (a: Segment.t, b: Segment.t) => {
   (before, (a, b), after);
 };
 
-/* The existing difference for form repair also says whether a
-   comment boundary could have moved. In particular a letter in a
-   comment and a space elsewhere in the file move none. */
-let comment_edit = ((before, (old, now), after)) => {
+let comment =
+  fun
+  | Whole(Secondary(s)) => Secondary.is_comment(s)
+  | Whole(Grout(_) | Tile(_) | Projector(_))
+  | Token(_, _) => false;
+
+/* Only changes of delimiter or a join to an unfinished comment
+   can alter the boundaries. The changed pieces come in reverse order. */
+let comment_work = ((before, (old, now), after)) => {
   let unfinished =
     fun
     | Whole(p) => Piece.is_unclosed_comment(p)
     | Token(_, _) => false;
-  let closed =
-    fun
-    | Whole(Secondary({ content: Comment(_), _ })) => true
-    | Whole(
-        Secondary({ content: Whitespace(_) | UnclosedComment(_), _ }) |
-        Tile(_) |
-        Grout(_) |
-        Projector(_),
-      )
-    | Token(_, _) => false;
+  let closed = item => comment(item) && !unfinished(item);
   let quote =
     fun
     | Token(_, t) => Token.is_quote_delim(t)
     | Whole(p) => Option.exists(Piece.token_of(p), ~f=Token.is_quote_delim);
-  /* An old unfinished end already matched to the end of its line.
-     Only new text between it and a line break can lengthen it. The
-     changed pieces are in reverse order. */
   let row = changes =>
     switch (Option.first_some(List.last(changes), after)) {
     | None => None
@@ -1592,14 +1542,9 @@ let comment_edit = ((before, (old, now), after)) => {
     };
   switch (old, now) {
   | ([a], [b])
-      when
-        closed(a)
-        && closed(b)
-        || unfinished(a)
-        && (unfinished(b) || closed(b)) =>
+      when unfinished(a) && unfinished(b) || comment(a) && closed(b) =>
     None
-  /* At the start of the document there is no preceding opener. */
-  | (_, [b]) when Option.is_none(before) && closed(b) => None
+  | (_, [b]) when closed(b) && Option.is_none(before) => None
   /* A released quote can reach past the end of its old comment. */
   | _ when List.exists(old, ~f=closed) && List.exists(now, ~f=quote) =>
     Some(`Quotes)
@@ -1693,33 +1638,19 @@ let edit_of = (changes): edit => {
    to assemble, then do exactly what typing its final parenthesis
    would have done. Only newly exposed names are eligible. */
 let expand_released = ((_, (old, now), _), z: t) => {
-  let comment =
-    fun
-    | Whole(Secondary(s)) => Secondary.is_comment(s)
-    | Whole(Grout(_) | Tile(_) | Projector(_))
-    | Token(_, _) => false;
   let add = (ids, id, word) =>
     Option.is_some(Token.of_projector_invoke(word)) ? [id, ...ids] : ids;
-  let rec collect = (ids, p: Piece.t) =>
-    switch (p) {
-    | Tile(t) =>
-      let ids = add(ids, t.id, Tile.token(t, Tile.l_shard(t)));
-      List.fold(t.children, ~init=ids, ~f=(ids, child) =>
-        List.fold(child, ~init=ids, ~f=collect)
-      );
-    | Secondary(_)
-    | Grout(_)
-    | Projector(_) => ids
+  let collect = (ids, item) =>
+    switch (item) {
+    | Token(id, word) => add(ids, id, word)
+    | Whole(Secondary(_) | Grout(_) | Projector(_)) => ids
+    | Whole(Tile(_) as p) =>
+      List.fold(Segment.tiles(taken_apart([p])), ~init=ids, ~f=(ids, t) =>
+        add(ids, t.id, Tile.token(t, Tile.l_shard(t)))
+      )
     };
   let ids =
-    List.exists(old, ~f=comment)
-      ? List.fold(now, ~init=[], ~f=(ids, item) =>
-          switch (item) {
-          | Token(id, word) => add(ids, id, word)
-          | Whole(p) => collect(ids, p)
-          }
-        )
-      : [];
+    List.exists(old, ~f=comment) ? List.fold(now, ~init=[], ~f=collect) : [];
   if (List.is_empty(ids)) {
     z;
   } else {
@@ -1751,38 +1682,14 @@ let expand_released = ((_, (old, now), _), z: t) => {
   };
 };
 
-/* `was` is the program before the edit, and `join` whether tokens that touch become
-   one. Apart from a letter or digit in an isolated word, read the whole text.
-   An edit can change which delimiters belong together: Backspace over the `x` of
-   `{x let y = 1}`, or over the end of a string, whose text becomes code. While the
-   text is unfinished, delimiters that lost their partners look for others. */
-let go = (~was: Segment.t, ~join: bool, ~root, ~d: Direction.t=Right, z: t): t => {
-  /* An isolated word edit cannot change a comment boundary. Keep the
-     fast path for it, which need not traverse the rest of the file. */
-  let code = Zipper.zip(z);
-  let changes = differences(was, code);
-  let edit = edit_of(changes);
-  let apart = lazy(taken_apart(code));
-  let (edit, changes, code, apart, z) =
-    switch (edit == Of_no_form ? None : comment_edit(changes)) {
-    | None => (edit, changes, code, apart, z)
-    | Some(work) =>
-      let read = recut_comments(~root, ~d, ~work, code, apart, z);
-      if (phys_equal(read, z)) {
-        (edit, changes, code, apart, z);
-      } else {
-        let code = Zipper.zip(read);
-        let changes = differences(was, code);
-        (edit_of(changes), changes, code, lazy(taken_apart(code)), read);
-      };
-    };
+let reassociate = (~join, ~root, edit, z: t) => {
   let repair = (needs_repair, ()) => {
     let repaired = go_request(~root, z);
     phys_equal(repaired, z) && needs_repair()
       ? flatten_and_repair(~root, z) : repaired;
   };
   let read_or_repair = repair =>
-    switch (finish(~join, ~root, code, Lazy.force(apart), z)) {
+    switch (finish(~join, ~root, z)) {
     | (Some(z), _, _) => z
     | (None, deep, original) =>
       /* The old boundaries can themselves make an unfinished text look
@@ -1791,21 +1698,42 @@ let go = (~was: Segment.t, ~join: bool, ~root, ~d: Direction.t=Right, z: t): t =
         Option.value_or_thunk(Lazy.force(original), ~default=repair);
       join ? join_loose(~root, ~deep, repaired) : repaired;
     };
-  let z =
-    switch (edit) {
-    | Of_no_form => z
-    | Of_no_delimiter => read_or_repair(() => z)
-    | Of_one_token =>
-      read_or_repair(
-        repair(() =>
-          siblings_have_orphaned_trailing_shard(z.relatives.siblings)
-        ),
-      )
-    /* These can leave unfinished forms anywhere. */
-    | Of_several =>
-      read_or_repair(
-        repair(() => has_incomplete_multi_deep(Relatives.zip(z.relatives))),
-      )
-    };
-  edit == Of_no_form ? z : expand_released(changes, z);
+  switch (edit) {
+  | Of_no_form => z
+  | Of_no_delimiter => read_or_repair(() => z)
+  | Of_one_token =>
+    read_or_repair(
+      repair(() =>
+        siblings_have_orphaned_trailing_shard(z.relatives.siblings)
+      ),
+    )
+  /* These can leave unfinished forms anywhere. */
+  | Of_several =>
+    read_or_repair(
+      repair(() => has_incomplete_multi_deep(Relatives.zip(z.relatives))),
+    )
+  };
+};
+
+/* Re-pair comments first, then let the ordinary form repair read the
+   exposed code. Only a changed boundary needs a second difference. */
+let go = (~was: Segment.t, ~join: bool, ~root, ~d: Direction.t=Right, z: t): t => {
+  let code = Zipper.zip(z);
+  let changes = differences(was, code);
+  switch (edit_of(changes)) {
+  | Of_no_form => z
+  | edit =>
+    let read =
+      Option.value_map(comment_work(changes), ~default=z, ~f=work =>
+        recut_comments(~root, ~d, work, code, z)
+      );
+    let (changes, edit) =
+      if (phys_equal(read, z)) {
+        (changes, edit);
+      } else {
+        let changes = differences(was, Zipper.zip(read));
+        (changes, edit_of(changes));
+      };
+    reassociate(~join, ~root, edit, read) |> expand_released(changes);
+  };
 };

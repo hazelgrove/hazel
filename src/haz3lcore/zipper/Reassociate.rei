@@ -5,8 +5,6 @@ let comment_pieces: ref(int);
 let comment_bytes: ref(int);
 type t = ZipperBase.t;
 
-/* Lexical repair can also be needed between the keys of a paste. */
-let comments: (~root: Sort.t, ~d: Util.Direction.t, t) => t;
 let join_run: (~is_probed: Util.Id.t => bool, Segment.t) => Segment.t;
 /* The settled code that typing its tokens from left to right makes,
    or None if that leaves something unfinished */

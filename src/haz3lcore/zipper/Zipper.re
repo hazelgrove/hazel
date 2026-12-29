@@ -1222,31 +1222,18 @@ let caret_token = (z: t): option(Token.t) =>
 
 /* At the end of an unfinished comment the caret is Outer. A hole
    at the same column contributes no text to the next insertion. */
-let in_comment = (~unfinished_only=false, z: t) =>
+let rec in_comment = (z: t) =>
   switch (z.caret) {
   | Inner(_) =>
-    let p =
-      Option.first_some(
-        Selection.focus_piece(z.selection),
-        Siblings.neighbor(Right, z.relatives.siblings),
-      );
-    switch (p) {
-    | Some(Secondary({ content: UnclosedComment(_), _ })) => Some(z)
-    | Some(Secondary({ content: Comment(_), _ })) when !unfinished_only =>
-      Some(z)
-    | Some(Secondary(_) | Tile(_) | Projector(_) | Grout(_))
-    | None => None
-    };
+    Option.exists(caret_token(z), ~f=Token.is_comment) ? Some(z) : None
   | Outer =>
-    let rec at_end = z =>
-      switch (Siblings.neighbor(Left, z.relatives.siblings)) {
-      | Some(p) when Piece.is_unclosed_comment(p) => Some(z)
-      | Some(p) when Piece.is_gap(p) && Selection.is_empty(z.selection) =>
-        Option.bind(move(Left, z), ~f=at_end)
-      | Some(_) /* An actual character intervenes. */
-      | None => None
-      };
-    at_end(z);
+    switch (Siblings.neighbor(Left, z.relatives.siblings)) {
+    | Some(p) when Piece.is_unclosed_comment(p) => Some(z)
+    | Some(p) when Piece.is_gap(p) && Selection.is_empty(z.selection) =>
+      Option.bind(move(Left, z), ~f=in_comment)
+    | Some(_) /* An actual character intervenes. */
+    | None => None
+    }
   };
 
 /* Caret (and any selection) within one string or quoted label, where an
