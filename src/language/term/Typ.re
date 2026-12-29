@@ -1334,9 +1334,13 @@ let rec bind_members =
                   | _ => continue(ty)
                   }
                 | Path(Select(_, TypeStep, _)) when Option.is_some(on_path) =>
-                  Option.value_or_thunk(
-                    Option.value_exn(on_path, ~up, ty), ~default=() =>
-                    continue(ty)
+                  /* The surviving path may still mention a sibling
+                     that is being bound at this exit. */
+                  continue(
+                    Option.value(
+                      Option.value_exn(on_path, ~up, ty),
+                      ~default=ty,
+                    ),
                   )
                 /* A constructor is no type variable, though map_term walks it as
                    one. */
@@ -4547,6 +4551,10 @@ let rec operand_of = (within: list(opened), ctx: Ctx.t, ty: t): operand => {
     | None => Ctx.is_alias(ctx, x) ? Recursive : Variable(Some(x))
     }
   | TypeMember(_) => Variable(None)
+  /* A maker bound by the signature has no value binding until
+     selection supplies an owner. Keep the relative call intact. */
+  | Path(Call(_) | Instantiate(_) | Narrow(_)) when has_member_ref(head) =>
+    Variable(None)
   /* The function in this.M.F(Int) may be bound by the signature too.
      A projection from its result must wait until the owner is known. */
   | Path(Select(_))
@@ -6820,8 +6828,19 @@ let is_module = (ctx, ty) => is_sig(head_type(ctx, ty));
 /* To read a sibling's path I.T in a closed signature, read_items
    needs to know whether T has a definition. When I's signature
    has a name, retain both the signature and its name. */
+let has_call =
+  TypWalk.somewhere(t =>
+    switch (term_of(t)) {
+    | Path(Call(_)) => true
+    | _ => false
+    }
+  );
 let signature_member = (ctx, ty) =>
   switch (term_of(strip_wrappers(ty))) {
+  /* A call through a sibling can have a manifest result. Read it
+     while the sibling still has its binding. An abstract selection
+     keeps the call and is then closed relative to this signature. */
+  | _ when has_call(ty) => normalize(ctx, ty)
   | Var(_)
   | Path(_)
   | ProdProjection(_)

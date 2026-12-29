@@ -472,7 +472,7 @@ and sig_item_scopes_in =
           )
         | Some(decl) =>
           let label = TyVar.of_written(TyVar.written(decl.written));
-          let typ = refer(decl.typ);
+          let typ = refer(Typ.signature_member(ctx, decl.typ));
           let ctx_after =
             switch (declares) {
             | Some((_, name)) =>

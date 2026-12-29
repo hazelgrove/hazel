@@ -2599,6 +2599,83 @@ module Abstract = {
     ignore(reject(package ++ "module B:Box=A in B.S.rd(A.S.v)"));
   };
 
+  /* A name for the whole call carries the result on its own. If
+     only part has a name, every other root still needs one. */
+  let carried_call = e => {
+    let d = e.d;
+    let pre = fmt("type S=%s in type Key={let n:Int} in ", hidden);
+    let mk =
+      fmt(
+        "let f:Key -> S=fun (key:Key) -> %s in ",
+        implementation(e, e.repr, false),
+      );
+    let key = "module A={let n=1} in ";
+    let saved_maker = "let make=f";
+    let saved_key = "module K=A";
+    let (before, inside, part) =
+      d.int_ ? (mk, key, saved_maker) : (key, mk, saved_key);
+    let package = (before, inside, kept) => {
+      let k = "let k=f(A).x";
+      let members = d.other_first ? k ++ ";" ++ kept : kept ++ ";" ++ k;
+      pre ++ fmt("%slet p=(%s{%s}) in ", before, inside, members);
+    };
+    let lost = package(before, inside, part) ++ "p.k + 1";
+    marked(lost, "expected the unavailable root of f(A)", text =>
+      word(text, d.int_ ? "A" : "f")
+      && String.is_substring(text, ~substring="hidden")
+    );
+    let (kept, path) =
+      d.shadow
+        ? ("module C=f(A)", "p.C")
+        : (saved_maker ++ ";" ++ saved_key, "p.make(p.K)");
+    public_result(package("", mk ++ key, kept) ++ path ++ ".read(p.k)", "0");
+  };
+
+  /* Inside a signature a sibling's call can determine a member's
+     type, by an equation or by the identity of that very call. */
+  let sibling_call = e => {
+    let d = e.d;
+    let (shape, body) =
+      d.int_
+        ? (
+          "{type T=Int;let x:T;let read:T -> Int}",
+          "{type T=Int;let x=0;let read(n:Int)=n}",
+        )
+        : (hidden, implementation(e, e.repr, false));
+    let (declaration, maker, path) =
+      d.shadow
+        ? (
+          "module P:{let mk:Int -> Id}",
+          "module P={let mk(n:Int):Id=" ++ body ++ "}",
+          "P.mk",
+        )
+        : ("let mk:Int -> Id", "let mk(n:Int):Id=" ++ body, "mk");
+    let source = path ++ "(1)";
+    let (alias, field) =
+      d.other_first
+        ? (fmt("type U=%s.T; ", source), "U") : ("", source ++ ".T");
+    let client = value =>
+      fmt(
+        "type Id=%s in type S={%s; %slet v:%s} in module M:S={%s; %slet v=%s} in M.%s.read(M.v)",
+        shape,
+        declaration,
+        alias,
+        field,
+        maker,
+        alias,
+        value,
+        source,
+      );
+    public_result(client(source ++ ".x"), "0");
+    if (d.int_) {
+      public_result(client("0"), "0");
+      ignore(reject(client("true")));
+    } else {
+      ignore(reject(client("42")));
+      ignore(reject(client(path ++ "(2).x")));
+    };
+  };
+
   /* Constants have paths too. A let naming a constant and the literal
      itself denote the same argument. */
   let constants = e => {
@@ -2811,6 +2888,24 @@ module Abstract = {
       parametric,
     );
   let hidden_laws = [
+    law(
+      ~aims=[
+        ("visible equation", e => e.d.int_),
+        ("submodule", e => e.d.shadow),
+        ("type member", e => e.d.other_first),
+      ],
+      "the same call through a sibling still names its result",
+      sibling_call,
+    ),
+    law(
+      ~aims=[
+        ("lost argument", e => e.d.int_),
+        ("name for the result", e => e.d.shadow),
+        ("value first", e => !e.d.other_first),
+      ],
+      "a returned call keeps all of its owner or the result itself",
+      carried_call,
+    ),
     law(
       ~aims=[
         ("recursive families", e => e.d.int_),
