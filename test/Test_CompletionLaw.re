@@ -600,6 +600,10 @@ let materialized_calls =
           let paste = Edit(Paste(prefix ++ "1"));
           let inside = [paste, click(at(Token.length(prefix)))];
           play(inside @ [all]);
+          /* Repairs on both sides of an intact comment do not expose
+             a new invocation. The written call is part of the plan. */
+          play([Edit(Paste("3##+[" ++ prefix ++ " , ])")), all]);
+          play([Edit(Paste("]##+[" ++ prefix ++ " , ])")), all]);
           play([paste, all, Edit(Move(Line(Right))), all]);
           let z = Test_Editing.mk_zipper(prefix ++ "¦1");
           let t = List.hd_exn(Segment.incomplete_tiles_deep(segment(z)));

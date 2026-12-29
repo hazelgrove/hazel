@@ -1542,6 +1542,31 @@ let comment =
   | Whole(Grout(_) | Tile(_) | Projector(_))
   | Token(_, _) => false;
 
+/* Completing forms on both sides can put an intact comment inside
+   a new tile. Its quotes and probes stay put, even when another
+   comment gained a delimiter in the same edit. */
+let cut_comment = (kind, old, now) => {
+  let id =
+    fun
+    | Whole(p) as item when kind(item) => Some(Piece.id(p))
+    | Whole(_)
+    | Token(_, _) => None;
+  let kept =
+    List.filter_map(
+      now,
+      ~f=
+        fun
+        | Whole(p) => Some(p)
+        | Token(_, _) => None,
+    )
+    |> taken_apart
+    |> List.filter_map(~f=p => id(Whole(p)))
+    |> Id.Set.of_list;
+  List.exists(old, ~f=item =>
+    Option.exists(id(item), ~f=id => !Id.Set.mem(kept, id))
+  );
+};
+
 /* Only changes of delimiter or a join to an unfinished comment
    can alter the boundaries. The changed pieces come in reverse order. */
 let comment_work = (~writes_hash, (before, (old, now), after)) => {
@@ -1554,20 +1579,6 @@ let comment_work = (~writes_hash, (before, (old, now), after)) => {
     fun
     | Token(_, t) => Token.is_quote_delim(t)
     | Whole(p) => Option.exists(Piece.token_of(p), ~f=Token.is_quote_delim);
-  /* Completing forms on both sides of a comment includes it in the
-     difference. Its quotes are released only if it lost a delimiter,
-     even when another comment gained one in the same edit. */
-  let cut_comment = () => {
-    let id =
-      fun
-      | Whole(p) as item when closed(item) => Some(Piece.id(p))
-      | Whole(_)
-      | Token(_, _) => None;
-    let kept = Id.Set.of_list(List.filter_map(now, ~f=id));
-    List.exists(old, ~f=item =>
-      Option.exists(id(item), ~f=id => !Id.Set.mem(kept, id))
-    );
-  };
   let row = changes =>
     switch (Option.first_some(List.last(changes), after)) {
     | None => None
@@ -1584,7 +1595,7 @@ let comment_work = (~writes_hash, (before, (old, now), after)) => {
       when
         List.exists(old, ~f=closed)
         && List.exists(now, ~f=quote)
-        && cut_comment() =>
+        && cut_comment(closed, old, now) =>
     Some(`Quotes)
   /* Closing a known unfinished end exposes its tail as code.
      No later delimiter existed, so the tail cannot contain another. */
@@ -1688,7 +1699,8 @@ let expand_released = ((_, (old, now), _), z: t) => {
       )
     };
   let ids =
-    List.exists(old, ~f=comment) ? List.fold(now, ~init=[], ~f=collect) : [];
+    List.exists(old, ~f=comment) && cut_comment(comment, old, now)
+      ? List.fold(now, ~init=[], ~f=collect) : [];
   if (List.is_empty(ids)) {
     z;
   } else {
