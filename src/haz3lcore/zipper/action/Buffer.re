@@ -4,7 +4,10 @@ open OptUtil.Syntax;
 let buffer_clear = Zipper.clear_buffer;
 
 let set_tydi_buffer = (ci: option(Language.Info.t), z: Zipper.t): Zipper.t =>
-  OptUtil.replace(TyDi.set_buffer(~ci), z);
+  switch (TyDi.set_buffer(~ci, z)) {
+  | Some(z) => z
+  | None => Zipper.clear_unparsed_buffer(z)
+  };
 
 let set_llm_buffer = (z: Zipper.t, response: string, ~root): Zipper.t =>
   switch (

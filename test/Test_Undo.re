@@ -622,5 +622,103 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Undo clears transient TyDi and LLM buffers captured on the undo stack",
+      `Quick,
+      () => {
+        let calc = m => {
+          CodeWithStatics.StaticsDebounce.force_on_next := true;
+          History.Update.calculate(
+            ~schedule_action=_ => (),
+            ~is_edited=true,
+            ~dynamics=false,
+            m,
+          );
+        };
+        /* Populate a TyDi unparsed buffer ("obar") after typing `let foobar = 1 in fo`. */
+        let m1 =
+          apply(
+            apply(
+              apply(
+                mk_model(),
+                Globals(ActiveEditor(Paste("let foobar = 1 in "))),
+              ),
+              insert("f"),
+            ),
+            insert("o"),
+          )
+          |> calc;
+        let z1 = Page.Update.get_editor(m1.current).editor.state.zipper;
+        check(
+          bool,
+          "TyDi buffer populated before next edit",
+          true,
+          Haz3lcore.Selection.is_buffer(z1.selection),
+        );
+        /* Next edit pushes m1 (with its buffer) onto undo_stack. */
+        let m2 = apply(m1, insert("b")) |> calc;
+        /* Undo must not leave the captured buffer active in the restored state. */
+        let m3 = apply(m2, undo);
+        let z3 = Page.Update.get_editor(m3.current).editor.state.zipper;
+        check(
+          bool,
+          "Undo clears captured TyDi buffer",
+          false,
+          Haz3lcore.Selection.is_buffer(z3.selection),
+        );
+        /* Also check parsed (LLM) buffer does not return after Undo. */
+        let m_llm =
+          apply(
+            mk_model(),
+            Globals(ActiveEditor(Buffer(Set(LLM("1 + 2"))))),
+          );
+        let z_llm = Page.Update.get_editor(m_llm.current).editor.state.zipper;
+        check(
+          bool,
+          "LLM parsed buffer active",
+          true,
+          Haz3lcore.Selection.is_buffer(z_llm.selection),
+        );
+        let m_after_edit = apply(m_llm, insert("x"));
+        let m_undone_llm = apply(m_after_edit, undo);
+        let z_undone_llm =
+          Page.Update.get_editor(m_undone_llm.current).editor.state.zipper;
+        check(
+          bool,
+          "Undo clears captured LLM buffer",
+          false,
+          Haz3lcore.Selection.is_buffer(z_undone_llm.selection),
+        );
+      },
+    ),
+    test_case(
+      "Buffer.set_tydi_buffer clears stale unparsed buffer when TyDi returns None",
+      `Quick,
+      () => {
+        let z0 =
+          Option.value_exn(Haz3lcore.Parser.to_zipper(~root=Exp, "1"));
+        let z_buf =
+          Haz3lcore.Zipper.set_buffer(
+            z0,
+            ~mode=Unparsed,
+            ~content=
+              Haz3lcore.Parser.to_segment(~root=Exp, "stale")
+              |> Option.value(~default=[]),
+          );
+        check(
+          bool,
+          "unparsed buffer initially set",
+          true,
+          Haz3lcore.Selection.is_buffer(z_buf.selection),
+        );
+        let z_cleared = Haz3lcore.Buffer.set_tydi_buffer(None, z_buf);
+        check(
+          bool,
+          "stale unparsed buffer cleared when TyDi returns None",
+          false,
+          Haz3lcore.Selection.is_buffer(z_cleared.selection),
+        );
+      },
+    ),
   ],
 );

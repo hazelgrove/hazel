@@ -37,8 +37,36 @@ module Model = {
 module Update = {
   open Updated;
 
+  /* Clear any transient completion buffer captured on the undo/redo stack so
+     restoring a snapshot never resurrects a dismissed LLM suggestion or a
+     stale TyDi ghost. Leaves [state] physically unchanged when no buffer is
+     open so immediate undo preserves phys_equal. */
+  let clear_restored_buffer = (state: Model.state): Model.state =>
+    if (Haz3lcore.Selection.is_buffer(
+          Page.Update.get_editor(state).editor.state.zipper.selection,
+        )) {
+      switch (
+        Page.Update.update(
+          ~import_log=_ => (),
+          ~get_log_and=_ => (),
+          ~schedule_action=_ => (),
+          Globals(ActiveEditor(Buffer(Clear))),
+          state,
+        )
+      ) {
+      | exception (
+                    Haz3lcore.Action.Failure.Exception(_) |
+                    Updated.InvalidAction
+                  ) => state
+      | u => u.model
+      };
+    } else {
+      state;
+    };
+
   /* Undo and redo replace the page without Editors.Update.update. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
+    let state = clear_restored_buffer(state);
     Editors.Store.save_left(~from=from.editors, state.editors);
     Page.Model.keep_environment(~from, state);
   };
