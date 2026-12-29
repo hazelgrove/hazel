@@ -591,12 +591,18 @@ let of_segment_memo =
    small-caller churn above. */
 let program_cache_bound = 16;
 
+/* Give each component its own hash budget so shape or refractor changes on
+   the same segment still separate. */
 let of_program_memo =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=program_cache_bound,
+  BoundedMemo.general(
+    ~hash=
+      ((seg, shape_map, refractor_rows)) =>
+        Stdlib.Hashtbl.(
+          hash((hash(seg), hash(shape_map), hash(refractor_rows)))
+        ),
+    ~bound=program_cache_bound,
     ((seg, shape_map, refractor_rows)) =>
-    of_segment_inner(seg, shape_map, refractor_rows)
+      of_segment_inner(seg, shape_map, refractor_rows),
   );
 
 let of_segment =

@@ -2520,23 +2520,33 @@ let is_padded = (seg: t): bool =>
   };
 
 module IDs = {
+  let fresh = (~make=Id.mk, ~renaming, id) =>
+    switch (Id.Map.find(renaming^, id)) {
+    | Some(id) => id
+    | None =>
+      let new_id = make();
+      renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
+      new_id;
+    };
+
   /* Assign new ids for every piece in segment, one new id for each old one:
      pieces that shared an id (the shards of an unfinished form, a projector
      and its syntax) still do. Also returns the renaming. */
-  let replace = (~make=Id.mk, seg: t): (t, Id.Map.t(Id.t)) => {
-    let renaming = ref(Id.Map.empty);
+  let replace =
+      (~make=Id.mk, ~renaming=ref(Id.Map.empty), seg: t)
+      : (t, Id.Map.t(Id.t)) => {
     /* Visit the owner before the delimiters it can take back. Only
        enter a derived id in renaming if that delimiter really exists. */
     let released = ref(Id.Map.empty);
     let fresh = id =>
-      switch (Id.Map.find(renaming^, id)) {
-      | Some(id) => id
-      | None =>
-        let new_id =
-          Id.Map.find(released^, id) |> Option.value_or_thunk(~default=make);
-        renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
-        new_id;
-      };
+      fresh(
+        ~make=
+          () =>
+            Id.Map.find(released^, id)
+            |> Option.value_or_thunk(~default=make),
+        ~renaming,
+        id,
+      );
     let rec segment = (seg: t): t =>
       fold_right((p, rest) => [piece(p), ...rest], seg, [])
     and piece = (p: Piece.t): Piece.t =>
