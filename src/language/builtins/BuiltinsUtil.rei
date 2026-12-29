@@ -63,4 +63,6 @@ let ternary:
   option(DHExp.t);
 let float_op:
   (float => float, DHExp.t) => option(Grammar.exp_t(IdTagged.IdTag.t));
+let undefined_call:
+  (string, DHExp.t, InvalidOperationError.t) => option(DHExp.t);
 let of_atom_builtin: ((string, Atom.builtin)) => builtin;

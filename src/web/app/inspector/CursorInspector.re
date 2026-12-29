@@ -866,7 +866,6 @@ let exp_mark_err_view =
     );
   let common_from_core = () => div_err(from_core());
   switch (m) {
-  | DynamicError(err) => div_err([text(InvalidOperationError.err_msg(err))])
   | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) =>
     div_err([
       code("abs"),
@@ -1090,7 +1089,8 @@ let exp_mark_err_view =
   | DuplicateLabel(_, _)
   | DuplicateVar(_, _)
   | NoMeet(_)
-  | CompareFun(_) => common_from_core()
+  | CompareFun(_)
+  | DynamicError(_) => common_from_core()
   | ExpectationMismatch(_) =>
     switch (suggestion) {
     | Some(parts) =>

@@ -57,10 +57,9 @@ type label_holder =
    Do not reorder without understanding the impact on error selection. */
 [@deriving (show({ with_path: false }), sexp, yojson, variants)]
 type t =
-  /* A runtime error (from a DynamicErrorHole in a result expression),
-   * attached by statics to the expression *inside* the hole: printing
-   * strips the DynamicErrorHole wrapper, so only inner ids appear in
-   * rendered syntax and can carry the error decoration. */
+  /* Evaluation stopped at this operation, as it has no result. In a result
+     only: the mark is on what a DynamicErrorHole holds, as the hole itself is
+     not shown. First, since it says why there is no value. */
   | DynamicError(InvalidOperationError.t)
   | BuiltinError(error_builtin)
   | Free(Var.t)
