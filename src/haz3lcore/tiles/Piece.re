@@ -141,6 +141,7 @@ let is_secondary: t => bool =
   | Secondary(_) => true
   | _ => false;
 
+[@for_tests]
 let is_tile: t => option(Tile.t) =
   fun
   | Tile(t) => Some(t)

@@ -19,31 +19,6 @@ let editable_segment = exp =>
 let show_core_exp = exp =>
   editable_segment(exp) |> Printer.of_segment(~holes="?", _);
 
-/* Types with each `proof_of` erased to `?`, for properties that compare
-   types. A theorem's binder has a `proof_of` type quoting its proposition,
-   which elaboration and stepping both rewrite, and a join of a `proof_of`
-   with `?` can come out as either, so any generated theorem can make two
-   types differ only there.
-   TODO: drop once proofs are separate from expressions (#2753). */
-let erase_proof_props = (ty: Typ.t): Typ.t =>
-  Typ.map_term(
-    ~f_typ=
-      (continue, t: Typ.t) =>
-        switch (t.term) {
-        | ProofOf(_) => {
-            ...t,
-            term: Unknown(Internal),
-          }
-        /* Every other type is kept, with the erasure done inside it: also
-           right for a type former added later. */
-        | _ => continue(t)
-        },
-    ty,
-  );
-
-let erase_proof_props_in_exp = (e: Exp.t): Exp.t =>
-  Exp.map_term(~f_typ=(_, t) => erase_proof_props(t), e);
-
 /* Core expressions from Menhir ones: with fresh ids, shrunk as Menhir terms
    and printed as editable syntax. */
 let core_exps = (menhir_arb: arbitrary(AST.exp)): arbitrary(Exp.t) =>

@@ -9,7 +9,9 @@ type cls =
 
 include TermBase.Sig;
 
+[@for_tests]
 let fast_equal = Equality.syntactic.sig_;
+[@for_tests]
 let fast_equal_with_annotations = Equality.syntactic_with_annotations.sig_;
 
 let fresh: term => t = IdTagged.fresh;
@@ -40,6 +42,7 @@ let show_cls: cls => string =
   | SigType => "Type declaration"
   | SigModule => "Module declaration";
 
+[@for_tests]
 let temp: term => t = term => {
   term,
   annotation: IdTagged.IdTag.temp(),

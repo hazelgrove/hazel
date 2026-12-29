@@ -78,6 +78,7 @@ let all_ids_temp = {
     );
 };
 
+[@for_tests]
 let replace_temp = {
   let f
       :
@@ -4886,6 +4887,7 @@ let normalize = (~expand=?, ~apply=?, ctx: Ctx.t, ty: t): t =>
     ty,
   );
 let for_family = f => new_normal_forms(~name_of_family=f, ());
+[@for_tests]
 let new_normal_forms = () => new_normal_forms();
 
 /* Bound on nested unfoldings of recursive families, whose arguments may

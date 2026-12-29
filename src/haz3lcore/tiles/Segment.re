@@ -1046,6 +1046,7 @@ and remold_mpat = (acc: t, shape, seg: t): t =>
 
 /* The segment with every tile molded again for its place, whether its sort
    changed or not. */
+[@for_tests]
 let rec remold_deep = (seg: t, sort: Sort.t): t =>
   remold(seg, sort)
   |> List.map(~f=(p: Piece.t) =>

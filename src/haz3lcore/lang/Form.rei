@@ -41,7 +41,6 @@ module Expansion: {
   let sorted_expanding_of: def => option(sorted_expansions);
   let expansions: expansions;
   let sorted_expansions: sorted_expansions;
-  let try_get: (Sort.t, Token.t) => option((FormLabel.t, Util.Direction.t));
   let get: (Sort.t, Token.t) => (FormLabel.t, Util.Direction.t);
   type place = {
     local: Sort.t,

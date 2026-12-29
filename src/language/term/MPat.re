@@ -8,6 +8,7 @@ type cls =
 
 include TermBase.MPat;
 
+[@for_tests]
 let fresh: term => t = IdTagged.fresh;
 
 let rep_id: t => Id.t = IdTagged.rep_id;
@@ -61,11 +62,6 @@ let show_cls: cls => string =
   | EmptyHole => "Empty module name hole"
   | Var => "Module name"
   | Asc => "Annotated module name";
-
-let temp: term => t = term => {
-  term,
-  annotation: IdTagged.IdTag.temp(),
-};
 
 /* The module name pattern as a value pattern, keeping its ids: a module
    binding is a value binding, checked and matched as one. */

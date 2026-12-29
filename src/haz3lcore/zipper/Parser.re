@@ -407,6 +407,7 @@ let read_in_pieces =
   go([], 0, Zipper.init(), Token.to_list(str));
 };
 
+[@for_tests]
 let to_pieces = (~min_segment_size=?, str, ~root) =>
   read_in_pieces(~min_segment_size?, str, ~root) |> Option.map(~f=fst);
 

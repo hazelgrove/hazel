@@ -121,7 +121,6 @@ module Print = {
   };
 
   let typ_in = (ctx: Ctx.t, ty: Typ.t): string => typ_among(ctx, [ty], ty);
-  let typ = typ_in(Ctx.empty);
 };
 
 let prn = sprintf;
