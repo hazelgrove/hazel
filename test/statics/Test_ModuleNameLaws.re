@@ -3538,7 +3538,9 @@ module Abstract = {
       };
     let at = t =>
       fmt(
-        "let v={%s} in v %s v",
+        /* Keep the module's brace separate from the two signatures.
+           Three adjacent braces close an indication. */
+        "let v={ %s } in v %s v",
         equation(t),
         e.d.other_first ? "==" : "!=",
       );
