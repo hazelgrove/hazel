@@ -76,8 +76,8 @@ let somewhere: (~in_names: bool=?, t => bool, t) => bool;
 
 /* The free variables of [ty], each once, in the order in which they first occur:
    type variables, and the values that root its paths (`m` in `m.T`). A binding is
-   named by its site, so one name never means both. The items of a signature as
-   written scope sequentially; the members of a closed one bind nothing.
+   named by its site, so one name never means both. A signature's type items bind each other
+   and later values. The members of a closed signature bind nothing.
 
    With [types_only], just those that are types themselves, which can be
    quantified: not the type function `f` in `f(a)` and the module `m` in `m.t`,

@@ -4449,6 +4449,8 @@ and uexp_to_info_map_core =
           m,
         );
       };
+      let resolve_type =
+        TypeDecl.resolve_items(ctx, TypeItems.of_module(items));
       let rec go_items =
               (
                 ~ctx,
@@ -4539,7 +4541,7 @@ and uexp_to_info_map_core =
                 ~only_type,
                 ~ctx,
                 ~ancestors,
-                ~decl=TypeDecl.resolve(ctx, tpat, def),
+                ~decl=resolve_type(ctx, tpat, def),
                 tpat,
                 def,
                 m,
@@ -7931,7 +7933,11 @@ and type_decl_to_info_map =
         decl.def,
         Lazy.force(decl.needs_entries_of_itself),
       );
-
+    let m =
+      decl.circle
+        ? append_mark_typ(m, decl.def, [TypEntryDependsOnItself(decl.def)])
+          |> Option.value(~default=m)
+        : m;
     (
       {
         bound: Some(decl),

@@ -794,6 +794,9 @@ let equal_up_to_aliases: (Ctx.t, t, t) => bool;
    without parameters. */
 let type_function: (list(TPat.t), t) => t;
 
+/* The entries of a mutually recursive group of equations, in order. */
+let tie: list((TyVar.t, t)) => list(t);
+
 /* Whether a type alias bound by [tpat] is recursive, given its definition
    [def]: Recursive(`rec x -> def`) when [def] mentions the alias's name,
    and Plain, with [def] standing as written, otherwise. The `rec` binds the

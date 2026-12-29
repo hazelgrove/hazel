@@ -1058,6 +1058,117 @@ let project = (ty: t, path: list(string)): t =>
     ProdProjection(ty, Label.temp(Label(label))) |> temp
   );
 
+let type_function = (params: list(TPat.t), body: t): t =>
+  switch (params) {
+  | [] => body
+  | [param] => TypAbs(param, body) |> temp
+  | [_, ..._] => TypAbs(TPat.fresh(Tuple(params)), body) |> temp
+  };
+
+/* The argument of a type application with these slots. */
+let argument_group = (slots: list(t)): t =>
+  switch (slots) {
+  | [slot] => slot
+  | _ => TypTuple(slots) |> temp
+  };
+
+/* Tie a component of type equations by one recursive product. Each
+   equation is a type function, possibly of no parameters. A family of
+   products takes enough arguments for the largest member. Each member
+   uses just its own arguments, so a call at a different type, or even
+   a different number of arguments, works as it does in a single family. */
+let tie = (equations: list((TyVar.t, t))): list(t) => {
+  let rec arities = ty =>
+    switch (term_of(strip_wrappers(ty))) {
+    | TypAbs(tp, body) => [
+        List.length(TPat.binders_of(tp)),
+        ...arities(body),
+      ]
+    | _ => []
+    };
+  let members =
+    List.map(
+      equations,
+      ~f=((x, rhs)) => {
+        let groups = arities(rhs);
+        (x, rhs, groups, List.sum((module Int), groups, ~f=Fn.id));
+      },
+    );
+  let arity =
+    List.fold(members, ~init=0, ~f=(n, (_, _, _, m)) => max(n, m));
+  let fresh = x => TyVar.at(x, Binder(Id.mk()));
+  let group = fresh("Group");
+  let parameters = List.init(arity, ~f=i => fresh("a" ++ Int.to_string(i)));
+  let variable = x => temp(Var(x));
+  let binder = x => TPat.temp(Var(x));
+  let args = List.map(parameters, ~f=variable);
+  let field = (self, (x, rhs: t, groups, count)) => {
+    let at_args =
+      arity == 0
+        ? self
+        : {
+          let padding = List.init(arity - count, ~f=_ => temp(Atom(Int)));
+          temp(
+            TypParamAp(
+              self,
+              argument_group(List.take(args, count) @ padding),
+            ),
+          );
+        };
+    let rec abs = (groups, params) =>
+      switch (groups) {
+      | [] => {
+          ...project(at_args, [TyVar.written(x)]),
+          annotation: rhs.annotation,
+        }
+      | [n, ...rest] =>
+        let (here, later) = List.split_n(params, n);
+        type_function(List.map(here, ~f=binder), abs(rest, later));
+      };
+    abs(groups, parameters);
+  };
+  let refers =
+    List.fold(
+      members, ~init=Ctx.TyVarMap.empty, ~f=(map, (x, _, _, _) as member) =>
+      Ctx.TyVarMap.set(map, ~key=x, ~data=field(variable(group), member))
+    );
+  let body = ((x, rhs, groups, _)) => {
+    let rec at_parameters = (ty, groups, args) =>
+      switch (term_of(strip_wrappers(ty)), groups) {
+      | (TypAbs(tp, body), [n, ...rest]) =>
+        let (here, later) = List.split_n(args, n);
+        at_parameters(
+          subst_many(here, TPat.binders_of(tp), body),
+          rest,
+          later,
+        );
+      | _ => ty
+      };
+    let def = at_parameters(rhs, groups, args);
+    let def =
+      List.fold(free_vars(def), ~init=def, ~f=(ty, name) =>
+        switch (Ctx.TyVarMap.find(refers, name)) {
+        | None => ty
+        | Some(entry) => subst(entry, binder(name), ty)
+        }
+      );
+    Grammar.Labeled(
+      IdTagged.IdTag.temp(),
+      Label.temp(Label(TyVar.written(x))),
+      def,
+    );
+  };
+  let tuple = temp(Prod(List.map(members, ~f=body)));
+  let self =
+    temp(
+      Rec(
+        binder(group),
+        type_function(List.map(parameters, ~f=binder), tuple),
+      ),
+    );
+  List.map(members, ~f=field(self));
+};
+
 /* A sibling path is stored on one node. Give its printed parts stable
    identities before matching a displayed type against another one. */
 let member_path = (id: Id.t, x: TyVar.t, path: list(string)): t => {
@@ -2238,13 +2349,6 @@ let is_path_root = (~reduce, ctx: Ctx.t, entry: Ctx.entry): bool =>
   | LivelitEntry(_) => false
   };
 
-let type_function = (params: list(TPat.t), body: t): t =>
-  switch (params) {
-  | [] => body
-  | [param] => TypAbs(param, body) |> temp
-  | [_, ..._] => TypAbs(TPat.fresh(Tuple(params)), body) |> temp
-  };
-
 /* What an alias of [params] parameters is bound as while names are resolved: it
    is asked only whether a path may start at it (is_path_root), which differs
    between types that lead on for values too (signatures) and those that lead on
@@ -2488,12 +2592,12 @@ and resolve_vars_in_decl =
     def,
   );
 }
-/* Written items scope sequentially. A type member is in scope in its own
-   definition; a value member roots the paths after it. Each is bound by its
-   site, as a declaration in the program is, which is how closing the
-   signature knows its mentions (to_member_refs). */
+/* A type definition sees the other type members. Each is bound by
+   its site so closing can recognize mentions of it (to_member_refs).
+   A value member roots the paths after it. */
 and resolve_vars_in_items =
-    (~reduce, ~on_line, ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) =>
+    (~reduce, ~on_line, ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) => {
+  let (_, forward) = TypeItems.heads(ctx, TypeItems.of_signature(items));
   Sig.declarations(items)
   |> List.folding_map(~init=ctx, ~f=(ctx, (item: Sig.t, declares)) =>
        switch (item.term) {
@@ -2503,7 +2607,15 @@ and resolve_vars_in_items =
            | Some((_, name)) => bind_named(ctx, ~name, tp, kind)
            | None => ctx
            };
-         let (ctx_def, tp') = bind_member_params(bound_as(Abstract), tp);
+         let ctx_def =
+           TypeItems.in_def(
+             ~by_site=true,
+             bound_as(Abstract),
+             forward,
+             tp,
+             def,
+           );
+         let (ctx_def, tp') = bind_member_params(ctx_def, tp);
          let (_, params) = head_and_params(tp');
          let ctx_read =
            Option.value_map(declares, ~default=ctx_def, ~f=((_, name)) =>
@@ -2543,7 +2655,8 @@ and resolve_vars_in_items =
            item',
          );
        }
-     )
+     );
+}
 /* resolve_vars in the types of an expression that is part of a type. A name
    that the expression binds itself is left to statics, which names it when it
    checks the expression, as are the names that a signature's line in it
@@ -4607,13 +4720,6 @@ let key_of = (path: list(step)): list(string) =>
   List.map(path, ~f=((_, label))
     /* Reducing takes no entry of a label that has no name. */
     => Option.value(Label.name(label), ~default=""));
-
-/* The argument of a type application with these slots. */
-let argument_group = (slots: list(t)): t =>
-  switch (slots) {
-  | [slot] => slot
-  | _ => TypTuple(slots) |> temp
-  };
 
 /* Entries of one definition by the name put back for [own], or by the
    recursive type itself where it was written inline. VALID in one opening. */

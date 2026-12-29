@@ -216,11 +216,21 @@ let free_vars_by =
     | Sig(Open(_))
     | TypeMember(_) => of_parts(ty)
     }
-  /* Items as written scope sequentially, and a type's name is in scope in its
-     own definition too. */
-  and of_items = (items: list(Sig.t)): list('x) =>
+  /* Only type definitions see the type names further down. */
+  and of_items = (items: list(Sig.t)): list('x) => {
+    let declared = Sig.declarations(items);
+    let types =
+      List.concat_map(declared, ~f=((item, declares)) =>
+        switch (declares) {
+        | Some((written, bound)) when Sig.declares_type(item) => [
+            TyVar.of_written(written),
+            bound,
+          ]
+        | _ => []
+        }
+      );
     List.fold_right(
-      Sig.declarations(items),
+      declared,
       ~init=[],
       ~f=((item, declares), after) => {
         let names =
@@ -237,7 +247,7 @@ let free_vars_by =
                 List.concat_map(params, ~f=TPat.tyvars_of)
               | None => []
               };
-            names @ params;
+            types @ params;
           | SigLet(_)
           | SigModule(_)
           | Invalid(_)
@@ -248,6 +258,7 @@ let free_vars_by =
         union(without(in_type, own), without(names, after));
       },
     );
+  };
   free;
 };
 let first_uses =

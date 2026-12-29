@@ -9,6 +9,9 @@ type t = {
   needs_entries_of_itself: Lazy.t(list((Typ.t, Typ.t))),
   typ: Typ.t,
   inside: Typ.t,
+  /* Definitions visible on this type line ahead of their declarations. */
+  peers: list(Ctx.tvar_entry),
+  circle: bool,
 };
 
 let bind = (~kind as binding=?, ctx: Ctx.t, decl: t): Ctx.t =>
@@ -23,7 +26,8 @@ let bind = (~kind as binding=?, ctx: Ctx.t, decl: t): Ctx.t =>
 let bind_params = (ctx, params) =>
   Typ.bind_binders(~skip_base=true, ctx, params);
 
-let bind_in_def = (ctx: Ctx.t, decl: t): Ctx.t =>
+let bind_in_def = (ctx: Ctx.t, decl: t): Ctx.t => {
+  let ctx = List.fold(decl.peers, ~init=ctx, ~f=Ctx.extend_tvar);
   bind_params(
     switch (decl.meaning) {
     /* Erasing a bad application can remove the only reference to self.
@@ -37,6 +41,7 @@ let bind_in_def = (ctx: Ctx.t, decl: t): Ctx.t =>
     },
     decl.params,
   );
+};
 type sig_item_closed =
   | Item(Sig.t)
   | Duplicate(Sig.member)
@@ -152,7 +157,9 @@ let closed_of_scopes = (scopes: list(sig_item_scope)): ClosedSig.t(Sig.t) =>
    like a parameter. Unlike a parameter it can have entries. Carry these
    names through a signature, including into each member's definition,
    until the complete definition is available to Kinding. */
-let rec resolve_in = (~own, ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
+let rec resolve_in =
+        (~own, ~together=false, ctx: Ctx.t, tpat: TPat.t, def: Typ.t)
+        : option(t) =>
   TPat.alias_head(tpat)
   |> Option.map(~f=((written, head, params)) => {
        /* The definition may refer to the alias itself and to the head's
@@ -208,7 +215,8 @@ let rec resolve_in = (~own, ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
        let (inside, body) =
          Kinding.recursive_body(~own, ctx_def, binder, params, kind, closed);
        let typ_fun = Typ.type_function(params, body);
-       let meaning = Typ.recursive_def(binder, typ_fun);
+       let meaning =
+         together ? Typ.Plain : Typ.recursive_def(binder, typ_fun);
        let (typ, needs_entries_of_itself) =
          switch (meaning) {
          | Plain => (typ_fun, lazy([]))
@@ -227,6 +235,8 @@ let rec resolve_in = (~own, ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
          kind,
          meaning,
          needs_entries_of_itself,
+         peers: [],
+         circle: false,
          typ,
          inside:
            phys_equal(inside, body)
@@ -237,6 +247,147 @@ let rec resolve_in = (~own, ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
                ),
        };
      })
+/* A definition can ask for a member further down. Read just the
+   definitions it needs, once, leaving values and constructors to the
+   ordinary pass through the items. Previous declarations already have
+   their meanings there. */
+and resolve_items_in = (~own, outer, defs) => {
+  let (items, forward) = TypeItems.heads(outer, defs);
+  let definitions = Hashtbl.create((module TyVar));
+  ignore(
+    List.fold(
+      items,
+      ~init=forward,
+      ~f=(scope, item) => {
+        let scope = TypeItems.add(scope, item);
+        Hashtbl.set(
+          definitions,
+          ~key=item.name,
+          ~data=(item, TypeItems.dependencies(scope, item)),
+        );
+        scope;
+      },
+    ),
+  );
+  let read = Hashtbl.create((module TyVar));
+  let definition = name => Hashtbl.find_exn(definitions, name);
+  let resolve = (ctx, name) => {
+    let bound = x => Option.is_some(Ctx.lookup_tvar(ctx, x));
+    let needs = name =>
+      List.filter(snd(definition(name)), ~f=(other: TypeItems.item) =>
+        !bound(other.name)
+      );
+    let edges = (name, follow) =>
+      List.iter(needs(name), ~f=(other: TypeItems.item) =>
+        follow(other.name)
+      );
+    let finish = (~recursive, names) => {
+      let kind_of = Hashtbl.create((module TyVar));
+      let binding = (item: TypeItems.item) =>
+        switch (Hashtbl.find(read, item.name)) {
+        | Some(decl: t) =>
+          TypeItems.entry(
+            ~kind=Singleton(decl.typ),
+            ~typ_kind=decl.kind,
+            item,
+          )
+        | None =>
+          TypeItems.entry(~typ_kind=?Hashtbl.find(kind_of, item.name), item)
+        };
+      let one = name => {
+        let (item, _) = definition(name);
+        let peers = List.map(needs(name), ~f=binding);
+        let inside = List.fold(peers, ~init=ctx, ~f=Ctx.extend_tvar);
+        let decl =
+          resolve_in(~own, ~together=recursive, inside, item.tp, item.def)
+          |> Option.value_exn;
+        Hashtbl.set(kind_of, ~key=name, ~data=decl.kind);
+        /* The type must also make sense before the other lines have
+           bound these names. Keep already visible aliases by name. */
+        let close = ty =>
+          List.fold(peers, ~init=ty, ~f=(ty, e: Ctx.tvar_entry) =>
+            switch (e.kind) {
+            | Singleton(def) => Typ.subst(def, TPat.temp(Var(e.name)), ty)
+            | Abstract
+            | Called(_) => ty
+            }
+          );
+        {
+          ...decl,
+          peers,
+          typ: close(decl.typ),
+        };
+      };
+      let decls = List.map(names, ~f=one);
+      let save = (decl: t) => Hashtbl.set(read, ~key=decl.name, ~data=decl);
+      if (!recursive) {
+        List.iter(decls, ~f=save);
+      } else {
+        /* The first reading found the kinds. Judge the applications
+           against those kinds, just as for a recursive declaration. */
+        let decls = List.map(names, ~f=one);
+        let entries =
+          Typ.tie(
+            List.map(decls, ~f=(d: t) =>
+              (
+                d.name,
+                {
+                  ...d.typ,
+                  annotation: d.def.annotation,
+                },
+              )
+            ),
+          );
+        let circles = ref(Id.Set.empty);
+        let forms = Typ.normal_forms_in(ctx);
+        let rec checked = (ty: Typ.t) =>
+          switch (ty.term) {
+          | TypAbs(tp, body) => Typ.temp(TypAbs(tp, checked(body)))
+          | _ =>
+            let loop = ref(false);
+            let on_cycle = sites => {
+              loop := true;
+              if (!List.exists(sites, ~f=Id.Set.mem(circles^))) {
+                Option.iter(List.hd(sites), ~f=id =>
+                  circles := Id.Set.add(circles^, id)
+                );
+              };
+            };
+            ignore(Typ.weak_head_normalize(~forms, ~on_cycle, ctx, ty));
+            loop^ ? Typ.temp(Unknown(Internal)) : ty;
+          };
+        let entries = List.map(entries, ~f=checked);
+        List.iter2_exn(decls, entries, ~f=(decl: t, typ) =>
+          save({
+            ...decl,
+            typ,
+            inside: typ,
+            circle: Id.Set.mem(circles^, Typ.rep_id(decl.def)),
+          })
+        );
+        List.iter(
+          names,
+          ~f=name => {
+            let decl = Hashtbl.find_exn(read, name);
+            save({
+              ...decl,
+              peers: List.map(needs(name), ~f=binding),
+            });
+          },
+        );
+      };
+    };
+    Components.visit(~known=Hashtbl.mem(read), ~edges, ~finish, name);
+    Hashtbl.find_exn(read, name);
+  };
+  (ctx, tp, def) =>
+    switch (TPat.alias_head(tp)) {
+    | Some((x, head, _))
+        when Hashtbl.mem(definitions, TyVar.named_at(x, TPat.rep_id(head))) =>
+      Some(resolve(ctx, TyVar.named_at(x, TPat.rep_id(head))))
+    | _ => resolve_in(~own, ctx, tp, def)
+    };
+}
 and close_in = (~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   if (!Typ.has_open_sig(ty)) {
     ty;
@@ -306,6 +457,7 @@ and close_in = (~own, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
    them by where they are ([refer]). */
 and sig_item_scopes_in =
     (~own, ~known=?, ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => {
+  let resolve = resolve_items_in(~own, ctx, TypeItems.of_signature(items));
   List.folding_map(
     Sig.declarations(items),
     ~init=(ctx, Ctx.TyVarMap.empty),
@@ -357,7 +509,7 @@ and sig_item_scopes_in =
       };
       switch (written.term) {
       | SigType(tp, def) =>
-        switch (resolve_in(~own, ctx, tp, def)) {
+        switch (resolve(ctx, tp, def)) {
         | None => value()
         | Some(decl) when Ctx.is_base_typ(decl.written) => (
             (ctx, siblings),
@@ -414,7 +566,8 @@ and sig_item_scopes_in =
   );
 };
 
-let resolve = resolve_in(~own=[]);
+let resolve = resolve_in(~own=[], ~together=false);
+let resolve_items = resolve_items_in(~own=[]);
 let close = close_in(~own=[]);
 let sig_item_scopes = sig_item_scopes_in(~own=[]);
 
@@ -457,6 +610,13 @@ let constructors =
                : ConstructorMap.map_preserving(Typ.subst(ty, binder), ctrs),
            );
          });
+    | ProdProjection(_) when !List.is_empty(decl.peers) =>
+      Option.bind(Typ.unfold_recursive(ctx, ty), ~f=ty =>
+        switch (Typ.term_of(ty)) {
+        | Sum(ctrs) => Some(([], ctrs))
+        | _ => None
+        }
+      )
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)

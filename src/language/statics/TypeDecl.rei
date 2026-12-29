@@ -22,11 +22,18 @@ type t = {
   typ: Typ.t,
   /* What the name stands for while checking its own definition. */
   inside: Typ.t,
+  /* Definitions visible on this type line ahead of their declarations. */
+  peers: list(Ctx.tvar_entry),
+  circle: bool,
 };
 
 /* The declaration `type tpat = def` where [ctx] is in scope. None when
    [tpat] names no alias. */
 let resolve: (Ctx.t, TPat.t, Typ.t) => option(t);
+
+/* As [resolve], with the other type definitions of this module. */
+let resolve_items:
+  (Ctx.t, TypeItems.definitions, Ctx.t, TPat.t, Typ.t) => option(t);
 
 /* The name is abstract in ctx while its definition is checked. */
 let needs_entries_of_itself: (Ctx.t, TyVar.t, Typ.t) => list((Typ.t, Typ.t));

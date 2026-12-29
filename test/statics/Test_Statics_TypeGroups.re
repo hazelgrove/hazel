@@ -1,0 +1,320 @@
+/* Draw the equations once. Read them as entries of a single recursive
+   product, as type items, and as a signature in a different order. Compare
+   the types at a use (including the parts the value never visits), the
+   marks at the program that uses them, and the result. */
+open Language;
+open Test_Statics_Prelude;
+
+let read = Test_Statics_ParameterizedTypes.parse_menhir_exp;
+let check = (source, expected) => {
+  let program = read(source);
+  let (map, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), program);
+  let marks =
+    Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
+      Id.equal(id, Info.id_of(info))
+        ? List.append(Info.marks_of(info), acc) : acc
+    );
+  let kinds = List.map(marks, ~f=Mark.Variants.to_name);
+  if (!List.equal(String.equal, expected, kinds)) {
+    QCheck.Test.fail_reportf(
+      "expected [%s], got [%s]\n%s\n%s",
+      String.concat(~sep=", ", expected),
+      String.concat(~sep=", ", kinds),
+      source,
+      String.concat(~sep="\n", Haz3lcore.ErrorPrint.all(map)),
+    );
+  };
+  let { ctx, elab_syn_ty, _ }: Info.exp =
+    info_where(
+      map,
+      fun
+      | Var("witness") => true
+      | _ => false,
+    );
+  let ty = Typ.normalize(ctx, elab_syn_ty);
+  if (Typ.has_unknown(ty)) {
+    QCheck.Test.fail_reportf(
+      "unknown in %s\n%s",
+      Typ.pretty_print(ty),
+      source,
+    );
+  };
+  let result =
+    List.is_empty(marks)
+      ? Some(
+          Test_Evaluator_Prelude.evaluate(elab) |> QCheck_Util.show_core_exp,
+        )
+      : None;
+  (ty, marks, result);
+};
+
+type use =
+  | Fits
+  | Wrong
+  | Missing
+  | Redundant;
+
+type ring = {
+  order: list(int),
+  family: bool,
+  grow: bool,
+  start: int,
+  use,
+};
+
+let ring = (~most, rs) => {
+  open QCheck.Gen;
+  let n = int_range(2, most, rs);
+  let family = bool(rs);
+  {
+    order: shuffle_list(List.range(0, n), rs),
+    family,
+    grow: family && bool(rs),
+    start: int_bound(n - 1, rs),
+    use: oneof_list([Fits, Fits, Wrong, Missing, Redundant], rs),
+  };
+};
+
+let spellings = ({ order, family, grow, start, use }) => {
+  let n = List.length(order);
+  let next = i => (i + 1) mod n;
+  let at = arg => family ? "(" ++ arg ++ ")" : "";
+  let arg = family ? "a" : "Int";
+  let name = Printf.sprintf("T%d");
+  let field = Printf.sprintf("t%d");
+  let named = (i, a) => name(i) ++ at(a);
+  let paired = (i, a) => "Pair" ++ at(a) ++ "." ++ field(i);
+  let body = (refers, i) =>
+    Printf.sprintf(
+      "+ Stop%d(%s) + Step%d(%s)",
+      i,
+      arg,
+      i,
+      refers(next(i), grow ? "[a]" : arg),
+    );
+  let pair =
+    Printf.sprintf(
+      "type Pair%s = (%s) in ",
+      at(arg),
+      List.init(n, ~f=i => field(i) ++ " = " ++ body(paired, i))
+      |> String.concat(~sep=", "),
+    );
+  let items = order =>
+    "{ "
+    ++ String.concat(
+         ~sep="; ",
+         List.map(order, ~f=i =>
+           "type " ++ named(i, arg) ++ " = " ++ body(named, i)
+         ),
+       )
+    ++ " }";
+  let second = next(start);
+  let stop = Printf.sprintf("Stop%d(%s)");
+  let step = Printf.sprintf("Step%d(%s)");
+  let payload =
+    switch (use) {
+    | Wrong => "false"
+    | _ => "7"
+    };
+  let value =
+    step(start, stop(second, grow ? "[" ++ payload ++ "]" : payload));
+  let arms = [stop(start, "_"), step(start, stop(second, "_"))];
+  let arms =
+    switch (use) {
+    | Missing => arms
+    | Fits
+    | Wrong => arms @ [step(start, step(second, "_"))]
+    | Redundant =>
+      arms @ [step(start, "_"), step(start, step(second, "_"))]
+    };
+  let program = (prefix, ty) =>
+    Printf.sprintf(
+      "%slet witness : %s = %s in case witness %s end",
+      prefix,
+      ty,
+      value,
+      numbered_arms(arms),
+    );
+  let module_ = items(order);
+  let signature = items(List.rev(order));
+  let member = named(start, "Int");
+  [
+    program(pair, paired(start, "Int")),
+    program("module M = " ++ module_ ++ " in ", "M." ++ member),
+    program("module M = " ++ signature ++ " in ", "M." ++ member),
+    program(
+      "type S = "
+      ++ signature
+      ++ " in module M = { module I : S = "
+      ++ module_
+      ++ " } in module N = M.I in ",
+      "N." ++ member,
+    ),
+  ];
+};
+
+let same = ({ use, _ } as sample) => {
+  let expected =
+    switch (use) {
+    | Fits => []
+    | Wrong => ["ExpectationMismatch"]
+    | Missing => ["InexhaustiveMatch"]
+    | Redundant => ["Redundant"]
+    };
+  let programs = spellings(sample);
+  let (first, marks, result) = check(List.hd_exn(programs), expected);
+  if (List.is_empty(expected)
+      && !Option.equal(String.equal, result, Some("1"))) {
+    QCheck.Test.fail_report("the second arm must run");
+  };
+  List.for_all(
+    List.tl_exn(programs),
+    ~f=source => {
+      let (other, found, value) = check(source, expected);
+      Typ.equal_up_to_aliases(Ctx.empty, first, other)
+      && Typ.equal_up_to_aliases(Ctx.empty, other, first)
+      && List.equal(equal_mark, marks, found)
+      && Option.equal(String.equal, result, value)
+      || QCheck.Test.fail_reportf(
+           "different type, marks or value\n%s\n%s\n%s",
+           Typ.pretty_print(first),
+           Typ.pretty_print(other),
+           source,
+         );
+    },
+  );
+};
+
+let rings = most =>
+  QCheck.make(ring(~most), ~print=r =>
+    String.concat(~sep="\n", spellings(r))
+  );
+
+let examples = {
+  open Test_Statics_Modules;
+  open Test_Statics_Naming;
+  let good = no_marks_test;
+  let two = "{ type A = + X + Y(B); type B = + Z(A) }";
+  let reversed = "{ type B = + Z(A); type A = + X + Y(B) }";
+  let loop = (name, src) =>
+    single_mark_test(
+      name,
+      src,
+      fun
+      | TypEntryDependsOnItself(_) => true
+      | _ => false,
+    );
+  [
+    good(
+      "The tree and the forest",
+      "module M = { type Tree = + Node(Int, Forest); type Forest = + Nil + Cons(Tree, Forest); let leaf : Tree = Node(0, Nil) } in (M.leaf : M.Tree)",
+    ),
+    good(
+      "A type can see a later family in a signature",
+      "type S = { type T = P(Int); type P(a) = [a]; let x : T } in module M : S = {type P(a) = [a]; type T = [Int]; let x = [1]} in (M.x : [Int])",
+    ),
+    good(
+      "Only a type line sees the later type",
+      "type Forest = Bool in { type T = Forest; let before : Forest = true; type Forest = Int; let after : T = 1 }",
+    ),
+    good(
+      "The first binder reaches back and the last is exported",
+      "module M = { type A = T; type T = Int; type B = T; type T = Bool } in ((1 : M.A), (2 : M.B), (true : M.T))",
+    ),
+    good(
+      "A parameter binds more closely",
+      "module M = { type Id(a) = a; type a = Bool } in (1 : M.Id(Int))",
+    ),
+    good(
+      "A later name hides an outer parameter",
+      "type S(a) = { type T = a; type a = Int } in module M : S(Bool) = {type T = Int; type a = Int} in (1 : M.T)",
+    ),
+    good(
+      "Type lines on either side of a value",
+      "{ type A = B; let x : A = 1; type B = Int }",
+    ),
+    good(
+      "A list guards recursion",
+      "{ type A = B; type B = [A]; let x : B = [[]] }",
+    ),
+    loop(
+      "One mark for two families",
+      "{ type A(a) = B(a); type B(b) = A(b) }",
+    ),
+    loop("One mark for two aliases", "{ type A = B; type B = A }"),
+    loop(
+      "One mark in a signature",
+      "type S = { type A = B; type B = C; type C = A } in ()",
+    ),
+    loop(
+      "The alias leading to a circle gets no mark",
+      "{ type C = A; type A = B; type B = A }",
+    ),
+    loop(
+      "An identity does not guard recursion",
+      "type Id(a) = a in { type A = Id(B); type B = A }",
+    ),
+    good(
+      "A nested module under a second name",
+      "module M = { module I = { type A(a) = + X(a) + Y(B(a)); type B(b) = + Z(A(b)) } } in module N = M.I in (Y(Z(X(1))) : N.A(Int))",
+    ),
+    good(
+      "Unequal arities",
+      "module M = { type A = + X + Y(B(Int)); type B(b) = + Z(b, A) } in (Y(Z(0, X)) : M.A)",
+    ),
+    good(
+      "A type leaving its module",
+      "let x = (module M = "
+      ++ two
+      ++ " in (Y(Z(X)) : M.A)) in module N = "
+      ++ reversed
+      ++ " in (x : N.A)",
+    ),
+    good(
+      "A new name and a new module",
+      "module M = "
+      ++ two
+      ++ " in module N = M in module P = "
+      ++ reversed
+      ++ " in ((X : N.A) : P.A)",
+    ),
+    good(
+      "Applying to an anonymous module",
+      "type S = "
+      ++ two
+      ++ " in let f = fun (m : S) -> (Y(Z(X)) : m.A) in module M = "
+      ++ reversed
+      ++ " in (f("
+      ++ two
+      ++ ") : M.A)",
+    ),
+    good(
+      "A module type is independent of declaration order",
+      "if true then " ++ two ++ " else " ++ reversed,
+    ),
+    shows(
+      "Called Tree inside",
+      "{ type Tree = + Node(Int, Forest); type Forest = + Nil + Cons(Tree, Forest); let it : Tree = Node(0, Nil); let x = it }",
+      "Tree",
+    ),
+    shows(
+      "Called M.Tree outside",
+      "module M = { type Tree = + Node(Int, Forest); type Forest = + Nil + Cons(Tree, Forest); let x : Tree = Node(0, Nil) } in let it = M.x in it",
+      "M.Tree",
+    ),
+  ];
+};
+
+let tests = (
+  "Statics.TypeGroups",
+  examples
+  @ QuickAndSlow.law(
+      ~quick=5,
+      ~count=200,
+      "Type items and paired entries give equal types, marks and values",
+      rings(3),
+      ~slow_cases=rings(5),
+      same,
+    ),
+);
