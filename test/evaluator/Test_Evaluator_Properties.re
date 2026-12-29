@@ -892,7 +892,6 @@ let check_incremental_runs =
          make a program that does not end: then neither way may come to a
          result, and the programs after it are not run. */
       ~may_diverge=false,
-      ~check_entries=true,
       /* Adjacent programs, the elaboration and state actually compared. */
       ~on_compared=(_, _, _, _) => (),
       runs: list((probes, Exp.t)),
@@ -916,9 +915,7 @@ let check_incremental_runs =
     switch (statics_with_probes(~check_entries=false, probes, exp)) {
     | exception _ => None
     | (info_map, elab) =>
-      if (check_entries) {
-        ProgramEntries.check_in_full_run(exp);
-      };
+      ProgramEntries.check_in_full_run(exp);
       Some((eval_info_with_probes(probes, exp, info_map), elab));
     };
   /* The previous program and its cache, if there was a previous run. */
@@ -1403,7 +1400,8 @@ let list_label_hole_cast_test =
             parse_exp(expected),
             evaluated,
           );
-        | _ => fail("did not finish: " ++ src)
+        | (None, _)
+        | (Some(_), None) => fail("did not finish: " ++ src)
         };
       },
     )

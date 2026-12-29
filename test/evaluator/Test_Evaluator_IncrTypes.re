@@ -42,27 +42,18 @@ let testable_as_shown =
   );
 
 /* As the laws compare */
-let check_runs =
-    (
-      ~check_entries=?,
-      ~on_compared=?,
-      ~require_comparison,
-      ~may_diverge,
-      runs,
-    ) =>
+let check_runs = (~on_compared=?, ~require_comparison, ~may_diverge, runs) =>
   Test_Evaluator_Properties.check_incremental_runs(
     ~step_limit=100_000,
     ~same=Alcotest.equal(testable_as_shown),
     ~msg="Incremental eval and fresh eval agree",
     ~require_comparison,
     ~may_diverge,
-    ~check_entries?,
     ~on_compared?,
     runs,
   );
 
-let edit_law =
-    (~check_entries=true, ~quick, ~count, ~require_comparison, programs, name) => {
+let edit_law = (~quick, ~count, ~require_comparison, programs, name) => {
   let changed = QuickAndSlow.aim(~minimum=10, "edited");
   let reused = QuickAndSlow.aim(~minimum=1, "reused a result");
   /* Arbitrary expressions need not elaborate, let alone exercise these. */
@@ -126,7 +117,6 @@ let edit_law =
         states := [(edited, exp, elab, state), ...states^];
       };
       check_runs(
-        ~check_entries,
         ~on_compared,
         ~require_comparison,
         ~may_diverge=true,
@@ -283,8 +273,7 @@ let test_module_probe_captures = () => {
   );
 };
 
-/* Without the fault of Test_Evaluator_ProgramEntries: each run compares the
-   entries too. */
+/* Exercise module types separately below. */
 let programs: Programs.options = {
   ...Programs.running,
   module_types: false,
@@ -480,9 +469,8 @@ let tests = (
       "with shadowing and stuck parts",
     )
   /* An ascription of a module's type reads the module, and one that is written
-     out no longer does. Without the entries, for the same fault. */
+     out no longer does. */
   @ edit_law(
-      ~check_entries=false,
       ~quick=1,
       ~count=400,
       ~require_comparison=true,

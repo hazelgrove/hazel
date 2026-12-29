@@ -3821,20 +3821,6 @@ and uexp_to_info_map_core =
           expanded,
           m,
         );
-      /* Override cls to show "Module binding" */
-      let m =
-        switch (Id.Map.find(m, Exp.rep_id(uexp))) {
-        | Some(Info.InfoExp(info)) =>
-          add_info(
-            ids,
-            Info.InfoExp({
-              ...info,
-              cls: Exp(ModuleExp),
-            }),
-            m,
-          )
-        | _ => m
-        };
       /* The written id belongs to the let, not to a cast enclosing it.
          Register those casts just as for an ordinary binding. */
       let (binding, casts) = ModuleHelpers.moduleexp_elab(expanded_elab);
