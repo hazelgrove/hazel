@@ -213,6 +213,7 @@ and sig_item =
   | SigItemHole
   | SigItemLet(pat)
   | SigItemType(tpat, typ)
+  | SigItemTypeAbstract(tpat)
   | SigItemModule(mpat);
 let nonascii_name_chars: list(string);
 let nonascii_name_suffix: QCheck.Gen.t(string);

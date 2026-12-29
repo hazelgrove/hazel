@@ -2553,7 +2553,10 @@ and sig_term: unsorted => TermBase.Sig.term = {
     ret(SigLet(p))
   /* SigType: type t = T - the tpat is inside the tile, type is the body */
   | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
-    ret(SigType(tp, ty))
+    ret(SigType(tp, Some(ty)))
+  /* SigTypeAbstract: type T - an abstract type member */
+  | Pre(([(_id, (F(Compound(SigTypeAbstract)), []))], []), TPat(tp)) =>
+    ret(SigType(tp, None))
   /* SigModule: module m : S - the module name pattern is the body */
   | Pre(([(_id, (F(Compound(SigModule)), []))], []), MPat(mp)) =>
     ret(SigModule(mp))

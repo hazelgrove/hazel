@@ -473,7 +473,8 @@ and sig_item_scopes_in =
         );
       };
       switch (written.term) {
-      | SigType(tp, def) =>
+      | SigType(_, None) => value()
+      | SigType(tp, Some(def)) =>
         switch (resolve_in(~scope, ~own, ctx, tp, def)) {
         | None => value()
         | Some(decl) when Ctx.is_base_typ(decl.written) => (
@@ -509,7 +510,8 @@ and sig_item_scopes_in =
                 Option.is_some(declares)
                   ? Item({
                       ...written,
-                      term: SigType(TPat.rename(label, decl.binder), typ),
+                      term:
+                        SigType(TPat.rename(label, decl.binder), Some(typ)),
                     })
                   : Duplicate(TypeManifest(TyVar.written(label), typ)),
               member:

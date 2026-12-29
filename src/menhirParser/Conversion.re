@@ -1459,6 +1459,10 @@ and SigItem: {
     switch (item) {
     | SigItemHole => empty_hole()
     | SigItemLet(p) => sig_let(Pat.of_menhir_ast(p))
+    | SigItemTypeAbstract(tp) => {
+        term: SigType(TPat.of_menhir_ast(tp), None),
+        annotation: false,
+      }
     | SigItemType(tp, t) =>
       sig_type(TPat.of_menhir_ast(tp), Typ.of_menhir_ast(t))
     | SigItemModule(mp) => sig_module(MPat.of_menhir_ast(mp))
@@ -1468,7 +1472,8 @@ and SigItem: {
   let of_core = (sig_: Language.Grammar.sig_t(bool)): AST.sig_item => {
     switch (sig_.term) {
     | SigLet(p) => SigItemLet(Pat.of_core(p))
-    | SigType(tp, t) => SigItemType(TPat.of_core(tp), Typ.of_core(t))
+    | SigType(tp, None) => SigItemTypeAbstract(TPat.of_core(tp))
+    | SigType(tp, Some(t)) => SigItemType(TPat.of_core(tp), Typ.of_core(t))
     | SigModule(mp) => SigItemModule(MPat.of_core(mp))
     | Invalid(_)
     | EmptyHole

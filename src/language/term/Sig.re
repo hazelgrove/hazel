@@ -4,6 +4,7 @@ type cls =
   | EmptyHole
   | MultiHole
   | SigLet
+  | SigTypeAbstract
   | SigType
   | SigModule;
 
@@ -31,7 +32,8 @@ let cls_of_term: Grammar.sig_term('a) => cls =
   | SigHole([], _) => EmptyHole
   | SigHole(_, _) => MultiHole
   | SigLet(_) => SigLet
-  | SigType(_, _) => SigType
+  | SigType(_, None) => SigTypeAbstract
+  | SigType(_, Some(_)) => SigType
   | SigModule(_) => SigModule;
 
 let show_cls: cls => string =
@@ -40,6 +42,7 @@ let show_cls: cls => string =
   | MultiHole => "Broken signature item"
   | EmptyHole => "Signature hole"
   | SigLet => "Let declaration"
+  | SigTypeAbstract => "Hidden type declaration"
   | SigType => "Type declaration"
   | SigModule => "Module declaration";
 
@@ -121,7 +124,7 @@ let read_item = (item: t): reading =>
   switch (item.term) {
   | SigLet(p) => read_pat(p)
   | SigModule(mp) => read_mpat(mp)
-  | SigType({ term: Var(name), _ }, ty) =>
+  | SigType({ term: Var(name), _ }, Some(ty)) =>
     Member(TypeManifest(TyVar.written(name), ty))
   | SigType(_, _)
   | SigHole(_)
@@ -369,7 +372,7 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
     }
   | SigType(tp, ty) => {
       ...item,
-      term: SigType(tp, f(ty)),
+      term: SigType(tp, Option.map(ty, ~f)),
     }
   | SigModule(mp) => {
       ...item,

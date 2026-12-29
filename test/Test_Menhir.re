@@ -460,7 +460,9 @@ let rare_or = (rare, others) =>
 /* Test_Grammar replays the quick sample: with those of Test_Printed it has
    every form at the seed of CI. The stream is split off for that: which one has
    the rarest operators is chance. */
-let quick_count = 150;
+/* Include all enabled constructors after adding the second form of a
+   signature type declaration (Test_Grammar replays these draws). */
+let quick_count = 175;
 let quick_cases = {
   let cases = rare_or(3, AST.arb_exp_full(~fuel=2, ~size=5, ()));
   let split = Fn.apply_n_times(~n=11, Stdlib.Random.State.split);
@@ -2437,6 +2439,18 @@ let ex5 = list_of_mylist(x) in
         menhir_maketerm_equivalent_test(
           "Sig with module members",
           {|type S = { module N : { let x : Int }; module m : (x=Int); let y : Int } in 1|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Sig abstract type member",
+          {|module M : { type T; let x : T } = { type T = Int; let x = 1 } in M.x|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Sig with only an abstract type member",
+          {|type S = { type T } in 1|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Sig abstract type member after a value member",
+          {|let m : { let x : Int; type T } = { let x = 1; type T = Int } in m|},
         ),
         menhir_maketerm_equivalent_test(
           "Sig with an unannotated module member",

@@ -4,6 +4,7 @@ type cls =
   | EmptyHole
   | MultiHole
   | SigLet
+  | SigTypeAbstract
   | SigType
   | SigModule;
 include (module type of TermBase.Sig);

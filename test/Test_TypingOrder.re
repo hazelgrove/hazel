@@ -4498,6 +4498,8 @@ let cached_copy = {
 };
 
 let retyped = [
+  "let m : {type t; type u(a) = (a,t); let x:u(t)} = c in m",
+  "1 : {type T(a); module M : {type U = T(Int)}}",
   "let m = {let a = 1; case a | b => c end; let d = 2} in m",
   "let m = {let f = if a then b else c; type t = Int} in m",
   "let m = {let f = fun x -> x; test f end; let d = 2} in m",
@@ -4521,6 +4523,9 @@ let typed_last = [
   ["", "1 : { x >", " y }"],
   ["{ ", "let ", "x = 1; x }"],
   ["1 : { ", "type ", "T = Int; type U = Int }"],
+  ["1 : { ", "type ", "T(a); let x : T(Int) }"],
+  ["1 : { type T(a)", " = a", "; let x : T(Int) }"],
+  ["1 : { type T(a)", " = ", "a; let x : T(Int) }"],
   ["case 1 ", "| ", "x => f(x) end"],
   ["", "let ", "x = f(1) in x"],
   ["(1 : a", ")", " -> (b)"],

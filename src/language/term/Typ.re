@@ -2628,7 +2628,8 @@ let occurrences_among =
         ~f=(ctx, item) => {
           let of_type = Option.to_list(Sig.typ_of_item(item));
           switch (item.term) {
-          | SigType(tp, def) => in_decl(ctx, tp, def)
+          | SigType(_, None) => (ctx, [])
+          | SigType(tp, Some(def)) => in_decl(ctx, tp, def)
           | SigLet(_)
           | SigModule(_) => (
               bind_sig_value(ctx, item),
@@ -6588,13 +6589,13 @@ and resolve_vars_in_items =
   Sig.declarations(items)
   |> List.folding_map(~init=ctx, ~f=(ctx, (item: Sig.t, declares)) =>
        switch (item.term) {
-       | SigType(tp, def) when quoted && Option.is_some(declares) =>
+       | SigType(tp, Some(def)) when quoted && Option.is_some(declares) =>
          let (ctx, tp, def) = resolve_vars_in_decl(~on_line, ctx, tp, def);
          (
            ctx,
            {
              ...item,
-             term: SigType(tp, def),
+             term: SigType(tp, Some(def)),
            }: Sig.t,
          );
        | SigType(tp, def) =>
@@ -6604,7 +6605,8 @@ and resolve_vars_in_items =
            | None => ctx
            };
          let (ctx_def, tp') = bind_member_params(outer, tp);
-         let def = resolve_vars(~quoted, ~on_line, ctx_def, def);
+         let def =
+           Option.map(def, ~f=resolve_vars(~quoted, ~on_line, ctx_def));
          let item: Sig.t = {
            ...item,
            term: SigType(tp', def),
@@ -9793,7 +9795,9 @@ let rec print_written = (ty: t): string =>
       | SigHole(_) => "?"
       | SigLet(p) => "let " ++ signature_pattern(p)
       | SigType(tp, t) =>
-        "type " ++ pretty_print_tvar(tp) ++ " = " ++ print_written(t)
+        "type "
+        ++ pretty_print_tvar(tp)
+        ++ Option.value_map(t, ~default="", ~f=t => " = " ++ print_written(t))
       | SigModule(mp) => "module " ++ signature_pattern(MPat.to_pat(mp))
       | EmptyHole => "?"
       | Invalid(s) => s

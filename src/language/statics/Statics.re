@@ -8640,7 +8640,11 @@ and sig_to_info_map =
     /* This is its one error, beside those of its parts and its annotation. */
     let m = not_a_name ? set_marks_pat(m, name, [ExpectedSignatureName]) : m;
     (p.typ_co_ctx, Sig(s_term), add_sig_info(m));
-  | SigType(tp, t) =>
+  | SigType(tp, None) =>
+    let (co_ctx, _, m) =
+      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, TPat(tp), m);
+    (co_ctx, Sig(s_term), add_sig_info(m));
+  | SigType(tp, Some(t)) =>
     let decl =
       switch (scope) {
       | Some(scope) => scope.decl

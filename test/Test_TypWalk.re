@@ -84,7 +84,10 @@ let signature_of_type = (n: int, leaf: Typ.t): Typ.t =>
         Sig.temp(SigLet(Pat.fresh(Asc(Pat.fresh(Var(x)), both))));
       let declared =
         Sig.temp(
-          SigType(Var(TyVar.of_written("T")) |> TPat.fresh, t(Atom(Int))),
+          SigType(
+            Var(TyVar.of_written("T")) |> TPat.fresh,
+            Some(t(Atom(Int))),
+          ),
         );
       t(
         Sig(
@@ -502,7 +505,9 @@ let hidden_paths = (n: int): (Ctx.t, Typ.t) => {
       Sig(
         Closed(
           ClosedSig.of_items([
-            Sig.temp(SigType(TPat.temp(Var(TyVar.of_written("T"))), ty)),
+            Sig.temp(
+              SigType(TPat.temp(Var(TyVar.of_written("T"))), Some(ty)),
+            ),
           ]),
         ),
       ),
@@ -658,7 +663,10 @@ let resolved =
           );
         let items = [
           Sig.temp(
-            SigType(TPat.temp(Var(TyVar.of_written("T"))), int_ty()),
+            SigType(
+              TPat.temp(Var(TyVar.of_written("T"))),
+              Some(int_ty()),
+            ),
           ),
           Sig.temp(
             SigLet(
@@ -683,7 +691,7 @@ let resolved =
                   Sig.temp(
                     SigType(
                       TPat.temp(Var(TyVar.of_written("T"))),
-                      int_ty(),
+                      Some(int_ty()),
                     ),
                   ),
                 ]),

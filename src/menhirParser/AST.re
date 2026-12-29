@@ -664,6 +664,7 @@ and sig_item =
   | SigItemHole
   | SigItemLet(pat)
   | SigItemType(tpat, typ)
+  | SigItemTypeAbstract(tpat)
   | SigItemModule(mpat);
 
 /* The derived generators build their whole frequency tree before the first
@@ -1461,6 +1462,10 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                             let* tp = gen_tpat_alias;
                             let+ t = self(size);
                             SigItemType(tp, t);
+                          },
+                          {
+                            let+ tp = gen_tpat_alias;
+                            SigItemTypeAbstract(tp);
                           },
                           {
                             let+ m = gen_constructor_ident;
@@ -2428,6 +2433,7 @@ and shrink_sig_item: QCheck.Shrink.t(sig_item) =
         switch (item) {
         | SigItemHole => Iter.empty
         | SigItemLet(p) => shrink_pat(p) >|= ((p: pat) => SigItemLet(p))
+        | SigItemTypeAbstract(_) => Iter.empty
         | SigItemType(tpat, t) =>
           shrink_typ(t) >|= ((t: typ) => SigItemType(tpat, t))
         | SigItemModule(mp) =>

@@ -3078,6 +3078,10 @@ end|}),
       {|let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m|},
     ),
     roundtrip_test(
+      {|Sig: abstract type member|},
+      {|type S = { type T(a); let x : T(Int); type U } in 1|},
+    ),
+    roundtrip_test(
       {|Sig: module member|},
       {|let m : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } } in m|},
     ),
@@ -3584,9 +3588,12 @@ let roundtrip_incomplete_tests = (
       {|Module: type item missing = keeps every token|},
       {|{ type ? x Nat w }|},
     ),
+    /* A signature's `type ?` is an item as it is, so what comes after is
+       items of their own, here of a sort no item has. */
     roundtrip_incomplete_test(
-      {|Sig: type item missing = keeps every token|},
-      {|1 : { type ? x Nat w }|},
+      ~mold_sorts=false,
+      {|Sig: what follows a hidden type keeps every token|},
+      {|1 : { type ? ;x ;Nat ;w }|},
     ),
     /* a stranded prefix operator in the type-pattern position */
     roundtrip_incomplete_test(
@@ -3599,10 +3606,7 @@ let roundtrip_incomplete_tests = (
       {|Sig: type item with prefix op and definition|},
       {|1 : { type !x = Nat }|},
     ),
-    roundtrip_incomplete_test(
-      {|Sig: incomplete SigType|},
-      {|1 : { type T }|},
-    ),
+    roundtrip_incomplete_test({|Sig: hidden type|}, {|1 : { type T }|}),
     roundtrip_incomplete_test(
       {|Sig: module, no signature after its colon|},
       {|1 : { module M : ; let x : Int }|},

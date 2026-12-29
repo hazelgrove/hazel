@@ -1022,6 +1022,24 @@ and remold_exp = (acc: t, shape, seg: t): t =>
       }
     }
   }
+/* A brace in the place of a type is the right hand side of a
+   definition, even with its equals sign still missing. Like a written
+   equals sign, it may follow the head and parameters of a type pattern. */
+and has_type_definition = (seg: t) =>
+  switch (seg) {
+  | [Grout(_) | Secondary(_), ...rest] => has_type_definition(rest)
+  | [Tile(t), ...rest] =>
+    if (Tile.effective_label(t) == ["="] || t.form == Compound(ModBody)) {
+      true;
+    } else {
+      Tile.is_complete(t)
+      && !Tile.is_semi(t)
+      && (t.sort == TPat || t.sort == Any || Tile.is_paren_shaped(t))
+      && has_type_definition(rest);
+    }
+  | [Projector(_), ..._]
+  | [] => false
+  }
 /* A hole is a whole item only between item boundaries. After
    a stray operator such as `->` it is still that operator's operand,
    just as it is before one. */
@@ -1030,10 +1048,18 @@ and remold_item = (sort, shape: Nib.Shape.t, t: Tile.t, tl: t) =>
   /* The word of a declaration still introduces a pattern if the
      enclosing signature is temporarily in expression position. Leave
      its delimiters to settle: an '=' can already follow the pattern. */
-  | Compound(SigLet | SigModule) when sort == Sort.Mod => Some(t)
+  | Compound(SigLet | SigModule | SigTypeAbstract) when sort == Sort.Mod =>
+    Some(t)
   /* On the way out of a module, an unfinished definition in a
      signature is a whole declaration again. */
-  | Compound(ModLet | ModuleMod) when sort == Sort.Sig && t.shards == [0] =>
+  | Compound(ModType)
+      when sort == Sort.Sig && t.shards == [0] && has_type_definition(tl) =>
+    Some({
+      ...t,
+      sort,
+    })
+  | Compound(ModLet | ModuleMod | ModType)
+      when sort == Sort.Sig && t.shards == [0] =>
     let (form, sort) = Form.classify_label(Sig, [Tile.token(t, 0)]);
     Some({
       ...t,
@@ -1139,10 +1165,9 @@ and remold_sig = (acc: t, shape, seg: t): t =>
           let (acc, shape, rest) =
             remold_mpat_uni([Tile(t), ...acc], shape, tl, [Sig]);
           remold_sig(acc, shape, rest);
-        | (
-            _,
-            { sort: Drv(_) | Any | Rul | Exp | TPat | Mod | Sig | Label, _ },
-          ) =>
+        | (_, { shape, sort: TPat }) =>
+          remold_tpat(~item=Sig, [Tile(t), ...acc], shape, tl)
+        | (_, { sort: Drv(_) | Any | Rul | Exp | Mod | Sig | Label, _ }) =>
           remold_sig([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
         }
       }
@@ -1825,6 +1850,9 @@ let is_open_case = (p: Piece.t): bool =>
 let opens_as_typed = (place: Form.Expansion.place, t: Tile.t): bool => {
   let (sort, label, _) = Form.Expansion.typed(place, Tile.token(t, 0));
   List.equal(String.equal, label, Tile.label(t))
+  /* A signature's bare `type` took an equals sign after its pattern. */
+  || sort == Sig
+  && t.form == Compound(ModType)
   /* After a type, the parent can be what opens the member. Its
      final `in` decides this even when the `=` is missing. */
   || Sort.equal(sort, Mod)
@@ -1995,6 +2023,10 @@ let reopen_forms =
             local: next_sort(place.local, t),
           }
           : place_inside(~in_case=place.in_case, t, Tile.r_shard(t));
+      let definition =
+        t.form == Compound(SigTypeAbstract)
+        && place.local == Sig
+        && has_type_definition(tl);
       let stays =
         (
           Tile.has_end(Left, t)
@@ -2015,7 +2047,7 @@ let reopen_forms =
             : !opens_one(place, t) || has_opener(waiting, t)
         )
         || count_tokens(seen) < Lazy.force(from);
-      if (stays) {
+      if (stays && !definition) {
         let waiting =
           Tile.is_complete(t)
             ? waiting : (lazy(waiting_after(t, Lazy.force(waiting))));
@@ -2025,7 +2057,9 @@ let reopen_forms =
           first := Some(count_tokens(seen) + 1);
         };
         let (sort, label, d) =
-          Form.Expansion.typed(place, Tile.token(t, Tile.l_shard(t)));
+          definition
+            ? (Sort.Sig, Form.label_of(Compound(ModType)), Direction.Left)
+            : Form.Expansion.typed(place, Tile.token(t, Tile.l_shard(t)));
         let (form, sort) = Form.classify_label(sort, label);
         let opener = {
           ...t,
