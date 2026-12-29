@@ -698,8 +698,19 @@ let typ_is_constructor_expected = t =>
 let get_binding_site = (info: t): option(Id.t) => {
   /* Use the declaration selected by statics, including through aliases
      and module projections. Capitalized module names bind as variables. */
-  let ctr_binding_id = (~ctx, ~ana, name) =>
-    switch (MatchedTyp.ana_ctr_decl(ctx, name, ana)) {
+  let ctr_binding_id = (~ctx, ~ana, ~syn_ty, name) => {
+    /* A synthetic arrow or poly demands an argument but says nothing
+       about which declaration the application found in the result type. */
+    let (ctx, target) =
+      switch ((ana: Typ.t).term, (syn_ty: Typ.t).term) {
+      | (Poly(_), Poly(binder, body)) when Typ.is_syn_plus(ana) =>
+        let (ctx, _, body) = Typ.under_binder(ctx, binder, body);
+        (ctx, body);
+      | (Arrow(_) | Poly(_), _) when Typ.is_syn_plus(ana) => (ctx, syn_ty)
+      /* A written type selects the declaration. */
+      | _ => (ctx, ana)
+      };
+    switch (MatchedTyp.ana_ctr_decl(ctx, name, target)) {
     | DeclaredInAna(id) => id
     | NotInAna =>
       switch (Ctx.lookup_ctr(ctx, name)) {
@@ -710,6 +721,7 @@ let get_binding_site = (info: t): option(Id.t) => {
         Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
       }
     };
+  };
   switch (info) {
   | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ })
   /* A capitalized name that statics found to be a variable, a module: its
@@ -726,10 +738,22 @@ let get_binding_site = (info: t): option(Id.t) => {
     | Some(Constructor(_))
     | None => None
     }
-  | InfoExp({ user_term: { term: Constructor(name, _), _ }, ctx, ana, _ }) =>
-    ctr_binding_id(~ctx, ~ana, name)
-  | InfoPat({ user_term: { term: Constructor(name, _), _ }, ctx, ana, _ }) =>
-    ctr_binding_id(~ctx, ~ana, name)
+  | InfoExp({
+      user_term: { term: Constructor(name, _), _ },
+      ctx,
+      ana,
+      syn_ty,
+      _,
+    }) =>
+    ctr_binding_id(~ctx, ~ana, ~syn_ty, name)
+  | InfoPat({
+      user_term: { term: Constructor(name, _), _ },
+      ctx,
+      ana,
+      syn_ty,
+      _,
+    }) =>
+    ctr_binding_id(~ctx, ~ana, ~syn_ty, name)
   /* A Var where a constructor is expected is that constructor's own
      binding site in a sum, not a reference to a type variable */
   | InfoTyp({ user_term: { term: Var(_), _ }, _ } as typ_info)

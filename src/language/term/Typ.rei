@@ -893,6 +893,10 @@ let unfold_recursive: (Ctx.t, t) => option(t);
    including where a different name or its definition was written. */
 let unfold_to_family: (Ctx.t, ~owner: TyVar.t, t) => t;
 
+/* The first family encountered while unfolding whose definition [f]
+   recognizes, before its parameters are replaced by the arguments. */
+let find_family: (Ctx.t, t, ~f: t => option('a)) => option('a);
+
 /* Whether [ty] is certain, by its form alone, to be its own weak head normal
    form and not recursive, so that there is nothing to unfold. False for a
    tuple, which can have repeated labels to take away. */

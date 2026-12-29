@@ -9552,6 +9552,29 @@ let unfold_to_family = (ctx, ~owner, ty) => {
   let scope = bind_apart(ctx, TPat.temp(Var(owner)));
   Option.value(unfold_recursive(~forms, scope, ty), ~default=ty);
 };
+let unfold_sum = (~forms=?, ctx, ty) =>
+  switch (unfold_recursive(~forms?, ctx, ty)) {
+  | Some({ term: Unknown(Hole(MultiHole([Typ(held)]))), _ }) =>
+    unfold_recursive(~forms?, ctx, held)
+  /* Only unknown_with_constructors holds another type. */
+  | other => other
+  };
+
+/* Look for a family on the way to the head, before applying it
+   consumes its parameters. Use the same reductions and bounds as
+   get_sum_constructors, including for deferred and recursive families. */
+let find_family = (ctx, ty, ~f) => {
+  let found = ref(None);
+  let forms =
+    for_family(fn => {
+      if (Option.is_none(found^)) {
+        found := f(fn);
+      };
+      fn;
+    });
+  ignore(unfold_sum(~forms, ctx, ty));
+  found^;
+};
 let unfold_recursive = (ctx, ty) => unfold_recursive(ctx, ty);
 
 /* The constructors of the sum [ty] denotes. A recursive type is unrolled,
@@ -9568,13 +9591,7 @@ let unfold_recursive = (ctx, ty) => unfold_recursive(ctx, ty);
    type member holds its constructors in the same way. Only once, as
    `type T(a) = T(a, a)` holds itself. */
 let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
-  let unfolded =
-    switch (unfold_recursive(ctx, ty)) {
-    | Some({ term: Unknown(Hole(MultiHole([Typ(held)]))), _ }) =>
-      unfold_recursive(ctx, held)
-    /* Only unknown_with_constructors holds another type. */
-    | other => other
-    };
+  let unfolded = unfold_sum(ctx, ty);
   Option.bind(unfolded, ~f=ty =>
     switch (term_of(ty)) {
     | Sum(sm) => Some(sm)

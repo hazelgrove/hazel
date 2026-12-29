@@ -1998,6 +1998,24 @@ let tests = (
     test_signature_name_holes,
     test_hole_items_through_unknown,
     test_nested_modules_through_unknown,
+    test_case(
+      "The result type supplies the family at an explicit type application",
+      `Quick,
+      () => {
+        check_results(
+          ~expected="Box(5)",
+          {|module M = { type Box(a) = + Box(a) } in let x : M.Box(Int) = Box@<Int>(5) in x|},
+        );
+        check_results(
+          ~expected="Empty",
+          {|module M = { type Opt(a) = + Empty + Full(a) } in let x : M.Opt(Int) = Empty@<Int> in x|},
+        );
+        check_results(
+          ~expected="Node(Leaf(1), Leaf(2))",
+          {|module M = { type Tree(a) = + Leaf(a) + Node(Tree(a), Tree(a)) } in let x : M.Tree(Int) = Node@<Int>(Leaf(1), Leaf@<Int>(2)) in x|},
+        );
+      },
+    ),
     test_modules_in_sums,
     test_unknown_beside_modules_in_sums,
     test_functions_of_modules_through_unknown,

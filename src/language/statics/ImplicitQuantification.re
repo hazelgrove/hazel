@@ -730,18 +730,11 @@ let place = (~ctx: Ctx.t, ~ana: Typ.t, e: Exp.t): place =>
   /* Applied, it makes a value of a sum type, also if its type arguments are
      written. A function can return a `poly`. */
   | Ap(_, fn, _) =>
-    let fn =
-      switch (Exp.strip_wrappers(fn).term) {
-      | TypAp(fn, _) => fn
-      /* Any other form, one added later too, is itself what is applied, and
-         ctr_name says of each whether it is a constructor. */
-      | _ => fn
-      };
     switch (Exp.ctr_name(fn)) {
     | Some(ctr) when !is_bound_var(ctx, ctr, None) => Around
     | Some(_)
     | None => Inside([Exp(e)])
-    };
+    }
   /* pass the `poly` on to a part, which is asked in turn */
   | Let(p, def, _) =>
     Inside([Exp(Exp.fresh(Let(p, def, Exp.fresh(EmptyHole))))])

@@ -97,6 +97,11 @@ let extend: (t, entry) => t;
 let extend_tvar: (t, tvar_entry) => t;
 let extend_alias:
   (t, TyVar.t, Id.t, ~typ_kind: TypKind.t=?, TermBase.Typ.t) => t;
+/* The type at which a constructor with the given payload can be
+   instantiated. Its family can be named by a path. */
+let constructor_schema:
+  (TermBase.Typ.t, list(list(TermBase.TPat.t)), option(TermBase.Typ.t)) =>
+  TermBase.Typ.t;
 /* ctx extended with the constructors of alias NAME, whose parameters (one
    list per curried group) quantify each constructor's schema. */
 let add_ctrs_with_params:
