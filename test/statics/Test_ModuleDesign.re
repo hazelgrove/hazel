@@ -899,6 +899,18 @@ let values_that_differ = [
     ]),
   ),
   line(
+    "a signature's recursive type member at growing arguments",
+    {|type R = { type F(a) = (a, Option(R..F([a]))); let x : R..F(Int) } in
+let m : R = { type F(a) = (a, Option(R..F([a]))); let x = (1, None) } in m.x|},
+    Runs("(1, None)"),
+  ),
+  line(
+    "a later application of a recursive member still checks the argument",
+    {|type R = { type F(a) = { type T = (a, Option(R..F([a])..T)) } } in
+let x : R..F(Int)..T = (1, Some([true], None)) in x|},
+    Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+  ),
+  line(
     "a disputed definition uses a member left out",
     {|module M:{module I:{type T=Int};let y:I.T}={module I={type U=Bool;type T=U};let y=true} in M|},
     Errors([
