@@ -1679,9 +1679,18 @@ let expand_released = ((_, (old, now), _), z: t) => {
       | [p, ...tail] => expand([p, ...rev], tail)
       | [] => List.rev(rev)
       };
-    let z = Zipper.MapSegment.go(expand([]), z);
+    /* A paste can end inside the name of a newly revealed trigger.
+       When the name disappears, the caret is before its replacement. */
+    let focus = (z: t) =>
+      Option.map(
+        Siblings.neighbor(Right, z.relatives.siblings),
+        ~f=Piece.id,
+      );
+    let expanded = Zipper.MapSegment.go(expand([]), z);
     {
-      ...z,
+      ...expanded,
+      caret:
+        Option.equal(Id.equal, focus(z), focus(expanded)) ? z.caret : Outer,
       refractors: pins^,
     };
   };

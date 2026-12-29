@@ -353,6 +353,25 @@ let later_close = () => {
   );
 };
 
+/* The caret belongs immediately before an expansion when the paste
+   ended inside its now hidden name. Even a longer operand must start
+   with an Outer caret. */
+let trigger_caret = () =>
+  List.iter(["^^probe", "^^fold", "^^statics"], ~f=name =>
+    List.iter(["(1)", "(12345)"], ~f=arg =>
+      List.iter(
+        [1, 2, 4],
+        ~f=i => {
+          let (first, rest) = Token.split_nth(name, i);
+          let z = at("#" ++ rest ++ arg ++ "#", 0, 1);
+          let z = perform(z, [Paste("#" ++ first)]);
+          same("##" ++ name ++ arg ++ "#", z);
+          check_point(0, 2, z);
+        },
+      )
+    )
+  );
+
 let after_delete = () => {
   let text = "1 #abc#";
   let z = perform(at(text, 0, 2), [del]);
@@ -682,6 +701,7 @@ let tests = (
     ),
     run("ordinary keys and closing a comment at End", open_keys),
     run("a hash pasted in a literal closes an earlier comment", later_close),
+    run("a paste ending in a newly exposed trigger name", trigger_caret),
     run("pairing uses only the current text", after_delete),
     run("a comment at either side and a selected delimiter", edges),
   ]
