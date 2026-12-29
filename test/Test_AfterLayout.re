@@ -225,10 +225,16 @@ let make_box: Js.Unsafe.any =
         setProperty(k,v) {box.log+='W'; box.props[k]=v}
       };
       box.getElementsByClassName = () => ({length:box.present?1:0});
-      box.querySelector = s => s.includes('code-editor')? editor : (box.present?stripe:null);
+      const code = element('L',{left:75});
+      const value = element('V',{width:640, right:1020});
+      box.querySelector = s => {
+        if(s===":scope > .code-editor") return editor;
+        if(s.includes(".code-container")) return code;
+        return box.value && s.includes(".program-value") ? value : null;
+      };
       box.querySelectorAll = s => {
         const el = s==='.offside-wrapper'?offside:s==='.below-wrapper:not(.program-value)'?stripe:null;
-        if (box.live && s.includes(".below-wrapper > .live-offside > *"))
+        if (box.live && s.includes("> .live-offside > *"))
           return {length:1,item:()=>content};
         return {length:box.present && el?1:0, item:()=>el};
       };
@@ -303,8 +309,8 @@ let box_size = () => {
         "70.00px",
         prop(b, "displays-height"),
       );
-      /* E is the editor, O the display, S its stripe. Chromium checks
-         the stripe's width, which now follows the editor through CSS. */
+      /* E is the editor, L the left edge of the code, O the display
+         and S its stripe. Chromium checks the stripe against its editor. */
       let once = box => {
         let reads =
           List.take_while(String.to_list(trace(box)), ~f=c =>
@@ -313,7 +319,7 @@ let box_size = () => {
         check(
           string,
           "one read per element before writing",
-          "EOS",
+          "ELOS",
           String.of_char_list(List.sort(reads, ~compare=Char.compare)),
         );
         check(
@@ -338,6 +344,24 @@ let box_size = () => {
         prop(a, "displays-width"),
       );
       Js.Unsafe.set(a, "live", Js._false);
+      /* A sticky value moves across the code as the box scrolls. Reserve
+         its width from the first column, independent of its current x. */
+      Js.Unsafe.set(a, "value", Js._true);
+      Web.ProbeStagger.update(~font_metrics=Web.FontMetrics.init);
+      layout();
+      check(
+        string,
+        "first column beside the gutter",
+        "55.00px",
+        prop(a, "origin"),
+      );
+      check(
+        string,
+        "640 pixels from the first column",
+        "695.00px",
+        prop(a, "displays-width"),
+      );
+      Js.Unsafe.set(a, "value", Js._false);
       Js.Unsafe.set(a, "present", Js._false);
       Js.Unsafe.set(b, "log", Js.string(""));
       Web.ProbeStagger.update(~font_metrics=Web.FontMetrics.init);

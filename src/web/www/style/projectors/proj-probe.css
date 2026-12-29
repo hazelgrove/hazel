@@ -760,6 +760,10 @@ body.sample-resizing * {
   /* The stripe spans the code of its box (cell.css). border-box is global,
    * so min-width is the outer width (padding included) */
   min-width: var(--code-box-stripe-width, 100%);
+  /* The visible stripe starts after the line numbers. The code's
+     own padding is already inside it. */
+  --drawer-inset: calc(var(--code-box-origin, var(--code-left-padding, 1em)) - var(--code-left-padding, 1em));
+  --drawer-span: calc(var(--drawer-width, 100%) - var(--drawer-inset));
   width: max-content;
   margin-left: calc(-1 * var(--code-left-padding, 1em));
   padding-left: var(--code-left-padding, 1em);
@@ -1197,26 +1201,28 @@ body.sample-resizing * {
   display: inline-block;
 }
 
-/* Only the last value follows the text layer. Its height belongs
-   to the editor even while the program grows. */
+/* The last value follows the text, including the final drawer gap.
+   Keep its whole scrollport in view beside a wide line of code. */
 .projector.after-code {
   position: relative;
   display: block;
-}
-.below-wrapper.program-value {
-  position: relative;
+  margin-left: calc(-1 * var(--code-left-padding, 1em));
+  margin-right: -1em;
 }
 
-/* Following the caret to the end of a wide line should not leave
-   the value off the left of the pane. A capped drawer still needs
-   its own vertical scrollport. */
-.program-value:has(> .drawer-body > .live-offside:not(.drawer-overflow)) {
-  overflow: visible;
-}
-.program-value > .drawer-body > .live-offside:not(.drawer-overflow) {
+.below-wrapper.program-value {
   position: sticky;
-  left: 1em;
+  left: var(--drawer-inset);
+  margin-left: 0;
+  min-width: var(--drawer-span);
+}
+
+.below-wrapper.program-value > .live-offside {
   width: max-content;
+}
+
+.below-wrapper.program-value:has(> .live-offside:not(.drawer-overflow)) {
+  overflow: visible;
 }
 
 /* a run under way: the ⇓ drawer still shows the last run's, dimmed after
@@ -1286,7 +1292,8 @@ body.sample-resizing * {
    independently for a long expression or a narrow window. */
 .below-wrapper.shared-line {
   /* Keep the title and controls inside this column. */
-  --drawer-width: auto;
+  --drawer-inset: 0px;
+  --drawer-span: auto;
   width: calc(var(--code-box-stripe-width, 100vw) / 2);
   min-width: 0;
   overflow: auto;
@@ -1373,9 +1380,9 @@ body.sample-resizing * {
    them (--drawer-width: ScrollWidth.measure) */
 .below-wrapper :is(.steps-drawer, .proof-drawer) .steps-bar {
   position: sticky;
-  left: 0;
+  left: var(--drawer-inset);
   box-sizing: border-box;
-  width: var(--drawer-width, auto);
+  width: var(--drawer-span);
   display: flex;
   align-items: center;
   height: var(--row-height-px);

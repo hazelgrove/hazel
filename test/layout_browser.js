@@ -88,8 +88,10 @@ async function scratch(page, source, token) {
   assert.equal(tokens(pasted), tokens(source), "Scratch contains only the requested program");
 }
 
-async function focus(page, name, nth = 0) {
-  const term = code(page).getByText(name, {exact: true}).nth(nth);
+const focus = (page, name, nth = 0) =>
+  focusToken(page, code(page).getByText(name, {exact: true}).nth(nth));
+
+async function focusToken(page, term) {
   await term.scrollIntoViewIfNeeded();
   const r = await term.boundingBox();
   await page.mouse.click(r.x + r.width - 1, r.y + r.height / 2);
@@ -517,7 +519,7 @@ async function drag(page, subject, start, measure) {
   await page.mouse.down();
   try {
     const narrow = await measure(8);
-    const wide = await measure(52);
+    const wide = await measure(72);
     const folded = await measure(10);
     assert(narrow > wide && folded > wide, subject + " narrows, widens and narrows again");
     await page.mouse.up();
@@ -533,10 +535,22 @@ async function drag(page, subject, start, measure) {
 
 async function resizeDrawers({page, scrolls}) {
   await page.setViewportSize({width: 1024, height: 640});
-  await scratch(page, "[11, 22, 33, 44, 55, 66, 77, 88]", "11");
+  await scratch(page, "[" + Array.from({length: 15}, (_, i) => i + 11).join(", ") + "]", "11");
   const value = page.locator(".program-value .sample .value").first();
   await value.waitFor();
   scrolls.valueHeight = await withWidths(page, value, "value");
+  // A tall value has a scrollport of its own. It must also stay in view.
+  await page.setViewportSize({width: 420, height: 640});
+  await value.evaluate(v => { v.closest(".code-scroll").scrollLeft = 10000; });
+  await settle(page);
+  assert(await value.evaluate(v => {
+    const drawer = v.closest(".program-value"), box = v.closest(".code-scroll");
+    const r = drawer.getBoundingClientRect(), pane = box.getBoundingClientRect();
+    return box.scrollLeft > 0 && drawer.scrollHeight > drawer.clientHeight &&
+      r.left >= pane.left - 1 && r.right <= pane.right + 1;
+  }), "tall value and its scrollbar stay in the pane");
+  await page.setViewportSize({width: 1024, height: 640});
+  await settle(page);
   await value.click({button: "right", position: {x: 4, y: 5}});
   await page.getByText("Show steps", {exact: true}).click();
   const step = page.locator(".steps-drawer .step-output").first();
@@ -552,7 +566,8 @@ async function resizeDrawers({page, scrolls}) {
   scrolls.proofHeight = await withWidths(page, proof, "proof", last);
   // The worker's acknowledgement can arrive a paint before its result.
   // Read every frame, including the ones a final screenshot would miss.
-  await focus(page, "1");
+  // Dragging the proof may have selected its editor.
+  await focusToken(page, last);
   await page.evaluate(() => {
     const positions = [];
     let frame;
@@ -595,6 +610,40 @@ async function afterCode(page) {
     near(start, end, "the last value follows the code");
     if (source.includes("theorem")) assert(text >= proof, "the last value clears the proof");
   }
+}
+
+// A short result stays visible beside the gutter at either end of
+// a long line. The proof controls fit the same visible space.
+async function panValue({page, scrolls}) {
+  await page.setViewportSize({width: 370, height: 480});
+  await scratch(page, 'theorem a = true in let _ = "abcdefghij" in 1', "1");
+  const value = page.locator(".program-value .sample .value").first();
+  await value.waitFor();
+  await page.locator(".proof-drawer .steps-bar-controls").first().waitFor();
+  await settle(page);
+  const box = page.locator(".code-scroll").first();
+  const width = await box.evaluate(el => el.scrollWidth);
+  const samples = [];
+  for (const end of [false, true, false]) {
+    await box.evaluate((el, end) => { el.scrollLeft = end ? el.scrollWidth : 0; }, end);
+    await settle(page);
+    const sample = await value.evaluate(v => {
+      const pane = v.closest(".code-scroll");
+      const numbers = pane.querySelector(".line-numbers")?.getBoundingClientRect();
+      const right = pane.querySelector(".steps-bar-controls").getBoundingClientRect().right;
+      const r = v.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return {left: r.left, gutter: numbers?.right, hit: v.contains(hit), x: pane.scrollLeft,
+        width: pane.scrollWidth, edge: right - pane.getBoundingClientRect().right};
+    });
+    assert.equal(sample.x > 0, end, "reach both ends of a wide line");
+    assert(sample.hit && sample.left >= (sample.gutter ?? 0), "last value visible and clickable");
+    near(sample.edge, 0, "controls at pane edge");
+    near(sample.width, width, "scrolling preserves editor width");
+    samples.push(sample.left);
+  }
+  for (const x of samples) near(x, samples[0], "scrolling leaves the short value in place");
+  (scrolls.pan ??= []).push(samples);
 }
 
 async function slides({page, check, scrolls}) {
@@ -695,7 +744,9 @@ async function run(url, check) {
       await resizeDrawers(h);
       await afterCode(h.page);
       await breadcrumbs(h.page);
+      await panValue(h);
       await firstFit(h, true);
+      await panValue(h);
       await tinyPane(h);
     }
     const stats = await h.page.evaluate(() => {
