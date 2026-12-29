@@ -1196,7 +1196,14 @@ let tie = (equations: list((TyVar.t, t))): list(t) => {
       def,
     );
   };
-  let tuple = temp(Prod(List.map(members, ~f=body)));
+  /* The fields are an implementation of a set of equations. Neither
+     returning the module nor narrowing it to a signature should expose
+     the order in which a component was visited. */
+  let ordered =
+    List.sort(members, ~compare=((x, _, _, _), (y, _, _, _)) =>
+      String.compare(label(x), label(y))
+    );
+  let tuple = temp(Prod(List.map(ordered, ~f=body)));
   let self =
     temp(
       Rec(

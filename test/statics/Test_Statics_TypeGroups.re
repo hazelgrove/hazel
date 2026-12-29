@@ -403,6 +403,36 @@ let examples = {
       ++ two
       ++ ") : M.A)",
     ),
+    Alcotest.test_case(
+      "A module returned as a value does not show the order of the equations",
+      `Quick,
+      () => {
+        let result = text => {
+          let (map, elab) =
+            StandaloneProgram.statics_and_elab(parse_exp(text));
+          Alcotest.(check(list(string)))(
+            text,
+            [],
+            Haz3lcore.ErrorPrint.all(map),
+          );
+          /* A module value keeps its source order. Compare its members
+             by name, without reordering any type inside a member. */
+          switch (Test_Evaluator_Prelude.evaluate(elab).term) {
+          | Module(items) =>
+            List.map(items, ~f=item =>
+              QCheck_Util.show_core_exp(Exp.fresh(Module([item])))
+            )
+            |> List.sort(~compare=String.compare)
+          | _ => Alcotest.fail("expected a module")
+          };
+        };
+        Alcotest.(check(list(string)))(
+          "same value",
+          result(two),
+          result(reversed),
+        );
+      },
+    ),
     good(
       "A module type is independent of declaration order",
       "if true then " ++ two ++ " else " ++ reversed,
