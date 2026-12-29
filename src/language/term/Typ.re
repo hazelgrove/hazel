@@ -7351,13 +7351,50 @@ let entry_with_sources_of =
   };
 };
 
+let same_but_object = (a: t, b: t): bool => {
+  let same_ids = (a, b) =>
+    List.equal(Id.equal, IdTagged.ids(a), IdTagged.ids(b));
+  let label_ids = (ty: t): list(list(Id.t)) =>
+    switch (ty.term) {
+    | Prod(entries) =>
+      List.map(entries, ~f=entry =>
+        switch (entry) {
+        | (Labeled(_, label, _): TupleEntry.t(t)) => IdTagged.ids(label)
+        | Unlabeled(_) => []
+        }
+      )
+    | _ => []
+    };
+  same_ids(a, b)
+  && List.equal(phys_equal, TypWalk.parts(a), TypWalk.parts(b))
+  && List.equal(List.equal(Id.equal), label_ids(a), label_ids(b));
+};
+
 let with_sources_below = (other: t, ty: t): t => {
-  let found: ObjectTable.t(t, ObjectTable.t(t, t)) = ObjectTable.create();
+  let found: ObjectTable.t(t, (ObjectTable.t(t, t), ref(list(t)))) =
+    ObjectTable.create();
   let rec go = (other: t, ty: t): t =>
     phys_equal(other, ty)
       ? ty
-      : ObjectTable.find_or_add(found, ty, ObjectTable.create)
-        |> ObjectTable.find_or_add(_, other, () => through(other, ty))
+      : {
+        let (by_other, made) =
+          ObjectTable.find_or_add(found, ty, () =>
+            (ObjectTable.create(), ref([ty]))
+          );
+        ObjectTable.find_or_add(
+          by_other,
+          other,
+          () => {
+            let ty' = through(other, ty);
+            switch (List.find(made^, ~f=same_but_object(ty'))) {
+            | Some(earlier) => earlier
+            | None =>
+              made := [ty', ...made^];
+              ty';
+            };
+          },
+        );
+      }
   and through = (other: t, ty: t): t => {
     let keep = (~same, term) =>
       same
