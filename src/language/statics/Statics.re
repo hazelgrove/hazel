@@ -8902,6 +8902,9 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
   let m_ref = ref(m);
   let may_quote = ref(Typ.has_proof(ana));
   Exp.each_tag(
+    /* A theorem or proof object can give another expression a proof
+       type without writing one, as in proof_object x end :: []. */
+    ~on_statement=_ => may_quote := true,
     ~on_typ=
       ty =>
         switch (Typ.term_of(ty)) {

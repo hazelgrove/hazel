@@ -215,6 +215,10 @@ let forms = () =>
       "hint `x` (_=_) test true end",
       "(module M = () in _) : (x=())",
       "let y = 1 in proof_object y == 3 end",
+      /* The empty list reads x through its inferred element type. */
+      "let x=true in proof_object x end :: []",
+      "let x=true in theorem p=x in p :: []",
+      "let x=true in {let y=1; let ps=proof_object x end :: []}",
       "let y = 1 in type P = proof_of y == 3 end in fun (p:P) -> p",
       "{ let x = 1; let f = fun (p:{ ? }) -> p; type S = { ? } }",
       "let x = 1 in type T = + A + B(proof_of x == 3 end) in case A | A => 1 | B(_) => 2 end",

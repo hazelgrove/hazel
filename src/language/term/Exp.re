@@ -1426,7 +1426,14 @@ let module_items_as_written = (items: list(Mod.t)): list(Mod.t) => {
 
 /* Written out by form, as map_term leaves out a constructor's type, a closure's
    environment and a derivation's terms. */
-let each_tag = (~on_typ=_ => (), note: IdTagged.IdTag.t => unit, e: t): unit => {
+let each_tag =
+    (
+      ~on_typ=_ => (),
+      ~on_statement=_ => (),
+      note: IdTagged.IdTag.t => unit,
+      e: t,
+    )
+    : unit => {
   let f
       :
           'a.
@@ -1454,6 +1461,8 @@ let each_tag = (~on_typ=_ => (), note: IdTagged.IdTag.t => unit, e: t): unit => 
     | Constructor(_, Some(Some(ty))) => typ(ty)
     | Closure(env, _) => Environment.fold(((_, e), ()) => exp(e), (), env)
     | DrvQuote(d, _) => drv(d)
+    | Theorem(_, statement, _)
+    | ProofObject(statement) => on_statement(statement)
     | Constructor(_, None | Some(None))
     | Invalid(_)
     | EmptyHole
@@ -1471,8 +1480,6 @@ let each_tag = (~on_typ=_ => (), note: IdTagged.IdTag.t => unit, e: t): unit => 
     | Dot(_)
     | Var(_)
     | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
