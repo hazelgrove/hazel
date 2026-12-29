@@ -5767,6 +5767,50 @@ let module_and_let_report_the_same = (expected: Language.Typ.t): bool => {
 let tests = (
   "Statics.Modules",
   [
+    no_marks_test(
+      "A proposition sees another name of the same module",
+      {|module A={let x=1} in module B=A in let m:{type P=proof_of B.x==1 end}={type P=proof_of A.x==1 end} in 1|},
+    ),
+    no_marks_test(
+      "A quoted module selection keeps its site through a shadow",
+      {|module A={module I={let x=true}} in let b=A.I in let p:proof_of A.I.x end=? in module A={} in let _:proof_of b.x end=p in 1|},
+    ),
+    no_marks_test(
+      "The quoted owner may also have a second exported name",
+      {|module A={let x=true} in module P={module I=A} in let p:proof_of A.x end=? in let _:proof_of P.I.x end=p in 1|},
+    ),
+    inconsistent_typecheck(
+      "Distinct modules with the same name in two propositions",
+      {|module A={let x=true} in let p:proof_of A.x end=? in module A={let x=false} in let _:proof_of A.x end=p in 1|},
+    ),
+    inconsistent_typecheck(
+      "Copies of a module are distinct in a proposition",
+      {|module A={let x=true} in module B={let x=true} in let p:proof_of A.x end=? in let _:proof_of B.x end=p in 1|},
+    ),
+    inconsistent_typecheck(
+      "An inner binder of a quotation shadows a free module alias",
+      {|module A={let x=true} in module B=A in let p:proof_of (module B={let x=false} in B.x) end=? in let _:proof_of (module B={let x=false} in A.x) end=p in 1|},
+    ),
+    inconsistent_typecheck(
+      "Free scalar occurrences have sites too",
+      {|let x=true in let p:proof_of x end=? in let x=false in let _:proof_of x end=p in 1|},
+    ),
+    no_marks_test(
+      "Values introduced by the quoted expression compare up to renaming",
+      {|let x=false in let p:proof_of (let x=true in x) end=? in let _:proof_of (let y=true in y) end=p in 1|},
+    ),
+    no_marks_test(
+      "A constructor declared in a quotation shadows an outer module",
+      {|module M={let x=1} in let p:proof_of (type S=+M in M==M) end=? in module M={let x=2} in let _:proof_of (type S=+M in M==M) end=p in 1|},
+    ),
+    no_marks_test(
+      "A constructor brought back by a type alias shadows a module too",
+      {|type V=+M in module M={let x=1} in let p:proof_of (type S=V in M==M) end=? in module M={let x=2} in let _:proof_of (type S=V in M==M) end=p in 1|},
+    ),
+    no_marks_test(
+      "An open annotation in a quoted expression can take a parameter",
+      {|type F(a)=proof_of let _: {let x:[a]} = {let x=[]} in true end in fun (p:F(Bool))->(p:proof_of let _: {let x:[Bool]} = {let x=[]} in true end)|},
+    ),
     inconsistent_typecheck(
       "Different arguments of a type function reach its quoted annotations",
       {|type F(a)={type P=proof_of let _=([]:[a]) in true end} in fun (m:F(Int)) -> (m:F(Bool))|},

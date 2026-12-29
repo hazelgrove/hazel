@@ -2,42 +2,21 @@
    signature expects of its items, what the body exports, and how the two
    compare. Signature types are closed (TypeDecl.close). */
 
-/* The variable that [e] is, as the root of a path. A capitalized one is parsed as
-   a constructor. */
-let path_root = (ctx: Ctx.t, e: Exp.t): option(Ctx.var_entry) =>
-  switch (Exp.term_of(e)) {
-  | Var(x)
-  | Constructor(x, _) =>
-    switch (Ctx.lookup_value(ctx, x)) {
-    | Some(Variable(entry)) => Some(entry)
-    | Some(Constructor(_))
-    | None => None
-    }
-  /* No other form is a variable. */
-  | _ => None
-  };
+let path_root = Typ.value_binding;
 
 /* Only a checked module selection extends a path. A dot through a tuple
    can yield another module, but its fields do not name submodules. */
-let rec path_of =
-        (~root: Exp.t => option(Typ.t), m: StaticsBase.Map.t, e: Exp.t)
-        : option(Typ.t) =>
-  switch (Exp.term_of(e)) {
-  | Parens(e)
-  | Projector(_, e) => path_of(~root, m, e)
-  | Dot(left, field) =>
-    switch (
-      StaticsBase.Map.lookup_exp(Exp.rep_id(e), m),
-      Label.name(field),
-    ) {
-    | (Some({ cls: Exp(ModuleProjection), _ }), Some(label)) =>
-      path_of(~root, m, left)
-      |> Option.map(~f=Typ.project(~last=ModuleStep, _, [label]))
-    | _ => None
-    }
-  /* Any other form is what a path starts at, if there is one. */
-  | _ => root(e)
-  };
+let path_of = (~root, m, e) =>
+  Typ.value_path(
+    ~root,
+    ~select=
+      (dot, _) =>
+        switch (StaticsBase.Map.lookup_exp(Exp.rep_id(dot), m)) {
+        | Some({ cls: Exp(ModuleProjection), _ }) => true
+        | _ => false
+        },
+    e,
+  );
 
 let root_co_ctx = (ctx: Ctx.t, ~id: Id.t, x: TyVar.t): CoCtx.t =>
   switch (Ctx.newest_tvar_or_var(ctx, x)) {

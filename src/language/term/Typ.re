@@ -66,6 +66,7 @@ let all_ids_temp = {
       term: exp.term,
       annotation: {
         ...IdTagged.IdTag.temp(),
+        quoted: exp.annotation.quoted,
         called: IdTagged.names(exp),
       },
     }
@@ -1987,8 +1988,13 @@ type in_exp = {
 };
 /* The names are in scope where statics has them: a variable of a pattern in
    the parts of the pattern after it too, and a function's in the function. */
-let map_types_in_exp =
-    ({ f_typ, f_binder, f_decl }: in_exp, ctx: Ctx.t, exp: TermBase.Exp.t)
+let map_with_values =
+    (
+      ~value,
+      { f_typ, f_binder, f_decl }: in_exp,
+      ctx: Ctx.t,
+      exp: TermBase.Exp.t,
+    )
     : TermBase.Exp.t => {
   let rec go = (ctx, exp) =>
     TermBase.Exp.map_term(
@@ -1999,6 +2005,8 @@ let map_types_in_exp =
   and node = (ctx, continue, exp: TermBase.Exp.t): TermBase.Exp.t => {
     let (term, rewrap) = IdTagged.unwrap(exp);
     switch (term) {
+    | Var(_)
+    | Constructor(_, None) => value(ctx, exp)
     | TypFun(tp, body, name) =>
       let ctx = f_binder(ctx, tp);
       (TypFun(tp, go(ctx, body), name): TermBase.Exp.term) |> rewrap;
@@ -2176,6 +2184,8 @@ let map_types_in_exp =
   go(ctx, exp);
 };
 
+let map_types_in_exp = map_with_values(~value=(_, e) => e);
+
 /* Whether a path may go on from [ty], or, if [is_value], from a value of that type:
    from a module, or from a type with members or entries. */
 let rec leads_on = (~reduce, ~is_value: bool, ctx: Ctx.t, ty: t): bool =>
@@ -2266,9 +2276,59 @@ let root_binding = (~reduce, ctx_def, ~params, def) => {
     ? Ctx.Singleton(body) : kind_as_root(~reduce, ctx_def, ~params, def);
 };
 
+/* A declaration in a quotation can itself introduce constructors,
+   hiding earlier module names. Only their names are needed here.
+   Keep the sum in scope in case a later alias reintroduces them. */
+let rec quoted_sum = (ctx, ty) =>
+  switch (term_of(strip_wrappers(ty))) {
+  | Sum(ctrs) => Some(ctrs)
+  | TypAbs(tp, body)
+  | Rec(tp, body) => quoted_sum(keep_written(ctx, tp), body)
+  | Var(x) => Option.bind(Ctx.lookup_alias(ctx, x), ~f=quoted_sum(ctx))
+  | _ => None
+  };
+
+/* A capitalized variable can instead be a constructor. A binder
+   introduced by the expression itself has no site here. */
+let referenced_value = (ctx, e: TermBase.Exp.t) =>
+  switch (e.term) {
+  | Var(x)
+  | Constructor(x, None) => Ctx.lookup_value(ctx, x)
+  | _ => None
+  };
+
+let value_binding = (ctx, e) =>
+  switch (referenced_value(ctx, e)) {
+  | Some(Variable(v)) => Some(v)
+  | Some(Constructor(_))
+  | None => None
+  };
+
+let quoted_value = (ctx, e: TermBase.Exp.t) => {
+  let bound = name => {
+    ...e,
+    annotation: {
+      ...e.annotation,
+      quoted: Some(name),
+    },
+  };
+  switch (e.annotation.quoted) {
+  | Some(_) => e
+  | None =>
+    switch (referenced_value(ctx, e)) {
+    | Some(Variable(v)) =>
+      Option.is_some(TyVar.site(v.name)) ? bound(v.name) : e
+    /* A constructor keeps its spelling. It can never turn back into a
+       reference to a variable of that name as the type leaves scope. */
+    | Some(Constructor(v)) => bound(v.name)
+    | None => e
+    }
+  };
+};
+
 /* A value binder can be the root of a path, so even an ordinary
    parameter can change type scope. An expression in a proof or type hole
-   that uses and binds no type names needs no resolution in any scope.
+   that uses and binds no names needs no resolution in any scope.
    Remember this for its inner expressions too, which will in turn be
    checked in their own scopes. VALID for good, by syntax alone. */
 let needs_resolution = (~paths_only) => {
@@ -2278,13 +2338,14 @@ let needs_resolution = (~paths_only) => {
     let f_exp = (continue, e) => {
       found :=
         found^
-        || ObjectTable.find_or_add(
-             table,
-             e,
-             () => {
+        || ObjectTable.find_or_add(table, e, () =>
+             switch ((e: TermBase.Exp.t).term) {
+             | Var(_)
+             | Constructor(_, None) => true
+             | _ =>
                ignore(continue(e));
                found^;
-             },
+             }
            );
       e;
     };
@@ -2318,12 +2379,12 @@ let needs_resolution = (~paths_only) => {
 let reads_names = needs_resolution(~paths_only=false);
 let reads_paths = needs_resolution(~paths_only=true);
 
-/* A fresh value binder can hide the root of a path, even if it binds
-   an integer. Without a path only the type binders matter. */
+/* A fresh value or constructor can hide a name in a proposition.
+   With only type variables, only type bindings matter. */
 let resolution_scope = (ctx, exp) => {
   let scope = Ctx.type_scope(ctx);
   reads_paths(exp)
-    ? scope
+    ? ctx.entries
     : List.drop_while(
         scope,
         ~f=
@@ -2562,11 +2623,15 @@ and resolve_vars_in_decl =
     | EmptyHole
     | MultiHole(_) => tp
     };
-  (
-    bound_as(kind_as_root(~reduce, def_ctx, ~params, def)),
-    with_params(tp),
-    def,
-  );
+  let below =
+    switch (TPat.tyvar_of_utpat(head), quoted_sum(def_ctx, def)) {
+    | (Some(name), Some(ctrs)) =>
+      let ctx =
+        bound_as(Singleton(type_function(params, Sum(ctrs) |> temp)));
+      Ctx.add_ctrs_with_params(ctx, name, [params], ctrs);
+    | _ => bound_as(kind_as_root(~reduce, def_ctx, ~params, def))
+    };
+  (below, with_params(tp), def);
 }
 /* Written items scope sequentially. A type member is in scope in its own
    definition; a value member roots the paths after it. Each is bound by its
@@ -2643,7 +2708,8 @@ and resolve_vars_in_exp =
     | Some(_)
     | None =>
       let resolved =
-        map_types_in_exp(
+        map_with_values(
+          ~value=quoted_value,
           {
             f_typ: (ctx, ty) => resolve_vars(~reduce, ctx, ty),
             f_binder: (ctx, tp) => keep_written(ctx, tp),
@@ -6680,6 +6746,39 @@ let head_sig =
   | _ => None
   };
 
+/* A path through a value can cross checked module selections only.
+   The checker has the judgment at each dot. A quotation has the
+   binding sites and can ask the signature of each prefix. */
+let rec value_path = (~root, ~select, e: TermBase.Exp.t): option(t) =>
+  switch (e.term) {
+  | Parens(e)
+  | Projector(_, e) => value_path(~root, ~select, e)
+  | Dot(left, label) =>
+    let* name = Label.name(label);
+    let* prefix = value_path(~root, ~select, left);
+    let path = project(~last=ModuleStep, prefix, [name]);
+    Option.some_if(select(e, path), path);
+  | _ => root(e)
+  };
+
+/* A quotation keeps its written expression. Only its free variables
+   were given sites. Compare the modules by path, never by shape. */
+let same_quoted_module = ctx => {
+  let root = (e: TermBase.Exp.t) => {
+    let* name = e.annotation.quoted;
+    let* _ = TyVar.site(name);
+    let* v = Ctx.lookup_var_named(ctx, name);
+    Option.some_if(is_module(ctx, v.typ), temp(Var(name)));
+  };
+  let select = (_, path) => is_sig(projection_head(ctx, path));
+  let path = e =>
+    value_path(~root, ~select, e) |> Option.map(~f=canonical_path(ctx));
+  (a, b) =>
+    Option.exists(path(a), ~f=left =>
+      Option.exists(path(b), ~f=equal(left))
+    );
+};
+
 let path_sig = (ctx: Ctx.t, path: t): option(ClosedSig.t(Sig.t)) =>
   as_sig(ctx, in_path(ctx, strip_wrappers(path)));
 
@@ -9137,7 +9236,13 @@ and meet_terms =
         resolved(t1)
         && resolved(t2)
         && Option.exists(meet(ctx, t1, t2), ~f=is_both);
-      Equality.same_proposition(~same_type, e1, e2) ? first : None;
+      Equality.same_proposition(
+        ~same_type,
+        ~same_module=same_quoted_module(ctx),
+        e1,
+        e2,
+      )
+        ? first : None;
     | (ProofOf(_), _) => None
     /* An application with a deferred slot is met as the type function it is
        (TypDeferral.expand), so no slot comes here. */

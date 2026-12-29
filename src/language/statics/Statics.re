@@ -4589,11 +4589,12 @@ and uexp_to_info_map_core =
            give it the signature's meaning again. */
         let undisputed =
           List.filter(entries, ~f=((label, _)) =>
-            !List.Assoc.mem(
-               changes,
-               Grammar.ValueRoot(label),
-               ~equal=Grammar.equal_member_root,
-             )
+            !
+              List.Assoc.mem(
+                changes,
+                Grammar.ValueRoot(label),
+                ~equal=Grammar.equal_member_root,
+              )
           );
         let with_these =
           List.fold(
@@ -8233,8 +8234,7 @@ and type_decl_to_info_map =
       |> Option.value_map(~default=[], ~f=((_, _, params)) => params);
     let ctx_def =
       List.fold_left(params, ~init=ctx, ~f=(ctx, param) =>
-        Typ.bind_tpat_abstract(~site=true, ~skip_base=true, ctx, param)
-        |> fst
+        Typ.bind_tpat_abstract(~site=true, ~skip_base=true, ctx, param) |> fst
       );
     let (def_info, m) =
       utyp_to_info_map(

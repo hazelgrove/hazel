@@ -2044,6 +2044,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
                 secondary: ([], []),
                 incomplete: [],
                 lexeme: None,
+                quoted: None,
                 called: Names([]),
               },
               term: Tuple([]),

@@ -41,6 +41,7 @@ module TempGrammar =
       secondary: IdTagged.IdTag.empty_secondary,
       incomplete: [],
       lexeme: None,
+      quoted: None,
       called: Names([]),
     };
   });

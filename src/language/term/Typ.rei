@@ -443,6 +443,18 @@ type in_exp = {
 };
 let map_types_in_exp: (in_exp, Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
 
+/* A variable (including a capitalized one parsed as a constructor). */
+let value_binding: (Ctx.t, TermBase.Exp.t) => option(Ctx.var_entry);
+
+/* Extend a value path only where [select] confirms a module step. */
+let value_path:
+  (
+    ~root: TermBase.Exp.t => option(t),
+    ~select: (TermBase.Exp.t, t) => bool,
+    TermBase.Exp.t
+  ) =>
+  option(t);
+
 /* The name a declaration binds, and its parameters. */
 let head_and_params: TPat.t => (TPat.t, list(TPat.t));
 

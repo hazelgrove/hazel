@@ -205,6 +205,7 @@ let has_leading_plus = (t: Typ.t): bool =>
 let equality_with =
     (
       ~same_type: option((Typ.t, Typ.t) => bool)=?,
+      ~same_module: option((Exp.t, Exp.t) => bool)=?,
       memory: option(memory),
       {
         type_alpha,
@@ -317,6 +318,25 @@ let equality_with =
     | (_, Asc(x, _)) when ignore_ascriptions => exp'(e1, x)
     | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
     | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
+
+    /* A free module in a quotation may have any of its explicit
+       aliases, even a longer path. Compare sites before spellings,
+       leaving binders of the quotation to alpha equivalence. */
+    | (
+        Var(_) | Constructor(_, None) | Dot(_),
+        Var(_) | Constructor(_, None) | Dot(_),
+      )
+        when Option.exists(same_module, ~f=same => same(e1, e2)) =>
+      true
+    | _
+        when
+          !
+            Option.equal(
+              TyVar.equal,
+              e1.annotation.quoted,
+              e2.annotation.quoted,
+            ) =>
+      false
 
     // Expression Wildcards:
     | (Constructor("$v", _), _) when Option.is_some(use_expr_wildcards) =>
@@ -1597,8 +1617,11 @@ let semantic_settings = {
 
 let semantic = equality(semantic_settings);
 
-let same_proposition = (~same_type, e1, e2) =>
-  equality_with(~same_type, None, semantic_settings).exp(e1, e2);
+let same_proposition = (~same_type, ~same_module, e1, e2) =>
+  equality_with(~same_type, ~same_module, None, semantic_settings).exp(
+    e1,
+    e2,
+  );
 
 let ignoring_ascriptions =
   equality({

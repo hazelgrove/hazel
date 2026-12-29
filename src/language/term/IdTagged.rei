@@ -22,6 +22,11 @@ module IdTag: {
     secondary: secondary_runs,
     incomplete: incomplete_tiles,
     lexeme: option(string),
+    /* A free value of a proposition. Like a resolved type variable it
+       keeps the site of the binding through copying and shadowing.
+       Constructors keep their written name. */
+    [@default None]
+    quoted: option(TyVar.t),
     called: names,
   }
   /* What a type was written by: names, or two that disagree, where types of
