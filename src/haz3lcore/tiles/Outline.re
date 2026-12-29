@@ -89,7 +89,11 @@ let heading = (terms: TermMap.t, tile: Tile.t) => {
     | [name] => name
     | names => "(" ++ String.concat(~sep=", ", names) ++ ")"
     };
-  let alias = p => (Type, HighLevelNodeMap.Namer.mk_name_from_tpat(p), None);
+  let alias = p => (
+    Type,
+    Option.value_map(TPat.head_name_of(p), ~default="?", ~f=TyVar.written),
+    None,
+  );
   let module_ = (name, def) => {
     let impl = Exp.strip_wrappers(def);
     (Module, name, Exp.is_module(impl) ? Some(Exp.rep_id(impl)) : None);
@@ -142,7 +146,7 @@ let heading = (terms: TermMap.t, tile: Tile.t) => {
     | ModLet(p, d) => row(binding(p, d))
     | ModuleMod(p, d) => row(md(p, d))
     | ModType(p, _) => row(alias(p))
-    | ModExp(e) => exp(e)
+    | ModExp(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
@@ -150,12 +154,23 @@ let heading = (terms: TermMap.t, tile: Tile.t) => {
     | ModVal(_) => None
     };
   };
-  switch (Id.Map.find(terms, tile.id)) {
-  | Some(Mod(m)) when Id.equal(Mod.rep_id(m), tile.id) => member(m)
-  | Some(Exp(e)) when Id.equal(Exp.rep_id(e), tile.id) => exp(e)
-  /* Separators and other secondary ids can share the term of its head. */
-  | _ => None
-  };
+  /* MakeTerm.guest_or_kids puts a misplaced form in a single-child
+     hole. Read through it only to the form with this same head. */
+  let rec title = (tm: Any.t) =>
+    switch (tm) {
+    | Exp({ term: MultiHole([kid]), _ })
+    | Pat({ term: MultiHole([kid]), _ })
+    | TPat({ term: MultiHole([kid]), _ })
+    | MPat({ term: MultiHole([kid]), _ })
+    | Typ({ term: Unknown(Hole(MultiHole([kid]))), _ })
+    | Sig({ term: MultiHole([kid]), _ })
+    | Mod({ term: MultiHole([kid]), _ }) => title(kid)
+    | Mod({ term: ModExp(e), _ }) => title(Exp(e))
+    | Mod(m) when Id.equal(Mod.rep_id(m), tile.id) => member(m)
+    | Exp(e) when Id.equal(Exp.rep_id(e), tile.id) => exp(e)
+    | _ => None
+    };
+  Option.bind(Id.Map.find(terms, tile.id), ~f=title);
 };
 
 /* Parse a list of members in the same braces as in a program. The
@@ -212,6 +227,12 @@ let build = (~root=Sort.Exp, cache, source) =>
       when Sort.equal(root, sort) && Segment.ptr_eq(prev, source) => rows
   | _ =>
     let (parse, program, masks) = parse(~root, source);
+    /* Only written pieces have a location in the editor. Completion
+       can add fresh grout each time these same pieces are read. */
+    let ids = lazy(Id.Set.of_list(Segment.ids(source)));
+    let owned = ps =>
+      phys_equal(source, program)
+        ? ps : List.filter(ps, ~f=id => Id.Set.mem(Lazy.force(ids), id));
     let row = (id, (kind, label, cls, body), inside) => {
       cache.count = cache.count + 1;
       let body = Option.filter(body, ~f=id => !Id.Map.mem(masks, id));
@@ -237,7 +258,7 @@ let build = (~root=Sort.Exp, cache, source) =>
         cls,
         body,
         children: inside.rows,
-        owned: inside.outside,
+        owned: owned(inside.outside),
       };
       {
         rows: [e],
@@ -325,7 +346,10 @@ let build = (~root=Sort.Exp, cache, source) =>
         | Some(id)
             when
               (ending || top) && List.mem(inner.outside, id, ~equal=Id.equal) =>
-          let result = top && !List.exists(part, ~f=Piece.is_semi);
+          let result =
+            top
+            && Sort.equal(root, Exp)
+            && !List.exists(part, ~f=Piece.is_semi);
           let d =
             result
               ? (Result, "result", None, None)

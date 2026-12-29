@@ -2349,11 +2349,9 @@ and tpat = unsorted => {
         TPat(_),
         ([(_, (F(Compound(Ap | Parens)), [TPat(params)]))], []),
       ) =>
-      switch (params.term) {
-      | MultiHole(_) => IdTagged.ids(params)
-      /* Only a comma list has `,` ids to carry over to the `Param`. */
-      | _ => []
-      }
+      /* A single parameter can hold a let or a test. Only the
+         comma list that params_of_tpat flattened loses its own node. */
+      is_comma_tpat_list(params) ? IdTagged.ids(params) : []
     /* Without a parameter list there are no `,` ids to carry over. */
     | _ => []
     };

@@ -46,3 +46,101 @@ let check_jumps = (program, paths, rows) =>
       );
     }
   );
+
+/* This reads the syntax tree as a whole. It does not look up the
+   term of a tile, or decide where any item ends. */
+let parsed = (~root, source) => {
+  open Language;
+  let seg =
+    Sort.equal(root, Mod)
+      ? [Piece.mk_tile((Compound(ModBody), Exp), [source])] : source;
+  let (parse, completion) =
+    MakeTerm.from_zip_for_sem_with_completion(~root=Exp, Zipper.unzip(seg));
+  let heads = ref(Id.Set.empty);
+  let add = id => heads := Id.Set.add(heads^, id);
+  let f_exp = (go, e: Exp.t) => {
+    switch (e.term) {
+    | Let(_)
+    | ModuleExp(_)
+    | TyAlias(_)
+    | Theorem(_)
+    | Use(_)
+    | Filter(_)
+    | Test(_)
+    | HintedTest(_) => add(Exp.rep_id(e))
+    | _ => ()
+    };
+    go(e);
+  };
+  let f_mod = (go, m: Mod.t) => {
+    switch (m.term) {
+    | ModLet(_)
+    | ModuleMod(_)
+    | ModType(_) => add(Mod.rep_id(m))
+    | _ => ()
+    };
+    go(m);
+  };
+  ignore(Exp.map_term(~f_exp, ~f_mod, parse.term));
+  /* A missing opener can leave just the closing shard. Its children
+     still follow the parent in the tree, even if written before it. */
+  let written = Id.Set.of_list(Segment.ids(source));
+  List.filter(Segment.ids(completion.completed), ~f=id =>
+    Id.Set.mem(heads^, id) && Id.Set.mem(written, id)
+  )
+  |> List.stable_dedup(~compare=Id.compare);
+};
+
+/* Every written declaration and test in the parse occurs once, in order. */
+let check_parse = (~root, source, rows) => {
+  let from_rows =
+    List.filter_map(flatten(rows), ~f=e =>
+      switch (e.kind, e.cls) {
+      | (Result, _)
+      | (Statement, Some(Exp(Seq))) => None
+      | _ => Some(e.id)
+      }
+    );
+  let want = parsed(~root, source);
+  if (!List.equal(Id.equal, want, from_rows)) {
+    let pieces = ids =>
+      String.concat(
+        ~sep=",",
+        List.map(ids, ~f=id =>
+          Option.value_map(
+            Segment.find_ctx(source, id), ~default="absent", ~f=((_, _, p)) =>
+            text([p])
+          )
+        ),
+      );
+    QCheck.Test.fail_reportf(
+      "parse [%s], rows [%s] (%s) in %s",
+      pieces(want),
+      pieces(from_rows),
+      show(rows),
+      text(source),
+    );
+  };
+};
+
+/* Walking down the new tree to a piece agrees with following the kept links up. */
+let check_paths = (source, paths, rows) => {
+  let rec visit = (ancestors, rows) =>
+    List.iter(
+      rows,
+      ~f=e => {
+        let here = [e, ...ancestors];
+        List.iter(e.owned, ~f=id =>
+          if (!Poly.equal(List.rev(here), EntryPath.of_piece(paths, id))) {
+            QCheck.Test.fail_reportf(
+              "path to %s in %s",
+              e.label,
+              text(source),
+            );
+          }
+        );
+        visit(here, e.children);
+      },
+    );
+  visit([], rows);
+};

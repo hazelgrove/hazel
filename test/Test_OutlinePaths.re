@@ -23,9 +23,116 @@ let recovered_rule = () => {
   check(string, "one result", "result", show(rows));
   check_jumps(program, EntryPath.update(EntryPath.empty, rows), rows);
 };
+/* Every displayed row and path after every attempted edit agrees with
+   starting over. A refused action leaves the previous program on display. */
+let history = (~root) => {
+  let cache = Outline.create();
+  let paths = ref(EntryPath.empty);
+  (z: Zipper.t) => {
+    let source = MakeTerm.semantic_source(z);
+    let rows = Outline.build(~root, cache, source);
+    let cold = Outline.build(~root, Outline.create(), source);
+    if (!Poly.equal(rows, cold)) {
+      QCheck.Test.fail_reportf(
+        "kept %s, fresh %s in\n%s",
+        show(rows),
+        show(cold),
+        text(source),
+      );
+    };
+    paths := EntryPath.update(paths^, rows);
+    check_parse(~root, source, cold);
+    check_paths(source, paths^, cold);
+    check_jumps(source, paths^, cold);
+    z;
+  };
+};
+
+let edits = (~root) => {
+  let changed = QuickAndSlow.aim(~minimum=50, "successful edits or moves");
+  let refused = QuickAndSlow.aim("refusals");
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=120,
+    ~aims=[changed, refused],
+    "rows, jumps and paths at " ++ Sort.show(root),
+    EditorPrograms.edits(~root),
+    ((seg, left, actions)) => {
+      let see = history(~root);
+      let step = (z, a) =>
+        switch (
+          Test_Editing.perform_one(
+            ~root,
+            ~settings=Test_RoundtripFuzz.settings,
+            a,
+            z,
+          )
+        ) {
+        | Ok(next) =>
+          QuickAndSlow.reach(changed);
+          see(next);
+        | Error(_) =>
+          QuickAndSlow.reach(refused);
+          see(z);
+        };
+      ignore(
+        List.fold(
+          actions,
+          ~init=see(EditorPrograms.start(seg, left)),
+          ~f=step,
+        ),
+      );
+      true;
+    },
+  );
+};
+
+let hosted = () => {
+  let see = history(~root=Exp);
+  let z = see(Zipper.unzip(seg("{ type\n(let x = 1 in 2) }")));
+  let z =
+    Test_Editing.perform(
+      z,
+      [
+        Move(Point(Util.Point.mk(~row=0, ~col=6), None)),
+        Insert(" "),
+        Insert("T"),
+      ],
+    );
+  let rows =
+    Outline.build(Outline.create(), MakeTerm.semantic_source(see(z)));
+  check(string, "hosted let", "result [T [x]]", show(rows));
+  expect("y type T (let x = 1)", "result [T [x]]");
+};
+
+/* A flattened list no longer has a child to own its comma. */
+let param_comma = () => {
+  let source = seg("type T(a, b) = Int in 0");
+  let terms = MakeTerm.go(source).terms;
+  let comma =
+    List.find_exn(Segment.ids(source), ~f=id =>
+      switch (Segment.find_ctx(source, id)) {
+      | Some((_, _, p)) => Piece.is_comma(p)
+      | None => false
+      }
+    );
+  switch (Language.Id.Map.find(terms, comma)) {
+  | Some(TPat({ term: Param(_, [_, _]), _ })) => ()
+  | _ => fail("comma must belong to the alias head")
+  };
+};
+
 let tests = (
   "Outline",
-  [
+  edits(~root=Exp)
+  @ edits(~root=Mod)
+  @ [
+    test_case(
+      "a flattened comma belongs to its type parameter list",
+      `Quick,
+      param_comma,
+    ),
+    test_case("a let in a type parameter", `Quick, hosted),
     test_case("signature members belong to the type", `Quick, () =>
       expect(
         "type S = { let a : Int; type T = Int } in module M : S = { let a = 1; type T = Int } in module N = M in 0",
