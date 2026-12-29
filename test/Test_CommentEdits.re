@@ -308,11 +308,15 @@ let open_keys = () => {
    Each release must attach just once, including in a nested term. */
 let probe_cycles = () => {
   let toggle = z => perform(z, [ToggleLineComment]);
+  let both = perform(load("1.^^probe(a+b)\ny"), [Select(All)]);
+  same("#1.^^probe(a+b)#\n# y#", toggle(both));
   List.iter(
     [
       "^^probe(1)",
       "^^probe(1) + ^^fold(2)",
       "(^^probe(1))",
+      "1.^^probe(a+b)",
+      "1.^^probe(a+)",
       "^^fold(1) + ^^probe(2)",
     ],
     ~f=text => {

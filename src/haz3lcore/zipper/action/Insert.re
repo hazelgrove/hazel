@@ -755,9 +755,33 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   };
 };
 
-/* Get the text of a segment for wrapping in the given quote. A string's or a
- * label's is what was typed, with nothing for a hole; a comment has a space
- * for each hole. */
+/* A comment puts a space at each hole to keep tokens apart.
+   The delimiters of a restored invocation already do that, on
+   both sides. Keep any real spaces, even those held in a hole. */
+let comment_calls = (manuals, seg) => {
+  let (manuals, written) = Triggers.refractor_seg_to_seg(manuals, seg);
+  let trim = List.drop_while(~f=Piece.is_gap);
+  let rec restore = (acc, pieces: Segment.t) =>
+    switch (pieces) {
+    | [] => List.rev(acc)
+    | [
+        Tile(name) as call,
+        Tile({ form: Compound(Ap), children: [arg], _ } as parens),
+        ...rest,
+      ]
+        when Triggers.is_refractor_invoke(name) =>
+      let arg = arg |> trim |> List.rev |> trim |> List.rev;
+      let body =
+        Piece.Tile({
+          ...parens,
+          children: [arg],
+        });
+      restore([body, call, ...trim(acc)], trim(rest));
+    | [p, ...rest] => restore([p, ...acc], rest)
+    };
+  (manuals, restore([], written));
+};
+
 let quote_selection = (delim: string, z: t) => {
   let comment = Token.is_comment_delim(delim);
   let hole = comment ? " " : "";
@@ -768,6 +792,9 @@ let quote_selection = (delim: string, z: t) => {
       ~holes=hole,
       ~concave_holes=hole,
       ~refractors,
+      ~refractor_seg_to_seg=
+        List.is_empty(refractors)
+          ? Triggers.refractor_seg_to_seg : comment_calls,
       z.selection.content,
     );
   (Zipper.trim_selected_text(z, text), z);
