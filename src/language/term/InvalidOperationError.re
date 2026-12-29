@@ -1,6 +1,9 @@
 [@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
 type t =
   | InvalidOfString
+  | InvalidBoolOfString
+  | InvalidEscape
+  | InvalidPattern
   | IndexOutOfBounds
   | DivideByZero
   | NegativeExponent
@@ -9,14 +12,18 @@ type t =
   | NonFiniteFloat
   | Incomparable;
 
+/* What the inspector says at the operation that is marked. */
 let err_msg = (err: t): string =>
   switch (err) {
-  | InvalidOfString => "Error: Invalid String Conversion"
-  | IndexOutOfBounds => "Error: Index Out of Bounds"
-  | DivideByZero => "Error: Divide by Zero"
-  | NegativeExponent => "Error: Negative Exponent in Integer Exponentiation (Consider using **.)"
-  | NegativeNat => "Error: Cannot convert negative number to Nat"
-  | IntegerTooBig => "Error: Integer too big"
-  | NonFiniteFloat => "Error: Cannot convert non-finite float (nan or infinity)"
-  | Incomparable => "Error: Incomparable Types"
+  | InvalidOfString => "This text cannot be read as a number of this type"
+  | InvalidBoolOfString => "This text is neither true nor false"
+  | InvalidEscape => "This text has a backslash that starts no escape sequence"
+  | InvalidPattern => "This search pattern is malformed"
+  | IndexOutOfBounds => "This range goes outside the text"
+  | DivideByZero => "Division by zero has no result"
+  | NegativeExponent => "An integer cannot be raised to a negative power"
+  | NegativeNat => "This number is negative, and a Nat is 0 or more"
+  | IntegerTooBig => "This operation cannot take an integer of this size"
+  | NonFiniteFloat => "nan and the infinities are not whole numbers"
+  | Incomparable => "These values cannot be compared with each other"
   };

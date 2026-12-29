@@ -147,7 +147,21 @@ let has_type = (~source=?, ~complete=false, e: Exp.t, typ: Typ.t): verdict =>
   };
 
 let has_static_error = (info_map: Statics.Map.t): bool =>
-  !List.is_empty(Statics.Map.error_ids(info_map));
+  List.exists(Statics.Map.error_ids(info_map), ~f=id =>
+    switch (Info.marks_of(Id.Map.find_exn(info_map, id))) {
+    /* An error in a quotation has no mark of its own. */
+    | [] => true
+    | marks =>
+      List.exists(
+        marks,
+        ~f=
+          fun
+          /* An error of the evaluation, which only a result can have */
+          | DynamicError(_) => false
+          | _ => true,
+      )
+    }
+  );
 
 let has_no_static_error = (e: Exp.t): verdict => {
   /* Each step is checked once. Keeping the previous thousand info
@@ -331,9 +345,9 @@ let test_results = (~complete, info, state) => {
     | (_, Indet) =>
       /* Any non-Bool value fails the test's unboxing demand. */
       switch (classify(~probe=true, info, e)) {
-      | Indeterminate(Undefined_operation) => true
+      | Indeterminate(Undefined_operation | Proposition) => true
       | Value
-      | Indeterminate(_) => !complete
+      | Indeterminate(Hole | Failed_cast | Marked | Unbound) => !complete
       | Unexplained(_) => false
       }
     };
@@ -406,14 +420,15 @@ let property = (~after_step_from=?, name, verdict) =>
     });
   };
 
-/* The five reasons for indeterminacy. */
+/* The six reasons for indeterminacy. */
 let reason =
   fun
   | Final.Hole => "A hole needs filling, as in ? + 1."
   | Failed_cast => "A value fails a type demand, as in (true : ?) + 1."
   | Marked => "Statics marks the operation, as in let a = (a=3) in a.a."
   | Unbound => "A name has no binding, as in nope + 1."
-  | Undefined_operation => "The operation has no value on its arguments, as in 1 / 0.";
+  | Undefined_operation => "The operation has no value on its arguments, as in 1 / 0."
+  | Proposition => "A proposition is not computed, as in forall x -> true.";
 
 /* ---- The properties ---- */
 
@@ -454,14 +469,16 @@ let progress = status =>
     },
   );
 
-/* In a complete program only an undefined operation such as 1 / 0 can block a result. */
+/* In a complete program only an undefined operation such as 1 / 0 can block a
+   result, or a proposition. */
 let progress_for_complete_programs = (e, status) =>
   property(
     "progress for complete programs",
     switch (status) {
     | Final.Value
-    | Indeterminate(Undefined_operation) => Holds
-    | Indeterminate(why) => fails(e, "expected a value. " ++ reason(why))
+    | Indeterminate(Undefined_operation | Proposition) => Holds
+    | Indeterminate((Hole | Failed_cast | Marked | Unbound) as why) =>
+      fails(e, "expected a value. " ++ reason(why))
     | Unexplained(stuck) => fails(stuck, "no reason to stop")
     },
   );
@@ -1119,6 +1136,17 @@ let branch_examples = [
 ];
 
 let operations = () => {
+  /* Whether to stop here is right, before asking for the marks. */
+  let expect_stop = (msg, expected, e) =>
+    Alcotest.(check(bool))(
+      msg,
+      expected,
+      switch (Final.observe(Statics.Map.empty, e).status) {
+      | Value
+      | Indeterminate(_) => true
+      | Unexplained(_) => false
+      },
+    );
   let n = i => Exp.temp(Atom(Int(Bigint.of_int(i))));
   let div = b => Exp.temp(BinOp(Int(Divide), n(8), n(b)));
   let error = (e, err) => Exp.temp(DynamicErrorHole(e, err));
@@ -1130,12 +1158,45 @@ let operations = () => {
         Exp.temp(Atom(String(s))),
       ),
     );
-  expect_stop("a partial conversion", true, parse("not a number"));
+  expect_stop("a call still to perform", false, parse("not a number"));
+  expect_stop(
+    "a partial conversion",
+    true,
+    error(parse("not a number"), InvalidOfString),
+  );
   expect_stop("a defined conversion", false, parse("34"));
   expect_stop("an operation still to perform", false, div(0));
   expect_stop("the right error", true, error(div(0), DivideByZero));
   expect_stop("the wrong error", false, error(div(0), NegativeExponent));
   expect_stop("no error", false, error(div(2), DivideByZero));
+  /* The mark has to say what went wrong, at the operation itself. */
+  let marked = (msg, expected, ~marks, e, op) => {
+    let (info, _) = StandaloneProgram.statics_and_elab(e);
+    let shown = Statics.set_marks_exp(info, op, marks);
+    Alcotest.(check(bool))(
+      msg,
+      expected,
+      switch (Final.classify(~shown, Final.observe(Statics.Map.empty, e))) {
+      | Value
+      | Indeterminate(Undefined_operation) => true
+      | Indeterminate(_)
+      | Unexplained(_) => false
+      },
+    );
+  };
+  let op = Exp.fresh(BinOp(Int(Divide), n(8), n(0)));
+  let hole = Exp.fresh(DynamicErrorHole(op, DivideByZero));
+  let f = Exp.fresh(Fun(Pat.fresh(Wild), hole, None, None));
+  List.iter(
+    [("on its own", hole), ("in a function", f)],
+    ~f=((where, e)) => {
+      let marked = (msg, expected, marks) =>
+        marked(msg ++ " " ++ where, expected, ~marks, e, op);
+      marked("the error", true, [DynamicError(DivideByZero)]);
+      marked("another error", false, [DynamicError(NegativeExponent)]);
+      marked("no mark", false, []);
+    },
+  );
   expect_stop(
     "numbers compare",
     false,
@@ -1153,7 +1214,8 @@ let operations = () => {
       Constructor(c, Some(Some(Typ.temp(Arrow(Types.unknown, sum))))),
     );
   let wrap = (c, v) => Exp.temp(Ap(Forward, tag(c), v));
-  let eq = (x, y) => Exp.temp(BinOp(Poly(Equals), x, y));
+  let eq = (x, y) =>
+    error(Exp.temp(BinOp(Poly(Equals), x, y)), Incomparable);
   let left = wrap("A", n(0));
   let right = wrap("A", Exp.temp(Atom(Bool(true))));
   let pair = (k, v) => Exp.temp(Tuple([Unlabeled(n(k)), Unlabeled(v)]));
@@ -1461,6 +1523,86 @@ let cast_mark = (~expected, ~actual, src) => {
   };
 };
 
+/* The marks that are drawn in a result: the text of the expression and what
+   the inspector says there. */
+let undefined_marks = () => {
+  let check = (src, expected) => {
+    let (_, elab) =
+      StandaloneProgram.statics_and_elab(
+        Test_Evaluator_Prelude.parse_exp(src),
+      );
+    let editor = result_editor(Test_Evaluator_Prelude.evaluate(elab));
+    let info_map = editor.statics.info_map;
+    let drawn =
+      Haz3lcore.ErrorSites.drawn(
+        ~info_map,
+        ~measured=editor.editor.syntax.measured,
+        editor.statics.error_ids,
+      )
+      |> List.map(~f=id =>
+           switch (Statics.Map.lookup_exp(id, info_map)) {
+           | Some({ user_term, _ } as info) => (
+               Types.text(user_term),
+               List.is_empty(info.marks)
+                 ? ""
+                 : Haz3lcore.ErrorPrint.string_of_marks(
+                     InfoExp(info),
+                     info.marks,
+                   ),
+             )
+           | None => Alcotest.fail("a mark on no expression")
+           }
+         );
+    Alcotest.(check(list(pair(string, string))))(
+      src,
+      List.sort(expected, ~compare=Poly.compare),
+      List.sort(drawn, ~compare=Poly.compare),
+    );
+  };
+  let zero = "Division by zero has no result";
+  /* Only the operation, not what is around it. */
+  check("[1 / 0, 2]", [("1 / 0", zero)]);
+  check("(1 / 0, true)", [("1 / 0", zero)]);
+  check("1 / 0 + 2", [("1 / 0", zero)]);
+  /* The function is folded, and the fold is marked. */
+  check(
+    "let x = 1 / 0 in fun y -> x + y",
+    [("fun y:(?) -> 1 / 0 + y", "")],
+  );
+  check("int_mod(1, 0)", [("int_mod(1, 0)", zero)]);
+  check("[1 / 2, 3]", []);
+  check("? / 0", []);
+  /* What each error says. */
+  let says = (src, message) => check(src, [(src, message)]);
+  says("2 ** (-1)", "An integer cannot be raised to a negative power");
+  says(
+    {|int_of_string("a")|},
+    "This text cannot be read as a number of this type",
+  );
+  says({|bool_of_string("a")|}, "This text is neither true nor false");
+  says({|string_sub("abc", 5, 9)|}, "This range goes outside the text");
+  says({|string_match("[", "a")|}, "This search pattern is malformed");
+  says(
+    {|string_unescaped("\q")|},
+    "This text has a backslash that starts no escape sequence",
+  );
+  says("nat_of_int(-1)", "This number is negative, and a Nat is 0 or more");
+  says("int_of_float(nan)", "nan and the infinities are not whole numbers");
+  check(
+    "1 ** (2 ** 31)",
+    [
+      (
+        "1 ** 2147483648",
+        "This operation cannot take an integer of this size",
+      ),
+    ],
+  );
+  check(
+    "let f = fun x -> x in f == f",
+    [("f == f", "These values cannot be compared with each other")],
+  );
+};
+
 let tests = (
   "TypeSafety",
   [
@@ -1690,6 +1832,17 @@ let tests = (
     ),
     holds_of("let a = (a=3) in a.a"),
     holds_of(~speed=`Quick, "(?, 1 / 0, 2 ** (-1), true + 1, nope)"),
+    holds_of("[1 / 0, 2]"),
+    holds_of("^^fold(1 / 0)"),
+    holds_of("let x = 1 / 0 in fun y -> x + y"),
+    holds_of("let x = 1 / 0 in let f = fun y -> x + y in (f, 1)"),
+    holds_of("test 1 / 0 == 1 end"),
+    holds_of("use Nat in 3 - 1"),
+    Alcotest.test_case(
+      "what is drawn for an operation without a result",
+      `Quick,
+      undefined_marks,
+    ),
     holds_of({|int_of_string("a")|}),
     holds_of("let 1 = 2 in 3"),
     holds_of("case true | false => 1 end"),
