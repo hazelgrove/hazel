@@ -499,7 +499,15 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
             | _ => None
             }
           );
-        Option.value(by_name(candidates), ~default=shown);
+        /* An independent alias says more than M.P in the type
+           of M. If the captured value is inaccessible, even M.P
+           is preferable to a proposition that no longer reads. */
+        let (names, members) =
+          List.partition_tf(
+            candidates, ~f=({ name, _ }: IdTagged.IdTag.called) =>
+            Option.is_some(Typ.var_of(name))
+          );
+        Option.value(by_name(names @ members), ~default=shown);
       };
     | Rec(tp, body) => Rec(tp, under(tp, body)) |> rewrap
     | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
@@ -697,16 +705,22 @@ let definitions_by_scope:
 let called_here = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
   let definitions =
     lazy(
-      switch (signatures_in(ty)) {
-      | [] =>
-        Util.PhysMemo.find_or_add(
-          definitions_by_scope, Ctx.type_scope(ctx), ~compute=() =>
-          definitions_in(~within=[], ctx)
-        )
-      | within => definitions_in(~within, ctx)
-      }
+      Util.PhysMemo.find_or_add(
+        definitions_by_scope, Ctx.type_scope(ctx), ~compute=() =>
+        definitions_in(~within=[], ctx)
+      )
     );
-  let aliases = lazy(aliases_in(ctx, Lazy.force(definitions)));
+  /* Only an alias search excludes the members of the signature
+     being shown. A proposition can need the name of its own slot. */
+  let aliases =
+    lazy({
+      let visible =
+        switch (signatures_in(ty)) {
+        | [] => Lazy.force(definitions)
+        | within => definitions_in(~within, ctx)
+        };
+      aliases_in(ctx, visible);
+    });
   called(~definitions=(definitions, aliases), new_scope(ctx), ty);
 };
 
@@ -742,6 +756,81 @@ let show = (~ctx=Ctx.empty, tys: list(Typ.t)) => {
   ty => shown(called_here(ty));
 };
 
+/* A substituted module inside a proposition has both a value and
+   an owner. Inlining two independently named copies of {let x=1}
+   makes them one proposition when a printed function is read back.
+   Bind each captured module once outside the result, as in the source. */
+let captured_modules = exp => {
+  let bindings = ref([]);
+  let taken =
+    lazy({
+      let names = ref(Exp.free_vars(exp));
+      let add = x => names := [x, ...names^];
+      ignore(
+        TermBase.Exp.map_term(
+          ~f_pat=
+            (go, p) => {
+              switch (p.term) {
+              | Var(x) => add(x)
+              | _ => ()
+              };
+              go(p);
+            },
+          ~f_mpat=
+            (go, p) => {
+              Option.iter(MPat.name(p), ~f=add);
+              go(p);
+            },
+          ~f_typ=TypWalk.once((go, t) => go(t)),
+          exp,
+        ),
+      );
+      names;
+    });
+  let capture = (continue, value: TermBase.Exp.t) =>
+    switch (value.annotation.quoted, value.term) {
+    | (Some(ModulePath(path)), Module(_)) =>
+      let name =
+        switch (
+          List.find(bindings^, ~f=((v, _, _)) =>
+            Equality.semantic.exp(value, v)
+          )
+        ) {
+        | Some((_, x, _)) => x
+        | None =>
+          let def = continue(value);
+          let taken = Lazy.force(taken);
+          let root =
+            Option.value_map(
+              Typ.long_path_root(path),
+              ~default="m",
+              ~f=TyVar.written,
+            );
+          let x = Var.free_name(root, taken^);
+          taken := [x, ...taken^];
+          bindings := [(value, x, def), ...bindings^];
+          x;
+        };
+      TempGrammar.Exp.var(name);
+    | _ => continue(value)
+    };
+  let body =
+    TermBase.Exp.map_term(
+      ~f_exp=capture,
+      ~f_typ=TypWalk.once((go, t) => go(t)),
+      ~f_sig=
+        (go, item) =>
+          switch (item.term) {
+          | SigHole(_) => item
+          | _ => go(item)
+          },
+      exp,
+    );
+  List.fold(bindings^, ~init=body, ~f=(body, (_, name, value)) =>
+    TempGrammar.Exp.module_exp(TempGrammar.MPat.var(name), value, body)
+  );
+};
+
 /* An expression's types, each in the scope of the types and values the
    expression itself binds around it (such as a `typfun` or the items of a
    module value). A type that many of its places hold is gone through once where
@@ -749,6 +838,12 @@ let show = (~ctx=Ctx.empty, tys: list(Typ.t)) => {
 let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
   let called_in = ObjectTable.create();
   let called_in_none = ObjectTable.create();
+  let quoted = ref(false);
+  let shown = (ctx, ty) => {
+    let result = called_here(ctx, ty);
+    quoted := quoted^ || Typ.has_proof(result);
+    result;
+  };
   let f_typ = (ctx, ty) => {
     let table =
       switch (Ctx.type_scope(ctx)) {
@@ -757,21 +852,23 @@ let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
       | [_, ..._] as scope =>
         ObjectTable.find_or_add(called_in, scope, ObjectTable.create)
       };
-    ObjectTable.find_or_add(table, ty, () => called_here(ctx, ty));
+    ObjectTable.find_or_add(table, ty, () => shown(ctx, ty));
   };
-  Typ.map_types_in_exp(
-    {
-      f_typ,
-      f_binder: (ctx, tp) => Typ.bind_binders(ctx, TPat.binders_of(tp)),
-      f_decl: (ctx, tp, def) => {
-        let (head, params) = Typ.head_and_params(tp);
-        let (inside, ctx) = Typ.bind_alias(ctx, head, ~params);
-        (ctx, tp, called_here(inside, def));
+  let named =
+    Typ.map_types_in_exp(
+      {
+        f_typ,
+        f_binder: (ctx, tp) => Typ.bind_binders(ctx, TPat.binders_of(tp)),
+        f_decl: (ctx, tp, def) => {
+          let (head, params) = Typ.head_and_params(tp);
+          let (inside, ctx) = Typ.bind_alias(ctx, head, ~params);
+          (ctx, tp, shown(inside, def));
+        },
       },
-    },
-    ctx,
-    exp,
-  );
+      ctx,
+      exp,
+    );
+  quoted^ ? captured_modules(named) : named;
 };
 
 let any = (ctx: Ctx.t, any: TermBase.Any.t): TermBase.Any.t =>

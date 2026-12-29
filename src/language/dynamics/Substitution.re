@@ -61,6 +61,16 @@ let bind_name = (~renames=?, avoid, env_acc, x) => {
   };
 };
 
+/* A proposition keeps a module's checked path alongside its value.
+   Two spellings (B and A.I) must close to the same pair. */
+let with_path = (occurrence: Exp.t, value: Exp.t): Exp.t => {
+  ...value,
+  annotation: {
+    ...value.annotation,
+    quoted: occurrence.annotation.quoted,
+  },
+};
+
 let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
   let free = Exp.free_vars(exp);
   go(free, prepare(env, free), exp);
@@ -117,21 +127,29 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
              (#2493/F31) */
           | Some(value) =>
             let copy = Exp.replace_all_ids(value);
-            /* A proposition keeps the module's identity when its value
-               is substituted. Its other name can be a projection. */
             switch (e.annotation.quoted) {
-            | Some(ModulePath(_)) => {
-                ...copy,
-                annotation: {
-                  ...copy.annotation,
-                  quoted: e.annotation.quoted,
-                },
-              }
+            | Some(ModulePath(_)) => with_path(e, copy)
             | Some(FreeName(_))
             | None => copy
             };
           | None => e
           }
+
+        | Dot(_) when Option.is_some(e.annotation.quoted) =>
+          let closed = cont(e);
+          switch (closed.term) {
+          | Dot(receiver, { term: Label(name), _ }) =>
+            switch (Exp.strip_wrappers(receiver).term) {
+            | Module(items) =>
+              Option.value_map(
+                Mod.member(items, name),
+                ~default=closed,
+                ~f=with_path(e),
+              )
+            | _ => closed
+            }
+          | _ => closed
+          };
 
         | DrvQuote(drv, sort) => DrvQuote(in_drv(env, drv), sort) |> rewrap
 

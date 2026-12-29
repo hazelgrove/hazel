@@ -1663,6 +1663,32 @@ let check_incomparable = program => {
   };
 };
 
+let printed_captures =
+  test_case(
+    "A printed closure distinguishes aliases from identical modules",
+    `Quick,
+    () => {
+      let run = s => evaluate(elaborate(parse_exp(s)));
+      let opens = s =>
+        switch (run("(" ++ s ++ ")(1)").term) {
+        | Dot(_) => false
+        | _ => true
+        };
+      List.iter(
+        [true, false],
+        ~f=same => {
+          let source =
+            "module A={module I={let x=1}} in module B="
+            ++ (same ? "A.I" : "{let x=1}")
+            ++ " in fun (n:Int) -> (({type P=proof_of B.x==1 end;let y=n}:?):{type P=proof_of A.I.x==1 end;let y:Int}).y";
+          check(bool, source, same, opens(source));
+          let printed = printed_with_ascriptions(run(source));
+          check(bool, printed, same, opens(printed));
+        },
+      );
+    },
+  );
+
 let test_type_member_equality =
   test_case(
     "Module equality needs matching type members, also through ?",
@@ -1670,6 +1696,10 @@ let test_type_member_equality =
     () => {
       List.iter(
         [
+          {|let f=fun (m:{let x:Int}) -> ({type P=proof_of m.x==1 end}:?) in f({let x=1})==f({let x=2})|},
+          {|let f=fun (m:{module I:{let x:Bool}}) -> ({type P=proof_of m.I.x end}:?) in f({module I={let x=true}})!=f({module I={let x=false}})|},
+          {|let f=fun (x:Int) -> ({type T={?}}:?) in f(1)==f(2)|},
+          {|let f=fun (x:Bool) -> type S={?} in ({type T={module I:S}}:?) in f(true)!=f(false)|},
           {|({type T={?}}:?)==({type T={?}}:?)|},
           {|({type T=Int}:?) == ({}:?)|},
           {|({type T=Int}:?) == ({type T=Bool}:?)|},
@@ -1694,6 +1724,11 @@ let test_type_member_equality =
           {|let m = {type U=Int;type T=U} in (m:?) == ({type U=Int;type T=Int}:?)|},
           {|({type T=Int;type T=Bool}:?) == ({type T=Bool}:?)|},
           {|({type T(a)=a}:?) == ({type T(b)=b}:?)|},
+          {|let f=fun (m:{let x:Int}) -> ({type P=proof_of m.x==1 end}:?) in let v=f({let x=1}) in v==v|},
+          {|let f=fun (x:Int) -> ({type T={?}}:?) in let v=f(1) in v==v|},
+          {|let f=fun (x:Int) -> ({type T={let x:Int;?}}:?) in f(1)==f(2)|},
+          {|let f=fun (x:Int) -> ({type T={let x:Int;type U={?}}}:?) in f(1)==f(2)|},
+          {|type S={?} in let f=fun (x:Int) -> ({type T=S}:?) in f(1)==f(2)|},
           {|type S={?} in ({type T=S}:?)==({type T=S}:?)|},
           {|({type T=Int}:?) == ({type T=?}:?)|},
           {|let x = {type T=Int} in ((x : ?) : {type T=Int}) == x|},
@@ -2006,6 +2041,7 @@ let tests = (
     test_type_member_equality,
     test_payload_equality,
     test_equal_module_values,
+    printed_captures,
     test_module_equality_matches_members_by_name,
     test_differing_module_values,
     test_single_binding,
