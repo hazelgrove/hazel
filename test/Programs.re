@@ -785,8 +785,29 @@ and gen_stuck = (t: ty, st): string => {
     };
   let partial =
     switch (t) {
-    | Int => pick(["(1 / 0)", "(2 ** (-1))", {|int_of_string("a")|}], st)
-    | Bool => "(forall x -> true)"
+    | Int =>
+      pick(
+        [
+          "(1 / 0)",
+          "(2 ** (-1))",
+          "int_mod(1, 0)",
+          "int_of_float(nan)",
+          {|int_of_string("a")|},
+        ],
+        st,
+      )
+    | String =>
+      pick([{|string_sub("a", 1, 1)|}, {|string_replace("[", "", "")|}], st)
+    | Float => {|float_of_string("a")|}
+    | Bool =>
+      pick(
+        [
+          "(forall x -> true)",
+          {|bool_of_string("a")|},
+          {|((1 : ?) == ("a" : ?))|},
+        ],
+        st,
+      )
     /* For other types use the failing cast or the parameter hole above. */
     | _ => miscast
     };
