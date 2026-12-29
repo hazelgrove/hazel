@@ -216,7 +216,12 @@ module Local = {
       let z' = zipper_for_agent_context(~info_map?, editor, agent_context);
       let has_probes = !List.is_empty(z'.refractors.manuals);
       if (has_probes) {
-        ProbeText.of_zipper(~projector_to_segment, ~probe_map, z');
+        ProbeText.of_zipper(
+          ~projector_to_segment,
+          ~info_map?,
+          ~probe_map,
+          z',
+        );
       } else {
         print_zipper(z');
       };

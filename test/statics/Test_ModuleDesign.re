@@ -3987,20 +3987,17 @@ let tests = (
             {|module M={type List= + Nil+Cons(Int,List)} in let y=M.Cons(0,M.Nil) in y|},
           );
         let map = Test_Statics_Prelude.statics(exp);
-        let y =
-          Test_Statics_Prelude.info_where(
-            map,
-            fun
-            | Var("y") => true
-            | _ => false,
-          );
+        let ctx = Haz3lcore.ExpToSegment.result_context(exp, map);
         Alcotest.(check(string))(
           "in M's scope",
           "M.Cons(0, M.Nil)",
-          value_of(~ctx=y.ctx, exp),
+          value_of(~ctx, exp),
         );
         let result = value_of(exp);
-        let client = "case (" ++ result ++ ") | Cons(n,_) => n | Nil => 1 end";
+        let client =
+          "let xs : rec L -> + Nil + Cons(Int,L) = "
+          ++ result
+          ++ " in case xs | Cons(n,_) => n | Nil => 1 end";
         Alcotest.(check(list(string)))(
           client,
           ["no error", "0"],

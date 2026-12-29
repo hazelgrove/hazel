@@ -6950,6 +6950,25 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
 };
 
 let in_scope_everywhere = Builtins.ctx_init(Some(Int));
+let context_at = (id, info_map) =>
+  Option.value(
+    Statics.Map.ctx_of(id, info_map),
+    ~default=in_scope_everywhere,
+  );
+
+/* A result stands at the last expression of the program. Definitions
+   within a subexpression have ended there, even when their value is
+   what the program returned. Use the actual binders recorded by statics. */
+let rec result_context = (program: Exp.t, info_map) =>
+  switch (program.term) {
+  | Let(_, _, body)
+  | ModuleExp(_, _, body)
+  | TyAlias(_, _, body)
+  | Theorem(_, _, body)
+  | Use(_, body)
+  | Seq(_, body) => result_context(body, info_map)
+  | _ => context_at(Exp.rep_id(program), info_map)
+  };
 
 /* Without the casts of constructors that say nothing new, as one to its own type
    (StaticsBase.ascribe_constructor) does. The types are compared before they are
@@ -7196,8 +7215,8 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
      )
   |> Any.map_term(~f_exp, ~f_pat, ~f_sig);
 };
-let displayed = (~settings, any) =>
-  displayed_by(~ctx=in_scope_everywhere, ~settings, any);
+let displayed = (~ctx=in_scope_everywhere, ~settings, any) =>
+  displayed_by(~ctx, ~settings, any);
 let segment_of_any =
     (~ctx, ~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
   let ready =

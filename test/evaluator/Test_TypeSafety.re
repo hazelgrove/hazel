@@ -374,7 +374,13 @@ let rec probes = (state, e: Exp.t) =>
 /* Measure the result as in EvalResult, with the ordinary display settings. */
 let result_editor = e => {
   let settings = Web.Settings.Model.init.core;
-  let editor = Web.CodeSelectable.Model.mk_from_exp(~settings, ~root=Exp, e);
+  let editor =
+    Web.CodeSelectable.Model.mk_from_exp(
+      ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+      ~settings,
+      ~root=Exp,
+      e,
+    );
   Web.CodeSelectable.Update.calculate(
     ~settings,
     ~is_dynamic_term=true,

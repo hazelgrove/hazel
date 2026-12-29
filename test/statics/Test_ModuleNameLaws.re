@@ -1538,6 +1538,15 @@ let projected_prefix = d => {
   ignore(use(d, prefix, at(selected)));
 };
 
+/* When the client reads a result under the very same declarations,
+   print in the scope of that result, as in the editor. */
+let result_in_scope = c =>
+  Eval.printed_in(
+    Haz3lcore.ExpToSegment.result_context(c.exp, c.infos),
+    Eval.evaluate(c.elab),
+  )
+  |> Test_ModuleDesign.on_one_line;
+
 /* A dot can mean a submodule or a constructor. Choose independently
    which sum to declare last, where the module is nested, whether its
    name is shadowed and how the path to it is copied. No declaration
@@ -1615,7 +1624,7 @@ let sum_paths = d => {
     );
   hidden(fmt("%s.Circle(%s)", shape, s));
   hidden(fmt("case %s.x | %s.Circle(x)=>x | _=>%s end", shape, shape, s));
-  let printed = value(clean(outer ++ first));
+  let printed = result_in_scope(clean(outer ++ first));
   /* Two spellings of the same value need different displays after
      an edit. Ordinary value comparison ignores the qualifier. */
   let a = Eval.evaluate(clean(outer ++ first).elab);
@@ -1652,7 +1661,7 @@ let family_paths = d => {
   let form = d.shadow ? fmt("@<%s>", t) : "";
   let cons = fmt("%s.Cons%s(%s,%s.Nil)", name, form, s, name);
   let data = fmt("let it:%s.L(%s)=%s in it", name, t, cons);
-  let shown = value(clean(prefix ++ data));
+  let shown = result_in_scope(clean(prefix ++ data));
   let read =
     by(d, name, alias =>
       fmt(

@@ -131,7 +131,7 @@ let probe_text_value = (code: string): string => {
       elaborated,
     );
   let probe_map = EvaluatorState.get_probes(state);
-  let rendered = ProbeText.of_zipper(~probe_map, z);
+  let rendered = ProbeText.of_zipper(~info_map, ~probe_map, z);
   switch (String.substr_index(rendered, ~pattern=" ≡ ")) {
   | Some(i) => String.drop_prefix(rendered, i + String.length(" ≡ "))
   | None => failf("expected probe value divider in: %s", rendered)

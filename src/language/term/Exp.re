@@ -687,20 +687,19 @@ let (replace_all_ids, replace_all_ids_typ) = {
      so re-idded results still display faithfully. Secondary and
      shard provenance stay dropped: display of results is
      AutoFormat and the tile-id references are invalidated. */
-  let fresh = (tag: IdTagged.IdTag.t): IdTagged.IdTag.t => {
-    let id =
-      switch (tag.ids) {
-      | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
-      | [_, ..._]
-      | [] => Id.mk()
-      };
-    {
-      ...IdTagged.IdTag.mk_internal(MPat.renamed_ids(tag.ids, id)),
-      lexeme: tag.lexeme,
-      checked: tag.checked,
-      called: tag.called,
+  let new_id = (tag: IdTagged.IdTag.t) =>
+    switch (tag.ids) {
+    | [id, ..._] when Id.is_implicit(id) => Id.mk_implicit()
+    | [_, ..._]
+    | [] => Id.mk()
     };
+  let copy = (tag: IdTagged.IdTag.t, ids): IdTagged.IdTag.t => {
+    ...IdTagged.IdTag.mk_internal(ids),
+    lexeme: tag.lexeme,
+    checked: tag.checked,
+    called: tag.called,
   };
+  let fresh = tag => copy(tag, [new_id(tag)]);
   let f
       :
           'a.
@@ -713,24 +712,34 @@ let (replace_all_ids, replace_all_ids_typ) = {
       annotation: fresh(exp.annotation),
     }
     |> continue;
-  let fresh_pat = (continue, original) =>
-    Pat.keep_inserted_cast(~original, f(continue, original));
-  /* A cast can rely on two holes being copies of the same written
-     item. As for an inserted binder, keep its place beside its new id,
-     even if the two copies are made in different steps. */
-  let fresh_item = (continue, item: Sig.t) =>
-    switch (Sig.is_hole(item) ? IdTagged.place(item) : None) {
-    | None => f(continue, item)
-    | Some(place) =>
-      let annotation = {
-        ...IdTagged.IdTag.mk_internal([Id.mk_implicit(), place]),
-        lexeme: item.annotation.lexeme,
+  /* A selection in a copied function still names the original
+     parameter. A cast can likewise rely on two holes being copies
+     of one written item. As for an inserted binder, keep that
+     place beside the new occurrence id. */
+  let at_place = (continue, original) => {
+    let ids =
+      switch (IdTagged.place(original)) {
+      | None => [new_id(original.annotation)]
+      | Some(place) => [Id.mk_implicit(), place]
       };
-      continue({
-        ...item,
-        annotation,
-      });
+    let ids = MPat.renamed_ids(IdTagged.ids(original), ids);
+    continue({
+      ...original,
+      annotation: copy(original.annotation, ids),
+    });
+  };
+  let fresh_pat = (continue, original: Pat.t) =>
+    switch (original.term) {
+    | Var(_) => at_place(continue, original)
+    | _ => Pat.keep_inserted_cast(~original, f(continue, original))
     };
+  let fresh_mpat = (continue, original: MPat.t) =>
+    switch (original.term) {
+    | Var(_) => at_place(continue, original)
+    | _ => f(continue, original)
+    };
+  let fresh_item = (continue, item: Sig.t) =>
+    Sig.is_hole(item) ? at_place(continue, item) : f(continue, item);
   /* A type object gets new ids once, wherever it is. The ids are the nodes'
      own: a type variable is named by the site that bound it, whatever ids the
      copies of that binder have. */
@@ -744,7 +753,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ~f_rul=f,
         ~f_mod=f,
         ~f_sig=fresh_item,
-        ~f_mpat=f,
+        ~f_mpat=fresh_mpat,
         ~f_label=f,
         ~f_hyp=f,
         ~f_eq=fresh,
@@ -759,7 +768,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ~f_rul=f,
         ~f_mod=f,
         ~f_sig=f,
-        ~f_mpat=f,
+        ~f_mpat=fresh_mpat,
         ~f_label=f,
         ~f_hyp=f,
         ~f_eq=fresh,

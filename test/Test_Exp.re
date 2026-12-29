@@ -2,12 +2,14 @@ open Alcotest;
 open Language;
 module F = IdTagged.FreshGrammar;
 
+/* Only occurrence ids are fresh. A copied binder also remembers
+   where it was written, as a reference to another occurrence. */
 let ids_of_exp = (e: Exp.t): list(Id.t) => {
   let found = ref([]);
   let _ =
     Grammar.map_exp_annotation(
       (a: IdTagged.IdTag.t) => {
-        found := a.ids @ found^;
+        found := IdTagged.own_ids(a.ids) @ found^;
         a;
       },
       e,
@@ -20,7 +22,7 @@ let ids_of_typ = (t: Typ.t): list(Id.t) => {
   let _ =
     Grammar.map_typ_annotation(
       (a: IdTagged.IdTag.t) => {
-        found := a.ids @ found^;
+        found := IdTagged.own_ids(a.ids) @ found^;
         a;
       },
       t,
@@ -28,7 +30,13 @@ let ids_of_typ = (t: Typ.t): list(Id.t) => {
   found^;
 };
 
-let check_disjoint = (msg, original, copy) =>
+let check_disjoint = (msg, original, copy) => {
+  check(
+    int,
+    "same number of owned ids",
+    List.length(original),
+    List.length(copy),
+  );
   check(
     list(string),
     msg,
@@ -37,6 +45,7 @@ let check_disjoint = (msg, original, copy) =>
       List.mem(original, id, ~equal=Id.equal) ? Some(Id.show(id)) : None
     ),
   );
+};
 
 let labeled_prod = () =>
   F.Typ.prod_entries([
@@ -116,7 +125,7 @@ let tests = (
             F.Exp.tuple_entries([F.Exp.labeled("a", F.Exp.int(3))]),
           );
         check_disjoint(
-          "no ids shared with the original",
+          "no occurrence ids shared with the original",
           ids_of_exp(e),
           ids_of_exp(Exp.replace_all_ids(e)),
         );
@@ -128,7 +137,7 @@ let tests = (
       () => {
         let t = labeled_prod();
         check_disjoint(
-          "no ids shared with the original",
+          "no occurrence ids shared with the original",
           ids_of_typ(t),
           ids_of_typ(Exp.replace_all_ids_typ(t)),
         );
@@ -152,7 +161,7 @@ let tests = (
             F.Exp.int(0),
           );
         check_disjoint(
-          "no ids shared with the original",
+          "no occurrence ids shared with the original",
           ids_of_exp(e),
           ids_of_exp(Exp.replace_all_ids(e)),
         );

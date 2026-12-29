@@ -170,8 +170,16 @@ let checked = source => {
     )
   };
 };
-let observe = (use, text) => {
-  let (_, info, e) = checked(client(use, text));
+/* The reader knows what the client expects, independently of the
+   constructor's spelling. After its declaration goes out of scope,
+   the expected sum supplies a bare constructor as for a local type. */
+let observe = (collision, use, text) => {
+  let source =
+    switch (collision) {
+    | Departing => "module Q : + C(Int) = (" ++ text ++ ") in " ++ use
+    | _ => client(use, text)
+    };
+  let (_, info, e) = checked(source);
   switch (at(Finished, (info, e))) {
   | None => QCheck.Test.fail_reportf("The client did not finish on\n%s", text)
   | Some(answer) => ReadBack.shown_text(shown_with(), answer)
@@ -196,13 +204,13 @@ let law = {
       },
     );
     let (written, info, elab) = checked(program);
-    let expected = observe(use, program);
+    let expected = observe(collision, use, program);
     let display = shown_with(~casts=true, ~quantifiers, ());
     let visit = e => {
       ignore(ReadBack.reads_back(display, e));
       ignore(ReadBack.hides_only_what_is_switched_off(display, e));
       let text = ReadBack.shown_text(display, e);
-      let got = observe(use, text);
+      let got = observe(collision, use, text);
       if (!String.equal(expected, got)) {
         QCheck.Test.fail_reportf(
           "Expected %s, got %s in\n%s",
@@ -214,15 +222,20 @@ let law = {
     };
     let probe = (s: Sample.t) => {
       QuickAndSlow.reach(sampled);
-      let shown = ReadBack.shown_program(display, s.value);
+      let ctx = ExpToSegment.context_at(s.syntax_id, info);
+      let shown = ReadBack.shown_program(~ctx, display, s.value);
       let closed = Substitution.in_exp(Environment.empty, s.value);
-      if (!Printed.equal.exp(shown, ReadBack.shown_program(display, closed))) {
+      if (!
+            Printed.equal.exp(
+              shown,
+              ReadBack.shown_program(~ctx, display, closed),
+            )) {
         QCheck.Test.fail_reportf(
           "A probe lost a binding in\n%s",
-          ReadBack.shown_text(display, s.value),
+          ReadBack.text_in(ctx, display, s.value),
         );
       };
-      ignore(ReadBack.reads_back(display, s.value));
+      ignore(ReadBack.reads_back(~ctx, display, s.value));
       let settings = {
         ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
         show_unknown_as_hole: false,
@@ -232,9 +245,11 @@ let law = {
          it off before applying the display a second time. */
       ignore(
         ReadBack.reads_back(
+          ~ctx,
           ~print=
             (_, e) =>
               ProbeText.format_value(
+                ~ctx,
                 ~max_length=20000,
                 ReadBack.without_projectors(e),
               ),
@@ -275,6 +290,8 @@ let law = {
     ) {
     | LimitedCompleted((result, state)) =>
       visit(result);
+      let ctx = ExpToSegment.result_context(written, info);
+      ignore(ReadBack.reads_back(~ctx, display, result));
       EvaluatorState.get_probes(state)
       |> Util.Id.Map.data
       |> List.concat
@@ -301,4 +318,70 @@ let law = {
     holds,
   );
 };
-let tests = ("Module display", law);
+/* Copying a function freshens the individual occurrences, but
+   a path in its body must still find its own parameter. */
+let copied_receiver = () =>
+  List.iter(
+    [
+      ("let f=fun (m:{type T=+ C(Int)}) -> m.C(1) in let g=f in g", "m.C(1)"),
+      (
+        "let f=fun (n:Int) -> (module m={type T=+ C(Int)} in m.C(n)) in f",
+        "m.C(n)",
+      ),
+    ],
+    ~f=((src, name)) => {
+      let (_, info, elab) = checked(src);
+      List.iter(
+        [Stepped(2), Finished],
+        ~f=moment => {
+          let result = Option.value_exn(at(moment, (info, elab)));
+          let text = ReadBack.shown_text(shown_with(), result);
+          Alcotest.(check(bool))(
+            text,
+            true,
+            String.is_substring(text, ~substring=name),
+          );
+          ignore(checked(text));
+        },
+      );
+    },
+  );
+let receiver_at_probe = () =>
+  List.iter(
+    [
+      (
+        "let f=fun (m:{type T=+ C(Int)}) -> ^^probe(m.C(2)) in module M={type T=+ C(Int)} in f(M)",
+        "m.C(2)",
+      ),
+      (
+        "let v=(module M={type T=+ C(Int)} in ^^probe(M.C(1))) in module M={type T=+ C(Bool)} in v",
+        "M.C(1)",
+      ),
+      (
+        "let v=(module M={type T=+ C(Int)} in M.C(1)) in module M={type T=+ C(Bool)} in ^^probe(v)",
+        "C(1)",
+      ),
+    ],
+    ~f=((src, name)) =>
+    Alcotest.(check(string))(
+      src,
+      name,
+      Test_ImplicitQuantificationDisplay.probe_text_value(src),
+    )
+  );
+let tests = (
+  "Module display",
+  [
+    Alcotest.test_case(
+      "A probe sees the names at its own expression",
+      `Quick,
+      receiver_at_probe,
+    ),
+    Alcotest.test_case(
+      "A path still names its binder after copying",
+      `Quick,
+      copied_receiver,
+    ),
+    ...law,
+  ],
+);

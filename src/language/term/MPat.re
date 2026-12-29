@@ -108,15 +108,12 @@ let rec parameter = (~written=false, p: TermBase.Pat.t): TermBase.Pat.t =>
   | _ => p
   };
 
-let is_marked = (ids: list(Id.t)): bool =>
-  switch (ids) {
-  | [_, mark, ..._] => Id.equal(mark, module_name_id)
-  | [_]
-  | [] => false
-  };
+/* The marker follows the occurrence id and, on a copy, the place
+   where the name was written. Only the occurrence owns a tile. */
+let is_marked = ids => List.mem(ids, module_name_id, ~equal=Id.equal);
 let names_module = (p: TermBase.Pat.t): bool => is_marked(IdTagged.ids(p));
-let renamed_ids = (ids: list(Id.t), id: Id.t): list(Id.t) =>
-  is_marked(ids) ? [id, module_name_id] : [id];
+let renamed_ids = (ids: list(Id.t), copy: list(Id.t)): list(Id.t) =>
+  is_marked(ids) ? copy @ [module_name_id] : copy;
 
 /* The value pattern that a module's name is elaborated to, as that name. None
    for any other pattern: a `let` binds no capitalized name. */
@@ -131,7 +128,10 @@ let rec of_pat = (p: TermBase.Pat.t): option(t) => {
       term: Var(name),
       annotation: {
         ...p.annotation,
-        ids: [IdTagged.rep_id(p)],
+        ids:
+          List.filter(IdTagged.ids(p), ~f=id =>
+            !Id.equal(id, module_name_id)
+          ),
       },
     })
   | Asc(inner, typ) =>
@@ -165,15 +165,13 @@ let rec to_pat = (mp: t): TermBase.Pat.t => {
     term,
   };
   switch (mp.term) {
-  | Var(name) =>
-    let id = rep_id(mp);
-    {
+  | Var(name) => {
       term: Var(name),
       annotation: {
         ...mp.annotation,
-        ids: [id, module_name_id],
+        ids: IdTagged.ids(mp) @ [module_name_id],
       },
-    };
+    }
   | Arguments(inner, p) => at(Ap(to_pat(inner), parameter(p)))
   | TypeParams(inner, tp) => at(TypeParams(to_pat(inner), tp))
   | Asc(inner, typ) => at(Asc(to_pat(inner), typ))

@@ -853,11 +853,11 @@ let without_projectors = {
 
 /* The text of a display. One that folds bodies would fold a body again that is
    folded already, so it gets the program without its folds. */
-let shown_text = (display: ExpToSegment.Settings.t, program: Exp.t): string => {
+let text_in = (ctx, display: ExpToSegment.Settings.t, program: Exp.t): string => {
   let folds =
     display.fold_case_clauses || Poly.equal(display.fold_fn_bodies, `Fold);
   ExpToSegment.exp_to_segment(
-    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~ctx,
     /* This text spells each operand hole as `?`. Tell layout before it
        decides which tokens need separating. With an invisible hole the
        space in `[ ]` is significant, whereas `[?]` needs none. */
@@ -871,9 +871,11 @@ let shown_text = (display: ExpToSegment.Settings.t, program: Exp.t): string => {
   |> print_seg;
 };
 
+let shown_text = text_in(ExpToSegment.in_scope_everywhere);
+
 /* The program without what the display hides, as the printer has it */
-let shown_program = (display, program: Exp.t): Exp.t =>
-  ExpToSegment.displayed(~settings=display, Exp(program))
+let shown_program = (~ctx=?, display, program: Exp.t): Exp.t =>
+  ExpToSegment.displayed(~ctx?, ~settings=display, Exp(program))
   |> Any.is_exp
   |> Option.value_exn;
 
@@ -923,7 +925,8 @@ let may_decline = (~well_typed, reader, program) =>
    without what the display hides, and that prints the same again. */
 let reads_back =
     (
-      ~print=shown_text,
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      ~print=text_in(ctx),
       ~on_read_by_all=ignore,
       ~on_regrouped_quotation=ignore,
       ~on_type_as_text=ignore,
@@ -932,7 +935,7 @@ let reads_back =
       program,
     ) => {
   let text = print(display, program);
-  let expected = as_read(shown_program(display, program));
+  let expected = as_read(shown_program(~ctx, display, program));
   let is_expected = read => {
     let same_but_for = (as_text, excused) =>
       Printed.equal.exp(as_text(expected), as_text(read))

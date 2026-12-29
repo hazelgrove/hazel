@@ -297,6 +297,7 @@ let becomes_an_editor = (e: Exp.t): bool => {
   List.iter([true, false], ~f=inline =>
     ignore(
       Web.CodeWithStatics.Model.mk_from_exp(
+        ~ctx=ExpToSegment.in_scope_everywhere,
         ~settings=CoreSettings.on,
         ~inline,
         ~root=Exp,

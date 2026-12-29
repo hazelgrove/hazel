@@ -81,7 +81,13 @@ let projection = (t: T.t): T.t => {
 };
 
 let apart =
-    (~ctx=?, ~functions, ~keep=(~exposed as _, _) => (), any: TermBase.Any.t) => {
+    (
+      ~ctx=?,
+      ~same_type=Equality.semantic.typ,
+      ~functions,
+      ~keep=(~exposed as _, _) => (),
+      any: TermBase.Any.t,
+    ) => {
   let variables = ref([]);
   /* One node, even one binder id, can occur in more than one scope.
      Record the choices in traversal order, one for each occurrence. */
@@ -94,10 +100,9 @@ let apart =
     y;
   };
   let changed = ref(false);
-  /* Even before a function has moved into a module, a step can
-     discard the declaration that supplied one of its constructors. */
-  let module_present = ref(false);
-  let missing_constructor = ref(false);
+  /* A constructor without a visible binder can still be read at
+     its sum. Keep one meaning per spelling until two uses disagree. */
+  let unbound = ref(String.Map.empty);
   let mark = b => {
     b.change := true;
     changed := true;
@@ -563,9 +568,14 @@ let apart =
       }
     and pattern = (~ordinary=false, ~item=?, ~member=?, scope, p: Pat.t) => {
       let bs =
-        List.map(
-          Pat.bindings(p),
-          ~f=({ name, id }: Binding.t) => {
+        Pat.map_bindings(
+          p,
+          ~f=(name, binder) => {
+            let id =
+              Option.value(
+                IdTagged.place(binder),
+                ~default=Pat.rep_id(binder),
+              );
             let label =
               Option.value_map(item, ~default=name, ~f=item =>
                 Mod.label(item, name)
@@ -645,14 +655,34 @@ let apart =
            unfinished term the constructor can carry a recovery type. */
         | Sum(entries)
             when Option.is_some(ConstructorMap.get_entry(x, entries)) =>
+          if (!write) {
+            if (missing) {
+              unbound :=
+                Map.update(
+                  unbound^,
+                  x,
+                  ~f=
+                    fun
+                    /* Compare under the family and recursive binders.
+                       Specializing the same family twice can freshen both. */
+                    | None => Some(def)
+                    | Some(Some(other))
+                        when Equality.semantic.typ(def, other) =>
+                      Some(other)
+                    | Some(_) => {
+                        changed := true;
+                        None;
+                      },
+                );
+            } else {
+              changed := true;
+            };
+          };
           let def = typ(scope, def);
           let arg = Option.map(arg, ~f=typ(scope));
-          if (missing) {
-            missing_constructor := true;
-          } else {
-            changed := true;
-          };
-          if (write && (!missing || module_present^)) {
+          let ambiguous = () =>
+            Option.exists(Map.find(unbound^, x), ~f=Option.is_none);
+          if (write && (!missing || ambiguous())) {
             /* The reference now belongs to this declaration. Do not
                bring its old schema into the new scope again. */
             let plain: E.t = {
@@ -731,29 +761,28 @@ let apart =
         IdTagged.IdTag.selected(fn.annotation) ? selection() : None;
       switch (selected) {
       | Some(e) => e
-      | None when IdTagged.IdTag.selected(fn.annotation) => restore()
       | None =>
         switch (visible(scope, x), ctx) {
         | ([b, ..._], _) => Option.exists(b.sum, ~f=same) ? body : restore()
         | ([], None) => body
-        /* A module in a constructor's argument does not bind the
-           constructor. It is the enclosing definitions that can be
-           moved into a module by a step. */
-        | ([], Some(_)) when !scope.in_definition => body
         | ([], Some(ctx)) =>
           /* Compare the family while it is still polymorphic. Two
              families can have all the same tags yet use a parameter
              differently, e.g. Some(a) and Some([a]). Only an evaluated
              constructor can already have specialized a payload. */
-          let known =
-            switch (Ctx.lookup_value(ctx, x)) {
-            | Some(Constructor(v)) =>
-              let declared =
-                Option.bind(
-                  Ctx.result_head_name_of(v.typ),
-                  ~f=Ctx.lookup_alias(ctx),
-                )
-                |> Option.value_or_thunk(~default=() => fst(family(v.typ)));
+          switch (Ctx.lookup_value(ctx, x)) {
+          /* A reader can supply the sum at a result. A definition
+             must check on its own, before any uses of its name. */
+          | None => restore(~missing=!scope.in_definition, ())
+          | Some(Variable(_)) => restore()
+          | Some(Constructor(v)) =>
+            let declared =
+              Option.bind(
+                Ctx.result_head_name_of(v.typ),
+                ~f=Ctx.lookup_alias(ctx),
+              )
+              |> Option.value_or_thunk(~default=() => fst(family(v.typ)));
+            let known =
               switch (def.term, declared.term) {
               | (Sum(entries), TypAbs(p, { term: Sum(known), _ })) =>
                 let parameters = TPat.tyvars_of(p);
@@ -762,16 +791,15 @@ let apart =
                     switch (formal.term) {
                     | Var(x) when List.mem(parameters, x, ~equal=TyVar.equal) =>
                       true
-                    | _ => Equality.semantic.typ(payload, formal)
+                    | _ => same_type(payload, formal)
                     },
                   entries,
                   known,
                 );
-              | _ => Equality.semantic.typ(def, declared)
+              | _ => same_type(def, declared)
               };
-            | _ => false
-            };
-          known ? body : restore(~missing=true, ());
+            known ? body : restore();
+          }
         }
       };
     }
@@ -824,7 +852,6 @@ let apart =
         let (below, p, d) = definition(scope, p, d);
         wrap(Let(p, d, expr(below, body)));
       | ModuleExp(mp, d, body) when module_binder(mp) =>
-        module_present := true;
         let (below, p, d) = definition(scope, MPat.to_pat(mp), d);
         wrap(
           ModuleExp(
@@ -866,7 +893,6 @@ let apart =
           wrap(TyAlias(tp, typ(inside, def), expr(below, body))),
         );
       | Module(items) =>
-        module_present := true;
         let member = empty();
         let inside = {
           ...scope,
@@ -937,7 +963,7 @@ let apart =
     TermBase.Any.map_term(~f_exp=exp(scope), ~f_typ=in_type(scope), any);
   };
   let first = walk(~write=false, ~number=TyVar.written);
-  changed^ || module_present^ && missing_constructor^
+  changed^
     ? walk(~write=true, ~number=TyVar.written_apart(variables^)) : first;
 };
 
