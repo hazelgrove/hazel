@@ -1968,12 +1968,14 @@ and parenthesize_typ =
   let paren_at = paren_at(~parenthesization);
   /* A bare product can hold pieces read as expressions or patterns.
      In { type t = a = && = () } wrapping the product would read the
-     final = as introducing another labeled type. */
+     final = as introducing another labeled type. Check the fields
+     after giving them their own parentheses, as the next reading
+     will see them. */
   let enclosed = inner =>
     already_paren
     || parenthesization == Structural
     || parenthesization == Defensive
-    && holds_other_sort(typ)
+    && holds_other_sort(inner)
       ? inner : Parens(inner) |> Typ.fresh;
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {

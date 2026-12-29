@@ -1729,6 +1729,9 @@ let kept_promises =
       "{ type t = a = && = () }",
       "x:{ type t = = :: = () }",
       "{ type == = && = () }",
+      /* The field now has parentheses of its own on the first print. */
+      ":[a=debug in]",
+      ":[a=,b=theorem = in]",
       /* The pieces of an item's hole group as those of any other. */
       "{ type t = 1 = ( Int a.b ) ; x }",
       /* What completes it adds no word. */
