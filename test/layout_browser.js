@@ -383,6 +383,13 @@ async function breadcrumbs(page) {
   const small = await path(540);
   assert(small.fits && small.names.length < wide.names.length, "collapse calls when the bar narrows");
   assert.deepEqual(await path(900), wide, "recover the call path without a key");
+  // A menu needs its sample's final position. Its non-clipping display
+  // must not be measured a second time in the same frame.
+  await display.locator(".sample").first().click({button: "right"});
+  await page.locator(".floating-fixed").first().waitFor();
+  await settle(page);
+  await page.keyboard.press("Escape");
+  await settle(page);
 }
 
 async function cells({page, scrolls}) {
