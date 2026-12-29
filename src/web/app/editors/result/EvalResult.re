@@ -246,6 +246,11 @@ module Update = {
         pending_eval_ids,
       }
       |> Updated.return_quiet
+    /* A slice can reach the page first. Start the stream only once so
+       a delayed or repeated acknowledgement cannot erase it. */
+    | (StartStreamingEval, _)
+        when Calc.get_value(model.result) != ProgramResult.awaiting_worker_ack =>
+      Updated.return_quiet(model)
     | (StartStreamingEval, _) =>
       {
         ...model,
@@ -261,6 +266,7 @@ module Update = {
         |> Option.value(~default=IncrEval.empty_outbox);
       {
         ...model,
+        result: Calc.NewValue(ProgramResult.evaluating),
         streaming_outbox:
           Calc.Calculated(Some(IncrEval.merge_outbox(stream, current))),
         streaming_state: Calc.Pending,
