@@ -177,8 +177,11 @@ let close_hole = (~own, ~values, ctx: Ctx.t, item: Sig.t) => {
               let x = TyVar.written(name);
               switch (Ctx.lookup_value(ctx, x)) {
               | Some(Variable(v)) when TyVar.equal(v.name, name) =>
-                let e = TempGrammar.Exp.var(x);
-                Some(Typ.resolve_vars(ctx, Typ.temp(ProofOf(e))));
+                let ann: IdTagged.IdTag.t = {
+                  ...IdTagged.IdTag.temp(),
+                  quoted: Some(HoleInput(name, Environment.empty)),
+                };
+                Some(Typ.temp(ProofOf(TempGrammar.Exp.var(~ann, x))));
               | _ => None
               };
             | _ => None
