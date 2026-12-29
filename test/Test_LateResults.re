@@ -156,13 +156,18 @@ let aims = [
 ];
 let count = QuickAndSlow.reach;
 
+type origin =
+  | Scratchpad(EditorMode.t, string)
+  | ExerciseAt(int)
+  | Other;
+
 type job = {
   wire: WorkerServer.Request.t,
   sent: int,
   settings: Language.CoreSettings.t,
   /* A batch can carry a cell that asked under an earlier number. */
   owners: list((string, option(int))),
-  slide: option(string),
+  origin,
   expiry: unit => unit,
   answers:
     Lazy.t(
@@ -185,12 +190,19 @@ type message = {
   keys: list(string),
 };
 
-let name = page =>
-  switch (history(page).current.editors) {
+let origin = page => {
+  let editors = history(page).current.editors;
+  switch (editors) {
   | Scratch(m)
-  | Documentation(m) => Some(List.nth_exn(m.scratchpads, m.current).name)
-  | _ => None
+  | Documentation(m) =>
+    Scratchpad(
+      Editors.Model.mode_of(editors),
+      List.nth_exn(m.scratchpads, m.current).name,
+    )
+  | Exercises(m) => ExerciseAt(m.current)
+  | _ => Other
   };
+};
 
 let nth = (xs, n, f) =>
   switch (xs) {
@@ -205,7 +217,12 @@ let check_view = page => {
   List.iter(
     cells(page),
     ~f=((_, c)) => {
-      Edit.check_ids(c.editor.editor.state.zipper);
+      let z = c.editor.editor.state.zipper;
+      /* Force an independent check without firing the page's timer or
+         installing the result. An unchecked edit is still a real state. */
+      Option.iter(c.editor.statics.catch_up, ~f=check => ignore(check(z)));
+      Edit.check_caret(z);
+      Edit.check_ids(z);
       switch (c.result.display) {
       | Evaluation(Calculated(Some((_, display)))) =>
         Edit.check_ids(display.editor.state.zipper)
@@ -215,10 +232,34 @@ let check_view = page => {
   );
 };
 
+/* Have the livelit render a slider and make its own SetSyntax, as on
+   a drag. A shrink can remove the paste that supplied the slider. */
+let drag = (page, n) => {
+  let z = Edit.zipper(history(page));
+  switch (Test_LivelitProj.infos_at(z)) {
+  | [({ kind: Livelit, _ } as p, info)] =>
+    let sent = ref(None);
+    let slider =
+      Test_LivelitProj.view_of(~on_syntax=s => sent := Some(s), info, p);
+    Virtual_dom_test_helpers.Node_helpers.(
+      User_actions.input_text(
+        select_first_exn(slider, ~selector="input"),
+        ~text=Int.to_string(n),
+      )
+    );
+    Some(
+      Test_Undo.edit(
+        Project(SetSyntax(0, Livelit, Option.value_exn(sent^))),
+      ),
+    );
+  | _ => None
+  };
+};
+
 /* There are two queues. A message can arrive after a newer request,
    or be received on time and wait in the action queue over an edit.
    In particular the client clears latest_request BEFORE a final action. */
-let play = ({ source, steps, _ }: LateHistory.t) =>
+let play = (~after=_ => (), { source, steps, _ }: LateHistory.t) =>
   with_timers(timeout =>
     with_page((page, ~run as _, ~finish as _) => {
       let edits = ref(0);
@@ -251,7 +292,7 @@ let play = ({ source, steps, _ }: LateHistory.t) =>
                   wire,
                   owners,
                   sent: edits^,
-                  slide: name(page),
+                  origin: origin(page),
                   expiry: timeout^,
                   answers,
                   settings: settings(),
@@ -271,13 +312,18 @@ let play = ({ source, steps, _ }: LateHistory.t) =>
         if (CodeWithStatics.StaticsDebounce.pending()) {
           apply(refresh_statics(page));
         };
-      let missing = (job, key) =>
-        switch (job.slide, history(page).current.editors) {
-        | (Some(name), Scratch(m) | Documentation(m)) =>
+      /* Leaving a slide does not by itself count as deleting it. */
+      let missing = (job, key) => {
+        let here = history(page).current.editors;
+        switch (job.origin, here) {
+        | (Scratchpad(mode, name), Scratch(m) | Documentation(m))
+            when Poly.equal(mode, Editors.Model.mode_of(here)) =>
           !List.exists(m.scratchpads, ~f=p => String.equal(name, p.name))
-        | (None, Exercises(_)) => Option.is_none(lookup(cells(page), key))
+        | (ExerciseAt(n), Exercises(m)) when n == m.current =>
+          Option.is_none(lookup(cells(page), key))
         | _ => false
         };
+      };
       let terminal =
         fun
         | Final
@@ -285,36 +331,58 @@ let play = ({ source, steps, _ }: LateHistory.t) =>
         | Failure => true
         | Ack
         | Partial => false;
-      let may_change = (msg, key, c: CellEditor.Model.t) => {
+      let check_change = (msg, key, c: CellEditor.Model.t) => {
         let statics = c.editor.statics;
+        let require = (ok, reason) =>
+          if (!ok) {
+            failwith(
+              "late "
+              ++ show_reply(msg.reply)
+              ++ " changed cell "
+              ++ key
+              ++ " ("
+              ++ reason
+              ++ ")",
+            );
+          };
         let owner = lookup(msg.job.owners, key) |> Option.join;
-        List.mem(msg.keys, key, ~equal=String.equal)
-        && Option.is_some(owner)
-        && Option.equal(Int.equal, owner, c.result.asked)
-        && Option.is_none(statics.catch_up)
-        && settings().dynamics
-        && Language.CoreSettings.eq_ignoring_stepper_modals(
-             settings(),
-             msg.job.settings,
-           )
-        && Option.exists(lookup(msg.job.wire.batch, key), ~f=v =>
-             Language.Exp.fast_equal_with_annotations(
-               statics.elaborated,
-               v.expr,
-             )
-             && Language.Sample.equal_targets(
-                  statics.targets,
-                  v.eval_info_map.targets,
-                )
-           )
-        && (
-          switch (Util.Calc.get_value(c.result.result)) {
-          | ResultPending(AwaitingWorkerAck) => true
-          | ResultPending(Evaluating) => !Poly.equal(msg.reply, Ack)
-          | ResultOk(_)
-          | ResultFail(_) => false
-          }
+        require(List.mem(msg.keys, key, ~equal=String.equal), "wrong key");
+        require(
+          Option.is_some(owner)
+          && Option.equal(Int.equal, owner, c.result.asked),
+          "wrong or spent number",
         );
+        require(Option.is_none(statics.catch_up), "unchecked edit");
+        require(
+          settings().dynamics
+          && Language.CoreSettings.eq_ignoring_stepper_modals(
+               settings(),
+               msg.job.settings,
+             ),
+          "changed settings",
+        );
+        let input = lookup(msg.job.wire.batch, key) |> Option.value_exn;
+        require(
+          Language.Exp.fast_equal_with_annotations(
+            statics.elaborated,
+            input.expr,
+          ),
+          "different checked program",
+        );
+        require(
+          Language.Sample.equal_targets(
+            statics.targets,
+            input.eval_info_map.targets,
+          ),
+          "different sample targets",
+        );
+        switch (Util.Calc.get_value(c.result.result)) {
+        | ResultPending(AwaitingWorkerAck) => ()
+        | ResultPending(Evaluating) =>
+          require(!Poly.equal(msg.reply, Ack), "repeated ack")
+        | ResultOk(_)
+        | ResultFail(_) => require(false, "finished")
+        };
       };
       let deliver = (msg, ~duplicate) => {
         let id = msg.job.wire.request_id;
@@ -355,14 +423,7 @@ let play = ({ source, steps, _ }: LateHistory.t) =>
                   List.iter2_exn(
                     before, cells(after), ~f=((key, old), (_, now)) =>
                     if (!phys_equal(old.result, now.result)) {
-                      if (!may_change(msg, key, old)) {
-                        failwith(
-                          "late "
-                          ++ show_reply(msg.reply)
-                          ++ " changed cell "
-                          ++ key,
-                        );
-                      };
+                      check_change(msg, key, old);
                       let r = Util.Calc.get_value(now.result.result);
                       switch (msg.reply, r) {
                       | (Timeout, ResultFail(Timeout as err))
@@ -373,8 +434,12 @@ let play = ({ source, steps, _ }: LateHistory.t) =>
                           ),
                         ) =>
                         injected := [(r, err), ...injected^]
-                      | (Timeout | Failure, _) => failwith("wrong failure")
-                      | _ => ()
+                      | (Ack | Partial, ResultPending(Evaluating))
+                      | (Final, ResultOk(_) | ResultFail(_)) => ()
+                      | _ =>
+                        failwith(
+                          "wrong phase after " ++ show_reply(msg.reply),
+                        )
                       };
                     }
                   ),
@@ -400,13 +465,7 @@ let play = ({ source, steps, _ }: LateHistory.t) =>
         let keys =
           switch (reply) {
           | Ack =>
-            receive(
-              Ack(
-                {
-                  request_id: request_id,
-                },
-              ),
-            );
+            receive(Ack({ request_id: request_id }));
             keys;
           | Timeout =>
             job.expiry();
@@ -421,7 +480,12 @@ let play = ({ source, steps, _ }: LateHistory.t) =>
           | Failure =>
             send(
               List.map(keys, ~f=key =>
-                (key, Error(Language.ProgramResult.UnknownException("played failure")))
+                (
+                  key,
+                  Error(
+                    Language.ProgramResult.UnknownException("played failure"),
+                  ),
+                )
               ),
             );
             keys;
@@ -581,8 +645,10 @@ let play = ({ source, steps, _ }: LateHistory.t) =>
         fun
         | Key(k) => apply(Edit.action(clipboard, history(page), k))
         | Pin => apply(Test_Undo.pin)
+        | Slider(n) => Option.iter(drag(page, n), ~f=a => apply(a))
         | Auto(mode) => apply(Globals(Set(SetAutoprobe(mode))))
         | Dynamics => apply(Globals(Set(Dynamics)))
+        | Mode(m) => apply(Editors(SwitchMode(m)))
         | Slide(n) =>
           switch (history(page).current.editors) {
           | Scratch(m)
@@ -642,24 +708,86 @@ let play = ({ source, steps, _ }: LateHistory.t) =>
         run(Dynamics);
         finish();
       };
+      after(page);
       true;
     })
   );
 
-let one =
+let replay = (name, speed, generate) =>
   Alcotest.test_case(
-    "one history by QCHECK_SEED",
-    `Quick,
+    name,
+    speed,
     () => {
-      let history = draw(QuickAndSlow.seed);
+      let history = generate(QuickAndSlow.seed);
       print_endline(show(history));
       ignore(play(history));
     },
   );
 
+/* Keep both field reports intact even if a particular seed of the random
+   law misses them. Only the click positions and the timing are drawn. */
+let reports = {
+  QCheck.Gen.[
+    replay(
+      "gradebook, ending in undo",
+      `Slow,
+      from(
+        {
+          let* gestures = gradebook_keys;
+          let+ steps = interleave(gestures);
+          (Documentation(Lazy.force(gradebook)), steps);
+        },
+      ),
+    ),
+    replay(
+      "typing in front of the rows probe",
+      `Slow,
+      from(
+        {
+          let+ steps = interleave(rows_keys);
+          (Scratch, steps);
+        },
+      ),
+    ),
+    Alcotest.test_case(
+      "moving a livelit over a queued answer",
+      `Quick,
+      () => {
+        let seed = QuickAndSlow.seed;
+        let rand = Stdlib.Random.State.make([|seed|]);
+        let n = generate1(~rand, int_bound(49));
+        let after = page => {
+          let text =
+            Haz3lcore.PersistentZipper.to_string(
+              Edit.zipper(history(page)),
+            );
+          if (!
+                String.is_substring(
+                  text,
+                  ~substring="^slider(" ++ Int.to_string(n) ++ ")",
+                )) {
+            Alcotest.fail("the slider did not move: " ++ text);
+          };
+        };
+        ignore(
+          play(
+            ~after,
+            {
+              source: Scratch,
+              seed,
+              steps: slider_keys(n),
+            },
+          ),
+        );
+      },
+    ),
+  ];
+};
+
 let tests = (
   "Late results",
-  [one, ...examples]
+  [replay("one history by QCHECK_SEED", `Quick, draw), ...examples]
+  @ reports
   @ QuickAndSlow.law(
       ~quick=2,
       ~count=96,
@@ -667,6 +795,7 @@ let tests = (
       ~aims,
       "every reply belongs to its checked cell and the page settles",
       histories,
-      play,
+      history =>
+      play(history)
     ),
 );

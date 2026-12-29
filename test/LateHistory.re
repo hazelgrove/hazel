@@ -19,8 +19,10 @@ type reply =
 type step =
   | Key(Edit.key)
   | Pin
+  | Slider(int)
   | Dynamics
   | Auto(Haz3lcore.AutoProbe.t)
+  | Mode(EditorMode.t)
   | Slide(int)
   | Add
   | Delete
@@ -51,8 +53,10 @@ let step_name =
   fun
   | Key(k) => Edit.show_key(k)
   | Pin => "pin"
+  | Slider(n) => "slider " ++ Int.to_string(n)
   | Dynamics => "evaluation"
   | Auto(m) => "auto " ++ Haz3lcore.AutoProbe.show(m)
+  | Mode(m) => "mode " ++ EditorMode.show(m)
   | Slide(n) => "slide " ++ Int.to_string(n)
   | Add => "add"
   | Delete => "delete"
@@ -85,6 +89,23 @@ let type_ = s => keys(Edit.type_keys(s));
 let digit = Key(Edit(Insert("2")));
 let paste = s => Key(Edit(Paste(s)));
 let at_front = Key(Edit(Move(Start)));
+
+let rows_keys = [
+  paste(rows),
+  Check,
+  at_front,
+  ...type_("type else type in [)=>"),
+];
+let slider = "^^livelit(^slider(50))";
+let slider_keys = n => [
+  paste(slider),
+  Check,
+  Hear(Final, 0),
+  Slider(n),
+  Apply(0),
+  Key(Undo),
+  Key(Redo),
+];
 
 let gradebook_keys = {
   open QCheck.Gen;
@@ -167,7 +188,10 @@ let worker = {
 let interleave = steps => {
   open QCheck.Gen;
   let+ gaps =
-    list_size(return(List.length(steps)), list_size(int_bound(3), worker));
+    list_size(
+      return(List.length(steps)),
+      list_size(int_bound(3), worker),
+    );
   List.concat_map(List.zip_exn(steps, gaps), ~f=((s, gap)) => [s, ...gap]);
 };
 
@@ -192,19 +216,8 @@ let start = {
           );
         },
       ),
-      (
-        3,
-        return((
-          Scratch,
-          rows,
-          [
-            paste(rows),
-            Check,
-            at_front,
-            ...type_("type else type in [)=>"),
-          ],
-        )),
-      ),
+      (3, return((Scratch, rows, rows_keys))),
+      (2, map(n => (Scratch, slider, slider_keys(n)), int_bound(49))),
       (2, return((Exercise, "1", [Cell(0), digit]))),
       (
         9,
@@ -241,6 +254,14 @@ let block = text => {
         ]),
       ),
       (3, oneof_list([[Add], [Delete], [Add, digit, Check, Delete]])),
+      (
+        1,
+        oneof_list([
+          [Mode(Scratch)],
+          [Mode(Documentation)],
+          [Mode(Exercises)],
+        ]),
+      ),
       (2, map(n => [Slide(n)], pick)),
       (2, map(n => [Cell(n)], pick)),
       (
@@ -278,7 +299,7 @@ let gen = {
   let+ steps = interleave(initial @ List.concat(blocks));
   (source, steps);
 };
-let draw = seed => {
+let from = (gen, seed) => {
   let rand = Stdlib.Random.State.make([|seed|]);
   let (source, steps) = QCheck.Gen.generate1(~rand, gen);
   {
@@ -287,6 +308,7 @@ let draw = seed => {
     steps,
   };
 };
+let draw = from(gen);
 let histories =
   QCheck.make(
     ~print=show,
