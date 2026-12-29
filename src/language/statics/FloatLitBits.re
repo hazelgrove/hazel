@@ -312,7 +312,44 @@ let ctx_entry = (acc, entry: Ctx.entry) =>
     typ(typ(exp(typ(acc, model_t), model_default), expansion_t), action_t)
   };
 
-let ctx = (acc, ctx: Ctx.t) => list(ctx_entry, acc, ctx.entries);
+/* VALID for the lifetime of each immutable list suffix. Remember only
+   suffixes whose walk leaves the accumulator physically unchanged. Every
+   float adds to `bits`, and every visited environment or tracked type
+   (before touching `seen_typs`) allocates a new accumulator with an `envs`
+   entry even on a sharing hit, so an unchanged accumulator means the suffix
+   does nothing for any incoming sharing state. Remembering suffixes skips
+   the shared builtins tail across statics misses and across contexts that
+   extend it. Empty lists are not JS objects, so `[]` is handled directly. */
+let inert_contexts: ObjectTable.t(list(Ctx.entry), unit) =
+  ObjectTable.create();
+
+let rec mark_inert =
+  fun
+  | [] => ()
+  | [tail, ...rest] => {
+      ObjectTable.set(inert_contexts, tail, ());
+      mark_inert(rest);
+    };
+
+let ctx = (acc, ctx: Ctx.t) => {
+  let rec go = (acc, pending, entries) =>
+    switch (entries) {
+    | [] =>
+      mark_inert(pending);
+      acc;
+    | [entry, ...rest] =>
+      switch (ObjectTable.find(inert_contexts, entries)) {
+      | Some () =>
+        mark_inert(pending);
+        acc;
+      | None =>
+        let after = ctx_entry(acc, entry);
+        let pending = phys_equal(acc, after) ? [entries, ...pending] : [];
+        go(after, pending, rest);
+      }
+    };
+  go(acc, [], ctx.entries);
+};
 
 let of_key = (~ana: TermBase.typ_t, ~ctx as c: Ctx.t, e: TermBase.exp_t): t => {
   let init = {

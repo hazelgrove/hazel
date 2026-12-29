@@ -66,6 +66,194 @@ let ana_signed_zero = (~from, ~to_) =>
     },
   );
 
+/* A context must still contribute its literal after a walk where the
+   expected type already supplied that same object, both alone and when
+   extending an inert suffix like the builtins context. */
+let ctx_after_shared_type =
+  test_case(
+    "context keeps its signed zero after sharing with the expected type",
+    `Quick,
+    () => {
+      let ty = proof_of(-0.0);
+      let entry =
+        Ctx.VarEntry({
+          name: "y",
+          id: Id.mk(),
+          typ: ty,
+          custom_statics: None,
+        });
+      let e = IdTagged.FreshGrammar.Exp.empty_hole();
+      let expected = [Util.FloatUtil.bits(-0.0)];
+      List.iter(
+        [("empty base", Ctx.empty), ("builtins base", ctx_init())],
+        ~f=((label, base)) => {
+          let ctx = Ctx.extend(base, entry);
+          let walk = ana => FloatLitBits.of_key(~ana, ~ctx, e).bits;
+          check(
+            list(bits_testable),
+            label ++ ": shared",
+            expected,
+            walk(ty),
+          );
+          check(
+            list(bits_testable),
+            label ++ ": context alone",
+            expected,
+            walk(IdTagged.FreshGrammar.Typ.unknown(Internal)),
+          );
+        },
+      );
+    },
+  );
+
+/* Reusing or extending a context after walking it under any incoming sharing
+   state must give the exact same float bits and sharing trace as walking a
+   freshly copied list of the same entries from scratch. */
+let ctx_reuse_matches_fresh_walk = {
+  module E = IdTagged.FreshGrammar.Exp;
+  module T = IdTagged.FreshGrammar.Typ;
+  let shared_zero = proof_of(-0.0);
+  let shared_pos_zero = proof_of(0.0);
+  let shared_env =
+    Environment.extend(Environment.empty, ("e", E.float(-0.0)));
+  let shared_closure_ty = T.proof_of(E.closure(shared_env, E.empty_hole()));
+  let gen_entry =
+    QCheck.Gen.(
+      oneof([
+        return(
+          Ctx.VarEntry({
+            name: "i",
+            id: Id.mk(),
+            typ: T.int(),
+            custom_statics: None,
+          }),
+        ),
+        return(
+          Ctx.ConstructorEntry({
+            name: "C",
+            id: Id.mk(),
+            typ: T.arrow(T.int(), T.float()),
+            custom_statics: None,
+          }),
+        ),
+        return(
+          Ctx.TVarEntry({
+            name: TyVar.of_written("A"),
+            in_term: TyVar.of_written("A"),
+            id: Id.mk(),
+            written_at: None,
+            kind: Abstract,
+            typ_kind: TypKind.Type,
+          }),
+        ),
+        return(
+          Ctx.TVarEntry({
+            name: TyVar.of_written("B"),
+            in_term: TyVar.of_written("B"),
+            id: Id.mk(),
+            written_at: None,
+            kind: Singleton(T.float()),
+            typ_kind: TypKind.Type,
+          }),
+        ),
+        return(
+          Ctx.VarEntry({
+            name: "z",
+            id: Id.mk(),
+            typ: shared_zero,
+            custom_statics: None,
+          }),
+        ),
+        return(
+          Ctx.VarEntry({
+            name: "p",
+            id: Id.mk(),
+            typ: shared_pos_zero,
+            custom_statics: None,
+          }),
+        ),
+        return(
+          Ctx.TVarEntry({
+            name: TyVar.of_written("Z"),
+            in_term: TyVar.of_written("Z"),
+            id: Id.mk(),
+            written_at: None,
+            kind: Singleton(proof_of(-0.0)),
+            typ_kind: TypKind.Type,
+          }),
+        ),
+        return(
+          Ctx.VarEntry({
+            name: "c",
+            id: Id.mk(),
+            typ: shared_closure_ty,
+            custom_statics: None,
+          }),
+        ),
+      ])
+    );
+  let gen_ana =
+    QCheck.Gen.(
+      oneof([
+        return(T.unknown(Internal)),
+        return(T.int()),
+        return(shared_zero),
+        return(shared_pos_zero),
+        return(shared_closure_ty),
+      ])
+    );
+  let gen_exp =
+    QCheck.Gen.(
+      oneof([
+        return(E.empty_hole()),
+        return(E.float(0.0)),
+        return(E.float(-0.0)),
+        return(E.closure(shared_env, E.float(1.0))),
+      ])
+    );
+  let gen =
+    QCheck.Gen.(
+      let* use_builtins = bool;
+      let* base_entries = list_size(int_range(0, 10), gen_entry);
+      let* extra_entries = list_size(int_range(0, 4), gen_entry);
+      let* ana1 = gen_ana;
+      let* e1 = gen_exp;
+      let* ana2 = gen_ana;
+      let* e2 = gen_exp;
+      return((use_builtins, base_entries, extra_entries, ana1, e1, ana2, e2))
+    );
+  let fresh_copy = (ctx: Ctx.t): Ctx.t =>
+    Ctx.of_entries(~use_mode=ctx.use_mode, List.map(ctx.entries, ~f=Fn.id));
+  let keys_equal = (a: FloatLitBits.t, b: FloatLitBits.t) =>
+    List.equal(Int64.equal, a.bits, b.bits)
+    && List.equal(Int.equal, a.envs, b.envs);
+  QCheck_alcotest.to_alcotest(
+    ~speed_level=`Quick,
+    QCheck.Test.make(
+      ~name="reused and extended contexts match a fresh float-key walk",
+      ~count=200,
+      QCheck.make(gen),
+      ((use_builtins, base_entries, extra_entries, ana1, e1, ana2, e2)) => {
+        let root = use_builtins ? ctx_init() : Ctx.empty;
+        let base = List.fold(base_entries, ~init=root, ~f=Ctx.extend);
+        let extended = List.fold(extra_entries, ~init=base, ~f=Ctx.extend);
+        /* Warm the cache under a different sharing state on both base and
+           extended before checking against fresh unshared lists. */
+        ignore(FloatLitBits.of_key(~ana=ana1, ~ctx=base, e1));
+        ignore(FloatLitBits.of_key(~ana=ana1, ~ctx=extended, e1));
+        let base_reused = FloatLitBits.of_key(~ana=ana2, ~ctx=base, e2);
+        let base_fresh =
+          FloatLitBits.of_key(~ana=ana2, ~ctx=fresh_copy(base), e2);
+        let ext_reused = FloatLitBits.of_key(~ana=ana2, ~ctx=extended, e2);
+        let ext_fresh =
+          FloatLitBits.of_key(~ana=ana2, ~ctx=fresh_copy(extended), e2);
+        keys_equal(base_reused, base_fresh)
+        && keys_equal(ext_reused, ext_fresh);
+      },
+    ),
+  );
+};
+
 let ctx_signed_zero = (~from, ~to_) =>
   test_case(
     Printf.sprintf("ctx binding y : ProofOf(%h) -> ProofOf(%h)", from, to_),
@@ -405,6 +593,8 @@ let tests = (
     reuse_index_through_mk,
     ana_signed_zero(~from=0.0, ~to_=-0.0),
     ana_signed_zero(~from=-0.0, ~to_=0.0),
+    ctx_after_shared_type,
+    ctx_reuse_matches_fresh_walk,
     ctx_signed_zero(~from=0.0, ~to_=-0.0),
     ctx_signed_zero(~from=-0.0, ~to_=0.0),
   ],

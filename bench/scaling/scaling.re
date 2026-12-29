@@ -622,6 +622,50 @@ let proof_work = n => {
   work;
 };
 
+/* Reusing an inert context, or extending it with a new binding, should not
+   re-walk its inert entries when building the statics float key. */
+let float_key_ctx_work = (~extend: bool, n) => {
+  open IdTagged.FreshGrammar;
+  let ana = Typ.unknown(Internal);
+  let int_ty = Typ.int();
+  let rec build = (i, ctx) =>
+    i == 0
+      ? ctx
+      : build(
+          i - 1,
+          Ctx.extend(
+            ctx,
+            VarEntry({
+              name: "v" ++ string_of_int(i),
+              id: Util.Id.mk(),
+              typ: int_ty,
+              custom_statics: None,
+            }),
+          ),
+        );
+  let base = build(n, Builtins.ctx_init(Some(Int)));
+  ignore(FloatLitBits.of_key(~ana, ~ctx=base, Exp.int(0)));
+  let ctx =
+    extend
+      ? Ctx.extend(
+          base,
+          VarEntry({
+            name: "p",
+            id: Util.Id.mk(),
+            typ: Typ.proof_of(Exp.float(-0.0)),
+            custom_statics: None,
+          }),
+        )
+      : base;
+  let e = Exp.int(1);
+  skip_uncounted();
+  let (res, work) = count(() => FloatLitBits.of_key(~ana, ~ctx, e));
+  if (extend && !FloatLitBits.has_signed_zero(res)) {
+    failwith("FloatLitBits missed signed zero in extended context");
+  };
+  work;
+};
+
 let check_constant = (name, work) => {
   let small = work(50);
   let large = work(500);
@@ -942,6 +986,14 @@ let () =
   | ["--list"] =>
     self_test();
     check_constant("Caret move: MakeTerm", caret_work);
+    check_constant(
+      "Statics float key: reused inert context",
+      float_key_ctx_work(~extend=false),
+    );
+    check_constant(
+      "Statics float key: extended inert context",
+      float_key_ctx_work(~extend=true),
+    );
     /* For four times the input allow 4^1.5 for the set of exports.
        With a signature most work is linear, so even a quadratic scan
        of remaining labels can hide under that limit. */
