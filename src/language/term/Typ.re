@@ -10070,6 +10070,85 @@ let written_size: t => float = {
 let written_binders = (tp: TPat.t): list(string) =>
   List.map(TPat.tyvars_of(tp), ~f=TyVar.written);
 
+/* There is no first branch in a common type or in a comparison.
+   Show the declarations other items use first, and peers by name.
+   A sibling can occur under another signature or in a call. Only
+   references bound by this signature constrain its order. */
+let item_root = item =>
+  Option.map(
+    Sig.member_of_item(item),
+    ~f=
+      fun
+      | Val(x, _) => Grammar.ValueRoot(x)
+      | TypeAbstract(x, _)
+      | TypeManifest(x, _) => Grammar.TypeRoot(x),
+  );
+let ordered_signature = s => {
+  module Table = Stdlib.Hashtbl;
+  let uses = Table.create(8);
+  let items = ClosedSig.items(s);
+  List.iter(items, ~f=item =>
+    Option.iter(Sig.typ_of_item(item), ~f=ty =>
+      if (has_member_ref(ty)) {
+        ignore(
+          map_member_refs(
+            ty,
+            ~f=(r, t) => {
+              Table.add(uses, r.root, item_root(item));
+              t;
+            },
+          ),
+        );
+      }
+    )
+  );
+  /* The length of the longest chain using a member. Count each
+     once, stopping also on a cycle in a malformed signature. */
+  let ranks = Table.create(8);
+  let rec rank = key =>
+    switch (Table.find_opt(ranks, key)) {
+    | Some(n) => n
+    | None =>
+      Table.add(ranks, key, 0);
+      let n =
+        List.fold(Table.find_all(uses, key), ~init=0, ~f=(n, user) =>
+          Option.value_map(user, ~default=n, ~f=x => max(n, 1 + rank(x)))
+        );
+      Table.replace(ranks, key, n);
+      n;
+    };
+  let key = item =>
+    switch (item_root(item)) {
+    | Some(TypeRoot(x) as root) => (- rank(root), 0, x)
+    | Some(ValueRoot(x) as root) => (- rank(root), 1, x)
+    | None => (0, 2, "")
+    };
+  ClosedSig.stable_sort(s, ~compare=(a, b) =>
+    Poly.compare(key(a), key(b))
+  );
+};
+
+/* Also for a comparison that failed before the two types could
+   meet. Written (open) signatures still use their source order. */
+let contains_signature = somewhere(is_sig);
+let in_message_order = ty =>
+  !contains_signature(ty)
+    ? ty
+    : map_term(
+        ~f_typ=
+          TypWalk.once((go, t) => {
+            let t: t = go(t);
+            switch (term_of(t)) {
+            | Sig(Closed(s)) => {
+                ...t,
+                term: Sig(Closed(ordered_signature(s))),
+              }
+            | _ => t
+            };
+          }),
+        ty,
+      );
+
 /* [met], the meet of [a] and [b], by the names that both were written by. [args]:
    what the arguments of names have been found to share, as those of a name are
    in its type again, with names of their own. */
@@ -10156,9 +10235,21 @@ and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
         | Some((_, None))
         | None => item
         };
+      let common = ClosedSig.map(join, xs);
+      let agree =
+        List.equal(
+          (x, y) =>
+            Option.equal(
+              Grammar.equal_member_root,
+              item_root(x),
+              item_root(y),
+            ),
+          ClosedSig.items(xs),
+          ClosedSig.items(ys),
+        );
       {
         ...a,
-        term: Sig(Closed(ClosedSig.map(join, xs))),
+        term: Sig(Closed(agree ? common : ordered_signature(common))),
       };
     /* In any other form by order; shared_names_with finds what does not fit. */
     | _ =>

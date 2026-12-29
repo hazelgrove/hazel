@@ -60,6 +60,7 @@ module Print = {
   let typ_with =
       (~shown_type: Typ.t => Typ.t, ctx: Ctx.t, together: list(Typ.t))
       : (Typ.t => string) => {
+    let shown_type = ty => Typ.in_message_order(shown_type(ty));
     let show = Naming.show(~ctx, List.map(together, ~f=shown_type));
     ty => {
       let (segment, shown) =

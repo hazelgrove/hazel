@@ -2903,6 +2903,38 @@ let sig_tests = {
           );
         },
       ),
+      test_case(
+        "shared names put dependencies first regardless of branch or list order",
+        `Quick,
+        () => {
+          let z = st("Z", ti);
+          let a = st("A", F.Typ.type_member(TypeRoot("Z")));
+          let x = sv("x", F.Typ.type_member(TypeRoot("A")));
+          let y = sv("y", tb);
+          let compare = (items, others) => {
+            let left = cs(items);
+            let right = cs(others);
+            let branch = (lhs, rhs) =>
+              Typ.shared_names(
+                ctx,
+                ~met=Option.value_exn(Typ.meet(ctx, lhs, rhs)),
+                lhs,
+                rhs,
+              )
+              |> Typ.pretty_print;
+            let list = ts =>
+              Option.value_exn(Typ.meet_all(~empty=tu, ctx, ts))
+              |> Typ.pretty_print;
+            let expected = Typ.pretty_print(left);
+            check(string, "branch", expected, branch(left, right));
+            check(string, "other branch", expected, branch(right, left));
+            check(string, "list", expected, list([left, right]));
+            check(string, "other list", expected, list([right, left]));
+          };
+          compare([sv("x", ti), y], [y, sv("x", ti)]);
+          compare([z, a, x, y], [y, z, a, x]);
+        },
+      ),
       test_case("meet of identical signatures", `Quick, () =>
         check(
           opt_typ,

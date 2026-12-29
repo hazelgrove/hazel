@@ -953,6 +953,43 @@ let tests = [
     "ErrorPrint module in a signature",
     [
       test_case(
+        "inconsistent branches and lists report the same member order",
+        `Quick,
+        () => {
+          let program = expr =>
+            "let f = fun (a : { let x : Int; let y : Bool }, b : { let y : Bool; let x : Int }) -> ("
+            ++ expr
+            ++ " : Int) in 0";
+          let test = expr => {
+            let messages = errors_of(program(expr));
+            let all = String.concat(~sep="\n", messages);
+            check(
+              bool,
+              all,
+              true,
+              contains("{ let x:Int; let y:Bool }", all),
+            );
+            check(
+              bool,
+              all,
+              false,
+              contains("{ let y:Bool; let x:Int }", all),
+            );
+          };
+          List.iter(
+            [
+              "if true then a else b",
+              "if true then b else a",
+              "(if true then a else b)",
+              "(if true then b else a)",
+              "[a,b]",
+              "[b,a]",
+            ],
+            ~f=test,
+          );
+        },
+      ),
+      test_case(
         "a tuple expected through its pattern reports only written labels",
         `Quick,
         () => {
