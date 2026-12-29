@@ -161,8 +161,8 @@ let check_core = (~wrapped=false, name, sexp_of, map, x) => {
         ~f_rul=?on(`Rul, visit(add)),
         ~f_mod=?on(`Mod, visit(add)),
         ~f_sig=?on(`Sig, visit(add)),
-        ~f_hyp=?on(`Hyp, visit(add)),
         ~f_mpat=?on(`MPat, visit(add)),
+        ~f_hyp=?on(`Hyp, visit(add)),
         ~f_label=?on(`Label, visit(add)),
         ~f_eq=?
           on(
@@ -293,8 +293,8 @@ let keeps_results = (any: Any.t) => {
         ~f_rul=f,
         ~f_mod=f,
         ~f_sig=f,
-        ~f_hyp=f,
         ~f_mpat=f,
+        ~f_hyp=f,
         ~f_any,
         ~f_typ=?on(f),
         ~f_tpat=?on(f),
