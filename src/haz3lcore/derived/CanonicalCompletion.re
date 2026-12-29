@@ -2653,17 +2653,8 @@ let close_comments = (~only=?, seg) =>
       switch (p) {
       | Secondary({ content: UnclosedComment(text), id })
           when Option.for_all(only, ~f=Id.equal(id)) =>
-        Piece.Secondary({
-          id,
-          content: Comment(text ++ Token.comment_delim),
-        })
-      | Secondary({
-          content: Comment(_) | UnclosedComment(_) | Whitespace(_),
-          _,
-        })
-      | Tile(_)
-      | Grout(_)
-      | Projector(_) => p
+        Piece.mk_secondary(id, text ++ Token.comment_delim)
+      | p => p /* Code, whitespace and all untargeted comments stay as written. */
       }
     ),
     seg,
@@ -2970,16 +2961,20 @@ let complete_virtually = (seg: Segment.t): completion_result =>
 let for_make_term = complete_virtually;
 
 let for_editor = (seg: Segment.t): completion_result => {
-  let result = complete_virtually(seg);
+  let { completed_seg, shard_records, _ } as result =
+    complete_virtually(seg);
+  let insertions =
+    derive_insertions(~original=seg, ~records=shard_records, completed_seg);
+  /* Only a preview that offers a closing hash needs to revisit the code. */
+  let missing_hash =
+    List.exists(insertions, ~f=i =>
+      List.exists(i.delimiters, ~f=d => Token.is_comment_delim(d.text))
+    );
   {
     ...result,
-    completed_seg: close_comments(result.completed_seg),
-    insertions:
-      derive_insertions(
-        ~original=seg,
-        ~records=result.shard_records,
-        result.completed_seg,
-      ),
+    completed_seg:
+      missing_hash ? close_comments(completed_seg) : completed_seg,
+    insertions,
   };
 };
 
