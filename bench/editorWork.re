@@ -77,6 +77,7 @@ let fresh_copy =
     seg => fst(Segment.IDs.replace(~make, ~renaming, seg)),
     z,
   );
+
 /* --- The pipeline --- */
 
 let statics =
@@ -102,12 +103,6 @@ let syntax = (z: Zipper.t, st: CachedStatics.t): CachedSyntax.t =>
    so a long evaluation cannot wrap at the OCaml integer limit. */
 let take_work = (): float =>
   Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));
-
-/* The same program with every id fresh. Every memo table along the
-   pipeline is keyed on syntax that includes ids, so this is a program
-   none of them has seen, without clearing anything. */
-let fresh_copy = (z: Zipper.t): Zipper.t =>
-  ZipperBase.MapPiece.go(p => fst(Segment.IDs.replace([p])), z);
 
 let perform = (z: Zipper.t, actions: list(Action.t)): Zipper.t =>
   List.fold_left(
