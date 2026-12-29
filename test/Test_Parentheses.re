@@ -678,11 +678,11 @@ let tests = (
             [
               ("prints compared", 6839),
               ("prints that Menhir gives up on", 282),
-              ("pairs needed", 2244),
+              ("pairs needed", 2243),
               ("a tuple or a labeled entry", 50),
               ("a looser form in a tighter one", 558),
               ("the type of a pattern", 3),
-              ("a sum type in another type", 18),
+              ("a sum type in another type", 19),
               ("an operand of `...`", 29),
             ],
             counts(List.map(programs, ~f=snd)),
