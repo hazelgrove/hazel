@@ -631,7 +631,9 @@ let fire = (html: DHExp.t, act): (list(DHExp.t), bool) => {
 module Js = Js_of_ocaml.Js;
 
 /* Give virtual_dom the few document operations it needs to create
-   elements and patch a tree. The diff and patch themselves are real. */
+   elements and patch a tree. The diff and patch themselves are real. As in
+   the app, a focus that is lost goes to the root, not to the body: Bonsai
+   puts it there within the blur event (incr_dom's Focus_stealer). */
 let with_page = f => {
   let make =
     Js.Unsafe.pure_js_expr(
@@ -650,7 +652,7 @@ let with_page = f => {
             if (this["on" + e.type]) this["on" + e.type](e);
             for (const f of this.listeners.get(e.type) || []) f(e);
           },
-          focus() { document.activeElement = this; },
+          focus() { document.activeElement = this; this.dispatchEvent({ type: "focus" }); },
           contains(n) {
             for (; n; n = n.parentNode) if (this === n) return true;
             return false;
@@ -661,8 +663,16 @@ let with_page = f => {
           },
           appendChild(n) { this.insertBefore(n, null); },
           removeChild(n) {
-            for (let p = document.activeElement; p; p = p.parentNode) {
-              if (p === n) { document.activeElement = document.body; break; }
+            const field = document.activeElement;
+            for (let p = field; p; p = p.parentNode) {
+              if (p === n) {
+                document.activeElement = document.body;
+                field.dispatchEvent({ type: "blur" });
+                let root = this;
+                while (root.parentNode) root = root.parentNode;
+                if (document.activeElement === document.body) root.focus();
+                break;
+              }
             }
             this.childNodes.splice(this.childNodes.indexOf(n), 1);
             n.parentNode = null;
@@ -2379,14 +2389,20 @@ let keyed_laws = {
     | n => "k" ++ Int.to_string(n)
     };
   let list = Exp.list_lit(~ty=Typ.unknown(Internal));
-  let view = order => {
+  let view = (dom, order) => {
+    let on = (event, n) =>
+      Exp.ap(Forward, Exp.constructor(event, None), Exp.int(n));
     let row = n =>
       Exp.tuple([
         Exp.string(key(n)),
-        Exp.ap(Forward, Exp.constructor("Input", None), list([])),
+        Exp.ap(
+          Forward,
+          Exp.constructor("Input", None),
+          list([on("OnFocus", n), on("OnBlur", n)]),
+        ),
       ]);
     HazelDOM.render(
-      ignore_msgs,
+      dom,
       Exp.ap(
         Forward,
         Exp.constructor("Keyed", None),
@@ -2402,8 +2418,18 @@ let keyed_laws = {
   let reordering = ((order, focus)) =>
     with_page(() => {
       let n = List.length(order);
-      let previous = view(List.range(0, n));
+      let sent = ref([]);
+      let dom: HazelDOM.t = {
+        inject: msg => {
+          sent := [msg, ...sent^];
+          Virtual_dom.Vdom.Effect.Ignore;
+        },
+      };
+      let previous = view(dom, List.range(0, n));
+      let app = Node.to_dom_js_of_ocaml(Node.div([]));
       let root = Node.to_dom_js_of_ocaml(previous);
+      let _: unit =
+        Js.Unsafe.meth_call(app, "appendChild", [|Js.Unsafe.inject(root)|]);
       let old =
         Array.init(
           n,
@@ -2414,8 +2440,16 @@ let keyed_laws = {
           },
         );
       Js.Unsafe.set(FakePage.document(), "activeElement", old[focus]);
-      let patch = Node.Patch.create(~previous, ~current=view(order));
+      let patch = Node.Patch.create(~previous, ~current=view(dom, order));
       let next = Node.Patch.apply_js_of_ocaml(patch, root);
+      let messages = label =>
+        check(
+          Alcotest.list(Test_Evaluator_Prelude.dhexp_typ),
+          label,
+          _,
+          List.rev(sent^),
+        );
+      messages("none for the move", []);
       List.iteri(
         order,
         ~f=(i, k) => {
@@ -2443,6 +2477,13 @@ let keyed_laws = {
           Js.Unsafe.get(FakePage.document(), "activeElement"),
         ),
       );
+      let _: unit =
+        Js.Unsafe.meth_call(
+          old[focus],
+          "dispatchEvent",
+          [|Js.Unsafe.pure_js_expr("({type: 'blur'})")|],
+        );
+      messages("one for leaving the field later", [Exp.int(focus)]);
       true;
     });
   let cases = {
@@ -2453,7 +2494,7 @@ let keyed_laws = {
   QuickAndSlow.law(
     ~quick=40,
     ~count=300,
-    "every permutation keeps the page object of each key, text and focus",
+    "every permutation keeps the page object of each key, text and focus, silently",
     QCheck.make(~print=QCheck.Print.(pair(list(int), int)), cases),
     reordering,
   )
