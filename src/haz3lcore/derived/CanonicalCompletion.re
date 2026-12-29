@@ -1964,25 +1964,11 @@ let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t =>
 /* After a missing semicolon, a type or pattern can have taken the
    following item as its own (even the word module as a type name).
    Remold each run at its own sort before completion regrouts it. */
-let item_lines = (~only_tile, sort, seg: Segment.t) => {
-  let first = seg =>
-    Sort.equal(sort, Mod)
-      ? module_items(~only_tile, ~sort, ~after_gap=false, seg) : seg;
-  if (!List.exists(seg, ~f=Piece.is_grout)) {
-    first(seg);
-  } else {
-    let pieces = Array.of_list(seg);
-    let split = (i, p) =>
-      Segment.is_item_gap(pieces, i) ? Either.Second(p) : Either.First(p);
-    let (lines, gaps) = Util.Aba.split(Fn.id, List.mapi(seg, ~f=split));
-    let (head, tail) = Util.ListUtil.split_first(lines);
-    let rest =
-      List.map2_exn(gaps, tail, ~f=(gap, line) =>
-        [gap, ...module_items(~only_tile, ~sort, ~after_gap=true, line)]
-      );
-    first(head) @ List.concat(rest);
-  };
-};
+let item_lines = (~only_tile, sort, seg: Segment.t) =>
+  Segment.map_item_lines(seg, ~f=(after_gap, line) =>
+    after_gap || Sort.equal(sort, Mod)
+      ? module_items(~only_tile, ~sort, ~after_gap, line) : line
+  );
 
 /* SEQUENTIAL MATERIALIZATION: complete ONE tile per partition per
    pass — strongest evidence first (witness > junction > fallback),
