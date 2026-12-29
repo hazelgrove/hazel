@@ -761,6 +761,53 @@ let neighbours = {
   );
 };
 
+/* The invocation separates the number from the first word of the
+   argument, even though the probe is attached to the operator.
+   A hash typed outside or inside that term leaves the probe live.
+   A comment covering it has the invocation as ordinary text. */
+let comment_at_probe = (number, gap, left, op, right, body) => {
+  let prefix = number ++ "." ++ gap;
+  let code = (before, after) =>
+    prefix ++ "^^probe(" ++ left ++ before ++ op ++ after ++ right ++ ")";
+  let text = code("", "");
+  let z = perform(Zipper.init(), type_keys(text));
+  let id = fst(List.hd_exn(z.refractors.manuals));
+  let beside = (at, expected) => {
+    let paired = perform(at, [Insert("#")]);
+    same(expected("##"), paired);
+    let after = perform(paired, type_keys(body ++ "#"));
+    same(expected("#" ++ body ++ "#"), after);
+    check(bool, "same live probe", true, Zipper.has_manual(after, id));
+  };
+  beside(perform(z, [Move(Start)]), mark => mark ++ text);
+  let at_op = d => Option.value_exn(Move.jump_to_side_of_id(d, z, id));
+  beside(at_op(Left), mark => code(mark, ""));
+  /* Without a right operand this position is already at End. */
+  if (!String.is_empty(right)) {
+    beside(at_op(Right), mark => code("", mark));
+  };
+  beside(perform(z, [Move(End)]), mark => text ++ mark);
+  let open_ = perform(z, [Move(Start), Paste("#")]);
+  same("#" ++ text, open_);
+  check(
+    int,
+    "probe inside the comment",
+    0,
+    List.length(open_.refractors.manuals),
+  );
+  let closed = perform(open_, [Move(End), Insert("#")]);
+  same("#" ++ text ++ "#", closed);
+  let released = perform(closed, [ToggleLineComment]);
+  same(text, released);
+  check(
+    int,
+    "one probe restored",
+    1,
+    List.length(released.refractors.manuals),
+  );
+  same(text ++ " ", perform(released, [Move(End), Insert(" ")]));
+};
+
 let edges = () => {
   let text = "#abc#";
   let key = perform(_, [Insert("#")]);
@@ -825,6 +872,8 @@ let tests = (
         [
           "^^probe(1)",
           "^^probe(1 + 2)",
+          "1.^^probe(a+b)",
+          "1.^^probe(f(x))",
           "1 + ^^probe(2)",
           "(^^probe(1))",
           "^^probe(1) + ^^fold(2)",
@@ -837,6 +886,9 @@ let tests = (
     run("a paste ending in a newly exposed trigger name", trigger_caret),
     run("pairing uses only the current text", after_delete),
     run("a comment at either side and a selected delimiter", edges),
+    run("a hash before, inside and after a probed sum", () =>
+      comment_at_probe("1", "", "a", "+", "b", "c")
+    ),
   ]
   @ law("Loading and paste continue an open comment", pastes)
   @ law("Cmd+/ chooses only these rows and reverses itself", toggles)

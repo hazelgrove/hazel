@@ -954,6 +954,11 @@ let tests = (
       ~min_segment_size=1,
       "1.^^probe(x,y) ^^fold(t)",
     ),
+    same(
+      "a pasted comment before and after a probed operand",
+      ~min_segment_size=1,
+      "#c#1.^^probe(a#d#+b)#e# ^^fold(2)",
+    ),
     Alcotest.test_case(
       "a later key keeps the boundary of a probed operand",
       `Quick,
