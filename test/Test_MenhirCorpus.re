@@ -50,11 +50,7 @@ let corpus_roots = [
   "../../hazel-programs",
 ];
 
-/* Strict on parens: the two parsers agree on Parens placement (verified
-   corpus-wide — every previous loose-mode reliance was actually the
-   Projector-unwrap half of the old bundled flag). ignore_projectors
-   because the menhir grammar erases ^^triggers, so its terms never carry
-   the Projector wrappers MakeTerm produces for them. */
+/* Menhir erases projector wrappers. Keep ordinary parentheses significant. */
 let equal_terms =
   Equality.(
     equality({
@@ -69,9 +65,6 @@ let check_file = (path: string): unit => {
      form the editor ever sees, and it lets ParsedCorpus share the parse with
      DocSlides.ReparseBackuptext, which checks the same programs. */
   let txt = In_channel.read_all(path) |> ParsedCorpus.normalize;
-  let mk =
-    ParsedCorpus.to_segment(~root=Exp, txt)
-    |> Option.map(~f=seg => MakeTerm.go(seg).term);
   let mh =
     switch (MenhirParser.Interface.parse_program(txt)) {
     | ast =>
@@ -85,13 +78,33 @@ let check_file = (path: string): unit => {
     };
   let gap =
     List.Assoc.find(known_gaps, path |> Filename.basename, ~equal=Poly.equal);
-  switch (mk, mh, gap) {
-  | (_, _, Some(_reason)) => () /* known gap: tolerated, tracked above */
-  | (Some(mk), Ok(mh), None) =>
-    check(bool, "menhir == maketerm: " ++ path, true, equal_terms(mk, mh))
-  | (Some(_), Error(err), None) =>
-    fail("menhir rejects " ++ path ++ ": " ++ err)
-  | (None, _, None) => () /* editor parser rejects it too; out of scope */
+  let typed = () => ParsedCorpus.to_segment(~root=Exp, txt);
+  switch (mh, gap) {
+  | (_, Some(_reason)) => ()
+  | (Ok(mh), None) =>
+    let loaded =
+      PersistentZipper.parse_text(~source=path, ~root=Exp, txt)
+      |> Option.value_exn;
+    check(
+      bool,
+      "menhir == loaded: " ++ path,
+      true,
+      equal_terms(MakeTerm.from_zip_for_sem(loaded, ~root=Exp).term, mh),
+    );
+    switch (typed()) {
+    | None => fail("typing rejects " ++ path)
+    | Some(seg) =>
+      check(
+        bool,
+        "menhir == maketerm: " ++ path,
+        true,
+        equal_terms(MakeTerm.go(seg).term, mh),
+      )
+    };
+  | (Error(err), None) =>
+    if (Option.is_some(typed())) {
+      fail("menhir rejects " ++ path ++ ": " ++ err);
+    }
   };
 };
 
@@ -104,7 +117,9 @@ let tests = (
       |> List.dedup_and_sort(~compare=Poly.compare);
     switch (files) {
     | [] => [
-        test_case("corpus unavailable (sandboxed run)", `Quick, () => ()),
+        test_case("corpus unavailable", `Quick, () =>
+          fail("no .hz file under hazel-programs")
+        ),
       ]
     | files =>
       List.map(

@@ -13,10 +13,8 @@ let segment_testable =
 
 /* Parse a string to a segment */
 let parse_segment = (s: string): option(Segment.t) => {
-  /* Parser.to_segment (not bare to_zipper): the final rescan_reassemble
-     is what gloms |/=> shards into rule tiles, and Zipper.init's
-     trailing grout is stripped — matching what the editor's sem path
-     actually feeds completion. */
+  /* Parser.to_segment (not bare to_zipper) strips Zipper.init's trailing
+     grout, matching what the editor's sem path actually feeds completion. */
   switch (Parser.to_segment(~root=Exp, s)) {
   | exception _ => None
   | seg => seg
@@ -337,11 +335,7 @@ let regrout_tests = [
       let incomplete_let = must_parse("let x = 1");
       let let_tile = List.hd_exn(Segment.incomplete_tiles(incomplete_let));
       let shard_2 = make_shard(let_tile, 2);
-      let grout: Piece.t =
-        Grout({
-          id: Id.mk(),
-          shape: Convex,
-        });
+      let grout: Piece.t = Grout(Grout.mk(Convex));
 
       /* Try: incomplete_let @ [shard_2, grout] */
       let with_shard_and_grout =
@@ -1594,13 +1588,8 @@ let ordering_tests = [
    Editor.calculate's exact call. */
 let probe_tydi = (acts: list(Action.t)): string => {
   let z = Test_Editing.perform(Zipper.init(), acts);
-  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let statics =
-    CachedStatics.init_from_term(
-      ~settings=Test_Editing.default_settings,
-      ~is_dynamic_term=true,
-      term,
-    );
+    Test_Editing.statics_of(~settings=Test_Editing.default_settings, z);
   let ci = Indicated.ci_for_completion(z, statics.info_map);
   let tok = "tok:" ++ Option.value(TyDi.token_to_left(z), ~default="NONE");
   let ci_s =
@@ -1683,14 +1672,14 @@ let rule_selection_tests = [
     ~name="triple-click mid rule selects rule sans trailing whitespace",
     ~acts=
       Test_Editing.mk("case x\n| 1 =>¦ 2\n| 3 => 4\nend")
-      @ [Select(Smart(2)), Select(Smart(3))],
+      @ [Select(Smart(2, Right)), Select(Smart(3, Right))],
     ~expected="| 1 => 2",
   ),
   sel_case(
     ~name="triple-click last rule stops at body end",
     ~acts=
       Test_Editing.mk("case x\n| 1 => 2\n| 3 =>¦ 4\nend")
-      @ [Select(Smart(2)), Select(Smart(3))],
+      @ [Select(Smart(2, Right)), Select(Smart(3, Right))],
     ~expected="| 3 => 4",
   ),
 ];
@@ -2040,8 +2029,13 @@ let clippable_guard_tests = {
            backup molds (Form.symbolic_delim_prefixes = `-`, `=`) reach
            the InfixDelimiterPrefix atomic, which molds at all four
            sorts. Re-decided: both frontiers stay far from vacuous, so
-           clippable_sort stands. */
-        "Exp 67/88 | Pat 9/88 | Typ 15/88 | TPat 4/88 | Rul 1/88",
+           clippable_sort stands.
+           88 -> 89 families, Typ 15 -> 16, TPat 4 -> 5: #2254 split the
+           value-level `typfun` (Exp) from the type-level `abs` (now Typ),
+           and gave tpats comma and application molds (`T(a, b)`).
+           89 -> 90 labels, one more at each sort but Rul: a signature's
+           `module M`, whose bare `module` is an identifier's token too. */
+        "Exp 68/90 | Pat 10/90 | Typ 17/90 | TPat 6/90 | Rul 1/90",
         table,
       )
     ),

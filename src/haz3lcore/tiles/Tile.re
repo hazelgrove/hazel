@@ -113,8 +113,9 @@ let has_end = (d: Direction.t, t) =>
   };
 
 let nibs = (t: t) => {
-  let (l, _) = Mold.nibs(~index=l_shard(t), mold(t));
-  let (_, r) = Mold.nibs(~index=r_shard(t), mold(t));
+  let mold = mold(t);
+  let (l, _) = Mold.nibs(~index=l_shard(t), mold);
+  let (_, r) = Mold.nibs(~index=r_shard(t), mold);
   (l, r);
 };
 
@@ -123,24 +124,29 @@ let shapes = (t: t) => {
   (l.shape, r.shape);
 };
 
-/* Whole-form left nib (unlike [nibs], ignores which shards are present) */
-let has_concave_left_nib = (t: t): bool =>
-  switch (mold(t).nibs) {
-  | ({ shape: Concave(_), _ }, _) => true
-  | _ => false
-  };
-
 let to_piece = t => Tile(t);
 
+/* Map a tile's children, keeping the tile itself (the same object) when
+   every child comes back as the same object. Segment.map_deep and
+   EditIdentity.restore share this rule, so callers can detect change with
+   phys_equal. */
+let map_children = (f: Base.segment => Base.segment, t: t): t => {
+  let children = ListUtil.map_keep(f, t.children);
+  phys_equal(children, t.children)
+    ? t
+    : {
+      ...t,
+      children,
+    };
+};
+
+/* Where a delimiter is missing, a child has the sort of the slot that it
+   starts in, as for Segment.remold. */
 let sorted_children = (t: t) => {
   let mold = mold(t);
   Aba.mk(t.shards, t.children)
   |> Aba.aba_triples
-  |> List.map(~f=((l, child, r)) => {
-       let (_, l) = Mold.nibs(~index=l, mold);
-       let (r, _) = Mold.nibs(~index=r, mold);
-       (l.sort == r.sort ? l.sort : Any, child);
-     });
+  |> List.map(~f=((l, child, _)) => (Mold.child_sort(mold, l), child));
 };
 
 let contained_children = (t: t): list((t, Base.segment, t)) =>

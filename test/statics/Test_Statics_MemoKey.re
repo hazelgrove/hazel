@@ -143,6 +143,41 @@ let has_signed_zero_predicate =
     },
   );
 
+/* The type forms of parameterized types, and the patterns that bind their
+   parameters, each holding a -0.0 the key has to reach. */
+let signed_zero_in_binders =
+  test_case(
+    "has_signed_zero: inside parameterized types and binder patterns",
+    `Quick,
+    () => {
+      module E = IdTagged.FreshGrammar.Exp;
+      let ty = (term: Typ.term) => Typ.fresh(term);
+      let tp = (term: TPat.term) => TPat.fresh(term);
+      let zero = ty(ProofOf(E.float(-0.0)));
+      let int_ = ty(Atom(Int));
+      let a = tp(Var(TyVar.of_written("a")));
+      let zero_tp = tp(MultiHole([Typ(zero)]));
+      let in_typ = (t: Typ.t) => has_zero(E.asc(E.empty_hole(), t));
+      let in_binder = p => in_typ(ty(TypAbs(p, int_)));
+      check(bool, "TypParamAp", true, in_typ(ty(TypParamAp(int_, zero))));
+      check(bool, "TypTuple", true, in_typ(ty(TypTuple([int_, zero]))));
+      check(bool, "TypAbs", true, in_typ(ty(TypAbs(a, zero))));
+      check(bool, "Parens pattern", true, in_binder(tp(Parens(zero_tp))));
+      check(
+        bool,
+        "Param pattern",
+        true,
+        in_binder(tp(Param(a, [zero_tp]))),
+      );
+      check(
+        bool,
+        "Tuple pattern",
+        true,
+        in_binder(tp(Tuple([a, zero_tp]))),
+      );
+    },
+  );
+
 /* `closure(env_n, body)`, where env_0 is empty and env_(i+1) extends env_i
    with a closure over env_i whose body is the literal `lit(i)`. */
 let closure_chain = (~n, ~body: float, ~lit: int => float): Exp.t => {
@@ -364,6 +399,7 @@ let tests = (
     closure_chain_signed_zero,
     same_id_copy_walked,
     has_signed_zero_predicate,
+    signed_zero_in_binders,
     sharing_recorded,
     reuse_index_distinguished,
     reuse_index_through_mk,

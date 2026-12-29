@@ -59,8 +59,6 @@ let is_length: (int, list('a)) => bool;
 let insert: ('a, list('a), int) => list('a);
 let remove: (list('a), int) => list('a);
 let remove_nth: (int, list('a)) => option(list('a));
-/** Like `List.map`, but `f` also sees every result so far, oldest first. */
-let map_with_history: ((list('y), 'x) => 'y, list('x)) => list('y);
 /** Stops at the first call that isn't `Some(true)` and returns it;
     `Some(false)` if the lengths differ. */
 let forall2_opt:
@@ -70,5 +68,8 @@ let assoc_opt_by: (('a, 'b) => bool, 'a, list(('b, 'c))) => option('c);
     the binding. */
 let assoc_update:
   ('a, option('b) => option('b), list(('a, 'b))) => list(('a, 'b));
+/** Like `List.map`, but gives the list itself back when `f` gives every element
+    back as the same object. */
+let map_keep: ('a => 'a, list('a)) => list('a);
 /** The comparison names which argument is greater. */
 let max: (('a, 'a) => Direction.t, list('a)) => option('a);

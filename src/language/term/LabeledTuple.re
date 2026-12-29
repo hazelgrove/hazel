@@ -5,35 +5,24 @@ type label = string;
 
 let equal_label = String.equal;
 
-let label_of = (get_label, e) => Option.map(get_label(e), ~f=fst);
-
-// Takes a list of strings and returns a list of duplicates
-// Can also be modified to get unique labels.
-let get_duplicate_labels_base: list(label) => list(label) = labels => {
-  // Duplicates are returned in the order each is first seen again;
-  // sets track membership in O(n log n) while the list preserves order.
-  let (duplicates, _dupe_set, _seen) =
-    List.fold_left(
-      ~f=
-        ((dupes, dupe_set, seen), label) =>
-          if (Set.mem(seen, label)) {
-            Set.mem(dupe_set, label)
-              ? (dupes, dupe_set, seen)
-              : ([label, ...dupes], Set.add(dupe_set, label), seen);
-          } else {
-            (dupes, dupe_set, Set.add(seen, label));
-          },
-      ~init=([], String.Set.empty, String.Set.empty),
-      labels,
-    );
-  List.rev(duplicates);
-};
-
-let get_duplicate_labels
-    : 'a 'b. ('a => option((label, 'b)), list('a)) => list(label) =
-    (get_label, es) => {
-  es |> List.filter_map(~f=label_of(get_label)) |> get_duplicate_labels_base;
-};
+/* In the order of the second occurrences. A type can ask this of
+   all n labels at each of its n projections. */
+let get_duplicate_labels_base: list(label) => list(label) =
+  fun
+  | []
+  | [_] => []
+  | [a, b] => String.equal(a, b) ? [b] : []
+  | labels => {
+      let seen = Hashtbl.create((module String));
+      List.filter(
+        labels,
+        ~f=label => {
+          let count = Hashtbl.find_or_add(seen, label, ~default=() => ref(0));
+          incr(count);
+          count^ == 2;
+        },
+      );
+    };
 
 let find_label: ('a => option((label, 'a)), list('a), label) => option('a) =
     (filt, es, label) => {

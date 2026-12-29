@@ -13,13 +13,12 @@ open Language;
 /* --- Counting --- */
 
 /* The work done since the last call (count_work.js). */
-let take_work = (): int =>
-  Js_of_ocaml.Js.Unsafe.(fun_call(js_expr("takeWork"), [||]));
+let take_work = EditorWork.take_work;
 
 /* The result of RUN, and the work it did, along with any done since the last
    count: call skip_uncounted first unless one count follows another. Taking
    the counts is slow enough not to do it twice for each. */
-let count = (run: unit => 'a): ('a, int) => {
+let count = (run: unit => 'a): ('a, float) => {
   let result = run();
   (result, take_work());
 };
@@ -42,14 +41,11 @@ type stage =
      action, then statics and Editor.Update.calculate, which is what the
      editor recomputes (CodeWithStatics.Update.calculate) */
   | Edit
-  /* Select(All) with the caret at the end of the program */
+  /* evaluating the edited program with the cache of the evaluation before */
+  | Reeval
+  /* Select All, Move(Start | End) and Select(Resize(Start | End)) across the
+     whole program */
   | SelectAll
-  /* Format with the caret at the end of the program */
-  | FormatAtEnd
-  /* Format with the whole program selected */
-  | FormatSelected
-  /* Move(Start) and Select(Resize(Start)) with the caret at the end of the
-     program, Move(End) and Select(Resize(End)) with it at the start */
   | MoveStart
   | MoveEnd
   | SelectToStart
@@ -63,9 +59,8 @@ let stage_name = (stage: stage): string =>
   | Syntax => "syntax"
   | Eval => "eval"
   | Edit => "edit"
+  | Reeval => "re-eval"
   | SelectAll => "select all"
-  | FormatAtEnd => "format, caret at the end"
-  | FormatSelected => "format, all selected"
   | MoveStart => "move to start"
   | MoveEnd => "move to end"
   | SelectToStart => "select to start"
@@ -81,8 +76,6 @@ let expected = (stage: stage): float =>
   | Syntax
   | Eval
   | SelectAll
-  | FormatAtEnd
-  | FormatSelected
   | MoveStart
   | MoveEnd
   | SelectToStart
@@ -92,6 +85,8 @@ let expected = (stage: stage): float =>
      statics and the syntax cache for the whole program after each one. Lower
      this when it no longer does. */
   | Edit => 1.
+  /* The evaluator goes through everything on the way to the edit again. */
+  | Reeval => 1.
   };
 
 /* Room above the expected exponent. n log n work, such as filling a map, fits
@@ -129,48 +124,120 @@ let known: list(exception_) = {
       families,
     );
   List.concat([
-    /* Evaluator.eval_5_state_merge adds the cache entries of each expression
-       to its parent's one by one (IncrEval.add_stream), so an entry is added
-       again at every level it is nested, and a let's body is nested in it. */
+    /* CanonicalCompletion.complete_segment_deep regrouts at every level,
+       and Segment.regrout goes through everything inside the level again. */
     hold(
       2.,
-      Eval,
+      MakeTerm,
       [
-        "let chain",
-        "function chain",
-        "type chain",
-        "nested lets",
         "nested parens",
+        "nested lets",
+        "nested functions",
+        "nested recursive",
+        "nested shadowed",
+        "nested ascribed",
+        "nested labeled result",
+        "nested labeled parameter",
+        "nested annotated functions",
+        "nested annotated lets",
+        "nested labeled arguments",
+        "nested labeled definition",
+        "nested signatures",
+        "nested derivations",
+        "nested proof types",
       ],
     ),
-    /* CanonicalCompletion.complete_segment_deep regrouts at every level,
-       and Segment.regrout goes through everything inside the level again. It
-       happens in "nested recursive" too, but does not show by depth 4. */
-    hold(2., MakeTerm, ["nested parens", "nested lets", "nested functions"]),
-    hold(2., Edit, ["nested parens", "nested lets", "nested functions"]),
-    /* Statics' reuse_probe repairs the ctx of every info inside a
-       definition, at each level of nesting. What is left of #2603. */
-    hold(2., Statics, ["nested functions"]),
-    /* A let that calls itself still has its definition analyzed about three
-       times, so 3^depth. That is no power of n: 3.6 is about what it fits as
-       over depths 1, 2 and 4, where 4^depth would fit as over 4.3. */
-    hold(3.6, Statics, ["nested recursive"]),
-    /* The same 3^depth, but still small next to the rest of an edit at these
-       depths: it fits as about 2.3, and 4^depth would as about 3.1. */
-    hold(2., Edit, ["nested recursive"]),
-    /* Each T_i is looked up through the whole chain of aliases before it,
-       and each of those lookups walks the ctx (Ctx.lookup_alias). Statics
-       fits as 2.6 to 2.7, too much for 2. */
-    hold(3., Statics, ["type chain"]),
-    hold(2., Edit, ["type chain"]),
+    hold(
+      2.,
+      Edit,
+      [
+        "nested parens",
+        "nested lets",
+        "nested functions",
+        "nested recursive",
+        "nested shadowed",
+        "nested ascribed",
+        "nested labeled result",
+        "nested labeled parameter",
+        "nested annotated functions",
+        "nested annotated lets",
+        "nested labeled arguments",
+        "nested labeled definition",
+        "nested signatures",
+        "nested derivations",
+        "nested proof types",
+      ],
+    ),
+    /* Every level of nesting goes through all the definition holds again:
+       Statics' reuse_probe repairs the ctx of each info in it, and a let that
+       calls itself takes two passes over it for its type alone. */
+    hold(
+      2.,
+      Statics,
+      [
+        "nested functions",
+        "nested recursive",
+        "nested shadowed",
+        "nested labeled result",
+        "nested labeled parameter",
+        "nested annotated functions",
+        "nested signatures",
+        "nested derivations",
+      ],
+    ),
+    /* The fast parser (menhirParser) has no proof types or derivations, so
+       these are typed in a character at a time. */
+    hold(2., Parse, ["nested proof types", "nested derivations"]),
+    /* Each T_i is looked up through the whole chain of aliases before it. */
+    hold(2., Statics, ["type chain"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
-    /* The ascription t : T compares the sum type with itself, pairing its
-       constructors by search (ConstructorMap.venn_regions). */
-    hold(2., Eval, ["sum type"]),
+    /* The source has n² dots. The labels offered at them, and the shape
+       of the product, are shared by all the uses of its name. */
+    hold(
+      2.,
+      Statics,
+      ["mutual entries", "mutual entries at arguments", "nested entries"],
+    ),
+    /* Each dot offers all n fields. The kinds at those dots used to
+       open the recursive type again for every field. */
+    hold(
+      2.,
+      Statics,
+      ["circle of entries", "circle with growing arguments"],
+    ),
+    /* Statics judges the type at each level (Kinding.recursive_body), and there
+       the head of `T.x` goes through every level around it. */
+    hold(3., Statics, ["nested mistakes"]),
   ]);
 };
+
+/* Families of which only the statics is measured. The fast parser reads no
+   expression in a type, so each program is typed in a character at a time,
+   which takes far longer than what is measured; and it is statics alone that
+   goes into a type hole. And those that are one type, and a use of it. */
+let statics_only = [
+  "nested type holes",
+  "nested proof types with types",
+  "doubled entries",
+  "doubled entries, of a hole",
+  "doubled entries, of a variable",
+  "mutual entries",
+  "mutual entries at arguments",
+  "nested entries",
+  "circle of entries",
+  "circle with growing arguments",
+  "nested mistakes",
+];
+
+/* Families of which only the evaluation is measured: their text is as long at
+   every size, and grows nothing but a value. */
+let eval_only = ["growing list", "growing tree"];
+
+/* Families of which whole-program navigation and selection actions are
+   measured instead of the parse-to-edit pipeline. */
+let actions_only = ["actions on a long list"];
 
 /* --- Fitting --- */
 
@@ -178,13 +245,12 @@ let known: list(exception_) = {
    each at twice the size of the one before. Fitting the fixed cost a too is
    what lets small programs show their growth: it would otherwise hide it.
    Work that does not grow over the last doubling fits as 0. */
-let exponent = (works: list(int)): option(float) =>
+let exponent = (works: list(float)): option(float) =>
   switch (List.rev(works)) {
   | [w4, w2, w1, ..._] =>
-    let (late, early) = (float_of_int(w4 - w2), float_of_int(w2 - w1));
+    let (late, early) = (w4 -. w2, w2 -. w1);
     Some(
-      late <= 0.01 *. float_of_int(w2)
-        ? 0. : Float.log2(late /. Float.max(early, 1.)),
+      late <= 0.01 *. w2 ? 0. : Float.log2(late /. Float.max(early, 1.)),
     );
   | [_, _]
   | [_]
@@ -205,9 +271,7 @@ let rec needed = (~expected: float, ~held: float, k: float): float => {
 
 /* --- Measuring --- */
 
-let settings = EditorWork.settings;
-
-let calculate = (~is_edited, statics, model) =>
+let calculate = (~settings, ~is_edited, statics, model) =>
   Editor.Update.calculate(
     ~settings,
     ~autoprobe_mode=Off,
@@ -217,7 +281,7 @@ let calculate = (~is_edited, statics, model) =>
     model,
   );
 
-let update = (action: Action.t, statics, model) =>
+let update = (~settings, action: Action.t, statics, model) =>
   switch (
     Editor.Update.update(~settings, action, statics, Id.Map.empty, model)
   ) {
@@ -267,19 +331,28 @@ let with_caret_at =
   };
 };
 
-/* The work of selecting all of a program, of formatting it with the caret at
-   its end and with all of it selected, and of taking the caret or a selection
-   from one end of it to the other. */
-let measure_actions = (text: string): list((stage, int)) => {
+/* The work of selecting all of a program and of taking the caret or a
+   selection from one end of it to the other. Caret starts inside the list
+   so every action traverses all n elements rather than a single outer tile. */
+let measure_actions = (n: int, text: string): list((stage, float)) => {
   let at_end = EditorWork.zipper_of(text);
-  let perform = (action: Action.t, zipper: Zipper.t): (Zipper.t, int) => {
+  let inside_end =
+    Option.value(Move.local(ByToken, Left, at_end), ~default=at_end);
+  let inside_start =
+    at_end
+    |> Zipper.caret_to_start
+    |> (z => Option.value(Move.local(ByToken, Right, z), ~default=z));
+  let expected_ids = Segment.ids(Zipper.zip(at_end));
+  let perform = (action: Action.t, zipper: Zipper.t): (Zipper.t, float) => {
+    let settings = EditorWork.settings;
+    let statics = CachedStatics.empty;
     let syntax = CachedSyntax.init(zipper);
     skip_uncounted();
-    let (result, work) =
+    switch (
       count(() =>
         Perform.go(
           ~settings,
-          ~statics=CachedStatics.empty,
+          ~statics,
           ~syntax,
           ~root=Exp,
           action,
@@ -288,79 +361,144 @@ let measure_actions = (text: string): list((stage, int)) => {
             col_target: None,
           },
         )
-      );
-    switch (result) {
-    | Ok(zipper) => (zipper, work)
-    | Error(_) => failwith("scaling: an action failed")
+      )
+    ) {
+    | (Ok(z), work) => (z, work)
+    | (Error(e), _) => failwith("scaling: " ++ Action.Failure.show(e))
     };
   };
-  let (selected, select_all) = perform(Select(All), at_end);
-  let at_start = Zipper.caret_to_start(at_end);
+  let (selected, select_all) = {
+    let settings = EditorWork.settings;
+    let statics = CachedStatics.empty;
+    let syntax = CachedSyntax.init(inside_end);
+    skip_uncounted();
+    switch (
+      count(() =>
+        switch (
+          Perform.go(
+            ~settings,
+            ~statics,
+            ~syntax,
+            ~root=Exp,
+            Select(All),
+            {
+              zipper: inside_end,
+              col_target: None,
+            },
+          )
+        ) {
+        | Ok(z) => (z, Selection.selection_ids(z.selection))
+        | Error(e) => failwith("scaling: " ++ Action.Failure.show(e))
+        }
+      )
+    ) {
+    | ((z, ids), work) =>
+      if (List.length(ids) < n || !List.equal(Id.equal, ids, expected_ids)) {
+        failwith("scaling: Select All missed part of the program");
+      };
+      (z, work);
+    };
+  };
+  ignore(selected);
   [
     (SelectAll, select_all),
-    (FormatAtEnd, snd(perform(Format(Pretty), at_end))),
-    (FormatSelected, snd(perform(Format(Pretty), selected))),
-    (MoveStart, snd(perform(Move(Start), at_end))),
-    (MoveEnd, snd(perform(Move(End), at_start))),
-    (SelectToStart, snd(perform(Select(Resize(Start)), at_end))),
-    (SelectToEnd, snd(perform(Select(Resize(End)), at_start))),
+    (MoveStart, snd(perform(Move(Start), inside_end))),
+    (MoveEnd, snd(perform(Move(End), inside_start))),
+    (SelectToStart, snd(perform(Select(Resize(Start)), inside_end))),
+    (SelectToEnd, snd(perform(Select(Resize(End)), inside_start))),
   ];
 };
 
-/* The same for the stages a program goes through, typing a digit after
-   [edit_after] for the last of them. */
-let measure_stages = (edit_after: string, text: string): list((stage, int)) => {
-  skip_uncounted();
-  let (zipper, parse) =
-    count(() =>
-      PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
-    );
-  let zipper = Option.get(zipper);
-  let (_, make_term) =
-    count(() => MakeTerm.from_zip_for_sem(zipper, ~root=Exp));
-  /* EditorWork.statics makes the term again, which the memo table answers. */
-  let ((cached, eval_info), statics) =
-    count(() => {
-      let cached = EditorWork.statics(zipper);
-      (cached, StandaloneProgram.eval_info(cached.info_map));
-    });
-  let (_, eval) =
-    count(() =>
-      Evaluator.evaluate(
-        ~eval_info,
-        ~env=Builtins.env_init,
-        cached.elaborated,
-      )
-    );
-  let (syntax_cache, syntax) =
-    count(() => EditorWork.syntax(zipper, cached));
+/* The work of each stage on the family's program of size n, or of statics
+   alone (`statics_only`). */
+let measure = (family: Families.t, n: int): list((stage, float)) =>
+  if (List.mem(family.name, actions_only)) {
+    measure_actions(n, family.text(n));
+  } else {
+    let settings = {
+      ...EditorWork.settings,
+      probe_all: family.probed,
+    };
+    /* As for a program: what is dynamic (a result, a step) gets no probes. */
+    let statics_of = EditorWork.statics(~settings, ~is_dynamic_term=false);
+    let eval_info = (cached: CachedStatics.t) => {
+      if (family.probed && Id.Map.is_empty(cached.targets)) {
+        failwith("scaling: nothing is probed in " ++ family.name);
+      };
+      EvalInfo.of_info_map(
+        ~probe_all=family.probed,
+        ~targets=cached.targets,
+        cached.info_map,
+      );
+    };
+    let evaluate = (~prev=IncrEval.empty, eval_info, cached: CachedStatics.t) =>
+      snd(
+        Evaluator.evaluate(
+          ~prev,
+          ~eval_info,
+          ~env=Builtins.env_init,
+          cached.elaborated,
+        ),
+      );
+    let text = family.text(n);
+    skip_uncounted();
+    let (zipper, parse) =
+      count(() =>
+        PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
+      );
+    let zipper = Option.get(zipper);
+    let (_, make_term) =
+      count(() => MakeTerm.from_zip_for_sem(zipper, ~root=Exp));
+    /* EditorWork.statics makes the term again, which the memo table answers. */
+    let ((cached, info), statics) =
+      count(() => {
+        let cached = statics_of(zipper);
+        (cached, eval_info(cached));
+      });
+    if (List.mem(family.name, statics_only)) {
+      [(Statics, statics)];
+    } else {
+      let (state, eval) = count(() => evaluate(info, cached));
+      if (List.mem(family.name, eval_only)) {
+        [(Eval, eval)];
+      } else {
+        let (syntax_cache, syntax) =
+          count(() => EditorWork.syntax(zipper, cached));
 
-  let caret = point_after(~sub=edit_after, text);
-  let model: Editor.Model.t = {
-    root: Exp,
-    state: {
-      zipper: with_caret_at(caret, syntax_cache.measured, zipper),
-      col_target: None,
-    },
-    syntax: syntax_cache,
+        let caret = point_after(~sub=family.edit_after(n), text);
+        let model: Editor.Model.t = {
+          root: Exp,
+          state: {
+            zipper: with_caret_at(caret, syntax_cache.measured, zipper),
+            col_target: None,
+          },
+          syntax: syntax_cache,
+        };
+        let model = calculate(~settings, ~is_edited=false, cached, model);
+        skip_uncounted();
+        let (edited, edit) =
+          count(() => {
+            let model = update(~settings, Insert("1"), cached, model);
+            let statics = statics_of(model.state.zipper);
+            ignore(calculate(~settings, ~is_edited=true, statics, model));
+            statics;
+          });
+        let edited_info = eval_info(edited);
+        skip_uncounted();
+        let (_, reeval) =
+          count(() => evaluate(~prev=state.incr_eval, edited_info, edited));
+        [
+          (Parse, parse),
+          (MakeTerm, make_term),
+          (Statics, statics),
+          (Syntax, syntax),
+          (Eval, eval),
+          (Edit, edit),
+          (Reeval, reeval),
+        ];
+      };
+    };
   };
-  let model = calculate(~is_edited=false, cached, model);
-  skip_uncounted();
-  let (_, edit) =
-    count(() => {
-      let model = update(Insert("1"), cached, model);
-      let statics = EditorWork.statics(model.state.zipper);
-      calculate(~is_edited=true, statics, model);
-    });
-  [
-    (Parse, parse),
-    (MakeTerm, make_term),
-    (Statics, statics),
-    (Syntax, syntax),
-    (Eval, eval),
-    (Edit, edit),
-  ];
-};
 
 /* --- Checking --- */
 
@@ -368,7 +506,7 @@ type row = {
   family: string,
   stage,
   /* n and the work at n, smallest first */
-  points: list((int, int)),
+  points: list((int, float)),
 };
 
 let known_exponent = (family: string, stage: stage): option(float) =>
@@ -390,8 +528,7 @@ let smallest = (family: Families.t): int => max(1, family.largest / 16);
    lower. */
 let last_doubling = (row: row): option(float) =>
   switch (List.rev(row.points)) {
-  | [(_, w2), (_, w1), ..._] =>
-    Some(Float.log2(float_of_int(w2) /. float_of_int(w1)))
+  | [(_, w2), (_, w1), ..._] => Some(Float.log2(w2 /. w1))
   | [_]
   | [] => None
   };
@@ -404,15 +541,6 @@ let runaway = (row: row): bool =>
     ~some=k => k > limit(row.family, row.stage) +. 1.,
     last_doubling(row),
   );
-
-/* The work of each stage on the family's program of size n. */
-let measure = (family: Families.t, n: int): list((stage, int)) => {
-  let text = family.text(n);
-  switch (family.edit_after) {
-  | Some(edit_after) => measure_stages(edit_after(n), text)
-  | None => measure_actions(text)
-  };
-};
 
 let rec climb = (family: Families.t, n: int, rows: list(row)): list(row) =>
   if (n > family.largest || List.exists(runaway, rows)) {
@@ -466,13 +594,12 @@ let show_points = (row: row): string => {
     | [] => []
     | [(n, work), ...rest] => [
         Printf.sprintf(
-          "      n = %-4d %12d%s",
+          "      n = %-4d %12.0f%s",
           n,
           work,
           switch (previous) {
           | None => ""
-          | Some(p) =>
-            Printf.sprintf("  x%.1f", float_of_int(work) /. float_of_int(p))
+          | Some(p) => Printf.sprintf("  x%.1f", work /. p)
           },
         ),
         ...go(Some(work), rest),
@@ -544,6 +671,98 @@ let problem = (row: row): option(string) => {
   };
 };
 
+/* Moving the caret from in x| to in |x leaves the list tile physically
+   shared. MakeTerm should hit both caches without walking the list. */
+let caret_work = n => {
+  let text = "let x = " ++ EditorWork.items("[", "]", n) ++ " in x";
+  let z = EditorWork.zipper_of(text);
+  let make = (z, seg) => {
+    ignore(MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp));
+    ignore(MakeTerm.go(seg));
+  };
+  make(z, Zipper.unselect_and_zip(z));
+  let moved = Option.get(Zipper.move(Util.Direction.Left, z));
+  let seg = Zipper.unselect_and_zip(moved);
+  skip_uncounted();
+  snd(count(() => make(moved, seg)));
+};
+
+let tile = (sort, label, children) =>
+  Piece.mk_tile(Form.classify_label(sort, label), children);
+let token = (sort, token) => tile(sort, [token], []);
+let space = () =>
+  Piece.Secondary(Haz3lcore.Secondary.mk_space(Util.Id.mk()));
+
+let read_work = text => {
+  skip_uncounted();
+  let (result, work) = count(() => Reassociate.read(~root=Exp, text));
+  if (Option.is_some(result)) {
+    failwith("Expected unfinished code");
+  };
+  work;
+};
+
+/* The families all run, so none is unfinished. Here every form waiting for
+   its `=` or `in` used to be inspected for each subsequent token. */
+let open_definitions = n => {
+  let (form, sort) = Form.classify_label(Exp, ["let", "=", "in"]);
+  let definition = _ => [
+    Piece.Tile({
+      id: Util.Id.mk(),
+      form,
+      sort,
+      shards: [0],
+      children: [],
+    }),
+    space(),
+    token(Pat, "a"),
+    space(),
+  ];
+  List.concat(List.init(n, definition));
+};
+
+/* A trailing open bracket measures the read without reassembly. Looking
+   backwards for the definition at every `in` would revisit each inner module. */
+let nested_members = n => {
+  let rec nest = (n, body) =>
+    if (n == 0) {
+      body;
+    } else {
+      let binding =
+        tile(
+          Exp,
+          ["let", "=", "in"],
+          [[space(), token(Pat, "x"), space()], [space(), body, space()]],
+        );
+      nest(
+        n - 1,
+        tile(Exp, ["{", "}"], [[binding, space(), token(Exp, "x")]]),
+      );
+    };
+  let (form, sort) = Form.classify_label(Exp, ["(", ")"]);
+  let bracket =
+    Piece.Tile({
+      id: Util.Id.mk(),
+      form,
+      sort,
+      shards: [0],
+      children: [],
+    });
+  [nest(n, token(Exp, "1")), space(), token(Exp, "+"), space(), bracket];
+};
+
+let check_read = (name, make, sizes) => {
+  let read = exponent(List.map(n => read_work(make(n)), sizes));
+  if (Option.fold(~none=true, ~some=k => k > 1. +. tolerance, read)) {
+    Printf.eprintf(
+      "Reading %s: work grows like %s\n",
+      name,
+      show_exponent(read),
+    );
+    exit(1);
+  };
+};
+
 /* Checks the check: if V8 stopped counting loops, say, every stage would
    look cheap and nothing would ever fail; and a stale entry would go unseen if
    its rule were wrong. */
@@ -576,6 +795,10 @@ let self_test = () => {
       show_exponent(two),
     );
     exit(2);
+  };
+  /* The last difference exceeds a signed JS integer in js_of_ocaml. */
+  if (!near(2., exponent([250000000., 1000000000., 4000000000.]))) {
+    failwith("scaling: lost quadratic growth above 2^31 blocks");
   };
   /* The rule for stale entries: held to, fitted, needed. */
   List.iter(
@@ -645,6 +868,22 @@ let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--list"] =>
     self_test();
+    let small = caret_work(50);
+    let large = caret_work(500);
+    if (large > 2. *. small) {
+      Printf.eprintf(
+        "Caret move: MakeTerm grew from %.0f blocks (50 items) to %.0f (500)\n",
+        small,
+        large,
+      );
+      exit(1);
+    };
+    check_read(
+      "unfinished definitions",
+      open_definitions,
+      [512, 1024, 2048],
+    );
+    check_read("nested module expressions", nested_members, [128, 256, 512]);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)

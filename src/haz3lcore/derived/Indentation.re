@@ -205,7 +205,9 @@ let is_incrementor = (p: Piece.t): bool =>
   | Tile(t) =>
     switch (Tile.shapes(t)) {
     | _ when Tile.ends_with_in(t) => false
-    | (_, Concave(_)) when Tile.is_multidelimiter(t) => true
+    /* A leftover delimiter such as `->` after deleting `fun` opens no block. */
+    | (_, Concave(_)) when Tile.is_multidelimiter(t) =>
+      Tile.has_end(Left, t)
     | _ => false
     }
   | _ => false
@@ -377,6 +379,17 @@ let level_of = (~target_id: Id.t, seg: Segment.t): int =>
 
 /* === Helper functions for user-managed indentation === */
 
+/* Drop trailing space pieces from a segment (spaces at the end, before linebreak) */
+let drop_trailing_spaces = (seg: Segment.t): Segment.t => {
+  let rec drop_trailing = (rev_seg: Segment.t): Segment.t =>
+    switch (rev_seg) {
+    | [Piece.Secondary(s), ...rest] when Secondary.is_space(s) =>
+      drop_trailing(rest)
+    | _ => rev_seg
+    };
+  seg |> List.rev |> drop_trailing |> List.rev;
+};
+
 /* Strip trailing spaces before each linebreak in a segment.
    Also processes tile children recursively. */
 let strip_trailing_whitespace = (seg: Segment.t): Segment.t => {
@@ -385,8 +398,9 @@ let strip_trailing_whitespace = (seg: Segment.t): Segment.t => {
       switch (seg) {
       | [] => List.rev(acc)
       | [Piece.Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
-        /* [acc] is reversed: the spaces before this linebreak come first */
-        go([p, ...snd(Segment.split_space_run(acc))], rest)
+        /* Before emitting linebreak, strip trailing spaces from accumulated */
+        let acc_stripped = drop_trailing_spaces(List.rev(acc));
+        go([p, ...List.rev(acc_stripped)], rest);
       | [p, ...rest] => go([p, ...acc], rest)
       };
     go([], seg);

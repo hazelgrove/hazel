@@ -200,18 +200,37 @@ let layout =
   go([], col, cmds);
 };
 
-/* Convert layout output to segment (rev_map/rev to stay stack-safe) */
-let output_to_segment = (outputs: list(output)): Segment.t =>
-  List.rev(
-    List.rev_map(
-      ~f=
-        fun
-        | OPiece(p) => p
-        | OSpace => Piece.secondary(Secondary.mk_space(Id.mk()))
-        | ONewline => Piece.secondary(Secondary.mk_newline(Id.mk())),
-      outputs,
-    ),
-  );
+/* Layout may bring two tokens together even across a hole with no
+   text. Keep a space where typing would make them one token, as
+   in a call with a missing argument or a number before a dot.
+   Only keep a space that was there. A displayed hole in `Some(?)`
+   has no text of its own, but the brackets were never spaced apart. */
+let output_to_segment = (~was_apart, outputs: list(output)): Segment.t => {
+  let rec go = (prev, acc, outputs) =>
+    switch (outputs) {
+    | [] => List.rev(acc)
+    | [OSpace, ...rest] => go(None, [SpaceNormalize.space(), ...acc], rest)
+    | [ONewline, ...rest] =>
+      go(
+        None,
+        [Piece.secondary(Secondary.mk_newline(Id.mk())), ...acc],
+        rest,
+      )
+    | [OPiece(p), ...rest] when Piece.is_gap(p) =>
+      go(prev, [p, ...acc], rest)
+    | [OPiece(p), ...rest] =>
+      let acc =
+        switch (prev, SpaceNormalize.first_token(p)) {
+        | (Some(a), Some(b)) =>
+          SpaceNormalize.joins(a, b) && was_apart(p)
+            ? [SpaceNormalize.space(), ...acc] : acc
+        | (None, _)
+        | (Some(_), None) => acc
+        };
+      go(SpaceNormalize.last_token(p), [p, ...acc], rest);
+    };
+  go(None, [], outputs);
+};
 
 /* === Segment analysis helpers === */
 
@@ -229,6 +248,49 @@ let is_linebreak = (p: Piece.t): bool =>
 
 let strip_whitespace = (seg: Segment.t): list(Piece.t) =>
   List.filter(~f=p => !is_whitespace(p), seg);
+
+let shard_index = (p: Piece.t) =>
+  switch (p) {
+  | Tile(t) => Tile.l_shard(t)
+  | Secondary(_)
+  | Grout(_)
+  | Projector(_) => 0
+  };
+
+/* The shards with whitespace between them and the token before, also across a
+   hole with no text */
+let shards_apart = (seg: Segment.t): Id.Map.t(list(int)) => {
+  let rec go = (apart, seg: Segment.t) =>
+    List.fold(seg, ~init=(apart, false), ~f=((apart, is_apart), p) =>
+      if (Piece.is_whitespace(p)) {
+        (apart, true);
+      } else if (Piece.is_gap(p)) {
+        (apart, is_apart);
+      } else {
+        let add = (apart, is_apart, shard) =>
+          is_apart
+            ? Id.Map.add_multi(apart, ~key=Piece.id(p), ~data=shard) : apart;
+        let apart = add(apart, is_apart, shard_index(p));
+        let apart =
+          switch (p) {
+          | Tile(t) =>
+            List.foldi(
+              t.children,
+              ~init=apart,
+              ~f=(i, apart, child) => {
+                let (apart, is_apart) = go(apart, child);
+                add(apart, is_apart, List.nth_exn(t.shards, i + 1));
+              },
+            )
+          | Secondary(_)
+          | Grout(_)
+          | Projector(_) => apart
+          };
+        (apart, false);
+      }
+    );
+  fst(go(Id.Map.empty, seg));
+};
 
 /* Detect blank lines in original segment.
    Returns a set of piece IDs that had a blank line (2+ newlines) before them.
@@ -1085,22 +1147,13 @@ and split_at_semi_multi =
    in Group (waterfall layout) still recurse, but their depth is bounded
    by term nesting rather than segment length. */
 and segment_to_doc = (s: settings, pieces: list(Piece.t)): doc =>
-  seg_loop(~has_semi=List.exists(~f=Piece.is_semi, pieces), s, [], pieces)
+  seg_loop(s, [], pieces)
 
 /* Wrap accumulated prefix docs (reversed) around the terminal doc */
 and seg_finish = (acc_rev: list(doc), last: doc): doc =>
   List.fold_left(~f=(acc, d) => Cat(d, acc), ~init=last, acc_rev)
 
-/* has_semi: whether PIECES may contain a semicolon. The loop passes it on,
-   so a long comma chain is searched for one only once. */
-and seg_loop =
-    (
-      ~has_semi: bool,
-      s: settings,
-      acc_rev: list(doc),
-      pieces: list(Piece.t),
-    )
-    : doc =>
+and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
   switch (pieces) {
   | [] => seg_finish(acc_rev, Empty)
   | [p] =>
@@ -1122,7 +1175,7 @@ and seg_loop =
      independent layout group, so hard breaks after later semis can't
      force it to explode. (Without this, the first tile's body-doc
      swallows the whole remaining item list.) */
-  | _ when has_semi && Option.is_some(split_at_semi_multi(pieces)) =>
+  | _ when Option.is_some(split_at_semi_multi(pieces)) =>
     let (item, semi, after) = Option.value_exn(split_at_semi_multi(pieces));
     seg_finish(
       acc_rev,
@@ -1147,7 +1200,7 @@ and seg_loop =
     switch (rest) {
     | [] => seg_finish(acc_rev, left)
     | _ when List.exists(~f=Piece.is_semi, rest) =>
-      seg_loop(~has_semi, s, [Cat(left, brk), ...acc_rev], rest)
+      seg_loop(s, [Cat(left, brk), ...acc_rev], rest)
     | _ =>
       seg_finish(
         acc_rev,
@@ -1177,8 +1230,7 @@ and seg_loop =
       );
     switch (rest_after) {
     | [] => seg_finish(acc_rev, left)
-    | _ =>
-      seg_loop(~has_semi, s, [Cat(left, Break), ...acc_rev], rest_after)
+    | _ => seg_loop(s, [Cat(left, Break), ...acc_rev], rest_after)
     };
 
   /* Case rule (|...=>): group rule with its body, HardBreak between rules
@@ -1194,23 +1246,12 @@ and seg_loop =
     let rule_doc = Group(cats([piece_doc(p), body_doc]));
     switch (remaining) {
     | [] => seg_finish(acc_rev, rule_doc)
-    | _ =>
-      seg_loop(
-        ~has_semi,
-        s,
-        [Cat(rule_doc, HardBreak), ...acc_rev],
-        remaining,
-      )
+    | _ => seg_loop(s, [Cat(rule_doc, HardBreak), ...acc_rev], remaining)
     };
 
   /* Dot accessor: keep tight, no space or break */
   | [p, op, ...rest] when is_infix(op) && Piece.is_dot(op) =>
-    seg_loop(
-      ~has_semi,
-      s,
-      [Cat(piece_doc(p), piece_doc(op)), ...acc_rev],
-      rest,
-    )
+    seg_loop(s, [Cat(piece_doc(p), piece_doc(op)), ...acc_rev], rest)
 
   /* Infix operator: precedence-aware chain splitting.
      Find the loosest operator, split the whole expression there,
@@ -1241,13 +1282,13 @@ and seg_loop =
 
   /* Single-token prefix (leading +): keep attached via Space */
   | [p, ...rest] when is_single_prefix(p) =>
-    seg_loop(~has_semi, s, [Cat(piece_doc(p), Space), ...acc_rev], rest)
+    seg_loop(s, [Cat(piece_doc(p), Space), ...acc_rev], rest)
 
   /* Infix operator at start of piece list (e.g., + between sum type
      constructors after preceding piece was processed): keep attached
      to the following piece with Space, since there's nothing to its left. */
   | [p, ...rest] when is_infix(p) =>
-    seg_loop(~has_semi, s, [Cat(piece_doc(p), Space), ...acc_rev], rest)
+    seg_loop(s, [Cat(piece_doc(p), Space), ...acc_rev], rest)
 
   /* Default: space between pieces, Group for independent breaking.
      Trailing comments stay attached to the preceding piece.
@@ -1276,14 +1317,9 @@ and seg_loop =
         cats([p_doc, HardBreak, Group(segment_to_doc(s, rest_after))]),
       )
     | [next, ..._] when Piece.is_case_rule(next) =>
-      seg_loop(
-        ~has_semi,
-        s,
-        [Cat(p_doc, HardBreak), ...acc_rev],
-        rest_after,
-      )
+      seg_loop(s, [Cat(p_doc, HardBreak), ...acc_rev], rest_after)
     | [next, ..._] when is_right_convex(p) && is_paren_or_bracket(next) =>
-      seg_loop(~has_semi, s, [p_doc, ...acc_rev], rest_after)
+      seg_loop(s, [p_doc, ...acc_rev], rest_after)
     | _ =>
       seg_finish(
         acc_rev,
@@ -1460,7 +1496,14 @@ let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
     /* Step 4: Post-process (tight application) */
     let outputs = tighten_applications(outputs);
     /* Step 5: Convert to segment */
-    let seg = output_to_segment(outputs);
+    let apart = lazy(shards_apart(seg));
+    let was_apart = p =>
+      List.mem(
+        Id.Map.find_multi(Lazy.force(apart), Piece.id(p)),
+        shard_index(p),
+        ~equal=Int.equal,
+      );
+    let seg = output_to_segment(~was_apart, outputs);
     /* Step 6: Re-insert blank lines from original */
     let seg = reinsert_blank_lines(blank_lines, seg);
     /* Step 7: Reassemble tiles from single-shard pieces */

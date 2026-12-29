@@ -164,7 +164,7 @@ let by_walking: list((Action.t, Zipper.t => Zipper.t)) = [
 
 let programs =
   Array.append(
-    Test_CaretPreserving.programs,
+    Test_SelectionEdits.programs,
     [|
       "a",
       "",
@@ -177,7 +177,7 @@ let programs =
   );
 
 /* Carets inside tokens and selections of every kind, made last. */
-let select = (n: int): list(Action.t) => {
+let select_actions = (n: int): list(Action.t) => {
   let d: Util.Direction.t = n mod 2 == 0 ? Left : Right;
   let k = n / 2;
   let times = (a: Action.t) =>
@@ -194,10 +194,40 @@ let select = (n: int): list(Action.t) => {
   };
 };
 
+/* Direct Move(Start | End) and Select(Resize(Start | End)) must reach the
+   exact same zipper as walking a token at a time. */
+let extreme_matches_walk = (z: Zipper.t): option(string) =>
+  List.find_map(
+    by_walking,
+    ~f=((action, walked)) => {
+      let direct = Test_RoundtripFuzz.apply(z, action);
+      let expected = walked(z);
+      if (Poly.equal(direct, expected)) {
+        None;
+      } else {
+        let show_z = (z: Zipper.t) =>
+          Zipper.show({
+            ...z,
+            refractors: Refractors.init,
+          });
+        Some(
+          Printf.sprintf(
+            "extreme_matches_walk (%s): `%s`\n direct: %s\n walked: %s",
+            Action.show(action),
+            Test_Editing.printer(z),
+            show_z(direct),
+            show_z(expected),
+          ),
+        );
+      };
+    },
+  );
+
 let ends_where_walking_does =
-  QCheck.Test.make(
-    ~name="to the start or the end as walking there does",
+  QuickAndSlow.law(
+    ~quick=30,
     ~count=600,
+    "to the start or the end as walking there does",
     QCheck.(
       triple(
         int_bound(Array.length(programs) - 1),
@@ -219,32 +249,18 @@ let ends_where_walking_does =
           ? Zipper.init()
           : Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
       let actions =
-        List.concat_map(~f=Test_CaretPreserving.edit, edits)
-        @ List.concat_map(~f=select, selects);
-      let z = List.fold_left(~f=Test_CaretPreserving.apply, ~init=z, actions);
-      List.for_all(
-        ~f=
-          ((action, walked)) => {
-            let direct = Test_CaretPreserving.apply(z, action);
-            let walked = walked(z);
-            Poly.equal(direct, walked)
-            || QCheck.Test.fail_reportf(
-                 "%s from `%s`:\n direct `%s`\n walked `%s`\n%s\n%s",
-                 Action.show(action),
-                 Test_Editing.printer(z),
-                 Test_Editing.printer(direct),
-                 Test_Editing.printer(walked),
-                 Zipper.show(direct),
-                 Zipper.show(walked),
-               );
-          },
-        by_walking,
-      );
+        List.map(~f=Test_RoundtripFuzz.wide_action_of, edits)
+        @ List.concat_map(~f=select_actions, selects);
+      let z = List.fold_left(~f=Test_RoundtripFuzz.apply, ~init=z, actions);
+      switch (extreme_matches_walk(z)) {
+      | None => true
+      | Some(msg) => QCheck.Test.fail_report(msg)
+      };
     },
   );
 
 let inner_end_reassembles = () => {
-  let apply = Test_CaretPreserving.apply;
+  let apply = Test_RoundtripFuzz.apply;
   let from_start = (prog, actions) => {
     let z0 =
       Option.value_exn(Parser.to_zipper(~root=Exp, prog))
@@ -318,6 +334,24 @@ let inner_end_reassembles = () => {
       @ List.init(8, ~f=_ => Action.Select(Resize(Local(Right, ByChar)))),
     ),
   );
+  /* Inner-anchored selections keep the anchor shard disassembled when
+     extending to the start or end (seed 11 caught this on `else`). */
+  List.iter(
+    [
+      "if x then 1 e¦l§se 2",
+      "if x then 1 e§l¦se 2",
+      "a§b¦c + 1",
+      "a¦b§c + 1",
+      "ab§c 1¦ + 2",
+    ],
+    ~f=src => {
+      let z = Test_Editing.parse_zipper(src);
+      switch (extreme_matches_walk(z)) {
+      | None => ()
+      | Some(msg) => fail(msg)
+      };
+    },
+  );
 };
 
 let tests = (
@@ -333,11 +367,13 @@ let tests = (
       `Slow,
       slides_agree(~limit=5, "hazel-programs/docs/b2t2"),
     ),
-    QCheck_alcotest.to_alcotest(~speed_level=`Quick, ends_where_walking_does),
-    test_case(
-      "to_start/to_end reassemble closing shard after Inner selection",
-      `Quick,
-      inner_end_reassembles,
-    ),
+    ...ends_where_walking_does
+       @ [
+         test_case(
+           "to_start/to_end reassemble closing shard after Inner selection",
+           `Quick,
+           inner_end_reassembles,
+         ),
+       ],
   ],
 );

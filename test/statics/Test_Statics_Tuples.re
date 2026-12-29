@@ -151,6 +151,52 @@ module LetPatternLabels = {
       "fun (((x, (x, z))) : (Int, (a=(Int, Int)))) -> x + z",
       ["Duplicate variable", "Duplicate variable"],
     ),
+    /* Issue 3412: only one that stood in a tuple itself was marked. */
+    marks(
+      "A repeated variable is marked under ascriptions",
+      "fun (x : Int, x : Int) -> x",
+      ["Duplicate variable", "Duplicate variable"],
+    ),
+    marks(
+      "A repeated variable is marked in a cons",
+      "fun (x::x) -> x",
+      ["Duplicate variable", "Duplicate variable", "Match is not exhaustive"],
+    ),
+    marks(
+      "A repeated variable is marked in a list",
+      "fun [x, x] -> x",
+      ["Duplicate variable", "Duplicate variable", "Match is not exhaustive"],
+    ),
+    marks(
+      "A repeated variable is marked under constructors",
+      "type T = +A(Int) in fun (A(x), A(x)) -> x",
+      ["Duplicate variable", "Duplicate variable"],
+    ),
+    marks(
+      "A repeated variable is marked in a constructor's argument",
+      "type T = +A(Int, Int) in fun (A(x, x) : T) -> x",
+      ["Duplicate variable", "Duplicate variable"],
+    ),
+    marks(
+      "A repeated variable is marked at two depths",
+      "fun (x, [(y, x : Int)]) -> y",
+      ["Duplicate variable", "Duplicate variable", "Match is not exhaustive"],
+    ),
+    marks(
+      "A repeated variable is marked in a rule",
+      "case [1, 2] | x::x::_ => x | _ => 0 end",
+      ["Duplicate variable", "Duplicate variable"],
+    ),
+    /* Such a rule may not match, as any other with an error. */
+    marks(
+      "A rule after one that repeats a variable is not redundant",
+      "case [1] | [] => 0 | x::x => 1 | y::z => 2 end",
+      ["Duplicate variable", "Duplicate variable"],
+    ),
+    no_marks(
+      "A variable of an outer pattern is not repeated by an inner one",
+      "fun (x : Int) -> fun (x : Int, y : Int) -> x + y",
+    ),
     /* Doubling at each dot, this would not finish. */
     no_marks(
       "A long chain of dots on an unknown",
@@ -227,7 +273,12 @@ module LetPatternLabels = {
     marks(
       "A label twice in a pattern and its value is only that",
       "let (a=x, a=y) = (a=1, a=2) in x",
-      ["Duplicate label", "Duplicate label"],
+      [
+        "Duplicate label",
+        "Duplicate label",
+        "Duplicate label",
+        "Duplicate label",
+      ],
     ),
     /* 2782/F133: this stopped as it ran */
     marks(
@@ -625,6 +676,7 @@ module ProbesInLabels = {
               info.probe_targets,
               SubexpProbeTargets.add_self(
                 ~is_probed=true,
+                ~captures=() => ["x"],
                 x_id,
                 SubexpProbeTargets.empty,
               ),
@@ -789,6 +841,11 @@ module OpenEntries = {
     LetPatternLabels.no_marks(
       "Pattern entries go where their labels let them",
       "fun ((b=x, y) : (Int, ?)) -> (x, y)",
+    ),
+    LetPatternLabels.marks(
+      "An entry that takes two labels keeps its error",
+      "let x : (a=(a=Int), b=Int) = (true, 1) in x.a.a + 1",
+      ["Expecting type Int but got inconsistent type Bool"],
     ),
     LetPatternLabels.no_marks(
       "Arguments go where their labels let them",
@@ -1202,37 +1259,29 @@ let tests = (
         );
       },
     ),
+    /* Each lift analyzes the value once, so nesting is linear. */
     test_case(
-      "Wide tuple elaborates in the order of its ascribed type",
+      "Nested lifts take time linear in their depth",
       `Quick,
       () => {
-        module F = IdTagged.FreshGrammar;
-        let n = 2500;
-        let fields = List.init(n, ~f=i => Grammar.Unlabeled(F.Exp.int(i)));
-        let types = List.init(n, ~f=_ => Grammar.Unlabeled(F.Typ.int()));
-        let last = F.Exp.labeled("last", F.Exp.int(n));
-        let last_ty = F.Typ.labeled("last", F.Typ.int());
-        let tuple = F.Exp.tuple_entries([last, ...fields]);
-        let map =
-          statics(F.Exp.asc(tuple, F.Typ.prod_entries(types @ [last_ty])));
-        check(
-          Alcotest.bool,
-          "no type errors",
-          true,
-          List.is_empty(errors(map)),
-        );
-        let info =
-          Option.value_exn(
-            Statics.Map.lookup_exp(Language.Exp.rep_id(tuple), map),
+        let depth = 20;
+        let typ =
+          List.fold(List.range(1, depth + 1), ~init="[Int]", ~f=(t, i) =>
+            "(l" ++ Int.to_string(i) ++ "=" ++ t ++ ")"
           );
+        let values =
+          String.concat(~sep=", ", List.init(30, ~f=Int.to_string));
+        let start = Stdlib.Sys.time();
+        ignore(
+          statics(
+            parse_exp("let p : " ++ typ ++ " = [" ++ values ++ "] in 0"),
+          ),
+        );
         check(
           Alcotest.bool,
-          "label moved, positional entries in order",
+          "under 10 s",
           true,
-          Language.Exp.fast_equal(
-            F.Exp.tuple_entries(fields @ [last]),
-            info.elab_term,
-          ),
+          Float.(Stdlib.Sys.time() - start < 10.0),
         );
       },
     ),
@@ -1400,6 +1449,18 @@ let tests = (
       ),
     ),
     fully_consistent_typecheck(
+      "Wide tuple lifted into a singleton label",
+      {|let x : (a=(Int, Int)) = (1, 2) in x|},
+      Some(prod_entries([labeled("a", parens(prod([int(), int()])))])),
+    ),
+    /* A hole can still be filled by a labeled value, so it keeps the whole
+       singleton as its type instead of being labeled now. */
+    fully_consistent_typecheck(
+      "Hole at a singleton labeled type",
+      {|? : (a=Int)|},
+      Some(prod_entries([labeled("a", int())])),
+    ),
+    fully_consistent_typecheck(
       "Singleton labeled argument function application with unknown type",
       {|(fun a=x->x)(a=1)|},
       Some(unknown(Internal)),
@@ -1432,6 +1493,16 @@ let tests = (
     fully_consistent_typecheck(
       "Singleton labeled argument not labeled in pattern",
       {|let x : (a=Int) -> Int = fun a -> a in x(2)|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "Singleton labeled argument annotated in pattern",
+      {|let x : (a=Int) -> Int = fun (a : Int) -> a in x(2)|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "Wide tuple pattern at a singleton labeled argument",
+      {|let x : (a=(Int, Int)) -> Int = fun (b, c) -> b in x((1, 2))|},
       Some(int()),
     ),
     test_case("Unknown label in last position", `Quick, () => {
@@ -1479,12 +1550,12 @@ let tests = (
           Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
         annotated_tree_test(
           {|(a="hello", a=3)|},
-          prod_entries([labeled("a", unknown(Internal))]),
+          prod([string(), int()]),
           FIError.(
             Exp.(
               parens(
                 tuple_entries([
-                  labeled("a", string("hello")),
+                  labeled(~label_ann=label_error, "a", string("hello")),
                   labeled(~label_ann=label_error, "a", int(3)),
                 ]),
               )
@@ -1495,7 +1566,7 @@ let tests = (
     ),
     inconsistent_typecheck(
       "Repeated label ascribed to a labeled tuple type",
-      parse_exp({|((a=1, a=2) : (a=Int, b=Int))|}),
+      {|((a=1, a=2) : (a=Int, b=Int))|},
     ),
     test_case("Bad label projection", `Quick, () => {
       annotated_tree_test(
@@ -1732,13 +1803,17 @@ let tests = (
           Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
         annotated_tree_test(
           {|((a=1,a=2), 3)|},
-          prod([prod_entries([labeled("a", unknown(Internal))]), int()]),
+          prod([prod([int(), int()]), int()]),
           FIError.(
             Exp.(
               tuple([
                 parens(
                   tuple_entries([
-                    labeled("a", int(1)),
+                    labeled(
+                      ~label_ann=duplicate_a_label_exp_ann,
+                      "a",
+                      int(1),
+                    ),
                     labeled(
                       ~label_ann=duplicate_a_label_exp_ann,
                       "a",
@@ -1754,14 +1829,14 @@ let tests = (
       },
     ),
     test_case(
-      "Duplicate labels in patterns collapse duplicates",
+      "Duplicate labels in patterns count as none",
       `Quick,
       () => {
         let duplicate_a_label_pat_ann: option(issue) =
           Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
         annotated_tree_test(
           {|fun (a=a, a=b) -> 1|},
-          arrow(prod_entries([labeled("a", unknown(Internal))]), int()),
+          arrow(prod([unknown(Internal), unknown(Internal)]), int()),
           FIError.(
             Exp.(
               fn(
@@ -1769,6 +1844,7 @@ let tests = (
                   parens(
                     tuple_entries([
                       labeled(
+                        ~label_ann=duplicate_a_label_pat_ann,
                         "a",
                         var(
                           ~ann=Some(Warnings([Pat(UnusedVar("a"))])),
@@ -1802,15 +1878,15 @@ let tests = (
         let duplicate_a: option(issue) =
           Some(Marks([DuplicateLabel("a", FTemp.Typ.label("a"))]));
         annotated_tree_test(
-          "(a=?) : (a=Int, a=String)",
+          "(?, ?) : (a=Int, a=String)",
           Typ.prod_entries([labeled("a", int()), labeled("a", string())]),
           FIError.(
             Exp.(
               asc(
-                tuple_entries([labeled("a", empty_hole())]),
+                tuple([empty_hole(), empty_hole()]),
                 Typ.(
                   prod_entries([
-                    labeled("a", int()),
+                    labeled(~label_ann=duplicate_a, "a", int()),
                     labeled(~label_ann=duplicate_a, "a", string()),
                   ])
                 ),
@@ -1839,7 +1915,7 @@ let tests = (
                 empty_hole(),
                 Typ.(
                   prod_entries([
-                    labeled("a", int()),
+                    labeled(~label_ann=duplicate_a, "a", int()),
                     labeled(~label_ann=duplicate_a, "a", string()),
                     Unlabeled(float()),
                   ])
