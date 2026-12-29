@@ -62,6 +62,28 @@ let under = (names, scope) => {
 
 let type_ = Lazy.from_val(TypKind.Type);
 
+/* A callee may need an entry of a type still being defined, directly
+   (R.F) or through an earlier declaration such as module Self : R.
+   A provisional unknown must keep its application for the next reading. */
+let needs_own = (scope, ctx, ty) => {
+  let seen = Hash_set.create((module TyVar));
+  let rec go = vars =>
+    switch (vars) {
+    | [] => false
+    | [x, ..._] when List.mem(scope.own, x, ~equal=TyVar.equal) => true
+    | [x, ...xs] when Hash_set.mem(seen, x) => go(xs)
+    | [x, ...xs] =>
+      Hash_set.add(seen, x);
+      switch (Ctx.newest_tvar_or_var(ctx, x)) {
+      | Some(`TVar({ kind: Singleton(ty), _ }) | `Var({ typ: ty, _ })) =>
+        go(List.rev_append(Typ.free_vars(ty), xs))
+      | Some(`TVar({ kind: Abstract | Called(_), _ }))
+      | None => go(xs)
+      };
+    };
+  go(Typ.free_vars(ty));
+};
+
 /* The one judgement of the forms of types: statics asks it for the kind of each
    type it records, giving it those of the parts, and what is not written, or
    is needed before it is recorded, is judged by it alone.
@@ -271,18 +293,19 @@ and judge_form = (scope, ctx, ty) => {
             };
           let (fn_kind, absorbs) = Lazy.force(at_slots);
           let callee = Lazy.force(fn.typ);
-          Option.iter(scope.recursion, ~f=({ missing, _ }) =>
-            if (TypKind.equal(fn_kind, Unknown)
-                && List.exists(
-                     Typ.free_vars(callee),
-                     ~f=List.mem(scope.own, ~equal=TyVar.equal),
-                   )) {
-              missing := true;
-            }
-          );
-          /* Retain the name of the callee to avoid moving a recovered
-             error from a definition to a use of it. */
-          let ap = absorbs ? callee : rewrap(TypParamAp(callee, arg));
+          let pending =
+            TypKind.equal(fn_kind, Unknown)
+            && !List.is_empty(scope.own)
+            && needs_own(scope, ctx, callee);
+          if (pending) {
+            Option.iter(scope.recursion, ~f=({ missing, _ }) =>
+              missing := true
+            );
+          };
+          /* A genuine unknown absorbs a deferral. Retain its name so
+             an error in a definition does not move to a use of it. */
+          let ap =
+            absorbs && !pending ? callee : rewrap(TypParamAp(callee, arg));
           Option.is_some(TypKind.apply_slots(fn_kind, slot_kinds))
             ? ap : at_unknown_args(scope, ctx, ap);
         }),

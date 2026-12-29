@@ -890,6 +890,11 @@ let test_casts_through_unknown =
           "\"hi\":Int + 1",
           {|type T = + A(?) in let xs:[{let x:Int}] = [{let A(x)=A(("hi":?))}] in case xs | [m]=>m.x+1 | _=>0 end|},
         ),
+        /* A recursive member has the same unfolding through a deferred slot. */
+        (
+          "[(1, true, [])]",
+          {|type R={type F(a,b)=[(a,b,R.F(_,b)(a))]} in let x:R.F(Int,Bool)=[(1,true,[])] in ((x:?):[(Int,Bool,R.F(Int,Bool))])|},
+        ),
         /* A member keeps its cast, as an entry does. */
         ("true:Int", {|module M = { let x : Int = (true : ?) } in M.x|}),
       ],
