@@ -747,6 +747,38 @@ let test_quoted_evidence =
     },
   );
 
+let recursive_argument =
+  test_case("A member can take its own recursive module through ?", `Quick, () =>
+    check_results(
+      ~expected="1",
+      "let m : { let a : ? } = { let a = fun _ -> 1 } in let n : rec R -> {let a:(R,{let x:Int}) -> Int}=m in n.a(n,{let x=3})",
+    )
+  );
+
+let test_guard_equations =
+  test_case(
+    "A guard changes the argument of a function, not its type definition",
+    `Quick,
+    () => {
+      let def = "({type T={let x:Int} -> Int;let f=fun (a:{let x:Int}) -> a.x}:?)";
+      let call = "m.f({let x=1})";
+      List.iter(
+        ["T", "{let x:Int} -> Int"],
+        ~f=ty => {
+          let view = "m:{type T={let x:Int} -> Int;let f:" ++ ty ++ "}";
+          check_results(
+            ~expected="1",
+            "let " ++ view ++ "=" ++ def ++ " in " ++ call,
+          );
+          check_results(
+            ~expected="1",
+            "(fun (" ++ view ++ ") -> " ++ call ++ ")(" ++ def ++ ")",
+          );
+        },
+      );
+    },
+  );
+
 let test_cast_sequence =
   test_case(
     "Casts through signature holes agree in a function and one by one",
@@ -2343,6 +2375,8 @@ let tests = (
     test_hole_item_stays,
     test_quoted_alias,
     test_quoted_evidence,
+    recursive_argument,
+    test_guard_equations,
     test_cast_sequence,
     test_manifest_holes,
     test_casts_through_unknown,

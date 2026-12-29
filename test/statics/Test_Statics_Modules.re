@@ -5976,6 +5976,10 @@ let tests = (
   last_bindings
   @ [
     no_marks_test(
+      "A cast inside a recursive signature closes the target's binder",
+      "let m : { let a : ? } = { let a = fun _ -> 1 } in (m : rec R -> { let a : (R, { let x : Int }) -> Int })",
+    ),
+    no_marks_test(
       "One dot selects from a module even under a type of the same name",
       "module S={type A=Bool} in type S={type A=Int} in ((true:S.A),(1:S..A))",
     ),
