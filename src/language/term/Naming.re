@@ -277,7 +277,6 @@ let module_spelling = (~fuel=1000, ~preferred=?, ctx, path) => {
 
 let show_quoted = (~fuel, ~missing, ctx, e: TermBase.Exp.t) =>
   switch (e.annotation.quoted) {
-  | Some(HoleInput(_))
   | None => e
   | Some(FreeName(x)) =>
     switch (Ctx.lookup_value(ctx, TyVar.written(x))) {

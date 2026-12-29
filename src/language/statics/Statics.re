@@ -9177,9 +9177,6 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
       ty =>
         switch (Typ.term_of(ty)) {
         | ProofOf(_) => may_quote := true
-        /* A whole item hole closes over the values a filling can quote. */
-        | Sig(Open(items)) when List.exists(items, ~f=Sig.is_hole) =>
-          may_quote := true
         | _ => ()
         },
     ({ ids, _ }) =>
@@ -9204,8 +9201,7 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
     may_quote^ ? Exp.protect_quoted(~binding, elab) : ([], elab);
   if (may_quote^) {
     /* A type alias can bring a quotation to an expression with no
-       written use of its inputs. A whole signature hole quotes every
-       value a filling can mention. Count these for reuse, leaving the
+       written use of its inputs. Count these for reuse, leaving the
        written uses (in particular, the probes' captures) alone. */
     let renamed = CoCtx.of_bindings(changed);
     let inputs = ref(String.Set.empty);

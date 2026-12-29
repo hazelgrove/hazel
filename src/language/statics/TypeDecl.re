@@ -149,11 +149,9 @@ let closed_of_scopes = (scopes: list(sig_item_scope)): ClosedSig.t(Sig.t) =>
      )
   |> ClosedSig.of_items;
 
-/* A filling of a whole item hole can mention a type parameter
-   or quote an in-scope value in a proposition. Carry these inputs
-   through ordinary substitution and comparison of item types.
-   An alias being defined is not a parameter. */
-let close_hole = (~own, ~values, ctx: Ctx.t, item: Sig.t) => {
+/* A filling can name an in-scope type parameter. Carry its argument
+   through substitution and comparison. Exclude the alias being defined. */
+let close_hole = (~own, ctx: Ctx.t, item: Sig.t) => {
   let hole = pieces => {
     let args =
       List.filter_map(
@@ -168,24 +166,6 @@ let close_hole = (~own, ~values, ctx: Ctx.t, item: Sig.t) => {
                      ~f=TyVar.equal(name),
                    ) =>
             Some(Typ.temp(Var(name)))
-          /* A preceding signature member can hide a value, but
-             cannot supply one. Only capture bindings of the program. */
-          | VarEntry({ name, _ }) =>
-            switch (TyVar.site(name)) {
-            | Some(Binder(_))
-                when Option.is_some(Ctx.lookup_var_named(values, name)) =>
-              let x = TyVar.written(name);
-              switch (Ctx.lookup_value(ctx, x)) {
-              | Some(Variable(v)) when TyVar.equal(v.name, name) =>
-                let ann: IdTagged.IdTag.t = {
-                  ...IdTagged.IdTag.temp(),
-                  quoted: Some(HoleInput(name, Environment.empty)),
-                };
-                Some(Typ.temp(ProofOf(TempGrammar.Exp.var(~ann, x))));
-              | _ => None
-              };
-            | _ => None
-            }
           | _ => None,
       );
     switch (args) {
@@ -203,15 +183,9 @@ let close_hole = (~own, ~values, ctx: Ctx.t, item: Sig.t) => {
   };
 };
 
-/* A single closing, with the program values in scope at its start. */
-type closing = {
-  values: Ctx.t,
-  mutable kinds: Id.Map.t((IdTagged.IdTag.t, TypKind.t)),
-};
-let closing = values => {
-  values,
-  kinds: Id.Map.empty,
-};
+/* One kind cache per closing. */
+type closing = {mutable kinds: Id.Map.t((IdTagged.IdTag.t, TypKind.t))};
+let closing = () => { kinds: Id.Map.empty };
 
 /* The kind of a signature is Type without looking at its items. Get
    the binder's kind first so each nested definition can be closed with
@@ -448,14 +422,7 @@ and sig_item_scopes_in =
             )
           | (Member(_), Some(_)) => Item(Sig.map_typ(refer, read))
           | (Incomplete, _) =>
-            Item(
-              close_hole(
-                ~values=scope.values,
-                ~own,
-                ctx,
-                Sig.map_typ(refer, read),
-              ),
-            )
+            Item(close_hole(~own, ctx, Sig.map_typ(refer, read)))
           };
         let ctx_after =
           Option.is_some(declares) ? Typ.bind_sig_item(ctx, read) : ctx;
@@ -553,11 +520,11 @@ and sig_item_scopes_in =
 };
 
 let resolve = (ctx, tp, def) =>
-  resolve_in(~scope=closing(ctx), ~own=[], ctx, tp, def);
+  resolve_in(~scope=closing(), ~own=[], ctx, tp, def);
 let close = (~known=?, ctx, ty) =>
-  close_in(~scope=closing(ctx), ~own=[], ~known?, ctx, ty);
+  close_in(~scope=closing(), ~own=[], ~known?, ctx, ty);
 let sig_item_scopes = (~known=?, ctx, items) =>
-  sig_item_scopes_in(~scope=closing(ctx), ~own=[], ~known?, ctx, items);
+  sig_item_scopes_in(~scope=closing(), ~own=[], ~known?, ctx, items);
 
 let annotation = (~any_kind=false, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   close(~known?, ctx, ty)

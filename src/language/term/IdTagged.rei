@@ -34,10 +34,6 @@ module IdTag: {
     /* The binder of the spelling in the quotation, for substitution,
        and its canonical path, for comparison across second names. */
     | ModulePath(Id.t, Grammar.typ_t(t))
-    /* The variable a signature hole can quote. Once supplied, its
-       value is shared, like a closure's environment. It is never
-       displayed, renamed, or evaluated as part of this syntax. */
-    | HoleInput(TyVar.t, Environment.t(Grammar.exp_t(t)))
   /* What a type was written by: names, or two that disagree, where types of
      different names met. */
   and names =

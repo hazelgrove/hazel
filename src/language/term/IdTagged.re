@@ -80,10 +80,6 @@ module IdTag = {
     /* The binder of the spelling in the quotation, for substitution,
        and its canonical path, for comparison across second names. */
     | ModulePath(Id.t, Grammar.typ_t(t))
-    /* The variable a signature hole can quote. Once supplied, its
-       value is shared, like a closure's environment. It is never
-       displayed, renamed, or evaluated as part of this syntax. */
-    | HoleInput(TyVar.t, [@show.opaque] Environment.t(Grammar.exp_t(t)))
   and names =
     /* The outermost first, `U` before `T` in `type U = T`. Empty for any other
        term, and for a type that no name was given to. */

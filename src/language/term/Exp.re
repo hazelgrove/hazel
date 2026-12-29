@@ -1215,7 +1215,7 @@ let free_vars = e => free_vars_with(~include_builtins=false, e);
 let protect_quoted = (~binding, e: t) => {
   let source = (e: t, x) =>
     switch (e.annotation.quoted) {
-    | Some(FreeName(n) | HoleInput(n, _)) =>
+    | Some(FreeName(n)) =>
       switch (TyVar.site(n)) {
       | Some(Binder(id)) => Some(id)
       | _ => None

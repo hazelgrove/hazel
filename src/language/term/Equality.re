@@ -193,20 +193,11 @@ let same_names = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2: Typ.t): bool =>
   | (Disagree(_), Names(_)) => false
   };
 
-let same_quoted = (~input, a: IdTagged.IdTag.quoted, b: IdTagged.IdTag.quoted) =>
+let same_quoted = (a: IdTagged.IdTag.quoted, b: IdTagged.IdTag.quoted) =>
   switch (a, b) {
   | (FreeName(x), FreeName(y)) => TyVar.equal(x, y)
   | (ModulePath(_, p), ModulePath(_, q)) =>
     Grammar.equal_typ_t((_, _) => true, p, q)
-  | (HoleInput(x, v), HoleInput(y, w)) =>
-    TyVar.equal(x, y)
-    && Option.equal(
-         input,
-         Environment.lookup(v, TyVar.written(x)),
-         Environment.lookup(w, TyVar.written(y)),
-       )
-  | (HoleInput(_), _)
-  | (_, HoleInput(_))
   | (FreeName(_), ModulePath(_))
   | (ModulePath(_), FreeName(_)) => false
   };
@@ -243,16 +234,10 @@ let has_leading_plus = (t: Typ.t): bool =>
   | _ => false
   };
 
-/* Input values are closed. Keep their comparisons for one type
-   comparison, including the propositions inside those values. */
-type input_pairs = ObjectTable.t(Exp.t, ObjectTable.t(Exp.t, bool));
-let input_pairs = (): input_pairs => ObjectTable.create();
-
 /* With `memory`, each two expressions or types are compared once. */
 let equality_with =
     (
       ~same_type: option((Typ.t, Typ.t) => bool)=?,
-      ~inputs=input_pairs(),
       memory: option(memory),
       {
         type_alpha,
@@ -347,14 +332,6 @@ let equality_with =
         };
       }
     }
-  /* Many paths can reach the same earlier input, also via annotations.
-     As the inputs are closed, no surrounding alpha correspondence applies. */
-  and same_input = (a, b) =>
-    phys_equal(a, b)
-    || ObjectTable.find_or_add(
-         ObjectTable.find_or_add(inputs, a, ObjectTable.create), b, () =>
-         exp(Alphas.empty, Alphas.empty, a, b)
-       )
   and exp_forms =
       (
         alphas_exp: Alphas.t(string),
@@ -389,7 +366,7 @@ let equality_with =
         when
           !
             Option.equal(
-              same_quoted(~input=same_input),
+              same_quoted,
               e1.annotation.quoted,
               e2.annotation.quoted,
             ) =>
@@ -400,8 +377,7 @@ let equality_with =
           && (
             switch (e1.annotation.quoted) {
             | Some(ModulePath(_)) => quoted_name(e1) || quoted_name(e2)
-            | Some(FreeName(_) | HoleInput(_)) =>
-              quoted_name(e1) && quoted_name(e2)
+            | Some(FreeName(_)) => quoted_name(e1) && quoted_name(e2)
             | None => false
             }
           ) =>
@@ -1719,8 +1695,8 @@ let semantic_settings = {
 
 let semantic = equality(semantic_settings);
 
-let same_proposition = (~inputs, ~same_type, e1, e2) =>
-  equality_with(~inputs, ~same_type, None, semantic_settings).exp(e1, e2);
+let same_proposition = (~same_type, e1, e2) =>
+  equality_with(~same_type, None, semantic_settings).exp(e1, e2);
 
 let ignoring_ascriptions =
   equality({

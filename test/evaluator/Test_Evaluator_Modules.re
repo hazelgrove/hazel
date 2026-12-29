@@ -795,13 +795,11 @@ let test_manifest_holes =
     "A cast can rely on one signature hole shared by both types",
     `Quick,
     () => {
-      /* A filling can quote the parameter of f. The two copies of
-         its signature agree only under the same substitution. */
+      /* A value argument does not change a signature hole. */
       let f = "let f=fun (x:Bool) -> type S={?} in (({type T=S;let y=1}:?),";
       let k = "fun (v:?) -> (v:{type T=S;let y:Int}).y) in ";
       check_results(
-        ~expected=
-          "({ type T = { ? }; let y = 1 }:{ type T = { ? }; let y:Int }).y",
+        ~expected="1",
         f ++ k ++ "let (v,_)=f(true) in let (_,k)=f(false) in k(v)",
       );
       check_results(
@@ -1841,53 +1839,6 @@ let check_incomparable = program => {
   };
 };
 
-/* At the last hole a filling can refer to every preceding module,
-   each in turn with access to its predecessors. None of those values
-   is new syntax in the result. */
-let test_hole_inputs =
-  test_case(
-    "An item hole shares its inputs, including earlier item holes",
-    `Quick,
-    () => {
-      let size = e => {
-        let n = ref(0);
-        ignore(
-          Language.Grammar.map_exp_annotation(
-            x => {
-              incr(n);
-              x;
-            },
-            e,
-          ),
-        );
-        n^;
-      };
-      let name = i => "u" ++ Int.to_string(i);
-      List.iter(
-        [2, 5, 10],
-        ~f=n => {
-          let bindings =
-            List.init(n, ~f=i => "let " ++ name(i) ++ "={type T={?}} in ");
-          let source = String.concat(bindings) ++ name(n - 1);
-          let exp = elaborate(parse_exp(source));
-          check(bool, source, true, size(evaluate(exp)) <= size(exp));
-        },
-      );
-      /* Only u can still mention the argument x at the last hole. */
-      let prefix = "let f=fun (x:Int) -> let u={type T={?}} in let x=0 in ({type A={?}}:?) in f(1)==";
-      check_results(~expected="true", prefix ++ "f(1)");
-      check_incomparable(prefix ++ "f(2)");
-      /* A filling can name the first m. Expanding S beneath the
-         second must keep that binding, also when m is a module. */
-      let prefix = "let f = fun (m:{let x:Bool}) -> type S={?} in fun (m:{let x:Bool}) -> ({type V=S}:?) in f({let x=true})({let x=true}) == ";
-      check_incomparable(prefix ++ "f({let x=false})({let x=true})");
-      check_results(
-        ~expected="true",
-        prefix ++ "f({let x=true})({let x=false})",
-      );
-    },
-  );
-
 let proof_casts =
   test_case(
     "A proof value and its type agree on the owner of a projected value",
@@ -1957,8 +1908,6 @@ let test_type_member_equality =
         [
           {|let f=fun (m:{let x:Int}) -> ({type P=proof_of m.x==1 end}:?) in f({let x=1})==f({let x=2})|},
           {|let f=fun (m:{module I:{let x:Bool}}) -> ({type P=proof_of m.I.x end}:?) in f({module I={let x=true}})!=f({module I={let x=false}})|},
-          {|let f=fun (x:Int) -> ({type T={?}}:?) in f(1)==f(2)|},
-          {|let f=fun (x:Bool) -> type S={?} in ({type T={module I:S}}:?) in f(true)!=f(false)|},
           {|({type T={?}}:?)==({type T={?}}:?)|},
           {|({type T=Int}:?) == ({}:?)|},
           {|({type T=Int}:?) == ({type T=Bool}:?)|},
@@ -1984,6 +1933,8 @@ let test_type_member_equality =
           {|({type T=Int;type T=Bool}:?) == ({type T=Bool}:?)|},
           {|({type T(a)=a}:?) == ({type T(b)=b}:?)|},
           {|let f=fun (m:{let x:Int}) -> ({type P=proof_of m.x==1 end}:?) in let v=f({let x=1}) in v==v|},
+          /* The same item hole in two calls has the same type inputs. */
+          {|let f=fun (x:Int) -> ({type T={?}}:?) in f(1)==f(2)|},
           {|let f=fun (x:Int) -> ({type T={?}}:?) in let v=f(1) in v==v|},
           {|let f=fun (x:Int) -> ({type T={let x:Int;?}}:?) in f(1)==f(2)|},
           {|let f=fun (x:Int) -> ({type T={let x:Int;type U={?}}}:?) in f(1)==f(2)|},
@@ -1996,6 +1947,10 @@ let test_type_member_equality =
           "({type T = Int; type U = Bool} : ?) == ({type U = Bool; type T = Int} : ?)",
         ],
         ~f=check_results(~expected="true"),
+      );
+      check_results(
+        ~expected="false",
+        {|let f=fun (x:Bool) -> type S={?} in ({type T={module I:S}}:?) in f(true)!=f(false)|},
       );
       check_results(
         ~expected="false",
@@ -2302,7 +2257,6 @@ let tests = (
     test_equal_module_values,
     printed_captures,
     proof_casts,
-    test_hole_inputs,
     test_module_equality_matches_members_by_name,
     test_differing_module_values,
     test_single_binding,
