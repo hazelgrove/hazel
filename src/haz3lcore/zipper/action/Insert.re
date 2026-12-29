@@ -864,9 +864,7 @@ let closed_comment = t =>
   | None => false
   };
 
-let rec go =
-        (~auto_indent: bool, ~apart, ~keyboard, char: string, z: t, ~root)
-        : option(t) => {
+let rec go = (~auto_indent, ~apart, ~keyboard, char, z: t, ~root) => {
   /* If there's a selection, try wrapping before falling through */
   switch (
     !List.is_empty(z.selection.content)
@@ -937,16 +935,7 @@ let rec go =
 
 /* What it leaves is not settled, and may trigger something then: see
  * Settle.trigger. */
-let go =
-    (
-      ~auto_indent: bool=true,
-      ~apart=false,
-      ~keyboard=false,
-      char: string,
-      z: t,
-      ~root,
-    )
-    : option(t) => {
+let insert = (~keyboard, ~auto_indent=true, ~apart=false, char, z: t, ~root) => {
   let char =
     switch (char, z.caret, Zipper.caret_token(z)) {
     /* Grapheme segmentation keeps a CRLF pair together during paste. */
@@ -958,3 +947,6 @@ let go =
     };
   go(~auto_indent, ~apart, ~keyboard, char, z, ~root);
 };
+
+let go = insert(~keyboard=false);
+let key = (c, z, ~root) => insert(~keyboard=true, c, z, ~root);

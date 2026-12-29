@@ -282,7 +282,7 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
               };
             },
           );
-        [Piece.Secondary(Secondary.mk(w.id, text)), ...level(rest)];
+        [Piece.mk_secondary(w.id, text), ...level(rest)];
       | [p, ...rest] => [p, ...level(rest)]
       };
     let segment = Zipper.unselect_and_zip(z);
@@ -724,8 +724,7 @@ let act =
       | None => destruct(d)
       };
     };
-  | Insert(char) =>
-    z |> Insert.go(~keyboard=true, char, ~root) |> return(Cant_insert)
+  | Insert(char) => z |> Insert.key(char, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (CompletionQuery.next_input(z)) {
     | None => Error(Cant_put_down)
