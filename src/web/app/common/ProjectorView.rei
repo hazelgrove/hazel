@@ -2,6 +2,8 @@ let offside_offset: int;
 module ViewCache: {
   /* Drop all views: for what the lookup does not compare. */
   let clear: unit => unit;
+  /* Number of distinct (statics, dynamics, elaborated) snapshots currently cached. */
+  let snapshot_count: unit => int;
   let hits: ref(int);
   let misses: ref(int);
   let log_frame: unit => unit;

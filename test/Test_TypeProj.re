@@ -1135,6 +1135,93 @@ let tests = (
         ProjectorView.ViewCache.clear();
       },
     ),
+    test_case(
+      "ViewCache bounds retained snapshots across distinct statics maps",
+      `Quick,
+      () => {
+        open Web;
+        ProjectorView.ViewCache.clear();
+        let globals = Globals.Model.init();
+        let render = (st, syn) => {
+          let projs =
+            ProjectorView.Model.mk(
+              ~syntax=syn,
+              ~indicated=None,
+              ~statics=st.CachedStatics.info_map,
+              ~dynamics=Dynamics.Map.empty,
+              ~sample_focus=Sample.Focus.init,
+              ~editor_active=true,
+              ~elaborated=Some(st.elaborated),
+              ~error_ids=st.error_ids,
+              ~warning_ids=st.warning_ids,
+            );
+          check(
+            bool,
+            "program has at least one projector",
+            true,
+            !List.is_empty(projs),
+          );
+          let ids =
+            List.map(projs, ~f=(d: ProjectorView.Model.projector_data) =>
+              d.p.id
+            );
+          List.iter(projs, ~f=d =>
+            ignore(
+              ProjectorView.mk_view(
+                _ => Ui_effect.Ignore,
+                Ui_effect.Ignore,
+                ~globals,
+                d,
+                ids,
+              ),
+            )
+          );
+        };
+        let last = ref(None);
+        for (i in 1 to 20) {
+          let z =
+            Parser.to_zipper(
+              ~root=Sort.Exp,
+              Printf.sprintf("let x = %d in ^^fold(x)", i),
+            )
+            |> Option.value_exn;
+          let st =
+            CachedStatics.init(
+              ~settings=globals.settings.core,
+              ~is_dynamic_term=false,
+              ~stitch=Fn.id,
+              ~root=Sort.Exp,
+              z,
+            );
+          let syn =
+            CachedSyntax.mk(
+              z,
+              ~show_implicit_quantifiers=false,
+              ~info_map=st.info_map,
+              ~dyn_map=Dynamics.Map.empty,
+              ~elaborated=Some(st.elaborated),
+            );
+          render(st, syn);
+          last := Some((st, syn));
+        };
+        check(
+          int,
+          "retained snapshot count capped at 8",
+          8,
+          ProjectorView.ViewCache.snapshot_count(),
+        );
+        let hits_before = ProjectorView.ViewCache.hits^;
+        let (st, syn) = Option.value_exn(last^);
+        render(st, syn);
+        check(
+          bool,
+          "recent snapshot still hits ViewCache",
+          true,
+          ProjectorView.ViewCache.hits^ > hits_before,
+        );
+        ProjectorView.ViewCache.clear();
+      },
+    ),
   ]
   @ compared_readings
   @ sampled_readings

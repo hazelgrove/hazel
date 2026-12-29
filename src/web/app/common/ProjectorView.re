@@ -14,11 +14,14 @@ let offside_offset = 4; /* Num characters offset to the right of the end of the 
  * Per-projector cache keyed on map identity + status + model. Handles
  * multiple editors calling into the same cache without thrashing. */
 module ViewCache = {
+  /* Retain at most this many distinct (statics_map, dynamics_map, elaborated)
+     snapshots (enough to keep every cell of a multi-cell exercise warm without
+     pinning up to 512 historical whole-program statics maps across edits). */
+  let max_snapshots = 8;
+  let max_per_snapshot = 512;
+
   type entry = {
-    statics_map: Language.Statics.Map.t,
-    dynamics_map: Language.Dynamics.Map.t,
     sample_focus: Language.Sample.Focus.t,
-    elaborated: option(Language.Exp.t),
     /* Code.view reads these even when history restores the settings. */
     core_settings: Language.CoreSettings.t,
     secondary_icons: bool,
@@ -28,8 +31,54 @@ module ViewCache = {
     model: string,
     view: View.t,
   };
-  let cache: MemoUtil.Lru.t(Id.t, entry) =
-    MemoUtil.Lru.create(~bound=512, (module Id.Key));
+
+  type snapshot = {
+    statics_map: Language.Statics.Map.t,
+    dynamics_map: Language.Dynamics.Map.t,
+    elaborated: option(Language.Exp.t),
+    entries: MemoUtil.Lru.t(Id.t, entry),
+  };
+
+  let snapshots: ref(list(snapshot)) = ref([]);
+
+  let same_snapshot = (~statics_map, ~dynamics_map, ~elaborated, s: snapshot) =>
+    phys_equal(s.statics_map, statics_map)
+    && phys_equal(s.dynamics_map, dynamics_map)
+    && CachedSyntax.elaborated_phys_eq(s.elaborated, elaborated);
+
+  let find_and_promote =
+      (~statics_map, ~dynamics_map, ~elaborated): option(snapshot) => {
+    let rec split =
+            (acc): (list(snapshot) => option((snapshot, list(snapshot)))) =>
+      fun
+      | [] => None
+      | [s, ...rest]
+          when same_snapshot(~statics_map, ~dynamics_map, ~elaborated, s) =>
+        Some((s, List.rev_append(acc, rest)))
+      | [s, ...rest] => split([s, ...acc], rest);
+    switch (split([], snapshots^)) {
+    | None => None
+    | Some((s, rest)) =>
+      snapshots := [s, ...rest];
+      Some(s);
+    };
+  };
+
+  let get_or_create_snapshot =
+      (~statics_map, ~dynamics_map, ~elaborated): snapshot =>
+    switch (find_and_promote(~statics_map, ~dynamics_map, ~elaborated)) {
+    | Some(s) => s
+    | None =>
+      let s = {
+        statics_map,
+        dynamics_map,
+        elaborated,
+        entries:
+          MemoUtil.Lru.create(~bound=max_per_snapshot, (module Id.Key)),
+      };
+      snapshots := List.take([s, ...snapshots^], max_snapshots);
+      s;
+    };
 
   let lookup =
       (
@@ -43,21 +92,22 @@ module ViewCache = {
         ~model,
       )
       : option(View.t) =>
-    switch (MemoUtil.Lru.find(cache, id)) {
-    | Some(e)
-        when
-          phys_equal(e.statics_map, statics_map)
-          && phys_equal(e.dynamics_map, dynamics_map)
-          && Language.Sample.Focus.equal(e.sample_focus, sample_focus)
-          && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
-          && Poly.equal(e.core_settings, settings.core)
-          && e.secondary_icons == settings.secondary_icons
-          && e.settings_version == ProbeProj.Settings.version^
-          && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
-          && Poly.equal(e.status, status)
-          && String.equal(e.model, model) =>
-      Some(e.view)
-    | _ => None
+    switch (find_and_promote(~statics_map, ~dynamics_map, ~elaborated)) {
+    | None => None
+    | Some(s) =>
+      switch (MemoUtil.Lru.find(s.entries, id)) {
+      | Some(e)
+          when
+            Language.Sample.Focus.equal(e.sample_focus, sample_focus)
+            && Poly.equal(e.core_settings, settings.core)
+            && e.secondary_icons == settings.secondary_icons
+            && e.settings_version == ProbeProj.Settings.version^
+            && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
+            && Poly.equal(e.status, status)
+            && String.equal(e.model, model) =>
+        Some(e.view)
+      | _ => None
+      }
     };
 
   let store =
@@ -71,15 +121,13 @@ module ViewCache = {
         ~status,
         ~model,
         ~view,
-      ) =>
+      ) => {
+    let s = get_or_create_snapshot(~statics_map, ~dynamics_map, ~elaborated);
     MemoUtil.Lru.set(
-      cache,
+      s.entries,
       ~key=id,
       ~data={
-        statics_map,
-        dynamics_map,
         sample_focus,
-        elaborated,
         core_settings: settings.core,
         secondary_icons: settings.secondary_icons,
         settings_version: ProbeProj.Settings.version^,
@@ -89,8 +137,10 @@ module ViewCache = {
         view,
       },
     );
+  };
 
-  let clear = () => MemoUtil.Lru.clear(cache);
+  let clear = () => snapshots := [];
+  let snapshot_count = () => List.length(snapshots^);
 
   let hits = ref(0);
   let misses = ref(0);
