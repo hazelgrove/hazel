@@ -44,6 +44,23 @@ let typed_pair = () => {
   );
 };
 
+let quoted = () =>
+  List.iter(
+    ["\"##\"", "\"#\"", "`#`", "`##`"],
+    ~f=text => {
+      let z = load(text);
+      let z = perform(z, [Insert("#")]);
+      check(string, "the new pair", "##" ++ text, source(z));
+      let z = perform(z, [back]);
+      /* The cut can expose a lone quote. A fresh typing parser would
+         supply its partner (#3226), so check the raw source at the cut
+         and the full reading after the inverse. */
+      check(string, "one hash removed", "#" ++ text, source(z));
+      same("##" ++ text, perform(z, [Insert("#")]));
+      same(text, perform(z, [del]));
+    },
+  );
+
 let paste = () =>
   List.iter(
     [
@@ -171,6 +188,7 @@ let tests = (
   "Comment Edits",
   [
     run("typing pairs, continues a line and steps over the close", typed_pair),
+    run("a string exposed again is the original literal", quoted),
     run("paste starts in the unfinished comment", paste),
     run("wrap just the selected part of an open comment", wrap),
     run("a joined row retains its indent when split", indent),

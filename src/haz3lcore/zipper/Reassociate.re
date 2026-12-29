@@ -1240,8 +1240,9 @@ let place_of = (~index, z: t): place => {
     },
 };
 
-/* Openers left by a cut may join a comment further on.
-   Read only until the new token
+/* Openers left by a cut may join a comment further on. A cut can
+   also expose the first quote of a string or label whose other end
+   was in a different comment. Read only until the new token
    boundaries agree with the old ones. No intervening ids can be
    retained, but those beyond that point still belong to their code. */
 let comment_pieces = ref(0);
@@ -1284,7 +1285,9 @@ let recut_comments = (~root, ~d, ~work, code, apart, z: t) => {
     | [] => z
     | [p, ...tail] =>
       incr(comment_pieces);
-      if (Piece.is_unclosed_comment(p)) {
+      if (Piece.is_unclosed_comment(p)
+          || work == `Quotes
+          && Option.exists(Piece.token_of(p), ~f=Token.is_quote_delim)) {
         read(start, rest, tail);
       } else {
         find(start + 1, tail);
@@ -1509,6 +1512,10 @@ let comment_edit = ((before, (old, now), after)) => {
         Projector(_),
       )
     | Token(_) => false;
+  let quote =
+    fun
+    | Token(t) => Token.is_quote_delim(t)
+    | Whole(p) => Option.exists(Piece.token_of(p), ~f=Token.is_quote_delim);
   switch (old, now) {
   | ([a], [b])
       when
@@ -1518,6 +1525,8 @@ let comment_edit = ((before, (old, now), after)) => {
         && (unfinished(b) || closed(b)) =>
     None
   | (_, [b]) when Option.is_none(before) && closed(b) => None
+  | _ when List.exists(old, ~f=closed) && List.exists(now, ~f=quote) =>
+    Some(`Quotes)
   | _ when List.exists(now, ~f=closed) => Some(`Pair)
   | _ when List.exists(now, ~f=unfinished) =>
     Some(List.exists(old, ~f=unfinished) ? `Row : `Pair)
