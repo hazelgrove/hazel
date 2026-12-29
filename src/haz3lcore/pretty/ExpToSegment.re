@@ -329,7 +329,6 @@ let hole_precedence =
   | _ when is_hole_application(pieces) => Precedence.ap
   | (Some(op), [_]) => prefix_operator_precedence(sort, op)
   | (Some(op), _) => operator_precedence(hole_infix(sort, pieces, op))
-  | (None, _) when Sort.equal(sort, Mod) => Precedence.mod_gap
   | (None, _) => Precedence.concave_grout
   };
 
@@ -1219,11 +1218,15 @@ let paren_juxtaposed =
     (
       ~parenthesization: Settings.parenthesization,
       ~sort: Sort.t,
+      ~operator=?,
       ann: IdTagged.IdTag.t,
       pieces: list(Any.t),
     )
     : list(Any.t) => {
-  let operator = hole_precedence(sort, ann, pieces);
+  let operator =
+    Option.value_or_thunk(operator, ~default=() =>
+      hole_precedence(sort, ann, pieces)
+    );
   let reads_bare = (side: Direction.t, open_: option(Precedence.t)) =>
     switch (side, open_) {
     | (_, None) => true
@@ -1369,8 +1372,15 @@ let item_gap = (e: Exp.t): bool =>
   switch (e.term) {
   | MultiHole([_, _, ..._] as pieces) =>
     Option.is_none(op_lexeme(e.annotation))
-    && List.for_all(pieces, ~f=p =>
-         Option.is_some(Any.is_exp(p)) && !is_postfix_piece(p)
+    /* A semicolon needs an enclosing expression. Within that
+       expression the gap again has concave grout precedence. */
+    && List.for_all(
+         pieces,
+         ~f=
+           fun
+           | Exp({ term: Seq(_) | Parens(_), _ }) => false
+           | Exp(_) as p => !is_postfix_piece(p)
+           | _ => false,
        )
   | _ => false
   };
@@ -1819,6 +1829,7 @@ and parenthesize_mod_item =
             paren_juxtaposed(
               ~parenthesization,
               ~sort=Mod,
+              ~operator=Precedence.mod_gap,
               e.annotation,
               pieces,
             ),
