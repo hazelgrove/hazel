@@ -107,6 +107,7 @@ let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 let map_deep: (t => t, Piece.segment) => t;
 let exists_deep: (~f: Piece.t => bool, t) => bool;
+let holes_before_comments: t => t;
 let without_owed_spaces: t => t;
 let map_indents: (~f: (Secondary.t, t) => t, t) => t;
 let skip_space: Piece.t => bool;

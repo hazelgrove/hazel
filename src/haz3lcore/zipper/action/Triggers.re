@@ -345,6 +345,8 @@ let rec refractor_seg_to_seg_with =
    * The Aba structure for a compound operator like `let x = 1 in`:
    *   ([let_idx, eq_idx, in_idx], [pat_skel, def_skel])
    * The children between delimiters must be recursively processed. */
+  let seg =
+    List.is_empty(refractors) ? seg : Segment.holes_before_comments(seg);
 
   /* Process an Aba root, returning segment from first_a to last_a (inclusive).
    * Recursively processes all child skeletons in the Aba. */

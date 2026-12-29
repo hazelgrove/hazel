@@ -2608,6 +2608,22 @@ let rec map_deep = (f: t => t, seg: t): t => {
   ptr_eq(out, seg) ? seg : out;
 };
 
+/* A hole anywhere in the same gap between code tokens has the same
+   meaning. In the text, what stands for it, or ends an invocation after it,
+   must precede an unfinished comment in the gap, or it would become part of
+   the comment. */
+let holes_before_comments = (seg: t): t => {
+  let rec move = (acc: t, seg: t) =>
+    switch (seg) {
+    | [] => List.rev(acc)
+    | [comment, Grout(_) as hole, ...rest]
+        when Piece.is_unclosed_comment(comment) =>
+      move([comment, hole, ...acc], rest)
+    | [p, ...rest] => move([p, ...acc], rest)
+    };
+  List.exists(seg, ~f=Piece.is_unclosed_comment) ? move([], seg) : seg;
+};
+
 /* The segment, its holes owing no spaces (see Grout.t) */
 let without_owed_spaces: t => t =
   map_deep(
