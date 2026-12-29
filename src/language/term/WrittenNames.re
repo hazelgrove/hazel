@@ -200,6 +200,10 @@ let apart =
     let matches = (sibling, x, b) =>
       switch (sibling, b.sibling) {
       | (Some(d), Some(d2)) => d == d2
+      /* A signature ascription can leave its sibling references
+         in the value it describes. Beyond the closed signatures
+         these name the members of the module itself. */
+      | (Some(0), None) => Option.is_some(b.member)
       | (None, None) =>
         TyVar.equal(x, b.name) || Option.exists(b.site, ~f=TyVar.equal(x))
       | _ => false
