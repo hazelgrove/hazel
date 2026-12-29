@@ -926,6 +926,12 @@ let tests = (
       same(text ++ " ", perform(z, [Move(End), Insert(" ")]));
       same("#c#" ++ text, perform(z, [Move(Start), ...type_keys("#c#")]));
     }),
+    run("uncomment a long word following a probe", () => {
+      /* Also run with the default JS stack, as in the editor. */
+      let text = "^^probe(1)" ++ String.make(4096, 'x');
+      let z = perform(load("#" ++ text ++ "#"), [ToggleLineComment]);
+      check(string, "both operands", text, source(z));
+    }),
     run("a comment covering a probe on an unfinished sum", () =>
       comment_at_probe("1", "", "a", "+", "", "c")
     ),

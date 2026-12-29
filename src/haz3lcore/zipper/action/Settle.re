@@ -430,22 +430,25 @@ let type_text =
     switch (cs) {
     | [] => Some(z)
     | [c, ...rest] =>
-      open OptUtil.Syntax;
-      let* next = Insert.go(~auto_indent, ~apart, c, z, ~root);
-      let next = step(~was=z, next, ~root);
-      let next =
-        switch (Token.comment(c)) {
-        | Some(UnclosedComment(_))
-            when Option.is_some(Zipper.in_comment(next)) =>
-          Reassociate.comments(~root, next)
-        | Some(Comment(_) | UnclosedComment(_) | Whitespace(_))
-        | None => next
-        };
-      let next = defer_triggers ? next : trigger(~loading, next, ~root);
-      /* Text restored from a comment or a quote has the same word
-         boundaries as text pasted key by key. */
-      let apart = !List.is_empty(rest) && ended_operand(~last=c, next);
-      type_keys(~apart, next, rest);
+      /* A direct tail call keeps long restores off the JS stack. */
+      switch (Insert.go(~auto_indent, ~apart, c, z, ~root)) {
+      | None => None
+      | Some(next) =>
+        let next = step(~was=z, next, ~root);
+        let next =
+          switch (Token.comment(c)) {
+          | Some(UnclosedComment(_))
+              when Option.is_some(Zipper.in_comment(next)) =>
+            Reassociate.comments(~root, next)
+          | Some(Comment(_) | UnclosedComment(_) | Whitespace(_))
+          | None => next
+          };
+        let next = defer_triggers ? next : trigger(~loading, next, ~root);
+        /* Text restored from a comment or a quote has the same word
+           boundaries as text pasted key by key. */
+        let apart = !List.is_empty(rest) && ended_operand(~last=c, next);
+        type_keys(~apart, next, rest);
+      }
     };
   let start =
     Option.value_map(was, ~default=z, ~f=was => step(~was, z, ~root));
