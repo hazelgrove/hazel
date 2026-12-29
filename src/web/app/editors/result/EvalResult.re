@@ -21,6 +21,7 @@ module Model = {
     outcome: Util.Result.t(Exp.t, ProgramResult.error),
     targets: Sample.targets,
     probes: Sample.Map.t,
+    stopped_early: bool,
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -66,25 +67,43 @@ module Model = {
     probe_steps: None,
   };
 
+  let has_samples = (id: Id.t, probes: Sample.Map.t): bool =>
+    switch (Id.Map.find(probes, id)) {
+    | Some([_, ..._]) => true
+    | _ => false
+    };
+
   /* a finished run replaces the last one; a pending one keeps it */
   let settle =
       (
         settled: option(settled),
-        r: ProgramResult.t(Exp.t),
+        r: ProgramResult.t(ProgramResult.inner),
+        ~last_expression,
         ~targets: Sample.targets,
         probes: Sample.Map.t,
       )
       : option(settled) =>
     switch (r) {
-    | ResultOk(value) =>
+    | ResultOk({ result, state }) =>
+      /* A stuck binding may itself be the last expression's value.
+         An unprobed run also records the sites it reached in place,
+         including those it reused from an earlier run. */
+      let stopped_early =
+        Option.is_some(Exp.value_rest(result))
+        && Option.exists(Lazy.force(last_expression), ~f=id =>
+             !has_samples(id, probes)
+             && !Id.Map.mem(state.incr_eval.entries, id)
+           );
       Some({
-        outcome: Ok(value),
+        outcome: Ok(result),
+        stopped_early,
         targets,
         probes,
-      })
+      });
     | ResultFail(err) =>
       Some({
         outcome: Error(err),
+        stopped_early: false,
         targets,
         probes,
       })
@@ -125,12 +144,6 @@ module Model = {
     |> Calc.get_saved(None)
     |> Option.map(~f=(d: Dynamics.t) => d.test_results);
 
-  let has_samples = (id: Id.t, probes: Sample.Map.t): bool =>
-    switch (Dynamics.Map.lookup(id, Dynamics.Map.mk(probes))) {
-    | Some([_, ..._]) => true
-    | _ => false
-    };
-
   let dynamics = (model: t): Dynamics.Map.t =>
     probe_results(model) |> Option.value(~default=Sample.Map.empty);
 
@@ -168,7 +181,7 @@ module Model = {
                ) =>
       switch (s.outcome) {
       | Error(err) => Some(Failed(err))
-      | Ok(exp) => Some(Stuck(exp))
+      | Ok(exp) => s.stopped_early ? Some(Stuck(exp)) : None
       }
     | _ => None
     };
@@ -357,6 +370,7 @@ module Update = {
         ~settings: CoreSettings.t,
         ~queue_worker: option(WorkerServer.Request.value => unit),
         ~result_row=true,
+        ~last_expression=lazy(None),
         ~tail=None,
         ~stepping=None,
         ~is_edited: bool,
@@ -647,11 +661,8 @@ module Update = {
           when !Haz3lcore.CachedStatics.is_placeholder(Calc.get_value(elab)) =>
         Model.settle(
           settled,
-          switch (r) {
-          | ResultOk({ result, _ }) => ResultOk(result)
-          | ResultFail(err) => ResultFail(err)
-          | ResultPending(phase) => ResultPending(phase)
-          },
+          r,
+          ~last_expression,
           ~targets=Calc.get_value(targets),
           probes,
         )
@@ -922,13 +933,7 @@ module View = {
     let (mark, msg, outcome) =
       switch (model.settled) {
       | None => ("", {js|Running…|js}, "pending")
-      /* A residual binding still has its continuation. The run never
-         reached it, regardless of whether it was sampled. */
-      | Some({ outcome: Ok(e), _ }) when Option.is_some(Exp.value_rest(e)) => (
-          "!",
-          "Stopped early",
-          "stuck",
-        )
+      | Some({ stopped_early: true, _ }) => ("!", "Stopped early", "stuck")
       | Some({ outcome: Ok(_), _ }) => ({js|✓|js}, "Ran", "ok")
       | Some({ outcome: Error(err), _ }) => (
           {js|✗|js},

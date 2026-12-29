@@ -10,6 +10,7 @@ module Model: {
     outcome: Util.Result.t(Language.Exp.t, Language.ProgramResult.error),
     targets: Language.Sample.targets,
     probes: Language.Sample.Map.t,
+    stopped_early: bool,
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
@@ -41,7 +42,8 @@ module Model: {
   let settle:
     (
       option(settled),
-      Language.ProgramResult.t(Language.Exp.t),
+      Language.ProgramResult.t(Language.ProgramResult.inner),
+      ~last_expression: Lazy.t(option(Language.Id.t)),
       ~targets: Language.Sample.targets,
       Language.Sample.Map.t
     ) =>
@@ -92,6 +94,7 @@ module Update: {
       ~settings: Language.CoreSettings.t,
       ~queue_worker: option(WorkerServer.Request.value => unit),
       ~result_row: bool=?,
+      ~last_expression: Lazy.t(option(Language.Id.t))=?,
       ~tail: option(Language.Id.t)=?,
       ~stepping: option(Language.Sample.span_ref)=?,
       ~is_edited: bool,

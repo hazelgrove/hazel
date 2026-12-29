@@ -171,6 +171,7 @@ module Update = {
     let result =
       EvalResult.Update.calculate(
         ~result_row=!drawers,
+        ~last_expression=editor.editor.syntax.last_expression,
         ~tail=editor.editor.state.zipper.refractors.tail_target,
         ~stepping=editor.editor.state.zipper.refractors.stepping,
         ~settings={

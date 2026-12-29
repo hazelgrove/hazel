@@ -6,11 +6,16 @@ module M = Web.EvalResult.Model;
 /* the results' status line and the ⇓ drawer show the last finished run,
    and keep it while the next one goes */
 let settles = () => {
-  let settle = M.settle(~targets=Sample.no_targets);
+  let settle =
+    M.settle(~last_expression=lazy(None), ~targets=Sample.no_targets);
   let v = Exp.fresh(EmptyHole);
-  let ok: ProgramResult.t(Exp.t) = ResultOk(v);
-  let fail: ProgramResult.t(Exp.t) = ResultFail(Timeout);
-  let pending: ProgramResult.t(Exp.t) = ProgramResult.evaluating;
+  let ok: ProgramResult.t(ProgramResult.inner) =
+    ResultOk({
+      result: v,
+      state: EvaluatorState.empty,
+    });
+  let fail: ProgramResult.t(ProgramResult.inner) = ResultFail(Timeout);
+  let pending: ProgramResult.t(ProgramResult.inner) = ProgramResult.evaluating;
   let probes = Sample.Map.empty;
   let outcome = (s: option(M.settled)) =>
     Option.map(s, ~f=(s: M.settled) => s.outcome);
@@ -98,24 +103,25 @@ let restored = () => {
   check(bool, "exercise", true, has_stepper(restore(false)));
 };
 
+let run = (~on=true, ~pending=false, ce) =>
+  Web.CellEditor.Update.calculate(
+    ~settings=CoreSettings.on,
+    ~drawers=true,
+    ~tail_probe=on,
+    ~is_edited=true,
+    ~statics_mode=Force,
+    ~queue_worker=pending ? Some(_ => ()) : None,
+    ~stitch=Fn.id,
+    ce,
+  );
+let stopped = ({ editor, result }: Web.CellEditor.Model.t) =>
+  M.stopped(~tail=editor.editor.state.zipper.refractors.tail_target, result)
+  != None;
+
 /* `let (a, b) = ? in a` stops before its last line, and `1 + 2` does not:
    not even while it runs for the first time after an edit gave it a new last
    expression, or after its drawer was off. */
 let stops = () => {
-  let run = (~on=true, ~pending=false, ce) =>
-    Web.CellEditor.Update.calculate(
-      ~settings=CoreSettings.on,
-      ~drawers=true,
-      ~tail_probe=on,
-      ~is_edited=true,
-      ~statics_mode=Force,
-      ~queue_worker=pending ? Some(_ => ()) : None,
-      ~stitch=Fn.id,
-      ce,
-    );
-  let stopped = ({ editor, result }: Web.CellEditor.Model.t) =>
-    M.stopped(~tail=editor.editor.state.zipper.refractors.tail_target, result)
-    != None;
   let first = run(Test_ProofDrawers.cell("1"));
   let current = Test_ProofDrawers.cell("1 + 2");
   let edit = {
@@ -166,9 +172,54 @@ let bar = (~running=false, msg, result: M.t) =>
       );
     },
   );
+/* A value returned by the last expression can itself contain an
+   unfinished binding. Only a binding before that expression stops it. */
+let last_line = (src, reached, ()) => {
+  let check_run = on => {
+    let ce = run(~on, Test_ProofDrawers.cell(src));
+    let last =
+      Option.value_exn(
+        Haz3lcore.AutoProbePerform.tail_id(ce.editor.editor.syntax),
+      );
+    if (on) {
+      check(
+        bool,
+        "last line sampled: " ++ src,
+        reached,
+        Id.Map.mem(M.dynamics(ce.result), last),
+      );
+      check(bool, "drawer reports the stop: " ++ src, !reached, stopped(ce));
+    };
+    bar(reached ? "Ran" : "Stopped early", ce.result);
+  };
+  List.iter([true, false], ~f=check_run);
+};
+
+/* A failing match inside the final expression does not prevent entry to it. */
+let reaches_tail = ((body, inside)) => {
+  let binding = "let (a,b) = ? in " ++ body;
+  last_line(inside ? "(" ++ binding ++ ")" : binding, inside, ());
+  true;
+};
+
 let tests = (
   "ResultLine",
   [
+    test_case(
+      "a call on the last line can return a stuck binding",
+      `Quick,
+      last_line("let f = fun _ -> let (a,b) = ? in a in f(1)", true),
+    ),
+    test_case(
+      "a parenthesized binding is itself the last expression",
+      `Quick,
+      last_line("(let (a,b) = ? in a)", true),
+    ),
+    test_case(
+      "a stuck binding before a call really stops it",
+      `Quick,
+      last_line("let f = fun x -> x in let (a,b) = ? in f(1)", false),
+    ),
     test_case("ran", `Quick, () =>
       bar("Ran", Test_ProofDrawers.cell("1 + 2").result)
     ),
@@ -192,6 +243,7 @@ let tests = (
               M.settle(
                 None,
                 ResultFail(error),
+                ~last_expression=lazy(None),
                 ~targets=Sample.no_targets,
                 Sample.Map.empty,
               ),
@@ -219,5 +271,11 @@ let tests = (
     test_case("restoring a stepper", `Quick, restored),
     test_case("the last finished run", `Quick, settles),
     test_case("the stand-in elaboration", `Quick, placeholder),
-  ],
+  ]
+  @ QuickAndSlow.law(
+      ~count=24,
+      "the status follows entry to the last expression with or without probes",
+      QCheck.(pair(Test_RoundtripFuzz.drawer_programs, bool)),
+      reaches_tail,
+    ),
 );
