@@ -815,6 +815,7 @@ let rec read_elem =
           ~parent: namespace,
           ~chosen: option(string => bool),
           ~label: option(Stdlib.Buffer.t),
+          ~key_again: string => unit,
           d: DHExp.t,
         )
         : option(Node.t) => {
@@ -834,7 +835,7 @@ let rec read_elem =
       },
     );
   let kids_of = (~keyed=false, ~parent, ~chosen, ~label=label, d) => {
-    let render = render_in(dom, ~parent, ~chosen, ~label);
+    let render = render_in(dom, ~parent, ~chosen, ~label, ~key_again);
     let+ kids = items(d);
     if (!keyed) {
       List.map(kids, ~f=render);
@@ -846,7 +847,9 @@ let rec read_elem =
           switch (str(k)) {
           | None => error_node(~parent)
           /* Only the first sibling with a given key owns that key. */
-          | Some(key) when Hash_set.mem(seen, key) => render(child)
+          | Some(key) when Hash_set.mem(seen, key) =>
+            key_again(key);
+            render(child);
           | Some(key) =>
             Hash_set.add(seen, key);
             with_key(key, render(child));
@@ -969,17 +972,30 @@ and render_in =
       ~parent: namespace,
       ~chosen: option(string => bool),
       ~label: option(Stdlib.Buffer.t),
+      ~key_again: string => unit,
       d: DHExp.t,
     )
     : Node.t =>
-  switch (read_elem(dom, ~parent, ~chosen, ~label, d)) {
+  switch (read_elem(dom, ~parent, ~chosen, ~label, ~key_again, d)) {
   | Some(node) => node
   | None => error_node(~parent)
   };
 
 /* What a livelit draws goes in an HTML element, its box. */
-let render = (dom: t, d: DHExp.t): Node.t =>
-  render_in(dom, ~parent=Html, ~chosen=None, ~label=None, d);
+let render = (~log=prerr_endline, dom: t, d: DHExp.t): Node.t => {
+  /* One line for a drawing, however many keys are repeated in it. */
+  let logged = ref(false);
+  let key_again = key =>
+    if (! logged^) {
+      logged := true;
+      log(
+        "HazelDOM: two children in a Keyed have the key \""
+        ++ key
+        ++ "\"; what is typed into them can change places",
+      );
+    };
+  render_in(dom, ~parent=Html, ~chosen=None, ~label=None, ~key_again, d);
+};
 
 /* Keys typed into the box around what a livelit or projector draws stay
    out of the editor, but a shortcut (Ctrl or Cmd held) reaches it: after
