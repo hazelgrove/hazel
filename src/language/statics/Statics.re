@@ -3089,8 +3089,9 @@ and uexp_to_info_map_core =
       | LivelitName(s) =>
         // refer to livelit context to find types
         switch (Ctx.lookup_livelit(ctx, s)) {
-        | Some({ expansion_t, model_t, expand, impl, _ }) =>
+        | Some({ expansion_t, model_t, impl, _ }) =>
           let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
+          let written_model = arg;
           /* A defined livelit's splices are the client's code, written in
              its model where Model says SpliceRef, so each is typed here, in
              the client's scope, as the value of the ref to it. */
@@ -3102,8 +3103,21 @@ and uexp_to_info_map_core =
             };
           let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
 
-          // try to expand
-          switch (expand(~written=arg.user_term, ~elab=arg_elab)) {
+          /* Statics compares contexts across runs. Keep a definition as
+             data there and build its call here, without a fresh closure. */
+          let expansion =
+            switch (impl) {
+            | Builtin({ expand, _ }) => expand(arg.user_term)
+            | Defined(_)
+                when !UserLivelit.closed_model(~ctx, ~model_t, written_model) =>
+              None
+            | Defined(_) =>
+              /* The use owns the outer call. A fresh id here loses its
+                 probes and reuse, even when only another definition changed. */
+              let call = UserLivelit.expansion(~name=s, arg_elab);
+              Some(rewrap(call.term));
+            };
+          switch (expansion) {
           | Some(expanded) =>
             let (info, elab, m) =
               add(
@@ -3129,7 +3143,12 @@ and uexp_to_info_map_core =
             add(
               ~elab_term=Ap(dir, fn_elab, arg_elab) |> rewrap,
               ~elab_syn_ty=expansion_t,
-              ~marks=[BadLivelitModel(expansion_t)],
+              ~marks=[
+                switch (impl) {
+                | Defined(_) => Mark.OpenLivelitModel
+                | Builtin(_) => Mark.BadLivelitModel(expansion_t)
+                },
+              ],
               ~co_ctx=CoCtx.union([fn.co_ctx, arg.co_ctx]),
               ~probe_targets=
                 SubexpProbeTargets.union_all([

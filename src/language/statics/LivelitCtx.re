@@ -26,6 +26,7 @@ type impl =
   /* Built in (Livelit.re): a new use's model, update and view are OCaml. */
   | Builtin({
       model_default: model_exp,
+      expand: model_exp => option(expansion_exp),
       update: (action_exp, model_exp) => model_exp,
       view: (model_exp, send_action) => view,
     })
@@ -44,10 +45,6 @@ type raw_livelit = {
   use_var: string,
   model_t: TermBase.Typ.t,
   expansion_t: TermBase.Typ.t,
-  /* A use's expansion, given its model as written and as the statics
-     elaborated it: a builtin reads the model as written, and a defined
-     livelit's expansion runs it, so it takes it elaborated (elab). */
-  expand: (~written: model_exp, ~elab: model_exp) => option(expansion_exp),
   action_t: TermBase.Typ.t,
   size: ProjectorShape.t,
   impl,
@@ -85,13 +82,13 @@ let raw_of_builtin = (module B: BuiltinLivelit): raw_livelit => {
   use_var: B.name,
   model_t: B.hazel_model_t,
   expansion_t: B.hazel_expansion_t,
-  expand: (~written, ~elab as _) =>
-    B.model_from_hazel(written)
-    |> Option.map(~f=m => B.expand(m) |> B.expand_to_hazel),
   action_t: B.hazel_action_t,
   size: B.size,
   impl:
     Builtin({
+      expand: written =>
+        B.model_from_hazel(written)
+        |> Option.map(~f=m => B.expand(m) |> B.expand_to_hazel),
       model_default: B.model_to_hazel(B.model_default),
       update: (action: action_exp, model: model_exp) =>
         B.model_to_hazel(

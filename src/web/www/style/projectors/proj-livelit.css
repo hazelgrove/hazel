@@ -53,3 +53,18 @@
     overflow-wrap: anywhere;
     text-align: left;
 }
+
+/* Keep the control available for a retry below the failed write. */
+.livelit > .livelit-refused {
+    flex-direction: column;
+    overflow: auto;
+    justify-content: flex-start;
+}
+.livelit-refused > .livelit-error {
+    padding: 0 1ch;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.livelit-refused > .defined-livelit {
+    font-size: 0.8em;
+}
