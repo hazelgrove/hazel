@@ -905,6 +905,17 @@ module Transition = (EV: EV_MODE) => {
         let-unbox typfun = (TypFun, d');
         switch (typfun) {
         | TypFun(utpat, tfbody, name) =>
+          /* A cast can name a hole like another parameter. Show the binders
+             apart as the stepper prints them, but instantiate the originals. */
+          let shown =
+            switch (mode) {
+            | `Environment => utpat
+            | `Substitution =>
+              Any.written_apart(Exp(d'))
+              |> Any.is_exp
+              |> Option.bind(~f=Exp.tpat_binder)
+              |> Option.value(~default=utpat)
+            };
           /* Rule ITTLam. */
           Step({
             expr:
@@ -920,7 +931,7 @@ module Transition = (EV: EV_MODE) => {
             side_effects: [
               RecordStackFrame(name, None, get_fn_def_id_from_expr(d')),
             ],
-            kind: typ_fun_ap(utpat),
+            kind: typ_fun_ap(shown),
             is_value: false,
           })
         };

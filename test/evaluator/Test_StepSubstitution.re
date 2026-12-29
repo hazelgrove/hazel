@@ -283,6 +283,20 @@ let tests = (
         ~hover_vars=[],
       )
     ),
+    test_case("A cast can supply a sibling's type name", `Quick, () => {
+      check_step(
+        "let f : ? = typfun ?, b -> 1 in let g : poly b, c -> ? = f in g@<Int, Bool>",
+        ~kind=TypFunAp(["b", "b1"]),
+        ~justification="apply type function, substituting b, b1",
+        ~hover_vars=[],
+      );
+      check_step(
+        "let f : ? = typfun b, ? -> 1 in let g : poly a, b -> ? = f in g@<Int, Bool>",
+        ~kind=TypFunAp(["b1", "b"]),
+        ~justification="apply type function, substituting b1, b",
+        ~hover_vars=[],
+      );
+    }),
     test_case(
       "Type application without a type variable names nothing", `Quick, () =>
       check_step(
