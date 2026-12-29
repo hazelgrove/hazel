@@ -705,10 +705,6 @@ let may_decline = (~well_typed, reader, program) =>
   !String.equal(reader.name, "editor")
   && (!well_typed || Programs.has_quotation(program));
 
-/* Typed key by key this is not folded (see "a folded () is no fold when it is
-   typed"), so only the other readers are asked about a text with it. */
-let folded_unit = "^^fold(())";
-
 /* What a display shows of a program is read, by every reader, as the program
    without what the display hides, and that prints the same again. */
 let reads_back =
@@ -716,7 +712,6 @@ let reads_back =
       ~on_read_by_all=ignore,
       ~on_regrouped_quotation=ignore,
       ~on_type_as_text=ignore,
-      ~on_folded_unit=ignore,
       ~well_typed=true,
       display,
       program,
@@ -757,11 +752,11 @@ let reads_back =
       };
       true;
     };
-  if (String.is_substring(text, ~substring=folded_unit)) {
-    on_folded_unit();
-    List.filter(readers, ~f=reader => !String.equal(reader.name, "editor"))
-    |> List.iter(~f=reader => ignore(has_read(reader)));
-  } else if (List.for_all(List.map(readers, ~f=has_read), ~f=Fn.id)) {
+  let results = List.map(readers, ~f=has_read);
+  if (!List.exists(results, ~f=Fn.id)) {
+    QCheck.Test.fail_reportf("no reader checked what is shown:\n%s", text);
+  };
+  if (List.for_all(results, ~f=Fn.id)) {
     on_read_by_all();
   };
   true;

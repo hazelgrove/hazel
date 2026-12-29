@@ -2980,28 +2980,29 @@ let for_projection =
           ~finally=() => reset(),
           () => {
             let unsorted = unsorted(sort, skel, seg);
-            /* A bare tuple is no term in isolation, as its commas belong to
-             * the brackets around it. That is so of no other form, whatever
-             * it is: hence the second arm of each match on a term below. */
+            /* A bare non-empty tuple is no term in isolation, as its commas
+             * or `=` belong to the brackets around it; `()` is complete on its
+             * own. That is so of no other form, whatever it is: hence the
+             * second arm of each match on a term below. */
             switch (sort) {
             | Drv(_) =>
               switch (drv_exp(unsorted)) {
-              | { term: Tuple(_), _ } => None
+              | { term: Tuple([_, ..._]), _ } => None
               | e => Some(Grammar.Drv(Exp(e)))
               }
             | Exp =>
               switch (exp(unsorted)) {
-              | { term: Tuple(_), _ } => None
+              | { term: Tuple([_, ..._]), _ } => None
               | e => Some(Grammar.Exp(e))
               }
             | Pat =>
               switch (pat(unsorted)) {
-              | { term: Tuple(_), _ } => None
+              | { term: Tuple([_, ..._]), _ } => None
               | p => Some(Pat(p))
               }
             | Typ =>
               switch (typ(unsorted)) {
-              | { term: Prod(_), _ } => None
+              | { term: Prod([_, ..._]), _ } => None
               | t => Some(Typ(t))
               }
             | TPat => Some(TPat(tpat(unsorted)))
@@ -3013,12 +3014,12 @@ let for_projection =
             | MPat => Some(MPat(mpat(unsorted)))
             | Label => Some(Label(label(sort, unsorted)))
             /* Default unresolved sort to Exp, matching go_s above.
-             * Reject bare Tuple(_) for the same reason as the Exp
+             * Reject bare non-empty Tuple for the same reason as the Exp
              * branch: at top level it isn't well-structured in
              * isolation. */
             | Any =>
               switch (exp(unsorted)) {
-              | { term: Tuple(_), _ } => None
+              | { term: Tuple([_, ..._]), _ } => None
               | e => Some(Grammar.Exp(e))
               }
             };

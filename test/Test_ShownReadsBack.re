@@ -347,21 +347,18 @@ let reads_back_law = (~quick, ~count, ~modules=true, name, moment) => {
       ~maximum=count * 3 / 20,
       "readings excused for an ill-typed type",
     );
-  let units =
-    QuickAndSlow.aim(~maximum=count / 20, "not typed for a folded ()");
   shown_law(
     ~quick,
     ~count,
     ~modules,
     name,
     moment,
-    ~aims=[by_all, regrouped, types, units],
+    ~aims=[by_all, regrouped, types],
     (~well_typed, display, program) =>
     reads_back(
       ~on_read_by_all=() => QuickAndSlow.reach(by_all),
       ~on_regrouped_quotation=() => QuickAndSlow.reach(regrouped),
       ~on_type_as_text=() => QuickAndSlow.reach(types),
-      ~on_folded_unit=() => QuickAndSlow.reach(units),
       ~well_typed,
       display,
       program,
@@ -695,24 +692,55 @@ let examples = [
       );
     },
   ),
-  /* TODO: after `^^fold(` the `()` is taken for an empty argument list, and is
-     no term when the last `)` comes (Triggers.expand_projector). A text that
-     is read at once, as a file or a paste, is read right. */
   test_case(
-    "Known to fail: a folded () is no fold when it is typed", `Quick, () =>
-    check(
-      option(bool),
-      "read as a fold",
-      Some(false),
-      Test_MenhirFuzz.make_term_parse(folded_unit)
-      |> Option.map(~f=(e: Exp.t) =>
-           switch (e.term) {
-           | Projector(_) => true
-           /* Whatever else is read is no fold. */
-           | _ => false
-           }
-         ),
-    )
+    "A folded () and a string containing ^^fold(()) are read by all readers",
+    `Quick,
+    () => {
+      check(
+        option(bool),
+        "^^fold(()) typed key by key reads as a fold",
+        Some(true),
+        Test_MenhirFuzz.make_term_parse("^^fold(())")
+        |> Option.map(~f=(e: Exp.t) =>
+             switch (e.term) {
+             | Projector(_) => true
+             /* Whatever else is read is no fold. */
+             | _ => false
+             }
+           ),
+      );
+      let display = shown_with();
+      let with_fold = {
+        ...display,
+        fold_case_clauses: true,
+      };
+      List.iter(
+        [(display, "\"^^fold(())\""), (with_fold, "case 1 | _ => () end")],
+        ~f=((d, source)) => {
+          let all_read = ref(false);
+          ignore(
+            reads_back(
+              ~on_read_by_all=() => all_read := true,
+              d,
+              AtOnce.exp(source),
+            ),
+          );
+          check(bool, "all three readers read " ++ source, true, all_read^);
+        },
+      );
+      ignore(
+        reads_back(
+          display,
+          AtOnce.exp("(\"^^fold(())\", of_prop Truth end)"),
+        ),
+      );
+      ignore(
+        reads_back(
+          with_fold,
+          AtOnce.exp("(of_prop Truth end, case 1 | _ => () end)"),
+        ),
+      );
+    },
   ),
 ];
 
