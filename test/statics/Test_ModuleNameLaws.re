@@ -1519,6 +1519,34 @@ let pending_selection = d => {
   run(~through=true, ~ready=false, earlier);
 };
 
+/* A projection or comparison observes whether a cast can finish.
+   Check the evaluator and the stepper on the same elaboration. */
+let observes_cast = (~reader=?, ~ready, ~comparison, source) => {
+  let c = clean(~reader?, source);
+  let verify = (v: Exp.t) => {
+    let answer = Eval.printed_with_ascriptions(v);
+    if (ready) {
+      expect(
+        source,
+        "compatible declarations",
+        comparison ? "true" : "1",
+        answer,
+      );
+    } else {
+      switch (v.term) {
+      | Dot(_) when !comparison => ()
+      | BinOp(Poly(_), _, _) when comparison => ()
+      | _ => fail(source, "expected the observation to wait, got " ++ answer)
+      };
+    };
+  };
+  verify(Eval.evaluate(c.elab));
+  switch (Eval.full_small_step_reduction(~step_limit=200, c.elab)) {
+  | StepLimitExceeded => fail(source, "the observation did not settle")
+  | LimitedCompleted((v, _)) => verify(v)
+  };
+};
+
 /* Two invocations share the site of the parameter. They do not
    share its value. The reader returned with a module can open that
    module, but not one whose proposition names the other argument. */
@@ -1538,36 +1566,12 @@ let proof_call = d => {
       item,
       x,
     );
-  let run = (~same, source) => {
-    let c = clean(source);
-    let check_result = (v: Exp.t) => {
-      let answer = Eval.printed_with_ascriptions(v);
-      if (same) {
-        expect(source, "the two halves from one call", "1", answer);
-      } else {
-        switch (v.term) {
-        | Dot(_) when !d.shadow => ()
-        | BinOp(Poly(_), _, _) when d.shadow => ()
-        | _ =>
-          fail(
-            source,
-            "the propositions name different arguments, got " ++ answer,
-          )
-        };
-      };
-    };
-    check_result(Eval.evaluate(c.elab));
-    switch (Eval.full_small_step_reduction(~step_limit=200, c.elab)) {
-    | StepLimitExceeded => fail(source, "the observation did not settle")
-    | LimitedCompleted((v, _)) => check_result(v)
-    };
-  };
-  run(~same=true, prefix ++ "k(p)");
+  observes_cast(~ready=true, ~comparison=false, prefix ++ "k(p)");
   let different =
     d.shadow
       ? fmt("let f=fun (m:%s) -> ({%s}:?) in f(%s)==f(%s)", view, item, x, y)
       : prefix ++ fmt("let (_,read)=f(%s) in read(p)", y);
-  run(~same=false, different);
+  observes_cast(~ready=false, ~comparison=d.shadow, different);
 };
 
 /* A function can close over a type without mentioning it in its
@@ -1608,6 +1612,44 @@ let printed_capture = d => {
     original,
     apply(printed),
   );
+};
+
+/* The comparison used at a parameter depends on how its argument
+   is observed. In a manifest member it need only meet the other type.
+   Inside a proposition it must be equal. Folding the recursive view
+   must preserve that distinction, including at a cast. */
+let proof_precision = d => {
+  let arg = t => d.shadow ? "[" ++ t ++ "]" : t;
+  let a = arg(ground(d));
+  let b = arg("?");
+  let at = t => fmt("S(%s)", t);
+  let views = quoted => {
+    let view = t => {
+      let p = quoted ? fmt("proof_of let _=([]:[%s]) in true end", t) : t;
+      subviews(d, fmt("{type K=[%s];type P=%s}", at(t), p));
+    };
+    let prefix = fmt("type S(a)=%s in ", view("a"));
+    let check_pair = (l, r) => {
+      let cast =
+        d.other_first
+          ? fmt("({type T=%s}:?)==({type T=%s}:?)", l, r)
+          : fmt("(({type T=%s;let x=1}:?):{type T=%s;let x:Int}).x", l, r);
+      let source = prefix ++ cast;
+      observes_cast(~ready=!quoted, ~comparison=d.other_first, source);
+      let annotation = prefix ++ fmt("fun (m:%s) -> (m:%s)", l, r);
+      if (quoted) {
+        marked(annotation, "the two annotations are different", text =>
+          word(text, "S") || word(text, "P")
+        );
+      } else {
+        ignore(clean(annotation));
+      };
+    };
+    check_pair(view(a), view(b));
+    check_pair(at(a), at(b));
+  };
+  views(false);
+  views(true);
 };
 
 let law = (~more=[], ~paths=true, ~count=120, ~quick=4, ~parts=3, name, holds) => {
@@ -1990,6 +2032,19 @@ let entries = [
     ],
     "a printed function preserves the propositions in its casts",
     printed_capture,
+  ),
+  law(
+    ~quick=2,
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[
+      ("nested signatures", d => !List.is_empty(d.inside)),
+      ("list arguments", d => d.shadow),
+      ("module comparisons", d => d.other_first),
+    ],
+    "folding a recursive type preserves the comparison of its arguments",
+    proof_precision,
   ),
 ];
 
