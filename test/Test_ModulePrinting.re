@@ -210,10 +210,36 @@ let gaps =
     )
   );
 
+let unfinished =
+  Alcotest.test_case(
+    "An unfinished member ends before its sibling and the closing brace",
+    `Quick,
+    () => {
+      Alcotest.check(
+        Alcotest.string,
+        "each item at its own level",
+        "{\n  type T;\n  let x : T\n}",
+        format_twice("{ type T; let x : T }"),
+      );
+      List.iter(
+        [
+          "{ type T; let x : T = 1 }",
+          "{ type T; module X : {} }",
+          "{ let x; let y }",
+          "{ module M = { type T; let x : T } }",
+          "type S = { type T; let x : T } in 0",
+        ],
+        ~f=text =>
+        ignore(format_twice(text))
+      );
+    },
+  );
+
 let tests = (
   "ModulePrinting",
   [
     gaps,
+    unfinished,
     reads_back_law("print and read back", `Quick, quick_programs),
     reads_back_law(
       "print and read back, more",
