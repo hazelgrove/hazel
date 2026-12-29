@@ -62,7 +62,6 @@ let hole: list(TermBase.Any.t) => term;
 let rep_id: t => Id.t;
 let term_of: t => term;
 let unwrap: t => (term, term => t);
-let strip_projectors: t => t;
 /* What is under any Parens and Projector layers, and a function that puts
    those layers back around a replacement. */
 let split_wrappers: t => (t, t => t);
@@ -111,8 +110,16 @@ let module_items_as_written: list(Mod.t) => list(Mod.t);
 /* [note] of the tag of each node in the expression, of any sort, a label among
    them, and of the `=` of each labeled entry: all that
    Grammar.map_exp_annotation goes through, but those of a type object once, in
-   however many places it is. And of each constructor of a sum type. */
-let each_tag: (~on_typ: Typ.t => unit=?, IdTagged.IdTag.t => unit, t) => unit;
+   however many places it is. And of each constructor of a sum type.
+   [on_statement] sees the propositions that synthesize a proof type. */
+let each_tag:
+  (
+    ~on_typ: Typ.t => unit=?,
+    ~on_statement: t => unit=?,
+    IdTagged.IdTag.t => unit,
+    t
+  ) =>
+  unit;
 /* Before evaluation, keep a value quoted by a type referring to its
    definition across the binders introduced by expanding that type.
    [binding] supplies the site a variable used where it was written.

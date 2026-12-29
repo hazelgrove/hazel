@@ -122,6 +122,9 @@ let type_scope: t => list(entry);
 /* From the newest type, possible module, or binding that hides a
    path root. Normal forms of resolved types depend on these. */
 let normal_scope: t => list(entry);
+/* The previous normal scope if this one preserves all successful
+   lookup_alias and lookup_var_named results, or [] to start afresh. */
+let previous_scope: list(entry) => list(entry);
 /* [retail(~from, ~onto)] maps a ctx that extends [from] (physically: a ctx some
    analysis consed onto its entries) to [onto] extended by the same entries, and
    anything else to None. It is for repairing every ctx of an analyzed subtree

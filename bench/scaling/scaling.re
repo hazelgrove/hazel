@@ -140,9 +140,6 @@ let known: list(exception_) = {
        the members before it (Typ.resolved_items). */
     hold(2., Statics, ["module members"]),
     hold(2., Edit, ["module members"]),
-    /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
-       all of them are gone through (Typ.weak_head_normalize). */
-    hold(2., Statics, ["module type chain"]),
     hold(2., Edit, nested),
     /* The edit of nested signatures no longer doubles back through the
        signatures. Statics still repairs every inner context. */
@@ -150,16 +147,12 @@ let known: list(exception_) = {
     /* The fast parser (menhirParser) has no derivations, so these are typed in a
        character at a time. */
     hold(2., Parse, ["nested derivations"]),
-    /* Each T_i is looked up through the whole chain of aliases before it. */
-    hold(2., Statics, ["type chain"]),
     /* Two proof types are compared by the whole expressions in them, at each
        level again: Equality remembers no type that holds an expression. */
     hold(1.5, Statics, ["nested proof types"]),
     /* A type declared inside the proof also makes Typ.resolve_vars_in_exp
        resolve the inner expressions in each enclosing scope. */
     hold(2., Statics, ["nested proof types with types"]),
-    /* Each pattern binds several members among those of the module. */
-    hold(2., Statics, ["module patterns", "module shadowing"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),

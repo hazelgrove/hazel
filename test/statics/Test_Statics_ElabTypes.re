@@ -342,7 +342,7 @@ let check_quotes = (~quoted, drv) => {
 
 type stage =
   | Exact
-  | Elaboration
+  | Elaboration(Statics.Map.t)
   | Residual(bool); /* whether the program was complete */
 
 /* The result of a binder cannot claim a proposition about a value it
@@ -422,9 +422,21 @@ let rec type_of =
     switch (stage) {
     | Residual(_) => true
     | Exact
-    | Elaboration => false
+    | Elaboration(_) => false
     };
   let go = type_of(~at, env);
+  /* A theorem quotes the statement, as a proof object does. Check
+     its elaboration at the source. After substitution the quotation
+     is data, and still supplies the proposition of the proof type. */
+  let proof = statement => {
+    switch (stage) {
+    | Elaboration(info) =>
+      ignore(go(Test_Statics_Prelude.checked_statement(info, statement)))
+    | Exact
+    | Residual(_) => ()
+    };
+    Some(ProofOf(statement) |> temp);
+  };
   /* At elaboration, every argument must supply the input type. A step
      can reveal two *incompatible* types on either side of an application
      checked at ?. For example, ((let z=1 in fun x:Bool -> x):?)(3).
@@ -435,7 +447,7 @@ let rec type_of =
   let check_arg = (fn, actual, expected) => {
     let fits =
       switch (stage, Exp.strip_wrappers(fn).term) {
-      | (Exact | Elaboration, _)
+      | (Exact | Elaboration(_), _)
       | (Residual(_), Constructor(_)) => at_least(actual, expected)
       /* A call which does not store data can make a demand at run time. */
       | (Residual(complete), _) =>
@@ -526,9 +538,8 @@ let rec type_of =
       | Some(lit) => Some(lit.expansion_t)
       }
     | Theorem(p, statement, body) =>
-      ignore(go(statement));
-      type_of(~at, bound(p, Some(ProofOf(statement) |> temp)) @ env, body);
-    | ProofObject(statement) => Some(ProofOf(statement) |> temp)
+      type_of(~at, bound(p, proof(statement)) @ env, body)
+    | ProofObject(statement) => proof(statement)
     | Forall(p, body) =>
       ignore(type_of(~at, bound(p, Some(unknown)) @ env, body));
       Some(Atom(Bool) |> temp);
