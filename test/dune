@@ -8,7 +8,7 @@
 
 (library
  (name hazelTests)
- (modules :standard \ haz3ltest perf_budgets runner_standin)
+ (modules :standard \ haz3ltest perf_budgets runner_standin small_stack)
  (flags
   (:standard -open Core))
  (libraries
@@ -31,8 +31,8 @@
 ; (docs/performance.md). runner_standin is for test_run_node.js.
 
 (executables
- (names haz3ltest perf_budgets runner_standin)
- (modules haz3ltest perf_budgets runner_standin)
+ (names haz3ltest perf_budgets runner_standin small_stack)
+ (modules haz3ltest perf_budgets runner_standin small_stack)
  (flags
   (:standard -open Core -open HazelTests))
  (libraries core hazelTests)
@@ -248,3 +248,21 @@
  (name runtest)
  (deps
   (alias test-support)))
+
+; Long programs with the stack of a browser's worker, not run_node.sh's: a
+; stack is given to node as it starts, so these have a process of their own.
+; Pending #3563: wire test-small-stack into test-quick and runtest once #3563 lands.
+
+(rule
+ (alias test-small-stack)
+ (deps
+  %{bin:node}
+  (env_var NODE_OPTIONS)
+  (env_var HAZEL_TEST_RERUN))
+ (action
+  (run
+   node
+   --stack-size=500
+   --require
+   ./%{dep:idb_stub.js}
+   %{dep:small_stack.bc.js})))

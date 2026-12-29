@@ -108,6 +108,7 @@ let suites =
     /* Pending #3559: [Test_IncrementalSyntax.tests] */
     @ [Test_AfterLayout.tests]
     /* Pending #3560: AfterLayout client tests & Test_CaretReveal */
+    /* Pending #3563: small_stack (Test_SmallStack.tests) */
     @ Test_DynamicTypInfer.tests
     @ Test_CanonicalCompletion.tests
     @ Test_CompletionScoreboard.tests
