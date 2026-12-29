@@ -1,0 +1,378 @@
+// Run with playwright-core and a Chromium executable. Serve the two release
+// builds separately, then run node test/layout_browser.js URL [DEV_URL].
+// Each browser counts its own layouts. Read positions only after the count.
+"use strict";
+const assert = require("node:assert/strict");
+const { chromium } = require("playwright-core");
+
+const frames = page => page.evaluate(() => new Promise(resolve =>
+  requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+// A focus-bar transition is a series of real layouts. Finish the preceding
+// gesture before charging a layout to the next one. The caret blinks forever.
+async function settle(page) {
+  await frames(page);
+  await page.evaluate(() => Promise.allSettled(document.getAnimations()
+    .filter(a => Number.isFinite(a.effect.getComputedTiming().endTime) &&
+      a.playState === "running").map(a => a.finished)));
+  await frames(page);
+}
+
+// Count deliveries by paint opportunity. This leaves layout to Chromium.
+// A second delivery to the same observer need not include the root.
+function audit() {
+  let frame = 0, observer = 0, measuring = 0;
+  const seen = new WeakMap();
+  function tick() { ++frame; requestAnimationFrame(tick); }
+  requestAnimationFrame(tick);
+  window.layout = {owner: 0, calls: [], outside: 0, displays: 0, duplicate: 0};
+  window.ResizeObserver = class extends ResizeObserver {
+    constructor(callback) {
+      const id = ++observer;
+      super((entries, self) => {
+        if (entries.some(e => e.target === document.documentElement)) layout.owner = id;
+        layout.calls.push([frame, id]);
+        measuring = id;
+        try { callback(entries, self); } finally { measuring = 0; }
+      });
+    }
+  };
+  const bounds = Element.prototype.getBoundingClientRect;
+  Element.prototype.getBoundingClientRect = function() {
+    const inPass = measuring !== 0 && measuring === layout.owner;
+    if (layout.viewport && (this.id === "main" || this.classList.contains("cull-scope"))) {
+      layout.viewport.push([frame, inPass, this.id || "code"]);
+    }
+    if (this.classList.contains("offside-wrapper")) {
+      ++layout.displays;
+      if (!inPass) ++layout.outside;
+      if (seen.get(this) === frame) ++layout.duplicate;
+      seen.set(this, frame);
+    }
+    return bounds.call(this);
+  };
+}
+
+async function scratch(page, source, token) {
+  await page.locator(".mode-name select").selectOption("Scratch");
+  await page.locator("#page").focus();
+  await frames(page);
+  await page.locator(".code-editor").first().click({position: {x: 50, y: 10}});
+  await page.keyboard.press("Control+a");
+  await frames(page);
+  await page.evaluate(text => navigator.clipboard.writeText(text), source);
+  await page.keyboard.press("Control+v");
+  await page.locator(".code-editor").first().getByText(token, {exact: true}).first().waitFor();
+  await settle(page);
+}
+
+async function focus(page, name, nth = 0) {
+  const term = page.locator(".code-editor").first()
+    .getByText(name, {exact: true}).nth(nth);
+  await term.scrollIntoViewIfNeeded();
+  const r = await term.boundingBox();
+  await page.mouse.click(r.x + r.width - 1, r.y + r.height / 2);
+  await settle(page);
+}
+
+async function probe(page, name, nth) {
+  await focus(page, name, nth);
+  await page.keyboard.press("Control+e");
+  const display = page.locator(".offside-wrapper .live-offside").first();
+  await display.locator(".sample").first().waitFor();
+  await settle(page);
+  return display;
+}
+
+const position = page => page.evaluate(() => {
+  const main = document.querySelector("#main");
+  const caret = document.querySelector(".code-editor.selected #caret");
+  const pane = main.getBoundingClientRect();
+  const box = caret?.closest(".code-scroll");
+  const rect = box?.getBoundingClientRect();
+  const row = caret?.getBoundingClientRect();
+  const sample = document.querySelector(".indicated-sample")?.getBoundingClientRect();
+  const drawer = document.querySelector(".below-wrapper")?.getBoundingClientRect();
+  return {
+    top: main.scrollTop, left: box?.scrollLeft, y: row?.top,
+    visible: !!row && row.height > 0 && row.top >= pane.top - 1 &&
+      row.bottom <= pane.bottom + 1,
+    sample: sample && sample.width > 0 && sample.left >= rect.left - 1 &&
+      sample.right <= rect.right + 1 && sample.top >= pane.top - 1 &&
+      sample.bottom <= pane.bottom + 1,
+    drawer: drawer?.height, sampleX: sample?.left
+  };
+});
+
+function near(actual, expected, label) {
+  assert(Math.abs(actual - expected) <= 1, label + " was " + actual + ", expected " + expected);
+}
+
+async function harness(browser, url, check) {
+  const page = await browser.newPage({permissions: ["clipboard-read", "clipboard-write"],
+    viewport: {width: 820, height: 400}});
+  page.setDefaultTimeout(15000);
+  const errors = [];
+  page.on("pageerror", e => errors.push(e.message));
+  page.on("console", msg => {
+    if (msg.type() === "error" && msg.text().includes("AfterLayout")) errors.push(msg.text());
+  });
+  await page.addInitScript(audit);
+  await page.goto(url);
+  const session = await page.context().newCDPSession(page);
+  await session.send("Performance.enable");
+  const total = async () => (await session.send("Performance.getMetrics")).metrics
+    .find(m => m.name === "LayoutCount").value;
+  const counts = {};
+  async function key(group, name) {
+    const before = await total();
+    await page.keyboard.press(name);
+    await settle(page);
+    (counts[group] ??= []).push(await total() - before);
+    return position(page);
+  }
+  return {page, key, counts, check, errors, scrolls: {}};
+}
+
+async function editing({page, key, scrolls}) {
+  await scratch(page, "let x = 1 in\nlet y = x + 2 in\nx + y", "y");
+  await probe(page, "x", 0);
+  await focus(page, "x", 2);
+  await page.keyboard.press("ArrowLeft");
+  await settle(page);
+  let last = await position(page);
+  for (let i = 0; i < 13; ++i) {
+    const next = await key("enter", "Enter");
+    assert(next.visible, "caret after Enter " + i);
+    if (last.top > 0) near(next.y, last.y, "typing at the margin");
+    last = next;
+  }
+  assert(last.top > 0, "typing must reach the bottom margin");
+  await page.setViewportSize({width: 820, height: 250});
+  await settle(page);
+  const smaller = await position(page);
+  near(smaller.top, last.top, "resizing without a key");
+  const up = await key("move", "ArrowUp");
+  assert(up.visible && up.top > last.top, "follow in the smaller pane");
+  for (const action of ["2", "Backspace", "ArrowLeft", "Delete"]) {
+    assert((await key("edit", action)).visible, action);
+  }
+  scrolls.typing = [last.top, smaller.top, up.top];
+}
+
+async function fontAndScroll({page, scrolls}) {
+  await page.setViewportSize({width: 890, height: 300});
+  await scratch(page, Array.from({length: 24}, (_, i) => i + 1).join("+\n"), "24");
+  await focus(page, "22");
+  const font = async pt => {
+    await page.evaluate(n => document.documentElement.style.setProperty("--base-font-size", n + "pt"), pt);
+    await settle(page);
+    return position(page);
+  };
+  const first = await position(page);
+  const big = await font(18);
+  assert(first.visible && big.visible && big.top > first.top, "follow the visible caret on a font change");
+  const small = await font(11);
+  assert(small.visible && small.top < big.top, "shrink the font");
+  await page.evaluate(() => { document.querySelector("#main").scrollTop = 99; });
+  await settle(page);
+  const manual = await position(page);
+  near(manual.top, 99, "manual scroll");
+  const away = await font(16);
+  assert(!manual.visible && !away.visible, "the hidden caret stays out of view");
+  scrolls.font = [first.top, big.top, small.top, manual.top, away.top];
+}
+
+const cards = `type Suit = + Spades + Hearts + Clubs in
+type Rank = + Ace + King + Two in
+let f = fun s ->
+  s in
+let _ = "a line of code that is long enough to need a scroll sideways here" in
+(f("x"), f([(Spades, Ace), (Hearts, King), (Clubs, Two)]), f("y"))`;
+
+async function samples({page, key, scrolls, check}) {
+  await page.setViewportSize({width: 820, height: 520});
+  await scratch(page, cards, "Rank");
+  const probeBox = await probe(page, "s", 1);
+  await probeBox.focus();
+  await settle(page);
+  const first = await position(page);
+  const second = await key("sample", "ArrowRight");
+  const third = await key("sample", "ArrowRight");
+  assert(first.sample && second.sample && third.sample, "each selected sample fits");
+  assert(second.left > first.left && third.left < second.left, "follow the long line and back");
+  scrolls.samples = [first.left, second.left, third.left];
+  const open = await key("drawer", "Control+ArrowDown");
+  const taller = await key("value", "ArrowLeft");
+  const shorter = await key("value", "ArrowLeft");
+  const close = await key("drawer", "Control+ArrowUp");
+  assert(taller.drawer > open.drawer && shorter.drawer < taller.drawer && !close.drawer, "grow, shrink and close the drawer");
+  for (const v of [open, taller, shorter, close]) {
+    near(v.top, first.top, "page at the top");
+    near(v.y, first.y, "line owning the drawer");
+    if (check) assert(v.sample, "drawer sample in view");
+  }
+  scrolls.drawerLeft = [open.left, taller.left, shorter.left, close.left];
+  scrolls.drawer = [open.top, taller.top, shorter.top, close.top];
+}
+
+// Grow the same drawer in the middle of a scrolled program.
+async function scrolledDrawer({page, scrolls}) {
+  const body = cards.replace("\n(f(", "\nlet _ = (f(");
+  const source = "let _ = 0 in\n".repeat(20) + body + " in\n" + "1+\n".repeat(16) + "1";
+  await scratch(page, source, "Rank");
+  const display = await probe(page, "s", 1);
+  await display.focus();
+  await settle(page);
+  await display.evaluate(el => el.scrollIntoView({block: "center"}));
+  await settle(page);
+  const first = await position(page);
+  assert(first.top > 0 && first.sample, "probe in a scrolled pane");
+  scrolls.scrolledDrawer = [first.top];
+  const heights = [];
+  for (const k of ["Control+ArrowDown", "ArrowRight", "ArrowRight", "Control+ArrowUp"]) {
+    await page.keyboard.press(k);
+    await settle(page);
+    const next = await position(page);
+    near(next.top, first.top, k + " at a nonzero scroll");
+    near(next.y, first.y, k + " on the probe line");
+    scrolls.scrolledDrawer.push(next.top);
+    heights.push(next.drawer);
+  }
+  assert(heights[1] > heights[0] && heights[2] < heights[1] && !heights[3],
+    "scrolled drawer grows, shrinks and closes");
+}
+
+// Even a one-character program exposes the clipping at a narrow width.
+async function one({page, check, scrolls}) {
+  await page.setViewportSize({width: 390, height: 420});
+  await page.evaluate(() => document.documentElement.style.removeProperty("--base-font-size"));
+  await scratch(page, "1", "1");
+  const display = await probe(page, "1", 0);
+  await display.focus();
+  await page.setViewportSize({width: 85, height: 420});
+  await settle(page);
+  await page.locator(".code-scroll").first().evaluate(box => { box.scrollLeft = box.scrollWidth; });
+  await settle(page);
+  const before = await position(page);
+  await page.keyboard.press("Control+ArrowDown");
+  await settle(page);
+  const open = await position(page);
+  await page.keyboard.press("Control+ArrowUp");
+  await settle(page);
+  const close = await position(page);
+  assert(before.sample && before.left > 0 && open.drawer && !close.drawer, "probe on 1");
+  if (check) assert(open.sample && close.sample, "1 follows its focused probe");
+  scrolls.one = [before.left, open.left, close.left];
+  scrolls.sampleX = [before.sampleX, open.sampleX, close.sampleX];
+}
+
+// Scroll far enough to replace the whole visible range. The first paint
+// needs the new probes even though geometry is measured after that render.
+async function rows({page, check, scrolls}) {
+  await page.setViewportSize({width: 820, height: 400});
+  const source = Array.from({length: 55}, (_, i) => "let x" + i + " = " + i + " in");
+  await scratch(page, source.join("\n") + "\nx54", "x0");
+  await page.keyboard.press("Control+p");
+  await page.locator(".offside-wrapper").first().waitFor({state: "attached"});
+  await settle(page);
+  scrolls.rows = [];
+  for (const top of [0, 420, 810]) {
+    const {paints, reads, actual} = await page.evaluate(async target => {
+      const main = document.querySelector("#main");
+      const paints = [];
+      layout.viewport = [];
+      main.scrollTop = target;
+      for (let i = 0; i < 4; ++i) {
+        await new Promise(requestAnimationFrame);
+        paints.push(Array.from(document.querySelectorAll(".offside-wrapper"),
+          el => Number(el.dataset.row)));
+      }
+      const reads = layout.viewport;
+      layout.viewport = null;
+      return {paints, reads, actual: main.scrollTop};
+    }, top);
+    near(actual, top, "scroll to automatic probes");
+    const first = paints[0];
+    assert(first.length && first.length < source.length, "some rows culled");
+    assert.deepEqual(first, paints.at(-1), "first paint already has the scrolled rows");
+    scrolls.rows.push([actual, first[0], first.at(-1)]);
+    if (check) {
+      assert(reads.length && reads.every(r => r[1]), "viewport outside the layout pass");
+      const distinct = new Set(reads.map(([f, , name]) => f + "/" + name));
+      assert.equal(distinct.size, reads.length, "one read per pane and code container");
+    }
+  }
+  assert(scrolls.rows[2][1] > scrolls.rows[0][2], "scroll beyond the first range");
+  await page.keyboard.press("Control+p");
+  await settle(page);
+}
+
+async function cells({page, scrolls}) {
+  await page.evaluate(() => document.documentElement.style.setProperty("--base-font-size", "12pt"));
+  await page.setViewportSize({width: 1120, height: 920});
+  await page.locator(".mode-name select").selectOption("Exercises");
+  await settle(page);
+  const editors = page.locator(".code-editor");
+  const top = () => page.locator("#main").evaluate(el => el.scrollTop);
+  await page.evaluate(() => { document.querySelector("#main").scrollTop = 100; });
+  await settle(page);
+  const initial = await top();
+  near(initial, 100, "scrolled exercises");
+  scrolls.cells = [initial];
+  for (const i of [0, 1, 0]) {
+    const b = await editors.nth(i).boundingBox();
+    await page.mouse.click(b.x + 50 + i * 70, b.y + 18);
+    await settle(page);
+    assert(await editors.nth(i).evaluate(e => e.classList.contains("selected")), "select cell " + i);
+    scrolls.cells.push(await top());
+    near(scrolls.cells.at(-1), initial, "switching cells");
+  }
+}
+
+async function run(url, check) {
+  const browser = await chromium.launch({executablePath: process.env.CHROMIUM || "/usr/bin/chromium"});
+  try {
+    const h = await harness(browser, url, check);
+    await editing(h);
+    await fontAndScroll(h);
+    await samples(h);
+    await scrolledDrawer(h);
+    await one(h);
+    await rows(h);
+    await cells(h);
+    const stats = await h.page.evaluate(() => {
+      const {calls, owner, displays, outside, duplicate} = layout;
+      const passes = calls.filter(a => a[1] === owner).map(a => a[0]);
+      return {passes: passes.length, frames: new Set(passes).size, displays, outside, duplicate};
+    });
+    console.log(check ? "branch" : "dev", browser.version(),
+      JSON.stringify({counts: h.counts, scroll: h.scrolls, stats, errors: h.errors}));
+    assert.deepEqual(h.errors, [], "page errors");
+    if (check) {
+      assert(stats.passes && stats.displays, "exercise the page observer and display reads");
+      assert.equal(stats.frames, stats.passes, "one page pass per frame");
+      assert.equal(stats.outside, 0, "display bounds only after layout");
+      assert.equal(stats.duplicate, 0, "one display read per frame");
+    }
+    return {counts: h.counts, scroll: h.scrolls};
+  } finally {
+    await browser.close();
+  }
+}
+
+async function main() {
+  const [url, dev] = process.argv.slice(2);
+  assert(url, "node test/layout_browser.js URL [DEV_URL]");
+  const [branch, base] = await Promise.all([run(url, true), dev && run(dev, false)]);
+  if (!dev) return;
+  for (const [name, keys] of Object.entries(branch.counts)) {
+    assert.equal(keys.length, base.counts[name].length, name);
+    keys.forEach((n, i) => assert(n <= base.counts[name][i],
+      name + " key " + i + " used " + n + " layouts against " + base.counts[name][i]));
+  }
+  for (const group of ["typing", "samples", "rows", "cells"]) {
+    assert.deepEqual(branch.scroll[group], base.scroll[group], group + " scrolled place");
+  }
+}
+main().catch(e => { console.error(e); process.exitCode = 1; });
