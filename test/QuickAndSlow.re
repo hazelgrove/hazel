@@ -192,7 +192,8 @@ let law =
     ) => {
   let fixed = fixed && !is_fresh;
   let seed = fixed ? fixed_seed : seed;
-  let first = fixed ? Some(Stdlib.Random.State.make([|seed|])) : None;
+  /* A state of its own for each case, as they can run in different processes */
+  let first = () => fixed ? Some(Stdlib.Random.State.make([|seed|])) : None;
   let long = fixed ? Some(false) : None;
   /* Aim for a few seconds of work. The quick count estimates how many
      draws fit in half a second. Without it, use QCheck's usual 100.
@@ -244,7 +245,8 @@ let law =
         reports := [r, ...reports^];
         r;
       };
-    let rand = i == 0 ? first : Some(Stdlib.Random.State.make([|seed, i|]));
+    let rand =
+      i == 0 ? first() : Some(Stdlib.Random.State.make([|seed, i|]));
     let (_, _, run) =
       on(~rand, `Slow, slow_name, share, slow_cases, counted);
     let passed = ref(false);
@@ -277,5 +279,5 @@ let law =
   };
   let slow = List.init(parts, ~f=part);
   quick == 0
-    ? slow : [on(~rand=first, `Quick, name, quick, cases, holds), ...slow];
+    ? slow : [on(~rand=first(), `Quick, name, quick, cases, holds), ...slow];
 };

@@ -60,6 +60,7 @@ let fixed_law = () => {
   let sum = QuickAndSlow.aim("in sum");
   QuickAndSlow.law(
     ~fixed=true,
+    ~quick=2,
     ~count=10,
     ~parts=3,
     ~aims=[sum],

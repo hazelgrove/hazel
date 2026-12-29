@@ -737,14 +737,16 @@ test('a failed part runs again alone at the original suite index', runner, () =>
 });
 
 test('a fixed law draws the same at every seed, unless it is asked to draw anew', runner, () => {
-  const drawn = (env = {}) => {
-    const { status, stdout } = runLaw(1, 'fixed', [], env);
+  const drawn = (env = {}, shards = 1) => {
+    const { status, stdout } = runLaw(shards, 'fixed', [], env);
     assert.equal(status, 0, stdout);
     // How many it tried and their sum
     return stdout.match(/^Law: .+$/m)[0];
   };
   const fixed = drawn();
   assert.match(fixed, /: 10 tried, /);
+  // Also where the quick case runs in another process than the first slow part
+  assert.equal(drawn({}, 2), fixed);
   const elsewhere = { QCHECK_SEED: '2469' };
   assert.equal(drawn(elsewhere), fixed);
   assert.equal(drawn({ QCHECK_LONG: '1', QCHECK_LONG_FACTOR: '3' }), fixed);
