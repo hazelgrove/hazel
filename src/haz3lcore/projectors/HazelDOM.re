@@ -601,11 +601,8 @@ let rec read_elem =
   | (SpliceValue, Some(arg)) =>
     let* (id, value) = UserLivelitEval.of_splice_ref(arg);
     let+ node = dom.splice_view(id, Some(value));
-    Node.span(
-      ~key="livelit-splice-result-" ++ id,
-      ~attrs=[Attr.classes(["livelit-splice-result"])],
-      [node],
-    );
+    /* A read-only result may appear several times among siblings. */
+    Node.span(~attrs=[Attr.classes(["livelit-splice-result"])], [node]);
   | (SpliceCode | SpliceValue, None)
   | (Text | Leaf(_) | Parent(_) | Labeled(_) | Custom, None)
   | (Break, Some(_)) => None

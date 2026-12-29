@@ -225,6 +225,36 @@ let ^r = {
       },
     ),
     test_case(
+      "read-only results can repeat alongside one editor",
+      `Quick,
+      () => {
+        let repeated =
+          String.substr_replace_first(
+            source,
+            ~pattern="Pure(Splice(m))",
+            ~with_=
+              {|Pure(Div([], [Splice(m), SpliceResult(m), SpliceResult(m)]))|},
+          );
+        let box = inline(repeated);
+        let results = H.select(box, ~selector=".livelit-splice-result");
+        check(int, "two results", 2, List.length(results));
+        List.iter(results, ~f=(node: H.t) =>
+          switch (node) {
+          | Element({ key, _ }) =>
+            check(option(string), "unkeyed result", None, key)
+          | Text(_)
+          | Widget => fail("expected a result element")
+          }
+        );
+        check(
+          int,
+          "one editor",
+          1,
+          List.length(H.select(box, ~selector=".livelit-splice")),
+        );
+      },
+    ),
+    test_case(
       "one editor per splice, including nested views",
       `Quick,
       () => {

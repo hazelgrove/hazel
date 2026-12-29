@@ -333,13 +333,8 @@ module M: Projector = {
          expand. For a single SpliceRef the source id belongs to the
          code inside the generated reference, so looking up that id
          would pass the code alone to view and update. */
-      let argument =
-        switch (Exp.strip_wrappers(elab_term).term) {
-        | Ap(_, _, arg) => Some(arg)
-        | _ => Exp.find_by_id(Exp.rep_id(model), elab_term)
-        };
-      switch (argument) {
-      | Some(model_elab) =>
+      switch (Exp.strip_wrappers(elab_term).term) {
+      | Ap(_, _, model_elab) =>
         let view =
           UserLivelitEval.view(~handlers=view_handlers, ~use=info.id);
         let viewed = with_splice_values(info, model_elab);
@@ -354,9 +349,13 @@ module M: Projector = {
             (value, model_elab, html)
           )
         );
-      /* The statics elaborate every use's model in place. */
-      | None => Error("No elaborated model")
-      };
+      /* Only an application carries the argument of expand. Refuse
+         any other form instead of guessing which term is the model. */
+      | _ =>
+        Error(
+          "Expected the elaborated livelit expansion to be an application.",
+        )
+      }
     };
 
   /* The widest a box saying why a use can't be drawn gets, in columns,
