@@ -1726,6 +1726,27 @@ let tests = (
     holds_of(
       "let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x",
     ),
+    /* The sum disappears from the term before the quotation does.
+       A checked constructor must keep its meaning, even if an outer
+       module or another sum gives that name a different one. */
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "module M={let y=true} in type S=+M in {type P=proof_of M==M end}",
+    ),
+    holds_of(
+      ~require_complete=true,
+      "module M={let y=true} in type S=+M(Int) in type U=+M(Bool) in let p:proof_of (M(1):S)==(M(1):S) end=proof_object (M(1):S)==(M(1):S) end in 1",
+    ),
+    holds_of(
+      ~require_complete=true,
+      "type S(t)=+M(t) in theorem t=M@<Int>(1)==M@<Int>(1) in (t:proof_of M@<Int>(1)==M@<Int>(1) end)",
+    ),
+    holds_of("type S(t)=+M(t) in proof_object M(1)==M(1) end"),
+    holds_of(
+      ~require_complete=true,
+      "let p:proof_of (type S=+M in M)==(type S=+M in M) end=proof_object (type S=+M in M)==(type S=+M in M) end in 1",
+    ),
     /* An escaping proposition is marked. Every other part of the
        type still holds after the bound value has been substituted. */
     holds_of(

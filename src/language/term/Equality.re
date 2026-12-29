@@ -219,6 +219,16 @@ let rec quoted_name = (e: Exp.t) =>
   switch (e.term) {
   | Var(_)
   | Constructor(_, None) => true
+  /* In a quotation the constructor is still the name that was read.
+     Elaboration can put its declaration and implicit arguments on it.
+     A value substituted for a variable has the variable's site instead. */
+  | Constructor(c, Some(_))
+  | TypAp({ term: Constructor(c, _), _ }, _) =>
+    switch (e.annotation.quoted) {
+    | Some(FreeName(n)) =>
+      Option.exists(TyVar.as_written(n), ~f=String.equal(c))
+    | _ => false
+    }
   | Parens(root)
   | Projector(_, root)
   | Dot(root, _) => quoted_name(root)

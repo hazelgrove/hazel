@@ -70,6 +70,33 @@ include StaticsBase;
 let add_info = Map.add_info;
 let add_missing_info = Map.add_missing_info;
 
+/* The declaration of a quoted constructor is gone by the time the
+   proposition is read back from a value. Keep the constructor the
+   checker chose at this occurrence, including its type arguments.
+   A second sum can declare the same name and a module can hide it. */
+let checked_constructors = (m, ty) =>
+  if (!Typ.has_proof(ty)) {
+    ty;
+  } else {
+    let f_exp = (continue, e: Exp.t) =>
+      switch (e.term, e.annotation.quoted) {
+      | (Constructor(_, None), Some(FreeName(_))) =>
+        switch (Map.lookup_exp(Exp.rep_id(e), m)) {
+        | Some(info) => info.elab_term
+        | None => e
+        }
+      | _ => continue(e)
+      };
+    Typ.map_term(
+      ~f_exp,
+      ~f_typ=
+        TypWalk.once((continue, ty) =>
+          Typ.has_proof(ty) ? continue(ty) : ty
+        ),
+      ty,
+    );
+  };
+
 /* A proof quotes its proposition. A result type cannot keep referring
    to one of the values bound here once that binding is out of scope.
    Use the context of the proposition to distinguish shadowed names. */
@@ -2083,16 +2110,30 @@ and uexp_to_info_map_core =
     (exp_co_ctxs, exp_probe_targets, exp_elabs, m);
   };
 
-  /* A proof carries the same free names as its proposition in a
-     proof type. Resolve them before checking its parts so the evaluator
-     sees the same paths at their individual ids and in the whole. */
-  let proposition = (e, m) =>
-    go(
-      ~ctx,
-      ~ana=Atom(Bool) |> Typ.temp,
-      Typ.resolve_vars_in_exp(ctx, e),
-      m,
-    );
+  /* Check the statement against Bool. The proof quotes what was
+     written, including local binders, without the casts inserted to
+     check it. Its statement and type must close over the same names. */
+  let proposition = (e, m) => {
+    let e = Typ.resolve_vars_in_exp(ctx, e);
+    let (info, _, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
+    let ty =
+      Typ.temp(ProofOf(without_inserted_ascription(e)))
+      |> checked_constructors(m);
+    let statement =
+      switch (Typ.term_of(embedded_typ(ctx, ty))) {
+      | ProofOf(e) => e
+      | _ => assert(false)
+      };
+    /* The ids inside the quotation also denote what the program
+       holds at them, even when checking put a cast around a part. */
+    let entries = ref(m);
+    let f_exp = (continue, e) => {
+      entries := record_program([e], entries^);
+      continue(e);
+    };
+    ignore(Exp.map_term(~f_exp, ~f_typ=(_, ty) => ty, statement));
+    (info, statement, ty, entries^);
+  };
 
   // This is the case where we aren't a singleton labeled tuple
   let default_case = () => {
@@ -4024,18 +4065,8 @@ and uexp_to_info_map_core =
         m,
       );
     | Theorem({ term: Var(_), _ } as p, e1, e2) =>
-      let (e1', e1_elab, m) = proposition(e1, m);
-      let p' =
-        binder_info(
-          ~ana=
-            ImplicitQuantification.resolve_written(
-              ctx,
-              /* Quote the proposition as written, even when rechecking
-                 the elaboration that checks it against Bool. */
-              Typ.fresh(ProofOf(without_inserted_ascription(e1))),
-            ),
-          p,
-        );
+      let (e1', e1_elab, ty, m) = proposition(e1, m);
+      let p' = binder_info(~ana=ty, p);
       let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
       let (p, p_elab, m) =
         go_pat(
@@ -4067,7 +4098,7 @@ and uexp_to_info_map_core =
         m,
       );
     | Theorem(p, e1, e2) =>
-      let (e1', e1_elab, m) = proposition(e1, m);
+      let (e1', e1_elab, _, m) = proposition(e1, m);
       let p' = binder_info(~ana=syn, p);
       let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
       let (p, p_elab, m) =
@@ -4102,14 +4133,10 @@ and uexp_to_info_map_core =
         m,
       );
     | ProofObject(e) =>
-      let (info, e_elab, m) = proposition(e, m);
+      let (info, e_elab, ty, m) = proposition(e, m);
       add(
         ~elab_term=ProofObject(e_elab) |> rewrap,
-        ~elab_syn_ty=
-          ImplicitQuantification.resolve_written(
-            ctx,
-            Typ.temp(ProofOf(without_inserted_ascription(e))),
-          ),
+        ~elab_syn_ty=ty,
         ~marks=[],
         /* Evaluation records the theorem with its variables' values. */
         ~co_ctx=info.co_ctx,
@@ -6707,6 +6734,7 @@ and utyp_to_ty_and_info_map =
      against, and shown in messages, is the one it hides (#2177) */
   let ty =
     info.ty
+    |> checked_constructors(m)
     |> Typ.forget_projectors
     |> Kinding.erase_kind_errors(~known=Map.kind_of(m), ctx)
     |> Typ.unbound_to_unknown(ctx);
@@ -8420,7 +8448,7 @@ and type_decl_to_info_map =
         ~warnings=Warning.type_binding(ctx, decl.binder, decl.typ),
         m,
       );
-    let ctx_alias = TypeDecl.bind(ctx, decl);
+
     /* The definition as resolved, where the alias and any head parameters
        bind themselves, so the info names each binder as [decl.typ] does. */
     let (def_info, m) =
@@ -8432,6 +8460,11 @@ and type_decl_to_info_map =
         decl.def,
         m,
       );
+    let decl = {
+      ...decl,
+      typ: checked_constructors(m, decl.typ),
+    };
+    let ctx_alias = TypeDecl.bind(ctx, decl);
     /* Report an alias that needs its own entries at the definition. */
     let m =
       mark_own_entries(

@@ -203,6 +203,8 @@ let random_laws =
 let forms = () =>
   List.iter(
     [
+      "theorem [] = fun _ -> undefined in undefined",
+      "module M={} in type S=+M in proof_object M==M end",
       /* The tuple type crosses the module boundary inside an ascription. */
       "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
       "(x=()):: (module x = () in _)",
