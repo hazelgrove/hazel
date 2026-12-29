@@ -6193,8 +6193,17 @@ let quoted_value = (ctx, e: TermBase.Exp.t) => {
         ? module_path(term, temp(Var(v.name)))
         : bound(term, FreeName(v.name));
     | Some(Constructor(v)) => bound(e.term, FreeName(v.name))
-    | Some(Variable(_))
-    | None => e
+    /* A missing binding is a result too. An annotation can next be
+       read below a pattern that would otherwise capture this name.
+       Only a variable bound by the quotation itself stays unmarked. */
+    | None =>
+      switch (e.term) {
+      | Var(name)
+      | Constructor(name, None) =>
+        bound(e.term, FreeName(TyVar.of_written(name)))
+      | _ => e
+      }
+    | Some(Variable(_)) => e
     }
   };
 };

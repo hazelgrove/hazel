@@ -877,6 +877,22 @@ let tests = (
         ~count=3000,
       ),
     ),
+    Alcotest.test_case(
+      "A free value in a proposition stays free below a new pattern",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "(case ? | y => () end) : proof_of [y] end",
+          "(fun y -> ()) : proof_of y end",
+          "(let m = {let x=true} in ()) : proof_of m.x end",
+        ],
+        ~f=src => {
+          let (m, _) = StandaloneProgram.statics_and_elab(parse_exp(src));
+          Alcotest.(check(list(string)))(src, [], unresolved_types(m));
+        },
+      )
+    ),
     module_interface_preservation,
     multihole_type_exclusion,
     analytic_expectation_regressions,
