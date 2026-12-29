@@ -811,6 +811,15 @@ let found = [
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
   (
+    "a separator after a broken abstract type still starts the next item",
+    [
+      "1:{type ^_^; type B}",
+      "1:{type ^_^; ?}",
+      "{ type y = { type#c#?_? ; type(o(z)) } }",
+      "^o^ @< {type i; type ^_^; ?; ?} > @< Nat >",
+    ],
+  ),
+  (
     "a saved trigger separates its argument from the preceding keyword",
     [
       "let x=1 in^^probe((x))",
