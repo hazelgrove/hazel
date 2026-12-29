@@ -105,6 +105,7 @@ let suites =
     @ [Test_SampleSelection.tests]
     @ Test_Indentation.tests
     /* Pending #3548: [Test_ModuleCompletion.tests] */
+    /* Pending #3559: [Test_IncrementalSyntax.tests] */
     @ Test_DynamicTypInfer.tests
     @ Test_CanonicalCompletion.tests
     @ Test_CompletionScoreboard.tests
