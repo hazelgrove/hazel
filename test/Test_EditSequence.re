@@ -113,14 +113,32 @@ let view_page = (m: History.Model.t): unit =>
     )
   );
 
-let eval_result_of_scratch =
-    (m: History.Model.t)
-    : option(Language.ProgramResult.t(Language.ProgramResult.inner)) =>
+let scratch_cell = (m: History.Model.t): option(CellEditor.Model.t) =>
   switch (m.current.editors) {
   | Scratch(sm)
   | Documentation(sm) =>
     switch (List.nth(sm.scratchpads, sm.current)) {
-    | Some({ kind: Code({ editor: cell, _ }), _ }) =>
+    | Some({ kind: Code({ editor: cell, _ }), _ }) => Some(cell)
+    | Some({ kind: Drv(_), _ })
+    | None => None
+    }
+  | Exercises(_)
+  | Config(_)
+  | Tutorial(_) => None
+  };
+
+/* The value that the cell holds and shows, not a new evaluation */
+let shown_value = (m: History.Model.t): option(Language.Exp.t) =>
+  Option.bind(scratch_cell(m), ~f=cell =>
+    EvalResult.Model.get_value(cell.result)
+  );
+
+let eval_result_of_scratch =
+    (m: History.Model.t)
+    : option(Language.ProgramResult.t(Language.ProgramResult.inner)) =>
+  Option.map(
+    scratch_cell(m),
+    ~f=(cell): Language.ProgramResult.t(Language.ProgramResult.inner) => {
       let settings = m.current.globals.settings.core;
       let statics = CodeEditable.Model.get_statics(cell.editor);
       let prev =
@@ -131,33 +149,26 @@ let eval_result_of_scratch =
           ~probe_all=settings.probe_all,
           statics.info_map,
         );
-      Some(
-        switch (
-          Language.Evaluator.evaluate_and_limit(
-            ~step_limit=20_000,
-            ~prev,
-            ~eval_info=eval_info_map,
-            ~env=Language.Builtins.env_init,
-            statics.elaborated,
-          )
-        ) {
-        | LimitedCompleted((result, state)) =>
-          ResultOk({
-            result,
-            state: Language.EvaluatorState.clear_transient(state),
-          })
-        | StepLimitExceeded => ResultFail(Timeout)
-        | exception (Language.EvaluatorError.Exception(reason)) =>
-          ResultFail(EvaulatorError(reason))
-        },
-      );
-    | Some({ kind: Drv(_), _ })
-    | None => None
-    }
-  | Exercises(_)
-  | Config(_)
-  | Tutorial(_) => None
-  };
+      switch (
+        Language.Evaluator.evaluate_and_limit(
+          ~step_limit=20_000,
+          ~prev,
+          ~eval_info=eval_info_map,
+          ~env=Language.Builtins.env_init,
+          statics.elaborated,
+        )
+      ) {
+      | LimitedCompleted((result, state)) =>
+        ResultOk({
+          result,
+          state: Language.EvaluatorState.clear_transient(state),
+        })
+      | StepLimitExceeded => ResultFail(Timeout)
+      | exception (Language.EvaluatorError.Exception(reason)) =>
+        ResultFail(EvaulatorError(reason))
+      };
+    },
+  );
 
 let evaluate_scratch = (m: History.Model.t): History.Model.t =>
   switch (eval_result_of_scratch(m)) {
@@ -1163,11 +1174,11 @@ let evaluates =
       ~attempt=_ => (),
       ~observe=
         (_, _, _, m) =>
-          switch (eval_result_of_scratch(m)) {
-          | Some(ResultOk({ result: { term: Atom(Int(n)), _ }, _ })) =>
+          switch (shown_value(m)) {
+          | Some({ term: Atom(Int(n)), _ }) =>
             Alcotest.(check(string))("1 + 2", "3", Util.Bigint.to_string(n))
-          | Some(ResultOk(_) | ResultFail(_) | ResultPending(_))
-          | None => Alcotest.fail("1 + 2 has no value")
+          | Some(_)
+          | None => Alcotest.fail("the cell does not show the value of 1 + 2")
           },
       [Edit(Paste("1 + 2"))],
     )
@@ -1175,7 +1186,8 @@ let evaluates =
 
 /* The function stands where the point's label should be, so the point's error
    mark is drawn at both. The result shows the function as a fold, which has
-   the same id as the hidden `fun`: the mark must not look for the latter. */
+   the same id as the hidden `fun`: the mark must not look for the latter.
+   What is drawn at the end must be that result, else nothing is tested. */
 let point_before_function =
   Alcotest.test_case("a point before a function, evaluated", `Quick, () =>
     List.iter(
@@ -1183,12 +1195,29 @@ let point_before_function =
         type_keys(".fun"),
         type_keys("fun x -> x") @ [Edit(Move(Start)), Edit(Insert("."))],
       ],
-      ~f=
+      ~f=keys => {
+        let value = ref(None);
         run(
           ~evaluate=evaluate_scratch,
           ~attempt=_ => (),
-          ~observe=(_, _, _, m) => view_page(m),
-        ),
+          ~observe=
+            (_, _, _, m) => {
+              view_page(m);
+              value := shown_value(m);
+            },
+          keys,
+        );
+        switch (value^) {
+        | Some({
+            term:
+              Dot(_, { term: MultiHole([Exp({ term: Fun(_), _ })]), _ }),
+            _,
+          }) =>
+          ()
+        | Some(_)
+        | None => Alcotest.fail("the result is not a point before a function")
+        };
+      },
     )
   );
 

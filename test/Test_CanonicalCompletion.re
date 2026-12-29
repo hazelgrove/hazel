@@ -1291,10 +1291,10 @@ let nth_crash_tests = [
       let result2 =
         CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
       check(
-        string_testable,
-        "deterministic completion",
-        print_seg(result.completed_seg),
-        print_seg(result2.completed_seg),
+        bool,
+        "the same completion again, with the same IDs",
+        true,
+        Segment.equal(result.completed_seg, result2.completed_seg),
       );
     },
   ),
