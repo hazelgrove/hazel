@@ -258,6 +258,20 @@ let has_no_errors = src =>
 let tests = (
   "Statics.TypeLoops",
   [
+    Alcotest.test_case("a seal keeps recursive submodules folded", `Quick, () =>
+      List.iter(
+        [
+          "type R={type T; module S:R} in fun (m:R) -> (module Q:R={type T=m.T;module S=m.S} in Q)",
+          "type R(a)={type T; module S:R([a])} in fun (m:R(Int)) -> (module Q:R(Int)={type T=m.T;module S=m.S} in Q)",
+          {|type Stream = { type T = Int; let cur : T; let next : () -> Stream } in
+let mk = fix (f : Int -> Stream) -> fun (n : Int) -> ({
+  type T = Int; let cur = n; let next() = f(n + 1)
+} : Stream) in
+let x : mk(1).T = mk(1).cur in x|},
+        ],
+        ~f=has_no_errors,
+      )
+    ),
     Alcotest.test_case(
       "a type function that gives itself is compared in finite time",
       `Quick,

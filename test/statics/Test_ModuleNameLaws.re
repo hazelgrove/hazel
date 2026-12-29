@@ -2553,6 +2553,52 @@ module Abstract = {
     check_maker(short, "Make");
   };
 
+  /* A recursive module is still owned by the whole expression
+     naming it, including its maker, argument and enclosing module. */
+  let recursive_result = e => {
+    let d = e.d;
+    let (binder, self, stream) =
+      d.int_ ? ("R(a)", "R(a)", "R(Int)") : ("R", "R", "R");
+    let pre =
+      fmt(
+        "type %s={type T;let v:T;let rd:T -> Int;let next:() -> %s} in ",
+        binder,
+        self,
+      );
+    let make =
+      fmt(
+        "let f:Int -> %s=fun (n:Int) -> {type T=Int;let v=n;let rd(x:Int)=x;let next()=f(n+1)} in ",
+        stream,
+      );
+    let other =
+      fmt(
+        "let g:Int -> %s=fun (n:Int) -> {type T=Bool;let v=true;let rd(b:Bool)=if b then 1 else 0;let next()=g(n+1)} in ",
+        stream,
+      );
+    let (prefix, f, g) =
+      d.shadow
+        ? (
+          pre ++ make ++ other ++ "module Q={let a=f;let b=g} in ",
+          "Q.a",
+          "Q.b",
+        )
+        : (pre ++ make ++ other, "f", "g");
+    let client = from =>
+      prefix
+      ++ fmt("let m=%s(1) in let x:%s(1).T=m.v in %s.rd(x)", f, f, from);
+    public_result(client(f ++ "(1)"), "1");
+    ignore(reject(client(d.other_first ? f ++ "(2)" : g ++ "(1)")));
+    let package =
+      prefix
+      ++ fmt(
+           "type Box={module S:%s} in module A:Box={module S=%s(1)} in ",
+           stream,
+           f,
+         );
+    public_result(package ++ "module B=A in B.S.rd(A.S.v)", "1");
+    ignore(reject(package ++ "module B:Box=A in B.S.rd(A.S.v)"));
+  };
+
   /* Constants have paths too. A let naming a constant and the literal
      itself denote the same argument. */
   let constants = e => {
@@ -2765,6 +2811,15 @@ module Abstract = {
       parametric,
     );
   let hidden_laws = [
+    law(
+      ~aims=[
+        ("recursive families", e => e.d.int_),
+        ("through submodules", e => e.d.shadow),
+        ("different arguments", e => e.d.other_first),
+      ],
+      "a recursive signature preserves the owner of each call",
+      recursive_result,
+    ),
     law(
       ~aims=[
         ("inside submodules", e => !List.is_empty(e.d.inside)),

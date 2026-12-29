@@ -871,6 +871,14 @@ let abstract_signature = {
   let seen = ObjectTable.create();
   let rec check = (ty: t) =>
     switch (ty.term) {
+    /* A recursive signature has the same declarations at every
+       unfolding. Inspect the body once, without following its self
+       reference or unfolding function results. */
+    | Parens(body)
+    | Projector(_, body)
+    | Rec(_, body)
+    | TypAbs(_, body)
+    | TypParamAp(body, _) => check(body)
     | Sig(Closed(items)) =>
       ObjectTable.find_or_add(seen, items, () =>
         List.exists(ClosedSig.items(items), ~f=item =>
@@ -4736,6 +4744,16 @@ let rec weak_head_normalize =
   | Projector(_, t) => go(t)
   /* All the names on the way to one type have that type's head, so it is found
      once for all of them. */
+  /* Read the signature of every module receiver as we do for a
+     variable. Unfolding an entry after selecting it would replace
+     the owner of a hidden member by its recursive definition. */
+  | Path(Select(_, ModuleStep, _) | Call(_) | Instantiate(_) | Narrow(_))
+      when within_path =>
+    let head = go(ty);
+    Option.value(
+      module_head(~rec_counter, ~forms?, ctx, head),
+      ~default=head,
+    );
   | Var(x) when within_path =>
     switch (Ctx.lookup_var_named(ctx, x)) {
     | Some({ typ, _ }) =>
