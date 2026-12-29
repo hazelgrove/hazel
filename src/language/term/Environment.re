@@ -149,7 +149,9 @@ let rec map = (f: 'a => 'b, env: t('a)): t('b) =>
   | E({ id, binding: (name, value), prev_env, cached_search_tree: _ }) =>
     extend(~id, map(f, prev_env), (name, f(value)))
   | Fact({ id, fact: (fact, statement), prev_env, cached_search_tree: _ }) =>
-    extend_fact(~id, map(f, prev_env), (fact, f(statement)))
+    f(statement) |> ignore;
+    ignore((id, fact));
+    map(f, prev_env);
   };
 
 let rec fold = (f: ((Var.t, 'a), 'b) => 'b, init: 'b, env: t('a)): 'b =>

@@ -1383,7 +1383,7 @@ and Hyp: {
     | ParenPat(_)
     | AscPat(_)
     | BinHolePat(_)
-    | WildPat
+    | WildPat => empty_hole()
     | AtomPat(_)
     | ConstructorPat(_)
     | TuplePat(_)
