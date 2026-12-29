@@ -405,8 +405,10 @@ let act =
       { zipper: z, col_target }: state,
     )
     : Action.Result.t((Zipper.t, option(Id.t))) => {
+  /* Count the same automatic spaces that Enter put before a closing brace. */
+  let new_member = settings.auto_reindent;
   let destruct = d =>
-    Destruct.go(d, z, ~root)
+    Destruct.go(~new_member, d, z, ~root)
     |> Result.of_option(~error=Action.Failure.Cant_destruct);
   switch (a) {
   | Introduce =>
@@ -667,6 +669,7 @@ let act =
           let level =
             Indentation.level_of(
               ~root,
+              ~new_member,
               ~target_id=lb_id,
               Zipper.unselect_and_zip(z),
             );
@@ -688,7 +691,8 @@ let act =
             ? `Space : Secondary.is_linebreak(w) ? `Linebreak : `Other
         | _ => `Other
         };
-      let delete_space = z => Destruct.go(d, z, ~root) |> Option.map(~f=fst);
+      let delete_space = z =>
+        Destruct.go(~new_member, d, z, ~root) |> Option.map(~f=fst);
       let rec del_run = (~fuel=10000, z) =>
         fuel <= 0
           ? Some(z)
@@ -736,12 +740,24 @@ let act =
     |> Insert.go(~auto_reindent=settings.auto_reindent, char, ~root)
     |> return(Cant_insert)
   | ApplyCompletion(Next) =>
+    /* Keep the caret in front of an accepted member separator so
+       the next key fills the inner definition's body. */
+    let finish = (separator, result) =>
+      (
+        switch (separator) {
+        | None => result
+        | Some(token) =>
+          result
+          |> Option.bind(~f=z => Settle.type_text([token], z, ~root))
+          |> Option.bind(~f=Move.by_char(Left))
+        }
+      )
+      |> return(Cant_put_down);
     switch (CompletionQuery.next_input(z)) {
     | None => Error(Cant_put_down)
-    | Some((z, `Plain(text))) =>
-      Settle.type_text(Token.to_list(text), z, ~root)
-      |> return(Cant_put_down)
-    | Some((z, `ProtectHoles(text, after))) =>
+    | Some((z, `Plain(text), separator)) =>
+      Settle.type_text(Token.to_list(text), z, ~root) |> finish(separator)
+    | Some((z, `ProtectHoles(text, after, protect_right), separator)) =>
       /* Parse the short completion with its leading hole as a marker TILE:
          ordinary regrouting would move an implicit hole ahead of the user's
          spaces. Restore protected holes and the new marker after all shards
@@ -762,7 +778,6 @@ let act =
         );
       /* Preserve the positions of existing operand holes and their spaces
          on both sides of the caret while the parser reassembles the tile. */
-      let protect_right = CompletionQuery.accepts_right_hole(z);
       let (mark, restore) =
         Zipper.hole_markers(
           ~protect=_ => true,
@@ -796,8 +811,8 @@ let act =
            after == ""
              ? Some(z) : type_part(after, Settle.trigger(z, ~root));
          })
-      |> return(Cant_put_down);
-    }
+      |> finish(separator);
+    };
   | ApplyCompletion(All) => ok(Materialize.all(z, ~root))
   | ApplyCompletion(One(id)) =>
     Materialize.one(z, ~root, id) |> return(Cant_put_down)

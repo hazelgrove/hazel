@@ -33,6 +33,9 @@ type opener_action =
   | Splice
   | ReplaceJunction
   | ReplaceWitness(Language.IdTagged.IdTag.shard_prefix);
+/* Keep open forms for indentation, split at the same declarations
+   as the completion pass. */
+let member_lines: (~sort: Sort.t, Segment.t) => list(Segment.t);
 let partition_segment:
   (~use_indent_heuristic: bool=?, ~absorb_empty_lines: bool=?, Segment.t) =>
   list((Segment.t, list(Tile.t)));

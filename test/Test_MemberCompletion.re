@@ -54,18 +54,21 @@ let specs = [
   ("let a:Int ->", "let a:Int -> ?"),
 ];
 
+let definition =
+  QCheck.Gen.(
+    map(
+      Test_ReadBack.module_definition(1),
+      pair(int_bound(7), int_bound(99)),
+    )
+  );
+let specification =
+  QCheck.Gen.oneof_list(["let b:Int", "type B=Int", "module B:{}"]);
+
 let member_cases = {
   open QCheck.Gen;
   let* (prefix, first, next) =
     oneof([
-      map2(
-        (l, r) => ("", l, r),
-        oneof_list(unfinished),
-        map(
-          Test_ReadBack.module_definition(1),
-          pair(int_bound(7), int_bound(99)),
-        ),
-      ),
+      map2((l, r) => ("", l, r), oneof_list(unfinished), definition),
       map2(
         (l, r) => ("1:", l, r),
         oneof_list(specs),
@@ -106,15 +109,17 @@ let separate_members = ((source, written)) => {
      );
 };
 
+let key = (z, action) => {
+  open Test_ItemCompletionLaw;
+  let z = perform(~root=Exp, z, action);
+  after_key(~root=Exp, z);
+  z;
+};
+
 /* Check every prefix on a fresh line just after the first separator. */
 let type_above = (z, input) => {
   open Test_ItemCompletionLaw;
   let at = before_token(z, ";");
-  let key = (z, action) => {
-    let z = perform(~root=Exp, z, action);
-    after_key(~root=Exp, z);
-    z;
-  };
   let start =
     key(
       z,
@@ -189,18 +194,17 @@ let open_body = (source, written) =>
   );
 
 /* Tab at the supplied semicolon writes just this repair. */
-let commit_separator = () => {
-  let z = Test_ItemCompletionLaw.loaded(~root=Exp, "{let a=\nlet b=2}");
+let commit_separator = (left, right) => {
+  let z = Test_ItemCompletionLaw.loaded(~root=Exp, left ++ "\n" ++ right);
   let shows_semi = z =>
     switch (CompletionQuery.chip_at_caret(z)) {
     | Some({ delimiters: [{ text: ";", _ }, ..._], _ }) => true
     | _ => false
     };
   let at = List.find_exn(Test_TabDispatch.positions(z), ~f=shows_semi);
-  let key = Option.value_exn(CompletionQuery.tab_action(at));
-  let result = Test_ItemCompletionLaw.perform(~root=Exp, at, key);
-  let text = Test_TypingOrder.print(MakeTerm.semantic_source(result));
-  Alcotest.(check(string))("committed", "{let a=;\nlet b=2}", text);
+  let result = key(at, Option.value_exn(CompletionQuery.tab_action(at)));
+  let text = Order.print(MakeTerm.semantic_source(result));
+  Alcotest.(check(string))("committed", left ++ ";\n" ++ right, text);
 };
 
 let indented = (~root, text) => {
@@ -232,15 +236,12 @@ let layouts = {
           "let f=fun x ->\n  x",
           "type T=Int",
         ]),
-        map(
-          Test_ReadBack.module_definition(1),
-          pair(int_bound(7), int_bound(99)),
-        ),
+        definition,
       ),
       map2(
         (a, b) => (Sort.Sig, a, b),
         oneof_list(["let a:Int", "type T=Int", "module N:{}"]),
-        oneof_list(["let b:Int", "type B=Int", "module B:{}"]),
+        specification,
       ),
     ]);
   let* n = int_bound(6);
@@ -304,9 +305,166 @@ let newline = (root, text, expected) =>
     },
   );
 
+let editor_text = z => Order.print(MakeTerm.semantic_source(z));
+
+/* Enter stays inside an open delimiter even when the module is closed. */
+let enter_inside = (~width=4, left) =>
+  Alcotest.test_case(
+    "Enter in " ++ String.escaped(left),
+    `Quick,
+    () => {
+      let z = Test_TabDispatch.padding_zipper(left ++ "¦\n}");
+      let result = key(z, Insert("\n"));
+      Alcotest.(check(string))(
+        "indent",
+        left ++ "\n" ++ String.make(width, ' ') ++ "\n}",
+        editor_text(result),
+      );
+    },
+  );
+
+let before_brace = {
+  open QCheck.Gen;
+  let* left =
+    oneof([
+      map(s => "{" ++ s, definition),
+      map(s => "1:{" ++ s, specification),
+    ]);
+  let* semi = bool;
+  let+ extra = bool;
+  (left ++ (semi ? ";" : ""), extra);
+};
+
+/* Backspace removes one extra space and joins a fresh member line in one press. */
+let join_member = ((left, extra)) => {
+  /* A gap can have a visible column of its own, as in {let x=1 2}.
+     Move from the closing brace, independently of the input width. */
+  let z = Test_ItemCompletionLaw.loaded(~root=Exp, left ++ "}");
+  let at = key(key(z, Move(End)), Move(Local(Left, ByChar)));
+  let before = String.chop_suffix_exn(editor_text(at), ~suffix="}");
+  let show = Test_TabDispatch.state_string;
+  let back = z => key(z, Destruct(Local(Left, ByChar)));
+  let fresh = key(at, Insert("\n"));
+  let once = extra ? back(key(fresh, Insert(" "))) : fresh;
+  let joined = back(once);
+  String.equal(editor_text(fresh), before ++ "\n  }")
+  && String.equal(show(once), show(fresh))
+  && String.equal(show(joined), show(at))
+  || QCheck.Test.fail_reportf(
+       "join_member %S gave %S, %S, %S",
+       show(at),
+       show(fresh),
+       show(once),
+       show(joined),
+     );
+};
+
+/* Tab realizes the offered completion. The next declaration is still a
+   member, and the cursor is ready for the body of the inner definition. */
+let tab_before_member = (((left, filled_body), white, right)) => {
+  let tail = white ++ right ++ "}";
+  let start = Test_TabDispatch.padding_zipper("{" ++ left ++ "¦" ++ tail);
+  let preview = MakeTerm.from_zip_for_sem(start, ~root=Exp).term;
+  let tab =
+    switch (CompletionQuery.tab_action(start)) {
+    | Some(a) => a
+    | None =>
+      QCheck.Test.fail_reportf(
+        "tab_before_member has no Tab at %S",
+        Test_Editing.printer(start),
+      )
+    };
+  let accepted = key(start, tab);
+  let filled = key(accepted, Insert("0"));
+  let reads = (z, term) => {
+    Printed.equal.exp(MakeTerm.from_zip_for_sem(z, ~root=Exp).term, term)
+    || QCheck.Test.fail_reportf(
+         "tab_before_member %S gave %S, expected %S",
+         Test_Editing.printer(start),
+         Test_Editing.printer(z),
+         Test_ModulePrinting.printed(term),
+       );
+  };
+  reads(accepted, preview)
+  && reads(filled, AtOnce.exp("{" ++ filled_body ++ ";" ++ tail));
+};
+
+let inner_definitions = [
+  ("let a=let x=", "let a=let x=? in 0"),
+  ("let a=let x=1 i", "let a=let x=1 in 0"),
+  ("let a=let x=let y=1", "let a=let x=let y=1 in 0 in ?"),
+  ("let a=theorem x=1", "let a=theorem x=1 in 0"),
+  ...List.filter_map(unfinished, ~f=((header, complete)) =>
+       String.equal(complete, header ++ " in ?")
+         ? Some((header, header ++ " in 0")) : None
+     ),
+];
+
 let tests = (
   "MemberCompletion",
   [
+    enter_inside(~width=2, "{let a=("),
+    enter_inside("{\n  let a = ("),
+    enter_inside("1:{\n  let a : ("),
+    enter_inside("{\n  let a = ["),
+    Alcotest.test_case(
+      "Indent preserves the flush sibling of an unfinished if",
+      `Quick,
+      () => {
+        let source = "{let a=if true then\n1}";
+        Alcotest.(check(string))(
+          "indent",
+          source,
+          indented(~root=Exp, source),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "Enter and Backspace before }",
+      `Quick,
+      () => {
+        ignore(join_member(("{let a=1", false)));
+        ignore(join_member(("{let x=1 2;", false)));
+        ignore(join_member(("1:{let a:Int", true)));
+      },
+    ),
+    Alcotest.test_case(
+      "An indent unit before } depends on auto-reindent",
+      `Quick,
+      () => {
+        let line = Test_TabDispatch.padding_zipper("{let a=1\n  ¦}");
+        let back = auto_reindent =>
+          Test_Editing.perform(
+            ~settings={
+              ...CoreSettings.on,
+              indentation_ux: false,
+              auto_reindent,
+            },
+            line,
+            [Destruct(Local(Left, ByChar))],
+          )
+          |> editor_text;
+        Alcotest.(check(string))(
+          "one automatic indent",
+          "{let a=1\n}",
+          back(true),
+        );
+        Alcotest.(check(string))(
+          "one typed space",
+          "{let a=1\n }",
+          back(false),
+        );
+      },
+    ),
+    Alcotest.test_case("Tab on in ? ; keeps the next member", `Quick, () =>
+      ignore(
+        tab_before_member((
+          ("let a=let x=1", "let a=let x=1 in 0"),
+          "\n",
+          "let b=2",
+        )),
+      )
+    ),
     indent_case(Mod, "let a=1", "let b=2", sep =>
       "let a=1" ++ sep ++ "\nlet b=2"
     ),
@@ -327,7 +485,10 @@ let tests = (
     Alcotest.test_case(
       "commit the supplied separator",
       `Quick,
-      commit_separator,
+      () => {
+        commit_separator("{let a=", "let b=2}");
+        commit_separator("1:{let a:", "let b:Int}");
+      },
     ),
     value("module M={let a=\nlet b=1} in M.b", "1"),
     value("module M={let a=\nlet b=1 in b} in M.a", "1"),
@@ -362,6 +523,28 @@ let tests = (
       ignore(add_above(("let tax=", "let tax=?")))
     ),
   ]
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=40,
+      "Backspace joins a fresh member line",
+      QCheck.make(before_brace),
+      join_member,
+    )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=60,
+      "Tab on an inner definition preserves the next member",
+      QCheck.make(
+        QCheck.Gen.(
+          triple(
+            oneof_list(inner_definitions),
+            oneof_list(["\n", "\n  ", "\n#c# ", "\n\n"]),
+            definition,
+          )
+        ),
+      ),
+      tab_before_member,
+    )
   @ QuickAndSlow.law(
       ~quick=3,
       ~count=200,

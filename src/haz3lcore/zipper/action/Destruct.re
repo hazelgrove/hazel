@@ -207,7 +207,8 @@ let delete_to_line_start = (z: t, ~root) => {
   Option.first_some(removed_in_comment, removed);
 };
 
-let go_local = (d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
+let go_local =
+    (~new_member, d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
   /* a projector is taken away by backspace right after it, not by deleting
      what comes next */
   let stripped = d == Left && z.caret == Outer ? Triggers.destruct(z) : None;
@@ -226,6 +227,7 @@ let go_local = (d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
         let level =
           Indentation.level_of(
             ~root,
+            ~new_member,
             ~target_id=lb_id,
             Zipper.unselect_and_zip(z),
           );
@@ -246,12 +248,12 @@ let go_local = (d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
   };
 };
 /* What it leaves is not settled: see Settle. */
-let go = (action: Action.destruct, z: t, ~root) =>
+let go = (~new_member=false, action: Action.destruct, z: t, ~root) =>
   switch (action) {
   /* a selection is what gets deleted, by every key */
   | Local(d, _)
   | Line(d) when !Selection.is_empty(z.selection) => destruct(d, z, ~root)
-  | Local(d, chunk) => go_local(d, chunk, z, ~root)
+  | Local(d, chunk) => go_local(~new_member, d, chunk, z, ~root)
   | Line(Left) => delete_to_line_start(z, ~root)
   | Line(Right) => None /* Not yet implemented */
   };

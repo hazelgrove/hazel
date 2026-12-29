@@ -197,34 +197,37 @@ let rec go =
         )
         : Id.Map.t(int) => {
   let members = root == Mod || root == Sig;
-  /* A let read in the previous member's body still waits for in.
-     Shallow completion alone would give it the rest of the module,
-     even the line that carries the closing brace. */
-  let seg =
-    members && List.exists(seg, ~f=p => !Piece.is_complete(p))
-      ? CanonicalCompletion.complete_items(~sort=root, seg).completed_seg
-      : seg;
-  CanonicalCompletion.partition_segment(~absorb_empty_lines=true, seg)
-  |> List.fold_left(
-       ~init=(into, None),
-       ~f=((into, boundary), (part, incomplete)) => {
-         let first = List.hd(incomplete);
-         let (into, next) =
-           go_part(
-             ~not_top,
-             ~members,
-             ~new_member,
-             ~target_id?,
-             ~into,
-             ~boundary,
-             ~first,
-             base,
-             part,
-           );
-         (into, Option.map(next, ~f=min(first_row_limit(part))));
-       },
-     )
-  |> fst;
+  /* Keep open forms for the partition. Shallow completion will indent
+     a new line inside one, but leave a flush sibling out. */
+  let indent = (into, line) =>
+    CanonicalCompletion.partition_segment(~absorb_empty_lines=true, line)
+    |> List.fold_left(
+         ~init=(into, None),
+         ~f=((into, boundary), (part, incomplete)) => {
+           let first = List.hd(incomplete);
+           let (into, next) =
+             go_part(
+               ~not_top,
+               ~members,
+               ~new_member,
+               ~target_id?,
+               ~into,
+               ~boundary,
+               ~first,
+               base,
+               part,
+             );
+           (into, Option.map(next, ~f=min(first_row_limit(part))));
+         },
+       )
+    |> fst;
+  members && List.exists(seg, ~f=p => !Piece.is_complete(p))
+    ? List.fold(
+        CanonicalCompletion.member_lines(~sort=root, seg),
+        ~init=into,
+        ~f=indent,
+      )
+    : indent(into, seg);
 }
 and go_part =
     (

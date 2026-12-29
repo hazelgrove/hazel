@@ -2113,7 +2113,7 @@ let end_member = (~reserve_id, ~sort, ~next, result, written) => {
 /* Complete an unfinished member before the next line's declaration.
    An operator hole or written semicolon already separates finished
    members. After a written in, the next line is still its body. */
-let before_declarations = (~reserve_id, ~sort, ~read, seg: Segment.t) => {
+let before_declarations = (~end_member, ~sort, ~read, seg: Segment.t) => {
   let finish = (parts, left, tail) =>
     read(~after_gap=!List.is_empty(parts), List.rev_append(left, tail));
   let rec go = (parts, before: Segment.t, unfinished, rest) =>
@@ -2152,8 +2152,7 @@ let before_declarations = (~reserve_id, ~sort, ~read, seg: Segment.t) => {
         } else {
           let part =
             finish(parts, Option.is_some(written) ? earlier : left, []);
-          let part =
-            end_member(~reserve_id, ~sort, ~next=t.id, part, written);
+          let part = end_member(t.id, part, written);
           go(
             [part, ...parts],
             [Tile(h), ...List.filter(trim, ~f=Piece.is_secondary)],
@@ -2165,11 +2164,20 @@ let before_declarations = (~reserve_id, ~sort, ~read, seg: Segment.t) => {
     | [p, ...rest] =>
       go(parts, [p, ...before], unfinished || !Piece.is_complete(p), rest)
     };
-  switch (go([], [], false, seg)) {
-  | [r] => r
-  | parts => join_items(seg, parts)
-  };
+  go([], [], false, seg);
 };
+
+/* Indent each member at its own sort. The break starts the next
+   member, so the separator itself needs no indentation. */
+let member_lines = (~sort, seg) =>
+  before_declarations(
+    ~sort,
+    ~read=
+      (~after_gap, line) =>
+        item_lines(~only_tile=None, ~after_gap, sort, line),
+    ~end_member=(_, line, _) => line,
+    seg,
+  );
 
 /* At either scale, finish the children at the sorts of their slots, in
    order. A parent with the same children is still the input piece. */
@@ -2248,11 +2256,18 @@ let complete_level =
       shard_records: records @ top.shard_records,
     };
   };
-  members
-  && Option.is_none(only_tile)
-  && List.exists(seg, ~f=p => !Piece.is_complete(p))
-    ? before_declarations(~reserve_id, ~sort, ~read, seg)
-    : read(~after_gap=false, seg);
+  if (members
+      && Option.is_none(only_tile)
+      && List.exists(seg, ~f=p => !Piece.is_complete(p))) {
+    let finish = (next, result, written) =>
+      end_member(~reserve_id, ~sort, ~next, result, written);
+    switch (before_declarations(~end_member=finish, ~sort, ~read, seg)) {
+    | [r] => r
+    | parts => join_items(seg, parts)
+    };
+  } else {
+    read(~after_gap=false, seg);
+  };
 };
 
 /* SEQUENTIAL MATERIALIZATION: complete ONE tile per partition per
