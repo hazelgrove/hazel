@@ -591,6 +591,15 @@ let found = [
     "the editor keeps an invocation the projector refuses",
     ["^^fold( x)", "fun ^^fold(x ) -> ^©", "x:^^fold(#c#T)", "^^slider(x)"],
   ),
+  (
+    "type binders as names in a case",
+    [
+      "case poly end",
+      "case let x = 1 in rec | abs => poly end",
+      "case abs@<Int> | _ => rec end",
+      "case x : poly a -> a | _ => abs end",
+    ],
+  ),
   ("A wildcard module binder", ["x : {module _ : Int}"]),
   (
     "An invalid module name agrees when accepted",
