@@ -40,6 +40,15 @@ let reveal = (el_left, el_right) =>
   );
 
 let reveal_tests = [
+  test_case(
+    "an oversized target stays at its start on a second reveal",
+    `Quick,
+    () => {
+      let delta = reveal(300., 1400.);
+      check(px, "show its start", 200., delta);
+      check(px, "already shown", 0., reveal(300. -. delta, 1400. -. delta));
+    },
+  ),
   test_case("no scroll inside the margins", `Quick, () =>
     check(px, "inside", 0., reveal(200., 300.))
   ),
