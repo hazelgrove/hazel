@@ -636,14 +636,20 @@ let refine_entries = (~entry, tys, entries, ~f) => {
    `seen` holds the pairs being refined through an unrolling on the way here.
    At a pair in it, the types only repeat, and `syn` is kept as it is. A type
    function that calls itself at an argument that grows, `P((a, a))` in `P(a)`,
-   never repeats: `unrollings` is how many are left, in all. */
-let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
+   never repeats: `unrollings` is how many are left, in all.
+
+   With [only_conflicts] nothing is refined: `syn`, with `?` for each part that
+   conflicts with `ana` as a whole. */
+let refined_where_consistent =
+    (~only_conflicts=false, ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
   let unrollings = ref(max_refining_unrollings);
+  let conflicting = syn =>
+    only_conflicts ? Unknown(Internal) |> Typ.temp : syn;
   let rec go =
           (~seen: list((Typ.t, Typ.t)), ctx: Ctx.t, ana: Typ.t, syn: Typ.t)
           : Typ.t =>
     switch (Typ.meet(ctx, ana, syn)) {
-    | Some(ty) => ty
+    | Some(ty) => only_conflicts ? syn : ty
     | None =>
       let refine = go(~seen, ctx);
       let under_binders = (form, (ana_tp, ana_body), (syn_tp, syn_body)) =>
@@ -652,7 +658,7 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
           form(tp, go(~seen, Typ.bind_apart(ctx, tp), ana_body, syn_body))
           |> Typ.temp
         /* They bind different numbers of variables. */
-        | None => syn
+        | None => conflicting(syn)
         };
       let refine_entry = (syn, ana) => {
         let refined = TupleEntry.map(refine(TupleEntry.value(ana)), syn);
@@ -724,6 +730,38 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
         let refined =
           switch (ana_head.term, syn_head.term) {
           | (Prod(anas), Prod(syns))
+              when
+                only_conflicts
+                && List.length(anas) == List.length(syns)
+                && refine_entries(
+                     ~entry=Typ.label_claim, syns, anas, ~f=(syn, ana) =>
+                     switch (
+                       TupleEntry.line_up(
+                         Typ.label_claim(ana),
+                         Typ.label_claim(syn),
+                       )
+                     ) {
+                     | Differ => true
+                     | Agree(_)
+                     | NotKnownYet(_) => false
+                     }
+                   )
+                |> List.exists(~f=Fn.id) =>
+            conflicting(syn)
+          | (Sum(anas), Sum(syns))
+              when
+                only_conflicts
+                && Option.is_none(
+                     ConstructorMap.meet(
+                       ~size=_ => 0,
+                       Typ.equal,
+                       (ana, _) => Some(ana),
+                       anas,
+                       syns,
+                     ),
+                   ) =>
+            conflicting(syn)
+          | (Prod(anas), Prod(syns))
               when List.length(anas) == List.length(syns) =>
             Prod(
               refine_entries(
@@ -786,7 +824,7 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
               Typ.fast_equal(refined, syn_unrolled) ? syn : refined;
             /* A type with no unrolling has no parts. */
             | (None, _)
-            | (_, None) => syn
+            | (_, None) => conflicting(syn)
             };
           /* Nothing of ana is lost by keeping syn here:
              - Two forms that differ conflict as a whole: no part of one answers
@@ -818,7 +856,8 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
               ProdExtension(_) |
               Sig(_),
               _,
-            ) => syn
+            ) =>
+            conflicting(syn)
           };
         /* By its names where nothing refines it. */
         Typ.fast_equal(refined, syn_head) ? syn : refined;
