@@ -3,6 +3,7 @@ type problem_category =
   | Syntax
   | Hole
   | Static
+  | Runtime
   | Warning
   | Projector;
 type problem_source =
@@ -20,6 +21,7 @@ type problem_context = {
   hole_ids: list(Grout.t),
   concave_holes: list(Grout.t),
   static_error_ids: list((Language.Id.t, Language.Info.t)),
+  runtime_errors: list((Language.Id.t, Language.InvalidOperationError.t)),
   warning_ids: list((Language.Id.t, Language.Info.t)),
   projector_errors:
     list((Language.Id.t, Language.ProjectorKind.t, ProjectorBase.error)),
@@ -36,12 +38,14 @@ let make_problem_context:
   (
     ~display_warnings: bool,
     ~statics: CachedStatics.t,
+    ~runtime_errors: Language.Id.Map.t(Language.InvalidOperationError.t),
     ~syntax: CachedSyntax.t
   ) =>
   problem_context;
 let collect_all_problems: problem_context => list(problem);
 type editor_source = {
   statics: CachedStatics.t,
+  runtime_errors: Language.Id.Map.t(Language.InvalidOperationError.t),
   syntax: CachedSyntax.t,
 };
 type editor_group_input = {
