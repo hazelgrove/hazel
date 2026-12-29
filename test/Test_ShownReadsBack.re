@@ -727,6 +727,21 @@ let examples = [
       check_result(src)
     )
   ),
+  test_case(
+    "A misplaced type parameter still has its head and parameters", `Quick, () =>
+    List.iter(
+      [
+        "{ let ?_? @< A((o^o)), ? > = undefined }",
+        "let _@<a> = 1 in 2",
+        "case 9 | ? @< A((^o^)) > => 1 end",
+        "fun f@<a> -> 1",
+      ],
+      ~f=src =>
+      List.iter([elaborated(src), result_of(src)], ~f=program =>
+        ignore(reads_back(~well_typed=false, shown_with(), program))
+      )
+    )
+  ),
   test_case("Hole spellings in module and signature items", `Quick, () =>
     List.iter(
       [

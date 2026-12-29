@@ -6119,7 +6119,9 @@ and upat_to_info_map =
         );
       add(
         ~typ_co_ctx=CoCtx.union([p.typ_co_ctx, tp.co_ctx]),
-        ~elab_term=Pat.hole([Pat(p_elab)]) |> rewrap,
+        /* Keep the invalid header intact. A hole containing just the
+           head would print as that head, which can bind on its own. */
+        ~elab_term=TypeParams(p_elab, tp.user_term) |> rewrap,
         ~rule_ty=Unknown(Internal) |> Typ.temp,
         ~marks=not_a_name ? [] : [IsMulti],
         ~ctx,
