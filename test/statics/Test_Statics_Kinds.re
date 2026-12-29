@@ -42,6 +42,7 @@ and ty =
   | Rec(string, ty)
   /* None for a deferred slot */
   | Ap(ty, list(option(ty)))
+  | ModuleEntry(string, string)
   | Entry(ty, string)
   | Extend(ty, ty)
   | Signature(member, ty);
@@ -136,8 +137,8 @@ let parts = (t: ty): list((bool, ty, ty => ty)) => {
   | Entry(Record(ts), l) => entries(ts, ts => Entry(Record(ts), l))
   | Entry(Rec(x, Record(ts)), l) =>
     entries(ts, ts => Entry(Rec(x, Record(ts)), l))
-  /* What a module exports is no type of its own. */
-  | Entry(_) => []
+  | Entry(_)
+  | ModuleEntry(_) => []
   };
 };
 
@@ -190,6 +191,7 @@ module Print = {
           };
         "{ " ++ item ++ " }";
       }
+    | ModuleEntry(m, l) => m ++ "." ++ l
     | Entry(t, l) => typ(t) ++ ".." ++ l;
 
   let decl = ({ name, params, def, _ }) =>
@@ -474,7 +476,7 @@ module Gen = {
             (inside, [d, ...ds]);
           },
         );
-      let entries = List.map(ds, ~f=d => (Entry(Var(m), d.name), d.kind));
+      let entries = List.map(ds, ~f=d => (ModuleEntry(m, d.name), d.kind));
       (
         Module(m, List.rev(ds)),
         {
@@ -495,7 +497,7 @@ module Gen = {
   /* Name a definition locally or take it out of a module. */
   let named = (d, m, from_module) =>
     from_module
-      ? (Module(m, [d]), Entry(Var(m), d.name))
+      ? (Module(m, [d]), ModuleEntry(m, d.name))
       : (Alias(d), Var(d.name));
 
   /* Each choice preserves the given closed type, so a client can compare
@@ -615,7 +617,7 @@ module Gen = {
       let (first, fn): (item, ty) =
         choice == 5
           ? (Alias(d), Var(d.name))
-          : (Module("M", [d]), Entry(Var("M"), d.name));
+          : (Module("M", [d]), ModuleEntry("M", d.name));
       let rec use = (fn: ty, kind: TypKind.t) =>
         switch (kind) {
         | Arrow(ks, result) =>
@@ -655,6 +657,7 @@ module Shrink = {
       | Abs(_)
       | Rec(_)
       | Ap(_)
+      | ModuleEntry(_)
       | Entry(_) => empty
       | Parens(t) => return(t)
       | List(_)
@@ -1546,7 +1549,11 @@ let taking_from_a_parameter = {
     ("First(", ", Int)"),
     ("At(", ")..b"),
   ];
-  let takes = [("", "..a"), ("(", " ... (a=Int))"), ("((a=Int) ... ", ")")];
+  let takes = [
+    ("", "..a"),
+    ("(", " ... (a=Int))"),
+    ("((a=Int) ... ", ")"),
+  ];
   let programs = [
     ty => "type F(p) = " ++ ty ++ " in let x : F((a=Int)) = true in x",
     ty => "let x : poly p -> [" ++ ty ++ "] = ? in x",
@@ -1753,7 +1760,10 @@ let recursive_entries =
       ),
       ("type A = (a=A..b, c=?)..a in 1", ["Type variable: TypWantProduct"]),
       ("type A = (b=A)..b..a in 1", ["Type variable: TypWantProduct"]),
-      ("type A = (a=(b=A))..a..b..c in 1", ["Type variable: TypWantProduct"]),
+      (
+        "type A = (a=(b=A))..a..b..c in 1",
+        ["Type variable: TypWantProduct"],
+      ),
       ("type A = (a=A)..a in 1", []),
       ("type A = (a=Int, b=[A]) in 1", []),
       ("type A = (a=(b=Int, c=A))..a..b in 1", []),
@@ -2136,7 +2146,10 @@ let tests = (
           "type S = {type A = {module P : {module Q : {type T=S..A..P..Q..U; type U=Int}}}} in let y : S..A..P..Q..T = true in y",
           ["Boolean literal: ExpectationMismatch"],
         ),
-        ("type R = { module N : { type T = [R..N..T]; let x : T } } in 1", []),
+        (
+          "type R = { module N : { type T = [R..N..T]; let x : T } } in 1",
+          [],
+        ),
         (
           "type S = {module P : { module Q : {type T=S..P..Q..T}}} in 1",
           ["Module projection: TypEntryDependsOnItself"],
@@ -2305,7 +2318,10 @@ let tests = (
           "type R = {type F(a) = [R..F(a)]} in ([] : R..F)",
           ["Module projection: TypKindMismatch"],
         ),
-        ("type R = {type F(a,b) = [R..F(b,a)]} in ([] : R..F(Int, Bool))", []),
+        (
+          "type R = {type F(a,b) = [R..F(b,a)]} in ([] : R..F(Int, Bool))",
+          [],
+        ),
         ("type R(t)={type F(a)=[R(t)..F(a)]} in ([] : R(Int)..F(Bool))", []),
         (
           "type R={type F(a)=abs b -> [R..F(a)(b)]} in ([] : R..F(Int)(Bool))",

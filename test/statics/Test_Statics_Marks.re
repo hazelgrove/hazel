@@ -27,6 +27,7 @@ let rec place = (~product, rs) => {
     | Ap(_) =>
       product ? [] : List.filter(K.parts(t), ~f=((proper, _, _)) => proper)
     | Int
+    | ModuleEntry(_)
     | Var(_)
     | List(_)
     | Tuple(_)
@@ -65,6 +66,7 @@ let form = (t: K.ty) =>
   | Signature(Submodule, _) => "sig module"
   | Abs(_) => "abs"
   | Int
+  | ModuleEntry(_)
   | Var(_) => failwith("a leaf has no parts")
   };
 

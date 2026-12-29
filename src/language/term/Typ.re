@@ -9849,9 +9849,10 @@ let rec print_written = (ty: t): string =>
     print_head(p) ++ "@<" ++ print_written(t) ++ ">"
   | Path(Narrow(p, t)) =>
     "(" ++ print_written(p) ++ " : " ++ print_written(t) ++ ")"
-  | Path(Select(t, _, label))
-  | ProdProjection(t, label) =>
+  | Path(Select(t, _, label)) =>
     print_head(t) ++ "." ++ print_written_label(label)
+  | ProdProjection(t, label) =>
+    print_head(t) ++ ".." ++ print_written_label(label)
   | ProdExtension(t, label) =>
     print_written(t) ++ " + " ++ print_written(label)
   | Label(name) => name
