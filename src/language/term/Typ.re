@@ -9194,27 +9194,6 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool =>
    has been closed for evaluation. A member can now be missing, hidden
    or specialized. A name at these arguments must still be this type. */
 let item_as_written = (~forward: TypeItems.scope, ctx, tp, def) => {
-  let use = (name, args, ty) => {
-    let x = TyVar.of_written(name);
-    let* item = Ctx.TyVarMap.find(forward, x);
-    /* Regroup the arguments as the member takes them, omitting the
-       padding. Check the application before printing it. */
-    let rec apply = (fn: t, called, args) =>
-      switch (fn.term) {
-      | TypAbs(p, _) when !List.is_empty(args) =>
-        let (here, rest) =
-          List.split_n(args, List.length(TPat.binders_of(p)));
-        let arg = argument_group(here);
-        let* applied = beta(fn, arg);
-        apply(applied, temp(TypParamAp(called, arg)), rest);
-      | _ => Option.some_if(equal_up_to_aliases(ctx, fn, ty), called)
-      };
-    apply(
-      item.def,
-      temp(Var(x)),
-      List.concat_map(args, ~f=TypDeferral.slots),
-    );
-  };
   let entry = ty =>
     switch (recursive_spine(ty)) {
     | Some({ binder, args, path: [(_, { term: Label(name), _ })], _ }) =>
@@ -9225,6 +9204,63 @@ let item_as_written = (~forward: TypeItems.scope, ctx, tp, def) => {
       };
     | _ => None
     };
+  let use = (~at_head, name, args, ty, item: TypeItems.item) => {
+    let x = item.written;
+    /* Regroup the arguments as the member takes them, omitting the
+       padding. Check the application before printing it. */
+    let rec apply = (fn: t, called, args) =>
+      switch (fn.term) {
+      | TypAbs(p, _) when !List.is_empty(args) =>
+        let (here, rest) =
+          List.split_n(args, List.length(TPat.binders_of(p)));
+        let arg = argument_group(here);
+        let* applied = beta(fn, arg);
+        apply(applied, temp(TypParamAp(called, arg)), rest);
+      | _ =>
+        /* A use can have reduced to its sibling through an alias.
+           Only the actual entry can supply a defining equation:
+           interchanging two equal members must not print A=B; B=A. */
+        let denotes =
+          !at_head
+          && String.equal(TyVar.written(x), name)
+          || Option.exists(entry(fn), ~f=((label, _)) =>
+               String.equal(label, name)
+             );
+        Option.some_if(
+          denotes && equal_up_to_aliases(ctx, fn, ty),
+          (TyVar.written(x), called),
+        );
+      };
+    apply(
+      item.def,
+      temp(Var(x)),
+      List.concat_map(args, ~f=TypDeferral.slots),
+    );
+  };
+  /* A module may publish the component under new names. Prefer the
+     original label, then use a consistent order among other names of
+     that entry so the aliases do not end up naming each other. */
+  let alternatives =
+    lazy({
+      let items = ref([]);
+      Ctx.TyVarMap.iteri(forward, ~f=(~key, ~data as item) =>
+        if (TyVar.equal(key, item.written)) {
+          items := [item, ...items^];
+        }
+      );
+      List.rev(items^);
+    });
+  let visible = (~at_head, hidden, name, args, ty) => {
+    let at = (item: TypeItems.item) =>
+      Set.mem(hidden, TyVar.written(item.written))
+        ? None : use(~at_head, name, args, ty, item);
+    switch (
+      Option.bind(Ctx.TyVarMap.find(forward, TyVar.of_written(name)), ~f=at)
+    ) {
+    | Some(_) as found => found
+    | None => List.find_map(Lazy.force(alternatives), ~f=at)
+    };
+  };
   /* Only the head of the defining item unfolds. Every use, even one
      nested in another definition, can use a visible member's name.
      A binder between here and the use can hide that name. */
@@ -9257,13 +9293,18 @@ let item_as_written = (~forward: TypeItems.scope, ctx, tp, def) => {
           )
         | ProdProjection(_) =>
           switch (entry(ty)) {
-          | Some((name, _)) when Option.exists(head, ~f=String.equal(name)) =>
-            Option.value_map(unroll(ctx, ty), ~default=ty, ~f=body =>
-              sub(apply_written_abs(body))
-            )
           | Some((name, args)) =>
-            Set.mem(hidden, name)
-              ? ty : Option.value(use(name, args, ty), ~default=ty)
+            switch (
+              visible(~at_head=Option.is_some(head), hidden, name, args, ty)
+            ) {
+            | Some((label, called))
+                when !Option.exists(head, ~f=String.equal(label)) => called
+            | Some(_) =>
+              Option.value_map(unroll(ctx, ty), ~default=ty, ~f=body =>
+                sub(apply_written_abs(body))
+              )
+            | None => ty
+            }
           | None => TypWalk.map_parts(sub, ty)
           }
         | _ => TypWalk.map_parts(sub, ty)
