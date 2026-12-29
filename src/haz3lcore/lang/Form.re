@@ -811,9 +811,6 @@ module Expansion = {
     let sort = effective_sort(~expansions, place, t);
     let (label, d) =
       switch (t) {
-      | _ when Token.is_string_delim(t) || Token.is_quoted_label_delim(t) =>
-        /* Special case for constructing string/label literals. */
-        ([t ++ t], Direction.Left)
       | "|" when Lazy.force(place.in_case) =>
         /* SPECIAL CASE: Case rule delimiter.
            Inside a case, always expand | to Rule form regardless of local sort.
@@ -827,7 +824,7 @@ module Expansion = {
            This bypasses `get` entirely for | inside case expressions, forcing
            the Rule form label. A more principled fix might register | for
            multiple sorts (Exp, Typ, etc.). */
-        (label_of(Compound(Rule)), Left)
+        (label_of(Compound(Rule)), Direction.Left)
       | "|" =>
         /* Outside case: | has no meaning, don't expand */
         ([t], Left)
