@@ -1,0 +1,190 @@
+open Haz3lcore;
+open Test_CompletionLaw;
+
+let checked = z => {
+  after_key(~root=Exp, z);
+  MakeTerm.from_zip_for_sem(z, ~root=Exp);
+};
+
+/* Inserting space before the first tuple moves the second one.
+   Its term stays the same object and its index must change. */
+let moved_row = () => {
+  let first = loaded(~root=Exp, "[(1,2),(3,4)]");
+  let a = checked(first);
+  let tile =
+    Test_Editing.find_tiles_by_label(
+      ["(", ")"],
+      MakeTerm.semantic_source(first),
+    )
+    |> List.last_exn;
+  let at =
+    perform(
+      ~root=Exp,
+      first,
+      Move(Point(Util.Point.mk(~row=0, ~col=1), None)),
+    );
+  let b = checked(perform(~root=Exp, at, Insert(" ")));
+  let position = (p: MakeTerm.t) =>
+    Id.Map.find_exn(p.term_data, tile.id).skel;
+  let term = (p: MakeTerm.t) => Id.Map.find_exn(p.terms, tile.id);
+  Alcotest.(check(bool))(
+    "row moved",
+    false,
+    Poly.equal(position(a), position(b)),
+  );
+  Alcotest.(check(bool))("kept row", true, phys_equal(term(a), term(b)));
+};
+
+/* The very same completed parentheses may next be written.
+   The child must then lose the annotation for its missing closer. */
+let written = () => {
+  let z = loaded(~root=Exp, "1+(2");
+  let (implied, snapshot) =
+    MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp);
+  let explicit = checked(Zipper.unzip(snapshot.completed));
+  require(
+    "the written closer changed a shard mask",
+    !Poly.equal(implied.term, explicit.term),
+  );
+};
+
+/* A label's children can have new ids without its printed text changing. */
+let new_ids = () => {
+  let z = loaded(~root=Exp, "1+(x=2, y=3)");
+  let before = checked(z);
+  let replace = (p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      Piece.Tile(Tile.map_children(s => fst(Segment.IDs.replace(s)), t))
+    | _ => p
+    };
+  let fresh =
+    MakeTerm.semantic_source(z) |> List.map(~f=replace) |> Zipper.unzip;
+  let after = checked(fresh);
+  require(
+    "equal text",
+    String.equal(
+      Order.print(MakeTerm.semantic_source(z)),
+      Order.print(MakeTerm.semantic_source(fresh)),
+    ),
+  );
+  require("new contents", !Poly.equal(before.term, after.term));
+};
+
+/* A saved row contributes its projectors in the order of a new parse. */
+let projectors = () => {
+  let z = loaded(~root=Exp, "[(1,2),(^^check(true),^^fold(3))]");
+  let before = checked(z);
+  let at = perform(~root=Exp, z, Move(Point(before_token(z, "1"), None)));
+  let after = checked(perform(~root=Exp, at, Insert("2")));
+  require(
+    "both projectors survived",
+    List.length(before.projector_list) == 2
+    && Poly.equal(before.projector_list, after.projector_list),
+  );
+  require("first row changed", !Poly.equal(before.term, after.term));
+};
+
+let many = n => {
+  open QCheck.Gen;
+  let* count = int_range(3, n);
+  let* i = oneof_list([0, count / 2, count - 1]);
+  let* input = oneof_list(["x", "(", "=", "\n", "#c#", "2"]);
+  let+ shape = oneof_list(["members", "table", "case", "local"]);
+  let rows = (separator, row) =>
+    List.init(count, ~f=i => row(Int.to_string(i), MemberWork.name(i)))
+    |> String.concat(~sep=separator);
+  let text =
+    switch (shape) {
+    | "case" =>
+      "case x\n"
+      ++ rows("\n", (n, v) => "| " ++ n ++ " => (" ++ v ++ ", x)")
+      ++ "\nend"
+    | "local" =>
+      "let f=fun x ->\n"
+      ++ rows("\n", (n, v) => "let y" ++ n ++ "=(" ++ v ++ ",x) in")
+      ++ "\ny0 in f(2)"
+    | _ => MemberWork.program(shape, count + 2)
+    };
+  (text, MemberWork.name(i), input);
+};
+
+/* Every prefix in a row, a case arm, a local binding or a member agrees
+   with the whole reader, including deletion on either side of the caret. */
+let inside = ((text, target, input)) => {
+  let z = loaded(~root=Exp, text);
+  let source = MakeTerm.semantic_source(z);
+  let point = before_token(z, target);
+  let insert =
+    Language.Token.to_list(input) |> List.map(~f=k => Action.Insert(k));
+  let edits =
+    insert
+    @ [Destruct(Local(Left, ByChar)), Destruct(Local(Right, ByChar))];
+  after_key(~root=Exp, z);
+  let z = perform(~root=Exp, z, Move(Point(point, None)));
+  after_key(~root=Exp, z);
+  require(
+    "moved before the selected name",
+    String.is_prefix(
+      String.drop_prefix(Order.print(source), Order.offset(z)),
+      ~prefix=target,
+    ),
+  );
+  let step = (before, a) => {
+    let z = perform(~root=Exp, before, a);
+    after_key(~root=Exp, z);
+    /* Typing the closing # of a comment can step over an
+       existing closer. Every key must change the source or move. */
+    require(
+      "ineffective " ++ Action.show(a),
+      Order.offset(before) != Order.offset(z)
+      || !
+           Poly.equal(
+             MakeTerm.semantic_source(before),
+             MakeTerm.semantic_source(z),
+           ),
+    );
+    z;
+  };
+  let last = List.fold(edits, ~init=z, ~f=step);
+  require(
+    "the row edit changed the program",
+    !Poly.equal(MakeTerm.semantic_source(last), source),
+  );
+  true;
+};
+
+let cases = n =>
+  QCheck.make(many(n), ~print=((text, target, input)) =>
+    Printf.sprintf("type %S before %s in %S", input, target, text)
+  );
+
+let tests = (
+  "IncrementalLaw",
+  [
+    Alcotest.test_case(
+      "a moved tuple keeps its term and takes its new position",
+      `Quick,
+      moved_row,
+    ),
+    Alcotest.test_case(
+      "a written bracket loses the missing shard mask",
+      `Quick,
+      written,
+    ),
+    Alcotest.test_case("new ids inside an unchanged label", `Quick, new_ids),
+    Alcotest.test_case(
+      "projectors in an unchanged row stay in order",
+      `Quick,
+      projectors,
+    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=80,
+      ~slow_cases=cases(16),
+      "every key in a definition agrees with reading it from scratch",
+      cases(3),
+      inside,
+    ),
+);

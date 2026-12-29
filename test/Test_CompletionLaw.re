@@ -82,7 +82,45 @@ let at_sort = (~sort, source) => {
   };
 };
 
+/* Reparse exactly the completed pieces that supplied the editor's
+   hole ids. The complete pass above checks how they were obtained. */
+let same_parse = (~root, z) => {
+  let (kept, snapshot) = MakeTerm.from_zip_for_sem_with_completion(z, ~root);
+  let result = for_make_term(snapshot.source);
+  let masks = masks_of_records(result.shard_records);
+  let fresh = MakeTerm.go_impl(~masks, snapshot.completed);
+  let check = (field, same) =>
+    if (!same) {
+      QCheck.Test.fail_reportf(
+        "same_parse %s at %s in %S",
+        field,
+        Sort.show(root),
+        Order.print(snapshot.source),
+      );
+    };
+  check("source", Poly.equal(MakeTerm.semantic_source(z), snapshot.source));
+  check(
+    "completed pieces",
+    same_pieces(snapshot.source, result.completed_seg, snapshot.completed),
+  );
+  check("term", Poly.equal(kept.term, fresh.term));
+  check("terms by id", Id.Map.equal(Poly.equal, kept.terms, fresh.terms));
+  check(
+    "term positions and pieces",
+    Id.Map.equal(Poly.equal, kept.term_data, fresh.term_data),
+  );
+  check(
+    "projectors by id",
+    Id.Map.equal(Poly.equal, kept.projectors, fresh.projectors),
+  );
+  check(
+    "projector order",
+    Poly.equal(kept.projector_list, fresh.projector_list),
+  );
+};
+
 let after_key = (~root, z) => {
+  same_parse(~root, z);
   let source = MakeTerm.semantic_source(z);
   at_sort(~sort=root, source);
   /* Both callers ask for an expression preview even at other roots

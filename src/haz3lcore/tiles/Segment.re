@@ -2887,21 +2887,14 @@ module SecondaryCollection = {
   };
   type levels = Stdlib.Hashtbl.t(Id.t, level);
 
-  let read = (levels: levels, seg: t): level => {
-    let level = {
-      seg,
-      pieces: Array.of_list(seg),
-      skel:
-        switch (skel(seg)) {
-        | skel => Some(skel)
-        | exception Skel.Nonconvex_segment => None
-        },
-    };
-    switch (seg) {
-    | [p, ..._] => Stdlib.Hashtbl.replace(levels, Piece.id(p), level)
-    | [] => ()
-    };
-    level;
+  let read = (seg: t): level => {
+    seg,
+    pieces: Array.of_list(seg),
+    skel:
+      switch (skel(seg)) {
+      | skel => Some(skel)
+      | exception Skel.Nonconvex_segment => None
+      },
   };
 
   /* Collect secondary pieces immediately before index `idx` in segment */
@@ -2941,9 +2934,13 @@ module SecondaryCollection = {
   /* Recursively collect secondary from a segment (for compound tile children). */
   let rec collect_from_seg =
           (levels: levels, child_seg: t, acc: secondary_map): secondary_map => {
-    let level = read(levels, child_seg);
+    let level = read(child_seg);
+    switch (child_seg) {
+    | [p, ..._] => Stdlib.Hashtbl.replace(levels, Piece.id(p), level)
+    | [] => ()
+    };
     switch (level.skel) {
-    | Some(skel) => collect_from_skel(levels, level.pieces, skel, acc)
+    | Some(skel) => collect_from_skel(Some(levels), level.pieces, skel, acc)
     | None => acc
     };
   }
@@ -2965,7 +2962,7 @@ module SecondaryCollection = {
      An owned boundary is at the node's own root, so there is no need to walk
      down the skeleton for its range. */
   and collect_from_skel =
-      (levels: levels, seg: pieces, skel: Skel.t, acc: secondary_map)
+      (levels: option(levels), seg: pieces, skel: Skel.t, acc: secondary_map)
       : secondary_map => {
     let root = Skel.root(skel);
 
@@ -2996,29 +2993,33 @@ module SecondaryCollection = {
        inside the tile's `children` field. We need to collect secondary from
        those segments too. */
     let acc =
-      List.fold_left(
-        ~f=
-          (acc, idx) =>
-            switch (seg[idx]) {
-            | Tile({ children, _ }) =>
-              List.fold_left(
-                ~f=
-                  (acc, child_seg) =>
-                    collect_from_seg(levels, child_seg, acc),
-                ~init=acc,
-                children,
-              )
-            | Projector({ syntax, _ }) =>
-              /* Projectors wrap their content in parentheses. Extract the inner
-                 segment and recursively collect secondary from it. */
-              let inner_seg = Piece.unparenthesize(syntax);
-              collect_from_seg(levels, inner_seg, acc);
-            | Grout(_)
-            | Secondary(_) => acc
-            },
-        ~init=acc,
-        Aba.get_as(root),
-      );
+      switch (levels) {
+      | None => acc
+      | Some(levels) =>
+        List.fold_left(
+          ~f=
+            (acc, idx) =>
+              switch (seg[idx]) {
+              | Tile({ children, _ }) =>
+                List.fold_left(
+                  ~f=
+                    (acc, child_seg) =>
+                      collect_from_seg(levels, child_seg, acc),
+                  ~init=acc,
+                  children,
+                )
+              | Projector({ syntax, _ }) =>
+                /* Projectors wrap their content in parentheses. Extract the inner
+                   segment and recursively collect secondary from it. */
+                let inner_seg = Piece.unparenthesize(syntax);
+                collect_from_seg(levels, inner_seg, acc);
+              | Grout(_)
+              | Secondary(_) => acc
+              },
+          ~init=acc,
+          Aba.get_as(root),
+        )
+      };
 
     /* Process children of this skeleton node (operands between operators) */
     let children = Aba.get_bs(root);
@@ -3038,6 +3039,17 @@ module SecondaryCollection = {
       let acc = collect_from_skel(levels, seg, left, acc);
       collect_from_skel(levels, seg, right, acc);
     };
+  };
+
+  /* The incremental reader enters children itself on a miss. */
+  let one_level = (seg, acc) => {
+    let level = read(seg);
+    let acc =
+      switch (level.skel) {
+      | Some(skel) => collect_from_skel(None, level.pieces, skel, acc)
+      | None => acc
+      };
+    (level, acc);
   };
 
   /* Main entry point: collect outer secondary for all terms in segment */
