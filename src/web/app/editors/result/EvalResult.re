@@ -427,8 +427,9 @@ module Update = {
       |> {
         let.calc result = result;
         switch (result) {
-        | ProgramResult.ResultPending(_) =>
-          incr_eval |> Calc.get_saved(IncrEval.empty)
+        /* A superseding request must inherit the same invalidation as
+           the pending request, even after cached_foreign advances. */
+        | ProgramResult.ResultPending(_) => prev_incr
         | ProgramResult.ResultFail(_) => IncrEval.empty
         | ProgramResult.ResultOk({ state, _ }) => state.incr_eval
         };
