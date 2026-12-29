@@ -435,23 +435,10 @@ let map_types_in_exp:
   ) =>
   TermBase.Exp.t;
 
-/* A variable (including a capitalized one parsed as a constructor). */
-let value_binding: (Ctx.t, TermBase.Exp.t) => option(Ctx.var_entry);
-
 /* The written signature hides members, or supplies a transparent view
    of a value path. The latter can be needed to check its spelling. */
 let hides_members: (Ctx.t, t) => bool;
 let value_view: (Ctx.t, t, t) => t;
-/* Extend a value path only where [select] confirms a module step. */
-let value_path:
-  (
-    ~root: TermBase.Exp.t => option(t),
-    ~select: (TermBase.Exp.t, t) => bool,
-    ~checked: (Ctx.t, t => t)=?,
-    TermBase.Exp.t
-  ) =>
-  option(t);
-
 /* The name a declaration binds, and its parameters. */
 let head_and_params: TPat.t => (TPat.t, list(TPat.t));
 

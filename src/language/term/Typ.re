@@ -2390,22 +2390,6 @@ let rec declared_sum = (ctx, ty) =>
   | _ => None
   };
 
-/* A capitalized variable can instead be a constructor. A binder
-   introduced by the expression itself has no site here. */
-let referenced_value = (ctx, e: TermBase.Exp.t) =>
-  switch (e.term) {
-  | Var(x)
-  | Constructor(x, None) => Ctx.lookup_value(ctx, x)
-  | _ => None
-  };
-
-let value_binding = (ctx, e) =>
-  switch (referenced_value(ctx, e)) {
-  | Some(Variable(v)) => Some(v)
-  | Some(Constructor(_))
-  | None => None
-  };
-
 /* The variable a selection (`m.T`, `m.P.T`, `S(Int)..T`) is rooted at. */
 let rec long_path_root = (ty: t): option(TyVar.t) =>
   switch (term_of(ty)) {
@@ -2466,14 +2450,6 @@ let canonical_path = (ctx: Ctx.t, path: t): t =>
     },
     path,
   );
-
-/* Extending a value path requires evidence that the new prefix is
-   a module. Statics supplies the judgment at this dot. */
-let value_step = (~select, e, prefix, label) => {
-  let* name = Label.name(label);
-  let path = project(~last=ModuleStep, prefix, [name]);
-  Option.some_if(select(e, path), path);
-};
 
 type shown_var = {
   var: TyVar.t,
@@ -6818,35 +6794,6 @@ let hides_members = (ctx, ty) => abstract_signature(head_type(ctx, ty));
    in the spelling. It installs no new identity (canonical_path). */
 let value_view = (ctx, path, ty) =>
   is_module(ctx, ty) ? temp(Path(Narrow(path, ty))) : path;
-
-/* A path through a value can cross checked module selections only. */
-let value_path = (~root, ~select, ~checked=?, e: TermBase.Exp.t): option(t) => {
-  let rec go = (e: TermBase.Exp.t) =>
-    switch (e.term, checked) {
-    | (Parens(e) | Projector(_, e), _) => go(e)
-    | (Dot(left, label), _) =>
-      let* prefix = go(left);
-      value_step(~select, e, prefix, label);
-    | (Atom(a), Some(_)) => Some(temp(Path(Literal(a))))
-    | (Ap(_, f, x), Some(_)) =>
-      let* fn = go(f);
-      let+ arg = go(x);
-      temp(Path(Call(fn, arg)));
-    | (TypAp(f, t), Some((_, read))) =>
-      let+ fn = go(f);
-      temp(Path(Instantiate(fn, read(t))));
-    | (Asc(x, t), Some((ctx, read))) =>
-      let ty = read(t);
-      if (hides_members(ctx, ty)) {
-        None;
-      } else {
-        let+ p = go(x);
-        value_view(ctx, p, ty);
-      };
-    | _ => root(e)
-    };
-  go(e);
-};
 
 /* The definition of the type member the path [ty] names, as its signature
    gives it; None if it is no path to one. */

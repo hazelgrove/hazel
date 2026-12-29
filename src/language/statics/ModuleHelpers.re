@@ -11,6 +11,7 @@ let is_module_dot = (m, id) =>
   };
 
 let path_of = (ctx, m, e) => {
+  open Util.OptUtil.Syntax;
   /* The checker has closed the written type argument. The elaboration
      can already have erased some of its hidden members. */
   let read = t =>
@@ -18,16 +19,41 @@ let path_of = (ctx, m, e) => {
     | Some(info) => info.ty
     | None => TypeDecl.close(ctx, Typ.resolve_vars(ctx, t))
     };
-  Typ.value_path(
-    ~root=
-      e =>
-        Option.map(Typ.value_binding(ctx, e), ~f=v =>
-          Typ.temp(Var(v.name))
-        ),
-    ~select=(dot, _) => is_module_dot(m, Exp.rep_id(dot)),
-    ~checked=(ctx, read),
-    e,
-  );
+  let rec go = (e: Exp.t): option(Typ.t) =>
+    switch (e.term) {
+    | Parens(e)
+    | Projector(_, e) => go(e)
+    /* Capitalized names can refer to variables or constructors. */
+    | Var(x)
+    | Constructor(x, None) =>
+      switch (Ctx.lookup_value(ctx, x)) {
+      | Some(Variable(v)) => Some(Typ.temp(Var(v.name)))
+      | Some(Constructor(_))
+      | None => None
+      }
+    | Dot(left, label) when is_module_dot(m, Exp.rep_id(e)) =>
+      let* prefix = go(left);
+      let+ name = Label.name(label);
+      Typ.project(~last=ModuleStep, prefix, [name]);
+    | Atom(a) => Some(Typ.temp(Path(Literal(a))))
+    | Ap(_, f, x) =>
+      let* fn = go(f);
+      let+ arg = go(x);
+      Typ.temp(Path(Call(fn, arg)));
+    | TypAp(f, t) =>
+      let+ fn = go(f);
+      Typ.temp(Path(Instantiate(fn, read(t))));
+    | Asc(x, t) =>
+      let ty = read(t);
+      if (Typ.hides_members(ctx, ty)) {
+        None;
+      } else {
+        let+ p = go(x);
+        Typ.value_view(ctx, p, ty);
+      };
+    | _ => None
+    };
+  go(e);
 };
 
 /* Check calls with the expression rule. Keep every occurrence id, so
