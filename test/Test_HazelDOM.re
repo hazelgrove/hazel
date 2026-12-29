@@ -340,11 +340,8 @@ let render_table: list((string, string)) = [
     {|Node("svg", [Create("xml:lang", "en")], [Node("a:", [], []), Node("xml:a", [], [])])|},
     "svg[xml:lang=en](text[class=hazel-dom-error,y=1em](title('Expected a value of type Html(?)') '?') text[class=hazel-dom-error,y=1em](title('Expected a value of type Html(?)') '?'))",
   ),
-  /* MathML is a namespace virtual_dom cannot make: a marked hole. */
-  (
-    {|Node("math", [], [])|},
-    "span[class=hazel-dom-error,title=Expected a value of type Html(?)]('?')",
-  ),
+  ({|Math([], [Node("mn", [], [Text("2")])])|}, "math(mn('2'))"),
+  ({|Node("math", [], [])|}, "math"),
   /* Inside an svg the mark is SVG text: a span there draws nothing. Its y
      keeps it from standing above the svg's top edge, where it is cut off. */
   (
@@ -406,11 +403,14 @@ let namespace_at = (path: list(string)): string =>
   ) {
   | (HazelDOM.Html, _) => "HTML"
   | (HazelDOM.Svg, _) => "SVG"
+  | (HazelDOM.MathML, _) => "MathML"
   };
 
 /* Paths of tags, and the namespace the last is made in. Made in the wrong
    one, an element draws nothing. */
 let namespace_table: list((list(string), string)) = [
+  (["math", "mfrac", "mn"], "MathML"),
+  (["math", "mtext", "span"], "HTML"),
   (["svg"], "SVG"),
   (["svg", "filter", "feGaussianBlur"], "SVG"),
   (["svg", "rect", "animate"], "SVG"),
@@ -609,6 +609,81 @@ let fire = (html: DHExp.t, act): (list(DHExp.t), bool) => {
 };
 
 module Js = Js_of_ocaml.Js;
+
+/* Give virtual_dom the few document operations it needs to create
+   elements and patch a tree. The diff and patch themselves are real. */
+let with_page = f => {
+  let make =
+    Js.Unsafe.pure_js_expr(
+      {|
+      (function(namespaceURI, tagName) {
+        return {
+          namespaceURI, tagName, childNodes: [],
+          appendChild(n) { this.childNodes.push(n); n.parentNode = this; },
+          removeChild(n) { this.childNodes.splice(this.childNodes.indexOf(n), 1); n.parentNode = null; },
+          replaceChild(n, old) { this.childNodes[this.childNodes.indexOf(old)] = n; n.parentNode = this; },
+          setAttribute(k,v) { this[k] = v; },
+          removeAttribute(k) { delete this[k]; }
+        };
+      })
+    |},
+    );
+  FakePage.with_props(
+    FakePage.document(),
+    [
+      ("createElementNS", Js.Unsafe.inject(make)),
+      (
+        "createElement",
+        Js.Unsafe.inject(
+          Js.wrap_callback(tag =>
+            Js.Unsafe.fun_call(
+              make,
+              [|Js.Unsafe.inject(Js.null), Js.Unsafe.inject(tag)|],
+            )
+          ),
+        ),
+      ),
+    ],
+    f,
+  );
+};
+
+let math_tests = [
+  test_case("Math and Node mount and update MathML", `Quick, () =>
+    with_page(() => {
+      module Node = Virtual_dom.Vdom.Node;
+      let view = src =>
+        HazelDOM.render(
+          ignore_msgs,
+          Test_Evaluator_Prelude.parse_and_evaluate(src),
+        );
+      let previous = view({|Math([], [Node("mn", [], [])])|});
+      let current = view({|Node("math", [Id("m")], [Node("mi", [], [])])|});
+      let el = Node.to_dom_js_of_ocaml(previous);
+      let child = e => Js.Unsafe.get(Js.Unsafe.get(e, "childNodes"), 0);
+      let field = (e, name) => Js.to_string(Js.Unsafe.get(e, name));
+      let math = (tag, el) => {
+        check(string, "tag", tag, field(el, "tagName"));
+        check(
+          string,
+          tag,
+          "http://www.w3.org/1998/Math/MathML",
+          field(el, "namespaceURI"),
+        );
+      };
+      math("math", el);
+      math("mn", child(el));
+      let next =
+        Node.Patch.apply_js_of_ocaml(
+          Node.Patch.create(~previous, ~current),
+          el,
+        );
+      check(bool, "same math element", true, phys_equal(el, next));
+      check(string, "new id", "m", field(next, "id"));
+      math("mi", child(next));
+    })
+  ),
+];
 
 /* The fields of a fired event that the payloads read. The element's box
    starts at (10, 20), so the pointer at (35, 40) is at (25, 20) on it:
@@ -1372,6 +1447,7 @@ let tests = (
   @ render_tests
   @ namespace_tests
   @ drawn_namespace_tests
+  @ math_tests
   @ dispatch_tests
   @ makes_msg_tests
   @ boundary_tests

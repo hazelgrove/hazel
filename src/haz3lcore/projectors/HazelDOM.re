@@ -485,7 +485,8 @@ let element_names: list(string) = List.map(~f=fst, elements);
 /* The namespace an element is made in. */
 type namespace =
   | Html
-  | Svg;
+  | Svg
+  | MathML;
 
 /* The namespace of Node(tag, attrs, children), from the namespace its
    parent makes children in, as the browser's parser decides it: svg starts
@@ -496,7 +497,13 @@ type namespace =
 let namespace_of = (~parent: namespace, tag: string): namespace =>
   switch (parent) {
   | Svg => Svg
-  | Html => String.equal(tag, "svg") ? Svg : Html
+  | MathML => MathML
+  | Html =>
+    switch (tag) {
+    | "svg" => Svg
+    | "math" => MathML
+    | _ => Html
+    }
   };
 
 /* The namespace an element makes its children in: its own, except that
@@ -505,9 +512,52 @@ let namespace_of = (~parent: namespace, tag: string): namespace =>
 let kids_namespace = (ns: namespace, tag: string): namespace =>
   switch (ns) {
   | Svg when String.equal(tag, "foreignObject") => Html
+  | MathML
+      when
+        List.mem(["mi", "mo", "mn", "ms", "mtext"], tag, ~equal=String.equal) =>
+    Html
+  | MathML
   | Svg
   | Html => ns
   };
+
+/* virtual_dom offers creation only in HTML and SVG. Create a MathML
+   element ourselves, then let the usual patcher put on its attributes
+   and children, update them and take them off (including listeners). */
+let math_element = {
+  open Js_of_ocaml;
+  let id = Type_equal.Id.create(~name="MathML", sexp_of_opaque);
+  let patch = (previous, current, el) =>
+    Node.Patch.apply_js_of_ocaml(Node.Patch.create(~previous, ~current), el);
+  let destroy = ((tag, node), el) =>
+    ignore(patch(node, Node.create(tag, []), el));
+  (tag, attrs, children) => {
+    let node = Node.create(tag, ~attrs, children);
+    let init = () => {
+      let el =
+        Dom_html.document##createElementNS(
+          Js.string("http://www.w3.org/1998/Math/MathML"),
+          Js.string(tag),
+        );
+      ((tag, node), patch(Node.create(tag, []), node, el));
+    };
+    Node.widget_js_of_ocaml(
+      ~id,
+      ~vdom_for_testing=lazy(node),
+      ~init,
+      ~update=
+        ((old_tag, old) as state, el) =>
+          if (String.equal(old_tag, tag)) {
+            ((tag, node), patch(old, node, el));
+          } else {
+            destroy(state, el);
+            init();
+          },
+      ~destroy,
+      (),
+    );
+  };
+};
 
 /* Where a node is not a value of type Html(m): a marked hole, rather than
    the term, which would swamp the widget. */
@@ -519,6 +569,12 @@ let error_node = (~parent: namespace): Node.t =>
         Attr.classes(["hazel-dom-error"]),
         Attr.title("Expected a value of type Html(?)"),
       ],
+      [Node.text("?")],
+    )
+  | MathML =>
+    math_element(
+      "mtext",
+      [Attr.class_("hazel-dom-error")],
       [Node.text("?")],
     )
   /* A span is inert inside an svg: there the mark is SVG text, its
@@ -666,10 +722,10 @@ let rec read_elem =
     let* parts = unbox(Tuple(2), arg);
     switch (parts) {
     | [a, k] =>
-      /* A named element is an HTML one, so its children are HTML. */
+      let math = String.equal(tag, "math");
       let+ a = attrs_of(a)
-      and+ k = kids_of(~parent=Html, ~chosen, k);
-      html_element(tag, a, k);
+      and+ k = kids_of(~parent=math ? MathML : Html, ~chosen, k);
+      math ? math_element(tag, a, k) : html_element(tag, a, k);
     /* Tuple(2) unboxes only to two parts. */
     | _ => None
     };
@@ -717,9 +773,6 @@ let rec read_elem =
     | [tag, a, k] =>
       let* tag = str(tag);
       let* _ = valid_tag(tag) ? Some() : None;
-      /* MathML is a namespace of its own, which virtual_dom cannot make:
-         made as HTML, a formula loses its layout, so it is a marked hole. */
-      let* _ = String.equal(tag, "math") ? None : Some();
       let ns = namespace_of(~parent, tag);
       let select =
         Poly.equal(ns, Html) && String.Caseless.equal(tag, "select");
@@ -747,6 +800,9 @@ let rec read_elem =
             k,
           );
         html_element(tag, attrs, nodes);
+      | (MathML, _) =>
+        let+ nodes = kids(k);
+        math_element(tag, attrs, nodes);
       | (Svg, _) =>
         let+ nodes = kids(k);
         Node.create_svg(tag, ~attrs, nodes);

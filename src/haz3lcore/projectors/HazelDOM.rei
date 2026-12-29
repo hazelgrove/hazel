@@ -19,19 +19,20 @@ let attr_names: list(string);
 /* The namespace an element is made in. */
 type namespace =
   | Html
-  | Svg;
+  | Svg
+  | MathML;
 
 /* The namespace of Node(tag, attrs, children), from the namespace its
    parent makes children in, as the browser's parser decides it: svg starts
-   SVG, and everything in SVG is SVG. */
+   SVG, and math starts MathML. */
 let namespace_of: (~parent: namespace, string) => namespace;
 
 /* The namespace an element makes its children in: its own, except that
-   foreignObject holds HTML. */
+   foreignObject and MathML text elements hold HTML. */
 let kids_namespace: (namespace, string) => namespace;
 
 /* Anything that is not a value of type Html(m) draws as a marked hole, as
-   does an element whose tag the DOM refuses, or a math element. An
+   does an element whose tag the DOM refuses. An
    attribute that is not a value of type Attr (a hole, say), or names one
    the DOM refuses, is left off its element, and logged to the console. */
 let render: (t, DHExp.t) => Node.t;

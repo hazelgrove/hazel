@@ -299,7 +299,7 @@ module HTML = {
     @ parents("Var Samp Kbd Bdi Bdo Ins Del Ruby Rt Rp")
     @ parents("Table Caption Colgroup Thead Tbody Tfoot Tr Th Td")
     @ parents("Form Label Button Fieldset Legend Datalist Optgroup Output")
-    @ parents("Progress Meter Details Summary Menu Audio Video");
+    @ parents("Progress Meter Details Summary Menu Audio Video Math");
   };
 
   let t: Typ.t =
