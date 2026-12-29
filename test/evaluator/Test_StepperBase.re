@@ -173,20 +173,22 @@ module InductionCaseHelpers = {
   };
 };
 
-// Helper to run calculate with minimal dependencies
+// Helper to run calculate with minimal dependencies, all of them new unless
+// ~changed=false
 let test_calculate =
     (
+      ~changed=true,
       ~exp: Exp.t,
       ~ctx=Builtins.ctx_init(Some(Int)),
       ~ana=IdTagged.FreshGrammar.Typ.int(), // Use a fresh type for ana
       step: StepperBase.step_model,
     )
     : (StepperBase.step_model, Calc.t(Exp.t), Calc.t(option(bool))) => {
-  let settings = Calc.NewValue(CoreSettings.on);
-  let exp_calc = Calc.NewValue(exp);
-  let ctx_calc =
-    Calc.NewValue(SemanticCtx.of_ctx_and_env(ctx, Builtins.env_init));
-  let ana_calc = Calc.NewValue(ana);
+  let given = x => changed ? Calc.NewValue(x) : Calc.OldValue(x);
+  let settings = given(CoreSettings.on);
+  let exp_calc = given(exp);
+  let ctx_calc = given(SemanticCtx.of_ctx_and_env(ctx, Builtins.env_init));
+  let ana_calc = given(ana);
 
   StepperBase.Stepper.calculate(
     ~settings,
@@ -617,6 +619,56 @@ let tests = (
           check(bool, "empty induction not exhaustive", false, is_exhaustive);
         | _ => failwith("Expected InductionStep")
         };
+      },
+    ),
+    test_case(
+      "an induction that loses a case is judged again",
+      `Quick,
+      () => {
+        let exp = parse_exp("true");
+        let judged = (model: StepperBase.step_model) =>
+          switch (model.step_kind) {
+          | InductionStep({ is_exhaustive, validity, _ }) => (
+              Calc.get_saved_exc(is_exhaustive),
+              Calc.get_saved_exc(validity),
+            )
+          | _ => fail("expected induction")
+          };
+        let remove_last = (i, model: StepperBase.step_model) => {
+          let step_kind =
+            StepperBase.StepKind.update(
+              ~settings=Web.Settings.Model.init,
+              InductionStep(RemoveCase(i)),
+              model.step_kind,
+            ).
+              model;
+          let (model, _, _) =
+            test_calculate(
+              ~changed=false,
+              ~exp,
+              {
+                ...model,
+                step_kind,
+              },
+            );
+          model;
+        };
+        let step_kind =
+          InductionCaseHelpers.mk_induction_with_cases(
+            ~scrut_str="(2 : ?)",
+            ~cases=
+              List.map(["true", "false"], ~f=pattern_str =>
+                InductionCaseHelpers.mk_case(~pattern_str, ())
+              ),
+          );
+        let (both, _, _) =
+          test_calculate(~exp, mk_test_step(~step_kind, ()));
+        let one = remove_last(1, both);
+        let none = remove_last(0, one);
+        let verdict = Alcotest.(pair(bool, option(bool)));
+        check(bool, "both cases", true, fst(judged(both)));
+        check(verdict, "one case", (false, None), judged(one));
+        check(verdict, "no case", (false, None), judged(none));
       },
     ),
     test_case(
