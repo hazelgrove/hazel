@@ -144,7 +144,7 @@ module Print = {
     | Path(m, path) =>
       ParenTyp(
         List.fold(path, ~init=AST.TypVar(on(side, m)), ~f=(t, l) =>
-          ProdProjection(t, LabelType(l))
+          ModuleProjection(t, LabelType(l))
         ),
       )
     | Signature(t) =>
@@ -338,11 +338,11 @@ let in_exp = (b: bound): bool =>
   | Type(_) => false
   };
 
-/* The binders a type path's root can mean (Ctx.newest_tvar_or_var). */
+/* A single dot in a type starts from the newest value of its name. */
 let in_typ = (b: bound): bool =>
   switch (b.sort) {
-  | Type(_)
   | Value(_) => true
+  | Type(_)
   | Ctor => false
   };
 
@@ -1078,7 +1078,7 @@ let signature_root_renaming =
         ++ " = {type Element = Int} in "
         ++ "let first : "
         ++ name
-        ++ ".Element = 1 in "
+        ++ "..Element = 1 in "
         ++ "module "
         ++ name
         ++ " = {type Element = Bool} in "

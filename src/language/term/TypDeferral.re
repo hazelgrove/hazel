@@ -35,6 +35,7 @@ let rec is_deferral = (slot: Typ.t): bool =>
   | Poly(_)
   | TypeMember(_)
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => false
@@ -63,6 +64,7 @@ let group = (arg: Typ.t): option(list(Typ.t)) =>
   | Poly(_)
   | TypeMember(_)
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => None
@@ -209,6 +211,7 @@ let expand_ap = (ty: Typ.t): option(Typ.t) =>
   | Poly(_)
   | TypeMember(_)
   | ProofOf(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Sig(_) => None

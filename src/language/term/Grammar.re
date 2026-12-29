@@ -14,14 +14,9 @@ type deferral_position_t =
   | InApNth(int)
   | OutsideAp;
 
-/* A reference from an item of a closed signature to a member of a signature
-   around it, by where the member is: the one [root] names in the signature [up]
-   signatures out, 0 being the item's own, or, by [path], a type in that. For
-   the item of `y` in
-   `{ type T = Int; module I : { type U = Bool }; let y : (T, I.U) }` they are
-   `this.T` and `this.I.U`. A member is known by its label and by being a value
-   or a type, as those have names of their own, so it means the same in every
-   copy of the signature, and no name can capture it. */
+/* A closed signature binds only the root of a path. `up` counts enclosing
+   signatures, zero for the one containing the item. The surrounding
+   selections retain their own labels, kinds and source locations. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type member_root =
   | ValueRoot(string)
@@ -31,8 +26,15 @@ type member_root =
 type member_ref = {
   up: int,
   root: member_root,
-  path: list(string),
 };
+
+/* Along a module path the left side of each dot is a module.
+   A continuing dot selects a submodule, the last one a type.
+   A projection from a type (including a signature) is ProdProjection. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type selection =
+  | ModuleStep
+  | TypeStep;
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type any_t('a) =
@@ -200,6 +202,14 @@ and typ_term('a) =
   /* Inside a closed signature, a type that an item before this one declares.
      Only closing makes it; it is not written, and prints as its path. */
   | TypeMember(member_ref)
+  | Path(path_step('a))
+and path_step('a) =
+  | Select(typ_t('a), selection, label_t('a))
+  /* The other operands of applicative paths. Application itself is
+     TypParamAp, shared with type functions. */
+  | Literal(Atom.t)
+  | Instantiate(typ_t('a), typ_t('a))
+  | Narrow(typ_t('a), typ_t('a))
 and typ_t('a) = Annotated.t(typ_term('a), 'a)
 /* A signature type as written, its items scoping sequentially (a later item
    may mention an earlier type member), or closed (TypeDecl.close). */
@@ -241,6 +251,9 @@ and sig_term('a) =
   | Invalid(string)
   | EmptyHole
   | MultiHole(list(any_t('a)))
+  /* A whole item hole in a closed signature, with the type
+     arguments and quoted values a filling could mention. */
+  | SigHole(list(any_t('a)), typ_t('a))
   | SigLet(pat_t('a))
   | SigType(tpat_t('a), typ_t('a))
   /* `module M : S` declares a sub-module member (the MPat carries the
@@ -507,6 +520,21 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) = (f, e) => {
       | Sig(Closed(items)) =>
         Sig(Closed(ClosedSig.map(map_sig_annotation(f), items)))
       | TypeMember(name) => TypeMember(name)
+      | Path(Select(p, kind, l)) =>
+        Path(
+          Select(
+            map_typ_annotation(f, p),
+            kind,
+            map_label_annotation(f, l),
+          ),
+        )
+      | Path(Literal(a)) => Path(Literal(a))
+      | Path(Instantiate(p, t)) =>
+        Path(
+          Instantiate(map_typ_annotation(f, p), map_typ_annotation(f, t)),
+        )
+      | Path(Narrow(p, t)) =>
+        Path(Narrow(map_typ_annotation(f, p), map_typ_annotation(f, t)))
       },
     annotation: new_annotation,
   };
@@ -595,6 +623,11 @@ and map_sig_annotation: 'a 'b. ('a => 'b, sig_t('a)) => sig_t('b) = (f, e) => {
       | EmptyHole => EmptyHole
       | MultiHole(l) =>
         MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
+      | SigHole(xs, args) =>
+        SigHole(
+          List.map(xs, ~f=x => map_any_annotation(f, x)),
+          map_typ_annotation(f, args),
+        )
       | SigLet(p) => SigLet(map_pat_annotation(f, p))
       | SigType(tp, t) =>
         SigType(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
@@ -1163,13 +1196,11 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
         (~ann=?, l, t)
         : tuple_entry(DefaultAnnotation.t, typ_t(DefaultAnnotation.t)) =>
       Labeled(default_annotation(ann), l, t);
-    let type_member =
-        (~ann=?, ~up=0, ~path=[], root): typ_t(DefaultAnnotation.t) => {
+    let type_member = (~ann=?, ~up=0, root): typ_t(DefaultAnnotation.t) => {
       term:
         TypeMember({
           up,
           root,
-          path,
         }),
       annotation: default_annotation(ann),
     };

@@ -96,11 +96,7 @@ module Map = {
     | _ => None
     };
 
-  /* Where the label of a projection in a type is declared: for `T` in `M.T`
-     the item of the module's signature, and for `x` in `R.x` the entry's own
-     label. The parent holds what is projected from. A label the path goes on
-     from is a module's if there is one, and the last one a type's
-     (Typ.projected_from). */
+  /* Follow the same step for go-to-definition as for reduction. */
   let label_binding_site = (m: t, info: Info.t): option(Id.t) => {
     let* (name, ctx) =
       switch (info) {
@@ -109,21 +105,17 @@ module Map = {
       /* Only the label of a projection names a declaration elsewhere. */
       | _ => None
       };
-    let* (carrier, goes_on) =
+    let* (carrier, step) =
       switch (parent_ci_of(m, Info.id_of(info))) {
-      | Some(
-          InfoTyp({
-            ty: { term: ProdProjection(carrier, _), _ },
-            expects,
-            _,
-          }),
-        ) =>
-        Some((carrier, TypExpectation.equal(expects, ProjectionExpected)))
-      /* A label beside no projection, as in `(x=Int)`, declares itself. */
+      | Some(InfoTyp({ ty: { term: Path(Select(t, kind, _)), _ }, _ })) =>
+        Some((t, Some(kind)))
+      | Some(InfoTyp({ ty: { term: ProdProjection(t, _), _ }, _ })) =>
+        Some((t, None))
       | _ => None
       };
+    let signature = Option.is_some(step) ? Typ.path_sig : Typ.as_sig;
     let* id =
-      switch (Typ.path_sig(ctx, carrier)) {
+      switch (signature(ctx, carrier)) {
       | Some(items) =>
         let resolved = Typ.resolved_items(Closed(items));
         let is_module_item = (item: Sig.t) =>
@@ -141,6 +133,7 @@ module Map = {
             | SigModule(_)
             | SigLet(_) when as_module && is_module_item(item) =>
               Sig.value_name_id([item], name)
+            | SigHole(_)
             | SigType(_)
             | SigModule(_)
             | SigLet(_)
@@ -149,10 +142,11 @@ module Map = {
             | MultiHole(_) => None
             }
           );
-        Option.first_some(
-          goes_on ? declared(~as_module=true) : None,
-          declared(~as_module=false),
-        );
+        switch (Typ.signature_selection(step, Sig.members(resolved), name)) {
+        | TypeStep => declared(~as_module=false)
+        | ModuleStep => declared(~as_module=true)
+        };
+      | None when Option.is_some(step) => None
       | None =>
         let head =
           MatchedTyp.head(ctx, Kinding.erase_kind_errors(ctx, carrier));
@@ -191,7 +185,14 @@ module Map = {
   let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
     switch (info) {
     | InfoExp({ user_term: { term: Dot(_, label), _ }, _ })
-    | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }) =>
+    | InfoTyp({
+        user_term:
+          {
+            term: ProdProjection(_, label) | Path(Select(_, _, label)),
+            _,
+          },
+        _,
+      }) =>
       Option.bind(
         lookup(Label.rep_id(label), m),
         ~f=own_binding_site_of(m),
@@ -735,6 +736,7 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
         switch (ty.term) {
         | TypParamAp(_) => true
         /* An entry of one that is recursive. */
+        | Path(Select(ty, _, _))
         | ProdProjection(ty, _) => is_application(ty)
         /* Every other form is none. */
         | _ => false
@@ -868,6 +870,7 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
               TypParamAp(_) |
               TypTuple(_) |
               ProofOf(_) |
+              Path(_) |
               ProdProjection(_) |
               ProdExtension(_) |
               TypeMember(_) |
@@ -1113,6 +1116,7 @@ let rec refined_by_binder =
       TypParamAp(_) |
       TypTuple(_) |
       ProofOf(_) |
+      Path(_) |
       ProdProjection(_) |
       ProdExtension(_) |
       TypeMember(_) |
@@ -1322,8 +1326,13 @@ let prepend_pat_mark =
    Every cast and every list holds its whole type, so a type embedded many
    times, a large sum say, is one object at all of them. What goes through an
    elaboration then takes it once (TypWalk). */
-let embedded_typ = (ctx, ty) =>
-  Typ.normal_form(~forms=Typ.normal_forms_in(ctx), ctx, ty);
+let embedded_typ = (ctx, ty) => {
+  let normal = Typ.normal_form(~forms=Typ.normal_forms_in(ctx), ctx, ty);
+  /* Normalization keeps a quoted expression as written. Its external
+     type annotations must be readable after evaluation too. */
+  Typ.has_proof(normal)
+    ? Typ.leave_scope(~inner=ctx, ~outer=Ctx.empty, normal) : normal;
+};
 
 /* Whether [holds] is true of [ty], or of what a name in it stands for. */
 let holds_of_definitions =
@@ -1427,20 +1436,16 @@ let without_modules = () => {
   go;
 };
 
-/* An expression [d] of type [ty] where [ana] is expected, if that leaves unknown
-   what the members of a module are: with `{ ? }` for each module where [ana] has
-   `?`, the type it has there, and [d] cast to it. Whether such a module has a hole
-   item is not in its type, and evaluation has to know which of those went through
-   `?` (Ascriptions.ascribed_member); of any other module it drops the cast. A
-   module in another is cast first, as the cast to `{ ? }` says nothing of it. The
-   cast is not one that `ascribe` inserted, as a written `: ?` does not repeat it. */
-let at_unknown =
-    (ctx: Ctx.t, ~ana: Typ.t, d: Exp.t, ty: Typ.t): option((Typ.t, Exp.t)) => {
+/* The types a value of type [ty] passes through on the way to [ana],
+   in order. A module going through an unknown gets a guard at `{ ? }`.
+   Protect modules inside it first, as that guard says nothing of them.
+   The same casts apply at an expression and at a pattern boundary. */
+let guards_at_unknown = (ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): list(Typ.t) => {
   /* No cast for synthesis or a scalar. Do this before building the
      tables for a walk, since this is asked at every expression. */
   switch (ana.term, ty.term) {
   | (Unknown(SynSwitch), _)
-  | (_, Atom(_) | Label(_) | Deferral) => None
+  | (_, Atom(_) | Label(_) | Deferral) => []
   | _
       when
         !(
@@ -1451,7 +1456,7 @@ let at_unknown =
              holds_of_definitions(ctx, ~holds=Typ.knows_a_module, ana)
              && holds_of_definitions(ctx, ~holds=Typ.has_unknown, ty)
            ) =>
-    None
+    []
   | _ =>
     let ana = Typ.normalize(ctx, ana);
     let ty = Typ.normalize(ctx, ty);
@@ -1614,22 +1619,29 @@ let at_unknown =
     |> List.rev
     |> List.filter_map(~f=level =>
          go(~visits=(TypWalk.visits(), TypWalk.visits()), ~level, ~ana, ty)
-       )
-    |> List.fold(
-         ~init=None,
-         ~f=(cast, ty) => {
-           let d = Option.value_map(cast, ~default=d, ~f=snd);
-           Some((
-             ty,
-             IdTagged.derived(
-               ~salt="went-through-unknown",
-               Exp.rep_id(d),
-               Asc(d, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Exp.term,
-             ),
-           ));
-         },
        );
   };
+};
+
+/* Expression casts run from the inside out. Keep the guard distinct
+   from an inserted ascription, which a written `: ?` does not repeat. */
+let at_unknown =
+    (ctx: Ctx.t, ~ana: Typ.t, d: Exp.t, ty: Typ.t): option((Typ.t, Exp.t)) => {
+  guards_at_unknown(ctx, ~ana, ty)
+  |> List.fold(
+       ~init=None,
+       ~f=(cast, ty) => {
+         let d = Option.value_map(cast, ~default=d, ~f=snd);
+         Some((
+           ty,
+           IdTagged.derived(
+             ~salt="went-through-unknown",
+             Exp.rep_id(d),
+             Asc(d, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Exp.term,
+           ),
+         ));
+       },
+     );
 };
 
 /* Casts to `ty`: `d`, of type `t`, cast to it unless the two are equal up to
@@ -1785,6 +1797,12 @@ let ascribe_pat = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
   IdTagged.elab_ascription(
     p,
     Asc(p, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Pat.term,
+  );
+
+/* Matching casts the value at the outermost pattern first. */
+let guard_pattern = (ctx: Ctx.t, ~ana: Typ.t, p: Pat.t, ty: Typ.t): Pat.t =>
+  List.fold_right(guards_at_unknown(ctx, ~ana, ty), ~init=p, ~f=(guard, p) =>
+    ascribe_pat(ctx, p, guard)
   );
 
 /* Whether each variable of the elaborated `p` is bound to a value cast to `ty`,

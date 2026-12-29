@@ -259,7 +259,7 @@ let corpus = [
     "sig-module",
     "let m : { module P : { type T = Int }; let x : Int } = { module P = { type T = Int }; let x = 1 } in m",
   ),
-  ("tuple-path", "type P = (x = Int) in let a : P.x = 1 in a"),
+  ("tuple-path", "type P = (x = Int) in let a : P..x = 1 in a"),
   /* These reach forms whose coloring function is named differently from the
      form itself, where a dropped ~colorings argument regresses silently. */
   ("tuplabel-exp", "(x=1)"),
@@ -786,13 +786,13 @@ x:Int => TypAnnPat colorings=[Int,x]
 Int => IntTyp colorings=[]
 P => VarTPat colorings=[]
 P => VarTyp colorings=[]
-P.x => DotTyp colorings=[]
+P..x => DotTyp colorings=[]
 a => VarExp colorings=[]
 a => VarPat colorings=[]
-a:P.x => TypAnnPat colorings=[P.x,a]
-let a:P.x = 1 in a => (LetExp Base) colorings=[1,a]
-let a:P.x = 1 in a => (LetExp Var) colorings=[1,a,a]
-type P = (x=Int) in let a:P.x = 1 in a => TyAliasExp colorings=[(x=Int),P]
+a:P..x => TypAnnPat colorings=[P..x,a]
+let a:P..x = 1 in a => (LetExp Base) colorings=[1,a]
+let a:P..x = 1 in a => (LetExp Var) colorings=[1,a,a]
+type P = (x=Int) in let a:P..x = 1 in a => TyAliasExp colorings=[(x=Int),P]
 x => Label colorings=[]|},
   ),
 ];

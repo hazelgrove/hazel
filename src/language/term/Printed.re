@@ -367,6 +367,7 @@ let form = (any: Any.t): Any.t => {
     | Rec(_)
     | Poly(_)
     | ProofOf(_)
+    | Path(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | TypeMember(_)

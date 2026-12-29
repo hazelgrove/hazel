@@ -116,9 +116,7 @@ let check_family_grouping = (): unit => {
 };
 
 /* family uniqueness: within a family, (out sort -> mold) is a
-   function — rows sharing an out sort must have identical molds
-   (the Dot family's duplicate Typ row — the historical
-   DotTyp/ProdProjection pair — is the one such case). */
+   function — rows sharing an out sort must have identical molds. */
 let check_family_uniqueness = (): unit =>
   List.iter(
     ~f=

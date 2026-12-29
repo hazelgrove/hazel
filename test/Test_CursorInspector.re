@@ -537,7 +537,7 @@ let path_signature_spellings =
       [
         "module M = { type Point = (Int, Int); let origin : Point = (0, 0) } in let p : M¦.Point = M.origin in p",
         "module M = { module I = { type Point = (Int, Int); let origin : Point = (0, 0) } } in let p : M.I¦.Point = M.I.origin in p",
-        "type S = { type Point = (Int, Int); let origin : Point } in let p : S¦.Point = (0,0) in p",
+        "type S = { type Point = (Int, Int); let origin : Point } in let p : S¦..Point = (0,0) in p",
         "module M : {type Point = (Int, Int); let origin : Point} = {type Point=(Int,Int); let origin=(0,0)} in module N=M in let p : N¦.Point = N.origin in p",
       ],
       ~f=code => {
@@ -1970,7 +1970,10 @@ let tests = (
         let ml_proj =
           find(mod_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term: { term: ProdProjection(_), _ }, _ }) =>
+            | InfoTyp({
+                user_term: { term: Path(Select(_, TypeStep, _)), _ },
+                _,
+              }) =>
               true
             /* Only the info of the projection `M.L` is sought. */
             | _ => false
@@ -2024,7 +2027,10 @@ let tests = (
         let projection_id =
           find(all_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term: { term: ProdProjection(_), _ }, _ }) =>
+            | InfoTyp({
+                user_term: { term: Path(Select(_, TypeStep, _)), _ },
+                _,
+              }) =>
               true
             /* Only the info of the projection M.L is sought. */
             | _ => false

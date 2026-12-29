@@ -346,37 +346,44 @@ let test_value_used_as_module_path_mark =
     | _ => false,
   );
 
-/* A value and a type of one name are both in scope: a path starts at the later,
-   unless only the other has types or entries. */
+/* The two spellings can have different meanings in the same scope. */
 let test_value_and_type_of_one_name_root_paths =
   Alcotest.test_case(
     "Neither a value nor a type hides the other from a path", `Quick, () =>
     List.iter(
       [
         (
-          {|type pt = (x = Int, y = Int) in let pt = 5 in let a : pt.x = 1 in a|},
+          {|type pt = (x = Int, y = Int) in let pt = 5 in let a : pt..x = 1 in a|},
           0,
         ),
         (
-          {|type pt = (x = Int, y = Int) in let pt = 5 in let a : pt.x = true in a|},
+          {|type pt = (x = Int, y = Int) in let pt = 5 in let a : pt..x = true in a|},
           1,
         ),
         (
-          {|type m = { type T = Int } in let m = 1 in let a : m.T = m in a|},
+          {|type m = { type T = Int } in let m = 1 in let a : m..T = m in a|},
           0,
         ),
         (
           {|let m = { type T = Int } in type m = Bool in let a : m.T = 1 in let b : m = true in a|},
           0,
         ),
-        /* Where both have it, it is the later one's. */
+        /* Where both have it, the spelling decides even if the order changes. */
         (
-          {|let m = { type T = Int } in type m = { type T = Bool } in let a : m.T = 1 in a|},
+          {|let m = { type T = Int } in type m = { type T = Bool } in let a : m..T = 1 in a|},
           1,
         ),
         (
           {|type m = { type T = Bool } in let m = { type T = Int } in let a : m.T = 1 in a|},
           0,
+        ),
+        (
+          {|let m = { type T = Int } in type m = { type T = Bool } in let b : m.T = 1 in b|},
+          0,
+        ),
+        (
+          {|type m = { type T = Bool } in let m = { type T = Int } in let a : m..T = 1 in a|},
+          1,
         ),
         /* A value does hide another. */
         (
@@ -389,44 +396,43 @@ let test_value_and_type_of_one_name_root_paths =
     )
   );
 
-/* A module and a type of one name in one signature. The body's `M.T` is the
-   later one's, and stays it wherever the member is read. */
+/* M..T keeps the signature as its receiver when the item is read outside. */
 let test_module_and_type_member_of_one_name =
   Alcotest.test_case(
     "A module and a type of one name are two members", `Quick, () =>
     List.iter(
       [
         (
-          {|module X = { module M = { type T = Bool }; type M = { type T = Int }; let y : M.T = 42 } in if X.y then 1 else 2|},
+          {|module X = { module M = { type T = Bool }; type M = { type T = Int }; let y : M..T = 42 } in if X.y then 1 else 2|},
           1,
         ),
         (
-          {|module X = { module M = { type T = Bool }; type M = { type T = Int }; let y : M.T = 42 } in X.y + 1|},
+          {|module X = { module M = { type T = Bool }; type M = { type T = Int }; let y : M..T = 42 } in X.y + 1|},
           0,
         ),
         /* Of a member of the module that has the type's name, or before it. */
         (
-          {|module Q = { type T = { type T = Bool }; module T = { let s : T.T = true; type T = { type T = Int } } } in let r : Bool = Q.T.s in r|},
+          {|module Q = { type T = { type T = Bool }; module T = { let s : T..T = true; type T = { type T = Int } } } in let r : Bool = Q.T.s in r|},
           0,
         ),
         (
-          {|module Q = { type T = { type T = Bool }; let s : T.T = true; module T = { type T = Int } } in let r : Bool = Q.s in r|},
+          {|module Q = { type T = { type T = Bool }; let s : T..T = true; module T = { type T = Int } } in let r : Bool = Q.s in r|},
           0,
         ),
         (
-          {|let b : Bool = ({ let m = 1; type m = { type T = Int }; let y : m.T = 42 }).y in b|},
+          {|let b : Bool = ({ let m = 1; type m = { type T = Int }; let y : m..T = 42 }).y in b|},
           1,
         ),
         (
-          {|let b : Int = ({ let m = 1; type m = { type T = Int }; let y : m.T = 42 }).y in b|},
+          {|let b : Int = ({ let m = 1; type m = { type T = Int }; let y : m..T = 42 }).y in b|},
           0,
         ),
         (
-          {|let b : Int = ({ type m = { type T = Int }; let m = 1; let y : m.T = 42 }).y in b|},
+          {|let b : Int = ({ type m = { type T = Int }; let m = 1; let y : m..T = 42 }).y in b|},
           0,
         ),
         (
-          {|type S = { module M : { type T = Bool }; type M = { type T = Int }; let y : M.T } in let x : S = { module M = { type T = Bool }; type M = { type T = Int }; let y = 42 } in x.y + 1|},
+          {|type S = { module M : { type T = Bool }; type M = { type T = Int }; let y : M..T } in let x : S = { module M = { type T = Bool }; type M = { type T = Int }; let y = 42 } in x.y + 1|},
           0,
         ),
         (
@@ -609,7 +615,7 @@ let test_paths_at_a_parameter_are_not_free =
         [],
       );
       check("fun (y : +A(m.T)) -> 0", ["m"]);
-      check("type m = (T = Int) in fun (y : m.T) -> 0", []);
+      check("type m = (T = Int) in fun (y : m..T) -> 0", []);
     },
   );
 
@@ -696,7 +702,7 @@ let test_type_paths_in_tuple_type =
 let test_signature_literal_in_use_path =
   no_marks_test(
     "A signature literal's type member names a `use` mode",
-    {|use {type T = Int}.T in 1|},
+    {|use {type T = Int}..T in 1|},
   );
 
 /* ===== HOLE BINDERS ===== */
@@ -2048,7 +2054,7 @@ let test_error_module_keyword_sig_mismatch =
 
 /* ===== QUALIFIED TYPE ACCESS TESTS ===== */
 /* Use `x + 0` etc. to force the result to a concrete type, since
-   the annotation M.T stores as ProdProjection in the info map. */
+   the annotation M.T stores as a checked path in the info map. */
 
 /* Basic M.T access */
 let test_qualified_type_basic =
@@ -2168,7 +2174,7 @@ let test_signature_literal_in_a_type_path =
   fully_consistent_typecheck(
     ~normalize=true,
     "A signature literal is a module path",
-    {|let f = fun (x : { type T = Int }.T) -> x in f|},
+    {|let f = fun (x : { type T = Int }..T) -> x in f|},
     Some(arrow(int(), int())),
   );
 
@@ -2176,7 +2182,7 @@ let test_parenthesized_signature_literal_in_a_type_path =
   fully_consistent_typecheck(
     ~normalize=true,
     "A parenthesized signature literal is a module path",
-    {|let y : ({ type T = Int }).T = 1 in y|},
+    {|let y : ({ type T = Int })..T = 1 in y|},
     Some(int()),
   );
 
@@ -2211,7 +2217,7 @@ let f : poly a -> (a, { type U = a; let u : U }) -> a = ? in f|};
 let test_qualified_type_sig_alias =
   fully_consistent_typecheck(
     "Qualified type access: signature alias",
-    {|type MS = { type T = Int; let x : T } in let y : MS.T = 3 in y + 0|},
+    {|type MS = { type T = Int; let x : T } in let y : MS..T = 3 in y + 0|},
     Some(int()),
   );
 
@@ -2764,7 +2770,13 @@ let test_nested_member_keeps_outer_meaning =
         syn:
           {
             term:
-              ProdProjection({ term: Var(m), _ }, { term: Label("T"), _ }),
+              Path(
+                Select(
+                  { term: Var(m), _ },
+                  TypeStep,
+                  { term: Label("T"), _ },
+                ),
+              ),
             _,
           },
         _,
@@ -2830,7 +2842,7 @@ let f = fun (x : M.P.U) -> x in f|};
         switch (info) {
         | InfoTyp({
             user_term:
-              { term: ProdProjection(_, { term: Label(l), _ }), _ },
+              { term: Path(Select(_, _, { term: Label(l), _ })), _ },
             message,
             _,
           })
@@ -2891,7 +2903,7 @@ let test_type_member_signature_continues_path =
   fully_consistent_typecheck(
     "A type member defined as a signature continues a path",
     {|module M = { type S = { type U = Int } } in
-let f = fun (x : M.S.U) -> x + 1 in f(1)|},
+let f = fun (x : M.S..U) -> x + 1 in f(1)|},
     Some(int()),
   );
 
@@ -2900,7 +2912,7 @@ let f = fun (x : M.S.U) -> x + 1 in f(1)|},
 let test_path_continues_through_tuple_type_member =
   fully_consistent_typecheck(
     "A type member defined as a labeled tuple continues a path",
-    {|module M = { type P = (x = Int) } in let y : M.P.x = 1 in y + 1|},
+    {|module M = { type P = (x = Int) } in let y : M.P..x = 1 in y + 1|},
     Some(int()),
   );
 
@@ -2919,7 +2931,7 @@ let test_path_continues_through_unknown_member =
 let test_type_member_behind_same_named_value_continues_path =
   fully_consistent_typecheck(
     "A path continues through a type member named like a value member",
-    {|let f = fun (m : { let x : Int; type x = { type U = Bool } }) -> fun (y : m.x.U) -> y && true in
+    {|let f = fun (m : { let x : Int; type x = { type U = Bool } }) -> fun (y : m.x..U) -> y && true in
 f({ let x = 1; type x = { type U = Bool } })(true)|},
     Some(bool()),
   );
@@ -3730,15 +3742,14 @@ f(m) + 1|},
     Some(int()),
   );
 
-/* A path root is the newest type or value of its name, here a type newer
-   than the module, so the path does not leave with the module. */
+/* The type projection stays in scope when the module leaves. */
 let test_path_through_newer_type_not_avoided =
   fully_consistent_typecheck(
     ~normalize=true,
-    "A path through a type newer than a module of its name is the type's",
+    "A type projection is independent of an earlier module of the same name",
     {|module M = { type T = Bool; let x = true } in
 type M = { type T = Int } in
-let y : M.T = 1 in
+let y : M..T = 1 in
 y|},
     Some(int()),
   );
@@ -3769,10 +3780,7 @@ let test_member_through_path_synthesizes_path =
             Alcotest.check(
               testable_typ,
               "the dot's type",
-              prod_projection(
-                var("M"),
-                Language.IdTagged.FreshGrammar.Label.label("T"),
-              ),
+              Language.Typ.project(var("M"), ["T"]),
               info.elab_syn_ty,
             ),
         dots,
@@ -3789,7 +3797,13 @@ let test_member_through_path_mismatch_names_path =
         syn:
           {
             term:
-              ProdProjection({ term: Var(m), _ }, { term: Label("T"), _ }),
+              Path(
+                Select(
+                  { term: Var(m), _ },
+                  TypeStep,
+                  { term: Label("T"), _ },
+                ),
+              ),
             _,
           },
         _,
@@ -4020,13 +4034,14 @@ let typ_infos_at =
   };
 let is_root = (name, info: Language.Info.typ) =>
   switch (info.user_term.term, info.expects) {
-  | (Var(x), ProjectionExpected) =>
+  | (Var(x), ProjectionExpected | EntryExpected) =>
     String.equal(Language.TyVar.written(x), name)
   | _ => false
   };
 let is_path_to = (label, info: Language.Info.typ) =>
   switch (info.user_term.term) {
-  | ProdProjection(_, { term: Label(l), _ }) => String.equal(l, label)
+  | ProdProjection(_, { term: Label(l), _ })
+  | Path(Select(_, _, { term: Label(l), _ })) => String.equal(l, label)
   | _ => false
   };
 let cls_at = (source, pred) =>
@@ -4085,7 +4100,7 @@ let x : M.P.T = 1 in x|};
         "Module reference",
       );
       /* A tuple alias root stays a type. */
-      let tuple = {|type pt = (x = Int, y = Int) in let a : pt.x = 1 in a|};
+      let tuple = {|type pt = (x = Int, y = Int) in let a : pt..x = 1 in a|};
       check("tuple alias root", tuple, is_root("pt"), "Type variable");
       check("tuple projection", tuple, is_path_to("x"), "Tuple projection");
     },
@@ -4094,15 +4109,15 @@ let x : M.P.T = 1 in x|};
 let test_projection_carriers = [
   no_marks_test(
     "A path can start with a type function returning a signature",
-    {|type S(a) = { type T = a } in let x : S(Int).T = 1 in x|},
+    {|type S(a) = { type T = a } in let x : S(Int)..T = 1 in x|},
   ),
   no_marks_test(
     "A parameterized signature can continue through a tuple field",
-    {|type S(a) = { type T = (b = a) } in let x : (S(Bool)).T.b = true in x|},
+    {|type S(a) = { type T = (b = a) } in let x : (S(Bool))..T..b = true in x|},
   ),
   has_mark_test(
     "A renamed type parameter is also renamed at a path root",
-    {|let f : poly A -> A = typfun B -> (let x : A.b = ? in x) in f|},
+    {|let f : poly A -> A = typfun B -> (let x : A..b = ? in x) in f|},
     fun
     | TypVariableCalled({ name: "A", called: "B" }) => true
     | _ => false,
@@ -4113,9 +4128,9 @@ let test_projection_carriers = [
     () =>
     List.iter(
       [
-        {|module M = { type T = (a=Int) } in let x : M.T.b = 1 in x|},
-        {|type S = { type T = (a=Int) } in let x : S.T.b = 1 in x|},
-        {|module M = { module I = { type T = (a=Int) } } in let x : (M.I.T).b = 1 in x|},
+        {|module M = { type T = (a=Int) } in let x : M.T..b = 1 in x|},
+        {|type S = { type T = (a=Int) } in let x : S..T..b = 1 in x|},
+        {|module M = { module I = { type T = (a=Int) } } in let x : (M.I.T)..b = 1 in x|},
       ],
       ~f=src => {
         Alcotest.(check(list(string)))(
@@ -4175,7 +4190,7 @@ let test_module_path_root_messages =
       };
       switch (
         message_at(
-          {|type pt = (x = Int, y = Int) in let a : pt.x = 1 in a|},
+          {|type pt = (x = Int, y = Int) in let a : pt..x = 1 in a|},
           is_root("pt"),
         )
       ) {
@@ -4184,7 +4199,7 @@ let test_module_path_root_messages =
       };
       switch (
         message_at(
-          {|type MT = { type T = Int } in let a : MT.T = 1 in a|},
+          {|type MT = { type T = Int } in let a : MT..T = 1 in a|},
           is_root("MT"),
         )
       ) {
@@ -4267,7 +4282,7 @@ let test_wrapped_path_roots =
       w =>
         "type P = (a = Int, b = Int) in let x : "
         ++ w("P")
-        ++ ".a = true in x",
+        ++ "..a = true in x",
     ),
     (
       "module after an alias of its name",
@@ -5358,6 +5373,65 @@ let test_proof_of_binding_scoping =
     },
   );
 
+let test_labeled_pattern_scope =
+  Alcotest.test_case(
+    "Labels pair fields without changing the scope of an earlier module",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          {|case (a=true, b={ type T = Bool }) | (b=m, a=x : m.T) => if x then 1 else 2 end|},
+          {|case (b={ type T = Bool }, a=true) | (b=m, a=x : m.T) => if x then 1 else 2 end|},
+          {|let f : (a=Bool,b={type T=Bool}) -> Int = fun (b=m, a=x:m.T) -> if x then 1 else 2 in f(a=true,b={type T=Bool})|},
+          {|module M = { type T = + A + B; let x : T = B } in case (a=M.x, b=M) | (b=m, a=A : m.T) => 0 | (b=m,a=B:m.T) => 1 end|},
+          {|case (l=true,c=0,r={type T=Bool}) | (r=m, i, l=y : m.T) => if y then i else 2 end|},
+          {|module m={type T=Int} in case (b={type T=Bool},a=3) | (a=x:m.T,b=m) => x+1 end|},
+          {|module m={type T=Int} in case (a=true,b={type T=Bool}) | (b=m,a=x:m.T) => if x then 1 else 0 end|},
+          {|case (a=(y=1),b={type T=Int}) | (b=m, a=(y=x : m.T)) => x end|},
+          {|case (a=[1],b={type T=Int}) | (b=m, a=[x : m.T]) => x | _ => 1 end|},
+        ],
+        ~f=prog =>
+        Alcotest.(check(int))(prog, 0, List.length(marks_of(prog)))
+      );
+      let one = (prog, wanted) => {
+        /* The three delimiters of a case share one diagnostic. */
+        let marks =
+          statics(parse_exp(prog))
+          |> Language.Id.Map.filteri(~f=(~key, ~data) =>
+               Language.Id.equal(key, Language.Info.id_of(data))
+             )
+          |> errors
+          |> List.concat_map(~f=snd);
+        Alcotest.(check(bool))(
+          prog,
+          true,
+          switch (marks) {
+          | [mark] => wanted(mark)
+          | _ => false
+          },
+        );
+      };
+      one(
+        {|case (b={ type T = Bool }, a=true) | (a=x : m.T,b=m) => if x then 1 else 2 end|},
+        fun
+        | Language.Mark.TypFreeTypeVariable("m") => true
+        | _ => false,
+      );
+      one(
+        {|module M = { type T = + A + B; let x : T = B } in case (a=M.x, b=M) | (b=m, a=A : m.T) => 0 end|},
+        fun
+        | Language.Mark.InexhaustiveMatch(_) => true
+        | _ => false,
+      );
+      one(
+        {|case (a=true,b={type T=Int}) | (b=m,a=x:m.T) => x end|},
+        fun
+        | Language.Mark.ExpectationMismatch(_) => true
+        | _ => false,
+      );
+    },
+  );
+
 let test_dependent_tuple_pattern_path_does_not_escape =
   Alcotest.test_case(
     "A path m.T in a tuple pattern leaves scope for def_ana, coverage, Fun elaboration, and Theorem",
@@ -5431,8 +5505,8 @@ let test_misfit_ascription_with_open_signature_does_not_crash =
     () => {
     List.iter(
       [
-        "let x : (rec Y -> Bool) = (1 : rec X -> { type T = Int }.T) in x",
-        "type F(a) = (a, a) in let x : F(Bool) = (1 : ({ type G(a) = (a, a) }.G)(Int)) in x",
+        "let x : (rec Y -> Bool) = (1 : rec X -> { type T = Int }..T) in x",
+        "type F(a) = (a, a) in let x : F(Bool) = (1 : ({ type G(a) = (a, a) }..G)(Int)) in x",
       ],
       ~f=prog =>
       Alcotest.(check(bool))(prog, true, List.length(marks_of(prog)) > 0)
@@ -5621,19 +5695,17 @@ let test_name_twice_in_sig =
     )
   );
 
-/* A path starts at the newest type or value of its name, unless only the other is
-   one that a path may go on from. Which it is says the type's definition, where it
-   is defined. */
-let test_path_root_by_definition =
+/* One dot selects the module, two select the type, under any binder. */
+let test_path_root_by_namespace =
   Alcotest.test_case(
-    "A path starts at the type or the module that a path may go on from",
+    "The spelling of the projection selects its namespace in a quote, signature or program",
     `Quick,
     () =>
     List.iter(
       [
         /* In an expression of a type. */
         (
-          {|module M = { type T = Int } in type P = proof_of type M = { type T = Bool } in (true : M.T) == true end in 1|},
+          {|module M = { type T = Int } in type P = proof_of type M = { type T = Bool } in (true : M..T) == true end in 1|},
           [],
         ),
         (
@@ -5641,7 +5713,7 @@ let test_path_root_by_definition =
           [],
         ),
         (
-          {|module M = { type T = Int } in type P = proof_of type A = { type T = Bool } in type M = A in type A = Int in (true : M.T) == true end in 1|},
+          {|module M = { type T = Int } in type P = proof_of type A = { type T = Bool } in type M = A in type A = Int in (true : M..T) == true end in 1|},
           [],
         ),
         (
@@ -5662,7 +5734,7 @@ let test_path_root_by_definition =
           [],
         ),
         (
-          {|type m = { type T = Int } in type S = { type R = (a=Int); let m : R; let x : m.T } in fun (s : S) -> s.x + 1|},
+          {|type m = { type T = Int } in type S = { type R = (a=Int); let m : R; let x : m..T } in fun (s : S) -> s.x + 1|},
           [],
         ),
         /* In a program. */
@@ -5674,8 +5746,8 @@ let test_path_root_by_definition =
           {|module M = { type T = Int } in type M = + Nil + Cons(M) in let x : M.T = 1 in x|},
           [],
         ),
-        /* No other M is there, and the path goes on from none. */
-        ({|type S = { type M = M; let x : M.T } in 1|}, ["TypWantProduct"]),
+        /* The bare recursive type has no entries. */
+        ({|type S = { type M = M; let x : M..T } in 1|}, ["TypWantProduct"]),
       ],
       ~f=((program, marks)) =>
       Alcotest.(check(list(string)))(
@@ -5729,7 +5801,9 @@ let module_and_let_report_the_same = (expected: Language.Typ.t): bool => {
     let ascribed =
       Exp.asc(
         binding,
-        Typ.prod_projection(Typ.var("B"), Label.label("T")),
+        Language.Typ.fresh(
+          Path(Select(Typ.var("B"), TypeStep, Label.label("T"))),
+        ),
       );
     let m =
       statics_unchecked(
@@ -5756,7 +5830,252 @@ let module_and_let_report_the_same = (expected: Language.Typ.t): bool => {
 
 let tests = (
   "Statics.Modules",
-  closed_output_tests
+  [
+    no_marks_test(
+      "One dot selects from a module even under a type of the same name",
+      "module S={type A=Bool} in type S={type A=Int} in ((true:S.A),(1:S..A))",
+    ),
+    no_marks_test(
+      "Two dots select from a type even under a module of the same name",
+      "type S={type A=Int} in module S={type A=Bool} in ((true:S.A),(1:S..A))",
+    ),
+    no_marks_test(
+      "Project a tuple field of a module's type",
+      "module M={type P=(x=Int)} in (1:M.P..x)",
+    ),
+    no_marks_test(
+      "Project a member defined by another member after application",
+      "type S(a)={type A=a;type T=[A]} in ([1]:S(Int)..T)",
+    ),
+    no_marks_test(
+      "Project through the signature of a submodule",
+      "type R={module M:{type T=Int}} in (1:R..M..T)",
+    ),
+    no_marks_test(
+      "Project the entry of a recursive signature",
+      "type R={type A=[R..A]} in ([]:R..A)",
+    ),
+    inconsistent_typecheck(
+      "A projected member retains its definition",
+      "type S(a)={type A=a;type T=[A]} in ([true]:S(Int)..T)",
+    ),
+    no_marks_test(
+      "A module at the start of a path can have the spelling of a base type",
+      {|module Int = {type T=Bool;let x:T=true} in ((Int.x:Int.T), (1:Int))|},
+    ),
+    no_marks_test(
+      "A parenthesized module named Void can stand before a module selection",
+      {|module Void = {module I={type T=Int}} in (1:(Void).I.T)|},
+    ),
+    no_marks_test(
+      "The same base spelling in a signature refers to the module at a dot",
+      {|type S={module Bool:{type T=Int};let x:Bool.T} in fun (m:S)->m.x+1|},
+    ),
+    inconsistent_typecheck(
+      "A base spelling alone still names the base type",
+      {|module Int = {type T=Bool;let x:T=true} in (Int.x:Int)|},
+    ),
+    no_marks_test(
+      "A quoted module path follows the local value binder",
+      {|({type P=proof_of let m={type T=Bool} in (true:m.T) end;let y=1}:{type P=proof_of let n={type T=Bool} in (true:n.T) end;let y:Int}).y|},
+    ),
+    no_marks_test(
+      "A local path and a type projection can have different binders",
+      {|({type P=proof_of let m={type T=Bool} in type m=(T=Int) in let _=(1:m..T) in (true:m.T) end;let y=1}:{type P=proof_of let k={type T=Bool} in type m=(T=Int) in let _=(1:m..T) in (true:k.T) end;let y:Int}).y|},
+    ),
+    single_mark_test(
+      "Exchanging two binders changes the meaning of a quoted module path",
+      {|({type P=proof_of let a={type T=Bool} in let b={type T=Int} in let _=([]:[a.T]) in true end;let y=1}:{type P=proof_of let b={type T=Bool} in let a={type T=Int} in let _=([]:[a.T]) in true end;let y:Int}).y|},
+      fun
+      | Language.Mark.ModuleTypeMemberMismatch({ name: "P", _ }) => true
+      | _ => false,
+    ),
+    no_marks_test(
+      "A proposition sees another name of the same module",
+      {|module A={let x=1} in module B=A in let m:{type P=proof_of B.x==1 end}={type P=proof_of A.x==1 end} in 1|},
+    ),
+    no_marks_test(
+      "A quoted module selection keeps its site through a shadow",
+      {|module A={module I={let x=true}} in let b=A.I in let p:proof_of A.I.x end=? in module A={} in let _:proof_of b.x end=p in 1|},
+    ),
+    no_marks_test(
+      "The quoted owner may also have a second exported name",
+      {|module A={let x=true} in module P={module I=A} in let p:proof_of A.x end=? in let _:proof_of P.I.x end=p in 1|},
+    ),
+    inconsistent_typecheck(
+      "Distinct modules with the same name in two propositions",
+      {|module A={let x=true} in let p:proof_of A.x end=? in module A={let x=false} in let _:proof_of A.x end=p in 1|},
+    ),
+    inconsistent_typecheck(
+      "Copies of a module are distinct in a proposition",
+      {|module A={let x=true} in module B={let x=true} in let p:proof_of A.x end=? in let _:proof_of B.x end=p in 1|},
+    ),
+    inconsistent_typecheck(
+      "An inner binder of a quotation shadows a free module alias",
+      {|module A={let x=true} in module B=A in let p:proof_of (module B={let x=false} in B.x) end=? in let _:proof_of (module B={let x=false} in A.x) end=p in 1|},
+    ),
+    inconsistent_typecheck(
+      "Free scalar occurrences have sites too",
+      {|let x=true in let p:proof_of x end=? in let x=false in let _:proof_of x end=p in 1|},
+    ),
+    no_marks_test(
+      "Values introduced by the quoted expression compare up to renaming",
+      {|let x=false in let p:proof_of (let x=true in x) end=? in let _:proof_of (let y=true in y) end=p in 1|},
+    ),
+    no_marks_test(
+      "A constructor declared in a quotation shadows an outer module",
+      {|module M={let x=1} in let p:proof_of (type S=+M in M==M) end=? in module M={let x=2} in let _:proof_of (type S=+M in M==M) end=p in 1|},
+    ),
+    no_marks_test(
+      "A constructor brought back by a type alias shadows a module too",
+      {|type V=+M in module M={let x=1} in let p:proof_of (type S=V in M==M) end=? in module M={let x=2} in let _:proof_of (type S=V in M==M) end=p in 1|},
+    ),
+    no_marks_test(
+      "An open annotation in a quoted expression can take a parameter",
+      {|type F(a)=proof_of let _: {let x:[a]} = {let x=[]} in true end in fun (p:F(Bool))->(p:proof_of let _: {let x:[Bool]} = {let x=[]} in true end)|},
+    ),
+    inconsistent_typecheck(
+      "Different arguments of a type function reach its quoted annotations",
+      {|type F(a)={type P=proof_of let _=([]:[a]) in true end} in fun (m:F(Int)) -> (m:F(Bool))|},
+    ),
+    inconsistent_typecheck(
+      "An argument used in a proposition matters in a recursive signature",
+      {|type F(a)={type P=proof_of let _=([]:[a]) in true end;let l:[F(a)]} in fun (m:F(Int)) -> (m:F(Bool))|},
+    ),
+    inconsistent_typecheck(
+      "Folding preserves equality of arguments used by a proposition",
+      {|type F(a)={type P=proof_of let _=([]:[a]) in true end;type K=[F(a)]} in fun (m:F(Int)) -> (m:F(?))|},
+    ),
+    no_marks_test(
+      "An argument used only as an ordinary type can still meet a hole",
+      {|type F(a)={type P=a;type K=[F(a)]} in fun (m:F(Int)) -> (m:F(?))|},
+    ),
+    inconsistent_typecheck(
+      "A quotation can observe the argument of the next recursive call",
+      {|type F(a,b)={type P=proof_of let _=([]:[a]) in true end;type K=[F(b,a)]} in fun (m:F(Int,Int)) -> (m:F(Int,?))|},
+    ),
+    inconsistent_typecheck(
+      "A recursive signature sees an argument of a quoted signature",
+      {|type F(a)={type P=proof_of let _:{let x:[a]}={let x=[]} in true end;let l:[F(a)]} in fun (m:F(Int)) -> (m:F(Bool))|},
+    ),
+    no_marks_test(
+      "A parameter erased by a constant alias stays unused inside a quotation",
+      {|type K(b)=Int in type F(a)={type P=proof_of (1:K(a))==1 end;let l:[F(a)]} in fun (m:F(Int)) -> (m:F(Bool))|},
+    ),
+    no_marks_test(
+      "A recursive call does not observe a parameter hidden in its proposition",
+      {|type F(a)={type P=proof_of type a=Int in let _=([]:[a]) in true end;let l:[F(a)]} in fun (m:F(Int)) -> (m:F(Bool))|},
+    ),
+    inconsistent_typecheck(
+      "An explicit abstraction binds through a quotation too",
+      {|type F=abs a -> {type P=proof_of let _=([]:[a]) in true end} in fun (m:F(Int)) -> (m:F(Bool))|},
+    ),
+    inconsistent_typecheck(
+      "The argument of a module member reaches a quoted annotation",
+      {|module A={type F(a)=proof_of let _=([]:[a]) in true end} in fun (m:A.F(Int)) -> (m:A.F(Bool))|},
+    ),
+    no_marks_test(
+      "An argument reaches the annotation of a pattern in a proposition",
+      {|type F(a)={type P=proof_of (fun (xs:[a])->true)([]) end} in fun (m:F(Int)) -> (m:{type P=proof_of (fun (ys:[Int])->true)([]) end})|},
+    ),
+    no_marks_test(
+      "An inner declaration in a proposition has its own parameter",
+      {|type F(a)={type P=proof_of type a=Int in let _=([]:[a]) in true end} in fun (m:F(Int)) -> (m:F(Bool))|},
+    ),
+    no_marks_test(
+      "Two names of the same type agree inside a proposition",
+      {|module M={type T=Bool} in module N=M in let p=proof_object (true:M.T) end in module M={} in (p:proof_of (true:N.T) end)|},
+    ),
+    no_marks_test(
+      "A type in a pattern in a proposition has the same aliases",
+      {|module M={type T=Bool} in let p:proof_of (fun (x:M.T)->x)(true) end=? in (p:proof_of (fun (y:Bool)->y)(true) end)|},
+    ),
+    inconsistent_typecheck(
+      "The proposition must agree as well as the types in it",
+      {|module M={type T=Bool} in module N=M in let p=proof_object (true:M.T) end in (p:proof_of (false:N.T) end)|},
+    ),
+    inconsistent_typecheck(
+      "A hole consistent with an annotation does not make proofs equal",
+      {|module M={type T=Bool} in let p:proof_of (true:M.T) end=? in (p:proof_of (true:?) end)|},
+    ),
+    inconsistent_typecheck(
+      "Different annotations can make different propositions",
+      {|module M={type T=Int} in module N={type T=Bool} in let p:proof_of (?:M.T)==? end=? in (p:proof_of (?:N.T)==? end)|},
+    ),
+    no_marks_test(
+      "The annotation in a proposition can leave its module",
+      {|let it=(module A={type T=Int} in {type P=proof_of (1:A.T)==1 end}) in (it:{type P=proof_of (1:Int)==1 end})|},
+    ),
+    no_marks_test(
+      "A proposition can use the type member of its own signature",
+      {|let m:{type T=Int;type P=proof_of (1:T)==1 end}={type T=Int;type P=proof_of (1:T)==1 end} in m|},
+    ),
+    no_marks_test(
+      "A local type in a proposition is closed on export",
+      {|let m=type T=Int in {type P=proof_of (1:T)==1 end} in (m:{type P=proof_of (1:Int)==1 end})|},
+    ),
+    no_marks_test(
+      "An inner binder keeps its type when a proof is exported",
+      {|let m=type T=Int in {type P=proof_of type T=Bool in (true:T) end} in (m:{type P=proof_of type T=Bool in (true:T) end})|},
+    ),
+    inconsistent_typecheck(
+      "A single dot requires a module even with a tuple type in scope",
+      {|module M = { type T = (a = Int); module T = { type a = Bool } } in if { type P = M.T; let x:P.a = 1 }.x then 1 else 2|},
+    ),
+    no_marks_test(
+      "A single dot inside a type always goes through the module",
+      {|module M = { type T = (a = Int); module T = { type a = Bool } } in let i : M.T..a = 1 in if (true : M.T.a) then i else 0|},
+    ),
+    no_marks_test(
+      "A signature gives a module member's signature at two dots",
+      {|type S(a) = { module M : { type T = a } } in (1 : S(Int)..M..T)|},
+    ),
+    no_marks_test(
+      "A type member of a signature has the same meaning alone and before another projection",
+      {|type R = { type M = (a = Int); module M : { type a = Bool } } in type P = R..M in ((1 : R..M..a) : P..a)|},
+    ),
+    inconsistent_typecheck(
+      "A missing field of a type cannot turn its prefix into a module",
+      {|type R = { module M : { type T = Bool }; type M = (a = Int) } in (true : R..M..T)|},
+    ),
+    inconsistent_typecheck(
+      "A type projection cannot turn a signature into a module value",
+      {|type S = { type X = { type T = Int } } in (1 : S..X.T)|},
+    ),
+    inconsistent_typecheck(
+      "A type projection does not select an ordinary value",
+      {|type S = { let x : Int } in (1 : S..x)|},
+    ),
+    inconsistent_typecheck(
+      "Following a type alias still selects from the type",
+      {|module M = { type T = (a = Int); module T = { type a = Bool } } in if { type P = M.T; let x : P..a = 1 }.x then 1 else 2|},
+    ),
+    no_marks_test(
+      "A sibling module with unknown type stays the owner of its member",
+      {|let q = { type M = { type T = Int }; module M : ? = true; let y : M.T = true } in (q.y : Bool)|},
+    ),
+    no_marks_test(
+      "The type and module under one label support distinct selections",
+      {|module M = { type T = (a = Int); module T = { type a = Bool } } in let i = {type P = M.T; let x : P..a = 1}.x in if (true : M.T.a) then i + 1 else 2|},
+    ),
+    inconsistent_typecheck(
+      "The type member does not supply a missing submodule field",
+      {|module M = { type T = (a = Int); module T = { type a = Bool } } in (1 : M.T.a)|},
+    ),
+    inconsistent_typecheck(
+      "A tuple field between modules does not name a type path",
+      {|module M = { let p = (a = { type T = Bool; let x : T = true }); type p = (a = {}) } in M.p.a.x + 1|},
+    ),
+    inconsistent_typecheck(
+      "A module reached through a tuple has its own name when bound",
+      {|module M = { let p = (a = { type T = Bool; let x : T = true }) } in let y = (let n = M.p.a in n.x) in y + 1|},
+    ),
+    no_marks_test(
+      "A module reached through a tuple keeps its field type",
+      {|module M = { let p = (a = { type T = Bool; let x : T = true }); type p = (a = { type T = Int }) } in (M.p.a.x : Bool)|},
+    ),
+  ]
+  @ closed_output_tests
   @ test_projection_carriers
   @ [
     /* Well-typed tests */
@@ -6050,15 +6369,15 @@ let tests = (
       List.iter(
         [
           (
-            "type R = {type F = Int -> Int; let f : R.F} in let m : R = {type F = Int -> Int; let f = fun x -> x} in m == m",
+            "type R = {type F = Int -> Int; let f : R..F} in let m : R = {type F = Int -> Int; let f = fun x -> x} in m == m",
             true,
           ),
           (
-            "type R = {type F = Int -> Int; let f : R.F} in fun (m : R) -> m != m",
+            "type R = {type F = Int -> Int; let f : R..F} in fun (m : R) -> m != m",
             true,
           ),
           (
-            "type R(a) = {type F(b) = b -> a; let f : R(a).F(a)} in fun (m : R(Int)) -> m == m",
+            "type R(a) = {type F(b) = b -> a; let f : R(a)..F(a)} in fun (m : R(Int)) -> m == m",
             true,
           ),
           (
@@ -6066,19 +6385,19 @@ let tests = (
             false,
           ),
           (
-            "type R = {type F = Int -> Int; let next : [R]; let f : R.F} in fun (m:R) -> m == m",
+            "type R = {type F = Int -> Int; let next : [R]; let f : R..F} in fun (m:R) -> m == m",
             true,
           ),
           (
-            "type R = {type F(a)=Int; let f : R.F(Int->Int)} in fun (m:R) -> m == m",
+            "type R = {type F(a)=Int; let f : R..F(Int->Int)} in fun (m:R) -> m == m",
             false,
           ),
           (
-            "type R = {type F(a)=+X(R.F(a))+Y(a); let f : R.F(Int->Int)} in fun (m:R) -> m == m",
+            "type R = {type F(a)=+X(R..F(a))+Y(a); let f : R..F(Int->Int)} in fun (m:R) -> m == m",
             true,
           ),
           (
-            "type R = {type F(a)=+X(R.F(a))+Y; let f : R.F(Int->Int)} in fun (m:R) -> m == m",
+            "type R = {type F(a)=+X(R..F(a))+Y; let f : R..F(Int->Int)} in fun (m:R) -> m == m",
             false,
           ),
         ],
@@ -6108,6 +6427,21 @@ let tests = (
     test_annotated_member_checked_against_signature,
     test_annotated_member_checked_alongside_type_member,
     test_unannotated_component_keeps_definition_type,
+    reports_errors(
+      1,
+      "A disagreement marked on a local name reaches a later member through its signature",
+      {|module M:{module I:{type T=Int};let y:I.T}={module I=(module J={type T=Bool} in J);let y=true} in M.y+1|},
+    ),
+    reports_errors(
+      2,
+      "A later member agrees with neither the named definition nor its signature",
+      {|module J={type T=Bool} in module M:{module I:{type T=Int};let y:I.T}={module I=J;let y="s"} in M.y+1|},
+    ),
+    reports_errors(
+      2,
+      "A disputed member of a call leaves the other members known",
+      {|let f=fun n->{module K={let z=1;let x="s"}} in module M:{module I:{module K:{let x:Int;let z:Int}};let y:String}={module I=f(0);let y=I.K.x++I.K.z} in M.y|},
+    ),
     has_mark_test(
       "A sibling's conflicting annotation leaves an undeclared member at its inferred type",
       {|module M : { let x : Int } = { let (x : String, y) = ("a", 42); let z : Bool = y } in M|},
@@ -6261,6 +6595,7 @@ let tests = (
     test_name_twice_in_sig,
     test_meet_refining_submodule_does_not_tighten_sibling_path,
     test_misfit_ascription_with_open_signature_does_not_crash,
+    test_labeled_pattern_scope,
     test_dependent_tuple_pattern_path_does_not_escape,
     Alcotest.test_case(
       "expanding a module binding does not add an ancestor", `Quick, () => {
@@ -6379,7 +6714,7 @@ let tests = (
     test_sig_base_type_item_not_exported,
     test_type_hole_head_stands_for_missing_members,
     test_hole_fn_shorthand_stands_for_missing_members,
-    test_path_root_by_definition,
+    test_path_root_by_namespace,
   ]
   @ test_wrapped_path_roots
   @ test_paths_in_a_function_at_its_own_name

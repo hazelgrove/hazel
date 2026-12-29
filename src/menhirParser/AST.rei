@@ -126,6 +126,7 @@ type typ =
   | ExplicitNonlabelType
   | TupLabelType(typ, typ)
   | IndicationTyp(typ)
+  | ModuleProjection(typ, typ)
   | ProdProjection(typ, typ)
   | ProdExtension(typ, typ)
   | Sig(list(sig_item))

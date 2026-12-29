@@ -5836,7 +5836,7 @@ let tests = [
             [Select(Resize(Local(Right, ByChar))), Insert("=")],
           );
           edit(
-            "module M : ((a = {}, `a-b` = _)).a = {f()}",
+            "module M : ((a = {}, `a-b` = _))..a = {f()}",
             32,
             [Insert("|"), Move(Local(Left, ByChar)), Insert("=")],
           );

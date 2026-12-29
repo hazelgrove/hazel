@@ -129,8 +129,12 @@ let names_in = (exp: Exp.t): names_found => {
   let constructors = ref([]);
   let f_typ = (continue, ty: Typ.t) => {
     switch (ty.term) {
-    | ProdProjection({ term: Var(_), _ } as root, _) =>
-      roots := [Typ.rep_id(root), ...roots^]
+    | Path(Select(base, _, _)) =>
+      let root = Typ.strip_wrappers(base);
+      switch (root.term) {
+      | Var(_) => roots := [Typ.rep_id(root), ...roots^]
+      | _ => ()
+      };
     | Var(x) => found := [(Typ.rep_id(ty), x), ...found^]
     | Sum(ctrs) =>
       constructors :=
@@ -210,8 +214,9 @@ let misread_in_propositions = (map: Statics.Map.t): list(string) =>
         )
         @ misread(
             ~meant=
-              ctx =>
-                Ctx.lookup_root_in_term(~leads=Typ.is_path_root(ctx), ctx),
+              (ctx, x) =>
+                Ctx.lookup_module_root(ctx, TyVar.written(x))
+                |> Option.map(~f=(v: Ctx.var_entry) => v.name),
             written.roots,
             resolved.roots,
           )
@@ -480,7 +485,7 @@ let tests = (
       )
     ),
     test_case(
-      "a module in a proof_of shadows an outer type of its name",
+      "a module in a proof_of can share its name with an outer type",
       `Quick,
       () => {
         let errors_of = src =>
@@ -552,21 +557,19 @@ let tests = (
         );
       },
     ),
-    /* The signature's T is Int, but it is not put into the proposition: this
-       comes with the new prover (2950). */
+    /* The outer and sibling names both stand for Int in these propositions. */
     test_case(
-      "KNOWN: a proof_of below a signature's type does not have the type's definition",
+      "A proof_of below a signature's type has the type's definition",
       `Quick,
       () =>
       check(
         list(string),
-        "a false error",
-        ["ExpectationMismatch"],
+        "transparent names in a proposition",
+        [],
         parse_exp(
           "let id = typfun a -> fun (x : a) -> x in type T = Int in theorem q = id@<T>(1) == 1 in let m : { type T = Int; let p : proof_of id@<T>(1) == 1 end } = { type T = Int; let p = q } in 1",
         )
-        /* [statics] fails on the T that is left. */
-        |> statics_unchecked
+        |> statics
         |> Test_Statics_Prelude.errors
         |> List.concat_map(~f=snd)
         |> List.map(~f=Mark.Variants.to_name),

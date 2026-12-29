@@ -463,7 +463,7 @@ let rare_or = (rare, others) =>
 let quick_count = 150;
 let quick_cases = {
   let cases = rare_or(3, AST.arb_exp_full(~fuel=2, ~size=5, ()));
-  let split = Fn.apply_n_times(~n=2, Stdlib.Random.State.split);
+  let split = Fn.apply_n_times(~n=11, Stdlib.Random.State.split);
   QCheck.set_gen(state => cases.gen(split(state)), cases);
 };
 
@@ -857,7 +857,7 @@ let label_tests =
     ),
     menhir_maketerm_equivalent_test(
       "A base type name projected from a type is a label",
-      {|let x : ((a=Int, b=Int).Int) = ? in x|},
+      {|let x : ((a=Int, b=Int)..Int) = ? in x|},
     ),
     test_case(
       "Invalid labels survive of_core",
@@ -1787,7 +1787,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
           [
             "x : a(y, z)",
             "x : A -> B(c) -> D",
-            "x : M.T(y).z",
+            "x : M.T(y)..z",
             "let x : Int(y) = 1 in 2",
             "case 1 | x : Int(y) => 2 end",
             "fun (x : Int(y, z)) -> 2",
@@ -1930,7 +1930,7 @@ let (parse_cases, agreement_cases, read_back_cases) =
             check(
               Alcotest.string,
               "projection",
-              "type R = A.b.c in 1",
+              "type R = A..b..c in 1",
               print_exp(e),
             );
             check_printed_term(e);
@@ -3733,6 +3733,7 @@ let found_parse = [
             let field =
               switch (term.term) {
               | Dot(_, field)
+              | TypAp(_, { term: Path(Select(_, _, field)), _ })
               | TypAp(_, { term: ProdProjection(_, field), _ }) => field
               | _ => fail(show_exp(e))
               };
@@ -3750,6 +3751,10 @@ let found_parse = [
           Dot(
             Var("x"),
             IndicationExp(DynamicErrorHole(Var("y"), "DivideByZero")),
+          ),
+          TypAp(
+            Var("x"),
+            ModuleProjection(TypVar("A"), IndicationTyp(TypVar("b"))),
           ),
           TypAp(
             Var("x"),

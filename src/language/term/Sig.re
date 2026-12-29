@@ -28,6 +28,8 @@ let cls_of_term: Grammar.sig_term('a) => cls =
   | Invalid(_) => Invalid
   | EmptyHole => EmptyHole
   | MultiHole(_) => MultiHole
+  | SigHole([], _) => EmptyHole
+  | SigHole(_, _) => MultiHole
   | SigLet(_) => SigLet
   | SigType(_, _) => SigType
   | SigModule(_) => SigModule;
@@ -122,6 +124,7 @@ let read_item = (item: t): reading =>
   | SigType({ term: Var(name), _ }, ty) =>
     Member(TypeManifest(TyVar.written(name), ty))
   | SigType(_, _)
+  | SigHole(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => Incomplete
@@ -180,6 +183,7 @@ let rec has_hole_name = (p: TermBase.Pat.t) =>
   };
 let is_whole_hole = (item: t) =>
   switch (item.term) {
+  | SigHole(_)
   | EmptyHole
   | MultiHole(_) => true
   | _ => false
@@ -197,6 +201,7 @@ let holes = (~init=no_holes, items: list(t)) =>
   List.fold(items, ~init, ~f=(h, item) =>
     switch (item.term) {
     | EmptyHole
+    | SigHole(_)
     | MultiHole(_) => {
         values: true,
         types: true,
@@ -287,6 +292,7 @@ let declared_value = (item: t): option((Var.t, Id.t)) =>
     }
   | SigModule(mp) => Option.both(MPat.name(mp), MPat.name_id(mp))
   | SigType(_)
+  | SigHole(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => None
@@ -296,7 +302,7 @@ let value_name_id = (items: list(t), name: Var.t): option(Id.t) =>
   List.filter_map(items, ~f=declared_value)
   |> List.Assoc.find(_, name, ~equal=String.equal);
 
-/* Apply [f] to the type carried by a well-formed item, keeping the item's
+/* Apply [f] to an item's type (the arguments of a scoped hole), keeping its
    form (`let`, `type` or `module`). An item written without a type, `let x`,
    is read as `let x : ?`: [f] is applied to `?`, and the item is ascribed
    the result unless that is still `?`. */
@@ -357,6 +363,10 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
       ...item,
       term: SigLet(pat_map(p)),
     }
+  | SigHole(xs, args) => {
+      ...item,
+      term: SigHole(xs, f(args)),
+    }
   | SigType(tp, ty) => {
       ...item,
       term: SigType(tp, f(ty)),
@@ -404,6 +414,7 @@ let declared_by = (item: t): option((string, TyVar.t)) =>
   | SigModule(_) =>
     declared_value(item)
     |> Option.map(~f=((name, id)) => (name, TyVar.at(name, Binder(id))))
+  | SigHole(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => None
@@ -412,6 +423,7 @@ let declared_by = (item: t): option((string, TyVar.t)) =>
 let declares_type = (item: t) =>
   switch (item.term) {
   | SigType(_) => true
+  | SigHole(_)
   | SigLet(_)
   | SigModule(_)
   | Invalid(_)

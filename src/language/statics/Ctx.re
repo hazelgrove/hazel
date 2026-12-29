@@ -19,6 +19,9 @@ type kind =
   | Called(string);
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type module_aliases = list((TermBase.typ_t, TermBase.typ_t));
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type var_entry = {
   /* A value is named by its binding site (see Typ.bind_var), as a type
      variable is: a type's path root names its binder exactly (`m` in
@@ -33,6 +36,9 @@ type var_entry = {
      and for a value that is no module. Written by the module's first name
      (Typ.canonical_path), which is bound where this one is. */
   stands_for: option(TermBase.typ_t),
+  /* P.I -> A after module P = { module I = A }. Both sides are
+     checked module paths. An alias of P shares these through P. */
+  member_aliases: module_aliases,
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -144,6 +150,7 @@ let rec may_be_module = (ty: TermBase.typ_t): bool =>
   | Var(_)
   | Sig(_)
   | TypParamAp(_)
+  | Path(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | TypeMember(_) => true
@@ -373,80 +380,6 @@ let lookup_tvar_as_written = (ctx: t, written: string): option(TyVar.t) =>
     written,
   );
 
-/* What the root of a path may be, a name written as [written]: the newest type and
-   the newest value of the name ([is_type] and [is_value] say which those are), the
-   later one first, unless only the other is one that [leads] on. */
-let lookup_root =
-    (
-      ~leads: entry => bool,
-      ~is_type: tvar_entry => bool,
-      ~is_value: TyVar.t => bool,
-      ctx: t,
-      written: string,
-    )
-    : option(TyVar.t) => {
-  let type_ =
-    fun
-    | TVarEntry(v) as entry when is_type(v) => Some((v.name, entry))
-    | VarEntry(_)
-    | ConstructorEntry(_)
-    | TVarEntry(_)
-    | LivelitEntry(_) => None;
-  let value =
-    fun
-    | VarEntry({ name, _ }) as entry when is_value(name) =>
-      Some((name, entry))
-    | VarEntry(_)
-    | ConstructorEntry(_)
-    | TVarEntry(_)
-    | LivelitEntry(_) => None;
-  let first = entry => newest_root(~entry, ctx, written);
-  let of_either = entry =>
-    switch (type_(entry)) {
-    | Some((name, entry)) => Some((name, entry, value))
-    | None =>
-      value(entry)
-      |> Option.map(~f=((name, entry)) => (name, entry, type_))
-    };
-  switch (first(of_either)) {
-  | None => None
-  | Some((name, latest, of_other)) =>
-    /* No reason to reduce a type unless both namespaces claim a root. */
-    switch (first(of_other)) {
-    | Some((other, entry)) when !leads(latest) && leads(entry) =>
-      Some(other)
-    | Some(_)
-    | None => Some(name)
-    }
-  };
-};
-
-let lookup_root_in_term = (~leads, ctx: t, x: TyVar.t): option(TyVar.t) =>
-  lookup_root(
-    ~leads,
-    ~is_type=v => TyVar.equal(v.in_term, x),
-    ~is_value=
-      name =>
-        switch (TyVar.as_written(x)) {
-        | Some(written) => String.equal(TyVar.written(name), written)
-        | None => TyVar.equal(name, x)
-        },
-    ctx,
-    TyVar.written(x),
-  );
-
-let lookup_root_as_written =
-    (~leads, ctx: t, written: string): option(TyVar.t) => {
-  let is_written = name => String.equal(TyVar.written(name), written);
-  lookup_root(
-    ~leads,
-    ~is_type=v => is_written(v.name),
-    ~is_value=is_written,
-    ctx,
-    written,
-  );
-};
-
 let lookup_livelit = (ctx: t, name: string): option(LivelitCtx.raw_livelit) =>
   Maps.StringMap.find(names(ctx).livelits, name);
 
@@ -460,6 +393,20 @@ let get_id: entry => Id.t =
 /* The newest value written as [name], as an expression refers to it. */
 let lookup_var = (ctx: t, name: string): option(var_entry) =>
   Option.bind(lookup_named(ctx, name), ~f=({ var, _ }) => var);
+
+/* A preceding item of a partly evaluated module is still available
+   in type paths, even after substitution removed its expression binding. */
+let lookup_module_root = (ctx: t, written: string): option(var_entry) =>
+  newest_root(
+    ~entry=
+      fun
+      | VarEntry(v) => Some(v)
+      | TVarEntry(_)
+      | ConstructorEntry(_)
+      | LivelitEntry(_) => None,
+    ctx,
+    written,
+  );
 
 /* The value bound exactly as [name], as a resolved type names it. */
 let lookup_var_named = (ctx: t, name: TyVar.t): option(var_entry) => {
@@ -546,6 +493,7 @@ let rec result_head_name_of = (ty: TermBase.Typ.t): option(TyVar.t) =>
   | TypTuple(_)
   | Label(_)
   | Deferral
+  | Path(_)
   | ProdProjection(_, _)
   | ProdExtension(_, _)
   | ProofOf(_)
@@ -711,6 +659,7 @@ let add_ctrs_with_params =
           id: List.hd_exn(ann.ids),
           typ: schema(typ),
           custom_statics: None,
+          member_aliases: [],
           stands_for: None,
         }),
       )
@@ -719,35 +668,24 @@ let add_ctrs_with_params =
   );
 };
 
-let note_modules = (notes: list((TyVar.t, TermBase.typ_t)), ctx: t): t => {
+let note_modules = (notes, ctx: t): t => {
   let rec go = (notes, entries) =>
-    switch (notes, entries) {
-    | ([], _)
-    | (_, []) => entries
-    | ([_, ..._], [VarEntry(entry), ...rest]) =>
-      switch (List.Assoc.find(notes, entry.name, ~equal=TyVar.equal)) {
-      | Some(module_) => [
+    switch (entries) {
+    | [] => []
+    | _ when TyVarMap.is_empty(notes) => entries
+    | [VarEntry(entry), ...rest] =>
+      switch (TyVarMap.find(notes, entry.name)) {
+      | Some((stands_for, member_aliases)) => [
           VarEntry({
             ...entry,
-            stands_for: Some(module_),
+            stands_for,
+            member_aliases,
           }),
-          ...go(
-               List.Assoc.remove(notes, entry.name, ~equal=TyVar.equal),
-               rest,
-             ),
+          ...go(TyVarMap.remove(notes, entry.name), rest),
         ]
       | None => [VarEntry(entry), ...go(notes, rest)]
       }
-    | (
-        [_, ..._],
-        [
-          (ConstructorEntry(_) | TVarEntry(_) | LivelitEntry(_)) as entry,
-          ...rest,
-        ],
-      ) => [
-        entry,
-        ...go(notes, rest),
-      ]
+    | [entry, ...rest] => [entry, ...go(notes, rest)]
     };
   {
     ...ctx,

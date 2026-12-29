@@ -54,7 +54,10 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
             (
               2,
               map(
-                m => G.Typ.prod_projection(var(m), G.Label.label("T")),
+                m =>
+                  Typ.fresh(
+                    Path(Select(var(m), TypeStep, G.Label.label("T"))),
+                  ),
                 oneof_list(scope.with_t),
               ),
             ),
@@ -92,7 +95,6 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
   let declare = (scope, x) => {
     ...scope,
     types: [x, ...scope.types],
-    with_t: List.filter(scope.with_t, ~f=m => !String.equal(m, x)),
   };
   let annotated = (x, t) => G.Pat.asc(G.Pat.var(x), t);
   let hole = () => G.Exp.empty_hole();

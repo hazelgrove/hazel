@@ -238,7 +238,7 @@ let label_programs = [|
   "e.a",
   "f(a=x).b",
   "a=1",
-  "let t : T.a = ? in t",
+  "let t : T..a = ? in t",
   "let (a=x, b=y) : (a=Int, b=T) = e in x",
   "case x | (a=y) => y | A => 1 end",
   "{ let a = 1; .b }",
@@ -1383,6 +1383,7 @@ let has_no_type_in_type = (e: Language.Exp.t): bool => {
         (continue, item) => {
           switch (item.term) {
           | MultiHole(_) => found := true
+          | SigHole(_)
           | SigLet(_)
           | SigType(_)
           | SigModule(_)

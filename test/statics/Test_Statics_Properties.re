@@ -567,7 +567,7 @@ let analytic_expectation_regressions =
         "type S = + A + B(Float) in (B(-5) : S)",
         "{} : (poly (x) -> (abs (y) -> ()))",
         "{} : (poly x -> ?)",
-        "[] : (rec x -> ().x)(_, ())",
+        "[] : (rec x -> ()..x)(_, ())",
         "[] : ?(_)",
         "theorem y = () in y",
         "proof_object () end",
@@ -877,6 +877,22 @@ let tests = (
         ~exp_arb=QCheck_Util.arb_exp_full(),
         ~prop_arb=QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
       ),
+    ),
+    Alcotest.test_case(
+      "A free value in a proposition stays free below a new pattern",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "(case ? | y => () end) : proof_of [y] end",
+          "(fun y -> ()) : proof_of y end",
+          "(let m = {let x=true} in ()) : proof_of m.x end",
+        ],
+        ~f=src => {
+          let (m, _) = StandaloneProgram.statics_and_elab(parse_exp(src));
+          Alcotest.(check(list(string)))(src, [], unresolved_types(m));
+        },
+      )
     ),
     module_interface_preservation,
     multihole_type_exclusion,

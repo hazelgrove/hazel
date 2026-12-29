@@ -41,7 +41,7 @@ type typ =
   /* The entry x of a type. That of a parameter is not known before the
      parameter is. */
   | Get(typ)
-  /* `?`, written as an entry that mentions the type: `Box(…).x`, for
+  /* `?`, written as an entry that mentions the type: `Box(…)..x`, for
      `type Box(t) = (x = Drop(t, Box(t)))` and `type Drop(u, v) = ?`. */
   | Dropped(typ)
   /* A sum with a hole for other entries, `+ N + ?`. */
@@ -172,9 +172,9 @@ let rec print = (ty: typ): string => {
   | Use(i, args) => Printf.sprintf("T%d(%s)", i, commas(args))
   | Written(Applied, ty) => "Id(" ++ print(ty) ++ ")"
   | Written(Applied_to_two, ty) => "Const(" ++ print(ty) ++ ", Int)"
-  | Written(Entry, ty) => "(x=" ++ print(ty) ++ ", y=Bool).x"
-  | Get(ty) => print(ty) ++ ".x"
-  | Dropped(ty) => "Box(" ++ print(ty) ++ ").x"
+  | Written(Entry, ty) => "(x=" ++ print(ty) ++ ", y=Bool)..x"
+  | Get(ty) => print(ty) ++ "..x"
+  | Dropped(ty) => "Box(" ++ print(ty) ++ ")..x"
   };
 }
 and print_sum = entries =>
@@ -1360,8 +1360,8 @@ let used_in_entry =
           "type P(b) = (x=Int, y=b, z=[P(Int)]) in",
         ],
         ~f=defs => {
-          check_field(defs, "P(a).x", true);
-          check_field(defs, "P(a).y", false);
+          check_field(defs, "P(a)..x", true);
+          check_field(defs, "P(a)..y", false);
           check_field(defs, "P(a) ... (y=Bool)", true);
           check_field(defs, "P(a) ... (x=Bool)", false);
         },
@@ -1633,7 +1633,7 @@ let tests = {
     ),
     compared(
       "an argument whose entry another takes the place of",
-      "type T(a) = + N(((x=a) ... (x=Int)).x) + D((x=a) ... (x=Bool)) + E(T(a)) in",
+      "type T(a) = + N(((x=a) ... (x=Int))..x) + D((x=a) ... (x=Bool)) + E(T(a)) in",
       "T(Int)",
       "T(Bool)",
       true,
@@ -1647,7 +1647,7 @@ let tests = {
     ),
     compared(
       "an argument beside such an entry",
-      "type T(a) = + N(((x=a, y=a) ... (x=Int)).y) + E(T(a)) in",
+      "type T(a) = + N(((x=a, y=a) ... (x=Int))..y) + E(T(a)) in",
       "T(Int)",
       "T(Bool)",
       false,
@@ -1922,23 +1922,23 @@ let tests = {
     ),
     compared(
       "a parameter handed on through tuples",
-      "type T(a) = + N + C(a, T((x=(x=a, y=Bool).x, y=Bool).x)) in type S = + N + C(Int, S) in",
+      "type T(a) = + N + C(a, T((x=(x=a, y=Bool)..x, y=Bool)..x)) in type S = + N + C(Int, S) in",
       "T(Int)",
       "S",
       true,
     ),
-    /* `R(a).x` is `?`, but not known to be before `a` is. */
+    /* `R(a)..x` is `?`, but not known to be before `a` is. */
     compared(
       "an entry that mentions a parameter, and a hole",
-      "type Drop(u, v) = ? in type R(a) = (x = Drop(a, R(a))) in type Id(t) = t in type F(a) = (Id(R(a).x), F((a, a))) in type G(a) = (Id(?), G((a, a))) in",
+      "type Drop(u, v) = ? in type R(a) = (x = Drop(a, R(a))) in type Id(t) = t in type F(a) = (Id(R(a)..x), F((a, a))) in type G(a) = (Id(?), G((a, a))) in",
       "F(Int)",
       "G(Int)",
       true,
     ),
-    /* `r.x` is not known where it is written, which is an error, and is `?`. */
+    /* `r..x` is not known where it is written, which is an error, and is `?`. */
     compared(
       "an entry of a parameter, taken by a type function",
-      "type P(r) = r.x in type F(r) = + N + C(P(r)) + D(F(r)) in type G(r) = + N + C(Int) + D(G(r)) in",
+      "type P(r) = r..x in type F(r) = + N + C(P(r)) + D(F(r)) in type G(r) = + N + C(Int) + D(G(r)) in",
       "F((x=Bool, y=Int))",
       "G((x=Bool, y=Int))",
       true,
@@ -1946,13 +1946,13 @@ let tests = {
     compared(
       "an entry of a variable of a `poly`",
       "type Id(a) = a in",
-      "poly p -> [Id(p).x]",
+      "poly p -> [Id(p)..x]",
       "poly q -> [Int]",
       true,
     ),
     compared(
       "an entry of a recursive type, inside it",
-      "type T = (x=Int, y=[T.x]) in",
+      "type T = (x=Int, y=[T..x]) in",
       "T",
       "(x=Int, y=[Bool])",
       false,

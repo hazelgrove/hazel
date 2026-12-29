@@ -41,6 +41,7 @@ module TempGrammar =
       secondary: IdTagged.IdTag.empty_secondary,
       incomplete: [],
       lexeme: None,
+      quoted: None,
       called: Names([]),
     };
   });
@@ -1600,7 +1601,7 @@ let tests = (
             "f((1 + 2) * 3=4, _)",
             "((1 + 2) * 3=x, y)",
             "((1 + 2) * 3=Int, Int)",
-            "(a=Int, Int). ((1 + 2) * 3)",
+            "(a=Int, Int).. ((1 + 2) * 3)",
           ],
           [
             print_seg(
@@ -2358,7 +2359,7 @@ let tests = (
         [
           ("{ let x = 1 }.x", "{ let x = 1 }.x"),
           ("{}.x", "{}.x"),
-          ("1 : { type T = Int }.T", "1:{ type T = Int }.T"),
+          ("1 : { type T = Int }..T", "1:{ type T = Int }..T"),
         ],
       )
     ),

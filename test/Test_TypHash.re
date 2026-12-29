@@ -221,6 +221,16 @@ let family = arg => {
 let tests = (
   "TypHash",
   [
+    differ(
+      "a type and a module with the same label select different slots",
+      Typ.project(variable("M"), ["T"]),
+      Typ.project(~last=ModuleStep, variable("M"), ["T"]),
+    ),
+    differ(
+      "a projection from a type and a projection from a module",
+      t(ProdProjection(variable("M"), Label.temp(Label("T")))),
+      Typ.project(variable("M"), ["T"]),
+    ),
     same("type abstraction", abs(binder("a")), abs(binder("a"))),
     differ("application argument", applied(ty_int()), applied(ty_bool())),
     differ(

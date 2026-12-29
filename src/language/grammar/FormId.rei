@@ -61,6 +61,7 @@ type family =
   | TypeAsc
   | TupleLabeled
   | Dot
+  | DoubleDot
   | TupleExtension
   | Not
   | SumSingle

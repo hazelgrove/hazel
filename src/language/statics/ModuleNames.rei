@@ -23,3 +23,8 @@ let note:
     (Exp.t, StaticsBase.Map.t)
   ) =>
   Ctx.t;
+
+/* The identities exported under each module label, before leaving the body. */
+let exported:
+  (Ctx.t, list((string, Ctx.var_entry))) =>
+  list((string, Typ.t, Ctx.module_aliases));

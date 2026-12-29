@@ -431,6 +431,8 @@ let examples = [
         "{?a}",
         "module M:{??}={?a} in M",
         "{ ?; let x:?a=??; type S={??}; ?a }",
+        "{ let x=1; type S={?a} }",
+        "{ type S(a)={??}; type T(a)={?} }",
         "{ let x = ?a |> ?? }",
       ],
       ~f=src => {
