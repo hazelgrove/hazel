@@ -12,13 +12,10 @@ open Poly;
 
 /* The proof terms the stepper writes. */
 module Terms = {
-  /* An expression sliced from a row's goal, made fit to write into the
-   * proof. Its tile ids already occur in the rendered theorem, so they
-   * are freshened (a duplicate id breaks `Highlight.of_tile`). It may
-   * hold closures the evaluator substituted in, which have no surface
-   * syntax, so their environments are inlined. */
-  let embed_exp = (e: Exp.t): Exp.t =>
-    e |> Substitution.in_exp(Environment.empty) |> Exp.replace_all_ids;
+  /* An expression as shown, made fit to write into the proof. Its tile
+   * ids already occur in the rendered theorem, so they are freshened (a
+   * duplicate id breaks `Highlight.of_tile`). */
+  let embed_exp = (e: Shown.t): Exp.t => Exp.replace_all_ids(Shown.exp(e));
 
   let axiom_step =
       (~direction: Direction.t, ~equality: string): TermBase.Proof.term =>
@@ -28,13 +25,13 @@ module Terms = {
       instantiation: None,
     });
 
-  let algebrite_step = (~replacement: Exp.t): TermBase.Proof.term =>
+  let algebrite_step = (~replacement: Shown.t): TermBase.Proof.term =>
     AlgebriteStep(embed_exp(replacement));
 
   /* `at <selector> index <index> do <step> end`, selecting the match of
    * `selector` with 0-based `index`; index 0 is written with no index. */
   let focus =
-      (~selector: Exp.t, ~index: int, step: Proof.t): TermBase.Proof.term =>
+      (~selector: Shown.t, ~index: int, step: Proof.t): TermBase.Proof.term =>
     Focus({
       index: index == 0 ? None : Some(IdTagged.fresh(index)),
       selector: embed_exp(selector),
@@ -43,10 +40,10 @@ module Terms = {
 
   /* The splits start with no cases: the user adds them in the split's
    * row. */
-  let cases = (~exp: Exp.t): TermBase.Proof.term =>
+  let cases = (~exp: Shown.t): TermBase.Proof.term =>
     Cases(embed_exp(exp), []);
 
-  let induction = (~exp: Exp.t): TermBase.Proof.term =>
+  let induction = (~exp: Shown.t): TermBase.Proof.term =>
     Induction(embed_exp(exp), []);
 
   let forall = (): TermBase.Proof.term =>
@@ -59,7 +56,7 @@ module Terms = {
    * scope, which is the intended reading. */
   /* `assume <name> = <exp> => ?`. `fresh_fact_name` gives a name that
    * hides nothing in scope. */
-  let assume = (~name: Var.t, ~exp: Exp.t): TermBase.Proof.term =>
+  let assume = (~name: Var.t, ~exp: Shown.t): TermBase.Proof.term =>
     Assume(embed_exp(exp), Pat.fresh(Var(name)), Proof.fresh(EmptyHole));
 
   /* A name for a new fact that no variable or fact in `ctx` has: `h`,
@@ -75,15 +72,15 @@ module Terms = {
     go(0);
   };
 
-  let revert = (~exp: Exp.t): TermBase.Proof.term =>
+  let revert = (~exp: Shown.t): TermBase.Proof.term =>
     Revert(embed_exp(exp), None, Proof.fresh(EmptyHole));
 
-  let generalize = (~exp: Exp.t): TermBase.Proof.term =>
+  let generalize = (~exp: Shown.t): TermBase.Proof.term =>
     Generalize(embed_exp(exp), Proof.fresh(EmptyHole));
 
   /* `have <name> = <exp> proof ? => ?`: the subproof starts as a hole
    * too. The name is in the text, where the step's bar edits it. */
-  let have = (~name: Var.t, ~exp: Exp.t): TermBase.Proof.term =>
+  let have = (~name: Var.t, ~exp: Shown.t): TermBase.Proof.term =>
     Have(
       embed_exp(exp),
       Pat.fresh(Var(name)),
@@ -283,12 +280,27 @@ module EvalSteps = {
    * hidden steps diverge can't hang the stepper. */
   let max_silent_steps = 64;
 
-  let checker_step = (~env, e: Exp.t): option(EvaluatorStep.step) => {
+  /* A definition's function applied is evaluated as it is by name: only
+   * once evaluation takes no step in its argument first. */
+  let checker_step = (~env, node: Exp.t): option(EvaluatorStep.step) => {
     open OptUtil.Syntax;
+    let calls_definition =
+      switch (Exp.term_of(ProofSyntax.unwrap(node))) {
+      | Ap(_, f, _) =>
+        Option.is_some(Definitions.named(env, ProofSyntax.unwrap(f)))
+      | _ => false
+      };
     let* (_, e) =
-      Evaluator.Proofs.advance_hidden(~max_steps=max_silent_steps, ~env, e);
+      Evaluator.Proofs.advance_hidden(
+        ~max_steps=max_silent_steps,
+        ~env,
+        node,
+      );
     switch (EvaluatorStep.get_status(~settings=CoreSettings.on, e, env)) {
-    | AvailableSteps(steps) => List.find(~f=EvaluatorStep.is_at_root, steps)
+    | AvailableSteps([first, ..._] as steps) =>
+      let* step = List.find(~f=EvaluatorStep.is_at_root, steps);
+      !calls_definition || phys_equal(step, first) ? Some(step) : None;
+    | AvailableSteps([])
     | AutoStep(_) => None
     };
   };
@@ -399,7 +411,7 @@ module EvalSteps = {
     let contractions =
       Occurrence.in_source_order(~stop=_ => false, goal)
       |> List.filter(~f=node =>
-           ProofCheck.Beta.redex(~env, node) != None
+           ProofCheck.Beta.redex(node) != None
            && checker_step(~env, node) == None
            && has_selector(node)
          )
@@ -490,7 +502,7 @@ and target = {
   occurrence: Occurrence.t,
   /* What the focus writes, and which of its matches the occurrence is,
    * counting from 0. */
-  selector: Exp.t,
+  selector: Shown.t,
   index: int,
 };
 
@@ -529,6 +541,9 @@ module Goal = {
 
   let env = (goal: t) => SemanticCtx.get_env(goal.ctx);
 
+  /* A part of the goal, or a term about it, as the user sees it. */
+  let shown = (goal: t, e: Exp.t): Shown.t => Shown.fold(env(goal), e);
+
   let statics = (goal: t): ProofStatics.t => Program.statics(goal.program);
 
   /* What the goal is typed in. The goal is a checked term, so its numbers
@@ -564,11 +579,11 @@ module Goal = {
           )
         };
       let (selector, index) =
-        Occurrence.generalize(
+        Shown.generalize(
           ~statics=statics(goal),
           ~env=env(goal),
           ~index=Option.value(index, ~default=0),
-          Occurrence.exp(occurrence),
+          shown(goal, Occurrence.exp(occurrence)),
           occurrence,
           goal.written,
         );
@@ -638,7 +653,11 @@ module Goal = {
      * format `use` gave the program's. That term is kept as `drawn`. */
     let drawn = ref(written);
     let editor =
-      CodeSelectable.Model.mk_from_exp(~settings, ~root=Exp, written)
+      CodeSelectable.Model.mk_from_exp(
+        ~settings,
+        ~root=Exp,
+        Shown.exp(Shown.fold(env, written)),
+      )
       |> CodeEditable.Update.calculate(
            ~settings,
            ~is_edited=true,
@@ -668,11 +687,7 @@ module Goal = {
          );
     let step_ids = List.map(~f=(o: EvalSteps.offer) => o.source, eval_steps);
     let refls =
-      MatchExp.find_refls(
-        ~statics=Program.statics(program),
-        ~defs=env,
-        written,
-      )
+      MatchExp.find_refls(~statics=Program.statics(program), written)
       |> List.filter(~f=e =>
            !List.mem(step_ids, Exp.rep_id(e), ~equal=Id.equal)
            && Option.exists(refl_at(bare, e), ~f=offers(bare))
@@ -686,10 +701,9 @@ module Goal = {
 
   /* Whether `goal`'s offers hold for `written` in `ctx` and `program`:
    * the same goal, with the same facts, verdicts and binders in scope; the
-   * same text defining each name it or a fact uses, as a step can unfold
-   * any of them, and the names those use; and the same types for its
-   * parts. The checker reads those by id, and a goal kept from an earlier
-   * check may have ids of its own. */
+   * same text defining each name in scope, as the goal is shown with them
+   * folded; and the same types for its parts. The checker reads those by
+   * id, and a goal kept from an earlier check may have ids of its own. */
   let is_for =
       (goal: t, ~program: Program.t, ~ctx: SemanticCtx.t, written: Exp.t)
       : bool => {
@@ -699,22 +713,6 @@ module Goal = {
       | FixF(p, body, Some(_)) => Exp.fresh(FixF(p, body, None))
       | _ => e
       };
-    let names = (e: Exp.t): list(Var.t) => {
-      let found = ref([]);
-      let _: Exp.t =
-        Exp.map_term(
-          ~f_exp=
-            (continue, e) =>
-              switch (Exp.term_of(e)) {
-              | Var(x) =>
-                found := [x, ...found^];
-                e;
-              | _ => continue(e)
-              },
-          e,
-        );
-      found^;
-    };
     let same_entry = (a: Ctx.entry, b: Ctx.entry) =>
       switch (a, b) {
       | (TheoremEntry(a), TheoremEntry(b)) =>
@@ -754,34 +752,26 @@ module Goal = {
     };
     let before = env(goal);
     let after = SemanticCtx.get_env(ctx);
-    let rec same_definitions = (seen, todo) =>
-      switch (todo) {
-      | [] => true
-      | [x, ...todo] when List.mem(seen, x, ~equal=String.equal) =>
-        same_definitions(seen, todo)
-      | [x, ...todo] =>
-        switch (Environment.lookup(before, x), Environment.lookup(after, x)) {
-        | (None, None) => same_definitions([x, ...seen], todo)
-        | (Some(a), Some(b)) =>
-          (phys_equal(a, b) || Exp.fast_equal(text(a), text(b)))
-          && same_definitions([x, ...seen], names(text(b)) @ todo)
-        | (Some(_), None)
-        | (None, Some(_)) => false
-        }
-      };
-    let fact_names =
-      List.concat_map(
-        ~f=((_, _, fact)) => names(fact),
-        SemanticCtx.facts(ctx),
-      );
+    let same_definitions = () =>
+      Environment.fold(((x, _), xs) => [x, ...xs], [], before)
+      @ Environment.fold(((x, _), xs) => [x, ...xs], [], after)
+      |> List.for_all(~f=x =>
+           switch (
+             Environment.lookup(before, x),
+             Environment.lookup(after, x),
+           ) {
+           | (None, None) => true
+           | (Some(a), Some(b)) =>
+             phys_equal(a, b) || Exp.fast_equal(text(a), text(b))
+           | (Some(_), None)
+           | (None, Some(_)) => false
+           }
+         );
     Exp.fast_equal(goal.written, written)
     && (
       phys_equal(goal.ctx, ctx)
       || List.equal(same_entry, goal.ctx.ctx.entries, ctx.ctx.entries)
-      && (
-        phys_equal(before, after)
-        || same_definitions([], names(written) @ fact_names)
-      )
+      && (phys_equal(before, after) || same_definitions())
     )
     && (
       phys_equal(goal.program, program)
@@ -799,7 +789,8 @@ module Goal = {
    * the editor's term but not drawn, so the underline goes on the nearest
    * drawn node around it there, the fold. A hidden ascription isn't in the
    * editor's term at all, so the underline goes on the first drawn node
-   * inside it. */
+   * inside it. A node inside a definition shown by its name is in neither,
+   * and the underline goes on the name, which has the definition's id. */
   let drawn_id = (goal: t, node: Exp.t): option(Id.t) => {
     let syntax = goal.editor.editor.syntax;
     let drawn = (e: Exp.t) =>
@@ -819,9 +810,15 @@ module Goal = {
           }
         );
     (
-      switch (self_and_ancestors(Exp.rep_id(node), goal.drawn)) {
-      | Some(path) => List.find(~f=drawn, path)
-      | None => inside(node)
+      switch (
+        self_and_ancestors(Exp.rep_id(node), goal.drawn),
+        inside(node),
+      ) {
+      | (Some(path), _) => List.find(~f=drawn, path)
+      | (None, Some(_) as found) => found
+      | (None, None) =>
+        self_and_ancestors(Exp.rep_id(node), goal.written)
+        |> Option.bind(~f=List.find(~f=drawn))
       }
     )
     |> Option.map(~f=Exp.rep_id);
@@ -1315,7 +1312,7 @@ module Strategies = {
             writes:
               Terms.assume(
                 ~name=Terms.fresh_fact_name(Goal.typing_ctx(goal)),
-                ~exp=antecedent,
+                ~exp=Goal.shown(goal, antecedent),
               ),
           },
         ]
@@ -1335,7 +1332,7 @@ module Strategies = {
 
   /* `goal` names the fact `have` adds, as for `assume`. */
   let general = (goal: Goal.t): list(strategy) => {
-    let hole = Exp.fresh(EmptyHole);
+    let hole = Shown.as_written(Exp.fresh(EmptyHole));
     [
       {
         label: "Induction",

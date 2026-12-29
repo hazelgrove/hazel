@@ -68,7 +68,7 @@ let unknown_tests = [
         "the unknown's standardness is left",
         ["!! loop(0)"],
         List.dedup_and_sort(
-          standardness_goals(ProofMap.obligations_of_proof(pm, proof)),
+          standardness_goals(shown_obligations(pm, proof)),
           ~compare=String.compare,
         ),
       );
@@ -315,18 +315,21 @@ let tests = (
       )
     ),
     test_case(
-      "a definition whose value is an error leaves the step unverifiable, so refused",
+      "a definition whose value is an error leaves the theorem unproven",
       `Quick,
-      () =>
-      check(
-        bool,
-        "refused",
-        true,
-        unverified(
-          "t",
-          "let x : Int = 1 / 0 in theorem t = 0 * x == 0 proof at 0 * x do algebra 0 end end; at 0 == 0 do rewrite refl end end in t",
-        ),
-      )
+      () => {
+        let (pm, proof) =
+          run_named(
+            "t",
+            "let x : Int = 1 / 0 in theorem t = 0 * x == 0 proof at 0 * x do algebra 0 end end; at 0 == 0 do rewrite refl end end in t",
+          );
+        check(
+          bool,
+          "proven",
+          false,
+          Poly.equal(ProofMap.full_status_of_proof(pm, proof), Proven),
+        );
+      },
     ),
     test_case("a variable not known to be Int is refused", `Quick, () =>
       check(

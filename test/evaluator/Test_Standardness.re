@@ -67,7 +67,7 @@ let routine = (src: string): option(list(string)) => {
       ~ctx,
       ~env=Builtins.env_init,
       ~is_standard=_ => false,
-      elab,
+      Definitions.read(Builtins.env_init, elab),
     )
   ) {
   | Standard(conditions) => Some(List.map(~f=print_exp, conditions))
@@ -215,7 +215,13 @@ let routine_in = (definitions: string, goal: string): option(list(string)) => {
           l,
         )
       ) {
-      | Standard(conditions) => Some(List.map(~f=print_exp, conditions))
+      | Standard(conditions) =>
+        Some(
+          List.map(
+            ~f=c => print_exp(shown(pm, Proof.rep_id(proof), c)),
+            conditions,
+          ),
+        )
       | Unknown(_) => None
       }
     | _ => Alcotest.fail("not an equation: " ++ print_exp(statement))
@@ -369,7 +375,7 @@ let primitive_rules = [
  * standardness is shown, and leaves it otherwise. */
 let left_by_standard = (src: string): list(string) => {
   let (pm, proof) = run_named("t", src);
-  ProofMap.obligations_of_proof(pm, proof)
+  shown_obligations(pm, proof)
   |> List.map(~f=(ob: Obligation.t) => print_exp(ob.goal));
 };
 

@@ -188,15 +188,15 @@ let test_remote_fact_is_the_covering_fact = () => {
 
 /* --- readable goals ------------------------------------------------ */
 
-/* An obligation's goal is kept as written, naming the function rather
- * than carrying its body. */
+/* An obligation's goal is shown naming the function rather than
+ * carrying its body. */
 let test_goal_is_as_written = () => {
   let src = {|let d = fun q -> q + 1 in
 theorem t = forall y -> 1 == 1
 proof have h = d(y) != 0 proof ? => at 1 == 1 do rewrite refl end end
 in t|};
   let (pm, proof) = run(src);
-  let obs = ProofMap.obligations_of_proof(pm, proof);
+  let obs = Test_ProofMap.Harness.shown_obligations(pm, proof);
   int_check("one premise obligation", 1, List.length(obs));
   switch (obs) {
   | [ob] => check_exp("the goal is what was written", "d(y) != 0", ob.goal)

@@ -122,12 +122,6 @@ let comparable = (e: Exp.t): Exp.t =>
        };
      });
 
-/* Whether `e` is the typed goal: as written, or else once the scope's
- * definitions they name are unfolded where they differ. */
-let reaches = (goal: Picker.Goal.t, e: Exp.t, wanted: Exp.t): bool =>
-  same(e, wanted)
-  || MatchExp.equal_modulo(~defs=Picker.Goal.env(goal), e, wanted);
-
 let rec unwrap = (e: Exp.t): Exp.t =>
   switch (Exp.term_of(e)) {
   | Parens(inner)
@@ -174,13 +168,15 @@ let differs = (compared: Exp.t, wanted: Exp.t): int =>
 let start =
     (goal: Picker.Goal.t, ~selected: option((Id.t, Exp.t)), ~wanted: Exp.t)
     : t => {
-  let wanted = comparable(wanted);
+  let read = e => comparable(Definitions.read(Picker.Goal.env(goal), e));
+  let wanted = read(wanted);
   let here = comparable(goal.written);
   {
     wanted,
-    selected:
-      Option.map(~f=((id, typed)) => (id, comparable(typed)), selected),
-    status: reaches(goal, here, wanted) ? Found([]) : Searching,
+    selected: Option.map(~f=((id, typed)) => (id, read(typed)), selected),
+    status:
+      Equality.ignoring_ascriptions.exp(here, wanted)
+        ? Found([]) : Searching,
     expanding: None,
     frontier: [
       {
@@ -242,11 +238,13 @@ let rec arithmetic = (e: Exp.t): bool =>
  * ascriptions, as it is compared. */
 module Prepared = {
   type t = {
+    env: Environment.t(Exp.t),
     written: Exp.t,
     compared: Exp.t,
   };
 
-  let mk = (written: Exp.t): t => {
+  let mk = (~env: Environment.t(Exp.t), written: Exp.t): t => {
+    env,
     written,
     compared: comparable(written),
   };
@@ -275,7 +273,11 @@ module Prepared = {
       : Picker.EvalSteps.checker_idx(p.written, node)
         |> Option.map(~f=index =>
              Proof.fresh(
-               Picker.Terms.focus(~selector=node, ~index, Proof.fresh(step)),
+               Picker.Terms.focus(
+                 ~selector=Shown.fold(p.env, node),
+                 ~index,
+                 Proof.fresh(step),
+               ),
              )
            );
 };
@@ -352,12 +354,7 @@ let rule_uses =
                applies(side, compared)
                  ? {
                    let (l, r) =
-                     ProofRule.Rewrite.apply(
-                       ~statics,
-                       ~env=Picker.Goal.env(goal),
-                       rule,
-                       compared,
-                     );
+                     ProofRule.Rewrite.apply(~statics, rule, compared);
                    switch (direction == Direction.Right ? r : l) {
                    | Some(result) when keep(node, result) =>
                      Prepared.at(
@@ -393,7 +390,7 @@ let candidates =
     : list((move, Proof.t)) => {
   let env = Picker.Goal.env(goal);
   let statics = Picker.Goal.statics(goal);
-  let p = Prepared.mk(from.goal);
+  let p = Prepared.mk(~env, from.goal);
   let within = Prepared.parts(p, part);
   let part_compared =
     switch (within) {
@@ -428,7 +425,7 @@ let candidates =
          |> Option.bind(_, ~f=node => at(node, EvalStep))
        );
   let refls =
-    MatchExp.find_refls(~statics, ~defs=env, part_compared)
+    MatchExp.find_refls(~statics, part_compared)
     |> List.filter_map(~f=e => Exp.find_by_id(Exp.rep_id(e), part))
     |> List.filter_map(~f=node =>
          at(
@@ -449,7 +446,12 @@ let candidates =
     && arithmetic(wanted_part)
     && algebra(part_compared, wanted_part)
       ? Option.to_list(
-          at(part, Picker.Terms.algebrite_step(~replacement=wanted_part)),
+          at(
+            part,
+            Picker.Terms.algebrite_step(
+              ~replacement=Shown.fold(env, wanted_part),
+            ),
+          ),
         )
       : [];
   /* In an arithmetic equation the algebra check equates the sides of,
@@ -466,7 +468,12 @@ let candidates =
            has_variable(side) || !goal.settings.evaluation.write_out_steps
              ? Exp.find_by_id(Exp.rep_id(side), part)
                |> Option.bind(~f=node =>
-                    at(node, Picker.Terms.algebrite_step(~replacement=other))
+                    at(
+                      node,
+                      Picker.Terms.algebrite_step(
+                        ~replacement=Shown.fold(env, other),
+                      ),
+                    )
                   )
              : None
          )
@@ -516,7 +523,7 @@ let run =
       switch (reached) {
       | Some((e, compared)) when !List.exists(~f=same(compared), t.seen) =>
         let differs =
-          reaches(goal, compared, t.wanted)
+          Equality.ignoring_ascriptions.exp(compared, t.wanted)
             ? 0 : differs(compared, t.wanted);
         switch (differs, move) {
         | (0, _) =>
@@ -661,7 +668,7 @@ module Suggestions = {
       | Some([]) => t
       | _ when !continue_() => t
       | None =>
-        let p = Prepared.mk(goal.written);
+        let p = Prepared.mk(~env=Picker.Goal.env(goal), goal.written);
         loop({
           ...t,
           pending:
@@ -792,11 +799,24 @@ let generalized = (goal: Picker.Goal.t, steps: list(Proof.t)): list(Proof.t) => 
       let index =
         index |> Option.map(~f=Annotated.term_of) |> Option.value(~default=0);
       switch (
-        Occurrence.nth_env_target(~statics, ~env, selector, index, from)
+        Occurrence.nth_env_target(
+          ~statics,
+          ~env,
+          Definitions.read(env, selector),
+          index,
+          from,
+        )
       ) {
       | Some(part) =>
         let (selector, index) =
-          Occurrence.generalize(~statics, ~env, ~index, selector, part, from);
+          Shown.generalize(
+            ~statics,
+            ~env,
+            ~index,
+            Shown.as_written(selector),
+            part,
+            from,
+          );
         Proof.fresh(Picker.Terms.focus(~selector, ~index, body));
       | None => step
       };

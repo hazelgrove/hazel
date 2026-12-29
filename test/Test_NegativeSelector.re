@@ -33,7 +33,7 @@ let written_targets = (goal: Picker.Goal.t): list((Exp.t, int)) =>
          | Some(
              {at: Some({selector, index, _}), step: {term: EvalStep, _}}: Picker.pick,
            ) =>
-           Some((selector, index))
+           Some((Shown.exp(selector), index))
          | _ => None,
      );
 

@@ -36,12 +36,19 @@ let facts = (pm: ProofMap.t, body: Proof.t): list((string, string)) =>
   switch (ProofMap.lookup(Proof.rep_id(body), pm)) {
   | Some({ctx, _}) =>
     SemanticCtx.facts(ctx)
-    |> List.map(~f=((name, _, fact)) => (name, printed(fact)))
+    |> List.map(~f=((name, _, fact)) =>
+         (name, printed(shown(pm, Proof.rep_id(body), fact)))
+       )
   | None => Alcotest.fail("no scope recorded for the case")
   };
 
 let check_goal = (msg, expected, pm, body) =>
-  check(string, msg, expected, printed(incoming_of(pm, body)));
+  check(
+    string,
+    msg,
+    expected,
+    printed(shown(pm, Proof.rep_id(body), incoming_of(pm, body))),
+  );
 
 let check_fact = (msg, ~name, expected, pm, body) =>
   check(

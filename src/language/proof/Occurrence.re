@@ -150,11 +150,11 @@ let nth_pattern =
     : option(Exp.t) =>
   nth_matching(MatchExp.matches_pattern(~statics, ~env, pat), n, e2);
 
-/* Whether a subterm is one `selector` names as written. Pattern
+/* Whether a subterm is one `selector` names. Pattern
  * matching (MatchExp) and the equality `nth` uses (Equality) are
  * different relations, so only a selector that uses the pattern language
  * goes through the matcher; a ground selector is compared with Equality. */
-let names_as_written =
+let selects =
     (~statics: ProofStatics.t, ~env: Environment.t(Exp.t), selector: Exp.t)
     : (Exp.t => bool) =>
   List.exists(
@@ -164,7 +164,7 @@ let names_as_written =
     ? MatchExp.matches_pattern(~statics, ~env, selector)
     : (e => Equality.ignoring_ascriptions.exp(e, selector));
 
-/* The (n+1)th subterm of `e2` that `selector` names as written. */
+/* The (n+1)th subterm of `e2` that `selector` names. */
 let nth_target =
     (
       ~statics: ProofStatics.t=ProofStatics.empty,
@@ -174,7 +174,7 @@ let nth_target =
       e2: Exp.t,
     )
     : option(Exp.t) =>
-  nth_matching(names_as_written(~statics, ~env, selector), n, e2);
+  nth_matching(selects(~statics, ~env, selector), n, e2);
 
 /* `exp` with the node whose id is `id` replaced by `new_exp`, ids and
  * all, so `new_exp` can be found again in the result. The caller ensures
@@ -335,14 +335,18 @@ module Chain = {
     };
 
   /* The chains of `op` in `e` that aren't part of a larger one: outer
-   * chains before the chains in their operands. */
-  let rec all = (op: op, e: Exp.t): list(Exp.t) =>
-    in_source_order(~stop=is(op), e)
+   * chains before the chains in their operands. None is looked for inside
+   * a `hidden` node. */
+  let rec all = (~hidden=_ => false, op: op, e: Exp.t): list(Exp.t) =>
+    in_source_order(~stop=e => is(op, e) || hidden(e), e)
     |> List.filter(~f=is(op))
     |> List.concat_map(~f=chain =>
          [
            chain,
-           ...List.concat_map(~f=o => all(op, o.exp), operands(op, chain)),
+           ...List.concat_map(
+                ~f=o => all(~hidden, op, o.exp),
+                operands(op, chain),
+              ),
          ]
        );
 };
@@ -426,7 +430,14 @@ let replace = (target: t, goal: Exp.t, e: Exp.t): Exp.t =>
  * operand. A run that is a node `matches` accepts is left out, as the
  * search for subterms finds it. So is a run whose first operand is
  * subtracted: as a node of its own it would be added. */
-let runs = (~matches: Exp.t => bool, selector: Exp.t, goal: Exp.t): list(run) =>
+let runs =
+    (
+      ~hidden: Exp.t => bool,
+      ~matches: Exp.t => bool,
+      selector: Exp.t,
+      goal: Exp.t,
+    )
+    : list(run) =>
   switch (Chain.op_of(selector)) {
   | None => []
   | Some(op) =>
@@ -467,15 +478,13 @@ let runs = (~matches: Exp.t => bool, selector: Exp.t, goal: Exp.t): list(run) =>
            && matches(run.exp)
          );
     };
-    List.concat_map(Chain.all(op, goal), ~f=in_chain);
+    List.concat_map(Chain.all(~hidden, op, goal), ~f=in_chain);
   };
 
-/* The (n+1)th target of `selector` in `e2`, modulo the definitions in
- * `env`. The goal is searched as written first. Only if it has too few
- * occurrences there is it searched again, unfolding a name where it
- * hides structure the selector has (`MatchExp`'s `~defs`). The runs the
- * selector names are numbered after the subterms it names either way, so
- * a subterm's number doesn't depend on them.
+/* The (n+1)th target of `selector` in `e2`: the subterms it names, then
+ * the runs of a chain it names, so a subterm's number doesn't depend on
+ * the runs. Targets are counted in `e2` as it is shown, so none is looked
+ * for inside a value shown as a definition's name (`Definitions.named`).
  *
  * Equality compares up to parens/projectors, ascriptions,
  * alpha-renaming (expression and type), function names, filters and
@@ -497,31 +506,26 @@ let nth_env_target =
       e2: Exp.t,
     )
     : option(t) => {
-  let as_written = names_as_written(~statics, ~env, selector);
-  let unfolding =
-    MatchExp.matches_pattern(~statics, ~env, ~defs=env, selector);
-  let subterms = matches =>
-    in_source_order(~stop=matches, e2) |> List.filter(~f=matches);
-  let written = subterms(as_written);
-  switch (List.nth(written, n)) {
+  let names = selects(~statics, ~env, selector);
+  let named = Definitions.named(env);
+  let hidden = e => Option.is_some(named(e));
+  let subterms =
+    in_source_order(~stop=e => names(e) || hidden(e), e2)
+    |> List.filter(~f=names);
+  switch (List.nth(subterms, n)) {
   | Some(node) => Some(Node(node))
   | None =>
-    let unfolded = subterms(unfolding);
-    switch (List.nth(unfolded, n)) {
-    | Some(node) => Some(Node(node))
-    | None =>
-      List.nth(
-        runs(~matches=e => as_written(e) || unfolding(e), selector, e2),
-        n - max(List.length(written), List.length(unfolded)),
-      )
-      |> Option.map(~f=run => Run(run))
-    };
+    List.nth(
+      runs(~hidden, ~matches=names, selector, e2),
+      n - List.length(subterms),
+    )
+    |> Option.map(~f=run => Run(run))
   };
 };
 
 /* `selector` with as many of its subterms replaced by `$e` as keep
- * `nth_env_target` resolving it to `target` in `goal`, at an index no
- * greater than `index`, and the index it resolves at. Only a replacement
+ * `nth_env_target` resolving it, once `read`, to `target` in `goal`, at
+ * an index no greater than `index`, and the index it resolves at. Only a replacement
  * that passes this check is kept, so a `selector` that misses the target
  * comes back unchanged. Subterms are tried outermost first, then left to
  * right, so a whole argument becomes one `$e` before its parts are
@@ -530,6 +534,7 @@ let generalize =
     (
       ~statics: ProofStatics.t,
       ~env: Environment.t(Exp.t),
+      ~read: Exp.t => Exp.t,
       ~index: int,
       selector: Exp.t,
       target: t,
@@ -539,7 +544,7 @@ let generalize =
   let index_of = candidate =>
     List.init(index + 1, ~f=n => n)
     |> List.find(~f=n =>
-         switch (nth_env_target(~statics, ~env, candidate, n, goal)) {
+         switch (nth_env_target(~statics, ~env, read(candidate), n, goal)) {
          | Some(found) => same(found, target)
          | None => false
          }

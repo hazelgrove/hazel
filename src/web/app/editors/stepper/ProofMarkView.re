@@ -8,14 +8,14 @@ open Language;
    inspector, the stepper and the obligations panel so a failure reads the
    same everywhere. */
 
-let view_exp = (~globals, exp: Exp.t) =>
+let view_exp = (~globals, exp: Shown.t) =>
   div(
     ~attrs=[clss(["code-box-container"])],
     [
       CodeViewable.view_exp(
         ~globals,
         ~settings=CodeViewable.read_only_settings(globals.settings.core),
-        exp,
+        Shown.exp(exp),
       ),
     ],
   );
@@ -36,7 +36,8 @@ let view_any = (~globals, any: Any.t) =>
    uncovered split names. */
 let message =
     (~globals, ~missing: option(Any.t)=?, m: ProofMark.t): list(Node.t) => {
-  let view_exp_box = view_exp(~globals);
+  /* A mark quotes the proof's own text. */
+  let view_exp_box = e => view_exp(~globals, Shown.as_written(e));
   switch (m) {
   | InductionNotExhaustive when Option.is_some(missing) => [
       text("No case covers "),

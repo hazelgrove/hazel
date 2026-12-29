@@ -11,6 +11,10 @@ module Stepper = Web.StepperView;
 let parse_exp = Test_Evaluator_Prelude.parse_exp;
 let print = Test_ProofMap.print_exp;
 
+/* `goal` as its row shows it. */
+let shown_goal = (goal: Web.StepperPicker.Goal.t): Exp.t =>
+  Shown.exp(Web.StepperPicker.Goal.shown(goal, goal.written));
+
 let settings = CoreSettings.on;
 
 /* A cell evaluated and checked as the editor does it. */
@@ -111,9 +115,16 @@ module Fixture = {
   let goal = (f: t, row: Rows.t): Picker.Goal.t => local(f, row).goal;
 };
 
+/* `e` as the row shows it. */
+let shown = (row: Rows.t, e: Exp.t): Exp.t =>
+  switch (Rows.ctx(row)) {
+  | Some(ctx) => Shown.exp(Shown.fold(SemanticCtx.get_env(ctx), e))
+  | None => e
+  };
+
 let goal = (row: Rows.t): string =>
   switch (row.goal) {
-  | Some(g) => print(g)
+  | Some(g) => print(shown(row, g))
   | None => Alcotest.fail("the row has no goal")
   };
 
@@ -161,7 +172,7 @@ let facts = (row: Rows.t): list((string, string)) =>
   switch (Rows.ctx(row)) {
   | Some(ctx) =>
     SemanticCtx.facts(ctx)
-    |> List.map(~f=((name, _, e)) => (name, print(e)))
+    |> List.map(~f=((name, _, e)) => (name, print(shown(row, e))))
   | None => Alcotest.fail("the row has no scope")
   };
 
@@ -169,7 +180,7 @@ let facts = (row: Rows.t): list((string, string)) =>
 let offered = (goal: Picker.Goal.t): list(string) =>
   Picker.Goal.step_ids(goal)
   |> List.filter_map(~f=id => Exp.find_by_id(id, goal.written))
-  |> List.map(~f=print);
+  |> List.map(~f=e => print(Shown.exp(Picker.Goal.shown(goal, e))));
 
 let written = (p: Proof.t): string =>
   Proof(p)
@@ -1289,7 +1300,7 @@ module State = {
                   Proof.fresh(
                     Picker.Terms.assume(
                       ~name="h",
-                      ~exp=Exp.fresh(EmptyHole),
+                      ~exp=Shown.as_written(Exp.fresh(EmptyHole)),
                     ),
                   )
                 | _ => cont(p)
@@ -1386,7 +1397,8 @@ module Picking = {
       Exp.map_term(
         ~f_exp=
           (cont, e) => {
-            if (found^ == None && print(e) == printed) {
+            if (found^ == None
+                && print(Shown.exp(Picker.Goal.shown(goal, e))) == printed) {
               found := Some(e);
             };
             cont(e);
@@ -1403,7 +1415,11 @@ module Picking = {
   let ghost = (~selected=None, goal) =>
     Picker.Ghost.mk(goal, ~selected)
     |> Option.map(~f=(g: Picker.Ghost.t) =>
-         (g.rule, written(Picker.focused(g.pick)), print(g.result))
+         (
+           g.rule,
+           written(Picker.focused(g.pick)),
+           print(Shown.exp(Picker.Goal.shown(goal, g.result))),
+         )
        );
 
   let ghost_t = option(triple(string, string, string));
@@ -1836,7 +1852,8 @@ module Regressions = {
         };
       switch (Picker.take_step(goal, 0)) {
       | Some(pick) => update(StepperPatch(Picker.write(row, pick)), cell)
-      | None => Alcotest.fail("no step offered at " ++ print(goal.written))
+      | None =>
+        Alcotest.fail("no step offered at " ++ print(shown_goal(goal)))
       };
     };
     let cell =
@@ -2062,7 +2079,7 @@ module Insertion = {
         let out =
           insert(
             ~src=implication,
-            Picker.Terms.assume(~name="h", ~exp=hole()),
+            Picker.Terms.assume(~name="h", ~exp=Shown.as_written(hole())),
           );
         check_contains(~msg="the step", out, "assume h = ? =>");
         check_contains(
@@ -2078,7 +2095,7 @@ module Insertion = {
         ~msg="the step",
         insert(
           ~src="theorem t = forall x -> x == x proof ? in t",
-          Picker.Terms.generalize(~exp=hole()),
+          Picker.Terms.generalize(~exp=Shown.as_written(hole())),
         ),
         "generalize ?",
       )
@@ -2089,7 +2106,7 @@ module Insertion = {
         reparsed(
           insert(
             ~src=implication,
-            Picker.Terms.assume(~name="h", ~exp=hole()),
+            Picker.Terms.assume(~name="h", ~exp=Shown.as_written(hole())),
           ),
         )
       ) {
@@ -2146,20 +2163,24 @@ module Insertion = {
           (
             "assume",
             implication,
-            Picker.Terms.assume(~name="h", ~exp=hole()),
+            Picker.Terms.assume(~name="h", ~exp=Shown.as_written(hole())),
           ),
-          ("generalize", implication, Picker.Terms.generalize(~exp=hole())),
+          (
+            "generalize",
+            implication,
+            Picker.Terms.generalize(~exp=Shown.as_written(hole())),
+          ),
           /* Revert is picked, not typed, but focused the same way so the
            * pick can be adjusted. */
           (
             "revert",
             implication,
-            Picker.Terms.revert(~exp=parse_exp("x == 2")),
+            Picker.Terms.revert(~exp=Shown.as_written(parse_exp("x == 2"))),
           ),
           (
             "have",
             "theorem t = forall x -> x == 1 proof ? in t",
-            Picker.Terms.have(~name="h", ~exp=hole()),
+            Picker.Terms.have(~name="h", ~exp=Shown.as_written(hole())),
           ),
         ],
       )
@@ -2178,7 +2199,10 @@ module Insertion = {
         ~msg="the step",
         insert(
           ~src=implication,
-          Picker.Terms.assume(~name="h", ~exp=parse_exp("x == 2")),
+          Picker.Terms.assume(
+            ~name="h",
+            ~exp=Shown.as_written(parse_exp("x == 2")),
+          ),
         ),
         "assume h = x == 2 =>",
       )
@@ -2188,7 +2212,7 @@ module Insertion = {
         ~msg="the step",
         insert(
           ~src="theorem t = forall x -> x == 1 proof ? in t",
-          Picker.Terms.revert(~exp=parse_exp("x == 1")),
+          Picker.Terms.revert(~exp=Shown.as_written(parse_exp("x == 1"))),
         ),
         "revert x == 1 =>",
       )
@@ -2199,7 +2223,7 @@ module Insertion = {
         ~msg="the step",
         insert(
           ~src="theorem t = forall x -> x == x proof ? in t",
-          Picker.Terms.generalize(~exp=parse_exp("x")),
+          Picker.Terms.generalize(~exp=Shown.as_written(parse_exp("x"))),
         ),
         "generalize x =>",
       )
@@ -2211,7 +2235,7 @@ module Insertion = {
         let out =
           insert(
             ~src="theorem t = forall x -> x == 1 proof ? in t",
-            Picker.Terms.have(~name="h", ~exp=hole()),
+            Picker.Terms.have(~name="h", ~exp=Shown.as_written(hole())),
           );
         check_contains(~msg="the name and proposition", out, "have h = ?");
         check_contains(~msg="an open subproof", out, "proof ?");
@@ -2226,7 +2250,7 @@ module Insertion = {
         reparsed(
           insert(
             ~src="theorem t = forall x -> x == 1 proof ? in t",
-            Picker.Terms.have(~name="h", ~exp=hole()),
+            Picker.Terms.have(~name="h", ~exp=Shown.as_written(hole())),
           ),
         )
       ) {
@@ -2252,7 +2276,10 @@ module Insertion = {
         ~msg="the step",
         insert(
           ~src="theorem t = forall x -> x == 1 proof ? in t",
-          Picker.Terms.have(~name="h", ~exp=parse_exp("1 == 1")),
+          Picker.Terms.have(
+            ~name="h",
+            ~exp=Shown.as_written(parse_exp("1 == 1")),
+          ),
         ),
         "have h = 1 == 1 proof ?",
       )
@@ -2262,7 +2289,10 @@ module Insertion = {
         reparsed(
           insert(
             ~src=implication,
-            Picker.Terms.assume(~name="h", ~exp=parse_exp("x == 2")),
+            Picker.Terms.assume(
+              ~name="h",
+              ~exp=Shown.as_written(parse_exp("x == 2")),
+            ),
           ),
         )
       ) {
@@ -2285,7 +2315,7 @@ module Insertion = {
         let pick = row => {
           let term =
             Picker.Terms.focus(
-              ~selector=parse_exp("2 + 2"),
+              ~selector=Shown.as_written(parse_exp("2 + 2")),
               ~index=0,
               Proof.fresh(EvalStep),
             );
@@ -2469,8 +2499,18 @@ in
             "let f = fun x -> 100 / x in theorem t = forall y -> f(y) == f(y) proof ? in t",
           );
         let goal = Fixture.goal(f, first(f.rows));
-        check(string, "as written", "f(y) == f(y)", print(goal.written));
-        check(bool, "no function inlined", false, has(is_fun, goal.written));
+        check(
+          string,
+          "as written",
+          "f(y) == f(y)",
+          print(shown_goal(goal)),
+        );
+        check(
+          bool,
+          "no function inlined",
+          false,
+          has(is_fun, shown_goal(goal)),
+        );
       },
     ),
     test_case(
@@ -2483,7 +2523,12 @@ in
           );
         check(list(string), "rows", ["forall", "end"], kinds(f.rows));
         let goal = Fixture.goal(f, last(f.rows));
-        check(bool, "no function inlined", false, has(is_fun, goal.written));
+        check(
+          bool,
+          "no function inlined",
+          false,
+          has(is_fun, shown_goal(goal)),
+        );
       },
     ),
     test_case(
@@ -2550,7 +2595,7 @@ in
           string,
           "the pointwise goal",
           "sum(xs) == fold_left(_, sum, 0)(xs)",
-          print(goal.written),
+          print(shown_goal(goal)),
         );
         check(bool, "steps offered", true, offered(goal) != []);
       },
@@ -2792,7 +2837,7 @@ module Focusing = {
       )
     ) {
     | Some(node) => (
-        print(node),
+        print(Shown.exp(Picker.Goal.shown(goal, node))),
         Occurrence.index(node, goal.written) |> Option.value(~default=-1),
       )
     | None => Alcotest.fail("nothing underlined")
@@ -4196,7 +4241,12 @@ module Offers = {
           );
         let row = Writing.box_row(f);
         let goal = Fixture.goal(f, row);
-        check(string, "the goal", "(1 + 1) * 2 == 4", print(goal.written));
+        check(
+          string,
+          "the goal",
+          "(1 + 1) * 2 == 4",
+          print(shown_goal(goal)),
+        );
         let rec parens = (seg: Segment.t) =>
           List.find_map(seg, ~f=(p: Piece.t) =>
             switch (p) {
@@ -4236,7 +4286,7 @@ module Offers = {
           Some("2"),
           Picker.Ghost.mk(goal, ~selected=Picker.Goal.selected(goal))
           |> Option.map(~f=(g: Picker.Ghost.t) =>
-               print(Stepper.Update.shown_ghost(goal, g))
+               print(Shown.exp(Stepper.Update.shown_ghost(goal, g)))
              ),
         );
       },
@@ -4255,7 +4305,7 @@ module Offers = {
           string,
           "the goal",
           "y:: (u:: t @ []) == y:: u:: t",
-          print(goal.written),
+          print(shown_goal(goal)),
         );
         let rec parens = (seg: Segment.t) =>
           List.find_map(seg, ~f=(p: Piece.t) =>
@@ -4341,7 +4391,7 @@ module Offers = {
           Some("1 + len(ys)"),
           Picker.Ghost.mk(goal, ~selected=Picker.Goal.selected(goal))
           |> Option.map(~f=(g: Picker.Ghost.t) =>
-               print(Stepper.Update.shown_ghost(goal, g))
+               print(Shown.exp(Stepper.Update.shown_ghost(goal, g)))
              ),
         );
       },
@@ -4369,10 +4419,12 @@ module Offers = {
           "the call's result, not a piece of it at the pair's place",
           "1 + 2",
           print(
-            Stepper.Update.shown_result(
-              goal,
-              ~acts_on=Some(call),
-              parse_exp("1 + 2 == 3"),
+            Shown.exp(
+              Stepper.Update.shown_result(
+                goal,
+                ~acts_on=Some(call),
+                parse_exp("1 + 2 == 3"),
+              ),
             ),
           ),
         );
@@ -4565,7 +4617,12 @@ module Offers = {
       () => {
         let w = Writing.mk(adders);
         let goal = Fixture.goal(w.f, Writing.box_row(w.f));
-        check(string, "the goal", "add(x) == add2(x)", print(goal.written));
+        check(
+          string,
+          "the goal",
+          "add(x) == add2(x)",
+          print(shown_goal(goal)),
+        );
         check(
           list(string),
           "nothing types the sides as functions",
@@ -4751,7 +4808,7 @@ let is_bloom = fun (c: Crop) -> case c | Bloom => true | _ => false end in
                 switch (Stepper.Model.find(row.key, f.theorem.stepper)) {
                 | Some({box: Some(_), goal, _}) =>
                   Test_ProofMap.contains(
-                    print(goal.written),
+                    print(shown_goal(goal)),
                     "is_bloom(Seed)",
                   )
                 | _ => false

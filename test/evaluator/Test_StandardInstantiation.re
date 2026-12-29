@@ -266,7 +266,7 @@ let fact_conditions = (term: string): list(string) => {
   List.map(
     ~f=
       (ob: Obligation.t) =>
-        print_exp(ob.goal)
+        print_exp(shown(pm, ob.origin, ob.goal))
         ++ (
           switch (Obligation.remote_fact(ob)) {
           | Some((name, _)) => " by " ++ name

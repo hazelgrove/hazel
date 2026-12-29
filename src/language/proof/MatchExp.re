@@ -10,17 +10,9 @@ let match_ctx_has = (ctx: match_ctx, name: string): bool =>
  * leaves free matches any expression of a consistent type that mentions no
  * variable the rule binds: its first occurrence binds it, and later ones
  * must agree. `Equality` never backtracks, so a binding made by a
- * comparison that fails is never read.
- *
- * Other free names are compared as written first; where they differ, a
- * name `defs` defines is unfolded. */
+ * comparison that fails is never read. */
 let equality =
-    (
-      ~statics: ProofStatics.t,
-      ~use_expr_wildcards=None,
-      ~defs: Environment.t(Exp.t),
-      ctx: ref(match_ctx),
-    )
+    (~statics: ProofStatics.t, ~use_expr_wildcards=None, ctx: ref(match_ctx))
     : Equality.equality => {
   let bind = (alphas, x, (typ, assigned), exp) => {
     /* The binder's type is as the rule writes it, and an alias in it can't
@@ -45,22 +37,16 @@ let equality =
       }
     );
   };
-  let free_var = (~compare, alphas, e1: Exp.t, e2: Exp.t) => {
-    let bound_l = x =>
-      List.exists(~f=((l, _)) => String.equal(l, x), alphas);
-    let bound_r = y =>
-      List.exists(~f=((_, r)) => String.equal(r, y), alphas);
+  let free_var = (~compare as _, alphas, e1: Exp.t, e2: Exp.t) =>
     switch (Exp.term_of(e1), Exp.term_of(e2)) {
-    | (Var(x), _) when !bound_l(x) && match_ctx_has(ctx^, x) =>
+    | (Var(x), _)
+        when
+          match_ctx_has(ctx^, x)
+          && !List.exists(~f=((l, _)) => String.equal(l, x), alphas) =>
       bind(alphas, x, List.Assoc.find_exn(ctx^, x, ~equal=String.equal), e2)
-    | (Var(x), Var(y)) when String.equal(x, y) => true
-    | (Var(x), _) when !bound_l(x) =>
-      Option.exists(Definitions.unfold(defs, x), ~f=v => compare(v, e2))
-    | (_, Var(y)) when !bound_r(y) =>
-      Option.exists(Definitions.unfold(defs, y), ~f=v => compare(e1, v))
+    | (Var(x), Var(y)) => String.equal(x, y)
     | _ => false
     };
-  };
   Equality.equality({
     ...Equality.semantic_settings,
     ignore_ascriptions: true,
@@ -90,40 +76,27 @@ let matches_pattern =
     (
       ~statics=ProofStatics.empty,
       ~env=Environment.empty,
-      ~defs=Environment.empty,
       pat: Exp.t,
       exp: Exp.t,
     )
     : bool => {
   let is_value = (_, e) =>
     !Poly.equal(ValueChecker.check_value(env, e), Expr);
-  let eq =
-    equality(~statics, ~use_expr_wildcards=Some(is_value), ~defs, ref([]));
+  let eq = equality(~statics, ~use_expr_wildcards=Some(is_value), ref([]));
   eq.exp(pat, exp);
 };
 
 let match_exp =
-    (
-      ~statics,
-      ~defs: Environment.t(Exp.t),
-      ~exp_r_ctx: match_ctx,
-      exp_r: Exp.t,
-      exp: Exp.t,
-    )
+    (~statics, ~exp_r_ctx: match_ctx, exp_r: Exp.t, exp: Exp.t)
     : option(match_ctx) => {
   let ctx = ref(exp_r_ctx);
-  equality(~statics, ~defs, ctx).exp(exp_r, exp) ? Some(ctx^) : None;
+  equality(~statics, ctx).exp(exp_r, exp) ? Some(ctx^) : None;
 };
-
-/* Whether `a` and `b` are the same term once the definitions in `defs`
- * they name are unfolded. */
-let equal_modulo = (~defs: Environment.t(Exp.t), a: Exp.t, b: Exp.t): bool =>
-  equality(~statics=ProofStatics.empty, ~defs, ref([])).exp(a, b);
 
 /* The equations `a == b` in `e` whose sides match, which reflexivity
  * closes. */
-let find_refls = (~statics, ~defs, e) => {
-  let eq = equality(~statics, ~defs, ref([]));
+let find_refls = (~statics, e) => {
+  let eq = equality(~statics, ref([]));
   let refls = ref([]);
   let _ =
     Exp.map_term(

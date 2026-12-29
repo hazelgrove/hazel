@@ -306,7 +306,7 @@ module Rewrite = {
    * unassigned binders. `~bindings` overrides the initial (all
    * unassigned) match context, which is how a `with` clause is seeded. */
   let matches =
-      (~statics, ~env, ~bindings=?, ~reverse=false, rule: t, exp: Exp.t)
+      (~statics, ~bindings=?, ~reverse=false, rule: t, exp: Exp.t)
       : (
           option((Exp.t, MatchExp.match_ctx)),
           option((Exp.t, MatchExp.match_ctx)),
@@ -317,7 +317,7 @@ module Rewrite = {
       | None => empty_bindings(rule.bindings)
       };
     let via = (from, to_) =>
-      MatchExp.match_exp(~statics, ~defs=env, ~exp_r_ctx=bindings, from, exp)
+      MatchExp.match_exp(~statics, ~exp_r_ctx=bindings, from, exp)
       |> Option.map(~f=mctx => (MatchExp.substitute_exp(mctx, to_), mctx));
     switch (rule.conclusion) {
     /* Right matches the LHS and rewrites to the RHS. */
@@ -340,9 +340,9 @@ module Rewrite = {
   /* The rewrites the checker accepts: those whose match assigned every
    * binder. */
   let apply =
-      (~statics, ~env, ~reverse=false, rule: t, exp: Exp.t)
+      (~statics, ~reverse=false, rule: t, exp: Exp.t)
       : (option(Exp.t), option(Exp.t)) => {
-    let (l, r) = matches(~statics, ~env, ~reverse, rule, exp);
+    let (l, r) = matches(~statics, ~reverse, rule, exp);
     let determined = side =>
       switch (side) {
       | Some((w, mctx)) when !has_unassigned(mctx) => Some(w)
@@ -352,8 +352,8 @@ module Rewrite = {
     (determined(l), determined(r));
   };
 
-  let is_active = (~statics, ~env, rule: t, exp: Exp.t): bool =>
-    switch (apply(~statics, ~env, rule, exp)) {
+  let is_active = (~statics, rule: t, exp: Exp.t): bool =>
+    switch (apply(~statics, rule, exp)) {
     | (Some(_), _)
     | (_, Some(_)) => true
     | (None, None) => false

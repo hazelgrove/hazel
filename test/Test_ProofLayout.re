@@ -994,7 +994,9 @@ in t|};
         z =>
         Patches.write(
           row(Step(Leaf), List.hd_exn(case(1, z))),
-          Proof.fresh(Terms.generalize(~exp=Exp.fresh(Var("t")))),
+          Proof.fresh(
+            Terms.generalize(~exp=Shown.as_written(Exp.fresh(Var("t")))),
+          ),
         )
       )
     ),
@@ -1048,7 +1050,9 @@ in t|};
         z =>
         Patches.write(
           row(Hole, Edit.proof_of("t", zipper_term(z))),
-          Proof.fresh(Terms.induction(~exp=Exp.fresh(EmptyHole))),
+          Proof.fresh(
+            Terms.induction(~exp=Shown.as_written(Exp.fresh(EmptyHole))),
+          ),
         )
       )
     ),

@@ -180,7 +180,8 @@ let tests = (
         let step =
           Proof.fresh(
             Picker.Terms.focus(
-              ~selector=Test_Evaluator_Prelude.parse_exp("1 + 4"),
+              ~selector=
+                Shown.as_written(Test_Evaluator_Prelude.parse_exp("1 + 4")),
               ~index=0,
               Proof.fresh(EvalStep),
             ),
@@ -225,7 +226,8 @@ let tests = (
         let step =
           Proof.fresh(
             Picker.Terms.focus(
-              ~selector=Test_Evaluator_Prelude.parse_exp("2 + 3"),
+              ~selector=
+                Shown.as_written(Test_Evaluator_Prelude.parse_exp("2 + 3")),
               ~index=0,
               Proof.fresh(EvalStep),
             ),
