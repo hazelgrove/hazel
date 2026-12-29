@@ -1,6 +1,19 @@
 open Util;
 open Language;
 
+/* The names that the prelude itself defines */
+let defined = (given: Ctx.t): list(string) =>
+  List.filter_map(
+    Ctx.added_bindings(given, Builtins.ctx_init(None)).entries,
+    ~f=
+      fun
+      | VarEntry({ name, _ })
+      | ConstructorEntry({ name, _ }) => Some(name)
+      | TVarEntry({ in_term, _ }) => Some(TyVar.written(in_term))
+      | LivelitEntry({ name, _ }) => Some(name)
+      | TheoremEntry(_) => None,
+  );
+
 /* The names of `given` that mean something else in `after`, which extends it */
 let redefined = (~given: Ctx.t, after: Ctx.t): list(string) =>
   List.filter_map(
@@ -35,23 +48,10 @@ let redefined = (~given: Ctx.t, after: Ctx.t): list(string) =>
         /* Theorems have their own names. */
         | TheoremEntry({ name, _ }) => (name, false)
         };
-      is_other ? Some(name) : None;
+      is_other && List.mem(defined(given), name, ~equal=String.equal) ? Some(name) : None;
     },
   )
   |> List.stable_dedup(~compare=String.compare);
-
-/* The names that the prelude itself defines */
-let defined = (given: Ctx.t): list(string) =>
-  List.filter_map(
-    Ctx.added_bindings(given, Builtins.ctx_init(None)).entries,
-    ~f=
-      fun
-      | VarEntry({ name, _ })
-      | ConstructorEntry({ name, _ }) => Some(name)
-      | TVarEntry({ in_term, _ }) => Some(TyVar.written(in_term))
-      | LivelitEntry({ name, _ }) => Some(name)
-      | TheoremEntry(_) => None,
-  );
 
 let message = (~prelude, ~scratch, info_map: Statics.Map.t) => {
   open OptUtil.Syntax;
