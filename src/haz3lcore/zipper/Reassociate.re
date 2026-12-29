@@ -872,15 +872,24 @@ let comment_text = p =>
    invocation too, inside it after. */
 let written_run = (~refractors, { index, into }: place, run) => {
   let (before, after) = List.split_n(run, index);
-  let mark =
-    Piece.Secondary({
-      id: Id.mk(),
-      content: Whitespace("\000"),
-    });
-  let (left, right) =
-    Segment.reassemble(before @ [mark, ...after])
-    |> Printer.of_segment(~holes="", ~concave_holes="", ~refractors)
-    |> String.lsplit2_exn(~on='\000');
+  /* A fresh id is in no program's text. */
+  let id = Id.mk();
+  let mark = Id.to_string(id);
+  let marked =
+    Segment.reassemble(
+      before
+      @ [
+        Piece.Secondary({
+          id,
+          content: Whitespace(mark),
+        }),
+        ...after,
+      ],
+    )
+    |> Printer.of_segment(~holes="", ~concave_holes="", ~refractors);
+  let at = String.substr_index_exn(marked, ~pattern=mark);
+  let left = String.prefix(marked, at);
+  let right = String.drop_prefix(marked, at + String.length(mark));
   let opening =
     switch (after) {
     | [p, ..._] when into > 0 =>

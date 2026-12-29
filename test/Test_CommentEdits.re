@@ -442,6 +442,12 @@ let caret_past_probes = () => {
       let (start, rest) = Token.split_nth(quoted, 1);
       check_caret("^^probe(2) + " ++ start, "#|", rest, Paste("#"));
       check_caret(
+        "\"\000\" ++ ^^probe(2) + " ++ start,
+        "#|",
+        rest,
+        Paste("#"),
+      );
+      check_caret(
         "^^probe(2) + ^^fold(1) + " ++ start,
         "#|",
         rest,
