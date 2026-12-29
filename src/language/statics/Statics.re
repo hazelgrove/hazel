@@ -8054,7 +8054,7 @@ and sig_to_info_map =
     : (CoCtx.t, Any.t, Map.t) => {
   /* ctx is where the item is written: in a signature, the type members
      before it are in scope. [scope] is how the signature read it. */
-  let ids = IdTagged.ids(s_term);
+  let ids = IdTagged.(own_ids(ids(s_term)));
   let cls = Cls.Sig(Sig.cls_of_term(s_term.term));
   let own_marks: list(Mark.t) =
     switch (s_term.term) {

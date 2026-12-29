@@ -816,8 +816,12 @@ let recursive_def: (TPat.t, t) => alias_def;
    (TupleEntry.line_up_all, `shared_holes`). Two signatures meet when they
    have the same members, in any order, but for those a hole among the other's
    items stands for, and the types of each meet, read on their own; the meet
-   lists the first one's members in its order. */
+   lists the first one's members in its order. With `labels_known`, a
+   signature hole meets only a copy of that very hole. */
 let meet: (~labels_known: bool=?, Ctx.t, t, t) => option(t);
+
+/* As TypHash.hash, distinguishing signature holes by site as a cast does. */
+let hash_for_cast: t => option(TypHash.t);
 
 /* Each `?` that asks for synthesis made one that is not known */
 let has_synswitch: t => bool;
