@@ -193,39 +193,6 @@ let same_names = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2: Typ.t): bool =>
   | (Disagree(_), Names(_)) => false
   };
 
-let same_quoted = (a: IdTagged.IdTag.quoted, b: IdTagged.IdTag.quoted) =>
-  switch (a, b) {
-  | (FreeName(x), FreeName(y)) => TyVar.equal(x, y)
-  | (ModulePath(_, p), ModulePath(_, q)) =>
-    Grammar.equal_typ_t((_, _) => true, p, q)
-  | (FreeName(_), ModulePath(_))
-  | (ModulePath(_), FreeName(_)) => false
-  };
-
-/* Substitution can close A before its alias B, leaving a checked
-   path on the value and the same path on the remaining name. Once
-   both sides are values, compare them too. One parameter site can
-   have received two different arguments. */
-let rec quoted_name = (e: Exp.t) =>
-  switch (e.term) {
-  | Var(_)
-  | Constructor(_, None) => true
-  /* In a quotation the constructor is still the name that was read.
-     Elaboration can put its declaration and implicit arguments on it.
-     A value substituted for a variable has the variable's site instead. */
-  | Constructor(c, Some(_))
-  | TypAp({ term: Constructor(c, _), _ }, _) =>
-    switch (e.annotation.quoted) {
-    | Some(FreeName(n)) =>
-      Option.exists(TyVar.as_written(n), ~f=String.equal(c))
-    | _ => false
-    }
-  | Parens(root)
-  | Projector(_, root)
-  | Dot(root, _) => quoted_name(root)
-  | _ => false
-  };
-
 let has_leading_plus = (t: Typ.t): bool =>
   switch (t.term) {
   | Sum(variants) =>
@@ -237,7 +204,6 @@ let has_leading_plus = (t: Typ.t): bool =>
 /* With `memory`, each two expressions or types are compared once. */
 let equality_with =
     (
-      ~same_type: option((Typ.t, Typ.t) => bool)=?,
       memory: option(memory),
       {
         type_alpha,
@@ -358,30 +324,6 @@ let equality_with =
     | (_, Asc(x, _)) when ignore_ascriptions => exp'(e1, x)
     | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
     | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
-
-    /* A free module can have a second name, even a longer path.
-       Compare the checked paths literally. Comparing them as types
-       could identify different modules of the same signature. */
-    | _
-        when
-          !
-            Option.equal(
-              same_quoted,
-              e1.annotation.quoted,
-              e2.annotation.quoted,
-            ) =>
-      false
-    | _
-        when
-          Option.is_some(same_type)
-          && (
-            switch (e1.annotation.quoted) {
-            | Some(ModulePath(_)) => quoted_name(e1) || quoted_name(e2)
-            | Some(FreeName(_)) => quoted_name(e1) && quoted_name(e2)
-            | None => false
-            }
-          ) =>
-      true
 
     // Expression Wildcards:
     | (Constructor("$v", _), _) when Option.is_some(use_expr_wildcards) =>
@@ -906,7 +848,7 @@ let equality_with =
       )
       : option(Alphas.t(string)) => {
     let pat' = pat_with(~exp_alpha, ~equal_to, alphas_exp, alphas_typ);
-    let typ' = annotation(equal_to, alphas_exp, alphas_typ);
+    let typ' = typ_among(equal_to, alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
     | _ when differs(p1, p2) => None
@@ -1014,10 +956,7 @@ let equality_with =
     };
   }
   and typ = (alphas_exp, alphas_typ, t1, t2): bool =>
-    annotation(TypWalk.visits(), alphas_exp, alphas_typ, t1, t2)
-  and annotation = (equal_to, alphas_exp, alphas_typ, t1, t2) =>
-    typ_among(equal_to, alphas_exp, alphas_typ, t1, t2)
-    || Option.exists(same_type, ~f=same => same(t1, t2))
+    typ_among(TypWalk.visits(), alphas_exp, alphas_typ, t1, t2)
   /* [equal_to]: what each object was found to be equal to, by TypWalk.visits. */
   and typ_among =
       (
@@ -1313,7 +1252,7 @@ let equality_with =
     | (SigHole(xs, a), SigHole(ys, b)) =>
       binds_nothing(
         List.equal(any', xs, ys)
-        && annotation(equal_to, alphas_exp, alphas_typ, a, b),
+        && typ_among(equal_to, alphas_exp, alphas_typ, a, b),
       )
     | (SigHole(_), _) => None
     | (SigLet(p1), SigLet(p2)) =>
@@ -1371,7 +1310,7 @@ let equality_with =
     | (Asc(mp1, t1), Asc(mp2, t2)) =>
       switch (mpat(~exp_alpha, ~equal_to, alphas_exp, alphas_typ, mp1, mp2)) {
       | Some(alphas)
-          when annotation(equal_to, alphas_exp, alphas_typ, t1, t2) =>
+          when typ_among(equal_to, alphas_exp, alphas_typ, t1, t2) =>
         Some(alphas)
       | _ => None
       }
@@ -1694,9 +1633,6 @@ let semantic_settings = {
 };
 
 let semantic = equality(semantic_settings);
-
-let same_proposition = (~same_type, e1, e2) =>
-  equality_with(~same_type, None, semantic_settings).exp(e1, e2);
 
 let ignoring_ascriptions =
   equality({

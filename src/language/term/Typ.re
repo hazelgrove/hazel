@@ -9591,19 +9591,7 @@ and meet_terms =
       whole(List(ty) |> temp);
     | (List(_), _) => None
     | (ProofOf(e1), ProofOf(e2)) =>
-      /* The expression's own binders are compared by alpha equivalence.
-         Resolved annotations can also be equal by transparent definitions.
-         Consistency alone (in particular with a hole) does not suffice. */
-      let resolved = t =>
-        !has_open_sig(t)
-        && List.for_all(free_vars(t), ~f=x =>
-             Option.is_none(TyVar.as_written(x))
-           );
-      let same_type = (t1, t2) =>
-        resolved(t1)
-        && resolved(t2)
-        && Option.exists(meet(ctx, t1, t2), ~f=is_both);
-      Equality.same_proposition(~same_type, e1, e2) ? first : None;
+      Equality.semantic.exp(e1, e2) ? first : None
     | (ProofOf(_), _) => None
     /* An application with a deferred slot is met as the type function it is
        (TypDeferral.expand), so no slot comes here. */
