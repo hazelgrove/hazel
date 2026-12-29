@@ -713,6 +713,7 @@ let folded_unit = "^^fold(())";
    without what the display hides, and that prints the same again. */
 let reads_back =
     (
+      ~print=shown_text,
       ~on_read_by_all=ignore,
       ~on_regrouped_quotation=ignore,
       ~on_type_as_text=ignore,
@@ -721,7 +722,7 @@ let reads_back =
       display,
       program,
     ) => {
-  let text = shown_text(display, program);
+  let text = print(display, program);
   let expected = as_read(shown_program(display, program));
   let is_expected = read => {
     let same_but_for = (as_text, excused) =>
@@ -736,8 +737,7 @@ let reads_back =
     || !well_typed
     && same_but_for(types_as_text, on_type_as_text);
   };
-  let prints_the_same = read =>
-    String.equal(shown_text(display, read), text);
+  let prints_the_same = read => String.equal(print(display, read), text);
   let fail = (reader, what) =>
     QCheck.Test.fail_reportf("%s %s:\n%s", reader.name, what, text);
   let has_read = reader =>
@@ -750,10 +750,7 @@ let reads_back =
         fail(reader, "reads another program in what is shown");
       };
       if (reader.keeps_spelling && !prints_the_same(read)) {
-        fail(
-          reader,
-          "reads what then prints as " ++ shown_text(display, read),
-        );
+        fail(reader, "reads what then prints as " ++ print(display, read));
       };
       true;
     };
@@ -845,6 +842,7 @@ let without_hidden = (display: ExpToSegment.Settings.t, program: Exp.t): Exp.t =
   |> (
     e =>
       ImplicitQuantification.as_written(
+        ~ctx=ExpToSegment.in_scope_everywhere,
         ~show_ascriptions=display.show_ascriptions,
         ~show_implicit_quantifiers=display.show_implicit_quantifiers,
         Exp(e),

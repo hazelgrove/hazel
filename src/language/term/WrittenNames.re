@@ -54,7 +54,8 @@ let refers =
     }
   );
 
-let apart = (~functions, ~keep=(~exposed as _, _) => (), any: TermBase.Any.t) => {
+let apart =
+    (~ctx=?, ~functions, ~keep=(~exposed as _, _) => (), any: TermBase.Any.t) => {
   let variables = ref([]);
   /* One node, even one binder id, can occur in more than one scope.
      Record the choices in traversal order, one for each occurrence. */
@@ -67,6 +68,10 @@ let apart = (~functions, ~keep=(~exposed as _, _) => (), any: TermBase.Any.t) =>
     y;
   };
   let changed = ref(false);
+  /* Even before a function has moved into a module, a step can
+     discard the declaration that supplied one of its constructors. */
+  let module_present = ref(false);
+  let missing_constructor = ref(false);
   let mark = b => {
     b.change := true;
     changed := true;
@@ -521,21 +526,26 @@ let apart = (~functions, ~keep=(~exposed as _, _) => (), any: TermBase.Any.t) =>
         | Arrow(_, t) => t
         | _ => ty
         };
-      switch (visible(scope, x)) {
-      | [] => body
-      | [b, ..._] =>
-        let def = result(schema);
-        if (Option.exists(b.sum, ~f=Equality.semantic.typ(head(def)))) {
-          body;
+      let def = lazy(result(schema));
+      let same = sum => Equality.semantic.typ(head(Lazy.force(def)), sum);
+      let restore = (~missing=false, ()) => {
+        let def = typ(scope, Lazy.force(def));
+        if (missing) {
+          missing_constructor := true;
         } else {
-          let def = typ(scope, def);
-          if (write) {
-            Make.Exp.ty_alias(Make.TPat.var(fresh("t")), def, body);
-          } else {
-            changed := true;
-            body;
-          };
+          changed := true;
         };
+        write && (!missing || module_present^)
+          ? Make.Exp.ty_alias(Make.TPat.var(fresh("t")), def, body) : body;
+      };
+      switch (visible(scope, x), ctx) {
+      | ([b, ..._], _) => Option.exists(b.sum, ~f=same) ? body : restore()
+      | ([], None) => body
+      | ([], Some(ctx)) =>
+        switch (Ctx.lookup_value(ctx, x)) {
+        | Some(Constructor(v)) when same(head(result(v.typ))) => body
+        | _ => restore(~missing=true, ())
+        }
       };
     }
     and exp = (~let_rhs=?, scope, go, e: E.t): E.t => {
@@ -561,6 +571,7 @@ let apart = (~functions, ~keep=(~exposed as _, _) => (), any: TermBase.Any.t) =>
         wrap(Let(p, d, expr(below, body)));
       | ModuleExp(mp, d, body)
           when Option.is_none(SugaredLet.detect(MPat.to_pat(mp))) =>
+        module_present := true;
         let (below, p, d) = definition(scope, MPat.to_pat(mp), d);
         wrap(
           ModuleExp(
@@ -596,6 +607,7 @@ let apart = (~functions, ~keep=(~exposed as _, _) => (), any: TermBase.Any.t) =>
           wrap(TyAlias(tp, typ(inside, def), expr(below, body))),
         );
       | Module(items) =>
+        module_present := true;
         let member = empty();
         let items = List.folding_map(items, ~init=scope, ~f=item(~member));
         outside(member, wrap(Module(items)));
@@ -662,7 +674,7 @@ let apart = (~functions, ~keep=(~exposed as _, _) => (), any: TermBase.Any.t) =>
     TermBase.Any.map_term(~f_exp=exp(scope), ~f_typ=in_type(scope), any);
   };
   let first = walk(~write=false, ~number=TyVar.written);
-  changed^
+  changed^ || module_present^ && missing_constructor^
     ? walk(~write=true, ~number=TyVar.written_apart(variables^)) : first;
 };
 

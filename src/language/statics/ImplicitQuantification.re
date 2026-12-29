@@ -1415,15 +1415,15 @@ let strip_exp = (e: Exp.t): Exp.t =>
 /* Make the choice before taking out any binder. The scope walk
    reports a binder a declaration would capture, or one exposed
    outside the let that would quantify its header. */
-let as_written = (~show_ascriptions, ~show_implicit_quantifiers, any) =>
+let as_written = (~ctx, ~show_ascriptions, ~show_implicit_quantifiers, any) =>
   if (show_implicit_quantifiers) {
-    Any.written_apart(any);
+    WrittenNames.apart(~ctx, ~functions=Exp.get_num_of_functions, any);
   } else {
     let needed = ObjectTable.create();
     let keep = (~exposed, p) =>
       if ((!exposed || show_ascriptions) && is_implicit_tpat(p)) {
         ObjectTable.set(needed, p, ());
       };
-    WrittenNames.apart(~functions=Exp.get_num_of_functions, ~keep, any)
+    WrittenNames.apart(~ctx, ~functions=Exp.get_num_of_functions, ~keep, any)
     |> strip_any(~keep=p => Option.is_some(ObjectTable.find(needed, p)));
   };

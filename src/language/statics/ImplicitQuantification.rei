@@ -179,7 +179,13 @@ let strip_any: (~keep: TPat.t => bool=?, Any.t) => Any.t;
 /* Name first, then omit only quantifiers the displayed context can
    supply. Exposed function headers need their names when types show. */
 let as_written:
-  (~show_ascriptions: bool, ~show_implicit_quantifiers: bool, Any.t) => Any.t;
+  (
+    ~ctx: Ctx.t,
+    ~show_ascriptions: bool,
+    ~show_implicit_quantifiers: bool,
+    Any.t
+  ) =>
+  Any.t;
 
 /* Remove just the inserted wrappers at the head, for a bounded display
    that need not visit the whole value. */

@@ -2,6 +2,7 @@
    fixed. Other binders can move with their uses to avoid capture. */
 let apart:
   (
+    ~ctx: Ctx.t=?,
     ~functions: TermBase.Exp.t => option(int),
     ~keep: (~exposed: bool, TPat.t) => unit=?,
     TermBase.Any.t
