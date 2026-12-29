@@ -5309,6 +5309,7 @@ let test_proof_escape =
           "let x=true in theorem p=x in p",
           "module x={let y=true} in {type T=proof_of x.y end}",
           "let (x,y)=(true,1) in [{type T=proof_of x end}]",
+          "let x=true in proof_object x end :: []",
           "let x=true in (fun (a:proof_of x end) -> a)",
           "let x=true in type P=proof_of x end in fun x -> (?:P)",
         ],

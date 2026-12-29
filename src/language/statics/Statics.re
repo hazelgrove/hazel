@@ -73,9 +73,9 @@ let add_missing_info = Map.add_missing_info;
 /* A proof quotes its proposition. A result type cannot keep referring
    to one of the values bound here once that binding is out of scope.
    Use the context of the proposition to distinguish shadowed names. */
-let proof_scope_marks = (m, ty, bound): list(Mark.t) =>
+let proof_scope_marks = (m, ty, bound): (list(Mark.t), Typ.t) =>
   if (!Typ.has_proof(ty)) {
-    [];
+    ([], ty);
   } else {
     let leaving = Id.Set.of_list(bound());
     let names = ref([]);
@@ -86,28 +86,39 @@ let proof_scope_marks = (m, ty, bound): list(Mark.t) =>
           /* The co-context distinguishes a capitalized module from
              a constructor. Only its uses as a value escape here.
              A type path in an annotation closes with the type. */
-          Option.iter(Map.lookup_exp(Exp.rep_id(e), m), ~f=info =>
-            List.iter(VarMap.to_list(info.co_ctx), ~f=((x, uses)) =>
-              switch (Ctx.lookup_var(info.ctx, x)) {
-              | Some(v)
-                  when
-                    Id.Set.mem(leaving, v.id)
-                    && List.exists(uses, ~f=(use: CoCtx.entry) =>
-                         Option.is_some(Map.lookup_exp(use.id, m))
-                       ) =>
-                names := [x, ...names^]
-              | _ => ()
-              }
-            )
-          );
-          ty;
+          let escaped =
+            Option.value_map(
+              Map.lookup_exp(Exp.rep_id(e), m), ~default=[], ~f=info =>
+              List.filter_map(VarMap.to_list(info.co_ctx), ~f=((x, uses)) =>
+                switch (Ctx.lookup_var(info.ctx, x)) {
+                | Some(v)
+                    when
+                      Id.Set.mem(leaving, v.id)
+                      && List.exists(uses, ~f=(use: CoCtx.entry) =>
+                           Option.is_some(Map.lookup_exp(use.id, m))
+                         ) =>
+                  Some(x)
+                | _ => None
+                }
+              )
+            );
+          /* The type outside this scope can promise nothing about this
+             proposition. Keep the other parts of the result intact. */
+          switch (escaped) {
+          | [] => ty
+          | _ =>
+            names := escaped @ names^;
+            Typ.temp(Unknown(Internal));
+          };
         | _ => Typ.has_proof(ty) ? continue(ty) : ty
         }
       );
-    ignore(Typ.map_term(~f_typ, ty));
-    names^
-    |> List.dedup_and_sort(~compare=String.compare)
-    |> List.map(~f=x => Mark.ProofEscapes(x));
+    let recovered = Typ.map_term(~f_typ, ty);
+    let marks =
+      names^
+      |> List.dedup_and_sort(~compare=String.compare)
+      |> List.map(~f=x => Mark.ProofEscapes(x));
+    (marks, List.is_empty(marks) ? ty : recovered);
   };
 
 let result_scope_marks = (m, term: Exp.term, ty) => {
@@ -128,7 +139,7 @@ let result_scope_marks = (m, term: Exp.term, ty) => {
     )
   /* ModuleExp is checked as a Let. No other form exports a type
      from a scope that binds a value. */
-  | _ => []
+  | _ => ([], ty)
   };
 };
 
@@ -1048,7 +1059,9 @@ and uexp_to_info_map_core =
       | (None, At_signature | Nothing)
       | (Some(_), _) => ty
       };
-    let marks = result_scope_marks(m, user_term.term, elab_syn_ty) @ marks;
+    let (escaping, recovered) =
+      result_scope_marks(m, user_term.term, elab_syn_ty);
+    let marks = escaping @ marks;
     /* The elaboration determines whether this fits. Both the mark and
        the inspector describe the expression as written, before the
        casts at unknown types erase its members. */
@@ -1080,7 +1093,8 @@ and uexp_to_info_map_core =
        A rule that says more than it built has a value go on under a type it
        knows nothing of. test/statics/Test_Statics_ElabTypes.re checks this.
 
-       The type is the rule's, unless it fails ana (marked here): then ana, so
+       At scope exit the rule's type forgets propositions that refer to
+       a departing binding. If it fails ana (marked here), use ana, so
        the failure goes no further up. A synthetic ana, such as a function
        position's, leaves the rule's type as it is. */
     let settled =
@@ -1100,7 +1114,10 @@ and uexp_to_info_map_core =
             casts,
           ),
         )
-      | None => (elab_syn_ty, casts)
+      /* Forgetting the ill-scoped part demands nothing of the
+         value. Casting the whole would seal a module again, changing
+         even a prefix that stopped before the scope ended. */
+      | None => (recovered, casts)
       };
     /* Even a constructor refined by ana can say more than ana about
        modules in its result. */
@@ -2378,14 +2395,12 @@ and uexp_to_info_map_core =
       let (hd, hd_elab, m) = go(~ana=head_ana_ty, hd, m);
       /* The head's elab syn type is the element type: it is already settled
          against the element-level ana. Beside the term it is read in ctx, and
-         keeps its names; the term holds it expanded (embedded_typ), one object
-         for all the cells of a list. A term elaborated before has its element
+         keeps its names and the sites of any quotations for the scope
+         check. Only the term holds it expanded and with temporary ids,
+         one object for all the cells. A term elaborated before has its element
          type already, as a list literal does. */
       let recorded = carried_elem_typ(ctx, elem_ty, [hd.elab_syn_ty]);
-      let elem_ty =
-        Option.value_or_thunk(recorded, ~default=() =>
-          Typ.all_ids_temp(hd.elab_syn_ty)
-        );
+      let elem_ty = Option.value(recorded, ~default=hd.elab_syn_ty);
       let tail_ana_ty = Typ.match_synswitch(ana, List(elem_ty) |> Typ.temp);
       let (tl, tl_elab, m) = go(~ana=tail_ana_ty, tl, m);
       /* Of the names of the head's type, those that the tail's has too. */
@@ -2393,7 +2408,6 @@ and uexp_to_info_map_core =
         Option.value_or_thunk(recorded, ~default=() =>
           MatchedTyp.list_tolerant(ctx, tl.elab_syn_ty)
           |> Typ.called_as(ctx, elem_ty)
-          |> Typ.all_ids_temp
         );
       let elab_term =
         Cons(
@@ -7913,7 +7927,7 @@ and resolved_utyp_to_info_map_once =
           (m, CoCtx.mk(ctx, ctx_item, co_ctx));
         },
       );
-    let extra_marks =
+    let (extra_marks, _) =
       proof_scope_marks(m, ty, () =>
         List.filter_map(Sig.items(s), ~f=Sig.declared_value)
         |> List.map(~f=snd)

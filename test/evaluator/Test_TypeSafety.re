@@ -1726,6 +1726,19 @@ let tests = (
     holds_of(
       "let m : { type T = ?; let x : Int } = { ?; let x = 1 } in ((m : ?) : { type T = Int; let x : Int }).x",
     ),
+    /* An escaping proposition is marked. Every other part of the
+       type still holds after the bound value has been substituted. */
+    holds_of(
+      ~speed=`Quick,
+      "let x=true in { type T=proof_of x end; let n=2 }",
+    ),
+    holds_of("{ let x=true; type T=proof_of x end }"),
+    holds_of("let (x,y)=(true,1) in [{type T=proof_of x end}]"),
+    holds_of("let x=true in (proof_object x end :: [])"),
+    holds_of("let x=true in [proof_object x end] @ [proof_object x end]"),
+    holds_of(
+      "let f=fun (x:Bool) -> proof_object x end in [f(true),f(false)]",
+    ),
     /* The proof in the stored type must close as its argument did. */
     holds_of(
       ~speed=`Quick,
