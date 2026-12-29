@@ -39,20 +39,56 @@ let count = (d: Direction.t, chars) => {
   };
 };
 
-let word = (token, pos) => {
-  let n = Unicode.length(token);
-  let quote = token.[0];
-  if (String.contains({|"`#|}, quote)
-      && Char.equal(quote, token.[String.length(token) - 1])
-      && String.count(token, ~f=c => c == quote) == 2
-      && (quote == '#' || !String.contains(token, '\n'))) {
-    let (left, right) = Unicode.split_nth(token, pos);
-    let left = String.drop_prefix(left, 1) |> Unicode.to_list |> List.rev;
-    let right = String.drop_suffix(right, 1) |> Unicode.to_list;
-    (pos - count(Left, left), pos + count(Right, right));
-  } else {
-    (0, n);
-  };
+/* Count removable bytes on the chosen side. Loaded strings and labels
+   can span lines, and the delimiters are bytes even if they share a
+   grapheme with content. */
+let model = (token, pos, d: Direction.t) => {
+  let (l, r) = Unicode.split_nth(token, pos);
+  let q = token.[0];
+  let quoted =
+    String.contains({|"`#|}, q)
+    && token.[String.length(token) - 1] == q
+    && String.count(token, ~f=c => c == q) == 2;
+  let chars =
+    switch (d) {
+    | Left =>
+      String.drop_prefix(l, quoted ? 1 : 0) |> Unicode.to_list |> List.rev
+    | Right => String.drop_suffix(r, quoted ? 1 : 0) |> Unicode.to_list
+    };
+  let n = quoted ? count(d, chars) : List.length(chars);
+  let bytes = List.take(chars, n) |> String.concat |> String.length;
+  let (pre, post) =
+    d == Left
+      ? (String.drop_suffix(l, bytes), r)
+      : (l, String.drop_prefix(r, bytes));
+  let kept = pre ++ post;
+  /* If the seam is inside a new cluster, take its far edge unless
+     that would cross the closing quote. */
+  let rec boundary = (at, cs) =>
+    switch (cs) {
+    | []
+    | [_] when quoted => at
+    | [c, ...cs] when at < String.length(pre) =>
+      boundary(at + String.length(c), cs)
+    | []
+    | [_, ..._] => at
+    };
+  (String.length(l), kept, boundary(0, Unicode.to_list(kept)), n);
+};
+
+/* Character keys are a reference only while each step removes the
+   intended grapheme. Deleting the space in 🇦 🇧 joins the indicators. */
+let replayable = (token, pos, d: Direction.t, n, kept) => {
+  let chars = Unicode.to_list(token);
+  List.for_all(
+    List.init(n, ~f=i => i + 1),
+    ~f=k => {
+      let start = d == Left ? pos - k : pos;
+      let rest = List.take(chars, start) @ List.drop(chars, start + k);
+      let text = String.concat(rest);
+      Unicode.to_list(text) == rest && (k < n || text == kept);
+    },
+  );
 };
 
 /* Reach a caret as an arrow key would, including in a shard or after
@@ -63,8 +99,7 @@ let interiors = z => {
       switch (z.caret, Zipper.generalized_neighbor(Right, z)) {
       | (Inner(i), Some(p)) =>
         let t = Option.value_exn(Piece.token_of(p));
-        let (lo, hi) = word(t, i + 1);
-        [(z, i + 1, lo, hi), ...found];
+        [(z, t, i + 1), ...found];
       | (Inner(_), None) => failwith("inner caret without a right neighbor")
       | (Outer, _) => found
       };
@@ -86,7 +121,7 @@ let pieces = z => {
     | (Some(p), Some(next)) =>
       let text =
         Option.value_or_thunk(Piece.token_of(p), ~default=() =>
-          Printer.of_segment([p])
+          Printer.of_segment(~holes="", ~concave_holes="", [p])
         );
       [(at, Piece.id(p), text), ...walk(at + String.length(text), next)];
     | (None, None) => []
@@ -96,21 +131,24 @@ let pieces = z => {
   walk(0, Move.to_start(z));
 };
 
-let check = ((z: Zipper.t, pos, lo, hi), d: Direction.t) => {
-  let (start, stop) = d == Left ? (lo, pos) : (pos, hi);
-  let n = stop - start;
+let compared = QuickAndSlow.aim(~minimum=900, "word cuts checked");
+let replayed = QuickAndSlow.aim(~minimum=500, "compared to character keys");
+let joined = QuickAndSlow.aim("grapheme changes");
+let splits = QuickAndSlow.aim("operator splits");
+let empty = QuickAndSlow.aim("empty cuts");
+let fragments = QuickAndSlow.aim("fragment cuts");
+let repeated = QuickAndSlow.aim(~minimum=10, "second-cut positions");
+
+let check = ((z: Zipper.t, token, pos), d: Direction.t) => {
+  let (prefix, remainder, caret, n) = model(token, pos, d);
   let (text, offset) as before = Test_Editing.text_and_caret(z);
-  let (l, r) = (
-    String.prefix(text, offset),
-    String.drop_prefix(text, offset),
+  let at = offset - prefix;
+  let expected = (
+    String.prefix(text, at)
+    ++ remainder
+    ++ String.drop_prefix(text, at + String.length(token)),
+    at + caret,
   );
-  let expected =
-    d == Left
-      ? {
-        let l = fst(Unicode.split_nth(l, Unicode.length(l) - n));
-        (l ++ r, String.length(l));
-      }
-      : (l ++ snd(Unicode.split_nth(r, n)), offset);
   let a = Action.Destruct(Local(d, ByToken));
   let fail = msg =>
     QCheck.Test.fail_reportf(
@@ -135,55 +173,71 @@ let check = ((z: Zipper.t, pos, lo, hi), d: Direction.t) => {
     fail("got " ++ Test_Editing.marked(actual));
   };
 
-  let token = Zipper.caret_token(z) |> Option.value_exn;
-  let remainder =
-    fst(Unicode.split_nth(token, start))
-    ++ snd(Unicode.split_nth(token, stop));
-  let by_char =
-    Test_Editing.perform(
-      z,
-      List.init(n, ~f=_ => Action.Destruct(Local(d, ByChar))),
-    );
-  let split =
-    Token.is_potential_operator(remainder)
-    && !Form.is_potential_token(remainder);
-  if (!split && Test_Editing.text_and_caret(by_char) != actual) {
-    fail("by character gave " ++ Test_Editing.text_at_caret(by_char));
-  };
-  if (by_char.refractors.manuals != after.refractors.manuals) {
-    fail("changed probes");
-  };
-  /* A transient keyword can reassign a shard to another form. In
-     lxl¦et, typing Backspace three times visits let and gives its id
-     to = and in. Compare the pieces that survived, including a cut
-     operand with the same id, not newly assembled shards. */
+  QuickAndSlow.reach(compared);
   let original = pieces(z);
   let result = pieces(after);
-  let cut =
-    Piece.id(Option.value_exn(Zipper.generalized_neighbor(Right, z)));
-  /* Since #2888 the character path reads .23 as two tokens.
-     A word cut must additionally keep that operand and its probe. */
-  if (Token.is_potential_operand(token)
-      && !Token.is_potential_operand(remainder)
-      && !
-           List.exists(result, ~f=((_, id, text)) =>
-             id == cut && text == remainder
-           )) {
-    fail("lost the cut operand or its id");
-  };
-  List.iter(
-    pieces(by_char),
-    ~f=((at, id, text) as piece) => {
-      let survives =
-        List.exists(original, ~f=((_, old, t)) => id == old && text == t)
+  /* A character edit may split a fractional operand and lose its probe.
+     At a grapheme join the next key could remove different characters.
+     In both cases require each original piece, shifted by the cut. */
+  let fragment =
+    token.[0] == '.'
+    && !Token.is_potential_operator(token)
+    || Token.is_potential_operand(token)
+    && !Token.is_potential_operand(remainder);
+  let (manuals, wanted) =
+    if (fragment || !replayable(token, pos, d, n, remainder)) {
+      QuickAndSlow.reach(fragment ? fragments : joined);
+      let delta = String.length(remainder) - String.length(token);
+      let shifted = ((i, id, t)) =>
+        i == at ? (i, id, remainder) : (i > at ? i + delta : i, id, t);
+      (z.refractors.manuals, List.map(original, ~f=shifted));
+    } else {
+      let by_char =
+        Test_Editing.perform(
+          z,
+          List.init(n, ~f=_ => Action.Destruct(Local(d, ByChar))),
+        );
+      let split =
+        Token.is_potential_operator(remainder)
+        && !Form.is_potential_token(remainder);
+      if (n == 0) {
+        QuickAndSlow.reach(empty);
+      } else if (split) {
+        QuickAndSlow.reach(splits);
+      } else {
+        QuickAndSlow.reach(replayed);
+        if (Test_Editing.text_and_caret(by_char) != actual) {
+          fail("by character gave " ++ Test_Editing.text_at_caret(by_char));
+        };
+      };
+      /* In lxl¦et the character keys briefly spell let, which can
+         reassign = and in. Compare surviving pieces, not fresh shards. */
+      let cut =
+        Piece.id(Option.value_exn(Zipper.generalized_neighbor(Right, z)));
+      let survives = ((_, id, t)) =>
+        List.exists(original, ~f=((_, old, text)) => id == old && t == text)
         || id == cut
         && !split
-        && text == remainder;
-      if (survives && !List.mem(result, piece, ~equal=Poly.equal)) {
-        fail(Printf.sprintf("lost %s or its id at %d", text, at));
-      };
-    },
+        && t == remainder;
+      (
+        by_char.refractors.manuals,
+        List.filter(pieces(by_char), ~f=survives),
+      );
+    };
+  if (manuals != after.refractors.manuals) {
+    fail("changed probes");
+  };
+  /* A hole can release an owed space as a new piece. */
+  List.iter(wanted, ~f=((at, _, text) as piece) =>
+    if (!List.mem(result, piece, ~equal=Poly.equal)) {
+      fail(Printf.sprintf("lost %s or its id at %d", text, at));
+    }
   );
+};
+
+let both = pick => {
+  check(pick, Left);
+  check(pick, Right);
 };
 
 let programs = [|
@@ -241,31 +295,72 @@ let programs = [|
   "^^probe(\"élan aa\")",
 |];
 
+let loaded = [|
+  "\"ab\n  cd\"",
+  "`ab\n  cd`",
+  "#ab\n  cd#",
+  "\"🇦 🇧\"",
+  "\"ᄀ ᅡ\"",
+  "\"a¦b\"",
+|];
+
+/* Reach the fraction by editing, since loading .23 would split it. */
+let decimals = [|
+  "let a =^^probe(1.23) in a",
+  "let a =1.23 in a",
+  "fun x ->1.234",
+  "case x | 1 =>1.23 end",
+  "(a=1.2345)",
+  "1 :1.23",
+|];
+let fraction = text => {
+  let z = Test_Editing.parse_text(text);
+  let (z, _, _) =
+    List.find_exn(interiors(z), ~f=((_, t, i)) =>
+      i == 1 && String.is_prefix(t, ~prefix="1.")
+    );
+  let z = Test_Editing.perform(z, [Destruct(Local(Left, ByToken))]);
+  let choices = interiors(z) |> List.filter(~f=((_, t, _)) => t.[0] == '.');
+  if (List.is_empty(choices)) {
+    failwith("missing fractional remainder in " ++ text);
+  };
+  choices;
+};
+
 let law =
   QuickAndSlow.law(
     ~quick=40,
     ~count=600,
-    "word deletion takes the modeled range and preserves the same pieces as character deletion",
+    ~aims=[compared, replayed, empty, splits, joined, fragments, repeated],
+    "word deletion takes the modeled range and preserves surviving pieces and probes",
     QCheck.pair(
       Test_RoundtripFuzz.edits_of(programs),
       QCheck.int_bound(1000),
     ),
     (((start, _, _) as edits, n)) => {
-      let z =
-        n mod 2 == 0
-          ? Test_Editing.parse_text(programs[start])
-          : snd(
-              Test_RoundtripFuzz.edited(
-                programs,
-                ~edit=k => [Test_RoundtripFuzz.wide_action_of(k)],
-                edits,
-              ),
+      let choices =
+        switch (n mod 8) {
+        | 0 =>
+          QuickAndSlow.reach(repeated);
+          fraction(decimals[start mod Array.length(decimals)]);
+        | 1 =>
+          interiors(
+            Test_Editing.parse_text(loaded[start mod Array.length(loaded)]),
+          )
+        | 2
+        | 4
+        | 6 => interiors(Test_Editing.parse_text(programs[start]))
+        | _ =>
+          let (_, z) =
+            Test_RoundtripFuzz.edited(
+              programs,
+              ~edit=k => [Test_RoundtripFuzz.wide_action_of(k)],
+              edits,
             );
-      let choices = interiors(z);
+          interiors(z);
+        };
       QCheck.assume(!List.is_empty(choices));
-      let pick = List.nth_exn(choices, n / 2 mod List.length(choices));
-      check(pick, Left);
-      check(pick, Right);
+      both(List.nth_exn(choices, n / 8 mod List.length(choices)));
       true;
     },
   );
@@ -282,19 +377,12 @@ let nested_end =
           Test_Editing.parse_text("test case end"),
           Test_Editing.mv_l_token(4) @ [Destruct(Local(Left, ByChar))],
         );
-      List.iter(
-        interiors(z),
-        ~f=pick => {
-          check(pick, Left);
-          check(pick, Right);
-        },
-      );
+      List.iter(interiors(z), ~f=both);
       let pick =
-        List.find_exn(interiors(z), ~f=((z, _, _, _)) =>
+        List.find_exn(interiors(z), ~f=((z, _, _)) =>
           Test_Editing.text_at_caret(z) == "testcas¦e end"
         );
-      check(pick, Left);
-      let (z, _, _, _) = pick;
+      let (z, _, _) = pick;
       let back = Action.Destruct(Local(Left, ByChar));
       let result = acts => Test_Editing.perform(z, acts) |> Zipper.zip;
       Alcotest.check(
@@ -319,8 +407,7 @@ let wrapped_name =
           [Select(Resize(Local(Right, ByChar))), Insert("(")],
         );
       let pick = List.hd_exn(interiors(z));
-      check(pick, Left);
-      check(pick, Right);
+      both(pick);
     },
   );
 
@@ -341,6 +428,11 @@ let unicode_cases = {
       () => {
         let z = setup();
         Alcotest.(check(string))("before", init, text_at_caret(z));
+        let pick =
+          List.find_exn(interiors(z), ~f=((z, _, _)) =>
+            text_at_caret(z) == init
+          );
+        check(pick, d);
         let z = perform(z, [Destruct(Local(d, ByToken))]);
         Alcotest.(check(bool))(
           "valid caret",
@@ -397,21 +489,29 @@ let literal_bar =
       Alcotest.(check(list(int)))(
         "byte offsets",
         [1, 2, 4, 5],
-        List.map(positions, ~f=((z, _, _, _)) =>
+        List.map(positions, ~f=((z, _, _)) =>
           snd(Test_Editing.text_and_caret(z))
         ),
       );
-      List.iter(
-        positions,
-        ~f=pick => {
-          check(pick, Left);
-          check(pick, Right);
-        },
-      );
+      List.iter(positions, ~f=both);
     },
   );
 
 let tests = (
   "Editing.DeleteWord",
-  [literal_bar, wrapped_name, nested_end, ...unicode_cases] @ law,
+  [
+    Alcotest.test_case("cut the fractional remainder again", `Quick, () =>
+      Array.iter(decimals, ~f=text => List.iter(fraction(text), ~f=both))
+    ),
+    Alcotest.test_case("loaded quotes and joined graphemes", `Quick, () =>
+      Array.iter(loaded, ~f=s =>
+        List.iter(interiors(Test_Editing.parse_text(s)), ~f=both)
+      )
+    ),
+    literal_bar,
+    wrapped_name,
+    nested_end,
+    ...unicode_cases,
+  ]
+  @ law,
 );
