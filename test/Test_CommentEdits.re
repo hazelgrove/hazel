@@ -421,8 +421,14 @@ let without_probes = text => {
 let caret_past_probes = () => {
   let check_caret = (left, hashes, right, action) => {
     let above = "#a\n";
-    let shown = String.length(without_probes(left));
-    let z = perform(at(above ++ left ++ right, 1, shown), [action]);
+    let steps = Token.length(without_probes(right));
+    let z =
+      perform(
+        load(above ++ left ++ right),
+        [Move(End)]
+        @ List.init(steps, ~f=_ => Move(Local(Left, ByChar)))
+        @ [action],
+      );
     check(
       string,
       "caret after the hash",
