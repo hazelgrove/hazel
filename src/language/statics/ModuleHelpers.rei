@@ -25,20 +25,6 @@ let exported_names: list(Mod.t) => list((Mod.t, exported));
 /* Sig.find_value for many lookups at one signature. */
 let value_lookup: (list(Sig.member), Var.t) => option(Typ.t);
 
-/* [ty], the type of an item of a module's body, as the module's signature
-   states it. [inner] is in scope at the item and [outer] at the module. A
-   mention of a member an earlier item exports, given in [siblings] as the name
-   it is bound as and its label, refers to the member (Typ.to_member_refs). Any
-   other name the body binds is spelled out. */
-let exported_type:
-  (
-    ~inner: Ctx.t,
-    ~outer: Ctx.t,
-    ~siblings: Ctx.TyVarMap.t(Grammar.member_root),
-    Typ.t
-  ) =>
-  Typ.t;
-
 /* The pattern type and the signature members it checks. */
 type pat_expectation =
   pri {

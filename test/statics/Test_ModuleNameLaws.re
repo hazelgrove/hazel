@@ -2937,6 +2937,34 @@ module Abstract = {
     ignore(reject(use(wrong)));
   };
 
+  /* A later binding does not rename an earlier owner. Only the
+     members actually exported by this module can carry it out. */
+  let shadowed_member = e => {
+    let pre = scope(e, e.repr, false);
+    let (keyword, name) = e.d.int_ ? ("let", "l") : ("module", "L");
+    let first = fmt("%s %s:Id=A", keyword, name);
+    let last = fmt("%s %s=%s", keyword, name, e.d.shadow ? "A" : "{}");
+    let value = "let v=" ++ name ++ ".x";
+    let bundle = members =>
+      pre ++ "module Q={" ++ first ++ ";" ++ members ++ ";" ++ last ++ "} in ";
+    let lost = bundle(value) ++ "Q.v";
+    marked(lost, "expected an escaping hidden owner", text =>
+      word(text, name) && String.is_substring(text, ~substring="hidden")
+    );
+    let save = "module I=" ++ name;
+    let both = e.d.other_first ? save ++ ";" ++ value : value ++ ";" ++ save;
+    public_result(bundle(both) ++ "Q.I.read(Q.v)", "0");
+    /* A name used only by a discarded argument needs no owner. */
+    let box = e.d.int_ ? "type Box(a)=Int" : "type Box(a)=a";
+    let v = fmt("let v=(%s:Box(%s.T))", e.d.int_ ? "1" : name ++ ".x", name);
+    let use = bundle(box ++ ";" ++ v) ++ "Q.v";
+    if (e.d.int_) {
+      public_result(use ++ "+1", "2");
+    } else {
+      ignore(reject(use));
+    };
+  };
+
   let fresh = e => {
     let pre = scope(e, e.repr, false);
     let other = e.d.other_first ? "A" : implementation(e, e.repr, false);
@@ -2951,11 +2979,22 @@ module Abstract = {
     let owner = "module B=" ++ wrap(e.d, ~declared=false, "A");
     let field = "let v=A.x";
     let see = path(e.d, "Q.B") ++ ".read(Q.v)";
-    List.iter([(owner, field), (field, owner)], ~f=((first, last)) =>
-      public_result(
-        fmt("module Q=(%s{%s; %s}) in %s", pre, first, last, see),
-        "0",
-      )
+    List.iter(
+      [(owner, field), (field, owner)],
+      ~f=((first, last)) => {
+        let bundle = fmt("{%s; %s}", first, last);
+        let result =
+          switch (e.d.alias) {
+          | Direct => bundle
+          | Parens => "(" ++ bundle ++ ")"
+          | Block => fmt("module R=%s in R", bundle)
+          | Lift => fmt("let r=%s in r", bundle)
+          | Pair => fmt("if true then %s else %s", bundle, bundle)
+          | Match =>
+            fmt("case true | true => %s | false => %s end", bundle, bundle)
+          };
+        public_result(fmt("module Q=(%s%s) in %s", pre, result, see), "0");
+      },
     );
   };
 
@@ -3480,6 +3519,11 @@ module Abstract = {
       parametric,
     );
   let hidden_laws = [
+    law(
+      ~aims=[representation, ("let-bound owners", e => e.d.int_)],
+      "a hidden owner shadowed in a module can leave only under a surviving name",
+      shadowed_member,
+    ),
     law(
       ~aims=[representation, ...transitions],
       "without unknowns or polymorphic comparison a hidden representation cannot be distinguished",

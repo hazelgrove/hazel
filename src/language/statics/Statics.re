@@ -434,7 +434,9 @@ type type_declared = {
    `Module` arm. */
 type checked_items = {
   items: list(Mod.t),
-  members: list(Sig.t), /* exported, each typed outside the module */
+  members: list(Sig.t), /* export types, still inside the body */
+  inner: Ctx.t,
+  siblings: Ctx.TyVarMap.t(Grammar.member_root),
   checked: list(Var.t), /* value members checked against the signature on their item */
   /* A disagreement at this level or below. What the member defines
      and what the following items see. */
@@ -1302,22 +1304,12 @@ and uexp_to_info_map_core =
   /* A program may end in a value of a local abstract type. Inside
      a program its client needs an owner that survives this scope. */
   let leaving = (~inner, ~final=false, ~body: option(Exp.t)=?, ty, m) => {
-    let paths = ref([]);
-    let on_hidden = path => paths := [path, ...paths^];
-    let ty = Typ.leave_scope(~on_hidden, ~inner, ~outer=ctx, ty);
-    let (ty, lost) =
-      switch (List.map(paths^, ~f=fst), body) {
-      | ([], _) => (ty, None)
-      | (paths, Some(e)) => ModuleNames.bind_owners(~inner, m, e, ty, paths)
-      | (paths, None) => (ty, List.last(paths))
-      };
+    let (ty, lost) = ModuleNames.leaving(~inner, ~outer=ctx, ~body?, m, ty);
     let m =
       switch (lost) {
-      | Some(path) when !final =>
-        let owner =
-          List.Assoc.find_exn(paths^, path, ~equal=Typ.fast_equal)
-          |> TyVar.written;
+      | Some((path, root)) when !final =>
         let name = Typ.pretty_print(path);
+        let owner = TyVar.written(root);
         switch (body) {
         | Some(e) =>
           append_mark_exp(
@@ -4772,8 +4764,6 @@ and uexp_to_info_map_core =
             Typ.resolved_items(Closed(replacing(side, redefined, s))),
           )
         };
-      let export = (~siblings, inner, ty) =>
-        ModuleHelpers.exported_type(~inner, ~outer=ctx, ~siblings, ty);
       let add_item =
           (
             ~ctx,
@@ -5153,7 +5143,7 @@ and uexp_to_info_map_core =
                 entry,
                 /* A later part of one pattern can use an earlier module
                    of that same pattern, just as a later item can. */
-                export(~siblings=with_these, b.ctx_scope, ty),
+                Typ.signature_member(b.ctx_scope, ty),
               );
             },
           );
@@ -5192,6 +5182,8 @@ and uexp_to_info_map_core =
           m,
         );
       };
+      let leave_dispute = (~inner, ty) =>
+        Typ.leave_scope(~inner, ~outer=ctx, Typ.signature_member(inner, ty));
       let rec go_items =
               (
                 ~view,
@@ -5211,6 +5203,8 @@ and uexp_to_info_map_core =
             {
               items: [],
               members: [],
+              inner: ctx,
+              siblings,
               checked: [],
               disputes: [],
               co_ctx: CoCtx.empty,
@@ -5227,7 +5221,7 @@ and uexp_to_info_map_core =
             | Some((inner, changes)) =>
               /* A disputed definition can mention a sibling the public
                  signature leaves out. Read that name while it is in scope. */
-              let leave = export(~siblings=Ctx.TyVarMap.empty, inner);
+              let leave = leave_dispute(~inner);
               let disputes =
                 List.map(changes, ~f=((root, (actual, later))) =>
                   (root, (leave(actual), leave(later)))
@@ -5445,7 +5439,7 @@ and uexp_to_info_map_core =
                         Sig.type_item(
                           ~id=TPat.rep_id(decl.binder),
                           label,
-                          export(~siblings, ctx, decl.typ),
+                          Typ.signature_member(ctx, decl.typ),
                         ),
                         ...c.members,
                       ]
@@ -5558,7 +5552,7 @@ and uexp_to_info_map_core =
                     exported
                       ? [
                         Sig.item_of_member(
-                          Val(x, export(~siblings, ctx, e.elab_syn_ty)),
+                          Val(x, Typ.signature_member(ctx, e.elab_syn_ty)),
                         ),
                         ...c.members,
                       ]
@@ -5645,10 +5639,25 @@ and uexp_to_info_map_core =
         | _ => None
         };
       let published = sealed(items);
-      let have_items =
-        Option.value_map(published, ~default=c.members, ~f=ClosedSig.items);
       let as_sig = items =>
         Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
+      /* A later item may export an earlier owner under a new label.
+         Close the whole signature with every such path available. */
+      let (closed, lost) =
+        ModuleNames.leaving(
+          ~inner=c.inner,
+          ~outer=ctx,
+          ~siblings=c.siblings,
+          ~body=uexp,
+          m,
+          as_sig(c.members),
+        );
+      let have_items =
+        switch (published, closed.term) {
+        | (Some(s), _) => ClosedSig.items(s)
+        | (None, Sig(Closed(s))) => ClosedSig.items(s)
+        | (None, _) => assert(false)
+        };
       let full = items =>
         switch (published) {
         | Some(s) when phys_equal(items, have_items) =>
@@ -5722,9 +5731,18 @@ and uexp_to_info_map_core =
               );
           (sealed, missing_marks, fits(~leaves_out, as_sig(with_missing)));
         };
+      let marks =
+        switch (lost) {
+        | Some((path, root)) => [
+            Mark.HiddenType(
+              Escapes(Typ.pretty_print(path), TyVar.written(root)),
+            ),
+            ...marks,
+          ]
+        | None => marks
+        };
       add(
         ~elab_term=Module(c.items) |> rewrap,
-        /* Each member is typed outside the module (see [export]). */
         ~elab_syn_ty=full(have_items),
         ~syn_ty=full(syn_items),
         ~disputed=
