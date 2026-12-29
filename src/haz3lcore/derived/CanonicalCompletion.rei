@@ -67,3 +67,5 @@ let derive_insertions:
   list(insertion);
 let for_make_term: Segment.t => completion_result;
 let for_editor: Core.Memo.fn(Segment.t, completion_result);
+/* Read-only. Equal pieces here need not be the current objects. */
+let for_query: Segment.t => completion_result;

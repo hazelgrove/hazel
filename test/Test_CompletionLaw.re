@@ -79,6 +79,7 @@ let at_sort = (~sort, source) => {
     };
     check("semantics", whole, for_make_term(source));
     check("editor", editor, for_editor(source));
+    check("drawing", editor, for_query(source));
   };
 };
 

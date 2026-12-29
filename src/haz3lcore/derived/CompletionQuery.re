@@ -22,6 +22,19 @@ let fuses_empty = (left: Segment.t, text: string): bool =>
        )
      );
 
+/* With no insertions there is no ownership question to answer. */
+let available = (~seg=?, z: Zipper.t) =>
+  switch (z.caret) {
+  | Inner(_) => None
+  | Outer =>
+    let seg =
+      Option.value_or_thunk(seg, ~default=() =>
+        Zipper.unselect_and_zip(~erase_buffer=true, z)
+      );
+    let result = CanonicalCompletion.for_query(seg);
+    List.is_empty(result.insertions) ? None : Some(result);
+  };
+
 /* Every obligation whose insertion zone contains the caret, in ENGINE
    order — landing-site order in the completed program, which is both
    the order the quiver bubble draws them and the order Tab applies.
@@ -37,16 +50,9 @@ let fuses_empty = (left: Segment.t, text: string): bool =>
 let chips_at_caret =
     (~seg: option(Segment.t)=?, z: Zipper.t)
     : list(CanonicalCompletion.insertion) =>
-  switch (z.caret) {
-  | Inner(_) => []
-  | Outer =>
-    /* ~seg: the caller's already-zipped engine segment (the view
-       zips once per frame); the memoized completion is shared */
-    let seg =
-      Option.value_or_thunk(seg, ~default=() =>
-        Zipper.unselect_and_zip(~erase_buffer=true, z)
-      );
-    let result = CanonicalCompletion.for_editor(seg);
+  switch (available(~seg?, z)) {
+  | None => []
+  | Some(result) =>
     let indexed = List.mapi(~f=(i, ins) => (i, ins), result.insertions);
     /* a witness in progress (typed prefix of a delimiter): its Tab
        text is the token REMAINDER, which only extends the prefix when
@@ -90,6 +96,7 @@ let chips_at_caret =
       let z = z |> Zipper.clear_unparsed_buffer |> Zipper.unselect;
       z.relatives.siblings;
     };
+    let reversed_left = List.rev(l);
     /* PARTITION GATE: the caret's segment, partitioned as the engine
        partitions it. A linebreak that starts a new partition is where
        the completion's reading changes, so a delimiter typed past it
@@ -97,41 +104,47 @@ let chips_at_caret =
        (`if ⏎ ¦1`: then typed at the 1 absorbs it as the branch, which
        the bubble never promised). Contentless partitions after the
        anchor (an empty trailing line) change nothing and stay owned. */
-    let parts =
-      CanonicalCompletion.partition_segment(l @ r)
-      |> List.map(~f=fst)
-      |> Array.of_list;
-    let part_of = (id: Id.t): option(int) => {
-      let rec go = k =>
-        k >= Array.length(parts)
-          ? None
-          : List.exists(
-              ~f=(q: Piece.t) => Id.equal(Piece.id(q), id),
-              parts[k],
-            )
-              ? Some(k) : go(k + 1);
-      go(0);
-    };
-    let caret_part =
-      switch (List.rev(l), r) {
-      | ([p, ..._], _)
-      | ([], [p, ..._]) => part_of(Piece.id(p))
-      | ([], []) => None
-      };
-    let same_reading = (ins: CanonicalCompletion.insertion) =>
-      switch (part_of(ins.adjacent_id), caret_part) {
-      | (Some(j), Some(k)) =>
-        j == k
-        || j < k
-        && List.for_all(
-             ~f=i => !List.exists(~f=is_content, parts[i]),
-             List.init(k - j, ~f=i => j + 1 + i),
-           )
-      | _ => false
-      };
-    probe(List.rev(l), ~facing=Direction.Right, ~adjacent=true)
+    /* Partition only if the walk found a candidate near the caret. */
+    let same_reading =
+      lazy({
+        let parts =
+          CanonicalCompletion.partition_segment(l @ r)
+          |> List.map(~f=fst)
+          |> Array.of_list;
+        let part_of = (id: Id.t): option(int) => {
+          let rec go = k =>
+            k >= Array.length(parts)
+              ? None
+              : List.exists(
+                  ~f=(q: Piece.t) => Id.equal(Piece.id(q), id),
+                  parts[k],
+                )
+                  ? Some(k) : go(k + 1);
+          go(0);
+        };
+        let caret_part =
+          switch (reversed_left, r) {
+          | ([p, ..._], _)
+          | ([], [p, ..._]) => part_of(Piece.id(p))
+          | ([], []) => None
+          };
+        (
+          (ins: CanonicalCompletion.insertion) =>
+            switch (part_of(ins.adjacent_id), caret_part) {
+            | (Some(j), Some(k)) =>
+              j == k
+              || j < k
+              && List.for_all(
+                   ~f=i => !List.exists(~f=is_content, parts[i]),
+                   List.init(k - j, ~f=i => j + 1 + i),
+                 )
+            | _ => false
+            }
+        );
+      });
+    probe(reversed_left, ~facing=Direction.Right, ~adjacent=true)
     @ probe(r, ~facing=Direction.Left, ~adjacent=false)
-    |> List.filter(~f=((_, ins)) => same_reading(ins))
+    |> List.filter(~f=((_, ins)) => Lazy.force(same_reading, ins))
     |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j))
     |> List.map(~f=snd)
     |> List.mapi(~f=(k, ins: CanonicalCompletion.insertion) =>
@@ -142,7 +155,7 @@ let chips_at_caret =
              | [] => ins
              | [d, ...rest] =>
                let left =
-                 l |> List.rev |> List.find(~f=p => !Piece.is_secondary(p));
+                 reversed_left |> List.find(~f=p => !Piece.is_secondary(p));
                let leading_hole =
                  switch (left, d.of_shard, d.typed_len) {
                  | (Some(p), Some((id, shard)), None) =>

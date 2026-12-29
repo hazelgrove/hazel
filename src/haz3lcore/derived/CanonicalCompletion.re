@@ -3272,3 +3272,11 @@ let for_editor = seg => {
   let (source, _, editor) = of_source(seg);
   current(source, seg, Lazy.force(editor));
 };
+
+/* Queries inspect ids, tokens and positions only. A second zip can
+   rebox every ancestor without changing any of those. Only a caller
+   returning the pieces to the editor needs to restore the new boxes. */
+let for_query = seg => {
+  let (_, _, editor) = of_source(seg);
+  Lazy.force(editor);
+};

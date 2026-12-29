@@ -414,7 +414,7 @@ let term =
 let lazy_completion =
     (z: Zipper.t): Lazy.t(CanonicalCompletion.completion_result) =>
   Lazy.from_fun(() =>
-    CanonicalCompletion.for_editor(
+    CanonicalCompletion.for_query(
       Zipper.unselect_and_zip(~erase_buffer=true, z),
     )
   );
