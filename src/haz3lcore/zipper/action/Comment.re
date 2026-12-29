@@ -196,7 +196,7 @@ let toggle = (kind, ~multi, z: t, ~root): option(t) => {
   | Code =>
     /* Comment each line: destroy selection, split on newlines,
      * wrap each line in #...#, re-insert with newlines between */
-    let text = Insert.selected_text(Token.comment_delim, z);
+    let (text, z) = Insert.quote_selection(Token.comment_delim, z);
     let* () =
       Insert.is_valid_quote_content(Token.comment_delim, text)
         ? Some() : None;

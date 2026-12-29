@@ -281,6 +281,62 @@ let open_keys = () => {
   same("#a(xbc\n1", perform(z, type_keys("(x")));
 };
 
+/* A probe printed into a comment no longer belongs to live code.
+   Each release must attach just once, including in a nested term. */
+let probe_cycles = () => {
+  let toggle = z => perform(z, [ToggleLineComment]);
+  List.iter(
+    [
+      "^^probe(1)",
+      "^^probe(1) + ^^fold(2)",
+      "(^^probe(1))",
+      "^^fold(1) + ^^probe(2)",
+    ],
+    ~f=text => {
+      let rec cycle = (n, z) => {
+        same(text, z);
+        let ids = Segment.IDs.all(Zipper.zip(z));
+        check(int, "one live probe", 1, List.length(z.refractors.manuals));
+        List.iter(z.refractors.manuals, ~f=((id, _)) =>
+          check(
+            bool,
+            "attached to a live operand",
+            true,
+            List.mem(ids, id, ~equal=Id.equal),
+          )
+        );
+        if (n > 0) {
+          let covered = toggle(z);
+          same("#" ++ text ++ "#", covered);
+          check(
+            int,
+            "no covered probes",
+            0,
+            List.length(covered.refractors.manuals),
+          );
+          cycle(n - 1, toggle(covered));
+        };
+      };
+      cycle(3, load(text));
+      let selected = perform(load(text), [Select(All)]);
+      List.iter(
+        [Insert("#"), ToggleLineComment],
+        ~f=action => {
+          let covered = perform(selected, [action]);
+          same("#" ++ text ++ "#", covered);
+          check(
+            int,
+            "no probes left by wrapping",
+            0,
+            List.length(covered.refractors.manuals),
+          );
+          cycle(1, toggle(covered));
+        },
+      );
+    },
+  );
+};
+
 let open_toggle = () => {
   List.iter(
     ["^^probe(1)", "^^fold(2)", "^^probe(1) + ^^fold(2)"],
@@ -565,7 +621,11 @@ let edges = () => {
 let tests = (
   "Comment Edits",
   [
-    run("typing pairs, continues a line and steps over the close", typed_pair),
+    run("repeated Cmd+/ keeps one probe per live operand", probe_cycles),
+    run(
+      "typing pairs, continues a line and steps over the close",
+      typed_pair,
+    ),
     run("a string exposed again is the original literal", quoted),
     run("paste starts in the unfinished comment", paste),
     run("Cmd+/ changes the chosen lines and inverts itself", toggle),

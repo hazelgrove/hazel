@@ -1292,10 +1292,7 @@ let with_probes = (z: t, rest, n, parts) =>
     (z, parts);
   } else {
     let covered = List.take(rest, n);
-    let among = ((id, _)) =>
-      List.exists(covered, ~f=p => Id.equal(id, Piece.id(p)));
-    let (printed, remaining) =
-      List.partition_tf(z.refractors.manuals, ~f=among);
+    let (printed, z) = Zipper.take_manuals(covered, z);
     if (List.is_empty(printed)) {
       (z, parts);
     } else {
@@ -1306,10 +1303,7 @@ let with_probes = (z: t, rest, n, parts) =>
           ~refractors=printed,
           Segment.reassemble(covered),
         );
-      (
-        Zipper.update_manuals(_ => remaining, z),
-        Language.QuotedText.split(text),
-      );
+      (z, Language.QuotedText.split(text));
     };
   };
 

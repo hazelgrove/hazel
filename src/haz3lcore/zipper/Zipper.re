@@ -83,6 +83,17 @@ let hole_markers = (~protect, ~added=?, ()) => {
   (mark, restore);
 };
 
+/* Probes that become text belong to the comment until their
+   invocation becomes code again. All other attachments stay live. */
+let take_manuals = (seg, z: t) => {
+  let covered = lazy(Id.Set.of_list(Segment.IDs.all(seg)));
+  let (taken, kept) =
+    List.partition_tf(z.refractors.manuals, ~f=((id, _)) =>
+      Id.Set.mem(Lazy.force(covered), id)
+    );
+  (taken, List.is_empty(taken) ? z : update_manuals(_ => kept, z));
+};
+
 let has_manual = (z: t, id) =>
   List.Assoc.mem(
     z.refractors.manuals,

@@ -9,6 +9,7 @@ let refresh_ids: t => t;
 let hole_markers:
   (~protect: Util.Id.t => bool, ~added: Util.Id.t => bool=?, unit) =>
   (Piece.t => Piece.t, t => t);
+let take_manuals: (Segment.t, t) => (Refractor.RefractorList.t, t);
 let has_manual: (t, Util.Id.t) => bool;
 let regrout: (~grout_id: Util.Id.t=?, Util.Direction.t, t) => t;
 let remold: (t, ~root: Sort.t) => t;
