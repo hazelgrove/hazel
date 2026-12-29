@@ -72,6 +72,8 @@ let forms = () =>
       /* A cast that the ascription makes needless */
       "(\"s\", ?=1) : (a=String, ?=Int)",
       "let y : ? = 1 in module M = { let a = (let x : Int = y in x) } in M.a",
+      /* The second a must be a dependency again at c. */
+      "module M = { let a = 1; let _ = a; let a = 2; let c = 3 } in M.a",
       /* Labels that are inferred, or lifted around a value */
       "let p : (a=(y=Int), b=Int) = ({ let y = 1 }, 2) in p",
       "let p : (a=(y=Int)) = { let y = 1 } in p",
