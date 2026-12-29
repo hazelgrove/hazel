@@ -22,103 +22,13 @@ let is_implicit_tpat = (tp: TPat.t): bool =>
     has_implicit_id(b.annotation.ids)
   );
 
-/* An inserted instantiation of a polymorphic constructor keeps the source
-   constructor's id on the `TypAp`, so that probes observe the specialized
-   value, and has an implicit id on the `Constructor` inside it. */
+/* Statics inserts a type application with an implicit id on its type arguments
+   (Inference.apply); its own is that of the value. */
 let is_implicit_typap = (e: Exp.t): bool =>
   switch (e.term) {
-  | TypAp(fn, _) =>
-    switch (fn.term) {
-    | Constructor(_, _) => has_implicit_id(fn.annotation.ids)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Fun(_)
-    | TypFun(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Closure(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Asc(_)
-    | Parens(_)
-    | Projector(_)
-    | Module(_)
-    | ModuleExp(_) => false
-    }
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Fun(_)
-  | TypFun(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | Let(_)
-  | Theorem(_)
-  | ProofObject(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Closure(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | Asc(_)
-  | Parens(_)
-  | Projector(_)
-  | Module(_)
-  | ModuleExp(_) => false
+  | TypAp(_, args) => has_implicit_id(args.annotation.ids)
+  /* no type application */
+  | _ => false
   };
 
 /* The annotations of a pattern, left to right. */
@@ -834,21 +744,14 @@ let under_typfuns = (ctx: Ctx.t, ana: Typ.t): (Ctx.t, Typ.t) => {
   go(empty_chain, ctx, ana);
 };
 
-/* How to write [e], a polymorphic value of type [syn], where [ana] is expected
-   and [e] alone does not fit: `id@<Int>` for `id` in `id(1)`. Which types to
-   write only the user knows, so Int stands for each, but a variable that has
-   its name in scope for itself, as a recursive call needs it. None if no type
-   arguments can make it fit, or if another `poly` is expected. A recursive type
-   is unfolded for each, but not again within itself: `type R = poly a -> R`
-   takes type arguments without end. */
-type instantiation = {
-  /* None for an expression that is no name. */
-  name: option(string),
-  arguments: int,
-  example: string,
-};
-let example_instantiation =
-    (ctx: Ctx.t, e: Exp.t, ~ana: Typ.t, ~syn: Typ.t): option(instantiation) => {
+let written_instance =
+    (
+      ctx: Ctx.t,
+      e: Exp.t,
+      ~show: Typ.t => string,
+      groups: list(list(Mark.type_argument)),
+    )
+    : string => {
   /* What the user can write for [name] there: a type variable of that name, or
      what a `typfun` calls it. */
   let rec example_for = (name: string): string =>
@@ -862,39 +765,13 @@ let example_instantiation =
     | Some({ kind: Abstract | Singleton(_), _ })
     | None => "Int"
     };
-  let rec arguments =
-          (~unfolded: list(Id.t)=[], syn: Typ.t): option((int, string)) => {
-    let recursive = Option.to_list(recursive_binder(ctx, syn));
-    let unfolds_again =
-      List.exists(recursive, ~f=List.mem(unfolded, ~equal=Id.equal));
-    switch (MatchedTyp.head(ctx, syn).term) {
-    | Poly(_) when unfolds_again => None
-    | Poly(tp, _) when TPat.binds_any_number(tp) => None
-    | Poly(tp, body) =>
-      let binders = TPat.binders_of(tp);
-      let unknown = List.map(binders, ~f=_ => Typ.temp(Unknown(Internal)));
-      let examples =
-        List.map(binders, ~f=binder =>
-          switch (TPat.tyvars_of(binder)) {
-          | [name] => example_for(TyVar.written(name))
-          /* A binder has one name, or none where it is a hole. */
-          | _ => "Int"
-          }
-        );
-      let body = Typ.subst_many(unknown, binders, body);
-      let here = "@<" ++ String.concat(~sep=", ", examples) ++ ">";
-      let count = List.length(binders);
-      Typ.is_consistent(ctx, body, ana)
-        ? Some((count, here))
-        : Option.map(
-            arguments(~unfolded=recursive @ unfolded, body),
-            ~f=((more, rest)) =>
-            (count + more, here ++ rest)
-          );
-    /* Only a `poly` takes type arguments. */
-    | _ => None
+  let argument = ({ name, found, missing }: Mark.type_argument) =>
+    switch (found, missing) {
+    | (Some(ty), _)
+    | (None, Some(SaidTwice(ty, _))) => show(ty)
+    | (None, Some(InItself | OutOfScope(_) | NotReached) | None) =>
+      example_for(name)
     };
-  };
   let rec path = (e: Exp.t): option(string) =>
     switch (e.term) {
     | Var(name)
@@ -949,50 +826,11 @@ let example_instantiation =
     | Module(_)
     | ModuleExp(_) => None
     };
-  switch (MatchedTyp.head(ctx, ana).term) {
-  | Poly(_) => None
-  /* Any other type is one that an instance can have. */
-  | _ =>
-    Option.map(
-      arguments(syn),
-      ~f=((arguments, text)) => {
-        let name = path(e);
-        {
-          name,
-          arguments,
-          example: Option.value(name, ~default="e") ++ text,
-        };
-      },
-    )
-  };
+  let applied = group =>
+    "@<" ++ String.concat(List.map(group, ~f=argument), ~sep=", ") ++ ">";
+  Option.value(path(e), ~default="e")
+  ++ String.concat(List.map(groups, ~f=applied));
 };
-
-let type_arguments_message =
-    (ctx: Ctx.t, e: Exp.t, ~with_subject: bool, ~ana: Typ.t, ~syn: Typ.t)
-    : option(list(Message.part)) =>
-  example_instantiation(ctx, e, ~ana, ~syn)
-  |> Option.map(~f=({ name, arguments, example }) =>
-       (
-         with_subject
-           ? Message.[
-               switch (name) {
-               | Some(name) => Code(name)
-               | None => Text("This")
-               },
-               Text(" has type "),
-             ]
-           : []
-       )
-       @ Message.[
-           Typ(syn),
-           Text(
-             (with_subject ? "; it needs " : "; needs ")
-             ++ (arguments == 1 ? "a type argument" : "type arguments")
-             ++ ", e.g. ",
-           ),
-           Code(example),
-         ]
-     );
 
 /* What the annotation of the innermost definition around a place lets it name:
    [here], where the annotation stands in [outside]. [parts]: the same for each
@@ -1016,6 +854,11 @@ let annotate = (outside: Ctx.t, ty: Typ.t, def: Exp.t): scope => {
       (Exp.rep_id(part), variables)
     ),
 };
+
+let is_same_scope = (scope1: scope, scope2: scope): bool =>
+  Ctx.same(scope1.outside, scope2.outside)
+  && Poly.equal(scope1.here, scope2.here)
+  && Poly.equal(scope1.parts, scope2.parts);
 
 let enter = (scope: scope, e: Exp.t): scope =>
   switch (List.Assoc.find(scope.parts, Exp.rep_id(e), ~equal=Id.equal)) {

@@ -152,12 +152,11 @@ let tests = (
         ),
       )
     ),
-    test_case(
-      "constructor patterns cannot match polymorphic values", `Quick, () =>
+    test_case("a polymorphic sum is instantiated at the scrutinee", `Quick, () =>
       check(
         bool,
-        "mismatch",
-        false,
+        "accepted",
+        true,
         List.is_empty(
           static_errors(
             {|let x : poly a -> Option(a) = typfun a -> None in case x | None => 1 | _ => 0 end|},
@@ -1895,18 +1894,11 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             }
           );
         check(int, "1 None info", 1, List.length(none_infos));
-        let none_arg_is_unknown =
-          switch (List.hd_exn(none_infos).syn_ty.term) {
-          | TypParamAp(_, { term: Unknown(_), _ }) => true
-          /* The argument must be unknown under an application, so any other
-             type is a failure. */
-          | _ => false
-          };
         check(
-          bool,
-          "None against unrelated Foo(Bool) instantiates at ? (not Bool)",
-          true,
-          none_arg_is_unknown,
+          testable_typ,
+          "None keeps its schema against unrelated Foo(Bool)",
+          parse_typ("poly a -> Option(a)"),
+          List.hd_exn(none_infos).syn_ty,
         );
         /* Shadowed same-name alias T must not donate Bool to outer T's A. */
         let shadow_map =
@@ -1931,17 +1923,11 @@ let xs : List(Int) = Cons((1, Nil)) in xs
             }
           );
         check(int, "1 A info", 1, List.length(a_infos));
-        let a_arg_is_unknown =
-          switch (List.hd_exn(a_infos).syn_ty.term) {
-          | Arrow({ term: Unknown(_), _ }, _) => true
-          /* `A` must take an unknown argument; any other type fails. */
-          | _ => false
-          };
         check(
-          bool,
-          "A against shadowing T(Bool) instantiates at ? (not Bool)",
-          true,
-          a_arg_is_unknown,
+          testable_typ,
+          "A takes Int from its payload despite the shadowing T(Bool)",
+          parse_typ("Int -> T(Int)"),
+          List.hd_exn(a_infos).syn_ty,
         );
       },
     ),

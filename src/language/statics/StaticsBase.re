@@ -1146,15 +1146,6 @@ let rec refined_by_binder =
 let refined_by_ana = (info: Info.exp): Typ.t =>
   fixed_typ(info.ctx, info.ana, info.elab_syn_ty);
 
-/* The syn type of several things written together (list elements, branches):
-   their meet. If they have none, the type they were settled to, `settled`:
-   where they disagree, the disagreement is marked on whichever of them
-   failed, or on the whole where they could not be settled, so it is not
-   what this node's syn type should report. */
-let meet_syn_types = (ctx: Ctx.t, ~settled: Typ.t, tys: list(Typ.t)): Typ.t =>
-  Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, tys)
-  |> Option.value(~default=settled);
-
 /* Set both of `e`'s syn types, `syn_ty` and `elab_syn_ty`, to `new_syn_ty`. */
 let patch_syn_tys_exp = (m: Map.t, e: Exp.t, new_syn_ty: Typ.t): Map.t =>
   switch (Map.lookup(Exp.rep_id(e), m)) {
@@ -1774,7 +1765,7 @@ let ascribe_argument_of =
   Option.is_some(DHExp.constructor_type(fn))
     ? ascribe_element(ctx) : ascribe_argument(ctx);
 
-/* An elaborated constructor that takes an argument, or a type, cast to its own
+/* An elaborated constructor that takes a value argument, cast to its own
    type; any other term as it is. A constructor holds its argument as it is. So
    one that is not applied where it stands, where statics casts the argument, is
    under a cast to its own type, which evaluation never drops: whatever other
@@ -1782,7 +1773,7 @@ let ascribe_argument_of =
    (Ascriptions.cast_function). It is not one that `ascribe` inserted. */
 let ascribe_constructor = (d: Exp.t): Exp.t =>
   switch (DHExp.constructor_type(d)) {
-  | Some({ term: Arrow(_) | Poly(_), _ } as ty) =>
+  | Some(ty) when Typ.is_arrow(~under_polys=true, ty) =>
     IdTagged.derived(
       ~salt="constructor-type",
       Exp.rep_id(d),

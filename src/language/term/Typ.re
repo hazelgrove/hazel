@@ -204,7 +204,7 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | Unknown(Hole(EmptyHole)) => EmptyHole
   | Unknown(Hole(MultiHole(_))) => MultiHole
   | Unknown(SynSwitch) => SynSwitch
-  | Unknown(Internal) => Internal
+  | Unknown(Internal | Open(_)) => Internal
   | Atom(c) => Atom(c)
   | DrvQuoteTy(_) => DrvQuoteTy
   | List(_) => List
@@ -351,6 +351,8 @@ let meet_type_provenance =
     (p1: TermBase.type_provenance, p2: TermBase.type_provenance)
     : TermBase.type_provenance =>
   switch (p1, p2) {
+  | (Open(_) as sought, _)
+  | (_, Open(_) as sought) => sought
   | (Hole(h1), Hole(h2)) when Poly.equal(h1, h2) => Hole(h1)
   | (Hole(EmptyHole), Hole(EmptyHole) | SynSwitch)
   | (SynSwitch, Hole(EmptyHole)) => Hole(EmptyHole)
@@ -1397,7 +1399,7 @@ let forget_tokens = (ty: t): t =>
         /* Terms as the user wrote them, tokens included */
         | Unknown(Hole(MultiHole(_)))
         | ProofOf(_) => ty
-        | Unknown(Hole(EmptyHole) | SynSwitch | Internal)
+        | Unknown(Hole(EmptyHole) | SynSwitch | Internal | Open(_))
         | Atom(_)
         | DrvQuoteTy(_)
         | Var(_)
@@ -3557,7 +3559,9 @@ and apply_written_abs_in = (ty: t): t =>
         /* Terms as the user wrote them */
         | Unknown(Hole(MultiHole(_)))
         | ProofOf(_) => ty
-        | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
+        | Unknown(
+            Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal | Open(_),
+          )
         | Atom(_)
         | DrvQuoteTy(_)
         | Var(_)
@@ -7710,6 +7714,13 @@ let steps_to_settle = 100;
 type known = {
   /* Whether a pair of tuples whose labels only may fit does not meet. */
   labels_known: bool,
+  /* A constructor cast can rearrange its payload into the target order. */
+  reorder_payload: bool,
+  /* Told of each `?` of one type and what the other has there, the first type's
+     part first ([meet_parts]). */
+  on_hole: (Ctx.t, t, t) => unit,
+  /* For inference: two types before their names are unfolded. */
+  on_pair: option((Ctx.t, t, t) => unit),
   settled: Lazy.t(Hashtbl.t(question, option(met))),
   inputs: Equality.input_pairs,
   mutable resting: list(question),
@@ -7876,6 +7887,10 @@ let rec meet_within =
         : option(met) => {
   known.steps = known.steps + 1;
   incr(TypWalk.work);
+  switch (known.on_pair) {
+  | Some(f) => f(ctx, ty1, ty2)
+  | None => ()
+  };
   switch (term_of(ty1), term_of(ty2)) {
   /* Most pairs are of these. */
   | (Atom(c1), Atom(c2)) =>
@@ -7889,14 +7904,16 @@ let rec meet_within =
       Rec(_) |
       Poly(_),
     ) =>
-    Some(with_unknown(~flipped=false, ~bound, ctx, ty2))
+    known.on_hole(ctx, ty1, ty2);
+    Some(with_unknown(~flipped=false, ~bound, ctx, ty2));
   | (
       Atom(_) | Var(_) | List(_) | Arrow(_) | Prod(_) | Sum(_) | TypParamAp(_) |
       Rec(_) |
       Poly(_),
       Unknown(_),
     ) =>
-    Some(with_unknown(~flipped=true, ~bound, ctx, ty1))
+    known.on_hole(ctx, ty1, ty2);
+    Some(with_unknown(~flipped=true, ~bound, ctx, ty1));
   /* Any other pair, whatever its forms, is for the general case. */
   | _ =>
     meet_terms(
@@ -8751,11 +8768,22 @@ and meet_terms =
                   )) {
       Some(first);
     } else {
-      switch (is_hole(head1, blocked1), is_hole(head2, blocked2)) {
+      let (is_hole1, is_hole2) = (
+        is_hole(head1, blocked1),
+        is_hole(head2, blocked2),
+      );
+      /* A type can be `?` for a name that is not bound, and have parts. */
+      if (is_hole1 && is_hole2) {
+        known.on_hole(ctx, ty1, head2);
+        known.on_hole(ctx, head1, ty2);
+      };
+      switch (is_hole1, is_hole2) {
       | (true, false) =>
-        Some(Some(with_unknown(~flipped=false, ~bound, ctx, ty2)))
+        known.on_hole(ctx, head1, ty2);
+        Some(Some(with_unknown(~flipped=false, ~bound, ctx, ty2)));
       | (false, true) =>
-        Some(Some(with_unknown(~flipped=true, ~bound, ctx, ty1)))
+        known.on_hole(ctx, ty1, head2);
+        Some(Some(with_unknown(~flipped=true, ~bound, ctx, ty1)));
       | (true, true)
       | (false, false) =>
         let met = meet(ctx, head1, head2);
@@ -8921,13 +8949,17 @@ and meet_terms =
             : Equality.syntactic.typ(ty1, ty2)
               && !(known.labels_known && has_hole_item(ty1)) => first
     | (Unknown(p1), Unknown(p2)) =>
+      known.on_hole(ctx, ty1, ty2);
       let ty = Unknown(meet_type_provenance(p1, p2)) |> temp;
       left := equal(ty, ty1);
       right := equal(ty, ty2);
       Some(whole(ty));
     | (Unknown(_), _) =>
-      Some(with_unknown(~flipped=false, ~bound, ctx, ty2))
-    | (_, Unknown(_)) => Some(with_unknown(~flipped=true, ~bound, ctx, ty1))
+      known.on_hole(ctx, ty1, ty2);
+      Some(with_unknown(~flipped=false, ~bound, ctx, ty2));
+    | (_, Unknown(_)) =>
+      known.on_hole(ctx, ty1, ty2);
+      Some(with_unknown(~flipped=true, ~bound, ctx, ty1));
     /* of_heads and of_forms name every form. */
     | _ =>
       switch (of_heads()) {
@@ -9035,26 +9067,43 @@ and meet_terms =
           without_repeated_labels(entries2),
         );
       let claims = List.map(~f=label_claim);
-      /* Entries meet in place: products are not reordered by label here. A
-         label not known yet meets any, or with `labels_known` only itself. */
-      switch (
+      /* Casts can put fully named fields in target order, just as
+         the tuple transition does. Compare the resulting claims with
+         the original entries below, so a permutation cannot keep ty1. */
+      let align = xs =>
         TupleEntry.line_up_all(
           ~shared_holes=known.labels_known,
-          claims(entries1),
+          claims(xs),
           claims(entries2),
-        )
-      ) {
+        );
+      let (ordered, fit) =
+        switch (align(entries1)) {
+        | Misfit when known.reorder_payload =>
+          switch (
+            TupleEntry.in_order_of_names(
+              ~place=label_claim,
+              ~entry=label_claim,
+              entries2,
+              entries1,
+            )
+          ) {
+          | Some(xs) => (xs, align(xs))
+          | None => (entries1, Misfit)
+          }
+        | fit => (entries1, fit)
+        };
+      switch (fit) {
       | Misfit => None
       | MayFit(_) when known.labels_known => None
       | Fit(slots)
       | MayFit(slots) =>
         let+ tys =
-          List.map2_exn(entries1, entries2, ~f=(e1, e2) =>
+          List.map2_exn(ordered, entries2, ~f=(e1, e2) =>
             part(TupleEntry.value(e1), TupleEntry.value(e2))
           )
           |> Option.all;
         let closed =
-          List.map2_exn(entries1, entries2, ~f=(e1, e2) =>
+          List.map2_exn(ordered, entries2, ~f=(e1, e2) =>
             is_closed(e1) || is_closed(e2)
           );
         let met =
@@ -9117,10 +9166,22 @@ and meet_terms =
 };
 
 let found_meet =
-    (~labels_known=false, ctx: Ctx.t, ty1: t, ty2: t): option(met) => {
+    (
+      ~labels_known=false,
+      ~reorder_payload=false,
+      ~on_hole=(_, _, _) => (),
+      ~on_pair=?,
+      ctx: Ctx.t,
+      ty1: t,
+      ty2: t,
+    )
+    : option(met) => {
   let find = (~by_definitions) => {
     let known = {
       labels_known,
+      reorder_payload,
+      on_hole,
+      on_pair,
       settled: lazy(Hashtbl.Poly.create()),
       inputs: Equality.input_pairs(),
       resting: [],
@@ -9172,8 +9233,8 @@ let found_meet =
 let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool =>
   fast_equal(a, b) || Option.exists(found_meet(ctx, a, b), ~f=is_both);
 
-let meet = (~labels_known=?, ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
-  switch (found_meet(~labels_known?, ctx, ty1, ty2)) {
+let meet = (~labels_known=?, ~reorder_payload=?, ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
+  switch (found_meet(~labels_known?, ~reorder_payload?, ctx, ty1, ty2)) {
   | None => None
   | Some({ ty, _ }) =>
     /* Only a type built by the comparison can contain its private
@@ -9182,6 +9243,87 @@ let meet = (~labels_known=?, ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
       phys_equal(ty, ty1) || phys_equal(ty, ty2)
         ? ty : without_positions(ctx, ty),
     )
+  };
+
+let meet_parts =
+    (~on_pair=?, ctx: Ctx.t, ty1: t, ty2: t)
+    : option((t, list((Ctx.t, t, t)))) => {
+  let parts = ref([]);
+  let on_hole = (ctx, part1, part2) =>
+    parts := [(ctx, part1, part2), ...parts^];
+  found_meet(~on_pair?, ~on_hole, ctx, ty1, ty2)
+  |> Option.map(~f=({ ty, _ }: met) => (ty, List.rev(parts^)));
+};
+
+let rec unknown_parts =
+        (~on_pair=?, ctx: Ctx.t, ty1: t, ty2: t): list((Ctx.t, t, t)) =>
+  switch (meet_parts(~on_pair?, ctx, ty1, ty2)) {
+  | Some((_, parts)) => parts
+  | None =>
+    let all =
+      List.concat_map(~f=((ty1, ty2)) =>
+        unknown_parts(~on_pair?, ctx, ty1, ty2)
+      );
+    let (ty1, ty2) = (
+      weak_head_normalize(ctx, ty1),
+      weak_head_normalize(ctx, ty2),
+    );
+    switch (term_of(ty1), term_of(ty2)) {
+    | (Arrow(in1, out1), Arrow(in2, out2)) =>
+      all([(in1, in2), (out1, out2)])
+    | (List(ty1), List(ty2)) => all([(ty1, ty2)])
+    | (Prod(entries1), Prod(entries2))
+        when may_line_up_all(entries1, entries2) =>
+      all(
+        List.map2_exn(entries1, entries2, ~f=(entry1, entry2) =>
+          (TupleEntry.value(entry1), TupleEntry.value(entry2))
+        ),
+      )
+    | (Sum(sum1), Sum(sum2)) =>
+      List.filter_map(
+        sum1,
+        ~f=
+          fun
+          | Variant(name, _, Some(ty1)) =>
+            ConstructorMap.get_entry(name, sum2)
+            |> Option.join
+            |> Option.map(~f=ty2 => (ty1, ty2))
+          | Variant(_, _, None)
+          | BadEntry(_) => None,
+      )
+      |> all
+    /* Two recursive types, whose arguments say what they have; two of other
+       forms, which have no parts in common; or a form that binds a variable. */
+    | _ =>
+      switch (recursive_spine(ty1), recursive_spine(ty2)) {
+      | (Some(call1), Some(call2)) when fast_equal(call1.head, call2.head) =>
+        let slots = List.concat_map(~f=TypDeferral.slots);
+        List.zip(slots(call1.args), slots(call2.args))
+        |> (
+          fun
+          | Ok(args) => all(args)
+          | Unequal_lengths => []
+        );
+      | (Some(_) | None, _) => []
+      }
+    };
+  };
+
+let is_open =
+  somewhere(~in_names=true, ty =>
+    switch (term_of(ty)) {
+    | Unknown(Open(_)) => true
+    /* Any other form is what it says. */
+    | _ => false
+    }
+  );
+/* Substitution can put parentheses around an argument of a product.
+   They make no difference to the part taken from that argument. */
+let part_of_unknown = (part: Grammar.type_part, ty: t): t =>
+  switch (term_of(strip_wrappers(ty))) {
+  | Unknown(Open(id, path)) => Unknown(Open(id, path @ [part])) |> temp
+  /* Whatever else it is, its parts are not looked for. */
+  | _ => Unknown(Internal) |> temp
   };
 
 let has_synswitch =
@@ -9310,7 +9452,7 @@ and match_within = (~filled, t1, t2) => {
         ) =>
         switch (entry_unknown(ty1)) {
         | Some(SynSwitch) => Labeled(eq, l2, match_synswitch(ty1, ty2))
-        | Some(Internal | Hole(_))
+        | Some(Internal | Hole(_) | Open(_))
         | None => e1
         }
       | (
@@ -9469,7 +9611,7 @@ let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
 let is_syn_switch = (ty: t): bool =>
   switch (ty |> term_of) {
   | Unknown(SynSwitch) => true
-  | Unknown(Hole(_) | Internal)
+  | Unknown(Hole(_) | Internal | Open(_))
   | Parens(_)
   | Projector(_)
   | Atom(_)

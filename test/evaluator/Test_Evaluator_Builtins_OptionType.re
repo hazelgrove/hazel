@@ -4,13 +4,12 @@ open Test_Evaluator_Prelude;
 let tests = (
   "Evaluator.OptionType",
   [
-    test_case("Option type is available in context", `Quick, () => {
-      parse_and_evaluate_test(
-        ~ignore_constructor_types=true,
-        {|None|},
-        {|None|},
-      )
-    }),
+    test_case("bare None keeps its polymorphic type", `Quick, () =>
+      switch (parse_and_evaluate("None").term) {
+      | Constructor("None", Some(Some({ term: Poly(_), _ }))) => ()
+      | _ => fail("expected a polymorphic None")
+      }
+    ),
     test_case("Option type Some constructor", `Quick, () => {
       parse_and_evaluate_test(
         ~ignore_constructor_types=true,

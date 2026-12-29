@@ -44,6 +44,21 @@ type pat_expectation =
 let expected_pat_type:
   (~ctx: Ctx.t, list(Sig.member), Pat.t) => option(pat_expectation);
 
+/* The first pass finds each checked member's own type, including those
+   nested in it. A second pass to report errors may have a more precise
+   signature from outside, so compare the type again there, without running
+   another first pass at every level (see binding_item). */
+type trial = {
+  bindings: list((string, Typ.t)),
+  fits: bool,
+};
+type settling =
+  | Unsettled
+  | Trying(ref(Id.Map.t(trial)))
+  | Settled(Id.Map.t(trial));
+
+let is_same_settling: (settling, settling) => bool;
+
 let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
 /* A module may have more members than the signature it is checked against in two
    cases, and the others are then left out, values and types alike: one that is

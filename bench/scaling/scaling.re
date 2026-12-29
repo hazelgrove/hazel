@@ -144,6 +144,16 @@ let known: list(exception_) = {
        all of them are gone through (Typ.weak_head_normalize). */
     hold(2., Statics, ["module type chain"]),
     hold(2., Edit, nested),
+    /* Each nested call has a type as deep as the calls inside it. */
+    hold(
+      2.,
+      Statics,
+      ["nested named arguments", "nested constructor functions"],
+    ),
+    /* The first walk of each callback collects facts from all the
+       definitions within it whose inputs are open. */
+    hold(2., Statics, ["callback lets", "callback functions"]),
+
     /* The edit of nested signatures no longer doubles back through the
        signatures. Statics still repairs every inner context. */
     hold(2., Statics, ["nested signatures", ...nested]),
@@ -198,6 +208,10 @@ let statics_only = [
   "circle with growing arguments",
   "nested mistakes",
   "nested mismatched members",
+  "callback lets",
+  "callback functions",
+  "nested named arguments",
+  "nested constructor functions",
 ];
 
 /* Families of which only the evaluation is measured: their text is as long at

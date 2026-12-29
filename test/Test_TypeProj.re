@@ -362,10 +362,14 @@ let applications = {
           ++ "')) = "
           ++ q
           ++ " in t"
-        | _ => def ++ q ++ "@<Int>(1)"
+        | 5 => def ++ q ++ "@<Int>(1)"
+        | _ =>
+          let pair = "let " ++ q ++ " : (" ++ a ++ ", " ++ a ++ ") -> [" ++ a
+                     ++ "] = fun (x, y) -> [x, y] in ";
+          pair ++ (use == 6 ? shadow : "") ++ q ++ (use == 7 ? "(true, 1)" : "(2, false)")
         };
       },
-      pair(int_bound(99), int_bound(5)),
+      pair(int_bound(99), int_bound(8)),
     )
   );
 };
@@ -374,7 +378,7 @@ let programs = {
   let implicit = (~ill) =>
     QCheck.Gen.map(
       (p: Test_ImplicitQuantificationLaws.src) => p.implicit,
-      Test_ImplicitQuantificationLaws.gen_program(~ill),
+      Test_ImplicitQuantificationLaws.gen_program(~ill, ~is_said=false),
     );
   QCheck.make(
     ~print=Fn.id,
@@ -730,12 +734,12 @@ let tests = (
     shows(
       ~show_implicit_quantifiers=false,
       "let q : a -> a = fun x -> x in q(1)",
-      "⇒a -> a",
+      "⇒Int -> Int",
     ),
     shows(
       ~show_implicit_quantifiers=false,
       "let q : a -> ? = ? in type a = Int in let t : (f=Int -> (poly a' -> a')) = q in t",
-      "⇒a'' -> ?",
+      "⇐Int -> (poly a' -> a')",
     ),
     test_case(
       "a pattern annotation with no other expectation shows what it declares",

@@ -1,48 +1,7 @@
 include StaticsBase;
 
-let syn_marks_match =
-    (ctx: Ctx.t, tys: list(Typ.t), ids: list(Id.t)): (Typ.t, list(Mark.t)) =>
-  switch (Typ.meet_all(~empty=Unknown(Internal) |> Typ.fresh, ctx, tys)) {
-  | None => (
-      SynTy.meet_of(Id, SynTy.unknown_internal()),
-      [Mark.NoMeet(Id, Typ.add_source(ids, tys))],
-    )
-  | Some(ty) => (ty, [])
-  };
-
 let ctr_ana_typ = (ctx, ana, ctr) =>
   snd(MatchedTyp.constructor(ctx, ctr, ana));
-
-/* Type-parameter arity of a constructor's schema. A multi-parameter
-   alias has a single `Poly(TPat.Tuple([…]), …)` binder; arity is the
-   length of that tuple. */
-let schema_arity = (ty: Typ.t): int => {
-  let rec go = (ty: Typ.t, n) =>
-    switch (ty.term) {
-    | Poly(b, body) =>
-      let arity = List.length(TPat.binders_of(b));
-      go(body, n + arity);
-    /* Only a `Poly` quantifies, so the count ends at any other type. */
-    | _ => n
-    };
-  go(ty, 0);
-};
-
-/* Build a `TypAp` around `ctor` that supplies `args` as a single
-   tuple-argument bundle (`TypAp(ctor, arg)` for one arg, else
-   `TypAp(ctor, TypTuple(args))`). The outer node uses `rewrap` so it
-   preserves the source constructor's id for probes (opening the probe span
-   before specialization and closing with the specialized `Constructor`).
-   Callers inserting an implicit instantiation give the inner `ctor` an
-   implicit id so `ImplicitQuantification.is_implicit_typap` recognizes it. */
-let wrap_typ_param_aps =
-    (~rewrap: Exp.term => Exp.t=Exp.fresh, ctor: Exp.t, args: list(Typ.t))
-    : Exp.t =>
-  switch (args) {
-  | [] => ctor
-  | [arg] => TypAp(ctor, arg) |> rewrap
-  | [_, _, ..._] => TypAp(ctor, TypTuple(args) |> Typ.temp) |> rewrap
-  };
 
 /* The number of arrows in a constructor's schema: none for a nullary
    constructor, one for a constructor with a payload. */
@@ -139,37 +98,74 @@ let is_poly = (ty: Typ.t): bool =>
   | Sig(_) => false
   };
 
-/* Use the arguments of the owning alias at the result, or an unknown
-   per parameter when nothing is said about them. A constructor expected
-   at a poly type stays polymorphic until explicitly instantiated. */
-let instantiation_args_for = (~allow_poly, ctx: Ctx.t, typ: Typ.t, ana: Typ.t) => {
-  let arity = schema_arity(typ);
-  let fallback = () =>
-    List.init(arity, ~f=_ => Unknown(Internal) |> Typ.temp);
-  switch (Ctx.result_head_name_of(typ)) {
-  | None => allow_poly && is_poly(Typ.strip_wrappers(ana)) ? [] : fallback()
-  | Some(owner) =>
-    let ana_head = Typ.unfold_to_family(ctx, ~owner, ana);
-    if (allow_poly && is_poly(ana_head)) {
-      [];
-    } else {
-      let target =
-        result_of_arrow_to_owner(
-          ctx,
-          ~owner,
-          ~arrows=schema_arrows(typ),
-          ana_head,
-        );
-      let (head, args) = Typ.head_and_args(target);
-      /* `T(a, b)` and `T(a)(b)` give the same. */
-      let args = List.concat_map(args, ~f=TypDeferral.slots);
-      switch (Typ.var_of(head)) {
-      | Some(head_name)
-          when TyVar.equal(head_name, owner) && List.length(args) == arity => args
-      | Some(_)
-      | None => fallback()
-      };
-    };
+let applications = ty => {
+  let (name, args) = Typ.head_and_args(ty);
+  [
+    {
+      IdTagged.IdTag.name,
+      args,
+    },
+    ...Typ.names_of(ty),
+  ];
+};
+let slots = List.concat_map(~f=TypDeferral.slots);
+
+/* What [ty], or its result after [arrows] arrows, has where [owner] has its
+   parameters, if it is [owner] applied. The meet of two such types is written
+   out, and says by its names that it is one. */
+let args_of_owner =
+    (~arrows=0, ctx: Ctx.t, ~owner: TyVar.t, ty: Typ.t): option(list(Typ.t)) => {
+  let result =
+    Typ.unfold_to_family(ctx, ~owner, ty)
+    |> result_of_arrow_to_owner(ctx, ~owner, ~arrows);
+  List.find_map(applications(result), ~f=({ name, args }) =>
+    Option.exists(Typ.var_of(name), ~f=TyVar.equal(owner))
+      ? Some(slots(args)) : None
+  );
+};
+
+/* A name can still say what its arguments were when its definition
+   discards them, as in type Q(u) = + Q(Int). Either type can be the one
+   written by an alias of the other's name, as in type P(u) = Q(u). */
+let shared_arguments = (ctx, ty, other) =>
+  applications(ty)
+  @ applications(other)
+  |> List.filter_map(~f=({ IdTagged.IdTag.name, _ }) => Typ.var_of(name))
+  |> List.stable_dedup(~compare=TyVar.compare)
+  |> List.concat_map(~f=owner =>
+       switch (args_of_owner(ctx, ~owner, ty)) {
+       | Some(args) when List.exists(args, ~f=Typ.is_open) =>
+         switch (
+           Option.map(args_of_owner(ctx, ~owner, other), ~f=List.zip(args))
+         ) {
+         | Some(Ok(pairs)) => pairs
+         | Some(Unequal_lengths)
+         | None => []
+         }
+       | Some(_)
+       | None => []
+       }
+     );
+
+/* A matching result can supply an instance. Otherwise an expression
+   keeps the schema until its arguments are inferred. A pattern projects
+   the parameters from the scrutinee, even if it is still open. */
+let instantiation_args_for = (~allow_poly, ctx, typ, binder, ana) => {
+  let binders = TPat.binders_of(binder);
+  let owner = Ctx.result_head_name_of(typ);
+  let arrows = schema_arrows(typ);
+  switch (Option.bind(owner, ~f=owner => args_of_owner(~arrows, ctx, ~owner, ana))) {
+  | Some(args) when List.length(args) == List.length(binders)
+                    && !(allow_poly && List.exists(args, ~f=Typ.is_open)) => args
+  | _ when allow_poly => []
+  | _ =>
+    let result = arrows == 0 ? ana : snd(MatchedTyp.arrow_tolerant(ctx, ana));
+    List.mapi(binders, ~f=(i, _) =>
+      switch (owner) {
+      | Some(owner) => Typ.part_of_unknown(Argument(owner, i), result)
+      | None => Unknown(Internal) |> Typ.temp
+      }
+    )
   };
 };
 
@@ -179,34 +175,40 @@ let instantiation_args_for = (~allow_poly, ctx: Ctx.t, typ: Typ.t, ana: Typ.t) =
 let constructors =
     (~own=?, ctx: Ctx.t, typ: Typ.t)
     : option((list(list(TPat.t)), Typ.sum_map)) => {
-  let rec go = (ctx: Ctx.t, ty: Typ.t) => {
+  let rec go = (~above=[], ctx: Ctx.t, ty: Typ.t) => {
     let ty = Typ.weak_head_normalize(~apply=false, ctx, ty);
     switch (Typ.term_of(ty)) {
-    | Sum(ctrs) => Some(([], ctrs))
+    | Sum(ctrs) => Some((List.rev(above), ctrs))
     /* A disputed member keeps its variants under its parameters. */
     | Unknown(Hole(MultiHole([Typ({ term: Sum(ctrs), _ })])))
         when Option.is_none(own) =>
-      Some(([], ctrs))
+      Some((List.rev(above), ctrs))
     | TypAbs(params, body) =>
       let (ctx, params, body) = Typ.under_binder(ctx, params, body);
-      go(ctx, body)
-      |> Option.map(~f=((groups, ctrs)) =>
-           ([TPat.binders_of(params), ...groups], ctrs)
-         );
+      let group = TPat.binders_of(params);
+      go(~above=[group, ...above], ctx, body);
     | Rec(binder, body) =>
       let (ctx, binder, body) = Typ.under_binder(ctx, binder, body);
-      go(ctx, body)
+      go(~above, ctx, body)
       |> Option.map(~f=((groups, ctrs)) => {
            /* A family's own constructors refer to it by its name, which is
               in scope wherever they are. */
+           let head = Option.value_map(own, ~default=typ, ~f=snd);
            let by_name =
              !List.is_empty(groups)
-             && Option.exists(own, ~f=Id.equal(TPat.rep_id(binder)));
+             && Option.exists(own, ~f=((id, _)) => Id.equal(id, TPat.rep_id(binder)));
+           /* In T = rec R -> abs a -> rec S -> ... , R stands for T
+              and S for T(a). Keep the arguments even when they occur
+              only in recursive calls. */
+           let self =
+             List.is_empty(groups)
+               ? ty
+               : Ctx.result_type_for_params(head, List.rev(above));
            (
              groups,
              by_name
                ? ctrs
-               : ConstructorMap.map_preserving(Typ.subst(ty, binder), ctrs),
+               : ConstructorMap.map_preserving(Typ.subst(self, binder), ctrs),
            );
          });
     | Unknown(_)
@@ -352,12 +354,12 @@ let resolve =
       /* A pattern already given its type by the scrutinee needs no
          instantiation. A bare polymorphic pattern gets unknown arguments. */
       | Poly(binder, body) when allow_poly || is_poly(syn) =>
-        let type_args = instantiation_args_for(~allow_poly, ctx, schema, ana);
+        let type_args = instantiation_args_for(~allow_poly, ctx, schema, binder, ana);
         let binders = TPat.binders_of(binder);
         let typ =
           !List.is_empty(type_args)
           && List.length(type_args) == List.length(binders)
-            ? Typ.subst_many(type_args, binders, body) : syn;
+            ? Typ.subst_many(type_args, binders, body) : schema;
         {
           annotation: schema,
           type_args,
@@ -371,8 +373,8 @@ let resolve =
   };
 };
 
-let declaration_if_unsaid = (ctx, name, ana) =>
-  switch (resolve(ctx, name, ana, None)) {
+let declaration_if_unsaid = (~allow_poly, ctx, name, ana) =>
+  switch (resolve(~allow_poly, ctx, name, ana, None)) {
   | { annotation, type_args: [_, ..._] as args, _ }
       when List.for_all(args, ~f=Typ.is_unknown) =>
     Some(annotation)
@@ -387,9 +389,13 @@ let typ_if_unsaid = (info: Info.t) =>
       cls: Exp(Constructor),
       user_term: { term: Constructor(name, _), _ },
       ctx,
-      ana,
+      syn_ty,
       _,
-    })
+    }) =>
+    /* A bare constructor has its schema. For an instance the arguments
+       can come from the payload as well as from the expected result. */
+    is_poly(syn_ty)
+      ? Some(syn_ty) : declaration_if_unsaid(~allow_poly=true, ctx, name, syn_ty)
   | InfoPat({
       cls: Pat(Constructor),
       user_term: { term: Constructor(name, _), _ },
@@ -397,8 +403,8 @@ let typ_if_unsaid = (info: Info.t) =>
       ana,
       _,
     }) =>
-    declaration_if_unsaid(ctx, name, ana)
-  /* Only a constructor expression or pattern can be used at unsaid type arguments. */
+    declaration_if_unsaid(~allow_poly=false, ctx, name, ana)
+  /* Only a constructor can be used at unsaid type arguments. */
   | _ => None
   };
 

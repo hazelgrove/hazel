@@ -996,7 +996,7 @@ let tpat_binder = (exp: t): option(TPat.t) =>
  * enclosing scope. An item of a module binds over the items after it, but
  * for an evaluated one, whose value is already put into them. */
 let free_vars_with =
-    (~include_builtins: bool, ~visit=(_, _, _) => (), e: t): list(Var.t) => {
+    (~include_builtins=false, ~include_constructors=false, ~visit=(_, _, _) => (), e: t): list(Var.t) => {
   let found = ref([]);
   let find = (bound, x) =>
     if (!List.exists(bound, ~f=(b: Binding.t) => String.equal(b.name, x))) {
@@ -1015,6 +1015,9 @@ let free_vars_with =
       if (include_builtins) {
         find(bound, x);
       }
+    | Constructor(x, _) =>
+      if (include_constructors) {find(bound, x);};
+      ignore(cont(e));
     | Fun(p, body, t, _) =>
       Option.iter(~f=go_typ(bound), t);
       go_pat(bound, p);
@@ -1093,7 +1096,6 @@ let free_vars_with =
     | Deferral(_)
     | Undefined
     | Atom(_)
-    | Constructor(_)
     | ListLit(_)
     | TypFun(_)
     | Tuple(_)
@@ -1155,7 +1157,8 @@ let free_vars_with =
   List.dedup_and_sort(~compare=String.compare, found^);
 };
 
-let free_vars = e => free_vars_with(~include_builtins=false, e);
+let free_vars = e => free_vars_with(e);
+let free_names = e => free_vars_with(~include_constructors=true,e);
 
 /* A type alias can put a quoted value under another binder of the
    same name. Its occurrence still identifies the original binder.

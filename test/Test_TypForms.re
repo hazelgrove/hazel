@@ -666,35 +666,23 @@ let constructor_tests = [
         ap("Flip", [int_(), bool_()]),
         [bool_(), int_()],
       );
-      check_args(
-        "no expected type",
-        "Two",
-        unknown(),
-        [unknown(), unknown()],
-      );
+      check_args("no expected type", "Two", unknown(), []);
       check_args("monomorphic", "Red", var("Color"), []);
       check_args("undeclared", "Unbound", int_(), []);
-      /* Against any form, one argument per parameter, except that a `poly`
-         expected type leaves the constructor polymorphic. */
+      /* None of these forms names the owning alias. Patterns can
+         still match on a scrutinee whose type is unknown. */
       each((n, ana) => {
-        let arity = k => String.is_prefix(n, ~prefix="poly") ? 0 : k;
-        check(int, n, arity(1), List.length(args("Some", ana)));
-        check(int, n, arity(2), List.length(args("Two", ana)));
-        check(
-          int,
-          n ++ " in a pattern",
-          1,
-          List.length(
-            ConstructorStaticsHelpers.resolve(
-              ~allow_poly=false,
-              ctx,
-              "Some",
-              ana,
-              None,
-            ).
-              type_args,
-          ),
-        );
+        check(int, n, 0, List.length(args("Some", ana)));
+        check(int, n, 0, List.length(args("Two", ana)));
+        let (pat, _) =
+          ConstructorStaticsHelpers.pat_typ(
+            ~is_ap_head=true,
+            ctx,
+            "Some",
+            ana,
+            None,
+          );
+        check(bool, n ++ " in a pattern", true, Typ.is_arrow(pat));
         ignore(args("Some", arrow(int_(), ana)): list(Typ.t));
         ignore(
           args("Some", t(ProdProjection(ana, label_of(Label("x"))))):
@@ -718,24 +706,6 @@ let constructor_tests = [
         ignore(ConstructorStaticsHelpers.exp_typ(ctx, "Some", ana, None));
         ignore(MatchedTyp.ana_ctr_decl(ctx, "Some", ana));
       });
-    },
-  ),
-  test_case(
-    "a type application on a constructor bundles its arguments",
-    `Quick,
-    () => {
-      let ctor = exp(Constructor("C", None));
-      let wrap = args =>
-        ConstructorStaticsHelpers.wrap_typ_param_aps(ctor, args).term;
-      check(bool, "none", true, Stdlib.(wrap([]) == ctor.term));
-      switch (wrap([int_()]), wrap([int_(), bool_()])) {
-      | (TypAp(_, one), TypAp(_, { term: TypTuple(two), _ })) =>
-        same("one", int_(), one);
-        check(int, "two", 2, List.length(two));
-      /* A wildcard on purpose: any shape but the two applications means the
-         arguments were not bundled as expected. */
-      | _ => fail("expected type applications")
-      };
     },
   ),
 ];

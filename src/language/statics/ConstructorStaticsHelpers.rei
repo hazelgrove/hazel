@@ -1,11 +1,9 @@
 include (module type of StaticsBase);
-let syn_marks_match:
-  (Ctx.t, list(Typ.t), list(Id.t)) => (Typ.t, list(Mark.t));
 let ctr_ana_typ: (Ctx.t, Typ.t, Constructor.t) => option(Typ.t);
 /* Parameters and constructors of a sum declaration, with its own
    name still in scope at the binder [own], when given. */
 let constructors:
-  (~own: Id.t=?, Ctx.t, Typ.t) => option((list(list(TPat.t)), Typ.sum_map));
+  (~own: (Id.t, Typ.t)=?, Ctx.t, Typ.t) => option((list(list(TPat.t)), Typ.sum_map));
 /* The type and marks at one use, along with the type annotation and
    implicit arguments for elaboration. When a constructor is already
    annotated, that annotation selects its type. */
@@ -25,15 +23,17 @@ let resolve:
     option(option(Typ.t))
   ) =>
   resolved;
-/* [ctor] applied to [args] as one type application (`C@<A>` or
-   `C@<A, B>`); [rewrap] builds the outer node. */
-let wrap_typ_param_aps:
-  (~rewrap: Exp.term => Exp.t=?, Exp.t, list(Typ.t)) => Exp.t;
+/* The arguments that a type has if it is this type constructor applied, through
+   any aliases; of a function of so many [arrows], those of its result. */
+let args_of_owner:
+  (~arrows: int=?, Ctx.t, ~owner: TyVar.t, Typ.t) => option(list(Typ.t));
+/* The open arguments of a name paired with those of the
+   same name in the other type. */
+let shared_arguments: (Ctx.t, Typ.t, Typ.t) => list((Typ.t, Typ.t));
 /* Whether a type is a `poly` as it stands, not under parentheses or by an
    alias. */
 let is_poly: Typ.t => bool;
-/* The type constructor [name] is declared with, a `poly`, where [ana] says
-   none of its type arguments: [exp_typ] and [pat_typ] use it at unknown ones. */
+/* The declaration for a constructor at entirely unknown arguments. */
 let typ_if_unsaid: Info.t => option(Typ.t);
 /* The type of constructor [name] where [ana] is expected, and its marks, in
    an expression and in a pattern: a polymorphic constructor's schema at the

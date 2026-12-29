@@ -264,8 +264,8 @@ let design =
     },
   );
 
-/* `a` is a type variable of the definition of `f`, which uses it: so it gets a
-   `typfun`, in which `same` is not at its type yet. A module `a` does neither. */
+/* `a` is a type variable of the definition of `f`, which uses it. A module `a`
+   is not. */
 let variable_or_module = (binder, t) =>
   "let same : b -> b = fun x -> x in let f : a -> a = let n = ("
   ++ binder
@@ -273,7 +273,6 @@ let variable_or_module = (binder, t) =>
   ++ t
   ++ ")) in same in f@<Bool>(true)";
 let variable_is_used = [
-  "same: same has type b -> b; it needs a type argument, e.g. same@<Int>",
   "u: Expected a signature or tuple type, found type a",
 ];
 

@@ -1046,6 +1046,8 @@ and gen_quantified_definition = (scope, st) => {
   /* No other name of the program has a number as high. */
   let counter = ref(1000 * (1 + scope.count));
   let env: Quantified.env = {
+    is_said: false,
+    with_helpers: false,
     values:
       List.filter_map(variables(scope, ~quotable=false), ~f=((x, t)) =>
         Option.map(to_quantified(t), ~f=t => (x, t))

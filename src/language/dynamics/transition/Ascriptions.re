@@ -34,8 +34,15 @@ let with_variables = (tys: list(Typ.t)): Ctx.t =>
    through must still go through then. So types that differ in a label hole do not
    meet yet, and a cast between them waits. The same hole on both sides is no
    difference. */
-let meet_for_good = (ty1: Typ.t, ty2: Typ.t): option(Typ.t) =>
-  Typ.meet(~labels_known=true, with_variables([ty1, ty2]), ty1, ty2);
+let meet_for_good =
+    (~reorder_payload=false, ty1: Typ.t, ty2: Typ.t): option(Typ.t) =>
+  Typ.meet(
+    ~labels_known=true,
+    ~reorder_payload,
+    with_variables([ty1, ty2]),
+    ty1,
+    ty2,
+  );
 
 /* Whether [ty1] says all that [ty2] does, whatever their variables stand for. */
 let says_all = (ty1: Typ.t, ty2: Typ.t): bool =>
@@ -50,12 +57,18 @@ let meet_with_payload = (ty_con: Typ.t, ty: Typ.t): option(Typ.t) =>
   if (Typ.has_hole_item(ty_con) || Typ.has_hole_item(ty)) {
     let* _ =
       meet_for_good(
+        ~reorder_payload=true,
         Typ.hole_signatures_to_unknown(ty_con),
         Typ.hole_signatures_to_unknown(ty),
       );
-    Typ.meet(with_variables([ty_con, ty]), ty_con, ty);
+    Typ.meet(
+      ~reorder_payload=true,
+      with_variables([ty_con, ty]),
+      ty_con,
+      ty,
+    );
   } else {
-    meet_for_good(ty_con, ty);
+    meet_for_good(~reorder_payload=true, ty_con, ty);
   };
 
 /* Whether pushing an ascription through a list's or tuple's parts gave
@@ -126,11 +139,7 @@ type refinement =
 let is_nullary = (d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
   | Constructor(_, Some(Some(ty))) =>
-    switch (Option.map(unroll(ty), ~f=Typ.term_of)) {
-    | Some(Arrow(_) | Poly(_)) => false
-    /* Its own type is that of the value. */
-    | _ => true
-    }
+    !Option.exists(unroll(ty), ~f=Typ.is_arrow(~under_polys=true))
   /* A free one is not known to take none. */
   | _ => false
   };
@@ -1380,20 +1389,30 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         };
       };
     | (Constructor(c, Some(Some(ty_con))), _) =>
-      switch (Option.map(unroll(ty_con), ~f=Typ.term_of)) {
-      /* The cast stays, and looks at the argument (cast_function), which the
-         constructor does not. It is the constructor's own, or says more. */
-      | Some(Arrow(_) | Poly(_)) => None
-      /* A constructor without an argument is a value of the sum: it has what the
-         two types say from here on. */
-      | _ =>
-        let+ refinement = refinement(ty_con, t);
-        switch (refinement) {
-        | Same => e
-        | To(ty) =>
+      /* Keep a function cast for its argument. A nullary constructor
+         already is a value. Keep its schema at a polymorphic cast so
+         an explicit type application can still specialize it. */
+      if (is_nullary(e)) {
+        let own =
+          switch (t_unrolled.term) {
+          | Poly(_) => ty_con
+          /* At any other type it is a value, of the schema's instance. */
+          | _ => DHExp.value_type(ty_con)
+          };
+        let+ refinement = refinement(own, t);
+        let ty =
+          switch (refinement) {
+          | Same => own
+          | To(ty) => ty
+          };
+        if (phys_equal(ty, ty_con)) {
+          e;
+        } else {
           let (_, rewrap) = DHExp.unwrap(e);
           Constructor(c, Some(Some(ty))) |> rewrap;
         };
+      } else {
+        None;
       }
     | (ProofObject(e1), ProofOf(e2))
         when Exp.fast_equal_ignoring_list_types(e1, e2) =>

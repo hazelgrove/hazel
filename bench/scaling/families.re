@@ -221,6 +221,69 @@ let nested_called =
 let test_chain = (n: int): string =>
   repeat(n, i => Printf.sprintf("test %s > 0 end;\n", lit(i))) ++ "7";
 
+/* A definition that leaves out a type argument is walked by statics once more, and
+   with it all that is in it (docs/type-inference.md). In the next two, what is
+   inside, or after, is not to be gone through again: work would double with each
+   i. */
+let with_id = (text: string): string =>
+  "let id : a -> a = fun x -> x in\n" ++ text;
+
+/* let u0 = (let y = id(...) in y) + 1000 in u0
+   where the argument is the next. The definition of u leaves out nothing itself,
+   and that of y does. */
+let nested_type_arguments = (n: int): string => {
+  let rec go = i =>
+    i == n
+      ? "1"
+      : Printf.sprintf(
+          "let u%d = (let y = id((%s)) in y) + %s in u%d",
+          i,
+          go(i + 1),
+          lit(i),
+          i,
+        );
+  with_id(go(0));
+};
+
+/* Each definition depends on the callback's parameter, which still
+   has an open type on the first walk of the enclosing call. */
+let callbacks = (~fn, n) => {
+  let rec go = i => {
+    let xs = i == 0 ? "[(a=1)]" : Printf.sprintf("[x%d]", i - 1);
+    let body = i + 1 == n ? Printf.sprintf("x%d", i) : go(i + 1);
+    Printf.sprintf(
+      "umap(%s, fun x%d -> let y%d = %s%s in y%d%s)",
+      xs,
+      i,
+      i,
+      fn ? "fun _ -> " : "",
+      body,
+      i,
+      fn ? "(0)" : "",
+    );
+  };
+  "let umap : ([a], a -> b) -> [b] = fun (xs,f) -> case xs | [] => [] | x :: ys => f(x) :: umap@<a,b>(ys,f) end in "
+  ++ go(0);
+};
+
+/* The result type at each level holds the same inner type in
+   the body of Option and in its name. */
+let nested_named_arguments = n =>
+  "let so : a -> Option(a) = fun x -> Some(x) in "
+  ++ "let no : Int -> Option(a) = fun _ -> None in "
+  ++ repeat(n, i => "[no(" ++ lit(i) ++ "), so(")
+  ++ "1"
+  ++ repeat(n, _ => ")]");
+
+/* theorem t0 = id(1000) == 1 in theorem t1 = id(1001) == 1 in ... 7 */
+let theorem_chain = (n: int): string =>
+  with_id(
+    repeat(n, i =>
+      Printf.sprintf("theorem t%d = id(%s) == 1 in\n", i, lit(i))
+    )
+    ++ "7",
+  );
+
 /* As nested functions, but each calls itself, so statics takes the recursive
    path at every level. */
 let call_inner = (i, inner) =>
@@ -730,6 +793,48 @@ let editor_families: list(t) = [
     edit_after: middle_lit,
     largest: 16,
     by_typing: false,
+    probed: false,
+  },
+  {
+    name: "nested constructor functions",
+    text: nested_called(~body=(_, inner) => "Some(" ++ inner ++ ")"),
+    edit_after: n => Printf.sprintf("in f%d(1", n / 2),
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "nested named arguments",
+    text: nested_named_arguments,
+    edit_after: middle_lit,
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "callback lets",
+    text: callbacks(~fn=false),
+    edit_after: n => "y" ++ string_of_int(n / 2),
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "callback functions",
+    text: callbacks(~fn=true),
+    edit_after: n => "y" ++ string_of_int(n / 2),
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "nested type arguments",
+    text: nested_type_arguments,
+    edit_after: middle_lit,
+    largest: 16,
+    probed: false,
+  },
+  {
+    name: "theorem chain",
+    text: theorem_chain,
+    edit_after: middle_lit,
+    largest: 16,
     probed: false,
   },
   {

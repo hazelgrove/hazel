@@ -550,7 +550,7 @@ let read = (~any_kind=?, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
 let bind_constructors = (ctx: Ctx.t, decl: t): Ctx.t =>
   switch (
     ConstructorStaticsHelpers.constructors(
-      ~own=TPat.rep_id(decl.binder),
+      ~own=(TPat.rep_id(decl.binder), Typ.temp(Var(decl.name))),
       ctx,
       decl.typ,
     )

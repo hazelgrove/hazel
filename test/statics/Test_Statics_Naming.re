@@ -1818,7 +1818,7 @@ let types_said =
   let text =
     List.fold(
       [
-        "; apply it to type arguments, e.g. ",
+        "; a function is polymorphic only where",
         "; missing label",
         "; unexpected label",
       ],
@@ -2267,6 +2267,72 @@ let meeting_laws =
       },
     );
 
+type instances = {
+  bindings: string,
+  ways: list(string),
+};
+let gen_instance = rs => {
+  /* Compare the same join with and without the inferred element's
+     ascription. Grouping into sublists would settle it on its own. */
+  let (arg, ty) = pick([("1", "Int"), ("(1,2)", "(a=Int,b=Int)")], rs);
+  let use =
+    pick(["None", "n", "Some(" ++ arg ++ ")", "z(" ++ arg ++ ")"], rs);
+  {
+    bindings:
+      sprintf(
+        "type Found = Option(%s) in let f : Found = None in let z : a -> Option(a) = fun x -> Some(x) in let n : Option(a) = None in ",
+        ty,
+      ),
+    ways: [
+      sprintf("[f, (%s : Found)]", use),
+      sprintf("[f, %s]", use),
+      sprintf("[%s, f]", use),
+    ],
+  };
+};
+let instance_tests = [
+  test("An inferred payload follows the name and labels", () => {
+    let before = "let p : Option((a=Int,b=Int)) = Some@<(a=Int,b=Int)>(a=1,b=2) in ";
+    List.iter(
+      [
+        "[p, Some((1,2))]",
+        "[Some((1,2)), p]",
+        "[p, Some@<(a=Int,b=Int)>((1,2))]",
+      ],
+      ~f=it => {
+        let exp = parse_exp(before ++ it);
+        let (infos, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        let info =
+          Statics.Map.lookup_exp(Exp.rep_id(exp), infos) |> Option.value_exn;
+        List.iter([info.syn_ty, info.elab_syn_ty], ~f=ty =>
+          Alcotest.(check(string))(
+            it,
+            "[Option((a=Int, b=Int))]",
+            Typ.pretty_print(ty),
+          )
+        );
+      },
+    );
+  }),
+];
+let instances =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=80,
+    "an inferred instance follows the written name in either order",
+    QCheck.make(gen_instance, ~print=m =>
+      m.bindings ++ String.concat(m.ways, ~sep=", ")
+    ),
+    m =>
+    List.for_all(
+      m.ways,
+      ~f=way => {
+        let (ctx, ty) = last(m.bindings ++ "let it = " ++ way ++ " in it");
+        String.equal(shown(ctx, ty), "[Found]");
+      },
+    )
+  );
 let tests = (
   "Statics.Naming",
   kept_tests
@@ -2276,5 +2342,7 @@ let tests = (
   @ together_tests
   @ laws
   @ meeting_laws
+  @ instance_tests
+  @ instances
   @ read_back,
 );

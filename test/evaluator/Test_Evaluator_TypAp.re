@@ -130,6 +130,41 @@ let tests = (
         );
       },
     ),
+    /* At ? the base checker already specializes a literal. Binding it at
+       its schema first sends the still-polymorphic value down the same path. */
+    test_case(
+      "constructors at their schema through ?",
+      `Quick,
+      () => {
+        let none = "let n : poly a -> Option(a) = None in let x : ? = n in ";
+        let some = "let s : poly a -> a -> Option(a) = Some in let x : ? = s in ";
+        let match_ = "case x | None => 0 | Some(y) => y end";
+        List.iter(
+          [
+            ("let x : ? = None in " ++ match_, "0"),
+            (none ++ "case x | None => true | _ => false end", "true"),
+            (none ++ match_, "0"),
+            (
+              none
+              ++ "let v : Option(Int) = x in case v | None => 0 | Some(y) => y end",
+              "0",
+            ),
+            (none ++ "x == x", "true"),
+            (none ++ "x == None@<Int>", "true"),
+            (none ++ "x@<Int> == None@<Int>", "true"),
+            (some ++ "x(3) == Some@<Int>(3)", "true"),
+            (some ++ "x@<Int>(3) == Some@<Int>(3)", "true"),
+          ],
+          ~f=((src, expected)) =>
+          check(
+            string,
+            src,
+            expected,
+            printed_with_ascriptions(parse_and_evaluate(src)),
+          )
+        );
+      },
+    ),
     /* A deferred type argument, `Result(String, _)`: the constructors
        instantiate at the arguments supplied later, and evaluation sees
        the same type as the full application. */
@@ -268,33 +303,22 @@ let map : poly (a, b) -> (a -> b, [a]) -> [b] =
 map@<Int, Int>((fun x -> x + 1), [1, 2, 3])|},
       )
     ),
-    /* Prelude `Option(a)` and `Either(a, b)` are now parameterized;
-       constructor uses without explicit `@<>` rely on auto-instantiation
-       with `?` for the missing type args (gradually-typed). */
+    /* Some supplies its parameter. R supplies only the second. */
     test_case(
       "Prelude Option: Some(3) evaluates without explicit type-arg",
       `Quick,
       () => {
         let (ok, _) = evaluated_is_self_typed_ctr({|Some(3)|}, "Some");
-        check(
-          bool,
-          "Some specialized via auto-instantiation under ana=?",
-          true,
-          ok,
-        );
+        check(bool, "Some specialized at the type of its payload", true, ok);
       },
     ),
     test_case(
-      "Prelude Either: R(true) evaluates without explicit type-arg",
+      "Prelude Either: R(true) with an unknown left type",
       `Quick,
       () => {
-        let (ok, _) = evaluated_is_self_typed_ctr({|R(true)|}, "R");
-        check(
-          bool,
-          "R specialized via auto-instantiation under ana=?",
-          true,
-          ok,
-        );
+        let (ok, _) =
+          evaluated_is_self_typed_ctr({|R@<?, Bool>(true)|}, "R");
+        check(bool, "R specialized with an unknown left type", true, ok);
       },
     ),
     test_case(
@@ -729,11 +753,11 @@ let g = fun (y : T) -> y in
       List.iter(
         [
           (
-            "let eq = typfun a -> fun (x : a, y : a) -> x == y in let v = None in let x : Option(Int -> Int) = v in eq@<Option(Int -> Int)>(x, x)",
+            "let eq = typfun a -> fun (x : a, y : a) -> x == y in let v = None@<?> in let x : Option(Int -> Int) = v in eq@<Option(Int -> Int)>(x, x)",
             "None == None",
           ),
           (
-            "let eq = typfun a -> fun (x : a, y : a) -> x == y in let v = L(1) in let x : Either(Int, Int -> Int) = v in eq@<Either(Int, Int -> Int)>(x, x)",
+            "let eq = typfun a -> fun (x : a, y : a) -> x == y in let v = L@<Int, ?>(1) in let x : Either(Int, Int -> Int) = v in eq@<Either(Int, Int -> Int)>(x, x)",
             "L(1) == L(1)",
           ),
           (
@@ -936,9 +960,9 @@ let g = fun (y : T) -> y in
             "let x : poly a -> a -> Option(a) = Some in let f : ? = x in let g : poly b -> b -> Option(b) = f in g",
             "Some",
           ),
-          /* At `?` it was given a type, so this cast has failed. */
+          /* The instance is monomorphic, so the cast to a poly fails. */
           (
-            "let x : ? = Some in let f : poly b -> b -> ? = x in f",
+            "let x : ? = Some@<?> in let f : poly b -> b -> ? = x in f",
             "Some:(poly b -> b -> ?)",
           ),
           (

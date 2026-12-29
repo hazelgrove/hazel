@@ -51,6 +51,16 @@ let value_positions: Exp.t => list(Exp.t);
    expression may be. */
 let labeled_literal: Exp.t => option(list(TupleEntry.t(Exp.t)));
 /* The same for a tuple pattern with labels of its own */
+/* A labeled literal refused a lift, its missing labels and the type within. */
+let refused_labels:
+  (Ctx.t, Typ.t, Exp.t) =>
+  option(
+    (
+      list(TupleEntry.t(Exp.t)),
+      (LabeledTuple.label, list(LabeledTuple.label), Typ.t),
+    ),
+  );
+/* The entries of a tuple pattern with labels of its own */
 let labeled_pattern: Pat.t => option(list(TupleEntry.t(Pat.t)));
 /* Whether an expression is such a literal or a module that is written out, or
    has one in a value position */
@@ -61,6 +71,15 @@ let gives_labeled_literal: Exp.t => bool;
 let labels_missing_around:
   (Ctx.t, Typ.t, list(TupleEntry.t('e))) =>
   option((list(LabeledTuple.label), Typ.t));
+/* The entries in field order and the types to check them against.
+   A join may be lifted even when it has labels, as its branches are
+   checked separately. None for a mismatch or an unknown with no fields. */
+let match_literal:
+  (Ctx.t, ~joined: bool, Typ.t, list(TupleEntry.t('e))) =>
+  option((list(TupleEntry.t('e)), list(TupleEntry.t(Typ.t))));
+let infer_labels:
+  (list(TupleEntry.t('e)), list(TupleEntry.t(Typ.t))) =>
+  list((option(string), TupleEntry.t('e)));
 let shape_mismatch_message:
   (~written_size: int=?, Ctx.t, ~ana: Typ.t, ~syn: Typ.t) =>
   option(list(Message.part));

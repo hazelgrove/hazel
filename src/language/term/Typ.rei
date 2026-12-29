@@ -269,6 +269,9 @@ let is_bound: (Ctx.t, TyVar.t) => bool;
    application of a type with names is that of each name. */
 let names_of: t => list(IdTagged.IdTag.called);
 
+/* [ty] with [f] of the arguments of the names it was written by. */
+let map_names: (~paths: bool=?, ~f: t => t, t) => t;
+
 /* ty as it is displayed: each unknown that keeps the token it was written
    as (an unbound type name, or an invalid one) made an unknown that keeps
    none. Displayed, the token would read as a type of that name, which a
@@ -836,9 +839,10 @@ let recursive_def: (TPat.t, t) => alias_def;
    (TupleEntry.line_up_all, `shared_holes`). Two signatures meet when they
    have the same members, in any order, but for those a hole among the other's
    items stands for, and the types of each meet, read on their own; the meet
-   lists the first one's members in its order. With `labels_known`, a
-   signature hole meets only a copy of that very hole. */
-let meet: (~labels_known: bool=?, Ctx.t, t, t) => option(t);
+   lists the first one's members in its order. With [labels_known], a signature hole meets only a copy of that very hole. With [reorder_payload],
+   a constructor cast may put named tuples in the second type's order. */
+let meet:
+  (~labels_known: bool=?, ~reorder_payload: bool=?, Ctx.t, t, t) => option(t);
 
 /* As TypHash.hash, distinguishing signature holes by site as a cast does. */
 let hash_for_cast: t => option(TypHash.t);
@@ -895,6 +899,23 @@ let is_own_head: t => bool;
 let get_sum_constructors: (Ctx.t, t) => option(sum_map);
 
 let is_syn: t => bool;
+/* The [meet] of two types, if they have one, and the parts of them that are a `?`
+   in at least one, side by side, each with the ctx it is read in, in the order
+   that the meet comes to them. [on_pair] sees the pairs before unfolding. */
+let meet_parts:
+  (~on_pair: (Ctx.t, t, t) => unit=?, Ctx.t, t, t) =>
+  option((t, list((Ctx.t, t, t))));
+/* Those parts alone, also of two types that have no meet: what does not agree is
+   left out, so `(?, Int)` and `(Bool, Bool)` still have the `?` beside the first
+   Bool. Of two that do not agree it does not look under a binder. */
+let unknown_parts:
+  (~on_pair: (Ctx.t, t, t) => unit=?, Ctx.t, t, t) => list((Ctx.t, t, t));
+/* Whether a type argument that is looked for is in it (Unknown(Open(_))). */
+let is_open: t => bool;
+/* What stands for this part of a type that is `?`: of one that is looked for,
+   the part of that. */
+let part_of_unknown: (Grammar.type_part, t) => t;
+
 /* Exactly Unknown(SynSwitch), without is_syn's look-through. */
 let is_syn_switch: t => bool;
 let is_unknown: t => bool;

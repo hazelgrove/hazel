@@ -274,6 +274,10 @@ let ty_subst_many =
   };
 };
 
+/* A value used through ? gets one unknown per type parameter. */
+let unknown_arguments = tp =>
+  List.map(TPat.binders_of(tp), ~f=_ => Typ.temp(Unknown(Internal)));
+
 /* The type arguments of `e@<tau>` for the binders of [tpat]: one each
    from a `TypTuple` of matching length, or `tau` itself for a single
    binder. Any other arity is a type error, which statics marks unless the type
@@ -286,7 +290,7 @@ let type_args = (tpat: TPat.t, tau: Typ.t): (list(TPat.t), list(Typ.t)) => {
   (
     binders,
     List.length(args) == List.length(binders)
-      ? args : List.map(~f=_ => Typ.temp(Unknown(Internal)), binders),
+      ? args : unknown_arguments(tpat),
   );
 };
 
@@ -308,6 +312,18 @@ let rec constructor_type = (d: t): option(Typ.t) =>
   | Projector(_, d) => constructor_type(d)
   /* Another term. */
   | _ => None
+  };
+
+/* A constructor can still carry its schema when used as a value.
+   Its value type is the instance at unknown arguments. */
+let rec value_type = (ty: Typ.t) =>
+  switch (ty.term) {
+  | Poly(tp, body) =>
+    value_type(
+      Typ.subst_many(unknown_arguments(tp), TPat.binders_of(tp), body),
+    )
+  /* Only a poly is a schema: any other type is a value's own. */
+  | _ => ty
   };
 
 /* Atoms are comparable only within the same class. */
@@ -444,7 +460,7 @@ let rec comparable = (values: list(t)): bool =>
     | Constructor(_) =>
       let read = (term: term) =>
         switch (term) {
-        | Constructor(_, Some(Some(ty))) => Some((ty, None))
+        | Constructor(_, Some(Some(ty))) => Some((value_type(ty), None))
         | Ap(
             _,
             {

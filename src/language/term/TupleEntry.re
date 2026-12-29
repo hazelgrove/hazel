@@ -29,6 +29,21 @@ let label_status: t('e) => label_status =
   | Unlabeled(_) => NoLabel
   | Labeled(_, l, _) => Label.status(l);
 
+/* A field can move past any number of unnamed entries. Only the
+   unnamed entries need to agree in order and number. */
+let paths = entries => {
+  let labels = List.map(entries, ~f=label_status);
+  let n = List.count(labels, ~f=Poly.equal(NoLabel));
+  List.fold_map(labels, ~init=0, ~f=(i, label) =>
+    switch (label) {
+    | Named(name) => (i, Grammar.Field(name))
+    | NoLabel => (i + 1, Grammar.Entry(i, n))
+    | UnknownLabel => (i, Grammar.Other)
+    }
+  )
+  |> snd;
+};
+
 let label_unknown = (entry: t('e)): bool =>
   switch (label_status(entry)) {
   | UnknownLabel => true

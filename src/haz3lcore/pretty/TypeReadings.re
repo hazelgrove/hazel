@@ -16,16 +16,13 @@ type t = {
   ctx: Ctx.t,
   types,
   mark: option(Mark.t),
-  suggestion: option(list(Message.part)),
   lifted_ty: option(Typ.t),
   introduced_labels: list(LabeledTuple.label),
   reordered: bool,
 };
 
-let together = ({ types, suggestion, lifted_ty, _ }: t) =>
+let together = ({ types, lifted_ty, _ }: t) =>
   switch (types) {
-  | Self({ typ, _ }) when Option.is_some(suggestion) =>
-    Some([typ, ...Option.to_list(lifted_ty)])
   | Self(_)
   | Expected(_) => None
   | Equal(syn) => Some([syn, ...Option.to_list(lifted_ty)])
@@ -148,34 +145,16 @@ let lifted_ty_exp = (~m: option(Mark.t)=?, info: Info.exp): option(Typ.t) => {
   };
 };
 
-let exp = (~with_subject=false, info: Info.exp) => {
+let exp = (info: Info.exp) => {
   let mark = Mark.highest(info.marks);
   let ctx =
     Option.value_map(mark, ~default=info.typ_ctx, ~f=Info.ctx_of_mark(info));
-  /* When a missing type argument is the problem, the example takes
-     the place of the uninformative function expectation. */
-  let suggestion =
-    switch (mark) {
-    | Some(ExpectationMismatch({ syn, ana, _ })) =>
-      ImplicitQuantification.type_arguments_message(
-        ctx,
-        info.user_term,
-        ~with_subject,
-        ~ana,
-        ~syn,
-      )
-    /* Only ExpectationMismatch can report a missing type argument. */
-    | _ => None
-    };
   let lifted_ty = lifted_ty_exp(~m=?mark, info);
   let introduced_labels =
     introduced((i: Info.exp) => i.label_inference, info.label_inference);
   let reordered = reordered(info.label_inference);
   let types =
     switch (mark, info.message) {
-    | (Some(ExpectationMismatch({ syn, _ })), _)
-        when Option.is_some(suggestion) =>
-      Self(own(None, syn))
     | (Some(m), _) => marked(m, info.syn_ty, info.ana)
     | (None, Exp(msg)) =>
       let view = ok =>
@@ -199,7 +178,6 @@ let exp = (~with_subject=false, info: Info.exp) => {
     ctx,
     types,
     mark,
-    suggestion,
     lifted_ty,
     introduced_labels,
     reordered,
@@ -250,7 +228,6 @@ let pat = (info: Info.pat) => {
     ctx: info.ctx,
     types,
     mark,
-    suggestion: None,
     lifted_ty,
     introduced_labels,
     reordered,
