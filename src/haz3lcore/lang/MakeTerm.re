@@ -3038,19 +3038,21 @@ let consolidate_adopted = (terms, positions: TermData.t) =>
     | None => data
     | Some(term) =>
       let rep = Language.Any.rep_id(term);
-      switch (Id.Map.find(data, rep), Id.Map.find(data, id)) {
-      | (Some(outer), Some(own)) =>
-        Id.Map.set(
+      switch (Id.Map.find(data, rep)) {
+      | None => data
+      | Some(outer) =>
+        Id.Map.update(
           data,
-          ~key=id,
-          ~data={
-            ...outer,
-            root_piece: own.root_piece,
-            sort: own.sort,
-          },
+          id,
+          ~f=
+            fun
+            | Some(own) => {
+                ...outer,
+                root_piece: own.root_piece,
+                sort: own.sort,
+              }
+            | None => outer,
         )
-      | (Some(outer), None) => Id.Map.set(data, ~key=id, ~data=outer)
-      | (None, _) => data
       };
     }
   );

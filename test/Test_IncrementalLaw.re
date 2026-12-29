@@ -6,6 +6,25 @@ let checked = z => {
   MakeTerm.from_zip_for_sem(z, ~root=Exp);
 };
 
+/* An inner delimiter takes the enclosing term's extent, keeping
+   its own sort and piece. Both readers share this map update. */
+let adopted = (text, label, sort) => {
+  let z = loaded(~root=Exp, text);
+  let data = checked(z).term_data;
+  let source = MakeTerm.semantic_source(z);
+  let piece = Test_Editing.find_tiles_by_label(label, source) |> List.hd_exn;
+  let id = piece.id;
+  require("inner sort", Poly.equal(TermData.sort(id, data), sort));
+  require(
+    "inner tile",
+    Poly.equal(TermData.root_tile(id, data), Some(piece)),
+  );
+  require(
+    "outer extent",
+    Poly.equal(TermData.segment(id, data), Some(source)),
+  );
+};
+
 /* Inserting space before the first tuple moves the second one.
    Its term stays the same object and its index must change. */
 let moved_row = () => {
@@ -412,6 +431,15 @@ let tests = (
       () => {
         new_ids("1+(x=2, y=3)");
         new_ids("1+(x=2,y=3)");
+      },
+    ),
+    Alcotest.test_case(
+      "an absorbed delimiter spans the whole form",
+      `Quick,
+      () => {
+        adopted("[1,2]", [","], Exp);
+        adopted("{let x=1;let y=2}", [";"], Mod);
+        adopted("case 1 | _ => 2 end", ["|", "=>"], Rul);
       },
     ),
     Alcotest.test_case("a sibling gets a new parent", `Quick, beside_parent),
