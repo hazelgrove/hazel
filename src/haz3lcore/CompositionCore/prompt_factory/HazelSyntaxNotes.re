@@ -1,3 +1,5 @@
+let comments = "Write `# text #`. The next `#` closes the comment, even on a later line. Never put a `#` in the body or nest comments. Refer to issues as `# see issue 123 #` because `#123` would end the comment before the number. Always close the comment yourself. If the closer is missing, Hazel offers it at the end of the opening line.";
+
 let self = [
   "## Hazel language guide",
   "",
@@ -15,7 +17,7 @@ let self = [
   "7. **Sum types** (ADTs): `+ Ctor1 + Ctor2(Type)`. Each constructor prefixed with `+`.",
   "8. **List types**: `[Int]`, `[String]`.",
   "9. **Tests**: `test bool_expr end`. MUST end with `end`. Chain with `;`.",
-  "10. **Comments**: `# text #`. MUST have BOTH opening AND closing `#`. Cannot span multiple lines.",
+  "10. **Comments** " ++ comments,
   "11. **No dot-accessor** on plain tuples — use destructuring: `let (a, b) = tuple in ...`. Labeled-tuple/module fields DO use `.` (see Modules).",
   "12. **FORBIDDEN keywords**: `rec`, `switch`, `match`, `with`, `of`. NEVER use them.",
   "13. **Reserved words** — these lex as keyword forms and can NEVER be variable/function names (e.g. `eval` becomes the eval-filter keyword and misparses): `case`, `debug`, `eval`, `fix`, `forall`, `fun`, `hide`, `hint`, `if`, `in`, `let`, `module`, `pause`, `test`, `theorem`, `type`, `typfun`, `use` (also `proof_object` and the `of_*` prover forms). Common traps: `eval`, `test` — name things `evaluate`, `run_tests`, etc. `true`/`false`/`undefined`/`_` are literals/wildcard, equally unusable. `rec`, `poly` and `abs` are reserved only in TYPE positions (recursive/polymorphic types and type functions — there is no let-rec). Proof-syntax delimiters (`val`, `valid`, `consistent`, `matched_*`) and trailing delimiters (`end`, `then`, `else`, `with`) DO parse as ordinary names, but avoid them for clarity.",

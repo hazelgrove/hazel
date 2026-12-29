@@ -323,6 +323,9 @@ apply_both@<Int, String>(id, 3, "hi")|},
       "let (even : Int -> Bool, odd : Int -> Bool) =\n  (fun n -> if n == 0 then true else odd(n - 1),\n   fun n -> if n == 0 then false else even(n - 1))\nin\neven(4)",
       /* implicit recursive type alias */
       "type MyList = Nil + Cons(Int, MyList) in\nlet x : MyList = Cons(1, Cons(2, Cons(3, Nil))) in x",
+      /* Comments in both guides */
+      "# see issue 123 # 1",
+      "let x = 1 in # see\nissue 123 # x",
       /* CompositionPrompt: projector concrete syntax */
       "let speed = ^^slider(60) in speed",
     ],
