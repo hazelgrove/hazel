@@ -81,8 +81,10 @@ let is_symbol = (t: Token.t): bool =>
   Token.is_potential_operator(fst(Token.split_nth(t, 1)));
 
 /* The tokens that touch at the caret on its `d` side, the nearest first: the
- * symbols, and the word where they end, if any. A hole that only stands for a
- * missing operand or operator does not keep symbols apart. */
+ * symbols, and the word on their right, if any. Insert has already
+ * decided whether to extend a word on the left: in ^^probe(1).x it
+ * ended at the invocation's closing bracket. A hole that only stands
+ * for a missing operand or operator does not keep symbols apart. */
 let rec touching = (d: Direction.t, z: Zipper.t): list(Token.t) =>
   switch (Relatives.pop(d, z.relatives)) {
   | None => []
@@ -98,7 +100,9 @@ let rec touching = (d: Direction.t, z: Zipper.t): list(Token.t) =>
     switch (Piece.token_of(p)) {
     | Some(t) when is_symbol(t) =>
       Insert.symbolic_edge(d, t, z) ? [] : [t, ...rest()]
-    | Some(t) when Token.is_potential_operand(t) => [t]
+    | Some(t) when Direction.equal(d, Right) && Token.is_potential_operand(t) => [
+        t,
+      ]
     | None when Piece.is_gap(p) && !Zipper.has_manual(z, Piece.id(p)) =>
       rest()
     | Some(_)
