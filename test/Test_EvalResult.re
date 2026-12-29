@@ -236,19 +236,17 @@ let test_unmatched = () => {
       List.sort(witnesses, ~compare=String.compare),
     );
   };
-  let tag = "type T = + C(?) in ";
-  let pair = "(fun ((a, b) : ?) -> 3)";
-  shown(pair ++ "((1, 2, 3))", ["(1, 2, 3)"]);
-  shown(
-    "let f = " ++ pair ++ " in (f((1, 2, 3)), f((4, 5, 6)))",
-    ["(1, 2, 3)", "(4, 5, 6)"],
-  );
-  shown(tag ++ "case C(2) | C(true) => 0 | C(false) => 1 end", ["C(2)"]);
-  shown(tag ++ "let C((a, b)) = C((1, 2, 3)) in 0", ["C((1, 2, 3))"]);
-  shown(tag ++ "case C(2) | C(1) => 0 | _ => 1 end", []);
-  shown(tag ++ "case C(?) | C(1) => 0 | _ => 1 end", []);
-  shown("fun x -> " ++ pair ++ "((1, 2, 3))", []);
-  shown("if ? then " ++ pair ++ "((1, 2, 3)) else 3", []);
+  /* K is all there is of its sum, so that no case is missing at what it says. */
+  let types = "type T = + C(?) in type U = + K in type V = + L(Int) in ";
+  let shown = (src, expected) => shown(types ++ src, expected);
+  shown("(fun K : ? -> 3)(L(2))", ["L(2)"]);
+  shown("let f = fun K : ? -> 3 in (f(L(2)), f(L(4)))", ["L(2)", "L(4)"]);
+  shown("case C(L(2)) | C(K) => 0 end", ["C(L(2))"]);
+  shown("let C(K) = C(L(2)) in 0", ["C(L(2))"]);
+  shown("case C(2) | C(1) => 0 | _ => 1 end", []);
+  shown("case C(?) | C(1) => 0 | _ => 1 end", []);
+  shown("fun x -> (fun K : ? -> 3)(L(2))", []);
+  shown("if ? then (fun K : ? -> 3)(L(2)) else 3", []);
 };
 
 let test_after_empty_case = () => {
