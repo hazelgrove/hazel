@@ -43,7 +43,7 @@ let to_segment = ({ typ, settings }) =>
   ExpToSegment.typ_to_pretty(~settings, typ)
   |> PrettySegment.select
   |> ExpToSegment.strip_if_incomplete(Typ(typ))
-  |> ExpToSegment.uniquify_repeated_tiles;
+  |> ExpToSegment.uniquify_repeated_pieces;
 
 let diff_ids = (~ctx, ~against: t, t: t) =>
   Typ.diff(~ctx, against.typ, t.typ) |> Id.Set.of_list;

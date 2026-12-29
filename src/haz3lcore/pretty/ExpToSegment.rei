@@ -95,7 +95,7 @@ let any_to_pretty:
    `f@<Int>` for `f+@<Int>`. */
 let without_fixpoint_mark: string => string;
 let strip_if_incomplete: (Language.Any.t, Segment.t) => Segment.t;
-let uniquify_repeated_tiles: Segment.t => Segment.t;
+let uniquify_repeated_pieces: Segment.t => Segment.t;
 let exp_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Exp.t) => Segment.t;
 let any_to_segment:

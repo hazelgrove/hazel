@@ -4004,50 +4004,86 @@ let strip_if_incomplete = (any: Any.t, seg: Segment.t): Segment.t => {
   Id.Map.is_empty(masks) ? seg : seg |> strip_synthesized_shards(masks);
 };
 
-/* Display segments must never contain two tile pieces claiming the same
-   (id, shard): Segment.reassemble (run by PrettySegment.format during
-   drawer layout, and by editor init on result views) groups tile pieces
-   BY ID, and duplicated complete tiles make it die with
-   "Tile.reassemble: out-of-order shards [0,1,2,0,1,2,...]" — the study
+/* No id may stand twice in a displayed segment. Segment.reassemble (run by
+   PrettySegment.format during drawer layout, and by editor init on result
+   views) groups tile pieces BY ID, and duplicated complete tiles make it die
+   with "Tile.reassemble: out-of-order shards [0,1,2,0,1,2,...]" — the study
    tile-shard crash ("Exception during Calculate"; see
-   test/Test_ShardCrashRepro.re and the study's bug dossier).
+   test/Test_ShardCrashRepro.re and the study's bug dossier). Decorations and
+   the cursor look up holes, blanks and projectors by id, too.
 
    Printed VALUES can legitimately embed the same source subterm more than
    once (shared substructure in captured probe samples, stale worker
-   results displayed against a newer program, adoption/absorption paths —
-   cf. the pad_ids HACK note above, which only de-dupes ids WITHIN one
-   term's id list, not across sibling subterms). The printer is not the
-   place to enforce evaluator invariants: after printing, freshen every
-   tile whose (id, shard) was already emitted, keeping the FIRST
-   occurrence's id so sample→source linking still works.
+   results displayed against a newer program, adoption/absorption paths, a
+   recursive function shown inside itself — cf. the pad_ids HACK note above,
+   which only de-dupes ids WITHIN one term's id list, not across sibling
+   subterms). The printer is not the place to enforce evaluator invariants:
+   after printing, freshen every piece whose id was already emitted, keeping
+   the FIRST occurrence's id so sample→source linking and marks still work.
 
-   Keying on (id, shard) repeats — not bare id repeats — means a logical
-   tile legitimately split across pieces (distinct shard indices) is never
-   touched; only true duplicates are freshened. */
-let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
-  let seen: Hash_set.t((Id.t, int)) = Hash_set.Poly.create();
-  let rec go_seg = (seg: Segment.t): Segment.t => List.map(~f=go_piece, seg)
-  and go_piece = (p: Piece.t): Piece.t =>
+   Two things may share an id. The shards of one tile can be split across
+   pieces: only a repeated (id, shard) is a repeat. And a function's fold has
+   the id of the `fun` that it hides (fold_fun_if): the two are renewed
+   together, so that the one still leads to the other. */
+let uniquify_repeated_pieces = (seg: Segment.t): Segment.t => {
+  /* The shards of a tile that an id stands on; none for any other piece */
+  let seen: Hashtbl.t(Id.t, list(int)) = Hashtbl.create((module Id.Key));
+  let fresh = id => Id.is_implicit(id) ? Id.mk_implicit() : Id.mk();
+  let renew = id => {
+    let id = Hashtbl.mem(seen, id) ? fresh(id) : id;
+    Hashtbl.set(seen, ~key=id, ~data=[]);
+    id;
+  };
+  let renew_tile = (~is_folded, id, shards) => {
+    let id =
+      switch (Hashtbl.find(seen, id)) {
+      | None => id
+      | Some([]) => is_folded ? id : fresh(id)
+      | Some(others) =>
+        List.exists(shards, ~f=List.mem(others, ~equal=Int.equal))
+          ? fresh(id) : id
+      };
+    Hashtbl.update(seen, id, ~f=others =>
+      List.append(shards, Option.value(others, ~default=[]))
+    );
+    id;
+  };
+  /* ~fold: the id of the projector around the piece, before and now */
+  let rec go_seg = (~fold, seg: Segment.t): Segment.t =>
+    List.map(~f=go_piece(~fold), seg)
+  and go_piece = (~fold, p: Piece.t): Piece.t =>
     switch (p) {
     | Tile(t) =>
-      let dup =
-        List.exists(~f=i => Hash_set.mem(seen, (t.id, i)), t.shards);
-      let id = dup ? Id.is_implicit(t.id) ? Id.mk_implicit() : Id.mk() : t.id;
-      List.iter(~f=i => Hash_set.add(seen, (id, i)), t.shards);
+      let (id, is_folded) =
+        switch (fold) {
+        | Some((before, now)) when Id.equal(t.id, before) => (now, true)
+        | Some(_)
+        | None => (t.id, false)
+        };
       Tile({
         ...t,
-        id,
-        children: List.map(~f=go_seg, t.children),
+        id: renew_tile(~is_folded, id, t.shards),
+        children: List.map(~f=go_seg(~fold), t.children),
       });
     | Projector(pr) =>
+      let id = renew(pr.id);
       Projector({
         ...pr,
-        syntax: go_piece(pr.syntax),
+        id,
+        syntax: go_piece(~fold=Some((pr.id, id)), pr.syntax),
+      });
+    | Grout(g) =>
+      Grout({
+        ...g,
+        id: renew(g.id),
       })
-    | Grout(_)
-    | Secondary(_) => p
+    | Secondary(w) =>
+      Secondary({
+        ...w,
+        id: renew(w.id),
+      })
     };
-  go_seg(seg);
+  go_seg(~fold=None, seg);
 };
 
 let any_to_segment =
@@ -4070,7 +4106,7 @@ let any_to_segment =
   p
   |> PrettySegment.select
   |> strip_if_incomplete(any)
-  |> uniquify_repeated_tiles;
+  |> uniquify_repeated_pieces;
 };
 
 let exp_to_segment =
