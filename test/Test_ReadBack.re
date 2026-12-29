@@ -1573,6 +1573,27 @@ let semicolon_cases = {
 let missing_semicolon =
   [
     test_case(
+      "A declaration begins a signature item on the same line", `Quick, () =>
+      List.iter(
+        [
+          "let x : Int",
+          "type T = Int",
+          "module M : {}",
+          "let z:Int; let x:Int",
+          "type T",
+        ],
+        ~f=before =>
+        List.iter(
+          ["let y : Bool", "type U = Bool", "module N : {}", "type U"],
+          ~f=after => {
+            let left = "type S = { " ++ before;
+            let right = " " ++ after ++ " } in 1";
+            check(bool, left ++ right, true, same_items((left, right)));
+          },
+        )
+      )
+    ),
+    test_case(
       "A fresh line has the same forms as after a semicolon", `Quick, () =>
       List.iter(
         [

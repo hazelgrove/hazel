@@ -1931,8 +1931,18 @@ let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t =>
             && !Tile.has_end(Right, t) =>
         /* A theorem has no item form. A signature's let or module has
            only one token, so it cannot take an already typed equals sign. */
-        switch (Form.Expansion.try_get(sort, Tile.token(t, 0))) {
-        | Some((label, _)) when Tile.r_shard(t) < List.length(label) =>
+        let item =
+          switch (sort, t.form, Tile.r_shard(t)) {
+          /* "type" alone would choose the abstract form. */
+          | (Sort.Sig, Compound(TypeAlias), 1) => Some(["type", "="])
+          | _ =>
+            Option.map(
+              Form.Expansion.try_get(sort, Tile.token(t, 0)),
+              ~f=fst,
+            )
+          };
+        switch (item) {
+        | Some(label) when Tile.r_shard(t) < List.length(label) =>
           let (form, sort) = Form.classify_label(sort, label);
           (
             (false, true),
@@ -1944,7 +1954,7 @@ let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t =>
           );
         | Some(_)
         | None => ((false, changed), p)
-        }
+        };
       | Tile(_)
       | Projector(_) => ((false, changed), p)
       }
@@ -1966,8 +1976,7 @@ let module_items = (~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t =>
    Remold each run at its own sort before completion regrouts it. */
 let item_lines = (~only_tile, sort, seg: Segment.t) =>
   Segment.map_item_lines(seg, ~f=(after_gap, line) =>
-    after_gap || Sort.equal(sort, Mod)
-      ? module_items(~only_tile, ~sort, ~after_gap, line) : line
+    module_items(~only_tile, ~sort, ~after_gap, line)
   );
 
 /* SEQUENTIAL MATERIALIZATION: complete ONE tile per partition per

@@ -241,14 +241,31 @@ let can_be_label = (t: Tile.t): bool =>
 let tiles_remolded = ref(0);
 let pieces_searched = ref(0);
 
+/* A declaration recovered after a missing separator also starts
+   a new item on the same line. It cannot continue a type. */
+let starts_declaration = (p: Piece.t) =>
+  switch (p) {
+  | Tile({
+      form: Compound(SigLet | SigModule | SigTypeAbstract | ModType),
+      sort: Sig,
+      _,
+    }) =>
+    true
+  | _ => false
+  };
+
 /* A missing semicolon can sit on either side of the line break, with
-   spaces and comments between them. Look only at this gap's secondary. */
+   spaces and comments between them. Look only at the adjacent pieces. */
 let is_item_gap = (pieces: array(Piece.t), gap) => {
   let rec scan = (i, step) =>
     i >= 0
     && i < Array.length(pieces)
-    && Piece.is_secondary(pieces[i])
-    && (Piece.is_linebreak(pieces[i]) || scan(i + step, step));
+    && (
+      step == 1
+      && starts_declaration(pieces[i])
+      || Piece.is_secondary(pieces[i])
+      && (Piece.is_linebreak(pieces[i]) || scan(i + step, step))
+    );
   switch (pieces[gap]) {
   | Grout({ shape: Concave, _ }) => scan(gap - 1, -1) || scan(gap + 1, 1)
   | _ => false
@@ -275,7 +292,9 @@ let after_item_gap = (place: Form.Expansion.place, before: t) => {
    Keep all the original pieces, including the gaps themselves. */
 let map_item_lines = (seg: t, ~f) =>
   if (List.exists(seg, ~f=Piece.is_grout)
-      && List.exists(seg, ~f=Piece.is_linebreak)) {
+      && List.exists(seg, ~f=p =>
+           Piece.is_linebreak(p) || starts_declaration(p)
+         )) {
     let pieces = Array.of_list(seg);
     /* Past an opener with no partner the rest belongs to its child.
        A gap in the child cannot separate items of the parent. */
