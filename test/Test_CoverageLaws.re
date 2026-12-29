@@ -1460,11 +1460,13 @@ module Said = {
     | (Leaf(_) | Nil | Cons(_) | Tuple(_) | Ctr(_), _) => false
     };
 
-  /* Whether [p] matches some value that the example [e] stands for */
-  let rec can_match = (p: pat, e: Pat.t): bool =>
+  /* Whether [p] matches some value that the example [e] stands for, or without
+     [~some] all of them */
+  let rec can_match = (~some=true, p: pat, e: Pat.t): bool => {
+    let can_match = can_match(~some);
     switch (p, e.term) {
+    | (_, Wild) when some => true
     | (Silent(_), _)
-    | (_, Wild)
     | (Leaf("Bool", "(_ : Bool)"), Atom(Bool(_)))
     | (Nil, ListLit([])) => true
     | (Leaf(_, text), Atom(Int(n))) =>
@@ -1491,6 +1493,43 @@ module Said = {
     /* An example of any other form is of other values. */
     | (Leaf(_) | Nil | Cons(_) | Tuple(_) | Ctr(_), _) => false
     };
+  };
+
+  /* Whether the example is of the type, with `_` where nothing is said of it */
+  let rec is_of = (t: typ, e: Pat.t): bool => {
+    let has = (name, c) =>
+      List.Assoc.mem(sum_named(name).constructors, c, ~equal=String.equal);
+    switch (t, e.term) {
+    | (_, Wild)
+    | (Only("Int"), Atom(Int(_)))
+    | (Only("Bool"), Atom(Bool(_)))
+    | (List_of(_), ListLit([])) => true
+    | (List_of(elem), Cons(hd, tl)) => is_of(elem, hd) && is_of(t, tl)
+    | (Tuple_of(ts), Tuple(es)) =>
+      List.length(ts) == List.length(es)
+      && List.for_alli(ts, ~f=(i, (label, t)) =>
+           (
+             Option.is_none(label)
+               ? List.nth(es, i)
+               : List.find(es, ~f=e =>
+                   TupleEntry.known_label_name(e) == label
+                 )
+           )
+           |> Option.exists(~f=e => is_of(t, TupleEntry.value(e)))
+         )
+    | (Sum_of(name, _), Constructor(c, _)) => has(name, c)
+    | (Sum_of(name, variants), Ap({ term: Constructor(c, _), _ }, e)) =>
+      has(name, c)
+      && Option.bind(
+           variants,
+           ~f=List.Assoc.find(_, c, ~equal=String.equal),
+         )
+      |> Option.join
+      |> Option.for_all(~f=is_of(_, e))
+    /* An example of any other form is of another type, or says too much. */
+    | (Unsaid | Only(_) | List_of(_) | Tuple_of(_) | Sum_of(_), _) => false
+    };
+  };
 
   /* Mostly of one form at each place, so that the arms agree. [shape] is what
      they are drawn at. */
@@ -1611,6 +1650,14 @@ module Said = {
     ++ " end";
   let on_unknown = ps => case("?", List.map(ps, ~f=print));
 
+  let contradicts = ps => {
+    let found = ref(false);
+    ignore(said(~contradiction=() => found := true, ps));
+    found^;
+  };
+  /* An arm that contradicts itself, `[1, true]`, is marked for that. */
+  let is_marked = List.exists(_, ~f=p => contradicts([p]));
+
   let contradictory = QuickAndSlow.aim(~minimum=100, "with a contradiction");
   let agreeing = QuickAndSlow.aim(~minimum=300, "all of one type");
   let incomplete = QuickAndSlow.aim(~minimum=300, "with a missing case");
@@ -1631,14 +1678,15 @@ module Said = {
         ~shrink=QCheck.Shrink.list,
         gen(~stray=12),
       ),
-      ps => {
-        let contradicts = ref(false);
-        let typ =
-          print_typ(said(~contradiction=() => contradicts := true, ps));
+      ps =>
+      if (is_marked(ps)) {
+        true;
+      } else {
+        let typ = print_typ(said(ps));
         let missing = missing_case(on_unknown(ps));
         let missing_at_typ =
           missing_case(case(typ, List.map(ps, ~f=print)));
-        QuickAndSlow.reach(contradicts^ ? contradictory : agreeing);
+        QuickAndSlow.reach(contradicts(ps) ? contradictory : agreeing);
         QuickAndSlow.reach(Option.is_none(missing) ? complete : incomplete);
         let show = Option.value_map(~default="complete", ~f=Any.show);
         Option.equal(Any.fast_equal, missing, missing_at_typ)
@@ -1648,36 +1696,25 @@ module Said = {
              typ,
              show(missing_at_typ),
            );
-      },
+      }
     );
 
   let first = QuickAndSlow.aim(~minimum=100, "of what the first arm says");
   let later = QuickAndSlow.aim(~minimum=10, "of what a later arm says");
-  let none = QuickAndSlow.aim("of no arm's type");
+  let none = QuickAndSlow.aim(~minimum=1, "of no arm's type");
 
-  /* Where arms contradict each other, the example of a missing case is one of the
-     same case at what the first of them says, or the second if that is complete,
-     and so on. No arm matches it, whatever stands for a `_` in it. An arm that
-     does not fit there is ascribed what they all say, so that it matches nothing
-     there. If all are complete, `_` stands for what is of none of the types. */
-  let contradicts = ps => {
-    let found = ref(false);
-    ignore(said(~contradiction=() => found := true, ps));
-    found^;
-  };
-  let is_one_of = (a: Any.t, b: Any.t) =>
-    switch (a, b) {
-    | (Pat(a), Pat(b)) =>
-      matches(~holes=false, of_example(b), of_example(a))
-    /* Only a pattern is an example of a case. */
-    | _ => false
-    };
-  let is_matched_by_none = (ps, shown) =>
-    switch (List.find(ps, ~f=can_match(_, shown))) {
+  let is_matched_by_none = (~some=true, ps, shown) =>
+    switch (List.find(ps, ~f=can_match(~some, _, shown))) {
     | None => true
     | Some(arm) =>
       QCheck.Test.fail_reportf("%s matches %s", print(arm), Pat.show(shown))
     };
+
+  /* Where arms contradict each other, the example of a missing case is of what the
+     first of them says, or the second if that is complete, and so on. No arm
+     matches it, whatever stands for a `_` in it. An arm that does not fit there is
+     ascribed what they all say, so that it matches nothing there. If all are
+     complete, `_` stands for what is of none of the types. */
   let example_law =
     QuickAndSlow.law(
       ~quick=30,
@@ -1691,43 +1728,43 @@ module Said = {
       ),
       ps =>
       switch (missing_case(on_unknown(ps))) {
-      /* An arm that contradicts itself, `[1, true]`, is marked for that. */
-      | _ when List.exists(ps, ~f=p => contradicts([p])) => true
-      | _ when !contradicts(ps) => true
+      | _ when is_marked(ps) || !contradicts(ps) => true
       | None => true
       | Some(Pat(shown)) =>
-        let all = said(ps);
-        let ascribed = p =>
-          "(" ++ print(p) ++ " : " ++ print_typ(all) ++ ")";
-        let at_arm = (i, arm) => {
+        let is_missed_at = arm => {
+          /* the labels in the order that this arm writes them in, in both */
           let typ = said(~first_wins=true, [arm, ...ps]);
+          let all = said([arm, ...ps]);
+          let ascribed = p =>
+            "(" ++ print(p) ++ " : " ++ print_typ(all) ++ ")";
           let arms =
             List.map(ps, ~f=p => fits(typ, p) ? print(p) : ascribed(p));
-          typ == all
-            ? None
-            : missing_case(case(print_typ(typ), arms))
-              |> Option.map(~f=example => (i, example));
+          typ != all
+          && Option.is_some(missing_case(case(print_typ(typ), arms)))
+            ? Some(typ) : None;
         };
-        let expected =
-          List.mapi(ps, ~f=(i, arm) => (i, arm))
-          |> List.find_map(~f=((i, arm)) => at_arm(i, arm));
-        switch (expected) {
-        | None =>
-          QuickAndSlow.reach(none);
-          true;
-        | Some((i, example)) =>
-          QuickAndSlow.reach(i == 0 ? first : later);
-          is_matched_by_none(ps, shown)
-          && (
-            is_one_of(Pat(shown), example)
-            || QCheck.Test.fail_reportf(
-                 "arm %d gives %s, which %s is none of",
-                 i,
-                 Any.show(example),
-                 Pat.show(shown),
-               )
-          );
-        };
+        let typ =
+          switch (
+            List.find_mapi(ps, ~f=(i, arm) =>
+              Option.map(is_missed_at(arm), ~f=typ => (i, typ))
+            )
+          ) {
+          | Some((i, typ)) =>
+            QuickAndSlow.reach(i == 0 ? first : later);
+            Some(typ);
+          | None =>
+            QuickAndSlow.reach(none);
+            None;
+          };
+        is_matched_by_none(~some=Option.is_some(typ), ps, shown)
+        && (
+          is_of(Option.value(typ, ~default=said(ps)), shown)
+          || QCheck.Test.fail_reportf(
+               "%s is not of %s",
+               Pat.show(shown),
+               Option.value_map(typ, ~default="no arm's type", ~f=print_typ),
+             )
+        );
       /* Only a pattern is an example of a case. */
       | Some(_) => false
       }
