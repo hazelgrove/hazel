@@ -2820,11 +2820,25 @@ and uexp_to_info_map_core =
         SubexpProbeTargets.union_all([t1.probe_targets, t2.probe_targets]);
       let elab_term = TupleExtension(e1_elab, e2_elab) |> rewrap;
       let unknown = IdTagged.FreshGrammar.Typ.unknown(Internal);
-      let elab_unknown = () => {
-        let hide = (info: Info.exp, elab) =>
-          at_unknown(ctx, ~ana=unknown, elab, info.elab_syn_ty)
-          |> Option.value_map(~default=elab, ~f=snd);
-        TupleExtension(hide(t1, e1_elab), hide(t2, e2_elab)) |> rewrap;
+      let elab_unknown = (~left=[], ~right=[], ()) => {
+        let editable = e =>
+          switch (TupleEntry.type_claim(e)) {
+          | Open => true
+          | Closed
+          | Written(_) => false
+          };
+        let hide = (info: Info.exp, elab, entries) =>
+          /* An editable hole can take a label. A collision it might
+             cause makes the extension unknown. Record that here: in
+             the elaboration the hole is already an unlabeled value. */
+          if (List.exists(entries, ~f=editable)) {
+            cast_unless_equal(ctx, unknown, elab, info.elab_syn_ty);
+          } else {
+            at_unknown(ctx, ~ana=unknown, elab, info.elab_syn_ty)
+            |> Option.value_map(~default=elab, ~f=snd);
+          };
+        TupleExtension(hide(t1, e1_elab, left), hide(t2, e2_elab, right))
+        |> rewrap;
       };
 
       switch (
@@ -2835,7 +2849,7 @@ and uexp_to_info_map_core =
         let (elab_term, ty) =
           switch (Typ.product_extension(ts1, ts2)) {
           | Some(ty) => (elab_term, ty)
-          | None => (elab_unknown(), unknown)
+          | None => (elab_unknown(~left=ts1, ~right=ts2, ()), unknown)
           };
         add(
           ~elab_term,
