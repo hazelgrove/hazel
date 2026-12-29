@@ -234,5 +234,50 @@ let tests = (
         ["type T = Bool in ?", "module T = {type X = Int} in ?"],
       )
     ),
+    test_case("the instructor's constructors are protected too", `Quick, () =>
+      List.iter(
+        [
+          (
+            "type T = + A(Int) in ?",
+            "theorem g = A(1) == A(1) in ()",
+            [
+              "type U = + A(Bool) in ?",
+              "type U = + B + A(Bool) in ?",
+              "type U(a) = + A(a) in ?",
+              "type S = + A(Bool) in type U = S in ?",
+              "type T = Int in ?",
+            ],
+          ),
+          (
+            "type S = + A(Int) in type T = S in type U = + A(Bool) in ?",
+            "theorem g = A(true) == A(true) in ()",
+            ["type T = Int in ?", "type V = T in ?", "type V = + A in ?"],
+          ),
+        ],
+        ~f=((prelude, goal, sources)) =>
+        same_goal((AtOnce.exp(prelude), AtOnce.exp(goal)), sources)
+      )
+    ),
+    test_case(
+      "a definition is put back with the names it was written under",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          (
+            "let a = 1 in let f = fun x -> x + a in let a = true in ?",
+            "theorem g = f(1) == 2 in ()",
+            ["let f = 0 in ?", "let a = 0 in ?", "let (f, a) = (0, 0) in ?"],
+          ),
+          (
+            "type T = Int in let f = fun x : T -> x in type T = Bool in ?",
+            "theorem g = (f(1), true : T) == (1, true) in ()",
+            ["let f = 0 in ?", "type T = String in ?"],
+          ),
+        ],
+        ~f=((prelude, goal, sources)) =>
+        same_goal((AtOnce.exp(prelude), AtOnce.exp(goal)), sources)
+      )
+    ),
   ],
 );

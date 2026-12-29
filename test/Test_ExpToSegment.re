@@ -2898,6 +2898,11 @@ let roundtrip_defensive_paren_tests = (
     /* What can't be a label is molded with what is around it. */
     roundtrip_test("Braces as a label in a type", "x @<? . {}>"),
     roundtrip_test("Number as a label in a pattern", "fun (3=x) -> x"),
+    roundtrip_test("Number as a fact's name", "theorem - 007 = true in 0"),
+    roundtrip_test(
+      "Whitespace around a misplaced pattern",
+      "theorem  # a # - # b # 1.50 # c # = true in 0",
+    ),
     roundtrip_test("String as a label in a pattern", {|fun ("s"=x) -> x|}),
     /* Rec types after type annotation - previously got wrapped in parens
        with Defensive mode. With Structural mode, round-trips correctly. */

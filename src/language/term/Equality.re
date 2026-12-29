@@ -1206,6 +1206,13 @@ let equality_with =
       : bool =>
     switch (h1 |> Annotated.term_of, h2 |> Annotated.term_of) {
     | _ when differs(h1, h2) => false
+    // Holes: equal if provenance is ignored
+    | (
+        EmptyHole | MultiHole(_) | Invalid(_),
+        EmptyHole | MultiHole(_) | Invalid(_),
+      )
+        when ignore_unknown_provenance =>
+      true
     | (Invalid(i), Invalid(j)) => String.equal(i, j)
     | (Invalid(_), _) => false
     | (EmptyHole, EmptyHole) => true

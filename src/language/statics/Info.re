@@ -194,6 +194,7 @@ type hyp = {
   cls: Cls.t,
   ctx: Ctx.t,
   ancestors,
+  marks: list(Mark.t),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -569,9 +570,9 @@ let marks_of: t => list(Mark.t) =
   | InfoTyp({ marks, _ })
   | InfoTPat({ marks, _ })
   | InfoSig({ marks, _ })
+  | InfoHyp({ marks, _ })
   | InfoMPat({ marks, _ })
   | InfoLabel({ marks, _ }) => marks
-  | InfoHyp(_)
   | InfoDrv(_) /* Drv errors are tracked separately via DrvInfo.error_of. */
   | InfoMod(_)
   | Secondary(_) => [];
