@@ -1290,6 +1290,53 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
+        "A closed quotation stays shared even if its inner quotation reads a variable",
+        `Quick,
+        () => {
+          module E = IdTagged.FreshGrammar.Exp;
+          module P = IdTagged.FreshGrammar.Pat;
+          let inner = E.var("x");
+          let proof = e => Typ.fresh(ProofOf(e));
+          let hole = e => Typ.fresh(Unknown(Hole(MultiHole([Exp(e)]))));
+          let resolve = ty =>
+            switch (Typ.resolve_vars(Ctx.empty, ty).term) {
+            | ProofOf(e)
+            | Unknown(Hole(MultiHole([Exp(e)]))) => e
+            | _ => fail("expected a quotation")
+            };
+          List.iter(
+            [proof, hole],
+            ~f=quote => {
+              let closed =
+                E.let_(
+                  P.var("x"),
+                  E.int(1),
+                  E.asc(E.int(1), quote(inner)),
+                );
+              check(
+                bool,
+                "bound in the outer quotation",
+                true,
+                phys_equal(closed, resolve(quote(closed))),
+              );
+              check(
+                bool,
+                "free on its own",
+                true,
+                Option.is_some(resolve(quote(inner)).annotation.quoted),
+              );
+              let open_ = E.let_(P.var("x"), inner, E.int(1));
+              check(
+                bool,
+                "free in a nonrecursive definition",
+                false,
+                phys_equal(open_, resolve(quote(open_))),
+              );
+            },
+          );
+        },
+      ),
+      test_case(
         "Typ.resolve_vars leaves an expression in a type hole its own names",
         `Quick,
         () => {
