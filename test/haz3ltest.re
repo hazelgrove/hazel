@@ -21,6 +21,9 @@ let suites =
       /* #3611 standalone prep tests; full CodeEditable/CodeWithStatics deferred
          UI laws join once #3611 migrates callers to PageStatics.t. */
       Test_PageStatics.tests,
+      /* #3627 standalone prep tests; full WorkerServer/StaticsMode.Remote laws
+         join once #3627 wires WorkerServer, EvalResult, and PageStatics.Not_asked. */
+      Test_WorkerAnswers.tests,
       Test_EditSequence.tests,
       Test_LivePage.tests,
       Test_SaveLeft.tests,
