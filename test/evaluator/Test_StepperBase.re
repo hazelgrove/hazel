@@ -113,7 +113,7 @@ module InductionCaseHelpers = {
         |> Option.value(~default=Calc.Pending),
       inner_ctx: Calc.Pending,
       hypotheses: Calc.Pending,
-      constraint_: Calc.Pending,
+      pattern_info: Calc.Pending,
     };
   };
 

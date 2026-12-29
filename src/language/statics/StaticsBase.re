@@ -595,197 +595,244 @@ let refine_entries = (~entry, tys, entries, ~f) => {
    `seen` holds the pairs being refined through an unrolling on the way here.
    At a pair in it, the types only repeat, and `syn` is kept as it is. A type
    function that calls itself at an argument that grows, `P((a, a))` in `P(a)`,
-   never repeats: `unrollings` is how many are left, in all. */
-let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
+   never repeats: `unrollings` is how many are left, in all.
+
+   That is with [met] the meet and [settle] nothing. [met] gives the type of two
+   that meet, and [settle] looks once more at that of two that do not, when each
+   part of it is found. */
+let where_consistent =
+    (
+      ~met: (~syn: Typ.t, Typ.t) => Typ.t,
+      ~settle: (Ctx.t, ~ana: Typ.t, Typ.t) => Typ.t,
+      ctx: Ctx.t,
+      ana: Typ.t,
+      syn: Typ.t,
+    )
+    : Typ.t => {
   let unrollings = ref(max_refining_unrollings);
   let rec go =
           (~seen: list((Typ.t, Typ.t)), ctx: Ctx.t, ana: Typ.t, syn: Typ.t)
           : Typ.t =>
     switch (Typ.meet(ctx, ana, syn)) {
+    | Some(ty) => met(~syn, ty)
+    | None => settle(ctx, ~ana, by_parts(~seen, ctx, ana, syn))
+    }
+  and by_parts = (~seen, ctx, ana, syn) => {
+    let refine = go(~seen, ctx);
+    let under_binders = (form, (ana_tp, ana_body), (syn_tp, syn_body)) =>
+      switch (Typ.shared_binders(ctx, ana_tp, ana_body, syn_tp, syn_body)) {
+      | Some((tp, ana_body, syn_body)) =>
+        form(tp, go(~seen, Typ.bind_apart(ctx, tp), ana_body, syn_body))
+        |> Typ.temp
+      /* They bind different numbers of variables. */
+      | None => syn
+      };
+    let refine_entry = (syn, ana) => {
+      let refined = TupleEntry.map(refine(TupleEntry.value(ana)), syn);
+      /* As in a meet, `?` takes no label where either says so. */
+      Typ.closed_if(
+        Typ.is_closed(ana) || Typ.is_closed(syn),
+        switch (
+          TupleEntry.line_up(Typ.label_claim(ana), Typ.label_claim(syn))
+        ) {
+        | Agree(slot)
+        | NotKnownYet(slot) =>
+          TupleEntry.with_slot(slot, TupleEntry.value(refined))
+        | Differ =>
+          switch (
+            TupleEntry.known_label_name(ana),
+            TupleEntry.known_label_name(syn),
+          ) {
+          | (Some(_), Some(_)) => syn
+          /* A label on one side only is all that conflicts there: it is set
+             aside, as match_entries does, and the types are refined. */
+          | (Some(_), None)
+          | (None, Some(_) | None) => refined
+          }
+        },
+      );
+    };
+    let is_recursive = ty => Option.is_some(Typ.recursive_head(ty));
+    let rec is_application = (ty: Typ.t) =>
+      switch (ty.term) {
+      | TypParamAp(_) => true
+      /* An entry of one that is recursive. */
+      | ProdProjection(ty, _) => is_application(ty)
+      /* Every other form is none. */
+      | _ => false
+      };
+    let is_seen = (ana, syn) =>
+      List.exists(seen, ~f=((ana', syn')) =>
+        Typ.fast_equal(ana', ana) && Typ.fast_equal(syn', syn)
+      );
+    let unapplied = ty => Typ.weak_head_normalize(~apply=false, ctx, ty);
+    let by_arguments =
+      switch (unapplied(ana).term, unapplied(syn).term) {
+      | (TypParamAp(ana_fn, ana_arg), TypParamAp(syn_fn, syn_arg))
+          when same_type_function(ctx, ana_fn, syn_fn) =>
+        switch (
+          List.map2(
+            TypDeferral.slots(ana_arg),
+            TypDeferral.slots(syn_arg),
+            ~f=refine,
+          )
+        ) {
+        | Ok([arg]) =>
+          Some(TypParamAp(refine(ana_fn, syn_fn), arg) |> Typ.temp)
+        | Ok(args) =>
+          Some(
+            TypParamAp(refine(ana_fn, syn_fn), TypTuple(args) |> Typ.temp)
+            |> Typ.temp,
+          )
+        | Unequal_lengths => None
+        }
+      /* Any other two types have no arguments to compare. */
+      | _ => None
+      };
+    switch (by_arguments) {
     | Some(ty) => ty
     | None =>
-      let refine = go(~seen, ctx);
-      let under_binders = (form, (ana_tp, ana_body), (syn_tp, syn_body)) =>
-        switch (Typ.shared_binders(ctx, ana_tp, ana_body, syn_tp, syn_body)) {
-        | Some((tp, ana_body, syn_body)) =>
-          form(tp, go(~seen, Typ.bind_apart(ctx, tp), ana_body, syn_body))
+      let ana_head = Typ.weak_head_normalize(ctx, ana);
+      let syn_head = Typ.weak_head_normalize(ctx, syn);
+      let refined =
+        switch (ana_head.term, syn_head.term) {
+        | (Prod(anas), Prod(syns))
+            when List.length(anas) == List.length(syns) =>
+          Prod(
+            refine_entries(
+              ~entry=Typ.label_claim,
+              syns,
+              anas,
+              ~f=refine_entry,
+            ),
+          )
           |> Typ.temp
-        /* They bind different numbers of variables. */
-        | None => syn
-        };
-      let refine_entry = (syn, ana) => {
-        let refined = TupleEntry.map(refine(TupleEntry.value(ana)), syn);
-        /* As in a meet, `?` takes no label where either says so. */
-        Typ.closed_if(
-          Typ.is_closed(ana) || Typ.is_closed(syn),
-          switch (
-            TupleEntry.line_up(Typ.label_claim(ana), Typ.label_claim(syn))
-          ) {
-          | Agree(slot)
-          | NotKnownYet(slot) =>
-            TupleEntry.with_slot(slot, TupleEntry.value(refined))
-          | Differ =>
-            switch (
-              TupleEntry.known_label_name(ana),
-              TupleEntry.known_label_name(syn),
-            ) {
-            | (Some(_), Some(_)) => syn
-            /* A label on one side only is all that conflicts there: it is set
-               aside, as match_entries does, and the types are refined. */
-            | (Some(_), None)
-            | (None, Some(_) | None) => refined
-            }
-          },
-        );
-      };
-      let is_recursive = ty => Option.is_some(Typ.recursive_head(ty));
-      let rec is_application = (ty: Typ.t) =>
-        switch (ty.term) {
-        | TypParamAp(_) => true
-        /* An entry of one that is recursive. */
-        | ProdProjection(ty, _) => is_application(ty)
-        /* Every other form is none. */
-        | _ => false
-        };
-      let is_seen = (ana, syn) =>
-        List.exists(seen, ~f=((ana', syn')) =>
-          Typ.fast_equal(ana', ana) && Typ.fast_equal(syn', syn)
-        );
-      let unapplied = ty => Typ.weak_head_normalize(~apply=false, ctx, ty);
-      let by_arguments =
-        switch (unapplied(ana).term, unapplied(syn).term) {
-        | (TypParamAp(ana_fn, ana_arg), TypParamAp(syn_fn, syn_arg))
-            when same_type_function(ctx, ana_fn, syn_fn) =>
-          switch (
-            List.map2(
-              TypDeferral.slots(ana_arg),
-              TypDeferral.slots(syn_arg),
-              ~f=refine,
-            )
-          ) {
-          | Ok([arg]) =>
-            Some(TypParamAp(refine(ana_fn, syn_fn), arg) |> Typ.temp)
-          | Ok(args) =>
-            Some(
-              TypParamAp(refine(ana_fn, syn_fn), TypTuple(args) |> Typ.temp)
-              |> Typ.temp,
-            )
-          | Unequal_lengths => None
-          }
-        /* Any other two types have no arguments to compare. */
-        | _ => None
-        };
-      switch (by_arguments) {
-      | Some(ty) => ty
-      | None =>
-        let ana_head = Typ.weak_head_normalize(ctx, ana);
-        let syn_head = Typ.weak_head_normalize(ctx, syn);
-        let refined =
-          switch (ana_head.term, syn_head.term) {
-          | (Prod(anas), Prod(syns))
-              when List.length(anas) == List.length(syns) =>
-            Prod(
-              refine_entries(
-                ~entry=Typ.label_claim,
-                syns,
-                anas,
-                ~f=refine_entry,
-              ),
-            )
-            |> Typ.temp
-          | (Arrow(ana_in, ana_out), Arrow(syn_in, syn_out)) =>
-            Arrow(refine(ana_in, syn_in), refine(ana_out, syn_out))
-            |> Typ.temp
-          | (List(ana_elem), List(syn_elem)) =>
-            List(refine(ana_elem, syn_elem)) |> Typ.temp
-          | (Sum(ana_ctrs), Sum(syn_ctrs)) =>
-            Sum(ConstructorMap.refine(refine, ~ana=ana_ctrs, ~syn=syn_ctrs))
-            |> Typ.temp
-          | (Poly(ana_tp, ana_body), Poly(syn_tp, syn_body)) =>
-            under_binders(
-              (tp, body) => Poly(tp, body),
-              (ana_tp, ana_body),
-              (syn_tp, syn_body),
-            )
-          | (TypAbs(ana_tp, ana_body), TypAbs(syn_tp, syn_body)) =>
-            under_binders(
-              (tp, body) => TypAbs(tp, body),
-              (ana_tp, ana_body),
-              (syn_tp, syn_body),
-            )
-          | (Rec(ana_tp, ana_body), Rec(syn_tp, syn_body)) =>
-            under_binders(
-              (tp, body) => Rec(tp, body),
-              (ana_tp, ana_body),
-              (syn_tp, syn_body),
-            )
-          /* A recursive type is its unrolling, whatever form the other type
-             has. */
-          | (Rec(_) | TypParamAp(_) | ProdProjection(_), _)
-          | (_, Rec(_) | TypParamAp(_) | ProdProjection(_))
-              when
-                (is_recursive(ana_head) || is_recursive(syn_head))
-                && !is_seen(ana_head, syn_head)
-                && (
-                  !(is_application(ana_head) || is_application(syn_head))
-                  || unrollings^ > 0
-                ) =>
-            if (is_application(ana_head) || is_application(syn_head)) {
-              unrollings := unrollings^ - 1;
-            };
-            switch (Typ.unroll(ctx, ana_head), Typ.unroll(ctx, syn_head)) {
-            | (Some(ana_unrolled), Some(syn_unrolled)) =>
-              let refined =
-                go(
-                  ~seen=[(ana_head, syn_head), ...seen],
-                  ctx,
-                  ana_unrolled,
-                  syn_unrolled,
-                );
-              Typ.fast_equal(refined, syn_unrolled) ? syn : refined;
-            /* A type with no unrolling has no parts. */
-            | (None, _)
-            | (_, None) => syn
-            };
-          /* Nothing of ana is lost by keeping syn here:
-             - Two forms that differ conflict as a whole: no part of one answers
-               to a part of the other. Nor do the entries of products of
-               different sizes line up, or the arguments of two type functions.
-             - Atom, DrvQuoteTy, Label, Deferral, and a Var that is still
-               one once normalized have no parts. ProofOf holds an expression,
-               which either is the one expected or is not.
-             - Unknown meets every type, so it does not get here.
-             - Parens, Projector and ProdExtension are normalized away, and so is
-               a ProdProjection, unless the entry is a recursive type.
-             - Sig is desugared to a product where a written type enters statics.
-             - TypTuple is only ever the arguments of an application.
-             - A recursive type gets here only where it repeats a pair in `seen`,
-               or once there are no `unrollings` left. */
-          | (
-              Prod(_) | Arrow(_) | Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) |
-              List(_) |
-              Sum(_) |
-              Deferral |
-              Label(_) |
-              Parens(_) |
-              Projector(_) |
-              Rec(_) |
-              Poly(_) |
-              TypAbs(_) |
-              TypParamAp(_) |
-              TypTuple(_) |
-              ProofOf(_) |
-              ProdProjection(_) |
-              ProdExtension(_) |
-              Sig(_),
-              _,
-            ) => syn
+        | (Arrow(ana_in, ana_out), Arrow(syn_in, syn_out)) =>
+          Arrow(refine(ana_in, syn_in), refine(ana_out, syn_out))
+          |> Typ.temp
+        | (List(ana_elem), List(syn_elem)) =>
+          List(refine(ana_elem, syn_elem)) |> Typ.temp
+        | (Sum(ana_ctrs), Sum(syn_ctrs)) =>
+          Sum(ConstructorMap.refine(refine, ~ana=ana_ctrs, ~syn=syn_ctrs))
+          |> Typ.temp
+        | (Poly(ana_tp, ana_body), Poly(syn_tp, syn_body)) =>
+          under_binders(
+            (tp, body) => Poly(tp, body),
+            (ana_tp, ana_body),
+            (syn_tp, syn_body),
+          )
+        | (TypAbs(ana_tp, ana_body), TypAbs(syn_tp, syn_body)) =>
+          under_binders(
+            (tp, body) => TypAbs(tp, body),
+            (ana_tp, ana_body),
+            (syn_tp, syn_body),
+          )
+        | (Rec(ana_tp, ana_body), Rec(syn_tp, syn_body)) =>
+          under_binders(
+            (tp, body) => Rec(tp, body),
+            (ana_tp, ana_body),
+            (syn_tp, syn_body),
+          )
+        /* A recursive type is its unrolling, whatever form the other type
+           has. */
+        | (Rec(_) | TypParamAp(_) | ProdProjection(_), _)
+        | (_, Rec(_) | TypParamAp(_) | ProdProjection(_))
+            when
+              (is_recursive(ana_head) || is_recursive(syn_head))
+              && !is_seen(ana_head, syn_head)
+              && (
+                !(is_application(ana_head) || is_application(syn_head))
+                || unrollings^ > 0
+              ) =>
+          if (is_application(ana_head) || is_application(syn_head)) {
+            unrollings := unrollings^ - 1;
           };
-        /* By its names where nothing refines it. */
-        Typ.fast_equal(refined, syn_head) ? syn : refined;
-      };
+          switch (Typ.unroll(ctx, ana_head), Typ.unroll(ctx, syn_head)) {
+          | (Some(ana_unrolled), Some(syn_unrolled)) =>
+            let refined =
+              go(
+                ~seen=[(ana_head, syn_head), ...seen],
+                ctx,
+                ana_unrolled,
+                syn_unrolled,
+              );
+            Typ.fast_equal(refined, syn_unrolled) ? syn : refined;
+          /* A type with no unrolling has no parts. */
+          | (None, _)
+          | (_, None) => syn
+          };
+        /* Nothing of ana is lost by keeping syn here:
+           - Two forms that differ conflict as a whole: no part of one answers
+             to a part of the other. Nor do the entries of products of
+             different sizes line up, or the arguments of two type functions.
+           - Atom, DrvQuoteTy, Label, Deferral, and a Var that is still
+             one once normalized have no parts. ProofOf holds an expression,
+             which either is the one expected or is not.
+           - Unknown meets every type, so it does not get here.
+           - Parens, Projector and ProdExtension are normalized away, and so is
+             a ProdProjection, unless the entry is a recursive type.
+           - Sig is desugared to a product where a written type enters statics.
+           - TypTuple is only ever the arguments of an application.
+           - A recursive type gets here only where it repeats a pair in `seen`,
+             or once there are no `unrollings` left. */
+        | (
+            Prod(_) | Arrow(_) | Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) |
+            List(_) |
+            Sum(_) |
+            Deferral |
+            Label(_) |
+            Parens(_) |
+            Projector(_) |
+            Rec(_) |
+            Poly(_) |
+            TypAbs(_) |
+            TypParamAp(_) |
+            TypTuple(_) |
+            ProofOf(_) |
+            ProdProjection(_) |
+            ProdExtension(_) |
+            Sig(_),
+            _,
+          ) => syn
+        };
+      /* By its names where nothing refines it. */
+      Typ.fast_equal(refined, syn_head) ? syn : refined;
     };
+  };
   go(~seen=[], ctx, ana, syn);
+};
+let refined_where_consistent =
+  where_consistent(
+    ~met=(~syn as _, ty) => ty,
+    ~settle=(_, ~ana as _, ty) => ty,
+  );
+
+/* `ty` with `?` in each place where `other` contradicts it. Two sums of other
+   constructors, or tuples of other labels, do so as a whole. */
+let unknown_where_inconsistent = (ctx: Ctx.t, other: Typ.t, ty: Typ.t): Typ.t =>
+  where_consistent(
+    ~met=(~syn, _) => syn,
+    ~settle=
+      (ctx, ~ana, ty) =>
+        Option.is_some(Typ.meet(ctx, ana, ty))
+          ? ty : Unknown(Internal) |> Typ.temp,
+    ctx,
+    other,
+    ty,
+  );
+
+/* What all of `tys` say, in any order: their meet, with `?` in each place where
+   two of them contradict each other, whatever a third says of it. */
+let common_typ = (ctx: Ctx.t, tys: list(Typ.t)): Typ.t => {
+  let empty = Unknown(Internal) |> Typ.temp;
+  switch (Typ.meet_all(~empty, ctx, tys)) {
+  | Some(ty) => ty
+  | None =>
+    /* First the one that comes first wins, and then no one does. */
+    let fold = (f, init) =>
+      List.fold_left(tys, ~init, ~f=(acc, ty) => f(ctx, ty, acc));
+    fold(refined_where_consistent, empty) |> fold(unknown_where_inconsistent);
+  };
 };
 
 /* The type that the binder of a recursive `let` gives the names in it, where the

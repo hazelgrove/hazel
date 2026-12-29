@@ -228,7 +228,7 @@ module F =
         };
       Calc.set(self_co_ctx, scrut_co_ctx);
     };
-    let (cases, constraints, validities) =
+    let (cases, pattern_infos, validities) =
       List.map(
         ~f=
           InductionCase.calculate(
@@ -271,14 +271,15 @@ module F =
     let is_exhaustive =
       is_exhaustive
       |> {
-        let.calc constraints = Calc.combine_list(constraints)
+        let.calc pattern_infos = Calc.combine_list(pattern_infos)
         and.calc ctx = ctx
         and.calc scrut_ty = scrut_ty;
-        let constraints = List.filter_opt(constraints);
+        let ctx = SemanticCtx.get_ctx(ctx);
         Poly.equal(
-          Coverage.check(
-            constraints,
-            Typ.normalize(SemanticCtx.get_ctx(ctx), scrut_ty),
+          Statics.check_coverage(
+            ~ctx,
+            Typ.normalize(ctx, scrut_ty),
+            List.filter_opt(pattern_infos),
           ).
             exhaustiveness,
           Exhaustive,
