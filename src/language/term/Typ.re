@@ -7348,7 +7348,10 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
                  | other => other,
              )
         | TypeAbstract(name, _) =>
-          Option.some_if(Poly.(mode != `Functions), AbstractMember(name))
+          /* A package carries a representation. A signature mentioned
+             in a manifest equation only binds a type there. References
+             to an outside hidden path still count in both modes. */
+          Option.some_if(Poly.(mode == `Equality), AbstractMember(name))
         | TypeManifest(_, def) =>
           switch (mode) {
           | `Functions => None

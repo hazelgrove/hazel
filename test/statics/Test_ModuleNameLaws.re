@@ -2708,6 +2708,10 @@ module Abstract = {
         e.d.other_first ? "==" : "!=",
       );
     ignore(closed(at("Int")));
+    /* An abstract binder in a signature is local to that equation.
+       A reference there to the representation of A still escapes. */
+    ignore(closed(at("{type T;let x:T}")));
+    forbidden(pre ++ at("{type T;let x:A.T}"));
     forbidden(pre ++ at("A.T"));
   };
 
