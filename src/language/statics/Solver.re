@@ -403,6 +403,24 @@ let solve =
           },
     )
     |> Id.Map.of_alist_multi;
+  /* [Some((1,2)), Some(p)] compares two open payloads. Carry
+     the field order given by p across that comparison before
+     choosing a shape for the literal. These links are expectations
+     only, never further arguments of either constructor. */
+  let peers =
+    List.concat_map(comparisons, ~f=fun
+      | (Alike(_), compared, _) => {
+        let peer = (ctx, a: Typ.t, b) =>
+          switch (a.term) {
+          | Unknown(Open(id, [])) when Typ.is_open(b) =>
+            [(id, ([], (InType, (ctx, b))))]
+          | _ => []
+          };
+        List.concat_map(compared, ~f=((ctx,a,b)) =>
+          peer(ctx,a,b) @ peer(ctx,b,a))
+        }
+      | (Fits(_), _, _) => [])
+    |> Id.Map.of_alist_multi;
   let is_value = origin =>
     Poly.equal(origin, Supplied) || Poly.equal(origin, InType);
   /* In id(Some((b=2,a=1))) the expectation first meets the open
@@ -423,7 +441,7 @@ let solve =
     } else {
       let seen = Id.Set.add(seen, id);
       List.fold(
-        Id.Map.find_multi(given_to, id),
+        Id.Map.find_multi(given_to, id) @ Id.Map.find_multi(peers, id),
         ~init=offers,
         ~f=(offers, (path, (source, (ctx, ty)))) =>
         if (List.is_empty(path) && is_value(source) && Typ.is_open(ty)) {
@@ -437,7 +455,8 @@ let solve =
               labels(ctx, a, b),
               ~init=offers,
               ~f=(offers, (key, data) as offer) =>
-              forward(seen, Id.Map.add_multi(offers, ~key, ~data), offer)
+              Id.Set.mem(seen, key) ? offers :
+                forward(seen, Id.Map.add_multi(offers, ~key, ~data), offer)
             )
           );
         } else {

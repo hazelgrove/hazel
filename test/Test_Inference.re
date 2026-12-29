@@ -1896,6 +1896,13 @@ let progress_and_preservation = (~order=?, exp) => {
 };
 
 let omitted = src => program_of(Written.same(src));
+let means_the_same = src => {
+  let p = omitted(src);
+  !Id.Map.is_empty(p.instances)
+  && as_written_program(~well_typed=true, p)
+  && progress_and_preservation(p.left_out);
+};
+
 let tests = (
   "Inference",
   List.concat([
@@ -1976,6 +1983,28 @@ let tests = (
             check_list(~marked=true, "[" ++ x ++ "] @ [" ++ y ++ "," ++ n ++ "]","[" ++ x ++ "," ++ y ++ "," ++ n ++ "]");
             check_list(~marked=true, xy ++ " @ [" ++ n ++ "]", "[" ++ x ++ "," ++ y ++ "," ++ n ++ "]");
           });
+        },
+      ),
+      test_case(
+        "only supplied fields give an order to a neighboring payload",
+        `Quick,
+        () => {
+          let before = "let p=(a=1,2) in ";
+          let written = "Some@<(a=Int,Int)>";
+          let a = written ++ "(3,4)";
+          let b = written ++ "(p)";
+          List.iter([(a,b),(b,a)], ~f=((x,y)) =>
+            List.iter([
+              "[" ++ x ++ "," ++ y ++ "]",
+              "[" ++ x ++ "] @ [" ++ y ++ "]",
+              x ++ " :: [" ++ y ++ "]",
+              id ++ "id@<[Option((a=Int,Int))]>([" ++ x ++ "," ++ y ++ "])",
+              "if true then " ++ x ++ " else " ++ y,
+              "case true | true => " ++ x ++ " | false => " ++ y ++ " end",
+            ], ~f=expr =>
+              check(bool, expr, true, means_the_same(before ++ expr))
+            )
+          );
         },
       ),
       test_case(
