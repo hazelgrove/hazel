@@ -635,6 +635,10 @@ typ_proj:
        projects. In an expression inside the argument it still compares. *)
     | p = typ_proj; TYP_AP_SYMBOL; a = typArgs; GREATER_THAN_FLOAT; t = typ_operand
         { ModuleProjection(PathInst(left_typ p, a), typ_proj_rhs t) }
+    (* In F@<A>..x the lexer has taken the first projection dot into >. *)
+    | p = typ_proj; TYP_AP_SYMBOL; a = typArgs; _gt = GREATER_THAN_FLOAT; _dot = DOT; t = typ_operand
+        { if $endofs(_gt) <> $startofs(_dot) then give_up ();
+          ProdProjection(PathInst(left_typ p, a), typ_proj_rhs t) }
 
 (* A value call in a module path and a type application share parentheses.
    Only a value path can include constants and explicit signature views. *)

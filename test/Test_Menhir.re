@@ -4221,6 +4221,15 @@ let found_read_back = [
       )
     ),
   ),
+  menhir_ast_roundtrip_test(
+    "Product projection immediately after a type argument",
+    AST.(
+      Asc(
+        Var("x"),
+        ProdProjection(PathInst(TypVar("F"), TypVar("A")), LabelType("x")),
+      )
+    ),
+  ),
   /* Projection of an arrow needs RHS parens under Menhir DOT-vs-arrow. */
   menhir_ast_roundtrip_test(
     "ProdProjection of Arrow round-trip",
