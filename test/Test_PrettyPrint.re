@@ -618,6 +618,18 @@ let break_fun_params_tests = [
 /* === Comments (segment-path tests, preserves comments) === */
 
 let comment_tests = [
+  test_format_seg(
+    ~name="An open comment ends the line even when the list fits",
+    ~input="[1, # pending\n2]",
+    ~expected="[1, # pending\n  2]",
+    (),
+  ),
+  test_format_seg(
+    ~name="A closing parenthesis stays outside an open comment",
+    ~input="(1 # note\n)",
+    ~expected="(1 # note\n)",
+    (),
+  ),
   /* Trailing comments stay on same line after comma */
   test_format_seg(
     ~name="Record trailing comments break",
