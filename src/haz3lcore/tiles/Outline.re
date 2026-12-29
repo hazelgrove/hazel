@@ -1,0 +1,341 @@
+open Language;
+open Util;
+
+type kind =
+  | Module
+  | Function
+  | Value
+  | Type
+  | Theorem
+  | Test
+  | Use
+  | Statement
+  | Result;
+type entry = {
+  id: Id.t,
+  kind,
+  label: string,
+  cls: option(Language.Cls.t),
+  children: list(entry),
+  /* Implementation brace, only if both ends are written. */
+  body: option(Id.t),
+  /* Pieces of this item outside the children. */
+  owned: list(Id.t),
+};
+type t = list(entry);
+
+/* A test is a row of its own, even as an operand. In test true end + 1;
+   the statement belongs to the +. Don't jump to an inserted hole. */
+let destination = (pieces: Segment.t) => {
+  let rec first = (test, ps: Segment.t) =>
+    switch (ps) {
+    | [] => test
+    | [p, ...rest]
+        when Segment.skip_secondary_and_grout(p) || Piece.is_semi(p) =>
+      first(test, rest)
+    | [Tile({ form: Compound(Test | HintedTest), id, _ }), ...rest] =>
+      first(Option.first_some(test, Some(id)), rest)
+    | [p, ..._] => Some(Piece.id(p))
+    };
+  first(None, pieces);
+};
+
+/* A module member may contain a local let ... in. It ends only at
+   a member separator. An expression can also start with a directive
+   (use, hide, ...), whose in ends the directive. */
+let items = (~root, seg: Segment.t) => {
+  let members = Sort.equal(root, Mod);
+  let pieces = lazy(Array.of_list(seg));
+  let ends = (i, p) =>
+    members
+      ? Piece.is_semi(p)
+        && Segment.ends_item(p)
+        || Piece.is_grout(p)
+        && Segment.is_item_gap(Lazy.force(pieces), i)
+      : Segment.ends_item(p)
+        || Option.exists(Piece.is_tile(p), ~f=t =>
+             Tile.is_complete(t) && Tile.ends_with_in(t)
+           );
+  let add = (out, rev) => {
+    let part = List.rev(rev);
+    switch (destination(part), out, part) {
+    | (Some(id), _, _) => [(id, part), ...out]
+    | (None, [(id, prev), ...rest], _) => [(id, prev @ part), ...rest]
+    | (None, [], [p, ..._]) => [(Piece.id(p), part)]
+    | (None, [], []) => []
+    };
+  };
+  let (out, rev) =
+    List.foldi(seg, ~init=([], []), ~f=(i, (out, rev), p) =>
+      ends(i, p) ? (add(out, [p, ...rev]), []) : (out, [p, ...rev])
+    );
+  List.rev(List.is_empty(rev) ? out : add(out, rev));
+};
+
+/* The parser already distinguishes binders from function parameters
+   and record labels. Show the written pattern if it binds no names. */
+let written = seg =>
+  Printer.of_segment(~holes="?", seg)
+  |> String.split_lines
+  |> List.map(~f=String.strip)
+  |> String.concat(~sep=" ")
+  |> String.strip;
+let heading = (terms: TermMap.t, tile: Tile.t) => {
+  let first = () =>
+    Option.value_map(List.hd(tile.children), ~default="?", ~f=written);
+  let names = p =>
+    switch (Pat.bound_vars(p)) {
+    | [] => first()
+    | [name] => name
+    | names => "(" ++ String.concat(~sep=", ", names) ++ ")"
+    };
+  let alias = p => (Type, HighLevelNodeMap.Namer.mk_name_from_tpat(p), None);
+  let module_ = (name, def) => {
+    let impl = Exp.strip_wrappers(def);
+    (Module, name, Exp.is_module(impl) ? Some(Exp.rep_id(impl)) : None);
+  };
+  let md = (mp, def) =>
+    module_(Option.value(MPat.name(mp), ~default="?"), def);
+  let binding = (p, def) =>
+    switch (SugaredLet.detect(p)) {
+    | Some((binder, _, _)) => (Function, names(binder), None)
+    | None when Exp.is_fun(def) => (Function, names(p), None)
+    | None when Exp.is_module(Exp.strip_wrappers(def)) =>
+      module_(names(p), def)
+    | None => (Value, names(p), None)
+    };
+  let exp = (e: Exp.t) => {
+    let row = ((kind, label, body)) =>
+      Some((kind, label, Some(Cls.Exp(Exp.cls_of_term(e.term))), body));
+    switch (e.term) {
+    | Let(p, d, _) => row(binding(p, d))
+    | ModuleExp(p, d, _) => row(md(p, d))
+    | Theorem(p, _, _) => row((Theorem, names(p), None))
+    | TyAlias(p, _, _) => row(alias(p))
+    | Use(_) => row((Use, "use " ++ first(), None))
+    | Filter(_) =>
+      row((
+        Statement,
+        List.hd_exn(Tile.label(tile)) ++ " " ++ first(),
+        None,
+      ))
+    | HintedTest(_, { term: Atom(String(hint)), _ })
+        when !String.is_empty(hint) =>
+      row((Test, hint, None))
+    | Test(_)
+    | HintedTest(_) =>
+      let text =
+        Option.value_map(List.last(tile.children), ~default="", ~f=written);
+      row((
+        Test,
+        String.is_empty(text) || String.equal(text, "?") ? "test" : text,
+        None,
+      ));
+    /* Other expressions contribute their contents to the surrounding row. */
+    | _ => None
+    };
+  };
+  let member = (m: Mod.t) => {
+    let row = ((kind, label, body)) =>
+      Some((kind, label, Some(Cls.Mod(Mod.cls_of_term(m.term))), body));
+    switch (m.term) {
+    | ModLet(p, d) => row(binding(p, d))
+    | ModuleMod(p, d) => row(md(p, d))
+    | ModType(p, _) => row(alias(p))
+    | ModExp(e) => exp(e)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ModRenamed(_)
+    | ModVal(_) => None
+    };
+  };
+  switch (Id.Map.find(terms, tile.id)) {
+  | Some(Mod(m)) when Id.equal(Mod.rep_id(m), tile.id) => member(m)
+  | Some(Exp(e)) when Id.equal(Exp.rep_id(e), tile.id) => exp(e)
+  /* Separators and other secondary ids can share the term of its head. */
+  | _ => None
+  };
+};
+
+/* Parse a list of members in the same braces as in a program. The
+   wrapper supplies context only and can never be a destination. */
+let parse = (~root, source) => {
+  let members = Sort.equal(root, Mod);
+  let seg =
+    members
+      ? [Piece.mk_tile((Compound(ModBody), Exp), [source])] : source;
+  let ((terms, c), masks) = MakeTerm.from_segment_for_sem(seg);
+  let program =
+    switch (members, c.completed) {
+    | (true, [Tile({ children: [body], _ })]) => body
+    | (true, _) => source
+    | (false, seg) => seg
+    };
+  (terms, program, masks);
+};
+
+type block = {
+  rows: t,
+  outside: list(Id.t),
+};
+let collect = visit => {
+  let rows = ref([]);
+  let ids = ref([]);
+  let add = block => {
+    rows := List.rev_append(block.rows, rows^);
+    ids := List.rev_append(block.outside, ids^);
+  };
+  visit(add, id => ids := [id, ...ids^]);
+  {
+    rows: List.rev(rows^),
+    outside: List.rev(ids^),
+  };
+};
+
+type cache = {
+  mutable count: int,
+  mutable last: option((Sort.t, Segment.t, t)),
+  slices:
+    PhysMemo.t(Piece.t, ref(option((Sort.t, bool, Segment.t, block)))),
+};
+let create = () => {
+  count: 0,
+  last: None,
+  slices: PhysMemo.create(),
+};
+let built = c => c.count;
+
+let build = (~root=Sort.Exp, cache, source) =>
+  switch (cache.last) {
+  | Some((sort, prev, rows))
+      when Sort.equal(root, sort) && Segment.ptr_eq(prev, source) => rows
+  | _ =>
+    let (parse, program, masks) = parse(~root, source);
+    let row = (id, (kind, label, cls, body), inside) => {
+      cache.count = cache.count + 1;
+      let body = Option.filter(body, ~f=id => !Id.Map.mem(masks, id));
+      /* A bare rule has a case around it in the parse. Its first
+         written piece is the destination, never the inferred case. */
+      let id =
+        switch (Id.Map.find(masks, id)) {
+        | Some({ present: [], _ }) =>
+          Option.value(
+            List.find(inside.outside, ~f=piece =>
+              Option.exists(Segment.find_ctx(source, piece), ~f=((_, _, p)) =>
+                !Segment.skip_secondary_and_grout(p)
+              )
+            ),
+            ~default=id,
+          )
+        | _ => id
+        };
+      let e = {
+        id,
+        kind,
+        label,
+        cls,
+        body,
+        children: inside.rows,
+        owned: inside.outside,
+      };
+      {
+        rows: [e],
+        outside: [],
+      };
+    };
+    let rec level = (~root, ~top, pieces) =>
+      collect((add, _) =>
+        List.iter(
+          items(~root, pieces),
+          ~f=((_, part)) => {
+            let key = List.hd_exn(part);
+            let slot =
+              PhysMemo.find_or_add(cache.slices, key, ~compute=() =>
+                ref(None)
+              );
+            switch (slot^) {
+            | Some((sort, outer, old, block))
+                when
+                  Bool.equal(top, outer)
+                  && Sort.equal(root, sort)
+                  && Segment.ptr_eq(old, part)
+                  && Id.Map.is_empty(masks) =>
+              add(block)
+            | _ =>
+              let block = item(~root, ~top, part);
+              slot :=
+                Id.Map.is_empty(masks)
+                  ? Some((root, top, part, block)) : None;
+              add(block);
+            };
+          },
+        )
+      )
+    and item = (~root, ~top, part) => {
+      let head =
+        List.find(part, ~f=p => !Segment.skip_secondary_and_grout(p));
+      let title = p =>
+        Option.bind(Piece.is_tile(p), ~f=heading(parse.terms));
+      let primary = Option.bind(head, ~f=title);
+      let wrap =
+        switch (primary) {
+        | Some((Test, _, _, _)) =>
+          Option.equal(
+            Id.equal,
+            destination(part),
+            Option.map(head, ~f=Piece.id),
+          )
+        | Some(_) => true
+        | None => false
+        };
+      let inner =
+        collect((add, _) =>
+          List.iter(
+            part,
+            ~f=p => {
+              let id = Piece.id(p);
+              let under =
+                collect((add, own) => {
+                  own(id);
+                  Option.iter(Piece.is_tile(p), ~f=t =>
+                    List.iter(Tile.sorted_children(t), ~f=((sort, child)) =>
+                      add(level(~root=sort, ~top=false, child))
+                    )
+                  );
+                });
+              switch (
+                wrap && Option.exists(head, ~f=phys_equal(p))
+                  ? None : title(p)
+              ) {
+              | Some(d) => add(row(id, d, under))
+              | None => add(under)
+              };
+            },
+          )
+        );
+      switch (primary, head) {
+      | (Some(d), Some(p)) when wrap => row(Piece.id(p), d, inner)
+      | _ =>
+        let ending =
+          Sort.equal(root, Mod)
+          || Sort.equal(root, Exp)
+          && List.exists(part, ~f=Piece.is_semi);
+        switch (destination(part)) {
+        | Some(id)
+            when
+              (ending || top) && List.mem(inner.outside, id, ~equal=Id.equal) =>
+          let result = top && !List.exists(part, ~f=Piece.is_semi);
+          let d =
+            result
+              ? (Result, "result", None, None)
+              : (Statement, "statement", Some(Cls.Exp(Seq)), None);
+          row(id, d, inner);
+        | _ => inner
+        };
+      };
+    };
+    let rows = level(~root, ~top=true, program).rows;
+    cache.last = Some((root, source, rows));
+    rows;
+  };

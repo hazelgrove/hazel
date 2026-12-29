@@ -3043,15 +3043,20 @@ let of_semantic_source =
       (
         is_large_seg(seg),
         (
-          parsed,
-          {
-            source: seg,
-            completed,
-          },
+          (
+            parsed,
+            {
+              source: seg,
+              completed,
+            },
+          ),
+          masks,
         ),
       );
     },
   );
+
+let from_segment_for_sem = seg => snd(of_semantic_source(seg));
 
 /* Keyed on the zipper. Memoizing the curried function on the zipper alone
    cached only its partial application, so every call reran completion and
@@ -3067,7 +3072,7 @@ let from_zip_for_sem_with_completion = {
       ~is_large=(_, (is_large, _)) => is_large,
       z => of_semantic_source(semantic_source(z)),
     );
-  (z: Zipper.t, ~root as _: Sort.t) => snd(of_zipper(z));
+  (z: Zipper.t, ~root as _: Sort.t) => fst(snd(of_zipper(z)));
 };
 
 let from_zip_for_sem = (z, ~root) =>
