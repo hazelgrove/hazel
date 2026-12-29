@@ -104,6 +104,14 @@ let toggle = () => {
   same("#123#\n+ 2", perform(code, [ToggleLineComment]));
 };
 
+let indented_rows = () => {
+  let text = "let x =\n  1 +\n  2\nin x";
+  let z = select(text, (1, 0), (2, 3));
+  let toggled = perform(z, [ToggleLineComment]);
+  same("let x =\n#  1 +#\n#  2#\nin x", toggled);
+  same(text, perform(toggled, [ToggleLineComment]));
+};
+
 let wrap = () => {
   let text = "1 #abc";
   let z = select(text, (0, 0), (0, 6));
@@ -792,6 +800,7 @@ let tests = (
     run("a string exposed again is the original literal", quoted),
     run("exposed brackets enclose unfinished forms", released_forms),
     run("paste starts in the unfinished comment", paste),
+    run("Cmd+/ keeps the indentation inside each comment", indented_rows),
     run("Cmd+/ respects a preceding unfinished comment", toggle),
     run("wrap a selection ending in an unfinished comment", wrap),
     run("wrap just the selected part of an open comment", inside),
