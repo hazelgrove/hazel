@@ -173,8 +173,9 @@ type gaps = {
 let gaps = (e: Exp.t): gaps => {
   let hole = ref(false);
   let typ = ref(false);
-  let f_exp = (continue, e: Exp.t) => {
+  let rec f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
+    | LivelitName(_)
     | EmptyHole
     | MultiHole(_)
     | Invalid(_)
@@ -185,7 +186,16 @@ let gaps = (e: Exp.t): gaps => {
     /* No other form is a hole, or has a type that the walk does not visit. */
     | _ => ()
     };
-    continue(e);
+    /* A livelit name waits for a model (Triggers.expand_livelit).
+       When it has one, check that model for gaps like any argument. */
+    switch (e.term) {
+    | Ap(_, fn, model) =>
+      switch (Exp.strip_wrappers(fn).term) {
+      | LivelitName(_) => f_exp(continue, model)
+      | _ => continue(e)
+      }
+    | _ => continue(e)
+    };
   };
   let check_hole = (wrap, continue, node) => {
     switch ((wrap(node): Any.t)) {
@@ -1667,6 +1677,20 @@ let tests = (
     holds_of({|module M = { let x : Int = ("s" : ?) } in M.x|}),
     holds_of("let f = string_length in (f, 1)"),
     holds_of("let f = range in (f, 1)"),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      {|module M={let n= ^slider(2); let s= ^js("1","1")} in (M.n,M.s)|},
+    ),
+    holds_of(~require_complete=true, "(^emotion)(50)"),
+    holds_of(~speed=`Quick, {|(a= ^js(42, "1"))|}),
+    holds_of({|let n = 1 in {let t = (^slider(n), 1)}|}),
+    holds_of(
+      {|let (f,g):(Int -> Float, Int -> (Int, Int)) = (fun n -> 0.5, fun n -> (^slider(n), 1)) in g(2)|},
+    ),
+    holds_of({|^js("1", ^emotion)|}),
+    holds_of({|let x:String = ^js in x|}),
+    holds_of({|case [fun x:String -> 2] | [f] => f(^js) | _ => 0 end|}),
     holds_of("range(1, _)"),
     Alcotest.test_case(
       "holes in binders, signatures and quotations", `Slow, () =>
@@ -1675,6 +1699,9 @@ let tests = (
           "let f : poly ? -> Int = typfun (a, b) -> 1 in f@<Int>",
           "module M : { ?; let x : Int } = { let x = 1 } in M",
           "of_alfa_exp ? + 1 end",
+          "^slider + 1",
+          "(fun s:String -> s)(^js)",
+          "module M={let x= ^emotion} in M.x",
         ],
         ~f=src => {
           let exp = Test_Evaluator_Prelude.parse_exp(src);
