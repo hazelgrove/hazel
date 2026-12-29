@@ -4026,35 +4026,16 @@ let item_name =
     : seg;
 };
 
-/* Track whether the builtin float names `infinity` / `neg_infinity` are
-   shadowed by an enclosing binder, so a float infinity prints as a literal
-   (`1e309` / `-1e309`) instead of being captured. */
-let shadow_names = ((inf, neg), names: list(string)) =>
-  inf && neg
-    ? (inf, neg)
-    : List.fold_left(names, ~init=(inf, neg), ~f=((inf, neg), name) =>
-        (
-          inf || String.equal(name, "infinity"),
-          neg || String.equal(name, "neg_infinity"),
-        )
-      );
-let shadow_pat = ((inf, neg) as s, p: Pat.t) =>
-  inf && neg ? s : shadow_names(s, Pat.bound_vars(p));
-
 /* Precedence parentheses are in place. Grouping that depends on the
    printed tiles is decided here, for hints and module items. */
-let rec exp_to_pretty_with =
-        (~settings: Settings.t, ~shadowed, exp: Exp.t): pretty => {
+let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   let go = (~inline=settings.inline) =>
-    exp_to_pretty_with(
+    exp_to_pretty(
       ~settings={
         ...settings,
         inline,
       },
-      ~shadowed,
     );
-  let go_under = (shadowed, e) =>
-    exp_to_pretty_with(~settings, ~shadowed, e);
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   /* Use settings-aware concatenation and form building */
   let (@) = concat_segment(~secondary=settings.secondary);
@@ -4106,20 +4087,11 @@ let rec exp_to_pretty_with =
   | Undefined =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.undefined))
   | Atom(c) =>
+    /* WrittenNames records a literal for an infinity whose
+       builtin name would be captured. */
     let as_literal =
       settings.secondary == PreserveExact
-      || (
-        switch (c) {
-        | Float(f) when Float.equal(f, Float.infinity) => fst(shadowed)
-        | Float(f) when Float.equal(f, Float.neg_infinity) => snd(shadowed)
-        | Int(_)
-        | SInt(_)
-        | Nat(_)
-        | Float(_)
-        | Bool(_)
-        | String(_) => false
-        }
-      );
+      || Option.is_some(exp.annotation.lexeme);
     wrap(
       exp,
       text_to_pretty(
@@ -4271,7 +4243,7 @@ let rec exp_to_pretty_with =
     let id = exp |> Exp.rep_id;
     let+ p =
       pat_to_pretty(~settings: Settings.t, argument_pat(~settings, p, t))
-    and+ e = go_under(shadow_pat(shadowed, p), e);
+    and+ e = go(e);
     let name = Exp.get_fn_name(exp) |> Option.value(~default="anon fun");
     let name = settings.hide_fixpoints ? without_fixpoint_mark(name) : name;
     let name = "<" ++ name ++ ">";
@@ -4284,7 +4256,7 @@ let rec exp_to_pretty_with =
   | Forall(p, e) =>
     let id = exp |> Exp.rep_id;
     let+ p = pat_to_pretty(~settings: Settings.t, p)
-    and+ e = go_under(shadow_pat(shadowed, p), e);
+    and+ e = go(e);
     wrap(exp, [mk_form(Forall, id, [p])] @ e);
   | TypFun(tp, e, _) =>
     // TODO: Add optional newlines
@@ -4343,9 +4315,8 @@ let rec exp_to_pretty_with =
   | Let(p, e1, e2) =>
     switch (MPat.of_pat(p)) {
     | Some(m) =>
-      exp_to_pretty_with(
+      exp_to_pretty(
         ~settings,
-        ~shadowed,
         {
           ...exp,
           term: ModuleExp(m, e1, e2),
@@ -4354,10 +4325,9 @@ let rec exp_to_pretty_with =
     | None =>
       // TODO: Add optional newlines
       let id = exp |> Exp.rep_id;
-      let inner_shadowed = shadow_pat(shadowed, p);
       let+ p = pat_to_pretty(~settings: Settings.t, p)
-      and+ e1 = go_under(inner_shadowed, e1)
-      and+ e2 = go_under(inner_shadowed, e2);
+      and+ e1 = go(e1)
+      and+ e2 = go(e2);
       let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
       wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
     }
@@ -4366,7 +4336,7 @@ let rec exp_to_pretty_with =
     let id = exp |> Exp.rep_id;
     let+ p = pat_to_pretty(~settings: Settings.t, p)
     and+ thm = go(thm)
-    and+ e = go_under(shadow_pat(shadowed, p), e);
+    and+ e = go(e);
     let e = settings.inline ? e : [Secondary(mk_newline(Id.mk()))] @ e;
     wrap(exp, [mk_form(Theorem, id, [p, thm])] @ e);
   | ProofObject(t) =>
@@ -4377,7 +4347,7 @@ let rec exp_to_pretty_with =
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
     let+ p = pat_to_pretty(~settings: Settings.t, p)
-    and+ e = go_under(shadow_pat(shadowed, p), e);
+    and+ e = go(e);
     let name =
       "<" ++ (Exp.get_fn_name(exp) |> Option.value(~default="fun")) ++ ">";
     wrap(
@@ -4603,10 +4573,7 @@ let rec exp_to_pretty_with =
     and+ (rs: list((Segment.t, Segment.t))) = {
       rs
       |> List.map(~f=((p, e)) =>
-           (
-             pat_to_pretty(~settings: Settings.t, p),
-             go_under(shadow_pat(shadowed, p), e),
-           )
+           (pat_to_pretty(~settings: Settings.t, p), go(e))
          )
       |> List.map(~f=((x, y)) => (x, y))
       |> all;
@@ -4654,17 +4621,7 @@ let rec exp_to_pretty_with =
     /* Non-empty module: { item1; item2; ... } */
     let id = exp |> Exp.rep_id;
     let+ items_pretty =
-      items
-      |> List.folding_map(
-           ~init=shadowed,
-           ~f=(shadowed, item) => {
-             let shadowed =
-               fst(shadowed) && snd(shadowed)
-                 ? shadowed : shadow_names(shadowed, Mod.bound_names(item));
-             (shadowed, mod_to_pretty(~settings, ~shadowed, item));
-           },
-         )
-      |> all;
+      items |> List.map(~f=mod_to_pretty(~settings)) |> all;
     /* Join items with semicolons and wrap in braces */
     let brace_id = IdTagged.ids(exp) |> List.hd_exn;
     let ids =
@@ -4691,7 +4648,7 @@ let rec exp_to_pretty_with =
     let id = exp |> Exp.rep_id;
     let mp_seg = mpat_to_seg(~settings, mp);
     let+ def = go(def)
-    and+ body = go_under(shadow_pat(shadowed, MPat.to_pat(mp)), body);
+    and+ body = go(body);
     let body =
       settings.inline ? body : [Secondary(mk_newline(Id.mk()))] @ body;
     wrap(exp, [mk_form(ModuleExp, id, [mp_seg, def])] @ body);
@@ -5357,14 +5314,8 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
   };
 }
 and item_exp_to_pretty =
-    (
-      ~settings: Settings.t,
-      ~shadowed=(false, false),
-      ~at_start=false,
-      e: Exp.t,
-    )
-    : pretty => {
-  let+ seg = exp_to_pretty_with(~settings, ~shadowed, e);
+    (~settings: Settings.t, ~at_start=false, e: Exp.t): pretty => {
+  let+ seg = exp_to_pretty(~settings, e);
   /* A bare binder starts a definition. A bare hole or invalid token
      belongs to the module item itself (MakeTerm.mod_term). In particular,
      an expression that became a hole cannot stand for a missing member. */
@@ -5395,8 +5346,7 @@ and item_exp_to_pretty =
   };
 }
 /* One item of a module's body, or one stranded inside a hole. */
-and mod_to_pretty =
-    (~settings: Settings.t, ~shadowed=(false, false), item: Mod.t): pretty => {
+and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
   let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
   let (@) = concat_segment(~secondary=settings.secondary);
   let mk_form = (~sort=Sort.Mod, fam, id, children) =>
@@ -5406,7 +5356,6 @@ and mod_to_pretty =
   | ModVal(x, e) =>
     mod_to_pretty(
       ~settings,
-      ~shadowed,
       {
         ...item,
         term: ModLet(Pat.fresh(Var(x)), e),
@@ -5415,7 +5364,6 @@ and mod_to_pretty =
   | ModRenamed(labels, p, e) =>
     mod_to_pretty(
       ~settings,
-      ~shadowed,
       {
         ...item,
         term: Mod.renamed_as_written(labels, p, e),
@@ -5423,8 +5371,7 @@ and mod_to_pretty =
     )
   | ModLet(p, e) =>
     let+ p = pat_to_pretty(~settings, p)
-    and+ e =
-      item_exp_to_pretty(~settings, ~shadowed=shadow_pat(shadowed, p), e);
+    and+ e = item_exp_to_pretty(~settings, e);
     let id = item |> Mod.rep_id;
     let p = item_name(~settings, Sort.Pat, id, p);
     wrap_item(item, [mk_form(ModLet, id, [p])] @ e);
@@ -5438,11 +5385,11 @@ and mod_to_pretty =
     /* No wrap_item: a bare-expression item shares its rep id with the
        expression it holds (MakeTerm.mod_term reads both off the same
        tiles), so the expression's own wrap writes the item's secondary. */
-    item_exp_to_pretty(~settings, ~shadowed, ~at_start=true, e)
+    item_exp_to_pretty(~settings, ~at_start=true, e)
   | ModuleMod(mp, e) =>
     let id = item |> Mod.rep_id;
     let mp_seg = mpat_to_seg(~settings, ~in_module=true, mp);
-    let+ e = item_exp_to_pretty(~settings, ~shadowed, e);
+    let+ e = item_exp_to_pretty(~settings, e);
     wrap_item(item, [mk_form(ModuleMod, id, [mp_seg])] @ e);
   | EmptyHole => item_hole_to_pretty(~settings, Sort.Mod, item)
   | Invalid(s) =>
@@ -5569,13 +5516,6 @@ and label_to_seg =
       )
     };
   wrap(l, content);
-}
-and exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
-  /* PreserveExact always spells float infinities as literals, so skip
-     walking binder patterns to track shadowing during FastParse loading. */
-  let shadowed =
-    settings.secondary == PreserveExact ? (true, true) : (false, false);
-  exp_to_pretty_with(~settings, ~shadowed, exp);
 }
 and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   switch (any) {
@@ -6952,6 +6892,9 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
     | Filter(Residue(_), x) => x
     | Filter(Filter(_), x) when !settings.show_filters => x
     | Asc(x, t) when hidden_asc || Ascriptions.says_nothing_new(x, t) => x
+    /* A negative overflow literal is read as the negation of a
+       positive one. Keep the literal on that second print too. */
+    | Atom(Float(f)) when Float.is_inf(f) => e
     | Atom(_) when hides_spelling(~settings, e.annotation) => {
         ...e,
         annotation: without_spelling(e.annotation),

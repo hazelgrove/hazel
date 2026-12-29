@@ -401,8 +401,8 @@ let apart =
               ~in_type=typ(scope),
               (go, p) =>
                 switch (p.term) {
-                /* A dot in the middle has the same spelling. Statics
-                   resolves its role after all selections have been read. */
+                /* Statics resolves an application to a call and
+                   selects the intermediate modules after reading. */
                 | Path(Call(fn, arg)) =>
                   go({
                     ...p,
@@ -606,6 +606,10 @@ let apart =
     }
     and exp = (~let_rhs=?, scope, go, e: E.t): E.t => {
       let (term, wrap): (E.term, E.term => E.t) = IdTagged.unwrap(e);
+      let builtin = x => {
+        let name = value(~free=true, scope, TyVar.of_written(x));
+        String.equal(x, name) ? e : wrap(Var(name));
+      };
       switch (term) {
       /* An elaborated list's element type has no spelling. It cannot
          make a name free in the text or require a change of binder. */
@@ -618,9 +622,24 @@ let apart =
       | Constructor(x, Some(Some(ty))) => constructor(scope, x, ty, e)
       | TypAp({ term: Constructor(x, Some(Some(ty))), _ } as fn, arg) =>
         constructor(scope, x, ty, wrap(TypAp(fn, typ(scope, arg))))
-      | BuiltinFun(x) =>
-        let name = value(~free=true, scope, TyVar.of_written(x));
-        String.equal(x, name) ? e : wrap(Var(name));
+      /* An infinity can be spelled either by a builtin or by
+         a literal. Use the latter where the name is taken. */
+      | Atom(Float(f) as a)
+          when
+            Float.is_inf(f)
+            && Map.mem(scope.values, Atom.to_literal(a))
+            && Option.is_none(e.annotation.lexeme) =>
+        let lexeme = Some(Float.ieee_negative(f) ? "-1e309" : "1e309");
+        {
+          ...e,
+          annotation: {
+            ...e.annotation,
+            lexeme,
+          },
+        };
+      /* Like a builtin function, NaN only has a name. */
+      | Atom(Float(f)) when Float.is_nan(f) => builtin("nan")
+      | BuiltinFun(x) => builtin(x)
       | Fun(p, body, ty, n) =>
         let (inside, p) = pattern(~ordinary=true, scope, p);
         wrap(
@@ -643,6 +662,12 @@ let apart =
             expr(below, body),
           ),
         );
+      | Theorem(p, stmt, body) =>
+        let (inside, p) = pattern(~ordinary=true, scope, p);
+        wrap(Theorem(p, expr(scope, stmt), expr(inside, body)));
+      | Forall(p, body) =>
+        let (inside, p) = pattern(~ordinary=true, scope, p);
+        wrap(Forall(p, expr(inside, body)));
       | Match(scrut, cases) =>
         let cases =
           List.map(

@@ -608,6 +608,14 @@ let examples = [
       );
     },
   ),
+  test_case("A member can hide a float's builtin name", `Quick, () =>
+    List.iter(["infinity", "neg_infinity", "nan"], ~f=name =>
+      check_result(
+        ~use=client("(Q." ++ name ++ ", string_of_float(Q.y))"),
+        "let f = " ++ name ++ " in { let " ++ name ++ " = 1; let y = f }",
+      )
+    )
+  ),
   test_case("A member and an outer builtin each keep their uses", `Quick, () =>
     check_result(
       ~use=client("(Q.string_of_int + 1, Q.g(5))"),
