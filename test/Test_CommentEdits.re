@@ -808,6 +808,29 @@ let comment_at_probe = (number, gap, left, op, right, body) => {
   same(text ++ " ", perform(released, [Move(End), Insert(" ")]));
 };
 
+let by_probe = {
+  open QCheck.Gen;
+  let* n = int_range(0, 199);
+  let* gap = oneof_list(["", "", " ", "  "]);
+  let* left = oneof_list(["a", "abc", "x", "3"]);
+  let* op = oneof_list(["+", "-", "*", "/"]);
+  let* right = oneof_list(["b", "x", "1", ""]);
+  let+ body = oneof_list(["", "c", " 123", "memo "]);
+  let number = Int.to_string(n);
+  (
+    Printf.sprintf(
+      "%s.%s^^probe(%s#%s#%s%s)",
+      number,
+      gap,
+      left,
+      body,
+      op,
+      right,
+    ),
+    () => comment_at_probe(number, gap, left, op, right, body),
+  );
+};
+
 let edges = () => {
   let text = "#abc#";
   let key = perform(_, [Insert("#")]);
@@ -889,7 +912,11 @@ let tests = (
     run("a hash before, inside and after a probed sum", () =>
       comment_at_probe("1", "", "a", "+", "b", "c")
     ),
+    run("a comment covering a probe on an unfinished sum", () =>
+      comment_at_probe("1", "", "a", "+", "", "c")
+    ),
   ]
+  @ law("Editing a comment keeps the gap at a probe", by_probe)
   @ law("Loading and paste continue an open comment", pastes)
   @ law("Cmd+/ chooses only these rows and reverses itself", toggles)
   @ law("Brackets close outside the selected comment", wraps)

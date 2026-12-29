@@ -1400,15 +1400,26 @@ let recut_comments = (~root, ~d, work, code, z: t) => {
       let covered = List.take(rest, n);
       let (refractors, z) = Zipper.take_manuals(covered, z);
       let parts =
-        List.is_empty(refractors)
-          ? parts
-          : Printer.of_segment(
-              ~holes="",
-              ~concave_holes="",
-              ~refractors,
-              Segment.reassemble(covered),
-            )
-            |> Language.QuotedText.split;
+        if (List.is_empty(refractors)) {
+          parts;
+        } else {
+          /* The cut counts bytes. An empty operand just beyond it
+             completes the skeleton of a covered term like a+.
+             Use it for printing without moving the cut. */
+          let printed =
+            switch (old) {
+            | [p, ..._] when Piece.is_gap(p) && Piece.is_convex(p) =>
+              Segment.snoc(covered, p)
+            | _ => covered
+            };
+          Printer.of_segment(
+            ~holes="",
+            ~concave_holes="",
+            ~refractors,
+            Segment.reassemble(printed),
+          )
+          |> Language.QuotedText.split;
+        };
       let words = Form.exposed_tokens(parts);
       let caret =
         recut_caret(place_of(~index, z), start, start + n, rest, words);
