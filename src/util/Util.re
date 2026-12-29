@@ -21,6 +21,7 @@ module JsUtil = JsUtil;
 module FloatingElement = FloatingElement;
 module SampleAnchor = SampleAnchor;
 module Menu = Menu;
+module MemoUtil = MemoUtil;
 module OpenMenu = OpenMenu;
 module PhysMemo = PhysMemo;
 module MenuListener = MenuListener;

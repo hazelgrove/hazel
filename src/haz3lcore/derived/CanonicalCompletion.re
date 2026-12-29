@@ -2738,10 +2738,10 @@ let for_editor = (seg: Segment.t): completion_result => {
 
 /* Rendered per frame by every completion-aware decoration (quiver
    chips, arm curtailing) and by tab dispatch — memoized on the
-   segment so one edit-state completes once. */
+   segment so one edit-state completes once, with the shared two-tier
+   LRU bound so large whole-program segments don't pin 64 old copies. */
 let for_editor =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=64,
+  Util.MemoUtil.by_size(
+    ~is_large=(seg, _) => Segment.has_more_pieces(~than=1000, seg),
     for_editor,
   );

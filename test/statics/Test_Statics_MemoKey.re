@@ -391,6 +391,57 @@ let reuse_index_through_mk =
     },
   );
 
+/* Build a large expression (>500 info_map entries) distinguishable by [tag]. */
+let large_exp = (tag: int): Exp.t => {
+  module E = IdTagged.FreshGrammar.Exp;
+  let rec chain = (n, acc) =>
+    n <= 0 ? acc : chain(n - 1, E.bin_op(Int(Plus), E.int(n), acc));
+  chain(260, E.int(tag));
+};
+
+let large_tier_evicts =
+  test_case(
+    "Statics.mk bounds large whole-program entries to 8 and isolates small ones",
+    `Quick,
+    () => {
+      let ctx = ctx_init();
+      let first = large_exp(0);
+      let (m0, _) = Statics.mk(CoreSettings.on, ctx, first);
+      check(
+        bool,
+        "large program exceeds large-tier threshold",
+        true,
+        Id.Map.length(m0) > 500,
+      );
+      /* Repeat hits physically reuse the cached map. */
+      let (m0_hit, _) = Statics.mk(CoreSettings.on, ctx, first);
+      check(bool, "cached large hit", true, phys_equal(m0, m0_hit));
+      /* Small-program churn must not evict the cached large program. */
+      for (i in 1 to 40) {
+        let small = IdTagged.FreshGrammar.Exp.int(i);
+        ignore(Statics.mk(CoreSettings.on, ctx, small));
+      };
+      let (m0_after_small, _) = Statics.mk(CoreSettings.on, ctx, first);
+      check(
+        bool,
+        "small entries do not evict large tier",
+        true,
+        phys_equal(m0, m0_after_small),
+      );
+      /* 8 newer distinct large programs evict the oldest large entry. */
+      for (i in 1 to 8) {
+        ignore(Statics.mk(CoreSettings.on, ctx, large_exp(i)));
+      };
+      let (m0_recomputed, _) = Statics.mk(CoreSettings.on, ctx, first);
+      check(
+        bool,
+        "oldest large entry evicted after 8 newer large programs",
+        false,
+        phys_equal(m0, m0_recomputed),
+      );
+    },
+  );
+
 let tests = (
   "Statics.MemoKey",
   [
@@ -403,6 +454,7 @@ let tests = (
     sharing_recorded,
     reuse_index_distinguished,
     reuse_index_through_mk,
+    large_tier_evicts,
     ana_signed_zero(~from=0.0, ~to_=-0.0),
     ana_signed_zero(~from=-0.0, ~to_=0.0),
     ctx_signed_zero(~from=0.0, ~to_=-0.0),
