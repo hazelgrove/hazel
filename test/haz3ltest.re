@@ -24,6 +24,9 @@ let suites =
       /* #3627 standalone prep tests; full WorkerServer/StaticsMode.Remote laws
          join once #3627 wires WorkerServer, EvalResult, and PageStatics.Not_asked. */
       Test_WorkerAnswers.tests,
+      /* #3628 standalone prep tests; full interleaved ScratchMode/CrashHandling
+         slide-session laws join once #3628 wires ScratchMode, CrashHandling, and Main. */
+      Test_UndoDuringRun.tests,
       Test_EditSequence.tests,
       Test_LivePage.tests,
       Test_SaveLeft.tests,
