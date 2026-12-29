@@ -3203,20 +3203,28 @@ let without_fixpoint_mark = (name: string): string => {
   String.chop_suffix_if_exists(name, ~suffix="+") ++ type_arguments;
 };
 
-let hide_matching_fixpoint = (e: Exp.t): Exp.t =>
+/* Compare the patterns that remain visible. If all ascriptions
+   disappear, the same fixpoint must be hidden on the first print
+   as on the second, even for a partially annotated tuple. */
+let without_matching = (~pattern, p, d: Exp.t) =>
+  switch (d.term) {
+  | FixF(bound, body, _) when Printed.equal.pat(pattern(p), pattern(bound)) => body
+  | _ => d
+  };
+
+let let_definition = (f, e: Exp.t): Exp.t =>
   switch (e.term) {
-  | Let(p, { term: FixF(bound, def, _), _ }, body)
-      when
-        Printed.equal.pat(
-          StaticsBase.without_inserted_casts(p),
-          StaticsBase.without_inserted_casts(bound),
-        ) => {
+  | Let(p, { term: FixF(_), _ } as d, body) => {
       ...e,
-      term: Let(p, def, body),
+      term: Let(p, f(p, d), body),
     }
-  /* Other expressions, including explicit fixpoints with a different binder. */
   | _ => e
   };
+
+let hide_matching_fixpoint =
+  let_definition(
+    without_matching(~pattern=StaticsBase.without_inserted_casts),
+  );
 
 let fold_fun_if = (condition, f_name: string, pieces, exp) =>
   switch (condition) {
@@ -6865,19 +6873,20 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
   /* Remove transparent wrappers before deciding precedence, so the
      parent sees the child that will actually be printed. */
   let hidden_asc = !settings.show_ascriptions;
-  /* The fixpoint added by elaboration binds the same pattern, possibly
-     with a cast inserted by cast_param. Compare before adding parens. */
-  let shown_def = (p: Pat.t, def: Exp.t): Exp.t =>
-    switch (def.term) {
-    | FixF(bound, body, _)
-        when
-          settings.hide_fixpoints
-          && Printed.equal.pat(
-               StaticsBase.without_inserted_casts(p),
-               StaticsBase.without_inserted_casts(bound),
-             ) => body
-    | _ => def
-    };
+  let pattern =
+    hidden_asc
+      ? Pat.map_term(
+          ~f_pat=
+            (go, p) =>
+              switch (go(p)) {
+              | { term: Asc(p, _), _ } => p
+              | p => p
+              },
+          _,
+        )
+      : StaticsBase.without_inserted_casts;
+  let shown_def =
+    settings.hide_fixpoints ? without_matching(~pattern) : ((_, d) => d);
   /* Likewise a literal's own spelling, when it is the value that is printed:
      a `-0` shown as `0` groups as `0` does. */
   let without_spelling = (ann: IdTagged.IdTag.t): IdTagged.IdTag.t => {
@@ -7027,7 +7036,7 @@ let displayed_by = (~ctx, ~settings: Settings.t, any: Any.t): Any.t => {
               e,
             )
           : go(e);
-      settings.hide_fixpoints ? hide_matching_fixpoint(e) : e;
+      let_definition(shown_def, e);
     };
     Any.map_term(~f_exp, ~f_mod, any);
   };
