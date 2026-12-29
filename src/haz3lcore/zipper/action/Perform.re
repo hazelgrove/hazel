@@ -923,13 +923,50 @@ let settle =
       switch (a, was.caret, was.selection.content) {
       /* Deleting from inside to the edge leaves the rest of the token
          behind the key. Put a new hole on the side just deleted. */
-      | (Destruct(Local(d, ByChar | BySmart)), Inner(_), [])
+      | (Destruct(Local(d, ByChar | BySmart | ByToken)), Inner(_), [])
           when z.caret == Outer => d
       | (Destruct(Local(Right, _)), _, _)
       | (Insert(_), Inner(_), []) => Left
       | (Insert(c), _, [_, ..._]) when Token.is_string_or_comment_delim(c) =>
         Left
       | _ => Right
+      };
+    let is_decimal_tail = (t: Token.t): bool =>
+      String.length(t) >= 2
+      && Char.equal(t.[0], '.')
+      && String.for_all(String.drop_prefix(t, 1), ~f=Char.is_digit);
+    let merge_tokens =
+      switch (a) {
+      /* The hole that is introduced, as in `B(?)`, is to be filled. */
+      | Introduce => false
+      /* Keep an unfinished decimal tail (`.23` from `1.23`, `.2` from
+         `.23`) whole on word cuts so it does not merge into a preceding
+         delimiter such as `=` in `let a =1|.23 in a`. */
+      | Destruct(Local(dir, ByToken))
+          when was.caret != Outer && List.is_empty(was.selection.content) =>
+        !
+          Option.exists(
+            Zipper.neighbor_token(Direction.toggle(dir), z),
+            ~f=is_decimal_tail,
+          )
+      | Destruct(_)
+      | Insert(_)
+      | Put_down
+      | ApplyCompletion(_)
+      | Reparse
+      | Buffer(_)
+      | Paste(_)
+      | Copy
+      | Cut
+      | Project(_)
+      | Move(_)
+      | Select(_)
+      | Unselect
+      | Probe(_)
+      | Format(_)
+      | AdjustIndent(_)
+      | ToggleLineComment
+      | Structural(_) => true
       };
     let z =
       Settle.go(
@@ -958,8 +995,7 @@ let settle =
           | ToggleLineComment
           | Structural(_) => false
           },
-        /* The hole that is introduced, as in `B(?)`, is to be filled. */
-        ~merge_tokens=a != Introduce,
+        ~merge_tokens,
         z,
         ~root,
       );

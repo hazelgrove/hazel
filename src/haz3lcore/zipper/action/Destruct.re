@@ -89,31 +89,79 @@ let outer = (d: Direction.t, z: t, ~root) =>
   | Some(_) => remove_neighbor(d, z, ~root)
   };
 
-/* Remove the nth character of the right-neighbor token. */
-let rm_nth_right = (idx, t, z, ~root) =>
-  Insert.replace_shard(Right, Token.rm_nth(t, idx), z, ~root);
+/* VS Code's default wordSeparators, applied to graphemes. */
+let word_class = c => {
+  let in_set = chars => String.contains(chars, c.[0]);
+  in_set(" \t")
+    ? `Space
+    : in_set("\r\n")
+        ? `Break
+        : in_set({|`~!@#$%^&*()-=+[{]}\|;:'",.<>/?|}) ? `Separator : `Word;
+};
 
-let inner_left = (idx: int, z: t, ~root): option(t) =>
-  switch (Zipper.neighbor_token(Right, z)) {
-  | Some(t) when Token.is_string_or_comment(t) && idx == 0 =>
-    unwrap_quote(Right, t, z |> Caret.set(Outer), ~root)
-  | Some(t) =>
-    let z = Caret.set(idx == 0 ? Outer : Inner(idx - 1), z);
-    rm_nth_right(idx, t, z, ~root);
-  | None => z |> Caret.set(Outer) |> delete(Right)
+let cut_text = (d: Direction.t, content) => {
+  let orient = cs => d == Left ? List.rev(cs) : cs;
+  let skip = (kind, cs) =>
+    List.drop_while(cs, ~f=c => word_class(c) == kind);
+  /* Backspace takes a single space with the preceding run. Forward
+     delete at a line break joins up to the next line's first word. */
+  let rest =
+    switch (orient(Token.to_list(content))) {
+    | [] => []
+    | [c, ...cs] when word_class(c) == `Break =>
+      d == Left ? cs : skip(`Space, cs)
+    | [c, x, ...cs]
+        when d == Left && word_class(c) == `Space && word_class(x) != `Break =>
+      skip(word_class(x), cs)
+    | [c, ...cs] => skip(word_class(c), cs)
+    };
+  Token.of_list(orient(rest));
+};
+
+/* Delimiters are single bytes, even when sharing a grapheme. Count
+   only positions before the rebuilt token's closing cluster. Return
+   None when nothing was removed so Redo history stays intact. */
+let cut_quoted = (d: Direction.t, token, pos, z, ~root) => {
+  let (l, r) = Token.delims(token);
+  let (before, after) = Token.split_nth(token, pos);
+  let (before, after) =
+    switch (d) {
+    | Left => (l ++ cut_text(d, String.drop_prefix(before, 1)), after)
+    | Right => (before, cut_text(d, String.drop_suffix(after, 1)) ++ r)
+    };
+  let next = before ++ after;
+  if (String.equal(next, token)) {
+    None;
+  } else {
+    let+ z = Insert.replace_shard_inplace(Right, next, z, ~root);
+    let pos = min(Token.length(before), Token.length(next) - 1);
+    Caret.set(Inner(pos - 1), z);
   };
+};
 
-let is_last_inner_pos = (t, idx) => Token.length(t) - 2 == idx;
-
-let inner_right = (idx: int, z: t, ~root): option(t) =>
-  switch (Zipper.neighbor_token(Right, z)) {
-  | Some(t) when Token.is_string_or_comment(t) && is_last_inner_pos(t, idx) =>
-    unwrap_quote(Right, t, z |> Caret.set(Outer), ~root)
+/* An inner caret belongs to the right token. A word cut always
+   reaches the edge in code, a character cut only sometimes. */
+let inner = (~word, d: Direction.t, i, z, ~root) =>
+  switch (Zipper.caret_token(z)) {
+  | None => z |> Caret.set(Outer) |> delete(Direction.toggle(d))
+  | Some(t) when word && Token.is_string_or_comment(t) =>
+    cut_quoted(d, t, i + 1, z, ~root)
   | Some(t) =>
-    let* z = rm_nth_right(idx + 1, t, z, ~root);
-    is_last_inner_pos(t, idx)
-      ? z |> Caret.set(Outer) |> Zipper.move(Right) : Some(z);
-  | None => z |> Caret.set(Outer) |> delete(Left)
+    let left = d == Left;
+    let edge = word || (left ? i == 0 : Token.length(t) == i + 2);
+    if (edge && Token.is_string_or_comment(t)) {
+      unwrap_quote(Right, t, Caret.set(Outer, z), ~root);
+    } else {
+      let kept =
+        word
+          ? (left ? snd : fst)(Token.split_nth(t, i + 1))
+          : Token.rm_nth(t, left ? i : i + 1);
+      let z = left ? Caret.set(edge ? Outer : Inner(i - 1), z) : z;
+      let* z = Insert.replace_shard(Right, kept, z, ~root);
+      !left && edge
+        ? move(Right, Caret.set(Outer, z))
+        : Some(word ? Zipper.rescan(z) : z);
+    };
   };
 
 let destruct = (d: Direction.t, z: t, ~root) =>
@@ -121,8 +169,7 @@ let destruct = (d: Direction.t, z: t, ~root) =>
   | _ when !List.is_empty(z.selection.content) => delete_selection(z, ~root)
   | Outer => outer(d, z, ~root)
   | Inner(idx) =>
-    (d == Left ? inner_left : inner_right)(idx, z, ~root)
-    |> Option.map(~f=without_id)
+    inner(~word=false, d, idx, z, ~root) |> Option.map(~f=without_id)
   };
 
 /* Delete multiple spaces (for indent-level backspace) */
@@ -231,8 +278,8 @@ let go_local = (d: Direction.t, chunk: Action.chunkiness, z: t, ~root) => {
       }
     | Action.ByToken =>
       switch (z.caret) {
-      /* The token under an inner caret is always on the right. */
-      | Inner(_) => remove_neighbor(Right, Caret.set(Outer, z), ~root)
+      | Inner(i) =>
+        inner(~word=true, d, i, z, ~root) |> Option.map(~f=without_id)
       | Outer =>
         d == Left && left_neighbor_is_whitespace(z)
           ? hungry_delete(z, false) |> Option.map(~f=without_id)
