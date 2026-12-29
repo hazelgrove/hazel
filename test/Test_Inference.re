@@ -1886,6 +1886,112 @@ let named_arguments = rs => {
   );
 };
 
+/* The arguments here are written before statics runs. A second walk of
+   its own answer would miss a change of meaning in both walks. */
+let module_instance = rs => {
+  open QCheck.Gen;
+  let random_int = () => Int.to_string(int_bound(100, rs));
+  let (t, v) =
+    oneof_list([
+      ("Int", random_int()),
+      ("Bool", Bool.to_string(bool(rs))),
+      ("String", "\"path\""),
+      ("[Int]", "[" ++ random_int() ++ "]"),
+      ("(left=Int,right=Bool)", "(left=" ++ random_int() ++ ",right=true)"),
+      ("Option(Int)", "Some@<Int>(" ++ random_int() ++ ")"),
+    ], rs);
+  let name = oneof_list(["T", "Entry", "Item"], rs);
+  let member = "{ type " ++ name ++ " = " ++ t ++ "; let x : " ++ name ++ " = " ++ v ++ " }";
+  let (scope, path) = oneof_list([
+    ("module M = " ++ member ++ " in ", "M"),
+    ("module M = " ++ member ++ " in module N = M in ", "N"),
+    ("module M = { module N = " ++ member ++ " } in ", "M.N"),
+    ("module N = " ++ member ++ " in module M = { module P = N } in ", "M.P"),
+  ], rs);
+  let ty = path ++ "." ++ name;
+  let x = path ++ ".x";
+  let make = "let make : Int -> [a] = fun _ -> [] in ";
+  let f = "let f : (a -> Int) -> [a] = fun _ -> [] in ";
+  oneof_list([
+    /* A checked module path supplies the argument, with and without
+       a second name for the module. */
+    scope ++ id ++ "id@<" ++ ty ++ ">(" ++ x ++ ")",
+    scope ++ "let box : a -> [a] = fun x -> [x] in box@<" ++ ty ++ ">(" ++ x ++ ")",
+    scope ++ "Some@<" ++ ty ++ ">(" ++ x ++ ")",
+    scope ++ id ++ "let y = id@<" ++ ty ++ ">(" ++ x ++ ") in (y, " ++ x ++ ")",
+    /* Only a member's signature supplies the result argument. */
+    scope ++ make ++ "module Box : { let xs : [" ++ ty ++ "] } = { let xs = make@<" ++ ty ++ ">(0) } in Box.xs",
+    scope ++ make ++ "module Box : { let ys : Int; let xs : [" ++ ty ++ "] } = { let xs = make@<" ++ ty ++ ">(1); let ys = 0 } in Box",
+    scope ++ "module Box : { let opt : Option(" ++ ty ++ ") } = { let opt = None@<" ++ ty ++ "> } in Box.opt",
+    /* Each path is local to the argument. It has to be exported to
+       the scope of the call, even when a sibling alias is used. */
+    id ++ "id@<" ++ t ++ ">((" ++ scope ++ x ++ "))",
+    id ++ "id@<[" ++ t ++ "]>((" ++ scope ++ "[" ++ x ++ "]))",
+    f ++ "f@<" ++ t ++ ">(fun z -> " ++ scope ++ "type U = " ++ ty ++ " in let w : U = z in 0)",
+    f ++ "f@<" ++ t ++ ">(fun z -> " ++ scope ++ "let w : " ++ ty ++ " = z in 0)",
+  ], rs);
+};
+
+/* Observe the argument found at a join as well as the result. Reverse
+   the order and split at different entries without changing the type
+   arguments. Construct the expected values apart from the expressions. */
+let list_instances = rs => {
+  open QCheck.Gen;
+  let field = oneof_list(["x","a","sum","key"], rs);
+  let n = Int.to_string(int_range(3, 40, rs));
+  let shape = "(" ++ field ++ "=Int,Int)";
+  let tuple = value => "(" ++ field ++ "=" ++ value ++ ",2)";
+  let p = "let p=" ++ tuple("1") ++ " in ";
+  let mixed = bool(rs);
+  let opt = bool(rs);
+  let item = (ty, e, v) => opt ? ("Some@<" ++ ty ++ ">" ++ "(" ++ e ++ ")", "Some" ++ v) : (e, v);
+  let (a, b, c) =
+    mixed
+      ? (
+        item("(Int,Int)", "(" ++ n ++ ",2)", "(" ++ n ++ ",2)"),
+        item(shape, tuple("1"), tuple("1")),
+        item(shape, tuple("7"), tuple("7")),
+      )
+      : (
+        item(shape, "(" ++ n ++ ",2)", tuple(n)),
+        item(shape, "p", tuple("1")),
+        item(shape, "(7,2)", tuple("7")),
+      );
+  let (entries, ty) =
+    switch (int_bound(4, rs)) {
+    | 0 =>
+      /* No order of the two payloads can settle the nullary one. */
+      let (other, value) = bool(rs)
+        ? ("Bool", Bool.to_string(bool(rs)))
+        : ("[Int]", "[" ++ n ++ "]");
+      ([
+        ("Some@<Int>(" ++ n ++ ")", "Some(" ++ n ++ ")"),
+        ("Some@<" ++ other ++ ">(" ++ value ++ ")", "Some(" ++ value ++ ")"),
+        ("None@<?>", "None"),
+      ], "?");
+    | 1 =>
+      /* A label on the outside can never be inferred around p. */
+      let q = "(b=" ++ tuple("1") ++ ")";
+      ([("p", tuple("1")), ("(b=p)",q), ("(b=p)",q)], "?");
+    | _ => ([a,b,c], mixed ? "?" : opt ? "Option(" ++ shape ++ ")" : shape)
+    };
+  let entries = shuffle_list(entries, rs);
+  let prefix = id ++ p ++ "id@<[" ++ ty ++ "]>(";
+  let spell = entries => {
+    let (exps, values) = List.unzip(entries);
+    let (a,b,c) = (List.nth_exn(exps,0), List.nth_exn(exps,1), List.nth_exn(exps,2));
+    let expected = "[" ++ String.concat(~sep=",", values) ++ "]";
+    List.map([
+      "[" ++ a ++ "," ++ b ++ "," ++ c ++ "]",
+      a ++ " :: [" ++ b ++ "," ++ c ++ "]",
+      "[" ++ a ++ "," ++ b ++ "] @ [" ++ c ++ "]",
+      "[" ++ a ++ "] @ [" ++ b ++ "," ++ c ++ "]",
+      a ++ " :: " ++ b ++ " :: [" ++ c ++ "]",
+    ], ~f=expr => (prefix ++ expr ++ ")", expected))
+  };
+  spell(entries) @ spell(List.rev(entries));
+};
+
 let progress_and_preservation = (~order=?, exp) => {
   let (info, elab) = checked(exp);
   switch (fst(Test_TypeSafety.run(~prev=IncrEval.empty, ~order?, ~max_steps=Test_TypeSafety.step_limit, info, exp, elab))) {
@@ -1906,6 +2012,44 @@ let means_the_same = src => {
 let tests = (
   "Inference",
   List.concat([
+    QuickAndSlow.law(
+      ~quick=8,
+      ~count=120,
+      "module arguments agree at use, at a signature and after leaving scope",
+      QCheck.make(module_instance, ~print=Fn.id),
+      means_the_same,
+    ),
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=40,
+      "a list keeps its instances and values in either order, through :: and @",
+      QCheck.make(list_instances, ~print=cases => String.concat(~sep="\n", List.map(cases,~f=fst))),
+      cases =>
+        List.for_all(cases, ~f=((src, value)) => {
+          let p = omitted(src);
+          let (m, el) = checked(p.left_out);
+          as_written_program(~well_typed=true,p)
+          && none("marks", messages(m))
+          && (same_result(Written.result(el), Written.result(snd(Written.checked(value))))
+              || QCheck.Test.fail_reportf("wrong result in %s\n%s", src, Test_Evaluator_Prelude.printed_with_ascriptions(Written.result(el))))
+          && progress_and_preservation(p.left_out);
+        }),
+    ),
+    List.concat_map([false, true], ~f=ill =>
+      Written.law(
+        ~quick=2,
+        ~count=70,
+        ill
+          ? "progress and preservation with omitted arguments and errors"
+          : "progress and preservation with omitted arguments",
+        ~ill,
+        source => {
+          let {left_out, instances, _} = program_of(source);
+          QCheck.assume(!Id.Map.is_empty(instances));
+          progress_and_preservation(left_out);
+        },
+      )
+    ),
     QuickAndSlow.law(
       ~quick=4,
       ~count=100,
@@ -2006,6 +2150,49 @@ let tests = (
             )
           );
         },
+      ),
+      test_case(
+        "repeated labels leave each entry in place when instantiated",
+        `Quick,
+        () => {
+          let repeated = (written, value) => {
+            let p = omitted(written);
+            let (map, el) = checked(p.left_out);
+            check(bool,written,true,as_written_program(p));
+            check(int, written, 2, List.length(marks_by_id(map)));
+            check(
+              Test_Evaluator_Prelude.testable_exp(),
+              written,
+              Written.result(snd(Written.checked(value))),
+              Written.result(el),
+            );
+            check(bool,written,true,progress_and_preservation(p.left_out));
+          };
+          repeated("Some@<(Int,Int)>(a=1,a=2)","Some@<(Int,Int)>(1,2)");
+          repeated("Some@<(Int,Int,Int)>(a=1,2,a=3)","Some@<(Int,Int,Int)>(1,2,3)");
+          repeated(id ++ "id@<(Int,Int)>(a=1,a=2)","(1,2)");
+        },
+      ),
+      test_case(
+        "each result has a type and a reason to stop",
+        `Quick,
+        () =>
+          List.iter(
+            [
+              "{}",
+              id ++ "id({ type T = Int; let y : T = 2 })",
+              id ++ "module M={ type T = Int; let x : T = 1 } in id(M)",
+              id ++ "let t:(?,?)=id(1,2) in let (a=_,_)=t in 1",
+              id ++ "let t:((?,?),Int)=id((1,2),3) in let ((a=_,_),_)=t in 1",
+              id ++ "let t:(?,?)=id(1,2) in module M = { let (a=x,_)=t } in M.x",
+              "[Some(1),Some(true):?]",
+              "[Some(a=1),Some(b=1):?]",
+              "let q = Some(b=(a=1)) in [Some((a=2):?),q]",
+              "case [Some(1),Some(true)] @ [None] | Some(_) :: _ => 1 | _ => 0 end",
+              "let i : a -> a = fun x -> x in let t = i({let y=2}) in (fun m -> [(m,0),({},0)]; m.y)(t)",
+            ],
+            ~f=src => check(bool, src, true, progress_and_preservation(AtOnce.exp(src))),
+          ),
       ),
       test_case(
         "a use can leave a polymorphic result",
