@@ -291,7 +291,7 @@ let text_of = (nodes: list(H.t)): string =>
 /* A sample's text, and what of it is drawn as an error, without the spaces */
 let marked = (node: H.t): (string, string) => (
   text_of([node]),
-  text_of(H.select(node, ~selector=".runtime-error")),
+  text_of(H.select(node, ~selector=".runtime-error > .token")),
 );
 let sample = pair(string, string);
 
