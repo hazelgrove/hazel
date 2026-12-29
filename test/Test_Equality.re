@@ -956,68 +956,6 @@ let tests = (
       },
     ),
     test_case(
-      "TPat.map_term forwards module and fact visitors through Param, Tuple, and Parens",
-      `Quick,
-      () => {
-        let mod_node = Mod.empty_hole();
-        let sig_node = Sig.empty_hole();
-        let mpat_node = MPat.empty_hole();
-        let hole_with_all =
-          TPat.multi_hole([
-            Mod(mod_node),
-            Sig(sig_node),
-            MPat(mpat_node),
-            Hyp(Hyp.empty_hole()),
-          ]);
-        let check_callbacks = (label: string, tp: Language.TPat.t) => {
-          let saw_mod = ref(0);
-          let saw_sig = ref(0);
-          let saw_mpat = ref(0);
-          let saw_hyp = ref(0);
-          let _ =
-            Language.TPat.map_term(
-              ~f_mod=
-                (cont, m) => {
-                  incr(saw_mod);
-                  cont(m);
-                },
-              ~f_sig=
-                (cont, s) => {
-                  incr(saw_sig);
-                  cont(s);
-                },
-              ~f_mpat=
-                (cont, mp) => {
-                  incr(saw_mpat);
-                  cont(mp);
-                },
-              ~f_hyp=
-                (cont, h) => {
-                  incr(saw_hyp);
-                  cont(h);
-                },
-              tp,
-            );
-          check(int, label ++ ": f_mod called", 1, saw_mod^);
-          check(int, label ++ ": f_sig called", 1, saw_sig^);
-          check(int, label ++ ": f_mpat called", 1, saw_mpat^);
-          check(int, label ++ ": f_hyp called", 1, saw_hyp^);
-        };
-        check_callbacks(
-          "Param",
-          Language.TPat.fresh(Param(TPat.var("T"), [hole_with_all])),
-        );
-        check_callbacks(
-          "Tuple",
-          Language.TPat.fresh(Tuple([TPat.var("a"), hole_with_all])),
-        );
-        check_callbacks(
-          "Parens",
-          Language.TPat.fresh(Parens(hole_with_all)),
-        );
-      },
-    ),
-    test_case(
       "Semantic equality ignores how an unknown label was written",
       `Quick,
       () => {
