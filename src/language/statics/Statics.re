@@ -6433,14 +6433,21 @@ and resolved_utyp_to_info_map_once =
         switch (found) {
         | Some(ty') =>
           let (_, _, sites) = projection();
-          List.is_empty(sites)
-            ? ok_of_kind(
-                Message.WHNormalizedTo({
-                  unnormalized: ty,
-                  whnormalized: ty',
-                }),
-              )
-            : circular(sites);
+          let message =
+            Message.WHNormalizedTo({
+              unnormalized: ty,
+              whnormalized: ty',
+            });
+          if (!List.is_empty(sites)) {
+            circular(sites);
+          } else if (path_is_module
+                     && List.is_empty(
+                          kind_marks_for_expected_type(~expects, typ_kind),
+                        )) {
+            has_entries(_ => message);
+          } else {
+            ok_of_kind(message);
+          };
         | None => ok(Message.TypeUnderdetermined(missing))
         };
       switch (whole_path, path_sig(m, pty), l.term) {
@@ -7108,7 +7115,15 @@ and resolved_utyp_to_info_map_once =
         let marks =
           switch (label.term) {
           | Label(name)
-              when !may_name && !List.mem(members, name, ~equal=String.equal) => [
+              when
+                !may_name
+                && !List.mem(members, name, ~equal=String.equal)
+                /* The completion list contains only members through which
+                   a path can continue. A type with no entries still exists.
+                   Its projection reports the carrier or kind error. */
+                && Option.is_none(
+                     Sig.find_type_def(Sig.members(items), name),
+                   ) => [
               Mark.ModuleTypeMemberNotFound(
                 path_member,
                 {
