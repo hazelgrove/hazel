@@ -77,6 +77,10 @@ let refresh_statics = (page): Page.Update.t =>
   | Documentation(_) => Editors(Scratch(RefreshStatics))
   };
 let refresh = page => act(page, refresh_statics(page));
+let fire_timer = page =>
+  if (CodeWithStatics.StaticsDebounce.pending()) {
+    refresh(page);
+  };
 
 let receive = message =>
   ignore(
@@ -119,6 +123,7 @@ let complete = page =>
 let with_page = f =>
   Test_SaveLeft.with_clean_store(
     () => {
+      WorkerClient.cancel();
       let request = ref(None);
       let on_request = (_, message) => {
         let WorkerServer.ClientMessage.Evaluate(r) =
@@ -163,6 +168,8 @@ let with_page = f =>
               "on_worker_request",
               Js.Unsafe.inject(Js.undefined),
             );
+            Option.iter(CodeWithStatics.StaticsDebounce.timer_id^,
+              ~f=id => Dom_html.window##clearTimeout(id));
             CodeWithStatics.StaticsDebounce.timer_id := None;
             CodeWithStatics.StaticsDebounce.force_on_next := false;
           },
@@ -510,6 +517,7 @@ let cells_that_go = {
             let action = action();
             with_page((page, ~run as _, ~finish as _) => {
               List.iter(before, ~f=act(page));
+              fire_timer(page);
               let in_flight = () =>
                 switch (WorkerClient.latest_request^) {
                 | None => []
@@ -621,9 +629,11 @@ let tests = (
         refresh(page);
         run(1);
         act(page, Editors(Scratch(AddSlide)));
+        fire_timer(page);
         finish();
         check_shown("another slide", ("?", "another value"), page);
         act(page, Editors(Scratch(SwitchSlide(slide))));
+        fire_timer(page);
         finish();
         check_shown("back", ("1", "1"), page);
         /* and between two that are there, each leaving the other's run */
@@ -631,12 +641,15 @@ let tests = (
         type_(page, "2");
         refresh(page);
         act(page, Editors(Scratch(SwitchSlide(other))));
+        fire_timer(page);
         type_(page, "3");
         refresh(page);
         act(page, Editors(Scratch(SwitchSlide(slide))));
+        fire_timer(page);
         finish();
         check_shown("the first", ("12", "12"), page);
         act(page, Editors(Scratch(SwitchSlide(other))));
+        fire_timer(page);
         finish();
         check_shown("the other", ("3", "3"), page);
       })
@@ -677,6 +690,7 @@ let tests = (
           | Exercises(_) => fail("not in Config mode")
           };
         act(page, Editors(SwitchMode(Config)));
+        fire_timer(page);
         run(1);
         check(
           string,
@@ -685,9 +699,11 @@ let tests = (
           config_status(),
         );
         act(page, Editors(Configuration(SwitchConfig(1))));
+        fire_timer(page);
         finish();
         check(string, "second config slide finished", "ok", config_status());
         act(page, Editors(Configuration(SwitchConfig(0))));
+        fire_timer(page);
         finish();
         check(string, "back on first config slide", "ok", config_status());
       })
