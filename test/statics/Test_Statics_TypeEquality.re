@@ -966,9 +966,10 @@ let two_with_holes = (rs): case => {
     List.init(last.arity, ~f=_ => closed(List.take(defs, shared), rs));
   let at = args =>
     List.map(args, ~f=ty =>
-      switch (below(4, rs)) {
+      switch (below(5, rs)) {
       | 0 => Hole
       | 1 => with_holes(ty, rs)
+      | 2 => closed(List.take(defs, shared), rs)
       | _ => ty
       }
     );

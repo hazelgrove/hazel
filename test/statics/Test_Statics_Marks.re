@@ -576,7 +576,216 @@ let signature_name_marks = {
   );
 };
 
+/* ---- MisfitAscription: where a written type disagrees with what is expected ---- */
+
+/* A type of [Test_Statics_Kinds] built from forms MisfitAscription steps into,
+   with one leaf `Int` mutated to `Bool` on the annotated side (and bound
+   variables alpha-renamed in `poly`/`rec` half the time). */
+let misfit_case = {
+  open QCheck.Gen;
+  let rec shape = (~vars, ~binder_idx, fuel, rs): (string, string, string) => {
+    let sub = shape(~vars, ~binder_idx, fuel - 1);
+    let unchanged_leaf = oneof_list(["String", ...vars], rs);
+    if (fuel <= 0) {
+      ("Int", "Bool", "leaf");
+    } else {
+      switch (int_bound(7, rs)) {
+      | 0 =>
+        let (ana, ann, _) = sub(rs);
+        ("[" ++ ana ++ "]", "[" ++ ann ++ "]", "list");
+      | 1 =>
+        let (ana, ann, _) = sub(rs);
+        if (bool(rs)) {
+          (
+            Printf.sprintf("(%s -> %s)", ana, unchanged_leaf),
+            Printf.sprintf("(%s -> %s)", ann, unchanged_leaf),
+            "arrow",
+          );
+        } else {
+          (
+            Printf.sprintf("(%s -> %s)", unchanged_leaf, ana),
+            Printf.sprintf("(%s -> %s)", unchanged_leaf, ann),
+            "arrow",
+          );
+        };
+      | 2 =>
+        let (ana, ann, _) = sub(rs);
+        (
+          Printf.sprintf("(a=%s, b=%s)", ana, unchanged_leaf),
+          Printf.sprintf("(a=%s, b=%s)", ann, unchanged_leaf),
+          "tuple",
+        );
+      | 3 =>
+        let (ana, ann, _) = sub(rs);
+        (
+          Printf.sprintf("(+ A(%s) + B(%s))", ana, unchanged_leaf),
+          Printf.sprintf("(+ B(%s) + A(%s))", unchanged_leaf, ann),
+          "sum",
+        );
+      | 4 =>
+        let v_ana = Printf.sprintf("a%d", binder_idx);
+        let v_ann = bool(rs) ? Printf.sprintf("b%d", binder_idx) : v_ana;
+        let (ana, ann, _) =
+          shape(
+            ~vars=[v_ana, ...vars],
+            ~binder_idx=binder_idx + 1,
+            fuel - 1,
+            rs,
+          );
+        let ann =
+          String.substr_replace_all(ann, ~pattern=v_ana, ~with_=v_ann);
+        (
+          Printf.sprintf("(poly %s -> (%s, %s))", v_ana, v_ana, ana),
+          Printf.sprintf("(poly %s -> (%s, %s))", v_ann, v_ann, ann),
+          "poly",
+        );
+      | 5 =>
+        let v_ana = Printf.sprintf("r%d", binder_idx);
+        let v_ann = bool(rs) ? Printf.sprintf("s%d", binder_idx) : v_ana;
+        let (ana, ann, _) =
+          shape(~vars, ~binder_idx=binder_idx + 1, fuel - 1, rs);
+        (
+          Printf.sprintf("(rec %s -> (+ N + C(%s, %s)))", v_ana, ana, v_ana),
+          Printf.sprintf("(rec %s -> (+ N + C(%s, %s)))", v_ann, ann, v_ann),
+          "rec",
+        );
+      | 6 =>
+        let (ana, ann, _) = sub(rs);
+        (
+          Printf.sprintf("Box(%s)", ana),
+          Printf.sprintf("Box(%s)", ann),
+          "application",
+        );
+      | _ =>
+        let (ana, ann, _) = sub(rs);
+        ("(" ++ ana ++ ")", "(" ++ ann ++ ")", "parens");
+      };
+    };
+  };
+  rs => {
+    let (ana, ann, kind) =
+      shape(~vars=[], ~binder_idx=0, int_range(1, 3, rs), rs);
+    let in_pat = bool(rs);
+    (ana, ann, kind, in_pat);
+  };
+};
+
+/* When a single leaf of a written type disagrees with the expected type,
+   MisfitAscription marks that Bool leaf — not the enclosing sum, arrow, tuple,
+   list, binder, or application — and reports an actually inconsistent pair. */
+let misfit_marks_the_changed_leaf = ((ana, ann, _kind, in_pat)) => {
+  let src =
+    in_pat
+      ? Printf.sprintf(
+          "type Box(x) = (v=x) in let (p : %s) : %s = ? in p",
+          ann,
+          ana,
+        )
+      : Printf.sprintf(
+          "type Box(x) = (v=x) in let p : %s = (? : %s) in p",
+          ana,
+          ann,
+        );
+  let info_map =
+    statics_unchecked(Test_Statics_ParameterizedTypes.parse_menhir_exp(src));
+  let mismatches =
+    Id.Map.fold(info_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+      switch (info) {
+      | Info.InfoTyp({ user_term, marks, ctx, _ }) =>
+        List.fold(marks, ~init=acc, ~f=(acc, mark) =>
+          switch (mark) {
+          | Mark.ExpectationMismatch({ ana, syn, _ }) => [
+              (user_term, ctx, ana, syn),
+              ...acc,
+            ]
+          /* Other marks are not mismatches. */
+          | _ => acc
+          }
+        )
+      | Info.InfoExp({ marks, _ })
+      | Info.InfoPat({ marks, _ }) =>
+        List.exists(
+          marks,
+          ~f=
+            fun
+            | Mark.ExpectationMismatch(_) => true
+            /* Only ExpectationMismatch marks indicate a misfit ascription. */
+            | _ => false,
+        )
+          ? QCheck.Test.fail_reportf(
+              "mismatched on term instead of written type in: %s",
+              src,
+            )
+          : acc
+      | Info.InfoDrv(_)
+      | Info.InfoTPat(_)
+      | Info.InfoMod(_)
+      | Info.InfoSig(_)
+      | Info.InfoMPat(_)
+      | Info.InfoLabel(_)
+      | Info.Secondary(_) => acc
+      }
+    );
+  switch (mismatches) {
+  | [(marked, ctx, exp_ana, exp_syn)] =>
+    let is_bool_leaf =
+      switch (Typ.strip_wrappers(marked).term) {
+      | Atom(Bool) => true
+      /* Any larger node means localization failed to step down to the leaf. */
+      | _ => false
+      };
+    is_bool_leaf
+    && !Typ.is_consistent(ctx, exp_ana, exp_syn)
+    || QCheck.Test.fail_reportf(
+         "expected Bool leaf mark, got %s (ana=%s, syn=%s) in: %s",
+         Typ.pretty_print(marked),
+         Typ.pretty_print(exp_ana),
+         Typ.pretty_print(exp_syn),
+         src,
+       );
+  | _ =>
+    QCheck.Test.fail_reportf(
+      "expected 1 ExpectationMismatch on type, got %d in: %s",
+      List.length(mismatches),
+      src,
+    )
+  };
+};
+
+let misfit_ascription_marks = {
+  let (aims, count) =
+    coverage([
+      "list",
+      "arrow",
+      "tuple",
+      "sum",
+      "poly",
+      "rec",
+      "application",
+      "parens",
+      "exp_asc",
+      "pat_asc",
+    ]);
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=1000,
+    ~aims,
+    "a_misfit_ascription_marks_the_offending_leaf",
+    QCheck.make(
+      ~print=
+        ((ana, ann, _, in_pat)) =>
+          (in_pat ? "pat: " : "exp: ") ++ ann ++ " vs " ++ ana,
+      misfit_case,
+    ),
+    ((_, _, kind, in_pat) as case) => {
+      count(kind);
+      count(in_pat ? "pat_asc" : "exp_asc");
+      misfit_marks_the_changed_leaf(case);
+    },
+  );
+};
+
 let tests = (
   "Statics.Marks",
-  type_marks @ token_marks @ signature_name_marks,
+  type_marks @ token_marks @ signature_name_marks @ misfit_ascription_marks,
 );

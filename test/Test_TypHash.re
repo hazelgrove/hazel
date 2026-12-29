@@ -169,26 +169,83 @@ let consistent_directly = (x, y) =>
   | None => false
   };
 
-let remembered_is_direct =
+let has_unhashable_form: Typ.t => bool =
+  Typ.somewhere(ty =>
+    switch (ty.term) {
+    | Projector(_)
+    | ProofOf(_)
+    | Sig(_) => true
+    | Prod(entries) =>
+      List.exists(
+        entries,
+        ~f=
+          fun
+          | Labeled(_, { term: MultiHole(_), _ }, _) => true
+          | Labeled(_)
+          | Unlabeled(_) => false,
+      )
+    | ProdProjection(_, { term: MultiHole(_), _ }) => true
+    | Rec(p, _)
+    | Poly(p, _)
+    | TypAbs(p, _) =>
+      let rec has_mh = (p: TPat.t) =>
+        switch (p.term) {
+        | MultiHole(_) => true
+        | Parens(p) => has_mh(p)
+        | Tuple(ps) => List.exists(ps, ~f=has_mh)
+        | Param(h, ps) => has_mh(h) || List.exists(ps, ~f=has_mh)
+        | Var(_)
+        | EmptyHole
+        | Invalid(_) => false
+        };
+      has_mh(p);
+    /* Every other type form is hashable when its parts are. */
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Label(_)
+    | Parens(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral => false
+    }
+  );
+
+let remembered_is_direct = {
+  let gen_typ =
+    QCheck.Gen.oneof_weighted([
+      (2, QCheck_Util.arb_typ(~minimal_idents=true, 5).gen),
+      (1, QCheck_Util.arb_typ_full(~size=2, ~fuel=2, ()).gen),
+    ]);
+  let arb = QCheck.make(~print=Typ.show, gen_typ);
   QCheck_alcotest.to_alcotest(
     ~speed_level=`Quick,
     QCheck.Test.make(
       ~name="the remembered consistency answer is the direct one, both ways",
-      ~count=500,
-      QCheck.pair(
-        QCheck_Util.arb_typ(~minimal_idents=true, 5),
-        QCheck_Util.arb_typ(~minimal_idents=true, 5),
-      ),
+      ~count=300,
+      QCheck.pair(arb, arb),
       ((a, b)) => {
+        let hash_safe = ty =>
+          !has_unhashable_form(ty) || Option.is_none(TypHash.hash(ty));
         let memo = Ascriptions.consistent_by_hash;
-        List.for_all(
-          ~f=
-            ((x, y)) => Bool.equal(memo(x, y), consistent_directly(x, y)),
-          [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
-        );
+        hash_safe(a)
+        && hash_safe(b)
+        && List.for_all(
+             ~f=
+               ((x, y)) =>
+                 Bool.equal(memo(x, y), consistent_directly(x, y)),
+             [(a, b), (twin(a), twin(b)), (b, a), (twin(b), twin(a))],
+           );
       },
     ),
   );
+};
 
 let binder = name => TPat.fresh(Var(TyVar.of_written(name)));
 let variable = name => t(Var(TyVar.of_written(name)));
