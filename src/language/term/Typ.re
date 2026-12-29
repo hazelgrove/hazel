@@ -10348,15 +10348,7 @@ let written_binders = (tp: TPat.t): list(string) =>
    Show the declarations other items use first, and peers by name.
    A sibling can occur under another signature or in a call. Only
    references bound by this signature constrain its order. */
-let item_root = item =>
-  Option.map(
-    Sig.member_of_item(item),
-    ~f=
-      fun
-      | Val(x, _) => Grammar.ValueRoot(x)
-      | TypeAbstract(x, _)
-      | TypeManifest(x, _) => Grammar.TypeRoot(x),
-  );
+let item_root = item => Option.map(Sig.member_of_item(item), ~f=Sig.key);
 let ordered_signature = s => {
   module Table = Stdlib.Hashtbl;
   let uses = Table.create(8);

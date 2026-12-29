@@ -29,6 +29,7 @@ type reading =
 let not_a_name: TermBase.Pat.t => bool;
 let read_item: t => reading;
 let member_of_item: t => option(member);
+let key: member => Grammar.member_root;
 let members: list(t) => list(member);
 /* Values (including modules) and types have separate names. A whole
    item hole can be either, a hole for a name can be just one. */
