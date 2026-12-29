@@ -222,17 +222,55 @@ let leaving = (~inner, ~outer, ~siblings=Ctx.TyVarMap.empty, ~body=?, m, ty) => 
     let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(inner));
     let remaining = ref(None);
     let aliases = Hashtbl.create((module Int));
+    /* Test each route through the signature the client actually
+       receives. A coercion can preserve identity and still remove
+       the very member we need. Another alias may keep it. */
+    let rec destination = (via: Typ.t) => {
+      open Util.OptUtil.Syntax;
+      let* (receiver, label) =
+        switch (via.term) {
+        | TypeMember({ root: ValueRoot(label), _ }) => Some((ty, label))
+        | Path(Select(owner, ModuleStep, { term: Label(label), _ })) =>
+          let+ receiver = destination(owner);
+          (receiver, label);
+        | _ => None
+        };
+      let* signature = Typ.head_sig(inner, receiver);
+      Sig.find_value(Typ.sig_members(signature), label);
+    };
     let on_path = (~up, path) => {
       open Util.OptUtil.Syntax;
-      let* root = List.Assoc.find(paths, path, ~equal=Typ.fast_equal);
+      let* root = List.Assoc.find(paths, path, ~equal=same);
       let available =
         Hashtbl.find_or_add(aliases, up, ~default=() =>
           Option.value_map(body, ~default=[], ~f=carried(~same, ~up, m))
         );
-      let find = List.Assoc.find(available, ~equal=same);
+      /* Match the identity of a prefix, retaining the view used by
+         the original expression. In particular, in f((m:Small)) a
+         name for m can supply the wide argument before the cast,
+         or a name for (m:Small) can supply the argument directly. */
+      let find = p => {
+        let source = Typ.canonical_path(inner, p);
+        let same_view = via =>
+          Option.exists(destination(via), ~f=dest =>
+            switch (Typ.path_sig(inner, p), Typ.head_sig(inner, dest)) {
+            | (Some(a), Some(b)) =>
+              Typ.equal_up_to_aliases(
+                inner,
+                Typ.temp(Sig(Closed(a))),
+                Typ.temp(Sig(b)),
+              )
+            | (None, None) => true
+            | _ => false
+            }
+          );
+        List.find_map(available, ~f=((old, via)) =>
+          Option.some_if(same(source, old) && same_view(via), via)
+        );
+      };
       /* A call has more than one root. Naming its function alone
          does not make its argument available, nor the reverse. */
-      let alias = Typ.rebase(~find, Typ.canonical_path(inner, path));
+      let alias = Typ.rebase(~find, path);
       let lost =
         switch (alias) {
         | None => Some(root)
