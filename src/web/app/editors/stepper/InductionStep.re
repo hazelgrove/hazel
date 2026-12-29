@@ -155,6 +155,10 @@ module F =
           {
             ...model,
             cases: new_cases,
+            /* The cases that are left have not changed, so nothing else would
+               ask for these again. */
+            is_exhaustive: Calc.Pending,
+            validity: Calc.Pending,
           }
           |> return
         | None => model |> raise_invalid_action
