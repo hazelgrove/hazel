@@ -122,6 +122,8 @@ let check = ((z: Zipper.t, pos, lo, hi), d: Direction.t) => {
     );
   let after =
     switch (Test_Editing.perform_one(a, z)) {
+    | Error(Cant_destruct) when n == 0 => z
+    | Ok(_) when n == 0 => fail("recorded an empty edit")
     | Ok(result) => result
     | Error(err) => fail(Action.Failure.show(err))
     };

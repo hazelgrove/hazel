@@ -115,6 +115,8 @@ let cut_quoted = (d: Direction.t, token, pos, z, ~root) => {
     | Right => (before, cut_text(d, String.drop_suffix(after, 1)) ++ r)
     };
   let next = before ++ after;
+  /* Decline an empty cut before it can record history and clear redo. */
+  let* () = next == token ? None : Some();
   let+ z = Insert.replace_shard_inplace(Right, next, z, ~root);
   let pos = min(Token.length(before), Token.length(next) - 1);
   Caret.set(Inner(pos - 1), z);

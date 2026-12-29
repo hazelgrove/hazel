@@ -208,9 +208,58 @@ let undo_space =
     },
   );
 
+let empty_word_cut =
+  test_case(
+    "a word cut at a quote leaves both history stacks alone",
+    `Quick,
+    () => {
+      let verify = (actions, d) => {
+        let m = List.fold_left(actions, ~init=mk_model(), ~f=apply);
+        let cut = edit(Destruct(Local(d, ByToken)));
+        /* As in CrashHandling, declining the key keeps the current page. */
+        let after =
+          try(apply(m, cut)) {
+          | Haz3lcore.Action.Failure.Exception(Cant_destruct) => m
+          };
+
+        check(bool, "pending redo", true, redo_len(m) > 0);
+        check(
+          bool,
+          "same undo entries",
+          true,
+          phys_equal(m.undo_stack, after.undo_stack),
+        );
+        check(
+          bool,
+          "same redo entries",
+          true,
+          phys_equal(m.redo_stack, after.redo_stack),
+        );
+        check(string, "unchanged", text_of(m), text_of(after));
+        check(
+          string,
+          "redo",
+          text_of(apply(m, redo)),
+          text_of(apply(after, redo)),
+        );
+      };
+      List.iter(
+        ["\"", "#", "`"],
+        ~f=q => {
+          let empty = [insert(q), insert("a"), undo];
+          verify(empty, Left);
+          verify(empty, Right);
+          verify([insert(q), insert("a"), backspace, undo], Right);
+          verify([insert(q), insert("a"), back, insert("b"), undo], Left);
+        },
+      );
+    },
+  );
+
 let tests = (
   "Undo",
   [
+    empty_word_cut,
     hole_identity,
     undone_deletion,
     undo_space,
