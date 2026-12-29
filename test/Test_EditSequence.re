@@ -411,7 +411,14 @@ let hashes = {
   let* s = CommentExamples.fragments;
   let* p = point(s);
   let* at_end = bool;
-  let* insert = oneof_list([Edit(Insert("#")), Edit(Paste("#"))]);
+  let* insert =
+    oneof_list([
+      Edit(Insert("#")),
+      Edit(Paste("#")),
+      Edit(ToggleLineComment),
+      Edit(Paste("x # \"#\" + ^^probe(1)")),
+      Edit(Paste("a\n^^fold(2)#")),
+    ]);
   let* step =
     oneof_list([backspace, Edit(Destruct(Local(Right, ByChar))), Tab]);
   let+ more = block(s);
@@ -900,10 +907,10 @@ let recut_caret =
             Edit(Destruct(Line(Left))),
           ],
         );
+      /* The initial paste supplies no missing hash. Wrapping
+         >= therefore closes the first comment and opens another.
+         The cut stays inside the surviving first comment. */
       List.iter(quotes, ~f=q =>
-        /* The initial paste supplies no missing hash. Wrapping
-           >= therefore closes the first comment and opens another.
-           The cut stays inside the surviving first comment. */
         if (Token.is_comment_delim(q)) {
           play(q, 4, 2, (Inner(1), Some("#ee,=#")), "e,=#>=#]");
           play(q, 1, 4, (Inner(0), Some("#e,=#")), "e,=#>=#]");
