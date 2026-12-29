@@ -616,18 +616,3 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (ModuleExp(_), _) => None
   };
 };
-
-let rec with_items_in_front = (items: list(Mod.t), rest: t): t =>
-  switch (rest.term) {
-  | Module(rest_items) => {
-      ...rest,
-      term: Module(Mod.in_front(items, ~rest=rest_items)),
-    }
-  /* The environment is that of the later items of a module that is stuck, and has
-     names that [items] may mention otherwise: they ran before it. */
-  | Closure(env, d) =>
-    with_items_in_front(items, Substitution.in_exp(env, d))
-  /* Transition.re gives it a module, or one in a closure, and the rules of those
-     two make nothing else of them. */
-  | _ => failwith("DHExp.with_items_in_front: not a module")
-  };

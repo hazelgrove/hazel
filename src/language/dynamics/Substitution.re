@@ -158,15 +158,13 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
           let closed = cont(e);
           switch (closed.term) {
           | Dot(receiver, { term: Label(name), _ }) =>
-            switch (Exp.strip_wrappers(receiver).term) {
-            | Module(items) =>
-              Option.value_map(
-                Mod.member(items, name),
-                ~default=closed,
-                ~f=with_path(e),
-              )
-            | _ => closed
-            }
+            /* A quoted path sees the same ascriptions and guards as a
+               projection in the program, including a partially known view. */
+            Option.value_map(
+              Ascriptions.module_member(Exp.strip_wrappers(receiver), name),
+              ~default=closed,
+              ~f=with_path(e),
+            )
           | _ => closed
           };
 
@@ -525,3 +523,17 @@ and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
     env,
     typ,
   );
+
+let rec with_items_in_front = (items: list(Mod.t), rest: Exp.t): Exp.t =>
+  switch (rest.term) {
+  | Module(rest_items) => {
+      ...rest,
+      term: Module(Mod.in_front(items, ~rest=rest_items)),
+    }
+  /* The environment is that of the later items of a module that is stuck, and has
+     names that [items] may mention otherwise: they ran before it. */
+  | Closure(env, d) => with_items_in_front(items, in_exp(env, d))
+  /* Transition.re gives it a module, or one in a closure, and the rules of those
+     two make nothing else of them. */
+  | _ => failwith("Substitution.with_items_in_front: not a module")
+  };

@@ -847,6 +847,18 @@ let lowercase = d =>
 /* The owner of a value used in a proposition is in scope here.
    The same module under another name gives the same proposition.
    Replacing it by a different module may change the proposition. */
+/* Both a checked guard and a view waiting on another item can
+   surround the same available binding. */
+let partial = (d, name, declaration, definition) =>
+  fmt(
+    "module %s:{%s%s}={%s;%s} in ",
+    name,
+    declaration,
+    d.other_first ? ";?" : "",
+    definition,
+    d.other_first ? "?" : "let ?=0",
+  );
+
 let proof_alias = d => {
   let module_ = x => wrap(d, ~declared=false, fmt("{let x=%s}", x));
   let x = witness(d);
@@ -926,6 +938,19 @@ let proof_alias = d => {
   };
   verify(pre ++ by(d, owner, name => cast(name)), true);
   verify(independent ++ cast(target), false);
+  let guarded =
+    partial(
+      d,
+      "W",
+      "module I:" ++ wrap(d, ~declared=true, fmt("{let x:%s}", ground(d))),
+      "module I=" ++ module_(x),
+    );
+  let projected = path(d, "W.I");
+  verify(
+    guarded ++ fmt("module %s=W.I in ", root) ++ cast(projected),
+    true,
+  );
+  verify(guarded ++ pre ++ cast(projected), false);
   /* A later annotation in the same pattern sees the second name.
      The right side of a let is outside the scope of that name. */
   let pair = name => {
@@ -1720,6 +1745,24 @@ let printed_capture = d => {
     source,
     "applying the printed function\n" ++ printed,
     original,
+    apply(printed),
+  );
+  let held = name =>
+    partial(d, name, "let x:" ++ ground(d), "let x=" ++ witness(d));
+  let claim = name => fmt("proof_of %s.x%s end", name, d.int_ ? "==1" : "");
+  let held =
+    held("A")
+    ++ (d.shadow ? "module C=A in " : held("C"))
+    ++ fmt(
+         "fun(n:Int)->(({type P=%s;let y=n}:?):{type P=%s;let y:Int}).y",
+         claim(a),
+         claim(b),
+       );
+  let printed = read_result(held);
+  expect(
+    held,
+    "applying a function with a pending view\n" ++ printed,
+    apply(held),
     apply(printed),
   );
   /* A fresh name for a captured owner must also be fresh for

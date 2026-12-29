@@ -827,9 +827,17 @@ let captured_modules = exp => {
   /* The fresh binder surrounds the whole printed answer. Keep
      every name it could hide or be hidden by on reading, including
      constructors, builtins, and already evaluated module members. */
+  /* A guard on a hole, or a cast waiting on another item, is
+     part of the captured value. Keep it on the lifted binding. */
+  let rec module_value = (e: TermBase.Exp.t) =>
+    switch (e.term) {
+    | Module(_) => true
+    | Asc(v, _) => module_value(v)
+    | _ => false
+    };
   let capture = (continue, value: TermBase.Exp.t) =>
-    switch (value.annotation.quoted, value.term) {
-    | (Some(ModulePath(path)), Module(_)) =>
+    switch (value.annotation.quoted) {
+    | Some(ModulePath(path)) when module_value(value) =>
       let name =
         switch (
           List.find(bindings^, ~f=((v, _, _)) =>
