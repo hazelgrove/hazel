@@ -1057,6 +1057,7 @@ let zoom = () => {
           },
           change() {
             for (const q of queries.slice()) q.dispatchEvent(new Event("change"));
+            return queries.length;
           }
         };
       })()|},
@@ -1069,15 +1070,33 @@ let zoom = () => {
       ("devicePixelRatio", Js.Unsafe.inject(1.)),
     ],
     () => {
-      JsUtil.on_dpr_change(() => incr(fired));
-      List.iter(
-        [1.25, 1., 1.25],
-        ~f=dpr => {
-          Js.Unsafe.set(window, "devicePixelRatio", dpr);
-          Js.Unsafe.meth_call(media, "change", [||]);
+      let specimen = Js.Unsafe.obj([||]);
+      let change = () => Js.Unsafe.meth_call(media, "change", [||]);
+      JsUtil.watch_font(
+        Js.Unsafe.coerce(specimen),
+        () => {
+          incr(fired);
+          () => ();
         },
       );
-      check(int, "one callback per zoom", 3, fired^);
+      let report = () => layout(~resized=[specimen], ());
+      report();
+      check(int, "initial font", 1, fired^);
+      Js.Unsafe.set(window, "devicePixelRatio", 1.25);
+      report();
+      check(int, "one live zoom listener", 2, change());
+      layout();
+      check(int, "the earlier size report saw the zoom", 2, fired^);
+      Js.Unsafe.set(window, "devicePixelRatio", 1.);
+      check(int, "return to an earlier zoom", 3, change());
+      report();
+      check(int, "both signals in one pass", 3, fired^);
+      Js.Unsafe.set(window, "devicePixelRatio", 1.25);
+      check(int, "a new listener only once", 4, change());
+      layout();
+      check(int, "zoom alone", 4, fired^);
+      report();
+      check(int, "a new font at the same zoom", 5, fired^);
     },
   );
 };

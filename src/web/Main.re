@@ -240,9 +240,7 @@ let start = default_model => {
         );
       };
     };
-    let font = AfterLayout.watcher(Place, _ => font_metrics());
-    AfterLayout.watch(font, JsUtil.get_elem_by_id("font-specimen"));
-    JsUtil.on_dpr_change(AfterLayout.prepare(Place, font_metrics));
+    JsUtil.watch_font(JsUtil.get_elem_by_id("font-specimen"), font_metrics);
     // Sync log count from database
     Log.sync_count();
   };

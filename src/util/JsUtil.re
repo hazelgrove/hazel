@@ -830,14 +830,15 @@ let font_metrics_from_specimen = (): (float, float) =>
   | None => (10.0, 10.0)
   };
 
+let pixel_ratio = () =>
+  Js.Unsafe.get(Dom_html.window, "devicePixelRatio") |> Js.float_of_number;
+
 /* Listen for devicePixelRatio changes (triggered by browser zoom).
  * Uses matchMedia to detect when the current DPR no longer matches,
  * then re-registers for the next change. */
 let on_dpr_change = (callback: unit => unit): unit => {
   let rec listen = () => {
-    let dpr: float =
-      Js.Unsafe.get(Dom_html.window, "devicePixelRatio") |> Js.float_of_number;
-    let query = sprintf("(resolution: %fdppx)", dpr);
+    let query = sprintf("(resolution: %fdppx)", pixel_ratio());
     let mql =
       Js.Unsafe.meth_call(
         Dom_html.window,
@@ -862,6 +863,23 @@ let on_dpr_change = (callback: unit => unit): unit => {
     );
   };
   listen();
+};
+
+/* Rounding can change at a new zoom without a size report. If layout
+   already saw the new resolution, the later media event is redundant.
+   Size watchers also run first when both arrive in one pass. */
+let watch_font = (specimen, read: AfterLayout.read) => {
+  let measured_at = ref(0.);
+  let measure = () => {
+    measured_at := pixel_ratio();
+    read();
+  };
+  AfterLayout.watch(AfterLayout.watcher(Place, _ => measure()), specimen);
+  on_dpr_change(
+    AfterLayout.prepare(Place, () =>
+      Float.equal(measured_at^, pixel_ratio()) ? () => () : measure()
+    ),
+  );
 };
 
 /* Runs `f` when the window loses focus, after which a key can be released
