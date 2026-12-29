@@ -908,12 +908,6 @@ and uexp_to_info_map =
     : (Info.exp, Exp.t, Map.t) => {
   let scope = ImplicitQuantification.enter(scope, uexp);
   let walk = (~only_type, m, definition) => {
-    let ana =
-      switch (Inference.requested(definition, uexp)) {
-      | Some(Some(ty)) when Typ.is_unknown(ana) => ty
-      | Some(_)
-      | None => ana
-      };
     let go =
       uexp_to_info_map_core(
         ~definition,
@@ -1275,6 +1269,7 @@ and uexp_to_info_map_core =
   [@warning "-26"]
   let ancestors = ();
   let ignored = only_type ? parts_type_ignores(ctx, uexp) : [];
+  let parent = uexp;
   let go =
       (
         ~ctx=ctx,
@@ -1293,7 +1288,18 @@ and uexp_to_info_map_core =
         uexp: Exp.t,
         m: Map.t,
       )
-      : (Info.exp, Exp.t, Map.t) =>
+      : (Info.exp, Exp.t, Map.t) => {
+    /* A join gives an expectation to its child once, on entry.
+       Probing that same expression for its own fields, or checking it
+       inside an inferred label, must use the new expectation. */
+    let ana =
+      if (!phys_equal(parent, uexp) && Typ.is_unknown(ana)) {
+        Inference.requested(definition, uexp)
+        |> Option.join
+        |> Option.value(~default=ana)
+      } else {
+        ana
+      };
     List.exists(ignored, ~f=phys_equal(uexp))
     && !Inference.is_needed(definition, ctx, ~ana, uexp)
       ? (ignored_info(~ctx, ~ana, ~ancestors, uexp), uexp, m)
@@ -1314,7 +1320,8 @@ and uexp_to_info_map_core =
           ~place,
           uexp,
           m,
-        );
+        )
+  };
   /* The scope of a binding, whose type is that of the whole. */
   let in_scope = Inference.scope(definition, uexp);
   let syn_marks_match = (m, sites, tys, ids) =>

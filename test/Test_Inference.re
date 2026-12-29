@@ -2203,6 +2203,18 @@ let tests = (
           ),
       ),
       test_case(
+        "a singleton expectation reaches a polymorphic neighbor once",
+        `Quick,
+        () => List.iter([
+          "[(typfun a -> ?),(x=1)]",
+          "(x=1) :: [(typfun a -> ?)]",
+          "[(typfun a -> ?)] @ [(x=1)]",
+          "if true then (typfun a -> ?) else (x=1)",
+          "case false | true => (x=1) | false => (typfun a -> ?) end",
+          "(typfun a -> ?) == (x=1)",
+        ], ~f=src => check(bool, src, true, Test_Statics_ElabTypes.holds(src))),
+      ),
+      test_case(
         "a tuple pattern can get its field types from the list",
         `Quick,
         () => {
