@@ -90,13 +90,43 @@ let local = (chunkiness: Action.chunkiness, d: Direction.t, z: t): option(t) => 
   };
 };
 
+/* The caret at the start (Left) or end (Right) of the program: the zipper
+   that moving a token at a time until it gets there ends at, built outright.
+   Each of those steps is a Zipper.move, which reassembles what it passes, so
+   walking is quadratic in the length of the program. Test_Move checks the two
+   agree. As with the walk, a caret already there leaves [z] as it was. */
+let to_extreme = (d: Direction.t, z: t): t => {
+  let unselected = unselect(z);
+  let { siblings, ancestors }: Relatives.t = unselected.relatives;
+  let there =
+    List.is_empty(ancestors)
+    && List.is_empty((d == Left ? fst : snd)(siblings));
+  /* Except that a caret inside the first token moves out of it. */
+  there && (unselected.caret == Outer || d == Right)
+    ? z
+    /* unselect_and_zip reassembles; Zipper.zip would keep a multi-shard
+       tile split when directional_unselect popped its closing shard to
+       keep an Inner caret on its right. */
+    : {
+      let seg = Zipper.unselect_and_zip(unselected);
+      {
+        ...unselected,
+        caret: Outer,
+        relatives: {
+          siblings: d == Left ? ([], seg) : (seg, []),
+          ancestors: [],
+        },
+      };
+    };
+};
+
 /* Do move_action until the indicated piece is such that piece_p is true,
    restarting from the beginning/end if not found in forward direction.
    If no such piece is found, don't move. */
 let move_until_wrap = (p, d, z) =>
   switch (do_until(local(ByToken, d), p, z)) {
   | None =>
-    let z = do_to_extreme(local(ByToken, Direction.toggle(d)), z);
+    let z = to_extreme(Direction.toggle(d), z);
     do_until(local(ByToken, d), p, z);
   | Some(z) => Some(z)
   };
@@ -274,7 +304,7 @@ let jump_to_shard = (z: t, tile_id: Id.t, shard_idx: int): option(t) => {
       )
     | _ => false
     };
-  let z = do_to_extreme(local(ByToken, Left), z);
+  let z = to_extreme(Left, z);
   at_target(Zipper.generalized_neighbors(z))
     ? Some(z) : do_until(local(ByToken, Right), at_target, z);
 };
@@ -387,9 +417,9 @@ let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) =>
     |> Option.value(~default=z),
   );
 
-let to_start: t => t = do_to_extreme(local(ByToken, Left));
+let to_start: t => t = to_extreme(Left);
 
-let to_end: t => t = do_to_extreme(local(ByToken, Right));
+let to_end: t => t = to_extreme(Right);
 
 /* Neighbor in direction d is horizontal whitespace (space, not linebreak) */
 let space_on = (d: Direction.t, z: t): bool =>
@@ -543,8 +573,20 @@ let pre_unselect = (a: Action.move, z: t): t => {
         ? Selection.anchor_piece(z.selection)
         : Selection.focus_piece(z.selection),
     );
-  let z = Zipper.directional_unselect(d, z);
-  canonicalize_inner_unselect(~locator, ~target_caret, z);
+  switch (a) {
+  /* Where these end does not depend on where they start, and putting a caret
+     back inside a token walks there. Unselect as Outer so directional_unselect
+     does not split the last tile to keep an Inner caret on its right. */
+  | Start
+  | End => Zipper.directional_unselect(d, Zipper.Caret.set(Outer, z))
+  | Local(_)
+  | Line(_)
+  | Vertical(_)
+  | Point(_)
+  | Goal(_) =>
+    let z = Zipper.directional_unselect(d, z);
+    canonicalize_inner_unselect(~locator, ~target_caret, z);
+  };
 };
 
 /* Drop the selection, caret at its focus, which may be inside a token. */
