@@ -142,9 +142,9 @@ type delimiter_info = {
      delimiter the user already typed (viz bolds the typed prefix and
      fades the completed remainder) */
   typed_len: option(int),
-  /* (tile id, shard index) — lets the driver verify trailing_hole
-     against the MATERIALIZED completion instead of trusting the
-     nib-shape prediction */
+  /* (piece id, delimiter index). For a tile this locates the shard
+     whose trailing hole the driver verifies. A comment owns its own
+     second delimiter and has no hole. */
   of_shard: option((Id.t, int)),
 };
 
@@ -2467,11 +2467,36 @@ let complete_segment_deep =
   complete_deep(~case_id, ~use_indent_heuristic, ~only_tile, ~sort, seg);
 };
 
+/* Comments do not affect a term. Keep their original spelling there
+   (including for printing and saving). Only the editor's preview and
+   committing that preview supply their missing delimiter. */
+let close_comments = (~only=?, seg) =>
+  Segment.map_deep(
+    List.map(~f=(p: Piece.t) =>
+      switch (p) {
+      | Secondary({ content: UnclosedComment(text), id })
+          when Option.for_all(only, ~f=Id.equal(id)) =>
+        Piece.Secondary({
+          id,
+          content: Comment(text ++ Token.comment_delim),
+        })
+      | Secondary({
+          content: Comment(_) | UnclosedComment(_) | Whitespace(_),
+          _,
+        })
+      | Tile(_)
+      | Grout(_)
+      | Projector(_) => p
+      }
+    ),
+    seg,
+  );
+
 /* Materialization: the virtual reading, committed. ALL = the joint
    result verbatim; ONE = a single pass pinned to the given tile.
    None when the obligation could not be discharged. */
 let materialize_all = (~sort: Sort.t, seg: Segment.t): Segment.t =>
-  complete_segment_deep(~sort, seg).completed_seg;
+  close_comments(complete_segment_deep(~sort, seg).completed_seg);
 
 let materialize_one =
     (~sort: Sort.t, seg: Segment.t, id: Id.t): option(Segment.t) => {
@@ -2479,7 +2504,12 @@ let materialize_one =
     Segment.incomplete_tiles_deep(seg)
     |> List.exists(~f=(t: Tile.t) => Id.equal(t.id, id));
   if (!is_obligation) {
-    None; /* not an incomplete tile here — nothing to discharge */
+    switch (Segment.find_ctx(seg, id)) {
+    | Some((_, _, p)) when Piece.is_unclosed_comment(p) =>
+      Some(close_comments(~only=id, seg))
+    | Some(_)
+    | None => None /* No obligation at this id. */
+    };
   } else {
     let result = complete_segment_deep(~sort, ~only_tile=Some(id), seg);
     Segment.incomplete_tiles_deep(result.completed_seg)
@@ -2567,6 +2597,11 @@ let derive_insertions =
                 @ weave(rest, chrest);
               };
             weave(t.shards, t.children);
+          /* The written part anchors the synthesized closing delimiter. */
+          | Secondary(_) as p when Piece.is_unclosed_comment(p) => [
+              (LPiece(p), true),
+              (LPiece(p), false),
+            ]
           | (Grout(_) | Secondary(_) | Projector(_)) as p => [
               (LPiece(p), Hash_set.mem(orig_ids, Piece.id(p))),
             ]
@@ -2580,6 +2615,8 @@ let derive_insertions =
       None;
     } else {
       switch (l) {
+      | LPiece(p) when right && Piece.is_unclosed_comment(p) =>
+        Some(Piece.id(p))
       | LPiece(Secondary(_))
       | LPiece(Grout(_)) => None
       | LPiece((Tile(_) | Projector(_)) as p) => Some(Piece.id(p))
@@ -2690,6 +2727,14 @@ let derive_insertions =
                        ),
                   of_shard: Some((t.id, i)),
                 });
+              | LPiece(p) when Piece.is_unclosed_comment(p) =>
+                Some({
+                  text: Token.comment_delim,
+                  leading_hole: false,
+                  trailing_hole: None,
+                  typed_len: None,
+                  of_shard: Some((Piece.id(p), 1)),
+                })
               | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) =>
                 None
               }
@@ -2751,6 +2796,7 @@ let for_editor = (seg: Segment.t): completion_result => {
   let result = complete_virtually(seg);
   {
     ...result,
+    completed_seg: close_comments(result.completed_seg),
     insertions:
       derive_insertions(
         ~original=seg,

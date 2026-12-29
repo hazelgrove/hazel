@@ -81,6 +81,10 @@ let chips_at_caret =
     let rec probe = (ps: list(Piece.t), ~facing: Direction.t, ~adjacent) =>
       switch (ps) {
       | [] => []
+      | [p, ..._] when Piece.is_unclosed_comment(p) =>
+        /* Its close belongs immediately after the text. No chip for
+           surrounding code can be typed inside an open comment. */
+        adjacent ? matching(~adjacent, Piece.id(p), [facing]) : []
       | [p, ...rest] =>
         is_content(p)
           ? matching(~adjacent, Piece.id(p), [facing])
@@ -319,6 +323,7 @@ let next_input = z => {
   let input =
     switch (d.typed_len) {
     | Some(n) => `Plain(String.drop_prefix(d.text, n))
+    | None when Token.is_comment_delim(d.text) => `Plain(d.text)
     | None =>
       let (before, after) = padding(z, d);
       let text = before ++ d.text;

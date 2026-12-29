@@ -50,6 +50,11 @@ let keeps = (plan: CanonicalCompletion.completion_result, before, after) => {
            d.text == y
            && d.typed_len == Some(String.length(x))
            && Option.exists(d.of_shard, ~f=names(id))
+           || Token.is_comment_delim(d.text)
+           && Util.Id.equal(ins.adjacent_id, id)
+           && ins.side == Right
+           && y == x
+           ++ d.text
          )
        );
   let rec go = (before, after) =>
@@ -279,6 +284,9 @@ let scenarios = {
       "[" ++ word,
       "{",
       "x :? # a #)",
+      "1 # " ++ word,
+      "(" ++ word ++ " #",
+      "# a #123 + # " ++ word ++ "\n1",
       "^^fold(1 + 2",
     ]);
   let* keys = oneof_list([type_keys(s), [Edit(Paste(s))]]);
@@ -453,6 +461,67 @@ let comment_indent =
     },
   );
 
+let open_comment =
+  Alcotest.test_case(
+    "Only the end of the unfinished comment offers #, accepted once",
+    `Quick,
+    () => {
+      let check = (left, right) => {
+        let text = left ++ right;
+        let expected = left ++ "#" ++ right;
+        let keys = [Edit(Paste(text)), click(at(String.length(left)))];
+        close_call(
+          keys,
+          (before, after) => {
+            let plan = CanonicalCompletion.for_editor(segment(before));
+            let one =
+              Option.value_exn(CompletionQuery.chip_at_caret(before));
+            Alcotest.(check(string))(
+              "Tab",
+              expected,
+              code(segment(after)),
+            );
+            Alcotest.(check(string))(
+              "One",
+              expected,
+              code(
+                Option.value_exn(
+                  CanonicalCompletion.materialize_one(
+                    ~sort=Exp,
+                    segment(before),
+                    one.adjacent_id,
+                  ),
+                ),
+              ),
+            );
+            Alcotest.(check(string))(
+              "All",
+              expected,
+              code(plan.completed_seg),
+            );
+            Alcotest.(check(bool))(
+              "discharged",
+              true,
+              List.is_empty(
+                CanonicalCompletion.for_editor(segment(after)).insertions,
+              ),
+            );
+          },
+        );
+      };
+      check("#", "");
+      check("1 # unfinished ", "");
+      check("# a #123 + # b", "\n1");
+      check("(1 # note", "\n)");
+      let z = Test_Editing.parse_zipper("1 # here\n¦+ 2");
+      Alcotest.(check(bool))(
+        "no # on next line",
+        true,
+        List.is_empty(CompletionQuery.chips_at_caret(z)),
+      );
+    },
+  );
+
 let tests = (
   "Completion Law",
   [
@@ -460,6 +529,7 @@ let tests = (
     repeated_prefix,
     probe,
     comment_indent,
+    open_comment,
     ...law(
          ~cases,
          ~start,
