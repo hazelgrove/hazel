@@ -1973,10 +1973,17 @@ let list_instances = rs => {
       /* A label on the outside can never be inferred around p. */
       let q = "(b=" ++ tuple("1") ++ ")";
       ([("p", tuple("1")), ("(b=p)",q), ("(b=p)",q)], "?");
+    | 2 =>
+      /* Two incompatible orders cannot label a third payload. */
+      ([
+        ("Some@<" ++ shape ++ ">(p)", "Some" ++ tuple("1")),
+        ("Some@<(b=Int,Int)>(q)", "Some(b=1,2)"),
+        ("Some@<(Int,Int)>(" ++ n ++ ",2)", "Some(" ++ n ++ ",2)"),
+      ], "?");
     | _ => ([a,b,c], mixed ? "?" : opt ? "Option(" ++ shape ++ ")" : shape)
     };
   let entries = shuffle_list(entries, rs);
-  let prefix = id ++ p ++ "id@<[" ++ ty ++ "]>(";
+  let prefix = id ++ p ++ "let q=(b=1,2) in id@<[" ++ ty ++ "]>(";
   let spell = entries => {
     let (exps, values) = List.unzip(entries);
     let (a,b,c) = (List.nth_exn(exps,0), List.nth_exn(exps,1), List.nth_exn(exps,2));
@@ -2171,6 +2178,8 @@ let tests = (
           repeated("Some@<(Int,Int)>(a=1,a=2)","Some@<(Int,Int)>(1,2)");
           repeated("Some@<(Int,Int,Int)>(a=1,2,a=3)","Some@<(Int,Int,Int)>(1,2,3)");
           repeated(id ++ "id@<(Int,Int)>(a=1,a=2)","(1,2)");
+          repeated("(Some@<(a=Int,b=Int)>(a=1,a=2) : Option((a=Int,b=Int)))",
+                   "Some@<(a=Int,b=Int)>(a=1,b=2)");
         },
       ),
       test_case(
