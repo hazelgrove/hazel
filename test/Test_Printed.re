@@ -259,6 +259,8 @@ module Law = {
     let postfix = (~parens, ann: IdTagged.IdTag.t) =>
       if (IdTagged.IdTag.is_hole_parens(ann)) {
         tokens := [Some(parens ? "(" : "()"), ...tokens^];
+      } else if (Util.Id.is_nullary_ap_flag(ann.ids)) {
+        tokens := [Some("()"), ...tokens^];
       };
     let _: Language.Exp.t =
       Language.Exp.map_term(
@@ -1507,18 +1509,41 @@ let entries_in_a_binder =
 
 /* `M()` and `M(())` differ only in the parentheses of a call. */
 let law_tells_calls_apart =
-  test_case(
-    "the law tells a call with a unit from an empty one",
-    `Quick,
-    () => {
-      let (empty, unit) = (
-        read("module M() = 1 in 1"),
-        read("module M(()) = 1 in 1"),
-      );
-      check(bool, "to the law", false, Law.same_reading(empty, unit));
-      check(bool, "to the printer", false, Printed.equal.exp(empty, unit));
-    },
-  );
+  test_case("the law tells a call with a unit from an empty one", `Quick, () => {
+    List.iter(
+      [
+        "module M%s = 1 in 1",
+        "{ module m%s = 1 }",
+        "let f%s = 0 in f",
+        "f%s",
+      ],
+      ~f=source => {
+        let at = args =>
+          read(
+            String.substr_replace_all(source, ~pattern="%s", ~with_=args),
+          );
+        let (empty, unit) = (at("()"), at("(())"));
+        check(
+          bool,
+          source ++ " to the law",
+          false,
+          Law.same_reading(empty, unit),
+        );
+        check(
+          bool,
+          source ++ " to the printer",
+          false,
+          Printed.equal.exp(empty, unit),
+        );
+        check(
+          bool,
+          source ++ " reads back",
+          true,
+          Law.reads_back(empty) && Law.reads_back(unit),
+        );
+      },
+    )
+  });
 
 let law_tells_holes_apart =
   test_case(

@@ -77,6 +77,8 @@ let module_members = [
   "type T = + A + B",
   "type T = { let y }",
   "module N = (1; 2)",
+  "module N() = 1",
+  "module n() = 1",
   "module N = (let y = 1 in y)",
   "module ? = 1",
   "module 42 = 1",
@@ -99,6 +101,10 @@ let signature_items = [
   "1abc",
 ];
 let around_modules = [
+  "module N () = 1 in N()",
+  "module N () = 1 in ??, true",
+  "module m() = 1 in m()",
+  "module N(()) = 1 in N(())",
   "module M = (1; 2) in x",
   "module M = x === x in 1",
   "module M = 1 in (2; 3)",
