@@ -6416,13 +6416,19 @@ let quoted_value = (ctx, e: TermBase.Exp.t) => {
     Option.value(path, ~default=e);
   | (None, _) =>
     switch (referenced_value(ctx, e)) {
-    | Some(Variable(v)) when Option.is_some(TyVar.site(v.name)) =>
+    | Some(Variable(v)) =>
       /* A capitalized variable was parsed as a possible constructor.
-         Substitution must see the resolved variable too. */
+         Local occurrences also have to follow their binder on renaming.
+         Only a free value carries a reference to an outside site. */
       let term: TermBase.Exp.term = Var(TyVar.written(v.name));
-      is_sig(head_type(ctx, v.typ))
-        ? module_path(term, v.id, temp(Var(v.name)))
-        : bound(term, FreeName(v.name));
+      Option.is_none(TyVar.site(v.name))
+        ? {
+          ...e,
+          term,
+        }
+        : is_sig(head_type(ctx, v.typ))
+            ? module_path(term, v.id, temp(Var(v.name)))
+            : bound(term, FreeName(v.name));
     | Some(Constructor(v)) => bound(e.term, FreeName(v.name))
     /* A missing binding is a result too. An annotation can next be
        read below a pattern that would otherwise capture this name.
@@ -6434,7 +6440,6 @@ let quoted_value = (ctx, e: TermBase.Exp.t) => {
         bound(e.term, FreeName(TyVar.of_written(name)))
       | _ => e
       }
-    | Some(Variable(_)) => e
     }
   };
 };

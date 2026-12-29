@@ -1910,6 +1910,34 @@ let hole_environment = d => {
    type path. Make two corresponding paths look different, or two
    different paths look alike. Keep the two module types distinct. */
 let quoted_binders = d => {
+  /* A capital letter is no reason to compare a local module use as
+     a constructor. Exercise both type comparisons and proof values. */
+  let claim = name =>
+    fmt(
+      "(module %s=%s in %s.x%s)",
+      name,
+      wrap(d, ~declared=false, fmt("{let x=%s}", witness(d))),
+      path(d, name),
+      d.int_ ? "==1" : "",
+    );
+  let a = claim(d.shadow ? "M" : "m");
+  let b = claim(d.other_first ? "N" : "n");
+  let start = fmt("theorem t=%s in ", a);
+  let goal = fmt("proof_of %s end", b);
+  let source = start ++ fmt("let p:%s=t in 0", goal);
+  expect(source, "renamed module in proof", "0", value(clean(source)));
+  let source = start ++ fmt("(((t:?):%s):?)", goal);
+  let c = clean(source);
+  let ready = (v: Exp.t) =>
+    switch (v.term) {
+    | ProofObject(_) => ()
+    | _ => fail(source, Eval.printed_with_ascriptions(v))
+    };
+  ready(Eval.evaluate(c.elab));
+  switch (Eval.full_small_step_reduction(~step_limit=200, c.elab)) {
+  | StepLimitExceeded => fail(source, "the proof cast did not settle")
+  | LimitedCompleted((v, _)) => ready(v)
+  };
   let parameter =
     switch (d.alias) {
     | Pair
