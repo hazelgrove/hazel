@@ -1155,9 +1155,75 @@ let renamed_type_name_tests = (
   ],
 );
 
+let boundary_dismiss_tests = (
+  "TyDi.BoundaryDismiss",
+  [
+    test_case(
+      "Move hitting document boundary still dismisses open TyDi buffer",
+      `Quick,
+      () => {
+        let settings = CoreSettings.on;
+        let z0 =
+          Test_Editing.perform(
+            Zipper.init(),
+            Test_Editing.mk("let foobar = 1 in fo¦"),
+          );
+        let st0 =
+          CachedStatics.init(
+            ~settings,
+            ~is_dynamic_term=false,
+            ~stitch=Fn.id,
+            ~root=Sort.Exp,
+            z0,
+          );
+        let ed0 =
+          Editor.Model.mk(z0, ~root=Sort.Exp)
+          |> Editor.Update.calculate(
+               ~settings,
+               ~autoprobe_mode=AutoProbe.Off,
+               ~is_edited=true,
+               st0,
+               Dynamics.Map.empty,
+             );
+        check(
+          bool,
+          "TyDi buffer opens at EOF",
+          true,
+          Selection.is_buffer(ed0.state.zipper.selection),
+        );
+        List.iter(
+          [
+            Action.Move(Local(Right, ByChar)),
+            Action.Move(Vertical(Down, ByChar)),
+            Action.Move(Vertical(Up, ByChar)),
+          ],
+          ~f=act =>
+          switch (
+            Editor.Update.update(~settings, act, st0, Dynamics.Map.empty, ed0)
+          ) {
+          | Ok(ed1) =>
+            check(
+              bool,
+              "boundary " ++ Action.show(act) ++ " dismisses buffer",
+              false,
+              Selection.is_buffer(ed1.state.zipper.selection),
+            )
+          | Error(err) =>
+            Alcotest.fail(
+              "expected boundary move to dismiss buffer, got "
+              ++ Action.Failure.show(err),
+            )
+          }
+        );
+      },
+    ),
+  ],
+);
+
 let tests = [
   ("TyDi.Shadowed", shadowed_alias_tests),
   renamed_type_name_tests,
+  boundary_dismiss_tests,
   dot_label_tests,
   entry_label_tests,
   variable_tests,

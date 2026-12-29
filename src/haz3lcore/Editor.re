@@ -162,7 +162,7 @@ module Update = {
         { state, syntax, root }: Model.t,
       )
       : Action.Result.t(Model.t) => {
-    open Result.Syntax;
+    let had_buffer = Selection.is_buffer(state.zipper.selection);
 
     /* 1. Clear the autocomplete buffer when relevant */
     let (state, syntax) =
@@ -180,16 +180,31 @@ module Update = {
     let state = update_col_target(~measured=syntax.measured, a, state);
 
     /* 3. Update the zipper */
-    let+ zipper =
-      Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root);
-
-    Model.{
-      root,
-      state: {
-        ...state,
-        zipper,
-      },
-      syntax,
+    switch (
+      Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root)
+    ) {
+    | Ok(zipper) =>
+      Ok(
+        Model.{
+          root,
+          state: {
+            ...state,
+            zipper,
+          },
+          syntax,
+        },
+      )
+    | Error(Cant_move)
+        when had_buffer && !Selection.is_buffer(state.zipper.selection) =>
+      /* Moving past start/end of document still dismisses an open completion buffer. */
+      Ok(
+        Model.{
+          root,
+          state,
+          syntax,
+        },
+      )
+    | Error(_) as err => err
     };
   };
 
