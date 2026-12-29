@@ -3950,7 +3950,8 @@ let shadow_names = ((inf, neg), names: list(string)) =>
           neg || String.equal(name, "neg_infinity"),
         )
       );
-let shadow_pat = (s, p: Pat.t) => shadow_names(s, Pat.bound_vars(p));
+let shadow_pat = ((inf, neg) as s, p: Pat.t) =>
+  inf && neg ? s : shadow_names(s, Pat.bound_vars(p));
 
 /* Precedence parentheses are in place. Grouping that depends on the
    printed tiles is decided here, for hints and module items. */
@@ -4577,7 +4578,9 @@ let rec exp_to_pretty_with =
       |> List.folding_map(
            ~init=shadowed,
            ~f=(shadowed, item) => {
-             let shadowed = shadow_names(shadowed, Mod.bound_names(item));
+             let shadowed =
+               fst(shadowed) && snd(shadowed)
+                 ? shadowed : shadow_names(shadowed, Mod.bound_names(item));
              (shadowed, mod_to_pretty(~settings, ~shadowed, item));
            },
          )
@@ -5458,8 +5461,13 @@ and label_to_seg =
     };
   wrap(l, content);
 }
-and exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty =>
-  exp_to_pretty_with(~settings, ~shadowed=(false, false), exp)
+and exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
+  /* PreserveExact always spells float infinities as literals, so skip
+     walking binder patterns to track shadowing during FastParse loading. */
+  let shadowed =
+    settings.secondary == PreserveExact ? (true, true) : (false, false);
+  exp_to_pretty_with(~settings, ~shadowed, exp);
+}
 and any_to_pretty = (~settings: Settings.t, any: Any.t): pretty => {
   switch (any) {
   | Exp(e) => exp_to_pretty(~settings: Settings.t, e)
