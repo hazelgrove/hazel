@@ -807,6 +807,15 @@ let found = [
       "x . 007",
       "x . 1.00",
       "x . 1.",
+      "x @< Int>. 1e3 ",
+      "x @< Int> . 1e3",
+      "M@<Int>.1e3",
+      "x@<Int>.1",
+      "x @< Int> . 1",
+      "(x). 1e3",
+      "x@<Int>.007",
+      "x@<Int>. # c # 1.00",
+      "x@<M@<Int>.T>.1e2",
       "x.007",
       "x . # c # 007",
       "x . (007)",
@@ -825,6 +834,10 @@ let found = [
 
 /* These the editor reads as it reads any program, so Menhir must too. */
 let agree = [
+  (
+    "a floating-point comparison keeps a numeric operand",
+    ["x >. 1e3", "x@<Int> >. 1.00"],
+  ),
   (
     "fact names and ordinary identifiers",
     [

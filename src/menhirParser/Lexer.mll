@@ -25,11 +25,25 @@ let hint_token () = Int.incr open_hints; HINT
 let test_token () =
   if !open_hints > 0 then (Int.decr open_hints; HINT_TEST) else TEST
 
-(* The token before, where it ended, and whether the next token
-   still starts a fact name. *)
-let last_token = ref ("", 0, false)
+(* At the close of @<...> the dot in >. starts a projection.
+   At any other depth it is part of a floating-point comparison.
+   Use the same delimiter stack as for item separators. *)
+let close_args () =
+  match !delim_stack with
+  | '<' :: rest -> delim_stack := rest; true
+  | _ -> false
+let projects = function
+  | DOT -> true
+  | TYP_AP_SYMBOL -> push_delim '<'; false
+  | GREATER_THAN -> ignore (close_args ()); false
+  | GREATER_THAN_FLOAT -> close_args ()
+  | _ -> false
 
-let reset () = delim_stack := []; open_hints := 0; last_token := ("", 0, false)
+(* The token before, where it ended, and whether the next token
+   starts a fact name or a projection label. *)
+let last_token = ref ("", 0, false, false)
+
+let reset () = delim_stack := []; open_hints := 0; last_token := ("", 0, false, false)
 
 (* Whether the editor reads two tokens otherwise for the gap between them.
    Without one, it goes on with a token as long as it can: `a|=>b` has the
@@ -335,10 +349,10 @@ let spelling_lost text = function
 let token ~is_potential_token lexbuf =
   let token = raw_token lexbuf in
   let text = lexeme lexbuf in
-  let last, last_end, fact_name = !last_token in
+  let last, last_end, fact_name, label = !last_token in
   if gap_matters ~is_potential_token ~gap:(lexeme_start lexbuf > last_end) last text then
     raise (Failure ("Lex error: the editor reads '" ^ last ^ "' and '" ^ text ^ "' otherwise here"));
-  if String.equal last "." && spelling_lost text token then
+  if label && spelling_lost text token then
     raise (Failure ("Lex error: the editor keeps the spelling of the label '" ^ text ^ "'"));
   (* A projector stands for a pattern here. Dropping the wrapper in the
      grammar would turn a misplaced pattern into a fact name. A refractor
@@ -353,6 +367,6 @@ let token ~is_potential_token lexbuf =
       else raise (Failure "Lex error: projector in place of a fact name")
     | OPEN_PAREN when fact_name -> Option.is_some (Language.Token.of_projector_invoke last)
     | _ -> false in
-  last_token := (text, lexeme_end lexbuf, fact_name);
+  last_token := (text, lexeme_end lexbuf, fact_name, projects token);
   token
 }
