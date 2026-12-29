@@ -369,6 +369,17 @@ let examples = {
       | _ => false,
     ),
     good(
+      "A chain of family aliases in a group",
+      "module M = {type A = B; type B = C; type C = D; type D(a) = + End(a) + Next(A(a))} in (Next(End(1)) : M.A(Int))",
+    ),
+    single_mark_test(
+      "The kind of a family is known through several aliases",
+      "module M = {type A = B; type B = C; type C = D; type D(a) = + End(a) + Next(A(a))} in (1 : M.A)",
+      fun
+      | TypKindMismatch(_) => true
+      | _ => false,
+    ),
+    good(
       "A family alias within the group",
       "module M = { type A = B; type B(b) = + Z(b) + Y(A(b)) } in (Y(Z(1)) : M.A(Int))",
     ),
