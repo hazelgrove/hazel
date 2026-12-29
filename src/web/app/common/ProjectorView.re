@@ -21,7 +21,9 @@ module ViewCache = {
     stepping: option(Language.Sample.span_ref),
     program_value: bool,
     elaborated: option(Language.Exp.t),
+    /* Code.view reads these even when history restores the settings. */
     core_settings: Language.CoreSettings.t,
+    secondary_icons: bool,
     settings_version: int,
     open_menu: option((string, Menu.state)),
     status: View.status,
@@ -40,7 +42,7 @@ module ViewCache = {
         ~stepping,
         ~program_value,
         ~elaborated,
-        ~core_settings,
+        ~settings: Settings.Model.t,
         ~status,
         ~model,
       )
@@ -58,7 +60,8 @@ module ViewCache = {
              )
           && e.program_value == program_value
           && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
-          && Poly.equal(e.core_settings, core_settings)
+          && Poly.equal(e.core_settings, settings.core)
+          && e.secondary_icons == settings.secondary_icons
           && e.settings_version == ProbeProj.Settings.version^
           && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
           && Poly.equal(e.status, status)
@@ -76,7 +79,7 @@ module ViewCache = {
         ~stepping,
         ~program_value,
         ~elaborated,
-        ~core_settings,
+        ~settings: Settings.Model.t,
         ~status,
         ~model,
         ~view,
@@ -91,7 +94,8 @@ module ViewCache = {
         stepping,
         program_value,
         elaborated,
-        core_settings,
+        core_settings: settings.core,
+        secondary_icons: settings.secondary_icons,
         settings_version: ProbeProj.Settings.version^,
         open_menu: OpenMenu.of_probe(id),
         status,
@@ -475,8 +479,7 @@ let mk_view =
     (
       inject: Action.t => Ui_effect.t(unit),
       make_active,
-      font_metrics: FontMetrics.t,
-      ~core_settings: Language.CoreSettings.t,
+      ~globals: Globals.t,
       ~drawers=View.no_drawers,
       {
         p,
@@ -491,6 +494,8 @@ let mk_view =
       projector_list: list(Id.t),
     )
     : View.t => {
+  let core_settings = globals.settings.core;
+  let font_metrics = globals.live.font_metrics;
   /* A cached view keeps the same properties, which the vdom differ skips,
    * hooks included. A checkbox needs its hook run at every patch. */
   let cached: option(View.t) =
@@ -505,7 +510,7 @@ let mk_view =
         ~stepping=info.stepping,
         ~program_value=info.program_value,
         ~elaborated,
-        ~core_settings,
+        ~settings=globals.settings,
         ~status,
         ~model=p.model,
       )
@@ -545,6 +550,12 @@ let mk_view =
             };
           | a => inject(handle(idx, p.kind, a))
           },
+        view_typ:
+          CodeViewable.view_linked_typ(
+            ~globals,
+            ~settings=CodeViewable.code_view_settings,
+            ~before_jump=make_active,
+          ),
         view_seg:
           (~background=?, ~classes=?, ~text_only=?, ~bare=?, sort, segment) =>
           flex_code(
@@ -569,7 +580,7 @@ let mk_view =
       ~stepping=info.stepping,
       ~program_value=info.program_value,
       ~elaborated,
-      ~core_settings,
+      ~settings=globals.settings,
       ~status,
       ~model=p.model,
       ~view,
@@ -584,8 +595,7 @@ let split_views =
     (
       inject: Action.t => Ui_effect.t(unit),
       make_active,
-      font_metrics: FontMetrics.t,
-      ~core_settings: Language.CoreSettings.t,
+      ~globals: Globals.t,
       ~drawers=View.no_drawers,
       ~skip_inline: bool,
       { p, offside_base, measurement, status, _ } as projector_data: Model.projector_data,
@@ -596,12 +606,12 @@ let split_views =
     List.findi(projector_list, ~f=(_, x) => Id.equal(x, p.id))
     |> Option.map(~f=fst)
     |> Option.value_exn;
+  let font_metrics = globals.live.font_metrics;
   let views =
     mk_view(
       inject,
       make_active,
-      font_metrics,
-      ~core_settings,
+      ~globals,
       ~drawers,
       projector_data,
       projector_list,
@@ -655,8 +665,7 @@ let all =
     (
       inject: Action.t => Ui_effect.t(unit),
       make_active,
-      font_metrics: FontMetrics.t,
-      ~core_settings: Language.CoreSettings.t,
+      ~globals: Globals.t,
       ~visible: option(Globals.VisibleRows.t)=?,
       projector_data: list(Model.projector_data),
       projector_list: list(Id.t),
@@ -679,10 +688,9 @@ let all =
          ~f=
            split_views(
              ~skip_inline=false,
-             ~core_settings,
+             ~globals,
              inject,
              make_active,
-             font_metrics,
              _,
              projector_list,
            ),

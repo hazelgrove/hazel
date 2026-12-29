@@ -1,49 +1,5 @@
 let offside_offset: int;
 module ViewCache: {
-  type entry = {
-    statics_map: Language.Statics.Map.t,
-    dynamics_map: Language.Dynamics.Map.t,
-    sample_focus: Language.Sample.Focus.t,
-    stepping: option(Language.Sample.span_ref),
-    program_value: bool,
-    elaborated: option(Language.Exp.t),
-    core_settings: Language.CoreSettings.t,
-    settings_version: int,
-    open_menu: option((string, Util.Menu.state)),
-    status: Haz3lcore.ProjectorBase.View.status,
-    model: string,
-    view: Haz3lcore.ProjectorBase.View.t,
-  };
-  let cache: Core.Hashtbl.t(Util.Id.t, entry);
-  let lookup:
-    (
-      Core.Hashtbl.key(Util.Id.t),
-      ~statics_map: Language.Statics.Map.t,
-      ~dynamics_map: Language.Dynamics.Map.t,
-      ~sample_focus: Language.Sample.Focus.t,
-      ~stepping: option(Language.Sample.span_ref),
-      ~program_value: bool,
-      ~elaborated: option(Language.Exp.t),
-      ~core_settings: Language.CoreSettings.t,
-      ~status: Haz3lcore.ProjectorBase.View.status,
-      ~model: string
-    ) =>
-    option(Haz3lcore.ProjectorBase.View.t);
-  let store:
-    (
-      Core.Hashtbl.key(Util.Id.t),
-      ~statics_map: Language.Statics.Map.t,
-      ~dynamics_map: Language.Dynamics.Map.t,
-      ~sample_focus: Language.Sample.Focus.t,
-      ~stepping: option(Language.Sample.span_ref),
-      ~program_value: bool,
-      ~elaborated: option(Language.Exp.t),
-      ~core_settings: Language.CoreSettings.t,
-      ~status: Haz3lcore.ProjectorBase.View.status,
-      ~model: string,
-      ~view: Haz3lcore.ProjectorBase.View.t
-    ) =>
-    unit;
   /* Drop all views: for what the lookup does not compare. */
   let clear: unit => unit;
   let hits: ref(int);
@@ -111,8 +67,7 @@ let mk_view:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),
     Virtual_dom.Vdom.Effect.t(unit),
-    FontMetrics.t,
-    ~core_settings: Language.CoreSettings.t,
+    ~globals: Globals.t,
     ~drawers: Haz3lcore.ProjectorBase.View.drawers=?,
     Model.projector_data,
     list(Util.Id.t)
@@ -122,8 +77,7 @@ let split_views:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),
     Virtual_dom.Vdom.Effect.t(unit),
-    FontMetrics.t,
-    ~core_settings: Language.CoreSettings.t,
+    ~globals: Globals.t,
     ~drawers: Haz3lcore.ProjectorBase.View.drawers=?,
     ~skip_inline: bool,
     Model.projector_data,
@@ -135,8 +89,7 @@ let all:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),
     Virtual_dom.Vdom.Effect.t(unit),
-    FontMetrics.t,
-    ~core_settings: Language.CoreSettings.t,
+    ~globals: Globals.t,
     ~visible: Globals.VisibleRows.t=?,
     list(Model.projector_data),
     list(Util.Id.t)

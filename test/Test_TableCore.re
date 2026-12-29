@@ -288,15 +288,8 @@ let tests = (
             local: _ => Ui_effect.Ignore,
             parent: _ => Ui_effect.Ignore,
             drawers: Haz3lcore.ProjectorBase.View.no_drawers,
-            view_seg:
-              (
-                ~background as _=?,
-                ~classes as _=?,
-                ~text_only as _=?,
-                ~bare as _=?,
-                _,
-                _,
-              ) => Virtual_dom.Vdom.Node.none,
+            view_typ: ProjectorStubs.view_typ,
+            view_seg: ProjectorStubs.view_seg,
             status: {
               kind: Table,
               sort: Exp,
@@ -352,6 +345,7 @@ let tests = (
             local: _ => Ui_effect.Ignore,
             parent: _ => Ui_effect.Ignore,
             drawers: Haz3lcore.ProjectorBase.View.no_drawers,
+            view_typ: ProjectorStubs.view_typ,
             view_seg:
               (
                 ~background as _=?,

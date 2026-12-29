@@ -69,7 +69,8 @@ module Local = {
               ~root,
             )
           ) {
-          | Ok(z'') => fold_terms(z'', rest, ~root)
+          | Ok(z'') =>
+            fold_terms(Settle.go(~was=z', z'', ~root), rest, ~root)
           | _ => fold_terms(z', rest, ~root)
           }
         | None => fold_terms(z, rest, ~root)

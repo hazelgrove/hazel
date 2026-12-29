@@ -91,11 +91,7 @@ let of_text = (text: string): t => {
    editor no longer computes it at layout), so a committed .hz file keeps
    its indentation; only line endings are normalized */
 let of_slide_text = (text: string): t =>
-  of_text(
-    text
-    |> StringUtil.replace(StringUtil.regexp("\r\n"), _, "\n")
-    |> StringUtil.replace(StringUtil.regexp("\r"), _, "\n"),
-  );
+  of_text(StringUtil.unix_linebreaks(text));
 
 /* The note a slow parse logs. It goes to stderr, on one line: the CLI
    prints programs to stdout, where a note quoting a multi-line program's
@@ -113,9 +109,7 @@ let slow_parse_note = (~source: string, ~why: string, text: string): string =>
 
 /* Fast-first text→zipper, shared by persistence load and the CLI:
    FastParse (linear, complete terms) with pin collection, then the
-   marker-aware recovering parser. Persisted programs are complete, so the
-   linear zip usually takes it — the simulated-typing parser is quadratic
-   in program size and can hang startup on big stale-sexp slides. Returns
+   marker-aware recovering parser, which reads in settled pieces. Returns
    None only when both parsers fail; the failure policy lives at the call
    sites (the CLI reports an error, persistence loads an empty buffer).
    Only the writer's final newline is stripped (see persist); all other
@@ -125,6 +119,7 @@ let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
   switch (
     FastParse.parsed_of_text(
       ~materialize=Triggers.invoked_projector,
+      ~loading=true,
       ~collect_refractors=true,
       ~root,
       text,
@@ -141,8 +136,8 @@ let parse_text = (~source: string, ~root, text: string): option(Zipper.t) => {
        (Segment.skel fails). First save adds the final marker. */
     Some(
       Zipper.unzip(~direction=Left, segment)
-      |> Zipper.remold_regrout(Left, ~root)
-      |> Triggers.apply_refractors(refractors),
+      |> Triggers.apply_refractors(refractors)
+      |> Zipper.remold_regrout(Left, ~root),
     )
   | Error(why) =>
     /* MarkerParse subsumes the plain typing parse and also turns

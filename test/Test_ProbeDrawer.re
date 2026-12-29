@@ -124,6 +124,7 @@ let view =
     local: _ => Ui_effect.Ignore,
     parent,
     drawers: Haz3lcore.ProjectorBase.View.no_drawers,
+    view_typ: ProjectorStubs.view_typ,
     view_seg:
       (
         ~background as _=?,
@@ -995,8 +996,14 @@ let tests = (
             Web.ProjectorView.split_views(
               _ => Ui_effect.Ignore,
               Ui_effect.Ignore,
-              Web.FontMetrics.init,
-              ~core_settings=CoreSettings.on,
+              ~globals=
+                Web.Globals.Model.init(
+                  ~settings={
+                    ...Web.Settings.Model.init,
+                    core: CoreSettings.on,
+                  },
+                  (),
+                ),
               ~skip_inline=false,
               {
                 p:

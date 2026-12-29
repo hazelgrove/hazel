@@ -1079,6 +1079,7 @@ module Law = {
     QuickAndSlow.law(
       ~quick=10,
       ~count=200,
+      ~parts=16,
       "what is off screen is stored as last seen",
       steps,
       holds,

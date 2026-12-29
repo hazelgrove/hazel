@@ -576,11 +576,45 @@ let test_cheap_small_program_skips_reuse = (): test_case(_) =>
     },
   );
 
+/* A normal completion may already have balanced spans and no event log.
+   Seed both so removing cleanup at the response boundary fails this test. */
+let response_cleanup = () => {
+  let expr = parse("1");
+  let state =
+    EvaluatorState.record_event(
+      EvaluatorState.empty,
+      SpanOpen({
+        syntax_id: Exp.rep_id(expr),
+        stack: CallStack.empty,
+        step: 0,
+      }),
+    );
+  switch (WorkerServer.completed_response((expr, state))) {
+  | Ok((_, published)) =>
+    check(
+      bool,
+      "no published spans",
+      true,
+      List.is_empty(published.obs_opens),
+    );
+    check(
+      bool,
+      "no published events",
+      true,
+      List.is_empty(published.obs_trace),
+    );
+  | Error(_) => fail("Expected a successful worker response")
+  };
+};
+
 let yielding_failure = () => {
+  let calls =
+    List.init(15, ~f=i => Printf.sprintf("f(%d); ", i + 1))
+    |> String.concat(~sep="");
   let (_, req) =
     request(
       Test_Evaluator_Prelude.parse_exp(
-        "let f = fun x -> test x == 0 end in f(1); f(2); ()",
+        "let f = fun x -> test x == 0 end in " ++ calls ++ "()",
       ),
     );
   let rec finish = evaluation =>
@@ -589,9 +623,37 @@ let yielding_failure = () => {
     | EvaluationCompleted((_, state)) =>
       check(
         bool,
-        "failures remain inspectable",
-        false,
-        Id.Map.is_empty(state.probes),
+        "no open observation spans",
+        true,
+        List.is_empty(state.obs_opens),
+      );
+      let failures =
+        state.probes
+        |> Sample.Map.finalize
+        |> Id.Map.to_alist
+        |> List.concat_map(~f=((_, samples)) =>
+             List.filter(samples, ~f=(s: Sample.t) =>
+               Sample.equal_origin(s.origin, FailedTest)
+             )
+           );
+      let inputs =
+        List.map(failures, ~f=(sample: Sample.t) =>
+          switch (sample.env) {
+          | [
+              {
+                binding: { name: "x", _ },
+                value: Val({ term: Atom(Int(n)), _ }),
+              },
+            ] =>
+            Bigint.to_string(n)
+          | _ => fail("Expected the captured integer argument x")
+          }
+        );
+      check(
+        list(string),
+        "first ten failing inputs and the latest",
+        ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "15"],
+        inputs,
       );
       check(
         bool,
@@ -609,6 +671,11 @@ let tests = [
   (
     "WorkerServer replay",
     [
+      test_case(
+        "clear transient state before publishing",
+        `Quick,
+        response_cleanup,
+      ),
       test_case(
         "keep samples without transient history",
         `Quick,
