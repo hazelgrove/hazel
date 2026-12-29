@@ -2220,6 +2220,31 @@ let rec complete_segment =
         )
         : completion_result => {
   let partitioned = partition_segment(~use_indent_heuristic, seg);
+  /* Moving a signature can leave every member waiting for its equals
+     sign. If no other form is open, semicolons separate independent
+     choices just as line breaks do. Settle them in the same pass. */
+  let partitioned =
+    if (Sort.equal(sort, Mod)) {
+      /* Until the preceding member gets its end a later one can still
+         have sort Any. Ask about its form, as for a split. */
+      let member = t =>
+        Tile.has_end(Left, t)
+        && List.exists(Form.base_molds(Tile.label(t)), ~f=(m: Mold.t) =>
+             Sort.equal(m.out, Mod)
+           );
+      List.concat_map(
+        partitioned,
+        ~f=
+          fun
+          | (line, [_, _, ..._] as missing)
+              when List.for_all(missing, ~f=member) =>
+            List.group(line, ~break=(p, _) => Piece.is_semi(p))
+            |> List.map(~f=item => (item, Segment.incomplete_tiles(item)))
+          | part => [part],
+      );
+    } else {
+      partitioned;
+    };
   /* boundary sanitation only matters once a split actually happened */
   let partitioned =
     List.length(partitioned) <= 1
@@ -2373,20 +2398,14 @@ let rec complete_segment =
       |> Option.map(~f=((_, _, t)) => t);
     /* per partition: ONE tile (or the wraps) per pass; remaining
      * tiles complete in later passes against the materialized result */
-    let has_content = sg =>
-      List.exists(
-        ~f=
-          fun
-          | Piece.Tile(_) => true
-          | _ => false,
-        sg,
+    let last_content =
+      List.foldi(partitioned, ~init=-1, ~f=(i, last, (sg, _, _)) =>
+        List.exists(sg, ~f=p => Option.is_some(Piece.is_tile(p))) ? i : last
       );
     let completed_parts =
       partitioned
       |> List.mapi(~f=(pi, (subseg, incomplete, wraps)) => {
-           let content_follows =
-             List.filteri(~f=(qi, _) => qi > pi, partitioned)
-             |> List.exists(~f=((sg, _, _)) => has_content(sg));
+           let content_follows = pi < last_content;
            let choice =
              switch (only_tile) {
              | Some(id) =>
