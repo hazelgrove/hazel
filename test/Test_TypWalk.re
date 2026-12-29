@@ -771,20 +771,20 @@ let entries = (n, defs) =>
     "%s in let y : %sInt%s = ? in 1",
     defs,
     times(n, "Box("),
-    times(n, ").x"),
+    times(n, ")..x"),
   );
 let entry_chain = (n, first) =>
   "type T = (x0="
   ++ first
   ++ chain(~between="", n, (i, j) =>
-       Printf.sprintf(", x%d=(T.x%d, T.x%d)", i, j, j)
+       Printf.sprintf(", x%d=(T..x%d, T..x%d)", i, j, j)
      )
-  ++ Printf.sprintf(") in let x : T.x%d = ? in 1", n);
+  ++ Printf.sprintf(") in let x : T..x%d = ? in 1", n);
 let mutual_entries = n => {
   let all =
-    String.concat(~sep=", ", List.init(n, ~f=Printf.sprintf("[T.x%d]")));
+    String.concat(~sep=", ", List.init(n, ~f=Printf.sprintf("[T..x%d]")));
   Printf.sprintf(
-    "type T = (%s) in let x : T.x0 = ? in 1",
+    "type T = (%s) in let x : T..x0 = ? in 1",
     String.concat(
       ~sep=", ",
       List.init(n, ~f=i => Printf.sprintf("x%d=(%s)", i, all)),
@@ -794,9 +794,9 @@ let mutual_entries = n => {
 let growing_entries = n =>
   "type T(t) = (x0=t"
   ++ chain(~between="", n, (i, j) =>
-       Printf.sprintf(", x%d=(T([t]).x%d, T([t]).x%d)", i, j, j)
+       Printf.sprintf(", x%d=(T([t])..x%d, T([t])..x%d)", i, j, j)
      )
-  ++ Printf.sprintf(") in let x : T(Int).x%d = ? in 1", n);
+  ++ Printf.sprintf(") in let x : T(Int)..x%d = ? in 1", n);
 /* Only once the type around it is known does the entry `bad` show to apply what
    is no type function. */
 let nested_mistakes = n => {
@@ -804,9 +804,9 @@ let nested_mistakes = n => {
     i == n
       ? "Int"
       : Printf.sprintf(
-          "rec T%d -> (x=%s, bad=T%d.x(Int), next=%s)",
+          "rec T%d -> (x=%s, bad=T%d..x(Int), next=%s)",
           i,
-          i == 0 ? "Int" : Printf.sprintf("T%d.x", i - 1),
+          i == 0 ? "Int" : Printf.sprintf("T%d..x", i - 1),
           i,
           go(i + 1),
         );
@@ -892,7 +892,7 @@ let programs = [
   program(~n=4, "each entry takes the one before it at a larger argument", n =>
     growing_entries(n)
   ),
-  /* Statics judges the type at each level, and there the head of `T.x` goes
+  /* Statics judges the type at each level, and there the head of `T..x` goes
      through every level around it. */
   program(
     ~errors=n => n,
@@ -906,7 +906,7 @@ let programs = [
     "type F(a, b) = + C(a, b, F(a, b)) in type R0 = Int in "
     ++ chain(n, applied)
     ++ Printf.sprintf(
-         "type T = (x = F(R%d, T)) in let f : T.x -> T.x = fun x -> x in 1",
+         "type T = (x = F(R%d, T)) in let f : T..x -> T..x = fun x -> x in 1",
          n,
        )
   ),

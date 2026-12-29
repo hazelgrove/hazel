@@ -1078,7 +1078,7 @@ let signature_root_renaming =
         ++ " = {type Element = Int} in "
         ++ "let first : "
         ++ name
-        ++ ".Element = 1 in "
+        ++ "..Element = 1 in "
         ++ "module "
         ++ name
         ++ " = {type Element = Bool} in "

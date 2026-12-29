@@ -300,7 +300,7 @@ let same_entry = ({ graph, index, bad, _ } as sample) => {
    another list at every edge makes unrolling until it repeats impossible.
    A second record leaves out the extra field and renames both binders. */
 let arguments_program = ((graph: E.t, index)) => {
-  let at = arg => "A(" ++ arg ++ ")." ++ E.label(index);
+  let at = arg => "A(" ++ arg ++ ").." ++ E.label(index);
   let shorter = {
     ...graph,
     entries: List.drop_last_exn(graph.entries),

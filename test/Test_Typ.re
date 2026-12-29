@@ -3082,7 +3082,9 @@ let sig_tests = {
           let sm = (x, ty) =>
             F.Sig.sig_module(F.MPat.asc(F.MPat.var(x), ty));
           let p_u =
-            F.Typ.prod_projection(F.Typ.var("P"), F.Label.label("U"));
+            Typ.fresh(
+              Path(Select(F.Typ.var("P"), TypeStep, F.Label.label("U"))),
+            );
           check(
             typ,
             "closed",
