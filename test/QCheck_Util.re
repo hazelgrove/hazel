@@ -9,13 +9,15 @@ open MenhirParser;
  * ascriptions and folds function bodies, so expressions `Equality.semantic`
  * counts as different can print identically.
  */
-let show_core_exp = exp =>
+let editable_segment = exp =>
   exp
   |> ExpToSegment.exp_to_segment(
        ~settings=ExpToSegment.Settings.editable(~inline=true),
        _,
-     )
-  |> Printer.of_segment(~holes="?", _);
+     );
+
+let show_core_exp = exp =>
+  editable_segment(exp) |> Printer.of_segment(~holes="?", _);
 
 /* Types with each `proof_of` erased to `?`, for properties that compare
    types. A theorem's binder has a `proof_of` type quoting its proposition,
@@ -66,9 +68,52 @@ let core_exps = (menhir_arb: arbitrary(AST.exp)): arbitrary(Exp.t) =>
 let arb_exp = (~minimal_idents: bool, size: int) =>
   core_exps(AST.arb_exp(~minimal_idents, size));
 
+/* `exp` with every second `case` as a piece of a malformed expression. The rules
+   of a well-formed one are not a term of their own, and no text stands for
+   these: the only ones the Menhir AST cannot say. */
+let with_loose_rules = (exp: Exp.t): Exp.t => {
+  let cases = ref(0);
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) => {
+        let e: Exp.t = continue(e);
+        switch (e.term) {
+        | Match(scrutinee, rules) =>
+          incr(cases);
+          cases^ mod 2 == 0
+            ? e
+            : {
+              ...e,
+              term:
+                MultiHole([
+                  Rul(
+                    IdTagged.fresh(
+                      Rules(scrutinee, rules): TermBase.Rul.term,
+                    ),
+                  ),
+                ]),
+            };
+        /* Only a `case` has rules. */
+        | _ => e
+        };
+      },
+    exp,
+  );
+};
+
 /* Like arb_exp, over every Menhir AST constructor; see AST.arb_exp_full for
- * size. */
-let arb_exp_full = (~size=?, ()) => core_exps(AST.arb_exp_full(~size?, ()));
+ * size and fuel. With `loose_rules`, over every sort of term: for properties
+ * that neither print nor parse. With `items`, start at a module or signature
+ * item in a program of its own. */
+let arb_exp_full = (~size=?, ~fuel=?, ~loose_rules=false, ~items=false, ()) => {
+  let arb = AST.arb_exp_full(~size?, ~fuel?, ());
+  let exps =
+    core_exps(
+      items ? set_gen(AST.gen_item_exp_full(~size?, ~fuel?, ()), arb) : arb,
+    );
+  loose_rules
+    ? map(with_loose_rules, exps) |> set_print(show_core_exp) : exps;
+};
 
 /* Whether the Menhir grammar is known to lack a form that `exp` prints as, or
    to group it another way than the editor:
@@ -162,4 +207,164 @@ let core_typs = (menhir_arb: arbitrary(AST.typ)): arbitrary(Typ.t) =>
 let arb_typ = (~minimal_idents: bool, size: int) =>
   core_typs(AST.arb_typ(~minimal_idents, size));
 
-let arb_typ_full = (~size=?, ()) => core_typs(AST.arb_typ_full(~size?, ()));
+let arb_typ_full = (~size=?, ~fuel=?, ()) =>
+  core_typs(AST.arb_typ_full(~size?, ~fuel?, ()));
+
+/* Types that hold one object in many places, as statics makes them. arb_typ
+   makes a new object for each place.
+
+   A type is made step by step, each step of one or two of the types made
+   before, mostly of the latest: [n] steps are at most [n] objects and a few
+   leaves, and can be 2^n parts written out. Drawn as the steps, so that a
+   counterexample shrinks; [shared_typ] is the type, of new objects each time. */
+type shared_step = {
+  form: int,
+  /* How many steps ago what it is made of was made. */
+  fst: int,
+  snd: int,
+};
+
+let shared_forms: list((Typ.t, Typ.t) => Typ.term) = {
+  let labeled = (label: Label.term, ty): TupleEntry.t(Typ.t) =>
+    Labeled(IdTagged.IdTag.fresh(), IdTagged.fresh(label), ty);
+  let var = name => Typ.fresh(Var(TyVar.of_written(name)));
+  let binder = (name): TPat.t =>
+    IdTagged.fresh(Var(TyVar.of_written(name)): TPat.term);
+  let entry = (name, ty) =>
+    ConstructorMap.Variant(name, ConstructorMap.empty_variant_ann, ty);
+  [
+    (a, b) => Prod([Unlabeled(a), Unlabeled(b)]),
+    (a, b) => Prod([labeled(Label("a"), a), labeled(EmptyHole, b)]),
+    (a, b) => Arrow(a, b),
+    (a, b) => TypParamAp(var("F"), Typ.fresh(TypTuple([a, b]))),
+    (a, b) =>
+      Sum([entry("A", Some(a)), entry("N", None), entry("B", Some(b))]),
+    (a, b) => Rec(binder("R"), Typ.fresh(Arrow(a, b))),
+    (a, _) => List(a),
+    (a, _) => Parens(a),
+  ];
+};
+
+let shared_typ = (steps: list(shared_step)): Typ.t => {
+  let leaves: list(Typ.t) = [
+    Typ.fresh(Atom(Int)),
+    Typ.fresh(Unknown(Hole(EmptyHole))),
+    Typ.fresh(Var(TyVar.of_written("x"))),
+  ];
+  let nth = (made, n) => List.nth_exn(made, n mod List.length(made));
+  List.fold(steps, ~init=leaves, ~f=(made, { form, fst, snd }) =>
+    [
+      Typ.fresh(nth(shared_forms, form, nth(made, fst), nth(made, snd))),
+      ...made,
+    ]
+  )
+  |> List.hd_exn;
+};
+
+let arb_shared_typ = (~steps: int): arbitrary(list(shared_step)) => {
+  open Gen;
+  let ago =
+    oneof_weighted([(6, pure(0)), (2, pure(1)), (1, int_bound(8))]);
+  let step =
+    map3(
+      (form, fst, snd) =>
+        {
+          form,
+          fst,
+          snd,
+        },
+      int_bound(List.length(shared_forms) - 1),
+      ago,
+      ago,
+    );
+  make(
+    ~shrink=Shrink.list,
+    ~print=steps => show_core_typ(shared_typ(steps)),
+    list_size(int_bound(steps), step),
+  );
+};
+
+/* The text of a program for the evaluator, over several lines: names are bound,
+   and it ends, as no function calls itself. Definitions, also inside
+   definitions, functions and modules, casts to and from `?`, and what leaves
+   out a part (`if`, `case`, `&&`). With `stuck` also what never gets a value:
+   holes, unbound names, divisions by zero and a cast that fails. Every
+   expression is an Int. */
+let gen_program = (~stuck: bool): Gen.t(string) => {
+  let sp = Printf.sprintf;
+  rs => {
+    let names = ref(0);
+    let fresh = prefix => {
+      incr(names);
+      sp("%s%d", prefix, names^);
+    };
+    let pick = weighted => Gen.oneof_list_weighted(weighted, rs, ());
+    let rec exp = (scope, fuel) => {
+      let part = () => exp(scope, fuel / 2);
+      let rest = scope => exp(scope, fuel - 1);
+      let leaf = () => Gen.oneof_list(["1", "2", ...scope @ scope], rs);
+      let never = () => Gen.oneof_list(["?", "nope", "(1 / 0)"], rs);
+      let case = () => {
+        let x = fresh("x");
+        let other = exp([x, ...scope], fuel / 2);
+        sp("case %s\n| 0 => %s\n| %s => %s end", part(), part(), x, other);
+      };
+      let let_ = () => {
+        let (binding, bound) = binding(scope, fuel);
+        sp("%s in\n%s", binding, rest(bound @ scope));
+      };
+      let before = () => {
+        let forms = ["type T = Int in", "use Int in", "test true end;"];
+        sp("%s\n%s", Gen.oneof_list(forms, rs), rest(scope));
+      };
+      fuel <= 1
+        ? pick([(9, leaf), (stuck ? 1 : 0, never)])
+        : pick([
+            (2, () => sp("(%s) + (%s)", part(), part())),
+            (
+              1,
+              () => sp("if 1 < (%s) then %s else %s", part(), part(), part()),
+            ),
+            (1, case),
+            (8, let_),
+            (1, before),
+          ]);
+    }
+    /* `let` or `module` up to its end, and what it binds */
+    and binding = (scope, fuel) => {
+      let def = () => exp(scope, fuel / 2);
+      let value = () => {
+        let x = fresh("v");
+        let typ = Gen.oneof_list(["", " : ?", " : Int"], rs);
+        (sp("let %s%s = %s", x, typ, def()), [x]);
+      };
+      let miscast = () => {
+        let x = fresh("v");
+        (sp("let %s : Int = false && (1 < (%s))", x, def()), [x]);
+      };
+      let function_ = () => {
+        let (f, x) = (fresh("f"), fresh("x"));
+        let body = exp([x, ...scope], fuel / 2);
+        (sp("let %s = fun %s -> %s", f, x, body), [f ++ "(2)"]);
+      };
+      let module_ = () => {
+        let m = fresh("M");
+        let (item1, bound1) = binding(scope, fuel / 2);
+        let (item2, bound2) = binding(bound1 @ scope, fuel / 2);
+        (
+          sp("module %s = {\n%s;\n%s\n}", m, item1, item2),
+          List.map(bound1 @ bound2, ~f=x => m ++ "." ++ x),
+        );
+      };
+      fuel <= 1
+        ? value()
+        : pick([
+            (4, value),
+            (stuck ? 1 : 0, miscast),
+            (1, function_),
+            (2, module_),
+          ]);
+    };
+    exp([], Gen.int_range(4, 12, rs));
+  };
+};

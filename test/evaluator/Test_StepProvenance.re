@@ -86,7 +86,7 @@ let tests = (
                 true,
                 may_delegate(k),
               ),
-          [Ascription, AscriptionAp, AscriptionTypAp],
+          [Ascription, AscriptionAp],
         );
         /* The delegating class is exactly the ascription family: any rule
          * that starts rebuilding redexes under preserved ids outside it

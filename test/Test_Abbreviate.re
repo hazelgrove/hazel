@@ -5,8 +5,12 @@ open Poly;
 
 let ellipsis = "…";
 
+/* Display columns, as ProbeUtil.len_seg measures a rendering: a wide
+   glyph such as `界` takes two. */
+let display_width = Util.Unicode.Width.columns_of_string;
+
 /* Settings matching what ProbeProj uses for rendering abbreviated terms.
-   project_tables is disabled here to mirror ProjectorInfo.utility.term_to_seg —
+   project_tables is disabled here to mirror ProjectorInfo.utility.exp_to_seg —
    auto-table-projection is a downstream display concern and would wrap output
    in `^^table(...)`, defeating Abbreviate's budget bound. */
 let abbrev_settings: ExpToSegment.Settings.t = {
@@ -14,16 +18,31 @@ let abbrev_settings: ExpToSegment.Settings.t = {
   show_unknown_as_hole: false,
   use_literal_lexemes: true,
   hole_tiles: false,
+  show_implicit_quantifiers: true,
+  cut_types: false,
   project_tables: false,
 };
 
 let exp_to_seg = ExpToSegment.exp_to_segment(~settings=abbrev_settings);
+let pat_to_seg = (pat: Pat.t): Segment.t =>
+  ExpToSegment.any_to_segment(~settings=abbrev_settings, Pat(pat));
 let seg_to_str = Printer.of_segment(~holes="?");
 
 /* Render an expression to string using the same pipeline as ProbeProj */
 let render_exp = (exp: Exp.t): string => {
   exp |> exp_to_seg |> seg_to_str;
 };
+
+/* As [render_exp], with functions written out rather than folded. */
+let render_exp_unfolded = (exp: Exp.t): string =>
+  exp
+  |> ExpToSegment.exp_to_segment(
+       ~settings={
+         ...abbrev_settings,
+         fold_fn_bodies: `NoFold,
+       },
+     )
+  |> seg_to_str;
 
 let parse = (src: string): Exp.t =>
   switch (Parser.to_term(src, ~root=Exp)) {
@@ -41,9 +60,9 @@ let abbreviate_term_and_render = (~available: int, term: Exp.t): string => {
 let abbreviate_and_render = (~available: int, src: string): string =>
   abbreviate_term_and_render(~available, parse(src));
 
-/* Measure rendered string length (display chars, matching ProbeProj.len_seg) */
+/* Measure rendered string length (display columns, matching ProbeUtil.len_seg) */
 let rendered_length = (~available: int, src: string): int => {
-  Util.Unicode.length(abbreviate_and_render(~available, src));
+  display_width(abbreviate_and_render(~available, src));
 };
 
 /* Full-length render (no abbreviation) */
@@ -54,14 +73,14 @@ let full_render = (src: string): string => render_exp(parse(src));
 let check_monotonicity = (name: string, src: string): unit => {
   /* Parsed once: the sweep varies only the budget */
   let term = parse(src);
-  let max_budget = Util.Unicode.length(render_exp(term)) + 5;
+  let max_budget = display_width(render_exp(term)) + 5;
   let violation = ref(None);
   let rec sweep = (budget: int, prev_len: int): unit =>
     if (budget > max_budget) {
       ();
     } else {
       let rendered = abbreviate_term_and_render(~available=budget, term);
-      let len = Util.Unicode.length(rendered);
+      let len = display_width(rendered);
       if (len < prev_len && violation^ == None) {
         violation :=
           Some(
@@ -129,7 +148,7 @@ let rec exp_contains_flat_ellipses = (exp: Exp.t): bool =>
         ~f=e => exp_contains_flat_ellipses(TupleEntry.value(e)),
         elements,
       )
-    | ListLit(elements) =>
+    | ListLit((elements, _)) =>
       List.exists(~f=exp_contains_flat_ellipses, elements)
     | _ => false
     };
@@ -215,20 +234,21 @@ let structural_tests = [
           labeled("beta", string("bbbbbbbbbbbb")),
           labeled("gamma", string("cccccccccccc")),
         ]);
-      /* Budget 12: shows 1 field + annotation (1*5 + 1*2 + 3 = 10 ≤ 12).
-         Greedy gives first field surplus budget. */
-      let abbreviated_12: Exp.t = run_abbreviation(~available=12, original);
-      switch (abbreviated_12.term) {
+      /* Budget 14: shows 1 field + annotation (1*5 + 1*2 + 3 = 10 ≤ 12)
+         in the 2 columns of the parentheses. Greedy gives first field
+         surplus budget. */
+      let abbreviated_14: Exp.t = run_abbreviation(~available=14, original);
+      switch (abbreviated_14.term) {
       | Tuple(elements) =>
-        check(Alcotest.int, "element count at 12", 2, List.length(elements));
+        check(Alcotest.int, "element count at 14", 2, List.length(elements));
         switch (List.hd_exn(elements)) {
         | Labeled(_, { term: Label(name), _ }, _) =>
           check(Alcotest.string, "first label name", "alpha", name)
         | _ => fail("expected a labeled first element")
         };
-      | _ => fail("expected tuple at budget 12")
+      | _ => fail("expected tuple at budget 14")
       };
-      /* Budget 22: all 3 fields fit (3*5 + 2*2 = 19 ≤ 22), no annotation. */
+      /* Budget 22: all 3 fields fit (3*5 + 2*2 = 19 ≤ 20), no annotation. */
       let abbreviated_22: Exp.t = run_abbreviation(~available=22, original);
       switch (abbreviated_22.term) {
       | Tuple(elements) =>
@@ -247,7 +267,10 @@ let structural_tests = [
         tuple_entries([
           labeled(
             "capacity",
-            list_lit([int(1), int(2), int(3), int(4)]),
+            list_lit(
+              ~ty=Language.Typ.unsettled,
+              [int(1), int(2), int(3), int(4)],
+            ),
           ),
         ]);
       let abbreviated: Exp.t = run_abbreviation(~available=8, original);
@@ -312,17 +335,18 @@ let budget_tests = [
 
 /* ===== Hard cap tests: rendered width must never exceed budget ===== */
 
-let check_hard_cap = (name: string, src: string): unit => {
+let check_hard_cap = (~render=render_exp, name: string, src: string): unit => {
   /* Parsed once: the sweep varies only the budget */
   let term = parse(src);
-  let max_budget = Util.Unicode.length(render_exp(term)) + 5;
+  let max_budget = display_width(render(term)) + 5;
   let violation = ref(None);
   let rec sweep = (budget: int): unit =>
     if (budget > max_budget) {
       ();
     } else {
-      let rendered = abbreviate_term_and_render(~available=budget, term);
-      let len = Util.Unicode.length(rendered);
+      let rendered =
+        render(fst(Abbreviate.abbreviate_exp(~available=budget, term)));
+      let len = display_width(rendered);
       if (len > budget && violation^ == None) {
         violation :=
           Some(
@@ -346,6 +370,20 @@ let check_hard_cap = (name: string, src: string): unit => {
   };
 };
 
+let unfolded_hard_cap_tests =
+  List.map(
+    ~f=
+      ((name, src)) =>
+        test_case("hard cap: " ++ name, `Quick, () =>
+          check_hard_cap(~render=render_exp_unfolded, name, src)
+        ),
+    [
+      ("type function, two binders", "typfun a, b -> 0"),
+      ("type function, long binders", "typfun first, (second) -> 12345"),
+      ("type function, nested", "typfun a -> typfun b, c -> (1, 2)"),
+    ],
+  );
+
 let hard_cap_tests =
   List.map(
     ~f=
@@ -354,6 +392,9 @@ let hard_cap_tests =
           check_hard_cap(name, src)
         ),
     [
+      /* 2254/F161 */
+      ("type alias, two parameters", "type T(a, b) = Int in 0"),
+      ("type alias, long parts", "type Long(first) = [String] in 12345"),
       ("int literal", "42"),
       ("bool true", "true"),
       ("bool false", "false"),
@@ -386,6 +427,70 @@ let hard_cap_tests =
       ("labeled tuple with list", "(items=[1, 2, 3], total=6)"),
     ],
   );
+
+/* ===== Grouped type argument tests ===== */
+
+/* The arguments of `F(a, b, …)` share one budget: each kept argument and
+   each ", " between them is charged, so a type application in a probed
+   value never renders wider than its budget. */
+let type_argument_tests = {
+  /* `F(Int, Int, Int, Int)`: 21 columns in full. */
+  let typ = (): Typ.t =>
+    Typ.fresh(
+      TypParamAp(
+        Typ.fresh(Var(TyVar.of_written("F"))),
+        Typ.fresh(TypTuple(List.init(4, ~f=_ => Typ.fresh(Atom(Int))))),
+      ),
+    );
+  let render = (t: Typ.t): string =>
+    ExpToSegment.any_to_segment(~settings=abbrev_settings, Typ(t))
+    |> seg_to_str;
+  let abbreviated = (~available: int): string =>
+    render(fst(Abbreviate.abbreviate_typ(~available, typ())));
+  let ints = (rendered: string): int =>
+    List.length(
+      String.substr_index_all(rendered, ~may_overlap=false, ~pattern="Int"),
+    );
+  [
+    test_case(
+      "grouped type arguments render within every budget",
+      `Quick,
+      () => {
+        let full = display_width(render(typ()));
+        check(Alcotest.int, "full width", 21, full);
+        for (budget in 1 to full) {
+          let rendered = abbreviated(~available=budget);
+          if (display_width(rendered) > budget) {
+            failf(
+              "budget %d: %S is %d columns",
+              budget,
+              rendered,
+              display_width(rendered),
+            );
+          };
+        };
+      },
+    ),
+    test_case(
+      "grouped type arguments at budget 12 keep only what fits",
+      `Quick,
+      () => {
+        let rendered = abbreviated(~available=12);
+        /* A second `Int` would need `F(Int, Int, …)`, 14 columns. */
+        check(Alcotest.string, "rendered", "F(Int, ?, …)", rendered);
+        check(Alcotest.int, "Int arguments kept", 1, ints(rendered));
+      },
+    ),
+    test_case("grouped type arguments are all kept when they fit", `Quick, () =>
+      check(
+        Alcotest.string,
+        "rendered in full",
+        "F(Int, Int, Int, Int)",
+        abbreviated(~available=21),
+      )
+    ),
+  ];
+};
 
 /* ===== Count annotation tests ===== */
 
@@ -559,7 +664,10 @@ let module_abbreviation_tests = [
         tuple_entries([
           labeled(
             "capacity",
-            list_lit([int(1), int(2), int(3), int(4)]),
+            list_lit(
+              ~ty=Language.Typ.unsettled,
+              [int(1), int(2), int(3), int(4)],
+            ),
           ),
         ]);
       /* Use budget=12 so the TupLabel structure is preserved but value
@@ -720,7 +828,7 @@ let module_abbreviation_tests = [
 
 /* ===== Floats, through the functions that probe samples and table cells use ===== */
 
-let utility = ProjectorInfo.utility;
+let utility = ProjectorInfo.utility_shown;
 
 let shown_at = (budget: int, f: float): string => {
   let (seg, _) =
@@ -794,9 +902,7 @@ let float_tests = [
           string,
           expected,
           expected,
-          utility.seg_to_string(
-            utility.term_to_seg(~inline=true, Pat(pat)),
-          ),
+          utility.seg_to_string(pat_to_seg(pat)),
         );
       },
     )
@@ -854,9 +960,9 @@ let wider_tests = [
       let renders = ref(0);
       let counting = {
         ...utility,
-        term_to_seg: (~inline, any) => {
+        exp_to_seg: (~inline, exp) => {
           incr(renders);
-          utility.term_to_seg(~inline, any);
+          utility.exp_to_seg(~inline, exp);
         },
       };
       /* 1e2000 at every budget from 6 until its 2001 digits all fit */
@@ -1123,12 +1229,7 @@ let number_tests = [
           ~available=8,
           IdTagged.FreshGrammar.Pat.float(1e20),
         );
-      check(
-        string,
-        "1e20",
-        "1e20",
-        utility.seg_to_string(utility.term_to_seg(~inline=true, Pat(pat))),
-      );
+      check(string, "1e20", "1e20", utility.seg_to_string(pat_to_seg(pat)));
     },
   ),
   test_case(
@@ -1179,7 +1280,10 @@ let probe_text_tests = [
           (large, "1e100"),
           (small, "5e-324"),
           (Exp.parens(Exp.tuple([large, small])), "(1e100, 5e-324)"),
-          (Exp.list_lit([large, small]), "[1e100, 5e-324]"),
+          (
+            Exp.list_lit(~ty=Language.Typ.unsettled, [large, small]),
+            "[1e100, 5e-324]",
+          ),
         ],
         ~f=((value, expected)) =>
         check(string, expected, expected, probe_text(40, value))
@@ -1191,7 +1295,11 @@ let probe_text_tests = [
     `Quick,
     () => {
       open IdTagged.FreshGrammar;
-      let ints = f => Exp.list_lit(List.init(60, ~f=i => Exp.int(f(i))));
+      let ints = f =>
+        Exp.list_lit(
+          ~ty=Language.Typ.unsettled,
+          List.init(60, ~f=i => Exp.int(f(i))),
+        );
       List.iter(
         [
           (ints(i => i), "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11..."),
@@ -1257,12 +1365,15 @@ let probe_text_tests = [
       /* NUL, digits and dots */
       let held = "\0001\000...100000\000";
       let value =
-        Exp.list_lit([
-          Exp.float(1e100),
-          Exp.string(held),
-          Exp.int(42),
-          Exp.big_int(Util.Bigint.of_string("123456789012345678")),
-        ]);
+        Exp.list_lit(
+          ~ty=Language.Typ.unsettled,
+          [
+            Exp.float(1e100),
+            Exp.string(held),
+            Exp.int(42),
+            Exp.big_int(Util.Bigint.of_string("123456789012345678")),
+          ],
+        );
       check(
         string,
         "one number short, one cut",
@@ -1281,6 +1392,7 @@ let probe_text_tests = [
             probe_text(
               width,
               IdTagged.FreshGrammar.Exp.list_lit(
+                ~ty=Language.Typ.unsettled,
                 List.map(numbers, ~f=number_exp),
               ),
             )
@@ -1295,6 +1407,7 @@ let probe_text_tests = [
           probe_text(
             width,
             IdTagged.FreshGrammar.Exp.list_lit(
+              ~ty=Language.Typ.unsettled,
               List.map(numbers, ~f=number_exp),
             ),
           );
@@ -1351,7 +1464,7 @@ let colour_tests = [
               labeled("b", int(2000)),
             ]),
           ),
-          ("list", list_lit(four)),
+          ("list", list_lit(~ty=Language.Typ.unsettled, four)),
           ("tuple", parens(tuple(four))),
           ("function", fn(Pat.var("x"), var("x"), None, Some("f"))),
           (
@@ -1384,8 +1497,8 @@ let colour_tests = [
       check(
         pair(string, int),
         "not needed",
-        ("(a=1)", 3),
-        shown(3, "`a`=1"),
+        ("(a=1)", 5),
+        shown(5, "`a`=1"),
       );
       check(string, "needed", "(`a b`=1)", fst(shown(40, "`a b`=1")));
       check(string, "after a dot", "x.a", fst(shown(40, "x.`a`")));
@@ -1401,11 +1514,7 @@ let colour_tests = [
           ~f=budget => {
             let (exp, width) =
               Abbreviate.abbreviate_exp(~available=budget, parse(src));
-            /* The parentheses of a tuple of one entry are not counted. */
-            let shown =
-              render_exp(exp)
-              |> String.chop_prefix_if_exists(~prefix="(")
-              |> String.chop_suffix_if_exists(~suffix=")");
+            let shown = render_exp(exp);
             check(
               int,
               Printf.sprintf("%s at %d: %s", src, budget, shown),
@@ -1417,8 +1526,8 @@ let colour_tests = [
           },
         );
       let of_entry = widths("`a b`=1");
-      check(string, "at 5", "a …=1", List.nth_exn(of_entry, 2));
-      check(string, "at 7", "`a b`=1", List.nth_exn(of_entry, 4));
+      check(string, "at 7", "(a …=1)", List.nth_exn(of_entry, 4));
+      check(string, "at 9", "(`a b`=1)", List.nth_exn(of_entry, 6));
       let of_literal = widths("`abc`");
       check(string, "literal at 4", "ab…", List.nth_exn(of_literal, 1));
       check(string, "literal at 5", "`abc`", List.nth_exn(of_literal, 2));
@@ -1456,7 +1565,7 @@ let colour_tests = [
         list(string),
         "cut",
         ["aver…", "b"],
-        labels_at(15, "averylongname"),
+        labels_at(17, "averylongname"),
       );
       check(
         list(string),
@@ -1468,7 +1577,7 @@ let colour_tests = [
         list(string),
         "cut",
         ["my l…", "b"],
-        labels_at(15, "my long name"),
+        labels_at(17, "my long name"),
       );
       check(
         list(string),
@@ -1487,12 +1596,7 @@ let colour_tests = [
           ~available=5,
           IdTagged.FreshGrammar.Pat.float(1.0 /. 3.0),
         );
-      check(
-        list(string),
-        "0.33…",
-        [],
-        red_tokens(utility.term_to_seg(~inline=true, Pat(pat))),
-      );
+      check(list(string), "0.33…", [], red_tokens(pat_to_seg(pat)));
     },
   ),
   test_case(
@@ -1514,9 +1618,34 @@ let colour_tests = [
   ),
 ];
 
+/* A closure is not printed, so it must not cost its value a column. */
+let closure_tests = [
+  test_case("a closure takes no room", `Quick, () =>
+    List.iter(
+      ["fun x -> x", "typfun a -> [1, 2]", "case y | 1 => 2 end"],
+      ~f=src => {
+        let value = Test_Evaluator_Prelude.parse_exp(src);
+        let closed =
+          IdTagged.FreshGrammar.Exp.closure(Environment.empty, value);
+        let shown = (width, e) =>
+          render_exp(fst(Abbreviate.abbreviate_exp(~available=width, e)));
+        List.iter([1, 5, 8, 12, 20], ~f=width =>
+          check(
+            string,
+            Printf.sprintf("%s in %d columns", src, width),
+            shown(width, value),
+            shown(width, closed),
+          )
+        );
+      },
+    )
+  ),
+];
+
 let tests = (
   "Abbreviate",
-  number_tests
+  closure_tests
+  @ number_tests
   @ colour_tests
   @ float_tests
   @ wider_tests
@@ -1525,6 +1654,8 @@ let tests = (
   @ monotonicity_tests
   @ budget_tests
   @ hard_cap_tests
+  @ unfolded_hard_cap_tests
+  @ type_argument_tests
   @ count_annotation_tests
   @ unit_cost_atom_tests
   @ module_abbreviation_tests,

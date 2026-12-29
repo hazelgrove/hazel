@@ -243,6 +243,14 @@ let tests = (
         ~hover_vars=[],
       )
     ),
+    test_case("Type application skips unnamed parameters", `Quick, () =>
+      check_step(
+        "(typfun first, ?, third -> 7)@<Int, Bool, String>",
+        ~kind=TypFunAp(["first", "third"]),
+        ~justification="apply type function, substituting first, third",
+        ~hover_vars=[],
+      )
+    ),
     test_case(
       "Type application without a type variable names nothing", `Quick, () =>
       check_step(

@@ -1,12 +1,13 @@
-/* The name of a type variable. Most are as the user wrote them. The rest
-   are renamings, which keep no binder from capturing a variable it should
-   not: statics renames a binder whose written name is already bound
-   (shadowing), and substitution renames a binder that would capture a free
-   variable of what it substitutes. This is Barendregt's variable
-   convention, kept only for the binders that would break it rather than
-   for all of them. A renaming keeps its written name and is numbered apart
-   from it. Its text is its written name; only `tag`, for display, tells
-   renamings apart. */
+/* What a type variable refers to. As parsed, it is the name the user
+   wrote. Statics names each binding it puts in a context by the place in the
+   program that makes it, once, and every copy of the binding keeps that name;
+   it resolves each use (Typ.resolve_vars) to the binding it means, so no other
+   binding of the same written name is ever read for it, whatever is written
+   above or around it.
+
+   A binder inside a type (`poly`, `rec`, `abs`) keeps the name it was written
+   with. Substituting under one, or reading it where that name is already
+   bound, renames it, as does a second copy of one binder inside the first. */
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t;
@@ -20,6 +21,19 @@ let hash: t => int;
 /* A type variable as written. */
 let of_written: string => t;
 
+/* Where a binding is made: at a binder in the program, by its id, or in the
+   builtins. */
+type site =
+  | Builtin
+  | Binder(Id.t);
+
+/* The binding written as [x] at the site: a different variable from any made
+   at another. */
+let at: (string, site) => t;
+
+/* The site of a binding named by `at`; None for any other variable. */
+let site: t => option(site);
+
 /* The name the type variable was written as. */
 let written: t => string;
 
@@ -27,17 +41,18 @@ let written: t => string;
    which no written name refers to. */
 let as_written: t => option(string);
 
-/* A renaming of [x] that [taken] does not hold of: the first in a fixed
-   sequence, so the same context gives the same renaming. */
-let fresh: (~taken: t => bool, t) => t;
+/* The name a type binder, written [x] at the pattern of the id, gives its
+   mentions: [x] at that site, unless it was given one already. */
+let named_at: (t, Id.t) => t;
 
-/* For display only: a short text telling a renaming apart from its written
-   name and from the other renamings of it. None for a written name. */
-let tag: t => option(string);
+/* A renaming of [x] that [taken] does not hold of: the first in a fixed
+   sequence, so the same type is shown with the same renaming. */
+let fresh: (~taken: t => bool, t) => t;
 
 /* Names to print binders of the type variables [xs] apart by: for a
    variable another of [xs] is written as, its written name followed by a
-   number, a name none of [xs] is written as and no other of them gets; a
-   renaming takes its own number where no name has it. Any other variable,
-   in [xs] or not, gets its written name. */
+   number, a name none of [xs] is written as and no other of them gets:
+   the lowest free when it is first asked for, a renaming starting from
+   its own number. Any other variable, in [xs] or not, gets its written
+   name. */
 let written_apart: (list(t), t) => string;

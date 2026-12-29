@@ -86,8 +86,11 @@ let refractor_of_invoke_token =
 
 let exp_to_seg =
   ExpToSegment.exp_to_segment(
-    ~settings=
-      ExpToSegment.Settings.of_core(~inline=true, Language.CoreSettings.on),
+    ~settings={
+      ...
+        ExpToSegment.Settings.of_core(~inline=true, Language.CoreSettings.on),
+      cut_types: false,
+    },
   );
 
 let invoked_projector = (name: string, syntax: Segment.t): option(Piece.t) => {
@@ -123,6 +126,19 @@ let apply_refractors = (refractors: list((Id.t, string)), z: t): t =>
 /* nt is a single-token tile whose token satisfies is_invoke_tok */
 let is_invoke_tile = (is_invoke_tok: Token.t => bool, nt: Tile.t): bool =>
   Tile.arity(nt) == 1 && is_invoke_tok(Tile.token(nt, 0));
+
+/* A `^^probe` or the like, which goes when what it is applied to is complete:
+   see expand_projector. */
+let is_refractor_invoke: Tile.t => bool =
+  is_invoke_tile(is_refractor_trigger);
+
+/* Put `seg` in place of the last pieces left of the caret, of which `l` is what
+ * stays. */
+let replace_left = (~l: Segment.t, seg: Segment.t, z: t): t =>
+  Zipper.insert_segment(
+    Zipper.update_siblings(((_, r)) => (l, r), z),
+    seg,
+  );
 
 let expand_projector = (z: t): option(t) => {
   switch (z.relatives.siblings |> fst |> List.rev) {
@@ -217,11 +233,21 @@ let projector_to_invoke = (pr: Base.projector): Segment.t =>
 
 let expand_livelit = (~ctx, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
-  | [Secondary({ content: Whitespace(w), _ }), Tile(lt), ..._]
+  | [space, Tile(lt), ..._]
       when
         Tile.arity(lt) == 1
         && Token.is_livelit(Tile.token(lt, 0))
-        && String.equal(w, Token.space) =>
+        && (
+          Piece.is_space(space)
+          || (
+            switch (space) {
+            | Grout(g) => g.spaces > 0
+            | Tile(_)
+            | Secondary(_)
+            | Projector(_) => false
+            }
+          )
+        ) =>
     let t = Tile.token(lt, 0);
     let* ll = Language.Ctx.lookup_livelit(ctx, Token.parse_livelit(t));
     let seg = exp_to_seg(ll.model_default);
@@ -241,17 +267,15 @@ let expand_livelit = (~ctx, z: t): option(t) =>
         seg,
         ~elaborated=CachedStatics.empty.elaborated,
       );
-    Zipper.update_siblings(((_, r)) => (l @ [pr], r), z);
+    replace_left(~l, [pr], z);
   | _ => None
   };
 
-/* This is a wrapper intended to effectuate after-insertion conditional
- * operations. This is done here as opposed to in Perform in order to
- * reflect operations we want performed by the parser, which uses
- * Insert.go as its primary driver. Triggers should be zipper to zipper
- * functions which conditionally perform a syntax operation which may
- * (or may not) take caret position into account. Morally these should
- * be mutually exclusive; otherwise the order below is load-bearing. */
+/* Conditional operations after an insertion, for the user and for the parser
+ * alike (Settle.trigger). Triggers should be zipper to zipper functions which
+ * conditionally perform a syntax operation which may (or may not) take caret
+ * position into account. Morally these should be mutually exclusive;
+ * otherwise the order below is load-bearing. */
 let insert = (~ci: option(Language.Info.t), z: t): t => {
   let ctx =
     Option.value_map(
@@ -267,10 +291,11 @@ let insert = (~ci: option(Language.Info.t), z: t): t => {
   );
 };
 
-/* These are just alternate conditional deletion logic. */
+/* These are just alternate conditional deletion logic, for a Backspace right
+ * after a projector: any other deletes something else. */
 let destruct = (z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.last) {
-  | Some(Projector({ syntax, kind, _ })) =>
+  | Some(Projector({ id, syntax, kind, _ })) =>
     let (l, _) = ListUtil.split_last(fst(z.relatives.siblings));
     let last =
       switch (kind, syntax) {
@@ -292,7 +317,13 @@ let destruct = (z: t): option(t) =>
       | (Keybinding, _)
       | (Color, _) => Piece.unparenthesize(syntax)
       };
-    Some(Zipper.update_siblings(((_, r)) => (l @ last, r), z));
+    /* A probe on the projector is one on its code now. */
+    replace_left(~l, last, z)
+    |> ProjectorPerform.migrate_refractor(
+         id,
+         Segment.root_id(Segment.skel(last), last),
+       )
+    |> Option.some;
   | _ => None
   };
 
@@ -446,16 +477,20 @@ let refractor_seg_to_seg_with =
 };
 
 /* Standard version using ^^probe(...) syntax */
-let refractor_seg_to_seg =
-    (refractors: Refractor.RefractorList.t, seg: Segment.t)
+let refractor_seg_to_seg_recording =
+    (~on_entry, refractors: Refractor.RefractorList.t, seg: Segment.t)
     : (Refractor.RefractorList.t, Segment.t) =>
   refractor_seg_to_seg_with(
     ~wrapper=
-      (entry: Refractor.entry, seg) =>
-        refractor_to_invoke(~model=entry.model, entry.kind, seg),
+      (entry: Refractor.entry, seg) => {
+        on_entry(entry);
+        refractor_to_invoke(~model=entry.model, entry.kind, seg);
+      },
     refractors,
     seg,
   );
+
+let refractor_seg_to_seg = refractor_seg_to_seg_recording(~on_entry=_ => ());
 
 /* Text-only version using Unicode brackets for CLI output */
 let refractor_seg_to_seg_text =

@@ -5,6 +5,48 @@ open Poly;
 
 let print_seg = Printer.of_segment(~holes="?", ~refractors=[]);
 
+/* Where a hole stands among spaces is not part of what was typed, nor is
+   whether it stands in for one of them: a space typed between two operators
+   makes the hole there, and one typed before the second does not. */
+let rec holes_first = (seg: Segment.t): Segment.t => {
+  let boundary = p => !(Piece.is_space(p) || Piece.is_grout(p));
+  seg
+  |> List.concat_map(~f=(p: Piece.t) =>
+       switch (p) {
+       | Grout(g) => [
+           Piece.Grout({
+             ...g,
+             spaces: 0,
+           }),
+           ...List.map(Grout.owed_spaces(g), ~f=Piece.secondary),
+         ]
+       | Tile(_)
+       | Secondary(_)
+       | Projector(_) => [p]
+       }
+     )
+  |> List.group(~break=(p, q) => boundary(p) || boundary(q))
+  |> List.concat_map(~f=run => {
+       let (holes, rest) = List.partition_tf(run, ~f=Piece.is_grout);
+       holes @ List.map(rest, ~f=normalize_piece);
+     });
+}
+and normalize_piece = (p: Piece.t) =>
+  switch (p) {
+  | Tile(t) =>
+    Piece.Tile({
+      ...t,
+      children: List.map(t.children, ~f=holes_first),
+    })
+  | Projector(pr) =>
+    Piece.Projector({
+      ...pr,
+      syntax: normalize_piece(pr.syntax),
+    })
+  | Grout(_)
+  | Secondary(_) => p
+  };
+
 // Id ignoring equality for tiles
 let rec equal_segment = (a: segment, b: segment) => {
   List.equal(equal_piece, a, b);
@@ -12,7 +54,8 @@ let rec equal_segment = (a: segment, b: segment) => {
 and equal_piece = (a: piece, b: piece) => {
   switch (a, b) {
   | (Tile(t1), Tile(t2)) =>
-    Tile.label(t1) == Tile.label(t2)
+    t1.form == t2.form
+    && Tile.label(t1) == Tile.label(t2)
     && List.equal(equal_segment, t1.children, t2.children)
     && Tile.mold(t1) == Tile.mold(t2)
     && t1.shards == t2.shards
