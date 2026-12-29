@@ -828,7 +828,17 @@ let group = (~cleanup, ~first, ~enclosed, room, budget, width, node, offer) => {
   };
 
   switch (sequence(room, node), first, node) {
-  | (None, _, _) => (false, trial(~complete=true, node))
+  | (None, _, _)
+  /* A single declaration has no following items to elide. Its name
+     and body can take the remaining space like any other slots. */
+  | (
+      Some({ count: 1, _ }),
+      _,
+      Exp({ term: Module(_), _ }) | Typ({ term: Sig(_), _ }),
+    ) => (
+      false,
+      trial(~complete=true, node),
+    )
   /* A run of declarations keeps a prefix of whole items. Opening
      individual slots would produce a row of identical ellipses, or a
      declaration with just its type missing. */

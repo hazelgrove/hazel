@@ -156,6 +156,10 @@ let test_type_member_proof_of_substituted =
     List.iter(
       [
         (
+          "{ type P = proof_of ({ let f = fun x' -> x' + 1; let y = 99 }.y) == 99 end }",
+          "let x = 99 in { type P = proof_of ({ let f(x) = x + 1; let y = x }.y) == 99 end }",
+        ),
+        (
           "{ type P = proof_of (module a = { let x = 1 } in a.x) == 1 end }",
           "let a = 99 in { type P = proof_of (module a = { let x = 1 } in a.x) == 1 end }",
         ),
@@ -728,6 +732,39 @@ let test_casts_through_unknown =
         (
           "(true:(abs a -> (x=a))(Int).x, 1)",
           {|(({type F(a) = (x=a); let y = (true, 1)} : ?) : {type F(a) = (x=a); let y : (F(Int).x, Int)}).y|},
+        ),
+        /* A proof in a cast closes over the same values as its module. */
+        (
+          "1",
+          {|let x = true in ({ type T = proof_of x end; let a = 1 } : { type T = proof_of x end; let a : Int }).a|},
+        ),
+        (
+          "2",
+          {|let a = 1 in module M : { type P = proof_of a == 1 end; let x : Int } = { type P = proof_of a == 1 end; let x = 2 } in M.x|},
+        ),
+        (
+          "3",
+          {|let x = true in let m : { type T = proof_of x end; let a:Int } = { type T = proof_of x end; let a=3 } in m.a|},
+        ),
+        (
+          "5",
+          {|let x = true in let n = {type P=proof_of x end;let a=5} in let f = fun (m : {type P = proof_of x end; let a:Int}) -> m.a in let x = false in f(n)|},
+        ),
+        (
+          "6",
+          {|let x = true in case {type T=proof_of x end;let a=6} | (m:{ type T=proof_of x end; let a:Int }) => m.a end|},
+        ),
+        (
+          "7",
+          {|let x = true in (({type T=proof_of x end;let a=7} : ?) : {type T=proof_of x end;let a:Int}).a|},
+        ),
+        (
+          "8",
+          {|let x = true in (({type T=proof_of x end;let a=8} : {type T=proof_of x end;let a:Int}) : {type T=proof_of x end;let a:Int}).a|},
+        ),
+        (
+          "9",
+          {|let x = true in {let m : {type T=proof_of x end;let a:Int} = {type T=proof_of x end;let a=9}}.m.a|},
         ),
         /* A member keeps its cast, as an entry does. */
         ("true:Int", {|module M = { let x : Int = (true : ?) } in M.x|}),

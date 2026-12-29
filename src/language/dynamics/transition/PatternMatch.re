@@ -21,7 +21,12 @@ type sample_closures = list((CallStack.t, int, int) => Sample.t);
 
 /* Core pattern matching logic - just a switch on pattern structure */
 let match_pattern =
-    (recur: (Pat.t, DHExp.t) => match_result, dp: Pat.t, d: DHExp.t)
+    (
+      close_type,
+      recur: (Pat.t, DHExp.t) => match_result,
+      dp: Pat.t,
+      d: DHExp.t,
+    )
     : match_result =>
   switch (DHPat.term_of(dp)) {
   | Invalid(_)
@@ -113,7 +118,7 @@ let match_pattern =
     };
   | Parens(p)
   | Projector(_, p) => recur(p, d)
-  | Asc(p, t1) => recur(p, Ascriptions.cast(d, t1))
+  | Asc(p, t1) => recur(p, Ascriptions.cast(d, close_type(t1)))
   };
 
 /* Record a sample closure if this pattern is targeted and matched */
@@ -148,6 +153,7 @@ let record_sample =
 /* Main matching function - coordinates pattern matching and sample recording */
 let rec matches_inner =
         (
+          close_type,
           targets: Sample.targets,
           sample_closures: ref(sample_closures),
           dp: Pat.t,
@@ -157,9 +163,9 @@ let rec matches_inner =
   let d = Ascriptions.transition_multiple(d);
   let pat_id = Pat.rep_id(dp);
   let maybe_spec = Id.Map.find(targets, pat_id);
-  let recur = matches_inner(targets, sample_closures);
+  let recur = matches_inner(close_type, targets, sample_closures);
 
-  let result = match_pattern(recur, dp, d);
+  let result = match_pattern(close_type, recur, dp, d);
   record_sample(sample_closures, pat_id, maybe_spec, d, result);
   result;
 };
@@ -170,9 +176,10 @@ type matches_and_samples = {
 };
 
 let matches =
-    (targets: Sample.targets, dp: Pat.t, d: DHExp.t): matches_and_samples => {
+    (~close_type=t => t, targets: Sample.targets, dp: Pat.t, d: DHExp.t)
+    : matches_and_samples => {
   let sample_closures = ref([]);
-  let result = matches_inner(targets, sample_closures, dp, d);
+  let result = matches_inner(close_type, targets, sample_closures, dp, d);
   {
     matches: result,
     samples: sample_closures^,

@@ -658,6 +658,61 @@ let tests = (
       },
     ),
     test_case(
+      "A module function's name is a label and only its arguments can be renamed",
+      `Quick,
+      () => {
+        let short = parse("{ let f(x) = x + 1 }");
+        let long = parse("{ let f = fun y -> y + 1 }");
+        check(
+          bool,
+          "binder",
+          true,
+          Equality.semantic.exp(short, parse("{ let f(y) = y + 1 }")),
+        );
+        check(bool, "function", true, Equality.semantic.exp(short, long));
+        check(bool, "syntax", false, Equality.syntactic.exp(short, long));
+        let value =
+          Exp.module_([
+            {
+              ...Mod.mod_exp(Exp.var("f")),
+              term: ModVal("f", parse("fun y -> y + 1")),
+            },
+          ]);
+        check(
+          bool,
+          "evaluated",
+          true,
+          Equality.ignoring_ascriptions.exp(short, value),
+        );
+        check(
+          bool,
+          "written",
+          true,
+          Equality.ignoring_ascriptions.exp(value, short),
+        );
+        check(
+          bool,
+          "label",
+          false,
+          Equality.semantic.exp(short, parse("{ let g(x) = x + 1 }")),
+        );
+        check(
+          list(string),
+          "argument bound",
+          [],
+          Language.Exp.free_vars(short),
+        );
+        check(
+          list(string),
+          "argument free later",
+          ["x"],
+          Language.Exp.free_vars(
+            parse("{ let f(x)(y) = x + y; let t = f(x) }"),
+          ),
+        );
+      },
+    ),
+    test_case(
       "an evaluated module binding is alpha-equivalent to its literal binding, either side",
       `Quick,
       () => {

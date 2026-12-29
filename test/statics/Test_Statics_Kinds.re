@@ -2276,6 +2276,64 @@ let tests = (
         ),
       ],
     ),
+    check_type_errors(
+      "A recursive member keeps its own parameters when selected or unfolded",
+      [
+        ("type R = {type F(a) = [R.F(a)]} in ([] : R.F(Int))", []),
+        (
+          "type R = {type F(a) = [R.F(a)]} in (true : R.F(Int))",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type R = { type F(a) = (a, Option(R.F(a))) } in let y : R.F(Int) = (1, None) in y",
+          [],
+        ),
+        (
+          "type R = { type F(a) = (a, Option(R.G(a))); type G(a) = (a, Option(R.F(a))) } in let y : R.F(Int) = (1, None) in y",
+          [],
+        ),
+        (
+          "type R = { module Self : R; type F(a) = (a, Option(Self.F(a))) } in let y : R.F(Int) = (1, None) in y",
+          [],
+        ),
+        (
+          "type R = {type F(a) = [R.F(a)]} in ([] : R.F(Int, Bool))",
+          ["Type parameter application: TypParamApplyArityMismatch"],
+        ),
+        (
+          "type R = {type F(a) = [R.F(a)]} in ([] : R.F)",
+          ["Module projection: TypKindMismatch"],
+        ),
+        ("type R = {type F(a,b) = [R.F(b,a)]} in ([] : R.F(Int, Bool))", []),
+        ("type R(t)={type F(a)=[R(t).F(a)]} in ([] : R(Int).F(Bool))", []),
+        (
+          "type R={type F(a)=abs b -> [R.F(a)(b)]} in ([] : R.F(Int)(Bool))",
+          [],
+        ),
+        ("type R = {type F(a) = [R.F([a])]} in ([] : R.F(Int))", []),
+      ],
+    ),
+    check_type_errors(
+      "A recursive member agrees only through its constructors",
+      [
+        (
+          "type R={type F(a)=(a,Option(R.F(a)))} in let y:R.F(Int)=(true, None) in y",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type R={type F(a)=(a,Option(R.F(a)))} in let y:R.F(Int)=(1, None) in (y:R.F(Bool))",
+          ["Variable reference: ExpectationMismatch"],
+        ),
+        (
+          "type R={type F(a)=R.F(a)} in (true:R.F(Int))",
+          ["Boolean literal: ExpectationMismatch"],
+        ),
+        (
+          "type R={type F(a)=R.G(a);type G(a)=R.F(a)} in (1 : R.F(Bool))",
+          ["Number literal: ExpectationMismatch"],
+        ),
+      ],
+    ),
     through_a_fold,
     through_a_type_function,
     from_an_unknown_type,
