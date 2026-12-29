@@ -35,6 +35,7 @@ let private_name = (ty: Typ.t) =>
   List.find(IdTagged.called(ty), ~f=({ name, _ }) =>
     switch (name.term) {
     | TypeMember(_) => true
+    | Path(Select(_, TypeStep, _)) => Option.is_some(Typ.dependency(name))
     | _ => false
     }
   );
@@ -43,6 +44,37 @@ let keep_private_name = (from, ty) =>
   | Some(name) => IdTagged.with_called([name], ty)
   | None => ty
   };
+
+/* A manifest equation can itself mention an abstract type. Its
+   private instance is evidence for checking the implementation,
+   never a definition that can leave the seal. Erase applications
+   as a whole, retaining the member's spelling where it is bound. */
+let published = (declared, checked) =>
+  Option.is_none(Typ.dependency(declared))
+    ? checked
+    : Typ.map_term(
+        ~f_typ=
+          TypWalk.once((continue, ty) => {
+            let (head, args) = Typ.head_and_args(ty);
+            switch (private_name(head)) {
+            | None => continue(ty)
+            | Some(
+                { name: { term: TypeMember({ up: 0, _ }), _ }, _ } as called,
+              ) =>
+              IdTagged.with_called(
+                [
+                  {
+                    ...called,
+                    args: called.args @ List.map(args, ~f=continue),
+                  },
+                ],
+                Typ.temp(Unknown(Internal)),
+              )
+            | Some(_) => Typ.temp(Unknown(Internal))
+            };
+          }),
+        declared,
+      );
 
 /* What two types say together, which has to hold however the label holes of the
    program are filled, and whatever its type variables stand for: a cast that goes
@@ -632,11 +664,13 @@ let seal =
   let assumed_type = name => List.mem(assumed, name, ~equal=String.equal);
   let type_member = (name, ty) => {
     let ty = private_cast(ty);
-    switch (Map.find(own_types, name)) {
-    | Some((_, own)) when assumed_type(name) && !says_all(own, ty) => None
-    | Some((_, own)) => meet_for_good(own, ty)
-    | None => holes.types ? Some(ty) : None
-    };
+    let+ checked =
+      switch (Map.find(own_types, name)) {
+      | Some((_, own)) when assumed_type(name) && !says_all(own, ty) => None
+      | Some((_, own)) => meet_for_good(own, ty)
+      | None => holes.types ? Some(ty) : None
+      };
+    published(ty, checked);
   };
   let after_holes =
     lazy(

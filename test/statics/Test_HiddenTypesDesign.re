@@ -432,6 +432,22 @@ let programs: list((string, list(row))) = [
         }),
       ),
       row(
+        "the application of a hidden type in another definition",
+        "type S={type T(a);type V=T(Bool)} in module A:S={type T(a)=[a];type V=[Bool]} in A",
+        Gives({
+          ty: "{ type T(a); type V = T(Bool) }",
+          value: "{ type T = ?; type V = T(Bool) }",
+        }),
+      ),
+      row(
+        "a question mark leaves the definition visible",
+        "type S={type T=?;type V=[T]} in module A:S={type T=Int;type V=[Int]} in A",
+        Gives({
+          ty: "{ type T = ?; type V = [T] }",
+          value: "{ type T = Int; type V = [Int] }",
+        }),
+      ),
+      row(
         "through ?",
         a ++ "(A.start : ?) + 1",
         Gives({
@@ -559,6 +575,14 @@ let programs: list((string, list(row))) = [
         Gives({
           ty: "Int",
           value: "1",
+        }),
+      ),
+      row(
+        "a failed cast names the submodule's type",
+        "type S={type T;let x:T} in type R={module B:S;type V=B.T;let f:V -> Int} in module M:R={module B={type T=Int;let x=1};type V=Int;let f(n)=n} in M.f((true:?))",
+        Gives({
+          ty: "Int",
+          value: "true:B.T",
         }),
       ),
       row(

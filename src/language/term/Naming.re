@@ -392,7 +392,9 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
       switch (name.term) {
       /* A failed cast can name an abstract member after its enclosing
          module has disappeared. Its bound label needs no outer name. */
-      | TypeMember(_) =>
+      | TypeMember(_)
+      | Path(Select(_, TypeStep, _))
+          when Option.is_some(Typ.dependency(name)) =>
         Some(
           applied({
             ...called,

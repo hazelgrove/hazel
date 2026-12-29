@@ -2684,8 +2684,19 @@ module Abstract = {
     c;
   };
 
-  let public_result = (source, expected) => {
-    let c = closed(source);
+  let page = v =>
+    Haz3lcore.ExpToSegment.(
+      exp_to_segment(
+        ~ctx=in_scope_everywhere,
+        ~settings=Settings.of_core(~inline=true, CoreSettings.on),
+        v,
+      )
+    )
+    |> Haz3lcore.Printer.of_segment(~holes="?")
+    |> Test_ModuleDesign.on_one_line;
+
+  let public_observation = (c: checked, expected) => {
+    let source = c.source;
     let ty = Eval.elaborated_type(c.infos, c.exp);
     if (!
           Typ.equal_up_to_aliases(
@@ -2695,8 +2706,17 @@ module Abstract = {
           )) {
       fail(source, "public observation has type " ++ Typ.pretty_print(ty));
     };
-    expect(source, "public observation", expected, value(c));
+    let result = Eval.evaluate(c.elab);
+    expect(
+      source,
+      "public observation",
+      expected,
+      Eval.printed_with_ascriptions(result) |> Test_ModuleDesign.on_one_line,
+    );
+    expect(source, "page", expected, page(result));
   };
+  let public_result = (source, expected) =>
+    public_observation(closed(source), expected);
 
   let reject = source => {
     let c = check(source);
@@ -2706,19 +2726,94 @@ module Abstract = {
     c;
   };
 
+  /* Read every member selected by this client at its own use site.
+     An inaccessible name, or only a concrete name, cannot stand for
+     the member. Compare the spellings across implementations too. */
+  let client_types = c => {
+    let names =
+      Id.Map.data(c.infos)
+      |> List.filter_map(~f=(info: Info.t) =>
+           switch (info) {
+           | InfoExp({
+               user_term:
+                 {
+                   term:
+                     Dot(
+                       _,
+                       {
+                         term: Label(("x" | "y" | "read" | "step") as l),
+                         _,
+                       },
+                     ),
+                   _,
+                 },
+               ctx,
+               syn_ty,
+               _,
+             }) =>
+             let text = inspect(ctx, syn_ty);
+             reads(c.source, ctx, syn_ty, text);
+             if (!word(text, "T")) {
+               fail(
+                 c.source,
+                 "the inspector hid the name of " ++ l ++ " in " ++ text,
+               );
+             };
+             Some(l ++ " " ++ text);
+           | _ => None
+           }
+         )
+      |> List.dedup_and_sort(~compare=String.compare);
+    if (List.length(names) != 4) {
+      fail(
+        c.source,
+        "missing member inspections: " ++ String.concat(~sep=", ", names),
+      );
+    };
+    String.concat(~sep="\n", names);
+  };
+
   let observed = (e, repr, swap) => {
     let (body, i) = client(e);
     let selected =
       by(e.d, "A", b => fmt("%s.read(p@<%s.T>(A.x,%s.y,A.step))", b, b, b));
-    public_result(
-      scope(e, repr, swap) ++ fmt("let p=%s in %s", body, selected),
-      number(i),
-    );
+    let pre = scope(e, repr, swap);
+    let c = closed(pre ++ fmt("let p=%s in %s", body, selected));
+    public_observation(c, number(i));
+    read_mismatch("A.T", pre ++ "(A.x:String)");
+    client_types(c);
   };
 
   let equivalent = e => {
-    observed(e, Ints, false);
-    observed(e, e.repr, true);
+    let before = observed(e, Ints, false);
+    let after = observed(e, e.repr, true);
+    expect(print(e.d), "client types", before, after);
+  };
+
+  /* Raw values are allowed to differ. A module returning only type
+     declarations has none, so no part of its page may give away
+     the private instance of the equation. */
+  let published = e => {
+    let show = repr => {
+      let (ty, _, _, _) = encoding(repr);
+      let outer = fmt("type T=%s", ty);
+      let equation = fmt("type V=[%s]", ty);
+      let select = body => e.d.int_ ? "module B={" ++ body ++ "}" : body;
+      let source =
+        fmt(
+          "module A:{type T;%s}={%s;%s} in A",
+          e.d.int_ ? "module B:{type V=[T]}" : "type V=[T]",
+          outer,
+          select(equation),
+        );
+      let c = closed(source);
+      page(Eval.evaluate(c.elab));
+    };
+    let expected =
+      e.d.int_
+        ? "{ type T = ?; module B = { type V = [?] } }"
+        : "{ type T = ?; type V = [T] }";
+    expect(print(e.d), "manifest equation", expected, show(e.repr));
   };
 
   /* For a map h of the two indices, transport both the arguments and
@@ -3050,9 +3145,8 @@ module Abstract = {
   /* This is a progress test, *outside* the representation law. judge
      skips terms containing ?. Ask the progress predicate directly at
      the public result, both after evaluation and at the end of stepping. */
-  let round_trip = e => {
-    let rhs = by(e.d, "A", b => fmt("A.read(((A.x:?):%s.T))", b));
-    let c = clean(scope(e, e.repr, e.d.shadow) ++ rhs);
+  let progress = source => {
+    let c = clean(source);
     let ty = Typ.fresh_atom(Int);
     let finished = (where, result) => {
       switch (Test_TypeSafety.progress(result, ~next=None, ty)) {
@@ -3090,6 +3184,18 @@ module Abstract = {
       };
     };
     steps(300, c.elab);
+  };
+
+  let round_trip = e => {
+    let rhs = by(e.d, "A", b => fmt("A.read(((A.x:?):%s.T))", b));
+    let pre = scope(e, e.repr, e.d.shadow);
+    progress(pre ++ rhs);
+    progress(
+      pre
+      ++ "type R={module B:Id;type V=B.T;let f:V -> Int} in "
+      ++ "module P:R={module B=A;type V=B.T;let f(z:V)=B.read(z)} in "
+      ++ "module Q:R=(P:?) in Q.f(((Q.B.x:?):Q.V))",
+    );
   };
 
   /* The surface form introduces exactly the same binders as an explicit
@@ -3275,6 +3381,11 @@ module Abstract = {
       equivalent,
     ),
     law(
+      ~aims=[representation, ("nested equation", e => e.d.int_)],
+      "the page keeps a manifest equation's representation private",
+      published,
+    ),
+    law(
       ~aims=[
         representation,
         ("nested paths", e => !List.is_empty(e.d.inside)),
@@ -3329,6 +3440,11 @@ module Abstract = {
       ],
       "manifest siblings use the realized type inside and its owner outside",
       dependent,
+    ),
+    law(
+      ~aims=[representation, ("nested equation", e => e.d.int_)],
+      "the page keeps a manifest equation's representation private",
+      published,
     ),
     law(
       ~aims=[
