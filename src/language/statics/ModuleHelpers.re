@@ -72,64 +72,56 @@ let root_co_ctx = (ctx: Ctx.t, ~id: Id.t, x: TyVar.t): CoCtx.t =>
   | None => CoCtx.empty
   };
 
-/* What an item exports, by its labels. */
+/* Visit items from the right, and names within an item from the left.
+   Each label is exported once. Keep the binder alongside its label so
+   rechecking after substitution uses exactly the same exports. */
 type exported = {
-  values: list(Var.t),
+  values: list((Var.t, Var.t)),
   type_: option(Var.t),
 };
 
-let exports_nothing = {
-  values: [],
-  type_: None,
-};
-
-let exported_names = (items: list(Mod.t)): Id.Map.t(exported) =>
+let exported_names = (items: list(Mod.t)) => {
+  module Index = Stdlib.Hashtbl;
+  let seen = Index.create(List.length(items));
+  let first = key =>
+    if (Index.mem(seen, key)) {
+      false;
+    } else {
+      Index.add(seen, key, ());
+      true;
+    };
   List.fold_right(
     items,
-    ~init=(Id.Map.empty, String.Set.empty, String.Set.empty),
-    ~f=(item: Mod.t, (by_item, values_after, types_after)) => {
-      let values = Mod.labels(item);
+    ~init=[],
+    ~f=(item: Mod.t, rest) => {
+      let values =
+        List.filter_map(
+          Mod.bound_names(item),
+          ~f=name => {
+            let label = Mod.label(item, name);
+            Option.some_if(first(Grammar.ValueRoot(label)), (name, label));
+          },
+        );
       let type_ =
         switch (item.term) {
         | ModType(tpat, _) =>
-          TPat.head_name_of(tpat) |> Option.map(~f=TyVar.written)
-        | Invalid(_)
-        | EmptyHole
-        | MultiHole(_)
-        | ModLet(_)
-        | ModRenamed(_)
-        | ModExp(_)
-        | ModuleMod(_)
-        | ModVal(_) => None
+          TPat.head_name_of(tpat)
+          |> Option.map(~f=TyVar.written)
+          |> Option.filter(~f=name => first(Grammar.TypeRoot(name)))
+        | _ => None
         };
-      (
-        Id.Map.set(
-          by_item,
-          ~key=Mod.rep_id(item),
-          ~data={
-            values: List.filter(~f=x => !Set.mem(values_after, x), values),
-            type_: Option.filter(~f=x => !Set.mem(types_after, x), type_),
+      [
+        (
+          item,
+          {
+            values,
+            type_,
           },
         ),
-        Set.union(values_after, String.Set.of_list(values)),
-        Option.fold(type_, ~init=types_after, ~f=Set.add),
-      );
+        ...rest,
+      ];
     },
-  )
-  |> (((by_item, _, _)) => by_item);
-
-let exported_type =
-    (
-      ~inner: Ctx.t,
-      ~outer: Ctx.t,
-      ~siblings: Ctx.TyVarMap.t(Grammar.member_root),
-      ty: Typ.t,
-    )
-    : Typ.t => {
-  let keep = Ctx.TyVarMap.mem(siblings);
-  Typ.signature_member(inner, ty)
-  |> Typ.leave_scope(~keep, ~inner, ~outer)
-  |> Typ.to_member_refs(~siblings);
+  );
 };
 
 /* An expectation on a binder pattern and the names it holds to it. */
@@ -306,18 +298,26 @@ let left_in =
 
 /* A representation can stand for an abstract type only at the
    declared arity, even if no other declaration mentions it. */
-let realized = (ctx, items, ~by) => {
+let realize = (~owner=?, ctx, items, by) => {
   let visits = TypWalk.visits();
-  let rec fill = (items, by) => {
+  let rec fill = (~owner=?, ~opened=[], items, by) => {
     let items =
       Sig.realize(items, ~by=(name, params) =>
-        Sig.find_type_def(by, name)
-        |> Option.filter(~f=def =>
-             TypKind.consistent(
-               Sig.hidden_kind(params),
-               Kinding.kind_of_typ(ctx, def),
-             )
-           )
+        switch (Sig.lookup(~owner?, by, TypeRoot(name))) {
+        | Manifest(def)
+            when
+              TypKind.consistent(
+                Sig.hidden_kind(params),
+                Kinding.kind_of_typ(ctx, def),
+              ) =>
+          Some(def)
+        | Abstract(Some(path), label, actual)
+            when List.length(params) == List.length(actual) =>
+          Some(Typ.project(path, [label]))
+        | Missing
+        | Manifest(_)
+        | Abstract(_) => None
+        }
       );
     /* The same check inside a submodule can supply a definition
        mentioned by one of the enclosing signature's members. */
@@ -334,6 +334,16 @@ let realized = (ctx, items, ~by) => {
             open Util.OptUtil.Syntax;
             let* () = Option.some_if(Typ.abstract_signature(ty), ());
             let* supplied = Sig.find_value(by, x);
+            /* Realize the declarations of a recursive signature once.
+               Its self references retain the recursive signature, even
+               when a family returns at changed arguments. */
+            let* opened =
+              switch (Typ.recursive_head(ty)) {
+              | Some(head) when List.mem(opened, head, ~equal=Typ.fast_equal) =>
+                None
+              | Some(head) => Some([head, ...opened])
+              | None => Some(opened)
+              };
             TypWalk.visit_pair(
               visits,
               ty,
@@ -341,28 +351,40 @@ let realized = (ctx, items, ~by) => {
               () => {
                 let* signature = Typ.head_sig(ctx, ty);
                 let+ own = Typ.head_sig(ctx, supplied);
+                let owner =
+                  Option.map(owner, ~f=p =>
+                    Typ.project(~last=ModuleStep, p, [x])
+                  );
                 let inner =
-                  fill(Sig.items(signature), Typ.sig_members(own));
+                  fill(
+                    ~owner?,
+                    ~opened,
+                    Sig.items(signature),
+                    Typ.sig_members(own),
+                  );
                 Typ.temp(Sig(Closed(ClosedSig.of_items(inner))));
               },
             );
           },
         );
   };
-  fill(items, by);
+  fill(~owner?, items, by);
 };
+let realized = (ctx, items, ~by) => realize(ctx, items, by);
 
 /* A module can supply its own abstract members by name. This
    witnesses sharing without changing the set of members or revealing
    any definition. Also used before an explicit narrowing. */
-let named_items = (path, items) =>
-  Sig.realize(items, ~by=(name, _) => Some(Typ.project(path, [name])));
+let named_items = (ctx, path, items) =>
+  realize(~owner=path, ctx, items, Sig.members(items));
 
 let named_type = (ctx, path, ty) =>
   switch (Typ.head_sig(ctx, ty)) {
-  | Some(s) when Sig.has_hidden(Sig.items(s)) =>
+  | Some(s) when Typ.abstract_signature(Typ.temp(Sig(s))) =>
     Typ.temp(
-      Sig(Closed(ClosedSig.of_items(named_items(path, Sig.items(s))))),
+      Sig(
+        Closed(ClosedSig.of_items(named_items(ctx, path, Sig.items(s)))),
+      ),
     )
   | _ => ty
   };
@@ -371,6 +393,13 @@ let argument_type = (ctx, m, e, ~ana, ty) =>
     ? Option.map(path_of(ctx, m, e), ~f=path => named_type(ctx, path, ty))
     : None;
 
+/* Narrowing and the cast that implements it follow the same finite
+   signature. Leave recursive references folded in its members. */
+let sig_inside = (ctx, ty) =>
+  switch (Typ.weak_head_normalize(ctx, ty).term) {
+  | Sig(s) => Some(s)
+  | _ => None
+  };
 let narrowed =
     (
       ~self=?,
@@ -392,13 +421,20 @@ let narrowed =
          using its own abstract member. This opens no definition. */
       let ty_items =
         switch (self) {
-        | Some(path) => named_items(path, source)
+        | Some(path) => named_items(ctx, path, source)
         | None => source
         };
       let own = Typ.sig_members(signature(ty_items));
       let filled = realized(ctx, written, ~by=own);
       let ana_items = Typ.resolved_items(signature(filled));
       let expected = Sig.members(ana_items);
+      /* Narrowing and the cast that implements it follow the same finite
+         signature. Leave recursive references folded in its members. */
+      let sig_inside = (ctx, ty) =>
+        switch (Typ.weak_head_normalize(ctx, ty).term) {
+        | Sig(s) => Some(s)
+        | _ => None
+        };
       let narrowed =
         List.filter_map(own, ~f=(m: Sig.member) =>
           switch (m) {
@@ -410,7 +446,7 @@ let narrowed =
                    Option.map(self, ~f=p =>
                      Typ.project(~last=ModuleStep, p, [x])
                    );
-                 (x, go(~self?, ~sig_of=sig_inside, ana, ty));
+                 (x, go(~self?, ~sig_of=sig_inside(ctx), ana, ty));
                })
           | TypeAbstract(_)
           | TypeManifest(_) => None
@@ -451,17 +487,11 @@ let narrowed =
         ? ana : kept;
     | (None, _)
     | (_, None) => ty
-    }
-  and sig_inside = ty =>
-    switch (Typ.weak_head_normalize(ctx, ty).term) {
-    | Sig(s) => Some(s)
-    /* No other type is a signature. */
-    | _ => None
     };
   go(
     ~self?,
     ~holes,
-    ~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx),
+    ~sig_of=is_inside ? sig_inside(ctx) : Typ.head_sig(ctx),
     ana,
     ty,
   );
@@ -474,8 +504,8 @@ let at_written_signature =
 };
 
 let leave_out = (ctx: Ctx.t, ~kept: Typ.t, d: Exp.t, ty: Typ.t): Exp.t => {
-  let rec cast = (~kept, ty) =>
-    switch (Typ.head_sig(ctx, kept), Typ.head_sig(ctx, ty)) {
+  let rec cast = (~sig_of, ~kept, ty) =>
+    switch (sig_of(kept), sig_of(ty)) {
     | (Some(kept), Some(s)) =>
       let own = Typ.sig_members(s);
       let unchanged = ref([]);
@@ -484,7 +514,7 @@ let leave_out = (ctx: Ctx.t, ~kept: Typ.t, d: Exp.t, ty: Typ.t): Exp.t => {
         |> Sig.map_values(~f=(x, kept) =>
              switch (Sig.find_value(own, x)) {
              | Some(ty) when !Typ.fast_equal(kept, ty) =>
-               Some(cast(~kept, ty))
+               Some(cast(~sig_of=sig_inside(ctx), ~kept, ty))
              | Some(ty)
                  when
                    StaticsBase.holds_of_definitions(
@@ -504,7 +534,12 @@ let leave_out = (ctx: Ctx.t, ~kept: Typ.t, d: Exp.t, ty: Typ.t): Exp.t => {
     | (None, _)
     | (_, None) => kept
     };
-  StaticsBase.ascribe(ctx, Some(cast(~kept, ty)), d, ty);
+  StaticsBase.ascribe(
+    ctx,
+    Some(cast(~sig_of=Typ.head_sig(ctx), ~kept, ty)),
+    d,
+    ty,
+  );
 };
 
 /* The module's type under the signature it is checked against: each
@@ -538,9 +573,16 @@ let sealed =
       }
     | Some(TypeManifest(name, _))
         when List.exists(~f=String.equal(name), mismatched_types) =>
-      switch (Sig.find_type_def(expected, name)) {
-      | Some(expected) => Sig.map_typ(_ => expected, item)
-      | None => item
+      switch (Sig.lookup(expected, TypeRoot(name))) {
+      | Manifest(expected) => Sig.map_typ(_ => expected, item)
+      | Abstract(_, _, params) =>
+        /* A wrong kind has already been marked at the definition.
+           Check the other members at the required arity. */
+        Sig.map_typ(
+          _ => Typ.type_function(params, Typ.temp(Unknown(Internal))),
+          item,
+        )
+      | Missing => item
       }
     | Some(Val(_) | TypeManifest(_) | TypeAbstract(_))
     | None => item

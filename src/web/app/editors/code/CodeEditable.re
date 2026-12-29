@@ -1008,7 +1008,6 @@ module View = {
         ),
         model.editor.syntax.projector_list,
       );
-    ProjectorView.ViewCache.log_frame();
     /* The nut-menu setting paints what was reused (frozen tint). Pending
      * evaluation highlights are transient progress feedback, so keep them on
      * while the worker is running. */

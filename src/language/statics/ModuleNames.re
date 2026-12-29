@@ -134,53 +134,151 @@ and named_at = (m, e: Exp.t, analyzed: option(Info.exp)): named =>
     Nothing
   };
 
-/* A module literal may export the owner of a value in any
-   member position. The module aliases have already been checked
-   when matching its patterns. Use exactly those identities. */
-let bind_owners = (~inner, m, e, ty, paths) => {
-  let available =
-    switch (named_by(m, e)) {
-    | Members(members) => members
-    | _ => []
-    };
-  let remaining = ref(None);
-  let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(inner));
-  let on_path = (~up, path) =>
-    if (!List.mem(paths, path, ~equal=Typ.fast_equal)) {
-      None;
-    } else {
-      let find = owner =>
-        List.find_map(
-          available,
-          ~f=((label, exported, aliases, _)) => {
-            let root =
-              Typ.temp(
-                TypeMember({
-                  up,
-                  root: ValueRoot(label),
-                }),
-              );
-            let bind = p => Option.some_if(same(p, exported), root);
-            same(exported, owner)
-              ? Some(root)
-              : List.find_map(aliases, ~f=((from, to_)) =>
-                  same(to_, owner) ? Typ.rebase(~find=bind, from) : None
-                );
+/* Only an identity carried at the same member in every result can
+   close an escaping path. Reuse the checked aliases for a named
+   result, including a result bound in an intervening block. */
+let carried = (~same, ~up, m, e) => {
+  let root = name =>
+    Typ.temp(
+      TypeMember({
+        up,
+        root: ValueRoot(name),
+      }),
+    );
+  let through = (~find, aliases) =>
+    List.filter_map(aliases, ~f=((from, target)) =>
+      Option.map(Typ.rebase(~find, from), ~f=path => (target, path))
+    );
+  let rec paths = e => {
+    let e = result_of(e);
+    switch (e.term) {
+    | Parens(e) => paths(e)
+    | If(_, a, b) => common([a, b])
+    | Match(_, branches) => common(List.map(branches, ~f=snd))
+    | _ =>
+      switch (named_by(m, e)) {
+      | Members(members) =>
+        List.concat_map(
+          members,
+          ~f=((label, owner, aliases, _)) => {
+            let here = root(label);
+            let find = p => Option.some_if(same(p, owner), here);
+            [(owner, here), ...through(~find, aliases)];
           },
-        );
-      let alias = Typ.rebase(~find, Typ.canonical_path(inner, path));
-      if (Option.is_none(alias)) {
-        remaining := Some(path);
-      };
-      alias;
+        )
+      | Value(path, ctx) =>
+        let owner = Typ.canonical_path(ctx, path);
+        let find = (p: Typ.t) =>
+          switch (p.term) {
+          | Path(Select(base, ModuleStep, { term: Label(label), _ }))
+              when same(base, owner) =>
+            Some(root(label))
+          | _ => None
+          };
+        through(~find, Typ.member_aliases(ctx, owner));
+      | Parts(_)
+      | Nothing => []
+      }
     };
-  switch ((ty: Typ.t).term) {
-  | Sig(Closed(_)) =>
-    let ty = Typ.bind_paths(~on_path, ty);
+  }
+  and common = es =>
+    switch (es) {
+    | [] => []
+    | [e, ...rest] =>
+      List.fold(
+        rest,
+        ~init=paths(e),
+        ~f=(acc, e) => {
+          let other = paths(e);
+          List.filter(acc, ~f=pair =>
+            List.mem(other, pair, ~equal=((p, q), (r, s)) =>
+              same(p, r) && same(q, s)
+            )
+          );
+        },
+      )
+    };
+  paths(e);
+};
+
+/* Close the result once with all the identities known at its exit.
+   A direct sibling keeps its label. A hidden path without an owner
+   here may still have one among the returned module's second names. */
+let leaving = (~inner, ~outer, ~siblings=Ctx.TyVarMap.empty, ~body=?, m, ty) => {
+  let paths = ref([]);
+  let ty =
+    Typ.leave_scope(
+      ~keep=Ctx.TyVarMap.mem(siblings),
+      ~on_hidden=p => paths := [p, ...paths^],
+      ~inner,
+      ~outer,
+      ty,
+    );
+  switch (paths^, ty.term) {
+  | ([], _) =>
+    let closed =
+      Ctx.TyVarMap.is_empty(siblings) ? ty : Typ.bind_paths(~siblings, ty);
+    (closed, None);
+  | (paths, Sig(Closed(_))) =>
+    let same = Typ.same_path(~same_type=Typ.equal_up_to_aliases(inner));
+    let remaining = ref(None);
+    let aliases = Hashtbl.create((module Int));
+    let on_path = (~up, path) => {
+      open Util.OptUtil.Syntax;
+      let* root = List.Assoc.find(paths, path, ~equal=Typ.fast_equal);
+      let available =
+        Hashtbl.find_or_add(aliases, up, ~default=() =>
+          Option.value_map(body, ~default=[], ~f=carried(~same, ~up, m))
+        );
+      let find = List.Assoc.find(available, ~equal=same);
+      /* A call has more than one root. Naming its function alone
+         does not make its argument available, nor the reverse. */
+      let alias = Typ.rebase(~find, Typ.canonical_path(inner, path));
+      let lost =
+        switch (alias) {
+        | None => Some(root)
+        | Some(p) =>
+          TypWalk.find_root(p, ~f=x =>
+            !Ctx.TyVarMap.mem(siblings, x)
+            && Option.is_none(Ctx.lookup_var_named(outer, x))
+          )
+        };
+      switch (lost) {
+      | Some(x) =>
+        /* Keep the original owner for the diagnostic. A partially
+           rewritten path has no declaration in either scope. */
+        remaining := Some((path, x));
+        None;
+      | None => alias
+      };
+    };
+    let ty = Typ.bind_paths(~siblings, ~on_path, ty);
     (ty, remaining^);
-  | _ => (ty, List.hd(paths))
+  | (paths, _) => (ty, List.last(paths))
   };
 };
+
+/* A written view applies at the fields statics matched, including
+   a lifted singleton. A field that hides a type gets a new owner
+   whether the annotation is on that field or on the whole pattern. */
+let rec ascribed = (ctx, ty, named) =>
+  switch (named) {
+  | Parts(parts) =>
+    switch (Typ.term_of(MatchedTyp.head(ctx, ty))) {
+    | Prod(fields) when List.length(fields) == List.length(parts) =>
+      Parts(
+        List.map2_exn(fields, parts, ~f=(field, part) =>
+          ascribed(ctx, TupleEntry.value(field), part)
+        ),
+      )
+    | _ => named
+    }
+  | Value(_)
+  | Members(_) when Typ.hides_members(ctx, ty) => Nothing
+  | Value(path, inside) => Value(Typ.value_view(ctx, path, ty), inside)
+  | Members(_)
+  | Nothing => named
+  };
 
 /* The path each variable of [pat] is bound to, in the order they are bound. By
    its place, as a pattern can have two of one name. [m] has what the parts of
@@ -215,15 +313,8 @@ let rec paths_of_vars =
     };
   | (Asc(p, _), _) =>
     switch (StaticsBase.Map.lookup_pat(Pat.rep_id(pat), m)) {
-    | Some({ syn_ty: ty, ctx, marks: [], _ })
-        when !Typ.hides_members(ctx, ty) =>
-      let named =
-        switch (named) {
-        | Value(path, inside) =>
-          Value(Typ.value_view(ctx, path, ty), inside)
-        | _ => named
-        };
-      paths_of_vars(m, p, named);
+    | Some({ syn_ty: ty, ctx, marks: [], _ }) =>
+      paths_of_vars(m, p, ascribed(ctx, ty, named))
     | _ => []
     }
   | (Var(_) | Tuple(_), _)

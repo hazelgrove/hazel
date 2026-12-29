@@ -3263,6 +3263,15 @@ let project_table_if = (should_project, pieces) =>
     [pieces];
   };
 
+/* A second tile (the name in L(e), or fst after a dot) keeps
+   its parsed id. For a term with just one id, derive the second
+   so that a fresh print still gives it the same one. */
+let drv_part_id = (syntax, part) =>
+  switch (IdTagged.ids(syntax)) {
+  | [_, id, ..._] => id
+  | _ => Id.derive(~salt="drv-" ++ part, IdTagged.rep_id(syntax))
+  };
+
 let rec drv_exp_to_pretty =
         (~settings: Settings.t, syntax: Drv.Exp.t, ~sort: DrvSort.t): pretty => {
   let (@) = concat_segment(~secondary=settings.secondary);
@@ -3281,30 +3290,25 @@ let rec drv_exp_to_pretty =
     settings.secondary == PreserveExact || settings.inline
       ? [] : [Secondary(mk_newline(Id.mk()))];
   let id = syntax |> Drv.Exp.rep_id;
-  let pair_ids = () =>
-    switch (IdTagged.ids(syntax)) {
-    | [outer_id, inner_id, ..._] => (outer_id, inner_id)
-    | [outer_id] => (outer_id, Id.mk())
-    | [] => (Id.mk(), Id.mk())
-    };
   let prj = (name, e) => {
     let+ e = go(e, ~sort=Exp);
-    let (dot_id, name_id) = pair_ids();
+    let name_id = drv_part_id(syntax, "name");
     e
-    @ [mk_form(Dot, dot_id, [])]
+    @ [mk_form(Dot, id, [])]
     @ wrap(syntax, text_to_pretty(name_id, Sort.Drv(Exp), name));
   };
   let inj = (name, e) => {
     let+ e = go(e, ~sort=Exp);
-    let (ap_id, head_id) = pair_ids();
+    let head_id = drv_part_id(syntax, "name");
     wrap(
       syntax,
       text_to_pretty(head_id, Sort.Drv(Exp), name)
-      @ [mk_form(Ap, ap_id, [e])],
+      @ [mk_form(Ap, id, [e])],
     );
   };
   let with_commas = (ids, es) => {
-    let ids = PadIds.pad_ids(~base=id, List.length(es) - 1, ids);
+    let ids =
+      PadIds.pad_ids(~forbidden=[id], ~base=id, List.length(es) - 1, ids);
     let commas = List.map(ids, ~f=id => [mk_form(Comma, id, [])]);
     List.concat(ListUtil.interleave(es, commas));
   };
@@ -3464,7 +3468,13 @@ let rec drv_exp_to_pretty =
   | Pair(l, r) =>
     let+ l = go(l, ~sort=Exp)
     and+ r = go(r, ~sort=Exp);
-    wrap_outer([mk_form(Parens, id, [l @ [mk_form(Comma, id, [])] @ r])]);
+    wrap_outer([
+      mk_form(
+        Parens,
+        id,
+        [l @ [mk_form(Comma, drv_part_id(syntax, "comma"), [])] @ r],
+      ),
+    ]);
   | Triv => wrap_outer(text_to_pretty(id, Sort.Drv(Exp), Token.empty_tuple))
   | Case(e, x, e1, y, e2) =>
     /* ID order: [case_end_id] @ rule_ids (outer first, then adopted).
@@ -3527,14 +3537,8 @@ and drv_pat_to_pretty = (~settings: Settings.t, syntax: Drv.Pat.t): pretty => {
   let id = syntax |> Drv.Pat.rep_id;
   let inj = (name, p) => {
     let+ p = go(p);
-    let (ap_id, head_id) =
-      switch (IdTagged.ids(syntax)) {
-      | [ap_id, head_id, ..._] => (ap_id, head_id)
-      | [ap_id] => (ap_id, Id.mk())
-      | [] => (Id.mk(), Id.mk())
-      };
-    text_to_pretty(head_id, Sort.Drv(Pat), name)
-    @ [mk_form(Ap, ap_id, [p])];
+    let head_id = drv_part_id(syntax, "name");
+    text_to_pretty(head_id, Sort.Drv(Pat), name) @ [mk_form(Ap, id, [p])];
   };
   let content =
     switch (syntax |> Drv.Pat.term_of) {
@@ -3551,7 +3555,13 @@ and drv_pat_to_pretty = (~settings: Settings.t, syntax: Drv.Pat.t): pretty => {
     | Pair(l, r) =>
       let+ l = go(l)
       and+ r = go(r);
-      [mk_form(Parens, id, [l @ [mk_form(Comma, id, [])] @ r])];
+      [
+        mk_form(
+          Parens,
+          id,
+          [l @ [mk_form(Comma, drv_part_id(syntax, "comma"), [])] @ r],
+        ),
+      ];
     | InjL(p) => inj("L", p)
     | InjR(p) => inj("R", p)
     };
@@ -3624,9 +3634,18 @@ and drv_type_hole_to_pretty =
   | MultiHole(tm) =>
     let+ tm =
       tm |> List.map(~f=drv_to_pretty(~settings, ~sort=DrvSort.Exp)) |> all;
-    List.concat(
-      List.intersperse(tm, ~sep=[Grout(Grout.mk(~id, Concave))]),
-    );
+    let ids = PadIds.pad_ids(max(0, List.length(tm) - 1), [id]);
+    /* Not (@), which puts a blank between: the kids have their own. */
+    switch (tm) {
+    | [] => []
+    | [first, ...rest] =>
+      List.concat([
+        first,
+        ...List.map2_exn(ids, rest, ~f=(id, e) =>
+             [Piece.Grout(Grout.mk(~id, Concave)), ...e]
+           ),
+      ])
+    };
   };
 }
 and drv_to_pretty = (~settings: Settings.t, drv: Drv.Any.t, ~sort): pretty => {
@@ -4129,15 +4148,11 @@ let rec exp_to_pretty_with =
        which produces IDs in this order during absorption. */
     let* x = go(x)
     and* xs = xs |> List.map(~f=go) |> all;
-    let (id, ids) = (
-      IdTagged.ids(exp) |> List.hd_exn,
+    let id = IdTagged.ids(exp) |> List.hd_exn;
+    let ids =
       IdTagged.ids(exp)
       |> List.tl_exn
-      |> PadIds.pad_ids(
-           ~base=IdTagged.ids(exp) |> List.hd_exn,
-           List.length(xs),
-         ),
-    );
+      |> PadIds.pad_ids(~forbidden=[id], ~base=id, List.length(xs));
     let form = (x, xs) =>
       mk_form(
         ListLit,
@@ -4420,15 +4435,11 @@ let rec exp_to_pretty_with =
     /* ids = [ap tile, comma tiles...]: n args have n-1 commas, so pad
        the tail to n-1 and use it directly (padding to n and dropping
        the head would mint a fresh id for the first comma) */
-    let (id, comma_ids) = (
-      IdTagged.ids(exp) |> List.hd_exn,
+    let id = IdTagged.ids(exp) |> List.hd_exn;
+    let comma_ids =
       IdTagged.ids(exp)
       |> List.tl_exn
-      |> PadIds.pad_ids(
-           ~base=IdTagged.ids(exp) |> List.hd_exn,
-           List.length(es) - 1,
-         ),
-    );
+      |> PadIds.pad_ids(~forbidden=[id], ~base=id, List.length(es) - 1);
     wrap(
       exp,
       e
@@ -4644,11 +4655,13 @@ let rec exp_to_pretty_with =
          )
       |> all;
     /* Join items with semicolons and wrap in braces */
+    let brace_id = IdTagged.ids(exp) |> List.hd_exn;
     let ids =
       IdTagged.ids(exp)
       |> List.tl_exn
       |> PadIds.pad_ids(
-           ~base=IdTagged.ids(exp) |> List.hd_exn,
+           ~forbidden=[brace_id],
+           ~base=brace_id,
            List.length(items) - 1,
          );
     let body =
@@ -4818,15 +4831,11 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
        which produces IDs in this order during absorption. */
     let* x = go(x)
     and* xs = xs |> List.map(~f=go) |> all;
-    let (id, ids) = (
-      IdTagged.ids(pat) |> List.hd_exn,
+    let id = IdTagged.ids(pat) |> List.hd_exn;
+    let ids =
       IdTagged.ids(pat)
       |> List.tl_exn
-      |> PadIds.pad_ids(
-           ~base=IdTagged.ids(pat) |> List.hd_exn,
-           List.length(xs),
-         ),
-    );
+      |> PadIds.pad_ids(~forbidden=[id], ~base=id, List.length(xs));
     wrap(
       pat,
       p_just([
@@ -5297,7 +5306,11 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
                 | [] => []
                 }
               )
-              |> PadIds.pad_ids(List.length(rest)),
+              |> PadIds.pad_ids(
+                   ~forbidden=[app_id],
+                   ~base=app_id,
+                   List.length(rest),
+                 ),
               rest,
               ~f=(comma_id, param) =>
               [mk_form(Comma, comma_id, [])] @ param

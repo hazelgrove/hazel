@@ -259,6 +259,46 @@ let tests = (
   "Statics.TypeLoops",
   [
     Alcotest.test_case(
+      "a projection after applying a recursive member stays folded", `Quick, () =>
+      List.iter(
+        [
+          {|type R = { type F(a) = { type T = (a, Option(R..F(a)..T)); let x : T } } in
+fun (m : R..F(Int)) -> m.x|},
+          {|type R = { type F(a) = { type G(b) = { type T = (a, b, Option(R..F(a)..G(b)..T)) } } } in
+let x : R..F(Int)..G(Bool)..T = (1, true, None) in x|},
+        ],
+        ~f=has_no_errors,
+      )
+    ),
+    Alcotest.test_case(
+      "one unfolding agrees under a signature's parameters", `Quick, () =>
+      List.iter(
+        [
+          {|type F(a) = { let x : a; let m : F([a]) } in
+type G(a) = { let x : a; let m : { let x : [a]; let m : G([ [a] ]) } } in
+let f : F(Int) = ? in let g : G(Int) = f in g|},
+          {|type R = { type F(a) = (a, Option(R..F([a]))) } in
+type S = { type G(a) = (a, Option(([a], Option(S..G([ [a] ]))))) } in
+let f : R..F(Int) = (1, None) in let g : S..G(Int) = f in g|},
+        ],
+        ~f=has_no_errors,
+      )
+    ),
+    Alcotest.test_case("a seal keeps recursive submodules folded", `Quick, () =>
+      List.iter(
+        [
+          "type R={type T; module S:R} in fun (m:R) -> (module Q:R={type T=m.T;module S=m.S} in Q)",
+          "type R(a)={type T; module S:R([a])} in fun (m:R(Int)) -> (module Q:R(Int)={type T=m.T;module S=m.S} in Q)",
+          {|type Stream = { type T = Int; let cur : T; let next : () -> Stream } in
+let mk = fix (f : Int -> Stream) -> fun (n : Int) -> ({
+  type T = Int; let cur = n; let next() = f(n + 1)
+} : Stream) in
+let x : mk(1).T = mk(1).cur in x|},
+        ],
+        ~f=has_no_errors,
+      )
+    ),
+    Alcotest.test_case(
       "a type function that gives itself is compared in finite time",
       `Quick,
       () =>

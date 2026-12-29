@@ -1056,6 +1056,18 @@ f|},
       )
     ),
     Alcotest.test_case(
+      "A path witnesses sharing without changing its synthesized signature",
+      `Quick,
+      () =>
+      check_subexp_synthesis_agrees(
+        parse_exp(
+          {|type S = { type T; let v : T } in
+             module A : S = { type T = Int; let v = 1 } in
+             let f : { type T = A.T; let v : T } -> Int = fun _ -> 0 in f(A)|},
+        ),
+      )
+    ),
+    Alcotest.test_case(
       "An unlabeled tuple entry keeps its closed slot after elaboration",
       `Quick,
       () =>

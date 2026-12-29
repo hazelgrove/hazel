@@ -36,8 +36,15 @@ let exported:
   list((string, Typ.t, Ctx.module_aliases));
 
 let result_of: Exp.t => Exp.t;
-/* Rebase hidden paths on an exported second name. The first path
-   left without an owner, if any, is reported at the scope exit. */
-let bind_owners:
-  (~inner: Ctx.t, StaticsBase.Map.t, Exp.t, Typ.t, list(Typ.t)) =>
-  (Typ.t, option(Typ.t));
+/* Close sibling references and rebase hidden paths on a surviving
+   name. Return a path and its lost owner if none survives. */
+let leaving:
+  (
+    ~inner: Ctx.t,
+    ~outer: Ctx.t,
+    ~siblings: Ctx.TyVarMap.t(Grammar.member_root)=?,
+    ~body: Exp.t=?,
+    StaticsBase.Map.t,
+    Typ.t
+  ) =>
+  (Typ.t, option((Typ.t, TyVar.t)));

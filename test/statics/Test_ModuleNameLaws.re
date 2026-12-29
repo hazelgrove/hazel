@@ -2937,6 +2937,115 @@ module Abstract = {
     ignore(reject(use(wrong)));
   };
 
+  /* A later binding does not rename an earlier owner. Only the
+     members actually exported by this module can carry it out. */
+  let shadowed_member = e => {
+    let pre = scope(e, e.repr, false);
+    let (keyword, name) = e.d.int_ ? ("let", "l") : ("module", "L");
+    let first = fmt("%s %s:Id=A", keyword, name);
+    let last = fmt("%s %s=%s", keyword, name, e.d.shadow ? "A" : "{}");
+    let value = "let v=" ++ name ++ ".x";
+    let bundle = members =>
+      pre ++ "module Q={" ++ first ++ ";" ++ members ++ ";" ++ last ++ "} in ";
+    let lost = bundle(value) ++ "Q.v";
+    marked(lost, "expected an escaping hidden owner", text =>
+      word(text, name) && String.is_substring(text, ~substring="hidden")
+    );
+    let save = "module I=" ++ name;
+    let both = e.d.other_first ? save ++ ";" ++ value : value ++ ";" ++ save;
+    public_result(bundle(both) ++ "Q.I.read(Q.v)", "0");
+    /* A name used only by a discarded argument needs no owner. */
+    let box = e.d.int_ ? "type Box(a)=Int" : "type Box(a)=a";
+    let v = fmt("let v=(%s:Box(%s.T))", e.d.int_ ? "1" : name ++ ".x", name);
+    let use = bundle(box ++ ";" ++ v) ++ "Q.v";
+    if (e.d.int_) {
+      public_result(use ++ "+1", "2");
+    } else {
+      ignore(reject(use));
+    };
+    /* The same applies to a member projected from a larger type.
+       Selecting the other member really does need the owner. */
+    let local = keyword ++ " " ++ name ++ ":Id=A in ";
+    let (shown, hidden) =
+      e.d.shadow
+        ? ("(a=Int,b=" ++ name ++ ".T)..a", "(a=Int,b=" ++ name ++ ".T)..b")
+        : (
+          "{type K=Int; type U=" ++ name ++ ".T}..K",
+          "{type K=Int; type U=" ++ name ++ ".T}..U",
+        );
+    let leave = (v, t) => pre ++ fmt("let x=(%s(%s:%s)) in x", local, v, t);
+    public_result(leave("1", shown), "1");
+    ignore(reject(leave(name ++ ".x", hidden)));
+  };
+
+  /* Replacing an alias by the path it names on the inside of a seal
+     cannot affect which equations hold. The seal still gives a fresh
+     owner to the client. */
+  let sealed_alias = e => {
+    let pre = scope(e, e.repr, false);
+    let (def, decl, use) =
+      e.d.int_ ? ("type V=A.T;", "type V=I.T;", "V") : ("", "", "I.T");
+    let field = e.d.shadow ? "A.x" : "I.x";
+    let body = fmt("{module I=A; %s let v=%s}", def, field);
+    let view = fmt("{module I:Id; %s let v:%s}", decl, use);
+    let client =
+      pre
+      ++ (e.d.other_first ? "module M=" ++ body ++ " in " : "")
+      ++ fmt("module Q:%s=%s in ", view, e.d.other_first ? "M" : body);
+    public_result(client ++ "Q.I.read(Q.v)", "0");
+    ignore(reject(client ++ "A.read(Q.v)"));
+  };
+
+  /* Naming a hidden family supplies exactly its own type function.
+     Check both forms of the sharing equation at a written signature
+     and at a function call, including a path through submodules. */
+  let sharing = e => {
+    let d = e.d;
+    let (params, args) = d.int_ ? ("a", "Int") : ("a,b", "Int,Bool");
+    let form = "F(" ++ params ++ ")";
+    let view = equation =>
+      wrap(
+        d,
+        ~declared=true,
+        fmt(
+          "{type %s; let x:F(%s); let read:F(%s) -> Int}",
+          equation,
+          args,
+          args,
+        ),
+      );
+    let body =
+      wrap(
+        d,
+        ~declared=false,
+        fmt("{type %s=a;let x=5;let read(x:Int)=x}", form),
+      );
+    let source = path(d, "A");
+    let equation =
+      d.shadow ? fmt("%s=%s.%s", form, source, form) : "F=" ++ source ++ ".F";
+    let pre = fmt("module A:%s=%s in ", view(form), body);
+    let client = name =>
+      d.other_first
+        ? fmt(
+            "module B:%s=%s in %s.read(%s.x)",
+            view(equation),
+            name,
+            path(d, "B"),
+            source,
+          )
+        : fmt(
+            "let f(b:%s)=%s.read(%s.x) in f(%s)",
+            view(equation),
+            source,
+            path(d, "b"),
+            name,
+          );
+    public_result(pre ++ client("A"), "5");
+    ignore(
+      reject(pre ++ fmt("module C:%s=A in ", view(form)) ++ client("C")),
+    );
+  };
+
   let fresh = e => {
     let pre = scope(e, e.repr, false);
     let other = e.d.other_first ? "A" : implementation(e, e.repr, false);
@@ -2944,18 +3053,57 @@ module Abstract = {
     public_result(both ++ "B.read(B.x)", "0");
     ignore(reject(both ++ "B.read(A.x)"));
     ignore(reject(both ++ "A.read(B.x)"));
+    /* Move the annotation from the field to the enclosing tuple.
+       Each signature still seals its own component, including when
+       that field was lifted or reached by a label. */
+    let (binding, other) =
+      switch (e.d.alias) {
+      | Direct => ("let (m:Id,_)= (A,1) in ", "A")
+      | Parens => ("let (m,_) : (Id,Int) = (A,1) in ", "A")
+      | Lift => ("let (a=m) : (a=Id) = A in ", "A")
+      | Block => ("let (a=m,b=_) : (b=Int,a=Id) = (a=A,b=1) in ", "A")
+      | Pair => ("let (m,n) : (Id,Id) = (A,A) in ", "n")
+      | Match => ("case (A,1) | (m,_) : (Id,Int) => ", "A")
+      };
+    let use = owner =>
+      pre
+      ++ binding
+      ++ fmt("m.read(%s.x)", owner)
+      ++ (Poly.(e.d.alias == Match) ? " end" : "");
+    ignore(reject(use(other)));
+    public_result(use("m"), "0");
     let escaped = "let z=(" ++ pre ++ "A.x) in z";
     ignore(reject(escaped));
+    /* The type of the result can be learned in the body, even when
+       the recursive binding left that entry unannotated. */
+    let fix = body =>
+      pre ++ fmt("let (_,g)=fix (m:Id,f) -> (A,fun () -> %s) in g()+1", body);
+    let x = e.d.int_ ? "m.x" : "m.step(m.y)";
+    marked(fix(x), "missing hidden owner of the recursive result", text =>
+      String.is_substring(text, ~substring="m.T is hidden")
+    );
+    ignore(clean(fix("m.read(" ++ x ++ ")")));
     /* These exports read only A. A usable path to its hidden type
        must survive in both orders, without moving either evaluation. */
     let owner = "module B=" ++ wrap(e.d, ~declared=false, "A");
     let field = "let v=A.x";
     let see = path(e.d, "Q.B") ++ ".read(Q.v)";
-    List.iter([(owner, field), (field, owner)], ~f=((first, last)) =>
-      public_result(
-        fmt("module Q=(%s{%s; %s}) in %s", pre, first, last, see),
-        "0",
-      )
+    List.iter(
+      [(owner, field), (field, owner)],
+      ~f=((first, last)) => {
+        let bundle = fmt("{%s; %s}", first, last);
+        let result =
+          switch (e.d.alias) {
+          | Direct => bundle
+          | Parens => "(" ++ bundle ++ ")"
+          | Block => fmt("module R=%s in R", bundle)
+          | Lift => fmt("let r=%s in r", bundle)
+          | Pair => fmt("if true then %s else %s", bundle, bundle)
+          | Match =>
+            fmt("case true | true => %s | false => %s end", bundle, bundle)
+          };
+        public_result(fmt("module Q=(%s%s) in %s", pre, result, see), "0");
+      },
     );
   };
 
@@ -3268,6 +3416,129 @@ module Abstract = {
     check_maker(short, "Make");
   };
 
+  /* A recursive module is still owned by the whole expression
+     naming it, including its maker, argument and enclosing module. */
+  let recursive_result = e => {
+    let d = e.d;
+    let (binder, self, stream) =
+      d.int_ ? ("R(a)", "R(a)", "R(Int)") : ("R", "R", "R");
+    let pre =
+      fmt(
+        "type %s={type T;let v:T;let rd:T -> Int;let next:() -> %s} in ",
+        binder,
+        self,
+      );
+    let make =
+      fmt(
+        "let f:Int -> %s=fun (n:Int) -> {type T=Int;let v=n;let rd(x:Int)=x;let next()=f(n+1)} in ",
+        stream,
+      );
+    let other =
+      fmt(
+        "let g:Int -> %s=fun (n:Int) -> {type T=Bool;let v=true;let rd(b:Bool)=if b then 1 else 0;let next()=g(n+1)} in ",
+        stream,
+      );
+    let (prefix, f, g) =
+      d.shadow
+        ? (
+          pre ++ make ++ other ++ "module Q={let a=f;let b=g} in ",
+          "Q.a",
+          "Q.b",
+        )
+        : (pre ++ make ++ other, "f", "g");
+    let client = from =>
+      prefix
+      ++ fmt("let m=%s(1) in let x:%s(1).T=m.v in %s.rd(x)", f, f, from);
+    public_result(client(f ++ "(1)"), "1");
+    ignore(reject(client(d.other_first ? f ++ "(2)" : g ++ "(1)")));
+    let package =
+      prefix
+      ++ fmt(
+           "type Box={module S:%s} in module A:Box={module S=%s(1)} in ",
+           stream,
+           f,
+         );
+    public_result(package ++ "module B=A in B.S.rd(A.S.v)", "1");
+    ignore(reject(package ++ "module B:Box=A in B.S.rd(A.S.v)"));
+  };
+
+  /* A name for the whole call carries the result on its own. If
+     only part has a name, every other root still needs one. */
+  let carried_call = e => {
+    let d = e.d;
+    let pre = fmt("type S=%s in type Key={let n:Int} in ", hidden);
+    let mk =
+      fmt(
+        "let f:Key -> S=fun (key:Key) -> %s in ",
+        implementation(e, e.repr, false),
+      );
+    let key = "module A={let n=1} in ";
+    let saved_maker = "let make=f";
+    let saved_key = "module K=A";
+    let (before, inside, part) =
+      d.int_ ? (mk, key, saved_maker) : (key, mk, saved_key);
+    let package = (before, inside, kept) => {
+      let k = "let k=f(A).x";
+      let members = d.other_first ? k ++ ";" ++ kept : kept ++ ";" ++ k;
+      pre ++ fmt("%slet p=(%s{%s}) in ", before, inside, members);
+    };
+    let lost = package(before, inside, part) ++ "p.k + 1";
+    marked(lost, "expected the unavailable root of f(A)", text =>
+      word(text, d.int_ ? "A" : "f")
+      && String.is_substring(text, ~substring="hidden")
+    );
+    let (kept, path) =
+      d.shadow
+        ? ("module C=f(A)", "p.C")
+        : (saved_maker ++ ";" ++ saved_key, "p.make(p.K)");
+    public_result(package("", mk ++ key, kept) ++ path ++ ".read(p.k)", "0");
+  };
+
+  /* Inside a signature a sibling's call can determine a member's
+     type, by an equation or by the identity of that very call. */
+  let sibling_call = e => {
+    let d = e.d;
+    let (shape, body) =
+      d.int_
+        ? (
+          "{type T=Int;let x:T;let read:T -> Int}",
+          "{type T=Int;let x=0;let read(n:Int)=n}",
+        )
+        : (hidden, implementation(e, e.repr, false));
+    let (declaration, maker, path) =
+      d.shadow
+        ? (
+          "module P:{let mk:Int -> Id}",
+          "module P={let mk(n:Int):Id=" ++ body ++ "}",
+          "P.mk",
+        )
+        : ("let mk:Int -> Id", "let mk(n:Int):Id=" ++ body, "mk");
+    let source = path ++ "(1)";
+    let (alias, field) =
+      d.other_first
+        ? (fmt("type U=%s.T; ", source), "U") : ("", source ++ ".T");
+    let client = value =>
+      fmt(
+        "type Id=%s in type S={%s; %slet v:%s} in module M:S={%s; %slet v=%s} in M.%s.read(M.v)",
+        shape,
+        declaration,
+        alias,
+        field,
+        maker,
+        alias,
+        value,
+        source,
+      );
+    public_result(client(source ++ ".x"), "0");
+    if (d.int_) {
+      public_result(client("0"), "0");
+      ignore(reject(client("true")));
+    } else {
+      ignore(reject(client("42")));
+      ignore(reject(client(path ++ "(2).x")));
+    };
+  };
+
   /* Constants have paths too. A let naming a constant and the literal
      itself denote the same argument. */
   let constants = e => {
@@ -3480,6 +3751,58 @@ module Abstract = {
       parametric,
     );
   let hidden_laws = [
+    law(
+      ~aims=[
+        ("visible equation", e => e.d.int_),
+        ("submodule", e => e.d.shadow),
+        ("type member", e => e.d.other_first),
+      ],
+      "the same call through a sibling still names its result",
+      sibling_call,
+    ),
+    law(
+      ~aims=[
+        ("lost argument", e => e.d.int_),
+        ("name for the result", e => e.d.shadow),
+        ("value first", e => !e.d.other_first),
+      ],
+      "a returned call keeps all of its owner or the result itself",
+      carried_call,
+    ),
+    law(
+      ~aims=[
+        ("recursive families", e => e.d.int_),
+        ("through submodules", e => e.d.shadow),
+        ("different arguments", e => e.d.other_first),
+      ],
+      "a recursive signature preserves the owner of each call",
+      recursive_result,
+    ),
+    law(
+      ~aims=[
+        ("inside submodules", e => !List.is_empty(e.d.inside)),
+        ("multiple parameters", e => !e.d.int_),
+        ("applied", e => e.d.shadow),
+        ("arguments", e => !e.d.other_first),
+      ],
+      "a module witnesses sharing of its own hidden family",
+      sharing,
+    ),
+    law(
+      ~aims=[
+        representation,
+        ("sharing equations", e => e.d.int_),
+        ("through the original", e => e.d.shadow),
+        ("sealing a name", e => e.d.other_first),
+      ],
+      "sealing respects a second name for a submodule",
+      sealed_alias,
+    ),
+    law(
+      ~aims=[representation, ("let-bound owners", e => e.d.int_)],
+      "a hidden owner shadowed in a module can leave only under a surviving name",
+      shadowed_member,
+    ),
     law(
       ~aims=[representation, ...transitions],
       "without unknowns or polymorphic comparison a hidden representation cannot be distinguished",

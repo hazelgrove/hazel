@@ -471,6 +471,27 @@ let guarded = (d: DHExp.t) =>
   | _ => None
   };
 
+/* A seal erases a definition, but its public signature still says
+   how many parameters the member takes. Read that declaration when
+   checking another view, including a cast through unknown. */
+let hidden_kind = (name, ty: Typ.t) =>
+  switch (ty.term) {
+  | Unknown(Erased({ term: Sig(s), _ })) =>
+    switch (Sig.lookup(Sig.members(Sig.items(s)), TypeRoot(name))) {
+    | Abstract(_, _, params) => Some(Sig.hidden_kind(params))
+    | Manifest(_)
+    | Missing => None
+    }
+  | _ => None
+  };
+let accepts_kind = (name, ty, kind) => {
+  let actual =
+    Option.value_or_thunk(hidden_kind(name, ty), ~default=() =>
+      Kinding.kind_of_typ(Ctx.empty, ty)
+    );
+  TypKind.consistent(actual, kind);
+};
+
 /* A cast that only leaves out other members (ModuleHelpers.leave_out). */
 let cast_member = (~recur, s, x, ty, v) =>
   ClosedSig.keeps(Sig.closed(s), x) ? v : recur(Asc(v, ty) |> DHExp.fresh);
@@ -669,6 +690,12 @@ let seal =
     let+ checked =
       switch (Map.find(own_types, name)) {
       | Some((_, own)) when assumed_type(name) && !says_all(own, ty) => None
+      | Some((_, own))
+          when
+            Option.exists(hidden_kind(name, own), ~f=kind =>
+              !accepts_kind(name, ty, kind)
+            ) =>
+        None
       | Some((_, own)) => meet_for_good(own, ty)
       | None => holes.types ? Some(ty) : None
       };
@@ -698,7 +725,12 @@ let seal =
       && (
         switch (m) {
         | Val(x, _) => holes.values || Set.mem(names, x)
-        | TypeAbstract(name, _) => Map.mem(own_types, name) || holes.types
+        | TypeAbstract(name, params) =>
+          switch (Map.find(own_types, name)) {
+          | None => holes.types
+          | Some((_, own)) =>
+            accepts_kind(name, own, Sig.hidden_kind(params))
+          }
         | TypeManifest(name, ty) => Option.is_some(type_member(name, ty))
         }
       )
@@ -1708,7 +1740,13 @@ let module_member = (d: DHExp.t, name) => {
       let available = (item: Sig.member) =>
         switch (item) {
         | Val(x, _) => Option.is_some(Sig.find_value(visible, x))
-        | TypeAbstract(x, _) => Sig.has_type(visible, x)
+        | TypeAbstract(x, params) =>
+          switch (Sig.lookup(visible, TypeRoot(x))) {
+          | Abstract(_, _, prior) =>
+            List.length(prior) == List.length(params)
+          | Manifest(ty) => accepts_kind(x, ty, Sig.hidden_kind(params))
+          | Missing => false
+          }
         | TypeManifest(x, ty) =>
           Option.exists(Sig.find_type_def(visible, x), ~f=from =>
             says_all(from, ty)

@@ -506,17 +506,22 @@ let names_in_parts: ObjectTable.t(Exp.t, Names.t) = ObjectTable.create();
 /* The type names in [body] that neither [tp] nor anything in it binds. */
 let rec names_under = (tp: TPat.t, body: Any.t): Names.t =>
   except(names_in(body), TPat.tyvars_of(tp))
-/* `type tp = def`, with the names in what comes after it */
-and names_from_type = (tp: TPat.t, def: Typ.t, after: Names.t): Names.t =>
+/* An abstract declaration binds the same head in the following
+   items. Parameters bind only in a definition, if there is one. */
+and names_from_type =
+    (tp: TPat.t, def: option(Typ.t), after: Names.t): Names.t => {
+  let here =
+    Option.value_map(def, ~default=Names.empty, ~f=t => names_in(Typ(t)));
   switch (TPat.alias_head(tp)) {
   | Some((head, _, params)) =>
-    List.fold(params, ~init=names_in(Typ(def)), ~f=(names, param) =>
+    List.fold(params, ~init=here, ~f=(names, param) =>
       except(names, TPat.tyvars_of(param))
     )
     |> Names.union(after)
     |> except(_, [head])
-  | None => Names.union(names_in(Typ(def)), after)
-  }
+  | None => Names.union(here, after)
+  };
+}
 /* The variables quantified for a definition are scoped over its parts. */
 and names_from_def =
     (line: Any.t, ty: Typ.t, def: Exp.t, after: Names.t): Names.t => {
@@ -550,7 +555,7 @@ and compute_names_in = (part: Any.t): Names.t => {
     switch (e.term) {
     | TypFun(tp, body, _) => add(names_under(tp, Exp(body)))
     | TyAlias(tp, def, body) =>
-      add(names_from_type(tp, def, names_in(Exp(body))))
+      add(names_from_type(tp, Some(def), names_in(Exp(body))))
     | Let(p, def, body) =>
       add(names_from_let(p, def, names_in(Exp(body))))
     | ModuleExp(mp, def, body) =>
@@ -559,7 +564,7 @@ and compute_names_in = (part: Any.t): Names.t => {
     | Module(items) =>
       List.fold_right(items, ~init=Names.empty, ~f=(item: Mod.t, after) =>
         switch (item.term) {
-        | ModType(tp, def) => names_from_type(tp, def, after)
+        | ModType(tp, def) => names_from_type(tp, Some(def), after)
         | ModLet(p, def)
         | ModRenamed(_, p, def) => names_from_let(p, def, after)
         | ModuleMod(mp, def) => names_from_module(mp, def, after)
@@ -634,8 +639,7 @@ and compute_names_in = (part: Any.t): Names.t => {
       List.fold_right(items, ~init=Names.empty, ~f=(item: Sig.t, after) =>
         switch (item.term) {
         | SigHole(_) => after
-        | SigType(_, None) => after
-        | SigType(tp, Some(def)) => names_from_type(tp, def, after)
+        | SigType(tp, def) => names_from_type(tp, def, after)
         /* These bind no type name. */
         | Invalid(_)
         | EmptyHole

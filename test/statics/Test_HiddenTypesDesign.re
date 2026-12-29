@@ -385,6 +385,33 @@ let programs: list((string, list(row))) = [
         }),
       ),
       row(
+        "a hidden type binds its name in the rest of the signature",
+        {|let id : a -> a = fun x -> x in
+let f : a -> a =
+  let _ : { type a(b); let x : a(Int) } = { type a(b) = Int; let x = 1 } in
+  id in
+f@<Int>(42)|},
+        Gives({
+          ty: "Int",
+          value: "42",
+        }),
+      ),
+      row(
+        "the definition of a hidden type must take the promised arguments",
+        {|type S = { type T(a); let x : T(Int) } in
+module M : S = { type T = Int; let x = 1 } in M.x|},
+        Errors([
+          "Int: Type member T has kind Type but its signature requires Type -> Type",
+        ]),
+      ),
+      row(
+        "a hidden type required to stand on its own",
+        {|module M : { type T; let x : T } = { type T(a) = a; let x = 1 } in M.x|},
+        Errors([
+          "a: Type member T has kind Type -> Type but its signature requires Type",
+        ]),
+      ),
+      row(
         "a hidden type with a parameter",
         stack
         ++ "let s : Stack.T(Bool) = Stack.push@<Int>(3, Stack.empty@<Int>) in\n1",
@@ -796,6 +823,27 @@ let cases =
   )
   @ [
     steps_where_hidden,
+    Alcotest.test_case(
+      "a hidden type checks both occurrences of a repeated parameter",
+      `Quick,
+      () =>
+      List.iter(
+        ["T(a, a)", "(T(a, a))"],
+        ~f=head => {
+          let program =
+            "type S = { type " ++ head ++ "; let x : T(Int, Bool) } in 0";
+          let errors =
+            Haz3lcore.ErrorPrint.all(
+              Test_Statics_Prelude.statics(read(program)),
+            );
+          Alcotest.(check(list(string)))(
+            program,
+            ["Duplicate type variable a", "Duplicate type variable a"],
+            List.map(errors, ~f=e => snd(split_error(e))),
+          );
+        },
+      )
+    ),
     Alcotest.test_case(
       "an escaping value still runs",
       `Quick,

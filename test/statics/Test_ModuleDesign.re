@@ -899,6 +899,18 @@ let values_that_differ = [
     ]),
   ),
   line(
+    "a signature's recursive type member at growing arguments",
+    {|type R = { type F(a) = (a, Option(R..F([a]))); let x : R..F(Int) } in
+let m : R = { type F(a) = (a, Option(R..F([a]))); let x = (1, None) } in m.x|},
+    Runs("(1, None)"),
+  ),
+  line(
+    "a later application of a recursive member still checks the argument",
+    {|type R = { type F(a) = { type T = (a, Option(R..F([a])..T)) } } in
+let x : R..F(Int)..T = (1, Some([true], None)) in x|},
+    Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+  ),
+  line(
     "a disputed definition uses a member left out",
     {|module M:{module I:{type T=Int};let y:I.T}={module I={type U=Bool;type T=U};let y=true} in M|},
     Errors([
@@ -1190,6 +1202,18 @@ let type_members_that_differ = {
   let wrong_a = differs(~name="A", "Int");
   let wrong_b = differs(~at="Int", ~name="B", "Bool");
   [
+    (
+      "a sibling can use the local definition at its own kind",
+      {|module M : { type F = Int; let x : F } = { type F(a) = a; let x : F(Int) = 1 } in M.x|},
+      Errors([
+        "a: Type member F is defined as abs a -> a but its signature declares Int",
+      ]),
+    ),
+    (
+      "a sibling's annotation keeps the local meaning",
+      {|let m : { type T = Int; let x : Bool } = { type T = Bool; let x : T = true } in m.x|},
+      Errors([differs("Int")]),
+    ),
     (
       "an error only at the value of neither type in a pattern",
       m(~signature="let a:T; let b:T", {|let (a,b)=(true,"s")|}),
@@ -2086,6 +2110,11 @@ let at_signatures = [
         "a member bound again, at last with the wrong type",
         "{ let x = 1; let x = true }",
         Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+      ),
+      (
+        "a tuple pattern takes the signature field from an earlier binding",
+        "{ let x = true; let (x, _) = (2, 3) }",
+        Runs("2"),
       ),
       (
         "a missing member",
