@@ -1343,6 +1343,22 @@ let explicit_nonlabel_value_tests = [
     },
   ),
   test_case(
+    "A probe stays on the value when a type inserts a label", `Quick, () => {
+    List.iter(
+      [
+        "^^probe(1) : (a=Int)",
+        "^^probe(1) : (a=(b=Int))",
+        "let n : (a=Int) = ^^probe(1) in n",
+        "(fun x : (a=Int) -> x)(^^probe(1))",
+        "[^^probe(1)] : [(a=Int)]",
+      ],
+      ~f=src => {
+        let s = eval_probe_sample(src);
+        check(string, src, "1", Haz3lcore.ProbeText.format_value(s.value));
+      },
+    )
+  }),
+  test_case(
     "probe samples show no _= on evaluated multi-entry tuples",
     `Quick,
     () => {

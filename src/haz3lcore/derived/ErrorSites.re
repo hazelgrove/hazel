@@ -2,22 +2,38 @@ open Language;
 
 /* ERRORSITES.re — where the editor shows what statics marked.
 
-   Statics marks the term where an error arises. The editor shows the mark
-   there, with three exceptions: syntax a projector folds away has no position
-   of its own, the parentheses around a tuple are drawn as part of it, and a
-   projection's label is drawn by its enclosing projection (`.b` as one postfix
-   operator). */
+   The mark belongs to the term at fault. An implicit type abstraction
+   can be hidden even when its body is visible, as for a failed cast of
+   a polymorphic function. Draw its mark on the body, before falling back
+   to the enclosing projector for syntax folded away altogether.
 
-/* `id`, or failing that its nearest ancestor with a position: the projector
-   that folds it away. None if neither it nor any ancestor has one, as for a
-   term in another editor's part of a spliced statics map. */
+   A mark is drawn on more, or on another term, in two cases: the parentheses
+   around a tuple are drawn as part of it, and a projection's label is drawn by
+   its projection (`.b` as one postfix operator). */
 let located =
     (~info_map: Statics.Map.t, ~measured: Measured.t, id: Id.t): option(Id.t) => {
   let is_measured = id =>
     Option.is_some(Measured.find_opt_by_id(id, measured));
-  is_measured(id)
-    ? Some(id)
-    : List.find(Statics.Map.ancestors_of(id, info_map), ~f=is_measured);
+  let rec on_body = e => {
+    open Util.OptUtil.Syntax;
+    let* body = ImplicitQuantification.split_implicit_typfun(e);
+    List.find_map(Exp.value_path(body), ~f=v =>
+      is_measured(Exp.rep_id(v)) ? Some(Exp.rep_id(v)) : on_body(v)
+    );
+  };
+  if (is_measured(id)) {
+    Some(id);
+  } else {
+    let body =
+      Option.bind(Statics.Map.lookup_exp(id, info_map), ~f=info =>
+        on_body(info.user_term)
+      );
+    switch (body) {
+    | Some(_) as site => site
+    | None =>
+      List.find(Statics.Map.ancestors_of(id, info_map), ~f=is_measured)
+    };
+  };
 };
 
 /* The parentheses directly around the tuple or tuple type `id`, which are
