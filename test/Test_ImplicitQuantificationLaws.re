@@ -1707,6 +1707,9 @@ let gen_unknown_constructor = rs => {
   ++ Gen.oneof_list(
        [
          dynamic("Some@<?>(u)", value),
+         "case Some@<[?]>(([] : [?])) | Some(xs) => "
+         ++ (Gen.bool(rs) ? "(" ++ n ++ "::xs,true::xs)" : "(true::xs," ++ n ++ "::xs)")
+         ++ " | _ => ([],[]) end",
          "let o : ? = Some@<?>((x="
          ++ n
          ++ ",y=true)) in "
