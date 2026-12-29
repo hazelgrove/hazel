@@ -2,29 +2,56 @@ open Haz3lcore;
 open Util;
 open Poly;
 
-/* A code word is a token, including a single delimiter of a form.
-   A text word lives inside a pair of delimiters. An unfinished tile
-   starting with # can be left behind by wrapping just a closing #. */
-let letter =
-  StringUtil.(
-    unicode_match(unicode_regexp({|^[_\p{Alphabetic}\p{Number}\p{Mark}]|}))
-  );
+/* Model VS Code's cursorWordOperations.ts (deleteWordLeft/Right).
+   Its default separators are the ASCII punctuation except underscore.
+   Group a line into runs, then choose which runs a key takes. */
+let kind = c =>
+  switch (c.[0]) {
+  | ' '
+  | '\t' => `Space
+  | '\n'
+  | '\r' => `Break
+  | '!' .. '/'
+  | ':' .. '@'
+  | '[' .. '^'
+  | '`'
+  | '{' .. '~' => `Separator
+  | _ => `Word
+  };
+
+let count = (d: Direction.t, chars) => {
+  let runs =
+    List.group(chars, ~break=(a, b) =>
+      kind(a) == `Break || kind(a) != kind(b)
+    );
+  switch (runs) {
+  | [] => 0
+  | [[x], [y, ...ys], ..._]
+      when
+        d == Left
+        && kind(x) == `Space
+        && kind(y) != `Break
+        || d == Right
+        && kind(x) == `Break
+        && kind(y) == `Space =>
+    2 + List.length(ys)
+  | [run, ..._] => List.length(run)
+  };
+};
 
 let word = (token, pos) => {
-  let chars = Unicode.to_array(token);
-  let n = Array.length(chars);
-  switch (chars[0]) {
-  | "\""
-  | "#"
-  | "`"
-      when
-        chars[0] == chars[n - 1]
-        && String.count(token, ~f=c => c == token.[0]) == 2
-        && (chars[0] == "#" || !String.contains(token, '\n')) =>
-    let rec left = i => i > 1 && letter(chars[i - 1]) ? left(i - 1) : i;
-    let rec right = i => i < n - 1 && letter(chars[i]) ? right(i + 1) : i;
-    (left(pos), right(pos));
-  | _ => (0, n)
+  let n = Unicode.length(token);
+  let quote = token.[0];
+  if (String.contains({|"`#|}, quote)
+      && Char.equal(quote, token.[String.length(token) - 1])
+      && String.count(token, ~f=c => c == quote) == 2
+      && (quote == '#' || !String.contains(token, '\n'))) {
+    let (left, right) = Unicode.split_nth(token, pos);
+    let left = String.drop_prefix(left, 1) |> Unicode.to_list |> List.rev;
+    let right = String.drop_suffix(right, 1) |> Unicode.to_list;
+    (pos - count(Left, left), pos + count(Right, right));
+  } else {
+    (0, n);
   };
 };
 
@@ -37,8 +64,7 @@ let interiors = z => {
       | (Inner(i), Some(p)) =>
         let t = Option.value_exn(Piece.token_of(p));
         let (lo, hi) = word(t, i + 1);
-        lo < i + 1 && i + 1 < hi
-          ? [(z, i + 1 - lo, hi - i - 1), ...found] : found;
+        [(z, i + 1 - lo, hi - i - 1), ...found];
       | _ => found
       };
     switch (Move.by_char(Right, z)) {
@@ -220,7 +246,10 @@ let unicode_cases = {
     );
   let prepend = tail =>
     example(
-      "#\xd8\x80¦\n" ++ tail ++ "#", Right, "#¦\xd8\x80" ++ tail ++ "#", () =>
+      "#\xd8\x80¦\n" ++ tail ++ "#",
+      Right,
+      tail == "" ? "#¦\xd8\x80#" : "#\xd8\x80a¦#",
+      () =>
       perform(
         attached("#", "x\n" ++ tail),
         [Move(Start), ...mv_r(2)]
@@ -239,7 +268,16 @@ let unicode_cases = {
         mv_l(3) @ [Insert("\xcc\x81"), ...mv_r(2)],
       )
     );
-  [prepend(""), leading("\""), leading("#"), leading("`")];
+  [
+    prepend("a"),
+    prepend(""),
+    leading("\""),
+    leading("#"),
+    leading("`"),
+    example("\"a¦bc\xd8\x80\"", Right, "\"a¦\"", () =>
+      perform(attached("\"", "abc"), [Insert("\xd8\x80"), ...mv_l(3)])
+    ),
+  ];
 };
 
 let tests = ("Editing.DeleteWord", [wrapped_name, ...unicode_cases] @ law);

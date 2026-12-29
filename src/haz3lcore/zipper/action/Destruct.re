@@ -184,20 +184,35 @@ let rec hungry_delete = (z: t, seen_linebreak: bool): option(t) =>
   | _ => Some(z)
   };
 
-/* In quoted text words are runs of letters, marks, digits and underscores.
-   Classify a grapheme by its first code point, so the variation selector
-   of a symbol cannot turn it into a letter. Leave both delimiters in place. */
-let word_char =
-  StringUtil.(unicode_match(unicode_regexp({|^[\p{L}\p{M}\p{N}_]|})));
+/* VS Code's default wordSeparators, applied to graphemes. */
+let word_class = c =>
+  switch (c.[0]) {
+  | ' '
+  | '\t' => `Space
+  | '\n'
+  | '\r' => `Break
+  | ch =>
+    String.contains({|`~!@#$%^&*()-=+[{]}\|;:'",.<>/?|}, ch)
+      ? `Separator : `Word
+  };
 
 let cut_text = (d: Direction.t, content) => {
   let orient = cs => d == Left ? List.rev(cs) : cs;
-  Token.to_list(content)
-  |> orient
-  |> List.drop_while(~f=c => !word_char(c))
-  |> List.drop_while(~f=word_char)
-  |> orient
-  |> Token.of_list;
+  let skip = (kind, cs) =>
+    List.drop_while(cs, ~f=c => word_class(c) == kind);
+  /* Backspace takes a single space with the preceding run. Forward
+     delete at a line break joins up to the next line's first word. */
+  let rest =
+    switch (orient(Token.to_list(content))) {
+    | [] => []
+    | [c, ...cs] when word_class(c) == `Break =>
+      d == Left ? cs : skip(`Space, cs)
+    | [c, x, ...cs]
+        when d == Left && word_class(c) == `Space && word_class(x) != `Break =>
+      skip(word_class(x), cs)
+    | [c, ...cs] => skip(word_class(c), cs)
+    };
+  Token.of_list(orient(rest));
 };
 
 /* An Inner caret belongs to the token on the right. Replace it from
@@ -245,8 +260,7 @@ let delete_token = (d: Direction.t, z: t, ~root): option(t) =>
 /* Destruct plus cleanup: merge, remold_regrout, merge again (grout
  * removed by remold_regrout can expose a second merge), then
  * rescan_reassemble. */
-let destruct_with_cleanup = (d: Direction.t, z: t, ~root): option(t) => {
-  let+ z = destruct(d, z, ~root);
+let cleanup = (d: Direction.t, z: t, ~root): t => {
   let z =
     z
     |> Insert.merge_or_noop(~root)
@@ -254,6 +268,9 @@ let destruct_with_cleanup = (d: Direction.t, z: t, ~root): option(t) => {
     |> Insert.merge_or_noop(~root);
   Zipper.rescan_reassemble(d, z, ~root);
 };
+
+let destruct_with_cleanup = (d: Direction.t, z: t, ~root): option(t) =>
+  Option.map(destruct(d, z, ~root), ~f=cleanup(d, ~root));
 
 let is_multiline_comment: option(Piece.t) => bool =
   fun
@@ -344,12 +361,7 @@ let go_local =
           Indentation.level_of(~target_id=lb_id, Zipper.unselect_and_zip(z));
         let to_delete = n > level ? 1 : min(2, n);
         let+ z = delete_spaces(to_delete, z);
-        let z =
-          z
-          |> Insert.merge_or_noop(~root)
-          |> remold_regrout(d, ~root)
-          |> Insert.merge_or_noop(~root);
-        Zipper.rescan_reassemble(d, z, ~root);
+        cleanup(d, z, ~root);
       | _ => destruct_with_cleanup(d, z, ~root)
       }
     | Action.ByToken =>
@@ -359,12 +371,7 @@ let go_local =
       let+ z =
         z.caret == Outer && d == Left && left_neighbor_is_whitespace(z)
           ? hungry_delete(z, false) : delete_token(d, z, ~root);
-      let z =
-        z
-        |> Insert.merge_or_noop(~root)
-        |> remold_regrout(side, ~root)
-        |> Insert.merge_or_noop(~root);
-      Zipper.rescan_reassemble(side, z, ~root);
+      cleanup(side, z, ~root);
     }
   };
 };
