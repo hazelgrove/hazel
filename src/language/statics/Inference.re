@@ -416,7 +416,7 @@ let solve = (~around, given, m, walk) =>
 let at = (ctx, ty, groups) => {
   let args = List.concat(groups);
   snd(
-    MatchedTyp.instantiate_polys(ctx, ty, ~args_of=(i, binders) =>
+    MatchedTyp.instantiate_polys(ctx, ty, ~stop=(i, _) => i >= List.length(args), ~args_of=(i, binders) =>
       List.mapi(binders, ~f=(j, _) =>
         List.nth(args, i + j)
         |> Option.value(~default=Unknown(Internal) |> Typ.temp)
@@ -444,13 +444,19 @@ let nested_use = (t, ctx, e: Exp.t, syn: Typ.t) =>
   };
 
 let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
-  if (!is_poly(ctx, syn) || is_poly(ctx, ana)) {
+  if (!is_poly(ctx, syn)) {
     None;
   } else {
     let site = Exp.rep_id(e);
     let unknowns = ref([]);
-    let (groups, ty) =
-      MatchedTyp.instantiate_polys(ctx, syn, ~args_of=(i, binders) =>
+    let (groups, ty) = {
+      /* A use can still be polymorphic. For example
+         poly a -> poly b -> (a,b) -> a at poly c -> (Int,c) -> Int
+         asks only for @<Int>. A written @<...> itself expects a
+         polymorphic value with any binders and always gets it first. */
+      let remaining = is_poly(ctx, ana);
+      let stop = (_, ty) => remaining && Typ.is_consistent(ctx, ana, ty);
+      MatchedTyp.instantiate_polys(ctx, syn, ~stop, ~args_of=(i, binders) =>
         List.mapi(
           binders,
           ~f=(j, binder) => {
@@ -463,6 +469,7 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
           },
         )
       );
+    };
     let unknowns = List.rev(unknowns^);
     if (List.is_empty(groups)) {
       None;

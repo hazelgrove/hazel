@@ -11,7 +11,7 @@ module Written = Test_ImplicitQuantificationLaws;
 /* What each `f@<...>` that was left out was, by the id of `f`, which is now its
    instance. */
 let leave_out =
-    (~constructors_only=false, e: Exp.t): (Exp.t, Id.Map.t(Id.t)) => {
+    (~values=false, ~constructors_only=false, e: Exp.t): (Exp.t, Id.Map.t(Id.t)) => {
   let left_out = ref(Id.Map.empty);
   let rec bare = (e: Exp.t): Exp.t =>
     switch (e.term) {
@@ -40,6 +40,7 @@ let leave_out =
           | DeferredAp({ term: TypAp(_), _ } as instance, args)
               when !constructors_only =>
             continue({...e, term: DeferredAp(use(instance), args)})
+          | TypAp(_) when values => continue(use(e))
           /* Keep other explicit instances used as values. */
           | _ => continue(e)
           },
@@ -56,9 +57,9 @@ type program = {
   left_out: Exp.t,
   instances: Id.Map.t(Id.t),
 };
-let program_of = (p: Written.src): program => {
+let program_of = (~values=false, p: Written.src): program => {
   let written = AtOnce.exp(p.implicit);
-  let (left_out, instances) = leave_out(written);
+  let (left_out, instances) = leave_out(~values, written);
   {
     written,
     left_out,
@@ -1920,6 +1921,28 @@ let tests = (
       tuples_as_written(~well_typed=true),
     ),
     [
+      test_case(
+        "a use can leave a polymorphic result",
+        `Quick,
+        () => {
+          let f = "let f : poly a -> poly b -> a -> [b] = fun x -> [] in ";
+          let first = "let first : poly a -> poly b -> (a,b) -> a = fun (x,_) -> x in ";
+          List.iter(
+            [
+              f ++ "let g : Int -> [b] = f@<Int> in let xs : [Bool] = g@<Bool>(1) in xs",
+              f ++ "let g : poly c -> Int -> [c] = f@<Int> in let xs : [String] = g@<String>(3) in xs",
+              first ++ "module M : { let g : (Int,b) -> Int } = { let g = first@<Int> } in M.g@<Bool>(1,true)",
+              first ++ "let call : (poly c -> (Int,c) -> Int) -> Int = fun g -> g@<Bool>(3,true) in call(first@<Int>)",
+              "let f : poly a,b -> poly c -> (a,b,c) -> a = fun (x,_,_) -> x in let g : (Int,Bool,c) -> Int = f@<Int,Bool> in g@<String>(1,true,\"s\")",
+              "let f : poly a -> poly b -> poly c -> (a,b,c) -> c = fun (_,_,z) -> z in let g : (Int,Bool,c) -> c = f@<Int>@<Bool> in g@<Int>(1,true,2)",
+              "type R = poly a -> a -> [R] in let f:R = fun x -> [] in let g : Int -> [R] = f@<Int> in g(1)",
+            ],
+            ~f=src =>
+            check(bool, src, true,
+                  as_written_program(~well_typed=true, program_of(~values=true, Written.same(src)))),
+          );
+        },
+      ),
       test_case(
         "a bad member leaves the evidence in its siblings",
         `Quick,
