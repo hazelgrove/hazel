@@ -1831,16 +1831,33 @@ module Transition = (EV: EV_MODE) => {
            follow, so once it is done the module is a value. A probed literal
            keeps its id, so re-traversing the module would sample it twice. */
         let is_last = Option.is_none(snd(Mod.split_pending(suffix)));
-        /* A binding item: its definition evaluated, then matched against
-           the pattern, the bindings scoping over the items after it. */
-        let bind = (dp: Pat.t, d1) => {
-          let. _ = otherwise(env, d1 => rebuild(Mod.with_def(item, d1)))
+        /* An early binding in the stepper may leave steps in a ModVal.
+           They remain available even while a later item cannot match. The
+           evaluator has already run those definitions, including probes. */
+        let (let.definition) = (d1, rule) => {
+          let. _ =
+            otherwise(env, (_, d1) => rebuild(Mod.with_def(item, d1)))
+          and. _ =
+            req_all_final(
+              req(env),
+              (ctx, ds) => ModuleVal(items, ctx, ds) |> wrap_ctx,
+              switch (mode) {
+              | `Environment => []
+              | `Substitution => Mod.modval_defs(prefix)
+              },
+            )
           and. d1' =
             req_final(
               req(env),
               d1 => ModuleItem(prefix, item, d1, suffix) |> wrap_ctx,
               d1,
             );
+          rule(d1');
+        };
+        /* A binding item: its definition evaluated, then matched against
+           the pattern, the bindings scoping over the items after it. */
+        let bind = (dp: Pat.t, d1) => {
+          let.definition d1' = d1;
           let.wrap_closure _ = (env, rebuild(Mod.with_def(item, d1')));
           let { matches, samples } = match_in(env, dp, d1');
           switch (matches) {
@@ -1936,14 +1953,8 @@ module Transition = (EV: EV_MODE) => {
           };
         switch (item.term) {
         | ModExp(d1) =>
-          let. _ = otherwise(env, d1 => rebuild(Mod.with_def(item, d1)))
-          and. d1' =
-            req_final(
-              req(env),
-              d1 => ModuleItem(prefix, item, d1, suffix) |> wrap_ctx,
-              d1,
-            );
           /* The item is rendered as its expression. */
+          let.definition d1' = d1;
           discard(DHExp.rep_id(d1'));
         | ModLet(dp, d1)
         | ModRenamed(_, dp, d1) => bind(dp, d1)
