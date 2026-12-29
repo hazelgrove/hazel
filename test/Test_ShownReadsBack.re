@@ -459,6 +459,15 @@ let check_result = (~use=Fn.id, src) => {
 
 let client = (what, text) => "module Q = (" ++ text ++ ") in " ++ what;
 let examples = [
+  test_case("A recursive signature projects a type with two dots", `Quick, () =>
+    List.iter(["Self.T", "Self.Self.T"], ~f=path =>
+      check_result(
+        "type R = { module Self : R; type T = ["
+        ++ path
+        ++ "] } in fun (x : R..T) -> x",
+      )
+    )
+  ),
   test_case("A displayed result keeps the binder of its signature", `Quick, () =>
     check_result(
       ~use=client("Q@<Bool>(true).z"),

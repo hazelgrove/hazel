@@ -9,3 +9,6 @@ let apart:
   ) =>
   TermBase.Any.t;
 let typ: TermBase.Typ.t => TermBase.Typ.t;
+/* Tagged type views supply their own names. Their selections still
+   follow the same rule for a type in place of a module. */
+let projection: TermBase.Typ.t => TermBase.Typ.t;

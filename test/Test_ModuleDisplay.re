@@ -86,6 +86,11 @@ let draws = {
       ),
       (
         Type,
+        "type R = { module $M : R; type T = [$M.T] } in fun (v : R..T) -> v",
+        "$n",
+      ),
+      (
+        Type,
         "type F = abs a -> { type $M = Bool; let $x : a } in fun (m : rec $M -> F($M)) -> m.$x.$x",
         "$n",
       ),

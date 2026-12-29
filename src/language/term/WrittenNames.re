@@ -54,6 +54,29 @@ let refers =
     }
   );
 
+/* Opening a sibling path can replace its module with a signature,
+   including a recursive one. From there on the receiver is a type,
+   even in the middle of a path. A value M still reads as M.T. */
+let projection = (t: T.t): T.t => {
+  let rec from_type = (t: T.t) =>
+    switch (t.term) {
+    | Rec(_)
+    | Sig(Closed(_))
+    | ProdProjection(_) => true
+    | Parens(inner)
+    | Projector(_, inner)
+    | Path(Select(inner, _, _)) => from_type(inner)
+    | _ => false
+    };
+  switch (t.term) {
+  | Path(Select(p, _, l)) when from_type(p) => {
+      ...t,
+      term: ProdProjection(p, l),
+    }
+  | _ => t
+  };
+};
+
 let apart =
     (~ctx=?, ~functions, ~keep=(~exposed as _, _) => (), any: TermBase.Any.t) => {
   let variables = ref([]);
@@ -337,6 +360,7 @@ let apart =
       if (!names(t)) {
         t;
       } else {
+        let t = projection(t);
         let (term, wrap): (T.term, T.term => T.t) = IdTagged.unwrap(t);
         let under = (tp, body, make) => {
           let (inside, tp) = binders(scope, tp);
@@ -373,6 +397,13 @@ let apart =
               ~in_type=typ(scope),
               (go, p) =>
                 switch (p.term) {
+                /* A dot in the middle has the same spelling. Statics
+                   resolves its role after all selections have been read. */
+                | Path(Select(left, ModuleStep, label)) =>
+                  go({
+                    ...p,
+                    term: Path(Select(left, TypeStep, label)),
+                  })
                 | Var(x) => {
                     ...p,
                     term: Var(TyVar.of_written(value(~save, scope, x))),

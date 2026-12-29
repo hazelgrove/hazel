@@ -3170,7 +3170,10 @@ let show_vars_in_displayed =
       /* Members are told apart by the ids of their names, and what a mention
          of one is made of has no ids. */
       |> members_as_vars
-      |> map_term(~f_typ=f, ~f_label=f)
+      |> map_term(
+           ~f_typ=(go, t) => f(go, WrittenNames.projection(t)),
+           ~f_label=f,
+         )
       |> uniquify_ids;
     /* A repeated binder's site is that of the binder it repeats. */
     let site = id => {
