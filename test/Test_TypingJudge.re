@@ -1740,6 +1740,18 @@ let forms_inside_brackets =
             Order.move_to(8, enter("module:a{let[1;let x=2}in")),
             "module : a = {let [1] = ; let x=2} in",
           );
+          check(
+            enter("type{let[1;let x == b = 1}"),
+            "type {let [1] = ; let x = == b = 1} = in",
+          );
+          check(
+            enter("module:a{let[1;type T == b = 1}in"),
+            "module : a {let [1]; type T = == b = 1} = in",
+          );
+          check(
+            Order.move_to(8, enter("module:a{1 module}i")),
+            "module : a = {1 module = in} in",
+          );
           let sig_ = enter("1:{let[1;let x=2}");
           check(sig_, "1 : {let [1]; let x=2}");
           Alcotest.(check(list(string)))(

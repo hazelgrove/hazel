@@ -84,6 +84,9 @@ let next_sort: (Sort.t, Tile.t) => Sort.t;
 /* Would the last delimiter come from an earlier operator? For an open
    form, `following` is the rest of the slot. */
 let is_cut_at: (~following: t=?, Form.Expansion.place, Tile.t) => bool;
+
+/* The pieces following a token that opens a different form. */
+let release_children: (~fresh: Util.Id.t => Util.Id.t, Sort.t, Tile.t) => t;
 let sort_after: (~skip_labels: bool, Sort.t, t) => Sort.t;
 /* Returns its input unchanged (physically) if no shard changed. */
 let rescan: t => t;

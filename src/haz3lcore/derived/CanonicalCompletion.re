@@ -227,10 +227,10 @@ let sort_fits = (out: Sort.t, s: Sort.t): bool =>
  * only grows, so the scan is permissive rightward: over-absorbing
  * falls back to the status quo (no clip), never to a wrong clip.
  * Returns the index (relative to the given pieces) of the first
- * unfittable tile, or None. When looking for a form's last delimiter,
+ * unfittable tile, or None. When looking for a delimiter,
  * the first operator that would end the form is also a boundary. */
 let scan_frontier =
-    (~last=?, ~start: Sort.t, pieces: list(Piece.t)): option(int) => {
+    (~delimiter=?, ~start: Sort.t, pieces: list(Piece.t)): option(int) => {
   let rec go = (j, sorts: list(Sort.t), ps) =>
     switch (ps) {
     | [] => None
@@ -239,11 +239,11 @@ let scan_frontier =
       | Secondary(_)
       | Grout(_)
       | Projector(_) => go(j + 1, sorts, rest)
-      /* A final delimiter must come before an operator that would
+      /* A delimiter must come before an operator that would
          supply it, even when the operator itself has no mold. */
       | Tile(t)
           when
-            Option.exists(last, ~f=delimiter =>
+            Option.exists(delimiter, ~f=delimiter =>
               Option.exists(
                 Tile.single_token(t),
                 ~f=Token.operator_extends(~delimiter),
@@ -1607,9 +1607,12 @@ type trailing_site =
   | TrailJunction(int);
 
 let trailing_frontier = (seg, ~cursor, ~slot, t, i) => {
-  let last = i == Tile.arity(t) - 1 ? Some(Tile.token(t, i)) : None;
   clippable_sort(slot)
-    ? scan_frontier(~last?, ~start=slot, List.drop(seg, cursor))
+    ? scan_frontier(
+        ~delimiter=Tile.token(t, i),
+        ~start=slot,
+        List.drop(seg, cursor),
+      )
       |> Option.map(~f=j => cursor + j)
     : None;
 };
@@ -2110,64 +2113,57 @@ let module_items =
     (~fresh, ~only_tile, ~sort, ~after_gap, seg: Segment.t): Segment.t => {
   let ((_, changed), items) =
     List.fold_map(
-      seg, ~init=(after_gap, false), ~f=((at_item, changed), p: Piece.t) =>
-      switch (p) {
-      | Secondary(_) => ((at_item, changed), [p])
-      | Grout(g) => ((Poly.equal(g.shape, Concave), changed), [p])
-      | Tile(t) when Tile.is_semi(t) => ((true, changed), [p])
-      | Tile(t)
+      seg,
+      ~init=(Some(after_gap), false),
+      ~f=((at_item, changed), p: Piece.t) =>
+      switch (at_item, p) {
+      | (None, _)
+      | (_, Secondary(_)) => ((at_item, changed), [p])
+      | (_, Grout(_)) => ((Some(false), changed), [p])
+      | (_, Tile(t)) when Tile.is_semi(t) => ((Some(true), changed), [p])
+      | (Some(true), Tile(t))
           when
-            at_item
-            && Option.for_all(only_tile, ~f=Id.equal(t.id))
+            Option.for_all(only_tile, ~f=Id.equal(t.id))
             && Tile.is_definition_form(t)
             && Tile.has_end(Left, t)
             && !Tile.has_end(Right, t) =>
-        /* The item may have fewer delimiters. In a signature the
-           equals sign after `let x` belongs to the pattern. */
+        /* An existing equals sign can belong to the pattern instead
+           (a signature's let), or come after an operator that would
+           end the new form. Give it back before picking an end. */
         switch (Form.Expansion.try_get(sort, Tile.token(t, 0))) {
-        | Some(([word], _)) when Tile.r_shard(t) > 0 =>
-          let (form, sort) = Form.classify_label(sort, [word]);
-          let first =
-            Piece.Tile({
-              ...Tile.shard_of(t, 0),
-              form,
-              sort,
-            });
-          let rest =
-            List.concat_map(
-              Tile.contained_children(t),
-              ~f=((_, child, right)) => {
-                let (form, sort) =
-                  Form.classify_label(sort, Tile.effective_label(right));
-                child
-                @ [
-                  Piece.Tile({
-                    ...Tile.shard_of(t, 0),
-                    id: fresh(t.id),
-                    form,
-                    sort,
-                  }),
-                ];
-              },
-            );
-          ((false, true), [first, ...rest]);
-        | Some((label, _)) when Tile.r_shard(t) < List.length(label) =>
+        | Some((label, _)) =>
+          let release =
+            Tile.r_shard(t) >= List.length(label)
+            || Segment.is_cut_at(Form.Expansion.at_root(sort), t);
+          let (first, rest) =
+            release
+              ? (
+                Tile.shard_of(t, 0),
+                Segment.release_children(~fresh, sort, t),
+              )
+              : (t, []);
           let (form, sort) = Form.classify_label(sort, label);
           (
-            (false, true),
+            (Some(false), true),
             [
               Piece.Tile({
-                ...t,
+                ...first,
                 form,
                 sort,
               }),
+              ...rest,
             ],
           );
-        | Some(_)
-        | None => ((false, changed), [p])
+        | None => ((Some(false), changed), [p])
         }
-      | Tile(_)
-      | Projector(_) => ((false, changed), [p])
+      /* A semicolon in an open expression may belong to the
+         expression. Revisit it when that form has its end. */
+      | (_, Tile(t)) when Sort.equal(t.sort, Exp) && !Tile.is_complete(t) => (
+          (None, changed),
+          [p],
+        )
+      | (_, Tile(_))
+      | (_, Projector(_)) => ((Some(false), changed), [p])
       }
     );
   after_gap || changed ? Segment.remold(List.concat(items), sort) : seg;
@@ -2890,12 +2886,17 @@ let derive_insertions =
       completed: Segment.t,
     )
     : list(insertion) => {
-  let orig_ids = Hash_set.create((module Id.Key));
+  let orig_ids = Hashtbl.create((module Id.Key));
   let rec collect = (sg: Segment.t) =>
     List.iter(
       ~f=
         (p: Piece.t) => {
-          Hash_set.add(orig_ids, Piece.id(p));
+          let data =
+            switch (p) {
+            | Piece.Tile(t) => t.shards
+            | _ => []
+            };
+          Hashtbl.set(orig_ids, ~key=Piece.id(p), ~data);
           switch (p) {
           | Tile(t) => List.iter(~f=collect, t.children)
           | Grout(_)
@@ -2909,7 +2910,7 @@ let derive_insertions =
   let rec_of = (tid: Id.t) =>
     List.find(~f=(r: shard_record) => Id.equal(r.tile_id, tid), records);
   let originals_of = (t: Tile.t): list(int) =>
-    Hash_set.mem(orig_ids, t.id)
+    Hashtbl.mem(orig_ids, t.id)
       ? switch (rec_of(t.id)) {
         | Some(r) => r.original_shards
         | None => t.shards
@@ -2947,7 +2948,7 @@ let derive_insertions =
               };
             weave(t.shards, t.children);
           | (Grout(_) | Secondary(_) | Projector(_)) as p => [
-              (LPiece(p), Hash_set.mem(orig_ids, Piece.id(p))),
+              (LPiece(p), Hashtbl.mem(orig_ids, Piece.id(p))),
             ]
           },
       sg,
@@ -2963,7 +2964,9 @@ let derive_insertions =
       | LPiece(Grout(_)) => None
       | LPiece((Tile(_) | Projector(_)) as p) => Some(Piece.id(p))
       | LShard(t, i) =>
-        let os = originals_of(t);
+        /* A declaration can have given back its last delimiter. Its
+           visible right edge is still the one in the original. */
+        let os = Hashtbl.find_exn(orig_ids, t.id);
         let qualifies =
           right
             ? !List.is_empty(os) && i == List.last_exn(os)

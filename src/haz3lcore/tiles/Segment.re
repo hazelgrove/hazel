@@ -1805,6 +1805,25 @@ let can_continue_or_open: Token.t => bool = {
   token => Set.mem(later, token) && Form.Expansion.is_leading(token);
 };
 
+/* Read the delimiters after the opener as tokens in their own right. */
+let release_children = (~fresh, sort, t: Tile.t): t =>
+  List.concat_map(
+    Tile.contained_children(t),
+    ~f=((_, child, right)) => {
+      let (form, sort) =
+        Form.classify_label(sort, Tile.effective_label(right));
+      child
+      @ [
+        Piece.Tile({
+          ...Tile.shard_of(t, 0),
+          id: fresh(t.id),
+          form,
+          sort,
+        }),
+      ];
+    },
+  );
+
 /* The molded `seg` as typing its tokens at `place`, from left to right, would
    read them: a form that its first token does not open there is taken apart, that
    token opens the one it does open, and the forms find their delimiters again
@@ -1912,31 +1931,13 @@ let reopen_forms =
           ],
           children: [],
         };
-        let rest =
-          List.map2_exn(
-            List.tl_exn(t.shards),
-            t.children,
-            ~f=(shard, child) => {
-              let (form, sort) =
-                Form.classify_label(place.parent, [Tile.token(t, shard)]);
-              child
-              @ [
-                Piece.Tile({
-                  id: Id.mk(),
-                  form,
-                  sort,
-                  shards: [0],
-                  children: [],
-                }),
-              ];
-            },
-          );
+        let rest = release_children(~fresh=_ => Id.mk(), place.parent, t);
         go(
           ~is_open=true,
           [p, ...seen],
           waiting,
           place_after,
-          List.rev_append([Piece.Tile(opener), ...List.concat(rest)], acc),
+          List.rev_append([Piece.Tile(opener), ...rest], acc),
           tl,
         );
       };
