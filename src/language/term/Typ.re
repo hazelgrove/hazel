@@ -443,6 +443,59 @@ let rec path_root = (left: t): option(path_root) => {
   };
 };
 
+/* A quotation can still contain paths rooted at its own binders.
+   They are written value occurrences, just as in the expression. */
+let rec map_values = (~bind, ~root, ~expression, scope, ty: t): t => {
+  let below = map_values(~bind, ~root, ~expression);
+  let f_exp = (_, e) => expression(scope, e);
+  if (!TypWalk.has_module_path(ty)) {
+    map_term(~f_exp, ty);
+  } else {
+    let f_typ =
+      TypWalk.once((continue, ty: t) => {
+        let (term, wrap) = unwrap(ty);
+        switch (term) {
+        | Path(Select(p, step, l)) =>
+          let p =
+            switch (path_root(p)) {
+            | Some({ name, rename, _ }) =>
+              switch (TyVar.as_written(name)) {
+              | Some(x) =>
+                let y = root(scope, x);
+                String.equal(x, y) ? p : rename(TyVar.of_written(y));
+              | None => p
+              }
+            | None => p
+            };
+          continue(Path(Select(p, step, l)) |> wrap);
+        | Sig(Open(items)) =>
+          let items =
+            List.folding_map(
+              items,
+              ~init=scope,
+              ~f=(scope, item) => {
+                let item =
+                  TermBase.Sig.map_term(
+                    ~f_typ=(_, ty) => below(scope, ty),
+                    ~f_exp=(_, e) => expression(scope, e),
+                    item,
+                  );
+                let scope =
+                  switch (Sig.declared_value(item)) {
+                  | Some((x, _)) => bind(scope, x)
+                  | None => scope
+                  };
+                (scope, item);
+              },
+            );
+          Sig(Open(items)) |> wrap;
+        | _ => continue(ty)
+        };
+      });
+    map_term(~f_typ, ~f_exp, ty);
+  };
+};
+
 let entry_unknown = TupleEntry.type_unknown;
 let label_claim = TupleEntry.type_claim;
 
@@ -2539,7 +2592,8 @@ and with_recursive_root = (~reduce, ~params=[], ctx, tp, body) =>
   Option.value_map(TPat.tyvar_of_utpat(tp), ~default=ctx, ~f=x =>
     recursive_root(~reduce, ~params, ctx, x, body)
   )
-and resolve_vars = (~reduce, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
+and resolve_vars =
+    (~reduce, ~quoted=false, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
   /* Only a value can root a module path. All selections in its
      receiver are submodules, whether parenthesized or bare. */
   let rec module_prefix = (p: t): t => {
@@ -2551,7 +2605,7 @@ and resolve_vars = (~reduce, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
       Path(Select(module_prefix(q), ModuleStep, l)) |> wrap
     | _ =>
       switch (module_root_name(term)) {
-      | None => resolve_vars(~reduce, ~on_line, ctx, p)
+      | None => resolve_vars(~reduce, ~quoted, ~on_line, ctx, p)
       | Some(x) =>
         switch (TyVar.as_written(x)) {
         | Some(written) =>
@@ -2570,7 +2624,7 @@ and resolve_vars = (~reduce, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
        binder even where the quoted expression reuses its spelling. */
     let (ctx, tp) = bind_tpat_abstract(~site=has_proof(body), ctx, tp);
     let ctx = recursive ? with_recursive_root(~reduce, ctx, tp, body) : ctx;
-    (tp, resolve_vars(~reduce, ~on_line, ctx, body));
+    (tp, resolve_vars(~reduce, ~quoted, ~on_line, ctx, body));
   };
   map_term(
     /* An expression in a type hole: it binds names, as a proof type's does. */
@@ -2598,14 +2652,18 @@ and resolve_vars = (~reduce, ~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
           let (tp, body) = under(~recursive=true, tp, body);
           Rec(tp, body) |> rewrap;
         | Sig(Open(items)) =>
-          Sig(Open(resolve_vars_in_items(~reduce, ~on_line, ctx, items)))
+          Sig(
+            Open(
+              resolve_vars_in_items(~reduce, ~quoted, ~on_line, ctx, items),
+            ),
+          )
           |> rewrap
         /* No item of a closed signature is in scope in another. */
         | Sig(Closed(items)) =>
           Sig(
             Closed(
               ClosedSig.map(
-                Sig.map_typ(resolve_vars(~reduce, ~on_line, ctx)),
+                Sig.map_typ(resolve_vars(~reduce, ~quoted, ~on_line, ctx)),
                 items,
               ),
             ),
@@ -2653,7 +2711,7 @@ and resolve_vars_in_decl =
       bind_tpat_abstract(~site=false, ctx, p)
     );
   let ctx_read = with_recursive_root(~reduce, ~params, def_ctx, head, def);
-  let def = resolve_vars(~reduce, ~on_line, ctx_read, def);
+  let def = resolve_vars(~reduce, ~quoted=true, ~on_line, ctx_read, def);
   let rec with_params = (tp: TPat.t): TPat.t =>
     switch (tp.term) {
     | Parens(inner) => {
@@ -2683,12 +2741,25 @@ and resolve_vars_in_decl =
 /* Written items scope sequentially. A type member is in scope in its own
    definition; a value member roots the paths after it. Each is bound by its
    site, as a declaration in the program is, which is how closing the
-   signature knows its mentions (to_member_refs). */
+   signature knows its mentions (to_member_refs). In a quotation the
+   signature is still source. Like the other local binders, its items
+   must still work when a step copies them with fresh ids. */
 and resolve_vars_in_items =
-    (~reduce, ~on_line, ctx: Ctx.t, items: list(Sig.t)): list(Sig.t) =>
+    (~reduce, ~quoted, ~on_line, ctx: Ctx.t, items: list(Sig.t))
+    : list(Sig.t) =>
   Sig.declarations(items)
   |> List.folding_map(~init=ctx, ~f=(ctx, (item: Sig.t, declares)) =>
        switch (item.term) {
+       | SigType(tp, def) when quoted && Option.is_some(declares) =>
+         let (ctx, tp, def) =
+           resolve_vars_in_decl(~reduce, ~on_line, ctx, tp, def);
+         (
+           ctx,
+           {
+             ...item,
+             term: SigType(tp, def),
+           }: Sig.t,
+         );
        | SigType(tp, def) =>
          let bound_as = kind =>
            switch (declares) {
@@ -2701,7 +2772,7 @@ and resolve_vars_in_items =
            Option.value_map(declares, ~default=ctx_def, ~f=((_, name)) =>
              recursive_root(~reduce, ~params, ctx_def, name, def)
            );
-         let def = resolve_vars(~reduce, ~on_line, ctx_read, def);
+         let def = resolve_vars(~reduce, ~quoted, ~on_line, ctx_read, def);
          let item: Sig.t = {
            ...item,
            term: SigType(tp', def),
@@ -2729,11 +2800,16 @@ and resolve_vars_in_items =
            };
          let item' =
            TermBase.Sig.map_term(
-             ~f_typ=(_, ty) => resolve_vars(~reduce, ~on_line, ctx, ty),
+             ~f_typ=
+               (_, ty) => resolve_vars(~reduce, ~quoted, ~on_line, ctx, ty),
              item,
            );
          (
-           Option.is_some(declares) ? bind_sig_value(ctx, item') : ctx,
+           switch (declares) {
+           | None => ctx
+           | Some((name, _)) when quoted => keep_values_written(ctx, [name])
+           | Some(_) => bind_sig_value(ctx, item')
+           },
            item',
          );
        }
@@ -2760,7 +2836,7 @@ and resolve_vars_in_exp =
         map_types_in_exp(
           ~value=quoted_value(~reduce),
           {
-            f_typ: (ctx, ty) => resolve_vars(~reduce, ctx, ty),
+            f_typ: (ctx, ty) => resolve_vars(~reduce, ~quoted=true, ctx, ty),
             f_binder: (ctx, tp) => keep_written(ctx, tp),
             f_decl: (ctx, tp, def) =>
               resolve_vars_in_decl(~reduce, ctx, tp, def),

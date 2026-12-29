@@ -61,6 +61,18 @@ type path_root = {
    longer path (`M.P.T`) the left is itself a projection, whose own left is
    asked. Code that treats a path's root apart from a type asks here. */
 let path_root: t => option(path_root);
+/* Walk the value occurrences of a type. In addition to expressions a
+   written module path has a value for its root. An earlier signature
+   member can bind a root. Resolved names are already bound by site. */
+let map_values:
+  (
+    ~bind: ('s, string) => 's,
+    ~root: ('s, string) => string,
+    ~expression: ('s, TermBase.Exp.t) => TermBase.Exp.t,
+    's,
+    t
+  ) =>
+  t;
 /* Whether a path of types can go on from what the entry binds. */
 let is_path_root: (Ctx.t, Ctx.entry) => bool;
 
