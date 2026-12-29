@@ -733,6 +733,30 @@ let block = (~slides, s) => {
   ]);
 };
 
+/* A probe survives as the surrounding program changes sort and its
+   binder becomes incomplete. Check every prefix while the alias has
+   no name, including the click after the list is closed. */
+let unfinished_alias = {
+  open QCheck.Gen;
+  let+ head = oneof_list(["type else", "type in", "type else type in"]);
+  [
+    Edit(Paste({|let rows = [(a=1, b="x"), (a=2, b="y")] in
+^^probe(rows)|})),
+    Edit(Move(Start)),
+  ]
+  @ type_keys(head ++ " [)=>")
+  @ [
+    Edit(Move(Local(Right, ByToken))),
+    Edit(Insert("]")),
+    Edit(Move(Local(Right, ByChar))),
+    Edit(Unselect),
+    Edit(Move(Vertical(Down, ByChar))),
+    Edit(Move(Local(Left, ByToken))),
+    click(Util.Point.mk(~row=1, ~col=4)),
+    Edit(Select(Smart(3, Right))),
+  ];
+};
+
 /* Include structured gestures as well as the keys independently. Follow
    them with further edits, so the next key can expose a latent error. */
 let gestures = {
@@ -810,6 +834,7 @@ let histories_of = (~max_blocks=21, ~slide=?, ()) => {
         (9, return(type_keys(s))),
         (9, return([Edit(Paste(s))])),
         (1, gestures),
+        (1, unfinished_alias),
         (2, quoted_deletion),
       ]);
     };
