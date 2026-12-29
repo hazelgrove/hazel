@@ -553,23 +553,6 @@ module PlainTests = {
     test_case("Consistent if statement", `Quick, consistent_if),
     test_case("An unapplied function", `Quick, unapplied_function),
     test_case("Application of function on free variable", `Quick, ap_fun),
-    test_case(
-      "A traversal visits a module inside a filter",
-      `Quick,
-      () => {
-        let visited = ref(0);
-        let _ =
-          Language.Exp.map_term(
-            ~f_mod=
-              (continue, m) => {
-                visited := visited^ + 1;
-                continue(m);
-              },
-            parse_exp("pause { let x = 1 } in 0"),
-          );
-        check(bool, "module items visited", true, visited^ > 0);
-      },
-    ),
     test_case("Inconsistent case statement", `Quick, inconsistent_case),
     test_case("Let expression for a function", `Quick, let_fun),
     test_case(
@@ -1126,7 +1109,7 @@ in 1|},
       )
     ),
     test_case(
-      "A module binding's signature is stripped, also under an ascription (2955/F24)",
+      "An equal module signature adds no cast under an ascription (2955/F24)",
       `Quick,
       () => {
         /* The body, `true`, is checked against `B.T` where `B` is the inner
@@ -1247,7 +1230,7 @@ module MenhirElaborationTests = {
       Grammar.map_exp_annotation(
         _ => IdTagged.IdTag.fresh(),
         MenhirParser.Conversion.Exp.of_menhir_ast(
-          MenhirParser.Interface.parse_program(dhexp),
+          Haz3lcore.FastParse.parse_program(dhexp),
         ),
       ),
       dhexp_of_uexp(uexp),

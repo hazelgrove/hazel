@@ -2073,6 +2073,26 @@ let test_toplevel_cast_edit = () => {
   );
 };
 
+/* Reuse the tuple as a whole. Its child still owns the written id. */
+let test_reuse_lifted_value = () =>
+  List.iter(
+    [
+      "let a : (l=Int) = 1 in 2",
+      "let a : (l=(l=Int)) = 1 in 2",
+      "let a : (l=()) = test true end in 2",
+    ],
+    ~f=src => {
+      let exp = parse_exp(src);
+      let (_, _, prev) = eval_incr(exp);
+      let edited = replace_int_lit(~from=2, ~to_=3, exp);
+      let tuple = nth_top_level_rhs(0, snd(statics_and_elab(edited)));
+      let (actual, _, incr) = eval_incr(~prev, edited);
+      let (expected, _, _) = eval_incr(edited);
+      check(dhexp_typ, src, expected, actual);
+      check(bool, src, true, directly_reused(Exp.rep_id(tuple), incr));
+    },
+  );
+
 /* A partial application that takes a label is cast to its type, and what is
  * bound is the cast. It has an entry of its own, or everything that uses the
  * function would run again. */
@@ -2577,65 +2597,92 @@ let qcheck_remembering_equality_agrees = {
     ignore(visit(None));
     count^ > 0 ? Some(visit(Some(n mod count^))) : None;
   };
-  QuickAndSlow.law(
-    ~quick=200,
-    ~count=2000,
-    "Remembering comparisons does not change an answer",
-    /* Small, so that there can be many: the rarer sorts of term need that, and
-       the time grows with the square of the size. */
+  let agrees = ((e, t, n)) => {
+    let e = Exp.fresh(Asc(e, t));
+    let versions =
+      [Exp.map_term(e)]
+      @ List.filter_map(
+          [
+            `Hole,
+            `Paren,
+            `Plus,
+            `Exp,
+            `Pat,
+            `Typ,
+            `TPat,
+            `Rul,
+            `Mod,
+            `Sig,
+            `MPat,
+            `Label,
+          ],
+          ~f=kind =>
+          change_nth(n, kind, e)
+        );
+    let same = Equality.syntactic_with_annotations_remembering();
+    let listing = Equality.(with_annotations(syntactic));
+    let agree = (same, listing, xs, ys) =>
+      List.for_all(xs, ~f=x =>
+        List.for_all(ys, ~f=y =>
+          !Id.equal(IdTagged.rep_id(x), IdTagged.rep_id(y))
+          || Bool.equal(same(x, y), listing(x, y))
+        )
+      );
+    let (exps, typs) = terms(e);
+    List.for_all(
+      versions,
+      ~f=version => {
+        let (exps', typs') = terms(version);
+        agree(same.exp, listing.exp, exps, exps')
+        && agree(same.exp, listing.exp, exps', exps)
+        && agree(same.typ, listing.typ, typs, typs')
+        && agree(same.typ, listing.typ, typs', typs);
+      },
+    );
+  };
+  let cases = size =>
     QCheck.(
       triple(
-        QCheck_Util.arb_exp_full(~size=8, ~fuel=2, ~loose_rules=true, ()),
+        QCheck_Util.arb_exp_full(~size, ~fuel=2, ~loose_rules=true, ()),
         /* So few of the expressions have a type that some of its forms would
            hardly be drawn. */
-        QCheck_Util.arb_typ_full(~size=8, ~fuel=2, ()),
+        QCheck_Util.arb_typ_full(~size, ~fuel=2, ()),
         nat_small,
       )
-    ),
-    ((e, t, n)) => {
-      let e = Exp.fresh(Asc(e, t));
-      let versions =
-        [Exp.map_term(e)]
-        @ List.filter_map(
-            [
-              `Hole,
-              `Paren,
-              `Plus,
-              `Exp,
-              `Pat,
-              `Typ,
-              `TPat,
-              `Rul,
-              `Mod,
-              `Sig,
-              `MPat,
-              `Label,
-            ],
-            ~f=kind =>
-            change_nth(n, kind, e)
-          );
-      let same = Equality.syntactic_with_annotations_remembering();
-      let listing = Equality.(with_annotations(syntactic));
-      let agree = (same, listing, xs, ys) =>
-        List.for_all(xs, ~f=x =>
-          List.for_all(ys, ~f=y =>
-            !Id.equal(IdTagged.rep_id(x), IdTagged.rep_id(y))
-            || Bool.equal(same(x, y), listing(x, y))
-          )
-        );
-      let (exps, typs) = terms(e);
-      List.for_all(
-        versions,
-        ~f=version => {
-          let (exps', typs') = terms(version);
-          agree(same.exp, listing.exp, exps, exps')
-          && agree(same.exp, listing.exp, exps', exps)
-          && agree(same.typ, listing.typ, typs, typs')
-          && agree(same.typ, listing.typ, typs', typs);
-        },
-      );
-    },
-  );
+    );
+  let members = {
+    MenhirParser.AST.(
+      QCheck.(
+        triple(
+          QCheck_Util.core_exps(
+            make(gen_module_member(~size=2, ~fuel=1, ())),
+          ),
+          QCheck_Util.core_typs(
+            make(gen_signature_member(~size=2, ~fuel=1, ())),
+          ),
+          nat_small,
+        )
+      )
+    );
+  };
+  let name = "Remembering comparisons does not change an answer";
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=2000,
+    ~slow_cases=cases(8),
+    name,
+    /* Comparing all descendants is quadratic. */
+    cases(2),
+    agrees,
+  )
+  /* The generated programs rarely have a member of either sort. */
+  @ QuickAndSlow.law(
+      ~quick=50,
+      ~count=200,
+      name ++ " for module and signature items",
+      members,
+      agrees,
+    );
 };
 
 let parse_completed = (src: string): Exp.t =>
@@ -4454,6 +4501,11 @@ let tests = (
       "The entry of a cast is that of the term it is around",
       `Quick,
       test_cast_has_the_entry_of_its_term,
+    ),
+    test_case(
+      "An edit beside a lifted value reuses the whole tuple",
+      `Quick,
+      test_reuse_lifted_value,
     ),
     test_case(
       "What uses a partial application that is cast is reused",
