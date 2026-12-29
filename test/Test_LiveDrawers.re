@@ -115,8 +115,8 @@ module Drawn = {
             })
        );
 
-  let inspect = (~step=0, ~proof=0, ce: C.Model.t) => {
-    let node = view(ce);
+  let inspect = (~step=0, ~proof=0, ~node=?, ce: C.Model.t) => {
+    let node = Option.value_or_thunk(node, ~default=() => view(ce));
     let m = ce.editor.editor.syntax.measured;
     let numbers = Measured.line_numbers(m);
     let expected = Array.create(~len=List.length(numbers), 0);
@@ -204,9 +204,10 @@ module Drawn = {
   };
 
   /* The last line has exactly one value, equal to an unprobed evaluation. */
-  let check_value = (src, ce: C.Model.t) => {
+  let check_value = (~node=?, src, ce: C.Model.t) => {
+    let node = Option.value_or_thunk(node, ~default=() => view(ce));
     let (expected, _) = Test_TailProbe.evaluate(Test_TailProbe.zipper(src));
-    let drawn = mounted(view(ce), ".below-wrapper.program-value");
+    let drawn = mounted(node, ".below-wrapper.program-value");
     let numbers = Measured.line_numbers(ce.editor.editor.syntax.measured);
     let values =
       List.concat_map(drawn, ~f=((row, wrapper)) =>
@@ -922,8 +923,9 @@ module Replay = {
       "the displayed step computes this call's value",
       Language.Equality.ignoring_ascriptions.exp(v, sample.value),
     );
-    Drawn.check_value(Test_Undo.text_of(m), ce);
-    Drawn.inspect(~step=measured, ce);
+    let node = Drawn.view(ce);
+    Drawn.check_value(~node, Test_Undo.text_of(m), ce);
+    Drawn.inspect(~node, ~step=measured, ce);
   };
 
   /* Deliver real answers synchronously, preserving the page history
@@ -973,6 +975,20 @@ module Replay = {
     displays(back, sample, measured);
     back;
   };
+
+  /* Undo restores the measured stepper as well as its expression. */
+  let undo = () =>
+    with_worker((calc, complete, _) => {
+      let z = Test_TailProbe.zipper("^^probe(1) + 1");
+      let (_, samples) = Test_TailProbe.evaluate(z);
+      let sample =
+        List.hd_exn(Id.Map.find_exn(samples, Test_ProbeSteps.probe_id(z)));
+      let a = Drawn.C.Model.mk(Editor.Model.mk(z, ~root=Exp));
+      let perform = run(calc, complete);
+      let start = perform(two(a, bare("2")), switch_to(0));
+      let measured = exercise(perform, 6, sample, start);
+      ignore(edit_undo(perform, 2, sample, 6, measured));
+    });
 
   /* With two live cells, neither switching calls nor editing and undoing
      can transfer an answer, a step, or a reservation between drawers. */
@@ -1196,8 +1212,17 @@ let tests = (
     ),
   ]
   @ drawn
+  @ [
+    Alcotest.test_case(
+      "undo restores the measured steps on the first 1 of 1 + 1",
+      `Quick,
+      Replay.undo,
+    ),
+  ]
+  /* A complete two-cell history exceeds the quick budget even for one
+     draw. Undo above uses the same actions in a single small cell. */
   @ QuickAndSlow.law(
-      ~quick=1,
+      ~parts=3,
       ~count=12,
       "editing, undo and switching calls and cells keep each drawer with its run",
       QCheck.(
