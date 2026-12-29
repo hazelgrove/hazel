@@ -1620,7 +1620,11 @@ let guards_at_unknown = (ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): list(Typ.t) => {
         go_with(~visits=under(TPat.tyvars_of(tp), visits), ~ana, body)
         |> Option.map(~f=body => Rec(tp, body) |> Typ.temp)
       | (_, Rec(tp, body)) =>
+        /* This guard has the shape of the source, so it doesn't
+           bind the target's recursive name. Close any part taken
+           from the target after the finite walk. */
         go_with(~visits=under(TPat.tyvars_of(tp), visits), ~ana=body, ty)
+        |> Option.map(~f=Typ.subst(ana, tp))
       | (Poly(tp, ty), Poly(tp', ana)) =>
         switch (Typ.shared_binders(ctx, tp, ty, tp', ana)) {
         | Some((tp, ty, ana)) =>
