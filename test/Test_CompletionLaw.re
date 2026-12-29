@@ -627,6 +627,49 @@ let materialized_calls =
     },
   );
 
+/* A completion can insert on both sides of a comment. That leaves
+   the existing comment and the quotes beside it as separate tokens. */
+let beside_comments = {
+  open QCheck.Gen;
+  let* opener = oneof_list(["(", "[", "{"]);
+  let* text = oneof_list(["#", "# hi", "1 #"]);
+  let* quote = oneof_list(["\"", "`"]);
+  let* tail = oneof_list([[], [Edit(Paste(" #"))]]);
+  let range = (hi, lo) => [
+    click(at(hi)),
+    shift(Point(at(lo), Some(ByChar))),
+  ];
+  let all = Edit(ApplyCompletion(All));
+  let bracket = Edit(Insert(opener));
+  let wrap = Edit(Insert(quote));
+  oneof_list([
+    [
+      Edit(Paste(text ++ "\n")),
+      shift(Local(Left, ByChar)),
+      bracket,
+      left,
+      Tab,
+    ],
+    [Edit(Paste(quote ++ "?)" ++ quote))]
+    @ range(2, 0)
+    @ [Edit(Insert("#")), Edit(Move(End)), bracket, ...tail]
+    @ [all],
+    type_keys("#  ")
+    @ range(4, 0)
+    @ [wrap]
+    @ range(5, 4)
+    @ [
+      wrap,
+      Edit(ToggleLineComment),
+      bracket,
+      all,
+      Redo,
+      Edit(Insert(")")),
+      all,
+    ],
+  ]);
+};
+
 let tests = (
   "Completion Law",
   [
@@ -643,5 +686,13 @@ let tests = (
          ~kinds=["offer", "tokens"],
          "Tab and accept-all keep code and insert the offer where shown",
        ),
-  ],
+  ]
+  @ law(
+      ~cases=beside_comments,
+      ~count=30,
+      ~quick=6,
+      ~start,
+      ~kinds=["offer", "tokens"],
+      "Accepting an offer preserves the comments on both sides",
+    ),
 );

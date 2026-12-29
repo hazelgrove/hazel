@@ -24,8 +24,12 @@ let fuses_empty = (left: Segment.t, text: string): bool =>
 
 /* The chip is at the focus of the selection. Keep the text on its own
    side of that point when finding, displaying and accepting the offer. */
-let insertion_caret = z =>
-  z |> Zipper.clear_unparsed_buffer |> Move.unselect_at_focus;
+let insertion_caret = z => {
+  let z = z |> Zipper.clear_unparsed_buffer |> Move.unselect_at_focus;
+  /* An empty hole after an unfinished comment has no width. As for
+     typing, its close still belongs here, before any code delimiter. */
+  Option.value(Zipper.in_comment(z), ~default=z);
+};
 
 /* Every obligation whose insertion zone contains the caret, in ENGINE
    order — landing-site order in the completed program, which is both

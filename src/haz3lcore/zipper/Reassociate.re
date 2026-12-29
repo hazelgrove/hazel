@@ -1352,7 +1352,8 @@ let recut_comments = (~root, ~d, work, code, z: t) => {
       /* An unchanged unfinished comment rules out a later hash.
          It says nothing about a quote released on a later line.
          Keep looking for its mate, advancing only on a nonempty cut. */
-      work == `Quotes && n == 1 ? find(start + 1, old) : z;
+      work == `Quotes && n == 1
+        ? find(start + 1, old) : z;
     } else {
       let covered = List.take(rest, n);
       let (refractors, z) = Zipper.take_manuals(covered, z);
@@ -1554,6 +1555,20 @@ let comment_work = (~writes_hash, (before, (old, now), after)) => {
     fun
     | Token(_, t) => Token.is_quote_delim(t)
     | Whole(p) => Option.exists(Piece.token_of(p), ~f=Token.is_quote_delim);
+  /* Completing forms on both sides of a comment includes it in the
+     difference. Its quotes are released only if it lost a delimiter,
+     even when another comment gained one in the same edit. */
+  let cut_comment = () => {
+    let id =
+      fun
+      | Whole(p) as item when closed(item) => Some(Piece.id(p))
+      | Whole(_)
+      | Token(_, _) => None;
+    let kept = Id.Set.of_list(List.filter_map(now, ~f=id));
+    List.exists(old, ~f=item =>
+      Option.exists(id(item), ~f=id => !Id.Set.mem(kept, id))
+    );
+  };
   let row = changes =>
     switch (Option.first_some(List.last(changes), after)) {
     | None => None
@@ -1566,7 +1581,11 @@ let comment_work = (~writes_hash, (before, (old, now), after)) => {
     None
   | (_, [b]) when closed(b) && Option.is_none(before) => None
   /* A released quote can reach past the end of its old comment. */
-  | _ when List.exists(old, ~f=closed) && List.exists(now, ~f=quote) =>
+  | _
+      when
+        List.exists(old, ~f=closed)
+        && List.exists(now, ~f=quote)
+        && cut_comment() =>
     Some(`Quotes)
   /* Closing a known unfinished end exposes its tail as code.
      No later delimiter existed, so the tail cannot contain another. */
