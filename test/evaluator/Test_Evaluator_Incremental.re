@@ -2073,6 +2073,26 @@ let test_toplevel_cast_edit = () => {
   );
 };
 
+/* Reuse the tuple as a whole. Its child still owns the written id. */
+let test_reuse_lifted_value = () =>
+  List.iter(
+    [
+      "let a : (l=Int) = 1 in 2",
+      "let a : (l=(l=Int)) = 1 in 2",
+      "let a : (l=()) = test true end in 2",
+    ],
+    ~f=src => {
+      let exp = parse_exp(src);
+      let (_, _, prev) = eval_incr(exp);
+      let edited = replace_int_lit(~from=2, ~to_=3, exp);
+      let tuple = nth_top_level_rhs(0, snd(statics_and_elab(edited)));
+      let (actual, _, incr) = eval_incr(~prev, edited);
+      let (expected, _, _) = eval_incr(edited);
+      check(dhexp_typ, src, expected, actual);
+      check(bool, src, true, directly_reused(Exp.rep_id(tuple), incr));
+    },
+  );
+
 /* A partial application that takes a label is cast to its type, and what is
  * bound is the cast. It has an entry of its own, or everything that uses the
  * function would run again. */
@@ -4378,6 +4398,11 @@ let tests = (
       "The entry of a cast is that of the term it is around",
       `Quick,
       test_cast_has_the_entry_of_its_term,
+    ),
+    test_case(
+      "An edit beside a lifted value reuses the whole tuple",
+      `Quick,
+      test_reuse_lifted_value,
     ),
     test_case(
       "What uses a partial application that is cast is reused",

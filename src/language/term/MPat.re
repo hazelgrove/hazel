@@ -68,8 +68,10 @@ let temp: term => t = term => {
 };
 
 /* The module name pattern as a value pattern, keeping its ids: a module
-   binding is a value binding, checked and matched as one. */
-let module_name_id = Id.derive_implicit(~salt="module-name");
+   binding is a value binding, checked and matched as one. The second id is
+   only a tag. A name owns only its first id (Pat.info_ids), so all names
+   can use the same tag without deriving a UUID at each use. */
+let module_name_id = Id.derive_implicit(~salt="module-name", Id.invalid);
 let rec to_pat = (mp: t): TermBase.Pat.t => {
   let at = (term: TermBase.Pat.term) =>
     IdTagged.fast_copy(rep_id(mp), IdTagged.fresh(term));
@@ -77,7 +79,7 @@ let rec to_pat = (mp: t): TermBase.Pat.t => {
   | Var(name) =>
     let id = rep_id(mp);
     IdTagged.mk_internal(
-      [id, module_name_id(id)],
+      [id, module_name_id],
       Var(name): TermBase.Pat.term,
     );
   | Asc(inner, typ) => at(Asc(to_pat(inner), typ))
@@ -87,9 +89,36 @@ let rec to_pat = (mp: t): TermBase.Pat.t => {
   };
 };
 
-let names_module = (p: TermBase.Pat.t): bool =>
+let has_mark = (marker, p: TermBase.Pat.t): bool =>
   switch (IdTagged.ids(p)) {
-  | [id, mark, ..._] => Id.equal(mark, module_name_id(id))
+  | [_, mark, ..._] => Id.equal(mark, marker)
   | [_]
   | [] => false
   };
+
+let names_module = has_mark(module_name_id);
+
+/* A let member can quantify its own type variables, unlike a module name.
+   Both name the whole value even when its only field has that name. */
+let member_id = Id.derive_implicit(~salt="module-member", Id.invalid);
+let rec mark_member = (p: TermBase.Pat.t): TermBase.Pat.t => {
+  let (term, rewrap) = Pat.unwrap(p);
+  switch (term) {
+  | Var(_) =>
+    let id = IdTagged.rep_id(p);
+    {
+      ...p,
+      annotation: {
+        ...p.annotation,
+        ids: [id, member_id, ...List.tl_exn(p.annotation.ids)],
+      },
+    };
+  | Parens(inner) => Parens(mark_member(inner)) |> rewrap
+  | Projector(data, inner) => Projector(data, mark_member(inner)) |> rewrap
+  | Asc(inner, ty) => Asc(mark_member(inner), ty) |> rewrap
+  /* A destructuring pattern still takes its value apart. */
+  | _ => p
+  };
+};
+
+let binds_whole = p => names_module(p) || has_mark(member_id, p);

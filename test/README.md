@@ -40,6 +40,70 @@ The specialized generators keep inputs or relationships that these laws need.
 - `Test_Statics_Binders` draws one binder with several types, and compares the
   plain `let`, the recursive one and the `fix` that it makes.
 
+## Progress and preservation
+
+Every step preserves the program's type. When evaluation stops, the result
+must be a value or have a reason to stop. In a complete program the only
+such reason is an undefined operation, as in `1 / 0`.
+
+Start with **The properties** in [Test_TypeSafety.re](evaluator/Test_TypeSafety.re).
+The laws check the elaboration, the stepper, the evaluator's result and its
+probe samples, including discarded results and individual `test` calls.
+Each edit starts from the original program. The laws check its steps too,
+and run the evaluator with the original cache.
+
+The elaboration checks every argument. After a step a call checked at
+`?` may reveal incompatible types, as in
+`let x : ? = int_of_string in x(true)`. The call still has to keep its
+result type, and the unsatisfied demand for a string explains the stop.
+A constructor stores its argument as data, so the payload must still
+have the declared type. In a complete call the types must agree too.
+
+[Final.re](evaluator/Final.re) looks for a hole, a failed cast or unboxing,
+a static error at the operation, an unbound name or an undefined operation.
+It checks all strict operands. [FinalPattern.re](evaluator/FinalPattern.re)
+checks which fields, tags and literals a pattern can observe. If every
+alternative definitely rejects a value, the displayed result must show
+a missing case at that very match, binding or function. The judge checks
+any reported rejected value against the scrutinee.
+
+A failed cast must also have a visible mark on its operand or the
+offending label. In `let t : (?, ?) = (1, 2) in let (a=_, _) = t in 1`
+the value of `t` has no field `a`. The result marks `(1, 2)` even with
+casts hidden. A failed cast on a folded function marks the fold. The
+result uses the type of the value itself, since checking against the
+demand again can supply missing labels or an implicit type abstraction.
+The judge checks where the result editor can draw each required mark
+using the default settings. A visible hole or an undefined operation
+such as `1 / 0` needs no extra type error.
+
+[FinalOps.re](evaluator/FinalOps.re) checks the data required by a primitive
+and the operands of an error. None calls the evaluator to decide finality.
+
+Both edit streams include incomplete programs, modules and builtins. Each
+draws 80 programs with one edit each. Most programs show one result.
+About one draw in twenty shows every result together. A fifth of those
+use the largest size. More seeds or `QCHECK_LONG=1 QCHECK_LONG_FACTOR=10`
+increase the number of independent programs and edits.
+
+Another 18 draws call a function just below, at and above a literal.
+The function matches a constructor with an unknown payload type and
+uses the signed difference from the literal as a divisor or exponent. This
+checks accepted and rejected values alongside defined and undefined
+operations. These short programs must finish within both limits.
+
+In a full run the stepper follows one path for up to 512 steps while the
+term fits in 3,000 expressions. About a quarter of draws choose at random
+among all offered steps. The rest take the first. A failure reports the
+seed for replaying the choices. The report counts steps, choices beyond
+the first, traces to the end and stops at each bound, separately for
+originals and edits. Evaluation has its own 100,000-step limit. Programs
+drawn by `Programs` must return within that limit. The statics generator
+`Test_Statics_Let.gen_labeled` can draw a recursive call with no base case,
+and an edit can introduce one too. If either runs past the limit, the law
+checks its step prefix and counts the missing evaluation separately.
+Only returned results count as compared.
+
 ## How to Run Tests
 
 ### 1. Using Make
