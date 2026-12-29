@@ -216,14 +216,24 @@ let member_not_found_parts =
     }
   );
 
-let type_member_mismatch_parts = (name, ~expected, ~actual): list(part) => [
-  Text("Type member "),
-  Code(name),
-  Text(" is defined as "),
-  Typ(actual),
-  Text(" but its signature declares "),
-  Typ(expected),
-];
+let type_member_mismatch_parts =
+    (name, ~expected: Typ.t, ~actual: Typ.t): list(part) =>
+  switch (actual.term, expected.term) {
+  | (ProofOf(p), ProofOf(q)) when Grammar.equal_exp_t((_, _) => true, p, q) => [
+      Text("Type member "),
+      Code(name),
+      Text(" and its signature refer to different bindings in "),
+      Typ(actual),
+    ]
+  | _ => [
+      Text("Type member "),
+      Code(name),
+      Text(" is defined as "),
+      Typ(actual),
+      Text(" but its signature declares "),
+      Typ(expected),
+    ]
+  };
 
 let module_missing_members_parts = (names: list(Var.t)): list(part) => [
   Text("Module is missing members required by its signature: "),
