@@ -1738,6 +1738,28 @@ let quoted_binders = d => {
   );
 };
 
+/* Freshening a term binder when printing a result must rename the
+   same root inside type annotations. Its old name cannot escape. */
+let printed_local = d => {
+  let fields = fmt("{type T=%s}", ground(d));
+  let actual = wrap(d, ~declared=false, fields);
+  let test =
+    fmt("(%s:%s.T)%s", witness(d), path(d, "m"), d.int_ ? "==1" : "");
+  let claim =
+    d.other_first
+      ? fmt(
+          "(fun (m:%s) -> %s)(%s)",
+          wrap(d, ~declared=true, fields),
+          test,
+          actual,
+        )
+      : fmt("let m=%s in %s", actual, test);
+  let result = prefix => fmt("{type P=proof_of %s%s end}", prefix, claim);
+  ignore(read_result(result("")));
+  let outer = "let m=1 in ";
+  ignore(read_result(d.shadow ? result(outer) : outer ++ result("")));
+};
+
 let law = (~more=[], ~paths=true, ~count=120, ~quick=4, ~parts=3, name, holds) => {
   let dimensions = [
     ("nested", (d: draw) => !List.is_empty(d.inside)),
@@ -2162,6 +2184,19 @@ let entries = [
     ],
     "alpha equivalence in a proposition extends to roots of type paths",
     quoted_binders,
+  ),
+  law(
+    ~quick=2,
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[
+      ("nested modules", d => !List.is_empty(d.inside)),
+      ("parameters", d => d.other_first),
+      ("shadowing within the proposition", d => d.shadow),
+    ],
+    "freshening a quoted binder preserves its local type paths",
+    printed_local,
   ),
 ];
 
