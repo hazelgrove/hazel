@@ -56,8 +56,9 @@ function audit() {
 async function scratch(page, source, token) {
   await page.locator(".mode-name select").selectOption("Scratch");
   await page.locator("#page").focus();
-  await frames(page);
+  await settle(page);
   await page.locator(".code-editor").first().click({position: {x: 50, y: 10}});
+  await settle(page);
   await page.keyboard.press("Control+a");
   await frames(page);
   await page.evaluate(text => navigator.clipboard.writeText(text), source);
@@ -384,6 +385,17 @@ async function run(url, check) {
     await rows(h);
     await cells(h);
     await firstFit(h);
+    // The hand is open. Closing it and undoing retains keyboard focus.
+    for (const key of ["ArrowRight", "ArrowLeft", "Control+ArrowUp", "Control+z", "Control+Shift+z"]) {
+      await h.page.keyboard.press(key);
+      await settle(h.page);
+      if (key.endsWith("+z")) {
+        const state = await position(h.page);
+        assert.equal(!!state.drawer, key === "Control+z", key + " changes the drawer");
+        assert(await h.page.locator(".live-offside:focus").count(), key + " keeps focus");
+        if (check) assert(state.sample, key + " keeps the focused sample visible");
+      }
+    }
     await firstFit(h, true);
     const stats = await h.page.evaluate(() => {
       const {calls, owner, displays, outside, duplicate} = layout;
