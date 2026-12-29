@@ -131,9 +131,11 @@ type context = {
   inside: bool,
   follows: bool,
 };
+[@deriving eq]
+type colour = (Sort.t, bool);
 type rendered = {
   context,
-  colours: list((Id.t, Sort.t, (Sort.t, bool))),
+  colours: list((Id.t, Sort.t, colour)),
   after: bool,
   node: Node.t,
 };
@@ -196,7 +198,7 @@ let view =
          strict sort equality with the statics-refined sort would spuriously
          flag judgments/contexts/propositions as inconsistent. */
       | (Drv(_), _) => true
-      | _ => sort == data.sort
+      | _ => Sort.equal(sort, data.sort)
       }
     };
 
@@ -341,7 +343,7 @@ let view =
           when
             equal_context(r.context, context)
             && List.for_all(r.colours, ~f=((id, out, old)) =>
-                 colour(id, out) == old
+                 equal_colour(colour(id, out), old)
                ) => r
       | _ =>
         colours := [];

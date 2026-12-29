@@ -437,6 +437,7 @@ let recolour = () => {
   let id = Test_HighlightProjector.tile("1", s.segment) |> Option.value_exn;
   let draw =
       (
+        ~term_data=s.term_data,
         ~refine_sort=(_, x) => x,
         ~buffer_ids=[],
         ~settings=Web.Settings.Model.init,
@@ -447,7 +448,7 @@ let recolour = () => {
       ~settings,
       ~measured,
       ~buffer_ids,
-      ~term_data=s.term_data,
+      ~term_data,
       ~font_metrics=Web.FontMetrics.init,
       ~shape_map=s.shape_map,
       ~refractor_rows=s.refractor_rows,
@@ -480,6 +481,25 @@ let recolour = () => {
   compare("sort from the caller", m =>
     draw(~refine_sort=(k, sort) => Id.equal(k, id) ? Sort.Pat : sort, m)
   );
+  /* Each answer can change without the other. A derivation sort
+     stays consistent with the original expression. */
+  compare("sort alone", m =>
+    draw(
+      ~refine_sort=(k, sort) => Id.equal(k, id) ? Sort.Drv(Pat) : sort,
+      m,
+    )
+  );
+  let data = Id.Map.find_exn(s.term_data, id);
+  let term_data =
+    Id.Map.set(
+      s.term_data,
+      ~key=id,
+      ~data={
+        ...data,
+        sort: Pat,
+      },
+    );
+  compare("consistency alone", m => draw(~term_data, m));
   compare("unparsed buffer", m => draw(~buffer_ids=[id], m));
   let settings = Web.Settings.Model.init;
   compare("whitespace", m =>
