@@ -497,12 +497,15 @@ let joins_dot = p =>
 
 /* The minus of a number: the two print as `-5`. Before another sign the
    space stays, since two adjacent minuses form a single operator. */
-let is_sign_of = (minus: Piece.t, number: Piece.t): bool =>
-  switch (minus, number) {
-  | (
-      Tile({ form: Form.Compound(UnaryMinus), _ }),
-      Tile({ form: Form.Tok(n), _ }),
-    ) =>
+let is_unary_minus = (p: Piece.t): bool =>
+  switch (p) {
+  | Tile({ form: Form.Compound(UnaryMinus), _ }) => true
+  | _ => false
+  };
+
+let is_unsigned_number = (p: Piece.t): bool =>
+  switch (p) {
+  | Tile({ form: Form.Tok(n), _ }) =>
     !Token.begins_with_potential_operator(n)
     && (Token.is_int(n) || Token.is_float(n))
   | _ => false
@@ -1462,7 +1465,8 @@ and seg_loop =
     seg_finish(acc_rev, build_tile_doc(s, t, rest))
 
   /* The sign hugs the digits in a number. */
-  | [minus, number, ...rest] when is_sign_of(minus, number) =>
+  | [minus, number, ...rest]
+      when is_unary_minus(minus) && is_unsigned_number(number) =>
     seg_loop(s, [piece_doc(minus), ...acc_rev], [number, ...rest])
 
   /* Single-token prefix (leading +): keep attached via Space */
@@ -1686,16 +1690,15 @@ let keep_items = (s: doc_context, outputs: list(output)): list(output) => {
    next Format measure less than this one and break lines elsewhere. */
 let hug_signs: Segment.t => Segment.t =
   Segment.map_deep(seg =>
-    List.fold_right(
-      seg,
-      ~init=[],
-      ~f=(p, after) => {
-        let next = List.drop_while(after, ~f=Piece.is_whitespace);
-        switch (next) {
-        | [n, ..._] when is_sign_of(p, n) => [p, ...next]
+    List.fold_right(seg, ~init=[], ~f=(p, after) =>
+      if (is_unary_minus(p)) {
+        switch (List.drop_while(after, ~f=Piece.is_whitespace)) {
+        | [n, ..._] as next when is_unsigned_number(n) => [p, ...next]
         | _ => [p, ...after]
         };
-      },
+      } else {
+        [p, ...after];
+      }
     )
   );
 
