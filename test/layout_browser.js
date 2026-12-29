@@ -26,8 +26,8 @@ function audit() {
   function tick() { ++frame; requestAnimationFrame(tick); }
   requestAnimationFrame(tick);
   window.layout = {owner: 0, calls: [], outside: 0, displays: 0, duplicate: 0};
-  // Wait for typing to reach the evaluator. A short pause of four
-  // frames can charge a delayed evaluation to the following key.
+  // The old and new program can have the same value. Use the first reply
+  // to distinguish a new evaluation from the idle cell before typing.
   layout.acknowledged = 0;
   const post = Worker.prototype.postMessage;
   Worker.prototype.postMessage = function(...args) {
@@ -151,7 +151,15 @@ async function harness(browser, url, check) {
     const done = evaluates && await page.evaluate(() => layout.acknowledged);
     const before = await total();
     await page.keyboard.press(name);
-    if (evaluates) await page.waitForFunction(n => layout.acknowledged > n, done);
+    if (evaluates) {
+      // The first message can be the liveness ping. Wait until this cell
+      // has applied the result, then include the layouts of its rendering.
+      await page.waitForFunction(n => {
+        const status = document.getElementById("dynamics") ??
+          document.querySelector(".code-editor.selected")?.closest(".cell")?.querySelector(".cell-result");
+        return layout.acknowledged > n && !!status?.querySelector(".status.ok");
+      }, done);
+    }
     await settle(page);
     (counts[group] ??= []).push(await total() - before);
     return position(page);
@@ -385,6 +393,28 @@ async function taller(page) {
     await page.locator("#main").evaluate((el, y) => { el.scrollTop = y; }, top);
     await settle(page);
   };
+  // A scroll in the resize handler needs the new height on the first paint.
+  await scroll(420);
+  const oldLast = await last();
+  await page.evaluate(() => {
+    const main = document.querySelector("#main");
+    layout.firstRows = new Promise(resolve => {
+      window.addEventListener("resize", () => {
+        main.scrollTop += 10;
+        requestAnimationFrame(() => resolve(Array.from(
+          document.querySelectorAll(".offside-wrapper"), n => Number(n.dataset.row))));
+      }, {once: true});
+    });
+  });
+  await page.setViewportSize({width: 820, height: 900});
+  const first = await page.evaluate(() => layout.firstRows);
+  await settle(page);
+  near(await page.locator("#main").evaluate(el => el.scrollTop), 430, "scroll while growing");
+  assert(first.at(-1) >= oldLast + 15, "new rows on the first paint");
+  assert.deepEqual(first, await page.locator(".offside-wrapper").evaluateAll(
+    nodes => nodes.map(n => Number(n.dataset.row))), "first larger frame has all the probes");
+
+  await page.setViewportSize({width: 820, height: 400});
   await scroll(0);
   const before = await last();
   await page.setViewportSize({width: 820, height: 900});
@@ -409,16 +439,30 @@ async function breadcrumbs(page) {
   const path = async width => {
     await page.setViewportSize({width, height: 600});
     await settle(page);
-    return page.locator("#sample-focus-bar .breadcrumbs").evaluate(bar => ({
-      fits: bar.scrollWidth <= bar.clientWidth,
-      names: Array.from(bar.querySelectorAll(".breadcrumb-entry"), n => n.innerText)
-    }));
+    return page.locator("#sample-focus-bar .breadcrumbs").evaluate(bar => {
+      const focus = bar.querySelector(".breadcrumb-entry.focused");
+      const name = focus.querySelector(".breadcrumb-name") ?? focus;
+      return {
+        fits: bar.scrollWidth <= bar.clientWidth,
+        names: Array.from(bar.querySelectorAll(".breadcrumb-entry"), n => n.innerText),
+        focused: focus.innerText,
+        inView: name.clientWidth > 0 && focus.getBoundingClientRect().right <= bar.getBoundingClientRect().right,
+        readable: name.scrollWidth <= name.clientWidth,
+        tooltip: focus.title
+      };
+    });
   };
   const wide = await path(900);
   assert(wide.fits && wide.names.length >= 4, "all calls visible");
   const small = await path(540);
   assert(small.fits && small.names.length < wide.names.length, "collapse calls when the bar narrows");
   assert.deepEqual(await path(900), wide, "recover the call path without a key");
+  const narrow = await path(400);
+  assert.equal(narrow.focused, "function0", "keep the selected call");
+  assert(narrow.fits && narrow.inView && narrow.readable, "the entire focused name fits without outer calls");
+  const tiny = await path(300);
+  assert(tiny.fits && tiny.inView && tiny.tooltip.includes("function0"), "one long call stays accessible");
+  assert.deepEqual(await path(900), wide, "recover from a single call");
   // A menu needs its sample's final position. Its non-clipping display
   // must not be measured a second time in the same frame.
   await display.locator(".sample").first().click({button: "right"});

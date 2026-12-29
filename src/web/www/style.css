@@ -372,6 +372,8 @@ textarea {
 }
 
 #sample-focus-bar .title {
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 0.85em;
   font-family: var(--ui-font);
   color: var(--text-inverse);
@@ -403,12 +405,22 @@ textarea {
 }
 
 #sample-focus-bar .breadcrumb-entry {
+  min-width: 0;
   cursor: pointer;
   padding: 0 0.4em;
   border-radius: 1em;
   color: var(--text-accent);
   transition: background-color 0.1s;
   position: relative;
+}
+
+/* When one name is wider than the bar, shorten only the text.
+   The pin sits outside the entry. */
+#sample-focus-bar .breadcrumb-name {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 #sample-focus-bar .breadcrumb-entry:hover {
