@@ -882,4 +882,516 @@ let visible = [
   ),
 ];
 
-let tests = ("Module name laws", List.concat(visible));
+/* Two implementations of a two-element interface. Nothing in a client
+   uses an unknown type. The representation may be printed for the person
+   running the program. Only an observation made by the *program* is
+   required to agree. Run the round trip through ? separately. */
+module Abstract = {
+  type representation =
+    | Ints
+    | Bools
+    | Pairs
+    | Functions;
+  type context =
+    | Call
+    | PairLeft
+    | PairRight
+    | Ignore
+    | Branch(bool)
+    | Local;
+  type example = {
+    d: draw,
+    repr: representation,
+    table: (bool, bool),
+    program: list(context),
+  };
+
+  let generate = {
+    open Gen;
+    let* d = gen;
+    let* repr = oneof_list([Ints, Bools, Pairs, Functions]);
+    let* table = pair(bool, bool);
+    let+ program =
+      list_size(
+        int_range(0, 4),
+        oneof_list([
+          Call,
+          Call,
+          PairLeft,
+          PairRight,
+          Ignore,
+          Branch(true),
+          Branch(false),
+          Local,
+        ]),
+      );
+    {
+      d,
+      repr,
+      table,
+      program,
+    };
+  };
+
+  let shrink = (e, yield) => {
+    switch (e.program) {
+    | [] => ()
+    | [_, ...rest] =>
+      yield({
+        ...e,
+        program: rest,
+      })
+    };
+    shrink(e.d, d =>
+      yield({
+        ...e,
+        d,
+      })
+    );
+    if (Poly.(e.repr != Ints)) {
+      yield({
+        ...e,
+        repr: Ints,
+      });
+    };
+  };
+
+  /* A polymorphic client and its independent denotation on the public
+     indices 0 and 1. The client only chooses, transports, or calls. */
+  let client = e => {
+    let start = e.d.int_ ? ("x", false) : ("y", true);
+    let (expr, index) =
+      List.fold(e.program, ~init=start, ~f=((v, i), op) =>
+        switch (op) {
+        | Call => (fmt("k(%s)", v), i ? snd(e.table) : fst(e.table))
+        | PairLeft => (fmt("(l=%s,r=y).l", v), i)
+        | PairRight => (fmt("(l=x,r=%s).r", v), i)
+        | Ignore => (fmt("(let _=%s in y)", v), true)
+        | Branch(b) => (
+            fmt("(if %s then %s else x)", Bool.to_string(b), v),
+            b && i,
+          )
+        | Local => (fmt("(let u=%s in u)", v), i)
+        }
+      );
+    ("typfun a -> fun (x:a,y:a,k:(a -> a)) -> " ++ expr, index);
+  };
+
+  let named = b => b ? "y" : "x";
+  let number = b => b ? "1" : "0";
+  let hidden = "{type T; let x:T; let y:T; let step:T -> T; let read:T -> Int}";
+  let implementation = (e, repr, swap) => {
+    /* No dynamic casts in the implementation either. Swap the encodings
+       and conjugate the transition table by the same permutation. */
+    let (ty, a, b, inspect) =
+      switch (repr) {
+      | Ints => ("Int", "0", "1", "z")
+      | Bools => ("Bool", "false", "true", "(if z then 1 else 0)")
+      | Pairs => (
+          "(k=Int,pad=Bool)",
+          "(k=0,pad=false)",
+          "(k=1,pad=true)",
+          "z.k",
+        )
+      | Functions => (
+          "Int -> Int",
+          "(fun (n:Int) -> 0)",
+          "(fun (n:Int) -> 1)",
+          "z(0)",
+        )
+      };
+    let (x, y) = swap ? (b, a) : (a, b);
+    fmt(
+      "{type T=%s; let x:T=%s; let y:T=%s; let read(z:T)=if %s==%s then 0 else 1; let step(z:T)=if read(z)==0 then %s else %s}",
+      ty,
+      x,
+      y,
+      inspect,
+      number(swap),
+      named(fst(e.table)),
+      named(snd(e.table)),
+    );
+  };
+
+  let scope = (e, repr, swap) =>
+    fmt(
+      "type Id=%s in module A:Id=%s in ",
+      hidden,
+      implementation(e, repr, swap),
+    );
+
+  let closed = source => {
+    if (String.contains(source, '?')) {
+      fail(source, "the hiding law excludes unknowns");
+    };
+    clean(source);
+  };
+
+  let public_result = (source, expected) => {
+    let c = closed(source);
+    let ty = Eval.elaborated_type(c.infos, c.exp);
+    if (!
+          Typ.equal_up_to_aliases(
+            Builtins.ctx_init(Some(Int)),
+            ty,
+            Typ.fresh_atom(Int),
+          )) {
+      fail(source, "public observation has type " ++ Typ.pretty_print(ty));
+    };
+    expect(source, "public observation", expected, value(c));
+  };
+
+  let reject = source => {
+    let c = check(source);
+    if (List.is_empty(c.errors)) {
+      fail(source, "accepted an ill-typed client");
+    };
+    c;
+  };
+
+  let observed = (e, repr, swap) => {
+    let (body, i) = client(e);
+    let selected =
+      by(e.d, "A", b => fmt("%s.read(p@<%s.T>(A.x,%s.y,A.step))", b, b, b));
+    public_result(
+      scope(e, repr, swap) ++ fmt("let p=%s in %s", body, selected),
+      number(i),
+    );
+  };
+
+  let equivalent = e => {
+    observed(e, Ints, false);
+    observed(e, e.repr, true);
+  };
+
+  /* For a map h of the two indices, transport both the arguments and
+     the callback. k' (h i) = h (k i) is well-defined even if h is
+     constant. A bijection alone cannot test invariance under identifying
+     inputs, since it preserves the result of comparing them. */
+  let parametric = e => {
+    let (body, i) = client(e);
+    let run = h => {
+      let n = b => number(h(b));
+      let f =
+        fmt(
+          "fun (z:Int) -> if z==%s then %s else %s",
+          n(false),
+          n(fst(e.table)),
+          n(snd(e.table)),
+        );
+      public_result(
+        fmt(
+          "let p=%s in let f=%s in p@<Int>(%s,%s,f)",
+          body,
+          f,
+          n(false),
+          n(true),
+        ),
+        n(i),
+      );
+    };
+    run(Fn.id);
+    run(b => !b);
+    run(_ => e.d.shadow);
+  };
+
+  let saved = e => {
+    let d = e.d;
+    let name = d.other_first ? "Shape" : "T";
+    let rename = s => String.substr_replace_all(s, ~pattern="T", ~with_=name);
+    let at = path(d, "Shape");
+    let sel = at ++ "." ++ name;
+    let pre =
+      fmt(
+        "module A:%s=%s in module Shape=%s in let original:%s=%s.x in type Shape=%s in ",
+        rename(hidden),
+        rename(implementation(e, e.repr, d.shadow)),
+        wrap(d, ~declared=false, "A"),
+        sel,
+        at,
+        sel,
+      );
+    let rhs =
+      by(d, at, b =>
+        fmt("let it:%s.%s=original in %s.read((it:Shape))", b, name, b)
+      );
+    let c = closed(pre ++ rhs);
+    let (ctx, ty) = at_it(c);
+    let text = inspect(ctx, ty);
+    reads(c.source, ctx, ty, text);
+    if (Typ.has_unknown(ty)
+        || !Typ.equal_up_to_aliases(ctx, ty, Show.read(ctx, sel))) {
+      fail(c.source, "lost the hidden owner of " ++ text);
+    };
+    expect(c.source, "read through a second name", "0", value(c));
+  };
+
+  let fresh = e => {
+    let pre = scope(e, e.repr, false);
+    let other = e.d.other_first ? "A" : implementation(e, e.repr, false);
+    let both = pre ++ "module B:Id=" ++ other ++ " in ";
+    public_result(both ++ "B.read(B.x)", "0");
+    ignore(reject(both ++ "B.read(A.x)"));
+    ignore(reject(both ++ "A.read(B.x)"));
+    let escaped = "let z=(" ++ pre ++ "A.x) in z";
+    ignore(reject(escaped));
+    /* Returning the owner as well must provide a usable path. */
+    public_result(
+      "module Q=(" ++ pre ++ "{module B=A;let v=A.x}) in Q.B.read(Q.v)",
+      "0",
+    );
+  };
+  /* Equality is forbidden by the type, including under a constructor.
+     The concrete control rules out a parser or shape error. */
+  let equality = (~variable, e) => {
+    let wrap = (ty, v) =>
+      switch (e.d.alias) {
+      | Direct => v
+      | Pair => fmt("(%s,1)", v)
+      | Lift => fmt("(item=%s)", v)
+      | Block => fmt("[%s]", v)
+      | Match => fmt("(Pack(%s):Box(%s))", v, ty)
+      | Parens => fmt("{let item=%s}", v)
+      };
+    let test = (ty, v) => {
+      let side = wrap(ty, v);
+      fmt("%s %s %s", side, e.d.other_first ? "==" : "!=", side);
+    };
+    let pre = "type Box(t)= + Pack(t) in ";
+    ignore(closed(pre ++ test("Int", "1")));
+    let bad =
+      variable
+        ? "typfun a -> fun (x:a) -> " ++ test("a", "x")
+        : scope(e, e.repr, false) ++ test("A.T", "A.x");
+    let c = reject(pre ++ bad);
+    if (!
+          List.exists(c.errors, ~f=text =>
+            String.is_substring(String.lowercase(text), ~substring="compar")
+          )) {
+      fail(
+        c.source,
+        "expected an equality diagnostic\n"
+        ++ String.concat(~sep="\n", c.errors),
+      );
+    };
+  };
+
+  /* This is a progress test, *outside* the representation law. judge
+     skips terms containing ?. Ask the progress predicate directly at
+     the public result, both after evaluation and at the end of stepping. */
+  let round_trip = e => {
+    let rhs = by(e.d, "A", b => fmt("A.read(((A.x:?):%s.T))", b));
+    let c = clean(scope(e, e.repr, e.d.shadow) ++ rhs);
+    let ty = Typ.fresh_atom(Int);
+    let finished = (where, result) => {
+      switch (Test_TypeSafety.progress(result, ~next=None, ty)) {
+      | Holds => ()
+      | Fails({ why, _ }) => fail(c.source, where ++ " " ++ why)
+      };
+      expect(c.source, where, "0", Eval.printed_with_ascriptions(result));
+    };
+    let (result, state) =
+      Evaluator.evaluate(
+        ~eval_info=
+          Eval.eval_info_with_probes(
+            {
+              all: true,
+              own: [],
+            },
+            c.exp,
+            c.infos,
+          ),
+        ~env=Builtins.env_init,
+        c.elab,
+      );
+    switch (Test_TypeSafety.nothing_stuck_inside(state)) {
+    | Holds => ()
+    | Fails({ why, _ }) => fail(c.source, why)
+    };
+    finished("evaluator", result);
+    let rec steps = (fuel, term) => {
+      if (fuel == 0) {
+        fail(c.source, "round trip took over 300 steps");
+      };
+      switch (Eval.single_step(term)) {
+      | Some(next) => steps(fuel - 1, next)
+      | None => finished("stepper", term)
+      };
+    };
+    steps(300, c.elab);
+  };
+
+  /* Applied paths compare the operator and every argument. Two copies
+     of exactly the same module literal are different arguments. */
+  let applicative = (~short, e) => {
+    let (make, maker) =
+      short
+        ? (
+          "Make",
+          fmt(
+            "module Make@<a>(Arg:Key)=(%s:Id) in ",
+            implementation(e, e.repr, false),
+          ),
+        )
+        : (
+          "make",
+          fmt(
+            "let make:poly a -> Key -> Id=typfun a -> fun arg -> %s in ",
+            implementation(e, e.repr, false),
+          ),
+        );
+    let pre =
+      fmt(
+        "type Id=%s in type Key={let tag:Int} in type N=Int in %smodule A={let tag=0} in module C={let tag=0} in let f=%s in ",
+        hidden,
+        maker,
+        make,
+      );
+    let path = make ++ "@<Int>(A)";
+    let declarations = pre ++ "let m=" ++ path ++ " in ";
+    let arg = e.d.other_first ? "N" : "Int";
+    let same =
+      by(e.d, "A", b =>
+        fmt("let n=f@<%s>(%s) in n.read((m.x:%s.T))", arg, b, path)
+      );
+    public_result(declarations ++ same, "0");
+    ignore(
+      reject(declarations ++ fmt("let c=%s@<Int>(C) in c.read(m.x)", make)),
+    );
+    let unstable = make ++ "@<Int>(if true then A else C)";
+    ignore(reject(pre ++ unstable ++ ".read(" ++ unstable ++ ".x)"));
+    public_result(
+      pre ++ "let one=" ++ unstable ++ " in one.read(one.x)",
+      "0",
+    );
+  };
+
+  let law = (~aims=[], ~quick=3, ~count=72, name, holds) => {
+    let goals =
+      List.map(aims, ~f=((title, used)) =>
+        (QuickAndSlow.aim(~minimum=count / 24, title), used)
+      );
+    let print = e => scope(e, e.repr, true) ++ fst(client(e));
+    QuickAndSlow.law(
+      ~quick,
+      ~count,
+      ~parts=2,
+      ~aims=List.map(goals, ~f=fst),
+      name,
+      QCheck.make(~print, ~shrink, generate),
+      e => {
+        List.iter(goals, ~f=((goal, used)) =>
+          if (used(e)) {
+            QuickAndSlow.reach(goal);
+          }
+        );
+        holds(e);
+        true;
+      },
+    );
+  };
+  let transitions = [
+    (
+      "function applications",
+      e => List.mem(e.program, Call, ~equal=Poly.equal),
+    ),
+    ("constant functions", e => Bool.equal(fst(e.table), snd(e.table))),
+    ("permutations", e => !Bool.equal(fst(e.table), snd(e.table))),
+  ];
+  let representation = (
+    "function representations",
+    e => Poly.(e.repr == Functions),
+  );
+  let operators = [
+    ("inequalities", e => !e.d.other_first),
+    ("sums", e => Poly.(e.d.alias == Match)),
+    ("lists", e => Poly.(e.d.alias == Block)),
+    ("tuples", e => Poly.(e.d.alias == Pair || e.d.alias == Lift)),
+  ];
+
+  let reynolds =
+    law(
+      ~aims=transitions,
+      "changing the encoding commutes with a polymorphic client",
+      parametric,
+    );
+  let hidden_laws = [
+    law(
+      ~aims=[representation, ...transitions],
+      "without unknowns a hidden representation cannot be distinguished",
+      equivalent,
+    ),
+    law(
+      ~aims=[
+        representation,
+        ("nested paths", e => !List.is_empty(e.d.inside)),
+      ],
+      "a hidden type survives second names and a type called Shape",
+      saved,
+    ),
+    law(
+      ~aims=[representation, ("new view", e => e.d.other_first)],
+      "each seal is fresh and its owner must leave with it",
+      fresh,
+    ),
+    law(
+      ~aims=operators,
+      "hidden components have no public equality",
+      equality(~variable=false),
+    ),
+    law(
+      ~aims=[representation],
+      ~quick=1,
+      ~count=32,
+      "a hidden value cast back through unknown makes progress",
+      round_trip,
+    ),
+  ];
+  let variable_law =
+    law(
+      ~aims=operators,
+      "polymorphic components have no equality",
+      equality(~variable=true),
+    );
+  let calls =
+    law(
+      ~aims=[representation],
+      "the same function on the same path denotes one type",
+      applicative(~short=false),
+    );
+  let short_calls =
+    law(
+      ~aims=[representation],
+      "short module parameters give the same applicative paths",
+      applicative(~short=true),
+    );
+};
+
+/* Advance once at each language change. All generators are compiled
+   and typechecked even before their syntax is available. */
+type stage =
+  | Visible
+  | Hidden
+  | Calls
+  | Short;
+let stage = Visible;
+let variable_equality = false;
+let tests = {
+  open Abstract;
+  let extra =
+    switch (stage) {
+    | Visible => []
+    | Hidden => hidden_laws
+    | Calls => hidden_laws @ [calls]
+    | Short => hidden_laws @ [calls, short_calls]
+    };
+  (
+    "Module name laws",
+    List.concat(
+      visible
+      @ [reynolds]
+      @ extra
+      @ (variable_equality ? [variable_law] : []),
+    ),
+  );
+};
