@@ -199,11 +199,15 @@ let render_table: list((string, string)) = [
   ({|Input([Value("v")])|}, "input{value=v}"),
   (
     {|Input([Disabled(true), Checked(true), Selected(true), ReadOnly(true), Required(true), AutoFocus(true)])|},
-    "input[autofocus=,checked=,disabled=,readonly=readonly,required=required,selected=selected]",
+    "input[autofocus=,disabled=,readonly=readonly,required=required]{checked=true,selected=true}",
   ),
   (
     {|Input([Disabled(false), Checked(false), Selected(false), ReadOnly(false), Required(false), AutoFocus(false)])|},
-    "input",
+    "input{checked=false,selected=false}",
+  ),
+  (
+    {|Select([], [Option([Selected(false)], "a"), Option([Selected(true)], "b")])|},
+    "select(option{selected=false}('a') option{selected=true}('b'))",
   ),
   (
     {|Td([MaxLength(3), ColSpan(2), RowSpan(4)], [])|},

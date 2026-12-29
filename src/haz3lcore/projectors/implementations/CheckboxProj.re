@@ -42,22 +42,7 @@ module M: Projector = {
     | None => failwith("Checkbox: Toggle: lift failed")
     };
 
-  /* The element can differ from the last view without the virtual DOM knowing,
-   * so a plain `checked` property, written only when it differs between two
-   * views, can leave the box wrong. As `Attr.string_property("value", _)` does
-   * for text inputs, use virtual_dom's SoftSetHook, which compares with the
-   * element. */
-  let checked = (b: bool): Attr.t =>
-    Attr.property(
-      "checked",
-      Js_of_ocaml.Js.Unsafe.(
-        meth_call(
-          global,
-          "SoftSetHook",
-          [|inject(Js_of_ocaml.Js.bool(b))|],
-        )
-      ),
-    );
+  let checked = WebUtil.bool_property("checked");
 
   let focusable = Focusable.non;
   let elaborate_syntax = false;
