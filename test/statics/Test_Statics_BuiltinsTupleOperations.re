@@ -986,28 +986,37 @@ module GroupByLabel = {
       )
     ),
     test_case(
-      "A deferred pivot still checks the supplied table",
+      "A call with a deferred label still checks the argument supplied",
       `Quick,
       () => {
         open Language;
         let mark =
           Alcotest.testable(Fmt.using(Mark.show, Fmt.string), equal_mark);
-        let table = (arg, expected) => {
-          let call = parse_exp("group_by_label(" ++ arg ++ ", _)");
+        let marks = (f, arg, expected) => {
+          let text = f ++ "(" ++ arg ++ ", _)";
+          let call = parse_exp(text);
           switch (call.term) {
           | DeferredAp(_, [first, _]) =>
             let id = Exp.rep_id(TupleEntry.value(first));
             let info =
               Option.value_exn(Statics.Map.lookup_exp(id, statics(call)));
-            check(Alcotest.list(mark), arg, expected, info.marks);
+            check(Alcotest.list(mark), text, expected, info.marks);
           | _ => fail("expected a deferred call")
           };
         };
-        let bad = [Mark.BuiltinError(ArgumentMustBeListOfTuples)];
-        table("5", bad);
-        table("[5]", bad);
-        table("?", []);
-        table({|[(k="x", n=1)]|}, []);
+        let no_table = [Mark.BuiltinError(ArgumentMustBeListOfTuples)];
+        marks("group_by_label", "5", no_table);
+        marks("group_by_label", "[5]", no_table);
+        marks("group_by_label", "?", []);
+        marks("group_by_label", {|[(k="x", n=1)]|}, []);
+        List.iter(
+          ["project_labels", "select_labels", "omit_labels"],
+          ~f=f => {
+            marks(f, "5", [Mark.BuiltinError(ArgumentMustBeTuple)]);
+            marks(f, "?", []);
+            marks(f, {|(k="x", n=1)|}, []);
+          },
+        );
       },
     ),
     test_case("group_by_label with single deferral - arity error", `Quick, () => {
