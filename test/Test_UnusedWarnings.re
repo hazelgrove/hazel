@@ -3,14 +3,15 @@ open Language;
 open Test_Statics_Prelude;
 
 /* Extract the set of variable names that have UnusedVar warnings */
-let unused_warnings = (s: Statics.Map.t): list(string) =>
-  Id.Map.fold(s, ~init=[], ~f=(~key as _id, ~data as info: Info.t, acc) =>
+let unused_by = (key, s: Statics.Map.t) =>
+  Id.Map.fold(s, ~init=[], ~f=(~key as id, ~data as info: Info.t, acc) =>
     switch (Info.warnings_of(info)) {
-    | [Pat(UnusedVar(name))] => [name, ...acc]
+    | [Pat(UnusedVar(name))] => [key(id, name), ...acc]
     | _ => acc
     }
-  )
-  |> List.sort(~compare=String.compare);
+  );
+let unused_warnings = s =>
+  unused_by((_, name) => name, s) |> List.sort(~compare=String.compare);
 
 let check_unused = (name, input, expected_unused) =>
   test_case(
@@ -229,13 +230,13 @@ module Mentions = {
 
   type program = {
     text: string,
-    /* Each binding of a module, by its name, with how often it is mentioned. */
-    mentions: list((string, int)),
+    /* Position in the outer bindings, spelling, and mention count. */
+    mentions: list(((int, string), int)),
   };
-  let sorted = List.sort(~compare=Poly.compare);
+  let sorted = xs => List.sort(xs, ~compare=Poly.compare);
   let show = mentions =>
-    List.map(mentions, ~f=((name, n)) =>
-      Printf.sprintf("%s %d times", name, n)
+    List.map(mentions, ~f=(((index, name), n)) =>
+      Printf.sprintf("%s[%d] %d times", name, index, n)
     )
     |> String.concat(~sep=", ");
 
@@ -249,8 +250,8 @@ module Mentions = {
           mentions: {
             let times = n => List.count(used, ~f=Int.equal(n));
             sorted(
-              List.map(scope, ~f=((name, n)) => (name, times(n)))
-              @ List.init(times(declared), ~f=_ => ("B", 1)),
+              List.map(scope, ~f=((name, n)) => ((n, name), times(n)))
+              @ List.init(times(declared), ~f=_ => ((declared, "B"), 1)),
             );
           },
         };
@@ -262,9 +263,30 @@ module Mentions = {
     go(0, [], "", []);
   };
 
-  /* The same of a program that statics has read: what names each module's
-     binding, for the cursor. */
-  let found = (m: Statics.Map.t): list((string, int)) =>
+  /* The generator numbers the enclosing bindings in source order.
+     Read the ids from their patterns, independently of which binding
+     statics thinks each use refers to. Only signatures add other Bs. */
+  let key_of = program => {
+    let rec outer = (e: Exp.t) =>
+      switch (e.term) {
+      | ModuleExp(mp, _, body) => [
+          Option.value_exn(MPat.name_id(mp)),
+          ...outer(body),
+        ]
+      | Let(p, _, body) => [
+          List.hd_exn(Pat.bindings(p)).id,
+          ...outer(body),
+        ]
+      | _ => []
+      };
+    let ids = outer(program);
+    (id, name) => (
+      List.findi(ids, ~f=(_, candidate) => Id.equal(candidate, id))
+      |> Option.value_map(~f=fst, ~default=declared),
+      name,
+    );
+  };
+  let found = (key, m: Statics.Map.t) =>
     Id.Map.fold(m, ~init=[], ~f=(~key as id, ~data as info: Info.t, found) =>
       switch (info) {
       | InfoPat({ user_term: { term: Var(name), _ }, _ })
@@ -281,12 +303,31 @@ module Mentions = {
                     Id.equal(id', Info.id_of(info))
                   )
              );
-        [(name, referring), ...found];
+        [(key(id, name), referring), ...found];
       /* Only a module has one of these names. */
       | _ => found
       }
     )
     |> sorted;
+
+  let shadowed =
+    test_case(
+      "a reference to an older module counts at that binder",
+      `Quick,
+      () => {
+        let text = "module B={let x=1} in module B={let x=B.x} in module B={let x=3} in module B={let x=4} in 0";
+        let program = parse_exp(text);
+        let m = statics_unchecked(program);
+        check(
+          Alcotest.(list(pair(string, int))),
+          text,
+          [("B", 1), ("B", 0), ("B", 0), ("B", 0)],
+          List.map(found(key_of(program), m), ~f=(((_, name), n)) =>
+            (name, n)
+          ),
+        );
+      },
+    );
 
   let law =
     QuickAndSlow.law(
@@ -298,24 +339,32 @@ module Mentions = {
         program,
       ),
       ({ text, mentions }) => {
-        let m = statics_unchecked(parse_exp(text));
+        let exp = parse_exp(text);
+        let key = key_of(exp);
+        let m = statics_unchecked(exp);
         let unused =
-          List.filter(
-            unused_warnings(m),
-            ~f=List.mem(names, ~equal=String.equal),
-          );
+          List.filter(unused_by(key, m), ~f=((_, name)) =>
+            List.mem(names, name, ~equal=String.equal)
+          )
+          |> sorted;
         let unmentioned =
           List.filter_map(mentions, ~f=((name, n)) =>
             n == 0 ? Some(name) : None
           );
-        if (!List.equal(String.equal, unused, unmentioned)) {
+        if (!Poly.equal(unused, unmentioned)) {
           QCheck.Test.fail_reportf(
             "called unused: %s",
-            String.concat(~sep=", ", unused),
+            String.concat(
+              ~sep=", ",
+              List.map(unused, ~f=((i, x)) =>
+                Printf.sprintf("%s[%d]", x, i)
+              ),
+            ),
           );
         };
-        Poly.equal(found(m), mentions)
-        || QCheck.Test.fail_reportf("referred to: %s", show(found(m)));
+        let actual = found(key, m);
+        Poly.equal(actual, mentions)
+        || QCheck.Test.fail_reportf("referred to: %s", show(actual));
       },
     );
 };
@@ -777,5 +826,6 @@ let tests = (
       [],
     ),
   ]
+  @ [Mentions.shadowed]
   @ Mentions.law,
 );
