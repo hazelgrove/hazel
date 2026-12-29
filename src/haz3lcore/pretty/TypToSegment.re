@@ -31,7 +31,10 @@ let prepare =
     (as_shown ? Typ.as_shown(shown) : shown)
     |> Typ.cut_to_show
     |> Typ.forget_tokens
-    |> Typ.members_as_written;
+    /* [show] already chose the spelling and tag of each occurrence.
+       Otherwise keep sibling references until all names are chosen.
+       A name may need binding outside the signature, before grouping. */
+    |> (t => Option.is_some(ctx_opt) ? Typ.written_apart(t) : t);
   /* [finish] knows the parentheses added for grouping by their ids, which
      [written] lacks. So ids are made distinct before any are added. */
   let (written, _) =
@@ -102,21 +105,15 @@ let ids_sufficient = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
   ok^;
 };
 
-/* Shown with no context to tell renamings apart, a type prints them apart. */
-let apart = (prepared: t): t => {
-  ...prepared,
-  typ: Typ.written_apart(prepared.typ),
-};
-
 let typ_to_segment =
     (~settings: ExpToSegment.Settings.t, ~ctx: Ctx.t, typ: Typ.t)
     : Base.segment =>
-  prepare(~settings, ~ctx, typ) |> apart |> to_segment;
+  prepare(~settings, ~ctx, typ) |> to_segment;
 
 let typ_to_segment_for_view =
     (~settings: ExpToSegment.Settings.t, ~ctx: Ctx.t, typ: Typ.t)
     : Base.segment =>
-  prepare(~as_shown=true, ~settings, ~ctx, typ) |> apart |> to_segment;
+  prepare(~as_shown=true, ~settings, ~ctx, typ) |> to_segment;
 
 let shown_with_diff_ids =
     (
@@ -149,7 +146,7 @@ let typ_to_segment_with_diff_ids =
     : (Base.segment, Id.Set.t) => {
   let prepared = prepare(~as_shown=true, ~settings, ~ctx, typ);
   let against = prepare(~as_shown=true, ~settings, ~ctx, against);
-  (to_segment(apart(prepared)), diff_ids(~ctx, ~against, prepared));
+  (to_segment(prepared), diff_ids(~ctx, ~against, prepared));
 };
 
 let typ_to_segment_shown = (~settings, ~show, typ) => {

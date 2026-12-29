@@ -436,7 +436,35 @@ let module_elaboration = (~show_ascriptions=true, name, src) =>
     },
   );
 
+/* A change of binding can leave exactly the syntax the printer expected.
+   Check what the reader's names mean, too. */
+let check_result = (~use=Fn.id, src) => {
+  let checked = text => {
+    let (info, elab) = StandaloneProgram.statics_and_elab(AtOnce.exp(text));
+    check(list(string), text, [], ErrorPrint.all(info));
+    (info, elab);
+  };
+  let result = Option.value_exn(at(Finished, checked(src)));
+  let display = shown_with(~casts=true, ());
+  ignore(reads_back(display, result));
+  ignore(checked(use(shown_text(display, result))));
+};
+
 let examples = [
+  test_case("A member keeps its name next to an outer binder", `Quick, () =>
+    List.iter(
+      [
+        "fun (m : rec T -> F(T)) -> m.x.x",
+        "fun (m : {type T; module N : F(T); let h:T -> Int}) -> m.h(m.N.x)",
+        "fun (m : poly T -> F(T)) -> m@<Int>.x + 1",
+        "fun (m : {type G = abs T -> F(T); let x : G(Int)}) -> m.x.x + 1",
+      ],
+      ~f=body =>
+      check_result(
+        "type F = abs a -> { type T = Bool; let x : a } in " ++ body,
+      )
+    )
+  ),
   test_case("Hole spellings in module and signature items", `Quick, () =>
     List.iter(
       [
