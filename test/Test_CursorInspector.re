@@ -6,14 +6,14 @@ open Language;
 open Test_Statics_Prelude;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
-/* Each info statics gives [code], once. */
-let infos = (code: string): list(Info.t) =>
-  Id.Map.fold(
-    statics(parse_exp(code)),
-    ~init=[],
-    ~f=(~key as id, ~data as info, infos) =>
+/* Each info in the statics map, once. */
+let infos_in = map =>
+  Id.Map.fold(map, ~init=[], ~f=(~key as id, ~data as info, infos) =>
     Id.equal(id, Info.id_of(info)) ? [info, ...infos] : infos
   );
+
+let term_infos = term => infos_in(statics(term));
+let infos = code => term_infos(parse_exp(code));
 
 /* The one info in [infos] that [f] holds of. Ids are minted at parsing, so
    infos compared by id must come from one call to `infos`. */
@@ -70,68 +70,83 @@ let plain = (text: string): token => {
   tag: None,
 };
 
-/* The inspector's view of [info], which reports what is clicked in it to
-   [inject_global]. */
-let view_of = (~inject_global, info: Info.t): H.t => {
+/* The whole bar the cursor inspector renders at [info]. */
+let bar = (~inject_global, ~display_warnings=true, info: Info.t): H.t => {
+  let settings = Web.Settings.Model.init;
+  let settings = {
+    ...settings,
+    core: {
+      ...settings.core,
+      display_warnings,
+    },
+  };
   let globals =
     Web.Globals.Model.{
-      ...init(~settings=Web.Settings.Model.init, ()),
+      ...init(~settings, ()),
       inject_global,
     };
-  H.unsafe_convert_exn(
-    switch (info) {
-    | InfoTyp(info) => Web.CursorInspector.typ_view(~globals, info)
-    | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
-      Web.CursorInspector.tpat_view(
-        ~globals,
-        ~ctx,
-        cls,
-        ~marks,
-        ~message,
-        ~warnings,
-      )
-    | InfoExp({ cls, message, _ } as info) =>
-      Web.CursorInspector.exp_view(~globals, cls, message, info)
-    | InfoPat({ cls, message, _ } as info) =>
-      Web.CursorInspector.pat_view(~globals, cls, message, info)
-    | InfoDrv(_)
-    | InfoMod(_)
-    | InfoSig(_)
-    | InfoMPat(_)
-    | InfoLabel(_)
-    | Secondary(_) => fail("this kind of info is not tested")
+  Web.CursorInspector.view(
+    ~globals,
+    {
+      ...Web.Cursor.empty,
+      inspected: Some(info),
     },
-  );
+  )
+  |> H.unsafe_convert_exn;
 };
 
-/* The tokens of the inspector's view of [info], in order. A link's target
-   is read by clicking it, and the click must go no further than the link:
-   the view is also shown inside things that are themselves clicked. */
-let inspect = (info: Info.t): list(token) => {
+/* The status and any notes, without the cursor inspector's header. */
+let statuses = (~inject_global, ~display_warnings=?, info: Info.t) =>
+  bar(~inject_global, ~display_warnings?, info)
+  |> H.select(~selector="#cursor-inspector > .status");
+
+let view_of = (~inject_global, info) =>
+  List.hd_exn(statuses(~inject_global, info));
+
+/* A link in a type can also be inside a clickable projector or a
+   Problems row. Follow it to its target and check that the click stops. */
+let binding_links = (~check_pointer=false, ()) => {
   let injected = ref([]);
-  let view =
-    view_of(
-      ~inject_global=
-        action => {
-          injected := [action, ...injected^];
-          Ui_effect.Ignore;
-        },
-      info,
-    );
+  let inject_global = (action: Web.Globals.Action.t) => {
+    injected := [action, ...injected^];
+    Ui_effect.Ignore;
+  };
   let jumps_to = (link: H.t): Id.t => {
     injected := [];
     let stopped = ref(false);
-    H.User_actions.click_on(
-      link,
-      ~extra_event_fields=[
-        (
-          "stopPropagation",
-          Js_of_ocaml.Js.Unsafe.inject(
-            Js_of_ocaml.Js.wrap_callback(() => stopped := true),
-          ),
+    let extra_fields = [
+      (
+        "stopPropagation",
+        Js_of_ocaml.Js.Unsafe.inject(
+          Js_of_ocaml.Js.wrap_callback(() => stopped := true),
         ),
-      ],
-    );
+      ),
+    ];
+    let stops = (event_name, button, expected) => {
+      stopped := false;
+      H.trigger(
+        link,
+        ~event_name,
+        ~extra_fields=[
+          ("button", Js_of_ocaml.Js.Unsafe.inject(button)),
+          ...extra_fields,
+        ],
+      );
+      check(
+        bool,
+        Printf.sprintf("%s button %d stops at the link", event_name, button),
+        expected,
+        stopped^,
+      );
+    };
+    if (check_pointer) {
+      stops("onpointerdown", 0, true);
+      stops("ondblclick", 0, true);
+      /* The editor opens its context menu on right pointerdown. */
+      stops("onpointerdown", 2, false);
+    };
+    stopped := false;
+    H.User_actions.click_on(link, ~extra_event_fields=extra_fields);
     switch (injected^) {
     | [JumpToTileInActiveEditor(site)] when stopped^ => site
     | [JumpToTileInActiveEditor(_)] =>
@@ -139,6 +154,13 @@ let inspect = (info: Info.t): list(token) => {
     | _ => fail("a binding link jumps to one binding")
     };
   };
+  (inject_global, jumps_to);
+};
+
+/* The tokens of the inspector's view of [info], in order. */
+let inspect = (~render=view_of, info: Info.t): list(token) => {
+  let (inject_global, jumps_to) = binding_links(~check_pointer=true, ());
+  let view = render(~inject_global, info);
   let text = node => String.strip(H.inner_text(node));
   let rec go = (~jumps_to as link: option(Id.t), node: H.t): list(token) =>
     switch (node) {
@@ -210,17 +232,20 @@ let subject = (info: Info.t): token => List.hd_exn(inspect(info));
 let shadowed_foo = "type Foo = Int in type Foo = Foo(Int) + Bar in let v : Foo = Foo(3) in v";
 
 /* The inspector's view for the one label in [code] that [f] holds of. */
+let label_info_views = (code: string, ~f: Info.label => bool): list(H.t) =>
+  List.filter_map(infos(code), ~f=info =>
+    switch (info) {
+    | InfoLabel(label) when f(label) =>
+      Some(
+        Web.CursorInspector.label_info_view(label) |> H.unsafe_convert_exn,
+      )
+    | _ => None
+    }
+  );
+
 let label_info_view_of = (code: string, ~f: Info.label => bool): H.t =>
-  switch (
-    List.filter_map(infos(code), ~f=info =>
-      switch (info) {
-      | InfoLabel(label) when f(label) => Some(label)
-      | _ => None
-      }
-    )
-  ) {
-  | [label] =>
-    Web.CursorInspector.label_info_view(label) |> H.unsafe_convert_exn
+  switch (label_info_views(code, ~f)) {
+  | [view] => view
   | found =>
     failf("expected one matching label, found %d", List.length(found))
   };
@@ -336,9 +361,198 @@ let unknown_entries = [
   ("let x : ((?), Int) = ? in x, 1", "x, 1", "((?,Int),Int)"),
 ];
 
+/* The views put zero-width spaces in, which are not ASCII */
+let squeeze =
+  String.filter(~f=c => !Char.is_whitespace(c) && Char.to_int(c) < 128);
+
+let without_warnings = (info: Info.t): Info.t =>
+  switch (info) {
+  | InfoPat(i) =>
+    InfoPat({
+      ...i,
+      warnings: [],
+    })
+  | InfoTPat(i) =>
+    InfoTPat({
+      ...i,
+      warnings: [],
+    })
+  | InfoTyp(i) =>
+    InfoTyp({
+      ...i,
+      warnings: [],
+    })
+  | InfoExp(i) =>
+    InfoExp({
+      ...i,
+      warnings: [],
+    })
+  | InfoDrv(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => fail("unexpected warning")
+  };
+
+/* The tooltip preserves the whole note when the bar clips it. */
+let tooltip_matches_note = (note: H.t) =>
+  switch (note) {
+  | Element({ attributes, _ }) =>
+    List.Assoc.find(attributes, "title", ~equal=String.equal)
+    |> Option.exists(~f=title =>
+         String.equal(
+           title,
+           H.inner_text(note)
+           |> String.substr_replace_all(~pattern=" \u{200B}", ~with_=""),
+         )
+       )
+  | Text(_)
+  | Widget => false
+  };
+
+/* The classes of [node], which colour it. */
+let classes = (node: H.t): option(string) =>
+  switch (node) {
+  | Element({ attributes, _ }) =>
+    List.Assoc.find(attributes, "class", ~equal=String.equal)
+  | Text(_)
+  | Widget => None
+  };
+
+/* A warning leaves the same type or kind, including its status class, tags and link targets, before the note. */
+let a_warning_hides_no_type = info => {
+  let bare = without_warnings(info);
+  let render = statuses(~inject_global=_ => Ui_effect.Ignore);
+  switch (render(bare), render(info)) {
+  /* One status alone becomes that same status plus exactly one warning note. */
+  | ([expected], [actual, note]) =>
+    H.has_class(note, ~cls="warning")
+    && !String.is_empty(text_content(expected))
+    && !String.is_empty(text_content(note))
+    && tooltip_matches_note(note)
+    && Option.equal(String.equal, classes(expected), classes(actual))
+    && String.equal(text_content(expected), text_content(actual))
+    && List.equal(Alcotest.equal(token), inspect(bare), inspect(info))
+  | _ => false
+  };
+};
+
+/* Check every warned term in each draw, except where an error takes precedence. */
+let warning_law =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=500,
+    "a_warning_hides_no_type",
+    Programs.arb({
+      ...Programs.running,
+      shadows: true,
+    }),
+    term => {
+      let warned =
+        List.filter(term_infos(term), ~f=info =>
+          Info.is_warning(info) && !Info.is_error(info)
+        );
+      QCheck.assume(!List.is_empty(warned));
+      List.for_all(warned, ~f=a_warning_hides_no_type);
+    },
+  );
+
+/* Each `x` is a duplicate, which is an error, and unused, which is a warning. */
+let error_and_warning = "let (x, x) = (1, 2) in 3";
+
+let an_error_hides_the_warning = () => {
+  let marked =
+    List.filter(infos(error_and_warning), ~f=info =>
+      Info.is_error(info) && Info.is_warning(info)
+    );
+  check(
+    list(list(option(string))),
+    "the inspector shows each x's error alone",
+    [[Some("error status")], [Some("error status")]],
+    List.map(marked, ~f=info =>
+      statuses(~inject_global=_ => Ui_effect.Ignore, info)
+      |> List.map(~f=classes)
+    ),
+  );
+  Test_ProblemCollection.check_row_statuses(
+    ~rows=
+      ".problem-row."
+      ++ Web.SidebarModel.Settings.category_row_cls(
+           Haz3lcore.ProblemCollection.Static,
+         ),
+    error_and_warning,
+    ["Duplicate Variable: x", "Duplicate Variable: x"],
+  );
+};
+
+let warnings_switched_off = () => {
+  let info = find(infos("let x = 1 in 2"), ~f=Info.is_warning);
+  let shown =
+    bar(~inject_global=_ => Ui_effect.Ignore, ~display_warnings=false, info);
+  check(
+    list(string),
+    "the type alone",
+    [":Int"],
+    H.select(shown, ~selector="#cursor-inspector > .status")
+    |> List.map(~f=node => squeeze(text_content(node))),
+  );
+  check(
+    int,
+    "nothing is coloured as a warning",
+    0,
+    List.length(H.select(shown, ~selector=".warning")),
+  );
+};
+
 let tests = (
   "CursorInspector",
-  [
+  warning_law
+  @ [
+    test_case(
+      "an error hides the warning",
+      `Quick,
+      an_error_hides_the_warning,
+    ),
+    test_case("warnings switched off", `Quick, warnings_switched_off),
+    test_case("types and kinds precede warnings", `Quick, () =>
+      List.iter(
+        [
+          ("let x = 1 in 2", ": Int x is unused"),
+          ("fun (y : Bool) -> 1", ": Bool y is unused"),
+          ("case 1 | z => 2 end", ": Int z is unused"),
+          ("let f : a -> a = fun x -> x in 2", ": a -> a f is unused"),
+          ("module M = { let x = 1 } in 2", ": (x=Int) M is unused"),
+          (
+            "module M : { let x : Int } = { let x = 1 } in 2",
+            ": (x=Int) M is unused",
+          ),
+          ("let (x, _) = (1, true) in 2", ": Int x is unused"),
+          ("let (x) = 1 in 2", ": Int x is unused"),
+          ("let x : [Int] = [] in 2", ": [Int] x is unused"),
+          ("type T = T in 1", "T has kind ? Type T is defined as itself"),
+          (
+            "let x : rec a -> a = ? in x",
+            "rec a -> a is a type Recursive type rec a is defined as itself",
+          ),
+        ],
+        ~f=((code, expected)) => {
+          let info = find(infos(code), ~f=Info.is_warning);
+          let shown =
+            statuses(~inject_global=_ => Ui_effect.Ignore, info)
+            |> List.map(~f=text_content)
+            |> String.concat;
+
+          check(string, code, squeeze(expected), squeeze(shown));
+          check(
+            bool,
+            "a_warning_hides_no_type",
+            true,
+            a_warning_hides_no_type(info),
+          );
+        },
+      )
+    ),
     test_case(
       "What stands for a wrong name in a signature says its error",
       `Quick,
@@ -415,11 +629,6 @@ let tests = (
           ("let t : (b¦=Int, c=String) = ? in t", "b : Int"),
         ],
         ~f=((code, expected)) => {
-          /* The views put zero-width spaces in, which are not ASCII */
-          let squeeze =
-            String.filter(~f=c =>
-              !Char.is_whitespace(c) && Char.to_int(c) < 128
-            );
           let shown = at_caret(code);
           check(
             bool,
@@ -701,7 +910,10 @@ let tests = (
           | _ => false
           }
         )
-        |> subject,
+        |> inspect(~render=(~inject_global, info) =>
+             List.last_exn(statuses(~inject_global, info))
+           )
+        |> List.hd_exn,
       )
     ),
     test_case(
@@ -742,11 +954,10 @@ let tests = (
               }
             );
           switch (info) {
-          | InfoExp({ cls, message, _ } as exp_info) =>
+          | InfoExp(exp_info) =>
             let globals =
               Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
-            let view =
-              Web.CursorInspector.exp_view(~globals, cls, message, exp_info);
+            let view = Web.CursorInspector.exp_view(~globals, exp_info);
             let rendered = H.inner_text(H.unsafe_convert_exn(view));
             check(
               bool,
@@ -838,14 +1049,13 @@ let tests = (
             Web.CursorInspector.typ_view(~globals, info)
             |> H.unsafe_convert_exn
             |> H.inner_text
-          | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
+          | InfoTPat({ cls, marks, message, ctx, _ }) =>
             Web.CursorInspector.tpat_view(
               ~globals,
               ~ctx,
               cls,
               ~marks,
               ~message,
-              ~warnings,
             )
             |> H.unsafe_convert_exn
             |> H.inner_text
@@ -998,8 +1208,8 @@ let tests = (
           );
         let typap_arity_text =
           switch (typap_arity) {
-          | InfoExp({ cls, message, _ } as ie) =>
-            Web.CursorInspector.exp_view(~globals, cls, message, ie)
+          | InfoExp(ie) =>
+            Web.CursorInspector.exp_view(~globals, ie)
             |> H.unsafe_convert_exn
             |> H.inner_text
           /* `f@<Int>` is an expression, so any other info is a failure. */
@@ -1077,10 +1287,7 @@ let tests = (
         let exp = MakeTerm.go(syntax.segment).term;
         let (info_map, elab) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-        let all_infos =
-          Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
-            Id.equal(id, Info.id_of(info)) ? [info, ...acc] : acc
-          );
+        let all_infos = infos_in(info_map);
         let l_binding_id =
           find(all_infos, ~f=info =>
             switch (info) {
@@ -1272,11 +1479,6 @@ let tests = (
               "Member x not found in the module's members: y",
             ),
             (
-              "(x=1, x=2)",
-              l => named("x", l) && !List.is_empty(l.marks),
-              "Duplicate label: x",
-            ),
-            (
               "let x : (a=Int, b=Int) = (a=1, c=2) in x",
               named("c"),
               "Invalid label: c is not part of the expected labels: a, b",
@@ -1295,6 +1497,25 @@ let tests = (
           ],
           ~f=((code, f, expected)) =>
           check(string, code, expected, label_message(code, ~f))
+        );
+      },
+    ),
+    test_case(
+      "each entry with a repeated label says so, the first too",
+      `Quick,
+      () => {
+        let views = label_info_views("(x=1, x=2)", ~f=named("x"));
+        check(
+          list(string),
+          "messages",
+          ["Duplicate label: x", "Duplicate label: x"],
+          List.map(views, ~f=view => String.strip(text_content(view))),
+        );
+        check(
+          list(list(string)),
+          "the names in them",
+          [["x"], ["x"]],
+          List.map(views, ~f=inline_names_with_class(~cls="Label")),
         );
       },
     ),
@@ -1330,12 +1551,6 @@ let tests = (
               named("a"),
               "Label",
               ["a"],
-            ),
-            (
-              "(x=1, x=2)",
-              l => named("x", l) && !List.is_empty(l.marks),
-              "Label",
-              ["x"],
             ),
             (
               "module M = { let y = 1 } in M.x",
@@ -2080,9 +2295,8 @@ let tests = (
       `Quick,
       () =>
       switch (
-        find(
-          infos("type S = { let x : Int; module x : Int } in 1"),
-          ~f=Info.is_error,
+        find(infos("type S = { let x : Int; module x : Int } in 1"), ~f=info =>
+          Info.is_error(info) && Sort.equal(Info.sort_of(info), MPat)
         )
       ) {
       | InfoMPat(_) as info =>

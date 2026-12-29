@@ -79,8 +79,7 @@ type t =
   | ExpectationMismatch({
       ana: Typ.t,
       syn: Typ.t,
-      /* How many entries the marked tuple is written with, if it is one:
-         syn leaves out those that repeat a label. */
+      /* How many entries the marked tuple is written with, if it is one */
       written_size: option(int),
     })
   | BadToken(string)
@@ -131,6 +130,7 @@ type t =
   | TypDuplicateConstructor(Constructor.t)
   | TypWantTypeFoundAp
   | TypWantProduct(Typ.t)
+  | TypEntryDependsOnItself(Typ.t)
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure
@@ -207,6 +207,7 @@ let syntax_mark: t => option(syntax_mark) =
   | TypDuplicateConstructor(_)
   | TypWantTypeFoundAp
   | TypWantProduct(_)
+  | TypEntryDependsOnItself(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | IsDeferral(_)

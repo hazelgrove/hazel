@@ -92,10 +92,10 @@ let tests = (
           Typ.temp(Prod(fields));
         };
         let (seg, changed) =
-          TypToSegment.typ_to_segment_with_diff_ids(
+          Test_TypToSegment.shown_diff(
             ~settings=exp_to_segment_settings,
             ~against=mk(["a", "b"]),
-            Typ.replace_temp(mk(["a", "c"])),
+            mk(["a", "c"]),
           );
         let rec marked = seg =>
           List.concat_map(
@@ -996,6 +996,87 @@ let tests = (
         check(string, "Float negation text", "- 3.14", serialized);
       },
     ),
+    test_case("Float negation in a module's members (#2554)", `Quick, () =>
+      List.iter(
+        [("1.0", "- 1.0"), ("y", "(-0.0 -. y)")],
+        ~f=((operand, negated)) => {
+          open IdTagged.FreshGrammar;
+          let operand =
+            String.equal(operand, "y") ? Exp.var("y") : Exp.float(1.0);
+          let e =
+            Exp.(
+              bin_op(Float(Plus), var("x"), un_op(Float(Minus), operand))
+            );
+          let text = "x +. " ++ negated;
+          let prints = (expected, e) =>
+            check(string, expected, expected, print_seg(exp_to_segment(e)));
+          prints(
+            "{ let f = " ++ text ++ "; " ++ text ++ " }",
+            Exp.module_([Mod.mod_let(Pat.var("f"), e), Mod.mod_exp(e)]),
+          );
+          prints(
+            "{ module N = " ++ text ++ " }",
+            Exp.module_([Mod.module_mod(MPat.var("N"), e)]),
+          );
+          prints(
+            "module M = " ++ text ++ " in " ++ text,
+            Exp.module_exp(MPat.var("M"), e, e),
+          );
+        },
+      )
+    ),
+    /* Once these fail, the fault is repaired: expect the second text. */
+    test_case(
+      "known fault: a member's definition loses its parentheses",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let printed = def =>
+          print_seg(
+            exp_to_segment(
+              Exp.module_([
+                Mod.mod_let(Pat.var("x"), def),
+                Mod.mod_exp(Exp.int(3)),
+              ]),
+            ),
+          );
+        let sequence = Exp.seq(Exp.int(1), Exp.int(2));
+        check(
+          string,
+          "three members, not two",
+          "{ let x = 1; 2; 3 }",
+          printed(sequence),
+        );
+        check(
+          string,
+          "right",
+          "{ let x = (1; 2); 3 }",
+          printed(Exp.parens(sequence)),
+        );
+      },
+    ),
+    test_case(
+      "known fault: a negated float beside another member stays unary",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let negated = Exp.un_op(Float(Minus), Exp.var("y"));
+        let printed = item =>
+          print_seg(exp_to_segment(Exp.module_([item])));
+        check(
+          string,
+          "reads as an integer's negation",
+          "{ - y }",
+          printed(Mod.multi_hole([Exp(negated)])),
+        );
+        check(
+          string,
+          "right, as a member of its own",
+          "{ -0.0 -. y }",
+          printed(Mod.mod_exp(negated)),
+        );
+      },
+    ),
     test_case("Dot operator on float", `Quick, () => {
       check(
         string,
@@ -1286,6 +1367,8 @@ let roundtrip_tests = (
     roundtrip_test({|Unknown op|}, {|1 @@@ 2|}),
     roundtrip_test({|Unknown op: chained|}, {|1 @@@ 2 @@@ 3|}),
     roundtrip_test({|Unknown op: spaced|}, {|1  @@@  2|}),
+    roundtrip_test({|Unknown op: one character|}, {|1 % 2|}),
+    roundtrip_test({|Unknown op: one character, chained|}, {|1 % 2 % 3|}),
     roundtrip_test({|Negative int|}, {|-42|}),
     roundtrip_test({|Variable|}, {|x|}),
     roundtrip_test({|String literal|}, {|"hello"|}),
