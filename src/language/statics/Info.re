@@ -71,9 +71,9 @@ let singleton_label_inferences =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type program = {
   program_term: Exp.t, /* The expression with this id there */
-  /* The casts and the fixpoint that statics put around it, outermost first.
-     Each has an id of its own that is in no syntax. So it has no Info, which
-     the lists of errors and the cursor would come upon, but is kept here. */
+  /* Casts, fixpoints and singleton tuples inserted around the expression,
+     outermost first. Each has a stable id for reuse. They have no Info
+     of their own for the cursor or the error list. */
   inserted: list(Exp.t),
   co_ctx: CoCtx.t, /* At least the names that program_term depends on */
   probe_targets: SubexpProbeTargets.t /* At least the probes inside it */

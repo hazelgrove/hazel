@@ -37,6 +37,9 @@ module IdTag: {
   /* Replace an invalid temp id with a fresh id, preserving secondary */
   let replace_temp: t => t;
   let rep_id: t => Util.Id.t;
+  /* A postfix in a hole keeps its opening token when ids are replaced. */
+  let hole_parens: Util.Id.t => t;
+  let is_hole_parens: t => bool;
   [@deriving eq]
   type annotation_entry = {
     lexeme: option(string),
@@ -86,6 +89,9 @@ let replace_temp: t('a) => t('a);
 /* Whether a term has the temporary id, so is nowhere in the program. */
 let is_temp: t('a) => bool;
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
+/* A cast inserted by elaboration derives its id from the term it wraps. */
+let elab_ascription: (t('a), 'a) => t('a);
+let is_elab_ascription: (t('a), t('a)) => bool;
 /* What the nodes of a term are annotated with, in the order of a traversal.
    `annotated` has those with a lexeme, a mask or a leading plus, the latest
    first, each with
