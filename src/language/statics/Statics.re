@@ -1810,6 +1810,8 @@ and uexp_to_info_map_core =
         ~elab_term=Tuple([TupleEntry.labeled(l, value)]) |> rewrap,
         ~elab_syn_ty=singleton_type(entry.elab_syn_ty),
         ~syn_ty=singleton_type(entry.syn_ty),
+        ~disputed=
+          _ => ModuleHelpers.map_dispute(entry.disputed, ~f=singleton_type),
         ~message=entry.message,
         ~co_ctx=entry.co_ctx,
         ~probe_targets=entry.probe_targets,
@@ -1948,6 +1950,7 @@ and uexp_to_info_map_core =
         ~elab_term=Closure(env, e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
         ~syn_ty=e.syn_ty,
+        ~disputed=_ => e.disputed,
         ~marks=[],
         ~co_ctx=e.co_ctx,
         ~probe_targets=e.probe_targets,
@@ -2157,6 +2160,20 @@ and uexp_to_info_map_core =
           );
         | None => (m, es_elabs)
         };
+      let disputed = ty =>
+        if (List.exists(es, ~f=(e: Info.exp) => Option.is_some(e.disputed))) {
+          ModuleHelpers.join_disputes(
+            ctx,
+            List.map(es, ~f=(e: Info.exp) =>
+              ModuleHelpers.map_dispute(e.disputed, ~f=t =>
+                Typ.temp(List(t))
+              )
+            ),
+            ty,
+          );
+        } else {
+          None;
+        };
       let list_syn_ty =
         List(
           meet_syn_types(
@@ -2183,6 +2200,7 @@ and uexp_to_info_map_core =
           ~elab_term=ListLit((ds, unknown)) |> rewrap,
           ~elab_syn_ty=syn_no_meet,
           ~syn_ty=list_syn_ty,
+          ~disputed,
           ~marks=
             should_emit_nomeet_mark(ctx, ana, syn_no_meet)
               ? [NoMeet(List, Typ.add_source(ids, syn_tys))] : [],
@@ -2200,6 +2218,7 @@ and uexp_to_info_map_core =
             |> rewrap,
           ~elab_syn_ty=List(ty) |> Typ.temp,
           ~syn_ty=list_syn_ty,
+          ~disputed,
           ~marks=[],
           ~co_ctx=CoCtx.union(List.map(~f=Info.exp_co_ctx, es)),
           ~probe_targets=
@@ -2246,6 +2265,16 @@ and uexp_to_info_map_core =
       add(
         ~elab_term,
         ~elab_syn_ty=List(inner_elab_syn_ty) |> Typ.temp,
+        ~disputed=
+          ModuleHelpers.join_disputes(
+            ctx,
+            [
+              ModuleHelpers.map_dispute(hd.disputed, ~f=t =>
+                Typ.temp(List(t))
+              ),
+              tl.disputed,
+            ],
+          ),
         ~syn_ty=
           List(
             meet_syn_types(
@@ -2317,6 +2346,8 @@ and uexp_to_info_map_core =
         let syn_no_meet = SynTy.meet_of(List, Unknown(Internal) |> Typ.temp);
         add(
           ~elab_term=concat(Unknown(Internal) |> Typ.temp),
+          ~disputed=
+            ModuleHelpers.join_disputes(ctx, [e1.disputed, e2.disputed]),
           ~elab_syn_ty=syn_no_meet,
           ~syn_ty,
           ~marks=
@@ -2339,6 +2370,8 @@ and uexp_to_info_map_core =
       | Some(elem_ty) =>
         add(
           ~elab_term=concat(elem_ty),
+          ~disputed=
+            ModuleHelpers.join_disputes(ctx, [e1.disputed, e2.disputed]),
           ~elab_syn_ty=List(elem_ty) |> Typ.temp,
           ~syn_ty,
           ~marks=[],
@@ -2385,6 +2418,7 @@ and uexp_to_info_map_core =
         ~elab_term=DynamicErrorHole(e_elab, err) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
         ~syn_ty=e.syn_ty,
+        ~disputed=_ => e.disputed,
         ~marks=e.marks,
         ~co_ctx=e.co_ctx,
         ~probe_targets=e.probe_targets,
@@ -3134,6 +3168,7 @@ and uexp_to_info_map_core =
           |> rewrap,
         ~elab_syn_ty=body.elab_syn_ty,
         ~syn_ty=body.syn_ty,
+        ~disputed=_ => body.disputed,
         ~marks=[],
         ~co_ctx=CoCtx.union([cond.co_ctx, body.co_ctx]),
         ~probe_targets=
@@ -3149,6 +3184,7 @@ and uexp_to_info_map_core =
         ~elab_term=Filter(Residue(i, act), body_elab) |> rewrap,
         ~elab_syn_ty=body.elab_syn_ty,
         ~syn_ty=body.syn_ty,
+        ~disputed=_ => body.disputed,
         ~marks=[],
         ~co_ctx=CoCtx.union([body.co_ctx]),
         ~probe_targets=body.probe_targets,
@@ -3161,6 +3197,7 @@ and uexp_to_info_map_core =
         ~elab_term=Seq(e1_elab, e2_elab) |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
         ~syn_ty=e2.syn_ty,
+        ~disputed=_ => e2.disputed,
         ~marks=[],
         ~co_ctx=CoCtx.union([e1.co_ctx, e2.co_ctx]),
         ~probe_targets=
@@ -3847,11 +3884,12 @@ and uexp_to_info_map_core =
       let (body, body_elab, m) = go(~ctx=b.ctx_scope, ~ana, body, m);
       let (f, m) = let_finish(~ctx, b, ~scope_co_ctx=body.co_ctx, m);
       let m = FunctionSugar.add_binder_infos(m, ~user_pat=p);
+      let leave = Typ.leave_scope(~inner=b.ctx_scope, ~outer=ctx);
       add(
         ~elab_term=Let(f.p_elab, f.def_elab, body_elab) |> rewrap,
-        ~elab_syn_ty=
-          Typ.leave_scope(~inner=b.ctx_scope, ~outer=ctx, body.elab_syn_ty),
-        ~syn_ty=Typ.leave_scope(~inner=b.ctx_scope, ~outer=ctx, body.syn_ty),
+        ~elab_syn_ty=leave(body.elab_syn_ty),
+        ~syn_ty=leave(body.syn_ty),
+        ~disputed=_ => ModuleHelpers.map_dispute(body.disputed, ~f=leave),
         ~marks=f.marks,
         ~co_ctx=f.co_ctx,
         ~probe_targets=
@@ -3881,8 +3919,10 @@ and uexp_to_info_map_core =
           p,
           m,
         );
+      let leave = Typ.leave_scope(~inner=p'.ctx, ~outer=ctx);
       add(
         ~elab_term=Theorem(p_elab, e1_elab, e2_elab) |> rewrap,
+        ~disputed=_ => ModuleHelpers.map_dispute(e2.disputed, ~f=leave),
         ~elab_syn_ty=e2.elab_syn_ty,
         ~marks=[],
         ~co_ctx=
@@ -3916,6 +3956,7 @@ and uexp_to_info_map_core =
       let elab_syn_ty = leave(e2.elab_syn_ty);
       add(
         ~elab_term=Theorem(p_elab, e1_elab, e2_elab) |> rewrap,
+        ~disputed=_ => ModuleHelpers.map_dispute(e2.disputed, ~f=leave),
         ~elab_syn_ty,
         ~syn_ty=leave(e2.syn_ty),
         ~marks=[BadTheorem(elab_syn_ty)],
@@ -3970,6 +4011,7 @@ and uexp_to_info_map_core =
         ~elab_term=fixf |> rewrap,
         ~elab_syn_ty=whole,
         ~syn_ty=leave(p'.syn_ty),
+        ~disputed=_ => ModuleHelpers.map_dispute(e'.disputed, ~f=leave),
         ~mark_mismatch=false,
         ~marks=[],
         ~co_ctx=
@@ -3999,6 +4041,8 @@ and uexp_to_info_map_core =
           )
           |> rewrap,
         ~elab_syn_ty=syn_if,
+        ~disputed=
+          ModuleHelpers.join_disputes(ctx, [cons.disputed, alt.disputed]),
         ~syn_ty=
           meet_syn_types(ctx, ~settled=syn_if, [cons.syn_ty, alt.syn_ty]),
         ~marks=cms_if,
@@ -4118,6 +4162,18 @@ and uexp_to_info_map_core =
       add(
         ~elab_term,
         ~elab_syn_ty=syn_ty_match,
+        ~disputed=
+          ty =>
+            ModuleHelpers.join_disputes(
+              ctx,
+              List.map2_exn(es, p_ctxs, ~f=(e: Info.exp, inner) =>
+                ModuleHelpers.map_dispute(
+                  e.disputed,
+                  ~f=Typ.leave_scope(~inner, ~outer=ctx),
+                )
+              ),
+              ty,
+            ),
         ~syn_ty=
           meet_syn_types(
             ctx,
@@ -4148,6 +4204,7 @@ and uexp_to_info_map_core =
           probe_targets,
           elab_syn_ty: ty_body,
           syn_ty: syn_ty_body,
+          disputed,
           _,
         }: Info.exp,
         body_elab,
@@ -4168,6 +4225,7 @@ and uexp_to_info_map_core =
         ~elab_term=body_elab,
         ~elab_syn_ty=escape(ty_body),
         ~syn_ty=escape(syn_ty_body),
+        ~disputed=_ => ModuleHelpers.map_dispute(disputed, ~f=escape),
         ~marks=[],
         ~co_ctx=CoCtx.union([d.co_ctx, co_ctx]),
         ~probe_targets,
@@ -4224,6 +4282,7 @@ and uexp_to_info_map_core =
           ~elab_term=body_elab,
           ~elab_syn_ty=body.elab_syn_ty,
           ~syn_ty=body.syn_ty,
+          ~disputed=_ => body.disputed,
           ~marks=[],
           ~co_ctx,
           ~probe_targets=body.probe_targets,
@@ -4235,6 +4294,7 @@ and uexp_to_info_map_core =
           ~elab_term=body_elab,
           ~elab_syn_ty=body.elab_syn_ty,
           ~syn_ty=body.syn_ty,
+          ~disputed=_ => body.disputed,
           ~marks=[],
           ~co_ctx,
           ~probe_targets=body.probe_targets,
@@ -4245,6 +4305,7 @@ and uexp_to_info_map_core =
           ~elab_term=body_elab,
           ~elab_syn_ty=body.elab_syn_ty,
           ~syn_ty=body.syn_ty,
+          ~disputed=_ => body.disputed,
           ~marks=[
             InvalidUseMode({
               bad_typ: typ.user_term,

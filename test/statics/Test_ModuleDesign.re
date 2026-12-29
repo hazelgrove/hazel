@@ -988,6 +988,117 @@ let values_that_differ = [
   ),
 ];
 
+/* If the result is checked against the same signature, enclosing it in
+   a scope or joining it with another branch cannot add a second error
+   at a use of the disputed member. */
+let nested_disagreements = {
+  let bool = "Bool: Type member T is defined as Bool but its signature declares Int";
+  let string = {|"s": Expecting type Int but got inconsistent type String|};
+  let definition = (name, wrap) => [
+    line(
+      "a disputed type through " ++ name,
+      "module M:{module I:{type T=Int};let y:I.T}={module I=("
+      ++ wrap("{type T=Bool}", "{type T=Int}")
+      ++ ");let y=true} in M.y",
+      Errors([bool]),
+    ),
+    line(
+      "a disputed value through " ++ name,
+      "module M:{module I:{let x:Int};let y:String}={module I=("
+      ++ wrap({|{let x="s"}|}, "{let x=1}")
+      ++ ");let y=I.x} in M.y",
+      Errors([string]),
+    ),
+  ];
+  List.concat([
+    definition("a let", (m, _) => "let _=0 in " ++ m),
+    definition("a type", (m, _) => "type D=Int in " ++ m),
+    definition("a module", (m, _) => "module J={} in " ++ m),
+    definition("use", (m, _) => "use Int in " ++ m),
+    definition("a theorem", (m, _) => "theorem h=true in " ++ m),
+    definition("a sequence", (m, _) => "1; " ++ m),
+    definition("a fixpoint", (m, _) => "fix self -> " ++ m),
+    definition("both branches", (m, _) =>
+      "if true then " ++ m ++ " else " ++ m
+    ),
+    definition("the first branch", (m, n) =>
+      "if true then " ++ m ++ " else " ++ n
+    ),
+    definition("the second branch", (m, n) =>
+      "if true then " ++ n ++ " else " ++ m
+    ),
+    definition("a case", (m, n) =>
+      "case true | false => " ++ n ++ " | true => " ++ m ++ " end"
+    ),
+    [
+      line(
+        "a local definition leaves scope and is known only inside",
+        {|module M:{module I:{type T=Int};let y:I.T}={module I=(type B=Bool in {type T=B});let y=true} in (M.y:Bool)|},
+        Errors([
+          "B: Type member T is defined as B but its signature declares Int",
+          "M.y: Expecting type Bool but got inconsistent type M.I.T",
+        ]),
+      ),
+      line(
+        "neither reading fits after a local module leaves scope",
+        {|module M:{module I:{type T=Int};let y:I.T}={module I=(module J={type B=Bool} in {type T=J.B});let y="s"} in M.y|},
+        Errors([
+          string,
+          "J.B: Type member T is defined as J.B but its signature declares Int",
+        ]),
+      ),
+      line(
+        "a different dispute in each branch",
+        {|module M:{module I:{type T=Int; type U=String}; let a:I.T; let b:I.U}={module I=(if true then {type T=Bool;type U=String} else {type T=Int;type U=Bool});let a=true;let b=true} in M|},
+        Errors([
+          bool,
+          "Bool: Type member U is defined as Bool but its signature declares String",
+        ]),
+      ),
+      line(
+        "a third member agrees in both branches",
+        {|module M:{module I:{let x:Int; let y:Bool;let z:Int};let a:String}={module I=(if true then {let x="s";let y=true;let z=1} else {let x=1;let y="s";let z=1});let a=I.x++I.y++I.z} in M|},
+        Errors([
+          {|"s": Expecting type Bool but got inconsistent type String|},
+          string,
+          "I.z: Expecting type String but got inconsistent type Int",
+        ]),
+      ),
+      line(
+        "a dispute in a list",
+        {|module M:{let i:{type T=Int};let y:i.T}={let [i]=[{type T=Bool}];let y=true} in M|},
+        Errors([
+          bool,
+          "let [i] = [{ type T = Bool }]: Match is not exhaustive",
+        ]),
+      ),
+      line(
+        "the same dispute in both components of a pair of branches",
+        {|module M:{let i:{type T=Int};let y:i.T}={let (i,_)=(if true then ({type T=Bool},1) else ({type T=Bool},2));let y=true} in M|},
+        Errors([bool]),
+      ),
+      line(
+        "two branches returning nested modules, each disagreeing elsewhere",
+        {|module M:{module I:{module J:{type T=Int; type U=String}}; let a:I.J.T; let b:I.J.U}={module I=(if true then {module J={type T=Bool;type U=String}} else {module J={type T=Int;type U=Bool}});let a=true;let b=true} in M|},
+        Errors([
+          bool,
+          "Bool: Type member U is defined as Bool but its signature declares String",
+        ]),
+      ),
+      line(
+        "a branch returning a pair",
+        {|module M:{let i:{type T=Int};let y:i.T}={let (i,_)=(if true then ({type T=Bool},1) else ({type T=Int},2));let y=true} in M|},
+        Errors([bool]),
+      ),
+      line(
+        "branches returning a nested module",
+        {|module M:{module J:{module I:{type T=Int}};let y:J.I.T}={module J=(if true then {module I={type T=Bool}} else {module I={type T=Int}});let y=true} in M|},
+        Errors([bool]),
+      ),
+    ],
+  ]);
+};
+
 /* A type that the module defines otherwise than its signature is marked once, at
    its definition. The members after it may be of either type, and only one that
    is of neither is marked too. */
@@ -3715,6 +3826,7 @@ let tests = (
   @ names_left_out
   @ second_names_left_out
   @ values_that_differ
+  @ nested_disagreements
   @ type_members_that_differ
   @ wide_literals
   @ wide_modules
