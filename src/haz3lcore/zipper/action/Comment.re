@@ -32,12 +32,22 @@ let classify = (seg: Segment.t): line_class => {
   };
 };
 
-/* Extract text from a comment-classified selection, stripping comment
- * delimiters. Settle.type_text auto-indents each linebreak it inserts, so row
- * indentation after a linebreak is dropped: both the space pieces and the
- * leading spaces of a multiline comment's continuation rows. Spaces just
- * inside a delimiter are content and stay. */
-let uncommented_text = (seg: Segment.t): string => {
+/* A multiline comment has continuation rows to reindent. A comment
+   per line already carries the exact spaces of the original lines,
+   either side of the opening delimiter. */
+let uncommented_text = (seg: Segment.t) => {
+  let auto_indent =
+    List.exists(
+      seg,
+      ~f=
+        fun
+        | Piece.Secondary({ content: Comment(text), _ }) =>
+          String.contains(text, '\n')
+        | Secondary({ content: Whitespace(_) | UnclosedComment(_), _ })
+        | Grout(_)
+        | Tile(_)
+        | Projector(_) => false,
+    );
   let dedent_rows = text =>
     String.split(text, ~on='\n')
     |> List.mapi(~f=(i, line) =>
@@ -62,14 +72,17 @@ let uncommented_text = (seg: Segment.t): string => {
           true,
           ws,
         )
-      | Secondary({ content: Whitespace(_), _ }) when row_start => (true, "")
+      | Secondary({ content: Whitespace(_), _ }) when row_start && auto_indent => (
+          true,
+          "",
+        )
       | Secondary({ content: Whitespace(ws), _ }) => (false, ws)
       | Tile(_)
       | Grout(_)
       | Projector(_) => (row_start, "")
       }
     );
-  String.concat(parts, ~sep="");
+  (auto_indent, String.concat(parts, ~sep=""));
 };
 
 /* Select the current line's content, excluding line breaks.
@@ -84,20 +97,16 @@ let select_line = (z: t): t => {
   |> OptUtil.replace(Select.to_linebreak(Right));
 };
 
-/* Type `text` in place of the selected pieces, whole. A line selection can end inside a
+/* Type these keys in place of the selected pieces, whole. A line selection can end inside a
  * multiline comment; the caret must not keep that inner offset. */
-let retype = (z: t, text: string, ~root): option(t) =>
+let retype = (~auto_indent, z: t, keys, ~root): option(t) =>
   Settle.type_text(
     ~was=z,
-    Token.to_list(text),
+    ~auto_indent,
+    keys,
     Zipper.destroy_selection(z) |> Zipper.Caret.set(Outer),
     ~root,
   );
-
-/* Uncomment: extract content from comment pieces, destroy
- * selection, and re-insert the content as code. */
-let uncomment = (z: t, ~root): option(t) =>
-  retype(z, uncommented_text(z.selection.content), ~root);
 
 /* A blank row inside a multiline comment selects nothing; take the
  * whole comment instead. */
@@ -195,7 +204,6 @@ let toggle = (kind, ~multi, z: t, ~root): option(t) => {
   | Code when !multi =>
     Insert.try_wrap_selection(Token.comment_delim, z, ~root)
     |> Option.map(~f=Settle.go(~was=z, ~d=Left, ~root))
-  | Comment when !multi => uncomment(z, ~root)
   | Code =>
     /* Comment each line: destroy selection, split on newlines,
      * wrap each line in #...#, re-insert with newlines between */
@@ -215,16 +223,15 @@ let toggle = (kind, ~multi, z: t, ~root): option(t) => {
       |> List.map(~f=line =>
            Token.comment_delim ++ line ++ Token.comment_delim
          )
-      |> String.concat(~sep="\n");
-    let+ z = retype(z, commented, ~root);
+      |> List.intersperse(~sep=Token.linebreak);
+    let+ z = retype(~auto_indent=false, z, commented, ~root);
     reselect_lines(z, num_newlines);
   | Comment =>
     /* Uncomment each line: destroy selection, extract content
      * from each comment, re-insert with newlines between */
-    let text = uncommented_text(content);
-    let num_newlines = List.length(String.split(text, ~on='\n')) - 1;
-    let+ z = retype(z, text, ~root);
-    reselect_lines(z, num_newlines);
+    let (auto_indent, text) = uncommented_text(content);
+    let+ z = retype(~auto_indent, z, Token.to_list(text), ~root);
+    multi ? reselect_lines(z, String.count(text, ~f=Char.equal('\n'))) : z;
   };
 };
 

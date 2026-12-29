@@ -96,6 +96,11 @@ let toggle = () => {
   );
   let z = at("#123\n+ 2", 0, 2);
   same("#123\n+ 2", toggle(toggle(z)));
+  let text = "let f = fun x -> #a\n  1 +\n  2\nin f";
+  let z = select(text, (1, 0), (2, 3));
+  let commented = toggle(z);
+  same("let f = fun x -> #a#\n#  1 +#\n#  2#\nin f", commented);
+  same(text, toggle(commented));
 };
 
 let wrap = () =>
