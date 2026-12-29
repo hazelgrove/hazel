@@ -254,7 +254,7 @@ let accepts_right_hole = (z: Zipper.t): bool =>
    implicit-hole marker is converted to Grout by ApplyCompletion(Next). */
 let padding =
     (z: Zipper.t, d: CanonicalCompletion.delimiter_info): (string, string) => {
-  let (l, r) = insertion_caret(z).relatives.siblings;
+  let relatives = insertion_caret(z).relatives;
   let word =
     SpaceNormalize.spaced(d.text)
     || List.mem(["=", "->"], d.text, ~equal=String.equal);
@@ -269,14 +269,20 @@ let padding =
             ? "" : " "
         )
       : "";
-  /* A spaced delimiter needs padding beside a hole too. Otherwise
-     look across empty holes: they cannot keep two tokens apart. */
-  let beside = ps => word ? ps : List.drop_while(ps, ~f=Piece.is_gap);
+  /* At the edge of a child the next token is an enclosing delimiter,
+     as in `case(0)¦in`. Look through empty holes unless the delimiter
+     needs a space even beside a hole. */
+  let rec beside = (dir, rs) =>
+    switch (Relatives.pop(dir, rs)) {
+    | Some((p, rest)) when !word && Piece.is_gap(p) => beside(dir, rest)
+    | Some((p, _)) => Some(p)
+    | None => None
+    };
   let before =
-    switch (beside(List.rev(l))) {
-    | [Piece.Secondary(_), ..._]
-    | [] => ""
-    | [p, ..._] =>
+    switch (beside(Left, relatives)) {
+    | Some(Piece.Secondary(_))
+    | None => ""
+    | Some(p) =>
       switch (SpaceNormalize.last_token(p)) {
       | Some(t) =>
         !List.mem(SpaceNormalize.tight_after, t, ~equal=String.equal)
@@ -286,15 +292,15 @@ let padding =
       }
     };
   let after =
-    switch (beside(r)) {
-    | [Piece.Secondary(_), ..._] =>
+    switch (beside(Right, relatives)) {
+    | Some(Piece.Secondary(_)) =>
       Option.is_some(d.trailing_hole) && word ? " " : ""
-    | [p, ..._] =>
+    | Some(p) =>
       switch (SpaceNormalize.first_token(p)) {
       | Some(t) => SpaceNormalize.needs_space(d.text, t) || word ? " " : ""
       | None => word ? " " : ""
       }
-    | [] => word ? " " : ""
+    | None => word ? " " : ""
     };
   (before ++ hole, after);
 };
