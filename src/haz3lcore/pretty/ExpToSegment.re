@@ -3103,6 +3103,11 @@ let project_table_if = (should_project, pieces) =>
     [pieces];
   };
 
+/* The id of a second tile that a derivation term prints as, whose own id is on
+   the first: made from that id, so that no other term has it. */
+let drv_part_id = (id: Id.t, part: string): Id.t =>
+  Id.derive(~salt="drv-" ++ part, id);
+
 let rec drv_exp_to_pretty =
         (~settings: Settings.t, syntax: Drv.Exp.t, ~sort: DrvSort.t): pretty => {
   let mk_form = (~sort=Sort.Drv(Exp), fam, id, children) =>
@@ -3124,9 +3129,10 @@ let rec drv_exp_to_pretty =
     let commas = List.map(ids, ~f=id => [mk_form(Comma, id, [])]);
     List.concat(ListUtil.interleave(es, commas));
   };
+  let part_id = drv_part_id(id);
   let content =
     switch (syntax |> Drv.Exp.term_of) {
-    | Hole(h) => drv_type_hole_to_pretty(~settings, h)
+    | Hole(h) => drv_type_hole_to_pretty(~settings, ~id, h)
     | Quote(e) => text_to_pretty(id, Sort.Drv(sort), e)
     | Parens(e) =>
       let+ e = go(e, ~sort);
@@ -3270,25 +3276,31 @@ let rec drv_exp_to_pretty =
     | Pair(l, r) =>
       let+ l = go(l, ~sort=Exp)
       and+ r = go(r, ~sort=Exp);
-      [mk_form(Parens, id, [l @ [mk_form(Comma, id, [])] @ r])];
+      [
+        mk_form(
+          Parens,
+          id,
+          [l @ [mk_form(Comma, part_id("comma"), [])] @ r],
+        ),
+      ];
     | Triv => text_to_pretty(id, Sort.Drv(Exp), Token.empty_tuple)
     | PrjL(e) =>
       let+ e = go(e, ~sort=Exp);
       e
-      @ [mk_form(Dot, Id.invalid, [])]
+      @ [mk_form(Dot, part_id("dot"), [])]
       @ text_to_pretty(id, Sort.Drv(Exp), "fst");
     | PrjR(e) =>
       let+ e = go(e, ~sort=Exp);
       e
-      @ [mk_form(Dot, Id.invalid, [])]
+      @ [mk_form(Dot, part_id("dot"), [])]
       @ text_to_pretty(id, Sort.Drv(Exp), "snd");
     | InjL(e) =>
       let+ e = go(e, ~sort=Exp);
-      text_to_pretty(Id.invalid, Sort.Drv(Exp), "L")
+      text_to_pretty(part_id("name"), Sort.Drv(Exp), "L")
       @ [mk_form(Ap, id, [e])];
     | InjR(e) =>
       let+ e = go(e, ~sort=Exp);
-      text_to_pretty(Id.invalid, Sort.Drv(Exp), "R")
+      text_to_pretty(part_id("name"), Sort.Drv(Exp), "R")
       @ [mk_form(Ap, id, [e])];
     | Case(e, x, e1, y, e2) =>
       /* ID order: [case_end_id] @ rule_ids (outer first, then adopted).
@@ -3336,11 +3348,11 @@ let rec drv_exp_to_pretty =
       ];
     | Roll(e) =>
       let+ e = go(e, ~sort=Exp);
-      text_to_pretty(Id.invalid, Sort.Drv(Exp), "roll")
+      text_to_pretty(part_id("name"), Sort.Drv(Exp), "roll")
       @ [mk_form(Ap, id, [e])];
     | Unroll(e) =>
       let+ e = go(e, ~sort=Exp);
-      text_to_pretty(Id.invalid, Sort.Drv(Exp), "unroll")
+      text_to_pretty(part_id("name"), Sort.Drv(Exp), "unroll")
       @ [mk_form(Ap, id, [e])];
     | ExpHole => text_to_pretty(id, Sort.Drv(Exp), Token.wild)
     };
@@ -3357,9 +3369,10 @@ and drv_pat_to_pretty = (~settings: Settings.t, syntax: Drv.Pat.t): pretty => {
       },
     );
   let id = syntax |> Drv.Pat.rep_id;
+  let part_id = drv_part_id(id);
   let content =
     switch (syntax |> Drv.Pat.term_of) {
-    | Hole(h) => drv_type_hole_to_pretty(~settings, h)
+    | Hole(h) => drv_type_hole_to_pretty(~settings, ~id, h)
     | Quote(e) => text_to_pretty(id, Sort.Drv(Pat), e)
     | Parens(e) =>
       let+ e = go(e);
@@ -3372,13 +3385,21 @@ and drv_pat_to_pretty = (~settings: Settings.t, syntax: Drv.Pat.t): pretty => {
     | Pair(l, r) =>
       let+ l = go(l)
       and+ r = go(r);
-      [mk_form(Parens, id, [l @ [mk_form(Comma, id, [])] @ r])];
+      [
+        mk_form(
+          Parens,
+          id,
+          [l @ [mk_form(Comma, part_id("comma"), [])] @ r],
+        ),
+      ];
     | InjL(p) =>
       let+ p = go(p);
-      text_to_pretty(id, Sort.Drv(Pat), "L") @ [mk_form(Ap, id, [p])];
+      text_to_pretty(part_id("name"), Sort.Drv(Pat), "L")
+      @ [mk_form(Ap, id, [p])];
     | InjR(p) =>
       let+ p = go(p);
-      text_to_pretty(id, Sort.Drv(Pat), "R") @ [mk_form(Ap, id, [p])];
+      text_to_pretty(part_id("name"), Sort.Drv(Pat), "R")
+      @ [mk_form(Ap, id, [p])];
     };
   wrap_with_secondary(~secondary=settings.secondary, syntax, content);
 }
@@ -3395,7 +3416,7 @@ and drv_typ_to_pretty = (~settings: Settings.t, syntax: Drv.Typ.t): pretty => {
   let id = syntax |> Drv.Typ.rep_id;
   let content =
     switch (syntax |> Drv.Typ.term_of) {
-    | Hole(h) => drv_type_hole_to_pretty(~settings, h)
+    | Hole(h) => drv_type_hole_to_pretty(~settings, ~id, h)
     | Quote(e) => text_to_pretty(id, Sort.Drv(Typ), e)
     | Parens(e) =>
       let+ e = go(e);
@@ -3428,15 +3449,14 @@ and drv_tpat_to_pretty = (~settings: Settings.t, syntax: Drv.TPat.t): pretty => 
   let id = syntax |> Drv.TPat.rep_id;
   let content =
     switch (syntax |> Drv.TPat.term_of) {
-    | Hole(h) => drv_type_hole_to_pretty(~settings, h)
+    | Hole(h) => drv_type_hole_to_pretty(~settings, ~id, h)
     | Quote(e) => text_to_pretty(id, Sort.Drv(TPat), e)
     | Var(s) => text_to_pretty(id, Sort.Drv(TPat), s)
     };
   wrap_with_secondary(~secondary=settings.secondary, syntax, content);
 }
 and drv_type_hole_to_pretty =
-    (~settings: Settings.t, syntax: DrvTermBase.type_hole): pretty => {
-  let id = Id.invalid;
+    (~settings: Settings.t, ~id: Id.t, syntax: DrvTermBase.type_hole): pretty => {
   switch (syntax) {
   | AbbrNotVar =>
     text_to_pretty(id, Sort.Drv(Typ), "Error: Abbreviation not a variable")
@@ -3449,9 +3469,18 @@ and drv_type_hole_to_pretty =
   | MultiHole(tm) =>
     let+ tm =
       tm |> List.map(~f=drv_to_pretty(~settings, ~sort=DrvSort.Exp)) |> all;
-    List.concat(
-      List.intersperse(tm, ~sep=[Grout(Grout.mk(~id, Concave))]),
-    );
+    let ids = PadIds.pad_ids(max(0, List.length(tm) - 1), [id]);
+    /* Not (@), which puts a blank between: the kids have their own. */
+    switch (tm) {
+    | [] => []
+    | [first, ...rest] =>
+      List.concat([
+        first,
+        ...List.map2_exn(ids, rest, ~f=(id, e) =>
+             [Piece.Grout(Grout.mk(~id, Concave)), ...e]
+           ),
+      ])
+    };
   };
 }
 and drv_to_pretty = (~settings: Settings.t, drv: Drv.Any.t, ~sort): pretty => {

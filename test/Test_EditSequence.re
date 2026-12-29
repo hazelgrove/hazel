@@ -71,6 +71,58 @@ let check_caret = (z: Zipper.t) => {
   };
 };
 
+/* No id stands twice in a program: ids are what statics, results, decorations
+   and reassembly go by. The pieces are those of the whole program, with what is
+   in projectors, blanks and comments. One id may stand on several pieces only
+   if they are shards of one tile that is not whole, and each shard once:
+   `let x = 1` and an `in` further on are two pieces of the one form that
+   they will be. In a result, the fold of a function has the function's id, so
+   that a mark on the function is drawn on the fold. */
+let check_ids = (z: Zipper.t) => {
+  let seen: Hashtbl.t(Util.Id.t, list(Piece.t)) =
+    Hashtbl.create((module Util.Id.Key));
+  let are_apart = (p: Piece.t, q: Piece.t) =>
+    switch (p, q) {
+    | (Tile(t), Tile(u)) =>
+      Form.equal(t.form, u.form)
+      && !
+           List.exists(t.shards, ~f=i =>
+             List.mem(u.shards, i, ~equal=Int.equal)
+           )
+    | (Tile(_) | Grout(_) | Secondary(_) | Projector(_), _) => false
+    };
+  let rec visit = (~folds, p: Piece.t) => {
+    let id = Piece.id(p);
+    let others =
+      Hashtbl.find_multi(seen, id)
+      |> List.filter(~f=q => !List.mem(folds, q, ~equal=phys_equal));
+    if (!List.for_all(others, ~f=are_apart(p))) {
+      let show = p =>
+        Printf.sprintf("%S", Printer.of_segment(~holes="?", [p]));
+      wrong(
+        "ids",
+        "one id twice",
+        Printf.sprintf(
+          "%s on %s in %s",
+          Util.Id.to_string(id),
+          String.concat(~sep=" and ", List.map([p, ...others], ~f=show)),
+          Printer.of_zipper(~holes="?", z),
+        ),
+      );
+    };
+    Hashtbl.add_multi(seen, ~key=id, ~data=p);
+    switch (p) {
+    | Tile(t) => List.iter(t.children, ~f=List.iter(~f=visit(~folds)))
+    | Projector({ kind: Fold, syntax, _ }) =>
+      visit(~folds=[p, ...folds], syntax)
+    | Projector({ syntax, _ }) => visit(~folds, syntax)
+    | Grout(_)
+    | Secondary(_) => ()
+    };
+  };
+  List.iter(Zipper.unselect_and_zip(z), ~f=visit(~folds=[]));
+};
+
 let empty_log_model: LogSidebar.Model.t = {
   messages: [],
   is_playing: false,
@@ -132,6 +184,19 @@ let shown_value = (m: History.Model.t): option(Language.Exp.t) =>
   Option.bind(scratch_cell(m), ~f=cell =>
     EvalResult.Model.get_value(cell.result)
   );
+
+/* The text of that value, which can be copied into the program */
+let shown_result = (m: History.Model.t): option(Zipper.t) =>
+  switch (scratch_cell(m)) {
+  | Some({ result: { display: Evaluation(display), _ }, _ }) =>
+    Util.Calc.get_saved_opt(display)
+    |> Option.join
+    |> Option.map(~f=((_, result: CodeSelectable.Model.t)) =>
+         result.editor.state.zipper
+       )
+  | Some({ result: { display: Stepper(_), _ }, _ })
+  | None => None
+  };
 
 let eval_result_of_scratch =
     (m: History.Model.t)
@@ -257,6 +322,8 @@ let step = (~evaluate=?, clipboard, m: History.Model.t, key) => {
     | u => u.model
     };
   check_caret(zipper(after));
+  check_ids(zipper(after));
+  Option.iter(shown_result(after), ~f=check_ids);
   after;
 };
 
@@ -443,6 +510,86 @@ let point = s => {
   Util.Point.mk(~row, ~col);
 };
 
+/* Texts of one form each, to paste one after the other: what is made for a
+   form without looking at anything of its own is the same in both. */
+let same_forms = [
+  ["type A(x, y, z) = (x, y) in ", "type B(x, y, z) = (y, x) in "],
+  ["type A(x, y) = (x, y) in 0", "type B(x, y) = [A(x, y)] in 0"],
+  ["(1, 2, 3)", "(a, b, c)"],
+  ["[1, 2, 3]", "[a, b]"],
+  ["(a=1, b=2)", "(c=3, d=4)"],
+  ["fun (x, y, z) -> x", "fun (a, b, c) -> (a, b)"],
+  ["let f(x, y, z) = x in ", "let g(a, b, c) = f(a, b, c) in "],
+  ["f(1, 2, 3)", "f(_, 2, _)"],
+  ["type S = + A(Int, Bool) + B in ", "type T = + C(Int, Bool) + D in "],
+  ["type S = A + B + C in 0", "type T = D + E + F in 0"],
+  [
+    "module M = { let x = 1; let y = 2; type T = Int } in ",
+    "module N = { let x = 3; let y = 4; type T = Int } in ",
+  ],
+  [
+    "let m : { let x : Int; let y : Int } = ? in ",
+    "let n : { let x : Int; let y : Int } = ? in ",
+  ],
+  ["case x | 1 => a | 2 => b end", "case y | A => 1 | B => 2 end"],
+  ["poly a -> (a, a)", "typfun a -> fun (x : a, y : a) -> x"],
+  ["let (a, b) : (Int, Int) = (1, 2) in ", "let [a, b] : [Int] = [1] in "],
+  ["1 2 3", "1 2 3 4"],
+  ["f(1, 2)\n  # note #\n", "\"a\\nb\" ++ `c d`"],
+];
+
+/* Copying and cutting go with the segment that the page keeps, too, which it
+   puts back without reading the text anew. */
+let pastes = (~selection) => {
+  open QCheck.Gen;
+  let away =
+    oneof_list([
+      [],
+      [Edit(Move(Start))],
+      [Edit(Move(End))],
+      [Edit(Move(Local(Left, ByToken)))],
+    ]);
+  let paste = t => [Edit(Paste(t))];
+  let* m = away;
+  oneof_weighted([
+    (
+      5,
+      {
+        let* form = oneof_list(same_forms);
+        let* a = oneof_list(form);
+        let+ b = oneof_list(form);
+        paste(a) @ m @ paste(b);
+      },
+    ),
+    (
+      2,
+      {
+        let* sel = selection;
+        let+ a = oneof_list([Edit(Cut), Edit(Copy)]);
+        sel @ [a, PasteClipboard] @ m @ [PasteClipboard];
+      },
+    ),
+    (
+      2,
+      {
+        let+ t =
+          oneof_list([
+            "^^slider(3)",
+            "^^fold((1, 2))",
+            "^^fold(fun (x, y) -> x)",
+            "^^text(\"a\")",
+            "[^^check(true), ^^slider(4)]",
+          ]);
+        paste(t)
+        @ [Edit(Select(Term(Current))), Edit(Copy)]
+        @ [Edit(Unselect), Edit(Move(End)), PasteClipboard]
+        @ m
+        @ [PasteClipboard];
+      },
+    ),
+  ]);
+};
+
 let block = (~slides, s) => {
   let fragments = slides ? projector_fragments : fragments;
   open QCheck.Gen;
@@ -535,6 +682,7 @@ let block = (~slides, s) => {
       },
     ),
     (2, oneof_list(fragments) >|= (t => [Edit(Paste(t))])),
+    (6, pastes(~selection)),
     (5, oneof_list([[Undo], [Redo], [Undo, Redo], [Undo, Undo]])),
     (
       3,
@@ -848,7 +996,7 @@ let law =
   let check = check(~start, ~evaluate?);
   let actions = QuickAndSlow.aim("actions tried");
   let counts =
-    List.map(["crashes", "caret", ...kinds], ~f=k =>
+    List.map(["crashes", "caret", "ids", ...kinds], ~f=k =>
       (k, QuickAndSlow.aim(k))
     );
   let aims = [actions, ...List.map(counts, ~f=snd)];
@@ -1278,6 +1426,32 @@ let point_before_function =
     )
   );
 
+/* A result can show one thing of the program several times. */
+let shown_twice =
+  Alcotest.test_case("a result that shows one thing twice", `Quick, () =>
+    List.iter(
+      [
+        "let f = fun x -> x in (f, f)",
+        "let x = ? in (x, x)",
+        "let x = 1 2 3 in (x, x)",
+        "let t = (1, 2, 3) in (t, t)",
+      ],
+      ~f=text =>
+      run(
+        ~evaluate=evaluate_scratch,
+        ~attempt=_ => (),
+        ~observe=
+          (_, _, _, m) =>
+            Alcotest.(check(bool))(
+              "has a result",
+              true,
+              Option.is_some(shown_result(m)),
+            ),
+        [Edit(Paste(text))],
+      )
+    )
+  );
+
 let select_across_pastes =
   Alcotest.test_case(
     "select across two type declarations pasted one after the other",
@@ -1306,6 +1480,7 @@ let tests = (
     select_across_pastes,
     evaluates,
     point_before_function,
+    shown_twice,
     recut_caret,
     ...law(
          ~quick=2,
