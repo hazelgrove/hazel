@@ -6259,7 +6259,15 @@ let rec strip_synthesized_shards =
     | [_, ..._]
         when
           Tile.has_label_of(form, ModBody) && Id.Map.mem(line_ends, form.id) => (
-        newlines(~on_one_line=false, ~blank=blank_after(form.id), ()) @ acc,
+        /* A visible operand at the end (even the printed ? of a
+           missing name) can take a call on the next line. */
+        newlines(
+          ~on_one_line=false,
+          ~blank=
+            blank_after(form.id) || ends_in_operand(acc) && goes_on(next),
+          (),
+        )
+        @ acc,
         next,
       )
     | [_, ..._]

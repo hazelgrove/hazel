@@ -1419,6 +1419,8 @@ let invalid_input_tests = (
         [
           /* The next line stays apart from an unfinished item. */
           "x : w {type\n(?) Void",
+          "x : w {let\n(?) Void",
+          "x : w {module\n(?) Void",
           "() w : {module\nx : ()",
           "(type A = { let _ ===; type o = Void; let _ } in 1",
           "x \"a\nb\"",
