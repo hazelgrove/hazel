@@ -669,7 +669,7 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution =>
         switch (env) {
         | Environment.Empty => d
-        | _ => d |> Substitution.in_exp(env)
+        | Environment.E(_) => d |> Substitution.in_exp(env)
         }
       };
 
@@ -683,7 +683,8 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution =>
         switch (bindings) {
         | [] => d
-        | _ => d |> Substitution.in_exp(Environment.of_bindings(bindings))
+        | [_, ..._] =>
+          d |> Substitution.in_exp(Environment.of_bindings(bindings))
         }
       };
 
