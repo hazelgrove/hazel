@@ -57,16 +57,25 @@ let marked_projection = (info, name) =>
     }
   );
 
-/* A result has ids of its own, so the error is found by the name it is on. */
-let marked_theorem = (info, name: Hyp.t) =>
+/* A result has ids of its own, so the error is found by the name it is on, as
+   it is written: any two holes are the same to the other comparisons. */
+let marked_theorem = (info, name: Hyp.t) => {
+  let written =
+    Equality.equality({
+      ...Equality.semantic_settings,
+      exp_alpha: false,
+      ignore_ascriptions: true,
+      ignore_constructor_types: true,
+      ignore_unknown_provenance: false,
+    });
   List.exists(Statics.Map.error_ids(info), ~f=id =>
     switch (Id.Map.find_exn(info, id)) {
-    | InfoHyp({ user_term, _ }) =>
-      Equality.ignoring_ascriptions.any(Hyp(user_term), Hyp(name))
+    | InfoHyp({ user_term, _ }) => written.any(Hyp(user_term), Hyp(name))
     /* The mark must be on a theorem's name. */
     | _ => false
     }
   );
+};
 
 let arrow = t =>
   switch (Types.head(t)) {
