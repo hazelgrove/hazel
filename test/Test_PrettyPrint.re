@@ -193,7 +193,7 @@ let same_but_whitespace = (a, b) => {
 let formatting_signs = {
   let compared =
     QuickAndSlow.aim(~minimum=700, "compared for a second Format");
-  let excused = QuickAndSlow.aim("excused a second Format");
+  let excused = QuickAndSlow.aim(~maximum=10, "excused a second Format");
   QuickAndSlow.law(
     ~quick=10,
     ~count=1000,

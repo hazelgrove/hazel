@@ -2286,6 +2286,69 @@ let tests = (
     test_module_keyword_sig_annotated,
     test_module_in_sig,
     test_module_of_one_value,
+    test_case(
+      "A module member names its whole value",
+      `Quick,
+      () => {
+        parse_and_evaluate_test("3", "module M = { let a = (a=3) } in M.a.a");
+        parse_and_evaluate_test(
+          "3",
+          "module M = { let (a) = (a=3) } in M.a.a",
+        );
+        parse_and_evaluate_test(
+          "1",
+          "module M = { module M = { let a = 1 } } in M.M.a",
+        );
+      },
+    ),
+    /* Evaluation gives copies new ids. */
+    test_case(
+      "A copy keeps what marks a module's name",
+      `Quick,
+      () => {
+        open Language;
+        let marks = MPat.names_module;
+        let copied = (p: Pat.t) =>
+          switch (
+            Exp.replace_all_ids(
+              Exp.fresh(
+                Let(p, Exp.fresh(EmptyHole), Exp.fresh(EmptyHole)),
+              ),
+            ).
+              term
+          ) {
+          | Let(copy, _, _) =>
+            check(
+              bool,
+              "another id",
+              false,
+              Id.equal(Pat.rep_id(p), Pat.rep_id(copy)),
+            );
+            copy;
+          | _ => fail("no let")
+          };
+        let name = Pat.fresh(Var("x"));
+        List.iter(
+          [
+            (
+              "a module's name",
+              true,
+              MPat.to_pat(MPat.temp(Var("x"))),
+            ),
+            ("any other name", false, name),
+          ],
+          ~f=((what, expected, p)) => {
+            check(bool, what, expected, marks(p));
+            check(
+              bool,
+              what ++ ", copied twice",
+              expected,
+              marks(copied(copied(p))),
+            );
+          },
+        );
+      },
+    ),
     test_sig_type_member_retained,
     test_sealing_drops_extras,
     test_sealing_keeps_extras_under_a_signature_hole,

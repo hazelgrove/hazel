@@ -1257,8 +1257,7 @@ type gesture =
 let accept = (gesture, z) =>
   switch (gesture) {
   | All_at_once => accept_all(z)
-  /* `tab_over_a_selection` is why nothing is selected. */
-  | Tab => accept_by_tab(Zipper.unselect(z))
+  | Tab => accept_by_tab(z)
   };
 
 /* Where accepting still gives another program: whether an offer is of the kind,
@@ -1478,12 +1477,7 @@ let brackets_that_were_there =
   );
 
 /* Unfinished texts of several lines, or with a bracket too much or too few */
-let accepted_example = ((texts, edits)) => {
-  let typed = typed_in_order(of_bars(texts));
-  let history = {
-    ...typed,
-    edits: typed.edits @ edits,
-  };
+let accepted_example = (history: history) =>
   Alcotest.test_case(
     "accepted, it is what ran: " ++ String.escaped(show_history(history)),
     `Slow,
@@ -1500,11 +1494,17 @@ let accepted_example = ((texts, edits)) => {
       },
     )
   );
-};
 
 let accepted_examples =
   List.map(
-    ~f=accepted_example,
+    ~f=
+      ((texts, edits)) => {
+        let typed = typed_in_order(of_bars(texts));
+        accepted_example({
+          ...typed,
+          edits: typed.edits @ edits,
+        });
+      },
     [
       ("let a = |(|1 in a + 2", []),
       ("(|(a|, c)", []),
@@ -1513,7 +1513,18 @@ let accepted_examples =
       ("case x |", []),
       ("let:B| |{let=}in", [Remove(Cut, [1])]),
     ],
-  );
+  )
+  @ [
+    /* Typed in this order, the `==` stands before the `=` of the form. */
+    accepted_example({
+      ...typed_in_order(["module=", "{", "= =", "in", "}"]),
+      edits: [
+        Add(Typed, [0, 1, 3]),
+        Add(Typed, [4]),
+        Over(Typed, [1], [2]),
+      ],
+    }),
+  ];
 
 /* With just the middle delimiter left, completing the opener gives
    two pieces the same id. The closer belongs after the second. */
@@ -1865,6 +1876,48 @@ let member_offered =
     )
   );
 
+/* In a module the first `=` ends a definition, also that of an `==`. A brace
+   that is offered before such a form would cut the `==` in two. */
+let brace_after_definition =
+  Alcotest.test_case(
+    "no brace is offered before a form that it would cut", `Quick, () =>
+    List.iter(
+      [
+        ("let x == a = 1 in b }", "let x == a = 1 in {b }"),
+        ("type t == a = 1 in b }", "type t == a = 1 in {b }"),
+        ("module == = in }", "module == = in { }"),
+        ("1; let x == a = 1 in b }", "1; let x == a = 1 in {b }"),
+        (
+          "let y = 2 in y; let x == a = 1 in b }",
+          "let y = 2 in y; let x == a = 1 in {b }",
+        ),
+        /* Inside of another form, or of an operator, it is no definition. */
+        (
+          "let y = 2 in let x == a = 1 in b }",
+          "{let y = 2 in let x == a = 1 in b }",
+        ),
+        ("1 + let x == a = 1 in b }", "{1 + let x == a = 1 in b }"),
+        ("let (x == a) = 1 in b }", "{let (x == a) = 1 in b }"),
+        ("theorem x == a = 1 in b }", "{theorem x == a = 1 in b }"),
+      ],
+      ~f=((text, expected)) => {
+        let z = Order.enter(Typed, Zipper.init(), text);
+        let words = text =>
+          List.filter(words_of(text), ~f=w => !String.equal(w, " "));
+        Alcotest.(check(list(string)))(
+          text,
+          words(expected),
+          words(text_in(accept_all(z))),
+        );
+        switch (accepted_is_running(~accept=accept_all, z)) {
+        | Same => ()
+        | Not_finished => Alcotest.fail("unfinished: " ++ text)
+        | Another(what) => Alcotest.fail(what)
+        };
+      },
+    )
+  );
+
 /* The closing bracket offered after the arrow belongs to the type
    application. It cannot extend the arrow of the recursive type. */
 let tab_after_arrow =
@@ -1906,12 +1959,9 @@ let tab_after_gap =
     )
   );
 
-/* After a wrap what was wrapped stays selected, and Tab types what is offered
-   over it: `if a` in brackets becomes `(then )`. To be repaired; then this
-   fails, and `accept` need not unselect. */
 let tab_over_a_selection =
   Alcotest.test_case(
-    "Tab after a wrap replaces the code",
+    "Tab after a wrap keeps the selected code",
     `Quick,
     () => {
       let history = {
@@ -1927,8 +1977,13 @@ let tab_over_a_selection =
       let { z, _ } = List.last_exn(List.last_exn(stages(history)).steps);
       Alcotest.(check(string))("wrapped", "(if a)", text_in(z));
       Alcotest.(check(string))(
-        "after Tab",
-        "(then )",
+        "after one Tab",
+        "(if a then )",
+        text_in(accept_by_tab(~tries=1, z)),
+      );
+      Alcotest.(check(string))(
+        "after both Tabs",
+        "(if a then  else )",
         text_in(accept_by_tab(z)),
       );
     },
@@ -2115,6 +2170,7 @@ let tests = [
       rule_in_definition,
       member_offered,
       offer_around_middle,
+      brace_after_definition,
     ],
   ),
 ];

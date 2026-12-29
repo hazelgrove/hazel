@@ -77,10 +77,8 @@ let elab_type_of =
 
 /* Property: running statics on the elaborated expression yields a type
    consistent with that of the original expression. It is often another, as one
-   of the two says `?` for a part that the other knows:
-   - `module M = { type T = Int } in (1 : M.T)`: `?`, as M is gone, and Int
-   - `{ let f : Int -> [Int] = fun x -> [] }`: `[Int]` and `[?]`
-   - `let f = fun x -> f in f`: `? -> ?` and `?`
+   of the two says `?` for a part that the other knows. For example,
+   `let f = fun x -> f in f` gives `? -> ?` and `?`.
 
    With `exactly` they are to be the same. Gives whether there were two types to
    compare. */
@@ -372,39 +370,264 @@ let qcheck_subexp_recheck_preserves_type =
     },
   );
 
-let qcheck_subexp_synthesis_agrees =
-  QCheck.Test.make(
-    ~name="Sub-expression synthesis agrees with a fresh run",
-    ~count=10000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 50),
-    exp => {
-      check_no_violations(
-        ~violations=differing_subs(~keep_expectation=false),
-        ~show=show_syn_disagreement,
-        ~msg=
-          "synthesis without the recorded expectation preserves elab_syn_ty",
+/* Strip the outer `poly` layers an implicit `typfun` added around a term
+   (`Statics.uexp_to_info_map`): their binders are the type variables `ctx`
+   introduces over `typ_ctx`. */
+let without_implicit_polys = (ctx: Ctx.t, typ_ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  if (phys_equal(ctx, typ_ctx)) {
+    ty;
+  } else {
+    let added = Ctx.added_bindings(ctx, typ_ctx);
+    let rec strip = (ty: Typ.t) =>
+      switch (ty.term) {
+      | Poly(tp, body)
+          when
+            !List.is_empty(TPat.tyvars_of(tp))
+            && List.for_all(TPat.tyvars_of(tp), ~f=tv =>
+                 Option.is_some(Ctx.lookup_tvar(added, tv))
+               ) =>
+        strip(body)
+      /* Only `poly` binders introduced between `typ_ctx` and `ctx` are
+         implicit; any other type form is kept as is. */
+      | _ => ty
+      };
+    strip(ty);
+  };
+
+/* Property: checking any sub-expression's elaboration on its own in its
+   context produces the type recorded for it in the whole program.
+
+   What is compared:
+   - `elab_term` is re-checked in `ctx` with `use_mode = None`, because
+     literals, operators, and unlabeled tuple entries in an elaborated term
+     already have their kinds and label status decided.
+   - Types are normalized in their contexts and compared up to aliases and
+     equi-recursive unfolding (`Typ.equal_up_to_aliases`).
+
+   What is left out and why:
+   - Programs containing a module (`{ … }` as a module, `module`, or a
+     signature): modules are compared once #3705 has landed.
+   - An open unlabeled `?` tuple entry recorded before elaboration (`(?, 1)`)
+     may become closed (`((?), 1)`) when its elaboration is re-checked, never
+     the reverse: only an editable empty hole before elaboration can still
+     acquire a label.
+   - Outer `poly` layers added by an implicit `typfun` around a term that
+     does not write one (`() : (poly x -> x)`): statics records the `poly`
+     wrapper's type on the term while keeping the body as `elab_term`, with
+     the wrapper's binders added to `ctx` over `typ_ctx`.
+   - `proof_of` propositions (`QCheck_Util.erase_proof_props`): `proof_of`
+     quotes the user proposition expression, which elaboration rewrites
+     (`theorem x = _ in x` records `proof_of _ end`, fresh gives
+     `proof_of ? end`). TODO(#2753): drop once proofs are separate from
+     expressions. */
+let has_proof_of =
+  TypWalk.somewhere((ty: Typ.t) =>
+    switch (ty.term) {
+    | ProofOf(_) => true
+    /* Only `proof_of` propositions are erased. */
+    | _ => false
+    }
+  );
+
+let close_open_entries =
+  Typ.map_term(~f_typ=(cont, ty) =>
+    switch (ty.term) {
+    | Prod(entries) =>
+      cont({
+        ...ty,
+        term: Prod(List.map(entries, ~f=TupleEntry.close_type_if(true))),
+      })
+    /* Only product entries can be open; every other type form is unchanged. */
+    | _ => cont(ty)
+    }
+  );
+
+/* Every sub-expression of `exp` whose recorded `elab_syn_ty` differs from a
+   fresh synthesis of its `elab_term`. */
+let synthesized_subs =
+    (
+      ~on_compare=() => (),
+      ~on_closed_hole=() => (),
+      ~on_implicit_poly=() => (),
+      ~on_erased_proof=() => (),
+      info_map: Statics.Map.t,
+      exp: Language.Exp.t,
+    )
+    : list(syn_disagreement) => {
+  let results = ref([]);
+  let _ =
+    Exp.map_term(
+      ~f_exp=
+        (cont, sub) => {
+          switch (Statics.Map.lookup_exp(Exp.rep_id(sub), info_map)) {
+          | None => ()
+          | Some({ elab_syn_ty, ctx, typ_ctx, elab_term, _ }) =>
+            let recorded_ty =
+              without_implicit_polys(ctx, typ_ctx, elab_syn_ty);
+            if (!phys_equal(recorded_ty, elab_syn_ty)) {
+              on_implicit_poly();
+            };
+            let parent_norm = Typ.normalize(ctx, recorded_ty);
+            let (m_elab, _) =
+              Statics.mk(
+                CoreSettings.on,
+                Ctx.set_use_mode(ctx, None),
+                elab_term,
+              );
+            switch (Statics.Map.lookup_exp(Exp.rep_id(elab_term), m_elab)) {
+            | None =>
+              Alcotest.fail(
+                "missing root info when re-checking sub-expression elaboration",
+              )
+            | Some({ elab_syn_ty: fresh_syn, ctx: elab_ctx, _ }) =>
+              on_compare();
+              let fresh_norm = Typ.normalize(elab_ctx, fresh_syn);
+              if (has_proof_of(parent_norm) || has_proof_of(fresh_norm)) {
+                on_erased_proof();
+              };
+              let parent_ty =
+                parent_norm
+                |> QCheck_Util.erase_proof_props
+                |> Typ.all_ids_temp;
+              let fresh_ty =
+                fresh_norm |> QCheck_Util.erase_proof_props |> Typ.all_ids_temp;
+              let agrees =
+                if (Typ.equal_up_to_aliases(ctx, parent_ty, fresh_ty)) {
+                  true;
+                } else if (Typ.is_more_precise(ctx, fresh_ty, parent_ty)
+                           && Typ.equal_up_to_aliases(
+                                ctx,
+                                close_open_entries(parent_ty),
+                                close_open_entries(fresh_ty),
+                              )) {
+                  on_closed_hole();
+                  true;
+                } else {
+                  false;
+                };
+              if (!agrees) {
+                let disagreement = {
+                  sub,
+                  parent_ty,
+                  fresh_ty,
+                };
+                results := [disagreement, ...results^];
+              };
+            };
+          };
+          cont(sub);
+        },
+      exp,
+    );
+  results^;
+};
+
+let check_subexp_synthesis_agrees =
+    (
+      ~on_compare=?,
+      ~on_closed_hole=?,
+      ~on_implicit_poly=?,
+      ~on_erased_proof=?,
+      exp: Language.Exp.t,
+    )
+    : unit => {
+  let (info_map, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+  Alcotest.(
+    check(
+      list(string),
+      "Sub-expression synthesis agrees with a fresh run",
+      [],
+      synthesized_subs(
+        ~on_compare?,
+        ~on_closed_hole?,
+        ~on_implicit_poly?,
+        ~on_erased_proof?,
+        info_map,
         exp,
-      );
+      )
+      |> List.map(~f=show_syn_disagreement),
+    )
+  );
+};
+
+/* Modules are compared once #3705 has landed. */
+let has_module = (exp: Language.Exp.t): bool => {
+  let found = ref(false);
+  let f_exp = (continue, e: Language.Exp.t) => {
+    switch (e.term) {
+    | Module(_)
+    | ModuleExp(_) => found := true
+    /* Only module expressions are looked for. */
+    | _ => ()
+    };
+    found^ ? e : continue(e);
+  };
+  let f_typ = (continue, t: Typ.t) => {
+    switch (t.term) {
+    | Sig(_) => found := true
+    /* Only signatures are looked for. */
+    | _ => ()
+    };
+    found^ ? t : continue(t);
+  };
+  ignore(Exp.map_term(~f_exp, ~f_typ, exp));
+  found^;
+};
+
+let subexp_synthesis_laws = {
+  let compared = QuickAndSlow.aim(~minimum=1500, "compared");
+  let left_out_modules = QuickAndSlow.aim("left out for modules");
+  /* About 19 of 3000 programs have one. */
+  let closed_hole =
+    QuickAndSlow.aim(~maximum=75, "with an open tuple hole closed");
+  let implicit_poly = QuickAndSlow.aim("with an implicit poly");
+  let erased_proof = QuickAndSlow.aim("with a proof_of erased");
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=3000,
+    ~slow_cases=QCheck_Util.arb_exp_full(),
+    ~aims=[
+      compared,
+      left_out_modules,
+      closed_hole,
+      implicit_poly,
+      erased_proof,
+    ],
+    "Sub-expression synthesis agrees with a fresh run",
+    QCheck_Util.arb_exp_full(~fuel=2, ()),
+    exp => {
+      if (has_module(exp)) {
+        QuickAndSlow.reach(left_out_modules);
+      } else {
+        let did_compare = ref(false);
+        let did_closed_hole = ref(false);
+        let did_poly = ref(false);
+        let did_proof = ref(false);
+        check_subexp_synthesis_agrees(
+          ~on_compare=() => did_compare := true,
+          ~on_closed_hole=() => did_closed_hole := true,
+          ~on_implicit_poly=() => did_poly := true,
+          ~on_erased_proof=() => did_proof := true,
+          exp,
+        );
+        if (did_compare^) {
+          QuickAndSlow.reach(compared);
+        };
+        if (did_closed_hole^) {
+          QuickAndSlow.reach(closed_hole);
+        };
+        if (did_poly^) {
+          QuickAndSlow.reach(implicit_poly);
+        };
+        if (did_proof^) {
+          QuickAndSlow.reach(erased_proof);
+        };
+      };
       true;
     },
   );
-
-/* Stronger, synthesis-only property: the elaborated term should recover its
-   recorded type without the expectation it was analyzed under, which the
-   property above keeps.
-   Disabled: under a type function that it does not write, `() : (poly x -> x)`,
-   the `()` is recorded with the poly and gives its body `x` when checked again.
-   Around a parenthesized type definition the two can differ in parentheses
-   alone, `((?), (?))` and `(?, (?))` (seed 1). */
-let qcheck_subexp_synthesis_agrees_disabled =
-  Alcotest.test_case(
-    "Sub-expression synthesis agrees with a fresh run (disabled)", `Quick, () => {
-    [@warning "-21"]
-    {
-      Alcotest.skip();
-      ignore(QCheck_alcotest.to_alcotest(qcheck_subexp_synthesis_agrees));
-    }
-  });
+};
 
 /* Property (weak form): every `InfoExp`'s stored `elab_term` is rooted at the
    id of some sub-expression of the user term. The strict form -- elab id ==
@@ -1008,6 +1231,43 @@ f|},
         ),
       )
     ),
+    Alcotest.test_case(
+      "An unlabeled tuple entry keeps its closed slot after elaboration",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "(?, 1)",
+          "(_=?, 1)",
+          "((type x = A in ?), `x`)",
+          "(use Int in ?, 1)",
+          "(_, 1)",
+          "(_, y=y) ... { let h = _ }",
+        ],
+        ~f=src =>
+        check_subexp_synthesis_agrees(parse_exp(src))
+      )
+    ),
+    Alcotest.test_case(
+      "An already-elaborated numeric negation keeps its kind when re-checked",
+      `Quick,
+      () => {
+        List.iter(
+          ["use Float in - B", "use SInt in - B", "use Nat in - 82"], ~f=src =>
+          check_elaboration_has_type(parse_exp(src))
+        );
+        List.iter(
+          [
+            "(- B) : Float",
+            "(- (3 : Int)) : Float",
+            "() <= - 0.000002",
+            "use Float in (1 : Int)",
+          ],
+          ~f=src =>
+          check_subexp_synthesis_agrees(parse_exp(src))
+        );
+      },
+    ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
     QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     QCheck_alcotest.to_alcotest(qcheck_statics_outputs_closed_signatures),
@@ -1052,12 +1312,12 @@ f|},
         )
       )
     ),
-    qcheck_subexp_synthesis_agrees_disabled,
     duplicate_sum_recheck_disabled,
     one_label_recheck_disabled,
     qcheck_elab_term_ids_in_user_term_disabled,
-    ...elaboration_laws,
   ]
+  @ subexp_synthesis_laws
+  @ elaboration_laws
   @ [
     /* Found at seed 101 of qcheck_types_resolved: without the mark that y is
        not bound, it looks like the inner alias. */

@@ -168,6 +168,12 @@ let known: list(exception_) = {
     /* A type declared inside the proof also makes Typ.resolve_vars_in_exp
        resolve the inner expressions in each enclosing scope. */
     hold(2., Statics, ["nested proof types with types"]),
+    /* The largest cost is TupleEntry.without_repeated_labels scanning
+       the export labels. Statics also combines growing co-contexts
+       (CoCtx.union) and checks their keys along the module path
+       (CoCtx.program_names). The editor repeats statics. */
+    hold(2., Statics, ["module members", "module shadowing"]),
+    hold(2., Edit, ["module members", "module shadowing"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
@@ -372,6 +378,7 @@ let measure_editor = (family: Families.t, n: int): list((stage, float)) => {
           zipper: with_caret_at(caret, syntax_cache.measured, zipper),
           col_target: None,
         },
+        pending_edit: false,
         syntax: syntax_cache,
       };
       let model = calculate(~settings, ~is_edited=false, cached, model);
