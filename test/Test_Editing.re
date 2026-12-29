@@ -8384,6 +8384,28 @@ let word_deletion_tests = {
       ~edit=mv_l(3) @ [Destruct(Local(Left, ByToken))],
       ~expected="⟦.23⟧",
     ),
+    test_case(
+      "re-reading >> after an open type application leaves the caret before both",
+      `Quick,
+      () => {
+        let z =
+          perform(
+            at("f@<Int =¦>>>"),
+            [
+              Select(Resize(Local(Left, ByChar))),
+              Destruct(Local(Left, ByChar)),
+              Move(Local(Right, ByChar)),
+            ],
+          );
+        check(string, "before", "f@<Int >¦>>", text_at_caret(z));
+        check(
+          string,
+          "after",
+          "f@<Int ¦>>",
+          text_at_caret(perform(z, [Destruct(Local(Left, ByToken))])),
+        );
+      },
+    ),
     word(Left, "x+1¦.23", "x+¦.23"),
     reads_as(Right, "1 >=¦. 2", "1 >= 2"),
   ];

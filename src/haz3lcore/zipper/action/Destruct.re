@@ -70,6 +70,9 @@ let unwrap_quote = (d: Direction.t, t: Token.t, z: t, ~root): option(t) => {
   type_chars(Token.to_list(content), z, ~root);
 };
 
+let split_operator = t =>
+  Token.is_potential_operator(t) && !Form.is_potential_token(t);
+
 /* Replace the `d`-neighbor token with `t`, a shortened form of it. Operator
  * characters may no longer make one token (e.g. `>>` from `=>>`), and shard
  * replacement would keep them as one malformed token, so instead delete the
@@ -79,7 +82,7 @@ let unwrap_quote = (d: Direction.t, t: Token.t, z: t, ~root): option(t) => {
  * left of the caret. */
 let replace_token =
     (d: Direction.t, ~caret_at: int, t: Token.t, z: t, ~root): option(t) =>
-  if (Token.is_potential_operator(t) && !Form.is_potential_token(t)) {
+  if (split_operator(t)) {
     let left_len = (z: t) => List.length(fst(z.relatives.siblings));
     let chars = Token.to_list(t);
     let* z = delete(d, z);
@@ -218,19 +221,15 @@ let delete_token = (d: Direction.t, z: t, ~root): option(t) =>
       let (before, after) = Token.split_nth(token, pos);
       let z = Caret.set(Outer, z);
       switch (d) {
-      | Left
-          when
-            Form.is_potential_token(token)
-            && Token.is_potential_operator(after)
-            && !Form.is_potential_token(after) =>
-        /* A suffix like >> needs more than one piece. Read only
-           that suffix so partially typed pieces cannot absorb a neighbor. */
+      | Left when split_operator(after) =>
+        /* Type only the suffix so closing an open form cannot carry
+           the caret along with the reassembled pieces. */
         let* z = Zipper.delete(Right, z);
         let+ typed = type_chars(Token.to_list(after), Zipper.init(), ~root);
         let pieces =
           Zipper.zip(typed) |> List.filter(~f=p => !Piece.is_grout(p));
         put_down_no_reassemble(pieces, z);
-      | Left => replace_token(Right, ~caret_at=0, after, z, ~root)
+      | Left => Insert.replace_shard(Right, after, z, ~root)
       | Right =>
         let* z = move(Right, z);
         replace_token(Left, ~caret_at=pos, before, z, ~root);
