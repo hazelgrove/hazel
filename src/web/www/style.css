@@ -367,11 +367,18 @@ textarea {
   padding: 0 0.75em 0 0.3em;
   font-family: var(--code-font);
   height: 2.2em;
-  overflow: hidden;
+  container: call-bar / inline-size;
+  /* Keep the actions reachable even when only the call fits. */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   transition: height 125ms ease-out;
 }
 
+/* The label takes only space left over by the calls and controls. */
 #sample-focus-bar .title {
+  flex: 1 1 0;
+  max-width: max-content;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 0.85em;
@@ -551,6 +558,19 @@ textarea {
 
 #sample-focus-bar .clear-all:hover {
   background-color: var(--surface-highlight);
+}
+
+/* Below the space for the controls alone, drop the decoration.
+   Keep a letter and an ellipsis beside the jump-to-body button. */
+@container call-bar (width < 20ch) {
+  #sample-focus-bar:has(.breadcrumb-entry) .title,
+  #sample-focus-bar .breadcrumb-separator {
+    display: none;
+  }
+
+  #sample-focus-bar .breadcrumbs:has(.breadcrumb-entry) {
+    min-width: 7ch;
+  }
 }
 
 #bottom-bar {

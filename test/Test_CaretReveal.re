@@ -656,61 +656,88 @@ let breadcrumbs = () => {
       {|({clientWidth:900,getBoundingClientRect(){return {height:32}}})|},
     );
   let calls = List.concat(List.init(4, ~f=_ => Test_Undo.call_stack));
-  FakePage.with_props(
-    FakePage.document(),
-    [("getElementById", Js.Unsafe.inject(Js.wrap_callback(_ => bar)))],
-    () => {
-      JsUtil.setup_focus_bar_scroll_compensation();
-      FakePage.layout(~resized=[bar], ());
-      show(calls) |> ignore;
-      Js.Unsafe.set(bar, "clientWidth", 540);
-      FakePage.layout(~resized=[bar], ());
-      switch (Web.Page.View.follow_rows(page)) {
-      | Some(Globals(Redraw)) => ()
-      | _ => fail("a changed width must redraw the call path")
-      };
-      show(calls) |> ignore;
-      FakePage.layout(~resized=[bar], ());
-      check(
-        bool,
-        "a fitted stack requests no further action",
-        true,
-        Option.is_none(Web.Page.View.follow_rows(page)),
-      );
-      /* Even the smallest call path must keep the selected frame. */
-      Js.Unsafe.set(bar, "clientWidth", 200);
-      FakePage.layout(~resized=[bar], ());
-      let frame = List.hd_exn(Test_Undo.call_stack);
-      let name = i => "function" ++ Int.to_string(i);
-      for (n in 1 to 5) {
-        let stack =
-          List.init(n, ~f=i =>
-            {
-              ...frame,
-              name: Some(name(i)),
-            }
-          );
-        for (i in 0 to n - 1) {
-          let bar = show(~index=i, List.rev(stack));
-          let entries =
-            Virtual_dom_test_helpers.Node_helpers.(
-              bar
-              |> unsafe_convert_exn
-              |> select(~selector=".breadcrumb-entry")
-              |> List.map(~f=inner_text)
+  let run = () => {
+    JsUtil.setup_focus_bar_scroll_compensation();
+    FakePage.layout(~resized=[bar], ());
+    show(calls) |> ignore;
+    Js.Unsafe.set(bar, "clientWidth", 540);
+    FakePage.layout(~resized=[bar], ());
+    /* This page has no change of visible rows. Only the narrower
+       call bar needs a render. Any other action would either change
+       unrelated state or leave the old path on screen. */
+    switch (Web.Page.View.follow_rows(page)) {
+    | Some(Globals(Redraw)) => ()
+    | _ => fail("a changed width must redraw the call path")
+    };
+    show(calls) |> ignore;
+    FakePage.layout(~resized=[bar], ());
+    check(
+      bool,
+      "a fitted stack requests no further action",
+      true,
+      Option.is_none(Web.Page.View.follow_rows(page)),
+    );
+    /* Folding the path at any depth preserves the chosen frame.
+       Only Chromium can tell whether its letters are really visible. */
+    let frame = List.hd_exn(Test_Undo.call_stack);
+    let name = i => "function" ++ Int.to_string(i);
+    List.iter(
+      [85, 200, 400, 540, 900],
+      ~f=width => {
+        Js.Unsafe.set(bar, "clientWidth", width);
+        FakePage.layout(~resized=[bar], ());
+        for (n in 1 to 5) {
+          let stack =
+            List.init(n, ~f=i =>
+              {
+                ...frame,
+                name: Some(name(i)),
+              }
             );
-          check(
-            list(string),
-            "sole call in a narrow bar",
-            [name(i)],
-            entries,
-          );
+          for (i in 0 to n - 1) {
+            let node =
+              Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn(
+                show(~index=i, List.rev(stack)),
+              );
+            let entries = selector =>
+              Virtual_dom_test_helpers.Node_helpers.(
+                node |> select(~selector) |> List.map(~f=inner_text)
+              );
+            check(
+              list(string),
+              "focused call at " ++ Int.to_string(width),
+              [name(i)],
+              entries(".breadcrumb-entry.focused"),
+            );
+            if (width <= 200) {
+              check(
+                list(string),
+                "sole call in a narrow bar",
+                [name(i)],
+                entries(".breadcrumb-entry"),
+              );
+            };
+          };
         };
-      };
-      show([]) |> ignore;
-    },
+      },
+    );
+  };
+  Exn.protect(
+    ~f=
+      () =>
+        FakePage.with_props(
+          FakePage.document(),
+          [
+            ("getElementById", Js.Unsafe.inject(Js.wrap_callback(_ => bar))),
+          ],
+          run,
+        ),
+    ~finally=
+      () => {
+        show([]) |> ignore;
+        JsUtil.setup_focus_bar_scroll_compensation();
+      },
   );
-  JsUtil.setup_focus_bar_scroll_compensation();
 };
 
 let tests = (

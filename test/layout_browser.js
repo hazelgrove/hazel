@@ -438,13 +438,22 @@ async function breadcrumbs(page) {
   const display = await probe(page, "x", 1);
   await display.focus();
   await page.keyboard.press("ArrowRight");
-  const path = async width => {
+  const path = async (width, expected = "function0") => {
     await page.setViewportSize({width, height: 600});
     await settle(page);
-    return page.locator("#sample-focus-bar .breadcrumbs").evaluate(bar => {
+    const result = await page.locator("#sample-focus-bar .breadcrumbs").evaluate(bar => {
       const focus = bar.querySelector(".breadcrumb-entry.focused");
       const name = focus.querySelector(".breadcrumb-name") ?? focus;
+      // A pill's padding and title can survive even when no letter does.
+      const first = document.createRange();
+      first.selectNodeContents(name);
+      first.setEnd(name.firstChild, 1);
+      const letter = first.getBoundingClientRect();
+      const box = name.getBoundingClientRect();
+      const hitsName = x => name.contains(document.elementFromPoint(x, letter.top + letter.height / 2));
       return {
+        letter: letter.width > 0 && letter.right <= box.right + 0.5 &&
+          hitsName(letter.left + 1) && hitsName(letter.right - 1),
         fits: bar.scrollWidth <= bar.clientWidth,
         names: Array.from(bar.querySelectorAll(".breadcrumb-entry"), n => n.innerText),
         focused: focus.innerText,
@@ -453,6 +462,9 @@ async function breadcrumbs(page) {
         tooltip: focus.title
       };
     });
+    assert.equal(result.focused, expected, "the chosen call stays on the path");
+    assert(result.letter, "the first letter of " + expected + " must be visible at " + width);
+    return result;
   };
   const wide = await path(900);
   assert(wide.fits && wide.names.length >= 4, "all calls visible");
@@ -472,6 +484,37 @@ async function breadcrumbs(page) {
   await settle(page);
   await page.keyboard.press("Escape");
   await settle(page);
+  await visibleAtEveryFocus(page, path);
+}
+
+// Each selected call must show at least its first letter as the pane shrinks.
+async function visibleAtEveryFocus(page, path) {
+  const bar = page.locator("#sample-focus-bar");
+  for (let i = 0; i < 4; ++i) {
+    if (i) {
+      await bar.focus();
+      await page.keyboard.press("ArrowLeft");
+    }
+    for (const width of [85, 165, 260, 400, 540, 900]) {
+      const at = await path(width, "function" + i);
+      if (width >= 400) assert(at.readable, "read the selected name");
+    }
+  }
+
+  // Only one call. The same space can be left by a narrow window or a sidebar.
+  await scratch(page, "let f = fun x -> x in\n(f(1), f(2))", "f");
+  const short = await probe(page, "x", 1);
+  await short.focus();
+  await page.keyboard.press("ArrowRight");
+  const gear = page.locator('.nut-menu [title="Settings"]').first();
+  await gear.dispatchEvent("mousedown", {button: 0});
+  await page.locator(".settings-filter").waitFor();
+  assert((await path(660, "f")).readable, "f beside Settings");
+  await gear.dispatchEvent("mousedown", {button: 0});
+  await page.locator(".settings-filter").waitFor({state: "hidden"});
+  for (const width of [260, 165, 85, 900]) {
+    assert((await path(width, "f")).readable, "one letter fits");
+  }
 }
 
 async function cells({page, scrolls}) {
