@@ -134,12 +134,18 @@ let call_arg_row:
 /* The pin on the call that produced the sample, if any did. */
 let enclosing_call_pin: Language.Sample.t => option(Action.sample_focus);
 let pin_call: probe_ctx => Virtual_dom.Vdom.Effect.t(unit);
-module ValueState: {
-  let mousedown:
-    ref(option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)));
-};
 /* The horizontal resize cursor over samples while Shift is held. */
 module ResizeCursor: {
+  open Js_of_ocaml;
+  let start:
+    (
+      ~drawer: bool=?,
+      Js.t(Dom_html.pointerEvent),
+      int => Ui_effect.t(unit)
+    ) =>
+    unit;
+  let release: Js.t(Dom_html.pointerEvent) => Ui_effect.t(unit);
+  let move: Js.t(Dom_html.mouseEvent) => Ui_effect.t(unit);
   /* Attaches the document listeners. Call once at startup; repeat calls are
      ignored. */
   let install: unit => unit;

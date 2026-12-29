@@ -400,32 +400,6 @@ module DrawerHeight = {
   let compute = (info: info): int => min(max_rows, content_rows(info));
 };
 
-let pos_rel_to_target = (e: Js.t(Dom_html.mouseEvent)): option(Point.t) => {
-  open Float;
-  let (col_width, row_height) = JsUtil.font_metrics_from_specimen();
-  let text_box =
-    e##.currentTarget
-    |> Js.Opt.to_option
-    |> Option.map(~f=JsUtil.get_child_with_class(_, "code"))
-    |> Option.join;
-  switch (text_box) {
-  | None => None
-  | Some(text_box) =>
-    let x_rel =
-      Js.to_float(e##.clientX)
-      -. Js.to_float(text_box##getBoundingClientRect##.left);
-    let y_rel =
-      Js.to_float(e##.clientY)
-      -. Js.to_float(text_box##getBoundingClientRect##.top);
-    let row = to_int(y_rel /. row_height);
-    let col = to_int(round(x_rel /. col_width));
-    Some({
-      row,
-      col,
-    });
-  };
-};
-
 let length_cls = (length: int): string =>
   if (length > 10) {
     "extra";
@@ -603,11 +577,7 @@ let focus_call = (ctx: probe_ctx) =>
   | None => Effect.Ignore
   };
 
-module ValueState = {
-  let mousedown = ref(None: option(Js.t(Dom_html.element)));
-};
-
-/* Shift-drag resizes a sample. While Shift is held, `shift-held` on the
+/* Shift-drag resizes a value, step or proof. While Shift is held, `shift-held` on the
    body gives samples a horizontal resize cursor (proj-probe.css limits it
    to the pointer being over a sample); during the drag, `sample-resizing`
    keeps it wherever the pointer goes. Shift is "held" only for a bare
@@ -619,7 +589,56 @@ module ResizeCursor = {
     let list = Dom_html.document##.body##.classList;
     on ? list##add(Js.string(cls)) : list##remove(Js.string(cls));
   };
-  let dragging = (on: bool) => set_class("sample-resizing", on);
+  /* Bind the gesture at press time. A render can put a different
+     sample on this same node before the pointer moves. */
+  let active =
+    ref(None: option((Js.t(Dom_html.element), int => Ui_effect.t(unit))));
+  let end_drag = () => {
+    active := None;
+    set_class("sample-resizing", false);
+  };
+  let start = (~drawer=false, e: Js.t(Dom_html.pointerEvent), resize) =>
+    if (Js.to_bool(e##.shiftKey)) {
+      let target =
+        e##.currentTarget |> Js.Opt.get(_, _ => failwith("no target"));
+      if (!drawer
+          || Option.is_some(
+               JsUtil.find_ancestor_with_class(target, "below-wrapper"),
+             )) {
+        JsUtil.setPointerCapture(target, e##.pointerId);
+        active := Some((target, resize));
+        set_class("sample-resizing", true);
+      };
+    };
+  let release = (e: Js.t(Dom_html.pointerEvent)) => {
+    let target =
+      e##.currentTarget |> Js.Opt.get(_, _ => failwith("no target"));
+    if (JsUtil.hasPointerCapture(target, e##.pointerId)) {
+      JsUtil.releasePointerCapture(target, e##.pointerId);
+    };
+    end_drag();
+    Effect.Ignore;
+  };
+  let move = (e: Js.t(Dom_html.mouseEvent)) => {
+    let buttons: int = Js.Unsafe.get(e, "buttons");
+    switch (active^, Js.Opt.to_option(e##.currentTarget)) {
+    | (Some((owner, resize)), Some(target))
+        when
+          phys_equal(owner, target)
+          && buttons > 0
+          && Js.to_bool(e##.shiftKey) =>
+      switch (Js.Opt.to_option(target##querySelector(Js.string(".code")))) {
+      | None => Effect.Ignore
+      | Some(code) =>
+        let (column, _) = JsUtil.font_metrics_from_specimen();
+        let x =
+          Js.to_float(e##.clientX)
+          -. Js.to_float(code##getBoundingClientRect##.left);
+        resize(max(1, Float.iround_nearest_exn(x /. column)));
+      }
+    | _ => Effect.Ignore
+    };
+  };
   /* The editor itself is a focusable div, so any of these has focus
      instead of it */
   let typing_elsewhere = (): bool =>
@@ -657,10 +676,6 @@ module ResizeCursor = {
           Js.bool(capture),
         )
         |> ignore;
-      let end_drag = () => {
-        ValueState.mousedown := None;
-        dragging(false);
-      };
       listen(Dom_html.document, "keydown", on_key(true));
       listen(Dom_html.document, "keyup", on_key(false));
       /* The chip's own pointerup misses a drag that ends after the chip is
@@ -703,54 +718,22 @@ let value_view =
       sample: Sample.t,
     ) => {
   let { settings, ap_id, utility, _ } = ctx;
-  let val_pointerdown = (e: Js.t(Dom_html.pointerEvent)) => {
-    if (Js.to_bool(e##.shiftKey)) {
-      let target =
-        e##.currentTarget |> Js.Opt.get(_, _ => failwith("no target"));
-      JsUtil.setPointerCapture(target, e##.pointerId);
-      ValueState.mousedown := Some(target);
-      ResizeCursor.dragging(true);
-    };
+  let val_pointerdown = e => {
+    ResizeCursor.start(
+      e,
+      width => {
+        let budget =
+          switch (display) {
+          | Inline =>
+            ProbeUtil.budget_for_width(utility, ~width, sample.value)
+          | Block => width
+          };
+        local(ChangeLength(sample.id, budget));
+      },
+    );
     ctx.parent(
       SampleFocus(Capture(Sample.capture_of_sample(sample), ap_id)),
     );
-  };
-
-  let val_pointerup = (e: Js.t(Dom_html.pointerEvent)) => {
-    let target =
-      e##.currentTarget |> Js.Opt.get(_, _ => failwith("no target"));
-    if (JsUtil.hasPointerCapture(target, e##.pointerId)) {
-      JsUtil.releasePointerCapture(target, e##.pointerId);
-    };
-    ValueState.mousedown := None;
-    ResizeCursor.dragging(false);
-    Effect.Ignore;
-  };
-
-  let val_mousemove = (e: Js.t(Dom_html.mouseEvent)) => {
-    /* buttons > 0 guards a stale drag flag: capture can be lost without a
-       pointerup, which would otherwise resize on shift-hover with no button. */
-    let buttons: int = Js.Unsafe.get(e, "buttons");
-    switch (
-      ValueState.mousedown^,
-      Js.to_bool(e##.shiftKey) && buttons > 0 ? pos_rel_to_target(e) : None,
-    ) {
-    | (Some(_), Some(goal)) =>
-      let target_width = max(1, goal.col);
-      /* Block: the wrap width is target_width itself. */
-      let budget =
-        switch (display) {
-        | Inline =>
-          ProbeUtil.budget_for_width(
-            utility,
-            ~width=target_width,
-            sample.value,
-          )
-        | Block => target_width
-        };
-      local(ChangeLength(sample.id, budget));
-    | _ => Effect.Ignore
-    };
   };
 
   let (seg, length_class) =
@@ -821,8 +804,8 @@ let value_view =
                     ])
                   : val_pointerdown(evt);
       }),
-      Attr.on_pointerup_js_of_ocaml(val_pointerup),
-      Attr.on_mousemove_js_of_ocaml(val_mousemove),
+      Attr.on_pointerup_js_of_ocaml(ResizeCursor.release),
+      Attr.on_mousemove_js_of_ocaml(ResizeCursor.move),
     ],
     {
       /* rich content renders INSIDE the sample chip, inert
