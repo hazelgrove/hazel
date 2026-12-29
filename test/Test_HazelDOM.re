@@ -216,6 +216,12 @@ let render_table: list((string, string)) = [
     {|Video([BoolAttr("controls", true), Create("poster", "frame.png")], [Source([Src("movie")]), Track([Create("label", "CC")])])|},
     "video[controls=controls,poster=frame.png](source[src=movie] track[label=CC])",
   ),
+  ({|Video([BoolAttr("muted", true)], [])|}, "video{muted=true}"),
+  ({|Video([BoolAttr("muted", false)], [])|}, "video{muted=false}"),
+  (
+    {|Div([BoolAttr("draggable", true), BoolAttr("contenteditable", true), BoolAttr("spellcheck", false), BoolAttr("aria-hidden", false)], [])|},
+    "div[aria-hidden=false,contenteditable=true,draggable=true,spellcheck=false]",
+  ),
   ({|Text("hi")|}, "'hi'"),
   ({|Div([], [Text("a"), Br])|}, "div('a' br)"),
   (

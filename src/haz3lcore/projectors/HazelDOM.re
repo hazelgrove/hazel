@@ -348,6 +348,22 @@ let named_flag = arg => {
   };
 };
 
+/* Most boolean attributes are true by being there. */
+let flag = (name, b) =>
+  switch (String.lowercase(name)) {
+  /* The attribute counts only when the browser's parser makes the element.
+     The property is set when the drawing changes, so that a user who turns
+     the sound on keeps it. */
+  | "muted" => Attr.bool_property("muted", b)
+  /* These say true or false, and any other value counts as neither. */
+  | "draggable"
+  | "contenteditable"
+  | "spellcheck" => Attr.create(name, Bool.to_string(b))
+  | lower when String.is_prefix(lower, ~prefix="aria-") =>
+    Attr.create(name, Bool.to_string(b))
+  | _ => b ? Attr.create(name, name) : Attr.empty
+  };
+
 /* The argument of On and OnCustom: an event's name and its handler. */
 let named_handler = arg => {
   let* parts = unbox(Tuple(2), arg);
@@ -456,7 +472,7 @@ let read_attr = (~tag, dom: t, d: DHExp.t): option(Attr.t) => {
   | Pairs(mk) => Option.map(each(pair, arg), ~f=mk)
   | NamedFlag =>
     let+ (k, b) = named_flag(arg);
-    b ? Attr.create(k, k) : Attr.empty;
+    flag(k, b);
   | Handler(name, kind) => Some(named_event(name, kind, dom, arg))
   | General(custom) =>
     let+ (name, handler) = named_handler(arg);
