@@ -58,6 +58,38 @@ let failure = (code: Exp.t, err: string): string =>
     ++ String.concat(~sep=", ", names)
   };
 
+/* A free name may exist in both environments. Running the builtin
+   would silently change the meaning of the program. Check only the
+   handler being fired, so other buttons remain independent. */
+let check_handler = (info: info, handler: Exp.t) =>
+  List.find_map(Exp.free_vars(handler), ~f=name =>
+    switch (Environment.lookup(Builtins.env_init, name)) {
+    /* A name absent from the runtime cannot silently resolve to a builtin.
+       The usual evaluator failure explains a missing program name. */
+    | None => None
+    | Some(_) =>
+      switch (
+        Option.bind(info.statics, ~f=ci =>
+          Ctx.lookup_var(Info.ctx_of(ci), name)
+        )
+      ) {
+      | Some({ id, _ }) when Id.equal(id, Id.invalid) => None
+      | Some(_) =>
+        Some(
+          "this handler cannot use the program's definition of "
+          ++ name
+          ++ " in place of the builtin",
+        )
+      | None =>
+        Some(
+          "cannot check the binding of "
+          ++ name
+          ++ " until statics are available",
+        )
+      }
+    }
+  );
+
 let commit = (msg: Exp.t, html: Exp.t): result(Exp.t, string) =>
   switch (HazelDOM.msg_of(msg, html)) {
   | Ok(result) when is_html(result) =>
@@ -186,6 +218,7 @@ module M: Projector = {
          there says why in the box too. */
       let dom = {
         HazelDOM.inject,
+        check_handler: check_handler(info),
         no_msg: (handler, err) => refuse(failure(handler, err)),
       };
       switch (HazelDOM.read(dom, html)) {

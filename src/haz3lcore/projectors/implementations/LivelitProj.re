@@ -353,6 +353,7 @@ module M: Projector = {
                   {
                     HazelDOM.inject: send,
                     /* on_payload has logged why. */
+                    check_handler: _ => None,
                     no_msg: (_, err) => refuse(err),
                   },
                   html,
@@ -377,6 +378,7 @@ module M: Projector = {
                    HazelDOM.render(
                      {
                        HazelDOM.inject,
+                       check_handler: _ => None,
                        no_msg: (_, err) => refuse(err),
                      },
                      html,

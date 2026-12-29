@@ -6,6 +6,8 @@ open Language;
 /* Where a fired handler's msg goes, and what a payload handler that
    makes no msg (msg_of's error) does, given the handler and why. */
 type t = {
+  /* Check the original handler before applying even its first argument. */
+  check_handler: DHExp.t => option(string),
   inject: DHExp.t => Ui_effect.t(unit),
   no_msg: (DHExp.t, string) => Ui_effect.t(unit),
 };

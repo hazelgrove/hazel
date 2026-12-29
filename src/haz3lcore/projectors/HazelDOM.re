@@ -16,6 +16,8 @@ open IdTagged.FreshGrammar;
 /* Where a fired handler's msg goes, and what a handler that makes none
    does, given the handler and why. */
 type t = {
+  /* Check the original handler before applying even its first argument. */
+  check_handler: DHExp.t => option(string),
   inject: DHExp.t => Ui_effect.t(unit),
   no_msg: (DHExp.t, string) => Ui_effect.t(unit),
 };
@@ -163,17 +165,26 @@ let msg_of = (handler: DHExp.t, payload: DHExp.t): result(DHExp.t, string) =>
 
 /* The event still bubbles, as dev's built-in livelit views let it: the
    editor listens above, and stopping it here broke undo after a drag. */
-let dispatch = (dom: t, msg: DHExp.t): Ui_effect.t(unit) => dom.inject(msg);
+let with_handler = (dom: t, handler, run) =>
+  switch (dom.check_handler(handler)) {
+  | Some(reason) => dom.no_msg(handler, reason)
+  | None => run()
+  };
+
+let dispatch = (dom: t, msg: DHExp.t): Ui_effect.t(unit) =>
+  with_handler(dom, msg, () => dom.inject(msg));
 
 /* A handler that makes no msg dispatches nothing, and hands why to
    no_msg. */
 let on_payload = (dom: t, what: string, handler, payload: DHExp.t) =>
-  switch (msg_of(handler, payload)) {
-  | Ok(msg) => dispatch(dom, msg)
-  | Error(err) =>
-    prerr_endline("HazelDOM: " ++ what ++ " handler error: " ++ err);
-    dom.no_msg(handler, err);
-  };
+  with_handler(dom, handler, () =>
+    switch (msg_of(handler, payload)) {
+    | Ok(msg) => dom.inject(msg)
+    | Error(err) =>
+      prerr_endline("HazelDOM: " ++ what ++ " handler error: " ++ err);
+      dom.no_msg(handler, err);
+    }
+  );
 
 /* Event fields, read by name. A JS number is an OCaml float. */
 let js_get = (evt, name: string) =>
