@@ -846,6 +846,7 @@ let editor_families: list(t) = [
     text: nested_called(~body=(_, inner) => "Some(" ++ inner ++ ")"),
     edit_after: n => Printf.sprintf("in f%d(1", n / 2),
     largest: 32,
+    by_typing: false,
     probed: false,
   },
   {
@@ -853,6 +854,7 @@ let editor_families: list(t) = [
     text: nested_named_arguments,
     edit_after: middle_lit,
     largest: 32,
+    by_typing: false,
     probed: false,
   },
   {
@@ -860,6 +862,7 @@ let editor_families: list(t) = [
     text: callbacks(~fn=false),
     edit_after: n => "y" ++ string_of_int(n / 2),
     largest: 32,
+    by_typing: false,
     probed: false,
   },
   {
@@ -867,6 +870,7 @@ let editor_families: list(t) = [
     text: callbacks(~fn=true),
     edit_after: n => "y" ++ string_of_int(n / 2),
     largest: 32,
+    by_typing: false,
     probed: false,
   },
   {
@@ -874,6 +878,7 @@ let editor_families: list(t) = [
     text: nested_type_arguments,
     edit_after: middle_lit,
     largest: 16,
+    by_typing: false,
     probed: false,
   },
   {
@@ -881,6 +886,7 @@ let editor_families: list(t) = [
     text: theorem_chain,
     edit_after: middle_lit,
     largest: 16,
+    by_typing: false,
     probed: false,
   },
   {
