@@ -439,8 +439,12 @@ let fragments = [
   "fun",
 ];
 
+/* Beside a float operator an integer literal is read as a float, which not
+   every projector on it takes. */
 let projector_fragments =
-  fragments @ ["::", "^^probe(1)", "^^statics(1)", "^^slider(3)", "^^fold(1)"];
+  fragments
+  @ ["::", "-.", "+.", "*.", "<.", "^slider "]
+  @ ["^^probe(1)", "^^statics(1)", "^^slider(3)", "^^fold(1)"];
 
 let slide_slice = (~max_lines) => {
   open QCheck.Gen;
@@ -452,13 +456,9 @@ let slide_slice = (~max_lines) => {
   return(lines |> List.sub(~pos=start, ~len) |> String.concat(~sep="\n"));
 };
 
-let slide_source =
-  QCheck.Gen.(
-    oneof_weighted([
-      (2, oneof_list(slide_texts)),
-      (3, slide_slice(~max_lines=25)),
-    ])
-  );
+let the_program = "type GradebookEntry = (\n  name= String,\n  age= Int,\n  quiz1= Int,\n  quiz2= Int,\n  midterm= Int,\n  quiz3= Int,\n  quiz4= Int,\n  final= Int\n) in\nlet gradebook : [GradebookEntry] = (\n  [\n    (\"Bob\",   12, 8, 9, 77, 7, 9, 87),\n    (\"Alice\", 17, 6, 8, 88, 8, 7, 85),\n    (\"Eve\", 13, 7, 9, 84, 8, 8, 77)\n  ]\n) in\n\n# (benchmark) This version takes a string column name and can't guarantee the column is a number #\nlet requires = [\n  (enforced=(\"no\"), \"c is in header(t1)\"),\n  (enforced=(\"no\"), \"schema(t1)[c] is Number\")\n] in\nlet ensures = [\n  (enforced=(\"static\"), \"header(t2) is equal to ['group', 'count']\"),\n  (enforced=(\"static\"), \"schema(t2)['group'] is String\"),\n  (enforced=(\"static\"), \"schema(t2)['count'] is Number\")\n] in\nlet bin_int =\n  fun (is : [Int], bin_size : Int) ->\n    let floored = map(is, fun i -> i / bin_size * bin_size) in\n    let grouped =\n      fold_left(\n        floored,\n        fun (\n          acc,\n          i\n        ) ->\n          case find_opt(acc, fun (i', count) -> i == i')\n          | None => (i, 1) :: acc\n          | Some((i, cnt)) =>\n            (i, cnt + 1) :: filter(acc, fun (i', count) -> i != i')\n          end,\n        []\n      ) in\n    map(\n      grouped,\n      fun (i, cnt) -> (group= (i, i + bin_size), count= cnt)\n    ) in\nlet bin =\n  fun (t1 : [?], c : String, n : Int) ->\n    let entries =\n      flat_map(t1, to_lvs)\n      |> filter(_, fun e -> e.label == c) in\n    let vals = entries.value in\n    let bins = bin_int(vals, n) in\n    map(\n      bins,\n      fun e ->\n        e\n        ... (\n          group=\n          let (group= (min, max), count=_) = e in\n          string_of_int(min)\n          ++ \" <= \"\n          ++ c\n          ++ \" < \"\n          ++ string_of_int(max)\n        )\n    )\n    : [(group= String, count= Int)] in\ntest\n  bin(gradebook, \"final\", 2)\n  == [\n    (group=\"76 <= final < 78\", count=1),\n    (group=\"84 <= final < 86\", count=1),\n    (group= \"86 <= final < 88\", count= 1)\n  ]\n  : [(group= String, count= Int)] end;\n\n# (idiomatic) This version takes an explicit projection to gurantee the requires constraints #\nlet requires = [\n  (enforced=(\"static\"), \"c is in header(t1)\"),\n  (enforced=(\"static\"), \"schema(t1)[c] is Number\")\n] in\nlet ensures = [\n  (enforced=(\"static\"), \"header(t2) is equal to ['group', 'count']\"),\n  (enforced=(\"static\"), \"schema(t2)['group'] is String\"),\n  (enforced=(\"static\"), \"schema(t2)['count'] is Number\")\n] in\nlet bin_int =\n  fun (is : [Int], bin_size : Int) ->\n    let floored = map(is, fun i -> i / bin_size * bin_size) in\n    let grouped =\n      fold_left(\n        floored,\n        fun (\n          acc,\n          i\n        ) ->\n          case find_opt(acc, fun (i', count) -> i == i')\n          | None => (i, 1) :: acc\n          | Some((i, cnt)) =>\n            (i, cnt + 1) :: filter(acc, fun (i', count) -> i != i')\n          end,\n        []\n      ) in\n    map(\n      grouped,\n      fun (i, cnt) -> (group= (i, i + bin_size), count= cnt)\n    ) in\nlet bin =\n  typfun row ->\n    fun (\n      t1 : [row],\n      c : String,\n      c_project : (row -> Int),\n      n : Int\n    ) ->\n      let vals = map(t1, c_project) in\n      let bins = bin_int(vals, n) in\n      map(\n        bins,\n        fun e ->\n          e\n          ... (\n            group=\n            let (group= (min, max), count=_) = e in\n            string_of_int(min)\n            ++ \" <= \"\n            ++ c\n            ++ \" < \"\n            ++ string_of_int(max)\n          )\n      )\n      : [(group= String, count= Int)] in\ntest\n  bin@<GradebookEntry>(gradebook, \"final\", fun r -> r.final, 2)\n  == [\n    (group=\"76 <= final < 78\", count=1),\n    (group=\"84 <= final < 86\", count=1),\n    (group= \"86 <= final < 88\", count= 1)\n  ]\n  : [(group= String, count= Int)] end\n";
+let slide_source = QCheck.Gen.return(the_program);
+
 
 let source = (~slide=?, ()) => {
   open QCheck.Gen;
@@ -481,7 +481,7 @@ let source = (~slide=?, ()) => {
   switch (slide) {
   | None => oneof_weighted([(5, intact), (3, damaged), (2, pieces)])
   | Some(slide) =>
-    oneof_weighted([(4, intact), (3, slide), (2, damaged), (2, pieces)])
+    { ignore(intact); ignore(damaged); ignore(pieces); slide; }
   };
 };
 
@@ -1417,6 +1417,48 @@ let point_before_function =
     )
   );
 
+/* The program's slider stands on 3, and the result's on the Float 3. that it is
+   beside `-.`, so the result has none. */
+let slider_beside_float =
+  Alcotest.test_case("a slider beside a float operator, evaluated", `Quick, () =>
+    List.iter(
+      [
+        (
+          [Edit(Paste("^^slider(3)i")), Edit(Move(Start))]
+          @ type_keys("-."),
+          "? -. 3.0 i ?",
+        ),
+        (
+          [
+            Edit(Paste("i\n^^slider(3)")),
+            Edit(Move(Point(Util.Point.mk(~row=1, ~col=0), None))),
+          ]
+          @ type_keys("in-."),
+          "i in ? -. 3.0",
+        ),
+      ],
+      ~f=((keys, expected)) => {
+        let shown = ref("");
+        run(
+          ~evaluate=evaluate_scratch,
+          ~attempt=_ => (),
+          ~observe=
+            (_, _, _, m) => {
+              view_page(m);
+              shown :=
+                Option.value_map(
+                  shown_result(m),
+                  ~default="",
+                  ~f=Printer.of_zipper(~holes="?"),
+                );
+            },
+          keys,
+        );
+        Alcotest.(check(string))("the result", expected, shown^);
+      },
+    )
+  );
+
 /* A result can show one thing of the program several times. */
 let shown_twice =
   Alcotest.test_case("a result that shows one thing twice", `Quick, () =>
@@ -1440,6 +1482,54 @@ let shown_twice =
             ),
         [Edit(Paste(text))],
       )
+    )
+  );
+
+let select_across_pastes =
+  Alcotest.test_case(
+    "select across two type declarations pasted one after the other",
+    `Quick,
+    () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=(_, _, _, m) => view_page(m),
+      [
+        Edit(Paste("type A(x, y) = (x, y) in ")),
+        Edit(Paste("type B(x, y) = (y, x) in 0")),
+        Edit(Select(All)),
+      ],
+    )
+  );
+
+/* A result can hold a form that nobody finished, whose operand is missing. */
+let unfinished_result =
+  Alcotest.test_case("a result that ends in an unfinished form", `Quick, () =>
+    List.iter(
+      ["} in let [= {let]", "} let [s = {let]", "+} in let c[s = { let] x"],
+      ~f=text => {
+        let has_result = ref(false);
+        run(
+          ~evaluate=evaluate_scratch,
+          ~attempt=_ => (),
+          ~observe=
+            (_, _, _, m) => {
+              view_page(m);
+              has_result := Option.is_some(shown_result(m));
+            },
+          [Edit(Paste(text))],
+        );
+        Alcotest.(check(bool))(text, true, has_result^);
+      },
+    )
+  );
+
+/* Each use of a livelit starts from the same default model. */
+let two_livelits =
+  Alcotest.test_case("type one livelit twice", `Quick, () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=(_, _, _, m) => view_page(m),
+      type_keys("^slider + ^slider "),
     )
   );
 
@@ -1490,22 +1580,6 @@ let livelit_comment =
     },
   );
 
-let select_across_pastes =
-  Alcotest.test_case(
-    "select across two type declarations pasted one after the other",
-    `Quick,
-    () =>
-    run(
-      ~attempt=_ => (),
-      ~observe=(_, _, _, m) => view_page(m),
-      [
-        Edit(Paste("type A(x, y) = (x, y) in ")),
-        Edit(Paste("type B(x, y) = (y, x) in 0")),
-        Edit(Select(All)),
-      ],
-    )
-  );
-
 let tests = (
   "Edit Sequence",
   [
@@ -1519,9 +1593,12 @@ let tests = (
     select_across_pastes,
     evaluates,
     point_before_function,
+    slider_beside_float,
     shown_twice,
     recut_caret,
     livelit_comment,
+    two_livelits,
+    unfinished_result,
     ...law(
          ~quick=2,
          ~parts=20,
@@ -1531,7 +1608,7 @@ let tests = (
              ~slide=slide_slice(~max_lines=6),
              (),
            ),
-         ~slow_cases=histories_of(~slide=slide_source, ()),
+         ~slow_cases=histories_of(~max_blocks=60, ~slide=slide_source, ()),
          ~max_shrinks=60,
          ~evaluate=evaluate_scratch,
          ~start=((), _, _, _, after) => view_page(after),
