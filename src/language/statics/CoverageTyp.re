@@ -78,6 +78,8 @@ and with_argument = (ctx, sum, ctr, arg) =>
   | None => sum
   };
 
+/* The types in an elaborated pattern are normalized, as [ty] is, so what is made of
+   their parts is too. */
 let of_patterns = (ctx, ty, pats) =>
   Typ.has_unknown(ty)
     ? refined_where_consistent(
@@ -85,7 +87,6 @@ let of_patterns = (ctx, ty, pats) =>
         common(ctx, List.map(pats, ~f=of_pattern(ctx))),
         ty,
       )
-      |> Typ.normalize(ctx)
     : ty;
 
 let at_each_arm = (ctx, known, pats) =>
@@ -98,8 +99,7 @@ let at_each_arm = (ctx, known, pats) =>
              ctx,
              first_wins(ctx, [own, ...tys]),
              known,
-           )
-           |> Typ.normalize(ctx);
+           );
          /* Nothing of it is lost. What is left can say more of labels. */
          let fits = own =>
            Typ.is_more_precise(ctx, without_conflicts(ctx, ty, own), own);
