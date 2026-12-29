@@ -347,6 +347,7 @@ let tests = (
           let use = by_type ? "([] : [(" ++ root ++ ").I.T])" : root ++ ".x";
           parse("fun " ++ x ++ " -> fun " ++ y ++ " -> " ++ use);
         };
+        let reuse = Equality.syntactic_with_annotations_remembering();
         let pairs = [("a", "b"), ("b", "a"), ("b", "c"), ("a", "a")];
         let names = ["a", "b", "c"];
         List.iter(pairs, ~f=((x, y)) =>
@@ -355,16 +356,21 @@ let tests = (
               List.iter(
                 names,
                 ~f=q => {
-                  let equal = by_type =>
-                    Equality.semantic.exp(
-                      term(x, y, p, by_type),
-                      term(z, w, q, by_type),
-                    );
+                  let equal = (eq, by_type) =>
+                    eq(term(x, y, p, by_type), term(z, w, q, by_type));
                   check(
                     bool,
                     "same correspondence",
-                    equal(false),
-                    equal(true),
+                    equal(Equality.semantic.exp, false),
+                    equal(Equality.semantic.exp, true),
+                  );
+                  check(
+                    bool,
+                    "evaluation reuse compares the written roots",
+                    String.equal(x, z)
+                    && String.equal(y, w)
+                    && String.equal(p, q),
+                    equal(reuse.exp, true),
                   );
                 },
               )

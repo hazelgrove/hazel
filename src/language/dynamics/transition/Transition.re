@@ -794,7 +794,9 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution => Value
       | `Environment =>
         Step({
-          expr: d,
+          /* The proof value and the recorded goal close over the same
+             environment, just as for a named theorem. */
+          expr: ProofObject(e') |> rewrap,
           side_effects: [
             RecordTheorem(DHExp.rep_id(d), "<anon theorem>", env, e'),
           ],
@@ -1394,44 +1396,18 @@ module Transition = (EV: EV_MODE) => {
     | Dot(d1, l) =>
       let. _ = otherwise(env, d1 => Dot(d1, close_label(l)) |> rewrap)
       and. d1' = req_final(req(env), d1 => Dot(d1, l) |> wrap_ctx, d1);
-      switch (l.term, DHExp.term_of(d1')) {
-      /* `m.x`: the module's member x. A module stuck on an item keeps its
-         environment for the rest. */
-      | (Label(name), Module(items))
-      | (Label(name), Closure(_, { term: Module(items), _ })) =>
-        switch (Mod.member(items, name)) {
-        | Some(v) =>
-          Step({
-            expr: v,
-            side_effects: [],
-            kind: Dot,
-            is_value: true,
-            at: None,
-          })
-        | None => Indet
-        }
-      | (
-          Label(name),
-          Asc(
-            {
-              term: Module(items) | Closure(_, { term: Module(items), _ }),
-              _,
-            } as e,
-            ty,
-          ),
-        ) =>
-        switch (Ascriptions.ascribed_member(e, items, ty, name)) {
-        | Some(v) =>
-          Step({
-            expr: v,
-            side_effects: [],
-            kind: Dot,
-            is_value: true,
-            at: None,
-          })
-        | None => Indet
-        }
-      | (Label(name), _) =>
+      let member =
+        Option.bind(Label.name(l), ~f=Ascriptions.module_member(d1'));
+      switch (l.term, member) {
+      | (Label(_), Some(v)) =>
+        Step({
+          expr: v,
+          side_effects: [],
+          kind: Dot,
+          is_value: true,
+          at: None,
+        })
+      | (Label(name), None) =>
         switch (Unboxing.unbox(LabeledTupleProjection(name), d1')) {
         | Matches(Entries(ds)) =>
           let projected =

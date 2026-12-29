@@ -184,7 +184,7 @@ let same_names = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2: Typ.t): bool =>
   | (Names(xs), Names(ys)) =>
     List.equal(
       (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
-        List.equal(same, [a.name, ...a.args], [b.name, ...b.args]),
+        same(a.name, b.name) && List.equal(same, a.args, b.args),
       xs,
       ys,
     )
@@ -1089,7 +1089,12 @@ let equality_with =
        quotation leaves its own binders written. Use their correspondence
        at the root only. Members are labels and type arguments are types. */
     let receiver = (p, q) =>
-      if (TypWalk.is_name(p) && TypWalk.is_name(q)) {
+      /* In syntactic comparisons both correspondences are identities.
+         Do not rebuild the value correspondence for every path on
+         every name of a type when checking for evaluation reuse. */
+      if ((exp_alpha || type_alpha)
+          && TypWalk.is_name(p)
+          && TypWalk.is_name(q)) {
         let names =
           List.map(alphas_exp, ~f=((x, y)) =>
             (TyVar.of_written(x), TyVar.of_written(y))

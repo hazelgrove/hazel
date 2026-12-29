@@ -23,14 +23,21 @@ inconsistent with each other. The reference slides `modules.hz` and
 {}                                     -- the empty module
 ```
 
-An item is one of:
+Put `;` between items. A trailing `;` leaves a hole for one more item.
+In `{ let x = 1; }`, the hole can supply a missing member. A cast through
+`?` may have to wait for that item. In the signature `{ let x : Int; }`,
+the hole can declare more members, so the signature keeps them. Write
+`{ let x : Int }` to keep only `x`.
+
+An item can have any of these forms.
 
 - `let pat = exp`. Each variable of the pattern is a member.
 - `type T = typ`. A type member may have parameters: `type Box(a) = (a, a)` is
   used as `M.Box(Int)` (`docs/parameterized-types.md`).
-- `module M = exp`, which is `let M = exp` for a name that may be capitalized. A
-  `let` cannot bind such a name, as it is read as a constructor. The same form
-  binds a module in a program: `module M : { let x : Int } = { let x = 42 } in M.x`.
+- `module M = exp` binds a value whose name may be capitalized. For instance,
+  `module N : Int = 1 in N` gives `1`. Ordinary patterns in `let`, `fun`, `case`
+  and `fix` read a capitalized name as a constructor. Use a lowercase name
+  to bind a module in a pattern.
 - An expression, which is run and is no member.
 
 An item sees the items before it. Where several bind one name the last is the
@@ -70,9 +77,10 @@ let y : M.Box(Int) = Box@<Int>(5) in
 ## Signatures
 
 The items of a signature are `let x : typ`, `type T = typ` and
-`module M : signature`. An item may mention the types and modules before it. A
-member without a type has type `?`. A signature declares a name once; values and
-modules share their names, and types have names of their own.
+`module M : typ`. The latter accepts any type, including a signature.
+An item may mention the types and modules before it. A member without a
+type has type `?`. A signature declares a name once. Values and modules
+share their names, and types have names of their own.
 
 A module that is checked against a signature has the members that the signature
 declares:
@@ -147,8 +155,8 @@ no member is dropped unseen: the error says to write the signature at the module
 
 ## Paths
 
-`m.x` is a value member. `M.T` is a type member of the module that the variable
-`M` holds, whatever binds it, also a function's parameter:
+`m.x` is a value member. `m.T` is a type member of the module that `m` holds.
+The variable can be a function parameter, as in the second example.
 
 ```
 module M = { module P = { type S = Int } } in let x : M.P.S = 5 in x
@@ -274,13 +282,14 @@ Two rules hold across the code:
 - **A label is not a binder.** Substitution may rename what an item binds, and the
   member keeps its label (`ModRenamed` in `Grammar.re`).
 
-In a module, a missing operator binds more tightly than a semicolon
-(`mod_gap` in `Skel`). `MakeTerm.module_body` groups adjacent operands of the
-definition's sort back into its body. In `{ let x = 1 2; let y = 3 }` the gap
-belongs to the definition of `x`. In a signature a gap has the precedence of
-a semicolon (`mod_seq`). If the next operand starts a definition that
-would need an `in`, `CanonicalCompletion.module_items` first reads its opener
-as a module item. This keeps both definitions in `{ let x = 10 let y = 3 }`.
+In both modules and signatures, a missing operator (`mod_gap` in
+`Skel`) binds more tightly than a semicolon (`mod_seq`).
+`MakeTerm.item_body` groups operands of the definition's sort on the
+same line. In `{ let x = 1 2; let y = 3 }` the gap belongs to the
+definition of `x`. In `{ let x = 10 let y = 3 }`, completion recognizes
+both definitions and keeps the missing separator visible as a gap.
+`CanonicalCompletion.module_items` recognizes the openers and
+`CompositionGo.normalize_runs` handles whitespace between items.
 
 Start with `Sig.re` for the members of a signature. `TypeDecl.close` reads a written
 one, and `Typ.path_sig` follows a path. The checker's cases are `Module`, `ModuleExp`
