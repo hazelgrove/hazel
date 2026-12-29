@@ -44,6 +44,19 @@ let typed_pair = () => {
   );
 };
 
+let wrap = () =>
+  List.iter([("(", ")"), ("[", "]"), ("{", "}")], ~f=((l, r)) =>
+    List.iter(
+      [(1, 3), (3, 1)],
+      ~f=((i, j)) => {
+        let z = select("#abc\n1", (0, i), (0, j));
+        let z = perform(z, [Insert(l)]);
+        same("#" ++ l ++ "ab" ++ r ++ "c\n1", z);
+        check(string, "selection", "ab", Test_Editing.copy_selection(z));
+      },
+    )
+  );
+
 let indent = () =>
   List.iter(
     [
@@ -83,6 +96,7 @@ let tests = (
   "Comment Edits",
   [
     run("typing pairs, continues a line and steps over the close", typed_pair),
+    run("wrap just the selected part of an open comment", wrap),
     run("a joined row retains its indent when split", indent),
     run("typing a comment keeps later probes and folds", outside),
   ],
