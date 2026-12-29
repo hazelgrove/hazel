@@ -2,8 +2,9 @@
    (see "Warnings for Pattern Matching", Maranget 2007).
 
    The main novelty here is that we handle holes following the developments in Yuan et al, OOPSLA 2023
-   (the Peanut paper). An unknown in the scrutinee's type is, before this, what the patterns
-   say of that place (CoverageTyp); one that is left has infinitely many constructors. */
+   (the Peanut paper). A `?` in the scrutinee's type is what the patterns say of that
+   place, before the matrix is made (CoverageTyp). At one that is left there are always
+   more constructors than were seen, as at Int. */
 
 open Util;
 

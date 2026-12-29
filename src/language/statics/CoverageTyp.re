@@ -51,7 +51,11 @@ and with_argument = (ctx, sum, ctr, arg) =>
   switch (Typ.has_unknown(sum) ? Typ.get_sum_constructors(ctx, sum) : None) {
   | Some(syn) =>
     let ana = [
-      ConstructorMap.Variant(ctr, ConstructorMap.empty_variant_ann, Some(arg)),
+      ConstructorMap.Variant(
+        ctr,
+        ConstructorMap.empty_variant_ann,
+        Some(arg),
+      ),
     ];
     Sum(
       ConstructorMap.refine(

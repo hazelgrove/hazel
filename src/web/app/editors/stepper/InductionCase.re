@@ -239,7 +239,7 @@ module F = (Stepper: STEPPER) => {
         model.step,
       );
 
-    /* The same for coverage, which is all that is asked of it. */
+    /* Coverage reads nothing else of it. */
     let same_info = (a: Info.pat, b: Info.pat) =>
       Poly.equal(a.constraint_, b.constraint_)
       && Pat.fast_equal_with_annotations(a.elab_term, b.elab_term);
