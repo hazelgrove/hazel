@@ -94,12 +94,17 @@ module Model = {
     |> Calc.get_saved(None)
     |> Option.map(~f=(d: Dynamics.t) => d.test_results);
 
-  let runtime_errors = (model: t): Id.Map.t(InvalidOperationError.t) =>
-    model.dynamics
-    |> Calc.get_saved(None)
-    |> Option.value_map(~default=Id.Map.empty, ~f=(d: Dynamics.t) =>
-         d.runtime_errors
-       );
+  /* With evaluation off, those kept are of a program that may be edited since. */
+  let runtime_errors = (model: t): Id.Map.t(InvalidOperationError.t) => {
+    let is_on =
+      Calc.get_saved_opt(model.cached_settings)
+      |> Option.exists(~f=(settings: CoreSettings.t) => settings.dynamics);
+    switch (Calc.get_saved(None, model.dynamics)) {
+    | Some({ runtime_errors, _ }) when is_on => runtime_errors
+    | Some(_)
+    | None => Id.Map.empty
+    };
+  };
 
   let dynamics = (model: t): Dynamics.Map.t =>
     switch (probe_results(model)) {

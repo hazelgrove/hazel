@@ -221,6 +221,18 @@ module Update = {
           prelude: new_cell,
         },
       };
+    /* Its result and samples come from the worker for a student too. */
+    | Prelude(ResultAction(result_action) as action)
+        when EvalResult.Update.applies_to_read_only(result_action) =>
+      let* new_cell =
+        CellEditor.Update.update(~settings, action, model.cells.prelude);
+      {
+        ...model,
+        cells: {
+          ...model.cells,
+          prelude: new_cell,
+        },
+      };
     | Prelude(_) =>
       print_endline("Instructor-only action");
       Updated.return_quiet(model);

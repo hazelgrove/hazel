@@ -331,12 +331,24 @@ let make =
     (~display_warnings: bool, inputs: list(editor_group_input))
     : problem_collection => {
   let seen: Hash_set.t((Id.t, problem_category)) = Hash_set.Poly.create();
+  /* One cell can run the code of another, as an exercise's Setup that of its
+     Prelude. An error is listed where the code is, whichever cell ran it. */
+  let runtime_errors =
+    List.concat_map(inputs, ~f=(input: editor_group_input) => input.sources)
+    |> List.fold(
+         ~init=Id.Map.empty,
+         ~f=(errors, { runtime_errors, _ }: editor_source) =>
+         Id.Map.merge_skewed(
+           errors, runtime_errors, ~combine=(~key as _, first, _) =>
+           first
+         )
+       );
   let collect_source = (source: editor_source) => {
     let ctx =
       make_problem_context(
         ~display_warnings,
         ~statics=source.statics,
-        ~runtime_errors=source.runtime_errors,
+        ~runtime_errors,
         ~syntax=source.syntax,
       );
     let problems_by_category =

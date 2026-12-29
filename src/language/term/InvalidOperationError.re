@@ -31,7 +31,7 @@ let err_msg = (err: t): string =>
 /* The same where there is little room, as in a probe that is narrow. */
 let short_msg = (err: t): string =>
   switch (err) {
-  | InvalidOfString => "not a number"
+  | InvalidOfString => "invalid number"
   | InvalidBoolOfString => "not a Bool"
   | InvalidEscape => "bad escape"
   | InvalidPattern => "bad pattern"

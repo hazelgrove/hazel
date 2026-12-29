@@ -1002,6 +1002,95 @@ let near_a_literal = {
   );
 };
 
+/* Every operation that can fail, at operands on both sides of what it accepts
+   and at holes, also when it ends up in a function's body. */
+let operations_on_any_operands = {
+  let gen = st => {
+    let pick = options => Programs.pick(options, st);
+    let value = () =>
+      pick([
+        "1",
+        {|"a"|},
+        "?",
+        "A",
+        "B(1)",
+        "B(true)",
+        "[]",
+        "[A]",
+        "(A, 1)",
+        "(1, fun x -> x)",
+        "fun x -> A",
+        "fun x -> B(1)",
+        "string_length",
+        "B",
+      ]);
+    let text = () => pick([{|"a"|}, {|"1"|}, "?"]);
+    let pattern = () => pick([{|"["|}, {|"["|}, {|"a"|}, "?"]);
+    let number = () => pick(["0", "1", "(-1)", "?"]);
+    let call = (name, args) =>
+      name ++ "(" ++ String.concat(~sep=", ", args) ++ ")";
+    let operation = () =>
+      switch (
+        pick([
+          `Compare,
+          `Compare,
+          `Compare,
+          `Match,
+          `Replace,
+          `Search,
+          `Sub,
+          `Parse,
+          `Arithmetic,
+        ])
+      ) {
+      | `Compare =>
+        Printf.sprintf(
+          "((%s) : ?) %s ((%s) : ?)",
+          value(),
+          pick(["==", "!="]),
+          value(),
+        )
+      | `Match => call("string_match", [pattern(), text()])
+      | `Replace => call("string_replace", [pattern(), text(), text()])
+      | `Search => call("string_search", [pattern(), text(), number()])
+      | `Sub => call("string_sub", [text(), number(), number()])
+      | `Parse =>
+        call(
+          pick([
+            "int_of_string",
+            "sint_of_string",
+            "nat_of_string",
+            "float_of_string",
+            "bool_of_string",
+          ]),
+          [text()],
+        )
+      | `Arithmetic =>
+        let (a, b) = (number(), number());
+        pick([a ++ " / " ++ b, a ++ " ** " ++ b, call("int_mod", [a, b])]);
+      };
+    let payload = pick(["?", "Int", "(a=Int)", "(?=Int)", "(?=Int)"]);
+    Printf.sprintf("type T = + A + B(%s) in ", payload)
+    ++ (
+      Programs.percent(30, st)
+        ? Printf.sprintf("let x = %s in fun y -> (x, y)", operation())
+        : operation()
+    );
+  };
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=150,
+    "Progress and preservation for an operation on any operands",
+    QCheck.make(~print=Fn.id, gen),
+    src => {
+      let exp = Programs.parse(src);
+      let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+      ignore(check_example(info, exp, elab));
+      true;
+    },
+  );
+};
+
 let holds_of = (~speed=`Slow, ~require_complete=false, src) =>
   Alcotest.test_case(
     src,
@@ -1206,7 +1295,37 @@ let operations = () => {
   };
   let op = Exp.fresh(BinOp(Int(Divide), n(8), n(0)));
   let hole = Exp.fresh(DynamicErrorHole(op, DivideByZero));
-  let f = Exp.fresh(Fun(Pat.fresh(Wild), hole, None, None));
+  let within = body => Exp.fresh(Fun(Pat.fresh(Wild), body, None, None));
+  let f = within(hole);
+  expect_stop(
+    "an error without a reason, in a function",
+    false,
+    within(error(div(2), DivideByZero)),
+  );
+  let call = (name, args) =>
+    Exp.temp(
+      Ap(
+        Forward,
+        Exp.temp(BuiltinFun(name)),
+        Exp.temp(Tuple(List.map(args, ~f=x => Grammar.Unlabeled(x)))),
+      ),
+    );
+  let s = s => Exp.temp(Atom(String(s)));
+  let open_ = Exp.temp(EmptyHole);
+  List.iter(
+    [
+      (true, "string_match", [s("["), s("x")]),
+      (false, "string_match", [s("["), open_]),
+      (true, "string_replace", [s("["), s("x"), s("y")]),
+      (false, "string_replace", [s("["), s("x"), open_]),
+      (true, "string_search", [s("["), s("x"), n(0)]),
+      (false, "string_search", [s("["), open_, n(0)]),
+    ],
+    ~f=((expected, name, args)) => {
+      let e = call(name, args);
+      expect_stop(Types.text(e), expected, error(e, InvalidPattern));
+    },
+  );
   List.iter(
     [("on its own", hole), ("in a function", f)],
     ~f=((where, e)) => {
@@ -1957,6 +2076,7 @@ let tests = (
       "use Nat in (1 ** (2 ** 31), nat_power(1, 2 ** 31))",
     ),
     holds_of("type T = + B(?) in B(1) == B(true)"),
+    holds_of("type T = + A + B((?=Int)) in (fun x -> A) == (fun x -> A)"),
     /* The label can still turn out to be a. */
     holds_of(
       "let x : + A + B((?=Int)) = A in let y : + A + B((a=Int)) = A in (x : ?) == (y : ?)",
@@ -2024,6 +2144,7 @@ let tests = (
          law(~original=true),
          law(~original=false),
          near_a_literal,
+         operations_on_any_operands,
          branch_examples,
        ]),
   ],

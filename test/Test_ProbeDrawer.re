@@ -327,6 +327,9 @@ let failed_operations = [
       at(12, "let n = 0 in (n, 1 / n)", ("(0,1/0)", "1/0"));
       at(12, "[1 / 0]", ("[1/0]", "1/0"));
       at(12, "10 / 2", ("5", ""));
+      /* Its labels and = signs too */
+      let compared = "(a=1,b=2)==(a=1,c=2)";
+      at(50, compared, (compared, compared));
     },
   ),
   test_case(
@@ -369,6 +372,20 @@ let failed_operations = [
             ),
           );
         },
+      );
+      /* A failed value stays so under a cast. */
+      let cast = G.asc(result_of("10 / 0"), IdTagged.FreshGrammar.Typ.int());
+      let chips =
+        Option.value_exn(
+          view(~view_seg=drawn_seg, probe([cast]), plain).offside,
+        );
+      check(
+        int,
+        "a failed value under a cast",
+        1,
+        List.length(
+          H.select(H.unsafe_convert_exn(chips), ~selector=".value.failed"),
+        ),
       );
       in_window(Single, () =>
         check(

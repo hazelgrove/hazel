@@ -771,7 +771,7 @@ let value_view =
         @ (Option.is_some(ap_id) ? ["ap"] : [])
         @ (!ValueChecker.is_value(sample.value) ? ["indet"] : [])
         @ (
-          switch (Exp.strip_wrappers(sample.value).term) {
+          switch (List.last_exn(Exp.value_path(sample.value)).term) {
           | DynamicErrorHole(_) => ["failed"]
           /* An error in a part is marked there. */
           | _ => []

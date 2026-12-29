@@ -105,11 +105,14 @@ let append = (base: t, ext: t): t => {
     step_count: base.step_count + (ext.step_count - ext.initial_step_count),
     probes,
     tests: TestMap.append(base.tests, ext.tests),
+    /* Nearly always empty, and this runs at every level of a program. */
     errors:
-      Id.Map.merge_skewed(
-        base.errors, ext.errors, ~combine=(~key as _, first, _) =>
-        first
-      ),
+      Id.Map.is_empty(ext.errors)
+        ? base.errors
+        : Id.Map.merge_skewed(
+            base.errors, ext.errors, ~combine=(~key as _, first, _) =>
+            first
+          ),
     theorems: ext.theorems @ base.theorems,
     /* ext's spans are balanced by the time it is appended (spans never
      * cross top-level segment boundaries); the base's in-flight opens
@@ -278,12 +281,16 @@ let update =
         | RecordError(err) =>
           /* The code of the library is not shown. What fails in it is an error
              of the call in the program. */
+          let in_program = id =>
+            Option.is_some(EvalInfo.find_opt(id, eval_info));
+          let here = DHExp.rep_id(init);
           let site =
-            List.find(
-              [DHExp.rep_id(init), ...CallStack.ids_of_stack(call_stack)],
-              ~f=id =>
-              Option.is_some(EvalInfo.find_opt(id, eval_info))
-            );
+            in_program(here)
+              ? Some(here)
+              : List.find(call_stack, ~f=(frame: CallStack.frame) =>
+                  in_program(frame.id)
+                )
+                |> Option.map(~f=(frame: CallStack.frame) => frame.id);
           let errors =
             switch (site) {
             | Some(site) =>

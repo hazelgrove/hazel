@@ -132,20 +132,6 @@ let outside_domain = (name, arg: Exp.t): option(InvalidOperationError.t) => {
   };
 };
 
-/* The operation and its operands must explain this particular error. */
-let domain_error = (op: Exp.t, err: InvalidOperationError.t) => {
-  let explained =
-    switch (op.term) {
-    | BinOp(op, { term: Atom(x), _ }, { term: Atom(y), _ }) =>
-      arithmetic(op, x, y)
-    | Ap(_, { term: BuiltinFun(name), _ }, arg) =>
-      outside_domain(name, arg)
-    /* Nothing else is an operation on data. */
-    | _ => None
-    };
-  Option.exists(explained, ~f=InvalidOperationError.equal(err));
-};
-
 /* The type of the observable data used by equality. An empty list says
    nothing about its elements. Collect the evidence across *both* lists,
    including lists inside a tuple. A function is never comparable. */
@@ -248,9 +234,9 @@ let comparable = (a, b) =>
   | _ => false
   };
 
-/* Whether a constructor has a type with a hole for a label */
-let open_label = (v: Exp.t) => {
-  let found = ref(false);
+/* Whether data has a constructor whose type has a hole for a label. What is in
+   a function does not matter: it is no data for equality. */
+let rec open_label = (v: Exp.t) => {
   let hole =
     Typ.somewhere(
       fun
@@ -258,16 +244,16 @@ let open_label = (v: Exp.t) => {
       /* Labels are in tuple types only. */
       | _ => false,
     );
-  let f_exp = (continue, e: Exp.t) => {
-    switch (e.term) {
-    | Constructor(_, Some(Some(t))) when hole(t) => found := true
-    /* No other data has a type of its own. */
-    | _ => ()
-    };
-    continue(e);
+  switch (v.term) {
+  | Constructor(_, Some(Some({ term: Arrow(_), _ }))) => false
+  | Constructor(_, Some(Some(t))) => hole(t)
+  | Ap(_, { term: Constructor(_, Some(Some(t))), _ }, payload) =>
+    hole(t) || open_label(payload)
+  | Tuple(es) => List.exists(es, ~f=e => open_label(TupleEntry.value(e)))
+  | ListLit((vs, _)) => List.exists(vs, ~f=open_label)
+  /* Other data has no constructor in it. */
+  | _ => false
   };
-  ignore(Exp.map_term(~f_exp, v));
-  found^;
 };
 
 type demand =
@@ -429,3 +415,18 @@ let builtin = (name, arg) =>
     }
   | None => true
   };
+
+/* The operation and its operands must explain this particular error. */
+let domain_error = (op: Exp.t, err: InvalidOperationError.t) => {
+  let explained =
+    switch (op.term) {
+    | BinOp(op, { term: Atom(x), _ }, { term: Atom(y), _ }) =>
+      arithmetic(op, x, y)
+    /* It needs all its arguments before it can fail on one of them. */
+    | Ap(_, { term: BuiltinFun(name), _ }, arg) when builtin(name, arg) =>
+      outside_domain(name, arg)
+    /* Nothing else is an operation on data. */
+    | _ => None
+    };
+  Option.exists(explained, ~f=InvalidOperationError.equal(err));
+};

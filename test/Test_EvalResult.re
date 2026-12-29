@@ -178,13 +178,13 @@ let check_result_hidden_by_settings = () => {
   );
 };
 
-let calculate = (~queue_worker=None, model, term) => {
+let calculate = (~queue_worker=None, ~dynamics=true, model, term) => {
   open Language;
   let settings = {
     ...CoreSettings.off,
     statics: true,
     elaborate: true,
-    dynamics: true,
+    dynamics,
   };
   Web.EvalResult.Update.calculate(
     ~settings,
@@ -197,6 +197,19 @@ let calculate = (~queue_worker=None, model, term) => {
     ),
     model,
   );
+};
+
+/* The errors kept from before evaluation was switched off can be of a program
+   that has changed since. */
+let test_errors_without_evaluation = () => {
+  let count = model =>
+    Language.Id.Map.length(Web.EvalResult.Model.runtime_errors(model));
+  let program = Test_Evaluator_Prelude.parse_exp("1 / 0");
+  let on = calculate(Web.EvalResult.Model.init, program);
+  check(int, "with evaluation", 1, count(on));
+  let off = calculate(~dynamics=false, on, program);
+  check(int, "without", 0, count(off));
+  check(int, "and with it again", 1, count(calculate(off, program)));
 };
 
 /* A result still knows which value was missed when the coverage
@@ -433,6 +446,11 @@ let tests = (
       "with evaluation off, nothing is said of the last result's editor",
       `Quick,
       check_result_hidden_by_settings,
+    ),
+    test_case(
+      "no runtime errors while evaluation is off",
+      `Quick,
+      test_errors_without_evaluation,
     ),
     test_case(
       "unmatched values are identified at the result, including inside a tuple",

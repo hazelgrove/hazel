@@ -1261,29 +1261,114 @@ let test_warning_message = () => {
   );
 };
 
+let errors_of = (statics: Haz3lcore.CachedStatics.t) => {
+  let eval_info =
+    Test_Evaluator_Prelude.eval_info_with_probes(
+      Test_Evaluator_Prelude.no_probes,
+      statics.term,
+      statics.info_map,
+    );
+  let (_, state) =
+    Language.Evaluator.evaluate(
+      ~eval_info,
+      ~env=Language.Builtins.env_init,
+      statics.elaborated,
+    );
+  Language.EvaluatorState.get_errors(state);
+};
+
+/* The worker's answer for a Prelude that a student can only read */
+let student_prelude = () => {
+  open Web;
+  let settings = {
+    ...Settings.Model.init,
+    instructor_mode: false,
+  };
+  let model =
+    TheoremExercise.blank_spec(~title="T", ~module_name="M")
+    |> TheoremExerciseMode.Model.of_spec;
+  let updated =
+    TheoremExerciseMode.Update.update(
+      ~settings,
+      Prelude(ResultAction(UpdateResult(ResultFail(Timeout)))),
+      model,
+    );
+  check(
+    bool,
+    "the answer is taken",
+    true,
+    switch (Util.Calc.get_value(updated.model.cells.prelude.result.result)) {
+    | ResultFail(Timeout) => true
+    | ResultFail(_)
+    | ResultOk(_)
+    | ResultPending(_) => false
+    },
+  );
+};
+
+/* A cell that runs another cell's code before its own, as an exercise's Setup
+   runs that of its Prelude. What fails there is listed with the Prelude. */
+let errors_in_another_cell = () => {
+  let prelude = editor_of_src("let f = fun n -> 1 / n in ()");
+  let prelude_statics = statics_of_editor(prelude);
+  let setup = editor_of_src("f(0)");
+  let setup_statics =
+    Haz3lcore.CachedStatics.init(
+      ~settings=Language.CoreSettings.on,
+      ~is_dynamic_term=false,
+      ~stitch=Web.EditorUtil.append_exp(prelude_statics.term),
+      ~root=Exp,
+      setup.state.zipper,
+    );
+  let group = (label, editor: Haz3lcore.Editor.t, statics) =>
+    ProblemCollection.{
+      label: Some(label),
+      sources: [
+        {
+          statics,
+          runtime_errors: errors_of(statics),
+          syntax: editor.syntax,
+        },
+      ],
+    };
+  let { groups, _ }: ProblemCollection.problem_collection =
+    ProblemCollection.make(
+      ~display_warnings=false,
+      [
+        group("Prelude", prelude, prelude_statics),
+        group("Setup", setup, setup_statics),
+      ],
+    );
+  check(
+    list(pair(option(string), int)),
+    "where the error is listed",
+    [(Some("Prelude"), 1), (Some("Setup"), 0)],
+    List.map(groups, ~f=(g: ProblemCollection.problem_group) =>
+      (
+        g.label,
+        List.Assoc.find(
+          g.counts,
+          ProblemCollection.Runtime,
+          ~equal=Poly.equal,
+        )
+        |> Option.value(~default=0),
+      )
+    ),
+  );
+};
+
 /* What the evaluator says went wrong is listed at the place in the program,
    also if the result does not show it. */
 let runtime_errors = () => {
   let check_list = (src, expected) => {
     let editor = editor_of_src(src);
     let statics = statics_of_editor(editor);
-    let eval_info =
-      Test_Evaluator_Prelude.eval_info_with_probes(
-        Test_Evaluator_Prelude.no_probes,
-        statics.term,
-        statics.info_map,
-      );
-    let (_, state) =
-      Language.Evaluator.evaluate(
-        ~eval_info,
-        ~env=Language.Builtins.env_init,
-        statics.elaborated,
-      );
+    let runtime_errors = errors_of(statics);
     let ctx =
       ProblemCollection.make_problem_context(
         ~display_warnings=true,
         ~statics,
-        ~runtime_errors=Language.EvaluatorState.get_errors(state),
+        ~runtime_errors,
         ~syntax=editor.syntax,
       );
     let listed =
@@ -1343,7 +1428,15 @@ let tests = [
   ),
   (
     "ProblemCollection.Runtime",
-    [test_case("what the evaluator reports", `Quick, runtime_errors)],
+    [
+      test_case("what the evaluator reports", `Quick, runtime_errors),
+      test_case("in another cell's code", `Quick, errors_in_another_cell),
+      test_case(
+        "a student's Prelude gets its result",
+        `Quick,
+        student_prelude,
+      ),
+    ],
   ),
   ("ProblemCollection.Stops", stops_cases),
   ("ProblemCollection.Collect", collect_cases),

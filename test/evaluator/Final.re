@@ -632,8 +632,7 @@ let error_holes = (e: Exp.t) => {
   let found = ref([]);
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
-    | DynamicErrorHole(op, err) =>
-      found := [(op, No_result(err)), ...found^]
+    | DynamicErrorHole(op, err) => found := [(e, op, err), ...found^]
     /* No other form is an error of the evaluation. */
     | _ => ()
     };
@@ -644,21 +643,30 @@ let error_holes = (e: Exp.t) => {
 };
 
 let observe = (~probe=false, info, e): observation => {
+  let holes = error_holes(e);
   let required = ref([]);
   let require_mark = (site, evidence) =>
     required := [(site, evidence), ...required^];
   let status =
-    try(
-      switch (check(~probe, ~require_mark, info, e)) {
+    try({
+      let why = check(~probe, ~require_mark, info, e);
+      /* [check] does not go into functions. The operands must explain the
+         error of a hole in one too. */
+      List.iter(holes, ~f=((hole, _, _)) =>
+        ignore(check(~require_mark, info, hole))
+      );
+      switch (why) {
       | None => Value
       | Some(why) => Indeterminate(why)
-      }
-    ) {
+      };
+    }) {
     | Not_final(stuck) => Unexplained(stuck)
     };
   {
     status,
-    required: required^ @ error_holes(e),
+    required:
+      required^
+      @ List.map(holes, ~f=((_, op, err)) => (op, No_result(err))),
   };
 };
 

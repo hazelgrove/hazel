@@ -37,14 +37,23 @@ let abbreviated_seg_of = (utility, available, exp) => {
    without a result, which the evaluator left in an error hole. */
 let error_classes = (exp: Exp.t): (Id.t => list(string)) => {
   let ids = ref(Id.Set.empty);
-  let all = (continue, e: Exp.t) => {
-    ids := List.fold(IdTagged.ids(e), ~init=ids^, ~f=Id.Set.add);
+  let add = more => ids := List.fold(more, ~init=ids^, ~f=Id.Set.add);
+  let f_all = (continue, e: Exp.t) => {
+    add(IdTagged.ids(e));
     continue(e);
+  };
+  let f_label = (continue, l: Label.t) => {
+    add(IdTagged.ids(l));
+    continue(l);
+  };
+  let f_eq = (eq: IdTagged.IdTag.t) => {
+    add(eq.ids);
+    eq;
   };
   let f_exp = (continue, e: Exp.t) =>
     switch (e.term) {
     | DynamicErrorHole(operation, _) =>
-      ignore(Exp.map_term(~f_exp=all, operation));
+      ignore(Exp.map_term(~f_exp=f_all, ~f_label, ~f_eq, operation));
       e;
     /* Nothing else is such an operation. */
     | _ => continue(e)
