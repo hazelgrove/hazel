@@ -360,12 +360,16 @@ module Case = {
 
   let edit = (z, n): Zipper.t => {
     let k = n / 6;
+    let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
     switch (n mod 6) {
     | 0
-    | 1 => try_(Move.by_char(k mod 2 == 0 ? Left : Right), z)
-    | 2 => try_(Move.by_token(k mod 2 == 0 ? Left : Right), z)
+    | 1 => try_(Move.by_char(d), z)
+    | 2 => try_(Move.by_token(d), z)
+    /* The next edit reads the syntax. A raw Zipper.delete, e.g. of
+       a in (¦a), leaves a child with no pieces until the edit settles.
+       Use the same complete action as for insertion. */
     | 3
-    | 4 => try_(Zipper.delete(k mod 2 == 0 ? Left : Right), z)
+    | 4 => Test_RoundtripFuzz.apply(z, Destruct(Local(d, ByToken)))
     | _ => Test_RoundtripFuzz.apply(z, Test_RoundtripFuzz.action_of(k))
     };
   };
