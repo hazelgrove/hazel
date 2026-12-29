@@ -369,9 +369,14 @@ let print_tests = {
     );
   [
     test(
-      "Where an outer variable is written like a member, it is renamed",
+      "A later type member already binds a mention in a definition",
       "typfun T -> (? : { type U = T; type T = Int; let y : U; let z : T })",
-      "typfun T1 -> (?:{ type U = T1; type T = Int; let y:U; let z:T })",
+      "typfun T -> (?:{ type U = T; type T = Int; let y:U; let z:T })",
+    ),
+    test(
+      "A nonrec definition can refer to the outer variable instead",
+      "typfun T -> (? : { type nonrec U = T; type T = Int; let y : U; let z : T })",
+      "typfun T1 -> (?:{ type nonrec U = T1; type T = Int; let y:U; let z:T })",
     ),
     test(
       "Not where a binder inside has that name too",
