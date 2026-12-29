@@ -36,6 +36,37 @@ An item is one of:
 An item sees the items before it. Where several bind one name the last is the
 member, and the items between them see the earlier one.
 
+### Using constructors outside a module
+
+```hazel
+module Color = { type T = + Red + Blue } in
+let warm : Color.T = Red in
+type Shade = Color.T in
+let cool = Blue in
+(warm, cool)
+```
+
+`Color` exports the type `T`. Its constructors belong to that sum.
+`Color.Red` asks for a value member called `Red` and fails. A bare `Red`
+also needs a way to find its declaration. Here the expected type
+`Color.T` supplies it. Giving the sum the local name `Shade` brings its
+constructors into scope, so `cool` needs no annotation.
+
+If you then bind `module Red = { let code = 1 }`, `Red` in an expression
+names that module. In `case warm | Red => Red.code | Blue => 0 end`,
+the pattern still matches the constructor and `Red.code` reads the module.
+
+For a parameterized sum, the expected type can also supply the family
+for an explicit type application when no polymorphic constructor of that
+name is in scope. Both forms below give `Box(5)`.
+
+```hazel
+module M = { type Box(a) = + Box(a) } in
+let x : M.Box(Int) = Box(5) in
+let y : M.Box(Int) = Box@<Int>(5) in
+(x, y)
+```
+
 ## Signatures
 
 The items of a signature are `let x : typ`, `type T = typ` and
