@@ -150,9 +150,29 @@ let open_body = (source, written) =>
     ignore(separate_members((source, written)))
   );
 
+/* Tab at the supplied semicolon writes just this repair. */
+let commit_separator = () => {
+  let z = Test_CompletionLaw.loaded(~root=Exp, "{let a=\nlet b=2}");
+  let shows_semi = z =>
+    switch (CompletionQuery.chip_at_caret(z)) {
+    | Some({ delimiters: [{ text: ";", _ }, ..._], _ }) => true
+    | _ => false
+    };
+  let at = List.find_exn(Test_TabDispatch.positions(z), ~f=shows_semi);
+  let key = Option.value_exn(CompletionQuery.tab_action(at));
+  let result = Test_CompletionLaw.perform(~root=Exp, at, key);
+  let text = Test_TypingOrder.print(MakeTerm.semantic_source(result));
+  Alcotest.(check(string))("committed", "{let a=;\nlet b=2}", text);
+};
+
 let tests = (
   "MemberCompletion",
   [
+    Alcotest.test_case(
+      "commit the supplied separator",
+      `Quick,
+      commit_separator,
+    ),
     value("module M={let a=\nlet b=1} in M.b", "1"),
     value("module M={let a=\nlet b=1 in b} in M.a", "1"),
     value("module M={let a=1+\nlet b=1 in b} in M.a", "2"),

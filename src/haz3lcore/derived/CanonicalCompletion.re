@@ -3030,7 +3030,9 @@ let derive_insertions =
                          ~f=(sp: Language.IdTagged.IdTag.shard_prefix) =>
                          sp.len
                        ),
-                  of_shard: Some((t.id, i)),
+                  /* A supplied separator has no opener in the buffer
+                     for Tab to complete. Insert it at its anchor. */
+                  of_shard: Tile.arity(t) == 1 ? None : Some((t.id, i)),
                 });
               | LPiece(Tile(_) | Grout(_) | Secondary(_) | Projector(_)) =>
                 None
