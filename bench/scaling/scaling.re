@@ -137,15 +137,9 @@ let known: list(exception_) = {
     hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
-    /* CoCtx.union looks up each name in the growing association list
-       of a module's members (VarMap.contains). */
-    hold(2., Statics, ["typed module"]),
-    /* The largest cost is TupleEntry.without_repeated_labels scanning
-       the export labels. Statics also combines growing co-contexts
-       (CoCtx.union) and checks their keys along the module path
-       (CoCtx.program_names). The editor repeats statics. */
+    /* Each enclosing let visits a growing list of uses in CoCtx.union
+       and of names in CoCtx.program_names, quadratic over the module. */
     hold(2., Statics, ["module members", "module shadowing"]),
-    hold(2., Edit, ["module members", "module shadowing"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
@@ -846,6 +840,41 @@ let check = (~verbose: bool, name: string) => {
   };
 };
 
+/* Isolate export collection and lowering. The rest of statics still
+   does quadratic work, which can hide a walk over every suffix here. */
+let export_work = (~signed, n) => {
+  open IdTagged.FreshGrammar;
+  let items =
+    List.init(n, i =>
+      Mod.mod_let(Pat.var("x" ++ string_of_int(i)), Exp.int(i))
+    );
+  /* With a signature, lowering must also give each visible binding
+     its line without revisiting the pattern for every remaining field. */
+  let collect =
+    if (signed) {
+      let ctx = Builtins.ctx_init(Some(Int));
+      let ana =
+        Typ.prod_entries(
+          List.init(n, i => Typ.labeled("x" ++ string_of_int(i), Typ.int())),
+        );
+      () => ModuleHelpers.lower(~ctx, ~ana, items).value_exports;
+    } else {
+      () => ModuleHelpers.value_exports(items);
+    };
+  skip_uncounted();
+  let (exports, work) = count(collect);
+  if (List.length(exports) != n) {
+    Printf.eprintf(
+      "value_exports (n=%d): expected %d exports, got %d\n",
+      n,
+      n,
+      List.length(exports),
+    );
+    exit(1);
+  };
+  work;
+};
+
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--list"] =>
@@ -860,6 +889,25 @@ let () =
       );
       exit(1);
     };
+    /* For four times the input allow 4^1.5 for the set of exports.
+       With a signature most work is linear, so even a quadratic scan
+       of remaining labels can hide under that limit. */
+    List.iter(
+      ((label, signed, limit)) => {
+        let small = export_work(~signed, 32);
+        let large = export_work(~signed, 128);
+        if (large > limit *. small) {
+          Printf.eprintf(
+            "%s: grew from %.0f blocks (32 items) to %.0f (128)\n",
+            label,
+            small,
+            large,
+          );
+          exit(1);
+        };
+      },
+      [("value_exports", false, 8.), ("lower with signature", true, 5.)],
+    );
     check_read(
       "unfinished definitions",
       open_definitions,

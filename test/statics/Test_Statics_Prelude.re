@@ -249,28 +249,28 @@ let has_names: Typ.t => bool =
    it means, and calls one that nothing binds unknown: a name left over is read
    as unknown, so nothing that is checked against it is an error. */
 let unresolved_types = (map: Statics.Map.t): list(string) => {
-  /* The type that a module's name is bound to besides is known by its written
-     name, and leaves its scope in the type of a `let`'s body. */
-  let values =
-    Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
-      switch (info) {
-      | InfoPat({ user_term: { term: Var(x), _ }, _ }) => [x, ...acc]
-      | InfoPat(_)
-      | InfoExp(_)
-      | InfoTyp(_)
-      | InfoDrv(_)
-      | InfoTPat(_)
-      | InfoMod(_)
-      | InfoSig(_)
-      | InfoMPat(_)
-      | InfoHyp(_)
-      | InfoLabel(_)
-      | Secondary(_) => acc
-      }
+  /* A let's result can carry a module type out of scope. Only excuse
+     occurrences bound to a module where they were written, never a
+     namesake elsewhere. Only modules bind types at value pattern sites. */
+  let module_in = (ctx, x) =>
+    Option.exists(Ctx.lookup_tvar_id(ctx, x), ~f=id =>
+      Option.is_some(Statics.Map.lookup_pat(id, map))
     );
-  let of_module = x =>
-    Option.is_none(TyVar.site(x))
-    && List.mem(values, TyVar.written(x), ~equal=String.equal);
+  let without_modules = ty => {
+    let f_typ = (continue, ty: Typ.t) =>
+      switch (ty.term) {
+      | Var(x) =>
+        switch (Statics.Map.lookup_typ(Typ.rep_id(ty), map)) {
+        | Some({ ctx, _ }) when module_in(ctx, x) =>
+          Typ.temp(Unknown(Internal))
+        | Some(_)
+        | None => ty
+        }
+      /* Other forms can contain names in their parts. */
+      | _ => continue(ty)
+      };
+    Typ.map_term(~f_typ=TypWalk.once(f_typ), ty);
+  };
   /* One type is recorded at many terms, so it is asked about once in a ctx. */
   let in_ctx = ObjectTable.create();
   let unresolved = (ctx: Ctx.t, ty) =>
@@ -279,12 +279,12 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
          ObjectTable.find_or_add(in_ctx, ctx.entries, ObjectTable.create),
          ty,
          () => {
-           let free = Typ.free_vars(ty);
-           List.exists(free, ~f=x =>
-             !of_module(x) && Option.is_none(Ctx.lookup_tvar(ctx, x))
-           )
-           || !List.exists(free, ~f=of_module)
-           && !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty);
+           let fails = ty =>
+             List.exists(Typ.free_vars(ty), ~f=x =>
+               Option.is_none(Ctx.lookup_tvar(ctx, x))
+             )
+             || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty);
+           fails(ty) && fails(without_modules(ty));
          },
        );
   Id.Map.fold(
