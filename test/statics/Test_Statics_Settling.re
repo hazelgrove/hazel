@@ -1304,6 +1304,31 @@ let tests = (
       ["Pat: Expecting type ? -> ? but got inconsistent type T"],
     ),
     marks_by_sort(
+      "A constructor in the scrutinee's module is known even with an extra argument",
+      "module M = { type T = + B } in case (? : M.T) | B(_) => 1 end",
+      ["Pat: Expecting type ? -> ? but got inconsistent type M.T"],
+    ),
+    marks_by_sort(
+      "An outer constructor with a payload cannot take a nullary pattern's place",
+      "type U = + B(Int) in module M = { type T = + B } in case (? : M.T) | (B)(_) => 1 end",
+      ["Pat: Expecting type ? -> ? but got inconsistent type M.T"],
+    ),
+    marks_by_sort(
+      "An outer constructor with a payload cannot take a nullary expression's place",
+      "type U = + B(Int) in module M = { type T = + B } in let x : M.T = B(1) in x",
+      ["Exp: Expecting type ? -> ? but got inconsistent type M.T"],
+    ),
+    marks_by_sort(
+      "A folded constructor of an anonymous sum is known even with an extra argument",
+      "case (? : (+ B)) | ^^fold(B)(_) => 1 end",
+      ["Pat: Expecting type ? -> ? but got inconsistent type (+ B)"],
+    ),
+    marks_by_sort(
+      "A nullary constructor in an expected result type is known even at an arrow",
+      "module M = { type T = + B } in let f : Int -> M.T = B in f",
+      ["Exp: Expecting type Int -> M.T but got inconsistent type M.T"],
+    ),
+    marks_by_sort(
       "An applied free constructor pattern is marked on its head and matches as a hole",
       "case true | Unk(x) => 1 end",
       ["Pat: Constructor is not defined"],

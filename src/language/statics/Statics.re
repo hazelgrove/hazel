@@ -335,14 +335,38 @@ type checked_items = {
   probe_targets: SubexpProbeTargets.t,
 };
 
-/* The type the function of an application is analyzed at. A constructor
-   is analyzed at its entry in the expected sum, so its application
-   localizes errors as a constructor's does. A capitalized name that a
-   variable binds more recently than any constructor, as a module's name
-   is, means that variable (see the Constructor arm), so it is analyzed as
-   any function is: how a name is capitalized does not change its errors. */
-let fn_ana = (ctx: Ctx.t, ana: Typ.t, fn: Exp.t): Typ.t => {
-  let any_fn = Arrow(syn, syn) |> Typ.temp;
+/* A partial application must keep the constructor's own cast until
+   its remaining arguments arrive (ascribe_constructor). */
+type application =
+  | Unapplied
+  | Direct(Typ.t)
+  | Deferred(Typ.t);
+
+let directly_applied =
+  fun
+  | Direct(_) => true
+  | Unapplied
+  | Deferred(_) => false;
+
+let constructor_target = (head, ana) =>
+  switch (head) {
+  | Unapplied => ana
+  | Direct(target)
+  | Deferred(target) => target
+  };
+
+/* Resolve the head of C(x) at the constructor declared by the result.
+   If C takes no argument we still know which C it is. Check it against
+   the same arrow as any other function position. */
+let any_fn = Arrow(syn, syn) |> Typ.temp;
+let constructor_head = (ctx, ana, name) =>
+  switch (ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)) {
+  | Some(ty) => (Typ.is_arrow(ty) ? ty : any_fn, ty)
+  | None => (any_fn, any_fn)
+  };
+
+/* A capitalized name may name a variable, as a module's name does. */
+let fn_ana = (ctx: Ctx.t, ana: Typ.t, fn: Exp.t) => {
   let names_variable = name =>
     switch (Ctx.lookup_value(ctx, name)) {
     | Some(Variable(_)) => true
@@ -351,16 +375,9 @@ let fn_ana = (ctx: Ctx.t, ana: Typ.t, fn: Exp.t): Typ.t => {
     };
   switch (Exp.ctr_name(fn)) {
   | Some(name) when !names_variable(name) =>
-    switch (ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)) {
-    | Some(ty_ana) =>
-      switch (MatchedTyp.arrow(ctx, ty_ana)) {
-      | Some((ty1, ty2)) => Arrow(ty1, ty2) |> Typ.temp
-      | None => any_fn
-      }
-    | None => any_fn
-    }
+    constructor_head(ctx, ana, name)
   | Some(_)
-  | None => any_fn
+  | None => (any_fn, any_fn)
   };
 };
 
@@ -799,9 +816,9 @@ and uexp_to_info_map =
       ~ctx: Ctx.t,
       ~ana=syn,
       ~is_in_filter=false,
-      /* Whether this is what is applied: a constructor there needs no cast
-         to its own type (ascribe_constructor). */
-      ~is_ap_head=false,
+      /* At an application head, the type to use for constructor lookup.
+         A constructor there needs no cast to itself (ascribe_constructor). */
+      ~ap_head=Unapplied,
       /* Whether the caller reads nothing but the type this gives UEXP. The
          co_ctx, elaboration and infos may then lack those of the parts that
          are left out (see parts_type_ignores), or come from an earlier pass
@@ -845,7 +862,7 @@ and uexp_to_info_map =
       uexp,
     )
   ) {
-  | None => go(~ctx, ~ana, ~is_ap_head, uexp, m)
+  | None => go(~ctx, ~ana, ~ap_head, uexp, m)
   | Some((wrapped, chain)) =>
     /* The user sees the body of an implicit typfun. Lifting it into a
        singleton returns the tuple's types to the caller, but records the
@@ -893,7 +910,7 @@ and uexp_to_info_map_core =
       ~ana_written=false,
       ~settling,
       ~is_in_filter,
-      ~is_ap_head=false,
+      ~ap_head=Unapplied,
       ~only_type: bool,
       ~ancestors,
       ~probe_ids: Id.Map.t(unit),
@@ -1100,7 +1117,7 @@ and uexp_to_info_map_core =
         ~ctx=ctx,
         ~ana=syn,
         ~is_in_filter=is_in_filter,
-        ~is_ap_head=false,
+        ~ap_head=Unapplied,
         ~only_type=only_type,
         ~ana_written=false,
         ~settling=settling,
@@ -1118,7 +1135,7 @@ and uexp_to_info_map_core =
           ~ctx,
           ~ana,
           ~is_in_filter,
-          ~is_ap_head,
+          ~ap_head,
           ~only_type,
           ~ana_written,
           ~settling,
@@ -2439,7 +2456,7 @@ and uexp_to_info_map_core =
         m,
       );
     | Parens(e) =>
-      let (e, e_elab, m) = go(~ana, ~ana_written, ~is_ap_head, e, m);
+      let (e, e_elab, m) = go(~ana, ~ana_written, ~ap_head, e, m);
       add(
         ~elab_term=Parens(e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -2453,7 +2470,7 @@ and uexp_to_info_map_core =
         m,
       );
     | Projector(data, e) =>
-      let (e, e_elab, m) = go(~ana, ~ana_written, ~is_ap_head, e, m);
+      let (e, e_elab, m) = go(~ana, ~ana_written, ~ap_head, e, m);
       add(
         ~elab_term=Projector(data, e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -3208,7 +3225,12 @@ and uexp_to_info_map_core =
       );
     | Constructor(ctr, ty) =>
       let ({ annotation, type_args, typ: syn_ty, marks }: ConstructorStaticsHelpers.resolved) =
-        ConstructorStaticsHelpers.resolve(ctx, ctr, ana, ty);
+        ConstructorStaticsHelpers.resolve(
+          ctx,
+          ctr,
+          constructor_target(ap_head, ana),
+          ty,
+        );
       /* Where elaboration has recorded a type, the constructor is known. */
       let stands_for =
         switch (ty) {
@@ -3277,7 +3299,10 @@ and uexp_to_info_map_core =
            for the surrounding `Ap` to pass on to nested constructors. */
         add(
           ~elab_term,
-          ~casts=d => is_ap_head ? [] : add_cast(ascribe_constructor, d, []),
+          ~casts=
+            d =>
+              directly_applied(ap_head)
+                ? [] : add_cast(ascribe_constructor, d, []),
           ~elab_syn_ty=syn_ty,
           ~refined_by_ana=true,
           ~marks,
@@ -3354,8 +3379,9 @@ and uexp_to_info_map_core =
         /* If this is a builtin with custom statics */
         let custom_statics = custom_statics_of_head(ctx, fn);
 
+        let (fn_ana, lookup) = fn_ana(ctx, ana, fn);
         let (fn, fn_elab, m) =
-          go(~ana=fn_ana(ctx, ana, fn), ~is_ap_head=true, fn, m);
+          go(~ana=fn_ana, ~ap_head=Direct(lookup), fn, m);
         switch (custom_statics) {
         | Some(kind) =>
           CustomStatics.custom_statics_ap(
@@ -3413,7 +3439,8 @@ and uexp_to_info_map_core =
       }
     | TypAp(fn, utyp) =>
       let typfn_ana = Poly(EmptyHole |> TPat.fresh, syn) |> Typ.temp;
-      let (fn, fn_elab, m) = go(~ana=typfn_ana, ~is_ap_head=true, fn, m);
+      let (fn, fn_elab, m) =
+        go(~ana=typfn_ana, ~ap_head=Direct(typfn_ana), fn, m);
       let (arg, arg_ty, m) =
         utyp_to_ty_and_info_map(
           ~only_type,
@@ -3424,7 +3451,7 @@ and uexp_to_info_map_core =
         );
       let elab_term = TypAp(fn_elab, embedded_typ(ctx, arg_ty)) |> rewrap;
       let own_cast = add_cast(ascribe_constructor, _, []);
-      let casts = d => is_ap_head ? [] : own_cast(d);
+      let casts = d => directly_applied(ap_head) ? [] : own_cast(d);
       let unknown = Unknown(Internal) |> Typ.temp;
       let (option_name, ty_body) =
         MatchedTyp.poly_pair_tolerant(ctx, fn.elab_syn_ty);
@@ -3491,7 +3518,9 @@ and uexp_to_info_map_core =
       /* If this is a builtin with custom statics */
       let custom_statics = custom_statics_of_head(ctx, fn);
 
-      let (fn, fn_elab, m) = go(~ana=fn_ana(ctx, ana, fn), fn, m);
+      let (fn_ana, lookup) = fn_ana(ctx, ana, fn);
+      let (fn, fn_elab, m) =
+        go(~ana=fn_ana, ~ap_head=Deferred(lookup), fn, m);
       let arg_values = List.map(~f=TupleEntry.value, args);
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
       /* As for a tuple */
@@ -5385,9 +5414,8 @@ and upat_to_info_map =
       /* Whether ana is only what the value matched is of, which the value took
          from the pattern itself where it could. */
       ~is_of_value: bool=false,
-      /* Whether this pattern is the head of a constructor application
-         pattern, i.e. the `C` of `C(p)`, possibly in parens. */
-      ~is_ap_head: bool=false,
+      /* At the head of C(p), the type to use for constructor lookup. */
+      ~ap_head=Unapplied,
       /* Whether ana says more than is known of the value, by what is written
          beside this pattern. Only a variable takes the value for what ana says,
          so it casts it, whatever stands around it. */
@@ -5535,7 +5563,7 @@ and upat_to_info_map =
         ~ana=ana,
         ~under_ascription=false,
         ~is_of_value=is_of_value,
-        ~is_ap_head=false,
+        ~ap_head=Unapplied,
         ~cast_variables=cast_variables,
         ~not_a_name=false,
         ~refine_lists=refine_lists,
@@ -5552,7 +5580,7 @@ and upat_to_info_map =
       ~ana,
       ~under_ascription,
       ~is_of_value,
-      ~is_ap_head,
+      ~ap_head,
       ~cast_variables,
       ~at_binder,
       ~is_param,
@@ -6279,7 +6307,7 @@ and upat_to_info_map =
         m,
       )
     | Parens(p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, ~not_a_name, p, m);
+      let (p, p_elab, m) = go(~ctx, ~ana, ~ap_head, ~not_a_name, p, m);
       add(
         ~typ_co_ctx=p.typ_co_ctx,
         ~elab_term=Parens(p_elab) |> rewrap,
@@ -6293,7 +6321,7 @@ and upat_to_info_map =
         m,
       );
     | Projector(data, p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, ~not_a_name, p, m);
+      let (p, p_elab, m) = go(~ctx, ~ana, ~ap_head, ~not_a_name, p, m);
       add(
         ~typ_co_ctx=p.typ_co_ctx,
         ~elab_term=Projector(data, p_elab) |> rewrap,
@@ -6308,7 +6336,13 @@ and upat_to_info_map =
       );
     | Constructor(ctr, ty) =>
       let (syn_ctr, cms_ctr) =
-        ConstructorStaticsHelpers.pat_typ(~is_ap_head, ctx, ctr, ana, ty);
+        ConstructorStaticsHelpers.pat_typ(
+          ~is_ap_head=directly_applied(ap_head),
+          ctx,
+          ctr,
+          constructor_target(ap_head, ana),
+          ty,
+        );
       /* The elaboration carries the type synthesized here, so checking it
          again synthesizes the same; a free constructor has none, as in an
          expression. */
@@ -6332,21 +6366,13 @@ and upat_to_info_map =
       );
     | Ap(fn, arg) =>
       let ctr = Pat.ctr_name(fn);
-      /* As for expressions, a constructor is expected to have its own type
-         in ana's sum, or else any arrow: where it does not fit, the
-         application is marked, not the constructor. */
-      let fn_ana =
+      let (fn_ana, lookup) =
         switch (ctr) {
-        | Some(name) =>
-          switch (
-            ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, name)
-            |> Option.bind(~f=MatchedTyp.arrow(ctx))
-          ) {
-          | Some((ty_in, ty_out)) => Arrow(ty_in, ty_out) |> Typ.temp
-          | None => Arrow(syn, syn) |> Typ.temp
-          }
-        | None when not_a_name => ana
-        | None => Arrow(syn, ana) |> Typ.temp
+        | Some(name) => constructor_head(ctx, ana, name)
+        | None when not_a_name => (ana, ana)
+        | None =>
+          let ty = Arrow(syn, ana) |> Typ.temp;
+          (ty, ty);
         };
       /* The head binds nothing, so a variable there repeats none. */
       let (fn', fn_elab, m) =
@@ -6354,7 +6380,7 @@ and upat_to_info_map =
           ~ctx,
           ~duplicate_bindings=[],
           ~ana=fn_ana,
-          ~is_ap_head=true,
+          ~ap_head=Direct(lookup),
           fn,
           m,
         );
@@ -8664,7 +8690,7 @@ and label_to_info_map =
 /* Only a rule knows that what it goes to is applied, or written at a type. */
 let uexp_to_info_map =
   uexp_to_info_map(
-    ~is_ap_head=false,
+    ~ap_head=Unapplied,
     ~ana_written=false,
     ~settling=Unsettled,
   );
@@ -8676,7 +8702,7 @@ let upat_to_info_map =
     ~only_type=false,
     ~under_ascription=false,
     ~is_of_value=false,
-    ~is_ap_head=false,
+    ~ap_head=Unapplied,
     ~cast_variables=false,
     ~at_binder=[],
     ~is_param=false,
