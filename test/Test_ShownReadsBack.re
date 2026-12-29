@@ -447,10 +447,77 @@ let check_result = (~use=Fn.id, src) => {
   let result = Option.value_exn(at(Finished, checked(src)));
   let display = shown_with(~casts=true, ());
   ignore(reads_back(display, result));
-  ignore(checked(use(shown_text(display, result))));
+  let text = shown_text(display, result);
+  let program = use(text);
+  let read = checked(program);
+  if (!String.equal(text, program)) {
+    let run = source =>
+      Option.value_exn(at(Finished, source)) |> shown_text(shown_with());
+    check(string, program, run(checked(use(src))), run(read));
+  };
 };
 
+let client = (what, text) => "module Q = (" ++ text ++ ") in " ++ what;
 let examples = [
+  test_case(
+    "A pending item keeps its label, including a module name",
+    `Quick,
+    () => {
+      let display = shown_with(~casts=true, ());
+      List.iter(
+        ["x", "M"],
+        ~f=x => {
+          let open_name = Exp.fresh(Var(x));
+          let item = (Token.is_ctr(x) ? "module " : "let ") ++ x ++ " = 1";
+          let source =
+            AtOnce.exp(
+              "{ " ++ item ++ "; let own = " ++ x ++ "; let outer = saved }",
+            );
+          let source = ReadBack.module_bindings(source);
+          /* A raw capitalized occurrence is still a Constructor. Here it
+             was resolved to the module of that name before substitution. */
+          let source =
+            Exp.map_term(
+              ~f_exp=
+                (go, e) =>
+                  switch (e.term) {
+                  | Constructor(y, None) when String.equal(y, x) => {
+                      ...e,
+                      term: Var(x),
+                    }
+                  | _ => go(e)
+                  },
+              source,
+            );
+          let pending =
+            Substitution.in_exp(
+              Environment.of_list([("saved", open_name)]),
+              source,
+            );
+          let printed = shown_text(display, pending);
+          ignore(reads_back(display, pending));
+          let bind = Token.is_ctr(x) ? "module " : "let ";
+          let test =
+            bind
+            ++ x
+            ++ " = 2 in "
+            ++ client("(Q." ++ x ++ ", Q.own, Q.outer)", printed);
+          check(
+            string,
+            printed,
+            "(1, 1, 2)",
+            shown_text(shown_with(), result_of(test)),
+          );
+        },
+      );
+    },
+  ),
+  test_case("A member and an outer builtin each keep their uses", `Quick, () =>
+    check_result(
+      ~use=client("(Q.string_of_int + 1, Q.g(5))"),
+      "let f = fun (x : Int) -> string_of_int(x) in { let string_of_int = 1; let g = f }",
+    )
+  ),
   test_case("A member keeps its name next to an outer binder", `Quick, () =>
     List.iter(
       [

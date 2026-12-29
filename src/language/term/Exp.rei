@@ -103,10 +103,6 @@ let free_vars: t => list(Var.t);
 /* The types stored on constructors, which map_term leaves out. */
 let map_constructor_typ: (Typ.t => Typ.t, t) => t;
 let map_constructor_pat_typ: (Typ.t => Typ.t, Pat.t) => Pat.t;
-/* The items of a module as items a program can have: a binder renamed in the
-   running program shows the label it keeps, `let (y=y') = e`, and so does an
-   evaluated binding whose name a later item uses for something else. */
-let module_items_as_written: list(Mod.t) => list(Mod.t);
 /* [note] of the tag of each node in the expression, of any sort, a label among
    them, and of the `=` of each labeled entry: all that
    Grammar.map_exp_annotation goes through, but those of a type object once, in

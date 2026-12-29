@@ -441,9 +441,7 @@ let is_as_modeled = drawn => {
 };
 
 /* What is printed of the module's value is a module of the same members: a name
-   in a function there means what it did, and not a member of its name. Where a
-   member had to be renamed for that, it prints as `let (x=x') = …`, which no
-   program can say. */
+   in a function there still means what it did, even at a member of its name. */
 let reads_back = drawn => {
   /* With no free variable, few are renamed. */
   let z = "5";
@@ -455,7 +453,6 @@ let reads_back = drawn => {
         ),
       ),
     );
-  QCheck.assume(!String.is_substring(printed, ~substring="let ("));
   let program = leaves_of(drawn, printed);
   let source = parse_exp(program);
   check(list(string), "errors of " ++ program, [], errors(source));

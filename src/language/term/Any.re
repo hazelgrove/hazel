@@ -178,4 +178,4 @@ let value_at_eq = (id: Id.t, any: t): option(t) =>
 let with_types_cut = (any: t): t =>
   map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty), any);
 
-let written_apart = WrittenNames.apart;
+let written_apart = WrittenNames.apart(~functions=Exp.get_num_of_functions);

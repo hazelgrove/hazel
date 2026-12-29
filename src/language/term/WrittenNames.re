@@ -4,8 +4,14 @@ module E = TermBase.Exp;
 module Make = IdTagged.FreshGrammar;
 
 /* Names to take outside a signature or module that would capture them. */
-type saved = {mutable types: list((string, string))};
-let empty = () => { types: [] };
+type saved = {
+  mutable types: list((string, string)),
+  mutable values: list((string, string)),
+};
+let empty = () => {
+  types: [],
+  values: [],
+};
 
 type binding = {
   name: TyVar.t,
@@ -13,10 +19,12 @@ type binding = {
   sibling: option(int),
   member: option(saved),
   change: ref(bool),
+  label: string,
   text: string,
 };
 type scope = {
   types: String.Map.t(list(binding)),
+  values: String.Map.t(list(binding)),
   depth: int,
 };
 
@@ -45,7 +53,7 @@ let refers =
     }
   );
 
-let apart = (any: TermBase.Any.t) => {
+let apart = (~functions, any: TermBase.Any.t) => {
   let variables = ref([]);
   /* One node, even one binder id, can occur in more than one scope.
      Record the choices in traversal order, one for each occurrence. */
@@ -69,7 +77,7 @@ let apart = (any: TermBase.Any.t) => {
       if (!write) {
         variables := [x, ...variables^];
       };
-    let bind = (~member=?, ~sibling=?, ~site=?, name) => {
+    let bind = (~member=?, ~sibling=?, ~site=?, ~label=?, name) => {
       note(name);
       Option.iter(site, ~f=note);
       let change =
@@ -80,9 +88,16 @@ let apart = (any: TermBase.Any.t) => {
           Queue.enqueue(choices, choice);
           choice;
         };
-      let text = change^ ? number(name) : TyVar.written(name);
+      let written = TyVar.written(name);
+      let original = Option.value(label, ~default=written);
+      let text =
+        ! change^
+          ? original
+          : Option.is_some(label)
+              ? fresh(Var.next_name(original)) : number(name);
       {
         name,
+        label: original,
         member,
         site,
         sibling,
@@ -121,28 +136,69 @@ let apart = (any: TermBase.Any.t) => {
         }
       };
     };
-    let save_type = (saved: saved, x) =>
-      switch (List.Assoc.find(saved.types, x, ~equal=String.equal)) {
+    let save = (~value, saved: saved, x) => {
+      let names = value ? saved.values : saved.types;
+      switch (List.Assoc.find(names, x, ~equal=String.equal)) {
       | Some(y) => y
       | None =>
         let y = fresh(Var.next_name(x));
-        saved.types = [(x, y), ...saved.types];
+        let names = [(x, y), ...names];
+        if (value) {
+          saved.values = names;
+        } else {
+          saved.types = names;
+        };
         y;
+      };
+    };
+    let matches = (sibling, x, b) =>
+      switch (sibling, b.sibling) {
+      | (Some(d), Some(d2)) => d == d2
+      | (None, None) =>
+        TyVar.equal(x, b.name) || Option.exists(b.site, ~f=TyVar.equal(x))
+      | _ => false
       };
     let use = (~sibling=?, scope, x) => {
       note(x);
-      let matches = b =>
-        switch (sibling, b.sibling) {
-        | (Some(d), Some(d2)) => d == d2
-        | (None, None) =>
-          TyVar.equal(x, b.name) || Option.exists(b.site, ~f=TyVar.equal(x))
-        | _ => false
-        };
       let name = TyVar.written(x);
       let same = Map.find_multi(scope.types, name);
-      let (above, rest) = List.split_while(same, ~f=b => !matches(b));
-      resolve(above, List.hd(rest), name, save_type);
+      let (above, rest) =
+        List.split_while(same, ~f=b => !matches(sibling, x, b));
+      resolve(above, List.hd(rest), name, save(~value=false));
     };
+    /* A pending item binds its internal name but the reader will
+       bind its label. A finished item only binds a path root. */
+    let add_value = (scope: scope, b) => {
+      let add = (vs, x) => Map.add_multi(vs, ~key=x, ~data=b);
+      let x = TyVar.written(b.name);
+      let values = add(scope.values, x);
+      {
+        ...scope,
+        values: String.equal(x, b.label) ? values : add(values, b.label),
+      };
+    };
+    let value = (~free=false, ~sibling=?, scope: scope, x) => {
+      note(x);
+      let written = TyVar.written(x);
+      let target =
+        free
+          ? None
+          : List.find(Map.find_multi(scope.values, written), ~f=b =>
+              String.equal(TyVar.written(b.name), written)
+              && matches(sibling, x, b)
+            );
+      let label = Option.value_map(target, ~default=written, ~f=b => b.label);
+      let above =
+        Map.find_multi(scope.values, label)
+        |> List.take_while(~f=b => !Option.exists(target, ~f=phys_equal(b)))
+        |> List.filter(~f=b => String.equal(b.label, label));
+      resolve(above, target, label, save(~value=true));
+    };
+    let recursive = (p, def) =>
+      switch (Pat.get_num_of_vars(p), functions(def)) {
+      | (Some(n), Some(m)) => n != 0 && n == m
+      | _ => false
+      };
     let binders = (scope, p: TPat.t) => {
       let bs = List.map(TPat.tyvars_of(p), ~f=x => bind(x));
       /* A list of parameters must itself read as distinct names. */
@@ -233,11 +289,20 @@ let apart = (any: TermBase.Any.t) => {
               switch (p.term) {
               | Var(x) => {
                   ...p,
-                  term: Var(TyVar.of_written(TyVar.written(x))),
+                  term: Var(TyVar.of_written(value(scope, x))),
                 }
-              | TypeMember({ root: ValueRoot(x), _ }) => {
+              | TypeMember({ root: ValueRoot(x), up }) => {
                   ...p,
-                  term: Var(TyVar.of_written(x)),
+                  term:
+                    Var(
+                      TyVar.of_written(
+                        value(
+                          ~sibling=scope.depth - up,
+                          scope,
+                          TyVar.of_written(x),
+                        ),
+                      ),
+                    ),
                 }
               | _ => go(p)
               },
@@ -307,14 +372,100 @@ let apart = (any: TermBase.Any.t) => {
             term: SigType(tp, Option.map(def, ~f=typ(inside))),
           }: Sig.t,
         );
-      | _ => (
-          scope,
+      | _ =>
+        let below =
+          switch (Sig.declared_value(item)) {
+          | None => scope
+          | Some((x, id)) =>
+            let site = TyVar.at(x, Binder(id));
+            add_value(
+              scope,
+              bind(~member, ~sibling?, ~site, ~label=x, TyVar.of_written(x)),
+            );
+          };
+        (
+          below,
           Sig.map_term(~f_exp=exp(scope), ~f_typ=in_type(scope), item),
-        )
+        );
       }
+    and pattern = (~item=?, ~member=?, scope, p: Pat.t) => {
+      let bs =
+        List.map(
+          Pat.bindings(p),
+          ~f=({ name, id }: Binding.t) => {
+            let label =
+              Option.value_map(item, ~default=name, ~f=item =>
+                Mod.label(item, name)
+              );
+            note(TyVar.of_written(label));
+            bind(
+              ~member?,
+              ~label,
+              ~site=TyVar.at(name, Binder(id)),
+              TyVar.of_written(name),
+            );
+          },
+        );
+      let below = List.fold(bs, ~init=scope, ~f=add_value);
+      let p =
+        Pat.map_term(
+          ~f_exp=exp(scope),
+          ~f_typ=in_type(scope),
+          ~f_pat=
+            (go, p) =>
+              switch (p.term) {
+              | Var(x) => {
+                  ...p,
+                  term: Var(value(below, TyVar.of_written(x))),
+                }
+              | _ => go(p)
+              },
+          p,
+        );
+      (below, p);
+    }
+    and definition = (~item=?, ~member=?, scope, p, d) => {
+      let (below, p) = pattern(~item?, ~member?, scope, p);
+      (below, p, expr(recursive(p, d) ? below : scope, d));
+    }
     and exp = (scope, go, e: E.t): E.t => {
       let (term, wrap): (E.term, E.term => E.t) = IdTagged.unwrap(e);
       switch (term) {
+      | Var(x) => wrap(Var(value(scope, TyVar.of_written(x))))
+      | BuiltinFun(x) =>
+        let name = value(~free=true, scope, TyVar.of_written(x));
+        String.equal(x, name) ? e : wrap(Var(name));
+      | Fun(p, body, ty, n) =>
+        let (inside, p) = pattern(scope, p);
+        wrap(
+          Fun(p, expr(inside, body), Option.map(ty, ~f=typ(scope)), n),
+        );
+      | FixF(p, body, env) =>
+        let (inside, p) = pattern(scope, p);
+        wrap(FixF(p, expr(inside, body), env));
+      | Let(p, d, body) when Option.is_none(SugaredLet.detect(p)) =>
+        let (below, p, d) = definition(scope, p, d);
+        wrap(Let(p, d, expr(below, body)));
+      | ModuleExp(mp, d, body)
+          when Option.is_none(SugaredLet.detect(MPat.to_pat(mp))) =>
+        let (below, p, d) = definition(scope, MPat.to_pat(mp), d);
+        wrap(
+          ModuleExp(
+            Option.value(MPat.of_pat(p), ~default=mp),
+            d,
+            expr(below, body),
+          ),
+        );
+      | Match(scrut, cases) =>
+        let cases =
+          List.map(
+            cases,
+            ~f=((p, body)) => {
+              let (inside, p) = pattern(scope, p);
+              (p, expr(inside, body));
+            },
+          );
+        wrap(Match(expr(scope, scrut), cases));
       | TypFun(tp, body, n) =>
         let (inside, tp) = binders(scope, tp);
         wrap(TypFun(tp, expr(inside, body), n));
@@ -324,9 +475,13 @@ let apart = (any: TermBase.Any.t) => {
       | Module(items) =>
         let member = empty();
         let items = List.folding_map(items, ~init=scope, ~f=item(~member));
-        List.fold(
-          member.types, ~init=wrap(Module(items)), ~f=(body, (x, y)) =>
-          Make.Exp.ty_alias(Make.TPat.var(y), Make.Typ.var(x), body)
+        let body =
+          List.fold(
+            member.types, ~init=wrap(Module(items)), ~f=(body, (x, y)) =>
+            Make.Exp.ty_alias(Make.TPat.var(y), Make.Typ.var(x), body)
+          );
+        List.fold(member.values, ~init=body, ~f=(body, (x, y)) =>
+          Make.Exp.let_(Make.Pat.var(y), Make.Exp.var(x), body)
         );
       | _ => go(e)
       };
@@ -335,6 +490,33 @@ let apart = (any: TermBase.Any.t) => {
       E.map_term(~f_exp=exp(scope), ~f_typ=in_type(scope), e)
     and item = (~member, scope, item: Mod.t) =>
       switch (item.term) {
+      | ModVal(x, d) =>
+        let name = TyVar.at(x, PathRoot(Mod.rep_id(item)));
+        let below = add_value(scope, bind(~member, ~label=x, name));
+        let inside =
+          Option.exists(functions(d), ~f=Int.equal(1)) ? below : scope;
+        (below, Mod.with_def(item, expr(inside, d)));
+      | ModLet(p, d)
+      | ModRenamed(_, p, d) when Option.is_none(SugaredLet.detect(p)) =>
+        let (below, p, d) = definition(~item, ~member, scope, p, d);
+        (
+          below,
+          {
+            ...item,
+            term: ModLet(p, d),
+          }: Mod.t,
+        );
+      | ModuleMod(mp, d)
+          when Option.is_none(SugaredLet.detect(MPat.to_pat(mp))) =>
+        let (below, p, d) =
+          definition(~item, ~member, scope, MPat.to_pat(mp), d);
+        (
+          below,
+          {
+            ...item,
+            term: ModuleMod(Option.value(MPat.of_pat(p), ~default=mp), d),
+          }: Mod.t,
+        );
       | ModType(tp, def) =>
         let (below, inside, tp) = declaration(~member, scope, tp);
         (
@@ -351,6 +533,7 @@ let apart = (any: TermBase.Any.t) => {
       };
     let scope = {
       types: String.Map.empty,
+      values: String.Map.empty,
       depth: 0,
     };
     TermBase.Any.map_term(~f_exp=exp(scope), ~f_typ=in_type(scope), any);
@@ -361,7 +544,7 @@ let apart = (any: TermBase.Any.t) => {
 };
 
 let typ = t =>
-  switch (apart(Typ(t))) {
+  switch (apart(~functions=_ => None, Typ(t))) {
   | Typ(t) => t
   | _ => assert(false)
   };

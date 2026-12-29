@@ -4534,7 +4534,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     /* Non-empty module: { item1; item2; ... } */
     let id = exp |> Exp.rep_id;
     let+ items_pretty =
-      Exp.module_items_as_written(items)
+      items
       |> List.map(~f=mod_to_pretty(~settings))
       |> all;
     /* Join items with semicolons and wrap in braces */
