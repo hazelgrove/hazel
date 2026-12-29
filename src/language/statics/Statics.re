@@ -1299,7 +1299,8 @@ and uexp_to_info_map_core =
         ~elab_term=LivelitName(name) |> rewrap,
         ~elab_syn_ty=syn_lit,
         ~marks=marks_lit,
-        ~co_ctx=CoCtx.singleton(name, Exp.rep_id(uexp), ana),
+        /* Livelits have names of their own: this reads no variable. */
+        ~co_ctx=CoCtx.empty,
         m,
       );
     | ListLit((es, elem_ty)) =>
@@ -1595,16 +1596,17 @@ and uexp_to_info_map_core =
         ~probe_targets=e.probe_targets,
         m,
       );
-    | UnOp(op, e) =>
-      let op = Operators.replace_un_op(op, ctx.use_mode); // Replace op if necessary due to `use`
+    | UnOp(raw_op, e) =>
+      let op = Operators.replace_un_op(raw_op, ctx.use_mode); // Replace op if necessary due to `use`
       /* A numeric negation takes its kind from ana, else from its operand, so
-         `-1.5` is float negation. Only under an ambient mode: use_mode None
-         means the term is already elaborated, and its kind decided. */
+         `-1.5` is float negation. Only an unelaborated `-` (parsed as Int)
+         under an ambient mode: use_mode None or a non-Int op means the term
+         is already elaborated, and its kind decided. */
       let (op, peek) =
-        switch (ctx.use_mode, op) {
-        | (None, _)
-        | (_, Bool(_)) => (op, None)
-        | (Some(_), Int(_) | Nat(_) | Float(_) | SInt(_)) =>
+        switch (ctx.use_mode, raw_op) {
+        | (None, Int(_) | Nat(_) | Float(_) | SInt(_) | Bool(_))
+        | (Some(_), Bool(_) | Nat(_) | Float(_) | SInt(_)) => (op, None)
+        | (Some(_), Int(_)) =>
           switch (MatchedTyp.atom(ctx, ana)) {
           | Some(Int | Nat | Float | SInt) as ana_cls => (
               Operators.replace_un_op_cls(op, ana_cls, None),
@@ -2174,13 +2176,15 @@ and uexp_to_info_map_core =
                  List.is_empty(info.marks)
                );
           let (hint_elab, m) =
+            /* Discard any inserted casts along with the rejected hint.
+               Its own id is the one with the program entry. */
             in_program(
-              hint_elab =>
+              e =>
                 {
-                  ...hint_elab,
+                  ...e,
                   term: EmptyHole,
                 },
-              hint_elab,
+              hint.user_term,
               m,
             );
           (
@@ -2321,68 +2325,38 @@ and uexp_to_info_map_core =
     | Ap(dir, fn, arg) =>
       switch (fn.term) {
       | LivelitName(s) =>
-        // refer to livelit context to find types
-        switch (Ctx.lookup_livelit(ctx, s)) {
-        | Some({ expansion_t, model_t, expand, _ }) =>
-          let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
-          let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
-
-          // try to expand
-          switch (expand(arg.user_term)) {
-          | Some(expanded) =>
-            let (info, elab, m) =
-              add(
-                ~elab_term=expanded,
-                ~elab_syn_ty=expansion_t,
-                ~marks=[],
-                ~co_ctx=CoCtx.union([fn.co_ctx, arg.co_ctx]),
-                ~probe_targets=
-                  SubexpProbeTargets.union_all([
-                    fn.probe_targets,
-                    arg.probe_targets,
-                  ]),
-                m,
-              );
-            (
-              info,
-              elab,
-              IdTagged.ids(expanded)
-              |> add_missing_info(_, Info.InfoExp(info), m),
-            );
-          | None =>
-            // if we can't expand, flag as improper model
-            add(
-              ~elab_term=Ap(dir, fn_elab, arg_elab) |> rewrap,
-              ~elab_syn_ty=expansion_t,
-              ~marks=[BadLivelitModel(expansion_t)],
-              ~co_ctx=CoCtx.union([fn.co_ctx, arg.co_ctx]),
-              ~probe_targets=
-                SubexpProbeTargets.union_all([
-                  fn.probe_targets,
-                  arg.probe_targets,
-                ]),
-              m,
-            )
+        let livelit = Ctx.lookup_livelit(ctx, s);
+        let (expansion_t, model_t) =
+          switch (livelit) {
+          | Some({ expansion_t, model_t, _ }) => (expansion_t, model_t)
+          | None => (SynTy.unknown_internal(), SynTy.unknown_internal())
           };
-
-        | None =>
-          let (fn, fn_elab, m) =
-            go(~ana=Unknown(Internal) |> Typ.temp, fn, m);
-          let (arg, arg_elab, m) =
-            go(~ana=Unknown(Internal) |> Typ.temp, arg, m);
-          add(
-            ~elab_term=Ap(dir, fn_elab, arg_elab) |> rewrap,
-            ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-            ~marks=[],
-            ~co_ctx=CoCtx.union([fn.co_ctx, arg.co_ctx]),
-            ~probe_targets=
-              SubexpProbeTargets.union_all([
-                fn.probe_targets,
-                arg.probe_targets,
-              ]),
-            m,
-          );
-        }
+        let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
+        let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
+        let application: Exp.term = Ap(dir, fn_elab, arg_elab);
+        let (term, marks) =
+          switch (livelit) {
+          | None => (application, [])
+          | Some({ expand, _ }) =>
+            switch (expand(arg.user_term)) {
+            | Some(expanded) => (expanded.term, [])
+            | None => (application, [Mark.BadLivelitModel(expansion_t)])
+            }
+          };
+        /* The expansion takes the application's id. Only the model
+           reads variables, whether or not expansion succeeded. */
+        add(
+          ~elab_term=rewrap(term),
+          ~elab_syn_ty=expansion_t,
+          ~marks,
+          ~co_ctx=arg.co_ctx,
+          ~probe_targets=
+            SubexpProbeTargets.union_all([
+              fn.probe_targets,
+              arg.probe_targets,
+            ]),
+          m,
+        );
       | _ =>
         /* If this is a builtin with custom statics */
         let custom_statics = custom_statics_of_head(ctx, fn);
@@ -3835,16 +3809,13 @@ and uexp_to_info_map_core =
          has the module's id (module_elab): it reads the members. And a probe
          on the module samples there, with what the module reads from around
          it: both count for the items too, which the tuple is inside of. */
+      /* record_program collects distinct keys. The closing tuple
+         needs just the export names, with no synthetic use sites. */
       let members =
-        value_exports
-        |> List.map(~f=({ name, pat, _ }: ModuleHelpers.value_export) =>
-             CoCtx.singleton(
-               name,
-               Pat.rep_id(pat),
-               Unknown(Internal) |> Typ.temp,
-             )
-           )
-        |> CoCtx.union;
+        List.rev_map(
+          value_exports, ~f=({ name, _ }: ModuleHelpers.value_export) =>
+          (name, [])
+        );
       let m =
         m
         |> record_program(
@@ -3884,25 +3855,16 @@ and uexp_to_info_map_core =
           expanded,
           m,
         );
-      /* Override cls to show "Module binding" */
-      let m =
-        switch (Id.Map.find(m, Exp.rep_id(uexp))) {
-        | Some(Info.InfoExp(info)) =>
-          add_info(
-            ids,
-            Info.InfoExp({
-              ...info,
-              cls: Exp(ModuleExp),
-            }),
-            m,
-          )
-        | _ => m
-        };
+      /* The expanded let can already have casts. The binding's id
+         belongs to the let inside them, as in the program itself. */
+      let path = Exp.value_path(expanded_elab);
       add(
-        ~elab_term=expanded_elab,
+        ~elab_term=List.last_exn(path),
+        ~casts=_ => List.drop_last_exn(path),
         ~elab_syn_ty=expanded_info.elab_syn_ty,
         ~syn_ty=expanded_info.syn_ty,
-        ~marks=[],
+        ~marks=expanded_info.marks,
+        ~mark_mismatch=false,
         ~co_ctx=expanded_info.co_ctx,
         ~probe_targets=expanded_info.probe_targets,
         m,
@@ -6705,15 +6667,6 @@ let upat_to_info_map =
     ~refine_lists=true,
   );
 let utyp_to_info_map = utyp_to_info_map(~only_type=false);
-let utpat_to_info_map =
-  utpat_to_info_map(
-    ~pending=?None,
-    ~only_type=false,
-    ~at_alias_head=false,
-    ~alias_kind=?None,
-    ~warnings=[],
-    ~duplicate_binders=[],
-  );
 
 let mk_uncached = ((ana, ctx, e, probe_ids)) => {
   /* A type from outside names bindings as a program would. */
@@ -6778,10 +6731,17 @@ let bits_equal = (a: FloatLitBits.t, b: FloatLitBits.t) =>
    consumes the flag. */
 let missed = ref(false);
 
+/* Give each tuple component its own hash budget: the default hash exhausts
+   its budget on [ana] and [ctx] before reaching [e], putting every program
+   under the same context in one bucket. */
 let by_key =
-  Core.Memo.general(
-    ~hashable=Core.Hashtbl.Hashable.poly,
-    ~cache_size_bound=1000,
+  BoundedMemo.general(
+    ~hash=
+      ((ana, ctx, e, probe_ids)) =>
+        Stdlib.Hashtbl.(
+          hash((hash(ana), hash(ctx), hash(e), hash(probe_ids)))
+        ),
+    ~bound=1000,
     ((ana, ctx, e, probe_ids)) => {
       let bits = FloatLitBits.of_key(~ana, ~ctx, e);
       let (m, elab) = mk_uncached((ana, ctx, e, probe_ids));

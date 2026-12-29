@@ -312,8 +312,25 @@ let stepper_laws = {
       shadows: true,
       size: 2,
     });
+  /* Without the known faults of a `theorem` that has no name and of `forall` */
+  let without_known_faults =
+    Exp.map_term(~f_exp=(continue, e) =>
+      switch (e.term) {
+      | Theorem({ term: Var(_), _ }, _, _) => continue(e)
+      | Theorem(_, statement, body) =>
+        continue({
+          ...e,
+          term: Theorem(Pat.fresh(Var("t")), statement, body),
+        })
+      | Forall(_, body) => continue(body)
+      /* No other form has these faults. */
+      | _ => continue(e)
+      }
+    );
   /* Mostly ill typed, and with a name twice in a pattern (#2128) */
-  let expressions = QCheck_Util.arb_exp(~minimal_idents=true, 10);
+  let expressions =
+    QCheck_Util.arb_exp(~minimal_idents=true, 10)
+    |> QCheck.map(~rev=Fn.id, without_known_faults);
   /* About one in 100 shows it where a recursive call sees the variables of its
      caller (#3182). */
   stepper_law(
@@ -332,6 +349,31 @@ let stepper_laws = {
       programs,
     )
   @ any_step_law(~quick=40, ~count=10000, "any expressions", expressions);
+};
+
+let known_faults = {
+  let steps_to_its_value = src =>
+    switch (evaluated_and_stepped(~max_steps=100, parse_exp(src))) {
+    | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
+      Alcotest.equal(
+        testable_core_exp,
+        with_casts_run(stepped),
+        with_casts_run(evaluated),
+      )
+    | { evaluated: None, _ }
+    | { stepped: None, _ } => false
+    };
+  [
+    /* TODO: the evaluator leaves these two as they are, without the
+       environment, so that `y` has no value there (Transition's Theorem and
+       Forall). The stepper has put it in. */
+    known_fault("a theorem without a name loses its variables", () =>
+      steps_to_its_value("let y = 1 in theorem _ = y in y")
+    ),
+    known_fault("a forall loses its variables", () =>
+      steps_to_its_value("let y = 1 in forall x -> y")
+    ),
+  ];
 };
 
 /* Besides the type on the term itself, recheck what the editor
@@ -1356,6 +1398,42 @@ let yielding_streaming_current_id_invalid_race_test =
     },
   );
 
+let list_label_hole_cast_test =
+  test_case(
+    "A list carrying a label hole keeps its cast in both evaluator and stepper",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        (
+          "let f1 : (a -> (a -> a)) = fun js -> fun x3 : (a) -> x3 in f1@<[(a=ALFAExp, ?=String)]>([])([(a=of_alfa_exp 2 + 1 end, ?=\"s\")])",
+          "[(a=of_alfa_exp 2 + 1 end, ?=\"s\"):(a=ALFAExp, ?=String)]",
+        ),
+        ("let x : [(?=Int)] = ([(?=1)] : ?) in x", "[(?=1):(?=Int)]"),
+        (
+          "let x : [(a=?, ?=Int)] = ([(a=1, ?=2)] : ?) in x",
+          "[(a=1, ?=2):(a=?, ?=Int)]",
+        ),
+      ],
+      ~f=((src, expected)) => {
+        let { evaluated, stepped, _ } =
+          evaluated_and_stepped(~max_steps=300, parse_exp(src));
+        switch (evaluated, stepped) {
+        | (Some(evaluated), Some(stepped)) =>
+          check_same_result(stepped, evaluated);
+          check(
+            testable_core_exp,
+            "the stuck cast stays: " ++ src,
+            parse_exp(expected),
+            evaluated,
+          );
+        | (None, _)
+        | (Some(_), None) => fail("did not finish: " ++ src)
+        };
+      },
+    )
+  );
+
 let tests = (
   "Evaluator.Properties",
   [
@@ -1363,6 +1441,7 @@ let tests = (
     yielding_streaming_outbox_test,
     yielding_streaming_current_state_test,
     yielding_streaming_current_id_invalid_race_test,
+    list_label_hole_cast_test,
   ]
   @ qcheck_evaluator_does_not_crash_test
   @ qcheck_pattern_equivalence_test
@@ -1377,6 +1456,7 @@ let tests = (
   @ numbers_are_decided_once_tests
   @ cast_to_alias_law
   @ stepper_laws
+  @ known_faults
   @ recheck_steps
   @ literal_edit_tests
   @ incremental_recursive_lets_tests,

@@ -8,9 +8,6 @@ open Poly;
    output as-is instead of as one escaped line. */
 let string_testable = testable(Fmt.string, String.equal);
 
-let segment_testable =
-  testable(Fmt.using(Segment.show, Fmt.string), Segment.equal);
-
 /* Parse a string to a segment */
 let parse_segment = (s: string): option(Segment.t) => {
   /* Parser.to_segment (not bare to_zipper) strips Zipper.init's trailing
@@ -1373,10 +1370,12 @@ let entry_experience_tests = [
   ),
   edit_case(
     ~name="new let typed at start of fun body",
+    /* mk types the newline with auto-indent. The new binding and the
+       expression below it are siblings at that same body indent. */
     ~acts=
-      Test_Editing.mk("let f = fun q ->\n  ¦q * 2 in\nf(1)")
+      Test_Editing.mk("let f = fun q ->\n¦q * 2 in\nf(1)")
       @ Test_Editing.string_to_ltr_actions("let y = 1\n"),
-    ~expected="let f = fun q ->\n    let y = 1in\n    q * 2 in\nf(1)",
+    ~expected="let f = fun q ->\n  let y = 1in\n  q * 2 in\nf(1)",
   ),
 ];
 
@@ -1518,16 +1517,11 @@ let leading_witness_tests = [
   ),
 ];
 
-/* Provenance: leading-prefix masks REPRINT the typed prefix token +
-   its junction debris — but with a KNOWN one-space layout gap: the
-   buffer has [tok][grout][sp] while the reprint produces
-   [tok][sp][grout][sp] (the shard-boundary secondary run lands
-   before the re-emitted debris). Strict roundtrip is therefore OPEN
-   for leading-witness states (plans/completion-heuristics.md); these
-   pins surface any movement in either direction. */
+/* Provenance: leading-prefix masks reprint the typed prefix token and
+   its junction debris just as the buffer has them. */
 let leading_witness_roundtrip_tests = [
   Alcotest.test_case(
-    "broken type head: reprint text (KNOWN one-space gap)",
+    "broken type head: reprint text",
     `Quick,
     () => {
       let z =
@@ -1544,8 +1538,8 @@ let leading_witness_roundtrip_tests = [
       check(string_testable, "buffer", "typ~ T = Int in 2", print_seg(seg));
       check(
         string_testable,
-        "reprint (one extra space: OPEN)",
-        "typ ~ T = Int in 2",
+        "reprint",
+        "typ~ T = Int in 2",
         print_seg(seg2),
       );
     },
@@ -1951,6 +1945,31 @@ let tab_materialize_equiv_tests = [
 /* Materialization: ALL = the joint result; ONE discharges a single
    tile and moves nothing else. */
 let materialize_tests = [
+  test_case(
+    "Closing a parenthesis leaves the module declaration open",
+    `Quick,
+    () => {
+      let seg = must_parse("({let x=1 let y=2}");
+      let tiles = Segment.incomplete_tiles_deep(seg);
+      let id = token =>
+        List.find_exn(tiles, ~f=(t: Tile.t) =>
+          String.equal(Tile.token(t, 0), token)
+        ).
+          id;
+      let closed =
+        CanonicalCompletion.materialize_one(~sort=Exp, seg, id("("))
+        |> Option.value_exn;
+      let remaining =
+        Segment.incomplete_tiles_deep(closed)
+        |> List.map(~f=(t: Tile.t) => t.id);
+      check(
+        bool,
+        "only the same let remains",
+        true,
+        List.equal(Id.equal, [id("let")], remaining),
+      );
+    },
+  ),
   test_case(
     "materialize all commits the joint completion",
     `Quick,

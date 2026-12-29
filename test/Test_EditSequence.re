@@ -1213,7 +1213,7 @@ let recut_ids =
    needs another wrapper while the first case still owns its ID. */
 let wrap_again =
   Alcotest.test_case(
-    "format a rule separated from its accepted case",
+    "a rule separated from its accepted case",
     `Quick,
     () => {
       let check_wrap = z => {
@@ -1240,13 +1240,14 @@ let wrap_again =
           Util.Id.equal(id, wrapper()),
         );
       };
+      let delete = Edit(Destruct(Local(Right, ByChar)));
       let play = (start, opener, closer) =>
         run(
           ~attempt=_ => (),
           ~observe=
             (_, key, _, m) =>
               switch (key) {
-              | Edit(Format(Pretty)) => check_wrap(zipper(m))
+              | Edit(Move(Line(Left))) => check_wrap(zipper(m))
               | _ => ()
               },
           start
@@ -1256,7 +1257,14 @@ let wrap_again =
             Edit(ApplyCompletion(All)),
             Edit(Move(Line(Right))),
             closer,
-            Edit(Format(Pretty)),
+            /* A line break after the `case`, and no indentation */
+            click(at(4)),
+            Edit(Insert("\n")),
+            click(Util.Point.mk(~row=1, ~col=0)),
+            delete,
+            delete,
+            delete,
+            Edit(Move(Line(Left))),
             Edit(ApplyCompletion(All)),
             Undo,
             Redo,
