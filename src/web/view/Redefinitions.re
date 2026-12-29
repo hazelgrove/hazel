@@ -1,45 +1,6 @@
 open Util;
 open Language;
 
-/* The names of `given` that mean something else in `after`, which extends it */
-let redefined = (~given: Ctx.t, after: Ctx.t): list(string) =>
-  List.filter_map(
-    List.rev(Ctx.added_bindings(after, given).entries),
-    ~f=entry => {
-      let (name, is_other) =
-        switch (entry) {
-        | VarEntry({ name, _ }) => (
-            name,
-            Option.is_some(Ctx.lookup_value(given, name)),
-          )
-        /* `type V = T` declares the constructors of T again, the same ones. */
-        | ConstructorEntry({ name, typ, _ }) => (
-            name,
-            switch (Ctx.lookup_value(given, name)) {
-            | None => false
-            | Some(Variable(_)) => true
-            | Some(Constructor(c)) =>
-              !Typ.equal_up_to_aliases(after, c.typ, typ)
-            },
-          )
-        | TVarEntry({ in_term, _ }) => (
-            TyVar.written(in_term),
-            Option.is_some(Ctx.lookup_in_term(given, in_term)),
-          )
-        /* No program declares one yet. With #3453 this has to compare what
-           they are defined as. */
-        | LivelitEntry({ name, _ }) => (
-            name,
-            Option.is_some(Ctx.lookup_livelit(given, name)),
-          )
-        /* Theorems have their own names. */
-        | TheoremEntry({ name, _ }) => (name, false)
-        };
-      is_other ? Some(name) : None;
-    },
-  )
-  |> List.stable_dedup(~compare=String.compare);
-
 /* The names that the prelude itself defines */
 let defined = (given: Ctx.t): list(string) =>
   List.filter_map(
@@ -67,6 +28,45 @@ let to_string = (parts: list(part)): string =>
         | Code(s) => "`" ++ s ++ "`",
     ),
   );
+
+/* The names of `given` that mean something else in `after`, which extends it */
+let redefined = (~given: Ctx.t, after: Ctx.t): list(string) =>
+  List.filter_map(
+    List.rev(Ctx.added_bindings(after, given).entries),
+    ~f=entry => {
+      let (name, is_other) =
+        switch (entry) {
+        | VarEntry({ name, _ }) => (
+            name,
+            Option.is_some(Ctx.lookup_value(given, name)),
+          )
+        /* `type V = T` declares the constructors of T again, the same ones. */
+        | ConstructorEntry({ name, typ, _ }) => (
+            name,
+            switch (Ctx.lookup_value(given, name)) {
+            | None => false
+            | Some(Variable(_)) => true
+            | Some(Constructor(c)) =>
+              !Typ.equal_up_to_aliases(after, c.typ, typ)
+            },
+          )
+        | TVarEntry({ in_term, _ }) => (
+            TyVar.written(in_term),
+            false,
+          )
+        /* No program declares one yet. With #3453 this has to compare what
+           they are defined as. */
+        | LivelitEntry({ name, _ }) => (
+            name,
+            Option.is_some(Ctx.lookup_livelit(given, name)),
+          )
+        /* Theorems have their own names. */
+        | TheoremEntry({ name, _ }) => (name, false)
+        };
+      is_other ? Some(name) : None;
+    },
+  )
+  |> List.stable_dedup(~compare=String.compare);
 
 let message = (~prelude, ~scratch, info_map: Statics.Map.t) => {
   open OptUtil.Syntax;
