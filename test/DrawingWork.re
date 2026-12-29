@@ -221,6 +221,33 @@ let measure = (shape, n, keys) => {
   };
 };
 
+/* The first key of bench/scaling/typing.js, with its previous
+   warnings still visible and without waiting for the next result. */
+let digit = (shape, n) => {
+  let (target, text) = EditorWork.drawing_program(~brackets=false, shape, n);
+  let z = EditorWork.zipper_of(text);
+  let m = model(z, target);
+  let prior = EditorWork.statics(~is_dynamic_term=false, z);
+  let after =
+    count(
+      ~prior,
+      shape,
+      n,
+      "digit",
+      m,
+      Globals(ActiveEditor(Insert("1"))),
+    );
+  let expected =
+    String.substr_replace_first(
+      Test_Undo.text_of(m),
+      ~pattern=target,
+      ~with_=target ++ "1",
+    );
+  if (!String.equal(Test_Undo.text_of(after), expected)) {
+    failwith("digit missed " ++ target);
+  };
+};
+
 /* A frame with the last type check still visible. Anchor a manual probe
    away from the key. Move a selection without changing the text as well. */
 let decorated = (shape, n) => {
