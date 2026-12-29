@@ -6226,6 +6226,19 @@ let tests = (
             "type R = {type F(a)=+X(R..F(a))+Y; let f : R..F(Int->Int)} in fun (m:R) -> m == m",
             false,
           ),
+          /* A function in the argument of the family's own argument */
+          (
+            "type R(a) = {type F(b)=b; let f : F(a); let next : [R(a)]} in fun (m : R(R(Int -> Int))) -> m == m",
+            true,
+          ),
+          (
+            "type R(a) = {type P=(l=a); module f : P..l; let next : [R(a)]} in fun (m : R(R({let f : Int -> Int}))) -> m == m",
+            true,
+          ),
+          (
+            "type R(a) = {type F(b)=b; let f : F(a); let next : [R(a)]} in fun (m : R(R(Int))) -> m == m",
+            false,
+          ),
         ],
         ~f=((source, has_function)) => {
           let marks = marks_of(source);
@@ -6236,12 +6249,18 @@ let tests = (
             | (
                 [
                   Language.Mark.CompareFun({
-                    found: { members: ["f"], _ },
+                    found: { members: ["f", ...rest], ty },
                     _,
                   }),
                 ],
                 true,
-              )
+              ) =>
+              List.for_all(rest, ~f=String.equal("f"))
+              && !
+                   String.is_substring(
+                     Language.Typ.pretty_print(ty),
+                     ~substring="argument",
+                   )
             | ([], false) => true
             | _ => false
             },

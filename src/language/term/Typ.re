@@ -3599,6 +3599,37 @@ let entry_after = (fn, after) =>
   List.fold(after, ~init=fn, ~f=(ty, (args, path)) =>
     take_path(at_args(ty, args), path)
   );
+/* The arguments of a recursive instance, one for each parameter however
+   the parameters are grouped, and the instance at others.
+
+   RULE. No selection or application goes through a type parameter, so an
+   argument adds only itself to an unfolding. A question about the instance
+   can thus be asked of the arguments first and then of the family with
+   stand-ins for them. Do not look for an argument in the unfolded body: an
+   alias, a name or a sibling reference moved one signature further in
+   changes it, and a missed one looks like the family calling itself. */
+let instance_params = (({ args, _ }: recursive_spine, after)) =>
+  List.concat_map(
+    args @ List.concat_map(after, ~f=fst),
+    ~f=TypDeferral.slots,
+  );
+let instance_at =
+    (({ head, args, path, _ }: recursive_spine, after), params) => {
+  let rest = ref(params);
+  let next = arg =>
+    switch (rest^) {
+    | [param, ...others] =>
+      rest := others;
+      param;
+    | [] => arg
+    };
+  let at = List.map(~f=TypDeferral.map_slots(~f=next));
+  let first = take_path(at_args(head, at(args)), path);
+  entry_after(
+    first,
+    List.map(after, ~f=((args, path)) => (at(args), path)),
+  );
+};
 /* Keep applications separate from selections when comparing
    families, even where only the presence of an argument matters. */
 let entry_name = (fn, after) => {
@@ -4218,11 +4249,6 @@ let rests_on_application = (ty: t): bool => {
 /* Bound on nested unfoldings of recursive families, whose arguments may
    grow without end, so that no two unfoldings need be equal. */
 let max_family_unfoldings = 64;
-
-/* Substitution shares the argument. Later beta steps may rebuild it,
-   preserving its annotation even if its contents changed. */
-let same_arg = (x: t, y: t) =>
-  phys_equal(x, y) || phys_equal(x.annotation, y.annotation) && equal(x, y);
 
 /* What an argument of a recursive family stands for where only
    whether it hides something matters. */
@@ -5351,7 +5377,7 @@ and inspect_signature = (ctx, ty, path): (bool, bool) => {
              )
         }
       | (None, _, _) => members(active, head, s, path)
-      | (Some(({ head: fn, args, path: entry, _ }, after)), _, _) =>
+      | (Some(({ head: fn, path: entry, _ }, after) as instance), _, _) =>
         /* Keep a separate question for each entry, and for every
            remaining suffix of an explicit selection. Arguments may grow
            forever. As in find_comparison_error, only whether a parameter
@@ -5359,11 +5385,9 @@ and inspect_signature = (ctx, ty, path): (bool, bool) => {
            value slot counts. Thus R(a,b) = {module I:a;module N:R(b,H)}
            can reach H without mistaking a phantom parameter for a member. */
         let flags =
-          List.concat_map(
-            args @ List.concat_map(after, ~f=fst),
-            ~f=TypDeferral.slots,
-          )
-          |> List.map(~f=arg => visit(active, arg, []));
+          List.map(instance_params(instance), ~f=arg =>
+            visit(active, arg, [])
+          );
         let family = (entry_name(take_path(fn, entry), after), flags);
         let is_open =
           List.exists(active, ~f=((other, query)) =>
@@ -5380,7 +5404,7 @@ and inspect_signature = (ctx, ty, path): (bool, bool) => {
           switch (List.Assoc.find(families^, family, ~equal=same_family)) {
           | Some(hidden) => hidden
           | None =>
-            ask_family(active, fn, args, entry, after, flags)
+            ask_family(active, instance, flags)
             |> answer(~remember=hidden =>
                  families := [(family, hidden), ...families^]
                )
@@ -5388,24 +5412,10 @@ and inspect_signature = (ctx, ty, path): (bool, bool) => {
         };
       };
     }
-  /* No selection or application goes through a parameter, so all that
-     an argument can add is itself, as the type of a member. Put a fixed
-     signature that hides something, or a type that is none, in its place.
-     Looking for the argument again after unfolding would need it unchanged,
-     but a sibling in it, or in its name, is one signature further out. */
-  and ask_family = (active, fn, args, entry, after, flags) => {
-    let flags = ref(flags);
-    let stand_in = _ =>
-      switch (flags^) {
-      | [hidden, ...rest] =>
-        flags := rest;
-        hidden ? hiding_signature : no_signature;
-      | [] => no_signature
-      };
-    let at = List.map(~f=TypDeferral.map_slots(~f=stand_in));
-    let first = take_path(at_args(fn, at(args)), entry);
-    let after = List.map(after, ~f=((args, path)) => (at(args), path));
-    switch (signature_head(ctx, entry_after(first, after))) {
+  and ask_family = (active, instance, flags) => {
+    let stand_ins =
+      List.map(flags, ~f=hidden => hidden ? hiding_signature : no_signature);
+    switch (signature_head(ctx, instance_at(instance, stand_ins))) {
     | None => false
     | Some((head, s)) => members(active, head, s, [])
     };
@@ -7346,8 +7356,13 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
     let is_long = TypWalk.is_long(visits);
     let inspect = () =>
       inspect(~mode, ~aliases, ~seen, ~known, ~visits, ~resting, ctx, ty);
-    switch (List.Assoc.find(known, ty, ~equal=same_arg)) {
-    | Some(found) => found
+    let supplied =
+      Option.bind(
+        var_of(ty),
+        ~f=List.Assoc.find(known, ~equal=TyVar.equal),
+      );
+    switch (supplied) {
+    | Some(found) => found(mode)
     | None when !is_long => inspect()
     | None =>
       let table = TypWalk.table_for([ty], visits);
@@ -7377,7 +7392,7 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
         ~mode,
         ~aliases,
         ~seen,
-        ~known=[],
+        ~known,
         ~visits=TypWalk.under(TPat.tyvars_of(tp), visits),
         ~resting=ObjectTable.create(),
         ctx,
@@ -7451,17 +7466,12 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
         let stuck = () => List.find_map(parts(app), ~f=visit);
         switch (recursive_instance(app)) {
         | None => stuck()
-        | Some(({ head, args, path, _ }, after)) =>
+        | Some(({ head, path, _ }, after) as instance) =>
           let head = entry_name(take_path(head, path), after);
           /* R([a]) can grow forever without changing these flags,
              while R(a -> a) can expose a function on the next unfolding.
              Only the presence of an obstacle in an argument matters. */
-          /* One flag per parameter, however the parameters are grouped. */
-          let params =
-            List.concat_map(
-              args @ List.concat_map(after, ~f=fst),
-              ~f=TypDeferral.slots,
-            );
+          let params = instance_params(instance);
           let found = List.map(params, ~f=visit);
           let flags = List.map(found, ~f=Option.is_some);
           if (List.exists(seen, ~f=((r, previous)) =>
@@ -7471,22 +7481,68 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
             incr(rested);
             None;
           } else {
-            switch (unfold_once(ctx, app)) {
+            /* A variable for each argument answers with what was found
+               in it wherever it is used, both in payloads and in
+               recursive calls. Only an occurrence in the body counts,
+               so phantom parameters stay harmless. */
+            let ((inner, known), stand_ins) =
+              List.fold_map(
+                List.zip_exn(params, found),
+                ~init=(ctx, known),
+                ~f=((inner, known), (arg, found)) => {
+                  let x = TyVar.at("argument", Binder(Id.mk()));
+                  let in_equation =
+                    lazy(
+                      go(
+                        ~mode=`Equation,
+                        ~aliases,
+                        ~seen=[],
+                        ~known,
+                        ~visits=TypWalk.visits(),
+                        ~resting=ObjectTable.create(),
+                        ctx,
+                        arg,
+                      )
+                    );
+                  let answer = asked =>
+                    Poly.(asked == mode) ? found : Lazy.force(in_equation);
+                  (
+                    (
+                      bind_apart(inner, TPat.temp(Var(x))),
+                      [(x, answer), ...known],
+                    ),
+                    (x, arg),
+                  );
+                },
+              );
+            let at_arguments = ty =>
+              List.fold(stand_ins, ~init=ty, ~f=(ty, (x, arg)) =>
+                subst(arg, TPat.temp(Var(x)), ty)
+              );
+            let vars = List.map(stand_ins, ~f=((x, _)) => temp(Var(x)));
+            switch (unfold_once(inner, instance_at(instance, vars))) {
             | Some(body) =>
-              /* Reuse what was found wherever substitution puts the arguments,
-                 both in payloads and in recursive calls. Only an occurrence
-                 in the body counts, so phantom parameters stay harmless.
-                 Entering a binder above clears these context-local facts. */
               go(
                 ~mode,
                 ~aliases,
                 ~seen=[(head, flags), ...seen],
-                ~known=List.zip_exn(params, found) @ known,
+                ~known,
                 ~visits,
                 ~resting=ObjectTable.create(),
-                ctx,
+                inner,
                 body,
               )
+              |> Option.map(
+                   ~f=
+                     fun
+                     | FunctionValue({ members, ty }) =>
+                       FunctionValue({
+                         members,
+                         ty: at_arguments(ty),
+                       })
+                     | HiddenPath(ty) => HiddenPath(at_arguments(ty))
+                     | AbstractMember(_) as found => found,
+                 )
             | None => stuck()
             };
           };
@@ -7558,7 +7614,7 @@ let find_comparison_error = (~on_visit=ignore, ~mode, ctx: Ctx.t, ty: t) => {
               ~mode=`Equation,
               ~aliases,
               ~seen=[],
-              ~known=[],
+              ~known,
               ~visits=TypWalk.visits(),
               ~resting=ObjectTable.create(),
               ctx,
