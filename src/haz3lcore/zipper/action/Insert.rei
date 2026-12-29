@@ -27,7 +27,7 @@ let take_grout:
   (~apart: bool=?, ~accept: Util.Id.t => bool, Zipper.t) =>
   option((Util.Id.t, Zipper.t));
 let symbolic_edge: (Util.Direction.t, Token.t, Zipper.t) => bool;
-let will_merge: Zipper.t => option((Token.t, Token.t));
+let will_merge: (~root: Sort.t, Zipper.t) => option((Token.t, Token.t));
 let read_on: (Zipper.t, ~root: Sort.t) => Zipper.t;
 let merge_or_noop: (Zipper.t, ~root: Sort.t) => Zipper.t;
 /* Text actually covered by the selection: a char-level selection keeps whole

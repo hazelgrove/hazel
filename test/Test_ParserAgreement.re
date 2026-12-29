@@ -953,7 +953,16 @@ let agree = [
   ),
   (
     "symbols that touch and that the editor keeps apart",
-    ["let x=-1 in x", "[1,-2]", "1+-1", "a&&!b", "!!x", "a::-b"],
+    [
+      "let x=-1 in x",
+      "[1,-2]",
+      "1+-1",
+      "a&&!b",
+      "!!x",
+      "a::-b",
+      "case x|-1 => 1 end",
+      "case -1|-1=>1|_=>0 end",
+    ],
   ),
   (
     "A missing module binder",

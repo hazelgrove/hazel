@@ -31,7 +31,7 @@ let set_segment_cache = (seg: option(Segment.t), str: string): unit =>
    spliced over at all — replacing its pieces would drop their unselected
    characters — so it counts as a merge; Perform's Paste splits such a
    selection off (normalize_char_selection) before any path runs. */
-let boundary_merges = (text: string, z: Zipper.t): bool => {
+let boundary_merges = (~sort=Sort.Exp, text: string, z: Zipper.t): bool => {
   switch (Token.to_list(text)) {
   | _ when Zipper.has_char_selection(z) => true
   | [] => false
@@ -51,11 +51,11 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
       );
     let left =
       Option.exists(Zipper.neighbor_token(Left, z), ~f=t =>
-        Form.is_potential_token(Token.append(t, first_char))
+        Form.is_potential_token(~sort, Token.append(t, first_char))
       );
     let right =
       Option.exists(Zipper.neighbor_token(Right, z), ~f=t =>
-        Form.is_potential_token(Token.append(last_char, t))
+        Form.is_potential_token(~sort, Token.append(last_char, t))
       );
     left || right;
   };
@@ -833,7 +833,12 @@ let fast_paste_blocker =
     Some("caret sort is not Exp");
   } else if (!has_balanced_delimiters(clipboard)) {
     Some("clipboard delimiters unbalanced");
-  } else if (boundary_merges(clipboard, z)) {
+  } else if (boundary_merges(
+               ~sort=
+                 Relatives.token_sort(~root, ~text=clipboard, z.relatives),
+               clipboard,
+               z,
+             )) {
     Some("clipboard would merge with a token at the caret boundary");
   } else {
     None;

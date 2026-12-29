@@ -3761,6 +3761,13 @@ let in_any_order = [
   entered_case(["case a | ", "(b | c)", " => d end"], [1, 3, 2]),
   entered_case(["of_alfa_typ ", "rec a -> a + 1 end"], [2, 1]),
   entered_case(["1 : ", "{ let x : Int; type T = Int -> Int }"], [2, 1]),
+  entered_case(~speed=`Quick, ["case -1", "|-1 => 1 end"], [2, 1]),
+  entered_case(~speed=`Quick, ["of_jdmt ", "G |- 1 end"], [2, 1]),
+  entered_case(
+    ~speed=`Quick,
+    ["of_jdmt ", "G |- 1 end", " + case x|-1 => 1 end"],
+    [2, 1, 3],
+  ),
 ];
 
 /* As it can come from a file. Enter in a string makes a text box instead. */
@@ -3770,39 +3777,59 @@ let string_over_lines = "\"b\n  c\"";
    begins an operand: a negative number, a negation or a sum type. */
 let compact_source = {
   open QCheck.Gen;
-  let* sum = int_bound(3) >|= Int.equal(0);
+  let* kind = int_bound(4);
+  let sum = kind == 0;
+  let case_neg = kind == 1;
   let* tree =
     int_bound(4)
     >>= (
       size =>
-        sum
-          ? pure(leaf(T, "A+B"))
-          : oneof_weighted([
-              (4, gen_tree(E, size)),
-              (1, pure(leaf(E, string_over_lines))),
-            ])
+        if (sum) {
+          pure(leaf(T, "A+B"));
+        } else if (case_neg) {
+          oneof_list(["1", "2", "1.5"]) >|= leaf(E);
+        } else {
+          oneof_weighted([
+            (4, gen_tree(E, size)),
+            (1, pure(leaf(E, string_over_lines))),
+          ]);
+        }
     );
-  let* op = sum ? pure("+") : oneof_list(["-", "!"]);
+  let* op =
+    if (sum) {
+      pure("+");
+    } else if (case_neg) {
+      pure("-");
+    } else {
+      oneof_list(["-", "!"]);
+    };
   let* (around, tail) =
-    sum
-      ? oneof_list([
-          ("type t=", " in 1"),
-          ("let x:", "=? in x"),
-          ("let x:Int->", "=? in x"),
-          ("let x:(Int,", ")=? in x"),
-          ("let x:[", "]=? in x"),
-        ])
-      : oneof_list([
-          ("let x=", " in x"),
-          /* The inner in belongs to an expression used as a module item. */
-          ("let m={let x=", " in x}in m"),
-          ("[1,", "]"),
-          ("(1,", ")"),
-          ("(fun x->", ")(2)"),
-          ("case 1|x=>", " end"),
-          ("1+", ""),
-          ("", ""),
-        ]);
+    if (sum) {
+      oneof_list([
+        ("type t=", " in 1"),
+        ("let x:", "=? in x"),
+        ("let x:Int->", "=? in x"),
+        ("let x:(Int,", ")=? in x"),
+        ("let x:[", "]=? in x"),
+      ]);
+    } else if (case_neg) {
+      oneof_list([
+        ("case x|", "=>1|_=>0 end"),
+        ("case -1|", "=>1|x=>x end"),
+      ]);
+    } else {
+      oneof_list([
+        ("let x=", " in x"),
+        /* The inner in belongs to an expression used as a module item. */
+        ("let m={let x=", " in x}in m"),
+        ("[1,", "]"),
+        ("(1,", ")"),
+        ("(fun x->", ")(2)"),
+        ("case 1|x=>", " end"),
+        ("1+", ""),
+        ("", ""),
+      ]);
+    };
   let text = text_of(tree);
   let rec compact = tokens =>
     switch (tokens) {
@@ -3812,12 +3839,13 @@ let compact_source = {
       let space = SpaceNormalize.joins(a, b);
       a ++ (space ? " " : "") ++ compact([b, ...rest]);
     };
-  return(
+  return((
+    case_neg,
     around
     ++ (String.is_empty(around) ? "" : op)
     ++ compact(tokens_in(read_whole(text)))
     ++ tail,
-  );
+  ));
 };
 /* A child has the same pieces and term on load and paste as when typed. */
 let reads_as_typed = text => {
@@ -3940,17 +3968,20 @@ let compact_code = {
       ~count=800,
       ~aims=[compared, skipped],
       name,
-      QCheck.make(~print=Fn.id, compact_source),
-      text =>
+      QCheck.make(~print=snd, compact_source),
+      ((must_parse, text)) =>
       switch (
         Test_MenhirFuzz.menhir_parse(text),
         FastParse.of_text(~root=Exp, text),
       ) {
       | (None, _)
-      | (_, None) =>
+      | (_, None) when !must_parse =>
         QuickAndSlow.reach(skipped);
         QCheck.assume(false);
         true;
+      | (None, _)
+      | (_, None) =>
+        QCheck.Test.fail_reportf("compact_code: file parser refused %S", text)
       | (Some(_), Some(_)) =>
         QuickAndSlow.reach(compared);
         reads_as_in_a_file(enter, text);
@@ -3986,6 +4017,8 @@ let touching_symbols = [
   ("!!!true", "false"),
   ("let f=fun x->-x in f(-1)", "1"),
   ("case 1|a=>-a end", "-1"),
+  ("case -1|-1=>1|x=>0 end", "1"),
+  ("case 1|-1=>0|x=>x end", "1"),
   ("type T=+A+B in (A:T)", "A"),
   ("let x:+A+B=B in x", "B"),
   ("let f:Int->+A+B=fun x->A in f(-1)", "A"),
@@ -5399,6 +5432,12 @@ let tests = [
         ~speed=`Quick,
         "of_alfa_exp matched_prodval ( rec a -> a with aa end) end",
         Folded(30, 33, Unfold),
+      ),
+      no_fault_case(~speed=`Quick, "of_jdmt G |- 1 end", Cut(0, 8)),
+      no_fault_case(
+        ~speed=`Quick,
+        "of_alfa_exp [] |- _ / 1 |- true end",
+        Cut(22, 23),
       ),
       Alcotest.test_case(
         "reading an operator waits for its settled sort", `Quick, () =>

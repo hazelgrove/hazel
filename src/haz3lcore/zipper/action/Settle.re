@@ -159,7 +159,9 @@ let recut = (~d: Direction.t, z: Zipper.t, ~root): Zipper.t => {
     | [t] => is_symbol(t)
     | [_, _, ..._] => List.exists(tokens, ~f=is_symbol)
     };
-  let wanted = is_run ? Form.tokens_of_run(String.concat(tokens)) : tokens;
+  let run = String.concat(tokens);
+  let sort = Relatives.token_sort(~root, ~text=run, z.relatives);
+  let wanted = is_run ? Form.tokens_of_run(~sort, run) : tokens;
   if (List.equal(String.equal, tokens, wanted)) {
     z;
   } else {
@@ -219,7 +221,7 @@ let merging =
     : Zipper.t => {
   let seam = deleted ? without_gap(~was, z) : z;
   (
-    switch (Insert.will_merge(seam)) {
+    switch (Insert.will_merge(~root, seam)) {
     | Some(_) =>
       seam
       |> Insert.merge_or_noop(~root)
