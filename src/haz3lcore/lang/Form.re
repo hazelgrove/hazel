@@ -377,14 +377,23 @@ let forms: list((family, def)) =
     all_of_family,
   );
 
-/* Prefixes of the grammar's operator delimiters, the operators included */
-let is_operator_prefix: Token.t => bool = {
-  let tbl =
-    delims
+/* Prefixes of the grammar's operator delimiters, the operators included.
+ * Outside a derivation, operators that exist only in derivations (such as
+ * `|-`) do not count, so `case x|-1 =>` splits `|` from `-1`. */
+let is_operator_prefix: (~sort: Sort.t=?, Token.t) => bool = {
+  let table = (~drv) =>
+    forms
+    |> List.filter_map(~f=((_, { label, mold, _ }: def)) =>
+         drv || !Sort.is_drv(mold.out) ? Some(label) : None
+       )
+    |> List.concat
     |> List.filter(~f=Token.is_potential_operator)
     |> List.concat_map(~f=Token.prefixes)
     |> Hash_set.of_list((module String));
-  t => Hash_set.mem(tbl, t);
+  let outside = table(~drv=false);
+  let inside = table(~drv=true);
+  (~sort=Sort.Exp, t) =>
+    Hash_set.mem(Sort.is_drv(sort) ? inside : outside, t);
 };
 
 /* The symbols that can begin an operand: `-` of a negative number, `!`, `+` of
@@ -412,7 +421,7 @@ let prefix_operators: list(Token.t) =
  *   brackets).
  * The accepted set is closed under prefixes but not under suffixes, so what
  * a run is cut into goes from left to right: see tokens_of_run. */
-let is_potential_token = (t: Token.t): bool =>
+let is_potential_token = (~sort=Sort.Exp, t: Token.t): bool =>
   if (Token.is_potential_operator(t)) {
     let operand_may_start_after_first = () => {
       let (_, rest) = Token.split_nth(t, 1);
@@ -428,7 +437,7 @@ let is_potential_token = (t: Token.t): bool =>
     || !String.contains(t, ',')
     && !String.contains(t, ';')
     && (
-      is_operator_prefix(t)
+      is_operator_prefix(~sort, t)
       || !bracket_like()
       && !operand_may_start_after_first()
     );
@@ -447,7 +456,7 @@ let is_potential_token = (t: Token.t): bool =>
 /* What symbols and words that touch come apart into, typed from left to right:
  * `=>>` is one token, `+++` is `++` `+`, and `||-1` is `||` `-` `1`. Typed in
  * another order, Settle cuts them like this too. */
-let tokens_of_run = (run: string): list(Token.t) =>
+let tokens_of_run = (~sort=Sort.Exp, run: string): list(Token.t) =>
   Token.to_list(run)
   |> List.fold(~init=[], ~f=(tokens, char) =>
        switch (tokens) {
@@ -462,7 +471,8 @@ let tokens_of_run = (run: string): list(Token.t) =>
            String.drop_suffix(last, 1),
            ...before,
          ]
-       | [last, ...before] when is_potential_token(Token.append(last, char)) => [
+       | [last, ...before]
+           when is_potential_token(~sort, Token.append(last, char)) => [
            Token.append(last, char),
            ...before,
          ]

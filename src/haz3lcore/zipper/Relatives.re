@@ -72,6 +72,14 @@ let sort =
     List.rev(pre),
   );
 
+/* Sort governing token boundaries: inside a derivation, a stray expression
+ * operator like `/` does not leave the derivation's token rules (as in
+ * `Segment.remold_template`). */
+let token_sort = (~root, r: t): Sort.t => {
+  let enclosing = Ancestors.sort(root, r.ancestors);
+  Sort.is_drv(enclosing) ? enclosing : sort(~root, r);
+};
+
 let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
   siblings: Siblings.remold(siblings, Ancestors.sort(root, ancestors)),
   ancestors,

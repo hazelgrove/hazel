@@ -148,6 +148,31 @@ let map_children = (f: Base.segment => Base.segment, t: t): t => {
     };
 };
 
+let map_children_sorted = (f: (Sort.t, Base.segment) => Base.segment, t: t): t =>
+  switch (t.children) {
+  | [] => t
+  | _ =>
+    let mold = mold(t);
+    let rec go = (shards, children) =>
+      switch (shards, children) {
+      | ([i, ...shards], [c, ...rest]) =>
+        let c' = f(Mold.child_sort(mold, i), c);
+        let rest' = go(shards, rest);
+        phys_equal(c', c) && phys_equal(rest', rest)
+          ? children : [c', ...rest'];
+      | (_, []) => []
+      /* Shards always outnumber children by one in a valid tile. */
+      | ([], _) => children
+      };
+    let children = go(t.shards, t.children);
+    phys_equal(children, t.children)
+      ? t
+      : {
+        ...t,
+        children,
+      };
+  };
+
 /* Where a delimiter is missing, a child has the sort of the slot that it
    starts in, as for Segment.remold. */
 let sorted_children = (t: t) => {

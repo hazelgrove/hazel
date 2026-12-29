@@ -2741,13 +2741,13 @@ let ptr_eq = (a: t, b: t): bool =>
    children of the transformed result. Identity-preserving: a tile whose
    children all come back as the same objects is kept, and so is a segment
    whose pieces all do (see ZipperBase.MapPiece). */
-let rec map_deep = (f: t => t, seg: t): t => {
+let rec map_deep_with_sort = (f: (Sort.t, t) => t, sort: Sort.t, seg: t): t => {
   let out =
-    f(seg)
+    f(sort, seg)
     |> List.map(~f=(p: Piece.t) =>
          switch (p) {
          | Tile(t) =>
-           let t' = Tile.map_children(map_deep(f), t);
+           let t' = Tile.map_children_sorted(map_deep_with_sort(f), t);
            phys_equal(t', t) ? p : Piece.Tile(t');
          | Grout(_)
          | Projector(_)
@@ -2756,6 +2756,9 @@ let rec map_deep = (f: t => t, seg: t): t => {
        );
   ptr_eq(out, seg) ? seg : out;
 };
+
+let map_deep = (f: t => t, seg: t): t =>
+  map_deep_with_sort((_, seg) => f(seg), Sort.Exp, seg);
 
 /* The segment, its holes owing no spaces (see Grout.t) */
 let without_owed_spaces: t => t =

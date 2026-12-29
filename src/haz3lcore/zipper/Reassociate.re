@@ -792,12 +792,14 @@ let rec place_in = (index, into, words) =>
    a form still together is also a boundary. */
 let runs_cut = ref(0);
 let cut = {
-  let known = Hashtbl.create((module String));
-  text => {
+  let outside = Hashtbl.create((module String));
+  let inside = Hashtbl.create((module String));
+  (~sort=Sort.Exp, text) => {
     incr(runs_cut);
+    let known = Sort.is_drv(sort) ? inside : outside;
     switch (Hashtbl.find(known, text)) {
     | Some(words) => words
-    | None => Form.remember(known, text, Form.tokens_of_run(text))
+    | None => Form.remember(known, text, Form.tokens_of_run(~sort, text))
     };
   };
 };
@@ -873,7 +875,15 @@ let recut_caret = (caret: place, start, stop, run, news) =>
     );
   };
 
-let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
+let cut_runs =
+    (
+      ~sort=Sort.Exp,
+      ~track_sort=false,
+      ~is_probed,
+      ~caret: place,
+      tokens: Segment.t,
+    )
+    : joined => {
   let free =
     fun
     | Piece.Tile({ shards: [i], _ } as t) =>
@@ -884,38 +894,78 @@ let cut_runs = (~is_probed, ~caret: place, tokens: Segment.t): joined => {
     | Secondary(_)
     | Projector(_) => false;
   let word = t => Tile.token(t, Tile.l_shard(t));
-  let rec go = (start, before, caret: place, changed, rest: Segment.t) =>
+  let enclosing_drv = Sort.is_drv(sort);
+  let next_sort = (sort, seg) =>
+    track_sort && !enclosing_drv
+      ? List.fold(seg, ~init=sort, ~f=(sort, p) =>
+          switch (p) {
+          | Piece.Tile(t) => Segment.next_sort(sort, t)
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => sort
+          }
+        )
+      : sort;
+  let rec go = (sort, start, before, caret: place, changed, rest: Segment.t) =>
     switch (rest) {
     | [] => {
         tokens: changed ? List.rev(before) : tokens,
         caret,
         is_changed: changed,
       }
-    | [Tile(_) as p, q, ..._] when free(p) && free(q) =>
+    | [Tile({ shards: [i], _ } as t) as p, ...tl]
+        when
+          free(p)
+          && (
+            switch (tl) {
+            | [q, ..._] when free(q) => true
+            | []
+            | [_, ..._] => !Form.is_potential_token(~sort, Tile.token(t, i))
+            }
+          ) =>
       let (run, rest) = List.split_while(rest, ~f=free);
       let tiles = Segment.tiles(run);
       let olds = List.map(tiles, ~f=word);
-      let news = cut(String.concat(olds));
+      let news = cut(~sort, String.concat(olds));
       let stop = start + List.length(run);
       if (List.equal(String.equal, olds, news)) {
-        go(stop, List.rev_append(run, before), caret, changed, rest);
-      } else {
         go(
+          next_sort(sort, run),
+          stop,
+          List.rev_append(run, before),
+          caret,
+          changed,
+          rest,
+        );
+      } else {
+        let pieces = recut(tiles, news);
+        go(
+          next_sort(sort, pieces),
           start + List.length(news),
-          List.rev_append(recut(tiles, news), before),
+          List.rev_append(pieces, before),
           recut_caret(caret, start, stop, run, news),
           true,
           rest,
         );
       };
-    | [p, ...rest] => go(start + 1, [p, ...before], caret, changed, rest)
+    | [p, ...rest] =>
+      go(
+        next_sort(sort, [p]),
+        start + 1,
+        [p, ...before],
+        caret,
+        changed,
+        rest,
+      )
     };
-  go(0, [], caret, false, tokens);
+  go(sort, 0, [], caret, false, tokens);
 };
 
 /* Join the loose tokens in a segment away from the caret. */
-let join_run = (~is_probed, suffix) =>
+let join_run = (~sort=Sort.Exp, ~is_probed, suffix) =>
   cut_runs(
+    ~sort,
+    ~track_sort=true,
     ~is_probed,
     ~caret={
       index: 0,
@@ -1042,7 +1092,19 @@ let read_finished =
           | Projector(_) => p
           }
         );
-  let next = (seg: Segment.t) =>
+  let free_op =
+    fun
+    | Piece.Tile({ shards: [i], _ } as t) =>
+      Token.is_potential_operator(Tile.token(t, i))
+      && !(Tile.has_end(Left, t) && is_probed(t.id))
+    | Grout(g) => g.spaces == 0 && !is_probed(g.id)
+    | Tile(_)
+    | Secondary(_)
+    | Projector(_) => false;
+  let token_sort = (place: Form.Expansion.place) =>
+    Sort.is_drv(place.parent) ? place.parent : place.local;
+  let next = (place: Form.Expansion.place, seg: Segment.t) => {
+    let sort = token_sort(place);
     switch (seg) {
     | [p, ...tl] when loose_hash(p) && !is_probed(Piece.id(p)) =>
       switch (comments(~is_probed, tl)) {
@@ -1059,9 +1121,42 @@ let read_finished =
         };
         List.map(news, ~f=s => Piece.mk_secondary(Id.mk(), s)) @ rest;
       }
+    /* Tokens were pre-cut for `root`. Inside a derivation quotation (or if a
+       derivation-only token appears outside one), recut operator runs for
+       `sort` so `|-` joins inside derivations and splits outside. */
+    | [Tile({ shards: [i], _ } as t) as p, ..._]
+        when
+          free_op(p)
+          && (
+            !Bool.equal(Sort.is_drv(sort), Sort.is_drv(root))
+            || !Form.is_potential_token(~sort, Tile.token(t, i))
+          ) =>
+      let (run, rest) = List.split_while(seg, ~f=free_op);
+      let start = index^ + 1;
+      let cut =
+        cut_runs(
+          ~sort,
+          ~is_probed,
+          ~caret={
+            index: caret^.index - start,
+            into: caret^.into,
+          },
+          run,
+        );
+      if (cut.is_changed) {
+        caret :=
+          {
+            index: start + cut.caret.index,
+            into: cut.caret.into,
+          };
+        cut.tokens @ rest;
+      } else {
+        seg;
+      };
     | []
     | [_, ..._] => seg
     };
+  };
   /* `waiting` holds the missing delimiters of the forms before, innermost first. */
   let rec go =
           (
@@ -1072,7 +1167,7 @@ let read_finished =
             acc: Segment.t,
             seg: Segment.t,
           ) =>
-    switch (next(seg)) {
+    switch (next(place, seg)) {
     | [] => List.is_empty(waiting) ? Some(finish(acc)) : None
     | [(Grout(_) | Secondary(_) | Projector(_)) as p, ...tl] =>
       incr(index);
@@ -1089,8 +1184,10 @@ let read_finished =
         | [([last], _, _), ..._] when String.length(token) > 1 =>
           let close = Tile.token(last, Tile.l_shard(last));
           if (Token.operator_extends(~delimiter=close, token)) {
+            let op_sort = token_sort(place);
             let more =
               Form.tokens_of_run(
+                ~sort=op_sort,
                 String.drop_prefix(token, String.length(close)),
               );
             if (caret^.index == index^) {
@@ -1119,6 +1216,7 @@ let read_finished =
               );
             let cut =
               cut_runs(
+                ~sort=op_sort,
                 ~is_probed,
                 ~caret={
                   index: caret^.index - start,
@@ -1259,6 +1357,7 @@ let read = (~root, code: Segment.t): option(Segment.t) => {
   let apart = taken_apart(code);
   let { tokens, is_changed, _ } =
     cut_runs(
+      ~sort=root,
       ~is_probed=_ => false,
       ~caret={
         index: 0,
@@ -1322,6 +1421,7 @@ let finish = (~join: bool, ~root, z: t) => {
   let is_probed = id => !join || Zipper.has_manual(z, id);
   let { tokens, caret, is_changed } =
     cut_runs(
+      ~sort=root,
       ~is_probed,
       ~caret=place_of(~index=Relatives.tokens_before(z.relatives), z),
       apart,
@@ -1375,13 +1475,15 @@ let join_loose = (~root, ~deep, z: t): t => {
   let (pre, suf) = z.relatives.siblings;
   /* Only at the caret do the two sides have to be read together,
      tracking the caret through the new tokens. */
-  let away = seg =>
+  let away = (sort, seg) =>
     phys_equal(seg, pre) || phys_equal(seg, suf)
-      ? seg : join_run(~is_probed, seg);
-  let joined = deep ? Zipper.MapSegment.go(away, z) : z;
+      ? seg : join_run(~sort, ~is_probed, seg);
+  let joined = deep ? Zipper.MapSegment.go_with_sort(~root, away, z) : z;
   let (pre, suf) = joined.relatives.siblings;
   let { tokens, caret, is_changed } =
     cut_runs(
+      ~sort=Ancestors.sort(root, joined.relatives.ancestors),
+      ~track_sort=true,
       ~is_probed,
       ~caret=place_of(~index=List.length(pre), z),
       pre @ suf,

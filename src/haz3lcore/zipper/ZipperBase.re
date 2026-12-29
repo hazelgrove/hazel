@@ -124,13 +124,30 @@ let keep_pair =
    Identity-preserving: each part of the zipper, up to the zipper itself, comes
    back as the same object when [f] gives all its segments back as the same
    objects. */
-let map_segments = (f: Segment.t => Segment.t, z: t): t => {
-  let of_siblings = keep_pair(f, f);
+let map_segments_with_sort =
+    (~root: Sort.t, f: (Sort.t, Segment.t) => Segment.t, z: t): t => {
+  let of_siblings = sort => keep_pair(f(sort), f(sort));
+  let map_kids = (mold, shards, kids) => {
+    let rec go = (shards, kids) =>
+      switch (shards, kids) {
+      | ([i, ...shards], [c, ...rest]) =>
+        let c' = f(Mold.child_sort(mold, i), c);
+        let rest' = go(shards, rest);
+        phys_equal(c', c) && phys_equal(rest', rest)
+          ? kids : [c', ...rest'];
+      | (_, []) => []
+      /* Shards always outnumber children by one in a valid ancestor. */
+      | ([], _) => kids
+      };
+    go(shards, kids);
+  };
   let of_ancestor = (ancestor: Ancestor.t): Ancestor.t => {
+    let mold = Ancestor.mold(ancestor);
+    let (shards_l, shards_r) = ancestor.shards;
     let children =
       keep_pair(
-        ListUtil.map_keep(f),
-        ListUtil.map_keep(f),
+        map_kids(mold, shards_l),
+        map_kids(mold, shards_r),
         ancestor.children,
       );
     phys_equal(children, ancestor.children)
@@ -140,13 +157,22 @@ let map_segments = (f: Segment.t => Segment.t, z: t): t => {
         children,
       };
   };
-  let content = f(z.selection.content);
-  let ancestors =
-    ListUtil.map_keep(
-      keep_pair(of_ancestor, of_siblings),
-      z.relatives.ancestors,
-    );
-  let siblings = of_siblings(z.relatives.siblings);
+  let rec of_ancestors = (ancestors: Ancestors.t): (Sort.t, Ancestors.t) =>
+    switch (ancestors) {
+    | [] => (root, [])
+    | [(a, _) as gen, ...rest] =>
+      let (parent_sort, rest') = of_ancestors(rest);
+      let gen' = keep_pair(of_ancestor, of_siblings(parent_sort), gen);
+      (
+        Ancestor.sort(a),
+        phys_equal(gen', gen) && phys_equal(rest', rest)
+          ? ancestors : [gen', ...rest'],
+      );
+    };
+  let (sib_sort, ancestors) = of_ancestors(z.relatives.ancestors);
+  let content =
+    f(Relatives.token_sort(~root, z.relatives), z.selection.content);
+  let siblings = of_siblings(sib_sort, z.relatives.siblings);
   let selection: Selection.t =
     phys_equal(content, z.selection.content)
       ? z.selection
@@ -170,6 +196,9 @@ let map_segments = (f: Segment.t => Segment.t, z: t): t => {
       relatives,
     };
 };
+
+let map_segments = (f: Segment.t => Segment.t, z: t): t =>
+  map_segments_with_sort(~root=Sort.Exp, (_, seg) => f(seg), z);
 
 module MapPiece = {
   type updater = Piece.t => Segment.t;
@@ -250,4 +279,8 @@ module MapSegment = {
 
   /* Maps the updater over all segments in the zipper */
   let go = (f: updater): (t => t) => map_segments(Segment.map_deep(f));
+
+  let go_with_sort =
+      (~root: Sort.t, f: (Sort.t, Segment.t) => Segment.t): (t => t) =>
+    map_segments_with_sort(~root, Segment.map_deep_with_sort(f));
 };
