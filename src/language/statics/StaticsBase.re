@@ -137,6 +137,7 @@ module Map = {
     | InfoDrv(_)
     | InfoMod(_)
     | InfoSig(_)
+    | InfoHyp(_)
     | InfoMPat(_)
     | InfoLabel(_)
     | Secondary(_) => own_binding_site_of(m, info)
@@ -433,6 +434,7 @@ let set_marks_label = (m: Map.t, l: Label.t, marks: list(Mark.t)): Map.t =>
       InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
       InfoMod(_) |
       InfoSig(_) |
+      InfoHyp(_) |
       InfoMPat(_) |
       Secondary(_),
     )
@@ -459,6 +461,7 @@ let append_mark_typ =
   | Some(
       InfoExp(_) | InfoPat(_) | InfoDrv(_) | InfoTPat(_) | InfoMod(_) |
       InfoSig(_) |
+      InfoHyp(_) |
       InfoMPat(_) |
       InfoLabel(_) |
       Secondary(_),
@@ -486,6 +489,7 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
         InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoTyp(_) | InfoTPat(_) |
         InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         Secondary(_),
       )
@@ -507,6 +511,7 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
         InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
         InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         Secondary(_),
       )
@@ -528,6 +533,7 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
         InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) |
         InfoMod(_) |
         InfoSig(_) |
+        InfoHyp(_) |
         InfoMPat(_) |
         Secondary(_),
       )
@@ -548,6 +554,7 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
         InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) |
         InfoTPat(_) |
         InfoMod(_) |
+        InfoHyp(_) |
         InfoSig(_) |
         Secondary(_),
       )
@@ -557,6 +564,7 @@ let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
   | Drv(_)
   | Mod(_)
   | Sig(_)
+  | Hyp(_)
   | Any(_) => m
   };
 
@@ -785,8 +793,7 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
                to a part of the other. Nor do the entries of products of
                different sizes line up, or the arguments of two type functions.
              - Atom, DrvQuoteTy, Label, Deferral, and a Var that is still
-               one once normalized have no parts. ProofOf holds an expression,
-               which either is the one expected or is not.
+               one once normalized have no parts.
              - Unknown meets every type, so it does not get here.
              - Parens, Projector and ProdExtension are normalized away, and so is
                a ProdProjection, unless the entry is a recursive type.
@@ -807,7 +814,6 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
               TypAbs(_) |
               TypParamAp(_) |
               TypTuple(_) |
-              ProofOf(_) |
               ProdProjection(_) |
               ProdExtension(_) |
               Sig(_),
@@ -910,6 +916,7 @@ let rec refined_by_binder =
           InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
           InfoMod(_) |
           InfoSig(_) |
+          InfoHyp(_) |
           InfoMPat(_) |
           Secondary(_),
         )
@@ -1051,7 +1058,6 @@ let rec refined_by_binder =
       TypAbs(_) |
       TypParamAp(_) |
       TypTuple(_) |
-      ProofOf(_) |
       ProdProjection(_) |
       ProdExtension(_) |
       Sig(_),
@@ -1554,7 +1560,6 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)

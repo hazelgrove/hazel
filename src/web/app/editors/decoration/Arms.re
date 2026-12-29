@@ -359,6 +359,7 @@ let is_projection = (any_term: Language.Any.t) =>
   | Drv(_)
   | Mod(_)
   | Sig(_)
+  | Hyp(_)
   | MPat(_)
   | Label(_)
   | Any () => false

@@ -19,7 +19,6 @@ type cls =
   | Var
   | Let
   | Theorem
-  | ProofObject
   | Forall
   | FixF
   | TyAlias
@@ -145,7 +144,6 @@ let rec split_wrappers = (e: t): (t, t => t) => {
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -195,7 +193,6 @@ let rec cls_of_term: type a. Grammar.exp_term(a) => cls =
   | Var(_) => Var
   | Let(_) => Let
   | Theorem(_) => Theorem
-  | ProofObject(_) => ProofObject
   | Forall(_) => Forall
   | FixF(_) => FixF
   | TyAlias(_) => TyAlias
@@ -254,7 +251,6 @@ let show_cls: cls => string =
   | Var => "Variable reference"
   | Let => "Let expression"
   | Theorem => "Theorem expression"
-  | ProofObject => "Proof placeholder"
   | Forall => "Forall expression"
   | FixF => "Fixpoint operator"
   | TyAlias => "Type Alias definition"
@@ -311,7 +307,6 @@ let info_ids = (e: t): list(Id.t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -361,7 +356,6 @@ let dot_entry = (e: t, l: TermBase.Label.t): option(t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -411,7 +405,6 @@ let rec is_fun = (e: t) => {
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -464,7 +457,6 @@ let is_module = (e: t): bool =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -515,7 +507,6 @@ let rec is_tuple_of_functions = (e: t) =>
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -563,7 +554,6 @@ let rec ctr_name = (e: t): option(Constructor.t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -658,7 +648,6 @@ let rec get_num_of_functions = (e: t) =>
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | Filter(_)
     | TyAlias(_)
@@ -725,6 +714,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ~f_tpat=f,
         ~f_rul=f,
         ~f_label=f,
+        ~f_hyp=f,
         ~f_eq=fresh,
         e,
       ),
@@ -736,6 +726,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ~f_tpat=f,
         ~f_rul=f,
         ~f_label=f,
+        ~f_hyp=f,
         ~f_eq=fresh,
         ty,
       ),
@@ -770,7 +761,6 @@ let rec value_path = (e: t): list(t) => [
      | Var(_)
      | Let(_)
      | Theorem(_)
-     | ProofObject(_)
      | Forall(_)
      | TyAlias(_)
      | Use(_)
@@ -834,7 +824,6 @@ let rec map_fn_name = (f: option(Var.t) => option(Var.t), e: t): t => {
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | TyAlias(_)
   | Use(_)
@@ -921,7 +910,6 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | Use(_)
@@ -952,7 +940,7 @@ let tpat_binder = (exp: t): option(TPat.t) =>
  *
  * Binding structure follows the statics: a `let`'s binder scopes over its
  * body only (a recursive definition is elaborated to a `FixF`, which binds
- * the name itself), and a theorem's name scopes over its body. As in the
+ * the name itself), and a theorem's name binds no variable. As in the
  * statics, `Closure(env, body)` and `FixF(p, body, Some(env))` look only at
  * the body: expanding `env` would inline the whole environment.
  *
@@ -986,10 +974,7 @@ let free_vars = (e: t): list(Var.t) => {
       go_pat(bound, p);
       go(bound, def);
       under(Pat.bound_vars(p) @ bound, [body]);
-    | Theorem(p, stmt, body) =>
-      go_pat(bound, p);
-      go(bound, stmt);
-      under(Pat.bound_vars(p) @ bound, [body]);
+    | Theorem(_, stmt, body) => under(bound, [stmt, body])
     | Forall(p, body) =>
       go_pat(bound, p);
       under(Pat.bound_vars(p) @ bound, [body]);
@@ -1019,7 +1004,6 @@ let free_vars = (e: t): list(Var.t) => {
     | LabelLit(_)
     | Dot(_)
     | LivelitName(_)
-    | ProofObject(_)
     | TyAlias(_)
     | Use(_)
     | Ap(_)
@@ -1095,7 +1079,6 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | FixF(_)
     | TyAlias(_)
@@ -1154,6 +1137,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     | Rul(_)
     | Mod(_)
     | Sig(_)
+    | Hyp(_)
     | MPat(_)
     | Label(_)
     | Any () => ()
@@ -1171,6 +1155,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
         ~f_mod=f,
         ~f_sig=f,
         ~f_mpat=f,
+        ~f_hyp=f,
         ~f_label=f,
         ~f_eq,
         ~f_any,
@@ -1188,6 +1173,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
         ~f_mod=f,
         ~f_sig=f,
         ~f_mpat=f,
+        ~f_hyp=f,
         ~f_label=f,
         ~f_eq,
         ~f_any,

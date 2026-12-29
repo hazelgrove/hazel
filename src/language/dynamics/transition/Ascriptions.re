@@ -232,7 +232,6 @@ let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
   | BuiltinFun(_)
   | LabelLit(_)
   | DrvQuote(_)
-  | ProofObject(_)
   | DeferredAp(_) => Some([])
   /* A meta constructor stands for any term (Equality) */
   | Constructor(name, _) =>
@@ -304,7 +303,6 @@ and is_function = (d: DHExp.t): bool =>
   | Var(_)
   | Let(_)
   | Theorem(_)
-  | ProofObject(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
@@ -950,11 +948,6 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           Constructor(c, Some(Some(ty))) |> rewrap;
         };
       }
-    | (ProofObject(e1), ProofOf(e2))
-        when Exp.fast_equal_ignoring_list_types(e1, e2) =>
-      Some(
-        IdTagged.fast_copy(DHExp.rep_id(e), ProofObject(e1) |> DHExp.fresh),
-      )
     | (Test(_), Prod([])) => Some(e)
     // These are non-value cases we're handling to process ascriptions as early as possible
     | (BinOp(bin_op, _, _), _) =>
@@ -1061,7 +1054,6 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (Test(_), _)
     | (HintedTest(_), _)
     | (Cons(_), _)
-    | (ProofObject(_), _)
     | (Constructor(_), _)
     | (Module(_), _)
     | (ModuleExp(_), _) => None

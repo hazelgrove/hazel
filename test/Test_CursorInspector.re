@@ -216,6 +216,7 @@ let binder = (infos: list(Info.t), name: string, ~shadows: bool): Id.t =>
             String.equal(TyVar.written(x), name)
           | VarEntry(_)
           | ConstructorEntry(_)
+          | TheoremEntry(_)
           | LivelitEntry(_) => false
           }
         ),
@@ -390,6 +391,7 @@ let without_warnings = (info: Info.t): Info.t =>
   | InfoDrv(_)
   | InfoMod(_)
   | InfoSig(_)
+  | InfoHyp(_)
   | InfoMPat(_)
   | InfoLabel(_)
   | Secondary(_) => fail("unexpected warning")

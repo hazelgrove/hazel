@@ -421,7 +421,6 @@ module Transition = (EV: EV_MODE) => {
     | Var(_)
     | Let(_)
     | Theorem(_)
-    | ProofObject(_)
     | Forall(_)
     | TyAlias(_)
     | Use(_)
@@ -717,41 +716,20 @@ module Transition = (EV: EV_MODE) => {
         });
       };
 
-    | Theorem({ term: Var(n), _ } as dp, e, d1) =>
+    | Theorem({ term: Var(n), _ }, e, d1) =>
       let. _ = otherwise(env, d);
       let e' = Substitution.in_exp(env, e);
-      let env' = Environment.extend(env, (n, generated(ProofObject(e'))));
+      /* A theorem is a judgment, not a value, so its name binds nothing
+         in `env`. The statement is recorded as a side effect. */
       Step({
-        expr: subst_env(env', d1),
-        side_effects: [
-          RecordTheorem(DHExp.rep_id(d), n, env, e'),
-          RecordPatMatch({
-            pat: dp,
-            rhs: e,
-            samples: [],
-          }),
-        ],
-        kind: TheoremBind(step_vars(dp)),
+        expr: subst_env(env, d1),
+        side_effects: [RecordTheorem(DHExp.rep_id(d), n, env, e')],
+        kind: TheoremBind([n]),
         is_value: false,
       });
     | Theorem(_) =>
       let. _ = otherwise(env, d);
       Indet;
-    | ProofObject(e) =>
-      let. _ = otherwise(env, d);
-      let e' = Substitution.in_exp(env, e);
-      switch (mode) {
-      | `Substitution => Value
-      | `Environment =>
-        Step({
-          expr: d,
-          side_effects: [
-            RecordTheorem(DHExp.rep_id(d), "<anon theorem>", env, e'),
-          ],
-          kind: RecordTheorem,
-          is_value: true,
-        })
-      };
     // Note[Matt]: we could make this spin, but for now it's indet
     | Forall(_) =>
       let. _ = otherwise(env, d);
@@ -1757,7 +1735,7 @@ let naming = (label, link, vars) =>
 let stepper_justification: step_kind => justification =
   fun
   | LetBind(xs) => naming("substitution", " for ", xs)
-  | TheoremBind(xs) => naming("theorem substitution", " for ", xs)
+  | TheoremBind(xs) => naming("theorem", " ", xs)
   | RecordTheorem => plain("record theorem")
   | Seq => plain("sequence")
   | FixUnwrap(xs) => naming("unroll fixpoint", ", substituting ", xs)

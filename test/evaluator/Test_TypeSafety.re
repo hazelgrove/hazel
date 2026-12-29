@@ -249,6 +249,7 @@ let gaps = (e: Exp.t): gaps => {
     | Label({ term: EmptyHole | MultiHole(_) | Invalid(_), _ })
     | Sig({ term: EmptyHole | MultiHole(_) | Invalid(_), _ })
     | Mod({ term: EmptyHole | MultiHole(_) | Invalid(_), _ })
+    | Hyp({ term: EmptyHole | MultiHole(_) | Invalid(_), _ })
     | MPat({ term: EmptyHole | MultiHole(_) | Invalid(_), _ }) => hole := true
     /* Other forms in these sorts are not holes. */
     | _ => ()
@@ -271,6 +272,7 @@ let gaps = (e: Exp.t): gaps => {
       ~f_label=check_hole(l => Label(l)),
       ~f_sig=check_hole(s => Sig(s)),
       ~f_mod=check_hole(m => Mod(m)),
+      ~f_hyp=check_hole(h => Hyp(h)),
       ~f_mpat=check_hole(p => MPat(p)),
       e,
     ),
@@ -813,6 +815,7 @@ let coverage = (~original) => {
   let at_two_types = aim("with a type function at two types");
   let at_labels = aim("with one at a type with labels");
   let no_rules = aim("with a case without rules");
+  let theorem = aim("with a theorem");
   let tested = aim(~minimum=1, "with a test");
   let with_error = aim("with an error");
 
@@ -829,6 +832,7 @@ let coverage = (~original) => {
       at_two_types,
       at_labels,
       no_rules,
+      theorem,
       tested,
       with_error,
       edited,
@@ -857,6 +861,7 @@ let coverage = (~original) => {
           (at_two_types, applied.at_two_types),
           (at_labels, applied.at_labels),
           (no_rules, Programs.has_empty_case(exp)),
+          (theorem, Programs.has_theorem(exp)),
           (tested, Programs.has_test(exp)),
         ],
         ~f=((aim, is_reached)) =>
@@ -1568,6 +1573,12 @@ let tests = (
       `Quick,
       recovery_casts,
     ),
+    holds_of(~speed=`Quick, "let x = 2 in theorem t = x + x == 4 in t"),
+    holds_of(
+      ~speed=`Quick,
+      ~require_complete=true,
+      "let t = 2 in theorem t = t + t == 4 in t",
+    ),
     holds_of(
       ~speed=`Quick,
       ~require_complete=true,
@@ -1790,6 +1801,7 @@ let tests = (
       "holes in binders, signatures and quotations", `Slow, () =>
       List.iter(
         [
+          "theorem ? = true in 1",
           "let f : poly ? -> Int = typfun (a, b) -> 1 in f@<Int>",
           "module M : { ?; let x : Int } = { let x = 1 } in M",
           "of_alfa_exp ? + 1 end",
