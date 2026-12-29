@@ -4707,7 +4707,15 @@ and uexp_to_info_map_core =
             ~ctx,
             ~marks=f.marks,
             ~exported_modules=ModuleNames.exported(b.ctx_scope, undisputed),
-            ~ty=Some(f.p_ana.ty),
+            /* Show the binding's type as written when it is the type
+               assigned here. A signature can give a hole more information
+               or supply the recovery type after a mismatch. */
+            ~ty=
+              Some(
+                !only_type
+                && Typ.equal_up_to_aliases(ctx, b.own_ty, f.p_ana.ty)
+                  ? b.own_ty : f.p_ana.ty,
+              ),
             ~co_ctx=f.co_ctx,
             ~scope_co_ctx=c.co_ctx,
             item,

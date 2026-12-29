@@ -496,6 +496,40 @@ let broken_signature_items =
     )
   );
 
+let binding_spellings =
+  test_case("a definition shows the names in its binding", `Quick, () =>
+    List.iter(
+      [
+        (
+          "module M = { type Point = (Int, Int); le¦t origin : Point = (0, 0) } in M.origin",
+          "origin : Point",
+        ),
+        (
+          "module M = { type Point = (Int, Int); le¦t (x : Point, y) = ((0, 0), true) } in M",
+          "( Point , Bool )",
+        ),
+        (
+          "type I = Int in type J = Int in module M = { le¦t x : I = (1:J) } in M",
+          "x : I",
+        ),
+        (
+          "module M = { type I = Int; mo¦dule N : {let x:I} = {let x=1} } in M",
+          "N : { let x : I }",
+        ),
+        ("module M : {let x:Int} = {le¦t x = ?} in M", "x : Int"),
+      ],
+      ~f=((code, expected)) => {
+        let shown = at_caret(code);
+        check(
+          bool,
+          shown,
+          true,
+          String.is_substring(shown, ~substring=expected),
+        );
+      },
+    )
+  );
+
 let module_member_views =
   test_case(
     "module and signature members render their types",
@@ -955,6 +989,7 @@ let tests = (
   @ [
     module_path_links,
     module_member_views,
+    binding_spellings,
     left_out_names,
     broken_signature_items,
     ...module_diagnostic_tests,
