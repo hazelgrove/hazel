@@ -12,6 +12,7 @@ let test_round_trip = (~name, ~json: Yojson.Safe.t) =>
       let exp_result = HazelJson.JsonADT.yojson_to_exp(json);
       switch (exp_result) {
       | Ok(exp) =>
+        check(bool, "a value", true, Language.ValueChecker.is_value(exp));
         let json_result = HazelJson.JsonADT.exp_to_yojson(exp);
         check(yojson_result_testable, name, Ok(json), json_result);
       | Error(msg) => fail("yojson_to_exp failed: " ++ msg)

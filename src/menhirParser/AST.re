@@ -106,6 +106,11 @@ let nonascii_name_suffix: QCheck.Gen.t(string) =
     oneof_weighted([(4, pure("")), (1, oneof_list(nonascii_name_chars))])
   );
 
+/* Repeat two short names so declarations and uses often meet, without
+   the prelude already supplying a definition. B now names an HTML
+   element, making even a lone B elaborate to the whole Html family. */
+let (first_ctor, second_ctor) = ("A", "C");
+
 /**
  * Generates a random CONSTRUCTOR_IDENT string. Used for CONSTRUCTOR_IDENT in the lexer.
  *
@@ -118,7 +123,7 @@ let gen_constructor_ident: (~minimal_idents: bool) => QCheck.Gen.t(string) =
     (~minimal_idents) =>
   QCheck.Gen.(
     if (minimal_idents) {
-      oneof([pure("A"), pure("B")]);
+      oneof([pure(first_ctor), pure(second_ctor)]);
     } else {
       let* leading = char_range('A', 'Z');
       let* tail = string_size(~gen=char_range('a', 'z'), int_range(1, 4));
@@ -203,8 +208,8 @@ module Var = {
 module Constructor = {
   let gen =
     gen_name(
-      ~first="A",
-      ~second="B",
+      ~first=first_ctor,
+      ~second=second_ctor,
       gen_constructor_ident(~minimal_idents=false),
     );
 };

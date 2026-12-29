@@ -12,6 +12,7 @@ let primitives =
   @ List.map(~f=fn_builtin, BuiltinsBase.pair_fns)
   @ List.map(~f=of_atom_builtin, Atom.converter_builtins)
   @ List.map(~f=fn_builtin, BuiltinsADT.ord_builtins)
+  @ List.map(~f=fn_builtin, BuiltinsHtml.builtins)
   @ List.map(~f=of_atom_builtin, Operators.builtins)
   @ List.map(~f=fn_builtin, BuiltinsBase.numeric_fns)
   @ List.map(~f=const_builtin, BuiltinsBase.numeric_constants)
