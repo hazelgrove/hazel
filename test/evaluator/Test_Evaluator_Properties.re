@@ -392,7 +392,8 @@ let stepper_laws = {
           switch (evaluated_and_stepped(~max_steps=100, exp)) {
           | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
             check_same_result(stepped, evaluated)
-          | _ =>
+          | { evaluated: None, _ }
+          | { stepped: None, _ } =>
             fail("expected both evaluator and stepper to finish: " ++ src)
           };
         },

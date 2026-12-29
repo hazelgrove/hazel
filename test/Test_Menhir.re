@@ -358,6 +358,7 @@ let menhir_agrees_on_numeric_literal = (s: string): bool => {
       s,
       Exp.show(editor),
     )
+  /* Any spelling Menhir accepts must parse to the same term as MakeTerm. */
   | (_, Some(parsed)) when !same(editor, parsed) =>
     QCheck.Test.fail_reportf(
       "menhir_agrees_on_numeric_literal: mismatch on %S (editor: %s, menhir: %s)",
@@ -365,7 +366,9 @@ let menhir_agrees_on_numeric_literal = (s: string): bool => {
       Exp.show(editor),
       Exp.show(parsed),
     )
-  | (_, Some(_))
+  | (_, Some(_)) => true
+  /* Any non-literal spelling (Invalid, Dot, BinOp, etc.) may be refused by
+     Menhir so the editor's reader handles it. */
   | (_, None) => true
   };
 };
