@@ -966,7 +966,10 @@ let further_in = (~by: int): (t => t) =>
     },
   );
 
-let rec subst = (s: t, x: TPat.t, ty: t): t => {
+/* Quotations contain written annotations. Outside them a signature
+   must already be closed before a substitution reads its members. */
+let rec subst_in = (~quoted, s: t, x: TPat.t): (t => t) => {
+  let subst = subst_in(~quoted);
   /* Found once for all the binders of `ty`: `s` can be large, and `ty` can
      bind many names, as an expanded recursive type does. */
   let free_in_s = lazy(mentioned_vars(s));
@@ -1053,13 +1056,15 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
         if (Option.is_some(TyVar.as_written(str))) {
           ty;
         } else {
-          ProofOf(TermBase.Exp.map_term(~f_typ=(_, t) => go(t), e))
+          let annotation = quoted ? go : subst_in(~quoted=true, s, x);
+          ProofOf(TermBase.Exp.map_term(~f_typ=(_, t) => annotation(t), e))
           |> rewrap;
         }
       /* An annotation in a quoted expression can still be open. Outer
          references already have sites, and no member depth is crossed. */
-      | Sig(Open(items)) =>
+      | Sig(Open(items)) when quoted =>
         Sig(Open(List.map(items, ~f=Sig.map_typ(go)))) |> rewrap
+      | Sig(Open(_)) => raise(Sig.OpenSignature)
       /* The items bind nothing by name, but a member can be referred to in
          [s], by where it is, which is further out from in here. */
       | Sig(Closed(items)) =>
@@ -1068,10 +1073,12 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
       | DrvQuoteTy(_) => ty
       };
     };
-    go(ty);
-  | None => ty
+    go;
+  | None => Fn.id
   };
 };
+
+let subst = subst_in(~quoted=false);
 
 /* Substitute `args` for the corresponding `binders` of a multi-binder
    form (`TPat.binders_of`) in one step. The lists must have equal length;
