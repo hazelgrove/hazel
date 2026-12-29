@@ -634,6 +634,22 @@ module M : S = { type T = Int; let x = 1 } in M.x|},
         }),
       ),
       row(
+        "a signature in a manifest type has no representation to compare",
+        "module M = { type S = { type T; let x : T }; let n = 1 } in M == M",
+        Gives({
+          ty: "Bool",
+          value: "true",
+        }),
+      ),
+      row(
+        "the local binder through a signature abbreviation",
+        "type S = {type T; let x : Int} in module M = {type U = S; let k = 1} in M != M",
+        Gives({
+          ty: "Bool",
+          value: "false",
+        }),
+      ),
+      row(
         "a polymorphic comparison can inspect a hidden value",
         a
         ++ "let different = typfun t -> fun (x:t,y:t) -> x != y in different@<A.T>(A.start,A.next(A.start))",
