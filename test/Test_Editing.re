@@ -511,18 +511,11 @@ let test_reconnection = (~name, ~acts, ~goal, ~missing): test_case(_) =>
   );
 
 let insertion_tests = [
-  test_case(
-    "space after a binder in an existing let keeps the pattern",
-    `Quick,
-    () => {
-      let z = parse_with_caret("let ^slider¦= 1 in 2");
-      check(
-        string,
-        "binding",
-        "let ^slider ¦= 1 in 2",
-        printer(perform(z, [Insert(" ")])),
-      );
-    },
+  test_from_parse(
+    ~name="space after a binder in an existing let keeps the pattern",
+    ~init="let ^slider¦= 1 in 2",
+    ~acts=[Insert(" ")],
+    ~goal="let ^slider ¦= 1 in 2",
   ),
   test(
     ~name="space after a livelit binder keeps the name",

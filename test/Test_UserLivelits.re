@@ -548,6 +548,8 @@ let tests = (
               Pat.rep_id(q),
               Exp.rep_id(fn),
             )
+          /* Only two nested lets and a call give this fixture both
+             competing binder ids and the callee id to navigate from. */
           | _ => fail("expected two definitions and a use")
           };
         let map = Test_Statics_Prelude.statics(term);
@@ -603,6 +605,8 @@ let tests = (
             let name =
               switch (term.term) {
               | Ap(_, fn, _) => Exp.rep_id(fn)
+              /* Both examples must be calls. Navigation starts at the
+                 callee tile, whose id differs from the application id. */
               | _ => fail(src)
               };
             let info = Statics.Map.lookup(name, map) |> Option.value_exn;

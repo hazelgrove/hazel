@@ -241,6 +241,8 @@ let expand_livelit = (~ctx, z: t): option(t) =>
     let seg =
       switch (model_default) {
       | { term: Tuple(_), _ } => Segment.unparenthesize(seg)
+      /* The call supplies the tuple delimiters. Every other model is
+         a single argument and keeps its own grouping. */
       | _ => seg
       };
     let (l, _space) = ListUtil.split_last(fst(z.relatives.siblings));
