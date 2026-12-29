@@ -2174,7 +2174,7 @@ let clippable_guard_tests = {
            89 -> 90 labels, one more at each sort but Rul: a signature's
            `module M`, whose bare `module` is an identifier's token too.
            90 -> 88 labels, one fewer each at Exp and Typ. */
-        "Exp 67/88 | Pat 10/88 | Typ 16/88 | TPat 6/88 | Rul 1/88",
+        "Exp 67/88 | Pat 10/88 | Typ 16/88 | TPat 6/88 | Rul 1/88 | MPat 3/88 | Hyp 2/88",
         table,
       )
     ),

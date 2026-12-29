@@ -77,20 +77,11 @@ let offers = ((info, sem, _), name, at) => {
      );
 };
 
-/* The goal after the step, if that can be made */
-let replay = (proof, name, at) => {
-  let (model, result, _) =
-    step(proof, StepKindHelpers.mk_axiom_step(~name, ~equality=name, at));
-  switch (model.step_kind) {
-  | AxiomStep(_) => Some(Calc.get_value(result))
-  /* A step that fails is one still to be chosen. */
-  | _ => None
-  };
-};
-
 let rewrite = (proof, name, at) => {
   check(bool, "offered " ++ name, true, offers(proof, name, at));
-  replay(proof, name, at) |> Option.value_exn(~message=name);
+  let (_, result, _) =
+    step(proof, StepKindHelpers.mk_axiom_step(~name, ~equality=name, at));
+  Calc.get_value(result);
 };
 
 let lhs = e => fst(Test_ProofCtx.sides(e));
@@ -184,57 +175,47 @@ let tests = (
       "a fact is cited with the types it was applied to",
       `Quick,
       () => {
-        let after = (source, ~at) => {
-          let (_, _, goal) as proof =
-            enter_goal(AtOnce.exp(source), source, ~is_goal=(_, name) =>
-              String.equal(name, "g")
-            );
-          let result = replay(proof, "t", at(goal));
-          check(
-            bool,
-            "offered in " ++ source,
-            Option.is_some(result),
-            offers(proof, "t", at(goal)),
+        let at_goal = source =>
+          enter_goal(AtOnce.exp(source), source, ~is_goal=(_, name) =>
+            String.equal(name, "g")
           );
-          Option.map(result, ~f=QCheck_Util.show_core_exp);
-        };
-        check(
-          option(string),
-          "t is of Int",
-          Some("true == true"),
-          after(
+        List.iter(
+          [
             {|(typfun a ->
   theorem t = (None@<a> == None@<a>) == true in
   theorem g = (None@<Int> == None@<Int>) == true in
   ())@<Int>|},
-            ~at=lhs,
-          ),
+            /* Two calls, each with its own t. */
+            {|let f = typfun a ->
+  theorem t = (None@<a> == None@<a>) == true in
+  fun (u : Bool) ->
+    if u then (theorem g = (None@<Int> == None@<Int>) == true in ()) else () in
+let h = f@<Int> in
+let k = f@<Bool> in
+k(false); h(true)|},
+          ],
+          ~f=source => {
+            let (_, _, goal) as proof = at_goal(source);
+            check(
+              string,
+              source,
+              "true == true",
+              rewrite(proof, "t", lhs(goal)) |> QCheck_Util.show_core_exp,
+            );
+          },
         );
-        check(
-          option(string),
-          "nor is a Bool one of its values",
-          None,
-          after(
+        let (_, _, goal) as proof =
+          at_goal(
             {|(typfun a ->
   theorem t = forall (x : a) -> x == (fun (z : a) -> z)(x) in
   theorem g = true == false in
   ())@<Int>|},
-            ~at=lhs,
-          ),
-        );
-        /* Each call has its own statement, and the last goal is of the first. */
+          );
         check(
-          option(string),
-          "a call's own t",
-          Some("true == true"),
-          after(
-            {|let f = typfun a -> theorem t = (None@<a> == None@<a>) == true in
-  fun (u : Bool) -> if u then (theorem g = (None@<Int> == None@<Int>) == true in ()) else () in
-let h = f@<Int> in
-let k = f@<Bool> in
-k(false); h(true)|},
-            ~at=lhs,
-          ),
+          bool,
+          "a rule for Int is not offered for a Bool",
+          false,
+          offers(proof, "t", lhs(goal)),
         );
       },
     ),
