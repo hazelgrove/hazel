@@ -208,12 +208,6 @@ let term_is_if = (term: Language.Any.t): bool =>
   | _ => false
   };
 
-let term_is_let = (term: Language.Any.t): bool =>
-  switch (term) {
-  | Exp({ term: Let(_, _, _), _ }) => true
-  | _ => false
-  };
-
 /* Module definitions (ModLet, ModType, ModuleMod) don't have runtime
  * values — they're items, not expressions. Auto-probe should
  * never probe them; it should probe their definition subexpression
@@ -245,7 +239,8 @@ let term_is_mod_definition = (term: Language.Any.t): bool =>
 
 let let_body_is_hole = (term: Language.Any.t): bool =>
   switch (term) {
-  | Exp({ term: Let(_, _, body), _ }) => term_is_hole(Exp(body))
+  | Exp({ term: Let(_, _, body) | ModuleExp(_, _, body), _ }) =>
+    term_is_hole(Exp(body))
   | _ => false
   };
 
@@ -439,7 +434,7 @@ let candidate_allowed_by_container =
 let candidate_allowed_by_let_hole =
     (candidate_id: Id.t, row: row_context, env: selection_env): bool =>
   switch (get_term(candidate_id, env.terms)) {
-  | Some(term) when term_is_let(term) && let_body_is_hole(term) =>
+  | Some(term) when let_body_is_hole(term) =>
     !row_has_non_hole_alternative(candidate_id, row.ids, env.terms, env.data)
   | _ => true
   };

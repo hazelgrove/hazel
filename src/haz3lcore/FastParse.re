@@ -98,6 +98,67 @@ let lex_with_gaps = (src: string): option(lexed) => {
   go();
 };
 
+/* Menhir represents ?, ?? and ?a alike. A hole's spelling matters to
+   the editor. Recover it by matching the hole tiles to the lexer's tokens.
+   Structural layout puts them in source order, even in a pipeline where
+   the argument precedes the function. */
+let with_hole_tokens = (toks, term) => {
+  Language.(
+    if (!List.exists(toks, ~f=t => Token.is_llm_hole(t.text))) {
+      Some(term);
+    } else {
+      let holes =
+        List.filter_map(toks, ~f=t =>
+          Token.is_llm_hole(t.text)
+          || Token.is_explicit_hole(t.text)
+          || Token.is_implicit_hole_marker(t.text)
+            ? Some(t.text) : None
+        );
+      let rec ids = (seg: Segment.t, rest) =>
+        List.fold_right(Segment.tiles(seg), ~init=rest, ~f=(t, rest) =>
+          Tile.is_explicit_hole(t)
+            ? [t.id, ...rest]
+            : List.fold_right(t.children, ~init=rest, ~f=ids)
+        );
+      let tiles = ids(ExpToSegment.read_exp_to_segment(term), []);
+      switch (List.zip(tiles, holes)) {
+      | Unequal_lengths =>
+        note("hole tokens differ from the parse");
+        None;
+      | Ok(pairs) =>
+        let by_id = Id.Map.of_list(pairs);
+        Some(
+          Grammar.map_exp_annotation(
+            (ann: IdTagged.IdTag.t) =>
+              switch (Id.Map.find(by_id, IdTagged.IdTag.rep_id(ann))) {
+              | Some(token) when Token.is_llm_hole(token) => {
+                  ...ann,
+                  lexeme: Some(token),
+                }
+              | Some(_)
+              | None => ann
+              },
+            term,
+          ),
+        );
+      };
+    }
+  );
+};
+
+let term_of_lexed = ({ toks, for_menhir, _ }: lexed) =>
+  switch (MenhirParser.Interface.parse_lexed_program(for_menhir)) {
+  | exception e =>
+    note("menhir: " ++ Exn.to_string(e));
+    None;
+  | ast =>
+    Language.Grammar.map_exp_annotation(
+      _ => Language.IdTagged.IdTag.fresh(),
+      MenhirParser.Conversion.Exp.of_menhir_ast(ast),
+    )
+    |> with_hole_tokens(toks)
+  };
+
 /* Float literals lose their source spelling through the menhir AST (the
    printer emits e.g. "400.0" for source "400.000"). Accept spellings of the
    same float, the sign of zero included — the SOURCE token is what lands, so
@@ -556,17 +617,10 @@ let attempt =
     : option(parsed) =>
   switch (lex_with_gaps(text)) {
   | None => None
-  | Some({ toks, trailing_gap, for_menhir }) =>
-    switch (MenhirParser.Interface.parse_lexed_program(for_menhir)) {
-    | exception e =>
-      note("menhir: " ++ Exn.to_string(e));
-      None;
-    | ast =>
-      let term =
-        Language.Grammar.map_exp_annotation(
-          _ => Language.IdTagged.IdTag.fresh(),
-          MenhirParser.Conversion.Exp.of_menhir_ast(ast),
-        );
+  | Some({ toks, trailing_gap, _ } as lexed) =>
+    switch (term_of_lexed(lexed)) {
+    | None => None
+    | Some(term) =>
       switch (ExpToSegment.read_exp_to_segment(term)) {
       | exception _ => None
       | seg =>
@@ -578,7 +632,7 @@ let attempt =
             refractors,
           })
         }
-      };
+      }
     }
   };
 
