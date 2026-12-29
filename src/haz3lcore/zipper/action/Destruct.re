@@ -240,23 +240,28 @@ let delete_token = (d: Direction.t, z: t, ~root): option(t) =>
       Caret.set(Inner(pos - 1), z);
     } else {
       let z = Caret.set(Outer, z);
-      switch (d) {
-      | Left when split_operator(after) =>
-        /* Type only the suffix so closing an open form cannot carry
-           the caret along with the reassembled pieces. */
-        let* z = Zipper.delete(Right, z);
-        let+ typed = type_chars(Token.to_list(after), Zipper.init(), ~root);
-        let pieces =
-          Zipper.zip(typed) |> List.filter(~f=p => !Piece.is_grout(p));
-        put_down_no_reassemble(pieces, z);
-      | Left =>
-        /* Like inner_left, remold before merging with the neighbor. */
-        let+ z = Insert.replace_shard(Right, after, z, ~root);
-        remold_regrout(Right, z, ~root);
-      | Right =>
-        let* z = move(Right, z);
-        replace_token(Left, ~caret_at=pos, before, z, ~root);
-      };
+      let+ z =
+        switch (d) {
+        | Left when split_operator(after) =>
+          /* Type only the suffix so closing an open form cannot carry
+             the caret along with the reassembled pieces. */
+          let* z = Zipper.delete(Right, z);
+          let+ typed =
+            type_chars(Token.to_list(after), Zipper.init(), ~root);
+          let pieces =
+            Zipper.zip(typed) |> List.filter(~f=p => !Piece.is_grout(p));
+          put_down_no_reassemble(pieces, z);
+        | Left => Insert.replace_shard(Right, after, z, ~root)
+        | Right =>
+          let* z = move(Right, z);
+          replace_token(Left, ~caret_at=pos, before, z, ~root);
+        };
+      /* Repair the shortened form before a merge can consume its
+         neighbor, as character edits do while still inside the token. */
+      let side = Direction.toggle(d);
+      let multi = (d == Left ? pos : Token.length(after)) > 1;
+      let z = d == Left || multi ? remold_regrout(side, z, ~root) : z;
+      multi ? rescan_reassemble(side, z, ~root) : z;
     };
   };
 

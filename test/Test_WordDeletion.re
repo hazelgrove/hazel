@@ -64,7 +64,7 @@ let interiors = z => {
       | (Inner(i), Some(p)) =>
         let t = Option.value_exn(Piece.token_of(p));
         let (lo, hi) = word(t, i + 1);
-        [(z, i + 1 - lo, hi - i - 1), ...found];
+        [(z, i + 1, lo, hi), ...found];
       | _ => found
       };
     switch (Move.by_char(Right, z)) {
@@ -75,7 +75,26 @@ let interiors = z => {
   go([], Move.to_start(Move.unselect_at_focus(z)));
 };
 
-let check = ((z: Zipper.t, left, right), d: Direction.t) => {
+/* Walk into nested forms. Record positions as offsets in the same
+   grout-free spelling on both sides, including projectors. */
+let pieces = z => {
+  let rec walk = (at, z) =>
+    switch (Zipper.generalized_neighbor(Right, z), Zipper.move(Right, z)) {
+    | (Some(p), Some(next)) when Piece.is_grout(p) => walk(at, next)
+    | (Some(p), Some(next)) =>
+      let text =
+        Option.value_or_thunk(Piece.token_of(p), ~default=() =>
+          Printer.of_segment([p])
+        );
+      [(at, Piece.id(p), text), ...walk(at + String.length(text), next)];
+    | _ => []
+    };
+  walk(0, Move.to_start(z));
+};
+
+let check = ((z: Zipper.t, pos, lo, hi), d: Direction.t) => {
+  let (start, stop) = d == Left ? (lo, pos) : (pos, hi);
+  let n = stop - start;
   let before = Test_Editing.text_at_caret(z);
   let (l, r) =
     switch (StringUtil.plain_split(before, "¦")) {
@@ -84,8 +103,8 @@ let check = ((z: Zipper.t, left, right), d: Direction.t) => {
     };
   let expected =
     d == Left
-      ? fst(Unicode.split_nth(l, Unicode.length(l) - left)) ++ "¦" ++ r
-      : l ++ "¦" ++ snd(Unicode.split_nth(r, right));
+      ? fst(Unicode.split_nth(l, Unicode.length(l) - n)) ++ "¦" ++ r
+      : l ++ "¦" ++ snd(Unicode.split_nth(r, n));
   let a = Action.Destruct(Local(d, ByToken));
   let fail = msg =>
     QCheck.Test.fail_reportf(
@@ -100,46 +119,51 @@ let check = ((z: Zipper.t, left, right), d: Direction.t) => {
     | Ok(result) => result
     | Error(err) => fail(Action.Failure.show(err))
     };
+  Option.iter(Test_SelectionEdits.caret_fault(after), ~f=fail);
   let actual = Test_Editing.text_at_caret(after);
   if (actual != expected) {
     fail("got " ++ actual);
   };
-  let steps =
-    List.init(d == Left ? left : right, ~f=_ =>
-      Action.Select(Resize(Local(d, ByChar)))
+
+  let token = Zipper.caret_token(z) |> Option.value_exn;
+  let remainder =
+    fst(Unicode.split_nth(token, start))
+    ++ snd(Unicode.split_nth(token, stop));
+  let by_char =
+    Test_Editing.perform(
+      z,
+      List.init(n, ~f=_ => Action.Destruct(Local(d, ByChar))),
     );
-  let by_selection =
-    Test_Editing.perform(z, steps @ [Destruct(Local(Left, ByChar))]);
-  /* A selection leaves its remainder in one piece, even if typing it
-     would give several (e.g. >>). Compare the visible result and which
-     original ids survive. The typing tests check the new pieces. */
-  if (Test_Editing.text_at_caret(by_selection) != expected) {
-    fail("different from selecting those characters and pressing Backspace");
+  let split =
+    Token.is_potential_operator(remainder)
+    && !Form.is_potential_token(remainder);
+  if (!split && Test_Editing.text_at_caret(by_char) != actual) {
+    fail("by character gave " ++ Test_Editing.text_at_caret(by_char));
   };
-  /* Compare ids only for pieces which are unchanged in both readings.
-     In x+1¦.2 the dot joins + when typed and stays in .2 when selected. */
-  let rec stable = (xs: Segment.t, ys: Segment.t) =>
-    switch (xs, ys) {
-    | ([x, ...xs], [y, ...ys]) when EditingPrelude.equal_piece(x, y) =>
-      if (!Piece.is_grout(x)
-          && List.mem(
-               Segment.ids(Zipper.zip(z)),
-               Piece.id(x),
-               ~equal=Id.equal,
-             )
-          && Piece.id(x) != Piece.id(y)) {
-        fail("lost the id of an unchanged piece");
-      };
-      stable(xs, ys);
-    | _ => ()
-    };
-  let xs = Zipper.zip(by_selection);
-  let ys = Zipper.zip(after);
-  stable(xs, ys);
-  stable(List.rev(xs), List.rev(ys));
-  if (z.refractors.manuals != after.refractors.manuals) {
+  if (by_char.refractors.manuals != after.refractors.manuals) {
     fail("changed probes");
   };
+  /* A transient keyword can reassign a shard to another form. In
+     lxl¦et, typing Backspace three times visits let and gives its id
+     to = and in. Compare the pieces that survived, including a cut
+     operand with the same id, not newly assembled shards. */
+  let original = pieces(z);
+  let result = pieces(after);
+  let cut =
+    Piece.id(Option.value_exn(Zipper.generalized_neighbor(Right, z)));
+  List.iter(
+    pieces(by_char),
+    ~f=((at, id, text) as piece) => {
+      let survives =
+        List.exists(original, ~f=((_, old, t)) => id == old && text == t)
+        || id == cut
+        && !split
+        && text == remainder;
+      if (survives && !List.mem(result, piece, ~equal=Poly.equal)) {
+        fail(Printf.sprintf("lost %s or its id at %d", text, at));
+      };
+    },
+  );
 };
 
 let programs = [|
@@ -168,13 +192,40 @@ let programs = [|
   "x>>>.y",
   "1<=.2",
   "123.45>",
+  "let a =1.2 in a",
+  "let a =12.34 in a",
+  "fun x ->1.2",
+  "case x | 1 =>1.2 end",
+  "(a=1.2)",
+  "1 :1.2",
+  "{ 1.let x = 1 }",
+  "1 : 1.poly a -> a",
+  "^^probe(1.23)",
+  "^^probe(12.34)",
+  "let a =1. in a",
+  "fun x ->1.",
+  "lxlet x = 1 in x",
+  "x+1.23",
+  "fun x -> x",
+  "let x = 1 in x",
+  "()",
+  "[]",
+  "{}",
+  "a + () + [()]",
+  "let x = 1 inner x",
+  "\"hello, world!  two?!\"",
+  "\"aⒶ élan, ♥️red\"",
+  "#foo\n  bar\n\naa#",
+  "(`a_b?! c`=12)",
+  "#á\tb - c#",
+  "^^probe(\"élan aa\")",
 |];
 
 let law =
   QuickAndSlow.law(
     ~quick=40,
     ~count=600,
-    "deleting inside a word stops at its edge and preserves everything else",
+    "word deletion takes the modeled range and preserves the same pieces as character deletion",
     QCheck.pair(
       Test_RoundtripFuzz.edits_of(programs),
       QCheck.int_bound(1000),
@@ -196,6 +247,35 @@ let law =
       check(pick, Left);
       check(pick, Right);
       true;
+    },
+  );
+
+/* Removing a space puts two leading shards together. Once case is
+   shortened, the remaining end can complete test before test merges. */
+let nested_end =
+  Alcotest.test_case(
+    "the same end survives next to a shortened keyword",
+    `Quick,
+    () => {
+      let z =
+        Test_Editing.perform(
+          Test_Editing.parse_text("test case end"),
+          Test_Editing.mv_l_token(4) @ [Destruct(Local(Left, ByChar))],
+        );
+      let pick =
+        List.find_exn(interiors(z), ~f=((z, _, _, _)) =>
+          Test_Editing.text_at_caret(z) == "testcas¦e end"
+        );
+      check(pick, Left);
+      let (z, _, _, _) = pick;
+      let back = Action.Destruct(Local(Left, ByChar));
+      let result = acts => Test_Editing.perform(z, acts) |> Zipper.zip;
+      Alcotest.check(
+        EditingPrelude.segment,
+        "end completes test",
+        result([back, back, back]),
+        result([Destruct(Local(Left, ByToken))]),
+      );
     },
   );
 
@@ -280,4 +360,7 @@ let unicode_cases = {
   ];
 };
 
-let tests = ("Editing.DeleteWord", [wrapped_name, ...unicode_cases] @ law);
+let tests = (
+  "Editing.DeleteWord",
+  [wrapped_name, nested_end, ...unicode_cases] @ law,
+);
