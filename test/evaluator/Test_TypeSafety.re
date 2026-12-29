@@ -1802,6 +1802,11 @@ let tests = (
     ),
     holds_of(
       ~speed=`Quick,
+      ~require_complete=true,
+      "type S = { type T; let x : T } in let make : poly k -> S -> S = typfun k -> fun s -> { type T = Int; let x = 1 } in module A : { module B : S } = { module B = { type T = Int; let x = 1 } } in module N = make@<Int>(make@<Int>(A.B)) in [N.x]",
+    ),
+    holds_of(
+      ~speed=`Quick,
       "module M : { let x : Int; let y : Int } = { let x = 1; ? } in (M.x, M.y)",
     ),
     holds_of("{ type ? = Int; let x = 1; ? }"),

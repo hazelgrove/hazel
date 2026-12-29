@@ -473,6 +473,14 @@ let programs: list((string, list(row))) = [
         }),
       ),
       row(
+        "a module argument keeps its path after the maker leaves",
+        "type S = { type T; let x : T } in module A : { module B : S } = { module B = { type T = Int; let x = 1 } } in let make : S -> S = fun s -> { type T = Int; let x = 1 } in module N = make(A.B) in N.x",
+        Gives({
+          ty: "make(A.B).T",
+          value: "1",
+        }),
+      ),
+      row(
         "a call's type in a message",
         sets ++ "make_set@<Int>(IntOrd).empty + 1",
         Errors([
