@@ -489,10 +489,10 @@ module Session = {
       ++ " "
       ++ (step.next_step |> Option.value_map(~default="", ~f=go));
     Id.Map.fold(
-      (_, t: Web.Theorems.Model.theorem, acc) =>
-        [go(t.stepper_view.root), ...acc],
       model.cells.theorem.result.theorems.thm_map,
-      [],
+      ~init=[],
+      ~f=(~key as _, ~data as t: Web.Theorems.Model.theorem, acc) =>
+      [go(t.stepper_view.root), ...acc]
     )
     |> String.concat(~sep="; ");
   };
