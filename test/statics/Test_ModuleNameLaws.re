@@ -851,6 +851,42 @@ let proof_alias = d => {
   );
 };
 
+/* A saved proposition keeps the outer root. Rename an unrelated
+   inner module to that spelling. Both references are in scope and
+   the program still compares distinct propositions. */
+let proof_shadow = d => {
+  let x = witness(d);
+  let other = d.int_ ? "2" : "false";
+  let module_ = v => wrap(d, ~declared=false, fmt("{let x=%s}", v));
+  let proof = name =>
+    fmt("proof_of %s.x%s end", path(d, name), d.int_ ? "==1" : "");
+  let pre =
+    fmt(
+      "module A=%s in let saved={type P=%s; let y=1} in ",
+      module_(x),
+      proof("A"),
+    );
+  let client = (name, rhs) =>
+    pre
+    ++ fmt(
+         "module %s=%s in (saved:{type P=%s;let y:Int}).y",
+         name,
+         module_(other),
+         proof(rhs),
+       );
+  let same = client("C", "A");
+  expect(same, "saved proposition", "1", value(clean(same)));
+  List.iter(
+    ["C", "A"],
+    ~f=name => {
+      let source = client(name, name);
+      marked(source, "the two roots have distinct definitions", text =>
+        word(text, "P") || word(text, "proof_of")
+      );
+    },
+  );
+};
+
 /* Shadowing changes what can be written, never the binding meant by a
    reference which was already checked. */
 let shadowing = d => {
@@ -1623,6 +1659,18 @@ let entries = [
     ],
     "only the definition is marked when a submodule disagrees",
     dispute_result,
+  ),
+  law(
+    ~quick=2,
+    ~count=48,
+    ~parts=2,
+    ~paths=false,
+    ~more=[
+      ("nested modules", d => !List.is_empty(d.inside)),
+      ("comparisons in propositions", d => d.int_),
+    ],
+    "shadowing a module cannot identify two distinct propositions",
+    proof_shadow,
   ),
 ];
 
