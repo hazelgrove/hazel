@@ -386,6 +386,7 @@ type tpat =
   /* These hold type patterns. gen_tpat and gen_ppx_binders, below, generate
      them. */
   | ParamTPat([@gen Var.gen] string, list(tpat))
+  | NonrecTPat(tpat)
   | TupleTPat(list(tpat))
   | ParenTPat(tpat);
 
@@ -413,6 +414,13 @@ let gen_tpat = {
     (2, param),
     (1, paren(oneof([leaf, param]))),
   ]);
+};
+/* Keep the existing sample of the rest of the grammar (Test_Grammar).
+   Draw this independent choice on a branch of the same stream. */
+let gen_alias_head = (head, rs) => {
+  let local = Stdlib.Random.State.split(Stdlib.Random.State.copy(rs));
+  let tp = head(rs);
+  QCheck.Gen.int_bound(4, local) == 0 ? NonrecTPat(tp) : tp;
 };
 let gen_ppx_binders = {
   open QCheck.Gen;
@@ -638,7 +646,7 @@ and exp =
     )
   /* Stripped on print. */
   | DynamicErrorHole(exp, [@gen gen_ppx_error] string)
-  | TyAlias(tpat, typ, exp)
+  | TyAlias([@gen gen_alias_head(gen_tpat)] tpat, typ, exp)
   | Use(typ, exp)
   | IndicationExp(exp)
   | TupleExtension(exp, exp)
@@ -647,7 +655,7 @@ and exp =
 
 and mod_item =
   | ModItemLet(pat, exp)
-  | ModItemType(tpat, typ)
+  | ModItemType([@gen gen_alias_head(gen_tpat)] tpat, typ)
   | ModItemExp(exp)
   /* The annotation on a nested module needs both this and AscMPat. */
   | [@weight 4] ModItemModule(mpat, exp)
@@ -661,7 +669,7 @@ and mpat =
 
 and sig_item =
   | SigItemLet(pat)
-  | SigItemType(tpat, typ)
+  | SigItemType([@gen gen_alias_head(gen_tpat)] tpat, typ)
   | SigItemModule(mpat);
 
 /* The derived generators build their whole frequency tree before the first
@@ -920,7 +928,7 @@ let gen_tpat_alias: (~minimal_idents: bool) => QCheck.Gen.t(tpat) =
     let+ params = list_size(return(len), gen_var);
     ParamTPat(head, params);
   };
-  oneof([gen_var, gen_paren(gen_param)]);
+  gen_alias_head(oneof([gen_var, gen_paren(gen_param)]));
 };
 
 /* The same names as variables, so that labels pun with them, repeat, and are
@@ -1267,6 +1275,7 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
               fun
               | VarTPat(x)
               | ParamTPat(x, _) => Some(x)
+              | NonrecTPat(tp)
               | ParenTPat(tp) => name_of(tp)
               /* The generator makes no other alias. */
               | _ => None;

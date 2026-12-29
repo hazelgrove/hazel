@@ -194,8 +194,10 @@ let rec resolve_in =
         : option(t) =>
   TPat.alias_head(tpat)
   |> Option.map(~f=((written, head, params)) => {
-       /* A literal T = T introduces the name only below the line. */
-       let previous = TPat.reexports(tpat, def);
+       /* A nonrec definition, including a literal re-export,
+          introduces the name only below the line. */
+       let reexport = TPat.reexports(tpat, def);
+       let previous = TPat.explicit_nonrec(tpat) || reexport;
        let ctx =
          previous ? Ctx.at_type_item(ctx, TyVar.written(written)) : ctx;
        let (ctx_self, name, binder) =
@@ -276,7 +278,7 @@ let rec resolve_in =
          equation: typ,
          at: ctx,
          group: previous ? Some(ctx) : None,
-         reexport: previous,
+         reexport,
          circle: false,
          typ,
          inside:
@@ -322,7 +324,8 @@ and resolve_items_in = (~own, outer, defs, earlier, seen) => {
       ~init=(forward, Ctx.TyVarMap.empty),
       ~f=((scope, previous), item) => {
         let scope = TypeItems.add(scope, item);
-        let visible = TPat.reexports(item.tp, item.def) ? previous : scope;
+        let visible =
+          TPat.in_previous_scope(item.tp, item.def) ? previous : scope;
         /* An intervening module may itself use a sibling type. */
         let through =
           List.concat_map(values(item.name), ~f=(entry: Ctx.var_entry) =>
@@ -416,7 +419,35 @@ and resolve_items_in = (~own, outer, defs, earlier, seen) => {
       } else {
         /* The first reading found the kinds. Judge the applications
            against those kinds, just as for a recursive declaration. */
-        let decls = List.map(names, ~f=one);
+        /* A previous declaration can itself refer forward to this
+           nonrec line. Break that dependency even under a constructor,
+           with one diagnostic for the returning component. */
+        let circles = ref(Id.Set.empty);
+        let decls =
+          List.map(
+            names,
+            ~f=name => {
+              let decl = one(name);
+              let (item, _) = definition(name);
+              if (TPat.explicit_nonrec(item.tp)) {
+                if (Id.Set.is_empty(circles^)) {
+                  circles := Id.Set.singleton(Typ.rep_id(decl.def));
+                };
+                let typ =
+                  Typ.type_function(
+                    decl.params,
+                    Typ.temp(Unknown(Internal)),
+                  );
+                {
+                  ...decl,
+                  equation: typ,
+                  typ,
+                };
+              } else {
+                decl;
+              };
+            },
+          );
         let entries =
           Typ.tie(
             List.map(decls, ~f=(d: t) =>
@@ -429,7 +460,6 @@ and resolve_items_in = (~own, outer, defs, earlier, seen) => {
               )
             ),
           );
-        let circles = ref(Id.Set.empty);
         let forms = Typ.normal_forms_in(ctx);
         let rec checked = (ty: Typ.t) =>
           switch (ty.term) {
@@ -478,7 +508,9 @@ and resolve_items_in = (~own, outer, defs, earlier, seen) => {
             let decl = Hashtbl.find_exn(read, name);
             save({
               ...decl,
-              group: Some(at_line(group, name)),
+              group:
+                TPat.explicit_nonrec(fst(definition(name)).tp)
+                  ? decl.group : Some(at_line(group, name)),
             });
           },
         );

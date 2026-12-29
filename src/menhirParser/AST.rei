@@ -97,6 +97,7 @@ type tpat =
   | BinHoleTPat(tpat, tpat)
   | VarTPat(string)
   | ParamTPat(string, list(tpat))
+  | NonrecTPat(tpat)
   | TupleTPat(list(tpat))
   | ParenTPat(tpat);
 type typ =

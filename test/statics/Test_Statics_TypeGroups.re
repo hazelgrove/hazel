@@ -235,6 +235,44 @@ let reexports = rs => {
   ];
 };
 
+/* The name is fresh in this definition, and each type it reads is
+   already in scope. The nonrec word should make no difference at
+   any use, including one from an earlier type line. */
+let preceding = rs => {
+  open QCheck.Gen;
+  let family = bool(rs);
+  let (head, p, q) = family ? ("A(a)", "a", "A(Int)") : ("A", "Int", "A");
+  let wrap = (s, x) =>
+    List.fold(
+      List.range(0, oneof_list([0, 1, 2], rs)),
+      ~init=(s, x),
+      ~f=((t, e), _) =>
+      ("[" ++ t ++ "]", "[" ++ e ++ "]")
+    );
+  let (payload, value) = wrap("(T," ++ p ++ ")", "(true, 2)");
+  let signature = modifier =>
+    "{ type First = "
+    ++ q
+    ++ "; type T = Bool; type "
+    ++ modifier
+    ++ head
+    ++ " = "
+    ++ payload
+    ++ " }";
+  let empty = signature("");
+  let explicit = signature("nonrec ");
+  let use = prefix =>
+    prefix ++ "let witness : M.First = " ++ value ++ " in let _ = witness in 1";
+  let signed = (s, m) =>
+    use("type S = " ++ s ++ " in module M : S = " ++ m ++ " in ");
+  [
+    use("module M = " ++ empty ++ " in "),
+    use("module M = " ++ explicit ++ " in "),
+    signed(empty, explicit),
+    signed(explicit, empty),
+  ];
+};
+
 let rings = most =>
   QCheck.make(ring(~most), ~print=r =>
     String.concat(~sep="\n", spellings(r))
@@ -313,6 +351,53 @@ let examples = {
     good(
       "A re-export inside a family signature",
       "type T(a) = [a] in type S = {type T(b) = T(b)} in fun (m : S) -> ([1] : m.T(Int))",
+    ),
+    good(
+      "Nonrec stays a name in values and labels",
+      "let nonrec = 1 in ((nonrec=nonrec, other=0).nonrec : Int)",
+    ),
+    good(
+      "An explicit nonrec only sees preceding types",
+      "type Forest = Int in module M = {type Earlier = A; type nonrec A = Forest; type Forest = Bool} in ((1 : M.Earlier), (2 : M.A), (true : M.Forest))",
+    ),
+    good(
+      "Nonrec inside a signature",
+      "type T = Int in type S = {type U = A; type nonrec A = [T]; type T = Bool} in fun (m : S) -> ([1] : m.U)",
+    ),
+    good(
+      "A nonrec family can wrap the preceding family",
+      "type T(a) = [a] in module M = {type nonrec T(a) = (a,T(a))} in ((1,[1]) : M.T(Int))",
+    ),
+    good(
+      "A nonrec alias outside a module uses the surrounding name",
+      "type T = Int in type nonrec T = [T] in ([1] : T)",
+    ),
+    good(
+      "A nonrec alias still introduces constructors",
+      "module M = {type nonrec T = + This + That; let x : T = This} in M.x",
+    ),
+    single_mark_test(
+      "A nonrec line cannot see a later name",
+      "{type nonrec A = B; type B = Int}",
+      fun
+      | TypFreeTypeVariable("B") => true
+      | _ => false,
+    ),
+    single_mark_test(
+      "A nonrec line cannot see itself",
+      "type nonrec A = [A] in 1",
+      fun
+      | TypFreeTypeVariable("A") => true
+      | _ => false,
+    ),
+    loop("A return through a nonrec line", "{type A = B; type nonrec B = A}"),
+    loop(
+      "A return through a nonrec line under a constructor",
+      "{type A = [B]; type nonrec B = A}",
+    ),
+    loop(
+      "A nonrec return in a signature",
+      "type S = {type A = [B]; type nonrec B = (Int,A)} in 1",
     ),
     good(
       "A list is still recursive under a surrounding alias",
@@ -659,6 +744,14 @@ let tests = (
       ~count=20,
       "Putting in a literal re-export preserves types, marks and values",
       QCheck.make(reexports, ~print=String.concat(~sep="\n")),
+      programs =>
+      same_observation(programs, [])
+    )
+  @ QuickAndSlow.law(
+      ~quick=3,
+      ~count=12,
+      "A definition using only preceding names is the same with nonrec",
+      QCheck.make(preceding, ~print=String.concat(~sep="\n")),
       programs =>
       same_observation(programs, [])
     )

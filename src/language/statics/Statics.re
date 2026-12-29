@@ -7506,6 +7506,11 @@ and utpat_to_info_map =
        parens tile shows the inner node's info (class and message),
        matching the exp/pat/typ convention. */
     | Parens(inner) => status_for_node(inner)
+    | Nonrec(inner) when at_alias_head && !TPat.explicit_nonrec(inner) => (
+        [],
+        Some(Message.Default),
+      )
+    | Nonrec(_) => ([TPatNotAVar(NotAParameter)], None)
     | EmptyHole => ([], Some(Message.Empty))
     | Var(name) when Ctx.is_base_typ(name) => (
         [TPatShadowsType(TyVar.written(name), BaseTyp)],
@@ -7575,6 +7580,7 @@ and utpat_to_info_map =
         | Invalid(_)
         | MultiHole(_) => ([], Some(Message.Default))
         | Var(_)
+        | Nonrec(_)
         | Param(_)
         | Tuple(_)
         | Parens(_)
@@ -7632,6 +7638,7 @@ and utpat_to_info_map =
        list is marked. Only `abs` writes a curried type function. */
     let head_is_name =
       switch (TPat.unwrap_parens(head).term) {
+      | Nonrec(_)
       | Param(_) => false
       | Var(_)
       | Tuple(_)
@@ -7745,6 +7752,7 @@ and utpat_to_info_map =
         },
       );
     add(~co_ctx=CoCtx.union(co_ctxs), m);
+  | Nonrec(inner)
   | Parens(inner) =>
     /* `Parens` is transparent — propagate `at_alias_head` and `alias_kind`
        so e.g. `type (T(a)) = …` recognizes the inner `T(a)` as an alias

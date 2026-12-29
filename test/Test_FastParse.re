@@ -227,6 +227,17 @@ let tests = (
   [
     semantic("capitalized label", "x.A"),
     semantic("ascribed module item", "{ x : Int }"),
+    semantic("nonrec on a family", "type nonrec T(a) = [T(a)] in 1"),
+    semantic("a nonrec module item", "{ type A = T; type nonrec T = Int }"),
+    semantic(
+      "a nonrec signature item",
+      "type S = { type nonrec T = [T] } in 1",
+    ),
+    semantic(
+      "nonrec as a value and label",
+      "let nonrec = 1 in (nonrec=nonrec, y=0)",
+    ),
+    verbatim("nonrec around grouped names", "type nonrec (T) = [(T)] in 0"),
     verbatim("simple binding", "let x = 1 in x + 1"),
     verbatim(
       "multiline with comment",

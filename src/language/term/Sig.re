@@ -162,6 +162,7 @@ let rec has_hole_head = (tp: TermBase.TPat.t): bool =>
   switch (tp.term) {
   | EmptyHole
   | MultiHole(_) => true
+  | Nonrec(inner)
   | Parens(inner) => has_hole_head(inner)
   | Param(head, _) => has_hole_head(head)
   | Var(_)

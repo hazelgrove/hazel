@@ -799,6 +799,7 @@ let rec avoid_capture
     let (tps, body) = each(~before=[], tps, body);
     ((Tuple(tps): TPat.term) |> rewrap, body);
   | Var(_)
+  | Nonrec(_)
   | Param(_)
   | Invalid(_)
   | EmptyHole
@@ -1728,6 +1729,7 @@ let rec bind_tpat_abstract =
         ~f=bind_tpat_abstract(~site, ~skip_base),
       );
     (ctx, (Tuple(tps): TPat.term) |> rewrap);
+  | Nonrec(_)
   | Param(_, _)
   | Invalid(_)
   | EmptyHole
@@ -1855,6 +1857,7 @@ let under_binder = (ctx: Ctx.t, tp: TPat.t, body: t): (Ctx.t, TPat.t, t) => {
         );
       (ctx, (Tuple(List.rev(rev_tps)): TPat.term) |> rewrap, body);
     | Var(_)
+    | Nonrec(_)
     | Param(_, _)
     | Invalid(_)
     | EmptyHole
@@ -2041,6 +2044,9 @@ let bind_member_params = (ctx: Ctx.t, tp: TPat.t): (Ctx.t, TPat.t) => {
   let rec go = (tp: TPat.t): (Ctx.t, TPat.t) => {
     let (term, rewrap) = IdTagged.unwrap(tp);
     switch (term) {
+    | Nonrec(inner) =>
+      let (ctx, inner) = go(inner);
+      (ctx, (Nonrec(inner): TPat.term) |> rewrap);
     | Parens(inner) =>
       let (ctx, inner) = go(inner);
       (ctx, (Parens(inner): TPat.term) |> rewrap);
@@ -2138,8 +2144,9 @@ let keep_written =
   );
 
 /* The parameters of the declaration that [tp] is the head of, and its name. */
-let head_and_params = (tp: TPat.t): (TPat.t, list(TPat.t)) =>
+let rec head_and_params = (tp: TPat.t): (TPat.t, list(TPat.t)) =>
   switch (TPat.unwrap_parens(tp).term) {
+  | Nonrec(inner) => head_and_params(inner)
   | Param(head, params) => (head, params)
   | Var(_)
   | Tuple(_)
@@ -2712,7 +2719,7 @@ and resolve_vars_in_decl =
       ctx,
       TPat.unwrap_parens(head),
     );
-  let previous = TPat.reexports(tp, def);
+  let previous = TPat.in_previous_scope(tp, def);
   let inside =
     previous
       ? ctx
@@ -2733,6 +2740,10 @@ and resolve_vars_in_decl =
   let def = resolve_vars(~reduce, ~on_line, ctx_read, def);
   let rec with_params = (tp: TPat.t): TPat.t =>
     switch (tp.term) {
+    | Nonrec(inner) => {
+        ...tp,
+        term: Nonrec(with_params(inner)),
+      }
     | Parens(inner) => {
         ...tp,
         term: Parens(with_params(inner)),
@@ -2768,7 +2779,7 @@ and resolve_vars_in_items =
            | Some((_, name)) => bind_named(ctx, ~name, tp, kind)
            | None => ctx
            };
-         let previous = TPat.reexports(tp, def);
+         let previous = TPat.in_previous_scope(tp, def);
          let ctx_def =
            previous
              ? ctx
@@ -3005,7 +3016,7 @@ let read_in =
 let bind_alias =
     (~reduce, ~forward, ctx: Ctx.t, tp: TPat.t, def: t): (Ctx.t, Ctx.t) => {
   let (head, params) = head_and_params(tp);
-  let previous = TPat.reexports(tp, def);
+  let previous = TPat.in_previous_scope(tp, def);
   let heads = TPat.binders_of(head);
   let inside =
     previous
@@ -3685,8 +3696,9 @@ let written_apart_by =
         map(~f_exp=(continue, e) => continue(e), ~f_typ, ~f_tpat, x),
       x,
     );
-  let flatten_tpat = (tp: TPat.t): list(TPat.t) =>
+  let rec flatten_tpat = (tp: TPat.t): list(TPat.t) =>
     switch (TPat.unwrap_parens(tp).term) {
+    | Nonrec(inner) => flatten_tpat(inner)
     | Param(head, params) => [head, ...params]
     | Var(_)
     | Tuple(_)
@@ -9617,6 +9629,7 @@ let rec pretty_print_tvar = (tv: TPat.t): string =>
     ++ ")"
   | Tuple(tps) =>
     String.concat(~sep=", ", List.map(~f=pretty_print_tvar, tps))
+  | Nonrec(inner) => "nonrec " ++ pretty_print_tvar(inner)
   | Parens(inner) => "(" ++ pretty_print_tvar(inner) ++ ")"
   | Invalid(_)
   | EmptyHole

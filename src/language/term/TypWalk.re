@@ -247,7 +247,7 @@ let free_vars_by =
                 List.concat_map(params, ~f=TPat.tyvars_of)
               | None => []
               };
-            TPat.reexports(tp, def) ? params : types @ params;
+            TPat.in_previous_scope(tp, def) ? params : types @ params;
           | SigLet(_)
           | SigModule(_)
           | Invalid(_)

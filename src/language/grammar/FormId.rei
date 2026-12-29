@@ -115,6 +115,7 @@ type family =
   | Let
   | Theorem
   | TypeAlias
+  | Nonrec
   | ModBody
   | ModLet
   | ModType

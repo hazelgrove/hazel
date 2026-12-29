@@ -293,9 +293,9 @@ let is_keyword_for_sort = (sort: Sort.t, t: t): bool =>
     switch (sort) {
     | Typ
     | Drv(Typ) => is_typ_keyword(t)
+    | TPat => String.equal(t, "nonrec")
     | Any
     | Pat
-    | TPat
     | Rul
     | Exp
     | Mod
