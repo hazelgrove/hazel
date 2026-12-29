@@ -137,6 +137,17 @@
   overflow-y: clip;
 }
 
+/* Each drawer starts 1em before column zero and reaches through the
+ * editor's right padding. Follow the width after this layout's display
+ * reservations, even when the code is shorter than the scroll box. */
+.cell > .code-scroll > .code-editor > .code-container {
+  flex-grow: 1;
+}
+.cell > .code-scroll > .code-editor > .code-container > .refractors {
+  container-type: inline-size;
+  --code-box-stripe-width: calc(100cqw + 2em);
+}
+
 .cell-item {
   display: flex;
   flex-direction: column;

@@ -39,11 +39,6 @@ type transition = {
   id: string,
   animate: change => Js.animation,
 };
-type transition_internal = {
-  id: string,
-  animate: change => Js.animation,
-  box: option(Js.box),
-};
 /* Take this render's requests for the final layout batch. */
 let take: unit => option(Util.AfterLayout.read);
 let caret_glide_available: unit => bool;

@@ -66,11 +66,13 @@ let place =
       (
         "getElementsByClassName",
         Js.Unsafe.inject(
-          Js.wrap_callback(_ =>
-            Js.Unsafe.obj([|
-              ("length", Js.Unsafe.inject(1)),
-              ("item", Js.Unsafe.inject(Js.wrap_callback(_ => menu))),
-            |])
+          Js.wrap_callback(cls =>
+            String.equal(Js.to_string(cls), "floating-fixed")
+              ? Js.Unsafe.obj([|
+                  ("length", Js.Unsafe.inject(1)),
+                  ("item", Js.Unsafe.inject(Js.wrap_callback(_ => menu))),
+                |])
+              : Js.Unsafe.obj([|("length", Js.Unsafe.inject(0))|])
           ),
         ),
       ),

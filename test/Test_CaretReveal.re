@@ -62,12 +62,15 @@ let page: Js.Unsafe.any =
       Object.defineProperty(box, "scrollLeft", {get:()=>left, set:x=>left=Math.max(0,x)});
       box.sampleX=800;
       sample.getBoundingClientRect = () => ({left:box.sampleX-left,right:box.sampleX-left+30});
+      box.focused=false;
       const probe = {focus(){box.focused = true}};
       const query = s => {
         if (s.includes("indicated-sample"))
           return !s.includes(":focus") || box.focused ? sample : null;
         if (s.includes("cull-scope")) return code;
-        return s.includes("caret") ? caret : probe;
+        if (s.includes("caret")) return caret;
+        return box.probeId && s === ".code-editor.selected [id='" + box.probeId + "']"
+          ? probe : null;
       };
       main.reads = 0;
       main.getBoundingClientRect = () => {
@@ -95,7 +98,7 @@ let page: Js.Unsafe.any =
     })|},
   );
 
-let on_page = (~glide=false, f) => {
+let with_elements = (~glide, f) => {
   let p = Js.Unsafe.fun_call(page, [|Js.Unsafe.inject(Js.bool(glide))|]);
   let caret = Js.Unsafe.get(p, "caret");
   FakePage.with_props(
@@ -126,6 +129,14 @@ let on_page = (~glide=false, f) => {
       f(Js.Unsafe.get(p, "main"), Js.Unsafe.get(p, "box"), caret)
     )
   );
+};
+
+/* Pending focus belongs to a particular page, even when an earlier test
+   ended before the next render. */
+let on_page = (~glide=false, f) => {
+  let clear = () => Haz3lcore.FocusEffect.scheduled := None;
+  clear();
+  Exn.protect(~f=() => with_elements(~glide, f), ~finally=clear);
 };
 
 /* Give the real display hook one small editor. The page, independently,
@@ -216,7 +227,9 @@ let focus_in_drawer = () =>
     Js.Unsafe.set(main, "scrollTop", 97.);
     Js.Unsafe.set(box, "scrollLeft", 100.);
     let focus = x => {
-      Haz3lcore.FocusEffect.schedule(Haz3lcore.Id.mk());
+      let id = Haz3lcore.Id.mk();
+      Js.Unsafe.set(box, "probeId", Js.string(Haz3lcore.Id.cls(id)));
+      Haz3lcore.FocusEffect.schedule(id);
       render("drawer");
       Js.Unsafe.set(box, "sampleX", x);
       FakePage.layout();
@@ -393,6 +406,8 @@ let glide = () => {
     (_, _, caret) => {
       let from = () => Js.to_string(Js.Unsafe.get(caret, "from"));
       Web.Animation.request([Web.Animation.Actions.move("caret")]);
+      /* Two requests for the same caret in a single update batch. */
+      Web.Animation.request([Web.Animation.Actions.move("caret")]);
       Js.Unsafe.set(
         Js.Unsafe.get(caret, "style"),
         "top",
@@ -518,6 +533,20 @@ let tests = (
     ),
     test_case("a glide belongs to one cell", `Quick, switch_glide),
     test_case("glide to the revealed position", `Quick, glide),
+    test_case(
+      "a previous editor's missing textarea cannot focus a probe", `Quick, () =>
+      on_page((_, box, _) => {
+        Haz3lcore.FocusEffect.schedule_textarea(Haz3lcore.Id.mk(), 0);
+        render("new editor");
+        FakePage.layout();
+        check(
+          bool,
+          "no probe focused",
+          false,
+          Js.to_bool(Js.Unsafe.get(box, "focused")),
+        );
+      })
+    ),
   ]
   @ law,
 );
