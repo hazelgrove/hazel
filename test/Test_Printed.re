@@ -181,7 +181,7 @@ module Law = {
 
   /* The token of each hole, in order: `??`, or the `===` of `1 === 2`, and that
      of each postfix `(…)` of a hole, whose parentheses `overlooking_parens`
-     does not see: `M(())` is a call with a unit, `M()` one with nothing. */
+     does not see: in a type hole `1(())` has a unit, `1()` has no argument. */
   let hole_tokens = (e: Language.Exp.t): list(option(string)) => {
     let tokens = ref([]);
     let hole = (ann: IdTagged.IdTag.t) => tokens := [ann.lexeme, ...tokens^];
@@ -1359,19 +1359,25 @@ let entries_in_a_binder =
     )
   );
 
-/* `M()` and `M(())` differ only in the parentheses of a call. */
+/* In a type hole the two postfixes must stay distinct. A module binder
+   now accepts both spellings as a unit parameter, outside a hole. */
 let law_tells_calls_apart =
   test_case(
     "the law tells a call with a unit from an empty one",
     `Quick,
     () => {
-      let (empty, unit) = (
-        read("module M() = 1 in 1"),
-        read("module M(()) = 1 in 1"),
-      );
+      let (empty, unit) = (read("?:1()"), read("?:1(())"));
       check(bool, "to the law", false, Law.same_reading(empty, unit));
       check(bool, "to the printer", false, Printed.equal.exp(empty, unit));
     },
+  );
+
+let unit_parameter_spellings =
+  test_case("a module keeps the spelling of a unit parameter", `Quick, () =>
+    List.iter(
+      ["module M() = 1 in 1", "module M(()) = 1 in 1"],
+      ~f=text => check(string, text, text, Law.show(read(text))),
+    )
   );
 
 let law_tells_holes_apart =
@@ -1561,6 +1567,7 @@ let tests = (
     ),
     law_tells_sums_apart,
     law_tells_calls_apart,
+    unit_parameter_spellings,
     law_tells_holes_apart,
     slot_is_no_grouped_wildcard,
     calls_in_a_label,
