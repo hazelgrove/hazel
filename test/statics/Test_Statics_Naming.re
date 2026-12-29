@@ -307,6 +307,33 @@ let error_says = (source, phrase) => {
 };
 
 let shown_tests = [
+  test("An anonymous field keeps its name beside a named projection", () => {
+    let def = "type A = (A..x, y=A..x, x=Int) in ";
+    let fields = "(u, y=_, x=_, z=_)";
+    List.iter(
+      ["if true then p else q", "if true then q else p"],
+      ~f=join => {
+        error_says(
+          def
+          ++ "let p : (A ... (z=Int)) = ? in let q : (?, y=?, x=?, z=?) = ? in let "
+          ++ fields
+          ++ " = "
+          ++ join
+          ++ " in (u : Bool)",
+          "inconsistent type A..x",
+        );
+        error_says(
+          def
+          ++ "let p : [(A ... (z=Int))] = ? in let q : [(?, y=?, x=?, z=?)] = ? in case "
+          ++ join
+          ++ " | "
+          ++ fields
+          ++ " :: _ => (u : Bool) | _ => false end",
+          "inconsistent type A..x",
+        );
+      },
+    );
+  }),
   Alcotest.test_case(
     "Selecting from a type with one dot",
     `Quick,

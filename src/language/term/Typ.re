@@ -4962,7 +4962,20 @@ and entries_of =
           switch (entry) {
           | Labeled(_, { term: Label(_), _ } as label, _) => at(label)
           | Labeled(_)
-          | Unlabeled(_) => positions ? at(position_label(i)) : entry
+          | Unlabeled(_) =>
+            if (positions) {
+              /* A private position stands for the field as written.
+                 Carry its name through normalization, just as a
+                 projection written out in the extension would. */
+              let position = at(position_label(i));
+              switch (name_of(TupleEntry.value(entry))) {
+              | Some(name) =>
+                TupleEntry.map(also_called(called_by(ctx, name)), position)
+              | None => position
+              };
+            } else {
+              entry;
+            }
           };
         };
         let entries =
@@ -9962,17 +9975,7 @@ let shared_names = (ctx: Ctx.t, ~met: t, a: t, b: t): t => {
   /* As in meet, comparing the normal forms may have introduced
      projections by position. They are not names a program can use. */
   let named = shared_names_with(~args=TypWalk.visits(), ctx, ~met, a, b);
-  switch (term_of(met)) {
-  | Prod(_)
-      when
-        !phys_equal(named, met)
-        && List.exists(parts(met), ~f=has_projection)
-        && !List.exists(parts(named), ~f=has_names) =>
-    /* Keep the spelling of a tuple's entries, e.g. A.x in an unlabeled
-       field. The steps of a path such as P.N.T are not tuple entries. */
-    IdTagged.with_names(IdTagged.names(named), met)
-  | _ => phys_equal(named, met) ? met : without_positions(ctx, named)
-  };
+  phys_equal(named, met) ? met : without_positions(ctx, named);
 };
 
 let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
