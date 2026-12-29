@@ -1451,6 +1451,53 @@ let select_across_pastes =
     )
   );
 
+/* The paste both expands a livelit and opens a comment after it.
+   The inner offset belongs to the comment. */
+let livelit_comment =
+  Alcotest.test_case(
+    "expanding a pasted livelit leaves the caret in the following comment",
+    `Quick,
+    () => {
+      let play = keys =>
+        run(
+          ~attempt=_ => (),
+          ~observe=
+            (_, key, _, after) =>
+              switch (key) {
+              | Redo
+              | Edit(Insert("x")) =>
+                let z = zipper(after);
+                let (left, _) = z.relatives.siblings;
+                Alcotest.(check(bool))(
+                  "livelit",
+                  true,
+                  switch (List.last(left)) {
+                  | Some(Projector({ kind: Livelit, _ })) => true
+                  | _ => false
+                  },
+                );
+                Alcotest.(check(option(string)))(
+                  "inside comment",
+                  Some(Poly.equal(key, Redo) ? "##" : "#x#"),
+                  Zipper.caret_token(z),
+                );
+              | _ => ()
+              },
+          keys @ [Undo, Redo, Edit(Insert("x"))],
+        );
+      List.iter(["^slider", "^emotion"], ~f=name =>
+        play([Edit(Paste("=")), Edit(Paste(name ++ " #"))])
+      );
+      let stop = Util.Point.mk(~row=1, ~col=10);
+      play([
+        Edit(Paste("#ab#\n#^slider #\n#c#")),
+        Edit(Select(PointToPoint((at(2), stop)))),
+        Edit(Copy),
+        PasteClipboard,
+      ]);
+    },
+  );
+
 let tests = (
   "Edit Sequence",
   [
@@ -1466,6 +1513,7 @@ let tests = (
     point_before_function,
     shown_twice,
     recut_caret,
+    livelit_comment,
     ...law(
          ~quick=2,
          ~parts=20,
