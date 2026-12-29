@@ -429,114 +429,6 @@ let check = ((ty, arms)) => Coverage.check(arms, to_typ(ty));
 let covered = (~holes, arms: list(C.t), v: C.t): bool =>
   List.exists(arms, ~f=matches(~holes, _, v));
 
-/* Try actual types in place of each ?. For a sum it suffices to try its
-   variants one at a time: if every value matches, so does every value of
-   the smaller sum. A constructor not in the patterns can use only wildcard
-   rows. Below the first layer Bool also represents the infinite types:
-   covering one of those needs wildcard rows, which cover Bool too. */
-let rec candidates =
-        (~conflict, ~shared=false, ~outer=true, ty: ty, arms: list(C.t))
-        : list(ty) => {
-  let candidates = candidates(~conflict);
-  switch (ty) {
-  | Unknown =>
-    let shapes: list(ty) =
-      List.filter_map(
-        arms,
-        ~f=
-          fun
-          | Tuple(ps) =>
-            Some(Tuple(List.map(ps, ~f=_ => (NoLabel, Unknown))))
-          | Ap("nil" | "cons", _) => Some(List(Unknown))
-          | Ap(c, None) when c == Token.true_ || c == Token.false_ =>
-            Some(Bool)
-          | Ap(c, arg) when Token.is_ctr(c) =>
-            Some(Sum([(c, Option.map(arg, ~f=_ => Unknown))]))
-          | _ => None,
-      )
-      |> List.dedup_and_sort(~compare=Poly.compare);
-    /* A later tuple field, a list element or a recursive payload
-       can be reached in more than one branch. The converse is safe
-       when all patterns at every such position offer at most one
-       constructor family. Literals need a wildcard at any type. */
-    if (shared && List.length(shapes) > 1) {
-      conflict();
-    };
-    let base = outer ? [Int, SInt, Nat, Float, String, List(Bool)] : [];
-    let shapes =
-      List.dedup_and_sort([Bool, ...shapes], ~compare=Poly.compare);
-    base
-    @ List.concat_map(shapes, ~f=t =>
-        candidates(~outer=false, ~shared, t, arms)
-      );
-  | Tuple(fields) =>
-    let rows =
-      List.filter_map(
-        arms,
-        ~f=
-          fun
-          | Tuple(ps) when List.length(ps) == List.length(fields) =>
-            Some(ps)
-          | _ => None,
-      );
-    List.mapi(fields, ~f=(i, (label, t)) =>
-      candidates(
-        ~outer,
-        ~shared=shared || i > 0,
-        t,
-        List.map(rows, ~f=ps => List.nth_exn(ps, i)),
-      )
-      |> List.map(~f=t => (label, t))
-    )
-    |> product
-    |> List.map(~f=ts => Tuple(ts));
-  | List(t) =>
-    let rec heads = (p: C.t) =>
-      switch (p) {
-      | Ap("cons", Some(Tuple([h, tl]))) => [h, ...heads(tl)]
-      | _ => []
-      };
-    candidates(~outer, ~shared=true, t, List.concat_map(arms, ~f=heads))
-    |> List.map(~f=t => List(t));
-  | Sum(variants) =>
-    List.map(
-      variants,
-      ~f=
-        fun
-        | (c, None) => [(c, None)]
-        | (c, Some(t)) => {
-            let args =
-              List.filter_map(
-                arms,
-                ~f=
-                  fun
-                  | Ap(d, Some(p)) when c == d => Some(p)
-                  | _ => None,
-              );
-            candidates(~outer, ~shared, t, args)
-            |> List.map(~f=t => (c, Some(t)));
-          },
-    )
-    |> product
-    |> List.map(~f=vs => Sum(vs))
-  | Chain(t) =>
-    let rec payload = (p: C.t) =>
-      switch (p) {
-      | Ap("C0", arg) => arg
-      | Ap("C1", Some(p)) => payload(p)
-      | _ => None
-      };
-    candidates(~outer, ~shared=true, t, List.filter_map(arms, ~f=payload))
-    |> List.map(~f=t => Chain(t));
-  | Bool
-  | Int
-  | SInt
-  | Nat
-  | Float
-  | String => [ty]
-  };
-};
-
 let pair_type = (a, b) => Tuple([(NoLabel, a), (NoLabel, b)]);
 let unknown_types: list(ty) = [
   Unknown,
@@ -550,206 +442,18 @@ let unknown_types: list(ty) = [
   Sum([("Box", Some(Unknown)), ("Empty", None)]),
 ];
 
-/* Two groups may cover different types, or have just one in common.
-   Put them on opposite sides of a Boolean, or at different positions
-   of a list or chain. The branches may choose different types. */
-let groups = rs => {
-  let group = () =>
-    QCheck.Gen.oneof_list(
-      C.[
-        [true_, false_],
-        [nil, cons(Truth, Truth)],
-        [Tuple([])],
-        [Tuple([Truth, Truth])],
-        [Ap("A", None)],
-        [Ap("B", Some(Truth))],
-        [Hole(None)],
-        [big(0)],
-        [true_],
-        [nil],
-        [cons(Truth, Truth)],
-      ],
-      rs,
-    );
-  let left = group() @ (QCheck.Gen.bool(rs) ? group() : []);
-  (left, group());
-};
-
-let shared_unknown = rs => {
-  let (left, right) = groups(rs);
-  let tuples =
-    List.map(left, ~f=p => C.Tuple([C.true_, p]))
-    @ List.map(right, ~f=p => C.Tuple([C.false_, p]));
-  let lists =
-    [C.nil]
-    @ List.map(left, ~f=p => C.cons(p, C.nil))
-    @ List.map(right, ~f=p => C.cons(Truth, C.cons(p, Truth)));
-  let last = p => C.Ap("C0", Some(p));
-  let next = p => C.Ap("C1", Some(p));
-  let chains =
-    List.map(left, ~f=last)
-    @ List.map(right, ~f=p => next(last(p)))
-    @ [next(next(Truth))];
-  QCheck.Gen.oneof_list(
-    [
-      (Chain(Unknown), chains),
-      (pair_type(Bool, Unknown), tuples),
-      (Unknown, tuples),
-      (List(Unknown), lists),
-      (Unknown, lists),
-      (Unknown, left @ right),
-    ],
-    rs,
-  );
-};
-
-let unknown_matches = {
-  let mixed =
+/* A `?` that the patterns say nothing of, or contradict each other at, is
+   what the matrix gets. */
+let unknown_matches =
+  matches_from(
     gen_match(~min_arms=0, QCheck.Gen.oneof_list(unknown_types), ty =>
       QCheck.Gen.oneof_weighted([
         (1, gen_hole),
         (1, QCheck.Gen.return(C.Truth)),
         (16, gen_own_pat(~clean=true, ty)),
       ])
-    );
-  matches_from(
-    QCheck.Gen.oneof_weighted([(3, mixed), (2, shared_unknown)]),
+    ),
   );
-};
-
-let converse = QuickAndSlow.aim(~minimum=600, "both directions");
-let local_only =
-  QuickAndSlow.aim(~minimum=1, "only covered branch by branch");
-
-let missing_at_every_candidate = ((ty, arms)) => {
-  let complete = t =>
-    switch (check((t, arms)).exhaustiveness) {
-    | Exhaustive => true
-    | Inexhaustive(_) => false
-    };
-  let shared_choice = ref(false);
-  let types = candidates(~conflict=() => shared_choice := true, ty, arms);
-  if (! shared_choice^) {
-    QuickAndSlow.reach(converse);
-  };
-  let accepted = complete(ty);
-  switch (List.find(types, ~f=complete)) {
-  | None when accepted && shared_choice^ =>
-    QuickAndSlow.reach(local_only);
-    true;
-  | None => !accepted
-  | Some(t) =>
-    /* No exception to this direction. Check the concrete candidate
-       independently, too, with a value for every observable case. */
-    let vs = values(t);
-    accepted
-    && !List.is_empty(vs)
-    && List.for_all(vs, ~f=covered(~holes=true, arms))
-    || QCheck.Test.fail_report("expected coverage at " ++ show_ty(t));
-  };
-};
-
-/* R(a,b) = +C0(a) +C1(R(...)). Look through exactly one C1, so
-   swapping the arguments exposes two independent choices, while
-   growing one of them can expose a second use of a. */
-[@deriving show({ with_path: false })]
-type step =
-  | Swap
-  | Grow
-  | Keep;
-
-let recursive_application = (step, a, b) => {
-  open IdTagged.FreshGrammar;
-  let apply = (r, x, y) => Typ.typ_param_ap(r, Typ.typ_tuple([x, y]));
-  let x = Typ.var("a");
-  let y = Typ.var("b");
-  let (first, second) =
-    switch (step) {
-    | Swap => (y, x)
-    | Grow => (Typ.list(x), y)
-    | Keep => (x, Typ.list(y))
-    };
-  let next = apply(Typ.var("R"), first, second);
-  let body = variants_to_typ(chain(x, next));
-  let params = TPat.tuple([TPat.var("a"), TPat.var("b")]);
-  let r = Typ.rec_(TPat.var("R"), Typ.typ_abs(params, body));
-  Language.Typ.normalize(Ctx.empty, apply(r, to_typ(a), to_typ(b)));
-};
-
-let recursive_matches =
-  QCheck.make(
-    ~print=
-      ((step, left, right)) =>
-        show_step(step)
-        ++ "\n"
-        ++ String.concat(~sep=" | ", List.map(left, ~f=C.show))
-        ++ "\n"
-        ++ String.concat(~sep=" | ", List.map(right, ~f=C.show)),
-    rs => {
-      let (left, right) = groups(rs);
-      (QCheck.Gen.oneof_list([Swap, Grow, Keep], rs), left, right);
-    },
-  );
-
-let swapped = QuickAndSlow.aim(~minimum=1, "swapped");
-let growing = QuickAndSlow.aim(~minimum=1, "nested");
-let kept = QuickAndSlow.aim(~minimum=1, "unchanged");
-let recursive_converse = QuickAndSlow.aim(~minimum=1, "both directions");
-
-let missing_at_every_application = ((step, left, right)) => {
-  let last = p => C.Ap("C0", Some(p));
-  let next = p => C.Ap("C1", Some(p));
-  let later =
-    switch (step) {
-    | Grow => [C.nil, ...List.map(right, ~f=p => C.cons(p, Truth))]
-    | Swap
-    | Keep => right
-    };
-  let arms =
-    List.map(left, ~f=last)
-    @ List.map(later, ~f=p => next(last(p)))
-    @ [next(next(Truth))];
-  let complete = ((a, b)) =>
-    switch (
-      Coverage.check(arms, recursive_application(step, a, b)).exhaustiveness
-    ) {
-    | Exhaustive => true
-    | Inexhaustive(_) => false
-    };
-  let shared_choice = ref(false);
-  let choices = (~shared=false, ps) =>
-    candidates(~conflict=() => shared_choice := true, ~shared, Unknown, ps);
-  let (actual, types) =
-    switch (step) {
-    | Swap =>
-      QuickAndSlow.reach(swapped);
-      (
-        (Unknown, Unknown),
-        List.cartesian_product(choices(left), choices(right)),
-      );
-    | Grow
-    | Keep =>
-      QuickAndSlow.reach(step == Grow ? growing : kept);
-      (
-        (Unknown, Bool),
-        List.map(choices(~shared=true, left @ right), ~f=t => (t, Bool)),
-      );
-    };
-  if (! shared_choice^) {
-    QuickAndSlow.reach(recursive_converse);
-  };
-  let accepted = complete(actual);
-  switch (List.find(types, ~f=complete)) {
-  | None => !accepted || shared_choice^
-  | Some((a, b)) =>
-    accepted
-    || QCheck.Test.fail_reportf(
-         "complete at R(%s,%s)",
-         show_ty(a),
-         show_ty(b),
-       )
-  };
-};
 
 /* Baselines count recursive calls on dev (862454e091), at two sizes
    for each family. */
@@ -1262,6 +966,20 @@ let is_redundant = (map, p, expected) => {
   List.mem(arm.marks, Mark.Redundant, ~equal=(==));
 };
 
+/* The one case of a generated program, which owns the coverage verdict, even
+   under declarations and a function. */
+let the_case = map => {
+  let rules = (e: Exp.term) =>
+    switch (e) {
+    | Match(_, rules) => Some(rules)
+    /* The generator writes no other. */
+    | _ => None
+    };
+  let info =
+    Test_Statics_Prelude.info_where(map, e => Option.is_some(rules(e)));
+  (info, Option.value_exn(rules(info.user_term.term)));
+};
+
 let inspect = (src, arms) => {
   open Test_Statics_Prelude;
   let (map, elab) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
@@ -1278,15 +996,7 @@ let inspect = (src, arms) => {
              | mark => failwith(show_issue(Marks([mark]))),
          ),
      );
-  let info =
-    info_where(
-      map,
-      fun
-      | Match(_) => true
-      /* Only the generated case owns the coverage verdict, even
-         under declarations and a function. */
-      | _ => false,
-    );
+  let (info, rules) = the_case(map);
   let missing =
     switch (info.marks) {
     | [] => None
@@ -1296,15 +1006,9 @@ let inspect = (src, arms) => {
     | marks => failwith(show_issue(Marks(marks)))
     };
   let redundant =
-    switch (info.user_term.term) {
-    | Match(_, rules) =>
-      List.filter_mapi(
-        List.zip_exn(rules, arms), ~f=(i, ((p, _), expected)) => {
-        is_redundant(map, p, expected) ? Some(i) : None
-      })
-    /* The predicate passed to info_where selects only Match. */
-    | _ => failwith(src)
-    };
+    List.filter_mapi(List.zip_exn(rules, arms), ~f=(i, ((p, _), expected)) =>
+      is_redundant(map, p, expected) ? Some(i) : None
+    );
   {
     missing,
     redundant,
@@ -1510,18 +1214,350 @@ let literal_arms_leave_a_fresh_literal = ((ty, arms)) =>
        }
      );
 
+/* A case on a value of type `?` is the same case on one of the type that its
+   patterns say. That type is found here from the patterns at one place at a time,
+   all arms at once. Statics finds the type of each arm, and what they have in
+   common. */
+module Said = {
+  type sum = {
+    /* as it is written where nothing says more of it */
+    name: string,
+    constructors: list((string, option(holds))),
+  }
+  and holds =
+    | Known
+    /* `?`, or the parameter of the sum */
+    | Open
+    /* a pair of `?` and the sum itself */
+    | Open_and_itself;
+
+  type pat =
+    /* `_` or `?`, which say nothing */
+    | Silent(string)
+    /* of the type first named: `1`, `true` or `(_ : Bool)` */
+    | Leaf(string, string)
+    | Nil
+    | Cons(pat, pat)
+    | Tuple(list((option(string), pat)))
+    | Ctr(string, string, option(pat));
+
+  /* `A` is of the last of the two sums that have one, and must be ascribed to
+     be of the other. */
+  let sums = [
+    {
+      name: "S",
+      constructors: [("A", None), ("B", Some(Known))],
+    },
+    {
+      name: "U",
+      constructors: [("A", None), ("E", None), ("F", Some(Known))],
+    },
+    {
+      name: "P(?)",
+      constructors: [("N", None), ("J", Some(Open))],
+    },
+    {
+      name: "Box",
+      constructors: [("K", Some(Open)), ("M", None)],
+    },
+    {
+      name: "G",
+      constructors: [("Y", None), ("W", Some(Open_and_itself))],
+    },
+  ];
+  let prefix = "type S = +A +B(Bool) in type U = +A +E +F(Int) in type P(a) = +N +J(a) in type Box = +K(?) +M in type G = +Y +W(?, G) in ";
+  let sum_named = name =>
+    List.find_exn(sums, ~f=sum => String.equal(sum.name, name));
+
+  let commas = String.concat(~sep=", ", _);
+  let entry = (eq, print, (label, x)) =>
+    Option.value_map(label, ~default="", ~f=l => l ++ eq) ++ print(x);
+  let rec print = (p: pat): string =>
+    switch (p) {
+    | Silent(text)
+    | Leaf(_, text) => text
+    | Nil => "[]"
+    | Cons(hd, tl) => "(" ++ print(hd) ++ " :: " ++ print(tl) ++ ")"
+    | Tuple(ps) => "(" ++ commas(List.map(ps, ~f=entry("=", print))) ++ ")"
+    | Ctr("S", "A", _) => "(A : S)"
+    | Ctr(_, c, None) => c
+    | Ctr(_, c, Some(p)) => c ++ "(" ++ print(p) ++ ")"
+    };
+
+  type form =
+    | Of_leaf(string)
+    | Of_list
+    | Of_tuple(list(option(string)))
+    | Of_sum(string);
+  let form = (p: pat): option(form) =>
+    switch (p) {
+    | Silent(_) => None
+    | Leaf(typ, _) => Some(Of_leaf(typ))
+    | Nil
+    | Cons(_) => Some(Of_list)
+    | Tuple(ps) =>
+      Some(
+        Of_tuple(List.sort(List.map(ps, ~f=fst), ~compare=Poly.compare)),
+      )
+    | Ctr(sum, _, _) => Some(Of_sum(sum))
+    };
+
+  let rec elements = (p: pat): list(pat) =>
+    switch (p) {
+    | Cons(hd, tl) => [hd, ...elements(tl)]
+    | Silent(_)
+    | Leaf(_)
+    | Nil
+    | Tuple(_)
+    | Ctr(_) => []
+    };
+  let fields = (p: pat) =>
+    switch (p) {
+    | Tuple(ps) => Some(ps)
+    | Silent(_)
+    | Leaf(_)
+    | Nil
+    | Cons(_)
+    | Ctr(_) => None
+    };
+  let argument_of = (c, p: pat) =>
+    switch (p) {
+    | Ctr(_, d, arg) when String.equal(c, d) => arg
+    | Ctr(_)
+    | Silent(_)
+    | Leaf(_)
+    | Nil
+    | Cons(_)
+    | Tuple(_) => None
+    };
+
+  /* What the patterns at one place say of it */
+  let rec said = (~contradiction, ps: list(pat)): string => {
+    let said = said(~contradiction);
+    switch (
+      List.filter_map(ps, ~f=form)
+      |> List.dedup_and_sort(~compare=Poly.compare)
+    ) {
+    | [] => "?"
+    | [_, _, ..._] =>
+      contradiction();
+      "?";
+    | [Of_leaf(typ)] => typ
+    | [Of_list] => "[" ++ said(List.concat_map(ps, ~f=elements)) ++ "]"
+    | [Of_tuple(_)] =>
+      let rows = List.filter_map(ps, ~f=fields);
+      let field = (i, (label, _)) => {
+        let at = row =>
+          switch (label) {
+          | None => snd(List.nth_exn(row, i))
+          | Some(_) => List.Assoc.find_exn(row, label, ~equal=Poly.equal)
+          };
+        (label, said(List.map(rows, ~f=at)));
+      };
+      let entries = List.mapi(List.hd_exn(rows), ~f=field);
+      "(" ++ commas(List.map(entries, ~f=entry("=", Fn.id))) ++ ")";
+    | [Of_sum(name)] =>
+      let arguments = c => List.filter_map(ps, ~f=argument_of(c));
+      let { constructors, _ } = sum_named(name);
+      /* written out where a payload that is not known is told */
+      let told =
+        List.exists(constructors, ~f=((c, holds)) =>
+          switch (holds) {
+          | None
+          | Some(Known) => false
+          | Some(Open | Open_and_itself) =>
+            List.exists(arguments(c), ~f=p => Option.is_some(form(p)))
+          }
+        );
+      let variant = ((c, holds)) =>
+        switch (holds) {
+        | None => "+" ++ c
+        | Some(Known) => failwith("no sum has both kinds of payload")
+        | Some(Open) => "+" ++ c ++ "(" ++ said(arguments(c)) ++ ")"
+        | Some(Open_and_itself) =>
+          let rows = List.filter_map(arguments(c), ~f=fields);
+          let column = i => List.map(rows, ~f=r => snd(List.nth_exn(r, i)));
+          let rest = said(column(1));
+          let rest = String.equal(rest, "?") ? name : rest;
+          "+" ++ c ++ "(" ++ said(column(0)) ++ ", " ++ rest ++ ")";
+        };
+      told
+        ? "("
+          ++ String.concat(~sep=" ", List.map(constructors, ~f=variant))
+          ++ ")"
+        : name;
+    };
+  };
+
+  /* Mostly of one form at each place, so that the arms agree. [shape] is what
+     they are drawn at. */
+  type shape =
+    | At_int
+    | At_bool
+    | At_list(shape)
+    | At_tuple(list((option(string), shape)))
+    | At_sum(sum, shape);
+  let rec gen_shape = (depth, rs): shape => {
+    open QCheck.Gen;
+    let sub = () => gen_shape(depth - 1, rs);
+    let leaf = rs =>
+      oneof_weighted([(1, return(At_int)), (3, return(At_bool))], rs);
+    if (depth == 0) {
+      leaf(rs);
+    } else {
+      switch (int_bound(9, rs)) {
+      | 0 => leaf(rs)
+      | 1
+      | 2 => At_list(sub())
+      | 3
+      | 4 => At_tuple([(None, sub()), (None, sub())])
+      /* of another size, as a label can be what the other tuple lacks */
+      | 5 =>
+        At_tuple([
+          (Some("l"), sub()),
+          (Some("m"), sub()),
+          (Some("r"), sub()),
+        ])
+      | _ => At_sum(oneof_list(sums, rs), sub())
+      };
+    };
+  };
+  /* At another shape one time in [stray], for contradictions, but not where the
+     type is known. */
+  let rec gen_at = (~stray, ~is_known=false, shape, rs): pat => {
+    open QCheck.Gen;
+    let at = (shape, rs) => gen_at(~stray, shape, rs);
+    switch (int_bound(19, rs)) {
+    | 0
+    | 1
+    | 2 => Silent("_")
+    | 3 => Silent("?")
+    | _ when !is_known && stray > 0 && int_bound(stray, rs) == 0 =>
+      gen_at(~stray=0, gen_shape(1, rs), rs)
+    | _ =>
+      switch (shape) {
+      | At_int => Leaf("Int", oneof_list(["0", "1"], rs))
+      | At_bool =>
+        Leaf("Bool", oneof_list(["true", "false", "(_ : Bool)"], rs))
+      | At_list(elem) =>
+        switch (int_bound(4, rs)) {
+        | 0
+        | 1 => Nil
+        | 2 => Cons(at(elem, rs), Nil)
+        | 3 => Cons(at(elem, rs), Silent("_"))
+        | _ => Cons(at(elem, rs), Cons(at(elem, rs), Silent("_")))
+        }
+      | At_tuple(entries) =>
+        let ps = List.map(entries, ~f=((l, shape)) => (l, at(shape, rs)));
+        let labeled =
+          List.exists(entries, ~f=((l, _)) => Option.is_some(l));
+        Tuple(labeled && int_bound(2, rs) == 0 ? List.rev(ps) : ps);
+      | At_sum({ name, constructors }, inner) =>
+        let (c, holds) = oneof_list(constructors, rs);
+        let argument =
+          switch (holds) {
+          | None => None
+          | Some(Known) =>
+            Some(
+              gen_at(
+                ~stray,
+                ~is_known=true,
+                String.equal(name, "S") ? At_bool : At_int,
+                rs,
+              ),
+            )
+          | Some(Open) => Some(at(inner, rs))
+          | Some(Open_and_itself) =>
+            let rest =
+              switch (int_bound(3, rs)) {
+              | 0
+              | 1 => Silent("_")
+              | 2 => Ctr("G", "Y", None)
+              | _ => gen_at(~stray, ~is_known=true, shape, rs)
+              };
+            Some(Tuple([(None, at(inner, rs)), (None, rest)]));
+          };
+        Ctr(name, c, argument);
+      }
+    };
+  };
+
+  let gen = rs => {
+    let shape = gen_shape(2, rs);
+    QCheck.Gen.(list_size(int_range(1, 5), gen_at(~stray=12, shape), rs));
+  };
+
+  /* The missing case, whatever other marks there are */
+  let missing_case = src => {
+    let (map, _) = StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+    List.find_map(fst(the_case(map)).marks, ~f=mark =>
+      switch (mark) {
+      | InexhaustiveMatch(_, _, example) => Some(example)
+      /* The arms are of one type, so there is no other mark on it. */
+      | mark => failwith(Mark.show(mark))
+      }
+    );
+  };
+
+  let case = (annotation, ps) =>
+    prefix
+    ++ "fun (x : "
+    ++ annotation
+    ++ ") -> case x "
+    ++ Test_Statics_Prelude.numbered_arms(List.map(ps, ~f=print))
+    ++ " end";
+
+  let contradictory = QuickAndSlow.aim(~minimum=100, "with a contradiction");
+  let agreeing = QuickAndSlow.aim(~minimum=300, "all of one type");
+  let incomplete = QuickAndSlow.aim(~minimum=300, "with a missing case");
+  let complete = QuickAndSlow.aim(~minimum=100, "complete");
+
+  let law =
+    QuickAndSlow.law(
+      ~quick=30,
+      ~count=1200,
+      ~aims=[contradictory, agreeing, incomplete, complete],
+      "a_case_on_unknown_misses_what_it_does_at_what_its_patterns_say",
+      QCheck.make(
+        ~print=
+          ps =>
+            case("?", ps)
+            ++ "\n"
+            ++ case(said(~contradiction=ignore, ps), ps),
+        ~shrink=QCheck.Shrink.list,
+        gen,
+      ),
+      ps => {
+        let contradicts = ref(false);
+        let typ = said(~contradiction=() => contradicts := true, ps);
+        let missing = missing_case(case("?", ps));
+        let missing_at_typ = missing_case(case(typ, ps));
+        QuickAndSlow.reach(contradicts^ ? contradictory : agreeing);
+        QuickAndSlow.reach(Option.is_none(missing) ? complete : incomplete);
+        let show = Option.value_map(~default="complete", ~f=Any.show);
+        Option.equal(Any.fast_equal, missing, missing_at_typ)
+        || QCheck.Test.fail_reportf(
+             "at ?: %s\nat %s: %s",
+             show(missing),
+             typ,
+             show(missing_at_typ),
+           );
+      },
+    );
+};
+
 let tests = (
   "Pattern Coverage Laws",
   List.concat([
     program_law,
     evaluator_law,
+    Said.law,
     QuickAndSlow.law(
-      ~quick=30,
+      ~quick=60,
       ~count=1200,
-      ~aims=[converse, local_only],
-      "missing_at_every_candidate",
+      "only_an_arm_for_every_value_covers_an_unknown",
       unknown_matches,
-      missing_at_every_candidate,
+      every_value_has_a_possible_arm,
     ),
     QuickAndSlow.law(
       ~quick=60,
@@ -1540,14 +1576,6 @@ let tests = (
       example_can_miss_all_arms,
     ),
     [matrix_work],
-    QuickAndSlow.law(
-      ~quick=6,
-      ~count=180,
-      ~aims=[swapped, growing, kept, recursive_converse],
-      "missing_at_every_recursive_application",
-      recursive_matches,
-      missing_at_every_application,
-    ),
     QuickAndSlow.law(
       ~quick=50,
       ~count=500,
