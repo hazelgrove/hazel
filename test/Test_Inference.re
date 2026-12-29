@@ -19,6 +19,12 @@ let leave_out =
     /* the function itself */
     | _ => e
     };
+  let use = instance => {
+    let f = bare(instance);
+    left_out :=
+      Id.Map.set(left_out^, ~key=Exp.rep_id(f), ~data=Exp.rep_id(instance));
+    f;
+  };
   let e =
     Exp.map_term(
       ~f_exp=
@@ -30,17 +36,10 @@ let leave_out =
             continue(f);
           | Ap(direction, { term: TypAp(_), _ } as instance, arg)
               when !constructors_only =>
-            let f = bare(instance);
-            left_out :=
-              Id.Map.set(
-                left_out^,
-                ~key=Exp.rep_id(f),
-                ~data=Exp.rep_id(instance),
-              );
-            continue({
-              ...e,
-              term: Ap(direction, f, arg),
-            });
+            continue({...e, term: Ap(direction, use(instance), arg)})
+          | DeferredAp({ term: TypAp(_), _ } as instance, args)
+              when !constructors_only =>
+            continue({...e, term: DeferredAp(use(instance), args)})
           /* Keep other explicit instances used as values. */
           | _ => continue(e)
           },
@@ -758,6 +757,14 @@ let tuple_examples = {
       id ++ "id@<[Option(Int)]>([None@<Int>,Some@<Int>(1)])",
       Ok("[None@<Int>,Some@<Int>(1)]"),
     ),
+    (
+      "let f : (a,Int) -> a = fun (x,_) -> x in let p = f@<(x=Int)>(_,1)(x=1) in (p :: [1]) == [p,p]",
+      Ok("true"),
+    ),
+    (
+      "let f : (Int,a) -> a = fun (_,x) -> x in f@<(x=Int,y=Int)>(1,_)(x=3,y=2)",
+      Ok("(x=3,y=2)"),
+    ),
     /* The singleton type of q cannot put a label around p. */
     (id ++ fields ++ mixed ++ "([p,q])", Ok("[(a=1,2),(b=(a=1,2))]")),
     (id ++ fields ++ mixed ++ "([q,p])", Ok("[(b=(a=1,2)),(a=1,2)]")),
@@ -1011,6 +1018,9 @@ let nested_examples = {
     ++ "let o : Option((a=Int,b=Int)) = id@<Option((a=Int,b=Int))>(Some(b=3,a=1)) in o",
     id
     ++ "let o : Option((a=Int,b=Int)) = id@<Option((a=Int,b=Int))>(id@<Option((a=Int,b=Int))>(Some(3,1))) in o",
+    pair ++ "pair@<(x=Int)>((x=1),?)",
+    pair ++ "pair@<(x=Int)>(?,(x=1))",
+    pair ++ "pair@<(Int,Int)>((1,2),?)",
     id ++ "id@<[Bool]>([id@<Bool>(false)])",
     id ++ "id@<[[Int]]>([id@<[Int]>(5 :: [])])",
     "type T(a) = + E(Int) in let w : T(Int) = E@<Int>(1) in E@<Int>(2) :: [w]",

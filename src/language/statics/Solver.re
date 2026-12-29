@@ -431,8 +431,16 @@ let solve =
     let labeled = ((_, (ctx, ty))) =>
       LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty);
     let tuple = !List.is_empty(joined) && List.exists(givens, ~f=labeled);
+    /* A value typed ? says less than a tuple literal, even if
+       supplied by a parameter of a callback. It can fill what the
+       literal leaves unknown, but cannot erase its shape. */
+    let has_shape =
+      List.exists(givens, ~f=((origin, (_, ty))) =>
+        Poly.equal(origin, FromLiteral) && !Typ.is_unknown(ty)
+      );
     let types =
       List.filter(givens, ~f=((origin, (_, ty: Typ.t))) =>
+        !(has_shape && is_unsought(ty)) &&
         switch (origin) {
         /* A parameter without any argument of its own, as in
            f(None, (1,2)), cannot outrank the tuple literal. */

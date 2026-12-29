@@ -104,7 +104,10 @@ let rec is_looking = (t: t): bool =>
   !List.is_empty(t.uses) || Option.exists(t.around, ~f=is_looking);
 
 let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
-  if (is_looking(t) && (Typ.is_open(expected) || Typ.is_open(given))) {
+  /* A deferred slot supplies no value. It can receive its argument
+     later, so it must not count as an argument of type ?. */
+  if (is_looking(t) && !Exp.is_deferral(e)
+      && (Typ.is_open(expected) || Typ.is_open(given))) {
     let source: Solver.source =
       switch (e.term) {
       | Tuple(_) => Literal
