@@ -3466,6 +3466,51 @@ module Abstract = {
     public_result(package("", mk ++ key, kept) ++ path ++ ".read(p.k)", "0");
   };
 
+  /* Inside a signature a sibling's call can determine a member's
+     type, by an equation or by the identity of that very call. */
+  let sibling_call = e => {
+    let d = e.d;
+    let (shape, body) =
+      d.int_
+        ? (
+          "{type T=Int;let x:T;let read:T -> Int}",
+          "{type T=Int;let x=0;let read(n:Int)=n}",
+        )
+        : (hidden, implementation(e, e.repr, false));
+    let (declaration, maker, path) =
+      d.shadow
+        ? (
+          "module P:{let mk:Int -> Id}",
+          "module P={let mk(n:Int):Id=" ++ body ++ "}",
+          "P.mk",
+        )
+        : ("let mk:Int -> Id", "let mk(n:Int):Id=" ++ body, "mk");
+    let source = path ++ "(1)";
+    let (alias, field) =
+      d.other_first
+        ? (fmt("type U=%s.T; ", source), "U") : ("", source ++ ".T");
+    let client = value =>
+      fmt(
+        "type Id=%s in type S={%s; %slet v:%s} in module M:S={%s; %slet v=%s} in M.%s.read(M.v)",
+        shape,
+        declaration,
+        alias,
+        field,
+        maker,
+        alias,
+        value,
+        source,
+      );
+    public_result(client(source ++ ".x"), "0");
+    if (d.int_) {
+      public_result(client("0"), "0");
+      ignore(reject(client("true")));
+    } else {
+      ignore(reject(client("42")));
+      ignore(reject(client(path ++ "(2).x")));
+    };
+  };
+
   /* Constants have paths too. A let naming a constant and the literal
      itself denote the same argument. */
   let constants = e => {
@@ -3678,6 +3723,15 @@ module Abstract = {
       parametric,
     );
   let hidden_laws = [
+    law(
+      ~aims=[
+        ("visible equation", e => e.d.int_),
+        ("submodule", e => e.d.shadow),
+        ("type member", e => e.d.other_first),
+      ],
+      "the same call through a sibling still names its result",
+      sibling_call,
+    ),
     law(
       ~aims=[
         ("lost argument", e => e.d.int_),
