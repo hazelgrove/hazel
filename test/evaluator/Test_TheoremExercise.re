@@ -468,6 +468,45 @@ module Session = {
     |> Web.Theorems.Model.sexp_of_persistent
     |> Sexplib.Sexp.to_string_hum;
 
+  let kinds = (model: Mode.Model.t) => {
+    let rec go = (step: StepperBase.step_model) =>
+      (
+        switch (step.step_kind) {
+        | SingleStep(_) => "single"
+        | AxiomStep(_) => "axiom"
+        | InductionStep(_) => "induction"
+        | ForallStep(_) => "forall"
+        | AlgebriteStep(_) => "algebrite"
+        | MissingStep(m) =>
+          switch (Calc.get_saved_opt(m.next_steps)) {
+          | Some(AvailableSteps(l)) =>
+            "missing" ++ Int.to_string(List.length(l))
+          | Some(AutoStep(_)) => "auto"
+          | None => "pending"
+          }
+        }
+      )
+      ++ " "
+      ++ (step.next_step |> Option.value_map(~default="", ~f=go));
+    Id.Map.bindings(model.cells.theorem.result.theorems.thm_map)
+    |> List.map(~f=((_, t: Web.Theorems.Model.theorem)) =>
+         go(t.stepper_view.root)
+         ++ (
+           t.stepper_view.root.expr
+           |> Calc.get_saved_opt
+           |> Option.value_map(~default="", ~f=e =>
+                " @ "
+                ++ StringUtil.replace(
+                     StringUtil.regexp("[ \n]+"),
+                     Exp.show(e) |> String.length |> Int.to_string,
+                     " ",
+                   )
+              )
+         )
+       )
+    |> String.concat(~sep="; ");
+  };
+
   let score = (model: Mode.Model.t) =>
     Web.Theorems.Model.get_score(model.cells.theorem.result.theorems);
 
@@ -514,9 +553,9 @@ module Session = {
       thm.stepper_view.root.expr |> Calc.get_saved_exc(~print="the goal");
     let model =
       step(model, AddAxiomStep("assumed", 0, lhs(goal), Right, "assumed"));
-    print_endline("AFTER CITING " ++ steps(model));
+    print_endline("CITED " ++ kinds(model));
     let model = step(model, NextStep(StepForward(0)));
-    print_endline("AFTER STEP " ++ steps(model));
+    print_endline("STEP " ++ kinds(model));
     model;
   };
 
