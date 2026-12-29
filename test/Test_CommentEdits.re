@@ -317,6 +317,9 @@ let probe_cycles = () => {
       "(^^probe(1))",
       "1.^^probe(a+b)",
       "1.^^probe(a+)",
+      "^^probe(a+1)...2",
+      "^^probe(1).x",
+      "^^probe(1)x",
       "^^fold(1) + ^^probe(2)",
     ],
     ~f=text => {

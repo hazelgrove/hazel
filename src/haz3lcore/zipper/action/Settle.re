@@ -395,6 +395,25 @@ let trigger = (~loading=false, ~ci=None, z: Zipper.t, ~root): Zipper.t =>
     loading ? step(~was=z, expanded, ~root) : go(~was=z, expanded, ~root);
   };
 
+/* Whether the key typed last ended an operand that the next one would go on
+   with, or be taken for the end of. A `)` did if it is gone from the left of the
+   caret, with the `^^probe` that it completed: the `in` of `^^probe(1)in` is no
+   part of the `1`. A quote did if the caret is not between quotes: another one
+   opens the `"b"` of `"a""b"`. */
+let ended_operand = (~last: string, z: Zipper.t): bool =>
+  Poly.(z.caret == Outer)
+  && (
+    Token.is_quote_delim(last)
+    || String.equal(last, ")")
+    && !
+         Option.exists(
+           Zipper.neighbor_token(Left, z),
+           ~f=String.is_suffix(~suffix=")"),
+         )
+  )
+  /* A quote or trigger in an unfinished comment is still its text. */
+  && Option.is_none(Zipper.in_comment(z));
+
 let type_text =
     (
       ~loading=false,
@@ -407,25 +426,30 @@ let type_text =
       ~root,
     )
     : option(Zipper.t) => {
-  let typed =
-    OptUtil.fold_left_opt(
-      (z, c) =>
-        Insert.go(~auto_indent, ~apart, c, z, ~root)
-        |> Option.map(~f=z' => {
-             let z' = step(~was=z, z', ~root);
-             let z' =
-               switch (Token.comment(c)) {
-               | Some(UnclosedComment(_))
-                   when Option.is_some(Zipper.in_comment(z')) =>
-                 Reassociate.comments(~root, z')
-               | Some(Comment(_) | UnclosedComment(_) | Whitespace(_))
-               | None => z'
-               };
-             defer_triggers ? z' : trigger(~loading, z', ~root);
-           }),
-      cs,
-      Option.value_map(was, ~default=z, ~f=was => step(~was, z, ~root)),
-    );
+  let rec type_keys = (~apart, z, cs) =>
+    switch (cs) {
+    | [] => Some(z)
+    | [c, ...rest] =>
+      open OptUtil.Syntax;
+      let* next = Insert.go(~auto_indent, ~apart, c, z, ~root);
+      let next = step(~was=z, next, ~root);
+      let next =
+        switch (Token.comment(c)) {
+        | Some(UnclosedComment(_))
+            when Option.is_some(Zipper.in_comment(next)) =>
+          Reassociate.comments(~root, next)
+        | Some(Comment(_) | UnclosedComment(_) | Whitespace(_))
+        | None => next
+        };
+      let next = defer_triggers ? next : trigger(~loading, next, ~root);
+      /* Text restored from a comment or a quote has the same word
+         boundaries as text pasted key by key. */
+      let apart = !List.is_empty(rest) && ended_operand(~last=c, next);
+      type_keys(~apart, next, rest);
+    };
+  let start =
+    Option.value_map(was, ~default=z, ~f=was => step(~was, z, ~root));
+  let typed = type_keys(~apart, start, cs);
   switch (was) {
   | None => typed
   | Some(was) => Option.map(typed, ~f=z => go(~was, z, ~root))
