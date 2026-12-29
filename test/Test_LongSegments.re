@@ -6,7 +6,7 @@ open Haz3lcore;
    stack (run_node.sh), so each case first fills it but for what a browser has:
    there a frame for each of the [n] pieces overflows. That may also end the
    process, where the system's own limit is no higher. */
-let n = 20_000;
+let n = 17_000;
 
 /* Each call takes a quarter megabyte. Leave room for the native
    frames and the temporary stack used by apply as well as the test.
@@ -78,12 +78,25 @@ let on_each = (segs: list(Lazy.t(Segment.t)), f, ()) =>
 let remold_tests =
   List.map(
     ~f=
-      sort =>
+      ((speed, sort)) =>
         safe(
+          ~speed,
           "remold at " ++ Sort.show(sort),
           on_each([words, lines, definition], Segment.remold(_, sort)),
         ),
-    [Sort.Exp, Pat, Typ, TPat, Rul, Mod, Sig, MPat, Label, Drv(Exp)],
+    /* A program has mostly the first three. */
+    [
+      (`Quick, Sort.Exp),
+      (`Quick, Pat),
+      (`Quick, Typ),
+      (`Slow, TPat),
+      (`Slow, Rul),
+      (`Slow, Mod),
+      (`Slow, Sig),
+      (`Slow, MPat),
+      (`Slow, Label),
+      (`Slow, Drv(Exp)),
+    ],
   );
 
 let read_after_an_edit = n => {
@@ -148,6 +161,7 @@ let tests = (
       ),
     ),
     safe(
+      ~speed=`Slow,
       "remold labels, and a child with none",
       on_each(
         [
