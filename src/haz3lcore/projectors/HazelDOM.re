@@ -16,6 +16,8 @@ open IdTagged.FreshGrammar;
 /* Where a fired handler's msg goes, and what a handler that makes none
    does, given the handler and why. */
 type t = {
+  /* Check the original handler before applying even its first argument. */
+  check_handler: DHExp.t => option(string),
   inject: DHExp.t => Ui_effect.t(unit),
   no_msg: (DHExp.t, string) => Ui_effect.t(unit),
 };
@@ -98,35 +100,45 @@ let response = d => {
   (msg, prevent, stop);
 };
 
+let with_handler = (dom: t, handler, run) =>
+  switch (dom.check_handler(handler)) {
+  | Some(reason) => dom.no_msg(handler, reason)
+  | None => run()
+  };
+
 let send = (~custom=false, dom: t, name, handler, payload) => {
   let error = reason => {
     prerr_endline("HazelDOM: " ++ name ++ " handler error: " ++ reason);
     dom.no_msg(handler, reason);
   };
-  switch (msg_of(handler, payload)) {
-  | Error(reason) => error(reason)
-  | Ok(msg) when !custom => dom.inject(msg)
-  | Ok(result) =>
-    switch (response(result)) {
-    | Some((msg, prevent, stop)) =>
-      Effect.Many([
-        prevent ? Effect.Prevent_default : Effect.Ignore,
-        stop ? Effect.Stop_propagation : Effect.Ignore,
-        dom.inject(msg),
-      ])
-    | None => error("expected message, preventDefault and stopPropagation")
+  with_handler(dom, handler, () =>
+    switch (msg_of(handler, payload)) {
+    | Error(reason) => error(reason)
+    | Ok(msg) when !custom => dom.inject(msg)
+    | Ok(result) =>
+      switch (response(result)) {
+      | Some((msg, prevent, stop)) =>
+        Effect.Many([
+          prevent ? Effect.Prevent_default : Effect.Ignore,
+          stop ? Effect.Stop_propagation : Effect.Ignore,
+          dom.inject(msg),
+        ])
+      | None => error("expected message, preventDefault and stopPropagation")
+      }
     }
-  };
+  );
 };
 
 let on_msg = (dom: t, h: DHExp.t) =>
-  if (valid_message(h)) {
-    dom.inject(h);
-  } else {
-    let err = "it is not a value: a hole or an error is in it";
-    prerr_endline("HazelDOM: handler error: " ++ err);
-    dom.no_msg(h, err);
-  };
+  with_handler(dom, h, () =>
+    if (valid_message(h)) {
+      dom.inject(h);
+    } else {
+      let err = "it is not a value: a hole or an error is in it";
+      prerr_endline("HazelDOM: handler error: " ++ err);
+      dom.no_msg(h, err);
+    }
+  );
 
 /* Event names on the page are case sensitive. Keep one listener per
    name and element, replacing the callback when the view changes. */

@@ -123,7 +123,13 @@ let view_args =
     info: {
       id: Id.mk(),
       syntax: segment(src),
-      statics: None,
+      statics: {
+        let term = parse(src);
+        Statics.Map.lookup(
+          Exp.rep_id(term),
+          Test_Statics_Prelude.statics(term),
+        );
+      },
       dynamics: None,
       elaborated: None,
       utility,
@@ -325,9 +331,13 @@ let commit_tests = [
    the program text of each rewrite sent, and the model the projector's own
    actions leave. */
 let fire_in =
-    (~holding=?, ~selector: string, act: H.t => unit, src: string)
+    (~info=?, ~holding=?, ~selector: string, act: H.t => unit, src: string)
     : (list(string), HTMLProj.M.model) => {
   let (args, sent, locals) = view_args(~holding?, src);
+  let args = {
+    ...args,
+    info: Option.value(info, ~default=args.info),
+  };
   act(
     H.select_first_exn(
       H.unsafe_convert_exn(HTMLProj.M.view(args).inline),
@@ -464,6 +474,78 @@ let string_tests = [
 ];
 
 let program_name_tests = [
+  test_case(
+    "events refuse a program binding that shadows a builtin",
+    `Quick,
+    () => {
+      let shadow = {|let string_of_int = fun n -> "mine" in |};
+      let click = node => H.User_actions.click_on(node);
+      let input = node => H.User_actions.input_text(node, ~text="2");
+      let run = (prefix, src, selector, act) => {
+        let (_, info) =
+          Test_LivelitProj.info_of_first_projector(
+            prefix ++ "^^html(" ++ src ++ ")",
+          );
+        fire_in(~info, ~selector, act, src);
+      };
+      let button = {|Button([OnClick(fun h -> Text(string_of_int(1)))], [Text("go")])|};
+      let field = {|Input([OnInput(fun s -> let t = string_of_int(1) in fun h -> Text(t))])|};
+      let custom = {|Button([OnCustom("click", fun e -> let t = string_of_int(1) in (message=(fun h -> Text(t)), preventDefault=false, stopPropagation=false))], [Text("go")])|};
+      List.iter(
+        [
+          (button, "button", click),
+          (field, "input", input),
+          (custom, "button", click),
+        ],
+        ~f=((src, selector, act)) => {
+          let (writes, held) = run(shadow, src, selector, act);
+          check(list(string), "no wrong write", [], writes);
+          let (message, marked) = message_in(~holding=held, src);
+          check(bool, "marked", true, marked);
+          check(
+            bool,
+            "names the capture",
+            true,
+            String.is_substring(
+              Option.value_exn(message),
+              ~substring="string_of_int",
+            ),
+          );
+          let (normal, _) = run("", src, selector, act);
+          check(int, "ordinary builtin", 1, List.length(normal));
+        },
+      );
+      let (_, info) =
+        Test_LivelitProj.info_of_first_projector(
+          shadow ++ "^^html(" ++ button ++ ")",
+        );
+      let (unknown, _) =
+        fire_in(
+          ~info={
+            ...info,
+            statics: None,
+          },
+          ~selector="button",
+          click,
+          button,
+        );
+      check(list(string), "no guess without statics", [], unknown);
+      let independent =
+        {|Div([], [Button([OnClick(fun h -> Text("ok"))], [Text("go")]), |}
+        ++ field
+        ++ "])";
+      let (other, _) = run(shadow, independent, "button", click);
+      check(int, "unrelated capture", 1, List.length(other));
+      let local = {|Button([OnClick(fun h -> let string_of_int = fun n -> "local" in Text(string_of_int(1)))], [Text("go")])|};
+      let (writes, _) = run(shadow, local, "button", click);
+      check(
+        bool,
+        "handler-local binding",
+        true,
+        String.is_substring(only("click", writes), ~substring="local"),
+      );
+    },
+  ),
   test_case(
     "a msg that uses a name only the program defines says so in the box",
     `Quick,
