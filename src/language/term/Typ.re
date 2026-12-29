@@ -4310,9 +4310,19 @@ let at_args = (fn, args) =>
 let sibling_names = (ctx, selection, owner, signature, label) => {
   let through =
     Option.is_some(selection) ? `Module(owner) : `Signature(owner);
-  let members = Sig.members(read_items(~owner=through, signature));
+  /* The normal form of an external definition already carries its
+     name. Only a reference to a sibling has a different name through
+     this owner. Open the signature that way only at such a reference. */
+  let members = Sig.members(ClosedSig.items(Sig.closed(signature)));
+  let through_owner =
+    lazy(Sig.members(read_items(~owner=through, signature)));
+  let sibling = label => {
+    let* raw = Sig.find_type_def(members, label);
+    has_member_ref(raw)
+      ? Sig.find_type_def(Lazy.force(through_owner), label) : None;
+  };
   let rec follow = (seen, label, args) =>
-    switch (Sig.find_type_def(members, label)) {
+    switch (sibling(label)) {
     | Some(def) when !Set.mem(seen, label) =>
       let (head, given) = head_and_args(def);
       let args = given @ args;

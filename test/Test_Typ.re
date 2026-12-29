@@ -3867,6 +3867,44 @@ let normalize_tests = (
   "Typ.normalize",
   IdTagged.FreshGrammar.Typ.[
     test_case(
+      "The names of a module member follow siblings and external aliases once",
+      `Quick,
+      () => {
+        let member = (x, ty) => Sig.type_item(~id=Id.mk(), x, ty);
+        let bind = (ctx, name, items) => {
+          let (ctx, root) =
+            Typ.bind_var(ctx, ~name, ~id=Id.mk(), ~typ=cs(items), ());
+          (ctx, x => Typ.project(Typ.temp(Var(root)), [x]));
+        };
+        let (ctx, a) = bind(Ctx.empty, "A", [member("T", int())]);
+        let (ctx, b) =
+          bind(
+            ctx,
+            "B",
+            [
+              member("U", a("T")),
+              member("V", type_member(TypeRoot("U"))),
+            ],
+          );
+        let (ctx, c) = bind(ctx, "C", [member("W", b("V"))]);
+        let names = ty =>
+          Typ.names_of(Typ.normalize(ctx, ty))
+          |> List.map(~f=(n: IdTagged.IdTag.called) => n.name);
+        check(
+          Alcotest.list(typ),
+          "outside",
+          [b("U"), a("T")],
+          names(b("U")),
+        );
+        check(
+          Alcotest.list(typ),
+          "through a sibling",
+          [c("W"), b("V"), b("U"), a("T")],
+          names(c("W")),
+        );
+      },
+    ),
+    test_case(
       "Type-level beta reduction",
       `Quick,
       () => {
