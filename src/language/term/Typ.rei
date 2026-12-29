@@ -878,6 +878,10 @@ let recursive_def: (TPat.t, t) => alias_def;
    signature hole meets only a copy of that very hole. */
 let meet: (~labels_known: bool=?, Ctx.t, t, t) => option(t);
 
+/* Fill unknowns in a public definition from the checked private
+   instance. The definition keeps its own abstract sibling references. */
+let refine_member: (Ctx.t, t, t) => t;
+
 /* As TypHash.hash, distinguishing signature holes by site as a cast does. */
 let hash_for_cast: t => option(TypHash.t);
 

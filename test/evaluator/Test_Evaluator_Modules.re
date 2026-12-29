@@ -1026,6 +1026,12 @@ let test_casts_through_unknown =
           "{ type T = (Int, Bool) }",
           {|let m : { type T = (Int, ?) } = { type T = (?, Bool) } in m|},
         ),
+        (
+          "{ type T = ?; type V = (T, String); let x = 1 }",
+          {|type S1 = { type T; type V = (T, ?); let x : Int } in
+type S2 = { type T; type V = (T, Bool); let x : Int } in
+module A : S1 = { type T = Int; type V = (Int, String); let x = 1 } in A|},
+        ),
         /* Another label, or another member, could be what the hole is. */
         (
           "{ type T = (?=Int, a=Bool) }:{ type T = (b=Int, a=Bool) }",

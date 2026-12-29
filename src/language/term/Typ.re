@@ -8376,6 +8376,9 @@ type question =
    after some. */
 let steps_to_settle = 100;
 type known = {
+  /* When filling a public equation from a checked implementation,
+     keep references to its abstract siblings on the left. */
+  keep_members: bool,
   /* Whether a pair of tuples whose labels only may fit does not meet. */
   labels_known: bool,
   settled: Lazy.t(Hashtbl.t(question, option(met))),
@@ -8471,6 +8474,15 @@ let lists_all = (side: t, met: t): bool =>
   | _ => true
   };
 
+let member_application = ty => {
+  let (head, _) = head_and_args(ty);
+  switch (term_of(head)) {
+  | TypeMember(_) => true
+  | Path(Select(_, TypeStep, _)) => Option.is_some(dependency(head))
+  | _ => false
+  };
+};
+
 /* Lattice meet on types. This was called 'join' in the 2019 Hazelnut live paper,
    but we're now calling it 'meet' to clarify that Unknown represents the top
    (least precise) element in the precision ordering: specific types dominate Unknown.
@@ -8545,6 +8557,12 @@ let rec meet_within =
   known.steps = known.steps + 1;
   incr(TypWalk.work);
   switch (term_of(ty1), term_of(ty2)) {
+  /* The implementation has already met the private instances.
+     An abstract family application is one such instance, including
+     its arguments. It contributes no public refinement. */
+  | (TypeMember(_) | Path(_) | TypParamAp(_), _)
+      when known.keep_members && member_application(ty1) =>
+    Some(with_unknown(~flipped=true, ~bound, ctx, ty1))
   /* Most pairs are of these. */
   | (Atom(c1), Atom(c2)) =>
     Atom.equal_cls(c1, c2) ? Some(is_first(ty1)) : None
@@ -9939,9 +9957,11 @@ and meet_terms =
 };
 
 let found_meet =
-    (~labels_known=false, ctx: Ctx.t, ty1: t, ty2: t): option(met) => {
+    (~labels_known=false, ~keep_members=false, ctx: Ctx.t, ty1: t, ty2: t)
+    : option(met) => {
   let find = (~by_definitions) => {
     let known = {
+      keep_members,
       labels_known,
       settled: lazy(Hashtbl.Poly.create()),
       inputs: Equality.input_pairs(),
@@ -9994,8 +10014,10 @@ let found_meet =
 let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool =>
   fast_equal(a, b) || Option.exists(found_meet(ctx, a, b), ~f=is_both);
 
-let meet = (~labels_known=?, ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
-  switch (found_meet(~labels_known?, ctx, ty1, ty2)) {
+let combine =
+    (~labels_known=?, ~keep_members=false, ctx: Ctx.t, ty1: t, ty2: t)
+    : option(t) =>
+  switch (found_meet(~labels_known?, ~keep_members, ctx, ty1, ty2)) {
   | None => None
   | Some({ ty, _ }) =>
     /* Only a type built by the comparison can contain its private
@@ -10005,6 +10027,13 @@ let meet = (~labels_known=?, ctx: Ctx.t, ty1: t, ty2: t): option(t) =>
         ? ty : without_positions(ctx, ty),
     )
   };
+
+let meet = (~labels_known=?, ctx, a, b) =>
+  combine(~labels_known?, ctx, a, b);
+
+let refine_member = (ctx, declared, checked) =>
+  combine(~labels_known=true, ~keep_members=true, ctx, declared, checked)
+  |> Option.value(~default=declared);
 
 let has_synswitch =
   somewhere(ty =>
