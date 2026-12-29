@@ -507,12 +507,11 @@ module Session = {
         Theorem(ResultAction(TheoremsAction(TheoremUpdate(n, action)))),
       );
     };
+    let thm =
+      Id.Map.find(model.cells.theorem.result.theorems.thm_map, id)
+      |> Option.value_exn;
     let goal =
-      Id.Map.find(model.cells.theorem.result.theorems.thm_map, id).
-        stepper_view.
-        root.
-        expr
-      |> Calc.get_saved_exc(~print="the goal");
+      thm.stepper_view.root.expr |> Calc.get_saved_exc(~print="the goal");
     let model =
       step(model, AddAxiomStep("assumed", 0, lhs(goal), Right, "assumed"));
     print_endline("AFTER CITING " ++ steps(model));
