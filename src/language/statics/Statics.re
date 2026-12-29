@@ -7439,10 +7439,13 @@ and resolved_utyp_to_info_map_once =
           ),
           Sig(Closed(TypeDecl.closed_of_scopes(scopes))) |> rewrap,
         );
-      | Closed(items) => (
+      | Closed(_) => (
+          /* A term from the evaluator already has a closed signature.
+             Check each item in the outer context with its references to
+             siblings resolved, but keep the signature itself intact. */
           List.map(
             ~f=item => (ctx, item, [], Sig.member_of_item(item), None),
-            ClosedSig.items(items),
+            Typ.resolved_items(s),
           ),
           utyp,
         )

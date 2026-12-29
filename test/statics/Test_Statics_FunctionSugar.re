@@ -221,7 +221,8 @@ let sugar_binds_as_fun =
   );
 
 /* Giving a proof of `(let g(x) = DEF in BODY) == 1` as one of the same with
-   other names. */
+   other names. Keep x and y in scope for both types so that the only
+   question is whether the proofs agree. */
 let proof_types_agree = (name, ~errors as expected, theirs, ours) =>
   Alcotest.test_case(
     name,
@@ -229,7 +230,7 @@ let proof_types_agree = (name, ~errors as expected, theirs, ours) =>
     () => {
       let code =
         Printf.sprintf(
-          "fun (x : Int, y : Int, p : proof_of (%s) == 1 end) -> (p : proof_of (%s) == 1 end)",
+          "let x = 1 in let y = 2 in let f = fun (p : proof_of (%s) == 1 end) -> (p : proof_of (%s) == 1 end) in 0",
           theirs,
           ours,
         );

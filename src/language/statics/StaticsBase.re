@@ -1289,32 +1289,38 @@ let holds_of_definitions =
   go(ty);
 };
 
-/* How many modules are in each other in a value of type [ty], a normalized one. */
-let module_depth: Typ.t => int = {
-  /* VALID for good: it is asked of the type alone. */
-  let table = ObjectTable.create();
-  let rec go = ty =>
-    ObjectTable.find_or_add(table, ty, () =>
-      switch (Typ.term_of(ty)) {
-      | Sig(s) =>
-        1
-        + deepest(
-            List.filter_map(Typ.sig_members(s), ~f=(m: Sig.member) =>
-              switch (m) {
-              | Val(_, ty) => Some(ty)
-              | TypeManifest(_) => None
-              }
-            ),
-          )
-      /* What a function takes is no part of it. */
-      | Arrow(_, ty) => go(ty)
-      /* Any other form has one only in its parts. */
-      | _ => deepest(TypWalk.parts(ty))
-      }
-    )
-  and deepest = tys =>
-    List.fold(tys, ~init=0, ~f=(n, ty) => max(n, go(ty)));
-  go;
+/* A cast acts on results in order and on arguments in reverse.
+   Count nested modules separately for each direction of travel, so
+   an argument inside an argument counts as a result again. */
+let module_depth = {
+  /* VALID for good: only the type and direction matter. */
+  let results = ObjectTable.create();
+  let arguments = ObjectTable.create();
+  let rec go = (~argument, ty: Typ.t) =>
+    ObjectTable.find_or_add(
+      argument ? arguments : results,
+      ty,
+      () => {
+        let deepest = tys =>
+          List.fold(tys, ~init=0, ~f=(n, t) => max(n, go(~argument, t)));
+        switch (ty.term) {
+        | Sig(s) =>
+          (argument || Typ.is_any_module(ty) ? 0 : 1)
+          + deepest(
+              List.filter_map(Typ.sig_members(s), ~f=(m: Sig.member) =>
+                switch (m) {
+                | Val(_, ty) => Some(ty)
+                | TypeManifest(_) => None
+                }
+              ),
+            )
+        | Arrow(param, body) =>
+          max(go(~argument=!argument, param), go(~argument, body))
+        | _ => deepest(TypWalk.parts(ty))
+        };
+      },
+    );
+  (~argument=false, ty) => go(~argument, ty);
 };
 
 /* A cast guarding a member must not drop a hole in the surrounding
@@ -1326,32 +1332,40 @@ let keeping_items = items =>
 /* [ty] with `{ ? }` for each module that is in [level] others, or in fewer if none
    is in it. Those around it are signatures of their members, of which nothing else
    is said, with a hole item, so that a cast to this type leaves their items. */
-let without_modules = (): ((~level: int, Typ.t) => Typ.t) => {
-  let visits_at = Typ.visits_by_depth();
-  let rec go = (~level, ty) =>
-    TypWalk.visit(visits_at(level), ty, () =>
-      switch (Typ.term_of(ty)) {
-      /* What a function takes is as it was: only its results come from it. */
-      | Arrow(ty_in, ty) => Arrow(ty_in, go(~level, ty)) |> Typ.temp
-      | Sig(s) =>
-        level == 0 || module_depth(ty) == 1
-          ? Typ.any_module
-          : {
-            let items =
-              List.map(Typ.resolved_items(s), ~f=item =>
-                Sig.map_typ(
-                  ty =>
-                    !Sig.declares_type(item) && module_depth(ty) > 0
-                      ? go(~level=level - 1, ty)
-                      : Unknown(Internal) |> Typ.temp,
-                  item,
-                )
-              );
-            Sig(Closed(ClosedSig.of_items(keeping_items(items))))
-            |> Typ.temp;
-          }
-      /* Any other form has one only in its parts. */
-      | _ => TypWalk.map_parts(go(~level), ty)
+let without_modules = () => {
+  let results = Typ.visits_by_depth();
+  let arguments = Typ.visits_by_depth();
+  let rec go = (~argument, ~level, ty) =>
+    TypWalk.visit((argument ? arguments : results)(level), ty, () =>
+      if (module_depth(~argument, ty) == 0) {
+        ty;
+      } else {
+        switch (Typ.term_of(ty)) {
+        | Arrow(param, body) =>
+          Arrow(
+            go(~argument=!argument, ~level, param),
+            go(~argument, ~level, body),
+          )
+          |> Typ.temp
+        | Sig(s) when !argument =>
+          level == 0 || module_depth(ty) == 1
+            ? Typ.any_module
+            : {
+              let items =
+                List.map(Typ.resolved_items(s), ~f=item =>
+                  Sig.map_typ(
+                    ty =>
+                      !Sig.declares_type(item) && module_depth(ty) > 0
+                        ? go(~argument, ~level=level - 1, ty)
+                        : Unknown(Internal) |> Typ.temp,
+                    item,
+                  )
+                );
+              Sig(Closed(ClosedSig.of_items(keeping_items(items))))
+              |> Typ.temp;
+            }
+        | _ => TypWalk.map_parts(go(~argument, ~level), ty)
+        };
       }
     );
   go;
@@ -1370,32 +1384,64 @@ let at_unknown =
      tables for a walk, since this is asked at every expression. */
   switch (ana.term, ty.term) {
   | (Unknown(SynSwitch), _)
-  | (_, Atom(_) | Unknown(Internal | SynSwitch) | Label(_) | Deferral) =>
-    None
+  | (_, Atom(_) | Label(_) | Deferral) => None
   | _
       when
-        !holds_of_definitions(ctx, ~holds=Typ.knows_a_module, ty)
-        || !holds_of_definitions(ctx, ~holds=Typ.has_unknown, ana) =>
+        !(
+          holds_of_definitions(ctx, ~holds=Typ.knows_a_module, ty)
+          && holds_of_definitions(ctx, ~holds=Typ.has_unknown, ana)
+        )
+        && !(
+             holds_of_definitions(ctx, ~holds=Typ.knows_a_module, ana)
+             && holds_of_definitions(ctx, ~holds=Typ.has_unknown, ty)
+           ) =>
     None
   | _ =>
+    let ana = Typ.normalize(ctx, ana);
+    let ty = Typ.normalize(ctx, ty);
+    let depth = max(module_depth(ty), module_depth(~argument=true, ana));
+    let reverse = level => depth - level - 1;
+    let under = (names, (outward, inward)) => (
+      TypWalk.under(names, outward),
+      TypWalk.under(names, inward),
+    );
     let without_modules = without_modules();
     let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
     /* Both normalized. None if it stays as it is. [visits]: those of this level. */
     let rec go = (~visits, ~level, ~ana, ty) =>
-      TypWalk.visit_pair(visits, ty, ana, () =>
-        Typ.knows_a_module(ty) ? within(~visits, ~level, ~ana, ty) : None
+      TypWalk.visit_pair(fst(visits), ty, ana, () =>
+        module_depth(ty) > 0 || module_depth(~argument=true, ana) > 0
+          ? within(~visits, ~level, ~ana, ty) : None
       )
     and within = (~visits, ~level, ~ana, ty) => {
       let go_with = (~visits) => go(~visits, ~level);
+      let param =
+        go(~visits=(snd(visits), fst(visits)), ~level=reverse(level));
       let go = go(~visits, ~level);
       switch (
         Typ.term_of(Typ.strip_wrappers(ty)),
         Typ.term_of(Typ.strip_wrappers(ana)),
       ) {
+      | (Unknown(SynSwitch), _)
       | (_, Unknown(SynSwitch)) => None
-      | (_, Unknown(_)) => Some(without_modules(~level, ty))
-      | (Arrow(ty_in, ty), Arrow(_, ana)) =>
-        go(~ana, ty) |> Option.map(~f=ty => Arrow(ty_in, ty) |> Typ.temp)
+      | (_, Unknown(_)) =>
+        Some(without_modules(~argument=false, ~level, ty))
+      | (Unknown(_), _) =>
+        Some(without_modules(~argument=true, ~level=reverse(level), ana))
+      | (Arrow(input, ty), Arrow(expected, ana)) =>
+        /* An argument goes from the caller's expected parameter type
+           to the function's own. It sees the innermost cast last. */
+        switch (param(~ana=input, expected), go(~ana, ty)) {
+        | (None, None) => None
+        | (arg, result) =>
+          Some(
+            Arrow(
+              Option.value(arg, ~default=input),
+              Option.value(result, ~default=ty),
+            )
+            |> Typ.temp,
+          )
+        }
       | (List(ty), List(ana)) =>
         go(~ana, ty) |> Option.map(~f=ty => List(ty) |> Typ.temp)
       | (Prod(tys), Prod(anas)) when List.length(tys) == List.length(anas) =>
@@ -1458,26 +1504,14 @@ let at_unknown =
       /* Look into the definition once. A recursive occurrence stays a
          variable, so even two recursive types cannot start a cycle. */
       | (Rec(tp, body), _) =>
-        go_with(
-          ~visits=TypWalk.under(TPat.tyvars_of(tp), visits),
-          ~ana,
-          body,
-        )
+        go_with(~visits=under(TPat.tyvars_of(tp), visits), ~ana, body)
         |> Option.map(~f=body => Rec(tp, body) |> Typ.temp)
       | (_, Rec(tp, body)) =>
-        go_with(
-          ~visits=TypWalk.under(TPat.tyvars_of(tp), visits),
-          ~ana=body,
-          ty,
-        )
+        go_with(~visits=under(TPat.tyvars_of(tp), visits), ~ana=body, ty)
       | (Poly(tp, ty), Poly(tp', ana)) =>
         switch (Typ.shared_binders(ctx, tp, ty, tp', ana)) {
         | Some((tp, ty, ana)) =>
-          go_with(
-            ~visits=TypWalk.under(TPat.tyvars_of(tp), visits),
-            ~ana,
-            ty,
-          )
+          go_with(~visits=under(TPat.tyvars_of(tp), visits), ~ana, ty)
           |> Option.map(~f=ty => Poly(tp, ty) |> Typ.temp)
         | None => None
         }
@@ -1520,12 +1554,10 @@ let at_unknown =
       | _ => None
       };
     };
-    let ana = Typ.normalize(ctx, ana);
-    let ty = Typ.normalize(ctx, ty);
-    List.range(0, module_depth(ty))
+    List.range(0, depth)
     |> List.rev
     |> List.filter_map(~f=level =>
-         go(~visits=TypWalk.visits(), ~level, ~ana, ty)
+         go(~visits=(TypWalk.visits(), TypWalk.visits()), ~level, ~ana, ty)
        )
     |> List.fold(
          ~init=None,
