@@ -91,7 +91,8 @@ let chips_at_caret =
             )
             @ probe(rest, ~facing, ~adjacent=false)
       };
-    let (l, r) = insertion_caret(z).relatives.siblings;
+    let caret = insertion_caret(z);
+    let (l, r) = caret.relatives.siblings;
     /* PARTITION GATE: the caret's segment, partitioned as the engine
        partitions it. A linebreak that starts a new partition is where
        the completion's reading changes, so a delimiter typed past it
@@ -131,11 +132,83 @@ let chips_at_caret =
            )
       | _ => false
       };
+    /* In a type an open list can end before a semicolon. A Tab
+       turning it into an expression would take the semicolon into
+       the list. Wait for the closer to land at the planned spot. */
+    let moves_closer = () =>
+      switch (List.find(r, ~f=is_content)) {
+      | Some(Tile(t))
+          when
+            !Tile.has_end(Right, t)
+            && Token.is_opening_bracket(Tile.token(t, 0))
+            && CanonicalCompletion.clippable_sort(snd(Tile.nibs(t)).sort) =>
+        switch (Segment.find_ctx(result.completed_seg, t.id)) {
+        | Some((seg, i, Tile(u))) =>
+          let slot = Mold.child_sort(Tile.mold(u), 0);
+          !CanonicalCompletion.clippable_sort(slot)
+          && List.exists(List.drop(seg, i + 1), ~f=is_content);
+        | _ => false
+        }
+      | _ => false
+      };
+    /* A missing opener can move across the newly finished form
+       if the slot starts at a stranded closer, as in `let x y}`. */
+    let loose = (p: Piece.t) =>
+      switch (p) {
+      | Tile(t) => !Tile.has_end(Left, t)
+      | _ => false
+      };
+    let stable = (t: Tile.t) => {
+      (
+        Tile.has_end(Right, t)
+        || !Option.exists(List.find(List.rev(l), ~f=is_content), ~f=loose)
+      )
+      && (
+        switch (caret.relatives.ancestors) {
+        | [(_, (_, after)), ..._] => !List.exists(after, ~f=loose)
+        | [] => true
+        }
+      )
+      && !moves_closer();
+    };
+    /* Typing the first chip must fill that shard of that form.
+       In `test a test b en c`, the inner test would take an outer end. */
+    let ready = (owned: list(CanonicalCompletion.insertion)) =>
+      switch (owned) {
+      | [
+          { delimiters: [{ of_shard: Some((id, i)), text, _ }, ..._], _ },
+          ..._,
+        ]
+          when i > 0 =>
+        switch (Zipper.missing_shards_hd(caret)) {
+        | None => owned
+        | Some(t) =>
+          let next =
+            Id.equal(t.id, id)
+              ? Tile.l_shard(t) == i && stable(t)
+              /* Skip an inner obligation only if the enclosing
+                 form still has the sort it has at the caret. */
+              : Option.exists(
+                  Zipper.find_missing_shard(text, caret), ~f=(u: Tile.t) =>
+                  Id.equal(u.id, id)
+                  && stable(u)
+                  && (
+                    switch (Segment.find_ctx(result.completed_seg, id)) {
+                    | Some((_, _, Tile(v))) => Sort.equal(u.sort, v.sort)
+                    | _ => false
+                    }
+                  )
+                );
+          next ? owned : [];
+        }
+      | _ => owned
+      };
     probe(List.rev(l), ~facing=Direction.Right, ~adjacent=true)
     @ probe(r, ~facing=Direction.Left, ~adjacent=false)
     |> List.filter(~f=((_, ins)) => same_reading(ins))
     |> List.sort(~compare=((i, _), (j, _)) => Int.compare(i, j))
     |> List.map(~f=snd)
+    |> ready
     |> List.mapi(~f=(k, ins: CanonicalCompletion.insertion) =>
          k != 0
            ? ins
