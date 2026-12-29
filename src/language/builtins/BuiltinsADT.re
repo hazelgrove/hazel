@@ -216,118 +216,139 @@ module Option = {
 };
 
 /* A named handler takes one field of the general event, or is the
-   message itself. The field names and types below serve both forms. */
+   message itself. Its type and what is read from the browser's event
+   (HazelDOMEvent) both come from the tables here. */
 module Event = {
+  /* How a field of a record is read, and so its type. */
+  type source =
+    | Float
+    | Int
+    | Bool
+    | String
+    /* a TouchList */
+    | Points
+    /* the plain text of a DataTransfer */
+    | Transfer
+    /* a number of the element the event is about, not of the event */
+    | OfTarget;
+
+  /* Its label, and the browser's name for it. */
+  type field = (string, source, string);
+
   type payload =
-    | Mouse
     | Position
-    | Key
     | Value
     | Check
-    | Wheel
-    | Pointer
-    | Touch
-    | Drag
     | Paste
-    | Scroll;
+    /* a labeled tuple, by the name of its type */
+    | Record(string, list(field));
 
+  let same = (source, names) =>
+    List.map(String.split(names, ~on=' '), ~f=name => (name, source, name));
   let modifiers = [
-    labeled("ctrl", bool()),
-    labeled("shift", bool()),
-    labeled("alt", bool()),
-    labeled("meta", bool()),
+    ("ctrl", Bool, "ctrlKey"),
+    ("shift", Bool, "shiftKey"),
+    ("alt", Bool, "altKey"),
+    ("meta", Bool, "metaKey"),
   ];
-  let mouse = [
-    labeled("x", float()),
-    labeled("y", float()),
-    labeled("button", int()),
-    ...modifiers,
-  ];
-  let point = list(var("TouchPoint"));
-  let fields = [
-    (Mouse, "mouse", var("MouseEvent")),
-    (Position, "position", prod([int(), int()])),
-    (Key, "keyboard", var("KeyEvent")),
-    (Value, "value", string()),
-    (Check, "checked", bool()),
-    (Wheel, "wheel", var("WheelEvent")),
-    (Pointer, "pointer", var("PointerEvent")),
-    (Touch, "touch", var("TouchEvent")),
-    (Drag, "drag", var("DragEvent")),
-    (Paste, "paste", string()),
-    (Scroll, "scroll", var("ScrollEvent")),
+  let at = [("x", Float, "clientX"), ("y", Float, "clientY")];
+  let pointed = at @ same(Int, "button") @ modifiers;
+  let touch_point = [("id", Int, "identifier"), ...at];
+
+  let mouse = Record("MouseEvent", pointed);
+  let key = Record("KeyEvent", same(String, "key code") @ modifiers);
+  let wheel =
+    Record(
+      "WheelEvent",
+      pointed @ same(Float, "deltaX deltaY deltaZ") @ same(Int, "deltaMode"),
+    );
+  let pointer =
+    Record(
+      "PointerEvent",
+      pointed
+      @ same(Int, "pointerId")
+      @ same(String, "pointerType")
+      @ same(Int, "buttons")
+      @ same(Float, "pressure")
+      @ same(Bool, "isPrimary")
+      @ same(Float, "width height")
+      @ same(Int, "tiltX tiltY"),
+    );
+  let touch =
+    Record(
+      "TouchEvent",
+      same(Points, "touches changedTouches targetTouches") @ modifiers,
+    );
+  let drag =
+    Record("DragEvent", pointed @ [("text", Transfer, "dataTransfer")]);
+  let scroll =
+    Record(
+      "ScrollEvent",
+      [("left", OfTarget, "scrollLeft"), ("top", OfTarget, "scrollTop")],
+    );
+
+  /* The parts of the general event. */
+  let parts = [
+    ("mouse", mouse),
+    ("position", Position),
+    ("keyboard", key),
+    ("value", Value),
+    ("checked", Check),
+    ("wheel", wheel),
+    ("pointer", pointer),
+    ("touch", touch),
+    ("drag", drag),
+    ("paste", Paste),
+    ("scroll", scroll),
   ];
 
-  let aliases = [
-    (
-      "KeyEvent",
-      prod_entries([
-        labeled("key", string()),
-        labeled("code", string()),
-        ...modifiers,
-      ]),
-    ),
-    ("MouseEvent", prod_entries(mouse)),
-    (
-      "WheelEvent",
+  let payload_type =
+    fun
+    | Position => prod([int(), int()])
+    | Value
+    | Paste => string()
+    | Check => bool()
+    | Record(name, _) => var(name);
+
+  let aliases = {
+    let record = fields =>
       prod_entries(
-        mouse
-        @ [
-          labeled("deltaX", float()),
-          labeled("deltaY", float()),
-          labeled("deltaZ", float()),
-          labeled("deltaMode", int()),
-        ],
+        List.map(fields, ~f=((label, source, _)) =>
+          labeled(
+            label,
+            switch (source) {
+            | Float
+            | OfTarget => float()
+            | Int => int()
+            | Bool => bool()
+            | String
+            | Transfer => string()
+            | Points => list(var("TouchPoint"))
+            },
+          )
+        ),
+      );
+    List.filter_map(
+      parts,
+      ~f=
+        fun
+        | (_, Record(name, fields)) => Some((name, record(fields)))
+        | (_, Position | Value | Check | Paste) => None,
+    )
+    @ [
+      ("TouchPoint", record(touch_point)),
+      (
+        "DomEvent",
+        prod_entries([
+          labeled("name", string()),
+          labeled("fields", var("JSON")),
+          ...List.map(parts, ~f=((label, payload)) =>
+               labeled(label, payload_type(payload))
+             ),
+        ]),
       ),
-    ),
-    (
-      "PointerEvent",
-      prod_entries(
-        mouse
-        @ [
-          labeled("pointerId", int()),
-          labeled("pointerType", string()),
-          labeled("buttons", int()),
-          labeled("pressure", float()),
-          labeled("isPrimary", bool()),
-          labeled("width", float()),
-          labeled("height", float()),
-          labeled("tiltX", int()),
-          labeled("tiltY", int()),
-        ],
-      ),
-    ),
-    (
-      "TouchPoint",
-      prod_entries([
-        labeled("id", int()),
-        labeled("x", float()),
-        labeled("y", float()),
-      ]),
-    ),
-    (
-      "TouchEvent",
-      prod_entries([
-        labeled("touches", point),
-        labeled("changedTouches", point),
-        labeled("targetTouches", point),
-        ...modifiers,
-      ]),
-    ),
-    ("DragEvent", prod_entries(mouse @ [labeled("text", string())])),
-    (
-      "ScrollEvent",
-      prod_entries([labeled("left", float()), labeled("top", float())]),
-    ),
-    (
-      "DomEvent",
-      prod_entries([
-        labeled("name", string()),
-        labeled("fields", var("JSON")),
-        ...List.map(fields, ~f=((_, name, ty)) => labeled(name, ty)),
-      ]),
-    ),
-  ];
+    ];
+  };
 
   /* The exceptions to On + the browser's name include OnCheck on
      change, and the At handlers on the same events as their siblings. */
@@ -344,15 +365,15 @@ module Event = {
       ("OnDoubleClick", "dblclick", None),
       ("OnCheck", "change", Some(Check)),
     ]
-    @ group(Some(Mouse), ["MouseDown", "MouseUp", "MouseMove"])
+    @ group(Some(mouse), ["MouseDown", "MouseUp", "MouseMove"])
     @ List.map(["Click", "MouseDown", "MouseUp", "MouseMove"], ~f=name =>
         ("On" ++ name ++ "At", String.lowercase(name), Some(Position))
       )
-    @ group(Some(Key), ["KeyDown", "KeyUp"])
+    @ group(Some(key), ["KeyDown", "KeyUp"])
     @ group(Some(Value), ["Input", "Change"])
-    @ group(Some(Wheel), ["Wheel"])
+    @ group(Some(wheel), ["Wheel"])
     @ group(
-        Some(Pointer),
+        Some(pointer),
         [
           "PointerDown",
           "PointerUp",
@@ -367,11 +388,11 @@ module Event = {
         ],
       )
     @ group(
-        Some(Touch),
+        Some(touch),
         ["TouchStart", "TouchMove", "TouchEnd", "TouchCancel"],
       )
     @ group(
-        Some(Drag),
+        Some(drag),
         [
           "Drag",
           "DragStart",
@@ -383,7 +404,7 @@ module Event = {
         ],
       )
     @ group(Some(Paste), ["Paste"])
-    @ group(Some(Scroll), ["Scroll"]);
+    @ group(Some(scroll), ["Scroll"]);
   };
 
   let attributes = msg => {
@@ -395,20 +416,17 @@ module Event = {
         labeled("preventDefault", bool()),
         labeled("stopPropagation", bool()),
       ]);
-    let handlers =
-      List.map(fields, ~f=((kind, _, ty)) => (kind, arrow(ty, msg)));
     [("On", on(msg)), ("OnCustom", on(response))]
-    @ List.map(
-        named,
-        ~f=((name, _, kind)) => {
-          let arg =
-            switch (kind) {
+    @ List.map(named, ~f=((name, _, payload)) =>
+        (
+          name,
+          Some(
+            switch (payload) {
             | None => msg
-            | Some(kind) =>
-              List.Assoc.find_exn(handlers, ~equal=Poly.equal, kind)
-            };
-          (name, Some(arg));
-        },
+            | Some(payload) => arrow(payload_type(payload), msg)
+            },
+          ),
+        )
       );
   };
 };

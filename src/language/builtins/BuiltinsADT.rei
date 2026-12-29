@@ -34,20 +34,26 @@ module JSON: {
   let t: Typ.t;
 };
 module Event: {
+  type source =
+    | Float
+    | Int
+    | Bool
+    | String
+    | Points
+    | Transfer
+    | OfTarget;
+  type field = (string, source, string);
   type payload =
-    | Mouse
     | Position
-    | Key
     | Value
     | Check
-    | Wheel
-    | Pointer
-    | Touch
-    | Drag
     | Paste
-    | Scroll;
+    | Record(string, list(field));
 
-  let fields: list((payload, string, Typ.t));
+  let touch_point: list(field);
+  /* The parts of the general event, by their labels. */
+  let parts: list((string, payload));
+  /* The constructor, the browser's event, and what its handler takes. */
   let named: list((string, string, option(payload)));
 };
 /* The allowed elements and attributes of what a livelit draws. */
