@@ -4219,9 +4219,11 @@ let members_of: t => list(Sig.member) = {
     };
 };
 
+let head_limit = 1000;
+
 /* What a name stands for, past every name on the way. As in
    weak_head_normalize, names in a raw ctx can stand for each other. */
-let rec without_names = (~fuel=1000, ctx: Ctx.t, ty: t): t =>
+let rec without_names = (~fuel=head_limit, ctx: Ctx.t, ty: t): t =>
   switch (var_of(ty)) {
   | Some(x) when fuel > 0 =>
     switch (Ctx.lookup_alias(ctx, x)) {
@@ -4553,6 +4555,86 @@ let rests_on_application = (ty: t): bool => {
    grow without end, so that no two unfoldings need be equal. */
 let max_family_unfoldings = 64;
 
+/* Whether [ty] is its own head whatever the ctx: unfold_recursive and
+   weak_head_normalize leave it as it is. */
+let is_own_head = (ty: t): bool =>
+  switch (term_of(ty)) {
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Deferral
+  | Label(_)
+  | Poly(_)
+  | TypAbs(_)
+  | ProofOf(_) => true
+  | Var(_)
+  | Prod(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Path(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | TypeMember(_)
+  | Sig(_) => false
+  };
+
+/* A chain of successful lookups ending at a fixed head. A new name
+   can satisfy a failed lookup but cannot change a successful one unless
+   it shadows it. Keep the number of steps so a shortcut never buys
+   extra fuel. Both the scope and the type are weak keys. */
+module Aliases = {
+  let by_scope = ObjectTable.create();
+  let empty = (ObjectTable.create(), []);
+  let table = ctx =>
+    switch (Ctx.normal_scope(ctx)) {
+    | [] => empty
+    | [_, ..._] as scope =>
+      ObjectTable.find_or_add(by_scope, scope, () =>
+        (ObjectTable.create(), Ctx.previous_scope(scope))
+      )
+    };
+  let find = (ctx, ty, depth) => {
+    let (here, previous) = table(ctx);
+    let found =
+      switch (ObjectTable.find(here, ty)) {
+      | Some(_) as hit => hit
+      | None =>
+        let* (older, _) = ObjectTable.find(by_scope, previous);
+        let* hit = ObjectTable.find(older, ty);
+        ObjectTable.set(here, ty, hit);
+        Some(hit);
+      };
+    switch (found) {
+    | Some((head, steps)) when steps <= head_limit - depth => head
+    | _ => ty
+    };
+  };
+
+  let remember = (ctx, ty, definition, head) =>
+    /* Missing names can yield fresh unknowns. A type function
+       can be renamed by the current recursive family. */
+    switch (term_of(head)) {
+    | Unknown(_)
+    | TypAbs(_) => ()
+    | _ when !is_own_head(head) => ()
+    | _ when phys_equal(definition, head) =>
+      ObjectTable.set(fst(table(ctx)), ty, (head, 1))
+    | _ =>
+      let (here, _) = table(ctx);
+      switch (ObjectTable.find(here, definition)) {
+      | Some((same, steps)) when phys_equal(same, head) =>
+        ObjectTable.set(here, ty, (head, steps + 1))
+      | _ => ()
+      };
+    };
+};
+
 /* ENTRIES OF RECURSIVE TYPES. An entry of a recursive type is that of its
    definition, with the type itself for its name.
 
@@ -4601,13 +4683,23 @@ let rec weak_head_normalize =
       ty,
     );
   let go = ty => reduce(~recursive_names, ~entries, ~forms, ty);
+  /* On a path a variable can name a value. With application off,
+     recursive_names can return the definition before it is reduced. */
+  let use_aliases = !within_path && (apply || !recursive_names);
+  let ty =
+    switch (ty.term) {
+    | Var(_) when !within_path && !recursive_names =>
+      Aliases.find(ctx, ty, rec_counter)
+    | Path(Select(_)) when use_aliases => Aliases.find(ctx, ty, rec_counter)
+    | _ => ty
+    };
   switch (ty.term) {
   /* Out of fuel the type comes back unreduced. Statics binds aliases so
      they form no cycles: a definition is resolved where it is written, so
      it names only older bindings, each by its site, or its own rec type
      (bind_tvar). This caps contexts built with raw Ctx.extend_alias,
      as builtins and tests do, and types nested past the cap. */
-  | _ when rec_counter > 1000 => ty
+  | _ when rec_counter > head_limit => ty
   | Parens(t)
   | Projector(_, t) => go(t)
   /* All the names on the way to one type have that type's head, so it is found
@@ -4646,7 +4738,10 @@ let rec weak_head_normalize =
     };
   | Var(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
-    | Some(ty) => go(ty)
+    | Some(definition) =>
+      let head = go(definition);
+      Aliases.remember(ctx, ty, definition, head);
+      head;
     | None => ty
     }
   | TypParamAp(_) when !apply => ty
@@ -4841,11 +4936,25 @@ let rec weak_head_normalize =
           | None => unknown()
           | Some(definition) =>
             let head = go(definition);
-            switch (term_of(head), name_of(ty)) {
-            | (Rec(_), Some(name))
-                when List.is_empty(IdTagged.called(head)) =>
-              also_called(called_by(ctx, name), head)
-            | _ => head
+            switch (term_of(head)) {
+            | Rec(_) when List.is_empty(IdTagged.called(head)) =>
+              switch (name_of(ty)) {
+              | Some(name) => also_called(called_by(ctx, name), head)
+              | None => head
+              }
+            | _ =>
+              /* Only M.T read directly from M's signature is a
+                 lookup. Other operands can involve demands or cycles. */
+              switch (kind, written.term) {
+              | (Some(TypeStep), Var(x)) when use_aliases =>
+                switch (Ctx.lookup_var_named(ctx, x)) {
+                | Some({ typ, _ }) when phys_equal(typ, tuple) =>
+                  Aliases.remember(ctx, ty, definition, head)
+                | _ => ()
+                }
+              | _ => ()
+              };
+              head;
             };
           };
         | (None, (NoEntries, _)) => unknown()
@@ -5447,7 +5556,7 @@ and module_head = (~rec_counter, ~forms=?, ctx, head) => {
   let rec go = (forms, left, head) =>
     if (is_sig(head)) {
       Some(head);
-    } else if (left == 0 || rec_counter >= 1000) {
+    } else if (left == 0 || rec_counter >= head_limit) {
       None;
     } else {
       let forms = Option.value_or_thunk(forms, ~default=() => in_scope(ctx));
@@ -5669,7 +5778,7 @@ and normalize_term =
     name_of(ty) |> Option.value_map(~default=[], ~f=called_by(ctx));
   switch (term) {
   /* as in weak_head_normalize */
-  | _ when rec_counter > 1000 =>
+  | _ when rec_counter > head_limit =>
     incr(forms.cuts);
     ty;
   | Var(x) when expand(x) =>
@@ -9437,35 +9546,6 @@ let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
 let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   found_meet(ctx, ty1, ty2)
   |> Option.exists(~f=({ is1, _ }: met) => Lazy.force(is1));
-
-/* Whether [ty] is its own head whatever the ctx: unfold_recursive and
-   weak_head_normalize leave it as it is. */
-let is_own_head = (ty: t): bool =>
-  switch (term_of(ty)) {
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | List(_)
-  | Arrow(_)
-  | Sum(_)
-  | Deferral
-  | Label(_)
-  | Poly(_)
-  | TypAbs(_)
-  | ProofOf(_) => true
-  | Var(_)
-  | Prod(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Path(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | TypeMember(_)
-  | Sig(_) => false
-  };
 
 /* A constructor's arguments are those of the family that declares it.
    Leave that family abstract, including where it has a different name

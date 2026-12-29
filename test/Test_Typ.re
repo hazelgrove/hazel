@@ -662,10 +662,11 @@ let closed_entry_tests = {
   );
 };
 
+let alias = (ctx, name, ty) =>
+  Ctx.extend_alias(ctx, TyVar.of_written(name), Id.mk(), ty);
+
 let up_to_aliases_tests = {
   module F = IdTagged.FreshGrammar;
-  let alias = (ctx, name, ty) =>
-    Ctx.extend_alias(ctx, TyVar.of_written(name), Id.mk(), ty);
   let int_to_int = F.Typ.arrow(F.Typ.int(), F.Typ.int());
   /* A product of one entry, labeled l */
   let entry = (l, ty) => F.Typ.prod_entries([F.Typ.labeled'(l, ty)]);
@@ -3901,6 +3902,71 @@ let meet_out_of_phase_tests = {
 let normalize_tests = (
   "Typ.normalize",
   IdTagged.FreshGrammar.Typ.[
+    test_case(
+      "A lookup keeps its fuel and follows a rebound alias through the same path",
+      `Quick,
+      () => {
+        let site = Id.mk();
+        let member = (ctx, ty) =>
+          Typ.bind_var(
+            ctx,
+            ~name="M",
+            ~id=site,
+            ~typ=cs([Sig.type_item(~id=Id.mk(), "T", ty)]),
+            (),
+          );
+        let b = var("B");
+        let (ctx, root) = member(alias(Ctx.empty, "B", int()), b);
+        let m = Typ.temp(Var(root));
+        let path = Typ.project(m, ["T"]);
+        let ctx = alias(ctx, "A", path);
+        let a = var("A");
+        let check_head = (what, ctx, expected) =>
+          check(typ, what, expected, Typ.weak_head_normalize(ctx, a));
+        let capped = () => Typ.weak_head_normalize(~rec_counter=999, ctx, a);
+        let cold = capped();
+        check(
+          Alcotest.bool,
+          "not enough fuel",
+          false,
+          Typ.fast_equal(cold, int()),
+        );
+        check_head("first", ctx, int());
+        check_head("unrelated", alias(ctx, "C", bool()), int());
+        check(typ, "last step", cold, capped());
+        check_head("shadow B", alias(ctx, "B", bool()), bool());
+        check_head(
+          "replace M at its site",
+          fst(member(ctx, bool())),
+          bool(),
+        );
+        check_head("return to the first scope", ctx, int());
+        /* A type of the same name cannot provide a path's value. */
+        let both = Ctx.extend_alias(ctx, root, Id.mk(), bool());
+        check(typ, "M as a type", bool(), Typ.weak_head_normalize(both, m));
+        check_head("M as a path root", both, int());
+      },
+    ),
+    test_case(
+      "An unresolved link can become a type in the next scope",
+      `Quick,
+      () => {
+        let a = var("A");
+        let ctx = alias(Ctx.empty, "A", var("B"));
+        check(
+          Alcotest.bool,
+          "missing B",
+          true,
+          Typ.is_unknown(Typ.weak_head_normalize(ctx, a)),
+        );
+        check(
+          typ,
+          "new B",
+          int(),
+          Typ.weak_head_normalize(alias(ctx, "B", int()), a),
+        );
+      },
+    ),
     test_case(
       "The names of a module member follow siblings and external aliases once",
       `Quick,

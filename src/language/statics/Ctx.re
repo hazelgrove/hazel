@@ -238,6 +238,11 @@ let add_name = (entry: entry, names: names): names => {
    remembers its answers, under polymorphic compare: what depends on the lookups
    made so far must not be in it. */
 let names_of_list: PhysMemo.t(list(entry), names) = PhysMemo.create();
+let hides_root = (before: names, name) =>
+  Option.exists(
+    Maps.StringMap.find(before.written, TyVar.written(name)), ~f=prev =>
+    !List.is_empty(prev.roots)
+  );
 let rec names_of = (entries: list(entry)): names =>
   switch (entries) {
   | [] => no_names
@@ -261,12 +266,7 @@ let rec names_of = (entries: list(entry)): names =>
              After name resolution a value can change a type's normal
              form only if it could be a module or hides another root. */
           let affects_normal_form =
-            may_be_module(typ)
-            || Option.exists(
-                 Maps.StringMap.find(before.written, TyVar.written(name)),
-                 ~f=prev =>
-                 !List.is_empty(prev.roots)
-               );
+            may_be_module(typ) || hides_root(before, name);
           {
             ...names,
             type_scope: entries,
@@ -527,6 +527,15 @@ module PhysEntries =
    ctxs for which this is one object read every type alike. */
 let type_scope = (ctx: t): list(entry) => names(ctx).type_scope;
 let normal_scope = (ctx: t): list(entry) => names(ctx).normal_scope;
+
+let previous_scope = (scope: list(entry)): list(entry) =>
+  switch (scope) {
+  | [TVarEntry({ name, _ }) | VarEntry({ name, _ }), ...rest] =>
+    let before = names_of(rest);
+    hides_root(before, name) ? [] : before.normal_scope;
+  | []
+  | [ConstructorEntry(_) | LivelitEntry(_), ..._] => []
+  };
 
 /* [retail(~from, ~onto)] maps a ctx that extends FROM (physically: a ctx some
    analysis consed onto its entries) to ONTO extended by the same entries, and
