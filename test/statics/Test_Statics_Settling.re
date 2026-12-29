@@ -341,6 +341,7 @@ let other_marks_on_a_typ =
           LabelNotFound("a", []),
           BadOperator("+"),
           BadLivelitModel(ty),
+          OpenLivelitModel,
           BadTheorem(ty),
           IsLivelitName({
             name: "x",

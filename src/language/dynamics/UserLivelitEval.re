@@ -620,6 +620,13 @@ let run =
   );
 };
 
+/* Keep continuations closed over their environments while commands run.
+   Only the final model crosses back into editable source. */
+let model_source = result =>
+  Result.map(result, ~f=((model, effects)) =>
+    (Substitution.in_exp(Environment.empty, model), effects)
+  );
+
 /* An init or update run, its foreign writes noted while it runs and
    written to ForeignStore when it reaches its model. */
 let run_update =
@@ -629,6 +636,7 @@ let run_update =
   let r =
     switch (
       run(~limit=update_step_limit, ~member, ~step=update_step, value, args)
+      |> model_source
     ) {
     | Ok(_) as ok =>
       Stdlib.Hashtbl.iter(ForeignStore.set, foreign_now);

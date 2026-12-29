@@ -517,6 +517,12 @@ let init_tests = {
         let text = started(program, "two");
         check(
           bool,
+          "captured lo=(0) in " ++ text,
+          true,
+          String.is_substring(text, ~substring="lo=(0)"),
+        );
+        check(
+          bool,
           "hi=(9) in " ++ text,
           true,
           String.is_substring(text, ~substring="hi=(9)"),
@@ -534,10 +540,30 @@ let init_tests = {
         let text = started(program, "two");
         check(
           bool,
+          "captured lo=(0) in " ++ text,
+          true,
+          String.is_substring(text, ~substring="lo=(0)"),
+        );
+        check(
+          bool,
           "hi=(9) in " ++ text,
           true,
           String.is_substring(text, ~substring="hi=(9)"),
         );
+      },
+    ),
+    test_case(
+      "an initial model containing a hole leaves the name as typed",
+      `Quick,
+      () => {
+        let src =
+          def(
+            ~name="ctr",
+            ~init="Pure(?)",
+            ~view={|fun m -> Pure(Text("n"))|},
+            "^^livelit(^ctr(3))",
+          );
+        check(string, "typed", "^ctr", String.strip(started(src, "ctr")));
       },
     ),
     test_case("init that can't run here leaves the name as typed", `Quick, () =>
@@ -782,6 +808,23 @@ let splice_ref_type_tests = {
   };
   let use = counter("^^livelit(^ctr(3))");
   [
+    test_case(
+      "only a splice slot accepts client code",
+      `Quick,
+      () => {
+        let (_, info) = Test_LivelitProj.info_of_first_projector(use);
+        let ctx = Test_LivelitProj.exp_info(info).ctx;
+        let code = IdTagged.FreshGrammar.Exp.parens(AtOnce.exp("x + 1"));
+        let allowed = name =>
+          UserLivelit.closed_model(
+            ~ctx,
+            ~model_t=IdTagged.FreshGrammar.Typ.var(name),
+            code,
+          );
+        check(bool, "reference", true, allowed("SpliceRef"));
+        check(bool, "ordinary field", false, allowed("Int"));
+      },
+    ),
     test_case("the builtin SpliceRef makes a ref", `Quick, () =>
       check(bool, "a ref", true, exposed(use))
     ),
@@ -1165,10 +1208,152 @@ let jit_tests = {
   ];
 };
 
+/* A refusal is an action on the box. Redraw the same use after the click
+   to check both the editor messages and what the student sees. */
+let write_tests = {
+  let page = (binding, handler) =>
+    {|let ^page = { type Model = HTML; type Action = HTML -> HTML; type Expansion = HTML; let init = Pure(Text("hi")); let update = fun m -> fun f -> Pure(f(m)); let view = fun m -> Pure(m); let expand = fun m -> m } in |}
+    ++ binding
+    ++ {| ^^livelit(^page(Div([], [Text("0"), Button([OnClick(|}
+    ++ handler
+    ++ {|)], [Text("+")])])))|};
+  /* The model is checked before any view or handler can run. */
+  let invalid_model = src => {
+    let (view, sent) = boxed(src);
+    check(bool, "error before a click", true, view.error);
+    check(list(string), "no edit", [], sent^);
+    let message = H.unsafe_convert_exn(view.inline) |> Test_HazelDOM.shape;
+    check(
+      bool,
+      message,
+      true,
+      String.is_substring(message, ~substring="closed model value"),
+    );
+  };
+  let refused = (~broken=false, src, reason) => {
+    let (p, info) = Test_LivelitProj.info_of_first_projector(src);
+    let state =
+      ref(
+        LivelitProj.M.init(
+          Exp(Test_LivelitProj.exp_info(info).user_term),
+          p.syntax,
+        )
+        |> Option.value_exn
+        |> fst,
+      );
+    let sent = ref(0);
+    let draw = info =>
+      Test_LivelitProj.projector_view(
+        ~state,
+        ~on_syntax=_ => incr(sent),
+        info,
+        p,
+      );
+    let click_button = (v: ProjectorBase.View.t) =>
+      H.User_actions.click_on(
+        H.select_first_exn(
+          H.unsafe_convert_exn(v.inline),
+          ~selector="button",
+        ),
+      );
+    let info' =
+      broken
+        ? {
+          ...info,
+          utility: {
+            ...info.utility,
+            lift_syntax: (~inline as _, _, _) => None,
+          },
+        }
+        : info;
+    click_button(draw(info'));
+    check(int, "no SetSyntax", 0, sent^);
+    let view = draw(info);
+    check(bool, "error on redraw", true, view.error);
+    let message =
+      H.select_first_exn(
+        H.unsafe_convert_exn(view.inline),
+        ~selector=".livelit-error",
+      )
+      |> Test_HazelDOM.shape;
+    check(
+      bool,
+      message,
+      true,
+      String.is_substring(message, ~substring=reason),
+    );
+    if (broken) {
+      click_button(view);
+      check(int, "retry writes once", 1, sent^);
+      check(bool, "retry clears message", false, draw(info).error);
+    };
+  };
+  let closed = shadow => {
+    let source = use =>
+      "let helper = fun n -> n + 10 in "
+      ++ def(
+           ~name="page",
+           ~model="Int -> Int",
+           ~init="Pure(fun n -> n)",
+           ~update="fun m -> fun a -> Pure(fun n -> helper(n))",
+           ~view=
+             {|fun m -> Pure(Button([OnClick(1)], [Text(string_of_int(m(1)))]))|},
+           ~expand="fun m -> m(1)",
+           shadow ++ " ^^livelit(" ++ use ++ ")",
+         );
+    let after = List.hd_exn(click(source("^page(fun n -> n)")));
+    check(
+      bool,
+      "capture written in",
+      false,
+      String.is_substring(after, ~substring="helper"),
+    );
+    check(
+      string,
+      "redraw runs the closed function",
+      "button('11')",
+      Test_HazelDOM.shape(drawn(source(after))),
+    );
+  };
+  [
+    test_case("model with free x", `Quick, () =>
+      invalid_model(page({|let x = "hello" in|}, "fun h -> Text(x)"))
+    ),
+    test_case("model with free greet", `Quick, () =>
+      invalid_model(page({|let greet = fun h -> Text("hello") in|}, "greet"))
+    ),
+    test_case("closed helper", `Quick, () => closed("")),
+    test_case("shadowed helper", `Quick, () =>
+      closed("let helper = fun n -> n + 100 in")
+    ),
+    test_case("failed conversion and retry", `Quick, () =>
+      refused(
+        ~broken=true,
+        counter("^^livelit(^ctr(3))"),
+        "converted to code",
+      )
+    ),
+    test_case("failed update", `Quick, () =>
+      refused(
+        loop
+        ++ " "
+        ++ def(
+             ~name="bad",
+             ~update="fun m -> fun a -> Pure(loop(a))",
+             ~view={|fun m -> Pure(Button([OnClick(1)], [Text("go")]))|},
+             "^^livelit(^bad(0))",
+           ),
+        "too long",
+      )
+    ),
+  ];
+};
+
 let tests = (
   "UserLivelitProj",
   draw_tests
   @ event_tests
+  @ write_tests
   @ error_tests
   @ shape_tests
   @ key_tests

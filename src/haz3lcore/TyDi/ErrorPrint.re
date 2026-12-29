@@ -421,6 +421,7 @@ let core_mark_string =
   | ModuleTypeMemberMismatch(_)
   | BadOperator(_)
   | BadLivelitModel(_)
+  | OpenLivelitModel
   | BadTheorem(_)
   | IsLivelitName(_)
   | TPatShadowsType(_)
@@ -516,7 +517,8 @@ let exp_mark_to_string =
   | LivelitDefNotModule => string_of_parts(livelit_not_module_parts)
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
-  | BadLivelitModel(_) => "Bad internal livelit model"
+  | BadLivelitModel(_) => "This built-in livelit cannot read the model as written"
+  | OpenLivelitModel => Language.UserLivelit.closed_model_message
   | BadTheorem(typ) =>
     prn(
       "Theorem pattern is not of the form p : t, got %s",
@@ -685,6 +687,7 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | LabelNotFound(_)
   | BadOperator(_)
   | BadLivelitModel(_)
+  | OpenLivelitModel
   | BadTheorem(_)
   | IsLivelitName(_)
   | UnexpectedLabelSort(_)
@@ -742,6 +745,7 @@ let sig_mark_string: Mark.t => string =
   | ModuleMemberIsType(_)
   | BadOperator(_)
   | BadLivelitModel(_)
+  | OpenLivelitModel
   | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)
@@ -812,6 +816,7 @@ let tpat_mark_string: Mark.t => string =
   | SigLetNotAName
   | BadOperator(_)
   | BadLivelitModel(_)
+  | OpenLivelitModel
   | BadTheorem(_)
   | IsLivelitName(_)
   | ExpectationMismatch(_)

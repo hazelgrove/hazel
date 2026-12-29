@@ -29,12 +29,11 @@
 
 /* The names a renamed binder must not take, besides those the environment
  * lists: the ones free in the expression. */
-type avoid = list(Var.t);
-
-/* Set by [in_exp_keeping_functions] while it runs: a function's closure,
-   or a recursive function's FixF with its environment, is left as it is,
-   not expanded. Its environment already holds all its body needs. */
-let keep_functions = ref(false);
+type avoid = {
+  names: list(Var.t),
+  /* Keep closures intact while substituting a livelit definition. */
+  keep_functions: bool,
+};
 
 /* A closure's body that is a function, under parentheses and ascriptions. */
 let rec is_function = (e: Exp.t): bool =>
@@ -89,9 +88,16 @@ let rec is_function = (e: Exp.t): bool =>
   | ModuleExp(_) => false
   };
 
-let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
+let rec substitute = (~keep_functions, env: Environment.t(Exp.t), exp: Exp.t) => {
   let free = Exp.free_vars(exp);
-  go(free, prepare(env, free), exp);
+  go(
+    {
+      names: free,
+      keep_functions,
+    },
+    prepare(~keep_functions, env, free),
+    exp,
+  );
 }
 
 /* As [in_exp], on the items of a module: the items after a binding that
@@ -99,7 +105,14 @@ let rec in_exp = (env: Environment.t(Exp.t), exp: Exp.t) => {
 and in_mod_items =
     (env: Environment.t(Exp.t), items: list(Mod.t)): list(Mod.t) => {
   let free = Exp.free_vars(Module(items) |> Exp.fresh);
-  go_mod_items(free, prepare(env, free), items);
+  go_mod_items(
+    {
+      names: free,
+      keep_functions: false,
+    },
+    prepare(~keep_functions=false, env, free),
+    items,
+  );
 }
 
 /* `env` ready for `go` on an expression whose free names are `free`: each
@@ -111,12 +124,14 @@ and in_mod_items =
  * a name a binder in the expression shadows, so normalising it would be
  * wasted, and exponential again when such values shadow names in turn.
  * (`Exp.free_vars` can list a bound name as free, which only costs time.) */
-and prepare = (env: Environment.t(Exp.t), free: list(Var.t)) => {
+and prepare =
+    (~keep_functions, env: Environment.t(Exp.t), free: list(Var.t)) => {
   let inserted =
     List.filter_map(free, ~f=y =>
       switch (Environment.lookup(env, y)) {
       | Some({ term: Var(x), _ }) when String.equal(x, y) => None
-      | Some(v) => Some((y, in_exp(Environment.empty, v)))
+      | Some(v) =>
+        Some((y, substitute(~keep_functions, Environment.empty, v)))
       | None => None
       }
     );
@@ -151,10 +166,17 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         /* A closure can be expanded at several places, as a value used twice
            is; each expansion gets its own ids, as a substituted variable's
            copy does, so binders stay distinct (#2493/F32) */
-        | Closure(_, body) when keep_functions^ && is_function(body) => e
-        | FixF(_, _, Some(_)) when keep_functions^ => e
-        | Closure(env, e) => in_exp(env, e) |> Exp.replace_all_ids
-        | FixF(p, e, Some(env)) => in_exp(env, FixF(p, e, None) |> rewrap)
+        | Closure(_, body) when avoid.keep_functions && is_function(body) => e
+        | FixF(_, _, Some(_)) when avoid.keep_functions => e
+        | Closure(env, e) =>
+          substitute(~keep_functions=avoid.keep_functions, env, e)
+          |> Exp.replace_all_ids
+        | FixF(p, e, Some(env)) =>
+          substitute(
+            ~keep_functions=avoid.keep_functions,
+            env,
+            FixF(p, e, None) |> rewrap,
+          )
         | Fun(p, e, t, n) =>
           let t' = Option.map(~f=in_typ(avoid, env), t);
           let (env', p') = in_pat(avoid, env, env, p);
@@ -246,7 +268,10 @@ and go_mod_items =
   /* Avoid every name bound by any item here so renaming one binder neither
      collides with a later binder in the same pattern (`let (x, x') = …`) nor
      forces an unrelated later item to rename. */
-  let avoid = List.concat_map(items, ~f=Mod.bound_names) @ avoid;
+  let avoid = {
+    ...avoid,
+    names: List.concat_map(items, ~f=Mod.bound_names) @ avoid.names,
+  };
   /* The names free in the values put into the items. */
   let captured =
     ref(
@@ -365,7 +390,7 @@ and in_pat =
       (env_acc |> Environment.extend(_, (x, Exp.fresh(Var(x)))), p);
     } else {
       let rec fresh = x =>
-        listed(x) || List.mem(avoid, x, ~equal=String.equal)
+        listed(x) || List.mem(avoid.names, x, ~equal=String.equal)
           ? fresh(Var.next_name(x)) : x;
       let x' = fresh(Var.next_name(x));
       (
@@ -442,19 +467,10 @@ and in_pat =
 and in_typ = (avoid: avoid, env: Environment.t(Exp.t), typ: Typ.t) =>
   Typ.map_term(~f_exp=_ => go(avoid, env), typ);
 
+let in_exp = substitute(~keep_functions=false);
+
 /* As [in_exp], but a function's closure is left a closure. Substituting
    its environment into it copies the code of every function it reaches,
    once for each path there: a value holding functions defined after many
    others, as a livelit's definition does, grows by as much. */
-let in_exp_keeping_functions = (env: Environment.t(Exp.t), exp: Exp.t): Exp.t => {
-  let outer = keep_functions^;
-  keep_functions := true;
-  switch (in_exp(env, exp)) {
-  | result =>
-    keep_functions := outer;
-    result;
-  | exception exn =>
-    keep_functions := outer;
-    raise(exn);
-  };
-};
+let in_exp_keeping_functions = substitute(~keep_functions=true);
