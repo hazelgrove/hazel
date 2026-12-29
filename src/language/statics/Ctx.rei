@@ -69,6 +69,7 @@ type entry =
 module TyVarMap: {
   type t('a);
   let empty: t('a);
+  let is_empty: t('a) => bool;
   let update: (t('a), TyVar.t, ~f: option('a) => 'a) => t('a);
   let set: (t('a), ~key: TyVar.t, ~data: 'a) => t('a);
   let find: (t('a), TyVar.t) => option('a);

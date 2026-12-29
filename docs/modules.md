@@ -78,8 +78,10 @@ A module that is checked against a signature has the members that the signature
 declares:
 
 - Each value has the declared type, and each type member the declared definition.
-  An error in a member is shown at its definition. The type of a member that
-  differs is unknown to the members after it, so none is marked for the same error.
+  An error in a member is shown at its definition. Later members see the part
+  that disagrees as unknown. If two definitions take different numbers of
+  type arguments, Hazel still checks applications inside the module against
+  the number of arguments in the local definition.
 - A missing member is an error at the module.
 - A hole that could still be a member, `?` or `let ? = 1`, stands in for the
   missing ones, so they are not reported.
