@@ -700,6 +700,9 @@ let found = [
       "type t = + A(Int).b in 1",
       "type t = A -> + B(Int) -> C in 1",
       "type t = [+ Void] in 1",
+      "type t = + + A in 1",
+      "type t = + + A + B in 1",
+      "type t = [+ #c# + + A(Int)] in 1",
     ],
   ),
   (
