@@ -739,6 +739,31 @@ k(false); h(true)|},
       },
     ),
     test_case(
+      "TRY variants",
+      `Quick,
+      () => {
+        let results =
+          List.map(
+            [
+              ("module M = { let n = 1 } in ?", "theorem h = M.n == 1 in ?", "theorem g = M.n == 1 in ()"),
+              ("type T = Int in module M = { let n = 1 } in ?", "theorem h = M.n == 1 in ?", "theorem g = M.n == 1 in ()"),
+              ("module M = { let n = 1 } in ?", "theorem h = M.n == 1 in type U = Bool in ?", "theorem g = M.n == 1 in ()"),
+              ("module M = { let n = 1 } in ?", "theorem h = M.n == 1 in let z = 3 in ?", "theorem g = M.n == 1 in ()"),
+              ("let a = 1 in ?", "theorem h = a == 1 in type U = Bool in ?", "theorem g = a == 1 in ()"),
+              ("let a = (n=1) in ?", "theorem h = a.n == 1 in type U = Bool in ?", "theorem g = a.n == 1 in ()"),
+              ("module M = { let n(x : Int) = x } in ?", "theorem h = forall x : Int -> M.n(x) == x in ?", "theorem g = forall x : Int -> M.n(x) == x in ()"),
+            ],
+            ~f=((p, l, t)) => {
+              let (_, _, goal) as proof =
+                enter((AtOnce.exp(p), AtOnce.exp(t)), l);
+              p ++ " / " ++ l ++ " : " ++ Bool.to_string(offers(proof, "h", lhs(goal)))
+              ++ " goal " ++ QCheck_Util.show_core_exp(goal);
+            },
+          );
+        check(string, "all", "", String.concat(~sep="\n", results));
+      },
+    ),
+    test_case(
       "a lemma about a module is cited after an alias of a type",
       `Quick,
       () => {
