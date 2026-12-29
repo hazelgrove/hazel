@@ -177,14 +177,33 @@ let full_targets = () => {
 
 /* an incremental run retakes the stepping probe's samples rather than
    replaying the elided ones; closing it elides them again */
-let retakes = () => {
-  let z = parsed();
+let retakes = z => {
   let plain = targets(~full=false, z);
   let full = targets(~full=true, z);
   let (_, s1) = eval(~targets=plain, z);
   check(bool, "elided", false, keeps_f(s1));
-  let (_, s2) = eval(~prev=s1.incr_eval, ~targets=full, z);
+  let start = prev => {
+    let (info_map, state) = eval(~prev, ~targets=full, z);
+    let exp =
+      Web.ProbeSteps.closed_exp(
+        ~info_map,
+        ~dynamics=EvaluatorState.get_probes(state),
+        span(z),
+      );
+    (state, exp);
+  };
+  let (s2, again) = start(s1.incr_eval);
+  let (_, fresh) = start(IncrEval.empty);
   check(bool, "retaken with f", true, keeps_f(s2));
+  check(
+    bool,
+    "the stepper starts as in a fresh run",
+    true,
+    switch (again, fresh) {
+    | (Some(a), Some(b)) => Equality.ignoring_ascriptions.exp(a, b)
+    | _ => false
+    },
+  );
   let (_, s3) = eval(~prev=s2.incr_eval, ~targets=plain, z);
   check(bool, "elided again", false, keeps_f(s3));
 };
@@ -453,16 +472,9 @@ let one_line = () => {
   );
 };
 
-/* Follow the same StepForward actions the drawer offers, including
-   intervening automatic steps, until the trace has no next transition. */
-let reaches = ((z: Zipper.t, id)) => {
-  let statics =
-    CachedStatics.init_from_term(
-      ~settings=CoreSettings.on,
-      ~is_dynamic_term=false,
-      ~probe_ids=CachedStatics.probe_ids_of_zipper(z),
-      term(z),
-    );
+/* Open the stepper incrementally, but ask the original run for the
+   expected samples. Follow the offered actions through every step. */
+let reaches = (statics: CachedStatics.t, original: EvaluatorState.t, id) => {
   let targets =
     Web.ProbeSteps.targets(
       Some({
@@ -476,13 +488,15 @@ let reaches = ((z: Zipper.t, id)) => {
     EvalInfo.of_info_map(~probe_all=false, ~targets, statics.info_map);
   let (_, state) =
     Evaluator.evaluate(
+      ~prev=original.incr_eval,
       ~eval_info,
       ~env=Builtins.env_init,
       statics.elaborated,
     );
   let dynamics = EvaluatorState.get_probes(state);
-  let samples = Id.Map.find_exn(dynamics, id);
+  let samples = Id.Map.find_exn(EvaluatorState.get_probes(original), id);
   samples != []
+  && List.length(samples) == List.length(Id.Map.find_exn(dynamics, id))
   && List.for_all(
        sample => {
          let calc = prev =>
@@ -531,7 +545,8 @@ let calls = ((src, mask, k)) => {
   let openSites = Test_TailProbe.zipper(src);
   let ids = Test_RoundtripFuzz.drawer_sites(openSites);
   let z = Test_RoundtripFuzz.probes(openSites, ids);
-  let (_, samples) = Test_TailProbe.evaluate(z);
+  let (statics, (_, original)) = Test_TailProbe.run(z);
+  let samples = EvaluatorState.get_probes(original);
   let live = List.filter(id => Id.Map.mem(samples, id), ids);
   let repeated =
     List.filter(id => List.length(Id.Map.find_exn(samples, id)) > 1, live);
@@ -542,7 +557,7 @@ let calls = ((src, mask, k)) => {
       live;
     };
   let id = List.nth(choices, k mod List.length(choices));
-  reaches((z, id));
+  reaches(statics, original, id);
 };
 let tests = (
   "ProbeSteps",
@@ -564,13 +579,45 @@ let tests = (
             "let f = fun x -> ^^probe(x + 1) in (f(1),f(2))",
           )
           |> Option.get;
-        check(bool, "both samples", true, reaches((z, probe_id(z))));
+        let (statics, (_, original)) = Test_TailProbe.run(z);
+        check(
+          bool,
+          "both samples",
+          true,
+          reaches(statics, original, probe_id(z)),
+        );
       },
     ),
     test_case("show and hide", `Quick, show_hide),
     test_case("edits and probe loss close", `Quick, closes),
     test_case("the stepping probe keeps values", `Quick, full_targets),
-    test_case("incremental runs retake", `Quick, retakes),
+    test_case("incremental runs retake", `Quick, () => retakes(parsed())),
+    test_case("a cast on the sample", `Quick, () =>
+      retakes(
+        Test_TailProbe.zipper("let f = fun x -> true in ^^probe(f(0)) + 1"),
+      )
+    ),
+    test_case("a cast on the enclosing expression", `Quick, () =>
+      retakes(
+        Test_TailProbe.zipper(
+          "let f = fun x -> true in (^^probe(f(0)) && true) + 1",
+        ),
+      )
+    ),
+    test_case("a cast on an unknown function", `Quick, () =>
+      retakes(
+        Test_TailProbe.zipper(
+          "let f : ? = fun x -> x + 1 in ^^probe(f(0)) + 1",
+        ),
+      )
+    ),
+    test_case("a partial application", `Quick, () =>
+      retakes(
+        Test_TailProbe.zipper(
+          "let f = fun (x : Int,y : Int) -> x + y in let g : Int -> Int = ^^probe(f(0,_)) in g(1)",
+        ),
+      )
+    ),
     test_case("the stepper's start", `Quick, starts),
     test_case("rows follow history", `Quick, history_rows),
     test_case("resize a step after stepping the list", `Quick, width),

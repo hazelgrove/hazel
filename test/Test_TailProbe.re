@@ -46,7 +46,7 @@ let update = (~on, z: Zipper.t): Zipper.t => {
   AutoProbePerform.update_tail(~on, ~syntax, ~info_map, z);
 };
 
-let evaluate = z => {
+let run = z => {
   let s =
     CachedStatics.init_from_term(
       ~settings=CoreSettings.on,
@@ -56,8 +56,11 @@ let evaluate = z => {
     );
   let eval_info =
     EvalInfo.of_info_map(~probe_all=false, ~targets=s.targets, s.info_map);
-  let (value, state) =
-    Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, s.elaborated);
+  (s, Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, s.elaborated));
+};
+
+let evaluate = z => {
+  let (_, (value, state)) = run(z);
   (value, EvaluatorState.get_probes(state));
 };
 

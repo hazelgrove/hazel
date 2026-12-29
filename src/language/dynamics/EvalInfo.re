@@ -68,25 +68,26 @@ let of_info_map =
       | _ => acc
       }
     );
-  let entry_of =
-      (id, { co_ctx, probe_targets, _ }: Info.program, program_term) => {
+  /* A cast or fixpoint wrapped around the expression has a fresh id.
+     Its cache entry depends on exactly the sites of the wrapped program. */
+  let entry_of = (program: Info.program, program_term) => {
     program_term,
-    co_ctx,
+    co_ctx: program.co_ctx,
     probe_targets: {
       all: probe_all,
-      own: probe_targets,
-      full: Id.Map.find_multi(full, id),
+      own: program.probe_targets,
+      full: Id.Map.find_multi(full, Exp.rep_id(program.program_term)),
     },
   };
   let with_inserted = ref([]);
   let statics =
-    Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
+    Id.Map.filter_map(info_map, ~f=info =>
       switch (info) {
       | Info.InfoExp({ program, _ }) =>
         if (!List.is_empty(program.inserted)) {
           with_inserted := [program, ...with_inserted^];
         };
-        Some(entry_of(id, program, program.program_term));
+        Some(entry_of(program, program.program_term));
       | InfoDrv(_)
       | InfoPat(_)
       | InfoTyp(_)
@@ -101,11 +102,7 @@ let of_info_map =
   let statics =
     List.fold(with_inserted^, ~init=statics, ~f=(statics, program) =>
       List.fold(program.inserted, ~init=statics, ~f=(statics, e) =>
-        Id.Map.set(
-          statics,
-          ~key=Exp.rep_id(e),
-          ~data=entry_of(Exp.rep_id(e), program, e),
-        )
+        Id.Map.set(statics, ~key=Exp.rep_id(e), ~data=entry_of(program, e))
       )
     );
   {
