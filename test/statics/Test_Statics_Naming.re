@@ -308,6 +308,21 @@ let error_says = (source, phrase) => {
 
 let shown_tests = [
   shows(
+    "A submodule is a second name after its enclosing module leaves",
+    "module M={type T=Int;let x:T=1} in let it=(module P={module N=M} in P.N.x) in it",
+    "M.T",
+  ),
+  shows(
+    "A module agrees with its second name under a projection",
+    "module M={type T=Int;let x:T=1} in module P={module N=M} in let it=[M.x,P.N.x] in it",
+    "[M.T]",
+  ),
+  shows(
+    "Two names of a local module leave together",
+    "module P=(module L={type T=Int;let x:T=1} in {module I=L;module J=L}) in let it=[P.I.x,P.J.x] in it",
+    "[P.I.T]",
+  ),
+  shows(
     "A sibling type in a proposition gets its module's name",
     "module M={type T=Bool;let x=proof_object (true:T) end} in let it=M.x in it",
     "proof_of(true:M.T) end",

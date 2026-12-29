@@ -4245,7 +4245,16 @@ and uexp_to_info_map_core =
       let export = (~siblings, inner, ty) =>
         ModuleHelpers.exported_type(~inner, ~outer=ctx, ~siblings, ty);
       let add_item =
-          (~ctx, ~marks=[], ~ty, ~co_ctx, ~scope_co_ctx, item: Mod.t, m) =>
+          (
+            ~ctx,
+            ~marks=[],
+            ~exported_modules=[],
+            ~ty,
+            ~co_ctx,
+            ~scope_co_ctx,
+            item: Mod.t,
+            m,
+          ) =>
         add_info(
           IdTagged.ids(item),
           InfoMod({
@@ -4257,6 +4266,7 @@ and uexp_to_info_map_core =
             ancestors: ancestors_inclusive,
             marks,
             ty,
+            exported_modules,
             co_ctx,
             scope_co_ctx,
           }),
@@ -4395,16 +4405,22 @@ and uexp_to_info_map_core =
                ~default=[], ~f=(e: ModuleHelpers.pat_expectation) =>
                List.map(~f=Mod.label(item), e.names)
              );
+        let entries =
+          List.filter_map(exported, ~f=((x, label)) =>
+            Option.map(Ctx.lookup_var(b.ctx_scope, x), ~f=entry =>
+              (label, entry)
+            )
+          );
         let with_these =
-          List.fold(exported, ~init=siblings, ~f=(siblings, (x, label)) =>
-            Ctx.lookup_var(b.ctx_scope, x)
-            |> Option.value_map(~default=siblings, ~f=(entry: Ctx.var_entry) =>
-                 Ctx.TyVarMap.set(
-                   siblings,
-                   ~key=entry.name,
-                   ~data=Grammar.ValueRoot(label),
-                 )
-               )
+          List.fold(
+            entries,
+            ~init=siblings,
+            ~f=(siblings, (label, entry: Ctx.var_entry)) =>
+            Ctx.TyVarMap.set(
+              siblings,
+              ~key=entry.name,
+              ~data=Grammar.ValueRoot(label),
+            )
           );
         /* Only the items after this one see a disputed value as unknown.
            Compare the member types before the definition settled on its
@@ -4446,6 +4462,7 @@ and uexp_to_info_map_core =
                   VarEntry({
                     ...v,
                     typ: Unknown(Internal) |> Typ.temp,
+                    member_aliases: [],
                     stands_for: None,
                   }),
                 )
@@ -4474,22 +4491,20 @@ and uexp_to_info_map_core =
             m,
           );
         let members =
-          List.filter_map(exported, ~f=((x, label)) =>
-            Ctx.lookup_var(b.ctx_scope, x)
-            |> Option.map(~f=(entry: Ctx.var_entry) =>
-                 member(
-                   ~label,
-                   entry,
-                   /* A later part of one pattern can use an earlier module
-                      of that same pattern, just as a later item can. */
-                   export(~siblings=with_these, b.ctx_scope, entry.typ),
-                 )
-               )
+          List.map(entries, ~f=((label, entry: Ctx.var_entry)) =>
+            member(
+              ~label,
+              entry,
+              /* A later part of one pattern can use an earlier module
+                 of that same pattern, just as a later item can. */
+              export(~siblings=with_these, b.ctx_scope, entry.typ),
+            )
           );
         let m =
           add_item(
             ~ctx,
             ~marks=f.marks,
+            ~exported_modules=ModuleNames.exported(b.ctx_scope, entries),
             ~ty=Some(f.p_ana.ty),
             ~co_ctx=f.co_ctx,
             ~scope_co_ctx=c.co_ctx,
@@ -7881,6 +7896,7 @@ and mod_to_info_map =
         ancestors,
         marks: [],
         ty: None,
+        exported_modules: [],
         co_ctx: CoCtx.empty,
         scope_co_ctx: CoCtx.empty,
       }),

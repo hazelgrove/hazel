@@ -449,6 +449,10 @@ let long_path_root: t => option(TyVar.t);
    module are one path then. */
 let canonical_path: (Ctx.t, t) => t;
 
+/* Change a prefix without changing the interpretation of any later step. */
+let rebase: (~find: t => option(t), t) => option(t);
+let member_aliases: (Ctx.t, t) => Ctx.module_aliases;
+
 /* A name or a path as written (`T`, `M.T`), without its tokens; None for any
    other type. */
 let name_of: t => option(t);

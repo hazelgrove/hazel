@@ -52,6 +52,46 @@ let a = Some("A");
 let inner = Some("A.Inner");
 
 let note_tests = [
+  notes_test(
+    "A local module carries an older alias through its own name",
+    "module P = (module L = {module N = A} in L) in let x = P.N in",
+    [("x", a)],
+  ),
+  notes_test(
+    "Owning a module owns a submodule exported earlier",
+    "module P = (module L = {module N = {type T = Bool}} in {module I = L.N; module J = L}) in let x = P.I in",
+    [("x", Some("P.J.N"))],
+  ),
+  notes_test(
+    "Aliases of a departing module move to its new owner",
+    "module P = (module L = {module N = {type T = Bool}; module M = N} in {module I = L}) in let x = P.I.M in",
+    [("x", Some("P.I.N"))],
+  ),
+  notes_test(
+    "A name exported by another module",
+    "module P = { module I = A } in module C = P.I in",
+    [("C", a)],
+  ),
+  notes_test(
+    "The second name of a local module leaves with the first",
+    "module P = (module L = A.Inner in { module I = L; module J = L }) in module C = P.J in",
+    [("C", inner)],
+  ),
+  notes_test(
+    "The first export owns a local module",
+    "module P = (module L = {type T = Int} in {module I = L; module J = L}) in module Q = P in let x = Q.J in",
+    [("x", Some("P.I"))],
+  ),
+  notes_test(
+    "The same signature does not make two names aliases",
+    "module P = {module I = {type T = Int}; module J = {type T = Int}} in let x = P.J in",
+    [("x", Some("P.J"))],
+  ),
+  notes_test(
+    "A path through a submodule exported twice",
+    "module P = (module L = {module N = A} in {module I = L; module J = L}) in let x = P.J.N in",
+    [("x", a)],
+  ),
   test_case("an incomplete projection in a partial binding", `Quick, () =>
     ignore(statics(parse_exp("let :{}=].")))
   ),

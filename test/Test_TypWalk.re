@@ -521,6 +521,7 @@ let hidden_paths = (n: int): (Ctx.t, Typ.t) => {
           id: Id.invalid,
           typ: module_of(ty()),
           custom_statics: None,
+          member_aliases: [],
           stands_for: List.nth(stands_for, i) |> Option.map(~f=path),
         }),
       )
@@ -697,6 +698,7 @@ let resolved =
               id: Id.invalid,
               typ: m_sig,
               custom_statics: None,
+              member_aliases: [],
               stands_for: None,
             }),
           );
@@ -1310,6 +1312,7 @@ let shown_together = {
           ctx,
           VarEntry({
             name: TyVar.of_written("x" ++ Int.to_string(i)),
+            member_aliases: [],
             stands_for: None,
             id: Id.mk(),
             typ,

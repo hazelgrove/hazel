@@ -2843,12 +2843,17 @@ let rec without_faults = (members: list(member)): list(member) =>
   );
 
 /* A right module, and a value of it at a type of it: as often as not its own. */
+type alias_route =
+  | Direct
+  | Projected
+  | Together;
 type second_names = {
   members: list(member),
   ty: string,
   x: string,
   bind: (string, string, string => string) => string,
   place: int,
+  route: alias_route,
   binders: (string, string),
 };
 let gen_second_names: QCheck.Gen.t(second_names) = {
@@ -2859,6 +2864,7 @@ let gen_second_names: QCheck.Gen.t(second_names) = {
   and+ x = int_range(0, 9)
   and+ (_, bind) = oneof_list(binders)
   and+ place = int_range(0, 4)
+  and+ route = oneof_list([Direct, Projected, Together])
   and+ first = oneof_list(["module B", "let b"])
   and+ second = oneof_list(["module C", "let c"]);
   let members = [
@@ -2890,7 +2896,41 @@ let gen_second_names: QCheck.Gen.t(second_names) = {
     x: own ? "s" : nth(values, x),
     bind,
     place,
+    route,
     binders: (first, second),
+  };
+};
+
+let with_alias = (binder, name, body) => {
+  let alias = List.last_exn(String.split(binder, ~on=' '));
+  binder ++ " = " ++ name ++ " in " ++ body(alias);
+};
+
+/* Two names may leave the original name's scope together. The module
+   that carries them has no signature of its own. */
+let with_names = (drawn: second_names, signature, body, use) => {
+  let (first, _) = drawn.binders;
+  switch (drawn.route) {
+  | Together =>
+    "module P = (module Local : "
+    ++ signature
+    ++ " = "
+    ++ body
+    ++ " in { module I = Local; module J = Local }) in "
+    ++ with_alias(first, "P.J", use("P.I", _))
+  | Direct
+  | Projected =>
+    drawn.bind(signature, body, name =>
+      switch (drawn.route) {
+      | Projected =>
+        "module P = { module Inner = "
+        ++ name
+        ++ " } in "
+        ++ with_alias(first, "P.Inner", use(name, _))
+      | Direct
+      | Together => with_alias(first, name, use(name, _))
+      }
+    )
   };
 };
 
@@ -2898,53 +2938,41 @@ let gen_second_names: QCheck.Gen.t(second_names) = {
    value by the [value]th name at the type by the [at]th. */
 let by_names =
     (
-      { members, ty, x, bind, place, binders: (first, second) },
+      { members, ty, x, place, binders: (_, second), _ } as drawn,
       ~at: int,
       ~value: int,
     )
     : string => {
   let signature = signature_text(members);
-  let bound = binder => List.last_exn(String.split(binder, ~on=' '));
-  bind(
-    signature,
-    module_text([], members),
-    name => {
-      let names = [name, bound(first), bound(second)];
-      Printf.sprintf(
-        "%s = %s in %s = %s in %s",
-        first,
-        name,
-        second,
-        bound(first),
+  with_names(drawn, signature, module_text([], members), (name, b) =>
+    with_alias(
+      second,
+      b,
+      c => {
+        let names = [name, b, c];
         List.nth_exn(
           used_at(~signature, ~ty, ~x),
           place,
           ~at=List.nth_exn(names, at),
           ~value=List.nth_exn(names, value),
-        ),
-      );
-    },
+        );
+      },
+    )
   );
 };
 
 /* What is said of the member [x], taken by the second name or by the first, where
    the second name is hidden. */
 let type_shown =
-    ({ members, x, bind, binders: (second, _), _ }, ~by_second): outcome =>
-  bind(
-    signature_text(members),
-    module_text([], members),
-    name => {
-      let bound = List.last_exn(String.split(second, ~on=' '));
-      Printf.sprintf(
-        "%s = %s in let r = %s.%s in %s = { let z = 1 } in (r : { let q : Int })",
-        second,
-        name,
-        by_second ? bound : name,
-        x,
-        second,
-      );
-    },
+    ({ members, x, binders: (second, _), _ } as drawn, ~by_second): outcome =>
+  with_names(
+    drawn, signature_text(members), module_text([], members), (name, bound) =>
+    Printf.sprintf(
+      "let r = %s.%s in %s = { let z = 1 } in (r : { let q : Int })",
+      by_second ? bound : name,
+      x,
+      second,
+    )
   )
   |> read
   |> outcome_of(~around_a_hole=false);

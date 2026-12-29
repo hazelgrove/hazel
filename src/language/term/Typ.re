@@ -1461,6 +1461,7 @@ let bind_value =
       id,
       typ,
       custom_statics,
+      member_aliases: [],
       stands_for: None,
     }),
   ),
@@ -1914,6 +1915,7 @@ let keep_values_written = (ctx: Ctx.t, names: list(Var.t)): Ctx.t =>
         id: Id.invalid,
         typ: Unknown(Internal) |> temp,
         custom_statics: None,
+        member_aliases: [],
         stands_for: None,
       }),
     )
@@ -4546,6 +4548,34 @@ and prefix_name = (ty: t): option(t) =>
   | _ => name_of(ty)
   };
 
+/* Replace a checked prefix. The suffix keeps its own steps and
+   arguments, including any change of namespace. */
+let rec rebase = (~find, path: t): option(t) =>
+  switch (find(path)) {
+  | Some(_) as name => name
+  | None =>
+    switch (term_of(path)) {
+    | Path(Select(left, _, label))
+    | ProdProjection(left, label) =>
+      let+ left = rebase(~find, left);
+      reproject(path, left, label);
+    | TypParamAp(fn, arg) =>
+      let+ fn = rebase(~find, fn);
+      {
+        ...path,
+        term: Grammar.TypParamAp(fn, arg),
+      };
+    | _ => None
+    }
+  };
+
+let member_aliases = (ctx, path) =>
+  var_of(fst(operand_and_path(path)))
+  |> Option.bind(~f=Ctx.lookup_var_named(ctx))
+  |> Option.value_map(~default=[], ~f=(entry: Ctx.var_entry) =>
+       entry.member_aliases
+     );
+
 let rec canonical_path = (ctx: Ctx.t, path: t): t => {
   let (term, rewrap) = unwrap(path);
   switch (term) {
@@ -4557,8 +4587,15 @@ let rec canonical_path = (ctx: Ctx.t, path: t): t => {
     |> Option.value(~default=path)
   | Path(Select(left, kind, label)) =>
     let canonical = canonical_path(ctx, left);
-    phys_equal(canonical, left)
-      ? path : Path(Select(canonical, kind, label)) |> rewrap;
+    let path =
+      phys_equal(canonical, left)
+        ? path : Path(Select(canonical, kind, label)) |> rewrap;
+    switch (kind) {
+    | ModuleStep =>
+      List.Assoc.find(member_aliases(ctx, path), path, ~equal)
+      |> Option.value(~default=path)
+    | TypeStep => path
+    };
   | ProdProjection(left, label) =>
     let canonical = canonical_path(ctx, left);
     phys_equal(canonical, left)
