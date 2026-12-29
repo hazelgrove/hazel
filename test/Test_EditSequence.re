@@ -24,6 +24,48 @@ let show = keys => String.concat(~sep="; ", List.map(keys, ~f=show_key));
 let zipper = (m: History.Model.t) =>
   Page.Update.get_editor(m.current).editor.state.zipper;
 
+let empty_log_model: LogSidebar.Model.t = {
+  messages: [],
+  is_playing: false,
+  current_step: 0,
+  total_steps: 0,
+  show_details: false,
+};
+
+let with_fake_dom = f => {
+  module Js = Js_of_ocaml.Js;
+  FakePage.with_props(
+    FakePage.document(),
+    [
+      (
+        "getElementById",
+        Js.Unsafe.inject(
+          Js.wrap_callback(id =>
+            if (String.equal(Js.to_string(id), "ninja-keys")) {
+              Js.Unsafe.obj([||]);
+            } else {
+              Js.Unsafe.inject(Js.null);
+            }
+          ),
+        ),
+      ),
+    ],
+    f,
+  );
+};
+
+let view_page = (m: History.Model.t): unit =>
+  with_fake_dom(() =>
+    ignore(
+      Page.View.view(
+        ~log_model=empty_log_model,
+        ~get_log_and=_ => (),
+        ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+        m.current,
+      ),
+    )
+  );
+
 let step = (clipboard, m: History.Model.t, key) => {
   let paste = text =>
     Action.Paste(Parser.prepare_clipboard(zipper(m), text));
@@ -654,7 +696,30 @@ let split_comment =
     },
   );
 
+let select_across_pastes =
+  Alcotest.test_case(
+    "select across two type declarations pasted one after the other",
+    `Quick,
+    () =>
+    run(
+      ~attempt=_ => (),
+      ~observe=(_, _, _, m) => view_page(m),
+      [
+        Edit(Paste("type A(x, y) = (x, y) in ")),
+        Edit(Paste("type B(x, y) = (y, x) in 0")),
+        Edit(Select(All)),
+      ],
+    )
+  );
+
 let tests = (
   "Edit Sequence",
-  [no_rules, across_forms, multiline, split_comment, ...law],
+  [
+    no_rules,
+    across_forms,
+    multiline,
+    split_comment,
+    select_across_pastes,
+    ...law,
+  ],
 );
