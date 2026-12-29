@@ -1904,7 +1904,10 @@ let tests = (
         let ml_proj =
           find(mod_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term: { term: ProdProjection(_), _ }, _ }) =>
+            | InfoTyp({
+                user_term: { term: Path(Select(_, TypeStep, _)), _ },
+                _,
+              }) =>
               true
             /* Only the info of the projection `M.L` is sought. */
             | _ => false
@@ -1958,7 +1961,10 @@ let tests = (
         let projection_id =
           find(all_infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ user_term: { term: ProdProjection(_), _ }, _ }) =>
+            | InfoTyp({
+                user_term: { term: Path(Select(_, TypeStep, _)), _ },
+                _,
+              }) =>
               true
             /* Only the info of the projection M.L is sought. */
             | _ => false
