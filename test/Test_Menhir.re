@@ -503,8 +503,10 @@ let printed_programs_read_back = {
     ];
   QuickAndSlow.law(
     ~quick=quick_count,
-    ~slow_cases=QCheck_Util.core_exps(rare_or(1, AST.arb_exp_full())),
-    ~count=1000,
+    /* Two of the eleven rare forms try a non-name as a field. Give
+       them more chances and keep at least 900 general draws on average. */
+    ~slow_cases=QCheck_Util.core_exps(rare_or(2, AST.arb_exp_full())),
+    ~count=1200,
     ~aims=[given_up, ...List.map(aims, ~f=snd)],
     "Printed programs read back, alike in both parsers",
     QCheck_Util.core_exps(quick_cases),
