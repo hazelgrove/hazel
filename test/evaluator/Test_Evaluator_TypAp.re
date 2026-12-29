@@ -1273,6 +1273,25 @@ let g = fun (y : T) -> y in
     ),
     slide_tests_pass("ADTs"),
     slide_tests_pass("Polymorphism"),
+    /* A type application passes the closure's environment via SetEnv rather
+       than wrapping the body in a Closure, so assign_name_if_none reaches
+       the specialized function. */
+    test_case(
+      "type application keeps the specialized function name",
+      `Quick,
+      () => {
+        let result =
+          parse_and_evaluate(
+            "let id = typfun a -> fun (x : a) -> x in id@<Int>",
+          );
+        check(
+          option(string),
+          "specialized name",
+          Some("id@<Int>"),
+          Exp.get_fn_name(result),
+        );
+      },
+    ),
     /* A typfun's environment can't mention its binder, so type application
        must not walk it: when it did, each len@<A> rewrote both 200-element
        lists, and this took tens of seconds (2493/F26). */
