@@ -938,6 +938,68 @@ let wider = d => {
   };
 };
 
+/* A remaining hole makes the declared members observable as a guard
+   after a step. Compare every result with the original declaration,
+   not just with the type inferred for the previous intermediate term. */
+let steps_at_view = d => {
+  let (definition, ty) = leaf(d);
+  let data = fmt("%s;let x:%s=%s", definition, ty, witness(d));
+  let items = d.shadow ? data ++ ";?" : "?;" ++ data;
+  let actual = wrap(d, ~declared=false, "{" ++ items ++ "}");
+  let view = wrap(d, ~declared=true, fmt("{%s;let x:%s;?}", definition, ty));
+  let source =
+    d.other_first
+      ? fmt("let it:%s=%s in it", view, actual)
+      : fmt("(%s:%s)", actual, view);
+  /* A signature with an unfinished item uses the editor reader. */
+  let ctx = Builtins.ctx_init(Some(Int));
+  let expected =
+    switch (Eval.parse_exp("(?:" ++ view ++ ")").term) {
+    | Asc(_, t)
+    | Parens({ term: Asc(_, t), _ }) =>
+      TypeDecl.close(ctx, Typ.resolve_vars(ctx, t))
+    | _ => fail(source, "could not read signature")
+    };
+  let recheck = exp => {
+    let (infos, elab) = Statics.mk(CoreSettings.on, ctx, exp);
+    let errors = Haz3lcore.ErrorPrint.all(infos);
+    if (!List.is_empty(errors)) {
+      fail(
+        source,
+        Eval.printed_with_ascriptions(exp)
+        ++ "\n"
+        ++ String.concat(~sep="\n", errors),
+      );
+    };
+    let got = Eval.elaborated_type(infos, exp);
+    if (!Typ.equal_up_to_aliases(ctx, expected, got)) {
+      fail(
+        source,
+        fmt(
+          "expected %s, got %s during %s",
+          view,
+          Typ.pretty_print(got),
+          Eval.printed_with_ascriptions(exp),
+        ),
+      );
+    };
+    elab;
+  };
+  let elab = recheck(Eval.parse_exp(source));
+  let rec take = (fuel, term) => {
+    if (fuel == 0) {
+      fail(source, "the displayed steps did not finish");
+    };
+    ignore(recheck(term));
+    switch (Eval.single_step(term)) {
+    | Some(next) => take(fuel - 1, next)
+    | None => ()
+    };
+  };
+  take(100, elab);
+  ignore(recheck(Eval.evaluate(elab)));
+};
+
 let law = (~more=[], ~paths=true, ~count=120, ~quick=4, ~parts=3, name, holds) => {
   let dimensions = [
     ("nested", (d: draw) => !List.is_empty(d.inside)),
@@ -1130,6 +1192,17 @@ let visible =
       ~more=[("expression ascription", d => d.shadow)],
       "a disputed member is diagnosed independently of its siblings",
       disputed,
+    ),
+    law(
+      ~quick=1,
+      ~parts=2,
+      ~count=64,
+      ~more=[
+        ("hole after fields", d => d.shadow),
+        ("written at binder", d => d.other_first),
+      ],
+      "a signature with holes survives every step",
+      steps_at_view,
     ),
   ]
   @ (
