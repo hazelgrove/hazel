@@ -1283,7 +1283,10 @@ let rec project =
   | [] => ty
   | [name, ...more] =>
     let kind = List.is_empty(more) ? last : Grammar.ModuleStep;
-    let step = Path(Select(ty, kind, Label.temp(Label(name)))) |> temp;
+    let step =
+      Path(Select(ty, kind, Label.temp(Label(name))))
+      |> temp
+      |> IdTagged.checked_selection;
     project(~last, step, more);
   };
 

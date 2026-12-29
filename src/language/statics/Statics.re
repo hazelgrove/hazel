@@ -1196,16 +1196,8 @@ and uexp_to_info_map_core =
       /* Embed the selected schema once, even when this use supplies
          its arguments implicitly. */
       let annotation = embedded_typ(ctx, annotation) |> Typ.all_ids_temp;
-      let selected = (e: Exp.t) =>
-        Option.is_none(qualified)
-          ? e
-          : {
-            ...e,
-            annotation: {
-              ...e.annotation,
-              checked_selection: true,
-            },
-          };
+      let selected = e =>
+        Option.is_none(qualified) ? e : IdTagged.checked_selection(e);
       let elab_term =
         switch (type_args) {
         | [] =>
@@ -3251,15 +3243,7 @@ and uexp_to_info_map_core =
         /* A step rebuilds the context around a call. Its label
            travels with the selection through every such context. */
         let l_elab =
-          checked_selection
-            ? {
-              ...l_elab,
-              annotation: {
-                ...l_elab.annotation,
-                checked_selection: true,
-              },
-            }
-            : l_elab;
+          checked_selection ? IdTagged.checked_selection(l_elab) : l_elab;
         let co_ctx = CoCtx.union([info_e1.co_ctx, label_co_ctx]);
         switch (qualified) {
         | Some((name, q)) =>

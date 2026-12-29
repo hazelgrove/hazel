@@ -906,15 +906,7 @@ module Transition = (EV: EV_MODE) => {
       /* Specialization replaces the type application, preserving the
          chosen constructor's qualified spelling in its result. */
       let specialize = (fn: DHExp.t, e: DHExp.t) =>
-        fn.annotation.checked_selection
-          ? {
-            ...e,
-            annotation: {
-              ...e.annotation,
-              checked_selection: true,
-            },
-          }
-          : e;
+        fn.annotation.checked_selection ? IdTagged.checked_selection(e) : e;
       switch (Ascriptions.cast_constructor(d'), DHExp.term_of(d')) {
       | (Some(({ term: Constructor(name, _), _ } as d'', tpat, body)), _) =>
         /* Specialized as below, and its cast with it, in one step. */

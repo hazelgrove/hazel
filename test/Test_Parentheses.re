@@ -497,6 +497,8 @@ let prints_as = ((source, printed)) =>
 /* Prints that were wrong, and one for each way of grouping: by precedence, to
    the left, to the right. */
 let examples = [
+  ("type t = ((A .. x) . x) in x", "type t = A..x.x in x"),
+  ("type t = ((rec a -> A) . x) in x", "type t = (rec a -> A).x in x"),
   ("type t = ((+ A) @< (A, A) >) in x", "type t = (+ A)@<(A, A)> in x"),
   ("type t = ((A -> B)@<T>) in x", "type t = (A -> B)@<T> in x"),
   ("type t = (F@<A>)@<B> in x", "type t = F@<A>@<B> in x"),

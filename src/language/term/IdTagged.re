@@ -66,7 +66,8 @@ module IdTag = {
     lexeme: option(string),
     /* On an elaborated selection, the receiver checked as a path.
        Substitution can replace any part of it with a value. A constructor
-       keeps this bit to print the path stored on its result type. */
+       keeps this bit to print the path stored on its result type.
+       In a type, opening a sibling can put a signature at the root. */
     [@default false]
     checked_selection: bool,
     /* The names a type was written by, before they were written out, for
@@ -355,6 +356,20 @@ let replace_temp = ({ term, annotation }: t('a)): t('a) => {
   term,
   annotation: IdTag.replace_temp(annotation),
 };
+
+let checked_selection = (x: t('a)): t('a) =>
+  if (x.annotation.checked_selection) {
+    x;
+  } else {
+    incr(built);
+    {
+      ...x,
+      annotation: {
+        ...x.annotation,
+        checked_selection: true,
+      },
+    };
+  };
 
 let names = (x: t('a)): IdTag.names => x.annotation.called;
 let called = (x: t('a)): list(IdTag.called) =>

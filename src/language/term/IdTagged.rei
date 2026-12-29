@@ -104,6 +104,8 @@ let replace_temp: t('a) => t('a);
 
 /* Whether a term has the temporary id, so is nowhere in the program. */
 let is_temp: t('a) => bool;
+/* Keep the selection's origin through substitution or opening a signature. */
+let checked_selection: t('a) => t('a);
 let names: t('a) => IdTag.names;
 let with_names: (IdTag.names, t('a)) => t('a);
 /* The names, none where they disagree. */

@@ -71,7 +71,8 @@ let projection = (t: T.t): T.t => {
     | _ => false
     };
   switch (t.term) {
-  | Path(Select(p, _, l)) when from_type(p) => {
+  | Path(Select(p, _, l))
+      when t.annotation.checked_selection && from_type(p) => {
       ...t,
       term: ProdProjection(p, l),
     }
