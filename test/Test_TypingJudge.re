@@ -1629,6 +1629,36 @@ let before_a_signature =
     },
   );
 
+let restored_item =
+  Alcotest.test_case(
+    "retyping the opener recovers its in before offering a brace", `Quick, () => {
+    List.iter(["{", "{let a=1;", "{#c#", "{1;\n"], ~f=prefix =>
+      List.iter(
+        [
+          "let x=1 in x",
+          "type T=Int in 1",
+          "module M=1 in M",
+          "let x=let a=1 in a in x",
+          "let x=1 in x;2",
+          "let x=1 in x;let y=1",
+        ],
+        ~f=body => {
+          let z = Order.enter(Typed, Zipper.init(), prefix ++ body);
+          let text = text_in(z);
+          let i = String.substr_index_exn(text, ~pattern=body);
+          List.iter(
+            [Util.Direction.Right, Left],
+            ~f=side => {
+              let repaired = Order.retype(side, text, i, z);
+              Alcotest.(check(string))("restored", text, text_in(repaired));
+              check_offers(["}"], accept_all, repaired);
+            },
+          );
+        },
+      )
+    )
+  });
+
 let separate_lines =
   Alcotest.test_case(
     "a new line between items keeps its place after an edit",
@@ -2070,6 +2100,7 @@ let tests = [
       separate_lines,
       implied_brace,
       before_a_signature,
+      restored_item,
       paste_before_form,
       rule_in_definition,
       member_offered,
