@@ -5055,10 +5055,11 @@ and upat_to_info_map =
 and check_coverage =
     (~ctx, ty: Typ.t, pats: list(Info.pat)): Coverage.CheckMatrix.t => {
   let elabs = List.map(pats, ~f=(p: Info.pat) => p.elab_term);
-  let constraint_at = (known, p: Info.pat) =>
-    if (Typ.fast_equal(known, ty)) {
-      p.constraint_;
-    } else {
+  /* What a pattern covers when it is read at [at], given what it did [before].
+     Only one with a hole is read again: the hole can be a label that [at] knows.
+     Any other covers the same, and gets no hole, which would cover everything. */
+  let read_again = (at, p: Info.pat, before) =>
+    if (Coverage.Constraint.may_miss(before)) {
       let (p, _, _) =
         upat_to_info_map(
           ~only_type=true,
@@ -5066,22 +5067,27 @@ and check_coverage =
           ~ctx,
           ~co_ctx=CoCtx.empty,
           ~ancestors=[],
-          ~ana=known,
+          ~ana=at,
           ~is_of_value=true,
           p.user_term,
           Map.empty,
         );
-      Info.pat_constraint(p);
+      p.constraint_;
+    } else {
+      before;
     };
-  let check_at = known =>
-    Coverage.check(List.map(pats, ~f=constraint_at(known)), known);
   let known = CoverageTyp.of_patterns(ctx, ty, elabs);
-  let at_ty = check_at(ty);
-  let at_known = Typ.fast_equal(known, ty) ? at_ty : check_at(known);
+  let is_told = !Typ.fast_equal(known, ty);
+  let constraints = List.map(pats, ~f=Info.pat_constraint);
+  let at_ty = Coverage.check(constraints, ty);
+  let constraints =
+    is_told
+      ? List.map2_exn(pats, constraints, ~f=read_again(known)) : constraints;
+  let at_known = is_told ? Coverage.check(constraints, known) : at_ty;
   let example_at = ((arm_ty, fits)) => {
     let constraints =
-      List.map2_exn(pats, fits, ~f=(p, fits) =>
-        constraint_at(fits ? arm_ty : known, p)
+      List.map3_exn(pats, constraints, fits, ~f=(p, before, fits) =>
+        fits ? read_again(arm_ty, p, before) : before
       );
     switch (
       Coverage.check(~concrete=true, constraints, arm_ty).exhaustiveness
