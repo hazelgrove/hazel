@@ -78,6 +78,26 @@ let paste = () =>
     )
   );
 
+let toggle = () => {
+  let text = "1 #a\n+ 2\n+ 3";
+  let toggle = z => perform(z, [ToggleLineComment]);
+  let both = select(text, (1, 0), (2, 3));
+  List.iter(
+    [
+      (at(text, 2, 1), "1 #a#\n+ 2\n#+ 3#"),
+      (both, "1 #a#\n#+ 2#\n#+ 3#"),
+      (Zipper.toggle_focus(both), "1 #a#\n#+ 2#\n#+ 3#"),
+    ],
+    ~f=((z, expected)) => {
+      let commented = toggle(z);
+      same(expected, commented);
+      same(text, toggle(commented));
+    },
+  );
+  let z = at("#123\n+ 2", 0, 2);
+  same("#123\n+ 2", toggle(toggle(z)));
+};
+
 let wrap = () =>
   List.iter([("(", ")"), ("[", "]"), ("{", "}")], ~f=((l, r)) =>
     List.iter(
@@ -190,6 +210,7 @@ let tests = (
     run("typing pairs, continues a line and steps over the close", typed_pair),
     run("a string exposed again is the original literal", quoted),
     run("paste starts in the unfinished comment", paste),
+    run("Cmd+/ changes the chosen lines and inverts itself", toggle),
     run("wrap just the selected part of an open comment", wrap),
     run("a joined row retains its indent when split", indent),
     run("typing a comment keeps later probes and folds", outside),

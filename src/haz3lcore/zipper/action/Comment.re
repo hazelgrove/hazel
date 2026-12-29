@@ -108,23 +108,6 @@ let select_blank_comment_row = (z: t): t =>
   | _ => z
   };
 
-/* Toggle comment for a single line at the caret position */
-let toggle_single = (z: t, ~root): option(t) => {
-  let z = select_line(z) |> select_blank_comment_row;
-  if (List.is_empty(z.selection.content)) {
-    Some(Zipper.unselect(z));
-  } else {
-    switch (classify(z.selection.content)) {
-    | Code =>
-      Insert.try_wrap_selection(Token.comment_delim, z, ~root)
-      |> Option.map(~f=Settle.go(~was=z, ~d=Left, ~root))
-    | Comment => uncomment(z, ~root)
-    | Empty
-    | Mixed => Some(Move.unselect_at_focus(z))
-    };
-  };
-};
-
 /* Classify all lines in a segment split by linebreaks.
  * Returns the uniform class if all lines agree, or Mixed. */
 let classify_lines = (seg: Segment.t): line_class => {
@@ -193,19 +176,26 @@ let reselect_lines = (z: t, num_newlines: int): t => {
 /* Toggle comment for multiple lines spanned by the current selection.
  * Extends selection to cover full lines, then processes each line
  * individually from top to bottom. Result remains selected. */
-let toggle_multi = (z: t, ~root): option(t) => {
-  open OptUtil.Syntax;
+let select_lines = (z: t) => {
   /* Extend selection to cover full lines.
    * Must set focus to match the extension direction,
    * since to_linebreak moves the focus end. */
   let z = z.selection.focus == Left ? z : Zipper.toggle_focus(z);
   let z = OptUtil.replace(Select.to_linebreak(Left), z);
   let z = Zipper.toggle_focus(z);
-  let z = OptUtil.replace(Select.to_linebreak(Right), z);
+  OptUtil.replace(Select.to_linebreak(Right), z);
+};
+
+let toggle = (kind, ~multi, z: t, ~root): option(t) => {
+  open OptUtil.Syntax;
   let content = z.selection.content;
-  switch (classify_lines(content)) {
+  switch (kind) {
   | Empty
   | Mixed => Some(Move.unselect_at_focus(z))
+  | Code when !multi =>
+    Insert.try_wrap_selection(Token.comment_delim, z, ~root)
+    |> Option.map(~f=Settle.go(~was=z, ~d=Left, ~root))
+  | Comment when !multi => uncomment(z, ~root)
   | Code =>
     /* Comment each line: destroy selection, split on newlines,
      * wrap each line in #...#, re-insert with newlines between */
@@ -238,9 +228,76 @@ let toggle_multi = (z: t, ~root): option(t) => {
   };
 };
 
-/* Main entry point: toggle line comment.
- * No selection → toggle current line.
- * With selection → toggle all lines the selection spans. */
-let go = (z: t, ~root): option(t) =>
-  !List.is_empty(z.selection.content)
-    ? toggle_multi(z, ~root) : toggle_single(z, ~root);
+/* An earlier unfinished comment would take the first hash meant
+   for the selected code. Only this prefix can need a close. */
+let earlier_open = (rs: Relatives.t) => {
+  let rec find = (seg: Segment.t) =>
+    List.find_map(seg, ~f=p =>
+      switch (p) {
+      | Tile(t) => List.find_map(t.children, ~f=find)
+      | Grout(_)
+      | Projector(_)
+      | Secondary(_) =>
+        Piece.is_unclosed_comment(p) ? Some(Piece.id(p)) : None
+      }
+    );
+  let (before, _) =
+    Segment.split_tokens(Relatives.tokens_before(rs), Relatives.zip(rs));
+  find(before);
+};
+
+let change_end = (id, f) =>
+  MapPiece.go(p =>
+    switch (p) {
+    | Secondary(s) when Id.equal(s.id, id) => [
+        Piece.mk_secondary(id, f(Secondary.get_string(s.content))),
+      ]
+    | Secondary(_)
+    | Tile(_)
+    | Projector(_)
+    | Grout(_) => [p]
+    }
+  );
+
+let go = (~previous, z: t, ~root): option(t) => {
+  open OptUtil.Syntax;
+  let multi = !List.is_empty(z.selection.content);
+  let z =
+    multi ? select_lines(z) : select_line(z) |> select_blank_comment_row;
+  let content = z.selection.content;
+  let kind = multi ? classify_lines(content) : classify(content);
+  let toggle = toggle(kind, ~multi, _, ~root);
+  switch (previous, kind) {
+  | (Some(Uncommented(original)), _) =>
+    /* Even an empty body or just indentation can be toggled back. */
+    let after =
+      Zipper.replace_selected(Right, original, z)
+      |> Settle.go(~was=z, ~root, ~d=Left);
+    Some(
+      multi
+        ? reselect_lines(after, List.count(original, ~f=Piece.is_linebreak))
+        : after,
+    );
+  | (_, Code) =>
+    switch (earlier_open(z.relatives)) {
+    | None => toggle(z)
+    | Some(id) =>
+      let+ z =
+        toggle(change_end(id, text => text ++ Token.comment_delim, z));
+      {
+        ...z,
+        comment_edit: Some(ClosedForToggle(id)),
+      };
+    }
+  | (Some(ClosedForToggle(id)), Comment) =>
+    let+ z = toggle(z);
+    change_end(id, text => String.drop_suffix(text, 1), z);
+  | (_, Comment) when List.exists(content, ~f=Piece.is_unclosed_comment) =>
+    let+ z = toggle(z);
+    {
+      ...z,
+      comment_edit: Some(Uncommented(content)),
+    };
+  | (_, Comment | Empty | Mixed) => toggle(z) /* No unmatched end changed. */
+  };
+};

@@ -400,14 +400,14 @@ let act =
       { zipper: z, col_target }: state,
     )
     : Action.Result.t((Zipper.t, option(Id.t))) => {
-  let retype_hash = z.retype_hash;
+  let previous = z.comment_edit;
   let z =
-    retype_hash
-      ? {
+    Option.is_none(previous)
+      ? z
+      : {
         ...z,
-        retype_hash: false,
-      }
-      : z;
+        comment_edit: None,
+      };
   let destruct = d =>
     Destruct.go(d, z, ~root)
     |> Result.of_option(~error=Action.Failure.Cant_destruct);
@@ -726,7 +726,9 @@ let act =
       };
     };
   | Insert(char) =>
-    z |> Insert.key(~retype_hash, char, ~root) |> return(Cant_insert)
+    z
+    |> Insert.key(~retype_hash=previous == Some(DeletedHash), char, ~root)
+    |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (CompletionQuery.next_input(z)) {
     | None => Error(Cant_put_down)
@@ -796,7 +798,8 @@ let act =
   | Put_down => put_down(z, ~root) |> return(Cant_put_down)
   | Probe(a) => ok(ProbePerform.go(~statics, ~syntax, a, z))
   | Format(Indent) => ok(reindent_zipper(z))
-  | ToggleLineComment => Comment.go(z, ~root) |> return(Cant_destruct)
+  | ToggleLineComment =>
+    Comment.go(~previous, z, ~root) |> return(Cant_destruct)
   | Structural(a) =>
     /* the editor's statics stand in for the tool's initial pass when they
        describe this very program (CachedStatics.for_zipper); the new
