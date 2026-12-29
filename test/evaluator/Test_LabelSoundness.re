@@ -12,9 +12,10 @@
    - Filling: with the labels in fixpoint binders held fixed, if a program
      with a label hole gives a finished value, every valid fill gives the
      same value, up to the filled label.
-   - Precision: if a program gives a finished value, it has no errors with some
-     of its types made unknown either, and gives the same value or shows why
-     not.
+   - Precision: keep the labels and order a type gives a tuple or its
+     binder. If a program gives a finished value, it has no errors with
+     some of its types made unknown either, and gives the same value or
+     shows why it cannot.
    - Casts and matches: a value of unknown type fits a type or a pattern exactly
      where the checker says that a variable of the value's own type does.
    - Plainness: a program without labels shows none, nor a `_` for one.
@@ -52,7 +53,10 @@
      program runs, no type gives a tuple labels.
    - Precision: `let x : (b=Int, a=Int) = (a=1, b=2) in fst(x)` gives 2, and 1 with
      x : ?. Nor does an unknown type give it another order. With the tuple
-     written as the type has it, precision holds in both.
+     written as the type has it, precision holds in both. In a fixpoint
+     the expected type also orders the pattern, which in turn orders the
+     body. Writing the body in that order alone would leave the pattern
+     free to put it back.
    - Precision: `let v = (b=1) in let t : (a=(b=Int)) = v in
      case t | (a=x) => 0 | (b=y) => y end` gives 0, and 1 with t : ?. Only a type
      that is known says that v is not the tuple, but the entry a of it.
@@ -873,6 +877,15 @@ let body = (~as_typed=?, es: list((string, string))): Gen.t(string) => {
   weighted([(2, e), (3, "(" ++ e ++ ")." ++ l)]);
 };
 
+/* At a fixpoint erase the types of the fields while keeping the labels
+   and order that the annotation supplies to the binder. */
+let at_fix = (es, ty) =>
+  String.equal(ty, unknown_type_of(es))
+    ? written(
+        List.map(es, ~f=((l, v)) => (l, "{" ++ type_of_value(v) ++ "}")),
+      )
+    : ty;
+
 /* A program with a tuple left out, as `$`, that tuple, and the tuple as the
    types that are unknown as a whole have it */
 type open_program = {
@@ -880,7 +893,9 @@ type open_program = {
   tuple: string,
   as_typed: string,
 };
-let open_program = (~fix_binder=Fn.id, entries): Gen.t(open_program) => {
+let open_program =
+    (~fix_binder=Fn.id, ~fix_type=(_, ty) => ty, entries)
+    : Gen.t(open_program) => {
   let* es = entries;
   let* named = named_by_type(es);
   let* as_typed = weighted([(3, es), (2, named)]);
@@ -919,7 +934,7 @@ let open_program = (~fix_binder=Fn.id, entries): Gen.t(open_program) => {
   let fix = p =>
     Printf.sprintf(
       "let x : %s = fix %s -> $ in %s",
-      ty,
+      fix_type(as_typed, ty),
       fix_binder(p),
       body,
     );
@@ -944,7 +959,7 @@ let open_program = (~fix_binder=Fn.id, entries): Gen.t(open_program) => {
       Printf.sprintf("let x : %s = $ in %s", ty, body),
       Printf.sprintf("let x = $ in %s", body),
       fix(p1),
-      fix(Printf.sprintf("(%s : %s)", p1, ty2)),
+      fix(Printf.sprintf("(%s : %s)", p1, fix_type(as_typed, ty2))),
       Printf.sprintf("let f = fun (x : %s) -> %s in f($)", ty, body),
       Printf.sprintf(
         "let f = typfun A -> fun (x : %s) -> %s in f@<%s>($)",
@@ -3247,7 +3262,7 @@ let tests = (
       ~enough=20,
       ~print=
         ((raw, as_typed)) => raw ++ " with types known, and " ++ as_typed,
-      raw_program,
+      put_tuple(open_program(~fix_type=at_fix, entries)),
       ((raw, as_typed)) => precision(~as_typed, raw),
     ),
     law(
@@ -4301,6 +4316,16 @@ let tests = (
       "equality with a constructor whose argument gains a label",
       "type O(t) = + N + S(t) in let x : O((?=Int, ?, ?)) = S((1, 2, true)) in let u : ? = x in let y : O((?=Int, Int, ?)) = u in (y == S((1, 2, true)))",
     ),
+    holds("a fixpoint's pattern keeps the order the type gave it", () => {
+      let es = [("b=", "1"), ("a=", "true")];
+      let ty = at_fix(es, unknown_type_of(es));
+      precision(
+        Printf.sprintf(
+          "let x : %s = fix (a=p, b=q) -> (a=true, b=1) in fst(x)",
+          ty,
+        ),
+      );
+    }),
     /* The exception to filling */
     gives(
       "N",
