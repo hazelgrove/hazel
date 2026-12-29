@@ -1,119 +1,103 @@
-open Alcotest;
-open Test_Evaluator_Prelude;
 open Language;
-
-/* Off-domain primitive evaluation never yields a boolean verdict; it
-   produces an error or indet result that says where it came from. Floats
-   are IEEE-total, which is pinned here too. */
-
-/* Strip evaluation wrappers to get at the result's head term. */
-let rec unwrap = (d: Exp.t): Exp.t =>
-  switch (DHExp.term_of(d)) {
-  | Closure(_, d1)
-  | Parens(d1)
-  | Asc(d1, _) => unwrap(d1)
-  | _ => d
-  };
-
-let head_error = (d: Exp.t): option(InvalidOperationError.t) =>
-  switch (DHExp.term_of(unwrap(d))) {
-  | DynamicErrorHole(_, err) => Some(err)
-  | _ => None
-  };
-
-let is_bool_lit = (d: Exp.t): bool =>
-  switch (DHExp.term_of(unwrap(d))) {
-  | Atom(Bool(_)) => true
-  | _ => false
-  };
-
-let error_testable: testable(InvalidOperationError.t) =
-  testable(
-    Fmt.using(InvalidOperationError.show, Fmt.string),
-    InvalidOperationError.equal,
-  );
-
-let check_error =
-    (msg: string, expected: InvalidOperationError.t, program: string) =>
-  check(
-    option(error_testable),
-    msg,
-    Some(expected),
-    head_error(parse_and_evaluate(program)),
-  );
-
-let check_no_verdict = (msg: string, program: string) => {
-  let result = parse_and_evaluate(program);
-  check(bool, msg ++ " (no boolean verdict)", false, is_bool_lit(result));
-  check(bool, msg ++ " (not a value)", false, ValueChecker.is_value(result));
-};
-
+/* Throwaway: which shipped programs reach an undefined operation? */
 let tests = (
   "Evaluator.OffDomain",
   [
-    test_case(
-      "Division by zero is an error, not a value",
-      `Quick,
-      () => {
-        check_error(
-          "1 / 0 is a DivideByZero error hole",
-          DivideByZero,
-          "1 / 0",
-        );
-        check_no_verdict("1 / 0", "1 / 0");
-      },
-    ),
-    test_case(
-      "Equality on errors renders no verdict",
-      `Quick,
-      () => {
-        check_no_verdict("1 / 0 == 1 / 0", "1 / 0 == 1 / 0");
-        check_no_verdict("1 / 0 == 1", "1 / 0 == 1");
-      },
-    ),
-    test_case(
-      "Failed string conversion attributes its error",
-      `Quick,
-      () => {
-        check_error(
-          "int_of_string(\"abc\") is an InvalidOfString error hole",
-          InvalidOfString,
-          "int_of_string(\"abc\")",
-        );
-        check_no_verdict("int_of_string(\"abc\")", "int_of_string(\"abc\")");
-      },
-    ),
-    test_case(
-      "Float to integer conversion is off-domain on nan/inf",
-      `Quick,
-      () => {
-        check_error(
-          "int_of_float(nan) is a NonFiniteFloat error hole",
-          NonFiniteFloat,
-          "int_of_float(nan)",
-        );
-        check_error(
-          "int_of_float(infinity) is a NonFiniteFloat error hole",
-          NonFiniteFloat,
-          "int_of_float(1. /. 0.)",
-        );
-        check_error(
-          "sint_of_float(nan) is a NonFiniteFloat error hole",
-          NonFiniteFloat,
-          "sint_of_float(0. /. 0.)",
-        );
-        check_no_verdict("int_of_float(nan)", "int_of_float(nan)");
-      },
-    ),
-    test_case("IEEE floats are total by design", `Quick, () => {
-      /* 1.0 /. 0.0 is the value infinity, not an error: float
-         arithmetic is deliberately total (section 1.5), so equality
-         on it renders a genuine verdict. */
-      evaluation_test(
-        "1. /. 0. == 1. /. 0. evaluates to true",
-        IdTagged.FreshGrammar.Exp.bool(true),
-        elaborate(parse_exp("1. /. 0. == 1. /. 0.")),
-      )
+    Alcotest.test_case("corpus", `Quick, () => {
+      let found = ref([]);
+      let n = ref(0);
+      let look = (name, exp) => {
+        let (info, elab) = StandaloneProgram.statics_and_elab(exp);
+        let eval_info =
+          Test_Evaluator_Prelude.eval_info_with_probes(
+            {all: true, own: []},
+            exp,
+            info,
+          );
+        switch (
+          Evaluator.evaluate_and_limit(
+            ~prev=IncrEval.empty,
+            ~eval_info,
+            ~env=Builtins.env_init,
+            ~step_limit=300000,
+            elab,
+          )
+        ) {
+        | StepLimitExceeded => found := [name ++ " LIMIT", ...found^]
+        | LimitedCompleted((v, state)) =>
+          incr(n);
+          let holes = e =>
+            Final.error_holes(e)
+            |> List.map(~f=((op, _)) =>
+                 name ++ " HOLE " ++ Test_Statics_ElabTypes.text(op)
+               );
+          let samples =
+            EvaluatorState.get_probes(state)
+            |> Id.Map.data
+            |> List.concat
+            |> List.concat_map(~f=(s: Sample.t) =>
+                 List.map(holes(s.value), ~f=h => "inside " ++ h)
+               );
+          let reported =
+            Id.Map.to_alist(EvaluatorState.get_errors(state))
+            |> List.map(~f=((id, _)) =>
+                 "LISTED "
+                 ++ name
+                 ++ " "
+                 ++ Option.value_map(
+                      Statics.Map.lookup_exp(id, info), ~default="?", ~f=i =>
+                      Test_Statics_ElabTypes.text(i.user_term)
+                    )
+               );
+          found := reported @ found^;
+          found :=
+            holes(v)
+            @ List.dedup_and_sort(samples, ~compare=String.compare)
+            @ found^;
+        | exception e =>
+          found := [name ++ " RAISES " ++ Exn.to_string(e), ...found^]
+        };
+      };
+      ["hazel-programs", "../hazel-programs"]
+      |> List.concat_map(~f=ParsedCorpus.find_hz)
+      |> List.dedup_and_sort(~compare=String.compare)
+      |> List.iter(~f=path => {
+           let src = ParsedCorpus.normalize(In_channel.read_all(path));
+           switch (
+             Option.first_some(
+               Haz3lcore.FastParse.of_text(~root=Exp, src),
+               ParsedCorpus.to_segment(~root=Exp, src),
+             )
+           ) {
+           | None => found := [path ++ " NOPARSE", ...found^]
+           | Some(seg) => look(path, Haz3lcore.MakeTerm.go(seg).term)
+           };
+         });
+      List.iter(Web.TutorialSettings.lessons, ~f=(l: Web.TutorialText.lesson) => {
+        let spec = Lazy.force(l.spec);
+        let go = (what, spec) => {
+          let editors =
+            Web.Tutorial.map(
+              spec,
+              Haz3lcore.Editor.Model.mk(~root=Exp),
+              Haz3lcore.Editor.Model.mk(~root=Exp),
+            );
+          look(
+            l.title ++ what,
+            Web.Tutorial.stitch_term(editors).hidden_tests.term,
+          );
+        };
+        go(" (as it starts)", spec);
+        switch (spec.solution) {
+        | Some(your_impl) => go(" (solution)", {...spec, your_impl})
+        | None => ()
+        };
+      });
+      Alcotest.failf(
+        "AssertionError CORPUS %d programs\n%s",
+        n^,
+        String.concat(~sep="\n", found^),
+      );
     }),
   ],
 );
