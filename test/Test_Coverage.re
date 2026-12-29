@@ -1748,10 +1748,7 @@ let unknown_scrutinee_tests = {
     missing(
       "a recursive sum",
       recursive ++ "fun x -> case x | Nil => 0 | Cons(_, Nil) => 1 end",
-      ap(
-        ctr("Cons"),
-        tuple([wild(), ap(ctr("Cons"), tuple([wild(), wild()]))]),
-      ),
+      ap(ctr("Cons"), tuple([wild(), ap(ctr("Cons"), wild())])),
     ),
     complete(
       "all of a recursive sum",
