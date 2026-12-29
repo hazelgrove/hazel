@@ -1703,6 +1703,36 @@ module EmbeddedTypes = {
       true,
       phys_equal(given, StaticsBase.embedded_typ(first, path)),
     );
+    let hidden = Sig.item_of_member(TypeAbstract("T", []));
+    let abstract =
+      bind(
+        first,
+        "m",
+        Typ.fresh(Sig(Closed(ClosedSig.of_items([hidden])))),
+      );
+    let list = Typ.fresh(List(path));
+    let erased = StaticsBase.embedded_typ(abstract, list);
+    check(
+      typ,
+      "the hidden selection is erased",
+      Typ.fresh(List(Typ.fresh(Unknown(Internal)))),
+      erased,
+    );
+    check(
+      bool,
+      "the erased type is shared too",
+      true,
+      phys_equal(
+        erased,
+        StaticsBase.embedded_typ(bind(abstract, "x", int), list),
+      ),
+    );
+    check(
+      typ,
+      "a visible use of the same path",
+      Typ.fresh(List(int)),
+      StaticsBase.embedded_typ(first, list),
+    );
   };
   /* `L` mentions `a`, which has no meaning outside of the binder. */
   let under_binder = () => {

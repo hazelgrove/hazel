@@ -6991,26 +6991,55 @@ let has_projection: t => bool = {
     };
 };
 
-/* A path to an abstract type has no binding in the evaluator.
-   Erase its entire application, not individual type arguments. The
-   declarations in a signature stay bound until the module is sealed. */
-let erase_hidden = (ctx, ty) =>
-  !has_projection(ty)
-    ? ty
-    : map_term(
+/* A path to an abstract type has no binding in the evaluator. Erase
+   its entire application. A projection in a display name alone has
+   nothing to erase. Keep one object per normal form here too, for as
+   long as the same bindings determine what the paths denote. */
+let erase_hidden = {
+  let by_scope = ObjectTable.create();
+  let has_selection =
+    TypWalk.somewhere(~in_proofs=true, ty =>
+      switch (term_of(ty)) {
+      | Path(Select(_, TypeStep, _)) => true
+      | _ => false
+      }
+    );
+  (ctx, ty) =>
+    switch (term_of(ty)) {
+    | Atom(_)
+    | Unknown(_)
+    | Var(_)
+    | Deferral
+    | Label(_) => ty
+    | _ when !has_selection(ty) => ty
+    | _ =>
+      let erased =
+        ObjectTable.find_or_add(
+          by_scope,
+          normal_forms_in(ctx),
+          ObjectTable.create,
+        );
+      map_term(
         ~f_typ=
-          TypWalk.once((continue, t) =>
-            switch (term_of(t)) {
-            | Path(Select(_, TypeStep, _))
-            | TypParamAp(_)
-                when
-                  Option.is_some(hidden_path(ctx, fst(head_and_args(t)))) =>
-              temp(Unknown(Internal))
-            | _ => continue(t)
-            }
-          ),
+          (continue, t) =>
+            !has_selection(t)
+              ? t
+              : ObjectTable.find_or_add(erased, t, () =>
+                  switch (term_of(t)) {
+                  | Path(Select(_, TypeStep, _))
+                  | TypParamAp(_)
+                      when
+                        Option.is_some(
+                          hidden_path(ctx, fst(head_and_args(t))),
+                        ) =>
+                    temp(Unknown(Internal))
+                  | _ => continue(t)
+                  }
+                ),
         ty,
       );
+    };
+};
 
 let close_paths =
     (~on_hidden, ~keep: TyVar.t => bool, ~inner: Ctx.t, ~outer: Ctx.t, ty: t)
