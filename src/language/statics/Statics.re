@@ -6669,6 +6669,7 @@ and record_type =
   | AnyKindExpected
   | ProductExpected
   | ProjectionExpected
+  | EntryExpected
   | ConstructorExpected(_)
   | VariantExpected(_) => find(m)
   };
@@ -6699,6 +6700,7 @@ and resolved_utyp_to_info_map_once =
     | TypeExpected
     | ProductExpected
     | ProjectionExpected
+    | EntryExpected
     | ConstructorExpected(_)
     | VariantExpected(_) =>
       TypKind.consistent(actual, TypKind.Type)
@@ -6776,12 +6778,21 @@ and resolved_utyp_to_info_map_once =
     };
   /* In the middle of a path (`M.P.T`) a label names a sub-module; at the end
      it names a type member. */
-  let path_is_module = TypExpectation.equal(expects, ProjectionExpected);
+  let path_is_module =
+    switch (expects, term) {
+    | (ProjectionExpected, _)
+    | (EntryExpected, ProdProjection(_)) => true
+    | _ => false
+    };
   let path_member: TypExpectation.module_member =
     path_is_module ? SubModule : TypeMember;
   let path_members = (items: list(Sig.t)): list(Var.t) =>
     path_is_module
-      ? Typ.sig_module_member_names(ctx, items)
+      ? Typ.sig_module_member_names(
+          ~include_types=TypExpectation.equal(expects, EntryExpected),
+          ctx,
+          items,
+        )
       : Sig.type_names(Sig.members(items));
   /* On the closed type the node denotes, so that a signature literal in a
      path is read closed. */
@@ -6834,7 +6845,8 @@ and resolved_utyp_to_info_map_once =
     switch (expects, ty.term) {
     | (_, Unknown(Hole(Invalid(token)))) => err(BadToken(token))
     | (
-        TypeExpected | AnyKindExpected | ProductExpected | ProjectionExpected,
+        TypeExpected | AnyKindExpected | ProductExpected | ProjectionExpected |
+        EntryExpected,
         ProdProjection(pty, l) | Path(Select(pty, _, l)),
       ) =>
       let projection = () =>
@@ -6948,7 +6960,8 @@ and resolved_utyp_to_info_map_once =
         };
       };
     | (
-        TypeExpected | AnyKindExpected | ProductExpected | ProjectionExpected,
+        TypeExpected | AnyKindExpected | ProductExpected | ProjectionExpected |
+        EntryExpected,
         ProdExtension(t1, t2),
       ) =>
       switch (Typ.tuple_type(shape(m, t1)), Typ.tuple_type(shape(m, t2))) {
@@ -6988,7 +7001,8 @@ and resolved_utyp_to_info_map_once =
         )
       }
     | (
-        TypeExpected | AnyKindExpected | ProductExpected | ProjectionExpected,
+        TypeExpected | AnyKindExpected | ProductExpected | ProjectionExpected |
+        EntryExpected,
         TypParamAp(fn, _arg),
       ) =>
       /* `T(a, …)` parses as `TypParamAp(T, TypTuple([a, …]))`;
@@ -7145,7 +7159,10 @@ and resolved_utyp_to_info_map_once =
     | (VariantExpected(Duplicate, _), Var(name))
     | (ConstructorExpected(Duplicate, _), Var(name)) =>
       err(TypDuplicateConstructor(TyVar.written(name)))
-    | (TypeExpected | AnyKindExpected | ProductExpected, Var(name)) =>
+    | (
+        TypeExpected | AnyKindExpected | ProductExpected | EntryExpected,
+        Var(name),
+      ) =>
       switch (Ctx.is_alias(ctx, name)) {
       | false =>
         switch (Ctx.is_abstract(ctx, name)) {
@@ -7168,18 +7185,24 @@ and resolved_utyp_to_info_map_once =
           Message.TypeAlias(name, Typ.weak_head_normalize(ctx, ty)),
         )
       }
-    | (TypeExpected | AnyKindExpected | ProductExpected, Label(_)) =>
+    | (
+        TypeExpected | AnyKindExpected | ProductExpected | EntryExpected,
+        Label(_),
+      ) =>
       ok(Message.Type(ty))
     | (ConstructorExpected(_), _)
     | (VariantExpected(_), _) => err(TypWantConstructorFoundType(ty))
-    | (TypeExpected | AnyKindExpected | ProductExpected, TypTuple(_)) =>
+    | (
+        TypeExpected | AnyKindExpected | ProductExpected | EntryExpected,
+        TypTuple(_),
+      ) =>
       /* `TypTuple` is the multi-arg bundle inside a `TypParamAp` —
          not a stand-alone type. Elements are checked at the
          enclosing `TypParamAp` site. */
       ok(Message.Default)
     /* Where a type is expected, a form with no rule of its own above is judged
        by its kind alone. */
-    | (TypeExpected | AnyKindExpected | ProductExpected, _) =>
+    | (TypeExpected | AnyKindExpected | ProductExpected | EntryExpected, _) =>
       ok_of_kind(
         switch (typ_kind) {
         | Arrow(_) => Message.TypeFunction(ty, typ_kind)
@@ -7202,12 +7225,19 @@ and resolved_utyp_to_info_map_once =
     | ([], message) =>
       let found = shape(m, ty);
       switch (Typ.tuple_type(found)) {
+      | NoTuple
+          when
+            TypExpectation.equal(expects, EntryExpected)
+            && Typ.is_sig(carrier(m, ty).head) => status
       | NoTuple => ([TypWantProduct(found)], None)
       | Entries(_)
       | MayBeTuple =>
         switch (ty.term) {
         /* Keep the alias name or say which entry it is. */
-        | Var(_) when path_is_module => ([], message)
+        | Var(_) when TypExpectation.equal(expects, EntryExpected) => (
+            [],
+            message,
+          )
         | Path(_)
         | ProdProjection(_)
         | ProdExtension(_) => ([], message)
@@ -7243,7 +7273,8 @@ and resolved_utyp_to_info_map_once =
          that should be one. */
       | (ProjectionExpected, Var, Var(name)) when !names_type(name) =>
         Cls.Typ(ModuleRef)
-      | (_, ProdProjection, ProdProjection(pty, _)) when module_path(m, pty) =>
+      | (_, ProdProjection, ProdProjection(pty, _))
+          when Option.is_some(path_sig(m, pty)) =>
         Cls.Typ(ModuleProjection)
       | (_, cls, _) => Cls.Typ(cls)
       };
@@ -7278,7 +7309,8 @@ and resolved_utyp_to_info_map_once =
       |> (
         status =>
           switch (expects) {
-          | ProductExpected => status_with_entries(status, ty, m)
+          | ProductExpected
+          | EntryExpected => status_with_entries(status, ty, m)
           | ProjectionExpected when !module_path(m, ty) =>
             status_with_entries(status, ty, m)
           | _ => status
@@ -7354,7 +7386,8 @@ and resolved_utyp_to_info_map_once =
         ~message=inner.message,
         m,
       );
-    | ProjectionExpected =>
+    | ProjectionExpected
+    | EntryExpected =>
       /* What is wrong with the left of a path is said once, on what is
          wrapped. A wrapper around a broken type is itself a parse failure. */
       let (inner, m) = go(~expects, t, m);
@@ -7435,6 +7468,7 @@ and resolved_utyp_to_info_map_once =
       | TypeExpected
       | AnyKindExpected
       | ProductExpected
+      | EntryExpected
       | ConstructorExpected(_)
       | VariantExpected(_) => CoCtx.empty
       };
@@ -7543,64 +7577,101 @@ and resolved_utyp_to_info_map_once =
     add(~co_ctx=CoCtx.empty, ~ty=utyp, m)
   | Path(Select(t, _, label))
   | ProdProjection(t, label) =>
-    let (t, m) = go(~expects=ProjectionExpected, t, m);
+    /* A single dot fixes the namespace. If there is only a type,
+       read it for the diagnostic without silently selecting from it. */
+    let (receiver, wrong_dot, t) =
+      switch (term) {
+      | ProdProjection(_) => (EntryExpected, false, t)
+      | _ =>
+        switch (Typ.strip_wrappers(t).term) {
+        | Path(_)
+        | Unknown(_)
+        | TypeMember(_) => (ProjectionExpected, false, t)
+        | Var(x) when Option.is_some(Ctx.lookup_var_named(ctx, x)) => (
+            ProjectionExpected,
+            false,
+            t,
+          )
+        | Var(x) =>
+          switch (Ctx.lookup_tvar_as_written(ctx, TyVar.written(x))) {
+          | None => (ProjectionExpected, false, t)
+          | Some(name) =>
+            let ty =
+              Option.value_map(Typ.path_root(t), ~default=t, ~f=root =>
+                root.rename(name)
+              );
+            (TypeExpected, true, ty);
+          }
+        | _ => (TypeExpected, true, t)
+        }
+      };
+    let (t, m) = go(~expects=receiver, t, m);
     /* What the label may name, for completion, whether it names a member of a
        module, and what is wrong with it. */
     let (dot_labels, is_member, marks: list(Mark.t)) =
-      switch (path_sig(m, t.ty)) {
-      | Some(s) =>
-        let items = Typ.resolved_items(s);
-        let members = path_members(items);
-        /* A path can continue through a module or a type alias, but
-           its last name must be a type. */
-        let holes = Sig.holes(items);
-        let may_name = holes.types || path_is_module && holes.values;
-        let marks =
-          switch (label.term) {
-          | Label(name)
-              when
-                !may_name
-                && !List.mem(members, name, ~equal=String.equal)
-                /* The completion list contains only members through which
-                   a path can continue. A type with no entries still exists.
-                   Its projection reports the carrier or kind error. */
-                && Option.is_none(
-                     Sig.find_type_def(Sig.members(items), name),
-                   ) => [
-              Mark.ModuleTypeMemberNotFound(
-                path_member,
-                {
-                  name,
-                  members,
-                },
-              ),
-            ]
-          | Label(_)
-          | ExplicitNonlabel
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => []
-          };
-        (members, true, marks);
-      | None =>
-        let product = carrier(m, t.ty);
-        switch (Typ.tuple_type(product.head)) {
-        /* The root of an unknown module says what is wrong, if anything. */
-        | MayBeTuple
-        | NoTuple => ([], root_names_no_type(t.ty), [])
-        | Entries(ts) =>
-          let labels = product.labels;
-          switch (label.term) {
-          | Label(name) when Option.is_none(Typ.project_type(ts, name)) => (
-              labels,
-              false,
-              [InvalidLabel(name, labels)],
-            )
-          | Label(_)
-          | ExplicitNonlabel
-          | Invalid(_)
-          | EmptyHole
-          | MultiHole(_) => (labels, false, [])
+      if (wrong_dot) {
+        ([], false, []);
+      } else {
+        switch (path_sig(m, t.ty)) {
+        | Some(s) =>
+          let items = Typ.resolved_items(s);
+          let members = path_members(items);
+          /* A path can continue through a module or a type alias, but
+             its last name must be a type. */
+          let holes = Sig.holes(items);
+          let module_only = TypExpectation.equal(expects, ProjectionExpected);
+          let may_name =
+            !module_only && holes.types || path_is_module && holes.values;
+          let marks =
+            switch (label.term) {
+            | Label(name)
+                when
+                  !may_name
+                  && !List.mem(members, name, ~equal=String.equal)
+                  /* The completion list contains only members through which
+                     a path can continue. A type with no entries still exists.
+                     Its projection reports the carrier or kind error. */
+                  && (
+                    module_only
+                    || Option.is_none(
+                         Sig.find_type_def(Sig.members(items), name),
+                       )
+                  ) => [
+                Mark.ModuleTypeMemberNotFound(
+                  path_member,
+                  {
+                    name,
+                    members,
+                  },
+                ),
+              ]
+            | Label(_)
+            | ExplicitNonlabel
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => []
+            };
+          (members, true, marks);
+        | None =>
+          let product = carrier(m, t.ty);
+          switch (Typ.tuple_type(product.head)) {
+          /* The root of an unknown module says what is wrong, if anything. */
+          | MayBeTuple
+          | NoTuple => ([], root_names_no_type(t.ty), [])
+          | Entries(ts) =>
+            let labels = product.labels;
+            switch (label.term) {
+            | Label(name) when Option.is_none(Typ.project_type(ts, name)) => (
+                labels,
+                false,
+                [InvalidLabel(name, labels)],
+              )
+            | Label(_)
+            | ExplicitNonlabel
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => (labels, false, [])
+            };
           };
         };
       };
@@ -7608,6 +7679,7 @@ and resolved_utyp_to_info_map_once =
       switch (expects) {
       | TypeExpected
       | ProductExpected
+      | EntryExpected
       | ProjectionExpected =>
         !is_member
           ? Lazy.force(carrier(m, t.ty).to_apply)
@@ -7615,7 +7687,7 @@ and resolved_utyp_to_info_map_once =
               switch (
                 Kinding.kind_of_typ(
                   ctx,
-                  ProdProjection(t.ty, Label.temp(Label(name))) |> Typ.temp,
+                  Typ.reproject(utyp, t.ty, Label.temp(Label(name))),
                 )
               ) {
               | Arrow(_) => true
@@ -7651,11 +7723,18 @@ and resolved_utyp_to_info_map_once =
         label,
         m,
       );
-    add(
-      ~co_ctx=CoCtx.union([t.co_ctx, label_co_ctx]),
-      ~ty=Typ.reproject(utyp, t.ty, label),
-      m,
-    );
+    let co_ctx = CoCtx.union([t.co_ctx, label_co_ctx]);
+    if (wrong_dot) {
+      add_with_status(
+        ~co_ctx,
+        ~ty=Unknown(Internal) |> rewrap,
+        ~marks=[TypDotOnType(t.ty, label)],
+        ~message=None,
+        m,
+      );
+    } else {
+      add(~co_ctx, ~ty=Typ.reproject(utyp, t.ty, label), m);
+    };
   | ProdExtension(t1, t2) =>
     let (t1, m) = go(~expects=ProductExpected, t1, m);
     let (t2, m) = go(~expects=ProductExpected, t2, m);

@@ -307,6 +307,21 @@ let error_says = (source, phrase) => {
 };
 
 let shown_tests = [
+  Alcotest.test_case(
+    "Selecting from a type with one dot",
+    `Quick,
+    () => {
+      error_says(
+        "type Person=(age=Int) in (1:Person.age)",
+        "Use Person..age",
+      );
+      let src = "type S={type T=Int} in module m:S={type T=Int} in (1:S.T)";
+      error_says(src, "S is a signature");
+      error_says(src, "for example m.T");
+      error_says(src, "use S..T");
+      error_says("module M={type T=Int} in (1:M..T)", "M is a module");
+    },
+  ),
   shows(
     "The readable alias can be beyond another hidden name",
     "module M={type T=+X+Y(T)} in type B=M.T in type C=B in let it:M.T=X in module M={} in type B=Int in it",

@@ -303,7 +303,8 @@ let suggest_form =
       | VariantExpected(_) => []
       | TypeExpected
       | ProductExpected
-      | ProjectionExpected =>
+      | ProjectionExpected
+      | EntryExpected =>
         List.filter(delims, ~f=d =>
           !String.equal(d, "abs" ++ leading_expander)
         )

@@ -274,7 +274,7 @@ let variable_or_module = (binder, t) =>
   ++ ")) in same in f@<Bool>(true)";
 let variable_is_used = [
   "same: same has type b -> b; it needs a type argument, e.g. same@<Int>",
-  "u: Expected a module or tuple type, found type a",
+  "u: Expected a signature or tuple type, found type a",
 ];
 
 /* Types used through a path. */
@@ -384,7 +384,7 @@ let paths =
     (
       "a name that is not bound",
       a ++ "let x : B.T = 1 in\nx",
-      Errors(["B: Module or type B is not bound"]),
+      Errors(["B: Module B is not bound"]),
     ),
     (
       "a value that is no module",

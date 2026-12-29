@@ -114,6 +114,9 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (ModuleTypeMemberNotFound(mm1, nf1), ModuleTypeMemberNotFound(mm2, nf2)) =>
     TypExpectation.equal_module_member(mm1, mm2)
     && Mark.equal_member_not_found(nf1, nf2)
+  | (TypDotOnType(t1, l1), TypDotOnType(t2, l2)) =>
+    typ_equal(t1, t2)
+    && Option.equal(String.equal, Label.name(l1), Label.name(l2))
   | (
       TypWantModule({ name: n1, typ: t1 }),
       TypWantModule({ name: n2, typ: t2 }),
@@ -218,6 +221,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TypWantTypeFoundAp |
       TypWantProduct(_) |
       ModuleTypeMemberNotFound(_) |
+      TypDotOnType(_) |
       TypWantModule(_) |
       TypEntryDependsOnItself(_) |
       TypWantConstructorFoundType(_) |

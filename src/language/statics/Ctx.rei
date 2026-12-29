@@ -155,6 +155,8 @@ let lookup_ctr: (t, string) => option(var_entry);
 
 /* Expressions look up written names; resolved type paths use exact names. */
 let lookup_var: (t, string) => option(var_entry);
+/* A written module path can also refer to an evaluated item (PathRoot). */
+let lookup_module_root: (t, string) => option(var_entry);
 let lookup_var_named: (t, TyVar.t) => option(var_entry);
 /* What a name stands for in an expression: its newest binding. Variables and
    constructors are one namespace there, as a module's name is written as a

@@ -1135,7 +1135,8 @@ let gen_declarations = (~from=0, ~faulty=false, ()): Gen.t(declarations) => {
   let* rest = flatten_list(List.map(List.range(0, n), ~f=gen));
   let* asked =
     oneof_list(
-      String.is_prefix(first, ~prefix="B") ? ["B.T", "M.T"] : ["M.T"],
+      String.is_prefix(first, ~prefix="B")
+        ? ["B..T", "M.T", "M..T"] : ["M.T", "M..T"],
     );
   return({
     outer,
@@ -1342,7 +1343,7 @@ let declarations_reported =
   );
 
 /* Both Bs name the same M, so rechecking alone cannot tell whether
-   the printer confused them. Naming writes out the hidden B.T. */
+   the printer confused them. Naming writes out the hidden B..T. */
 let same_definition =
   test_case(
     "A shadowed alias of the same type is written out",
@@ -1351,13 +1352,13 @@ let same_definition =
       let program = around =>
         "type M = { type T = Float } in type B = M in "
         ++ "module M = { type T = Int } in module M = { type T = Bool } in "
-        ++ "let v : B.T = 1.5 in "
+        ++ "let v : B..T = 1.5 in "
         ++ "let bad = { type B = M; module M = { type T = [Bool] }; let r = v } in "
         ++ around("bad");
       let shown = Option.value_exn(shown_type(program));
       check(
         string,
-        "The hidden B.T is written out",
+        "The hidden B..T is written out",
         "{ type B = M; module M:{ type T = [Bool] }; let r:Float }",
         shown,
       );
@@ -1370,7 +1371,7 @@ let same_definition =
             program(e =>
               "("
               ++ e
-              ++ " : { type B = M; module M : { type T = [Bool] }; let r : B.T })"
+              ++ " : { type B = M; module M : { type T = [Bool] }; let r : B..T })"
             ),
           ),
         ),
@@ -1767,7 +1768,11 @@ let shown_cases = (~short) => {
           {
             outer: [],
             declared: [member],
-            asked: "M.T",
+            asked:
+              switch (member) {
+              | A_module(_) => "M.T"
+              | A_type(_) => "M..T"
+              },
           },
           [value],
         );

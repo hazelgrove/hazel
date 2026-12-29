@@ -468,6 +468,20 @@ let get_id: entry => Id.t =
 let lookup_var = (ctx: t, name: string): option(var_entry) =>
   Option.bind(lookup_named(ctx, name), ~f=({ var, _ }) => var);
 
+/* A preceding item of a partly evaluated module is still available
+   in type paths, even after substitution removed its expression binding. */
+let lookup_module_root = (ctx: t, written: string): option(var_entry) =>
+  newest_root(
+    ~entry=
+      fun
+      | VarEntry(v) => Some(v)
+      | TVarEntry(_)
+      | ConstructorEntry(_)
+      | LivelitEntry(_) => None,
+    ctx,
+    written,
+  );
+
 /* The value bound exactly as [name], as a resolved type names it. */
 let lookup_var_named = (ctx: t, name: TyVar.t): option(var_entry) => {
   let entry =

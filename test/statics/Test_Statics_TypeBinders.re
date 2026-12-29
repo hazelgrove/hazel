@@ -129,8 +129,7 @@ let names_in = (exp: Exp.t): names_found => {
   let constructors = ref([]);
   let f_typ = (continue, ty: Typ.t) => {
     switch (ty.term) {
-    | Path(Select({ term: Var(_), _ } as root, _, _))
-    | ProdProjection({ term: Var(_), _ } as root, _) =>
+    | Path(Select({ term: Var(_), _ } as root, _, _)) =>
       roots := [Typ.rep_id(root), ...roots^]
     | Var(x) => found := [(Typ.rep_id(ty), x), ...found^]
     | Sum(ctrs) =>
@@ -211,8 +210,9 @@ let misread_in_propositions = (map: Statics.Map.t): list(string) =>
         )
         @ misread(
             ~meant=
-              ctx =>
-                Ctx.lookup_root_in_term(~leads=Typ.is_path_root(ctx), ctx),
+              (ctx, x) =>
+                Ctx.lookup_module_root(ctx, TyVar.written(x))
+                |> Option.map(~f=(v: Ctx.var_entry) => v.name),
             written.roots,
             resolved.roots,
           )

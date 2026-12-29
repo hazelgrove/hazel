@@ -424,6 +424,7 @@ let core_mark_err_view =
     | TypWantTypeFoundAp
     | TypWantProduct(_)
     | ModuleTypeMemberNotFound(_)
+    | TypDotOnType(_)
     | TypWantModule(_)
     | TypEntryDependsOnItself(_)
     | TypWantConstructorFoundType(_)
@@ -714,7 +715,7 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
 let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
   let ctx = info.ctx;
   let as_root = Cls.equal(info.cls, Typ(ModuleRef));
-  let projection = TypExpectation.equal(info.expects, ProjectionExpected);
+  let projection = TypExpectation.equal(info.expects, EntryExpected);
   let view_type = view_type(~globals, ~ctx);
   switch (m) {
   | ModuleTypeMemberMismatch({ name, expected, actual }) =>
@@ -829,6 +830,11 @@ let typ_mark_err_view = (~globals, info: Info.typ, m: Mark.t) => {
       ),
     )
   | ProofEscapes(name) => [text(Haz3lcore.ErrorPrint.proof_escapes(name))]
+  | TypDotOnType(left, label) =>
+    parts_view(
+      ~view_type,
+      Haz3lcore.ErrorPrint.dot_on_type_parts(~ctx, left, label),
+    )
   | TypWantModule({ name, typ }) =>
     parts_view(~view_type, Haz3lcore.ErrorPrint.want_module_parts(name, typ))
   | BadLabel(label) => [
@@ -973,6 +979,7 @@ let exp_mark_err_view =
           TypWantTypeFoundAp |
           TypWantProduct(_) |
           ModuleTypeMemberNotFound(_) |
+          TypDotOnType(_) |
           TypWantModule(_) |
           TypEntryDependsOnItself(_) |
           TypWantConstructorFoundType(_) |
@@ -1152,6 +1159,7 @@ let exp_mark_err_view =
   | TypWantTypeFoundAp
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)
+  | TypDotOnType(_)
   | TypWantModule(_)
   | TypEntryDependsOnItself(_)
   | TypWantConstructorFoundType(_)
@@ -1398,6 +1406,7 @@ let mod_view =
       TypWantProduct(_) |
       TypEntryDependsOnItself(_) |
       ModuleTypeMemberNotFound(_) |
+      TypDotOnType(_) |
       TypWantModule(_) |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
@@ -1570,6 +1579,7 @@ let tpat_view =
       | ModuleMemberIsType(_)
       | ModuleTypeMemberMismatch(_)
       | ModuleTypeMemberNotFound(_)
+      | TypDotOnType(_)
       | TypWantModule(_)
       | SigDuplicateMember(_)
       | DuplicateLabel(_) => div_err([text("Type pattern error")])
@@ -1685,6 +1695,7 @@ let label_info_view =
       TypDuplicateConstructor(_) |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
+      TypDotOnType(_) |
       TypWantModule(_) |
       ProofEscapes(_) |
       ModuleMissingMembers(_) |
@@ -1781,6 +1792,7 @@ let sig_view =
       TypWantProduct(_) |
       TypEntryDependsOnItself(_) |
       ModuleTypeMemberNotFound(_) |
+      TypDotOnType(_) |
       TypWantModule(_) |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
@@ -1847,6 +1859,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       TypWantProduct(_) |
       TypEntryDependsOnItself(_) |
       ModuleTypeMemberNotFound(_) |
+      TypDotOnType(_) |
       TypWantModule(_) |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
