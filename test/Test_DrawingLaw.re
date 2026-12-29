@@ -38,11 +38,25 @@ let check = (prior, seg, shapes, drawers, m) => {
 
 module H = Virtual_dom_test_helpers.Node_helpers;
 
+/* Both drawings use the same geometry. A negative extent invalidates
+   an SVG even if the trees agree. */
+let valid_box = box =>
+  switch (String.split(~on=' ', box)) {
+  | [_, _, width, height] =>
+    Float.(of_string(width) >= 0.0 && of_string(height) >= 0.0)
+  | _ => false
+  };
+
 /* Compare the actual rendered tree, including whitespace. Drop just the
    spans grouping a measured line and the callbacks on interactive nodes. */
 let rec visible = (node: H.t) =>
   switch (node) {
   | Element(e) =>
+    Option.iter(
+      List.Assoc.find(e.attributes, "viewBox", ~equal=String.Caseless.equal),
+      ~f=box =>
+      require("valid_box " ++ box, valid_box(box))
+    );
     let children = List.concat_map(e.children, ~f=visible);
     if (H.has_class(~cls="code-chunk", node)) {
       require(
@@ -558,9 +572,27 @@ let exchange = () => {
   shared(~previous, b);
 };
 
+/* A mark can reach its two ends in the opposite order to the
+   measured columns. It must still have a nonnegative width. */
+let reversed = () => {
+  let s = CachedSyntax.init(Test_Memo.parse_zipper("1 + 2"));
+  let marks =
+    Web.Highlight.of_segment(
+      ~measured=s.measured,
+      ~shape_map=s.shape_map,
+      ~font_metrics=Web.FontMetrics.init,
+      ~shape_init=None,
+      ~clss=[],
+      List.rev(s.segment),
+    );
+  require("one reversed mark", List.length(marks) == 1);
+  ignore(visible(H.unsafe_convert_exn(List.hd_exn(marks))));
+};
+
 let tests = (
   "DrawingLaw",
   [
+    Alcotest.test_case("one mark with its ends reversed", `Quick, reversed),
     Alcotest.test_case("two ids exchange lines", `Quick, exchange),
     Alcotest.test_case("a mark belongs to this frame", `Quick, marks),
     Alcotest.test_case("the same line can change colour", `Quick, recolour),

@@ -47,6 +47,13 @@ let unfinished = [
   ("module N", "module N=?"),
 ];
 
+let specs = [
+  ("let a:", "let a:?"),
+  ("type T=", "type T=?"),
+  ("module A:", "module A:?"),
+  ("let a:Int ->", "let a:Int -> ?"),
+];
+
 let member_cases = {
   open QCheck.Gen;
   let* (prefix, first, next) =
@@ -61,12 +68,7 @@ let member_cases = {
       ),
       map2(
         (l, r) => ("1:", l, r),
-        oneof_list([
-          ("let a:", "let a:?"),
-          ("type T=", "type T=?"),
-          ("module A:", "module A:?"),
-          ("let a:Int ->", "let a:Int -> ?"),
-        ]),
+        oneof_list(specs),
         oneof_list(["let b:Int", "type B=Int", "module N:{}"]),
       ),
     ]);
@@ -104,11 +106,9 @@ let separate_members = ((source, written)) => {
      );
 };
 
-/* Check actual keys at the border, including every intermediate completion. */
-let add_above = ((input, expected)) => {
+/* Check every prefix on a fresh line just after the first separator. */
+let type_above = (z, input) => {
   open Test_ItemCompletionLaw;
-  let original = "module M={let p=3;\nlet b=4; let c=p*b} in M.c";
-  let z = loaded(~root=Exp, original);
   let at = before_token(z, ";");
   let key = (z, action) => {
     let z = perform(~root=Exp, z, action);
@@ -128,10 +128,45 @@ let add_above = ((input, expected)) => {
         ),
       ),
     );
-  let finish =
-    List.fold(Token.to_list("\n" ++ input), ~init=start, ~f=(z, k) =>
-      key(z, Insert(k))
-    );
+  List.fold(Token.to_list("\n" ++ input), ~init=start, ~f=(z, k) =>
+    key(z, Insert(k))
+  );
+};
+
+let accepted_cases = {
+  open QCheck.Gen;
+  let above = (source, forms) =>
+    map(((input, _)) => (source, input), oneof_list(forms));
+  QCheck.make(
+    oneof([
+      above("{let a=\nlet b=2}", unfinished),
+      above("1:{let a:\nlet b:Int}", specs),
+    ]),
+    ~print=QCheck.Print.pair(QCheck.Print.string, QCheck.Print.string),
+  );
+};
+
+/* A separator we accepted and the one suggested next must coexist. */
+let accepted = (how, text, input) => {
+  open Test_ItemCompletionLaw;
+  let z = Order.enter(how, Zipper.init(), text);
+  let start = perform(~root=Exp, z, ApplyCompletion(All));
+  let semis = EditingPrelude.find_tiles(Tile.is_semi);
+  let original = List.hd_exn(semis(MakeTerm.semantic_source(start)));
+  let finish = type_above(start, input);
+  let result = whole_read(~sort=Exp, MakeTerm.semantic_source(finish));
+  let both = semis(result.completed_seg);
+  List.length(both) == 2
+  && List.exists(both, ~f=(t: Tile.t) => Id.equal(t.id, original.id))
+  || QCheck.Test.fail_reportf("accepted %S above %S", input, text);
+};
+
+/* Check actual keys at the border, including every intermediate completion. */
+let add_above = ((input, expected)) => {
+  open Test_ItemCompletionLaw;
+  let original = "module M={let p=3;\nlet b=4; let c=p*b} in M.c";
+  let z = loaded(~root=Exp, original);
+  let finish = type_above(z, input);
   let actual = MakeTerm.from_zip_for_sem(finish, ~root=Exp).term;
   let written =
     String.substr_replace_first(
@@ -319,6 +354,10 @@ let tests = (
       "type S={module N:{let a:Int; let b:Bool}; let c:Int} in 0",
     ),
     Alcotest.test_case(
+      "insert above a member after accepting its separator", `Quick, () =>
+      ignore(accepted(Typed, "{let\nlet}", "let"))
+    ),
+    Alcotest.test_case(
       "inserting an unfinished member above a use", `Quick, () =>
       ignore(add_above(("let tax=", "let tax=?")))
     ),
@@ -338,6 +377,14 @@ let tests = (
       "a new line typed above two members keeps both",
       QCheck.make(QCheck.Gen.oneof_list(unfinished)),
       add_above,
+    )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=40,
+      "a new separator leaves the accepted separator with its own id",
+      accepted_cases,
+      ((text, input)) =>
+      accepted(Pasted, text, input)
     )
   @ QuickAndSlow.law(
       ~quick=2,
