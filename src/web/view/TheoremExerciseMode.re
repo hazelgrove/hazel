@@ -246,7 +246,7 @@ let stitch = (~prelude, ~lemmas, ~theorem) => {
     [
       `Mode,
       ...List.concat_map(written^, ~f=x =>
-           [`Value(x), `Constructor(x), `Type(x)]
+           [`Constructor(x), `Type(x)] @ (List.mem(Exp.free_vars(def), x, ~equal=String.equal) ? [`Value(x)] : [])
          ),
     ];
   };
