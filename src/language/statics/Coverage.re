@@ -1057,40 +1057,53 @@ module Cover = {
     List.init(Ctr.num_args_of(ctr), ~f=arg) @ List.tl_exn(columns);
   };
 
-  /* Try only the choices needed by the matrix. A choice has to work
-     for the remaining branches as well, so resume the search there. */
-  let rec possible = (condition, columns, choices, next) =>
+  /* A choice has to work in the remaining branches as well. Keep the
+     branches still to check so another choice can be tried on failure. */
+  let rec possible = (condition, columns, choices, pending) =>
     switch (condition) {
-    | Always => next(choices)
     | Never => false
-    | Unfold(ty, sub) => possible(sub, unfold(ty, columns), choices, next)
+    | Always =>
+      switch (pending) {
+      | [] => true
+      | [(sub, cols), ...rest] => possible(sub, cols, choices, rest)
+      }
+    | Unfold(ty, sub) =>
+      possible(sub, unfold(ty, columns), choices, pending)
     | Require(ctr, sub, rest) =>
-      possible(sub, specialize(ctr, columns), choices, choices =>
-        possible(rest, columns, choices, next)
-      )
+      let args = specialize(ctr, columns);
+      switch (rest, columns, pending) {
+      | (Always, _, _) => possible(sub, args, choices, pending)
+      | (_, [{ ancestors: [], _ }], []) =>
+        /* The constructors of a nonrecursive sum share only the
+           columns to their right. Without any, try their payloads
+           independently, avoiding a product of choices. */
+        possible(sub, args, choices, [])
+        && possible(rest, columns, choices, [])
+      | _ => possible(sub, args, choices, [(rest, columns), ...pending])
+      };
     | Choose(default, options) =>
       let col = List.hd_exn(columns).path;
-      possible(default, columns, choices, next)
+      let chosen = List.Assoc.find(choices, col, ~equal=Poly.equal);
+      possible(default, columns, choices, pending)
       || List.exists(options, ~f=((ctr, sub)) =>
-           switch (List.Assoc.find(choices, col, ~equal=Poly.equal)) {
+           switch (chosen) {
            | Some(chosen) =>
-             same(chosen, ctr) && possible(sub, columns, choices, next)
-           | None => possible(sub, columns, [(col, ctr), ...choices], next)
+             same(chosen, ctr) && possible(sub, columns, choices, pending)
+           | None =>
+             possible(sub, columns, [(col, ctr), ...choices], pending)
            }
          );
     };
 
-  let holds = condition =>
-    possible(
-      condition,
-      [
-        {
-          path: [],
-          ancestors: [],
-        },
-      ],
-      [],
-      _ => true);
+  let root = {
+    path: [],
+    ancestors: [],
+  };
+  let holds =
+    fun
+    | Always => true
+    | Never => false
+    | condition => possible(condition, [root], [], []);
 };
 
 type result = {
@@ -1123,56 +1136,6 @@ module CheckMatrix: CheckMatrix = {
     exhaustiveness,
     redundant_rows,
   };
-
-  let extend_unseen_pat =
-      (
-        ctr: Ctr.t,
-        first_col_ty: Typ.t,
-        all_ctrs: Ctr.all_ctrs,
-        seen_data: Seen.t,
-        is_still_exhaustive: bool,
-        first_col_exhaustive: bool,
-        (is_submatrix_exhaustive, submatrix_unseen_pattern): (
-          bool,
-          UnseenPatternList.t,
-        ),
-        unseen_pattern: UnseenPatternList.t,
-      ) =>
-    // update the unseen list based on exhaustiveness
-    if (is_still_exhaustive && !first_col_exhaustive) {
-      // if the following column did not break exhaustiveness, but this one does,
-      // we place the unseen value into the list
-      UnseenPatternList.cons_from_type(
-        seen_data,
-        first_col_ty,
-        all_ctrs,
-        ctr,
-        submatrix_unseen_pattern,
-      );
-    } else if (is_still_exhaustive && first_col_exhaustive) {
-      // If the following column did not break exhaustiveness,
-      // and this one also doesn't, use the default unseen value
-      // for the type
-      UnseenPatternList.cons_type_default(
-        first_col_ty,
-        all_ctrs,
-        ctr,
-        submatrix_unseen_pattern,
-      );
-    } else if (!is_submatrix_exhaustive) {
-      // otherwise, we just use a default/known to exist ctr
-      // from an inexhaustive pattern.
-      // This effectively builds a chain of "known" values that
-      // are already in a pattern, so we don't have to "make stuff up".
-      UnseenPatternList.cons_ctr(
-        ctr,
-        first_col_ty,
-        all_ctrs,
-        submatrix_unseen_pattern,
-      );
-    } else {
-      unseen_pattern;
-    };
 
   // We assume col_tys is already normalized.
   let rec check_matrix =
@@ -1217,6 +1180,31 @@ module CheckMatrix: CheckMatrix = {
             || List.mem(submatrix_redundant_rows, idx, ~equal=Int.equal)
           );
 
+        /* Prefer an example from a branch with a gap. A conditional
+           branch can have a gap too, if the other branches rule out
+           its type choices. Keep the width, including columns after a ?. */
+        let extend = (ctr, sub, example, all, previous) =>
+          if (!Cover.always(sub)) {
+            UnseenPatternList.cons_ctr(ctr, first_col_ty, all_ctrs, example);
+          } else if (!Cover.always(all)) {
+            previous;
+          } else if (first_col_exhaustive) {
+            UnseenPatternList.cons_type_default(
+              first_col_ty,
+              all_ctrs,
+              ctr,
+              example,
+            );
+          } else {
+            UnseenPatternList.cons_from_type(
+              seen_data,
+              first_col_ty,
+              all_ctrs,
+              ctr,
+              example,
+            );
+          };
+
         let (all, alternatives, unseen_pattern, redundant_rows) =
           Ctr.Map.fold(
             ctrs,
@@ -1252,16 +1240,7 @@ module CheckMatrix: CheckMatrix = {
                 };
               let all = Cover.require(ctr, sub, all);
               let unseen_pattern =
-                extend_unseen_pat(
-                  ctr,
-                  first_col_ty,
-                  all_ctrs,
-                  seen_data,
-                  Cover.always(all),
-                  first_col_exhaustive,
-                  (Cover.always(sub), example),
-                  unseen_pattern,
-                );
+                extend(ctr, sub, example, all, unseen_pattern);
               /* Literals cannot exhaust their type. We still visit them,
                  like all the other branches, for redundancy. */
               let alternatives =

@@ -611,6 +611,57 @@ let some_type_covers_the_patterns = ((ty, arms)) => {
   };
 };
 
+/* A choice in one variant of an ordinary sum cannot help a different
+   variant. Even with two complete choices in each payload, only the
+   first constructor below can leave the match incomplete. */
+let independent_payloads =
+  Alcotest.test_case(
+    "Independent unknowns in a large sum",
+    `Quick,
+    () => {
+      let names = List.init(40, ~f=i => "B" ++ Int.to_string(i));
+      let ty =
+        Sum([
+          ("A", Some(pair_type(Bool, Unknown))),
+          ...List.map(names, ~f=c => (c, Some(Unknown))),
+        ]);
+      let variant = (c, p) => C.Ap(c, Some(p));
+      let unit = C.Tuple([]);
+      let pair = C.Tuple([Truth, Truth]);
+      let arms =
+        List.concat_map(names, ~f=c =>
+          [variant(c, unit), variant(c, pair)]
+        );
+      let accepts = p =>
+        switch (
+          check((
+            ty,
+            [
+              variant("A", C.Tuple([C.true_, unit])),
+              variant("A", C.Tuple([C.false_, p])),
+              ...arms,
+            ],
+          )).
+            exhaustiveness
+        ) {
+        | Exhaustive => true
+        | Inexhaustive(_) => false
+        };
+      Alcotest.check(
+        Alcotest.bool,
+        "one payload type works",
+        true,
+        accepts(unit),
+      );
+      Alcotest.check(
+        Alcotest.bool,
+        "no one payload type works",
+        false,
+        accepts(pair),
+      );
+    },
+  );
+
 /* Keep foreign constructors. Their arguments have unknown types, where
    one fresh string stands for everything no generated literal names. */
 let rec instances = (ty: option(ty), p: C.t): list(C.t) => {
@@ -1228,6 +1279,7 @@ let tests = (
       unknown_matches,
       example_can_miss_all_arms,
     ),
+    [independent_payloads],
     QuickAndSlow.law(
       ~quick=50,
       ~count=500,
