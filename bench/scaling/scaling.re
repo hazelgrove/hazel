@@ -106,68 +106,22 @@ let known: list(exception_) = {
         },
       families,
     );
+  let nested_statics_families = [
+    "nested functions",
+    "nested recursive",
+    "nested shadowed",
+    "nested labeled result",
+    "nested labeled parameter",
+    "nested annotated functions",
+    "nested signatures",
+    "nested derivations",
+  ];
   List.concat([
-    /* CanonicalCompletion.complete_segment_deep regrouts at every level,
-       and Segment.regrout goes through everything inside the level again. */
-    hold(
-      2.,
-      MakeTerm,
-      [
-        "nested parens",
-        "nested lets",
-        "nested functions",
-        "nested recursive",
-        "nested shadowed",
-        "nested ascribed",
-        "nested labeled result",
-        "nested labeled parameter",
-        "nested annotated functions",
-        "nested annotated lets",
-        "nested labeled arguments",
-        "nested labeled definition",
-        "nested signatures",
-        "nested derivations",
-        "nested proof types",
-      ],
-    ),
-    hold(
-      2.,
-      Edit,
-      [
-        "nested parens",
-        "nested lets",
-        "nested functions",
-        "nested recursive",
-        "nested shadowed",
-        "nested ascribed",
-        "nested labeled result",
-        "nested labeled parameter",
-        "nested annotated functions",
-        "nested annotated lets",
-        "nested labeled arguments",
-        "nested labeled definition",
-        "nested signatures",
-        "nested derivations",
-        "nested proof types",
-      ],
-    ),
     /* Every level of nesting goes through all the definition holds again:
        Statics' reuse_probe repairs the ctx of each info in it, and a let that
        calls itself takes two passes over it for its type alone. */
-    hold(
-      2.,
-      Statics,
-      [
-        "nested functions",
-        "nested recursive",
-        "nested shadowed",
-        "nested labeled result",
-        "nested labeled parameter",
-        "nested annotated functions",
-        "nested signatures",
-        "nested derivations",
-      ],
-    ),
+    hold(2., Statics, nested_statics_families),
+    hold(2., Edit, nested_statics_families),
     /* The fast parser (menhirParser) has no proof types or derivations, so
        these are typed in a character at a time. */
     hold(2., Parse, ["nested proof types", "nested derivations"]),
