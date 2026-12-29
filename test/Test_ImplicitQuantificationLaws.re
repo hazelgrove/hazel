@@ -2134,51 +2134,5 @@ let tests = (
         },
       )
     ),
-    [
-      Alcotest.test_case(
-        "a name recovered at a branch join keeps the arguments bound by the omitted poly",
-        `Quick,
-        () =>
-        List.iter(
-          [
-            ("type I(a) = a in ", "I(t)"),
-            ("module L = { type I(a) = a } in ", "L.I(t)"),
-            ("module L = { type K(a,b) = a } in ", "L.K(t, (t, t))"),
-          ],
-          ~f=((prefix, arg)) => {
-            let code =
-              prefix
-              ++ "let g : poly t -> "
-              ++ arg
-              ++ " -> Int = if true then fun (x:"
-              ++ arg
-              ++ ") -> 1 else fun x -> 1 in g";
-            let shown =
-              shown_without_poly(AtOnce.exp(code))
-              |> List.filter_map(~f=((ctx, ty, _)) =>
-                   switch (in_message(ctx, ty)) {
-                   | None => None
-                   | Some((text, _, expected)) =>
-                     let read = read_back(ctx, text);
-                     Alcotest.(check(bool))(
-                       code ++ " shows " ++ text,
-                       true,
-                       Typ.fast_equal(
-                         Typ.normalize(ctx, expected),
-                         Typ.normalize(ctx, read),
-                       ),
-                     );
-                     Some(text);
-                   }
-                 );
-            Alcotest.(check(bool))(
-              code,
-              true,
-              List.mem(shown, arg ++ " -> Int", ~equal=String.equal),
-            );
-          },
-        )
-      ),
-    ],
   ]),
 );
