@@ -215,6 +215,30 @@ let reshaped = () => {
   );
 };
 
+/* Looking only as far as the first visible ancestor gives the same
+   mark as inspecting every written ancestor, including inside a fold. */
+let same_ancestors = (~info_map, measured, whole) =>
+  Id.Map.for_alli(
+    info_map,
+    ~f=(~key as id, ~data as info) => {
+      let parents = Language.Info.ancestors_of(info);
+      let shown =
+        List.find([id, ...parents], ~f=id =>
+          Option.is_some(Measured.find_opt_by_id(id, whole))
+        );
+      Option.equal(
+        Id.equal,
+        Language.Info.parent_id_of(info),
+        List.hd(parents),
+      )
+      && Option.equal(
+           Id.equal,
+           ErrorSites.located(~info_map, ~measured, id),
+           shown,
+         );
+    },
+  );
+
 let picture = (~globals, ~statics: CachedStatics.t, editor: Editor.t) => {
   let z = editor.state.zipper;
   let s =
@@ -233,6 +257,10 @@ let picture = (~globals, ~statics: CachedStatics.t, editor: Editor.t) => {
     s.shape_map,
     s.refractor_rows,
     s.measured,
+  );
+  require(
+    "immediate and nearest visible parents",
+    same_ancestors(~info_map=statics.info_map, s.measured, whole),
   );
   require(
     "whole editor drawing",
