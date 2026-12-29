@@ -845,6 +845,34 @@ let second_names_left_out = {
    the rest of the module. The signature still determines its type outside. */
 let values_that_differ = [
   line(
+    "a declaration reaches a name in a constructor pattern",
+    "type T = + A(Bool) in ({ let A(x) = A(true) } : { let x : Int }).x",
+    Errors(["x: Expecting type Int but got inconsistent type Bool"]),
+  ),
+  line(
+    "the name in the payload is disputed only once",
+    "type T = + A(Bool) in module M : { let x : Int; let y : Int } = { let A(x) = A(true); let y = x + 1 } in M.y",
+    Errors(["x: Expecting type Int but got inconsistent type Bool"]),
+  ),
+  line(
+    "a pattern taking the payload from another module",
+    "type T = + A(Bool) in module V = {let v = A(true)} in module M : { let x : Int; let y : Int } = { let A(x) = V.v; let y = x + 1 } in M.y",
+    Errors(["x: Expecting type Int but got inconsistent type Bool"]),
+  ),
+  line(
+    "the rest of the pattern is still checked",
+    "type T = + A(Bool) in module M : { let x : Int; let z : Int } = { let (A(x), z) = (A(true), 2); let w : Bool = z } in M.z",
+    Errors([
+      "x: Expecting type Int but got inconsistent type Bool",
+      "z: Expecting type Bool but got inconsistent type Int",
+    ]),
+  ),
+  line(
+    "a later binder exports the member",
+    "type T = + A(Bool) in let m : { let x : Int } = { let A(x) = A(true); let x = 3 } in m.x",
+    Runs("3"),
+  ),
+  line(
     "a value mismatch is not repeated at a later item",
     "module M : { let x : Int } = { let x = true; let y : Bool = x } in M",
     Errors(["true: Expecting type Int but got inconsistent type Bool"]),

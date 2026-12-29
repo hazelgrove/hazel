@@ -121,8 +121,8 @@ type pat_expectation = {
 };
 
 /* Expectations on one component, met in order. One that does not meet the
-   expectation so far is dropped with its names, so the signature it comes
-   from is reported on the module as a whole. */
+   expectation so far is dropped with its names. Its members are
+   checked separately at the binders. */
 let meet_expectations =
     (~ctx: Ctx.t, es: list(option(pat_expectation)))
     : option(pat_expectation) =>
@@ -359,6 +359,7 @@ let leave_out = (ctx: Ctx.t, ~kept: Typ.t, d: Exp.t, ty: Typ.t): Exp.t => {
     switch (Typ.head_sig(ctx, kept), Typ.head_sig(ctx, ty)) {
     | (Some(kept), Some(s)) =>
       let own = Typ.sig_members(s);
+      let unchanged = ref([]);
       let items =
         Typ.resolved_items(kept)
         |> Sig.map_values(~f=(x, kept) =>
@@ -372,13 +373,15 @@ let leave_out = (ctx: Ctx.t, ~kept: Typ.t, d: Exp.t, ty: Typ.t): Exp.t => {
                      ~holds=Typ.knows_a_module,
                      ty,
                    ) =>
-               Some(Unknown(SynSwitch) |> Typ.temp)
+               unchanged := [x, ...unchanged^];
+               None;
              | Some(_)
              /* assumed for a hole */
              | None => None
              }
            );
-      Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
+      Sig(Closed(ClosedSig.keeping(~unchanged=unchanged^, items)))
+      |> Typ.temp;
     | (None, _)
     | (_, None) => kept
     };
