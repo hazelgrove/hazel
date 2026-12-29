@@ -1258,7 +1258,16 @@ and MPat: {
         annotation: false,
         term: TypeParams(of_menhir_ast(mp), TPat.of_menhir_ast(tp)),
       }
-    | AscMPat(mp, t) => asc(of_menhir_ast(mp), Typ.of_menhir_ast(t))
+    | AscMPat(mp, t) =>
+      let mp = of_menhir_ast(mp);
+      let t = Typ.of_menhir_ast(t);
+      /* The editor molds the operands after a gap as types, but the
+         colon binds first. M : T ⧖ y is a hole holding M : T and y. */
+      switch (t.term) {
+      | Unknown(Hole(MultiHole([Typ(head), ...rest]))) =>
+        multi_hole([MPat(asc(mp, head)), ...rest])
+      | _ => asc(mp, t)
+      };
     };
   };
 
@@ -1270,6 +1279,10 @@ and MPat: {
     | Arguments(mp, p) => ArgumentsMPat(of_core(mp), Pat.of_core(p))
     | TypeParams(mp, tp) => TypeParamsMPat(of_core(mp), TPat.of_core(tp))
     | Asc(mp, t) => AscMPat(of_core(mp), Typ.of_core(t))
+    | MultiHole([MPat({ term: Asc(mp, head), _ }), ...rest]) =>
+      let t =
+        IndicatedG.Typ.unknown(Hole(MultiHole([Typ(head), ...rest])));
+      AscMPat(of_core(mp), Typ.of_core(t));
     | MultiHole(_) => raise(Failure("MultiHole not supported"))
     };
   };

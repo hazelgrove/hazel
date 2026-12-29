@@ -611,6 +611,18 @@ let concave_marker_tests = [
     "exp: chain in let body",
     "let x = 1 in x " ++ h ++ " 2 " ++ h ++ " 3",
   ),
+  concave_marker_equivalent_test(
+    "module: annotation before a gap",
+    "module M : T " ++ h ++ " y = {} in 1",
+  ),
+  concave_marker_equivalent_test(
+    "module: annotation before two gaps",
+    "{ module M : T " ++ h ++ " () " ++ h ++ " y = {} }",
+  ),
+  concave_marker_equivalent_test(
+    "module: a parenthesized gap stays inside the type",
+    "module M : (T " ++ h ++ " U) = {} in 1",
+  ),
   /* Pat (base-type keywords are constructor patterns, as in exp) */
   concave_marker_equivalent_test("pat: let", "let x " ++ h ++ " y = 1 in 2"),
   concave_marker_equivalent_test(
@@ -3524,6 +3536,14 @@ let shrink_and_convert_group = {
                 Undefined,
                 Var("x"),
               ),
+              ModuleExp(
+                AscMPat(
+                  VarMPat("M"),
+                  BinHoleTyp(TypVar("T"), TypVar("y")),
+                ),
+                Undefined,
+                Var("x"),
+              ),
               Module([
                 ModItemModule(EmptyHoleMPat, Var("x")),
                 ModItemModule(InvalidMPat("_"), Undefined),
@@ -3556,8 +3576,8 @@ let shrink_and_convert_group = {
           );
         },
       ),
-      /* Menhir has no `⧖` in module binders. */
-      test_case("A module binder's multi-hole does not convert", `Quick, () =>
+      /* Only a gap after an annotation has a spelling here. */
+      test_case("An empty module multi-hole does not convert", `Quick, () =>
         check_raises("raises", Failure("MultiHole not supported"), () =>
           ignore(
             mpat_of_core(MPat.fresh(MultiHole([]))): MenhirParser.AST.mpat,

@@ -995,9 +995,6 @@ mpat:
        MakeTerm. Reject a second `:` after a type with an unparenthesized
        form looser than `:` in the editor. */
     | mp = mpat; COLON; t = typ {
-        (* A missing operator ends a module annotation. Only parentheses
-           can keep the hole inside its type, as in M : (A ⧖ B). *)
-        (match t with BinHoleTyp _ -> give_up () | _ -> ());
         match mp with
         | AscMPat (_, t1) when open_for_colon t1 -> give_up ()
         | ArgumentsMPat _ | TypeParamsMPat _
@@ -1019,5 +1016,11 @@ sigItem:
     | LET; p = pat { SigItemLet p }
     | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { SigItemType(tp, ty) }
     | TYP; tp = tpat { SigItemTypeAbstract(tp) }
-    | MODULE; mp = mpat { SigItemModule(mp) }
+    | MODULE; mp = mpat {
+        (* Here a gap can separate signature items, as in {module M:A ⧖ ()}.
+           Leave the next item to the editor. *)
+        match mp with
+        | AscMPat (_, BinHoleTyp _) -> give_up ()
+        | _ -> SigItemModule(mp)
+      }
 
