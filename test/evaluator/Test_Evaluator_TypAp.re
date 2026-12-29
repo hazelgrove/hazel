@@ -728,12 +728,14 @@ let g = fun (y : T) -> y in
     test_case("a constructor cast to a more precise type", `Quick, () =>
       List.iter(
         [
+          /* At ? the run-time comparison must still see the function
+             type in an absent payload after instantiating a. */
           (
-            "let eq = typfun a -> fun (x : a, y : a) -> x == y in let v = None in let x : Option(Int -> Int) = v in eq@<Option(Int -> Int)>(x, x)",
+            "let eq = typfun a -> fun (x : a, y : a) -> (x : ?) == (y : ?) in let v = None in let x : Option(Int -> Int) = v in eq@<Option(Int -> Int)>(x, x)",
             "None == None",
           ),
           (
-            "let eq = typfun a -> fun (x : a, y : a) -> x == y in let v = L(1) in let x : Either(Int, Int -> Int) = v in eq@<Either(Int, Int -> Int)>(x, x)",
+            "let eq = typfun a -> fun (x : a, y : a) -> (x : ?) == (y : ?) in let v = L(1) in let x : Either(Int, Int -> Int) = v in eq@<Either(Int, Int -> Int)>(x, x)",
             "L(1) == L(1)",
           ),
           (

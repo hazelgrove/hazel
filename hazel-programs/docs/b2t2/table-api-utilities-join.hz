@@ -42,7 +42,7 @@ let join
   poly r2 ->
     poly r3 ->
       poly k ->
-        ([r1], [r2], r1 -> k, r2 -> k, (r1, r2) -> r3) -> [r3] =
+        ([r1], [r2], r1 -> k, r2 -> k, (r1, r2) -> r3, (k, k) -> Bool) -> [r3] =
   typfun r1 ->
     typfun r2 ->
       typfun r3 ->
@@ -52,13 +52,14 @@ let join
             t2 : [r2],
             get_key1 : (r1 -> k),
             get_key2 : (r2 -> k),
-            combine : ((r1, r2) -> r3)
+            combine : ((r1, r2) -> r3),
+            eq : (k, k) -> Bool
           ) ->
             flat_map(
               t1,
               fun (r : r1) ->
                 let t2' : [r2] =
-                  filter(t2, fun r' : r2 -> get_key1(r) == get_key2(r')) in
+                  filter(t2, fun r' : r2 -> eq(get_key1(r), get_key2(r'))) in
                 map(t2', fun r' : r2 -> combine(r, r'))
             )
             : [r3] in
@@ -74,7 +75,8 @@ test
     gradebook,
     fun r -> r.name,
     fun r -> r.name,
-    fun (r1, r2) -> r1 ... (grade= r2.final)
+    fun (r1, r2) -> r1 ... (grade= r2.final),
+    fun (a, b) -> a == b
   )
   == [
     (name="Bob", age=12, favorite_color="blue", grade=87),

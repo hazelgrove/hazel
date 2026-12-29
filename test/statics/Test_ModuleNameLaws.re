@@ -3060,6 +3060,31 @@ module Abstract = {
         ? "typfun a -> fun (x:a) -> " ++ test("a", "x")
         : scope(e, e.repr, false) ++ test("A.T", "A.x");
     forbidden(~variable, with_box ++ bad);
+    /* A module comparison can inspect a manifest equation even if it
+       has no value members. Type parameters local to the equation are
+       bound, whereas a and A.T from the client remain abstract. */
+    let equation = t =>
+      switch (e.d.alias) {
+      | Direct => "type U=" ++ t
+      | Block => fmt("type U=[%s]", t)
+      | Pair => fmt("type U(b)=(b,%s)", t)
+      | Match => fmt("type U={type V=%s}", t)
+      | Lift => fmt("type U=poly b -> b -> %s", t)
+      | Parens =>
+        fmt("type U=proof_of let f=fun(x:%s) -> true in true end", t)
+      };
+    let at = t =>
+      fmt(
+        "let v={%s} in v %s v",
+        equation(t),
+        e.d.other_first ? "==" : "!=",
+      );
+    ignore(closed(at("Int")));
+    forbidden(
+      ~variable,
+      variable
+        ? "typfun a -> " ++ at("a") : scope(e, e.repr, false) ++ at("A.T"),
+    );
   };
 
   /* Check depth separately. A bad message for a shallow carrier must
@@ -3403,6 +3428,17 @@ module Abstract = {
       fresh,
     ),
     law(
+      ~aims=operators,
+      "hidden components have no public equality",
+      equality(~variable=false),
+    ),
+    below_aliases(false),
+    law(
+      ~aims=operators,
+      "a module cannot expose a hidden value through equality",
+      packages,
+    ),
+    law(
       ~aims=[representation],
       ~quick=1,
       ~count=32,
@@ -3498,7 +3534,7 @@ type stage =
   | Calls
   | Short;
 let stage = Hidden;
-let variable_equality = false;
+let variable_equality = true;
 let tests = {
   open Abstract;
   let extra =

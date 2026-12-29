@@ -256,6 +256,13 @@ same type members with consistent definitions. If `?` hid a missing member or
 a conflicting definition, the comparison waits. A function in a value member
 makes comparison an error. A type declaration alone can mention a function.
 
+A checked comparison is also an error if the type contains a hidden type
+or a type variable. This includes a list of hidden values and a module
+with a hidden type member. Ask the module for an operation such as
+`A.equal(key, key)` if it provides one. A polymorphic function can take
+`eq : (k, k) -> Bool` as an argument. For string keys, pass
+`fun (a, b) -> a == b`. A comparison at `?` keeps its run-time checks.
+
 ### Modules with holes
 
 A hole item may still become an item of any name and type, and so may a hole that

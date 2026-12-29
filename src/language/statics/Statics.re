@@ -2783,8 +2783,8 @@ and uexp_to_info_map_core =
         );
       | DefinedPoly(_) =>
         let ids = List.map(~f=Exp.rep_id, [e1, e2]);
-        /* Whether functions are in them is asked of their types, so nothing is
-           expected of them, not even `?`. */
+        /* Infer both operands. Their common type tells us whether a
+           comparison could inspect a function or a private value. */
         let ((es, es_elabs), m) = map_m_go(m, [syn, syn], [e1, e2]);
         let tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
         let elab_poly =
@@ -2810,8 +2810,17 @@ and uexp_to_info_map_core =
             ~elab_term=elab_poly,
             ~elab_syn_ty=Atom(Bool) |> Typ.fresh,
             ~marks=
-              switch (Typ.fun_in(ctx, ty)) {
-              | Some(found) => [
+              switch (Typ.comparison_error(ctx, ty)) {
+              | Some(TypeVariable(x)) => [
+                  HiddenType(CompareVariable(TyVar.written(x))),
+                ]
+              | Some(HiddenPath(path)) => [
+                  HiddenType(CompareHidden(Typ.pretty_print(path))),
+                ]
+              | Some(AbstractMember(name)) => [
+                  HiddenType(CompareHidden(name)),
+                ]
+              | Some(FunctionValue(found)) => [
                   CompareFun({
                     ty,
                     found,

@@ -432,6 +432,17 @@ let write_signature = "; to leave out its other members, write the signature at 
 
 let hidden_type = (error: Mark.hidden_error) =>
   switch (error) {
+  | CompareHidden(name) =>
+    prn(
+      "The module hides type %s. Use a comparison function it provides",
+      name,
+    )
+  | CompareVariable(name) =>
+    prn(
+      "Type variable %s has no equality. Pass a comparison function for %s",
+      name,
+      name,
+    )
   | SignatureOnly(name) =>
     prn(
       "The signature hides type %s. Select it through a module instead",

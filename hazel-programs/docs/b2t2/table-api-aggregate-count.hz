@@ -65,22 +65,22 @@ let ensures = [
 let count =
   typfun row ->
     typfun key ->
-      fun (t1 : [row], c : (row -> key)) ->
+      fun (t1 : [row], c : (row -> key), eq : (key, key) -> Bool) ->
         case t1
         | [] => []
         | (r :: tl) =>
           let k = c(r) in
-          let counts = count@<row>@<key>(tl, c) in
-          case find_opt(counts, fun entry -> k == entry.value)
+          let counts = count@<row>@<key>(tl, c, eq) in
+          case find_opt(counts, fun entry -> eq(k, entry.value))
           |None => (value= k, count= 1) :: counts
           |Some((value=key,count=c)) =>
             (value= key, count= c + 1)
-            :: filter(counts, fun entry -> k != entry.value)
+            :: filter(counts, fun entry -> !eq(k, entry.value))
           end
         end
         : [(value= key, count= Int)] in
 test
-  count@<Student>@<String>(students, fun r -> r.favorite_color)
+  count@<Student>@<String>(students, fun r -> r.favorite_color, fun (a, b) -> a == b)
   == [("blue", 1), ("green", 1), ("red", 1)]
   : [(value= String, count= Int)] end;
 

@@ -691,13 +691,13 @@ let brown_get_acne =
   let count = (
     typfun row ->
       typfun v ->
-        fun (t1 : [row], proj : row -> v) ->
+        fun (t1 : [row], proj : row -> v, eq : (v, v) -> Bool) ->
           let go = fun (groups : [(value = v, count = Int)], row : row) ->
-            case find_opt(groups, fun g -> g.value == proj(row))
+            case find_opt(groups, fun g -> eq(g.value, proj(row)))
             | None => (value = proj(row), count = 1) :: groups
             | Some(value=v,count=c) =>
               (value = proj(row), count = c + 1)
-              :: filter(groups, fun g -> g.value != proj(row))
+              :: filter(groups, fun g -> ! eq(g.value, proj(row)))
             end in
           fold_left(t1, go, []) : [(value = v, count = Int)]
   ) in
@@ -744,7 +744,11 @@ let brown_get_acne =
       pink = Bool,
       purple = Bool,
       part2 = Bool
-    )>@<Bool>(brown_and_get_acne_table, fun r -> r.`brown and get acne`) in
+    )>@<Bool>(
+      brown_and_get_acne_table,
+      fun r -> r.`brown and get acne`,
+      fun (a, b) -> a == b
+    ) in
   let correct =
     let brown_and_get_acne_table =
       build_column@<JellyNamed>@<Bool>@<(
@@ -778,7 +782,11 @@ let brown_get_acne =
       pink = Bool,
       purple = Bool,
       `brown and get acne` = Bool
-    )>@<Bool>(brown_and_get_acne_table, fun r -> r.`brown and get acne`) in
+    )>@<Bool>(
+      brown_and_get_acne_table,
+      fun r -> r.`brown and get acne`,
+      fun (a, b) -> a == b
+    ) in
   test correct == [(value = false, count = 9), (value = true, count = 1)] end in
 ?
 === errors-using-tables-brownjellybeans.hz
@@ -1016,13 +1024,13 @@ let jellyAnon
 ) in
 let count = typfun row ->
   typfun v ->
-    fun (t1 : [row], proj : row -> v) ->
+    fun (t1 : [row], proj : row -> v, eq : (v, v) -> Bool) ->
       let go = fun (groups : [(value = v, count = Int)], row : row) ->
-        case find_opt(groups, fun g -> g.value == proj(row))
+        case find_opt(groups, fun g -> eq(g.value, proj(row)))
         | None => (value = proj(row), count = 1) :: groups
         | Some(value=v,count=c) =>
           (value = proj(row), count = c + 1)
-          :: filter(groups, fun g -> g.value != proj(row))
+          :: filter(groups, fun g -> ! eq(g.value, proj(row)))
         end in
       fold_left(t1, go, []) : [(value = v, count = Int)] in
 let incorrect =
@@ -1030,7 +1038,7 @@ let incorrect =
     value = Bool,
     count = Int
   )>(
-    count@<JellyAnon>@<Bool>(jellyAnon, fun r -> r.get_acne),
+    count@<JellyAnon>@<Bool>(jellyAnon, fun r -> r.get_acne, fun (a, b) -> a == b),
     fun r -> r.`true`,
     fun r -> r.get_acne
   ) in
@@ -1039,7 +1047,7 @@ let correct =
     value = Bool,
     count = Int
   )>(
-    count@<JellyAnon>@<Bool>(jellyAnon, fun r -> r.get_acne),
+    count@<JellyAnon>@<Bool>(jellyAnon, fun r -> r.get_acne, fun (a, b) -> a == b),
     fun r -> r.value,
     fun r -> r.count
   ) in
@@ -1825,22 +1833,26 @@ let ensures = [
 # Plain structural recursion: accumulate (value, count) pairs, bumping the count when a key is seen again. #
 let count = typfun row ->
   typfun key ->
-    fun (t1 : [row], c : (row -> key)) ->
+    fun (t1 : [row], c : (row -> key), eq : (key, key) -> Bool) ->
       case t1
       | [] => []
       | (r :: tl) =>
         let k = c(r) in
-        let counts = count@<row>@<key>(tl, c) in
-        case find_opt(counts, fun entry -> k == entry.value)
+        let counts = count@<row>@<key>(tl, c, eq) in
+        case find_opt(counts, fun entry -> eq(k, entry.value))
         | None => (value = k, count = 1) :: counts
         | Some((value=key,count=c)) =>
           (value = key, count = c + 1)
-          :: filter(counts, fun entry -> k != entry.value)
+          :: filter(counts, fun entry -> ! eq(k, entry.value))
         end
       end
       : [(value = key, count = Int)] in
 test
-  count@<Student>@<String>(students, fun r -> r.favorite_color)
+  count@<Student>@<String>(
+    students,
+    fun r -> r.favorite_color,
+    fun (a, b) -> a == b
+  )
   == [("blue", 1), ("green", 1), ("red", 1)]
   : [(value = String, count = Int)] end;
 
@@ -1902,8 +1914,8 @@ let ensures = [
   )
 ] in
 # group_by is benchmark-style higher-order: B2T2 itself passes the key, #
-# projection, and aggregation as functions, so it needs only projection and #
-# tuple construction at the callsite #
+# projection, and aggregation as functions. We also pass equality for the #
+# keys, which are strings in this example. #
 let group_by = typfun r1 ->
   typfun r3 ->
     typfun K ->
@@ -1912,7 +1924,8 @@ let group_by = typfun r1 ->
           t1 : [r1],
           key : (r1 -> K),
           project : (r1 -> V),
-          aggregate : ((K, [V]) -> r3)
+          aggregate : ((K, [V]) -> r3),
+          eq : (K, K) -> Bool
         ) ->
           let grouped =
             fold_left(
@@ -1920,10 +1933,10 @@ let group_by = typfun r1 ->
               (
                 fun (groups : [(K, [r1])], row : r1) ->
                   let k = key(row) in
-                  case find_opt(groups, fun (gk, _) -> k == gk)
+                  case find_opt(groups, fun (gk, _) -> eq(k, gk))
                   | None => (k, [row]) :: groups
                   | Some((key, rows)) =>
-                    (k, row :: rows) :: filter(groups, fun (gk, _) -> k != gk)
+                    (k, row :: rows) :: filter(groups, fun (gk, _) -> ! eq(k, gk))
                   end
               ),
               []
@@ -1940,7 +1953,8 @@ test
     gradebook,
     abstract_age,
     fun r -> r.final,
-    fun (k, vs) -> (key = k, average = average(vs))
+    fun (k, vs) -> (key = k, average = average(vs)),
+    fun (a, b) -> a == b
   )
   == [(key = "teenager", average = 81), (key = "kid", average = 87)] end
 === table-api-aggregate-pivottable.hz
@@ -2594,7 +2608,7 @@ let ensures = [
     "nrows(t3) is equal to nrows(t1) if distinct(selectColumns(t2, cs)) is equal to selectColumns(t2, cs), otherwise each row of t1 may have several matches"
   )
 ] in
-# We just require the caller to combine the resulting rows. The closest to leftJoin would be to just wrap the right row in a new column. #
+# The caller supplies key equality and combines the resulting rows. The closest to leftJoin would be to just wrap the right row in a new column. #
 # The caller could also decide to flatten the option type into individual optional columns #
 let left_join = typfun r1 ->
   typfun r2 ->
@@ -2605,12 +2619,13 @@ let left_join = typfun r1 ->
           t2 : [r2],
           proj1 : r1 -> k,
           proj2 : r2 -> k,
-          combine : (r1, (+ None + Some(r2))) -> r3
+          combine : (r1, (+ None + Some(r2))) -> r3,
+          eq : (k, k) -> Bool
         ) ->
           flat_map(
             t1,
             fun (r1 : r1) ->
-              let t2' = filter(t2, fun (r2 : r2) -> proj1(r1) == proj2(r2)) in
+              let t2' = filter(t2, fun (r2 : r2) -> eq(proj1(r1), proj2(r2))) in
               case t2'
               | [] => [combine(r1, None)]
               | _ => map(t2', fun (r2 : r2) -> combine(r1, Some(r2)))
@@ -2629,7 +2644,8 @@ test
     gradebook,
     fun (s : Student) -> s.name,
     fun (g : GradebookEntry) -> g.name,
-    fun (s, g) -> s ... (gradebook = g)
+    fun (s, g) -> s ... (gradebook = g),
+    fun (a, b) -> a == b
   )
   == (
     [
@@ -3908,24 +3924,30 @@ let ensures = [
 ] in
 let group_by_retentive
   : poly row ->
-    poly key -> ([row], (row -> key)) -> [(key = key, groups = [row])] =
+    poly key ->
+      ([row], (row -> key), (key, key) -> Bool)
+      -> [(key = key, groups = [row])] =
   typfun row ->
     typfun key ->
-      fun (t1, c) ->
+      fun (t1, c, eq : (key, key) -> Bool) ->
         case t1
         | [] => []
         | x::xs =>
           let key = c(x) in
-          let grouped = group_by_retentive@<row>@<key>(xs, c) in
-          case find_opt(grouped, fun g -> g.key == key)
+          let grouped = group_by_retentive@<row>@<key>(xs, c, eq) in
+          case find_opt(grouped, fun g -> eq(g.key, key))
           | Some(g) =>
             ((key = g.key) ... (groups = g.groups @ [x]))
-            :: filter(grouped, fun g -> g.key != key)
+            :: filter(grouped, fun g -> ! eq(g.key, key))
           | None => ((key = key) ... (groups = [x])) :: grouped
           end
         end in
 test
-  group_by_retentive@<Student>@<String>(students, fun r -> r.favorite_color)
+  group_by_retentive@<Student>@<String>(
+    students,
+    fun r -> r.favorite_color,
+    fun (a, b) -> a == b
+  )
   == expected end
 === table-api-utilities-groupbysubtractive.hz
 type Student = (name = String, age = Int, favorite_color = String) in
@@ -4031,7 +4053,9 @@ let ensures = [
 let group_join
   : poly r1 ->
     poly r2 ->
-      poly r3 -> poly k -> ([r1], [r2], r1 -> k, r2 -> k, (r1, [r2]) -> r3) -> [r3] =
+      poly r3 ->
+        poly k ->
+          ([r1], [r2], r1 -> k, r2 -> k, (r1, [r2]) -> r3, (k, k) -> Bool) -> [r3] =
   typfun r1 ->
     typfun r2 ->
       typfun r3 ->
@@ -4041,12 +4065,13 @@ let group_join
             t2 : [r2],
             get_key1 : (r1 -> k),
             get_key2 : (r2 -> k),
-            aggregate : ((r1, [r2]) -> r3)
+            aggregate : ((r1, [r2]) -> r3),
+            eq : (k, k) -> Bool
           ) ->
             map(
               t1,
               fun (r : r1) ->
-                let t2' : [r2] = filter(t2, fun r' : r2 -> get_key1(r) == get_key2(r')) in
+                let t2' : [r2] = filter(t2, fun r' : r2 -> eq(get_key1(r), get_key2(r'))) in
                 aggregate(r, t2')
             )
             : [r3] in
@@ -4064,7 +4089,8 @@ test
     gradebook,
     fun r -> r.name,
     fun r -> r.name,
-    fun (r, t) -> r ... (average = average(t.final))
+    fun (r, t) -> r ... (average = average(t.final)),
+    fun (a, b) -> a == b
   )
   == [("Bob", 12, "blue", 87), ("Alice", 17, "green", 85), ("Eve", 13, "red", 77)]
   : [(name = String, age = Int, favorite_color = String, average = Int)] end
@@ -4107,7 +4133,9 @@ let ensures = [
 let join
   : poly r1 ->
     poly r2 ->
-      poly r3 -> poly k -> ([r1], [r2], r1 -> k, r2 -> k, (r1, r2) -> r3) -> [r3] =
+      poly r3 ->
+        poly k ->
+          ([r1], [r2], r1 -> k, r2 -> k, (r1, r2) -> r3, (k, k) -> Bool) -> [r3] =
   typfun r1 ->
     typfun r2 ->
       typfun r3 ->
@@ -4117,12 +4145,13 @@ let join
             t2 : [r2],
             get_key1 : (r1 -> k),
             get_key2 : (r2 -> k),
-            combine : ((r1, r2) -> r3)
+            combine : ((r1, r2) -> r3),
+            eq : (k, k) -> Bool
           ) ->
             flat_map(
               t1,
               fun (r : r1) ->
-                let t2' : [r2] = filter(t2, fun r' : r2 -> get_key1(r) == get_key2(r')) in
+                let t2' : [r2] = filter(t2, fun r' : r2 -> eq(get_key1(r), get_key2(r'))) in
                 map(t2', fun r' : r2 -> combine(r, r'))
             )
             : [r3] in
@@ -4138,7 +4167,8 @@ test
     gradebook,
     fun r -> r.name,
     fun r -> r.name,
-    fun (r1, r2) -> r1 ... (grade = r2.final)
+    fun (r1, r2) -> r1 ... (grade = r2.final),
+    fun (a, b) -> a == b
   )
   == [
     (name = "Bob", age = 12, favorite_color = "blue", grade = 87),
