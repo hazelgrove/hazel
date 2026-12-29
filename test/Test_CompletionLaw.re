@@ -1835,9 +1835,9 @@ let unfinished_beside = () => {
   check_member("[[\n(\nlet=", "[[?]];\n(?);\nlet?=?");
 };
 
-/* A type still open on the second pass can change where the list
-   on the next line closes. Both readings must use that same context. */
-let molded_below = () =>
+/* An unfinished type does not corrupt the member below it: the
+   member boundary finishes first so the list completes in Exp. */
+let molded_below = () => {
   List.iter(["x=type T=(\nlet=[(1", "let a=type T=(\nlet b=[1,(2"], ~f=src =>
     check(
       list(string),
@@ -1845,6 +1845,48 @@ let molded_below = () =>
       [],
       completion(~root=Mod, typed(~root=Mod, src)),
     )
+  );
+  let items =
+    CanonicalCompletion.complete_items(
+      ~sort=Mod,
+      typed(~root=Mod, "let a=type T=(\nlet b=[1,(2"),
+    );
+  check(
+    string,
+    "list below open type stays unclipped",
+    "let a=type T=(?)in?;\nlet b=[1,(2)]",
+    Printer.of_segment(~holes="?", items.completed_seg),
+  );
+};
+
+/* Minimal reproducers for the unfinished-program completion bugs found
+   by CompletionLaw 4 across seeds 810101..810130. */
+let unfinished_parity = () =>
+  List.iter(
+    [
+      (Sort.Mod, "case 1\n  | _ => 1\n\nx"),
+      (
+        Sort.Mod,
+        "module M = {\n  let b = if true then 1  2\n(\n  let c = if true then 1  2\n  let d = 1\n}",
+      ),
+      (Sort.Exp, "case 1\n| _ => let x = 1 in \nx"),
+      (Sort.Exp, "if true then\n  1; # c #\n2"),
+      (Sort.Mod, "let 2; let y = 1 in\ntype T = x ("),
+      (Sort.Exp, "let a = 1 in\ncase 1\n e\n| _ => 2"),
+      (
+        Sort.Exp,
+        "module M = {\n  let b = case 1 | 1 = y = 1 in 1 end;\n  let c = x -> 1\n} in 0",
+      ),
+      (Sort.Mod, "mo in dul= { let a = (1 };t z = 1"),
+      (Sort.Exp, "[module M = {\n  let b = 1\n} in\nx = x"),
+      (
+        Sort.Mod,
+        "let b = etest t y = x;\nmodule N = {  2 in\n\n  fun x -> 1);\nle1)t a = x;",
+      ),
+      (Sort.Mod, "let a = 1 |  > 1;\n  1\n    | 1 => 2 + x\n\n  end];"),
+    ],
+    ~f=((root, src)) =>
+    check(list(string), src, [], completion(~root, typed(~root, src)))
   );
 
 /* A single unfinished line can need two separators. Their IDs
@@ -1935,5 +1977,10 @@ let tests = (
     test_case("end a member once", `Quick, unfinished_beside),
     test_case("several missing separators", `Quick, two_boundaries),
     test_case("a type molds the member below", `Quick, molded_below),
+    test_case(
+      "unfinished programs agree across items and whole",
+      `Quick,
+      unfinished_parity,
+    ),
   ],
 );

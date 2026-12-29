@@ -574,7 +574,7 @@ let skel_of = (seg: Segment.t): Skel.t => {
         Piece.shapes(p) |> Option.value(~default=Nib.Shape.(Convex, Convex));
       let rev =
         switch (prev_r, l) {
-        | (Some(Convex), Convex) => [(-1, concave), ...rev]
+        | (Some(Convex), Convex) => [((-1), concave), ...rev]
         | (Some(Concave(_)), Concave(_)) => [(i, convex), ...rev]
         | (None | Some(Convex), Concave(_))
         | (None | Some(Concave(_)), Convex) => rev
@@ -998,10 +998,8 @@ let opener_schedule =
             | Some(Piece.Grout({ shape: Concave, _ })) =>
               Some(Id.derive(~salt="debris", id))
             | Some(
-                Piece.Grout({ shape: Convex, _ })
-                | Tile(_)
-                | Secondary(_)
-                | Projector(_),
+                Piece.Grout({ shape: Convex, _ }) | Tile(_) | Secondary(_) |
+                Projector(_),
               )
             | None => None
             };
@@ -1708,10 +1706,8 @@ let place_trailing_shards =
       | Some(Piece.Grout({ shape: Concave, _ })) =>
         back_over(~linebreaks, seg, j - 1, floor)
       | Some(
-          Piece.Secondary(_)
-          | Grout({ shape: Convex, _ })
-          | Tile(_)
-          | Projector(_),
+          Piece.Secondary(_) | Grout({ shape: Convex, _ }) | Tile(_) |
+          Projector(_),
         )
       | None => j
       };
@@ -2020,7 +2016,12 @@ let place_trailing_shards =
                      form still backs over same-line spaces and comments */
                   let stop =
                     multiline
-                      ? back_over(~linebreaks=false, seg, List.length(seg), cursor)
+                      ? back_over(
+                          ~linebreaks=false,
+                          seg,
+                          List.length(seg),
+                          cursor,
+                        )
                       : glue;
                   let backed = stop < List.length(seg) ? Some(stop) : None;
                   switch (
@@ -2390,12 +2391,7 @@ let rec complete_segment =
                pi == active_idx ? sub_res.completed_seg : sg
              )
           |> List.concat;
-        (
-          seg_with_shards,
-          sub_res.shard_records,
-          sub_res.insertions,
-          false,
-        );
+        (seg_with_shards, sub_res.shard_records, sub_res.insertions, false);
       } else {
         let has_open_right = inc =>
           List.exists(inc, ~f=(t: Tile.t) => !Tile.has_end(Right, t));
@@ -2559,7 +2555,10 @@ let rec complete_segment =
         let seg_with_shards =
           List.concat_map(~f=((sg, _, _, _, _, _)) => sg, completed_parts);
         let insertions =
-          List.concat_map(~f=((_, ins, _, _, _, _)) => ins, completed_parts);
+          List.concat_map(
+            ~f=((_, ins, _, _, _, _)) => ins,
+            completed_parts,
+          );
         let chosen_all =
           List.concat_map(~f=((_, _, _, ch, _, _)) => ch, completed_parts);
         let absorbed =
@@ -2574,31 +2573,26 @@ let rec complete_segment =
               chosen_all,
             );
         let wrap_recs =
-          List.concat_map(
-            ~f=((_, _, _, _, _, wr)) => wr,
-            completed_parts,
-          );
+          List.concat_map(~f=((_, _, _, _, _, wr)) => wr, completed_parts);
         let shard_records =
-          (
-            List.map(
-              ~f=
-                (t: Tile.t) =>
-                  {
-                    tile_id: t.id,
-                    original_shards: t.shards,
-                    prefixes: [],
-                  },
-              chosen_all,
-            )
-            @ wrap_recs
-            @ List.map(
-                ~f=synthetic,
-                List.concat_map(
-                  ~f=((_, _, _, _, semis, _)) => semis,
-                  completed_parts,
-                ),
-              )
+          List.map(
+            ~f=
+              (t: Tile.t) =>
+                {
+                  tile_id: t.id,
+                  original_shards: t.shards,
+                  prefixes: [],
+                },
+            chosen_all,
           )
+          @ wrap_recs
+          @ List.map(
+              ~f=synthetic,
+              List.concat_map(
+                ~f=((_, _, _, _, semis, _)) => semis,
+                completed_parts,
+              ),
+            )
           |> List.map(~f=(r: shard_record) =>
                {
                  ...r,
@@ -3324,7 +3318,13 @@ let same_pieces = Segment.same_pieces;
 let remold_cache:
   Swept.t(
     (Sort.t, Id.t),
-    (Segment.t, Nib.Shape.t, Nib.Shape.t, option(follows), option(Segment.t)),
+    (
+      Segment.t,
+      Nib.Shape.t,
+      Nib.Shape.t,
+      option(follows),
+      option(Segment.t),
+    ),
   ) =
   Swept.mk();
 let remolded_item =
@@ -3644,20 +3644,23 @@ let units_of =
             }
           )
           || Form.remold_candidates(Tile.label(t), sort)
-             |> List.exists(~f=((form, sort)) =>
-                  switch (
-                    Tile.shapes({
-                      ...t,
-                      form,
-                      sort,
-                    })
-                  ) {
-                  | (Concave(_), _) => true
-                  | (Convex, _) => false
-                  }
-                )
+          |> List.exists(~f=((form, sort)) =>
+               switch (
+                 Tile.shapes({
+                   ...t,
+                   form,
+                   sort,
+                 })
+               ) {
+               | (Concave(_), _) => true
+               | (Convex, _) => false
+               }
+             )
         | Some((_, Grout({ shape: Convex, _ }))) => true
-        | Some((_, Grout({ shape: Concave, _ }) | Secondary(_) | Projector(_)))
+        | Some((
+            _,
+            Grout({ shape: Concave, _ }) | Secondary(_) | Projector(_),
+          ))
         | None => false
         }
       );
@@ -3703,7 +3706,9 @@ let units_of =
           switch (open_in_part, MemberLines.lead(seg)) {
           | ([first, _, ..._], Some(next)) =>
             let at =
-              Array.findi(level, ~f=(_, p) => Id.equal(Piece.id(p), first.id))
+              Array.findi(level, ~f=(_, p) =>
+                Id.equal(Piece.id(p), first.id)
+              )
               |> Option.value_map(~default=0, ~f=fst);
             let first_indent = MemberLines.level_at(~line, level, at);
             next.indent > first_indent || MemberLines.continues(next.head)
