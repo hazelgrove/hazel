@@ -41,6 +41,12 @@ let label_quote: string => string;
 let closing_stringlit_or_comment: (string, t) => bool;
 let is_string_or_comment: string => bool;
 let is_string_or_comment_delim: string => bool;
+/* Next word boundary from grapheme offset [pos] in [content] in direction
+   [d], following VS Code's default wordSeparators. */
+let word_boundary: (~for_delete: bool, Util.Direction.t, string, int) => int;
+/* Next grapheme offset within a quoted token from grapheme offset [pos] in
+   direction [d], staying inside its delimiters. */
+let quoted_word_boundary: (~for_delete: bool, Util.Direction.t, t, int) => int;
 /* Number of leading ASCII spaces in one line of a token's text. */
 let leading_spaces: t => int;
 /* Re-indent the continuation rows (every line after the first) of a

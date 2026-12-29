@@ -120,6 +120,68 @@ let is_string_or_comment = t =>
 let is_string_or_comment_delim = t =>
   is_string_delim(t) || is_comment_delim(t) || is_quoted_label_delim(t);
 
+/* VS Code's default wordSeparators, applied to graphemes. */
+let word_class = c => {
+  let in_set = chars => String.contains(chars, c.[0]);
+  in_set(" \t")
+    ? `Space
+    : in_set("\r\n")
+        ? `Break
+        : in_set({|`~!@#$%^&*()-=+[{]}\|;:'",.<>/?|}) ? `Separator : `Word;
+};
+
+/* Next word boundary from grapheme offset [pos] in [content] in direction
+   [d]. For deletion, multiple spaces (or spaces forward) stop at the space
+   run while a single space backward takes the preceding run; for movement
+   and selection, spaces skip into the adjacent run on the same line. */
+let word_boundary =
+    (~for_delete: bool, d: Direction.t, content: string, pos: int): int => {
+  let cs = to_list(content);
+  let ahead =
+    switch (d) {
+    | Left => List.rev(List.take(cs, pos))
+    | Right => List.drop(cs, pos)
+    };
+  let skip = (kind, xs) =>
+    List.drop_while(xs, ~f=c => Poly.equal(word_class(c), kind));
+  let rest =
+    switch (ahead) {
+    | [] => []
+    | [c, ...xs] when Poly.equal(word_class(c), `Break) =>
+      for_delete && Direction.equal(d, Right) ? skip(`Space, xs) : xs
+    | [c, x, ...xs]
+        when
+          for_delete
+          && Direction.equal(d, Left)
+          && Poly.equal(word_class(c), `Space)
+          && !Poly.equal(word_class(x), `Break) =>
+      skip(word_class(x), xs)
+    | [c, ...xs] when !for_delete && Poly.equal(word_class(c), `Space) =>
+      switch (skip(`Space, xs)) {
+      | [x, ...ys] when !Poly.equal(word_class(x), `Break) =>
+        skip(word_class(x), ys)
+      | ys => ys
+      }
+    | [c, ...xs] => skip(word_class(c), xs)
+    };
+  let step = List.length(ahead) - List.length(rest);
+  Direction.equal(d, Left) ? pos - step : pos + step;
+};
+
+let quoted_word_boundary =
+    (~for_delete: bool, d: Direction.t, token: t, pos: int): int => {
+  let (before, after) = split_nth(token, pos);
+  switch (d) {
+  | Left =>
+    let body = String.drop_prefix(before, 1);
+    let len = length(body);
+    pos - (len - word_boundary(~for_delete, Left, body, len));
+  | Right =>
+    let body = String.drop_suffix(after, 1);
+    pos + word_boundary(~for_delete, Right, body, 0);
+  };
+};
+
 /* Number of leading ASCII spaces in one line of a token's text. */
 let leading_spaces = (line: string): int => {
   let n = ref(0);

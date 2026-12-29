@@ -178,6 +178,7 @@ type t =
   | Select(select)
   | Unselect
   | Destruct(destruct)
+  | Transpose
   | Insert(string)
   | Put_down
   /* Materialize canonical-completion insertions into the buffer:
@@ -222,6 +223,7 @@ let is_edit: t => bool =
   | Reparse
   | Insert(_)
   | Destruct(_)
+  | Transpose
   | Put_down
   | ApplyCompletion(_)
   | Introduce
@@ -267,6 +269,7 @@ let is_historic: t => bool =
   | Reparse
   | Insert(_)
   | Destruct(_)
+  | Transpose
   | Put_down
   | ApplyCompletion(_)
   | Introduce
@@ -309,6 +312,7 @@ let should_animate: t => bool =
   | Insert(_)
   | Introduce
   | Destruct(_)
+  | Transpose
   | Put_down
   | ApplyCompletion(_)
   | Buffer(Accept | Clear | Set(_))

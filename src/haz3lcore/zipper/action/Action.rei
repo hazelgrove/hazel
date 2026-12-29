@@ -129,6 +129,7 @@ type t =
   | Select(select)
   | Unselect
   | Destruct(destruct)
+  | Transpose
   | Insert(string)
   | Put_down
   | ApplyCompletion(apply_target)

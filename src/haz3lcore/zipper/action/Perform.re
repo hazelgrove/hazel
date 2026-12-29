@@ -384,6 +384,7 @@ let resolve =
   | Select(_)
   | Unselect
   | Destruct(_)
+  | Transpose
   | Insert(_)
   | Put_down
   | ApplyCompletion(_)
@@ -567,7 +568,7 @@ let act =
   | Select(Resize(Local(Left, _))) when z.selection.mode == Buffer(Parsed) =>
     ok(z)
   | Select(Resize(Local(d, ByToken))) =>
-    Select.local(d, z) |> return(Cant_select)
+    Select.by_word(d, z) |> return(Cant_select)
   | Select(Resize(Local(d, ByChar))) =>
     Select.local_by_char(d, z) |> return(Cant_select)
   | Select(Resize(Local(d, BySmart))) =>
@@ -723,6 +724,7 @@ let act =
       | None => destruct(d)
       };
     };
+  | Transpose => Destruct.transpose(z, ~root) |> return(Cant_destruct)
   | Insert(char) => z |> Insert.go(char, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (CompletionQuery.next_input(z)) {
@@ -825,6 +827,7 @@ let reformat =
   | Insert(_)
   | Cut
   | Destruct(_)
+  | Transpose
   | Buffer(_)
   | ApplyCompletion(Next)
   | Put_down
@@ -911,6 +914,7 @@ let settle =
   | Select(_)
   | Unselect
   | Destruct(_)
+  | Transpose
   | Insert(_)
   | Put_down
   | ApplyCompletion(_)
@@ -950,6 +954,7 @@ let settle =
             ~f=is_decimal_tail,
           )
       | Destruct(_)
+      | Transpose
       | Insert(_)
       | Put_down
       | ApplyCompletion(_)
@@ -985,6 +990,7 @@ let settle =
           | Move(_)
           | Select(_)
           | Unselect
+          | Transpose
           | Insert(_)
           | Put_down
           | ApplyCompletion(_)
@@ -1003,6 +1009,7 @@ let settle =
     | Insert(_)
     | Put_down
     | Destruct(_)
+    | Transpose
     | Cut
     | ApplyCompletion(Next) => trigger(z)
     /* A plan restores the caret beside an existing piece. Landing
