@@ -434,6 +434,9 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
       ? [def] : [];
   switch (e.term) {
   | Asc(e, _) => [e]
+  /* A fact can justify a proof step, but the type of the body never
+     depends on its statement. The full pass still checks it. */
+  | Theorem(_, statement, _) => [statement]
   | Let(p, def, _) => of_binding(p, def)
   | Module(items) =>
     List.concat_map(items, ~f=(item: Mod.t) =>
@@ -474,7 +477,6 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
   | Dot(_)
   | LivelitName(_)
   | Var(_)
-  | Theorem(_)
   | Forall(_)
   | FixF(_)
   | TyAlias(_)
