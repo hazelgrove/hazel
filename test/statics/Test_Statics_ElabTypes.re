@@ -896,10 +896,32 @@ let rec type_of =
         List.fold(members, ~init=[], ~f=(later, m) =>
           List.exists(later, ~f=Sig.same_kind(m)) ? later : [m, ...later]
         );
-      Sig(
-        Closed(ClosedSig.of_items(List.map(last, ~f=Sig.item_of_member))),
-      )
-      |> temp;
+      let actual =
+        Sig(
+          Closed(ClosedSig.of_items(List.map(last, ~f=Sig.item_of_member))),
+        )
+        |> temp;
+      /* The seal carries its public signature on the erased declaration.
+         A residual branch is still at that signature. Check the fields
+         independently before recovering it, including their visible parts. */
+      switch (
+        List.find_map(last, ~f=(m: Sig.member) =>
+          switch (m) {
+          | TypeManifest(
+              _,
+              {
+                term: Unknown(Erased({ term: Sig(Closed(_)), _ } as view)),
+                _,
+              },
+            ) =>
+            Some(view)
+          | _ => None
+          }
+        )
+      ) {
+      | Some(view) when at_least(published(actual), published(view)) => view
+      | _ => actual
+      };
     | Seq(e1, e2) =>
       ignore(go(e1));
       go(e2);
