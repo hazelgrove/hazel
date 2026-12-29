@@ -1341,14 +1341,17 @@ let sorts_of_holes = (sort: Sort.t, seg: Segment.t): Id.Map.t(Sort.t) => {
    tile. Only its sort, surrounding whitespace and completion masks
    can come from elsewhere. Keep its position in this level outside
    the saved writes: a row can move while its contents stay put. */
-type reading = {
+type reading('a) = {
   sort: Sort.t,
   secondary: IdTagged.IdTag.secondary_runs,
   masks: IdTagged.IdTag.incomplete_tiles,
-  value: Any.t,
+  value: 'a,
   replay: unit => unit,
 };
-let memo = PhysMemo.create();
+let operands: PhysMemo.t(Tile.t, ref(option(reading(Any.t)))) =
+  PhysMemo.create();
+let child_reads: PhysMemo.t(Tile.t, ref(option(reading(list(Any.t))))) =
+  PhysMemo.create();
 let reusing = ref(false);
 
 /* Walking the caret through a row can take it apart and put it back
@@ -1357,14 +1360,15 @@ let reusing = ref(false);
    compare the entire tile, including all its descendants' ids.
    The index is replaced on every successful incremental parse. */
 let previous = ref((TermData.empty, Stdlib.Hashtbl.create(1)));
-let saved = t => PhysMemo.find_or_add(memo, t, ~compute=() => ref(None));
+let saved = (memo, t) =>
+  PhysMemo.find_or_add(memo, t, ~compute=() => ref(None));
 
-let operand = (sort, t: Tile.t, read) => {
+let cached = (memo, sort, t: Tile.t, read) => {
   let slot =
     PhysMemo.find_or_add(memo, t, ~compute=() =>
       switch (TermData.root_tile(t.id, fst(previous^))) {
       | Some(old) when !phys_equal(t, old) && Poly.equal(t, old) =>
-        ref((saved(old))^)
+        ref((saved(memo, old))^)
       | _ => ref(None)
       }
     );
@@ -1424,7 +1428,7 @@ let rec go_s =
     switch (level.pieces[i]) {
     | Tile(t) =>
       record_term_data(s, level, skel);
-      operand(s, t, () => read(false));
+      cached(operands, s, t, () => read(false));
     | _ => read(true)
     }
   | _ => read(true)
@@ -2896,13 +2900,20 @@ and unsorted =
         };
       [wrapped];
     | Tile({ shards, children, _ } as t) =>
-      Aba.aba_triples(Aba.mk(shards, children))
-      |> List.map(~f=((l, kid, r)) => {
-           let s = l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
-           let level = enter(kid);
-           let holes = lazy(sorts_of_holes(s == Any ? Exp : s, kid));
-           go_s(~holes, s, skel_of(~sort=s, level), level);
-         })
+      let inside = () =>
+        Aba.aba_triples(Aba.mk(shards, children))
+        |> List.map(~f=((l, kid, r)) => {
+             let s =
+               l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
+             let level = enter(kid);
+             let holes = lazy(sorts_of_holes(s == Any ? Exp : s, kid));
+             go_s(~holes, s, skel_of(~sort=s, level), level);
+           });
+      /* A definition in a chain is a prefix, not an operand.
+         Keep the reads inside its delimiters. Its right operand
+         belongs to this level and is always read in context. */
+      reusing^ && record && !List.is_empty(children)
+        ? cached(child_reads, t.sort, t, inside) : inside();
     };
 
   let (skel, between_lines) = item_body(sort, skel, level);
