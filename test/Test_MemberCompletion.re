@@ -106,15 +106,17 @@ let separate_members = ((source, written)) => {
      );
 };
 
+let key = (z, action) => {
+  open Test_ItemCompletionLaw;
+  let z = perform(~root=Exp, z, action);
+  after_key(~root=Exp, z);
+  z;
+};
+
 /* Check every prefix on a fresh line just after the first separator. */
 let type_above = (z, input) => {
   open Test_ItemCompletionLaw;
   let at = before_token(z, ";");
-  let key = (z, action) => {
-    let z = perform(~root=Exp, z, action);
-    after_key(~root=Exp, z);
-    z;
-  };
   let start =
     key(
       z,
@@ -304,9 +306,43 @@ let newline = (root, text, expected) =>
     },
   );
 
+let editor_text = z => Order.print(MakeTerm.semantic_source(z));
+
+/* Enter stays inside an open delimiter even when the module is closed. */
+let enter_inside = (~width=4, left) =>
+  Alcotest.test_case(
+    "Enter in " ++ String.escaped(left),
+    `Quick,
+    () => {
+      let z = Test_TabDispatch.padding_zipper(left ++ "¦\n}");
+      let result = key(z, Insert("\n"));
+      Alcotest.(check(string))(
+        "indent",
+        left ++ "\n" ++ String.make(width, ' ') ++ "\n}",
+        editor_text(result),
+      );
+    },
+  );
+
 let tests = (
   "MemberCompletion",
   [
+    enter_inside(~width=2, "{let a=("),
+    enter_inside("{\n  let a = ("),
+    enter_inside("1:{\n  let a : ("),
+    enter_inside("{\n  let a = ["),
+    Alcotest.test_case(
+      "Indent preserves the flush sibling of an unfinished if",
+      `Quick,
+      () => {
+        let source = "{let a=if true then\n1}";
+        Alcotest.(check(string))(
+          "indent",
+          source,
+          indented(~root=Exp, source),
+        );
+      },
+    ),
     indent_case(Mod, "let a=1", "let b=2", sep =>
       "let a=1" ++ sep ++ "\nlet b=2"
     ),
