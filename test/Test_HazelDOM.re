@@ -2692,6 +2692,59 @@ let keyed_laws = {
   ];
 };
 
+let equal_key_tests =
+  List.map(
+    [
+      ({|Keyed("p", [], [("a", Br), ("b", Br)])|}, []),
+      /* The key of one list is free in another. */
+      (
+        {|Div([], [Keyed("p", [], [("a", Br)]), Keyed("p", [], [("a", Keyed("p", [], [("a", Br)]))])])|},
+        [],
+      ),
+      (
+        {|Div([], [Keyed("p", [], [("a", Br), ("a", Br), ("a", Br)]), Keyed("p", [], [("b", Br), ("b", Br)])])|},
+        ["a"],
+      ),
+    ],
+    ~f=((src, keys)) =>
+    test_case(
+      "equal keys in " ++ src,
+      `Quick,
+      () => {
+        let logged = ref([]);
+        let html = Test_Evaluator_Prelude.parse_and_evaluate(src);
+        let draw = () =>
+          ignore(
+            HazelDOM.render(
+              ~log=line => logged := [line, ...logged^],
+              ignore_msgs,
+              html,
+            ),
+          );
+        draw();
+        check(int, "lines", List.length(keys), List.length(logged^));
+        check(
+          bool,
+          "the key",
+          true,
+          List.for_all(keys, ~f=key =>
+            List.exists(
+              logged^,
+              ~f=String.is_substring(~substring="\"" ++ key ++ "\""),
+            )
+          ),
+        );
+        draw();
+        check(
+          int,
+          "again for the next drawing",
+          2 * List.length(keys),
+          List.length(logged^),
+        );
+      },
+    )
+  );
+
 let other_event_tests = [
   test_case(
     "A missing client coordinate stays zero",
@@ -2831,5 +2884,6 @@ let tests = (
   @ map_examples
   @ mapping_laws
   @ keyed_laws
+  @ equal_key_tests
   @ other_event_tests,
 );
