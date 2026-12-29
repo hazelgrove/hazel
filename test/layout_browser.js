@@ -62,12 +62,20 @@ async function scratch(page, source, token) {
   await page.locator("#page").focus();
   await frames(page);
   await page.locator(".code-editor").first().click({position: {x: 50, y: 10}});
+  // Switching modes may leave the editor unselected for a frame.
+  // Let the click take effect before Select All.
+  await page.locator(".code-editor.selected").first().waitFor();
+  await frames(page);
   await page.keyboard.press("Control+a");
   await frames(page);
   await page.evaluate(text => navigator.clipboard.writeText(text), source);
   await page.keyboard.press("Control+v");
   await page.locator(".code-editor").first().getByText(token, {exact: true}).first().waitFor();
   await settle(page);
+  const pasted = await page.locator(".code-editor.selected > .code-container > .code")
+    .first().innerText();
+  const tokens = text => text.replaceAll(/\s|\u200b/g, "");
+  assert.equal(tokens(pasted), tokens(source), "Scratch contains only the requested program");
 }
 
 async function focus(page, name, nth = 0) {
